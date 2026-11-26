@@ -12,10 +12,12 @@
 
 #include <ctype.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <netinet/in.h>
 #include <openssl/sha.h>
 #include <poll.h>
 #include <pthread.h>
+#include <sys/file.h>
 #include <sys/socket.h>
 #include <unistd.h>
 #include "core/compat_sys.h"
@@ -148,21 +150,99 @@ const char *auth_store_id(const char *provider) {
 
 /* ---------- refresh ---------- */
 
+static int64_t normalized_expiry(const json_t *d, const json_t *e);
+
+/* getApiKey refreshes an OAuth token a minute before it expires */
+static bool refresh_due(const json_t *d, const json_t *e) {
+    int64_t exp = normalized_expiry(d, e);
+    return exp && exp - 60000 < now_ms();
+}
+
+static const json_t *row_descriptor(const char *provider, const json_t *e) {
+    const json_t *d = json_get_obj(e, "descriptor");
+    return d ? d : descriptor(provider);
+}
+
+/* auth.json.lock: one refresh at a time across processes sharing the store (omp's refresh leases) */
+static int store_lock(void) {
+    char *p = auth_path();
+    char *dir = path_dirname(p);
+    fs_mkdir_p(dir, 0700);
+    free(dir);
+    char *lp = xasprintf("%s.lock", p);
+    free(p);
+    int fd = open(lp, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    free(lp);
+    if (fd >= 0) flock(fd, LOCK_EX);
+    return fd;
+}
+
+static void store_unlock(int fd) {
+    if (fd < 0) return;
+    flock(fd, LOCK_UN);
+    close(fd);
+}
+
+/* auth.json as another process may have left it: an object, empty when missing or unreadable */
+static json_t *read_disk(void) {
+    char *p = auth_path();
+    size_t n;
+    char *s = fs_read(p, &n);
+    free(p);
+    json_t *j = s ? json_parse(s, n, NULL) : NULL;
+    free(s);
+    if (json_is_obj(j)) return j;
+    json_free(j);
+    return json_obj();
+}
+
+/* writes one provider's row into auth.json as it is now, leaving the rows other processes changed alone */
+static void save_row(const char *provider, const json_t *row) {
+    json_t *disk = read_disk();
+    json_set(disk, provider, json_clone(row));
+    char *p = auth_path();
+    char *s = json_dump(disk, 2);
+    fs_write_atomic(p, s, strlen(s), 0600);
+    free(s);
+    free(p);
+    json_free(disk);
+}
+
+/* omp auth/refresh.ts: Anthropic rotates refresh tokens on every use, so processes sharing auth.json (several omc
+ * sessions, hosts that embed libomc) refresh one at a time and take a peer's rotation instead of replaying the token
+ * it consumed. Under the lock, a row on disk that another process refreshed meanwhile (another refresh token, or a
+ * later expiry) replaces ours and is refreshed only if it is due as well. Caller holds g_mu; `entry` is the stored
+ * row, invalid after the call (re-read it from g_store). */
 static int refresh_oauth(const char *provider, json_t *entry, char **err) {
-    /* credentials minted from a runtime descriptor (MCP OAuth) carry it along */
-    json_t *d = json_get_obj(entry, "descriptor");
-    /* a paused provider never starts a token exchange */
-    if (!d && (*err = catalog_provider_disabled_error(provider))) return -1;
-    if (!d) d = descriptor(provider);
-    json_t *fresh = NULL;
-    if (auth_refresh_credential(provider, d, entry, &fresh, err) != 0) return -1;
-    /* identity fields the refresh response omits are kept from the stored row */
-    json_t *c = json_clone(entry);
-    json_merge(c, fresh);
-    json_free(fresh);
-    json_set(g_store, provider, c);
-    save();
-    return 0;
+    /* credentials minted from a runtime descriptor (MCP OAuth) carry it along; a paused provider never starts a
+     * token exchange */
+    if (!json_get_obj(entry, "descriptor") && (*err = catalog_provider_disabled_error(provider))) return -1;
+    int lk = store_lock();
+    json_t *disk = read_disk();
+    json_t *peer = json_get_obj(disk, provider);
+    if (str_eq(json_get_str(peer, "type"), "oauth") &&
+        (!str_eq(json_get_str(peer, "refresh"), json_get_str(entry, "refresh")) ||
+         normalized_expiry(row_descriptor(provider, peer), peer) > normalized_expiry(row_descriptor(provider, entry), entry))) {
+        json_set(g_store, provider, json_clone(peer));
+        entry = json_get_obj(g_store, provider);
+    }
+    json_free(disk);
+    int rc = 0;
+    const json_t *d = row_descriptor(provider, entry);
+    if (refresh_due(d, entry)) {
+        json_t *fresh = NULL;
+        rc = auth_refresh_credential(provider, d, entry, &fresh, err);
+        if (rc == 0) {
+            /* identity fields the refresh response omits are kept from the stored row */
+            json_t *c = json_clone(entry);
+            json_merge(c, fresh);
+            json_free(fresh);
+            json_set(g_store, provider, c);
+            save_row(provider, c);
+        }
+    }
+    store_unlock(lk);
+    return rc;
 }
 
 /* `api-key-format "structured"`: request-time credential metadata travels as the JSON-encoded credential */
@@ -218,18 +298,15 @@ char *auth_get_api_key(const char *provider) {
                 else r = xstrdup(k);
             }
         } else if (str_eq(type, "oauth")) {
-            json_t *dd = json_get_obj(e, "descriptor");
-            if (!dd) dd = descriptor(provider);
-            int64_t exp = normalized_expiry(dd, e);
-            if (exp && exp - 60000 < now_ms()) {
+            if (refresh_due(row_descriptor(provider, e), e)) {
                 char *err = NULL;
                 if (refresh_oauth(provider, e, &err) != 0) {
                     LOGW("oauth refresh for %s failed: %s", provider, err ? err : "?");
                     free(err);
                 }
                 e = json_get_obj(g_store, provider);
-                dd = json_get_obj(e, "descriptor") ? json_get_obj(e, "descriptor") : descriptor(provider);
             }
+            const json_t *dd = row_descriptor(provider, e);
             const char *acc = json_get_str(e, "access");
             if (acc && str_eq(provider, "kiro")) {
                 /* registry/kiro.ts kiroTransport.getApiKey: requests route by the login's region, profile and login id */
@@ -260,10 +337,7 @@ json_t *auth_get_credential(const char *provider) {
     load();
     json_t *e = json_get_obj(g_store, provider);
     if (e && str_eq(json_get_str(e, "type"), "oauth")) {
-        json_t *dd = json_get_obj(e, "descriptor");
-        if (!dd) dd = descriptor(provider);
-        int64_t exp = normalized_expiry(dd, e);
-        if (exp && exp - 60000 < now_ms()) {
+        if (refresh_due(row_descriptor(provider, e), e)) {
             char *err = NULL;
             if (refresh_oauth(provider, e, &err) != 0) {
                 LOGW("oauth refresh for %s failed: %s", provider, err ? err : "?");

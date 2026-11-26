@@ -101,6 +101,21 @@ static void expire(const char *provider) {
     auth_reload();
 }
 
+/* another process saving `row` as `provider` in auth.json, after this one loaded the store */
+static void peer_write(const char *provider, const json_t *row) {
+    char *p = omc_agent_path("auth.json");
+    size_t n;
+    char *s = fs_read(p, &n);
+    json_t *j = s ? json_parse(s, n, NULL) : json_obj();
+    json_set(j, provider, json_clone(row));
+    char *out = json_dump(j, 2);
+    fs_write_atomic(p, out, strlen(out), 0600);
+    free(out);
+    free(s);
+    free(p);
+    json_free(j);
+}
+
 static json_t *jwt_claims(const char *tok) {
     const char *a = tok ? strchr(tok, '.') : NULL, *b = a ? strchr(a + 1, '.') : NULL;
     if (!b) return NULL;
@@ -478,6 +493,40 @@ int main(void) {
               "cursor refresh keeps refresh token");
         json_free(c);
         free(k);
+
+        /* processes sharing auth.json (omp auth/refresh.ts): a refresh writes back only its own row, so a login
+         * another process saved meanwhile stays */
+        json_t *fresh = stored("cursor");
+        expire("cursor");
+        json_t *other = json_obj();
+        json_set_str(other, "type", "api_key");
+        json_set_str(other, "key", "K-peer");
+        peer_write("peer-only", other);
+        json_free(other);
+        free(auth_get_api_key("cursor"));
+        c = stored("peer-only");
+        CHECK(str_eq(json_get_str(c, "key"), "K-peer"), "a refresh keeps the rows another process saved");
+        json_free(c);
+        /* another process refreshed first and rotated the refresh token: its row is taken, not refreshed again
+         * with the token it consumed */
+        expire("cursor");
+        json_set_str(fresh, "refresh", "cur-peer-r");
+        json_set_str(fresh, "email", "peer@example.com");
+        peer_write("cursor", fresh);
+        json_t *log = mock_log(port);
+        int refreshes = count_req(log, "/cursor/oauth/token");
+        json_free(log);
+        k = auth_get_api_key("cursor");
+        log = mock_log(port);
+        CHECK(count_req(log, "/cursor/oauth/token") == refreshes, "no refresh after a peer's rotation");
+        json_free(log);
+        CHECK(str_eq(k, json_get_str(fresh, "access")), "the peer's token: %s", k ? k : "(none)");
+        free(k);
+        c = auth_get_credential_raw("cursor");
+        CHECK(str_eq(json_get_str(c, "refresh"), "cur-peer-r") && str_eq(json_get_str(c, "email"), "peer@example.com"),
+              "the peer's row replaces the stale one");
+        json_free(c);
+        json_free(fresh);
 
         script_t x = {0};
         rc = login("openai-codex-device", &x, &err);
