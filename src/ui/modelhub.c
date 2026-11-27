@@ -226,7 +226,12 @@ typedef struct {
     const ai_model_t *committed_model;
     char *committed_role;
     int committed_scope;
+    unsigned serial; /* this hub's number: g_open_hub says whether it is still open (hub_key) */
 } hub_t;
+
+/* the serial of the open hub, 0 when none: a key that closed the hub destroyed (freed) it, so hub_key checks this
+ * before touching the hub again (a serial, not the pointer: a reopened hub may land on the same address) */
+static unsigned g_open_hub, g_hub_serial;
 
 static void committed_clear(hub_t *h) {
     free(h->committed_role);
@@ -2538,7 +2543,9 @@ static bool hub_key_inner(tui_component_t *c, const tui_key_t *k);
 /* the browser's onSelectionChange: the cursor on another row re-arms the committed-row guard */
 static bool hub_key(tui_component_t *c, const tui_key_t *k) {
     hub_t *h = (hub_t *)c;
+    unsigned serial = h->serial;
     bool r = hub_key_inner(c, k);
+    if (g_open_hub != serial) return r; /* the key closed the hub: h is freed */
     if (h->committed_role && !h->strip && is_browser_view(h)) {
         const ui_model_item_t *it = ui_model_browser_selected(h->b);
         if (!it || it->model != h->committed_model) committed_clear(h);
@@ -2674,6 +2681,7 @@ static bool hub_key_inner(tui_component_t *c, const tui_key_t *k) {
 
 static void hub_destroy(tui_component_t *c) {
     hub_t *h = (hub_t *)c;
+    if (g_open_hub == h->serial) g_open_hub = 0;
     entries_free(h);
     vec_free(&h->entries);
     ui_model_browser_free(h->b);
@@ -2703,6 +2711,8 @@ void ui_overlay_model_provider(ui_t *u, const char *provider) {
     /* model-picker.ts: re-read only if models.yml changed since the last load (a mid-session edit) */
     catalog_refresh_if_stale();
     hub_t *h = xcalloc(1, sizeof *h);
+    h->serial = ++g_hub_serial ? g_hub_serial : ++g_hub_serial; /* never 0 */
+    g_open_hub = h->serial;
     tui_component_init(&h->base, &HUB_VT);
     h->base.wants_mouse = true;
     h->u = u;

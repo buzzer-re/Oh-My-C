@@ -109,6 +109,17 @@ try:
     press("\r")
     press("\r", 1.2)
     check("cursor move re-arms", default_role() is None, open(CONFIG).read())
+    # choose a model, then Esc Esc: the key that closes the hub frees it, and the committed-row guard that runs after
+    # every key must not touch it again (a SIGSEGV in 19.1.1)
+    press("\r")
+    press("\r", 1.2)
+    check("assigned before close", default_role() == "mock/mock-2", open(CONFIG).read())
+    press("\x1b", 0.8)
+    press("\x1b", 1.5)
+    done, status = os.waitpid(pid, os.WNOHANG)
+    check("esc esc closes", done == 0, "omc exited (status %d) after Esc Esc" % status)
+    out = press("still here", 1.0)
+    check("editor after close", "still here" in out, out)
 finally:
     if os.environ.get("MP_DUMP"):
         open(os.environ["MP_DUMP"], "wb").write(raw)
