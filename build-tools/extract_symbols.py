@@ -1,7 +1,16 @@
 #!/usr/bin/env python3
-"""Dev-time only: extract upstream omp symbol presets (packages/tui/src/theme/symbols.ts) into
-assets/tui/symbols.json. Usage: extract_symbols.py <symbols.ts> <out.json>"""
+"""Dev-time only: extract upstream omp symbol presets into assets/tui/symbols.json.
+Usage: extract_symbols.py <packages/tui/src/theme/data/symbols.json | symbols.ts> <out.json>
+(omp >= 19.2 ships the tables as data/symbols.json; older releases define them in theme/symbols.ts)"""
 import json, re, sys
+
+if sys.argv[1].endswith(".json"):
+    data = json.load(open(sys.argv[1], encoding="utf-8"))
+    out = {"presets": data["presets"], "spinners": {p: {"status": v["status"], "activity": v["activity"]} for p, v in data["spinners"].items()}}
+    keys = [set(v) for v in out["presets"].values()]
+    assert keys[0] == keys[1] == keys[2], "preset key sets differ"
+    json.dump(out, open(sys.argv[2], "w", encoding="utf-8"), ensure_ascii=False, indent=1, sort_keys=True)
+    sys.exit(0)
 
 src = open(sys.argv[1], encoding="utf-8").read()
 pair = re.compile(r'^\s*"([A-Za-z]+\.[A-Za-z0-9.]+)"\s*:\s*("(?:[^"\\]|\\.)*")\s*,?', re.M)

@@ -80,7 +80,11 @@ def compact_modes(root):
 
 
 def thinking_levels(checkout):
-    src = open(os.path.join(checkout, "packages/tui/src/thinking.ts"), encoding="utf-8").read()
+    # omp >= 19.2: coding-agent/src/thinking/levels.ts; before: tui/src/thinking.ts
+    path = os.path.join(checkout, "packages/coding-agent/src/thinking/levels.ts")
+    if not os.path.exists(path):
+        path = os.path.join(checkout, "packages/tui/src/thinking.ts")
+    src = open(path, encoding="utf-8").read()
     desc = {}
     for m in re.finditer(r'label: "([^"]+)",\s*description: "([^"]+)"', src):
         desc[m.group(1)] = m.group(2)

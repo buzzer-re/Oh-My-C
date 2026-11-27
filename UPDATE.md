@@ -67,9 +67,9 @@ matching line in [AGENTS.md](AGENTS.md) — every time an update pass is finishe
    |---|---|
    | Prompt templates (`prompts/`) | `build-tools/sync_prompts.sh "$UP"` (report) then `build-tools/sync_prompts.sh "$UP" --apply` |
    | Model catalog (`assets/models.json.z`) | `python3 build-tools/decode_catalog_v1.py "$UP/packages/catalog/src/models.json" out.json`, then `python3 build-tools/slim_catalog.py out.json assets/models.json.z` (upstream only discovers `charm-hyper` and `factory-droid` online: keep or update their rows) |
-   | Glyph presets (`assets/tui/symbols.json`) | `python3 build-tools/extract_symbols.py "$UP/packages/tui/src/theme/symbols.ts" assets/tui/symbols.json` |
-   | Themes (`assets/tui/themes/`) | `cp "$UP"/packages/tui/src/theme/{dark,light}.json assets/tui/themes/` (the other themes come from `packages/tui/src/theme/defaults.json`) |
-   | Welcome tips (`assets/tui/tips.txt`) | `cp "$UP/packages/tui/src/prompt/tips.txt" assets/tui/tips.txt` |
+   | Glyph presets (`assets/tui/symbols.json`) | `python3 build-tools/extract_symbols.py "$UP/packages/tui/src/theme/data/symbols.json" assets/tui/symbols.json` (omp before 19.2: `theme/symbols.ts`) |
+   | Themes (`assets/tui/themes/`) | `cp "$UP"/packages/tui/src/theme/data/{dark,light}.json assets/tui/themes/` (the other themes come from `packages/tui/src/theme/data/defaults.json`; before 19.2 both lived in `theme/`) |
+   | Welcome tips (`assets/tui/tips.txt`) | `cp "$UP/packages/coding-agent/src/ui/welcome/tips.txt" assets/tui/tips.txt` (before 19.2: `packages/tui/src/prompt/tips.txt`) |
    | Settings tables (`assets/tui/settings-ui.json`, `assets/config/settings-registry.json`) | `python3 build-tools/settings_patch.py "$UP" "$PIN" "$TARGET"` (report), then again with `--apply`; fix what it lists as unresolved by hand, and add generated keys such as `magicKeywords.<id>` by hand. It reads upstream as text and runs nothing |
    | Slash commands (`assets/tui/slash-commands.json`) | `python3 build-tools/extract_slash_commands.py "$UP" > assets/tui/slash-commands.json` |
    | Compat rules and providers (`assets/compat_rules.json.z`, `assets/providers.json.z`) | `python3 build-tools/slim_compat_rules.py "$UP/packages/catalog/src/compat" assets/compat_rules.json.z`, `python3 build-tools/slim_providers.py "$UP/packages/catalog/src/compat/rules.json" assets/providers.json.z` |

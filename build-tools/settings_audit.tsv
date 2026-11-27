@@ -68,6 +68,9 @@ display.advisorCollapsedLines	inert	advisor card preview not capped
 tui.imeSafeCursor	inert	no separate IME border row
 tui.vimMode	inert	no vim mode in the editor
 tui.vimModeDisplay	inert	no vim mode in the editor
+tui.vimShowCommand	inert	no vim mode in the editor
+tui.vimStartMode	inert	no vim mode in the editor
+tui.vimYankToClipboard	inert	no vim mode in the editor
 task.showResolvedModelBadge	inert	no resolved-model badge in the task widget
 async.widgets	partial	gates job captions only; no live job widgets (WP-22b remainder)
 emojiAutocomplete	inert	no :shortcode: emoji completion
@@ -121,6 +124,7 @@ secrets.enabled	inert	no secret obfuscation
 telemetry.otlpExportEnabled	inert	no OTLP export
 
 # ---------- inert: Interaction / Context ----------
+bash.reapBackground	inert	leftover background processes are not reaped yet (stream b ports omp 19.2.1's reaper)
 todo.backend	inert	extension todo backends (pi.registerTodoBackend) need JS extensions
 todo.eager	inert	no eager todo nudge
 tasks.todoClearDelay	inert	the todo widget never auto-clears

@@ -786,7 +786,7 @@
    "rewind"
   ],
   "icon": "branch",
-  "description": "Rewind to a previous message, keeping the old path as a branch",
+  "description": "Rewind to a previous message in a new session, keeping this one unchanged",
   "handleTui": true
  },
  {
