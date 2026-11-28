@@ -53,6 +53,20 @@ static void test_parse(void) {
     free(d);
     hf_form_free(f);
 
+    /* HTML <textarea>/<title> are RCDATA (tags stay text, entities decode); an SVG <title> keeps its child elements
+     * (omp 539793785d) */
+    f = hf_parse("<form><textarea name=t><b>bold</b> &lt;x&gt;</textarea>"
+                 "<svg><title>Chart <tspan>A</tspan></title><rect/></svg></form>");
+    CHECK(f->fields.n == 1 && !strcmp(f->fields.v[0]->value, "<b>bold</b> <x>"), "rcdata %s", f->fields.n ? f->fields.v[0]->value : "");
+    {
+        const char *alt = NULL;
+        for (size_t si = 0; si < f->sections.n && !alt; si++)
+            for (size_t bi = 0; bi < f->sections.v[si].blocks.n && !alt; bi++)
+                if (f->sections.v[si].blocks.v[bi].kind == HF_B_SVG) alt = f->sections.v[si].blocks.v[bi].alt;
+        CHECK(alt && !strcmp(alt, "Chart A"), "svg title %s", alt ? alt : "(none)");
+    }
+    hf_form_free(f);
+
     /* a <p> right before a group is its question; an own "Other" option suppresses the added one */
     f = hf_parse("<form><p>Which  <b>store</b>?</p><label><input type=checkbox name=s value=a>A</label>"
                  "<label><input type=checkbox name=s value=o>Other: tell</label>"
