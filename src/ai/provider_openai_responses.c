@@ -412,9 +412,17 @@ static json_t *convert_input(const ai_model_t *m, const ai_context_t *ctx, int v
                     if (str_eq(json_get_str(it, "type"), "reasoning")) {
                         c = json_obj();
                         json_set_str(c, "type", "reasoning");
+                        /* OpenRouter hands upstream reasoning (Gemini thought signatures) back only from an item's id,
+                         * format and signature: an item with its `format` tag keeps all three */
+                        const char *fmt = json_get_str(it, "format");
+                        if (fmt && json_get_str(it, "id")) json_set_str(c, "id", json_get_str(it, "id"));
                         if (json_is_arr(json_get(it, "summary"))) json_set(c, "summary", json_clone(json_get(it, "summary")));
                         if (json_is_arr(json_get(it, "content"))) json_set(c, "content", json_clone(json_get(it, "content")));
                         if (json_get(it, "encrypted_content")) json_set(c, "encrypted_content", json_clone(json_get(it, "encrypted_content")));
+                        if (fmt) {
+                            json_set_str(c, "format", fmt);
+                            if (json_get_str(it, "signature")) json_set_str(c, "signature", json_get_str(it, "signature"));
+                        }
                     } else {
                         c = json_clone(it);
                         if (!str_eq(json_get_str(it, "type"), "computer_call")) json_del(c, "id");

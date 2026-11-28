@@ -2102,7 +2102,31 @@ static void test_inference_session_headers(void) {
     json_free(t.raw);
 }
 
+/* omp 8333b958b9: a replayed reasoning item with OpenRouter's `format` tag keeps its id, format and signature */
+static void test_openrouter_reasoning_replay(void) {
+    tmodel_t t;
+    model_init(&t, "{\"id\":\"google/gemini-3.1-pro\",\"api\":\"openai-responses\",\"provider\":\"openrouter\","
+                   "\"baseUrl\":\"https://openrouter.ai/api/v1\",\"compat\":{\"isOpenRouterHost\":true}}");
+    json_t *msgs = J("[{\"role\":\"user\",\"content\":\"s\",\"providerPayload\":{\"type\":\"openaiResponsesHistory\","
+                     "\"provider\":\"openrouter\",\"items\":["
+                     "{\"type\":\"reasoning\",\"id\":\"call_9\",\"format\":\"google-gemini-v1\",\"signature\":\"sig\","
+                     "\"summary\":[],\"encrypted_content\":\"blob\"},"
+                     "{\"type\":\"reasoning\",\"id\":\"rs_2\",\"summary\":[]}]}},"
+                     "{\"role\":\"user\",\"content\":\"next\"}]");
+    ai_context_t ctx = {.messages = msgs};
+    json_t *in = oair_convert_input(&t.m, &ctx, 0);
+    char *d = json_dump(in, 0);
+    CHECK(strstr(d, "{\"type\":\"reasoning\",\"id\":\"call_9\",\"summary\":[],\"encrypted_content\":\"blob\","
+                    "\"format\":\"google-gemini-v1\",\"signature\":\"sig\"}") != NULL);
+    CHECK(strstr(d, "{\"type\":\"reasoning\",\"summary\":[]}") != NULL); /* no format tag: the id still goes */
+    free(d);
+    json_free(in);
+    json_free(msgs);
+    json_free(t.raw);
+}
+
 int main(void) {
+    test_openrouter_reasoning_replay();
     test_inference_session_headers();
     test_tool_schema_flavors();
     test_codex_routing_order();
