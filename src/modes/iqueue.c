@@ -419,6 +419,7 @@ static void bash_done(void *p) {
     }
     v->done = true;
     v->dirty = true;
+    ui_statusline_refresh_vcs(u); /* a user `!` / `$` command may have changed the checkout */
     json_free(m);
     pthread_mutex_destroy(&b->mu);
     sb_free(&b->live);

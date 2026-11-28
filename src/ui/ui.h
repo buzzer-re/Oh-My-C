@@ -317,6 +317,10 @@ char *ui_title_trailer(ui_t *u);            /* band: dim italic session title fo
 const char *ui_composer_shape(void);        /* composer.shape setting (default band) */
 char *ui_status_render(ui_t *u, int width, const char *layout); /* box|band|plain-full|plain-left|plain-right */
 void ui_hint_record(const char *id);        /* composer hint gesture used ("effort", "agents") */
+/* status line VCS reads: mark stale (run start, turn end), settle an owed read (run end), refresh (after `!`/`$`) */
+void ui_statusline_vcs_mark(void);
+void ui_statusline_vcs_settle(ui_t *u);
+void ui_statusline_refresh_vcs(ui_t *u);
 char *ui_key_hint(const char *key);         /* "shift+tab" -> "⇧⇥" (active symbol preset) */
 char *ui_double_tap_hint(const char *key);
 /* $VISUAL / $EDITOR on a temp file with the TUI stopped (interactive.c); owned result, NULL when it failed or

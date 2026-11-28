@@ -196,6 +196,7 @@ static void ui_apply_event(void *ud) {
         break;
     }
     case AGENT_EV_AGENT_END:
+        ui_statusline_vcs_settle(u); /* the run yielded: pay a VCS read owed as too soon */
         ui_retry_restore_hidden(u);
         ui_signals_agent_end(e->msg); /* settled when the worker ends (worker_done) */
         ui_working_stop(u);
@@ -216,6 +217,7 @@ static void ui_apply_event(void *ud) {
         }
         break;
     case AGENT_EV_AGENT_START:
+        ui_statusline_vcs_mark(); /* edits made while idle */
         pred_cancel(u);
         async_wait_end(u); /* a background result woke the run: the row follows this run again */
         u->synthetic_cards.n = 0;
@@ -266,6 +268,7 @@ static void ui_listener(void *ud, const agent_event_t *ev) {
         if (post) tui_post(u->tui, ui_apply_partial, u);
         return;
     }
+    if (ev->type == AGENT_EV_TURN_END) ui_statusline_vcs_mark(); /* what the turn's tools did (thread-safe) */
     bool user_start = ev->type == AGENT_EV_MESSAGE_START && agent_msg_user_authored(ev->message);
     if (!user_start && ev->type != AGENT_EV_MESSAGE_END && ev->type != AGENT_EV_TOOL_START && ev->type != AGENT_EV_TOOL_UPDATE &&
         ev->type != AGENT_EV_TOOL_END && ev->type != AGENT_EV_AGENT_END && ev->type != AGENT_EV_AGENT_START &&

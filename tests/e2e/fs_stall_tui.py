@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """A filesystem read that does not return must not freeze the TUI (tests/e2e/run.sh): the branch shows at startup, then
 .git/HEAD becomes a FIFO, which blocks any reader the way a stalled shared filesystem does, and typed keys must still
-echo. Then a real branch change reaches the status line once HEAD is a file again.
+echo. Then a real branch change reaches the status line once HEAD is a file again. The status line reads git again
+only on run starts, turn ends and after `!` commands, at most every 5 s (omp 8b4f42c26f, 3312978e51), so `!true`
+triggers the reads.
 usage: fs_stall_tui.py <omc> <scratch dir>
 Prints "fs stall ok" or the first failing step."""
 import fcntl, os, pty, select, signal, struct, subprocess, sys, termios, time
@@ -54,7 +56,11 @@ if not wait_out(b"stallmain", 10):
 head = os.path.join(work, ".git", "HEAD")
 os.unlink(head)
 os.mkfifo(head)
-pump(1.5)  # past the refresh interval: the next frame starts a read that blocks
+mark = len(out)
+os.write(fd, b"!true")
+pump(0.3)
+os.write(fd, b"\r")  # refreshVcs: owed (the startup read is under 5 s old), paid on a timer with a read that blocks
+pump(6.0)
 for key in b"QZX":
     mark = len(out)
     os.write(fd, bytes([key]))
@@ -70,10 +76,12 @@ os.close(writer)
 pump(0.5)
 os.replace(tmp, head)
 mark = len(out)
-os.write(fd, b"W")
-pump(1.3)
-os.write(fd, b"V")
-if not wait_out(b"stallnext", 8, mark):
+os.write(fd, b"\x03")  # clear the typed keys
+pump(0.3)
+os.write(fd, b"!true")
+pump(0.3)
+os.write(fd, b"\r")
+if not wait_out(b"stallnext", 12, mark):
     fail("branch change")
 os.kill(pid, signal.SIGKILL)
 print("fs stall ok")
