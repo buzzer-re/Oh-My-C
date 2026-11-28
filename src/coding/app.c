@@ -129,6 +129,23 @@ static void notice(app_t *a, const char *level, const char *fmt, ...) {
     free(s);
 }
 
+static __thread const char *tl_notice_source;
+
+const char *app_notice_source(void) { return tl_notice_source; }
+
+void app_notice_src(app_t *a, const char *level, const char *source, const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    char *s = xvasprintf(fmt, ap);
+    va_end(ap);
+    LOGI("[%s] %s", level, s);
+    const char *prev = tl_notice_source;
+    tl_notice_source = source;
+    if (a->notice) a->notice(a->notice_ud, level, s);
+    tl_notice_source = prev;
+    free(s);
+}
+
 void app_notice(app_t *a, const char *level, const char *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);

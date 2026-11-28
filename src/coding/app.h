@@ -507,6 +507,10 @@ char *app_complete_first(app_t *a, const mr_pool_t *models, const char *system, 
 /* helpers shared with compaction.c: a notice through a->notice, the agent context rebuilt from the session
  * (load_session_into_agent), and the per-request options of the live loop (prepareSimpleStreamOptions) */
 void app_notice(app_t *a, const char *level, const char *fmt, ...) PRINTF_LIKE(3, 4);
+/* emitNotice(level, message, source): a notice its consumers can tell apart by omp's source tag ("cost-gate", "auth",
+ * "priority"); app_notice_source() reads it from inside a notice callback (NULL for untagged notices) */
+void app_notice_src(app_t *a, const char *level, const char *source, const char *fmt, ...) PRINTF_LIKE(4, 5);
+const char *app_notice_source(void);
 void app_reload_context(app_t *a);
 /* refreshSkillsAndCommands: rediscover skills (the system prompt's list too) and the file-based slash commands for the
  * cwd, then rebuild the system prompt; call while no turn runs */

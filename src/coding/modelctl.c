@@ -274,12 +274,12 @@ void app_settle_service_tier(app_t *a, const json_t *msg) {
         if (mark_tier_refused(a, json_get_str(msg, "provider"), "priority", json_get_str(msg, "model"))) {
             /* the refusal now keeps fast mode away; the session-wide latch would outlast a re-armed /fast */
             clear_fast_fallback(a);
-            app_notice(a, "warning",
+            app_notice_src(a, "warning", "priority",
                        "Fast mode was refused for the account serving this turn; retried without it. Later turns use an "
                        "account or API key that offers it, else standard speed.");
         } else {
             app_set_service_tier_family(a, "anthropic", NULL);
-            app_notice(a, "warning", "Priority/fast mode rejected for this model; retried without it. Fast mode is now off.");
+            app_notice_src(a, "warning", "priority", "Priority/fast mode rejected for this model; retried without it. Fast mode is now off.");
         }
         return;
     }
@@ -291,7 +291,7 @@ void app_settle_service_tier(app_t *a, const json_t *msg) {
     if (withheld) a->tier_withheld |= bit;
     else a->tier_withheld &= ~bit;
     if (withheld)
-        app_notice(a, "info", "No available account offers the selected service tier for this model; running at standard speed until one does.");
+        app_notice_src(a, "info", "priority", "No available account offers the selected service tier for this model; running at standard speed until one does.");
 }
 
 bool app_fast_mode_configured_for(app_t *a, const ai_model_t *m) {
