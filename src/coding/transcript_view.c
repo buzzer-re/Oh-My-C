@@ -115,11 +115,7 @@ static char *fmt_number(double n) {
 static void local_minute(double at, char out[64]) {
     time_t t = (time_t)(at / 1000);
     struct tm tm;
-#ifdef _WIN32
-    localtime_s(&tm, &t);
-#else
     localtime_r(&t, &tm);
-#endif
     snprintf(out, 64, "%04d-%02d-%02d %02d:%02d", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min);
 }
 
