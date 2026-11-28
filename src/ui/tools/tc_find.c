@@ -92,6 +92,13 @@ static char *render_hit(const json_t *hit, int range_limit) {
     return sb_detach(&b);
 }
 
+/* find.tsx formatTokens: `1.2K`, `950`, `3.4M` */
+static char *find_tokens(double n) {
+    if (n >= 1000000) return xasprintf("%.1fM", n / 1000000);
+    if (n >= 1000) return xasprintf("%.1fK", n / 1000);
+    return xasprintf("%.0f", n);
+}
+
 void tc_find(const tc_call_t *c, int width, strvec_t *out) {
     const json_t *d = c->details;
     char *text = tc_text_of(c->content);
@@ -131,12 +138,11 @@ void tc_find(const tc_call_t *c, int width, strvec_t *out) {
     const json_t *hits = json_get_arr(d, "hits"), *stats = json_get_obj(d, "stats");
     size_t nh = json_len(hits);
     char *desc = quote_query(json_get_str(d, "query"));
-    const char *scope = json_get_str(d, "scopePath");
-    char *scope_s = scope ? xasprintf("in %s", scope) : NULL;
+    /* find.tsx (omp 19.2): the result head names no scope; the time is elapsedMs in seconds with one decimal */
     char cost[48], thr[32];
     snprintf(cost, sizeof cost, "$%.4f", json_get_num(stats, "cost", 0));
     snprintf(thr, sizeof thr, "\xcf\x84 %.2f", json_get_num(d, "threshold", 0));
-    char *dur = tc_format_duration(json_get_int(d, "elapsedMs", 0));
+    char *dur = json_get(d, "elapsedMs") ? xasprintf("%.1fs", json_get_num(d, "elapsedMs", 0) / 1000.0) : NULL;
     int64_t failed = json_get_int(stats, "failed", 0);
     char *failed_s = NULL;
     if (failed > 0) {
@@ -155,9 +161,8 @@ void tc_find(const tc_call_t *c, int width, strvec_t *out) {
     if (nh == 0) {
         strvec_t meta = {0};
         strvec_push(&meta, "0 hits");
-        if (scope_s) strvec_push(&meta, scope_s);
-        strvec_push(&meta, cost);
-        strvec_push(&meta, dur);
+        if (stats) strvec_push(&meta, cost);
+        if (dur) strvec_push(&meta, dur);
         if (failed_s) strvec_push(&meta, failed_s);
         if (timeout_s) strvec_push(&meta, timeout_s);
         tc_status_line_t sl = {.icon = TC_ST_WARNING, .spinner = -1, .title = "Find", .title_slot = TUI_TC_TOOL_TITLE,
@@ -165,8 +170,7 @@ void tc_find(const tc_call_t *c, int width, strvec_t *out) {
         char *h = tc_status_line(&sl);
         const json_t *fallback = json_get_arr(d, "lexicalFallback");
         char *em = tc_empty_message(json_len(fallback) ? "Unranked literal keyword matches (not semantically judged)"
-                                    : str_eq(json_get_str(d, "coverage"), "partial") ? "No relevant passages found in the judged files"
-                                                                                       : "No relevant passages found");
+                                                       : "No relevant passages found");
         sb_t b = SB_INIT;
         sb_appendf(&b, "%s\n%s", h, em);
         const json_t *lm;
@@ -191,14 +195,18 @@ void tc_find(const tc_call_t *c, int width, strvec_t *out) {
     } else {
         strvec_t meta = {0};
         strvec_push_own(&meta, tc_format_count("hit", (int64_t)nh));
-        if (scope_s) strvec_push(&meta, scope_s);
-        strvec_push_own(&meta, xasprintf("%lld files read", (long long)json_get_int(stats, "filesRead", 0)));
-        strvec_push(&meta, thr);
-        char *tok = tc_format_number(json_get_num(stats, "inputTokens", 0));
-        strvec_push_own(&meta, xasprintf("%s tokens", tok));
-        free(tok);
-        strvec_push(&meta, cost);
-        strvec_push(&meta, dur);
+        if (stats) {
+            int64_t fr = json_get_int(stats, "filesRead", 0);
+            strvec_push_own(&meta, xasprintf("%lld %s read", (long long)fr, fr == 1 ? "file" : "files"));
+        }
+        if (json_get(d, "threshold")) strvec_push(&meta, thr);
+        if (stats) {
+            char *tok = find_tokens(json_get_num(stats, "inputTokens", 0) + json_get_num(stats, "outputTokens", 0));
+            strvec_push_own(&meta, xasprintf("%s tokens", tok));
+            free(tok);
+            strvec_push(&meta, cost);
+        }
+        if (dur) strvec_push(&meta, dur);
         if (failed_s) strvec_push(&meta, failed_s);
         if (timeout_s) strvec_push(&meta, timeout_s);
         char *ov = tc_fg(TUI_TC_TOOL_TITLE, tc_sym("icon.search"));
@@ -230,7 +238,6 @@ void tc_find(const tc_call_t *c, int width, strvec_t *out) {
     free(failed_s);
     free(timeout_s);
     free(dur);
-    free(scope_s);
     free(desc);
     free(text);
 }
