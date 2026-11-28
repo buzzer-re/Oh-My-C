@@ -312,7 +312,7 @@ bool discovery_add_skill(discovery_t *d, const char *name, const char *descripti
                          bool hide) {
     for (size_t k = 0; k < d->skills.n; k++)
         if (!strcmp(d->skills.v[k].name, name)) return false;
-    skill_t s = {xstrdup(name), xstrdup(description ? description : ""), xstrdup(path), xstrdup(dir), hide, false};
+    skill_t s = {xstrdup(name), xstrdup(description ? description : ""), xstrdup(path), xstrdup(dir), hide, false, NULL};
     vec_push(&d->skills, s);
     return true;
 }
@@ -768,6 +768,7 @@ void discovery_free_skills(discovery_t *d) {
         free(d->skills.v[i].description);
         free(d->skills.v[i].path);
         free(d->skills.v[i].dir);
+        free(d->skills.v[i].plugin_root);
     }
     vec_free(&d->skills);
 }
@@ -777,7 +778,7 @@ void discovery_copy_skills(discovery_t *dst, const discovery_t *src) {
     for (size_t i = 0; src && i < src->skills.n; i++) {
         const skill_t *s = &src->skills.v[i];
         skill_t c = {xstrdup(s->name), xstrdup(s->description ? s->description : ""), s->path ? xstrdup(s->path) : NULL,
-                     s->dir ? xstrdup(s->dir) : NULL, s->hide, s->managed};
+                     s->dir ? xstrdup(s->dir) : NULL, s->hide, s->managed, s->plugin_root ? xstrdup(s->plugin_root) : NULL};
         vec_push(&dst->skills, c);
     }
 }

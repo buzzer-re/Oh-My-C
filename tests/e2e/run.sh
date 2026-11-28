@@ -877,6 +877,16 @@ printf -- '---\ndescription: Print cmd\n---\nPrinted $1 and $2\n' > .omc/command
 check "print file cmd" "plain answer"  "$B" --model mock/mock-1 -p "/pc one two"
 grep -q "Printed one and two" "$T/req.jsonl" && echo "   ok  print /pc expanded" || { echo "   FAIL print /pc expanded"; fail=1; }
 rm -rf .omc/commands
+# Claude plugin command and skill bodies resolve ${CLAUDE_PLUGIN_ROOT} / ${OMP_PLUGIN_ROOT} to the install path (omp 5a5b5a4e22)
+mkdir -p "$T/plgwork/.omc/plugins" "$T/plgpkg/commands" "$T/plgpkg/skills/greet" "$T/plgpkg/.claude-plugin"
+printf '{"name":"demo"}' > "$T/plgpkg/.claude-plugin/plugin.json"
+printf '{"version":2,"plugins":{"demo@mk":[{"scope":"project","installPath":"%s"}]}}' "$T/plgpkg" > "$T/plgwork/.omc/plugins/installed_plugins.json"
+printf -- '---\ndescription: Plugin cmd\n---\nRun ${CLAUDE_PLUGIN_ROOT}/bin/tool and ${OMP_PLUGIN_ROOT}/x\n' > "$T/plgpkg/commands/hello.md"
+printf -- '---\nname: greet\ndescription: Greets\n---\nScript at ${CLAUDE_PLUGIN_ROOT}/scripts/g.sh\n' > "$T/plgpkg/skills/greet/SKILL.md"
+(cd "$T/plgwork" && timeout 30 "$B" --model mock/mock-1 --no-session -p "/demo:hello" </dev/null >/dev/null 2>&1)
+check "plugin cmd root"   "Run $T/plgpkg/bin/tool and $T/plgpkg/x"  cat "$T/req.jsonl"
+(cd "$T/plgwork" && ( echo '{"id":"1","type":"prompt","message":"/skill:greet"}'; sleep 2 ) | timeout 30 "$B" --model mock/mock-1 --no-session --mode rpc >/dev/null 2>&1)
+check "plugin skill root" "Script at $T/plgpkg/scripts/g.sh"  cat "$T/req.jsonl"
 # Amazon Bedrock ConverseStream against a mock that verifies SigV4 independently and speaks event-stream
 BPORT=$((PORT + 1))
 MOCK_LOG="$T/bedrock.jsonl" MOCK_BEDROCK_BEARER=br-token python3 -I "$ROOT/tests/e2e/mock_bedrock.py" $BPORT & BPID=$!

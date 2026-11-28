@@ -169,7 +169,7 @@ static void test_skill_message(const char *root) {
     char *dir = path_join(root, "skills/demo");
     put(dir, "SKILL.md", "---\nname: demo\ndescription: d\n---\n\n# Demo\n\nRun it.\n\n");
     char *sf = path_join(dir, "SKILL.md");
-    skill_t s = {"demo", "d", sf, dir, false, false};
+    skill_t s = {"demo", "d", sf, dir, false, false, NULL};
     skill_invocation_t inv = {"demo", "fix it", "/skill:demo fix it"};
     char *msg;
     json_t *det;

@@ -425,7 +425,10 @@ built-in rules (`ttsr.builtinRules`). Rules with a stream trigger become TTSR ru
 listed in the prompt and readable as `rule://<name>`.
 
 **Plugins** (`coding/plugins.c`): installed Claude Code plugins and omc's own registry are read for
-their skills only. Plugin hooks, commands and marketplaces are not ported.
+their skills and slash commands (`coding/commands.c`). `${CLAUDE_PLUGIN_ROOT}` / `${OMP_PLUGIN_ROOT}` in a Claude
+plugin's command file and in its skill body (a `/skill:` invocation) resolve to the plugin's install path; a `read` of
+`skill://` serves the file as it is on disk, as omp's located read does. Plugin hooks, agents and marketplaces are not
+ported.
 
 ### Date/cwd reminder
 
