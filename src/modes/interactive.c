@@ -219,7 +219,7 @@ static void ui_listener(void *ud, const agent_event_t *ev) {
         } else if (ev->type == AGENT_EV_MESSAGE_UPDATE && ev->ai &&
                    (ev->ai->type == AI_EV_TEXT_DELTA || ev->ai->type == AI_EV_THINKING_DELTA ||
                     ev->ai->type == AI_EV_TOOLCALL_DELTA) && ev->ai->delta) {
-            tokrate_push(&u->tokrate, ev->ai->delta, ev->ai->delta_len, (double)now_ms());
+            tokrate_push(&u->tokrate, ev->ai->delta, ev->ai->delta_len, ev->ai->type == AI_EV_THINKING_DELTA, (double)now_ms());
         } else if (ev->type == AGENT_EV_MESSAGE_END) {
             const json_t *dur = json_get(ev->message, "duration");
             double end = json_is_num(dur) ? json_get_num(ev->message, "timestamp", 0) + json_get_num(ev->message, "duration", 0)
