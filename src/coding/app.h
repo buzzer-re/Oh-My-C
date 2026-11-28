@@ -211,6 +211,11 @@ struct app {
     char *(*result_filter)(void *ud, const char *tool_name, const char *text);
     void (*result_filter_release)(void *ud, char *text);
     void *result_filter_ud;
+    /* exit diagnostics (restore.c, omp AgentSession #recordSessionExit): one `session_exit` record per app; a turn the
+     * process shutdown cut off (a running subagent) records a process exit; `spawner` is the app that created this
+     * subagent (borrowed, cleared when that app goes; postmortem.c's live list) */
+    bool exit_recorded, exit_cutoff;
+    struct app *spawner;
     pthread_mutex_t mu;
 };
 

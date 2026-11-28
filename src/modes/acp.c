@@ -4,6 +4,7 @@
  * while the stdin reader keeps dispatching (cancel, steering, client responses). */
 #define _GNU_SOURCE /* memmem, strcasestr, vasprintf: glibc before 2.38 declares them only with it */
 #include "tools/jobtext.h"
+#include "coding/postmortem.h"
 #include "coding/skilldesc.h"
 #include "coding/slashcmd.h"
 #include "coding/xdnotice.h"
@@ -3133,6 +3134,8 @@ int run_acp_mode(const app_opts_t *base) {
     pthread_mutex_init(&a.mu, NULL);
     pthread_cond_init(&a.cv, NULL);
     a.base = base;
+    /* postmortem: a termination signal records each live session's exit and ends the process (no teardown runs) */
+    postmortem_install(NULL, NULL, false);
     if (isatty(0))
         fprintf(stderr, "omc acp: ACP server speaking JSON-RPC over stdio.\nThis command is meant to be spawned by an ACP client "
                         "(e.g. Zed's \"agent_servers\" config), not run directly.\nWaiting for protocol frames on stdin.\n");

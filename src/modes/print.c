@@ -2,6 +2,8 @@
 #include "modes.h"
 #include "coding/costgate.h"
 #include "coding/guards.h"
+#include "coding/postmortem.h"
+#include "coding/restore.h"
 #include "mcp/mcp.h"
 #include "tools/tools.h"
 #include "tui/ansi.h"
@@ -154,8 +156,17 @@ static json_t *mcp_readiness(app_t *a) {
     return out;
 }
 
+/* the "print-mode-session" postmortem callback: dispose with the signal's reason, which stops the turn (the host's
+ * SIGTERM / SIGHUP cut it off: cutsTurnOff labels it interrupted, so `omc --restore` goes on with it) */
+static void print_teardown(void *ud, int sig) {
+    app_t *a = ud;
+    if (sig == SIGTERM || sig == SIGHUP) agent_abort_reason(a->agent, INTERRUPTED_TURN_ERROR);
+    app_abort(a);
+}
+
 int run_print_mode(app_t *a, const print_opts_t *o) {
     text_ud_t tu = {.print_thoughts = o->print_thoughts};
+    postmortem_install(print_teardown, a, true);
     /* plan.defaultOnStartup needs a review surface; the headless plan flow is --plan-yolo */
     if (!a->plan_mode && !a->plan_yolo_target && app_plan_should_start(a))
         fputs("Note: plan.defaultOnStartup is ignored in print mode (no interactive surface to review the plan). Use "
@@ -194,10 +205,13 @@ int run_print_mode(app_t *a, const print_opts_t *o) {
             wrote_working = true;
         }
         /* session.prompt: MCP prompt / file / template commands expand (skill commands do not run here) */
+        if (postmortem_signal()) break;
         char *x = app_expand_input(a, o->messages.v[i], true);
         if (!x) continue;
         int prc = app_prompt(a, x, i == 0 && json_len(o->initial_images) ? json_clone(o->initial_images) : NULL);
         free(x);
+        /* a signal's teardown owns the exit (130/143/129): the aborted turn is not reported as a failure */
+        if (postmortem_signal()) break;
         if (prc == APP_PROMPT_REFUSED) { /* session.prompt rejected: the run fails with no turn to report */
             if (a->prompt_refusal) fprintf(stderr, "%s\n", a->prompt_refusal);
             rc = 1;
@@ -212,11 +226,16 @@ int run_print_mode(app_t *a, const print_opts_t *o) {
             char *cont = app_after_run(a, run, prev, "print", &ctype);
             json_free(run);
             if (!cont) break;
+            if (postmortem_signal()) {
+                free(cont);
+                break;
+            }
             before = json_len(a->agent->messages);
             prev = ctype;
             app_prompt_hidden(a, cont, ctype);
             free(cont);
         }
+        if (postmortem_signal()) break;
         /* a request refused by the cost cap ends the run short of an answer: the refusal is the outcome (exit 3) */
         if (costgate_take_refusal(a)) {
             rc = 3;
@@ -231,6 +250,10 @@ int run_print_mode(app_t *a, const print_opts_t *o) {
             rc = 1;
             break;
         }
+    }
+    if (postmortem_signal()) {
+        json_free(unavailable);
+        return 128 + postmortem_signal();
     }
     /* a run with no model turn still reports strict unreadiness */
     if (strict && !unavailable) unavailable = mcp_readiness(a);

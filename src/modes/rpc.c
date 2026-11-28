@@ -1,6 +1,7 @@
 /* rpc mode: JSONL commands on stdin, responses + agent events on stdout (omp RPC protocol subset). */
 #include "modes.h"
 #include "coding/compaction.h"
+#include "coding/postmortem.h"
 #include "coding/agents.h"
 #include "coding/modelctl.h"
 #include "coding/btw.h"
@@ -4290,6 +4291,8 @@ void rpc_detach(rpc_t *r) {
 }
 
 int run_rpc_mode(app_t *a) {
+    /* postmortem: a termination signal records each live session's exit and ends the process (no teardown runs) */
+    postmortem_install(NULL, NULL, false);
     g_out_failed = 0;
     rpc_t *r = rpc_attach(a, NULL, NULL);
     sb_t line = SB_INIT;

@@ -6,6 +6,7 @@
 
 #include "ai/ai.h"
 #include "coding/app.h"
+#include "coding/postmortem.h"
 #include "coding/modelctl.h"
 #include "coding/costgate.h"
 #include "coding/skilldesc.h"
@@ -1042,6 +1043,7 @@ static int launch_run(launch_args_t *A, bool force_acp) {
 out2:
     if (app) app_free(app);
     app = NULL;
+    rc = postmortem_done(rc); /* a signal's teardown is over: its recovery hints, exit 128 + the signal */
     strvec_free(&add_dirs);
     {
         char *resume = NULL;
