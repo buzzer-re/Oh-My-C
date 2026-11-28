@@ -704,6 +704,16 @@ check "jobs intent" "jobs intent ok"  python3 -I "$ROOT/tests/e2e/jobs_intent.py
 # lsp: payload "null" stays JSON null; reload restarts rust-analyzer when a new crate appeared
 check "lsp sync" "lsp sync ok"  python3 -I "$ROOT/tests/e2e/lsp_sync.py" "$B" "$T/req.jsonl" "$T/agent/models.yml" "$T/ls"
 check "lsp reload" "lsp reload ok"  python3 -I "$ROOT/tests/e2e/lsp_reload.py" "$B" "$T/req.jsonl" "$T/agent/models.yml" "$T/lr"
+# a server that never reports $/progress counts as loaded 2 s after its first opened document, not at the 15 s
+# fallback (omp 4f6df4feec, f3c925b4da): the fake rust-analyzer reports none
+mkdir -p lsl/src && printf '[package]\nname = "a"\nversion = "0.1.0"\n' > lsl/Cargo.toml && printf 'pub fn a() {}\n' > lsl/src/a.rs
+printf 'lsp:\n  enabled: true\n' > "$T/agent/config.yml"
+LSL_T=$SECONDS
+LSL_OUT=$(cd lsl && PATH="$ROOT/tests/e2e/bin-lsp:$PATH" timeout 30 "$B" --model mock/mock-1 --no-session -p "$(tc lsp '{"action":"hover","file":"src/a.rs","line":1,"symbol":"a"}')" </dev/null 2>&1)
+(( SECONDS - LSL_T < 10 )) || LSL_OUT="slow: $((SECONDS - LSL_T)) s"
+check "lsp silent load" "Tool said: No hover information"  echo "$LSL_OUT"
+rm -f "$T/agent/config.yml"
+rm -rf lsl
 # automatic session title (interactive only, like omp's autoTitle): fork side request returns a card title
 : > "$T/req.jsonl"
 check "print no title"  "0"  bash -c "env -u OMC_NO_TITLE '$B' --model mock/mock-1 -p 'bash:echo untitled' >/dev/null; grep -c '<title-request>' '$T/req.jsonl'"

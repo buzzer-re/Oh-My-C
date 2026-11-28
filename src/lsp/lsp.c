@@ -38,6 +38,12 @@
 #define REFERENCES_RETRY_DELAY_MS 250
 #define DIAGNOSTIC_MESSAGE_LIMIT 50
 #define PROJECT_LOAD_TIMEOUT_MS 15000
+/* How long a server may stay silent after its first opened document before its project load counts as done (omp
+ * 4f6df4feec, f3c925b4da): servers that report loads begin `$/progress` almost at once after that trigger (gopls,
+ * rust-analyzer, `tsc --lsp`); pyright, ty, ruff and typescript-language-server never report it, so every first
+ * project-aware wait on them ran into the fallback. Not anchored at `initialized`: tsc and clangd load only once a
+ * file is open. */
+#define PROJECT_LOAD_NO_PROGRESS_MS 2000
 #define MAX_RENAME_PAIRS 1000
 #define WRITETHROUGH_DIAGNOSTICS_WAIT_MS 3000
 
@@ -85,6 +91,10 @@ typedef struct lsp_client {
     json_t *progress;      /* active progress tokens */
     bool project_loaded;
     int64_t project_deadline;
+    /* a `$/progress` began once: the load ends only through progress (or the fallback) */
+    bool progress_seen;
+    /* end of the silent project-load window started by the first opened document (0: none yet) */
+    int64_t silent_until;
     int64_t started_at;
     VEC(openf_t) open;
     json_t *idle_closed; /* path -> version of documents closed for reopen */
@@ -740,7 +750,10 @@ static void handle_notification(lsp_client_t *c, const char *method, json_t *par
         if (!tok || !kind) return;
         char *t = js_string(tok);
         pthread_mutex_lock(&c->mu);
-        if (!strcmp(kind, "begin")) json_set_bool(c->progress, t, true);
+        if (!strcmp(kind, "begin")) {
+            json_set_bool(c->progress, t, true);
+            c->progress_seen = true;
+        }
         else if (!strcmp(kind, "end")) {
             json_del(c->progress, t);
             if (!json_len(c->progress)) c->project_loaded = true;
@@ -1376,6 +1389,8 @@ static void track_opened(lsp_client_t *c, const char *uri, const char *lang, int
     free(key);
     openf_t o = {xstrdup(uri), xstrdup(lang), version, text_hash(text, n), reopened ? mono_ms() : 0, mono_ms()};
     vec_push(&c->open, o);
+    if (!__atomic_load_n(&c->silent_until, __ATOMIC_ACQUIRE))
+        __atomic_store_n(&c->silent_until, mono_ms() + PROJECT_LOAD_NO_PROGRESS_MS, __ATOMIC_RELEASE);
 }
 
 static void send_did_open(lsp_client_t *c, const char *uri, const char *lang, int64_t version, const char *text) {
@@ -1663,6 +1678,11 @@ static bool budget_expired(const budget_t *bg) {
 static void wait_project_loaded(lsp_client_t *c, const budget_t *bg) {
     pthread_mutex_lock(&c->mu);
     while (!c->project_loaded && c->alive && mono_ms() < c->project_deadline && !budget_expired(bg)) {
+        int64_t silent_until = __atomic_load_n(&c->silent_until, __ATOMIC_ACQUIRE);
+        if (!c->progress_seen && silent_until && mono_ms() >= silent_until) {
+            c->project_loaded = true; /* a server that never reports progress */
+            break;
+        }
         struct timespec ts;
         clock_gettime(CLOCK_REALTIME, &ts);
         ts.tv_nsec += 20000000;
