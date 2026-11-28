@@ -321,6 +321,16 @@ subs=[r for r in rs if any("# Step 1 of 2" in json.dumps(m) for m in r["messages
 s2=bool(subs) and any(m.get("role")=="user" and json.dumps(m).find("# Step 2 of 2\\nsecond stage\\nLast step") >= 0 for m in subs[-1]["messages"])
 rep=any("Finished a step; the next one is underway" in json.dumps(m) for r in main for m in r["messages"])
 print("steps schema %s, step 2 %s, report %s" % ("steps" in json.dumps(task), s2, rep))' "$T/req.jsonl"
+# a lone step goes out verbatim: no `Complete assignment thoroughly:` wrapper, no `# Step 1 of 1` framing (omp 1a910940b0)
+LONE='calls:'$(python3 -I -c 'import json; print(json.dumps([["task",{"context":"ctx","tasks":[{"steps":["only stage\r\nline two"]}]}],["wait",{}]]))')
+: > "$T/req.jsonl"; OMC_CODING_AGENT_DIR="$T/steps" timeout 120 "$B" --model mock/mock-1 --no-session -p "$LONE" </dev/null >/dev/null 2>&1
+check "task lone step" "lone verbatim True" python3 -I -c '
+import json,sys
+rs=[json.loads(l) for l in open(sys.argv[1])]
+def blocks(m):
+    c=m.get("content"); return [c] if isinstance(c,str) else [b.get("text","") for b in c or []]
+users=[t for r in rs for m in r["messages"] if m.get("role")=="user" for t in blocks(m)]
+print("lone verbatim %s" % ("only stage\nline two" in users and not any("Step 1 of 1" in u for u in users)))' "$T/req.jsonl"
 # task.file is gone; a task item takes `task` or `steps` (omp 02e8cb9939)
 "$B" --model mock/mock-1 --no-session -p 'call:task:{"context":"c","tasks":[{"task":"a","steps":["x"]}]}' >/dev/null 2>&1 </dev/null
 check "task or steps"  'Task 1 takes `task` or `steps`, not both.'  python3 -I -c "$LASTMSG" "$T/req.jsonl"

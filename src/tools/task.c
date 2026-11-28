@@ -257,7 +257,8 @@ static spawn_spec_t spec_of(const json_t *t, const char *context) {
                          .task = json_get_str(t, "task"),
                          .context = context,
                          .model = blank_model(json_get(t, "model")) ? NULL : json_get(t, "model"),
-                         .steps = json_get_arr(t, "\x01stepPrompts")};
+                         .steps = json_get_arr(t, "\x01stepPrompts"),
+                         .verbatim = json_get_bool(t, "\x01verbatim", false)};
     return spec;
 }
 
@@ -346,7 +347,11 @@ static json_t *normalize_task_items(const json_t *tasks) {
     json_arr_foreach(tasks, i, t) {
         json_t *c = json_clone(t);
         const json_t *steps = json_get_arr(t, "steps");
-        if (steps && !json_get(t, "task")) {
+        if (steps && json_len(steps) == 1 && !json_get(t, "task")) {
+            /* a lone step is its own brief and goes out verbatim, without step framing or the assignment wrapper */
+            json_set(c, "task", json_str_own(step_text(json_sv(json_at(steps, 0)))));
+            json_set_bool(c, "\x01verbatim", true);
+        } else if (steps && !json_get(t, "task")) {
             char *brief = render_steps_brief(steps);
             json_set_str(c, "task", brief);
             free(brief);
@@ -519,7 +524,7 @@ static int task_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
             const char *agent = json_get_str(t, "agent") ? json_get_str(t, "agent") : "task";
             const char *src = json_get_str(json_get(defs, agent), "source");
             char *assign = str_trim(json_get_str(t, "task") ? json_get_str(t, "task") : "");
-            char *up = tool_subagent_user_prompt(assign);
+            char *up = json_get_bool(t, "\x01verbatim", false) ? xstrdup(assign) : tool_subagent_user_prompt(assign);
             json_set_int(p, "index", (int64_t)i);
             json_set_str(p, "id", json_get_str(t, "name") ? json_get_str(t, "name") : agent);
             json_set_str(p, "agent", agent);

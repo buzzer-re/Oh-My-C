@@ -932,6 +932,7 @@ typedef struct {
     aref_t *ref;
     char *agent, *task, *context, *model;
     json_t *steps; /* task.steps prompts (owned), NULL without steps */
+    bool verbatim; /* a lone step: sent as written */
 } spawn_t;
 
 static void spawn_free(void *p) {
@@ -1088,8 +1089,8 @@ static char *task_body_run(bgjob_t *job, void *ud, bool *failed) {
         free(err);
         return s;
     }
-    /* a stepped spawn starts on its first step prompt; the rest follow it */
-    char *up = tool_subagent_user_prompt(sp->steps ? json_sv(json_at(sp->steps, 0)) : sp->task);
+    /* a stepped spawn starts on its first step prompt; the rest follow it. A lone step goes out verbatim */
+    char *up = sp->verbatim ? xstrdup(sp->task) : tool_subagent_user_prompt(sp->steps ? json_sv(json_at(sp->steps, 0)) : sp->task);
     job_set_output(job, "running");
     pthread_mutex_lock(&g_mu);
     task_card_t *card = card_retain(r->card);
@@ -1192,7 +1193,7 @@ static aref_t *new_ref(tool_env_t *env, const spawn_spec_t *spec, char **err) {
         pthread_mutex_unlock(&spec->card->mu);
     }
     if (!r->progress) {
-        char *up = tool_subagent_user_prompt(spec->task);
+        char *up = spec->verbatim ? xstrdup(spec->task ? spec->task : "") : tool_subagent_user_prompt(spec->task);
         r->progress = progress_new_locked(r, up, spec->task);
         json_set_str(r->progress, "status", "pending");
         free(up);
@@ -1226,6 +1227,7 @@ static spawn_t *make_spawn(tool_env_t *env, const spawn_spec_t *spec, aref_t *r)
     sp->agent = xstrdup(spec->agent);
     sp->task = xstrdup(spec->task ? spec->task : "");
     sp->steps = json_len(spec->steps) ? json_clone(spec->steps) : NULL;
+    sp->verbatim = spec->verbatim;
     sp->context = spec->context ? xstrdup(spec->context) : NULL;
     sp->model = model_of(spec->model);
     return sp;

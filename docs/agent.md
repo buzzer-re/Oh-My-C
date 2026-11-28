@@ -612,7 +612,8 @@ tools are exclusive and mountable as bash tool commands.
   assignment, each later one is sent once the child delivered the previous one with a clean final message, whose text
   reaches the spawner as an IRC progress note (`subagent-step-report.md`). The last prompt's result is the spawn's;
   `task-steps` custom entries record the prompts and how many went out. omc has no `--restore` of subagents, so they
-  are written but not read back.
+  are written but not read back. A lone step is its own brief and goes out verbatim (trimmed, CRLF as LF), without
+  the assignment wrapper or step framing.
 - **Spawning** (`coding/agents.c`, the process-wide agent registry, port of `AgentRegistry` plus the
   IRC bus): `task` creates child `app_t`s via `app_subagent_new()`. Children share the parent's MCP,
   LSP and artifact store, run at most `task.maxRecursionDepth` deep, and use the `task` model role
