@@ -530,6 +530,7 @@ static void worker_done(void *ud) {
         g_fork_pending = false;
         fork_now(u);
     }
+    tc_rewind_settled(u);
     iq_flush_deferred(u);
     plan_exec_resume(u);
     /* deferred `!cmd` results, a pending /compact, queued input left behind by an interrupted run */

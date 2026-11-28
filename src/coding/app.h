@@ -350,7 +350,7 @@ void app_record_python(app_t *a, const json_t *result);
 /* apply the steeringMode / followUpMode / interruptMode settings to the agent */
 void app_sync_queue_modes(app_t *a);
 int app_switch_session(app_t *a, const char *path, char **err);
-int app_fork_from(app_t *a, const char *entry_id, char **err);
+int app_fork_from(app_t *a, const char *entry_id, char **err); /* entry NULL: the whole branch; "": an empty fork */
 /* /btw branch: fork the session at `leaf_id` (which must still be the leaf of `session_id`) and append the side
  * question and its answer (branchFromBtw). 0, or -1 + *err (owned). */
 /* AgentSession.navigateTree: move the leaf to `target_id` in the same session file. A user request
@@ -401,6 +401,8 @@ bool app_ephemeral_max_tokens_preserves_request(app_t *a);
 json_t *app_ephemeral_turn(app_t *a, const app_ephemeral_t *e, char **reply, char **err);
 char *app_dedupe_ephemeral_reply(const char *text, size_t max_bytes); /* owned */
 int app_branch_to(app_t *a, const char *entry_id);  /* move the session leaf and reload context */
+/* rewind by branching into a new session file (user request: before it, draft = its text; else through it) */
+int app_rewind_branch(app_t *a, const char *entry_id, char **draft, bool *user_target, char **err);
 int app_clear_context(app_t *a);                    /* reset boundary: empty context, same session */
 /* AgentSession.freshSession: rotate the provider session id and drop provider stream state; -1 while streaming,
  * else the number of provider states pruned */

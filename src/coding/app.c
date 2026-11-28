@@ -4350,6 +4350,41 @@ int app_fork_from(app_t *a, const char *entry_id, char **err) {
     return 0;
 }
 
+/* the rewind selector's pick (selector-controller #rewindFromTranscript, omp c1ae78e924): the session moves onto a new
+ * file holding the conversation up to the pick and the file it leaves stays unchanged. A user request branches before
+ * itself (AgentSession.branch: its text comes back as the draft, *user_target set); any other entry branches through
+ * itself (AgentSession.fork). */
+int app_rewind_branch(app_t *a, const char *entry_id, char **draft, bool *user_target, char **err) {
+    *draft = NULL;
+    *user_target = false;
+    *err = NULL;
+    const json_t *target = a->session ? session_get(a->session, entry_id) : NULL;
+    if (!target) {
+        *err = xasprintf("Entry %s not found", entry_id ? entry_id : "");
+        return -1;
+    }
+    if (agent_is_running(a->agent)) {
+        *err = xstrdup("Cannot branch the session while the agent is running.");
+        return -1;
+    }
+    if (!is_user_request_entry(target)) return app_fork_from(a, entry_id, err);
+    const char *t = json_get_str(target, "type");
+    const json_t *m = str_eq(t, "message") ? json_get(target, "message") : target;
+    char *text = content_text(json_get(m, "content"));
+    const char *parent = json_get_str(target, "parentId");
+    char *pid = parent ? xstrdup(parent) : NULL;
+    /* the first prompt: a new empty session (newSession with the source as parent), keeping the title */
+    int rc = app_fork_from(a, pid ? pid : "", err);
+    free(pid);
+    if (rc != 0) {
+        free(text);
+        return rc;
+    }
+    *draft = text;
+    *user_target = true;
+    return 0;
+}
+
 /* AgentSession.branchFromBtw: a new session file forked at `leaf_id` holding the /btw question and its answer */
 int app_branch_from_btw(app_t *a, const char *question, const json_t *images, const json_t *assistant,
                         const char *leaf_id, const char *session_id_, char **err) {

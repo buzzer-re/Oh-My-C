@@ -142,7 +142,7 @@ bool session_message_is_user(const json_t *m);
 json_t *session_compaction_payload(const json_t *compaction, bool *openai_history);
 void session_context_free(session_context_t *c);
 
-/* new branch file containing only root..leaf path */
+/* new branch file containing only root..leaf path (leaf NULL: the current leaf; "": an empty session) */
 session_t *session_fork(const session_t *s, const char *leaf_id, const char *session_dir);
 
 /* multi-root workspace: header.additionalDirectories, the roots beyond cwd (session-workspace.ts) */

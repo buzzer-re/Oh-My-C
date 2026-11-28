@@ -1135,7 +1135,7 @@ session_t *session_fork(const session_t *s, const char *leaf_id, const char *ses
     strvec_t roots = session_additional_dirs(s);
     session_set_additional_dirs(n, &roots);
     strvec_free(&roots);
-    json_t *path = session_path_to(s, leaf_id ? leaf_id : s->leaf_id);
+    json_t *path = session_path_to(s, leaf_id ? leaf_id : s->leaf_id); /* "" names no entry: an empty fork */
     session_unlock(s);
     json_t *e;
     json_arr_foreach(path, i, e) {
