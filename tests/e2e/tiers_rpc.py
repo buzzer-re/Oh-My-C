@@ -3,11 +3,13 @@
 and the /fast, /slow, /extended-context slash commands as prompts) and print one normalized line per response or
 command output, so omp and omc can be diffed; tests/e2e/run.sh compares omc with tests/e2e/tiers_rpc.expected
 (recorded from omp v18.14.2 on openai/gpt-5.2).
-  tiers_rpc.py <binary>"""
+  tiers_rpc.py <binary>
+  tiers_rpc.py <binary> --model <tier-less model>: only /fast off, /fast, /fast on (each reports unavailability)"""
 import json, subprocess, sys, threading, time, queue
 
 binary = sys.argv[1]
-p = subprocess.Popen([binary, "--mode", "rpc"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+extra = sys.argv[2:]
+p = subprocess.Popen([binary, "--mode", "rpc", *extra], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
 q = queue.Queue()
 
 
@@ -52,7 +54,7 @@ def text(msg):
 
 
 n = 0
-for cmd in [
+for cmd in [] if extra else [
     {"type": "set_fast_mode", "enabled": True},
     {"type": "set_fast_mode", "enabled": False},
     {"type": "set_slow_mode", "enabled": "yes"},
@@ -65,8 +67,9 @@ for cmd in [
     cmd["id"] = str(n)
     for r in send(cmd):
         print(json.dumps({k: r.get(k) for k in ("command", "success", "data", "error")}, sort_keys=True), flush=True)
-for text_cmd in ["/fast status", "/fast on", "/fast", "/fast bogus", "/slow status", "/slow on", "/slow", "/extended-context status",
-                 "/extended-context on", "/extended-context off"]:
+for text_cmd in ["/fast off", "/fast", "/fast on"] if extra else [
+        "/fast status", "/fast on", "/fast", "/fast bogus", "/slow status", "/slow on", "/slow", "/extended-context status",
+        "/extended-context on", "/extended-context off"]:
     n += 1
     for m in send({"id": str(n), "type": "prompt", "message": text_cmd}):
         t = m.get("type")
