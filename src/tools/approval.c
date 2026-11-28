@@ -505,12 +505,7 @@ static void edit_inspect_mode(const approval_call_t *c, const char *mode, edit_i
     } else if (!strcmp(mode, "magic")) { /* the payload names its files itself */
         if (input) magic_edit_paths(input, &x->paths);
     } else if (!strcmp(mode, "sloppy")) {
-        sloppy_sections_t secs = {0};
-        char *err = NULL;
-        if (input && sloppy_split_sections(input, &secs, &err))
-            for (size_t i = 0; i < secs.n; i++) strvec_push(&x->paths, secs.v[i].path);
-        free(err);
-        sloppy_sections_free(&secs);
+        if (input) sloppy_inspect_paths(input, &x->paths);
     } else {
         inspect_hashline(input ? input : "", x);
     }

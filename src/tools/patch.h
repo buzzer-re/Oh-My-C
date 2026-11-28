@@ -87,6 +87,20 @@ typedef VEC(sloppy_section_t) sloppy_sections_t;
 /* split a payload into per-file sections; false + *err (owned, parse error) on malformed input */
 bool sloppy_split_sections(const char *input, sloppy_sections_t *out, char **err);
 void sloppy_sections_free(sloppy_sections_t *s);
+/* update-only foreign patches (omp modes/sloppy/update_patch.rs): `*** Update File: path` sections of bare `@@` hunks,
+ * each placed exactly once against the original file */
+typedef struct {
+    char *path;
+    strvec_t rows; /* complete hunk rows, `@@` separators and diff prefixes included */
+} sloppy_update_t;
+typedef VEC(sloppy_update_t) sloppy_updates_t;
+/* -1: not an update-only patch (sloppy parses it); 0: *out filled; 1: *err (owned) is a parse error */
+int sloppy_update_parse(const char *input, sloppy_updates_t *out, char **err);
+/* the file text with `u` applied (owned), or NULL with *err (owned, an apply error) */
+char *sloppy_update_apply(const sloppy_update_t *u, const char *text, char **err);
+void sloppy_updates_free(sloppy_updates_t *u);
+/* the files a sloppy payload names, for approval inspection (an update patch's targets, else its sections') */
+void sloppy_inspect_paths(const char *input, strvec_t *paths);
 /* apply one section body to LF text, rejecting failing operations alone:
  * SLOPPY_CHANGED: *out_text (owned) is the new text, *err (owned, may be NULL) the rejected operations' failures;
  * SLOPPY_UNCHANGED: nothing changed, *err (owned) says why (every operation rejected, or a no-op);
