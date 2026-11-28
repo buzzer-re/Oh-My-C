@@ -16,6 +16,7 @@ typedef struct {
     const char *model;          /* --model pattern (may include :effort) */
     const char *provider;       /* --provider */
     const char *api_key;        /* --api-key */
+    const char *api_key_provider; /* ACP: the provider the --api-key is bound to (launch model or launch scope) */
     const char *thinking;       /* --thinking */
     const char *scope_thinking; /* main.ts startScoped: the --models entry the session starts on has an explicit level and
                                  * neither --thinking nor the --model selector names one; seeds the session's thinking,

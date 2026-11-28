@@ -760,6 +760,12 @@ if [ -x "$ROOT/build/examples/embed" ]; then
     check "lib result filter"  "hello from the host app, [redacted]"  env EMBED_REDACT=Ada "$ROOT/build/examples/embed" 'call:greet:{"name":"Ada"}' mock/mock-1
     check "lib filter builtin" "Tool said: [redacted] and [redacted]"  env EMBED_REDACT=Ada "$ROOT/build/examples/embed" 'bash:echo Ada and Ada' mock/mock-1
 fi
+# ACP --api-key without a launch model: the launch scope names its provider (omp b0d9551f7d, e1e34b825f)
+printf 'enabledModels:\n  - mock/mock-1\n  - mock/mock-2\n' > "$T/acp-one.yml"
+printf 'enabledModels:\n  - openai/gpt-5.2\n  - anthropic/claude-opus-4-6\n' > "$T/acp-two.yml"
+check "acp api-key no scope" "--api-key requires a model to be specified via --model, --provider/--model, or --models"  "$B" --mode acp --api-key k
+check "acp api-key one provider" "rc=0"  bash -c "'$B' --mode acp --api-key k --config '$T/acp-one.yml' </dev/null >/dev/null 2>&1; echo rc=\$?"
+check "acp api-key two providers" "--api-key requires exactly one enabled provider in the launch scope"  env -u OPENAI_API_KEY -u ANTHROPIC_API_KEY "$B" --mode acp --api-key k --config "$T/acp-two.yml"
 # ACP (Agent Client Protocol): permission request answered by the test client
 check "acp prompt"     "tool_call_update completed acp-ok"  python3 -I "$ROOT/tests/e2e/acp_client.py" "$B" "bash:echo acp-ok"
 check "acp reject"     "tool_call_update failed Tool call rejected by user (bash)"  python3 -I "$ROOT/tests/e2e/acp_client.py" "$B" "bash:echo no" reject_once

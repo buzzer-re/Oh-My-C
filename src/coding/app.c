@@ -2288,6 +2288,12 @@ app_t *app_create(const app_opts_t *o, char **err) {
                 if (!strcmp(catalog_at(i)->provider, o->provider)) a->model = catalog_at(i);
         }
     }
+    if (o->api_key && o->api_key_provider && a->model && strcmp(a->model->provider, o->api_key_provider)) {
+        /* createAcpSessionFactory bindApiKey: never copy one CLI key to a second provider (omp b0d9551f7d) */
+        *err = xasprintf("--api-key is bound to %s, not %s", o->api_key_provider, a->model->provider);
+        app_free(a);
+        return NULL;
+    }
     if (o->api_key && (a->model || o->provider)) auth_set_runtime_key(a->model ? a->model->provider : o->provider, o->api_key);
     a->auto_resolved = -1;
     if (o->thinking) {
