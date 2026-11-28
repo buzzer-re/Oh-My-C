@@ -500,8 +500,9 @@ static void on_agent_event(void *ud, const agent_event_t *ev) {
             /* provider-refusal.ts: a classifier-refused turn never becomes a session message (replaying it feeds the
              * classifier its own verdict); a provider_refusal custom entry keeps it inspectable, out of context */
             if (a->session) session_append_custom(a->session, "provider_refusal", provider_refusal_data(ev->message));
-        } else if (prewalk_is_plan_nudge(ev->message)) {
-            /* one-run instruction: never returns from persisted history */
+        } else if (prewalk_is_plan_nudge(ev->message) || str_eq(ctype, "plan-mode-context")) {
+            /* one-run instructions never return from persisted history: the prewalk nudge, and the plan mode rules
+             * (rebuilt per prompt only while plan mode is on) */
         } else if (role && a->session && ctype && (str_eq(role, "user") || str_eq(role, "developer"))) {
             /* hidden steering (goal context, continuations, budget limits, guard notices) persists as custom_message
              * like omp */
@@ -2107,27 +2108,6 @@ void app_rebuild_system_prompt(app_t *a) {
     json_free(labels);
     json_free(refs);
     json_free(mounted);
-    if (a->plan_mode) {
-        json_t *pc = json_obj();
-        json_set_str(pc, "writeToolName", "write");
-        json_set_str(pc, "bashToolName", "bash");
-        json_set_bool(pc, "proposeIsCommand", toolcmd_transport_active(a->agent));
-        json_set_str(pc, "editToolName", "edit");
-        json_set_str(pc, "askToolName", "ask");
-        json_set_bool(pc, "askAvailable", agent_find_tool(a->agent, "ask") != NULL);
-        json_set_bool(pc, "taskAvailable", agent_find_tool(a->agent, "task") != NULL);
-        json_set_bool(pc, "scoutAvailable", agent_find_tool(a->agent, "task") != NULL);
-        json_set_bool(pc, "isHashlineEditMode", str_eq(a->env->edit_mode, "hashline"));
-        char *pabs = a->plan_file ? app_plan_path(a, a->plan_file) : NULL;
-        json_set_bool(pc, "planExists", pabs && fs_exists(pabs));
-        free(pabs);
-        if (a->plan_file) json_set_str(pc, "planFilePath", a->plan_file);
-        json_set_bool(pc, "reentry", a->plan_reentry);
-        char *pm = prompt_render("coding-agent/prompts/system/plan-mode-active.md", pc);
-        json_push_str(blocks, pm);
-        free(pm);
-        json_free(pc);
-    }
     /* toolCommandCatalogNames: the mounted commands count as delivered when block 0 carries the tool-command docs */
     const char *b0 = json_sv(json_at(blocks, 0));
     xdnotice_base_rebuilt(a, !a->sys_custom && b0 && *tc_docs && strstr(b0, tc_docs));
@@ -3886,6 +3866,8 @@ int app_prompt_ex(app_t *a, const char *text, json_t *images, json_t *notices) {
     json_t *msgs = json_arr();
     json_t *pr = app_plan_reference_message(a);
     if (pr) json_push(msgs, pr);
+    json_t *pm = app_plan_mode_message(a);
+    if (pm) json_push(msgs, pm);
     json_t *gm = app_goal_context_message(a);
     if (gm) json_push(msgs, gm);
     /* magic keywords: hidden user-attributed notices ride ahead of the prompt (and its attachment notices) */
@@ -4041,6 +4023,8 @@ int app_prompt_skill(app_t *a, json_t *msg) {
     json_t *msgs = json_arr();
     json_t *pr = app_plan_reference_message(a);
     if (pr) json_push(msgs, pr);
+    json_t *pm = app_plan_mode_message(a);
+    if (pm) json_push(msgs, pm);
     json_t *gm = app_goal_context_message(a);
     if (gm) json_push(msgs, gm);
     /* magic keywords read the skill's user args (#dispatchCustomPrompt) */

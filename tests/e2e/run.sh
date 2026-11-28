@@ -680,10 +680,23 @@ check "branch summary request" 'request "<conversation>\n\n\nAssistant: plain an
 # plan mode without a review surface: `propose` auto-approves (ACP-without-elicitation semantics)
 check "plan propose"   'Tool said: Plan approved at local://retry-plan.md. Plan mode exited; proceed with the implementation.' python3 -I "$ROOT/tests/e2e/plan_rpc.py" "$B" --plan-mode
 check "plan propose dispatch" '"toolCommands": [{"args": {"title": "retry"}, "exitCode": 0, "inner": {"planExists": true, "planFilePath": "local://retry-plan.md", "title": "retry"}, "mode": "execute", "tier": "read", "tool": "propose"}]' python3 -I "$ROOT/tests/e2e/plan_rpc.py" "$B" --plan-mode
+# the plan mode rules ride as a hidden per-prompt developer message (`plan-mode-context`), never in the system prompt,
+# never persisted, and leave live history once plan mode ends (omp c228352c6e)
+: > "$T/req.jsonl"; python3 -I "$ROOT/tests/e2e/plan_rpc.py" "$B" --plan-mode >/dev/null 2>&1 </dev/null
+check "plan context message" "first True system False last False persisted False"  python3 -I -c '
+import glob,json,os,sys
+rs=[json.loads(l) for l in open(sys.argv[1])]
+rs=[r for r in rs if r.get("tools")]
+has=lambda m: "Plan mode active." in json.dumps(m)
+first=any(m.get("role")!="system" and has(m) for m in rs[0]["messages"][1:])
+system=any(has(r["messages"][0]) for r in rs)
+last=any(has(m) for m in rs[-1]["messages"])
+f=max(glob.glob(sys.argv[2]+"/agent/sessions/*/*.jsonl"), key=os.path.getmtime)
+print("first %s system %s last %s persisted %s" % (first, system, last, "plan-mode-context" in open(f).read()))' "$T/req.jsonl" "$T"
 # omp 5fd26783af: the approval is recorded, so a resumed session trusts only an approved plan as its reference
 check "plan approval entry" '"mode":"none","data":{"approvedPlanFilePath":"local://retry-plan.md"}' bash -c 'grep -ho "\"mode\":\"none\",\"data\":{[^}]*}" $(ls -t "$0"/agent/sessions/*/*.jsonl | head -1)' "$T"
 check "plan propose off" 'No plan is awaiting approval' python3 -I "$ROOT/tests/e2e/plan_rpc.py" "$B"
-check "plan ends at new"  'plan new ok' python3 -I "$ROOT/tests/e2e/plan_new_rpc.py" "$B"
+check "plan ends at new"  'plan new ok' python3 -I "$ROOT/tests/e2e/plan_new_rpc.py" "$B" "$T/req.jsonl"
 # --plan-yolo: plan phase first, approved on the first propose, then implemented on the hand-off model
 check "plan yolo"      '"wallTimeNoticeEmitted": false} Plan approved. Implementing now with mock-1.' python3 -I "$ROOT/tests/e2e/plan_rpc.py" "$B" --plan-yolo --plan-yolo-into mock/mock-1
 check "plan yolo into" '--plan-yolo-into requires --plan-yolo' "$B" --model mock/mock-1 --plan-yolo-into mock/mock-1 -p hi

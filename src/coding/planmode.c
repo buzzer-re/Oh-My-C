@@ -371,6 +371,56 @@ static void install_propose(app_t *a) {
                                                : propose_auto;
 }
 
+/* #buildPlanModeMessage: the plan mode rules as a hidden custom message (`plan-mode-context`), injected with each prompt
+ * while plan mode is on; never persisted, dropped from live history when plan mode ends (omp c228352c6e) */
+json_t *app_plan_mode_message(app_t *a) {
+    if (!a->plan_mode) return NULL;
+    const char *state = a->plan_file ? a->plan_file : DEFAULT_PLAN_URL;
+    char *resolved = app_plan_path(a, state), *session_plan = app_plan_path(a, DEFAULT_PLAN_URL);
+    /* an internal URL names itself; a path to the session plan reads as local://PLAN.md */
+    bool url = strstr(state, "://") != NULL;
+    const char *display = url || !str_eq(resolved, session_plan) ? state : DEFAULT_PLAN_URL;
+    json_t *pc = json_obj();
+    json_set_str(pc, "planFilePath", display);
+    json_set_bool(pc, "planExists", resolved && fs_exists(resolved));
+    json_set_str(pc, "askToolName", "ask");
+    json_set_str(pc, "writeToolName", "write");
+    json_set_str(pc, "bashToolName", "bash");
+    json_set_bool(pc, "proposeIsCommand", toolcmd_transport_active(a->agent));
+    json_set_str(pc, "editToolName", "edit");
+    /* capability gates, not the visible surface: mounted tool commands stay callable */
+    json_set_bool(pc, "askAvailable", agent_find_tool(a->agent, "ask") != NULL);
+    json_set_bool(pc, "taskAvailable", agent_find_tool(a->agent, "task") != NULL);
+    json_set_bool(pc, "isHashlineEditMode", str_eq(a->env->edit_mode, "hashline"));
+    json_set_bool(pc, "reentry", a->plan_reentry);
+    json_set_bool(pc, "iterative", false);
+    json_set_bool(pc, "scoutAvailable", agent_find_tool(a->agent, "task") != NULL && tools_scout_available());
+    char *txt = prompt_render("coding-agent/prompts/system/plan-mode-active.md", pc);
+    json_free(pc);
+    free(resolved);
+    free(session_plan);
+    json_t *m = msg_developer_text(txt ? txt : "");
+    free(txt);
+    json_set_str(m, "customType", "plan-mode-context");
+    json_set_str(m, "attribution", "agent");
+    json_set_bool(m, "synthetic", true);
+    return m;
+}
+
+static bool is_plan_context(const json_t *m) { return str_eq(json_get_str(m, "customType"), "plan-mode-context"); }
+
+/* #dropModeContext: the mode's transient directive leaves live history, the steering and follow-up queues */
+static void drop_plan_context(app_t *a) {
+    agent_t *ag = a->agent;
+    if (!ag) return;
+    pthread_mutex_lock(&ag->mu);
+    json_t *lists[] = {ag->messages, ag->steering, ag->follow_up};
+    for (size_t l = 0; l < ARRAY_LEN(lists); l++)
+        for (size_t i = json_len(lists[l]); i-- > 0;)
+            if (is_plan_context(json_at(lists[l], i))) json_free(json_arr_remove(lists[l], i));
+    pthread_mutex_unlock(&ag->mu);
+}
+
 void app_enter_plan_mode(app_t *a, const char *plan_file, bool apply_model) {
     if (a->plan_mode) return;
     const char *pf = plan_file ? plan_file : a->plan_reference_path ? a->plan_reference_path : DEFAULT_PLAN_URL;
@@ -390,6 +440,11 @@ void app_enter_plan_mode(app_t *a, const char *plan_file, bool apply_model) {
     if (apply_model) app_plan_apply_model(a);
     append_mode_change(a, "plan", p);
     app_rebuild_system_prompt(a);
+    /* sendPlanModeContext({deliverAs: "steer"}): a running turn gets the rules now */
+    if (agent_is_running(a->agent)) {
+        json_t *m = app_plan_mode_message(a);
+        if (m) agent_steer(a->agent, m);
+    }
 }
 
 /* setModelTemporary: switch without touching settings (model_change role "temporary") */
@@ -466,6 +521,8 @@ void app_exit_plan_mode(app_t *a, bool paused) {
     a->plan_mode = false;
     a->plan_paused = paused;
     a->env->propose_plan = NULL;
+    /* the read-only rules stop applying: a stale copy in history would read as live (omp #20375) */
+    drop_plan_context(a);
     append_mode_change(a, paused ? "plan_paused" : "none", NULL);
     app_rebuild_system_prompt(a);
 }
@@ -609,6 +666,7 @@ static char *propose_auto(tool_env_t *env, const char *title, bool *is_error, js
     a->plan_reference_sent = false;
     a->plan_mode = false;
     a->env->propose_plan = NULL;
+    drop_plan_context(a);
     app_plan_record_approval(a, path);
     app_rebuild_system_prompt(a);
     char *aerr = NULL;
@@ -868,6 +926,7 @@ void app_exit_plan_mode_silently(app_t *a) {
     a->plan_mode = false;
     a->plan_paused = false;
     a->env->propose_plan = NULL;
+    drop_plan_context(a);
     app_rebuild_system_prompt(a);
 }
 
@@ -917,6 +976,7 @@ static char *propose_yolo(tool_env_t *env, const char *title, bool *is_error, js
     a->plan_yolo_armed = false;
     a->plan_yolo_done = true;
     a->env->propose_plan = NULL;
+    drop_plan_context(a);
     const ai_model_t *target = a->plan_yolo_target;
     a->plan_yolo_target = NULL;
     const ai_model_t *prev_model = a->model;

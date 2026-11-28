@@ -298,6 +298,7 @@ void app_plan_clear_transient(app_t *a);
 bool app_plan_should_start(app_t *a); /* plan.defaultOnStartup applies to this (fresh) session */
 void app_set_plan_reference(app_t *a, const char *path);
 json_t *app_plan_reference_message(app_t *a); /* hidden plan-mode-reference prompt once per rewrite, or NULL */
+json_t *app_plan_mode_message(app_t *a);      /* hidden plan-mode-context rules while plan mode is on, or NULL */
 char *app_plan_path(app_t *a, const char *url);  /* on-disk path (owned) */
 char *app_plan_read(app_t *a, const char *url);  /* owned content or NULL */
 int app_plan_write(app_t *a, const char *url, const char *content);

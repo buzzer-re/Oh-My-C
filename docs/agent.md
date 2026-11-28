@@ -385,8 +385,7 @@ templates with the result. The system prompt is a list of parts:
    name, and the append prompt (`--append-system-prompt` or `APPEND_SYSTEM.md`) composed after
    generated memory and auto-learn blocks (`user-append.md`);
 2. `project-prompt.md` (context files, cwd);
-3. `plan-mode-active.md` while plan mode is on;
-4. MCP server instructions.
+3. MCP server instructions.
 
 `app_rebuild_system_prompt()` re-renders it when tools, plan mode or memory change. The prompt is
 byte-stable across turns: the volatile date and cwd ride on user messages instead (below).
@@ -573,7 +572,12 @@ switches to the `plan` role model (restored on exit), then appends a `mode_chang
 replaced a model). Resuming re-enters the mode recorded by the last `mode_change` on the branch and takes the pre-plan
 model and level from it, so ending plan mode in the resumed session restores them (an identity that names no available
 model restores nothing; an `@upstream` one names its aggregator base); `/new` (and RPC `new_session`) ends plan mode,
-enabled or paused, and restores the pre-plan model before the new session records it. The system prompt gains `plan-mode-active.md`, and the `before_tool` hook
+enabled or paused, and restores the pre-plan model before the new session records it. Each prompt carries
+`plan-mode-active.md` as a hidden developer message (`plan-mode-context`, attribution `agent`, after the
+`plan-mode-reference` and before the goal context; `app_plan_mode_message`), steered into a running turn when plan mode
+starts mid-turn; it is never persisted, legacy persisted copies are left out of restored context, and every exit
+(`/plan` off or paused, approval, `--plan-yolo` hand-off, a session switch) drops it from live history and the queues
+(omp `#dropModeContext`). The `before_tool` hook
 enforces a read-only working tree:
 
 - `write` only to `local://…` (the plan is submitted with the `propose` command);
