@@ -197,6 +197,9 @@ const char **tool_bash_env_with(const strvec_t *extra);
 /* `export K='V' ...; ` putting `kv` in a session shell's environment for the run and what it starts (owned; "" when
  * empty) */
 char *tool_env_exports(const strvec_t *kv);
+/* repairHeredocContinuations: `cmd` without the stray `\` after `<<EOF &&` (`||`, `|`, `|&`), owned; NULL when nothing
+ * needs repair or the result does not parse (`bash -n`) */
+char *bash_repair_heredoc_continuations(const char *cmd);
 /* extractLeadingCdTarget: `cd <path> && rest` / `cd <path>; rest` → literal path, rest (owned) and *sep ('&' or ';') */
 bool bash_extract_leading_cd(const char *cmd, char **dir, char **rest, char *sep);
 /* truncate output to a byte/line budget keeping the tail; returns owned text + notice */

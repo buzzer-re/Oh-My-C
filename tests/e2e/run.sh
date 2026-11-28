@@ -72,6 +72,12 @@ check "bash cd root"   "Tool said: /"                     "$B" --model mock/mock
 check "bash reset notice" $'hi\n\n\nReset before the next call: cwd \u2192 '"$PWD"', set -e off.'  "$B" --model mock/mock-1 --no-session -p 'call:bash:{"command":"echo hi; cd /; set -e"}'
 check "bash reset errexit" $'x\n\n\nReset before the next call: set -e off.'  "$B" --model mock/mock-1 --no-session -p 'call:bash:{"command":"set -e; echo x"}'
 check "bash errexit off" 'Tool said: survived'  "$B" --model mock/mock-1 --no-session -p 'seq:[["bash",{"command":"set -e; echo x"}],["bash",{"command":"false; echo survived"}]]'
+# a stray `\` after `<<EOF &&` is dropped with a notice when the result parses (omp 362e328e68); `| \` whose repair
+# would not parse runs as written
+check "heredoc cont" $'Tool said: fix(js): x\nafter\n\n\nRan without the `\\` after `<<EOF &&`: a line continuation there makes the next line a command and starts the heredoc body after it. End such lines with the operator alone.'  "$B" --model mock/mock-1 --no-session -p 'call:bash:{"command":"cat <<'"'"'EOF'"'"' && \\\nfix(js): x\nEOF\necho after"}'
+HC_OUT=$(timeout 30 "$B" --model mock/mock-1 --no-session -p 'call:bash:{"command":"cat <<EOF | \\\ncat\nhi\nEOF"}' </dev/null 2>&1)
+[[ $HC_OUT == *"Ran without"* ]] && HC_OUT="unexpected notice"
+check "heredoc cont kept" "Tool said: hi"  echo "$HC_OUT"
 # bash `notify` (omp ab21189ab7): matching output of a background job arrives as an async-notify follow-up and ends a
 # blocked wait; a bad regex fails the call; cd targets the shell expands stay in the command (omp 25ba9cbe22)
 NOTIFYQ='import json,sys; r=[json.loads(l) for l in open(sys.argv[1])]; print("\n".join((m["content"] if isinstance(m["content"],str) else "".join(b.get("text","") for b in m["content"])) for m in r[-1]["messages"] if m["role"] in ("user","tool")))'

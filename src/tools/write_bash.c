@@ -937,6 +937,179 @@ static bool steer_queued(tool_ctx_t *ctx) {
 /* applyPatchShellInput (omp 04833e5623): the patch text of a Codex-style `apply_patch` shell call (`apply_patch <<'EOF'
  * … EOF`, `apply_patch '<patch>'`, `apply_patch "<patch>"`), taken literally. *is_call false when the command does not run
  * apply_patch; NULL with *is_call true for any other apply_patch command. Owned. */
+/* ---------- stray line continuations after heredoc operators (omp 362e328e68) ----------
+ * `cmd <<EOF && \` continues the line, so bash reads the body only after the next line, which runs as a command.
+ * Without the `\` the body starts on the next line and the operator still chains the command after the delimiter.
+ * The scan finds the first `\`-newline after `&&`, `||`, `|` or `|&` while a here-document waits for its body (outside
+ * subshells and substitutions); omc has no bash parser of its own, so real bash (`bash -n`) decides whether the
+ * repaired script parses. */
+
+/* offset of the first such `\` in s, or -1 */
+static ptrdiff_t heredoc_cont_at(const char *s) {
+    size_t n = strlen(s);
+    strvec_t pending = {0}; /* delimiters waiting for their bodies ("-" prefix: <<- strips tabs) */
+    int depth = 0;          /* (, $(, ${, ` nesting */
+    int last_op = 0;        /* the last token was && || | |& */
+    bool word_start = true;
+    ptrdiff_t hit = -1;
+    for (size_t i = 0; i < n && hit < 0;) {
+        char c = s[i];
+        if (c == '\\') {
+            if (i + 1 < n && s[i + 1] == '\n') {
+                if (pending.n && depth == 0 && last_op) hit = (ptrdiff_t)i;
+                i += 2;
+                continue;
+            }
+            last_op = 0;
+            word_start = false;
+            i += 2;
+            continue;
+        }
+        if (c == '\'' || (c == '$' && i + 1 < n && s[i + 1] == '\'')) {
+            bool ansi = c == '$';
+            i += ansi ? 2 : 1;
+            while (i < n && s[i] != '\'') i += ansi && s[i] == '\\' && i + 1 < n ? 2 : 1;
+            i++;
+            last_op = 0;
+            word_start = false;
+            continue;
+        }
+        if (c == '"') {
+            i++;
+            while (i < n && s[i] != '"') i += s[i] == '\\' && i + 1 < n ? 2 : 1;
+            i++;
+            last_op = 0;
+            word_start = false;
+            continue;
+        }
+        if (c == '#' && word_start) {
+            while (i < n && s[i] != '\n') i++;
+            continue;
+        }
+        if (c == '\n') {
+            i++;
+            last_op = 0;
+            word_start = true;
+            /* the bodies of the here-documents this line opened */
+            for (size_t d = 0; d < pending.n; d++) {
+                bool strip = pending.v[d][0] == '-';
+                const char *delim = pending.v[d] + 1;
+                while (i < n) {
+                    size_t e = i;
+                    while (e < n && s[e] != '\n') e++;
+                    size_t b = i;
+                    if (strip)
+                        while (b < e && s[b] == '\t') b++;
+                    bool end = e - b == strlen(delim) && !memcmp(s + b, delim, e - b);
+                    i = e < n ? e + 1 : e;
+                    if (end) break;
+                }
+            }
+            strvec_free(&pending);
+            continue;
+        }
+        if (c == ' ' || c == '\t') {
+            i++;
+            word_start = true;
+            continue;
+        }
+        if (c == '(' || (c == '$' && i + 1 < n && (s[i + 1] == '(' || s[i + 1] == '{'))) {
+            depth++;
+            i += c == '$' ? 2 : 1;
+            last_op = 0;
+            word_start = true;
+            continue;
+        }
+        if (c == ')' || (c == '}' && depth > 0)) {
+            if (depth > 0) depth--;
+            i++;
+            last_op = 0;
+            word_start = false;
+            continue;
+        }
+        if (c == '`') { /* a command substitution: skipped to its closing backtick */
+            i++;
+            while (i < n && s[i] != '`') i += s[i] == '\\' && i + 1 < n ? 2 : 1;
+            i++;
+            last_op = 0;
+            word_start = false;
+            continue;
+        }
+        if ((c == '&' && i + 1 < n && s[i + 1] == '&') || (c == '|' && i + 1 < n && (s[i + 1] == '|' || s[i + 1] == '&'))) {
+            i += 2;
+            last_op = 1;
+            word_start = true;
+            continue;
+        }
+        if (c == '|') {
+            i++;
+            last_op = 1;
+            word_start = true;
+            continue;
+        }
+        if (c == '<' && i + 1 < n && s[i + 1] == '<' && !(i + 2 < n && s[i + 2] == '<')) {
+            i += 2;
+            bool strip = i < n && s[i] == '-';
+            if (strip) i++;
+            while (i < n && (s[i] == ' ' || s[i] == '\t')) i++;
+            /* the delimiter word, quotes removed */
+            sb_t d = SB_INIT;
+            while (i < n && !strchr(" \t\n;&|<>()", s[i])) {
+                if (s[i] == '\'' || s[i] == '"') {
+                    char q = s[i++];
+                    while (i < n && s[i] != q) sb_putc(&d, s[i++]);
+                    i++;
+                } else if (s[i] == '\\' && i + 1 < n) {
+                    sb_putc(&d, s[i + 1]);
+                    i += 2;
+                } else sb_putc(&d, s[i++]);
+            }
+            if (d.len) strvec_push_own(&pending, xasprintf("%c%s", strip ? '-' : '+', d.s));
+            sb_free(&d);
+            last_op = 0;
+            word_start = false;
+            continue;
+        }
+        if (c == ';' || c == '&' || c == '<' || c == '>') word_start = true;
+        else word_start = false;
+        last_op = 0;
+        i++;
+    }
+    strvec_free(&pending);
+    return hit;
+}
+
+/* repairHeredocContinuations: `src` with each such `\` dropped (owned), or NULL when nothing needs repair or the result
+ * does not parse */
+char *bash_repair_heredoc_continuations(const char *src) {
+    if (!strstr(src, "<<") || !strstr(src, "\\\n")) return NULL;
+    char *fixed = NULL;
+    for (int guard = 0; guard < 256; guard++) { /* one repair per scan: a misread body desynchronizes the rest */
+        const char *cur = fixed ? fixed : src;
+        ptrdiff_t at = heredoc_cont_at(cur);
+        if (at < 0) break;
+        char *next = xasprintf("%.*s%s", (int)at, cur, cur + at + 1);
+        free(fixed);
+        fixed = next;
+    }
+    if (!fixed) return NULL;
+    const char *sh = proc_shell_path();
+    if (!str_ends(sh, "bash") && !str_ends(sh, "bash.exe")) {
+        free(fixed);
+        return NULL;
+    }
+    const char *argv[] = {sh, "-n", NULL};
+    proc_opts_t o = {.stdin_data = fixed, .stdin_len = strlen(fixed), .timeout_ms = 5000, .merge_stderr = true};
+    proc_result_t r = {0};
+    bool ok = proc_run(argv, &o, &r) == 0 && !r.timed_out && r.exit_code == 0 && !r.term_signal;
+    proc_result_free(&r);
+    if (!ok) {
+        free(fixed);
+        return NULL;
+    }
+    return fixed;
+}
+
 static bool sp_ch(char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f'; }
 static char *apply_patch_shell_input(const char *command, bool *is_call) {
     const char *p = command;
@@ -1147,6 +1320,15 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
         }
     }
     if (!cwd) cwd = xstrdup(env->cwd);
+    if (!ps) {
+        char *repaired = bash_repair_heredoc_continuations(cmd);
+        if (repaired) {
+            strvec_push(&notices, "Ran without the `\\` after `<<EOF &&`: a line continuation there makes the next line a command and "
+                                  "starts the heredoc body after it. End such lines with the operator alone.");
+            free(cmd);
+            cmd = repaired;
+        }
+    }
     if (!fs_is_dir(cwd)) {
         tool_result_error(out, "Working directory does not exist: %s", cwd);
         goto done;
