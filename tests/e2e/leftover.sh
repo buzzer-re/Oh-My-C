@@ -4,8 +4,8 @@ lo_pids() { grep -o 'pid [0-9]* (\(&\|nohup\), started' "$1" | awk '{print $2}' 
 lo_alive() { kill -0 "$1" 2>/dev/null && echo alive || echo gone; }
 : > "$T/req.jsonl"
 # the reminder when the main agent yields: each root once with its kind; at session end the `&` one is SIGKILLed with its
-# tree, the `nohup` one survives
-timeout 30 "$B" --model mock/mock-1 --no-session -p 'call:bash:{"command":"sleep 77 & nohup sleep 78 >/dev/null 2>&1 & echo started"}' </dev/null >/dev/null 2>&1
+# tree, the `nohup` one survives (the command waits until nohup has exec'd sleep, or a slow runner lists `nohup`)
+timeout 30 "$B" --model mock/mock-1 --no-session -p 'call:bash:{"command":"sleep 77 & nohup sleep 78 >/dev/null 2>&1 & for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do ps -o comm= -p $! | grep -q sleep && break; sleep 0.1; done; echo started"}' </dev/null >/dev/null 2>&1
 LO_TEXT=$(python3 -I -c 'import json,sys
 r=[json.loads(l) for l in open(sys.argv[1])]
 for m in r[-1]["messages"]:
