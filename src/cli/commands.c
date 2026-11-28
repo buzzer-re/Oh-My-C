@@ -36,7 +36,7 @@ const cflag_t LAUNCH_FLAGS[] = {
     {.name = "system-prompt-template", .kind = CF_STR, .ch = 0, .desc = "Handlebars system prompt template (mutually exclusive with --system-prompt)"},
     {.name = "append-system-prompt", .kind = CF_STR, .ch = 0, .desc = "Append text or file contents to the system prompt"},
     {.name = "cwd", .kind = CF_STR, .ch = 0, .desc = "Directory to start in (overrides the launch cwd)"},
-    {.name = "mode", .kind = CF_STR, .ch = 0, .desc = "Output mode: text (default), json, rpc, or rpc-ui", .options = MODE_OPTS},
+    {.name = "mode", .kind = CF_STR, .ch = 0, .desc = "Output mode: text (default), json, rpc, acp, or rpc-ui", .options = MODE_OPTS},
     {.name = "config", .kind = CF_STR, .ch = 0, .desc = "Load an extra config.yml-style overlay for this run (repeatable)", .options = NOOPT, .multiple = true},
     {.name = "add-dir", .kind = CF_STR, .ch = 0, .desc = "Add a workspace directory beyond the working directory (repeatable)", .options = NOOPT, .multiple = true},
     {.name = "print", .kind = CF_BOOL, .ch = 'p', .desc = "Non-interactive mode: process prompt and exit"},
