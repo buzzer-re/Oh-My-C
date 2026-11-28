@@ -306,7 +306,9 @@ chars/4 estimates (omp uses its tokenizer); provider usage floors them where omp
   unreadable one, a model switch rebuilds the agent's messages when the two models stand on different
   boundaries, and compaction preparation re-expands a trailing payload the active model cannot reuse.
 - **Method ladder** (`compaction.methodOrder`, default remote → snapcompact → handoff → shake → soft):
-  manual `/compact` uses remote/soft (a `/compact <mode>` overrides the order); automatic passes
+  manual `/compact` (and plan approval) uses remote/soft and ends an order that omits `soft` with it, so a manual
+  pass always compacts (a `/compact <mode>` keeps the mode's pinned chain); a failed method warns and falls through only
+  when a runnable method follows, else its own error stands; automatic passes
   (`cmp_auto`) run the first usable method and fall through on failure or when a pass would not reduce
   the context. Handoff is skipped for overflow; snapcompact is not implemented (explicit
   `/compact snapcompact` reports it, the ladder passes over it). Shake elides tool results and large

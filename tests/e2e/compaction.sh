@@ -84,6 +84,12 @@ OMC_CODING_AGENT_DIR="$T/cg2" "${CR[@]}" '{"type":"prompt","message":"say:first 
     '{"type":"prompt","message":"fail:400:prompt is too long: 250000 tokens > 200000 maximum"}' > "$T/cg2.out"
 check "overflow shake"         '"type": "auto_compaction_end", "action": "shake", "aborted": false, "willRetry": false, "skipped": true, "errorMessage": "Auto-shake found nothing eligible to drop; trying the next preferred compaction method."'  cat "$T/cg2.out"
 check "overflow soft"          '"type": "auto_compaction_start", "reason": "overflow", "action": "context-full"'  cat "$T/cg2.out"
+# manual /compact falls back to soft when compaction.methodOrder leaves it out (omp 4ca50193cd): remote alone on a model
+# without a native lane summarizes instead of failing with "No configured compaction method can run manually."
+cagent "$T/cgms" $'modelRoles:\n  default: mock/mock-1\ncompaction:\n  keepRecentTokens: 10\n  methodOrder: [remote]'
+OMC_CODING_AGENT_DIR="$T/cgms" "${CR[@]}" '{"type":"prompt","message":"first question"}' '{"type":"prompt","message":"second question"}' \
+    '{"type":"compact"}' > "$T/cgms.out"
+check "manual compact soft fallback" '"command": "compact", "success": true'  cat "$T/cgms.out"
 # OpenAI Responses remote compaction: /responses/compact with the native history, replayed next turn
 cagent "$T/cg3" $'modelRoles:\n  default: mockr/mock-r\ncompaction:\n  keepRecentTokens: 10'
 OMC_CODING_AGENT_DIR="$T/cg3" "${CR[@]}" '{"type":"prompt","message":"first question"}' '{"type":"prompt","message":"second question"}' \
