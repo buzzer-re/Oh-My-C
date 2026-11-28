@@ -143,7 +143,13 @@ void tc_ast_grep(const tc_call_t *c, int width, strvec_t *out) {
                    &summary);
     strvec_t rows = {0};
     tc_grouped_tree(&g, shown, nshown, summary, ast_grep_style, NULL, &rows);
-    if (limit) strvec_push_own(&rows, tc_fg(TUI_TC_WARNING, "limit reached; narrow path or use skip"));
+    if (limit) { /* results recorded before omp 92489ec363 carry no nextSkip */
+        const json_t *ns = json_get(d, "nextSkip");
+        char *adv = json_is_num(ns) ? xasprintf("limit reached; narrow path or use skip=%lld for the next page", (long long)json_get_int(d, "nextSkip", 0))
+                                    : xstrdup("limit reached; narrow path or use skip");
+        strvec_push_own(&rows, tc_fg(TUI_TC_WARNING, adv));
+        free(adv);
+    }
     if (json_len(perrs)) {
         char *lab = parse_errors_label(d);
         strvec_push_own(&rows, tc_fg(TUI_TC_WARNING, lab));
