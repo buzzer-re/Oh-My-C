@@ -275,7 +275,9 @@ static void ws_result(const tc_call_t *c, int width, strvec_t *out) {
             char *tt = t ? str_trim(t) : xstrdup(""), *ut = url ? str_trim(url) : xstrdup("");
             const char *title = *tt ? t : *ut ? url : "Untitled";
             char *domain = url && *url ? tc_url_domain(url) : xstrdup("");
-            char *age = tc_format_age(json_get_int(src, "ageSeconds", 0));
+            /* formatAge: none while fresh (under a minute), then the published date stands in */
+            int64_t asecs = json_get_int(src, "ageSeconds", 0);
+            char *age = asecs >= 60 ? tc_format_age(asecs) : xstrdup("");
             if (!*age && json_get_str(src, "publishedDate")) {
                 free(age);
                 age = xstrdup(json_get_str(src, "publishedDate"));
@@ -290,7 +292,7 @@ static void ws_result(const tc_call_t *c, int width, strvec_t *out) {
             }
             if (*age) {
                 if (ms.len) {
-                    char *sep = tc_fg(TUI_TC_DIM, tc_sym("sep.dot"));
+                    char *sep = tc_fg(TUI_TC_DIM, " \xc2\xb7 "); /* a literal ` · ` in every preset */
                     sb_append(&ms, sep);
                     free(sep);
                 } else sb_putc(&ms, ' ');
@@ -352,7 +354,7 @@ static void ws_result(const tc_call_t *c, int width, strvec_t *out) {
                     free(nv);
                 }
             if (parts.n) {
-                char *j = strvec_join(&parts, tc_sym("sep.dot"));
+                char *j = strvec_join(&parts, " \xc2\xb7 ");
                 char *ua = tc_fg(TUI_TC_MUTED, "Usage:"), *ub = tc_fg(TUI_TC_TEXT, j);
                 strvec_push_own(&secs[ns].lines, xasprintf("%s %s", ua, ub));
                 free(ua);
