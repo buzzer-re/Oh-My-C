@@ -43,6 +43,11 @@ check "fast refused turns" '[["priority"], ["service-tier"]]'  python3 -I -c 'im
 es = [json.loads(l) for f in sorted(glob.glob(sys.argv[1] + "/sessions/*/*.jsonl")) for l in open(f)]
 print(json.dumps([e["message"].get("disabledFeatures") for e in es if e.get("type") == "message" and e["message"].get("role") == "assistant"][-2:]))' "$T/kagent"
 check "fast withheld wire" "None"  "${KL[@]}" /v1/messages 'b.get("speed")' 'fastrefuse again'
+# print mode writes only omp's print-mode notice sources to stderr: the cost gate as is, nothing for the fast-mode
+# warnings (both checked side by side with omp 19.2.1)
+out=$("${KENV[@]}" timeout 30 "$B" --model anthropic/claude-opus-4-6 --no-session -p fastrefuse </dev/null 2>&1 >/dev/null)
+[[ "$out" == "Working..." ]] && echo "   ok  print drops other notices" || { echo "   FAIL print drops other notices: $out"; fail=1; }
+check "print cost warning" $'Working...\nCost warning: this session has spent $'  "${KENV[@]}" "$B" --model anthropic/claude-opus-4-6 --no-session --warn-cost 0.000001 -p hi
 # /fast /slow /extended-context and set_fast_mode / set_slow_mode / set_cache_warming over RPC (omp's output)
 kcfg 'modelRoles:\n  default: openai/gpt-5.2\n'
 check "tiers rpc"          "rpc ok"  bash -c "${KENV[*]} OMC_NO_TITLE=1 python3 -I '$ROOT/tests/e2e/tiers_rpc.py' '$B' > '$T/tiers.out' 2>&1; diff '$ROOT/tests/e2e/tiers_rpc.expected' '$T/tiers.out' && echo rpc ok"
