@@ -430,6 +430,10 @@ json_t *ai_replay_safe_stream_ex(ai_attempt_fn once, void *self, const ai_stream
                                  const bool *retry_empty, int max_error_retries);
 /* ai_replay_safe_stream_ex plus a provider hook: when it returns true for an attempt's message (nothing meaningful
  * streamed), the attempt is dropped and retried at once (the hook updates `self` for the rebuilt request) */
+/* Called by an attempt whose transport gave up on (or declined to retry) a transient HTTP status (408, 429, 5xx):
+ * the replay skips that error, since a replay would multiply the transport's budget. In-band errors inside a 200
+ * stream are not marked and keep their replay (omp transportExhaustedMessages). */
+void ai_mark_transport_exhausted(void);
 json_t *ai_replay_safe_stream_hook(ai_attempt_fn once, void *self, const ai_stream_opts_t *o, ai_event_cb cb, void *ud,
                                    const bool *retry_empty, int max_error_retries,
                                    bool (*rebuild)(void *self, const json_t *msg));

@@ -1860,7 +1860,11 @@ static json_t *fake_attempt(void *self, ai_event_cb cb, void *ud) {
     aib_init(&b, f->m, cb, ud);
     aib_start(&b);
     json_t *msg;
-    if (step && step[0] == '!') msg = aib_finish(&b, "error", step + 1);
+    /* "!!": an HTTP error the transport already retried (transportExhaustedMessages) */
+    if (step && step[0] == '!' && step[1] == '!') {
+        ai_mark_transport_exhausted();
+        msg = aib_finish(&b, "error", step + 2);
+    } else if (step && step[0] == '!') msg = aib_finish(&b, "error", step + 1);
     else {
         if (step) aib_text_delta(&b, step, strlen(step));
         msg = aib_finish(&b, "stop", NULL);
@@ -1893,6 +1897,14 @@ static void test_replay_safe(void) {
     msg = ai_replay_safe_stream(fake_attempt, &f, &o, on_ev, &l, true, 1);
     CHECK(f.calls == 2 && l.counts[AI_EV_START] == 1 && l.counts[AI_EV_ERROR] == 1);
     CHECK_STR(json_get_str(msg, "errorMessage"), "503 b");
+    json_free(msg);
+    evlog_free(&l);
+    /* an HTTP 503 the transport exhausted is not replayed; an in-band 503 inside a 200 stream is (omp 7c6642a39d) */
+    const char *s2b[] = {"!!503 service unavailable", "hello"};
+    f = (fake_attempt_t){&t.m, 0, s2b};
+    memset(&l, 0, sizeof l);
+    msg = ai_replay_safe_stream(fake_attempt, &f, &o, on_ev, &l, true, 1);
+    CHECK(f.calls == 1 && l.counts[AI_EV_ERROR] == 1);
     json_free(msg);
     evlog_free(&l);
     /* terminal 4xx errors are never replayed */

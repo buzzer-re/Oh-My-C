@@ -1665,6 +1665,7 @@ static json_t *oaic_stream_once(void *self, ai_event_cb cb, void *ud) {
     int status = 0;
     char *err = NULL;
     int rc = ai_sse_post(url, &h, payload, o, oaic_stream_on_sse, st, &status, &err);
+    if (rc != 0 && (status == 408 || status == 429 || status >= 500)) ai_mark_transport_exhausted();
     json_t *msg = oaic_stream_finish(st, rc, err);
     free(err);
     free(payload);
