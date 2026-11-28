@@ -370,15 +370,31 @@ static void test_dialog(void) {
     c->vt->destroy(c);
     sb_free(&long_html);
 
-    /* validation on Submit */
-    ui_form_opts_t o3 = {.term_rows = 40};
-    c = ui_form_dialog_new("<form><label>Email <input type=email name=e value=nope required></label></form>", &o3);
+    /* rules are hints (omp b9330f5da9): a broken answer is flagged live, an empty required field once the highlight has
+     * moved past it, and Submit sends what was entered */
+    ui_form_opts_t o3 = {.term_rows = 40, .done = on_done};
+    c = ui_form_dialog_new("<form><label>Email <input type=email name=e value=nope></label>"
+                           "<label>Name <input name=n required></label></form>",
+                           &o3);
     c->focused = true;
-    keys(c, "\t\r");
+    keys(c, "\t");
     s = screen(c, 60);
-    CHECK(strstr(s, "Enter an email address") && strstr(s, "1 to fix"), "validation:\n%s", s);
+    CHECK(strstr(s, "Enter an email address") && !strstr(s, "Required") && strstr(s, "1 flagged"), "flagged live:\n%s", s);
     free(s);
+    keys(c, "\t");
+    s = screen(c, 60);
+    CHECK(strstr(s, "Required") && strstr(s, "2 flagged"), "flagged past:\n%s", s);
+    free(s);
+    g_done = false;
+    keys(c, "\r");
+    CHECK(g_done && str_eq(json_get_str(g_done_data, "e"), "nope") && str_eq(json_get_str(g_done_data, "n"), ""),
+          "submit sends flagged answers");
     c->vt->destroy(c);
+    json_free(g_done_notes);
+    g_done_notes = NULL;
+    json_free(g_done_data);
+    g_done_data = NULL;
+    g_done = false;
 
     /* pictures: a data: URI PNG draws (text fallback without a graphics protocol); a missing file says why */
     static const char PNG[] = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";

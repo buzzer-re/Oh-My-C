@@ -1149,18 +1149,9 @@ static json_t *form_parse_data(const hf_form_t *form, const json_t *submitted, c
             mismatch = NULL;
             ok = false;
         }
-        for (size_t k = 0; k < fields.n && ok; k++) {
-            char *problem = hf_field_error(fields.v[k], vals[k]);
-            if (problem) {
-                char *q = js_quote(name);
-                *err = xasprintf("Form field %s: %s", q, problem);
-                free(q);
-                free(problem);
-                ok = false;
-                break;
-            }
+        /* rules such as `required` or `pattern` are not checked: the form dialogs only flag them (omp b9330f5da9) */
+        for (size_t k = 0; k < fields.n && ok; k++)
             if (carried[k] && vals[k]) json_set(data, name, json_clone(vals[k]));
-        }
         for (size_t k = 0; k < fields.n; k++) json_free(vals[k]);
         free(vals);
         free(carried);
