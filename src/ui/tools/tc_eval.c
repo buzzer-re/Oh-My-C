@@ -116,7 +116,9 @@ static void cell_output(const char *output, bool err, bool expanded, int preview
         size_t hidden = vis.n > (size_t)preview ? vis.n - (size_t)preview : 0;
         for (size_t i = hidden; i < vis.n; i++) strvec_push(out, vis.v[i]);
         if (hidden) {
-            char *t = xasprintf("\xe2\x80\xa6 %zu more lines (Ctrl+O to expand)", hidden);
+            char *k = tc_expand_key();
+            char *t = xasprintf("\xe2\x80\xa6 %zu more lines (%s to expand)", hidden, k);
+            free(k);
             strvec_push_own(out, tc_fg(TUI_TC_DIM, t));
             free(t);
         }
@@ -223,8 +225,10 @@ void tc_eval(const tc_call_t *c, int width, strvec_t *out) {
             size_t skipped = vis.n > (size_t)preview ? vis.n - (size_t)preview : 0;
             if (skipped) {
                 strvec_push(out, "");
-                char *t = xasprintf("\xe2\x80\xa6 (%zu earlier lines, showing %zu of %zu) (Ctrl+O to expand)", skipped,
-                                    vis.n - skipped, vis.n);
+                char *k = tc_expand_key();
+                char *t = xasprintf("\xe2\x80\xa6 (%zu earlier lines, showing %zu of %zu) (%s to expand)", skipped,
+                                    vis.n - skipped, vis.n, k);
+                free(k);
                 char *dl = tc_fg(TUI_TC_DIM, t);
                 strvec_push_own(out, tui_truncate_to_width(dl, width, NULL));
                 free(dl);

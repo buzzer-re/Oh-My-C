@@ -724,7 +724,9 @@ void tc_render_bang(const tc_bang_t *b, int width, strvec_t *out) {
         free(sp);
     } else {
         if (hidden) { /* buildStatusFooter */
-            char *t = xasprintf("\xe2\x80\xa6 %zu more lines (Ctrl+O to expand)", hidden);
+            char *k = tc_expand_key();
+            char *t = xasprintf("\xe2\x80\xa6 %zu more lines (%s to expand)", hidden, k);
+            free(k);
             strvec_push(&lines, "");
             strvec_push_own(&lines, tc_fg(TUI_TC_DIM, t));
             free(t);

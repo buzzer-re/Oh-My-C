@@ -3236,6 +3236,16 @@ static void focused_submit(ui_t *u, tui_editor_t *ed, const char *text) {
     tui_request_render(u->tui);
 }
 
+/* expandKeyLabel for the tool cards: app.tools.expand's first key in the symbol preset, else ctrl+o */
+static char *expand_key_label(void) {
+    char *k = ui_editor_key("app.tools.expand");
+    if (!*k) {
+        free(k);
+        k = ui_key_hint("ctrl+o");
+    }
+    return k;
+}
+
 static void on_submit(tui_editor_t *ed, const char *text, void *ud) {
     ui_t *u = ud;
     if (u->focus_id && u->view) {
@@ -3877,6 +3887,7 @@ int run_interactive_mode(app_t *a, const char *initial) {
     tui_editor_set_token_hook(u.editor, skill_chip_hook, &u);
     ui_keywords_attach(&u);
     ui_queue_shorthand_attach(&u);
+    tc_expand_key_fn = expand_key_label;
     tui_container_add(root, &u.editor->base);
     u.status = ui_status_new(&u);
     tui_container_add(root, u.status);
