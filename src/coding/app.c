@@ -4486,18 +4486,9 @@ app_t *app_subagent_new(app_t *parent, const char *agent_name, const char *model
     return app_subagent_new_at(parent, agent_name, model_override, append_prompt, NULL, err);
 }
 
-app_t *app_subagent_new_at(app_t *parent, const char *agent_name, const char *model_override, const char *append_prompt,
-                           const char *session_file, char **err) {
-    app_opts_t o = {0};
-    o.session_file = session_file;
-    o.cwd = parent->cwd;
-    char *label = app_model_label(parent);
-    json_t *defs = agent_defs_load(parent->cwd);
-    json_t *def = json_get(defs, agent_name ? agent_name : "task");
-    /* resolveAgentModelSelection: request model, task.agentModelOverrides[agent], the agent's own
-     * `model` (bar session-inheriting aliases), else the parent's active model; then the first
-     * pattern that resolves over the available models (resolveModelOverrideWithAuthFallback) */
-    const char *an = agent_name ? agent_name : "task";
+/* resolveAgentModelPatterns: the request model, task.agentModelOverrides[agent], the agent's own `model` (bar
+ * session-inheriting aliases), else the parent's active model */
+strvec_t app_agent_model_patterns(app_t *parent, const char *an, const json_t *def, const char *model_override) {
     char *agent_model = NULL;
     json_t *dmj = json_get(def, "model");
     if (json_is_str(dmj)) agent_model = xstrdup(json_sv(dmj));
@@ -4528,8 +4519,25 @@ app_t *app_subagent_new_at(app_t *parent, const char *agent_name, const char *mo
     }
     if (!pats.n) {
         strvec_free(&pats);
+        char *label = app_model_label(parent);
         pats = mr_configured_patterns(label);
+        free(label);
     }
+    free(agent_model);
+    return pats;
+}
+
+app_t *app_subagent_new_at(app_t *parent, const char *agent_name, const char *model_override, const char *append_prompt,
+                           const char *session_file, char **err) {
+    app_opts_t o = {0};
+    o.session_file = session_file;
+    o.cwd = parent->cwd;
+    char *label = app_model_label(parent);
+    json_t *defs = agent_defs_load(parent->cwd);
+    json_t *def = json_get(defs, agent_name ? agent_name : "task");
+    /* resolveAgentModelSelection: the first pattern that resolves over the available models
+     * (resolveModelOverrideWithAuthFallback) */
+    strvec_t pats = app_agent_model_patterns(parent, agent_name ? agent_name : "task", def, model_override);
     mr_result_t sel;
     char *chosen = NULL;
     if (mr_resolve_override(&pats, &sel)) {
@@ -4539,7 +4547,6 @@ app_t *app_subagent_new_at(app_t *parent, const char *agent_name, const char *mo
     }
     mr_result_clear(&sel);
     strvec_free(&pats);
-    free(agent_model);
     o.model = chosen ? chosen : label;
     o.append_system_prompt = append_prompt ? append_prompt : json_get_str(def, "body");
     o.mcp = parent->mcp;

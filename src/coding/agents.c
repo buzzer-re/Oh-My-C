@@ -1548,6 +1548,106 @@ static void deliver(const char *from, const char *to, const char *body, irc_flag
 
 const char *agents_id_of_env(tool_env_t *env) { return env_id(env); }
 
+/* AgentSession.applyAgentModelChange's reply: the routed model and the configured effort */
+static char *model_control_reply(const char *to, app_t *t) {
+    const char *effort = t->auto_thinking ? "auto" : t->model && t->model->reasoning ? effort_name(t->thinking) : NULL;
+    return xasprintf("%s: %s/%s (effort: %s).", to, t->model->provider, t->model->id, effort ? effort : "default");
+}
+
+char *agents_model_control(tool_env_t *env, const char *named, const char *field, const char *value, bool *is_error) {
+    *is_error = true;
+    const char *self = env_id(env);
+    if (!self) return xstrdup("Peer messaging is unavailable in this session.");
+    if (env->plan_mode_active && env->plan_mode_active(env)) return xstrdup("Agent model controls are unavailable in plan mode.");
+    /* controlTarget: the live caller or one of its own direct children; a reused id never grants ownership */
+    pthread_mutex_lock(&g_mu);
+    aref_t *me = find_locked(self);
+    app_t *caller = me && !me->gone ? me->app : NULL;
+    if (!caller || caller != env->session) {
+        pthread_mutex_unlock(&g_mu);
+        return xstrdup("Agent model controls require a live, registered tool session.");
+    }
+    aref_t *t = str_eq(named, self) ? me : find_locked(named);
+    if (!t || t->gone || t->killed || !t->app) {
+        pthread_mutex_unlock(&g_mu);
+        return xasprintf("Agent %s does not have a live session.", named);
+    }
+    if (t->app != caller && !(t->parent_id && str_eq(t->parent_id, self) && t->spawner == caller)) {
+        pthread_mutex_unlock(&g_mu);
+        return xstrdup("Agent model controls can change only yourself or a direct child you spawned.");
+    }
+    app_t *target = t->app;
+    char *to = xstrdup(t->id);
+    pthread_mutex_unlock(&g_mu);
+    char *v = str_trim(value ? value : "");
+    char *res = NULL;
+    if (!*v) res = xasprintf("agent:// writes to /%s require a non-empty value.", field);
+    else if (str_eq(field, "effort")) {
+        /* parseCliThinkingLevel: off, the efforts, auto */
+        ai_effort_t e;
+        bool ok = str_eq(v, "auto") || (effort_parse(v, &e) == 0);
+        if (!ok) res = xasprintf("Unknown effort \"%s\". Use off, minimal, low, medium, high, xhigh, max, auto.", v);
+        else if (!target->model) res = xstrdup("Agent session has no active model.");
+        else app_set_thinking_level(target, v); /* clamps to the model's supported efforts */
+    } else {
+        /* resolveModelChange: `kind[:effort]`, a permitted task agent kind */
+        char *kind = NULL;
+        const char *lv = mr_split_level(v, 0, true, &kind);
+        int64_t max_depth = settings_int("task.maxRecursionDepth", 2);
+        int depth = env->subagent_depth;
+        const char *blocked = env_get("PI_BLOCKED_AGENT");
+        json_t *dis = settings_get("task.disabledAgents"), *d;
+        bool disabled = false;
+        json_arr_foreach(dis, i, d) if (str_eq(json_sv(d), kind)) disabled = true;
+        json_t *defs = agent_defs_load(env->cwd);
+        const json_t *def = json_get(defs, kind);
+        if (max_depth >= 0 && depth >= max_depth)
+            res = xasprintf("Cannot spawn another agent at task depth %d; maximum depth is %lld.", depth, (long long)max_depth);
+        else if (blocked && *blocked && str_eq(blocked, kind))
+            res = xasprintf("Cannot spawn %s agent from within itself (recursion prevention). Use a different agent type.", blocked);
+        else if (disabled) res = xasprintf("Agent kind \"%s\" is disabled in settings.", kind);
+        else if (!def) res = xasprintf("Unknown agent kind \"%s\". Use a permitted task agent kind, optionally with :effort.", kind);
+        else {
+            /* selectAgentModel: the first configured pattern that resolves over the available models (only the session's
+             * provider when offline) */
+            strvec_t pats = app_agent_model_patterns(caller, kind, def, NULL);
+            mr_pool_t avail = {0}, pool = {0};
+            mr_pool_available(&avail, "chat");
+            bool offline = settings_bool("models.offline", false);
+            for (size_t i = 0; i < avail.n; i++)
+                if (!offline || (target->model && str_eq(avail.v[i]->provider, target->model->provider))) mr_pool_push(&pool, avail.v[i]);
+            bool done = false;
+            for (size_t i = 0; i < pats.n && !done && !res; i++) {
+                mr_result_t r;
+                if (mr_resolve_value(pats.v[i], &pool, &r) && r.model) {
+                    const char *level = lv ? lv : r.explicit_level ? r.level : json_get_str(def, "thinking");
+                    char *err = NULL;
+                    if (app_set_model_temporary(target, r.model, level, NULL, &err) != 0) res = err ? err : xstrdup("Agent model change failed.");
+                    else free(err);
+                    done = true;
+                }
+                mr_result_clear(&r);
+            }
+            if (!done && !res) res = xasprintf("Agent kind \"%s\" has no available model for this session.", kind);
+            mr_pool_free(&avail);
+            mr_pool_free(&pool);
+            strvec_free(&pats);
+        }
+        json_free(defs);
+        free(kind);
+    }
+    free(v);
+    if (!res) {
+        if (!target->model) res = xstrdup("Agent session has no active model.");
+        else {
+            *is_error = false;
+            res = model_control_reply(to, target);
+        }
+    }
+    free(to);
+    return res;
+}
+
 char *agents_send(tool_env_t *env, const char *to, const char *body, bool progress, bool *is_error) {
     *is_error = true;
     const char *self = env_id(env);

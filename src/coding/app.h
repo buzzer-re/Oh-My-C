@@ -466,6 +466,9 @@ void app_note_side_usage(app_t *a, const char *purpose, const json_t *msg);
 app_t *app_subagent_new(app_t *parent, const char *agent_name, const char *model_override, const char *append_prompt,
                         char **err);
 /* … whose transcript persists at `session_file` (`<artifacts>/<id>.jsonl`; NULL = in memory) */
+/* resolveAgentModelPatterns for agent kind `an` (definition `def`): the request model, task.agentModelOverrides[an], the
+ * definition's own `model` (bar session-inheriting aliases), else the parent's active model */
+strvec_t app_agent_model_patterns(app_t *parent, const char *an, const json_t *def, const char *model_override);
 app_t *app_subagent_new_at(app_t *parent, const char *agent_name, const char *model_override, const char *append_prompt,
                            const char *session_file, char **err);
 /* subagent runner (task tool) */

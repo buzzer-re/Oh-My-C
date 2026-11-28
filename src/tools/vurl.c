@@ -417,6 +417,27 @@ int vurl_write(tool_env_t *env, const char *path, const char *content, tool_resu
         if (*q == '&') q++;
     }
     const char *sl0 = memchr(rest, '/', rl);
+    /* agent://<id>/model and /effort: session-only model controls (omp 074ad89ee4) */
+    if (sl0) {
+        char *seg = xstrndup(sl0 + 1, (size_t)(rest + rl - sl0 - 1));
+        while (*seg && seg[strlen(seg) - 1] == '/') seg[strlen(seg) - 1] = 0;
+        if (str_eq(seg, "model") || str_eq(seg, "effort")) {
+            char *named = xstrndup(rest, (size_t)(sl0 - rest));
+            bool is_err = false;
+            char *r;
+            if (str_eq(named, "all") || str_eq(named, "peers") || rest[rl] == '?') {
+                r = xstrdup("Agent model controls require a local agent id and no query parameters.");
+                is_err = true;
+            } else r = agents_model_control(env, named, seg, content, &is_err);
+            if (is_err) tool_result_error(out, "%s", r);
+            else tool_result_text(out, r);
+            free(r);
+            free(named);
+            free(seg);
+            return 0;
+        }
+        free(seg);
+    }
     if (sl0 && sl0 + 1 < rest + rl) {
         tool_result_error(out, "agent:// message target cannot have a JSON-path suffix.");
         return 0;

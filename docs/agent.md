@@ -642,7 +642,11 @@ tools are exclusive and mountable as bash tool commands.
   ancestor, ask nothing, so they queue as asides (`agent_aside`) for the next step boundary: they never end a `wait` or
   interrupt bash. A broadcast from the recipient's ancestor (the main agent, the only broadcaster) interrupts: it ends a
   `wait` and steers a busy subagent, still as a peer message answered in its own turn (never replacing a finished
-  report), and draws no automatic relay. A direct message ends a wait, whose
+  report), and draws no automatic relay. `write agent://<id>/model` (`kind[:effort]`, a permitted task agent kind: depth,
+  `PI_BLOCKED_AGENT`, `task.disabledAgents`, then the kind's model patterns as a spawn resolves them) and
+  `write agent://<id>/effort` (`off` … `max`, `auto`) switch the caller or one of its live direct children for that
+  session only (`agents_model_control`; never in plan mode, never `all`/`peers` or with a query) and answer
+  `<id>: <provider>/<model> (effort: <level>|default).`. A direct message ends a wait, whose
   result carries every queued message (`details.waited`).
 - **`wait`** (`tools/write_bash.c`, port of `tools/wait.ts`): with nothing new it returns after a window that climbs 5s, 10s,
   30s, 1m, 4m (inside a 5-minute prompt cache) across back-to-back idle waits, restarting after news or a 60 s gap; a

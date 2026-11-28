@@ -331,6 +331,15 @@ def blocks(m):
     c=m.get("content"); return [c] if isinstance(c,str) else [b.get("text","") for b in c or []]
 users=[t for r in rs for m in r["messages"] if m.get("role")=="user" for t in blocks(m)]
 print("lone verbatim %s" % ("only stage\nline two" in users and not any("Step 1 of 1" in u for u in users)))' "$T/req.jsonl"
+# write agent://<id>/model and /effort: session-only switches of the caller or a live direct child (omp 074ad89ee4)
+"$B" --model mock/mock-think --no-session -p 'call:write:{"path":"agent://Main/effort","content":"low"}' </dev/null >/dev/null 2>&1
+check "agent effort write" "Main: mock/mock-think (effort: low)."  python3 -I -c "$LASTMSG" "$T/req.jsonl"
+"$B" --model mock/mock-think --no-session -p 'call:write:{"path":"agent://Main/model","content":"task:medium"}' </dev/null >/dev/null 2>&1
+check "agent model write" "Main: mock/mock-think (effort: medium)."  python3 -I -c "$LASTMSG" "$T/req.jsonl"
+"$B" --model mock/mock-think --no-session -p 'call:write:{"path":"agent://Main/model","content":"nosuch"}' </dev/null >/dev/null 2>&1
+check "agent model unknown" 'Unknown agent kind "nosuch". Use a permitted task agent kind, optionally with :effort.'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
+"$B" --model mock/mock-think --no-session -p 'call:write:{"path":"agent://Main/effort","content":"bogus"}' </dev/null >/dev/null 2>&1
+check "agent effort unknown" 'Unknown effort "bogus". Use off, minimal, low, medium, high, xhigh, max, auto.'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
 # task.file is gone; a task item takes `task` or `steps` (omp 02e8cb9939)
 "$B" --model mock/mock-1 --no-session -p 'call:task:{"context":"c","tasks":[{"task":"a","steps":["x"]}]}' >/dev/null 2>&1 </dev/null
 check "task or steps"  'Task 1 takes `task` or `steps`, not both.'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
