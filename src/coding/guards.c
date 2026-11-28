@@ -4,6 +4,7 @@
 
 #include "coding/app.h"
 #include "coding/evalhost.h"
+#include "coding/goal.h"
 #include "config/settings.h"
 #include "prompt/template.h"
 #include "text/regex.h"
@@ -658,7 +659,7 @@ static char *assistant_text(const json_t *msg) {
 /* TodoTracker.checkCompletion: true when a reminder was appended */
 static bool todo_check_completion(app_t *a, const json_t *msg) {
     guards_t *g = a->guards;
-    if (a->plan_mode) return false;
+    if (a->plan_mode || app_goal_budget_limited(a)) return false; /* the goal runtime told the model to stop new work */
     if (g->todo_awaiting) return false;
     if (!settings_bool("todo.reminders", true) || !todo_active(a)) {
         g->todo_reminders = 0;

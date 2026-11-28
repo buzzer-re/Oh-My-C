@@ -36,6 +36,13 @@ void goal_free(goal_t *g) {
     free(g);
 }
 
+static bool budget_exhausted(const goal_t *g) { return g->budget && g->used >= g->budget; }
+
+bool app_goal_budget_limited(app_t *a) {
+    const goal_t *g = a->goal;
+    return g && g->present && g->enabled && !strcmp(g->status, "budget-limited");
+}
+
 static bool accounting(const goal_t *g) {
     return g->present && g->enabled && (!strcmp(g->status, "active") || !strcmp(g->status, "budget-limited"));
 }
@@ -359,7 +366,8 @@ int app_goal_resume(app_t *a, char **err) {
     }
     g->enabled = true;
     g->exiting = false;
-    snprintf(g->status, sizeof g->status, "active");
+    /* a spent budget stays spent across pause/resume: only raising it reactivates */
+    snprintf(g->status, sizeof g->status, "%s", budget_exhausted(g) ? "budget-limited" : "active");
     g->updated = now_ms();
     g->wall_last = g->updated;
     g->budget_reported = false;

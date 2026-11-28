@@ -16,6 +16,7 @@ const char *goal_objective(const goal_t *g);
 bool goal_enabled(const goal_t *g);
 int64_t goal_used(const goal_t *g);
 int64_t goal_budget(const goal_t *g);
+bool app_goal_budget_limited(app_t *a); /* goal mode on and its token budget spent */
 
 int app_goal_create(app_t *a, const char *objective, int64_t budget, char **err);
 int app_goal_replace(app_t *a, const char *objective, int64_t budget, char **err);
