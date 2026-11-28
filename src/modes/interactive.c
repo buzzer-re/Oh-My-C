@@ -7,6 +7,8 @@
 #include "coding/migrate.h"
 #include "coding/goal.h"
 #include "coding/memory.h"
+#include "cli/cmd.h"
+#include "coding/postmortem.h"
 #include "coding/restore.h"
 #include "mcp/mcp.h"
 #include "tools/jobs.h"
@@ -2473,6 +2475,7 @@ static void ix_shutdown(ui_t *u) {
         return;
     }
     g_closing = true;
+    add_notice(u, "info", "Closing session\xe2\x80\xa6"); /* #beginClose: the close is acknowledged before any wait */
     if (str_eq(settings_str("worktree.onExit", "keep"), "keep") || !g_owned_wt.n) {
         tui_stop(u->tui, 0);
         return;
@@ -2515,6 +2518,7 @@ static void restart_command(ui_t *u) {
     g_restart = true;
     free(g_restart_resume);
     g_restart_resume = a->session && a->session->file && a->session->on_disk ? xstrdup(a->session->file) : NULL;
+    add_notice(u, "info", "Closing session\xe2\x80\xa6"); /* #beginClose */
     tui_stop(u->tui, 0);
 }
 
@@ -3946,6 +3950,8 @@ int run_interactive_mode(app_t *a, const char *initial) {
     if (g_start && g_start->restore) tui_post(u.tui, restore_cb, &u);
     /* main.ts notifs, in its order: the model registry's config warnings (models.yml findings, then discovery failures),
      * then the model scope */
+    if (g_start && g_start->warning) add_notice(&u, "warning", g_start->warning); /* notifyResumeCwdFallback */
+    if (a->resume_warning) add_notice(&u, "warning", a->resume_warning); /* describePendingToolCalls */
     for (size_t i = 0; i < models_warns.n; i++) add_notice(&u, "warning", models_warns.v[i]);
     for (size_t i = 0; discovery_awaited && i < discovery_warns.n; i++) add_notice(&u, "warning", discovery_warns.v[i]);
     strvec_free(&models_warns);
@@ -3980,6 +3986,16 @@ int run_interactive_mode(app_t *a, const char *initial) {
     ui_approval_shutdown(&u); /* likewise for a call waiting on an approval prompt: denied */
     ui_signals_dispose();
     ui_mcp_uninstall(); /* a settings listener outlives this run and must not reach this stack frame */
+    /* AgentSession.dispose records the session's exit before it stops the turn; a termination signal reaches every live
+     * session's postmortem exit recorder (SIGQUIT, which omp leaves to its default death, records nothing) */
+    const char *sig_reason = code > 128 ? postmortem_signal_reason(code - 128) : NULL;
+    postmortem_hints_t sig_hints = {0};
+    if (sig_reason) {
+        postmortem_hints_snapshot(&sig_hints);
+        postmortem_record_all(sig_reason);
+    } else {
+        app_record_session_exit(a, code == 128 + SIGQUIT ? NULL : "dispose");
+    }
     if (u.worker_running) {
         /* cutsTurnOff: the host's SIGTERM / SIGHUP (a terminal restarting) ends the process under the turn: label it
          * interrupted so `omc --restore` goes on with it; a quit or Ctrl+C stops it */
@@ -4017,8 +4033,18 @@ int run_interactive_mode(app_t *a, const char *initial) {
     }
     wt_exit_remove();
     g_closing = false;
-    if (a->session && a->session->file && a->session->on_disk && !g_start_cancelled && !g_restart)
-        fprintf(stderr, "Session saved: %s\nResume with: omc -r %s\n", a->session->file, session_short_id(session_id(a->session)));
+    if (sig_reason) { /* exitAfterSignal: the recovery hints after the teardown (SIGINT prints none) */
+        postmortem_hints_write(&sig_hints, postmortem_signal_heading(code - 128));
+        postmortem_hints_free(&sig_hints);
+    } else if (code < 128 && a->session && a->session->file && a->session->on_disk && !g_start_cancelled && !g_restart) {
+        /* #close: the resume command on its own line (triple-click selects it), once the session is on disk */
+        char *head = cli_dim("Resume this session with"), *cmdl = xasprintf("%s --resume %s", OMC_NAME, session_id(a->session));
+        char *cmd = cli_dim(cmdl);
+        fprintf(stderr, "\n%s\n%s\n", head, cmd);
+        free(head);
+        free(cmdl);
+        free(cmd);
+    }
     return code;
 }
 

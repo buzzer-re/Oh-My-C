@@ -32,6 +32,7 @@ typedef struct {
     bool resume_picker;       /* `--resume` without a value: open the session picker first */
     bool restore;             /* `--restore`: go on with the resumed session's interrupted turn */
     const char *notice;       /* startup info notice (`Model scope: …`), may be NULL */
+    const char *warning;      /* startup warning (`Could not switch to resumed project …`), may be NULL */
 } interactive_start_t;
 int run_interactive_mode_ex(app_t *a, const interactive_start_t *st);
 /* getChangelogForDisplay (startup.changelogMode): resolve the startup release notes and advance the

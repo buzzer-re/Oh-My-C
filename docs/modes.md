@@ -159,8 +159,17 @@ notice stays off text mode, as in omp. Notices carry omp's source tag through `a
 (`--mode json`) writes one JSON object per line: first
 `{"type":"session","id",...,"cwd","model"}`, then every agent event in omp's shape
 (`agent_start`, `message_update`, `tool_execution_start`, ..., `agent_end`). Hidden follow-ups
-(async job results, goal continuations) run before exit. Outstanding background jobs are awaited up
-to `async.printWaitMs`.
+(async job results, goal continuations) run before exit. Background jobs still running at the end are
+cancelled (a spawned `task` subagent too), unless `async.printWake` / `--wait-async` waits for them, waking the
+session with each result, without a time limit but `--max-time` (`Error: --max-time reached before the run ended; any
+running jobs were cancelled.`, exit 1).
+SIGTERM, SIGHUP and SIGINT go through `coding/postmortem.c` (omp `postmortem.ts`): every live session records its
+`session_exit`, the turn stops (labelled interrupted for SIGTERM / SIGHUP, so `--restore` goes on with it), and after the
+teardown the process exits 143 / 129 / 130; SIGTERM and SIGHUP first print `\n[Stopped by SIGTERM]` (or `SIGHUP`),
+`[Recovery]` and `  Main: omc --resume <id>` for each session on disk (a subagent by its id) to stderr. The teardown has
+omp's 10 s deadline. RPC and ACP mode record the exits and print the hints, then exit at once; the TUI prints the
+hints on those signals instead of its quit line (`\nResume this session with\nomc --resume <id>`, dim, once the
+session is on disk).
 
 ## RPC (`modes/rpc.c`)
 

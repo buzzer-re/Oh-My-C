@@ -1464,6 +1464,7 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
         char *fid = jobs_start_bash_fg(env->jobs, full, cwd, timeout_ms, ctx ? ctx->intent : NULL, persistent ? env->shell : NULL,
                                        bash_on_output, &bs, tc_run, &senv);
         bool fin = false, steered = false;
+        char *aborted_text = NULL; /* raceJobSettlement "aborted": the job's latest text when the caller cancelled */
         int64_t deadline = mono_ms() + wait_ms;
         for (;;) {
             /* raceJobSettlement: a steering signal already up (or raised mid-wait) backgrounds the command at once */
@@ -1471,10 +1472,26 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
                 steered = true;
                 break;
             }
+            if (ctx && ctx->cancel && *ctx->cancel && !aborted_text) aborted_text = out_sink_preview(bs.sink);
             fin = jobs_fg_wait(env->jobs, fid, MIN(100, MAX(0, deadline - mono_ms())), ctx ? ctx->cancel : NULL);
             if (fin) break;
             if (ctx && ctx->cancel && *ctx->cancel) continue; /* the wait propagated the cancel; let it finish */
             if (mono_ms() >= deadline) break;
+        }
+        if (aborted_text) {
+            /* the abort wins the race before the job settles: ToolAbortError(job.getLatestText() || "Command aborted"),
+             * the live output without the executor's `[Command cancelled]` notice; the job is cancelled */
+            char *notice = NULL;
+            proc_result_t dropped;
+            if (jobs_fg_take(env->jobs, fid, &dropped, &notice)) proc_result_free(&dropped);
+            free(notice);
+            tool_result_textf(out, "%s", *aborted_text ? aborted_text : "Command aborted");
+            out->is_error = true;
+            free(aborted_text);
+            free(fid);
+            out_sink_free(bs.sink);
+            out_redirect_discard(&reply_files);
+            goto done;
         }
         if (!fin) {
             char *jid = jobs_fg_detach(env->jobs, fid);

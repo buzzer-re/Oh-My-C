@@ -57,6 +57,17 @@ leftover_shell_t *shell_live_list(size_t *n) {
     return v;
 }
 
+void shell_kill_all(void) {
+    pthread_mutex_lock(&g_reg_mu);
+    for (size_t i = 0; i < g_reg.n; i++) {
+        shell_t *sh = g_reg.v[i];
+        int64_t pid = __atomic_load_n(&sh->pid, __ATOMIC_ACQUIRE);
+        /* as shell_free: the group goes (`nohup` jobs spared), else the shell's own group */
+        if (pid > 0 && !ptab_kill_group_sparing_nohup(pid)) child_kill(&sh->child, SIGKILL);
+    }
+    pthread_mutex_unlock(&g_reg_mu);
+}
+
 #ifndef _WIN32
 /* output pipes a background job still holds: read and dropped, so the job never blocks or dies writing to one. The job can
  * outlive its shell (a one-shot command's), so this outlives them all. */

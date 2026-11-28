@@ -1216,7 +1216,10 @@ static json_t *aborted_boundary(agent_t *a) {
                                                                         : "Request was aborted");
     int64_t ts = json_get_int(m, "timestamp", now_ms());
     json_del(m, "timestamp");
-    json_set_int(m, "errorId", a->abort_silent ? 33558528 : a->abort_user ? AIE_ID_USER_INTERRUPT : AIE_ID_ABORT);
+    /* errorId: Abort for the default text, else classify(reason) || undefined (0 for the reasons omc passes: the
+     * interrupted-turn label a SIGTERM / SIGHUP cuts a turn off with) */
+    if (a->abort_silent || a->abort_user || !a->abort_reason)
+        json_set_int(m, "errorId", a->abort_silent ? 33558528 : a->abort_user ? AIE_ID_USER_INTERRUPT : AIE_ID_ABORT);
     json_set_int(m, "timestamp", ts);
     return m;
 }
@@ -1356,8 +1359,10 @@ static json_t *stream_assistant(agent_t *a, int *ttsr_abort, json_t **cursor_res
              (!json_get_str(msg, "errorMessage") || str_eq(json_get_str(msg, "errorMessage"), "Request was aborted")))
         user_interrupt_label(a, msg); /* abortReasonText: the caller's reason, classified UserInterrupt */
     else if (a->abort_reason && !a->abort_silent && str_eq(json_get_str(msg, "stopReason"), "aborted") &&
-             (!json_get_str(msg, "errorMessage") || str_eq(json_get_str(msg, "errorMessage"), "Request was aborted")))
+             (!json_get_str(msg, "errorMessage") || str_eq(json_get_str(msg, "errorMessage"), "Request was aborted"))) {
         json_set_str(msg, "errorMessage", a->abort_reason); /* abortReasonText: the caller's reason */
+        json_del(msg, "errorId");                           /* classify(reason) || undefined */
+    }
     if (a->cancel && !silent && str_eq(json_get_str(msg, "stopReason"), "aborted")) {
         /* finishAbortedStream commits the streaming partial: the provider's closing timings never land on it */
         json_del(msg, "duration");

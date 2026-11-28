@@ -473,7 +473,7 @@ out=$("${NOCRED[@]}" "$B" -p "hello" --model noauth/mock-1 2>&1 </dev/null); nrc
 [[ $nrc == 0 && "$out" != *"No API key"* ]] && echo "   ok  auth none is keyless" || { echo "   FAIL auth none is keyless: $nrc $out"; fail=1; }
 # a foreground command past the auto-background threshold: detaching it used to loop forever holding the jobs lock
 printf 'bash:\n  autoBackground:\n    enabled: true\n    thresholdMs: 300\n' > "$T/agent/config.yml"
-check "bash auto-background" "plain answer"  "$B" --model mock/mock-1 --no-session -p "bash:sleep 2; echo finished"
+check "bash auto-background" "plain answer"  "$B" --model mock/mock-1 --no-session --wait-async -p "bash:sleep 2; echo finished"
 rm -f "$T/agent/config.yml"
 # an overflow known only from the error text while the context fits walks the fallback chain (omp 44a52fe4f5)
 mkdir -p "$T/prefill" && sed 's/^\(      - id: mock-2\)$/      - id: mock-prefill\n        contextWindow: 100000\n        maxTokens: 4096\n\1/' "$T/agent/models.yml" > "$T/prefill/models.yml"
@@ -486,10 +486,10 @@ out=$(timeout 60 "$B" --model mock/mock-flaky -p "bash:echo fb-ok" </dev/null 2>
 [[ "$out" == *"Tool said: fb-ok"* && "$out" == *"Retrying (1/10): 429 Rate limit exceeded for mock-flaky"* && "$out" != *"Fallback:"* ]] && echo "   ok  retry fallback" || { echo "   FAIL retry fallback: $out"; fail=1; }
 tail -1 "$T/req.jsonl" | grep -q '"model": "mock-2"' && echo "   ok  fallback model used" || { echo "   FAIL fallback model used"; fail=1; }
 # omp 19.2.1's session order: the date/cwd placement before the prompt it stamps, the prompt digest (wyhash of the system
-# prompt blocks) between the prompt and the reply it was produced under
+# prompt blocks) between the prompt and the reply it was produced under, the exit record (session_exit) at the end
 mkdir -p "$T/sessord"
 timeout 60 "$B" --model mock/mock-1 --session-dir "$T/sessord" -p "say:order" </dev/null >/dev/null 2>&1
-check "session entry order" "custom:date-cwd-reminder message:user custom:system-prompt-digest message:assistant digest-hex True"  python3 -I -c '
+check "session entry order" "custom:date-cwd-reminder message:user custom:system-prompt-digest message:assistant custom:session_exit digest-hex True"  python3 -I -c '
 import glob,json,re,sys
 f=glob.glob(sys.argv[1]+"/**/*.jsonl", recursive=True)[0]
 es=[json.loads(l) for l in open(f)]
@@ -791,15 +791,16 @@ check "steer batch"    $'immediate: bash=backgrounded write=ok file=yes skipped=
 # interrupting with queued input backgrounds a running bash instead of cancelling it, in either interruptMode (omp
 # 79ed8f2d32, d514f0660c); with nothing queued the abort still cancels
 check "detach on interrupt" $'deliver backgrounded=True\nrestore backgrounded=True\nplain backgrounded=False' python3 -I "$ROOT/tests/e2e/detach_rpc.py" "$B"
-# async jobs: background bash delivered as a follow-up; wait with nothing running returns at once
+# async jobs: background bash delivered as a follow-up (print mode waits for it with --wait-async: async.printWake);
+# wait with nothing running returns at once
 : > "$T/req.jsonl"
-check "async bash"     "Backgrounded as job bg_1"  bash -c "'$B' --model mock/mock-1 --mode json -p 'call:bash:{\"command\":\"sleep 1; echo bgdone\",\"async\":true}' | grep -o 'Backgrounded as job bg_1'"
+check "async bash"     "Backgrounded as job bg_1"  bash -c "'$B' --model mock/mock-1 --mode json --wait-async -p 'call:bash:{\"command\":\"sleep 1; echo bgdone\",\"async\":true}' | grep -o 'Backgrounded as job bg_1'"
 grep -q "Background job bg_1 (sleep 1; echo bgdone) has completed" "$T/req.jsonl" && echo "   ok  async delivered" || { echo "   FAIL async delivered"; fail=1; }
 # the start notice no longer echoes the command; the completion header names it on one line, middle elided past 400 chars
 check "async start plain" "Backgrounded as job bg_1 (killed once" bash -c "'$B' --model mock/mock-1 --mode json -p 'call:bash:{\"command\":\"echo one; echo two\",\"async\":true}' | grep -o 'Backgrounded as job bg_1 ([a-z]* [a-z]*'"
-check "async multi-line"  "async ok" bash -c "'$B' --model mock/mock-1 -p 'call:bash:{\"command\":\"echo a\\necho b\",\"async\":true}' >/dev/null; grep -qF 'Background job bg_1 (echo a\\\\necho b) has completed' '$T/req.jsonl' && echo async ok"
+check "async multi-line"  "async ok" bash -c "'$B' --model mock/mock-1 --wait-async -p 'call:bash:{\"command\":\"echo a\\necho b\",\"async\":true}' >/dev/null; grep -qF 'Background job bg_1 (echo a\\\\necho b) has completed' '$T/req.jsonl' && echo async ok"
 long_cmd=": $(printf 'x%.0s' $(seq 500))"
-check "async long cmd"    "async ok" bash -c "'$B' --model mock/mock-1 -p 'call:bash:{\"command\":\"$long_cmd\",\"async\":true}' >/dev/null; python3 -I -c 'import sys;d=open(sys.argv[1],encoding=\"utf-8\").read();x=\"x\"*198;sys.exit(0 if \": \"+x+\"\\\\u2026\"+\"x\"*200+\") has completed\" in d or \": \"+x+\"…\"+\"x\"*200+\") has completed\" in d else 1)' '$T/req.jsonl' && echo async ok"
+check "async long cmd"    "async ok" bash -c "'$B' --model mock/mock-1 --wait-async -p 'call:bash:{\"command\":\"$long_cmd\",\"async\":true}' >/dev/null; python3 -I -c 'import sys;d=open(sys.argv[1],encoding=\"utf-8\").read();x=\"x\"*198;sys.exit(0 if \": \"+x+\"\\\\u2026\"+\"x\"*200+\") has completed\" in d or \": \"+x+\"…\"+\"x\"*200+\") has completed\" in d else 1)' '$T/req.jsonl' && echo async ok"
 check "wait nothing"   "Nothing to wait for"  "$B" --model mock/mock-1 -p 'call:wait:{}'
 check "edit none" "edit none ok"  python3 -I "$ROOT/tests/e2e/edit_none.py" "$B" "$T/req.jsonl" "$T/agent/models.yml" "$T/en"
 check "shell scope" "shell scope ok"  python3 -I "$ROOT/tests/e2e/shell_scope.py" "$B" "$T/req.jsonl" "$T/agent/models.yml" "$T/ss"
@@ -1018,7 +1019,12 @@ if python3 -c 'import pty' 2>/dev/null; then
     # quieter auto-retries: the retry row names the reason, the failed attempt's error stays out of the transcript (omp 5ad164a69e)
     mkdir -p "$T/retry_quiet" && check "tui quiet retry"  "retry quiet ok"  python3 -I "$ROOT/tests/e2e/retry_quiet_tui.py" "$B" "$T/retry_quiet"
     check "tui fs stall"  "fs stall ok"  python3 -I "$ROOT/tests/e2e/fs_stall_tui.py" "$B" "$T/fs_stall"
+    # quit lines (omp shutdown / postmortem): Closing session…, Resume this session with; SIGTERM's recovery hints
+    check "tui quit"  "quit tui ok"  python3 -I "$ROOT/tests/e2e/quit_tui.py" "$B" "$T/quit_tui"
 fi
+# exit diagnostics (omp exit-diagnostics.ts, postmortem.ts): tool_execution_start markers, session_exit on a normal end,
+# SIGTERM (exit 143, recovery hints, pending tool calls, interrupted turn) and SIGINT
+check "exit records"   "exit records ok"  python3 -I "$ROOT/tests/e2e/exit_records.py" "$B" "$T/exit_records"
 check "acp file cmd"   "stop end_turn"  python3 -I "$ROOT/tests/e2e/acp_client.py" "$B" "/init"
 grep -q "synthesize findings into one AGENTS.md" "$T/req.jsonl" && echo "   ok  acp /init expanded" || { echo "   FAIL acp /init expanded"; fail=1; }
 mkdir -p .omc/commands

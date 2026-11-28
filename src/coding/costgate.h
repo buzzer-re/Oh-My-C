@@ -18,6 +18,7 @@ void costgate_add(app_t *a, double cost);
 void costgate_merge_child(app_t *parent, double child_total);
 /* `--max-time`: wall-clock deadline in epoch ms (0 = none) */
 void app_set_deadline(app_t *a, int64_t deadline_ms);
+int64_t app_deadline(app_t *a); /* the --max-time deadline (now_ms clock), 0 for none */
 /* a model request was refused by the cost cap since the last costgate_take_refusal (print mode exits 3) */
 bool costgate_take_refusal(app_t *a);
 /* costGate.admit for a side request: false once the session's spend reached session.maxCost */

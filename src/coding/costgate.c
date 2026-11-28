@@ -160,6 +160,8 @@ void app_set_deadline(app_t *a, int64_t deadline_ms) {
     if (a == G.app) G.deadline = deadline_ms;
 }
 
+int64_t app_deadline(app_t *a) { return a == G.app ? G.deadline : 0; }
+
 
 bool costgate_take_refusal(app_t *a) {
     if (a != G.app || !G.refused) return false;

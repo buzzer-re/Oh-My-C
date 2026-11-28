@@ -30,6 +30,8 @@
 #include "tools/patch.h"
 #include "tools/toolcmd.h"
 #include "coding/leftovers.h"
+#include "coding/postmortem.h"
+#include "coding/restore.h"
 #include "agents.h"
 
 #include "config/auth.h"
@@ -381,6 +383,8 @@ static void log_provider_turn_error(const json_t *msg) {
 static void on_agent_event(void *ud, const agent_event_t *ev) {
     app_t *a = ud;
     if (ev->type == AGENT_EV_AGENT_START) strvec_free(&a->retry_notes);
+    /* #recordToolExecutionStart: the start marker precedes the tool's result on the branch */
+    if (ev->type == AGENT_EV_TOOL_START) app_record_tool_start(a, ev->tool_call_id, ev->tool_name, ev->args, ev->intent);
     /* settleAutoThinkingLevel: a run no classification resolved (IRC wakes, resumed, agent-originated and synthetic
      * turns) publishes the level it thinks at as the auto resolution; the next user turn still reclassifies */
     if (ev->type == AGENT_EV_AGENT_START && a->auto_thinking && a->auto_resolved < 0 && a->model && a->model->reasoning &&
@@ -2473,6 +2477,7 @@ app_t *app_create(const app_opts_t *o, char **err) {
     a->env->session = a;
     app_bind_image_attachments(a); /* attachment://N */
     if (!o->subagent) agents_register_main(a);
+    postmortem_register_app(a);
     a->env->run_subagent = app_run_subagent;
     a->env->plan_mode_active = app_env_plan_mode;
     a->env->prompt_cache_ttl_ms = app_prompt_cache_ttl;
@@ -2589,6 +2594,17 @@ app_t *app_create(const app_opts_t *o, char **err) {
     install_agent(a);
     modelctl_tiers_from_settings(&a->tiers);
     bool resumed = json_len(a->session->entries) > 0;
+    if (resumed && !o->subagent && (o->resume || o->continue_recent || o->fork)) {
+        /* main.ts: a resumed branch that ended mid-tool-call says so, from the entries as the last process left them */
+        json_t *path = session_current_path(a->session);
+        size_t n = json_len(path);
+        json_t **ents = n ? xcalloc(n, sizeof *ents) : NULL;
+        for (size_t i = 0; i < n; i++) ents[i] = json_at(path, i);
+        a->resume_warning = restore_describe_pending(ents, n);
+        free(ents);
+        json_free(path);
+    }
+    if (resumed) app_recover_exited_turn(a);
     if (resumed) load_session_into_agent(a);
     /* sdk.ts recordInitialModelChange: an explicit model (or role) on a resumed session is recorded as the default
      * entry, then its role's own entry so retry chain lookup prefers that role's chain while resume still restores
@@ -2628,6 +2644,10 @@ app_t *app_create(const app_opts_t *o, char **err) {
 
 void app_free(app_t *a) {
     if (!a) return;
+    /* dispose: the exit is recorded before teardown (a turn the process shutdown cut off records a process exit) */
+    app_record_session_exit(a, a->exit_cutoff ? "exit" : "dispose");
+    if (!a->opts.subagent) postmortem_cut_off_children(a);
+    postmortem_unregister_app(a);
     json_free(a->rewind_graveyard);
     xdnotice_free(a);
     json_free(a->queue_snapshot);
@@ -2688,6 +2708,7 @@ void app_free(app_t *a) {
     strvec_free(&a->refusal_walk);
     free(a->model_role);
     free(a->checkpoint_entry);
+    free(a->resume_warning);
     free(a->pending_rewind);
     advisor_free(a->advisor);
     goal_free(a->goal);
@@ -3065,11 +3086,18 @@ bool app_pending_async_work(app_t *a) {
 
 char *app_after_run(app_t *a, const json_t *run_messages, const char *prev_type, const char *mode, const char **custom_type) {
     *custom_type = NULL;
-    /* print mode has no idle wake-up: finish outstanding background jobs before the final answer */
-    if (!strcmp(mode, "print") && jobs_running(a->env->jobs) && !str_eq(json_get_str(last_assistant(a->agent->messages), "stopReason"), "aborted")) {
-        int64_t deadline = mono_ms() + settings_int("async.printWaitMs", 30 * 60 * 1000);
-        while (mono_ms() < deadline && !agents_has_pending(a) &&
-               !jobs_wait_any(a->env->jobs, NULL, MIN(500, MAX(1, deadline - mono_ms()))) && jobs_running(a->env->jobs)) {}
+    /* print-mode.ts: single-shot by default (the dispose cancels the run's background jobs); `async.printWake` /
+     * `--wait-async` keeps it alive while they run, each result waking the session for another turn, with no time
+     * limit but --max-time's (reaching it ends the wait: print mode reports it and fails) */
+    if (!strcmp(mode, "print") && settings_bool("async.printWake", false) && jobs_running(a->env->jobs) &&
+        !str_eq(json_get_str(last_assistant(a->agent->messages), "stopReason"), "aborted")) {
+        int64_t dl = app_deadline(a);
+        while ((dl <= 0 || now_ms() < dl) && !agents_has_pending(a) &&
+               !jobs_wait_any(a->env->jobs, NULL, dl > 0 ? MIN(500, MAX(1, dl - now_ms())) : 500) && jobs_running(a->env->jobs)) {}
+        if (dl > 0 && now_ms() >= dl && jobs_running(a->env->jobs) && !jobs_undelivered(a->env->jobs) && !agents_has_pending(a)) {
+            a->print_wait_expired = true;
+            return NULL;
+        }
     }
     if (jobs_undelivered(a->env->jobs) || jobs_has_notices(a->env->jobs) || agents_has_pending(a)) {
         char *t = app_job_results_text(a);
@@ -4779,6 +4807,7 @@ app_t *app_subagent_new_at(app_t *parent, const char *agent_name, const char *mo
     strvec_free(&tools);
     json_free(defs);
     if (!child) return NULL;
+    postmortem_set_spawner(child, parent);
     costgate_attach_subagent(child);
     /* subagents share the parent's artifact id space and directory (omp adoptArtifactManager) */
     artifacts_unref(child->env->artifacts);
