@@ -207,7 +207,8 @@ int main(void) {
                            "https://auth.meta.com=@B/meta,https://api.meta.ai=@B/metaapi,https://api.workos.com=@B/workos,"
                            "https://api.factory.ai=@B/factory,https://api.z.ai=@B/zaiapi,https://api.code.umans.ai=@B/umans,"
                            "https://api.commandcode.ai=@B/cmdcode,https://api.inference.wandb.ai=@B/coreweave,"
-                           "https://token-plan.ap-southeast-1.maas.aliyuncs.com=@B/tp,https://console.mistral.ai=@B/mistral",
+                           "https://token-plan.ap-southeast-1.maas.aliyuncs.com=@B/tp,https://console.mistral.ai=@B/mistral,"
+                           "https://eu.api.otari.ai=@B/otarieu,https://api.otari.ai=@B/otari",
                            "@B", base);
     setenv("OMC_AUTH_URL_REWRITE", rw, 1);
     auth_init();
@@ -662,6 +663,33 @@ int main(void) {
         CHECK(rc != 0 && err && strstr(err, "Invalid QwenCloud Cookie header"), "token plan bad cookie: %s", err ? err : "(none)");
         free(err);
         s_free(&bc);
+
+        /* omp 3dc2653436 / 9e490848e0: Otari asks for the region first; only an explicit non-US pick is stored */
+        unsetenv("OTARI_BASE_URL");
+        script_t ot = {.answers = {"2", "good-key"}};
+        rc = login("otari", &ot, &err);
+        c = stored("otari");
+        CHECK(rc == 0 && ot.prompts.n == 2 &&
+                  str_eq(json_get_str(c, "key"), "{\"token\":\"good-key\",\"baseUrl\":\"https://eu.api.otari.ai/api/v1\"}"),
+              "otari eu login: %s / %s", err ? err : "-", json_get_str(c, "key") ? json_get_str(c, "key") : "(null)");
+        json_free(c);
+        free(err);
+        err = NULL;
+        s_free(&ot);
+        script_t ou = {.answers = {"", "good-key"}};
+        rc = login("otari", &ou, &err);
+        c = stored("otari");
+        CHECK(rc == 0 && str_eq(json_get_str(c, "key"), "good-key"), "otari us login: %s", err ? err : "-");
+        json_free(c);
+        free(err);
+        err = NULL;
+        s_free(&ou);
+        script_t ob = {.answers = {"1", "bad-key"}};
+        rc = login("otari", &ob, &err);
+        CHECK(rc != 0, "otari bad key accepted");
+        free(err);
+        err = NULL;
+        s_free(&ob);
 
         script_t cf = {.answers = {" tok ", "acct", "gw"}};
         rc = login("cloudflare-ai-gateway", &cf, &err);

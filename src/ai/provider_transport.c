@@ -495,6 +495,43 @@ static int alibaba_token_plan_prepare(ai_transport_t *t, bool explicit_key, char
     return 0;
 }
 
+/* Otari: `/login otari` stores a non-US region or self-hosted root with the key (catalog wire/otari.ts
+ * parseOtariCredential: a plain key or {token, baseUrl}); the request targets that endpoint */
+static int otari_prepare(ai_transport_t *t, char **err) {
+    char *v = trim_dup(t->api_key), *token = NULL, *base = NULL;
+    if (*v && v[0] != '{') {
+        token = v;
+        v = NULL;
+    } else if (*v) {
+        json_t *j = json_parse_str(v);
+        json_t *tk = json_get(j, "token"), *bu = json_get(j, "baseUrl");
+        char *tt = json_is_str(tk) ? trim_dup(json_sv(tk)) : NULL;
+        if (json_is_obj(j) && tt && *tt && (!bu || json_is_str(bu))) {
+            token = tt;
+            tt = NULL;
+            char *b = bu ? trim_dup(json_sv(bu)) : NULL;
+            for (size_t n = b ? strlen(b) : 0; n > 0 && b[n - 1] == '/';) b[--n] = 0;
+            if (b && *b) base = b;
+            else free(b);
+        }
+        free(tt);
+        json_free(j);
+    }
+    free(v);
+    if (!token) {
+        set_err(err, "Invalid Otari credential");
+        return -1;
+    }
+    free(t->api_key);
+    t->api_key = token;
+    if (base) {
+        free(t->base_url);
+        t->base_url = base;
+        t->model.base_url = base;
+    }
+    return 0;
+}
+
 /* ======================================================================================= */
 /* Xiaomi MiMo Token Plan keys (catalog provider-models/openai-compat.ts xiaomiModelManagerOptions) */
 /* ======================================================================================= */
@@ -822,6 +859,8 @@ int ai_transport_prepare(const ai_model_t *m, const ai_context_t *ctx, const ai_
         rc = snowflake_prepare(t, err);
     } else if (str_eq(p, "alibaba-token-plan") && str_starts(m->api, "openai-")) {
         rc = alibaba_token_plan_prepare(t, explicit_key, err);
+    } else if (str_eq(p, "otari") && str_starts(m->api, "openai-") && explicit_key) {
+        rc = otari_prepare(t, err);
     } else if (str_eq(p, "xiaomi") || xiaomi_token_plan_region(p)) {
         if (!t->api_key) t->api_key = ai_env_api_key(p);
         xiaomi_prepare(t, xiaomi_token_plan_region(p));
