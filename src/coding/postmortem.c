@@ -172,8 +172,8 @@ static void *watcher(void *ud) {
         g_sig = sig;
         postmortem_hints_snapshot(&g_hints); /* providers are read before cleanup, written after it */
         postmortem_record_all(postmortem_signal_reason(sig));
+        pthread_mutex_lock(&g_mu); /* held across the callback: postmortem_install(NULL...) waits for it */
         if (g_teardown) g_teardown(g_teardown_ud, sig);
-        pthread_mutex_lock(&g_mu);
         g_phase = 1;
         pthread_cond_broadcast(&g_cv);
         if (g_wait_main) {

@@ -35,6 +35,8 @@ const char *postmortem_signal_heading(int sig);
  * `teardown` (may be NULL) stops what the mode runs, and the process exits with 128 + the signal after the hints. With
  * `wait_main` the exit waits (up to omp's 10 s cleanup deadline) for the main thread to finish its teardown and call
  * postmortem_done; otherwise it follows right away. */
+/* Installing again replaces the callback (NULL drops it before what it stops goes away; a callback under way finishes
+ * first). */
 typedef void (*postmortem_teardown_fn)(void *ud, int sig);
 void postmortem_install(postmortem_teardown_fn teardown, void *ud, bool wait_main);
 /* the signal being handled, 0 for none */

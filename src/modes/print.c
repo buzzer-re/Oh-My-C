@@ -251,6 +251,7 @@ int run_print_mode(app_t *a, const print_opts_t *o) {
             break;
         }
     }
+    postmortem_install(NULL, NULL, true); /* the app goes after this returns: a later signal only records and exits */
     if (postmortem_signal()) {
         json_free(unavailable);
         return 128 + postmortem_signal();

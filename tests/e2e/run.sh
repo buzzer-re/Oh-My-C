@@ -486,10 +486,10 @@ out=$(timeout 60 "$B" --model mock/mock-flaky -p "bash:echo fb-ok" </dev/null 2>
 [[ "$out" == *"Tool said: fb-ok"* && "$out" == *"Retrying (1/10): 429 Rate limit exceeded for mock-flaky"* && "$out" != *"Fallback:"* ]] && echo "   ok  retry fallback" || { echo "   FAIL retry fallback: $out"; fail=1; }
 tail -1 "$T/req.jsonl" | grep -q '"model": "mock-2"' && echo "   ok  fallback model used" || { echo "   FAIL fallback model used"; fail=1; }
 # omp 19.2.1's session order: the date/cwd placement before the prompt it stamps, the prompt digest (wyhash of the system
-# prompt blocks) between the prompt and the reply it was produced under
+# prompt blocks) between the prompt and the reply it was produced under, the exit record (session_exit) at the end
 mkdir -p "$T/sessord"
 timeout 60 "$B" --model mock/mock-1 --session-dir "$T/sessord" -p "say:order" </dev/null >/dev/null 2>&1
-check "session entry order" "custom:date-cwd-reminder message:user custom:system-prompt-digest message:assistant digest-hex True"  python3 -I -c '
+check "session entry order" "custom:date-cwd-reminder message:user custom:system-prompt-digest message:assistant custom:session_exit digest-hex True"  python3 -I -c '
 import glob,json,re,sys
 f=glob.glob(sys.argv[1]+"/**/*.jsonl", recursive=True)[0]
 es=[json.loads(l) for l in open(f)]
