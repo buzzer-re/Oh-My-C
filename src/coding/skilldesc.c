@@ -164,9 +164,33 @@ char *skilldesc_valid(const char *text) {
 /* skill-descriptions.ts select(): the smol role chain's first candidate over the available chat
  * models (configured smol, the inherited default, then the built-in chain), else a configured tiny;
  * never the session's foreground model */
+static const char *(*g_session_provider)(void *ud); /* getSessionProvider */
+static void *g_session_provider_ud;
+
+void skilldesc_set_session_provider(const char *(*fn)(void *ud), void *ud) {
+    g_session_provider = fn;
+    g_session_provider_ud = ud;
+}
+
+void skilldesc_clear_session_provider(void *ud) {
+    if (g_session_provider_ud != ud) return;
+    g_session_provider = NULL;
+    g_session_provider_ud = NULL;
+}
+
+/* offline mode (models.offline) reads only the session provider's catalog, and picks none without one */
 static const ai_model_t *pick_model(void) {
     mr_pool_t avail = {0};
-    mr_pool_available(&avail, "chat");
+    if (settings_bool("models.offline", false)) {
+        const char *provider = g_session_provider ? g_session_provider(g_session_provider_ud) : NULL;
+        if (!provider) return NULL;
+        mr_pool_t all = {0};
+        mr_pool_available(&all, "chat");
+        for (size_t i = 0; i < all.n; i++)
+            if (str_eq(all.v[i]->provider, provider)) mr_pool_push(&avail, all.v[i]);
+        mr_pool_free(&all);
+    } else
+        mr_pool_available(&avail, "chat");
     mr_chain_t chain;
     mr_role_chain("smol", &avail, &chain);
     const ai_model_t *m = chain.n ? chain.v[0].model : NULL;
