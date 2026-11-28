@@ -175,7 +175,6 @@ security.enabled	inert	no security scan
 github.cache.softTtlSec	inert	omc keeps no view cache
 github.cache.hardTtlSec	inert	omc keeps no view cache
 tools.speculativeExecution.*	inert	no speculative execution
-async.printWake	inert	print mode does not wait for background jobs (omc's async.printWaitMs is omc-only)
 
 # ---------- inert: Tasks / skills / maintenance ----------
 task.isolation.*	inert	no isolated task runs
@@ -211,7 +210,6 @@ collapseChangelog	omc-only	legacy omp key; omp migrates it into startup.changelo
 compaction.remoteEnabled	omc-only	legacy omp key; omp migrates it into compaction.methodOrder at load and deletes it
 advisor.includeThinking	omc-only	no omp equivalent
 advisor.finalReviewTimeoutMs	omc-only	no omp equivalent
-async.printWaitMs	omc-only	no omp equivalent (omp's switch is async.printWake)
 bash.persistent	omc-only	no omp equivalent
 bash.pipeStreams	omc-only	no omp equivalent
 dateCwdReminder	omc-only	no omp setting (omp always injects the reminder)

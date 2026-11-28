@@ -20,6 +20,7 @@ typedef struct {
     const char *api_key, *system_prompt, *system_prompt_template, *append_system_prompt;
     const char *thinking;
     bool hide_thinking, advisor, external_thinking;
+    bool wait_async; /* --wait-async: async.printWake for this run */
     bool continue_recent;
     bool resume_set;        /* --resume / -r / --session / --restore given */
     const char *resume;     /* NULL with resume_set = open the picker */

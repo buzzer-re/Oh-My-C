@@ -7,6 +7,7 @@
 #include "coding/migrate.h"
 #include "coding/goal.h"
 #include "coding/memory.h"
+#include "cli/cmd.h"
 #include "coding/postmortem.h"
 #include "coding/restore.h"
 #include "mcp/mcp.h"
@@ -2474,6 +2475,7 @@ static void ix_shutdown(ui_t *u) {
         return;
     }
     g_closing = true;
+    add_notice(u, "info", "Closing session\xe2\x80\xa6"); /* #beginClose: the close is acknowledged before any wait */
     if (str_eq(settings_str("worktree.onExit", "keep"), "keep") || !g_owned_wt.n) {
         tui_stop(u->tui, 0);
         return;
@@ -2516,6 +2518,7 @@ static void restart_command(ui_t *u) {
     g_restart = true;
     free(g_restart_resume);
     g_restart_resume = a->session && a->session->file && a->session->on_disk ? xstrdup(a->session->file) : NULL;
+    add_notice(u, "info", "Closing session\xe2\x80\xa6"); /* #beginClose */
     tui_stop(u->tui, 0);
 }
 
@@ -3947,6 +3950,7 @@ int run_interactive_mode(app_t *a, const char *initial) {
     if (g_start && g_start->restore) tui_post(u.tui, restore_cb, &u);
     /* main.ts notifs, in its order: the model registry's config warnings (models.yml findings, then discovery failures),
      * then the model scope */
+    if (g_start && g_start->warning) add_notice(&u, "warning", g_start->warning); /* notifyResumeCwdFallback */
     if (a->resume_warning) add_notice(&u, "warning", a->resume_warning); /* describePendingToolCalls */
     for (size_t i = 0; i < models_warns.n; i++) add_notice(&u, "warning", models_warns.v[i]);
     for (size_t i = 0; discovery_awaited && i < discovery_warns.n; i++) add_notice(&u, "warning", discovery_warns.v[i]);
@@ -4032,8 +4036,15 @@ int run_interactive_mode(app_t *a, const char *initial) {
     if (sig_reason) { /* exitAfterSignal: the recovery hints after the teardown (SIGINT prints none) */
         postmortem_hints_write(&sig_hints, postmortem_signal_heading(code - 128));
         postmortem_hints_free(&sig_hints);
-    } else if (a->session && a->session->file && a->session->on_disk && !g_start_cancelled && !g_restart)
-        fprintf(stderr, "Session saved: %s\nResume with: omc -r %s\n", a->session->file, session_short_id(session_id(a->session)));
+    } else if (code < 128 && a->session && a->session->file && a->session->on_disk && !g_start_cancelled && !g_restart) {
+        /* #close: the resume command on its own line (triple-click selects it), once the session is on disk */
+        char *head = cli_dim("Resume this session with"), *cmdl = xasprintf("%s --resume %s", OMC_NAME, session_id(a->session));
+        char *cmd = cli_dim(cmdl);
+        fprintf(stderr, "\n%s\n%s\n", head, cmd);
+        free(head);
+        free(cmdl);
+        free(cmd);
+    }
     return code;
 }
 

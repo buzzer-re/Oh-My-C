@@ -600,6 +600,7 @@ static int launch_run(launch_args_t *A, bool force_acp) {
     agent_set_interactive_host(interactive); /* main.ts setInteractiveHost */
     int rc = 0;
     char *cwd = NULL;
+    char *cwd_notice = NULL; /* switchToResumedProject failed (owned) */
     app_t *app = NULL;
     strvec_t add_dirs = {0};
     sb_t file_text = SB_INIT;
@@ -661,6 +662,7 @@ static int launch_run(launch_args_t *A, bool force_acp) {
     if (plan) settings_set_runtime("modelRoles.plan", json_str(plan));
     if (A->hide_thinking) settings_set_runtime("hideThinkingBlock", json_bool(true));
     if (A->advisor) settings_set_runtime("advisor.enabled", json_bool(true));
+    if (A->wait_async) settings_set_runtime("async.printWake", json_bool(true)); /* only print mode reads it */
     if (A->external_thinking) settings_set_runtime("externalThinking", json_bool(true)); /* ephemeral */
     if (A->no_lsp) settings_set_runtime("lsp.enabled", json_bool(false));
     /* omp 8b9b1ad22f: runtime overrides, never persisted */
@@ -727,6 +729,30 @@ static int launch_run(launch_args_t *A, bool force_acp) {
             goto out;
         }
         resume_path = resolved;
+    }
+    /* main.ts switchToResumedProject: `--resume <id|path>` runs in the session's recorded project when that directory
+     * exists and is not the launch directory (a failed switch stays put and says so) */
+    if (resume_path && !A->no_session) {
+        char *rec = session_recorded_cwd(resume_path);
+        char *rr = rec ? path_real(rec) : NULL, *lr = path_real(cwd);
+        if (rec && fs_is_dir(rec) && !str_eq(rr ? rr : rec, lr ? lr : cwd)) {
+            if (chdir(rec) == 0) {
+                free(cwd);
+                cwd = get_cwd();
+                settings_reload_for_cwd(cwd);
+            } else {
+                cwd_notice = xasprintf("Could not switch to resumed project %s; staying in %s.", rec, cwd);
+            }
+        }
+        free(rec);
+        free(rr);
+        free(lr);
+    }
+    if (cwd_notice && !interactive) { /* writeStartupNotice: chalk.yellow, on stderr in json mode */
+        char *line = xasprintf("%s\n", cwd_notice), *y = cli_yellow(line);
+        fputs(y, str_eq(A->mode, "json") ? stderr : stdout);
+        free(y);
+        free(line);
     }
     /* reportInvalidFlagValues / reportUnrecognizedFlags: exit 2 */
     {
@@ -1037,7 +1063,7 @@ static int launch_run(launch_args_t *A, bool force_acp) {
         }
         if (!A->continue_recent && !A->resume_set) interactive_startup_changelog(); /* getChangelogForDisplay */
         interactive_start_t st = {.initial = initial, .images = images, .more = &rest, .resume_picker = picker,
-                                  .restore = A->restore, .notice = scope_notice};
+                                  .restore = A->restore, .notice = scope_notice, .warning = cwd_notice};
         images = NULL; /* owned by the interactive start */
         rc = run_interactive_mode_ex(app, &st);
         free(scope_notice);
@@ -1068,6 +1094,7 @@ out:
     free(template);
     free(piped);
     free(cwd);
+    free(cwd_notice);
     http_pool_clear();
     return rc;
 }

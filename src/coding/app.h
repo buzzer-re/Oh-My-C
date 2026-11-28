@@ -216,6 +216,7 @@ struct app {
      * subagent (borrowed, cleared when that app goes; postmortem.c's live list) */
     bool exit_recorded, exit_cutoff;
     struct app *spawner;
+    bool print_wait_expired; /* print mode's async.printWake wait reached --max-time with jobs still running */
     char *resume_warning; /* main.ts describePendingToolCalls on a -c / -r / --fork launch (owned; the mode shows it) */
     pthread_mutex_t mu;
 };

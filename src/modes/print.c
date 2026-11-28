@@ -236,6 +236,11 @@ int run_print_mode(app_t *a, const print_opts_t *o) {
             free(cont);
         }
         if (postmortem_signal()) break;
+        if (a->print_wait_expired) { /* the async.printWake wait ran into --max-time */
+            fputs("Error: --max-time reached before the run ended; any running jobs were cancelled.\n", stderr);
+            rc = 1;
+            break;
+        }
         /* a request refused by the cost cap ends the run short of an answer: the refusal is the outcome (exit 3) */
         if (costgate_take_refusal(a)) {
             rc = 3;

@@ -429,23 +429,78 @@ static char *new_entry_id(session_t *s) {
     return uuid_v7();
 }
 
-const char *session_append_entry(session_t *s, json_t *entry) {
-    session_lock(s);
-    char *id = new_entry_id(s);
+/* currentRuntimeIdentity (runtime-identity.ts): the build that wrote an entry. omc is an installed build, which omp
+ * stamps with its version alone (a source checkout's commit/branch never applies), plus OMC_BUILD_LABEL (or
+ * OMP_BUILD_LABEL): whitespace runs collapsed, trimmed, at most 80 characters. */
+static json_t *runtime_identity(void) {
+    static char *label;
+    static bool resolved;
+    static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+    pthread_mutex_lock(&mu);
+    if (!resolved) {
+        resolved = true;
+        const char *raw = env_get("OMC_BUILD_LABEL");
+        if (!raw) raw = env_get("OMP_BUILD_LABEL");
+        sb_t b = SB_INIT;
+        for (const char *p = raw ? raw : ""; *p; p++) {
+            if (isspace((unsigned char)*p)) {
+                while (p[1] && isspace((unsigned char)p[1])) p++;
+                if (b.len) sb_putc(&b, ' ');
+            } else sb_putc(&b, *p);
+        }
+        while (b.len && b.s[b.len - 1] == ' ') b.s[--b.len] = 0;
+        /* .slice(0, 80): UTF-16 units; a pair the cut would split stays out */
+        size_t units = 0, keep = 0;
+        for (size_t i = 0; i < b.len;) {
+            uint32_t cp;
+            int n = utf8_decode(b.s + i, b.len - i, &cp);
+            size_t w = cp > 0xFFFF ? 2 : 1;
+            if (units + w > 80) break;
+            units += w;
+            i += (size_t)n;
+            keep = i;
+        }
+        if (b.len) label = xstrndup(b.s, keep);
+        sb_free(&b);
+    }
+    pthread_mutex_unlock(&mu);
+    json_t *r = json_obj();
+    json_set_str(r, "version", OMC_VERSION);
+    if (label) json_set_str(r, "label", label);
+    return r;
+}
+
+/* the entry fields in omp's order: `type`, the `#freshEntryFields()` (id, parentId, timestamp, runtime), then the rest;
+ * a custom entry spreads the fresh fields after customType and data, a custom message after its payload
+ * (appendCustomEntry / appendCustomMessageEntry) */
+static json_t *build_entry(json_t *entry, const char *id, json_t *parent) {
+    static const char *const CUSTOM[] = {"customType", "data", NULL};
+    static const char *const CUSTOM_MSG[] = {"customType", "content", "display", "details", "attribution", "excludeFromContext", NULL};
+    const char *type = json_get_str(entry, "type");
+    const char *const *lead = str_eq(type, "custom") ? CUSTOM : str_eq(type, "custom_message") ? CUSTOM_MSG : NULL;
     json_t *e = json_obj();
-    json_set_str(e, "type", json_get_str(entry, "type"));
+    json_set_str(e, "type", type);
+    for (size_t i = 0; lead && lead[i]; i++)
+        if (json_get(entry, lead[i])) json_set(e, lead[i], json_clone(json_get(entry, lead[i])));
     json_set_str(e, "id", id);
-    json_set(e, "parentId", s->leaf_id ? json_str(s->leaf_id) : json_null());
-    char *ts = iso8601_now();
-    json_set_str(e, "timestamp", ts);
-    free(ts);
+    json_set(e, "parentId", parent ? parent : json_null());
+    json_set(e, "timestamp", json_str_own(iso8601_now()));
+    json_set(e, "runtime", runtime_identity());
     const char *k;
     json_t *v;
     json_obj_foreach(entry, i, k, v) {
-        if (strcmp(k, "type") && strcmp(k, "id") && strcmp(k, "parentId") && strcmp(k, "timestamp"))
+        if (strcmp(k, "type") && strcmp(k, "id") && strcmp(k, "parentId") && strcmp(k, "timestamp") && strcmp(k, "runtime") &&
+            !json_get(e, k))
             json_set(e, k, json_clone(v));
     }
     json_free(entry);
+    return e;
+}
+
+const char *session_append_entry(session_t *s, json_t *entry) {
+    session_lock(s);
+    char *id = new_entry_id(s);
+    json_t *e = build_entry(entry, id, s->leaf_id ? json_str(s->leaf_id) : NULL);
     json_push(s->entries, e);
     hmap_put(&s->by_id, id, e);
     free(s->leaf_id);
@@ -466,20 +521,7 @@ const char *session_append_usage(session_t *s, json_t *entry, const char *owner_
     }
     const char *parent = has_owner ? owner_parent : s->leaf_id;
     char *id = new_entry_id(s);
-    json_t *e = json_obj();
-    json_set_str(e, "type", json_get_str(entry, "type"));
-    json_set_str(e, "id", id);
-    json_set(e, "parentId", parent ? json_str(parent) : json_null());
-    char *ts = iso8601_now();
-    json_set_str(e, "timestamp", ts);
-    free(ts);
-    const char *k;
-    json_t *v;
-    json_obj_foreach(entry, i, k, v) {
-        if (strcmp(k, "type") && strcmp(k, "id") && strcmp(k, "parentId") && strcmp(k, "timestamp"))
-            json_set(e, k, json_clone(v));
-    }
-    json_free(entry);
+    json_t *e = build_entry(entry, id, parent ? json_str(parent) : NULL);
     /* written off the active branch (late usage): the active leaf it left, which the loader replays */
     bool off = !str_eq(parent, s->leaf_id) && !(parent == NULL && s->leaf_id == NULL);
     if (off) json_set(e, "activeLeafId", s->leaf_id ? json_str(s->leaf_id) : json_null());
@@ -504,21 +546,8 @@ const char *session_append_before_leaf(session_t *s, json_t *entry) {
         return session_append_entry(s, entry);
     }
     char *id = new_entry_id(s);
-    json_t *e = json_obj();
-    json_set_str(e, "type", json_get_str(entry, "type"));
-    json_set_str(e, "id", id);
     json_t *lp = json_get(leaf, "parentId");
-    json_set(e, "parentId", lp ? json_clone(lp) : json_null());
-    char *ts = iso8601_now();
-    json_set_str(e, "timestamp", ts);
-    free(ts);
-    const char *k;
-    json_t *v;
-    json_obj_foreach(entry, i, k, v) {
-        if (strcmp(k, "type") && strcmp(k, "id") && strcmp(k, "parentId") && strcmp(k, "timestamp"))
-            json_set(e, k, json_clone(v));
-    }
-    json_free(entry);
+    json_t *e = build_entry(entry, id, lp ? json_clone(lp) : NULL);
     json_set_str(leaf, "parentId", id);
     json_t *last = json_arr_remove(s->entries, n - 1); /* the leaf, re-pushed after the new entry */
     json_push(s->entries, e);
@@ -608,11 +637,8 @@ const char *session_append_model_change(session_t *s, const char *pm, const char
     return session_append_model_change_ex(s, pm, role, false);
 }
 
-const char *session_append_thinking_change(session_t *s, const char *level) {
-    json_t *e = typed("thinking_level_change");
-    json_set_str(e, "thinkingLevel", level);
-    return session_append_entry(s, e);
-}
+/* appendThinkingLevelChange writes both fields, `configured: null` when none is given */
+const char *session_append_thinking_change(session_t *s, const char *level) { return session_append_thinking_change_ex(s, level, NULL); }
 
 const char *session_append_thinking_change_ex(session_t *s, const char *level, const char *configured) {
     json_t *e = typed("thinking_level_change");
@@ -1639,6 +1665,23 @@ static void session_info_free(session_info_t *i) {
 void session_list_free(session_list_t *l) {
     for (size_t i = 0; i < l->n; i++) session_info_free(&l->v[i]);
     vec_free(l);
+}
+
+char *session_recorded_cwd(const char *path) {
+    bool trunc = false;
+    size_t len;
+    char *data = fs_read_limit(path, 1u << 20, &len, &trunc);
+    if (!data) return NULL;
+    strvec_t lines = str_split_lines(data, len);
+    free(data);
+    char *cwd = NULL;
+    for (size_t i = 0; i < lines.n && i < 8 && !cwd; i++) { /* the title slot, then the header */
+        json_t *j = *lines.v[i] ? json_parse_str(lines.v[i]) : NULL;
+        if (str_eq(json_get_str(j, "type"), "session") && json_get_str(j, "cwd")) cwd = xstrdup(json_get_str(j, "cwd"));
+        json_free(j);
+    }
+    strvec_free(&lines);
+    return cwd;
 }
 
 static bool read_info(const char *path, session_info_t *info) {

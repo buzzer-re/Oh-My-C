@@ -3086,11 +3086,18 @@ bool app_pending_async_work(app_t *a) {
 
 char *app_after_run(app_t *a, const json_t *run_messages, const char *prev_type, const char *mode, const char **custom_type) {
     *custom_type = NULL;
-    /* print mode has no idle wake-up: finish outstanding background jobs before the final answer */
-    if (!strcmp(mode, "print") && jobs_running(a->env->jobs) && !str_eq(json_get_str(last_assistant(a->agent->messages), "stopReason"), "aborted")) {
-        int64_t deadline = mono_ms() + settings_int("async.printWaitMs", 30 * 60 * 1000);
-        while (mono_ms() < deadline && !agents_has_pending(a) &&
-               !jobs_wait_any(a->env->jobs, NULL, MIN(500, MAX(1, deadline - mono_ms()))) && jobs_running(a->env->jobs)) {}
+    /* print-mode.ts: single-shot by default (the dispose cancels the run's background jobs); `async.printWake` /
+     * `--wait-async` keeps it alive while they run, each result waking the session for another turn, with no time
+     * limit but --max-time's (reaching it ends the wait: print mode reports it and fails) */
+    if (!strcmp(mode, "print") && settings_bool("async.printWake", false) && jobs_running(a->env->jobs) &&
+        !str_eq(json_get_str(last_assistant(a->agent->messages), "stopReason"), "aborted")) {
+        int64_t dl = app_deadline(a);
+        while ((dl <= 0 || now_ms() < dl) && !agents_has_pending(a) &&
+               !jobs_wait_any(a->env->jobs, NULL, dl > 0 ? MIN(500, MAX(1, dl - now_ms())) : 500) && jobs_running(a->env->jobs)) {}
+        if (dl > 0 && now_ms() >= dl && jobs_running(a->env->jobs) && !jobs_undelivered(a->env->jobs) && !agents_has_pending(a)) {
+            a->print_wait_expired = true;
+            return NULL;
+        }
     }
     if (jobs_undelivered(a->env->jobs) || jobs_has_notices(a->env->jobs) || agents_has_pending(a)) {
         char *t = app_job_results_text(a);
