@@ -1,7 +1,9 @@
 /* services.c - named long-lived bash services under detached supervisor processes (see services.h). */
 #define _GNU_SOURCE
 #include "services.h"
+#include "leftover.h"
 #include "notify.h"
+#include "config/usage.h"
 #include "config/settings.h"
 
 #include "core/fs.h"
@@ -126,27 +128,22 @@ static json_t *snapshot_of(const char *dir, const json_t *spec) {
     json_set_bool(o, "persist", json_get_bool(spec, "persist", false));
     json_set_bool(o, "detached", json_get_bool(spec, "detached", false));
     json_set_str(o, "command", json_get_str(spec, "command"));
+    if (json_get_bool(spec, "adopted", false)) json_set_bool(o, "adopted", true);
     return o;
 }
 
 bool services_state_terminal(const char *state) { return str_eq(state, "exited") || str_eq(state, "failed"); }
 
-static char *fmt_duration(int64_t ms) {
-    if (ms < 0) ms = 0;
-    int64_t s = ms / 1000;
-    if (s < 60) return xasprintf("%llds", (long long)s);
-    if (s < 3600) return xasprintf("%lldm %llds", (long long)(s / 60), (long long)(s % 60));
-    return xasprintf("%lldh %lldm", (long long)(s / 3600), (long long)((s % 3600) / 60));
-}
-
 char *services_status_line(const json_t *snap) {
     int64_t end = json_get(snap, "exitedAt") ? json_get_int(snap, "exitedAt", 0) : now_ms();
-    char *age = fmt_duration(end - json_get_int(snap, "startedAt", 0));
+    /* serviceStatus: pi-utils formatDuration */
+    char *age = usage_fmt_duration((double)MAX(0, end - json_get_int(snap, "startedAt", 0)));
     sb_t b = SB_INIT;
     sb_appendf(&b, "%s [service] — %s — up %s", json_get_str(snap, "name"), json_get_str(snap, "state"), age);
     if (json_get(snap, "pid")) sb_appendf(&b, " — pid %lld", (long long)json_get_int(snap, "pid", 0));
     if (json_get_bool(snap, "persist", false)) sb_append(&b, " — persistent");
     if (json_get_bool(snap, "detached", false)) sb_append(&b, " — detached");
+    if (json_get_bool(snap, "adopted", false)) sb_append(&b, " — adopted");
     free(age);
     return sb_detach(&b);
 }
@@ -769,6 +766,21 @@ static void kill_service(const char *dir, json_t *spec, int64_t wait_ms) {
     int code;
     int64_t at;
     if (read_exit(dir, &code, &at) || !pid_alive(pid)) return;
+    if (json_get_bool(spec, "adopted", false)) {
+        /* terminateAdopted: TERM its tree, then SIGKILL its whole family; its process group is not signalled, as it need
+         * not lead one and the group may be its launcher's. Nothing supervises it, so the exit is recorded here. */
+        ptab_term_tree(pid);
+        int64_t deadline = mono_ms() + wait_ms;
+        while (mono_ms() < deadline && pid_alive(pid)) sleep_ms(50);
+        if (pid_alive(pid)) ptab_kill_family(&pid, 1, false);
+        deadline = mono_ms() + 2000;
+        while (mono_ms() < deadline && pid_alive(pid)) sleep_ms(20);
+        char *ep = path_join(dir, "exit"), *line = xasprintf("-1 %lld\n", (long long)now_ms());
+        fs_write(ep, line, strlen(line));
+        free(line);
+        free(ep);
+        return;
+    }
     kill(-(pid_t)pid, SIGTERM);
     kill((pid_t)pid, SIGTERM);
     int64_t deadline = mono_ms() + wait_ms;
@@ -1018,6 +1030,248 @@ int services_stop(jobs_t *owner, const char *project, const char *name, json_t *
     json_free(spec);
     free(dir);
     return 0;
+}
+
+/* adoptService + the daemon's #adoptProc: running process `pid` as service `name`, without restarting it; watched by
+ * pid liveness, its output the file its stdout (else stderr) writes to, linked in as the service log */
+int services_adopt(jobs_t *owner, const char *project, const char *name, int64_t pid, json_t **snap, char **output,
+                   char **err) {
+    *snap = NULL;
+    *output = NULL;
+    *err = NULL;
+    if (!settings_bool("launch.enabled", true)) {
+        *err = xstrdup("Service launch is disabled in this session.");
+        return -1;
+    }
+    if (!valid_name(name)) {
+        *err = xstrdup("Service name must be 1-48 letters, numbers, dots, underscores, or hyphens");
+        return -1;
+    }
+    if (pid == (int64_t)getpid()) {
+        *err = xasprintf("pid %lld is this omc process", (long long)pid);
+        return -1;
+    }
+    if (pid <= 0 || pid > INT32_MAX) {
+        *err = xasprintf("Invalid pid %lld", (long long)pid);
+        return -1;
+    }
+    if (kill((pid_t)pid, 0) != 0) {
+        *err = errno == EPERM ? xasprintf("Process %lld belongs to another user", (long long)pid)
+                              : xasprintf("No process with pid %lld", (long long)pid);
+        return -1;
+    }
+    /* its command line and start time from the process table (ptab clock -> epoch ms) */
+    char *command = NULL;
+    int64_t started = now_ms();
+    ptab_t t;
+    if (ptab_list(NULL, &t) == 0) {
+        bool found = false;
+        for (size_t i = 0; i < t.n && !found; i++)
+            if (t.v[i].pid == pid) {
+                found = true;
+                command = *t.v[i].command ? xstrdup(t.v[i].command) : NULL;
+                started = now_ms() - MAX(0, ptab_now_ms() - t.v[i].started);
+            }
+        ptab_free(&t);
+        if (!found) {
+            *err = xasprintf("No process with pid %lld", (long long)pid);
+            return -1;
+        }
+    }
+    pthread_mutex_lock(&g_mu);
+    json_t *units = services_list(project), *u;
+    json_arr_foreach(units, i, u) {
+        if (services_state_terminal(json_get_str(u, "state"))) continue;
+        if (str_eq(json_get_str(u, "name"), name)) *err = xasprintf("Service %s already exists", name);
+        else if (json_get_int(u, "pid", 0) == pid)
+            *err = xasprintf("Process %lld already belongs to proc unit %s", (long long)pid, json_get_str(u, "name"));
+        if (*err) break;
+    }
+    json_free(units);
+    if (*err) {
+        pthread_mutex_unlock(&g_mu);
+        free(command);
+        return -1;
+    }
+    char *dir = service_dir(project, name);
+    fs_mkdir_p(dir, 0700);
+    static const char *const stale[] = {"exit", "stdin", "output.log", "pids", "launch.json"};
+    for (size_t i = 0; i < ARRAY_LEN(stale); i++) {
+        char *p = path_join(dir, stale[i]);
+        unlink(p);
+        free(p);
+    }
+    char *out = ptab_output_file(pid);
+    if (out) {
+        char *logp = path_join(dir, "output.log");
+        int lr = symlink(out, logp);
+        free(logp);
+        if (lr != 0) {
+            *err = xasprintf("symlink %s: %s", out, strerror(errno));
+            free(out);
+            free(dir);
+            free(command);
+            pthread_mutex_unlock(&g_mu);
+            return -1;
+        }
+    }
+    json_t *spec = json_obj();
+    json_set_str(spec, "name", name);
+    if (command) json_set_str(spec, "command", command);
+    json_set_str(spec, "cwd", project);
+    json_set_bool(spec, "pty", false);
+    /* held like a started service: for the session, or until stopped under launch.persist */
+    json_set_bool(spec, "persist", settings_bool("launch.persist", false));
+    json_set_bool(spec, "detached", false);
+    json_set_bool(spec, "adopted", true);
+    json_set_int(spec, "pid", pid);
+    json_set_int(spec, "startedAt", started);
+    json_set_int(spec, "ownerPid", (int64_t)getpid());
+    write_spec(dir, spec);
+    ptab_spare(pid); /* a shell torn down at session end leaves it to the service registry */
+    if (owner) {
+        jobs_own_service(owner, name);
+        start_watch(owner, project, name, started, NULL);
+    }
+    pthread_mutex_unlock(&g_mu);
+    *snap = snapshot_of(dir, spec);
+    *output = out;
+    json_free(spec);
+    free(dir);
+    free(command);
+    return 0;
+}
+
+/* ---------- o2ctl (omp launch/o2ctl-command.ts) ---------- */
+
+#define O2CTL_USAGE                                                                                                     \
+    "usage: o2ctl services add <name> <pid|%job>   keep a running process as service <name>, without restarting it\n" \
+    "       o2ctl services ls                      list the services of this project\n"                                  \
+    "       o2ctl services stop <name>             stop service <name> and its process tree\n"
+
+static void o2ctl_usage(const char *message, char **out, char **err, int *code) {
+    *out = xstrdup("");
+    *err = xasprintf("o2ctl: %s\n%s", message, O2CTL_USAGE);
+    *code = 2;
+}
+
+static void o2ctl_help(char **out, char **err, int *code) {
+    *out = xstrdup(O2CTL_USAGE);
+    *err = xstrdup("");
+    *code = 0;
+}
+
+static bool all_digits(const char *s) {
+    if (!*s) return false;
+    for (; *s; s++)
+        if (*s < '0' || *s > '9') return false;
+    return true;
+}
+
+/* targetPid: a decimal pid, or a job spec of the calling shell that runs a program. The shell function resolves each
+ * `%spec` argument it can to `%spec:<pid>` (`jobs -p`, as `jobs -x` would substitute it). */
+static int64_t o2ctl_target(const char *target, char **err) {
+    if (all_digits(target)) return strtoll(target, NULL, 10);
+    if (target[0] == '%') {
+        const char *colon = strrchr(target, ':');
+        if (colon && all_digits(colon + 1)) return strtoll(colon + 1, NULL, 10);
+        *err = xasprintf("%s: no job of this shell runs a program by that spec", target);
+        return -1;
+    }
+    *err = xasprintf("%s: not a pid or a %%job spec", target);
+    return -1;
+}
+
+void services_o2ctl(jobs_t *owner, const char *project, const strvec_t *argv, char **out, char **err, int *code) {
+    *out = NULL;
+    *err = NULL;
+    *code = 0;
+    const char *ns = argv->n ? argv->v[0] : NULL;
+    if (!ns) {
+        o2ctl_usage("missing namespace", out, err, code);
+        return;
+    }
+    if (str_eq(ns, "-h") || str_eq(ns, "--help") || str_eq(ns, "help")) {
+        o2ctl_help(out, err, code);
+        return;
+    }
+    if (!str_eq(ns, "services")) {
+        char *m = xasprintf("unknown namespace `%s` (only `services` exists)", ns);
+        o2ctl_usage(m, out, err, code);
+        free(m);
+        return;
+    }
+    const char *action = argv->n > 1 ? argv->v[1] : NULL;
+    size_t rest = argv->n > 2 ? argv->n - 2 : 0;
+    char *fail = NULL;
+    sb_t b = SB_INIT;
+    if (!action) {
+        o2ctl_usage("services: missing subcommand", out, err, code);
+        return;
+    }
+    if (str_eq(action, "-h") || str_eq(action, "--help") || str_eq(action, "help")) {
+        o2ctl_help(out, err, code);
+        return;
+    }
+    if (str_eq(action, "add")) {
+        if (rest != 2) {
+        o2ctl_usage("services add takes a service name and a pid or %job", out, err, code);
+        return;
+    }
+        const char *name = argv->v[2];
+        int64_t pid = o2ctl_target(argv->v[3], &fail);
+        json_t *snap = NULL;
+        char *output = NULL;
+        if (!fail && services_adopt(owner, project, name, pid, &snap, &output, &fail) == 0) {
+            char *st = services_status_line(snap);
+            sb_appendf(&b, "%s\n", st);
+            if (output) sb_appendf(&b, "output: %s (read proc://%s)\n", output, name);
+            else sb_append(&b, "no output: its stdout and stderr are not regular files\n");
+            free(st);
+        }
+        json_free(snap);
+        free(output);
+    } else if (str_eq(action, "ls")) {
+        if (rest != 0) {
+        o2ctl_usage("services ls takes no arguments", out, err, code);
+        return;
+    }
+        json_t *units = services_list(project), *u;
+        if (!json_len(units)) sb_append(&b, "No services\n");
+        json_arr_foreach(units, i, u) {
+            char *st = services_status_line(u);
+            sb_appendf(&b, "%s\n", st);
+            free(st);
+        }
+        json_free(units);
+    } else if (str_eq(action, "stop")) {
+        if (rest != 1) {
+        o2ctl_usage("services stop takes a service name", out, err, code);
+        return;
+    }
+        json_t *snap = NULL;
+        if (services_stop(owner, project, argv->v[2], &snap, &fail) == 0) {
+            char *st = services_status_line(snap);
+            sb_appendf(&b, "%s\n", st);
+            free(st);
+        }
+        json_free(snap);
+    } else {
+        char *m = xasprintf("services: unknown subcommand `%s`", action);
+        o2ctl_usage(m, out, err, code);
+        free(m);
+        return;
+    }
+    if (fail) { /* a failed call reports `NAME: <reason>` on stderr with status 1 */
+        sb_free(&b);
+        *out = xstrdup("");
+        *err = xasprintf("o2ctl: %s\n", fail);
+        *code = 1;
+        free(fail);
+        return;
+    }
+    *out = b.s ? sb_detach(&b) : xstrdup("");
+    *err = xstrdup("");
 }
 
 int services_mode(jobs_t *owner, const char *project, const char *name, const char *mode, json_t **snap, char **err) {

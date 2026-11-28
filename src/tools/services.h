@@ -29,6 +29,13 @@ int services_send(const char *project, const char *name, const char *content, js
 int services_stop(jobs_t *owner, const char *project, const char *name, json_t **snap, char **err);
 int services_mode(jobs_t *owner, const char *project, const char *name, const char *mode, json_t **snap, char **err);
 bool services_state_terminal(const char *state);
+/* `o2ctl services add`: keep running process `pid` as service `name` without restarting it (snapshot carries
+ * adopted: true); *output (owned, may be NULL) is the regular file its stdout (else stderr) writes, linked as its log */
+int services_adopt(jobs_t *owner, const char *project, const char *name, int64_t pid, json_t **snap, char **output,
+                   char **err);
+/* the `o2ctl` session command (omp launch/o2ctl-command.ts): argv after the command name; owned stdout / stderr and the
+ * exit status */
+void services_o2ctl(jobs_t *owner, const char *project, const strvec_t *argv, char **out, char **err, int *code);
 void services_stop_owned(jobs_t *j); /* session end: stop owned non-persistent services */
 #ifdef _WIN32
 /* `omc __omc_service_supervisor <dir>`: the detached supervisor of one service (Windows has no fork) */

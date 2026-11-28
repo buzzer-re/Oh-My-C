@@ -1109,6 +1109,8 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
 
     char *cmd = xstrdup(command);
     strvec_t tc_names = {0};
+    strvec_t senv = {0}; /* BashTool #sessionEnv */
+    if (!ps) tool_session_env(env, ctx ? ctx->tool_call_id : NULL, &senv);
     toolcmd_run_t *tc_run = NULL;
     bool auto_bg_run = false;
     json_t *tc_records = NULL;
@@ -1175,9 +1177,9 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
     int64_t timeout_ms = tsec > 0 ? (int64_t)(tsec * 1000) : 0;
     bool pty = json_get_bool(args, "pty", false);
     if (async_req && env->jobs) {
-        toolcmd_run_t *jrun = tc_names.n && !pty ? toolcmd_run_begin(ctx, env) : NULL;
+        toolcmd_run_t *jrun = (tc_names.n || launch) && !pty ? toolcmd_run_begin(ctx, env) : NULL;
         if (jrun) toolcmd_run_detach(jrun);
-        char *jid = jobs_start_bash(env->jobs, full, cwd, timeout_ms, NULL, ctx ? ctx->intent : NULL, jrun, notify);
+        char *jid = jobs_start_bash(env->jobs, full, cwd, timeout_ms, NULL, ctx ? ctx->intent : NULL, jrun, notify, &senv);
         /* tells the model which output reaches it before the command ends */
         if (notify) strvec_push_own(&notices, xasprintf("Output lines matching /%s/ arrive as follow-ups while it runs.", notify));
         background_result(out, jid, NULL, &notices, tsec);
@@ -1263,7 +1265,8 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
     int64_t cap = MIN(100, settings_int("async.maxJobs", 100));
     bool auto_bg = !ps && !pty && env->jobs && async_on && settings_bool("bash.autoBackground.enabled", true) &&
                    (int64_t)jobs_running(env->jobs) < cap;
-    if (tc_names.n && !pty) tc_run = toolcmd_run_begin(ctx, env);
+    /* the run also serves `o2ctl` while services can launch (omp db0979e973) */
+    if ((tc_names.n || launch) && !pty && !ps) tc_run = toolcmd_run_begin(ctx, env);
     if (tc_run) {
         bs.tc_run = tc_run;
         toolcmd_run_on_change(tc_run, bash_on_tool_command, &bs);
@@ -1276,7 +1279,7 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
         int64_t wait_ms = thr <= 0 ? 0 : timeout_ms ? MAX(0, MIN(thr, timeout_ms - 1000)) : thr;
         toolcmd_run_ref(tc_run); /* the job ends the run with its shell; this call still reads its records */
         char *fid = jobs_start_bash_fg(env->jobs, full, cwd, timeout_ms, ctx ? ctx->intent : NULL, persistent ? env->shell : NULL,
-                                       bash_on_output, &bs, tc_run);
+                                       bash_on_output, &bs, tc_run, &senv);
         bool fin = false, steered = false;
         int64_t deadline = mono_ms() + wait_ms;
         for (;;) {
@@ -1318,8 +1321,9 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
         if (notice) strvec_push_own(&notices, notice);
         free(fid);
     } else {
+        const char **envv = tool_bash_env_with(&senv);
         proc_opts_t o = {.cwd = cwd,
-                         .env_extra = tool_bash_env(),
+                         .env_extra = envv,
                          .timeout_ms = timeout_ms,
                          .max_output = 64u << 20,
                          .merge_stderr = true,
@@ -1329,11 +1333,16 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
                          .on_output = bash_on_output,
                          .ud = &bs,
                          .powershell = ps};
-        char *pre = tc_run ? toolcmd_run_preamble(tc_run) : NULL;
+        char *tcpre = tc_run ? toolcmd_run_preamble(tc_run) : NULL;
+        char *exports = tool_env_exports(&senv);
+        char *pre = xasprintf("%s%s", exports, tcpre ? tcpre : "");
+        free(exports);
+        free(tcpre);
         o.shell_preamble = pre;
         int rc = (!pty && persistent) ? shell_run(env->shell, full, cwd, &o, &r) : shell_exec_once(full, &o, &r);
         if (rc != 0 && !r.spawn_errno) r.spawn_errno = errno ? errno : EIO;
         free(pre);
+        free(envv);
         bash_reset_notice(&r, env->cwd, &notices);
     }
     int64_t dur = mono_ms() - t0;
@@ -1366,6 +1375,7 @@ done:
         else toolcmd_run_end(tc_run);
     }
     strvec_free(&tc_names);
+    strvec_free(&senv);
     /* details.cwd / cdSeparator: the directory the command actually ran in (a thrown error carries no details) */
     if (ran_cwd && (out->details || !out->is_error)) {
         if (!out->details) out->details = json_obj();

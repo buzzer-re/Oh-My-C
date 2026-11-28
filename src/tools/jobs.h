@@ -30,8 +30,9 @@ char *job_escape_harness_tags(const char *text);    /* escapeHarnessTags (owned)
 struct toolcmd_run;
 /* run: the call's tool commands (owned by the job, ended when its shell run ends; NULL: none); notify: a `notify` regex
  * (already validated) whose matching output lines queue as notices while it runs */
+/* session_env: the run's session identity (tool_session_env; NULL: none) */
 char *jobs_start_bash(jobs_t *j, const char *cmd, const char *cwd, int64_t timeout_ms, const char *label, const char *intent,
-                      struct toolcmd_run *run, const char *notify);
+                      struct toolcmd_run *run, const char *notify, const strvec_t *session_env);
 /* `notify` batches (notify.h): queue one (service watchers), peek, take (each entry's `running` set now; owned, NULL
  * when none). Queuing wakes the session like a settled job and ends a blocked wait. */
 void jobs_queue_notice(jobs_t *j, json_t *entry);
@@ -72,7 +73,7 @@ void job_set_output(bgjob_t *job, const char *text); /* live output/progress sho
 /* Start `cmd` as an attached (unlisted) foreground job; output is forwarded to cb while attached. `shell` is the
  * session's persistent shell (NULL => fresh shell); a busy shell falls back to a temporary one. Owned handle id. */
 char *jobs_start_bash_fg(jobs_t *j, const char *cmd, const char *cwd, int64_t timeout_ms, const char *intent, struct shell *shell,
-                         proc_output_cb cb, void *cb_ud, struct toolcmd_run *run);
+                         proc_output_cb cb, void *cb_ud, struct toolcmd_run *run, const strvec_t *session_env);
 /* wait up to ms for an attached job; returns true once it finished. A set *cancel cancels the command. */
 bool jobs_fg_wait(jobs_t *j, const char *id, int64_t ms, volatile sig_atomic_t *cancel);
 /* take a finished attached job's raw result (removes the job); *notice (owned, may be NULL) explains a temporary shell */

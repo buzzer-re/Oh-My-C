@@ -1,6 +1,7 @@
 /* toolcmd.c - session tools as bash commands (port of omp tools/tool-commands.ts, exec/tool-command-host.ts,
  * tools/resolve.ts, tools/report-tool-issue.ts, session/session-tools.ts' MCP command guidance). See toolcmd.h. */
 #include "toolcmd.h"
+#include "services.h"
 
 #include "approval.h"
 #include "config/settings.h"
@@ -946,6 +947,7 @@ struct toolcmd_run {
     volatile sig_atomic_t *cancel; /* the agent's abort flag (agent lifetime) or own_cancel */
     volatile sig_atomic_t own_cancel;
     bool live, ended;
+    bool o2ctl; /* the run also serves `o2ctl` (services can launch and no mounted tool takes the name) */
     int refs;
     unsigned invocations;
     json_t *records; /* index -> dispatch (null placeholders) */
@@ -1061,7 +1063,16 @@ static bool server_ensure(void) {
 
 toolcmd_run_t *toolcmd_run_begin(tool_ctx_t *ctx, tool_env_t *env) {
     agent_t *a = ctx ? ctx->agent : NULL;
-    if (!a || !toolcmd_transport_active(a)) return NULL;
+    if (!a) return NULL;
+    /* plus `o2ctl` while services can launch (omp db0979e973); a mounted tool of that name keeps it */
+    bool o2ctl = settings_bool("launch.enabled", true);
+    if (o2ctl) {
+        strvec_t names = {0};
+        toolcmd_names(a, &names);
+        o2ctl = !strvec_contains(&names, "o2ctl");
+        strvec_free(&names);
+    }
+    if (!toolcmd_transport_active(a) && !o2ctl) return NULL;
     pthread_mutex_lock(&g_mu);
     bool ok = server_ensure();
     pthread_mutex_unlock(&g_mu);
@@ -1076,6 +1087,7 @@ toolcmd_run_t *toolcmd_run_begin(tool_ctx_t *ctx, tool_env_t *env) {
     r->tool_call_id = xstrdup(ctx->tool_call_id ? ctx->tool_call_id : "");
     r->cancel = ctx->cancel == &a->cancel ? ctx->cancel : &r->own_cancel;
     r->live = true;
+    r->o2ctl = o2ctl;
     r->refs = 1;
     r->records = json_arr();
     r->images = json_arr();
@@ -1106,6 +1118,14 @@ char *toolcmd_run_preamble(toolcmd_run_t *r) {
     char *qh = sh_squote(g_helper), *qs = sh_squote(g_sock_path);
     for (size_t i = 0; i < names.n; i++)
         sb_appendf(&b, "%s() { %s __tool-command %s %s %s \"$@\"; }; ", names.v[i], qh, qs, r->id, names.v[i]);
+    /* `o2ctl`: a `%job` argument goes as `%job:<pid>` when the shell runs a program by that spec (`jobs -p`) */
+    if (r->o2ctl)
+        sb_appendf(&b,
+                   "o2ctl() { __o2n=$#; while [ \"$__o2n\" -gt 0 ]; do __o2x=$1; shift; case $__o2x in %%*) "
+                   "__o2p=$(\\jobs -p \"$__o2x\" 2>/dev/null | \\command head -n 1); [ -n \"$__o2p\" ] && "
+                   "__o2x=\"$__o2x:$__o2p\";; esac; \\set -- \"$@\" \"$__o2x\"; __o2n=$((__o2n - 1)); done; "
+                   "\\unset __o2n __o2x __o2p; %s __tool-command %s %s o2ctl \"$@\"; }; ",
+                   qh, qs, r->id);
     free(qh);
     free(qs);
     strvec_free(&names);
@@ -1308,6 +1328,10 @@ static void dispatch_call(void *ud, json_t *args, toolcli_result_t *res) {
 /* one invocation: name, argv, cwd, stdin -> stdout/stderr/exit */
 static void handle_request(toolcmd_run_t *r, const char *name, const strvec_t *argv, const char *cwd, const char *stdin_text,
                            size_t stdin_len, toolcli_result_t *res) {
+    if (r->o2ctl && str_eq(name, "o2ctl")) { /* served outside the tool handler: no dispatch record */
+        services_o2ctl(r->env ? r->env->jobs : NULL, r->env ? r->env->cwd : cwd, argv, &res->out, &res->err, &res->exit_code);
+        return;
+    }
     pthread_mutex_lock(&r->mu);
     unsigned index = r->invocations++;
     pthread_mutex_unlock(&r->mu);

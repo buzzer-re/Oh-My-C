@@ -99,6 +99,7 @@ struct app {
     bool text_buffered;  /* streamed text is not committed to an output sink yet (subagents, print-mode text):
                           * omp setTextOutputCommitted(false), a failed turn's partial text is replay-safe */
     strvec_t retry_notes;
+    strvec_t leftover_reported; /* `pid:startedAt` of leftover processes a reminder already listed (leftovers.c) */
     char *model_role; /* role of the last model change made through a role (Ctrl+P cycle), NULL otherwise */ /* recovery notes of this run's retried attempts, applied when a turn succeeds */ /* agent retry attempts spent before the latest fallback switch (fresh budget) */
     /* active retry fallback (turn-recovery.ts ActiveRetryFallbackState) */
     struct {

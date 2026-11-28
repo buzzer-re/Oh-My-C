@@ -23,14 +23,38 @@ struct shell {
      * each command before it runs: <dir>/state, renamed into place once complete; guarded by snap_mu */
     pthread_mutex_t snap_mu;
     bool have_snap;
+    int64_t pid;        /* the bash process while one runs (registry reads it) */
+    int64_t busy_since; /* when the running command began (ptab clock), 0 idle */
 };
+
+/* every shell_t, for the leftover-process scan (leftover.h): which processes are omc's shells and which commands run */
+static pthread_mutex_t g_reg_mu = PTHREAD_MUTEX_INITIALIZER;
+static VEC(shell_t *) g_reg;
 
 shell_t *shell_new(void) {
     shell_t *s = xcalloc(1, sizeof(*s));
     s->child.in_fd = s->child.out_fd = s->child.err_fd = -1;
     pthread_mutex_init(&s->mu, NULL);
     pthread_mutex_init(&s->snap_mu, NULL);
+    pthread_mutex_lock(&g_reg_mu);
+    vec_push(&g_reg, s);
+    pthread_mutex_unlock(&g_reg_mu);
     return s;
+}
+
+int64_t shell_pid(shell_t *s) { return s ? __atomic_load_n(&s->pid, __ATOMIC_ACQUIRE) : 0; }
+
+leftover_shell_t *shell_live_list(size_t *n) {
+    pthread_mutex_lock(&g_reg_mu);
+    leftover_shell_t *v = xcalloc(g_reg.n + 1, sizeof *v);
+    size_t k = 0;
+    for (size_t i = 0; i < g_reg.n; i++) {
+        int64_t pid = __atomic_load_n(&g_reg.v[i]->pid, __ATOMIC_ACQUIRE);
+        if (pid > 0) v[k++] = (leftover_shell_t){pid, __atomic_load_n(&g_reg.v[i]->busy_since, __ATOMIC_ACQUIRE)};
+    }
+    pthread_mutex_unlock(&g_reg_mu);
+    *n = k;
+    return v;
 }
 
 #ifndef _WIN32
@@ -86,10 +110,24 @@ static void stop(shell_t *s) {
     child_kill(&s->child, SIGKILL);
     child_close(&s->child);
     s->started = false;
+    __atomic_store_n(&s->pid, 0, __ATOMIC_RELEASE);
 }
 
 void shell_free(shell_t *s) {
     if (!s) return;
+    pthread_mutex_lock(&g_reg_mu);
+    for (size_t i = 0; i < g_reg.n; i++)
+        if (g_reg.v[i] == s) {
+            g_reg.v[i] = g_reg.v[--g_reg.n];
+            break;
+        }
+    pthread_mutex_unlock(&g_reg_mu);
+    /* the session is over: its jobs go with the shell's process group, except `nohup` ones, which are never killed
+     * (omp db0979e973) */
+    if (s->started && s->child.pid > 0 && ptab_kill_group_sparing_nohup((int64_t)s->child.pid)) {
+        child_close(&s->child); /* the shell itself is gone with its group's other members */
+        s->started = false;
+    }
     stop(s);
     if (s->script) unlink(s->script);
     if (s->dir) {
@@ -126,6 +164,7 @@ static int start(shell_t *s, const proc_opts_t *o) {
     const char *argv_sh[] = {sh, NULL};
     if (child_spawn(s->is_bash ? argv_bash : argv_sh, NULL, o ? o->env_extra : NULL, false, &s->child) != 0) return -1;
     s->started = true;
+    __atomic_store_n(&s->pid, (int64_t)s->child.pid, __ATOMIC_RELEASE);
     /* aliases defined by one command work in the next (omp's embedded bash keeps them) */
     if (s->is_bash) {
         static const char init[] = "shopt -s expand_aliases\n";
@@ -405,7 +444,9 @@ static int run_locked(shell_t *s, const char *cmd, const char *cwd, const proc_o
     free(qcwd);
     free(qscript);
     free(qfifo);
+    __atomic_store_n(&s->busy_since, ptab_now_ms(), __ATOMIC_RELEASE);
     if (write_all(s->child.in_fd, script, strlen(script)) != 0) {
+        __atomic_store_n(&s->busy_since, 0, __ATOMIC_RELEASE);
         free(script);
         close(ofd);
         unlink(fifo);
@@ -471,6 +512,7 @@ static int run_locked(shell_t *s, const char *cmd, const char *cwd, const proc_o
                 res->exit_code = st >= 0 ? st : -1;
                 child_close(&s->child);
                 s->started = false;
+                __atomic_store_n(&s->pid, 0, __ATOMIC_RELEASE);
                 done = true;
             }
         }
@@ -510,6 +552,7 @@ static int run_locked(shell_t *s, const char *cmd, const char *cwd, const proc_o
     res->out_len = out.len;
     res->out = out.s ? sb_detach(&out) : xstrdup("");
     res->err = xstrdup("");
+    __atomic_store_n(&s->busy_since, 0, __ATOMIC_RELEASE);
     pthread_mutex_unlock(&s->mu);
     return 0;
 }
@@ -586,6 +629,7 @@ int shell_exec_fork(shell_t *parent, const char *cmd, const proc_opts_t *o, proc
     if (s->started) {
         child_close(&s->child);
         s->started = false;
+        __atomic_store_n(&s->pid, 0, __ATOMIC_RELEASE);
     }
     shell_free(s);
     return rc;
@@ -618,6 +662,7 @@ int shell_exec_once(const char *cmd, const proc_opts_t *o, proc_result_t *res) {
         if (s->started) {
             child_close(&s->child);
             s->started = false;
+            __atomic_store_n(&s->pid, 0, __ATOMIC_RELEASE);
         }
         shell_free(s);
         return rc;
