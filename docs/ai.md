@@ -355,9 +355,13 @@ transport layer turns them into the request shape. It ports the registry `prepar
 2. `<agent dir>/auth.json` (mode 0600, atomic rewrite):
    - `{type:"api_key", key}`, where `key` may be a literal, an env var name, or `!command` whose
      stdout is the key;
-   - `{type:"oauth", access, refresh, expires, descriptor, ...}`, refreshed 60 s before expiry
-     using the stored descriptor's refresh rule. Structured descriptors (`apiKeyFormat:
-     structured`) yield a JSON key for the transport layer.
+   - `{type:"oauth", access, refresh, expires, descriptor, ...}`, refreshed 60 s before expiry (the rule's
+     `windowMs` when set: Anthropic renews 5 minutes ahead, as Claude Code does) using the stored descriptor's refresh
+     rule: its `scopes` are requested (a 400 `invalid_scope` retries once without), a `deadGrant` rule decides whether
+     a refusal proves the grant dead, and a failure that does not keeps the unexpired token in service and holds the
+     exchange back 10 s. `refresh_token_expires_in` lands in `refreshExpires`, which a refresh can only bring forward.
+     Anthropic's 1-year login (`anthropic-long-lived`, stored as `anthropic`) never refreshes. Structured descriptors
+     (`apiKeyFormat: structured`) yield a JSON key for the transport layer.
 3. environment variables named by the catalog's `envVars` for the provider (`ai_env_api_key`).
 
 A provider its auth rule pauses (`disabled "<reason>"`, at v18.22.0 Google Antigravity;

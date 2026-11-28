@@ -152,10 +152,49 @@ const char *auth_store_id(const char *provider) {
 
 static int64_t normalized_expiry(const json_t *d, const json_t *e);
 
-/* getApiKey refreshes an OAuth token a minute before it expires */
+/* oauthRefreshSkewMs: an OAuth token is refreshed this long before it expires, a minute unless the provider's
+ * `refresh window-ms` says otherwise (Anthropic: 5 minutes, as Claude Code renews) */
+static int64_t refresh_skew_ms(const json_t *d) {
+    const json_t *rf = json_get_obj(d, "refresh");
+    json_t *w = str_eq(json_get_str(rf, "kind"), "request") ? json_get(rf, "windowMs") : NULL;
+    return json_is_num(w) ? (int64_t)w->u.num.d : 60000;
+}
+
 static bool refresh_due(const json_t *d, const json_t *e) {
     int64_t exp = normalized_expiry(d, e);
-    return exp && exp - 60000 < now_ms();
+    return exp && exp - refresh_skew_ms(d) < now_ms();
+}
+
+/* auth/refresh.ts heldBackRenewals: after a proactive refresh fails without proving the grant dead, the unexpired
+ * token stays in service and the exchange waits OAUTH_RENEWAL_RETRY_MS before it is tried again (as Claude Code holds
+ * back a failed renewal); a successful refresh clears it. Caller holds g_mu. */
+#define OAUTH_RENEWAL_RETRY_MS 10000
+static hmap_t g_held; /* provider -> held_t */
+typedef struct {
+    char *access;
+    int64_t retry_at;
+} held_t;
+
+static void held_clear(const char *provider) {
+    held_t *h = hmap_get(&g_held, provider);
+    if (!h) return;
+    hmap_del(&g_held, provider);
+    free(h->access);
+    free(h);
+}
+
+static bool held_back(const char *provider, const json_t *d, const json_t *e) {
+    held_t *h = hmap_get(&g_held, provider);
+    int64_t now = now_ms();
+    return h && str_eq(h->access, json_get_str(e, "access")) && now < MIN(h->retry_at, normalized_expiry(d, e));
+}
+
+static void hold_back(const char *provider, const json_t *e) {
+    held_clear(provider);
+    held_t *h = xcalloc(1, sizeof *h);
+    h->access = xstrdup(json_get_str(e, "access") ? json_get_str(e, "access") : "");
+    h->retry_at = time_add_ms(now_ms(), OAUTH_RENEWAL_RETRY_MS);
+    hmap_put(&g_held, provider, h);
 }
 
 static const json_t *row_descriptor(const char *provider, const json_t *e) {
@@ -229,16 +268,26 @@ static int refresh_oauth(const char *provider, json_t *entry, char **err) {
     json_free(disk);
     int rc = 0;
     const json_t *d = row_descriptor(provider, entry);
-    if (refresh_due(d, entry)) {
+    if (refresh_due(d, entry) && !held_back(provider, d, entry)) {
         json_t *fresh = NULL;
-        rc = auth_refresh_credential(provider, d, entry, &fresh, err);
+        bool definitive = false;
+        rc = auth_refresh_credential_ex(provider, d, entry, &fresh, &definitive, err);
         if (rc == 0) {
-            /* identity fields the refresh response omits are kept from the stored row */
+            /* identity fields the refresh response omits are kept from the stored row; the login states when the grant
+             * ends, and a refresh (which may report a per-rotation lifetime) can only bring that forward */
             json_t *c = json_clone(entry);
+            json_t *was = json_get(entry, "refreshExpires"), *now_re = json_get(fresh, "refreshExpires");
             json_merge(c, fresh);
+            if (!json_is_num(was)) json_del(c, "refreshExpires");
+            else if (json_is_num(now_re) && json_get_num(fresh, "refreshExpires", 0) > json_get_num(entry, "refreshExpires", 0))
+                json_set(c, "refreshExpires", json_clone(was));
             json_free(fresh);
             json_set(g_store, provider, c);
             save_row(provider, c);
+            held_clear(provider);
+        } else if (!definitive && now_ms() < normalized_expiry(d, entry)) {
+            LOGW("oauth refresh for %s failed; serving the unexpired access token: %s", provider, *err ? *err : "?");
+            hold_back(provider, entry);
         }
     }
     store_unlock(lk);

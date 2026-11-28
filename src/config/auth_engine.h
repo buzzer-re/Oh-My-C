@@ -44,6 +44,15 @@ json_t *auth_jwt_payload(const char *token);                            /* owned
  * kind: "token-exchange", "token-refresh" or "device-auth" (device-auth does not fail on HTTP errors). */
 int auth_post_token(const json_t *req, const json_t *std_params, const json_t *vars, const http_headers_t *extra,
                     const char *provider, const char *kind, const actx_t *c, int *status, json_t **body_out, char **err);
+/* a failed token request's refusal (oauthRefusal) and, under a `dead-grant` rule, whether it proves the grant dead */
+typedef struct {
+    int status;
+    char *code; /* owned; RFC 6749 `error` */
+    bool dead;
+} auth_refusal_t;
+int auth_post_token_ex(const json_t *req, const json_t *std_params, const json_t *vars, const http_headers_t *extra,
+                       const char *provider, const char *kind, const actx_t *c, const json_t *dead_rule, int *status,
+                       json_t **body_out, auth_refusal_t *refusal, char **err);
 json_t *auth_map_credentials(const json_t *map, const json_t *body, const char *provider, const json_t *prev, char **err);
 void auth_apply_userinfo(const json_t *ui, json_t *cred, const http_headers_t *extra, const json_t *vars, const actx_t *c);
 int auth_headers_hook(const char *name, http_headers_t *h, char **err);
@@ -56,6 +65,10 @@ int auth_device_code_login(const actx_t *c, json_t **cred, char **err);
 int auth_api_key_login(const actx_t *c, char **key, char **err);
 /* refresh a stored OAuth credential per the provider's refresh rule; *out owned (identity merged by caller) */
 int auth_refresh_credential(const char *provider, const json_t *d, const json_t *stored, json_t **out, char **err);
+/* as auth_refresh_credential; *definitive (may be NULL) tells whether the failure proves the grant dead (a `dead-grant`
+ * verdict, else omp's OAuth-expiry message heuristics) */
+int auth_refresh_credential_ex(const char *provider, const json_t *d, const json_t *stored, json_t **out, bool *definitive,
+                               char **err);
 
 /* api-key-validation.ts probes (15 s timeout); 0 = accepted, else *err and *status (HTTP status, 0 transport) */
 int auth_validate_chat(const char *label, const char *key, const char *base_url, const char *model,
