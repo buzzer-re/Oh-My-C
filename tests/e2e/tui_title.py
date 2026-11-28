@@ -57,7 +57,7 @@ try:
             for f in glob.glob(os.path.join(sys.argv[4], "sessions", "**", "*.jsonl"), recursive=True):
                 for l in open(f):
                     e = json.loads(l)
-                    if e.get("type") == "model_usage" and e.get("purpose") == "title" and e.get("usage"):
+                    if e.get("type") == "model_usage" and e.get("purpose") == "title-fork" and e.get("usage"):
                         return True
             return False
         end = time.time() + 10
