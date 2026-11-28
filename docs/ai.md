@@ -54,6 +54,9 @@ followed by its result, text and thinking on the first call and without the turn
   afterwards. A resolved record is complete, so the per-API catalog defaults do not fill its unset keys; a custom
   model's context window has no inferred tiers. Legacy `thinking.minLevel`/`maxLevel`/`levels` become `efforts`. An
   `anthropic-messages` custom model without a provider `auth` is `isOAuth`: the cloaked Claude Code request shape.
+- Tool schema dialects (compat `toolSchemaFlavor`, omp applyToolSchemaFlavor): chat completions rewrites each tool's
+  parameters into `moonshot-mfjs` (Moonshot/Kimi hosts: `moonshot_normalize_schema`, also on the Responses route after
+  its sanitizer), `google` (Gemini behind GitHub Copilot: `google_normalize_schema`) or `grammar` (local backends).
 - `catalog_resolve(pattern)` accepts `provider/id`, a bare id or a fuzzy substring.
 - Context-window tiers (omp `model-registry.ts #applyContextWindowPolicies`): every row has a standard
   window (a premium long-context price tier, `cost.longContext.inputThreshold`, caps it unless

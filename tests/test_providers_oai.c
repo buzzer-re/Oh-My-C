@@ -1973,7 +1973,72 @@ static void test_codex_routing_order(void) {
     json_free(b);
 }
 
+/* applyToolSchemaFlavor (omp b0e156fe54): Copilot Gemini takes Google's dialect, Moonshot/Kimi hosts MFJS */
+static void test_tool_schema_flavors(void) {
+    const char *tool = "[{\"name\":\"t\",\"description\":\"d\",\"parameters\":{\"type\":\"object\",\"properties\":{"
+                       "\"v\":{\"type\":[\"string\",\"array\"],\"items\":{\"type\":\"string\"},\"minLength\":2},"
+                       "\"k\":{\"oneOf\":[{\"const\":\"a\"},{\"const\":\"b\"}]},"
+                       "\"u\":{\"oneOf\":[{\"type\":\"string\"},{\"type\":\"number\"}]},"
+                       "\"n\":{\"type\":[\"integer\",\"null\"],\"title\":\"N\",\"default\":3},"
+                       "\"x\":{\"enum\":[1,{\"a\":1}]},"
+                       "\"c\":{\"const\":7},"
+                       "\"no\":{\"not\":{\"enum\":[1,2]}}},\"required\":[\"v\"]}}]";
+    json_t *msgs = J("[{\"role\":\"user\",\"content\":\"hi\"}]");
+    json_t *tools = J(tool);
+    ai_context_t ctx = {.messages = msgs, .tools = tools};
+    ai_stream_opts_t o;
+    ai_stream_opts_init(&o);
+
+    tmodel_t g;
+    model_init(&g, "{\"id\":\"gemini-3.1-pro-preview\",\"api\":\"openai-completions\",\"provider\":\"github-copilot\","
+                   "\"maxTokens\":8192,\"compat\":{\"toolSchemaFlavor\":\"google\",\"supportsStrictMode\":false}}");
+    json_t *p = oaic_build_request(&g.m, &ctx, &o);
+    json_t *props = json_get_obj(json_get_obj(json_get_obj(json_at(json_get(p, "tools"), 0), "function"), "parameters"),
+                                 "properties");
+    json_t *v = json_get_obj(props, "v");
+    CHECK(json_get(v, "type") == NULL);
+    CHECK(json_len(json_get(v, "anyOf")) == 2);
+    CHECK_STR(json_get_str(json_at(json_get(v, "anyOf"), 1), "type"), "array");
+    CHECK(json_get_bool(json_get_obj(props, "n"), "nullable", false));
+    CHECK_STR(json_get_str(json_get_obj(props, "n"), "type"), "integer");
+    CHECK(json_get(json_get_obj(props, "no"), "not") == NULL); /* a non-string enum under `not` is unrepresentable */
+    CHECK(json_get(json_get_obj(props, "c"), "enum") == NULL);  /* Google enums are strings only */
+    json_free(p);
+    json_free(g.raw);
+
+    tmodel_t k;
+    model_init(&k, "{\"id\":\"kimi-k3\",\"api\":\"openai-completions\",\"provider\":\"moonshot\","
+                   "\"maxTokens\":8192,\"compat\":{\"toolSchemaFlavor\":\"moonshot-mfjs\",\"supportsStrictMode\":false}}");
+    p = oaic_build_request(&k.m, &ctx, &o);
+    json_t *params = json_get_obj(json_get_obj(json_at(json_get(p, "tools"), 0), "function"), "parameters");
+    props = json_get_obj(params, "properties");
+    CHECK(json_get(params, "propertyOrdering") == NULL);
+    v = json_get_obj(props, "v");
+    CHECK(json_len(json_get(v, "anyOf")) == 2);
+    CHECK(json_get(json_at(json_get(v, "anyOf"), 0), "minLength") == NULL);
+    CHECK_STR(json_get_str(json_at(json_get(v, "anyOf"), 0), "description"), "{minLength: 2}");
+    json_t *kk = json_get_obj(props, "k");
+    CHECK_STR(json_get_str(kk, "type"), "string");
+    CHECK(json_len(json_get(kk, "enum")) == 2 && json_get(kk, "oneOf") == NULL);
+    json_t *u = json_get_obj(props, "u");
+    CHECK(json_get(u, "oneOf") == NULL && json_len(json_get(u, "anyOf")) == 2);
+    json_t *n = json_get_obj(props, "n");
+    CHECK_STR(json_get_str(n, "type"), "integer");
+    CHECK(json_get(n, "nullable") == NULL && json_get(n, "title") == NULL);
+    CHECK(json_get_int(n, "default", 0) == 3);
+    CHECK(json_get(json_get_obj(props, "x"), "enum") == NULL);
+    json_t *c = json_get_obj(props, "c");
+    CHECK_STR(json_get_str(c, "type"), "number");
+    CHECK(json_len(json_get(c, "enum")) == 1);
+    CHECK(json_get(json_get_obj(props, "no"), "not") == NULL);
+    json_free(p);
+    json_free(k.raw);
+    json_free(msgs);
+    json_free(tools);
+}
+
 int main(void) {
+    test_tool_schema_flavors();
     test_codex_routing_order();
     test_codex_client_version();
     test_prompt_cache_session_header();

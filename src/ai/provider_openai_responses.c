@@ -695,6 +695,12 @@ static json_t *convert_tools(const ai_model_t *m, const json_t *tools, int varia
         json_t *base = tool_params(t);
         json_t *params = oai_responses_sanitize_schema(base, variant == V_CODEX);
         json_free(base);
+        /* MFJS runs after the Responses sanitizer: that one turns `{}` into `true`, which Moonshot rejects */
+        if (str_eq(model_compat_str(m, "toolSchemaFlavor"), "moonshot-mfjs")) {
+            json_t *mf = moonshot_normalize_schema(params);
+            json_free(params);
+            params = mf;
+        }
         /* adaptSchemaForStrict: the strict form, or the (upgraded) sanitized schema when strict mode cannot represent it */
         bool eff = false;
         if (variant != V_AZURE) {

@@ -4,6 +4,7 @@
  * Port of packages/ai/src/providers/openai-completions.ts + openai-shared.ts (policy subset).
  */
 #include "ai/compat_detect.h"
+#include "ai/provider_google.h"
 #include "ai/provider_openai.h"
 #include "ai/think_heal.h"
 #include "ai/toolschema.h"
@@ -843,7 +844,7 @@ static json_t *convert_tools_cc(const ai_model_t *m, const json_t *over, const j
     bool no_strict = env_truthy("PI_NO_STRICT");
     bool supports = oai_cbool(m, over, "supportsStrictMode", false);
     const char *mode = oai_cstr(m, over, "toolStrictMode", "mixed");
-    bool grammar = str_eq(oai_cstr(m, over, "toolSchemaFlavor", NULL), "grammar");
+    const char *flavor = oai_cstr(m, over, "toolSchemaFlavor", NULL);
     size_t n = json_len(tools);
     json_t **adapted = xcalloc(n ? n : 1, sizeof(json_t *));
     bool all = n > 0;
@@ -881,9 +882,17 @@ static json_t *convert_tools_cc(const ai_model_t *m, const json_t *over, const j
             json_set(fn, "parameters", tool_params(t));
             if (expl_false) json_set_bool(fn, "strict", false);
         }
-        /* grammar-constrained local backends (llama.cpp, LM Studio, vLLM) build a GBNF grammar from the schema and
+        /* applyToolSchemaFlavor: Moonshot/Kimi native hosts validate against the stricter MFJS subset; Gemini behind an
+         * OpenAI-compatible host (GitHub Copilot) takes Google's dialect (a JSON Schema type array 400s the request);
+         * grammar-constrained local backends (llama.cpp, LM Studio, vLLM) build a GBNF grammar from the schema and
          * 400 on a bare boolean subschema (omp sanitizeSchemaForGrammar) */
-        if (grammar) json_set(fn, "parameters", compat_schema_for_grammar(json_get(fn, "parameters")));
+        json_t *fp = json_get(fn, "parameters");
+        json_t *flavored = str_eq(flavor, "moonshot-mfjs") ? moonshot_normalize_schema(fp)
+                           : str_eq(flavor, "google")      ? google_normalize_schema(fp)
+                           : str_eq(flavor, "grammar")     ? compat_schema_for_grammar(fp)
+                                                           : NULL;
+        if (flavored && json_is_obj(flavored)) json_set(fn, "parameters", flavored);
+        else json_free(flavored);
         json_t *w = json_obj();
         json_set_str(w, "type", "function");
         json_set(w, "function", fn);

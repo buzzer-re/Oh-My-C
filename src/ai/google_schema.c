@@ -1,10 +1,12 @@
 /*
- * google_schema.c - JSON Schema normalization for the Google wires.
+ * google_schema.c - JSON Schema normalization for the Google wires (and the walk's other dialects).
  *   google_normalize_schema      normalizeSchemaForGoogle (Gemini `parametersJsonSchema`)
  *   google_normalize_schema_cca  normalizeSchemaForCCA (Claude-on-Cloud-Code-Assist legacy `parameters`)
+ *   moonshot_normalize_schema    normalizeSchemaForMoonshot (MFJS, toolSchemaFlavor "moonshot-mfjs")
  * Port of packages/ai/src/utils/schema/{normalize,fields,equality}.ts.
  */
 #include "ai/provider_google.h"
+#include "ai/toolschema.h"
 
 #define SCHEMA_MAX_DEPTH 64
 /* ======================================================================
@@ -21,6 +23,14 @@ static const char *const UNSUPPORTED[] = {
 static const char *const LIFTABLE[] = {"pattern", "format", "minLength", "maxLength", "minimum", "maximum",
                                        "exclusiveMinimum", "exclusiveMaximum", "multipleOf", "minItems", "maxItems",
                                        "uniqueItems", "minProperties", "maxProperties", "default", "examples"};
+/* NON_STRUCTURAL_SCHEMA_KEYS + prefixItems, minus `default` (an MFJS Meta Data field): isMoonshotUnsupportedSchemaField */
+static const char *const MOONSHOT_UNSUPPORTED[] = {
+    "format", "pattern", "minLength", "maxLength", "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum",
+    "minItems", "maxItems", "uniqueItems", "multipleOf", "$schema", "examples", "title", "$comment", "if", "then",
+    "else", "not", "unevaluatedProperties", "unevaluatedItems", "patternProperties", "propertyNames", "contains",
+    "minContains", "maxContains", "dependentRequired", "dependentSchemas", "contentEncoding", "contentMediaType",
+    "contentSchema", "deprecated", "readOnly", "writeOnly", "minProperties", "maxProperties", "$dynamicRef",
+    "$dynamicAnchor", "prefixItems"};
 static const char *const MAP_KEYS[] = {"properties", "patternProperties", "dependencies", "dependentSchemas", "$defs",
                                        "definitions"};
 static const char *const VALUE_KEYS[] = {"items", "additionalItems", "unevaluatedItems", "not", "if", "then", "else",
@@ -40,6 +50,28 @@ static bool in_list(const char *k, const char *const *l, size_t n) {
     return false;
 }
 #define IN(k, L) in_list((k), (L), ARRAY_LEN(L))
+
+/* the NormalizeSchemaOptions the Google and Moonshot walks differ in */
+typedef struct {
+    bool moonshot; /* unsupportedFields = isMoonshotUnsupportedSchemaField (else the Google set) */
+    bool permissive_false; /* coerceBooleanSubschemas "permissive": `false` becomes `{}` (else `{not: {}}`) */
+    bool rename_fields; /* normalizeFieldNames */
+    bool collapse_null; /* collapseNullFields */
+    bool strip_nullable; /* stripNullableKeyword */
+    bool google_extras; /* autoPropertyOrdering + ensureObjectProperties */
+    bool string_enums_only; /* stringEnumsOnly */
+    bool drop_nonscalar_enum; /* dropNonScalarEnum */
+    bool fold_oneof; /* foldOneOfIntoAnyOf */
+} gopts_t;
+
+static const gopts_t GOOGLE_OPTS = {.rename_fields = true, .collapse_null = true, .google_extras = true,
+                                    .string_enums_only = true};
+static const gopts_t MOONSHOT_OPTS = {.moonshot = true, .permissive_false = true, .strip_nullable = true,
+                                      .drop_nonscalar_enum = true, .fold_oneof = true};
+
+static bool unsupported_field(const gopts_t *o, const char *k) {
+    return o->moonshot ? IN(k, MOONSHOT_UNSUPPORTED) : IN(k, UNSUPPORTED);
+}
 
 static bool type_specific_for(const char *type, const char *k) {
     if (!type) return false;
@@ -130,7 +162,7 @@ static json_t *deref(const json_t *node, const json_t *root, int depth) {
     return o;
 }
 
-static json_t *gnorm(const json_t *v, bool in_map, bool bool_is_schema, int depth);
+static json_t *gnorm(const gopts_t *o, const json_t *v, bool in_map, bool bool_is_schema, int depth);
 
 static void spill_to_description(json_t *node, json_t *spill) {
     if (json_len(spill) == 0) return;
@@ -153,15 +185,67 @@ static void spill_to_description(json_t *node, json_t *spill) {
     json_set(node, "description", json_str_own(sb_detach(&b)));
 }
 
-static json_t *norm_child(const char *k, const json_t *v, bool in_map, int depth) {
+static json_t *norm_child(const gopts_t *o, const char *k, const json_t *v, bool in_map, int depth) {
     int kind = child_kind(k, v, in_map);
     if (!kind) return json_clone(v);
-    return gnorm(v, kind == 2, kind == 1, depth + 1);
+    return gnorm(o, v, kind == 2, kind == 1, depth + 1);
 }
 
-static void post_process(json_t *res, bool bool_is_schema) {
+/* hasUnrepresentableGoogleEnumConstraint: an empty or non-string enum, or a non-string const, anywhere below */
+static bool google_bad_enum(const json_t *v, bool in_map, int depth) {
+    if (depth > SCHEMA_MAX_DEPTH) return false;
+    json_t *it;
+    if (json_is_arr(v)) {
+        json_arr_foreach(v, i, it) {
+            if (google_bad_enum(it, false, depth + 1)) return true;
+        }
+        return false;
+    }
+    if (!json_is_obj(v)) return false;
+    const char *k;
+    json_t *x;
+    if (in_map) {
+        json_obj_foreach(v, i, k, x) {
+            if (google_bad_enum(x, false, depth + 1)) return true;
+        }
+        return false;
+    }
+    json_t *en = json_get(v, "enum");
+    if (json_is_arr(en)) {
+        if (json_len(en) == 0) return true;
+        json_arr_foreach(en, i, it) {
+            if (!json_is_str(it)) return true;
+        }
+    }
+    json_t *c = json_get(v, "const");
+    if (c && !json_is_str(c)) return true;
+    json_obj_foreach(v, i, k, x) {
+        int kind = child_kind(snake_rename(k), x, false);
+        if (kind && google_bad_enum(x, kind == 2, depth + 1)) return true;
+    }
+    return false;
+}
+
+/* applyNodePostProcessing for the options these walks set */
+static json_t *post_process(const gopts_t *o, json_t *res, bool bool_is_schema) {
+    if (o->fold_oneof && json_is_arr(json_get(res, "oneOf"))) {
+        /* MFJS recognizes only anyOf: residual oneOf folds into it (after the existing branches) */
+        json_t *any = json_is_arr(json_get(res, "anyOf")) ? json_clone(json_get(res, "anyOf")) : json_arr(), *it;
+        json_arr_foreach(json_get(res, "oneOf"), i, it) { json_push(any, json_clone(it)); }
+        json_del(res, "oneOf");
+        json_set(res, "anyOf", any);
+    }
     json_t *en = json_get(res, "enum");
-    if (bool_is_schema && json_is_arr(en)) {
+    if (o->drop_nonscalar_enum && json_is_arr(en)) {
+        bool scalar = true;
+        json_t *it;
+        json_arr_foreach(en, i, it) {
+            if (!json_is_str(it) && !json_is_num(it)) scalar = false;
+        }
+        if (!scalar) json_del(res, "enum");
+    }
+    en = json_get(res, "enum");
+    if (o->string_enums_only && bool_is_schema && json_is_arr(en)) {
         bool all_str = json_len(en) > 0;
         json_t *it;
         json_arr_foreach(en, i, it) {
@@ -169,29 +253,30 @@ static void post_process(json_t *res, bool bool_is_schema) {
         }
         if (!all_str) json_del(res, "enum");
     }
+    return res;
 }
 
-static json_t *gnorm(const json_t *v, bool in_map, bool bool_is_schema, int depth) {
+static json_t *gnorm(const gopts_t *o, const json_t *v, bool in_map, bool bool_is_schema, int depth) {
     if (depth > SCHEMA_MAX_DEPTH) return json_obj();
     if (json_is_arr(v)) {
-        json_t *o = json_arr(), *it;
-        json_arr_foreach(v, i, it) { json_push(o, gnorm(it, false, bool_is_schema, depth + 1)); }
-        return o;
+        json_t *a = json_arr(), *it;
+        json_arr_foreach(v, i, it) { json_push(a, gnorm(o, it, false, bool_is_schema, depth + 1)); }
+        return a;
     }
     if (json_is_bool(v)) {
         if (!bool_is_schema) return json_clone(v);
-        if (v->u.b) return json_obj();
-        json_t *o = json_obj();
-        json_set(o, "not", json_obj());
-        return o;
+        if (v->u.b || o->permissive_false) return json_obj();
+        json_t *n = json_obj();
+        json_set(n, "not", json_obj());
+        return n;
     }
     if (!json_is_obj(v)) return json_clone(v);
     if (in_map) {
-        json_t *o = json_obj();
+        json_t *m = json_obj();
         const char *k;
         json_t *x;
-        json_obj_foreach(v, i, k, x) { json_set(o, k, gnorm(x, false, true, depth + 1)); }
-        return o;
+        json_obj_foreach(v, i, k, x) { json_set(m, k, gnorm(o, x, false, true, depth + 1)); }
+        return m;
     }
     /* snake_case renames */
     json_t *obj = json_obj();
@@ -199,7 +284,7 @@ static json_t *gnorm(const json_t *v, bool in_map, bool bool_is_schema, int dept
         const char *k;
         json_t *x;
         json_obj_foreach(v, i, k, x) {
-            const char *rk = snake_rename(k);
+            const char *rk = o->rename_fields ? snake_rename(k) : k;
             if (!json_get(obj, rk) || rk != k) json_set(obj, rk, json_clone(x));
         }
     }
@@ -240,7 +325,8 @@ static json_t *gnorm(const json_t *v, bool in_map, bool bool_is_schema, int dept
         strvec_free(&types);
     }
     /* collapse null fields */
-    if (str_eq(json_get_str(obj, "type"), "null")) {
+    if (!o->collapse_null) {
+    } else if (str_eq(json_get_str(obj, "type"), "null")) {
         json_del(obj, "type");
         json_set_bool(obj, "nullable", true);
     } else if (json_is_arr(json_get(obj, "anyOf"))) {
@@ -306,7 +392,7 @@ static json_t *gnorm(const json_t *v, bool in_map, bool bool_is_schema, int dept
             else if (inferred.n == 0 && has_null) json_set_str(res, "type", "null");
             else if (inferred.n == 1 && has_null) {
                 json_set_str(res, "type", inferred.v[0]);
-                json_set_bool(res, "nullable", true);
+                if (!o->strip_nullable) json_set_bool(res, "nullable", true);
             }
             strvec_free(&inferred);
         }
@@ -316,15 +402,17 @@ static json_t *gnorm(const json_t *v, bool in_map, bool bool_is_schema, int dept
     json_t *x;
     json_obj_foreach(obj, i, k, x) {
         if (const_comb && (!strcmp(k, const_comb) || json_get(res, k))) continue;
-        if (IN(k, UNSUPPORTED)) {
+        if (unsupported_field(o, k)) {
             if (IN(k, LIFTABLE)) json_set(spill, k, json_clone(x));
             continue;
         }
+        if (o->strip_nullable && !strcmp(k, "nullable")) continue;
         if (!const_comb && !strcmp(k, "const")) {
             const_val = x;
             continue;
         }
-        json_set(res, k, norm_child(k, x, false, depth));
+        if (o->string_enums_only && !strcmp(k, "not") && google_bad_enum(x, false, 0)) continue;
+        json_set(res, k, norm_child(o, k, x, false, depth));
     }
     if (!const_comb) {
         json_t *tt = json_get(res, "type");
@@ -339,7 +427,7 @@ static json_t *gnorm(const json_t *v, bool in_map, bool bool_is_schema, int dept
                 else if (!nonnull) nonnull = json_sv(it);
             }
             char *pick = xstrdup(nonnull ? nonnull : first ? first : "string");
-            if (has_null) json_set_bool(res, "nullable", true);
+            if (has_null && !o->strip_nullable) json_set_bool(res, "nullable", true);
             json_set_str(res, "type", pick);
             /* drop keywords constraining other types */
             for (size_t q = json_len(res); q > 0; q--) {
@@ -365,29 +453,40 @@ static json_t *gnorm(const json_t *v, bool in_map, bool bool_is_schema, int dept
             }
             if (same) json_set_str(res, "type", t0);
         }
-        if (str_eq(json_get_str(res, "type"), "null")) {
+        if (o->collapse_null && str_eq(json_get_str(res, "type"), "null")) {
             json_del(res, "type");
-            json_set_bool(res, "nullable", true);
+            if (!o->strip_nullable) json_set_bool(res, "nullable", true);
         }
         json_t *props = json_get(res, "properties");
-        if (str_eq(json_get_str(res, "type"), "object") && !json_get(res, "propertyOrdering") && json_is_obj(props) &&
+        if (o->google_extras && str_eq(json_get_str(res, "type"), "object") && !json_get(res, "propertyOrdering") &&
+            json_is_obj(props) &&
             json_len(props) > 1) {
             json_t *ord = json_arr();
             for (size_t q = 0; q < props->u.obj.n; q++) json_push_str(ord, props->u.obj.keys[q]);
             json_set(res, "propertyOrdering", ord);
         }
-        if (str_eq(json_get_str(res, "type"), "object") && !json_get(res, "properties")) json_set(res, "properties", json_obj());
+        if (o->google_extras && str_eq(json_get_str(res, "type"), "object") && !json_get(res, "properties"))
+            json_set(res, "properties", json_obj());
     }
     spill_to_description(res, spill);
     json_free(spill);
     json_free(obj);
-    post_process(res, bool_is_schema);
-    return res;
+    return post_process(o, res, bool_is_schema);
 }
 
 json_t *google_normalize_schema(const json_t *schema) {
     json_t *d = deref(schema, schema, 0);
-    json_t *out = gnorm(d, false, true, 0);
+    json_t *out = gnorm(&GOOGLE_OPTS, d, false, true, 0);
+    json_free(d);
+    return out;
+}
+
+json_t *moonshot_normalize_schema(const json_t *schema) {
+    /* normalizeSchema: upgradeJsonSchemaTo202012, dereferenceJsonSchema (inlines refs, drops $defs), then the walk */
+    json_t *u = ts_upgrade_2020_12(schema);
+    json_t *d = ts_dereference(u);
+    json_t *out = gnorm(&MOONSHOT_OPTS, d, false, true, 0);
+    json_free(u);
     json_free(d);
     return out;
 }
