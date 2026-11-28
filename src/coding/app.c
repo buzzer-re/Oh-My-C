@@ -3761,10 +3761,20 @@ static bool apply_auto_thinking(app_t *a, const char *text) {
     if (apply_chillax(a, text)) return true;
     if (!a->auto_thinking) return true;
     int gen = __atomic_load_n(&a->abort_gen, __ATOMIC_SEQ_CST);
+    char *before = a->model ? mr_model_key(a->model) : NULL;
     ai_effort_t e;
     bool ok = autothink_resolve(a, text, &e);
-    if (__atomic_load_n(&a->abort_gen, __ATOMIC_SEQ_CST) != gen) return false;
-    if (!ok || !a->auto_thinking) return true;
+    if (__atomic_load_n(&a->abort_gen, __ATOMIC_SEQ_CST) != gen) {
+        free(before);
+        return false;
+    }
+    /* another model was selected while classifying: the classifier chose from the previous model's levels, so the
+     * turn keeps the new model's provisional auto level, as when classification fails */
+    char *after = a->model ? mr_model_key(a->model) : NULL;
+    bool same = str_eq(before, after);
+    free(before);
+    free(after);
+    if (!ok || !a->auto_thinking || !same) return true;
     resolve_auto_thinking(a, e);
     return true;
 }
