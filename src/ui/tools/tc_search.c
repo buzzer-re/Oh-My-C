@@ -404,14 +404,19 @@ static char *grep_pattern(const char *pattern) {
     return r;
 }
 
-/* grepSubject: a result names the tool's display scope (linked to the original search path); a call falls back
- * to the requested paths */
+/* the grep look's head: ` in <scope>` names the searched paths from the args (GrepTerm.scope, omp's pi-tui rebuild); a
+ * result's one searched path links to the tool's search path (resultLinks scopeLink) */
 static char *grep_subject(const char *pattern, const json_t *args, const json_t *d) {
-    const char *scope = json_get_str(d, "scopePath");
-    const char *sp = json_get_str(d, "searchPath");
-    char *sc = NULL;
-    if (scope && *scope) sc = sp ? tc_file_hyperlink(sp, scope) : xstrdup(scope);
-    else sc = tc_paths_of(args);
+    char *sc = tc_paths_of(args);
+    const json_t *p = json_get(args, "paths");
+    if (!p) p = json_get(args, "path");
+    bool one = json_is_str(p) || (json_is_arr(p) && json_len(p) == 1);
+    const char *scope = json_get_str(d, "scopePath"), *sp = json_get_str(d, "searchPath");
+    if (sc && one && scope && *scope && sp) {
+        char *l = tc_file_hyperlink(sp, sc);
+        free(sc);
+        sc = l;
+    }
     char *r = tc_scoped_subject(pattern && *pattern ? pattern : NULL, sc);
     free(sc);
     return r;
@@ -425,9 +430,7 @@ void tc_grep(const tc_call_t *c, int width, strvec_t *out) {
         char *hp = grep_pattern(pattern);
         char *subj = grep_subject(hp ? hp : "?", c->args, NULL);
         free(hp);
-        if (json_get(c->args, "case") && !json_get_bool(c->args, "case", true)) strvec_push(&meta, "case:insensitive");
-        if (json_get(c->args, "gitignore") && !json_get_bool(c->args, "gitignore", true)) strvec_push(&meta, "gitignore:false");
-        if (json_get_int(c->args, "skip", 0) > 0) meta_push(&meta, xasprintf("skip:%lld", (long long)json_get_int(c->args, "skip", 0)));
+        /* the call row carries no flag facts (paintGrep keeps meta for results only) */
         tc_status_line_t sl = {.icon = TC_ST_PENDING, .spinner = -1, .title = "Grep", .title_slot = TUI_TC_TOOL_TITLE,
                                .description = subj, .meta = (const char *const *)meta.v, .nmeta = meta.n};
         char *h = tc_status_line(&sl);
