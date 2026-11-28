@@ -7,6 +7,7 @@
 #include "mcp/mcp.h"
 #include "mcp/mcperr.h"
 #include "tools/tools.h"
+#include "ui/mcpint.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -397,7 +398,39 @@ static void test_tool_call_deadlines(void) {
     json_free(none), json_free(cfg45), json_free(cfg30);
 }
 
+/* mcp-auth.ts urlRows: every wrapped chunk links to the full URL under one OSC 8 id (omp a14b0208fc); no links when the
+ * terminal draws none */
+static void test_auth_link(void) {
+    const char *url = "https://mcp.example.com/oauth/authorize?response_type=code&client_id=abc&state=0123456789abcdef";
+    strvec_t rows = {0};
+    mcpui_auth_link_rows(url, NULL, 40, true, &rows);
+    CHECK(rows.n >= 4);
+    char *want = NULL;
+    size_t chunks = 0;
+    for (size_t i = 3; i < rows.n; i++) {
+        const char *o = strstr(rows.v[i], "\x1b]8;id=");
+        CHECK(o != NULL);
+        if (!o) continue;
+        const char *semi = strchr(o + 8, ';');
+        char *head = semi ? xstrndup(o, (size_t)(semi - o)) : xstrdup(o);
+        if (!want) want = xstrdup(head);
+        CHECK(!strcmp(head, want));
+        CHECK(semi && !strncmp(semi + 1, url, strlen(url)));
+        free(head);
+        chunks++;
+    }
+    CHECK(chunks >= 2);
+    CHECK(strstr(rows.v[1], "\x1b]8;;https://mcp.example.com/") != NULL);
+    free(want);
+    strvec_free(&rows);
+    strvec_t plain = {0};
+    mcpui_auth_link_rows(url, NULL, 40, false, &plain);
+    for (size_t i = 0; i < plain.n; i++) CHECK(!strstr(plain.v[i], "\x1b]8;"));
+    strvec_free(&plain);
+}
+
 int main(void) {
+    test_auth_link();
     test_failure_diagnostics();
     test_tool_call_deadlines();
     char tmpl[] = "/tmp/omc-test-mcp-XXXXXX";

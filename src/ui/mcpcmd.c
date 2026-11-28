@@ -17,6 +17,8 @@
 #include "modes/interactive.h"
 #include "tools/tools.h"
 #include "ui/tools/tc.h"
+#include "tools/gh.h"
+#include "tui/termcaps.h"
 
 #include <ctype.h>
 #include <pthread.h>
@@ -514,16 +516,45 @@ static volatile int *g_esc_abort; /* editor-focused OAuth flow: Esc sets it */
 static int g_flows;               /* MCP OAuth flows waiting for a code */
 static char *g_manual;            /* `/login <value>` for the waiting flow */
 
-/* wrapUrlRows */
-static void url_rows(strvec_t *out, const char *label, const char *url, int width) {
+/* osc.ts UNSAFE: bytes a terminal would read as the end of an OSC payload (C0, DEL, C1) */
+static bool osc_unsafe(const char *s) {
+    for (const unsigned char *p = (const unsigned char *)s; *p; p++)
+        if (*p < 0x20 || *p == 0x7f || (*p == 0xc2 && p[1] >= 0x80 && p[1] <= 0x9f)) return true;
+    return false;
+}
+
+/* osc.ts hyperlink(text, uri, id?): ST-terminated OSC 8; text already linked or an unsafe target stays as given */
+static char *osc_hyperlink(const char *text, const char *uri, const char *id) {
+    if (strstr(text, "\x1b]8;") || osc_unsafe(uri)) return xstrdup(text);
+    return xasprintf("\x1b]8;%s%s;%s\x1b\\%s\x1b]8;;\x1b\\", id ? "id=" : "", id ? id : "", uri, text);
+}
+
+/* Bun.hash(url).toString(36) */
+static char *url_link_id(const char *url) {
+    uint64_t h = gh_wyhash(url, strlen(url), 0);
+    char buf[16], *p = buf + sizeof buf;
+    *--p = 0;
+    do {
+        *--p = "0123456789abcdefghijklmnopqrstuvwxyz"[h % 36];
+        h /= 36;
+    } while (h);
+    return xstrdup(p);
+}
+
+/* urlRows (ui/styles/messages/mcp-auth.ts): with hyperlinks, every chunk links to the full url under one OSC 8 id, so
+ * terminal URL auto-detection cannot open a single row's fragment (omp a14b0208fc, #20192) */
+static void url_rows(strvec_t *out, const char *label, const char *url, int width, bool hyperlinks) {
     char *clean = tui_replace_tabs(url);
     int eff = MAX(16, width);
     int inline_w = 1 + (int)strlen(label) + 1 + tui_visible_width(clean);
+    char *id = hyperlinks ? url_link_id(url) : NULL;
     if (inline_w <= eff) {
-        char *t = xasprintf("%s %s", label, clean), *m = S(TUI_TC_MUTED, t);
+        char *lk = hyperlinks ? osc_hyperlink(clean, url, id) : xstrdup(clean);
+        char *t = xasprintf("%s %s", label, lk), *m = S(TUI_TC_MUTED, t);
         strvec_push_own(out, xasprintf(" %s", m));
         free(t);
         free(m);
+        free(lk);
     } else {
         char *m = S(TUI_TC_MUTED, label);
         strvec_push_own(out, xasprintf(" %s", m));
@@ -531,10 +562,13 @@ static void url_rows(strvec_t *out, const char *label, const char *url, int widt
         size_t n = strlen(clean);
         for (size_t i = 0; i < n; i += (size_t)eff) {
             char *chunk = xstrndup(clean + i, MIN((size_t)eff, n - i));
-            strvec_push_own(out, S(TUI_TC_MUTED, chunk));
+            char *lk = hyperlinks ? osc_hyperlink(chunk, url, id) : xstrdup(chunk);
+            strvec_push_own(out, S(TUI_TC_MUTED, lk));
+            free(lk);
             free(chunk);
         }
     }
+    free(id);
     free(clean);
 }
 
@@ -544,17 +578,23 @@ typedef struct {
     char *url, *launch;
 } link_t;
 
-static void link_render(tui_component_t *c, int width, strvec_t *out) {
-    link_t *l = (link_t *)c;
+/* mcpAuthLinkRows: the label links only where the terminal draws hyperlinks */
+void mcpui_auth_link_rows(const char *url, const char *launch, int width, bool hyperlinks, strvec_t *out) {
     char *ok = S(TUI_TC_SUCCESS, "Open authorization URL:");
     strvec_push_own(out, xasprintf(" %s", ok));
     free(ok);
-    char *hl = xasprintf("\x1b]8;;%s\x1b\\Click here to authorize\x1b]8;;\x1b\\", l->url), *a = S(TUI_TC_ACCENT, hl);
+    const char *label = "Click here to authorize";
+    char *hl = hyperlinks ? osc_hyperlink(label, url, NULL) : xstrdup(label), *a = S(TUI_TC_ACCENT, hl);
     strvec_push_own(out, xasprintf(" %s", a));
     free(hl);
     free(a);
-    url_rows(out, "Copy URL:", l->url, width);
-    if (l->launch) url_rows(out, "Local shortcut (this machine only):", l->launch, width);
+    url_rows(out, "Copy URL:", url, width, hyperlinks);
+    if (launch) url_rows(out, "Local shortcut (this machine only):", launch, width, hyperlinks);
+}
+
+static void link_render(tui_component_t *c, int width, strvec_t *out) {
+    link_t *l = (link_t *)c;
+    mcpui_auth_link_rows(l->url, l->launch, width, tui_hyperlinks_enabled(), out);
 }
 
 static void link_destroy(tui_component_t *c) {
