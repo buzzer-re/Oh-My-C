@@ -76,13 +76,18 @@ char *tc_status_line(const tc_status_line_t *o) {
         free(bl);
     }
     sb_t m = SB_INIT;
+    /* the search (grep/glob/find), lsp and goal looks join their facts with a literal ` · ` whatever the symbol preset
+     * (search.ts searchHeadText, lsp.ts, goal.ts); the others take the preset's sep.dot */
+    const char *t0 = o->title ? o->title : "";
+    bool literal = !strcmp(t0, "Grep") || !strcmp(t0, "Glob") || !strcmp(t0, "Find") || !strcmp(t0, "LSP") || !strcmp(t0, "Goal");
+    const char *sep = literal ? " \xc2\xb7 " : tc_sym("sep.dot");
     for (size_t i = 0; i < o->nmeta; i++) {
         char *f = flatten_nl(o->meta[i]);
         char *plain = tui_strip_ansi(f);
         bool blank = strspn(plain, " \t") == strlen(plain);
         free(plain);
         if (!blank) {
-            if (m.len) sb_append(&m, tc_sym("sep.dot"));
+            if (m.len) sb_append(&m, sep);
             sb_append(&m, f);
         }
         free(f);
@@ -533,8 +538,15 @@ char *tc_format_duration(int64_t ms) {
     return hh > 0 ? xasprintf("%lldd%lldh", (long long)d, (long long)hh) : xasprintf("%lldd", (long long)d);
 }
 
+char *(*tc_expand_key_fn)(void);
+
+/* expandKeyLabel: the key bound to app.tools.expand in the symbol preset (the host sets tc_expand_key_fn) */
+char *tc_expand_key(void) { return tc_expand_key_fn ? tc_expand_key_fn() : xstrdup("Ctrl+O"); }
+
 char *tc_expand_hint(void) {
-    char *t = xasprintf("%sCtrl+O: Expand%s", tc_sym("format.bracketLeft"), tc_sym("format.bracketRight"));
+    char *k = tc_expand_key();
+    char *t = xasprintf("%s%s: Expand%s", tc_sym("format.bracketLeft"), k, tc_sym("format.bracketRight"));
+    free(k);
     char *r = tc_fg(TUI_TC_DIM, t);
     free(t);
     return r;
@@ -615,9 +627,11 @@ void tc_output_pane(const tc_pane_t *p, strvec_t *out) {
         sb_t m = SB_INIT;
         sb_append(&m, label);
         if (!p->expanded) {
-            char *t = xasprintf(" %sCtrl+O: Expand%s", tc_sym("format.bracketLeft"), tc_sym("format.bracketRight"));
+            char *k = tc_expand_key();
+            char *t = xasprintf(" %s%s: Expand%s", tc_sym("format.bracketLeft"), k, tc_sym("format.bracketRight"));
             sb_append(&m, t);
             free(t);
+            free(k);
         }
         char *marker = tc_fg(TUI_TC_DIM, sb_cstr(&m));
         sb_free(&m);
@@ -731,8 +745,25 @@ static char *sanitize_error_text(const char *msg) {
     return r;
 }
 
+/* standaloneErrorRows (find, glob): exactly one `Error:` prefix, the whole message (the rows wrap) */
 char *tc_error_message(const char *msg) {
-    char *s = sanitize_error_text(msg);
+    char *plain = tui_strip_ansi(msg ? msg : ""); /* sanitizeText: escapes and controls go, line breaks stay */
+    sb_t sb = SB_INIT;
+    for (const char *p = plain; *p; p++)
+        if ((unsigned char)*p >= 0x20 || *p == '\n' || *p == '\t') sb_putc(&sb, *p);
+    free(plain);
+    char *san = sb_detach(&sb);
+    char *rt = tc_replace_tabs(san);
+    char *tr = str_trim(rt);
+    const char *m = tr;
+    while (str_starts(m, "Error:")) {
+        m += 6;
+        while (isspace((unsigned char)*m)) m++;
+    }
+    char *s = xstrdup(*m ? m : "Unknown error");
+    free(tr);
+    free(rt);
+    free(san);
     char *icon = tc_styled_sym("status.error", TUI_TC_ERROR);
     char *t = xasprintf("Error: %s", s);
     char *e = tc_fg(TUI_TC_ERROR, t);

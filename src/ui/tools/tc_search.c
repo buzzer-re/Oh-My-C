@@ -404,14 +404,19 @@ static char *grep_pattern(const char *pattern) {
     return r;
 }
 
-/* grepSubject: a result names the tool's display scope (linked to the original search path); a call falls back
- * to the requested paths */
+/* the grep look's head: ` in <scope>` names the searched paths from the args (GrepTerm.scope, omp's pi-tui rebuild); a
+ * result's one searched path links to the tool's search path (resultLinks scopeLink) */
 static char *grep_subject(const char *pattern, const json_t *args, const json_t *d) {
-    const char *scope = json_get_str(d, "scopePath");
-    const char *sp = json_get_str(d, "searchPath");
-    char *sc = NULL;
-    if (scope && *scope) sc = sp ? tc_file_hyperlink(sp, scope) : xstrdup(scope);
-    else sc = tc_paths_of(args);
+    char *sc = tc_paths_of(args);
+    const json_t *p = json_get(args, "paths");
+    if (!p) p = json_get(args, "path");
+    bool one = json_is_str(p) || (json_is_arr(p) && json_len(p) == 1);
+    const char *scope = json_get_str(d, "scopePath"), *sp = json_get_str(d, "searchPath");
+    if (sc && one && scope && *scope && sp) {
+        char *l = tc_file_hyperlink(sp, sc);
+        free(sc);
+        sc = l;
+    }
     char *r = tc_scoped_subject(pattern && *pattern ? pattern : NULL, sc);
     free(sc);
     return r;
@@ -425,9 +430,7 @@ void tc_grep(const tc_call_t *c, int width, strvec_t *out) {
         char *hp = grep_pattern(pattern);
         char *subj = grep_subject(hp ? hp : "?", c->args, NULL);
         free(hp);
-        if (json_get(c->args, "case") && !json_get_bool(c->args, "case", true)) strvec_push(&meta, "case:insensitive");
-        if (json_get(c->args, "gitignore") && !json_get_bool(c->args, "gitignore", true)) strvec_push(&meta, "gitignore:false");
-        if (json_get_int(c->args, "skip", 0) > 0) meta_push(&meta, xasprintf("skip:%lld", (long long)json_get_int(c->args, "skip", 0)));
+        /* the call row carries no flag facts (paintGrep keeps meta for results only) */
         tc_status_line_t sl = {.icon = TC_ST_PENDING, .spinner = -1, .title = "Grep", .title_slot = TUI_TC_TOOL_TITLE,
                                .description = subj, .meta = (const char *const *)meta.v, .nmeta = meta.n};
         char *h = tc_status_line(&sl);
@@ -651,47 +654,58 @@ void tc_glob(const tc_call_t *c, int width, strvec_t *out) {
         return;
     }
     int64_t count = json_get_int(d, "fileCount", 0);
-    bool truncated = json_get_bool(d, "truncated", false) || json_get_obj(d, "truncation") ||
-                     json_get_int(d, "resultLimitReached", 0) > 0 || json_get_bool(d, "resultLimitReached", false);
+    const json_t *trn = json_get_obj(d, "truncation");
+    int64_t lim = json_get_int(d, "resultLimitReached", 0);
+    bool truncated = lim > 0 || json_get_bool(d, "resultLimitReached", false) || trn;
     bool timed_out = json_get_bool(d, "timedOut", false);
-    strvec_t missing = {0};
+    /* notes: truncationNote, then the skipped missing paths, each a warning row */
+    strvec_t notes = {0};
     {
+        strvec_t parts = {0};
+        if (lim > 0) strvec_push_own(&parts, xasprintf("limit %lld results", (long long)lim));
+        const char *by = json_get_str(trn, "truncatedBy");
+        if (by && !strcmp(by, "lines")) strvec_push(&parts, "line limit");
+        else if (by && *by) strvec_push_own(&parts, xasprintf("%s limit", by));
+        const char *art = json_get_str(trn, "artifactId");
+        if (art) strvec_push_own(&parts, xasprintf("Read local://%s.log for full output", art));
+        if (parts.n) {
+            char *j = strvec_join(&parts, ", "), *t = xasprintf("truncated: %s", j);
+            strvec_push_own(&notes, tc_fg(TUI_TC_WARNING, t));
+            free(t);
+            free(j);
+        }
+        strvec_free(&parts);
+        strvec_t missing = {0};
         json_t *e;
         json_arr_foreach(json_get_arr(d, "missingPaths"), i, e) if (json_is_str(e)) strvec_push(&missing, json_sv(e));
+        if (missing.n) {
+            char *j = strvec_join(&missing, ", "), *t = xasprintf("skipped missing: %s", j);
+            strvec_push_own(&notes, tc_fg(TUI_TC_WARNING, t));
+            free(t);
+            free(j);
+        }
+        strvec_free(&missing);
     }
-    char *missing_note = NULL;
-    if (missing.n) {
-        char *j = strvec_join(&missing, ", ");
-        char *t = xasprintf("skipped missing: %s", j);
-        missing_note = tc_fg(TUI_TC_WARNING, t);
-        free(t);
-        free(j);
-    }
+    /* the head: `N files · in <scope>`, the `timed out` note and the truncated badge in the warning color; the target
+     * only when the call names paths */
+    strvec_t meta = {0};
+    meta_push(&meta, tc_format_count("file", count));
+    if (json_get_str(d, "scopePath")) meta_push(&meta, xasprintf("in %s", json_get_str(d, "scopePath")));
+    if (timed_out) meta_push(&meta, tc_fg(TUI_TC_WARNING, "timed out"));
+    if (truncated) meta_push(&meta, tc_fg(TUI_TC_WARNING, "truncated"));
+    bool warn = count == 0 || truncated;
+    char *ic = warn ? NULL : search_icon();
+    tc_status_line_t sl = {.icon = warn ? TC_ST_WARNING : TC_ST_NONE, .icon_override = ic, .spinner = -1, .title = "Glob",
+                           .title_slot = TUI_TC_TOOL_TITLE, .description = desc, .meta = (const char *const *)meta.v,
+                           .nmeta = meta.n};
+    char *h = tc_status_line(&sl);
     if (count == 0) {
-        bool to = timed_out || truncated;
-        strvec_t meta = {0};
-        strvec_push(&meta, "0 files");
-        if (to) meta_push(&meta, tc_fg(TUI_TC_WARNING, "timed out"));
-        tc_status_line_t sl = {.icon = TC_ST_WARNING, .spinner = -1, .title = "Glob", .title_slot = TUI_TC_TOOL_TITLE,
-                               .description = desc, .meta = (const char *const *)meta.v, .nmeta = meta.n};
-        char *h = tc_status_line(&sl);
         tc_push_wrapped(out, h, width);
-        char *e = tc_empty_message(to ? "No matches before timeout (scan incomplete)" : "No files found");
+        char *e = tc_empty_message(timed_out ? "No matches before timeout (scan incomplete)" : "No files found");
         tc_push_wrapped(out, e, width);
-        if (missing_note) tc_push_wrapped(out, missing_note, width);
         free(e);
-        free(h);
-        strvec_free(&meta);
+        for (size_t i = 0; i < notes.n; i++) strvec_push_own(out, tui_truncate_to_width(notes.v[i], width, ""));
     } else {
-        strvec_t meta = {0};
-        meta_push(&meta, tc_format_count("file", count));
-        if (json_get_str(d, "scopePath")) meta_push(&meta, xasprintf("in %s", json_get_str(d, "scopePath")));
-        if (truncated) meta_push(&meta, tc_fg(TUI_TC_WARNING, timed_out ? "timed out" : "truncated"));
-        char *ic = truncated ? NULL : search_icon();
-        tc_status_line_t sl = {.icon = truncated ? TC_ST_WARNING : TC_ST_NONE, .icon_override = ic, .spinner = -1,
-                               .title = "Glob", .title_slot = TUI_TC_TOOL_TITLE, .description = desc,
-                               .meta = (const char *const *)meta.v, .nmeta = meta.n};
-        char *h = tc_status_line(&sl);
         strvec_t items = {0};
         json_t *e;
         json_arr_foreach(json_get_arr(d, "files"), i, e) {
@@ -707,22 +721,15 @@ void tc_glob(const tc_call_t *c, int width, strvec_t *out) {
         }
         strvec_t rows = {0};
         tc_tree_list(&items, c->expanded, 8, "file", &rows);
-        int64_t lim = json_get_int(d, "resultLimitReached", 0);
-        if (lim > 0) {
-            char *t = xasprintf("truncated: limit %lld results", (long long)lim);
-            strvec_push_own(&rows, tc_fg(TUI_TC_WARNING, t));
-            free(t);
-        }
-        if (missing_note) strvec_push(&rows, missing_note);
+        for (size_t i = 0; i < notes.n; i++) strvec_push(&rows, notes.v[i]);
         tc_fit_headered(h, &rows, width, out);
         strvec_free(&rows);
         strvec_free(&items);
-        free(h);
-        free(ic);
-        strvec_free(&meta);
     }
-    free(missing_note);
-    strvec_free(&missing);
+    free(h);
+    free(ic);
+    strvec_free(&meta);
+    strvec_free(&notes);
     free(text);
     free(desc);
 }

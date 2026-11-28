@@ -2843,7 +2843,7 @@ bool ui_ask_draft_skips(ui_t *u) {
     while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') p++;
     size_t dollars = p[0] == '$' ? (p[1] == '$' ? 2 : 1) : 0;
     bool python = dollars && (p[dollars] == ' ' || p[dollars] == '\t' || p[dollars] == '\n' || p[dollars] == '\r');
-    bool r = *t && t[0] != '/' && p[0] != '!' && p[0] != '?' && !python;
+    bool r = *t && t[0] != '/' && p[0] != '!' && !(p[0] == '?' && p[1] != '?') && !python;
     free(t);
     free(text);
     return r;

@@ -1985,7 +1985,11 @@ static void install_agent(app_t *a) {
     /* intentTracingActive: an explicit tools.intentTracing (any layer or PI_INTENT_TRACING) wins; unset, the host decides */
     if (settings_configured("tools.intentTracing")) agent_set_intent_tracing(settings_bool("tools.intentTracing", true));
     else agent_reset_intent_tracing();
-    if (!a->opts.no_tools) tools_register_builtin(ag, a->env, a->opts.tools);
+    /* --no-tools is a restricted session (restrictToolNames, omp 8f6cd5955d): only the built-ins named by --tools; no
+     * MCP, LSP, custom, memory or auto-learn tools, tool commands or special tools, and subagents inherit it */
+    bool restricted = a->opts.no_tools;
+    ag->restrict_tools = restricted;
+    if (!restricted || a->opts.tools) tools_register_builtin(ag, a->env, a->opts.tools);
     if (a->mcp && a->opts.subagent) { /* subagents share the parent's connections, each with its own view */
         free(ag->mcp_scope);
         ag->mcp_scope = xstrdup(ag->session_id);
@@ -2008,16 +2012,16 @@ static void install_agent(app_t *a) {
         }
     }
     /* checkpoint/rewind: off by default (checkpoint.enabled); top-level sessions or explicit lists; paired */
-    if (!a->opts.no_tools && settings_bool("checkpoint.enabled", false) &&
+    if ((!restricted || a->opts.tools) && settings_bool("checkpoint.enabled", false) &&
         (a->opts.tools ? strvec_contains(a->opts.tools, "checkpoint") || strvec_contains(a->opts.tools, "rewind")
                        : !a->opts.subagent))
         add_checkpoint_tools(a, ag);
     /* github: discoverable; only with the gh CLI on PATH and github.enabled (tools/index.ts) */
-    if (!a->opts.no_tools && settings_bool("github.enabled", false) && (!a->opts.tools || strvec_contains(a->opts.tools, "github"))) {
+    if ((!restricted || a->opts.tools) && settings_bool("github.enabled", false) && (!a->opts.tools || strvec_contains(a->opts.tools, "github"))) {
         agent_tool_t *gt = tool_github_new(a->env);
         if (gt) agent_add_tool(ag, gt);
     }
-    if (!a->opts.no_tools && settings_bool("debug.enabled", true) && (!a->opts.tools || strvec_contains(a->opts.tools, "debug"))) {
+    if ((!restricted || a->opts.tools) && settings_bool("debug.enabled", true) && (!a->opts.tools || strvec_contains(a->opts.tools, "debug"))) {
         if (!a->dap) a->dap = dap_manager_new(a->cwd);
         agent_add_tool(ag, tool_debug_new(a->env, a->dap));
     }
@@ -2059,7 +2063,7 @@ void app_rebuild_system_prompt(app_t *a) {
     json_t *mounted = toolcmd_entries(a->agent);
     /* sdk.ts appendParts: memory backend instructions, then auto-learn guidance (driven by the tools present) */
     sb_t gen = SB_INIT;
-    char *mem = memory_instructions(a);
+    char *mem = a->opts.no_tools ? NULL : memory_instructions(a); /* --no-tools: no memory backend */
     char *al = autolearn_instructions(a->agent);
     if (mem) sb_append(&gen, mem);
     if (al) sb_appendf(&gen, "%s%s", gen.len ? "\n\n" : "", al);
@@ -2095,10 +2099,10 @@ void app_rebuild_system_prompt(app_t *a) {
                            .tool_labels = labels,
                            .mounted_commands = mounted,
                            .tool_command_docs = tc_docs,
-                           .auto_qa = !a->opts.tools && toolcmd_autoqa_enabled(),
+                           .auto_qa = !a->opts.tools && !a->opts.no_tools && toolcmd_autoqa_enabled(),
                            .tool_refs = refs,
                            .delegation_bias = model_delegation_bias(a->model),
-                           .irc_enabled = !a->opts.tools && agent_find_tool(a->agent, "task") != NULL,
+                           .irc_enabled = !a->opts.tools && !a->opts.no_tools && agent_find_tool(a->agent, "task") != NULL,
                            .generated_append = sb_cstr(&gen),
                            .tui_transcript = a->opts.has_ui && !a->opts.subagent};
     json_t *blocks = build_system_prompt(&so);
@@ -2291,6 +2295,12 @@ app_t *app_create(const app_opts_t *o, char **err) {
             for (size_t i = 0; i < catalog_count() && !a->model; i++)
                 if (!strcmp(catalog_at(i)->provider, o->provider)) a->model = catalog_at(i);
         }
+    }
+    if (o->api_key && o->api_key_provider && a->model && strcmp(a->model->provider, o->api_key_provider)) {
+        /* createAcpSessionFactory bindApiKey: never copy one CLI key to a second provider (omp b0d9551f7d) */
+        *err = xasprintf("--api-key is bound to %s, not %s", o->api_key_provider, a->model->provider);
+        app_free(a);
+        return NULL;
     }
     if (o->api_key && (a->model || o->provider)) auth_set_runtime_key(a->model ? a->model->provider : o->provider, o->api_key);
     a->auto_resolved = -1;
@@ -4377,6 +4387,41 @@ int app_fork_from(app_t *a, const char *entry_id, char **err) {
     return 0;
 }
 
+/* the rewind selector's pick (selector-controller #rewindFromTranscript, omp c1ae78e924): the session moves onto a new
+ * file holding the conversation up to the pick and the file it leaves stays unchanged. A user request branches before
+ * itself (AgentSession.branch: its text comes back as the draft, *user_target set); any other entry branches through
+ * itself (AgentSession.fork). */
+int app_rewind_branch(app_t *a, const char *entry_id, char **draft, bool *user_target, char **err) {
+    *draft = NULL;
+    *user_target = false;
+    *err = NULL;
+    const json_t *target = a->session ? session_get(a->session, entry_id) : NULL;
+    if (!target) {
+        *err = xasprintf("Entry %s not found", entry_id ? entry_id : "");
+        return -1;
+    }
+    if (agent_is_running(a->agent)) {
+        *err = xstrdup("Cannot branch the session while the agent is running.");
+        return -1;
+    }
+    if (!is_user_request_entry(target)) return app_fork_from(a, entry_id, err);
+    const char *t = json_get_str(target, "type");
+    const json_t *m = str_eq(t, "message") ? json_get(target, "message") : target;
+    char *text = content_text(json_get(m, "content"));
+    const char *parent = json_get_str(target, "parentId");
+    char *pid = parent ? xstrdup(parent) : NULL;
+    /* the first prompt: a new empty session (newSession with the source as parent), keeping the title */
+    int rc = app_fork_from(a, pid ? pid : "", err);
+    free(pid);
+    if (rc != 0) {
+        free(text);
+        return rc;
+    }
+    *draft = text;
+    *user_target = true;
+    return 0;
+}
+
 /* AgentSession.branchFromBtw: a new session file forked at `leaf_id` holding the /btw question and its answer */
 int app_branch_from_btw(app_t *a, const char *question, const json_t *images, const json_t *assistant,
                         const char *leaf_id, const char *session_id_, char **err) {
@@ -4562,6 +4607,7 @@ app_t *app_subagent_new_at(app_t *parent, const char *agent_name, const char *mo
     json_t *tl = json_get_arr(def, "tools"), *tn;
     json_arr_foreach(tl, i, tn) if (json_is_str(tn)) strvec_push(&tools, json_sv(tn));
     if (tools.n) o.tools = &tools;
+    o.no_tools = parent->opts.no_tools; /* restrictToolNames: subagents inherit the restriction */
     o.no_session = true;
     o.subagent = true;
     o.auto_approve = parent->opts.auto_approve;

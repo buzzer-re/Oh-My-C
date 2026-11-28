@@ -11,6 +11,8 @@ void mcpui_show_message(ui_t *u, const char *text);
 void mcpui_show_report(ui_t *u, const char *title, const char *text);
 
 /* run `fn(arg)` on a detached worker thread */
+/* the MCP OAuth fallback link block (mcp-auth.ts mcpAuthLinkRows); launch may be NULL */
+void mcpui_auth_link_rows(const char *url, const char *launch, int width, bool hyperlinks, strvec_t *out);
 void mcpui_spawn(void *(*fn)(void *), void *arg);
 
 /* MCP OAuth flow on the calling worker thread (MCPCommandController #handleOAuthFlow): presents the

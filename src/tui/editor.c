@@ -1622,6 +1622,13 @@ bool tui_editor_handle_key(tui_editor_t *ed, const tui_key_t *k) {
     return true;
 }
 
+void tui_editor_set_deco_hook(tui_editor_t *ed,
+                              char *(*fn)(void *ud, tui_editor_t *ed, size_t line, size_t seg_start, const char *row, int room),
+                              void *ud) {
+    ed->deco_hook = fn;
+    ed->deco_hook_ud = ud;
+}
+
 void tui_editor_set_row_hook(tui_editor_t *ed, char *(*fn)(void *ud, tui_editor_t *ed, const char *row), void *ud) {
     ed->row_hook = fn;
     ed->row_hook_ud = ud;
@@ -1834,6 +1841,14 @@ static void composer_render(tui_editor_t *ed, int width, strvec_t *out) {
             sb_append(&d, text);
         }
         char *disp = style_atoms(ed, sb_detach(&d), st->filled_surface);
+        if (ed->deco_hook) {
+            char *decorated = ed->deco_hook(ed->deco_hook_ud, ed, sg->line, sg->start, disp, MAX(0, lcw - dw));
+            if (decorated) {
+                dw += tui_visible_width(decorated) - tui_visible_width(disp); /* a label replaced its range */
+                free(disp);
+                disp = decorated;
+            }
+        }
         if (ed->row_hook) {
             char *decorated = ed->row_hook(ed->row_hook_ud, ed, disp);
             if (decorated) {

@@ -1,6 +1,7 @@
 /* tc_files.c - read (grouped), write and edit cards (port of omp chat/read-tool-group.ts,
  * tools/write.ts, tools/edit.ts and chrome/diff.ts). */
 #include "ui/tools/tc.h"
+#include "tui/components.h"
 #include "tools/readsel.h"
 #include "tools/outsink.h"
 
@@ -123,12 +124,14 @@ void tc_render_read_group(const tc_call_t *calls, size_t n, int width, strvec_t 
     char *title_b = tc_bold("Read");
     char *title = tc_fg(TUI_TC_TOOL_TITLE, title_b);
     strvec_t lines = {0};
+    /* the standard prose inset (terminalPaddingX: tui.tight drops it), the tree two cells further in (omp dd7aaca546) */
+    int pad = tui_padding_x(1);
     if (n == 0) {
-        strvec_push_own(&lines, xasprintf(" %s %s", tc_sym("format.bullet"), title));
+        strvec_push_own(&lines, xasprintf("%*s%s %s", pad, "", tc_sym("format.bullet"), title));
     } else if (n == 1) {
         char *st = read_status_glyph(&calls[0]);
         char *pd = read_path_display(&calls[0], false);
-        char *l = xasprintf(" %s %s %s", st, title, pd);
+        char *l = xasprintf("%*s%s %s %s", pad, "", st, title, pd);
         strvec_push_own(&lines, tc_trim_end(l));
         free(l);
         free(pd);
@@ -136,14 +139,14 @@ void tc_render_read_group(const tc_call_t *calls, size_t n, int width, strvec_t 
     } else {
         char *cnt = xasprintf(" (%zu)", n);
         char *dc = tc_fg(TUI_TC_DIM, cnt);
-        strvec_push_own(&lines, xasprintf(" %s %s%s", tc_sym("format.bullet"), title, dc));
+        strvec_push_own(&lines, xasprintf("%*s%s %s%s", pad, "", tc_sym("format.bullet"), title, dc));
         free(dc);
         free(cnt);
         for (size_t i = 0; i < n; i++) {
             char *conn = tc_fg(TUI_TC_DIM, i + 1 == n ? tc_sym("tree.last") : tc_sym("tree.branch"));
             char *pd = read_path_display(&calls[i], true);
             char *st = read_ok(&calls[i]) ? xstrdup("") : read_status_glyph(&calls[i]);
-            char *l = xasprintf("   %s %s%s%s", conn, st, *st ? " " : "", pd);
+            char *l = xasprintf("%*s  %s %s%s%s", pad, "", conn, st, *st ? " " : "", pd);
             strvec_push_own(&lines, tc_trim_end(l));
             free(l);
             free(st);

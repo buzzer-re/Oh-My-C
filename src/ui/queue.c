@@ -207,29 +207,29 @@ static void items_free(qitem_t *items, size_t n) {
     free(items);
 }
 
-void ui_split_queued_messages(const char *text, strvec_t *out) {
-    char *src = str_trim(text);
-    if (!*src) {
-        free(src);
-        return;
-    }
-    strvec_t lines = {0};
+/* parseEnumeratedList over the trimmed `src`: its lines (CR stripped), each line's byte offset in `src`, and the items
+ * (owned, *items) of a sequential list; returns the item count, 0 when `src` is no list */
+typedef VEC(size_t) offvec_t;
+
+static size_t parse_list(const char *src, strvec_t *lines, offvec_t *offsets, qitem_t **items_out) {
     for (const char *p = src;;) {
         const char *nl = strchr(p, '\n');
         size_t len = nl ? (size_t)(nl - p) : strlen(p);
+        vec_push(offsets, (size_t)(p - src));
         if (len && p[len - 1] == '\r') len--;
-        strvec_push_own(&lines, xstrndup(p, len));
+        strvec_push_own(lines, xstrndup(p, len));
         if (!nl) break;
         p = nl + 1;
     }
-    qitem_t *items = xcalloc(lines.n + 1, sizeof *items);
+    qitem_t *items = xcalloc(lines->n + 1, sizeof *items);
+    *items_out = items;
     size_t n = 0;
-    bool list = parse_item(lines.v[0], 0, &items[0]);
+    bool list = parse_item(lines->v[0], 0, &items[0]);
     if (list) {
         n = 1;
-        for (size_t i = 1; i < lines.n; i++) {
+        for (size_t i = 1; i < lines->n; i++) {
             qitem_t it;
-            if (!parse_item(lines.v[i], i, &it)) continue;
+            if (!parse_item(lines->v[i], i, &it)) continue;
             if (!strcmp(it.indent, items[0].indent)) items[n++] = it;
             else free(it.indent), free(it.marker);
         }
@@ -238,6 +238,51 @@ void ui_split_queued_messages(const char *text, strvec_t *out) {
             if (items[i].punct != items[0].punct) list = false;
         if (list && !enumerated(items, n)) list = false;
     }
+    if (list) return n;
+    for (size_t i = 0; i < n; i++) free(items[i].indent), free(items[i].marker);
+    memset(items, 0, (lines->n + 1) * sizeof *items);
+    return 0;
+}
+
+bool ui_queue_marks(const char *text, size_t *prefix_len, ui_qranges_t *markers) {
+    if (!ui_queue_shorthand(text)) return false;
+    *prefix_len = 2;
+    const char *body = text + 2;
+    const char *lead = body;
+    while (*lead && isspace((unsigned char)*lead)) lead++;
+    char *src = str_trim(body);
+    if (*src) {
+        strvec_t lines = {0};
+        offvec_t offs = {0};
+        qitem_t *items = NULL;
+        size_t n = parse_list(src, &lines, &offs, &items);
+        size_t start = (size_t)(lead - text);
+        for (size_t i = 0; i < n; i++) {
+            ui_qrange_t r;
+            r.from = start + offs.v[items[i].line] + strlen(items[i].indent);
+            r.to = r.from + strlen(items[i].marker) + 1;
+            vec_push(markers, r);
+        }
+        items_free(items, n);
+        vec_free(&offs);
+        strvec_free(&lines);
+    }
+    free(src);
+    return true;
+}
+
+void ui_split_queued_messages(const char *text, strvec_t *out) {
+    char *src = str_trim(text);
+    if (!*src) {
+        free(src);
+        return;
+    }
+    strvec_t lines = {0};
+    offvec_t offs = {0};
+    qitem_t *items = NULL;
+    size_t n = parse_list(src, &lines, &offs, &items);
+    vec_free(&offs);
+    bool list = n > 0;
     strvec_t msgs = {0};
     bool ok = list;
     for (size_t i = 0; list && i < n; i++) {
@@ -263,4 +308,98 @@ void ui_split_queued_messages(const char *text, strvec_t *out) {
     items_free(items, n);
     strvec_free(&lines);
     free(src);
+}
+
+/* ---------- queue-shorthand.ts: the shorthand in the composer ----------
+ * Completing a bare `->` / `=>` opens the body on the next line, and the prefix's row draws as a dim `Queueing ➤`
+ * header (the editor painter's range label: only on a row holding the whole prefix with the caret off it and room
+ * for the label); each marker of a sequential list body (`1.`, `b)`) takes the accent (omp ac9a5c08b7). */
+
+/* the length of an escape sequence at `p` (CSI, OSC/APC/DCS up to BEL or ST, or a two-byte escape), 0 when none */
+static size_t esc_len(const char *p) {
+    if (p[0] != '\x1b' || !p[1]) return 0;
+    if (p[1] == '[') {
+        size_t i = 2;
+        while (p[i] && !(p[i] >= 0x40 && p[i] <= 0x7e)) i++;
+        return p[i] ? i + 1 : i;
+    }
+    if (p[1] == ']' || p[1] == '_' || p[1] == 'P') {
+        size_t i = 2;
+        while (p[i] && p[i] != '\a' && !(p[i] == '\x1b' && p[i + 1] == '\\')) i++;
+        return !p[i] ? i : p[i] == '\a' ? i + 1 : i + 2;
+    }
+    return 2;
+}
+
+static char *qs_deco(void *ud, tui_editor_t *ed, size_t line, size_t seg_start, const char *row, int room) {
+    if (!ed->lines.n || !ui_queue_shorthand(ed->lines.v[0])) return NULL;
+    char *text = tui_editor_get_text(ed);
+    size_t plen = 0;
+    ui_qranges_t marks = {0};
+    bool on = ui_queue_marks(text, &plen, &marks);
+    free(text);
+    if (!on) return NULL;
+    size_t off = seg_start; /* this row's first byte in the draft */
+    for (size_t i = 0; i < line && i < ed->lines.n; i++) off += strlen(ed->lines.v[i]) + 1;
+    sb_t b = SB_INIT;
+    const char *p = row;
+    size_t pos = off;
+    bool changed = false;
+    /* the prefix label: the row starts with the whole prefix, nothing (the caret) inside it */
+    if (off == 0 && !strncmp(row, ed->lines.v[0], plen)) {
+        char *label = xasprintf("Queueing %s", tui_sym("nav.selected"));
+        if (tui_visible_width(label) - (int)plen <= room) {
+            char *dl = tui_fgs(NULL, TUI_TC_DIM, label);
+            sb_append(&b, dl);
+            free(dl);
+            p += plen;
+            pos += plen;
+            changed = true;
+        }
+        free(label);
+    }
+    size_t mi = 0;
+    while (*p) {
+        size_t e = esc_len(p);
+        if (e) {
+            sb_appendn(&b, p, e);
+            p += e;
+            continue;
+        }
+        while (mi < marks.n && marks.v[mi].from < pos) mi++;
+        if (mi < marks.n && marks.v[mi].from == pos) {
+            size_t n = marks.v[mi].to - marks.v[mi].from, k = 0;
+            while (k < n && p[k] && p[k] != '\x1b') k++;
+            if (k == n) { /* the whole marker on this row, no caret inside */
+                char *m = xstrndup(p, n), *am = tui_fgs(NULL, TUI_TC_ACCENT, m);
+                sb_append(&b, am);
+                free(am);
+                free(m);
+                p += n;
+                pos += n;
+                changed = true;
+                continue;
+            }
+        }
+        sb_putc(&b, *p++);
+        pos++;
+    }
+    vec_free(&marks);
+    if (!changed) {
+        sb_free(&b);
+        return NULL;
+    }
+    return sb_detach(&b);
+}
+
+/* an edit leaving just the prefix (typing its second character, deleting the body's line break) opens the body
+ * beneath it, keeping the header's line to the prefix */
+static void qs_change(tui_editor_t *ed, void *ud) {
+    if (ed->lines.n == 1 && ed->cl == 0 && ed->cc == 2 && (!strcmp(ed->lines.v[0], "->") || !strcmp(ed->lines.v[0], "=>")))
+        tui_editor_insert_text(ed, "\n");
+}
+
+void ui_queue_shorthand_attach(ui_t *u) {
+    tui_editor_set_deco_hook(u->editor, qs_deco, u);
+    tui_editor_set_on_change(u->editor, qs_change);
 }

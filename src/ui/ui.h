@@ -207,6 +207,7 @@ void add_view(ui_t *u, msgview_t *v);
 /* "info" -> dim status line (consecutive ones update in place), "warning" -> "Warning: …",
  * "error" -> "Error: …"; "Injecting rule: …" becomes a TTSR notice, "Retrying (n/m) in Ns…" the retry row */
 void add_notice(ui_t *u, const char *level, const char *text);
+void add_activity_warning(ui_t *u, const char *text); /* a warning hidden with tool activity (display.hideToolActivity) */
 void ui_open_in_browser(const char *url_or_path); /* openPath: xdg-open/open, detached; OMC_NO_BROWSER skips */
 /* chrome/segment-track.ts renderSegmentTrack (modelhub.c); owned */
 char *ui_segment_track(const char *const *labels, size_t n, int active);
@@ -317,6 +318,10 @@ char *ui_title_trailer(ui_t *u);            /* band: dim italic session title fo
 const char *ui_composer_shape(void);        /* composer.shape setting (default band) */
 char *ui_status_render(ui_t *u, int width, const char *layout); /* box|band|plain-full|plain-left|plain-right */
 void ui_hint_record(const char *id);        /* composer hint gesture used ("effort", "agents") */
+/* status line VCS reads: mark stale (run start, turn end), settle an owed read (run end), refresh (after `!`/`$`) */
+void ui_statusline_vcs_mark(void);
+void ui_statusline_vcs_settle(ui_t *u);
+void ui_statusline_refresh_vcs(ui_t *u);
 char *ui_key_hint(const char *key);         /* "shift+tab" -> "⇧⇥" (active symbol preset) */
 char *ui_double_tap_hint(const char *key);
 /* $VISUAL / $EDITOR on a temp file with the TUI stopped (interactive.c); owned result, NULL when it failed or
@@ -346,6 +351,14 @@ void ui_queue_refresh(ui_t *u);              /* re-read the agent + compaction q
 const char *ui_queue_shorthand(const char *text); /* body after a leading `->` / `=>`, else NULL */
 void ui_split_queued_messages(const char *text, strvec_t *out); /* queue-input.ts splitQueuedMessages */
 char *ui_format_queue_shorthand(const strvec_t *msgs);           /* queue-input.ts formatQueueShorthand */
+typedef struct {
+    size_t from, to; /* byte range of the draft */
+} ui_qrange_t;
+typedef VEC(ui_qrange_t) ui_qranges_t;
+/* queueShorthandMarks: false when `text` is no `->` / `=>` shorthand; else the prefix length and each marker of a
+ * sequential list body (`1.`, `b)`), appended to *markers */
+bool ui_queue_marks(const char *text, size_t *prefix_len, ui_qranges_t *markers);
+void ui_queue_shorthand_attach(ui_t *u); /* queue-shorthand.ts attachQueueShorthand on the composer */
 
 /* agenthub.c - subagent HUD, Agent Hub (/hub, Alt+A, ←←), transcript viewer, session focus */
 tui_component_t *ui_subagent_hud_new(ui_t *u);

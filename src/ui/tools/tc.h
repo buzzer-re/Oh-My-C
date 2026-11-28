@@ -83,7 +83,7 @@ typedef struct {
     const char *title;
     int title_slot;            /* -1 = accent */
     const char *description;   /* rendered muted */
-    const char *const *meta;   /* rendered dim, joined by sep.dot */
+    const char *const *meta;   /* rendered dim, joined by sep.dot (a literal ` · ` for Grep/Glob/Find/LSP/Goal) */
     size_t nmeta;
     const char *badge;         /* `[badge]` after the description (NULL: none) */
     tui_tc_t badge_slot;
@@ -116,6 +116,9 @@ int tc_block_content_width(int width, int pad_left, int pad_right);
 void tc_split_lines(const char *s, strvec_t *out);           /* split on \n (keeps empty tail) */
 char *tc_replace_tabs(const char *s);
 char *tc_trim_end(const char *s);
+/* expandKeyLabel (owned): the key bound to app.tools.expand as the symbol preset spells it; the host sets the hook */
+extern char *(*tc_expand_key_fn)(void);
+char *tc_expand_key(void);
 char *tc_sanitize_line(const char *s);                        /* tabs->spaces, CR overwrite, ctrl chars */
 /* mcp.renderMarkdownResults (setMcpRenderMarkdownResults): non-JSON MCP text results render as Markdown */
 extern bool tc_mcp_markdown;

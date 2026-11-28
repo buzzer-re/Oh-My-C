@@ -14,6 +14,43 @@ char *ui_editor_key(const char *action) {
     return ui_key_hint(keys->v[0]);
 }
 
+/* pi-tui keyCaps (term/painters/picker.ts): a chord as fixed Unicode keycaps (`alt+enter` -> `⌥⏎`), whatever the symbol
+ * preset */
+char *ui_key_caps(const char *key) {
+    static const char *const CAPS[][2] = {{"enter", "\xe2\x8f\x8e"}, {"return", "\xe2\x8f\x8e"}, {"esc", "\xe2\x8e\x8b"},
+                                          {"escape", "\xe2\x8e\x8b"}, {"tab", "\xe2\x87\xa5"},     {"backspace", "\xe2\x8c\xab"},
+                                          {"delete", "\xe2\x8c\xa6"}, {"space", "\xe2\x90\xa3"},   {"up", "\xe2\x86\x91"},
+                                          {"down", "\xe2\x86\x93"},   {"left", "\xe2\x86\x90"},    {"right", "\xe2\x86\x92"},
+                                          {"ctrl", "\xe2\x8c\x83"},   {"alt", "\xe2\x8c\xa5"},     {"shift", "\xe2\x87\xa7"},
+                                          {"super", "\xe2\x8c\x98"},  {"pageup", "PgUp"},          {"pagedown", "PgDn"},
+                                          {"home", "Home"},            {"end", "End"}};
+    size_t kl = strlen(key);
+    bool plus_key = kl > 0 && key[kl - 1] == '+'; /* `ctrl++`: the plus key itself */
+    char *k = xstrndup(key, plus_key ? kl - 1 : kl);
+    sb_t b = SB_INIT;
+    for (char *p = k, *q; p; p = q) {
+        q = strchr(p, '+');
+        if (q) *q++ = 0;
+        if (!*p) continue;
+        const char *cap = NULL;
+        for (size_t i = 0; i < ARRAY_LEN(CAPS) && !cap; i++)
+            if (!strcasecmp(p, CAPS[i][0])) cap = CAPS[i][1];
+        if (cap) sb_append(&b, cap);
+        else if (strlen(p) == 1) sb_putc(&b, (char)toupper((unsigned char)*p));
+        else sb_append(&b, p);
+    }
+    if (plus_key) sb_putc(&b, '+');
+    free(k);
+    return sb_detach(&b);
+}
+
+/* prefs.ts caps(): the action's primary key as keycaps */
+char *ui_editor_caps(const char *action) {
+    const strvec_t *keys = tui_keybindings_get(tui_keybindings_global(), action);
+    if (!keys || !keys->n) return xstrdup("");
+    return ui_key_caps(keys->v[0]);
+}
+
 char *ui_editor_keys(const char *action) {
     const strvec_t *keys = tui_keybindings_get(tui_keybindings_global(), action);
     sb_t b = SB_INIT;

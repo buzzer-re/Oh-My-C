@@ -27,6 +27,7 @@ static struct {
     app_nav_result_t res;
     char *err;
     tui_component_t *rewind;
+    char *rewind_after; /* a rewind picked while a turn ran: branch once it settled */
 } g;
 
 static void navigate(ui_t *u, bool summarize, const char *custom);
@@ -200,44 +201,95 @@ static void rewind_close(ui_t *u) {
     tui_request_render(u->tui);
 }
 
-static void rewind_picked(void *p) {
-    ui_t *u = p;
-    char *id = g.pending_id;
-    g.pending_id = NULL;
-    if (!id) return;
-    session_t *s = u->app->session;
-    const json_t *e = session_get(s, id);
+static bool user_request(const json_t *e) {
     const json_t *m = json_get(e, "message");
     const char *t = json_get_str(e, "type");
-    bool user = (str_eq(t, "message") && (str_eq(json_get_str(m, "role"), "user") ||
-                                          (str_eq(json_get_str(m, "role"), "custom") && str_eq(json_get_str(m, "attribution"), "user")))) ||
-                (str_eq(t, "custom_message") && str_eq(json_get_str(e, "attribution"), "user") &&
-                 (str_eq(json_get_str(e, "customType"), "skill-prompt") || str_eq(json_get_str(e, "customType"), "collab-prompt")));
+    return (str_eq(t, "message") && (str_eq(json_get_str(m, "role"), "user") ||
+                                     (str_eq(json_get_str(m, "role"), "custom") && str_eq(json_get_str(m, "attribution"), "user")))) ||
+           (str_eq(t, "custom_message") && str_eq(json_get_str(e, "attribution"), "user") &&
+            (str_eq(json_get_str(e, "customType"), "skill-prompt") || str_eq(json_get_str(e, "customType"), "collab-prompt")));
+}
+
+/* #rewindFromTranscript (omp c1ae78e924): the pick branches into a new session file; the one it leaves stays on disk
+ * unchanged. A user request branches before itself and its text replaces the draft. */
+static void rewind_branch(ui_t *u, char *id) {
+    session_t *s = u->app->session;
+    const json_t *e = session_get(s, id);
+    bool user = e && user_request(e);
     if (!e) {
         rewind_close(u);
     } else if (str_eq(id, s->leaf_id) && !user) {
         rewind_close(u);
         add_notice(u, "info", "Already at this point");
     } else {
-        app_nav_result_t res;
-        char *err = NULL;
-        int rc = app_navigate_tree(u->app, id, false, NULL, &res, &err);
-        if (rc != 0) {
+        /* turns dropped: user requests from the pick (a user target) or after it */
+        size_t dropped = 0;
+        json_t *branch = session_path_to(s, s->leaf_id), *x;
+        bool past = false;
+        json_arr_foreach(branch, i, x) {
+            bool here = str_eq(json_get_str(x, "id"), id);
+            if (here && !user) {
+                past = true;
+                continue;
+            }
+            past |= here;
+            if (past && user_request(x)) dropped++;
+        }
+        json_free(branch);
+        ui_btw_dispose(u); /* prepareSessionSwitch */
+        char *draft = NULL, *err = NULL;
+        bool user_target = false;
+        if (app_rewind_branch(u->app, id, &draft, &user_target, &err) != 0) {
             rewind_close(u);
-            add_notice(u, "error", err ? err : "Navigation failed");
+            add_notice(u, "error", err ? err : "Rewind failed");
         } else {
             ui_chat_rebuild(u);
-            char *cur = tui_editor_get_text(u->editor);
-            char *trim = str_trim(cur ? cur : "");
-            if (res.editor_text && (user || !*trim)) tui_editor_set_text(u->editor, res.editor_text);
-            free(cur), free(trim);
+            if (user_target) tui_editor_set_text(u->editor, draft ? draft : "");
             rewind_close(u);
-            add_notice(u, "info", "Rewound to selected point");
+            char *m = dropped ? xasprintf("Rewound %zu turn%s in a new session", dropped, dropped == 1 ? "" : "s")
+                              : xstrdup("Rewound to selected point in a new session");
+            add_notice(u, "info", m);
+            free(m);
         }
-        free(res.editor_text);
+        free(draft);
         free(err);
     }
     free(id);
+}
+
+static void rewind_picked(void *p) {
+    ui_t *u = p;
+    char *id = g.pending_id;
+    g.pending_id = NULL;
+    if (!id) return;
+    /* work still running in the abandoned conversation stops first; the branch follows once the turn settled */
+    if (u->worker_running) {
+        free(g.rewind_after);
+        g.rewind_after = id;
+        app_abort(u->app);
+        return;
+    }
+    rewind_branch(u, id);
+}
+
+void tc_rewind_settled(ui_t *u) {
+    char *id = g.rewind_after;
+    g.rewind_after = NULL;
+    if (!id) return;
+    /* abortForRewind: input the abort put back on the queues is dropped, with the queued compaction, pending goal
+     * continuation and `.`/`c` resume */
+    agent_clear_queues(u->app->agent);
+    free(u->yield_compaction);
+    u->yield_compaction = NULL;
+    free(u->compact_pending);
+    u->compact_pending = NULL;
+    json_free(u->compaction_queue);
+    u->compaction_queue = NULL;
+    free(u->goal_cont);
+    u->goal_cont = NULL;
+    u->resume_pending = false;
+    ui_queue_refresh(u);
+    rewind_branch(u, id);
 }
 
 static void rewind_select(void *ud, const char *entry_id) {
@@ -255,8 +307,8 @@ static void rewind_cancel(void *ud) {
 }
 
 void tc_rewind_open(ui_t *u) {
-    if (g.rewind) return;
-    if (u->worker_running || g.running) {
+    if (g.rewind || g.rewind_after) return;
+    if (g.running) {
         add_notice(u, "warning", "Cannot switch branches while the agent is running.");
         return;
     }
@@ -284,6 +336,8 @@ bool tc_escape(ui_t *u) {
 
 void tc_shutdown(ui_t *u) {
     if (g.rewind) rewind_close(u);
+    free(g.rewind_after);
+    g.rewind_after = NULL;
     if (!g.running) return;
     app_abort_branch_summary(u->app);
     pthread_join(g.th, NULL);

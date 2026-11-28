@@ -544,7 +544,7 @@ void tools_finalize(agent_t *a, const strvec_t *requested) {
         if (!strcmp(t->name, "bash")) have_bash = true;
     }
     /* they are bash functions: a PowerShell fallback (Windows without a bash) presents them all top-level */
-    bool commands = settings_bool("tools.commands", true) && have_bash && !proc_shell_is_powershell();
+    bool commands = !a->restrict_tools && settings_bool("tools.commands", true) && have_bash && !proc_shell_is_powershell();
     a->tool_commands = commands;
     bool deferrable = false;
     for (size_t i = 0; i < a->all_tools.n; i++) {
@@ -571,7 +571,7 @@ void tools_finalize(agent_t *a, const strvec_t *requested) {
                            ? deferrable
                            : str_eq(t->name, "propose") ? env && env->plan_mode_active && env->plan_mode_active(env) : true;
         t->mounted = false;
-        t->hidden = commands || !applies;
+        t->hidden = commands || !applies || a->restrict_tools;
     }
     a->tools.n = 0;
     for (size_t i = 0; i < a->all_tools.n; i++)

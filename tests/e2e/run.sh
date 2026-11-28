@@ -337,6 +337,18 @@ print("steps schema %s, step 2 %s, report %s" % ("steps" in json.dumps(task), s2
 check "task or steps"  'Task 1 takes `task` or `steps`, not both.'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
 "$B" --model mock/mock-1 --no-session -p 'call:task:{"context":"c","tasks":[]}' >/dev/null 2>&1 </dev/null
 check "task empty batch" 'Missing `tasks`. Provide at least one task item with `task`.'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
+# --no-tools is a restricted session: exactly the built-ins --tools names, no goal mode (omp 8f6cd5955d)
+TOOLNAMES='import json,sys; r=[json.loads(l) for l in open(sys.argv[1])]; print(",".join(t["function"]["name"] for t in (r[-1].get("tools") or [])) or "none")'
+timeout 60 "$B" --model mock/mock-1 --no-session --no-tools --tools read,bash -p 'say:x' </dev/null >/dev/null 2>&1
+check "no-tools tools"  "read,bash"  python3 -I -c "$TOOLNAMES" "$T/req.jsonl"
+timeout 60 "$B" --model mock/mock-1 --no-session --no-tools -p 'say:x' </dev/null >/dev/null 2>&1
+check "no-tools none"   "none"  python3 -I -c "$TOOLNAMES" "$T/req.jsonl"
+check "no-tools goal"   "Goal mode is unavailable in a --no-tools session."  bash -c "printf '%s\n' '{\"id\":\"1\",\"type\":\"goal\",\"op\":\"create\",\"objective\":\"x\"}' | timeout 20 '$B' --mode rpc --model mock/mock-1 --no-session --no-tools 2>/dev/null"
+# a JSON-string `tasks` is promoted to an array before validation; any other string is a type error (omp 5bac5cef1e)
+timeout 60 "$B" --model mock/mock-1 --no-session -p 'call:task:{"context":"c","tasks":"[{\"task\":\"a\",\"steps\":[\"x\"]}]"}' >/dev/null 2>&1 </dev/null
+check "task string tasks" 'Task 1 takes `task` or `steps`, not both.'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
+timeout 60 "$B" --model mock/mock-1 --no-session -p 'call:task:{"context":"c","tasks":"do it"}' >/dev/null 2>&1 </dev/null
+check "task string not array" '`tasks` must be an array of task items, not a JSON string. Pass a real JSON array, e.g. [{"task":"instructions","solutionSpace":"Open-ended"}].'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
 "$B" --model mock/mock-1 --no-session -p "bash:sh -c 'kill -9 \$\$'; printf 'x'; sh -c 'kill -SEGV \$\$'; echo after-kill" >/dev/null 2>&1 </dev/null
 check "bash no notice" "xafter-kill"  python3 -I -c "$LASTMSG; import re; sys.exit(1) if re.search('Killed|Segmentation', c) else None" "$T/req.jsonl"
 # skills + internal URLs + context files
@@ -798,6 +810,12 @@ if [ -x "$ROOT/build/examples/embed" ]; then
     check "lib result filter"  "hello from the host app, [redacted]"  env EMBED_REDACT=Ada "$ROOT/build/examples/embed" 'call:greet:{"name":"Ada"}' mock/mock-1
     check "lib filter builtin" "Tool said: [redacted] and [redacted]"  env EMBED_REDACT=Ada "$ROOT/build/examples/embed" 'bash:echo Ada and Ada' mock/mock-1
 fi
+# ACP --api-key without a launch model: the launch scope names its provider (omp b0d9551f7d, e1e34b825f)
+printf 'enabledModels:\n  - mock/mock-1\n  - mock/mock-2\n' > "$T/acp-one.yml"
+printf 'enabledModels:\n  - openai/gpt-5.2\n  - anthropic/claude-opus-4-6\n' > "$T/acp-two.yml"
+check "acp api-key no scope" "--api-key requires a model to be specified via --model, --provider/--model, or --models"  "$B" --mode acp --api-key k
+check "acp api-key one provider" "rc=0"  bash -c "'$B' --mode acp --api-key k --config '$T/acp-one.yml' </dev/null >/dev/null 2>&1; echo rc=\$?"
+check "acp api-key two providers" "--api-key requires exactly one enabled provider in the launch scope"  env -u OPENAI_API_KEY -u ANTHROPIC_API_KEY "$B" --mode acp --api-key k --config "$T/acp-two.yml"
 # ACP (Agent Client Protocol): permission request answered by the test client
 check "acp prompt"     "tool_call_update completed acp-ok"  python3 -I "$ROOT/tests/e2e/acp_client.py" "$B" "bash:echo acp-ok"
 check "acp reject"     "tool_call_update failed Tool call rejected by user (bash)"  python3 -I "$ROOT/tests/e2e/acp_client.py" "$B" "bash:echo no" reject_once
@@ -885,11 +903,14 @@ check "mcp tool scope" "mcp scope ok"  python3 -I "$ROOT/tests/e2e/mcp_scope_rpc
 check "rpc mcp/ssh"    "ok mcp rpc done"  python3 -I "$ROOT/tests/e2e/mcp_rpc.py" "$B" "$ROOT/tests/e2e/mock_mcp.py"
 # abort during a tool: the aborted boundary turn; /retry re-executes the failed batch (resumedToolCallIds)
 check "rpc retry"      "retry rpc ok"  python3 -I "$ROOT/tests/e2e/retry_rpc.py" "$B" "$T/req.jsonl"
+# --continue passes over a session another running process writes (ownership lease, omp 6dbf727b49)
+check "continue lease" "continue lease ok"  python3 -I "$ROOT/tests/e2e/continue_lease.py" "$B" "$T/req.jsonl" "$T/clease"
 if python3 -c 'import pty' 2>/dev/null; then
     check "tui mcp/ssh"  "mcp tui ok"  python3 -I "$ROOT/tests/e2e/mcp_tui.py" "$B" "$ROOT/tests/e2e/mock_mcp.py" "$T/req.jsonl"
     check "tui quiet"    "quiet tui ok"  python3 -I "$ROOT/tests/e2e/quiet_tui.py" "$B" "$ROOT/tests/e2e/mock_mcp.py" "$T/quiet"
     check "tui resume"   "resume tui ok" python3 -I "$ROOT/tests/e2e/resume_tui.py" "$B" "$T/req.jsonl" "$T/resume"
     check "tui btw inject"  "btw inject tui ok"  python3 -I "$ROOT/tests/e2e/btw_inject_tui.py" "$B" "$T/req.jsonl" "$T/btw_inject"
+    check "tui rewind branch" "rewind tui ok"  python3 -I "$ROOT/tests/e2e/rewind_tui.py" "$B" "$T/rewind"
     check "tui predictions"  "predict tui ok"  python3 -I "$ROOT/tests/e2e/predict_tui.py" "$B" "$T/req.jsonl" "$T/predict"
     # the ask tool's HTML form (omp 18.18 html-form/dialog.ts): submit, validation, Other, inactivity timeout, cancel
     mkdir -p "$T/ask_form" && check "tui ask form" "ask form tui ok"  python3 -I "$ROOT/tests/e2e/ask_form_tui.py" "$B" "$T/req.jsonl" "$T/ask_form"

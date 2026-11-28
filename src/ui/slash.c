@@ -5,6 +5,7 @@
 #include "ui/overlays.h"
 #include "config/model_resolver.h"
 #include "ui/ui.h"
+#include "coding/modelpreset.h"
 #include "modes/interactive.h"
 #include "tools/jobs.h"
 
@@ -69,6 +70,12 @@ static char *live_description(void *ud, const char *name) {
         return xstrdup("Plan: off");
     }
     if (!strcmp(name, "plan-review")) return xstrdup(a->plan_mode ? "Plan review: available" : "Plan review: plan mode inactive");
+    if (!strcmp(name, "modelpreset")) {
+        strvec_t names = mp_names();
+        char *r = names.n ? xasprintf("Presets: %zu saved", names.n) : xstrdup("Presets: none saved");
+        strvec_free(&names);
+        return r;
+    }
     if (!strcmp(name, "todo")) { /* the session todo state */
         size_t pending = 0, active = 0, done = 0, total = 0;
         json_t *p, *t;

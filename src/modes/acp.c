@@ -821,9 +821,12 @@ static json_t *chunk(const char *kind, const char *text, const char *message_id)
 
 /* ---------- sessions: config options, modes, info ---------- */
 
-static json_t *available_modes(void) {
+/* #getAvailableModes: plan mode ends by `propose`, which a --no-tools session does not register (omp 8f6cd5955d) */
+static bool plan_mode_available(const app_t *app) { return settings_bool("plan.enabled", true) && !app->opts.no_tools; }
+
+static json_t *available_modes(const app_t *app) {
     json_t *modes = json_parse_str("[{\"id\":\"default\",\"name\":\"Default\",\"description\":\"Standard ACP headless mode\"}]");
-    if (settings_bool("plan.enabled", true))
+    if (plan_mode_available(app))
         json_push(modes, json_parse_str("{\"id\":\"plan\",\"name\":\"Plan\",\"description\":\"Read-only planning mode that drafts a "
                                         "plan to a markdown file before any code changes\"}"));
     return modes;
@@ -833,7 +836,7 @@ static const char *mode_id(asess_t *s) { return s->app->plan_mode ? "plan" : "de
 
 static json_t *mode_state(asess_t *s) {
     json_t *m = json_obj();
-    json_set(m, "availableModes", available_modes());
+    json_set(m, "availableModes", available_modes(s->app));
     json_set_str(m, "currentModeId", mode_id(s));
     return m;
 }
@@ -866,7 +869,7 @@ static json_t *config_options(asess_t *s) {
     json_set_str(o, "category", "mode");
     json_set_str(o, "type", "select");
     json_set_str(o, "currentValue", mode_id(s));
-    json_t *modes = available_modes();
+    json_t *modes = available_modes(a);
     json_arr_foreach(modes, i, m) {
         json_t *x = json_obj();
         json_set_str(x, "value", json_get_str(m, "id"));
@@ -3070,7 +3073,7 @@ static void handle(acp_t *a, json_t *msg) {
         if (cfg && json_is_bool(val)) return reply_internalf(id, "Unsupported boolean ACP config option: %s", cid ? cid : "undefined");
         const char *v = json_sv(val);
         if (str_eq(cid, "mode")) {
-            bool plan_ok = settings_bool("plan.enabled", true);
+            bool plan_ok = plan_mode_available(s->app);
             if (!str_eq(v, "default") && !(str_eq(v, "plan") && plan_ok))
                 return reply_internalf(id, "Unsupported ACP mode: %s", v ? v : "undefined");
             app_set_plan_mode(s->app, str_eq(v, "plan"));

@@ -159,15 +159,44 @@ static void ui_apply_event(void *ud) {
                 (str_eq(src, "assistant_stop_error") || str_eq(src, "assistant_stop_aborted")))
                 vec_push(&u->synthetic_cards, v);
         }
+        /* #handleToolExecutionEnd: a failed todo call warns, its text sanitized and flattened (previewLine, LINE) */
+        char *todo_warning = NULL;
+        if (e->type == AGENT_EV_TOOL_END && e->is_error && str_eq(e->name, "todo")) {
+            const json_t *b;
+            const char *txt = NULL;
+            json_arr_foreach(json_get_arr(e->result, "content"), i, b) if (!txt && str_eq(json_get_str(b, "type"), "text")) txt = json_get_str(b, "text");
+            char *detail = NULL;
+            if (txt) {
+                char *san = tc_sanitize_line(txt);
+                sb_t f = SB_INIT; /* flattenLine: whitespace runs to one space, trimmed */
+                for (const char *q = san; *q;) {
+                    if (isspace((unsigned char)*q)) {
+                        while (isspace((unsigned char)*q)) q++;
+                        if (f.len && *q) sb_putc(&f, ' ');
+                    } else sb_putc(&f, *q++);
+                }
+                detail = tui_truncate_to_width(sb_cstr(&f), 110, NULL);
+                sb_free(&f);
+                free(san);
+            }
+            todo_warning = detail && *detail ? xasprintf("Todo update failed: %s", detail)
+                                             : xstrdup("Todo update failed. Progress may be stale until todo succeeds.");
+            free(detail);
+        }
         toolcard_result(u, v, e->id, e->result, e->type != AGENT_EV_TOOL_END, e->is_error);
         e->result = NULL;
         if (e->type == AGENT_EV_TOOL_END) hmap_del(&u->tools, e->id);
         if (e->type == AGENT_EV_TOOL_END) ui_signals_tool_end(e->id, e->name);
+        if (todo_warning) {
+            add_activity_warning(u, todo_warning);
+            free(todo_warning);
+        }
         if (pres) maybe_plan_approval(u, e->name, pres, e->is_error);
         json_free(pres);
         break;
     }
     case AGENT_EV_AGENT_END:
+        ui_statusline_vcs_settle(u); /* the run yielded: pay a VCS read owed as too soon */
         ui_retry_restore_hidden(u);
         ui_signals_agent_end(e->msg); /* settled when the worker ends (worker_done) */
         ui_working_stop(u);
@@ -188,6 +217,7 @@ static void ui_apply_event(void *ud) {
         }
         break;
     case AGENT_EV_AGENT_START:
+        ui_statusline_vcs_mark(); /* edits made while idle */
         pred_cancel(u);
         async_wait_end(u); /* a background result woke the run: the row follows this run again */
         u->synthetic_cards.n = 0;
@@ -238,6 +268,7 @@ static void ui_listener(void *ud, const agent_event_t *ev) {
         if (post) tui_post(u->tui, ui_apply_partial, u);
         return;
     }
+    if (ev->type == AGENT_EV_TURN_END) ui_statusline_vcs_mark(); /* what the turn's tools did (thread-safe) */
     bool user_start = ev->type == AGENT_EV_MESSAGE_START && agent_msg_user_authored(ev->message);
     if (!user_start && ev->type != AGENT_EV_MESSAGE_END && ev->type != AGENT_EV_TOOL_START && ev->type != AGENT_EV_TOOL_UPDATE &&
         ev->type != AGENT_EV_TOOL_END && ev->type != AGENT_EV_AGENT_END && ev->type != AGENT_EV_AGENT_START &&
@@ -530,6 +561,7 @@ static void worker_done(void *ud) {
         g_fork_pending = false;
         fork_now(u);
     }
+    tc_rewind_settled(u);
     iq_flush_deferred(u);
     plan_exec_resume(u);
     /* deferred `!cmd` results, a pending /compact, queued input left behind by an interrupted run */
@@ -2836,6 +2868,8 @@ static bool handle_command_inner(ui_t *u, const char *line) {
             add_notice(u, "info", "Plan mode disabled.");
         } else if (!settings_bool("plan.enabled", true)) {
             add_notice(u, "warning", "Plan mode is disabled. Enable it in settings (plan.enabled).");
+        } else if (a->opts.no_tools) { /* plan mode ends by `propose`, which a --no-tools session does not register */
+            add_notice(u, "warning", "Plan mode is unavailable in a --no-tools session.");
         } else {
             app_enter_plan_mode(a, NULL, true);
             char *m = xasprintf("Plan mode enabled. Plan file: %s", a->plan_file);
@@ -3205,6 +3239,16 @@ static void focused_submit(ui_t *u, tui_editor_t *ed, const char *text) {
     tui_request_render(u->tui);
 }
 
+/* expandKeyLabel for the tool cards: app.tools.expand's first key in the symbol preset, else ctrl+o */
+static char *expand_key_label(void) {
+    char *k = ui_editor_key("app.tools.expand");
+    if (!*k) {
+        free(k);
+        k = ui_key_hint("ctrl+o");
+    }
+    return k;
+}
+
 static void on_submit(tui_editor_t *ed, const char *text, void *ud) {
     ui_t *u = ud;
     if (u->focus_id && u->view) {
@@ -3246,8 +3290,9 @@ static void on_submit(tui_editor_t *ed, const char *text, void *ud) {
     json_t *attachments = ui_attach_take(u, t, &compacted);
     free(t);
     t = compacted;
-    /* `? <question>` is the /btw shortcut: it runs as the slash command it stands for (a bare `?` stays a prompt) */
-    if (t[0] == '?') {
+    /* `? <question>` is the /btw shortcut: it runs as the slash command it stands for (a bare `?` or a `??` draft stays a
+     * prompt, omp 732c594b57) */
+    if (t[0] == '?' && t[1] != '?') {
         char *q = str_trim(t + 1);
         if (*q) {
             free(t);
@@ -3844,6 +3889,8 @@ int run_interactive_mode(app_t *a, const char *initial) {
     tui_editor_set_autocomplete(u.editor, tui_ac_default_provider, ac);
     tui_editor_set_token_hook(u.editor, skill_chip_hook, &u);
     ui_keywords_attach(&u);
+    ui_queue_shorthand_attach(&u);
+    tc_expand_key_fn = expand_key_label;
     tui_container_add(root, &u.editor->base);
     u.status = ui_status_new(&u);
     tui_container_add(root, u.status);
@@ -3852,7 +3899,9 @@ int run_interactive_mode(app_t *a, const char *initial) {
     /* replay resumed history */
     ui_chat_rebuild(&u);
     if (json_len(a->session->entries)) ui_plan_restore(&u);
-    if (!a->plan_mode && !a->plan_yolo_target && app_plan_should_start(a)) { /* #applyPlanModeDefault */
+    if (!a->plan_mode && !a->plan_yolo_target && app_plan_should_start(a) && a->opts.no_tools) /* #enterPlanMode refuses */
+        add_notice(&u, "warning", "Plan mode is unavailable in a --no-tools session.");
+    else if (!a->plan_mode && !a->plan_yolo_target && app_plan_should_start(a)) { /* #applyPlanModeDefault */
         app_enter_plan_mode(a, NULL, true);
         char *m = xasprintf("Plan mode enabled. Plan file: %s", a->plan_file);
         add_notice(&u, "info", m);

@@ -112,11 +112,18 @@ typedef struct {
     char *head_cwd, *head_branch, *head_label;
     int64_t head_fetched;
     bool head_inflight, head_waited;
+    /* SessionStatusLine VCS reads (omp 8b4f42c26f, 3312978e51): read again when a run starts, a turn ends and after
+     * a user `!`/`$` command, never polled; reads start at least VCS_READ_INTERVAL_MS apart, a skipped one is owed
+     * and paid on a timer once the run yields */
+    bool vcs_stale_head, vcs_stale_status, vcs_owed;
+    int64_t vcs_read_at;
+    int vcs_timer;
     /* composer hint usage */
     json_t *hint_uses;
 } sl_state_t;
 
-static sl_state_t g_sl = {.gmu = PTHREAD_MUTEX_INITIALIZER, .head_cv = PTHREAD_COND_INITIALIZER};
+static sl_state_t g_sl = {.gmu = PTHREAD_MUTEX_INITIALIZER, .head_cv = PTHREAD_COND_INITIALIZER, .vcs_stale_head = true,
+                          .vcs_stale_status = true};
 
 static const char *composer_shape(void) {
     const char *s = settings_str("composer.shape", "band");
@@ -439,7 +446,7 @@ static char *worktree_label(const char *cwd) {
     return label;
 }
 
-#define GIT_HEAD_REFRESH_MS 1000
+#define VCS_READ_INTERVAL_MS 5000
 #define GIT_HEAD_FIRST_WAIT_MS 100
 
 static void *git_head_thread(void *arg) {
@@ -463,8 +470,11 @@ static void *git_head_thread(void *arg) {
 static void git_head(const char *cwd, char **branch, char **label) {
     pthread_mutex_lock(&g_sl.gmu);
     bool same = str_eq(g_sl.head_cwd, cwd);
-    if (!g_sl.head_inflight && (!same || mono_ms() - g_sl.head_fetched >= GIT_HEAD_REFRESH_MS)) {
+    if (!g_sl.head_inflight && (!same || g_sl.vcs_stale_head)) {
         g_sl.head_inflight = true;
+        g_sl.vcs_stale_head = false;
+        g_sl.vcs_read_at = mono_ms();
+        g_sl.vcs_owed = false;
         pthread_t th;
         if (pthread_create(&th, NULL, git_head_thread, xstrdup(cwd)) == 0) pthread_detach(th);
         else g_sl.head_inflight = false;
@@ -524,9 +534,12 @@ static void *git_status_thread(void *arg) {
 
 static bool git_status(const char *cwd, int *st, int *un, int *ut) {
     pthread_mutex_lock(&g_sl.gmu);
-    bool stale = !g_sl.git_inflight && (!g_sl.git_fetched || mono_ms() - g_sl.git_fetched >= 10000);
+    bool stale = !g_sl.git_inflight && (!g_sl.git_fetched || g_sl.vcs_stale_status);
     if (stale) {
         g_sl.git_inflight = true;
+        g_sl.vcs_stale_status = false;
+        g_sl.vcs_read_at = mono_ms();
+        g_sl.vcs_owed = false;
         pthread_t th;
         if (pthread_create(&th, NULL, git_status_thread, xstrdup(cwd)) == 0) pthread_detach(th);
         else g_sl.git_inflight = false;
@@ -535,6 +548,44 @@ static bool git_status(const char *cwd, int *st, int *un, int *ut) {
     *st = g_sl.staged, *un = g_sl.unstaged, *ut = g_sl.untracked;
     pthread_mutex_unlock(&g_sl.gmu);
     return have;
+}
+
+/* #markVcsStale: the repository may have changed; read on the next paint, or owe the read when the last one started
+ * too recently */
+void ui_statusline_vcs_mark(void) {
+    pthread_mutex_lock(&g_sl.gmu);
+    if (mono_ms() - g_sl.vcs_read_at >= VCS_READ_INTERVAL_MS) g_sl.vcs_stale_head = g_sl.vcs_stale_status = true;
+    else g_sl.vcs_owed = true;
+    pthread_mutex_unlock(&g_sl.gmu);
+}
+
+static void vcs_owed_cb(void *ud) {
+    ui_t *u = ud;
+    pthread_mutex_lock(&g_sl.gmu);
+    g_sl.vcs_timer = 0;
+    g_sl.vcs_stale_head = g_sl.vcs_stale_status = true;
+    pthread_mutex_unlock(&g_sl.gmu);
+    if (u && u->tui) tui_request_render(u->tui);
+}
+
+/* #settleVcs: nothing marks the facts stale for a while (the run yielded): pay an owed read once the interval passed */
+void ui_statusline_vcs_settle(ui_t *u) {
+    pthread_mutex_lock(&g_sl.gmu);
+    bool arm = g_sl.vcs_owed && !g_sl.vcs_timer && u && u->tui;
+    int64_t wait = MAX(0, g_sl.vcs_read_at + VCS_READ_INTERVAL_MS - mono_ms());
+    pthread_mutex_unlock(&g_sl.gmu);
+    if (!arm) return;
+    int id = tui_add_timer(u->tui, (int)MAX(1, wait), false, vcs_owed_cb, u);
+    pthread_mutex_lock(&g_sl.gmu);
+    g_sl.vcs_timer = id;
+    pthread_mutex_unlock(&g_sl.gmu);
+}
+
+/* refreshVcs: after a user `!` / `$` command (no run follows to yield, so settle now) */
+void ui_statusline_refresh_vcs(ui_t *u) {
+    ui_statusline_vcs_mark();
+    ui_statusline_vcs_settle(u);
+    if (u && u->tui) tui_request_render(u->tui);
 }
 
 /* ---------- segment context ---------- */
@@ -2030,7 +2081,7 @@ static char *chrome_border(void *ud, const char *s) {
     if (py && !(p[py] == ' ' || p[py] == '\t' || p[py] == '\n' || p[py] == '\r')) py = 0;
     if (*p == '!') r = fgw(TUI_TC_BASH_MODE, s);
     else if (py) r = fgw(TUI_TC_PYTHON_MODE, s);
-    else if (*p == '?') r = fgw(TUI_TC_BTW_MODE, s); /* the /btw shortcut */
+    else if (*p == '?' && p[1] != '?') r = fgw(TUI_TC_BTW_MODE, s); /* the /btw shortcut: one leading `?` */
     else {
         const char *title = ui_session_title(u);
         if (title && *title && settings_bool("statusLine.sessionAccent", true)) r = fg_rgb(tui_session_accent(title, TH()), s);

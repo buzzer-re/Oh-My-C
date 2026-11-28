@@ -845,8 +845,49 @@ static int launch_run(launch_args_t *A, bool force_acp) {
                 if (scoped.v[k].m == cm && scoped.v[k].level) scope_thinking = scoped.v[k].level;
         }
     }
-    if (A->api_key && !A->model && !scoped_model && !A->has_models) {
-        fprintf(stderr, "%s\n", "--api-key requires a model to be specified via --model, --provider/--model, or --models");
+    /* resolveAcpApiKeyProvider (omp b0d9551f7d, e1e34b825f): an ACP session selects its own workspace's model, so without a
+     * launch model the launch scope names the key's provider: the model it starts on, else the one provider a declared
+     * scope names; a scope naming none or several refuses the launch */
+    char *acp_key_provider = NULL;
+    if (A->api_key && !A->model && !scoped_model && !A->has_models && str_eq(A->mode, "acp")) {
+        ai_providers_init();
+        catalog_init();
+        auth_init();
+        json_t *pats = settings_get("enabledModels"), *p;
+        mr_pool_t avail = {0}, all = {0};
+        mr_pool_available(&avail, "all");
+        mr_pool_all(&all, "all");
+        const ai_model_t *start = NULL;
+        strvec_t provs = {0};
+        json_arr_foreach(pats, i, p) {
+            if (!json_is_str(p)) continue;
+            const ai_model_t *m = mr_resolve_string(json_sv(p), &avail);
+            if (m && !start) start = m;
+            if (!m) m = mr_resolve_string(json_sv(p), &all); /* uncredentialed, the scope still names its provider */
+            if (m && !strvec_contains(&provs, m->provider)) strvec_push(&provs, m->provider);
+        }
+        if (start) acp_key_provider = xstrdup(start->provider);
+        else if (provs.n == 1) acp_key_provider = xstrdup(provs.v[0]);
+        const char *kerr = acp_key_provider ? NULL
+                           : !json_len(pats)
+                               ? "--api-key requires a model to be specified via --model, --provider/--model, or --models"
+                               : "--api-key requires exactly one enabled provider in the launch scope";
+        strvec_free(&provs);
+        mr_pool_free(&avail);
+        mr_pool_free(&all);
+        if (kerr) {
+            char *r = cli_red(kerr);
+            fprintf(stderr, "%s\n", r);
+            free(r);
+            rc = 1;
+            goto out2;
+        }
+        auth_set_runtime_key(acp_key_provider, A->api_key);
+    }
+    if (A->api_key && !A->model && !scoped_model && !A->has_models && !acp_key_provider) {
+        char *r = cli_red("--api-key requires a model to be specified via --model, --provider/--model, or --models");
+        fprintf(stderr, "%s\n", r); /* chalk.red, like the ACP launch errors */
+        free(r);
         rc = 1;
         goto out2;
     }
@@ -860,6 +901,7 @@ static int launch_run(launch_args_t *A, bool force_acp) {
     o.model = A->model ? A->model : scoped_model;
     o.provider = A->provider;
     o.api_key = A->api_key;
+    o.api_key_provider = acp_key_provider;
     o.thinking = A->thinking;
     o.scope_thinking = A->thinking ? NULL : scope_thinking;
     o.session_dir = A->session_dir;
@@ -1010,6 +1052,7 @@ out2:
     strvec_free(&rest);
     vec_free(&scoped);
     free(scoped_model);
+    free(acp_key_provider);
     free(resolved);
 out:
     json_free(images);

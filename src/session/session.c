@@ -8,6 +8,7 @@
 #include "core/fs.h"
 #include "prompt/template.h"
 
+#include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -152,6 +153,7 @@ session_t *session_create_file(const char *cwd, const char *file) {
 
 void session_free(session_t *s) {
     if (!s) return;
+    if (s->lease_fd > 0) close(s->lease_fd - 1); /* releases the lease */
     json_free(s->header);
     json_free(s->entries);
     hmap_free(&s->by_id, NULL);
@@ -300,8 +302,57 @@ static int write_full(session_t *s) {
     return rc;
 }
 
+/* ---------- ownership lease (session-storage.ts sessionLeasePath / claimSession) ----------
+ * A process writing a session holds an exclusive flock on <agent>/run/session-owners/<id> until it exits (or frees the
+ * session), so `--continue` can pass over a session another running omc writes. The sidecars are empty and never
+ * removed: unlinking a lock file can split one lease between a holder of the old inode and a creator of a new one. */
+
+static char *lease_path(const char *id, bool create_dir) {
+    bool plain = id && *id && strlen(id) <= 128;
+    for (const char *p = id; plain && *p; p++) plain = isalnum((unsigned char)*p) || *p == '_' || *p == '-';
+    char *name;
+    if (plain) name = xstrdup(id);
+    else { /* ids read from a file are untrusted: anything but a plain token is hashed */
+        uint64_t h = 14695981039346656037ULL;
+        for (const char *p = id ? id : ""; *p; p++) h = (h ^ (unsigned char)*p) * 1099511628211ULL;
+        name = xasprintf("h-%016llx", (unsigned long long)h);
+    }
+    char *dir = omc_agent_path("run/session-owners");
+    if (create_dir) fs_mkdir_p(dir, 0700);
+    char *p = path_join(dir, name);
+    free(dir);
+    free(name);
+    return p;
+}
+
+static void claim_lease(session_t *s) {
+    if (s->lease_fd || !s->persist) return;
+    char *p = lease_path(session_id(s), true);
+    int fd = open(p, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    free(p);
+    if (fd < 0) return; /* unprobeable: try again on the next write */
+    if (flock(fd, LOCK_EX | LOCK_NB) == 0) s->lease_fd = fd + 1;
+    else {
+        close(fd);
+        s->lease_fd = -1;
+    }
+}
+
+bool session_lease_held(const char *id) {
+    if (!id) return false;
+    char *p = lease_path(id, false);
+    int fd = open(p, O_RDWR | O_CLOEXEC);
+    free(p);
+    if (fd < 0) return false;
+    bool held = flock(fd, LOCK_EX | LOCK_NB) != 0;
+    if (!held) flock(fd, LOCK_UN);
+    close(fd);
+    return held;
+}
+
 static int write_full_locked(session_t *s) {
     if (!s->persist || !s->file) return 0;
+    claim_lease(s);
     sb_t b = SB_INIT;
     char *slot = title_slot_line(s->title, s->title_source);
     if (slot) sb_append(&b, slot);
@@ -356,6 +407,7 @@ static void persist_entry(session_t *s, const json_t *e) {
         write_full(s);
         return;
     }
+    claim_lease(s);
     json_t *pe = session_blobs_externalize(e);
     char *line = json_dump(pe, 0);
     json_free(pe);
@@ -1135,7 +1187,7 @@ session_t *session_fork(const session_t *s, const char *leaf_id, const char *ses
     strvec_t roots = session_additional_dirs(s);
     session_set_additional_dirs(n, &roots);
     strvec_free(&roots);
-    json_t *path = session_path_to(s, leaf_id ? leaf_id : s->leaf_id);
+    json_t *path = session_path_to(s, leaf_id ? leaf_id : s->leaf_id); /* "" names no entry: an empty fork */
     session_unlock(s);
     json_t *e;
     json_arr_foreach(path, i, e) {
@@ -1673,7 +1725,11 @@ session_t *session_continue_recent(const char *cwd, const char *session_dir) {
     char *dir = session_dir ? xstrdup(session_dir) : session_dir_for_cwd(cwd);
     session_list_t l;
     session_t *s = NULL;
-    if (session_list(dir, &l) == 0 && l.n) s = session_open(l.v[0].path, NULL);
+    /* the newest session no other running process writes (omp 6dbf727b49): resuming one that is open elsewhere would
+     * fork the running conversation; with none left the caller starts a new session */
+    if (session_list(dir, &l) == 0)
+        for (size_t i = 0; i < l.n && !s; i++)
+            if (!session_lease_held(l.v[i].id)) s = session_open(l.v[i].path, NULL);
     session_list_free(&l);
     free(dir);
     return s;

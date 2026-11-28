@@ -1486,13 +1486,14 @@ static bool sub_key(settings_view_t *v, const tui_key_t *k) {
 /* ---------- selector render / input ---------- */
 
 static char *footer_hint(settings_view_t *v) {
-    char *conf = ui_editor_key("tui.select.confirm"), *canc = ui_editor_key("tui.select.cancel");
-    char *tab = ui_key_hint("tab"), *l = ui_key_hint("left"), *r = ui_key_hint("right");
+    /* prefs.ts footerHint: bound keys as keycaps, Tab/Space/arrows as fixed glyphs, in every symbol preset (omp 19.2) */
+    char *conf = ui_editor_caps("tui.select.confirm"), *canc = ui_editor_caps("tui.select.cancel");
+    char *tab = xstrdup("\xe2\x87\xa5"), *l = xstrdup("\xe2\x86\x90"), *r = xstrdup("\xe2\x86\x92");
     char *sw = xasprintf("%s/%s to switch tabs", l, r), *out;
     if (v->searching) out = xasprintf("%s to change \xc2\xb7 %s to jump tabs \xc2\xb7 %s to exit search", conf, tab, canc);
     else if (v->tab >= NTABS) out = xasprintf("%s to switch tabs \xc2\xb7 %s to close", tab, canc);
     else if (v->list.section_focus) {
-        char *u = ui_key_hint("up"), *d = ui_key_hint("down");
+        char *u = ui_editor_caps("tui.select.up"), *d = ui_editor_caps("tui.select.down");
         out = xasprintf("%s/%s to jump sections \xc2\xb7 %s/%s to settings \xc2\xb7 %s \xc2\xb7 %s to close", u, d, tab, conf, sw, canc);
         free(u);
         free(d);
@@ -1501,7 +1502,7 @@ static char *footer_hint(settings_view_t *v) {
         bool jump = list_sections(&v->list, s) >= 2;
         free(s);
         char *nav = jump ? xasprintf("%s to jump sections \xc2\xb7 %s", tab, sw) : xasprintf("%s to switch tabs", tab);
-        char *sp = ui_key_hint("space");
+        char *sp = xstrdup("\xe2\x90\xa3");
         out = xasprintf("%s/%s to change \xc2\xb7 %s \xc2\xb7 Type to search \xc2\xb7 %s to close", conf, sp, nav, canc);
         free(sp);
         free(nav);

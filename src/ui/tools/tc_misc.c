@@ -1,6 +1,7 @@
 /* tc_misc.c - todo card, the generic fallback card and the renderer dispatch (port of omp
  * tools/todo.ts, tools/default-renderer.ts and the registry in tools/index.ts). */
 #include "ui/tools/tc.h"
+#include "tui/components.h"
 #include "img/img.h"
 #include "tui/termcaps.h"
 #include "tools/tools.h"
@@ -626,14 +627,23 @@ void tc_render(const tc_call_t *c, int width, strvec_t *out) {
     if (!strcmp(n, "read")) tc_read(c, width, out);
     else if (!strcmp(n, "write")) tc_write(c, width, out);
     else if (!strcmp(n, "edit")) tc_edit(c, width, out);
-    else if (!strcmp(n, "grep")) tc_grep(c, width, out);
-    else if (!strcmp(n, "glob")) tc_glob(c, width, out);
+    else if (!strcmp(n, "grep") || !strcmp(n, "glob") || !strcmp(n, "find") || !strcmp(n, "ast_grep")) {
+        /* frameless search looks take the standard terminal inset, like prose and the read row (omp d03e362b39,
+         * dd7aaca546: tui.tight drops it) */
+        int pad = tui_padding_x(1);
+        strvec_t rows = {0};
+        int w = MAX(1, width - pad);
+        if (!strcmp(n, "grep")) tc_grep(c, w, &rows);
+        else if (!strcmp(n, "glob")) tc_glob(c, w, &rows);
+        else if (!strcmp(n, "find")) tc_find(c, w, &rows);
+        else tc_ast_grep(c, w, &rows);
+        for (size_t i = 0; i < rows.n; i++) strvec_push_own(out, *rows.v[i] ? xasprintf("%*s%s", pad, "", rows.v[i]) : xstrdup(""));
+        strvec_free(&rows);
+    }
     else if (!strcmp(n, "todo")) tc_todo(c, width, out);
     else if (!strcmp(n, "web_search")) tc_web_search(c, width, out);
     else if (!strcmp(n, "ask")) tc_ask(c, width, out);
     else if (!strcmp(n, "goal")) tc_goal(c, width, out);
-    else if (!strcmp(n, "find")) tc_find(c, width, out);
-    else if (!strcmp(n, "ast_grep")) tc_ast_grep(c, width, out);
     else if (!strcmp(n, "ast_edit")) tc_ast_edit(c, width, out);
     else if (!strcmp(n, "debug")) tc_debug(c, width, out);
     else if (!strcmp(n, "task")) tc_task(c, width, out);

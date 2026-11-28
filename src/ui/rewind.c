@@ -393,7 +393,7 @@ static char *outline_rule(const char *left, const char *right, int inner, tui_tc
     char *label = caption && *caption ? xasprintf(" %s ", caption) : xstrdup("");
     sb_t b = SB_INIT;
     sb_append(&b, left);
-    sb_repeat(&b, tui_sym("boxDotted.horizontal"), MAX(0, inner + 2 - tui_visible_width(label)));
+    sb_repeat(&b, "\xe2\x94\x84", MAX(0, inner + 2 - tui_visible_width(label))); /* ┄, whatever the preset */
     char *head = S(tc, sb_cstr(&b));
     char *lab = *label ? S(tc, label) : xstrdup(""), *bl = *label ? tui_bold(lab) : xstrdup("");
     char *tail = S(tc, right);
@@ -405,14 +405,14 @@ static char *outline_rule(const char *left, const char *right, int inner, tui_tc
 
 void ui_tx_outline_rows(const strvec_t *rows, size_t from, size_t to, int inner, tui_tc_t tc, const char *caption,
                         strvec_t *out) {
-    char *vert = S(tc, tui_sym("boxDotted.vertical"));
-    strvec_push_own(out, outline_rule(tui_sym("boxRound.topLeft"), tui_sym("boxRound.topRight"), inner, tc, caption));
+    char *vert = S(tc, "\xe2\x94\x86"); /* ┆ */
+    strvec_push_own(out, outline_rule("\xe2\x95\xad", "\xe2\x95\xae", inner, tc, caption));
     for (size_t k = from; k < to && k < rows->n; k++) {
         char *tr = tui_truncate_to_width(rows->v[k], inner, NULL), *pad = tui_pad_to_width(tr, inner);
         strvec_push_own(out, xasprintf("%s %s %s", vert, inner > 0 ? pad : "", vert));
         free(tr), free(pad);
     }
-    strvec_push_own(out, outline_rule(tui_sym("boxRound.bottomLeft"), tui_sym("boxRound.bottomRight"), inner, tc, NULL));
+    strvec_push_own(out, outline_rule("\xe2\x95\xb0", "\xe2\x95\xaf", inner, tc, NULL));
     free(vert);
 }
 
@@ -654,7 +654,8 @@ void ui_tx_frame(ui_tx_view_t *v, int width, int term_rows, const char *header, 
     int body_h = ui_tx_body_height(term_rows);
     reveal(v, anchor, sel_start, sel_end, content_w, body_h, (int)body->n);
     sb_t rule = SB_INIT;
-    sb_repeat(&rule, tui_sym("boxRound.horizontal"), MAX(1, width));
+    /* transcriptScreen: a literal `─` rule, and the outline's ╭┄╮ ┆ ╰┄╯, in every symbol preset (omp 19.2) */
+    sb_repeat(&rule, "\xe2\x94\x80", MAX(1, width));
     char *border = S(TUI_TC_BORDER, sb_cstr(&rule));
     sb_free(&rule);
     char *ht = tui_truncate_to_width(header, MAX(0, width - 1), NULL), *ft = tui_truncate_to_width(footer, MAX(0, width - 1), NULL);
