@@ -127,10 +127,10 @@ ladder stripped). `ai_stream_dispatch()` (omp `streamSimpleDispatch`) then:
   `streamFirstEventTimeoutMs`, else 900 s (15 minutes since omp 19.1.0); the first-event budget never undercuts the idle one.
   Cloud Code Assist keeps its own first-event watchdog (it fails over between endpoints); Cursor and
   GitLab Duo have none. The byte-level HTTP read timeout is widened so it never fires first.
-- **In-flight caps** (`providers.maxInFlightRequests`, `{provider: n}`): a request holds one of `n`
-  slot files under `<config root>/run/provider-inflight/<sha256(provider)>/` with `flock`, so the cap
-  is shared by every local omc process with that config root; a lock dies with its process (omp uses
-  heartbeat lease directories for the same contract).
+- **In-flight caps** (`providers.maxInFlightRequests`, `{provider: n}`): each process runs at most `n` requests to
+  the provider; the rest wait in arrival order and start the moment a slot frees (a waiter with a higher limit passes
+  one with a lower; a cancelled waiter ends aborted). omp shares the cap across processes only through its daemon's
+  slot broker, which omc does not have.
 
 `ai_complete()` is the non-streaming wrapper used for one-shot side requests: titles, compaction
 summaries, judges, the advisor and memory extraction.

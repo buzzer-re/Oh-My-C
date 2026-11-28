@@ -69,5 +69,6 @@ kill $KPID 2>/dev/null
 # stream watchdog (providers.streamFirstEventTimeoutSeconds) and providers.maxInFlightRequests slots
 printf 'providers:\n  streamFirstEventTimeoutSeconds: 1\n  maxInFlightRequests:\n    mock: 1\nretry:\n  enabled: false\n' > "$T/agent/config.yml"
 check "first-event timeout" "OpenAI completions stream timed out while waiting for the first event"  env OMC_CONFIG_DIR="$T/kroot" "$B" --model mock/mock-1 --no-session -p "slow:3:late"
-check "in-flight slot"     "slot-0"  bash -c "ls '$T'/kroot/run/provider-inflight/*/"
+# the cap is per process since omp 483bfd4899 (no lease files; test_providers_oai checks the slots)
+check "in-flight no leases" "none"  bash -c "ls -d '$T'/kroot/run/provider-inflight 2>/dev/null || echo none"
 rm -f "$T/agent/config.yml"

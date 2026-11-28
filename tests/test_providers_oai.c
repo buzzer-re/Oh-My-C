@@ -7,6 +7,7 @@
 #include <unistd.h>
 
 #include <math.h>
+#include <pthread.h>
 
 static int g_fail = 0, g_checks = 0;
 #define CHECK(c)                                                                  \
@@ -2125,7 +2126,65 @@ static void test_openrouter_reasoning_replay(void) {
     json_free(t.raw);
 }
 
+/* omp 483bfd4899: providers.maxInFlightRequests bounds this process; a waiter starts the moment a slot frees */
+typedef struct {
+    tmodel_t *t;
+    json_t *lim;
+    volatile sig_atomic_t cancel;
+    int64_t started, ended;
+    json_t *msg;
+} slot_run_t;
+
+static json_t *slow_fn(const ai_model_t *m, const ai_context_t *ctx, const ai_stream_opts_t *o, ai_event_cb cb, void *ud) {
+    (void)ctx, (void)o, (void)cb, (void)ud;
+    sleep_ms(300);
+    return ai_error_message(m, "stop", NULL);
+}
+
+static void *slot_thread(void *arg) {
+    slot_run_t *r = arg;
+    ai_stream_opts_t o;
+    ai_stream_opts_init(&o);
+    o.max_in_flight = r->lim;
+    o.cancel = &r->cancel;
+    o.first_event_timeout_ms = 0;
+    o.idle_timeout_ms = 0;
+    ai_context_t ctx = {0};
+    r->started = mono_ms();
+    r->msg = ai_stream_guarded(slow_fn, &r->t->m, &ctx, &o, NULL, NULL);
+    r->ended = mono_ms();
+    return NULL;
+}
+
+static void test_in_flight_slots(void) {
+    tmodel_t t;
+    model_init(&t, "{\"id\":\"m\",\"api\":\"x-test\",\"provider\":\"slotted\",\"compat\":{}}");
+    json_t *lim = J("{\"slotted\":1}");
+    slot_run_t a = {.t = &t, .lim = lim}, b = {.t = &t, .lim = lim}, c = {.t = &t, .lim = lim};
+    pthread_t ta, tb, tc;
+    int64_t t0 = mono_ms();
+    pthread_create(&ta, NULL, slot_thread, &a);
+    sleep_ms(50);
+    pthread_create(&tb, NULL, slot_thread, &b);
+    pthread_create(&tc, NULL, slot_thread, &c);
+    sleep_ms(100);
+    c.cancel = 1; /* a waiter cancelled before its turn ends aborted, without a slot */
+    pthread_join(ta, NULL);
+    pthread_join(tb, NULL);
+    pthread_join(tc, NULL);
+    CHECK(b.ended - t0 >= 550 && b.ended - a.ended >= 250); /* b ran after a released, not alongside it */
+    CHECK(b.ended - a.ended < 450);                         /* and at once, without polling for a slot */
+    CHECK_STR(json_get_str(c.msg, "stopReason"), "aborted");
+    CHECK(c.ended - t0 < 300);
+    json_free(a.msg);
+    json_free(b.msg);
+    json_free(c.msg);
+    json_free(lim);
+    json_free(t.raw);
+}
+
 int main(void) {
+    test_in_flight_slots();
     test_openrouter_reasoning_replay();
     test_inference_session_headers();
     test_tool_schema_flavors();
