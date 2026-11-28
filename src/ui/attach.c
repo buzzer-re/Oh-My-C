@@ -625,9 +625,9 @@ static bool large_paste_hook(void *ud, tui_editor_t *ed, const char *text, size_
         return true;
     }
     static const char *const labels[] = {"Attach as a wrapped block", "Attach as local file", "Paste inline"};
-    static const char *const descs[] = {"Wrap the text in <attachment> tags, collapsed to a marker",
+    static const char *const descs[] = {"Wrap the text in <attachment> tags, collapsed to a chip",
                                         "Save the text to a local://paste file",
-                                        "Collapse the text to an inline paste marker"};
+                                        "Collapse the text to an inline chip"};
     paste_menu_t *m = xcalloc(1, sizeof *m);
     m->u = u;
     m->text = xstrdup(text);
