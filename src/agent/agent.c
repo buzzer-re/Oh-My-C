@@ -820,7 +820,18 @@ void agent_abort_silently(agent_t *a) {
     a->cancel = 1;
 }
 
+void agent_detach_tools(agent_t *a) {
+    if (!a || !a->in_batch || a->cancel) return;
+    pthread_mutex_lock(&a->mu);
+    a->batch_soft = true;
+    if (!a->batch_source) a->batch_source = "user";
+    pthread_mutex_unlock(&a->mu);
+    /* the tools poll the signal; give them the head start JS listeners get from a synchronous dispatch */
+    for (int i = 0; i < 50 && a->in_batch; i++) sleep_ms(5);
+}
+
 void agent_abort_deliver_queued(agent_t *a) {
+    agent_detach_tools(a); /* interrupt-and-send backgrounds running tools (omp 79ed8f2d32) */
     a->deliver_queued = 1;
     a->abort_user = 1; /* abort({reason: USER_INTERRUPT_LABEL, deliverQueuedMessages: true}) */
     a->cancel = 1;
@@ -1785,6 +1796,7 @@ static void execute_tools(agent_t *a, json_t *run_msgs, const json_t *assistant,
         vec_push(&jobs, j);
     }
     batch_interrupt_reset(a);
+    a->in_batch = 1;
     size_t i = 0, flushed = 0;
     while (i < jobs.n) {
         if (a->cancel) {
@@ -1844,6 +1856,7 @@ static void execute_tools(agent_t *a, json_t *run_msgs, const json_t *assistant,
         free(j);
     }
     vec_free(&jobs);
+    a->in_batch = 0;
     batch_interrupt_reset(a);
 }
 

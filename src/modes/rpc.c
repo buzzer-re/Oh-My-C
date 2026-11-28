@@ -3886,6 +3886,8 @@ static void handle(rpc_t *r, json_t *cmd) {
         }
         pthread_mutex_unlock(&a->agent->mu);
         agent_clear_queues(a->agent);
+        /* restored input: running tools that can move into background jobs do (omp d514f0660c) */
+        if (json_len(sr) + json_len(fr)) agent_detach_tools(a->agent);
         json_set(d, "steering", sr);
         json_set(d, "followUp", fr);
         abort_start(r, id, "abort_and_restore_queue", d, app_abort);

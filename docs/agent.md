@@ -75,7 +75,11 @@ agent_end(messages added in this run)
   request transform keeps an errored turn's calls paired with these results (or `aborted`), so turn recovery can
   continue a preserved turn without re-running anything.
 - **Abort** (`agent_abort`) sets `agent->cancel`, which providers, tools, HTTP and retry waits
-  poll. Pending tool calls get `Tool execution was aborted`. `agent_abort_user` is omp's
+  poll. An interrupt with queued user input (interrupt-and-send: the empty Enter, RPC `abort_and_deliver_queue`, `.`/`c`
+  resume; and Esc / RPC `abort_and_restore_queue` returning input) first calls `agent_detach_tools` (omp
+  `abort({detachTools})`): it raises the running batch's cooperative steering signal (source `user`) in either
+  `interruptMode` and gives the tools up to 250 ms, so an auto-backgroundable bash moves into a background job instead of
+  being killed; Esc with nothing queued still cancels. Pending tool calls get `Tool execution was aborted`. `agent_abort_user` is omp's
   `abort({reason: USER_INTERRUPT_LABEL})` (Esc, `.`/`c`, loop-mode Esc, a cancelled ask form, RPC `abort`): the
   aborted assistant message reads `Interrupted by user` with errorId `Flag.UserInterrupt` instead of
   `Request was aborted`. A run aborted during a tool batch ends with agent-loop's `endAbortedBeforeModel` boundary:

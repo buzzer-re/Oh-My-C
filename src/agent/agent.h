@@ -212,6 +212,7 @@ struct agent {
     const char *batch_source;
     bool batch_steered, batch_soft;
     volatile sig_atomic_t cancel;
+    volatile sig_atomic_t in_batch;          /* a tool batch is running (execute_tools) */
     volatile sig_atomic_t silent_abort_next; /* abort the next model request as an internal transition */
     char *mcp_scope;                         /* this session's view of a shared MCP manager (NULL: the owner) */
     volatile sig_atomic_t mcp_tools_dirty;   /* an MCP call granted this session tools: re-register at the next boundary */
@@ -267,6 +268,11 @@ void agent_abort_reason(agent_t *a, const char *reason);
  * markPlanInternalAbortPending + abort): the aborted assistant message is stamped with
  * errorMessage "__omp.silent_abort__" so no abort line renders. */
 void agent_abort_next_silently(agent_t *a);
+/* Agent.abort({detachTools}) / AgentLoopConfig.detachSignal: ahead of an abort, raise the running tool batch's
+ * cooperative steering signal (source "user") in either interruptMode, so a tool that can (auto-background bash) moves
+ * its work into a background job instead of being killed. Waits briefly (at most 250 ms) for the batch to settle so the
+ * tools see it before the abort that follows; a no-op when no batch runs. Call before agent_abort*. */
+void agent_detach_tools(agent_t *a);
 void agent_steer(agent_t *a, json_t *msg);      /* owned */
 /* For tools running in a batch (non-consuming peeks of the steering queue, latched until the batch ends):
  * agent_tool_steering_signal is omp's cooperative `ctx.steeringSignal` (queued steering or a peer interrupt, only when
