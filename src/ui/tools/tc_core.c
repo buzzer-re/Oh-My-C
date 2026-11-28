@@ -76,13 +76,18 @@ char *tc_status_line(const tc_status_line_t *o) {
         free(bl);
     }
     sb_t m = SB_INIT;
+    /* the search (grep/glob/find), lsp and goal looks join their facts with a literal ` · ` whatever the symbol preset
+     * (search.ts searchHeadText, lsp.ts, goal.ts); the others take the preset's sep.dot */
+    const char *t0 = o->title ? o->title : "";
+    bool literal = !strcmp(t0, "Grep") || !strcmp(t0, "Glob") || !strcmp(t0, "Find") || !strcmp(t0, "LSP") || !strcmp(t0, "Goal");
+    const char *sep = literal ? " \xc2\xb7 " : tc_sym("sep.dot");
     for (size_t i = 0; i < o->nmeta; i++) {
         char *f = flatten_nl(o->meta[i]);
         char *plain = tui_strip_ansi(f);
         bool blank = strspn(plain, " \t") == strlen(plain);
         free(plain);
         if (!blank) {
-            if (m.len) sb_append(&m, tc_sym("sep.dot"));
+            if (m.len) sb_append(&m, sep);
             sb_append(&m, f);
         }
         free(f);

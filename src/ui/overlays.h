@@ -22,6 +22,8 @@ struct ai_model;
 char *ui_editor_key(const char *action);
 /* every key bound to `action`, joined with "/" (formatKeyHints); "" when unbound */
 char *ui_editor_keys(const char *action);
+char *ui_key_caps(const char *key);       /* pi-tui keyCaps: fixed Unicode keycaps of a chord */
+char *ui_editor_caps(const char *action); /* the action's primary key as keycaps (prefs.ts caps) */
 /* the /resume picker's old-session dates: systemDateLocale ("" = en-US) and toLocaleDateString(locale) */
 const char *ui_system_date_locale(void);
 struct tm;

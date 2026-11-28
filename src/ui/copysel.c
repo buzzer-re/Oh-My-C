@@ -628,7 +628,8 @@ static void compose_blocks(copysel_t *c, const blocks_t *blocks, int col_w, int 
 
 static char *header_line(void) {
     char *b = tui_bold("Copy"), *d = S(TUI_TC_DIM, "pick what to put on the clipboard");
-    char *r = xasprintf("%s %s%s%s", tui_sym("cmd.copy"), b, tui_sym("sep.dot"), d);
+    /* copy.ts: a literal `⧉ Copy · …` heading in every symbol preset (omp 19.2) */
+    char *r = xasprintf("\xe2\xa7\x89 %s \xc2\xb7 %s", b, d);
     free(b), free(d);
     return r;
 }
@@ -685,28 +686,20 @@ static void copysel_render(tui_component_t *cp, int width, strvec_t *out) {
     }
     ui_tx_rows_free(&rows);
 
-    char *upd, *kenter = ui_key_hint("enter"), *cancel = ui_editor_key("tui.select.cancel");
-    {
-        char *a = ui_editor_key("tui.select.up"), *b = ui_editor_key("tui.select.down");
-        upd = xasprintf("%s/%s", a, b);
-        free(a), free(b);
-    }
+    /* copy.ts hints: fixed keycaps in every symbol preset (omp 19.2); the expand key follows the preset */
     char *hint;
     if (c->descended && blocks) {
         const block_t *b = c->block_sel < blocks->n ? &blocks->v[c->block_sel] : NULL;
-        char *ko = ui_key_hint("o"), *kl = ui_key_hint("left");
-        char *open = b && b->href ? xasprintf("  %s open", ko) : xstrdup("");
-        hint = xasprintf("%zu/%zu  %s block  %s/%s back  %s copy%s  click %s/%s", c->block_sel + 1, blocks->n, upd, kl, cancel,
-                         kenter, open, tui_sym("cmd.copy"), tui_sym("cmd.share"));
-        free(ko), free(kl), free(open);
+        hint = xasprintf("%zu/%zu  \xe2\x86\x91/\xe2\x86\x93 block  \xe2\x86\x90/\xe2\x8e\x8b back  \xe2\x8f\x8e copy%s  click "
+                         "\xe2\xa7\x89/\xe2\x86\x97",
+                         c->block_sel + 1, blocks->n, b && b->href ? "  o open" : "");
     } else {
         char *pos = c->targets.n ? xasprintf("%zu/%zu  ", c->selected + 1, c->targets.n) : xstrdup("");
-        char *kr = ui_key_hint("right"), *ka = ui_key_hint("a"), *kx = ui_editor_key("app.tools.expand");
+        char *kx = ui_editor_key("app.tools.expand");
         if (!*kx) free(kx), kx = ui_key_hint("ctrl+o");
-        char *right = nblocks ? xasprintf("%s blocks  ", kr) : xstrdup("");
-        char *earlier = c->truncated ? xasprintf("%s earlier turns  ", ka) : xstrdup("");
-        hint = xasprintf("%s%s step  %s%s copy  %s%s expand  %s close", pos, upd, right, kenter, earlier, kx, cancel);
-        free(pos), free(kr), free(ka), free(kx), free(right), free(earlier);
+        hint = xasprintf("%s\xe2\x86\x91/\xe2\x86\x93 step  %s\xe2\x8f\x8e copy  %s%s expand  \xe2\x8e\x8b close", pos,
+                         nblocks ? "\xe2\x86\x92 blocks  " : "", c->truncated ? "a earlier turns  " : "", kx);
+        free(pos), free(kx);
     }
     char *footer = S(TUI_TC_DIM, hint);
     char *anchor = NULL;
@@ -717,7 +710,7 @@ static void copysel_render(tui_component_t *cp, int width, strvec_t *out) {
     c->body_top = 3;
     c->body_rows = ui_tx_body_height(term_rows(c));
     c->body_total = (int)comp.lines.n;
-    free(hdr), free(anchor), free(footer), free(hint), free(upd), free(kenter), free(cancel);
+    free(hdr), free(anchor), free(footer), free(hint);
     strvec_free(&comp.lines);
 }
 

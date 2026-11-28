@@ -83,7 +83,7 @@ typedef struct {
     const char *title;
     int title_slot;            /* -1 = accent */
     const char *description;   /* rendered muted */
-    const char *const *meta;   /* rendered dim, joined by sep.dot */
+    const char *const *meta;   /* rendered dim, joined by sep.dot (a literal ` · ` for Grep/Glob/Find/LSP/Goal) */
     size_t nmeta;
     const char *badge;         /* `[badge]` after the description (NULL: none) */
     tui_tc_t badge_slot;
