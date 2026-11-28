@@ -795,6 +795,79 @@ def _rewrite(code):
     return "\n".join(out)
 
 
+# Blank lines plus `//`, `/* */`, and `#` comments, matched from the start of a cell.
+_COMMENT_PREAMBLE_RE = re.compile(r"(?:\s+|//[^\n]*|/\*.*?\*/|#[^\n]*)*", re.DOTALL)
+
+
+def _strip_c_comment_preamble(source):
+    """Blank the C-style comment preamble some models put atop Python cells (omp a17519a489).
+
+    Only text before the first statement is touched, and only when it contains a `//` or `/* */` comment (neither
+    can open valid Python). Stripped spans become newlines so traceback line numbers still match the submitted source.
+    """
+    end = _COMMENT_PREAMBLE_RE.match(source).end()
+    # Keep the first statement's own indentation; Python reports it as before.
+    line_start = source.rfind("\n", 0, end) + 1
+    if not source[line_start:end].strip():
+        end = line_start
+    preamble = source[:end]
+    if "//" not in preamble and "/*" not in preamble:
+        return source
+    return "\n" * preamble.count("\n") + source[end:]
+
+
+# Prelude helpers that are synchronous in Python but awaited in JS, keyed by name (omp 74e40bc198). Models carry
+# `await sh(...)` across languages; awaiting the plain return value raises TypeError after the cell's earlier statements
+# ran, so `_run` drops that `await` while the name binds the helper.
+_SYNC_HELPERS = {h.__name__: h for h in (read, write, output, wait, sh)}
+
+
+def _cell_bound_names(module):
+    """Names the cell may bind in any scope; `*` when it star-imports."""
+    names = set()
+    for node in ast.walk(module):
+        if isinstance(node, ast.Name):
+            if isinstance(node.ctx, (ast.Store, ast.Del)):
+                names.add(node.id)
+        elif isinstance(node, ast.alias):
+            names.add(node.asname or node.name.partition(".")[0])
+        elif isinstance(node, ast.arg):
+            names.add(node.arg)
+        else:
+            # defs, classes, `except ... as`, match captures and `**rest`
+            for attr in ("name", "rest"):
+                value = getattr(node, attr, None)
+                if isinstance(value, str):
+                    names.add(value)
+    return names
+
+
+class _SyncHelperAwaitStripper(ast.NodeTransformer):
+    """Rewrite `await helper(...)` to `helper(...)` for the given helper names."""
+
+    def __init__(self, names):
+        self._names = names
+
+    def visit_Await(self, node):
+        self.generic_visit(node)
+        call = node.value
+        if isinstance(call, ast.Call) and isinstance(call.func, ast.Name) and call.func.id in self._names:
+            return call
+        return node
+
+
+def _strip_sync_awaits(tree):
+    # A name the cell may rebind keeps its `await`: the binding at run time could be async.
+    bound = _cell_bound_names(tree)
+    if "*" in bound:
+        return tree
+    sync = frozenset(name for name, helper in _SYNC_HELPERS.items() if name not in bound and _ns.get(name) is helper)
+    if sync:
+        tree = _SyncHelperAwaitStripper(sync).visit(tree)
+        ast.fix_missing_locations(tree)
+    return tree
+
+
 _loop = asyncio.new_event_loop()
 asyncio.set_event_loop(_loop)
 
@@ -821,8 +894,8 @@ _cell_count = [3]  # omp's runner has run three setup cells before the first use
 
 def _run(code, filename):
     source = code
-    code = _rewrite(code)
-    tree = ast.parse(code, filename, "exec")
+    code = _rewrite(_strip_c_comment_preamble(code))
+    tree = _strip_sync_awaits(ast.parse(code, filename, "exec"))
     # runner.py _prepare_file_source: the cell's own source in linecache, so tracebacks and inspect.getsource
     # see it (omp 325470758a)
     lines = source.splitlines(keepends=True)
