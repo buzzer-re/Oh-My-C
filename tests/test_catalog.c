@@ -608,7 +608,7 @@ int main(void) {
     json_t *rd = catalog_role_defaults();
     CHECK(str_eq(json_sv(json_at(json_get_arr(rd, "smol"), 0)), "claude-haiku-5-5"));
     CHECK(str_eq(json_sv(json_at(json_get_arr(rd, "web"), 0)), "web/parallel"));
-    CHECK(str_eq(json_sv(json_at(json_get_arr(rd, "judge"), 2)), "@tiny"));
+    CHECK(str_eq(json_sv(json_at(json_get_arr(rd, "judge"), 5)), "@tiny")); /* after the OpenCode jev models (omp f73d0a7662) */
     CHECK(json_get_arr(rd, "slow") && json_get_arr(rd, "image") && json_get_arr(rd, "speech") &&
           json_get_arr(rd, "dictation"));
 
