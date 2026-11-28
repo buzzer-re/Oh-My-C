@@ -57,6 +57,17 @@ const char *session_append_message(session_t *s, const json_t *message);
 const char *session_append_model_change(session_t *s, const char *provider_model, const char *role);
 /* model_change with omp's resolvedModelIsFallback flag (retry fallback hops use role "fallback") */
 const char *session_append_model_change_ex(session_t *s, const char *provider_model, const char *role, bool is_fallback);
+/* appendModelUsage: `entry` (owned, a model_usage record) as a child of the owner's parent (the leaf when the request
+ * started; NULL = root). Off the active branch it records `activeLeafId` and keeps the leaf. A stale owner (another
+ * session id, an unknown parent) journals nothing (NULL). has_owner false: an ordinary child of the leaf. */
+const char *session_append_usage(session_t *s, json_t *entry, const char *owner_session, bool has_owner,
+                                 const char *owner_parent);
+/* append `entry` (owned) just before the leaf while the session is still in memory (the leaf is the newest entry and
+ * nothing is on disk yet): the leaf is reparented under it, so it reads as written first; else an ordinary append */
+const char *session_append_before_leaf(session_t *s, json_t *entry);
+/* forEachActiveModelUsage: the `usage` of every model_usage entry on the active branch since the latest compaction's
+ * kept window (or the latest /clear), oldest first (owned array of clones) */
+json_t *session_active_usages(session_t *s);
 /* a retry fallback's model_change: resolvedModelIsFallback plus `fallback: {from, trigger, reason?}` (ModelFallbackCause;
  * trigger request-error | agent-loop | usage-preflight | missing-credential) */
 const char *session_append_fallback_change(session_t *s, const char *provider_model, const char *role, const char *from,

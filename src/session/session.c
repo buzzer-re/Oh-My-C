@@ -403,6 +403,121 @@ const char *session_append_entry(session_t *s, json_t *entry) {
     return json_get_str(e, "id");
 }
 
+const char *session_append_usage(session_t *s, json_t *entry, const char *owner_session, bool has_owner,
+                                 const char *owner_parent) {
+    session_lock(s);
+    /* a stale owner (another session, or a parent this session never had) journals nothing */
+    if (has_owner && ((owner_session && !str_eq(owner_session, session_id(s))) || (owner_parent && !hmap_has(&s->by_id, owner_parent)))) {
+        session_unlock(s);
+        json_free(entry);
+        return NULL;
+    }
+    const char *parent = has_owner ? owner_parent : s->leaf_id;
+    char *id = new_entry_id(s);
+    json_t *e = json_obj();
+    json_set_str(e, "type", json_get_str(entry, "type"));
+    json_set_str(e, "id", id);
+    json_set(e, "parentId", parent ? json_str(parent) : json_null());
+    char *ts = iso8601_now();
+    json_set_str(e, "timestamp", ts);
+    free(ts);
+    const char *k;
+    json_t *v;
+    json_obj_foreach(entry, i, k, v) {
+        if (strcmp(k, "type") && strcmp(k, "id") && strcmp(k, "parentId") && strcmp(k, "timestamp"))
+            json_set(e, k, json_clone(v));
+    }
+    json_free(entry);
+    /* written off the active branch (late usage): the active leaf it left, which the loader replays */
+    bool off = !str_eq(parent, s->leaf_id) && !(parent == NULL && s->leaf_id == NULL);
+    if (off) json_set(e, "activeLeafId", s->leaf_id ? json_str(s->leaf_id) : json_null());
+    json_push(s->entries, e);
+    hmap_put(&s->by_id, id, e);
+    if (off) free(id);
+    else {
+        free(s->leaf_id);
+        s->leaf_id = id;
+    }
+    persist_entry(s, e);
+    session_unlock(s);
+    return json_get_str(e, "id");
+}
+
+const char *session_append_before_leaf(session_t *s, json_t *entry) {
+    session_lock(s);
+    size_t n = json_len(s->entries);
+    json_t *leaf = n ? json_at(s->entries, n - 1) : NULL;
+    if (s->on_disk || !leaf || !str_eq(json_get_str(leaf, "id"), s->leaf_id)) {
+        session_unlock(s);
+        return session_append_entry(s, entry);
+    }
+    char *id = new_entry_id(s);
+    json_t *e = json_obj();
+    json_set_str(e, "type", json_get_str(entry, "type"));
+    json_set_str(e, "id", id);
+    json_t *lp = json_get(leaf, "parentId");
+    json_set(e, "parentId", lp ? json_clone(lp) : json_null());
+    char *ts = iso8601_now();
+    json_set_str(e, "timestamp", ts);
+    free(ts);
+    const char *k;
+    json_t *v;
+    json_obj_foreach(entry, i, k, v) {
+        if (strcmp(k, "type") && strcmp(k, "id") && strcmp(k, "parentId") && strcmp(k, "timestamp"))
+            json_set(e, k, json_clone(v));
+    }
+    json_free(entry);
+    json_set_str(leaf, "parentId", id);
+    json_t *last = json_arr_remove(s->entries, n - 1); /* the leaf, re-pushed after the new entry */
+    json_push(s->entries, e);
+    json_push(s->entries, last);
+    hmap_put(&s->by_id, id, e);
+    free(id);
+    session_unlock(s);
+    return json_get_str(e, "id");
+}
+
+static bool usage_window_boundary(const json_t *e) {
+    const char *t = json_get_str(e, "type");
+    return str_eq(t, "message") || str_eq(t, "custom_message") || str_eq(t, "branch_summary") || str_eq(t, "compaction") ||
+           str_eq(t, "reset_boundary");
+}
+
+json_t *session_active_usages(session_t *s) {
+    json_t *out = json_arr();
+    session_lock(s);
+    json_t *branch = session_path_to(s, s->leaf_id);
+    size_t n = json_len(branch);
+    ssize_t compaction = -1, reset = -1;
+    for (size_t i = n; i-- > 0;)
+        if (str_eq(json_get_str(json_at(branch, i), "type"), "compaction")) {
+            compaction = (ssize_t)i;
+            break;
+        }
+    for (ssize_t i = (ssize_t)n - 1; i > compaction; i--)
+        if (str_eq(json_get_str(json_at(branch, (size_t)i), "type"), "reset_boundary")) {
+            reset = i;
+            break;
+        }
+    size_t start = 0;
+    if (reset > compaction) start = (size_t)reset + 1;
+    else if (compaction >= 0) {
+        const char *kept = json_get_str(json_at(branch, (size_t)compaction), "firstKeptEntryId");
+        ssize_t fk = -1;
+        for (size_t i = 0; kept && i < n && fk < 0; i++)
+            if (str_eq(json_get_str(json_at(branch, i), "id"), kept)) fk = (ssize_t)i;
+        start = fk >= 0 ? (size_t)fk : (size_t)compaction + 1;
+        while (start > 0 && !usage_window_boundary(json_at(branch, start - 1))) start--;
+    }
+    for (size_t i = start; i < n; i++) {
+        const json_t *e = json_at(branch, i);
+        if (str_eq(json_get_str(e, "type"), "model_usage") && json_get_obj(e, "usage")) json_push(out, json_clone(json_get(e, "usage")));
+    }
+    json_free(branch);
+    session_unlock(s);
+    return out;
+}
+
 static json_t *typed(const char *type) {
     json_t *o = json_obj();
     json_set_str(o, "type", type);
@@ -616,7 +731,12 @@ session_t *session_open(const char *path, char **err) {
     if (!s->title && json_get_str(s->header, "title")) s->title = xstrdup(json_get_str(s->header, "title"));
     index_entries(s);
     size_t n = json_len(s->entries);
-    if (n) s->leaf_id = xstrdup(json_get_str(json_at(s->entries, n - 1), "id"));
+    if (n) { /* sessionEntryLeafId: an off-branch entry (late usage) restores the active leaf it recorded */
+        const json_t *last = json_at(s->entries, n - 1), *al = json_get(last, "activeLeafId");
+        if (json_is_str(al) && hmap_has(&s->by_id, json_sv(al))) s->leaf_id = xstrdup(json_sv(al));
+        else if (al && json_is_null(al)) s->leaf_id = NULL;
+        else s->leaf_id = xstrdup(json_get_str(last, "id"));
+    }
     return s;
 }
 

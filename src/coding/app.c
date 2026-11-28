@@ -335,6 +335,7 @@ static json_t *provider_refusal_data(const json_t *m) {
         if (json_get(m, tail[i]) && !json_is_null(json_get(m, tail[i]))) json_set(d, tail[i], json_clone(json_get(m, tail[i])));
     return d;
 }
+static void record_reply_prompt(app_t *a, const json_t *reply);
 
 /* messages.ts logProviderTurnError: a turn ending in a provider error leaves one warn-level line with the fields that make
  * recurring provider failures diagnosable from the log alone (omp #6177), including the provider request id Anthropic
@@ -526,6 +527,7 @@ static void on_agent_event(void *ud, const agent_event_t *ev) {
             } else session_append_custom_message(a->session, ctype, txt, false);
             free(txt);
         } else if (role && a->session) {
+            if (str_eq(role, "assistant")) record_reply_prompt(a, ev->message);
             session_append_message(a->session, ev->message);
         }
         report_persist_error(a);
@@ -645,9 +647,51 @@ const json_t *app_session_metadata(app_t *a, const char *provider) {
     return found;
 }
 
-void app_note_side_usage(app_t *a, const char *purpose, const json_t *msg) {
+void app_usage_owner(app_t *a, app_usage_owner_t *o) {
+    memset(o, 0, sizeof *o);
+    if (!a || !a->session) return;
+    session_lock(a->session);
+    o->session = xstrdup(session_id(a->session));
+    o->parent = a->session->leaf_id ? xstrdup(a->session->leaf_id) : NULL;
+    o->set = true;
+    session_unlock(a->session);
+}
+
+void app_usage_owner_free(app_usage_owner_t *o) {
+    free(o->session);
+    free(o->parent);
+    memset(o, 0, sizeof *o);
+}
+
+#define COMPLETION_TEXT_MAX_CHARS 4000
+
+/* completionRecord: what a text side channel was sent (`prompt`, when it did not read the conversation) and replied */
+static json_t *completion_record(const char *prompt, const json_t *msg) {
+    sb_t reply = SB_INIT;
+    const json_t *blk;
+    json_arr_foreach(json_get_arr(msg, "content"), i, blk) {
+        if (str_eq(json_get_str(blk, "type"), "text")) sb_append(&reply, json_get_str(blk, "text") ? json_get_str(blk, "text") : "");
+    }
+    if (!reply.len) {
+        json_arr_foreach(json_get_arr(msg, "content"), i, blk) {
+            if (!str_eq(json_get_str(blk, "type"), "toolCall")) continue;
+            char *j = json_dump_js(json_get(blk, "arguments"));
+            sb_appendf(&reply, "%s%s", reply.len ? "\n" : "", j);
+            free(j);
+        }
+    }
+    json_t *r = json_obj();
+    if (prompt && utf8_strlen(prompt) <= COMPLETION_TEXT_MAX_CHARS) json_set_str(r, "prompt", prompt);
+    if (utf8_strlen(sb_cstr(&reply)) <= COMPLETION_TEXT_MAX_CHARS) json_set_str(r, "reply", sb_cstr(&reply));
+    sb_free(&reply);
+    return r;
+}
+
+void app_note_side_usage_ex(app_t *a, const char *purpose, const json_t *msg, const app_usage_owner_t *owner,
+                            bool completion, const char *prompt) {
     if (!a || !msg || !json_get(msg, "usage")) return;
     json_t *e = json_obj();
+    json_set_str(e, "type", "model_usage");
     json_set_str(e, "purpose", purpose);
     json_set_str(e, "api", json_get_str(msg, "api") ? json_get_str(msg, "api") : "");
     json_set_str(e, "provider", json_get_str(msg, "provider") ? json_get_str(msg, "provider") : "");
@@ -655,10 +699,30 @@ void app_note_side_usage(app_t *a, const char *purpose, const json_t *msg) {
     json_set(e, "usage", json_clone(json_get(msg, "usage")));
     json_set_str(e, "stopReason", json_get_str(msg, "stopReason") ? json_get_str(msg, "stopReason") : "");
     if (json_get_str(msg, "errorMessage")) json_set_str(e, "errorMessage", json_get_str(msg, "errorMessage"));
+    if (json_is_num(json_get(msg, "duration"))) json_set(e, "duration", json_clone(json_get(msg, "duration")));
+    if (json_is_num(json_get(msg, "ttft"))) json_set(e, "ttft", json_clone(json_get(msg, "ttft")));
+    if (completion) json_set(e, "completion", completion_record(prompt, msg));
+    double cost = json_get_num(json_get(json_get(msg, "usage"), "cost"), "total", 0);
+    /* appendModelUsage on the branch the request ran from (the leaf when it started), right as it settles */
+    if (a->session) {
+        app_usage_owner_t now = {0};
+        if (!owner) app_usage_owner(a, &now);
+        const app_usage_owner_t *o = owner ? owner : &now;
+        session_append_usage(a->session, e, o->session, o->set, o->parent);
+        app_usage_owner_free(&now);
+    } else json_free(e);
+    /* the cost gate is charged on the session writer's thread (app_flush_warm_usage) */
+    json_t *c = json_obj();
+    json_set_bool(c, "costOnly", true);
+    json_set_num(c, "cost", cost);
     pthread_mutex_lock(&a->mu);
     if (!a->side_usage) a->side_usage = json_arr();
-    json_push(a->side_usage, e);
+    json_push(a->side_usage, c);
     pthread_mutex_unlock(&a->mu);
+}
+
+void app_note_side_usage(app_t *a, const char *purpose, const json_t *msg) {
+    app_note_side_usage_ex(a, purpose, msg, NULL, false, NULL);
 }
 
 /* #recordCacheWarmUsage: paid warm requests as off-transcript model_usage entries (session totals include them);
@@ -669,11 +733,8 @@ void app_flush_warm_usage(app_t *a) {
     json_t *side = a->side_usage;
     a->side_usage = NULL;
     pthread_mutex_unlock(&a->mu);
-    if (side) {
-        if (!u) u = json_arr();
-        json_arr_foreach(side, i, e) json_push(u, json_clone(e));
-        json_free(side);
-    }
+    json_arr_foreach(side, i, e) costgate_add(a, json_get_num(e, "cost", 0)); /* journaled when they settled */
+    json_free(side);
     if (!a->opts.subagent) { /* job captions (off-transcript like warm requests) go on the root session */
         json_t *cap = job_captions_take_usage();
         if (cap) {
@@ -695,10 +756,52 @@ void app_flush_warm_usage(app_t *a) {
     json_free(u);
 }
 
+/* systemPromptDigest: the blocks chained through wyhash, seeded with their count */
+static char *prompt_digest(const json_t *blocks) {
+    uint64_t h = (uint64_t)json_len(blocks);
+    const json_t *b;
+    json_arr_foreach((json_t *)blocks, i, b) {
+        const char *s = json_sv(b) ? json_sv(b) : "";
+        h = hash_wyhash(h, s, strlen(s));
+    }
+    return xasprintf("%llx", (unsigned long long)h);
+}
+
 static void hook_on_request(void *ud, agent_t *ag, const ai_model_t *m, const ai_context_t *ctx, const ai_stream_opts_t *o) {
     UNUSED(ag);
     app_t *a = ud;
     cachewarm_start(a->warmer, m, ctx, o); /* every main-loop request owns the warmer */
+    /* recordPrimaryModelCall: the prompt this primary call is sent with */
+    free(a->captured_prompt_digest);
+    a->captured_prompt_digest = ctx && ctx->system_prompt ? prompt_digest(ctx->system_prompt) : NULL;
+}
+
+/* recordReplyPrompt: before a primary reply carrying output joins the branch, the digest of the prompt it was produced
+ * under, unless it is already the branch's newest record (system-prompt-digest custom entry) */
+static void record_reply_prompt(app_t *a, const json_t *reply) {
+    char *digest = a->captured_prompt_digest;
+    a->captured_prompt_digest = NULL;
+    if (!digest || !a->session) {
+        free(digest);
+        return;
+    }
+    bool output = false;
+    const json_t *blk;
+    json_arr_foreach(json_get_arr(reply, "content"), i, blk) {
+        if (!str_eq(json_get_str(blk, "type"), "text") || (json_get_str(blk, "text") && *json_get_str(blk, "text"))) output = true;
+    }
+    if (output) {
+        json_t *path = session_path_to(a->session, a->session->leaf_id);
+        const char *recorded = NULL;
+        for (size_t i = json_len(path); i-- > 0 && !recorded;) {
+            const json_t *e = json_at(path, i);
+            if (str_eq(json_get_str(e, "type"), "custom") && str_eq(json_get_str(e, "customType"), "system-prompt-digest"))
+                recorded = json_get_str(e, "data") ? json_get_str(e, "data") : "";
+        }
+        if (!str_eq(recorded, digest)) session_append_custom(a->session, "system-prompt-digest", json_str(digest));
+        json_free(path);
+    }
+    free(digest);
 }
 
 static void warm_settings_changed(void *ud) { cachewarm_mode_changed(((app_t *)ud)->warmer); }
@@ -2526,6 +2629,7 @@ void app_free(app_t *a) {
     discovery_free(&a->prompt_skills);
     autolearn_free_skill_graveyard(a);
     json_free(a->side_usage);
+    free(a->captured_prompt_digest);
     commands_free(&a->file_cmds);
     prompt_templates_free(&a->prompt_tpls);
     free(a->cwd);
@@ -2686,8 +2790,12 @@ char *app_complete_text_for(app_t *a, const ai_model_t *m, const char *system, c
     o.reasoning = model_clamp_effort(m, effort);
     o.disable_reasoning = effort == EFFORT_OFF;
     o.cancel = &a->agent->cancel;
+    app_usage_owner_t owner;
+    app_usage_owner(a, &owner);
     json_t *r = ai_complete(m, &ctx, &o);
-    if (usage_purpose) app_note_side_usage(a, usage_purpose, r);
+    /* the title model (#reportTitleUsage "title") records what it was sent */
+    if (usage_purpose) app_note_side_usage_ex(a, usage_purpose, r, &owner, str_eq(usage_purpose, "title"), user);
+    app_usage_owner_free(&owner);
     char *text = NULL;
     const char *stop = json_get_str(r, "stopReason");
     if (!str_eq(stop, "error") && !str_eq(stop, "aborted")) text = ai_message_text(r);
@@ -3031,6 +3139,9 @@ json_t *app_ephemeral_turn(app_t *a, const app_ephemeral_t *e, char **reply, cha
         *err = xstrdup("No active model on session");
         return NULL;
     }
+    /* created with the snapshot, so the usage entry sits on the leaf the turn read */
+    app_usage_owner_t owner;
+    app_usage_owner(a, &owner);
     pthread_mutex_lock(&a->agent->mu);
     json_t *msgs = json_clone(a->agent->messages);
     json_t *sys = json_clone(a->agent->system_prompt);
@@ -3114,7 +3225,8 @@ json_t *app_ephemeral_turn(app_t *a, const app_ephemeral_t *e, char **reply, cha
     o.cursor_exec = NULL;
     eph_ud_t x = {.e = e};
     json_t *r = ai_stream(model, &ctx, &o, eph_event, &x);
-    if (e->usage_purpose) app_note_side_usage(a, e->usage_purpose, r); /* billed even when it ends in an error */
+    if (e->usage_purpose) app_note_side_usage_ex(a, e->usage_purpose, r, &owner, true, NULL); /* billed even when it errors */
+    app_usage_owner_free(&owner);
     if (!e->conversation_key) { /* a one-shot side id: its chain would pin the conversation, its socket stay open */
         anth_threads_release_session(sid);
         rws_release_session(sid);

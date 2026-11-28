@@ -257,7 +257,19 @@ assistant message, and then the whole session is written at once.
   entry records the history. User-set titles beat automatic ones.
 - **Entries** form a tree through `id` / `parentId`. Types: `message`, `model_change`,
   `thinking_level_change`, `compaction`, `branch_summary`, `custom`, `custom_message`, `label`,
-  `reset_boundary`, `title_change`, `mode_change` (goal/plan state).
+  `reset_boundary`, `title_change`, `mode_change` (goal/plan state), `model_usage`.
+- **`model_usage`** (off-transcript requests: titles, predictions, compaction, cache warms, captions; omp
+  `appendModelUsage`) hangs off the leaf the request started from (`session_append_usage`): settling after the leaf
+  moved, it is a side branch carrying `activeLeafId` (the leaf it left) and keeps the leaf; the loader replays an
+  off-branch tail's `activeLeafId` as the leaf. Fields: `purpose`, `api`, `provider`, `model`, `usage`, `stopReason`,
+  `errorMessage?`, `duration?`, `ttft?`, and for titles and ephemeral side turns `completion: {prompt?, reply}` (prompt
+  only when the request did not read the conversation; each kept up to 4,000 characters). The title fork is
+  `title-fork` (owned by the prompt it forked from), the title model `title`. `/session` and RPC
+  `get_session_stats` add the usage of `model_usage` entries on the active branch since the latest compaction's kept
+  window or `/clear` (omp `forEachActiveModelUsage`), and `/session` counts a `task` result's subagent usage.
+- **`system-prompt-digest`** custom entry (omp `recordReplyPrompt`): before a primary reply with output joins the
+  branch, the digest of the prompt it was produced under (the request's system prompt blocks chained through Zig's
+  wyhash, seeded with the block count, as hex), unless it is already the branch's newest record.
 - **Model on resume** (startup and session switches, omp's getRestorableSessionModels + resolveSessionModelSelector):
   the model of the last `model_change` on the branch when its role is not `default` or `fallback` (a `/switch` pick,
   the plan model, a cycled role), then the default role's (legacy sessions: the newest assistant message's model);
@@ -452,7 +464,8 @@ there is none. Turns are recognised by a key (role, timestamp, attribution, ordi
 conversation root, up to 8.
 
 The main loop journals each placement as a `date-cwd-reminder` custom entry, so a resumed session or revived subagent
-resends its turns with the same bytes. The state resets when the history is replaced rather than continued: a switched
+resends its turns with the same bytes. While the session is still in memory (before its first reply) the placement is
+inserted before the prompt it stamps, as omp's queued message persistence leaves it. The state resets when the history is replaced rather than continued: a switched
 session, a tree move, or another writer's placements after a reload. Placements before the latest `reset_boundary`
 are ignored. The auto-learn capture keeps an unjournaled injector. Side requests running next to the turn (`/btw`,
 speculative compaction) never touch the session: their placements wait for the next request on the writer's thread.
@@ -557,7 +570,7 @@ fallback model (`title_judge_reply`, omp `extractGeneratedTitle`). Titles are ap
 to the title slot.
 `OMC_NO_TITLE=1` disables them (RPC mode always does). Every billed title request (the fork, each
 title-model attempt, errors included) is journaled as an off-transcript `model_usage` entry with
-`purpose: "title"` and charged to the session's cost gate, so `/usage` and `--max-cost` count it.
+`purpose: "title-fork"` (the fork) or `"title"` (the title model) and charged to the session's cost gate, so `/usage` and `--max-cost` count it.
 Compaction requests are journaled the same way (usage only), under the method that made them:
 `compaction:remote` (provider-native, including OpenAI `/responses/compact`, priced from its `usage`),
 `compaction:soft` (local summary requests) and `compaction:handoff` (the handoff document).

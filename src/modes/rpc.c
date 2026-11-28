@@ -1976,6 +1976,19 @@ static json_t *session_stats_json(app_t *a) {
         cost += json_get_num(json_get(u, "cost"), "total", 0);
     }
     pthread_mutex_unlock(&a->agent->mu);
+    /* forEachActiveModelUsage: off-transcript requests on the active branch */
+    json_t *active = session_active_usages(a->session);
+    json_arr_foreach(active, ai, m) {
+        in += json_get_int(m, "input", 0);
+        out += json_get_int(m, "output", 0);
+        rs += json_get_int(m, "reasoningTokens", 0);
+        cr += json_get_int(m, "cacheRead", 0);
+        cw += json_get_int(m, "cacheWrite", 0);
+        tot += json_get_int(m, "totalTokens", 0);
+        prem += json_get_int(m, "premiumRequests", 0);
+        cost += json_get_num(json_get(m, "cost"), "total", 0);
+    }
+    json_free(active);
     json_t *o = json_obj();
     if (a->session->file) json_set_str(o, "sessionFile", a->session->file);
     json_set_str(o, "sessionId", session_id(a->session));

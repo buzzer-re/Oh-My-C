@@ -66,6 +66,7 @@ struct app {
     int64_t next_unknown_skill_rediscovery; /* earliest ms a skill:// miss may rediscover again */
     struct skill_graveyard *skill_graveyard; /* replaced skill lists (autolearn.c) */
     json_t *side_usage;                      /* pending model_usage records of side requests (under mu) */
+    char *captured_prompt_digest;            /* recordPrimaryModelCall: the digest of the last primary request's prompt */
     bool power_held;                         /* this run holds a sleep-prevention reference (power.c) */
     char *fixed_dead_end_session;            /* session the fixed-context compaction dead end was announced for */
     file_cmds_t file_cmds;     /* `commands/<name>.md` slash commands + bundled /init (commands.c) */
@@ -460,9 +461,21 @@ char *app_complete_text(app_t *a, const ai_model_t *m, const char *system, const
 /* the same, journaling the billed request as a model_usage entry of `usage_purpose` (NULL: none) */
 char *app_complete_text_for(app_t *a, const ai_model_t *m, const char *system, const char *user, ai_effort_t effort,
                             const char *usage_purpose);
-/* an off-transcript side request billed `msg` (any thread): queued as a model_usage entry {purpose, api, provider,
- * model, usage, stopReason, errorMessage?} and charged to the cost gate when the session writer next flushes */
+/* an off-transcript side request billed `msg` (any thread): journaled at once as a model_usage entry {purpose, api,
+ * provider, model, usage, stopReason, errorMessage?, duration?, ttft?} on the leaf, and charged to the cost gate when the
+ * session writer next flushes */
 void app_note_side_usage(app_t *a, const char *purpose, const json_t *msg);
+/* the session and leaf a side request starts from: its model_usage entry is journaled there (appendModelUsage owner) */
+typedef struct {
+    char *session, *parent;
+    bool set;
+} app_usage_owner_t;
+void app_usage_owner(app_t *a, app_usage_owner_t *o);
+void app_usage_owner_free(app_usage_owner_t *o);
+/* app_note_side_usage on `owner` (NULL: the leaf now), with duration/ttft and, when `completion`, omp's completion
+ * record ({prompt?, reply}) */
+void app_note_side_usage_ex(app_t *a, const char *purpose, const json_t *msg, const app_usage_owner_t *owner,
+                            bool completion, const char *prompt);
 /* child session for subagent `agent_name` (agents dirs); model_override (pattern) and append_prompt are optional */
 app_t *app_subagent_new(app_t *parent, const char *agent_name, const char *model_override, const char *append_prompt,
                         char **err);
