@@ -383,12 +383,119 @@ static char *task_input_problem(const json_t *item, const char *label, bool step
                                       : xasprintf("%s is missing `task`. Every task needs complete, self-contained instructions.", label);
 }
 
+/* ---------- repairTaskParams (omp task/repair-args.ts) ---------- */
+
+/* hasDoubleEncodeSignature: a structural escape (\" \\ \/ \uXXXX) or two-plus escape sequences */
+static bool double_encode_signature(const char *v) {
+    int count = 0;
+    for (const char *p = v; *p; p++) {
+        if (*p != '\\') continue;
+        char e = p[1];
+        if (e == '"' || e == '\\' || e == '/') return true;
+        if (e == 'u' && isxdigit((unsigned char)p[2]) && isxdigit((unsigned char)p[3]) && isxdigit((unsigned char)p[4]) &&
+            isxdigit((unsigned char)p[5]))
+            return true;
+        if (++count >= 2) return true;
+        if (e) p++; /* skip the escaped char so `\\` counts once */
+    }
+    return false;
+}
+
+/* repairDoubleEncodedJsonString: the once-unescaped string when `v` is a well-formed JSON string body that decodes to a
+ * different string (JSON.parse(`"${v}"`)), else NULL */
+char *task_repair_double_encoded(const char *v) {
+    if (!v || !strchr(v, '\\') || !double_encode_signature(v)) return NULL;
+    for (const unsigned char *p = (const unsigned char *)v; *p; p++) {
+        if (*p == '"' || *p < 0x20) return NULL; /* JSON.parse rejects a bare quote and raw control chars */
+        if (*p != '\\') continue;
+        p++;
+        if (*p == 'u') {
+            for (int k = 1; k <= 4; k++)
+                if (!isxdigit(p[k])) return NULL;
+            p += 4;
+        } else if (!*p || !strchr("\"\\/bfnrt", *p)) return NULL;
+    }
+    sb_t q = SB_INIT;
+    sb_putc(&q, '"');
+    sb_append(&q, v);
+    sb_putc(&q, '"');
+    json_t *d = json_parse(q.s, q.len, NULL);
+    sb_free(&q);
+    char *out = json_is_str(d) && strcmp(json_sv(d), v) ? xstrdup(json_sv(d)) : NULL;
+    json_free(d);
+    return out;
+}
+
+/* repair one string field in place; true when it changed */
+static bool repair_str_field(json_t *o, const char *key) {
+    char *r = task_repair_double_encoded(json_get_str(o, key));
+    if (!r) return false;
+    json_set(o, key, json_str_own(r));
+    return true;
+}
+
+static bool repair_steps(json_t *o) {
+    json_t *steps = json_get_arr(o, "steps");
+    bool changed = false;
+    for (size_t i = 0; i < json_len(steps); i++) {
+        json_t *s = json_at(steps, i);
+        char *r = task_repair_double_encoded(json_sv(s));
+        if (!r) continue;
+        json_arr_insert(steps, i, json_str_own(r));
+        json_free(json_arr_remove(steps, i + 1));
+        changed = true;
+    }
+    return changed;
+}
+
+/* parseStringTasks: a JSON-string `tasks` payload promoted to an array when it is unambiguously one */
+static json_t *parse_string_tasks(const char *s) {
+    char *t = str_trim(s);
+    size_t n = strlen(t);
+    json_t *parsed = n >= 2 && t[0] == '[' && t[n - 1] == ']' ? json_parse(t, n, NULL) : NULL;
+    free(t);
+    if (json_is_arr(parsed)) return parsed;
+    json_free(parsed);
+    return NULL;
+}
+
+/* repairTaskParams: double-encoded prose in `task`/`steps`/`context` and each batch item's `task`/`steps`, and a
+ * JSON-string `tasks` promoted to an array. Returns an owned repaired copy, or NULL when nothing changed. */
+json_t *task_repair_params(const json_t *args) {
+    if (!json_is_obj(args)) return NULL;
+    json_t *c = json_clone(args);
+    bool changed = repair_str_field(c, "task");
+    changed |= repair_str_field(c, "context");
+    changed |= repair_steps(c);
+    json_t *tasks = json_get(c, "tasks");
+    if (json_is_str(tasks)) {
+        json_t *arr = parse_string_tasks(json_sv(tasks));
+        if (arr) {
+            json_set(c, "tasks", arr);
+            tasks = arr;
+            changed = true;
+        }
+    }
+    json_t *it;
+    if (json_is_arr(tasks)) json_arr_foreach(tasks, i, it) {
+            if (!json_is_obj(it)) continue;
+            changed |= repair_str_field(it, "task");
+            changed |= repair_steps(it);
+        }
+    if (changed) return c;
+    json_free(c);
+    return NULL;
+}
+
 /* omp validateSpawnParams (batch shape): the tool takes raw args when the schema rejects them (lenientArgValidation)
  * and reports these model-facing problems itself */
 static char *spawn_params_problem(const json_t *args) {
     bool steps_on = settings_bool("task.steps", false);
     json_t *tasks = json_get(args, "tasks");
     if (tasks) {
+        if (json_is_str(tasks))
+            return xstrdup("`tasks` must be an array of task items, not a JSON string. Pass a real JSON array, e.g. "
+                           "[{\"task\":\"instructions\",\"solutionSpace\":\"Open-ended\"}].");
         if (!json_is_arr(tasks) || !json_len(tasks))
             return xasprintf("Missing `tasks`. Provide at least one task item with `%s`.", steps_on ? "steps" : "task");
         if (json_get(args, "task") || json_get(args, "steps"))
@@ -444,7 +551,17 @@ static char *spawn_params_problem(const json_t *args) {
     return task_input_problem(args, "The call", steps_on);
 }
 
+static int task_execute_repaired(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args, tool_result_t *out);
+
+/* execute: normalizeTaskModelPlaceholders(repairTaskParams(rawParams)) first */
 static int task_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args, tool_result_t *out) {
+    json_t *repaired = task_repair_params(args);
+    int rc = task_execute_repaired(self, ctx, repaired ? repaired : args, out);
+    json_free(repaired);
+    return rc;
+}
+
+static int task_execute_repaired(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args, tool_result_t *out) {
     tool_env_t *env = self->ud;
     char *problem = spawn_params_problem(args);
     if (problem) {

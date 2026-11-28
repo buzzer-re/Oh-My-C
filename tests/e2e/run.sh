@@ -326,6 +326,11 @@ print("steps schema %s, step 2 %s, report %s" % ("steps" in json.dumps(task), s2
 check "task or steps"  'Task 1 takes `task` or `steps`, not both.'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
 "$B" --model mock/mock-1 --no-session -p 'call:task:{"context":"c","tasks":[]}' >/dev/null 2>&1 </dev/null
 check "task empty batch" 'Missing `tasks`. Provide at least one task item with `task`.'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
+# a JSON-string `tasks` is promoted to an array before validation; any other string is a type error (omp 5bac5cef1e)
+timeout 60 "$B" --model mock/mock-1 --no-session -p 'call:task:{"context":"c","tasks":"[{\"task\":\"a\",\"steps\":[\"x\"]}]"}' >/dev/null 2>&1 </dev/null
+check "task string tasks" 'Task 1 takes `task` or `steps`, not both.'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
+timeout 60 "$B" --model mock/mock-1 --no-session -p 'call:task:{"context":"c","tasks":"do it"}' >/dev/null 2>&1 </dev/null
+check "task string not array" '`tasks` must be an array of task items, not a JSON string. Pass a real JSON array, e.g. [{"task":"instructions","solutionSpace":"Open-ended"}].'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
 "$B" --model mock/mock-1 --no-session -p "bash:sh -c 'kill -9 \$\$'; printf 'x'; sh -c 'kill -SEGV \$\$'; echo after-kill" >/dev/null 2>&1 </dev/null
 check "bash no notice" "xafter-kill"  python3 -I -c "$LASTMSG; import re; sys.exit(1) if re.search('Killed|Segmentation', c) else None" "$T/req.jsonl"
 # skills + internal URLs + context files
