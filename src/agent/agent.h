@@ -55,6 +55,8 @@ struct agent_tool {
     bool lenient_args;  /* skip schema validation errors */
     bool mounted;       /* presented as a bash tool command instead of top-level (implies hidden) */
     bool discoverable;  /* upstream loadMode "discoverable": mountable as a tool command */
+    bool external;      /* not a host-native built-in (MCP, RPC/library host tool, settings-gated custom tool): presented
+                         * after the built-ins in name order (builtin-names.ts presentationOrder) */
     int strict;         /* upstream `strict`: TOOL_STRICT (`true`), TOOL_NOT_STRICT (`false`), 0 when unset */
     int intent_mode;    /* INTENT_* : how the `i` intent field is injected into the wire schema */
     char *summary;      /* one-line catalog summary (owned, may be NULL) */

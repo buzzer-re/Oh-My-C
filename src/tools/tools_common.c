@@ -466,20 +466,28 @@ static void apply_meta(agent_tool_t *t) {
 }
 
 static int order_index(const agent_tool_t *t) {
+    /* special tools are never selected: SessionTools appends them after the presented set */
+    if (toolcmd_is_special(t->name)) return 3000;
+    if (t->external) return 2000; /* presentationOrder: non-built-ins follow every built-in, sorted by name */
     for (int i = 0; BUILTIN_ORDER[i]; i++)
         if (!strcmp(BUILTIN_ORDER[i], t->name)) return i;
-    return 1000; /* MCP / host / hidden tools keep their relative order after the built-ins */
+    return 1000; /* other host-native tools (hidden, session) keep their relative order */
+}
+
+static int order_cmp(const agent_tool_t *x, const agent_tool_t *y) {
+    int a = order_index(x), b = order_index(y);
+    if (a != b) return a < b ? -1 : 1;
+    return a == 2000 ? strcmp(x->name, y->name) : 0;
 }
 
 void tools_finalize(agent_t *a, const strvec_t *requested) {
     pthread_mutex_lock(&a->mu);
     for (size_t i = 0; i < a->all_tools.n; i++) apply_meta(a->all_tools.v[i]);
-    /* stable sort all_tools by canonical order */
+    /* stable sort all_tools by canonical order (presentationOrder) */
     for (size_t i = 1; i < a->all_tools.n; i++) {
         agent_tool_t *t = a->all_tools.v[i];
-        int k = order_index(t);
         size_t j = i;
-        while (j > 0 && order_index(a->all_tools.v[j - 1]) > k) {
+        while (j > 0 && order_cmp(a->all_tools.v[j - 1], t) > 0) {
             a->all_tools.v[j] = a->all_tools.v[j - 1];
             j--;
         }

@@ -17,6 +17,7 @@
 #include "tools/approval.h"
 #include "tools/artifacts.h"
 #include "tools/jobs.h"
+#include "tools/tools.h"
 #include "text/htmlform.h"
 #include "tui/fuzzy.h"
 #include "ui/modelbrowser.h"
@@ -3579,10 +3580,12 @@ static void handle(rpc_t *r, json_t *cmd) {
             tool->hidden = json_get_bool(t, "hidden", false);
             tool->exclusive = json_get_bool(t, "exclusive", false); /* omc-only: runs alone, in message order */
             tool->ud = r;
+            tool->external = true;
             agent_add_tool(a->agent, tool);
             strvec_push(&r->host_tools, nm);
             json_push_str(names, nm);
         }
+        tools_finalize(a->agent, a->opts.tools); /* presentationOrder: host tools follow the built-ins by name */
         app_rebuild_system_prompt(a);
         json_t *d = json_obj();
         json_set(d, "toolNames", names);

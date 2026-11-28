@@ -23,7 +23,17 @@ printf '{"mcpServers":{"dd":{"command":"python3","args":["-I","%s","--reject-mod
 check "mcp -32022 handshake" "Tool said: mcp echo: hi"  env OMC_CODING_AGENT_DIR="$T/mcprej" "$B" --model mock/mock-1 --no-session -p 'call:mcp__dd_echo_text:{"text":"hi"}'
 mkdir -p "$T/mcprejb" && cp "$T/agent/models.yml" "$T/mcprejb/"
 printf '{"mcpServers":{"ddb":{"command":"python3","args":["-I","%s","--reject-modern-bare"]}}}' "$ROOT/tests/e2e/mock_mcp.py" > "$T/mcprejb/mcp.json"
-check "mcp -32022 bare"  'Warning: MCP server "ddb" failed to connect: Unsupported protocol version (code -32022)'  env OMC_CODING_AGENT_DIR="$T/mcprejb" "$B" --model mock/mock-1 --no-session -p 'call:mcp__ddb_echo_text:{"text":"hi"}'
+# stdio opens the initialize session first (omp a7c11a482b), so a handshake-era server's bare refusal of the later
+# server/discover no longer decides the era
+check "mcp -32022 bare"  "Tool said: mcp echo: hi"  env OMC_CODING_AGENT_DIR="$T/mcprejb" "$B" --model mock/mock-1 --no-session -p 'call:mcp__ddb_echo_text:{"text":"hi"}'
+# a strict (rmcp-style) server exits on any first request but initialize
+mkdir -p "$T/mcpstrict" && cp "$T/agent/models.yml" "$T/mcpstrict/"
+printf '{"mcpServers":{"st":{"command":"python3","args":["-I","%s","--strict"]}}}' "$ROOT/tests/e2e/mock_mcp.py" > "$T/mcpstrict/mcp.json"
+check "mcp strict initialize first" "Tool said: mcp echo: hi"  env OMC_CODING_AGENT_DIR="$T/mcpstrict" "$B" --model mock/mock-1 --no-session -p 'call:mcp__st_echo_text:{"text":"hi"}'
+# a discover answer that does not list 2026-07-28 is a handshake-era server (omp db6582fc08)
+mkdir -p "$T/mcpdl" && cp "$T/agent/models.yml" "$T/mcpdl/"
+printf '{"mcpServers":{"dl":{"command":"python3","args":["-I","%s","--discover-legacy"]}}}' "$ROOT/tests/e2e/mock_mcp.py" > "$T/mcpdl/mcp.json"
+check "mcp discover without 2026-07-28" "Tool said: mcp echo: hi"  env OMC_CODING_AGENT_DIR="$T/mcpdl" "$B" --model mock/mock-1 --no-session -p 'call:mcp__dl_echo_text:{"text":"hi"}'
 DDPORT=$((PORT + 47)); python3 -I "$ROOT/tests/e2e/mock_mcp_oauth.py" $DDPORT & DDPID=$!
 for _ in $(seq 50); do (exec 3<>/dev/tcp/127.0.0.1/$DDPORT) 2>/dev/null && break; sleep 0.1; done
 mkdir -p "$T/mcpddh" && cp "$T/agent/models.yml" "$T/mcpddh/"

@@ -9,6 +9,7 @@
 #include "core/fs.h"
 #include "core/proc.h"
 #include "modes/modes.h"
+#include "tools/tools.h"
 
 #include <errno.h>
 #include <pthread.h>
@@ -216,7 +217,9 @@ int omc_register_tool(omc_session_t *s, const char *name, const char *descriptio
     h->fn = fn;
     h->ud = ud;
     t->ud = h;
+    t->external = true;
     agent_add_tool(s->app->agent, t);
+    tools_finalize(s->app->agent, s->app->opts.tools);
     app_rebuild_system_prompt(s->app);
     return 0;
 }

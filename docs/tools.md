@@ -17,8 +17,11 @@ plan proposals, UI `ask`). Per-tool completeness is tracked in [status.md](statu
   the set, and `--no-tools` removes it.
 - `install_agent()` (`coding/app.c`) adds the session-level tools: `lsp`, `debug`,
   `checkpoint`/`rewind`, `goal`, `learn`/`manage_skill`, MCP tools, and host tools.
-- `tools_finalize()` sorts tools into omp's canonical `BUILTIN_TOOLS` order and mounts
-  discoverable tools as bash tool commands. The model therefore sees the same tool list, order and
+- `tools_finalize()` sorts tools into omp's canonical `BUILTIN_TOOLS` order, then the other host-native tools
+  (`think`, `goal`, ...) in registration order, then every non-built-in tool (`agent_tool_t.external`: MCP,
+  RPC/library host tools, `generate_image`) sorted by name (omp's `presentationOrder`), then the special tools
+  (`resolve`, `reject`, `propose`, `report_issue`; SessionTools appends them after the selection), and mounts discoverable tools as bash tool commands. RPC `set_host_tools` and the library's
+  tool registration re-run it. The model therefore sees the same tool list, order and
   descriptions as omp.
 - Descriptions are omp's markdown (`prompts/coding-agent/prompts/tools/<name>.md`, rendered by
   `tool_prompt()`, `omp://` → `omc://`). Schemas are omp's exact wire schemas written as JSON
@@ -332,12 +335,15 @@ call to it runs, every session sees.
 - Transports: stdio (`command` + `args`, a reader thread per server), streamable HTTP (`url`,
   `type: http|streamable-http`) and legacy SSE (`type: sse`). Servers stay per session (omp's daemon-shared MCP
   host is out of scope), but they are spoken to as omp's host speaks to them (protocol.ts, host/peers.ts):
-  - Era probe: stdio sends `server/discover` (with the request `_meta`) and `initialize` right behind it; a discover
-    answer (`supportedVersions` + `capabilities`) or a 2026-07-28 error (-32020/-32021, or -32022 unless its
-    `data.supported` is a list of strings naming a handshake-era revision: `2025-11-25`, `2025-06-18`, `2025-03-26`,
-    `2024-11-05`) means a modern server, else the initialize answer opens a handshake-era session (one process, where
-    omp's host probes on a throwaway one). Streamable HTTP POSTs `server/discover` first; a 400/404/405 or a JSON-RPC
-    error falls back to the handshake, and so does -32022 listing a handshake-era revision under any status; anything
+  - Era probe: stdio opens the `initialize` session first (strict servers such as rmcp exit on any other first
+    request), sends `notifications/initialized`, then asks `server/discover` (with the request `_meta`) and waits up to
+    250 ms: a discover answer listing `2026-07-28` in `supportedVersions` (with `capabilities`) makes it a modern server,
+    anything else keeps the handshake-era session (one process, where omp's host probes on a throwaway one). A server
+    that refuses `initialize` still gets `server/discover`: a discover answer or a 2026-07-28 error (-32020/-32021, or
+    -32022 unless its `data.supported` is a list of strings naming a handshake-era revision: `2025-11-25`,
+    `2025-06-18`, `2025-03-26`, `2024-11-05`) means a modern server, else the initialize error is the connect error.
+    Streamable HTTP POSTs `server/discover` first (an answer without `2026-07-28` is handshake-era); a 400/404/405 or a
+    JSON-RPC error falls back to the handshake, and so does -32022 listing a handshake-era revision under any status; anything
     else (an OAuth challenge, an outage) is the connect error. A modern request answered by an error status whose body
     is a JSON-RPC error (not 401/403) fails as that JSON-RPC error, the status its cause (`#statusError`). Legacy SSE
     always handshakes. omp's host re-probes a modern unit whose server later refuses with -32022; omc probes on every

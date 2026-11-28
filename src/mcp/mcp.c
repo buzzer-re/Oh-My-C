@@ -1019,8 +1019,14 @@ static json_t *legacy_init_params(void) {
     return params;
 }
 
-/* discoverResultOf: a server/discover answer names its versions and capabilities */
-static bool discover_result(const json_t *r) { return json_is_arr(json_get(r, "supportedVersions")) && json_is_obj(json_get(r, "capabilities")); }
+/* discoverResultOf: a server/discover answer names its versions and capabilities. A server that does not list this
+ * revision is handshake-era, whatever else its discover answer says (omp db6582fc08). */
+static bool discover_result(const json_t *r) {
+    if (!json_is_obj(json_get(r, "capabilities"))) return false;
+    const json_t *v;
+    json_arr_foreach(json_get_arr(r, "supportedVersions"), i, v) if (str_eq(json_sv(v), MCP_PROTOCOL_VERSION)) return true;
+    return false;
+}
 
 /* isModernErrorCode: errors specific to MCP 2026-07-28 (header mismatch, missing capability, unsupported version) */
 static bool modern_error_code(int64_t c) { return c == -32020 || c == -32021 || c == -32022; }
@@ -1098,7 +1104,7 @@ static void wait_either(mcp_server_t *s, pending_t *a, pending_t *b, int64_t dea
 }
 
 /* the record of a legacy server's initialize answer; the session's version rides on later HTTP requests */
-static int adopt_initialize(mcp_server_t *s, json_t *init, char **err) {
+static int adopt_initialize(mcp_server_t *s, json_t *init, bool send_initialized, char **err) {
     if (!json_get_str(init, "protocolVersion")) {
         *err = xstrdup("MCP server answered initialize without a protocol version");
         return -1;
@@ -1119,7 +1125,7 @@ static int adopt_initialize(mcp_server_t *s, json_t *init, char **err) {
     s->info = info;
     s->connected = true;
     pthread_mutex_unlock(&s->mu);
-    notify(s, "notifications/initialized");
+    if (send_initialized) notify(s, "notifications/initialized");
     return 0;
 }
 
@@ -1195,54 +1201,72 @@ static int era_handshake(mcp_server_t *s, char **err) {
     json_t *discovered = NULL;
     bool modern = false;
     if (s->transport == T_STDIO) {
-        /* server/discover, and right behind it initialize, so a server that ignores the unknown method still shows
-         * itself without waiting out the bound */
-        pending_t *dp = req_start(s, "server/discover", with_request_meta(NULL), err);
-        if (!dp) return -1;
-        pending_t *ip = req_start(s, "initialize", legacy_init_params(), err);
-        if (!ip) {
-            req_drop(s, dp);
-            return -1;
-        }
+        /* initialize first: the handshake era requires it as the very first request (strict servers such as rmcp exit
+         * on anything else); server/discover, asked only once the handshake is done, names the modern ones */
         int64_t deadline = mono_ms() + bound;
+        pending_t *ip = req_start(s, "initialize", legacy_init_params(), err);
+        if (!ip) return -1;
         pthread_mutex_lock(&s->mu);
-        wait_either(s, dp, ip, deadline);
-        if (!dp->done && ip->done) wait_either(s, dp, NULL, MIN(deadline, mono_ms() + PROBE_DISCOVER_GRACE_MS));
-        bool d_done = dp->done, i_done = ip->done;
+        wait_either(s, ip, NULL, deadline);
+        bool i_done = ip->done;
         pthread_mutex_unlock(&s->mu);
-        if (d_done) {
-            const json_t *e = json_get_obj(dp->result, "error");
-            if (e) modern = era_of_discover_error(json_get_int(e, "code", 0), json_get(e, "data")) == ERA_MODERN;
-            else if (discover_result(json_get(dp->result, "result"))) {
-                modern = true;
-                discovered = json_clone(json_get(dp->result, "result"));
-            }
-        }
-        if (!modern) {
-            if (!i_done) {
+        json_t *init = i_done ? json_get(ip->result, "result") : NULL;
+        const json_t *ie = i_done ? json_get_obj(ip->result, "error") : NULL;
+        if (!ie && json_get_str(init, "protocolVersion")) {
+            notify(s, "notifications/initialized"); /* openLegacySession */
+            /* a server of both eras answers both; the modern answer wins. One that refuses or ignores the method is
+             * classified from the initialize session */
+            char *derr = NULL;
+            pending_t *dp = req_start(s, "server/discover", with_request_meta(NULL), &derr);
+            free(derr);
+            if (dp) {
                 pthread_mutex_lock(&s->mu);
-                wait_either(s, ip, NULL, deadline);
-                i_done = ip->done;
+                wait_either(s, dp, NULL, MIN(deadline, mono_ms() + PROBE_DISCOVER_GRACE_MS));
+                bool d_done = dp->done;
                 pthread_mutex_unlock(&s->mu);
+                const json_t *dr = d_done && !json_get_obj(dp->result, "error") ? json_get(dp->result, "result") : NULL;
+                if (discover_result(dr)) {
+                    modern = true;
+                    discovered = json_clone(dr);
+                }
+                req_drop(s, dp);
             }
-            json_t *e = i_done ? json_get_obj(ip->result, "error") : NULL;
-            int rc;
-            if (!i_done) {
+            if (!modern) {
+                int rc = adopt_initialize(s, init, false, err);
+                req_drop(s, ip);
+                return rc;
+            }
+            req_drop(s, ip);
+        } else {
+            if (!i_done)
                 *err = s->eof_error ? xstrdup(s->eof_error) : xasprintf("MCP server did not answer within %lldms", (long long)bound);
-                rc = -1;
-            } else if (e) {
-                *err = xasprintf("%s (code %lld)", json_get_str(e, "message") ? json_get_str(e, "message") : "error",
-                                 (long long)json_get_int(e, "code", 0));
-                rc = -1;
-            } else {
-                rc = adopt_initialize(s, json_get(ip->result, "result"), err);
+            else if (ie)
+                *err = xasprintf("%s (code %lld)", json_get_str(ie, "message") ? json_get_str(ie, "message") : "error",
+                                 (long long)json_get_int(ie, "code", 0));
+            else
+                *err = xstrdup("MCP server answered initialize without a protocol version");
+            req_drop(s, ip);
+            /* the server refused the legacy handshake: it may be of the 2026-07-28 era alone, so ask its own question
+             * before giving up */
+            char *derr = NULL;
+            pending_t *dp = req_start(s, "server/discover", with_request_meta(NULL), &derr);
+            free(derr);
+            if (!dp) return -1;
+            pthread_mutex_lock(&s->mu);
+            wait_either(s, dp, NULL, deadline);
+            bool d_done = dp->done;
+            pthread_mutex_unlock(&s->mu);
+            if (d_done) {
+                const json_t *e = json_get_obj(dp->result, "error");
+                if (e) modern = era_of_discover_error(json_get_int(e, "code", 0), json_get(e, "data")) == ERA_MODERN;
+                else if (discover_result(json_get(dp->result, "result"))) {
+                    modern = true;
+                    discovered = json_clone(json_get(dp->result, "result"));
+                }
             }
             req_drop(s, dp);
-            req_drop(s, ip);
-            return rc;
+            if (!modern) return -1;
         }
-        req_drop(s, dp);
-        req_drop(s, ip);
     } else if (s->transport == T_HTTP) {
         s->modern = true;
         mcp_fail_t fail = {0};
@@ -1302,7 +1326,7 @@ static int era_handshake(mcp_server_t *s, char **err) {
     /* legacy: the initialize handshake (SSE always) */
     json_t *init = mcp_request(s, "initialize", legacy_init_params(), s->timeout_ms, err);
     if (!init) return -1;
-    int rc = adopt_initialize(s, init, err);
+    int rc = adopt_initialize(s, init, true, err);
     json_free(init);
     return rc;
 }
@@ -2676,6 +2700,7 @@ int mcp_register_tools(mcp_manager_t *m, agent_t *a) {
             at->lenient_args = true;
             at->mcp_server = xstrdup(s->name);
             at->mcp_tool = xstrdup(tn);
+            at->external = true;
             vec_push(&out, at);
             free(d);
             free(name);
