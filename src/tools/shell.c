@@ -394,7 +394,11 @@ static int run_locked(shell_t *s, const char *cmd, const char *cwd, const proc_o
         free(qtmp);
     }
     const char *pre = o && o->shell_preamble ? o->shell_preamble : "";
-    char *script = xasprintf("%s\\cd -- %s 2>/dev/null\n{ %s\\. %s; __omc_rc=$?; %s} </dev/null >%s 2>&1; \\command printf '__OMC_DONE_%%d\\n' \"$__omc_rc\"; \\unset __omc_rc\n",
+    /* each command starts with `set -e` off; the status line also says whether it left a `cd` or `set -e` behind
+     * (`__OMC_DONE_<rc>_<c?><e?>`), which the next command resets (omp cc3a18faa4) */
+    char *script = xasprintf("\\set +e\n%s\\cd -- %s 2>/dev/null\n__omc_d0=$PWD\n{ %s\\. %s; __omc_rc=$?; %s} </dev/null >%s 2>&1; "
+                             "__omc_x=; \\[ \"$PWD\" = \"$__omc_d0\" ] || __omc_x=c; case $- in *e*) __omc_x=${__omc_x}e;; esac; "
+                             "\\command printf '__OMC_DONE_%%d_%%s\\n' \"$__omc_rc\" \"$__omc_x\"; \\unset __omc_rc __omc_d0 __omc_x\n",
                              snap ? snap : "", qcwd, pre, qscript, exit_trap, qfifo);
     free(snap);
     bool snap_seen = !s->is_bash;
@@ -452,7 +456,13 @@ static int run_locked(shell_t *s, const char *cmd, const char *cwd, const proc_o
                 char *hit = memmem(ctl.s, ctl.len, "__OMC_DONE_", 11);
                 char *end = hit ? memchr(hit, '\n', ctl.len - (size_t)(hit - ctl.s)) : NULL;
                 if (end) {
-                    res->exit_code = atoi(hit + 11);
+                    char *flags = NULL;
+                    res->exit_code = (int)strtol(hit + 11, &flags, 10);
+                    if (flags && *flags == '_') {
+                        size_t fl = (size_t)(end - flags);
+                        res->moved_cwd = memchr(flags, 'c', fl) != NULL;
+                        res->errexit = memchr(flags, 'e', fl) != NULL;
+                    }
                     done = true;
                 }
             } else if (c == 0 || (errno != EAGAIN && errno != EINTR)) {

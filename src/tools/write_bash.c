@@ -856,6 +856,18 @@ static void bash_finish(tool_env_t *env, tool_result_t *out, proc_result_t *r, b
     out_summary_free(&sum);
 }
 
+/* formatShellResetNotice: what the command changed in the session shell that the next call starts without, a `cd`
+ * (calls start in the session cwd) and `set -e` (omp cc3a18faa4) */
+static void bash_reset_notice(const proc_result_t *r, const char *session_cwd, strvec_t *notices) {
+    if (!r->moved_cwd && !r->errexit) return;
+    sb_t b = SB_INIT;
+    sb_append(&b, "Reset before the next call: ");
+    if (r->moved_cwd) sb_appendf(&b, "cwd \xe2\x86\x92 %s", session_cwd);
+    if (r->errexit) sb_appendf(&b, "%sset -e off", r->moved_cwd ? ", " : "");
+    sb_putc(&b, '.');
+    strvec_push_own(notices, sb_detach(&b));
+}
+
 static const char *blank_null(const char *s) {
     if (!s) return NULL;
     while (isspace((unsigned char)*s)) s++;
@@ -1302,6 +1314,7 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
             out_redirect_discard(&reply_files);
             goto done;
         }
+        bash_reset_notice(&r, env->cwd, &notices);
         if (notice) strvec_push_own(&notices, notice);
         free(fid);
     } else {
@@ -1321,6 +1334,7 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
         int rc = (!pty && persistent) ? shell_run(env->shell, full, cwd, &o, &r) : shell_exec_once(full, &o, &r);
         if (rc != 0 && !r.spawn_errno) r.spawn_errno = errno ? errno : EIO;
         free(pre);
+        bash_reset_notice(&r, env->cwd, &notices);
     }
     int64_t dur = mono_ms() - t0;
     if (tc_run) {
