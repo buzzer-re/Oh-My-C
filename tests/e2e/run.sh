@@ -847,6 +847,8 @@ check "mcp tool scope" "mcp scope ok"  python3 -I "$ROOT/tests/e2e/mcp_scope_rpc
 check "rpc mcp/ssh"    "ok mcp rpc done"  python3 -I "$ROOT/tests/e2e/mcp_rpc.py" "$B" "$ROOT/tests/e2e/mock_mcp.py"
 # abort during a tool: the aborted boundary turn; /retry re-executes the failed batch (resumedToolCallIds)
 check "rpc retry"      "retry rpc ok"  python3 -I "$ROOT/tests/e2e/retry_rpc.py" "$B" "$T/req.jsonl"
+# --continue passes over a session another running process writes (ownership lease, omp 6dbf727b49)
+check "continue lease" "continue lease ok"  python3 -I "$ROOT/tests/e2e/continue_lease.py" "$B" "$T/req.jsonl" "$T/clease"
 if python3 -c 'import pty' 2>/dev/null; then
     check "tui mcp/ssh"  "mcp tui ok"  python3 -I "$ROOT/tests/e2e/mcp_tui.py" "$B" "$ROOT/tests/e2e/mock_mcp.py" "$T/req.jsonl"
     check "tui quiet"    "quiet tui ok"  python3 -I "$ROOT/tests/e2e/quiet_tui.py" "$B" "$ROOT/tests/e2e/mock_mcp.py" "$T/quiet"

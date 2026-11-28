@@ -26,6 +26,7 @@ typedef struct {
     char *persist_error;   /* failure text not yet taken by session_take_persist_error (owned) */
     char *last_persist_error; /* the latest failure's text (owned) */
     pthread_mutex_t *mu; /* recursive; see "Threads" below */
+    int lease_fd;        /* the session's ownership lease this process holds: fd + 1; -1 another process held it */
 } session_t;
 
 /* Threads: one thread writes a session at a time (its prompt worker, or the UI thread while no run is going) and may
@@ -178,6 +179,8 @@ typedef struct {
 } session_info_t;
 typedef VEC(session_info_t) session_list_t;
 int session_list(const char *dir, session_list_t *out);   /* one project dir, sorted newest first */
+/* isSessionLeaseHeld: whether a running process (this one included) writes the session with this id */
+bool session_lease_held(const char *id);
 int session_list_all(session_list_t *out);                /* all projects */
 void session_list_free(session_list_t *l);
 /* the resume picker's first pass: titled sessions only, from each file's header, without a content scan */

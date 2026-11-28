@@ -261,11 +261,15 @@ assistant message, and then the whole session is written at once.
   `reset_boundary`, replaces everything before a `compaction`'s `firstKeptEntryId` with the summary
   (rendered through `compaction-summary-context.md`), includes branch summaries, and reports the
   latest model and thinking selections.
-- **Branching**: `session_branch()` moves the leaf (`/tree`, `/branch`, RPC `navigate_tree`); new
+- **Branching**: `session_branch()` moves the leaf (`/tree`, RPC `navigate_tree`); new
   entries then grow a new branch. `session_fork()` writes a new file containing only root → leaf
-  (`--fork`, `/fork`). Labels (`set_label`) annotate entries.
+  (`--fork`, `/fork`, and the rewind selector's `/branch` / Esc Esc pick). Labels (`set_label`) annotate entries.
+- **Ownership lease**: the first write of a session takes an exclusive `flock` on
+  `<agent dir>/run/session-owners/<id>` (omp's `sessionLeasePath`), held until the session is freed or the process
+  exits; `session_lease_held()` probes it.
 - **Listing / resume**: `session_list` (one project) and `session_list_all`; `-c` continues the
-  newest one for the cwd; `-r <id-prefix|path>` resumes. Export to Markdown/HTML lives here too.
+  newest one for the cwd that no other running process writes (its lease is free), else starts a new one;
+  `-r <id-prefix|path>` resumes. Export to Markdown/HTML lives here too.
 - **Threads**: one thread writes a session at a time (the prompt worker during a run, the UI or RPC thread while
   idle) and may read `session_t` fields directly. Other threads read through the locked calls
   (`session_current_path`, `session_leaf_dup`, `session_title_dup`, `session_path_to`, `session_get`,
