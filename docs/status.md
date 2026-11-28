@@ -1,6 +1,6 @@
 # omc implementation status
 
-Status of the port against upstream oh-my-pi (reference: omp v19.1.1, see [UPDATE.md](../UPDATE.md) for the pinned upstream commit). ✅ ported and tested · 🟡 partial · ❌ not yet.
+Status of the port against upstream oh-my-pi (reference: omp v19.2.1, see [UPDATE.md](../UPDATE.md) for the pinned upstream commit). ✅ ported and tested · 🟡 partial · ❌ not yet.
 This file is the single source of truth for what is implemented; it is updated with every change.
 [gaps.md](gaps.md) audits omp's full user-facing surface against omc and lists the missing pieces as prioritized work packages. Keep both in sync when a gap closes.
 
@@ -60,6 +60,67 @@ session. The Windows script checks both against `tests/e2e/mock_release.py` (upd
 **Not yet:** the Windows console title from run state, Windows toast notifications, PowerShell profile aliases, MSVC
 linking (documented, not checked here); the full Linux e2e suite is not run on Windows (it assumes POSIX tools), the
 Windows script covers the platform paths.
+
+## omp v19.2.1 update (2026-11-28)
+
+Ported from v19.1.1 to v19.2.1, covering v19.2.0 (508 non-merge upstream commits; 276 skipped by triage as
+changelog-only, upstream tests and CI, the Rust shell and its built-ins (`time`, `perl`, BSD `stat`/`tail`, `fd`
+options), the Rust natives, the daemon (provider slot broker, LSP leases), Tern trays and native views, the browser
+and relay, JS eval and the archive APIs, metaharness, prompt perturbation, and Vim mode, which omc doesn't have). Four
+streams (providers/auth, tools, TUI/CLI, agent core/sessions/MCP) plus session exit recording. Embedded data refreshed to
+v19.2.1: prompts (10 changed, 4 new), catalog (6,236 models), compat rules, providers, settings tables
+(`bash.reapBackground`, three `tui.vim*` keys), slash commands, changelog. omp 19.2 moved several sources (theme
+data, tips, thinking levels); the extraction tools and UPDATE.md follow the new paths.
+
+**Ported:**
+- Providers and auth: the "Anthropic (Claude Pro/Max, 1-year token)" login; Anthropic refresh like Claude Code 2.1.332
+  (scopes with an invalid_scope retry, 5-minute window, the `invalid_grant` dead-grant rule, an unexpired token kept for
+  10 s after a failed renewal, `refreshExpires`); Otari region and endpoint at login; a refused fast mode keeps `/fast`
+  on and runs later turns at standard speed (`disabledFeatures`, 30 min); `x-session-id` affinity for custom OpenAI- and
+  Anthropic-compatible hosts, hyphenated OpenAI session ids, side turns routed by the parent session (OpenCode);
+  `providers.maxInFlightRequests` per process with immediate wake-up; Cursor route parameters (context, reasoning, fast
+  per effort route); Copilot Gemini tool schemas in Google's format and Moonshot/Kimi schemas (`moonshot-mfjs`); chat
+  completions no longer replays an HTTP error the transport gave up on; Synthetic weekly-only quota; OpenRouter in-flight
+  credit waits and reasoning replay; OpenAI-compatible JSON image edits; print mode writes only the notices omp's does.
+- Tools: leftover background processes (`bash.reapBackground`; the agent is reminded with omp's leftover-processes
+  prompt, `&` jobs end with the session, `nohup` ones survive; Linux and macOS, nothing on Windows as in omp) and
+  `o2ctl services add|ls|stop`; session environment (`PI_SESSION_ID`, `PI_SESSION_FILE`, `PI_TOOL_CALL_ID`,
+  `OMP_BASH_SESSION`) for bash, services, `!` commands, `/loop` conditions and eval `sh()`; bash `cd` / `set -e` reset
+  notices; a stray heredoc continuation dropped with a notice; ask forms flag broken answers and still submit, take
+  pastes into fields; sloppy edits recover file-header variants and update-only hunks; LSP project-load and startup
+  fixes; linked worktrees' `info/exclude`; Python eval comment and `await` handling.
+- TUI and CLI: rewinding (Esc Esc, `/branch`, `/rewind`) into a new session file; `--continue` skips a session another
+  omc process is writing; `--no-tools` as a restricted session; the composer's `->` / `=>` queue shorthand; status line
+  git facts read at run boundaries; search rows with the prose inset; dialog hints, rewind and copy pages from the
+  symbol preset; task payload repairs; MCP OAuth links; `/fast` unavailability; `??` drafts as prompts.
+- Agent, sessions and MCP: plan-mode rules as omp's hidden per-prompt message; `history://<id>` as omp's budgeted
+  transcript view; omp's session entries (`model_usage` on the owner branch, the date/cwd reminder before the first
+  prompt, `system-prompt-digest`), `/session` totals from them; retry fallbacks record why they switched; model presets
+  checked against the scope they produce; interrupting with queued input backgrounds a running bash; spent goals stay
+  budget-limited; `agent://<id>/model` and `/effort` writes; broadcasts interrupt waiting subagents; a lone task step
+  goes out verbatim; manual `/compact` falls back to soft; MCP stdio probes start with `initialize` and fall back to the
+  handshake when discover lacks 2026-07-28; `${CLAUDE_PLUGIN_ROOT}` in plugin commands and skills; the anonymizer's
+  `judgment` and `fallback` rules.
+
+**Found while porting and fixed (older gaps):** the tool list order with MCP, host and special tools (omp's
+presentation order); `--no-tools` ignored `--tools`; the Find card's facts (tokens, time, scope, empty text);
+`--model`'s default role overriding a preset; retry counts on chat completions; the Google schema `not` keyword; the
+model hub crash on Esc Esc after choosing a model (19.1.1). Checked with the installed `omp` 19.2.1 and the mocks: the
+first request (`request_diff.sh`) has identical tools and messages apart from the out-of-scope parts below; session
+files, tool cards (fixtures `grep1`, `glob1`, `spec_find`, `spec_ast` recaptured from omp 19.2.1), dialogs and pickers
+side by side.
+
+**Not ported, too expensive in C or the base feature is absent:** Vim mode (and its 19.2 expansion), image
+descriptions for text-only models, automatic prewalk escalation, soft tool requirements and the forced tool-choice
+queue, MCP OAuth step-up on 403, credential pools (account rotation, org-rejection blocks, tier-aware credential
+choice, Codex per-account tiers), refresh on 401/403 revoked, the Files API, embeddings/transcription/video clients,
+DSML/Kimi/Qwen tool-call healing, `antigravity-cli`, OpenRouter `discovery.type`, cross-instance peers (on by default
+in omp now), the daemon's cross-process slot broker, `o2ctl` beyond services, Tern's Undo toast, per-workspace ACP
+scopes, idle LSP shutdown accounting, the YouTube scraper, plugin agents.
+
+**Still differs from omp:** the first request's bash/eval/read descriptions and system prompt sections for features omc
+doesn't have (omp's built-in shell commands, JS eval and its `commit`/`dsm` namespaces, the browser, executable
+metadata reads, cross-instance peers); everything listed under earlier updates that this one did not touch.
 
 ## omp v19.1.1 update (2026-11-25)
 
@@ -359,7 +420,7 @@ Development is paused while the user tests omc day to day. Work resumes from use
 |---|---|
 | anthropic-messages (API key + Claude OAuth identity) | ✅ |
 | openai-completions / openrouter (compat flags, reasoning formats) | ✅ |
-| Runtime policy of custom and discovered models (`src/ai/compat_detect.c`, omp's buildModel / finalizeCustomModel): identity from omp's taxonomy with its overrides and variant collapse, omp's whole KDL rule cascade evaluated at runtime (`assets/compat_rules.json.z`, regenerated by `build-tools/slim_compat_rules.py`), the detected compat record of every API (chat completions, Responses, Anthropic, Bedrock, Ollama, Devin, Google), `models.yml` provider and model `compat` on top, the thinking policy, catalog corrections (limits, input modalities, cost patches), and the bundled reference a custom id inherits missing cost, input, tools, reasoning, thinking (same provider), limits and compat from, through omp's proxy-id candidates (`[Tag] id`, `vendor/id`, `id:cloud`, `id-free`). A custom anthropic-messages endpoint gets omp's cloaked request shape (`isOAuth`, verified on the wire). `grammar` tool schemas for local backends. Checked with `tests/parity/custom_model_diff.py`: the fixed matrix and 1,200 sampled catalog ids, 1,336 of 1,338 models identical in all fields | 🟡 | `int` / `tps` (omp fills them only from its online catalog discovery), the recurring `timeBased` cost schedule (omc has no time-based billing), collapsing `-thinking` sibling ids into one model with effort routing when both are configured, `moonshot-mfjs` tool schemas, models.yml validation (omp rejects the whole file on a schema error, omc loads it) ❌ |
+| Runtime policy of custom and discovered models (`src/ai/compat_detect.c`, omp's buildModel / finalizeCustomModel): identity from omp's taxonomy with its overrides and variant collapse, omp's whole KDL rule cascade evaluated at runtime (`assets/compat_rules.json.z`, regenerated by `build-tools/slim_compat_rules.py`), the detected compat record of every API (chat completions, Responses, Anthropic, Bedrock, Ollama, Devin, Google), `models.yml` provider and model `compat` on top, the thinking policy, catalog corrections (limits, input modalities, cost patches), and the bundled reference a custom id inherits missing cost, input, tools, reasoning, thinking (same provider), limits and compat from, through omp's proxy-id candidates (`[Tag] id`, `vendor/id`, `id:cloud`, `id-free`). A custom anthropic-messages endpoint gets omp's cloaked request shape (`isOAuth`, verified on the wire). `grammar` tool schemas for local backends. Checked with `tests/parity/custom_model_diff.py`: the fixed matrix and 1,200 sampled catalog ids, 1,336 of 1,338 models identical in all fields | 🟡 | `int` / `tps` (omp fills them only from its online catalog discovery), the recurring `timeBased` cost schedule (omc has no time-based billing), collapsing `-thinking` sibling ids into one model with effort routing when both are configured, models.yml validation (omp rejects the whole file on a schema error, omc loads it) ❌ |
 | openai-responses / azure-openai-responses / openai-codex-responses | ✅ |
 | google-generative-ai (API key) | ✅ |
 | google-vertex (13 catalog models: `GOOGLE_CLOUD_API_KEY` with ambient-region → global 404 fallback, or Application Default Credentials: `GOOGLE_APPLICATION_CREDENTIALS` service_account (RS256 JWT bearer grant via libcrypto) / authorized_user / impersonated_service_account (iamcredentials), gcloud user ADC file, GCE metadata server, `GOOGLE_CLOUD_ACCESS_TOKEN`; process-wide token cache with `GOOGLE_VERTEX_REFRESH_SKEW_MS`; project/location env resolution; priority tier header; `omc models` marks it available per the `google-vertex-adc` env hook) | ✅ | omc extension: a models.yml `baseUrl` without `{location}` replaces the regional origin |
