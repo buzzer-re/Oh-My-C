@@ -23,10 +23,10 @@ def fail(msg):
     sys.exit(1)
 
 
-def run(name, prompt, sig=None, wait_marker=True):
+def run(name, prompt, sig=None, wait_marker=True, extra=()):
     sdir = os.path.join(scratch, name)
     os.makedirs(sdir, exist_ok=True)
-    p = subprocess.Popen([omc, "--model", "mock/mock-1", "--session-dir", sdir, "-p", prompt], stdin=subprocess.DEVNULL,
+    p = subprocess.Popen([omc, "--model", "mock/mock-1", "--session-dir", sdir, *extra, "-p", prompt], stdin=subprocess.DEVNULL,
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     if sig:
         deadline = time.time() + 20
@@ -70,8 +70,17 @@ if not chained(all_):
 start = next(e for e in es if e.get("customType") == "tool_execution_start")
 d = start["data"]
 if list(d) != ["toolCallId", "toolName", "startedAt", "args"] or d["toolName"] != "bash" or d["args"] != {"command": "echo hi"} \
-        or d["toolCallId"] != es[1]["message"]["content"][0]["id"] or list(start)[:6] != ["type", "id", "parentId", "timestamp", "customType", "data"]:
+        or d["toolCallId"] != es[1]["message"]["content"][0]["id"] or list(start) != ["type", "customType", "data", "id", "parentId", "timestamp", "runtime"]:
     fail(f"normal: marker {start}")
+# omp's entry layout: type, the fresh fields (id, parentId, timestamp, runtime), then the rest; thinking changes carry
+# `configured`; every entry is stamped with the build (runtime-identity.ts: an installed build's version)
+for e in all_:
+    want = ["type", "customType", "data", "id", "parentId", "timestamp", "runtime"] if e["type"] == "custom" else \
+        ["type", "id", "parentId", "timestamp", "runtime"]
+    if list(e)[:len(want)] != want or not isinstance(e["runtime"].get("version"), str) or len(e["runtime"]) != 1:
+        fail(f"normal: entry layout {list(e)} {e.get('runtime')}")
+if not any(e["type"] == "thinking_level_change" and "configured" in e for e in all_):
+    fail("normal: thinking_level_change without configured")
 ex = es[-1]["data"]
 if list(ex) != ["reason", "kind", "recordedAt"] or ex["reason"] != "dispose" or ex["kind"] != "normal":
     fail(f"normal: exit {ex}")
@@ -92,9 +101,18 @@ if ex["reason"] != "sigterm" or ex["kind"] != "signal" or len(pend) != 1 or \
         pend[0]["assistantTimestamp"] != call["timestamp"] or pend[0]["args"] != {"command": "sleep 20"} or \
         pend[0]["startedAt"] != es[2]["data"]["startedAt"]:
     fail(f"sigterm: exit {ex}")
+res = es[4]["message"]
+if res["content"][0]["text"] != "Command aborted" or not res["isError"] or res.get("details") != {}:
+    fail(f"sigterm: aborted result {res}")
 ab = es[-1]["message"]
 if ab.get("stopReason") != "aborted" or ab.get("errorMessage") != "Previous OMC process exited before completing the turn." or "errorId" in ab:
     fail(f"sigterm: abort {ab}")
+
+# an auto-background wait the abort wins: the output so far, without the [Command cancelled] notice
+rc, out, err, all_, es = run("partial", "bash:echo partial; sleep 20", signal.SIGTERM)
+res = next((e["message"] for e in es if e["type"] == "message" and e["message"]["role"] == "toolResult"), {})
+if rc != 143 or (res.get("content") or [{}])[0].get("text") != "partial\n":
+    fail(f"partial: rc={rc} {res}")
 
 rc, out, err, all_, es = run("sigint", "bash:sleep 20", signal.SIGINT)
 if rc != 130 or "Recovery" in err:
@@ -146,4 +164,25 @@ if tail != ["session_exit", "message toolResult", "message assistant", "message 
         res["content"][0]["text"] != "Previous OMC process exited before this tool returned; its outcome is unknown." or \
         not res["isError"] or ab["errorMessage"] != "Previous OMC process exited before completing the turn.":
     fail(f"rpc resume: {tail} {res} {ab}")
+# switchToResumedProject: `-r <file>` from another directory runs in the session's project, so its journaled
+# date/cwd reminder still applies (no second one)
+other = os.path.join(scratch, "elsewhere")
+os.makedirs(other, exist_ok=True)
+f = glob.glob(os.path.join(scratch, "normal", "*.jsonl"))[0]
+r = subprocess.run([omc, "--model", "mock/mock-1", "-r", f, "-p", "bash:pwd"], stdin=subprocess.DEVNULL, capture_output=True,
+                   text=True, timeout=30, cwd=other)
+reminders = sum(1 for l in open(f) if '"date-cwd-reminder"' in l)
+if r.returncode != 0 or f"Tool said: {os.getcwd()}" not in r.stdout or reminders != 1:
+    fail(f"resume cwd: rc={r.returncode} out={r.stdout!r} reminders={reminders}")
+
+# print mode is single-shot: a background task the run spawned is cancelled at the end, and the answer prints once;
+# --wait-async (async.printWake) waits for it and wakes the session with its result
+t0 = time.time()
+rc, out, err, all_, es = run("task", 'call:task:{"context":"c","tasks":[{"task":"slow:6:sub done"}]}')
+answers = [e for e in es if e["type"] == "message" and e["message"]["role"] == "assistant" and e["message"].get("stopReason") == "stop"]
+if rc != 0 or "Tool said: Spawned agent" not in out or len(answers) != 1 or time.time() - t0 > 5:
+    fail(f"task: rc={rc} {len(answers)} answers in {time.time() - t0:.1f}s out={out!r}")
+rc, out, err, all_, es = run("taskwait", 'call:task:{"context":"c","tasks":[{"task":"slow:1:sub done"}]}', extra=("--wait-async",))
+if rc != 0 or "Spawned agent" in out or not any(e.get("customType") == "async-result" for e in all_):
+    fail(f"task --wait-async: rc={rc} out={out!r}")
 print("exit records ok")

@@ -1018,6 +1018,8 @@ if python3 -c 'import pty' 2>/dev/null; then
     # quieter auto-retries: the retry row names the reason, the failed attempt's error stays out of the transcript (omp 5ad164a69e)
     mkdir -p "$T/retry_quiet" && check "tui quiet retry"  "retry quiet ok"  python3 -I "$ROOT/tests/e2e/retry_quiet_tui.py" "$B" "$T/retry_quiet"
     check "tui fs stall"  "fs stall ok"  python3 -I "$ROOT/tests/e2e/fs_stall_tui.py" "$B" "$T/fs_stall"
+    # quit lines (omp shutdown / postmortem): Closing session…, Resume this session with; SIGTERM's recovery hints
+    check "tui quit"  "quit tui ok"  python3 -I "$ROOT/tests/e2e/quit_tui.py" "$B" "$T/quit_tui"
 fi
 # exit diagnostics (omp exit-diagnostics.ts, postmortem.ts): tool_execution_start markers, session_exit on a normal end,
 # SIGTERM (exit 143, recovery hints, pending tool calls, interrupted turn) and SIGINT
