@@ -159,10 +159,38 @@ static void ui_apply_event(void *ud) {
                 (str_eq(src, "assistant_stop_error") || str_eq(src, "assistant_stop_aborted")))
                 vec_push(&u->synthetic_cards, v);
         }
+        /* #handleToolExecutionEnd: a failed todo call warns, its text sanitized and flattened (previewLine, LINE) */
+        char *todo_warning = NULL;
+        if (e->type == AGENT_EV_TOOL_END && e->is_error && str_eq(e->name, "todo")) {
+            const json_t *b;
+            const char *txt = NULL;
+            json_arr_foreach(json_get_arr(e->result, "content"), i, b) if (!txt && str_eq(json_get_str(b, "type"), "text")) txt = json_get_str(b, "text");
+            char *detail = NULL;
+            if (txt) {
+                char *san = tc_sanitize_line(txt);
+                sb_t f = SB_INIT; /* flattenLine: whitespace runs to one space, trimmed */
+                for (const char *q = san; *q;) {
+                    if (isspace((unsigned char)*q)) {
+                        while (isspace((unsigned char)*q)) q++;
+                        if (f.len && *q) sb_putc(&f, ' ');
+                    } else sb_putc(&f, *q++);
+                }
+                detail = tui_truncate_to_width(sb_cstr(&f), 110, NULL);
+                sb_free(&f);
+                free(san);
+            }
+            todo_warning = detail && *detail ? xasprintf("Todo update failed: %s", detail)
+                                             : xstrdup("Todo update failed. Progress may be stale until todo succeeds.");
+            free(detail);
+        }
         toolcard_result(u, v, e->id, e->result, e->type != AGENT_EV_TOOL_END, e->is_error);
         e->result = NULL;
         if (e->type == AGENT_EV_TOOL_END) hmap_del(&u->tools, e->id);
         if (e->type == AGENT_EV_TOOL_END) ui_signals_tool_end(e->id, e->name);
+        if (todo_warning) {
+            add_activity_warning(u, todo_warning);
+            free(todo_warning);
+        }
         if (pres) maybe_plan_approval(u, e->name, pres, e->is_error);
         json_free(pres);
         break;

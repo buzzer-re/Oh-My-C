@@ -1572,6 +1572,15 @@ void add_notice(ui_t *u, const char *level, const char *text) {
     add_view(u, v);
 }
 
+/* showWarning(…, {hideWithToolActivity: true}): a warning display.hideToolActivity hides with the tool cards */
+void add_activity_warning(ui_t *u, const char *text) {
+    msgview_t *v = mv_new(MV_NOTICE);
+    v->level = "warning";
+    v->text = xstrdup(text);
+    v->activity = true;
+    add_view(u, v);
+}
+
 /* ---------------------------------------------------------------------- */
 /* pinned error banner                                                     */
 /* ---------------------------------------------------------------------- */

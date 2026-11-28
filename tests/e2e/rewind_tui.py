@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Esc Esc / /branch rewinds by branching into a new session file (omp c1ae78e924): two prompts under a pty, /branch,
 Up and Enter on the last prompt; the old session file stays unchanged, a new one holds only the first turn, the draft is the
-picked prompt and the notice says "Rewound 1 turn in a new session". A pick while a turn runs stops it first.
+picked prompt and the notice says "Rewound 1 turn in a new session". A pick while a turn runs stops it first. Also: a failed todo call shows omp's "Todo update failed" warning.
 usage: rewind_tui.py <omc> <scratch dir>   prints "rewind tui ok" or the first failing step"""
 import glob, json, os, re, pty, select, signal, struct, fcntl, sys, termios, time
 NOPRED = os.path.join(os.path.dirname(os.path.abspath(__file__)), "no-predictions.yml")  # composer.predictions off
@@ -137,6 +137,14 @@ try:
     os.write(fd, b"\r")
     if not wait_out("in a new session", 15, mark):
         fail("busy rewind", out[mark:][-600:])
+    # a failed todo call warns under the card (event-controller "Todo update failed")
+    pump(1.0)
+    os.write(fd, b"\x03")  # the rewind left the picked prompt in the draft: clear it
+    pump(0.5)
+    mark = len(out)
+    send('call:todo:{"ops":[{"list":[]}]}')
+    if not wait_out("Warning: Todo update failed: ", 15, mark):
+        fail("todo warning", out[mark:][-600:])
     print("rewind tui ok")
 finally:
     try:

@@ -1,5 +1,6 @@
 /* tc_shell.c - bash tool card (port of omp tools/bash.ts createShellRenderer). */
 #include "ui/tools/tc.h"
+#include "tui/components.h"
 #include "core/fs.h"
 #include "tools/jobtext.h"
 #include "tui/symbols.h"
@@ -664,6 +665,7 @@ void tc_render_bang(const tc_bang_t *b, int width, strvec_t *out) {
      * (leading blank, muted rows, 20-row tail while collapsed), the status footer and the run's state set
      * into the bottom border */
     tui_tc_t key = b->exclude ? TUI_TC_DIM : b->python ? TUI_TC_PYTHON_MODE : TUI_TC_BASH_MODE;
+    int pad = tui_padding_x(1); /* exec-run.ts: terminalPaddingX(), tui.tight drops it (omp dd598b052d) */
     strvec_push_own(out, frame_rule(key, width, NULL));
     char *hdr = NULL, *bold = NULL, *head = NULL;
     strvec_t lines = {0};
@@ -676,7 +678,7 @@ void tc_render_bang(const tc_bang_t *b, int width, strvec_t *out) {
         tui_highlight_code(b->command ? b->command : "", "python", tui_theme(), &code);
         for (size_t i = 0; i < code.n; i++) {
             char *l = xasprintf("%s%s%s", i ? head : bold, i ? "" : " ", code.v[i]);
-            tc_push_wrapped(&lines, l, MAX(1, width - 2));
+            tc_push_wrapped(&lines, l, MAX(1, width - 2 * pad));
             free(l);
         }
         strvec_free(&code);
@@ -684,7 +686,7 @@ void tc_render_bang(const tc_bang_t *b, int width, strvec_t *out) {
         hdr = xasprintf("$ %s", b->command ? b->command : "");
         bold = tc_bold(hdr);
         head = tc_fg(key, bold);
-        tc_push_wrapped(&lines, head, MAX(1, width - 2));
+        tc_push_wrapped(&lines, head, MAX(1, width - 2 * pad));
     }
     size_t hidden = 0;
     if (b->output && *b->output) {
@@ -701,7 +703,7 @@ void tc_render_bang(const tc_bang_t *b, int width, strvec_t *out) {
         strvec_t rows = {0};
         for (size_t i = 0; i < raw.n; i++) {
             char *m = tc_fg(TUI_TC_MUTED, raw.v[i]);
-            tc_push_wrapped(&rows, m, MAX(1, width - 2));
+            tc_push_wrapped(&rows, m, MAX(1, width - 2 * pad));
             free(m);
         }
         size_t first = !b->expanded && rows.n > BANG_PREVIEW_LINES ? rows.n - BANG_PREVIEW_LINES : 0;
@@ -735,7 +737,7 @@ void tc_render_bang(const tc_bang_t *b, int width, strvec_t *out) {
             free(t);
         }
     }
-    for (size_t i = 0; i < lines.n; i++) strvec_push_own(out, *lines.v[i] ? xasprintf(" %s", lines.v[i]) : xstrdup(""));
+    for (size_t i = 0; i < lines.n; i++) strvec_push_own(out, *lines.v[i] ? xasprintf("%*s%s", pad, "", lines.v[i]) : xstrdup(""));
     strvec_push_own(out, frame_rule(key, width, label));
     free(label);
     strvec_free(&lines);
