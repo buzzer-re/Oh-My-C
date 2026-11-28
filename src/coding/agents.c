@@ -1357,9 +1357,12 @@ static void owed_job_reply(const char *agent, const char *owner) {
 /* the records agents_take_messages can take back out of a session's queues: a peer's message, never a parent steer */
 static bool is_irc_record(const json_t *m) { return str_eq(json_get_str(m, "customType"), "irc") && json_get_obj(m, "details"); }
 
+/* IrcBridge.hasInterrupts: anything queued but a progress note or a peer's broadcast leg. Only the main agent
+ * broadcasts and every subagent descends from it, so a queued broadcast leg is always an ancestor's and interrupts
+ * (omp fbeb50d3ae). */
 static bool irc_record_direct(const json_t *m) {
     const json_t *d = json_get_obj(m, "details");
-    return !json_get_bool(d, "broadcast", false) && !json_get_bool(d, "progress", false);
+    return !json_get_bool(d, "progress", false);
 }
 
 static json_t *irc_row(const char *id, const char *from, const char *to, const char *body, int64_t ts, irc_flags_t fl) {
@@ -1391,11 +1394,31 @@ static bool from_descendant_locked(const char *from, const char *to) {
     return r;
 }
 
+/* the recipient's ancestor sent it: `to`'s parent, grandparent, and so on reach `from` */
+static bool from_ancestor_locked(const char *from, const char *to) {
+    strvec_t seen = {0};
+    bool r = false;
+    aref_t *x = find_locked(to);
+    for (const char *id = x ? x->parent_id : NULL; id && !strvec_contains(&seen, id); id = (x = find_locked(id)) ? x->parent_id : NULL) {
+        if (str_eq(id, from)) {
+            r = true;
+            break;
+        }
+        strvec_push(&seen, id);
+    }
+    strvec_free(&seen);
+    return r;
+}
+
 /* deliver one message; caller does not hold g_mu. *outcome NULL on failure, with *err (owned, if asked) the reason. */
 static void deliver(const char *from, const char *to, const char *body, irc_flags_t fl, const char **outcome, char **err) {
-    bool quiet = fl.broadcast || fl.progress;
     int64_t ts = now_ms();
     pthread_mutex_lock(&g_mu);
+    /* a progress note, or a broadcast leg from a peer rather than the recipient's ancestor, asks nothing of the
+     * recipient: a busy one reads it at its next step boundary. An ancestor's broadcast interrupts (ends a `wait`) but
+     * stays a peer message, answered in its own turn, so it never replaces a finished report (omp fbeb50d3ae,
+     * 353a54c32c) */
+    bool quiet = fl.progress || (fl.broadcast && !from_ancestor_locked(from, to));
     aref_t *r = find_locked(to);
     if (!r || !r->app || r->gone || r->killed) {
         bool known = r != NULL;
@@ -1510,8 +1533,8 @@ static void deliver(const char *from, const char *to, const char *body, irc_flag
     w->ref = r;
     w->from = xstrdup(from);
     /* relays, broadcast legs and progress notes draw no automatic answer */
-    w->relay = !fl.wake_relay && !quiet;
-    w->to_spawner = !quiet && !fl.wake_relay && str_eq(from, spawner_id);
+    w->relay = !fl.wake_relay && !fl.broadcast && !fl.progress;
+    w->to_spawner = w->relay && str_eq(from, spawner_id);
     w->text = render_irc(from, body, NULL, fl.progress, false, w->relay);
     r->running = true; /* claimed before the job thread starts */
     char *id = xstrdup(r->id);
@@ -1678,8 +1701,8 @@ bool agents_wait_hand_off(tool_env_t *env) {
         irc_flags_t fl = {.wake_relay = json_get_bool(row, "wakeRelay", false),
                           .broadcast = json_get_bool(row, "broadcast", false),
                           .progress = json_get_bool(row, "progress", false)};
-        bool quiet = fl.broadcast || fl.progress;
         pthread_mutex_lock(&g_mu);
+        bool quiet = fl.progress || (fl.broadcast && !from_ancestor_locked(from, self));
         bool from_parent = parent && str_eq(from, parent);
         bool peer = parent && (fl.broadcast || (!from_parent && !from_descendant_locked(from, self)));
         pthread_mutex_unlock(&g_mu);

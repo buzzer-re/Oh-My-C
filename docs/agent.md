@@ -638,8 +638,11 @@ tools are exclusive and mountable as bash tool commands.
   job and the result is delivered automatically. Otherwise the call blocks.
 - **Peer messaging**: subagents stay alive and idle after their run. `write agent://<id>` (or
   `agent://all`, main agent only) sends a message, an idle agent wakes to answer, and `wait` collects replies.
-  `agent://<id>?progress` is an interim note. Broadcast legs and progress notes ask nothing, so they queue as asides
-  (`agent_aside`) for the next step boundary: they never end a `wait` or interrupt bash. A direct message ends a wait, whose
+  `agent://<id>?progress` is an interim note. Progress notes, and broadcast legs from a peer rather than the recipient's
+  ancestor, ask nothing, so they queue as asides (`agent_aside`) for the next step boundary: they never end a `wait` or
+  interrupt bash. A broadcast from the recipient's ancestor (the main agent, the only broadcaster) interrupts: it ends a
+  `wait` and steers a busy subagent, still as a peer message answered in its own turn (never replacing a finished
+  report), and draws no automatic relay. A direct message ends a wait, whose
   result carries every queued message (`details.waited`).
 - **`wait`** (`tools/write_bash.c`, port of `tools/wait.ts`): with nothing new it returns after a window that climbs 5s, 10s,
   30s, 1m, 4m (inside a 5-minute prompt cache) across back-to-back idle waits, restarting after news or a 60 s gap; a
