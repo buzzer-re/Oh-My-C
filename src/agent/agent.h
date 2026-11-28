@@ -192,6 +192,8 @@ struct agent {
     VEC(agent_tool_t *) tools;
     VEC(agent_tool_t *) all_tools; /* includes hidden tools */
     bool tool_commands; /* tool commands run inside `bash` (tools.commands on, bash active; set by tools_finalize) */
+    bool restrict_tools; /* restrictToolNames (--no-tools): tools are exactly the explicit list; no tool commands or
+                          * special tools */
     VEC(struct { agent_listener_fn fn; void *ud; }) listeners;
     agent_hooks_t hooks;
     ai_stream_opts_t base_opts;  /* template options (headers, session id, ...) */

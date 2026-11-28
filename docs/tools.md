@@ -14,7 +14,9 @@ plan proposals, UI `ask`). Per-tool completeness is tracked in [status.md](statu
   `grep.enabled`, `astGrep.enabled` (off), `astEdit.enabled`, `web_search.enabled`, `ask.enabled`
   (needs a UI), `find.enabled` (`auto` follows the judge role: on when it resolves first to a native judgment backend),
   `wait` (needs jobs), and `task` (depth below `task.maxRecursionDepth`). `--tools a,b` restricts
-  the set, and `--no-tools` removes it.
+  the set. `--no-tools` makes a restricted session (omp's `restrictToolNames`): exactly the built-ins `--tools`
+  names (none without it), no MCP, LSP, memory, auto-learn, think or generate_image tools, no tool commands or special
+  tools, no memory instructions or consolidation, no goal or plan mode, and subagents inherit the restriction.
 - `install_agent()` (`coding/app.c`) adds the session-level tools: `lsp`, `debug`,
   `checkpoint`/`rewind`, `goal`, `learn`/`manage_skill`, MCP tools, and host tools.
 - `tools_finalize()` sorts tools into omp's canonical `BUILTIN_TOOLS` order and mounts

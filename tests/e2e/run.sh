@@ -326,6 +326,13 @@ print("steps schema %s, step 2 %s, report %s" % ("steps" in json.dumps(task), s2
 check "task or steps"  'Task 1 takes `task` or `steps`, not both.'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
 "$B" --model mock/mock-1 --no-session -p 'call:task:{"context":"c","tasks":[]}' >/dev/null 2>&1 </dev/null
 check "task empty batch" 'Missing `tasks`. Provide at least one task item with `task`.'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
+# --no-tools is a restricted session: exactly the built-ins --tools names, no goal mode (omp 8f6cd5955d)
+TOOLNAMES='import json,sys; r=[json.loads(l) for l in open(sys.argv[1])]; print(",".join(t["function"]["name"] for t in (r[-1].get("tools") or [])) or "none")'
+timeout 60 "$B" --model mock/mock-1 --no-session --no-tools --tools read,bash -p 'say:x' </dev/null >/dev/null 2>&1
+check "no-tools tools"  "read,bash"  python3 -I -c "$TOOLNAMES" "$T/req.jsonl"
+timeout 60 "$B" --model mock/mock-1 --no-session --no-tools -p 'say:x' </dev/null >/dev/null 2>&1
+check "no-tools none"   "none"  python3 -I -c "$TOOLNAMES" "$T/req.jsonl"
+check "no-tools goal"   "Goal mode is unavailable in a --no-tools session."  bash -c "printf '%s\n' '{\"id\":\"1\",\"type\":\"goal\",\"op\":\"create\",\"objective\":\"x\"}' | timeout 20 '$B' --mode rpc --model mock/mock-1 --no-session --no-tools 2>/dev/null"
 # a JSON-string `tasks` is promoted to an array before validation; any other string is a type error (omp 5bac5cef1e)
 timeout 60 "$B" --model mock/mock-1 --no-session -p 'call:task:{"context":"c","tasks":"[{\"task\":\"a\",\"steps\":[\"x\"]}]"}' >/dev/null 2>&1 </dev/null
 check "task string tasks" 'Task 1 takes `task` or `steps`, not both.'  python3 -I -c "$LASTMSG" "$T/req.jsonl"

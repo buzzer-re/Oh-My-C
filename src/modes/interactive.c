@@ -2836,6 +2836,8 @@ static bool handle_command_inner(ui_t *u, const char *line) {
             add_notice(u, "info", "Plan mode disabled.");
         } else if (!settings_bool("plan.enabled", true)) {
             add_notice(u, "warning", "Plan mode is disabled. Enable it in settings (plan.enabled).");
+        } else if (a->opts.no_tools) { /* plan mode ends by `propose`, which a --no-tools session does not register */
+            add_notice(u, "warning", "Plan mode is unavailable in a --no-tools session.");
         } else {
             app_enter_plan_mode(a, NULL, true);
             char *m = xasprintf("Plan mode enabled. Plan file: %s", a->plan_file);
@@ -3853,7 +3855,9 @@ int run_interactive_mode(app_t *a, const char *initial) {
     /* replay resumed history */
     ui_chat_rebuild(&u);
     if (json_len(a->session->entries)) ui_plan_restore(&u);
-    if (!a->plan_mode && !a->plan_yolo_target && app_plan_should_start(a)) { /* #applyPlanModeDefault */
+    if (!a->plan_mode && !a->plan_yolo_target && app_plan_should_start(a) && a->opts.no_tools) /* #enterPlanMode refuses */
+        add_notice(&u, "warning", "Plan mode is unavailable in a --no-tools session.");
+    else if (!a->plan_mode && !a->plan_yolo_target && app_plan_should_start(a)) { /* #applyPlanModeDefault */
         app_enter_plan_mode(a, NULL, true);
         char *m = xasprintf("Plan mode enabled. Plan file: %s", a->plan_file);
         add_notice(&u, "info", m);

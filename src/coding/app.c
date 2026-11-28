@@ -1977,7 +1977,11 @@ static void install_agent(app_t *a) {
     /* intentTracingActive: an explicit tools.intentTracing (any layer or PI_INTENT_TRACING) wins; unset, the host decides */
     if (settings_configured("tools.intentTracing")) agent_set_intent_tracing(settings_bool("tools.intentTracing", true));
     else agent_reset_intent_tracing();
-    if (!a->opts.no_tools) tools_register_builtin(ag, a->env, a->opts.tools);
+    /* --no-tools is a restricted session (restrictToolNames, omp 8f6cd5955d): only the built-ins named by --tools; no
+     * MCP, LSP, custom, memory or auto-learn tools, tool commands or special tools, and subagents inherit it */
+    bool restricted = a->opts.no_tools;
+    ag->restrict_tools = restricted;
+    if (!restricted || a->opts.tools) tools_register_builtin(ag, a->env, a->opts.tools);
     if (a->mcp && a->opts.subagent) { /* subagents share the parent's connections, each with its own view */
         free(ag->mcp_scope);
         ag->mcp_scope = xstrdup(ag->session_id);
@@ -2000,16 +2004,16 @@ static void install_agent(app_t *a) {
         }
     }
     /* checkpoint/rewind: off by default (checkpoint.enabled); top-level sessions or explicit lists; paired */
-    if (!a->opts.no_tools && settings_bool("checkpoint.enabled", false) &&
+    if ((!restricted || a->opts.tools) && settings_bool("checkpoint.enabled", false) &&
         (a->opts.tools ? strvec_contains(a->opts.tools, "checkpoint") || strvec_contains(a->opts.tools, "rewind")
                        : !a->opts.subagent))
         add_checkpoint_tools(a, ag);
     /* github: discoverable; only with the gh CLI on PATH and github.enabled (tools/index.ts) */
-    if (!a->opts.no_tools && settings_bool("github.enabled", false) && (!a->opts.tools || strvec_contains(a->opts.tools, "github"))) {
+    if ((!restricted || a->opts.tools) && settings_bool("github.enabled", false) && (!a->opts.tools || strvec_contains(a->opts.tools, "github"))) {
         agent_tool_t *gt = tool_github_new(a->env);
         if (gt) agent_add_tool(ag, gt);
     }
-    if (!a->opts.no_tools && settings_bool("debug.enabled", true) && (!a->opts.tools || strvec_contains(a->opts.tools, "debug"))) {
+    if ((!restricted || a->opts.tools) && settings_bool("debug.enabled", true) && (!a->opts.tools || strvec_contains(a->opts.tools, "debug"))) {
         if (!a->dap) a->dap = dap_manager_new(a->cwd);
         agent_add_tool(ag, tool_debug_new(a->env, a->dap));
     }
@@ -2051,7 +2055,7 @@ void app_rebuild_system_prompt(app_t *a) {
     json_t *mounted = toolcmd_entries(a->agent);
     /* sdk.ts appendParts: memory backend instructions, then auto-learn guidance (driven by the tools present) */
     sb_t gen = SB_INIT;
-    char *mem = memory_instructions(a);
+    char *mem = a->opts.no_tools ? NULL : memory_instructions(a); /* --no-tools: no memory backend */
     char *al = autolearn_instructions(a->agent);
     if (mem) sb_append(&gen, mem);
     if (al) sb_appendf(&gen, "%s%s", gen.len ? "\n\n" : "", al);
@@ -2087,10 +2091,10 @@ void app_rebuild_system_prompt(app_t *a) {
                            .tool_labels = labels,
                            .mounted_commands = mounted,
                            .tool_command_docs = tc_docs,
-                           .auto_qa = !a->opts.tools && toolcmd_autoqa_enabled(),
+                           .auto_qa = !a->opts.tools && !a->opts.no_tools && toolcmd_autoqa_enabled(),
                            .tool_refs = refs,
                            .delegation_bias = model_delegation_bias(a->model),
-                           .irc_enabled = !a->opts.tools && agent_find_tool(a->agent, "task") != NULL,
+                           .irc_enabled = !a->opts.tools && !a->opts.no_tools && agent_find_tool(a->agent, "task") != NULL,
                            .generated_append = sb_cstr(&gen),
                            .tui_transcript = a->opts.has_ui && !a->opts.subagent};
     json_t *blocks = build_system_prompt(&so);
@@ -4531,6 +4535,7 @@ app_t *app_subagent_new_at(app_t *parent, const char *agent_name, const char *mo
     json_t *tl = json_get_arr(def, "tools"), *tn;
     json_arr_foreach(tl, i, tn) if (json_is_str(tn)) strvec_push(&tools, json_sv(tn));
     if (tools.n) o.tools = &tools;
+    o.no_tools = parent->opts.no_tools; /* restrictToolNames: subagents inherit the restriction */
     o.no_session = true;
     o.subagent = true;
     o.auto_approve = parent->opts.auto_approve;

@@ -800,6 +800,8 @@ int app_plan_restore_from_session(app_t *a) {
             json_set_str(n, "type", "mode_change");
             json_set_str(n, "mode", "none");
             session_append_entry(a->session, n);
+        } else if (str_eq(mode, "plan") && a->opts.no_tools) { /* #enterPlanMode's --no-tools refusal (omp 8f6cd5955d) */
+            app_notice(a, "warning", "Plan mode is unavailable in a --no-tools session.");
         } else if (str_eq(mode, "plan")) {
             const json_t *data = json_get(last, "data");
             const char *pf = json_get_str(data, "planFilePath");

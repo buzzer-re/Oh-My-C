@@ -1656,7 +1656,7 @@ static void *startup_thread(void *p) {
 void memory_start(struct app *a) {
     if (!a->memory || a->memory->th_running) return;
     if (!backend_is("local")) return;
-    if (a->opts.subagent) return;
+    if (a->opts.subagent || a->opts.no_tools) return; /* --no-tools: memory is neither recalled nor saved */
     if (!app_session_path(a)) return;
     char *state = memory_state_path(omc_agent_dir());
     char *err = NULL;

@@ -297,8 +297,16 @@ static void set_objective(goal_t *g, const char *objective, int64_t budget) {
     g->prev_activity = NULL;
 }
 
+/* goal mode runs through the `goal` tool, which a --no-tools session does not register (omp 8f6cd5955d) */
+static bool goal_restricted(app_t *a, char **err) {
+    if (!a->opts.no_tools) return false;
+    *err = xstrdup("Goal mode is unavailable in a --no-tools session.");
+    return true;
+}
+
 int app_goal_create(app_t *a, const char *objective, int64_t budget, char **err) {
     goal_t *g = G(a);
+    if (goal_restricted(a, err)) return -1;
     char *t = str_trim(objective ? objective : "");
     bool empty = !*t;
     free(t);
@@ -349,6 +357,7 @@ int app_goal_replace(app_t *a, const char *objective, int64_t budget, char **err
 
 int app_goal_resume(app_t *a, char **err) {
     goal_t *g = G(a);
+    if (goal_restricted(a, err)) return -1;
     if (!g->present) {
         *err = xstrdup("No paused goal.");
         return -1;
@@ -629,7 +638,8 @@ void app_goal_restore(app_t *a) {
     free(g->objective);
     free(g->prev_activity);
     memset(g, 0, sizeof(*g));
-    if (!a->session || !a->session->leaf_id) {
+    /* a --no-tools session cannot run the goal: it stays journaled for a session that can */
+    if (!a->session || !a->session->leaf_id || a->opts.no_tools) {
         sync_tool(a);
         return;
     }
