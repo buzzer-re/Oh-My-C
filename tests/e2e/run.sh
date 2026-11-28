@@ -1019,6 +1019,9 @@ if python3 -c 'import pty' 2>/dev/null; then
     mkdir -p "$T/retry_quiet" && check "tui quiet retry"  "retry quiet ok"  python3 -I "$ROOT/tests/e2e/retry_quiet_tui.py" "$B" "$T/retry_quiet"
     check "tui fs stall"  "fs stall ok"  python3 -I "$ROOT/tests/e2e/fs_stall_tui.py" "$B" "$T/fs_stall"
 fi
+# exit diagnostics (omp exit-diagnostics.ts, postmortem.ts): tool_execution_start markers, session_exit on a normal end,
+# SIGTERM (exit 143, recovery hints, pending tool calls, interrupted turn) and SIGINT
+check "exit records"   "exit records ok"  python3 -I "$ROOT/tests/e2e/exit_records.py" "$B" "$T/exit_records"
 check "acp file cmd"   "stop end_turn"  python3 -I "$ROOT/tests/e2e/acp_client.py" "$B" "/init"
 grep -q "synthesize findings into one AGENTS.md" "$T/req.jsonl" && echo "   ok  acp /init expanded" || { echo "   FAIL acp /init expanded"; fail=1; }
 mkdir -p .omc/commands

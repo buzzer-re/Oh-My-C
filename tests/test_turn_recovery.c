@@ -247,9 +247,60 @@ static void restore_jobs(void) {
     json_free(b);
 }
 
+/* collectPendingToolCalls / summarizeToolArguments (the session_exit record's pendingToolCalls, the start marker's args) */
+static void exit_pending(void) {
+    json_t *b = json_parse_str(
+        "["
+        "{\"type\":\"message\",\"message\":{\"role\":\"assistant\",\"timestamp\":5,\"content\":["
+        "{\"type\":\"toolCall\",\"id\":\"old\",\"name\":\"read\",\"arguments\":{\"path\":\"a\"}}]}},"
+        "{\"type\":\"message\",\"message\":{\"role\":\"assistant\",\"timestamp\":7,\"content\":["
+        "{\"type\":\"toolCall\",\"id\":\"c1\",\"name\":\"bash\",\"arguments\":{\"command\":\"sleep 9\",\"timeout\":3}},"
+        "{\"type\":\"toolCall\",\"id\":\"c2\",\"name\":\"read\",\"arguments\":{\"path\":\"b\"}},"
+        "{\"type\":\"toolCall\",\"name\":\"grep\"}]}},"
+        "{\"type\":\"custom\",\"customType\":\"tool_execution_start\",\"timestamp\":\"2026-11-20T10:00:01.000Z\","
+        "\"data\":{\"toolCallId\":\"c1\",\"toolName\":\"bash\",\"startedAt\":\"2026-11-20T10:00:00.000Z\","
+        "\"args\":{\"command\":\"sleep 9\"},\"intent\":\"Waiting\"}},"
+        "{\"type\":\"custom\",\"customType\":\"tool_execution_start\",\"timestamp\":\"2026-11-20T10:00:02.000Z\","
+        "\"data\":{\"toolCallId\":\"c2\",\"toolName\":\"read\"}},"
+        "{\"type\":\"custom\",\"customType\":\"tool_execution_start\",\"timestamp\":\"2026-11-20T10:00:03.000Z\","
+        "\"data\":{\"toolCallId\":\"x9\",\"toolName\":\"edit\",\"args\":{\"path\":\"p\",\"edits\":[]}}},"
+        "{\"type\":\"message\",\"message\":{\"role\":\"toolResult\",\"toolCallId\":\"c2\",\"toolName\":\"read\",\"content\":[]}}"
+        "]");
+    size_t n = json_len(b);
+    json_t *ents[16];
+    for (size_t i = 0; i < n; i++) ents[i] = json_at(b, i);
+    json_t *p = restore_pending_tool_calls(ents, n);
+    char *s = json_dump(p, 0);
+    const char *want = "[{\"toolName\":\"bash\",\"assistantTimestamp\":7,\"toolCallId\":\"c1\",\"args\":{\"command\":\"sleep 9\","
+                       "\"timeout\":3},\"startedAt\":\"2026-11-20T10:00:00.000Z\",\"intent\":\"Waiting\"},"
+                       "{\"toolName\":\"grep\",\"assistantTimestamp\":7},"
+                       "{\"toolCallId\":\"x9\",\"toolName\":\"edit\",\"args\":{\"path\":\"p\"},\"startedAt\":\"2026-11-20T10:00:03.000Z\"}]";
+    CHECK(!strcmp(s, want));
+    if (strcmp(s, want)) fprintf(stderr, "pending: %s\n", s);
+    free(s);
+    json_free(p);
+    json_free(b);
+    /* summarizeToolArguments: command/path only, 200 UTF-16 units and an ellipsis; nothing without either */
+    char big[512] = "";
+    for (int i = 0; i < 99; i++) strcat(big, "ab");
+    strcat(big, "c\xf0\x9f\x98\x80tail"); /* 199 units, then a pair the cut would split */
+    json_t *args = json_obj();
+    json_set_str(args, "command", big);
+    json_set_str(args, "path", "");
+    json_set_int(args, "timeout", 5);
+    json_t *sum = restore_summarize_args(args);
+    const char *c = json_get_str(sum, "command");
+    CHECK(c && strlen(c) == 199 + 3 && !strcmp(c + 199, "\xe2\x80\xa6") && !json_get(sum, "path"));
+    json_free(sum);
+    json_set_str(args, "command", "");
+    CHECK(restore_summarize_args(args) == NULL);
+    json_free(args);
+}
+
 int main(void) {
     restore_tails();
     restore_jobs();
+    exit_pending();
     /* isUnexpectedSocketCloseMessage */
     CHECK(aie_socket_close_text(SOCK));
     CHECK(aie_socket_close_text("The socket connection closed unexpectedly"));

@@ -270,6 +270,17 @@ assistant message, and then the whole session is written at once.
 - **`system-prompt-digest`** custom entry (omp `recordReplyPrompt`): before a primary reply with output joins the
   branch, the digest of the prompt it was produced under (the request's system prompt blocks chained through Zig's
   wyhash, seeded with the block count, as hex), unless it is already the branch's newest record.
+- **Exit diagnostics** (`coding/restore.c`, omp `session/exit-diagnostics.ts`): every `tool_execution_start` event
+  appends a `tool_execution_start` custom entry before the tool runs (`{toolCallId, toolName, startedAt, args?, intent?}`,
+  `args` only the `command` / `path` arguments, each cut at 200 UTF-16 units plus `…`), so the result follows it on the
+  branch. When an app is torn down (`app_free`: a normal end, kind `normal`, reason `dispose`; a running subagent its
+  top-level session's teardown cut off, `exit` / `process_exit`) or a termination signal ends the process
+  (`coding/postmortem.c`: every live session, `sigterm` / `sighup` / `sigint`, kind `signal`), a `session_exit` custom
+  entry `{reason, kind, recordedAt, pendingToolCalls?}` closes the current branch, once per app and before the turn is
+  stopped, so the aborted results follow it. `pendingToolCalls` is omp's collectPendingToolCalls (the last assistant's
+  calls without results, merged with their start markers, in omp's key order). Nothing is written without an
+  assistant message or a pending call, or for a session another running process holds the lease of. A fatal signal
+  (omp's uncaught exception, kind `fatal`) records nothing: the crash handler cannot append async-signal-safely.
 - **Model on resume** (startup and session switches, omp's getRestorableSessionModels + resolveSessionModelSelector):
   the model of the last `model_change` on the branch when its role is not `default` or `fallback` (a `/switch` pick,
   the plan model, a cycled role), then the default role's (legacy sessions: the newest assistant message's model);

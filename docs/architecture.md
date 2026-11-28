@@ -105,7 +105,9 @@ The full rules are in [CONVENTIONS.md](CONVENTIONS.md). In short:
   unless `OMC_LOG=<file>` is set, and `OMC_DEBUG=1` adds debug lines. A fatal signal (SIGSEGV, SIGBUS, SIGILL,
   SIGFPE, SIGABRT) restores the terminal, writes the faulting thread's backtrace to stderr and to
   `<agent dir>/crash-<pid>.log`, then re-raises (core dump where enabled); `OMC_NO_CRASH_HANDLER=1` leaves the
-  default handlers (sanitizers, debuggers). `die()` is reserved for
+  default handlers (sanitizers, debuggers); it records no `session_exit` (nothing async-signal-safe can append one).
+  SIGTERM / SIGHUP / SIGINT end headless modes through `coding/postmortem.c` (omp `postmortem.ts`: each live session's
+  exit record, the recovery hints, exit 128 + the signal; see [modes.md](modes.md)). `die()` is reserved for
   programming errors and OOM.
 
 ## Process-wide vs per-session state
@@ -200,6 +202,7 @@ usually because Bun, npm packages or Rust crates provide it in omp.
 | `coding/discovery.c` | `coding-agent/src/discovery/*`, `capability/*`, `system-prompt.ts` |
 | `coding/plugins.c` | `discovery/{claude-plugins,agent-plugins}.ts` |
 | `coding/ttsr.c` | `session/ttsr-coordinator.ts`, `ttsr-outputs.ts` |
+| `coding/restore.c`, `postmortem.c` | `session/exit-diagnostics.ts`, `task/restore.ts` (not subagents), `pi-utils/postmortem.ts` |
 | `coding/goal.c` | `coding-agent/src/goals/*` |
 | `coding/advisor.c` | `coding-agent/src/advisor/*` |
 | `coding/memory.c`, `memstore.c` | `memory-backend/*`, `memories/*` (SQLite tables kept in a JSON file) |
