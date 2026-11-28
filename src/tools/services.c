@@ -1215,9 +1215,9 @@ void services_o2ctl(jobs_t *owner, const char *project, const strvec_t *argv, ch
     }
     if (str_eq(action, "add")) {
         if (rest != 2) {
-        o2ctl_usage("services add takes a service name and a pid or %job", out, err, code);
-        return;
-    }
+            o2ctl_usage("services add takes a service name and a pid or %job", out, err, code);
+            return;
+        }
         const char *name = argv->v[2];
         int64_t pid = o2ctl_target(argv->v[3], &fail);
         json_t *snap = NULL;
@@ -1233,9 +1233,9 @@ void services_o2ctl(jobs_t *owner, const char *project, const strvec_t *argv, ch
         free(output);
     } else if (str_eq(action, "ls")) {
         if (rest != 0) {
-        o2ctl_usage("services ls takes no arguments", out, err, code);
-        return;
-    }
+            o2ctl_usage("services ls takes no arguments", out, err, code);
+            return;
+        }
         json_t *units = services_list(project), *u;
         if (!json_len(units)) sb_append(&b, "No services\n");
         json_arr_foreach(units, i, u) {
@@ -1246,9 +1246,9 @@ void services_o2ctl(jobs_t *owner, const char *project, const strvec_t *argv, ch
         json_free(units);
     } else if (str_eq(action, "stop")) {
         if (rest != 1) {
-        o2ctl_usage("services stop takes a service name", out, err, code);
-        return;
-    }
+            o2ctl_usage("services stop takes a service name", out, err, code);
+            return;
+        }
         json_t *snap = NULL;
         if (services_stop(owner, project, argv->v[2], &snap, &fail) == 0) {
             char *st = services_status_line(snap);
