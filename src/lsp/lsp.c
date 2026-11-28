@@ -450,6 +450,42 @@ static bool typescript_speaks_lsp(const char *tsc, const char *cwd) {
     return speaks;
 }
 
+/* selectTypescriptServer: keep one TypeScript server (tsc --lsp needs a TypeScript 7 install) */
+static void select_typescript_server(json_t *servers, const char *cwd) {
+    json_t *native = json_get(servers, "typescript-native");
+    const char *tsc = native ? json_get_str(native, "resolvedCommand") : NULL;
+    if (!tsc) return;
+    if (typescript_speaks_lsp(tsc, cwd)) {
+        json_del(servers, "typescript-language-server");
+        return;
+    }
+    char *pkg = typescript_package_dir(tsc);
+    json_del(servers, "typescript-native");
+    json_t *server = json_get(servers, "typescript-language-server");
+    /* The choice above inspected the package behind `tsc`, but typescript-language-server loads
+     * `node_modules/typescript`. Alias layouts split the two (`typescript` -> `@typescript/typescript6`, an API-only
+     * package without tsserver.js, while `.bin/tsc` links `@typescript/old`), and the server then exits at initialize.
+     * `fallbackPath` applies only when the workspace TypeScript is unusable, so regular layouts keep it (omp 4f0912a8ca). */
+    if (server && pkg) {
+        json_t *io = json_get(server, "initOptions");
+        json_t *ts = json_is_obj(io) ? json_get(io, "tsserver") : NULL;
+        if (!(json_is_obj(ts) && json_get(ts, "fallbackPath"))) {
+            if (!json_is_obj(io)) {
+                io = json_obj();
+                json_set(server, "initOptions", io);
+            }
+            if (!json_is_obj(ts)) {
+                ts = json_obj();
+                json_set(io, "tsserver", ts);
+            }
+            char *fb = path_join3(pkg, "lib", "tsserver.js");
+            json_set_str(ts, "fallbackPath", fb);
+            free(fb);
+        }
+    }
+    free(pkg);
+}
+
 static json_t *load_config(const char *cwd, json_t **nested_out, json_t **unresolved_out) {
     size_t n;
     const char *d = embed_get("assets/lsp-servers.json", &n);
@@ -499,13 +535,7 @@ static json_t *load_config(const char *cwd, json_t **nested_out, json_t **unreso
         json_set(servers, k, c);
     }
     json_free(merged);
-    /* selectTypescriptServer: keep one TypeScript server (tsc --lsp needs a TypeScript 7 install) */
-    json_t *native = json_get(servers, "typescript-native");
-    if (native) {
-        const char *tsc = json_get_str(native, "resolvedCommand");
-        bool speaks = tsc && typescript_speaks_lsp(tsc, cwd);
-        json_del(servers, speaks ? "typescript-language-server" : "typescript-native");
-    }
+    select_typescript_server(servers, cwd);
     if (nested_out) *nested_out = nested;
     else json_free(nested);
     if (unresolved_out) *unresolved_out = unresolved;
@@ -588,12 +618,7 @@ static void activate_nested(lsp_manager_t *m, const char *path) {
     for (size_t i = 0; i < done.n; i++) json_del(m->nested, done.v[i]);
     strvec_free(&done);
     if (project) {
-        json_t *native = json_get(activated, "typescript-native");
-        if (native) {
-            const char *tsc = json_get_str(native, "resolvedCommand");
-            bool speaks = tsc && typescript_speaks_lsp(tsc, project);
-            json_del(activated, speaks ? "typescript-language-server" : "typescript-native");
-        }
+        select_typescript_server(activated, project);
         json_obj_foreach(activated, i, k, v) json_set(m->servers, k, json_clone(v));
     }
     free(project);

@@ -714,6 +714,18 @@ LSL_OUT=$(cd lsl && PATH="$ROOT/tests/e2e/bin-lsp:$PATH" timeout 30 "$B" --model
 check "lsp silent load" "Tool said: No hover information"  echo "$LSL_OUT"
 rm -f "$T/agent/config.yml"
 rm -rf lsl
+# an aliased TypeScript install (`.bin/tsc` links a package with tsserver.js) points typescript-language-server's
+# tsserver.fallbackPath at that package (omp 4f0912a8ca); the fake server logs initialize
+mkdir -p tsa/node_modules/@typescript/old/bin tsa/node_modules/@typescript/old/lib tsa/node_modules/.bin tsa/fakebin
+echo '{"name":"a"}' > tsa/package.json && echo '{"name":"@typescript/old"}' > tsa/node_modules/@typescript/old/package.json
+: > tsa/node_modules/@typescript/old/lib/tsserver.js && echo 'export const x = 1;' > tsa/a.ts
+printf '#!/bin/sh\nexit 0\n' > tsa/node_modules/@typescript/old/bin/tsc && chmod +x tsa/node_modules/@typescript/old/bin/tsc
+ln -s ../@typescript/old/bin/tsc tsa/node_modules/.bin/tsc && ln -s "$ROOT/tests/e2e/bin-lsp/rust-analyzer" tsa/fakebin/typescript-language-server
+printf 'lsp:\n  enabled: true\n' > "$T/agent/config.yml"
+(cd tsa && FAKE_LSP_LOG="$PWD/lsp.log" PATH="$PWD/fakebin:$PATH" timeout 30 "$B" --model mock/mock-1 --no-session -p "$(tc lsp '{"action":"symbols","file":"a.ts"}')" </dev/null >/dev/null 2>&1)
+check "lsp tsc fallback" '/tsa/node_modules/@typescript/old/lib/tsserver.js"}'  python3 -I -c 'import json,sys; [print(json.dumps(m["params"]["initializationOptions"]["tsserver"])) for m in map(json.loads, open(sys.argv[1])) if m.get("method")=="initialize"]' tsa/lsp.log
+rm -f "$T/agent/config.yml"
+rm -rf tsa
 # automatic session title (interactive only, like omp's autoTitle): fork side request returns a card title
 : > "$T/req.jsonl"
 check "print no title"  "0"  bash -c "env -u OMC_NO_TITLE '$B' --model mock/mock-1 -p 'bash:echo untitled' >/dev/null; grep -c '<title-request>' '$T/req.jsonl'"
