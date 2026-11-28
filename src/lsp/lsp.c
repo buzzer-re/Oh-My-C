@@ -2884,7 +2884,8 @@ static void notify_watched(lsp_manager_t *m, const strvec_t *uris, const int *ty
         for (size_t i = 0; i < uris->n; i++) {
             char *p = uri_to_path(uris->v[i]);
             char *rel = rel_to_cwd(p, c->root);
-            bool inside = !path_is_absolute(rel) && strncmp(rel, "..", 2) != 0;
+            /* `..name` is a child; only a `..` segment leaves the root (omp 9daa97f7e1) */
+            bool inside = !path_is_absolute(rel) && !(rel[0] == '.' && rel[1] == '.' && (!rel[2] || rel[2] == '/'));
             free(rel);
             free(p);
             if (!inside) continue;
