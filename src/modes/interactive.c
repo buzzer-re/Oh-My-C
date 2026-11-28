@@ -3246,8 +3246,9 @@ static void on_submit(tui_editor_t *ed, const char *text, void *ud) {
     json_t *attachments = ui_attach_take(u, t, &compacted);
     free(t);
     t = compacted;
-    /* `? <question>` is the /btw shortcut: it runs as the slash command it stands for (a bare `?` stays a prompt) */
-    if (t[0] == '?') {
+    /* `? <question>` is the /btw shortcut: it runs as the slash command it stands for (a bare `?` or a `??` draft stays a
+     * prompt, omp 732c594b57) */
+    if (t[0] == '?' && t[1] != '?') {
         char *q = str_trim(t + 1);
         if (*q) {
             free(t);

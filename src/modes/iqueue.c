@@ -779,7 +779,7 @@ bool iq_escape(ui_t *u) {
     char *txt = tui_editor_get_text(u->editor);
     const char *p = txt ? txt : "";
     while (*p == ' ' || *p == '\t' || *p == '\n') p++;
-    bool bash_mode = *p == '!', py_mode = python_mode(p), btw_mode = *p == '?';
+    bool bash_mode = *p == '!', py_mode = python_mode(p), btw_mode = *p == '?' && p[1] != '?';
     free(txt);
     if (!bash_mode && u->python) {
         u->python->cancel = 1;

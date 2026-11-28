@@ -198,6 +198,14 @@ if not side or "Shortcut answer" not in user_texts(side[-1])[-1]:
     fail("shortcut side request", side[-1:] or "no side request")
 os.write(fd, b"\x1b")
 pump(0.3)
+# a draft starting with `??` is an ordinary prompt, not the shortcut (omp 732c594b57)
+start = len(requests())
+command("?? double question")
+if not wait_sent("?? double question"):
+    fail("double question prompt", out[-800:])
+if any("<btw>" in t for r in requests()[start:] for t in user_texts(r)):
+    fail("double question opened /btw")
+pump(1.0)
 
 # ---- Ctrl+R over the ask form: History opens over it and the pick lands in the composer (the form has no prompt
 # editor of its own); closing History brings the form back
