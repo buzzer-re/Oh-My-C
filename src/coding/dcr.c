@@ -680,7 +680,16 @@ static void sj_record(void *ud, json_t *placement) {
         json_free(placement);
         return;
     }
-    const char *id = session_append_custom(s, DCR_CUSTOM_TYPE, placement);
+    /* omp journals the placement from the request transform while the prompt's own message entry is still queued, so
+     * the placement precedes the user message it stamps; that order holds while the session is still in memory */
+    const json_t *leaf = s->leaf_id ? session_get(s, s->leaf_id) : NULL;
+    bool before = leaf && str_eq(json_get_str(leaf, "type"), "message") &&
+                  str_eq(json_get_str(json_get(leaf, "message"), "role"), "user");
+    json_t *e = json_obj();
+    json_set_str(e, "type", "custom");
+    json_set_str(e, "customType", DCR_CUSTOM_TYPE);
+    json_set(e, "data", placement);
+    const char *id = before ? session_append_before_leaf(s, e) : session_append_entry(s, e);
     if (id) hmap_put(&j->written, id, (void *)1);
 }
 

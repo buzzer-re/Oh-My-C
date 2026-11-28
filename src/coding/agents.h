@@ -39,6 +39,7 @@ typedef struct {
     const char *context;
     const json_t *model;        /* string or [string] model override (internal callers) */
     const json_t *steps;        /* task.steps: the rendered step prompts (array of strings), or NULL */
+    bool verbatim;              /* a lone step: `task` goes out as written, without the assignment wrapper */
     task_card_t *card;          /* progress card this spawn reports into (NULL: none) */
     int card_index;
 } spawn_spec_t;
@@ -52,6 +53,10 @@ char *agents_run_blocking(tool_env_t *env, const spawn_spec_t *spec, volatile si
 const char *agents_id_of_env(tool_env_t *env); /* registry id of the agent owning env (borrowed) or NULL */
 /* `write agent://<to>[?progress]` from the agent owning env: returns the receipt text (owned) and sets *is_error */
 char *agents_send(tool_env_t *env, const char *to, const char *body, bool progress, bool *is_error);
+/* `write agent://<id>/model` / `/effort` (omp 074ad89ee4): a session-only switch of the caller or one of its live direct
+ * children to a permitted task agent kind's model (`kind[:effort]`) or to an effort level. Returns the reply text
+ * (owned); *is_error on refusal. */
+char *agents_model_control(tool_env_t *env, const char *named, const char *field, const char *value, bool *is_error);
 /* wait.ts handOffMail: hand the mail a wait consumed to the caller's session as user turns; true when a message
  * that ends the wait now waits for the caller (handed over, or a direct one already queued) */
 bool agents_wait_hand_off(tool_env_t *env);

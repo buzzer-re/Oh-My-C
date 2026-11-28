@@ -332,6 +332,52 @@ subs=[r for r in rs if any("# Step 1 of 2" in json.dumps(m) for m in r["messages
 s2=bool(subs) and any(m.get("role")=="user" and json.dumps(m).find("# Step 2 of 2\\nsecond stage\\nLast step") >= 0 for m in subs[-1]["messages"])
 rep=any("Finished a step; the next one is underway" in json.dumps(m) for r in main for m in r["messages"])
 print("steps schema %s, step 2 %s, report %s" % ("steps" in json.dumps(task), s2, rep))' "$T/req.jsonl"
+# a lone step goes out verbatim: no `Complete assignment thoroughly:` wrapper, no `# Step 1 of 1` framing (omp 1a910940b0)
+LONE='calls:'$(python3 -I -c 'import json; print(json.dumps([["task",{"context":"ctx","tasks":[{"steps":["only stage\r\nline two"]}]}],["wait",{}]]))')
+: > "$T/req.jsonl"; OMC_CODING_AGENT_DIR="$T/steps" timeout 120 "$B" --model mock/mock-1 --no-session -p "$LONE" </dev/null >/dev/null 2>&1
+check "task lone step" "lone verbatim True" python3 -I -c '
+import json,sys
+rs=[json.loads(l) for l in open(sys.argv[1])]
+def blocks(m):
+    c=m.get("content"); return [c] if isinstance(c,str) else [b.get("text","") for b in c or []]
+users=[t for r in rs for m in r["messages"] if m.get("role")=="user" for t in blocks(m)]
+print("lone verbatim %s" % ("only stage\nline two" in users and not any("Step 1 of 1" in u for u in users)))' "$T/req.jsonl"
+# write agent://<id>/model and /effort: session-only switches of the caller or a live direct child (omp 074ad89ee4)
+"$B" --model mock/mock-think --no-session -p 'call:write:{"path":"agent://Main/effort","content":"low"}' </dev/null >/dev/null 2>&1
+check "agent effort write" "Main: mock/mock-think (effort: low)."  python3 -I -c "$LASTMSG" "$T/req.jsonl"
+"$B" --model mock/mock-think --no-session -p 'call:write:{"path":"agent://Main/model","content":"task:medium"}' </dev/null >/dev/null 2>&1
+check "agent model write" "Main: mock/mock-think (effort: medium)."  python3 -I -c "$LASTMSG" "$T/req.jsonl"
+"$B" --model mock/mock-think --no-session -p 'call:write:{"path":"agent://Main/model","content":"nosuch"}' </dev/null >/dev/null 2>&1
+check "agent model unknown" 'Unknown agent kind "nosuch". Use a permitted task agent kind, optionally with :effort.'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
+"$B" --model mock/mock-think --no-session -p 'call:write:{"path":"agent://Main/effort","content":"bogus"}' </dev/null >/dev/null 2>&1
+check "agent effort unknown" 'Unknown effort "bogus". Use off, minimal, low, medium, high, xhigh, max, auto.'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
+# history://<id>: omp's budgeted transcript view (numbered turns, grouped lookups, ?budget/?detail/?turns), output
+# checked against omp 19.2.1 on the same mock session (omp e9af982f6a)
+mkdir -p "$T/histw/src/x" && printf 'alpha\n' > "$T/histw/a.txt" && printf 'beta\n' > "$T/histw/b.txt" && printf 'c\n' > "$T/histw/src/x/c.txt" && printf 'd\n' > "$T/histw/src/d.txt"
+HSEQ='seq:'$(python3 -I -c '
+import json
+sub=json.dumps([["read",{"path":"a.txt"}],["read",{"path":"b.txt"}],[["read",{"path":"src/x/c.txt"}],["read",{"path":"src/d.txt"}]],["grep",{"pattern":"alpha","path":"."}],["bash",{"command":"echo hi"}],["bash",{"command":"false"}]])
+main=[["task",{"context":"ctx","tasks":[{"name":"Sub","task":"seq:"+sub}]}],["wait",{}]]
+for q in ["","?detail=brief","?budget=500&detail=full","?turns=2,3","?detail=bogus"]: main.append(["read",{"path":"history://Sub"+q}])
+print(json.dumps(main))')
+: > "$T/req.jsonl"; (cd "$T/histw" && timeout 120 "$B" --model mock/mock-1 --no-session -p "$HSEQ" </dev/null >/dev/null 2>&1)
+python3 -I -c '
+import json,sys
+rs=[json.loads(l) for l in open(sys.argv[1])]
+txt=lambda m: m["content"] if isinstance(m["content"],str) else "".join(b.get("text","") for b in m["content"])
+r=max((r for r in rs if r.get("tools") and any(m.get("role")=="user" and txt(m).find("[[\"task\"")>=0 for m in r["messages"])), key=lambda r: len(r["messages"]))
+out=[]
+for m in r["messages"]:
+    if m.get("role")=="tool":
+        c=m["content"]; t=c if isinstance(c,str) else "".join(b.get("text","") for b in c)
+        if t.startswith("# Sub") or t.startswith("history://"): out.append(t)
+open(sys.argv[2],"w").write("\n=====\n".join(out))' "$T/req.jsonl" "$T/hist.out"
+check "history view complete" $'Detail: user full, assistant full, thinking omit, call normal, result omit\n#1 · '  cat "$T/hist.out"
+check "history view lookups" $'call read ×4: a.txt, b.txt, src/{x/c.txt, d.txt} · ✓81\ncall grep: `alpha` · ✓21\ncall bash: echo hi · ✓3\ncall bash: false · ✗39\nassistant: Tool said: (no output)'  cat "$T/hist.out"
+check "history view brief" $'Detail: user brief, assistant brief, thinking brief, call brief, result brief\n'  cat "$T/hist.out"
+check "history view budget" $'Detail: user full, assistant full, thinking full, call full, result full · 16 records dropped from the middle to fit 500 chars\n[… 16 records dropped, turn 1]'  cat "$T/hist.out"
+check "history view turns" '# Sub (idle): no turn selected of 1 turn.'  cat "$T/hist.out"
+check "history view bad detail" 'history:// detail takes auto, omit, brief, normal, full, or kind:level pairs like user:full,call:brief; got "bogus"'  cat "$T/hist.out"
 # task.file is gone; a task item takes `task` or `steps` (omp 02e8cb9939)
 "$B" --model mock/mock-1 --no-session -p 'call:task:{"context":"c","tasks":[{"task":"a","steps":["x"]}]}' >/dev/null 2>&1 </dev/null
 check "task or steps"  'Task 1 takes `task` or `steps`, not both.'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
@@ -439,6 +485,27 @@ printf 'retry:\n  fallbackChains:\n    mock/mock-flaky:\n      - mock/mock-2\n' 
 out=$(timeout 60 "$B" --model mock/mock-flaky -p "bash:echo fb-ok" </dev/null 2>&1)
 [[ "$out" == *"Tool said: fb-ok"* && "$out" == *"Retrying (1/10): 429 Rate limit exceeded for mock-flaky"* && "$out" != *"Fallback:"* ]] && echo "   ok  retry fallback" || { echo "   FAIL retry fallback: $out"; fail=1; }
 tail -1 "$T/req.jsonl" | grep -q '"model": "mock-2"' && echo "   ok  fallback model used" || { echo "   FAIL fallback model used"; fail=1; }
+# omp 19.2.1's session order: the date/cwd placement before the prompt it stamps, the prompt digest (wyhash of the system
+# prompt blocks) between the prompt and the reply it was produced under
+mkdir -p "$T/sessord"
+timeout 60 "$B" --model mock/mock-1 --session-dir "$T/sessord" -p "say:order" </dev/null >/dev/null 2>&1
+check "session entry order" "custom:date-cwd-reminder message:user custom:system-prompt-digest message:assistant digest-hex True"  python3 -I -c '
+import glob,json,re,sys
+f=glob.glob(sys.argv[1]+"/**/*.jsonl", recursive=True)[0]
+es=[json.loads(l) for l in open(f)]
+es=[e for e in es if e.get("type") in ("custom","message")]
+seq=" ".join(e["type"]+":"+(e.get("customType") or e["message"]["role"]) for e in es)
+d=[e["data"] for e in es if e.get("customType")=="system-prompt-digest"]
+print(seq, "digest-hex", bool(d) and re.fullmatch("[0-9a-f]{1,16}", d[0]) is not None)' "$T/sessord"
+# the fallback's model_change records why it switched (omp 32707b85d7): {from, trigger, reason}
+mkdir -p "$T/fbcause"
+timeout 60 "$B" --model mock/mock-flaky --session-dir "$T/fbcause" -p "say:fb cause" </dev/null >/dev/null 2>&1
+check "fallback cause entry" '"fallback": {"from": "mock/mock-flaky:high", "trigger": "request-error", "reason": "429 Rate limit exceeded for mock-flaky'  python3 -I -c '
+import glob,json,sys
+for f in glob.glob(sys.argv[1]+"/**/*.jsonl", recursive=True):
+    for l in open(f):
+        e=json.loads(l)
+        if e.get("type")=="model_change" and e.get("resolvedModelIsFallback"): print(json.dumps({k:e[k] for k in ("fallback",)}))' "$T/fbcause"
 # a plain 503 retries after the exponential base (retry.baseDelayMs), not the 45-75 s capacity window
 # (the transport's own retries of each request come on top; the mock's retry-after-ms: 0 makes them immediate)
 printf 'retry:\n  maxRetries: 1\n  baseDelayMs: 10\n' > "$T/agent/config.yml"
@@ -653,6 +720,14 @@ printf 'goal:\n  continuationModes: ["rpc"]\n' > "$T/agent/config.yml"
 check "goal continue"  '"customType":"goal-continuation"'  bash -c "( echo '{\"id\":\"g\",\"type\":\"goal\",\"op\":\"create\",\"objective\":\"Ship it\"}'; sleep 0.5; echo '{\"id\":\"1\",\"type\":\"prompt\",\"message\":\"bash:echo step\"}'; sleep 4 ) | '$B' --model mock/mock-1 --mode rpc"
 check "goal resumed paused" '"status":"paused"'  bash -c "( echo '{\"id\":\"s\",\"type\":\"goal\",\"op\":\"get\"}'; sleep 1 ) | '$B' --model mock/mock-1 -c --mode rpc"
 check "goal complete"  'Status: complete'  bash -c "( echo '{\"id\":\"r\",\"type\":\"goal\",\"op\":\"resume\"}'; sleep 0.5; echo '{\"id\":\"1\",\"type\":\"prompt\",\"message\":\"call:goal:{\\\"op\\\":\\\"complete\\\"}\"}'; sleep 3 ) | '$B' --model mock/mock-1 -c --mode rpc"
+# a goal whose token budget is spent stays budget-limited across pause/resume (omp f00126007d)
+GSR=$( ( echo '{"id":"g","type":"goal","op":"create","objective":"Tiny budget","token_budget":1}'; sleep 0.5; echo '{"id":"1","type":"prompt","message":"say:spend"}'; sleep 2; echo '{"id":"p","type":"goal","op":"pause"}'; sleep 0.3; echo '{"id":"r","type":"goal","op":"resume"}'; sleep 0.5 ) | timeout 20 "$B" --model mock/mock-1 --no-session --mode rpc 2>&1 | python3 -I -c '
+import json,sys
+for l in sys.stdin:
+    try: o=json.loads(l)
+    except Exception: continue
+    if o.get("id")=="r" and o.get("type")=="response": print("resume status", o["data"]["goal"]["status"])' )
+check "goal spent resume status" "resume status budget-limited"  echo "$GSR"
 # the goal tool's pause op stops continuation while blocked on the user (omp e86bc4fe6e)
 check "goal pause op"  'Status: paused'  bash -c "( echo '{\"id\":\"g\",\"type\":\"goal\",\"op\":\"create\",\"objective\":\"Wait for the user\"}'; sleep 0.5; echo '{\"id\":\"1\",\"type\":\"prompt\",\"message\":\"call:goal:{\\\"op\\\":\\\"pause\\\"}\"}'; sleep 3 ) | timeout 20 '$B' --model mock/mock-1 --no-session --mode rpc"
 rm -f "$T/agent/config.yml"
@@ -671,10 +746,23 @@ check "branch summary request" 'request "<conversation>\n\n\nAssistant: plain an
 # plan mode without a review surface: `propose` auto-approves (ACP-without-elicitation semantics)
 check "plan propose"   'Tool said: Plan approved at local://retry-plan.md. Plan mode exited; proceed with the implementation.' python3 -I "$ROOT/tests/e2e/plan_rpc.py" "$B" --plan-mode
 check "plan propose dispatch" '"toolCommands": [{"args": {"title": "retry"}, "exitCode": 0, "inner": {"planExists": true, "planFilePath": "local://retry-plan.md", "title": "retry"}, "mode": "execute", "tier": "read", "tool": "propose"}]' python3 -I "$ROOT/tests/e2e/plan_rpc.py" "$B" --plan-mode
+# the plan mode rules ride as a hidden per-prompt developer message (`plan-mode-context`), never in the system prompt,
+# never persisted, and leave live history once plan mode ends (omp c228352c6e)
+: > "$T/req.jsonl"; python3 -I "$ROOT/tests/e2e/plan_rpc.py" "$B" --plan-mode >/dev/null 2>&1 </dev/null
+check "plan context message" "first True system False last False persisted False"  python3 -I -c '
+import glob,json,os,sys
+rs=[json.loads(l) for l in open(sys.argv[1])]
+rs=[r for r in rs if r.get("tools")]
+has=lambda m: "Plan mode active." in json.dumps(m)
+first=any(m.get("role")!="system" and has(m) for m in rs[0]["messages"][1:])
+system=any(has(r["messages"][0]) for r in rs)
+last=any(has(m) for m in rs[-1]["messages"])
+f=max(glob.glob(sys.argv[2]+"/agent/sessions/*/*.jsonl"), key=os.path.getmtime)
+print("first %s system %s last %s persisted %s" % (first, system, last, "plan-mode-context" in open(f).read()))' "$T/req.jsonl" "$T"
 # omp 5fd26783af: the approval is recorded, so a resumed session trusts only an approved plan as its reference
 check "plan approval entry" '"mode":"none","data":{"approvedPlanFilePath":"local://retry-plan.md"}' bash -c 'grep -ho "\"mode\":\"none\",\"data\":{[^}]*}" $(ls -t "$0"/agent/sessions/*/*.jsonl | head -1)' "$T"
 check "plan propose off" 'No plan is awaiting approval' python3 -I "$ROOT/tests/e2e/plan_rpc.py" "$B"
-check "plan ends at new"  'plan new ok' python3 -I "$ROOT/tests/e2e/plan_new_rpc.py" "$B"
+check "plan ends at new"  'plan new ok' python3 -I "$ROOT/tests/e2e/plan_new_rpc.py" "$B" "$T/req.jsonl"
 # --plan-yolo: plan phase first, approved on the first propose, then implemented on the hand-off model
 check "plan yolo"      '"wallTimeNoticeEmitted": false} Plan approved. Implementing now with mock-1.' python3 -I "$ROOT/tests/e2e/plan_rpc.py" "$B" --plan-yolo --plan-yolo-into mock/mock-1
 check "plan yolo into" '--plan-yolo-into requires --plan-yolo' "$B" --model mock/mock-1 --plan-yolo-into mock/mock-1 -p hi
@@ -700,6 +788,9 @@ check "queue steer all"     "slow:1.5:x,s1,s2,f1 / 3"  env B="$B" ROOT="$ROOT" b
 # a steer queued mid-batch never skips the already-emitted calls (omp #10439): bash backgrounds itself early only outside
 # interruptMode "wait", the write still runs, results flush per tool and the steer opens the next turn
 check "steer batch"    $'immediate: bash=backgrounded write=ok file=yes skipped=0 order=ok\nwait: bash=finished write=ok file=yes skipped=0 order=ok' python3 -I "$ROOT/tests/e2e/steer_batch_rpc.py" "$B"
+# interrupting with queued input backgrounds a running bash instead of cancelling it, in either interruptMode (omp
+# 79ed8f2d32, d514f0660c); with nothing queued the abort still cancels
+check "detach on interrupt" $'deliver backgrounded=True\nrestore backgrounded=True\nplain backgrounded=False' python3 -I "$ROOT/tests/e2e/detach_rpc.py" "$B"
 # async jobs: background bash delivered as a follow-up; wait with nothing running returns at once
 : > "$T/req.jsonl"
 check "async bash"     "Backgrounded as job bg_1"  bash -c "'$B' --model mock/mock-1 --mode json -p 'call:bash:{\"command\":\"sleep 1; echo bgdone\",\"async\":true}' | grep -o 'Backgrounded as job bg_1'"
@@ -891,6 +982,11 @@ check "wt post-checkout hook"  "wt hook rpc ok"  python3 -I "$ROOT/tests/e2e/wt_
 # model switching (WP-19): /switch, /modelpreset, prewalk handoff, in a throwaway agent dir
 mkdir -p "$T/agent-ms" && cp "$T/agent/models.yml" "$T/agent-ms/"
 check "rpc model switch" "ok prewalk session entries"  env OMC_CODING_AGENT_DIR="$T/agent-ms" python3 -I "$ROOT/tests/e2e/model_switch_rpc.py" "$B" "$T/agent-ms" "$T/req.jsonl"
+# /modelpreset is checked against the scope it produces before anything is written (omp e157dad27a, a5f0144cf2)
+mkdir -p "$T/agent-ps" && cp "$T/agent/models.yml" "$T/agent-ps/"
+printf 'enabledModels: [mock/mock-1]\nmodelRoles:\n  default: mock/mock-1\nmodelPresets:\n  wide:\n    modelRoles:\n      default: mock/mock-2\n  alias:\n    modelRoles:\n      default: "@slow"\n      slow: mock/mock-1\n  nodefault:\n    modelRoles:\n      smol: mock/mock-1\n' > "$T/agent-ps/config.yml"
+printf 'modelRoles:\n  default: mock/zzqq\n' > "$T/ps-overlay.yml"
+check "preset scope" "preset scope ok"  env OMC_CODING_AGENT_DIR="$T/agent-ps" python3 -I "$ROOT/tests/e2e/preset_scope_rpc.py" "$B" "$T/agent-ps" "$T/ps-overlay.yml"
 # switching models keeps the thinking level, clamped; a model's defaultLevel applies only when none is set (omp 5b4fb78a55)
 check "thinking carry" "thinking carry ok"  python3 -I "$ROOT/tests/e2e/thinking_carry_rpc.py" "$B" "$T/agent-tc" "$PORT"
 # /handoff runs as a background compaction: applied at the next turn boundary, the turn goes on (omp 9ed87e0c21)
@@ -930,6 +1026,16 @@ printf -- '---\ndescription: Print cmd\n---\nPrinted $1 and $2\n' > .omc/command
 check "print file cmd" "plain answer"  "$B" --model mock/mock-1 -p "/pc one two"
 grep -q "Printed one and two" "$T/req.jsonl" && echo "   ok  print /pc expanded" || { echo "   FAIL print /pc expanded"; fail=1; }
 rm -rf .omc/commands
+# Claude plugin command and skill bodies resolve ${CLAUDE_PLUGIN_ROOT} / ${OMP_PLUGIN_ROOT} to the install path (omp 5a5b5a4e22)
+mkdir -p "$T/plgwork/.omc/plugins" "$T/plgpkg/commands" "$T/plgpkg/skills/greet" "$T/plgpkg/.claude-plugin"
+printf '{"name":"demo"}' > "$T/plgpkg/.claude-plugin/plugin.json"
+printf '{"version":2,"plugins":{"demo@mk":[{"scope":"project","installPath":"%s"}]}}' "$T/plgpkg" > "$T/plgwork/.omc/plugins/installed_plugins.json"
+printf -- '---\ndescription: Plugin cmd\n---\nRun ${CLAUDE_PLUGIN_ROOT}/bin/tool and ${OMP_PLUGIN_ROOT}/x\n' > "$T/plgpkg/commands/hello.md"
+printf -- '---\nname: greet\ndescription: Greets\n---\nScript at ${CLAUDE_PLUGIN_ROOT}/scripts/g.sh\n' > "$T/plgpkg/skills/greet/SKILL.md"
+(cd "$T/plgwork" && timeout 30 "$B" --model mock/mock-1 --no-session -p "/demo:hello" </dev/null >/dev/null 2>&1)
+check "plugin cmd root"   "Run $T/plgpkg/bin/tool and $T/plgpkg/x"  cat "$T/req.jsonl"
+(cd "$T/plgwork" && ( echo '{"id":"1","type":"prompt","message":"/skill:greet"}'; sleep 2 ) | timeout 30 "$B" --model mock/mock-1 --no-session --mode rpc >/dev/null 2>&1)
+check "plugin skill root" "Script at $T/plgpkg/scripts/g.sh"  cat "$T/req.jsonl"
 # Amazon Bedrock ConverseStream against a mock that verifies SigV4 independently and speaks event-stream
 BPORT=$((PORT + 1))
 MOCK_LOG="$T/bedrock.jsonl" MOCK_BEDROCK_BEARER=br-token python3 -I "$ROOT/tests/e2e/mock_bedrock.py" $BPORT & BPID=$!

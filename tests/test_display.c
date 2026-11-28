@@ -285,13 +285,71 @@ static void test_cache_marker(void) {
     json_free(prev), json_free(cold), json_free(warm), json_free(implicit), json_free(small);
 }
 
+static size_t count_words(const char *text, size_t len) {
+    size_t n = 0;
+    bool in = false;
+    for (size_t i = 0; i < len; i++) {
+        bool sp = text[i] == ' ' || text[i] == '\n';
+        if (!sp && !in) n++;
+        in = !sp;
+    }
+    return n;
+}
+
+/* `per` words every 100 ms from `from` to `to` */
+static void tokrate_stream(tokrate_t *m, double from, double to, int per, bool thinking) {
+    char buf[64] = {0};
+    for (int i = 0; i < per; i++) memcpy(buf + 2 * i, "w ", 2);
+    for (double t = from; t < to; t += 100) tokrate_push(m, buf, (size_t)(2 * per), thinking, t);
+}
+
+/* three turns of 60 s thinking streaming 20 tok/s while 140 tok/s is billed, each closed by a 2 s 100-token tool call */
+static double tokrate_thinking_turns(tokrate_t *m) {
+    double clock = 0;
+    for (int i = 0; i < 3; i++) {
+        tokrate_begin(m, clock);
+        tokrate_stream(m, clock, clock + 60000, 2, true);
+        tokrate_stream(m, clock + 60000, clock + 62000, 5, false);
+        clock += 62000;
+        tokrate_end(m, 60 * 140 + 100, clock);
+        clock += 3000;
+    }
+    return clock;
+}
+
+/* omp 9ac5bc87cb: the hidden-token rate is credited only while a message thinks */
+static void test_tokrate_hidden_phase(void) {
+    tokrate_t m;
+    tokrate_init(&m);
+    m.count = count_words;
+    double clock = tokrate_thinking_turns(&m);
+    tokrate_begin(&m, clock);
+    tokrate_stream(&m, clock, clock + 30000, 2, true);
+    CHECK(tokrate_rate(&m, clock + 30000) > 110); /* the visible summary alone is 20 tok/s */
+    tokrate_destroy(&m);
+
+    tokrate_init(&m);
+    m.count = count_words;
+    clock = tokrate_thinking_turns(&m);
+    tokrate_begin(&m, clock); /* a 5-minute write streaming 140 tok/s of tool-call args, nothing hidden */
+    double peak = 0;
+    for (double t = 0; t < 300000; t += 100) {
+        tokrate_push(&m, "w w w w w w w w w w w w w w ", 28, false, clock + t);
+        if (t >= 30000) peak = fmax(peak, tokrate_rate(&m, clock + t));
+    }
+    CHECK(peak < 150);
+    tokrate_end(&m, 42000, clock + 300000);
+    CHECK(fabs(tokrate_rate(&m, clock + 300000) - 140) < 10);
+    tokrate_destroy(&m);
+}
+
 static void test_tokrate(void) {
     tokrate_t m;
     tokrate_init(&m);
     CHECK(tokrate_rate(&m, 0) < 0);
     /* ~100 tok/s streamed for 5 s (39-byte deltas every 100 ms, ~10 estimated tokens each), billed exactly */
     tokrate_begin(&m, 1000);
-    for (int i = 0; i < 50; i++) tokrate_push(&m, "abcd abcd abcd abcd abcd abcd abcd abcd", 39, 1000 + i * 100);
+    for (int i = 0; i < 50; i++) tokrate_push(&m, "abcd abcd abcd abcd abcd abcd abcd abcd", 39, false, 1000 + i * 100);
     double live = tokrate_rate(&m, 6000);
     CHECK(live > 80 && live < 120);
     tokrate_end(&m, 500, 6000);
@@ -315,6 +373,7 @@ int main(void) {
     test_hyperlinks();
     test_cache_marker();
     test_tokrate();
+    test_tokrate_hidden_phase();
     if (fails) fprintf(stderr, "%d failure(s)\n", fails);
     return fails ? 1 : 0;
 }

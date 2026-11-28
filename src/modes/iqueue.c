@@ -769,6 +769,8 @@ bool iq_escape(ui_t *u) {
     }
     if (lp_escape(u)) return true; /* loop mode: Esc suspends the loop (and aborts the live turn) */
     if (u->worker_running) {
+        /* Esc that returns queued input to the editor backgrounds running bash instead of killing it (omp d514f0660c) */
+        if (agent_has_interruptible_input(u->app->agent)) agent_detach_tools(u->app->agent);
         restore_all(u);
         app_abort_user(u->app);
         return true;

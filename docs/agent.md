@@ -75,7 +75,11 @@ agent_end(messages added in this run)
   request transform keeps an errored turn's calls paired with these results (or `aborted`), so turn recovery can
   continue a preserved turn without re-running anything.
 - **Abort** (`agent_abort`) sets `agent->cancel`, which providers, tools, HTTP and retry waits
-  poll. Pending tool calls get `Tool execution was aborted`. `agent_abort_user` is omp's
+  poll. An interrupt with queued user input (interrupt-and-send: the empty Enter, RPC `abort_and_deliver_queue`, `.`/`c`
+  resume; and Esc / RPC `abort_and_restore_queue` returning input) first calls `agent_detach_tools` (omp
+  `abort({detachTools})`): it raises the running batch's cooperative steering signal (source `user`) in either
+  `interruptMode` and gives the tools up to 250 ms, so an auto-backgroundable bash moves into a background job instead of
+  being killed; Esc with nothing queued still cancels. Pending tool calls get `Tool execution was aborted`. `agent_abort_user` is omp's
   `abort({reason: USER_INTERRUPT_LABEL})` (Esc, `.`/`c`, loop-mode Esc, a cancelled ask form, RPC `abort`): the
   aborted assistant message reads `Interrupted by user` with errorId `Flag.UserInterrupt` instead of
   `Request was aborted`. A run aborted during a tool batch ends with agent-loop's `endAbortedBeforeModel` boundary:
@@ -192,7 +196,8 @@ continuations print mode suppresses).
   `prompts/coding-agent/prompts/judge/auto-thinking.json` narrowed to the model's ladder, `providers.autoThinkingMaxEffort`
   ceiling) through `evalhost_judge` with a 4 s budget, or jumps to the model's max on `ultrathink`. Failures keep the
   last classified level. Resolutions are persisted as `thinking_level_change {configured: "auto"}`; an abort during
-  classification drops the prompt (`abort_gen`). `app_set_thinking_level("auto")` / `app_set_thinking_auto` serve
+  classification drops the prompt (`abort_gen`), and a classification that ends after another model was selected is
+  dropped (the turn keeps the new model's provisional level). `app_set_thinking_level("auto")` / `app_set_thinking_auto` serve
   `/thinking`, the selector, Shift+Tab and RPC. A run no classification resolved (IRC wakes, resumed, synthetic turns)
   settles auto on the level it starts at (`settleAutoThinkingLevel`, at `agent_start`).
 - **Thinking across model switches** (`reapply_thinking` in `coding/app.c`; omp `#reapplyThinkingLevel`). Every switch
@@ -201,6 +206,13 @@ continuations print mode suppresses).
   `thinking.defaultLevel` applies only when no level is set (the previous model had no thinking). A session-only pick
   no longer borrows the level of a role that names the picked model; quick-role picks and role cycling still apply
   their role's explicit suffix.
+- **Model presets** (`coding/modelpreset.c`; omp `config/model-presets.ts`). `/modelpreset switch` previews the roles the
+  write would leave in effect (`previewModelRoles`: a runtime override takes the preset's selector or goes away, the
+  `modelRoleStorage` layer takes the preset's roles, `env`/`--config`/project layers above it keep deciding) and checks
+  the preset's default and that effective default against the candidates (`enabledModels`, `@role` aliases read
+  through the previewed roles via `mr_set_role_overlay`, else every available model) before writing; a refused default
+  another layer decides names it (`(default set by --config file)`). omc has no settings-derived cycling scope to
+  refresh afterwards (RPC `cycle_model` reads `enabledModels` live).
 - **Magic keywords** (`coding/keywords.c`; omp `modes/magic-keywords.ts`, `markdown-prose.ts`). `keywords_notices`
   turns standalone prose `ultrathink` / `orchestrate` / `jevify` (never inside code fences, code spans or XML/HTML
   sections) into hidden developer messages (`attribution: user`, `customType: <id>-notice`) placed ahead of the user
@@ -245,7 +257,19 @@ assistant message, and then the whole session is written at once.
   entry records the history. User-set titles beat automatic ones.
 - **Entries** form a tree through `id` / `parentId`. Types: `message`, `model_change`,
   `thinking_level_change`, `compaction`, `branch_summary`, `custom`, `custom_message`, `label`,
-  `reset_boundary`, `title_change`, `mode_change` (goal/plan state).
+  `reset_boundary`, `title_change`, `mode_change` (goal/plan state), `model_usage`.
+- **`model_usage`** (off-transcript requests: titles, predictions, compaction, cache warms, captions; omp
+  `appendModelUsage`) hangs off the leaf the request started from (`session_append_usage`): settling after the leaf
+  moved, it is a side branch carrying `activeLeafId` (the leaf it left) and keeps the leaf; the loader replays an
+  off-branch tail's `activeLeafId` as the leaf. Fields: `purpose`, `api`, `provider`, `model`, `usage`, `stopReason`,
+  `errorMessage?`, `duration?`, `ttft?`, and for titles and ephemeral side turns `completion: {prompt?, reply}` (prompt
+  only when the request did not read the conversation; each kept up to 4,000 characters). The title fork is
+  `title-fork` (owned by the prompt it forked from), the title model `title`. `/session` and RPC
+  `get_session_stats` add the usage of `model_usage` entries on the active branch since the latest compaction's kept
+  window or `/clear` (omp `forEachActiveModelUsage`), and `/session` counts a `task` result's subagent usage.
+- **`system-prompt-digest`** custom entry (omp `recordReplyPrompt`): before a primary reply with output joins the
+  branch, the digest of the prompt it was produced under (the request's system prompt blocks chained through Zig's
+  wyhash, seeded with the block count, as hex), unless it is already the branch's newest record.
 - **Model on resume** (startup and session switches, omp's getRestorableSessionModels + resolveSessionModelSelector):
   the model of the last `model_change` on the branch when its role is not `default` or `fallback` (a `/switch` pick,
   the plan model, a cycled role), then the default role's (legacy sessions: the newest assistant message's model);
@@ -310,7 +334,9 @@ chars/4 estimates (omp uses its tokenizer); provider usage floors them where omp
   unreadable one, a model switch rebuilds the agent's messages when the two models stand on different
   boundaries, and compaction preparation re-expands a trailing payload the active model cannot reuse.
 - **Method ladder** (`compaction.methodOrder`, default remote → snapcompact → handoff → shake → soft):
-  manual `/compact` uses remote/soft (a `/compact <mode>` overrides the order); automatic passes
+  manual `/compact` (and plan approval) uses remote/soft and ends an order that omits `soft` with it, so a manual
+  pass always compacts (a `/compact <mode>` keeps the mode's pinned chain); a failed method warns and falls through only
+  when a runnable method follows, else its own error stands; automatic passes
   (`cmp_auto`) run the first usable method and fall through on failure or when a pass would not reduce
   the context. Handoff is skipped for overflow; snapcompact is not implemented (explicit
   `/compact snapcompact` reports it, the ladder passes over it). Shake elides tool results and large
@@ -375,8 +401,7 @@ templates with the result. The system prompt is a list of parts:
    name, and the append prompt (`--append-system-prompt` or `APPEND_SYSTEM.md`) composed after
    generated memory and auto-learn blocks (`user-append.md`);
 2. `project-prompt.md` (context files, cwd);
-3. `plan-mode-active.md` while plan mode is on;
-4. MCP server instructions.
+3. MCP server instructions.
 
 `app_rebuild_system_prompt()` re-renders it when tools, plan mode or memory change. The prompt is
 byte-stable across turns: the volatile date and cwd ride on user messages instead (below).
@@ -404,7 +429,8 @@ auto-learn managed skills (lowest priority). The first name wins. Skill descript
 into short routing hints by `coding/skilldesc.c` (`skills.compressDescriptions`). A session renders
 a frozen snapshot from the cache `<agent dir>/skill-descriptions.json` and compresses missing ones in
 the background for later sessions: one plain-string user message per skill on the `smol` role (never the
-session model), at most 4 at once, `temperature: 0`, 1,024 output tokens and reasoning disabled. A hint fitting 160
+session model; `models.offline` picks only from the main session's active provider, and none without one), at most 4
+at once, `temperature: 0`, 1,024 output tokens and reasoning disabled. A hint fitting 160
 characters is used however many words it has; an unusable answer is remembered per model and validation revision.
 Each provider attempt passes the session tree's cost cap (a refusal aborts it) and adds its cost to the cap. These
 requests start with the session, once its cost gate exists (the TUI starts them after its first frame), so on a
@@ -427,7 +453,10 @@ built-in rules (`ttsr.builtinRules`). Rules with a stream trigger become TTSR ru
 listed in the prompt and readable as `rule://<name>`.
 
 **Plugins** (`coding/plugins.c`): installed Claude Code plugins and omc's own registry are read for
-their skills only. Plugin hooks, commands and marketplaces are not ported.
+their skills and slash commands (`coding/commands.c`). `${CLAUDE_PLUGIN_ROOT}` / `${OMP_PLUGIN_ROOT}` in a Claude
+plugin's command file and in its skill body (a `/skill:` invocation) resolve to the plugin's install path; a `read` of
+`skill://` serves the file as it is on disk, as omp's located read does. Plugin hooks, agents and marketplaces are not
+ported.
 
 ### Date/cwd reminder
 
@@ -439,7 +468,8 @@ there is none. Turns are recognised by a key (role, timestamp, attribution, ordi
 conversation root, up to 8.
 
 The main loop journals each placement as a `date-cwd-reminder` custom entry, so a resumed session or revived subagent
-resends its turns with the same bytes. The state resets when the history is replaced rather than continued: a switched
+resends its turns with the same bytes. While the session is still in memory (before its first reply) the placement is
+inserted before the prompt it stamps, as omp's queued message persistence leaves it. The state resets when the history is replaced rather than continued: a switched
 session, a tree move, or another writer's placements after a reload. Placements before the latest `reset_boundary`
 are ignored. The auto-learn capture keeps an unjournaled injector. Side requests running next to the turn (`/btw`,
 speculative compaction) never touch the session: their placements wait for the next request on the writer's thread.
@@ -544,7 +574,7 @@ fallback model (`title_judge_reply`, omp `extractGeneratedTitle`). Titles are ap
 to the title slot.
 `OMC_NO_TITLE=1` disables them (RPC mode always does). Every billed title request (the fork, each
 title-model attempt, errors included) is journaled as an off-transcript `model_usage` entry with
-`purpose: "title"` and charged to the session's cost gate, so `/usage` and `--max-cost` count it.
+`purpose: "title-fork"` (the fork) or `"title"` (the title model) and charged to the session's cost gate, so `/usage` and `--max-cost` count it.
 Compaction requests are journaled the same way (usage only), under the method that made them:
 `compaction:remote` (provider-native, including OpenAI `/responses/compact`, priced from its `usage`),
 `compaction:soft` (local summary requests) and `compaction:handoff` (the handoff document).
@@ -559,7 +589,12 @@ switches to the `plan` role model (restored on exit), then appends a `mode_chang
 replaced a model). Resuming re-enters the mode recorded by the last `mode_change` on the branch and takes the pre-plan
 model and level from it, so ending plan mode in the resumed session restores them (an identity that names no available
 model restores nothing; an `@upstream` one names its aggregator base); `/new` (and RPC `new_session`) ends plan mode,
-enabled or paused, and restores the pre-plan model before the new session records it. The system prompt gains `plan-mode-active.md`, and the `before_tool` hook
+enabled or paused, and restores the pre-plan model before the new session records it. Each prompt carries
+`plan-mode-active.md` as a hidden developer message (`plan-mode-context`, attribution `agent`, after the
+`plan-mode-reference` and before the goal context; `app_plan_mode_message`), steered into a running turn when plan mode
+starts mid-turn; it is never persisted, legacy persisted copies are left out of restored context, and every exit
+(`/plan` off or paused, approval, `--plan-yolo` hand-off, a session switch) drops it from live history and the queues
+(omp `#dropModeContext`). The `before_tool` hook
 enforces a read-only working tree:
 
 - `write` only to `local://…` (the plan is submitted with the `propose` command);
@@ -616,7 +651,8 @@ tools are exclusive and mountable as bash tool commands.
   assignment, each later one is sent once the child delivered the previous one with a clean final message, whose text
   reaches the spawner as an IRC progress note (`subagent-step-report.md`). The last prompt's result is the spawn's;
   `task-steps` custom entries record the prompts and how many went out. omc has no `--restore` of subagents, so they
-  are written but not read back.
+  are written but not read back. A lone step is its own brief and goes out verbatim (trimmed, CRLF as LF), without
+  the assignment wrapper or step framing.
 - **Spawning** (`coding/agents.c`, the process-wide agent registry, port of `AgentRegistry` plus the
   IRC bus): `task` creates child `app_t`s via `app_subagent_new()`. Children share the parent's MCP,
   LSP and artifact store, run at most `task.maxRecursionDepth` deep, and use the `task` model role
@@ -624,8 +660,15 @@ tools are exclusive and mountable as bash tool commands.
   job and the result is delivered automatically. Otherwise the call blocks.
 - **Peer messaging**: subagents stay alive and idle after their run. `write agent://<id>` (or
   `agent://all`, main agent only) sends a message, an idle agent wakes to answer, and `wait` collects replies.
-  `agent://<id>?progress` is an interim note. Broadcast legs and progress notes ask nothing, so they queue as asides
-  (`agent_aside`) for the next step boundary: they never end a `wait` or interrupt bash. A direct message ends a wait, whose
+  `agent://<id>?progress` is an interim note. Progress notes, and broadcast legs from a peer rather than the recipient's
+  ancestor, ask nothing, so they queue as asides (`agent_aside`) for the next step boundary: they never end a `wait` or
+  interrupt bash. A broadcast from the recipient's ancestor (the main agent, the only broadcaster) interrupts: it ends a
+  `wait` and steers a busy subagent, still as a peer message answered in its own turn (never replacing a finished
+  report), and draws no automatic relay. `write agent://<id>/model` (`kind[:effort]`, a permitted task agent kind: depth,
+  `PI_BLOCKED_AGENT`, `task.disabledAgents`, then the kind's model patterns as a spawn resolves them) and
+  `write agent://<id>/effort` (`off` … `max`, `auto`) switch the caller or one of its live direct children for that
+  session only (`agents_model_control`; never in plan mode, never `all`/`peers` or with a query) and answer
+  `<id>: <provider>/<model> (effort: <level>|default).`. A direct message ends a wait, whose
   result carries every queued message (`details.waited`).
 - **`wait`** (`tools/write_bash.c`, port of `tools/wait.ts`): with nothing new it returns after a window that climbs 5s, 10s,
   30s, 1m, 4m (inside a 5-minute prompt cache) across back-to-back idle waits, restarting after news or a 60 s gap; a

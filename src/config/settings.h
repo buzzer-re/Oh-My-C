@@ -43,6 +43,8 @@ void settings_off_change(void (*fn)(void *ud), void *ud);
 /* layer that supplies `path` (omp SettingProvenance without the env layer): "runtime" | "overlay" | "project" |
  * "global" | "default" (static string) */
 const char *settings_provenance(const char *path);
+/* one layer's value ("runtime", "env", "overlay", "project", "global"): an owned clone, NULL when unset or null */
+json_t *settings_layer_get(const char *layer, const char *path);
 /* omp Setting.isConfigured: a layer above the defaults holds a non-null value at `path` */
 bool settings_configured(const char *path);
 /* omp Settings.grantAuthority().get(path): the effective value from the default, global, --config, environment and

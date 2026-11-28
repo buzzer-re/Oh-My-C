@@ -506,6 +506,57 @@ size_t str_display_width(const char *s) {
 
 /* ---------- hashing ---------- */
 
+/* Zig std.hash.Wyhash (wyhash final v4), as Bun.hash.wyhash computes it */
+static const uint64_t WY_SECRET[4] = {0xa0761d6478bd642fULL, 0xe7037ed1a0b428dbULL, 0x8ebc6af09c88c6e3ULL, 0x589965cc75374cc3ULL};
+
+static void wy_mum(uint64_t *a, uint64_t *b) {
+    __uint128_t x = (__uint128_t)*a * *b;
+    *a = (uint64_t)x;
+    *b = (uint64_t)(x >> 64);
+}
+
+static uint64_t wy_mix(uint64_t a, uint64_t b) {
+    wy_mum(&a, &b);
+    return a ^ b;
+}
+
+static uint64_t wy_read(const unsigned char *p, int n) {
+    uint64_t v = 0;
+    for (int i = n - 1; i >= 0; i--) v = (v << 8) | p[i];
+    return v;
+}
+
+uint64_t hash_wyhash(uint64_t seed, const void *data, size_t n) {
+    const unsigned char *in = data;
+    uint64_t st[3];
+    st[0] = st[1] = st[2] = seed ^ wy_mix(seed ^ WY_SECRET[0], WY_SECRET[1]);
+    uint64_t a, b;
+    if (n <= 16) {
+        if (n >= 4) {
+            size_t end = n - 4, q = (n >> 3) << 2;
+            a = (wy_read(in, 4) << 32) | wy_read(in + q, 4);
+            b = (wy_read(in + end, 4) << 32) | wy_read(in + end - q, 4);
+        } else if (n > 0) {
+            a = ((uint64_t)in[0] << 16) | ((uint64_t)in[n >> 1] << 8) | in[n - 1];
+            b = 0;
+        } else a = b = 0;
+    } else {
+        size_t i = 0;
+        if (n >= 48) {
+            for (; i + 48 < n; i += 48)
+                for (int k = 0; k < 3; k++) st[k] = wy_mix(wy_read(in + i + 16 * k, 8) ^ WY_SECRET[k + 1], wy_read(in + i + 16 * k + 8, 8) ^ st[k]);
+            st[0] ^= st[1] ^ st[2];
+        }
+        for (size_t j = i; j + 16 < n; j += 16) st[0] = wy_mix(wy_read(in + j, 8) ^ WY_SECRET[1], wy_read(in + j + 8, 8) ^ st[0]);
+        a = wy_read(in + n - 16, 8);
+        b = wy_read(in + n - 8, 8);
+    }
+    a ^= WY_SECRET[1];
+    b ^= st[0];
+    wy_mum(&a, &b);
+    return wy_mix(a ^ WY_SECRET[0] ^ (uint64_t)n, b ^ WY_SECRET[1]);
+}
+
 uint64_t hash_fnv1a(const void *data, size_t len) {
     const unsigned char *p = data;
     uint64_t h = 0xcbf29ce484222325ULL;

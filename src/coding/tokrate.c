@@ -33,6 +33,8 @@ static void clear_inflight(tokrate_t *m) {
     m->started_at = -1;
     m->inflight_local = 0;
     m->inflight_hidden_rate = 0;
+    m->hiding = true;
+    m->inflight_hidden_ms = 0;
     m->pending_index = -1;
     sb_clear(&m->pending);
 }
@@ -53,9 +55,11 @@ static void advance(tokrate_t *m, double now) {
     double dt = now - m->advanced_to;
     if (dt <= 0) return;
     m->advanced_to = now;
+    double hidden_rate = m->hiding ? m->inflight_hidden_rate : 0;
+    if (m->hiding) m->inflight_hidden_ms += dt;
     for (int k = 0; k < TOKRATE_SCALES; k++) {
         sums_advance(&m->history[k], HALF_LIVES[k], dt, false, 0);
-        sums_advance(&m->inflight[k], HALF_LIVES[k], dt, true, m->inflight_hidden_rate);
+        sums_advance(&m->inflight[k], HALF_LIVES[k], dt, true, hidden_rate);
     }
 }
 
@@ -102,10 +106,15 @@ void tokrate_begin(tokrate_t *m, double now) {
     pthread_mutex_unlock(&m->mu);
 }
 
-void tokrate_push(tokrate_t *m, const char *text, size_t len, double now) {
+void tokrate_push(tokrate_t *m, const char *text, size_t len, bool thinking, double now) {
     if (!len) return;
     pthread_mutex_lock(&m->mu);
     if (m->started_at < 0) begin_locked(m, now);
+    /* thinking enters the hidden phase, text and tool-call deltas leave it */
+    if (thinking != m->hiding) {
+        advance(m, now);
+        m->hiding = thinking;
+    }
     long index = (long)floor((now - m->started_at) / BUCKET_MS);
     if (index != m->pending_index) {
         flush_pending(m, true, now);
@@ -128,8 +137,8 @@ void tokrate_end(tokrate_t *m, double output_tokens, double now) {
     if (output_tokens > 0 && isfinite(output_tokens)) {
         double hidden = output_tokens - m->inflight_local;
         m->hidden_tokens = m->hidden_tokens * HIDDEN_DECAY + hidden;
-        m->hidden_span_ms = m->hidden_span_ms * HIDDEN_DECAY + span;
-        extra = hidden - m->inflight_hidden_rate * span;
+        m->hidden_span_ms = m->hidden_span_ms * HIDDEN_DECAY + m->inflight_hidden_ms;
+        extra = hidden - m->inflight_hidden_rate * m->inflight_hidden_ms;
     }
     for (int k = 0; k < TOKRATE_SCALES; k++) {
         const tokrate_sums_t *live = &m->inflight[k];
@@ -166,12 +175,13 @@ void tokrate_seed(tokrate_t *m, double output_tokens, double duration_ms) {
 double tokrate_rate(tokrate_t *m, double now) {
     pthread_mutex_lock(&m->mu);
     double dt = m->started_at < 0 ? 0 : now - m->advanced_to;
+    double hidden_rate = m->hiding ? m->inflight_hidden_rate : 0;
     double pending = m->pending.len ? (double)m->count(sb_cstr(&m->pending), m->pending.len) : 0;
     double tokens = 0, time = 0, ev_tokens = 0, ev_time = 0;
     for (int k = 0; k < TOKRATE_SCALES; k++) {
         double f = pow(2, -dt / HALF_LIVES[k]);
         double integral = (HALF_LIVES[k] / M_LN2) * (1 - f);
-        ev_tokens = (m->history[k].tokens + m->inflight[k].tokens) * f + m->inflight_hidden_rate * integral + pending;
+        ev_tokens = (m->history[k].tokens + m->inflight[k].tokens) * f + hidden_rate * integral + pending;
         ev_time = (m->history[k].time + m->inflight[k].time) * f + integral;
         tokens += ev_tokens;
         time += ev_time;

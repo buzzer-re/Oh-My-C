@@ -2955,8 +2955,8 @@ static void notify_watched(lsp_manager_t *m, const strvec_t *uris, const int *ty
         for (size_t i = 0; i < uris->n; i++) {
             char *p = uri_to_path(uris->v[i]);
             char *rel = rel_to_cwd(p, c->root);
-            /* `..name` is a child; only a `..` segment leaves the root (omp 9daa97f7e1) */
-            bool inside = !path_is_absolute(rel) && !(rel[0] == '.' && rel[1] == '.' && (!rel[2] || rel[2] == '/'));
+            /* pathIsWithinLexical: a `..foo` name is still inside (omp ca786fed81) */
+            bool inside = !path_is_absolute(rel) && !str_eq(rel, "..") && !str_starts(rel, "../") && !str_starts(rel, "..\\");
             free(rel);
             free(p);
             if (!inside) continue;

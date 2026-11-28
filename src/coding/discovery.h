@@ -18,6 +18,8 @@ typedef struct {
     char *dir;
     bool hide;
     bool managed; /* auto-learn managed skill (<agentDir>/managed-skills), lowest priority */
+    char *plugin_root; /* Claude plugin install path: `${CLAUDE_PLUGIN_ROOT}` / `${OMP_PLUGIN_ROOT}` in the Markdown body
+                        * read through skill:// or a /skill: invocation resolve to it (owned, NULL otherwise) */
 } skill_t;
 
 typedef struct {

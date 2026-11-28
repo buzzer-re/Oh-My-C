@@ -360,6 +360,7 @@ static json_t *provider_refusal_data(const json_t *m) {
         if (json_get(m, tail[i]) && !json_is_null(json_get(m, tail[i]))) json_set(d, tail[i], json_clone(json_get(m, tail[i])));
     return d;
 }
+static void record_reply_prompt(app_t *a, const json_t *reply);
 
 /* messages.ts logProviderTurnError: a turn ending in a provider error leaves one warn-level line with the fields that make
  * recurring provider failures diagnosable from the log alone (omp #6177), including the provider request id Anthropic
@@ -526,8 +527,9 @@ static void on_agent_event(void *ud, const agent_event_t *ev) {
             /* provider-refusal.ts: a classifier-refused turn never becomes a session message (replaying it feeds the
              * classifier its own verdict); a provider_refusal custom entry keeps it inspectable, out of context */
             if (a->session) session_append_custom(a->session, "provider_refusal", provider_refusal_data(ev->message));
-        } else if (prewalk_is_plan_nudge(ev->message)) {
-            /* one-run instruction: never returns from persisted history */
+        } else if (prewalk_is_plan_nudge(ev->message) || str_eq(ctype, "plan-mode-context")) {
+            /* one-run instructions never return from persisted history: the prewalk nudge, and the plan mode rules
+             * (rebuilt per prompt only while plan mode is on) */
         } else if (role && a->session && ctype && (str_eq(role, "user") || str_eq(role, "developer"))) {
             /* hidden steering (goal context, continuations, budget limits, guard notices) persists as custom_message
              * like omp */
@@ -551,6 +553,7 @@ static void on_agent_event(void *ud, const agent_event_t *ev) {
             } else session_append_custom_message(a->session, ctype, txt, false);
             free(txt);
         } else if (role && a->session) {
+            if (str_eq(role, "assistant")) record_reply_prompt(a, ev->message);
             session_append_message(a->session, ev->message);
         }
         report_persist_error(a);
@@ -670,9 +673,51 @@ const json_t *app_session_metadata(app_t *a, const char *provider) {
     return found;
 }
 
-void app_note_side_usage(app_t *a, const char *purpose, const json_t *msg) {
+void app_usage_owner(app_t *a, app_usage_owner_t *o) {
+    memset(o, 0, sizeof *o);
+    if (!a || !a->session) return;
+    session_lock(a->session);
+    o->session = xstrdup(session_id(a->session));
+    o->parent = a->session->leaf_id ? xstrdup(a->session->leaf_id) : NULL;
+    o->set = true;
+    session_unlock(a->session);
+}
+
+void app_usage_owner_free(app_usage_owner_t *o) {
+    free(o->session);
+    free(o->parent);
+    memset(o, 0, sizeof *o);
+}
+
+#define COMPLETION_TEXT_MAX_CHARS 4000
+
+/* completionRecord: what a text side channel was sent (`prompt`, when it did not read the conversation) and replied */
+static json_t *completion_record(const char *prompt, const json_t *msg) {
+    sb_t reply = SB_INIT;
+    const json_t *blk;
+    json_arr_foreach(json_get_arr(msg, "content"), i, blk) {
+        if (str_eq(json_get_str(blk, "type"), "text")) sb_append(&reply, json_get_str(blk, "text") ? json_get_str(blk, "text") : "");
+    }
+    if (!reply.len) {
+        json_arr_foreach(json_get_arr(msg, "content"), i, blk) {
+            if (!str_eq(json_get_str(blk, "type"), "toolCall")) continue;
+            char *j = json_dump_js(json_get(blk, "arguments"));
+            sb_appendf(&reply, "%s%s", reply.len ? "\n" : "", j);
+            free(j);
+        }
+    }
+    json_t *r = json_obj();
+    if (prompt && utf8_strlen(prompt) <= COMPLETION_TEXT_MAX_CHARS) json_set_str(r, "prompt", prompt);
+    if (utf8_strlen(sb_cstr(&reply)) <= COMPLETION_TEXT_MAX_CHARS) json_set_str(r, "reply", sb_cstr(&reply));
+    sb_free(&reply);
+    return r;
+}
+
+void app_note_side_usage_ex(app_t *a, const char *purpose, const json_t *msg, const app_usage_owner_t *owner,
+                            bool completion, const char *prompt) {
     if (!a || !msg || !json_get(msg, "usage")) return;
     json_t *e = json_obj();
+    json_set_str(e, "type", "model_usage");
     json_set_str(e, "purpose", purpose);
     json_set_str(e, "api", json_get_str(msg, "api") ? json_get_str(msg, "api") : "");
     json_set_str(e, "provider", json_get_str(msg, "provider") ? json_get_str(msg, "provider") : "");
@@ -680,10 +725,30 @@ void app_note_side_usage(app_t *a, const char *purpose, const json_t *msg) {
     json_set(e, "usage", json_clone(json_get(msg, "usage")));
     json_set_str(e, "stopReason", json_get_str(msg, "stopReason") ? json_get_str(msg, "stopReason") : "");
     if (json_get_str(msg, "errorMessage")) json_set_str(e, "errorMessage", json_get_str(msg, "errorMessage"));
+    if (json_is_num(json_get(msg, "duration"))) json_set(e, "duration", json_clone(json_get(msg, "duration")));
+    if (json_is_num(json_get(msg, "ttft"))) json_set(e, "ttft", json_clone(json_get(msg, "ttft")));
+    if (completion) json_set(e, "completion", completion_record(prompt, msg));
+    double cost = json_get_num(json_get(json_get(msg, "usage"), "cost"), "total", 0);
+    /* appendModelUsage on the branch the request ran from (the leaf when it started), right as it settles */
+    if (a->session) {
+        app_usage_owner_t now = {0};
+        if (!owner) app_usage_owner(a, &now);
+        const app_usage_owner_t *o = owner ? owner : &now;
+        session_append_usage(a->session, e, o->session, o->set, o->parent);
+        app_usage_owner_free(&now);
+    } else json_free(e);
+    /* the cost gate is charged on the session writer's thread (app_flush_warm_usage) */
+    json_t *c = json_obj();
+    json_set_bool(c, "costOnly", true);
+    json_set_num(c, "cost", cost);
     pthread_mutex_lock(&a->mu);
     if (!a->side_usage) a->side_usage = json_arr();
-    json_push(a->side_usage, e);
+    json_push(a->side_usage, c);
     pthread_mutex_unlock(&a->mu);
+}
+
+void app_note_side_usage(app_t *a, const char *purpose, const json_t *msg) {
+    app_note_side_usage_ex(a, purpose, msg, NULL, false, NULL);
 }
 
 /* #recordCacheWarmUsage: paid warm requests as off-transcript model_usage entries (session totals include them);
@@ -694,11 +759,8 @@ void app_flush_warm_usage(app_t *a) {
     json_t *side = a->side_usage;
     a->side_usage = NULL;
     pthread_mutex_unlock(&a->mu);
-    if (side) {
-        if (!u) u = json_arr();
-        json_arr_foreach(side, i, e) json_push(u, json_clone(e));
-        json_free(side);
-    }
+    json_arr_foreach(side, i, e) costgate_add(a, json_get_num(e, "cost", 0)); /* journaled when they settled */
+    json_free(side);
     if (!a->opts.subagent) { /* job captions (off-transcript like warm requests) go on the root session */
         json_t *cap = job_captions_take_usage();
         if (cap) {
@@ -720,10 +782,52 @@ void app_flush_warm_usage(app_t *a) {
     json_free(u);
 }
 
+/* systemPromptDigest: the blocks chained through wyhash, seeded with their count */
+static char *prompt_digest(const json_t *blocks) {
+    uint64_t h = (uint64_t)json_len(blocks);
+    const json_t *b;
+    json_arr_foreach((json_t *)blocks, i, b) {
+        const char *s = json_sv(b) ? json_sv(b) : "";
+        h = hash_wyhash(h, s, strlen(s));
+    }
+    return xasprintf("%llx", (unsigned long long)h);
+}
+
 static void hook_on_request(void *ud, agent_t *ag, const ai_model_t *m, const ai_context_t *ctx, const ai_stream_opts_t *o) {
     UNUSED(ag);
     app_t *a = ud;
     cachewarm_start(a->warmer, m, ctx, o); /* every main-loop request owns the warmer */
+    /* recordPrimaryModelCall: the prompt this primary call is sent with */
+    free(a->captured_prompt_digest);
+    a->captured_prompt_digest = ctx && ctx->system_prompt ? prompt_digest(ctx->system_prompt) : NULL;
+}
+
+/* recordReplyPrompt: before a primary reply carrying output joins the branch, the digest of the prompt it was produced
+ * under, unless it is already the branch's newest record (system-prompt-digest custom entry) */
+static void record_reply_prompt(app_t *a, const json_t *reply) {
+    char *digest = a->captured_prompt_digest;
+    a->captured_prompt_digest = NULL;
+    if (!digest || !a->session) {
+        free(digest);
+        return;
+    }
+    bool output = false;
+    const json_t *blk;
+    json_arr_foreach(json_get_arr(reply, "content"), i, blk) {
+        if (!str_eq(json_get_str(blk, "type"), "text") || (json_get_str(blk, "text") && *json_get_str(blk, "text"))) output = true;
+    }
+    if (output) {
+        json_t *path = session_path_to(a->session, a->session->leaf_id);
+        const char *recorded = NULL;
+        for (size_t i = json_len(path); i-- > 0 && !recorded;) {
+            const json_t *e = json_at(path, i);
+            if (str_eq(json_get_str(e, "type"), "custom") && str_eq(json_get_str(e, "customType"), "system-prompt-digest"))
+                recorded = json_get_str(e, "data") ? json_get_str(e, "data") : "";
+        }
+        if (!str_eq(recorded, digest)) session_append_custom(a->session, "system-prompt-digest", json_str(digest));
+        json_free(path);
+    }
+    free(digest);
 }
 
 static void warm_settings_changed(void *ud) { cachewarm_mode_changed(((app_t *)ud)->warmer); }
@@ -1245,8 +1349,16 @@ static bool signed_thinking_blocks(agent_t *ag, const json_t *failed, const ai_m
     return false;
 }
 
+/* describeFallbackCause: the reason retry_fallback_applied shows for a cause (owned) */
+static char *describe_fallback_cause(const char *trigger, const char *reason) {
+    if (str_eq(trigger, "request-error")) return xasprintf("Request failed: %s", reason ? reason : "provider returned an error without details");
+    if (str_eq(trigger, "agent-loop")) return xasprintf("Turn stopped: %s", reason ? reason : "the agent loop gave no details");
+    return reason ? xstrdup(reason) : NULL;
+}
+
+/* applyRetryFallbackCandidate with its cause: `trigger` and the raw `reason` (the failed turn's error, or the condition) */
 static void apply_fallback(app_t *a, const char *role, const ai_model_t *cand, const char *level, const char *cur,
-                           const char *reason) {
+                           const char *trigger, const char *reason) {
     ai_effort_t prev = a->thinking, next = a->thinking;
     if (level && effort_parse(level, &next) != 0) next = a->thinking;
     char *from = xstrdup(cur);
@@ -1256,7 +1368,7 @@ static void apply_fallback(app_t *a, const char *role, const ai_model_t *cand, c
     agent_set_model(a->agent, cand);
     app_model_state_changed(a, prev_model, prev_wire);
     char *key = mr_model_key(cand);
-    session_append_model_change_ex(a->session, key, "fallback", true);
+    session_append_fallback_change(a->session, key, "fallback", from, trigger, reason);
     mr_usage_record(key);
     if (next != a->thinking) app_set_thinking(a, next);
     if (!a->fallback.active) {
@@ -1272,7 +1384,9 @@ static void apply_fallback(app_t *a, const char *role, const ai_model_t *cand, c
     a->fallback.last_thinking = next;
     app_rebuild_system_prompt(a);
     /* retry_fallback_applied {from, to, role, reason}: fields separated by \x1f */
-    notice(a, "retry_fallback_applied", "%s\x1f%s\x1f%s\x1f%s", from, key, role, reason);
+    char *shown = describe_fallback_cause(trigger, reason);
+    notice(a, "retry_fallback_applied", "%s\x1f%s\x1f%s\x1f%s", from, key, role, shown ? shown : "");
+    free(shown);
     free(key);
     free(from);
 }
@@ -1311,10 +1425,8 @@ static bool try_retry_fallback(app_t *a, agent_t *ag, const char *cur, const jso
             if (a->last_context_tokens > 0 && cand->context_window > 0 && a->last_context_tokens > cand->context_window)
                 continue;
             if (!mr_provider_available(cand->provider)) continue;
-            char *reason = xasprintf("Request failed: %s", err ? err : "provider returned an error without details");
-            apply_fallback(a, keys.v[k], cand, c[i].level, cur, reason);
+            apply_fallback(a, keys.v[k], cand, c[i].level, cur, "request-error", err); /* failedTurnFallbackCause */
             if (refusal_walk) a->fallback.pinned = true; /* pinFallback */
-            free(reason);
             done = true;
         }
         for (size_t i = 0; i < n; i++) mr_selector_free(&c[i]);
@@ -1360,7 +1472,7 @@ static bool missing_credential_fallback(app_t *a) {
                 continue;
             if (!mr_provider_available(cand->provider) || !model_has_usable_credential(cand)) continue;
             char *reason = xasprintf("no credential for %s", a->model->provider);
-            apply_fallback(a, keys.v[k], cand, c[i].level, cur, reason);
+            apply_fallback(a, keys.v[k], cand, c[i].level, cur, "missing-credential", reason);
             free(reason);
             done = true;
         }
@@ -2129,27 +2241,6 @@ void app_rebuild_system_prompt(app_t *a) {
     json_free(labels);
     json_free(refs);
     json_free(mounted);
-    if (a->plan_mode) {
-        json_t *pc = json_obj();
-        json_set_str(pc, "writeToolName", "write");
-        json_set_str(pc, "bashToolName", "bash");
-        json_set_bool(pc, "proposeIsCommand", toolcmd_transport_active(a->agent));
-        json_set_str(pc, "editToolName", "edit");
-        json_set_str(pc, "askToolName", "ask");
-        json_set_bool(pc, "askAvailable", agent_find_tool(a->agent, "ask") != NULL);
-        json_set_bool(pc, "taskAvailable", agent_find_tool(a->agent, "task") != NULL);
-        json_set_bool(pc, "scoutAvailable", agent_find_tool(a->agent, "task") != NULL);
-        json_set_bool(pc, "isHashlineEditMode", str_eq(a->env->edit_mode, "hashline"));
-        char *pabs = a->plan_file ? app_plan_path(a, a->plan_file) : NULL;
-        json_set_bool(pc, "planExists", pabs && fs_exists(pabs));
-        free(pabs);
-        if (a->plan_file) json_set_str(pc, "planFilePath", a->plan_file);
-        json_set_bool(pc, "reentry", a->plan_reentry);
-        char *pm = prompt_render("coding-agent/prompts/system/plan-mode-active.md", pc);
-        json_push_str(blocks, pm);
-        free(pm);
-        json_free(pc);
-    }
     /* toolCommandCatalogNames: the mounted commands count as delivered when block 0 carries the tool-command docs */
     const char *b0 = json_sv(json_at(blocks, 0));
     xdnotice_base_rebuilt(a, !a->sys_custom && b0 && *tc_docs && strstr(b0, tc_docs));
@@ -2257,6 +2348,13 @@ void app_refresh_skills_and_commands(app_t *a) {
         commands_load(a->cwd, &a->file_cmds);
     }
     app_rebuild_system_prompt(a);
+}
+
+
+/* AgentSession getSessionProvider: the active model's provider */
+static const char *session_provider(void *ud) {
+    app_t *a = ud;
+    return a && a->model ? a->model->provider : NULL;
 }
 
 static bool app_env_plan_mode(tool_env_t *env) { return env && env->session && ((app_t *)env->session)->plan_mode; }
@@ -2481,6 +2579,7 @@ app_t *app_create(const app_opts_t *o, char **err) {
     app_bind_local(a);
     a->skilldesc = skilldesc_new();
     if (o->subagent) skilldesc_start_compression(a->skilldesc); /* the tree's cost gate already exists */
+    else skilldesc_set_session_provider(session_provider, a);  /* getSessionProvider (offline compressions) */
     a->memory = memory_rt_new();
     if (!o->subagent) a->autolearn = autolearn_new(a);
     if (a->auto_thinking) { /* keep auto pending until the first turn while exposing a valid wire effort */
@@ -2569,6 +2668,7 @@ void app_free(app_t *a) {
     discovery_free(&a->prompt_skills);
     autolearn_free_skill_graveyard(a);
     json_free(a->side_usage);
+    free(a->captured_prompt_digest);
     commands_free(&a->file_cmds);
     prompt_templates_free(&a->prompt_tpls);
     free(a->cwd);
@@ -2594,6 +2694,7 @@ void app_free(app_t *a) {
     guards_free(a->guards);
     thinkloop_free(a->thinkloop);
     title_free(a);
+    skilldesc_clear_session_provider(a);
     skilldesc_free(a->skilldesc);
     json_free(a->forced_choice);
     dcr_free(a->dcr);
@@ -2730,8 +2831,12 @@ char *app_complete_text_for(app_t *a, const ai_model_t *m, const char *system, c
     o.reasoning = model_clamp_effort(m, effort);
     o.disable_reasoning = effort == EFFORT_OFF;
     o.cancel = &a->agent->cancel;
+    app_usage_owner_t owner;
+    app_usage_owner(a, &owner);
     json_t *r = ai_complete(m, &ctx, &o);
-    if (usage_purpose) app_note_side_usage(a, usage_purpose, r);
+    /* the title model (#reportTitleUsage "title") records what it was sent */
+    if (usage_purpose) app_note_side_usage_ex(a, usage_purpose, r, &owner, str_eq(usage_purpose, "title"), user);
+    app_usage_owner_free(&owner);
     char *text = NULL;
     const char *stop = json_get_str(r, "stopReason");
     if (!str_eq(stop, "error") && !str_eq(stop, "aborted")) text = ai_message_text(r);
@@ -3075,6 +3180,9 @@ json_t *app_ephemeral_turn(app_t *a, const app_ephemeral_t *e, char **reply, cha
         *err = xstrdup("No active model on session");
         return NULL;
     }
+    /* created with the snapshot, so the usage entry sits on the leaf the turn read */
+    app_usage_owner_t owner;
+    app_usage_owner(a, &owner);
     pthread_mutex_lock(&a->agent->mu);
     json_t *msgs = json_clone(a->agent->messages);
     json_t *sys = json_clone(a->agent->system_prompt);
@@ -3159,7 +3267,8 @@ json_t *app_ephemeral_turn(app_t *a, const app_ephemeral_t *e, char **reply, cha
     o.cursor_exec = NULL;
     eph_ud_t x = {.e = e};
     json_t *r = ai_stream(model, &ctx, &o, eph_event, &x);
-    if (e->usage_purpose) app_note_side_usage(a, e->usage_purpose, r); /* billed even when it ends in an error */
+    if (e->usage_purpose) app_note_side_usage_ex(a, e->usage_purpose, r, &owner, true, NULL); /* billed even when it errors */
+    app_usage_owner_free(&owner);
     if (!e->conversation_key) { /* a one-shot side id: its chain would pin the conversation, its socket stay open */
         anth_threads_release_session(sid);
         rws_release_session(sid);
@@ -3815,10 +3924,20 @@ static bool apply_auto_thinking(app_t *a, const char *text) {
     if (apply_chillax(a, text)) return true;
     if (!a->auto_thinking) return true;
     int gen = __atomic_load_n(&a->abort_gen, __ATOMIC_SEQ_CST);
+    char *before = a->model ? mr_model_key(a->model) : NULL;
     ai_effort_t e;
     bool ok = autothink_resolve(a, text, &e);
-    if (__atomic_load_n(&a->abort_gen, __ATOMIC_SEQ_CST) != gen) return false;
-    if (!ok || !a->auto_thinking) return true;
+    if (__atomic_load_n(&a->abort_gen, __ATOMIC_SEQ_CST) != gen) {
+        free(before);
+        return false;
+    }
+    /* another model was selected while classifying: the classifier chose from the previous model's levels, so the
+     * turn keeps the new model's provisional auto level, as when classification fails */
+    char *after = a->model ? mr_model_key(a->model) : NULL;
+    bool same = str_eq(before, after);
+    free(before);
+    free(after);
+    if (!ok || !a->auto_thinking || !same) return true;
     resolve_auto_thinking(a, e);
     return true;
 }
@@ -3913,6 +4032,8 @@ int app_prompt_ex(app_t *a, const char *text, json_t *images, json_t *notices) {
     json_t *msgs = json_arr();
     json_t *pr = app_plan_reference_message(a);
     if (pr) json_push(msgs, pr);
+    json_t *pm = app_plan_mode_message(a);
+    if (pm) json_push(msgs, pm);
     json_t *gm = app_goal_context_message(a);
     if (gm) json_push(msgs, gm);
     /* magic keywords: hidden user-attributed notices ride ahead of the prompt (and its attachment notices) */
@@ -4068,6 +4189,8 @@ int app_prompt_skill(app_t *a, json_t *msg) {
     json_t *msgs = json_arr();
     json_t *pr = app_plan_reference_message(a);
     if (pr) json_push(msgs, pr);
+    json_t *pm = app_plan_mode_message(a);
+    if (pm) json_push(msgs, pm);
     json_t *gm = app_goal_context_message(a);
     if (gm) json_push(msgs, gm);
     /* magic keywords read the skill's user args (#dispatchCustomPrompt) */
@@ -4564,18 +4687,9 @@ app_t *app_subagent_new(app_t *parent, const char *agent_name, const char *model
     return app_subagent_new_at(parent, agent_name, model_override, append_prompt, NULL, err);
 }
 
-app_t *app_subagent_new_at(app_t *parent, const char *agent_name, const char *model_override, const char *append_prompt,
-                           const char *session_file, char **err) {
-    app_opts_t o = {0};
-    o.session_file = session_file;
-    o.cwd = parent->cwd;
-    char *label = app_model_label(parent);
-    json_t *defs = agent_defs_load(parent->cwd);
-    json_t *def = json_get(defs, agent_name ? agent_name : "task");
-    /* resolveAgentModelSelection: request model, task.agentModelOverrides[agent], the agent's own
-     * `model` (bar session-inheriting aliases), else the parent's active model; then the first
-     * pattern that resolves over the available models (resolveModelOverrideWithAuthFallback) */
-    const char *an = agent_name ? agent_name : "task";
+/* resolveAgentModelPatterns: the request model, task.agentModelOverrides[agent], the agent's own `model` (bar
+ * session-inheriting aliases), else the parent's active model */
+strvec_t app_agent_model_patterns(app_t *parent, const char *an, const json_t *def, const char *model_override) {
     char *agent_model = NULL;
     json_t *dmj = json_get(def, "model");
     if (json_is_str(dmj)) agent_model = xstrdup(json_sv(dmj));
@@ -4606,8 +4720,25 @@ app_t *app_subagent_new_at(app_t *parent, const char *agent_name, const char *mo
     }
     if (!pats.n) {
         strvec_free(&pats);
+        char *label = app_model_label(parent);
         pats = mr_configured_patterns(label);
+        free(label);
     }
+    free(agent_model);
+    return pats;
+}
+
+app_t *app_subagent_new_at(app_t *parent, const char *agent_name, const char *model_override, const char *append_prompt,
+                           const char *session_file, char **err) {
+    app_opts_t o = {0};
+    o.session_file = session_file;
+    o.cwd = parent->cwd;
+    char *label = app_model_label(parent);
+    json_t *defs = agent_defs_load(parent->cwd);
+    json_t *def = json_get(defs, agent_name ? agent_name : "task");
+    /* resolveAgentModelSelection: the first pattern that resolves over the available models
+     * (resolveModelOverrideWithAuthFallback) */
+    strvec_t pats = app_agent_model_patterns(parent, agent_name ? agent_name : "task", def, model_override);
     mr_result_t sel;
     char *chosen = NULL;
     if (mr_resolve_override(&pats, &sel)) {
@@ -4617,7 +4748,6 @@ app_t *app_subagent_new_at(app_t *parent, const char *agent_name, const char *mo
     }
     mr_result_clear(&sel);
     strvec_free(&pats);
-    free(agent_model);
     o.model = chosen ? chosen : label;
     o.append_system_prompt = append_prompt ? append_prompt : json_get_str(def, "body");
     o.mcp = parent->mcp;

@@ -504,7 +504,14 @@ static json_t *marketplace_root_manifest(const plugin_root_t *root) {
     return NULL;
 }
 
-static void scan_legacy_dir(discovery_t *d, const char *dir) {
+char *plugin_root_substitute(const char *s, const char *root) {
+    char *a = str_replace(s ? s : "", "${CLAUDE_PLUGIN_ROOT}", root);
+    char *b = str_replace(a, "${OMP_PLUGIN_ROOT}", root);
+    free(a);
+    return b;
+}
+
+static void scan_legacy_dir(discovery_t *d, const char *dir, const char *root) {
     VEC(skill_t) items = {0};
     strvec_t paths = {0};
     char *self = path_join(dir, "SKILL.md");
@@ -539,7 +546,7 @@ static void scan_legacy_dir(discovery_t *d, const char *dir) {
         }
         if (!(json_is_bool(en) && !en->u.b) && !strchr(name, '/') && !strchr(name, '\\')) {
             skill_t s = {name, xstrdup(json_get_str(fm, "description") ? json_get_str(fm, "description") : ""),
-                         xstrdup(paths.v[i]), sdir, fm_hidden(fm), false};
+                         xstrdup(paths.v[i]), sdir, fm_hidden(fm), false, NULL};
             vec_push(&items, s);
         } else {
             free(name);
@@ -550,7 +557,9 @@ static void scan_legacy_dir(discovery_t *d, const char *dir) {
     }
     for (size_t i = 0; i < items.n; i++) {
         skill_t *s = &items.v[i];
-        discovery_add_skill(d, s->name, s->description, s->path, s->dir, s->hide);
+        /* Claude Code parity: the plugin install path resolves `${CLAUDE_PLUGIN_ROOT}` in the body when it is read */
+        if (discovery_add_skill(d, s->name, s->description, s->path, s->dir, s->hide))
+            d->skills.v[d->skills.n - 1].plugin_root = xstrdup(root);
         free(s->name);
         free(s->description);
         free(s->path);
@@ -592,7 +601,7 @@ void plugin_skills_legacy(const plugin_roots_t *roots, discovery_t *d) {
                 free(abs);
             }
         }
-        for (size_t i = 0; i < dirs.n; i++) scan_legacy_dir(d, dirs.v[i]);
+        for (size_t i = 0; i < dirs.n; i++) scan_legacy_dir(d, dirs.v[i], root->path);
         strvec_free(&dirs);
         strvec_free(&configured);
         free(fallback);
@@ -630,7 +639,7 @@ void plugin_commands_each(const plugin_roots_t *roots, plugin_cmd_fn fn, void *u
                 free(abs);
             }
         }
-        for (size_t i = 0; i < dirs.n; i++) fn(ud, dirs.v[i], root->plugin, root->project);
+        for (size_t i = 0; i < dirs.n; i++) fn(ud, dirs.v[i], root->plugin, root->path, root->project);
         strvec_free(&dirs);
         strvec_free(&configured);
         json_free(manifest);

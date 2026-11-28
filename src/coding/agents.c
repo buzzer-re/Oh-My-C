@@ -11,6 +11,7 @@
 #include "tools/jobs.h"
 #include "tools/tools.h"
 #include "coding/jobcaption.h"
+#include "coding/transcript_view.h"
 
 #include <ctype.h>
 #include <pthread.h>
@@ -932,6 +933,7 @@ typedef struct {
     aref_t *ref;
     char *agent, *task, *context, *model;
     json_t *steps; /* task.steps prompts (owned), NULL without steps */
+    bool verbatim; /* a lone step: sent as written */
 } spawn_t;
 
 static void spawn_free(void *p) {
@@ -1088,8 +1090,8 @@ static char *task_body_run(bgjob_t *job, void *ud, bool *failed) {
         free(err);
         return s;
     }
-    /* a stepped spawn starts on its first step prompt; the rest follow it */
-    char *up = tool_subagent_user_prompt(sp->steps ? json_sv(json_at(sp->steps, 0)) : sp->task);
+    /* a stepped spawn starts on its first step prompt; the rest follow it. A lone step goes out verbatim */
+    char *up = sp->verbatim ? xstrdup(sp->task) : tool_subagent_user_prompt(sp->steps ? json_sv(json_at(sp->steps, 0)) : sp->task);
     job_set_output(job, "running");
     pthread_mutex_lock(&g_mu);
     task_card_t *card = card_retain(r->card);
@@ -1192,7 +1194,7 @@ static aref_t *new_ref(tool_env_t *env, const spawn_spec_t *spec, char **err) {
         pthread_mutex_unlock(&spec->card->mu);
     }
     if (!r->progress) {
-        char *up = tool_subagent_user_prompt(spec->task);
+        char *up = spec->verbatim ? xstrdup(spec->task ? spec->task : "") : tool_subagent_user_prompt(spec->task);
         r->progress = progress_new_locked(r, up, spec->task);
         json_set_str(r->progress, "status", "pending");
         free(up);
@@ -1226,6 +1228,7 @@ static spawn_t *make_spawn(tool_env_t *env, const spawn_spec_t *spec, aref_t *r)
     sp->agent = xstrdup(spec->agent);
     sp->task = xstrdup(spec->task ? spec->task : "");
     sp->steps = json_len(spec->steps) ? json_clone(spec->steps) : NULL;
+    sp->verbatim = spec->verbatim;
     sp->context = spec->context ? xstrdup(spec->context) : NULL;
     sp->model = model_of(spec->model);
     return sp;
@@ -1355,9 +1358,12 @@ static void owed_job_reply(const char *agent, const char *owner) {
 /* the records agents_take_messages can take back out of a session's queues: a peer's message, never a parent steer */
 static bool is_irc_record(const json_t *m) { return str_eq(json_get_str(m, "customType"), "irc") && json_get_obj(m, "details"); }
 
+/* IrcBridge.hasInterrupts: anything queued but a progress note or a peer's broadcast leg. Only the main agent
+ * broadcasts and every subagent descends from it, so a queued broadcast leg is always an ancestor's and interrupts
+ * (omp fbeb50d3ae). */
 static bool irc_record_direct(const json_t *m) {
     const json_t *d = json_get_obj(m, "details");
-    return !json_get_bool(d, "broadcast", false) && !json_get_bool(d, "progress", false);
+    return !json_get_bool(d, "progress", false);
 }
 
 static json_t *irc_row(const char *id, const char *from, const char *to, const char *body, int64_t ts, irc_flags_t fl) {
@@ -1389,11 +1395,31 @@ static bool from_descendant_locked(const char *from, const char *to) {
     return r;
 }
 
+/* the recipient's ancestor sent it: `to`'s parent, grandparent, and so on reach `from` */
+static bool from_ancestor_locked(const char *from, const char *to) {
+    strvec_t seen = {0};
+    bool r = false;
+    aref_t *x = find_locked(to);
+    for (const char *id = x ? x->parent_id : NULL; id && !strvec_contains(&seen, id); id = (x = find_locked(id)) ? x->parent_id : NULL) {
+        if (str_eq(id, from)) {
+            r = true;
+            break;
+        }
+        strvec_push(&seen, id);
+    }
+    strvec_free(&seen);
+    return r;
+}
+
 /* deliver one message; caller does not hold g_mu. *outcome NULL on failure, with *err (owned, if asked) the reason. */
 static void deliver(const char *from, const char *to, const char *body, irc_flags_t fl, const char **outcome, char **err) {
-    bool quiet = fl.broadcast || fl.progress;
     int64_t ts = now_ms();
     pthread_mutex_lock(&g_mu);
+    /* a progress note, or a broadcast leg from a peer rather than the recipient's ancestor, asks nothing of the
+     * recipient: a busy one reads it at its next step boundary. An ancestor's broadcast interrupts (ends a `wait`) but
+     * stays a peer message, answered in its own turn, so it never replaces a finished report (omp fbeb50d3ae,
+     * 353a54c32c) */
+    bool quiet = fl.progress || (fl.broadcast && !from_ancestor_locked(from, to));
     aref_t *r = find_locked(to);
     if (!r || !r->app || r->gone || r->killed) {
         bool known = r != NULL;
@@ -1508,8 +1534,8 @@ static void deliver(const char *from, const char *to, const char *body, irc_flag
     w->ref = r;
     w->from = xstrdup(from);
     /* relays, broadcast legs and progress notes draw no automatic answer */
-    w->relay = !fl.wake_relay && !quiet;
-    w->to_spawner = !quiet && !fl.wake_relay && str_eq(from, spawner_id);
+    w->relay = !fl.wake_relay && !fl.broadcast && !fl.progress;
+    w->to_spawner = w->relay && str_eq(from, spawner_id);
     w->text = render_irc(from, body, NULL, fl.progress, false, w->relay);
     r->running = true; /* claimed before the job thread starts */
     char *id = xstrdup(r->id);
@@ -1522,6 +1548,106 @@ static void deliver(const char *from, const char *to, const char *body, irc_flag
 }
 
 const char *agents_id_of_env(tool_env_t *env) { return env_id(env); }
+
+/* AgentSession.applyAgentModelChange's reply: the routed model and the configured effort */
+static char *model_control_reply(const char *to, app_t *t) {
+    const char *effort = t->auto_thinking ? "auto" : t->model && t->model->reasoning ? effort_name(t->thinking) : NULL;
+    return xasprintf("%s: %s/%s (effort: %s).", to, t->model->provider, t->model->id, effort ? effort : "default");
+}
+
+char *agents_model_control(tool_env_t *env, const char *named, const char *field, const char *value, bool *is_error) {
+    *is_error = true;
+    const char *self = env_id(env);
+    if (!self) return xstrdup("Peer messaging is unavailable in this session.");
+    if (env->plan_mode_active && env->plan_mode_active(env)) return xstrdup("Agent model controls are unavailable in plan mode.");
+    /* controlTarget: the live caller or one of its own direct children; a reused id never grants ownership */
+    pthread_mutex_lock(&g_mu);
+    aref_t *me = find_locked(self);
+    app_t *caller = me && !me->gone ? me->app : NULL;
+    if (!caller || caller != env->session) {
+        pthread_mutex_unlock(&g_mu);
+        return xstrdup("Agent model controls require a live, registered tool session.");
+    }
+    aref_t *t = str_eq(named, self) ? me : find_locked(named);
+    if (!t || t->gone || t->killed || !t->app) {
+        pthread_mutex_unlock(&g_mu);
+        return xasprintf("Agent %s does not have a live session.", named);
+    }
+    if (t->app != caller && !(t->parent_id && str_eq(t->parent_id, self) && t->spawner == caller)) {
+        pthread_mutex_unlock(&g_mu);
+        return xstrdup("Agent model controls can change only yourself or a direct child you spawned.");
+    }
+    app_t *target = t->app;
+    char *to = xstrdup(t->id);
+    pthread_mutex_unlock(&g_mu);
+    char *v = str_trim(value ? value : "");
+    char *res = NULL;
+    if (!*v) res = xasprintf("agent:// writes to /%s require a non-empty value.", field);
+    else if (str_eq(field, "effort")) {
+        /* parseCliThinkingLevel: off, the efforts, auto */
+        ai_effort_t e;
+        bool ok = str_eq(v, "auto") || (effort_parse(v, &e) == 0);
+        if (!ok) res = xasprintf("Unknown effort \"%s\". Use off, minimal, low, medium, high, xhigh, max, auto.", v);
+        else if (!target->model) res = xstrdup("Agent session has no active model.");
+        else app_set_thinking_level(target, v); /* clamps to the model's supported efforts */
+    } else {
+        /* resolveModelChange: `kind[:effort]`, a permitted task agent kind */
+        char *kind = NULL;
+        const char *lv = mr_split_level(v, 0, true, &kind);
+        int64_t max_depth = settings_int("task.maxRecursionDepth", 2);
+        int depth = env->subagent_depth;
+        const char *blocked = env_get("PI_BLOCKED_AGENT");
+        json_t *dis = settings_get("task.disabledAgents"), *d;
+        bool disabled = false;
+        json_arr_foreach(dis, i, d) if (str_eq(json_sv(d), kind)) disabled = true;
+        json_t *defs = agent_defs_load(env->cwd);
+        const json_t *def = json_get(defs, kind);
+        if (max_depth >= 0 && depth >= max_depth)
+            res = xasprintf("Cannot spawn another agent at task depth %d; maximum depth is %lld.", depth, (long long)max_depth);
+        else if (blocked && *blocked && str_eq(blocked, kind))
+            res = xasprintf("Cannot spawn %s agent from within itself (recursion prevention). Use a different agent type.", blocked);
+        else if (disabled) res = xasprintf("Agent kind \"%s\" is disabled in settings.", kind);
+        else if (!def) res = xasprintf("Unknown agent kind \"%s\". Use a permitted task agent kind, optionally with :effort.", kind);
+        else {
+            /* selectAgentModel: the first configured pattern that resolves over the available models (only the session's
+             * provider when offline) */
+            strvec_t pats = app_agent_model_patterns(caller, kind, def, NULL);
+            mr_pool_t avail = {0}, pool = {0};
+            mr_pool_available(&avail, "chat");
+            bool offline = settings_bool("models.offline", false);
+            for (size_t i = 0; i < avail.n; i++)
+                if (!offline || (target->model && str_eq(avail.v[i]->provider, target->model->provider))) mr_pool_push(&pool, avail.v[i]);
+            bool done = false;
+            for (size_t i = 0; i < pats.n && !done && !res; i++) {
+                mr_result_t r;
+                if (mr_resolve_value(pats.v[i], &pool, &r) && r.model) {
+                    const char *level = lv ? lv : r.explicit_level ? r.level : json_get_str(def, "thinking");
+                    char *err = NULL;
+                    if (app_set_model_temporary(target, r.model, level, NULL, &err) != 0) res = err ? err : xstrdup("Agent model change failed.");
+                    else free(err);
+                    done = true;
+                }
+                mr_result_clear(&r);
+            }
+            if (!done && !res) res = xasprintf("Agent kind \"%s\" has no available model for this session.", kind);
+            mr_pool_free(&avail);
+            mr_pool_free(&pool);
+            strvec_free(&pats);
+        }
+        json_free(defs);
+        free(kind);
+    }
+    free(v);
+    if (!res) {
+        if (!target->model) res = xstrdup("Agent session has no active model.");
+        else {
+            *is_error = false;
+            res = model_control_reply(to, target);
+        }
+    }
+    free(to);
+    return res;
+}
 
 char *agents_send(tool_env_t *env, const char *to, const char *body, bool progress, bool *is_error) {
     *is_error = true;
@@ -1676,8 +1802,8 @@ bool agents_wait_hand_off(tool_env_t *env) {
         irc_flags_t fl = {.wake_relay = json_get_bool(row, "wakeRelay", false),
                           .broadcast = json_get_bool(row, "broadcast", false),
                           .progress = json_get_bool(row, "progress", false)};
-        bool quiet = fl.broadcast || fl.progress;
         pthread_mutex_lock(&g_mu);
+        bool quiet = fl.progress || (fl.broadcast && !from_ancestor_locked(from, self));
         bool from_parent = parent && str_eq(from, parent);
         bool peer = parent && (fl.broadcast || (!from_parent && !from_descendant_locked(from, self)));
         pthread_mutex_unlock(&g_mu);
@@ -1942,60 +2068,7 @@ char *agents_read_output(const char *id_and_path, char **err) {
     return res;
 }
 
-static void render_block_text(sb_t *b, const json_t *content) {
-    if (json_is_str(content)) {
-        sb_append(b, json_sv(content));
-        return;
-    }
-    json_t *x;
-    json_arr_foreach(content, i, x) {
-        const char *t = json_get_str(x, "type");
-        if (str_eq(t, "text")) sb_append(b, json_get_str(x, "text") ? json_get_str(x, "text") : "");
-        else if (str_eq(t, "image")) sb_append(b, "[image]");
-    }
-}
-
-static char *render_transcript(const char *id, const json_t *msgs) {
-    sb_t b = SB_INIT;
-    sb_appendf(&b, "# history://%s\n", id);
-    json_t *m;
-    json_arr_foreach(msgs, i, m) {
-        const char *role = json_get_str(m, "role");
-        if (str_eq(role, "user")) {
-            sb_append(&b, "\n## User\n\n");
-            render_block_text(&b, json_get(m, "content"));
-            sb_putc(&b, '\n');
-        } else if (str_eq(role, "assistant")) {
-            sb_append(&b, "\n## Assistant\n\n");
-            json_t *x;
-            json_arr_foreach(json_get(m, "content"), k, x) {
-                const char *t = json_get_str(x, "type");
-                if (str_eq(t, "text")) sb_appendf(&b, "%s\n", json_get_str(x, "text") ? json_get_str(x, "text") : "");
-                else if (str_eq(t, "toolCall")) {
-                    json_t *args = json_clone(json_get(x, "arguments"));
-                    if (json_is_obj(args)) json_del(args, "i");
-                    char *a = json_dump(args, 0);
-                    sb_appendf(&b, "→ %s %s\n", json_get_str(x, "name"), a);
-                    free(a);
-                    json_free(args);
-                }
-            }
-        } else if (str_eq(role, "toolResult")) {
-            sb_appendf(&b, "\n### %s result%s\n\n", json_get_str(m, "toolName") ? json_get_str(m, "toolName") : "tool",
-                       json_get_bool(m, "isError", false) ? " (error)" : "");
-            sb_t t = SB_INIT;
-            render_block_text(&t, json_get(m, "content"));
-            if (t.len > 4000) {
-                sb_truncate(&t, 4000);
-                sb_append(&t, "…");
-            }
-            sb_append(&b, sb_cstr(&t));
-            sb_putc(&b, '\n');
-            sb_free(&t);
-        }
-    }
-    return sb_detach(&b);
-}
+static const char *ref_status_locked(const aref_t *r);
 
 char *agents_history(const char *id, char **err) {
     *err = NULL;
@@ -2012,9 +2085,23 @@ char *agents_history(const char *id, char **err) {
         }
         res = b.len ? sb_detach(&b) : (sb_free(&b), xstrdup("No registered agents."));
     } else {
-        aref_t *r = find_any_locked(id);
-        if (!r || r->is_main) *err = xasprintf("Not found: %s\nList agents with history://", id);
-        else res = render_transcript(r->id, ref_messages(r));
+        /* history://<id>?detail=&budget=&turns= (history-protocol.ts historyViewOptions) */
+        const char *q = strchr(id, '?');
+        char *name = q ? xstrndup(id, (size_t)(q - id)) : xstrdup(id);
+        aref_t *r = find_any_locked(name);
+        if (!r || r->is_main) {
+            sb_t known = SB_INIT;
+            for (size_t i = 0; i < g_refs.n; i++)
+                if (!g_refs.v[i]->is_main && !g_refs.v[i]->gone) sb_appendf(&known, "%s%s", known.len ? ", " : "", g_refs.v[i]->id);
+            *err = xasprintf("Unknown agent: %s\nKnown agents: %s\nList all with history://", name, known.len ? known.s : "none");
+            sb_free(&known);
+        } else {
+            char *title = xasprintf("# %s (%s)", r->id, ref_status_locked(r));
+            tv_opts_t o;
+            if (tv_history_options(q ? q + 1 : NULL, title, &o, err)) res = tv_render_messages(ref_messages(r), &o);
+            free(title);
+        }
+        free(name);
     }
     pthread_mutex_unlock(&g_mu);
     return res;

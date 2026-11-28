@@ -541,11 +541,85 @@ static void test_restorable_models(void) {
     session_free(s);
 }
 
+/* model_usage on its owner's branch (appendModelUsage), activeLeafId replay, the reminder before the prompt, active
+ * usage totals, and the system-prompt digest hash (Bun.hash.wyhash, values from omp 19.2.1 / Zig std.hash.Wyhash) */
+static void test_usage_entries(void) {
+    char tmpl[] = "/tmp/omc-usage-XXXXXX";
+    char *dir = mkdtemp(tmpl);
+    CHECK(dir != NULL);
+    if (!dir) return;
+    session_t *s = session_create("/tmp", dir);
+    const char *u1 = session_append_message(s, json_parse_str("{\"role\":\"user\",\"content\":\"one\",\"timestamp\":1}"));
+    char *uid = xstrdup(u1);
+    /* the date/cwd placement journaled while the prompt is still in memory reads as written before it */
+    json_t *c = json_obj();
+    json_set_str(c, "type", "custom");
+    json_set_str(c, "customType", "date-cwd-reminder");
+    json_set(c, "data", json_obj());
+    const char *cid = session_append_before_leaf(s, c);
+    CHECK(str_eq(s->leaf_id, uid));
+    const json_t *ue = session_get(s, uid);
+    CHECK(str_eq(json_get_str(ue, "parentId"), cid));
+    CHECK(str_eq(json_get_str(json_at(s->entries, json_len(s->entries) - 1), "id"), uid));
+    /* a fork owned by the prompt, settling after the reply moved the leaf: a branch that keeps the leaf */
+    const char *a1 = session_append_message(s, json_parse_str("{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"two\"}],"
+                                                              "\"usage\":{\"input\":100,\"output\":20,\"cacheRead\":0,\"cacheWrite\":0,"
+                                                              "\"totalTokens\":120},\"timestamp\":2}"));
+    char *aid = xstrdup(a1);
+    json_t *mu = json_parse_str("{\"type\":\"model_usage\",\"purpose\":\"title-fork\",\"usage\":{\"input\":100,\"output\":20,"
+                                "\"cacheRead\":0,\"cacheWrite\":0,\"totalTokens\":120}}");
+    const char *fid = session_append_usage(s, mu, session_id(s), true, uid);
+    const json_t *fe = session_get(s, fid);
+    CHECK(str_eq(json_get_str(fe, "parentId"), uid) && str_eq(json_get_str(fe, "activeLeafId"), aid));
+    CHECK(str_eq(s->leaf_id, aid));
+    /* off the branch: not counted; one on the leaf is, and becomes the leaf */
+    json_t *active = session_active_usages(s);
+    CHECK(json_len(active) == 0);
+    json_free(active);
+    mu = json_parse_str("{\"type\":\"model_usage\",\"purpose\":\"composer-prediction\",\"usage\":{\"input\":7,\"output\":1,"
+                        "\"cacheRead\":0,\"cacheWrite\":0,\"totalTokens\":8}}");
+    const char *pid = session_append_usage(s, mu, session_id(s), true, aid);
+    CHECK(str_eq(s->leaf_id, pid) && !json_get(session_get(s, pid), "activeLeafId"));
+    active = session_active_usages(s);
+    CHECK(json_len(active) == 1 && json_get_int(json_at(active, 0), "input", 0) == 7);
+    json_free(active);
+    /* a stale owner journals nothing */
+    CHECK(session_append_usage(s, json_parse_str("{\"type\":\"model_usage\"}"), "other-session", true, aid) == NULL);
+    CHECK(session_append_usage(s, json_parse_str("{\"type\":\"model_usage\"}"), session_id(s), true, "nope") == NULL);
+    /* resume replays the active leaf an off-branch tail recorded */
+    char *pidc = xstrdup(pid);
+    mu = json_parse_str("{\"type\":\"model_usage\",\"purpose\":\"late\",\"usage\":{\"input\":1,\"output\":0,\"cacheRead\":0,"
+                        "\"cacheWrite\":0,\"totalTokens\":1}}");
+    session_append_usage(s, mu, session_id(s), true, uid);
+    char *err = NULL;
+    session_t *r = session_open(s->file, &err);
+    CHECK(r && str_eq(r->leaf_id, pidc));
+    session_free(r);
+    free(err);
+    session_free(s);
+    free(uid);
+    free(aid);
+    free(pidc);
+    /* wyhash: Zig std.hash.Wyhash's test vectors (Bun.hash.wyhash; the digest matched omp 19.2.1's recorded one) */
+    static const struct {
+        uint64_t seed, expected;
+        const char *in;
+    } V[] = {{0, 0x409638ee2bde459ULL, ""},
+             {1, 0xa8412d091b5fe0a9ULL, "a"},
+             {2, 0x32dd92e4b2915153ULL, "abc"},
+             {3, 0x8619124089a3a16bULL, "message digest"},
+             {4, 0x7a43afb61d7f5f40ULL, "abcdefghijklmnopqrstuvwxyz"},
+             {5, 0xff42329b90e50d58ULL, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"},
+             {6, 0xc39cab13b115aad3ULL, "12345678901234567890123456789012345678901234567890123456789012345678901234567890"}};
+    for (size_t i = 0; i < sizeof V / sizeof V[0]; i++) CHECK(hash_wyhash(V[i].seed, V[i].in, strlen(V[i].in)) == V[i].expected);
+}
+
 int main(void) {
     test_restorable_models();
     test_tree_position();
     test_session_write_failure();
     test_session_concurrent_reads();
+    test_usage_entries();
     test_picker_first_pass();
     test_picker_dates();
     char *err = NULL;

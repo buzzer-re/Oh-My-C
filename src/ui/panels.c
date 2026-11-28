@@ -240,18 +240,32 @@ static char *session_info_text(ui_t *u) {
     pthread_mutex_lock(&a->agent->mu);
     json_t *m, *b;
     total_msgs = (int64_t)json_len(a->agent->messages);
+    json_t *usages = json_arr();
     json_arr_foreach(a->agent->messages, i, m) {
-        if (!str_eq(json_get_str(m, "role"), "assistant")) continue;
+        const char *role = json_get_str(m, "role");
+        /* getSessionStats: assistant usage, a task result's subagent usage */
+        if (str_eq(role, "toolResult") && str_eq(json_get_str(m, "toolName"), "task")) {
+            const json_t *tu = json_get_obj(json_get(m, "details"), "usage");
+            if (tu) json_push(usages, json_clone(tu));
+            continue;
+        }
+        if (!str_eq(role, "assistant")) continue;
         json_arr_foreach(json_get_arr(m, "content"), k, b) if (str_eq(json_get_str(b, "type"), "toolCall")) tool_calls++;
-        const json_t *us = json_get(m, "usage");
-        in += json_get_int(us, "input", 0);
-        out += json_get_int(us, "output", 0);
-        cr += json_get_int(us, "cacheRead", 0);
-        cw += json_get_int(us, "cacheWrite", 0);
-        total_tok += json_get_int(us, "totalTokens", json_get_int(us, "input", 0) + json_get_int(us, "output", 0) +
-                                                         json_get_int(us, "cacheRead", 0) + json_get_int(us, "cacheWrite", 0));
+        if (json_get_obj(m, "usage")) json_push(usages, json_clone(json_get(m, "usage")));
     }
     pthread_mutex_unlock(&a->agent->mu);
+    /* forEachActiveModelUsage: off-transcript requests (titles, predictions, compaction) on the active branch */
+    json_t *active = a->session ? session_active_usages(a->session) : json_arr();
+    json_arr_foreach(active, i, m) json_push(usages, json_clone(m));
+    json_free(active);
+    json_arr_foreach(usages, i, m) {
+        in += json_get_int(m, "input", 0);
+        out += json_get_int(m, "output", 0);
+        cr += json_get_int(m, "cacheRead", 0);
+        cw += json_get_int(m, "cacheWrite", 0);
+        total_tok += json_get_int(m, "totalTokens", 0);
+    }
+    json_free(usages);
     sb_t b2 = SB_INIT;
     sb_t *s = &b2;
     kv(s, "File:", json_get_str(st, "sessionFile") ? json_get_str(st, "sessionFile") : "In-memory");

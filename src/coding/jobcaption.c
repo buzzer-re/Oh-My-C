@@ -27,7 +27,11 @@ typedef struct {
     job_caption_t *caption;
     char *command, *intent;
     int64_t timeout_sec;
+    char *provider; /* the session's provider when the request was made (offline mode keeps the chain on it) */
 } request_t;
+
+static pthread_mutex_t g_provider_mu = PTHREAD_MUTEX_INITIALIZER;
+static char *g_provider; /* the requesting session's active provider */
 
 static void record_usage(const json_t *r) {
     if (!r || !json_get(r, "usage")) return;
@@ -75,7 +79,16 @@ static void *caption_thread(void *p) {
          * the role, retry.fallbackChains.widget, then the smol defaults), each candidate with a credential in turn
          * until one does not error */
         mr_chain_t chain = {0};
-        mr_role_chain("widget", NULL, &chain);
+        if (!settings_bool("models.offline", false)) mr_role_chain("widget", NULL, &chain);
+        else if (rq->provider) { /* offline: the session provider's catalog only, and none without one */
+            mr_pool_t role = {0}, pool = {0};
+            mr_pool_role(&role, "widget");
+            for (size_t i = 0; i < role.n; i++)
+                if (str_eq(role.v[i]->provider, rq->provider)) mr_pool_push(&pool, role.v[i]);
+            mr_role_chain("widget", &pool, &chain);
+            mr_pool_free(&role);
+            mr_pool_free(&pool);
+        }
         for (size_t i = 0; i < chain.n && !rq->caption->cancel; i++) {
             const ai_model_t *m = chain.v[i].model;
             char *key = app_api_key_for(m);
@@ -117,6 +130,7 @@ static void *caption_thread(void *p) {
     job_caption_unref(rq->caption);
     free(rq->command);
     free(rq->intent);
+    free(rq->provider);
     free(rq);
     return NULL;
 }
@@ -132,6 +146,9 @@ static void start_request(job_caption_t *c, const char *command, const char *int
     rq->command = xstrdup(command);
     rq->intent = intent ? xstrdup(intent) : NULL;
     rq->timeout_sec = timeout_sec;
+    pthread_mutex_lock(&g_provider_mu);
+    rq->provider = g_provider ? xstrdup(g_provider) : NULL;
+    pthread_mutex_unlock(&g_provider_mu);
     atomic_fetch_add(&g_in_flight, 1);
     pthread_t th;
     pthread_attr_t attr;
@@ -142,6 +159,7 @@ static void start_request(job_caption_t *c, const char *command, const char *int
         job_caption_unref(c);
         free(rq->command);
         free(rq->intent);
+        free(rq->provider);
         free(rq);
     }
     pthread_attr_destroy(&attr);
@@ -150,6 +168,10 @@ static void start_request(job_caption_t *c, const char *command, const char *int
 void job_captions_request(app_t *a) {
     if (!a || !a->env || !a->env->jobs || !settings_bool("async.widgets", true)) return;
     if (!costgate_admits()) return;
+    pthread_mutex_lock(&g_provider_mu);
+    free(g_provider);
+    g_provider = a->model ? xstrdup(a->model->provider) : NULL;
+    pthread_mutex_unlock(&g_provider_mu);
     const char *after = env_get("OMC_JOB_CAPTION_AFTER_MS"); /* tests: the 15 s age gate */
     jobs_request_captions(a->env->jobs, after && *after ? strtoll(after, NULL, 10) : CAPTION_AFTER_MS, writers_busy, start_request);
 }

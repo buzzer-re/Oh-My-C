@@ -131,19 +131,24 @@ static char *collapse_ws(const char *m) {
     return t;
 }
 
-/* /```+[\s\S]*?(?:```+|$)/g -> " " */
-static char *strip_fences(const char *m) {
+/* /```+[\s\S]*?(?:```+|$)/g -> " ", or `[code, N lines]` (the fence lines do not count) with placeholders */
+static char *strip_fences(const char *m, bool placeholders) {
     sb_t b = SB_INIT;
     for (const char *p = m; *p;) {
         if (!strncmp(p, "```", 3)) {
-            const char *q = p;
+            const char *start = p, *q = p;
             while (*q == '`') q++;
             const char *close = strstr(q, "```");
             if (close) {
                 while (*close == '`') close++;
                 p = close;
             } else p += strlen(p);
-            sb_putc(&b, ' ');
+            if (placeholders) {
+                size_t nl = 0;
+                for (const char *x = start; x < p; x++) nl += *x == '\n';
+                size_t lines = nl > 2 ? nl - 1 : 1;
+                sb_appendf(&b, "[code, %zu %s]", lines, lines == 1 ? "line" : "lines");
+            } else sb_putc(&b, ' ');
             continue;
         }
         sb_putc(&b, *p++);
@@ -151,8 +156,8 @@ static char *strip_fences(const char *m) {
     return sb_detach(&b);
 }
 
-static char *strip_code_blocks(const char *m) {
-    char *r = strip_fences(m);
+static char *strip_code_blocks(const char *m, bool placeholders) {
+    char *r = strip_fences(m, placeholders);
     char *cleaned = collapse_ws(r);
     free(r);
     if (cp_count(cleaned, strlen(cleaned)) >= MIN_STRIPPED_TITLE_CHARS) return cleaned;
@@ -162,11 +167,12 @@ static char *strip_code_blocks(const char *m) {
 
 static bool is_word(char c) { return isalnum((unsigned char)c) || c == '_'; }
 
-/* /<([a-zA-Z][\w-]*)(?:\s[^>]*)?>[\s\S]*?<\/\1>/g -> " " */
-static char *strip_xml_blocks(const char *m) {
+/* /<([a-zA-Z][\w-]*)(?:\s[^>]*)?>[\s\S]*?<\/\1>/g -> " ", or `<tag/>` with placeholders */
+static char *strip_xml_blocks(const char *m, bool placeholders) {
     sb_t b = SB_INIT;
     for (const char *p = m; *p;) {
         if (*p == '<' && isalpha((unsigned char)p[1])) {
+            const char *start = p;
             const char *q = p + 1;
             while (is_word(*q) || *q == '-') q++;
             size_t nlen = (size_t)(q - p - 1);
@@ -179,7 +185,8 @@ static char *strip_xml_blocks(const char *m) {
                 if (end) {
                     p = end + strlen(close);
                     free(close);
-                    sb_putc(&b, ' ');
+                    if (placeholders) sb_appendf(&b, "<%.*s/>", (int)nlen, start + 1);
+                    else sb_putc(&b, ' ');
                     continue;
                 }
                 free(close);
@@ -211,15 +218,15 @@ static char *shorten_hashes(const char *m) {
     return sb_detach(&b);
 }
 
-static char *truncate_tiny(const char *m) {
+char *tiny_truncate(const char *m, size_t max) {
     size_t len = strlen(m), n = cp_count(m, len);
-    if (n <= MAX_TINY_MESSAGE_CHARS) return xstrdup(m);
-    size_t omitted = n - MAX_TINY_MESSAGE_CHARS, head = 0, tail = 0;
+    if (n <= max) return xstrdup(m);
+    size_t omitted = n - max, head = 0, tail = 0;
     char marker[64];
     for (int pass = 0; pass < 2; pass++) {
         snprintf(marker, sizeof marker, "\n[… %zu chars omitted …]\n", omitted);
         size_t mk = cp_count(marker, strlen(marker));
-        size_t kept = MAX_TINY_MESSAGE_CHARS > mk ? MAX_TINY_MESSAGE_CHARS - mk : 0;
+        size_t kept = max > mk ? max - mk : 0;
         head = (kept * 2 + 2) / 3; /* Math.ceil(kept * 2 / 3) */
         tail = kept - head;
         omitted = n - head - tail;
@@ -229,21 +236,28 @@ static char *truncate_tiny(const char *m) {
     return xasprintf("%.*s%s%s", (int)ho, m, marker, tail ? m + to : "");
 }
 
-char *tiny_preprocess(const char *message) {
+char *tiny_strip_ansi(const char *message) { return strip_ansi(message ? message : ""); }
+
+char *tiny_clean(const char *message, bool placeholders) {
     char *w = window_edges(message ? message : "", RAW_SCAN_EDGE_CHARS);
     char *a = strip_ansi(w);
-    char *c = strip_code_blocks(a);
+    char *c = strip_code_blocks(a, placeholders);
     char *w2 = window_edges(c, CLEAN_WINDOW_EDGE_CHARS);
-    char *x = strip_xml_blocks(w2);
+    char *x = strip_xml_blocks(w2, placeholders);
     char *h = shorten_hashes(x);
     char *cl = collapse_ws(h);
-    char *out = truncate_tiny(cl);
     free(w);
     free(a);
     free(c);
     free(w2);
     free(x);
     free(h);
+    return cl;
+}
+
+char *tiny_preprocess(const char *message) {
+    char *cl = tiny_clean(message, false);
+    char *out = tiny_truncate(cl, MAX_TINY_MESSAGE_CHARS);
     free(cl);
     return out;
 }

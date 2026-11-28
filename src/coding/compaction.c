@@ -2123,9 +2123,18 @@ static int manual(app_t *a, const char *mode, const char *instructions, char **e
     }
     strvec_t methods = mode_methods(mode);
     bool explicit_snap = str_eq(mode, "snapcompact");
+    /* a manual pass always compacts: soft summarization runs on any model, so it ends a configured order that omits
+     * it; `/compact <mode>` keeps its pinned chain */
+    bool pinned = str_eq(mode, "soft") || str_eq(mode, "remote") || explicit_snap;
+    if (!pinned && !strvec_contains(&methods, "soft")) strvec_push(&methods, "soft");
     int rc = -1;
     for (size_t idx = 0; idx < methods.n; idx++) {
         const char *m = methods.v[idx];
+        /* the next method this pass can run if this one fails */
+        bool has_next = false;
+        for (size_t k = idx + 1; k < methods.n && !has_next; k++)
+            has_next = str_eq(methods.v[k], "soft") || (str_eq(methods.v[k], "remote") && remote_usable(model)) ||
+                       (str_eq(methods.v[k], "snapcompact") && explicit_snap);
         if (str_eq(m, "remote")) {
             if (!remote_usable(model)) continue;
         } else if (str_eq(m, "snapcompact")) {
@@ -2154,6 +2163,10 @@ static int manual(app_t *a, const char *mode, const char *instructions, char **e
             for (size_t i = 0; i < cands.n && !any; i++) any = live_native(cands.v[i], model);
             mr_pool_free(&cands);
             if (!any) {
+                if (!has_next) {
+                    *err = xasprintf("remote compaction is unavailable for %s", model->id);
+                    break;
+                }
                 app_notice(a, "warning", "remote compaction is unavailable for %s; trying the next preferred method", model->id);
                 continue;
             }
@@ -2185,8 +2198,8 @@ static int manual(app_t *a, const char *mode, const char *instructions, char **e
             *err = xstrdup("Compaction cancelled");
             break;
         }
-        if (idx + 1 < methods.n)
-            app_notice(a, "warning", "%s compaction failed (%s); trying the next preferred method", m, *err ? *err : "unknown error");
+        if (!has_next) break; /* the method's own error stands */
+        app_notice(a, "warning", "%s compaction failed (%s); trying the next preferred method", m, *err ? *err : "unknown error");
     }
     if (rc != 0 && !*err) *err = xstrdup("No configured compaction method can run manually.");
     strvec_free(&methods);

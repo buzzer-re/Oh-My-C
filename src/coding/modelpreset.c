@@ -126,6 +126,7 @@ char *mp_active(void) {
 /* SOURCE_LABELS over settings provenance */
 static const char *source_label(const char *path) {
     const char *p = settings_provenance(path);
+    if (str_eq(p, "env")) return "environment";
     if (str_eq(p, "runtime")) return "command line";
     if (str_eq(p, "overlay")) return "--config file";
     if (str_eq(p, "project")) return "project config";
@@ -184,6 +185,92 @@ static strvec_t role_union(json_t *a, json_t *b) {
     return v;
 }
 
+/* a role's selector in one settings layer (a list joins with commas), owned or NULL */
+static char *role_in_layer(const char *layer, const char *role) {
+    char *path = xasprintf("modelRoles.%s", role);
+    json_t *v = settings_layer_get(layer, path);
+    free(path);
+    json_t *wrap = json_obj(), *roles = json_obj();
+    if (v) json_set(roles, role, v);
+    json_set(wrap, "modelRoles", roles);
+    char *r = layer_role(wrap, role);
+    json_free(wrap);
+    return r;
+}
+
+/* where a role lands once the preset is written (previewModelRoles over replaceModelRoles): a runtime override takes
+ * the preset's selector or goes away; the storage layer takes the preset's selector or drops the role; the layers in
+ * between keep deciding. Owned value (NULL: unset); *src_out (static) names the deciding layer. */
+static char *prospective_role(const json_t *roles, const char *role, bool proj, const char **src_out) {
+    const char *pv = json_get_str(roles, role);
+    char *rt = role_in_layer("runtime", role);
+    bool runtime_held = rt != NULL;
+    free(rt);
+    if (runtime_held && pv) {
+        *src_out = "runtime";
+        return xstrdup(pv);
+    }
+    static const char *const above[] = {"env", "overlay"};
+    for (size_t i = 0; i < ARRAY_LEN(above); i++) {
+        char *v = role_in_layer(above[i], role);
+        if (v) {
+            *src_out = above[i];
+            return v;
+        }
+    }
+    if (!proj) {
+        char *v = role_in_layer("project", role);
+        if (v) {
+            *src_out = "project";
+            return v;
+        }
+        *src_out = pv ? "global" : "default";
+        return pv ? xstrdup(pv) : NULL;
+    }
+    if (pv) {
+        *src_out = "project";
+        return xstrdup(pv);
+    }
+    char *pj = role_in_layer("project", role);
+    if (pj) { /* cleared in the project layer */
+        free(pj);
+        *src_out = "default";
+        return NULL;
+    }
+    char *g = role_in_layer("global", role);
+    *src_out = g ? "global" : "default";
+    return g;
+}
+
+static const char *source_label_of(const char *p) {
+    if (str_eq(p, "env")) return "environment";
+    if (str_eq(p, "runtime")) return "command line";
+    if (str_eq(p, "overlay")) return "--config file";
+    if (str_eq(p, "project")) return "project config";
+    if (str_eq(p, "global")) return "global config";
+    return "default";
+}
+
+/* resolvePresetDefault against the prospective roles (the overlay is set): the model and thinking selector, or *fail */
+static const ai_model_t *preset_default(const mr_pool_t *cands, const char *role_value, const char *fallback_level,
+                                        const char **level_out, char **fail) {
+    *level_out = fallback_level;
+    if (!role_value) {
+        const ai_model_t *m = mr_pick_default_available(cands);
+        if (!m) *fail = xstrdup("no model with configured credentials is available");
+        return m;
+    }
+    mr_result_t r;
+    const ai_model_t *m = NULL;
+    if (mr_resolve_value(role_value, cands, &r) && r.model) {
+        m = r.model;
+        if (r.explicit_level) *level_out = r.level;
+    } else
+        *fail = xasprintf("default model `%s` is not available", role_value);
+    mr_result_clear(&r);
+    return m;
+}
+
 char *mp_apply(app_t *a, const char *name, bool *clean_out, bool *switched_out, bool *wrote_out) {
     bool clean = false, switched = false, wrote = false;
     json_t *roles;
@@ -200,27 +287,70 @@ char *mp_apply(app_t *a, const char *name, bool *clean_out, bool *switched_out, 
         goto done;
     }
     roles = json_clone(roles);
+    bool proj = str_eq(settings_str("modelRoleStorage", "global"), "project");
+    /* previewModelRoles: the role assignments the write would leave in effect */
+    json_t *eff = mp_effective_roles();
+    strvec_t all = role_union(eff, roles);
+    json_t *preview = json_obj();
+    const char *default_src = "default";
+    for (size_t i = 0; i < all.n; i++) {
+        const char *src;
+        char *v = prospective_role(roles, all.v[i], proj, &src);
+        json_set(preview, all.v[i], v ? json_str_own(v) : json_null());
+        if (str_eq(all.v[i], "default")) default_src = src;
+    }
+    if (!json_get(preview, "default")) {
+        char *v = prospective_role(roles, "default", proj, &default_src);
+        json_set(preview, "default", v ? json_str_own(v) : json_null());
+    }
+    /* roleModelCandidates: the `enabledModels` allowlist with role aliases read through the prospective roles, else
+     * every available model; both the preset's own default and the effective default are checked before writing */
+    mr_set_role_overlay(preview);
     mr_pool_t cands = {0};
-    mr_pool_available(&cands, "chat");
+    mr_pool_enabled(&cands);
     const char *pdef = json_get_str(roles, "default");
-    if (pdef) {
-        mr_result_t r;
-        bool ok = mr_resolve_value(pdef, &cands, &r);
-        mr_result_clear(&r);
-        if (!ok) msg = xasprintf("Preset \"%s\" not applied: default model `%s` is not available", name, pdef);
-    } else if (!mr_pick_default_available(&cands))
-        msg = xasprintf("Preset \"%s\" not applied: no model with configured credentials is available", name);
+    const char *edef = json_get_str(preview, "default");
+    const char *fallback = plevel ? plevel : mr_parse_level(settings_str("defaultThinkingLevel", "high"), true);
+    const char *tl = NULL;
+    char *fail = NULL;
+    if (pdef && !str_eq(pdef, edef)) {
+        if (!preset_default(&cands, pdef, fallback, &tl, &fail)) msg = xasprintf("Preset \"%s\" not applied: %s", name, fail);
+    }
+    const ai_model_t *model = NULL;
+    if (!msg) {
+        free(fail);
+        fail = NULL;
+        model = preset_default(&cands, edef, fallback, &tl, &fail);
+        if (!model) {
+            /* another layer still decides `default`: name it, the user never chose that model in the preset */
+            if (edef && !str_eq(edef, pdef))
+                msg = xasprintf("Preset \"%s\" not applied: %s (default set by %s)", name, fail, source_label_of(default_src));
+            else msg = xasprintf("Preset \"%s\" not applied: %s", name, fail);
+        }
+    }
+    mr_set_role_overlay(NULL);
+    free(fail);
+    fail = NULL;
+    json_free(preview);
     if (msg) {
+        strvec_free(&all);
+        json_free(eff);
         json_free(roles);
         mr_pool_free(&cands);
         goto done;
     }
-    /* writePresetRoles */
-    json_t *eff = mp_effective_roles();
-    strvec_t all = role_union(eff, roles);
-    bool proj = str_eq(settings_str("modelRoleStorage", "global"), "project");
+    /* replaceModelRoles: the storage layer takes the preset's roles, and a runtime override (`--model`, `--smol`) follows
+     * it (#updateRuntimeModelRoleOverride) */
     for (size_t i = 0; i < all.n; i++) {
         const char *v = json_get_str(roles, all.v[i]);
+        char *rt = role_in_layer("runtime", all.v[i]);
+        if (rt) {
+            char *path = xasprintf("modelRoles.%s", all.v[i]);
+            if (v) settings_set_runtime_quiet(path, json_str(v));
+            else settings_unset_runtime(path);
+            free(path);
+            free(rt);
+        }
         if (proj) {
             char *pv = layer_role(settings_project(), all.v[i]);
             if (v) settings_set_project_entry("modelRoles", all.v[i], json_str(v));
@@ -254,44 +384,25 @@ char *mp_apply(app_t *a, const char *name, bool *clean_out, bool *switched_out, 
     if (plevel && !str_eq(settings_str("defaultThinkingLevel", "high"), plevel))
         sb_appendf(&shadow, "%sdefaultThinkingLevel: %s from %s (preset: %s)", shadow.len ? "; " : "",
                    settings_str("defaultThinkingLevel", "high"), source_label("defaultThinkingLevel"), plevel);
-    /* resolveLiveDefault */
-    const char *dv = mr_role_get("default");
-    const char *tl = plevel ? plevel : mr_parse_level(settings_str("defaultThinkingLevel", "high"), true);
-    const ai_model_t *model = NULL;
-    char *fail = NULL;
-    if (!dv) {
-        model = mr_pick_default_available(&cands);
-        if (!model) fail = xstrdup("no model with configured credentials is available");
-    } else {
-        mr_result_t r;
-        if (mr_resolve_value(dv, &cands, &r)) {
-            model = r.model;
-            if (r.explicit_level) tl = r.level;
-        } else
-            fail = xasprintf("default model `%s` is not available", dv);
-        mr_result_clear(&r);
-    }
-    if (!fail) {
-        char *k = mr_model_key(model), *err = NULL;
-        if (app_set_model(a, k, &err) != 0) fail = err;
-        else {
-            switched = true;
-            mr_usage_record(k);
-            ai_effort_t e;
-            if (tl && strcmp(tl, "inherit")) {
-                if (!strcmp(tl, "auto")) app_set_thinking_auto(a);
-                else if (effort_parse(tl, &e) == 0) app_set_thinking(a, e);
-            }
-            char *th = tl ? xasprintf(" \xc2\xb7 %s", tl) : xstrdup("");
-            if (shadow.len) msg = xasprintf("Switched to preset \"%s\" (%s%s); still set elsewhere: %s", name, k, th, sb_cstr(&shadow));
-            else {
-                msg = xasprintf("Switched to preset \"%s\" (%s%s)", name, k, th);
-                clean = true;
-            }
-            free(th);
+    char *k = mr_model_key(model), *err = NULL;
+    if (app_set_model(a, k, &err) != 0) fail = err;
+    else {
+        switched = true;
+        mr_usage_record(k);
+        ai_effort_t e;
+        if (tl && strcmp(tl, "inherit")) {
+            if (!strcmp(tl, "auto")) app_set_thinking_auto(a);
+            else if (effort_parse(tl, &e) == 0) app_set_thinking(a, e);
         }
-        free(k);
+        char *th = tl ? xasprintf(" \xc2\xb7 %s", tl) : xstrdup("");
+        if (shadow.len) msg = xasprintf("Switched to preset \"%s\" (%s%s); still set elsewhere: %s", name, k, th, sb_cstr(&shadow));
+        else {
+            msg = xasprintf("Switched to preset \"%s\" (%s%s)", name, k, th);
+            clean = true;
+        }
+        free(th);
     }
+    free(k);
     if (fail) {
         msg = xasprintf("Preset \"%s\" roles saved, but the model was not switched: %s", name, fail);
         free(fail);

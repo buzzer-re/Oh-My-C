@@ -17,6 +17,7 @@
 #include "tools/approval.h"
 #include "tools/artifacts.h"
 #include "tools/jobs.h"
+#include "tools/tools.h"
 #include "text/htmlform.h"
 #include "tui/fuzzy.h"
 #include "ui/modelbrowser.h"
@@ -1967,6 +1968,19 @@ static json_t *session_stats_json(app_t *a) {
         cost += json_get_num(json_get(u, "cost"), "total", 0);
     }
     pthread_mutex_unlock(&a->agent->mu);
+    /* forEachActiveModelUsage: off-transcript requests on the active branch */
+    json_t *active = session_active_usages(a->session);
+    json_arr_foreach(active, ai, m) {
+        in += json_get_int(m, "input", 0);
+        out += json_get_int(m, "output", 0);
+        rs += json_get_int(m, "reasoningTokens", 0);
+        cr += json_get_int(m, "cacheRead", 0);
+        cw += json_get_int(m, "cacheWrite", 0);
+        tot += json_get_int(m, "totalTokens", 0);
+        prem += json_get_int(m, "premiumRequests", 0);
+        cost += json_get_num(json_get(m, "cost"), "total", 0);
+    }
+    json_free(active);
     json_t *o = json_obj();
     if (a->session->file) json_set_str(o, "sessionFile", a->session->file);
     json_set_str(o, "sessionId", session_id(a->session));
@@ -3571,10 +3585,12 @@ static void handle(rpc_t *r, json_t *cmd) {
             tool->hidden = json_get_bool(t, "hidden", false);
             tool->exclusive = json_get_bool(t, "exclusive", false); /* omc-only: runs alone, in message order */
             tool->ud = r;
+            tool->external = true;
             agent_add_tool(a->agent, tool);
             strvec_push(&r->host_tools, nm);
             json_push_str(names, nm);
         }
+        tools_finalize(a->agent, a->opts.tools); /* presentationOrder: host tools follow the built-ins by name */
         app_rebuild_system_prompt(a);
         json_t *d = json_obj();
         json_set(d, "toolNames", names);
@@ -3875,6 +3891,8 @@ static void handle(rpc_t *r, json_t *cmd) {
         }
         pthread_mutex_unlock(&a->agent->mu);
         agent_clear_queues(a->agent);
+        /* restored input: running tools that can move into background jobs do (omp d514f0660c) */
+        if (json_len(sr) + json_len(fr)) agent_detach_tools(a->agent);
         json_set(d, "steering", sr);
         json_set(d, "followUp", fr);
         abort_start(r, id, "abort_and_restore_queue", d, app_abort);

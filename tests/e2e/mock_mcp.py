@@ -16,6 +16,8 @@ subscriptions/listen stream, on which `echo_text` "notify" announces a new tool 
 echo_text "__client__" (legacy) / "client" (modern) answers the clientInfo the client declared.
 `--reject-modern` is a handshake-era server that answers server/discover with -32022 listing the revisions it speaks
 (`data.supported`, Datadog-style); `--reject-modern-bare` sends the same error with no list.
+`--strict` enforces the lifecycle like rmcp: a first request other than initialize makes it exit with an error on
+stderr. `--discover-legacy` answers server/discover with a result that lists only handshake-era revisions.
 `--lazy` serves lazy loaders shaped like Kata's `load_*`: `load_extra` adds `extra_tool` and announces it before its
 reply, `load_extra_late` replies first and announces it afterwards (no call to the server running)."""
 import json, os, sys, time
@@ -29,6 +31,9 @@ LAZY = "--lazy" in sys.argv[1:]
 MODERN = "--modern" in sys.argv[1:]
 REJECT_MODERN = "--reject-modern" in sys.argv[1:]
 REJECT_MODERN_BARE = "--reject-modern-bare" in sys.argv[1:]
+STRICT = "--strict" in sys.argv[1:]
+DISCOVER_LEGACY = "--discover-legacy" in sys.argv[1:]
+first_request = [True]
 listen_id = [None]
 notified = [False]
 initialized_seen = [False]
@@ -95,6 +100,13 @@ for line in sys.stdin:
         continue
     mid, method = msg.get("id"), msg.get("method")
     if mid is None:
+        continue
+    if STRICT and first_request[0] and method != "initialize":
+        sys.stderr.write("expect initialize request, but received: %s\n" % method)
+        sys.exit(1)
+    first_request[0] = False
+    if method == "server/discover" and DISCOVER_LEGACY:
+        send({"jsonrpc": "2.0", "id": mid, "result": {"supportedVersions": ["2025-06-18"], "capabilities": {"tools": {}}}})
         continue
     if method == "server/discover" and (REJECT_MODERN or REJECT_MODERN_BARE):
         err = {"code": -32022, "message": "Unsupported protocol version"}

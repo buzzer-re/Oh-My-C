@@ -486,6 +486,11 @@ There are two levels:
    expired after its refresh) walks the same chain before it is sent (`credential_preflight` in `app.c`, omp
    `applyMissingCredentialFallback`), unpinned so the primary returns with its credential. With no candidate, or
    `retry.modelFallback: false`, the prompt is refused with `No API key found for <provider>` (`APP_PROMPT_REFUSED`).
+   Each switch writes a `model_change` (role `fallback`, `resolvedModelIsFallback: true`) carrying its cause,
+   `fallback: {from, trigger, reason}` (`request-error` with the failed turn's error, `missing-credential` with
+   `no credential for <provider>`; omp's `agent-loop` and `usage-preflight` triggers have no source in omc), and
+   `retry_fallback_applied` shows `Request failed: <error>` / the raw condition. The anonymizer keeps `from` as an
+   identity and `trigger` as an enum and redacts `reason` like an error.
 
 A connect failure on the OpenAI, Codex and Anthropic transports surfaces as omp's sentence
 (`ai_network_failure_message`, omp `networkFailureMessage`): `Couldn't connect to <host> (connection refused)...`,

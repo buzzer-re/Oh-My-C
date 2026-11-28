@@ -959,5 +959,6 @@ agent_tool_t *imagegen_tool_new(app_t *a) {
     t->ud = a;
     t->exclusive = true; /* approval "write" */
     t->discoverable = true; /* custom tools mount as tool commands */
+    t->external = true;     /* a settings-gated custom entry, not a built-in */
     return t;
 }

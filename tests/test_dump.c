@@ -230,6 +230,26 @@ static void test_anon_units(void) {
     free(line);
     json_free(rec);
     anon_free(a);
+    /* a retry fallback's cause (omp 3dca35d751): from keeps its identity, trigger is an enum, reason is redacted */
+    a = anon_new();
+    rec = J("{\"type\":\"model_change\",\"model\":\"p/b\",\"role\":\"fallback\",\"resolvedModelIsFallback\":true,"
+            "\"fallback\":{\"from\":\"anthropic/claude-sonnet-4-5\",\"trigger\":\"request-error\",\"reason\":\"429 Rate limit\",\"x\":1}}");
+    line = anon_entry_line(a, rec);
+    CHECK(strstr(line, "\"fallback\":{\"from\":\"anthropic/claude-sonnet-4-5\",\"trigger\":\"request-error\",\"reason\":\"429 [redacted") != NULL);
+    CHECK(strstr(line, "\"PLACEHOLDER_") != NULL);
+    free(line);
+    json_free(rec);
+    anon_free(a);
+    /* a journaled judge query: counts and probabilities kept, state, question ids and choice labels tokenized */
+    a = anon_new();
+    rec = J("{\"type\":\"custom\",\"judgment\":{\"state\":\"abc123\",\"cached\":2,\"answers\":{\"q1\":0.5,"
+            "\"q2\":[\"yes\",0.25]},\"extra\":true}}");
+    line = anon_entry_line(a, rec);
+    CHECK_STR(line, "{\"type\":\"custom\",\"judgment\":{\"state\":\"PLACEHOLDER_1\",\"cached\":2,\"answers\":{\"PLACEHOLDER_2\":0.5,"
+                    "\"PLACEHOLDER_3\":[\"PLACEHOLDER_4\",0.25]},\"PLACEHOLDER_5\":\"[redacted #6: 4 chars, 1 line]\"}}");
+    free(line);
+    json_free(rec);
+    anon_free(a);
 }
 
 static void test_zip(void) {

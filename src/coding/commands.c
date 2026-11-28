@@ -179,12 +179,17 @@ static char *read_text(const char *path) {
 
 /* builtin / agents / omp-plugin style: name = basename without .md, content kept whole */
 static void load_flat(file_cmds_t *out, const char *dir, const char *provider, const char *level, const char *prefix,
-                      bool frontmatter_name) {
+                      bool frontmatter_name, const char *plugin_root) {
     strvec_t rels = {0};
     collect_md(dir, "", false, &rels);
     for (size_t i = 0; i < rels.n; i++) {
         char *p = path_join(dir, rels.v[i]);
         char *raw = read_text(p);
+        if (raw && plugin_root) { /* Claude Code parity: plugin command bodies resolve ${CLAUDE_PLUGIN_ROOT} */
+            char *x = plugin_root_substitute(raw, plugin_root);
+            free(raw);
+            raw = x;
+        }
         if (raw) {
             char *base = xstrndup(rels.v[i], strlen(rels.v[i]) - 3);
             char *fmn = frontmatter_name ? fm_name(raw) : NULL;
@@ -231,13 +236,16 @@ static void load_claude_dir(file_cmds_t *out, const char *dir, const char *level
     strvec_free(&rels);
 }
 
-static void plugin_cmd_cb(void *ud, const char *path, const char *plugin, bool project) {
+static void plugin_cmd_cb(void *ud, const char *path, const char *plugin, const char *root, bool project) {
     loader_t *l = ud;
     const char *level = project ? "project" : "user";
     if (fs_is_file(path)) {
         if (!str_ends(path, ".md")) return;
         char *raw = read_text(path);
         if (!raw) return;
+        char *x = plugin_root_substitute(raw, root);
+        free(raw);
+        raw = x;
         const char *b = path_basename(path);
         char *base = xstrndup(b, strlen(b) - 3);
         char *name = plugin ? xasprintf("%s:%s", plugin, base) : xstrdup(base);
@@ -247,7 +255,7 @@ static void plugin_cmd_cb(void *ud, const char *path, const char *plugin, bool p
         free(raw);
         return;
     }
-    load_flat(l->out, path, "Claude Code Marketplace", level, plugin, false);
+    load_flat(l->out, path, "Claude Code Marketplace", level, plugin, false, root);
 }
 
 void commands_load(const char *cwd, file_cmds_t *out) {
@@ -263,7 +271,7 @@ void commands_load(const char *cwd, file_cmds_t *out) {
                 bool ok = fs_is_dir(d) && dir_nonempty(d);
                 if (ok) {
                     char *cd = path_join(d, "commands");
-                    load_flat(out, cd, "OMP", "project", NULL, false);
+                    load_flat(out, cd, "OMP", "project", NULL, false, NULL);
                     free(cd);
                 }
                 free(d);
@@ -273,7 +281,7 @@ void commands_load(const char *cwd, file_cmds_t *out) {
         const char *agent = omc_agent_dir();
         if (fs_is_dir(agent) && dir_nonempty(agent)) {
             char *cd = path_join(agent, "commands");
-            load_flat(out, cd, "OMP", "user", NULL, false);
+            load_flat(out, cd, "OMP", "user", NULL, false, NULL);
             free(cd);
         }
     }
@@ -307,37 +315,37 @@ void commands_load(const char *cwd, file_cmds_t *out) {
         for (size_t i = 0; i < walk.n; i++) {
             for (size_t k = 0; k < 2; k++) {
                 char *d = path_join3(walk.v[i], bd[k], "commands");
-                load_flat(out, d, "Agent Dirs (.agent/.agents)", "project", NULL, false);
+                load_flat(out, d, "Agent Dirs (.agent/.agents)", "project", NULL, false, NULL);
                 free(d);
             }
         }
         strvec_free(&walk);
         for (size_t k = 0; k < 2; k++) {
             char *d = path_join3(home, bd[k], "commands");
-            load_flat(out, d, "Agent Dirs (.agent/.agents)", "user", NULL, false);
+            load_flat(out, d, "Agent Dirs (.agent/.agents)", "user", NULL, false, NULL);
             free(d);
         }
     }
     if (!list_setting_has("disabledProviders", "codex")) {
         if (provider_user_source_enabled("codex")) {
             char *d = path_join(home, ".codex/commands");
-            load_flat(out, d, "OpenAI Codex", "user", NULL, true);
+            load_flat(out, d, "OpenAI Codex", "user", NULL, true, NULL);
             free(d);
         }
         char *d = path_join(cwd, ".codex/commands");
-        load_flat(out, d, "OpenAI Codex", "project", NULL, true);
+        load_flat(out, d, "OpenAI Codex", "project", NULL, true, NULL);
         free(d);
     }
     /* opencode (55) */
     if (!list_setting_has("disabledProviders", "opencode")) {
         if (settings_bool("commands.enableOpencodeUser", false) || provider_user_source_enabled("opencode")) {
             char *d = path_join(home, ".config/opencode/commands");
-            load_flat(out, d, "OpenCode", "user", NULL, true);
+            load_flat(out, d, "OpenCode", "user", NULL, true, NULL);
             free(d);
         }
         if (settings_bool("commands.enableOpencodeProject", true)) {
             char *d = path_join(cwd, ".opencode/commands");
-            load_flat(out, d, "OpenCode", "project", NULL, true);
+            load_flat(out, d, "OpenCode", "project", NULL, true, NULL);
             free(d);
         }
     }
@@ -737,6 +745,11 @@ int skill_build_user_prompt(const skill_t *s, const skill_invocation_t *inv, cha
     free(raw);
     char *body = str_trim(nb);
     free(nb);
+    if (s->plugin_root) { /* plugin skills resolve ${CLAUDE_PLUGIN_ROOT} / ${OMP_PLUGIN_ROOT} when the body is loaded */
+        char *x = plugin_root_substitute(body, s->plugin_root);
+        free(body);
+        body = x;
+    }
     char *args = str_trim(inv->args ? inv->args : "");
     json_t *ctx = json_obj();
     json_set_str(ctx, "name", s->name);

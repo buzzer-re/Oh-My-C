@@ -19,8 +19,11 @@ plan proposals, UI `ask`). Per-tool completeness is tracked in [status.md](statu
   tools, no memory instructions or consolidation, no goal or plan mode, and subagents inherit the restriction.
 - `install_agent()` (`coding/app.c`) adds the session-level tools: `lsp`, `debug`,
   `checkpoint`/`rewind`, `goal`, `learn`/`manage_skill`, MCP tools, and host tools.
-- `tools_finalize()` sorts tools into omp's canonical `BUILTIN_TOOLS` order and mounts
-  discoverable tools as bash tool commands. The model therefore sees the same tool list, order and
+- `tools_finalize()` sorts tools into omp's canonical `BUILTIN_TOOLS` order, then the other host-native tools
+  (`think`, `goal`, ...) in registration order, then every non-built-in tool (`agent_tool_t.external`: MCP,
+  RPC/library host tools, `generate_image`) sorted by name (omp's `presentationOrder`), then the special tools
+  (`resolve`, `reject`, `propose`, `report_issue`; SessionTools appends them after the selection), and mounts discoverable tools as bash tool commands. RPC `set_host_tools` and the library's
+  tool registration re-run it. The model therefore sees the same tool list, order and
   descriptions as omp.
 - Descriptions are omp's markdown (`prompts/coding-agent/prompts/tools/<name>.md`, rendered by
   `tool_prompt()`, `omp://` → `omc://`). Schemas are omp's exact wire schemas written as JSON
@@ -126,7 +129,7 @@ from omp's `prompts/internal-urls/*.md`, listing only what the session can serve
 | `local://<path>` | `tool_resolve_path` | per-session scratch dir `<session dir>/<id>/local` (plans live here); paths clamped to the root; read/write/edit | `local-protocol.ts` |
 | `memory://root[/…]` | `coding/memory.c` | local-backend memory files | `memory-protocol.ts` |
 | `agent://<id>[/json/path]`, `agent://all` | `read.c`, `vurl.c`, `coding/agents.c` | subagent outputs (a published, current `<id>.md` is located; JSON paths, progress and superseded outputs render through `vurl.c`); `write` sends a peer message | `agent-protocol.ts` |
-| `history://[<id>]` | `vurl.c` | subagent transcripts | `history-protocol.ts` |
+| `history://[<id>]` | `vurl.c`, `coding/transcript_view.c` | subagent transcripts: omp's budgeted transcript view (numbered turns, grouped read/glob/grep/find runs with merged path trees, per-kind detail, middle-out dropping; bare = user and assistant text whole, one line per call, thinking and results left out; `?budget=` (≥ 500), `?detail=` (`brief` or `user:full,call:brief`), `?turns=` (`3`, `3,5`, `-1`)); checked against omp 19.2.1 on mock sessions | `history-protocol.ts`, `session/transcript-view.ts` |
 | `proc://[<id>[/…]]` | `vurl.c`, `jobs.c`, `services.c` | jobs, agents and services: listing, status, output streams, `stdin`, `kill`, mode | `proc-protocol.ts` |
 | `mcp://<resource-uri>` | `read.c`, `mcp.c` | MCP resource read (the server owning the URI answers) | `mcp-protocol.ts` |
 | `mr://[<host>/<group…>/<project>/]<iid>/diff[/i\|all]` | `tools/mr.c` | GitLab merge request diffs through `glab` (advertised only with glab on PATH) | `mr-protocol.ts` |
@@ -162,8 +165,9 @@ reads that file through the filesystem pipeline (`read_path()`) under the URL's 
 renders full (an internal URL, a Markdown resource) is omp's `readToolRenderer` card (`tc_files.c` `read_full_card`):
 a Markdown cell or a code cell numbered from `displayContent`, an Output section with `⟦Resolved path: …⟧` and the
 truncation warning, and a framed `✘ Read <url>` card for an error. Not ported: tree-sitter block context (omp shows
-`…` plus the enclosing block's closing line around a partial window), the `history://` transcript renderer and its
-hashline-numbered output, `omp://` as an alias of `omc://`, and the routed `proc://` / `cfg://` read cards.
+`…` plus the enclosing block's closing line around a partial window), the `history://` read frame (omp names the
+subagent's session file in a hashline header and numbers the lines; omc subagents keep no session file, so the transcript
+comes plain), `omp://` as an alias of `omc://`, and the routed `proc://` / `cfg://` read cards.
 
 ## Tool approval
 
@@ -270,7 +274,8 @@ result reached the call: `delivered by this wait — it finished while you were 
 the call began, else `handed over by this snapshot (it finished <age> before this call) — this snapshot superseded its
 queued completion push.` (settled jobs are delivered at the next turn boundary, so an earlier one always had its push
 queued). `/jobs full` also asks the `widget`
-role's model (role, then the `smol` defaults, first with a credential) for a one-line caption of each running command that
+role's model (role, then the `smol` defaults, first with a credential; `models.offline` keeps the chain on the requesting
+session's provider) for a one-line caption of each running command that
 ran 15 s and needs explaining (`job_caption_needed`), at most two requests at once and once per job; the caption shows on a
 later listing, under the intent, while `async.widgets` is on. omp also requests it when a job's widget is shown; omc has no
 job widgets, so `/jobs full` is the only trigger. Requests are off-transcript `model_usage` entries, purpose `job-caption`.
@@ -334,12 +339,15 @@ call to it runs, every session sees.
 - Transports: stdio (`command` + `args`, a reader thread per server), streamable HTTP (`url`,
   `type: http|streamable-http`) and legacy SSE (`type: sse`). Servers stay per session (omp's daemon-shared MCP
   host is out of scope), but they are spoken to as omp's host speaks to them (protocol.ts, host/peers.ts):
-  - Era probe: stdio sends `server/discover` (with the request `_meta`) and `initialize` right behind it; a discover
-    answer (`supportedVersions` + `capabilities`) or a 2026-07-28 error (-32020/-32021, or -32022 unless its
-    `data.supported` is a list of strings naming a handshake-era revision: `2025-11-25`, `2025-06-18`, `2025-03-26`,
-    `2024-11-05`) means a modern server, else the initialize answer opens a handshake-era session (one process, where
-    omp's host probes on a throwaway one). Streamable HTTP POSTs `server/discover` first; a 400/404/405 or a JSON-RPC
-    error falls back to the handshake, and so does -32022 listing a handshake-era revision under any status; anything
+  - Era probe: stdio opens the `initialize` session first (strict servers such as rmcp exit on any other first
+    request), sends `notifications/initialized`, then asks `server/discover` (with the request `_meta`) and waits up to
+    250 ms: a discover answer listing `2026-07-28` in `supportedVersions` (with `capabilities`) makes it a modern server,
+    anything else keeps the handshake-era session (one process, where omp's host probes on a throwaway one). A server
+    that refuses `initialize` still gets `server/discover`: a discover answer or a 2026-07-28 error (-32020/-32021, or
+    -32022 unless its `data.supported` is a list of strings naming a handshake-era revision: `2025-11-25`,
+    `2025-06-18`, `2025-03-26`, `2024-11-05`) means a modern server, else the initialize error is the connect error.
+    Streamable HTTP POSTs `server/discover` first (an answer without `2026-07-28` is handshake-era); a 400/404/405 or a
+    JSON-RPC error falls back to the handshake, and so does -32022 listing a handshake-era revision under any status; anything
     else (an OAuth challenge, an outage) is the connect error. A modern request answered by an error status whose body
     is a JSON-RPC error (not 401/403) fails as that JSON-RPC error, the status its cause (`#statusError`). Legacy SSE
     always handshakes. omp's host re-probes a modern unit whose server later refuses with -32022; omc probes on every
