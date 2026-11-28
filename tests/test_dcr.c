@@ -469,9 +469,14 @@ static void test_session_entries(void) {
     dcr_t *d = dcr_new(&j);
     append(s, user("first", 1));
     json_free(send(d, arr(user("first", 1), NULL), "2026-08-14"));
-    const json_t *e = json_at(s->entries, json_len(s->entries) - 1);
+    /* omp journals the placement while the prompt's own entry is still queued: before the session's first reply it reads
+     * as written before the prompt it stamps (checked against omp 19.2.1), the prompt hanging under it */
+    size_t n = json_len(s->entries);
+    const json_t *e = json_at(s->entries, n - 2), *prompt = json_at(s->entries, n - 1);
     CHECK(str_eq(json_get_str(e, "type"), "custom") && str_eq(json_get_str(e, "customType"), "date-cwd-reminder"));
     CHECK(str_eq(json_get_str(json_get(e, "data"), "conversation"), "user:1:"));
+    CHECK(str_eq(json_get_str(prompt, "type"), "message") && str_eq(json_get_str(prompt, "parentId"), json_get_str(e, "id")));
+    CHECK(str_eq(s->leaf_id, json_get_str(prompt, "id")));
     session_context_t c;
     session_build_context(s, &c);
     CHECK(json_len(c.messages) == 1);
