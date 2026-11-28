@@ -820,7 +820,7 @@ static bool shell_control_char(char ch) { return ch && strchr("\n\r;&|<>`$()", c
 static rxbt_t *g_reinterp;
 static pthread_once_t g_reinterp_once = PTHREAD_ONCE_INIT;
 static void reinterp_init(void) {
-    g_reinterp = rxbt_compile("(?:^|[ \\t])(?:-[^-]*[ce]|--(?:command|eval))(?:[= \\t]|$)", 0, NULL);
+    g_reinterp = rxbt_compile("(?:^|[ \\t])(?:-[^- \\t]*[ce]|--(?:command|eval))(?:[= \\t]|$)", 0, NULL);
 }
 
 /* hasBashApprovalShellControl */
