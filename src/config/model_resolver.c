@@ -5,6 +5,7 @@
 #include "config/auth.h"
 #include "config/settings.h"
 #include "core/fs.h"
+#include "text/glob.h"
 #include "text/regex.h"
 
 #include <ctype.h>
@@ -87,6 +88,48 @@ void mr_pool_all(mr_pool_t *p, const char *kind) {
     }
 }
 
+/* matchingGlobModels: a lowercased glob against provider/id or the bare id */
+static bool glob_model(const char *pattern, const ai_model_t *m) {
+    char *pat = str_lower(pattern), *full = xasprintf("%s/%s", m->provider, m->id), *fl = str_lower(full), *id = str_lower(m->id);
+    bool hit = glob_match(pat, fl, 0) || glob_match(pat, id, 0);
+    free(pat);
+    free(full);
+    free(fl);
+    free(id);
+    return hit;
+}
+
+void mr_pool_enabled(mr_pool_t *p) {
+    mr_pool_t all = {0};
+    mr_pool_available(&all, "chat");
+    json_t *pats = settings_get("enabledModels"), *x;
+    if (!json_len(pats)) {
+        *p = all;
+        return;
+    }
+    mr_pool_t allowed = {0};
+    json_arr_foreach(pats, i, x) {
+        const char *pat = json_sv(x);
+        if (!pat) continue;
+        if (strpbrk(pat, "*?[")) {
+            char *base = NULL;
+            const char *lv = mr_split_level(pat, 0, true, &base); /* a glob's `:level` names no model */
+            for (size_t k = 0; k < all.n; k++)
+                if (glob_model(lv ? base : pat, all.v[k]) && !mr_pool_contains(&allowed, all.v[k])) mr_pool_push(&allowed, all.v[k]);
+            free(base);
+            continue;
+        }
+        mr_result_t r;
+        if (mr_resolve_value(pat, &all, &r) && r.model && !mr_pool_contains(&allowed, r.model)) mr_pool_push(&allowed, r.model);
+        mr_result_clear(&r);
+    }
+    /* the allowlist keeps the catalog's order */
+    for (size_t k = 0; k < all.n; k++)
+        if (mr_pool_contains(&allowed, all.v[k])) mr_pool_push(p, all.v[k]);
+    mr_pool_free(&allowed);
+    mr_pool_free(&all);
+}
+
 void mr_pool_role(mr_pool_t *p, const char *role) {
     mr_pool_t all = {0};
     mr_pool_available(&all, "all");
@@ -147,8 +190,16 @@ static const char *role_value_from(json_t *v) {
     return joined;
 }
 
+static __thread const json_t *tl_role_overlay; /* mr_set_role_overlay: a prospective role lookup */
+
+void mr_set_role_overlay(const json_t *roles) { tl_role_overlay = roles; }
+
 const char *mr_role_get(const char *role) {
     if (!role || !*role) return NULL;
+    if (tl_role_overlay) {
+        json_t *ov = json_get(tl_role_overlay, role);
+        if (ov) return json_is_str(ov) && *json_sv(ov) ? json_sv(ov) : NULL;
+    }
     json_t *roles = settings_get("modelRoles");
     if (!json_is_obj(roles)) return NULL;
     return role_value_from(json_get(roles, role));

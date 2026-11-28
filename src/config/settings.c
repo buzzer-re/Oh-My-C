@@ -759,6 +759,21 @@ const char *settings_provenance(const char *path) {
     return r;
 }
 
+json_t *settings_layer_get(const char *layer, const char *path) {
+    ensure();
+    pthread_mutex_lock(&g_mu);
+    const json_t *l = str_eq(layer, "runtime")   ? g_runtime
+                      : str_eq(layer, "env")     ? g_env
+                      : str_eq(layer, "overlay") ? g_overlay
+                      : str_eq(layer, "project") ? g_project_resolved
+                      : str_eq(layer, "global")  ? g_global
+                                                 : NULL;
+    const json_t *v = l ? json_path(l, path) : NULL;
+    json_t *r = v && !json_is_null(v) ? json_clone(v) : NULL;
+    pthread_mutex_unlock(&g_mu);
+    return r;
+}
+
 bool settings_configured(const char *path) { return strcmp(settings_provenance(path), "default") != 0; }
 
 json_t *settings_operator_get(const char *path) {

@@ -192,7 +192,8 @@ continuations print mode suppresses).
   `prompts/coding-agent/prompts/judge/auto-thinking.json` narrowed to the model's ladder, `providers.autoThinkingMaxEffort`
   ceiling) through `evalhost_judge` with a 4 s budget, or jumps to the model's max on `ultrathink`. Failures keep the
   last classified level. Resolutions are persisted as `thinking_level_change {configured: "auto"}`; an abort during
-  classification drops the prompt (`abort_gen`). `app_set_thinking_level("auto")` / `app_set_thinking_auto` serve
+  classification drops the prompt (`abort_gen`), and a classification that ends after another model was selected is
+  dropped (the turn keeps the new model's provisional level). `app_set_thinking_level("auto")` / `app_set_thinking_auto` serve
   `/thinking`, the selector, Shift+Tab and RPC. A run no classification resolved (IRC wakes, resumed, synthetic turns)
   settles auto on the level it starts at (`settleAutoThinkingLevel`, at `agent_start`).
 - **Thinking across model switches** (`reapply_thinking` in `coding/app.c`; omp `#reapplyThinkingLevel`). Every switch
@@ -201,6 +202,13 @@ continuations print mode suppresses).
   `thinking.defaultLevel` applies only when no level is set (the previous model had no thinking). A session-only pick
   no longer borrows the level of a role that names the picked model; quick-role picks and role cycling still apply
   their role's explicit suffix.
+- **Model presets** (`coding/modelpreset.c`; omp `config/model-presets.ts`). `/modelpreset switch` previews the roles the
+  write would leave in effect (`previewModelRoles`: a runtime override takes the preset's selector or goes away, the
+  `modelRoleStorage` layer takes the preset's roles, `env`/`--config`/project layers above it keep deciding) and checks
+  the preset's default and that effective default against the candidates (`enabledModels`, `@role` aliases read
+  through the previewed roles via `mr_set_role_overlay`, else every available model) before writing; a refused default
+  another layer decides names it (`(default set by --config file)`). omc has no settings-derived cycling scope to
+  refresh afterwards (RPC `cycle_model` reads `enabledModels` live).
 - **Magic keywords** (`coding/keywords.c`; omp `modes/magic-keywords.ts`, `markdown-prose.ts`). `keywords_notices`
   turns standalone prose `ultrathink` / `orchestrate` / `jevify` (never inside code fences, code spans or XML/HTML
   sections) into hidden developer messages (`attribution: user`, `customType: <id>-notice`) placed ahead of the user

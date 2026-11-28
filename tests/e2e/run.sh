@@ -841,6 +841,11 @@ check "wt post-checkout hook"  "wt hook rpc ok"  python3 -I "$ROOT/tests/e2e/wt_
 # model switching (WP-19): /switch, /modelpreset, prewalk handoff, in a throwaway agent dir
 mkdir -p "$T/agent-ms" && cp "$T/agent/models.yml" "$T/agent-ms/"
 check "rpc model switch" "ok prewalk session entries"  env OMC_CODING_AGENT_DIR="$T/agent-ms" python3 -I "$ROOT/tests/e2e/model_switch_rpc.py" "$B" "$T/agent-ms" "$T/req.jsonl"
+# /modelpreset is checked against the scope it produces before anything is written (omp e157dad27a, a5f0144cf2)
+mkdir -p "$T/agent-ps" && cp "$T/agent/models.yml" "$T/agent-ps/"
+printf 'enabledModels: [mock/mock-1]\nmodelRoles:\n  default: mock/mock-1\nmodelPresets:\n  wide:\n    modelRoles:\n      default: mock/mock-2\n  alias:\n    modelRoles:\n      default: "@slow"\n      slow: mock/mock-1\n  nodefault:\n    modelRoles:\n      smol: mock/mock-1\n' > "$T/agent-ps/config.yml"
+printf 'modelRoles:\n  default: mock/zzqq\n' > "$T/ps-overlay.yml"
+check "preset scope" "preset scope ok"  env OMC_CODING_AGENT_DIR="$T/agent-ps" python3 -I "$ROOT/tests/e2e/preset_scope_rpc.py" "$B" "$T/agent-ps" "$T/ps-overlay.yml"
 # switching models keeps the thinking level, clamped; a model's defaultLevel applies only when none is set (omp 5b4fb78a55)
 check "thinking carry" "thinking carry ok"  python3 -I "$ROOT/tests/e2e/thinking_carry_rpc.py" "$B" "$T/agent-tc" "$PORT"
 # /handoff runs as a background compaction: applied at the next turn boundary, the turn goes on (omp 9ed87e0c21)

@@ -32,6 +32,12 @@ void mr_pool_push(mr_pool_t *p, const ai_model_t *m);
 void mr_pool_available(mr_pool_t *p, const char *kind);
 /* registry.getAll(kind) (catalog order, disabled providers removed) */
 void mr_pool_all(mr_pool_t *p, const char *kind);
+/* getAvailableModels(roleLookup): available chat models narrowed by `enabledModels` (globs match provider/id or the
+ * id; `@role` aliases resolve through mr_role_get, so an overlay set by mr_set_role_overlay applies) */
+void mr_pool_enabled(mr_pool_t *p);
+/* a prospective role lookup for this thread (previewModelRoles): roles present in `roles` (a string, or null for unset)
+ * answer mr_role_get instead of the settings; NULL clears it. Borrowed: keep it alive until cleared. */
+void mr_set_role_overlay(const json_t *roles);
 /* roleCandidatePool(role): available "all" models the role accepts */
 void mr_pool_role(mr_pool_t *p, const char *role);
 bool mr_pool_contains(const mr_pool_t *p, const ai_model_t *m);
