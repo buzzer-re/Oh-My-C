@@ -157,6 +157,7 @@ static inline app_t *ui_view_app(const ui_t *u) { return u->view ? u->view : u->
 /* attach.c - composer image attachments (pasted / dropped image paths, clipboard images, chips band) */
 tui_component_t *ui_attach_band_new(ui_t *u); /* also installs the editor paste hook */
 bool ui_attach_paste_clipboard(ui_t *u);      /* app.clipboard.pasteImage (ctrl+v) */
+char *ui_clipboard_text(void);                /* the clipboard's text (owned; NULL when unreadable) */
 void ui_attach_paste_raw(ui_t *u);            /* app.clipboard.pasteTextRaw (ctrl+shift+v): clipboard text inline */
 char *ui_paste_attachment_sgr(int n);         /* attachmentSgr("paste", n) */
 /* Drop unreferenced attachments, renumber `[Image #N...]` markers densely; returns the kept entries

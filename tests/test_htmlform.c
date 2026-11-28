@@ -396,6 +396,17 @@ static void test_dialog(void) {
     g_done_data = NULL;
     g_done = false;
 
+    /* a paste goes into the focused box: a single-line field flattens line breaks, a textarea keeps them (omp 1a81c7de60) */
+    ui_form_opts_t o5 = {.term_rows = 40};
+    c = ui_form_dialog_new("<form><label>Name <input name=n></label><label>Bio <textarea name=b></textarea></label></form>", &o5);
+    c->focused = true;
+    keys(c, "\x1b[200~Ada\r\nLovelace\x1b[201~\t\x1b[200~one\r\ntwo\x1b[201~");
+    json_t *pd = ui_form_dialog_data(c);
+    CHECK(str_eq(json_get_str(pd, "n"), "Ada Lovelace") && str_eq(json_get_str(pd, "b"), "one\ntwo"), "paste: %s / %s",
+          json_get_str(pd, "n"), json_get_str(pd, "b"));
+    json_free(pd);
+    c->vt->destroy(c);
+
     /* pictures: a data: URI PNG draws (text fallback without a graphics protocol); a missing file says why */
     static const char PNG[] = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
     char *ih = xasprintf("<form><img src=\"data:image/png;base64,%s\" alt=\"dot\"><img src=\"missing.png\" alt=\"gone\">"

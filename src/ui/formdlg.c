@@ -1016,6 +1016,40 @@ static void release_keys(fd_t *v) {
     if (v->o.release_keys) v->o.release_keys(v->o.hook_ud);
 }
 
+/* #pasteInto: `text` into the box taking keys (the open note, the focused text field, the focused Other answer); only a
+ * textarea keeps line breaks. False when no box takes it. */
+static bool paste_into(fd_t *v, const char *text) {
+    if (v->hidden || !text) return false;
+    const stop_t *s = v->focus >= 0 && v->focus < (int)v->stops.n ? &v->stops.v[v->focus] : NULL;
+    tui_editor_t *ed = NULL;
+    ui_input_t *in = NULL;
+    bool keep_lines = false;
+    if (v->note_ed) ed = v->note_ed;
+    else if (s && s->kind == STOP_TEXT) {
+        if (s->field->multiline) ed = v->editors[fidx(s->field)], keep_lines = true;
+        else in = &v->inputs[fidx(s->field)];
+    } else if (s && s->kind == STOP_OTHER && !v->open) in = &v->others[fidx(s->field)];
+    if (!ed && !in) return false;
+    sb_t b = SB_INIT;
+    for (const char *p = text; *p; p++) {
+        if (keep_lines && *p == '\r') { /* /\r\n?/ -> \n */
+            sb_putc(&b, '\n');
+            if (p[1] == '\n') p++;
+        } else if (!keep_lines && (*p == '\n' || (*p == '\r' && p[1] == '\n'))) { /* /\r?\n/ -> space */
+            sb_putc(&b, ' ');
+            if (*p == '\r') p++;
+        } else sb_putc(&b, *p);
+    }
+    const char *flat = sb_cstr(&b);
+    if (ed) tui_editor_insert_text(ed, flat);
+    else {
+        tui_key_t pk = {.kind = TUI_KEY_PASTE, .text = (char *)flat};
+        ui_input_key(in, &pk);
+    }
+    sb_free(&b);
+    return true;
+}
+
 static bool fd_key(tui_component_t *c, const tui_key_t *k) {
     fd_t *v = (fd_t *)c;
     if (v->closed) return true;
@@ -1023,6 +1057,19 @@ static bool fd_key(tui_component_t *c, const tui_key_t *k) {
     reset_countdown(v);
     if (tui_kb(k, "app.ask.hide")) {
         set_hidden(v, !v->hidden);
+        request(v);
+        return true;
+    }
+    /* a paste goes to the box taking keys; the paste key reads the clipboard's text for it (omp 1a81c7de60). The read
+     * is synchronous here, so no submit can overtake a pending paste (omp b05208f7ab). */
+    if (k->kind == TUI_KEY_PASTE && k->text && paste_into(v, k->text)) {
+        request(v);
+        return true;
+    }
+    if (tui_kb(k, "app.clipboard.pasteImage") && !v->hidden) {
+        char *text = ui_clipboard_text();
+        if (text && *text) paste_into(v, text);
+        free(text);
         request(v);
         return true;
     }
