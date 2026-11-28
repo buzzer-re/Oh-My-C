@@ -410,8 +410,10 @@ There are two levels:
    - OpenAI chat completions / Responses / Azure (`postOpenAIStream` → pi-utils `fetchWithRetry`): 6 attempts at
      500 ms·2ⁿ for network errors and 408/429/5xx; a LiteLLM concurrency-admission 429 (`rate_limit_type:
      max_parallel_requests`) fails at once. Chat completions then retries one replay-safe provider error after
-     500 ms (another 6 attempts) unless `max_http_attempts` (omp `maxHttpAttempts`; memory requests use 3) is set;
-     Azure Responses also gets that one retry. So a plain 503 costs 12 requests / ~31.5 s per turn attempt.
+     500 ms (another 6 attempts) unless `max_http_attempts` (omp `maxHttpAttempts`; memory requests use 3) is set,
+     but never an HTTP 408/429/5xx the transport already retried or declined (`x-should-retry: false`): only errors
+     inside a 200 stream get it (omp 7c6642a39d); Azure Responses gets that one retry for every error. So a plain
+     503 costs 6 requests per turn attempt.
    - Anthropic (anthropic.ts provider loop, client retries pinned to 0): 10 retries of provider-retryable errors
      (`isProviderRetryableError`: 408/429/5xx and transient wording, never usage limits or other 4xx) after
      min(0.5 s·2ⁿ, 8 s) with up to 25% jitter; a header retry-after wins when longer, one above `retry.maxDelayMs`

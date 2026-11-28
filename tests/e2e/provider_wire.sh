@@ -5,10 +5,10 @@ for _ in $(seq 50); do (exec 3<>/dev/tcp/127.0.0.1/$WPORT) 2>/dev/null && break;
 mkdir -p "$T/wagent"
 sed "s#127.0.0.1:$PORT/#127.0.0.1:$WPORT/#" "$T/agent/models.yml" > "$T/wagent/models.yml"
 printf 'retry:\n  enabled: false\n' > "$T/wagent/config.yml"
-# a gateway's x-should-retry: false is terminal: one request instead of the transport's six and the replay-safe retry
+# a gateway's x-should-retry: false is terminal: one request (the transport owned the status, so no replay; omp 19.2.1)
 OMC_CODING_AGENT_DIR="$T/wagent" timeout 30 "$B" --model mock/mock-1 --no-session -p "fail:503:gateway gave up" </dev/null >/dev/null 2>&1
 n=$(grep -c "gateway gave up" "$T/wire.jsonl")
-(( n == 2 )) && echo "   ok  x-should-retry false" || { echo "   FAIL x-should-retry false: $n requests"; fail=1; }
+(( n == 1 )) && echo "   ok  x-should-retry false" || { echo "   FAIL x-should-retry false: $n requests"; fail=1; }
 kill $WPID 2>/dev/null; wait $WPID 2>/dev/null
 # an MCP tool whose schema OpenAI's validator refuses (a lookaround and a nested character class in `pattern`s, omp
 # e48b03993b) reaches an OpenAI Responses host sanitized: the mock answers 400 invalid_function_parameters otherwise
