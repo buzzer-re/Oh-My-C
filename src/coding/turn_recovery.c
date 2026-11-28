@@ -51,6 +51,7 @@ enum {
     P_GENERIC_LIMIT,
     P_DASHSCOPE_DOC, /* isBillingCapUsageLimit (rate-limit.ts) */
     P_DASHSCOPE_MSG,
+    P_INFLIGHT_RESERVATION, /* OpenRouter 402: credits reserved by the account's own running requests */
     P_STATUS_402_QUOTA,
     P_BILLING_CODE,  /* is402BillingCapBody's machine fields (omp 34c8e4ecb1) */
     P_BILLING_FIELD,
@@ -143,6 +144,7 @@ static const struct {
     {P_GENERIC_LIMIT, RX_ICASE, "exceeds the limit of \\d+"},
     {P_DASHSCOPE_DOC, RX_ICASE, "error-code[^()\\s]*#token-limit"},
     {P_DASHSCOPE_MSG, RX_ICASE, "\\byou exceeded your current quota, please check your plan and billing details\\b"},
+    {P_INFLIGHT_RESERVATION, RX_ICASE, "\\bin-flight requests\\b"},
     {P_STATUS_402_QUOTA, RX_ICASE,
      "\\b(?:payment(?:\\s+is)?[-_.\\s]*required|deactivated_workspace|insufficient.?(?:balance|credits?|account.?funds)|"
      "requires?\\s+more\\s+credits|billing[-_.\\s]*(?:verification|error|issue)|can only afford)\\b"},
@@ -340,6 +342,8 @@ bool tr_billing_cap_usage_limit(int status, const char *msg) {
     const char *reason = mr_rate_limit_reason(msg);
     if (str_eq(reason, "CONCURRENT_LIMIT") && status != 402) return false; /* isConcurrencyCapExclusion */
     if (m(P_DASHSCOPE_DOC, msg) && m(P_DASHSCOPE_MSG, msg)) return false;  /* isDashScopeTokenLimitText */
+    /* an OpenRouter in-flight credit reservation frees as the account's requests finish: wait its retry-after window */
+    if (m(P_INFLIGHT_RESERVATION, msg)) return false;
     if (status == 402) return tr_402_billing_cap_body(msg);
     /* parseGoogleRpcRateLimitReason: a RESOURCE_EXHAUSTED ErrorInfo reason INSUFFICIENT_G1_CREDITS_BALANCE */
     if (strstr(msg, "RESOURCE_EXHAUSTED") && strstr(msg, "INSUFFICIENT_G1_CREDITS_BALANCE")) return true;
