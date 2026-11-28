@@ -20,13 +20,13 @@ typedef enum {
     R_NONE = 0,
     R_NUM, R_TIME, R_ENUM, R_IDENTITY, R_AGENT, R_SPAWNS, R_ID, R_PATH, R_CMD, R_TEXT, R_LABEL, R_ERROR, R_TOOL,
     R_NAME, R_CUSTOMTYPE, R_CONTENT, R_STRUCT, R_ARGS, R_DETAILS, R_DATA, R_OPAQUE, R_TRANSFORMS, R_SESSIONPATH,
-    R_RUNTIME, R_FALLBACK,
+    R_RUNTIME, R_JUDGMENT, R_FALLBACK,
 } rule_t;
 
 static const char *const RULE_NAMES[] = {"",     "num",   "time",  "enum",   "identity",   "agent",  "spawns",
                                          "id",   "path",  "cmd",   "text",   "label",      "error",  "tool",
                                          "name", "customType", "content", "struct", "args", "details", "data",
-                                         "opaque", "transforms", "sessionPath", "runtime", "fallback"};
+                                         "opaque", "transforms", "sessionPath", "runtime", "judgment", "fallback"};
 
 #define MAX_PLACEHOLDER_LENGTH 120
 
@@ -1003,6 +1003,41 @@ static char *string_rule(anon_t *a, rule_t rule, const char *value, const char *
 
 static json_t *field(anon_t *a, rule_t rule, const json_t *value, const json_t *parent, const char *key, bool from_tool);
 
+/* #judgmentRecord: a journaled judge query; probabilities and counts kept, the state hash, question ids and choice
+ * labels tokenized */
+static json_t *judgment_record(anon_t *a, const json_t *record) {
+    json_t *out = json_obj();
+    const char *k;
+    json_t *v;
+    json_obj_foreach(record, i, k, v) {
+        if (str_eq(k, "state") && json_is_str(v)) json_set(out, k, json_take_str(anon_placeholder(a, json_sv(v))));
+        else if (str_eq(k, "cached") && json_is_num(v)) json_set(out, k, json_clone(v));
+        else if (str_eq(k, "answers") && json_is_obj(v)) {
+            json_t *answers = json_obj();
+            const char *id;
+            json_t *ans;
+            json_obj_foreach(v, j, id, ans) {
+                char *pid = anon_placeholder(a, id);
+                json_t *mapped;
+                if (json_is_num(ans)) mapped = json_clone(ans);
+                else if (json_is_arr(ans)) {
+                    mapped = json_arr();
+                    json_t *part;
+                    json_arr_foreach(ans, m, part) {
+                        if (json_is_num(part)) json_push(mapped, json_clone(part));
+                        else if (json_is_str(part)) json_push(mapped, json_take_str(literal(a, json_sv(part), false)));
+                        else json_push(mapped, opaque(a, part));
+                    }
+                } else mapped = opaque(a, ans);
+                json_set(answers, pid, mapped);
+                free(pid);
+            }
+            json_set(out, k, answers);
+        } else opaque_under_placeholder(a, out, k, v);
+    }
+    return out;
+}
+
 /* #fallbackCause: a retry fallback's cause; `from` keeps its identity like `model`, `trigger` is an enum, `reason` is
  * redacted like an error; inside built-in tool details it stays tool data */
 static json_t *fallback_cause(anon_t *a, const json_t *cause, bool from_tool) {
@@ -1020,6 +1055,7 @@ static json_t *fallback_cause(anon_t *a, const json_t *cause, bool from_tool) {
 static json_t *field(anon_t *a, rule_t rule, const json_t *value, const json_t *parent, const char *key, bool from_tool) {
     switch (rule) {
     case R_FALLBACK: return json_is_obj(value) ? fallback_cause(a, value, from_tool) : opaque(a, value);
+    case R_JUDGMENT: return json_is_obj(value) ? judgment_record(a, value) : opaque(a, value);
     case R_OPAQUE: return opaque(a, value);
     case R_ARGS:
         if (json_get_str(parent, "name") || json_get_str(parent, "toolName")) return tool_args(a, value, parent);

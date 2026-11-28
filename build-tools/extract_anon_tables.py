@@ -89,7 +89,11 @@ def main():
 
     # TOOL_ENUM_VALUES: key -> list (MIME_TYPES / editErrorKinds() referenced by name)
     body = block(an, r"const TOOL_ENUM_VALUES: Record<string, ReadonlySet<string>> = \{")
-    kinds_src = open(os.path.join(root, "crates/pi-edit/src/error.rs"), encoding="utf-8").read()
+    # the pi-edit crate became crates/edit (omp 35d76ddd82); older checkouts keep the old path
+    kinds_path = os.path.join(root, "crates/edit/src/error.rs")
+    if not os.path.exists(kinds_path):
+        kinds_path = os.path.join(root, "crates/pi-edit/src/error.rs")
+    kinds_src = open(kinds_path, encoding="utf-8").read()
     kinds = strings(block(kinds_src, r"pub const KINDS: &\[&str\] = &\["))
     mimes = strings(block(an, r"const MIME_TYPES: ReadonlySet<string> = new Set\(\["))
     out.append("/* key, then its values, NULL-terminated; the table ends with a NULL key */")

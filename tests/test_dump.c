@@ -240,6 +240,16 @@ static void test_anon_units(void) {
     free(line);
     json_free(rec);
     anon_free(a);
+    /* a journaled judge query: counts and probabilities kept, state, question ids and choice labels tokenized */
+    a = anon_new();
+    rec = J("{\"type\":\"custom\",\"judgment\":{\"state\":\"abc123\",\"cached\":2,\"answers\":{\"q1\":0.5,"
+            "\"q2\":[\"yes\",0.25]},\"extra\":true}}");
+    line = anon_entry_line(a, rec);
+    CHECK_STR(line, "{\"type\":\"custom\",\"judgment\":{\"state\":\"PLACEHOLDER_1\",\"cached\":2,\"answers\":{\"PLACEHOLDER_2\":0.5,"
+                    "\"PLACEHOLDER_3\":[\"PLACEHOLDER_4\",0.25]},\"PLACEHOLDER_5\":\"[redacted #6: 4 chars, 1 line]\"}}");
+    free(line);
+    json_free(rec);
+    anon_free(a);
 }
 
 static void test_zip(void) {

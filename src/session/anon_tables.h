@@ -30,6 +30,7 @@ static const char *const ANON_FIELD_RULES[][2] = {
     {"errorStatus", "num"},
     {"errorId", "num"},
     {"requestBodyReadTimeoutFullReplay", "num"},
+    {"errorFromAgentLoop", "num"},
     {"duration", "num"},
     {"ttft", "num"},
     {"dt", "num"},
@@ -41,6 +42,7 @@ static const char *const ANON_FIELD_RULES[][2] = {
     {"nonMessageTokens", "num"},
     {"historyRewriteTokensRemoved", "num"},
     {"elidedOutputTokens", "num"},
+    {"demotedReasoningBlocks", "num"},
     {"compactionEpoch", "num"},
     {"lastMessageTimestamp", "num"},
     {"historyRewriteAt", "num"},
@@ -244,6 +246,8 @@ static const char *const ANON_FIELD_RULES[][2] = {
     {"log", "text"},
     {"messages", "text"},
     {"body", "text"},
+    {"prompt", "text"},
+    {"reply", "text"},
     {"title", "label"},
     {"previousTitle", "label"},
     {"label", "label"},
@@ -262,6 +266,7 @@ static const char *const ANON_FIELD_RULES[][2] = {
     {"deferred", "tool"},
     {"active", "tool"},
     {"message", "struct"},
+    {"completion", "struct"},
     {"parentIrc", "struct"},
     {"usage", "struct"},
     {"cost", "struct"},
@@ -353,6 +358,7 @@ static const char *const ANON_FIELD_RULES[][2] = {
     {"parentSession", "sessionPath"},
     {"previousSessionFiles", "sessionPath"},
     {"runtime", "runtime"},
+    {"judgment", "judgment"},
     {"fallback", "fallback"},
     {"content", "content"},
     {"details", "details"},
@@ -466,9 +472,9 @@ static const char *const ANON_ENV_NAMES[] = {
 };
 
 static const char *const ANON_KNOWN_SCHEMES[] = {
-    "http", "https", "file", "ssh", "git", "ftp", "ws", "wss", "agent", "attachment", "cfg",
-    "conflict", "history", "issue", "local", "mcp", "memory", "mr", "omp", "pr", "proc", "rule", "security",
-    "skill", "vault",
+    "http", "https", "file", "ssh", "git", "ftp", "ws", "wss", "agent", "attachment", "cfg", "conflict",
+    "history", "issue", "local", "mcp", "memory", "mr", "omp", "pr", "proc", "rule", "security", "skill",
+    "vault",
     NULL,
 };
 
@@ -553,9 +559,9 @@ static const char *const ANON_CONTENT_BLOCK_KEYS[] = {
 };
 
 static const char *const ANON_BUILTIN_TOOLS[] = {
-    "read", "bash", "edit", "ast_grep", "ast_edit", "ask", "debug", "ida", "eval", "github", "glob", "grep",
-    "find", "lsp", "checkpoint", "rewind", "context_notes", "new_context", "security_scan", "task", "wait",
-    "todo", "web_search", "write", "memory_edit", "retain", "recall", "reflect", "learn", "manage_skill",
+    "read", "bash", "edit", "ast_grep", "ast_edit", "ask", "debug", "eval", "github", "glob", "grep", "find",
+    "lsp", "checkpoint", "rewind", "context_notes", "new_context", "security_scan", "task", "wait", "todo",
+    "web_search", "write", "memory_edit", "retain", "recall", "reflect", "learn", "manage_skill",
     NULL,
 };
 
