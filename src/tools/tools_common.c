@@ -1,4 +1,5 @@
 #include "tools.h"
+#include "leftover.h"
 #include "toolcmd.h"
 #include "patch.h"
 #include "ai/judgment_native.h"
@@ -104,6 +105,55 @@ static void bash_env_init(void) {
 const char *const *tool_bash_env(void) {
     pthread_once(&g_bash_env_once, bash_env_init);
     return g_bash_env;
+}
+
+void tool_session_env(tool_env_t *env, const char *tool_call_id, strvec_t *out) {
+    char *file = NULL;
+    char *id = env && env->session_ident ? env->session_ident(env, &file) : NULL;
+    strvec_push_own(out, xasprintf("PI_SESSION_ID=%s", id ? id : ""));
+    /* membership tag for processes the call leaves running (leftover.h) */
+    strvec_push_own(out, xasprintf("%s=%s", LEFTOVER_ENV, id ? id : ""));
+    strvec_push_own(out, xasprintf("PI_SESSION_FILE=%s", file ? file : ""));
+    strvec_push_own(out, xasprintf("PI_TOOL_CALL_ID=%s", tool_call_id ? tool_call_id : ""));
+    free(id);
+    free(file);
+}
+
+void tool_session_shell_env(tool_env_t *env, strvec_t *out) {
+    char *file = NULL;
+    char *id = env && env->session_ident ? env->session_ident(env, &file) : NULL;
+    strvec_push_own(out, xasprintf("PI_SESSION_ID=%s", id ? id : ""));
+    strvec_push_own(out, xasprintf("PI_SESSION_FILE=%s", file ? file : ""));
+    free(id);
+    free(file);
+}
+
+const char **tool_bash_env_with(const strvec_t *extra) {
+    const char *const *base = tool_bash_env();
+    size_t n = 0;
+    while (base[n]) n++;
+    const char **v = xcalloc(n + (extra ? extra->n : 0) + 1, sizeof *v);
+    for (size_t i = 0; i < n; i++) v[i] = base[i];
+    for (size_t i = 0; extra && i < extra->n; i++) v[n + i] = extra->v[i];
+    return v;
+}
+
+char *tool_env_exports(const strvec_t *kv) {
+    if (!kv || !kv->n) return xstrdup("");
+    sb_t b = SB_INIT;
+    sb_append(&b, "export");
+    for (size_t i = 0; i < kv->n; i++) {
+        const char *eq = strchr(kv->v[i], '=');
+        if (!eq) continue;
+        sb_appendf(&b, " %.*s='", (int)(eq - kv->v[i]), kv->v[i]);
+        for (const char *p = eq + 1; *p; p++) {
+            if (*p == '\'') sb_append(&b, "'\\''");
+            else sb_putc(&b, *p);
+        }
+        sb_putc(&b, '\'');
+    }
+    sb_append(&b, "; ");
+    return sb_detach(&b);
 }
 
 char *tool_resolve_path(tool_env_t *env, const char *p) {

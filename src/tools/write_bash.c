@@ -856,13 +856,26 @@ static void bash_finish(tool_env_t *env, tool_result_t *out, proc_result_t *r, b
     out_summary_free(&sum);
 }
 
+/* formatShellResetNotice: what the command changed in the session shell that the next call starts without, a `cd`
+ * (calls start in the session cwd) and `set -e` (omp cc3a18faa4) */
+static void bash_reset_notice(const proc_result_t *r, const char *session_cwd, strvec_t *notices) {
+    if (!r->moved_cwd && !r->errexit) return;
+    sb_t b = SB_INIT;
+    sb_append(&b, "Reset before the next call: ");
+    if (r->moved_cwd) sb_appendf(&b, "cwd \xe2\x86\x92 %s", session_cwd);
+    if (r->errexit) sb_appendf(&b, "%sset -e off", r->moved_cwd ? ", " : "");
+    sb_putc(&b, '.');
+    strvec_push_own(notices, sb_detach(&b));
+}
+
 static const char *blank_null(const char *s) {
     if (!s) return NULL;
     while (isspace((unsigned char)*s)) s++;
     return *s ? s : NULL;
 }
 
-static void bash_service(tool_env_t *env, tool_ctx_t *ctx, const char *name, const char *cmd, const char *cwd, const json_t *args,
+static void bash_service(tool_env_t *env, tool_ctx_t *ctx, const char *name, const char *cmd, const char *cwd, const strvec_t *senv,
+                         const json_t *args,
                          strvec_t *notices, tool_result_t *out) {
     const json_t *rj = json_get(args, "ready");
     service_ready_t ready = {0};
@@ -879,7 +892,7 @@ static void bash_service(tool_env_t *env, tool_ctx_t *ctx, const char *name, con
     bool timed_out = false;
     char *err = NULL;
     const char *notify = blank_null(json_get_str(args, "notify"));
-    if (services_start(env->jobs, env->cwd, name, cmd, cwd, pty, has_ready ? &ready : NULL, notify, ctx ? ctx->cancel : NULL,
+    if (services_start(env->jobs, env->cwd, name, cmd, cwd, pty, has_ready ? &ready : NULL, notify, senv, ctx ? ctx->cancel : NULL,
                        &snap, &timed_out, &err) != 0) {
         tool_result_error(out, "%s", err ? err : "service start failed");
         free(err);
@@ -925,6 +938,179 @@ static bool steer_queued(tool_ctx_t *ctx) {
 /* applyPatchShellInput (omp 04833e5623): the patch text of a Codex-style `apply_patch` shell call (`apply_patch <<'EOF'
  * … EOF`, `apply_patch '<patch>'`, `apply_patch "<patch>"`), taken literally. *is_call false when the command does not run
  * apply_patch; NULL with *is_call true for any other apply_patch command. Owned. */
+/* ---------- stray line continuations after heredoc operators (omp 362e328e68) ----------
+ * `cmd <<EOF && \` continues the line, so bash reads the body only after the next line, which runs as a command.
+ * Without the `\` the body starts on the next line and the operator still chains the command after the delimiter.
+ * The scan finds the first `\`-newline after `&&`, `||`, `|` or `|&` while a here-document waits for its body (outside
+ * subshells and substitutions); omc has no bash parser of its own, so real bash (`bash -n`) decides whether the
+ * repaired script parses. */
+
+/* offset of the first such `\` in s, or -1 */
+static ptrdiff_t heredoc_cont_at(const char *s) {
+    size_t n = strlen(s);
+    strvec_t pending = {0}; /* delimiters waiting for their bodies ("-" prefix: <<- strips tabs) */
+    int depth = 0;          /* (, $(, ${, ` nesting */
+    int last_op = 0;        /* the last token was && || | |& */
+    bool word_start = true;
+    ptrdiff_t hit = -1;
+    for (size_t i = 0; i < n && hit < 0;) {
+        char c = s[i];
+        if (c == '\\') {
+            if (i + 1 < n && s[i + 1] == '\n') {
+                if (pending.n && depth == 0 && last_op) hit = (ptrdiff_t)i;
+                i += 2;
+                continue;
+            }
+            last_op = 0;
+            word_start = false;
+            i += 2;
+            continue;
+        }
+        if (c == '\'' || (c == '$' && i + 1 < n && s[i + 1] == '\'')) {
+            bool ansi = c == '$';
+            i += ansi ? 2 : 1;
+            while (i < n && s[i] != '\'') i += ansi && s[i] == '\\' && i + 1 < n ? 2 : 1;
+            i++;
+            last_op = 0;
+            word_start = false;
+            continue;
+        }
+        if (c == '"') {
+            i++;
+            while (i < n && s[i] != '"') i += s[i] == '\\' && i + 1 < n ? 2 : 1;
+            i++;
+            last_op = 0;
+            word_start = false;
+            continue;
+        }
+        if (c == '#' && word_start) {
+            while (i < n && s[i] != '\n') i++;
+            continue;
+        }
+        if (c == '\n') {
+            i++;
+            last_op = 0;
+            word_start = true;
+            /* the bodies of the here-documents this line opened */
+            for (size_t d = 0; d < pending.n; d++) {
+                bool strip = pending.v[d][0] == '-';
+                const char *delim = pending.v[d] + 1;
+                while (i < n) {
+                    size_t e = i;
+                    while (e < n && s[e] != '\n') e++;
+                    size_t b = i;
+                    if (strip)
+                        while (b < e && s[b] == '\t') b++;
+                    bool end = e - b == strlen(delim) && !memcmp(s + b, delim, e - b);
+                    i = e < n ? e + 1 : e;
+                    if (end) break;
+                }
+            }
+            strvec_free(&pending);
+            continue;
+        }
+        if (c == ' ' || c == '\t') {
+            i++;
+            word_start = true;
+            continue;
+        }
+        if (c == '(' || (c == '$' && i + 1 < n && (s[i + 1] == '(' || s[i + 1] == '{'))) {
+            depth++;
+            i += c == '$' ? 2 : 1;
+            last_op = 0;
+            word_start = true;
+            continue;
+        }
+        if (c == ')' || (c == '}' && depth > 0)) {
+            if (depth > 0) depth--;
+            i++;
+            last_op = 0;
+            word_start = false;
+            continue;
+        }
+        if (c == '`') { /* a command substitution: skipped to its closing backtick */
+            i++;
+            while (i < n && s[i] != '`') i += s[i] == '\\' && i + 1 < n ? 2 : 1;
+            i++;
+            last_op = 0;
+            word_start = false;
+            continue;
+        }
+        if ((c == '&' && i + 1 < n && s[i + 1] == '&') || (c == '|' && i + 1 < n && (s[i + 1] == '|' || s[i + 1] == '&'))) {
+            i += 2;
+            last_op = 1;
+            word_start = true;
+            continue;
+        }
+        if (c == '|') {
+            i++;
+            last_op = 1;
+            word_start = true;
+            continue;
+        }
+        if (c == '<' && i + 1 < n && s[i + 1] == '<' && !(i + 2 < n && s[i + 2] == '<')) {
+            i += 2;
+            bool strip = i < n && s[i] == '-';
+            if (strip) i++;
+            while (i < n && (s[i] == ' ' || s[i] == '\t')) i++;
+            /* the delimiter word, quotes removed */
+            sb_t d = SB_INIT;
+            while (i < n && !strchr(" \t\n;&|<>()", s[i])) {
+                if (s[i] == '\'' || s[i] == '"') {
+                    char q = s[i++];
+                    while (i < n && s[i] != q) sb_putc(&d, s[i++]);
+                    i++;
+                } else if (s[i] == '\\' && i + 1 < n) {
+                    sb_putc(&d, s[i + 1]);
+                    i += 2;
+                } else sb_putc(&d, s[i++]);
+            }
+            if (d.len) strvec_push_own(&pending, xasprintf("%c%s", strip ? '-' : '+', d.s));
+            sb_free(&d);
+            last_op = 0;
+            word_start = false;
+            continue;
+        }
+        if (c == ';' || c == '&' || c == '<' || c == '>') word_start = true;
+        else word_start = false;
+        last_op = 0;
+        i++;
+    }
+    strvec_free(&pending);
+    return hit;
+}
+
+/* repairHeredocContinuations: `src` with each such `\` dropped (owned), or NULL when nothing needs repair or the result
+ * does not parse */
+char *bash_repair_heredoc_continuations(const char *src) {
+    if (!strstr(src, "<<") || !strstr(src, "\\\n")) return NULL;
+    char *fixed = NULL;
+    for (int guard = 0; guard < 256; guard++) { /* one repair per scan: a misread body desynchronizes the rest */
+        const char *cur = fixed ? fixed : src;
+        ptrdiff_t at = heredoc_cont_at(cur);
+        if (at < 0) break;
+        char *next = xasprintf("%.*s%s", (int)at, cur, cur + at + 1);
+        free(fixed);
+        fixed = next;
+    }
+    if (!fixed) return NULL;
+    const char *sh = proc_shell_path();
+    if (!str_ends(sh, "bash") && !str_ends(sh, "bash.exe")) {
+        free(fixed);
+        return NULL;
+    }
+    const char *argv[] = {sh, "-n", NULL};
+    proc_opts_t o = {.stdin_data = fixed, .stdin_len = strlen(fixed), .timeout_ms = 5000, .merge_stderr = true};
+    proc_result_t r = {0};
+    bool ok = proc_run(argv, &o, &r) == 0 && !r.timed_out && r.exit_code == 0 && !r.term_signal;
+    proc_result_free(&r);
+    if (!ok) {
+        free(fixed);
+        return NULL;
+    }
+    return fixed;
+}
+
 static bool sp_ch(char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f'; }
 static char *apply_patch_shell_input(const char *command, bool *is_call) {
     const char *p = command;
@@ -1097,6 +1283,8 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
 
     char *cmd = xstrdup(command);
     strvec_t tc_names = {0};
+    strvec_t senv = {0}; /* BashTool #sessionEnv */
+    if (!ps) tool_session_env(env, ctx ? ctx->tool_call_id : NULL, &senv);
     toolcmd_run_t *tc_run = NULL;
     bool auto_bg_run = false;
     json_t *tc_records = NULL;
@@ -1133,6 +1321,15 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
         }
     }
     if (!cwd) cwd = xstrdup(env->cwd);
+    if (!ps) {
+        char *repaired = bash_repair_heredoc_continuations(cmd);
+        if (repaired) {
+            strvec_push(&notices, "Ran without the `\\` after `<<EOF &&`: a line continuation there makes the next line a command and "
+                                  "starts the heredoc body after it. End such lines with the operator alone.");
+            free(cmd);
+            cmd = repaired;
+        }
+    }
     if (!fs_is_dir(cwd)) {
         tool_result_error(out, "Working directory does not exist: %s", cwd);
         goto done;
@@ -1140,7 +1337,7 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
     const char *prefix = ps ? "" : settings_str("shellCommandPrefix", "");
     full = (prefix && *prefix) ? xasprintf("%s\n%s", prefix, cmd) : xstrdup(cmd);
     if (name) {
-        bash_service(env, ctx, name, full, cwd, args, &notices, out);
+        bash_service(env, ctx, name, full, cwd, &senv, args, &notices, out);
         goto done;
     }
     /* tool commands exist only in the session shell: a line naming one never leaves it */
@@ -1163,9 +1360,9 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
     int64_t timeout_ms = tsec > 0 ? (int64_t)(tsec * 1000) : 0;
     bool pty = json_get_bool(args, "pty", false);
     if (async_req && env->jobs) {
-        toolcmd_run_t *jrun = tc_names.n && !pty ? toolcmd_run_begin(ctx, env) : NULL;
+        toolcmd_run_t *jrun = (tc_names.n || launch) && !pty ? toolcmd_run_begin(ctx, env) : NULL;
         if (jrun) toolcmd_run_detach(jrun);
-        char *jid = jobs_start_bash(env->jobs, full, cwd, timeout_ms, NULL, ctx ? ctx->intent : NULL, jrun, notify);
+        char *jid = jobs_start_bash(env->jobs, full, cwd, timeout_ms, NULL, ctx ? ctx->intent : NULL, jrun, notify, &senv);
         /* tells the model which output reaches it before the command ends */
         if (notify) strvec_push_own(&notices, xasprintf("Output lines matching /%s/ arrive as follow-ups while it runs.", notify));
         background_result(out, jid, NULL, &notices, tsec);
@@ -1251,7 +1448,8 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
     int64_t cap = MIN(100, settings_int("async.maxJobs", 100));
     bool auto_bg = !ps && !pty && env->jobs && async_on && settings_bool("bash.autoBackground.enabled", true) &&
                    (int64_t)jobs_running(env->jobs) < cap;
-    if (tc_names.n && !pty) tc_run = toolcmd_run_begin(ctx, env);
+    /* the run also serves `o2ctl` while services can launch (omp db0979e973) */
+    if ((tc_names.n || launch) && !pty && !ps) tc_run = toolcmd_run_begin(ctx, env);
     if (tc_run) {
         bs.tc_run = tc_run;
         toolcmd_run_on_change(tc_run, bash_on_tool_command, &bs);
@@ -1264,7 +1462,7 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
         int64_t wait_ms = thr <= 0 ? 0 : timeout_ms ? MAX(0, MIN(thr, timeout_ms - 1000)) : thr;
         toolcmd_run_ref(tc_run); /* the job ends the run with its shell; this call still reads its records */
         char *fid = jobs_start_bash_fg(env->jobs, full, cwd, timeout_ms, ctx ? ctx->intent : NULL, persistent ? env->shell : NULL,
-                                       bash_on_output, &bs, tc_run);
+                                       bash_on_output, &bs, tc_run, &senv);
         bool fin = false, steered = false;
         int64_t deadline = mono_ms() + wait_ms;
         for (;;) {
@@ -1302,11 +1500,13 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
             out_redirect_discard(&reply_files);
             goto done;
         }
+        bash_reset_notice(&r, env->cwd, &notices);
         if (notice) strvec_push_own(&notices, notice);
         free(fid);
     } else {
+        const char **envv = tool_bash_env_with(&senv);
         proc_opts_t o = {.cwd = cwd,
-                         .env_extra = tool_bash_env(),
+                         .env_extra = envv,
                          .timeout_ms = timeout_ms,
                          .max_output = 64u << 20,
                          .merge_stderr = true,
@@ -1316,11 +1516,17 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
                          .on_output = bash_on_output,
                          .ud = &bs,
                          .powershell = ps};
-        char *pre = tc_run ? toolcmd_run_preamble(tc_run) : NULL;
+        char *tcpre = tc_run ? toolcmd_run_preamble(tc_run) : NULL;
+        char *exports = tool_env_exports(&senv);
+        char *pre = xasprintf("%s%s", exports, tcpre ? tcpre : "");
+        free(exports);
+        free(tcpre);
         o.shell_preamble = pre;
         int rc = (!pty && persistent) ? shell_run(env->shell, full, cwd, &o, &r) : shell_exec_once(full, &o, &r);
         if (rc != 0 && !r.spawn_errno) r.spawn_errno = errno ? errno : EIO;
         free(pre);
+        free(envv);
+        bash_reset_notice(&r, env->cwd, &notices);
     }
     int64_t dur = mono_ms() - t0;
     if (tc_run) {
@@ -1352,6 +1558,7 @@ done:
         else toolcmd_run_end(tc_run);
     }
     strvec_free(&tc_names);
+    strvec_free(&senv);
     /* details.cwd / cdSeparator: the directory the command actually ran in (a thrown error carries no details) */
     if (ran_cwd && (out->details || !out->is_error)) {
         if (!out->details) out->details = json_obj();

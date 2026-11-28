@@ -38,6 +38,14 @@
 #define REFERENCES_RETRY_DELAY_MS 250
 #define DIAGNOSTIC_MESSAGE_LIMIT 50
 #define PROJECT_LOAD_TIMEOUT_MS 15000
+/* hard ceiling for a cold handshake, callers with no deadline included (LSP_STARTUP_MAX_MS: the lsp tool's max timeout) */
+#define LSP_STARTUP_MAX_MS 300000
+/* How long a server may stay silent after its first opened document before its project load counts as done (omp
+ * 4f6df4feec, f3c925b4da): servers that report loads begin `$/progress` almost at once after that trigger (gopls,
+ * rust-analyzer, `tsc --lsp`); pyright, ty, ruff and typescript-language-server never report it, so every first
+ * project-aware wait on them ran into the fallback. Not anchored at `initialized`: tsc and clangd load only once a
+ * file is open. */
+#define PROJECT_LOAD_NO_PROGRESS_MS 2000
 #define MAX_RENAME_PAIRS 1000
 #define WRITETHROUGH_DIAGNOSTICS_WAIT_MS 3000
 
@@ -85,6 +93,10 @@ typedef struct lsp_client {
     json_t *progress;      /* active progress tokens */
     bool project_loaded;
     int64_t project_deadline;
+    /* a `$/progress` began once: the load ends only through progress (or the fallback) */
+    bool progress_seen;
+    /* end of the silent project-load window started by the first opened document (0: none yet) */
+    int64_t silent_until;
     int64_t started_at;
     VEC(openf_t) open;
     json_t *idle_closed; /* path -> version of documents closed for reopen */
@@ -440,6 +452,42 @@ static bool typescript_speaks_lsp(const char *tsc, const char *cwd) {
     return speaks;
 }
 
+/* selectTypescriptServer: keep one TypeScript server (tsc --lsp needs a TypeScript 7 install) */
+static void select_typescript_server(json_t *servers, const char *cwd) {
+    json_t *native = json_get(servers, "typescript-native");
+    const char *tsc = native ? json_get_str(native, "resolvedCommand") : NULL;
+    if (!tsc) return;
+    if (typescript_speaks_lsp(tsc, cwd)) {
+        json_del(servers, "typescript-language-server");
+        return;
+    }
+    char *pkg = typescript_package_dir(tsc);
+    json_del(servers, "typescript-native");
+    json_t *server = json_get(servers, "typescript-language-server");
+    /* The choice above inspected the package behind `tsc`, but typescript-language-server loads
+     * `node_modules/typescript`. Alias layouts split the two (`typescript` -> `@typescript/typescript6`, an API-only
+     * package without tsserver.js, while `.bin/tsc` links `@typescript/old`), and the server then exits at initialize.
+     * `fallbackPath` applies only when the workspace TypeScript is unusable, so regular layouts keep it (omp 4f0912a8ca). */
+    if (server && pkg) {
+        json_t *io = json_get(server, "initOptions");
+        json_t *ts = json_is_obj(io) ? json_get(io, "tsserver") : NULL;
+        if (!(json_is_obj(ts) && json_get(ts, "fallbackPath"))) {
+            if (!json_is_obj(io)) {
+                io = json_obj();
+                json_set(server, "initOptions", io);
+            }
+            if (!json_is_obj(ts)) {
+                ts = json_obj();
+                json_set(io, "tsserver", ts);
+            }
+            char *fb = path_join3(pkg, "lib", "tsserver.js");
+            json_set_str(ts, "fallbackPath", fb);
+            free(fb);
+        }
+    }
+    free(pkg);
+}
+
 static json_t *load_config(const char *cwd, json_t **nested_out, json_t **unresolved_out) {
     size_t n;
     const char *d = embed_get("assets/lsp-servers.json", &n);
@@ -489,13 +537,7 @@ static json_t *load_config(const char *cwd, json_t **nested_out, json_t **unreso
         json_set(servers, k, c);
     }
     json_free(merged);
-    /* selectTypescriptServer: keep one TypeScript server (tsc --lsp needs a TypeScript 7 install) */
-    json_t *native = json_get(servers, "typescript-native");
-    if (native) {
-        const char *tsc = json_get_str(native, "resolvedCommand");
-        bool speaks = tsc && typescript_speaks_lsp(tsc, cwd);
-        json_del(servers, speaks ? "typescript-language-server" : "typescript-native");
-    }
+    select_typescript_server(servers, cwd);
     if (nested_out) *nested_out = nested;
     else json_free(nested);
     if (unresolved_out) *unresolved_out = unresolved;
@@ -578,12 +620,7 @@ static void activate_nested(lsp_manager_t *m, const char *path) {
     for (size_t i = 0; i < done.n; i++) json_del(m->nested, done.v[i]);
     strvec_free(&done);
     if (project) {
-        json_t *native = json_get(activated, "typescript-native");
-        if (native) {
-            const char *tsc = json_get_str(native, "resolvedCommand");
-            bool speaks = tsc && typescript_speaks_lsp(tsc, project);
-            json_del(activated, speaks ? "typescript-language-server" : "typescript-native");
-        }
+        select_typescript_server(activated, project);
         json_obj_foreach(activated, i, k, v) json_set(m->servers, k, json_clone(v));
     }
     free(project);
@@ -740,7 +777,10 @@ static void handle_notification(lsp_client_t *c, const char *method, json_t *par
         if (!tok || !kind) return;
         char *t = js_string(tok);
         pthread_mutex_lock(&c->mu);
-        if (!strcmp(kind, "begin")) json_set_bool(c->progress, t, true);
+        if (!strcmp(kind, "begin")) {
+            json_set_bool(c->progress, t, true);
+            c->progress_seen = true;
+        }
         else if (!strcmp(kind, "end")) {
             json_del(c->progress, t);
             if (!json_len(c->progress)) c->project_loaded = true;
@@ -952,6 +992,7 @@ typedef struct {
     int64_t deadline; /* call deadline (mono ms); 0 = none */
     bool cancelled;
     volatile sig_atomic_t *cancel;
+    char *startup_err; /* a server's handshake the deadline cut short: reported in place of the generic timeout (owned) */
 } budget_t;
 
 /* exit message (client.ts proc.exited handler) */
@@ -1169,7 +1210,7 @@ static void client_free(lsp_client_t *c) {
 static void client_stop(lsp_client_t *c, bool graceful) {
     if (c->alive && graceful) {
         char *err = NULL;
-        budget_t bg = {mono_ms() + 3000, false, NULL};
+        budget_t bg = {.deadline = mono_ms() + 3000};
         json_t *r = request(c, "shutdown", NULL, &bg, &err, NULL);
         json_free(r);
         free(err);
@@ -1182,7 +1223,7 @@ static void client_stop(lsp_client_t *c, bool graceful) {
 }
 
 /* getOrCreateClient body: spawn + initialize; NULL with *err on failure */
-static lsp_client_t *client_start(const char *name, const json_t *cfg, const char *cwd, budget_t *bg, char **err) {
+static lsp_client_t *client_start(const char *name, const json_t *cfg, const char *cwd, budget_t *bg, char **err, bool *transient) {
     const char *bin = json_get_str(cfg, "resolvedCommand");
     if (!bin) bin = json_get_str(cfg, "command");
     strvec_t argv = {0};
@@ -1239,13 +1280,35 @@ static lsp_client_t *client_start(const char *name, const json_t *cfg, const cha
     free(ru);
     char *e2 = NULL;
     int code = 0;
-    json_t *res = request(c, "initialize", p, bg, &e2, &code);
+    /* the handshake is bounded (omp a007ea07a1): by the caller's deadline under LSP_STARTUP_MAX_MS, else the default request
+     * timeout */
+    int64_t now = mono_ms();
+    bool caller_deadline = bg && bg->deadline;
+    int64_t startup_ms = caller_deadline ? LSP_STARTUP_MAX_MS : 30000;
+    bool capped = !caller_deadline || bg->deadline - now > startup_ms;
+    json_t *res = request_ex(c, "initialize", p, capped ? startup_ms : 0, bg, &e2, &code, NULL, NULL);
     if (!res || json_is_null(res)) {
-        *err = res ? xstrdup("Failed to initialize LSP: no response") : e2;
+        char *cause = res ? xstrdup("Failed to initialize LSP: no response") : e2;
         if (res) free(e2);
         json_free(res);
         c->status = "error";
+        /* an uninitialized launcher has no shutdown handshake: its process group goes at once */
+        child_kill(&c->child, SIGTERM);
         client_stop(c, false);
+        if (code == RQ_DEADLINE && bg && bg->cancelled) { /* the caller's cancellation stays as it is */
+            *err = cause;
+            if (transient) *transient = true;
+            return NULL;
+        }
+        if (code == RQ_DEADLINE) { /* the caller's deadline: not a broken server */
+            free(cause);
+            cause = xstrdup("The operation timed out.");
+            if (transient) *transient = true;
+            free(bg->startup_err);
+            bg->startup_err = xasprintf("Failed to initialize LSP server %s: %s", bin, cause);
+        }
+        *err = xasprintf("Failed to initialize LSP server %s: %s", bin, cause);
+        free(cause);
         return NULL;
     }
     c->caps = json_take(res, "capabilities");
@@ -1319,9 +1382,10 @@ static lsp_client_t *get_client(lsp_manager_t *m, const char *name, budget_t *bg
         if (fail) {
             *err = xasprintf("LSP server %s failed to initialize recently: %s", json_get_str(cfg, "command"), fail);
         } else if (cfg) {
-            c = client_start(name, cfg, m->cwd, bg, err);
+            bool transient = false;
+            c = client_start(name, cfg, m->cwd, bg, err, &transient);
             if (c) vec_push(&m->clients, c);
-            else if (*err && !(bg && bg->cancelled) && strcmp(*err, "Operation aborted") != 0)
+            else if (*err && !transient && !(bg && bg->cancelled) && strcmp(*err, "Operation aborted") != 0)
                 json_set_str(m->init_failures, name, *err);
         } else {
             *err = xasprintf("unknown server %s", name);
@@ -1376,6 +1440,8 @@ static void track_opened(lsp_client_t *c, const char *uri, const char *lang, int
     free(key);
     openf_t o = {xstrdup(uri), xstrdup(lang), version, text_hash(text, n), reopened ? mono_ms() : 0, mono_ms()};
     vec_push(&c->open, o);
+    if (!__atomic_load_n(&c->silent_until, __ATOMIC_ACQUIRE))
+        __atomic_store_n(&c->silent_until, mono_ms() + PROJECT_LOAD_NO_PROGRESS_MS, __ATOMIC_RELEASE);
 }
 
 static void send_did_open(lsp_client_t *c, const char *uri, const char *lang, int64_t version, const char *text) {
@@ -1663,6 +1729,11 @@ static bool budget_expired(const budget_t *bg) {
 static void wait_project_loaded(lsp_client_t *c, const budget_t *bg) {
     pthread_mutex_lock(&c->mu);
     while (!c->project_loaded && c->alive && mono_ms() < c->project_deadline && !budget_expired(bg)) {
+        int64_t silent_until = __atomic_load_n(&c->silent_until, __ATOMIC_ACQUIRE);
+        if (!c->progress_seen && silent_until && mono_ms() >= silent_until) {
+            c->project_loaded = true; /* a server that never reports progress */
+            break;
+        }
         struct timespec ts;
         clock_gettime(CLOCK_REALTIME, &ts);
         ts.tv_nsec += 20000000;
@@ -1678,7 +1749,7 @@ static void wait_project_loaded(lsp_client_t *c, const budget_t *bg) {
         int64_t end = mono_ms() + 5000;
         while (mono_ms() < end && !budget_expired(bg)) {
             char *err = NULL;
-            budget_t one = {mono_ms() + 1000, false, NULL};
+            budget_t one = {.deadline = mono_ms() + 1000};
             json_t *r = request(c, "rust-analyzer/analyzerStatus", json_obj(), &one, &err, NULL);
             bool loading = json_is_str(r) && strstr(json_sv(r), "loading");
             json_free(r);
@@ -2884,7 +2955,8 @@ static void notify_watched(lsp_manager_t *m, const strvec_t *uris, const int *ty
         for (size_t i = 0; i < uris->n; i++) {
             char *p = uri_to_path(uris->v[i]);
             char *rel = rel_to_cwd(p, c->root);
-            bool inside = !path_is_absolute(rel) && strncmp(rel, "..", 2) != 0;
+            /* `..name` is a child; only a `..` segment leaves the root (omp 9daa97f7e1) */
+            bool inside = !path_is_absolute(rel) && !(rel[0] == '.' && rel[1] == '.' && (!rel[2] || rel[2] == '/'));
             free(rel);
             free(p);
             if (!inside) continue;
@@ -3021,10 +3093,11 @@ char *lsp_after_write(lsp_manager_t *m, const char *abs, int64_t wait_ms) {
     json_t *all = json_arr();
     strvec_t reported = {0}, unreported = {0};
     for (size_t i = 0; i < names.n; i++) {
-        budget_t init = {mono_ms() + 5000, false, NULL};
+        budget_t init = {.deadline = mono_ms() + 5000};
         char *err = NULL;
         lsp_client_t *c = get_client(m, names.v[i], &init, &err);
         free(err);
+        free(init.startup_err);
         if (!c) continue;
         pthread_mutex_lock(&c->mu);
         int64_t min_version = c->diag_version;
@@ -3051,7 +3124,7 @@ char *lsp_after_write(lsp_manager_t *m, const char *abs, int64_t wait_ms) {
         }
         int64_t expected = open_version(c, abs);
         send_did_save(c, uri, content);
-        budget_t bg = {mono_ms() + wait_ms + 10000, false, NULL};
+        budget_t bg = {.deadline = mono_ms() + wait_ms + 10000};
         char *failed = NULL;
         json_t *items = wait_for_diagnostics(c, uri, wait_ms, &bg, min_version, expected, project_aware(names.v[i], c->cfg), &failed);
         free(failed);
@@ -3243,6 +3316,8 @@ static bool deadline_hit(call_t *k, const char *server) {
     if (!budget_expired(&k->bg) && !k->bg.cancelled) return false;
     if (k->bg.cancel && *k->bg.cancel) {
         tool_result_error(k->out, "Operation aborted");
+    } else if (k->bg.startup_err) { /* the deadline ended a server's handshake: name the launcher */
+        tool_result_error(k->out, "%s", k->bg.startup_err);
     } else {
         tool_result_error(k->out,
                           "LSP %s timed out after %llds%s%s. The server may still be indexing; try again or pass timeout=<larger>.",
@@ -4997,6 +5072,7 @@ static int lsp_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args, 
             free(resolved);
         }
     }
+    free(k.bg.startup_err);
     return 0;
 }
 

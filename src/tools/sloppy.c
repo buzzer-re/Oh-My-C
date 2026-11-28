@@ -113,8 +113,30 @@ out:
     return kind;
 }
 
-/* ^\*{3}\s*(Begin|End)(\s+of)?\s+(patch|edits?|file)\b | Abort | Update/Add/Delete File: */
-static bool envelope_line(const char *t) {
+/* fileAlias: the path after a recovered file-header spelling (`*** Update File:`, `*** Begin Edit File:`, `*** Begin
+ * File:`, `*** Input - File:`, `*** Patch File:`), trimmed (owned), NULL when none. These spellings are ambiguous with
+ * source text: never taught to parse_header, which also runs on inline prose and compiled file bodies. */
+static char *file_alias(const char *line) {
+    char *t = fz_trim(line);
+    static const char *const prefixes[] = {"*** Update File:", "*** Begin Edit File:", "*** Begin File:", "*** Input - File:",
+                                           "*** Patch File:"};
+    char *r = NULL;
+    if (str_starts(t, "*** "))
+        for (size_t i = 0; i < ARRAY_LEN(prefixes) && !r; i++)
+            if (str_starts(t, prefixes[i])) r = fz_trim(t + strlen(prefixes[i]));
+    free(t);
+    return r;
+}
+
+static bool foreign_action(const char *line) {
+    char *t = fz_trim(line);
+    bool r = str_starts(t, "*** Add File:") || str_starts(t, "*** Delete File:") || str_starts(t, "*** Move to:");
+    free(t);
+    return r;
+}
+
+/* is_envelope_prefix: ^\*{3}\s*(Begin|End)(\s+of)?\s+(patch|edits?|file)\b | Abort | Update/Add/Delete File: */
+static bool envelope_prefix(const char *t) {
     if (strncmp(t, "***", 3) != 0) return false;
     const char *p = t + 3;
     while (isspace((unsigned char)*p)) p++;
@@ -132,6 +154,15 @@ static bool envelope_line(const char *t) {
     if (ws_word(&p, "patch") || ws_word(&p, "edits") || ws_word(&p, "edit") || ws_word(&p, "file"))
         return !(isalnum((unsigned char)*p) || *p == '_');
     return false;
+}
+
+/* file instructions are not noise: an unaccompanied one in a Find or replacement can itself be the line being edited
+ * (omp f53e423de9) */
+static bool envelope_line(const char *t) {
+    if (!envelope_prefix(t) || foreign_action(t)) return false;
+    char *alias = file_alias(t);
+    free(alias);
+    return !alias;
 }
 
 static bool envelope_end(const char *t) {
@@ -273,7 +304,7 @@ static const char *put_operator(const putbuf_t *p) {
     return p->insert == H_BEFORE ? "*** Insert Before" : p->insert == H_AFTER ? "*** Insert After" : "*** Replace";
 }
 
-static bool compile_sections(const strvec_t *lines, csecs_t *secs, char **err) {
+static bool compile_sections(const strvec_t *lines, bool recovered, csecs_t *secs, char **err) {
     enum { S_IDLE, S_FIND, S_PUT } state = S_IDLE;
     bool all = false;
     strvec_t find = {0};
@@ -287,6 +318,13 @@ static bool compile_sections(const strvec_t *lines, csecs_t *secs, char **err) {
             if (state == S_PUT) strvec_push(&put.lines, line);
             else if (state == S_FIND) strvec_push(&find, line);
             else if (!fz_blank(line)) {
+                if (recovered) { /* a recovered payload has no legacy bare-text find */
+                    *err = xstrdup("Expected a *** Find or block selector before edit text.");
+                    strvec_free(&find);
+                    strvec_free(&put.lines);
+                    free(path);
+                    return false;
+                }
                 state = S_FIND;
                 strvec_push(&find, line);
             }
@@ -315,6 +353,15 @@ static bool compile_sections(const strvec_t *lines, csecs_t *secs, char **err) {
                 free(path);
                 return false;
             }
+            bool blank_find = true;
+            for (size_t k = 0; k < find.n && blank_find; k++) blank_find = fz_blank(find.v[k]);
+            if (recovered && (state != S_FIND || blank_find)) {
+                *err = xstrdup("An edit action needs its own nonempty *** Find selector.");
+                strvec_free(&find);
+                strvec_free(&put.lines);
+                free(path);
+                return false;
+            }
             put.active = true;
             put.insert = h == H_REPLACE ? 0 : h;
             state = S_PUT;
@@ -325,10 +372,8 @@ static bool compile_sections(const strvec_t *lines, csecs_t *secs, char **err) {
     return true;
 }
 
-bool sloppy_split_sections(const char *input, sloppy_sections_t *out, char **err) {
-    memset(out, 0, sizeof(*out));
-    *err = NULL;
-    /* Rust str::lines(): split on \n, strip a trailing \r, no trailing empty line */
+/* Rust str::lines(): split on \n, strip a trailing \r, no trailing empty line */
+static strvec_t rust_lines(const char *input) {
     strvec_t raw = {0};
     const char *p = input;
     while (*p) {
@@ -338,8 +383,165 @@ bool sloppy_split_sections(const char *input, sloppy_sections_t *out, char **err
         strvec_push_own(&raw, xstrndup(p, l2));
         p += len + (nl ? 1 : 0);
     }
-    strvec_t lines = strip_envelope_noise(&raw);
-    strvec_free(&raw);
+    return raw;
+}
+
+static bool trimmed_is(const char *line, const char *want) {
+    char *t = fz_trim(line);
+    bool r = !strcmp(t, want);
+    free(t);
+    return r;
+}
+
+static bool is_wrapper(const char *line) {
+    return trimmed_is(line, "*** Begin") || trimmed_is(line, "*** Input") || trimmed_is(line, "*** Start Patch");
+}
+
+/* header_path: a header's path as written, JSON-quoted when it would not read back as itself */
+static char *header_path(const char *path) {
+    size_t n = strlen(path);
+    bool quote = n == 0 || isspace((unsigned char)path[0]) || isspace((unsigned char)path[n - 1]) || path[0] == '"' ||
+                 strpbrk(path, "\n\r") || !strcasecmp(path, "all");
+    if (!quote) {
+        size_t e = n;
+        while (e > 0 && !isspace((unsigned char)path[e - 1])) e--;
+        quote = e > 0 && !strcasecmp(path + e, "all");
+    }
+    return quote ? json_quote(path) : xstrdup(path);
+}
+
+/* the first nonblank line after `index`, trimmed (owned), NULL when none */
+static char *next_nonblank(const strvec_t *lines, size_t index) {
+    for (size_t k = index + 1; k < lines->n; k++)
+        if (!fz_blank(lines->v[k])) return fz_trim(lines->v[k]);
+    return NULL;
+}
+
+/* tool_lines: only an explicit tool payload starting in the recovered dialect (a wrapper row, or a file-header alias
+ * such as `*** Update File: path`) opts into its aliases, rewritten to `*** Edit File:`; a canonical file's bodies are
+ * source text, not places to discover new targets (omp f53e423de9). False with *err when the payload mixes dialects or
+ * names no target. */
+static bool tool_lines(const char *input, bool partial, strvec_t *out, bool *recovered, char **err) {
+    strvec_t lines = rust_lines(input);
+    *recovered = false;
+    size_t first = 0;
+    while (first < lines.n && fz_blank(lines.v[first])) first++;
+    const char *lead = first < lines.n ? lines.v[first] : NULL;
+    while (lead && (*lead == ' ' || *lead == '\t')) lead++;
+    if (!lead || !str_starts(lead, "***")) {
+        *out = strip_envelope_noise(&lines);
+        strvec_free(&lines);
+        return true;
+    }
+    bool wrapper = is_wrapper(lines.v[first]);
+    size_t start = first;
+    if (wrapper || trimmed_is(lines.v[first], "*** Begin Patch")) {
+        start = first + 1;
+        while (start < lines.n && fz_blank(lines.v[start])) start++;
+    }
+    char *alias0 = start < lines.n ? file_alias(lines.v[start]) : NULL;
+    bool rec = wrapper || alias0;
+    static const char INVALID[] = "Expected an explicit file target followed by a sloppy selector. Use *** Edit File: path and *** Find.";
+    static const char MIXED[] = "Do not mix sloppy selectors and patch hunks or file actions in one edit.";
+    const char *fail = NULL;
+    if (rec) {
+        char *p0 = NULL;
+        bool edit0 = start < lines.n && parse_header(lines.v[start], &p0, NULL) == H_EDIT && p0;
+        free(p0);
+        if (!alias0 && !edit0) fail = INVALID;
+        if (!fail && start != first) {
+            free(lines.v[first]);
+            lines.v[first] = xstrdup("");
+        }
+        size_t end = lines.n;
+        while (end > 0 && fz_blank(lines.v[end - 1])) end--;
+        if (!fail && end > 0 && (trimmed_is(lines.v[end - 1], "*** End") || trimmed_is(lines.v[end - 1], "*** End Patch"))) {
+            for (size_t k = end - 1; k < lines.n; k++) free(lines.v[k]);
+            lines.n = end - 1;
+        }
+    }
+    free(alias0);
+    bool body_closers = false, literal_body = false;
+    for (size_t index = start; index < lines.n && !fail; index++) {
+        char *line = fz_trim(lines.v[index]);
+        if (rec && str_starts(line, "@@")) fail = MIXED;
+        if (fail || !str_starts(line, "***")) {
+            free(line);
+            continue;
+        }
+        int h = parse_header(line, NULL, NULL);
+        if (!rec && h != H_NONE) {
+            literal_body = h == H_BEFORE || h == H_AFTER;
+            free(line);
+            continue;
+        }
+        if (rec && is_wrapper(line)) {
+            fail = INVALID;
+            free(line);
+            break;
+        }
+        char *next = next_nonblank(&lines, index);
+        bool selector = next && parse_header(next, NULL, NULL) == H_FIND;
+        char *alias = file_alias(line);
+        if (foreign_action(line)) {
+            if (rec || selector || (!literal_body && next && (next[0] == '+' || next[0] == '@'))) fail = MIXED;
+        } else if (!rec) {
+            /* could be a second target, not a literal row: never apply its selector to the preceding canonical file */
+            if (alias && (selector || (!literal_body && next && str_starts(next, "@@")))) fail = MIXED;
+        } else if (alias) {
+            /* a trailing " all" in an Update File path is part of the path, not an all-matches flag */
+            char *path = NULL;
+            if (alias[0] == '"') {
+                json_t *j = json_parse_str(alias);
+                if (json_is_str(j)) path = xstrdup(json_sv(j));
+                json_free(j);
+            } else path = xstrdup(alias);
+            if (!path || !*path || (!partial && !selector)) fail = INVALID;
+            else {
+                char *hp = header_path(path);
+                free(lines.v[index]);
+                lines.v[index] = xasprintf("*** Edit File: %s", hp);
+                free(hp);
+            }
+            free(path);
+        } else if (h == H_EDIT) {
+            char *ep = NULL;
+            parse_header(line, &ep, NULL);
+            if (!ep || (!partial && !selector)) fail = INVALID;
+            free(ep);
+        } else if ((!strcmp(line, "*** End") || !strcmp(line, "*** End Patch")) && selector) {
+            /* the model closed each replacement, not the file: the envelope pass removes the marker */
+            int prev = H_NONE;
+            for (size_t k = index; k-- > 0 && prev == H_NONE;) prev = parse_header(lines.v[k], NULL, NULL);
+            if (prev == H_REPLACE || prev == H_BEFORE || prev == H_AFTER) body_closers = true;
+            else if (envelope_line(line) || envelope_end(line)) fail = MIXED;
+        } else if (envelope_line(line) || envelope_end(line)) {
+            fail = MIXED;
+        }
+        free(alias);
+        free(next);
+        free(line);
+    }
+    if (fail) {
+        *err = xstrdup(fail);
+        strvec_free(&lines);
+        return false;
+    }
+    *recovered = rec;
+    if (rec && !body_closers) *out = lines;
+    else {
+        *out = strip_envelope_noise(&lines);
+        strvec_free(&lines);
+    }
+    return true;
+}
+
+bool sloppy_split_sections(const char *input, sloppy_sections_t *out, char **err) {
+    memset(out, 0, sizeof(*out));
+    *err = NULL;
+    strvec_t lines;
+    bool recovered = false;
+    if (!tool_lines(input, false, &lines, &recovered, err)) return false;
     size_t s = 0;
     while (s < lines.n && fz_blank(lines.v[s])) s++;
     char *path = NULL;
@@ -354,7 +556,7 @@ bool sloppy_split_sections(const char *input, sloppy_sections_t *out, char **err
     for (size_t i = s; i < lines.n; i++) strvec_push(&rest, lines.v[i]);
     strvec_free(&lines);
     csecs_t secs = {0};
-    if (!compile_sections(&rest, &secs, err)) ok = false;
+    if (!compile_sections(&rest, recovered, &secs, err)) ok = false;
     strvec_free(&rest);
     for (size_t i = 0; ok && i < secs.n; i++) {
         if (!*secs.v[i].path || !secs.v[i].ir.n) continue;
@@ -378,6 +580,173 @@ bool sloppy_split_sections(const char *input, sloppy_sections_t *out, char **err
     vec_free(&secs);
     if (!ok) sloppy_sections_free(out);
     return ok;
+}
+
+/* ---------- update-only foreign patches (update_patch.rs) ----------
+ * A foreign update hunk must not pass through sloppy's marker recovery or Codex's first-match placement: the whole
+ * argument parses first, then each hunk is placed exactly once against the original file. */
+
+#define UP_END "*** End Patch"
+#define UP_UPDATE "*** Update File: "
+
+void sloppy_updates_free(sloppy_updates_t *u) {
+    for (size_t i = 0; i < u->n; i++) {
+        free(u->v[i].path);
+        strvec_free(&u->v[i].rows);
+    }
+    vec_free(u);
+}
+
+static bool row_change(const char *r) { return r[0] == ' ' || r[0] == '-' || r[0] == '+'; }
+
+int sloppy_update_parse(const char *input, sloppy_updates_t *out, char **err) {
+    memset(out, 0, sizeof *out);
+    *err = NULL;
+    strvec_t lines = rust_lines(input);
+    size_t i = 0;
+    while (i < lines.n && fz_blank(lines.v[i])) i++;
+    if (i < lines.n && !strcmp(lines.v[i], "*** Begin Patch")) i++;
+    int rc = -1;
+    /* dispatch on the first section's shape only: a later `@@` in a Find or Insert body is not a patch opener */
+    if (i >= lines.n) goto done;
+    if (str_starts(lines.v[i], "*** Add File:") || str_starts(lines.v[i], "*** Delete File:")) {
+        *err = xstrdup("Sloppy patches only support Update File hunks.");
+        rc = 1;
+        goto done;
+    }
+    if (!str_starts(lines.v[i], "*** Update File:")) goto done;
+    size_t b = i + 1;
+    while (b < lines.n && fz_blank(lines.v[b])) b++;
+    if (b >= lines.n) goto done;
+    if (str_starts(lines.v[b], "*** Move to:")) {
+        *err = xstrdup("Sloppy patches cannot move files.");
+        rc = 1;
+        goto done;
+    }
+    if (!str_starts(lines.v[b], "@@")) goto done;
+    rc = 1;
+    for (;;) {
+        const char *header = i < lines.n ? lines.v[i++] : "";
+        if (!strcmp(header, UP_END)) {
+            bool rest_blank = true;
+            for (size_t k = i; k < lines.n && rest_blank; k++) rest_blank = fz_blank(lines.v[k]);
+            if (rest_blank) {
+                rc = 0;
+                break;
+            }
+            i = lines.n; /* `all` consumed the rest */
+        }
+        const char *path = str_starts(header, UP_UPDATE) ? header + strlen(UP_UPDATE) : NULL;
+        if (path) {
+            char *t = fz_trim(path);
+            if (!*path || strcmp(t, path)) path = NULL;
+            free(t);
+        }
+        if (!path) {
+            *err = xstrdup("Expected an explicit *** Update File: path or a final *** End Patch.");
+            break;
+        }
+        sloppy_update_t u = {xstrdup(path), {0}};
+        bool bad = false;
+        while (i < lines.n && !strcmp(lines.v[i], "@@")) {
+            strvec_push(&u.rows, "@@");
+            i++;
+            bool has_old = false, has_change = false;
+            while (i < lines.n && row_change(lines.v[i])) {
+                has_old |= lines.v[i][0] != '+';
+                has_change |= lines.v[i][0] != ' ';
+                strvec_push(&u.rows, lines.v[i++]);
+            }
+            if (!has_old || !has_change) {
+                *err = xasprintf("Each @@ hunk in %s needs old or context lines and a change.", path);
+                bad = true;
+                break;
+            }
+        }
+        if (!bad && !u.rows.n) {
+            *err = xasprintf("Expected a complete @@ hunk in %s.", path);
+            bad = true;
+        }
+        vec_push(out, u);
+        if (bad) break;
+    }
+done:
+    strvec_free(&lines);
+    if (rc != 0) sloppy_updates_free(out);
+    return rc;
+}
+
+char *sloppy_update_apply(const sloppy_update_t *u, const char *text, char **err) {
+    *err = NULL;
+    /* text.split_terminator('\n') */
+    strvec_t lines = {0};
+    for (const char *p = text; *p;) {
+        const char *nl = strchr(p, '\n');
+        size_t len = nl ? (size_t)(nl - p) : strlen(p);
+        strvec_push_own(&lines, xstrndup(p, len));
+        p += len + (nl ? 1 : 0);
+    }
+    sb_t after = SB_INIT;
+    size_t cursor = 0;
+    for (size_t h = 1; h < u->rows.n && !*err;) {
+        size_t e = h;
+        while (e < u->rows.n && strcmp(u->rows.v[e], "@@")) e++;
+        strvec_t old = {0};
+        for (size_t k = h; k < e; k++)
+            if (u->rows.v[k][0] != '+') strvec_push(&old, u->rows.v[k] + 1);
+        size_t found = SIZE_MAX, hits = 0;
+        for (size_t start = 0; old.n && start + old.n <= lines.n && hits < 2; start++) {
+            bool eq = true;
+            for (size_t k = 0; k < old.n && eq; k++) eq = !strcmp(lines.v[start + k], old.v[k]);
+            if (eq && hits++ == 0) found = start;
+        }
+        if (!hits) *err = xasprintf("Failed to find exact hunk lines in %s.", u->path);
+        else if (hits > 1) *err = xasprintf("Ambiguous hunk in %s: provide more context lines.", u->path);
+        else if (found < cursor) *err = xasprintf("Overlapping or out-of-order hunks in %s.", u->path);
+        else {
+            for (size_t k = cursor; k < found; k++) sb_appendf(&after, "%s\n", lines.v[k]);
+            for (size_t k = h; k < e; k++)
+                if (u->rows.v[k][0] != '-') sb_appendf(&after, "%s\n", u->rows.v[k] + 1);
+            cursor = found + old.n;
+        }
+        strvec_free(&old);
+        h = e + 1;
+    }
+    char *r = NULL;
+    if (!*err) {
+        for (size_t k = cursor; k < lines.n; k++) sb_appendf(&after, "%s\n", lines.v[k]);
+        size_t tl = strlen(text);
+        if (!(tl && text[tl - 1] == '\n') && after.len) sb_truncate(&after, after.len - 1);
+        if (!strcmp(sb_cstr(&after), text)) *err = xasprintf("Patch makes no change in %s.", u->path);
+        else r = xstrdup(sb_cstr(&after));
+    }
+    sb_free(&after);
+    strvec_free(&lines);
+    return r;
+}
+
+void sloppy_inspect_paths(const char *input, strvec_t *paths) {
+    sloppy_updates_t ups;
+    char *err = NULL;
+    int rc = sloppy_update_parse(input, &ups, &err);
+    free(err);
+    if (rc == 0) {
+        for (size_t i = 0; i < ups.n; i++) strvec_push(paths, ups.v[i].path);
+        sloppy_updates_free(&ups);
+        return;
+    }
+    if (rc == 1) { /* a partially streamed payload may already name more than one file; ` *** Update File:` is context */
+        strvec_t lines = rust_lines(input);
+        for (size_t i = 0; i < lines.n; i++)
+            if (str_starts(lines.v[i], UP_UPDATE) && lines.v[i][strlen(UP_UPDATE)]) strvec_push(paths, lines.v[i] + strlen(UP_UPDATE));
+        strvec_free(&lines);
+        return;
+    }
+    sloppy_sections_t secs = {0};
+    if (sloppy_split_sections(input, &secs, &err))
+        for (size_t i = 0; i < secs.n; i++) strvec_push(paths, secs.v[i].path);
+    free(err);
+    sloppy_sections_free(&secs);
 }
 
 /* ---------- payloads written as text ---------- */

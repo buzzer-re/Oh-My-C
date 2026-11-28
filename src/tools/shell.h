@@ -6,6 +6,7 @@
 #define OMC_SHELL_H
 
 #include "core/proc.h"
+#include "leftover.h"
 
 typedef struct shell shell_t;
 
@@ -24,5 +25,10 @@ int shell_exec_once(const char *cmd, const proc_opts_t *o, proc_result_t *res);
 int shell_exec_fork(shell_t *parent, const char *cmd, const proc_opts_t *o, proc_result_t *res);
 /* like shell_run, but returns -2 at once when another command holds the shell */
 int shell_run_try(shell_t *s, const char *cmd, const char *cwd, const proc_opts_t *o, proc_result_t *res);
+
+/* the pid of the session shell's bash process (0 when none runs) */
+int64_t shell_pid(shell_t *s);
+/* omc's live shell processes, each with when its running command began (ptab clock, 0 idle); owned array, count in *n */
+leftover_shell_t *shell_live_list(size_t *n);
 
 #endif

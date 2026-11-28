@@ -320,6 +320,7 @@ typedef struct {
     struct toolcmd_run *tc_run; /* the run's tool commands (owned: ended with the shell run; NULL: none) */
     notifier_t *notifier;       /* `notify` matches reported while it runs (NULL: none) */
     char *notify_pattern;
+    strvec_t session_env; /* the run's session identity ("K=V"; tool_session_env) */
 } bashx_t;
 
 struct job {
@@ -373,6 +374,7 @@ static void bashx_free(bashx_t *b) {
     if (b->tc_run) toolcmd_run_end(b->tc_run); /* a job that never ran */
     notifier_free(b->notifier);
     free(b->notify_pattern);
+    strvec_free(&b->session_env);
     free(b->cmd);
     free(b->cwd);
     proc_result_free(&b->res);
@@ -641,8 +643,9 @@ static char *bash_body(bgjob_t *x, void *ud, bool *failed) {
     char *rewritten = NULL;
     if (settings_bool("bash.pipeStreams", true)) b->streams = streams_setup(b->cmd, &rewritten);
     const char *cmd = rewritten ? rewritten : b->cmd;
+    const char **envv = tool_bash_env_with(&b->session_env);
     proc_opts_t o = {.cwd = b->cwd,
-                     .env_extra = tool_bash_env(),
+                     .env_extra = envv,
                      .timeout_ms = b->timeout_ms,
                      .max_output = 64u << 20,
                      .merge_stderr = true,
@@ -650,7 +653,11 @@ static char *bash_body(bgjob_t *x, void *ud, bool *failed) {
                      .cancel = &x->cancel,
                      .on_output = bash_out,
                      .ud = x};
-    char *pre = b->tc_run ? toolcmd_run_preamble(b->tc_run) : NULL;
+    char *tcpre = b->tc_run ? toolcmd_run_preamble(b->tc_run) : NULL;
+    char *exports = tool_env_exports(&b->session_env);
+    char *pre = xasprintf("%s%s", exports, tcpre ? tcpre : "");
+    free(exports);
+    free(tcpre);
     o.shell_preamble = pre;
     int rc = -2;
     int64_t t0 = mono_ms();
@@ -662,6 +669,7 @@ static char *bash_body(bgjob_t *x, void *ud, bool *failed) {
     b->wall_ms = mono_ms() - t0;
     b->rc = rc;
     free(pre);
+    free(envv);
     /* the result reports the last output: pending matches are dropped (OutputNotifier.stop) */
     notifier_free(b->notifier);
     b->notifier = NULL;
@@ -758,10 +766,11 @@ json_t *jobs_take_notices(jobs_t *j) {
 }
 
 char *jobs_start_bash(jobs_t *j, const char *cmd, const char *cwd, int64_t timeout_ms, const char *label, const char *intent,
-                      struct toolcmd_run *run, const char *notify) {
+                      struct toolcmd_run *run, const char *notify, const strvec_t *session_env) {
     prune(j);
     bgjob_t *x = bash_job_new(j, cmd, cwd, timeout_ms, label, intent);
     x->bash->tc_run = run;
+    for (size_t i = 0; session_env && i < session_env->n; i++) strvec_push(&x->bash->session_env, session_env->v[i]);
     if (notify) { /* a job has a deadline: its allowance refills */
         x->bash->notify_pattern = xstrdup(notify);
         x->bash->notifier = notifier_new(notify, true, job_notify_emit, x);
@@ -775,10 +784,11 @@ char *jobs_start_bash(jobs_t *j, const char *cmd, const char *cwd, int64_t timeo
 }
 
 char *jobs_start_bash_fg(jobs_t *j, const char *cmd, const char *cwd, int64_t timeout_ms, const char *intent, struct shell *shell,
-                         proc_output_cb cb, void *cb_ud, struct toolcmd_run *run) {
+                         proc_output_cb cb, void *cb_ud, struct toolcmd_run *run, const strvec_t *session_env) {
     prune(j);
     bgjob_t *x = bash_job_new(j, cmd, cwd, timeout_ms, NULL, intent);
     x->bash->tc_run = run;
+    for (size_t i = 0; session_env && i < session_env->n; i++) strvec_push(&x->bash->session_env, session_env->v[i]);
     x->bash->shell = shell;
     x->bash->fwd = cb;
     x->bash->fwd_ud = cb_ud;

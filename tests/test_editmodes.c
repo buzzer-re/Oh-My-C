@@ -409,6 +409,129 @@ static void test_sloppy_sentinels(void) {
     sloppy_sentinel_case("a\n*** End\nb\n", "*** Edit File: a.txt\n*** Find\na\n*** End\n*** Replace\na\n", "a\nb\n");
 }
 
+/* omp pi-edit tests/sloppy_update_patch.rs + sloppy_parse.rs (f53e423de9): update-only patches are placed exactly, file
+ * header aliases recover only as an explicit tool payload with a sloppy selector */
+static char *sloppy_run2(const char *a, const char *b, const char *input, char **got_a, char **got_b) {
+    char *dir = fs_mktempdir("omc-edit");
+    char *cwd = path_real(dir);
+    if (a) write_file(cwd, "a.txt", a);
+    if (b) write_file(cwd, "b.txt", b);
+    json_t *args = json_obj();
+    json_set_str(args, "input", input);
+    pe_opts_t o = opts_for(cwd, NULL);
+    pe_result_t r;
+    pe_run(PE_SLOPPY, args, &o, &r);
+    char *err = r.is_error ? xstrdup(r.text ? r.text : "error") : NULL;
+    char *pa = path_join(cwd, "a.txt"), *pb = path_join(cwd, "b.txt");
+    *got_a = fs_read(pa, NULL);
+    *got_b = fs_read(pb, NULL);
+    free(pa);
+    free(pb);
+    pe_result_free(&r);
+    json_free(args);
+    fs_rm_rf(cwd);
+    free(cwd);
+    free(dir);
+    return err;
+}
+
+static void test_sloppy_recovery(void) {
+    const char *begins[] = {"*** Begin Patch\n", ""};
+    for (size_t i = 0; i < 2; i++) {
+        char *in = xasprintf("%s*** Update File: a.txt\n@@\n *** Update File: literal\n-same\n+*** Find\n++++ addition  \n"
+                             "*** Update File: b.txt\n@@\n-first\n@@\n last\n+new\n*** End Patch",
+                             begins[i]);
+        char *ga, *gb, *err = sloppy_run2("same\n*** Update File: literal\nsame\n", "first\nkeep\nlast", in, &ga, &gb);
+        CHECK(!err && ga && !strcmp(ga, "same\n*** Update File: literal\n*** Find\n+++ addition  \n") && gb &&
+                  !strcmp(gb, "keep\nlast\nnew"),
+              "update patch: %s / [%s] / [%s]", err ? err : "", ga ? ga : "", gb ? gb : "");
+        strvec_t paths = {0};
+        sloppy_inspect_paths(in, &paths);
+        CHECK(paths.n == 2 && !strcmp(paths.v[0], "a.txt") && !strcmp(paths.v[1], "b.txt"), "update patch paths");
+        strvec_free(&paths);
+        free(err), free(ga), free(gb), free(in);
+    }
+    static const char *const tails[] = {
+        "", "*** End Patch\nignored", "*** Update File: b.txt\n@@\n-repeat\n+ambiguous\n*** End Patch",
+        "*** Update File: b.txt\n@@\n-exact\n+fuzzy\n*** End Patch",
+        "*** Update File: b.txt\n@@\n missing context\n-b\n+new\n*** End Patch",
+        "*** Update File: b.txt\n@@\n+unanchored\n*** End Patch", "*** Update File: b.txt\n@@\n b\n*** End Patch",
+        "*** Update File: b.txt\n@@\n*** End Patch", "@@\n-alpha\n+overlap\n*** End Patch",
+        "*** Edit File: b.txt\n*** Find\nb\n*** Replace\nnew\n*** End Patch",
+        "*** Update File: b.txt\n*** Find\nb\n*** Replace\nnew\n*** End Patch",
+        "*** Update File: b.txt\n@@\n-b\n+new\nstray text\n*** End Patch", "*** Add File: extra\n+new\n*** End Patch",
+        "*** Delete File: b.txt\n*** End Patch", "*** Move to: extra\n*** End Patch",
+        "*** Update File: ./a.txt\n@@\n-alpha\n+duplicate target\n*** End Patch", "*** Update File: \n@@\n-b\n+new\n*** End Patch",
+    };
+    for (size_t i = 0; i < ARRAY_LEN(tails); i++) {
+        char *in = xasprintf("*** Begin Patch\n*** Update File: a.txt\n@@\n-alpha\n+beta\n%s", tails[i]);
+        char *ga, *gb, *err = sloppy_run2("alpha\n", "b\nrepeat\nrepeat\n  exact\n", in, &ga, &gb);
+        CHECK(err && ga && !strcmp(ga, "alpha\n") && gb && !strcmp(gb, "b\nrepeat\nrepeat\n  exact\n"), "unsafe tail applied: %s",
+              tails[i]);
+        free(err), free(ga), free(gb), free(in);
+    }
+    {
+        char *ga, *gb, *err = sloppy_run2(NULL, NULL, "*** Update File: a.txt\n@@\n-old\n+new\n*** End Patch", &ga, &gb);
+        CHECK(err && strstr(err, "File not found: a.txt"), "missing target: %s", err ? err : "");
+        free(err), free(ga), free(gb);
+    }
+    /* explicit tool headers recover with a sloppy selector */
+    static const char *const heads[][2] = {
+        {"*** Begin Patch\n*** Update File:", "\n*** End Patch"}, {"*** Update File:", "\n*** End"}, {"*** Begin Edit File:", ""},
+        {"*** Begin File:", ""}, {"*** Input - File:", ""}, {"*** Patch File:", ""}, {"*** Begin\n*** Edit File:", ""},
+        {"*** Input\n*** Edit File:", ""}, {"*** Start Patch\n*** Edit File:", ""},
+    };
+    for (size_t i = 0; i < ARRAY_LEN(heads); i++) {
+        char *in = xasprintf("%s a.txt\n*** Find\nold\n*** Replace\nnew%s", heads[i][0], heads[i][1]);
+        char *ga, *gb, *err = sloppy_run2("old\n", NULL, in, &ga, &gb);
+        CHECK(!err && ga && !strcmp(ga, "new\n"), "recovered header %s: %s / %s", heads[i][0], err ? err : "", ga ? ga : "");
+        free(err), free(ga), free(gb), free(in);
+    }
+    {
+        char *ga, *gb,
+            *err = sloppy_run2("one\ntwo\n", NULL,
+                               "*** Update File: a.txt\n*** Find\none\n*** Replace\nONE\n*** End Patch\n*** Find\ntwo\n*** Insert "
+                               "After\nthree\n*** End Patch",
+                               &ga, &gb);
+        CHECK(!err && ga && !strcmp(ga, "ONE\ntwo\nthree\n"), "per-replacement end markers: %s / %s", err ? err : "", ga ? ga : "");
+        free(err), free(ga), free(gb);
+    }
+    /* a canonical payload keeps literal file-header spellings in its bodies */
+    {
+        char *ga, *gb,
+            *err = sloppy_run2("*** Update File: example\n*** Begin File: example\n", NULL,
+                               "*** Edit File: a.txt\n*** Find\n*** Update File: example\n*** Begin File: example\n*** Replace\n"
+                               "*** Patch File: example\n*** Begin",
+                               &ga, &gb);
+        CHECK(!err && ga && !strcmp(ga, "*** Patch File: example\n*** Begin\n"), "literal headers: %s / %s", err ? err : "",
+              ga ? ga : "");
+        free(err), free(ga), free(gb);
+    }
+    static const char *const bad[] = {
+        "*** Begin\n*** Find\na\n*** Replace\nb", "*** Patch File:\n*** Find\na\n*** Replace\nb", "*** Update File: a\n@@\n-old\n+new",
+        "*** Update File: a\n*** Find\none\n*** Replace\ntwo\n@@\n-three\n+four",
+        "*** Edit File: a\n*** Find\none\n*** Replace\ntwo\n*** Update File: b\n\n@@\n-x\n+y",
+        "*** Update File: a\n*** Find\none\n*** Replace\ntwo\n*** Add File: b\n+new",
+        "*** Begin File: a\n*** Find\nold\n*** Replace\nnew\n*** End\ntrailing body",
+        "*** Update File: a\n*** Find\nold\n*** Replace\nnew\n*** Edit File: b",
+        "*** Update File: a\n*** Find\nold\n*** Replace\nnew\n*** Edit File:\n*** Find\nx\n*** Replace\ny",
+        "*** Patch File: a\n*** Find\nold\n*** Replace\nnew\n*** Insert After\nagain", "*** Input - File: a\n*** Find\n*** Replace\nnew",
+    };
+    for (size_t i = 0; i < ARRAY_LEN(bad); i++) {
+        sloppy_sections_t secs = {0};
+        char *err = NULL;
+        CHECK(!sloppy_split_sections(bad[i], &secs, &err), "recovered payload must fail: %s", bad[i]);
+        free(err);
+        sloppy_sections_free(&secs);
+    }
+    sloppy_sections_t secs = {0};
+    char *err = NULL;
+    CHECK(sloppy_split_sections("Here is a patch:\n*** Update File: a\n*** Find\none\n*** Replace\ntwo", &secs, &err) && !secs.n,
+          "prose stays prose");
+    free(err);
+    sloppy_sections_free(&secs);
+}
+
 static void test_parser_errors(void) {
     expect_error(PE_APPLY_PATCH, "bad", "The first line of the patch must be '*** Begin Patch'");
     expect_error(PE_APPLY_PATCH, "*** Begin Patch\nbad", "The last line of the patch must be '*** End Patch'");
@@ -692,6 +815,7 @@ int main(int argc, char **argv) {
     test_diff_renderers();
     test_parser_errors();
     test_sloppy_sentinels();
+    test_sloppy_recovery();
     test_auto_generated();
     test_inline_regions();
     test_recover_inline();

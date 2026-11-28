@@ -189,6 +189,52 @@ static bool emit_entry(walker_t *w, const char *rel, const char *abs, int type, 
     return true;
 }
 
+/* a git pointer file (`.git`, `commondir`) holding `data`: the path after `prefix`, without trailing line breaks,
+ * resolved against `base` (owned; NULL when it names none) */
+static char *git_pointer_path(const char *data, size_t len, const char *prefix, const char *base) {
+    while (len && (data[len - 1] == '\n' || data[len - 1] == '\r')) len--;
+    size_t pl = strlen(prefix);
+    if (len < pl || memcmp(data, prefix, pl) != 0 || len == pl) return NULL;
+    char *rel = xstrndup(data + pl, len - pl);
+    if (memchr(rel, 0, len - pl)) {
+        free(rel);
+        return NULL;
+    }
+    char *r = path_is_absolute(rel) ? path_normalize(rel) : path_abs(rel, base);
+    free(rel);
+    return r;
+}
+
+/* the exclude file git reads for the worktree at `dir`: `.git/info/exclude`, or when `.git` is a file (a linked
+ * worktree or submodule) the one of the git dir its `gitdir:` names, or of that git dir's `commondir` (the
+ * repository's shared git dir) when it has one (omp 58bf65d444). Owned; NULL when `.git` names no git dir. */
+static char *git_exclude_path(const char *dir) {
+    char *dot_git = path_join(dir, ".git");
+    if (!fs_is_file(dot_git)) {
+        free(dot_git);
+        return path_join(dir, ".git/info/exclude");
+    }
+    size_t len;
+    char *data = fs_read_limit(dot_git, 1u << 16, &len, NULL);
+    free(dot_git);
+    char *git_dir = data ? git_pointer_path(data, len, "gitdir: ", dir) : NULL;
+    free(data);
+    if (!git_dir) return NULL;
+    char *cpath = path_join(git_dir, "commondir");
+    data = fs_read_limit(cpath, 1u << 16, &len, NULL);
+    free(cpath);
+    char *common = git_dir;
+    if (data) {
+        common = git_pointer_path(data, len, "", git_dir);
+        free(git_dir);
+        free(data);
+        if (!common) return NULL;
+    }
+    char *r = path_join(common, "info/exclude");
+    free(common);
+    return r;
+}
+
 static void process_dir(walker_t *w, job_t *job) {
     const walk_opts_t *o = w->o;
     int dfd = open(job->abs, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
@@ -198,7 +244,27 @@ static void process_dir(walker_t *w, job_t *job) {
     bool in_git = job->in_git;
     if (!o->no_ignore) {
         struct stat gst;
-        if (!in_git && fstatat(dfd, ".git", &gst, 0) == 0) in_git = true;
+        bool has_git = fstatat(dfd, ".git", &gst, 0) == 0;
+        if (has_git) in_git = true;
+        /* a nested repository's exclude file, below its own ignore files (the walk root's comes from root_ignores) */
+        if (has_git && job->rel[0]) {
+            char *xp = git_exclude_path(job->abs);
+            size_t len;
+            char *data = xp ? fs_read_limit(xp, WALK_MAX_IGNORE_FILE, &len, NULL) : NULL;
+            free(xp);
+            if (data) {
+                ignore_set_t *xs = ignore_set_new();
+                ignore_set_add_text(xs, data, len);
+                free(data);
+                if (ignore_set_count(xs)) {
+                    ignode_t *n = ignode_new(ign, xs, job->rel, "");
+                    ignode_unref(ign);
+                    ign = n;
+                } else {
+                    ignore_set_free(xs);
+                }
+            }
+        }
         ignore_set_t *set = NULL;
         static const char *const files[] = {".gitignore", ".ignore"};
         for (int i = 0; i < 2; i++) {
@@ -397,7 +463,7 @@ static ignode_t *root_ignores(const char *root_abs, bool *in_git) {
         if (!root_rel || strcmp(root_rel, ".") == 0) { free(root_rel); root_rel = xstrdup(""); }
         /* lowest precedence first: global excludes, info/exclude, then ancestors top-down */
         char *gpath = global_excludes_path();
-        char *info = path_join(repo, ".git/info/exclude");
+        char *info = git_exclude_path(repo);
         const char *srcs[2] = {gpath, info};
         for (int i = 0; i < 2; i++) {
             if (!srcs[i]) continue;

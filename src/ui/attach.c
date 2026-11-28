@@ -447,6 +447,8 @@ static char *clipboard_text(void) {
     return NULL;
 }
 
+char *ui_clipboard_text(void) { return clipboard_text(); }
+
 /* #clipboardIsTerminalLocal: over SSH the readable clipboard is the remote host's */
 static bool over_ssh(void) { return getenv("SSH_CONNECTION") || getenv("SSH_TTY") || getenv("SSH_CLIENT"); }
 

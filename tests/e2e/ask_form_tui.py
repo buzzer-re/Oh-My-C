@@ -4,7 +4,8 @@
 usage: ask_form_tui.py <omc> <req.jsonl> <scratch dir>
 Scenarios, each a fresh `omc --model mock/mock-1 --no-session call:ask:{html}`:
   submit   ↓ Enter picks Blue, End/Backspace edits the prefilled number, Tab reaches Submit, Enter submits
-  invalid  Submit with a required field empty shows "1 to fix" and the field's error, then typing fixes it
+  invalid  a required field left empty is flagged ("1 flagged" and its error) once Submit holds the highlight, and Enter
+           still submits it empty (omp b9330f5da9)
   other    typing into a radio group's Other answer replaces the pick
   timeout  ask.timeout 2: the countdown title, then the defaults are submitted as a timeout
   cancel   Esc hands the keys to the composer (its hint says typing skips the questions), a second Esc interrupts the
@@ -118,8 +119,8 @@ def run(name, html, keys, expect_tool=None, expect_screen=None, agent=None, befo
 DOWN, ENTER, TAB, END, BS, ESC = "\x1b[B", "\r", "\t", "\x05", "\x7f", "\x1b"
 run("submit", FORM, [DOWN, ENTER, END, BS, "5", TAB, ENTER],
     expect_tool='User answers:\n{\n  "color": "blue",\n  "n": 5\n}')
-run("invalid", REQUIRED, [TAB, ENTER, ("1 to fix",), ("Required",), "Ada", TAB, ENTER],
-    expect_tool='User answers:\n{\n  "who": "Ada"\n}')
+run("invalid", REQUIRED, [TAB, ("1 flagged",), ("Required",), ENTER],
+    expect_tool='User answers:\n{\n  "who": ""\n}')
 run("other", FORM, [DOWN, DOWN, "teal", TAB, TAB, ENTER],
     expect_tool='User answers:\n{\n  "color": "teal",\n  "n": 2\n}')
 agent = os.environ.get("OMC_CODING_AGENT_DIR", "")

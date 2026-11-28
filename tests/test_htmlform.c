@@ -53,6 +53,20 @@ static void test_parse(void) {
     free(d);
     hf_form_free(f);
 
+    /* HTML <textarea>/<title> are RCDATA (tags stay text, entities decode); an SVG <title> keeps its child elements
+     * (omp 539793785d) */
+    f = hf_parse("<form><textarea name=t><b>bold</b> &lt;x&gt;</textarea>"
+                 "<svg><title>Chart <tspan>A</tspan></title><rect/></svg></form>");
+    CHECK(f->fields.n == 1 && !strcmp(f->fields.v[0]->value, "<b>bold</b> <x>"), "rcdata %s", f->fields.n ? f->fields.v[0]->value : "");
+    {
+        const char *alt = NULL;
+        for (size_t si = 0; si < f->sections.n && !alt; si++)
+            for (size_t bi = 0; bi < f->sections.v[si].blocks.n && !alt; bi++)
+                if (f->sections.v[si].blocks.v[bi].kind == HF_B_SVG) alt = f->sections.v[si].blocks.v[bi].alt;
+        CHECK(alt && !strcmp(alt, "Chart A"), "svg title %s", alt ? alt : "(none)");
+    }
+    hf_form_free(f);
+
     /* a <p> right before a group is its question; an own "Other" option suppresses the added one */
     f = hf_parse("<form><p>Which  <b>store</b>?</p><label><input type=checkbox name=s value=a>A</label>"
                  "<label><input type=checkbox name=s value=o>Other: tell</label>"
@@ -356,14 +370,41 @@ static void test_dialog(void) {
     c->vt->destroy(c);
     sb_free(&long_html);
 
-    /* validation on Submit */
-    ui_form_opts_t o3 = {.term_rows = 40};
-    c = ui_form_dialog_new("<form><label>Email <input type=email name=e value=nope required></label></form>", &o3);
+    /* rules are hints (omp b9330f5da9): a broken answer is flagged live, an empty required field once the highlight has
+     * moved past it, and Submit sends what was entered */
+    ui_form_opts_t o3 = {.term_rows = 40, .done = on_done};
+    c = ui_form_dialog_new("<form><label>Email <input type=email name=e value=nope></label>"
+                           "<label>Name <input name=n required></label></form>",
+                           &o3);
     c->focused = true;
-    keys(c, "\t\r");
+    keys(c, "\t");
     s = screen(c, 60);
-    CHECK(strstr(s, "Enter an email address") && strstr(s, "1 to fix"), "validation:\n%s", s);
+    CHECK(strstr(s, "Enter an email address") && !strstr(s, "Required") && strstr(s, "1 flagged"), "flagged live:\n%s", s);
     free(s);
+    keys(c, "\t");
+    s = screen(c, 60);
+    CHECK(strstr(s, "Required") && strstr(s, "2 flagged"), "flagged past:\n%s", s);
+    free(s);
+    g_done = false;
+    keys(c, "\r");
+    CHECK(g_done && str_eq(json_get_str(g_done_data, "e"), "nope") && str_eq(json_get_str(g_done_data, "n"), ""),
+          "submit sends flagged answers");
+    c->vt->destroy(c);
+    json_free(g_done_notes);
+    g_done_notes = NULL;
+    json_free(g_done_data);
+    g_done_data = NULL;
+    g_done = false;
+
+    /* a paste goes into the focused box: a single-line field flattens line breaks, a textarea keeps them (omp 1a81c7de60) */
+    ui_form_opts_t o5 = {.term_rows = 40};
+    c = ui_form_dialog_new("<form><label>Name <input name=n></label><label>Bio <textarea name=b></textarea></label></form>", &o5);
+    c->focused = true;
+    keys(c, "\x1b[200~Ada\r\nLovelace\x1b[201~\t\x1b[200~one\r\ntwo\x1b[201~");
+    json_t *pd = ui_form_dialog_data(c);
+    CHECK(str_eq(json_get_str(pd, "n"), "Ada Lovelace") && str_eq(json_get_str(pd, "b"), "one\ntwo"), "paste: %s / %s",
+          json_get_str(pd, "n"), json_get_str(pd, "b"));
+    json_free(pd);
     c->vt->destroy(c);
 
     /* pictures: a data: URI PNG draws (text fallback without a graphics protocol); a missing file says why */

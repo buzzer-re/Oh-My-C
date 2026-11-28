@@ -3189,10 +3189,62 @@ static bool replace_stage(fsrc_t *fs, const json_t *args, bool fz, double thresh
     "Rejected the operations below; the payload's other operations were applied. Re-send only the rejected "          \
     "operations — the applied ones are already in place."
 
+/* update_patch.rs map_files: each update against its literal target, read once; two authored paths resolving to one file
+ * cannot stage two writes, and a missing target is never guessed */
+static bool sloppy_update_stage(fsrc_t *fs, const sloppy_updates_t *ups, stageds_t *out, perr_t *e) {
+    strvec_t seen = {0};
+    bool ok = true;
+    for (size_t i = 0; i < ups->n && ok; i++) {
+        const sloppy_update_t *u = &ups->v[i];
+        char *abs = NULL, *display = NULL;
+        if (!fs_resolve(fs, u->path, &abs, &display, e)) {
+            ok = false;
+            break;
+        }
+        fread_t *r = NULL;
+        if (strcmp(display, u->path)) ok = FAIL(e, K_PARSE, "Expected a literal file path, not %s.", u->path);
+        else if (!fs_try_read(fs, abs, display, &r, e)) ok = false;
+        else if (!r) ok = FAIL(e, K_NOTFOUND, "File not found: %s", u->path);
+        else if (ups->n > 1 && strvec_contains(&seen, abs)) ok = FAIL(e, K_PARSE, "Repeated patch target: %s.", u->path);
+        if (ok) {
+            strvec_push(&seen, abs);
+            char *err = NULL, *after = sloppy_update_apply(u, r->text, &err);
+            if (!after) ok = fail(e, K_APPLY, err);
+            else {
+                staged_t s;
+                memset(&s, 0, sizeof(s));
+                s.display = xstrdup(r->display);
+                s.abs = xstrdup(r->abs);
+                s.op = OP_UPDATE;
+                s.existed = true;
+                s.before_raw = xstrdup(r->raw);
+                s.before = xstrdup(r->text);
+                s.after = after;
+                s.persisted = persist(r, after);
+                s.diff = diff_numbered(r->text, after, -1, &s.first_changed);
+                vec_push(out, s);
+            }
+        }
+        free(abs);
+        free(display);
+    }
+    strvec_free(&seen);
+    return ok;
+}
+
 static bool sloppy_stage(fsrc_t *fs, const json_t *args, stageds_t *out, perr_t *e) {
     const char *input = json_get_str(args, "input");
     sloppy_sections_t secs = {0};
     char *err = NULL;
+    /* an update-only foreign patch is placed exactly (omp f53e423de9) */
+    sloppy_updates_t ups;
+    int urc = sloppy_update_parse(input ? input : "", &ups, &err);
+    if (urc == 1) return fail(e, K_PARSE, err);
+    if (urc == 0) {
+        bool ok = sloppy_update_stage(fs, &ups, out, e);
+        sloppy_updates_free(&ups);
+        return ok;
+    }
     if (!sloppy_split_sections(input ? input : "", &secs, &err)) return fail(e, K_PARSE, err);
     if (!secs.n) {
         sloppy_sections_free(&secs);

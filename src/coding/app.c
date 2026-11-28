@@ -29,6 +29,7 @@
 #include "coding/jobcaption.h"
 #include "tools/patch.h"
 #include "tools/toolcmd.h"
+#include "coding/leftovers.h"
 #include "agents.h"
 
 #include "config/auth.h"
@@ -114,6 +115,13 @@ static const ai_model_t *app_tool_active_model(tool_env_t *env, char **session_i
     if (!a) return NULL;
     if (session_id) *session_id = a->agent && a->agent->session_id ? xstrdup(a->agent->session_id) : NULL;
     return a->model;
+}
+
+/* BashTool #sessionEnv: the session's id and file */
+static char *app_tool_session_ident(tool_env_t *env, char **file) {
+    app_t *a = env->session;
+    if (file) *file = a && app_session_file(a) ? xstrdup(app_session_file(a)) : NULL;
+    return a && a->session ? xstrdup(session_id(a->session)) : NULL;
 }
 
 /* ---------- persistence listener ---------- */
@@ -2345,6 +2353,7 @@ app_t *app_create(const app_opts_t *o, char **err) {
     a->env->judge = app_tool_judge;
     a->env->side_usage = app_tool_side_usage;
     a->env->active_model = app_tool_active_model;
+    a->env->session_ident = app_tool_session_ident;
     a->evalhost = evalhost_new(a);
     a->env->eval_bridge = app_eval_bridge;
     discover_all(a->cwd, &a->disc, o->no_context_files, o->no_skills, o->no_rules);
@@ -2511,6 +2520,8 @@ void app_free(app_t *a) {
     memory_rt_free(a->memory);   /* cancel + join the memory startup pipeline */
     a->memory = NULL;
     evalhost_shutdown(a->evalhost); /* cancel completions / judge batches before their jobs are joined */
+    /* the `&` processes the session's bash calls left behind, while running jobs still own theirs (omp db0979e973) */
+    leftovers_reap(a);
     if (a->env && a->env->jobs) {
         /* join background jobs (task runs, auto-backgrounded commands) before their session state goes away */
         jobs_set_notify(a->env->jobs, NULL, NULL);
@@ -2545,6 +2556,7 @@ void app_free(app_t *a) {
     free(a->fallback.role);
     free(a->fallback.original);
     strvec_free(&a->retry_notes);
+    strvec_free(&a->leftover_reported);
     strvec_free(&a->refusal_walk);
     free(a->model_role);
     free(a->checkpoint_entry);
@@ -3698,6 +3710,18 @@ static int run_guarded(app_t *a, json_t *msgs) {
     return rc;
 }
 
+/* the leftover-process reminder fires where the todo reminder may: a final stop without tool calls that is no error */
+static bool leftover_yield_ok(app_t *a) {
+    json_t *msgs = a->agent->messages, *last = NULL, *m;
+    json_arr_foreach(msgs, i, m) if (str_eq(json_get_str(m, "role"), "assistant")) last = m;
+    if (!last) return false;
+    const char *stop = json_get_str(last, "stopReason");
+    if (str_eq(stop, "error") || str_eq(stop, "aborted")) return false;
+    json_t *blk;
+    json_arr_foreach(json_get(last, "content"), i, blk) if (str_eq(json_get_str(blk, "type"), "toolCall")) return false;
+    return true;
+}
+
 static int run_guarded_inner(app_t *a, json_t *msgs) {
     int rc = agent_prompt(a->agent, msgs);
     while (rc == 0 && !a->agent->cancel) {
@@ -3710,7 +3734,7 @@ static int run_guarded_inner(app_t *a, json_t *msgs) {
         size_t before = json_len(a->agent->messages);
         rc = app_plan_settle(a, rc);
         if (rc != 0 || json_len(a->agent->messages) != before) continue; /* the plan reminder ran a turn */
-        if (!guards_todo_reminder(a)) break;
+        if (!guards_todo_reminder(a) && !(leftover_yield_ok(a) && leftovers_remind(a))) break;
         rc = agent_continue(a->agent);
     }
     return rc;
@@ -4143,10 +4167,17 @@ int app_resume(app_t *a, char **err) {
 
 json_t *app_user_bash_run(app_t *a, const char *cmd, bool exclude, proc_output_cb on_output, void *ud,
                           volatile sig_atomic_t *cancel) {
-    proc_opts_t o = {.cwd = a->cwd, .timeout_ms = 300000, .merge_stderr = true, .new_session = true,
-                     .cancel = cancel, .on_output = on_output, .ud = ud};
+    /* sessionShellEnv: the session's id and file reach `!` commands too (omp 2637ea27dc) */
+    strvec_t senv = {0};
+    tool_session_shell_env(a->env, &senv);
+    vec_push(&senv, NULL);
+    proc_opts_t o = {.cwd = a->cwd, .env_extra = (const char *const *)senv.v, .timeout_ms = 300000, .merge_stderr = true,
+                     .new_session = true, .cancel = cancel, .on_output = on_output, .ud = ud};
     proc_result_t r;
-    if (!cmd || proc_shell(cmd, &o, &r) != 0) return NULL;
+    int prc = cmd ? proc_shell(cmd, &o, &r) : -1;
+    senv.n--;
+    strvec_free(&senv);
+    if (prc != 0) return NULL;
     /* omp executeBash without an artifact: sanitized, column-capped, head/tail elided capture */
     out_sink_opts_t so;
     out_sink_opts_from_settings(&so);

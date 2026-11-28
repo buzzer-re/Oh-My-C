@@ -67,6 +67,17 @@ check "intent stripped" "Tool said: hi-intent"           "$B" --model mock/mock-
 check "bash cd hoist"  "Tool said: Working directory does not exist: /nonexistent-omc-cd" "$B" --model mock/mock-1 -p 'call:bash:{"command":"cd /nonexistent-omc-cd && echo hi"}'
 check "bash cd semi"   "after-cd"                         "$B" --model mock/mock-1 -p 'call:bash:{"command":"cd /nonexistent-omc-cd; echo after-cd"}'
 check "bash cd root"   "Tool said: /"                     "$B" --model mock/mock-1 -p 'call:bash:{"command":"cd /; pwd"}'
+# a call that leaves a cd or `set -e` behind says the next call resets them; each call starts with `set -e` off
+# (omp cc3a18faa4)
+check "bash reset notice" $'hi\n\n\nReset before the next call: cwd \u2192 '"$PWD"', set -e off.'  "$B" --model mock/mock-1 --no-session -p 'call:bash:{"command":"echo hi; cd /; set -e"}'
+check "bash reset errexit" $'x\n\n\nReset before the next call: set -e off.'  "$B" --model mock/mock-1 --no-session -p 'call:bash:{"command":"set -e; echo x"}'
+check "bash errexit off" 'Tool said: survived'  "$B" --model mock/mock-1 --no-session -p 'seq:[["bash",{"command":"set -e; echo x"}],["bash",{"command":"false; echo survived"}]]'
+# a stray `\` after `<<EOF &&` is dropped with a notice when the result parses (omp 362e328e68); `| \` whose repair
+# would not parse runs as written
+check "heredoc cont" $'Tool said: fix(js): x\nafter\n\n\nRan without the `\\` after `<<EOF &&`: a line continuation there makes the next line a command and starts the heredoc body after it. End such lines with the operator alone.'  "$B" --model mock/mock-1 --no-session -p 'call:bash:{"command":"cat <<'"'"'EOF'"'"' && \\\nfix(js): x\nEOF\necho after"}'
+HC_OUT=$(timeout 30 "$B" --model mock/mock-1 --no-session -p 'call:bash:{"command":"cat <<EOF | \\\ncat\nhi\nEOF"}' </dev/null 2>&1)
+[[ $HC_OUT == *"Ran without"* ]] && HC_OUT="unexpected notice"
+check "heredoc cont kept" "Tool said: hi"  echo "$HC_OUT"
 # bash `notify` (omp ab21189ab7): matching output of a background job arrives as an async-notify follow-up and ends a
 # blocked wait; a bad regex fails the call; cd targets the shell expands stay in the command (omp 25ba9cbe22)
 NOTIFYQ='import json,sys; r=[json.loads(l) for l in open(sys.argv[1])]; print("\n".join((m["content"] if isinstance(m["content"],str) else "".join(b.get("text","") for b in m["content"])) for m in r[-1]["messages"] if m["role"] in ("user","tool")))'
@@ -543,6 +554,10 @@ if command -v python3 >/dev/null; then
     check "eval cell source" $'Tool said: def g():\n    return 41'  "$B" --model mock/mock-1 -p 'call:eval:{"language":"py","code":"import inspect\ndef g():\n    return 41\nprint(inspect.getsource(g))"}'
     check "eval cell frames" $'Traceback (most recent call last):\n  File "<cell-4>", line 1, in <module>\n    1/0'  "$B" --model mock/mock-1 -p 'call:eval:{"language":"py","code":"1/0"}'
     check "eval wait number" "TypeError: wait() takes agent or completion handles; it is not a sleep."  "$B" --model mock/mock-1 -p 'call:eval:{"language":"py","code":"wait(3)"}'
+    # a leading // or /* */ comment preamble is blanked, keeping line numbers (omp a17519a489); a stray `await` on a
+    # synchronous prelude helper is dropped unless the cell rebinds the name (omp 74e40bc198)
+    check "eval c comments" $'Tool said: Traceback (most recent call last):\n  File "<cell-4>", line 3, in <module>\n    1/0'  "$B" --model mock/mock-1 -p 'call:eval:{"language":"py","code":"// setup\n/* note */\n1/0"}'
+    check "eval sync await" "Tool said: 'hi\\n'"  "$B" --model mock/mock-1 -p 'call:eval:{"language":"py","code":"r = await sh(\"echo hi\")\nr"}'
     # a timeout that moves under the 1-3600 s range or tools.maxTimeout leads the result (omp eval.ts timeoutNotice)
     check "eval timeout clamp" $'Tool said: Eval timeout clamped from 5000s to 3600s.\n\n42'  "$B" --model mock/mock-1 -p 'call:eval:{"language":"py","code":"6*7","timeout":5000}'
     # sh(): a command run to completion on the eval session's shell; a failure raises ShellError (omp d013a0a269)
@@ -700,6 +715,41 @@ check "jobs intent" "jobs intent ok"  python3 -I "$ROOT/tests/e2e/jobs_intent.py
 # lsp: payload "null" stays JSON null; reload restarts rust-analyzer when a new crate appeared
 check "lsp sync" "lsp sync ok"  python3 -I "$ROOT/tests/e2e/lsp_sync.py" "$B" "$T/req.jsonl" "$T/agent/models.yml" "$T/ls"
 check "lsp reload" "lsp reload ok"  python3 -I "$ROOT/tests/e2e/lsp_reload.py" "$B" "$T/req.jsonl" "$T/agent/models.yml" "$T/lr"
+# a server that never reports $/progress counts as loaded 2 s after its first opened document, not at the 15 s
+# fallback (omp 4f6df4feec, f3c925b4da): the fake rust-analyzer reports none
+mkdir -p lsl/src && printf '[package]\nname = "a"\nversion = "0.1.0"\n' > lsl/Cargo.toml && printf 'pub fn a() {}\n' > lsl/src/a.rs
+printf 'lsp:\n  enabled: true\n' > "$T/agent/config.yml"
+LSL_T=$SECONDS
+LSL_OUT=$(cd lsl && PATH="$ROOT/tests/e2e/bin-lsp:$PATH" timeout 30 "$B" --model mock/mock-1 --no-session -p "$(tc lsp '{"action":"hover","file":"src/a.rs","line":1,"symbol":"a"}')" </dev/null 2>&1)
+(( SECONDS - LSL_T < 10 )) || LSL_OUT="slow: $((SECONDS - LSL_T)) s"
+check "lsp silent load" "Tool said: No hover information"  echo "$LSL_OUT"
+rm -f "$T/agent/config.yml"
+rm -rf lsl
+# an aliased TypeScript install (`.bin/tsc` links a package with tsserver.js) points typescript-language-server's
+# tsserver.fallbackPath at that package (omp 4f0912a8ca); the fake server logs initialize
+mkdir -p tsa/node_modules/@typescript/old/bin tsa/node_modules/@typescript/old/lib tsa/node_modules/.bin tsa/fakebin
+echo '{"name":"a"}' > tsa/package.json && echo '{"name":"@typescript/old"}' > tsa/node_modules/@typescript/old/package.json
+: > tsa/node_modules/@typescript/old/lib/tsserver.js && echo 'export const x = 1;' > tsa/a.ts
+printf '#!/bin/sh\nexit 0\n' > tsa/node_modules/@typescript/old/bin/tsc && chmod +x tsa/node_modules/@typescript/old/bin/tsc
+ln -s ../@typescript/old/bin/tsc tsa/node_modules/.bin/tsc && ln -s "$ROOT/tests/e2e/bin-lsp/rust-analyzer" tsa/fakebin/typescript-language-server
+printf 'lsp:\n  enabled: true\n' > "$T/agent/config.yml"
+(cd tsa && FAKE_LSP_LOG="$PWD/lsp.log" PATH="$PWD/fakebin:$PATH" timeout 30 "$B" --model mock/mock-1 --no-session -p "$(tc lsp '{"action":"symbols","file":"a.ts"}')" </dev/null >/dev/null 2>&1)
+check "lsp tsc fallback" '/tsa/node_modules/@typescript/old/lib/tsserver.js"}'  python3 -I -c 'import json,sys; [print(json.dumps(m["params"]["initializationOptions"]["tsserver"])) for m in map(json.loads, open(sys.argv[1])) if m.get("method")=="initialize"]' tsa/lsp.log
+rm -f "$T/agent/config.yml"
+rm -rf tsa
+# a handshake the call's deadline cuts short names the launcher, kills its process group and is retried by the next
+# call (omp a007ea07a1)
+mkdir -p hang && echo x > hang/a.hng
+printf '#!/bin/sh\nsleep 120 &\necho $! > "$HANG_PIDS"\nexec cat >/dev/null\n' > hang/hang-lsp && chmod +x hang/hang-lsp
+printf '{"hang":{"command":"%s/hang/hang-lsp","fileTypes":[".hng"],"rootMarkers":["a.hng"]}}\n' "$PWD" > hang/lsp.json
+printf 'lsp:\n  enabled: true\n' > "$T/agent/config.yml"
+for i in 1 2; do
+    HANG_OUT=$(cd hang && HANG_PIDS="$PWD/pids" timeout 40 "$B" --model mock/mock-1 --no-session -p "$(tc lsp '{"action":"symbols","file":"a.hng","timeout":5}')" </dev/null 2>&1)
+    check "lsp startup timeout $i" "Tool said: Failed to initialize LSP server $T/work/hang/hang-lsp: The operation timed out."  echo "$HANG_OUT"
+    check "lsp startup group $i" "gone"  bash -c 'sleep 0.3; kill -0 $(cat hang/pids) 2>/dev/null && echo alive || echo gone'
+done
+rm -f "$T/agent/config.yml"
+rm -rf hang
 # automatic session title (interactive only, like omp's autoTitle): fork side request returns a card title
 : > "$T/req.jsonl"
 check "print no title"  "0"  bash -c "env -u OMC_NO_TITLE '$B' --model mock/mock-1 -p 'bash:echo untitled' >/dev/null; grep -c '<title-request>' '$T/req.jsonl'"
@@ -1081,6 +1131,8 @@ source "$ROOT/tests/e2e/magic_edit.sh"
 source "$ROOT/tests/e2e/date_reminder.sh"
 source "$ROOT/tests/e2e/leaked_thinking.sh"
 source "$ROOT/tests/e2e/cli.sh"
+source "$ROOT/tests/e2e/leftover.sh"
+source "$ROOT/tests/e2e/session_env.sh"
 source "$ROOT/tests/e2e/provider_knobs.sh"
 source "$ROOT/tests/e2e/provider_threads.sh"
 source "$ROOT/tests/e2e/provider_wire.sh"

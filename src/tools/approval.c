@@ -505,12 +505,7 @@ static void edit_inspect_mode(const approval_call_t *c, const char *mode, edit_i
     } else if (!strcmp(mode, "magic")) { /* the payload names its files itself */
         if (input) magic_edit_paths(input, &x->paths);
     } else if (!strcmp(mode, "sloppy")) {
-        sloppy_sections_t secs = {0};
-        char *err = NULL;
-        if (input && sloppy_split_sections(input, &secs, &err))
-            for (size_t i = 0; i < secs.n; i++) strvec_push(&x->paths, secs.v[i].path);
-        free(err);
-        sloppy_sections_free(&secs);
+        if (input) sloppy_inspect_paths(input, &x->paths);
     } else {
         inspect_hashline(input ? input : "", x);
     }
@@ -820,7 +815,7 @@ static bool shell_control_char(char ch) { return ch && strchr("\n\r;&|<>`$()", c
 static rxbt_t *g_reinterp;
 static pthread_once_t g_reinterp_once = PTHREAD_ONCE_INIT;
 static void reinterp_init(void) {
-    g_reinterp = rxbt_compile("(?:^|[ \\t])(?:-[^-]*[ce]|--(?:command|eval))(?:[= \\t]|$)", 0, NULL);
+    g_reinterp = rxbt_compile("(?:^|[ \\t])(?:-[^- \\t]*[ce]|--(?:command|eval))(?:[= \\t]|$)", 0, NULL);
 }
 
 /* hasBashApprovalShellControl */

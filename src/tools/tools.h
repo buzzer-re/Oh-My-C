@@ -162,6 +162,9 @@ typedef struct tool_env {
     void (*side_usage)(struct tool_env *env, const char *purpose, const json_t *msg);
     /* the session's active model and session id (owned, may be NULL) for web_search's `web/hosted` (set by app) */
     const struct ai_model *(*active_model)(struct tool_env *env, char **session_id);
+    /* the session's id (owned, NULL when none) and its file (owned in *file, NULL when not persisted) for the bash
+     * runs' session identity (BashTool #sessionEnv; set by app) */
+    char *(*session_ident)(struct tool_env *env, char **file);
     struct jobs *jobs;         /* async background jobs (owned; NULL disables async) */
     struct conflict_history *conflicts; /* conflict:// blocks registered by read (owned, lazy; iurl.h) */
     /* eval kernel helpers that reach the session (completion/judge/judge_batch/budget/...; see coding/evalhost.h):
@@ -186,6 +189,21 @@ char *tool_resolve_internal_url(tool_env_t *env, const char *url, char **err);
 char *tool_resolve_path(tool_env_t *env, const char *p);
 /* the environment bash commands run with (NON_INTERACTIVE_ENV), NULL-terminated "K=V" entries */
 const char *const *tool_bash_env(void);
+/* BashTool #sessionEnv: PI_SESSION_ID, OMP_BASH_SESSION (leftover.h), PI_SESSION_FILE and PI_TOOL_CALL_ID as "K=V"
+ * entries appended to `out` */
+void tool_session_env(tool_env_t *env, const char *tool_call_id, strvec_t *out);
+/* sessionShellEnv: PI_SESSION_ID and PI_SESSION_FILE of the session `env` works for, "K=V" entries appended to `out`;
+ * every command omc runs for a session carries them (eval sh(), `!` commands, /loop conditions; bash tool calls through
+ * tool_session_env). Always set: an empty value replaces a stale one inherited from a parent process. */
+void tool_session_shell_env(tool_env_t *env, strvec_t *out);
+/* tool_bash_env() followed by `extra`: a NULL-terminated array (free it; the entries stay borrowed) */
+const char **tool_bash_env_with(const strvec_t *extra);
+/* `export K='V' ...; ` putting `kv` in a session shell's environment for the run and what it starts (owned; "" when
+ * empty) */
+char *tool_env_exports(const strvec_t *kv);
+/* repairHeredocContinuations: `cmd` without the stray `\` after `<<EOF &&` (`||`, `|`, `|&`), owned; NULL when nothing
+ * needs repair or the result does not parse (`bash -n`) */
+char *bash_repair_heredoc_continuations(const char *cmd);
 /* extractLeadingCdTarget: `cd <path> && rest` / `cd <path>; rest` → literal path, rest (owned) and *sep ('&' or ';') */
 bool bash_extract_leading_cd(const char *cmd, char **dir, char **rest, char *sep);
 /* truncate output to a byte/line budget keeping the tail; returns owned text + notice */

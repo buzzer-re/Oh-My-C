@@ -12,7 +12,7 @@
  *
  * Keys: ↑/↓ move between choices and fields, crossing from a question's last row into the next, Tab/Shift+Tab jump
  * fields, Space toggles (or opens a dropdown), ←/→ change a dropdown, Enter picks a radio and moves on, Enter on Submit
- * validates and submits or opens the first question to fix, PgUp/PgDn (←/→ on choices) open the previous or next
+ * sends what was entered (rule breaks are flagged live as warnings, never blocking), PgUp/PgDn (←/→ on choices) open the previous or next
  * question. Esc (outside an open dropdown or note) and Tab on Submit hand the keys to the composer, where Esc
  * interrupts the turn and so cancels the ask. ↑ on a question's first row first scrolls up to its head when that is
  * cut off, app.ask.hide collapses the form to one row, and the faint composer shows the form's key hints. With a
@@ -105,8 +105,6 @@ typedef struct fd {
     tui_editor_t **editors;  /* per field index (textarea) */
     ui_input_t *others;      /* per field index (choice with `other`) */
     char **other_seen;       /* per field index: a radio group's Other text as last seen */
-    char **errors;           /* per field index */
-    size_t nerrors;
     int focus;
     bool sole; /* the keys reach one field only: Enter on it submits (omp 05c0e53513) */
     parts_t intro;           /* context above every question group */
@@ -352,18 +350,9 @@ static int current(const fd_t *v, const hf_field_t *f) {
     return -1;
 }
 
-static void set_error(fd_t *v, const hf_field_t *f, char *err) {
-    size_t i = fidx(f);
-    if (v->errors[i]) v->nerrors--;
-    free(v->errors[i]);
-    v->errors[i] = err;
-    if (err) v->nerrors++;
-}
-
 static void choose(fd_t *v, const hf_field_t *f, int option) {
     memset(v->checked[fidx(f)], 0, f->opts.n * sizeof(bool));
     v->checked[fidx(f)][option] = true;
-    set_error(v, f, NULL);
 }
 
 static void toggle(fd_t *v, const hf_field_t *f, int option) {
@@ -372,7 +361,6 @@ static void toggle(fd_t *v, const hf_field_t *f, int option) {
         return;
     }
     v->checked[fidx(f)][option] = !v->checked[fidx(f)][option];
-    set_error(v, f, NULL);
 }
 
 /* #step: the nearest enabled option `delta` steps from `from`, clamped to the ends; `from` when none */
@@ -894,25 +882,10 @@ static void jump_question(fd_t *v, int delta) {
         }
 }
 
+/* send the answers as entered, rule breaks included: they are flagged, never blocking (omp b9330f5da9) */
 static void submit(fd_t *v) {
-    for (size_t i = 0; i < v->form->fields.n; i++) set_error(v, v->form->fields.v[i], NULL);
-    for (size_t i = 0; i < v->form->fields.n; i++) {
-        hf_field_t *f = v->form->fields.v[i];
-        json_t *x = field_value(v, f);
-        char *e = hf_field_error(f, x);
-        json_free(x);
-        if (e) set_error(v, f, e);
-    }
-    if (!v->nerrors) {
-        stop_countdown(v);
-        finish(v, form_data(v), option_notes(v), false);
-        return;
-    }
-    for (size_t s = 0; s < v->stops.n; s++)
-        if (v->stops.v[s].kind != STOP_SUBMIT && v->errors[fidx(v->stops.v[s].field)]) {
-            set_focus(v, (int)s);
-            break;
-        }
+    stop_countdown(v);
+    finish(v, form_data(v), option_notes(v), false);
 }
 
 /* ---------- keys ---------- */
@@ -936,10 +909,7 @@ static void text_key(fd_t *v, hf_field_t *f, const tui_key_t *k) {
             advance(v);
             return;
         }
-        char *before = xstrdup(ui_input_value(&v->inputs[i]));
         ui_input_key(&v->inputs[i], k);
-        if (strcmp(before, ui_input_value(&v->inputs[i]))) set_error(v, f, NULL);
-        free(before);
         return;
     }
     tui_editor_t *ed = v->editors[i];
@@ -951,12 +921,7 @@ static void text_key(fd_t *v, hf_field_t *f, const tui_key_t *k) {
         advance(v);
         return;
     }
-    char *before = tui_editor_get_text(ed);
     tui_editor_handle_key(ed, k);
-    char *after = tui_editor_get_text(ed);
-    if (strcmp(before, after)) set_error(v, f, NULL);
-    free(before);
-    free(after);
 }
 
 /* the Other row is a text field: keys type into it, ↑/↓ leave it, Enter moves to the next field */
@@ -974,10 +939,7 @@ static void other_key(fd_t *v, hf_field_t *f, const tui_key_t *k) {
         advance(v);
         return;
     }
-    char *before = xstrdup(ui_input_value(in));
     ui_input_key(in, k);
-    if (strcmp(before, ui_input_value(in))) set_error(v, f, NULL);
-    free(before);
 }
 
 /* a closed dropdown: ←/→ change it, Space opens it, a letter jumps to a matching option */
@@ -1054,6 +1016,40 @@ static void release_keys(fd_t *v) {
     if (v->o.release_keys) v->o.release_keys(v->o.hook_ud);
 }
 
+/* #pasteInto: `text` into the box taking keys (the open note, the focused text field, the focused Other answer); only a
+ * textarea keeps line breaks. False when no box takes it. */
+static bool paste_into(fd_t *v, const char *text) {
+    if (v->hidden || !text) return false;
+    const stop_t *s = v->focus >= 0 && v->focus < (int)v->stops.n ? &v->stops.v[v->focus] : NULL;
+    tui_editor_t *ed = NULL;
+    ui_input_t *in = NULL;
+    bool keep_lines = false;
+    if (v->note_ed) ed = v->note_ed;
+    else if (s && s->kind == STOP_TEXT) {
+        if (s->field->multiline) ed = v->editors[fidx(s->field)], keep_lines = true;
+        else in = &v->inputs[fidx(s->field)];
+    } else if (s && s->kind == STOP_OTHER && !v->open) in = &v->others[fidx(s->field)];
+    if (!ed && !in) return false;
+    sb_t b = SB_INIT;
+    for (const char *p = text; *p; p++) {
+        if (keep_lines && *p == '\r') { /* /\r\n?/ -> \n */
+            sb_putc(&b, '\n');
+            if (p[1] == '\n') p++;
+        } else if (!keep_lines && (*p == '\n' || (*p == '\r' && p[1] == '\n'))) { /* /\r?\n/ -> space */
+            sb_putc(&b, ' ');
+            if (*p == '\r') p++;
+        } else sb_putc(&b, *p);
+    }
+    const char *flat = sb_cstr(&b);
+    if (ed) tui_editor_insert_text(ed, flat);
+    else {
+        tui_key_t pk = {.kind = TUI_KEY_PASTE, .text = (char *)flat};
+        ui_input_key(in, &pk);
+    }
+    sb_free(&b);
+    return true;
+}
+
 static bool fd_key(tui_component_t *c, const tui_key_t *k) {
     fd_t *v = (fd_t *)c;
     if (v->closed) return true;
@@ -1061,6 +1057,19 @@ static bool fd_key(tui_component_t *c, const tui_key_t *k) {
     reset_countdown(v);
     if (tui_kb(k, "app.ask.hide")) {
         set_hidden(v, !v->hidden);
+        request(v);
+        return true;
+    }
+    /* a paste goes to the box taking keys; the paste key reads the clipboard's text for it (omp 1a81c7de60). The read
+     * is synchronous here, so no submit can overtake a pending paste (omp b05208f7ab). */
+    if (k->kind == TUI_KEY_PASTE && k->text && paste_into(v, k->text)) {
+        request(v);
+        return true;
+    }
+    if (tui_kb(k, "app.clipboard.pasteImage") && !v->hidden) {
+        char *text = ui_clipboard_text();
+        if (text && *text) paste_into(v, text);
+        free(text);
         request(v);
         return true;
     }
@@ -1147,6 +1156,35 @@ static bool reachable(const hf_field_t *f) {
     for (size_t k = 0; k < f->opts.n; k++)
         if (!f->opts.v[k].disabled) return true;
     return false;
+}
+
+/* #error: why `f`'s answer breaks the form's rules, shown as a warning (Submit sends it regardless); an empty field is
+ * flagged only once the highlight has moved past it. Owned, NULL when none. */
+static char *live_error(fd_t *v, const hf_field_t *f) {
+    if (!reachable(f)) return NULL;
+    json_t *x = field_value(v, f);
+    bool blank = !x || (json_is_arr(x) && !json_len(x));
+    if (x && json_is_str(x)) {
+        char *t = str_trim(json_sv(x));
+        blank = !*t;
+        free(t);
+    }
+    const hf_field_t *active = v->focus >= 0 && v->focus < (int)v->stops.n ? field_of_stop(v, v->focus) : NULL;
+    char *e = NULL;
+    if (!(blank && active && fidx(active) <= fidx(f))) e = hf_field_error(f, x);
+    json_free(x);
+    return e;
+}
+
+/* #errorCount: the fields live_error flags, for the Submit row */
+static size_t live_error_count(fd_t *v) {
+    size_t n = 0;
+    for (size_t i = 0; i < v->form->fields.n; i++) {
+        char *e = live_error(v, v->form->fields.v[i]);
+        n += e != NULL;
+        free(e);
+    }
+    return n;
 }
 
 /* #answered: `f` holds an answer that passes its rules */
@@ -1459,7 +1497,7 @@ static void push_run(runs_t *r, strvec_t lines, bool stop) {
 /* #fieldRuns: rows of one open field in runs, each flagged when it is a focus stop; stops are numbered from
  * first_stop */
 static void field_runs(fd_t *v, hf_field_t *f, int width, int focused_stop, int first_stop, runs_t *out) {
-    const char *err = v->errors[fidx(f)];
+    char *err = live_error(v, f);
     strvec_t err_lines = {0};
     if (err) {
         char *t = trunc_to(err, MAX(1, width - FIELD_INDENT)), *e = fg(TUI_TC_ERROR, t), *ind = pad(FIELD_INDENT);
@@ -1468,6 +1506,7 @@ static void field_runs(fd_t *v, hf_field_t *f, int width, int focused_stop, int 
         free(e);
         free(ind);
     }
+    free(err);
     if (f->kind == HF_TEXT || is_dropdown(f)) {
         bool focused = focused_stop == first_stop;
         strvec_t lines = {0};
@@ -1831,7 +1870,7 @@ static char *summary_line(const summary_t *s) {
 
 /* renderFoldedQuestion: the mark and wrapped question, then its summary cut to one row, then its error */
 static void folded_rows(fd_t *v, const hf_field_t *f, int width, strvec_t *out) {
-    const char *err = v->errors[fidx(f)];
+    char *err = live_error(v, f);
     char *mark = err ? fg(TUI_TC_ERROR, "!") : answered(v, f) ? fg(TUI_TC_SUCCESS, "\xe2\x9c\x93") : fg(TUI_TC_DIM, "\xe2\x97\x8b");
     int inner = MAX(1, width - (int)strlen(FOLD_INDENT));
     char *q = sanitize(f->question && *f->question ? f->question : f->name), *qs = fg(TUI_TC_TEXT, q);
@@ -1860,6 +1899,7 @@ static void folded_rows(fd_t *v, const hf_field_t *f, int width, strvec_t *out) 
     free(qs);
     free(q);
     free(mark);
+    free(err);
 }
 
 /* ---------- question groups (buildGroups) ---------- */
@@ -2033,7 +2073,9 @@ static void emit_parts(fd_t *v, layout_t *L, const parts_t *parts, int focus, in
                 row += (int)runs.v[r].lines.n;
             }
             if (f->kind == HF_CHOICE && v->open == f) {
-                int err_rows = v->errors[fidx(f)] ? 1 : 0;
+                char *fe = live_error(v, f);
+                int err_rows = fe ? 1 : 0;
+                free(fe);
                 L->has_dropdown = true;
                 L->dd_top = top;
                 L->dd_row = top + (int)runs.v[0].lines.n - 1 - err_rows; /* the value row, above the error */
@@ -2076,8 +2118,9 @@ static void build_layout(fd_t *v, int width, int focus, int highlight, layout_t 
         free(b);
     } else sub = fg(TUI_TC_MUTED, "  " SUBMIT_LABEL);
     char *pending;
-    if (v->nerrors) {
-        char *t = xasprintf("  %zu to fix", v->nerrors);
+    size_t nflagged = live_error_count(v);
+    if (nflagged) {
+        char *t = xasprintf("  %zu flagged", nflagged);
         pending = fg(TUI_TC_ERROR, t);
         free(t);
     } else pending = xstrdup("");
@@ -2094,14 +2137,17 @@ static void build_layout(fd_t *v, int width, int focus, int highlight, layout_t 
 }
 
 /* #bodyRows: the column's natural height (the tallest it gets with any one question open, or with Submit focused),
- * capped by the terminal. Fixed per width, terminal height, pictures and errors, so moving focus or typing never
- * resizes the panel; only a failed submit (new error rows) may */
+ * capped by the terminal. Fixed per width, terminal height, pictures and flagged answers, so moving focus or typing
+ * never resizes the panel, except where a warning row appears or goes */
 static int body_rows(fd_t *v, int width) {
     int trows = term_rows(v);
     sb_t key = SB_INIT;
     sb_appendf(&key, "%d:%d:%d:", width, trows, v->media_version);
-    for (size_t i = 0; i < v->form->fields.n; i++)
-        if (v->errors[i]) sb_appendf(&key, "%zu=%s%c", i, v->errors[i], 1);
+    for (size_t i = 0; i < v->form->fields.n; i++) {
+        char *e = live_error(v, v->form->fields.v[i]);
+        if (e) sb_appendf(&key, "%zu=%s%c", i, e, 1);
+        free(e);
+    }
     if (v->height_key && !strcmp(v->height_key, sb_cstr(&key))) {
         sb_free(&key);
         return v->height_rows;
@@ -2547,9 +2593,8 @@ static void fd_destroy(tui_component_t *c) {
         ui_input_free(&v->others[i]);
         if (v->editors[i]) tui_component_destroy(&v->editors[i]->base);
         free(v->other_seen[i]);
-        free(v->errors[i]);
     }
-    free(v->checked), free(v->inputs), free(v->others), free(v->editors), free(v->other_seen), free(v->errors);
+    free(v->checked), free(v->inputs), free(v->others), free(v->editors), free(v->other_seen);
     free(v->notes);
     free(v->stops.v);
     free(v->intro.v);
@@ -2592,7 +2637,6 @@ tui_component_t *ui_form_dialog_new(const char *html, const ui_form_opts_t *o) {
     v->others = xcalloc(n + 1, sizeof *v->others);
     v->editors = xcalloc(n + 1, sizeof *v->editors);
     v->other_seen = xcalloc(n + 1, sizeof *v->other_seen);
-    v->errors = xcalloc(n + 1, sizeof *v->errors);
     v->notes = xcalloc(n + 1, sizeof *v->notes);
     build_groups(v);
     for (size_t si = 0; si < v->form->sections.n; si++) {

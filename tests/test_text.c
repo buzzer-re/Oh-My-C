@@ -962,6 +962,45 @@ static void bench(void) {
     }
 }
 
+/* a linked worktree (`.git` file naming a git dir whose `commondir` is the repository's) honours the shared
+ * info/exclude, as a walk root and as a nested repository; a plain nested repository its own (omp 58bf65d444) */
+static void test_walker_linked_exclude(void) {
+    char *root = fs_mktempdir("omc-text-wt");
+    wfile(root, "main/.git/info/exclude", "excluded.txt\n");
+    wfile(root, "main/.git/worktrees/wt/commondir", "../..\n");
+    wfile(root, "main/.git/worktrees/wt/HEAD", "ref: refs/heads/wt\n");
+    char *gd = path_join(root, "main/.git/worktrees/wt");
+    char *dotgit = xasprintf("gitdir: %s\n", gd);
+    wfile(root, "wt/.git", dotgit);
+    free(dotgit);
+    free(gd);
+    wfile(root, "wt/excluded.txt", "x\n");
+    wfile(root, "wt/kept.txt", "x\n");
+    wfile(root, "outer/.git/info/exclude", "");
+    wfile(root, "outer/sub/.git", "gitdir: ../../main/.git/worktrees/wt\r\n");
+    wfile(root, "outer/sub/excluded.txt", "x\n");
+    wfile(root, "outer/sub/kept.txt", "x\n");
+    wfile(root, "outer/nested/.git/info/exclude", "local.txt\n");
+    wfile(root, "outer/nested/local.txt", "x\n");
+    wfile(root, "outer/nested/other.txt", "x\n");
+    walk_opts_t o;
+    memset(&o, 0, sizeof(o));
+    walk_list_t l = {0};
+    char *wt = path_join(root, "wt");
+    walk_collect(wt, &o, &l);
+    CHECK(list_has(&l, "kept.txt") && !list_has(&l, "excluded.txt"), "linked worktree root: common info/exclude");
+    walk_list_free(&l);
+    free(wt);
+    char *outer = path_join(root, "outer");
+    walk_collect(outer, &o, &l);
+    CHECK(list_has(&l, "sub/kept.txt") && !list_has(&l, "sub/excluded.txt"), "nested linked worktree: relative gitdir");
+    CHECK(list_has(&l, "nested/other.txt") && !list_has(&l, "nested/local.txt"), "nested repository: its info/exclude");
+    walk_list_free(&l);
+    free(outer);
+    fs_rm_rf(root);
+    free(root);
+}
+
 int main(int argc, char **argv) {
     printf("regex...\n");
     test_regex_cases();
@@ -973,6 +1012,7 @@ int main(int argc, char **argv) {
     char *root = make_tree();
     printf("walker...\n");
     test_walker(root);
+    test_walker_linked_exclude();
     printf("search...\n");
     test_search(root);
     fs_rm_rf(root);

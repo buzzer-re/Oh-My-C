@@ -590,7 +590,9 @@ static int astgrep_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *ar
         out->useless = true;
     } else {
         sb_appendf(&b, "\n%zu match%s in %zu file%s", total, total == 1 ? "" : "es", nfiles, nfiles == 1 ? "" : "s");
-        if (total > (size_t)skip + shown) sb_appendf(&b, "; showing %zu, use skip: %lld for more", shown, (long long)(skip + (int64_t)shown));
+        /* the exact next page offset (omp 92489ec363) */
+        if (total > (size_t)skip + shown)
+            sb_appendf(&b, "\n\nResult limit reached; narrow path or use skip=%lld for the next page.", (long long)(skip + (int64_t)shown));
     }
     tool_result_text(out, sb_cstr(&b));
     out->details = json_obj();
@@ -598,6 +600,7 @@ static int astgrep_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *ar
     json_set_int(out->details, "fileCount", (int64_t)nfiles);
     json_set_int(out->details, "filesSearched", (int64_t)files.n);
     json_set_bool(out->details, "limitReached", total > (size_t)skip + shown);
+    if (total > (size_t)skip + shown) json_set_int(out->details, "nextSkip", skip + (int64_t)shown);
     if (json_get_str(args, "path")) json_set_str(out->details, "scopePath", json_get_str(args, "path"));
     json_set_str(out->details, "cwd", env->cwd);
     if (json_len(dfiles)) {

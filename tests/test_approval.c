@@ -163,6 +163,24 @@ int main(void) {
     CHECK(resolve("\"yolo\"", "bash", "{\"command\":\"cd x && rm y\"}", &src, NULL, NULL) == APOL_DENY && src == ASRC_TOOL);
     CHECK(reason_is("\"yolo\"", "bash", "{\"command\":\"cd x && rm y\"}", "Blocked by bash pattern: rm *"));
     CHECK(resolve("\"yolo\"", "bash", "{\"command\":\"npm publish\"}", NULL, NULL, NULL) == APOL_PROMPT);
+    /* -c/-e reinterpret options are single short-option tokens: quoted prose with spaces or `- ` bullets is not one
+     * (omp 705d030691, afbebb5501), an escaped newline inside a cluster still is */
+    set("bash.patterns", "[{\"match\":\"git commit*\",\"approval\":\"allow\"},{\"match\":\"git *\",\"approval\":\"allow\"}]");
+    CHECK(resolve("\"always-ask\"", "bash",
+                  "{\"command\":\"git commit -m \\\"docs: note limit\\\" -m \\\"Caps rendering at 50 per page; replacing inline math keeps it clean.\\\"\"}",
+                  NULL, NULL, NULL) == APOL_ALLOW);
+    CHECK(resolve("\"always-ask\"", "bash",
+                  "{\"command\":\"git commit -m \\\"fix(stats): address review\\\" -m \\\"Restore indexing (~18:30-18:37 UTC)\\\"\"}",
+                  NULL, NULL, NULL) == APOL_ALLOW);
+    CHECK(resolve("\"always-ask\"", "bash",
+                  "{\"command\":\"git commit -m \\\"fix\\\" -m \\\"- Route fork upserts; so new outcomes merge\\\"\"}", NULL, NULL,
+                  NULL) == APOL_ALLOW);
+    CHECK(resolve("\"always-ask\"", "bash", "{\"command\":\"git -c alias.x='!touch /tmp/pwn; printf ok' x\"}", NULL, NULL, NULL) ==
+          APOL_PROMPT);
+    CHECK(resolve("\"always-ask\"", "bash", "{\"command\":\"git -ec alias.x='!touch /tmp/pwn; printf ok' x\"}", NULL, NULL, NULL) ==
+          APOL_PROMPT);
+    CHECK(resolve("\"always-ask\"", "bash", "{\"command\":\"git -\\\\\\nc alias.x='!touch /tmp/pwn; printf ok' x\"}", NULL, NULL,
+                  NULL) == APOL_PROMPT);
     /* deny outranks an earlier segment's prompt across non-compound segments (omp 2277c47058) */
     set("bash.patterns", "[{\"match\":\"curl *\",\"approval\":\"prompt\"},{\"match\":\"rm -rf *\",\"approval\":\"deny\"}]");
     CHECK(reason_is("\"yolo\"", "bash", "{\"command\":\"curl http://example.com; rm -rf build\"}",

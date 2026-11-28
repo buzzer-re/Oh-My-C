@@ -233,7 +233,8 @@ FORM3 = ('<form><select name="s"><option value="a" disabled>A</option><option va
 te, _ = ask_with("a6", FORM3, {"data": {"s": "a", "k": 2}})
 check("ask disabled option", te and te["isError"] and te["result"]["content"][0]["text"] == 'Form field "s" carries disabled option "a"', te)
 te, _ = ask_with("a7", FORM3, {"data": {"s": "b", "k": 0, "h": "echo"}})
-check("ask constraint", te and te["isError"] and te["result"]["content"][0]["text"].startswith('Form field "k": '), te)
+# rules such as min/required are hints: an answer breaking them is accepted (omp b9330f5da9)
+check("ask constraint", te and not te["isError"] and '"k": 0' in te["result"]["content"][0]["text"], te)
 te, _ = ask_with("a8", FORM3, {"data": {"s": "b", "k": 3, "h": "echo"}})
 check("ask number + hidden", te and not te["isError"] and '"k": 3' in te["result"]["content"][0]["text"] and
       '"h": "keep"' in te["result"]["content"][0]["text"], te)

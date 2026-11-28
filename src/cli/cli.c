@@ -644,6 +644,8 @@ static int launch_run(launch_args_t *A, bool force_acp) {
     /* main.ts (omp 5bc2903877): print, RPC and ACP hosts serve a caller that outlives the session, so the services a
      * run starts persist past this process's exit */
     if (!interactive) settings_set_runtime("launch.persist", json_bool(true));
+    /* RPC hosts own their processes: no leftover reminder, no session-end reaping (omp db0979e973) */
+    if (rpc) settings_set_runtime("bash.reapBackground", json_bool(false));
     if (A->motion) settings_set_runtime("tui.motion", json_str(A->motion));
     if (A->has_warn_cost) settings_set_runtime("session.warnCost", json_num(A->warn_cost));
     if (A->has_max_cost) settings_set_runtime("session.maxCost", json_num(A->max_cost));

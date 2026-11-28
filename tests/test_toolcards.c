@@ -714,6 +714,23 @@ int main(void) {
         strvec_free(&out);
         json_free(r);
         json_free(a);
+        /* a truncated result names the next page offset; one recorded without nextSkip keeps the generic hint (omp 92489ec363) */
+        a = J("{\"pat\":\"p\"}");
+        r = J("{\"content\":[],\"details\":{\"matchCount\":1,\"fileCount\":1,\"filesSearched\":1,\"limitReached\":true,"
+              "\"nextSkip\":100,\"displayContent\":\"# a.ts\\n*1\xe2\x94\x82" "a\"}}");
+        c = call("ast_grep", a, r, false);
+        tc_render(&c, 120, &out);
+        CHECK(has_row(&out, "limit reached; narrow path or use skip=100 for the next page"), "ast_grep next page offset");
+        strvec_free(&out);
+        json_free(r);
+        r = J("{\"content\":[],\"details\":{\"matchCount\":1,\"fileCount\":1,\"filesSearched\":1,\"limitReached\":true,"
+              "\"displayContent\":\"# a.ts\\n*1\xe2\x94\x82" "a\"}}");
+        c = call("ast_grep", a, r, false);
+        tc_render(&c, 120, &out);
+        CHECK(has_row(&out, "limit reached; narrow path or use skip") && !has_row(&out, "skip="), "ast_grep generic page hint");
+        strvec_free(&out);
+        json_free(r);
+        json_free(a);
         /* the collapsed grep list is cut between files, never right after a file row without its match */
         a = J("{\"pattern\":\"p\"}");
         r = J("{\"content\":[],\"details\":{\"matchCount\":6,\"fileCount\":3,\"displayContent\":"

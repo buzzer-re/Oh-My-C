@@ -40,6 +40,9 @@ typedef struct {
     char *err;         /* owned (empty if merged) */
     size_t err_len;
     int spawn_errno;   /* non-zero if exec failed */
+    /* shell_run only: the command ended in another directory than it started in, or with `set -e` on (the next command
+     * starts in its own cwd with `set -e` off) */
+    bool moved_cwd, errexit;
 } proc_result_t;
 
 int proc_run(const char *const *argv, const proc_opts_t *opts, proc_result_t *res);

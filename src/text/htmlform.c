@@ -468,15 +468,18 @@ typedef struct {
 
 static dnode_t *tb_cur(tb_t *t) { return t->stack.n ? t->stack.v[t->stack.n - 1] : t->doc; }
 
-static bool tb_foreign(tb_t *t) {
+/* whether an element opened now lands in foreign (SVG/MathML) content; `skip` top entries are left out */
+static bool tb_foreign_at(tb_t *t, size_t skip) {
     static const char *const INTEGRATION[] = {"mi", "mo", "mn", "ms", "mtext", "annotation-xml", "foreignobject", "desc", "title", NULL};
-    for (size_t i = t->stack.n; i-- > 0;) {
+    for (size_t i = t->stack.n > skip ? t->stack.n - skip : 0; i-- > 0;) {
         const char *tag = t->stack.v[i]->tag;
         if (!strcmp(tag, "svg") || !strcmp(tag, "math")) return true;
         if (in_list(tag, INTEGRATION)) return false;
     }
     return false;
 }
+
+static bool tb_foreign(tb_t *t) { return tb_foreign_at(t, 0); }
 
 static void tb_pop(tb_t *t, size_t end) {
     dnode_t *d = t->stack.v[--t->stack.n];
@@ -699,7 +702,8 @@ static dnode_t *html_parse(const char *s) {
         i = text_start = p;
         /* raw text (script, style) and escapable raw text (textarea, title) run to their end tag */
         bool raw = !strcmp(el->tag, "script") || !strcmp(el->tag, "style");
-        bool rcdata = !strcmp(el->tag, "textarea") || !strcmp(el->tag, "title");
+        /* only HTML-namespace ones: an SVG <title> holds child elements (omp 539793785d) */
+        bool rcdata = (!strcmp(el->tag, "textarea") || !strcmp(el->tag, "title")) && !(tb_cur(&t) == el && tb_foreign_at(&t, 1));
         if ((raw || rcdata) && !self_closing && tb_cur(&t) == el) {
             size_t e = find_end_tag(s, n, i, el->tag);
             if (e > i) tb_text(&t, rcdata ? decode_text(s + i, e - i, false) : xstrndup(s + i, e - i));
