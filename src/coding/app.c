@@ -3108,6 +3108,7 @@ json_t *app_ephemeral_turn(app_t *a, const app_ephemeral_t *e, char **reply, cha
     o.provider_session_state = !per_call_message;
     o.metadata = (json_t *)app_session_metadata(a, model->provider);
     o.prompt_cache_key = main_sid;
+    o.parent_session_id = main_sid; /* request controls and OpenCode / generic session routing follow the parent */
     o.reasoning = model_clamp_effort(model, a->thinking);
     /* budget-thinking transports can raise explicit caps to make room for their default thinking budget */
     o.disable_reasoning = a->thinking == EFFORT_OFF || (e->max_tokens > 0 && budget_thinking(model));

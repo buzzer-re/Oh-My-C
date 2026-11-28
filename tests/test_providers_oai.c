@@ -2049,7 +2049,61 @@ static void test_tool_schema_flavors(void) {
     json_free(tools);
 }
 
+/* applyInferenceHeaders (omp 71ac07b36a, 4baa65de2c): `x-session-id` for hosts without their own session header (side
+ * requests route by the parent), hyphenated OpenAI ids, OpenCode's session by the parent conversation */
+static void test_inference_session_headers(void) {
+    tmodel_t t;
+    model_init(&t, "{\"id\":\"m\",\"api\":\"openai-completions\",\"provider\":\"bifrost\",\"compat\":{}}");
+    ai_stream_opts_t o = {.session_id = "side-1", .parent_session_id = "main-1"};
+    http_headers_t h = {0};
+    oai_apply_inference_headers(&h, &t.m, &o);
+    CHECK_STR(http_headers_get(&h, "x-session-id"), "main-1");
+    CHECK(!http_headers_get(&h, "session-id") && !http_headers_get(&h, "x-opencode-session"));
+    http_headers_free(&h);
+    http_headers_set(&h, "x-session-id", "caller"); /* a caller-set value wins */
+    oai_apply_inference_headers(&h, &t.m, &o);
+    CHECK_STR(http_headers_get(&h, "x-session-id"), "caller");
+    http_headers_free(&h);
+    json_free(t.raw);
+    /* a host with its own session header gets only that */
+    model_init(&t, "{\"id\":\"m\",\"api\":\"openai-completions\",\"provider\":\"x\",\"compat\":{\"sessionHeader\":\"x-sess\"}}");
+    o.parent_session_id = NULL;
+    oai_apply_inference_headers(&h, &t.m, &o);
+    CHECK(!http_headers_get(&h, "x-session-id"));
+    CHECK_STR(http_headers_get(&h, "x-sess"), "side-1");
+    http_headers_free(&h);
+    json_free(t.raw);
+    model_init(&t, "{\"id\":\"gpt\",\"api\":\"openai-responses\",\"provider\":\"openai\",\"compat\":{}}");
+    oai_apply_inference_headers(&h, &t.m, &o);
+    CHECK_STR(http_headers_get(&h, "session-id"), "side-1");
+    CHECK_STR(http_headers_get(&h, "thread-id"), "side-1");
+    CHECK_STR(http_headers_get(&h, "x-client-request-id"), "side-1");
+    CHECK(!http_headers_get(&h, "session_id") && !http_headers_get(&h, "x-session-id"));
+    http_headers_free(&h);
+    json_free(t.raw);
+    model_init(&t, "{\"id\":\"k\",\"api\":\"openai-completions\",\"provider\":\"opencode-go\",\"compat\":{}}");
+    o.parent_session_id = "main-1";
+    oai_apply_inference_headers(&h, &t.m, &o);
+    CHECK_STR(http_headers_get(&h, "x-opencode-session"), "main-1");
+    CHECK(!http_headers_get(&h, "x-session-id"));
+    http_headers_free(&h);
+    json_free(t.raw);
+    /* Anthropic protocol: Claude Code's header, plus x-session-id except on first-party Anthropic */
+    model_init(&t, "{\"id\":\"c\",\"api\":\"anthropic-messages\",\"provider\":\"proxy\"}");
+    ai_apply_inference_headers(&h, &t.m, "s", NULL, AI_PROTO_ANTHROPIC, false);
+    CHECK_STR(http_headers_get(&h, "X-Claude-Code-Session-Id"), "s");
+    CHECK_STR(http_headers_get(&h, "x-session-id"), "s");
+    http_headers_free(&h);
+    json_free(t.raw);
+    model_init(&t, "{\"id\":\"c\",\"api\":\"anthropic-messages\",\"provider\":\"anthropic\"}");
+    ai_apply_inference_headers(&h, &t.m, "s", NULL, AI_PROTO_ANTHROPIC, false);
+    CHECK(!http_headers_get(&h, "x-session-id"));
+    http_headers_free(&h);
+    json_free(t.raw);
+}
+
 int main(void) {
+    test_inference_session_headers();
     test_tool_schema_flavors();
     test_codex_routing_order();
     test_codex_client_version();

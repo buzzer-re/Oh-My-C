@@ -229,6 +229,7 @@ typedef struct {
     bool prewarm;
     const char *session_id;      /* prompt-cache key / affinity */
     const char *prompt_cache_key; /* prompt_cache_key when it differs from session_id (side requests); NULL = session_id */
+    const char *parent_session_id; /* the conversation a side request branches from (omp parentSessionId) */
     const char *cache_retention; /* "none" | "short" | "long" (NULL => short) */
     json_t *headers;             /* object of extra headers (borrowed) */
     json_t *tool_choice;         /* "auto" | "none" | "required" | {type:"tool",name} (borrowed) */
@@ -475,9 +476,12 @@ int ai_stream_post_ex(const char *url, http_headers_t *headers, const char *body
 char *ai_rewrite_url(const char *url);
 /* Extract a human-readable error from a provider error body. Owned. */
 char *ai_extract_error(int status, const char *body);
-/* inference-headers.ts applyInferenceHeaders: gateway attribution and the conversation id under the protocol's and
- * host's own header (protocol anthropic or openai) */
-void ai_apply_inference_headers(http_headers_t *h, const ai_model_t *m, const char *session_id, bool anthropic);
+typedef enum { AI_PROTO_OPENAI, AI_PROTO_ANTHROPIC, AI_PROTO_GOOGLE } ai_protocol_t;
+/* applyInferenceHeaders: vercel attribution, the protocol's session headers, the generic `x-session-id` (routed by
+ * the parent session for side requests) unless the host has its own (`compat_headers`: the model's compat
+ * sessionHeader / promptCacheSessionHeader count), OpenCode's User-Agent and `x-opencode-session` */
+void ai_apply_inference_headers(http_headers_t *h, const ai_model_t *m, const char *session_id,
+                                const char *parent_session_id, ai_protocol_t protocol, bool compat_headers);
 /* text plus the retry-after hint and dump line the transport appended to its error err: for a provider whose own wording
  * wraps the failed response. Owned. */
 char *ai_rewrap_http_error(const char *text, const char *err);

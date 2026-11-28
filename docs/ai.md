@@ -54,6 +54,11 @@ followed by its result, text and thinking on the first call and without the turn
   afterwards. A resolved record is complete, so the per-API catalog defaults do not fill its unset keys; a custom
   model's context window has no inferred tiers. Legacy `thinking.minLevel`/`maxLevel`/`levels` become `efforts`. An
   `anthropic-messages` custom model without a provider `auth` is `isOAuth`: the cloaked Claude Code request shape.
+- Session headers (`ai_apply_inference_headers`, omp applyInferenceHeaders): Anthropic-protocol requests carry
+  `X-Claude-Code-Session-Id`, first-party OpenAI `session-id` / `thread-id` / `x-client-request-id`, OpenCode
+  `x-opencode-session`; every other OpenAI- or Anthropic-protocol host without its own session header (compat
+  `sessionHeader` / `promptCacheSessionHeader`) also gets `x-session-id`. Side requests (`/btw`, recaps, other
+  ephemeral turns) route OpenCode's and the generic header by the parent session (`parent_session_id`).
 - Tool schema dialects (compat `toolSchemaFlavor`, omp applyToolSchemaFlavor): chat completions rewrites each tool's
   parameters into `moonshot-mfjs` (Moonshot/Kimi hosts: `moonshot_normalize_schema`, also on the Responses route after
   its sanitizer), `google` (Gemini behind GitHub Copilot: `google_normalize_schema`) or `grammar` (local backends).

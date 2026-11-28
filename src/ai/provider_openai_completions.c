@@ -327,7 +327,8 @@ char *oai_base_url(const ai_model_t *m, const char *def) {
 }
 
 void oai_apply_inference_headers(http_headers_t *h, const ai_model_t *m, const ai_stream_opts_t *o) {
-    ai_apply_inference_headers(h, m, !str_empty(o->session_id) ? o->session_id : o->prompt_cache_key, false);
+    ai_apply_inference_headers(h, m, !str_empty(o->session_id) ? o->session_id : o->prompt_cache_key, o->parent_session_id,
+                               AI_PROTO_OPENAI, true);
     /* applySessionHeader: the model's compat.sessionHeader, a header already set wins */
     const char *name = model_compat_str(m, "sessionHeader");
     if (!str_empty(name) && !str_empty(o->session_id) && !http_headers_get(h, name)) http_headers_set(h, name, o->session_id);

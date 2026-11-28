@@ -2316,7 +2316,7 @@ void anthropic_build_headers(const ai_model_t *m, const ai_stream_opts_t *o, con
                                           !http_headers_get(h, "Authorization"))) {
             http_headers_set(h, "X-Api-Key", api_key ? api_key : "");
         }
-        ai_apply_inference_headers(h, m, o->session_id, true);
+        ai_apply_inference_headers(h, m, o->session_id, o->parent_session_id, AI_PROTO_ANTHROPIC, false);
     }
     free(beta_hdr);
     http_headers_free(&caller);
