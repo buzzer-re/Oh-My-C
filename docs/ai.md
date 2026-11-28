@@ -501,7 +501,13 @@ request itself or fail it at once. Anthropic uses it for:
 
 - **Fast-mode fallback** (omp `anthropic-state.ts`): a 400 rejecting `speed` or a 429 fast-mode
   entitlement error before any content drops `speed` + the fast-mode beta, resends once, and remembers
-  the endpoint+model for the session (the `/fast` badge then goes away); `/fast on` re-arms it.
+  the endpoint+model for the session (the `/fast` badge then goes away); `/fast on` re-arms it. The turn carries
+  `disabledFeatures: ["priority"]`, and the session records the refusal against the credential (omp
+  `markServiceTierUnavailable`; omc has one credential per provider, so per provider, tier and model, in this process,
+  for 30 minutes): `/fast` stays on, the latch is cleared, and later turns run at standard speed with
+  `disabledFeatures: ["service-tier"]` (one "No available account offers the selected service tier…" notice per
+  transition, badge off) until the refusal expires or `/fast` re-arms it. A refusal already on record turns `/fast`
+  off ("Priority/fast mode rejected for this model…").
 - **Strict tools** (omp `buildAnthropicToolSchemaPlans`): the allowlisted tools (`edit`, `find`, `python`, `yield`,
   at most 20, 24 optional and 16 union parameters in all) whose schema has no `oneOf`/`allOf`/`$ref`/
   `patternProperties`/`propertyNames` and only closed objects go out with `strict: true` and the strict form of

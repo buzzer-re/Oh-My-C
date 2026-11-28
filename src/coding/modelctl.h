@@ -23,6 +23,8 @@ void app_tier_request_opts(app_t *a, ai_stream_opts_t *o); /* live tiers + fast-
 void app_set_service_tier_family(app_t *a, const char *family, const char *tier); /* persists service_tier_change */
 void app_restore_service_tiers(app_t *a, const ai_service_tiers_t *t);            /* no entry written */
 void app_append_service_tier_entry(app_t *a);
+/* #settleServiceTier: a finished assistant turn whose tier did not reach the wire (refused, or withheld up front) */
+void app_settle_service_tier(app_t *a, const json_t *msg);
 bool app_fast_mode_enabled(app_t *a);   /* the active model's family is priority/ultrafast (/fast on) */
 bool app_ultrafast_mode_enabled(app_t *a);
 bool app_fast_mode_active(app_t *a);    /* a fast tier is realized on the wire for the active model (status badge) */

@@ -266,6 +266,9 @@ typedef struct {
      * (anthropic-state.ts fastModeDisabled); both may be NULL */
     bool (*fast_mode_disabled)(void *ud, const ai_model_t *m);
     void (*on_fast_mode_unsupported)(void *ud, const ai_model_t *m);
+    /* the credential serving `m` was refused `tier` (omp's service-tier blocks): the request runs at standard speed and
+     * the message is tagged disabledFeatures "service-tier"; may be NULL */
+    bool (*service_tier_refused)(void *ud, const ai_model_t *m, const char *tier);
     void *fast_mode_ud;
     /* Anthropic subscription slow mode (anthropic_slow.h; borrowed, may be NULL) */
     const struct anthropic_slow_hooks *slow_hooks;
@@ -337,6 +340,8 @@ json_t *ai_stream_guarded(ai_stream_fn fn, const ai_model_t *m, const ai_context
 /* process default for providers.maxInFlightRequests (borrowed; NULL clears) */
 void ai_set_max_in_flight(const json_t *limits);
 /* Non-streaming convenience: returns the final message. */
+/* append `feature` to the message's disabledFeatures (once): what the turn ran without ("priority", "service-tier") */
+void ai_message_disable_feature(json_t *msg, const char *feature);
 json_t *ai_complete(const ai_model_t *model, const ai_context_t *ctx, const ai_stream_opts_t *opts);
 /* Concatenate text blocks of an assistant message (owned). */
 char *ai_message_text(const json_t *msg);

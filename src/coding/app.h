@@ -197,6 +197,8 @@ struct app {
     ai_service_tiers_t tiers;      /* live per-family map (guarded by tier_mu) */
     pthread_mutex_t tier_mu;
     json_t *fast_disabled;         /* Anthropic endpoint+model keys whose fast mode was rejected (tier_mu) */
+    json_t *tier_refused;          /* "provider\x1ftier\x1fmodel" -> ms the credential's tier refusal lasts (tier_mu) */
+    unsigned tier_withheld;        /* families whose latest turn ran without its tier (bits: openai 1, anthropic 2, google 4) */
     char *slow_lane;               /* account lane of the latest Anthropic subscription request (tier_mu) */
     int64_t wrap_up_hinted;        /* wrap-up window already steered (-1 none) */
     anthropic_slow_hooks_t slow_hooks;

@@ -2965,6 +2965,10 @@ static json_t *anthropic_stream_once(const ai_model_t *m, const ai_context_t *ct
         }
     }
     anth_thread_turn_free(thread);
+    /* a first-party turn that asked for priority and ran without fast mode says so (disabledFeatures "priority") */
+    bool fast_dropped_now = lo.fast_mode_disabled == fast_dropped || (o->fast_mode_disabled && o->fast_mode_disabled(o->fast_mode_ud, m));
+    if (result && fast_dropped_now && cflag(m, "firstPartyProvider") && str_eq(o->service_tier, "priority"))
+        ai_message_disable_feature(result, "priority");
     free(hk.lane);
     free(env_key);
     return result;

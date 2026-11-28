@@ -1124,6 +1124,27 @@ static json_t *claude_fetch(const usage_params_t *p, bool *rejected) {
                 http_resp_free(&r);
                 free(url);
             }
+            /* fetchFastModeEnabled: Claude's own answer to "may this account use fast mode" (the account API folds in
+             * usage credits and an organization's fast-mode switch); no answer keeps the previous one (omp 401b81cdc5) */
+            int fast_mode = -1;
+            {
+                char *root = claude_api_base(base), *url = xasprintf("%s/api/claude_code_penguin_mode", root);
+                free(root);
+                http_headers_t fh = {0};
+                claude_headers(&fh, token, "oauth-2025-04-20");
+                http_resp_t r;
+                if (uhttp("GET", url, &fh, NULL, p, &r) == 0 && r.status >= 200 && r.status < 300) {
+                    json_t *fm = resp_json(&r);
+                    json_t *en = json_get(fm, "enabled");
+                    if (json_is_bool(en)) fast_mode = en->u.b;
+                    json_free(fm);
+                }
+                http_resp_free(&r);
+                http_headers_free(&fh);
+                free(url);
+                json_t *prev = json_get(json_get_obj(p->previous, "metadata"), "fastMode");
+                if (fast_mode < 0 && json_is_bool(prev)) fast_mode = prev->u.b;
+            }
             if (!plan) {
                 const char *prev = json_get_str(json_get_obj(p->previous, "metadata"), "subscriptionPlan");
                 if (prev) {
@@ -1150,6 +1171,7 @@ static json_t *claude_fetch(const usage_params_t *p, bool *rejected) {
             if (e2) json_set_str(md, "email", e2);
             if (cstr(p->cred, "orgId")) json_set_str(md, "orgId", cstr(p->cred, "orgId"));
             if (plan) json_set_str(md, "subscriptionPlan", plan);
+            if (fast_mode >= 0) json_set_bool(md, "fastMode", fast_mode);
             free(a2), free(e2), free(pacc), free(pemail), free(plan);
         }
         json_free(resets);

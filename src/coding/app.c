@@ -393,6 +393,7 @@ static void on_agent_event(void *ud, const agent_event_t *ev) {
         cachewarm_on_response(a->warmer, ev->message);
         /* completedAt: local completion time stamped by the session at message_end (persisted with the message) */
         if (ev->message) json_set_int((json_t *)ev->message, "completedAt", now_ms());
+        app_settle_service_tier(a, ev->message);
         const char *stop = json_get_str(ev->message, "stopReason");
         if (!str_eq(stop, "error") && !str_eq(stop, "aborted")) {
             if (a->retry_saga > 0) { /* closeRetrySaga success */
@@ -2560,6 +2561,7 @@ void app_free(app_t *a) {
     dcr_free(a->dcr_side);
     json_free(a->job_batch);
     json_free(a->fast_disabled);
+    json_free(a->tier_refused);
     free(a->slow_lane);
     pthread_mutex_destroy(&a->tier_mu);
     strvec_free(&a->provider_states);

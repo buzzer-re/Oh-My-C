@@ -481,9 +481,15 @@ json_t *ai_stream_dispatch(const ai_model_t *model, const ai_context_t *ctx, con
         opts = &def;
     }
     ai_stream_opts_t tiered;
+    bool withheld_tier = false;
     if (opts->has_service_tiers) { /* effectiveServiceTier(model): the entry for this model's family */
         tiered = *opts;
         tiered.service_tier = ai_resolve_model_service_tier(&opts->service_tiers, model);
+        /* a credential known not to offer the requested tier serves at standard speed (stream.ts withheldTier) */
+        if (tiered.service_tier && opts->service_tier_refused && opts->service_tier_refused(opts->fast_mode_ud, model, tiered.service_tier)) {
+            tiered.service_tier = NULL;
+            withheld_tier = true;
+        }
         opts = &tiered;
     }
     ai_stream_opts_t mandatory;
@@ -534,7 +540,18 @@ json_t *ai_stream_dispatch(const ai_model_t *model, const ai_context_t *ctx, con
     g_req_status = 0;
     ai_transport_finish(&t, r);
     ai_transport_free(&t);
+    if (withheld_tier && r) ai_message_disable_feature(r, "service-tier");
     return r;
+}
+
+void ai_message_disable_feature(json_t *msg, const char *feature) {
+    json_t *arr = json_get_arr(msg, "disabledFeatures"), *x;
+    json_arr_foreach(arr, i, x) if (str_eq(json_sv(x), feature)) return;
+    if (!arr) {
+        arr = json_arr();
+        json_set(msg, "disabledFeatures", arr);
+    }
+    json_push_str(arr, feature);
 }
 
 json_t *ai_complete(const ai_model_t *model, const ai_context_t *ctx, const ai_stream_opts_t *opts) {
