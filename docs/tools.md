@@ -127,7 +127,7 @@ from omp's `prompts/internal-urls/*.md`, listing only what the session can serve
 | `local://<path>` | `tool_resolve_path` | per-session scratch dir `<session dir>/<id>/local` (plans live here); paths clamped to the root; read/write/edit | `local-protocol.ts` |
 | `memory://root[/…]` | `coding/memory.c` | local-backend memory files | `memory-protocol.ts` |
 | `agent://<id>[/json/path]`, `agent://all` | `read.c`, `vurl.c`, `coding/agents.c` | subagent outputs (a published, current `<id>.md` is located; JSON paths, progress and superseded outputs render through `vurl.c`); `write` sends a peer message | `agent-protocol.ts` |
-| `history://[<id>]` | `vurl.c` | subagent transcripts | `history-protocol.ts` |
+| `history://[<id>]` | `vurl.c`, `coding/transcript_view.c` | subagent transcripts: omp's budgeted transcript view (numbered turns, grouped read/glob/grep/find runs with merged path trees, per-kind detail, middle-out dropping; bare = user and assistant text whole, one line per call, thinking and results left out; `?budget=` (≥ 500), `?detail=` (`brief` or `user:full,call:brief`), `?turns=` (`3`, `3,5`, `-1`)); checked against omp 19.2.1 on mock sessions | `history-protocol.ts`, `session/transcript-view.ts` |
 | `proc://[<id>[/…]]` | `vurl.c`, `jobs.c`, `services.c` | jobs, agents and services: listing, status, output streams, `stdin`, `kill`, mode | `proc-protocol.ts` |
 | `mcp://<resource-uri>` | `read.c`, `mcp.c` | MCP resource read (the server owning the URI answers) | `mcp-protocol.ts` |
 | `mr://[<host>/<group…>/<project>/]<iid>/diff[/i\|all]` | `tools/mr.c` | GitLab merge request diffs through `glab` (advertised only with glab on PATH) | `mr-protocol.ts` |
@@ -163,8 +163,9 @@ reads that file through the filesystem pipeline (`read_path()`) under the URL's 
 renders full (an internal URL, a Markdown resource) is omp's `readToolRenderer` card (`tc_files.c` `read_full_card`):
 a Markdown cell or a code cell numbered from `displayContent`, an Output section with `⟦Resolved path: …⟧` and the
 truncation warning, and a framed `✘ Read <url>` card for an error. Not ported: tree-sitter block context (omp shows
-`…` plus the enclosing block's closing line around a partial window), the `history://` transcript renderer and its
-hashline-numbered output, `omp://` as an alias of `omc://`, and the routed `proc://` / `cfg://` read cards.
+`…` plus the enclosing block's closing line around a partial window), the `history://` read frame (omp names the
+subagent's session file in a hashline header and numbers the lines; omc subagents keep no session file, so the transcript
+comes plain), `omp://` as an alias of `omc://`, and the routed `proc://` / `cfg://` read cards.
 
 ## Tool approval
 

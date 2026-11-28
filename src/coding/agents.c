@@ -11,6 +11,7 @@
 #include "tools/jobs.h"
 #include "tools/tools.h"
 #include "coding/jobcaption.h"
+#include "coding/transcript_view.h"
 
 #include <ctype.h>
 #include <pthread.h>
@@ -2067,60 +2068,7 @@ char *agents_read_output(const char *id_and_path, char **err) {
     return res;
 }
 
-static void render_block_text(sb_t *b, const json_t *content) {
-    if (json_is_str(content)) {
-        sb_append(b, json_sv(content));
-        return;
-    }
-    json_t *x;
-    json_arr_foreach(content, i, x) {
-        const char *t = json_get_str(x, "type");
-        if (str_eq(t, "text")) sb_append(b, json_get_str(x, "text") ? json_get_str(x, "text") : "");
-        else if (str_eq(t, "image")) sb_append(b, "[image]");
-    }
-}
-
-static char *render_transcript(const char *id, const json_t *msgs) {
-    sb_t b = SB_INIT;
-    sb_appendf(&b, "# history://%s\n", id);
-    json_t *m;
-    json_arr_foreach(msgs, i, m) {
-        const char *role = json_get_str(m, "role");
-        if (str_eq(role, "user")) {
-            sb_append(&b, "\n## User\n\n");
-            render_block_text(&b, json_get(m, "content"));
-            sb_putc(&b, '\n');
-        } else if (str_eq(role, "assistant")) {
-            sb_append(&b, "\n## Assistant\n\n");
-            json_t *x;
-            json_arr_foreach(json_get(m, "content"), k, x) {
-                const char *t = json_get_str(x, "type");
-                if (str_eq(t, "text")) sb_appendf(&b, "%s\n", json_get_str(x, "text") ? json_get_str(x, "text") : "");
-                else if (str_eq(t, "toolCall")) {
-                    json_t *args = json_clone(json_get(x, "arguments"));
-                    if (json_is_obj(args)) json_del(args, "i");
-                    char *a = json_dump(args, 0);
-                    sb_appendf(&b, "→ %s %s\n", json_get_str(x, "name"), a);
-                    free(a);
-                    json_free(args);
-                }
-            }
-        } else if (str_eq(role, "toolResult")) {
-            sb_appendf(&b, "\n### %s result%s\n\n", json_get_str(m, "toolName") ? json_get_str(m, "toolName") : "tool",
-                       json_get_bool(m, "isError", false) ? " (error)" : "");
-            sb_t t = SB_INIT;
-            render_block_text(&t, json_get(m, "content"));
-            if (t.len > 4000) {
-                sb_truncate(&t, 4000);
-                sb_append(&t, "…");
-            }
-            sb_append(&b, sb_cstr(&t));
-            sb_putc(&b, '\n');
-            sb_free(&t);
-        }
-    }
-    return sb_detach(&b);
-}
+static const char *ref_status_locked(const aref_t *r);
 
 char *agents_history(const char *id, char **err) {
     *err = NULL;
@@ -2137,9 +2085,23 @@ char *agents_history(const char *id, char **err) {
         }
         res = b.len ? sb_detach(&b) : (sb_free(&b), xstrdup("No registered agents."));
     } else {
-        aref_t *r = find_any_locked(id);
-        if (!r || r->is_main) *err = xasprintf("Not found: %s\nList agents with history://", id);
-        else res = render_transcript(r->id, ref_messages(r));
+        /* history://<id>?detail=&budget=&turns= (history-protocol.ts historyViewOptions) */
+        const char *q = strchr(id, '?');
+        char *name = q ? xstrndup(id, (size_t)(q - id)) : xstrdup(id);
+        aref_t *r = find_any_locked(name);
+        if (!r || r->is_main) {
+            sb_t known = SB_INIT;
+            for (size_t i = 0; i < g_refs.n; i++)
+                if (!g_refs.v[i]->is_main && !g_refs.v[i]->gone) sb_appendf(&known, "%s%s", known.len ? ", " : "", g_refs.v[i]->id);
+            *err = xasprintf("Unknown agent: %s\nKnown agents: %s\nList all with history://", name, known.len ? known.s : "none");
+            sb_free(&known);
+        } else {
+            char *title = xasprintf("# %s (%s)", r->id, ref_status_locked(r));
+            tv_opts_t o;
+            if (tv_history_options(q ? q + 1 : NULL, title, &o, err)) res = tv_render_messages(ref_messages(r), &o);
+            free(title);
+        }
+        free(name);
     }
     pthread_mutex_unlock(&g_mu);
     return res;

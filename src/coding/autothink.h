@@ -23,5 +23,10 @@ bool autothink_resolve(struct app *a, const char *prompt, ai_effort_t *out);
 
 /* preprocessTinyMessage: strip ANSI/fences/paired XML, shorten hashes, collapse whitespace, cap at 2000 (owned) */
 char *tiny_preprocess(const char *message);
+/* cleanTinyMessage (no length bound); `placeholders` leaves `[code, N lines]` / `<tag/>` where text went (owned) */
+char *tiny_clean(const char *message, bool placeholders);
+/* truncateTinyMessage: middle-cut to `max` characters with a `[… N chars omitted …]` marker (owned) */
+char *tiny_truncate(const char *message, size_t max);
+char *tiny_strip_ansi(const char *message); /* SGR escapes dropped (owned) */
 
 #endif

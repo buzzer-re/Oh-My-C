@@ -340,6 +340,33 @@ check "agent model write" "Main: mock/mock-think (effort: medium)."  python3 -I 
 check "agent model unknown" 'Unknown agent kind "nosuch". Use a permitted task agent kind, optionally with :effort.'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
 "$B" --model mock/mock-think --no-session -p 'call:write:{"path":"agent://Main/effort","content":"bogus"}' </dev/null >/dev/null 2>&1
 check "agent effort unknown" 'Unknown effort "bogus". Use off, minimal, low, medium, high, xhigh, max, auto.'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
+# history://<id>: omp's budgeted transcript view (numbered turns, grouped lookups, ?budget/?detail/?turns), output
+# checked against omp 19.2.1 on the same mock session (omp e9af982f6a)
+mkdir -p "$T/histw/src/x" && printf 'alpha\n' > "$T/histw/a.txt" && printf 'beta\n' > "$T/histw/b.txt" && printf 'c\n' > "$T/histw/src/x/c.txt" && printf 'd\n' > "$T/histw/src/d.txt"
+HSEQ='seq:'$(python3 -I -c '
+import json
+sub=json.dumps([["read",{"path":"a.txt"}],["read",{"path":"b.txt"}],[["read",{"path":"src/x/c.txt"}],["read",{"path":"src/d.txt"}]],["grep",{"pattern":"alpha","path":"."}],["bash",{"command":"echo hi"}],["bash",{"command":"false"}]])
+main=[["task",{"context":"ctx","tasks":[{"name":"Sub","task":"seq:"+sub}]}],["wait",{}]]
+for q in ["","?detail=brief","?budget=500&detail=full","?turns=2,3","?detail=bogus"]: main.append(["read",{"path":"history://Sub"+q}])
+print(json.dumps(main))')
+: > "$T/req.jsonl"; (cd "$T/histw" && timeout 120 "$B" --model mock/mock-1 --no-session -p "$HSEQ" </dev/null >/dev/null 2>&1)
+python3 -I -c '
+import json,sys
+rs=[json.loads(l) for l in open(sys.argv[1])]
+txt=lambda m: m["content"] if isinstance(m["content"],str) else "".join(b.get("text","") for b in m["content"])
+r=max((r for r in rs if r.get("tools") and any(m.get("role")=="user" and txt(m).find("[[\"task\"")>=0 for m in r["messages"])), key=lambda r: len(r["messages"]))
+out=[]
+for m in r["messages"]:
+    if m.get("role")=="tool":
+        c=m["content"]; t=c if isinstance(c,str) else "".join(b.get("text","") for b in c)
+        if t.startswith("# Sub") or t.startswith("history://"): out.append(t)
+open(sys.argv[2],"w").write("\n=====\n".join(out))' "$T/req.jsonl" "$T/hist.out"
+check "history view complete" $'Detail: user full, assistant full, thinking omit, call normal, result omit\n#1 · '  cat "$T/hist.out"
+check "history view lookups" $'call read ×4: a.txt, b.txt, src/{x/c.txt, d.txt} · ✓81\ncall grep: `alpha` · ✓21\ncall bash: echo hi · ✓3\ncall bash: false · ✗39\nassistant: Tool said: (no output)'  cat "$T/hist.out"
+check "history view brief" $'Detail: user brief, assistant brief, thinking brief, call brief, result brief\n'  cat "$T/hist.out"
+check "history view budget" $'Detail: user full, assistant full, thinking full, call full, result full · 16 records dropped from the middle to fit 500 chars\n[… 16 records dropped, turn 1]'  cat "$T/hist.out"
+check "history view turns" '# Sub (idle): no turn selected of 1 turn.'  cat "$T/hist.out"
+check "history view bad detail" 'history:// detail takes auto, omit, brief, normal, full, or kind:level pairs like user:full,call:brief; got "bogus"'  cat "$T/hist.out"
 # task.file is gone; a task item takes `task` or `steps` (omp 02e8cb9939)
 "$B" --model mock/mock-1 --no-session -p 'call:task:{"context":"c","tasks":[{"task":"a","steps":["x"]}]}' >/dev/null 2>&1 </dev/null
 check "task or steps"  'Task 1 takes `task` or `steps`, not both.'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
