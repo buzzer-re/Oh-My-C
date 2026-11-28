@@ -997,6 +997,12 @@ static int launch_run(launch_args_t *A, bool force_acp) {
         app_set_deadline(app, dl.deadline);
         dl_on = pthread_create(&dlt, NULL, deadline_main, &dl) == 0;
     }
+    if ((rpc || print) && app->resume_warning) { /* main.ts: the pending tool calls of a resumed branch, chalk.yellow */
+        char *line = xasprintf("%s\n", app->resume_warning), *y = cli_yellow(line);
+        fputs(y, stderr);
+        free(y);
+        free(line);
+    }
     if (rpc || print) { /* main.ts: the models.yml findings go to stderr without a TUI */
         strvec_t warns = {0};
         catalog_take_models_file_warnings(&warns);

@@ -2594,6 +2594,17 @@ app_t *app_create(const app_opts_t *o, char **err) {
     install_agent(a);
     modelctl_tiers_from_settings(&a->tiers);
     bool resumed = json_len(a->session->entries) > 0;
+    if (resumed && !o->subagent && (o->resume || o->continue_recent || o->fork)) {
+        /* main.ts: a resumed branch that ended mid-tool-call says so, from the entries as the last process left them */
+        json_t *path = session_current_path(a->session);
+        size_t n = json_len(path);
+        json_t **ents = n ? xcalloc(n, sizeof *ents) : NULL;
+        for (size_t i = 0; i < n; i++) ents[i] = json_at(path, i);
+        a->resume_warning = restore_describe_pending(ents, n);
+        free(ents);
+        json_free(path);
+    }
+    if (resumed) app_recover_exited_turn(a);
     if (resumed) load_session_into_agent(a);
     /* sdk.ts recordInitialModelChange: an explicit model (or role) on a resumed session is recorded as the default
      * entry, then its role's own entry so retry chain lookup prefers that role's chain while resume still restores
@@ -2697,6 +2708,7 @@ void app_free(app_t *a) {
     strvec_free(&a->refusal_walk);
     free(a->model_role);
     free(a->checkpoint_entry);
+    free(a->resume_warning);
     free(a->pending_rewind);
     advisor_free(a->advisor);
     goal_free(a->goal);

@@ -115,10 +115,11 @@ typedef struct {
     char *recorded; /* owned ISO time of the (assumed) exit */
 } unfinished_t;
 
-/* findUnfinishedTurn with assumeExit: a non-terminal tail (a prompt or tool results the model never answered, tool calls
+/* findUnfinishedTurn (assume_exit: the branch's writer is gone even without an exit recorded after the tail, as
+ * `--restore` reads it): a non-terminal tail (a prompt or tool results the model never answered, tool calls
  * without results) whose writer is gone; a recorded normal exit with nothing pending, a terminal assistant tail and tool
  * results that close an aborted or failed turn leave nothing unfinished */
-static bool find_unfinished(json_t *const *ents, size_t n, unfinished_t *out) {
+static bool find_unfinished(json_t *const *ents, size_t n, bool assume_exit, unfinished_t *out) {
     memset(out, 0, sizeof *out);
     ssize_t exit_at = -1;
     session_exit_t ex = {0};
@@ -131,6 +132,7 @@ static bool find_unfinished(json_t *const *ents, size_t n, unfinished_t *out) {
     const json_t *tail = tail_at >= 0 ? msg_of(ents[tail_at]) : NULL;
     if (!tail) return false;
     bool assumed = exit_at < 0 || tail_at > exit_at;
+    if (assumed && !assume_exit) return false;
     if (!assumed && str_eq(ex.kind, "normal") && !ex.pending) return false;
     if (has_role(tail, "assistant") && !has_tool_calls(tail)) return false;
     const json_t *prev = NULL;
@@ -172,7 +174,7 @@ static bool has_restorable(json_t *const *ents, size_t n) {
     const json_t *tail = tail_at >= 0 ? msg_of(ents[tail_at]) : NULL;
     if (tail && is_interrupted_abort(tail)) return !false_abort_after_snapshot(ents, (size_t)tail_at);
     unfinished_t u;
-    bool r = find_unfinished(ents, n, &u);
+    bool r = find_unfinished(ents, n, true, &u);
     free(u.recorded);
     return r;
 }
@@ -438,7 +440,7 @@ bool app_restore_interrupted_turn(app_t *a, json_t **branch) {
     for (size_t i = 0; i < n; i++) ents[i] = json_at(path, i);
     bool ok = has_restorable(ents, n) && a->model;
     unfinished_t u;
-    if (ok && find_unfinished(ents, n, &u)) {
+    if (ok && find_unfinished(ents, n, true, &u)) {
         json_t *abort = interrupted_abort(&u, a->model);
         if (abort) {
             json_t *add = interrupted_tool_results(ents, n), *m;
@@ -455,6 +457,59 @@ bool app_restore_interrupted_turn(app_t *a, json_t **branch) {
     if (ok && branch) *branch = path;
     else json_free(path);
     return ok;
+}
+
+/* sdk.ts createAgentSession: a recorded process exit after a non-terminal tail is durable evidence the old process can
+ * no longer finish that turn: the partial transcript stays, closed by "outcome unknown" results and the interrupted-turn
+ * abort (the previous assistant's model, else the session's) before the context is rebuilt. Idempotent once the abort
+ * exists. */
+void app_recover_exited_turn(app_t *a) {
+    if (!a || !a->session) return;
+    json_t *path = session_current_path(a->session);
+    size_t n = json_len(path);
+    json_t **ents = n ? xcalloc(n, sizeof *ents) : NULL;
+    for (size_t i = 0; i < n; i++) ents[i] = json_at(path, i);
+    unfinished_t u;
+    if (find_unfinished(ents, n, false, &u)) {
+        json_t *abort = interrupted_abort(&u, a->model);
+        if (abort) {
+            json_t *add = interrupted_tool_results(ents, n), *m;
+            json_push(add, abort);
+            json_arr_foreach(add, i, m) session_append_message(a->session, m);
+            json_free(add);
+        }
+        free(u.recorded);
+    }
+    free(ents);
+    json_free(path);
+}
+
+/* appendArgumentSummary: the command, else the path */
+static void append_argument_summary(sb_t *b, const json_t *args) {
+    if (!json_is_obj(args)) return;
+    const char *cmd = json_get_str(args, "command"), *path = json_get_str(args, "path");
+    if (cmd && *cmd) sb_appendf(b, " command `%s`", cmd);
+    else if (path && *path) sb_appendf(b, " path `%s`", path);
+}
+
+char *restore_describe_pending(json_t *const *ents, size_t n) {
+    json_t *pending = restore_pending_tool_calls(ents, n), *c;
+    size_t count = json_len(pending);
+    char *out = NULL;
+    if (count) {
+        sb_t b = SB_INIT;
+        sb_appendf(&b, "Previous session ended while %zu %s remained pending: ", count, count == 1 ? "tool call" : "tool calls");
+        json_arr_foreach(pending, i, c) {
+            if (i) sb_append(&b, ", ");
+            sb_append(&b, json_get_str(c, "toolName"));
+            if (json_get_str(c, "toolCallId")) sb_appendf(&b, " %s", json_get_str(c, "toolCallId"));
+            append_argument_summary(&b, json_get(c, "args"));
+        }
+        sb_append(&b, ". The prior OMC process exited before recording tool result(s).");
+        out = sb_detach(&b);
+    }
+    json_free(pending);
+    return out;
 }
 
 /* ---------- background bash jobs (restoreTerminatedBashJobs) ---------- */

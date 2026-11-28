@@ -30,6 +30,13 @@ void app_record_tool_start(app_t *a, const char *tool_call_id, const char *tool_
  * message or a pending tool call, or one another running process owns. */
 void app_record_session_exit(app_t *a, const char *reason);
 
+/* sdk.ts createAgentSession on a resumed session: a turn whose recorded exit follows its non-terminal tail (no exit
+ * assumed) is closed in the session like --restore closes it, before the context is loaded */
+void app_recover_exited_turn(app_t *a);
+/* describePendingToolCalls: main.ts's resume warning "Previous session ended while N tool call(s) remained pending:
+ * <tool> <id> command `…`, …. The prior OMC process exited before recording tool result(s)." or NULL (owned) */
+char *restore_describe_pending(json_t *const *ents, size_t n);
+
 /* pure parts (tests): hasRestorableTurn over root..leaf entries (assumeExit); the bash jobs a branch leaves running
  * without an outcome, [{id, label}] in first-seen order (owned) */
 bool restore_branch_restorable(const json_t *entries);

@@ -8,6 +8,9 @@
           marker, then the aborted result and the interrupted-turn abort (no errorId)
   sigint  the same with SIGINT: exit 130, no hints, kind signal reason sigint, a plain abort
   noturn  a SIGTERM before any assistant message records no exit
+  rpc     RPC mode, SIGTERM once the tool runs: the exit record ends the file (no teardown); resuming it (-r -p) warns
+          about the pending call (describePendingToolCalls) and closes the turn first (sdk.ts: an "outcome unknown"
+          result and the interrupted-turn abort before the new prompt)
 usage: exit_records.py <omc> <scratch dir>
 Prints "exit records ok" or the first failing step."""
 import glob, json, os, signal, subprocess, sys, time
@@ -105,4 +108,42 @@ if es[-1]["message"].get("errorMessage") == "Previous OMC process exited before 
 rc, out, err, all_, es = run("noturn", "slow:10:done", signal.SIGTERM, wait_marker=False)
 if rc != 143 or any(e.get("customType") == "session_exit" for e in es) or kinds(es)[-1:] != ["message assistant"]:
     fail(f"noturn: rc={rc} {kinds(es)}")
+sdir = os.path.join(scratch, "rpc")
+os.makedirs(sdir, exist_ok=True)
+p = subprocess.Popen([omc, "--model", "mock/mock-1", "--session-dir", sdir, "--mode", "rpc"], stdin=subprocess.PIPE,
+                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+p.stdin.write(json.dumps({"id": "1", "type": "prompt", "message": "bash:sleep 20"}) + "\n")
+p.stdin.flush()
+deadline = time.time() + 20
+while time.time() < deadline:
+    line = p.stdout.readline()
+    if not line or '"tool_execution_start"' in line:
+        break
+time.sleep(0.5)
+p.send_signal(signal.SIGTERM)
+try:
+    _, err = p.communicate(timeout=30)
+except subprocess.TimeoutExpired:
+    p.kill()
+    fail("rpc: omc did not exit")
+f = glob.glob(os.path.join(sdir, "*.jsonl"))[0]
+rel = [json.loads(l) for l in open(f)]
+rel = [e for e in rel if e.get("type") == "message" or e.get("customType") in ("tool_execution_start", "session_exit")]
+if p.returncode != 143 or "[Stopped by SIGTERM]" not in err or kinds(rel)[-3:] != ["message assistant", "tool_execution_start", "session_exit"]:
+    fail(f"rpc: rc={p.returncode} {kinds(rel)} err={err!r}")
+r = subprocess.run([omc, "--model", "mock/mock-1", "-r", f, "-p", "say:again"], stdin=subprocess.DEVNULL, capture_output=True,
+                   text=True, timeout=30)
+call_id = rel[-3]["message"]["content"][0]["id"]
+want = (f"Previous session ended while 1 tool call remained pending: bash {call_id} command `sleep 20`. The prior OMC "
+        "process exited before recording tool result(s).\n")
+if r.returncode != 0 or want not in r.stderr:
+    fail(f"rpc resume: rc={r.returncode} err={r.stderr!r}")
+rel = [json.loads(l) for l in open(f)]
+rel = [e for e in rel if e.get("type") == "message" or e.get("customType") in ("tool_execution_start", "session_exit")]
+tail = kinds(rel)[3:]
+res, ab = rel[4]["message"], rel[5]["message"]
+if tail != ["session_exit", "message toolResult", "message assistant", "message user", "message assistant", "session_exit"] or \
+        res["content"][0]["text"] != "Previous OMC process exited before this tool returned; its outcome is unknown." or \
+        not res["isError"] or ab["errorMessage"] != "Previous OMC process exited before completing the turn.":
+    fail(f"rpc resume: {tail} {res} {ab}")
 print("exit records ok")

@@ -3947,6 +3947,7 @@ int run_interactive_mode(app_t *a, const char *initial) {
     if (g_start && g_start->restore) tui_post(u.tui, restore_cb, &u);
     /* main.ts notifs, in its order: the model registry's config warnings (models.yml findings, then discovery failures),
      * then the model scope */
+    if (a->resume_warning) add_notice(&u, "warning", a->resume_warning); /* describePendingToolCalls */
     for (size_t i = 0; i < models_warns.n; i++) add_notice(&u, "warning", models_warns.v[i]);
     for (size_t i = 0; discovery_awaited && i < discovery_warns.n; i++) add_notice(&u, "warning", discovery_warns.v[i]);
     strvec_free(&models_warns);

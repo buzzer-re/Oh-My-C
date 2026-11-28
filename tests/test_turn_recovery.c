@@ -271,7 +271,8 @@ static void exit_pending(void) {
     for (size_t i = 0; i < n; i++) ents[i] = json_at(b, i);
     json_t *p = restore_pending_tool_calls(ents, n);
     char *s = json_dump(p, 0);
-    const char *want = "[{\"toolName\":\"bash\",\"assistantTimestamp\":7,\"toolCallId\":\"c1\",\"args\":{\"command\":\"sleep 9\","
+    const char *want;
+    want = "[{\"toolName\":\"bash\",\"assistantTimestamp\":7,\"toolCallId\":\"c1\",\"args\":{\"command\":\"sleep 9\","
                        "\"timeout\":3},\"startedAt\":\"2026-11-20T10:00:00.000Z\",\"intent\":\"Waiting\"},"
                        "{\"toolName\":\"grep\",\"assistantTimestamp\":7},"
                        "{\"toolCallId\":\"x9\",\"toolName\":\"edit\",\"args\":{\"path\":\"p\"},\"startedAt\":\"2026-11-20T10:00:03.000Z\"}]";
@@ -279,6 +280,17 @@ static void exit_pending(void) {
     if (strcmp(s, want)) fprintf(stderr, "pending: %s\n", s);
     free(s);
     json_free(p);
+    /* describePendingToolCalls: the resume warning */
+    s = restore_describe_pending(ents, n);
+    want = "Previous session ended while 3 tool calls remained pending: bash c1 command `sleep 9`, grep, edit x9 path `p`. The prior "
+           "OMC process exited before recording tool result(s).";
+    CHECK(s && !strcmp(s, want));
+    if (s && strcmp(s, want)) fprintf(stderr, "warning: %s\n", s);
+    free(s);
+    s = restore_describe_pending(ents, 2); /* the newest assistant's calls, before any marker or result */
+    CHECK(s && strstr(s, "while 3 tool calls remained pending: bash c1 command `sleep 9`, read c2 path `b`, grep."));
+    free(s);
+    CHECK(restore_describe_pending(ents, 0) == NULL);
     json_free(b);
     /* summarizeToolArguments: command/path only, 200 UTF-16 units and an ellipsis; nothing without either */
     char big[512] = "";

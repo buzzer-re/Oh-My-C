@@ -5,6 +5,7 @@
 #include "coding/agents.h"
 #include "coding/restore.h"
 #include "core/fs.h"
+#include "tools/shell.h"
 
 #include <errno.h>
 #include <signal.h>
@@ -189,6 +190,7 @@ static void *watcher(void *ud) {
             LOGE("Cleanup deadline exceeded; proceeding with exit");
         }
         pthread_mutex_unlock(&g_mu);
+        shell_kill_all(); /* the session shells would outlive a process that skips its teardown */
         if (postmortem_signal_heading(sig)) postmortem_hints_write(&g_hints, postmortem_signal_heading(sig));
         exit_now(sig);
     }

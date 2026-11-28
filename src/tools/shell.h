@@ -30,5 +30,8 @@ int shell_run_try(shell_t *s, const char *cmd, const char *cwd, const proc_opts_
 int64_t shell_pid(shell_t *s);
 /* omc's live shell processes, each with when its running command began (ptab clock, 0 idle); owned array, count in *n */
 leftover_shell_t *shell_live_list(size_t *n);
+/* a process exit that skips the teardown (postmortem's RPC / ACP signal exit): every live session shell goes like
+ * shell_free sends it (its process group, `nohup` jobs spared) */
+void shell_kill_all(void);
 
 #endif

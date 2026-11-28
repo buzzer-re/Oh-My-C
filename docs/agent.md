@@ -281,6 +281,11 @@ assistant message, and then the whole session is written at once.
   calls without results, merged with their start markers, in omp's key order). Nothing is written without an
   assistant message or a pending call, or for a session another running process holds the lease of. A fatal signal
   (omp's uncaught exception, kind `fatal`) records nothing: the crash handler cannot append async-signal-safely.
+  Reading them back: a `-c` / `-r` / `--fork` launch warns `Previous session ended while N tool call(s) remained
+  pending: …` (describePendingToolCalls; a TUI warning, else a yellow stderr line), and any resumed session whose
+  recorded exit follows a non-terminal tail (an RPC / ACP process a signal ended) gets "outcome unknown" results and the
+  interrupted-turn abort appended before its context loads (sdk.ts; `app_recover_exited_turn`); `--restore` reads
+  the same entries with the exit assumed.
 - **Model on resume** (startup and session switches, omp's getRestorableSessionModels + resolveSessionModelSelector):
   the model of the last `model_change` on the branch when its role is not `default` or `fallback` (a `/switch` pick,
   the plan model, a cycled role), then the default role's (legacy sessions: the newest assistant message's model);
