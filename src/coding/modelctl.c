@@ -120,6 +120,60 @@ static void fast_disabled_cb(void *ud, const ai_model_t *m) {
 
 static bool fast_query_cb(void *ud, const ai_model_t *m) { return app_anthropic_fast_disabled(ud, m); }
 
+/* ---------- service-tier refusals (auth/rotation.ts markServiceTierUnavailable, auth/blocks.ts) ----------
+ * omp records a refused tier against the credential that served the turn (SERVICE_TIER_BLOCK_MS) and steers later
+ * turns to a credential that offers it, else runs them at standard speed. omc holds one credential per provider, so
+ * the refusal is the provider's for that tier and model, kept in this process. */
+#define SERVICE_TIER_BLOCK_MS (30 * 60000)
+
+static char *tier_key(const char *provider, const char *tier, const char *model) {
+    return xasprintf("%s\x1f%s\x1f%s", provider ? provider : "", tier, model ? model : "");
+}
+
+static bool tier_refused_locked(app_t *a, const char *provider, const char *tier, const char *model) {
+    char *k = tier_key(provider, tier, model);
+    bool r = a->tier_refused && json_get_num(a->tier_refused, k, 0) > (double)now_ms();
+    free(k);
+    return r;
+}
+
+static bool tier_refused_cb(void *ud, const ai_model_t *m, const char *tier) {
+    app_t *a = ud;
+    if (!m || !tier || !m->id) return false;
+    pthread_mutex_lock(&a->tier_mu);
+    bool r = tier_refused_locked(a, m->provider, tier, m->id);
+    pthread_mutex_unlock(&a->tier_mu);
+    return r;
+}
+
+/* false when a refusal is already on record: selection knew, so recording again changes nothing */
+static bool mark_tier_refused(app_t *a, const char *provider, const char *tier, const char *model) {
+    pthread_mutex_lock(&a->tier_mu);
+    bool fresh = !tier_refused_locked(a, provider, tier, model);
+    if (fresh) {
+        if (!a->tier_refused) a->tier_refused = json_obj();
+        char *k = tier_key(provider, tier, model);
+        json_set_int(a->tier_refused, k, now_ms() + SERVICE_TIER_BLOCK_MS);
+        free(k);
+    }
+    pthread_mutex_unlock(&a->tier_mu);
+    return fresh;
+}
+
+/* rearmServiceTier: turning a fast tier on again probes afresh instead of waiting out the cooldown */
+static void rearm_tier(app_t *a, const ai_model_t *m, const char *tier) {
+    if (!m) return;
+    char *k = tier_key(m->provider, tier, m->id);
+    pthread_mutex_lock(&a->tier_mu);
+    if (a->tier_refused) json_del(a->tier_refused, k);
+    pthread_mutex_unlock(&a->tier_mu);
+    free(k);
+}
+
+static unsigned family_bit(const char *family) {
+    return str_eq(family, "openai") ? 1u : str_eq(family, "anthropic") ? 2u : str_eq(family, "google") ? 4u : 0u;
+}
+
 void app_tier_request_opts(app_t *a, ai_stream_opts_t *o) {
     pthread_mutex_lock(&a->tier_mu);
     o->service_tiers = a->tiers;
@@ -128,6 +182,7 @@ void app_tier_request_opts(app_t *a, ai_stream_opts_t *o) {
     o->has_service_tiers = true;
     o->fast_mode_disabled = fast_query_cb;
     o->on_fast_mode_unsupported = fast_disabled_cb;
+    o->service_tier_refused = tier_refused_cb;
     o->fast_mode_ud = a;
 }
 
@@ -163,6 +218,7 @@ static void apply_tiers(app_t *a, const ai_service_tiers_t *next) {
 }
 
 void app_set_service_tier_family(app_t *a, const char *family, const char *tier) {
+    a->tier_withheld &= ~family_bit(family);
     ai_service_tiers_t next = a->tiers;
     const char **slot = family_slot(&next, family);
     if (!slot) return;
@@ -199,7 +255,43 @@ bool app_fast_mode_active(app_t *a) {
     pthread_mutex_lock(&a->tier_mu);
     bool r = realizes_fast(m, &a->tiers);
     pthread_mutex_unlock(&a->tier_mu);
+    if (r && (a->tier_withheld & family_bit(ai_service_tier_family(m)))) return false;
     return r && (!str_eq(m->provider, "anthropic") || !app_anthropic_fast_disabled(a, m));
+}
+
+static bool has_feature(const json_t *msg, const char *f) {
+    json_t *x;
+    json_arr_foreach(json_get_arr(msg, "disabledFeatures"), i, x) if (str_eq(json_sv(x), f)) return true;
+    return false;
+}
+
+void app_settle_service_tier(app_t *a, const json_t *msg) {
+    if (!msg) return;
+    if (has_feature(msg, "priority") && str_eq(a->tiers.anthropic, "priority")) {
+        /* a provider refusal (Anthropic rejected fast mode and the turn was retried without it) is recorded against
+         * the credential that served it, so later turns run at standard speed while /fast stays on; only a refusal
+         * already on record switches the tier off */
+        if (mark_tier_refused(a, json_get_str(msg, "provider"), "priority", json_get_str(msg, "model"))) {
+            /* the refusal now keeps fast mode away; the session-wide latch would outlast a re-armed /fast */
+            clear_fast_fallback(a);
+            app_notice_src(a, "warning", "priority",
+                       "Fast mode was refused for the account serving this turn; retried without it. Later turns use an "
+                       "account or API key that offers it, else standard speed.");
+        } else {
+            app_set_service_tier_family(a, "anthropic", NULL);
+            app_notice_src(a, "warning", "priority", "Priority/fast mode rejected for this model; retried without it. Fast mode is now off.");
+        }
+        return;
+    }
+    const ai_model_t *m = a->model;
+    if (!m || !str_eq(m->provider, json_get_str(msg, "provider")) || !str_eq(m->id, json_get_str(msg, "model"))) return;
+    unsigned bit = family_bit(ai_service_tier_family(m));
+    bool withheld = has_feature(msg, "service-tier");
+    if (!bit || ((a->tier_withheld & bit) != 0) == withheld) return;
+    if (withheld) a->tier_withheld |= bit;
+    else a->tier_withheld &= ~bit;
+    if (withheld)
+        app_notice_src(a, "info", "priority", "No available account offers the selected service tier for this model; running at standard speed until one does.");
 }
 
 bool app_fast_mode_configured_for(app_t *a, const ai_model_t *m) {
@@ -225,6 +317,7 @@ bool app_set_fast_mode(app_t *a, bool enabled) {
         return false;
     }
     if (str_eq(family, "anthropic") && str_eq(a->tiers.anthropic, "priority")) clear_fast_fallback(a);
+    rearm_tier(a, m, "priority");
     app_set_service_tier_family(a, family, "priority");
     return true;
 }
@@ -239,6 +332,7 @@ bool app_set_ultrafast_mode(app_t *a, bool enabled) {
         app_notice(a, "info", "The current model does not offer the Ultrafast service tier.");
         return false;
     }
+    rearm_tier(a, m, "ultrafast");
     app_set_service_tier_family(a, "openai", "ultrafast");
     return true;
 }

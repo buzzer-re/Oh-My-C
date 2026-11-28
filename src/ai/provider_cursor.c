@@ -628,6 +628,7 @@ typedef struct {
     char *details_id;
     json_t *parameters; /* array of {id, value} */
     bool max_mode;
+    bool discovered_route; /* the pair came verbatim from a server-declared cursorModelRoutes entry */
 } wire_model_t;
 
 static void wire_model_free(wire_model_t *w) {
@@ -656,6 +657,7 @@ static void resolve_wire_model(const ai_model_t *m, const char *wire, bool disco
         json_arr_foreach(ps, i, p) json_push(w->parameters, param(jstr(p, "id"), jstr(p, "value")));
         json_t *mm = json_get(route, "maxMode");
         if (json_is_bool(mm)) w->max_mode = mm->u.b;
+        w->discovered_route = true;
         return;
     }
     if (discovered) {
@@ -1317,7 +1319,7 @@ static void build_request(const ai_model_t *m, const ai_context_t *ctx, const ai
     json_set_str(requested, "modelId", w.model_id);
     json_set_bool(requested, "maxMode", w.max_mode);
     json_set(requested, "parameters", json_clone(w.parameters));
-    if (!discovered && !json_get_obj(m->raw, "cursorModelRoutes") && json_len(w.parameters) &&
+    if (!discovered && !w.discovered_route && json_len(w.parameters) &&
         strcmp(w.model_id, wire) != 0)
         out->fallback_wire = xstrdup(wire);
 

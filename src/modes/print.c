@@ -114,8 +114,11 @@ static void notice_stderr(void *ud, const char *level, const char *text) {
         free(line);
         return;
     }
-    if (strcmp(level, "warning") && strcmp(level, "error")) return;
-    fprintf(stderr, "[%s] %s\n", level, text);
+    /* print-mode.ts: text mode renders no session notices except a few sources: a credential sign-out ("auth") and the
+     * cost gate (as is); omc has none of omp's Hindsight, Mnemopi or Spotlight sources */
+    const char *src = app_notice_source();
+    if (str_eq(src, "cost-gate")) fprintf(stderr, "%s\n", text);
+    else if (str_eq(src, "auth")) fprintf(stderr, "Warning: %s\n", text);
 }
 
 /* print-mode evaluateReadiness: wait for MCP startup (up to the server timeout), bind the manager's current tools
@@ -196,7 +199,7 @@ int run_print_mode(app_t *a, const print_opts_t *o) {
         int prc = app_prompt(a, x, i == 0 && json_len(o->initial_images) ? json_clone(o->initial_images) : NULL);
         free(x);
         if (prc == APP_PROMPT_REFUSED) { /* session.prompt rejected: the run fails with no turn to report */
-            if (o->json && a->prompt_refusal) fprintf(stderr, "%s\n", a->prompt_refusal);
+            if (a->prompt_refusal) fprintf(stderr, "%s\n", a->prompt_refusal);
             rc = 1;
             break;
         }

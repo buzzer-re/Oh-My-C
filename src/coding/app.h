@@ -199,6 +199,8 @@ struct app {
     ai_service_tiers_t tiers;      /* live per-family map (guarded by tier_mu) */
     pthread_mutex_t tier_mu;
     json_t *fast_disabled;         /* Anthropic endpoint+model keys whose fast mode was rejected (tier_mu) */
+    json_t *tier_refused;          /* "provider\x1ftier\x1fmodel" -> ms the credential's tier refusal lasts (tier_mu) */
+    unsigned tier_withheld;        /* families whose latest turn ran without its tier (bits: openai 1, anthropic 2, google 4) */
     char *slow_lane;               /* account lane of the latest Anthropic subscription request (tier_mu) */
     int64_t wrap_up_hinted;        /* wrap-up window already steered (-1 none) */
     anthropic_slow_hooks_t slow_hooks;
@@ -509,6 +511,10 @@ char *app_complete_first(app_t *a, const mr_pool_t *models, const char *system, 
 /* helpers shared with compaction.c: a notice through a->notice, the agent context rebuilt from the session
  * (load_session_into_agent), and the per-request options of the live loop (prepareSimpleStreamOptions) */
 void app_notice(app_t *a, const char *level, const char *fmt, ...) PRINTF_LIKE(3, 4);
+/* emitNotice(level, message, source): a notice its consumers can tell apart by omp's source tag ("cost-gate", "auth",
+ * "priority"); app_notice_source() reads it from inside a notice callback (NULL for untagged notices) */
+void app_notice_src(app_t *a, const char *level, const char *source, const char *fmt, ...) PRINTF_LIKE(4, 5);
+const char *app_notice_source(void);
 void app_reload_context(app_t *a);
 /* refreshSkillsAndCommands: rediscover skills (the system prompt's list too) and the file-based slash commands for the
  * cwd, then rebuild the system prompt; call while no turn runs */

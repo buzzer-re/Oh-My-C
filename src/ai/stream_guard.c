@@ -7,20 +7,17 @@
  * streamIdleTimeoutSeconds), else PI_STREAM_* / PI_OPENAI_STREAM_* env vars, else the model's compat
  * streamIdleTimeoutMs / streamFirstEventTimeoutMs, else 900 s; 0 disables.
  *
- * In-flight caps (port of omp pi-ai stream.ts provider in-flight leases, providers.maxInFlightRequests): each
- * request holds one of N slot files under <config root>/run/provider-inflight/<sha256(provider)>/ (flock), so the
- * cap is shared by every local omc process with that config root; a lock dies with its process. */
+ * In-flight caps (port of omp pi-ai stream.ts acquireLocalSlot, providers.maxInFlightRequests): each process bounds
+ * its own requests to a provider; waiters start in arrival order the moment a slot frees (a waiter with a higher limit
+ * passes one with a lower). omp shares the cap across processes only through its daemon's slot broker, which omc
+ * does not have. */
 #define _GNU_SOURCE
 #include "ai.h"
 #include "core/fs.h"
 
-#include <errno.h>
 #include <math.h>
-#include <fcntl.h>
-#include <openssl/sha.h>
 #include <pthread.h>
-#include <sys/file.h>
-#include <unistd.h>
+#include <time.h>
 
 #define DEFAULT_STREAM_TIMEOUT_MS 900000 /* 15 min (omp f426a79bb7) */
 
@@ -207,56 +204,93 @@ static int64_t in_flight_limit(const char *provider, const ai_stream_opts_t *o) 
     return MAX((int64_t)1, (int64_t)floor(numv(v)));
 }
 
-static char *slot_dir(const char *provider) {
-    unsigned char d[SHA256_DIGEST_LENGTH];
-    SHA256((const unsigned char *)provider, strlen(provider), d);
-    char *seg = base64url_encode(d, sizeof d);
-    char *root = path_join(omc_config_dir(), "run/provider-inflight");
-    char *dir = path_join(root, seg);
-    free(root);
-    free(seg);
-    return dir;
+typedef struct waiter {
+    int64_t limit;
+    bool granted;
+    struct waiter *next;
+} waiter_t;
+
+typedef struct {
+    int64_t running;
+    waiter_t *head, *tail; /* arrival order */
+} slots_t;
+
+static pthread_mutex_t g_slots_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_slots_cv = PTHREAD_COND_INITIALIZER;
+static hmap_t g_slots; /* provider -> slots_t */
+
+/* grantLocalSlots: start every waiting request that fits under its own limit, in arrival order (g_slots_mu held) */
+static void grant_slots(slots_t *s) {
+    bool any = false;
+    for (waiter_t *w = s->head; w; w = w->next) {
+        if (w->granted || s->running >= w->limit) continue;
+        s->running++;
+        w->granted = true;
+        any = true;
+    }
+    if (any) pthread_cond_broadcast(&g_slots_cv);
 }
 
-/* fd of the held slot, -1 when unlimited or unavailable, -2 when cancelled while waiting */
-static int acquire_slot(const char *provider, int64_t limit, volatile sig_atomic_t *cancel) {
-    char *dir = slot_dir(provider);
-    if (fs_mkdir_p(dir, 0700) != 0) {
-        free(dir);
-        return -1; /* cannot coordinate: do not block the request */
+static void unlink_waiter(slots_t *s, waiter_t *w) {
+    waiter_t **pp = &s->head, *prev = NULL;
+    while (*pp && *pp != w) prev = *pp, pp = &(*pp)->next;
+    if (!*pp) return;
+    *pp = w->next;
+    if (s->tail == w) s->tail = prev;
+}
+
+/* true with a slot held; false when cancelled while waiting */
+static bool acquire_slot(const char *provider, int64_t limit, volatile sig_atomic_t *cancel) {
+    pthread_mutex_lock(&g_slots_mu);
+    slots_t *s = hmap_get(&g_slots, provider);
+    if (!s) {
+        s = xcalloc(1, sizeof *s);
+        hmap_put(&g_slots, provider, s);
     }
-    int fd = -1;
-    for (;;) {
-        for (int64_t i = 0; i < limit && fd < 0; i++) {
-            char name[32];
-            snprintf(name, sizeof name, "slot-%lld", (long long)i);
-            char *p = path_join(dir, name);
-            int f = open(p, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
-            free(p);
-            if (f < 0) continue;
-            if (flock(f, LOCK_EX | LOCK_NB) == 0) fd = f;
-            else close(f);
-        }
-        if (fd >= 0) break;
-        if (cancel && *cancel) {
-            fd = -2;
-            break;
-        }
-        sleep_ms(250);
+    if (s->running < limit) {
+        s->running++;
+        pthread_mutex_unlock(&g_slots_mu);
+        return true;
     }
-    free(dir);
-    return fd;
+    waiter_t w = {.limit = limit};
+    if (s->tail) s->tail->next = &w;
+    else s->head = &w;
+    s->tail = &w;
+    LOGD("provider in-flight limit blocked request: %s (limit %lld)", provider, (long long)limit);
+    while (!w.granted && !(cancel && *cancel)) {
+        /* woken at once by a release; the timeout only polls the caller's cancel flag */
+        struct timespec ts;
+        clock_gettime(CLOCK_REALTIME, &ts);
+        ts.tv_nsec += 50 * 1000000L;
+        if (ts.tv_nsec >= 1000000000L) ts.tv_sec++, ts.tv_nsec -= 1000000000L;
+        pthread_cond_timedwait(&g_slots_cv, &g_slots_mu, &ts);
+    }
+    bool ok = w.granted;
+    unlink_waiter(s, &w);
+    if (!ok) grant_slots(s); /* a cancelled waiter may have held back one with a lower limit behind it */
+    pthread_mutex_unlock(&g_slots_mu);
+    return ok;
+}
+
+static void release_slot(const char *provider) {
+    pthread_mutex_lock(&g_slots_mu);
+    slots_t *s = hmap_get(&g_slots, provider);
+    if (s) {
+        if (s->running > 0) s->running--;
+        grant_slots(s);
+    }
+    pthread_mutex_unlock(&g_slots_mu);
 }
 
 /* ---------- entry ---------- */
 
 json_t *ai_stream_guarded(ai_stream_fn fn, const ai_model_t *m, const ai_context_t *ctx, ai_stream_opts_t *o, ai_event_cb cb,
                           void *ud) {
-    int slot = -1;
+    bool slot = false;
     int64_t limit = in_flight_limit(m->provider, o);
     if (limit > 0) {
         slot = acquire_slot(m->provider, limit, o->cancel);
-        if (slot == -2) {
+        if (!slot) {
             json_t *msg = ai_error_message(m, "aborted", "Request was aborted");
             if (cb) {
                 ai_event_t ev = {.type = AI_EV_ERROR, .content_index = -1, .partial = msg, .reason = "aborted"};
@@ -303,9 +337,6 @@ json_t *ai_stream_guarded(ai_stream_fn fn, const ai_model_t *m, const ai_context
             r = e;
         }
     }
-    if (slot >= 0) {
-        flock(slot, LOCK_UN);
-        close(slot);
-    }
+    if (slot) release_slot(m->provider);
     return r;
 }

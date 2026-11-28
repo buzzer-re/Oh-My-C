@@ -454,12 +454,12 @@ d = json.load(open(sys.argv[1]))
 assert d["provider"] == "mock" and d["errorResponse"]["status"] == 400 and d["errorResponse"]["message"].startswith("400 bad things")
 assert d["headers"].get("Authorization", d["headers"].get("authorization")) == "[redacted]" and "messages" in d["body"]' "$dump"
 then echo "   ok  rejected request dump"; else echo "   FAIL rejected request dump: $out"; fail=1; fi
-# transport retries like omp (postOpenAIStream + withReplaySafeStreamRetry): 6 attempts, then one replay-safe
-# provider retry after 500 ms = 12 requests per turn attempt; a 400 is sent once
+# transport retries like omp (postOpenAIStream): 6 attempts; the replay-safe provider retry skips an HTTP status the
+# transport already retried (omp 7c6642a39d; 6 requests with omp 19.2.1 against this mock); a 400 is sent once
 printf 'retry:\n  enabled: false\n' > "$T/agent/config.yml"
 s0=$(date +%s%N); out=$(timeout 30 "$B" --model mock/mock-1 --no-session -p "fail:503:transport-probe" </dev/null 2>&1); s1=$(date +%s%N)
 n=$(grep -c "fail:503:transport-probe" "$T/req.jsonl")
-(( n == 12 && (s1 - s0) / 1000000 >= 450 )) && [[ "$out" == *"503 transport-probe"* ]] && echo "   ok  transport retries (12 requests)" || { echo "   FAIL transport retries: $n requests in $(( (s1 - s0) / 1000000 )) ms: $out"; fail=1; }
+(( n == 6 )) && [[ "$out" == *"503 transport-probe"* ]] && echo "   ok  transport retries (6 requests)" || { echo "   FAIL transport retries: $n requests in $(( (s1 - s0) / 1000000 )) ms: $out"; fail=1; }
 timeout 30 "$B" --model mock/mock-1 --no-session -p "fail:400:transport-once" </dev/null >/dev/null 2>&1
 n=$(grep -c "fail:400:transport-once" "$T/req.jsonl")
 (( n == 1 )) && echo "   ok  400 not retried" || { echo "   FAIL 400 not retried: $n requests"; fail=1; }
@@ -469,7 +469,7 @@ out=$(timeout 30 "$B" --model mock/mock-1 --no-session -p "fail:429:Rate limit e
 n=$(grep -c "ZEROALLOW" "$T/req.jsonl")
 (( n == 1 )) && [[ "$out" == *"(x-ratelimit-limit-req-minute: 0 — this plan grants no allowance for the model; switch models or upgrade the plan)"* ]] \
     && echo "   ok  zero allowance fails fast" || { echo "   FAIL zero allowance fails fast: $n requests: $out"; fail=1; }
-# without a header hint the delay comes from the body text ("Please retry in 100ms"): 5 x 100 ms + 500 ms + 5 x 100 ms
+# without a header hint the delay comes from the body text ("Please retry in 100ms"): 5 x 100 ms between 6 requests
 TR_PORT=$((20000 + RANDOM % 20000)); [[ $TR_PORT == "$PORT" ]] && TR_PORT=$((TR_PORT + 1))
 mkdir -p "$T/agent-tr"
 sed "s#127.0.0.1:$PORT/#127.0.0.1:$TR_PORT/#" "$T/agent/models.yml" > "$T/agent-tr/models.yml"
@@ -478,7 +478,7 @@ MOCK_FAIL_RETRY_AFTER_MS=none MOCK_LOG="$T/req-tr.jsonl" python3 -I "$ROOT/tests
 for _ in $(seq 50); do (exec 3<>/dev/tcp/127.0.0.1/$TR_PORT) 2>/dev/null && break; sleep 0.1; done
 s0=$(date +%s%N); out=$(OMC_CODING_AGENT_DIR="$T/agent-tr" timeout 30 "$B" --model mock/mock-1 --no-session -p "fail:503:Please retry in 100ms" </dev/null 2>&1); s1=$(date +%s%N)
 n=$(grep -c "Please retry in 100ms" "$T/req-tr.jsonl"); ms=$(( (s1 - s0) / 1000000 ))
-(( n == 12 && ms >= 1400 && ms < 8000 )) && echo "   ok  transport retry hint from the body" || { echo "   FAIL transport retry hint: $n requests in $ms ms: $out"; fail=1; }
+(( n == 6 && ms >= 450 && ms < 8000 )) && echo "   ok  transport retry hint from the body" || { echo "   FAIL transport retry hint: $n requests in $ms ms: $out"; fail=1; }
 kill $TR_MPID 2>/dev/null; wait $TR_MPID 2>/dev/null
 grep -q "Project rule: always test." "$T/req.jsonl" && echo "   ok  AGENTS.md in prompt" || { echo "   FAIL AGENTS.md in prompt"; fail=1; }
 # a context file that leaves a code fence open has it closed at its end (omp e11a302d3a)
@@ -1043,7 +1043,7 @@ check "cursor 401"      "Cursor RunSSE failed with HTTP 401"  env HOME="$T" CURS
 check "cursor effort"   "plain cursor answer"   "${CENV[@]}" "$B" --model cursor/gpt-5.4 --thinking high --no-session -p "hi"
 check "cursor json"     '"toolName":"bash"'     "${CENV[@]}" "$B" --model "$CM" --no-session --mode json -p "bash:echo j"
 check "cursor 24h cap"  '"timeout":3600'       "${CENV[@]}" "$B" --model "$CM" --no-session --mode json -p "bash24h:echo j"
-grep -q '"requestedModel": "gpt-5.4", "maxMode": false, "parameters": \[{"id": "reasoning", "value": "high"}\]' "$T/cursor.jsonl" \
+grep -q '"requestedModel": "gpt-5.4", "maxMode": false, "parameters": \[{"id": "context", "value": "272k"}, {"id": "reasoning", "value": "high"}, {"id": "fast", "value": "false"}\]' "$T/cursor.jsonl" \
     && echo "   ok  cursor effort parameters" || { echo "   FAIL cursor effort parameters"; fail=1; }
 grep -q '"modelDetails": "gpt-5.4-high"' "$T/cursor.jsonl" && echo "   ok  cursor model details" || { echo "   FAIL cursor model details"; fail=1; }
 grep -q '"clientVersion": "cli-2026.09.02-c22c1a3", "clientType": "cli", "streaming": "true"' "$T/cursor.jsonl" \

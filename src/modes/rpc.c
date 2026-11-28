@@ -1603,6 +1603,7 @@ static void notice_rpc(void *ud, const char *level, const char *text) {
     json_set_str(j, "message", text);
     if (tc) json_set_str(j, "source", "toolCommands");
     else if (str_starts(text, "Prewalk: ")) json_set_str(j, "source", "prewalk");
+    else if (app_notice_source()) json_set_str(j, "source", app_notice_source());
     emit(r, j);
     json_free(j);
 }

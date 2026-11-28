@@ -35,6 +35,19 @@ check "service-tier bad"   'Error: Invalid --service-tier value: "fastest". Expe
 kcfg 'tier:\n  anthropic: priority\n'
 check "tier anthropic"     "plain provider answer"  "${KENV[@]}" "$B" --model anthropic/claude-opus-4-6 --no-session -p hi
 check "tier anthropic wire" "fast True"  "${KL[@]}" /v1/messages 'b.get("speed"), "fast-mode-2026-02-01" in h.get("anthropic-beta", "")' '"tools"'
+# a refused fast mode is recorded against the serving credential: /fast stays on, the turn is retried without it
+# (disabledFeatures priority) and later turns run at standard speed (service-tier) (omp 401b81cdc5, checked against omp
+# 19.2.1 with this mock)
+check "fast refused"       "plain provider answer"  "${KENV[@]}" "$B" --model anthropic/claude-opus-4-6 -p fastrefuse "fastrefuse again"
+check "fast refused turns" '[["priority"], ["service-tier"]]'  python3 -I -c 'import glob, json, sys
+es = [json.loads(l) for f in sorted(glob.glob(sys.argv[1] + "/sessions/*/*.jsonl")) for l in open(f)]
+print(json.dumps([e["message"].get("disabledFeatures") for e in es if e.get("type") == "message" and e["message"].get("role") == "assistant"][-2:]))' "$T/kagent"
+check "fast withheld wire" "None"  "${KL[@]}" /v1/messages 'b.get("speed")' 'fastrefuse again'
+# print mode writes only omp's print-mode notice sources to stderr: the cost gate as is, nothing for the fast-mode
+# warnings (both checked side by side with omp 19.2.1)
+out=$("${KENV[@]}" timeout 30 "$B" --model anthropic/claude-opus-4-6 --no-session -p fastrefuse </dev/null 2>&1 >/dev/null)
+[[ "$out" == "Working..." ]] && echo "   ok  print drops other notices" || { echo "   FAIL print drops other notices: $out"; fail=1; }
+check "print cost warning" $'Working...\nCost warning: this session has spent $'  "${KENV[@]}" "$B" --model anthropic/claude-opus-4-6 --no-session --warn-cost 0.000001 -p hi
 # /fast /slow /extended-context and set_fast_mode / set_slow_mode / set_cache_warming over RPC (omp's output)
 kcfg 'modelRoles:\n  default: openai/gpt-5.2\n'
 check "tiers rpc"          "rpc ok"  bash -c "${KENV[*]} OMC_NO_TITLE=1 python3 -I '$ROOT/tests/e2e/tiers_rpc.py' '$B' > '$T/tiers.out' 2>&1; diff '$ROOT/tests/e2e/tiers_rpc.expected' '$T/tiers.out' && echo rpc ok"
@@ -63,5 +76,6 @@ kill $KPID 2>/dev/null
 # stream watchdog (providers.streamFirstEventTimeoutSeconds) and providers.maxInFlightRequests slots
 printf 'providers:\n  streamFirstEventTimeoutSeconds: 1\n  maxInFlightRequests:\n    mock: 1\nretry:\n  enabled: false\n' > "$T/agent/config.yml"
 check "first-event timeout" "OpenAI completions stream timed out while waiting for the first event"  env OMC_CONFIG_DIR="$T/kroot" "$B" --model mock/mock-1 --no-session -p "slow:3:late"
-check "in-flight slot"     "slot-0"  bash -c "ls '$T'/kroot/run/provider-inflight/*/"
+# the cap is per process since omp 483bfd4899 (no lease files; test_providers_oai checks the slots)
+check "in-flight no leases" "none"  bash -c "ls -d '$T'/kroot/run/provider-inflight 2>/dev/null || echo none"
 rm -f "$T/agent/config.yml"

@@ -311,6 +311,10 @@ class H(BaseHTTPRequestHandler):
                 return drop_connection(self, mode)
             if kind == "user":
                 text = "resumed after drop"
+        if path.endswith("/messages") and body.get("speed") == "fast" and dropu.startswith("fastrefuse"):
+            # an account without fast mode refuses `speed: "fast"` (anthropic.ts isFastModeUnsupported)
+            return self.reply(400, {"type": "error", "error": {"type": "invalid_request_error",
+                                    "message": "speed: fast mode is not supported for this account"}})
         if path.endswith("/messages") and "nostrict" in path and any(t.get("strict") for t in body.get("tools") or []):
             # an endpoint without structured outputs refuses strict tools (matchesStrictToolsRejection)
             i = next(i for i, t in enumerate(body["tools"]) if t.get("strict"))

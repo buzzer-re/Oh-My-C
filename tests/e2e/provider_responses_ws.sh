@@ -28,7 +28,7 @@ rw_check() { # name want-substring prompt env...
 rw_start ""
 rw_check "ws incremental"  "up ws:1 ws+prev:1 ws+prev:1"  "chain:2"  "${RWENV[@]}"
 check "ws frame shape"     "response.create None None gpt-5.5"  python3 -I -c 'import json,sys; b=[json.loads(l) for l in open(sys.argv[1])][1]["body"]; print(b.get("type"), b.get("stream"), b.get("stream_options"), b["model"])' "$T/rw.jsonl"
-check "ws session headers" "True True"  python3 -I -c 'import json,sys; h=json.loads(open(sys.argv[1]).readline())["headers"]; print("session_id" in h, "x-client-request-id" in h)' "$T/rw.jsonl"
+check "ws session headers" "True True True"  python3 -I -c 'import json,sys; h=json.loads(open(sys.argv[1]).readline())["headers"]; print("session-id" in h, "thread-id" in h, "x-client-request-id" in h)' "$T/rw.jsonl"
 rw_check "ws one socket"   "up ws:1 ws+prev:1"  "bash:echo one"  "${RWENV[@]}"
 rw_check "ws stale anchor" "up ws:1 ws+prev:1 ws:3"  "bash:echo a stale-once"  "${RWENV[@]}"
 rw_check "ws no chaining"  "up ws:1 ws:3"  "bash:echo nochain"  "${RWENV[@]}" PI_OPENAI_STATEFUL=0

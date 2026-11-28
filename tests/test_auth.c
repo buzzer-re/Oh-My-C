@@ -207,7 +207,8 @@ int main(void) {
                            "https://auth.meta.com=@B/meta,https://api.meta.ai=@B/metaapi,https://api.workos.com=@B/workos,"
                            "https://api.factory.ai=@B/factory,https://api.z.ai=@B/zaiapi,https://api.code.umans.ai=@B/umans,"
                            "https://api.commandcode.ai=@B/cmdcode,https://api.inference.wandb.ai=@B/coreweave,"
-                           "https://token-plan.ap-southeast-1.maas.aliyuncs.com=@B/tp,https://console.mistral.ai=@B/mistral",
+                           "https://token-plan.ap-southeast-1.maas.aliyuncs.com=@B/tp,https://console.mistral.ai=@B/mistral,"
+                           "https://eu.api.otari.ai=@B/otarieu,https://api.otari.ai=@B/otari,https://platform.claude.com=@B/antplat",
                            "@B", base);
     setenv("OMC_AUTH_URL_REWRITE", rw, 1);
     auth_init();
@@ -528,6 +529,66 @@ int main(void) {
         json_free(c);
         json_free(fresh);
 
+        /* omp 611ab7a8a2: Anthropic refreshes like Claude Code (window, scopes, invalid_scope retry, refreshExpires) */
+        {
+            json_t *row = json_obj();
+            json_set_str(row, "type", "oauth");
+            json_set_str(row, "access", "ant-a1");
+            json_set_str(row, "refresh", "ant-r-scope");
+            json_set_int(row, "expires", now_ms() + 120000); /* inside the 5-minute window */
+            json_set_int(row, "refreshExpires", now_ms() + 1000000);
+            json_set_str(row, "accountId", "acc-1");
+            json_set_str(row, "email", "ant@example.com");
+            peer_write("anthropic", row);
+            auth_reload();
+            json_t *alog = mock_log(port);
+            int before = count_req(alog, "/antplat/v1/oauth/token");
+            json_free(alog);
+            char *ak = auth_get_api_key("anthropic");
+            CHECK(str_eq(ak, "ant-a2"), "anthropic refresh in its 5-minute window: %s", ak ? ak : "(none)");
+            free(ak);
+            alog = mock_log(port);
+            CHECK(count_req(alog, "/antplat/v1/oauth/token") == before + 2, "invalid_scope retried once without scope");
+            json_t *first = NULL, *e;
+            int seen = 0;
+            json_arr_foreach(alog, i, e) if (str_eq(json_get_str(e, "path"), "/antplat/v1/oauth/token") && seen++ == before) first = e;
+            CHECK(str_eq(json_get_str(json_get(first, "json"), "scope"),
+                         "user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload user:plugins"),
+                  "refresh requests Claude Code's scope set");
+            json_free(alog);
+            json_t *ac = stored("anthropic");
+            CHECK(str_eq(json_get_str(ac, "refresh"), "ant-r2") && json_get_int(ac, "refreshExpires", 0) < now_ms() + 1000000 + 5000 &&
+                      json_get_int(ac, "refreshExpires", 0) > now_ms(),
+                  "a refresh only brings the grant's end forward");
+            json_free(ac);
+            /* a failed proactive refresh keeps the unexpired token and holds the exchange back */
+            json_set_str(row, "access", "ant-a-held");
+            json_set_str(row, "refresh", "ant-r-down");
+            json_del(row, "refreshExpires");
+            peer_write("anthropic", row);
+            auth_reload();
+            ak = auth_get_api_key("anthropic");
+            CHECK(str_eq(ak, "ant-a-held"), "unexpired token served after a failed refresh: %s", ak ? ak : "(none)");
+            free(ak);
+            alog = mock_log(port);
+            before = count_req(alog, "/antplat/v1/oauth/token");
+            json_free(alog);
+            free(auth_get_api_key("anthropic"));
+            alog = mock_log(port);
+            CHECK(count_req(alog, "/antplat/v1/oauth/token") == before, "renewal held back after the failure");
+            json_free(alog);
+            /* a login without a recorded grant end gets none from a refresh */
+            json_set_str(row, "access", "ant-a3");
+            json_set_str(row, "refresh", "ant-r-ok");
+            peer_write("anthropic", row);
+            auth_reload();
+            free(auth_get_api_key("anthropic"));
+            ac = stored("anthropic");
+            CHECK(str_eq(json_get_str(ac, "access"), "ant-a2") && !json_get(ac, "refreshExpires"), "no refreshExpires invented");
+            json_free(ac);
+            json_free(row);
+        }
+
         script_t x = {0};
         rc = login("openai-codex-device", &x, &err);
         CHECK(rc == 0, "codex device login: %s", err ? err : "?");
@@ -662,6 +723,33 @@ int main(void) {
         CHECK(rc != 0 && err && strstr(err, "Invalid QwenCloud Cookie header"), "token plan bad cookie: %s", err ? err : "(none)");
         free(err);
         s_free(&bc);
+
+        /* omp 3dc2653436 / 9e490848e0: Otari asks for the region first; only an explicit non-US pick is stored */
+        unsetenv("OTARI_BASE_URL");
+        script_t ot = {.answers = {"2", "good-key"}};
+        rc = login("otari", &ot, &err);
+        c = stored("otari");
+        CHECK(rc == 0 && ot.prompts.n == 2 &&
+                  str_eq(json_get_str(c, "key"), "{\"token\":\"good-key\",\"baseUrl\":\"https://eu.api.otari.ai/api/v1\"}"),
+              "otari eu login: %s / %s", err ? err : "-", json_get_str(c, "key") ? json_get_str(c, "key") : "(null)");
+        json_free(c);
+        free(err);
+        err = NULL;
+        s_free(&ot);
+        script_t ou = {.answers = {"", "good-key"}};
+        rc = login("otari", &ou, &err);
+        c = stored("otari");
+        CHECK(rc == 0 && str_eq(json_get_str(c, "key"), "good-key"), "otari us login: %s", err ? err : "-");
+        json_free(c);
+        free(err);
+        err = NULL;
+        s_free(&ou);
+        script_t ob = {.answers = {"1", "bad-key"}};
+        rc = login("otari", &ob, &err);
+        CHECK(rc != 0, "otari bad key accepted");
+        free(err);
+        err = NULL;
+        s_free(&ob);
 
         script_t cf = {.answers = {" tok ", "acct", "gw"}};
         rc = login("cloudflare-ai-gateway", &cf, &err);

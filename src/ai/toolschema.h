@@ -24,6 +24,8 @@ json_t *ts_wire_schema(const json_t *params);
 json_t *ts_try_enforce_strict(const json_t *schema, bool *strict);
 /* adaptSchemaForStrict: `strict` false -> the upgraded schema; true -> tryEnforceStrictSchema. *effective = strict sent */
 json_t *ts_adapt_for_strict(const json_t *schema, bool strict, bool *effective);
+/* normalizeSchemaForMoonshot: the MFJS subset Moonshot/Kimi hosts validate tool parameters against (google_schema.c) */
+json_t *moonshot_normalize_schema(const json_t *schema);
 
 /* omptype local-ref.ts: decoded RFC 6901 tokens of a local `#...` ref (false: not local or not decodable), and back */
 bool ts_ref_tokens(const char *ref, strvec_t *out);

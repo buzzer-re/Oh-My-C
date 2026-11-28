@@ -9,7 +9,9 @@
 #include "ai/provider_anthropic.h"
 #include "core/fs.h"
 
+#include "text/regex.h"
 #include <ctype.h>
+#include <math.h>
 #include <pthread.h>
 #include <signal.h>
 #include <strings.h>
@@ -122,7 +124,9 @@ static char *form_body(const json_t *params) {
         if (b.len) sb_putc(&b, '&');
         form_encode(&b, k);
         sb_putc(&b, '=');
-        form_encode(&b, json_sv(v) ? json_sv(v) : "");
+        char *num = json_is_num(v) ? json_dump(v, 0) : NULL; /* String(n) */
+        form_encode(&b, num ? num : json_sv(v) ? json_sv(v) : "");
+        free(num);
     }
     return sb_detach(&b);
 }
@@ -212,10 +216,38 @@ static void vset(json_t *vars, const char *k, const char *v) {
 
 /* ---------- token requests ---------- */
 
+/* oauthRefusal: an RFC 6749 error body's code ("error", or error.type) and error_description */
+static void oauth_refusal(const char *text, char **code, char **desc) {
+    json_t *j = text && *text ? json_parse_str(text) : NULL;
+    json_t *e = json_get(j, "error");
+    const char *cd = json_is_str(e) ? json_sv(e) : json_is_obj(e) ? json_get_str(e, "type") : NULL;
+    *code = cd ? xstrdup(cd) : NULL;
+    if (desc) *desc = json_get_str(j, "error_description") ? xstrdup(json_get_str(j, "error_description")) : NULL;
+    json_free(j);
+}
+
+/* isDeadGrant: RFC 6749 refuses grants with 400 and clients with 401; a declared code proves the grant dead unless
+ * its description is the excepted one (Anthropic's account_on_hold can be appealed) */
+static bool dead_grant(const json_t *rule, int status, const char *code, const char *desc) {
+    if ((status != 400 && status != 401) || !code) return false;
+    bool listed = false;
+    json_t *x;
+    json_arr_foreach(json_get_arr(rule, "codes"), i, x) if (str_eq(json_sv(x), code)) listed = true;
+    const char *except = json_get_str(rule, "exceptDescription");
+    return listed && (!except || !str_eq(desc, except));
+}
+
 int auth_post_token(const json_t *req, const json_t *std_params, const json_t *vars, const http_headers_t *extra,
                     const char *provider, const char *kind, const actx_t *c, int *status, json_t **body_out, char **err) {
+    return auth_post_token_ex(req, std_params, vars, extra, provider, kind, c, NULL, status, body_out, NULL, err);
+}
+
+int auth_post_token_ex(const json_t *req, const json_t *std_params, const json_t *vars, const http_headers_t *extra,
+                       const char *provider, const char *kind, const actx_t *c, const json_t *dead_rule, int *status,
+                       json_t **body_out, auth_refusal_t *refusal, char **err) {
     *body_out = NULL;
     if (status) *status = 0;
+    if (refusal) memset(refusal, 0, sizeof *refusal);
     char *raw_url = auth_resolve_value(json_get(req, "url"), c, err);
     if (!raw_url) {
         if (!*err) *err = xasprintf("%s auth rule has no request url", provider);
@@ -228,6 +260,11 @@ int auth_post_token(const json_t *req, const json_t *std_params, const json_t *v
     json_t *v;
     if (json_get_bool(req, "standard", true)) json_obj_foreach(std_params, i, k, v) if (json_sv(v)) json_set_str(params, k, json_sv(v));
     json_obj_foreach(json_get_obj(req, "params"), i, k, v) {
+        /* numeric params stay numbers in JSON bodies (`expires_in 31536000`) */
+        if (json_is_num(v)) {
+            json_set(params, k, json_clone(v));
+            continue;
+        }
         char *t = auth_template(json_sv(v) ? json_sv(v) : "", vars);
         json_set_str(params, k, t);
         free(t);
@@ -260,6 +297,13 @@ int auth_post_token(const json_t *req, const json_t *std_params, const json_t *v
     if (status) *status = r.status;
     bool ok = r.status >= 200 && r.status < 300;
     if (!ok && !str_eq(kind, "device-auth")) {
+        if (refusal) {
+            char *desc = NULL;
+            oauth_refusal(r.body, &refusal->code, &desc);
+            refusal->status = r.status;
+            refusal->dead = dead_rule && dead_grant(dead_rule, r.status, refusal->code, desc);
+            free(desc);
+        }
         char *ex = excerpt(r.body, 500);
         *err = xasprintf("%s %s failed: %d %s", provider, str_eq(kind, "token-refresh") ? "token refresh" : "token exchange",
                          r.status, ex);
@@ -351,6 +395,10 @@ json_t *auth_map_credentials(const json_t *map, const json_t *body, const char *
         if (s) json_set_str(c, OPTIONAL_FIELDS[i], s);
         free(s);
     }
+    /* credential `refresh-expires-in`: when the grant itself ends */
+    const char *rpath = json_get_str(map, "refreshExpiresIn");
+    json_t *rsecs = rpath ? json_path(body, rpath) : NULL;
+    if (json_is_num(rsecs) && isfinite(rsecs->u.num.d)) json_set_int(c, "refreshExpires", time_add_ms(now_ms(), rsecs->u.num.d * 1000));
     free(access);
     json_free(claims);
     return c;
@@ -1487,7 +1535,39 @@ int auth_api_key_login(const actx_t *c, char **key_out, char **err) {
 /* ---------- refresh (registry/engine/refresh.ts) ---------- */
 
 int auth_refresh_credential(const char *provider, const json_t *d, const json_t *stored, json_t **out, char **err) {
+    return auth_refresh_credential_ex(provider, d, stored, out, NULL, err);
+}
+
+/* isOAuthExpiry (error/flags.ts): the message heuristics for a refresh failure that carries no provider verdict */
+static rx_t *g_oauth_rx[3];
+static pthread_once_t g_oauth_once = PTHREAD_ONCE_INIT;
+
+static void oauth_rx_compile(void) {
+    static const char *const pats[] = {
+        "invalid_grant|invalid_token|unauthorized_client|\\brevoked\\b|refresh[\\s_]?token.*expired",
+        "timeout|network|fetch failed|ECONN(?:REFUSED|RESET)|ETIMEDOUT|ETIMEOUT|ENOTFOUND|ENETUNREACH|EHOSTUNREACH|"
+        "FailedToOpenSocket|EAI_AGAIN|socket hang up|\\b(?:408|425|429|5\\d{2})\\b|rate.?limit|too many requests|temporar|"
+        "unavailable|forbidden|permission_denied|cloudflare|captcha",
+        "\\b401\\b"};
+    for (int i = 0; i < 3; i++) {
+        char *e = NULL;
+        g_oauth_rx[i] = rx_compile(pats[i], i == 2 ? 0 : RX_ICASE, &e);
+        free(e);
+    }
+}
+
+static bool oauth_rx(int i, const char *s) { return g_oauth_rx[i] && rx_is_match(g_oauth_rx[i], s, strlen(s), 0); }
+
+static bool oauth_expiry_text(const char *msg) {
+    if (!msg) return false;
+    pthread_once(&g_oauth_once, oauth_rx_compile);
+    return oauth_rx(0, msg) || (oauth_rx(2, msg) && !oauth_rx(1, msg));
+}
+
+int auth_refresh_credential_ex(const char *provider, const json_t *d, const json_t *stored, json_t **out, bool *definitive,
+                               char **err) {
     *out = NULL;
+    if (definitive) *definitive = false;
     const json_t *rf = json_get_obj(d, "refresh");
     const char *kind = json_get_str(rf, "kind");
     if (str_eq(kind, "hook")) return auth_custom_hook_refresh(json_get_str(rf, "hook"), provider, stored, out, err);
@@ -1535,21 +1615,52 @@ int auth_refresh_credential(const char *provider, const json_t *d, const json_t 
     vset(vars, "redirect_uri", redirect);
     vset(vars, "base", base);
     vset(vars, "auth", authb);
-    vset(vars, "claude_code_sdk_version", "0.60.0");
+    vset(vars, "claude_code_axios_version", "1.15.2"); /* claude-code-fingerprint.ts claudeCodeAxiosVersion */
     /* registry/engine/refresh.ts refreshReasonParam (omp 6425ef0e8d): omc refreshes only an access token nearing
      * expiry (no 401 auth-recovery refresh), so it is always proactive */
     vset(vars, "refresh_reason", "proactive_expiry");
+    /* the refresh rule's `scopes` (Claude Code's refresh set); MCP OAuth repeats the grant's own scope (RFC 6749 §6,
+     * omp's mcp/oauth-flow.ts) */
+    char *scope_t = NULL;
+    if (json_len(json_get_arr(rf, "scopes"))) {
+        sb_t sc = SB_INIT;
+        json_t *x;
+        json_arr_foreach(json_get_arr(rf, "scopes"), i, x) sb_appendf(&sc, "%s%s", i ? " " : "", json_sv(x) ? json_sv(x) : "");
+        scope_t = sb_detach(&sc);
+    } else if (str_starts(provider, "mcp:") && json_get_str(stored, "scope")) {
+        scope_t = str_trim(json_get_str(stored, "scope"));
+        if (!*scope_t) {
+            free(scope_t);
+            scope_t = NULL;
+        }
+    }
     vset(std, "grant_type", "refresh_token");
+    vset(std, "refresh_token", rt);
     vset(std, "client_id", client_id);
     vset(std, "client_secret", client_secret);
-    vset(std, "refresh_token", rt);
+    vset(std, "scope", scope_t);
     vset(std, "organization_id", json_get_str(stored, "activeOrganizationId"));
-    /* MCP OAuth: the grant's scope, repeated (RFC 6749 §6); only MCP credentials map one */
-    const char *scope = json_get_str(stored, "scope");
-    char *scope_t = scope ? str_trim(scope) : NULL;
-    if (scope_t && *scope_t) vset(std, "scope", scope_t);
+    const json_t *dead_rule = json_get_obj(rf, "deadGrant");
+    auth_refusal_t ref;
+    int prc = auth_post_token_ex(json_get_obj(rf, "token"), std, vars, &hh, provider, "token-refresh", &c, dead_rule, NULL,
+                                 &body, &ref, err);
+    if (prc != 0 && scope_t && ref.status == 400 && str_eq(ref.code, "invalid_scope")) {
+        /* a grant issued before a requested scope existed is refused whole; omitting `scope` reissues the ones it holds */
+        free(*err);
+        *err = NULL;
+        free(ref.code);
+        json_del(std, "scope");
+        prc = auth_post_token_ex(json_get_obj(rf, "token"), std, vars, &hh, provider, "token-refresh", &c, dead_rule, NULL,
+                                 &body, &ref, err);
+    }
     free(scope_t);
-    if (auth_post_token(json_get_obj(rf, "token"), std, vars, &hh, provider, "token-refresh", &c, NULL, &body, err) != 0) goto out;
+    if (prc != 0) {
+        /* under a dead-grant policy only its verdict counts; otherwise omp's message heuristics */
+        if (definitive) *definitive = dead_rule ? ref.dead : oauth_expiry_text(*err);
+        free(ref.code);
+        goto out;
+    }
+    free(ref.code);
     const json_t *cmap = json_get_obj(rf, "credential") ? json_get_obj(rf, "credential") : json_get_obj(login, "credential");
     json_t *cred = auth_map_credentials(cmap, body, provider, stored, err);
     if (!cred) goto out;

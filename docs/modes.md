@@ -152,7 +152,10 @@ message box prompts the agent the same way.
 ## Print and JSON (`modes/print.c`)
 
 This ports `print-mode.ts`. It runs the prompt(s) to completion. Text mode prints the final assistant
-text to stdout (notices and `--print-thoughts` thinking go to stderr). JSON mode
+text to stdout; stderr gets `Working...`, `--print-thoughts` thinking, `Retrying (n/max): …` lines, session-store
+failures, a refused prompt's reason, the terminal error line, and only the session notices omp's print mode writes:
+the cost gate's (as is) and a credential sign-out (`Warning: …`, source `auth`, which omc never emits); every other
+notice stays off text mode, as in omp. Notices carry omp's source tag through `app_notice_src`. JSON mode
 (`--mode json`) writes one JSON object per line: first
 `{"type":"session","id",...,"cwd","model"}`, then every agent event in omp's shape
 (`agent_start`, `message_update`, `tool_execution_start`, ..., `agent_end`). Hidden follow-ups

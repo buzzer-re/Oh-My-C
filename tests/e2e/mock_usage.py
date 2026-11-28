@@ -78,9 +78,7 @@ ROUTES_GET = {
              "nextResetTime": epoch(400) * 1000}]}},
     "/api/monitor/usage/model-usage": lambda: {"success": True, "data": {"totalUsage": 12345}},
     "/v2/quotas": lambda: {
-        "rollingFiveHourLimit": {"remaining": 80, "max": 100, "limited": False, "nextTickAt": iso(1), "tickPercent": 0.05},
-        "weeklyTokenLimit": {"remainingCredits": "$12.00", "maxCredits": "$20.00", "percentRemaining": 60, "nextRegenAt": iso(30),
-                             "nextRegenCredits": "$1.00"}},
+        "planWeeklyLimit": {"percentRemaining": 60, "nextRegenAt": iso(30), "nextRegenPercent": 2}},
 }
 
 ROUTES_POST = {

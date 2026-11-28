@@ -48,8 +48,9 @@ static char *refusal_text(double cap) {
     return m;
 }
 
+/* COST_GATE_NOTICE_SOURCE: print mode writes these to stderr as they are */
 static void notice(app_t *a, const char *level, const char *text) {
-    if (a->notice) a->notice(a->notice_ud, level, text);
+    if (a->notice) app_notice_src(a, level, "cost-gate", "%s", text);
     else fprintf(stderr, "%s\n", text);
 }
 
@@ -78,7 +79,7 @@ static bool subagent_before_model_call(void *ud, agent_t *ag) {
     double cap;
     if (!threshold("session.maxCost", &cap) || spent() < cap) return false;
     char *m = refusal_text(cap);
-    if (a->notice) a->notice(a->notice_ud, "error", m);
+    if (a->notice) app_notice_src(a, "error", "cost-gate", "%s", m);
     free(a->cost_refusal); /* executor.ts: the refusal is why the run produced no result */
     a->cost_refusal = m;
     return true;

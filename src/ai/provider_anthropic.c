@@ -2316,7 +2316,7 @@ void anthropic_build_headers(const ai_model_t *m, const ai_stream_opts_t *o, con
                                           !http_headers_get(h, "Authorization"))) {
             http_headers_set(h, "X-Api-Key", api_key ? api_key : "");
         }
-        ai_apply_inference_headers(h, m, o->session_id, true);
+        ai_apply_inference_headers(h, m, o->session_id, o->parent_session_id, AI_PROTO_ANTHROPIC, false);
     }
     free(beta_hdr);
     http_headers_free(&caller);
@@ -2965,6 +2965,10 @@ static json_t *anthropic_stream_once(const ai_model_t *m, const ai_context_t *ct
         }
     }
     anth_thread_turn_free(thread);
+    /* a first-party turn that asked for priority and ran without fast mode says so (disabledFeatures "priority") */
+    bool fast_dropped_now = lo.fast_mode_disabled == fast_dropped || (o->fast_mode_disabled && o->fast_mode_disabled(o->fast_mode_ud, m));
+    if (result && fast_dropped_now && cflag(m, "firstPartyProvider") && str_eq(o->service_tier, "priority"))
+        ai_message_disable_feature(result, "priority");
     free(hk.lane);
     free(env_key);
     return result;

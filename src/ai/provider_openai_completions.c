@@ -4,6 +4,7 @@
  * Port of packages/ai/src/providers/openai-completions.ts + openai-shared.ts (policy subset).
  */
 #include "ai/compat_detect.h"
+#include "ai/provider_google.h"
 #include "ai/provider_openai.h"
 #include "ai/think_heal.h"
 #include "ai/toolschema.h"
@@ -326,7 +327,8 @@ char *oai_base_url(const ai_model_t *m, const char *def) {
 }
 
 void oai_apply_inference_headers(http_headers_t *h, const ai_model_t *m, const ai_stream_opts_t *o) {
-    ai_apply_inference_headers(h, m, !str_empty(o->session_id) ? o->session_id : o->prompt_cache_key, false);
+    ai_apply_inference_headers(h, m, !str_empty(o->session_id) ? o->session_id : o->prompt_cache_key, o->parent_session_id,
+                               AI_PROTO_OPENAI, true);
     /* applySessionHeader: the model's compat.sessionHeader, a header already set wins */
     const char *name = model_compat_str(m, "sessionHeader");
     if (!str_empty(name) && !str_empty(o->session_id) && !http_headers_get(h, name)) http_headers_set(h, name, o->session_id);
@@ -843,7 +845,7 @@ static json_t *convert_tools_cc(const ai_model_t *m, const json_t *over, const j
     bool no_strict = env_truthy("PI_NO_STRICT");
     bool supports = oai_cbool(m, over, "supportsStrictMode", false);
     const char *mode = oai_cstr(m, over, "toolStrictMode", "mixed");
-    bool grammar = str_eq(oai_cstr(m, over, "toolSchemaFlavor", NULL), "grammar");
+    const char *flavor = oai_cstr(m, over, "toolSchemaFlavor", NULL);
     size_t n = json_len(tools);
     json_t **adapted = xcalloc(n ? n : 1, sizeof(json_t *));
     bool all = n > 0;
@@ -881,9 +883,17 @@ static json_t *convert_tools_cc(const ai_model_t *m, const json_t *over, const j
             json_set(fn, "parameters", tool_params(t));
             if (expl_false) json_set_bool(fn, "strict", false);
         }
-        /* grammar-constrained local backends (llama.cpp, LM Studio, vLLM) build a GBNF grammar from the schema and
+        /* applyToolSchemaFlavor: Moonshot/Kimi native hosts validate against the stricter MFJS subset; Gemini behind an
+         * OpenAI-compatible host (GitHub Copilot) takes Google's dialect (a JSON Schema type array 400s the request);
+         * grammar-constrained local backends (llama.cpp, LM Studio, vLLM) build a GBNF grammar from the schema and
          * 400 on a bare boolean subschema (omp sanitizeSchemaForGrammar) */
-        if (grammar) json_set(fn, "parameters", compat_schema_for_grammar(json_get(fn, "parameters")));
+        json_t *fp = json_get(fn, "parameters");
+        json_t *flavored = str_eq(flavor, "moonshot-mfjs") ? moonshot_normalize_schema(fp)
+                           : str_eq(flavor, "google")      ? google_normalize_schema(fp)
+                           : str_eq(flavor, "grammar")     ? compat_schema_for_grammar(fp)
+                                                           : NULL;
+        if (flavored && json_is_obj(flavored)) json_set(fn, "parameters", flavored);
+        else json_free(flavored);
         json_t *w = json_obj();
         json_set_str(w, "type", "function");
         json_set(w, "function", fn);
@@ -1656,6 +1666,7 @@ static json_t *oaic_stream_once(void *self, ai_event_cb cb, void *ud) {
     int status = 0;
     char *err = NULL;
     int rc = ai_sse_post(url, &h, payload, o, oaic_stream_on_sse, st, &status, &err);
+    if (rc != 0 && (status == 408 || status == 429 || status >= 500)) ai_mark_transport_exhausted();
     json_t *msg = oaic_stream_finish(st, rc, err);
     free(err);
     free(payload);

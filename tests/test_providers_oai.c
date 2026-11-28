@@ -7,6 +7,7 @@
 #include <unistd.h>
 
 #include <math.h>
+#include <pthread.h>
 
 static int g_fail = 0, g_checks = 0;
 #define CHECK(c)                                                                  \
@@ -1860,7 +1861,11 @@ static json_t *fake_attempt(void *self, ai_event_cb cb, void *ud) {
     aib_init(&b, f->m, cb, ud);
     aib_start(&b);
     json_t *msg;
-    if (step && step[0] == '!') msg = aib_finish(&b, "error", step + 1);
+    /* "!!": an HTTP error the transport already retried (transportExhaustedMessages) */
+    if (step && step[0] == '!' && step[1] == '!') {
+        ai_mark_transport_exhausted();
+        msg = aib_finish(&b, "error", step + 2);
+    } else if (step && step[0] == '!') msg = aib_finish(&b, "error", step + 1);
     else {
         if (step) aib_text_delta(&b, step, strlen(step));
         msg = aib_finish(&b, "stop", NULL);
@@ -1893,6 +1898,14 @@ static void test_replay_safe(void) {
     msg = ai_replay_safe_stream(fake_attempt, &f, &o, on_ev, &l, true, 1);
     CHECK(f.calls == 2 && l.counts[AI_EV_START] == 1 && l.counts[AI_EV_ERROR] == 1);
     CHECK_STR(json_get_str(msg, "errorMessage"), "503 b");
+    json_free(msg);
+    evlog_free(&l);
+    /* an HTTP 503 the transport exhausted is not replayed; an in-band 503 inside a 200 stream is (omp 7c6642a39d) */
+    const char *s2b[] = {"!!503 service unavailable", "hello"};
+    f = (fake_attempt_t){&t.m, 0, s2b};
+    memset(&l, 0, sizeof l);
+    msg = ai_replay_safe_stream(fake_attempt, &f, &o, on_ev, &l, true, 1);
+    CHECK(f.calls == 1 && l.counts[AI_EV_ERROR] == 1);
     json_free(msg);
     evlog_free(&l);
     /* terminal 4xx errors are never replayed */
@@ -1973,7 +1986,208 @@ static void test_codex_routing_order(void) {
     json_free(b);
 }
 
+/* applyToolSchemaFlavor (omp b0e156fe54): Copilot Gemini takes Google's dialect, Moonshot/Kimi hosts MFJS */
+static void test_tool_schema_flavors(void) {
+    const char *tool = "[{\"name\":\"t\",\"description\":\"d\",\"parameters\":{\"type\":\"object\",\"properties\":{"
+                       "\"v\":{\"type\":[\"string\",\"array\"],\"items\":{\"type\":\"string\"},\"minLength\":2},"
+                       "\"k\":{\"oneOf\":[{\"const\":\"a\"},{\"const\":\"b\"}]},"
+                       "\"u\":{\"oneOf\":[{\"type\":\"string\"},{\"type\":\"number\"}]},"
+                       "\"n\":{\"type\":[\"integer\",\"null\"],\"title\":\"N\",\"default\":3},"
+                       "\"x\":{\"enum\":[1,{\"a\":1}]},"
+                       "\"c\":{\"const\":7},"
+                       "\"no\":{\"not\":{\"enum\":[1,2]}}},\"required\":[\"v\"]}}]";
+    json_t *msgs = J("[{\"role\":\"user\",\"content\":\"hi\"}]");
+    json_t *tools = J(tool);
+    ai_context_t ctx = {.messages = msgs, .tools = tools};
+    ai_stream_opts_t o;
+    ai_stream_opts_init(&o);
+
+    tmodel_t g;
+    model_init(&g, "{\"id\":\"gemini-3.1-pro-preview\",\"api\":\"openai-completions\",\"provider\":\"github-copilot\","
+                   "\"maxTokens\":8192,\"compat\":{\"toolSchemaFlavor\":\"google\",\"supportsStrictMode\":false}}");
+    json_t *p = oaic_build_request(&g.m, &ctx, &o);
+    json_t *props = json_get_obj(json_get_obj(json_get_obj(json_at(json_get(p, "tools"), 0), "function"), "parameters"),
+                                 "properties");
+    json_t *v = json_get_obj(props, "v");
+    CHECK(json_get(v, "type") == NULL);
+    CHECK(json_len(json_get(v, "anyOf")) == 2);
+    CHECK_STR(json_get_str(json_at(json_get(v, "anyOf"), 1), "type"), "array");
+    CHECK(json_get_bool(json_get_obj(props, "n"), "nullable", false));
+    CHECK_STR(json_get_str(json_get_obj(props, "n"), "type"), "integer");
+    CHECK(json_get(json_get_obj(props, "no"), "not") == NULL); /* a non-string enum under `not` is unrepresentable */
+    CHECK(json_get(json_get_obj(props, "c"), "enum") == NULL);  /* Google enums are strings only */
+    json_free(p);
+    json_free(g.raw);
+
+    tmodel_t k;
+    model_init(&k, "{\"id\":\"kimi-k3\",\"api\":\"openai-completions\",\"provider\":\"moonshot\","
+                   "\"maxTokens\":8192,\"compat\":{\"toolSchemaFlavor\":\"moonshot-mfjs\",\"supportsStrictMode\":false}}");
+    p = oaic_build_request(&k.m, &ctx, &o);
+    json_t *params = json_get_obj(json_get_obj(json_at(json_get(p, "tools"), 0), "function"), "parameters");
+    props = json_get_obj(params, "properties");
+    CHECK(json_get(params, "propertyOrdering") == NULL);
+    v = json_get_obj(props, "v");
+    CHECK(json_len(json_get(v, "anyOf")) == 2);
+    CHECK(json_get(json_at(json_get(v, "anyOf"), 0), "minLength") == NULL);
+    CHECK_STR(json_get_str(json_at(json_get(v, "anyOf"), 0), "description"), "{minLength: 2}");
+    json_t *kk = json_get_obj(props, "k");
+    CHECK_STR(json_get_str(kk, "type"), "string");
+    CHECK(json_len(json_get(kk, "enum")) == 2 && json_get(kk, "oneOf") == NULL);
+    json_t *u = json_get_obj(props, "u");
+    CHECK(json_get(u, "oneOf") == NULL && json_len(json_get(u, "anyOf")) == 2);
+    json_t *n = json_get_obj(props, "n");
+    CHECK_STR(json_get_str(n, "type"), "integer");
+    CHECK(json_get(n, "nullable") == NULL && json_get(n, "title") == NULL);
+    CHECK(json_get_int(n, "default", 0) == 3);
+    CHECK(json_get(json_get_obj(props, "x"), "enum") == NULL);
+    json_t *c = json_get_obj(props, "c");
+    CHECK_STR(json_get_str(c, "type"), "number");
+    CHECK(json_len(json_get(c, "enum")) == 1);
+    CHECK(json_get(json_get_obj(props, "no"), "not") == NULL);
+    json_free(p);
+    json_free(k.raw);
+    json_free(msgs);
+    json_free(tools);
+}
+
+/* applyInferenceHeaders (omp 71ac07b36a, 4baa65de2c): `x-session-id` for hosts without their own session header (side
+ * requests route by the parent), hyphenated OpenAI ids, OpenCode's session by the parent conversation */
+static void test_inference_session_headers(void) {
+    tmodel_t t;
+    model_init(&t, "{\"id\":\"m\",\"api\":\"openai-completions\",\"provider\":\"bifrost\",\"compat\":{}}");
+    ai_stream_opts_t o = {.session_id = "side-1", .parent_session_id = "main-1"};
+    http_headers_t h = {0};
+    oai_apply_inference_headers(&h, &t.m, &o);
+    CHECK_STR(http_headers_get(&h, "x-session-id"), "main-1");
+    CHECK(!http_headers_get(&h, "session-id") && !http_headers_get(&h, "x-opencode-session"));
+    http_headers_free(&h);
+    http_headers_set(&h, "x-session-id", "caller"); /* a caller-set value wins */
+    oai_apply_inference_headers(&h, &t.m, &o);
+    CHECK_STR(http_headers_get(&h, "x-session-id"), "caller");
+    http_headers_free(&h);
+    json_free(t.raw);
+    /* a host with its own session header gets only that */
+    model_init(&t, "{\"id\":\"m\",\"api\":\"openai-completions\",\"provider\":\"x\",\"compat\":{\"sessionHeader\":\"x-sess\"}}");
+    o.parent_session_id = NULL;
+    oai_apply_inference_headers(&h, &t.m, &o);
+    CHECK(!http_headers_get(&h, "x-session-id"));
+    CHECK_STR(http_headers_get(&h, "x-sess"), "side-1");
+    http_headers_free(&h);
+    json_free(t.raw);
+    model_init(&t, "{\"id\":\"gpt\",\"api\":\"openai-responses\",\"provider\":\"openai\",\"compat\":{}}");
+    oai_apply_inference_headers(&h, &t.m, &o);
+    CHECK_STR(http_headers_get(&h, "session-id"), "side-1");
+    CHECK_STR(http_headers_get(&h, "thread-id"), "side-1");
+    CHECK_STR(http_headers_get(&h, "x-client-request-id"), "side-1");
+    CHECK(!http_headers_get(&h, "session_id") && !http_headers_get(&h, "x-session-id"));
+    http_headers_free(&h);
+    json_free(t.raw);
+    model_init(&t, "{\"id\":\"k\",\"api\":\"openai-completions\",\"provider\":\"opencode-go\",\"compat\":{}}");
+    o.parent_session_id = "main-1";
+    oai_apply_inference_headers(&h, &t.m, &o);
+    CHECK_STR(http_headers_get(&h, "x-opencode-session"), "main-1");
+    CHECK(!http_headers_get(&h, "x-session-id"));
+    http_headers_free(&h);
+    json_free(t.raw);
+    /* Anthropic protocol: Claude Code's header, plus x-session-id except on first-party Anthropic */
+    model_init(&t, "{\"id\":\"c\",\"api\":\"anthropic-messages\",\"provider\":\"proxy\"}");
+    ai_apply_inference_headers(&h, &t.m, "s", NULL, AI_PROTO_ANTHROPIC, false);
+    CHECK_STR(http_headers_get(&h, "X-Claude-Code-Session-Id"), "s");
+    CHECK_STR(http_headers_get(&h, "x-session-id"), "s");
+    http_headers_free(&h);
+    json_free(t.raw);
+    model_init(&t, "{\"id\":\"c\",\"api\":\"anthropic-messages\",\"provider\":\"anthropic\"}");
+    ai_apply_inference_headers(&h, &t.m, "s", NULL, AI_PROTO_ANTHROPIC, false);
+    CHECK(!http_headers_get(&h, "x-session-id"));
+    http_headers_free(&h);
+    json_free(t.raw);
+}
+
+/* omp 8333b958b9: a replayed reasoning item with OpenRouter's `format` tag keeps its id, format and signature */
+static void test_openrouter_reasoning_replay(void) {
+    tmodel_t t;
+    model_init(&t, "{\"id\":\"google/gemini-3.1-pro\",\"api\":\"openai-responses\",\"provider\":\"openrouter\","
+                   "\"baseUrl\":\"https://openrouter.ai/api/v1\",\"compat\":{\"isOpenRouterHost\":true}}");
+    json_t *msgs = J("[{\"role\":\"user\",\"content\":\"s\",\"providerPayload\":{\"type\":\"openaiResponsesHistory\","
+                     "\"provider\":\"openrouter\",\"items\":["
+                     "{\"type\":\"reasoning\",\"id\":\"call_9\",\"format\":\"google-gemini-v1\",\"signature\":\"sig\","
+                     "\"summary\":[],\"encrypted_content\":\"blob\"},"
+                     "{\"type\":\"reasoning\",\"id\":\"rs_2\",\"summary\":[]}]}},"
+                     "{\"role\":\"user\",\"content\":\"next\"}]");
+    ai_context_t ctx = {.messages = msgs};
+    json_t *in = oair_convert_input(&t.m, &ctx, 0);
+    char *d = json_dump(in, 0);
+    CHECK(strstr(d, "{\"type\":\"reasoning\",\"id\":\"call_9\",\"summary\":[],\"encrypted_content\":\"blob\","
+                    "\"format\":\"google-gemini-v1\",\"signature\":\"sig\"}") != NULL);
+    CHECK(strstr(d, "{\"type\":\"reasoning\",\"summary\":[]}") != NULL); /* no format tag: the id still goes */
+    free(d);
+    json_free(in);
+    json_free(msgs);
+    json_free(t.raw);
+}
+
+/* omp 483bfd4899: providers.maxInFlightRequests bounds this process; a waiter starts the moment a slot frees */
+typedef struct {
+    tmodel_t *t;
+    json_t *lim;
+    volatile sig_atomic_t cancel;
+    int64_t started, ended;
+    json_t *msg;
+} slot_run_t;
+
+static json_t *slow_fn(const ai_model_t *m, const ai_context_t *ctx, const ai_stream_opts_t *o, ai_event_cb cb, void *ud) {
+    (void)ctx, (void)o, (void)cb, (void)ud;
+    sleep_ms(300);
+    return ai_error_message(m, "stop", NULL);
+}
+
+static void *slot_thread(void *arg) {
+    slot_run_t *r = arg;
+    ai_stream_opts_t o;
+    ai_stream_opts_init(&o);
+    o.max_in_flight = r->lim;
+    o.cancel = &r->cancel;
+    o.first_event_timeout_ms = 0;
+    o.idle_timeout_ms = 0;
+    ai_context_t ctx = {0};
+    r->started = mono_ms();
+    r->msg = ai_stream_guarded(slow_fn, &r->t->m, &ctx, &o, NULL, NULL);
+    r->ended = mono_ms();
+    return NULL;
+}
+
+static void test_in_flight_slots(void) {
+    tmodel_t t;
+    model_init(&t, "{\"id\":\"m\",\"api\":\"x-test\",\"provider\":\"slotted\",\"compat\":{}}");
+    json_t *lim = J("{\"slotted\":1}");
+    slot_run_t a = {.t = &t, .lim = lim}, b = {.t = &t, .lim = lim}, c = {.t = &t, .lim = lim};
+    pthread_t ta, tb, tc;
+    int64_t t0 = mono_ms();
+    pthread_create(&ta, NULL, slot_thread, &a);
+    sleep_ms(50);
+    pthread_create(&tb, NULL, slot_thread, &b);
+    pthread_create(&tc, NULL, slot_thread, &c);
+    sleep_ms(100);
+    c.cancel = 1; /* a waiter cancelled before its turn ends aborted, without a slot */
+    pthread_join(ta, NULL);
+    pthread_join(tb, NULL);
+    pthread_join(tc, NULL);
+    CHECK(b.ended - t0 >= 550 && b.ended - a.ended >= 250); /* b ran after a released, not alongside it */
+    CHECK(b.ended - a.ended < 450);                         /* and at once, without polling for a slot */
+    CHECK_STR(json_get_str(c.msg, "stopReason"), "aborted");
+    CHECK(c.ended - t0 < 300);
+    json_free(a.msg);
+    json_free(b.msg);
+    json_free(c.msg);
+    json_free(lim);
+    json_free(t.raw);
+}
+
 int main(void) {
+    test_in_flight_slots();
+    test_openrouter_reasoning_replay();
+    test_inference_session_headers();
+    test_tool_schema_flavors();
     test_codex_routing_order();
     test_codex_client_version();
     test_prompt_cache_session_header();

@@ -795,6 +795,77 @@ out:
     return rc;
 }
 
+/* registry/oauth/otari.ts loginOtari: hosted workspaces are region-local (US or EU) and their keys only authenticate
+ * there, so the region (or a self-hosted API root) comes before the key. OTARI_BASE_URL, when set, skips the prompt and
+ * is not stored, so requests keep reading it live; a region or URL picked here is stored with the key. */
+#define OTARI_US_BASE_URL "https://api.otari.ai/api/v1"
+#define OTARI_EU_BASE_URL "https://eu.api.otari.ai/api/v1"
+
+static int otari_login(const actx_t *c, alogin_t *out, char **err) {
+    const char *ev = env_get("OTARI_BASE_URL");
+    char *env_base = ev ? strip_trailing(str_trim(ev)) : NULL;
+    if (env_base && !*env_base) {
+        free(env_base);
+        env_base = NULL;
+    }
+    char *base = env_base ? xstrdup(env_base) : NULL;
+    if (!base) {
+        char *ch = actx_prompt(c, "Select Otari region: 1=US (default), 2=EU, 3=Custom (self-hosted) \xe2\x80\x94 enter 1, 2, or 3",
+                               "1", false, err);
+        if (!ch) return -1;
+        char *choice = str_trim(ch);
+        free(ch);
+        if (str_eq(choice, "2")) {
+            base = xstrdup(OTARI_EU_BASE_URL);
+        } else if (str_eq(choice, "3")) {
+            char *cu = actx_prompt(c, "Enter your Otari API root, including its prefix", "https://host.example.com/api/v1", false, err);
+            if (!cu) {
+                free(choice);
+                return -1;
+            }
+            base = strip_trailing(str_trim(cu));
+            free(cu);
+            if (!*base) {
+                *err = xstrdup("Custom URL is required for option 3");
+                free(base);
+                free(choice);
+                return -1;
+            }
+        } else {
+            base = xstrdup(OTARI_US_BASE_URL);
+        }
+        free(choice);
+    }
+    actx_auth(c, "https://app.otari.ai/settings/api-keys", NULL,
+              "Create a workspace API key in Otari (Settings \xe2\x86\x92 API keys) and paste it here");
+    char *key = ask_key(c, "Paste your Otari workspace API key", "tk_...", err);
+    int rc = -1;
+    if (key) {
+        /* key-protected (401 without a key and with a bad one): the probe validates it in its own region, billing nothing */
+        actx_progress(c, "Validating API key...");
+        char *mu = xasprintf("%s/models", base);
+        int st = 0;
+        rc = auth_validate_models("Otari", key, mu, NULL, c, &st, err);
+        free(mu);
+    }
+    if (rc == 0) {
+        /* serializeOtariCredential: a US (or env-driven) login stays a plain key */
+        if (env_base || str_eq(base, OTARI_US_BASE_URL)) {
+            out->api_key = xstrdup(key);
+        } else {
+            json_t *p = json_obj();
+            json_set_str(p, "token", key);
+            json_set_str(p, "baseUrl", base);
+            out->api_key = json_dump(p, 0);
+            json_free(p);
+        }
+    }
+    free(key);
+    free(base);
+    free(env_base);
+    return rc;
+}
+
 static const json_t *auth_descriptor(const char *id) {
     json_t *d;
     json_arr_foreach(catalog_auth_providers(), i, d) if (str_eq(json_get_str(d, "id"), id)) return d;
@@ -1878,6 +1949,7 @@ int auth_custom_hook_login(const actx_t *c, const char *hook, alogin_t *out, cha
     if (str_eq(hook, "cloudflare-workers-ai")) return cloudflare_login(c, false, out, err);
     if (str_eq(hook, "snowflake")) return snowflake_login(c, out, err);
     if (str_eq(hook, "kilo")) return kilo_login(c, out, err);
+    if (str_eq(hook, "otari")) return otari_login(c, out, err);
     if (str_eq(hook, "mistral-vibe-sign-in")) return mistral_vibe_login(c, out, err);
     if (str_eq(hook, "devin-cli")) return devin_cli_login(out, err);
     if (str_eq(hook, "devin-windsurf")) return devin_windsurf_login(c, out, err);

@@ -54,6 +54,14 @@ followed by its result, text and thinking on the first call and without the turn
   afterwards. A resolved record is complete, so the per-API catalog defaults do not fill its unset keys; a custom
   model's context window has no inferred tiers. Legacy `thinking.minLevel`/`maxLevel`/`levels` become `efforts`. An
   `anthropic-messages` custom model without a provider `auth` is `isOAuth`: the cloaked Claude Code request shape.
+- Session headers (`ai_apply_inference_headers`, omp applyInferenceHeaders): Anthropic-protocol requests carry
+  `X-Claude-Code-Session-Id`, first-party OpenAI `session-id` / `thread-id` / `x-client-request-id`, OpenCode
+  `x-opencode-session`; every other OpenAI- or Anthropic-protocol host without its own session header (compat
+  `sessionHeader` / `promptCacheSessionHeader`) also gets `x-session-id`. Side requests (`/btw`, recaps, other
+  ephemeral turns) route OpenCode's and the generic header by the parent session (`parent_session_id`).
+- Tool schema dialects (compat `toolSchemaFlavor`, omp applyToolSchemaFlavor): chat completions rewrites each tool's
+  parameters into `moonshot-mfjs` (Moonshot/Kimi hosts: `moonshot_normalize_schema`, also on the Responses route after
+  its sanitizer), `google` (Gemini behind GitHub Copilot: `google_normalize_schema`) or `grammar` (local backends).
 - `catalog_resolve(pattern)` accepts `provider/id`, a bare id or a fuzzy substring.
 - Context-window tiers (omp `model-registry.ts #applyContextWindowPolicies`): every row has a standard
   window (a premium long-context price tier, `cost.longContext.inputThreshold`, caps it unless
@@ -119,10 +127,10 @@ ladder stripped). `ai_stream_dispatch()` (omp `streamSimpleDispatch`) then:
   `streamFirstEventTimeoutMs`, else 900 s (15 minutes since omp 19.1.0); the first-event budget never undercuts the idle one.
   Cloud Code Assist keeps its own first-event watchdog (it fails over between endpoints); Cursor and
   GitLab Duo have none. The byte-level HTTP read timeout is widened so it never fires first.
-- **In-flight caps** (`providers.maxInFlightRequests`, `{provider: n}`): a request holds one of `n`
-  slot files under `<config root>/run/provider-inflight/<sha256(provider)>/` with `flock`, so the cap
-  is shared by every local omc process with that config root; a lock dies with its process (omp uses
-  heartbeat lease directories for the same contract).
+- **In-flight caps** (`providers.maxInFlightRequests`, `{provider: n}`): each process runs at most `n` requests to
+  the provider; the rest wait in arrival order and start the moment a slot frees (a waiter with a higher limit passes
+  one with a lower; a cancelled waiter ends aborted). omp shares the cap across processes only through its daemon's
+  slot broker, which omc does not have.
 
 `ai_complete()` is the non-streaming wrapper used for one-shot side requests: titles, compaction
 summaries, judges, the advisor and memory extraction.
@@ -347,9 +355,13 @@ transport layer turns them into the request shape. It ports the registry `prepar
 2. `<agent dir>/auth.json` (mode 0600, atomic rewrite):
    - `{type:"api_key", key}`, where `key` may be a literal, an env var name, or `!command` whose
      stdout is the key;
-   - `{type:"oauth", access, refresh, expires, descriptor, ...}`, refreshed 60 s before expiry
-     using the stored descriptor's refresh rule. Structured descriptors (`apiKeyFormat:
-     structured`) yield a JSON key for the transport layer.
+   - `{type:"oauth", access, refresh, expires, descriptor, ...}`, refreshed 60 s before expiry (the rule's
+     `windowMs` when set: Anthropic renews 5 minutes ahead, as Claude Code does) using the stored descriptor's refresh
+     rule: its `scopes` are requested (a 400 `invalid_scope` retries once without), a `deadGrant` rule decides whether
+     a refusal proves the grant dead, and a failure that does not keeps the unexpired token in service and holds the
+     exchange back 10 s. `refresh_token_expires_in` lands in `refreshExpires`, which a refresh can only bring forward.
+     Anthropic's 1-year login (`anthropic-long-lived`, stored as `anthropic`) never refreshes. Structured descriptors
+     (`apiKeyFormat: structured`) yield a JSON key for the transport layer.
 3. environment variables named by the catalog's `envVars` for the provider (`ai_env_api_key`).
 
 A provider its auth rule pauses (`disabled "<reason>"`, at v18.22.0 Google Antigravity;
@@ -398,8 +410,10 @@ There are two levels:
    - OpenAI chat completions / Responses / Azure (`postOpenAIStream` → pi-utils `fetchWithRetry`): 6 attempts at
      500 ms·2ⁿ for network errors and 408/429/5xx; a LiteLLM concurrency-admission 429 (`rate_limit_type:
      max_parallel_requests`) fails at once. Chat completions then retries one replay-safe provider error after
-     500 ms (another 6 attempts) unless `max_http_attempts` (omp `maxHttpAttempts`; memory requests use 3) is set;
-     Azure Responses also gets that one retry. So a plain 503 costs 12 requests / ~31.5 s per turn attempt.
+     500 ms (another 6 attempts) unless `max_http_attempts` (omp `maxHttpAttempts`; memory requests use 3) is set,
+     but never an HTTP 408/429/5xx the transport already retried or declined (`x-should-retry: false`): only errors
+     inside a 200 stream get it (omp 7c6642a39d); Azure Responses gets that one retry for every error. So a plain
+     503 costs 6 requests per turn attempt.
    - Anthropic (anthropic.ts provider loop, client retries pinned to 0): 10 retries of provider-retryable errors
      (`isProviderRetryableError`: 408/429/5xx and transient wording, never usage limits or other 4xx) after
      min(0.5 s·2ⁿ, 8 s) with up to 25% jitter; a header retry-after wins when longer, one above `retry.maxDelayMs`
@@ -489,7 +503,13 @@ request itself or fail it at once. Anthropic uses it for:
 
 - **Fast-mode fallback** (omp `anthropic-state.ts`): a 400 rejecting `speed` or a 429 fast-mode
   entitlement error before any content drops `speed` + the fast-mode beta, resends once, and remembers
-  the endpoint+model for the session (the `/fast` badge then goes away); `/fast on` re-arms it.
+  the endpoint+model for the session (the `/fast` badge then goes away); `/fast on` re-arms it. The turn carries
+  `disabledFeatures: ["priority"]`, and the session records the refusal against the credential (omp
+  `markServiceTierUnavailable`; omc has one credential per provider, so per provider, tier and model, in this process,
+  for 30 minutes): `/fast` stays on, the latch is cleared, and later turns run at standard speed with
+  `disabledFeatures: ["service-tier"]` (one "No available account offers the selected service tier…" notice per
+  transition, badge off) until the refusal expires or `/fast` re-arms it. A refusal already on record turns `/fast`
+  off ("Priority/fast mode rejected for this model…").
 - **Strict tools** (omp `buildAnthropicToolSchemaPlans`): the allowlisted tools (`edit`, `find`, `python`, `yield`,
   at most 20, 24 optional and 16 union parameters in all) whose schema has no `oneOf`/`allOf`/`$ref`/
   `patternProperties`/`propertyNames` and only closed objects go out with `strict: true` and the strict form of

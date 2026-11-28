@@ -229,6 +229,7 @@ typedef struct {
     bool prewarm;
     const char *session_id;      /* prompt-cache key / affinity */
     const char *prompt_cache_key; /* prompt_cache_key when it differs from session_id (side requests); NULL = session_id */
+    const char *parent_session_id; /* the conversation a side request branches from (omp parentSessionId) */
     const char *cache_retention; /* "none" | "short" | "long" (NULL => short) */
     json_t *headers;             /* object of extra headers (borrowed) */
     json_t *tool_choice;         /* "auto" | "none" | "required" | {type:"tool",name} (borrowed) */
@@ -265,6 +266,9 @@ typedef struct {
      * (anthropic-state.ts fastModeDisabled); both may be NULL */
     bool (*fast_mode_disabled)(void *ud, const ai_model_t *m);
     void (*on_fast_mode_unsupported)(void *ud, const ai_model_t *m);
+    /* the credential serving `m` was refused `tier` (omp's service-tier blocks): the request runs at standard speed and
+     * the message is tagged disabledFeatures "service-tier"; may be NULL */
+    bool (*service_tier_refused)(void *ud, const ai_model_t *m, const char *tier);
     void *fast_mode_ud;
     /* Anthropic subscription slow mode (anthropic_slow.h; borrowed, may be NULL) */
     const struct anthropic_slow_hooks *slow_hooks;
@@ -336,6 +340,8 @@ json_t *ai_stream_guarded(ai_stream_fn fn, const ai_model_t *m, const ai_context
 /* process default for providers.maxInFlightRequests (borrowed; NULL clears) */
 void ai_set_max_in_flight(const json_t *limits);
 /* Non-streaming convenience: returns the final message. */
+/* append `feature` to the message's disabledFeatures (once): what the turn ran without ("priority", "service-tier") */
+void ai_message_disable_feature(json_t *msg, const char *feature);
 json_t *ai_complete(const ai_model_t *model, const ai_context_t *ctx, const ai_stream_opts_t *opts);
 /* Concatenate text blocks of an assistant message (owned). */
 char *ai_message_text(const json_t *msg);
@@ -430,6 +436,10 @@ json_t *ai_replay_safe_stream_ex(ai_attempt_fn once, void *self, const ai_stream
                                  const bool *retry_empty, int max_error_retries);
 /* ai_replay_safe_stream_ex plus a provider hook: when it returns true for an attempt's message (nothing meaningful
  * streamed), the attempt is dropped and retried at once (the hook updates `self` for the rebuilt request) */
+/* Called by an attempt whose transport gave up on (or declined to retry) a transient HTTP status (408, 429, 5xx):
+ * the replay skips that error, since a replay would multiply the transport's budget. In-band errors inside a 200
+ * stream are not marked and keep their replay (omp transportExhaustedMessages). */
+void ai_mark_transport_exhausted(void);
 json_t *ai_replay_safe_stream_hook(ai_attempt_fn once, void *self, const ai_stream_opts_t *o, ai_event_cb cb, void *ud,
                                    const bool *retry_empty, int max_error_retries,
                                    bool (*rebuild)(void *self, const json_t *msg));
@@ -471,9 +481,12 @@ int ai_stream_post_ex(const char *url, http_headers_t *headers, const char *body
 char *ai_rewrite_url(const char *url);
 /* Extract a human-readable error from a provider error body. Owned. */
 char *ai_extract_error(int status, const char *body);
-/* inference-headers.ts applyInferenceHeaders: gateway attribution and the conversation id under the protocol's and
- * host's own header (protocol anthropic or openai) */
-void ai_apply_inference_headers(http_headers_t *h, const ai_model_t *m, const char *session_id, bool anthropic);
+typedef enum { AI_PROTO_OPENAI, AI_PROTO_ANTHROPIC, AI_PROTO_GOOGLE } ai_protocol_t;
+/* applyInferenceHeaders: vercel attribution, the protocol's session headers, the generic `x-session-id` (routed by
+ * the parent session for side requests) unless the host has its own (`compat_headers`: the model's compat
+ * sessionHeader / promptCacheSessionHeader count), OpenCode's User-Agent and `x-opencode-session` */
+void ai_apply_inference_headers(http_headers_t *h, const ai_model_t *m, const char *session_id,
+                                const char *parent_session_id, ai_protocol_t protocol, bool compat_headers);
 /* text plus the retry-after hint and dump line the transport appended to its error err: for a provider whose own wording
  * wraps the failed response. Owned. */
 char *ai_rewrap_http_error(const char *text, const char *err);

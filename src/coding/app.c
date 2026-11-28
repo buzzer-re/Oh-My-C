@@ -137,6 +137,23 @@ static void notice(app_t *a, const char *level, const char *fmt, ...) {
     free(s);
 }
 
+static __thread const char *tl_notice_source;
+
+const char *app_notice_source(void) { return tl_notice_source; }
+
+void app_notice_src(app_t *a, const char *level, const char *source, const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    char *s = xvasprintf(fmt, ap);
+    va_end(ap);
+    LOGI("[%s] %s", level, s);
+    const char *prev = tl_notice_source;
+    tl_notice_source = source;
+    if (a->notice) a->notice(a->notice_ud, level, s);
+    tl_notice_source = prev;
+    free(s);
+}
+
 void app_notice(app_t *a, const char *level, const char *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
@@ -401,6 +418,7 @@ static void on_agent_event(void *ud, const agent_event_t *ev) {
         cachewarm_on_response(a->warmer, ev->message);
         /* completedAt: local completion time stamped by the session at message_end (persisted with the message) */
         if (ev->message) json_set_int((json_t *)ev->message, "completedAt", now_ms());
+        app_settle_service_tier(a, ev->message);
         const char *stop = json_get_str(ev->message, "stopReason");
         if (!str_eq(stop, "error") && !str_eq(stop, "aborted")) {
             if (a->retry_saga > 0) { /* closeRetrySaga success */
@@ -2582,6 +2600,7 @@ void app_free(app_t *a) {
     dcr_free(a->dcr_side);
     json_free(a->job_batch);
     json_free(a->fast_disabled);
+    json_free(a->tier_refused);
     free(a->slow_lane);
     pthread_mutex_destroy(&a->tier_mu);
     strvec_free(&a->provider_states);
@@ -3130,6 +3149,7 @@ json_t *app_ephemeral_turn(app_t *a, const app_ephemeral_t *e, char **reply, cha
     o.provider_session_state = !per_call_message;
     o.metadata = (json_t *)app_session_metadata(a, model->provider);
     o.prompt_cache_key = main_sid;
+    o.parent_session_id = main_sid; /* request controls and OpenCode / generic session routing follow the parent */
     o.reasoning = model_clamp_effort(model, a->thinking);
     /* budget-thinking transports can raise explicit caps to make room for their default thinking budget */
     o.disable_reasoning = a->thinking == EFFORT_OFF || (e->max_tokens > 0 && budget_thinking(model));

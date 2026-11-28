@@ -681,6 +681,11 @@ json_t *ai_replay_safe_stream_ex(ai_attempt_fn once, void *self, const ai_stream
     return ai_replay_safe_stream_hook(once, self, o, cb, ud, retry_empty, max_error_retries, NULL);
 }
 
+/* transportExhaustedMessages: the current attempt's error carries a transient HTTP status the transport owned */
+static __thread bool tl_transport_exhausted;
+
+void ai_mark_transport_exhausted(void) { tl_transport_exhausted = true; }
+
 json_t *ai_replay_safe_stream_hook(ai_attempt_fn once, void *self, const ai_stream_opts_t *o, ai_event_cb cb, void *ud,
                                    const bool *retry_empty, int max_error_retries,
                                    bool (*rebuild)(void *self, const json_t *msg)) {
@@ -688,7 +693,10 @@ json_t *ai_replay_safe_stream_hook(ai_attempt_fn once, void *self, const ai_stre
     int empty_retries = 0, error_retries = 0;
     for (;;) {
         r.committed = o && o->accept_empty_response;
+        tl_transport_exhausted = false;
         json_t *msg = once(self, replay_cb, &r);
+        bool exhausted = tl_transport_exhausted;
+        tl_transport_exhausted = false;
         const char *stop = json_get_str(msg, "stopReason");
         const char *errmsg = json_get_str(msg, "errorMessage");
         const char *sd = json_get_str(json_get(msg, "stopDetails"), "type");
@@ -707,7 +715,7 @@ json_t *ai_replay_safe_stream_hook(ai_attempt_fn once, void *self, const ai_stre
             delay = (int64_t)REPLAY_BASE_DELAY_MS << empty_retries;
             empty_retries++;
         } else if (max_error_retries > 0 && !r.committed && str_eq(stop, "error") && errmsg &&
-                   error_retries < max_error_retries &&
+                   error_retries < max_error_retries && !exhausted &&
                    ai_provider_retryable_error(errmsg, (int)json_get_int(msg, "errorStatus", 0))) {
             delay = (int64_t)REPLAY_BASE_DELAY_MS << error_retries;
             error_retries++;

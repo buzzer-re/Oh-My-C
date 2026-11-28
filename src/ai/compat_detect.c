@@ -948,7 +948,7 @@ static json_t *chat_compat(const char *provider, const char *backend, const char
     json_set_str(c, "reasoningDisableMode", venice ? "venice-disable-thinking" : disable_mode_for(fmt));
     json_set_bool(c, "omitReasoningEffort", false);
     json_set_bool(c, "includeEncryptedReasoning", true);
-    json_set_bool(c, "filterReasoningHistory", openrouter && anthropic_model);
+    json_set_bool(c, "filterReasoningHistory", false);
     if (preserved_kimi) json_set_str(c, "thinkingKeep", "all");
     json_set_str(c, "reasoningContentField", "reasoning_content");
     json_set_bool(c, "requiresReasoningContentForToolCalls",
@@ -1097,7 +1097,7 @@ static json_t *responses_compat(const char *provider, const char *backend, const
     json_set_str(c, "reasoningDisableMode", disable_mode_for(fmt));
     json_set_bool(c, "omitReasoningEffort", false);
     json_set_bool(c, "includeEncryptedReasoning", true);
-    json_set_bool(c, "filterReasoningHistory", openrouter && anthropic_model);
+    json_set_bool(c, "filterReasoningHistory", false);
     json_set_bool(c, "disableReasoningOnForcedToolChoice", kimi);
     json_set_bool(c, "disableReasoningOnToolChoice", ds_family && reasoning && !openrouter);
     json_set_bool(c, "disableReasoningWithTools", false);

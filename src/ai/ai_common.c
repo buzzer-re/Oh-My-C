@@ -481,9 +481,15 @@ json_t *ai_stream_dispatch(const ai_model_t *model, const ai_context_t *ctx, con
         opts = &def;
     }
     ai_stream_opts_t tiered;
+    bool withheld_tier = false;
     if (opts->has_service_tiers) { /* effectiveServiceTier(model): the entry for this model's family */
         tiered = *opts;
         tiered.service_tier = ai_resolve_model_service_tier(&opts->service_tiers, model);
+        /* a credential known not to offer the requested tier serves at standard speed (stream.ts withheldTier) */
+        if (tiered.service_tier && opts->service_tier_refused && opts->service_tier_refused(opts->fast_mode_ud, model, tiered.service_tier)) {
+            tiered.service_tier = NULL;
+            withheld_tier = true;
+        }
         opts = &tiered;
     }
     ai_stream_opts_t mandatory;
@@ -534,7 +540,18 @@ json_t *ai_stream_dispatch(const ai_model_t *model, const ai_context_t *ctx, con
     g_req_status = 0;
     ai_transport_finish(&t, r);
     ai_transport_free(&t);
+    if (withheld_tier && r) ai_message_disable_feature(r, "service-tier");
     return r;
+}
+
+void ai_message_disable_feature(json_t *msg, const char *feature) {
+    json_t *arr = json_get_arr(msg, "disabledFeatures"), *x;
+    json_arr_foreach(arr, i, x) if (str_eq(json_sv(x), feature)) return;
+    if (!arr) {
+        arr = json_arr();
+        json_set(msg, "disabledFeatures", arr);
+    }
+    json_push_str(arr, feature);
 }
 
 json_t *ai_complete(const ai_model_t *model, const ai_context_t *ctx, const ai_stream_opts_t *opts) {
@@ -619,23 +636,37 @@ char *ai_extract_error(int status, const char *body) {
     return r;
 }
 
-void ai_apply_inference_headers(http_headers_t *h, const ai_model_t *m, const char *session_id, bool anthropic) {
+void ai_apply_inference_headers(http_headers_t *h, const ai_model_t *m, const char *session_id,
+                                const char *parent_session_id, ai_protocol_t protocol, bool compat_headers) {
     const char *backend = json_get_str(m->raw, "providerType") ? json_get_str(m->raw, "providerType") : m->provider;
     if (str_eq(backend, "vercel-ai-gateway")) {
         if (!http_headers_get(h, "http-referer")) http_headers_set(h, "http-referer", "https://github.com/can1357/oh-my-pi");
         if (!http_headers_get(h, "x-title")) http_headers_set(h, "x-title", OMC_NAME);
     }
     bool opencode = str_eq(backend, "opencode-go") || str_eq(backend, "opencode-zen");
-    if (!str_empty(session_id)) {
-        if (anthropic) http_headers_set(h, "X-Claude-Code-Session-Id", session_id);
-        else if (str_eq(backend, "openai")) {
-            http_headers_set(h, "session_id", session_id);
-            http_headers_set(h, "x-client-request-id", session_id);
-        }
+    if (str_empty(session_id)) return;
+    /* a host with its own session header gets only that; every other OpenAI- or Anthropic-protocol host also gets
+     * `x-session-id`, which most gateways and proxies route on (a caller-set value wins) */
+    bool host_header = opencode || (compat_headers && (!str_empty(model_compat_str(m, "sessionHeader")) ||
+                                                       !str_empty(model_compat_str(m, "promptCacheSessionHeader"))));
+    if (protocol == AI_PROTO_ANTHROPIC) {
+        http_headers_set(h, "X-Claude-Code-Session-Id", session_id);
+        host_header = host_header || str_eq(backend, "anthropic"); /* official Anthropic keeps Claude Code's set */
+    } else if (protocol == AI_PROTO_OPENAI && str_eq(backend, "openai")) {
+        /* codex-rs build_session_headers: hyphenated ids on every auth path; a root thread's session = thread id */
+        http_headers_set(h, "session-id", session_id);
+        http_headers_set(h, "thread-id", session_id);
+        http_headers_set(h, "x-client-request-id", session_id);
+        host_header = true;
+    } else if (str_eq(backend, "openai-codex")) {
+        host_header = true; /* the Codex transport sets codex-rs's session headers itself */
     }
+    if (!host_header && protocol != AI_PROTO_GOOGLE && !http_headers_get(h, "x-session-id"))
+        http_headers_set(h, "x-session-id", !str_empty(parent_session_id) ? parent_session_id : session_id);
     if (opencode) {
         if (!http_headers_get(h, "User-Agent")) http_headers_set(h, "User-Agent", OMC_NAME "/" OMC_VERSION);
-        if (!str_empty(session_id)) http_headers_set(h, "x-opencode-session", session_id);
+        /* side requests ride their parent conversation's id, so they land on the worker holding its prompt cache */
+        http_headers_set(h, "x-opencode-session", !str_empty(parent_session_id) ? parent_session_id : session_id);
     }
 }
 

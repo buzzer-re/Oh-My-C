@@ -201,6 +201,22 @@ class H(BaseHTTPRequestHandler):
             return self.send(200, {"accessToken": jwt({"sub": "github|42", "exp": int(time.time()) + 3600}), "refreshToken": "cur-r1"})
         if path == "/cursor/aiserver.v1.DashboardService/GetMe":
             return self.send(200, {"authId": "github|42", "email": "cur@example.com"})
+        # ---- Anthropic refresh (Claude Code 2.1.332: platform.claude.com, axios headers, its scope set) ----
+        if path == "/antplat/v1/oauth/token":
+            h = self.headers
+            if (h.get("Accept") != "application/json, text/plain, */*" or h.get("User-Agent") != "axios/1.15.2"
+                    or not (j and j.get("grant_type") == "refresh_token")):
+                return self.send(400, {"error": "invalid_request"})
+            rt = j.get("refresh_token")
+            if rt == "ant-r-scope" and "scope" in j:
+                return self.send(400, {"error": "invalid_scope", "error_description": "scope not granted"})
+            if rt == "ant-r-down":
+                return self.send(503, {"error": {"type": "overloaded_error"}})
+            if rt == "ant-r-dead":
+                return self.send(400, {"error": "invalid_grant", "error_description": "Refresh token not found or invalid"})
+            return self.send(200, {"access_token": "ant-a2", "refresh_token": "ant-r2", "expires_in": 28800,
+                                   "refresh_token_expires_in": 2592000, "scope": "user:inference user:profile",
+                                   "account": {"uuid": "acc-1", "email_address": "ant@example.com"}})
         if path == "/cursor/oauth/token":
             if j.get("refresh_token") != "cur-r1" or j.get("client_id") != "KbZUR41cY7W6zRSdpSUJ7I7mLYBKOCmB":
                 return self.send(401, {"error": "bad refresh"})
@@ -255,7 +271,8 @@ class H(BaseHTTPRequestHandler):
             return self.send(200, {"orgId": "org_f", "region": "global"})
 
         # ---- API-key validation probes ----
-        if path in ("/xaiapi/v1/models", "/tp/compatible-mode/v1/models", "/qwen/compatible-mode/v1/models"):
+        if path in ("/xaiapi/v1/models", "/tp/compatible-mode/v1/models", "/qwen/compatible-mode/v1/models",
+                    "/otari/api/v1/models", "/otarieu/api/v1/models"):
             if self.bearer() in (GOOD, "sk-tp-good"):
                 return self.send(200, {"data": []})
             return self.send(401, {"error": {"message": "Incorrect API key provided", "code": "invalid_api_key"}})

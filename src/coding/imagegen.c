@@ -425,11 +425,16 @@ static int gen_openai(const ai_model_t *m, const char *key, const char *prompt, 
         json_t *refs = json_arr(), *img;
         json_arr_foreach(inputs, i, img) {
             json_t *ref = json_obj();
-            json_set_str(ref, "type", "image_url");
-            json_set(ref, "url", json_str_own(data_url(img)));
+            /* OpenAI-compatible JSON edits take images[].image_url (omp 86518ca29a); xAI typed references */
+            if (!xai) {
+                json_set(ref, "image_url", json_str_own(data_url(img)));
+            } else {
+                json_set_str(ref, "type", "image_url");
+                json_set(ref, "url", json_str_own(data_url(img)));
+            }
             json_push(refs, ref);
         }
-        if (!xai) json_set(edit, "input_references", refs);
+        if (!xai) json_set(edit, "images", refs);
         else if (json_len(refs) == 1) {
             json_set(edit, "image", json_clone(json_at(refs, 0)));
             json_free(refs);
