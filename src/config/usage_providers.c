@@ -2066,21 +2066,6 @@ const usage_provider_t usage_provider_zai = {"zai", zai_supports, zai_fetch, 0};
  * Synthetic (usage/synthetic.ts)
  * ============================================================================================ */
 
-static bool syn_dollars(const json_t *v, double *out) {
-    if (!json_is_str(v)) return false;
-    const char *s = json_sv(v);
-    if (*s == '$') s++;
-    char *t = str_trim(s);
-    char *end = NULL;
-    double d = *t ? strtod(t, &end) : 0;
-    bool ok = !*t || (end && !*end);
-    if (!*t) d = 0; /* Number("") === 0 */
-    free(t);
-    if (!ok || !isfinite(d)) return false;
-    *out = d;
-    return true;
-}
-
 static bool syn_supports(const usage_params_t *p) { return str_eq(json_get_str(p->cred, "type"), "api_key"); }
 
 static json_t *syn_fetch(const usage_params_t *p, bool *rejected) {
@@ -2102,64 +2087,33 @@ static json_t *syn_fetch(const usage_params_t *p, bool *rejected) {
         json_free(payload);
         return NULL;
     }
-    json_t *report = report_new("synthetic", now_ms());
-    json_t *limits = json_get_arr(report, "limits");
-    const json_t *f = json_get_obj(payload, "rollingFiveHourLimit");
-    if (f && (json_is_num(json_get(f, "remaining")) || json_is_num(json_get(f, "max")))) {
-        bool hr = json_is_num(json_get(f, "remaining")), hm = json_is_num(json_get(f, "max"));
-        double rem = json_get_num(f, "remaining", 0), mx = json_get_num(f, "max", 0), tick, nt;
-        bool ht = json_is_num(json_get(f, "tickPercent"));
-        tick = json_get_num(f, "tickPercent", 0);
-        char label[64];
-        if (ht) {
-            char *pc = xasprintf("%.2f", tick * 100);
-            double v = strtod(pc, NULL);
-            free(pc);
-            char *t = xasprintf("%.15g", v);
-            snprintf(label, sizeof label, "5h \xc2\xb7 regen %s%%/tick", t);
-            free(t);
-        } else snprintf(label, sizeof label, "5h");
-        json_t *w = window_new("5h", label);
-        json_set_num(w, "durationMs", 5 * HOUR_MS);
-        if (iso_ms(json_get_str(f, "nextTickAt"), &nt)) {
-            json_set_num(w, "resetsAt", nt);
-            json_set_str(w, "resetLabel", "tick");
-        }
-        json_t *amount = counter_amount(hm && hr, mx - rem, hm, mx, hr, rem, false, 0, "requests");
-        json_t *s = scope_new("synthetic");
-        json_set_str(s, "windowId", "5h");
-        json_set_bool(s, "shared", true);
-        const char *st = json_get_bool(f, "limited", false) ? "exhausted" : status_of(true, json_get_num(amount, "usedFraction", 0));
-        json_push(limits, limit_new("synthetic:requests:5h", "Synthetic Requests", s, w, amount, st));
-    }
-    const json_t *wk = json_get_obj(payload, "weeklyTokenLimit");
-    double remc, maxc;
-    bool hrc = wk && syn_dollars(json_get(wk, "remainingCredits"), &remc), hmc = wk && syn_dollars(json_get(wk, "maxCredits"), &maxc);
-    if (hrc || hmc) {
-        bool hp = json_is_num(json_get(wk, "percentRemaining"));
-        double uf = hp ? MIN(MAX(1 - json_get_num(wk, "percentRemaining", 0) / 100, 0.0), 1.0) : 0, nrc, nr;
-        char label[64];
-        if (syn_dollars(json_get(wk, "nextRegenCredits"), &nrc)) snprintf(label, sizeof label, "7d \xc2\xb7 regen $%.2f/tick", nrc);
-        else snprintf(label, sizeof label, "7d");
-        json_t *w = window_new("7d", label);
-        json_set_num(w, "durationMs", WEEK_MS);
-        if (iso_ms(json_get_str(wk, "nextRegenAt"), &nr)) {
-            json_set_num(w, "resetsAt", nr);
-            json_set_str(w, "resetLabel", "regen");
-        }
-        json_t *amount = counter_amount(hp && hmc, uf * maxc, hmc, maxc, hrc, remc, hp, uf, "usd");
-        json_t *s = scope_new("synthetic");
-        json_set_str(s, "windowId", "7d");
-        json_set_bool(s, "shared", true);
-        bool hf = json_is_num(json_get(amount, "usedFraction"));
-        json_push(limits, limit_new("synthetic:usd:7d", "Synthetic Credits", s, w, amount,
-                                    hf ? status_of(true, json_get_num(amount, "usedFraction", 0)) : NULL));
-    }
-    if (json_len(limits) == 0) {
-        json_free(report);
+    /* parsePlanWeeklyLimit: the plan's weekly credit quota, regenerated every ~202 minutes; only percentRemaining is
+     * authoritative (nextRegenPercent is the per-tick regen rate) */
+    const json_t *wk = json_get_obj(payload, "planWeeklyLimit");
+    if (!wk || !json_is_num(json_get(wk, "percentRemaining"))) {
         json_free(payload);
         return NULL;
     }
+    json_t *report = report_new("synthetic", now_ms());
+    json_t *limits = json_get_arr(report, "limits");
+    double uf = MIN(MAX(1 - json_get_num(wk, "percentRemaining", 0) / 100, 0.0), 1.0), nr;
+    char label[64];
+    if (json_is_num(json_get(wk, "nextRegenPercent"))) {
+        char *t = xasprintf("%.15g", json_get_num(wk, "nextRegenPercent", 0));
+        snprintf(label, sizeof label, "7d \xc2\xb7 regen %s%%/tick", t);
+        free(t);
+    } else snprintf(label, sizeof label, "7d");
+    json_t *w = window_new("7d", label);
+    json_set_num(w, "durationMs", WEEK_MS);
+    if (iso_ms(json_get_str(wk, "nextRegenAt"), &nr)) {
+        json_set_num(w, "resetsAt", nr);
+        json_set_str(w, "resetLabel", "regen");
+    }
+    json_t *amount = counter_amount(false, 0, false, 0, false, 0, true, uf, "percent");
+    json_t *s = scope_new("synthetic");
+    json_set_str(s, "windowId", "7d");
+    json_set_bool(s, "shared", true);
+    json_push(limits, limit_new("synthetic:usd:7d", "Synthetic Credits", s, w, amount, status_of(true, uf)));
     json_t *md = json_obj();
     json_set_str(md, "endpoint", url);
     json_set(report, "metadata", md);
