@@ -39,7 +39,7 @@ def session(mode):
     try:
         pump(15, "╰".encode())
         pump(0.5)
-        os.write(fd, b"say:quit me")
+        os.write(fd, b"hello there")  # the mock answers "plain answer"
         pump(0.3)
         os.write(fd, b"\r")
         pump(15, b"plain answer")
