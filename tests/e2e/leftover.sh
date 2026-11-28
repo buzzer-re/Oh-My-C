@@ -25,6 +25,8 @@ printf 'bash:\n  reapBackground: false\n' > "$T/agent/config.yml"
 timeout 30 "$B" --model mock/mock-1 --no-session -p 'call:bash:{"command":"sleep 79 & echo $! > lo.pid"}' </dev/null >/dev/null 2>&1
 check "leftover off" "0 gone"  echo "$(grep -c 'Your bash calls left' "$T/req.jsonl") $(lo_alive "$(cat lo.pid)")"
 rm -f "$T/agent/config.yml" lo.pid
+# (in a project of their own: earlier checks leave services in the work dir's registry)
+mkdir -p lo-proj && pushd lo-proj >/dev/null
 # o2ctl services: adopt a running pid or %job without restarting it (its stdout file is the log), list, stop; usage and
 # reasons on stderr; an adopted service is no leftover and, persistent in print mode, outlives the session
 LO_OUT=$(timeout 30 "$B" --model mock/mock-1 --no-session -p 'call:bash:{"command":"sleep 80 > lo.log & o2ctl services add web %1; o2ctl services ls; o2ctl services add web $!; o2ctl services add x abc; o2ctl services add x %9; o2ctl services stop web; o2ctl bogus; o2ctl services add"}' </dev/null 2>&1 | sed -E 's/up [0-9.]+m?s/up T/g; s/pid [0-9]+/pid N/g')
@@ -35,3 +37,5 @@ check "o2ctl adopted kept" "0 alive"  echo "$(grep -c 'Your bash calls left' "$T
 check "o2ctl adopted stop" "keep [service]"  timeout 30 "$B" --model mock/mock-1 --no-session -p 'bash:o2ctl services stop keep'
 check "o2ctl adopted gone" "gone"  bash -c "sleep 0.3; kill -0 $(cat lo.pid) 2>/dev/null && echo alive || echo gone"
 rm -f lo.log lo.pid
+popd >/dev/null
+rm -rf lo-proj
