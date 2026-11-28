@@ -327,13 +327,20 @@ static void supervise(pid_t child, int master, int fifofd, int logfd, const char
 }
 #endif
 
-static char **service_env(bool pty) {
+/* the service's environment: omc's, the terminal settings, then `session` ("K=V" strings: the session identity the
+ * bash call carries, BashTool #sessionEnv). The strings stay borrowed from environ / `session`. */
+static char **service_env(bool pty, const json_t *session) {
     static const char *extra_pty[] = {"TERM=xterm-256color", "OMC=1", "PAGER=cat", "GIT_PAGER=cat", NULL};
     static const char *extra_pipe[] = {"TERM=dumb", "NO_COLOR=1", "OMC=1", "PAGER=cat", "GIT_PAGER=cat", NULL};
-    const char *const *extra = pty ? extra_pty : extra_pipe;
-    size_t n = 0, m = 0;
+    const char *const *base = pty ? extra_pty : extra_pipe;
+    size_t n = 0, nb = 0;
     while (environ[n]) n++;
-    while (extra[m]) m++;
+    while (base[nb]) nb++;
+    const char *extra[64];
+    size_t m = 0;
+    for (size_t j = 0; j < nb; j++) extra[m++] = base[j];
+    const json_t *e;
+    json_arr_foreach(session, i, e) if (json_sv(e) && strchr(json_sv(e), '=') && m < 63) extra[m++] = json_sv(e);
     char **env = xcalloc(n + m + 1, sizeof(char *));
     size_t k = 0;
     for (size_t i = 0; i < n; i++) {
@@ -355,8 +362,8 @@ static char **service_env(bool pty) {
  * and records "<child> <supervisor>" in <dir>/pids and "<code> <exitedAtMs>" in <dir>/exit. */
 char *su_self_exe(void);
 
-static int launch(const char *dir, const char *command, const char *cwd, bool pty, int64_t *child_pid, int64_t *sup_pid,
-                  char **err) {
+static int launch(const char *dir, const char *command, const char *cwd, bool pty, const json_t *senv, int64_t *child_pid,
+                  int64_t *sup_pid, char **err) {
     char *logp = path_join(dir, "output.log"), *inp = path_join(dir, "stdin"), *exitp = path_join(dir, "exit"),
          *pidp = path_join(dir, "pids"), *lp = path_join(dir, "launch.json");
     unlink(exitp);
@@ -366,6 +373,7 @@ static int launch(const char *dir, const char *command, const char *cwd, bool pt
     json_set_str(l, "command", command);
     if (cwd) json_set_str(l, "cwd", cwd);
     json_set_bool(l, "pty", pty);
+    if (json_len(senv)) json_set(l, "env", json_clone(senv));
     char *lt = json_dump(l, 0);
     json_free(l);
     char *self = su_self_exe();
@@ -432,7 +440,7 @@ int services_supervisor_main(const char *dir) {
         psv = proc_ps_argv(script, NULL);
         argv = pargv = psv.v;
     }
-    char **envp = service_env(pty);
+    char **envp = service_env(pty, json_get(l, "env"));
     int child = -1, in_w = -1, out_r = -1;
     if (pty) {
         child = omc_win_pty_spawn(pargv, cwd, envp, 160, 40, &in_w, &out_r);
@@ -510,8 +518,8 @@ int services_supervisor_main(const char *dir) {
     return 0;
 }
 #else
-static int launch(const char *dir, const char *command, const char *cwd, bool pty, int64_t *child_pid, int64_t *sup_pid,
-                  char **err) {
+static int launch(const char *dir, const char *command, const char *cwd, bool pty, const json_t *senv, int64_t *child_pid,
+                  int64_t *sup_pid, char **err) {
     char *logp = path_join(dir, "output.log"), *fifop = path_join(dir, "stdin"), *exitp = path_join(dir, "exit");
     unlink(exitp);
     unlink(fifop);
@@ -542,7 +550,7 @@ static int launch(const char *dir, const char *command, const char *cwd, bool pt
     }
     const char *sh = proc_shell_path();
     const char *argv[] = {sh, "-c", command, NULL};
-    char **envp = service_env(pty);
+    char **envp = service_env(pty, senv);
     long maxfd = sysconf(_SC_OPEN_MAX);
     if (maxfd < 0 || maxfd > 4096) maxfd = 4096;
     pid_t a = fork();
@@ -795,6 +803,7 @@ static void kill_service(const char *dir, json_t *spec, int64_t wait_ms) {
 }
 
 static int start_locked(jobs_t *owner, const char *project, const char *name, const char *command, const char *cwd, bool pty,
+                        const json_t *senv,
                         bool persist, bool detached, const json_t *ready_spec, const char *notify, json_t **spec_out, char **err) {
     char *dir = service_dir(project, name);
     fs_mkdir_p(dir, 0700);
@@ -805,7 +814,7 @@ static int start_locked(jobs_t *owner, const char *project, const char *name, co
         json_free(old);
     }
     int64_t cpid = 0, spid = 0;
-    if (launch(dir, command, cwd, pty, &cpid, &spid, err) != 0) {
+    if (launch(dir, command, cwd, pty, senv, &cpid, &spid, err) != 0) {
         free(dir);
         return -1;
     }
@@ -820,6 +829,7 @@ static int start_locked(jobs_t *owner, const char *project, const char *name, co
     json_set_int(spec, "supervisor", spid);
     json_set_int(spec, "startedAt", now_ms());
     json_set_int(spec, "ownerPid", (int64_t)getpid());
+    if (json_len(senv)) json_set(spec, "env", json_clone(senv));
     if (ready_spec) json_set(spec, "ready", json_clone(ready_spec));
     write_spec(dir, spec);
     if (owner) {
@@ -832,8 +842,8 @@ static int start_locked(jobs_t *owner, const char *project, const char *name, co
 }
 
 int services_start(jobs_t *owner, const char *project, const char *name, const char *command, const char *cwd, bool pty,
-                   const service_ready_t *ready, const char *notify, volatile sig_atomic_t *cancel, json_t **snapshot,
-                   bool *ready_timed_out, char **err) {
+                   const service_ready_t *ready, const char *notify, const strvec_t *session_env, volatile sig_atomic_t *cancel,
+                   json_t **snapshot, bool *ready_timed_out, char **err) {
     *snapshot = NULL;
     *ready_timed_out = false;
     *err = NULL;
@@ -890,7 +900,11 @@ int services_start(jobs_t *owner, const char *project, const char *name, const c
     pthread_mutex_lock(&g_mu);
     json_t *spec = NULL;
     /* startService: persist follows launch.persist (on for print, RPC and ACP runs; omp 5bc2903877) */
-    int rc = start_locked(owner, project, name, command, cwd, pty, settings_bool("launch.persist", false), false, rspec, notify, &spec, err);
+    json_t *senv = json_arr();
+    for (size_t i = 0; session_env && i < session_env->n; i++) json_push_str(senv, session_env->v[i]);
+    int rc = start_locked(owner, project, name, command, cwd, pty, senv, settings_bool("launch.persist", false), false, rspec,
+                          notify, &spec, err);
+    json_free(senv);
     pthread_mutex_unlock(&g_mu);
     json_free(rspec);
     if (rc != 0) {
@@ -1305,7 +1319,9 @@ int services_mode(jobs_t *owner, const char *project, const char *name, const ch
                 char *command = xstrdup(json_get_str(spec, "command"));
                 char *cwd = xstrdup(json_get_str(spec, "cwd") ? json_get_str(spec, "cwd") : project);
                 json_t *ready = json_clone(json_get(spec, "ready"));
-                rc = start_locked(owner, project, name, command, cwd, false, true, true, ready, NULL, &nspec, err);
+                json_t *senv = json_clone(json_get(spec, "env"));
+                rc = start_locked(owner, project, name, command, cwd, false, senv, true, true, ready, NULL, &nspec, err);
+                json_free(senv);
                 json_free(ready);
                 free(command);
                 free(cwd);

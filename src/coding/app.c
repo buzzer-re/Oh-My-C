@@ -4167,10 +4167,17 @@ int app_resume(app_t *a, char **err) {
 
 json_t *app_user_bash_run(app_t *a, const char *cmd, bool exclude, proc_output_cb on_output, void *ud,
                           volatile sig_atomic_t *cancel) {
-    proc_opts_t o = {.cwd = a->cwd, .timeout_ms = 300000, .merge_stderr = true, .new_session = true,
-                     .cancel = cancel, .on_output = on_output, .ud = ud};
+    /* sessionShellEnv: the session's id and file reach `!` commands too (omp 2637ea27dc) */
+    strvec_t senv = {0};
+    tool_session_shell_env(a->env, &senv);
+    vec_push(&senv, NULL);
+    proc_opts_t o = {.cwd = a->cwd, .env_extra = (const char *const *)senv.v, .timeout_ms = 300000, .merge_stderr = true,
+                     .new_session = true, .cancel = cancel, .on_output = on_output, .ud = ud};
     proc_result_t r;
-    if (!cmd || proc_shell(cmd, &o, &r) != 0) return NULL;
+    int prc = cmd ? proc_shell(cmd, &o, &r) : -1;
+    senv.n--;
+    strvec_free(&senv);
+    if (prc != 0) return NULL;
     /* omp executeBash without an artifact: sanitized, column-capped, head/tail elided capture */
     out_sink_opts_t so;
     out_sink_opts_from_settings(&so);

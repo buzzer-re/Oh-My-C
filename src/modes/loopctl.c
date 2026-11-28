@@ -24,6 +24,7 @@ typedef struct cond_job {
     ui_t *u;
     pthread_t th;
     char *command, *cwd;
+    strvec_t env; /* sessionShellEnv, NULL-terminated */
     int64_t timeout_ms;
     volatile sig_atomic_t cancel;
     bool stale;
@@ -209,6 +210,7 @@ static void cond_done(void *p) {
         free(msg);
     }
     free(j->command), free(j->cwd), free(j->spawn_error), free(j->output), free(j->prompt), free(j->action);
+    strvec_free(&j->env);
     free(j);
 }
 
@@ -216,6 +218,7 @@ static void *cond_main(void *p) {
     cond_job_t *j = p;
     proc_opts_t o = {0};
     o.cwd = j->cwd;
+    o.env_extra = (const char *const *)j->env.v;
     o.timeout_ms = j->timeout_ms;
     o.merge_stderr = true;
     o.new_session = true;
@@ -255,11 +258,16 @@ static void iteration(ui_t *u, const char *action, const char *prompt) {
     j->u = u;
     j->command = xstrdup(g.st.cond.command);
     j->cwd = xstrdup(u->app->cwd);
+    /* the condition runs for the session: its id and file in the environment (omp 2637ea27dc) */
+    tool_session_shell_env(u->app->env, &j->env);
+    vec_push(&j->env, NULL);
+    j->env.n--;
     j->timeout_ms = MAX(0, settings_int("loop.conditionTimeoutMs", 30000));
     j->prompt = xstrdup(prompt);
     j->action = xstrdup(action);
     if (pthread_create(&j->th, NULL, cond_main, j) != 0) {
         free(j->command), free(j->cwd), free(j->prompt), free(j->action);
+        strvec_free(&j->env);
         free(j);
         disable(u, "Loop condition could not run. Loop mode disabled.");
         return;

@@ -129,6 +129,11 @@ def loop_part():
     send("/loop --while 'echo broken-cond; exit 3' say:w\r")
     if not wait_out("Loop condition `echo broken-cond; exit 3` failed (exit 3): broken-cond. Loop mode disabled.", 15, mark):
         fail("broken condition", out[-500:])
+    # the condition runs for the session: PI_SESSION_ID is its id (omp 2637ea27dc)
+    mark = len(out)
+    send("/loop --while 'echo sid=${#PI_SESSION_ID}; exit 3' say:w\r")
+    if not wait_out("Loop condition `echo sid=${#PI_SESSION_ID}; exit 3` failed (exit 3): sid=36. Loop mode disabled.", 15, mark):
+        fail("condition session env", out[-500:])
 
     # Esc suspends the loop mid-turn (the turn aborts, loop mode stays on, paused); /loop again disables it
     mark = len(out)

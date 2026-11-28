@@ -50,7 +50,9 @@ want = ["(no output, exit code 0)", "visible\n",
         bash_parse_error("if"),
         "bash: line 1: foo: command not found\n\n\nCommand exited with code 127",
         "a\nbash: line 2: bar: command not found\n\n\nCommand exited with code 127",
-        "(no output, exit code 0)", "yes\nfn\naliased\n" + os.path.realpath(work) + "\n",
+        # a cd says the next call starts in the session cwd again (omp cc3a18faa4)
+        "(no output, exit code 0)\n\nReset before the next call: cwd \u2192 " + os.path.realpath(work) + ".",
+        "yes\nfn\naliased\n" + os.path.realpath(work) + "\n",
         "(no output, exit code 0)", "(no output)\n\nCommand exited with code 1", "x\ny\nbash\n"]
 check("all ran", len(res) == len(want), res)
 for i, (c, r, w) in enumerate(zip(cmds, res, want)):

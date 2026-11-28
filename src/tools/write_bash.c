@@ -874,7 +874,8 @@ static const char *blank_null(const char *s) {
     return *s ? s : NULL;
 }
 
-static void bash_service(tool_env_t *env, tool_ctx_t *ctx, const char *name, const char *cmd, const char *cwd, const json_t *args,
+static void bash_service(tool_env_t *env, tool_ctx_t *ctx, const char *name, const char *cmd, const char *cwd, const strvec_t *senv,
+                         const json_t *args,
                          strvec_t *notices, tool_result_t *out) {
     const json_t *rj = json_get(args, "ready");
     service_ready_t ready = {0};
@@ -891,7 +892,7 @@ static void bash_service(tool_env_t *env, tool_ctx_t *ctx, const char *name, con
     bool timed_out = false;
     char *err = NULL;
     const char *notify = blank_null(json_get_str(args, "notify"));
-    if (services_start(env->jobs, env->cwd, name, cmd, cwd, pty, has_ready ? &ready : NULL, notify, ctx ? ctx->cancel : NULL,
+    if (services_start(env->jobs, env->cwd, name, cmd, cwd, pty, has_ready ? &ready : NULL, notify, senv, ctx ? ctx->cancel : NULL,
                        &snap, &timed_out, &err) != 0) {
         tool_result_error(out, "%s", err ? err : "service start failed");
         free(err);
@@ -1336,7 +1337,7 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
     const char *prefix = ps ? "" : settings_str("shellCommandPrefix", "");
     full = (prefix && *prefix) ? xasprintf("%s\n%s", prefix, cmd) : xstrdup(cmd);
     if (name) {
-        bash_service(env, ctx, name, full, cwd, args, &notices, out);
+        bash_service(env, ctx, name, full, cwd, &senv, args, &notices, out);
         goto done;
     }
     /* tool commands exist only in the session shell: a line naming one never leaves it */

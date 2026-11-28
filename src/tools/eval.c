@@ -286,8 +286,14 @@ static json_t *eval_shell(eval_state_t *st, const json_t *args, volatile sig_ato
     /* 0 disables the command deadline: the cell's own deadline governs */
     double tsec = toj ? json_get_num(args, "timeout", 0) : 0;
     sh_capture_t cap = {SB_INIT, false};
+    /* sessionShellEnv (omp 2637ea27dc): in the spawn environment and on the persistent shell's run line */
+    strvec_t senv = {0};
+    tool_session_shell_env(st->env, &senv);
+    const char **envv = tool_bash_env_with(&senv);
+    char *exports = tool_env_exports(&senv);
     proc_opts_t o = {.cwd = cwd,
-                     .env_extra = tool_bash_env(),
+                     .env_extra = envv,
+                     .shell_preamble = exports,
                      .timeout_ms = tsec > 0 ? (int64_t)(tsec * 1000) : 0,
                      .max_output = SH_MAX_OUTPUT,
                      .merge_stderr = true,
@@ -300,6 +306,9 @@ static json_t *eval_shell(eval_state_t *st, const json_t *args, volatile sig_ato
     if (!st->sh) st->sh = shell_new();
     int rc = shell_run(st->sh, command, cwd, &o, &r);
     pthread_mutex_unlock(&st->shmu);
+    free(envv);
+    free(exports);
+    strvec_free(&senv);
     free(cwd);
     if (cap.truncated) sb_appendf(&cap.out, "\n[output truncated: sh() keeps the first %zu characters]\n", SH_MAX_OUTPUT);
     size_t olen = 0;

@@ -119,6 +119,15 @@ void tool_session_env(tool_env_t *env, const char *tool_call_id, strvec_t *out) 
     free(file);
 }
 
+void tool_session_shell_env(tool_env_t *env, strvec_t *out) {
+    char *file = NULL;
+    char *id = env && env->session_ident ? env->session_ident(env, &file) : NULL;
+    strvec_push_own(out, xasprintf("PI_SESSION_ID=%s", id ? id : ""));
+    strvec_push_own(out, xasprintf("PI_SESSION_FILE=%s", file ? file : ""));
+    free(id);
+    free(file);
+}
+
 const char **tool_bash_env_with(const strvec_t *extra) {
     const char *const *base = tool_bash_env();
     size_t n = 0;
