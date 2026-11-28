@@ -353,6 +353,7 @@ static const char *const ANON_FIELD_RULES[][2] = {
     {"parentSession", "sessionPath"},
     {"previousSessionFiles", "sessionPath"},
     {"runtime", "runtime"},
+    {"fallback", "fallback"},
     {"content", "content"},
     {"details", "details"},
     {"data", "data"},

@@ -1219,8 +1219,16 @@ static bool signed_thinking_blocks(agent_t *ag, const json_t *failed, const ai_m
     return false;
 }
 
+/* describeFallbackCause: the reason retry_fallback_applied shows for a cause (owned) */
+static char *describe_fallback_cause(const char *trigger, const char *reason) {
+    if (str_eq(trigger, "request-error")) return xasprintf("Request failed: %s", reason ? reason : "provider returned an error without details");
+    if (str_eq(trigger, "agent-loop")) return xasprintf("Turn stopped: %s", reason ? reason : "the agent loop gave no details");
+    return reason ? xstrdup(reason) : NULL;
+}
+
+/* applyRetryFallbackCandidate with its cause: `trigger` and the raw `reason` (the failed turn's error, or the condition) */
 static void apply_fallback(app_t *a, const char *role, const ai_model_t *cand, const char *level, const char *cur,
-                           const char *reason) {
+                           const char *trigger, const char *reason) {
     ai_effort_t prev = a->thinking, next = a->thinking;
     if (level && effort_parse(level, &next) != 0) next = a->thinking;
     char *from = xstrdup(cur);
@@ -1230,7 +1238,7 @@ static void apply_fallback(app_t *a, const char *role, const ai_model_t *cand, c
     agent_set_model(a->agent, cand);
     app_model_state_changed(a, prev_model, prev_wire);
     char *key = mr_model_key(cand);
-    session_append_model_change_ex(a->session, key, "fallback", true);
+    session_append_fallback_change(a->session, key, "fallback", from, trigger, reason);
     mr_usage_record(key);
     if (next != a->thinking) app_set_thinking(a, next);
     if (!a->fallback.active) {
@@ -1246,7 +1254,9 @@ static void apply_fallback(app_t *a, const char *role, const ai_model_t *cand, c
     a->fallback.last_thinking = next;
     app_rebuild_system_prompt(a);
     /* retry_fallback_applied {from, to, role, reason}: fields separated by \x1f */
-    notice(a, "retry_fallback_applied", "%s\x1f%s\x1f%s\x1f%s", from, key, role, reason);
+    char *shown = describe_fallback_cause(trigger, reason);
+    notice(a, "retry_fallback_applied", "%s\x1f%s\x1f%s\x1f%s", from, key, role, shown ? shown : "");
+    free(shown);
     free(key);
     free(from);
 }
@@ -1285,10 +1295,8 @@ static bool try_retry_fallback(app_t *a, agent_t *ag, const char *cur, const jso
             if (a->last_context_tokens > 0 && cand->context_window > 0 && a->last_context_tokens > cand->context_window)
                 continue;
             if (!mr_provider_available(cand->provider)) continue;
-            char *reason = xasprintf("Request failed: %s", err ? err : "provider returned an error without details");
-            apply_fallback(a, keys.v[k], cand, c[i].level, cur, reason);
+            apply_fallback(a, keys.v[k], cand, c[i].level, cur, "request-error", err); /* failedTurnFallbackCause */
             if (refusal_walk) a->fallback.pinned = true; /* pinFallback */
-            free(reason);
             done = true;
         }
         for (size_t i = 0; i < n; i++) mr_selector_free(&c[i]);
@@ -1334,7 +1342,7 @@ static bool missing_credential_fallback(app_t *a) {
                 continue;
             if (!mr_provider_available(cand->provider) || !model_has_usable_credential(cand)) continue;
             char *reason = xasprintf("no credential for %s", a->model->provider);
-            apply_fallback(a, keys.v[k], cand, c[i].level, cur, reason);
+            apply_fallback(a, keys.v[k], cand, c[i].level, cur, "missing-credential", reason);
             free(reason);
             done = true;
         }

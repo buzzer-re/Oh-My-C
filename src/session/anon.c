@@ -20,13 +20,13 @@ typedef enum {
     R_NONE = 0,
     R_NUM, R_TIME, R_ENUM, R_IDENTITY, R_AGENT, R_SPAWNS, R_ID, R_PATH, R_CMD, R_TEXT, R_LABEL, R_ERROR, R_TOOL,
     R_NAME, R_CUSTOMTYPE, R_CONTENT, R_STRUCT, R_ARGS, R_DETAILS, R_DATA, R_OPAQUE, R_TRANSFORMS, R_SESSIONPATH,
-    R_RUNTIME,
+    R_RUNTIME, R_FALLBACK,
 } rule_t;
 
 static const char *const RULE_NAMES[] = {"",     "num",   "time",  "enum",   "identity",   "agent",  "spawns",
                                          "id",   "path",  "cmd",   "text",   "label",      "error",  "tool",
                                          "name", "customType", "content", "struct", "args", "details", "data",
-                                         "opaque", "transforms", "sessionPath", "runtime"};
+                                         "opaque", "transforms", "sessionPath", "runtime", "fallback"};
 
 #define MAX_PLACEHOLDER_LENGTH 120
 
@@ -1001,8 +1001,25 @@ static char *string_rule(anon_t *a, rule_t rule, const char *value, const char *
     }
 }
 
+static json_t *field(anon_t *a, rule_t rule, const json_t *value, const json_t *parent, const char *key, bool from_tool);
+
+/* #fallbackCause: a retry fallback's cause; `from` keeps its identity like `model`, `trigger` is an enum, `reason` is
+ * redacted like an error; inside built-in tool details it stays tool data */
+static json_t *fallback_cause(anon_t *a, const json_t *cause, bool from_tool) {
+    json_t *out = json_obj();
+    const char *k;
+    json_t *v;
+    json_obj_foreach(cause, i, k, v) {
+        rule_t r = str_eq(k, "from") ? R_IDENTITY : str_eq(k, "trigger") ? R_ENUM : str_eq(k, "reason") ? R_ERROR : R_NONE;
+        if (r == R_NONE) opaque_under_placeholder(a, out, k, v);
+        else json_set(out, k, field(a, r, v, cause, k, from_tool));
+    }
+    return out;
+}
+
 static json_t *field(anon_t *a, rule_t rule, const json_t *value, const json_t *parent, const char *key, bool from_tool) {
     switch (rule) {
+    case R_FALLBACK: return json_is_obj(value) ? fallback_cause(a, value, from_tool) : opaque(a, value);
     case R_OPAQUE: return opaque(a, value);
     case R_ARGS:
         if (json_get_str(parent, "name") || json_get_str(parent, "toolName")) return tool_args(a, value, parent);

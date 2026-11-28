@@ -230,6 +230,16 @@ static void test_anon_units(void) {
     free(line);
     json_free(rec);
     anon_free(a);
+    /* a retry fallback's cause (omp 3dca35d751): from keeps its identity, trigger is an enum, reason is redacted */
+    a = anon_new();
+    rec = J("{\"type\":\"model_change\",\"model\":\"p/b\",\"role\":\"fallback\",\"resolvedModelIsFallback\":true,"
+            "\"fallback\":{\"from\":\"anthropic/claude-sonnet-4-5\",\"trigger\":\"request-error\",\"reason\":\"429 Rate limit\",\"x\":1}}");
+    line = anon_entry_line(a, rec);
+    CHECK(strstr(line, "\"fallback\":{\"from\":\"anthropic/claude-sonnet-4-5\",\"trigger\":\"request-error\",\"reason\":\"429 [redacted") != NULL);
+    CHECK(strstr(line, "\"PLACEHOLDER_") != NULL);
+    free(line);
+    json_free(rec);
+    anon_free(a);
 }
 
 static void test_zip(void) {

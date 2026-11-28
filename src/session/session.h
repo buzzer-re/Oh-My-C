@@ -57,6 +57,10 @@ const char *session_append_message(session_t *s, const json_t *message);
 const char *session_append_model_change(session_t *s, const char *provider_model, const char *role);
 /* model_change with omp's resolvedModelIsFallback flag (retry fallback hops use role "fallback") */
 const char *session_append_model_change_ex(session_t *s, const char *provider_model, const char *role, bool is_fallback);
+/* a retry fallback's model_change: resolvedModelIsFallback plus `fallback: {from, trigger, reason?}` (ModelFallbackCause;
+ * trigger request-error | agent-loop | usage-preflight | missing-credential) */
+const char *session_append_fallback_change(session_t *s, const char *provider_model, const char *role, const char *from,
+                                           const char *trigger, const char *reason);
 const char *session_append_thinking_change(session_t *s, const char *level);
 /* omp appendThinkingLevelChange(level, configured): NULL writes null; configured "auto" marks auto thinking */
 const char *session_append_thinking_change_ex(session_t *s, const char *level, const char *configured);

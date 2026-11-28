@@ -423,6 +423,20 @@ const char *session_append_model_change_ex(session_t *s, const char *pm, const c
     return session_append_entry(s, e);
 }
 
+const char *session_append_fallback_change(session_t *s, const char *pm, const char *role, const char *from,
+                                           const char *trigger, const char *reason) {
+    json_t *e = typed("model_change");
+    json_set_str(e, "model", pm);
+    if (role) json_set_str(e, "role", role);
+    json_set_bool(e, "resolvedModelIsFallback", true);
+    json_t *f = json_obj();
+    json_set_str(f, "from", from);
+    json_set_str(f, "trigger", trigger);
+    if (reason) json_set_str(f, "reason", reason);
+    json_set(e, "fallback", f);
+    return session_append_entry(s, e);
+}
+
 const char *session_append_model_change(session_t *s, const char *pm, const char *role) {
     return session_append_model_change_ex(s, pm, role, false);
 }

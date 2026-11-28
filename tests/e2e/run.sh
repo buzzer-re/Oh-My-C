@@ -426,6 +426,15 @@ printf 'retry:\n  fallbackChains:\n    mock/mock-flaky:\n      - mock/mock-2\n' 
 out=$(timeout 60 "$B" --model mock/mock-flaky -p "bash:echo fb-ok" </dev/null 2>&1)
 [[ "$out" == *"Tool said: fb-ok"* && "$out" == *"Retrying (1/10): 429 Rate limit exceeded for mock-flaky"* && "$out" != *"Fallback:"* ]] && echo "   ok  retry fallback" || { echo "   FAIL retry fallback: $out"; fail=1; }
 tail -1 "$T/req.jsonl" | grep -q '"model": "mock-2"' && echo "   ok  fallback model used" || { echo "   FAIL fallback model used"; fail=1; }
+# the fallback's model_change records why it switched (omp 32707b85d7): {from, trigger, reason}
+mkdir -p "$T/fbcause"
+timeout 60 "$B" --model mock/mock-flaky --session-dir "$T/fbcause" -p "say:fb cause" </dev/null >/dev/null 2>&1
+check "fallback cause entry" '"fallback": {"from": "mock/mock-flaky:high", "trigger": "request-error", "reason": "429 Rate limit exceeded for mock-flaky'  python3 -I -c '
+import glob,json,sys
+for f in glob.glob(sys.argv[1]+"/**/*.jsonl", recursive=True):
+    for l in open(f):
+        e=json.loads(l)
+        if e.get("type")=="model_change" and e.get("resolvedModelIsFallback"): print(json.dumps({k:e[k] for k in ("fallback",)}))' "$T/fbcause"
 # a plain 503 retries after the exponential base (retry.baseDelayMs), not the 45-75 s capacity window
 # (the transport's own retries of each request come on top; the mock's retry-after-ms: 0 makes them immediate)
 printf 'retry:\n  maxRetries: 1\n  baseDelayMs: 10\n' > "$T/agent/config.yml"
