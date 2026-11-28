@@ -3848,6 +3848,7 @@ int run_interactive_mode(app_t *a, const char *initial) {
     tui_editor_set_autocomplete(u.editor, tui_ac_default_provider, ac);
     tui_editor_set_token_hook(u.editor, skill_chip_hook, &u);
     ui_keywords_attach(&u);
+    ui_queue_shorthand_attach(&u);
     tui_container_add(root, &u.editor->base);
     u.status = ui_status_new(&u);
     tui_container_add(root, u.status);

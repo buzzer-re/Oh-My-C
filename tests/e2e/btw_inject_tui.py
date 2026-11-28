@@ -206,6 +206,13 @@ if not wait_sent("?? double question"):
 if any("<btw>" in t for r in requests()[start:] for t in user_texts(r)):
     fail("double question opened /btw")
 pump(1.0)
+# the queue shorthand: a bare `=>` opens the body on the next line under a dim `Queueing ➤` header (omp ac9a5c08b7)
+mark = len(out)
+os.write(fd, b"=>")
+if not wait_out("Queueing", 5, mark):
+    fail("queue header", out[mark:][-800:])
+os.write(fd, b"\x03")  # clear the draft
+pump(0.5)
 
 # ---- Ctrl+R over the ask form: History opens over it and the pick lands in the composer (the form has no prompt
 # editor of its own); closing History brings the form back

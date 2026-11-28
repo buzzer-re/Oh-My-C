@@ -147,6 +147,8 @@ struct tui_editor {
     bool (*paste_hook)(void *ud, tui_editor_t *ed, const char *text);
     char *(*row_hook)(void *ud, tui_editor_t *ed, const char *row);
     void *row_hook_ud;
+    char *(*deco_hook)(void *ud, tui_editor_t *ed, size_t line, size_t seg_start, const char *row, int room);
+    void *deco_hook_ud;
     /* CustomEditor.faint: while it returns true every row draws faint (an ask above holds the keys) */
     bool (*faint_fn)(void *ud);
     /* Editor.onUpFromTop: ↑ on the first line, not browsing history; true when the host took the keys (to an ask
@@ -233,6 +235,11 @@ void tui_editor_paste(tui_editor_t *ed, const char *text);       /* same path as
 void tui_editor_insert_atom(tui_editor_t *ed, const char *label, const char *expansion, const char *style);
 /* decorate one composer row just before it is drawn (the magic-keyword glow); returns the row (owned) or NULL to keep it */
 void tui_editor_set_row_hook(tui_editor_t *ed, char *(*fn)(void *ud, tui_editor_t *ed, const char *row), void *ud);
+/* range decorations (composer addDecorator, editor painter labels): restyle the row of logical line `line` starting at
+ * byte `seg_start`, possibly drawing text in place of a range when the row keeps `room` free cells; owned or NULL */
+void tui_editor_set_deco_hook(tui_editor_t *ed,
+                              char *(*fn)(void *ud, tui_editor_t *ed, size_t line, size_t seg_start, const char *row, int room),
+                              void *ud);
 void tui_editor_set_paste_hook(tui_editor_t *ed, bool (*fn)(void *ud, tui_editor_t *ed, const char *text), void *ud);
 void tui_editor_set_token_hook(tui_editor_t *ed,
                                bool (*fn)(void *ud, const char *text, const char *line, size_t from, size_t *start, size_t *end,

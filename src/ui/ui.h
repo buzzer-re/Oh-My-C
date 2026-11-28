@@ -345,6 +345,14 @@ void ui_queue_refresh(ui_t *u);              /* re-read the agent + compaction q
 const char *ui_queue_shorthand(const char *text); /* body after a leading `->` / `=>`, else NULL */
 void ui_split_queued_messages(const char *text, strvec_t *out); /* queue-input.ts splitQueuedMessages */
 char *ui_format_queue_shorthand(const strvec_t *msgs);           /* queue-input.ts formatQueueShorthand */
+typedef struct {
+    size_t from, to; /* byte range of the draft */
+} ui_qrange_t;
+typedef VEC(ui_qrange_t) ui_qranges_t;
+/* queueShorthandMarks: false when `text` is no `->` / `=>` shorthand; else the prefix length and each marker of a
+ * sequential list body (`1.`, `b)`), appended to *markers */
+bool ui_queue_marks(const char *text, size_t *prefix_len, ui_qranges_t *markers);
+void ui_queue_shorthand_attach(ui_t *u); /* queue-shorthand.ts attachQueueShorthand on the composer */
 
 /* agenthub.c - subagent HUD, Agent Hub (/hub, Alt+A, ←←), transcript viewer, session focus */
 tui_component_t *ui_subagent_hud_new(ui_t *u);
