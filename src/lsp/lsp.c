@@ -38,6 +38,8 @@
 #define REFERENCES_RETRY_DELAY_MS 250
 #define DIAGNOSTIC_MESSAGE_LIMIT 50
 #define PROJECT_LOAD_TIMEOUT_MS 15000
+/* hard ceiling for a cold handshake, callers with no deadline included (LSP_STARTUP_MAX_MS: the lsp tool's max timeout) */
+#define LSP_STARTUP_MAX_MS 300000
 /* How long a server may stay silent after its first opened document before its project load counts as done (omp
  * 4f6df4feec, f3c925b4da): servers that report loads begin `$/progress` almost at once after that trigger (gopls,
  * rust-analyzer, `tsc --lsp`); pyright, ty, ruff and typescript-language-server never report it, so every first
@@ -990,6 +992,7 @@ typedef struct {
     int64_t deadline; /* call deadline (mono ms); 0 = none */
     bool cancelled;
     volatile sig_atomic_t *cancel;
+    char *startup_err; /* a server's handshake the deadline cut short: reported in place of the generic timeout (owned) */
 } budget_t;
 
 /* exit message (client.ts proc.exited handler) */
@@ -1207,7 +1210,7 @@ static void client_free(lsp_client_t *c) {
 static void client_stop(lsp_client_t *c, bool graceful) {
     if (c->alive && graceful) {
         char *err = NULL;
-        budget_t bg = {mono_ms() + 3000, false, NULL};
+        budget_t bg = {.deadline = mono_ms() + 3000};
         json_t *r = request(c, "shutdown", NULL, &bg, &err, NULL);
         json_free(r);
         free(err);
@@ -1220,7 +1223,7 @@ static void client_stop(lsp_client_t *c, bool graceful) {
 }
 
 /* getOrCreateClient body: spawn + initialize; NULL with *err on failure */
-static lsp_client_t *client_start(const char *name, const json_t *cfg, const char *cwd, budget_t *bg, char **err) {
+static lsp_client_t *client_start(const char *name, const json_t *cfg, const char *cwd, budget_t *bg, char **err, bool *transient) {
     const char *bin = json_get_str(cfg, "resolvedCommand");
     if (!bin) bin = json_get_str(cfg, "command");
     strvec_t argv = {0};
@@ -1277,13 +1280,35 @@ static lsp_client_t *client_start(const char *name, const json_t *cfg, const cha
     free(ru);
     char *e2 = NULL;
     int code = 0;
-    json_t *res = request(c, "initialize", p, bg, &e2, &code);
+    /* the handshake is bounded (omp a007ea07a1): by the caller's deadline under LSP_STARTUP_MAX_MS, else the default request
+     * timeout */
+    int64_t now = mono_ms();
+    bool caller_deadline = bg && bg->deadline;
+    int64_t startup_ms = caller_deadline ? LSP_STARTUP_MAX_MS : 30000;
+    bool capped = !caller_deadline || bg->deadline - now > startup_ms;
+    json_t *res = request_ex(c, "initialize", p, capped ? startup_ms : 0, bg, &e2, &code, NULL, NULL);
     if (!res || json_is_null(res)) {
-        *err = res ? xstrdup("Failed to initialize LSP: no response") : e2;
+        char *cause = res ? xstrdup("Failed to initialize LSP: no response") : e2;
         if (res) free(e2);
         json_free(res);
         c->status = "error";
+        /* an uninitialized launcher has no shutdown handshake: its process group goes at once */
+        child_kill(&c->child, SIGTERM);
         client_stop(c, false);
+        if (code == RQ_DEADLINE && bg && bg->cancelled) { /* the caller's cancellation stays as it is */
+            *err = cause;
+            if (transient) *transient = true;
+            return NULL;
+        }
+        if (code == RQ_DEADLINE) { /* the caller's deadline: not a broken server */
+            free(cause);
+            cause = xstrdup("The operation timed out.");
+            if (transient) *transient = true;
+            free(bg->startup_err);
+            bg->startup_err = xasprintf("Failed to initialize LSP server %s: %s", bin, cause);
+        }
+        *err = xasprintf("Failed to initialize LSP server %s: %s", bin, cause);
+        free(cause);
         return NULL;
     }
     c->caps = json_take(res, "capabilities");
@@ -1357,9 +1382,10 @@ static lsp_client_t *get_client(lsp_manager_t *m, const char *name, budget_t *bg
         if (fail) {
             *err = xasprintf("LSP server %s failed to initialize recently: %s", json_get_str(cfg, "command"), fail);
         } else if (cfg) {
-            c = client_start(name, cfg, m->cwd, bg, err);
+            bool transient = false;
+            c = client_start(name, cfg, m->cwd, bg, err, &transient);
             if (c) vec_push(&m->clients, c);
-            else if (*err && !(bg && bg->cancelled) && strcmp(*err, "Operation aborted") != 0)
+            else if (*err && !transient && !(bg && bg->cancelled) && strcmp(*err, "Operation aborted") != 0)
                 json_set_str(m->init_failures, name, *err);
         } else {
             *err = xasprintf("unknown server %s", name);
@@ -1723,7 +1749,7 @@ static void wait_project_loaded(lsp_client_t *c, const budget_t *bg) {
         int64_t end = mono_ms() + 5000;
         while (mono_ms() < end && !budget_expired(bg)) {
             char *err = NULL;
-            budget_t one = {mono_ms() + 1000, false, NULL};
+            budget_t one = {.deadline = mono_ms() + 1000};
             json_t *r = request(c, "rust-analyzer/analyzerStatus", json_obj(), &one, &err, NULL);
             bool loading = json_is_str(r) && strstr(json_sv(r), "loading");
             json_free(r);
@@ -3067,10 +3093,11 @@ char *lsp_after_write(lsp_manager_t *m, const char *abs, int64_t wait_ms) {
     json_t *all = json_arr();
     strvec_t reported = {0}, unreported = {0};
     for (size_t i = 0; i < names.n; i++) {
-        budget_t init = {mono_ms() + 5000, false, NULL};
+        budget_t init = {.deadline = mono_ms() + 5000};
         char *err = NULL;
         lsp_client_t *c = get_client(m, names.v[i], &init, &err);
         free(err);
+        free(init.startup_err);
         if (!c) continue;
         pthread_mutex_lock(&c->mu);
         int64_t min_version = c->diag_version;
@@ -3097,7 +3124,7 @@ char *lsp_after_write(lsp_manager_t *m, const char *abs, int64_t wait_ms) {
         }
         int64_t expected = open_version(c, abs);
         send_did_save(c, uri, content);
-        budget_t bg = {mono_ms() + wait_ms + 10000, false, NULL};
+        budget_t bg = {.deadline = mono_ms() + wait_ms + 10000};
         char *failed = NULL;
         json_t *items = wait_for_diagnostics(c, uri, wait_ms, &bg, min_version, expected, project_aware(names.v[i], c->cfg), &failed);
         free(failed);
@@ -3289,6 +3316,8 @@ static bool deadline_hit(call_t *k, const char *server) {
     if (!budget_expired(&k->bg) && !k->bg.cancelled) return false;
     if (k->bg.cancel && *k->bg.cancel) {
         tool_result_error(k->out, "Operation aborted");
+    } else if (k->bg.startup_err) { /* the deadline ended a server's handshake: name the launcher */
+        tool_result_error(k->out, "%s", k->bg.startup_err);
     } else {
         tool_result_error(k->out,
                           "LSP %s timed out after %llds%s%s. The server may still be indexing; try again or pass timeout=<larger>.",
@@ -5043,6 +5072,7 @@ static int lsp_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args, 
             free(resolved);
         }
     }
+    free(k.bg.startup_err);
     return 0;
 }
 

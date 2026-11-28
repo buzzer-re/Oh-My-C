@@ -726,6 +726,19 @@ printf 'lsp:\n  enabled: true\n' > "$T/agent/config.yml"
 check "lsp tsc fallback" '/tsa/node_modules/@typescript/old/lib/tsserver.js"}'  python3 -I -c 'import json,sys; [print(json.dumps(m["params"]["initializationOptions"]["tsserver"])) for m in map(json.loads, open(sys.argv[1])) if m.get("method")=="initialize"]' tsa/lsp.log
 rm -f "$T/agent/config.yml"
 rm -rf tsa
+# a handshake the call's deadline cuts short names the launcher, kills its process group and is retried by the next
+# call (omp a007ea07a1)
+mkdir -p hang && echo x > hang/a.hng
+printf '#!/bin/sh\nsleep 120 &\necho $! > "$HANG_PIDS"\nexec cat >/dev/null\n' > hang/hang-lsp && chmod +x hang/hang-lsp
+printf '{"hang":{"command":"%s/hang/hang-lsp","fileTypes":[".hng"],"rootMarkers":["a.hng"]}}\n' "$PWD" > hang/lsp.json
+printf 'lsp:\n  enabled: true\n' > "$T/agent/config.yml"
+for i in 1 2; do
+    HANG_OUT=$(cd hang && HANG_PIDS="$PWD/pids" timeout 40 "$B" --model mock/mock-1 --no-session -p "$(tc lsp '{"action":"symbols","file":"a.hng","timeout":5}')" </dev/null 2>&1)
+    check "lsp startup timeout $i" "Tool said: Failed to initialize LSP server $T/work/hang/hang-lsp: The operation timed out."  echo "$HANG_OUT"
+    check "lsp startup group $i" "gone"  bash -c 'sleep 0.3; kill -0 $(cat hang/pids) 2>/dev/null && echo alive || echo gone'
+done
+rm -f "$T/agent/config.yml"
+rm -rf hang
 # automatic session title (interactive only, like omp's autoTitle): fork side request returns a card title
 : > "$T/req.jsonl"
 check "print no title"  "0"  bash -c "env -u OMC_NO_TITLE '$B' --model mock/mock-1 -p 'bash:echo untitled' >/dev/null; grep -c '<title-request>' '$T/req.jsonl'"
