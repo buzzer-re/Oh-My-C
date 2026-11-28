@@ -102,10 +102,21 @@ data, tips, thinking levels); the extraction tools and UPDATE.md follow the new 
   handshake when discover lacks 2026-07-28; `${CLAUDE_PLUGIN_ROOT}` in plugin commands and skills; the anonymizer's
   `judgment` and `fallback` rules.
 
+- Session exits and signals: omc writes omp's exit diagnostics, a `tool_execution_start` entry before each tool result
+  and a `session_exit` record on a normal end, a cut-off subagent turn and SIGTERM / SIGHUP / SIGINT, in every mode;
+  print/json/RPC/ACP handle those signals like omp's postmortem (exit 143/129/130, `[Stopped by SIGTERM]` and the
+  `[Recovery]` resume hint, also in the TUI); `-c` / `-r` / `--fork` warn about tool calls a previous process left
+  pending, and a session cut off mid-turn is closed with outcome-unknown results before it loads. Entries carry omp's
+  key order and `runtime` stamp; `--resume <id|path>` runs in the session's recorded project; print mode is single-shot
+  like omp (background jobs cancelled at the end; `--wait-async` / `async.printWake` waits for them;
+  `async.printWaitMs` removed); an aborted bash call answers its output so far or `Command aborted`; quitting the TUI
+  shows `Closing session…` and the `Resume this session with` hint. A fatal signal records nothing (no
+  async-signal-safe append).
+
 **Found while porting and fixed (older gaps):** the tool list order with MCP, host and special tools (omp's
 presentation order); `--no-tools` ignored `--tools`; the Find card's facts (tokens, time, scope, empty text);
 `--model`'s default role overriding a preset; retry counts on chat completions; the Google schema `not` keyword; the
-model hub crash on Esc Esc after choosing a model (19.1.1). Checked with the installed `omp` 19.2.1 and the mocks: the
+model hub crash on Esc Esc after choosing a model (19.1.1); the fork title's `model_usage` purpose (`title-fork`). Checked with the installed `omp` 19.2.1 and the mocks: the
 first request (`request_diff.sh`) has identical tools and messages apart from the out-of-scope parts below; session
 files, tool cards (fixtures `grep1`, `glob1`, `spec_find`, `spec_ast` recaptured from omp 19.2.1), dialogs and pickers
 side by side.
@@ -118,7 +129,8 @@ DSML/Kimi/Qwen tool-call healing, `antigravity-cli`, OpenRouter `discovery.type`
 in omp now), the daemon's cross-process slot broker, `o2ctl` beyond services, Tern's Undo toast, per-workspace ACP
 scopes, idle LSP shutdown accounting, the YouTube scraper, plugin agents.
 
-**Still differs from omp:** the first request's bash/eval/read descriptions and system prompt sections for features omc
+**Still differs from omp:** omc writes no `session_init` entries and stamps custom messages with the current time
+instead of the message's own; the first request's bash/eval/read descriptions and system prompt sections for features omc
 doesn't have (omp's built-in shell commands, JS eval and its `commit`/`dsm` namespaces, the browser, executable
 metadata reads, cross-instance peers); everything listed under earlier updates that this one did not touch.
 
