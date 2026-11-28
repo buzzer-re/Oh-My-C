@@ -883,7 +883,9 @@ static int launch_run(launch_args_t *A, bool force_acp) {
         auth_set_runtime_key(acp_key_provider, A->api_key);
     }
     if (A->api_key && !A->model && !scoped_model && !A->has_models && !acp_key_provider) {
-        fprintf(stderr, "%s\n", "--api-key requires a model to be specified via --model, --provider/--model, or --models");
+        char *r = cli_red("--api-key requires a model to be specified via --model, --provider/--model, or --models");
+        fprintf(stderr, "%s\n", r); /* chalk.red, like the ACP launch errors */
+        free(r);
         rc = 1;
         goto out2;
     }
