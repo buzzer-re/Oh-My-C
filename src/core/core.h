@@ -19,6 +19,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/types.h>
+#include <pthread.h>
 
 #include "core/compat.h"
 
@@ -201,5 +202,14 @@ bool env_truthy(const char *name);
 /* the platform the UI presents (macOS key glyphs, Cmd+click, the macOS-only settings and shortcuts): the build's,
  * unless OMC_PLATFORM=darwin|linux says otherwise (tests set linux: their fixtures are captures of omp on Linux) */
 bool omc_platform_darwin(void);
+
+/* ---------- threads ----------
+ * Every thread omc starts gets its own alternate signal stack (64 KiB), so the crash handler (cli.c) can still write
+ * its report when a thread other than the main one overflows its stack; without one the kernel kills the process
+ * silently. pthread_create is redirected here once <pthread.h> is in (above), so its own declaration is untouched. */
+#ifndef _WIN32
+int omc_thread_create(pthread_t *t, const pthread_attr_t *attr, void *(*fn)(void *), void *arg);
+#define pthread_create(t, a, f, p) omc_thread_create((t), (a), (f), (p))
+#endif
 
 #endif

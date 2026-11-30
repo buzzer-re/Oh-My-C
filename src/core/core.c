@@ -1013,3 +1013,46 @@ bool omc_platform_darwin(void) {
     }
     return v != 0;
 }
+
+/* ---------- threads (core.h) ---------- */
+#ifndef _WIN32
+#include <signal.h>
+#undef pthread_create
+
+typedef struct {
+    void *(*fn)(void *);
+    void *arg;
+} thread_start_t;
+
+#define THREAD_ALTSTACK (64 * 1024)
+
+static void *thread_trampoline(void *p) {
+    thread_start_t st = *(thread_start_t *)p;
+    free(p);
+    void *alt = malloc(THREAD_ALTSTACK);
+    if (alt) {
+        stack_t ss = {.ss_sp = alt, .ss_size = THREAD_ALTSTACK, .ss_flags = 0};
+        if (sigaltstack(&ss, NULL) != 0) {
+            free(alt);
+            alt = NULL;
+        }
+    }
+    void *r = st.fn(st.arg);
+    if (alt) {
+        stack_t off = {.ss_flags = SS_DISABLE};
+        sigaltstack(&off, NULL);
+        free(alt);
+    }
+    return r;
+}
+
+int omc_thread_create(pthread_t *t, const pthread_attr_t *attr, void *(*fn)(void *), void *arg) {
+    thread_start_t *st = malloc(sizeof *st);
+    if (!st) return pthread_create(t, attr, fn, arg);
+    st->fn = fn;
+    st->arg = arg;
+    int rc = pthread_create(t, attr, thread_trampoline, st);
+    if (rc != 0) free(st);
+    return rc;
+}
+#endif
