@@ -1376,6 +1376,72 @@ static void host_tool_complete(rpc_t *r, const json_t *cmd) {
     pthread_mutex_unlock(&r->host_mu);
 }
 
+/* ---------- IRC bridge (set_irc_bridge) ---------- */
+
+#define IRC_OUT_TIMEOUT_MS 10000
+
+/* app_t.irc_out: an `irc_outgoing` frame to the host, then its `irc_outgoing_result` {id, ok, text}. A host that
+ * does not answer in time fails the send; the tool thread never waits longer than that */
+static bool rpc_irc_out(void *ud, const char *from, const char *to, const char *body, bool progress, char **text) {
+    rpc_t *r = ud;
+    hostcall_t *hc = xcalloc(1, sizeof(*hc));
+    pthread_mutex_lock(&r->host_mu);
+    hc->id = xasprintf("irc-%llu", (unsigned long long)++r->host_seq);
+    vec_push(&r->host_calls, hc);
+    pthread_mutex_unlock(&r->host_mu);
+    json_t *f = json_obj();
+    json_set_str(f, "type", "irc_outgoing");
+    json_set_str(f, "id", hc->id);
+    json_set_str(f, "from", from);
+    json_set_str(f, "to", to);
+    json_set_str(f, "body", body);
+    json_set_bool(f, "progress", progress);
+    emit(r, f);
+    json_free(f);
+    const int64_t deadline = mono_ms() + IRC_OUT_TIMEOUT_MS;
+    pthread_mutex_lock(&r->host_mu);
+    while (!hc->done && mono_ms() < deadline) {
+        struct timespec ts;
+        clock_gettime(CLOCK_REALTIME, &ts);
+        ts.tv_nsec += 200 * 1000000L;
+        if (ts.tv_nsec >= 1000000000L) {
+            ts.tv_sec++;
+            ts.tv_nsec -= 1000000000L;
+        }
+        pthread_cond_timedwait(&r->host_cv, &r->host_mu, &ts);
+    }
+    for (size_t i = 0; i < r->host_calls.n; i++)
+        if (r->host_calls.v[i] == hc) {
+            r->host_calls.v[i] = r->host_calls.v[--r->host_calls.n];
+            break;
+        }
+    pthread_mutex_unlock(&r->host_mu);
+    bool ok = false;
+    if (!hc->done) {
+        *text = xasprintf("Failed: %s did not answer in time.", to);
+    } else {
+        ok = json_get_bool(hc->result, "ok", false);
+        const char *t = json_get_str(hc->result, "text");
+        *text = t && *t ? xstrdup(t) : ok ? xasprintf("Delivered to %s.", to) : xasprintf("Failed: %s could not be reached.", to);
+    }
+    json_free(hc->result);
+    free(hc->id);
+    free(hc);
+    return ok;
+}
+
+static void irc_outgoing_complete(rpc_t *r, const json_t *cmd) {
+    const char *id = json_get_str(cmd, "id");
+    pthread_mutex_lock(&r->host_mu);
+    for (size_t i = 0; i < r->host_calls.n; i++)
+        if (str_eq(r->host_calls.v[i]->id, id) && !r->host_calls.v[i]->done) {
+            r->host_calls.v[i]->result = json_clone(cmd);
+            r->host_calls.v[i]->done = true;
+        }
+    pthread_cond_broadcast(&r->host_cv);
+    pthread_mutex_unlock(&r->host_mu);
+}
+
 /* ---------- session tree ---------- */
 
 static json_t *tree_node(const session_t *s, const json_t *e, const json_t *labels, int depth) {
@@ -3331,7 +3397,7 @@ static void handle(rpc_t *r, json_t *cmd) {
     if (!str_eq(type, "extension_ui_response") && !str_eq(type, "host_tool_result") && !str_eq(type, "host_tool_update") &&
         !str_eq(type, "host_uri_result") && !str_eq(type, "bash") && !str_eq(type, "btw_cancel") &&
         !str_eq(type, "abort_branch_summary") && !str_eq(type, "predict_word") && !str_eq(type, "live_start") &&
-        !str_eq(type, "live_connect"))
+        !str_eq(type, "live_connect") && !str_eq(type, "irc_outgoing_result") && !str_eq(type, "irc_deliver"))
         abort_barrier(r);
     { /* set_fast_mode / set_slow_mode / set_cache_warming (modelctl.c) */
         char *err = NULL;
@@ -3547,6 +3613,35 @@ static void handle(rpc_t *r, json_t *cmd) {
         respond(r, id, type, true, d, NULL);
     } else if (!strcmp(type, "host_tool_result")) {
         host_tool_complete(r, cmd);
+    } else if (!strcmp(type, "irc_outgoing_result")) {
+        irc_outgoing_complete(r, cmd);
+    } else if (!strcmp(type, "set_irc_bridge")) {
+        /* messages to addresses this process's agent registry does not know go to the host (irc_outgoing) */
+        const bool on = json_get_bool(cmd, "enabled", false);
+        if (on) {
+            a->irc_out_ud = r;
+            __atomic_store_n(&a->irc_out, rpc_irc_out, __ATOMIC_RELEASE);
+        } else {
+            __atomic_store_n(&a->irc_out, NULL, __ATOMIC_RELEASE);
+        }
+        json_t *d = json_obj();
+        json_set_bool(d, "enabled", on);
+        const char *self = agents_id_of(a);
+        if (self) json_set_str(d, "agentId", self);
+        respond(r, id, type, true, d, NULL);
+    } else if (!strcmp(type, "irc_deliver")) {
+        /* a message the host brings in from one of its addresses: omc's own delivery rules apply */
+        char *err = NULL;
+        const char *oc = agents_deliver_external(a, json_get_str(cmd, "from"), json_get_str(cmd, "body"),
+                                                 json_get_bool(cmd, "progress", false), json_get_bool(cmd, "broadcast", false), &err);
+        if (oc) {
+            json_t *d = json_obj();
+            json_set_str(d, "outcome", oc);
+            respond(r, id, type, true, d, NULL);
+        } else {
+            respond(r, id, type, false, NULL, err ? err : "not delivered");
+        }
+        free(err);
     } else if (!strcmp(type, "host_tool_update")) {
         host_tool_progress(r, cmd);
         /* partial results are informational for the host UI; nothing to do server-side */
@@ -4251,6 +4346,10 @@ void rpc_detach(rpc_t *r) {
         a->env->ui.approve = NULL;
         a->env->ui.tool_frame = NULL;
         a->env->ui.ud = NULL;
+    }
+    if (a->irc_out_ud == r) {
+        __atomic_store_n(&a->irc_out, NULL, __ATOMIC_RELEASE);
+        a->irc_out_ud = NULL;
     }
     char *berr = NULL;
     btw_close(r, &berr);

@@ -203,6 +203,7 @@ response (`code` is a machine-readable reason on some errors):
 | Behavior | `set_steering_mode`, `set_follow_up_mode`, `set_interrupt_mode`, `set_auto_compaction`, `set_auto_retry`, `set_event_filter`, `set_ask_dialog`, `set_todos`, `goal`, `set_advisor` |
 | Auth | `get_login_providers`, `login`, `get_logout_accounts`, `logout` |
 | Host tools / UI | `set_host_tools`, `host_tool_result`, `host_tool_update`, `extension_ui_response` |
+| IRC bridge | `set_irc_bridge`, `irc_outgoing_result`, `irc_deliver` (omc only) |
 
 `prompt`, `bash` and `login` answer off the reader thread, so `abort`, `abort_bash` and
 `extension_ui_response` overtake them. Each accepted prompt gets one `prompt_result` (`agentInvoked`,
@@ -253,6 +254,18 @@ have been answered. Use it for calls that depend on each other. When the model c
 thread until the client answers `{"type":"host_tool_result","id":"host-N","result":{content,
 details?},"isError":false}` (`host_tool_update` partial results stream as `tool_execution_update`).
 On abort it sends `host_tool_cancel` with `targetId`.
+
+**IRC bridge** (omc only). The agents of one process message each other with `write agent://<id>`. An embedder
+that runs several sessions of its own, or links processes, can carry messages to addresses omc's registry does not
+know. With `set_irc_bridge {enabled: true}` (answered with `{enabled, agentId}`), a message to `agent://#<room>` or
+to a name that is no agent of this process sends `{"type":"irc_outgoing","id":"irc-N","from","to","body","progress"}`
+and blocks that tool until the host answers `{"type":"irc_outgoing_result","id":"irc-N","ok","text"}` (10 s at most;
+`text` is the tool's receipt). A direct message sent this way is owed an answer, so `wait` waits for it; a room post
+is not. The host brings messages in with `irc_deliver {from, body, progress?, broadcast?}`, answered with
+`{outcome: "injected" | "woken"}`: omc's own delivery applies (a running session reads it at its next step, a
+`wait` takes it, an idle one wakes for a turn of its own; `progress` and `broadcast` arrive as quiet asides). `from`
+must be the host's own name for the sender, never an id of this process's registry. Both control frames are
+accepted from any thread and overtake a pending `abort`.
 
 **Subagents** (port of `rpc-subagents.ts`). The registry of running subagents fills from the start;
 `set_subagent_subscription {level: off|progress|events}` turns on `subagent_lifecycle` /

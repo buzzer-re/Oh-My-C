@@ -905,6 +905,14 @@ if [ -x "$ROOT/build/examples/embed" ]; then
     # (tools_finalize over the allow-list) still keeps bash
     check "lib owns its options" "Tool said: kept"  env EMBED_TOOLS=bash,read "$ROOT/build/examples/embed" 'bash:echo kept' mock/mock-1
 fi
+# the RPC IRC bridge: rooms and host-named peers go to the host, its answers come back with irc_deliver
+if [ -x "$ROOT/build/examples/irc_bridge" ]; then
+    "$ROOT/build/examples/irc_bridge" mock/mock-1 > "$T/irc_bridge.out" 2>&1 </dev/null
+    for c in "unbridged room" "bridge on" "room post" "host refusal" "wait waits" "answer delivered" "idle woken" \
+             "woken has message" "own name refused"; do
+        check "lib irc $c" "ok $c" cat "$T/irc_bridge.out"
+    done
+fi
 # ACP --api-key without a launch model: the launch scope names its provider (omp b0d9551f7d, e1e34b825f)
 printf 'enabledModels:\n  - mock/mock-1\n  - mock/mock-2\n' > "$T/acp-one.yml"
 printf 'enabledModels:\n  - openai/gpt-5.2\n  - anthropic/claude-opus-4-6\n' > "$T/acp-two.yml"

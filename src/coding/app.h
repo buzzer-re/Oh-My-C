@@ -174,6 +174,12 @@ struct app {
     /* wake an idle session when a background job settles (modes set this; called from the job thread) */
     void (*wake)(void *ud);
     void *wake_ud;
+    /* IRC bridge (RPC set_irc_bridge): a message to an address this process's agent registry does not know (an
+     * `agent://#room`, or a name the embedder gave another session of its own) goes to the host, which answers with
+     * the receipt (true) or why it failed (false); `*text` owned. NULL: such addresses fail as unknown agents.
+     * Called on the sending tool's thread; the host's answer may block it (bounded by the RPC side). */
+    bool (*irc_out)(void *ud, const char *from, const char *to, const char *body, bool progress, char **text);
+    void *irc_out_ud;
     json_t *job_batch; /* jobs app_job_results_text took; details of the next async-result prompt */
     volatile bool ttsr_interrupting;
     app_notice_fn notice;

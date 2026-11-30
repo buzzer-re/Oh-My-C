@@ -53,6 +53,10 @@ char *agents_run_blocking(tool_env_t *env, const spawn_spec_t *spec, volatile si
 const char *agents_id_of_env(tool_env_t *env); /* registry id of the agent owning env (borrowed) or NULL */
 /* `write agent://<to>[?progress]` from the agent owning env: returns the receipt text (owned) and sets *is_error */
 char *agents_send(tool_env_t *env, const char *to, const char *body, bool progress, bool *is_error);
+/* A message the host's IRC bridge brings to session `a` from `from` (an address of the host's, never an id of this
+ * registry): delivered like a peer's (a busy session reads it at its next step, a waiting `wait` takes it, an idle
+ * one wakes). Returns the outcome ("injected" | "woken", static) or NULL with *err (owned). */
+const char *agents_deliver_external(struct app *a, const char *from, const char *body, bool progress, bool broadcast, char **err);
 /* `write agent://<id>/model` / `/effort` (omp 074ad89ee4): a session-only switch of the caller or one of its live direct
  * children to a permitted task agent kind's model (`kind[:effort]`) or to an effort level. Returns the reply text
  * (owned); *is_error on refusal. */

@@ -20,6 +20,7 @@ typedef struct {
     char *to;
     bool promised;   /* progress arrived: only an explicit message answers now */
     int64_t sent_at; /* mono_ms */
+    bool external;   /* sent through the host's IRC bridge: the host delivers the answer (agents_deliver_external) */
 } owed_t;
 
 typedef struct aref {
@@ -1549,6 +1550,32 @@ static void deliver(const char *from, const char *to, const char *body, irc_flag
 
 const char *agents_id_of_env(tool_env_t *env) { return env_id(env); }
 
+const char *agents_deliver_external(app_t *a, const char *from, const char *body, bool progress, bool broadcast, char **err) {
+    if (err) *err = NULL;
+    char *from_t = str_trim(from ? from : "");
+    char *body_t = str_trim(body ? body : "");
+    const char *oc = NULL;
+    pthread_mutex_lock(&g_mu);
+    aref_t *me = a ? find_app_locked(a) : NULL;
+    char *to = me ? xstrdup(me->id) : NULL;
+    /* a name of this registry would let the host speak for one of this process's own agents */
+    bool own = *from_t && find_locked(from_t) != NULL;
+    pthread_mutex_unlock(&g_mu);
+    if (!to) {
+        if (err) *err = xstrdup("This session takes no peer messages.");
+    } else if (!*from_t || !*body_t) {
+        if (err) *err = xstrdup("A sender and a non-empty body are required.");
+    } else if (own || str_eq(from_t, "all")) {
+        if (err) *err = xasprintf("\"%s\" names an agent of this process; bridged messages need a name of their own.", from_t);
+    } else {
+        deliver(from_t, to, body, (irc_flags_t){.progress = progress, .broadcast = broadcast}, &oc, err);
+    }
+    free(to);
+    free(from_t);
+    free(body_t);
+    return oc;
+}
+
 /* AgentSession.applyAgentModelChange's reply: the routed model and the configured effort */
 static char *model_control_reply(const char *to, app_t *t) {
     const char *effort = t->auto_thinking ? "auto" : t->model && t->model->reasoning ? effort_name(t->thinking) : NULL;
@@ -1704,8 +1731,16 @@ char *agents_send(tool_env_t *env, const char *to, const char *body, bool progre
         free(dest);
         return sb_detach(&b);
     }
+    /* an address this registry does not know (a `#room`, or a session the embedder names itself) goes to the host
+     * when it bridges IRC; a direct message there is owed an answer like any other, a room post is not */
+    app_t *self_app = env->session;
+    bool (*irc_out)(void *, const char *, const char *, const char *, bool, char **) =
+        self_app ? __atomic_load_n(&self_app->irc_out, __ATOMIC_ACQUIRE) : NULL;
+    pthread_mutex_lock(&g_mu);
+    bool bridged = irc_out && (dest[0] == '#' || !find_locked(dest));
+    pthread_mutex_unlock(&g_mu);
     /* the send's mark is taken before delivery: a reply sent while this is delivered still answers it */
-    if (!progress) {
+    if (!progress && !(bridged && dest[0] == '#')) {
         pthread_mutex_lock(&g_mu);
         aref_t *me = find_locked(from);
         if (me) {
@@ -1714,8 +1749,29 @@ char *agents_send(tool_env_t *env, const char *to, const char *body, bool progre
             if (i == me->owed.n) vec_push(&me->owed, ((owed_t){.to = xstrdup(dest)}));
             me->owed.v[i].promised = false;
             me->owed.v[i].sent_at = mono_ms();
+            me->owed.v[i].external = bridged;
         }
         pthread_mutex_unlock(&g_mu);
+    }
+    if (bridged) {
+        char *text = NULL;
+        const bool ok = irc_out(self_app->irc_out_ud, from, dest, body, progress, &text);
+        if (!ok) {
+            pthread_mutex_lock(&g_mu);
+            aref_t *me = find_locked(from);
+            for (size_t i = 0; me && i < me->owed.n; i++)
+                if (str_eq(me->owed.v[i].to, dest)) {
+                    free(me->owed.v[i].to);
+                    me->owed.v[i] = me->owed.v[--me->owed.n];
+                    break;
+                }
+            pthread_mutex_unlock(&g_mu);
+        }
+        *is_error = !ok;
+        res = text ? text : ok ? xasprintf("Delivered to %s.", dest) : xasprintf("Failed: %s could not be reached.", dest);
+        free(from);
+        free(dest);
+        return res;
     }
     const char *oc;
     char *err = NULL;
@@ -1914,6 +1970,11 @@ void agents_pending_replies(tool_env_t *env, agents_replies_t *out) {
     for (size_t i = 0; me && i < me->owed.n; i++) {
         const owed_t *o = &me->owed.v[i];
         if (o->sent_at < since) continue;
+        /* the host answers for an address it bridged: the sender waits for it like for a running peer */
+        if (o->external) {
+            strvec_push(&out->from, o->to);
+            continue;
+        }
         aref_t *p = find_locked(o->to);
         bool session = p && p->app && !p->gone && !p->killed;
         if (session && await_blocks_locked(p, self, o->sent_at)) strvec_push(&out->blocked, o->to);

@@ -405,8 +405,9 @@ int vurl_write(tool_env_t *env, const char *path, const char *content, tool_resu
         return 0;
     }
     const char *rest = path + strlen("agent://");
-    /* the query is not part of the recipient: agent://<id>?progress is a progress note */
-    size_t rl = strcspn(rest, "?#");
+    /* the query is not part of the recipient: agent://<id>?progress is a progress note. A leading '#' names a room
+     * (agent://#room, delivered by the host's IRC bridge), not a fragment */
+    size_t rl = rest[0] == '#' ? 1 + strcspn(rest + 1, "?#") : strcspn(rest, "?#");
     const char *q = rest[rl] == '?' ? rest + rl + 1 : NULL;
     bool progress = false;
     while (q && *q && *q != '#') {
