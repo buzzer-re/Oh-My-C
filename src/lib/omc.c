@@ -23,7 +23,24 @@ struct omc_session {
     void *ud;
     pthread_mutex_t mu;
     bool prompting; /* omc_prompt in progress */
+    /* the app keeps pointers to its options for its whole life (opts.tools on every tool re-registration,
+     * opts.session_dir on /new ...): the session owns them, so the caller's may go once omc_session_new returns */
+    strvec_t tools;
+    char *cwd, *model, *provider, *api_key, *thinking, *session_dir, *resume, *system_prompt, *append_system_prompt;
 };
+
+static void release_options(omc_session_t *s) {
+    strvec_free(&s->tools);
+    free(s->cwd);
+    free(s->model);
+    free(s->provider);
+    free(s->api_key);
+    free(s->thinking);
+    free(s->session_dir);
+    free(s->resume);
+    free(s->system_prompt);
+    free(s->append_system_prompt);
+}
 
 const char *omc_version(void) { return OMC_VERSION; }
 int omc_api_version(void) { return OMC_API_VERSION; }
@@ -65,19 +82,30 @@ omc_session_t *omc_session_new(const omc_options_t *o, omc_event_fn on_event, vo
     if (!g_init_cwd) g_init_cwd = xstrdup(cwd);
     pthread_once(&g_once, global_init);
 
-    strvec_t tools = {0};
-    for (const char *const *t = opt.tools; t && *t; t++) strvec_push(&tools, *t);
-    app_opts_t ao = {.cwd = cwd,
-                     .model = opt.model,
-                     .provider = opt.provider,
-                     .api_key = opt.api_key,
-                     .thinking = opt.thinking,
-                     .session_dir = opt.session_dir,
-                     .resume = opt.resume,
+    omc_session_t *s = xcalloc(1, sizeof(*s));
+    s->cwd = cwd;
+    for (const char *const *t = opt.tools; t && *t; t++) strvec_push(&s->tools, *t);
+#define OWN(f) (s->f = opt.f ? xstrdup(opt.f) : NULL)
+    OWN(model);
+    OWN(provider);
+    OWN(api_key);
+    OWN(thinking);
+    OWN(session_dir);
+    OWN(resume);
+    OWN(system_prompt);
+    OWN(append_system_prompt);
+#undef OWN
+    app_opts_t ao = {.cwd = s->cwd,
+                     .model = s->model,
+                     .provider = s->provider,
+                     .api_key = s->api_key,
+                     .thinking = s->thinking,
+                     .session_dir = s->session_dir,
+                     .resume = s->resume,
                      .no_session = opt.no_session,
-                     .system_prompt = opt.system_prompt,
-                     .append_system_prompt = opt.append_system_prompt,
-                     .tools = opt.tools ? &tools : NULL,
+                     .system_prompt = s->system_prompt,
+                     .append_system_prompt = s->append_system_prompt,
+                     .tools = opt.tools ? &s->tools : NULL,
                      .no_tools = opt.no_tools,
                      .no_context_files = opt.no_context_files,
                      .no_skills = opt.no_skills,
@@ -85,16 +113,15 @@ omc_session_t *omc_session_new(const omc_options_t *o, omc_event_fn on_event, vo
                      .no_mcp = opt.no_mcp};
     char *err = NULL;
     app_t *app = app_create(&ao, &err);
-    if (app) skilldesc_start_compression(app->skilldesc);
-    strvec_free(&tools);
-    free(cwd);
     if (!app) {
+        release_options(s);
+        free(s);
         if (error) *error = err ? err : xstrdup("failed to create session");
         else free(err);
         return NULL;
     }
+    skilldesc_start_compression(app->skilldesc);
     if (opt.plan_mode) app_set_plan_mode(app, true);
-    omc_session_t *s = xcalloc(1, sizeof(*s));
     s->app = app;
     s->on_event = on_event;
     s->ud = ud;
@@ -110,6 +137,7 @@ void omc_session_free(omc_session_t *s) {
     rpc_detach(s->rpc);
     app_free(s->app);
     pthread_mutex_destroy(&s->mu);
+    release_options(s);
     free(s);
 }
 

@@ -80,7 +80,8 @@ typedef struct {
 typedef void (*omc_event_fn)(void *ud, const char *json);
 
 /* Create a session. on_event may be NULL. On failure returns NULL and, if error is non-NULL,
- * stores a message to release with omc_free(). Emits {"type":"ready",...} first. */
+ * stores a message to release with omc_free(). Emits {"type":"ready",...} first. The session keeps its own copies
+ * of the options' strings and tool list: the caller's may be freed once this returns. */
 OMC_API omc_session_t *omc_session_new(const omc_options_t *opts, omc_event_fn on_event, void *ud, char **error);
 /* Abort any running turn, wait for it, persist, and release everything. */
 OMC_API void omc_session_free(omc_session_t *s);

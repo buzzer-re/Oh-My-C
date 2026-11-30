@@ -901,6 +901,9 @@ if [ -x "$ROOT/build/examples/embed" ]; then
     # omc_set_result_filter: a host tool's and a built-in tool's results reach the model through the filter
     check "lib result filter"  "hello from the host app, [redacted]"  env EMBED_REDACT=Ada "$ROOT/build/examples/embed" 'call:greet:{"name":"Ada"}' mock/mock-1
     check "lib filter builtin" "Tool said: [redacted] and [redacted]"  env EMBED_REDACT=Ada "$ROOT/build/examples/embed" 'bash:echo Ada and Ada' mock/mock-1
+    # the session keeps its own allow-list: the host frees its copy at once, and registering a tool afterwards
+    # (tools_finalize over the allow-list) still keeps bash
+    check "lib owns its options" "Tool said: kept"  env EMBED_TOOLS=bash,read "$ROOT/build/examples/embed" 'bash:echo kept' mock/mock-1
 fi
 # ACP --api-key without a launch model: the launch scope names its provider (omp b0d9551f7d, e1e34b825f)
 printf 'enabledModels:\n  - mock/mock-1\n  - mock/mock-2\n' > "$T/acp-one.yml"
