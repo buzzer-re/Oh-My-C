@@ -336,9 +336,29 @@ static json_t *resolve_project(void) {
     return out;
 }
 
+/* The effective tree is read without the lock (settings_get and friends hand out borrowed pointers into it), from
+ * any thread: an embedder runs sessions on several threads, and creating one writes a runtime setting. So a rebuild
+ * makes a new tree and publishes it whole, and a superseded tree is retired, never freed: a reader on another thread
+ * may still be inside it or hold a value from it. Writes that change nothing do not rebuild, so the retired trees
+ * grow only with real changes. Caller holds g_mu. */
+static json_t **g_retired;
+static size_t g_nretired, g_capretired;
+
+static void publish_effective(json_t *eff) {
+    json_t *old = __atomic_load_n(&g_effective, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_effective, eff, __ATOMIC_RELEASE);
+    if (!old) return;
+    if (g_nretired == g_capretired) {
+        g_capretired = g_capretired ? g_capretired * 2 : 8;
+        g_retired = xrealloc(g_retired, g_capretired * sizeof *g_retired);
+    }
+    g_retired[g_nretired++] = old;
+}
+
+static json_t *effective(void) { return __atomic_load_n(&g_effective, __ATOMIC_ACQUIRE); }
+
 static void rebuild(void) {
-    json_free(g_effective);
-    g_effective = json_clone(g_defaults);
+    json_t *eff = json_clone(g_defaults);
     json_free(g_env);
     g_env = env_layer();
     json_free(g_project_resolved);
@@ -356,9 +376,10 @@ static void rebuild(void) {
     /* #mergeOwnLayers: project and the `--config` overlay layer prepend-merged lists over the lower layers */
     static const merge_mode_t modes[] = {MERGE_REPLACE, MERGE_LAYER, MERGE_LAYER, MERGE_REPLACE, MERGE_REPLACE};
     for (size_t i = 0; i < ARRAY_LEN(layers); i++)
-        if (layers[i]) layer_merge(g_effective, layers[i], "", modes[i], g_defaults);
+        if (layers[i]) layer_merge(eff, layers[i], "", modes[i], g_defaults);
     json_free(project);
-    resolve_path_scoped(g_effective, g_cwd);
+    resolve_path_scoped(eff, g_cwd);
+    publish_effective(eff);
     /* effect(cfgOperatorUnpausedProviders, setUnpausedProviders): the operator layers' value (never a project
      * layer's) decides which paused providers are back on, applied to the process at once */
     json_t *op = json_path(g_defaults, "auth.unpausedProviders");
@@ -456,12 +477,12 @@ void settings_reload_for_cwd(const char *cwd) {
 }
 
 static void ensure(void) {
-    if (!g_effective) settings_init(NULL, NULL);
+    if (!effective()) settings_init(NULL, NULL);
 }
 
 json_t *settings_get(const char *path) {
     ensure();
-    return json_path(g_effective, path);
+    return json_path(effective(), path);
 }
 
 const char *settings_str(const char *path, const char *def) {
@@ -561,6 +582,12 @@ static void notify_change(void) {
 void settings_set_runtime(const char *path, json_t *val) {
     ensure();
     pthread_mutex_lock(&g_mu);
+    json_t *cur = json_path(g_runtime, path);
+    if (cur && val && json_equal(cur, val)) { /* the same value: nothing to rebuild or tell */
+        pthread_mutex_unlock(&g_mu);
+        json_free(val);
+        return;
+    }
     set_path(g_runtime, path, val);
     rebuild();
     pthread_mutex_unlock(&g_mu);
@@ -570,6 +597,12 @@ void settings_set_runtime(const char *path, json_t *val) {
 void settings_set_runtime_quiet(const char *path, json_t *val) {
     ensure();
     pthread_mutex_lock(&g_mu);
+    json_t *cur = json_path(g_runtime, path);
+    if (cur && val && json_equal(cur, val)) {
+        pthread_mutex_unlock(&g_mu);
+        json_free(val);
+        return;
+    }
     set_path(g_runtime, path, val);
     rebuild();
     pthread_mutex_unlock(&g_mu);
@@ -632,7 +665,7 @@ int settings_unset_global(const char *path) {
 
 json_t *settings_effective(void) {
     ensure();
-    return g_effective;
+    return effective();
 }
 
 json_t *settings_global(void) {
