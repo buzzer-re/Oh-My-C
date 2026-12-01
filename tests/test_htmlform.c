@@ -67,6 +67,14 @@ static void test_parse(void) {
     }
     hf_form_free(f);
 
+    /* a multi-line placeholder is one hint row (omp 8eb18f3191) */
+    f = hf_parse("<form><textarea name=n placeholder=\"First line  \r\n   second\n\nthird\"></textarea>"
+                 "<input name=i placeholder=\"a\nb\"></form>");
+    CHECK(f->fields.n == 2 && !strcmp(f->fields.v[0]->placeholder, "First line second third") &&
+              !strcmp(f->fields.v[1]->placeholder, "a b"),
+          "placeholder %s", f->fields.n ? f->fields.v[0]->placeholder : "");
+    hf_form_free(f);
+
     /* a <p> right before a group is its question; an own "Other" option suppresses the added one */
     f = hf_parse("<form><p>Which  <b>store</b>?</p><label><input type=checkbox name=s value=a>A</label>"
                  "<label><input type=checkbox name=s value=o>Other: tell</label>"

@@ -978,6 +978,28 @@ static hf_field_t *field_new(hf_kind_t kind, const char *name, bool required) {
     return f;
 }
 
+
+/* placeholderAttr (omp 8eb18f3191): a placeholder paints as one hint row; each line break, with the blanks around it
+ * (/[^\S\n]*\r?\n\s*\/g), collapses to one space */
+static char *placeholder_attr(const dnode_t *control) {
+    const char *ph = dn_attr(control, "placeholder");
+    if (!ph) return xstrdup("");
+    sb_t b = SB_INIT;
+    for (size_t i = 0; ph[i];) {
+        size_t k = i;
+        while (ph[k] && ph[k] != '\n' && isspace((unsigned char)ph[k])) k++;
+        if (ph[k] == '\n') {
+            k++;
+            while (ph[k] && isspace((unsigned char)ph[k])) k++;
+            sb_putc(&b, ' ');
+            i = k;
+            continue;
+        }
+        sb_putc(&b, ph[i++]);
+    }
+    return sb_detach(&b);
+}
+
 static void fb_control(fb_t *b, const dnode_t *control, const hf_spans_t *wrapping) {
     fb_flush(b, false);
     hf_spans_t label;
@@ -1035,8 +1057,7 @@ static void fb_control(fb_t *b, const dnode_t *control, const hf_spans_t *wrappi
         else if (v[0] == '\n') v++;
         f->value = xstrdup(v);
         free(raw);
-        const char *ph = dn_attr(control, "placeholder");
-        f->placeholder = xstrdup(ph ? ph : "");
+        f->placeholder = placeholder_attr(control);
         f->minlength = num_attr(control, "minlength", &f->has_minlength);
         f->maxlength = num_attr(control, "maxlength", &f->has_maxlength);
         bool has_rows;
@@ -1105,8 +1126,7 @@ static void fb_control(fb_t *b, const dnode_t *control, const hf_spans_t *wrappi
         name_label(name, &f->label);
     }
     f->value = xstrdup(value ? value : "");
-    const char *ph = dn_attr(control, "placeholder");
-    f->placeholder = xstrdup(ph ? ph : "");
+    f->placeholder = placeholder_attr(control);
     f->min = num_attr(control, "min", &f->has_min);
     f->max = num_attr(control, "max", &f->has_max);
     const char *pat = dn_attr(control, "pattern");
