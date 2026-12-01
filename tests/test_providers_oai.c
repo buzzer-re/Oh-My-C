@@ -863,6 +863,15 @@ static void test_think_heal_code(void) {
     th_check("<think>Use the `grep tool.\n</think> Answer with `x`.", " Answer with `x`.", "Use the `grep tool.\n");
     th_check("<think>Use the `grep tool.</think>\n\nAnswer with `x`.", "\n\nAnswer with `x`.", "Use the `grep tool.");
     th_check("<think>Plan:\n```sh\nls\n</think>Answer.", "Answer.", "Plan:\n```sh\nls\n");
+    /* linear scan, answers visible (omp e1a717b935) */
+    th_check("Run `a\n| <think> b` now.", "Run `a\n| <think> b` now.", "");
+    th_check("Run `a\n2. <think> b` now.", "Run `a\n2. <think> b` now.", "");
+    th_check("<think>Explain the escaped backtick \\`.</think>Use `x` here.", "Use `x` here.", "Explain the escaped backtick \\`.");
+    th_check("<think>Quote `</think>\\` here.</think>Answer.", "Answer.", "Quote `</think>\\` here.");
+    th_check("<think>Thinking:\n```bash\nx\n</think>\n```ts\nanswer\n```\n", "\n```ts\nanswer\n```\n", "Thinking:\n```bash\nx\n");
+    th_check("<think>Plan:\n```sh\nls\n</think>```md\nanswer\n```", "```md\nanswer\n```", "Plan:\n```sh\nls\n");
+    th_check("<think>Sample:\n````md\n</think>\n```ts\ncode\n```\n````\nDone.</think>Answer.", "Answer.",
+             "Sample:\n````md\n</think>\n```ts\ncode\n```\n````\nDone.");
     /* older cases keep their behaviour */
     th_check("use `<think>` literally", "use `<think>` literally", "");
     th_check("```c\n<think>x</think>\n```\n", "```c\n<think>x</think>\n```\n", "");
