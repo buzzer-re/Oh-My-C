@@ -22,14 +22,17 @@ void ui_apply_motion(void) {
     tui_motion_mode_t mode = TUI_MOTION_FULL;
     settings_parse_motion_mode(settings_str("tui.motion", "full"), &mode, NULL);
     int interval = tui_motion_preset_interval(mode);
+    /* MOTION_PRESETS titleSpinnerInterval: the title has its own timer and write, so it animates less often */
+    int title_interval = mode == TUI_MOTION_NONE ? TUI_SPINNER_INTERVAL_STATIC : 250;
     const json_t *si = settings_get("tui.spinnerInterval");
     if (si && !json_is_null(si)) {
         char *t = json_is_str(si) ? xstrdup(json_sv(si)) : json_dump(si, 0);
         int v;
-        if (settings_parse_spinner_interval(t, &v, NULL)) interval = v;
+        if (settings_parse_spinner_interval(t, &v, NULL)) interval = title_interval = v;
         free(t);
     }
     tui_set_spinner_interval(interval);
+    tui_set_title_spinner_interval(title_interval);
     int fps = TUI_DEFAULT_MAX_FPS;
     const json_t *mf = settings_get("tui.maxFps");
     if (mf && !json_is_null(mf)) {

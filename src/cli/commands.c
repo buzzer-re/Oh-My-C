@@ -72,7 +72,7 @@ const cflag_t LAUNCH_FLAGS[] = {
     {.name = "export", .kind = CF_STR, .ch = 0, .desc = "Export session file to HTML and exit"},
     {.name = "no-title", .kind = CF_BOOL, .ch = 0, .desc = "Disable title auto-generation"},
     {.name = "spinner-interval", .kind = CF_STR, .ch = 0,
-     .desc = "Milliseconds between spinner frames (default 80; 0 = static). Overrides tui.spinnerInterval and PI_SPINNER_INTERVAL for this run"},
+     .desc = "Milliseconds between spinner frames (default 80, terminal title 250; 0 = static). Overrides tui.spinnerInterval and PI_SPINNER_INTERVAL for this run"},
     {.name = "max-fps", .kind = CF_STR, .ch = 0,
      .desc = "Repaint ceiling in frames per second (default 30; 1-120); keystroke echo keeps 30 fps. Overrides tui.maxFps and PI_MAX_FPS for this run"},
     {.name = "motion", .kind = CF_STR, .ch = 0,

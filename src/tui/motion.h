@@ -17,6 +17,10 @@
 int tui_spinner_interval(void);
 bool tui_spinner_animated(void);
 void tui_set_spinner_interval(int ms);
+/* The terminal title spinner's period: an explicit tui.spinnerInterval, else the motion preset's title cadence
+ * (DEFAULT_TITLE_SPINNER_INTERVAL_MS 250 under full and reduced, static under none). */
+int tui_title_spinner_interval(void);
+void tui_set_title_spinner_interval(int ms);
 /* Glyph index on the shared wall clock, frame 0 when spinners are static. */
 int tui_shared_spinner_frame(int frame_count);
 /* The clock's tick count reduced to an int: any frame count up to 16 stays in phase (tc_spinner_frame takes it modulo). */
