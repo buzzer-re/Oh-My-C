@@ -3648,13 +3648,28 @@ static bool key_hook(tui_t *t, const tui_key_t *k, void *ud) {
         dc_debug_open(u);
         return true;
     }
-    /* history search opens over the ask dialog and hook editor too (omp's global listener); the pick goes to a
-     * focused prompt */
-    if (!tui_overlay_visible(t) && ui_selector_open(u) && tui_kb(k, "app.history.search")) {
+    /* Ctrl+R does nothing while a dialog holds the composer's place: the search would close it (omp ee28e1203a,
+     * 07d1643ca7). The ask dialog and form pass the keys they do not bind on to the global listeners (omp 5dbc7bf8c4) */
+    if (!tui_overlay_visible(t) && ui_selector_open(u)) {
         tui_component_t *top = ui_selector_top(u);
-        if (ui_ask_is_dialog(top) || ui_form_is_dialog(top) || ui_hook_editor_of(top)) {
-            ui_history_search(u);
-            return true;
+        if (ui_ask_is_dialog(top) || ui_form_is_dialog(top)) {
+            if (tui_kb(k, "app.thinking.toggle")) {
+                toggle_thinking_blocks(u);
+                return true;
+            }
+            if (tui_kb(k, "app.editor.external") && !(ui_ask_is_dialog(top) && ui_ask_prompt_open(top))) {
+                open_external_editor(u);
+                return true;
+            }
+            if (tui_kb(k, "app.display.reset")) {
+                tui_component_invalidate(&tui_root(t)->base);
+                tui_request_full_render(t);
+                return true;
+            }
+            if (tui_kb(k, "app.tools.toggleVisibility")) {
+                ui_toggle_tool_activity(u);
+                return true;
+            }
         }
     }
     if (tui_overlay_visible(t) || ui_selector_open(u)) return false;

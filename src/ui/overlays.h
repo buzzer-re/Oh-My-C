@@ -395,6 +395,7 @@ void ui_hook_editor(ui_t *u, const char *title, void (*cb)(void *ud, const char 
 tui_editor_t *ui_hook_editor_of(tui_component_t *c); /* its editor when c is a hook editor, else NULL */
 /* the ask dialog as a selector; its custom-answer / note prompt editor while one is open, else NULL */
 bool ui_ask_is_dialog(const tui_component_t *c);
+bool ui_ask_prompt_open(const tui_component_t *c); /* its Other / note prompt is open (that editor takes Ctrl+G) */
 tui_editor_t *ui_ask_prompt_editor(tui_component_t *c);
 /* "Save plan" path prompt (overlays/plan-save-overlay.ts); done(NULL) on cancel */
 typedef struct ui_plan_save ui_plan_save_t;

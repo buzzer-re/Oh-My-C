@@ -496,15 +496,13 @@ static void hs_destroy(tui_component_t *c) {
 static const tui_component_vt HS_VT = {"history-search", hs_render, hs_key, NULL, hs_destroy};
 
 void ui_history_search(ui_t *u) {
-    /* Ctrl+R also opens over hook/ask prompts that replace the composer in the editor slot; the pick belongs
-     * to that prompt, not the hidden composer */
-    tui_component_t *top = ui_selector_top(u);
-    tui_editor_t *prompt = ui_hook_editor_of(top);
-    if (!prompt) prompt = ui_ask_prompt_editor(top);
+    /* the search takes the composer's place, which would close a dialog holding it (omp ee28e1203a, 07d1643ca7);
+     * over the docked ask form it still opens, and the pick goes to a focused form note prompt or the composer */
+    if (ui_selector_open(u)) return;
     hs_t *h = xcalloc(1, sizeof *h);
     tui_component_init(&h->base, &HS_VT);
     h->u = u;
-    h->target = prompt ? prompt : u->editor;
+    h->target = u->editor;
     char *p = omc_agent_path("prompt-history.jsonl");
     size_t n;
     h->jsonl = fs_read(p, &n);
@@ -512,6 +510,5 @@ void ui_history_search(ui_t *u) {
     hs_update(h);
     ui_panel_t *panel = ui_panel_new("History");
     tui_container_add(&panel->c, &h->base);
-    if (top) ui_show_selector_over(u, &panel->c.base, &h->base);
-    else ui_show_selector(u, &panel->c.base, &h->base);
+    ui_show_selector(u, &panel->c.base, &h->base);
 }

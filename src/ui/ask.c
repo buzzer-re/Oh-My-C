@@ -1248,6 +1248,8 @@ static void load_questions(ask_view_t *v, const json_t *questions) {
     }
 }
 
+bool ui_ask_prompt_open(const tui_component_t *c) { return ui_ask_is_dialog(c) && ((const ask_view_t *)c)->pkind; }
+
 void ui_ask_dialog_show(ui_t *u, const json_t *questions, ui_ask_done_fn done, void *ud) {
     ask_view_t *v = xcalloc(1, sizeof *v);
     tui_component_init(&v->base, &ASK_VT);
