@@ -124,6 +124,8 @@ static int edit_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
     pe_run((pe_mode_t)mode, args, &o, &r);
     pthread_mutex_unlock(&env->mu);
     tool_result_text(out, r.text ? r.text : "");
+    /* the edited sibling worktree(s), as their own text block (omp 4fa2df9495) */
+    if (!r.is_error && r.notes) tool_result_text(out, r.notes);
     out->is_error = r.is_error;
     out->details = r.details;
     r.details = NULL;

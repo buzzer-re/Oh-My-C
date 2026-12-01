@@ -462,6 +462,102 @@ const char *web_bot_wall(int status, const char *content_type, const char *cf_mi
 static const char *BROWSER_UA =
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0 Safari/537.36";
 
+/* parse_refresh: the target of a `Refresh` header or meta refresh value (`5; url=/next`) against `base`, with its delay;
+ * NULL without a target (a bare delay only reloads) */
+static char *parse_refresh(const char *value, const char *base, long *delay) {
+    const char *v = value;
+    while (isspace((unsigned char)*v)) v++;
+    const char *d = v;
+    while (isdigit((unsigned char)*d)) d++;
+    const char *rest = d;
+    while (isdigit((unsigned char)*rest) || *rest == '.') rest++;
+    if (!*v) return NULL;
+    *delay = d == v ? 0 : (d - v > 9 ? 1000000000L : strtol(v, NULL, 10));
+    while (isspace((unsigned char)*rest)) rest++;
+    if (*rest == ';' || *rest == ',') rest++;
+    while (isspace((unsigned char)*rest)) rest++;
+    if (!strncasecmp(rest, "url", 3)) {
+        const char *q = rest + 3;
+        while (isspace((unsigned char)*q)) q++;
+        if (*q == '=') {
+            rest = q + 1;
+            while (isspace((unsigned char)*rest)) rest++;
+        }
+    }
+    char *target;
+    if (*rest == '"' || *rest == '\'') {
+        const char *end = strchr(rest + 1, *rest);
+        target = end ? xstrndup(rest + 1, (size_t)(end - rest - 1)) : xstrdup(rest + 1);
+    } else {
+        target = xstrdup(rest);
+    }
+    char *t = str_trim(target);
+    free(target);
+    if (!*t) {
+        free(t);
+        return NULL;
+    }
+    char *abs = url_resolve(base, t);
+    free(t);
+    return abs;
+}
+
+/* the content of the first `<meta http-equiv="refresh" content="…">` (owned) or NULL */
+static char *meta_refresh(const char *html, size_t len) {
+    for (const char *p = html; p && (size_t)(p - html) < len; p++) {
+        p = str_istr(p, "<meta");
+        if (!p) return NULL;
+        const char *end = strchr(p, '>');
+        if (!end) return NULL;
+        char *tag = xstrndup(p, (size_t)(end - p));
+        char *res = NULL;
+        const char *he = str_istr(tag, "http-equiv");
+        if (he) {
+            const char *q = he + 10;
+            while (*q == ' ' || *q == '=' || *q == '"' || *q == '\'') q++;
+            if (!strncasecmp(q, "refresh", 7)) {
+                const char *c = str_istr(tag, "content");
+                if (c) {
+                    const char *cv = c + 7;
+                    while (*cv == ' ') cv++;
+                    if (*cv == '=') {
+                        cv++;
+                        while (*cv == ' ') cv++;
+                        char quote = *cv == '"' || *cv == '\'' ? *cv++ : 0;
+                        const char *ce = quote ? strchr(cv, quote) : cv + strcspn(cv, " \t/>");
+                        if (ce) {
+                            sb_t ub = SB_INIT;
+                            for (size_t k = 0, n = (size_t)(ce - cv); k < n;) {
+                                if (cv[k] == '&') {
+                                    size_t used = decode_entity(cv + k, n - k, &ub);
+                                    if (used) {
+                                        k += used;
+                                        continue;
+                                    }
+                                }
+                                sb_putc(&ub, cv[k++]);
+                            }
+                            res = sb_detach(&ub);
+                        }
+                    }
+                }
+            }
+        }
+        free(tag);
+        if (res) return res;
+        p = end;
+    }
+    return NULL;
+}
+
+#define MAX_REFRESH_HOPS 5      /* most Refresh redirects followed for one read */
+#define MAX_REFRESH_DELAY_SECS 10 /* a longer delay is a periodic reload, not a redirect */
+
+static bool same_page(const char *a, const char *b) {
+    size_t la = strcspn(a, "#"), lb = strcspn(b, "#");
+    return la == lb && !strncmp(a, b, la);
+}
+
 int web_read_url(tool_env_t *env, const char *url_in, volatile sig_atomic_t *cancel, tool_result_t *out) {
     UNUSED(env);
     /* selector after the last '/' segment: https://x/y:raw or :10-20 */
@@ -487,10 +583,34 @@ int web_read_url(tool_env_t *env, const char *url_in, volatile sig_atomic_t *can
     http_headers_add(&h, "User-Agent", BROWSER_UA);
     http_headers_add(&h, "Accept", "text/html,application/xhtml+xml,application/json;q=0.9,text/plain;q=0.8,*/*;q=0.5");
     http_headers_add(&h, "Accept-Language", "en-US,en;q=0.9");
+    /* cookies carry across redirects, and a `Refresh` header (or, rendered, a meta refresh) of at most 10 s to another
+     * http(s) page is followed, up to 5 hops (omp 791261a9b9's reader) */
     http_req_t req = {.method = "GET", .url = url, .headers = &h, .timeout_ms = 30000, .max_redirects = 10,
-                      .max_body = 20u << 20, .cancel = cancel};
+                      .max_body = 20u << 20, .cancel = cancel, .cookies = true};
     http_resp_t r;
     int rc = http_request(&req, &r);
+    char *hop_url = NULL;
+    for (int hops = 0; rc == 0 && r.status < 400 && hops < MAX_REFRESH_HOPS; hops++) {
+        const char *page = r.final_url ? r.final_url : url;
+        const char *hv = http_headers_get(&r.headers, "Refresh");
+        const char *rct = http_headers_get(&r.headers, "Content-Type");
+        char *meta = NULL;
+        if (!hv && !raw && rct && str_istr(rct, "html") && r.body && str_istr(r.body, "refresh")) meta = meta_refresh(r.body, r.body_len);
+        long delay = 0;
+        char *target = hv ? parse_refresh(hv, page, &delay) : meta ? parse_refresh(meta, page, &delay) : NULL;
+        free(meta);
+        if (!target || delay > MAX_REFRESH_DELAY_SECS || !(str_starts(target, "http://") || str_starts(target, "https://")) ||
+            same_page(target, page)) {
+            free(target);
+            break;
+        }
+        free(hop_url);
+        hop_url = target;
+        http_resp_free(&r);
+        req.url = hop_url;
+        rc = http_request(&req, &r);
+    }
+    free(hop_url);
     http_headers_free(&h);
     if (rc != 0) {
         tool_result_error(out, "Failed to fetch %s: %s", url, r.error ? r.error : "unknown error");

@@ -20,7 +20,10 @@
 #endif
 
 void ptab_free(ptab_t *t) {
-    for (size_t i = 0; i < t->n; i++) free(t->v[i].command);
+    for (size_t i = 0; i < t->n; i++) {
+        free(t->v[i].command);
+        free(t->v[i].env_value);
+    }
     vec_free(t);
 }
 
@@ -40,6 +43,10 @@ void ptab_spare(int64_t pid) {
 }
 
 static bool in_list(const int64_t *v, size_t n, int64_t x);
+
+/* a process a busy shell's running command started counts as that command's from this long before the command began:
+ * /proc start times are in clock ticks */
+#define BUSY_SLACK_MS 20
 
 /* ---------- process table ---------- */
 
@@ -97,7 +104,8 @@ static bool linux_ignores_hangup(int64_t pid) {
     return r;
 }
 
-static bool linux_has_env(int64_t pid, const char *entry) {
+/* whether the environment holds `entry` exactly, or (prefix) an entry starting with it, whose value goes to *value */
+static bool linux_has_env(int64_t pid, const char *entry, bool prefix, char **value) {
     size_t n;
     char *env = read_proc_file(pid, "environ", 1u << 20, &n);
     if (!env) return false;
@@ -105,14 +113,18 @@ static bool linux_has_env(int64_t pid, const char *entry) {
     bool hit = false;
     for (size_t i = 0; i < n && !hit;) {
         size_t l = strnlen(env + i, n - i);
-        hit = l == el && !memcmp(env + i, entry, el);
+        hit = prefix ? l >= el && !memcmp(env + i, entry, el) : l == el && !memcmp(env + i, entry, el);
+        if (hit && prefix && value) {
+            const char *eq = memchr(env + i, '=', l);
+            *value = eq ? xstrndup(eq + 1, l - (size_t)(eq + 1 - (env + i))) : NULL;
+        }
         i += l + 1;
     }
     free(env);
     return hit;
 }
 
-int ptab_list(const char *env_entry, ptab_t *out) {
+static int ptab_list_ex(const char *env_entry, bool prefix, ptab_t *out) {
     memset(out, 0, sizeof *out);
     DIR *d = opendir("/proc");
     if (!d) return -1;
@@ -134,9 +146,9 @@ int ptab_list(const char *env_entry, ptab_t *out) {
         }
         char comm[64];
         snprintf(comm, sizeof comm, "%.*s", (int)MIN((size_t)(rp - lp - 1), sizeof comm - 1), lp + 1);
-        /* fields after the comm: state(3) ppid(4) pgrp(5) ... starttime(22) */
+        /* fields after the comm: state(3) ppid(4) pgrp(5) session(6) ... starttime(22) */
         char state = 0;
-        long long ppid = 0, pgrp = 0;
+        long long ppid = 0, pgrp = 0, sess = 0;
         unsigned long long start = 0;
         int field = 3;
         char *save = NULL;
@@ -144,6 +156,7 @@ int ptab_list(const char *env_entry, ptab_t *out) {
             if (field == 3) state = tok[0];
             else if (field == 4) ppid = strtoll(tok, NULL, 10);
             else if (field == 5) pgrp = strtoll(tok, NULL, 10);
+            else if (field == 6) sess = strtoll(tok, NULL, 10);
             else if (field == 22) {
                 start = strtoull(tok, NULL, 10);
                 break;
@@ -151,7 +164,7 @@ int ptab_list(const char *env_entry, ptab_t *out) {
         }
         free(st);
         if (state == 'Z' || state == 'X' || field != 22) continue;
-        ptab_proc_t p = {.pid = pid, .ppid = ppid, .pgid = pgrp, .started = (int64_t)(start * 1000 / (unsigned long long)hz)};
+        ptab_proc_t p = {.pid = pid, .ppid = ppid, .pgid = pgrp, .sid = sess, .started = (int64_t)(start * 1000 / (unsigned long long)hz)};
         size_t cl;
         char *cmd = read_proc_file(pid, "cmdline", 64u << 10, &cl);
         if (cmd && cl) {
@@ -163,7 +176,7 @@ int ptab_list(const char *env_entry, ptab_t *out) {
         p.command = cmd && *cmd ? cmd : xstrdup(comm);
         if (!(cmd && *cmd)) free(cmd);
         p.ignores_hangup = linux_ignores_hangup(pid);
-        p.tagged = env_entry && pid != me && linux_has_env(pid, env_entry);
+        p.tagged = env_entry && pid != me && linux_has_env(pid, env_entry, prefix, &p.env_value);
         vec_push(out, p);
     }
     closedir(d);
@@ -193,7 +206,7 @@ int64_t ptab_now_ms(void) {
 }
 
 /* KERN_PROCARGS2: argc, the exec path, padding, argv, then the environment */
-static void mac_args(int64_t pid, const char *env_entry, char **command, bool *tagged) {
+static void mac_args(int64_t pid, const char *env_entry, bool prefix, char **command, bool *tagged, char **value) {
     *command = NULL;
     *tagged = false;
     int argmax = 0;
@@ -223,14 +236,18 @@ static void mac_args(int64_t pid, const char *env_entry, char **command, bool *t
     while (env_entry && i < len && !*tagged) {
         size_t l = strnlen(buf + i, len - i);
         if (!l) break;
-        *tagged = l == el && !memcmp(buf + i, env_entry, el);
+        *tagged = prefix ? l >= el && !memcmp(buf + i, env_entry, el) : l == el && !memcmp(buf + i, env_entry, el);
+        if (*tagged && prefix) {
+            const char *eq = memchr(buf + i, '=', l);
+            *value = eq ? xstrndup(eq + 1, l - (size_t)(eq + 1 - (buf + i))) : NULL;
+        }
         i += l + 1;
     }
     *command = cmd.len ? sb_detach(&cmd) : (sb_free(&cmd), NULL);
     free(buf);
 }
 
-int ptab_list(const char *env_entry, ptab_t *out) {
+static int ptab_list_ex(const char *env_entry, bool prefix, ptab_t *out) {
     memset(out, 0, sizeof *out);
     int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0};
     size_t len = 0;
@@ -249,11 +266,12 @@ int ptab_list(const char *env_entry, ptab_t *out) {
         ptab_proc_t p = {.pid = e->kp_proc.p_pid,
                          .ppid = e->kp_eproc.e_ppid,
                          .pgid = e->kp_eproc.e_pgid,
+                         .sid = getsid(e->kp_proc.p_pid) > 0 ? getsid(e->kp_proc.p_pid) : 0,
                          .started = (int64_t)e->kp_proc.p_starttime.tv_sec * 1000 + e->kp_proc.p_starttime.tv_usec / 1000};
         p.ignores_hangup = (e->kp_proc.p_sigignore & sigmask(SIGHUP)) != 0;
         char *cmd = NULL;
         bool tagged = false;
-        mac_args(p.pid, p.pid == me ? NULL : env_entry, &cmd, &tagged);
+        mac_args(p.pid, p.pid == me ? NULL : env_entry, prefix, &cmd, &tagged, &p.env_value);
         p.command = cmd ? cmd : xstrdup(e->kp_proc.p_comm);
         p.tagged = tagged;
         vec_push(out, p);
@@ -272,8 +290,9 @@ char *ptab_output_file(int64_t pid) {
 
 int64_t ptab_now_ms(void) { return now_ms(); }
 
-int ptab_list(const char *env_entry, ptab_t *out) {
+static int ptab_list_ex(const char *env_entry, bool prefix, ptab_t *out) {
     UNUSED(env_entry);
+    UNUSED(prefix);
     memset(out, 0, sizeof *out);
     return -1;
 }
@@ -284,6 +303,10 @@ char *ptab_output_file(int64_t pid) {
 }
 
 #endif
+
+int ptab_list(const char *env_entry, ptab_t *out) { return ptab_list_ex(env_entry, false, out); }
+
+int ptab_list_prefix(const char *env_prefix, ptab_t *out) { return ptab_list_ex(env_prefix, true, out); }
 
 static ptab_proc_t *ptab_find(const ptab_t *t, int64_t pid) {
     size_t lo = 0, hi = t->n;
@@ -373,6 +396,20 @@ bool ptab_kill_group_sparing_nohup(int64_t pgid) {
     return true;
 }
 
+bool ptab_kill_group_started_since(int64_t pgid, int64_t since) {
+    ptab_t t;
+    if (pgid <= 0 || ptab_list(NULL, &t) != 0) return false;
+    pthread_mutex_lock(&g_spare_mu);
+    for (size_t i = 0; i < t.n; i++) {
+        const ptab_proc_t *p = &t.v[i];
+        if (p->pgid != pgid || in_list(g_spare.v, g_spare.n, p->pid)) continue;
+        if (p->pid == pgid || (since > 0 && p->started >= since - BUSY_SLACK_MS)) kill((pid_t)p->pid, SIGKILL);
+    }
+    pthread_mutex_unlock(&g_spare_mu);
+    ptab_free(&t);
+    return true;
+}
+
 size_t ptab_term_tree(int64_t pid) {
     ptab_t t;
     if (ptab_list(NULL, &t) != 0) return kill((pid_t)pid, SIGTERM) == 0;
@@ -399,23 +436,46 @@ bool ptab_kill_group_sparing_nohup(int64_t pgid) {
     UNUSED(pgid);
     return false;
 }
+
+bool ptab_kill_group_started_since(int64_t pgid, int64_t since) {
+    UNUSED(pgid);
+    UNUSED(since);
+    return false;
+}
 #endif
 
 /* ---------- leftovers ---------- */
 
-/* a process a busy shell's running command started counts as that command's from this long before the command began:
- * /proc start times are in clock ticks */
-#define BUSY_SLACK_MS 20
 
 int leftover_list(const char *session_id, const int64_t *held, size_t nheld, const leftover_shell_t *shells, size_t nshells,
                   const int64_t *excluded, size_t nexcluded, leftovers_t *out) {
     memset(out, 0, sizeof *out);
     if (!session_id || !*session_id) return 0;
-    char *entry = xasprintf("%s=%s", LEFTOVER_ENV, session_id);
+    char *entry = xasprintf("%s=%s@", LEFTOVER_ENV, session_id);
     ptab_t t;
-    int rc = ptab_list(entry, &t);
+    int rc = ptab_list_prefix(entry, &t);
     free(entry);
     if (rc != 0) return -1;
+    /* ownedTagged: this process's tags, and those whose tagging omc is gone (no process holds the pid, or the one that
+     * does started after the tagged process: a reused pid); another live omc's processes are not ours */
+    int64_t me = (int64_t)getpid();
+    char *own_tag = xasprintf("%s@%lld", session_id, (long long)me);
+    size_t sl = strlen(session_id);
+    for (size_t i = 0; i < t.n; i++) {
+        ptab_proc_t *p = &t.v[i];
+        if (!p->tagged) continue;
+        const char *v = p->env_value ? p->env_value : "";
+        const char *o = strlen(v) > sl + 1 ? v + sl + 1 : "";
+        char *endp = NULL;
+        long long owner = *o >= '1' && *o <= '9' ? strtoll(o, &endp, 10) : 0;
+        if (owner <= 0 || (endp && *endp)) {
+            p->tagged = false;
+            continue;
+        }
+        if (owner == me) continue;
+        const ptab_proc_t *holder = ptab_find(&t, owner);
+        if (holder && holder->started <= p->started) p->tagged = false;
+    }
     bool *member = xcalloc(t.n + 1, sizeof(bool));
     bool *running = xcalloc(t.n + 1, sizeof(bool));
     for (size_t i = 0; i < t.n; i++) {
@@ -431,10 +491,17 @@ int leftover_list(const char *session_id, const int64_t *held, size_t nheld, con
         for (size_t s = 0; s < nshells && !running[i]; s++)
             running[i] = shells[s].busy_since && p->started >= shells[s].busy_since - BUSY_SLACK_MS && descends_from(&t, p, shells[s].pid);
     }
+    /* detachedItself: a session leader omc's own tag marks whose parent is not omc started its session itself (setsid,
+     * a daemon); undecidable for a gone omc's orphans, which stay leftovers */
+    bool *detached = xcalloc(t.n + 1, sizeof(bool));
+    for (size_t i = 0; i < t.n; i++) {
+        const ptab_proc_t *p = &t.v[i];
+        detached[i] = member[i] && p->tagged && p->env_value && str_eq(p->env_value, own_tag) && p->sid == p->pid && p->ppid != me;
+    }
     /* the root above an excluded pid owns it: killing that root's family would take it down */
     bool *excluded_root = xcalloc(t.n + 1, sizeof(bool));
     for (size_t i = 0; i < t.n; i++) {
-        if (!member[i] || !(running[i] || in_list(excluded, nexcluded, t.v[i].pid))) continue;
+        if (!member[i] || !(running[i] || detached[i] || in_list(excluded, nexcluded, t.v[i].pid))) continue;
         size_t top = i;
         for (size_t k = 0; k <= t.n; k++) {
             const ptab_proc_t *parent = t.v[top].ppid == t.v[top].pid ? NULL : ptab_find(&t, t.v[top].ppid);
@@ -451,13 +518,16 @@ int leftover_list(const char *session_id, const int64_t *held, size_t nheld, con
         if (parent && member[parent - t.v]) continue;
         bool skip = false;
         for (size_t e = 0; e < nexcluded && !skip; e++) skip = descends_from(&t, p, excluded[e]);
+        for (size_t d = 0; d < t.n && !skip; d++) skip = detached[d] && descends_from(&t, p, t.v[d].pid);
         if (skip) continue;
         leftover_t l = {.pid = p->pid, .command = xstrdup(p->command), .started_at = p->started, .nohup = p->ignores_hangup};
         vec_push(out, l);
     }
     free(member);
     free(running);
+    free(detached);
     free(excluded_root);
+    free(own_tag);
     ptab_free(&t);
     return 0;
 }

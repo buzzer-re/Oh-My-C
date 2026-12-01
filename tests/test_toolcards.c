@@ -348,12 +348,12 @@ int main(void) {
         "\"details\":{\"exitCode\":0,\"wallTimeMs\":44,\"timeoutSeconds\":300}}",
         false);
     run("basherr", "\xe2\x95\xad", "bash", "{\"command\":\"echo oops; exit 3\"}",
-        "{\"content\":[{\"type\":\"text\",\"text\":\"oops\\n\\nCommand exited with code 3\"}],"
+        "{\"content\":[{\"type\":\"text\",\"text\":\"oops\\n\\n[exit code 3]\"}],"
         "\"details\":{\"exitCode\":3,\"wallTimeMs\":19,\"timeoutSeconds\":300}}",
         true);
     /* shell highlighting of the command row (Sublime Bash scopes: keywords, options, quotes, vars, redirects) */
     run("bashhl", "\xe2\x95\xad", "bash", "{\"command\":\"if test -n \\\"$HOME\\\"; then FOO=1 echo 'x' \\\"y $HOME\\\" 2>/dev/null\"}",
-        "{\"content\":[{\"type\":\"text\",\"text\":\"bash: -c: line 2: syntax error: unexpected end of file from `if' command on line 1\\n\\nCommand exited with code 2\"}],"
+        "{\"content\":[{\"type\":\"text\",\"text\":\"bash: -c: line 2: syntax error: unexpected end of file from `if' command on line 1\\n\\n[exit code 2]\"}],"
         "\"details\":{\"exitCode\":2,\"wallTimeMs\":14,\"timeoutSeconds\":300}}",
         true);
     { /* tool commands run inside bash draw as nested cards (tools/tool-commands.ts renderToolCommandDispatch): a sole

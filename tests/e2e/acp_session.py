@@ -2,7 +2,7 @@
 """ACP e2e (WP-16): drives `omc acp` as an editor client would, with a fake client that advertises fs /
 terminal / form-elicitation capabilities, and prints one `ok <check>` line per verified behaviour (or
 `FAIL <check>: <detail>`). Usage: acp_session.py <omc> <mock_mcp.py>"""
-import json
+import signal, json
 import os
 import select
 import subprocess
@@ -69,7 +69,8 @@ class Client:
         elif method == "terminal/output":
             res = {"output": self.terms["t1"].stdout, "truncated": False}
         elif method == "terminal/wait_for_exit":
-            res = {"exitCode": self.terms["t1"].returncode, "signal": None}
+            rc = self.terms["t1"].returncode  # killed by a signal: no exit code, the signal's name
+            res = {"exitCode": rc, "signal": None} if rc >= 0 else {"exitCode": None, "signal": signal.Signals(-rc).name}
         elif method == "elicitation/create":
             self.elicited = p
             props = p["requestedSchema"]["properties"]
@@ -138,6 +139,9 @@ check("terminal", any(f.get("method") == "terminal/create" for f in fr) and term
 uu = updates(fr, "usage_update")
 check("usage_update", uu and uu[-1]["size"] == 100000 and uu[-1]["used"] > 0 and "usage" not in uu[-1], uu)
 check("turn usage", r["result"].get("usage", {}).get("totalTokens") == 240, r["result"])
+# a client terminal killed by a signal reports 128 + its number (omp fcaf6e36a6)
+r, fr = prompt(c, sid, "bash:kill -TERM $$")
+check("terminal signal", "[exit code 143]" in texts(fr), texts(fr))
 r, _ = c.call("_session/steering", {"sessionId": sid, "prompt": [{"type": "text", "text": "x"}]})
 check("steering idle", r["result"] == {"outcome": "promptRequired", "queue": "steering"}, r)
 r, fr = c.call("session/set_config_option", {"sessionId": sid, "configId": "mode", "value": "plan"})

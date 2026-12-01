@@ -28,6 +28,11 @@ typedef struct {
     int index;
     int kind; /* 1 text, 2 thinking, 3 tool */
     sb_t buf;
+    /* partial-check pacing of a streaming tool call (omp 8e93aa12ca): when it was last checked, whether text arrived
+     * since, and whether that text completed a line */
+    bool checked;
+    int64_t checked_at;
+    bool owed, line_done;
     char *tool_name;
     char *tool_id;
 } tbuf_t;
@@ -159,6 +164,18 @@ void ttsr_reset(ttsr_t *t) {
     pthread_mutex_unlock(&t->mu);
 }
 
+void ttsr_reset_session(ttsr_t *t) {
+    if (!t) return;
+    pthread_mutex_lock(&t->mu);
+    for (size_t i = 0; i < t->rules.n; i++) {
+        t->rules.v[i].injected = false;
+        t->rules.v[i].last_injected_at = 0;
+    }
+    t->message_count = 0;
+    bufs_clear(t);
+    pthread_mutex_unlock(&t->mu);
+}
+
 static tbuf_t *buf_for(ttsr_t *t, int index, int kind) {
     for (size_t i = 0; i < t->bufs.n; i++)
         if (t->bufs.v[i].index == index) return &t->bufs.v[i];
@@ -217,13 +234,46 @@ static bool already(const trule_list_t *v, const trule_t *r) {
     return false;
 }
 
+/* PARTIAL_TOOL_CHECK_INTERVAL_MS: a check re-derives the call's whole arguments, so not every delta gets one */
+#define PARTIAL_TOOL_CHECK_INTERVAL_MS 250
+
 bool ttsr_on_event(ttsr_t *t, const ai_event_t *ev) {
     if (!t || !t->rules.n) return false;
-    int kind = ev->type == AI_EV_TEXT_DELTA ? 1 : ev->type == AI_EV_THINKING_DELTA ? 2 : ev->type == AI_EV_TOOLCALL_DELTA ? 3 : 0;
-    if (!kind || !ev->delta) return false;
+    bool end = ev->type == AI_EV_TOOLCALL_END;
+    int kind = ev->type == AI_EV_TEXT_DELTA ? 1 : ev->type == AI_EV_THINKING_DELTA ? 2 : ev->type == AI_EV_TOOLCALL_DELTA || end ? 3 : 0;
+    if (!kind || (!end && !ev->delta)) return false;
     pthread_mutex_lock(&t->mu);
-    tbuf_t *b = buf_for(t, ev->content_index, kind);
-    sb_appendn(&b->buf, ev->delta, ev->delta_len);
+    tbuf_t *b = NULL;
+    if (end) { /* toolcall_end checks the final arguments when a paced delta left text unchecked */
+        for (size_t i = 0; i < t->bufs.n && !b; i++)
+            if (t->bufs.v[i].index == ev->content_index && t->bufs.v[i].kind == 3) b = &t->bufs.v[i];
+        if (!b || !b->owed) {
+            pthread_mutex_unlock(&t->mu);
+            return false;
+        }
+    } else {
+        b = buf_for(t, ev->content_index, kind);
+        sb_appendn(&b->buf, ev->delta, ev->delta_len);
+    }
+    if (kind == 3 && !end) {
+        /* the first delta is checked at once; later ones wait for a completed line (raw or JSON-escaped newline) and the
+         * interval; skipped text reaches the next check */
+        int64_t now = mono_ms();
+        if (b->checked) {
+            b->owed = true;
+            b->line_done = b->line_done || memchr(ev->delta, '\n', ev->delta_len) ||
+                           (ev->delta_len >= 2 && memmem(ev->delta, ev->delta_len, "\\n", 2));
+            if (!b->line_done || now - b->checked_at < PARTIAL_TOOL_CHECK_INTERVAL_MS) {
+                pthread_mutex_unlock(&t->mu);
+                return false;
+            }
+        }
+        b->checked = true;
+        b->checked_at = now;
+        b->owed = b->line_done = false;
+    } else if (end) {
+        b->owed = false;
+    }
     if (kind == 3 && !b->tool_name) {
         const json_t *blk = json_at(json_get(ev->partial, "content"), (size_t)ev->content_index);
         if (json_get_str(blk, "name")) b->tool_name = xstrdup(json_get_str(blk, "name"));

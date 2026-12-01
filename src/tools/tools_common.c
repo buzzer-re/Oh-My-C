@@ -111,8 +111,8 @@ void tool_session_env(tool_env_t *env, const char *tool_call_id, strvec_t *out) 
     char *file = NULL;
     char *id = env && env->session_ident ? env->session_ident(env, &file) : NULL;
     strvec_push_own(out, xasprintf("PI_SESSION_ID=%s", id ? id : ""));
-    /* membership tag for processes the call leaves running (leftover.h) */
-    strvec_push_own(out, xasprintf("%s=%s", LEFTOVER_ENV, id ? id : ""));
+    /* membership tag for processes the call leaves running: `<session id>@<omc pid>` (leftover.h, omp bashSessionTag) */
+    strvec_push_own(out, id && *id ? xasprintf("%s=%s@%lld", LEFTOVER_ENV, id, (long long)getpid()) : xasprintf("%s=", LEFTOVER_ENV));
     strvec_push_own(out, xasprintf("PI_SESSION_FILE=%s", file ? file : ""));
     strvec_push_own(out, xasprintf("PI_TOOL_CALL_ID=%s", tool_call_id ? tool_call_id : ""));
     free(id);
@@ -175,6 +175,26 @@ char *tool_resolve_path(tool_env_t *env, const char *p) {
     if (!p || !*p || !p[strspn(p, "/")]) return xstrdup(env->cwd); /* omp: a bare root (`/`, `//`) means session cwd */
     if (str_starts(p, "file://")) p += 7;
     return path_abs(p, env->cwd);
+}
+
+char *tool_root_search_refusal(const char *abs) {
+    if (!abs || strstr(abs, "://")) return NULL;
+    bool root = abs[0] == '/' && !abs[strspn(abs, "/")];
+#ifdef _WIN32
+    root = root || (isalpha((unsigned char)abs[0]) && abs[1] == ':' && (!abs[2] || ((abs[2] == '/' || abs[2] == '\\') && !abs[3])));
+#endif
+    if (!root) return NULL;
+    json_t *ctx = json_obj();
+    json_set_str(ctx, "root", abs);
+    char *m = tool_prompt("root-search-refused", ctx);
+    json_free(ctx);
+    /* omp names its embedded shell's opt-in flags; real find and rg have none, so the whole-disk advice keeps only "run
+     * it in bash" */
+    char *r = str_replace(m, " with the opt-in flag (`find / -allow-root \xe2\x80\xa6`, `rg --allow-root \xe2\x80\xa6`)", "");
+    free(m);
+    size_t n = strlen(r);
+    while (n && r[n - 1] == '\n') r[--n] = 0;
+    return r;
 }
 
 char *tool_resolve_internal_url(tool_env_t *env, const char *url, char **err) {
@@ -496,7 +516,7 @@ static const struct {
     {"grep", "Grep", "Search file contents by regex"},
     {"find", "Find", "Semantic grep: find files and line ranges by describing what they do"},
     {"lsp", "LSP", "Query LSP (language server) for diagnostics, hover info, and references"},
-    {"checkpoint", "Checkpoint", "Create a git-based checkpoint to save and restore session state"},
+    {"checkpoint", "Checkpoint", "Mark a conversation checkpoint before exploratory work; rewind keeps only its report"},
     {"rewind", "Rewind", "Rewind to a previously created checkpoint"},
     {"task", "Task", NULL},
     {"wait", "Wait", "Wait for the next result of a background job or service you started, or a reply you asked for"},

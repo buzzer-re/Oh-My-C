@@ -61,6 +61,25 @@ if part == "ladder":
     check("first wait", len(res) >= 3 and res[1] == "## Still Running (1)\n\n- `bg_1` [bash] \u2014 sleep 9\n\n"
           "No job finished within 5.0s. Nothing else left? Call `wait` again right away: it then blocks up to 4m.", res)
     check("second wait top window", len(res) >= 3 and "## Completed (1)" in res[2] and "<system-notice>" not in res[2] and t > 8, (t, res))
+elif part == "idle":
+    # wait.idleTimeout (omp 71a3ccb70f): a duration is the one window of every job wait, `none` blocks until the job
+    # settles; the description follows the mode
+    def desc():
+        r = next(x for x in map(json.loads, open(reqlog)) if x.get("tools"))
+        return next(t["function"]["description"] for t in r["tools"] if t["function"]["name"] == "wait")
+    cfg = os.path.join(agent, "config.yml")
+    open(cfg, "w").write("wait:\n  idleTimeout: 2s\n")
+    run([["bash", {"command": "sleep 6", "async": True}], ["wait", {}], ["wait", {}]])
+    res = tool_results(requests())
+    check("fixed window", len(res) >= 3 and res[1].endswith("No job finished within 2.0s. Nothing else left? Call `wait` again right "
+          "away: it then blocks up to 2.0s.") and res[2].count("within 2.0s") == 1, res)
+    check("fixed description", "it then blocks up to 2.0s on your jobs/services." in desc(), desc())
+    open(cfg, "w").write("wait:\n  idleTimeout: none\n")
+    t = run([["bash", {"command": "sleep 7", "async": True}], ["wait", {}]])
+    res = tool_results(requests())
+    check("until news", len(res) >= 2 and "## Completed (1)" in res[1] and t > 6, (t, res))
+    check("until news description", "A wait on your own jobs/services returns only once one finishes or a message arrives." in desc(), desc())
+    os.unlink(cfg)
 elif part == "lone":
     # a back-to-back wait alone in its turn takes the top rung at once: it lasts until the job settles
     t = run([["bash", {"command": "sleep 14", "async": True}], ["wait", {}], ["wait", {}]])

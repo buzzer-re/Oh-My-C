@@ -273,17 +273,13 @@ static json_t *eval_shell(eval_state_t *st, const json_t *args, volatile sig_ato
         *err = xstrdup("sh() expects a command string");
         return NULL;
     }
-    const json_t *cwdj = json_get(args, "cwd"), *toj = json_get(args, "timeout");
-    if (cwdj && !json_is_str(cwdj)) {
-        *err = xstrdup("sh() cwd must be a string");
-        return NULL;
-    }
+    /* no `cwd` argument (omp 969eb4521c): every command starts in the session cwd */
+    const json_t *toj = json_get(args, "timeout");
     if (toj && (!json_is_num(toj) || !(json_get_num(args, "timeout", -1) >= 0))) {
         *err = xstrdup("sh() timeout must be a non-negative number of seconds");
         return NULL;
     }
-    const char *cwd_arg = json_sv(cwdj);
-    char *cwd = cwd_arg && *cwd_arg ? tool_resolve_path(st->env, cwd_arg) : xstrdup(st->env->cwd);
+    char *cwd = xstrdup(st->env->cwd);
     /* 0 disables the command deadline: the cell's own deadline governs */
     double tsec = toj ? json_get_num(args, "timeout", 0) : 0;
     sh_capture_t cap = {SB_INIT, false};
@@ -725,11 +721,11 @@ static int eval_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
     char *tnotice = NULL;
     if (tgiven && treq->u.num.d != tsec) {
         sb_t nb = SB_INIT;
-        sb_append(&nb, "Eval timeout clamped from ");
+        sb_append(&nb, "[timeout clamped: "); /* formatTimeoutClampNotice */
         json_js_num_sb(&nb, treq->u.num.d);
-        sb_append(&nb, "s to ");
+        sb_append(&nb, "s \xe2\x86\x92 ");
         json_js_num_sb(&nb, tsec);
-        sb_append(&nb, "s.");
+        sb_append(&nb, "s]");
         tnotice = sb_detach(&nb);
     }
     int64_t tms = tsec > 0 ? (int64_t)(tsec * 1000) : 0;
@@ -858,11 +854,11 @@ static int eval_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
     sb_free(&stream);
     out_summary_t cs, rs;
     /* the timeout leads the cell's output as its sink notice (kernel-session-registry.ts timeoutAnnotation) */
+    char *tbody = timed_out ? tool_timeout_notice(tms) : NULL;
     char *tnote = !timed_out ? NULL
-                  : killed   ? xstrdup("eval cell timed out and the kernel was unresponsive to interrupt; the kernel has been killed and "
-                                       "will be recreated on the next call.")
-                             : xasprintf("eval cell timed out after %llds; kernel interrupted but remains running. Reset the kernel via "
-                                         "{ reset: true } if state appears corrupted.", (long long)MAX(1, (tms + 500) / 1000));
+                  : killed   ? xasprintf("%s; kernel killed, state gone", tbody)
+                             : xasprintf("%s; kernel interrupted, state kept", tbody);
+    free(tbody);
     out_sink_dump(cellsink, tnote, &cs);
     free(tnote);
     out_sink_dump(rawsink, NULL, &rs);
@@ -871,14 +867,13 @@ static int eval_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
     char *combined = str_trim(cs.output);
     size_t clen = strlen(combined);
     sb_t b = SB_INIT;
-    /* the first cell to run on a replacement opens with this, once per replacement; it mirrors the `eval-state-context`
-     * reminder wording so agents recognise it */
-    if (restarted) sb_append(&b, "Kernel restarted: the previous Python kernel is dead; state is unavailable. Re-run needed setup: variables, imports and definitions from earlier cells are gone.\n");
+    /* the first cell to run on a replacement opens with this, once per replacement: what earlier cells defined is gone */
+    if (restarted) sb_append(&b, "[Python kernel restarted; earlier state gone]\n");
     size_t nimg = json_len(json_get_arr(result, "images"));
     if (failed) {
         out->is_error = true;
-        if (clen) sb_appendf(&b, "%s\n\nCommand exited with code 1", combined);
-        else sb_append(&b, "Command exited with code 1");
+        if (clen) sb_appendf(&b, "%s\n\n[exit code 1]", combined);
+        else sb_append(&b, "[exit code 1]");
     } else if (clen) {
         sb_append(&b, combined);
     } else if (!timed_out && !aborted && result && !restarted) {

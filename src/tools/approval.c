@@ -690,11 +690,22 @@ static approval_tier_t search_path_tier(const json_t *args) {
 
 /* ---------- bash (tools/bash.ts, tools/shell-tokenize.ts) ---------- */
 
+#define RM_WORD "(?!#)(?:[^\\s;&|()<>\"'`\\\\]|\\\\[^\\n]|\"[^\"\\\\]*(?:\\\\.[^\"\\\\]*)*\"|'[^']*')+"
+#define RM_PROTECTED                                                                                                          \
+    "(?:/+(?:\\./+)*(?:(?:Applications|bin|boot|dev|etc|lib(?:32|64|x32)?|opt|proc|root|sbin|sys|usr|var|Library|System|" \
+    "(?:home|Users)(?:/+[^/\\s;&|()<>\"'`\\\\]+)?|private(?:/+(?:etc|var))?)(?:/+\\.)*(?:/+\\*?)?|[.*])?|"                   \
+    "(?:~|\\$(?:HOME|\\{HOME\\}))(?:/+\\.)*(?:/+\\*?)?)"
+
 static const struct {
     const char *re;
     bool icase;
 } CRITICAL[] = {
-    {"\\brm\\s+(?:-\\S+\\s+)*(?:-[a-z]*[rRfF][a-z]*|--recursive|--force)\\s+(?:-\\S+\\s+)*/", true},
+    /* recursive/forced removal of the filesystem, system-directory or home roots (omp 5a0307f33a CRITICAL_RM_PATTERN):
+     * complete operands are scanned so a protected target can follow ordinary paths, never borrowing one from a later
+     * command; the individual home roots and macOS's /private backing paths count */
+    {"\\brm[ \\t]+(?:-[^\\s;&|()<>\"'`]+[ \\t]+)*(?:-[a-z]*[rf][a-z]*|--recursive|--force)[ \\t]+(?:" RM_WORD "[ \\t]+)*?([\"']?)" RM_PROTECTED
+     "\\1(?=[\"'`]?(?:[\\s;&|()<>]|$))",
+     true},
     {"\\brm\\s+(?:-\\S+\\s+)*--no-preserve-root\\b", true},
     {"\\bsudo\\s+rm\\b", true},
     {"\\bchmod\\s+-R\\s+[0-7]+\\s+/", true},
@@ -843,6 +854,14 @@ static bool has_shell_control(const char *command) {
             if (shell_control_char(ch)) reinterpretable = true;
             continue;
         }
+        if (ch == '$' && command[i + 1] == '\'') { /* `$'…'` is a literal (ANSI-C quoting) */
+            for (i += 2; command[i] && command[i] != '\''; i++) {
+                if (command[i] == '\\' && command[i + 1]) i++;
+                if (shell_control_char(command[i])) reinterpretable = true;
+            }
+            if (!command[i]) return true;
+            continue;
+        }
         if (ch == '\'' || ch == '"') {
             quote = ch;
             continue;
@@ -854,6 +873,68 @@ static bool has_shell_control(const char *command) {
     pthread_once(&g_reinterp_once, reinterp_init);
     rxbt_t *re = g_reinterp;
     return re && rxbt_search(re, command, strlen(command), 0, NULL, 0);
+}
+
+/* the constructs the native approval analyzer (omp 5497f12fbc) refuses for an allow rule besides shell control:
+ * an unquoted `#` comment, `{a,b}` / `{1..3}` brace expansion, a `!` or `time` prefix, a glob in the command name.
+ * omc has no bash parser; this scan over quotes and escapes covers what bash.md tells the model (b1e010c4fa) */
+static bool starts_with_assignment(const char *w);
+
+static bool allow_ineligible(const char *command) {
+    if (has_shell_control(command)) return true;
+    char quote = 0;
+    bool word_start = true, first_word = true, in_name = false;
+    int brace = 0;
+    bool brace_list = false;
+    size_t n = strlen(command);
+    for (size_t i = 0; i < n; i++) {
+        char ch = command[i];
+        if (quote) {
+            if (ch == quote) quote = 0;
+            else if (quote == '"' && ch == '\\' && i + 1 < n) i++;
+            continue;
+        }
+        if (ch == '\\') {
+            i++;
+            word_start = false;
+            continue;
+        }
+        if (ch == ' ' || ch == '\t') {
+            if (in_name) first_word = false;
+            in_name = false;
+            word_start = true;
+            continue;
+        }
+        if (word_start && first_word) {
+            /* leading `NAME=value` words are not the command name */
+            if (starts_with_assignment(command + i)) {
+                word_start = false;
+                continue;
+            }
+            size_t e = i;
+            while (e < n && command[e] != ' ' && command[e] != '\t') e++;
+            if ((e - i == 1 && ch == '!') || (e - i == 4 && !strncmp(command + i, "time", 4))) return true;
+            in_name = true;
+        }
+        if (ch == '#' && word_start) return true;
+        word_start = false;
+        if (ch == '\'' || ch == '"') {
+            quote = ch;
+            continue;
+        }
+        if (in_name && strchr("*?[", ch)) return true;
+        if (ch == '{') {
+            brace++;
+            continue;
+        }
+        if (ch == '}' && brace > 0) {
+            if (brace_list) return true;
+            brace--;
+            continue;
+        }
+        if (brace > 0 && (ch == ',' || (ch == '.' && command[i + 1] == '.'))) brace_list = true;
+    }
+    return false;
 }
 
 /* normalizeBashApprovalPattern: trim, collapse whitespace runs to one space */
@@ -873,25 +954,31 @@ static char *norm_ws(const char *s) {
     return sb_detach(&b);
 }
 
-/* `*` wildcard over the whole (normalized) text; `.` of the upstream regex never crosses a newline */
+/* bashApprovalPatternMatches (omp 9360023286): an anchored, case-sensitive glob whose only wildcard is `*` (any run of
+ * characters), linear in the text per literal: the first and last literals are checked as prefix and suffix, each middle
+ * literal takes its leftmost occurrence after the previous one, which decides a `*`-only glob */
 static bool wild_match(const char *pat, const char *s) {
-    const char *star = NULL, *ss = NULL;
-    while (*s) {
-        if (*pat == '*') {
-            star = pat++;
-            ss = s;
-        } else if (*pat == *s) {
-            pat++;
-            s++;
-        } else if (star && *ss != '\n') {
-            pat = star + 1;
-            s = ++ss;
-        } else {
-            return false;
+    const char *star = strchr(pat, '*');
+    size_t sl = strlen(s);
+    if (!star) return !strcmp(pat, s);
+    size_t hl = (size_t)(star - pat);
+    const char *last = strrchr(pat, '*');
+    size_t tl = strlen(last + 1);
+    if (sl < hl + tl || strncmp(s, pat, hl) || strcmp(s + sl - tl, last + 1)) return false;
+    size_t pos = hl, end = sl - tl;
+    for (const char *p = star + 1; p <= last;) {
+        const char *q = strchr(p, '*');
+        size_t n = (size_t)(q - p);
+        if (n) {
+            const char *hit = NULL;
+            for (size_t i = pos; i + n <= end && !hit; i++)
+                if (!memcmp(s + i, p, n)) hit = s + i;
+            if (!hit) return false;
+            pos = (size_t)(hit - s) + n;
         }
+        p = q + 1;
     }
-    while (*pat == '*') pat++;
-    return !*pat;
+    return true;
 }
 
 static bool pattern_matches(const char *command, const char *pattern) {
@@ -1069,7 +1156,7 @@ static bool allow_rule_matches(const char *command, const bash_rule_t *r, const 
 
 /* findBashApprovalPatternRule */
 static const bash_rule_t *bash_pattern_rule(const char *command, const bash_rule_t *rules, size_t n, const strvec_t *allowed) {
-    if (has_shell_control(command)) return bash_restriction_rule(command, rules, n);
+    if (allow_ineligible(command)) return bash_restriction_rule(command, rules, n);
     for (size_t r = 0; r < n; r++)
         if (rules[r].pol == APOL_ALLOW ? allow_rule_matches(command, &rules[r], allowed) : segment_matches(command, rules[r].match))
             return &rules[r];
@@ -1101,6 +1188,16 @@ static void bash_decision(const approval_call_t *c, const json_t *args, approval
     json_t *operator_env = settings_operator_get("bash.allowedEnvVars");
     env_list_load(operator_env, &aenv);
     json_free(operator_env);
+    /* a line made only of tool commands runs no program: its text is tool arguments, so bash.patterns and the critical
+     * patterns would only match data; each tool command passes its own approval when it runs (omp ff5eb78f1c) */
+    if (bash_tool_command_line(c, command)) {
+        dec_tier(out, TIER_READ);
+        bash_rules_free(rules, n);
+        bash_rules_free(arules, an);
+        strvec_free(&env);
+        strvec_free(&aenv);
+        return;
+    }
     const bash_rule_t *rule = bash_pattern_rule(command, rules, n, &env);
     const bash_rule_t *arule = bash_pattern_rule(command, arules, an, &aenv);
     strvec_free(&env);
@@ -1120,8 +1217,6 @@ static void bash_decision(const approval_call_t *c, const json_t *args, approval
     } else if (approval_bash_critical(command)) {
         out->override = true;
         out->reason = xstrdup("Critical pattern detected");
-    } else if (bash_tool_command_line(c, command)) {
-        out->tier = TIER_READ; /* each tool command passes its own approval when it runs; the line itself only reads */
     } else if (rule && rule->pol == APOL_ALLOW) {
         out->tier = TIER_WRITE;
         out->policy = APOL_ALLOW;
@@ -1733,10 +1828,47 @@ static void cached_mode(const approval_call_t *c, const approval_ctx_t *ctx, con
     strvec_free(&targets);
 }
 
+static void resolve_decision(const approval_call_t *c, const approval_ctx_t *ctx, approval_decision_t d, approval_resolved_t *out);
+
 static void resolve_policy(const approval_call_t *c, const approval_ctx_t *ctx, approval_resolved_t *out) {
-    memset(out, 0, sizeof *out);
     approval_decision_t d;
     approval_tool_decision(c, &d);
+    resolve_decision(c, ctx, d, out);
+}
+
+/* canToolAllowAvoidPrompt: an unmatched call at `tier` would prompt, and the tool's own `allow` would avoid it, under
+ * the configured mode and tools.approval */
+bool approval_can_allow_avoid_prompt(const char *tool, approval_tier_t tier) {
+    approval_ctx_t ctx;
+    approval_ctx_from_settings(&ctx, false, NULL, NULL);
+    json_t *args = json_obj();
+    approval_call_t c = {.tool = tool, .args = args};
+    approval_resolved_t r;
+    resolve_decision(&c, &ctx, (approval_decision_t){.tier = tier}, &r);
+    bool ok = r.policy == APOL_PROMPT;
+    approval_resolved_free(&r);
+    if (ok) {
+        resolve_decision(&c, &ctx, (approval_decision_t){.tier = tier, .policy = APOL_ALLOW}, &r);
+        ok = r.policy == APOL_ALLOW;
+        approval_resolved_free(&r);
+    }
+    json_free(args);
+    return ok;
+}
+
+/* the session layer's bash.patterns holds an `allow` rule */
+bool approval_bash_has_allow_rule(void) {
+    bash_rule_t *rules;
+    size_t n = bash_rules_load(settings_get("bash.patterns"), &rules);
+    bool any = false;
+    for (size_t i = 0; i < n && !any; i++) any = rules[i].pol == APOL_ALLOW;
+    bash_rules_free(rules, n);
+    return any;
+}
+
+/* resolvePolicy over one decision (consumed) */
+static void resolve_decision(const approval_call_t *c, const approval_ctx_t *ctx, approval_decision_t d, approval_resolved_t *out) {
+    memset(out, 0, sizeof *out);
     const char *tool = c->tool ? c->tool : "";
     const char *policy_key = d.policy_key ? d.policy_key : tool;
     const json_t *uc = ctx->user_policies;

@@ -445,13 +445,50 @@ static void format_enum(sb_t *b, const json_t *values) {
     sb_putc(b, '}');
 }
 
+static const char *const KIND_USAGE[] = {"<STRING>", "<INTEGER>", "<NUMBER>", "<BOOLEAN>", "<JSON_OBJECT>", "<JSON>"};
+
 static void value_usage(sb_t *b, const leaf_t *l) {
     if (l->values) format_enum(b, l->values);
-    else {
-        static const char *const U[] = {"<STRING>", "<INTEGER>", "<NUMBER>", "<BOOLEAN>", "<JSON_OBJECT>", "<JSON>"};
-        sb_append(b, U[l->kind]);
-    }
+    else sb_append(b, KIND_USAGE[l->kind]);
     if (l->repeatable) sb_append(b, "...");
+}
+
+/* objectFieldsHelp (omp ae42a2545c): the fields of the JSON objects a flag takes (array items), one `.path <TYPE>` line
+ * each, nested objects flattened, `[]` marking array fields; `required` is relative to the enclosing object */
+static void object_fields_help(sb_t *b, const json_t *schema, const char *prefix, bool required, int depth) {
+    const json_t *props = json_get_obj(schema, "properties");
+    if (!props || depth > 16) return;
+    const json_t *req = json_get_arr(schema, "required");
+    const char *name;
+    json_t *field;
+    json_obj_foreach(props, i, name, field) {
+        if (!json_is_obj(field)) continue;
+        char *fp = xasprintf("%s.%s", prefix, name);
+        bool freq = false;
+        const json_t *r;
+        json_arr_foreach(req, k, r) freq |= json_is_str(r) && !strcmp(json_sv(r), name);
+        freq = freq && required;
+        if (json_get_obj(field, "properties")) {
+            object_fields_help(b, field, fp, freq, depth + 1);
+            free(fp);
+            continue;
+        }
+        bool array = str_eq(schema_type(field), "array");
+        const json_t *item = array && json_is_obj(json_get(field, "items")) ? json_get(field, "items") : field;
+        sb_appendf(b, "      %s ", fp);
+        if (json_is_arr(json_get(item, "enum"))) format_enum(b, json_get(item, "enum"));
+        else sb_append(b, KIND_USAGE[scalar_kind(item)]);
+        if (array) sb_append(b, "[]");
+        if (json_get_str(field, "description")) sb_appendf(b, "  %s", json_get_str(field, "description"));
+        if (freq) sb_append(b, "  (required)");
+        sb_putc(b, '\n');
+        if (array) {
+            char *ap = xasprintf("%s[]", fp);
+            object_fields_help(b, item, ap, true, depth + 1);
+            free(ap);
+        }
+        free(fp);
+    }
 }
 
 char *toolcli_render_help(const char *name, const char *description, const json_t *schema) {
@@ -497,6 +534,7 @@ char *toolcli_render_help(const char *name, const char *description, const json_
             if (l->required) sb_append(&b, "  (required)");
             if (l->repeatable) sb_append(&b, "  (repeatable)");
             sb_putc(&b, '\n');
+            if (l->repeatable && json_is_obj(json_get(l->schema, "items"))) object_fields_help(&b, json_get(l->schema, "items"), "", true, 0);
         }
     }
     json_t *props = json_get_obj(normalized, "properties");
@@ -813,6 +851,9 @@ json_t *toolcli_parse_args(const json_t *schema, const strvec_t *argv, const too
     json_t *output = json_obj(), *overrides = json_obj();
     perr_t e = {0};
     bool ended = false;
+    /* the repeatable flag still taking values: after `--paths a`, bare words extend it until the next flag or `--`, as
+     * its `--paths <STRING>...` usage line says (omp beeb5bb0e7) */
+    const leaf_t *active = NULL;
     for (size_t i = 0; i < argv->n && !e.err; i++) {
         const char *a = argv->v[i];
         if (ended) {
@@ -821,9 +862,11 @@ json_t *toolcli_parse_args(const json_t *schema, const strvec_t *argv, const too
         }
         if (str_eq(a, "--")) {
             ended = true;
+            active = NULL;
             continue;
         }
         if (str_eq(a, "-") || (a[0] == '@' && a[1])) {
+            active = NULL;
             char *origin = NULL;
             char *text = read_source(a, o, &origin, &e);
             if (text) bind_source(&leaves, output, overrides, text, origin, &e);
@@ -832,6 +875,7 @@ json_t *toolcli_parse_args(const json_t *schema, const strvec_t *argv, const too
             continue;
         }
         if (str_eq(a, "-j") || str_eq(a, "--json") || str_starts(a, "--json=")) {
+            active = NULL;
             const char *raw = str_starts(a, "--json=") ? a + 7 : (i + 1 < argv->n ? argv->v[++i] : NULL);
             if (!raw) {
                 usage_err(&e, "flag `%s` requires a value", a);
@@ -868,6 +912,11 @@ json_t *toolcli_parse_args(const json_t *schema, const strvec_t *argv, const too
                 usage_err(&e, "unknown flag `%s`", a);
                 break;
             }
+            if (active) {
+                json_t *v = coerce(active, a, a, &e);
+                if (v) insert_value(overrides, &active->path, v, true);
+                continue;
+            }
             bind_literal(&leaves, output, overrides, a, a, &e);
             continue;
         }
@@ -885,6 +934,7 @@ json_t *toolcli_parse_args(const json_t *schema, const strvec_t *argv, const too
             usage_err(&e, "unknown flag `%s`", a);
             break;
         }
+        active = NULL; /* every flag ends the previous array flag's run */
         if (is_flag_bool(l)) {
             if (negative && inl) {
                 usage_err(&e, "invalid value for `%s`; expected a flag without a value", a);
@@ -915,6 +965,7 @@ json_t *toolcli_parse_args(const json_t *schema, const strvec_t *argv, const too
         json_t *v = coerce(l, val, a, &e);
         free(val);
         if (v) insert_value(overrides, &l->path, v, l->repeatable);
+        if (l->repeatable && l->kind != K_BOOLEAN) active = l;
     }
     if (!e.err) {
         for (size_t i = 0; i < leaves.n; i++) {

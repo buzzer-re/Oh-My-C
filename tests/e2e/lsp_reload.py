@@ -59,5 +59,15 @@ check("reloadWorkspace sent", any(e.get("method") == "rust-analyzer/reloadWorksp
 texts, events = run([reload_call, new_crate, reload_call])
 check("new crate restarts", texts and "Restarted rust-analyzer" in texts[-1] and "Reloaded rust-analyzer" in texts[0], texts)
 check("no reloadWorkspace on restart", sum(e.get("method") == "rust-analyzer/reloadWorkspace" for e in events) == 1, events)
+# idle shutdown (omp 5ca3be9f8f): a server idle past idleTimeoutMs stops, the next call starts it again; 0 keeps it
+env["OMC_LSP_IDLE_CHECK_MS"] = "200"
+hover = call({"action": "hover", "file": "src/lib.rs", "line": 1, "symbol": "a"})
+for idle, want in (("1000", 2), ("0", 1)):
+    with open(os.path.join(work, "lsp.json"), "w") as f:
+        f.write('{"idleTimeoutMs": %s}' % idle)
+    texts, events = run([hover, ["bash", {"command": "sleep 2.5"}], hover])
+    starts = sum(e.get("method") == "initialize" for e in events)
+    check("idle %s" % idle, starts == want, (starts, events))
+os.unlink(os.path.join(work, "lsp.json"))
 print("lsp reload ok" if not fails else "lsp reload FAILED: " + ", ".join(fails))
 sys.exit(1 if fails else 0)

@@ -28,6 +28,7 @@
 #include "tools/approval.h"
 #include "tools/toolcmd.h"
 #include "tools/tools.h"
+#include "tools/shell.h"
 #include "tui/term.h"
 
 #include <errno.h>
@@ -467,6 +468,9 @@ static char *load_template_file(const char *path, int *rc) {
 }
 
 /* exitWithoutTerminal */
+/* bash.reapBackground, read when a session shell is torn down (shell_set_reap_query) */
+static bool reap_background_on(void) { return settings_bool("bash.reapBackground", true); }
+
 static int exit_without_terminal(void) {
     cli_err_line("Error: interactive mode requires a terminal, but stdin is not a TTY.");
     fprintf(stderr, "Pass a prompt (`%s -p \"…\"`), pipe one on stdin, or use `--mode rpc`.\n", CLI_BIN);
@@ -650,8 +654,10 @@ static int launch_run(launch_args_t *A, bool force_acp) {
     /* main.ts (omp 5bc2903877): print, RPC and ACP hosts serve a caller that outlives the session, so the services a
      * run starts persist past this process's exit */
     if (!interactive) settings_set_runtime("launch.persist", json_bool(true));
-    /* RPC hosts own their processes: no leftover reminder, no session-end reaping (omp db0979e973) */
-    if (rpc) settings_set_runtime("bash.reapBackground", json_bool(false));
+    /* every non-interactive run (print, JSON, RPC, ACP) leaves `cmd &` servers running past its exit, as `nohup cmd &`
+     * is: no leftover reminder, no session-end reaping (omp db0979e973, 4570465aa4) */
+    if (!interactive) settings_set_runtime("bash.reapBackground", json_bool(false));
+    shell_set_reap_query(reap_background_on);
     if (A->motion) settings_set_runtime("tui.motion", json_str(A->motion));
     if (A->has_warn_cost) settings_set_runtime("session.warnCost", json_num(A->warn_cost));
     if (A->has_max_cost) settings_set_runtime("session.maxCost", json_num(A->max_cost));

@@ -101,7 +101,8 @@ typedef struct {
     bool truncated;
     bool exited;             /* exit status known */
     int exit_code;           /* -1 = none */
-    bool signaled;           /* terminated by a signal (exit code 137) */
+    bool signaled;           /* terminated by a signal, named in the exit status */
+    int signal_no;           /* that signal's number on this platform (os.constants.signals), 0 when unknown */
     bool timed_out, aborted;
 } tool_terminal_res_t;
 
@@ -187,6 +188,9 @@ void tool_env_free(tool_env_t *e);
 char *tool_resolve_internal_url(tool_env_t *env, const char *url, char **err);
 /* resolve a model-supplied path against env cwd (expands ~), owned */
 char *tool_resolve_path(tool_env_t *env, const char *p);
+/* assertNotFilesystemRoot (omp de3ae67ff8): the refusal (root-search-refused.md, owned) when the resolved search scope
+ * `abs` is a filesystem root (`/`, `C:\`), else NULL. Internal URLs never are. */
+char *tool_root_search_refusal(const char *abs);
 /* the environment bash commands run with (NON_INTERACTIVE_ENV), NULL-terminated "K=V" entries */
 const char *const *tool_bash_env(void);
 /* BashTool #sessionEnv: PI_SESSION_ID, OMP_BASH_SESSION (leftover.h), PI_SESSION_FILE and PI_TOOL_CALL_ID as "K=V"

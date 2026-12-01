@@ -16,6 +16,7 @@
 #include "shell.h"
 #include "artifacts.h"
 #include "outsink.h"
+#include "approval.h"
 #include "patch.h"
 #include "hashline.h"
 #include "fuzzy.h"
@@ -289,7 +290,13 @@ static int64_t read_projection_payload_length(const char *content) {
  * were stripped. */
 static char *read_projection_refusal(const char *display, const char *raw_content, const char *current, const char *write_content) {
     int64_t raw_payload = read_projection_payload_length(raw_content);
-    if (raw_payload < 0 || !current) return NULL;
+    if (raw_payload < 0) return NULL;
+    /* no source to discard, but the new file would be a silently incomplete copy ending in the notice (omp 4719ce36c0) */
+    if (!current)
+        return xasprintf("Refusing to create '%s' from an incomplete read projection: the content ends with an omp read truncation notice, "
+                         "so the new file would be missing the omitted content and contain the notice. Re-read the omitted ranges and "
+                         "write the complete file.",
+                         display);
     /* A column-cap notice proves the page lossy at any length: a cut line ends in `…` in place of its tail, and a line one
      * column past the cap renders exactly as long as its source. So does a truncation notice carrying the column clause,
      * whose line-number prefixes pad the payload. */
@@ -547,7 +554,7 @@ static int write_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args
     char *err = NULL;
     size_t n = strlen(content);
     if (ends_with_read_projection_notice(raw_content)) {
-        /* not shorter than the resource a read projected; a missing target has no source to discard, as for a new disk file */
+        /* not shorter than the resource a read projected; a missing target would be an incomplete copy, as a new disk file */
         char *current = NULL;
         size_t clen = 0;
         bool is_dir = false, missing = false;
@@ -742,20 +749,17 @@ fail:
 
 #define BASH_TIMEOUT_DESC "timeout in seconds; 0 disables the command deadline; nonzero values are clamped to 1-3600"
 
-static char *background_notice(const char *jid, double tsec) {
-    if (tsec > 0)
-        return xasprintf("Backgrounded as job %s (killed once it has run %.0fs in total; `timeout: 0` disables the deadline); its "
-                         "output is injected into the conversation as a follow-up the moment it finishes. Do NOT poll for it (no "
-                         "`sleep`, `ps`, `pgrep`, `top`, `pidwait`, log tailing): every poll is a wasted turn. Do other work, or end "
-                         "your reply and wait to be woken.",
-                         jid, tsec);
-    return xasprintf("Backgrounded as job %s (no deadline); its output is injected into the conversation as a follow-up the "
-                     "moment it finishes. Do NOT poll for it (no `sleep`, `ps`, `pgrep`, `top`, `pidwait`, log tailing): every "
-                     "poll is a wasted turn. Do other work, or end your reply and wait to be woken.",
-                     jid);
+/* formatBackgroundNotice: `reason` names why the call left the foreground before its threshold (`incoming message`) */
+char *tool_background_notice(const char *jid, double tsec, const char *reason) {
+    char *deadline = tsec > 0 ? xasprintf("killed at %.0fs total", tsec) : xstrdup("no deadline");
+    char *r = xasprintf("[backgrounded as %s%s%s%s, %s; result arrives as follow-up; never poll]", jid, reason ? " (" : "",
+                        reason ? reason : "", reason ? ")" : "", deadline);
+    free(deadline);
+    return r;
 }
 
-static void background_result(tool_result_t *out, const char *jid, const char *preview, const strvec_t *notices, double tsec) {
+static void background_result(tool_result_t *out, const char *jid, const char *preview, const strvec_t *notices, double tsec,
+                              const char *reason) {
     sb_t b = SB_INIT;
     size_t pl = preview ? strlen(preview) : 0;
     while (pl && isspace((unsigned char)preview[pl - 1])) pl--;
@@ -765,7 +769,7 @@ static void background_result(tool_result_t *out, const char *jid, const char *p
     }
     for (size_t i = 0; notices && i < notices->n; i++) sb_appendf(&b, "%s\n", notices->v[i]);
     if (notices && notices->n) sb_putc(&b, '\n');
-    char *n = background_notice(jid, tsec);
+    char *n = tool_background_notice(jid, tsec, reason);
     sb_append(&b, n);
     free(n);
     tool_result_text(out, sb_cstr(&b));
@@ -790,17 +794,17 @@ static void bash_finish(tool_env_t *env, tool_result_t *out, proc_result_t *r, b
     /* output the streaming callbacks did not deliver (e.g. a held-back tail when the shell exits) */
     if (r->out && r->out_len > bs->pushed && !r->truncated) out_sink_push(bs->sink, r->out + bs->pushed, r->out_len - bs->pushed);
     bool timed_out = r->timed_out, cancelled = r->cancelled && !r->timed_out;
-    char *tnotice = timed_out ? xasprintf("Command timed out after %lld seconds", (long long)((timeout_ms + 500) / 1000)) : NULL;
+    char *tnotice = timed_out ? tool_timeout_notice(timeout_ms) : NULL;
     out_summary_t sum;
-    out_sink_dump(bs->sink, timed_out ? tnotice : cancelled ? "Command cancelled" : NULL, &sum);
+    out_sink_dump(bs->sink, timed_out ? tnotice : cancelled ? "cancelled" : NULL, &sum);
     free(tnotice);
     char *errn = sum.artifact_error ? xasprintf("\n\n[Full output was not saved completely (artifact %s failed)]", sum.artifact_error)
                                     : xstrdup("");
     if (cancelled) {
-        /* omp throws: the local executor output already leads with `[Command cancelled]` */
-        char *msg = str_starts(sum.output, "[Command cancelled]") ? xstrdup(sum.output)
-                    : *sum.output                                 ? xasprintf("%s\n\n[Command aborted]", sum.output)
-                                                                  : xstrdup("Command aborted");
+        /* omp throws: the local executor output already leads with `[cancelled]` */
+        char *msg = str_starts(sum.output, "[cancelled]") ? xstrdup(sum.output)
+                    : *sum.output                         ? xasprintf("%s\n\n[aborted]", sum.output)
+                                                          : xstrdup("[aborted]");
         tool_result_textf(out, "%s%s", msg, errn);
         out->is_error = true;
         free(msg);
@@ -816,13 +820,21 @@ static void bash_finish(tool_env_t *env, tool_result_t *out, proc_result_t *r, b
     bool wall_notice = dur >= 1000;
     if (wall_notice || (notices && notices->n)) {
         sb_append(&b, "\n");
-        if (wall_notice) sb_appendf(&b, "\nWall time: %.2f seconds", (double)dur / 1000.0);
+        if (wall_notice) {
+            char *w = tool_wall_time_notice(dur);
+            sb_appendf(&b, "\n%s", w);
+            free(w);
+        }
         for (size_t i = 0; notices && i < notices->n; i++)
             if (notices->v[i] && *notices->v[i]) sb_appendf(&b, "\n%s", notices->v[i]);
     }
-    if (failed) sb_appendf(&b, "\n\nCommand exited with code %d", exit_code);
+    if (failed) {
+        char *x = tool_exit_code_notice(exit_code);
+        sb_appendf(&b, "\n\n%s", x);
+        free(x);
+    }
     if (timed_out) {
-        char *m = tsec > 0 ? xasprintf("Command timed out after %.0f seconds", tsec) : xstrdup("Command timed out");
+        char *m = tool_timeout_notice(tsec > 0 ? (int64_t)(tsec * 1000) : 0);
         char *lead = xasprintf("[%s]\n", m);
         /* the sink's own leading notice: exactly once in the text sent */
         if (strncmp(sum.output, lead, strlen(lead) - 1) || (sum.output[strlen(lead) - 1] && sum.output[strlen(lead) - 1] != '\n'))
@@ -861,10 +873,10 @@ static void bash_finish(tool_env_t *env, tool_result_t *out, proc_result_t *r, b
 static void bash_reset_notice(const proc_result_t *r, const char *session_cwd, strvec_t *notices) {
     if (!r->moved_cwd && !r->errexit) return;
     sb_t b = SB_INIT;
-    sb_append(&b, "Reset before the next call: ");
+    sb_append(&b, "[next call: ");
     if (r->moved_cwd) sb_appendf(&b, "cwd \xe2\x86\x92 %s", session_cwd);
     if (r->errexit) sb_appendf(&b, "%sset -e off", r->moved_cwd ? ", " : "");
-    sb_putc(&b, '.');
+    sb_putc(&b, ']');
     strvec_push_own(notices, sb_detach(&b));
 }
 
@@ -885,7 +897,8 @@ static void bash_service(tool_env_t *env, tool_ctx_t *ctx, const char *name, con
         ready.host = blank_null(json_get_str(rj, "host"));
         ready.port = (int)json_d2i(json_get_num(rj, "port", 0));
         ready.timeout = json_get_num(rj, "timeout", 0);
-        has_ready = ready.log || ready.host || json_get(rj, "port") || json_get(rj, "timeout");
+        /* normalizeReady: a readiness condition needs a log pattern or a port */
+        has_ready = ready.log || ready.port != 0;
     }
     bool pty = json_get_bool(args, "pty", true);
     json_t *snap = NULL;
@@ -903,10 +916,9 @@ static void bash_service(tool_env_t *env, tool_ctx_t *ctx, const char *name, con
     if (json_get(snap, "pid")) sb_appendf(&b, " pid=%lld", (long long)json_get_int(snap, "pid", 0));
     if (json_get(snap, "readyAt")) sb_append(&b, " ready");
     if (timed_out)
-        sb_appendf(&b, "\nNOT ready — readiness timed out after %gs; process state: %s.", ready.timeout > 0 ? ready.timeout : 30,
-                   json_get_str(snap, "state"));
+        sb_appendf(&b, "\n[not ready: timed out after %gs]", ready.timeout > 0 ? ready.timeout : 30);
     for (size_t i = 0; i < notices->n; i++) sb_appendf(&b, "\n%s", notices->v[i]);
-    if (notify) sb_appendf(&b, "\nOutput lines matching /%s/ arrive as follow-ups while it runs.", notify);
+    if (notify) sb_appendf(&b, "\n[/%s/ matches arrive as follow-ups]", notify);
     char *log = services_logs(env->cwd, name);
     if (*log) sb_appendf(&b, "\n%s", log);
     free(log);
@@ -1205,12 +1217,26 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
             tool_result_error(out, "Service launch is disabled in this session.");
             return 0;
         }
-        if (json_get(args, "timeout")) strvec_push(&notices, "Ignored timeout: service-only; readiness follows ready.timeout.");
-        if (async_req) strvec_push(&notices, "Ignored async: service-only; a service start is asynchronous already.");
+        /* without a readiness condition nothing marks this as a service but `name`, while async/timeout ask for a
+         * finite command: refuse rather than guess (normalizeReady: a condition needs log or port) */
+        const json_t *rj = json_get(args, "ready");
+        bool ready_cond = json_is_obj(rj) && (blank_null(json_get_str(rj, "log")) || json_get_num(rj, "port", 0) != 0);
+        bool raw_async = json_get_bool(args, "async", false);
+        if (!ready_cond && (raw_async || json_get(args, "timeout"))) {
+            tool_result_error(out, "`name` starts a long-lived service, which takes no async or timeout. Omit `name` for a finite "
+                                   "command (async jobs included), or drop async/timeout to start a service.");
+            strvec_free(&notices);
+            return 0;
+        }
+        if (json_get(args, "timeout")) strvec_push(&notices, "[timeout ignored: use ready.timeout]");
+        if (raw_async) strvec_push(&notices, "[async ignored: services start async]");
+        /* host and timeout configure a readiness condition without naming one */
+        if (!ready_cond && json_is_obj(rj) && (blank_null(json_get_str(rj, "host")) || json_is_num(json_get(rj, "timeout"))))
+            strvec_push(&notices, "[ready ignored: needs log or port]");
     } else {
         const json_t *rj = json_get(args, "ready");
         if (json_is_obj(rj) && (blank_null(json_get_str(rj, "log")) || json_get_num(rj, "port", 0) != 0))
-            strvec_push(&notices, "Ignored ready: service-only, and no service name was given.");
+            strvec_push(&notices, "[ready ignored: needs name]");
         if (async_req && !async_on) {
             tool_result_error(out, "Async bash execution is disabled. Enable async.enabled to use async mode.");
             strvec_free(&notices);
@@ -1288,7 +1314,9 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
     toolcmd_run_t *tc_run = NULL;
     bool auto_bg_run = false;
     json_t *tc_records = NULL;
-    const char *cwd_arg = json_get_str(args, "cwd");
+    /* bash takes no `cwd` (omp 558861fbe5): commands start in the session directory, a leading `cd <dir> && …` runs
+     * them elsewhere. omc's Windows `powershell` tool keeps it: each call is a new process. */
+    const char *cwd_arg = ps ? json_get_str(args, "cwd") : NULL;
     char *cwd = NULL;
     char *full = NULL;
     /* the directory the command ran in when the call named one (explicit cwd or a hoisted cd), stamped on the
@@ -1324,8 +1352,7 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
     if (!ps) {
         char *repaired = bash_repair_heredoc_continuations(cmd);
         if (repaired) {
-            strvec_push(&notices, "Ran without the `\\` after `<<EOF &&`: a line continuation there makes the next line a command and "
-                                  "starts the heredoc body after it. End such lines with the operator alone.");
+            strvec_push(&notices, "[dropped stray `\\` after `<<EOF &&`]");
             free(cmd);
             cmd = repaired;
         }
@@ -1358,14 +1385,23 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
     if (tsec > 0 && tsec < 1) tsec = 1;
     if (tsec > 3600) tsec = 3600;
     int64_t timeout_ms = tsec > 0 ? (int64_t)(tsec * 1000) : 0;
+    if (tsec > 0 && req_tsec >= 0 && tsec != req_tsec) { /* formatTimeoutClampNotice */
+        sb_t cb = SB_INIT;
+        sb_append(&cb, "[timeout clamped: ");
+        json_js_num_sb(&cb, req_tsec);
+        sb_append(&cb, "s \xe2\x86\x92 ");
+        json_js_num_sb(&cb, tsec);
+        sb_append(&cb, "s]");
+        strvec_push_own(&notices, sb_detach(&cb));
+    }
     bool pty = json_get_bool(args, "pty", false);
     if (async_req && env->jobs) {
         toolcmd_run_t *jrun = (tc_names.n || launch) && !pty ? toolcmd_run_begin(ctx, env) : NULL;
         if (jrun) toolcmd_run_detach(jrun);
         char *jid = jobs_start_bash(env->jobs, full, cwd, timeout_ms, NULL, ctx ? ctx->intent : NULL, jrun, notify, &senv);
         /* tells the model which output reaches it before the command ends */
-        if (notify) strvec_push_own(&notices, xasprintf("Output lines matching /%s/ arrive as follow-ups while it runs.", notify));
-        background_result(out, jid, NULL, &notices, tsec);
+        if (notify) strvec_push_own(&notices, xasprintf("[/%s/ matches arrive as follow-ups]", notify));
+        background_result(out, jid, NULL, &notices, tsec, NULL);
         free(jid);
         goto done;
     }
@@ -1431,8 +1467,13 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
         r.timed_out = tr.timed_out;
         r.cancelled = tr.aborted;
         r.exit_code = tr.exit_code >= 0 ? tr.exit_code : 0;
-        if (tr.signaled && tr.exit_code < 0) r.term_signal = 9; /* null exit code with a signal: 137 */
-        if (tr.truncated) strvec_push(&notices, "(output truncated)");
+        /* a supplied exit code is kept; a signal maps to 128 + its number only when none is, an unknown name to 128
+         * (omp fcaf6e36a6, 522a1e0ba8) */
+        if (tr.signaled && tr.exit_code < 0) {
+            r.term_signal = tr.signal_no;
+            if (!tr.signal_no) r.exit_code = 128;
+        }
+        if (tr.truncated) strvec_push(&notices, "[output truncated]");
         bash_finish(env, out, &r, &bs, tsec, req_tsec, timeout_ms, cwd, tdur, &notices);
         out_redirect_collect(&reply_files, out);
         out_sink_free(bs.sink);
@@ -1479,13 +1520,13 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
             if (mono_ms() >= deadline) break;
         }
         if (aborted_text) {
-            /* the abort wins the race before the job settles: ToolAbortError(job.getLatestText() || "Command aborted"),
-             * the live output without the executor's `[Command cancelled]` notice; the job is cancelled */
+            /* the abort wins the race before the job settles: ToolAbortError(job.getLatestText() || "[aborted]"),
+             * the live output without the executor's `[cancelled]` notice; the job is cancelled */
             char *notice = NULL;
             proc_result_t dropped;
             if (jobs_fg_take(env->jobs, fid, &dropped, &notice)) proc_result_free(&dropped);
             free(notice);
-            tool_result_textf(out, "%s", *aborted_text ? aborted_text : "Command aborted");
+            tool_result_textf(out, "%s", *aborted_text ? aborted_text : "[aborted]");
             out->is_error = true;
             free(aborted_text);
             free(fid);
@@ -1497,9 +1538,8 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
             char *jid = jobs_fg_detach(env->jobs, fid);
             if (jid) {
                 toolcmd_run_detach(tc_run);
-                if (steered) strvec_push(&notices, "Backgrounded early to handle an incoming message; the command keeps running.");
                 char *pv = out_sink_preview(bs.sink);
-                background_result(out, jid, pv, &notices, tsec);
+                background_result(out, jid, pv, &notices, tsec, steered ? "incoming message" : NULL);
                 free(pv);
                 free(jid);
                 free(fid);
@@ -1634,6 +1674,11 @@ char *bash_tool_description(bool has_eval, bool pty_ok) {
     char *secs = thr % 1000 ? xasprintf("%g", (double)thr / 1000.0) : xasprintf("%lld", (long long)(thr / 1000));
     json_set_str(ctx, "autoBackgroundSeconds", secs);
     free(secs);
+    /* the bash.patterns guidance shows when an allow rule can spare a prompt (omp b1e010c4fa, e72cb9df38, 8fb21c5b3e);
+     * omc approves no `&&` chain clause by clause (bash.allowCompoundCommands is not implemented), so the compound
+     * exception is never offered */
+    json_set_bool(ctx, "approvalPatternsActive", approval_can_allow_avoid_prompt("bash", TIER_EXEC) && approval_bash_has_allow_rule());
+    json_set_bool(ctx, "allowCompoundCommands", false);
     json_set_bool(ctx, "hasLaunch", settings_bool("launch.enabled", true));
     json_set_bool(ctx, "hasPty", pty_ok || settings_bool("launch.enabled", true));
     /* omp lists its embedded shell's in-process builtins (shellBuiltins); omc runs the system's real bash, which has
@@ -1675,8 +1720,7 @@ json_t *bash_tool_schema(bool pty_ok) {
     bool async_on = settings_bool("async.enabled", true), launch = settings_bool("launch.enabled", true);
     sb_t b = SB_INIT;
     sb_append(&b, "{\"type\":\"object\",\"properties\":{\"command\":{\"type\":\"string\"},"
-                  "\"timeout\":{\"type\":\"number\",\"description\":\"" BASH_TIMEOUT_DESC "\"},"
-                  "\"cwd\":{\"type\":\"string\"}");
+                  "\"timeout\":{\"type\":\"number\",\"description\":\"" BASH_TIMEOUT_DESC "\"}");
     if (launch || pty_ok) sb_append(&b, ",\"pty\":{\"type\":\"boolean\"}");
     if (async_on) sb_append(&b, ",\"async\":{\"type\":\"boolean\"}");
     if (async_on || launch) sb_append(&b, ",\"notify\":{\"type\":\"string\"}");
@@ -1909,8 +1953,8 @@ static char *elapsed_report(const char *what, int64_t span_ms, int64_t top_ms, b
     return r;
 }
 
-/* agentWaitTopMs: a reply wait's top window: the cache lifetime of the caller's latest request less a margin, between
- * the job top window and WAIT_AGENT_TOP_MAX_MS; the job top window without a known entry */
+/* waitTopMs (omp c0c8f04560): a blocking wait's top window: the cache lifetime of the caller's latest request less a
+ * margin, between the default 4m top window and WAIT_AGENT_TOP_MAX_MS; the 4m window without a known entry */
 static int64_t agent_wait_top_ms(tool_env_t *env) {
     int64_t ttl = env->prompt_cache_ttl_ms ? env->prompt_cache_ttl_ms(env) : -1;
     if (ttl <= 0) return WAIT_TOP_MS;
@@ -1928,11 +1972,41 @@ static void wait_elapsed(tool_env_t *env, tool_result_t *out, int64_t window_ms,
     char *span = usage_fmt_duration((double)waited);
     json_t *c = json_obj();
     json_set_str(c, "waited", span);
+    json_set_bool(c, "endTurn", out_tui_transcript(env)); /* the next step matches the elapsed report (omp 0d059c330b) */
     char *notice = prompt_render("coding-agent/prompts/tools/wait-idle.md", c);
     tool_result_text(out, notice);
     free(notice);
     json_free(c);
     free(span);
+}
+
+/* wait.idleTimeout (omp 71a3ccb70f): -1 `ladder` (the default, and anything malformed), 0 `none`, else a positive
+ * duration such as `90s`, `30m`, `1h30m` in ms */
+static int64_t wait_idle_timeout(void) {
+    const char *raw = settings_str("wait.idleTimeout", "ladder");
+    char *v = str_trim(raw ? raw : "ladder");
+    for (char *p = v; *p; p++) *p = (char)tolower((unsigned char)*p);
+    int64_t r = -1;
+    if (str_eq(v, "none")) r = 0;
+    else if (*v && !str_eq(v, "ladder")) {
+        /* ^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$ */
+        const char *p = v;
+        int64_t total = 0;
+        bool ok = true;
+        static const char units[] = {'h', 'm', 's'};
+        static const int64_t secs[] = {3600, 60, 1};
+        for (int u = 0; u < 3; u++) {
+            const char *q = p;
+            while (isdigit((unsigned char)*q)) q++;
+            if (q == p || *q != units[u]) continue;
+            if (q - p > 9) ok = false;
+            else total += strtoll(p, NULL, 10) * secs[u];
+            p = q + 1;
+        }
+        if (ok && !*p && total > 0) r = total * 1000;
+    }
+    free(v);
+    return r;
 }
 
 static void wait_emit_progress(tool_ctx_t *ctx, jobs_t *jobs) {
@@ -2003,10 +2077,14 @@ static int wait_run(agent_tool_t *self, tool_ctx_t *ctx, tool_env_t *env, tool_r
     bool streak = idle && mono_ms() - idle_ended < WAIT_LADDER_RESET_MS;
     int64_t streak_ms = streak ? idle_waited : 0;
     bool reply_wait = !running && !service_running;
-    /* the top window for a back-to-back wait, and for the interactive session's job waits */
+    /* #idleSpan: a job or service wait follows wait.idleTimeout (one fixed window, or none: only news ends it); a reply
+     * wait always takes the ladder. On the ladder, the top window serves a back-to-back wait and the interactive
+     * session's job waits, stretched to the prompt-cache lifetime for job and reply waits alike (omp c0c8f04560) */
+    int64_t idle_to = reply_wait ? -1 : wait_idle_timeout();
+    bool no_window = idle_to == 0;
     bool top = streak || (out_tui_transcript(env) && running > 0);
-    int64_t top_ms = reply_wait ? agent_wait_top_ms(env) : WAIT_TOP_MS;
-    int64_t span_ms = top ? top_ms : WAIT_LADDER_MS[0];
+    int64_t top_ms = idle_to > 0 ? idle_to : agent_wait_top_ms(env);
+    int64_t span_ms = idle_to > 0 ? idle_to : top ? top_ms : WAIT_LADDER_MS[0];
     /* a wait only these subagents' results can end blocks the caller on them; a bash job or service is another way out */
     strvec_t watched = {0};
     if (running && !service_running) {
@@ -2027,7 +2105,7 @@ static int wait_run(agent_tool_t *self, tool_ctx_t *ctx, tool_env_t *env, tool_r
     strvec_free(&watched);
     agents_replies_free(&replies);
     agents_replies_t no_reply = {0};
-    int64_t t0 = mono_ms(), deadline = t0 + span_ms, next_progress = t0;
+    int64_t t0 = mono_ms(), deadline = no_window ? INT64_MAX : t0 + span_ms, next_progress = t0;
     wait_wake_t wake;
     volatile sig_atomic_t *cancel = ctx ? ctx->cancel : NULL;
     bool handed = false;
@@ -2073,7 +2151,7 @@ static int wait_run(agent_tool_t *self, tool_ctx_t *ctx, tool_env_t *env, tool_r
             wait_emit_progress(ctx, jobs);
             next_progress = now + WAIT_PROGRESS_INTERVAL_MS;
         }
-        int64_t nap = MIN(100, deadline - now);
+        int64_t nap = no_window ? 100 : MIN(100, deadline - now);
         if (jobs && (running || service_running)) jobs_wait_any_ex(jobs, cancel, nap, true);
         else sleep_ms(nap);
     }
@@ -2136,9 +2214,13 @@ static int wait_run(agent_tool_t *self, tool_ctx_t *ctx, tool_env_t *env, tool_r
 
 agent_tool_t *tool_wait_new(tool_env_t *env) {
     json_t *dctx = json_obj();
+    int64_t idle_to = wait_idle_timeout();
     json_set_bool(dctx, "endTurn", out_tui_transcript(env)); /* the top-level interactive session ends its turn instead */
     json_set_bool(dctx, "subagent", env->subagent_depth > 0);
-    json_set(dctx, "longest", json_str_own(usage_fmt_duration((double)WAIT_TOP_MS)));
+    /* one wording per wait.idleTimeout mode (omp 71a3ccb70f), rendered when the tool is built */
+    json_set_bool(dctx, "ladder", idle_to < 0);
+    json_set_bool(dctx, "untilNews", idle_to == 0);
+    json_set(dctx, "longest", json_str_own(usage_fmt_duration((double)(idle_to > 0 ? idle_to : WAIT_TOP_MS))));
     char *desc = tool_prompt("wait", dctx);
     json_free(dctx);
     json_t *s = json_parse_str("{\"type\":\"object\",\"properties\":{},\"additionalProperties\":false}");

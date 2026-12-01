@@ -147,6 +147,42 @@ static char *collapse_ws(const char *s) {
     return sb_detach(&b);
 }
 
+#define INIT_SHAPE_HINT "init wants list: [{\"phase\": \"Name\", \"items\": [\"task\", ...]}] or flat items: [\"task\", ...] (JSON arrays, not strings)"
+
+/* isEncodedContainer: a task entry that is a JSON object/array rather than text (argument repair stringifies a phase
+ * object passed in `items`): stored as a label it would be unaddressable */
+static bool encoded_container(const char *c) {
+    while (isspace((unsigned char)*c)) c++;
+    if (*c != '{' && *c != '[') return false;
+    json_t *j = json_parse_str(c);
+    bool r = j && (json_is_obj(j) || json_is_arr(j));
+    json_free(j);
+    return r;
+}
+
+/* rejectNonTextTasks (omp 1c479ebe85): whether any entry of `items` is one */
+static bool reject_non_text(const json_t *items, strvec_t *errs) {
+    bool rejected = false;
+    const json_t *it;
+    json_arr_foreach(items, i, it) {
+        const char *c = json_sv(it);
+        if (!c || !encoded_container(c)) continue;
+        size_t cut = 0, cps = 0;
+        while (c[cut] && cps < 80) {
+            uint32_t cp;
+            cut += (size_t)utf8_decode(c + cut, strlen(c + cut), &cp);
+            cps++;
+        }
+        char *preview = c[cut] ? xasprintf("%.*s\xe2\x80\xa6", (int)cut, c) : xstrdup(c);
+        strvec_push_own(errs, xasprintf("Task entries must be plain strings, got %s; group tasks into phases with list: [{phase, "
+                                        "items: [...]}]",
+                                        preview));
+        free(preview);
+        rejected = true;
+    }
+    return rejected;
+}
+
 static json_t *init_phases(const json_t *args, strvec_t *errs) {
     json_t *items = json_get_arr(args, "items"), *list = json_get_arr(args, "list");
     const char *phase = json_get_str(args, "phase");
@@ -161,12 +197,13 @@ static json_t *init_phases(const json_t *args, strvec_t *errs) {
     const json_t *use = json_len(list) ? list : flat ? flat : list;
     json_t *out = json_arr();
     if (!use) {
-        strvec_push(errs, "Missing list for init operation");
+        strvec_push(errs, "Missing list for init operation; " INIT_SHAPE_HINT);
         return out;
     }
     strvec_t seen_ph = {0}, seen_t = {0};
     json_t *e, *it;
     json_arr_foreach(use, i, e) {
+        if (reject_non_text(json_get_arr(e, "items"), errs)) continue;
         /* an empty phase name cannot be explicitly targeted, so it gets the default */
         const char *nm = json_get_str(e, "phase");
         if (!nm || !*nm) nm = "Tasks";
@@ -205,6 +242,7 @@ static void append_items(json_t *phases, const json_t *args, strvec_t *errs) {
         strvec_push(errs, "Missing items for append operation");
         return;
     }
+    if (reject_non_text(items, errs)) return;
     strvec_t seen = {0};
     bool dup = false;
     json_arr_foreach(items, i, it) {
@@ -322,6 +360,23 @@ static const char *status_marker(const char *st) {
     return " ";
 }
 
+static bool is_sp(char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\f' || c == '\v'; }
+
+/* a task line continues on lines indented by this (omp 3e2bb05b17) */
+#define TODO_CONTINUATION_INDENT "  "
+
+/* a continuation line whose text after its indent starts like a heading or list item (or is blank) gets a `\` there:
+ * /^(\s*)(?=[#*+\\-]|$)/ -> "$1\\" */
+static void push_continuation(sb_t *b, const char *line, size_t len) {
+    size_t ws = 0;
+    while (ws < len && is_sp(line[ws])) ws++;
+    sb_append(b, TODO_CONTINUATION_INDENT);
+    sb_appendn(b, line, ws);
+    if (ws == len || strchr("#*+\\-", line[ws])) sb_putc(b, '\\');
+    sb_appendn(b, line + ws, len - ws);
+    sb_putc(b, '\n');
+}
+
 char *todo_phases_to_markdown(const json_t *phases) {
     if (!json_len(phases)) return xstrdup("# Todos\n");
     sb_t b = SB_INIT;
@@ -331,13 +386,57 @@ char *todo_phases_to_markdown(const json_t *phases) {
         sb_appendf(&b, "# %s\n", json_get_str(p, "name") ? json_get_str(p, "name") : "");
         json_arr_foreach(json_get(p, "tasks"), k, t) {
             const char *st = json_get_str(t, "status");
-            sb_appendf(&b, "- [%s] %s\n", status_marker(st), json_get_str(t, "content") ? json_get_str(t, "content") : "");
+            const char *c = json_get_str(t, "content") ? json_get_str(t, "content") : "";
+            const char *nl = strchr(c, '\n');
+            sb_appendf(&b, "- [%s] %.*s\n", status_marker(st), (int)(nl ? (size_t)(nl - c) : strlen(c)), c);
+            while (nl) {
+                const char *line = nl + 1;
+                nl = strchr(line, '\n');
+                push_continuation(&b, line, nl ? (size_t)(nl - line) : strlen(line));
+            }
         }
     }
     return sb_detach(&b);
 }
 
-static bool is_sp(char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\f' || c == '\v'; }
+/* TODO_HEADING_PATTERN ^#{1,6}\s+(.+?)\s*$ on a trimmed line: the name (owned) or NULL */
+static char *todo_heading(const char *tr) {
+    size_t h = 0;
+    while (tr[h] == '#') h++;
+    if (h < 1 || h > 6 || !is_sp(tr[h])) return NULL;
+    char *name = str_trim(tr + h);
+    if (*name) return name;
+    free(name);
+    return NULL;
+}
+
+/* TODO_CHECKBOX_PATTERN ^[-*+]\s*\\?\[(.?)\\?\](?:\s(.*))?$ (dotall): the marker (0 or 1 code point) and the text after
+ * the first whitespace (NULL when the line ends at the bracket) */
+static bool todo_checkbox(const char *s, char marker[8], const char **rest) {
+    if (*s != '-' && *s != '*' && *s != '+') return false;
+    s++;
+    while (is_sp(*s)) s++;
+    if (*s == '\\') s++;
+    if (*s != '[') return false;
+    s++;
+    size_t ml = 0;
+    if (*s) {
+        uint32_t cp;
+        ml = (size_t)utf8_decode(s, strlen(s), &cp);
+    }
+    /* (.?) is greedy: one code point first, then none */
+    for (int take = ml ? 1 : 0; take >= 0; take--) {
+        const char *q = s + (take ? ml : 0);
+        if (*q == '\\') q++;
+        if (*q != ']') continue;
+        q++;
+        if (*q && !is_sp(*q)) continue;
+        snprintf(marker, 8, "%.*s", (int)(take ? ml : 0), s);
+        *rest = *q ? q + 1 : NULL;
+        return true;
+    }
+    return false;
+}
 
 json_t *todo_markdown_to_phases(const char *md, strvec_t *errors) {
     json_t *phases = json_arr(), *cur = NULL;
@@ -348,63 +447,53 @@ json_t *todo_markdown_to_phases(const char *md, strvec_t *errors) {
             free(tr);
             continue;
         }
-        const char *p = tr;
-        size_t h = 0;
-        while (p[h] == '#') h++;
-        if (h >= 1 && h <= 6 && is_sp(p[h])) { /* ^#{1,6}\s+(.+?)\s*$ */
-            char *name = str_trim(p + h);
-            if (*name) {
-                cur = json_obj();
-                json_set_str(cur, "name", name);
-                json_set(cur, "tasks", json_arr());
-                json_push(phases, cur);
-                free(name);
-                free(tr);
-                continue;
-            }
+        char *name = todo_heading(tr);
+        if (name) {
+            cur = json_obj();
+            json_set_str(cur, "name", name);
+            json_set(cur, "tasks", json_arr());
+            json_push(phases, cur);
             free(name);
-        }
-        /* ^[-*+]\s*\\?\[(.?)\\?\]\s+(.+?)\s*$ */
-        const char *q = p;
-        bool task = false;
-        char marker[8] = "";
-        const char *content = NULL;
-        if (*q == '-' || *q == '*' || *q == '+') {
-            q++;
-            while (is_sp(*q)) q++;
-            if (*q == '\\') q++;
-            if (*q == '[') {
-                q++;
-                const char *m = q;
-                size_t ml = 0;
-                if (*m && *m != ']' && !(*m == '\\' && m[1] == ']')) {
-                    uint32_t cp;
-                    ml = (size_t)utf8_decode(m, strlen(m), &cp);
-                }
-                q = m + ml;
-                if (*q == '\\') q++;
-                if (*q == ']' && is_sp(q[1])) {
-                    q++;
-                    while (is_sp(*q)) q++;
-                    if (*q) {
-                        task = true;
-                        snprintf(marker, sizeof marker, "%.*s", (int)ml, m);
-                        content = q;
-                    }
-                }
-            }
-        }
-        if (!task) {
-            strvec_push_own(errors, xasprintf("Line %zu: unrecognized syntax \"%s\"", ln + 1, tr));
             free(tr);
             continue;
         }
-        const char *st = !strcmp(marker, " ") || !*marker ? "pending"
-                         : !strcmp(marker, "x") || !strcmp(marker, "X") ? "completed"
-                         : !strcmp(marker, "/") || !strcmp(marker, ">") ? "in_progress"
-                         : !strcmp(marker, "-") || !strcmp(marker, "~") ? "abandoned" : NULL;
-        if (!st) {
-            strvec_push_own(errors, xasprintf("Line %zu: unknown status marker \"[%s]\" (use [ ], [x], [/], [-])", ln + 1, marker));
+        const char *start = lines.v[ln];
+        while (is_sp(*start)) start++;
+        char marker[8] = "";
+        const char *rest = NULL;
+        size_t task_line = ln + 1;
+        if (!todo_checkbox(start, marker, &rest)) {
+            strvec_push_own(errors, xasprintf("Line %zu: unrecognized syntax \"%s\"", task_line, tr));
+            free(tr);
+            continue;
+        }
+        /* the lines indented by TODO_CONTINUATION_INDENT continue the task; a blank one, an indented heading or checkbox
+         * ends it */
+        strvec_t parts = {0};
+        strvec_push(&parts, rest ? rest : "");
+        while (ln + 1 < lines.n && str_starts(lines.v[ln + 1], TODO_CONTINUATION_INDENT)) {
+            const char *line = lines.v[ln + 1] + strlen(TODO_CONTINUATION_INDENT);
+            char *tl = str_trim(line);
+            char mk[8];
+            const char *rs;
+            char *hd = *tl ? todo_heading(tl) : NULL;
+            bool stop = !*tl || hd || todo_checkbox(tl, mk, &rs);
+            free(hd);
+            free(tl);
+            if (stop) break;
+            /* /^(\s*)\\(?=[#*+\\-]|$)/ -> "$1" */
+            size_t ws = 0;
+            while (is_sp(line[ws])) ws++;
+            if (line[ws] == '\\' && (!line[ws + 1] || strchr("#*+\\-", line[ws + 1])))
+                strvec_push_own(&parts, xasprintf("%.*s%s", (int)ws, line, line + ws + 1));
+            else strvec_push(&parts, line);
+            ln++;
+        }
+        char *content = parts.n == 1 ? str_trim(parts.v[0]) : strvec_join(&parts, "\n");
+        strvec_free(&parts);
+        if (!*content) {
+            strvec_push_own(errors, xasprintf("Line %zu: unrecognized syntax \"%s\"", task_line, tr));
+            free(content);
             free(tr);
             continue;
         }
@@ -414,12 +503,21 @@ json_t *todo_markdown_to_phases(const char *md, strvec_t *errors) {
             json_set(cur, "tasks", json_arr());
             json_push(phases, cur);
         }
-        char *raw = str_trim(content);
+        const char *st = !strcmp(marker, " ") || !*marker ? "pending"
+                         : !strcmp(marker, "x") || !strcmp(marker, "X") ? "completed"
+                         : !strcmp(marker, "/") || !strcmp(marker, ">") ? "in_progress"
+                         : !strcmp(marker, "-") || !strcmp(marker, "~") ? "abandoned" : NULL;
+        if (!st) {
+            strvec_push_own(errors, xasprintf("Line %zu: unknown status marker \"[%s]\" (use [ ], [x], [/], [-])", task_line, marker));
+            free(content);
+            free(tr);
+            continue;
+        }
         json_t *t = json_obj();
-        json_set_str(t, "content", raw);
+        json_set_str(t, "content", content);
         json_set_str(t, "status", st);
         json_push(json_get(cur, "tasks"), t);
-        free(raw);
+        free(content);
         free(tr);
     }
     strvec_free(&lines);
@@ -538,7 +636,25 @@ static int todo_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
     json_t *prev = json_clone(env->todo.phases);
     /* resolveTodoParams: the tool is lenient, so raw args arrive when the schema rejected them */
     json_t *params = json_clone(args);
-    char *bad = schema_summary(self->parameters, params);
+    char *bad = NULL;
+    /* undeclared keys would otherwise drop silently: `{op:"init", tasks:[...]}` fails naming the key (omp ff5c9b2754) */
+    if (json_is_obj(params) && (str_eq(json_get_str(params, "op"), "init") || str_eq(json_get_str(params, "op"), "append"))) {
+        static const char *const fields[] = {"op", "list", "task", "phase", "items", NULL};
+        sb_t names = SB_INIT;
+        const char *k;
+        json_t *v;
+        json_obj_foreach(params, i, k, v) {
+            bool known = false;
+            for (size_t f = 0; fields[f] && !known; f++) known = !strcmp(fields[f], k);
+            if (!known) sb_appendf(&names, "%s\"%s\"", names.len ? ", " : "", k);
+        }
+        if (names.len)
+            bad = xasprintf("unknown field %s; %s", names.s,
+                            str_eq(json_get_str(params, "op"), "init") ? INIT_SHAPE_HINT
+                                                                       : "append wants items: [\"task\", ...] and optional phase");
+        sb_free(&names);
+    }
+    if (!bad) bad = schema_summary(self->parameters, params);
     if (bad && json_is_obj(params) && !json_get(params, "op")) {
         const char *op = infer_op(params, json_len(prev) > 0);
         if (op) {

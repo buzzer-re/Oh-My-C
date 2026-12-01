@@ -142,6 +142,13 @@ for notice in ["[Showing lines 1-20 of 60. Use :21- to continue]", "[Showing lin
     check("refuse " + notice, "incomplete read projection" in r and "truncation notice" in r, r)
     check("untouched", open(os.path.join(work, p)).read() == orig)
 
+# a new file from a truncated projection would be an incomplete copy ending in the notice (omp 4719ce36c0)
+partial = "\n".join(orig.split("\n")[:20]) + "\n[Showing lines 1-20 of 60. Use :21- to continue]\n"
+r = call("write", {"path": "fresh-copy.txt", "content": partial})
+check("refuse new file", "Refusing to create 'fresh-copy.txt' from an incomplete read projection: the content ends with an omp "
+      "read truncation notice, so the new file would be missing the omitted content and contain the notice." in r and
+      not os.path.exists(os.path.join(work, "fresh-copy.txt")), r)
+
 wide_src = "short\n" + "x" * (60 * 1024) + "\n"
 p = put("wide.txt", wide_src)
 proj = read(p)

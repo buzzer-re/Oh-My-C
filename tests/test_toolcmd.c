@@ -3,9 +3,15 @@
 #include "core/core.h"
 #include "core/json.h"
 #include "tools/toolcmd.h"
+#include "tools/leftover.h"
 
 #include <stdio.h>
 #include <string.h>
+#if defined(__linux__)
+#include <signal.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
 
 static int fails;
 #define CHECK(c)                                                                                                       \
@@ -76,7 +82,89 @@ static void run(const char *const *argv, toolcli_result_t *res) {
     json_free(schema);
 }
 
+#if defined(__linux__)
+/* a `sleep` tagged OMP_BASH_SESSION=<tag>; `detach`: it starts a session of its own under init, as a daemon does */
+static pid_t tagged_sleep(const char *tag, bool detach) {
+    int fd[2];
+    if (pipe(fd) != 0) return -1;
+    pid_t c = fork();
+    if (c == 0) {
+        close(fd[0]);
+        char *e = xasprintf("OMP_BASH_SESSION=%s", tag);
+        putenv(e);
+        if (detach) {
+            pid_t g = fork();
+            if (g != 0) {
+                if (write(fd[1], &g, sizeof g) != (ssize_t)sizeof g) _exit(1);
+                _exit(0);
+            }
+            setsid();
+        } else {
+            pid_t me = getpid();
+            if (write(fd[1], &me, sizeof me) != (ssize_t)sizeof me) _exit(1);
+        }
+        close(fd[1]);
+        execlp("sleep", "sleep", "30", (char *)NULL);
+        _exit(127);
+    }
+    close(fd[1]);
+    pid_t got = -1;
+    if (read(fd[0], &got, sizeof got) != (ssize_t)sizeof got) got = -1;
+    close(fd[0]);
+    if (detach) waitpid(c, NULL, 0);
+    return got;
+}
+
+/* leftover ownership (omp 18007eb507, 1218825a95, 7a970afb5b): this process's tags and those of a gone owner are ours,
+ * a live owner that started earlier keeps its own, a self-detached daemon is spared */
+static void leftover_ownership(void) {
+    char *own = xasprintf("lo-test@%lld", (long long)getpid());
+    pid_t mine = tagged_sleep(own, false), foreign = tagged_sleep("lo-test@1", false), orphan = tagged_sleep("lo-test@4194303", false),
+          daemon = tagged_sleep(own, true), malformed = tagged_sleep("lo-test", false);
+    usleep(200000);
+    leftovers_t l;
+    CHECK(leftover_list("lo-test", NULL, 0, NULL, 0, NULL, 0, &l) == 0);
+    bool has_mine = false, has_foreign = false, has_orphan = false, has_daemon = false, has_bad = false;
+    for (size_t i = 0; i < l.n; i++) {
+        has_mine |= l.v[i].pid == mine;
+        has_foreign |= l.v[i].pid == foreign;
+        has_orphan |= l.v[i].pid == orphan;
+        has_daemon |= l.v[i].pid == daemon;
+        has_bad |= l.v[i].pid == malformed;
+    }
+    CHECK(has_mine && has_orphan && !has_foreign && !has_daemon && !has_bad);
+    leftovers_free(&l);
+    pid_t all[] = {mine, foreign, orphan, daemon, malformed};
+    for (size_t i = 0; i < ARRAY_LEN(all); i++)
+        if (all[i] > 0) kill(all[i], SIGKILL);
+    for (size_t i = 0; i < ARRAY_LEN(all); i++)
+        if (all[i] > 0) waitpid(all[i], NULL, WNOHANG);
+    free(own);
+}
+#endif
+
 int main(void) {
+#if defined(__linux__)
+    leftover_ownership();
+#endif
+    /* a repeatable flag takes every bare word up to the next flag or `--` (omp beeb5bb0e7) */
+    CHECK(parses_to(SCHEMA, (const char *const[]){"--mode", "fast", "--tags", "one", "two", "--settings.label=x", NULL}, NULL,
+                    "{\"mode\":\"fast\",\"tags\":[\"one\",\"two\"],\"settings\":{\"label\":\"x\"}}"));
+    CHECK(parses_to(SCHEMA, (const char *const[]){"--settings.label=x", "--tags", "one", "--", "safe", NULL}, NULL,
+                    "{\"mode\":\"safe\",\"tags\":[\"one\"],\"settings\":{\"label\":\"x\"}}"));
+    /* --help lists the fields of array items under their flag (omp ae42a2545c) */
+    {
+        json_t *sc = json_parse_str("{\"type\":\"object\",\"properties\":{\"items\":{\"type\":\"array\",\"items\":{\"type\":"
+                                    "\"object\",\"properties\":{\"name\":{\"type\":\"string\",\"description\":\"The name.\"},"
+                                    "\"tags\":{\"type\":\"array\",\"items\":{\"type\":\"integer\"}},\"opt\":{\"type\":\"object\","
+                                    "\"properties\":{\"on\":{\"type\":\"boolean\"}}}},\"required\":[\"name\"]}}}}");
+        char *h = toolcli_render_help("x", "d", sc);
+        CHECK(strstr(h, "  --items <JSON_OBJECT>...  (repeatable)\n      .name <STRING>  The name.  (required)\n      .tags <INTEGER>[]\n"
+                        "      .opt.on <BOOLEAN>\n") != NULL);
+        if (!strstr(h, ".name <STRING>")) fprintf(stderr, "%s\n", h);
+        free(h);
+        json_free(sc);
+    }
     /* binding: positionals, flags, booleans, arrays, dotted keys */
     CHECK(parses_to(SCHEMA,
                     (const char *const[]){"safe", "--count", "4", "--settings.label=fixture", "--settings.enabled", "--tags",

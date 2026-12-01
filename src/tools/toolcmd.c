@@ -1190,7 +1190,75 @@ typedef struct {
     char invocation_id[256];
     json_t *dispatch; /* {tool, mode, exitCode, args?, tier?} once the args validated (owned) */
     tool_ctx_t ctx;
+    const char *name;      /* the command as invoked */
+    const char *shell_cwd; /* the shell's directory when it ran the command */
 } dispatch_t;
+
+/* PATH_ARGUMENT: argument names whose values are filesystem paths (`path`, `paths`, `file_path`, `filePath`, `cwd`, …) */
+static bool path_argument(const char *key) {
+    static const char *const snake[] = {"path", "paths", "file", "files", "dir", "dirs", "directory", "cwd"};
+    static const char *const camel[] = {"Path", "Paths", "File", "Files", "Dir", "Dirs", "Directory", "Cwd"};
+    size_t kl = strlen(key);
+    for (size_t i = 0; i < ARRAY_LEN(snake); i++) {
+        size_t n = strlen(snake[i]);
+        if (kl >= n && !strcmp(key + kl - n, snake[i]) && (kl == n || key[kl - n - 1] == '_')) return true;
+        n = strlen(camel[i]);
+        if (kl > n && !strcmp(key + kl - n, camel[i]) && key[kl - n - 1] >= 'a' && key[kl - n - 1] <= 'z') return true;
+    }
+    return false;
+}
+
+/* a value a tool would resolve against the session cwd: relative, no scheme or `host:` prefix, not an internal URL */
+static bool cwd_relative_value(const char *v) {
+    if (!*v || path_is_absolute(v) || v[0] == '~') return false;
+    size_t sep = strcspn(v, "/\\");
+    const char *colon = strchr(v, ':');
+    if (colon && (size_t)(colon - v) < sep) return false;
+    return !strstr(v, "://");
+}
+
+/* cwdRelativePathArgument: the first path argument resolving against the session cwd: a relative value, or a declared
+ * path parameter left out (tools default it to the cwd); owned key, *value NULL for an omitted one */
+static char *cwd_relative_path_argument(const json_t *args, const json_t *schema, const char **value) {
+    strvec_t keys = {0};
+    const char *k;
+    json_t *v;
+    json_obj_foreach(json_get_obj(schema, "properties"), i, k, v) strvec_push(&keys, k);
+    json_obj_foreach(args, i, k, v) if (!strvec_contains(&keys, k)) strvec_push(&keys, k);
+    char *hit = NULL;
+    *value = NULL;
+    for (size_t i = 0; i < keys.n && !hit; i++) {
+        if (!path_argument(keys.v[i])) continue;
+        const json_t *val = json_get(args, keys.v[i]);
+        if (!val) {
+            hit = xstrdup(keys.v[i]);
+            break;
+        }
+        const json_t *it;
+        if (json_is_arr(val)) {
+            json_arr_foreach(val, q, it) if (!hit && json_is_str(it) && cwd_relative_value(json_sv(it))) {
+                hit = xstrdup(keys.v[i]);
+                *value = json_sv(it);
+            }
+        } else if (json_is_str(val) && cwd_relative_value(json_sv(val))) {
+            hit = xstrdup(keys.v[i]);
+            *value = json_sv(val);
+        }
+    }
+    strvec_free(&keys);
+    return hit;
+}
+
+/* shellCwdDiffers: the shell's directory is not the session's, aliases (symlinks, macOS /tmp) resolved */
+static bool shell_cwd_differs(const char *shell_cwd, const char *session_cwd) {
+    if (!shell_cwd || !session_cwd || !strcmp(shell_cwd, session_cwd) || strstr(shell_cwd, "://") || strstr(session_cwd, "://"))
+        return false;
+    char *a = path_real(shell_cwd), *b = path_real(session_cwd);
+    bool d = strcmp(a ? a : shell_cwd, b ? b : session_cwd) != 0;
+    free(a);
+    free(b);
+    return d;
+}
 
 static void run_set_record(toolcmd_run_t *r, unsigned index, json_t *rec, bool finish) {
     pthread_mutex_lock(&r->mu);
@@ -1243,6 +1311,23 @@ static void dispatch_call(void *ud, json_t *args, toolcli_result_t *res) {
     dispatch_t *d = ud;
     toolcmd_run_t *r = d->run;
     agent_tool_t *t = d->tool;
+    /* tools resolve relative paths against the session cwd, not the shell's after a `cd` (omp 9b5ae70e0f) */
+    const char *session_cwd = r->env ? r->env->cwd : NULL;
+    const char *pval = NULL;
+    char *pkey = cwd_relative_path_argument(args, t->parameters, &pval);
+    if (pkey && shell_cwd_differs(d->shell_cwd, session_cwd)) {
+        char *what = pval ? xasprintf("--%s %s", pkey, pval) : xasprintf("--%s (omitted)", pkey);
+        res->out = xstrdup("");
+        res->err = xasprintf("%s: `%s` would resolve against the session directory `%s`, not the shell's `%s`; pass an absolute "
+                             "path or cd back first\n",
+                             d->name ? d->name : t->name, what, session_cwd, d->shell_cwd);
+        res->exit_code = 2;
+        free(what);
+        free(pkey);
+        d->dispatch = dispatch_obj(t->name, "execute", 2);
+        return;
+    }
+    free(pkey);
     tool_result_t out = {0};
     json_t *validated = json_clone(args);
     if (json_get(validated, INTENT_FIELD) && !schema_declares_property(t->parameters, INTENT_FIELD))
@@ -1350,7 +1435,7 @@ static void handle_request(toolcmd_run_t *r, const char *name, const strvec_t *a
         res->exit_code = 1;
         return;
     }
-    dispatch_t d = {.run = r, .index = index, .tool = tool};
+    dispatch_t d = {.run = r, .index = index, .tool = tool, .name = name, .shell_cwd = cwd};
     snprintf(d.invocation_id, sizeof d.invocation_id, "%s:cmd:%u", r->tool_call_id, index);
     toolcli_host_t host = {.description = tool->description, .schema = tool->parameters, .ud = &d, .call = dispatch_call};
     toolcli_opts_t o = {.cwd = cwd, .stdin_text = stdin_text, .stdin_len = stdin_len};

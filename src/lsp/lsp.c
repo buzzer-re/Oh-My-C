@@ -26,7 +26,6 @@
 /* ---------- constants (diagnostics.ts / client.ts) ---------- */
 
 #define SINGLE_DIAGNOSTICS_WAIT_TIMEOUT_MS 3000
-#define BATCH_DIAGNOSTICS_WAIT_TIMEOUT_MS 400
 #define DIAGNOSTICS_POLL_MS 100
 #define BUILD_STATUS_POLL_MS 20
 #define DIAGNOSTICS_SETTLE_MS 250
@@ -98,6 +97,8 @@ typedef struct lsp_client {
     /* end of the silent project-load window started by the first opened document (0: none yet) */
     int64_t silent_until;
     int64_t started_at;
+    bool ts_exited;        /* the TypeScript wrapper announced its tsserver exited: requests fail with close_error */
+    int64_t last_activity; /* mono_ms of the last request written or settled, notification, or use (idle shutdown) */
     VEC(openf_t) open;
     json_t *idle_closed; /* path -> version of documents closed for reopen */
     const char *status;  /* "connecting" | "ready" | "error" */
@@ -117,6 +118,13 @@ struct lsp_manager {
     json_t *init_failures; /* name -> message */
     json_t *ledger;        /* path -> [identities] (diagnostics-ledger.ts) */
     pthread_mutex_t mu;
+    /* idle shutdown (omp 5ca3be9f8f): idleTimeoutMs of the config files (default 15 min; <= 0 off). A checker thread
+     * stops clients idle that long with no request in flight, while no operation is running (`active`). */
+    int64_t idle_timeout_ms;
+    int active;
+    pthread_t reaper;
+    bool reaper_started, stopping;
+    pthread_cond_t reaper_cv;
 };
 
 /* ---------- small helpers ---------- */
@@ -262,7 +270,7 @@ static const char *language_id(const char *path) {
 
 /* ---------- config (lsp/config.ts) ---------- */
 
-static json_t *parse_config_file(const char *path) {
+static json_t *parse_config_file(const char *path, int64_t *idle_ms) {
     if (!fs_is_file(path)) return NULL;
     json_t *j = NULL;
     const char *ext = path_ext(path);
@@ -282,6 +290,7 @@ static json_t *parse_config_file(const char *path) {
         return NULL;
     }
     json_t *servers = json_get_obj(j, "servers");
+    if (idle_ms && json_is_num(json_get(j, "idleTimeoutMs"))) *idle_ms = (int64_t)json_get_num(j, "idleTimeoutMs", 0);
     json_t *r = servers ? json_clone(servers) : json_clone(j);
     json_del(r, "idleTimeoutMs");
     json_free(j);
@@ -488,7 +497,11 @@ static void select_typescript_server(json_t *servers, const char *cwd) {
     free(pkg);
 }
 
-static json_t *load_config(const char *cwd, json_t **nested_out, json_t **unresolved_out) {
+/* DEFAULT_IDLE_TIMEOUT_MS: language servers shut down after this long idle; `idleTimeoutMs: 0` (or negative) keeps them */
+#define LSP_DEFAULT_IDLE_TIMEOUT_MS (15 * 60 * 1000)
+
+static json_t *load_config(const char *cwd, json_t **nested_out, json_t **unresolved_out, int64_t *idle_ms) {
+    if (idle_ms) *idle_ms = LSP_DEFAULT_IDLE_TIMEOUT_MS;
     size_t n;
     const char *d = embed_get("assets/lsp-servers.json", &n);
     json_t *defaults = d ? json_parse(d, n, NULL) : NULL;
@@ -506,7 +519,7 @@ static json_t *load_config(const char *cwd, json_t **nested_out, json_t **unreso
     for (size_t k = 0; k < dirs.n; k++) {
         for (size_t i = 0; i < ARRAY_LEN(names); i++) {
             char *p = path_join(dirs.v[k], names[i]);
-            json_t *s = parse_config_file(p);
+            json_t *s = parse_config_file(p, idle_ms);
             if (s) merge_servers(merged, s);
             json_free(s);
             free(p);
@@ -746,7 +759,35 @@ static json_t *merge_diagnostic_lists(const json_t *primary, const json_t *secon
     return out;
 }
 
+/* isTypeScriptLanguageServerClient: the typescript-language-server wrapper (by its command's basename) */
+static bool is_ts_wrapper(const lsp_client_t *c) {
+    const char *cmds[] = {json_get_str(c->cfg, "command"), json_get_str(c->cfg, "resolvedCommand")};
+    for (size_t i = 0; i < 2; i++) {
+        if (!cmds[i]) continue;
+        const char *b = path_basename(cmds[i]);
+        if (!strcasecmp(b, "typescript-language-server") || !strcasecmp(b, "typescript-language-server.cmd") ||
+            !strcasecmp(b, "typescript-language-server.exe"))
+            return true;
+    }
+    return false;
+}
+
 static void handle_notification(lsp_client_t *c, const char *method, json_t *params) {
+    /* the wrapper may stay alive and answer empty success after its tsserver exits; its error log line tells that apart:
+     * the client fails every request from here with it (omp d90100c840) */
+    if (!strcmp(method, "window/logMessage") && json_get_int(params, "type", 0) == 1 && is_ts_wrapper(c)) {
+        const char *msg = json_get_str(params, "message");
+        if (msg && (str_starts(msg, "[tsclient] [tsserver] Exited. Code: ") || str_starts(msg, "[tsclient] [tsserver] Exited with error. "))) {
+            pthread_mutex_lock(&c->mu);
+            c->status = "error";
+            if (!c->close_error) c->close_error = xasprintf("%s Run lsp reload to restart TypeScript analysis.", msg);
+            c->ts_exited = true;
+            c->project_loaded = true;
+            pthread_cond_broadcast(&c->cv);
+            pthread_mutex_unlock(&c->mu);
+        }
+        return;
+    }
     if (!strcmp(method, "textDocument/publishDiagnostics")) {
         const char *uri = json_get_str(params, "uri");
         if (!uri) return;
@@ -1027,7 +1068,7 @@ static json_t *request_ex(lsp_client_t *c, const char *method, json_t *params, i
                           char **err, int *code, json_t **err_data, int64_t *err_code) {
     *err = NULL;
     if (code) *code = RQ_OK;
-    if (!c->alive) {
+    if (!c->alive || __atomic_load_n(&c->ts_exited, __ATOMIC_ACQUIRE)) {
         json_free(params);
         *err = exit_message(c);
         if (code) *code = RQ_EXITED;
@@ -1043,6 +1084,7 @@ static json_t *request_ex(lsp_client_t *c, const char *method, json_t *params, i
     json_set_int(msg, "id", p->id);
     json_set_str(msg, "method", method);
     if (params) json_set(msg, "params", params);
+    __atomic_store_n(&c->last_activity, mono_ms(), __ATOMIC_RELEASE);
     send_json(c, msg);
     json_free(msg);
     json_t *result = NULL;
@@ -1050,7 +1092,7 @@ static json_t *request_ex(lsp_client_t *c, const char *method, json_t *params, i
     int64_t limit = timeout_ms > 0 ? start + timeout_ms : (bg && bg->deadline ? bg->deadline : start + 30000);
     bool budget_limited = timeout_ms <= 0 && bg && bg->deadline;
     pthread_mutex_lock(&c->mu);
-    while (!p->done && c->alive && mono_ms() < limit && !(bg && bg->cancel && *bg->cancel)) {
+    while (!p->done && c->alive && !c->ts_exited && mono_ms() < limit && !(bg && bg->cancel && *bg->cancel)) {
         struct timespec ts;
         clock_gettime(CLOCK_REALTIME, &ts);
         ts.tv_nsec += 20000000;
@@ -1066,6 +1108,7 @@ static json_t *request_ex(lsp_client_t *c, const char *method, json_t *params, i
             c->pending.n--;
             break;
         }
+    __atomic_store_n(&c->last_activity, mono_ms(), __ATOMIC_RELEASE); /* a settled request refreshes it */
     pthread_mutex_unlock(&c->mu);
     if (p->done) {
         json_t *e = json_get(p->resp, "error");
@@ -1085,7 +1128,7 @@ static json_t *request_ex(lsp_client_t *c, const char *method, json_t *params, i
         bg->cancelled = true;
         *err = xstrdup("Operation aborted");
         if (code) *code = RQ_DEADLINE;
-    } else if (!c->alive) {
+    } else if (!c->alive || c->ts_exited) {
         *err = exit_message(c);
         if (code) *code = RQ_EXITED;
     } else if (budget_limited) {
@@ -1105,6 +1148,7 @@ static json_t *request(lsp_client_t *c, const char *method, json_t *params, budg
 }
 
 static void notify(lsp_client_t *c, const char *method, json_t *params) {
+    __atomic_store_n(&c->last_activity, mono_ms(), __ATOMIC_RELEASE);
     json_t *msg = json_obj();
     json_set_str(msg, "jsonrpc", "2.0");
     json_set_str(msg, "method", method);
@@ -1324,7 +1368,8 @@ static lsp_client_t *client_start(const char *name, const json_t *cfg, const cha
 lsp_manager_t *lsp_manager_new(const char *cwd) {
     lsp_manager_t *m = xcalloc(1, sizeof(*m));
     m->cwd = xstrdup(cwd);
-    m->servers = load_config(cwd, &m->nested, &m->unresolved);
+    m->servers = load_config(cwd, &m->nested, &m->unresolved, &m->idle_timeout_ms);
+    pthread_cond_init(&m->reaper_cv, NULL);
     m->init_failures = json_obj();
     m->ledger = json_obj();
     pthread_mutex_init(&m->mu, NULL);
@@ -1342,6 +1387,14 @@ void lsp_manager_reset_ledger(lsp_manager_t *m) {
 
 void lsp_manager_free(lsp_manager_t *m) {
     if (!m) return;
+    if (m->reaper_started) {
+        pthread_mutex_lock(&m->mu);
+        m->stopping = true;
+        pthread_cond_broadcast(&m->reaper_cv);
+        pthread_mutex_unlock(&m->mu);
+        pthread_join(m->reaper, NULL);
+    }
+    pthread_cond_destroy(&m->reaper_cv);
     for (size_t i = 0; i < m->clients.n; i++) client_stop(m->clients.v[i], true);
     vec_free(&m->clients);
     json_free(m->servers);
@@ -1352,6 +1405,63 @@ void lsp_manager_free(lsp_manager_t *m) {
     free(m->cwd);
     pthread_mutex_destroy(&m->mu);
     free(m);
+}
+
+/* IDLE_CHECK_INTERVAL_MS (OMC_LSP_IDLE_CHECK_MS: test hook) */
+static int64_t idle_check_ms(void) {
+    const char *v = env_get("OMC_LSP_IDLE_CHECK_MS");
+    return v && atoll(v) > 0 ? atoll(v) : 60000;
+}
+
+/* checkIdleClients every interval: a client with no request in flight, silent for idleTimeoutMs, is shut down
+ * (isIdleClient); never while an operation holds clients */
+static void *reaper_main(void *ud) {
+    lsp_manager_t *m = ud;
+    pthread_mutex_lock(&m->mu);
+    while (!m->stopping) {
+        struct timespec ts;
+        clock_gettime(CLOCK_REALTIME, &ts);
+        int64_t ms = idle_check_ms();
+        ts.tv_sec += ms / 1000;
+        ts.tv_nsec += (ms % 1000) * 1000000;
+        if (ts.tv_nsec >= 1000000000) {
+            ts.tv_sec++;
+            ts.tv_nsec -= 1000000000;
+        }
+        pthread_cond_timedwait(&m->reaper_cv, &m->mu, &ts);
+        if (m->stopping || m->active) continue;
+        int64_t now = mono_ms();
+        for (size_t i = 0; i < m->clients.n;) {
+            lsp_client_t *c = m->clients.v[i];
+            pthread_mutex_lock(&c->mu);
+            bool idle = c->pending.n == 0 && now - __atomic_load_n(&c->last_activity, __ATOMIC_ACQUIRE) > m->idle_timeout_ms;
+            pthread_mutex_unlock(&c->mu);
+            if (!idle) {
+                i++;
+                continue;
+            }
+            m->clients.v[i] = m->clients.v[--m->clients.n];
+            LOGD("lsp: %s idle for %lldms, shutting down", c->name, (long long)m->idle_timeout_ms);
+            client_stop(c, true);
+        }
+    }
+    pthread_mutex_unlock(&m->mu);
+    return NULL;
+}
+
+/* an operation uses the manager's clients: the idle checker waits until it ends */
+static void lsp_enter(lsp_manager_t *m) {
+    if (!m) return;
+    pthread_mutex_lock(&m->mu);
+    m->active++;
+    pthread_mutex_unlock(&m->mu);
+}
+
+static void lsp_leave(lsp_manager_t *m) {
+    if (!m) return;
+    pthread_mutex_lock(&m->mu);
+    m->active--;
+    pthread_mutex_unlock(&m->mu);
 }
 
 static lsp_client_t *find_client(lsp_manager_t *m, const char *name) {
@@ -1383,12 +1493,15 @@ static lsp_client_t *get_client(lsp_manager_t *m, const char *name, budget_t *bg
             bool transient = false;
             c = client_start(name, cfg, m->cwd, bg, err, &transient);
             if (c) vec_push(&m->clients, c);
+            if (c && m->idle_timeout_ms > 0 && !m->reaper_started)
+                m->reaper_started = pthread_create(&m->reaper, NULL, reaper_main, m) == 0;
             else if (*err && !transient && !(bg && bg->cancelled) && strcmp(*err, "Operation aborted") != 0)
                 json_set_str(m->init_failures, name, *err);
         } else {
             *err = xasprintf("unknown server %s", name);
         }
     }
+    if (c) __atomic_store_n(&c->last_activity, mono_ms(), __ATOMIC_RELEASE);
     pthread_mutex_unlock(&m->mu);
     return c;
 }
@@ -3072,8 +3185,17 @@ static void ledger_reduce(lsp_manager_t *m, const char *abs, strvec_t *msgs, cha
 }
 
 /* writethrough + getDiagnosticsForFile for a file the write/edit tool just committed */
+static char *lsp_after_write_inner(lsp_manager_t *m, const char *abs, int64_t wait_ms);
+
 char *lsp_after_write(lsp_manager_t *m, const char *abs, int64_t wait_ms) {
     if (!m) return NULL;
+    lsp_enter(m);
+    char *r = lsp_after_write_inner(m, abs, wait_ms);
+    lsp_leave(m);
+    return r;
+}
+
+static char *lsp_after_write_inner(lsp_manager_t *m, const char *abs, int64_t wait_ms) {
     names_t names = {0};
     activate_nested(m, abs), servers_for_file(m->servers, abs, &names, true);
     if (!names.n) {
@@ -3407,7 +3529,19 @@ static void do_diagnostics(call_t *k) {
         strvec_push_own(&results, xasprintf("%s Pattern matched more than %d files; showing first %d. Narrow the glob or use "
                                             "workspace diagnostics.",
                                             sym("status.warning", "!"), MAX_GLOB_DIAGNOSTIC_TARGETS, MAX_GLOB_DIAGNOSTIC_TARGETS));
+    /* a multi-target batch keeps the reports it has at the deadline and names the targets left unverified; a caller abort
+     * still aborts (omp 95c6114ef8) */
+#define DEADLINE_ONLY() (detailed && budget_expired(&k->bg) && !(k->bg.cancel && *k->bg.cancel))
     for (size_t t = 0; t < targets.n; t++) {
+        if (DEADLINE_ONLY()) {
+            strvec_t rest = {0};
+            for (size_t q = t; q < targets.n; q++) strvec_push(&rest, targets.v[q]);
+            char *j = strvec_join(&rest, ", ");
+            strvec_push_own(&results, xasprintf("%s Deadline reached; unverified: %s", sym("status.warning", "!"), j));
+            free(j);
+            strvec_free(&rest);
+            break;
+        }
         if (deadline_hit(k, NULL)) goto done;
         char *resolved = resolve_to_cwd(targets.v[t], cwd);
         names_t servers = {0};
@@ -3441,6 +3575,10 @@ static void do_diagnostics(call_t *k) {
             lsp_client_t *c = get_client(m, sn, &k->bg, &err);
             if (!c) {
                 free(err);
+                if (DEADLINE_ONLY()) {
+                    for (size_t q = s; q < servers.n; q++) strvec_push(&unreported, servers.v[q]);
+                    break;
+                }
                 if (deadline_hit(k, sn)) {
                     stop = true;
                     break;
@@ -3467,12 +3605,19 @@ static void do_diagnostics(call_t *k) {
             }
             int64_t expected = open_version(c, resolved);
             bool pa = project_aware(sn, c->cfg);
-            int64_t cap = detailed ? BATCH_DIAGNOSTICS_WAIT_TIMEOUT_MS : pa ? k->wait_ms : SINGLE_DIAGNOSTICS_WAIT_TIMEOUT_MS;
+            /* each file waits as long as a single-file query does, bounded by the call's deadline (omp a882488c74) */
+            int64_t cap = pa ? k->wait_ms : SINGLE_DIAGNOSTICS_WAIT_TIMEOUT_MS;
             int64_t tmo = MIN(cap, k->timeout_sec * 1000);
             json_t *items;
             char *pfail = NULL;
             if (rebuild_since >= 0 && expected >= 0) items = wait_for_rebuilt_diagnostics(c, uri, expected, rebuild_since, tmo, &k->bg);
             else items = wait_for_diagnostics(c, uri, tmo, &k->bg, min_version, expected, pa, &pfail);
+            if (DEADLINE_ONLY()) {
+                json_free(items);
+                free(pfail);
+                for (size_t q = s; q < servers.n; q++) strvec_push(&unreported, servers.v[q]);
+                break;
+            }
             if (deadline_hit(k, sn)) {
                 json_free(items);
                 free(pfail);
@@ -3513,7 +3658,7 @@ static void do_diagnostics(call_t *k) {
         if (unreported.n) {
             char *names_s = strvec_join(&unreported, ", ");
             strvec_push_own(&notes, xasprintf("%s %s: no diagnostics report yet from %s; %s", sym("status.warning", "!"), rel, names_s,
-                                              detailed ? "query the file alone for a longer wait" : "retry once it finishes analyzing"));
+                                              "retry once it finishes analyzing"));
             free(names_s);
         }
         if (failed.n && (succeeded > 0 || unreported.n)) {
@@ -3573,6 +3718,7 @@ static void do_diagnostics(call_t *k) {
         free(text);
     }
 done:
+#undef DEADLINE_ONLY
     strvec_free(&results);
     strvec_free(&all_servers);
     strvec_free(&targets);
@@ -4297,6 +4443,19 @@ done:
 /* reloadServer: owned result text. Gated on the binary: some servers (Roslyn) crash on an unknown method. reloadWorkspace
  * refreshes only the projects found at initialize, so a new crate needs a restart: the next request cold-starts a client */
 static char *reload_server(lsp_manager_t *m, lsp_client_t *c, const char *server, budget_t *bg) {
+    /* the wrapper can still acknowledge writes after its tsserver died: replacing it, not refreshing its settings,
+     * recovers the child (omp d90100c840) */
+    if (!strcmp(server, "typescript-language-server") || is_ts_wrapper(c)) {
+        pthread_mutex_lock(&m->mu);
+        for (size_t i = 0; i < m->clients.n; i++)
+            if (m->clients.v[i] == c) {
+                m->clients.v[i] = m->clients.v[--m->clients.n];
+                break;
+            }
+        client_stop(c, true);
+        pthread_mutex_unlock(&m->mu);
+        return xasprintf("Restarted %s", server);
+    }
     if (is_rust_analyzer(c) || !strcmp(server, "rust-analyzer")) {
         if (c->cargo_started) {
             pthread_join(c->cargo_th, NULL);
@@ -4337,7 +4496,7 @@ static void do_reload_all(call_t *k) {
     lsp_manager_t *m = k->lt->m;
     pthread_mutex_lock(&m->mu);
     json_t *fresh_nested = NULL, *fresh_unresolved = NULL;
-    json_t *fresh = load_config(m->cwd, &fresh_nested, &fresh_unresolved);
+    json_t *fresh = load_config(m->cwd, &fresh_nested, &fresh_unresolved, NULL);
     strvec_t stopped = {0};
     for (size_t i = 0; i < m->clients.n;) {
         lsp_client_t *c = m->clients.v[i];
@@ -5034,7 +5193,17 @@ static void lsp_timeouts(const json_t *args, int64_t *call, int64_t *wait) {
 #undef CLAMP
 }
 
+static int lsp_execute_inner(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args, tool_result_t *out);
+
 static int lsp_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args, tool_result_t *out) {
+    lsp_tool_t *lt = self->ud;
+    lsp_enter(lt->m);
+    int rc = lsp_execute_inner(self, ctx, args, out);
+    lsp_leave(lt->m);
+    return rc;
+}
+
+static int lsp_execute_inner(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args, tool_result_t *out) {
     lsp_tool_t *lt = self->ud;
     call_t k = {.lt = lt, .args = args, .out = out, .action = json_get_str(args, "action")};
     if (!k.action) {

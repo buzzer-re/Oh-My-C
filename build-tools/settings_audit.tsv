@@ -249,7 +249,5 @@ tui.showLinkUrl	wired	src/tui/markdown.c tui_md_set_link_urls (src/modes/interac
 display.toolActivity	wired	src/modes/interactive.c (startup), src/ui/settings.c (live), src/ui/chat.c ui_toggle_tool_activity; src/config/settings.c migrates display.hideToolActivity
 tier.devin	inert	no Devin fast lanes (priorityLane comes from Devin model discovery, which omc lacks)
 act.enabled	inert	added in omp v19.3-19.4 (browser tab.act / computer-use win.act): browser and computer tools are out of scope
-find.timeoutMs	inert	added in omp v19.3-19.4, not ported yet (stream b)
 images.questionRouting	inert	added in omp v19.3-19.4, not ported yet (stream d)
 gitlab.enabled	inert	added in omp v19.3-19.4, not ported yet (stream b)
-wait.idleTimeout	inert	added in omp v19.3-19.4, not ported yet (stream b)

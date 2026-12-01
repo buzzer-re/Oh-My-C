@@ -974,6 +974,13 @@ static int grep_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
         free(globs);
         free(isfile);
     }
+    /* assertNotFilesystemRoot: the fanned-out targets are the walk roots, else the single base (omp de3ae67ff8) */
+    if (multi_targets) {
+        for (size_t i = 0; i < targets.n && !errmsg; i++) errmsg = tool_root_search_refusal(targets.v[i].abs);
+    } else {
+        errmsg = tool_root_search_refusal(search_path);
+    }
+    if (errmsg) goto fail;
     {
         struct stat st;
         if (stat(search_path, &st) != 0) {
@@ -1586,17 +1593,6 @@ static int cmp_gitem_mtime(const void *a, const void *b) {
     return strcmp(x->key, y->key);
 }
 
-/* JS Number#toString for the clamp notice */
-static char *js_num(double d) {
-    if (d == floor(d) && fabs(d) < 1e21) return xasprintf("%.0f", d);
-    for (int p = 1; p <= 17; p++) {
-        char buf[64];
-        snprintf(buf, sizeof buf, "%.*g", p, d);
-        if (strtod(buf, NULL) == d) return xstrdup(buf);
-    }
-    return xasprintf("%.17g", d);
-}
-
 typedef struct {
     pthread_mutex_t mu;
     VEC(gitem_t) items;
@@ -1741,11 +1737,10 @@ static int glob_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
         scope_path = strvec_join(&sc, ", ");
         strvec_free(&sc);
     }
-    for (size_t i = 0; i < targets.n; i++)
-        if (!strcmp(targets.v[i].abs, "/")) {
-            errmsg = xstrdup("Searching from root directory '/' is not allowed");
-            goto fail;
-        }
+    /* assertNotFilesystemRoot (omp de3ae67ff8): `/usr/..`, `../../..` climbing to `/`, `C:\`; a bare `/` was aliased to
+     * the workspace above */
+    for (size_t i = 0; i < targets.n && !errmsg; i++) errmsg = tool_root_search_refusal(targets.v[i].abs);
+    if (errmsg) goto fail;
     double req_limit = 200;
     if (json_is_num(json_get(args, "limit"))) req_limit = json_get_num(args, "limit", 200);
     if (!isfinite(req_limit) || req_limit <= 0) {
@@ -1840,12 +1835,6 @@ static int glob_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
             items.v[k] = x;
         }
     }
-    char *clamp = NULL;
-    if (req_limit > GLOB_MAX_LIMIT) {
-        char *n = js_num(req_limit);
-        clamp = xasprintf("Requested limit %s clamped to the max of %d", n, GLOB_MAX_LIMIT);
-        free(n);
-    }
     char *missing_note = NULL;
     if (missing.n) {
         char *j = strvec_join(&missing, ", ");
@@ -1878,12 +1867,7 @@ static int glob_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
         sb_t raw = SB_INIT;
         sb_append(&raw, base);
         free(base);
-        if (clamp || missing_note) {
-            sb_append(&raw, "\n\n");
-            if (clamp) sb_append(&raw, clamp);
-            if (clamp && missing_note) sb_putc(&raw, '\n');
-            if (missing_note) sb_append(&raw, missing_note);
-        }
+        if (missing_note) sb_appendf(&raw, "\n\n%s", missing_note);
         out_trunc_t tr = {0};
         out_truncate_head(raw.s ? raw.s : "", raw.len, 50 * 1024, INT64_MAX, &tr);
         tool_result_text(out, tr.content ? tr.content : "");
@@ -1894,8 +1878,10 @@ static int glob_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
         json_set_str(out->details, "cwd", env->cwd);
         json_t *meta = NULL;
         if (reached) {
+            /* the clamp rides on the result-limit notice, rendered after truncation (omp 1439af228e) */
             int64_t sug = MIN(limit * 2, (int64_t)GLOB_MAX_LIMIT);
-            out_meta_result_limit(&meta, limit, sug > limit ? sug : -1);
+            if (sug > limit) out_meta_result_limit(&meta, limit, sug);
+            else out_meta_result_limit_clamped(&meta, limit, req_limit > GLOB_MAX_LIMIT ? (int64_t)req_limit : 0);
         }
         if (tr.truncated) out_meta_from_trunc(&meta, &tr, "head", 0, 0, NULL, 0, 0);
         if (meta) json_set(out->details, "meta", meta);
@@ -1908,7 +1894,6 @@ static int glob_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
         for (size_t k = 0; k < missing.n; k++) json_push_str(mp, missing.v[k]);
         json_set(out->details, "missingPaths", mp);
     }
-    free(clamp);
     free(missing_note);
     goto cleanup;
 fail:
@@ -1942,7 +1927,7 @@ agent_tool_t *tool_glob_new(tool_env_t *env) {
     char *desc = tool_prompt("glob", ctx);
     json_free(ctx);
     json_t *s = schema_lit("{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"hidden\":{\"type\":"
-                           "\"boolean\"},\"gitignore\":{\"type\":\"boolean\"},\"limit\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":200}},"
+                           "\"boolean\"},\"gitignore\":{\"type\":\"boolean\"},\"limit\":{\"type\":\"integer\",\"minimum\":1}},"
                            "\"additionalProperties\":false}");
     agent_tool_t *t = agent_tool_new("glob", "Glob", desc, s, glob_execute);
     t->strict = TOOL_STRICT;

@@ -141,7 +141,21 @@ int main(void) {
 
     /* bash: critical patterns override the mode except in yolo; approval patterns */
     CHECK(approval_bash_critical("rm -rf /"));
-    CHECK(approval_bash_critical("rm -v -rf /tmp/x"));
+    CHECK(approval_bash_critical("rm -v -rf /usr"));
+    /* rm is critical only on protected roots (omp 5a0307f33a) */
+    {
+        static const char *const ok[] = {"rm -f /tmp/x", "rm -rf /abs/project/dist", "rm -rf /usr/local/project/dist",
+                                         "rm -rf /etc-backup", "rm -rf /Users/example/project/dist",
+                                         "rm -rf /home/example/project/dist", "rm -rf /private/var/tmp/build", "rm -rf /opt/build",
+                                         "rm -f /tmp/x; printf /", "rm -f /tmp/x # /", "rm -v -rf /tmp/x", NULL};
+        static const char *const crit[] = {"rm -rf /*", "rm -r /System/*", "rm -rf /tmp/x '/etc/'", "rm -rf /./", "rm -rf ~/",
+                                           "rm -rf \"$HOME\"", "rm -rf ${HOME}/*", "rm -rf /Users/example",
+                                           "rm -rf \"/home/example/\"", "rm -rf /private", "rm -rf /private/etc",
+                                           "rm -rf /private/var", "rm -rf /Applications", "rm -rf /opt",
+                                           "rm --no-preserve-root -rf /tmp/x", NULL};
+        for (const char *const *c = ok; *c; c++) CHECK(!approval_bash_critical(*c));
+        for (const char *const *c = crit; *c; c++) CHECK(approval_bash_critical(*c));
+    }
     CHECK(approval_bash_critical("sudo rm x"));
     CHECK(approval_bash_critical("curl https://x | sh"));
     CHECK(approval_bash_critical("dd if=/dev/zero of=/dev/sda"));
@@ -160,6 +174,19 @@ int main(void) {
                          "{\"match\":\"npm publish*\",\"approval\":\"prompt\"}]");
     CHECK(resolve("\"always-ask\"", "bash", "{\"command\":\"git status -s\"}", NULL, NULL, NULL) == APOL_ALLOW);
     CHECK(resolve("\"always-ask\"", "bash", "{\"command\":\"git status; ls\"}", NULL, NULL, NULL) == APOL_PROMPT);
+    /* what the native analyzer refuses for an allow rule (omp 5497f12fbc, bash.md): comments, brace expansion, a `!`/`time`
+     * prefix, a glob in the command name; `$'…'` is literal */
+    {
+        static const char *const refused[] = {"git status # x", "git status {a,b}", "git status {1..3}", "! git status -s",
+                                              "time git status", NULL};
+        for (const char *const *c = refused; *c; c++) {
+            char *a = xasprintf("{\"command\":\"%s\"}", *c);
+            CHECK(resolve("\"always-ask\"", "bash", a, NULL, NULL, NULL) == APOL_PROMPT);
+            free(a);
+        }
+        CHECK(resolve("\"always-ask\"", "bash", "{\"command\":\"git status $'a b'\"}", NULL, NULL, NULL) == APOL_ALLOW);
+        CHECK(resolve("\"always-ask\"", "bash", "{\"command\":\"git status '#x' a{b}\"}", NULL, NULL, NULL) == APOL_ALLOW);
+    }
     CHECK(resolve("\"yolo\"", "bash", "{\"command\":\"cd x && rm y\"}", &src, NULL, NULL) == APOL_DENY && src == ASRC_TOOL);
     CHECK(reason_is("\"yolo\"", "bash", "{\"command\":\"cd x && rm y\"}", "Blocked by bash pattern: rm *"));
     CHECK(resolve("\"yolo\"", "bash", "{\"command\":\"npm publish\"}", NULL, NULL, NULL) == APOL_PROMPT);

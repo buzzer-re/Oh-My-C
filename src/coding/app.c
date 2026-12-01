@@ -4557,7 +4557,7 @@ json_t *app_user_bash_run(app_t *a, const char *cmd, bool exclude, proc_output_c
     out_sink_push(sink, r.out ? r.out : "", r.out_len);
     out_summary_t sum;
     bool cancelled = r.cancelled || r.timed_out;
-    out_sink_dump(sink, r.timed_out ? "Command timed out after 300 seconds" : r.cancelled ? "Command cancelled" : NULL, &sum);
+    out_sink_dump(sink, r.timed_out ? "timed out after 300s" : r.cancelled ? "cancelled" : NULL, &sum);
     out_sink_free(sink);
     int code = r.term_signal ? 128 + r.term_signal : r.exit_code;
     json_t *m = json_obj();
@@ -4686,6 +4686,7 @@ int app_new_session(app_t *a) {
     a->plan_reference_path = NULL;
     a->plan_reference_approved = false;
     agent_replace_messages(a->agent, json_arr());
+    ttsr_reset_session(a->ttsr); /* the new transcript has no TTSR repeat history (omp ec0f18532e) */
     xdnotice_reset_announced(a);
     free(a->agent->session_id);
     a->agent->session_id = xstrdup(session_id(ns));

@@ -612,20 +612,28 @@ static char *format_bash_result(const bgjob_t *x) {
     out_sink_opts_from_settings(&so);
     out_sink_t *sink = out_sink_new(&so);
     out_sink_push(sink, r->out ? r->out : "", r->out_len);
-    char *tn = r->timed_out ? xasprintf("Command timed out after %lld seconds", (long long)((b->timeout_ms + 500) / 1000)) : NULL;
+    char *tn = r->timed_out ? tool_timeout_notice(b->timeout_ms) : NULL;
     out_summary_t sum;
-    out_sink_dump(sink, tn ? tn : r->cancelled ? "Command cancelled" : NULL, &sum);
+    out_sink_dump(sink, tn ? tn : r->cancelled ? "cancelled" : NULL, &sum);
     free(tn);
     out_sink_free(sink);
     sb_t s = SB_INIT;
     int code = r->term_signal ? 128 + r->term_signal : r->exit_code;
     if (r->cancelled && !r->timed_out) {
-        sb_append(&s, *sum.output ? sum.output : "Command aborted");
+        sb_append(&s, *sum.output ? sum.output : "[aborted]");
     } else {
         sb_append(&s, *sum.output ? sum.output : !r->timed_out && code == 0 ? "(no output, exit code 0)" : "(no output)");
         /* WALL_TIME_NOTICE_MIN_MS: #buildCompletedResult, the same as a foreground result */
-        if (b->wall_ms >= 1000) sb_appendf(&s, "\n\nWall time: %.2f seconds", (double)b->wall_ms / 1000.0);
-        if (!r->timed_out && code != 0) sb_appendf(&s, "\n\nCommand exited with code %d", code);
+        if (b->wall_ms >= 1000) {
+            char *w = tool_wall_time_notice(b->wall_ms);
+            sb_appendf(&s, "\n\n%s", w);
+            free(w);
+        }
+        if (!r->timed_out && code != 0) {
+            char *xn = tool_exit_code_notice(code);
+            sb_appendf(&s, "\n\n%s", xn);
+            free(xn);
+        }
     }
     json_t *meta = NULL;
     out_meta_from_summary(&meta, &sum, "tail", 1, 0);
@@ -928,7 +936,7 @@ bool jobs_fg_take(jobs_t *j, const char *id, proc_result_t *out, char **notice) 
     if (x->bash->rc != 0 && !out->spawn_errno) out->spawn_errno = EIO;
     memset(&x->bash->res, 0, sizeof x->bash->res);
     if (notice && x->bash->temp_shell)
-        *notice = xstrdup("Ran in a copy of the busy session shell; changes here won't persist.");
+        *notice = xstrdup("[shell busy; state not kept]");
     job_free(x);
     return true;
 }

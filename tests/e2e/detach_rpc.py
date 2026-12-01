@@ -54,7 +54,7 @@ def scenario(kind):
         p.wait()
     end = next((f for f in frames if f.get("type") == "tool_execution_end" and f.get("toolName") == "bash"), None)
     text = "".join(c.get("text", "") for c in ((end or {}).get("result") or {}).get("content") or [])
-    bg = "Backgrounded early to handle an incoming message" in text
+    bg = "(incoming message), killed at" in text
     print("%s backgrounded=%s" % (kind, bg))
 
 

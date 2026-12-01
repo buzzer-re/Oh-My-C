@@ -2,29 +2,24 @@
 # lo_pids <request log>: the pids a leftover reminder listed
 lo_pids() { grep -o 'pid [0-9]* (\(&\|nohup\), started' "$1" | awk '{print $2}' | sort -u; }
 lo_alive() { kill -0 "$1" 2>/dev/null && echo alive || echo gone; }
-: > "$T/req.jsonl"
 # the reminder when the main agent yields: each root once with its kind; at session end the `&` one is SIGKILLed with its
-# tree, the `nohup` one survives (the command waits until nohup has exec'd sleep, or a slow runner lists `nohup`)
-timeout 30 "$B" --model mock/mock-1 --no-session -p 'call:bash:{"command":"sleep 77 & nohup sleep 78 >/dev/null 2>&1 & for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do ps -o comm= -p $! | grep -q sleep && break; sleep 0.1; done; echo started"}' </dev/null >/dev/null 2>&1
-LO_TEXT=$(python3 -I -c 'import json,sys
-r=[json.loads(l) for l in open(sys.argv[1])]
-for m in r[-1]["messages"]:
-    c=m["content"] if isinstance(m["content"],str) else "".join(b.get("text","") for b in m["content"] if isinstance(b,dict))
-    if "Your bash calls left" in c: print(c)' "$T/req.jsonl" | sed -E 's/pid [0-9]+/pid N/; s/started [0-9.]+m?s ago/started T ago/')
-check "leftover reminder" $'<system-reminder>\nYour bash calls left 2 processes running:\n- pid N (&, started T ago): `sleep 77`\n- pid N (nohup, started T ago): `sleep 78`\n\nAn inherited session tag is not proof of ownership. NEVER adopt or kill another tool\'s self-managed daemon; report any cleanup risk instead.\nFor jobs you intentionally backgrounded: use `o2ctl services add <name> <pid>` if they need supervision; stop them if no longer needed.\n`&` processes not registered as a service are killed when this session ends.\n`nohup` processes already survive session cleanup; they do not need registration to stay alive.\n</system-reminder>'  echo "$LO_TEXT"
-LO_P=($(lo_pids "$T/req.jsonl"))
-check "leftover reaped" "gone alive"  echo "$(lo_alive "${LO_P[0]:-0}") $(lo_alive "${LO_P[1]:-0}")"
-kill "${LO_P[1]:-0}" 2>/dev/null
+# tree, the `nohup` one survives (the command waits until nohup has exec'd sleep, or a slow runner lists `nohup`). Only
+# interactive runs remind and reap (omp 4570465aa4), so this one runs under a pty.
+if python3 -c 'import pty' 2>/dev/null; then
+    check "leftover reminder" $'<system-reminder>\nYour bash calls left 2 processes running:\n- pid N (&, started T ago): `sleep 77`\n- pid N (nohup, started T ago): `sleep 78`\n\nAn inherited session tag is not proof of ownership. NEVER adopt or kill another tool\'s self-managed daemon; report any cleanup risk instead.\nFor jobs you intentionally backgrounded: use `o2ctl services add <name> <pid>` if they need supervision; stop them if no longer needed.\n`&` processes not registered as a service are killed when this session ends.\n`nohup` processes already survive session cleanup; they do not need registration to stay alive.\n</system-reminder>\nreaped=gone alive'  python3 -I "$ROOT/tests/e2e/leftover_tui.py" "$B" "$T/leftover_tui" "$T/req.jsonl"
+fi
+# a print run leaves `cmd &` servers running past its exit and gets no reminder (omp 4570465aa4); the tag names this
+# omc process: <session id>@<pid> (omp 18007eb507)
+: > "$T/req.jsonl"
+timeout 30 "$B" --model mock/mock-1 --no-session -p 'call:bash:{"command":"sleep 79 & echo $! > lo.pid; echo \"tag=${OMP_BASH_SESSION#*@}\" > lo.tag"}' </dev/null >/dev/null 2>&1
+check "leftover print keeps" "0 alive"  echo "$(grep -c 'Your bash calls left' "$T/req.jsonl") $(lo_alive "$(cat lo.pid)")"
+check "leftover tag owner" "tag ok"  bash -c 'grep -Eq "^tag=[1-9][0-9]*$" lo.tag && echo tag ok'
+kill "$(cat lo.pid)" 2>/dev/null
 # a job still running when the agent yields keeps its processes: no reminder for them
 : > "$T/req.jsonl"
 timeout 30 "$B" --model mock/mock-1 --no-session -p 'call:bash:{"command":"sleep 3 & sleep 3","async":true}' </dev/null >/dev/null 2>&1
 check "leftover running job" "0"  grep -c 'Your bash calls left' "$T/req.jsonl"
-# off: no reminder, and the `&` process goes with the session's shell
-printf 'bash:\n  reapBackground: false\n' > "$T/agent/config.yml"
-: > "$T/req.jsonl"
-timeout 30 "$B" --model mock/mock-1 --no-session -p 'call:bash:{"command":"sleep 79 & echo $! > lo.pid"}' </dev/null >/dev/null 2>&1
-check "leftover off" "0 gone"  echo "$(grep -c 'Your bash calls left' "$T/req.jsonl") $(lo_alive "$(cat lo.pid)")"
-rm -f "$T/agent/config.yml" lo.pid
+rm -f lo.pid lo.tag
 # (in a project of their own: earlier checks leave services in the work dir's registry)
 mkdir -p lo-proj && pushd lo-proj >/dev/null
 # o2ctl services: adopt a running pid or %job without restarting it (its stdout file is the log), list, stop; usage and

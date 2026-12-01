@@ -49,6 +49,7 @@ typedef struct {
     int max_redirects;          /* 0 => none followed */
     bool no_decompress;         /* don't send Accept-Encoding/decode gzip */
     bool no_proxy;
+    bool cookies;               /* keep a cookie jar across redirects (a URL read's HttpSession, omp 791261a9b9) */
     size_t max_body;            /* when buffering (0 => 64MB) */
     http_headers_cb on_headers;
     http_data_cb on_data;       /* if set, body is streamed (decoded) and not buffered */

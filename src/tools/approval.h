@@ -145,6 +145,10 @@ approval_answer_t approval_answer_for_choice(const approval_prompt_t *p, const c
 void approval_shell_segments(const char *command, strvec_t *out);
 /* CRITICAL_BASH_PATTERNS match */
 bool approval_bash_critical(const char *command);
+/* canToolAllowAvoidPrompt(tool, tier, {settings}): a tool's `allow` would spare a prompt the call would otherwise get */
+bool approval_can_allow_avoid_prompt(const char *tool, approval_tier_t tier);
+/* bash.patterns (merged layers) has an `allow` rule */
+bool approval_bash_has_allow_rule(void);
 
 /* ---------- ACP permission gate (session/acp-permission-gate.ts) ---------- */
 

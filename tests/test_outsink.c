@@ -242,8 +242,8 @@ static void test_small_and_notice(void) {
     out_sink_t *s = out_sink_new(NULL);
     out_sink_push(s, "hi\n", 3);
     out_summary_t sum;
-    out_sink_dump(s, "Command timed out after 2 seconds", &sum);
-    CHECK_STR(sum.output, "[Command timed out after 2 seconds]\nhi\n");
+    out_sink_dump(s, "timed out after 2s", &sum);
+    CHECK_STR(sum.output, "[timed out after 2s]\nhi\n");
     CHECK(!sum.truncated && sum.total_lines == 2 && !sum.artifact_id);
     out_summary_free(&sum);
     out_sink_free(s);
@@ -316,7 +316,7 @@ static void test_truncate(void) {
     out_trunc_free(&r);
     bool capped;
     char *c = out_enforce_inline_cap(b.s, b.len, 1000, "7", &capped);
-    CHECK(capped && strstr(c, "B elided") && str_ends(c, "[raw output: local://7.log]"));
+    CHECK(capped && strstr(c, "B elided") && str_ends(c, "[raw output: local://7.log:raw]"));
     free(c);
     sb_free(&b);
 }
@@ -324,7 +324,7 @@ static void test_truncate(void) {
 static void test_bash_execution_text(void) {
     json_t *m = json_parse_str("{\"role\":\"bashExecution\",\"command\":\"ls\",\"output\":\"a\",\"exitCode\":2,\"cancelled\":false}");
     char *t = out_bash_execution_text(m);
-    CHECK_STR(t, "Ran `ls`\n```\na\n```\n\nCommand exited with code 2");
+    CHECK_STR(t, "Ran `ls`\n```\na\n```\n\n[exit code 2]");
     free(t);
     json_free(m);
 }

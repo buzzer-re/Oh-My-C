@@ -31,7 +31,7 @@ def bash_parse_error(cmd):
     """the installed bash's own parse error for `bash -c cmd` (bash 5.1 and 5.3 word these differently; omc passes
     real bash's text through), as the tool result shows it"""
     err = subprocess.run(["bash", "-c", cmd], capture_output=True, text=True).stderr
-    return err + "\n\nCommand exited with code 2"
+    return err + "\n\n[exit code 2]"
 
 
 open(reqlog, "w").close()
@@ -43,17 +43,17 @@ for line in open(reqlog):
     if len(m) >= len(msgs): msgs = m
 res = ["".join(p.get("text", "") for p in m["content"]) if not isinstance(m["content"], str) else m["content"] for m in msgs]
 want = ["(no output, exit code 0)", "visible\n",
-        "(no output)\n\nCommand exited with code 2", "1\n",
+        "(no output)\n\n[exit code 2]", "1\n",
         "set\nFIRED\n", "later\n",
         "started\n", None,
         bash_parse_error("echo \"abc"),
         bash_parse_error("if"),
-        "bash: line 1: foo: command not found\n\n\nCommand exited with code 127",
-        "a\nbash: line 2: bar: command not found\n\n\nCommand exited with code 127",
+        "bash: line 1: foo: command not found\n\n\n[exit code 127]",
+        "a\nbash: line 2: bar: command not found\n\n\n[exit code 127]",
         # a cd says the next call starts in the session cwd again (omp cc3a18faa4)
-        "(no output, exit code 0)\n\nReset before the next call: cwd \u2192 " + os.path.realpath(work) + ".",
+        "(no output, exit code 0)\n\n[next call: cwd \u2192 " + os.path.realpath(work) + "]",
         "yes\nfn\naliased\n" + os.path.realpath(work) + "\n",
-        "(no output, exit code 0)", "(no output)\n\nCommand exited with code 1", "x\ny\nbash\n"]
+        "(no output, exit code 0)", "(no output)\n\n[exit code 1]", "x\ny\nbash\n"]
 check("all ran", len(res) == len(want), res)
 for i, (c, r, w) in enumerate(zip(cmds, res, want)):
     if w is not None: check(c, r == w, r)

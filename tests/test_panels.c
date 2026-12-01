@@ -53,6 +53,31 @@ static void test_todo_markdown(void) {
     char *empty = todo_phases_to_markdown(NULL);
     CHECK(!strcmp(empty, "# Todos\n"), "empty markdown");
     free(empty);
+    /* multiline tasks round-trip through Markdown: continuation lines indented by two spaces, heading/list prefixes and
+     * blank lines escaped with `\` (omp 3e2bb05b17) */
+    {
+        json_t *ph = json_parse_str("[{\"name\":\"A\",\"tasks\":[{\"content\":\"fix parser\\n- not a task\\n\\n# not a heading\\nplain\","
+                                    "\"status\":\"in_progress\"},{\"content\":\"next\",\"status\":\"pending\"}]}]");
+        char *m = todo_phases_to_markdown(ph);
+        CHECK(!strcmp(m, "# A\n- [/] fix parser\n  \\- not a task\n  \\\n  \\# not a heading\n  plain\n- [ ] next\n"), "multiline md:\n%s",
+              m);
+        strvec_t e2 = {0};
+        json_t *back = todo_markdown_to_phases(m, &e2);
+        CHECK(e2.n == 0 && str_eq(json_get_str(json_at(json_get(json_at(back, 0), "tasks"), 0), "content"),
+                                  "fix parser\n- not a task\n\n# not a heading\nplain") &&
+                  json_len(json_get(json_at(back, 0), "tasks")) == 2,
+              "multiline back: %s", json_get_str(json_at(json_get(json_at(back, 0), "tasks"), 0), "content"));
+        /* a checkbox without text is no task; a blank indented line ends the continuation */
+        json_free(back);
+        back = todo_markdown_to_phases("- [ ]\n- [x] a\n  more\n  \n- [ ] b\n", &e2);
+        CHECK(e2.n == 1 && strstr(e2.v[0], "Line 1: unrecognized syntax \"- [ ]\"") &&
+                  str_eq(json_get_str(json_at(json_get(json_at(back, 0), "tasks"), 0), "content"), "a\nmore"),
+              "empty checkbox: %s", e2.n ? e2.v[0] : "");
+        json_free(back);
+        strvec_free(&e2);
+        free(m);
+        json_free(ph);
+    }
 }
 
 static void test_todo_ops(void) {

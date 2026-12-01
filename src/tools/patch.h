@@ -48,6 +48,7 @@ typedef struct {
     const char *error_kind; /* stable class on error ("parse", "apply", "no_match", ...) */
     json_t *details;        /* owned */
     int writes;             /* number of filesystem writes performed */
+    char *notes;            /* the cross-worktree edit notes, a second text block of the result (owned or NULL) */
 } pe_result_t;
 
 /* Post-write disk verification. A local update whose write left the file at its pre-image fails with "edit appeared
