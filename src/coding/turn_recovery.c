@@ -37,6 +37,7 @@ enum {
     P_CONTENT_FILTER,
     P_ACCOUNT_POLICY,
     P_ANTHROPIC_ACCOUNT_POLICY,
+    P_PLAN_REQUIRED,
     P_CURSOR_MARKER,
     P_CURSOR_PLAN,
     P_STALE1,
@@ -125,6 +126,9 @@ static const struct {
     {P_ANTHROPIC_ACCOUNT_POLICY, RX_ICASE,
      "\\b(?:oauth_not_allowed_for_organization|permission_error)\\b|\\bOAuth authentication is currently not allowed for "
      "this organization\\b"},
+    /* Gemini's per-user quota endpoint refusing an account whose subscription does not cover it: another signed-in
+     * account may qualify, so it is an account policy (omp b9dc25eeca) */
+    {P_PLAN_REQUIRED, RX_ICASE, "\\brequires an active Google AI\\b[^\\n]{0,60}\\bsubscription\\b"},
     {P_CURSOR_MARKER, RX_ICASE, "\\bERROR_RATE_LIMITED_CHANGEABLE\\b"},
     {P_CURSOR_PLAN, RX_ICASE, "\\bNamed models unavailable\\b|\\bModel unavailable on\\b|\\bFree plans can only use\\b"},
     {P_STALE1, RX_ICASE, "\\bItem with id ['\"][^'\"]+['\"] not found\\.?"},
@@ -378,7 +382,8 @@ static uint32_t classify_text(const char *msg, int err_status, bool prior_overfl
         int st = err_status ? err_status : aie_status_from_text(msg);
         if (m(P_ACCOUNT_POLICY, msg) || (str_eq(provider, "cursor") && m(P_CURSOR_MARKER, msg) && m(P_CURSOR_PLAN, msg)))
             kinds |= AIE_ACCOUNT_POLICY | AIE_CONTENT_BLOCKED;
-        if ((!provider || str_eq(provider, "anthropic")) && (st == 0 || st == 403) && m(P_ANTHROPIC_ACCOUNT_POLICY, msg))
+        if (((!provider || str_eq(provider, "anthropic")) && (st == 0 || st == 403) && m(P_ANTHROPIC_ACCOUNT_POLICY, msg)) ||
+            m(P_PLAN_REQUIRED, msg))
             kinds |= AIE_ACCOUNT_POLICY;
         if (m(P_AUTH, msg)) kinds |= AIE_AUTH_FAILED;
         const char *reason = mr_rate_limit_reason(msg);

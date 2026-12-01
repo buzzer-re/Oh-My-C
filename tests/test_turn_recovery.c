@@ -381,6 +381,8 @@ int main(void) {
     CHECK(aie_is(aie_classify_text("Devin stream error resource_exhausted: Your weekly usage quota has been exhausted. Visit "
                                    "https://app.devin.ai to purchase on-demand usage", 0, NULL, NULL), AIE_USAGE_LIMIT));
     CHECK(aie_is(aie_classify_text("Your daily usage quota has been exhausted.", 0, NULL, NULL), AIE_USAGE_LIMIT));
+    CHECK(aie_is(aie_classify_text("403 This model requires an active Google AI Pro or Ultra subscription.", 403, NULL, NULL),
+                 AIE_ACCOUNT_POLICY));
     /* the provider error code names the overflow when the wording does not (omp 37730522cc, a88a76b9b7, a37f01da62) */
     static const char CODE_OVERFLOW[] = "400 Input rejected by the model (type=invalid_request_error code=context_window_exceeded)";
     CHECK(aie_is(aie_classify_text(CODE_OVERFLOW, 400, NULL, NULL), AIE_CONTEXT_OVERFLOW));
