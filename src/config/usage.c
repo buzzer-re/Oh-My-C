@@ -1229,33 +1229,37 @@ static char *norm(const char *v) {
 
 static bool eqn(const char *a, const char *b) { return a && b && !strcmp(a, b); }
 
+/* matchesUsageAccount(report, identity, {limit, allowOrgOnly: true}): attribute a column only when every comparable
+ * member identifier (email, accountId, projectId) agrees and at least one matches; account and project ids fall back
+ * to the column's scope. The org is a gate (mismatched presence or different orgs never match), and a shared workspace
+ * or project cannot override an email mismatch. An org-only identity matches its own org's reports. */
 bool usage_limit_matches_active(const json_t *r, const json_t *limit, const json_t *id) {
     if (!id) return false;
     const json_t *md = json_get_obj(r, "metadata");
-    char *aa = norm(json_get_str(id, "accountId")), *ae = norm(json_get_str(id, "email")),
-         *ap = norm(json_get_str(id, "projectId")), *ao = norm(json_get_str(id, "orgId")),
-         *ro = norm(json_get_str(md, "orgId")), *re = norm(json_get_str(md, "email"));
-    bool res = false, done = false;
-    if (ao || ro) {
-        if (!eqn(ao, ro) && !(ao == NULL && ro == NULL)) done = true, res = false;
-        else if (!aa && !ae && !ap) done = true, res = true;
+    const char *prov = json_get_str(id, "provider");
+    if (prov && !str_eq(prov, json_get_str(r, "provider"))) return false;
+    char *org = norm(json_get_str(id, "orgId")), *rorg = norm(json_get_str(md, "orgId"));
+    bool res = false;
+    if (!(org == NULL && rorg == NULL) && !eqn(org, rorg)) goto out;
+    static const char *const fields[] = {"email", "accountId", "projectId"};
+    bool comparable = false, member = false;
+    for (size_t i = 0; i < ARRAY_LEN(fields); i++) {
+        char *want = norm(json_get_str(id, fields[i]));
+        if (!want) continue;
+        member = true;
+        char *have = norm(json_get_str(md, fields[i]));
+        if (!have && i == 1) have = norm(json_get_str(md, "account_id"));
+        if (!have && i > 0) have = norm(json_get_str(json_get_obj(limit, "scope"), fields[i]));
+        bool mismatch = have && strcmp(have, want);
+        if (have && !mismatch) comparable = true;
+        free(have);
+        free(want);
+        if (mismatch) goto out;
     }
-    if (!done && ae && re) done = true, res = !strcmp(ae, re);
-    if (!done && aa) {
-        char *ra = norm(json_get_str(md, "accountId"));
-        if (!ra) ra = norm(json_get_str(md, "account_id"));
-        char *sa = norm(json_get_str(json_get_obj(limit, "scope"), "accountId"));
-        if (eqn(ra, aa) || eqn(sa, aa)) done = true, res = true;
-        free(ra);
-        free(sa);
-    }
-    if (!done && ap) {
-        char *rp = norm(json_get_str(md, "projectId")), *sp = norm(json_get_str(json_get_obj(limit, "scope"), "projectId"));
-        if (eqn(rp, ap) || eqn(sp, ap)) res = true;
-        free(rp);
-        free(sp);
-    }
-    free(aa), free(ae), free(ap), free(ao), free(ro), free(re);
+    res = member ? comparable : (org && eqn(org, rorg));
+out:
+    free(org);
+    free(rorg);
     return res;
 }
 
