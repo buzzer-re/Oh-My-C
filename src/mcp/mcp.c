@@ -150,7 +150,12 @@ static void expand_tree(json_t *j) {
     }
 }
 
+static void add_servers_ex(json_t *out, json_t *disabled, json_t *forced, const char *path, const char *map_path, const char *provider);
 static void add_servers(json_t *out, json_t *disabled, const char *path, const char *map_path, const char *provider) {
+    add_servers_ex(out, disabled, NULL, path, map_path, provider);
+}
+
+static void add_servers_ex(json_t *out, json_t *disabled, json_t *forced, const char *path, const char *map_path, const char *provider) {
     size_t n;
     char *s = fs_read(path, &n);
     if (!s) return;
@@ -162,6 +167,7 @@ static void add_servers(json_t *out, json_t *disabled, const char *path, const c
     }
     json_t *dis = json_get_arr(j, "disabledServers"), *x;
     if (disabled) json_arr_foreach(dis, i, x) if (json_is_str(x)) json_push_str(disabled, json_sv(x));
+    if (forced) json_arr_foreach(json_get_arr(j, "enabledServers"), i, x) if (json_is_str(x)) json_push_str(forced, json_sv(x));
     json_t *map = json_path(j, map_path);
     if (!json_is_obj(map) && strcmp(map_path, "mcpServers") == 0) map = json_get_obj(j, "servers");
     const char *k;
@@ -178,7 +184,7 @@ static void add_servers(json_t *out, json_t *disabled, const char *path, const c
 
 json_t *mcp_discover_config(const char *cwd) {
     json_t *out = json_obj();
-    json_t *disabled = json_arr();
+    json_t *disabled = json_arr(), *forced = json_arr();
     bool project = settings_bool("mcp.enableProjectConfig", true);
     static const struct {
         const char *rel, *provider;
@@ -195,9 +201,9 @@ json_t *mcp_discover_config(const char *cwd) {
         add_servers(out, NULL, vs, "servers", "VS Code");
         free(vs);
     }
-    /* the user mcp.json owns the disabledServers denylist */
+    /* the user mcp.json owns the disabledServers denylist and the enabledServers allowlist */
     char *up = omc_agent_path("mcp.json");
-    add_servers(out, disabled, up, "mcpServers", "OMP");
+    add_servers_ex(out, disabled, forced, up, "mcpServers", "OMP");
     free(up);
     char *up2 = omc_agent_path(".mcp.json");
     add_servers(out, NULL, up2, "mcpServers", "OMP");
@@ -252,12 +258,15 @@ json_t *mcp_discover_config(const char *cwd) {
     json_arr_foreach(disabled, i, x) json_del(out, json_sv(x));
     json_t *sd = settings_get("mcp.disabledServers");
     json_arr_foreach(sd, i, x) if (json_is_str(x)) json_del(out, json_sv(x));
-    /* drop explicitly disabled */
+    /* drop explicitly disabled (isMcpServerEnabled: the allowlist overrides only an entry's `enabled: false`) */
     for (size_t i = json_len(out); i > 0; i--) {
         json_t *c = out->u.obj.vals[i - 1];
-        if (json_is_bool(json_get(c, "enabled")) && !json_get_bool(c, "enabled", true)) json_del(out, out->u.obj.keys[i - 1]);
+        bool listed = false;
+        json_arr_foreach(forced, q, x) listed = listed || str_eq(json_sv(x), out->u.obj.keys[i - 1]);
+        if (!listed && json_is_bool(json_get(c, "enabled")) && !json_get_bool(c, "enabled", true)) json_del(out, out->u.obj.keys[i - 1]);
     }
     json_free(disabled);
+    json_free(forced);
     expand_tree(out);
     return out;
 }

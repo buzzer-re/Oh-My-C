@@ -396,7 +396,11 @@ call to it runs, every session sees.
   automatically; a credential keeps the grant's `scope` (the token response's, else the authorize request's), which
   each refresh repeats and a refresh response's scope replaces. Managed with `omc mcp list|login|logout` and `/mcp reauth|unauth`.
 - `mcp.enableProjectConfig` (on) gates every project-level source; a server named in the user
-  `mcp.json` `disabledServers` list or set `enabled: false` is not connected.
+  `mcp.json` `disabledServers` list or set `enabled: false` is not connected; the user `enabledServers` list
+  overrides `enabled: false` (never the denylist). A disabled project entry still shadows a same-named user entry.
+  `/mcp enable` writes `enabled` on the first config holding the server (its source, project, user) and clears the
+  denylist entry, force-enabling a server no config holds; `/mcp disable` clears the force entry and denylists a
+  server no config holds.
 - Manager (`mcp.c`): servers are refcounted and named by the tool bridges, so `/mcp reload`,
   `reconnect`, `enable`/`disable` replace connections without invalidating tools in flight. Per
   server it keeps the initialize capabilities and serverInfo, the tool / prompt / resource / template

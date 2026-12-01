@@ -166,23 +166,27 @@ int mcp_config_remove(const char *path, const char *name, char **err) {
     return rc;
 }
 
-json_t *mcp_config_disabled(const char *path) {
+static json_t *name_list(const char *path, const char *key) {
     json_t *cfg = mcp_config_read(path, NULL);
     json_t *out = json_arr(), *x;
-    json_arr_foreach(json_get_arr(cfg, "disabledServers"), i, x) if (json_is_str(x)) json_push_str(out, json_sv(x));
+    json_arr_foreach(json_get_arr(cfg, key), i, x) if (json_is_str(x)) json_push_str(out, json_sv(x));
     json_free(cfg);
     return out;
 }
 
+json_t *mcp_config_disabled(const char *path) { return name_list(path, "disabledServers"); }
+json_t *mcp_config_force_enabled(const char *path) { return name_list(path, "enabledServers"); }
+
 static int cmp_str(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
 
-int mcp_config_set_disabled(const char *path, const char *name, bool disabled, char **err) {
+/* add or remove `name` in the sorted string list `key` of the config at `path` (dropped when empty) */
+static int set_listed(const char *path, const char *key, const char *name, bool disabled, char **err) {
     *err = NULL;
     json_t *cfg = mcp_config_read(path, err);
     if (!cfg) return -1;
     strvec_t set = {0};
     json_t *x;
-    json_arr_foreach(json_get_arr(cfg, "disabledServers"), i, x)
+    json_arr_foreach(json_get_arr(cfg, key), i, x)
         if (json_is_str(x) && !strvec_contains(&set, json_sv(x))) strvec_push(&set, json_sv(x));
     if (disabled && !strvec_contains(&set, name)) strvec_push(&set, name);
     if (!disabled)
@@ -197,14 +201,22 @@ int mcp_config_set_disabled(const char *path, const char *name, bool disabled, c
     if (set.n) {
         json_t *arr = json_arr();
         for (size_t i = 0; i < set.n; i++) json_push_str(arr, set.v[i]);
-        json_set(cfg, "disabledServers", arr);
+        json_set(cfg, key, arr);
     } else {
-        json_del(cfg, "disabledServers");
+        json_del(cfg, key);
     }
     strvec_free(&set);
     int rc = config_write(path, cfg, err);
     json_free(cfg);
     return rc;
+}
+
+int mcp_config_set_disabled(const char *path, const char *name, bool disabled, char **err) {
+    return set_listed(path, "disabledServers", name, disabled, err);
+}
+
+int mcp_config_set_force_enabled(const char *path, const char *name, bool force, char **err) {
+    return set_listed(path, "enabledServers", name, force, err);
 }
 
 int mcp_find_server(const char *name, const char *cwd, mcp_manager_t *m, bool enable_project, char **path,

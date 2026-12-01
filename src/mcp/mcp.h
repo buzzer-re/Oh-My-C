@@ -123,6 +123,10 @@ int mcp_config_update(const char *path, const char *name, const json_t *server, 
 int mcp_config_remove(const char *path, const char *name, char **err);
 int mcp_config_set_disabled(const char *path, const char *name, bool disabled, char **err);
 json_t *mcp_config_disabled(const char *path); /* readDisabledServers (owned array) */
+/* setServerForceEnabled / readEnabledServers: the user allowlist that overrides an entry's `enabled: false` (never
+ * the denylist) */
+int mcp_config_set_force_enabled(const char *path, const char *name, bool force, char **err);
+json_t *mcp_config_force_enabled(const char *path);
 
 /* findMcpServerForAuth: the config entry for `name` (project, user, then cwd mcp.json / .mcp.json, then a
  * discovered runtime server). Returns 0 with owned *path, *scope ("user"/"project", static), *cfg and

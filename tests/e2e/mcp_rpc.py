@@ -76,7 +76,7 @@ def slash(text, want):
     r = wait(lambda f: f.get("type") == "response" and f.get("id") == pid)
     if not r or not r.get("success") or (r.get("data") or {}).get("agentInvoked") is not False:
         fail("%s: response %s" % (text, json.dumps(r)))
-    out = wait(lambda f: f.get("type") == "command_output" and want in f.get("text", "") and frames.index(f) >= n0)
+    out = wait(lambda f: f.get("type") == "command_output" and want in f.get("text", "") and any(f is g for g in frames[n0:]))
     if not out:
         with lock:
             got = [f.get("text") for f in frames[n0:] if f.get("type") == "command_output"]
@@ -100,6 +100,22 @@ slash("/mcp list", "web | sse | disabled |")
 slash("/mcp enable web", 'Server "web" enabled (project config).')
 slash("/mcp disable ghost", 'Server "ghost" disabled.')
 slash("/mcp enable nope", 'Server "nope" not found in user or project config.')
+# setMcpServerEnabled (omp 740dd8f198): a denylisted server no config holds leaves the denylist for the allowlist
+slash("/mcp enable ghost", 'Server "ghost" enabled.')
+ucfg = json.load(open(mcp_json))
+if ucfg.get("enabledServers") != ["ghost"] or "disabledServers" in ucfg:
+    fail("user mcp.json lists: " + json.dumps(ucfg))
+slash("/mcp disable ghost", 'Server "ghost" disabled.')
+ucfg = json.load(open(mcp_json))
+if ucfg.get("disabledServers") != ["ghost"] or "enabledServers" in ucfg:
+    fail("user mcp.json lists: " + json.dumps(ucfg))
+print("ok mcp override lists")
+# a disabled project entry shadows the same-named user entry (readMcpConfigEntries)
+slash("/mcp add mockmcp -- echo shadow", 'Added MCP server "mockmcp" (project).')
+slash("/mcp disable mockmcp", 'Server "mockmcp" disabled (project config).')
+slash("/mcp list", "mockmcp | stdio | disabled | echo [project]")
+slash("/mcp test mockmcp", 'Server "mockmcp" not found. Run /mcp list to see configured servers.')
+slash("/mcp remove mockmcp --scope project", 'Removed server "mockmcp" from project config.')
 slash("/mcp remove web", 'Removed server "web" from project config.')
 slash("/mcp rm stdio --scope project", 'Removed server "stdio" from project config.')
 slash("/mcp remove web", 'Failed to remove MCP server: Server "web" not found in')
