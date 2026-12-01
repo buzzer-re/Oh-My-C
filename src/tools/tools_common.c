@@ -111,8 +111,8 @@ void tool_session_env(tool_env_t *env, const char *tool_call_id, strvec_t *out) 
     char *file = NULL;
     char *id = env && env->session_ident ? env->session_ident(env, &file) : NULL;
     strvec_push_own(out, xasprintf("PI_SESSION_ID=%s", id ? id : ""));
-    /* membership tag for processes the call leaves running (leftover.h) */
-    strvec_push_own(out, xasprintf("%s=%s", LEFTOVER_ENV, id ? id : ""));
+    /* membership tag for processes the call leaves running: `<session id>@<omc pid>` (leftover.h, omp bashSessionTag) */
+    strvec_push_own(out, id && *id ? xasprintf("%s=%s@%lld", LEFTOVER_ENV, id, (long long)getpid()) : xasprintf("%s=", LEFTOVER_ENV));
     strvec_push_own(out, xasprintf("PI_SESSION_FILE=%s", file ? file : ""));
     strvec_push_own(out, xasprintf("PI_TOOL_CALL_ID=%s", tool_call_id ? tool_call_id : ""));
     free(id);

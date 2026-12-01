@@ -57,13 +57,24 @@ leftover_shell_t *shell_live_list(size_t *n) {
     return v;
 }
 
+static bool (*g_reap_query)(void);
+
+void shell_set_reap_query(bool (*reap)(void)) { g_reap_query = reap; }
+
+/* the teardown of a shell's group: every member but `nohup` jobs, or (reaping off) only what the running command
+ * started; false when the process table cannot be read */
+static bool kill_shell_group(int64_t pid, int64_t busy_since) {
+    if (g_reap_query && !g_reap_query()) return ptab_kill_group_started_since(pid, busy_since);
+    return ptab_kill_group_sparing_nohup(pid);
+}
+
 void shell_kill_all(void) {
     pthread_mutex_lock(&g_reg_mu);
     for (size_t i = 0; i < g_reg.n; i++) {
         shell_t *sh = g_reg.v[i];
         int64_t pid = __atomic_load_n(&sh->pid, __ATOMIC_ACQUIRE);
         /* as shell_free: the group goes (`nohup` jobs spared), else the shell's own group */
-        if (pid > 0 && !ptab_kill_group_sparing_nohup(pid)) child_kill(&sh->child, SIGKILL);
+        if (pid > 0 && !kill_shell_group(pid, __atomic_load_n(&sh->busy_since, __ATOMIC_ACQUIRE))) child_kill(&sh->child, SIGKILL);
     }
     pthread_mutex_unlock(&g_reg_mu);
 }
@@ -134,8 +145,8 @@ void shell_free(shell_t *s) {
         }
     pthread_mutex_unlock(&g_reg_mu);
     /* the session is over: its jobs go with the shell's process group, except `nohup` ones, which are never killed
-     * (omp db0979e973) */
-    if (s->started && s->child.pid > 0 && ptab_kill_group_sparing_nohup((int64_t)s->child.pid)) {
+     * (omp db0979e973); with reaping off only the shell and its running command go (omp 4570465aa4) */
+    if (s->started && s->child.pid > 0 && kill_shell_group((int64_t)s->child.pid, __atomic_load_n(&s->busy_since, __ATOMIC_ACQUIRE))) {
         child_close(&s->child); /* the shell itself is gone with its group's other members */
         s->started = false;
     }

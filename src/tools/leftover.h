@@ -1,9 +1,12 @@
 /* leftover.h - processes a session's bash calls left running (port of omp exec/session-processes.ts and the natives'
  * process scans in crates/natives/src/ps.rs).
  *
- * Every bash tool run carries LEFTOVER_ENV=<session id> (exported on the run's own line in the persistent shell,
- * in the environment of a shell spawned for the run); what the run starts inherits it across reparenting and `setsid`,
- * so the environment is the membership test (`cmd &`, `(cmd &)`, `nohup cmd &`). omc runs the system's bash, whose
+ * Every bash tool run carries LEFTOVER_ENV=<session id>@<omc pid> (exported on the run's own line in the persistent
+ * shell, in the environment of a shell spawned for the run); what the run starts inherits it across reparenting and
+ * `setsid`, so the environment is the membership test (`cmd &`, `(cmd &)`, `nohup cmd &`). The pid decides ownership
+ * (omp 18007eb507, 1218825a95): another live omc on the same session id never sees or reaps this one's processes,
+ * while the orphans of an omc that is gone pass to the one resuming the session. A tagged session leader whose parent is
+ * not this process detached itself (`setsid cmd`, a daemon; omp 7a970afb5b): it and the root above it are left alone. omc runs the system's bash, whose
  * forked subshells keep the environment the shell was started with: the session's persistent shells' descendants count
  * too (omp's `Shell.heldProcesses()`). Only roots are reported: a member whose parent is not one; its descendants
  * belong to it. A root is `nohup` when it ignores SIGHUP, else `&`.
@@ -23,8 +26,10 @@ typedef struct {
     int64_t pid, ppid, pgid;
     int64_t started; /* ptab clock (ptab_now_ms) */
     char *command;   /* argv joined by spaces; the command name when argv is unreadable (owned) */
+    int64_t sid;      /* session id (0 where unknown) */
     bool ignores_hangup;
-    bool tagged; /* carries the scan's environment entry */
+    bool tagged;      /* carries the scan's environment entry (an exact "K=V", or "K=<prefix>…" for a prefix scan) */
+    char *env_value;  /* the tagged entry's value for a prefix scan (owned or NULL) */
 } ptab_proc_t;
 
 typedef VEC(ptab_proc_t) ptab_t;
@@ -32,6 +37,8 @@ typedef VEC(ptab_proc_t) ptab_t;
 /* the live (not zombie) processes, those whose environment holds `env_entry` ("K=V", NULL: none) marked tagged;
  * -1 when the table cannot be read on this platform */
 int ptab_list(const char *env_entry, ptab_t *out);
+/* the same with an entry starting "K=<prefix>" (listProcessesWithEnvPrefix): the value lands in env_value */
+int ptab_list_prefix(const char *env_prefix, ptab_t *out);
 void ptab_free(ptab_t *t);
 /* now on the clock of ptab_proc_t.started (ms) */
 int64_t ptab_now_ms(void);
@@ -44,6 +51,9 @@ size_t ptab_kill_family(const int64_t *pids, size_t n, bool spare_hangup_ignorin
  * descends from them (a shell torn down at session end: `nohup` jobs and adopted services are never killed); false when
  * the table cannot be read */
 bool ptab_kill_group_sparing_nohup(int64_t pgid);
+/* SIGKILL process `pgid` (a shell leading its group) and the members of its group that started at or after `since`
+ * (its running command's; 0: none), never the ones ptab_spare named; false when the table cannot be read */
+bool ptab_kill_group_started_since(int64_t pgid, int64_t since);
 /* keep `pid` (an adopted service) out of shell teardowns (process-wide) */
 void ptab_spare(int64_t pid);
 /* SIGTERM `pid` and its descendants (its process group is not signalled); the number signalled */

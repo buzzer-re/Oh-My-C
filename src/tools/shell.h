@@ -33,5 +33,10 @@ leftover_shell_t *shell_live_list(size_t *n);
 /* a process exit that skips the teardown (postmortem's RPC / ACP signal exit): every live session shell goes like
  * shell_free sends it (its process group, `nohup` jobs spared) */
 void shell_kill_all(void);
+/* whether a shell's teardown also kills the `&` jobs earlier commands left in its process group (bash.reapBackground).
+ * Off (bash.reapBackground off, forced in every non-interactive run: omp 4570465aa4), a teardown kills the shell and
+ * what its running command started only, so `cmd &` servers outlive the session as `nohup cmd &` ones do. NULL (the
+ * default): always. */
+void shell_set_reap_query(bool (*reap)(void));
 
 #endif
