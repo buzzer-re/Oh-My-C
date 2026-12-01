@@ -1391,6 +1391,14 @@ n=$(mark); "$B" --model mock/mock-1 --no-session -p 'say:' >/dev/null 2>&1 </dev
 check "empty stop retry" "Stopped without actionable output; task incomplete."  python3 -I -c "$REQS" "$T/req.jsonl" $n
 n=$(mark); "$B" --model mock/mock-1 --no-session -p 'calls:[["bash",{"command":"echo same"}],["bash",{"command":"echo same"}],["bash",{"command":"echo same"}],["bash",{"command":"echo same"}],["bash",{"command":"echo same"}],["bash",{"command":"echo same"}]]' >/dev/null 2>&1 </dev/null
 check "tool-call loop guard" 'The `bash` call pattern repeated for 5 consecutive turns:'  python3 -I -c "$REQS" "$T/req.jsonl" $n
+# calls whose numbers drift while the assistant repeats its text still loop; distinct file paths are progress
+# (omp 81728c2d69)
+DRIFT='calls:'$(python3 -I -c 'import json; print(json.dumps([["bash",{"command":"sleep 0; echo try %d" % i},"Checking again."] for i in range(6)]))')
+n=$(mark); "$B" --model mock/mock-1 --no-session -p "$DRIFT" >/dev/null 2>&1 </dev/null
+check "loop guard drifting args" 'The `bash` call pattern repeated for 5 consecutive turns:'  python3 -I -c "$REQS" "$T/req.jsonl" $n
+SWEEP='calls:'$(python3 -I -c 'import json; print(json.dumps([["read",{"path":"f%d.txt" % i},"Reading the next file."] for i in range(6)]))')
+n=$(mark); "$B" --model mock/mock-1 --no-session -p "$SWEEP" >/dev/null 2>&1 </dev/null
+out=$(python3 -I -c "$REQS" "$T/req.jsonl" $n); [[ "$out" != *"consecutive turns"* ]] && echo "   ok  loop guard path sweep" || { echo "   FAIL loop guard path sweep: $out"; fail=1; }
 # an exemption naming a tool command covers the bash calls that run it (omp 7a6f101b82, de21c0ac45)
 mkdir -p "$T/lgx" && cp "$T/agent/models.yml" "$T/lgx/" && printf 'model:\n  toolCallLoopGuard:\n    exemptTools: [wait, report_issue]\n' > "$T/lgx/config.yml"
 LGX='calls:'$(python3 -I -c 'import json; print(json.dumps([["bash",{"command":"report_issue \"read: same\""}]]*6))')
