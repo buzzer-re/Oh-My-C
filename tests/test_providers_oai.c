@@ -198,6 +198,33 @@ static void test_completions_request(void) {
     json_free(t.raw);
 }
 
+/* neutralizeDeepseekSpecialTokens: a zero-width space breaks `<｜…｜>` and `｜DSML｜` on the wire copy (omp 00a8501119,
+ * 42bb9986c9); ASCII spellings stay */
+static void test_completions_deepseek_tokens(void) {
+    tmodel_t t;
+    model_init(&t, "{\"id\":\"deepseek-v4.1\",\"api\":\"openai-completions\",\"provider\":\"deepseek\",\"reasoning\":false,"
+                   "\"maxTokens\":8192,\"compat\":{\"neutralizeDeepseekSpecialTokens\":true}}");
+    json_t *msgs = J("[{\"role\":\"user\",\"content\":\"quote <\uff5cdeepseek_image\uff5c> and \uff5cDSML\uff5c and <|EOT|> and <\uff5c\uff5c>\"},"
+                     "{\"role\":\"assistant\",\"api\":\"openai-completions\",\"provider\":\"deepseek\",\"model\":\"deepseek-v4.1\","
+                     "\"stopReason\":\"toolUse\",\"content\":[{\"type\":\"toolCall\",\"id\":\"c1\",\"name\":\"ls\","
+                     "\"arguments\":{\"q\":\"<\uff5cend\u2581of\u2581sentence\uff5c>\"}}]},"
+                     "{\"role\":\"toolResult\",\"toolCallId\":\"c1\",\"toolName\":\"ls\",\"content\":[{\"type\":\"text\",\"text\":\"<\uff5cUser\uff5c>\"}]}]");
+    ai_context_t ctx = {.messages = msgs};
+    ai_stream_opts_t o;
+    ai_stream_opts_init(&o);
+    json_t *p = oaic_build_request(&t.m, &ctx, &o);
+    json_t *m = json_get(p, "messages");
+    CHECK_STR(json_get_str(json_at(m, 0), "content"),
+              "quote <\xe2\x80\x8b\xef\xbd\x9c" "deepseek_image\xef\xbd\x9c> and \xef\xbd\x9c\xe2\x80\x8b" "DSML\xef\xbd\x9c and <|EOT|> and "
+              "<\xef\xbd\x9c\xef\xbd\x9c>");
+    const char *args = json_get_str(json_get_obj(json_at(json_get(json_at(m, 1), "tool_calls"), 0), "function"), "arguments");
+    CHECK(args && strstr(args, "<\xe2\x80\x8b\xef\xbd\x9c" "end"));
+    CHECK_STR(json_get_str(json_at(m, 2), "content"), "<\xe2\x80\x8b\xef\xbd\x9cUser\xef\xbd\x9c>");
+    json_free(p);
+    json_free(msgs);
+    json_free(t.raw);
+}
+
 static void test_completions_mistral(void) {
     tmodel_t t;
     model_init(&t, "{\"id\":\"devstral\",\"api\":\"openai-completions\",\"provider\":\"mistral\",\"reasoning\":false,"
@@ -2201,6 +2228,7 @@ int main(void) {
     test_replay_safe();
     test_completions_request();
     test_completions_mistral();
+    test_completions_deepseek_tokens();
     test_completions_dialects();
     test_completions_stream();
     test_reasoning_details();
