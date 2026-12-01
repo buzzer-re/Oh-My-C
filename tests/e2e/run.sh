@@ -1469,6 +1469,13 @@ n=$(mark); "$B" --model mock/mock-1 --no-session -p 'calls:[["write",{"path":"ou
 check "out:// write"  "Shown to the user."  python3 -I -c "$REQS" "$T/req.jsonl" $n
 rm -f "$T/agent/config.yml"
 check "cfg:// read"   "maxRetries: 10"  "$B" --model mock/mock-1 --no-session -p "read:cfg://retry"
+# cfg:// record writes are patches: an unchanged entry says so, a session write cannot remove a configured entry
+# (omp 0fa75dd93f, a0b7c099a6); both decided before the approval prompt
+if python3 -c 'import pty' 2>/dev/null; then
+    printf 'modelRoles:\n  smol: mock/mock-2\n' > "$T/agent/config.yml"
+    check "cfg:// record patch" '`modelRoles` already has {"smol":"mock/mock-2"}; nothing changed.'$'\n''----'$'\n''`modelRoles` gets smol from the user'"'"'s config files; a session change cannot remove entries configured there, so the user was not asked. To remove them from the global config, write `null` for them to `cfg://modelRoles/save`.'  python3 -I "$ROOT/tests/e2e/cfg_tui.py" "$B" "$T/cfgt" "$T/req.jsonl" 'call:write:{"path":"cfg://modelRoles","content":"{\"smol\":\"mock/mock-2\"}"}' 'call:write:{"path":"cfg://modelRoles","content":"{\"smol\":null}"}'
+    rm -f "$T/agent/config.yml"
+fi
 # /new starts the tools' conversation state fresh: repeat-read counts do not carry over (omp 84f5adc3bb)
 printf 'abc\n' > rr.txt; : > "$T/req.jsonl"
 check "new resets repeat reads" "hinted=1 fresh=1" bash -c "( printf '%s\n' '{\"id\":\"1\",\"type\":\"prompt\",\"message\":\"seq:[[\\\"read\\\",{\\\"path\\\":\\\"rr.txt\\\"}],[\\\"read\\\",{\\\"path\\\":\\\"rr.txt\\\"}],[\\\"read\\\",{\\\"path\\\":\\\"rr.txt\\\"}]]\"}'; sleep 4; printf '%s\n' '{\"id\":\"2\",\"type\":\"new_session\"}'; sleep 1; printf '%s\n' '{\"id\":\"3\",\"type\":\"prompt\",\"message\":\"read:rr.txt\"}'; sleep 3 ) | timeout 20 '$B' --model mock/mock-1 --mode rpc >/dev/null 2>&1; python3 -I -c 'import json,sys

@@ -437,7 +437,10 @@ static const char *shadowing(const setting_t *s, const json_t *value, const char
     if (!json_is_obj(value) || !json_is_obj(eff)) return values_equal(eff, value) ? NULL : owner;
     const char *k;
     json_t *v;
-    json_obj_foreach(value, i, k, v) if (!values_equal(json_get(eff, k), v)) return owner;
+    json_obj_foreach(value, i, k, v) {
+        const json_t *cur = json_get(eff, k);
+        if (!(cur ? values_equal(cur, v) : json_is_null(v))) return owner; /* an absent entry reads as `null` */
+    }
     return NULL;
 }
 
@@ -509,10 +512,39 @@ static answer_t ask_user(tool_env_t *env, const char *path, const char *previous
     return r;
 }
 
-static void write_result(tool_result_t *out, const char *path, const char *previous, const char *value, bool save,
-                         const char *outcome, const char *effective, const char *provenance) {
+/* applyPatch: `record` with `patch` applied, entries replaced in place or appended, `null` ones removed (owned) */
+static json_t *apply_patch(const json_t *record, const json_t *patch) {
+    json_t *r = json_is_obj(record) ? json_clone(record) : json_obj();
+    const char *k;
+    json_t *v;
+    json_obj_foreach(patch, i, k, v) {
+        if (json_is_null(v)) json_del(r, k);
+        else json_set(r, k, json_clone(v));
+    }
+    return r;
+}
+
+/* the entries a patch names, as `current` holds them (absent ones `null`: the patch restoring them) (owned) */
+static json_t *patch_view(const json_t *patch, const json_t *current) {
+    json_t *r = json_obj();
+    const char *k;
+    json_t *v;
+    json_obj_foreach(patch, i, k, v) {
+        const json_t *cur = json_is_obj(current) ? json_get(current, k) : NULL;
+        json_set(r, k, cur ? json_clone(cur) : json_null());
+    }
+    return r;
+}
+
+static void write_result_ex(tool_result_t *out, const char *path, const char *previous, const char *value, bool save,
+                            const char *outcome, const char *effective, const char *provenance, bool patch);
+
+
+static void write_result_ex(tool_result_t *out, const char *path, const char *previous, const char *value, bool save,
+                            const char *outcome, const char *effective, const char *provenance, bool patch) {
     json_t *c = json_obj();
     json_set_str(c, "path", path);
+    json_set_bool(c, "patch", patch);
     json_set_str(c, "previous", previous);
     json_set_str(c, "value", value);
     json_set_bool(c, "save", save);
@@ -583,17 +615,74 @@ int cfg_write(tool_env_t *env, const char *path, const char *content, tool_resul
     }
     const setting_t *s = t.leaf;
     free(t.path);
-    json_t *value = parse_value(s, content ? content : "", &err);
-    if (!value) {
-        tool_result_error(out, "%s", err);
-        free(err);
-        return 0;
-    }
+    /* a record write is a patch naming only the entries it changes, `null` removing one; `value` is the whole resulting
+     * record (omp 0fa75dd93f) */
+    json_t *patch = NULL;
     json_t *previous = s_value(s) ? json_clone(s_value(s)) : NULL;
-    char *prev_s = format_value(s, previous), *val_s = format_value(s, value);
+    json_t *value;
+    if (str_eq(s_type(s), "record")) {
+        char *tc = trim(content ? content : "");
+        patch = json_parse(tc, strlen(tc), NULL);
+        free(tc);
+        if (!json_is_obj(patch)) {
+            json_free(patch);
+            json_free(previous);
+            tool_result_error(out, "Invalid record JSON: %s", content ? content : "");
+            return 0;
+        }
+        value = apply_patch(previous, patch);
+    } else {
+        value = parse_value(s, content ? content : "", &err);
+        if (!value) {
+            json_free(previous);
+            tool_result_error(out, "%s", err);
+            free(err);
+            return 0;
+        }
+    }
+    /* what the write names: a patch leaves the record's other entries alone, and shows only its own entries */
+    const json_t *written = patch ? patch : value;
+    json_t *prev_view = patch ? patch_view(patch, previous) : NULL;
+    char *prev_s = format_value(s, prev_view ? prev_view : previous), *val_s = format_value(s, written);
+    json_free(prev_view);
+    char *save_url = xasprintf(CFG_PREFIX "%s/save", s->id);
+    for (char *p = save_url + strlen(CFG_PREFIX); *p && p < save_url + strlen(CFG_PREFIX) + strlen(s->id); p++)
+        if (*p == '.') *p = '/';
     if (!save && values_equal(previous, value)) {
-        write_result(out, s->id, prev_s, val_s, save, "unchanged", NULL, NULL);
+        write_result_ex(out, s->id, prev_s, val_s, save, "unchanged", NULL, NULL, patch != NULL);
         goto done;
+    }
+    /* a session override deep-merges over the configured record, so it cannot remove entries configured there
+     * (omp a0b7c099a6) */
+    if (patch && !save) {
+        json_t *keys = json_arr();
+        const char *k;
+        json_t *v;
+        json_obj_foreach(patch, i, k, v) {
+            if (!json_is_null(v)) continue;
+            static const char *const layers[] = {"overlay", "project", "global"};
+            bool configured = false;
+            for (size_t l = 0; l < ARRAY_LEN(layers) && !configured; l++) {
+                json_t *lv = settings_layer_get(layers[l], s->id);
+                configured = json_is_obj(lv) && json_get(lv, k) != NULL;
+                json_free(lv);
+            }
+            if (configured) json_push_str(keys, k);
+        }
+        if (json_len(keys)) {
+            json_t *c = json_obj();
+            json_set_str(c, "path", s->id);
+            json_set(c, "keys", keys);
+            json_set_str(c, "saveUrl", save_url);
+            char *text = prompt_render("coding-agent/prompts/tools/cfg-entry-configured.md", c);
+            char *tt = trim(text ? text : "");
+            tool_result_error(out, "%s", tt);
+            free(tt);
+            free(text);
+            json_free(c);
+            goto done;
+        }
+        json_free(keys);
     }
     if (!env->ui.ask) {
         tool_result_error(out, "Changing settings requires user approval, but no interactive UI is attached. Ask the user to "
@@ -603,7 +692,7 @@ int cfg_write(tool_env_t *env, const char *path, const char *content, tool_resul
     }
     /* the session shares the persistent settings: its own override never shadows a save */
     static const char *const above_global[] = {"overlay", "project"};
-    const char *shadow_owner = save ? save_shadowing(s, value, above_global, 2) : NULL;
+    const char *shadow_owner = save ? save_shadowing(s, written, above_global, 2) : NULL;
     answer_t ans;
     pthread_mutex_lock(&g_mu);
     bool granted = g_grant_session == env && (g_grant_save || !save);
@@ -632,25 +721,39 @@ int cfg_write(tool_env_t *env, const char *path, const char *content, tool_resul
         goto done;
     }
     if (ans == ANS_DENY) {
-        write_result(out, s->id, prev_s, val_s, save, "declined", NULL, NULL);
+        write_result_ex(out, s->id, prev_s, val_s, save, "declined", NULL, NULL, patch != NULL);
         goto done;
     }
     if (!save) {
         settings_set_runtime(s->id, json_clone(value));
-        write_result(out, s->id, prev_s, val_s, save, "applied", NULL, NULL); /* no env layer can outrank it */
+        write_result_ex(out, s->id, prev_s, val_s, save, "applied", NULL, NULL, patch != NULL); /* no env layer can outrank it */
         goto done;
     }
-    if (settings_set_global(s->id, json_clone(value)) != 0) {
-        tool_result_error(out, "Failed to save `%s` to %s", s->id, settings_global_path());
-        goto done;
+    {
+        /* a patch keeps the global record's other entries */
+        json_t *saved = patch ? apply_patch(json_path(settings_global(), s->id), patch) : json_clone(value);
+        json_t *runtime = patch ? settings_layer_get("runtime", s->id) : NULL;
+        if (settings_set_global(s->id, saved) != 0) {
+            json_free(runtime);
+            tool_result_error(out, "Failed to save `%s` to %s", s->id, settings_global_path());
+            goto done;
+        }
+        /* the saved value takes effect by dropping the session override, unless a patch keeps that override's other
+         * entries: it is patched instead */
+        if (runtime) settings_set_runtime(s->id, apply_patch(runtime, patch));
+        else settings_unset_runtime(s->id);
+        json_free(runtime);
     }
-    settings_unset_runtime(s->id);
-    const char *layer = shadowing(s, value, above_global, 2);
-    char *eff = layer ? format_value(s, s_value(s)) : NULL;
-    write_result(out, s->id, prev_s, val_s, save, "applied", eff, layer ? provenance_label(layer) : NULL);
+    const char *layer = shadowing(s, written, above_global, 2);
+    json_t *eff_view = layer && patch ? patch_view(patch, s_value(s)) : NULL;
+    char *eff = layer ? format_value(s, eff_view ? eff_view : s_value(s)) : NULL;
+    json_free(eff_view);
+    write_result_ex(out, s->id, prev_s, val_s, save, "applied", eff, layer ? provenance_label(layer) : NULL, patch != NULL);
     free(eff);
 done:
     json_free(value);
+    json_free(patch);
+    free(save_url);
     json_free(previous);
     free(prev_s);
     free(val_s);
