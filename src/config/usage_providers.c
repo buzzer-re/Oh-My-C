@@ -2017,8 +2017,12 @@ static json_t *zai_fetch(const usage_params_t *p, bool *rejected) {
             const char *wid = json_get_str(w, "id"), *wl = json_get_str(w, "label");
             if (!strcmp(type, "TOKENS_LIMIT") || !strcmp(type, "CREDIT_LIMIT")) {
                 bool credit = !strcmp(type, "CREDIT_LIMIT");
+                /* credits: the exact ratio when there is one, else the server percentage (also for rows that carry only
+                 * `remaining`); the unit is `percent` only for a row without any absolute field */
                 bool abs_meter = credit && hcv && hus && us > 0;
-                json_t *amount = counter_amount(hcv, cv, hus, us, hrem, rem, hpct && !abs_meter, pf, credit ? "credits" : "tokens");
+                bool pct_only = credit && !hcv && !hus && !hrem && hpct;
+                json_t *amount = counter_amount(hcv, cv, hus, us, hrem, rem, hpct && !abs_meter, pf,
+                                                credit ? (pct_only ? "percent" : "credits") : "tokens");
                 char *id = xasprintf("zai:%s:%s", credit ? "credits" : "tokens", wid);
                 char *label = xasprintf("ZAI %s %s Quota", wl, credit ? "Credit" : "Token");
                 json_t *s = scope_new("zai");
