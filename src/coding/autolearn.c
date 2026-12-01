@@ -456,6 +456,7 @@ static int learn_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args
         tool_result_textf(out, "%s. %s managed skill \"%s\".", memory_message, str_eq(action, "create") ? "Created" : "Updated", sname);
         out->details = json_obj();
         json_set_str(out->details, "skill", sname);
+        json_set_str(out->details, "action", action ? action : "create"); /* an update is not labelled a create */
         return 0;
     }
     tool_result_textf(out, "%s.", memory_message);
@@ -599,6 +600,28 @@ autolearn_t *autolearn_new(app_t *a) {
     return al;
 }
 
+/* the capture runs detached from the UI, so its skill mutations are reported as one notice per capture
+ * (omp 7715002b8f): `auto-learn: Created "x", Updated "y".` */
+static void report_skill_mutations(app_t *a, agent_t *ag) {
+    sb_t b = SB_INIT;
+    pthread_mutex_lock(&ag->mu);
+    const json_t *m;
+    json_arr_foreach(ag->messages, i, m) {
+        if (!str_eq(json_get_str(m, "role"), "toolResult") || json_get_bool(m, "isError", false)) continue;
+        const char *tool = json_get_str(m, "toolName");
+        if (!str_eq(tool, "learn") && !str_eq(tool, "manage_skill")) continue;
+        const json_t *d = json_get_obj(m, "details");
+        const char *name = json_get_str(d, "name") ? json_get_str(d, "name") : json_get_str(d, "skill");
+        const char *action = json_get_str(d, "action");
+        const char *verb = str_eq(action, "create") ? "Created" : str_eq(action, "update") ? "Updated" : str_eq(action, "delete") ? "Deleted" : NULL;
+        if (!name || !verb) continue;
+        sb_appendf(&b, "%s%s \"%s\"", b.len ? ", " : "", verb, name);
+    }
+    pthread_mutex_unlock(&ag->mu);
+    if (b.len) app_notice(a, "info", "auto-learn: %s.", b.s);
+    sb_free(&b);
+}
+
 /* a detached snapshot of the source turn: the capture's first request keeps the primary's history bytes */
 static json_t *capture_messages(json_t *src, const ai_model_t *model) {
     /* a fresh capture transport skips inherited native reasoning on its first request; keep that history stable when the
@@ -713,8 +736,10 @@ static void *capture_thread(void *p) {
             al->capture = ag;
             bool stop = al->stop;
             pthread_mutex_unlock(&al->mu);
-            if (!stop) agent_prompt(ag, msgs);
-            else json_free(msgs);
+            if (!stop) {
+                agent_prompt(ag, msgs);
+                report_skill_mutations(a, ag);
+            } else json_free(msgs);
             pthread_mutex_lock(&al->mu);
             al->capture = NULL;
             pthread_mutex_unlock(&al->mu);
