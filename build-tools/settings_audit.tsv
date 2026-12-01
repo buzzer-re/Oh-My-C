@@ -44,7 +44,7 @@ extensionHandlers.*	oos	JS extension runtime
 extensionRenderers.*	oos	JS extension runtime
 eval.js	oos	Bun JS eval kernel
 eval.autoProvision	oos	provisions the managed JavaScript eval package environment
-statusLine.showHookStatus	oos	hook statuses come from JS hooks/extensions
+statusLine.showHookStatus	partial	src/ui/statusline.c status_render: the hook rows under the bar (only /schedule sets one; no JS hooks/extensions)
 update.channel	oos	omc's GitHub releases have one channel (no canary); hidden from /settings (src/ui/settings.c)
 skills.registryUrl	oos	omp-hosted skills registry (skills.omp.sh)
 dev.autoqaPush.*	oos	omp-hosted Auto QA collector (qa.omp.sh)

@@ -114,9 +114,24 @@ static void sched_fire(void *ud) {
     tui_request_render(u->tui);
 }
 
+/* #runScheduledPrompts' countdown on the status line (omp.schedule), refreshed when it reads differently */
+static int g_sched_status_timer;
+static void sched_status(void *ud) {
+    ui_t *u = ud;
+    g_sched_status_timer = 0;
+    int64_t now = now_ms();
+    char *t = sched_format_status(&g_sched, now);
+    ui_set_hook_status(u, "omp.schedule", t);
+    free(t);
+    int64_t delay = sched_status_refresh_ms(&g_sched, now);
+    if (delay > 0) g_sched_status_timer = tui_add_timer(u->tui, (int)MIN(delay, (int64_t)2147483647), false, sched_status, u);
+}
+
 static void sched_arm(ui_t *u) {
     if (g_sched_timer) tui_remove_timer(u->tui, g_sched_timer);
     g_sched_timer = 0;
+    if (g_sched_status_timer) tui_remove_timer(u->tui, g_sched_status_timer);
+    sched_status(u);
     if (!g_sched.prompts.n) return;
     int64_t now = now_ms(), delay = MAX(0, MAX(g_sched.prompts.v[0].due_at - now, g_sched_retry_at - now));
     g_sched_timer = tui_add_timer(u->tui, (int)MIN(delay, (int64_t)2147483647), false, sched_fire, u);

@@ -1861,16 +1861,47 @@ char *ui_status_render(ui_t *u, int width, const char *layout) {
 
 /* ---------- standalone bottom bar (pi / borderless / claude / rule / field / rail) ---------- */
 
+/* setHookStatus: the status rows hosts and session features keep under the bar (keyed, in arrival order) */
+static strvec_t g_hook_keys, g_hook_texts;
+
+void ui_set_hook_status(ui_t *u, const char *key, const char *text) {
+    size_t i = 0;
+    while (i < g_hook_keys.n && strcmp(g_hook_keys.v[i], key)) i++;
+    if (text && *text) {
+        if (i < g_hook_keys.n) {
+            free(g_hook_texts.v[i]);
+            g_hook_texts.v[i] = xstrdup(text);
+        } else {
+            strvec_push(&g_hook_keys, key);
+            strvec_push(&g_hook_texts, text);
+        }
+    } else if (i < g_hook_keys.n) {
+        free(g_hook_keys.v[i]), free(g_hook_texts.v[i]);
+        memmove(&g_hook_keys.v[i], &g_hook_keys.v[i + 1], (g_hook_keys.n - i - 1) * sizeof(char *));
+        memmove(&g_hook_texts.v[i], &g_hook_texts.v[i + 1], (g_hook_texts.n - i - 1) * sizeof(char *));
+        g_hook_keys.n--, g_hook_texts.n--;
+    }
+    if (u && u->tui) tui_request_render(u->tui);
+}
+
 static void status_render(tui_component_t *c, int width, strvec_t *out) {
     ui_t *u = c->user;
     const tui_composer_style_t *st = tui_composer_style(composer_shape());
-    if (st->bottom_bar == TUI_BOTTOM_NONE || tui_editor_autocomplete_open(u->editor)) return;
-    char *s = render_status(u, width, st->bottom_bar == TUI_BOTTOM_LEFT ? L_PLAIN_LEFT : L_PLAIN_FULL);
-    if (*s) {
-        if (st->bottom_bar_gap) strvec_push(out, "");
-        strvec_push_own(out, s);
-    } else {
-        free(s);
+    /* omp.status.panel: the bar unless the composer keeps it or the completion menu has its row, then the hook rows */
+    if (st->bottom_bar != TUI_BOTTOM_NONE && !tui_editor_autocomplete_open(u->editor)) {
+        char *s = render_status(u, width, st->bottom_bar == TUI_BOTTOM_LEFT ? L_PLAIN_LEFT : L_PLAIN_FULL);
+        if (*s) {
+            if (st->bottom_bar_gap) strvec_push(out, "");
+            strvec_push_own(out, s);
+        } else {
+            free(s);
+        }
+    }
+    if (!settings_bool("statusLine.showHookStatus", true)) return;
+    for (size_t i = 0; i < g_hook_texts.n; i++) {
+        char *t = sanitize_status(g_hook_texts.v[i]);
+        if (*t) strvec_push_own(out, tui_truncate_to_width(t, width, "\xe2\x80\xa6"));
+        free(t);
     }
 }
 

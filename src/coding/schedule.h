@@ -39,6 +39,10 @@ int sched_resolve_when(const char *when, int64_t now, int64_t reset_at_ms, int64
 /* the /schedule replies (owned) */
 char *sched_format_list(const sched_t *s, int64_t now);
 char *sched_format_confirmation(const sched_prompt_t *p, int64_t now);
+/* formatScheduledStatus: the countdown row (`scheduled 14:05 (in 2h)`, `3 scheduled · next …`), NULL when none (owned) */
+char *sched_format_status(const sched_t *s, int64_t now);
+/* scheduledStatusRefreshMs: the delay until the row reads differently, -1 when it never will */
+int64_t sched_status_refresh_ms(const sched_t *s, int64_t now);
 char *sched_cancel_reply(sched_t *s, app_t *a, const char *target);
 
 #endif

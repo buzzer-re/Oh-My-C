@@ -284,6 +284,22 @@ char *sched_format_list(const sched_t *s, int64_t now) {
     return sb_detach(&b);
 }
 
+char *sched_format_status(const sched_t *s, int64_t now) {
+    if (!s->prompts.n) return NULL;
+    char *when = when_label(s->prompts.v[0].due_at, now);
+    char *r = s->prompts.n == 1 ? xasprintf("scheduled %s", when) : xasprintf("%zu scheduled \xc2\xb7 next %s", s->prompts.n, when);
+    free(when);
+    return r;
+}
+
+int64_t sched_status_refresh_ms(const sched_t *s, int64_t now) {
+    if (!s->prompts.n) return -1;
+    int64_t remaining = s->prompts.v[0].due_at - now;
+    if (remaining <= 0) return -1;
+    int64_t unit = remaining > 60000 ? 60000 : 1000;
+    return remaining % unit ? remaining % unit : unit;
+}
+
 char *sched_format_confirmation(const sched_prompt_t *p, int64_t now) {
     char *clock = anthropic_slow_reset_clock((p->due_at + 500) / 1000), *cd = countdown(p->due_at - now);
     char *r = xasprintf("Scheduled prompt #%lld for %s (in %s).", (long long)p->id, clock, cd);
