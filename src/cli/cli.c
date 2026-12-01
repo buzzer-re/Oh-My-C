@@ -1076,7 +1076,8 @@ static int launch_run(launch_args_t *A, bool force_acp) {
     } else {
         /* buildModelScopeNotification */
         char *scope_notice = NULL;
-        if (scoped.n && !settings_bool("startup.quiet", false)) {
+        /* startup.modelScopeNotice (off by default, omp b3fae89534); Quiet Startup still suppresses it */
+        if (scoped.n && !settings_bool("startup.quiet", false) && settings_bool("startup.modelScopeNotice", false)) {
             sb_t b = SB_INIT;
             sb_append(&b, "Model scope: ");
             for (size_t i = 0; i < scoped.n; i++)

@@ -1,0 +1,3 @@
+# tools.commandNotices is off by default since omp b3fae89534; tests that check the mount notices turn it on
+tools:
+  commandNotices: true
