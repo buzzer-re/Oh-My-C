@@ -785,6 +785,14 @@ agent_tool_t *tool_task_new(tool_env_t *env) {
         json_set_str(a, "name", k);
         json_set_str(a, "description", json_get_str(v, "description") ? json_get_str(v, "description") : "");
         json_set_bool(a, "readOnly", agent_def_read_only(v));
+        /* the declared grant, so the spawner routes on capability (e.g. no shell); unset = full toolset. `yield` is
+         * internal plumbing, never a capability the spawner routes on */
+        json_t *tl = json_get_arr(v, "tools");
+        if (tl) {
+            json_t *grant = json_arr(), *t;
+            json_arr_foreach(tl, ti, t) if (json_is_str(t) && !str_eq(json_sv(t), "yield")) json_push_str(grant, json_sv(t));
+            json_set(a, "tools", grant);
+        }
         json_set_bool(a, "blocking", false);
         json_set_bool(a, "structured", false);
         json_push(agents, a);
