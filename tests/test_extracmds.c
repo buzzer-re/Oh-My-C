@@ -13,6 +13,7 @@
 #include "coding/ttsr.h"
 #include "core/fs.h"
 #include "coding/slashcmd.h"
+#include "coding/schedule.h"
 #include "tui/ansi.h"
 #include "ui/ui.h"
 
@@ -65,13 +66,13 @@ static void test_entries(void) {
     changelog_view_t v = {CHANGELOG_LAST, 1};
     size_t shown = 0;
     char *md = changelog_markdown(&v, &shown);
-    CHECK(md && shown == 1 && !strncmp(md, "## [19.2.1]", 11)); /* [Unreleased] has no version: skipped */
-    CHECK(md && !strstr(md, "## [19.2.0]"));
+    CHECK(md && shown == 1 && !strncmp(md, "## [19.4.0]", 11)); /* [Unreleased] has no version: skipped */
+    CHECK(md && !strstr(md, "## [19.3.0]"));
     free(md);
     v = (changelog_view_t){CHANGELOG_LAST, 2};
     md = changelog_markdown(&v, &shown);
-    CHECK(shown == 2 && md && !strncmp(md, "## [19.2.1]", 11)); /* newest first (omp 38523878d4) */
-    CHECK(md && strstr(md, "\n\n## [19.2.0]") != NULL);
+    CHECK(shown == 2 && md && !strncmp(md, "## [19.4.0]", 11)); /* newest first (omp 38523878d4) */
+    CHECK(md && strstr(md, "\n\n## [19.3.0]") != NULL);
     free(md);
     v = (changelog_view_t){CHANGELOG_FULL, 0};
     md = changelog_markdown(&v, &shown);
@@ -274,7 +275,7 @@ static char *marker_read(const char *p) {
 }
 
 static void test_startup_changelog(void) {
-    CHECK(str_eq(changelog_current_version(), "19.2.1"));
+    CHECK(str_eq(changelog_current_version(), "19.4.0"));
     const char *tmp = getenv("TMPDIR");
     char *base = xasprintf("%s/omc-wp28b-cl-XXXXXX", tmp ? tmp : "/tmp");
     CHECK(mkdtemp(base) != NULL);
@@ -283,25 +284,25 @@ static void test_startup_changelog(void) {
     /* no marker: record the current version, show nothing */
     CHECK(!changelog_startup_resolve("summary", marker, &s));
     char *m = marker_read(marker);
-    CHECK(str_eq(m, "19.2.1"));
+    CHECK(str_eq(m, "19.4.0"));
     free(m);
     /* steady state */
     CHECK(!changelog_startup_resolve("summary", marker, &s));
     /* three newest of the unseen releases; the marker advances */
     fs_write(marker, "18.13.0\n", 8);
     CHECK(changelog_startup_resolve("summary", marker, &s));
-    CHECK(s.selected == 3 && s.total_unseen == 26 && str_eq(s.latest, "19.2.1") && s.change_count == 135);
-    CHECK(s.markdown && !strncmp(s.markdown, "## [19.2.1]", 11) && !s.truncated);
+    CHECK(s.selected == 3 && s.total_unseen == 24 && str_eq(s.latest, "19.4.0") && s.change_count == 208);
+    CHECK(s.markdown && !strncmp(s.markdown, "## [19.4.0]", 11) && !s.truncated);
     char *sum = changelog_startup_summary(&s);
-    CHECK(str_eq(sum, "Updated to v19.2.1 \xc2\xb7 135 changes across 3 releases\n7 breaking changes \xc2\xb7 18 added \xc2\xb7 39 changed \xc2\xb7 "
-                      "2 removed \xc2\xb7 69 fixed \xc2\xb7 +23 earlier releases \xc2\xb7 Use /changelog full for history."));
+    CHECK(str_eq(sum, "Updated to v19.4.0 \xc2\xb7 208 changes across 3 releases\n11 breaking changes \xc2\xb7 32 added \xc2\xb7 76 changed \xc2\xb7 "
+                      "2 removed \xc2\xb7 87 fixed \xc2\xb7 +21 earlier releases \xc2\xb7 Use /changelog full for history."));
     free(sum);
     changelog_startup_free(&s);
     m = marker_read(marker);
-    CHECK(str_eq(m, "19.2.1"));
+    CHECK(str_eq(m, "19.4.0"));
     free(m);
     /* one release: "in 1 release", details hint */
-    fs_write(marker, "19.2.0", 6);
+    fs_write(marker, "19.3.0", 6);
     CHECK(changelog_startup_resolve("expanded", marker, &s) && s.selected == 1 && s.total_unseen == 1);
     sum = changelog_startup_summary(&s);
     CHECK(strstr(sum, " in 1 release\n") && strstr(sum, "\xc2\xb7 Use /changelog for details."));
@@ -311,7 +312,7 @@ static void test_startup_changelog(void) {
     fs_write(marker, "18.0.0", 6);
     CHECK(!changelog_startup_resolve("hidden", marker, &s));
     m = marker_read(marker);
-    CHECK(str_eq(m, "19.2.1"));
+    CHECK(str_eq(m, "19.4.0"));
     free(m);
     fs_write(marker, "99.0.0", 6);
     CHECK(!changelog_startup_resolve("hidden", marker, &s));
@@ -322,7 +323,7 @@ static void test_startup_changelog(void) {
     fs_write(marker, "v18", 3);
     CHECK(!changelog_startup_resolve("summary", marker, &s));
     m = marker_read(marker);
-    CHECK(str_eq(m, "19.2.1"));
+    CHECK(str_eq(m, "19.4.0"));
     free(m);
     changelog_startup_t empty = {0};
     sum = changelog_startup_summary(&empty);
@@ -471,8 +472,55 @@ static void test_ttsr_frontmatter(void) {
     free(a), free(b), free(c), free(rules), free(base);
 }
 
+/* /schedule (omp f35dec6ead): command parsing, `when` resolution, list and cancel replies */
+static void test_schedule(void) {
+    char *when, *rest;
+    CHECK(sched_parse("", &when, &rest) == 0 && !when && !rest);
+    CHECK(sched_parse("List", &when, &rest) == 0);
+    CHECK(sched_parse("cancel #2", &when, &rest) == 1 && str_eq(rest, "#2"));
+    free(rest);
+    CHECK(sched_parse("2h30m  fix\nthe build", &when, &rest) == 2 && str_eq(when, "2h30m") && str_eq(rest, "fix\nthe build"));
+    free(when), free(rest);
+    int64_t due = 0, now = 1700000000000LL;
+    char *err = NULL;
+    CHECK(sched_resolve_when("2h30m", now, 0, &due, &err) == 0 && due == now + 9000000);
+    CHECK(sched_resolve_when("45s", now, 0, &due, &err) == 0 && due == now + 45000);
+    CHECK(sched_resolve_when("0m", now, 0, &due, &err) != 0 && str_eq(err, "A duration must be longer than zero."));
+    free(err);
+    CHECK(sched_resolve_when("5", now, 0, &due, &err) != 0 && str_starts(err, "Unknown time \"5\"."));
+    free(err);
+    CHECK(sched_resolve_when("13pm", now, 0, &due, &err) != 0 && str_eq(err, "\"13pm\" is not a valid clock time."));
+    free(err);
+    CHECK(sched_resolve_when("14:05", now, 0, &due, &err) == 0 && due > now && due - now <= 86400000LL + 3600000);
+    CHECK(sched_resolve_when("reset", now, 0, &due, &err) != 0 && strstr(err, "rate limit resets"));
+    free(err);
+    CHECK(sched_resolve_when("limit", now, now + 60000, &due, &err) == 0 && due == now + 90000);
+    sched_t s = {.next_id = 1};
+    char *l = sched_format_list(&s, now);
+    CHECK(str_eq(l, "No scheduled prompts. Schedule one with /schedule <2h30m|14:05|reset> <prompt>."));
+    free(l);
+    const sched_prompt_t *p = sched_add(&s, NULL, "first\nline", now + 120000);
+    CHECK(p && p->id == 1);
+    sched_add(&s, NULL, "second", now + 60000);
+    CHECK(s.prompts.n == 2 && s.prompts.v[0].id == 2);
+    l = sched_format_list(&s, now);
+    CHECK(strstr(l, "#2  ") && strstr(l, "(in 1m)  second\n#1  ") && strstr(l, "first line\n\nCancel one with"));
+    free(l);
+    char *r = sched_cancel_reply(&s, NULL, "#9");
+    CHECK(str_eq(r, "No scheduled prompt #9; /schedule lists them."));
+    free(r);
+    r = sched_cancel_reply(&s, NULL, "x");
+    CHECK(str_eq(r, "Usage: /schedule cancel <id>|all"));
+    free(r);
+    r = sched_cancel_reply(&s, NULL, "all");
+    CHECK(str_eq(r, "Cancelled 2 scheduled prompts."));
+    free(r);
+    sched_free(&s);
+}
+
 int main(void) {
     test_skilldesc_valid();
+    test_schedule();
     setenv("OMC_CODING_AGENT_DIR", "/nonexistent-omc-wp28b-agent", 1); /* discovery never reads the real agent dir */
     test_views();
     test_ttsr_frontmatter();

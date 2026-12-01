@@ -17,6 +17,7 @@ const cflag_t LAUNCH_FLAGS[] = {
     {.name = "smol", .kind = CF_STR, .ch = 0, .desc = "Smol/fast model for lightweight tasks (or PI_SMOL_MODEL env)"},
     {.name = "slow", .kind = CF_STR, .ch = 0, .desc = "Slow/reasoning model for thorough analysis (or PI_SLOW_MODEL env)"},
     {.name = "plan", .kind = CF_STR, .ch = 0, .desc = "Plan model for architectural planning (or PI_PLAN_MODEL env)"},
+    {.name = "preset", .kind = CF_STR, .ch = 0, .desc = "Start on a saved model preset (its role models and default thinking level)"},
     {.name = "goal", .kind = CF_STR, .ch = 0,
      .desc = "Start fresh in goal mode (interactive only; bypasses autoResume; no positional prompt, startup plan mode, or "
      "explicit resume)"},
@@ -59,8 +60,8 @@ const cflag_t LAUNCH_FLAGS[] = {
     {.name = "hide-thinking", .kind = CF_BOOL, .ch = 0, .desc = "Hide thinking blocks in TUI output (display only, does not disable model thinking)"},
     {.name = "advisor", .kind = CF_BOOL, .ch = 0, .desc = "Enable the advisor runtime (passively reviews each turn and injects notes)"},
     {.name = "wait-async", .kind = CF_BOOL, .ch = 0,
-     .desc = "Print mode: before exiting, wait for this run's background jobs and wake the session with each result "
-             "(async.printWake); no time limit unless --max-time is set"},
+     .desc = "Print mode: before exiting, wait for this run's background jobs and wake the session with each result, "
+             "even when async.printWake is off; no time limit unless --max-time is set"},
     {.name = "external-thinking", .kind = CF_BOOL, .ch = 0,
      .desc = "Use a private scratchpad while disabling supported GPT, Claude, and Gemini reasoning (at your own risk: providers "
              "have flagged this request shape as abuse)"},
@@ -71,7 +72,7 @@ const cflag_t LAUNCH_FLAGS[] = {
     {.name = "export", .kind = CF_STR, .ch = 0, .desc = "Export session file to HTML and exit"},
     {.name = "no-title", .kind = CF_BOOL, .ch = 0, .desc = "Disable title auto-generation"},
     {.name = "spinner-interval", .kind = CF_STR, .ch = 0,
-     .desc = "Milliseconds between spinner frames (default 80; 0 = static). Overrides tui.spinnerInterval and PI_SPINNER_INTERVAL for this run"},
+     .desc = "Milliseconds between spinner frames (default 80, terminal title 250; 0 = static). Overrides tui.spinnerInterval and PI_SPINNER_INTERVAL for this run"},
     {.name = "max-fps", .kind = CF_STR, .ch = 0,
      .desc = "Repaint ceiling in frames per second (default 30; 1-120); keystroke echo keeps 30 fps. Overrides tui.maxFps and PI_MAX_FPS for this run"},
     {.name = "motion", .kind = CF_STR, .ch = 0,
@@ -98,6 +99,7 @@ static const char *const LAUNCH_EXAMPLES[] = {
     "# Continue previous session\n  omc --continue \"What did we discuss?\"",
     "# Pick a session back up after a crash\n  omc --restore ~/.omc/agent/sessions/--path--/session.jsonl",
     "# Use different model (fuzzy matching)\n  omc --model opus \"Help me refactor this code\"",
+    "# Start on a saved model preset\n  omc --preset deep \"Help me refactor this code\"",
     "# Limit model cycling to specific models\n  omc --models claude-sonnet,claude-haiku,gpt-4o",
     "# Export a session file to HTML\n  omc --export ~/.omc/agent/sessions/--path--/session.jsonl",
     NULL};
@@ -150,6 +152,7 @@ static const cflag_t CONFIG_FLAGS[] = {
      .desc = "With list: only the keys the \"global\" (config.yml in the agent dir) or \"project\" (<cwd>/.omc) layer sets, "
      "as written",
      .options = CONFIG_SCOPES},
+    {.name = "config", .kind = CF_STR, .ch = 0, .desc = "Load an extra config.yml-style overlay for get/list (repeatable)", .options = NOOPT, .multiple = true},
     {0}};
 
 static const carg_t GREP_ARGS[] = {{.name = "pattern", .desc = "Regex pattern to search for"}, {.name = "path", .desc = "Directory or file to search"}, {0}};

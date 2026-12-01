@@ -15,7 +15,7 @@
 
 static const char *const STRING_FLAGS[] = {
     "--cwd", "--config", "--add-dir", "--mode", "--fork", "--provider", "--model", "--smol", "--slow", "--goal",
-    "--plan", "--plan-yolo-into", "--prewalk-into", "--spinner-interval", "--max-fps", "--motion", "--max-time", "--warn-cost", "--max-cost", "--api-key", "--system-prompt",
+    "--plan", "--preset", "--prepaint", "--plan-yolo-into", "--prewalk-into", "--spinner-interval", "--max-fps", "--motion", "--max-time", "--warn-cost", "--max-cost", "--api-key", "--system-prompt",
     "--system-prompt-template", "--append-system-prompt", "--session-dir", "--models", "--tools", "--thinking",
     "--export", "--skills", "--approval-mode", "--service-tier",
     "--max-turns", /* omc: stop after n turns */
@@ -189,6 +189,7 @@ static bool set_string(launch_args_t *r, const char *flag, const char *value) {
         free(t);
         r->goal = value; /* trimmed by the caller (goal_create trims) */
     } else if (!strcmp(flag, "--plan")) r->plan = value;
+    else if (!strcmp(flag, "--preset")) r->preset = value;
     else if (!strcmp(flag, "--plan-yolo-into")) r->plan_yolo_into = value;
     else if (!strcmp(flag, "--prewalk-into")) r->prewalk_into = value;
     else if (!strcmp(flag, "--spinner-interval")) {
@@ -207,6 +208,14 @@ static bool set_string(launch_args_t *r, const char *flag, const char *value) {
             return false;
         }
         r->has_max_fps = true;
+    } else if (!strcmp(flag, "--prepaint")) {
+        /* omc draws no speculative early frame: the flag is accepted for omp's launch lines and validated as omp does
+         * (a bad value fails the launch), but changes nothing and is left out of --help (omp da3f2ee3bf) */
+        if (strcmp(value, "on") && strcmp(value, "off") && strcmp(value, "force")) {
+            char *q = js_quote(value);
+            strvec_push_own(&r->invalid_values, xasprintf("Invalid --prepaint value: %s. Expected one of: on, off, force.", q));
+            free(q);
+        }
     } else if (!strcmp(flag, "--motion")) {
         char *e = NULL;
         tui_motion_mode_t m;
@@ -573,7 +582,14 @@ bool resolve_cli_argv(int argc, char **argv, strvec_t *out, char **err) {
         const cli_cmd_t *c = cli_find_command(name);
         bool launch_like = c && (!strcmp(c->name, "launch") || !strcmp(c->name, "acp"));
         strvec_push(out, name);
+        /* config and models take --config overlays: a leading one is forwarded, not stripped (omp 1ef7afd812) */
+        bool keeps_config = c && (!strcmp(c->name, "config") || !strcmp(c->name, "models"));
         for (int i = 0; i < sub; i++) {
+            if (keeps_config && (!strcmp(argv[i], "--config") || str_starts(argv[i], "--config="))) {
+                strvec_push(out, argv[i]);
+                if (!strcmp(argv[i], "--config") && i + 1 < sub) strvec_push(out, argv[++i]);
+                continue;
+            }
             if (!launch_like && is_launch_global_flag(argv[i])) {
                 if (flag_consumes_value(argv[i], i + 1 < sub ? argv[i + 1] : NULL)) i++;
                 continue;

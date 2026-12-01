@@ -83,6 +83,44 @@ static bool parse_preset(json_t *raw, json_t **roles_out, const char **level_out
     return true;
 }
 
+int mp_launch_overrides(const char *name, const char **level, char **err) {
+    *level = NULL;
+    *err = NULL;
+    json_t *raw = owned_preset(name), *roles;
+    char *why = NULL;
+    if (!raw) {
+        *err = xasprintf("Model preset not found: %s", name);
+        return -1;
+    }
+    if (!parse_preset(raw, &roles, level, &why)) {
+        *err = xasprintf("Model preset \"%s\" is malformed: %s", name, why);
+        free(why);
+        return -1;
+    }
+    /* `null` tombstones hide roles from lower layers: the preset's record wins whole */
+    json_t *cur = settings_get("modelRoles"), *v;
+    const char *k;
+    json_t *keys = json_arr();
+    json_obj_foreach(cur, i, k, v) if (!json_get(roles, k)) json_push_str(keys, k);
+    (void)v;
+    json_t *x;
+    json_arr_foreach(keys, i, x) {
+        char *path = xasprintf("modelRoles.%s", json_sv(x));
+        settings_set_runtime(path, json_null());
+        free(path);
+    }
+    json_free(keys);
+    json_obj_foreach(roles, i, k, v) {
+        char *path = xasprintf("modelRoles.%s", k);
+        char *t = str_trim(json_sv(v));
+        settings_set_runtime(path, json_str(t));
+        free(t);
+        free(path);
+    }
+    if (*level) settings_set_runtime("defaultThinkingLevel", json_str(*level));
+    return 0;
+}
+
 json_t *mp_effective_roles(void) {
     json_t *out = json_obj();
     json_t *roles = settings_get("modelRoles"), *v;

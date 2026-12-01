@@ -27,7 +27,9 @@ reaching the model as a prompt; everything else is the launch command (`omc laun
 
 Launch flags (`src/cli/args.c`, port of `cli/args.ts` + `flag-tables.ts`; `--flag=value` everywhere,
 `--` ends options): `--model`, `--smol/--slow/--plan` (or `PI_SMOL_MODEL`/`PI_SLOW_MODEL`/`PI_PLAN_MODEL`;
-runtime `modelRoles` overrides), `--models a,b` (scope: a remembered default resolved within it, else its first model,
+runtime `modelRoles` overrides), `--preset <name>` (a saved model preset's roles replace the whole `modelRoles`
+record and its `defaultThinkingLevel` the setting, as runtime overrides applied before `--smol/--slow/--plan`; a missing
+or malformed preset stops the launch with exit 1), `--models a,b` (scope: a remembered default resolved within it, else its first model,
 starts a fresh session at that entry's explicit `:level` (else the remembered role's); an explicit `--model` in the
 scope without a level of its own starts at its entry's level, one outside the scope keeps its own), `--provider`, `--api-key`, `--thinking`, `--goal`, `--plan-yolo[-into]`,
 `--system-prompt`, `--system-prompt-template <file>` (a Jinja-style template, docs/agent.md "Prompt templates",
@@ -115,7 +117,9 @@ extensibility/slash-commands.ts and config/prompt-templates.ts):
 
 AgentSession.prompt's order is kept everywhere: TUI Enter, RPC `prompt` and ACP `session/prompt` try a skill
 invocation first (RPC/ACP), builtins, then MCP prompt commands, file commands and templates; print mode
-(`-p`) expands MCP/file/template commands but, like omp, does not run skills. `!cmd` / `!!cmd` run shell
+(`-p`) expands MCP/file/template commands. A CLI prompt (positional, also with `-p`) whose positional text is a
+`/skill:<name> args` runs that skill (omp submitCliPrompt): piped stdin and `@file` text before it join the skill's
+args as context (`<context>\n<args>`), and a `/skill:` token inside them never selects a skill. `!cmd` / `!!cmd` run shell
 commands as user bash (`app_user_bash`), recorded as `bashExecution` messages (with `!!` they are kept out of
 the model's context).
 
@@ -163,8 +167,8 @@ notice stays off text mode, as in omp. Notices carry omp's source tag through `a
 `{"type":"session","id",...,"cwd","model"}`, then every agent event in omp's shape
 (`agent_start`, `message_update`, `tool_execution_start`, ..., `agent_end`). Hidden follow-ups
 (async job results, goal continuations) run before exit. Background jobs still running at the end are
-cancelled (a spawned `task` subagent too), unless `async.printWake` / `--wait-async` waits for them, waking the
-session with each result, without a time limit but `--max-time` (`Error: --max-time reached before the run ended; any
+waited for (`async.printWake`, on by default; `--wait-async` overrides it off), waking the session with each result
+(with it off they are cancelled, a spawned `task` subagent too, and long bash calls stay in the foreground), without a time limit but `--max-time` (`Error: --max-time reached before the run ended; any
 running jobs were cancelled.`, exit 1).
 SIGTERM, SIGHUP and SIGINT go through `coding/postmortem.c` (omp `postmortem.ts`): every live session records its
 `session_exit`, the turn stops (labelled interrupted for SIGTERM / SIGHUP, so `--restore` goes on with it), and after the
@@ -187,7 +191,8 @@ instead lets the run in flight finish.
 On start the endpoint emits `{"type":"ready","protocolVersion":1,"supportedProtocolVersions":[1,2],
 "maxFrameBytes":1048576,"maxReassembledFrameBytes":67108864,"supportsBashExcludeFromContext":true}` (`bash`
 takes `excludeFromContext: true` to keep a run out of model context, like `!!`; a non-boolean is rejected), then `advisor_cost_changed` and
-`available_commands_update`. **Commands** carry `{"type": "<command>", "id"?: "..."}` and get exactly one
+`available_commands_update`. A stdin record (one line) over `maxReassembledFrameBytes` is refused as a `parse`
+error once it passes the cap and skipped through its newline; one that is not UTF-8 is refused and dropped. **Commands** carry `{"type": "<command>", "id"?: "..."}` and get exactly one
 response (`code` is a machine-readable reason on some errors):
 
 ```json
@@ -202,7 +207,7 @@ response (`code` is a machine-readable reason on some errors):
 | Prompting | `prompt`, `steer`, `follow_up`, `abort`, `abort_and_prompt`, `abort_and_deliver_queue` (empty Enter: `{aborted}`), `resume` (the `.`/`c` continue; `Nothing to resume`), `abort_retry`, `abort_bash`, `abort_branch_summary`, `abort_and_restore_queue`, `remove_queued_message`, `promote_queued_message`, `bash`, `btw`, `btw_cancel`, `handoff`, `compact` |
 | State | `get_state`, `get_messages`, `get_messages_page`, `get_entries`, `get_last_assistant_text`, `get_session_stats`, `get_available_commands`, `get_btw_history` |
 | Model | `set_model` (optional `thinkingLevel`, `role`), `cycle_model`, `get_available_models`, `get_model_picker` (`{rows, recent, total}`: the alt+p picker's order, ranking, role chips, thinking slider and `@` quick roles), `set_thinking_level` (accepts `auto`), `cycle_thinking_level`, `get_available_thinking_levels`; `get_state` carries `configuredThinkingLevel` and `thinkingLevels` |
-| Session | `new_session`, `open_session`, `switch_session`, `fork`, `branch`, `get_tree`, `navigate_tree`, `get_branch_messages`, `set_label`, `set_session_name`, `export_html` |
+| Session | `new_session`, `clear_context` (in place like `/clear`: `{droppedCount}`, `session_busy` while a run, bash or compaction is in flight), `open_session`, `switch_session`, `fork`, `branch`, `get_tree`, `navigate_tree`, `get_branch_messages`, `set_label`, `set_session_name`, `export_html` |
 | Behavior | `set_steering_mode`, `set_follow_up_mode`, `set_interrupt_mode`, `set_auto_compaction`, `set_auto_retry`, `set_event_filter`, `set_ask_dialog`, `set_todos`, `goal`, `set_advisor` |
 | Auth | `get_login_providers`, `login`, `get_logout_accounts`, `logout` |
 | Host tools / UI | `set_host_tools`, `host_tool_result`, `host_tool_update`, `extension_ui_response` |

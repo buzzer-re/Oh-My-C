@@ -300,6 +300,15 @@ static void test_ansi(void) {
     CHECK(tui_visible_width("hello") == 5);
     CHECK(tui_visible_width("\x1b[31mhello\x1b[0m") == 5);
     CHECK(tui_visible_width("\xe6\x97\xa5\xe6\x9c\xac") == 4);
+    /* U+FE0F asks for emoji presentation: a one-cell symbol before it takes two cells (omp 02f72d0795) */
+    CHECK(tui_visible_width("\xe2\x9c\x94\xef\xb8\x8f ok") == 5);
+    CHECK(tui_visible_width("a\xef\xb8\x8f") == 1);
+    CHECK(str_display_width("\xe2\x9a\xa0\xef\xb8\x8f") == 2);
+    {
+        char *t = tui_truncate_to_width("\xe2\x9c\x94\xef\xb8\x8f ok", 3, "");
+        CHECK(tui_visible_width(t) <= 3);
+        free(t);
+    }
     CHECK(tui_visible_width("a" TUI_CURSOR_MARKER "b") == 2);
     CHECK(tui_visible_width("\x1b]8;;http://x\x07link\x1b]8;;\x07") == 4);
     CHECK(tui_visible_width("a\tb") == 2 + TUI_TAB_WIDTH);

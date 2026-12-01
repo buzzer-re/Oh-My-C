@@ -145,6 +145,12 @@ const char *tui_sym(const char *key) {
     return f ? f : v;
 }
 
+const char *tui_sym_in(const char *preset, const char *key) {
+    pthread_once(&g_once, load);
+    const char *v = json_get_str(json_get(json_get(g_table, "presets"), preset ? preset : ""), key);
+    return v ? v : "";
+}
+
 size_t tui_sym_spinner(const char *type, const char *const **frames) {
     pthread_once(&g_once, load);
     int t = str_eq(type, "activity") ? 1 : 0;

@@ -440,7 +440,7 @@ static bool g_install_done;
 static void deferred_mount_notice(ui_t *u) {
     app_t *a = u->app;
     if (!a->mcp || settings_bool("startup.quiet", false) || settings_bool("startup.quietWarnings", false) ||
-        !settings_bool("tools.commandNotices", true))
+        !settings_bool("tools.commandNotices", false))
         return;
     strvec_t names = {0}, servers = {0};
     pthread_mutex_lock(&a->agent->mu);
@@ -876,7 +876,7 @@ static mcp_state_t wait_animated(ui_t *u, mcp_manager_t *m, const char *name, bo
         raw = xasprintf("◌ Connection check complete for \"%s\"", name);
         t = S(TUI_TC_MUTED, raw);
     } else {
-        raw = xasprintf("⚠ Could not connect to \"%s\" yet", name);
+        raw = xasprintf("%s Could not connect to \"%s\" yet", tui_sym("status.warning"), name);
         t = S(TUI_TC_WARNING, raw);
     }
     blk_post_text(u, b, t);
@@ -956,7 +956,7 @@ static void *add_worker(void *p) {
         free(t2);
         free(m2);
     } else {
-        raw = xstrdup("⚠ Server added but not yet connected");
+        raw = xasprintf("%s Server added but not yet connected", tui_sym("status.warning"));
         s = S(TUI_TC_WARNING, raw);
         char *t2 = xasprintf("  Run %s to test the connection.", ac), *m2 = S(TUI_TC_MUTED, t2);
         sb_appendf(&b, "%s\n%s\n\n", s, m2);

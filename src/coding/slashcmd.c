@@ -73,6 +73,7 @@ static const struct {
     {"modelpreset", "*", true, h_modelpreset},
     {"effort", "*", true, h_effort},
     {"fast", "*", true, h_fast},
+    {"ultrafast", "*", true, h_fast},
     {"slow", "*", true, h_slow},
     {"skillful", "*", true, slash_skillful_text},
     {"extended-context", "*", true, h_extended_context},
@@ -81,6 +82,7 @@ static const struct {
     {"dump", "*", true, h_dump},
     {"copy", NULL, true, NULL},
     {"open", NULL, true, NULL},
+    {"schedule", "*", true, NULL},
     {"todo", "*", true, NULL},
     {"session", "info delete pin", true, NULL},
     {"jobs", "full kill", true, NULL},
@@ -471,6 +473,7 @@ char *slash_advisor_status_text(app_t *a) {
 const ai_model_t *slash_resolve_session_model(const char *selector, char **level) {
     *level = NULL;
     char *t = str_trim(selector ? selector : "");
+    if (*t == '^') memmove(t, t + 1, strlen(t)); /* modelMentionSelector: the composer's `^` model mention (omp 2bfc110f73) */
     ai_effort_t e;
     bool has_e = false;
     const ai_model_t *m = *t ? app_resolve_model_pattern(t, &e, &has_e) : NULL;
@@ -498,12 +501,13 @@ static char *lower_trim(const char *args) {
     return t;
 }
 
-/* builtin-modes.ts fast / slow / extended-context handle */
+/* builtin-modes.ts fast / ultrafast (speedToggle) / slow / extended-context handle */
 static void h_fast(const slash_parsed_t *c, slash_rt_t *rt, slash_result_t *res) {
     char *arg = lower_trim(c->args);
-    char *m = modelctl_fast_command(rt->app, arg);
+    bool ultra = str_eq(c->name, "ultrafast");
+    char *m = modelctl_speed_command(rt->app, ultra, arg);
     if (m) out(rt, m);
-    else usage(rt, res, "Usage: /fast [on|ultra|off|status]");
+    else usage(rt, res, ultra ? SPEED_USAGE("ultrafast") : SPEED_USAGE("fast"));
     free(m);
     free(arg);
 }
@@ -528,7 +532,7 @@ static void h_model(const slash_parsed_t *c, slash_rt_t *rt, slash_result_t *res
     app_t *a = rt->app;
     if (*c->args) {
         char *err = NULL;
-        if (app_set_model(a, c->args, &err) != 0) {
+        if (app_set_model(a, c->args[0] == '^' ? c->args + 1 : c->args, &err) != 0) {
             char *m = xasprintf("Unknown model: %s. Use ACP `session/setModel` for picker-driven selection or list available models with /model.", c->args);
             usage(rt, res, m);
             free(m);

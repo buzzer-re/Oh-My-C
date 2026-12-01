@@ -705,8 +705,12 @@ static void oauth_done_ui(void *p) {
             w->health_row = -1;
             if (row >= 0 && (size_t)row < w->body.n) {
                 free(w->body.v[row]);
-                w->body.v[row] = j->health_rc == 0 ? S(TUI_TC_SUCCESS, "✓ Health check passed")
-                                                   : S(TUI_TC_WARNING, "⚠ Health check failed (will still save config)");
+                if (j->health_rc == 0) w->body.v[row] = S(TUI_TC_SUCCESS, "✓ Health check passed");
+                else {
+                    char *t = xasprintf("%s Health check failed (will still save config)", tui_sym("status.warning"));
+                    w->body.v[row] = S(TUI_TC_WARNING, t);
+                    free(t);
+                }
             }
             if (j->health_rc != 0) {
                 strvec_push(&w->body, "");

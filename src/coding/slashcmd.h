@@ -75,6 +75,9 @@ const slash_cmd_t *slash_match(const char *text, slash_parsed_t *out);
 /* description with `{key:<id>}` placeholders replaced via `key_fmt` (NULL: the raw key id) (owned) */
 char *slash_format_description(const char *description, char *(*key_fmt)(const char *key));
 
+/* speedToggle's usage text */
+#define SPEED_USAGE(name) "Usage: /" name " [on|off]\nCheck status with /session info."
+
 /* executeAcpBuiltinSlashCommand: run a builtin's text-mode handler. res->kind == SLASH_NONE when no
  * builtin with a text handler matched (the caller sends the text as a prompt). */
 void slash_execute_text(app_t *a, const char *text, slash_output_fn output, void *ud, slash_result_t *res);

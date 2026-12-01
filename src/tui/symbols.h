@@ -12,6 +12,8 @@ const char *tui_sym(const char *key);
 void tui_sym_set_emoji(bool vs16_wide, bool bare_fits);
 /* "unicode" (default), "nerd" or "ascii"; returns false for an unknown preset */
 bool tui_sym_set_preset(const char *preset);
+/* the glyph for `key` in the named preset, whatever the active one ("" when unknown) */
+const char *tui_sym_in(const char *preset, const char *key);
 const char *tui_sym_preset(void);
 /* omc extension, statusLine.contextIcon: with the Nerd Font preset, icon.context is the OS logo. "auto" (the
  * running OS: Linux penguin, Apple, Windows), "linux", "macos" or "windows" (omp's glyph); anything else keeps the

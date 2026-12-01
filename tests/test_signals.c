@@ -68,7 +68,8 @@ int main(void) {
     CHECK(eq_free(ui_title_compose("work", RUN_WORKING, 4, true, "pulse", false), "π ● work"));
     CHECK(eq_free(ui_title_compose("work", RUN_WORKING, 1, true, "dots", false), "π ⠂ work"));
     CHECK(eq_free(ui_title_compose("work", RUN_WORKING, 1, true, "line", false), "π \\ work"));
-    CHECK(eq_free(ui_title_compose("work", RUN_WORKING, 3, true, "nope", false), "π ⠸ work"));
+    CHECK(eq_free(ui_title_compose("work", RUN_WORKING, 3, true, "nope", false), "π ⣠ work")); /* unknown: centered */
+    CHECK(eq_free(ui_title_compose("work", RUN_WORKING, 2, true, "centered", false), "π ⢰ work"));
     CHECK(eq_free(ui_title_compose("work", RUN_WORKING, 3, true, "braille", true), "π : work")); /* WSL */
     CHECK(eq_free(ui_title_compose("work", RUN_BLOCKED, 0, true, "braille", false), "π ! work"));
     CHECK(eq_free(ui_title_compose(NULL, RUN_BLOCKED, 0, true, "braille", false), "π !"));
@@ -80,6 +81,7 @@ int main(void) {
     CHECK(ui_title_spinner_frames("pulse", &frames) == 8);
     CHECK(ui_title_spinner_frames("dots", &frames) == 6);
     CHECK(ui_title_spinner_frames("line", &frames) == 4);
+    CHECK(ui_title_spinner_frames("centered", &frames) == 8 && !strcmp(frames[0], "⠙") && !strcmp(frames[7], "⠋"));
     CHECK(eq_free(ui_title_sanitize("  a\x1b]0;evil\x07 b\xc2\x85 "), "a]0;evil b"));
     CHECK(eq_free(ui_title_sanitize(" \t\n"), NULL));
     CHECK(eq_free(ui_title_sanitize("\xc2\xa0x\xe3\x80\x80"), "x"));

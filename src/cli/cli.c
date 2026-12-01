@@ -3,6 +3,9 @@
  * extra commands (migrate, mcp, export, sessions, logout, glob, bash). */
 #include "cli/args.h"
 #include "cli/cli_int.h"
+#include "coding/modelpreset.h"
+#include "ui/tools/tc.h"
+#include "tui/ansi.h"
 
 #include "ai/ai.h"
 #include "coding/app.h"
@@ -654,6 +657,23 @@ static int launch_run(launch_args_t *A, bool force_acp) {
     if (A->has_max_cost) settings_set_runtime("session.maxCost", json_num(A->max_cost));
     /* omp main.ts: autoTitle = isInteractive (print, json and protocol modes never send a title request) */
     if (A->no_title || !interactive) setenv("OMC_NO_TITLE", "1", 1);
+    /* --preset first: a later --smol/--slow/--plan wins for the role it names (omp cab0273c1c) */
+    const char *preset_level = NULL;
+    if (A->preset) {
+        char *perr = NULL;
+        if (mp_launch_overrides(A->preset, &preset_level, &perr) != 0) {
+            /* sanitizeDisplayWarnings: the flag value and a project role key reach the terminal verbatim */
+            for (char *p = perr; *p; p++)
+                if (*p == '\r' || *p == '\n') *p = ' ';
+            char *san = tc_sanitize_line(perr), *t = str_trim(san), *cut = tui_truncate_to_width(t, 100, "\xe2\x80\xa6");
+            char *red = cli_red(cut);
+            fprintf(stderr, "%s\n", red);
+            free(red), free(cut), free(t), free(san), free(perr);
+            rc = 1;
+            goto out;
+        }
+    }
+    (void)preset_level;
     /* model role overrides from CLI args or env vars (ephemeral) */
     const char *smol = A->smol ? A->smol : env_get("PI_SMOL_MODEL");
     const char *slow = A->slow ? A->slow : env_get("PI_SLOW_MODEL");
@@ -664,6 +684,9 @@ static int launch_run(launch_args_t *A, bool force_acp) {
     if (A->hide_thinking) settings_set_runtime("hideThinkingBlock", json_bool(true));
     if (A->advisor) settings_set_runtime("advisor.enabled", json_bool(true));
     if (A->wait_async) settings_set_runtime("async.printWake", json_bool(true)); /* only print mode reads it */
+    /* without print wake a promoted job's follow-up never arrives: long calls stay in the foreground (omp b03254abac) */
+    if (!interactive && !protocol && !settings_bool("async.printWake", true))
+        settings_set_runtime("bash.autoBackground.enabled", json_bool(false));
     if (A->external_thinking) settings_set_runtime("externalThinking", json_bool(true)); /* ephemeral */
     if (A->no_lsp) settings_set_runtime("lsp.enabled", json_bool(false));
     /* omp 8b9b1ad22f: runtime overrides, never persisted */
@@ -804,7 +827,7 @@ static int launch_run(launch_args_t *A, bool force_acp) {
     /* buildInitialMessage */
     char *initial = NULL;
     bool has_ctx = piped || A->file_args.n || images;
-    size_t first_rest = 0;
+    size_t first_rest = 0, command_start = 0; /* commandStart: where the positional text begins */
     if (has_ctx) {
         sb_t body = SB_INIT;
         if (A->file_args.n) sb_append(&body, sb_cstr(&file_text));
@@ -816,6 +839,8 @@ static int launch_run(launch_args_t *A, bool force_acp) {
         else if (body.len) initial = xstrdup(sb_cstr(&body));
         else if (images) initial = xstrdup("");
         sb_free(&body);
+        size_t il = initial ? strlen(initial) : 0, cl = first_rest ? strlen(A->messages.v[0]) : 0;
+        command_start = il >= cl ? il - cl : 0;
     }
     strvec_t rest = {0};
     for (size_t i = first_rest; i < A->messages.n; i++) strvec_push(&rest, A->messages.v[i]);
@@ -1030,6 +1055,7 @@ static int launch_run(launch_args_t *A, bool force_acp) {
         }
         free(initial);
         initial = g;
+        command_start = 0;
     }
     deadline_t dl = {.app = app};
     pthread_t dlt;
@@ -1057,6 +1083,7 @@ static int launch_run(launch_args_t *A, bool force_acp) {
         print_opts_t po = {.json = json, .print_thoughts = A->print_thoughts};
         if (initial) strvec_push(&po.messages, initial);
         po.initial_images = images;
+        po.command_start = initial ? command_start : 0;
         for (size_t i = 0; i < rest.n; i++) strvec_push(&po.messages, rest.v[i]);
         if (!po.messages.n) {
             fprintf(stderr, "omc: no prompt given\n");
@@ -1068,7 +1095,8 @@ static int launch_run(launch_args_t *A, bool force_acp) {
     } else {
         /* buildModelScopeNotification */
         char *scope_notice = NULL;
-        if (scoped.n && !settings_bool("startup.quiet", false)) {
+        /* startup.modelScopeNotice (off by default, omp b3fae89534); Quiet Startup still suppresses it */
+        if (scoped.n && !settings_bool("startup.quiet", false) && settings_bool("startup.modelScopeNotice", false)) {
             sb_t b = SB_INIT;
             sb_append(&b, "Model scope: ");
             for (size_t i = 0; i < scoped.n; i++)
@@ -1078,7 +1106,7 @@ static int launch_run(launch_args_t *A, bool force_acp) {
             scope_notice = sb_detach(&b);
         }
         if (!A->continue_recent && !A->resume_set) interactive_startup_changelog(); /* getChangelogForDisplay */
-        interactive_start_t st = {.initial = initial, .images = images, .more = &rest, .resume_picker = picker,
+        interactive_start_t st = {.initial = initial, .images = images, .more = &rest, .command_start = command_start, .resume_picker = picker,
                                   .restore = A->restore, .notice = scope_notice, .warning = cwd_notice};
         images = NULL; /* owned by the interactive start */
         rc = run_interactive_mode_ex(app, &st);

@@ -915,8 +915,9 @@ static size_t g_sort_nroles;
 static const strvec_t *g_sort_mru;
 
 static int role_rank(const ai_model_t *m) {
-    static const char *const IDS[] = {"default", "smol", "slow", "vision", "plan", "commit", "tiny", "memory",
-                                      "task",    "advisor", "widget", "image", "web", "speech", "dictation", "judge"};
+    /* SESSION_ROLE_IDS: only the roles the session runs pin a row above recent use; background roles (tiny, memory,
+     * commit, vision, …) sort by recency like any other model (omp 12cd4a6d01) */
+    static const char *const IDS[] = {"default", "smol", "slow", "plan"};
     size_t i = 0;
     for (; i < ARRAY_LEN(IDS); i++) {
         for (size_t k = 0; k < g_sort_nroles; k++)

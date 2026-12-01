@@ -32,6 +32,13 @@ static char *data_of(const hf_form_t *f) {
     return s;
 }
 
+/* a label that is the `for` target's label and also wraps that control keeps the control (omp 2f6adc9d69) */
+static void test_label_wraps_control(void) {
+    hf_form_t *f = hf_parse("<form><label for=\"n\">Name <input id=\"n\" name=\"n\" type=\"text\"></label></form>");
+    CHECK(f && f->fields.n == 1, "wrapped labelled control %zu", f ? f->fields.n : 0);
+    hf_form_free(f);
+}
+
 static void test_parse(void) {
     hf_form_t *f = hf_parse("<p>outside</p><form><fieldset><legend>Database</legend>"
                             "<label><input type=\"radio\" name=\"db\" value=\"sqlite\" checked> SQLite</label>"
@@ -532,6 +539,7 @@ int main(void) {
         setenv("OMC_CODING_AGENT_DIR", dir, 1);
     }
     test_parse();
+    test_label_wraps_control();
     test_answers();
     test_contexts();
     test_dialog();

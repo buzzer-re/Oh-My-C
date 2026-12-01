@@ -98,9 +98,9 @@ static char *indent_line(const char *line, int width, int indent) {
 }
 
 static char *footer_hint(void) {
-    char *up = ui_editor_key("tui.select.up"), *down = ui_editor_key("tui.select.down");
-    char *conf = ui_editor_key("tui.select.confirm"), *canc = ui_editor_key("tui.select.cancel");
-    char *cc = ui_key_hint("ctrl+c");
+    char *up = ui_editor_key_ascii("tui.select.up"), *down = ui_editor_key_ascii("tui.select.down");
+    char *conf = ui_editor_key_ascii("tui.select.confirm"), *canc = ui_editor_key_ascii("tui.select.cancel");
+    char *cc = ui_key_hint_ascii("ctrl+c");
     char *r = xasprintf("%s/%s select \xc2\xb7 %s confirm \xc2\xb7 %s skip \xc2\xb7 %s exit setup", up, down, conf, canc, cc);
     free(up);
     free(down);
@@ -599,7 +599,7 @@ static void signin_render(scene_t *s, int width, int max_lines, strvec_t *out) {
         char *a = xasprintf("Login failed: %s", si->outcome_msg ? si->outcome_msg : "unknown error");
         char *as = S(TUI_TC_ERROR, a);
         ui_push_text(&status, as, width);
-        char *k = ui_editor_key("tui.select.cancel");
+        char *k = ui_editor_key_ascii("tui.select.cancel");
         char *b = xasprintf("Choose another provider or press %s to continue.", k);
         char *bs = S(TUI_TC_DIM, b);
         ui_push_text(&status, bs, width);
@@ -623,7 +623,7 @@ static void signin_render(scene_t *s, int width, int max_lines, strvec_t *out) {
 }
 
 static char *signin_subtitle(scene_t *s) {
-    char *k = ui_editor_key("tui.select.cancel");
+    char *k = ui_editor_key_ascii("tui.select.cancel");
     char *r = xasprintf("Sign in to one or more providers. Press %s when you're done.", k);
     free(k);
     return r;
@@ -722,7 +722,7 @@ static void model_render(scene_t *s, int width, int max_lines, strvec_t *out) {
         ui_push_text(&intro, t, width);
         free(t);
     } else {
-        char *k = ui_key_hint("enter");
+        char *k = ui_key_hint_ascii("enter");
         char *t = xasprintf("Type to search. %s saves the highlighted model as your default.", k);
         char *ts = S(TUI_TC_MUTED, t);
         ui_push_text(&intro, ts, width);
@@ -800,8 +800,8 @@ static scene_t *model_mount(wizard_t *w) {
 static const char *const GLYPH_PRESETS[3] = {"nerd", "unicode", "ascii"};
 static const char *const GLYPH_LABELS[3] = {"Nerd Font", "Unicode", "ASCII"};
 static const char *const GLYPH_SAMPLES[3] = {
-    "\xef\x80\x8c  \xee\x82\xb0  \xee\xb0\x99  \xf3\xb0\x89\x8b  \xee\x9c\xa5  \xe2\x95\xad\xe2\x94\x80\xe2\x95\xae  \xe2\x94\x9c\xe2\x94\x80  \xe2\x97\x86  \xe2\x9c\x94  \xe2\x9c\x96",
-    "\xe2\x9c\x94  \xe2\x9c\x96  \xf0\x9f\x93\x81  \xe2\xac\xa2  \xe2\x95\xad\xe2\x94\x80\xe2\x95\xae  \xe2\x94\x9c\xe2\x94\x80  \xe2\x80\xa2  \xe2\xa0\x8b  \xe2\x86\x92",
+    "\xef\x80\x8c  \xee\x82\xb0  \xee\xb0\x99  \xf3\xb0\x89\x8b  \xee\x9c\xa5  \xe2\x95\xad\xe2\x94\x80\xe2\x95\xae  \xe2\x94\x9c\xe2\x94\x80  \xe2\x97\x86  \xe2\x9c\x93  \xe2\x9c\x97", /* ◆ ✓ ✗ (omp 02f72d0795) */
+    "\xe2\x9c\x94\xef\xb8\x8f  \xe2\x9c\x96\xef\xb8\x8f  \xf0\x9f\x93\x81  \xe2\xac\xa2  \xe2\x95\xad\xe2\x94\x80\xe2\x95\xae  \xe2\x94\x9c\xe2\x94\x80  \xe2\x80\xa2  \xe2\xa0\x8b  \xe2\x86\x92",
     "[+]  [-]  >  +  [D]  +-+  |-  *  ->",
 };
 
@@ -938,7 +938,7 @@ static void composer_select(tui_select_list_t *l, const tui_select_item_t *it, v
 static void composer_render(scene_t *s, int width, int max_lines, strvec_t *out) {
     composer_scene_t *c = (composer_scene_t *)s;
     strvec_t intro = {0}, preview = {0}, lines = {0};
-    char *k = ui_editor_key("tui.select.confirm");
+    char *k = ui_editor_key_ascii("tui.select.confirm");
     char *t = xasprintf("Select a layout; live preview updates below. Press %s to confirm.", k);
     char *ts = S(TUI_TC_MUTED, t);
     ui_push_text(&intro, ts, width);
@@ -1242,7 +1242,7 @@ static void theme_preview_lines(int width, strvec_t *out) {
     char *pf = ui_fit_line(prompt, inner);
     char *vb = S(TUI_TC_BORDER_ACCENT, tui_sym("boxRound.vertical"));
     strvec_push_own(out, xasprintf("%s%s%s", vb, pf, vb));
-    char *sk2 = ui_editor_key("tui.input.submit"), *nl = ui_editor_key("tui.input.newLine");
+    char *sk2 = ui_key_hint_ascii("enter"), *nl = ui_key_hint_ascii("shift+enter");
     char *hint = xasprintf("%s send \xc2\xb7 %s newline \xc2\xb7 / commands", sk2, nl);
     char *hd = S(TUI_TC_DIM, hint);
     char *hf = fill_styled(hd, inner);
@@ -1267,7 +1267,7 @@ static void theme_preview_lines(int width, strvec_t *out) {
 static void theme_render(scene_t *s, int width, int max_lines, strvec_t *out) {
     theme_scene_t *t = (theme_scene_t *)s;
     strvec_t intro = {0}, preview = {0}, status = {0}, raw = {0};
-    char *conf = ui_editor_key("tui.select.confirm"), *canc = ui_editor_key("tui.select.cancel");
+    char *conf = ui_editor_key_ascii("tui.select.confirm"), *canc = ui_editor_key_ascii("tui.select.cancel");
     char *i1 = xasprintf("Theme changes preview live. Nothing is saved until you press %s.", conf);
     char *i1s = S(TUI_TC_MUTED, i1);
     ui_push_text(&intro, i1s, width);
@@ -1328,9 +1328,7 @@ static void theme_destroy(scene_t *s) {
 }
 
 static char *theme_subtitle(scene_t *s) {
-    char *k = ui_editor_key("tui.select.confirm");
-    char *r = xasprintf("Move through the list to preview; %s saves the highlighted choice.", k);
-    free(k);
+    char *r = xstrdup("Move through the list to preview; Enter saves the highlighted choice.");
     return r;
 }
 

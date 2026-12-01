@@ -17,6 +17,8 @@
 #define MSG_MAX_BYTES 2048
 
 static const char *const BRAILLE[] = {"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"};
+/* tui.titleSpinner `centered` (the default since omp 67f933919b): a three-dot snake around the full 8-dot cell */
+static const char *const CENTERED[] = {"⠙", "⠸", "⢰", "⣠", "⣄", "⡆", "⠇", "⠋"};
 static const char *const PULSE[] = {"○", "◔", "◑", "◕", "●", "◕", "◑", "◔"};
 static const char *const DOTS[] = {"⠁", "⠂", "⠄", "⠠", "⠐", "⠈"};
 static const char *const LINE[] = {"-", "\\", "|", "/"};
@@ -25,11 +27,13 @@ size_t ui_title_spinner_frames(const char *style, const char *const **frames) {
     if (str_eq(style, "pulse")) return *frames = PULSE, ARRAY_LEN(PULSE);
     if (str_eq(style, "dots")) return *frames = DOTS, ARRAY_LEN(DOTS);
     if (str_eq(style, "line")) return *frames = LINE, ARRAY_LEN(LINE);
-    return *frames = BRAILLE, ARRAY_LEN(BRAILLE);
+    if (str_eq(style, "braille")) return *frames = BRAILLE, ARRAY_LEN(BRAILLE);
+    return *frames = CENTERED, ARRAY_LEN(CENTERED);
 }
 
+/* unknown styles fall back to `centered` */
 static const char *norm_style(const char *s) {
-    return str_eq(s, "pulse") || str_eq(s, "dots") || str_eq(s, "line") ? s : "braille";
+    return str_eq(s, "pulse") || str_eq(s, "dots") || str_eq(s, "line") || str_eq(s, "braille") ? s : "centered";
 }
 
 /* JS String.prototype.trim whitespace (ASCII + the common Unicode spaces) */
@@ -196,7 +200,7 @@ static struct {
     json_t *ended; /* the last agent_end's messages, not yet settled */
     bool startup_run;  /* set before init: a command-line prompt runs once startup ends */
     bool startup_hold; /* the boot `working` that prompt holds until its run reports (run-status.ts startup) */
-} S = {.style = "braille"};
+} S = {.style = "centered"};
 
 static tui_term_t *term(void) {
     if (!S.u || !S.u->tui) return NULL;
@@ -239,7 +243,7 @@ static void write_title(const char *title) {
 
 static void emit_title(void) {
     /* tui.spinnerInterval 0 pins the working separator too */
-    char *t = ui_title_compose(S.label, S.title_state, S.frame, title_state_enabled(), S.style, static_host() || !tui_spinner_animated());
+    char *t = ui_title_compose(S.label, S.title_state, S.frame, title_state_enabled(), S.style, static_host() || tui_title_spinner_interval() == TUI_SPINNER_INTERVAL_STATIC);
     write_title(t);
     free(t);
 }
@@ -258,8 +262,8 @@ static void stop_spinner(void) {
 }
 
 static void start_spinner(void) {
-    if (static_host() || S.disposed || S.timer || !term() || !tui_spinner_animated()) return;
-    S.interval = tui_spinner_interval();
+    if (static_host() || S.disposed || S.timer || !term() || tui_title_spinner_interval() == TUI_SPINNER_INTERVAL_STATIC) return;
+    S.interval = tui_title_spinner_interval();
     S.timer = tui_add_timer(S.u->tui, S.interval, true, spinner_tick, NULL);
 }
 
@@ -381,7 +385,7 @@ void ui_signals_resumed(void) {
 
 void ui_signals_settings_changed(void) {
     if (!S.u || S.disposed) return;
-    const char *style = norm_style(settings_str("tui.titleSpinner", "braille"));
+    const char *style = norm_style(settings_str("tui.titleSpinner", "centered"));
     bool restyled = strcmp(style, S.style) != 0;
     if (restyled) {
         S.style = style;
@@ -401,10 +405,10 @@ static void settings_changed_cb(void *ud) {
     (void)ud;
     ui_apply_motion();
     /* setTerminalTitleSpinnerInterval: re-arm a live spinner so the new cadence applies immediately */
-    if (tui_spinner_interval() != S.interval) {
-        S.interval = tui_spinner_interval();
+    if (tui_title_spinner_interval() != S.interval) {
+        S.interval = tui_title_spinner_interval();
         S.frame = 0;
-        if (S.timer && !tui_spinner_animated()) stop_spinner();
+        if (S.timer && S.interval == TUI_SPINNER_INTERVAL_STATIC) stop_spinner();
         else if (S.timer) {
             stop_spinner();
             start_spinner();
@@ -427,8 +431,8 @@ void ui_signals_init(ui_t *u) {
     if (term()) write_seq("\x1b[22;2t"); /* pushTerminalTitle */
     S.claimed = true;
     S.disposed = false;
-    S.style = norm_style(settings_str("tui.titleSpinner", "braille"));
-    S.interval = tui_spinner_interval();
+    S.style = norm_style(settings_str("tui.titleSpinner", "centered"));
+    S.interval = tui_title_spinner_interval();
     /* setTerminalTitleStateEnabled: emits before the session label is known (`π >`) */
     if (S.title_state == RUN_WORKING && title_state_enabled()) start_spinner();
     emit_title();
@@ -671,6 +675,12 @@ void ui_signals_run_settled(const json_t *run_messages, bool interrupted) {
     if (!str_eq(settings_str("completion.notify", "on"), "off") && !warp_protocol_active() && !str_eq(stop, "aborted") &&
         !str_eq(stop, "error"))
         notify(session_title(), "Complete", "completion", NULL);
+}
+
+/* the plan review opened: a plan awaits approval (omp 24705e1a07; completion.notify, like the completion toast) */
+void ui_signals_plan_ready(void) {
+    if (str_eq(settings_str("completion.notify", "on"), "off")) return;
+    notify(session_title(), "Plan ready for approval", "completion", NULL);
 }
 
 void ui_signals_agent_end(const json_t *run_messages) {

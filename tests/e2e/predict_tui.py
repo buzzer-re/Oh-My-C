@@ -42,7 +42,7 @@ def fail(step, detail=""):
     sys.exit(1)
 
 
-def launch(cfg):
+def launch(cfg, args=("--no-session",)):
     global pid, fd, out
     stop()
     with open(config, "w") as f:
@@ -50,7 +50,7 @@ def launch(cfg):
     out = bytearray()
     pid, fd = pty.fork()
     if pid == 0:
-        os.execve(omc, [omc, "--model", "mock/mock-1", "--no-session"], env)
+        os.execve(omc, [omc, "--model", "mock/mock-1", *args], env)
     fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 140, 0, 0))
     pump(1.0)
 
@@ -129,7 +129,7 @@ if not wait_requests(lambda: len(predictions(start)) == 1):
 p = predictions(start)[0]
 if "Reply with that message only" not in last_user(p) or "NO_PREDICTION" not in last_user(p):
     fail("prompt", last_user(p)[:300])
-if p.get("max_tokens", p.get("max_completion_tokens")) != 1024:
+if p.get("max_tokens", p.get("max_completion_tokens")) != 4096:
     fail("max tokens", {k: v for k, v in p.items() if "max" in k})
 if not wait_out("Run the tests", 10, mark):
     fail("ghost", [(m.get("role"), str(m.get("content"))[:80]) for m in p.get("messages", [])])
@@ -222,5 +222,19 @@ if not wait_out("fourth reply", 15, mark):
 pump(1.5)
 if predictions(start):
     fail("off request")
+
+# ---- a resumed session revives its journaled, offered prediction without another side request (omp a64df6ce64)
+launch("", ())
+mark = len(out)
+command("say:resume reply predict=Pick~it~up")
+if not wait_out("Pick it up", 15, mark):
+    fail("resume ghost", out[mark:][-800:])
+pump(1.0)
+launch("", ("-c",))
+start = len(requests())
+if not wait_out("Pick it up", 10):
+    fail("restored ghost", out[-800:])
+if predictions(start):
+    fail("restore asked again", [last_user(r)[:60] for r in predictions(start)])
 stop()
 print("predict tui ok")

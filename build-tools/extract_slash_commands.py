@@ -4,8 +4,11 @@
 Usage: build-tools/extract_slash_commands.py <omp checkout> > assets/tui/slash-commands.json
 
 Reads packages/coding-agent/src/slash-commands/builtin-*.ts (plus compact-modes.ts and the thinking
-level table for the two computed subcommand lists). Only top-level command objects (one tab deep inside
-the exported arrays) are taken. Per command: name, aliases, icon, description (a `get description()`
+level table for the two computed subcommand lists) as text; nothing upstream is executed. Only top-level
+items of the exported arrays (one tab deep) are taken: command objects, and `speedToggle(name, description)`
+calls (omp >= 19.3, rebuilt from the helper's body). Subcommands are either an inline array of objects or
+(omp >= 19.3) the `subcommands({ name: "description", name: ["description", "usage"] })` helper; a spec
+spreading `...replyHandlers(...)` has both handlers. Per command: name, aliases, icon, description (a `get description()`
 template keeps `{key:<id>}` placeholders for formatKeyHint), acpDescription, inlineHint, acpInputHint,
 allowArgs, subcommandOptional, subcommands [{name, description, usage}], and whether the spec has a
 text-mode `handle` (ACP/RPC) and a `handleTui`. Dev-time only.
@@ -15,8 +18,8 @@ import os
 import re
 import sys
 
-ORDER = ["builtin-modes.ts", "builtin-collaboration.ts", "builtin-session.ts", "builtin-lifecycle.ts",
-         "builtin-marketplace.ts", "builtin-skills.ts", "builtin-control.ts"]
+ORDER = ["builtin-modes.ts", "builtin-collaboration.ts", "builtin-session.ts", "builtin-commit.ts",
+         "builtin-lifecycle.ts", "builtin-marketplace.ts", "builtin-skills.ts", "builtin-control.ts"]
 
 
 def js_string(v):
@@ -38,6 +41,12 @@ def str_value(src, key, indent=2):
     return js_string(m.group(1)) if m else None
 
 
+def ident_value(src, body, key):
+    """`key: SOME_CONST` resolved against a top-level `const SOME_CONST = "...";` of the file."""
+    m = re.search(r'^\t\t' + key + r': ([A-Z][A-Z0-9_]*),$', body, re.M)
+    return const_string(src, m.group(1)) if m else None
+
+
 def getter_description(body):
     m = re.search(r'^\t\tget description\(\) \{\n\t\t\treturn (`(?:[^`\\]|\\.)*`);', body, re.M)
     if not m:
@@ -46,7 +55,66 @@ def getter_description(body):
     return re.sub(r'\$\{formatKeyHint\("([^"]+)"\)\}', r'{key:\1}', t)
 
 
+def tokens(text):
+    """JS tokens of a literal: strings (decoded), identifiers and single punctuation characters."""
+    out = []
+    i = 0
+    while i < len(text):
+        c = text[i]
+        if c.isspace():
+            i += 1
+        elif text.startswith("//", i):
+            i = text.find("\n", i) if "\n" in text[i:] else len(text)
+        elif c in "\"'`":
+            m = re.compile(STR).match(text, i)
+            out.append(("str", js_string(m.group(1))))
+            i = m.end()
+        elif c.isalnum() or c in "_$":
+            m = re.compile(r'[\w$]+').match(text, i)
+            out.append(("id", m.group(0)))
+            i = m.end()
+        else:
+            out.append(("p", c))
+            i += 1
+    return out
+
+
+def helper_subcommands(body):
+    """`subcommands: subcommands({ ... })` (omp >= 19.3): key order, `name: desc` or `name: [desc, usage]`."""
+    m = re.search(r'^\t\tsubcommands: subcommands\(\{\n(.*?)^\t\t\}\),?$', body, re.M | re.S)
+    if not m:
+        return None
+    toks = tokens(m.group(1))
+    out = []
+    i = 0
+    while i < len(toks):
+        kind, name = toks[i]
+        if kind not in ("id", "str") or toks[i + 1] != ("p", ":"):
+            raise SystemExit("subcommands({...}): unexpected token %r" % (toks[i],))
+        i += 2
+        if toks[i][0] == "str":
+            out.append({"name": name, "description": toks[i][1]})
+            i += 1
+        elif toks[i] == ("p", "[") and toks[i + 1][0] == "str" and toks[i + 2] == ("p", ",") \
+                and toks[i + 3][0] == "str":
+            out.append({"name": name, "description": toks[i + 1][1], "usage": toks[i + 3][1]})
+            i += 4
+            if toks[i] == ("p", ","):
+                i += 1
+            if toks[i] != ("p", "]"):
+                raise SystemExit("subcommands({...}): bad tuple for " + name)
+            i += 1
+        else:
+            raise SystemExit("subcommands({...}): unsupported value for " + name)
+        if i < len(toks) and toks[i] == ("p", ","):
+            i += 1
+    return out
+
+
 def parse_subcommands(body):
+    helper = helper_subcommands(body)
+    if helper is not None:
+        return helper
     m = re.search(r'^\t\tsubcommands: \[\n(.*?)^\t\t\],?$', body, re.M | re.S)
     if not m:
         m1 = re.search(r'^\t\tsubcommands: \[(\{.*\})\],?$', body, re.M)
@@ -80,19 +148,59 @@ def compact_modes(root):
 
 
 def thinking_levels(checkout):
-    # omp >= 19.2: coding-agent/src/thinking/levels.ts; before: tui/src/thinking.ts
+    """CLI_THINKING_LEVELS with getConfiguredThinkingLevelMetadata(level).description."""
+    # omp >= 19.3: coding-agent/src/thinking/cli-levels.ts = ["off", ...THINKING_EFFORTS, "auto"]
     path = os.path.join(checkout, "packages/coding-agent/src/thinking/levels.ts")
-    if not os.path.exists(path):
+    if not os.path.exists(path):  # before 19.2
         path = os.path.join(checkout, "packages/tui/src/thinking.ts")
     src = open(path, encoding="utf-8").read()
     desc = {}
+    for m in re.finditer(r'\[ThinkingLevel\.(\w+)\]: \{[^}]*?description: "([^"]+)"', src, re.S):
+        desc[m.group(1).lower()] = m.group(2)
     for m in re.finditer(r'label: "([^"]+)",\s*description: "([^"]+)"', src):
-        desc[m.group(1)] = m.group(2)
-    m = re.search(r'description: "(Auto-detect per prompt)"', src)
+        desc.setdefault(m.group(1), m.group(2))
+    m = re.search(r'label: "auto",\s*description: "([^"]+)"', src)
     if m:
         desc["auto"] = m.group(1)
     levels = ["off", "minimal", "low", "medium", "high", "xhigh", "max", "auto"]
+    cli = os.path.join(checkout, "packages/coding-agent/src/thinking/cli-levels.ts")
+    effort = os.path.join(checkout, "packages/catalog/src/effort.ts")
+    if os.path.exists(cli) and os.path.exists(effort):
+        lm = re.search(r'CLI_THINKING_LEVELS[^=]*= \[([^\]]*)\]', open(cli, encoding="utf-8").read())
+        esrc = open(effort, encoding="utf-8").read()
+        enum = dict(re.findall(r'^\t(\w+) = "([^"]+)",$', esrc, re.M))
+        em = re.search(r'THINKING_EFFORTS[^=]*= \[([^\]]*)\]', esrc)
+        efforts = [enum[x.strip().split(".")[1]] for x in em.group(1).split(",") if x.strip()]
+        levels = []
+        for item in (x.strip() for x in lm.group(1).split(",")):
+            if item == "...THINKING_EFFORTS":
+                levels += efforts
+            elif item:
+                levels.append(json.loads(item))
     return [{"name": l, "description": desc.get(l, "")} for l in levels]
+
+
+def speed_toggle(src, name, description):
+    """An entry built by `speedToggle(name, description)` (omp >= 19.3), read from the helper's body."""
+    m = re.search(r'^function speedToggle\(.*?^\}$', src, re.M | re.S)
+    fn = m.group(0)
+    entry = {"name": name}
+    im = re.search(r'icon: name === "([^"]+)" \? "([^"]+)" : "([^"]+)"', fn)
+    if im:
+        entry["icon"] = im.group(2) if name == im.group(1) else im.group(3)
+    if re.search(r'^\t\tdescription,$', fn, re.M):
+        entry["description"] = description
+    if re.search(r'^\t\tallowArgs: true', fn, re.M):
+        entry["allowArgs"] = True
+    if re.search(r'^\t\t\.\.\.replyHandlers\(', fn, re.M):
+        entry["handle"] = True
+        entry["handleTui"] = True
+    return entry
+
+
+def const_string(src, ident):
+    m = re.search(r'^const ' + ident + r' = ' + STR + ';', src, re.M)
+    return js_string(m.group(1)) if m else None
 
 
 def main():
@@ -101,8 +209,12 @@ def main():
     out = []
     for name in ORDER:
         src = open(os.path.join(root, name), encoding="utf-8").read()
-        # top-level objects: "\t{\n" ... "\n\t},"
-        for m in re.finditer(r'^\t\{\n(.*?)^\t\},?$', src, re.M | re.S):
+        # top-level items: "\t{\n" ... "\n\t}," objects and "\tspeedToggle(...)," calls
+        item_re = r'^\t\{\n(.*?)^\t\},?$|^\tspeedToggle\("([^"]+)", ' + STR + r'\),$'
+        for m in re.finditer(item_re, src, re.M | re.S):
+            if m.group(2):
+                out.append(speed_toggle(src, m.group(2), js_string(m.group(3))))
+                continue
             body = m.group(1)
             cname = str_value(body, "name")
             if not cname:
@@ -121,6 +233,8 @@ def main():
                 entry["description"] = desc
             for key in ("acpDescription", "inlineHint", "acpInputHint"):
                 v = str_value(body, key)
+                if v is None:
+                    v = ident_value(src, body, key)
                 if v is not None:
                     entry[key] = v
             if re.search(r'^\t\tallowArgs: true', body, re.M):
@@ -135,9 +249,10 @@ def main():
                 subs = parse_subcommands(body)
                 if subs:
                     entry["subcommands"] = subs
-            if re.search(r'^\t\thandle(:|\()', body, re.M):
+            replies = re.search(r'^\t\t\.\.\.replyHandlers\(', body, re.M)
+            if replies or re.search(r'^\t\thandle(:|\()', body, re.M):
                 entry["handle"] = True
-            if re.search(r'^\t\thandleTui(:|\()', body, re.M):
+            if replies or re.search(r'^\t\thandleTui(:|\()', body, re.M):
                 entry["handleTui"] = True
             out.append(entry)
     json.dump(out, sys.stdout, ensure_ascii=False, indent=1)

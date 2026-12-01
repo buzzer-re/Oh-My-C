@@ -2556,7 +2556,7 @@ static void fd_render(tui_component_t *c, int width, strvec_t *out) {
         free(t);
     }
     if (skip) {
-        char *one = sanitize_line(skip), *t = xasprintf("\xe2\x9a\xa0 %s", one), *w = fg(TUI_TC_WARNING, t);
+        char *one = sanitize_line(skip), *t = xasprintf("%s %s", tui_sym("status.warning"), one), *w = fg(TUI_TC_WARNING, t);
         char *tr = tui_visible_width(w) > inner ? tui_truncate_to_width(w, inner, NULL) : xstrdup(w);
         strvec_push_own(out, ui_box_row(tr, width));
         free(one), free(t), free(w), free(tr);

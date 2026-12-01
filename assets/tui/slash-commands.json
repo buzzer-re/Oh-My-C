@@ -182,28 +182,16 @@
  {
   "name": "fast",
   "icon": "fast",
-  "description": "Toggle fast service (OpenAI service_tier=priority or ultrafast, Anthropic speed=fast, Google priority)",
-  "acpDescription": "Toggle fast mode",
-  "acpInputHint": "[on|ultra|off|status]",
+  "description": "Toggle fast service (priority tier)",
   "allowArgs": true,
-  "subcommands": [
-   {
-    "name": "on",
-    "description": "Enable fast mode (priority tier)"
-   },
-   {
-    "name": "ultra",
-    "description": "Enable Ultrafast (OpenAI API, or Codex and relay models that offer it)"
-   },
-   {
-    "name": "off",
-    "description": "Disable fast mode"
-   },
-   {
-    "name": "status",
-    "description": "Show fast mode status"
-   }
-  ],
+  "handle": true,
+  "handleTui": true
+ },
+ {
+  "name": "ultrafast",
+  "icon": "rocket",
+  "description": "Toggle Ultrafast service on supported OpenAI-family models",
+  "allowArgs": true,
   "handle": true,
   "handleTui": true
  },
@@ -282,26 +270,9 @@
  {
   "name": "computer",
   "icon": "computer",
-  "description": "Toggle the native computer-use eval prelude for this session",
-  "acpDescription": "Toggle computer use",
-  "acpInputHint": "[on|off|status]",
+  "description": "Toggle computer use for this session",
   "allowArgs": true,
-  "subcommands": [
-   {
-    "name": "on",
-    "description": "Enable computer use for this session"
-   },
-   {
-    "name": "off",
-    "description": "Disable computer use for this session"
-   },
-   {
-    "name": "status",
-    "description": "Show computer use status"
-   }
-  ],
-  "handle": true,
-  "handleTui": true
+  "handle": true
  },
  {
   "name": "ratchet",
@@ -379,7 +350,7 @@
    },
    {
     "name": "minimal",
-    "description": ""
+    "description": "Very brief reasoning (~1k tokens)"
    },
    {
     "name": "low",
@@ -556,6 +527,25 @@
   "icon": "globe",
   "description": "Open the last link from the conversation in your browser (or pick one with /copy)",
   "allowArgs": true,
+  "handleTui": true
+ },
+ {
+  "name": "schedule",
+  "icon": "history",
+  "description": "Send a prompt later: after a duration, at a time, or when the rate limit resets",
+  "allowArgs": true,
+  "subcommandOptional": true,
+  "subcommands": [
+   {
+    "name": "list",
+    "description": "List scheduled prompts"
+   },
+   {
+    "name": "cancel",
+    "description": "Cancel a scheduled prompt",
+    "usage": "<id>|all"
+   }
+  ],
   "handleTui": true
  },
  {
@@ -908,6 +898,14 @@
   ],
   "handle": true,
   "handleTui": true
+ },
+ {
+  "name": "commit",
+  "icon": "branch",
+  "description": "Commit only the changes this agent and its subagents made",
+  "inlineHint": "[instructions]",
+  "allowArgs": true,
+  "handle": true
  },
  {
   "name": "ssh",
@@ -1330,15 +1328,15 @@
  {
   "name": "reload-plugins",
   "icon": "restart",
-  "description": "Reload all plugins (skills, commands, hooks, tools, agents, MCP)",
-  "acpDescription": "Reload all plugins",
+  "description": "Reload plugin skills, commands, agents, and MCP (restart for extension hooks/tools)",
+  "acpDescription": "Reload plugin skills and commands (restart for extension hooks/tools)",
   "handle": true,
   "handleTui": true
  },
  {
   "name": "skills",
   "icon": "skill",
-  "description": "Search, install, and update skills from the skills.omp.sh registry",
+  "description": "Search, install, and update registry skills; review learned skills",
   "allowArgs": true,
   "subcommands": [
    {
@@ -1359,6 +1357,15 @@
     "name": "update",
     "description": "Update registry skills within their ranges",
     "usage": "[@scope/name…] [--global]"
+   },
+   {
+    "name": "learned",
+    "description": "Review learned (auto-learn) skills and their provenance"
+   },
+   {
+    "name": "forget",
+    "description": "Delete a learned skill",
+    "usage": "<name>"
    }
   ],
   "handleTui": true

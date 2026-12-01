@@ -16,6 +16,10 @@ int tui_spinner_interval(void) { return g_interval; }
 bool tui_spinner_animated(void) { return g_interval != TUI_SPINNER_INTERVAL_STATIC; }
 void tui_set_spinner_interval(int ms) { g_interval = ms; }
 
+static int g_title_interval = 250;
+int tui_title_spinner_interval(void) { return g_title_interval; }
+void tui_set_title_spinner_interval(int ms) { g_title_interval = ms; }
+
 int tui_shared_spinner_frame(int frame_count) {
     int iv = g_interval;
     if (frame_count <= 0 || iv == TUI_SPINNER_INTERVAL_STATIC) return 0;

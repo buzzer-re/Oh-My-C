@@ -134,6 +134,24 @@ const char *ui_composer_shape(void) { return composer_shape(); }
 
 /* ---------- key hints (upstream key-hint-format.ts) ---------- */
 
+static const char *g_hint_preset; /* ui_key_hint_ascii: format with this preset instead of the active one */
+
+static const char *hint_sym(const char *k) { return g_hint_preset ? tui_sym_in(g_hint_preset, k) : tui_sym(k); }
+
+/* keyLabel in setup: spelled out in words (Enter, Esc, Up) whatever the preset, since setup runs before the user picks
+ * glyphs their font can draw (omp 7eae353369, 9815419650) */
+char *ui_key_hint_ascii(const char *key) {
+    g_hint_preset = "ascii";
+    char *r = ui_key_hint(key);
+    g_hint_preset = NULL;
+    return r;
+}
+
+char *ui_editor_key_ascii(const char *action) {
+    const strvec_t *keys = tui_keybindings_get(tui_keybindings_global(), action);
+    return keys && keys->n ? ui_key_hint_ascii(keys->v[0]) : xstrdup("");
+}
+
 char *ui_key_hint(const char *key) {
     const bool mac = omc_platform_darwin();
     static const char *const MODS[4][3] = {
@@ -165,19 +183,19 @@ char *ui_key_hint(const char *key) {
         for (size_t i = 0; i + 1 < parts.n; i++)
             if (str_eq(parts.v[i], MODS[m][0])) has = true;
         if (!has) continue;
-        const char *label = sym(MODS[m][mac ? 2 : 1]);
+        const char *label = hint_sym(MODS[m][mac ? 2 : 1]);
         bool letter = false;
         for (const char *c = label; *c; c++)
             if (isalnum((unsigned char)*c)) letter = true;
         sb_append(&b, label);
-        sb_append(&b, letter ? "+" : sym("key.joiner"));
+        sb_append(&b, letter ? "+" : hint_sym("key.joiner"));
     }
     char *lower = str_lower(base);
     bool done = false;
     for (int m = 0; m < 4 && !done; m++)
-        if (str_eq(lower, MODS[m][0])) sb_append(&b, sym(MODS[m][mac ? 2 : 1])), done = true;
+        if (str_eq(lower, MODS[m][0])) sb_append(&b, hint_sym(MODS[m][mac ? 2 : 1])), done = true;
     for (size_t i = 0; i < ARRAY_LEN(KEYS) && !done; i++)
-        if (str_eq(lower, KEYS[i][0])) sb_append(&b, sym(KEYS[i][1])), done = true;
+        if (str_eq(lower, KEYS[i][0])) sb_append(&b, hint_sym(KEYS[i][1])), done = true;
     for (size_t i = 0; i < ARRAY_LEN(WORDS) && !done; i++)
         if (str_eq(lower, WORDS[i][0])) sb_append(&b, WORDS[i][1]), done = true;
     if (!done) {
@@ -826,7 +844,10 @@ static char *render_segment(const char *id, const segctx_t *c) {
         }
         /* fast-mode icon and thinking tail trail the model name in its colour */
         sb_t tail = SB_INIT;
-        if (app_fast_mode_active((app_t *)a) && *sym("icon.fast")) sb_appendf(&tail, " %s", sym("icon.fast"));
+        if (app_fast_mode_active((app_t *)a)) { /* facts.fastTier: Ultrafast draws the rocket (symbols.icon("rocket")) */
+            const char *fi = str_eq(app_effective_service_tier((app_t *)a, a->model), "ultrafast") ? sym("cmd.rocket") : sym("icon.fast");
+            if (*fi) sb_appendf(&tail, " %s", fi);
+        }
         if (!compact && *td) sb_appendf(&tail, "%s%s", sym("sep.dot"), td);
         if (tail.len) {
             char *tc = accent_fg(c, TUI_TC_STATUS_LINE_MODEL, sb_cstr(&tail));

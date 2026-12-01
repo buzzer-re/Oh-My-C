@@ -14,6 +14,8 @@
 #include "ui/tools/tc.h"
 #include "tools/outsink.h"
 #include "ui/usage.h"
+#include "config/usage.h"
+#include "coding/turn_recovery.h"
 
 #include "config/settings.h"
 
@@ -1611,6 +1613,17 @@ void add_notice(ui_t *u, const char *level, const char *text);
 /* #handleAutoRetryEnd for a failure carrying no retryErrors: the attempts the pending retry hid show their errors
  * again; when the pinned error is the final one, its banner reads "Retry failed after N attempts: <error>", else the
  * stale pin goes back inline and the line is a transcript error */
+/* usageLimitLabel: a classified account usage/quota limit reads as one, not as a transient throttle (the raw text
+ * stays in the transcript message and logs) (omp 740c91db7f) */
+static char *usage_limit_label(const char *err, const char *provider) {
+    char *subject = provider && *provider ? xasprintf("%c%s account", toupper((unsigned char)provider[0]), provider + 1) : xstrdup("Account");
+    int64_t reset = ai_extract_retry_hint(NULL, err ? err : "");
+    char *d = reset > 0 ? usage_fmt_duration((double)reset) : NULL;
+    char *r = d ? xasprintf("%s usage limit reached; resets in %s", subject, d) : xasprintf("%s usage limit reached", subject);
+    free(d), free(subject);
+    return r;
+}
+
 void ui_retry_ended(ui_t *u, int attempts, const char *final_error) {
     msgview_t *pinned = u->pinned_error && chat_holds(u, u->pinned_error) ? u->pinned_error : NULL;
     bool terminal_pinned = pinned && str_eq(json_get_str(pinned->msg, "errorMessage"), final_error);
@@ -1730,7 +1743,10 @@ void add_notice(ui_t *u, const char *level, const char *text) {
             ui_error_banner_clear(u);
             const char *colon = strstr(text, "s: ");
             u->retry_announced = true;
-            ui_working_retry(u, at, max, secs * 1000, colon ? colon + 3 : NULL);
+            const char *why = colon ? colon + 3 : NULL;
+            char *ul = why && aie_is(aie_classify_text(why, 0, NULL, NULL), AIE_USAGE_LIMIT) ? usage_limit_label(why, NULL) : NULL;
+            ui_working_retry(u, at, max, secs * 1000, ul ? ul : why);
+            free(ul);
             return;
         }
     }
@@ -1945,7 +1961,11 @@ void ui_assistant_end(ui_t *u, msgview_t *v) {
         if (u->pinned_error) u->pinned_error->error_pinned = false;
         v->error_pinned = true;
         u->pinned_error = v;
-        ui_error_banner_show(u, err);
+        if (aie_is(aie_classify_message(v->msg), AIE_USAGE_LIMIT)) {
+            char *l = usage_limit_label(err, json_get_str(v->msg, "provider"));
+            ui_error_banner_show(u, l);
+            free(l);
+        } else ui_error_banner_show(u, err);
     }
 }
 
@@ -2101,6 +2121,14 @@ void ui_working_stop(ui_t *u) {
     if (w) {
         w->mode = 0;
         working_timer(w, 0);
+    }
+    /* clearWorking -> restoreAsyncWait: a run that yielded into a wait on background work keeps its wait row when
+     * another row (an error, a maintenance step, a settled prompt) comes down (omp d5b9795cca, a1b62c30dd) */
+    if (u->async_wait && !u->worker_running) {
+        loader_visible(u, true);
+        ix_async_wait_restore(u);
+        tui_request_render(u->tui);
+        return;
     }
     loader_visible(u, false);
     tui_request_render(u->tui);

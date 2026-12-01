@@ -22,6 +22,11 @@ char *mp_save(const char *name);
  * *switched = the live model was switched, *wrote = roles were written */
 char *mp_apply(app_t *a, const char *name, bool *clean, bool *switched, bool *wrote);
 
+/* applyModelPresetOverrides (--preset): the preset's roles replace the whole modelRoles record and its
+ * defaultThinkingLevel overrides the setting, as runtime overrides that persist nothing. 0 = applied (*level the
+ * preset's level, static, or NULL); -1 with *err (owned) "Model preset not found: …" / "… is malformed: …" */
+int mp_launch_overrides(const char *name, const char **level, char **err);
+
 /* runPresetsCommand: `args` is everything after "/modelpreset" */
 typedef struct {
     char *message;

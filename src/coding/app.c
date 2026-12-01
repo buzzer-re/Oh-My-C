@@ -717,9 +717,28 @@ static json_t *completion_record(const char *prompt, const json_t *msg) {
     return r;
 }
 
+static void note_side_usage(app_t *a, const char *purpose, const json_t *msg, const app_usage_owner_t *owner,
+                            json_t *completion);
+
 void app_note_side_usage_ex(app_t *a, const char *purpose, const json_t *msg, const app_usage_owner_t *owner,
                             bool completion, const char *prompt) {
     if (!a || !msg || !json_get(msg, "usage")) return;
+    note_side_usage(a, purpose, msg, owner, completion ? completion_record(prompt, msg) : NULL);
+}
+
+void app_note_offered_usage(app_t *a, const char *purpose, const json_t *msg, const app_usage_owner_t *owner,
+                            const char *offered_reply) {
+    if (!a || !msg || !json_get(msg, "usage")) return;
+    json_t *c = completion_record(NULL, msg);
+    if (str_eq(json_get_str(msg, "stopReason"), "stop")) {
+        json_set_bool(c, "offered", offered_reply != NULL);
+        if (offered_reply && utf8_strlen(offered_reply) <= COMPLETION_TEXT_MAX_CHARS) json_set_str(c, "reply", offered_reply);
+    }
+    note_side_usage(a, purpose, msg, owner, c);
+}
+
+static void note_side_usage(app_t *a, const char *purpose, const json_t *msg, const app_usage_owner_t *owner,
+                            json_t *completion) {
     json_t *e = json_obj();
     json_set_str(e, "type", "model_usage");
     json_set_str(e, "purpose", purpose);
@@ -731,7 +750,7 @@ void app_note_side_usage_ex(app_t *a, const char *purpose, const json_t *msg, co
     if (json_get_str(msg, "errorMessage")) json_set_str(e, "errorMessage", json_get_str(msg, "errorMessage"));
     if (json_is_num(json_get(msg, "duration"))) json_set(e, "duration", json_clone(json_get(msg, "duration")));
     if (json_is_num(json_get(msg, "ttft"))) json_set(e, "ttft", json_clone(json_get(msg, "ttft")));
-    if (completion) json_set(e, "completion", completion_record(prompt, msg));
+    if (completion) json_set(e, "completion", completion);
     double cost = json_get_num(json_get(json_get(msg, "usage"), "cost"), "total", 0);
     /* appendModelUsage on the branch the request ran from (the leaf when it started), right as it settles */
     if (a->session) {
@@ -3088,10 +3107,9 @@ bool app_pending_async_work(app_t *a) {
 
 char *app_after_run(app_t *a, const json_t *run_messages, const char *prev_type, const char *mode, const char **custom_type) {
     *custom_type = NULL;
-    /* print-mode.ts: single-shot by default (the dispose cancels the run's background jobs); `async.printWake` /
-     * `--wait-async` keeps it alive while they run, each result waking the session for another turn, with no time
+    /* print-mode.ts: `async.printWake` (on by default since omp 8eaa22fd6c) / `--wait-async` keeps it alive while they run, each result waking the session for another turn, with no time
      * limit but --max-time's (reaching it ends the wait: print mode reports it and fails) */
-    if (!strcmp(mode, "print") && settings_bool("async.printWake", false) && jobs_running(a->env->jobs) &&
+    if (!strcmp(mode, "print") && settings_bool("async.printWake", true) && jobs_running(a->env->jobs) &&
         !str_eq(json_get_str(last_assistant(a->agent->messages), "stopReason"), "aborted")) {
         int64_t dl = app_deadline(a);
         while ((dl <= 0 || now_ms() < dl) && !agents_has_pending(a) &&
@@ -3297,7 +3315,13 @@ json_t *app_ephemeral_turn(app_t *a, const app_ephemeral_t *e, char **reply, cha
     o.cursor_exec = NULL;
     eph_ud_t x = {.e = e};
     json_t *r = ai_stream(model, &ctx, &o, eph_event, &x);
-    if (e->usage_purpose) app_note_side_usage_ex(a, e->usage_purpose, r, &owner, true, NULL); /* billed even when it errors */
+    /* a finished reply's record waits for the caller (pending_usage: was it offered?); others are billed now, errors
+     * included */
+    if (e->usage_purpose && e->pending_usage && str_eq(json_get_str(r, "stopReason"), "stop")) {
+        *e->pending_usage = json_clone(r);
+        *e->pending_owner = owner;
+        memset(&owner, 0, sizeof owner);
+    } else if (e->usage_purpose) app_note_side_usage_ex(a, e->usage_purpose, r, &owner, true, NULL);
     app_usage_owner_free(&owner);
     if (!e->conversation_key) { /* a one-shot side id: its chain would pin the conversation, its socket stay open */
         anth_threads_release_session(sid);
@@ -4189,6 +4213,10 @@ const skill_t *app_skill_command(app_t *a, const char *text, skill_invocation_t 
 }
 
 json_t *app_skill_message(app_t *a, const char *text, json_t *images, char **err) {
+    return app_skill_message_ctx(a, text, NULL, images, err);
+}
+
+json_t *app_skill_message_ctx(app_t *a, const char *text, const char *context, json_t *images, char **err) {
     *err = NULL;
     skill_invocation_t inv;
     const skill_t *s = app_skill_command(a, text, &inv);
@@ -4196,6 +4224,14 @@ json_t *app_skill_message(app_t *a, const char *text, json_t *images, char **err
         json_free(images);
         return NULL;
     }
+    /* buildSkillCommandPrompt: CLI stdin / @file text joins the invocation's args (it never selects the skill) */
+    char *ctx = str_trim(context ? context : "");
+    if (*ctx) {
+        char *args = inv.args && *inv.args ? xasprintf("%s\n%s", ctx, inv.args) : xstrdup(ctx);
+        free(inv.args);
+        inv.args = args;
+    }
+    free(ctx);
     char *message;
     json_t *details;
     if (skill_build_user_prompt(s, &inv, &message, &details, err) != 0) {

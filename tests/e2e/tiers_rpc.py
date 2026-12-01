@@ -68,7 +68,8 @@ for cmd in [] if extra else [
     for r in send(cmd):
         print(json.dumps({k: r.get(k) for k in ("command", "success", "data", "error")}, sort_keys=True), flush=True)
 for text_cmd in ["/fast off", "/fast", "/fast on"] if extra else [
-        "/fast status", "/fast on", "/fast", "/fast bogus", "/slow status", "/slow on", "/slow", "/extended-context status",
+        "/fast status", "/fast on", "/fast", "/fast ultra", "/fast", "/ultrafast", "/ultrafast off", "/ultrafast on",
+        "/fast off", "/fast bogus", "/slow status", "/slow on", "/slow", "/extended-context status",
         "/extended-context on", "/extended-context off"]:
     n += 1
     for m in send({"id": str(n), "type": "prompt", "message": text_cmd}):

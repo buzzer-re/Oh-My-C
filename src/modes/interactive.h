@@ -22,6 +22,11 @@ bool ix_is_skill_command(ui_t *u, const char *text);  /* isKnownSkillCommand */
 /* #invokeSkillCommand: build the skill-prompt message and run it (or queue it as a steer / follow-up while
  * streaming); a skill that fails to load reports "Failed to load skill: ..." and restores the draft */
 void ix_invoke_skill(ui_t *u, const char *text, json_t *attachments, bool follow_up);
+void ix_async_wait_restore(ui_t *u);
+bool ix_plan_review_open(void);
+size_t ix_schedule_count(void); /* the /schedule'd prompts pending */ /* a Plan Review awaits the user's pick (idle maintenance waits) */ /* the working row's label for a run waiting on background work */
+/* the same with CLI stdin / @file `context` joined onto the skill's args (submitCliPrompt) */
+void ix_invoke_skill_ctx(ui_t *u, const char *text, const char *context, json_t *attachments, bool follow_up);
 
 /* iqueue.c */
 /* Enter (text already trimmed and taken from the editor; attachments: staged images [{image, path?}], owned) */
@@ -68,6 +73,7 @@ void lp_shutdown(ui_t *u);
 void pred_attach(ui_t *u);        /* wire the composer's ghost predictions */
 void pred_request(ui_t *u);       /* a run settled done: predict the next message */
 void pred_cancel(ui_t *u);        /* abort an in-flight prediction and retire the shown one */
+void pred_restore(ui_t *u);       /* a resumed session: revive its journaled, offered prediction */
 void pred_shutdown(ui_t *u);      /* teardown: cancel and join the side turns */
 void pred_job_done(void *ud);
 char *pred_parse_one(const char *reply);                     /* parseComposerPrediction (owned or NULL) */

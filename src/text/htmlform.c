@@ -1125,11 +1125,15 @@ static bool registered_label(fb_t *b, const dnode_t *label) {
 }
 
 static void fb_label(fb_t *b, const dnode_t *label, int style) {
-    const char *target = dn_attr(label, "for");
-    if (target && *target && registered_label(b, label)) return;
     dvec_t controls = {0};
     dn_query_all(label, pred_control, NULL, &controls);
     if (!controls.n) {
+        /* associated label text stays out of the flow only when the label wraps no control (omp 2f6adc9d69) */
+        const char *target = dn_attr(label, "for");
+        if (target && *target && registered_label(b, label)) {
+            free(controls.v);
+            return;
+        }
         fb_children(b, label, style);
         return;
     }

@@ -1,0 +1,3 @@
+# async.printWake off (on by default since omp 8eaa22fd6c): print mode cancels its background jobs at the end
+async:
+  printWake: false

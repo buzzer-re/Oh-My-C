@@ -379,6 +379,7 @@ tui_component_t *ui_plan_review_component(ui_plan_review_t *p);
 void ui_plan_review_set_plan(ui_plan_review_t *p, const char *plan); /* external-editor round trip */
 void ui_plan_review_set_annotation_draft(ui_plan_review_t *p, const char *text);
 void ui_plan_review_set_slider(ui_plan_review_t *p, int index);
+void ui_plan_review_set_save_notice(ui_plan_review_t *p, const char *message); /* "Saved plan to …" above the hints */
 /* setChoices: an approval choice's meta and availability (keep-context re-measured for the selected tier) */
 void ui_plan_review_set_choice(ui_plan_review_t *p, size_t index, const char *meta, bool disabled);
 bool ui_plan_review_select(ui_plan_review_t *p, const char *label); /* commit like Enter; false if refused */
@@ -394,6 +395,7 @@ void ui_hook_editor(ui_t *u, const char *title, void (*cb)(void *ud, const char 
 tui_editor_t *ui_hook_editor_of(tui_component_t *c); /* its editor when c is a hook editor, else NULL */
 /* the ask dialog as a selector; its custom-answer / note prompt editor while one is open, else NULL */
 bool ui_ask_is_dialog(const tui_component_t *c);
+bool ui_ask_prompt_open(const tui_component_t *c); /* its Other / note prompt is open (that editor takes Ctrl+G) */
 tui_editor_t *ui_ask_prompt_editor(tui_component_t *c);
 /* "Save plan" path prompt (overlays/plan-save-overlay.ts); done(NULL) on cancel */
 typedef struct ui_plan_save ui_plan_save_t;

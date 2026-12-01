@@ -2,6 +2,8 @@
 #include "tools/toolcmd.h"
 #include "modes.h"
 #include "modes/interactive.h"
+#include "tools/jobtext.h"
+#include "coding/schedule.h"
 #include "tui/termcaps.h"
 #include "tui/notify.h"
 #include "ui/ui.h"
@@ -77,6 +79,161 @@ static void uiev_free(uiev_t *e) {
     free(e);
 }
 
+/* ---------- /schedule (omp f35dec6ead): due prompts go in as user turns, queued behind a running turn ---------- */
+
+static sched_t g_sched = {.next_id = 1};
+static int g_sched_timer;
+static int64_t g_sched_retry_at;
+static void start_prompt(ui_t *u, const char *text);
+
+static void sched_arm(ui_t *u);
+
+/* #fire: hand every due prompt to the session; a compaction defers them BUSY_RETRY_MS */
+static void sched_fire(void *ud) {
+    ui_t *u = ud;
+    g_sched_timer = 0;
+    while (g_sched.prompts.n && g_sched.prompts.v[0].due_at <= now_ms()) {
+        if (u->app->compacting || iq_busy(u)) {
+            g_sched_retry_at = now_ms() + SCHEDULE_BUSY_RETRY_MS;
+            break;
+        }
+        g_sched_retry_at = 0;
+        char *text = xstrdup(g_sched.prompts.v[0].text);
+        sched_pop(&g_sched, u->app);
+        if (u->worker_running) { /* streamingBehavior followUp */
+            json_t *content = json_arr();
+            json_push(content, text_block(text));
+            agent_follow_up(u->app->agent, msg_user_content(content));
+            ui_queue_refresh(u);
+        } else start_prompt(u, text);
+        free(text);
+    }
+    sched_arm(u);
+    tui_request_render(u->tui);
+}
+
+static void sched_arm(ui_t *u) {
+    if (g_sched_timer) tui_remove_timer(u->tui, g_sched_timer);
+    g_sched_timer = 0;
+    if (!g_sched.prompts.n) return;
+    int64_t now = now_ms(), delay = MAX(0, MAX(g_sched.prompts.v[0].due_at - now, g_sched_retry_at - now));
+    g_sched_timer = tui_add_timer(u->tui, (int)MIN(delay, (int64_t)2147483647), false, sched_fire, u);
+}
+
+/* reload: the session's snapshot after a start, resume, /new or fork; overdue prompts go out at once */
+static void sched_reload(ui_t *u) {
+    sched_load(&g_sched, u->app);
+    g_sched_retry_at = 0;
+    sched_arm(u);
+}
+
+size_t ix_schedule_count(void) { return g_sched.prompts.n; }
+
+/* handleScheduleTui: list, cancel, or schedule the prompt written after the time; a prompt that cannot be scheduled
+ * stays in the editor so a long draft is never lost to a typo in the time */
+static void schedule_command(ui_t *u, const char *arg, const char *line) {
+    char *when = NULL, *rest = NULL;
+    int kind = sched_parse(arg, &when, &rest);
+    if (kind == 0) {
+        char *t = sched_format_list(&g_sched, now_ms());
+        if (!g_sched.prompts.n) add_notice(u, "info", t);
+        else ui_show_report(u, "Scheduled prompts", &tui_text_new(t, 0, 0)->base); /* reportTextView */
+        free(t);
+    } else if (kind == 1) {
+        char *t = sched_cancel_reply(&g_sched, u->app, rest);
+        add_notice(u, "info", t);
+        free(t);
+        sched_arm(u);
+    } else {
+        char *err = NULL;
+        int64_t due = 0, reset = 0;
+        if (!*rest) err = xstrdup("Write the prompt after the time, on the same or following lines. Usage: /schedule "
+                                  "<2h30m|14:05|reset> <prompt>, /schedule [list] or /schedule cancel <id>|all");
+        else {
+            json_t *ls = app_usage_limit_state(u->app); /* getUsageLimitState: the block omc knows of */
+            if (json_is_num(json_get(ls, "resetsAtSec"))) reset = (int64_t)json_get_num(ls, "resetsAtSec", 0) * 1000;
+            json_free(ls);
+            sched_resolve_when(when, now_ms(), reset, &due, &err);
+        }
+        if (err) {
+            if (tui_editor_is_empty(u->editor)) tui_editor_set_text(u->editor, line);
+            add_notice(u, "warning", err);
+            free(err);
+        } else {
+            const sched_prompt_t *p = sched_add(&g_sched, u->app, rest, due);
+            char *m = p ? sched_format_confirmation(p, now_ms()) : NULL;
+            if (m) add_notice(u, "info", m);
+            free(m);
+            sched_arm(u);
+        }
+    }
+    free(when);
+    free(rest);
+}
+
+/* ---------- the working row names the running tool's intent (event-controller.ts #setWorkingToolIntent) ---------- */
+
+typedef struct {
+    char *id, *label;
+    int order;
+} wintent_t;
+static VEC(wintent_t) g_wi;  /* #runningToolIntents */
+static strvec_t g_wi_done;   /* #hasToolCompletion: calls whose result came in this loop */
+static char *g_wi_call;      /* #workingIntentCallId */
+static char *g_wi_label;     /* #workingIntent */
+static int g_wi_order;
+
+/* workingIntentLabel: toolIntentLabel, trimmed, trailing dots dropped; NULL when nothing is left */
+static char *working_intent_label(const char *intent) {
+    if (!intent) return NULL;
+    char *l = tool_intent_label(intent), *t = str_trim(l);
+    free(l);
+    size_t n = strlen(t);
+    while (n && t[n - 1] == '.') t[--n] = 0;
+    char *r = str_trim(t);
+    free(t);
+    if (!*r) {
+        free(r);
+        return NULL;
+    }
+    return r;
+}
+
+static void set_working_intent(ui_t *u, const char *id, const char *intent) {
+    free(g_wi_call);
+    g_wi_call = id ? xstrdup(id) : NULL;
+    if ((!intent && !g_wi_label) || (intent && g_wi_label && str_eq(intent, g_wi_label))) return;
+    free(g_wi_label);
+    g_wi_label = intent ? xstrdup(intent) : NULL;
+    if (!u->async_wait) ui_working_set_message(u, intent);
+}
+
+/* #forgetToolIntent: on completion the row falls back to the newest still-running call (by start order), else the
+ * default label (omp 1895b8f4b5) */
+static void forget_tool_intent(ui_t *u, const char *id) {
+    for (size_t i = 0; i < g_wi.n; i++)
+        if (str_eq(g_wi.v[i].id, id)) {
+            free(g_wi.v[i].id), free(g_wi.v[i].label);
+            g_wi.v[i] = g_wi.v[--g_wi.n];
+            break;
+        }
+    if (!g_wi_call || !str_eq(g_wi_call, id)) return;
+    const wintent_t *next = NULL;
+    for (size_t i = 0; i < g_wi.n; i++)
+        if (!next || g_wi.v[i].order > next->order) next = &g_wi.v[i];
+    char *nid = next ? xstrdup(next->id) : NULL, *nl = next ? xstrdup(next->label) : NULL;
+    set_working_intent(u, nid, nl);
+    free(nid), free(nl);
+}
+
+static void reset_tool_intents(void) {
+    for (size_t i = 0; i < g_wi.n; i++) free(g_wi.v[i].id), free(g_wi.v[i].label);
+    g_wi.n = 0;
+    g_wi_order = 0;
+    free(g_wi_call), free(g_wi_label);
+    g_wi_call = g_wi_label = NULL;
+}
+
 static void ui_apply_partial(void *ud) {
     ui_t *u = ud;
     pthread_mutex_lock(&u->mu);
@@ -103,6 +260,20 @@ static void ui_apply_partial(void *ud) {
     json_arr_foreach(json_get_arr(p, "content"), i, blk) {
         if (!str_eq(json_get_str(blk, "type"), "toolCall")) continue;
         toolcard_preview(u, json_get_str(blk, "id"), json_get_str(blk, "name"), json_get(blk, "arguments"));
+    }
+    /* the intent of the LAST intent-bearing streamed tool call that has not completed names the row */
+    const json_t *content = json_get_arr(p, "content");
+    for (size_t i = json_len(content); i > 0; i--) {
+        const json_t *b = json_at(content, i - 1);
+        const char *bid = json_get_str(b, "id");
+        if (!str_eq(json_get_str(b, "type"), "toolCall") || !bid || strvec_contains(&g_wi_done, bid)) continue;
+        const json_t *args = json_get(b, "arguments");
+        if (!json_is_obj(args) || !json_is_str(json_get(args, "i"))) continue;
+        char *l = working_intent_label(json_get_str(args, "i"));
+        if (!l) continue;
+        set_working_intent(u, bid, l);
+        free(l);
+        break;
     }
     tui_request_render(u->tui);
 }
@@ -138,6 +309,22 @@ static void ui_apply_event(void *ud) {
         }
         break;
     case AGENT_EV_TOOL_START: {
+        if (!strvec_contains(&g_wi_done, e->id)) { /* #handleToolExecutionStart */
+            const json_t *iv = json_get(e->args, "i");
+            char *intent = json_is_str(iv) ? working_intent_label(json_sv(iv)) : NULL;
+            if (!intent && g_wi_call && str_eq(g_wi_call, e->id) && g_wi_label) intent = xstrdup(g_wi_label);
+            if (intent) {
+                wintent_t *run = NULL;
+                for (size_t i = 0; i < g_wi.n && !run; i++)
+                    if (str_eq(g_wi.v[i].id, e->id)) run = &g_wi.v[i];
+                if (run) {
+                    free(run->label);
+                    run->label = xstrdup(intent);
+                } else vec_push(&g_wi, ((wintent_t){xstrdup(e->id), xstrdup(intent), g_wi_order++}));
+                set_working_intent(u, e->id, intent);
+                free(intent);
+            }
+        }
         ui_signals_tool_start(e->id, e->name, e->args);
         if (!hmap_get(&u->tools, e->id)) toolcard_prior_evict(u, e->id);
         msgview_t *v = toolcard_start(u, e->id, e->name, e->args ? e->args : json_obj());
@@ -188,7 +375,11 @@ static void ui_apply_event(void *ud) {
         }
         toolcard_result(u, v, e->id, e->result, e->type != AGENT_EV_TOOL_END, e->is_error);
         e->result = NULL;
-        if (e->type == AGENT_EV_TOOL_END) hmap_del(&u->tools, e->id);
+        if (e->type == AGENT_EV_TOOL_END) {
+            hmap_del(&u->tools, e->id);
+            strvec_push(&g_wi_done, e->id);
+            forget_tool_intent(u, e->id);
+        }
         if (e->type == AGENT_EV_TOOL_END) ui_signals_tool_end(e->id, e->name);
         if (todo_warning) {
             add_activity_warning(u, todo_warning);
@@ -210,6 +401,11 @@ static void ui_apply_event(void *ud) {
         if (!u->compact_pending && !u->async_hold) ui_chrome_turn(u, false); /* a /compact that interrupted the turn resumes it */
         break;
     case AGENT_EV_TURN_START:
+        /* #handleTurnStart: a fresh model request drops the previous turn's tool intent (omp 0a0757cb7d) */
+        if (g_wi_label && !u->async_wait) {
+            reset_tool_intents();
+            ui_working_set_message(u, NULL);
+        }
         /* a failed turn the run continues past (turn recovery: stream-stall continuation, a preserved tool turn, a
          * retry) stops pinning its error, as omp's agent.continue() agent_start does: it shows inline instead */
         if (u->pinned_error) {
@@ -223,6 +419,10 @@ static void ui_apply_event(void *ud) {
         ui_statusline_vcs_mark(); /* edits made while idle */
         pred_cancel(u);
         async_wait_end(u); /* a background result woke the run: the row follows this run again */
+        /* a new loop must not inherit a tool intent */
+        if (g_wi_call) ui_working_set_message(u, NULL);
+        reset_tool_intents();
+        strvec_free(&g_wi_done);
         u->synthetic_cards.n = 0;
         toolcard_break_group(u);
         ui_signals_agent_start();
@@ -472,6 +672,12 @@ static char *async_wait_label(app_t *a) {
     return s;
 }
 
+void ix_async_wait_restore(ui_t *u) {
+    char *l = async_wait_label(u->app);
+    ui_working_set_message(u, l);
+    free(l);
+}
+
 static void async_wait_end(ui_t *u) {
     if (!u->async_wait) return;
     u->async_wait = false;
@@ -493,6 +699,7 @@ static void async_wait_tick(void *ud) {
         async_wait_end(u);
         return;
     }
+    if (u->loader && u->loader->base.hidden && !ui_working_busy(u)) ui_working_start(u); /* restoreAsyncWait */
     char *l = async_wait_label(u->app);
     ui_working_set_message(u, l);
     free(l);
@@ -536,6 +743,7 @@ static void fork_now(ui_t *u) {
     char *prev = s && s->persist && s->file && fs_exists(s->file) ? xstrdup(session_id(s)) : NULL;
     if (app_fork_from(u->app, NULL, &err) != 0) add_notice(u, "error", "Fork failed (session not persisted or cancelled)");
     else {
+        sched_reload(u);
         char *label = prev ? xasprintf("%s Session forked \xc2\xb7 return to original: omc --resume %s or /resume %s",
                                        tui_sym("status.success"), prev, prev)
                            : xasprintf("%s Session forked", tui_sym("status.success"));
@@ -887,6 +1095,10 @@ bool ix_is_skill_command(ui_t *u, const char *text) {
 }
 
 void ix_invoke_skill(ui_t *u, const char *text, json_t *attachments, bool follow_up) {
+    ix_invoke_skill_ctx(u, text, NULL, attachments, follow_up);
+}
+
+void ix_invoke_skill_ctx(ui_t *u, const char *text, const char *context, json_t *attachments, bool follow_up) {
     json_t *images = NULL, *e;
     json_arr_foreach(attachments, i, e) {
         json_t *img = json_get(e, "image");
@@ -896,7 +1108,7 @@ void ix_invoke_skill(ui_t *u, const char *text, json_t *attachments, bool follow
     }
     json_free(attachments);
     char *err = NULL;
-    json_t *m = app_skill_message(u->app, text, images, &err);
+    json_t *m = app_skill_message_ctx(u->app, text, context, images, &err);
     if (!m) { /* invokeSkillCommandFromText: the draft comes back with the error */
         if (tui_editor_is_empty(u->editor)) tui_editor_set_text(u->editor, text);
         char *msg = xasprintf("Failed to load skill: %s", err ? err : "unknown error");
@@ -985,6 +1197,8 @@ void ui_resume_session(ui_t *u, const char *path) {
         reload_chat(u);
         add_notice(u, "info", "Session resumed");
         ui_plan_restore(u);
+        sched_reload(u);
+        pred_restore(u); /* the resumed branch's offered prediction (omp a64df6ce64) */
     }
     free(err);
     tui_request_render(u->tui);
@@ -1289,9 +1503,12 @@ static void plan_review_free_state(void) {
     g_pr.u = u;
 }
 
+bool ix_plan_review_open(void) { return g_pr.open; }
+
 static void plan_review_hide(ui_t *u) {
     if (!g_pr.open) return;
     g_pr.open = false;
+    ui_recap_refresh(); /* the idle delay restarts once the review settles (omp eb1c93418d) */
     if (g_pr.hold) ui_signals_release_blocked(g_pr.hold);
     g_pr.hold = 0;
     tui_component_t *c = ui_plan_review_component(g_pr.ov);
@@ -1638,6 +1855,7 @@ static void plan_save_done_now(ui_t *u, const char *path) {
             free(m);
         } else {
             char *m = xasprintf("Saved plan to %s", sp);
+            if (g_pr.open && g_pr.ov) ui_plan_review_set_save_notice(g_pr.ov, m); /* the review hides the transcript */
             plan_status(u, m);
             free(m);
         }
@@ -1841,6 +2059,8 @@ static void ui_plan_approval(ui_t *u, const char *plan_path, const char *title) 
     free(details);
     free(content);
     g_pr.open = true;
+    ui_recap_refresh(); /* a plan awaiting its answer holds idle work (omp eb1c93418d) */
+    ui_signals_plan_ready();
     /* the plan waits on the user's approval, after the turn that proposed it has ended */
     char *wait = xasprintf("Review plan: %s", g_pr.title);
     g_pr.hold = ui_signals_hold_blocked("permission", wait);
@@ -2476,7 +2696,7 @@ static void ix_shutdown(ui_t *u) {
         return;
     }
     g_closing = true;
-    add_notice(u, "info", "Closing session\xe2\x80\xa6"); /* #beginClose: the close is acknowledged before any wait */
+    /* #beginClose no longer shows a status: a fast close stays silent (omp fff5380c94) */
     if (str_eq(settings_str("worktree.onExit", "keep"), "keep") || !g_owned_wt.n) {
         tui_stop(u->tui, 0);
         return;
@@ -2516,10 +2736,21 @@ static void wt_exit_remove(void) {
  * session when it is on disk (cli.c restart_exec) */
 static void restart_command(ui_t *u) {
     app_t *a = u->app;
+    if (g_closing) return;
+#ifndef _WIN32
+    /* a removed working directory keeps the session open (omp 81becfed1c, 4662a48a23: stat what realpath names) */
+    char *rp = realpath(".", NULL);
+    struct stat cst;
+    bool gone = (!rp && errno == ENOENT) || (rp && stat(rp, &cst) != 0 && errno == ENOENT);
+    free(rp);
+    if (gone) {
+        add_notice(u, "error", "Could not restart: the working directory no longer exists. Run /move <dir> first.");
+        return;
+    }
+#endif
     g_restart = true;
     free(g_restart_resume);
     g_restart_resume = a->session && a->session->file && a->session->on_disk ? xstrdup(a->session->file) : NULL;
-    add_notice(u, "info", "Closing session\xe2\x80\xa6"); /* #beginClose */
     tui_stop(u->tui, 0);
 }
 
@@ -2790,16 +3021,18 @@ static bool handle_command_inner(ui_t *u, const char *line) {
             free(lv);
             free(err);
         }
-    } else if (!strcmp(cmd, "fast") || !strcmp(cmd, "slow") || !strcmp(cmd, "extended-context")) {
-        /* builtin-modes.ts fast / slow / extended-context handleTui: refresh the status line, show the reply */
+    } else if (!strcmp(cmd, "fast") || !strcmp(cmd, "ultrafast") || !strcmp(cmd, "slow") || !strcmp(cmd, "extended-context")) {
+        /* builtin-modes.ts speedToggle / slow / extended-context handleTui: refresh the status line, show the reply */
         char *low = str_trim(arg);
         for (char *p = low; *p; p++) *p = (char)tolower((unsigned char)*p);
-        char *m = !strcmp(cmd, "fast")   ? modelctl_fast_command(a, low)
+        bool speed = !strcmp(cmd, "fast") || !strcmp(cmd, "ultrafast");
+        char *m = speed                  ? modelctl_speed_command(a, !strcmp(cmd, "ultrafast"), low)
                   : !strcmp(cmd, "slow") ? modelctl_slow_command(a, low)
                                          : modelctl_extended_context_command(arg);
-        const char *use = !strcmp(cmd, "fast")   ? "Usage: /fast [on|ultra|off|status]"
-                          : !strcmp(cmd, "slow") ? "Usage: /slow [on|off|status]"
-                                                 : "Usage: /extended-context [on|off|status]";
+        const char *use = !strcmp(cmd, "fast")        ? SPEED_USAGE("fast")
+                          : !strcmp(cmd, "ultrafast") ? SPEED_USAGE("ultrafast")
+                          : !strcmp(cmd, "slow")      ? "Usage: /slow [on|off|status]"
+                                                      : "Usage: /extended-context [on|off|status]";
         add_notice(u, "info", m ? m : use);
         free(m);
         free(low);
@@ -3046,9 +3279,12 @@ static bool handle_command_inner(ui_t *u, const char *line) {
             ui_session_banner(u, m);
             free(m);
         }
+    } else if (!strcmp(cmd, "schedule")) {
+        schedule_command(u, arg, line);
     } else if (!strcmp(cmd, "new")) {
         ui_btw_dispose(u);
         app_new_session(a);
+        sched_reload(u);
         ui_session_banner(u, "New session started");
         ui_sync_retry_hint(u); /* clearTransientSessionUi */
     } else if (!strcmp(cmd, "resume")) {
@@ -3573,13 +3809,28 @@ static bool key_hook(tui_t *t, const tui_key_t *k, void *ud) {
         dc_debug_open(u);
         return true;
     }
-    /* history search opens over the ask dialog and hook editor too (omp's global listener); the pick goes to a
-     * focused prompt */
-    if (!tui_overlay_visible(t) && ui_selector_open(u) && tui_kb(k, "app.history.search")) {
+    /* Ctrl+R does nothing while a dialog holds the composer's place: the search would close it (omp ee28e1203a,
+     * 07d1643ca7). The ask dialog and form pass the keys they do not bind on to the global listeners (omp 5dbc7bf8c4) */
+    if (!tui_overlay_visible(t) && ui_selector_open(u)) {
         tui_component_t *top = ui_selector_top(u);
-        if (ui_ask_is_dialog(top) || ui_form_is_dialog(top) || ui_hook_editor_of(top)) {
-            ui_history_search(u);
-            return true;
+        if (ui_ask_is_dialog(top) || ui_form_is_dialog(top)) {
+            if (tui_kb(k, "app.thinking.toggle")) {
+                toggle_thinking_blocks(u);
+                return true;
+            }
+            if (tui_kb(k, "app.editor.external") && !(ui_ask_is_dialog(top) && ui_ask_prompt_open(top))) {
+                open_external_editor(u);
+                return true;
+            }
+            if (tui_kb(k, "app.display.reset")) {
+                tui_component_invalidate(&tui_root(t)->base);
+                tui_request_full_render(t);
+                return true;
+            }
+            if (tui_kb(k, "app.tools.toggleVisibility")) {
+                ui_toggle_tool_activity(u);
+                return true;
+            }
         }
     }
     if (tui_overlay_visible(t) || ui_selector_open(u)) return false;
@@ -3781,10 +4032,32 @@ static bool g_start_cancelled;
 
 static void initial_prompt_cb(void *ud) {
     job_t *j = ud;
-    start_prompt_with(j->u, j->text, j->attachments);
+    /* submitCliPrompt: a registered `/skill:<name>` in the positional text runs the skill, with the stdin / @file
+     * text before it as context; only positional text selects a skill (omp 883e5dd019, 2ef4227f95) */
+    size_t cs = g_start ? g_start->command_start : 0;
+    if (cs > strlen(j->text)) cs = 0;
+    if (ix_is_skill_command(j->u, j->text + cs)) {
+        char *ctx = xstrndup(j->text, cs);
+        ix_invoke_skill_ctx(j->u, j->text + cs, ctx, j->attachments, false);
+        free(ctx);
+    } else {
+        start_prompt_with(j->u, j->text, j->attachments);
+    }
     j->attachments = NULL;
     /* further positional messages are prompts of their own after the first (omp awaits each session.prompt) */
     for (size_t i = 0; g_start && g_start->more && i < g_start->more->n; i++) {
+        char *serr = NULL;
+        json_t *sm = ix_is_skill_command(j->u, g_start->more->v[i]) ? app_skill_message(j->u->app, g_start->more->v[i], NULL, &serr) : NULL;
+        if (serr) {
+            char *msg = xasprintf("Failed to load skill: %s", serr);
+            add_notice(j->u, "error", msg);
+            free(msg), free(serr);
+            continue;
+        }
+        if (sm) {
+            agent_follow_up(j->u->app->agent, sm);
+            continue;
+        }
         char *x = app_expand_templates(j->u->app, g_start->more->v[i]);
         json_t *content = json_arr();
         json_push(content, text_block(x));
@@ -3972,7 +4245,11 @@ int run_interactive_mode(app_t *a, const char *initial) {
     tui_set_key_hook(u.tui, key_hook, &u);
     /* replay resumed history */
     ui_chat_rebuild(&u);
-    if (json_len(a->session->entries)) ui_plan_restore(&u);
+    if (json_len(a->session->entries)) {
+        ui_plan_restore(&u);
+        pred_restore(&u);
+    }
+    sched_reload(&u);
     if (!a->plan_mode && !a->plan_yolo_target && app_plan_should_start(a) && a->opts.no_tools) /* #enterPlanMode refuses */
         add_notice(&u, "warning", "Plan mode is unavailable in a --no-tools session.");
     else if (!a->plan_mode && !a->plan_yolo_target && app_plan_should_start(a)) { /* #applyPlanModeDefault */
@@ -4125,6 +4402,7 @@ int run_interactive_mode_ex(app_t *a, const interactive_start_t *st) {
     /* without @file / piped context every positional message is its own prompt (omp initialMessages) */
     if (!initial && s.more && s.more->n) {
         initial = s.more->v[0];
+        s.command_start = 0;
         for (size_t i = 1; i < s.more->n; i++) strvec_push(&rest, s.more->v[i]);
         s.more = &rest;
     }

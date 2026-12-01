@@ -474,6 +474,9 @@ out=$("${NOCRED[@]}" "$B" -p "hello" --model noauth/mock-1 2>&1 </dev/null); nrc
 # a foreground command past the auto-background threshold: detaching it used to loop forever holding the jobs lock
 printf 'bash:\n  autoBackground:\n    enabled: true\n    thresholdMs: 300\n' > "$T/agent/config.yml"
 check "bash auto-background" "plain answer"  "$B" --model mock/mock-1 --no-session --wait-async -p "bash:sleep 2; echo finished"
+# async.printWake off: print mode cannot deliver a job's result, so the call stays in the foreground (omp b03254abac)
+printf 'async:\n  printWake: false\nbash:\n  autoBackground:\n    enabled: true\n    thresholdMs: 300\n' > "$T/agent/config.yml"
+check "print foreground"   "Tool said: finished-fg"  "$B" --model mock/mock-1 --no-session -p "bash:sleep 1; echo finished-fg"
 rm -f "$T/agent/config.yml"
 # an overflow known only from the error text while the context fits walks the fallback chain (omp 44a52fe4f5)
 mkdir -p "$T/prefill" && sed 's/^\(      - id: mock-2\)$/      - id: mock-prefill\n        contextWindow: 100000\n        maxTokens: 4096\n\1/' "$T/agent/models.yml" > "$T/prefill/models.yml"
@@ -1003,6 +1006,8 @@ check "preset scope" "preset scope ok"  env OMC_CODING_AGENT_DIR="$T/agent-ps" p
 check "thinking carry" "thinking carry ok"  python3 -I "$ROOT/tests/e2e/thinking_carry_rpc.py" "$B" "$T/agent-tc" "$PORT"
 # /handoff runs as a background compaction: applied at the next turn boundary, the turn goes on (omp 9ed87e0c21)
 check "handoff background" "handoff bg ok"  python3 -I "$ROOT/tests/e2e/handoff_bg_rpc.py" "$B" "$T/agent-hb" "$T/req.jsonl"
+# RPC stdin records: one that is not UTF-8 is refused as a parse error and dropped (omp e07ee033a9)
+check "rpc non-utf8"   '"command":"parse","success":false,"error":"Failed to parse command: line is not valid UTF-8"'  bash -c "printf '\\xff\\xfe\\n' | timeout 20 '$B' --model mock/mock-1 --no-session --mode rpc 2>&1"
 # custom commands (WP-9): file commands, prompt templates, /skill:, MCP prompts over RPC, ACP and print mode
 check "rpc commands"   "ok empty MCP prompt consumed"  python3 -I "$ROOT/tests/e2e/commands_rpc.py" "$B" "$T/req.jsonl" "$ROOT/tests/e2e/mock_mcp.py"
 # MCP and SSH management (WP-18): /mcp and /ssh over RPC (text mode) and in the TUI (wizard, test, cancel)
@@ -1030,7 +1035,7 @@ if python3 -c 'import pty' 2>/dev/null; then
     # quieter auto-retries: the retry row names the reason, the failed attempt's error stays out of the transcript (omp 5ad164a69e)
     mkdir -p "$T/retry_quiet" && check "tui quiet retry"  "retry quiet ok"  python3 -I "$ROOT/tests/e2e/retry_quiet_tui.py" "$B" "$T/retry_quiet"
     check "tui fs stall"  "fs stall ok"  python3 -I "$ROOT/tests/e2e/fs_stall_tui.py" "$B" "$T/fs_stall"
-    # quit lines (omp shutdown / postmortem): Closing session…, Resume this session with; SIGTERM's recovery hints
+    # quit lines (omp shutdown / postmortem): a silent close, Resume this session with; SIGTERM's recovery hints
     check "tui quit"  "quit tui ok"  python3 -I "$ROOT/tests/e2e/quit_tui.py" "$B" "$T/quit_tui"
 fi
 # exit diagnostics (omp exit-diagnostics.ts, postmortem.ts): tool_execution_start markers, session_exit on a normal end,
@@ -1053,6 +1058,12 @@ printf -- '---\nname: greet\ndescription: Greets\n---\nScript at ${CLAUDE_PLUGIN
 check "plugin cmd root"   "Run $T/plgpkg/bin/tool and $T/plgpkg/x"  cat "$T/req.jsonl"
 (cd "$T/plgwork" && ( echo '{"id":"1","type":"prompt","message":"/skill:greet"}'; sleep 2 ) | timeout 30 "$B" --model mock/mock-1 --no-session --mode rpc >/dev/null 2>&1)
 check "plugin skill root" "Script at $T/plgpkg/scripts/g.sh"  cat "$T/req.jsonl"
+# a positional /skill: runs the skill in print mode, the piped text joins its args; piped text never selects one
+# (omp 883e5dd019, 5982a5adca, 92f05bc345, 2ef4227f95; checked against omp 19.4.0)
+(cd "$T/plgwork" && echo "PIPED CTX" | timeout 30 "$B" --model mock/mock-1 --no-session -p "/skill:greet do it" >/dev/null 2>&1)
+check "print skill ctx"   'User: PIPED CTX\ndo it'  cat "$T/req.jsonl"
+(cd "$T/plgwork" && echo "/skill:greet" | timeout 30 "$B" --model mock/mock-1 --no-session -p "piped only" >/dev/null 2>&1)
+check "piped no skill"    'plain prompt'  bash -c "tail -n 1 '$T/req.jsonl' | grep -q 'skill; follow its instructions' && echo skill || echo plain prompt"
 # Amazon Bedrock ConverseStream against a mock that verifies SigV4 independently and speaks event-stream
 BPORT=$((PORT + 1))
 MOCK_LOG="$T/bedrock.jsonl" MOCK_BEDROCK_BEARER=br-token python3 -I "$ROOT/tests/e2e/mock_bedrock.py" $BPORT & BPID=$!

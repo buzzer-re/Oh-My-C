@@ -513,6 +513,32 @@ static void load(copysel_t *c, json_t *entries) {
     c->replayed = entries;
     c->main = tui_container_new();
     ui_tx_replay(c->u, c->main, entries, &c->targets);
+    /* targetsOf: an assistant message with neither prose nor tool calls (a cancelled reply, one with only thinking) has
+     * nothing to copy, so it is no target (omp 541b7c4662, 27a4a7cd0c) */
+    size_t keep = 0;
+    for (size_t i = 0; i < c->targets.n; i++) {
+        ui_tx_target_t *t = &c->targets.v[i];
+        const json_t *m = t->ents.n ? json_get(json_at(entries, t->ents.v[0]), "message") : NULL;
+        bool empty = false;
+        if (str_eq(json_get_str(m, "role"), "assistant")) {
+            bool prose = false, calls = false;
+            const json_t *b;
+            json_arr_foreach(json_get_arr(m, "content"), k, b) {
+                const char *bt = json_get_str(b, "type");
+                if (str_eq(bt, "toolCall")) calls = true;
+                else if (str_eq(bt, "text")) {
+                    for (const char *p = json_get_str(b, "text") ? json_get_str(b, "text") : ""; *p && !prose; p++)
+                        prose = !isspace((unsigned char)*p);
+                }
+            }
+            empty = !prose && !calls;
+        }
+        if (empty) {
+            free(t->entry_id), free(t->turn_id);
+            vec_free(&t->ents);
+        } else c->targets.v[keep++] = *t;
+    }
+    c->targets.n = keep;
     c->cache = xcalloc(MAX(1, c->targets.n), sizeof *c->cache);
     c->collected = xcalloc(MAX(1, c->targets.n), sizeof *c->collected);
     free(c->visible);

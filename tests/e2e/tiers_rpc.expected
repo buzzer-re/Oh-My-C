@@ -5,10 +5,18 @@
 {"command": "set_slow_mode", "data": {"enabled": false}, "error": null, "success": true}
 {"command": "set_cache_warming", "data": null, "error": "Invalid cache warming mode: bogus", "success": false}
 {"command": "set_cache_warming", "data": {"mode": "streaming"}, "error": null, "success": true}
-/fast status -> command_output: Fast mode is off.
+/fast status -> command_output: Usage: /fast [on|off]
+Check status with /session info.
 /fast on -> command_output: Fast mode enabled.
 /fast -> command_output: Fast mode disabled.
-/fast bogus -> command_output: Usage: /fast [on|ultra|off|status]
+/fast ultra -> command_output: Ultrafast mode enabled.
+/fast -> command_output: Fast mode enabled.
+/ultrafast -> command_output: Ultrafast mode enabled.
+/ultrafast off -> command_output: Ultrafast mode disabled.
+/ultrafast on -> command_output: Ultrafast mode enabled.
+/fast off -> command_output: Fast mode disabled.
+/fast bogus -> command_output: Usage: /fast [on|off]
+Check status with /session info.
 /slow status -> command_output: Slow mode is off.
 /slow on -> command_output: Slow mode on: requests use the flex tier (lower cost, higher latency).
 /slow -> command_output: Slow mode off.

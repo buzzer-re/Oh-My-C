@@ -10,6 +10,7 @@ Runs in a throwaway project dir; OMC_CODING_AGENT_DIR comes from the caller. Pri
 screen showed instead."""
 import fcntl, json, os, pty, re, select, struct, subprocess, sys, tempfile, termios, time
 NOPRED = os.path.join(os.path.dirname(os.path.abspath(__file__)), "no-predictions.yml")  # composer.predictions off
+NOTICES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "command-notices.yml")  # tools.commandNotices on
 
 omc, mock = sys.argv[1], sys.argv[2]
 reqlog = sys.argv[3] if len(sys.argv) > 3 else None
@@ -22,7 +23,7 @@ if pid == 0:
     env = dict(os.environ, TERM="xterm-256color", OMC_SKIP_SETUP="1", PI_NO_DESKTOP_NOTIFY="1", OMC_NO_BROWSER="1")
     for k in ("TMUX", "STY", "ZELLIJ", "TERM_PROGRAM"):
         env.pop(k, None)
-    os.execvpe(omc, [omc, "--config", NOPRED, "--model", "mock/mock-1", "--no-session"], env)
+    os.execvpe(omc, [omc, "--config", NOPRED, "--config", NOTICES, "--model", "mock/mock-1", "--no-session"], env)
 fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 50, 140, 0, 0))
 
 raw = b""
