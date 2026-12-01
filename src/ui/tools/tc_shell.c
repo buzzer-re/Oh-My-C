@@ -503,7 +503,9 @@ void tc_bash(const tc_call_t *c, int width, strvec_t *out) {
     int cw = tc_block_content_width(width, -1, -1);
     strvec_t cmd = {0};
     if (c->args) command_lines(c->args, c->cwd, &cmd);
-    tc_cap_preview(&cmd, c->expanded, tc_preview_window_rows(c->term_rows));
+    /* omp 19.2: a collapsed command keeps its last 19 lines under the "… N earlier lines" marker (20 rows) whatever
+     * the terminal height (19.1 sized it from the viewport; checked against omp 19.2.1 at 24 and 50 rows) */
+    tc_cap_preview(&cmd, c->expanded, 20);
     char *header = bash_intent_header(c->args);
 
     if (!c->has_result) {
@@ -563,7 +565,7 @@ void tc_bash(const tc_call_t *c, int width, strvec_t *out) {
         }
     }
     tc_pane_t pane = {.lines = &raw_lines, .expanded = c->expanded,
-                      .collapsed_max = MIN(10, tc_preview_window_rows(c->term_rows)), .tail = true, .visual = true,
+                      .collapsed_max = 10 /* ui/tools/bash.tsx DEFAULT_PREVIEW_LINES */, .tail = true, .visual = true,
                       .width = cw, .style = TUI_TC_TOOL_OUTPUT};
     tc_output_pane(&pane, &olines);
     const json_t *meta = json_get_obj(d, "meta");
