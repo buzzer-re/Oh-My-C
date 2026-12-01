@@ -269,17 +269,6 @@ static int64_t body_retry_hint(const char *body, int64_t now) {
     /* QUOTA_RESET_PATTERN: "reset after 1h2m3s" / "10m15s" / "39s" / "Resets in 71h48m47s" / "835ms" (the leftmost) */
     double quota = rpc_delay >= 0 ? -1 : quota_reset_ms(body);
     if (quota >= 0) consider(&a, quota);
-    /* Cloud Code Assist RPC error detail "quotaResetTimeStamp": "<stamp>Z": an unambiguous absolute reset */
-    const char *rpc = str_istr(body, "\"quotaResetTimeStamp\":");
-    const char *rq = rpc ? skip_ws(rpc + 22) : NULL;
-    if (rq && *rq == '"' && strlen(rq) > 20) {
-        const char *z = rq + 20; /* past "YYYY-MM-DD?HH:MM:SS */
-        if (*z == '.' && isdigit((unsigned char)z[1]))
-            for (z++; isdigit((unsigned char)*z); z++) {}
-        bool off;
-        int64_t t = (*z == 'Z' || *z == 'z') && z[1] == '"' ? parse_stamp(rq + 1, &off, false) : -1;
-        if (t > now) consider(&a, (double)(t - now));
-    }
     /* "(will) reset at <stamp>" and "将在 <stamp> 重置": a naive wall clock (UTC) only as a fallback */
     for (const char *p = str_istr(body, "reset at"); p; p = str_istr(p + 1, "reset at")) {
         if (!ws_ch(p[8])) continue;
@@ -513,7 +502,7 @@ bool ai_usage_limit_text(const char *msg, int status) {
     static const char *const pats[] = {
         "usage limit",       "usage_limit",        "limit_reached",         "quota exceeded",    "quota reached",
         "quota_exceeded",    "insufficient_quota", "insufficient quota",    "resource exhausted", "resource_exhausted",
-        "exhausted your capacity", "quota will reset", "insufficient balance", "balance exhausted", "out of credits",
+        "insufficient balance", "balance exhausted", "out of credits",
         "spending limit",    "spending-limit",     "out of usage",          "access_terminated_error"};
     if (any_istr(msg, pats, ARRAY_LEN(pats))) return true;
     /* a 429/402 with an opaque body */

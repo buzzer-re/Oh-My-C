@@ -678,7 +678,7 @@ static bool api_record(const char *api, const char *record) {
     if (str_eq(api, "anthropic-messages")) return str_eq(record, "anthropic");
     if (str_eq(api, "bedrock-converse-stream")) return str_eq(record, "bedrock");
     if (str_eq(api, "devin-agent")) return str_eq(record, "devin");
-    if (str_eq(api, "google-generative-ai") || str_eq(api, "google-vertex") || str_eq(api, "google-gemini-cli"))
+    if (str_eq(api, "google-generative-ai") || str_eq(api, "google-vertex"))
         return str_eq(record, "google");
     return false;
 }
@@ -687,7 +687,7 @@ bool compat_api_has_record(const char *api) {
     return str_eq(api, "ollama-chat") || str_eq(api, "openai-completions") || str_eq(api, "openrouter") ||
            str_eq(api, "openai-responses") || str_eq(api, "azure-openai-responses") || str_eq(api, "openai-codex-responses") ||
            str_eq(api, "anthropic-messages") || str_eq(api, "bedrock-converse-stream") || str_eq(api, "devin-agent") ||
-           str_eq(api, "google-generative-ai") || str_eq(api, "google-vertex") || str_eq(api, "google-gemini-cli");
+           str_eq(api, "google-generative-ai") || str_eq(api, "google-vertex");
 }
 
 /* applyWireAxes: an axis lands only when the API maps to one of its declared records */
@@ -1308,9 +1308,8 @@ static json_t *google_compat(const char *api, const json_t *user, const axes_t *
     /* unset keys a KDL rule or a models.yml `compat` block may set */
     static const char *const declared[] = {"maxImageDimension", "maxImagePayloadBytes", "base64SkipThoughtSignature"};
     static const char *const flags[] = {"supportsFunctionPartId", "requiresSkipThoughtSignature",
-                                        "requiresSkipThoughtSignatureOnFirstFunctionCall", "dropUnsignedThinking",
-                                        "ccaLegacyParametersSchema", "multimodalFunctionResponse", "flashStreamLeakWorkaround",
-                                        "claudeThinkingBetaHeader", "antigravityClaudeToolMode", "stripImageInput"};
+                                        "requiresSkipThoughtSignatureOnFirstFunctionCall", "multimodalFunctionResponse",
+                                        "stripImageInput"};
     json_t *c = json_obj();
     for (size_t i = 0; i < ARRAY_LEN(flags); i++) json_set_bool(c, flags[i], false);
     apply_wire(c, ax->wire, api);
@@ -1375,7 +1374,7 @@ static json_t *fallback_efforts(const char *api, const json_t *compat) {
 }
 
 static const char *default_thinking_mode(const char *api, const model_identity_t *idn) {
-    if (str_eq(api, "google-generative-ai") || str_eq(api, "google-gemini-cli") || str_eq(api, "google-vertex")) return "budget";
+    if (str_eq(api, "google-generative-ai") || str_eq(api, "google-vertex")) return "budget";
     if (str_eq(api, "anthropic-messages")) {
         if (is_cls(idn, "anthropic")) {
             if (is_fam(idn, "haiku") ? rev_gte(idn, 5, 5) : rev_gte(idn, 4, 6)) return "anthropic-adaptive";
@@ -1435,7 +1434,7 @@ static json_t *resolve_thinking(const char *api, const char *provider, const cha
     if (!capable && !explicit_t) { /* no evidence either way: a provisional ladder the thinking probe verifies */
         bool supported = str_eq(api, "openai-completions") || str_eq(api, "openrouter") || str_eq(api, "openai-responses") ||
                          str_eq(api, "azure-openai-responses") || str_eq(api, "anthropic-messages") ||
-                         str_eq(api, "google-generative-ai") || str_eq(api, "google-vertex") || str_eq(api, "google-gemini-cli");
+                         str_eq(api, "google-generative-ai") || str_eq(api, "google-vertex");
         if ((kind && !str_eq(kind, "chat")) || (!supported && !rule_unverified)) return NULL;
         json_t *cfg = json_obj();
         const char *mode = json_get_str(rule, "mode");
@@ -1747,7 +1746,7 @@ static void build_model(json_t *model) {
         compat = ollama_compat(user, &ax);
     } else if (str_eq(api, "devin-agent")) {
         compat = devin_compat(user, &ax);
-    } else if (str_eq(api, "google-generative-ai") || str_eq(api, "google-vertex") || str_eq(api, "google-gemini-cli")) {
+    } else if (str_eq(api, "google-generative-ai") || str_eq(api, "google-vertex")) {
         compat = google_compat(api, user, &ax);
     }
 

@@ -332,8 +332,8 @@ static const char *priority_alias(const char *role) {
 
 /* catalog role-defaults (omp behavior.kdl), used when the catalog does not carry them */
 static const char *const DEF_SMOL[] = {
-    "claude-haiku-5-5", "claude-haiku-5.5", "haiku-5-5", "haiku-5.5", "google-antigravity/gemini-3.8-flash",
-    "gemini-3.8-flash", "gemini-3-8-flash", "gemini-3.7-flash", "gemini-3-7-flash", "gemini-3.6-flash",
+    "claude-haiku-5-5", "claude-haiku-5.5", "haiku-5-5", "haiku-5.5", "gemini-3.8-flash",
+    "gemini-3-8-flash", "gemini-3.7-flash", "gemini-3-7-flash", "gemini-3.6-flash",
     "gemini-3-6-flash", "gemini-3.5-flash", "gemini-3-5-flash", "openai-codex/gpt-5.3-codex-spark",
     "gpt-5.3-codex-spark", "5.3-spark", "spark", "zai/glm-5.3-flash", "glm-5.3-flash", "gemini-3.1-flash-lite",
     "gemini-3-1-flash-lite", "flash-lite", "cerebras/gpt-oss-120b", "gpt-oss-120b", "oss-120b", "cerebras/zai-glm-4.7",
@@ -347,7 +347,7 @@ static const char *const DEF_SLOW[] = {
     "claude-opus-5-5", "opus-5-5", "anthropic/claude-opus-5", "claude-opus-5", "opus-5", "gpt-5.5", "claude-opus-4-8",
     "claude-opus-4.8", "opus-4-8", "opus-4.8", NULL};
 static const char *const DEF_IMAGE[] = {
-    "openai/gpt-image-2", "openai-codex/gpt-image-2", "google-antigravity/gemini-3-pro-image", "xai/grok-imagine-image",
+    "openai/gpt-image-2", "openai-codex/gpt-image-2", "xai/grok-imagine-image",
     "xai-oauth/grok-imagine-image", "openrouter/google/gemini-3-pro-image", "google/gemini-3-pro-image",
     "deepinfra/black-forest-labs/FLUX-2-pro", "factory-droid/gpt-image-2.6-sunburst",
     "factory-droid/gpt-image-2.6-flare", "factory-droid/gpt-image-2.5-sunburst", "factory-droid/gpt-image-2.5-flare",
@@ -542,10 +542,10 @@ char *mr_expand_role_alias(const char *value) {
 /* ---------- preferences ---------- */
 
 static const char *const PROVIDER_ORDER[] = {
-    "openai-codex", "anthropic", "openai", "google", "google-vertex", "kimi-code", "moonshot",
+    "openai-codex", "anthropic", "openai", "google", "google-vertex", "kimi-code-global", "kimi-code", "moonshot",
     "qwen-portal", "alibaba-token-plan", "zai", "xai-oauth", "xai", "mistral", "deepseek", "groq", "fireworks",
     "cerebras", "baseten", "deepinfra", "openrouter", "aimlapi", "together", "alibaba-coding-plan", "umans",
-    "google-antigravity", "opencode-zen", "gitlab-duo", "opencode-go", "kilo", "vercel-ai-gateway",
+    "opencode-zen", "gitlab-duo", "opencode-go", "kilo", "vercel-ai-gateway",
     "cloudflare-ai-gateway", "nanogpt", "github-copilot"};
 
 typedef struct {
@@ -2094,8 +2094,7 @@ const char *mr_rate_limit_reason(const char *msg) {
     char *l = lower_dup(msg);
     const char *r;
     /* a zero-allowance notice is the same quota state, though its "Rate limit exceeded" body would land below */
-    if (strstr(l, "quota will reset") || strstr(l, "exhausted your capacity") || ai_zero_allowance_text(msg) ||
-        ai_budget_exceeded_text(msg))
+    if (ai_zero_allowance_text(msg) || ai_budget_exceeded_text(msg))
         r = "QUOTA_EXHAUSTED";
     else if (strstr(l, "concurrent") || strstr(l, "concurrency")) r = "CONCURRENT_LIMIT";
     else if (strstr(l, "capacity") || strstr(l, "overloaded") || strstr(l, "529") || strstr(l, "503"))

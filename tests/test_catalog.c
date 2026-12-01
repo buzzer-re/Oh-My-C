@@ -329,11 +329,14 @@ static void test_google_base64_skip(void) {
     json_free(m);
 }
 
-/* omp 8895c0fa32: a paused provider is never called, even with a key passed in */
-/* omp 9a37046d3a (v18.19+): Google Antigravity is paused again (e3fde96e2a had lifted it) */
+/* omp 8203466db6 (v19.3): the paused Google Antigravity provider is gone; no bundled provider is paused, and the
+ * ACP `antigravity-cli` login keeps its warning */
 static void test_paused_provider_stream(void) {
-    CHECK(catalog_provider_pause_reason("google-antigravity") != NULL);
-    CHECK(str_starts(catalog_provider_login_warning("google-antigravity"), "Google's Antigravity terms do not allow"));
+    CHECK(catalog_provider_pause_reason("google-antigravity") == NULL);
+    CHECK(catalog_provider_login_warning("google-antigravity") == NULL);
+    json_t *d;
+    json_arr_foreach(catalog_auth_providers(), i, d) CHECK(!json_get_str(d, "disabled"));
+    CHECK(str_starts(catalog_provider_login_warning("antigravity-cli"), "Google explicitly supports ACP-compatible editors"));
 }
 
 /* omp fd41ef6386: the V4.1 Flash carve-out keys on family/revision, so a hyphenated id keeps image input */

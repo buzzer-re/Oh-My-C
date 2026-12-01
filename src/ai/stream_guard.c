@@ -42,13 +42,12 @@ static int64_t compat_ms(const ai_model_t *m, const char *key) {
 typedef struct {
     const char *first_msg, *idle_msg;
     bool openai_env;     /* OpenAI-family env precedence (PI_OPENAI_STREAM_*) */
-    bool provider_first; /* the provider owns first-event detection (Cloud Code Assist) */
     bool none;           /* no shared watchdog (provider-owned idle handling, local tool bridges) */
 } limits_t;
 
 static limits_t limits_for(const char *api) {
     limits_t l = {"Provider stream timed out while waiting for the first event",
-                  "Provider stream stalled while waiting for the next event", false, false, false};
+                  "Provider stream stalled while waiting for the next event", false, false};
     if (str_eq(api, "anthropic-messages")) {
         l.first_msg = "Anthropic stream timed out while waiting for the first event";
         l.idle_msg = "Anthropic stream stalled while waiting for the next event";
@@ -74,8 +73,6 @@ static limits_t limits_for(const char *api) {
         l.idle_msg = "Kiro stream timed out while waiting for the next event";
     } else if (str_eq(api, "ollama-chat") || str_eq(api, "ollama")) {
         l.openai_env = true;
-    } else if (str_eq(api, "google-gemini-cli")) {
-        l.provider_first = true;
     } else if (str_eq(api, "cursor-agent") || str_starts(api ? api : "", "gitlab-duo")) {
         l.none = true;
     }
@@ -93,10 +90,6 @@ static void resolve_budgets(const ai_model_t *m, const ai_stream_opts_t *o, cons
     } else {
         const char *v = getenv("PI_STREAM_IDLE_TIMEOUT_MS") ? "PI_STREAM_IDLE_TIMEOUT_MS" : "PI_OPENAI_STREAM_IDLE_TIMEOUT_MS";
         *idle = env_timeout(v, idle_fb, NULL);
-    }
-    if (l->provider_first) {
-        *first = 0;
-        return;
     }
     if (o->first_event_timeout_ms >= 0) {
         *first = o->first_event_timeout_ms;
@@ -302,9 +295,8 @@ json_t *ai_stream_guarded(ai_stream_fn fn, const ai_model_t *m, const ai_context
     limits_t l = limits_for(m->api);
     int64_t first = 0, idle = 0;
     if (!l.none) resolve_budgets(m, o, &l, &first, &idle);
-    /* the byte-level HTTP read timeout must never undercut the watchdog; a provider that owns first-event
-     * detection keeps the request option */
-    if (!l.provider_first && !l.none) o->first_event_timeout_ms = first;
+    /* the byte-level HTTP read timeout must never undercut the watchdog */
+    if (!l.none) o->first_event_timeout_ms = first;
     if (!l.none) o->idle_timeout_ms = idle;
     json_t *r;
     if (first <= 0 && idle <= 0) {

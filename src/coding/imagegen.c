@@ -1,8 +1,8 @@
 /* imagegen.c - the `generate_image` tool (port of tools/image-gen.ts and the ai/images transports omc can call:
  * openai-images (OpenAI / xAI), openrouter-images, google-generative-ai). Gated by generate_image.enabled; the
  * candidates are the `image` role chain (explicit entries, the session model's imageModel, role defaults).
- * openai-responses hosted image tools ride an openai-responses carrier; the Codex-hosted (streaming), Antigravity and
- * Factory Droid image transports are not ported: those candidates are skipped as unsupported. */
+ * openai-responses hosted image tools ride an openai-responses carrier; the Codex-hosted (streaming) and Factory Droid
+ * image transports are not ported: those candidates are skipped as unsupported. */
 #include "coding/imagegen.h"
 
 #include "config/auth.h"
@@ -732,8 +732,7 @@ static bool supported_api(const char *api) {
 }
 
 static bool known_image_api(const char *api) { /* IMAGE_GENERATION_APIS */
-    return supported_api(api) || str_eq(api, "google-gemini-cli") || str_eq(api, "openai-responses") ||
-           str_eq(api, "openai-codex-responses");
+    return supported_api(api) || str_eq(api, "openai-codex-responses") || str_eq(api, "factory-droid-agent");
 }
 
 typedef VEC(const ai_model_t *) model_vec_t;
@@ -798,7 +797,7 @@ static int ig_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args, t
             free(key);
             continue;
         }
-        if (!supported_api(m->api)) { /* Codex-hosted / Antigravity transports are not ported */
+        if (!supported_api(m->api)) { /* Codex-hosted / Factory Droid transports are not ported */
             sb_appendf(&skipped, "%s%s/%s (unsupported %s)", skipped.len ? ", " : "", m->provider, m->id, m->api);
             free(key);
             continue;

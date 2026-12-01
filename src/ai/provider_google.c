@@ -1,6 +1,6 @@
 /*
  * provider_google.c - Gemini generateContent streaming (apis "google-generative-ai" and "google-vertex") and the
- * request/response mapping shared with the Cloud Code Assist provider (provider_gemini_cli.c).
+ * google-shared request/response mapping.
  * Port of packages/ai/src/providers/google.ts, google-vertex.ts, google-shared.ts and the Google branches of
  * stream.ts option mapping. Schema normalization lives in google_schema.c, ADC in google_auth.c.
  */
@@ -258,7 +258,6 @@ static json_t *convert_messages(const ai_model_t *m, const json_t *msgs) {
             json_push(contents, content_of("user", parts));
         } else if (str_eq(role, "assistant")) {
             bool same = str_eq(json_get_str(msg, "provider"), m->provider) && str_eq(json_get_str(msg, "model"), m->id);
-            bool drop_unsigned = cflag(m, "dropUnsignedThinking");
             bool first_call = true;
             json_t *parts = json_arr(), *blk;
             json_arr_foreach(json_get(msg, "content"), j, blk) {
@@ -274,7 +273,6 @@ static json_t *convert_messages(const ai_model_t *m, const json_t *msgs) {
                     const char *th = json_get_str(blk, "thinking");
                     const char *sig = resolve_signature(same, json_get_str(blk, "thinkingSignature"));
                     if (str_blank(th) && !sig) continue;
-                    if (drop_unsigned && !sig) continue;
                     if (same) {
                         json_t *p = json_obj();
                         json_set_bool(p, "thought", true);
@@ -463,11 +461,10 @@ static void resolve_thinking(const ai_model_t *m, const ai_stream_opts_t *o, gth
     t->budget = budget;
 }
 
-/* convertTools: Claude behind Cloud Code Assist (ccaLegacyParametersSchema) takes the legacy `parameters` field */
+/* convertTools: declarations carry the full JSON Schema on `parametersJsonSchema` */
 json_t *google_convert_tools(const ai_model_t *m, const json_t *tools) {
     if (json_len(tools) == 0) return NULL;
     json_t *decls = json_arr(), *t;
-    bool legacy = cflag(m, "ccaLegacyParametersSchema");
     json_arr_foreach(tools, i, t) {
         json_t *d = json_obj();
         const char *name = json_get_str(t, "name"), *desc = json_get_str(t, "description");
@@ -475,14 +472,14 @@ json_t *google_convert_tools(const ai_model_t *m, const json_t *tools) {
         json_set_str(d, "description", desc ? desc : "");
         json_t *params = json_get(t, "parameters");
         json_t *ps = NULL;
-        if (params) ps = legacy ? google_normalize_schema_cca(params) : google_normalize_schema(params);
+        if (params) ps = google_normalize_schema(params);
         if (!ps || json_is_null(ps)) {
             json_free(ps);
             ps = json_obj();
             json_set_str(ps, "type", "object");
             json_set(ps, "properties", json_obj());
         }
-        json_set(d, legacy ? "parameters" : "parametersJsonSchema", ps);
+        json_set(d, "parametersJsonSchema", ps);
         json_push(decls, d);
     }
     json_t *out = json_arr(), *fd = json_obj();
@@ -492,22 +489,6 @@ json_t *google_convert_tools(const ai_model_t *m, const json_t *tools) {
 }
 
 json_t *google_convert_messages(const ai_model_t *m, const json_t *transformed) { return convert_messages(m, transformed); }
-
-/* thinking helpers shared with the Cloud Code Assist provider */
-ai_effort_t google_clamp_effort(const ai_model_t *m, ai_effort_t e) { return clamp_effort(m, e); }
-const char *google_thinking_level(ai_effort_t e, const ai_model_t *m) { return thinking_level(e, m); }
-int64_t google_thinking_headroom(const ai_model_t *m, const ai_stream_opts_t *o, ai_effort_t e) {
-    return thinking_headroom(m, o, e);
-}
-int64_t google_max_output(int64_t base, const ai_model_t *m, int64_t headroom) { return max_output(base, m, headroom); }
-int64_t google_effort_budget(const ai_model_t *m, const ai_stream_opts_t *o, ai_effort_t e) {
-    bool f;
-    int64_t v = custom_budget(o, e, &f);
-    if (f) return v;
-    v = effort_budget_field(m, e, &f);
-    if (f) return v;
-    return (int)e >= 0 && (size_t)e < ARRAY_LEN(GOOGLE_THINKING) ? GOOGLE_THINKING[e] : 0;
-}
 
 json_t *google_build_request(const ai_model_t *m, const ai_context_t *ctx, const ai_stream_opts_t *o) {
     ai_stream_opts_t defo;

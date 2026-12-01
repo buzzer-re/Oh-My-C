@@ -38,7 +38,7 @@ json_t *extracmd_named_choice(const ai_model_t *m, const char *tool) {
     } else if (str_eq(api, "ollama-chat")) {
         c = json_obj();
         json_set_str(c, "type", "function");
-    } else if (str_eq(api, "google-generative-ai") || str_eq(api, "google-gemini-cli") || str_eq(api, "google-vertex")) {
+    } else if (str_eq(api, "google-generative-ai") || str_eq(api, "google-vertex")) {
         return json_str("required"); /* a string choice: not a named one */
     }
     if (c) json_set_str(c, "name", tool);

@@ -125,8 +125,7 @@ ladder stripped). `ai_stream_dispatch()` (omp `streamSimpleDispatch`) then:
   -1 auto, 0 off), else `PI_STREAM_FIRST_EVENT_TIMEOUT_MS` / `PI_STREAM_IDLE_TIMEOUT_MS` (OpenAI-family
   APIs and Ollama prefer `PI_OPENAI_STREAM_*`), else the model's compat `streamIdleTimeoutMs` /
   `streamFirstEventTimeoutMs`, else 900 s (15 minutes since omp 19.1.0); the first-event budget never undercuts the idle one.
-  Cloud Code Assist keeps its own first-event watchdog (it fails over between endpoints); Cursor and
-  GitLab Duo have none. The byte-level HTTP read timeout is widened so it never fires first.
+  Cursor and GitLab Duo have none. The byte-level HTTP read timeout is widened so it never fires first.
 - **In-flight caps** (`providers.maxInFlightRequests`, `{provider: n}`): each process runs at most `n` requests to
   the provider; the rest wait in arrival order and start the moment a slot frees (a waiter with a higher limit passes
   one with a lower; a cancelled waiter ends aborted). omp shares the cap across processes only through its daemon's
@@ -188,7 +187,7 @@ Healing happens at two levels, as in omp:
 - **Provider level** (`StreamMarkupHealing`): the chat-completions and Ollama providers feed the visible
   content through `think_heal.c` (omp's `ThinkingInbandScanner`) when the model's compat sets
   `streamMarkupHealingPattern` (every chat-completions model except the official OpenAI endpoint; Ollama
-  always), and so does Cloud Code Assist. Healed reasoning becomes a thinking block (chat completions marks
+  always). Healed reasoning becomes a thinking block (chat completions marks
   it, like every reasoning-field block, `summary: false`: the model's own trace). Once a reasoning field
   (`reasoning_content`, Ollama `thinking`, Mistral thinking parts) has streamed, thinking the healer
   recovers from the content is dropped. Only the thinking scanner is ported: the Kimi, DeepSeek DSML and
@@ -232,7 +231,6 @@ back as an assistant message with `stopReason: "error"` and `errorMessage`.
 | `openai-completions`, `openrouter` | `provider_openai_completions.c` | `openai-completions.ts`, `openai-shared.ts` | SSE; per-model compat flags, reasoning formats |
 | `openai-responses`, `azure-openai-responses`, `openai-codex-responses` | `provider_openai_responses.c` | `openai-responses.ts`, `azure-openai-responses.ts`, `openai-codex-responses.ts` | SSE; Azure api-version and deployment map, Codex ChatGPT backend (JWT account header, `store:false`, the session under `session-id` only, and the client `version` from `codex_version.c`: `PI_AI_CODEX_CLIENT_VERSION`, else the newer of the 0.169.0 pin and `<agent dir>/codex-client-version.json`, which a background fetch of npm's `@openai/codex` latest refreshes every 6 h; the system prompt rides as a leading `model.base_instructions` developer item with id `msg_<uuidv5(uuidv5(OID, prompt_cache_key), text)>` instead of top-level `instructions`, on `/responses/compact` too) |
 | `google-generative-ai`, `google-vertex` | `provider_google.c` (+ `google_schema.c`, `google_auth.c`) | `google.ts`, `google-vertex.ts`, `google-shared.ts`, `google-auth.ts` | SSE `streamGenerateContent`; Vertex via API key or Application Default Credentials |
-| `google-gemini-cli` (Antigravity, custom Cloud Code Assist providers; the Gemini CLI provider itself was removed in omp 19.1.0) | `provider_gemini_cli.c` (+ `google_cca.c`, `think_heal.c`) | `google-gemini-cli.ts`, `catalog/src/wire/gemini-headers.ts` | Cloud Code Assist `v1internal:streamGenerateContent`, endpoint failover (Antigravity); a custom provider sends `Accept: text/event-stream` and no client identity |
 | `ollama-chat` | `provider_ollama.c` | `ollama.ts` | NDJSON `POST /api/chat` |
 | `bedrock-converse-stream` | `provider_bedrock.c` (+ `aws.c`) | `amazon-bedrock.ts`, `aws-*.ts` | AWS event-stream; SigV4 or bearer key |
 | `cursor-agent` | `provider_cursor.c` (+ `cursor_proto.c`, `pb.c`) | `cursor.ts`, `connect-frame.ts`, `cursor-proto.ts` | Connect + protobuf over HTTP/1.1 RunSSE + BidiAppend |
@@ -364,7 +362,7 @@ transport layer turns them into the request shape. It ports the registry `prepar
      (`apiKeyFormat: structured`) yield a JSON key for the transport layer.
 3. environment variables named by the catalog's `envVars` for the provider (`ai_env_api_key`).
 
-A provider its auth rule pauses (`disabled "<reason>"`, at v18.22.0 Google Antigravity;
+A provider its auth rule pauses (`disabled "<reason>"`; none at v19.4.0 since Google Antigravity was removed;
 `catalog_provider_pause_reason`) is reached by none of these: no key resolves, no token refreshes, no usage probe
 runs, no login list offers it and `omc login <id>` refuses it, and `ai_stream` answers "`<provider> is turned off:
 <reason>`" without calling it even when a key is passed in. Stored logins stay in `auth.json` untouched.
@@ -375,7 +373,7 @@ An unpaused provider behaves like a login-warning one below. `/settings` offers 
 membership picker (one choice per paused provider, its reason as the description), hidden while a project layer
 supplies the list.
 
-A provider whose auth rule carries `login-warning "<text>"` (at v18.18.7 Google Antigravity;
+A provider whose auth rule carries `login-warning "<text>"` (at v19.4.0 `antigravity-cli`;
 `catalog_provider_login_warning`) stays usable: stored logins, refresh and requests are not asked again, but a new
 login first prompts `⚠ <name>: use at your own risk` + the text + `Type "yes" to accept the risk and continue` and
 starts only on an explicit `yes` (any other answer or a cancel is "Login cancelled" and stores nothing). Login lists
@@ -419,11 +417,9 @@ There are two levels:
      min(0.5 s·2ⁿ, 8 s) with up to 25% jitter; a header retry-after wins when longer, one above `retry.maxDelayMs`
      fails at once (11 requests / ~48 s for a plain 503).
    - Codex SSE: 6 attempts at 500 ms·(n+1), 5 min cap. Ollama: 5 attempts at 2 s / 5 s / 10 s, llama.cpp tool-call
-     parse 500s fail at once. Bedrock: fetchWithRetry defaults (5 attempts). Cloud Code Assist: 4 attempts at 1 s·2ⁿ on the
-     last endpoint. Google generative AI / Vertex: no transport retries (one request). A segmented long decode
+     parse 500s fail at once. Bedrock: fetchWithRetry defaults (5 attempts). Google generative AI / Vertex: no transport retries (one request). A segmented long decode
      (Gemini 4 Hydrogen: `finishReason: CONTINUATION` + `continuationToken` per 65,536-token segment) resumes with
-     the token (top-level on the Gemini API / Vertex, `request.continuationToken` in the Cloud Code Assist envelope)
-     into the same message, each resume with 4 attempts; usage sums every segment (each is billed) and
+     the token (top-level on the Gemini API / Vertex) into the same message, each resume with 4 attempts; usage sums every segment (each is billed) and
      `usage.contextTokens` is the last segment's own total; a CONTINUATION without a token is `length`. Vertex uses
      `v1beta1` (the only version that resumes long decodes).
    - fetchWithRetry delays use the server hint (`extractRetryHint`: retry-after-ms, Retry-After, x-ratelimit-reset*,
@@ -599,7 +595,7 @@ Every request runs omp's image policy before the provider converts messages (`ag
 
 1. **Count budget** (`clampProviderContextImages`): images in user/developer/tool-result messages past the
    host's `image-count-budget` are dropped oldest first (Anthropic 90, 600 on the official API / 100 for
-   Claude < 4.6; OpenAI 200; Codex 200 / 2,000 official; Google 200; Antigravity 60, 20 for Claude; Bedrock 90;
+   Claude < 4.6; OpenAI 200; Codex 200 / 2,000 official; Google 200; Bedrock 90;
    Cursor 60 / 20; OpenRouter 90; xAI 60; unknown hosts 5; a model's own `imageCountBudget` wins). A message
    left without content becomes `[image omitted: provider image limit]`.
 2. **STB WebP rewrite** for llama.cpp-backed servers (Ollama, LM Studio, `imageInputDecoder: stb`): WebP history
@@ -612,7 +608,7 @@ Every request runs omp's image policy before the provider converts messages (`ag
 The Anthropic provider then applies Claude's per-image contract (`prepareAnthropicImageContext`): any image over
 8000 px per side (2000 px when a request carries more than 20 images) or over 90% of the 10 MiB base64 cap is
 re-encoded (PNG or JPEG q85, the smaller) up to four times, shrinking by the overshoot; compat
-`maxImageDimension` / `maxImagePayloadBytes` override the limits and Claude on Antigravity uses 5 MiB. Images
+`maxImageDimension` / `maxImagePayloadBytes` override the limits. Images
 entering the context are already normalized (read tool, composer attachments, RPC/ACP prompt images:
 `ai_normalize_images` = `normalizeModelContextImages`): fit within 1568 px, at least 200 px on the short edge,
 smallest of PNG / JPEG / WebP under 500 KiB with omp's quality and scale ladders (`img/imgpipe.c`).

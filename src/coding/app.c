@@ -837,8 +837,7 @@ static void record_reply_prompt(app_t *a, const json_t *reply) {
 static void warm_settings_changed(void *ud) { cachewarm_mode_changed(((app_t *)ud)->warmer); }
 
 /* the provider session state a request to the current model keeps (omp providerSessionState keys: per-endpoint
- * strict-tools / reasoning fallbacks, Responses chains, the Codex and Anthropic anchors, Antigravity, Duo
- * Workflow); /fresh prunes them and reports how many there were */
+ * strict-tools / reasoning fallbacks, Responses chains, the Codex and Anthropic anchors, Duo Workflow); /fresh prunes them and reports how many there were */
 static void app_note_provider_state(app_t *a) {
     const ai_model_t *m = a->model;
     if (!m || !m->api) return;
@@ -849,7 +848,6 @@ static void app_note_provider_state(app_t *a) {
         key = xasprintf("openai-responses:%s", m->provider);
     else if (str_eq(m->api, "openai-codex-responses")) key = xstrdup("openai-codex");
     else if (str_eq(m->api, "anthropic-messages")) key = xasprintf("anthropic:%s:%s", m->base_url ? m->base_url : "", m->id);
-    else if (str_eq(m->provider, "google-antigravity")) key = xstrdup("google-antigravity-session-state");
     else if (str_eq(m->api, "gitlab-duo-workflow")) key = xasprintf("gitlab-duo-workflow:%s", m->provider);
     if (!key) return;
     pthread_mutex_lock(&a->mu);
