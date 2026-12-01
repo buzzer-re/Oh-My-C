@@ -320,7 +320,7 @@ tui_theme_t *tui_theme_from_json(const json_t *j, tui_color_mode_t mode, char **
 
 tui_theme_t *tui_theme_builtin(const char *name, tui_color_mode_t mode) {
     /* upstream omp themes (dark, light and the 100 bundled ones) are embedded verbatim */
-    if (name && *name && !strchr(name, '/') && !strstr(name, "..")) {
+    if (name && *name && !strpbrk(name, "/\\")) {
         char *rel = xasprintf("assets/tui/themes/%s.json", name);
         size_t len = 0;
         const char *data = embed_get(rel, &len);
@@ -345,8 +345,10 @@ tui_theme_t *tui_theme_builtin(const char *name, tui_color_mode_t mode) {
 tui_theme_t *tui_theme_load(const char *name, tui_color_mode_t mode, char **err) {
     tui_theme_t *t = tui_theme_builtin(name, mode);
     if (t) return t;
-    if (!name || !*name || strchr(name, '/') || strstr(name, "..")) {
-        if (err) *err = xstrdup("invalid theme name");
+    /* omp customThemePath: a path separator is the only way out of the themes directory (a `..` segment needs one), so
+     * it is refused as an unknown theme */
+    if (!name || !*name || strpbrk(name, "/\\")) {
+        if (err) *err = xasprintf("Theme not found: %s", name ? name : "");
         return NULL;
     }
     char *rel = xasprintf("themes/%s.json", name);
