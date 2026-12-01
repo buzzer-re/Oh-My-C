@@ -444,7 +444,9 @@ static int prepare(app_t *a, const ai_model_t *model, prep_t *p) {
             for (size_t i = 0; through && i < (size_t)prev; i++)
                 if (str_eq(json_get_str(json_at(p->path, i), "id"), through)) start = (size_t)(MAX((ssize_t)i, reset) + 1);
         } else {
-            for (size_t i = (size_t)(reset + 1); kept && i < (size_t)prev; i++)
+            /* the context sends a local / Anthropic compaction's kept tail from where it was kept, before an older reset
+             * too (omp 586294f160): only the remote snapshot interval is bounded by the reset */
+            for (size_t i = 0; kept && i < (size_t)prev; i++)
                 if (str_eq(json_get_str(json_at(p->path, i), "id"), kept)) {
                     start = i;
                     break;
