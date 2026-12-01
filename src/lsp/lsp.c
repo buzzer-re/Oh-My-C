@@ -97,6 +97,7 @@ typedef struct lsp_client {
     /* end of the silent project-load window started by the first opened document (0: none yet) */
     int64_t silent_until;
     int64_t started_at;
+    bool ts_exited;        /* the TypeScript wrapper announced its tsserver exited: requests fail with close_error */
     int64_t last_activity; /* mono_ms of the last request written or settled, notification, or use (idle shutdown) */
     VEC(openf_t) open;
     json_t *idle_closed; /* path -> version of documents closed for reopen */
@@ -760,7 +761,35 @@ static json_t *merge_diagnostic_lists(const json_t *primary, const json_t *secon
     return out;
 }
 
+/* isTypeScriptLanguageServerClient: the typescript-language-server wrapper (by its command's basename) */
+static bool is_ts_wrapper(const lsp_client_t *c) {
+    const char *cmds[] = {json_get_str(c->cfg, "command"), json_get_str(c->cfg, "resolvedCommand")};
+    for (size_t i = 0; i < 2; i++) {
+        if (!cmds[i]) continue;
+        const char *b = path_basename(cmds[i]);
+        if (!strcasecmp(b, "typescript-language-server") || !strcasecmp(b, "typescript-language-server.cmd") ||
+            !strcasecmp(b, "typescript-language-server.exe"))
+            return true;
+    }
+    return false;
+}
+
 static void handle_notification(lsp_client_t *c, const char *method, json_t *params) {
+    /* the wrapper may stay alive and answer empty success after its tsserver exits; its error log line tells that apart:
+     * the client fails every request from here with it (omp d90100c840) */
+    if (!strcmp(method, "window/logMessage") && json_get_int(params, "type", 0) == 1 && is_ts_wrapper(c)) {
+        const char *msg = json_get_str(params, "message");
+        if (msg && (str_starts(msg, "[tsclient] [tsserver] Exited. Code: ") || str_starts(msg, "[tsclient] [tsserver] Exited with error. "))) {
+            pthread_mutex_lock(&c->mu);
+            c->status = "error";
+            if (!c->close_error) c->close_error = xasprintf("%s Run lsp reload to restart TypeScript analysis.", msg);
+            c->ts_exited = true;
+            c->project_loaded = true;
+            pthread_cond_broadcast(&c->cv);
+            pthread_mutex_unlock(&c->mu);
+        }
+        return;
+    }
     if (!strcmp(method, "textDocument/publishDiagnostics")) {
         const char *uri = json_get_str(params, "uri");
         if (!uri) return;
@@ -1041,7 +1070,7 @@ static json_t *request_ex(lsp_client_t *c, const char *method, json_t *params, i
                           char **err, int *code, json_t **err_data, int64_t *err_code) {
     *err = NULL;
     if (code) *code = RQ_OK;
-    if (!c->alive) {
+    if (!c->alive || __atomic_load_n(&c->ts_exited, __ATOMIC_ACQUIRE)) {
         json_free(params);
         *err = exit_message(c);
         if (code) *code = RQ_EXITED;
@@ -1065,7 +1094,7 @@ static json_t *request_ex(lsp_client_t *c, const char *method, json_t *params, i
     int64_t limit = timeout_ms > 0 ? start + timeout_ms : (bg && bg->deadline ? bg->deadline : start + 30000);
     bool budget_limited = timeout_ms <= 0 && bg && bg->deadline;
     pthread_mutex_lock(&c->mu);
-    while (!p->done && c->alive && mono_ms() < limit && !(bg && bg->cancel && *bg->cancel)) {
+    while (!p->done && c->alive && !c->ts_exited && mono_ms() < limit && !(bg && bg->cancel && *bg->cancel)) {
         struct timespec ts;
         clock_gettime(CLOCK_REALTIME, &ts);
         ts.tv_nsec += 20000000;
@@ -1101,7 +1130,7 @@ static json_t *request_ex(lsp_client_t *c, const char *method, json_t *params, i
         bg->cancelled = true;
         *err = xstrdup("Operation aborted");
         if (code) *code = RQ_DEADLINE;
-    } else if (!c->alive) {
+    } else if (!c->alive || c->ts_exited) {
         *err = exit_message(c);
         if (code) *code = RQ_EXITED;
     } else if (budget_limited) {
@@ -4416,6 +4445,19 @@ done:
 /* reloadServer: owned result text. Gated on the binary: some servers (Roslyn) crash on an unknown method. reloadWorkspace
  * refreshes only the projects found at initialize, so a new crate needs a restart: the next request cold-starts a client */
 static char *reload_server(lsp_manager_t *m, lsp_client_t *c, const char *server, budget_t *bg) {
+    /* the wrapper can still acknowledge writes after its tsserver died: replacing it, not refreshing its settings,
+     * recovers the child (omp d90100c840) */
+    if (!strcmp(server, "typescript-language-server") || is_ts_wrapper(c)) {
+        pthread_mutex_lock(&m->mu);
+        for (size_t i = 0; i < m->clients.n; i++)
+            if (m->clients.v[i] == c) {
+                m->clients.v[i] = m->clients.v[--m->clients.n];
+                break;
+            }
+        client_stop(c, true);
+        pthread_mutex_unlock(&m->mu);
+        return xasprintf("Restarted %s", server);
+    }
     if (is_rust_analyzer(c) || !strcmp(server, "rust-analyzer")) {
         if (c->cargo_started) {
             pthread_join(c->cargo_th, NULL);
