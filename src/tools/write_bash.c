@@ -1947,8 +1947,8 @@ static char *elapsed_report(const char *what, int64_t span_ms, int64_t top_ms, b
     return r;
 }
 
-/* agentWaitTopMs: a reply wait's top window: the cache lifetime of the caller's latest request less a margin, between
- * the job top window and WAIT_AGENT_TOP_MAX_MS; the job top window without a known entry */
+/* waitTopMs (omp c0c8f04560): a blocking wait's top window: the cache lifetime of the caller's latest request less a
+ * margin, between the default 4m top window and WAIT_AGENT_TOP_MAX_MS; the 4m window without a known entry */
 static int64_t agent_wait_top_ms(tool_env_t *env) {
     int64_t ttl = env->prompt_cache_ttl_ms ? env->prompt_cache_ttl_ms(env) : -1;
     if (ttl <= 0) return WAIT_TOP_MS;
@@ -1966,11 +1966,41 @@ static void wait_elapsed(tool_env_t *env, tool_result_t *out, int64_t window_ms,
     char *span = usage_fmt_duration((double)waited);
     json_t *c = json_obj();
     json_set_str(c, "waited", span);
+    json_set_bool(c, "endTurn", out_tui_transcript(env)); /* the next step matches the elapsed report (omp 0d059c330b) */
     char *notice = prompt_render("coding-agent/prompts/tools/wait-idle.md", c);
     tool_result_text(out, notice);
     free(notice);
     json_free(c);
     free(span);
+}
+
+/* wait.idleTimeout (omp 71a3ccb70f): -1 `ladder` (the default, and anything malformed), 0 `none`, else a positive
+ * duration such as `90s`, `30m`, `1h30m` in ms */
+static int64_t wait_idle_timeout(void) {
+    const char *raw = settings_str("wait.idleTimeout", "ladder");
+    char *v = str_trim(raw ? raw : "ladder");
+    for (char *p = v; *p; p++) *p = (char)tolower((unsigned char)*p);
+    int64_t r = -1;
+    if (str_eq(v, "none")) r = 0;
+    else if (*v && !str_eq(v, "ladder")) {
+        /* ^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$ */
+        const char *p = v;
+        int64_t total = 0;
+        bool ok = true;
+        static const char units[] = {'h', 'm', 's'};
+        static const int64_t secs[] = {3600, 60, 1};
+        for (int u = 0; u < 3; u++) {
+            const char *q = p;
+            while (isdigit((unsigned char)*q)) q++;
+            if (q == p || *q != units[u]) continue;
+            if (q - p > 9) ok = false;
+            else total += strtoll(p, NULL, 10) * secs[u];
+            p = q + 1;
+        }
+        if (ok && !*p && total > 0) r = total * 1000;
+    }
+    free(v);
+    return r;
 }
 
 static void wait_emit_progress(tool_ctx_t *ctx, jobs_t *jobs) {
@@ -2041,10 +2071,14 @@ static int wait_run(agent_tool_t *self, tool_ctx_t *ctx, tool_env_t *env, tool_r
     bool streak = idle && mono_ms() - idle_ended < WAIT_LADDER_RESET_MS;
     int64_t streak_ms = streak ? idle_waited : 0;
     bool reply_wait = !running && !service_running;
-    /* the top window for a back-to-back wait, and for the interactive session's job waits */
+    /* #idleSpan: a job or service wait follows wait.idleTimeout (one fixed window, or none: only news ends it); a reply
+     * wait always takes the ladder. On the ladder, the top window serves a back-to-back wait and the interactive
+     * session's job waits, stretched to the prompt-cache lifetime for job and reply waits alike (omp c0c8f04560) */
+    int64_t idle_to = reply_wait ? -1 : wait_idle_timeout();
+    bool no_window = idle_to == 0;
     bool top = streak || (out_tui_transcript(env) && running > 0);
-    int64_t top_ms = reply_wait ? agent_wait_top_ms(env) : WAIT_TOP_MS;
-    int64_t span_ms = top ? top_ms : WAIT_LADDER_MS[0];
+    int64_t top_ms = idle_to > 0 ? idle_to : agent_wait_top_ms(env);
+    int64_t span_ms = idle_to > 0 ? idle_to : top ? top_ms : WAIT_LADDER_MS[0];
     /* a wait only these subagents' results can end blocks the caller on them; a bash job or service is another way out */
     strvec_t watched = {0};
     if (running && !service_running) {
@@ -2065,7 +2099,7 @@ static int wait_run(agent_tool_t *self, tool_ctx_t *ctx, tool_env_t *env, tool_r
     strvec_free(&watched);
     agents_replies_free(&replies);
     agents_replies_t no_reply = {0};
-    int64_t t0 = mono_ms(), deadline = t0 + span_ms, next_progress = t0;
+    int64_t t0 = mono_ms(), deadline = no_window ? INT64_MAX : t0 + span_ms, next_progress = t0;
     wait_wake_t wake;
     volatile sig_atomic_t *cancel = ctx ? ctx->cancel : NULL;
     bool handed = false;
@@ -2111,7 +2145,7 @@ static int wait_run(agent_tool_t *self, tool_ctx_t *ctx, tool_env_t *env, tool_r
             wait_emit_progress(ctx, jobs);
             next_progress = now + WAIT_PROGRESS_INTERVAL_MS;
         }
-        int64_t nap = MIN(100, deadline - now);
+        int64_t nap = no_window ? 100 : MIN(100, deadline - now);
         if (jobs && (running || service_running)) jobs_wait_any_ex(jobs, cancel, nap, true);
         else sleep_ms(nap);
     }
@@ -2174,9 +2208,13 @@ static int wait_run(agent_tool_t *self, tool_ctx_t *ctx, tool_env_t *env, tool_r
 
 agent_tool_t *tool_wait_new(tool_env_t *env) {
     json_t *dctx = json_obj();
+    int64_t idle_to = wait_idle_timeout();
     json_set_bool(dctx, "endTurn", out_tui_transcript(env)); /* the top-level interactive session ends its turn instead */
     json_set_bool(dctx, "subagent", env->subagent_depth > 0);
-    json_set(dctx, "longest", json_str_own(usage_fmt_duration((double)WAIT_TOP_MS)));
+    /* one wording per wait.idleTimeout mode (omp 71a3ccb70f), rendered when the tool is built */
+    json_set_bool(dctx, "ladder", idle_to < 0);
+    json_set_bool(dctx, "untilNews", idle_to == 0);
+    json_set(dctx, "longest", json_str_own(usage_fmt_duration((double)(idle_to > 0 ? idle_to : WAIT_TOP_MS))));
     char *desc = tool_prompt("wait", dctx);
     json_free(dctx);
     json_t *s = json_parse_str("{\"type\":\"object\",\"properties\":{},\"additionalProperties\":false}");
