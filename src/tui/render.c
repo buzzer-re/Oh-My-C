@@ -171,6 +171,8 @@ struct tui {
         int rows, total;   /* the last frame's window rows and transcript rows */
         strvec_t screen;   /* the composed screen last written */
         strvec_t frame;    /* the last logical frame (transcript + dock), for the exit transcript */
+        VEC(int) prompts;  /* this frame's user-prompt block starts (tui_mark_prompt) */
+        VEC(int) shown;    /* the last fullscreen frame's prompt starts */
         bool repaint;      /* the next frame rewrites every row */
     } fs;
     bool at_bottom;   /* a frame of this display at this size reached the screen's last row */
@@ -1272,6 +1274,8 @@ static void fs_paint(tui_t *t, strvec_t *lines, int width, int height) {
     for (int i = dock + skip; i < nn; i++) strvec_push(&screen, lines->v[i]);
     t->fs.rows = room;
     t->fs.total = total;
+    t->fs.shown.n = 0;
+    for (size_t i = 0; i < t->fs.prompts.n; i++) vec_push(&t->fs.shown, t->fs.prompts.v[i]);
     if (t->overlays.n) composite_overlays(t, &screen, width, height);
     cursor_pos_t cp = extract_cursor(&screen, height);
     normalize_lines(&screen, width);
@@ -1368,6 +1372,20 @@ bool tui_fullscreen_scroll(tui_t *t, int kind, int n) {
     case TUI_FS_HALF: next = cur + n * MAX(1, room / 2); break;
     case TUI_FS_LINE: next = cur + n; break;
     case TUI_FS_TOP: next = 0; break;
+    case TUI_FS_PROMPT: { /* the previous / next user prompt's first row (omp scroll previous-prompt / next-prompt) */
+        int found = -1;
+        for (size_t i = 0; i < t->fs.shown.n; i++) {
+            int p = t->fs.shown.v[i];
+            if (n < 0 && p < cur) found = p;
+            if (n > 0 && p > cur) {
+                found = p;
+                break;
+            }
+        }
+        if (found < 0) return true;
+        next = found;
+        break;
+    }
     case TUI_FS_END: next = max_top; break;
     default: return false;
     }
@@ -1387,6 +1405,7 @@ static void do_render(tui_t *t) {
     if (t->resize_inplace && !t->alt) return;
     t->hold = INT_MAX;
     t->dock = -1;
+    t->fs.prompts.n = 0;
     tui_component_render(&t->root->base, width, &lines);
     if (t->fs.on && !t->alt) {
         fs_paint(t, &lines, width, height);
@@ -1622,6 +1641,10 @@ void tui_request_render(tui_t *t) {
     t->render_pending = true;
     pthread_mutex_unlock(&t->mu);
     if (!was && !on_ui_thread(t)) wake(t);
+}
+
+void tui_mark_prompt(tui_t *t, size_t row) {
+    if (t && t->fs.on) vec_push(&t->fs.prompts, (int)row);
 }
 
 void tui_mark_dock(tui_t *t, size_t row) {

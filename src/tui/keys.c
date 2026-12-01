@@ -892,12 +892,14 @@ static const struct {
     {"app.clipboard.pasteTextRaw", {"ctrl+shift+v", "alt+shift+v"}},
     {"app.clipboard.copyLine", {"alt+shift+l"}},
     {"app.clipboard.copyPrompt", {"alt+shift+c"}},
-    /* fullscreen screen mode only (tui.screen); inline, these keys reach the editor. omp's prompt navigation, search
-     * and selection actions are not ported */
+    /* fullscreen screen mode only (tui.screen); inline, these keys reach the editor. omp's search and selection
+     * actions are not ported */
     {"app.transcript.pageUp", {"pageup"}},
     {"app.transcript.pageDown", {"pagedown"}},
     {"app.transcript.halfPageUp", {NULL}},
     {"app.transcript.halfPageDown", {NULL}},
+    {"app.transcript.previousPrompt", {"alt+pageup"}},
+    {"app.transcript.nextPrompt", {"alt+pagedown"}},
     {"app.transcript.lineUp", {"ctrl+shift+up", "ctrl+up"}},
     {"app.transcript.lineDown", {"ctrl+shift+down", "ctrl+down"}},
     {"app.transcript.top", {"ctrl+home"}},

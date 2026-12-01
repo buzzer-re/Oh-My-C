@@ -190,7 +190,9 @@ bool tui_fullscreen(const tui_t *t);
 int tui_main_width(const tui_t *t, int width);
 /* Scroll the fullscreen window by `n` pages / half pages / lines (negative: up), to the top or to the end (following
  * new output). False when no window is on screen (inline, a page up): the key goes elsewhere. */
-enum { TUI_FS_PAGE, TUI_FS_HALF, TUI_FS_LINE, TUI_FS_TOP, TUI_FS_END };
+enum { TUI_FS_PAGE, TUI_FS_HALF, TUI_FS_LINE, TUI_FS_TOP, TUI_FS_END, TUI_FS_PROMPT /* n: -1 previous, 1 next */ };
+/* Called while rendering: a user prompt's block starts at frame row `row` (fullscreen prompt navigation). */
+void tui_mark_prompt(tui_t *t, size_t row);
 bool tui_fullscreen_scroll(tui_t *t, int kind, int n);
 /* A full render that replays the transcript (a compaction) and keeps a dock that had reached the screen bottom there,
  * blank rows above it while the frame is shorter than the screen (omp replayHistory({preserveDock: true})). */

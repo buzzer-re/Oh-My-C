@@ -1396,6 +1396,8 @@ static void held_render(tui_component_t *c, int width, strvec_t *out) {
 static const tui_component_vt HELD_VT = {"held", held_render, NULL, NULL, NULL};
 
 static void dock_mark_render(tui_component_t *c, int width, strvec_t *out) { tui_mark_dock(c->tui, out->n); }
+static void prompt_mark_render(tui_component_t *c, int width, strvec_t *out) { tui_mark_prompt(c->tui, out->n); }
+static const tui_component_vt PROMPTMARK_VT = {"promptmark", prompt_mark_render, NULL, NULL, NULL};
 static const tui_component_vt DOCKMARK_VT = {"dockmark", dock_mark_render, NULL, NULL, NULL};
 
 /* a compaction's replay keeps a dock that reached the screen bottom there, blank rows above it; a plain display reset
@@ -1473,6 +1475,11 @@ static void test_renderer_fullscreen(void) {
     for (int i = 0; i < 25; i++) {
         char buf[32];
         snprintf(buf, sizeof buf, "row %d", i);
+        if (i == 5) {
+            tui_component_t *pm = xcalloc(1, sizeof *pm);
+            tui_component_init(pm, &PROMPTMARK_VT);
+            tui_container_add(tui_root(t), pm);
+        }
         tui_container_add(tui_root(t), &tui_text_new(buf, 0, 0)->base);
     }
     tui_component_t *mark = xcalloc(1, sizeof *mark);
@@ -1498,6 +1505,11 @@ static void test_renderer_fullscreen(void) {
     vt_render(&v, t, pfd[0]);
     top = vt_row(v.screen[0]);
     CHECK(str_starts(top, "row 16"));
+    free(top);
+    CHECK(tui_fullscreen_scroll(t, TUI_FS_PROMPT, -1)); /* the previous user prompt */
+    vt_render(&v, t, pfd[0]);
+    top = vt_row(v.screen[0]);
+    CHECK(str_starts(top, "row 5"));
     free(top);
     tui_set_fullscreen(t, false, true, true);
     o = drain_fd(pfd[0]);

@@ -3550,6 +3550,8 @@ static bool fullscreen_key(ui_t *u, const tui_key_t *k) {
     if (tui_kb(k, "app.transcript.pageDown")) return tui_fullscreen_scroll(t, TUI_FS_PAGE, 1);
     if (tui_kb(k, "app.transcript.halfPageUp")) return tui_fullscreen_scroll(t, TUI_FS_HALF, -1);
     if (tui_kb(k, "app.transcript.halfPageDown")) return tui_fullscreen_scroll(t, TUI_FS_HALF, 1);
+    if (tui_kb(k, "app.transcript.previousPrompt")) return tui_fullscreen_scroll(t, TUI_FS_PROMPT, -1);
+    if (tui_kb(k, "app.transcript.nextPrompt")) return tui_fullscreen_scroll(t, TUI_FS_PROMPT, 1);
     if (tui_kb(k, "app.transcript.lineUp")) return tui_fullscreen_scroll(t, TUI_FS_LINE, -1);
     if (tui_kb(k, "app.transcript.lineDown")) return tui_fullscreen_scroll(t, TUI_FS_LINE, 1);
     if (tui_kb(k, "app.transcript.top")) return tui_fullscreen_scroll(t, TUI_FS_TOP, 0);
