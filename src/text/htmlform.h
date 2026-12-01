@@ -16,7 +16,7 @@
 
 /* ---------- model (parse.ts) ---------- */
 
-typedef enum { HF_PLAIN = 0, HF_CODE, HF_STRONG, HF_EM } hf_style_t;
+typedef enum { HF_PLAIN = 0, HF_CODE, HF_STRONG, HF_EM, HF_MARK } hf_style_t;
 
 typedef struct {
     char *text; /* "\n" inside is a hard break (`<br>`) */

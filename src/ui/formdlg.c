@@ -232,6 +232,10 @@ static char *style_line(const hf_spans_t *line, base_t base) {
             char *x = base_apply(base, t);
             s = tui_italic(x);
             free(x);
+        } else if (line->v[i].style == HF_MARK) { /* <mark>: the base color inverted */
+            char *x = base_apply(base, t);
+            s = xasprintf("\x1b[7m%s\x1b[27m", x);
+            free(x);
         } else s = base_apply(base, t);
         sb_append(&out, s);
         free(s);
@@ -1416,12 +1420,15 @@ static void text_field_lines(fd_t *v, const hf_field_t *f, bool focused, int wid
             ed->base.tui = v->base.tui;
             tui_component_render(&ed->base, inner, &rows);
         } else if (*value) {
+            /* the rows the editor would lay out: each line word-wrapped to the box, not cut (omp 41fc305ec5) */
             char *s = sanitize(value);
             strvec_t ls = str_split(s, "\n");
             for (size_t i = 0; i < ls.n; i++) {
-                char *t = trunc_to(ls.v[i], inner);
-                strvec_push_own(&rows, fg(TUI_TC_TOOL_OUTPUT, t));
-                free(t);
+                strvec_t w = {0};
+                tui_wrap_text_with_ansi(ls.v[i], inner, &w);
+                if (!w.n) strvec_push(&w, "");
+                for (size_t k = 0; k < w.n; k++) strvec_push_own(&rows, fg(TUI_TC_TOOL_OUTPUT, w.v[k]));
+                strvec_free(&w);
             }
             strvec_free(&ls);
             free(s);

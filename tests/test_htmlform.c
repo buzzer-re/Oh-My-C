@@ -67,6 +67,17 @@ static void test_parse(void) {
     }
     hf_form_free(f);
 
+    { /* <mark> keeps its own span style (omp 3c06c24c12) */
+        hf_form_t *m = hf_parse("<form><p>see <mark>this</mark> word</p><input name=x></form>");
+        bool found = false;
+        for (size_t i = 0; i < m->sections.n; i++)
+            for (size_t b = 0; b < m->sections.v[i].blocks.n; b++) {
+                const hf_spans_t *sp = &m->sections.v[i].blocks.v[b].spans;
+                for (size_t k = 0; k < sp->n; k++) found |= sp->v[k].style == HF_MARK && !strcmp(sp->v[k].text, "this");
+            }
+        CHECK(found, "mark span");
+        hf_form_free(m);
+    }
     /* a <p> right before a group is its question; an own "Other" option suppresses the added one */
     f = hf_parse("<form><p>Which  <b>store</b>?</p><label><input type=checkbox name=s value=a>A</label>"
                  "<label><input type=checkbox name=s value=o>Other: tell</label>"
