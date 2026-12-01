@@ -191,6 +191,19 @@ int tui_main_width(const tui_t *t, int width);
 /* Scroll the fullscreen window by `n` pages / half pages / lines (negative: up), to the top or to the end (following
  * new output). False when no window is on screen (inline, a page up): the key goes elsewhere. */
 enum { TUI_FS_PAGE, TUI_FS_HALF, TUI_FS_LINE, TUI_FS_TOP, TUI_FS_END, TUI_FS_PROMPT /* n: -1 previous, 1 next */ };
+/* the fullscreen transcript pointer (omp transcript-pointer.ts): drag selection (double-click word, triple-click line),
+ * copy on release (`copy_on_select`, through `copy`, OSC 52 when NULL), scrollbar drags and clicks, the indicator
+ * click, wheel scrolling (`wheel` gives the rows per report) */
+void tui_set_fullscreen_pointer(tui_t *t, bool copy_on_select, int (*wheel)(int direction), void (*copy)(void *ud, const char *text),
+                                void *ud);
+bool tui_fullscreen_mouse(tui_t *t, const tui_key_t *k);   /* an SGR mouse report; true when the transcript took it */
+bool tui_fullscreen_copy_selection(tui_t *t);              /* app.transcript.copySelection */
+bool tui_fullscreen_select(tui_t *t, int motion);          /* app.transcript.select*: FSV_* of tui/fsview.h */
+void tui_fullscreen_blur(tui_t *t);                        /* focus lost: no drag waits for its release */
+/* the find bar (omp transcript-search.ts, app.transcript.search): opens over the dock; while open it takes every key */
+bool tui_fullscreen_search(tui_t *t);
+bool tui_fullscreen_search_open(const tui_t *t);
+bool tui_fullscreen_search_key(tui_t *t, const tui_key_t *k);
 /* Called while rendering: a user prompt's block starts at frame row `row` (fullscreen prompt navigation). */
 void tui_mark_prompt(tui_t *t, size_t row);
 bool tui_fullscreen_scroll(tui_t *t, int kind, int n);

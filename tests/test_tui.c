@@ -16,6 +16,7 @@
 #include "tui/color.h"
 #include "tui/symbols.h"
 #include "tui/mention.h"
+#include "tui/fsview.h"
 
 #include <fcntl.h>
 #include <unistd.h>
@@ -2515,6 +2516,77 @@ static void test_mentions(void) {
     free(g), free(l);
 }
 
+/* ---------- the fullscreen pointer and find bar (tui/fsview.c) ---------- */
+
+static char *g_copied;
+static int g_scrolled_to = -1;
+static void fsh_copy_t(void *ud, const char *text) {
+    free(g_copied);
+    g_copied = xstrdup(text);
+}
+static void fsh_scroll_to_t(void *ud, int top) { g_scrolled_to = top; }
+
+static void test_fsview(void) {
+    tui_fsview_host_t h = {0};
+    h.copy = fsh_copy_t;
+    h.scroll_to = fsh_scroll_to_t;
+    tui_fsview_t *v = fsv_new(&h);
+    strvec_t doc = {0};
+    strvec_push(&doc, " see src/tui/render.c now");
+    strvec_push(&doc, "");
+    strvec_push(&doc, "\x1b[31m second\x1b[0m row");
+    for (int i = 0; i < 20; i++) strvec_push(&doc, "filler");
+    fsv_window(v, &doc, (int)doc.n, 0, 10, 10, 40, true, true);
+    /* double-click a path word: the joiners keep it whole */
+    fsv_mouse(v, 0, 8, 0, false, true);
+    fsv_mouse(v, 0, 8, 0, true, true);
+    fsv_mouse(v, 0, 8, 0, false, true);
+    fsv_mouse(v, 0, 8, 0, true, true);
+    CHECK_STR(g_copied, "src/tui/render.c");
+    /* drag across rows: middle rows whole, ends cut, each trimmed */
+    fsv_reset(v);
+    fsv_mouse(v, 0, 5, 0, false, true);
+    fsv_mouse(v, 32, 4, 2, false, true);
+    fsv_mouse(v, 0, 4, 2, true, true);
+    CHECK_STR(g_copied, "src/tui/render.c now\n\n seco"); /* the cell under the pointer is in */
+    strvec_t win = {0};
+    for (int i = 0; i < 10; i++) strvec_push(&win, doc.v[i]);
+    fsv_paint(v, &win);
+    CHECK(strstr(win.v[0], "\x1b[7m") != NULL && strstr(win.v[2], "\x1b[7m") != NULL);
+    char *lane = tui_strip_ansi(win.v[5]);
+    CHECK(str_ends(lane, "\xe2\x94\x82") || str_ends(lane, "\xe2\x94\x83"));
+    free(lane);
+    strvec_free(&win);
+    /* a scrollbar click below the thumb scrolls there */
+    fsv_reset(v);
+    fsv_mouse(v, 0, 40, 9, false, true);
+    CHECK(g_scrolled_to > 0);
+    fsv_mouse(v, 0, 40, 9, true, true);
+    /* find: words joined by whitespace runs, case-insensitive, across rows */
+    fsv_search_begin(v, -1);
+    CHECK(fsv_search_open(v));
+    tui_key_t k[16];
+    size_t n = tui_keys_decode_all("ROW", 3, k, 16);
+    int top = 0;
+    for (size_t i = 0; i < n; i++) fsv_search_key(v, &k[i], &top), tui_key_free(&k[i]);
+    int t2 = fsv_search_reveal(v, &doc, (int)doc.n, -1, 10);
+    (void)t2;
+    char *bar = fsv_search_bar(v, 60, 10), *pb = tui_strip_ansi(bar);
+    CHECK(str_starts(pb, "Find: ROW") && strstr(pb, "1/1"));
+    free(bar), free(pb);
+    char *hl = fsv_search_highlight(v, 2, doc.v[2]);
+    CHECK(strstr(hl, "\x1b[7mrow\x1b[27m") != NULL);
+    free(hl);
+    n = tui_keys_decode_all("\x1b", 1, k, 16);
+    CHECK(n == 1 && fsv_search_key(v, &k[0], &top) == 2 && top == -1);
+    tui_key_free(&k[0]);
+    CHECK(!fsv_search_open(v));
+    fsv_free(v);
+    strvec_free(&doc);
+    free(g_copied);
+    g_copied = NULL;
+}
+
 int main(void) {
     test_emoji_forms();
     test_markdown_look();
@@ -2528,6 +2600,7 @@ int main(void) {
     test_keys();
     test_wp6_editor();
     test_mentions();
+    test_fsview();
     test_app_keybindings();
     test_kill_ring_jump();
     test_ansi();

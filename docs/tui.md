@@ -107,8 +107,19 @@ completion list is open, and the mouse wheel does with `tui.fullscreenMouse` (`t
 TranscriptWheel's velocity curve). `tui.scrollbar` reserves the right column (the transcript lays out one cell
 narrower, `tui_main_width`) for a dim `│` track and a muted `┃` thumb on overflow; without it the last window row reads
 `↓ N lines below` while rows hide below. Pages borrow the same alternate screen; on exit the last frame is written to
-the normal screen unless `tui.exitTranscript` is off. Not ported: drag/word/line selection and `tui.copyOnSelect`,
-transcript search, scrollbar dragging, keeping the reading position across a width rewrap.
+the normal screen unless `tui.exitTranscript` is off. The pointer (`tui/fsview.c`, omp transcript-pointer.ts; mouse
+in drag mode, DEC 1002, unless `tui.mouse` asks for any motion; `tui.fullscreenMouse` off leaves the mouse to the
+terminal): a left drag selects cells (inverse), a double click a word (Intl word segments joined by `/-+\~_.`), a
+triple click a row; the selection keeps its endpoints while the window scrolls (dragging at the top or bottom edge
+scrolls it every 50 ms) and drops when a row's text changes under it; release copies it with `tui.copyOnSelect`
+(OSC 52), `app.transcript.copySelection` (Alt+C, Ctrl+Shift+C, Super+C) copies it, the unbound `app.transcript.select*`
+motions move its free end. A press on the scrollbar grabs the thumb (accent `█` while held; a press off it jumps
+there), a press on the `↓ N lines below` row follows the tail again. `app.transcript.search` (Alt+/) opens the find bar
+in the dock's place (`Find: ` field, `n/m` / `No matches`, `enter next · ctrl+enter keep · escape cancel`, `↑ ↓`
+buttons): words match case-insensitively with any whitespace run between them, across rows; the current match is
+inverse, the others underlined; Enter / Down / Ctrl+G next, Shift+Enter / Up / Ctrl+Shift+G previous, PgUp/PgDn and the
+wheel browse, Ctrl+Enter keeps the match's position, Esc / Ctrl+C restore the window. Not ported: keeping the reading
+position across a width rewrap.
 
 Fullscreen pages (`/settings`, `/resume`, the Models hub, `/hotkeys`, the setup wizard, the BTW
 history, plan review) borrow the alternate screen through `tui_alt_screen(tui, on)`: the normal screen's frame is

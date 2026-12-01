@@ -178,6 +178,9 @@ void tui_term_leave_raw(tui_term_t *t) {
     if (g_tty_fd == t->in_fd) g_tty_fd = -1;
 }
 
+static const char *mouse_on_seq(const tui_term_t *t) { return t->mouse_drag ? "\x1b[?1002h\x1b[?1006h" : TUI_MOUSE_ON; }
+static const char *mouse_off_seq(const tui_term_t *t) { return t->mouse_drag ? "\x1b[?1006l\x1b[?1002l" : TUI_MOUSE_OFF; }
+
 void tui_term_start(tui_term_t *t) {
     if (t->started) return;
     tui_term_enter_raw(t);
@@ -196,15 +199,21 @@ void tui_term_start(tui_term_t *t) {
         t->kitty_queried = true;
     }
     tui_term_cursor_show(t, false);
-    if (t->mouse_capture && t->is_tty) tui_term_puts(t, TUI_MOUSE_ON);
+    if (t->mouse_capture && t->is_tty) tui_term_puts(t, mouse_on_seq(t));
     tui_term_flush(t);
 }
 
-void tui_term_set_mouse_capture(tui_term_t *t, bool on) {
-    if (t->mouse_capture == on) return;
+void tui_term_set_mouse_capture(tui_term_t *t, bool on) { tui_term_set_mouse_mode(t, on ? 2 : 0); }
+
+void tui_term_set_mouse_mode(tui_term_t *t, int mode) {
+    bool on = mode != 0, drag = mode == 1;
+    if (t->mouse_capture == on && (!on || t->mouse_drag == drag)) return;
+    bool live = t->started && t->is_tty;
+    if (live && t->mouse_capture) tui_term_puts(t, mouse_off_seq(t));
     t->mouse_capture = on;
-    if (!t->started || !t->is_tty) return;
-    tui_term_puts(t, on ? TUI_MOUSE_ON : TUI_MOUSE_OFF);
+    t->mouse_drag = drag;
+    if (!live) return;
+    if (on) tui_term_puts(t, mouse_on_seq(t));
     tui_term_flush(t);
 }
 
@@ -225,7 +234,7 @@ void tui_term_stop(tui_term_t *t) {
 #endif
     tui_term_bracketed_paste(t, false);
     if (t->focus_events) tui_term_focus_events(t, false);
-    if (t->mouse_capture && t->is_tty) tui_term_puts(t, TUI_MOUSE_OFF);
+    if (t->mouse_capture && t->is_tty) tui_term_puts(t, mouse_off_seq(t));
     extern bool g_inband;
     if (g_inband) {
         tui_term_puts(t, "\x1b[?2048l");

@@ -8,6 +8,7 @@
 #include "tui/notify.h"
 #include "ui/ui.h"
 #include "tui/mention.h"
+#include "tui/fsview.h"
 #include "coding/migrate.h"
 #include "coding/goal.h"
 #include "coding/memory.h"
@@ -3806,18 +3807,28 @@ static int wheel_lines(int direction) {
     return lines;
 }
 
-/* tui.screen: fullscreen: the transcript window's keys (app.transcript.*) and wheel; inline they reach the editor */
+/* tui.screen: fullscreen: the transcript window's keys (app.transcript.*), the find bar, and the pointer (wheel,
+ * selection, scrollbar); inline they reach the editor */
 static bool fullscreen_key(ui_t *u, const tui_key_t *k) {
     tui_t *t = u->tui;
     if (!tui_fullscreen(t)) return false;
-    if (k->kind == TUI_KEY_MOUSE) {
-        int b, x, y;
-        char fin = 0;
-        if (!k->text || sscanf(k->text, "\x1b[<%d;%d;%d%c", &b, &x, &y, &fin) != 4 || !(b & 64) || (b & 32)) return false;
-        int dir = (b & 1) ? 1 : -1;
-        return tui_fullscreen_scroll(t, TUI_FS_LINE, dir * wheel_lines(dir));
+    if (tui_fullscreen_search_key(t, k)) return true; /* the open find bar takes every key */
+    if (k->kind == TUI_KEY_FOCUS_OUT) tui_fullscreen_blur(t);
+    if (k->kind == TUI_KEY_MOUSE) return tui_fullscreen_mouse(t, k);
+    if (tui_editor_autocomplete_open(u->editor)) return false; /* the completion list keeps its own paging */
+    if (tui_kb(k, "tui.input.submit")) { /* a submitted prompt brings the transcript back to its live end */
+        tui_fullscreen_scroll(t, TUI_FS_END, 0);
+        return false;
     }
-    if (u->editor->ac_list) return false; /* the completion list keeps its own paging */
+    if (tui_kb(k, "app.transcript.search")) return tui_fullscreen_search(t);
+    if (tui_kb(k, "app.transcript.copySelection") && tui_fullscreen_copy_selection(t)) return true;
+    static const struct {
+        const char *action;
+        int motion;
+    } SEL[] = {{"app.transcript.selectLeft", FSV_LEFT},          {"app.transcript.selectRight", FSV_RIGHT},
+               {"app.transcript.selectUp", FSV_UP},              {"app.transcript.selectDown", FSV_DOWN},
+               {"app.transcript.selectLineStart", FSV_LINE_START}, {"app.transcript.selectLineEnd", FSV_LINE_END},
+               {"app.transcript.clearSelection", FSV_CLEAR}};
     if (tui_kb(k, "app.transcript.pageUp")) return tui_fullscreen_scroll(t, TUI_FS_PAGE, -1);
     if (tui_kb(k, "app.transcript.pageDown")) return tui_fullscreen_scroll(t, TUI_FS_PAGE, 1);
     if (tui_kb(k, "app.transcript.halfPageUp")) return tui_fullscreen_scroll(t, TUI_FS_HALF, -1);
@@ -3828,15 +3839,27 @@ static bool fullscreen_key(ui_t *u, const tui_key_t *k) {
     if (tui_kb(k, "app.transcript.lineDown")) return tui_fullscreen_scroll(t, TUI_FS_LINE, 1);
     if (tui_kb(k, "app.transcript.top")) return tui_fullscreen_scroll(t, TUI_FS_TOP, 0);
     if (tui_kb(k, "app.transcript.bottom")) return tui_fullscreen_scroll(t, TUI_FS_END, 0);
+    for (size_t i = 0; i < ARRAY_LEN(SEL); i++)
+        if (tui_kb(k, SEL[i].action)) return tui_fullscreen_select(t, SEL[i].motion);
     return false;
+}
+
+/* copySelection: the clipboard the terminal reaches (OSC 52) */
+static void copy_selection_cb(void *ud, const char *text) {
+    ui_t *u = ud;
+    tui_term_copy_osc52(tui_term(u->tui), text, strlen(text));
 }
 
 /* apply tui.screen and its fullscreen options (startup and /settings) */
 void ui_apply_screen_mode(ui_t *u) {
     bool fs = str_eq(settings_str("tui.screen", "inline"), "fullscreen");
     tui_set_fullscreen(u->tui, fs, settings_bool("tui.scrollbar", true), settings_bool("tui.exitTranscript", true));
-    /* the wheel and scrollbar need mouse reports; tui.mouse keeps them inline */
-    tui_term_set_mouse_capture(tui_term(u->tui), (fs && settings_bool("tui.fullscreenMouse", true)) || settings_bool("tui.mouse", false));
+    /* shell.ts: fullscreen owns button drags (any motion when tui.mouse asks for it), tui.fullscreenMouse off leaves
+     * the mouse to the terminal; inline, tui.mouse */
+    bool inline_any = settings_bool("tui.mouse", false);
+    int mode = !fs ? (inline_any ? 2 : 0) : !settings_bool("tui.fullscreenMouse", true) ? 0 : inline_any ? 2 : 1;
+    tui_term_set_mouse_mode(tui_term(u->tui), mode);
+    tui_set_fullscreen_pointer(u->tui, settings_bool("tui.copyOnSelect", true), wheel_lines, copy_selection_cb, u);
 }
 
 static bool key_hook(tui_t *t, const tui_key_t *k, void *ud) {
