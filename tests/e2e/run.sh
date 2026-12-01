@@ -335,6 +335,9 @@ for mode in off capped backoff; do
 done
 "$B" --model mock/mock-1 --no-session -p 'call:task:{}' >/dev/null 2>&1 </dev/null
 check "task shape"     'Missing `tasks`. Provide a `tasks` array (one subagent per item) with a shared `context`.'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
+# a task result names the model that served it (omp 2f908adfab)
+: > "$T/req.jsonl"; timeout 60 "$B" --model mock/mock-1 --no-session -p 'calls:[["task",{"context":"c","tasks":[{"task":"say:done"}]}],["wait",{}]]' </dev/null >/dev/null 2>&1
+check "task result model" 'status=\"completed\" model=\"mock/mock-1\" duration='  cat "$T/req.jsonl"
 # task.steps: items take ordered steps; each prompt goes out once the previous one was delivered, earlier reports reach
 # the spawner as progress notes (omp 02e8cb9939)
 mkdir -p "$T/steps" && cp "$T/agent/models.yml" "$T/steps/" && printf 'task:\n  steps: true\n' > "$T/steps/config.yml"

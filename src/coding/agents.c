@@ -865,12 +865,16 @@ static char *fmt_duration(int64_t ms) {
 #define INLINE_OUTPUT_CHARS 7500
 #define PREVIEW_CHARS 5000
 
-static char *render_summary(const char *id, const char *agent, const char *status, int64_t dur_ms, const char *output,
-                            const char *error, bool aborted) {
+/* the model that served the run (`model`, `fallback` when a retry fallback took over from the configured one: omp
+ * 2f908adfab) */
+static char *render_summary_ex(const char *id, const char *agent, const char *status, int64_t dur_ms, const char *output,
+                               const char *error, bool aborted, const char *model, bool fallback) {
     json_t *c = json_obj();
     json_set_str(c, "id", id);
     json_set_str(c, "agentName", agent);
     json_set_str(c, "status", status);
+    if (model && *model) json_set_str(c, "model", model);
+    json_set_bool(c, "fallback", fallback);
     char *d = fmt_duration(dur_ms);
     json_set_str(c, "duration", d);
     free(d);
@@ -911,6 +915,18 @@ static char *render_summary(const char *id, const char *agent, const char *statu
     char *t = str_trim(s);
     free(s);
     return t;
+}
+
+static char *render_summary(const char *id, const char *agent, const char *status, int64_t dur_ms, const char *output,
+                            const char *error, bool aborted) {
+    return render_summary_ex(id, agent, status, dur_ms, output, error, aborted, NULL, false);
+}
+
+/* the serving model of a finished run: the child's current model, a fallback when it is not the one the run began on */
+static char *serving_model(const aref_t *r, const app_t *child, bool *fallback) {
+    char *m = child && child->model ? xasprintf("%s/%s", child->model->provider, child->model->id) : r->model ? xstrdup(r->model) : NULL;
+    *fallback = m && r->model && strcmp(m, r->model) != 0;
+    return m;
 }
 
 static char *follow_up_hint(const char *id, bool aborted) {
@@ -1134,7 +1150,10 @@ static char *task_body_run(bgjob_t *job, void *ud, bool *failed) {
     strvec_free(&peers);
     const char *status = aborted ? "aborted" : error ? "failed" : "completed";
     *failed = aborted || error;
-    char *sum = render_summary(r->id, sp->agent, status, mono_ms() - t0, text, error, aborted);
+    bool fb = false;
+    char *served = serving_model(r, child, &fb);
+    char *sum = render_summary_ex(r->id, sp->agent, status, mono_ms() - t0, text, error, aborted, served, fb);
+    free(served);
     char *hint = follow_up_hint(r->id, aborted);
     char *res = xasprintf("%s\n\n%s", sum, hint);
     free(sum);
@@ -1318,8 +1337,11 @@ static char *wake_body(bgjob_t *job, void *ud, bool *failed) {
     if (w->to_spawner) owed_job_reply(w->ref->id, w->from);
     char *res;
     if (w->to_spawner) {
-        char *sum = render_summary(w->ref->id, w->ref->agent, aborted ? "aborted" : error ? "failed" : "completed", mono_ms() - t0,
-                                   text, error, aborted);
+        bool fb = false;
+        char *served = serving_model(w->ref, w->child, &fb);
+        char *sum = render_summary_ex(w->ref->id, w->ref->agent, aborted ? "aborted" : error ? "failed" : "completed",
+                                      mono_ms() - t0, text, error, aborted, served, fb);
+        free(served);
         char *hint = follow_up_hint(w->ref->id, aborted);
         res = xasprintf("%s\n\n%s", sum, hint);
         free(sum);
