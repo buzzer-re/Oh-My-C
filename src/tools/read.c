@@ -2040,6 +2040,34 @@ static int read_rule(tool_env_t *env, const char *path, tool_result_t *out) {
     return 0;
 }
 
+/* git:// and session:// (GitProtocolHandler / SessionProtocolHandler): virtual Markdown resources through the in-memory
+ * builder; a mutable one (everything but a commit named by its full sha) mints hashline anchors like any mutable text */
+static int read_router_url(tool_env_t *env, const char *path, tool_result_t *out) {
+    bool git = str_starts(path, "git://");
+    char *work = xstrdup(path);
+    selector_t sel;
+    memset(&sel, 0, sizeof sel);
+    strip_sel(work + (git ? 6 : 10), &sel);
+    sel.entity = "resource";
+    sel.resource = sel.builder_details = true;
+    char *content = NULL, *err = NULL, *source = NULL;
+    bool immutable = false;
+    const char *cwd = env->cwd ? env->cwd : ".";
+    int rc = git ? git_url_resolve(cwd, work, &content, &immutable, &err) : session_url_resolve(cwd, work, &content, &source, &err);
+    if (rc != 0) tool_result_error(out, "%s", err ? err : "not found");
+    else {
+        /* buildInMemorySelectorResult: a mutable resource is numbered like a hashline read but has no snapshot to
+         * anchor (no remote-edit mirror); an immutable one is plain text */
+        sel.immutable = immutable;
+        sel.no_anchor = !immutable;
+        read_text(env, work, work, content, strlen(content), &sel, out);
+        virtual_details(out, work, source, "text/markdown");
+    }
+    free(content), free(err), free(source), free(work);
+    vec_free(&sel.ranges);
+    return 0;
+}
+
 static int read_execute_inner(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args, tool_result_t *out) {
     tool_env_t *env = self->ud;
     const char *path = json_get_str(args, "path");
@@ -2058,6 +2086,7 @@ static int read_execute_inner(agent_tool_t *self, tool_ctx_t *ctx, const json_t 
     if (str_starts(path, "pr://") || str_starts(path, "issue://")) return read_github(env, path, out);
     if (str_starts(path, "mr://")) return read_mr(env, path, out);
     if (str_starts(path, "ssh://")) return read_ssh(env, path, out);
+    if (str_starts(path, "git://") || str_starts(path, "session://")) return read_router_url(env, path, out);
     if (str_starts(path, "agent://")) { /* AgentProtocolHandler.locate: a published, current output reads as its file */
         size_t ul = 8 + strcspn(path + 8, ":");
         char *id = xstrndup(path + 8, ul - 8);

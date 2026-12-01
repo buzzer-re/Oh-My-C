@@ -861,8 +861,8 @@ static void push_url_doc(strvec_t *out, const char *name, const char *from, cons
 }
 
 strvec_t internal_url_docs(const sysprompt_url_host_t *h) {
-    /* omp InternalUrlRouter registration order: skill rule memory out agent history artifact local proc cfg
-     * ssh security vault issue/pr mr mcp omp. security/vault have no omc handler. */
+    /* omp InternalUrlRouter registration order: skill rule memory out agent history session artifact local proc cfg
+     * ssh security vault issue/pr mr git mcp omp. security/vault have no omc handler. */
     strvec_t out = {0};
     if (h->skill_uri_access) push_url_doc(&out, "skill", NULL, NULL);
     if (h->rule_count > 0) push_url_doc(&out, "rule", NULL, NULL);
@@ -881,6 +881,7 @@ strvec_t internal_url_docs(const sysprompt_url_host_t *h) {
         }
     }
     push_url_doc(&out, "history", NULL, NULL);
+    push_url_doc(&out, "session", NULL, NULL);
     push_url_doc(&out, "local", NULL, NULL);
     push_url_doc(&out, "proc", NULL, NULL);
     if (h->settings_approval) push_url_doc(&out, "cfg", "omp settings", "omc settings");
@@ -893,6 +894,7 @@ strvec_t internal_url_docs(const sysprompt_url_host_t *h) {
     char *glab = which("glab"); /* mr:// only when the glab CLI is installed */
     if (glab) push_url_doc(&out, "mr", NULL, NULL);
     free(glab);
+    push_url_doc(&out, "git", NULL, NULL);
     push_url_doc(&out, "mcp", NULL, NULL);
     push_url_doc(&out, "omp", "omp://", "omc://");
     return out;

@@ -204,6 +204,8 @@ int session_list_all_titled(session_list_t *out);
 bool session_dir_has_sessions(const char *dir); /* stops at the first valid session */
 bool session_any_sessions(void);                /* any project */
 void session_list_remove(session_list_t *l, size_t i);
+/* sessionDisplayName: the title, else the first message, else `Untitled · <time>` (owned; tools/session_url.c) */
+char *session_info_display_name(const session_info_t *s);
 char *session_resolve(const char *query, const char *cwd); /* id prefix / path -> file path (owned) */
 char *session_recorded_cwd(const char *path);               /* the header's cwd of a session file (owned) or NULL */
 

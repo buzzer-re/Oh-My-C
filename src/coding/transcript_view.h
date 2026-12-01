@@ -30,4 +30,7 @@ char *tv_render_messages(const json_t *messages, const tv_opts_t *o);
  * none). Returns false with *err (owned) on a malformed parameter. */
 bool tv_history_options(const char *query, const char *title, tv_opts_t *o, char **err);
 
+/* the same for a session://<id> URL (sessionViewOptions: session:// error texts) */
+bool tv_session_options(const char *query, const char *title, tv_opts_t *o, char **err);
+
 #endif
