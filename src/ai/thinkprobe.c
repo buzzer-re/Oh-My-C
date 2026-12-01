@@ -78,7 +78,7 @@ static size_t format_batches(const char *api, batch_t out[2]) {
         B(1, B_ANTH2);
         return 2;
     }
-    if (str_eq(api, "google-generative-ai") || str_eq(api, "google-vertex") || str_eq(api, "google-gemini-cli")) {
+    if (str_eq(api, "google-generative-ai") || str_eq(api, "google-vertex")) {
         B(0, B_GOOGLE1);
         B(1, B_GOOGLE2);
         return 2;

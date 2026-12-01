@@ -114,7 +114,7 @@ static bool append_only(const char *setting, const ai_model_t *m) {
     if (str_eq(setting, "off")) return false;
     if (!m) return false;
     static const char *const PREFER[] = {"deepseek", "ollama", "ollama-cloud", "lm-studio", "llama.cpp",
-                                         "google-antigravity", "google", "google-vertex"};
+                                         "google", "google-vertex"};
     for (size_t i = 0; i < ARRAY_LEN(PREFER); i++)
         if (str_eq(m->provider, PREFER[i])) return true;
     if (str_starts(m->provider, "xiaomi") || (m->base_url && strstr(m->base_url, "xiaomimimo.com"))) return true;

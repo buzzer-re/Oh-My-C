@@ -11,11 +11,16 @@
 #include <math.h>
 
 static const char *provider_base_url(const char *provider) {
+    /* the first chat row leads: a judge row may live on its own endpoint (OpenCode Go's Jev judge on
+     * /inference/systemone serves no /v1/usage, omp d969377c91); judge-only providers resolve through their judges */
+    const char *fallback = NULL;
     for (size_t i = 0; i < catalog_count(); i++) {
         const ai_model_t *m = catalog_at(i);
-        if (str_eq(m->provider, provider) && m->base_url && *m->base_url) return m->base_url;
+        if (!str_eq(m->provider, provider) || !m->base_url || !*m->base_url) continue;
+        if (str_eq(catalog_model_kind(m), "chat")) return m->base_url;
+        if (!fallback) fallback = m->base_url;
     }
-    return NULL;
+    return fallback;
 }
 
 /* the stored OAuth account of provider: its credentialId, 0 when none is stored */

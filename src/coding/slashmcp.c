@@ -557,7 +557,7 @@ static void reauth_cmd(const char *rest, slash_rt_t *rt, slash_result_t *res) {
             if (st == MCP_CONNECTED && a->agent && !agent_is_running(a->agent)) {
                 mcp_sync_tools(a->mcp, a->agent);
                 tools_finalize(a->agent, a->opts.tools);
-                app_rebuild_system_prompt(a);
+                app_mcp_surface_changed(a);
                 xdnotice_sync(a, NULL);
             }
         }

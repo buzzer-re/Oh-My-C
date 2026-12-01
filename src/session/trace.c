@@ -325,16 +325,6 @@ static const struct {
     const char *provider, *peers[3];
     const char *aliases[8][2];
 } PRICING_PEERS[] = {
-    {"google-antigravity",
-     {"google", "google-vertex", "anthropic"},
-     {{"gemini-3-pro", "gemini-3-pro-preview"},
-      {"gemini-3.1-pro", "gemini-3.1-pro-preview"},
-      {"claude-opus-4-5", "claude-opus-4-5@20251101"},
-      {"claude-opus-4-6", "claude-opus-4-6@default"},
-      {"claude-sonnet-4-5", "claude-sonnet-4-5@20250929"},
-      {"claude-sonnet-4-6", "claude-sonnet-4-6@default"},
-      {"claude-opus-5-5", "claude-opus-5-5@default"},
-      {"claude-sonnet-5-5", "claude-sonnet-5-5@default"}}},
     {"xai-oauth", {"xai"}, {{"grok-4.20-multi-agent-0309", "grok-4.20-multi-agent-beta-latest"}}},
     {"minimax-code", {"minimax"}, {{"MiniMax-M3.1-Flash-Preview", "MiniMax-M3"}}},
     {"minimax-code-cn", {"minimax-cn", "minimax"}, {{"MiniMax-M3.1-Flash-Preview", "MiniMax-M3"}}},

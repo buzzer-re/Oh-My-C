@@ -88,6 +88,10 @@ void mcp_open_tool_scope(mcp_manager_t *m, const char *scope, const char *seed);
 int mcp_sync_tools(mcp_manager_t *m, agent_t *a);
 /* Server instructions for the system prompt (owned, "" if none). */
 char *mcp_instructions(mcp_manager_t *m);
+/* The connected servers' instructions by server name, in server order (owned; m may be NULL) */
+json_t *mcp_instructions_map(mcp_manager_t *m);
+/* The system prompt's instructions section for such a map (owned, "" when empty) */
+char *mcp_instructions_render(const json_t *by);
 /* Human-readable status lines (owned). */
 char *mcp_status(mcp_manager_t *m);
 size_t mcp_server_count(mcp_manager_t *m);

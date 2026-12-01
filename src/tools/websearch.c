@@ -13,7 +13,6 @@
 #define _GNU_SOURCE
 #include "websearch.h"
 
-#include "ai/google_cca.h"
 #include "ai/provider_openai.h"
 #include "ai/provider_anthropic.h"
 #include "config/auth.h"
@@ -1376,74 +1375,7 @@ static json_t *s_gemini(const ws_params_t *p, ws_err_t *e) {
     int rc;
     char *secret = NULL;
     const char *kind_label;
-    if (str_eq(m->api, "google-gemini-cli")) {
-        kind_label = "Gemini Cloud Code API error";
-        char *cred = auth_get_api_key(m->provider);
-        json_t *cj = cred ? json_parse_str(cred) : NULL;
-        free(cred);
-        const char *token = json_get_str(cj, "token"), *project = json_get_str(cj, "projectId");
-        if (!token || !*token || !project || !*project) {
-            json_free(cj);
-            fail_plain(e, xasprintf("No Gemini OAuth credentials found for selected provider \"%s\".", m->provider));
-            return NULL;
-        }
-        bool antigravity = str_eq(m->provider, "google-antigravity");
-        secret = xstrdup(token);
-        json_t *body = json_obj(), *req = json_obj(), *contents = json_arr(), *c = json_obj(), *parts = json_arr(), *pt = json_obj();
-        json_set_str(body, "project", project);
-        json_set_str(body, "model", model_id);
-        json_set_str(c, "role", "user");
-        json_set_str(pt, "text", p->query);
-        json_push(parts, pt);
-        json_set(c, "parts", parts);
-        json_push(contents, c);
-        json_set(req, "contents", contents);
-        json_set(req, "tools", gemini_tools());
-        if (p->system_prompt && *p->system_prompt) {
-            json_t *si = json_obj(), *sp = json_arr(), *st = json_obj();
-            if (antigravity) json_set_str(si, "role", "user");
-            json_set_str(st, "text", p->system_prompt);
-            json_push(sp, st);
-            json_set(si, "parts", sp);
-            json_set(req, "systemInstruction", si);
-        }
-        gemini_generation_config(req, p);
-        json_set(body, "request", req);
-        if (antigravity) {
-            json_set_str(body, "userAgent", "antigravity");
-            char *u = uuid_v4();
-            json_set(body, "requestId", json_str_own(xasprintf("agent-%s", u)));
-            free(u);
-        } else {
-            json_set_str(body, "userAgent", OMC_NAME "/" OMC_VERSION);
-            char *rnd = rand_hex(5);
-            json_set(body, "requestId", json_str_own(xasprintf("omp-%lld-%s", (long long)now_ms(), rnd)));
-            free(rnd);
-        }
-        json_free(cj);
-        http_headers_t h = {0};
-        ai_apply_headers(&h, m, NULL);
-        char *auth = xasprintf("Bearer %s", secret);
-        http_headers_set(&h, "Authorization", auth);
-        free(auth);
-        http_headers_set(&h, "Content-Type", "application/json");
-        if (antigravity) {
-            cca_antigravity_headers(&h);
-        } else {
-            http_headers_set(&h, "Accept", "text/event-stream");
-        }
-        char *base = xstrdup(m->base_url ? m->base_url : "");
-        size_t bl = strlen(base);
-        while (bl && base[bl - 1] == '/') base[--bl] = 0;
-        char *url = xasprintf("%s/v1internal:streamGenerateContent?alt=sse", base);
-        free(base);
-        char *payload = json_dump(body, 0);
-        json_free(body);
-        rc = gemini_post(url, &h, payload, p, &r);
-        free(url);
-        free(payload);
-        http_headers_free(&h);
-    } else if (str_eq(m->api, "google-generative-ai")) {
+    if (str_eq(m->api, "google-generative-ai")) {
         kind_label = "Gemini Developer API error";
         char *base = xstrdup(m->base_url ? m->base_url : "");
         char *bt = str_trim(base);
@@ -1540,7 +1472,6 @@ static json_t *s_gemini(const ws_params_t *p, ws_err_t *e) {
 }
 
 static bool has_gemini(const ai_model_t *m) {
-    if (str_eq(m->api, "google-gemini-cli")) return str_eq(key_kind(m->provider), "oauth");
     if (str_eq(m->api, "google-generative-ai")) return key_kind(m->provider) != NULL;
     return false;
 }

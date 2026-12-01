@@ -2,8 +2,9 @@
 """Dev-only: drive `<binary> --mode rpc` with JSON commands (one per argument), waiting for each command's response
 and for the session to go idle, then print the compaction-related events (auto_compaction_*, notices, responses) one
 JSON object per line. Used by tests/e2e/compaction.sh.
-  rpc_compact.py <binary> <cmd-json>..."""
-import json, subprocess, sys, threading, time
+  rpc_compact.py <binary> <cmd-json>...
+RPC_COMPACT_QUIET: seconds without output that count as idle (default 0.8)."""
+import json, os, subprocess, sys, threading, time
 
 binary = sys.argv[1]
 cmds = [json.loads(a) for a in sys.argv[2:]]
@@ -11,6 +12,7 @@ p = subprocess.Popen([binary, "--mode", "rpc"], stdin=subprocess.PIPE, stdout=su
 st = {"running": False, "last": time.time(), "resp": set()}
 lock = threading.Lock()
 events = []
+quiet = float(os.environ.get("RPC_COMPACT_QUIET", "0.8"))
 
 
 def reader():
@@ -41,7 +43,7 @@ for i, c in enumerate(cmds):
     while time.time() < deadline:
         time.sleep(0.05)
         with lock:
-            if c["id"] in st["resp"] and not st["running"] and time.time() - st["last"] > 0.8:
+            if c["id"] in st["resp"] and not st["running"] and time.time() - st["last"] > quiet:
                 break
 for e in events:
     print(json.dumps(e))

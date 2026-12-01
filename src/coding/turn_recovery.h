@@ -50,6 +50,11 @@ uint32_t aie_classify_text(const char *err, int status, const char *api, const c
 static inline bool aie_is(uint32_t id, uint32_t flag) { return (id & flag) != 0; }
 /* AIError.retriable */
 bool aie_retriable(uint32_t id);
+/* AIError.isSignedContentRejection (omp d143dae5a0): an Anthropic 400 rejecting replayed signed content as modified
+ * (latest-turn thinking, or a server-compaction block `compaction_content_mismatch`); it fails the same way on any
+ * retry, credential, model or shorter context, so nothing retries, falls back or compacts it. `api` is the API the
+ * request went to. */
+bool tr_signed_content_rejection(const char *api, const json_t *msg);
 /* AIError.status over a message text (STATUS_MESSAGE_PATTERNS), 0 when none */
 int aie_status_from_text(const char *err);
 /* pi-utils isUnexpectedSocketCloseMessage */

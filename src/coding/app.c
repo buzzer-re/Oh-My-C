@@ -645,9 +645,33 @@ static bool classifier_cot_extraction(const ai_model_t *m) {
     return json_is_bool(cot) && cot->u.b;
 }
 
+/* refusedDemotedReasoning: the branch records a reasoning_extraction refusal of a request that replayed other models'
+ * reasoning as text */
+static bool refused_demoted_reasoning(session_t *s) {
+    json_t *path = session_current_path(s), *e;
+    bool hit = false;
+    json_arr_foreach(path, i, e) {
+        if (hit || !str_eq(json_get_str(e, "type"), "custom") || !str_eq(json_get_str(e, "customType"), "provider_refusal")) continue;
+        const json_t *d = json_get_obj(e, "data");
+        hit = str_eq(json_get_str(d, "category"), "reasoning_extraction") && json_get_num(d, "demotedReasoningBlocks", 0) > 0;
+    }
+    json_free(path);
+    return hit;
+}
+
 bool app_omits_demoted_reasoning(app_t *a, const ai_model_t *m) {
-    return m && a->session && a->demoted_omitted_for && str_eq(a->demoted_omitted_for, session_id(a->session)) &&
-           classifier_cot_extraction(m);
+    if (!m || !a->session || !classifier_cot_extraction(m)) return false;
+    const char *sid = session_id(a->session);
+    /* a resumed session restores the choice its branch recorded, once, instead of paying for the refusal again */
+    if (!str_eq(a->demoted_restored_for, sid)) {
+        free(a->demoted_restored_for);
+        a->demoted_restored_for = xstrdup(sid);
+        if (refused_demoted_reasoning(a->session)) {
+            free(a->demoted_omitted_for);
+            a->demoted_omitted_for = xstrdup(sid);
+        }
+    }
+    return a->demoted_omitted_for && str_eq(a->demoted_omitted_for, sid);
 }
 
 void app_omit_demoted_opts(app_t *a, const ai_model_t *m, ai_stream_opts_t *o) {
@@ -859,8 +883,7 @@ static void record_reply_prompt(app_t *a, const json_t *reply) {
 static void warm_settings_changed(void *ud) { cachewarm_mode_changed(((app_t *)ud)->warmer); }
 
 /* the provider session state a request to the current model keeps (omp providerSessionState keys: per-endpoint
- * strict-tools / reasoning fallbacks, Responses chains, the Codex and Anthropic anchors, Antigravity, Duo
- * Workflow); /fresh prunes them and reports how many there were */
+ * strict-tools / reasoning fallbacks, Responses chains, the Codex and Anthropic anchors, Duo Workflow); /fresh prunes them and reports how many there were */
 static void app_note_provider_state(app_t *a) {
     const ai_model_t *m = a->model;
     if (!m || !m->api) return;
@@ -871,7 +894,6 @@ static void app_note_provider_state(app_t *a) {
         key = xasprintf("openai-responses:%s", m->provider);
     else if (str_eq(m->api, "openai-codex-responses")) key = xstrdup("openai-codex");
     else if (str_eq(m->api, "anthropic-messages")) key = xasprintf("anthropic:%s:%s", m->base_url ? m->base_url : "", m->id);
-    else if (str_eq(m->provider, "google-antigravity")) key = xstrdup("google-antigravity-session-state");
     else if (str_eq(m->api, "gitlab-duo-workflow")) key = xasprintf("gitlab-duo-workflow:%s", m->provider);
     if (!key) return;
     pthread_mutex_lock(&a->mu);
@@ -1574,8 +1596,13 @@ static void hook_turn_boundary(void *ud, agent_t *ag, const json_t *assistant) {
         ag->mcp_tools_dirty = 0;
         mcp_sync_tools(a->mcp, ag);
         tools_finalize(ag, a->opts.tools);
-        app_rebuild_system_prompt(a);
+        app_mcp_surface_changed(a);
         xdnotice_sync(a, NULL);
+        /* takeStepNotices: a tool-surface change a call made reaches the next model call, not the next prompt */
+        json_t *xn = xdnotice_take(a);
+        if (xn) agent_steer(ag, xn);
+        json_t *mn = app_take_mcp_instructions_notice(a);
+        if (mn) agent_steer(ag, mn);
     }
     /* #steerAnthropicWrapUp: once per wrap-up window, tell the model to checkpoint when nothing (low priority, extra
      * usage) carries the work past the allowance */
@@ -1694,6 +1721,8 @@ static int hook_should_retry(void *ud, agent_t *ag, const json_t *assistant, int
     }
     const char *stop = json_get_str(assistant, "stopReason");
     if (str_eq(stop, "aborted") || ag->cancel) return false;
+    /* a signed-content rejection replays identically: no retry, fallback, usage-limit marking or compaction */
+    if (tr_signed_content_rejection(a->model ? a->model->api : json_get_str(assistant, "api"), assistant)) return false;
     const char *err = json_get_str(assistant, "errorMessage");
     bool flagged = false; /* providers mark opaque overflow errors (Devin large-history invalid_argument) */
     json_t *fl;
@@ -2183,7 +2212,7 @@ static void install_agent(app_t *a) {
         if (!a->dap) a->dap = dap_manager_new(a->cwd);
         agent_add_tool(ag, tool_debug_new(a->env, a->dap));
     }
-    if (a->opts.subagent && a->opts.subagent_depth >= (int)settings_int("task.maxRecursionDepth", 2))
+    if (a->opts.subagent && a->opts.subagent_depth >= (int)settings_int("task.maxRecursionDepth", 1))
         agent_remove_tool(ag, "task");
     /* todos are parent-owned bookkeeping, stripped from subagents (task/executor.ts isParentOwnedTool) */
     if (a->opts.subagent) agent_remove_tool(ag, "todo");
@@ -2204,6 +2233,16 @@ static void install_agent(app_t *a) {
     /* resolve / reject / propose / report_issue: commands while bash is on, top-level otherwise */
     if (!a->opts.no_tools) toolcmd_register_special(ag, a->env);
     tools_finalize(ag, a->opts.tools);
+}
+
+/* the top-level tools (name, label, description) a base prompt renders */
+static char *tool_surface_sig(agent_t *ag) {
+    sb_t b = SB_INIT;
+    if (ag)
+        for (size_t i = 0; i < ag->tools.n; i++)
+            sb_appendf(&b, "%s=%s|%s\x02", ag->tools.v[i]->name, ag->tools.v[i]->label ? ag->tools.v[i]->label : "",
+                       ag->tools.v[i]->description ? ag->tools.v[i]->description : "");
+    return sb_detach(&b);
 }
 
 void app_rebuild_system_prompt(app_t *a) {
@@ -2230,10 +2269,26 @@ void app_rebuild_system_prompt(app_t *a) {
     /* mounted MCP route guidance (a routed tool carries its catalog summary on the route line, no catalog line),
      * then the connected servers' instructions */
     strvec_t routed = {0};
-    char *routes = toolcmd_mcp_guidance(a->agent, &routed);
+    char *routes;
+    json_t *live_mi = a->mcp ? mcp_instructions_map(a->mcp) : json_obj();
+    if (a->mcp_hold && a->mcp_committed) {
+        /* the committed base keeps the MCP state it rendered */
+        routes = a->mcp_routes_committed ? xstrdup(a->mcp_routes_committed) : NULL;
+        for (size_t i = 0; i < a->mcp_routed_committed.n; i++) strvec_push(&routed, a->mcp_routed_committed.v[i]);
+        json_free(live_mi);
+    } else {
+        routes = toolcmd_mcp_guidance(a->agent, &routed);
+        free(a->demoted_restored_for);
+    json_free(a->mcp_committed);
+        a->mcp_committed = live_mi;
+        free(a->mcp_routes_committed);
+        a->mcp_routes_committed = routes ? xstrdup(routes) : NULL;
+        strvec_free(&a->mcp_routed_committed);
+        for (size_t i = 0; i < routed.n; i++) strvec_push(&a->mcp_routed_committed, routed.v[i]);
+    }
     if (routes) sb_appendf(&gen, "%s%s", gen.len ? "\n\n" : "", routes);
     free(routes);
-    char *mi = a->mcp ? mcp_instructions(a->mcp) : NULL;
+    char *mi = mcp_instructions_render(a->mcp_committed);
     if (mi && *mi) sb_appendf(&gen, "%s%s", gen.len ? "\n\n" : "", mi);
     free(mi);
     char *tc_docs = json_len(mounted) ? toolcmd_prompt_docs(a->agent, &routed) : xstrdup("");
@@ -2276,6 +2331,78 @@ void app_rebuild_system_prompt(app_t *a) {
     agent_set_system_prompt_parts(a->agent, blocks);
     free(label);
     strvec_free(&names);
+    free(a->prompt_tool_sig);
+    a->prompt_tool_sig = tool_surface_sig(a->agent);
+}
+
+void app_mcp_surface_changed(app_t *a) {
+    bool started = a->agent && json_len(a->agent->messages) > 0;
+    if (!started || !a->mcp_committed) {
+        app_rebuild_system_prompt(a);
+        return;
+    }
+    /* MCP instructions and routes ride notices; only a changed top-level tool surface rebuilds, keeping them */
+    char *sig = tool_surface_sig(a->agent);
+    bool same = a->prompt_tool_sig && !strcmp(sig, a->prompt_tool_sig);
+    free(sig);
+    if (same) return;
+    a->mcp_hold = true;
+    app_rebuild_system_prompt(a);
+    a->mcp_hold = false;
+}
+
+#define MCP_INSTRUCTIONS_NOTICE_TYPE "mcp-instructions-notice"
+
+json_t *app_take_mcp_instructions_notice(app_t *a) {
+    if (!a->mcp_committed) return NULL;
+    json_t *known = json_clone(a->mcp_committed), *m;
+    pthread_mutex_lock(&a->agent->mu);
+    json_arr_foreach(a->agent->messages, i, m) {
+        if (!str_eq(json_get_str(m, "customType"), MCP_INSTRUCTIONS_NOTICE_TYPE)) continue;
+        const json_t *d = json_get_obj(m, "details");
+        if (!json_is_arr(json_get(d, "announced")) || !json_is_arr(json_get(d, "removed"))) continue;
+        const json_t *e;
+        json_arr_foreach(json_get(d, "announced"), k, e) {
+            const char *srv = json_get_str(e, "server"), *ins = json_get_str(e, "instructions");
+            if (srv && ins) json_set_str(known, srv, ins);
+        }
+        json_arr_foreach(json_get(d, "removed"), k, e) if (json_is_str(e)) json_del(known, json_sv(e));
+    }
+    pthread_mutex_unlock(&a->agent->mu);
+    json_t *live = a->mcp ? mcp_instructions_map(a->mcp) : json_obj();
+    json_t *announced = json_arr(), *removed = json_arr();
+    const char *k;
+    json_t *v;
+    json_obj_foreach(live, i, k, v) {
+        if (str_eq(json_get_str(known, k), json_sv(v))) continue;
+        json_t *e = json_obj();
+        json_set_str(e, "server", k);
+        json_set_str(e, "instructions", json_sv(v));
+        json_push(announced, e);
+    }
+    json_obj_foreach(known, i, k, v) if (!json_get(live, k)) json_push_str(removed, k);
+    json_free(known);
+    json_free(live);
+    if (!json_len(announced) && !json_len(removed)) {
+        json_free(announced);
+        json_free(removed);
+        return NULL;
+    }
+    json_t *ctx = json_obj();
+    json_set(ctx, "announced", json_clone(announced));
+    json_set(ctx, "removed", json_clone(removed));
+    char *content = prompt_render("coding-agent/prompts/system/mcp-instructions-notice.md", ctx);
+    json_free(ctx);
+    json_t *msg = msg_developer_text(content ? content : "");
+    free(content);
+    json_set_str(msg, "attribution", "agent");
+    json_set_str(msg, "customType", MCP_INSTRUCTIONS_NOTICE_TYPE);
+    json_set_bool(msg, "display", false);
+    json_t *details = json_obj();
+    json_set(details, "announced", announced);
+    json_set(details, "removed", removed);
+    json_set(msg, "details", details);
+    return msg;
 }
 
 static void record_initial_model_change(app_t *a, const char *role) {
@@ -2729,6 +2856,10 @@ void app_free(app_t *a) {
     free(a->plan_reference_path);
     free(a->fallback.role);
     free(a->fallback.original);
+    json_free(a->mcp_committed);
+    free(a->mcp_routes_committed);
+    strvec_free(&a->mcp_routed_committed);
+    free(a->prompt_tool_sig);
     strvec_free(&a->retry_notes);
     strvec_free(&a->leftover_reported);
     strvec_free(&a->refusal_walk);
@@ -4105,6 +4236,8 @@ int app_prompt_ex(app_t *a, const char *text, json_t *images, json_t *notices) {
     /* the pending tool-command mount delta rides with the next user prompt, right before it */
     json_t *xn = xdnotice_take(a);
     if (xn) json_push(msgs, xn);
+    json_t *mn = app_take_mcp_instructions_notice(a); /* server instructions added, changed or withdrawn */
+    if (mn) json_push(msgs, mn);
     json_t *sn = autolearn_take_skill_notice(a); /* skills written or found since the prompt listed them */
     if (sn) json_push(msgs, sn);
     json_push(msgs, msg_user_typed(content));
@@ -4602,6 +4735,8 @@ int app_fork_from(app_t *a, const char *entry_id, char **err) {
         *err = xstrdup("fork failed");
         return -1;
     }
+    /* the copied artifacts carry the subagent tree, so its spend counts in the fork's baseline */
+    session_set_fork_baseline(ns, a->subagent_cost);
     if (whole && omitted) {
         free(a->demoted_omitted_for);
         a->demoted_omitted_for = xstrdup(session_id(ns));
@@ -4672,6 +4807,7 @@ int app_branch_from_btw(app_t *a, const char *question, const json_t *images, co
         *err = xstrdup("fork failed");
         return -1;
     }
+    session_set_fork_baseline(ns, 0); /* no artifacts are copied, so no subagent spend is carried into the branch */
     char *old_dir = a->env->artifacts && artifacts_dir(a->env->artifacts) ? xstrdup(artifacts_dir(a->env->artifacts)) : NULL;
     session_free(a->session);
     a->session = ns;

@@ -219,8 +219,10 @@ continuations print mode suppresses).
   message, when the keyword's tools are enabled (active tools plus mounted tool commands). `workflowz` is recognised
   but not injected: its notice teaches eval `agent()`/`workpool()`, which omc lacks.
 - **Guards** (`coding/guards.c`). `guards_on_event` runs the cross-turn tool-call loop guard at each turn end
-  (`model.toolCallLoopGuard.*`; the redirect is steered in and persisted as a `tool-call-loop-redirect`
-  custom_message) and counts mutating tool results for the todo tracker; `guards_mid_run_nudge` steers the hidden
+  (`model.toolCallLoopGuard.*`, exempt by default `wait` and `vibe_wait`; identical calls repeated `threshold` turns, or
+  `threshold` consecutive turns whose every call named no tool, which the agent reports at turn end and which redirect
+  with `unresolved-tool-call-loop-redirect.md`; the redirect is steered in and persisted as a `tool-call-loop-redirect`
+  custom_message with its `kind`) and counts mutating tool results for the todo tracker; `guards_mid_run_nudge` steers the hidden
   `mid-run-todo-nudge`. After every run `app_prompt` / `app_prompt_hidden` call `guards_after_run`, which may append a
   hidden developer message and continue the agent: the empty-stop retry (`empty-stop-retry.md`, 3 attempts, each
   logged as `Empty-stop retry scheduled` with the reply's model, provider and stop metadata; the capped error is logged
@@ -348,7 +350,10 @@ chars/4 estimates (omp uses its tokenizer); provider usage floors them where omp
   it (`session_build_context_as`): a model that cannot replay the newest OpenAI payload (another provider, or a
   non-Responses API) stands on the newest compaction it can read and carries the raw history behind the
   unreadable one, a model switch rebuilds the agent's messages when the two models stand on different
-  boundaries, and compaction preparation re-expands a trailing payload the active model cannot reuse.
+  boundaries, and compaction preparation re-expands a trailing payload the active model cannot reuse. A session-only
+  switch (`/switch`, Alt+P) to a model that cannot read the current OpenAI-native compaction and cannot hold the history
+  behind it compacts first, starting with a handoff by the current model (one request instead of a summary of all that
+  history, even outside `methodOrder`); when that pass fails the switch still runs (omp e5014b6962, dce1b54a61).
 - **Method ladder** (`compaction.methodOrder`, default remote → snapcompact → handoff → shake → soft):
   manual `/compact` (and plan approval) uses remote/soft and ends an order that omits `soft` with it, so a manual
   pass always compacts (a `/compact <mode>` keeps the mode's pinned chain); a failed method warns and falls through only
@@ -366,8 +371,15 @@ chars/4 estimates (omp uses its tokenizer); provider usage floors them where omp
   history, handoff prompt) is counted against the model's window without usage anchors or a tokenizer margin, stopping
   at the first message past it (omp `countContextOverrun`); one that leaves less than the smallest output a request
   asks for (window − 64 − 1024) is refused locally ("Handoff input does not fit …"), so automatic and speculative
-  passes move on without calling the provider. A document cut off at the output limit fails as
-  `Handoff generation failed: model output ended incomplete (stopReason: length)`.
+  passes move on without calling the provider. The document is capped at 16,384 output tokens; one cut off there fails
+  as `Handoff generation failed: model output ended incomplete (stopReason: length)`, and with
+  `compaction.handoffTimeoutSeconds` (> 0) a generation running longer fails as `Handoff timed out after Ns
+  (compaction.handoffTimeoutSeconds)` (a failure, not a cancel: the ladder moves on). Regular history summaries ask for
+  `min(0.8 × reserveTokens, 16384)` output tokens, or `compaction.summaryMaxTokens` (clamped to the summarizer's
+  `maxTokens`); each summarization window is packed against the summarizer's input budget (`0.8 × window − output`)
+  less the summary it actually carries, and a provider context overflow halves the window and retries it. While a
+  retry fallback stands in for a primary that cannot replay the fallback's OpenAI-native compaction (another provider,
+  or not a Responses api), `remote` drops out of the configured order (`soft` when it was the only method).
 - **Triggers**: after each turn (`cmp_after_turn`: stale-read supersession and useless-result elision
   with `compaction.supersedeReads` / `dropUseless`, tool-output pruning, then the threshold), between
   tool-loop turns (`cmp_mid_turn`, `compaction.midTurnEnabled`, through the agent's `turn_boundary`
@@ -389,7 +401,8 @@ chars/4 estimates (omp uses its tokenizer); provider usage floors them where omp
   RPC and the TUI.
 
 `app_compaction_threshold()` gives the trigger (`compaction.thresholdTokens`, `thresholdPercent`,
-per-model `compaction.modelThresholds`, else the reserve-based budget); the status-line gauge uses the
+per-model `compaction.modelThresholds`, else the reserve-based budget, which stops at 690K tokens on 1M-class
+windows since omp 19.3; a percentage, a fixed trigger or a model base is not capped); the status-line gauge uses the
 same value.
 
 **`/handoff` = `/compact handoff`** (`app_handoff_background`; omp `compact(focus, {mode: "handoff"})`) is a background
@@ -460,8 +473,19 @@ blocks or heading-aware fragments (prepend / replace / append, headings re-level
 **Context files.** User level: `<agent dir>/AGENTS.md`, `~/.agent(s)/AGENTS.md`. Project level,
 farthest ancestor first: `.agents/AGENTS.md`, `.agent/AGENTS.md`, `AGENTS.md`,
 `CLAUDE.md` (the first wins at one depth). Also the nearest `.omc/` / `.omp/` copy,
-`.claude/CLAUDE.md`, `.gemini/GEMINI.md`, `.github/copilot-instructions.md`, and
-`contextFiles.extra`.
+`.claude/CLAUDE.md` and `contextFiles.extra`. Other agents' user-level config (`~/.claude`, `~/.codex`,
+`~/.config/opencode`, `~/.cursor`, `~/.codeium/windsurf`, `~/.copilot`) is never read (omp 55237d7e69, which also
+removed the Gemini, Copilot, Cursor, Windsurf, VS Code and Cline providers); see the first-launch offer below.
+
+**First-launch offer for inherited config** (`coding/foreigncfg.c`, omp modes/foreign-config-migration.ts). A user
+whose global or project config opted into another agent's `~/` config (`enabledProviders`, a legacy
+`skills.enableClaudeUser` / `skills.enableCodexUser` / `commands.enableClaudeUser` / `commands.enableOpencodeUser`, or
+`CLAUDE_CONFIG_DIR`; `disabledProviders` wins) is asked once per tool, on the next interactive launch (after the
+`worktree.onStart` question), whether to keep what was inherited: context files (as `<agent dir>/AGENTS.md`),
+skills, commands (nested ones flattened to `ns:name`), Codex prompts, Cursor/Windsurf rules and MCP servers from
+`mcpServers` JSON files. "Keep, symlinked" links each file, "Keep, copied" copies it; MCP servers are added to the
+user `mcp.json` either way; taken targets are left alone and reported. Codex/OpenCode MCP servers and Claude Code
+plugins are only named. `<agent dir>/foreign-config-reviewed` records that the offer ran.
 
 Project discovery has three ancestor walks, each with omp's bound (`coding/discovery.c`):
 - `.agent(s)/` dirs and `.claude/skills` (agents.ts `getProjectPathCandidates`, claude.ts `loadSkills`): the cwd up to
@@ -474,9 +498,9 @@ Project discovery has three ancestor walks, each with omp's bound (`coding/disco
   stop at their root; dot-named directories are skipped.
 
 **Skills** (`SKILL.md` with frontmatter). Sources: `.omc/skills`, `.omp/skills`,
-`<agent dir>/skills`, Claude Code `~/.claude/skills` and `.claude/skills` up the tree,
-`.agents/skills`, installed Claude Code / agent-plugins plugins (`coding/plugins.c`), and
-auto-learn managed skills (lowest priority). The first name wins. Skill descriptions are compressed
+`<agent dir>/skills`, `.claude/skills` up the tree, `.agents/skills`, plugins installed through omc's
+registries (`coding/plugins.c`; Claude Code's own `~/.claude/plugins` registry is not read), `.codex/skills`,
+`.opencode/skills`, and auto-learn managed skills (lowest priority). The first name wins. Skill descriptions are compressed
 into short routing hints by `coding/skilldesc.c` (`skills.compressDescriptions`). A session renders
 a frozen snapshot from the cache `<agent dir>/skill-descriptions.json` and compresses missing ones in
 the background for later sessions: one plain-string user message per skill on the `smol` role (never the
@@ -498,9 +522,7 @@ skills added, skills whose description changed, and skills removed, compared wit
 still in context. It is sent only while `skillful` is on and `read` is active (session-tools.ts `takeSkillNotice`).
 
 **Rules** (markdown with `description`, `globs`, `alwaysApply`, `condition`, `scope`, ...).
-Sources: `.omc|.omp/rules`, `<agent dir>/rules`, `RULES.md`, `.cursor/rules/*.mdc`,
-`.cursorrules`, `.windsurfrules`, `.clinerules`, `.github/instructions/*.instructions.md`, and omp's
-built-in rules (`ttsr.builtinRules`). Rules with a stream trigger become TTSR rules. The others are
+Sources: `.omc|.omp/rules`, `<agent dir>/rules`, `RULES.md`, and omp's built-in rules (`ttsr.builtinRules`). Rules with a stream trigger become TTSR rules. The others are
 listed in the prompt and readable as `rule://<name>`.
 
 **Plugins** (`coding/plugins.c`): installed Claude Code plugins and omc's own registry are read for
@@ -706,7 +728,7 @@ tools are exclusive and mountable as bash tool commands.
   the assignment wrapper or step framing.
 - **Spawning** (`coding/agents.c`, the process-wide agent registry, port of `AgentRegistry` plus the
   IRC bus): `task` creates child `app_t`s via `app_subagent_new()`. Children share the parent's MCP,
-  LSP and artifact store, run at most `task.maxRecursionDepth` deep, and use the `task` model role
+  LSP and artifact store, run at most `task.maxRecursionDepth` deep (default 1 since omp 19.4: subagents spawn no subagents), and use the `task` model role
   or the definition's model. With `async.enabled` (the default), each spawn becomes a background
   job and the result is delivered automatically. Otherwise the call blocks.
 - **Peer messaging**: subagents stay alive and idle after their run. `write agent://<id>` (or

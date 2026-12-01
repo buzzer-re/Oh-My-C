@@ -8,6 +8,7 @@
 #include "tui/notify.h"
 #include "ui/ui.h"
 #include "coding/migrate.h"
+#include "coding/foreigncfg.h"
 #include "coding/goal.h"
 #include "coding/memory.h"
 #include "cli/cmd.h"
@@ -2624,19 +2625,101 @@ static void wt_command(ui_t *u, const char *arg, bool keep) {
     tui_add_timer(u->tui, 30, false, wt_run_cb, c);
 }
 
-static void wt_onstart_confirmed(void *ud, bool yes) {
-    if (yes) wt_command(ud, NULL, false);
+/* ---------- the foreign-config offer (modes/foreign-config-migration.ts offerForeignConfigMigration) ---------- */
+
+static fc_tools_t g_fc_tools;
+static fc_found_list_t g_fc_found;
+static size_t g_fc_next;
+static bool g_fc_kept_files;
+
+static void fc_offer_next(ui_t *u);
+
+static void fc_offer_choice(void *ud, int choice) {
+    ui_t *u = ud;
+    const fc_found_t *f = &g_fc_found.v[g_fc_next++];
+    if (choice == 0 || choice == 1) {
+        char *mcp = mcp_config_path("user", u->app->cwd);
+        strvec_t skipped = {0};
+        int kept = fc_keep(f, choice == 1, mcp, &skipped);
+        free(mcp);
+        bool has_mcp = false;
+        for (size_t i = 0; i < f->items.n; i++) {
+            if (f->items.v[i].kind == FC_MCP) has_mcp = true;
+            else g_fc_kept_files = true;
+        }
+        char *st = xasprintf("Kept %d of %zu from %s.%s", kept, f->items.n, f->tool->label,
+                             has_mcp ? " Run /mcp reload to connect its MCP servers." : "");
+        add_notice(u, "info", st);
+        free(st);
+        if (skipped.n) {
+            sb_t b = SB_INIT;
+            sb_appendf(&b, "Not kept from %s:", f->tool->label);
+            for (size_t i = 0; i < skipped.n; i++) {
+                char *d = fc_display(skipped.v[i]);
+                sb_appendf(&b, "\n%s", d);
+                free(d);
+            }
+            add_notice(u, "warning", b.s);
+            sb_free(&b);
+        }
+        strvec_free(&skipped);
+    }
+    fc_offer_next(u);
 }
 
-/* maybeAutoCreateWorktree (worktree.onStart: off | ask | create) for a fresh launch */
+/* one tool per question; a tool with nothing to keep is only a warning. When every tool is done the marker records
+ * that the offer ran and kept skills and commands go live. */
+static void fc_offer_next(ui_t *u) {
+    const char *agent = omc_agent_dir();
+    while (g_fc_next < g_fc_found.n) {
+        const fc_found_t *f = &g_fc_found.v[g_fc_next];
+        char *text = fc_describe(f, agent);
+        if (f->items.n == 0) {
+            add_notice(u, "warning", text);
+            free(text);
+            g_fc_next++;
+            continue;
+        }
+        static const char *const labels[] = {"Keep, symlinked", "Keep, copied", "Don't keep"};
+        static const char *const descs[] = {"Link each file; MCP servers are copied into mcp.json",
+                                            "Copy each file and MCP server", "Leave them where they are"};
+        ui_hook_select_desc(u, text, labels, descs, 3, NULL, fc_offer_choice, u);
+        free(text);
+        return;
+    }
+    fc_mark_reviewed(agent);
+    if (g_fc_kept_files) app_refresh_skills_and_commands(u->app);
+    fc_found_free(&g_fc_found);
+    fc_tools_free(&g_fc_tools);
+}
+
+static void fc_offer_start(ui_t *u) {
+    if (!g_fc_tools.n) return;
+    fc_find(&g_fc_tools, omc_agent_dir(), &g_fc_found);
+    g_fc_next = 0;
+    fc_offer_next(u);
+}
+
+static void fc_offer_cb(void *ud) { fc_offer_start(ud); }
+
+static void wt_onstart_confirmed(void *ud, bool yes) {
+    if (yes) wt_command(ud, NULL, false);
+    fc_offer_start(ud);
+}
+
+/* maybeAutoCreateWorktree (worktree.onStart: off | ask | create) for a fresh launch; the foreign-config offer follows */
 static void wt_onstart_cb(void *ud) {
     ui_t *u = ud;
     const char *policy = settings_str("worktree.onStart", "off");
-    if (str_eq(policy, "off") || !session_wt_can_auto_create(u->app->cwd)) return;
-    if (str_eq(policy, "ask"))
-        ui_hook_confirm(u, "Create a worktree for this session?", "Work happens on a new wt/* branch; this checkout stays untouched.",
-                        wt_onstart_confirmed, u);
-    else wt_command(u, NULL, false);
+    if (!str_eq(policy, "off") && session_wt_can_auto_create(u->app->cwd)) {
+        if (str_eq(policy, "ask")) {
+            ui_hook_confirm(u, "Create a worktree for this session?",
+                            "Work happens on a new wt/* branch; this checkout stays untouched.", wt_onstart_confirmed, u);
+            return;
+        }
+        wt_command(u, NULL, false);
+    }
+    fc_offer_start(u);
 }
 
 static void wt_exit_next(ui_t *u);
@@ -4275,8 +4358,13 @@ int run_interactive_mode(app_t *a, const char *initial) {
     /* startupRun: setup scenes and the worktree.onStart `ask` question wait on the user before any prompt runs,
      * so they keep the boot `idle` */
     bool fresh = !a->opts.resume && !a->opts.continue_recent && !a->opts.fork && !(g_start && g_start->resume_picker);
+    /* pendingForeignConfigMigration over the raw global and project layers */
+    {
+        const json_t *layers[] = {settings_global(), settings_project()};
+        fc_pending(layers, 2, home_dir(), omc_agent_dir(), &g_fc_tools);
+    }
     ui_signals_set_startup_run(initial && !ui_setup_pending(a->opts.resume || a->opts.continue_recent) &&
-                               !(fresh && str_eq(settings_str("worktree.onStart", "off"), "ask")));
+                               g_fc_tools.n == 0 && !(fresh && str_eq(settings_str("worktree.onStart", "off"), "ask")));
     tui_post(u.tui, signals_init_cb, &u); /* the terminal title / program status claim the terminal first */
     job_t *init_job = NULL;
     if (initial) {
@@ -4292,8 +4380,9 @@ int run_interactive_mode(app_t *a, const char *initial) {
         }
     }
     if (g_start && g_start->resume_picker) tui_post(u.tui, startup_picker_cb, &u);
-    /* worktree.onStart applies to fresh launches only */
+    /* worktree.onStart applies to fresh launches only; the foreign-config offer runs after it */
     if (fresh) tui_post(u.tui, wt_onstart_cb, &u);
+    else if (g_fc_tools.n) tui_post(u.tui, fc_offer_cb, &u);
     if (g_start && g_start->restore) tui_post(u.tui, restore_cb, &u);
     /* main.ts notifs, in its order: the model registry's config warnings (models.yml findings, then discovery failures),
      * then the model scope */
@@ -4341,12 +4430,13 @@ int run_interactive_mode(app_t *a, const char *initial) {
         postmortem_hints_snapshot(&sig_hints);
         postmortem_record_all(sig_reason);
     } else {
-        app_record_session_exit(a, code == 128 + SIGQUIT ? NULL : "dispose");
+        /* /restart tears down as a process exit (omp f793019693): the relaunched `--restore` goes on with the turn */
+        app_record_session_exit(a, code == 128 + SIGQUIT ? NULL : g_restart ? "exit" : "dispose");
     }
     if (u.worker_running) {
-        /* cutsTurnOff: the host's SIGTERM / SIGHUP (a terminal restarting) ends the process under the turn: label it
-         * interrupted so `omc --restore` goes on with it; a quit or Ctrl+C stops it */
-        if (code == 128 + SIGTERM || code == 128 + SIGHUP) agent_abort_reason(a->agent, INTERRUPTED_TURN_ERROR);
+        /* cutsTurnOff: the host's SIGTERM / SIGHUP (a terminal restarting) or /restart ends the process under the turn:
+         * label it interrupted so `omc --restore` goes on with it; a quit or Ctrl+C stops it */
+        if (code == 128 + SIGTERM || code == 128 + SIGHUP || g_restart) agent_abort_reason(a->agent, INTERRUPTED_TURN_ERROR);
         app_abort(a);
         pthread_join(u.worker, NULL);
     }

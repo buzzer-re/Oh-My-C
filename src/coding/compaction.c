@@ -46,7 +46,7 @@ static bool is_method(const char *m) {
     return false;
 }
 
-strvec_t cmp_method_order(void) {
+static strvec_t configured_method_order(void) {
     strvec_t v = {0};
     json_t *o = settings_get("compaction.methodOrder"), *x;
     if (!o) {
@@ -58,15 +58,53 @@ strvec_t cmp_method_order(void) {
     return v;
 }
 
+static bool openai_remote_api(const char *api) {
+    return str_eq(api, "openai-responses") || str_eq(api, "azure-openai-responses") || str_eq(api, "openai-codex-responses");
+}
+
+/* canReplayRemoteCompactionFrom: `reader` replays what `compactor`'s provider-native compaction writes */
+static bool can_replay_remote_from(const ai_model_t *compactor, const ai_model_t *reader) {
+    const char *rapi = json_get_str(json_get_obj(compactor->raw, "remoteCompaction"), "api");
+    return !openai_remote_api(rapi ? rapi : compactor->api) ||
+           (str_eq(compactor->provider, reader->provider) && openai_remote_api(reader->api));
+}
+
+/* the primary model an active retry fallback stands in for (TurnRecovery.retryFallbackPrimary), NULL when none */
+static const ai_model_t *retry_fallback_primary(const app_t *a) {
+    if (!a || !a->fallback.active || !a->fallback.original) return NULL;
+    mr_selector_t sel;
+    if (!mr_parse_selector(a->fallback.original, &sel)) return NULL;
+    const ai_model_t *m = catalog_find(sel.provider, sel.id);
+    mr_selector_free(&sel);
+    return m;
+}
+
+/* SessionMaintenance#compactionSettings' method order: while a retry fallback stands in for a primary that cannot
+ * replay the fallback's provider-native compaction, `remote` drops out (soft when it was the only method), so the
+ * session returning to that primary does not stand on an older compaction (omp 2952caf73e) */
+strvec_t cmp_method_order(const app_t *a) {
+    strvec_t v = configured_method_order();
+    const ai_model_t *m = a ? a->model : NULL;
+    if (!m || !strvec_contains(&v, "remote")) return v;
+    const ai_model_t *primary = retry_fallback_primary(a);
+    if (!primary || can_replay_remote_from(m, primary)) return v;
+    strvec_t out = {0};
+    for (size_t i = 0; i < v.n; i++)
+        if (!str_eq(v.v[i], "remote")) strvec_push(&out, v.v[i]);
+    if (!out.n) strvec_push(&out, "soft");
+    strvec_free(&v);
+    return out;
+}
+
 /* compact-modes.ts overrides */
-static strvec_t mode_methods(const char *mode) {
+static strvec_t mode_methods(const app_t *a, const char *mode) {
     strvec_t v = {0};
     if (str_eq(mode, "soft")) strvec_push(&v, "soft");
     else if (str_eq(mode, "remote")) {
         strvec_push(&v, "remote");
         strvec_push(&v, "soft");
     } else if (str_eq(mode, "snapcompact")) strvec_push(&v, "snapcompact");
-    else return cmp_method_order();
+    else return cmp_method_order(a);
     return v;
 }
 
@@ -406,7 +444,9 @@ static int prepare(app_t *a, const ai_model_t *model, prep_t *p) {
             for (size_t i = 0; through && i < (size_t)prev; i++)
                 if (str_eq(json_get_str(json_at(p->path, i), "id"), through)) start = (size_t)(MAX((ssize_t)i, reset) + 1);
         } else {
-            for (size_t i = (size_t)(reset + 1); kept && i < (size_t)prev; i++)
+            /* the context sends a local / Anthropic compaction's kept tail from where it was kept, before an older reset
+             * too (omp 586294f160): only the remote snapshot interval is bounded by the reset */
+            for (size_t i = 0; kept && i < (size_t)prev; i++)
                 if (str_eq(json_get_str(json_at(p->path, i), "id"), kept)) {
                     start = i;
                     break;
@@ -620,10 +660,11 @@ static char *clamp_to_budget(const char *text, int64_t budget, int64_t tokens) {
     return xasprintf("%.*s\n\n[... %zu more characters truncated]", (int)keep, text, len - keep);
 }
 
-/* summarizeConversationWindow */
+/* summarizeConversationWindow: `prev` is the already-escaped carried summary (NULL or empty: none) */
 static char *summarize_window(app_t *a, const ai_model_t *m, const char *conv, const char *prev, int64_t max_tokens,
-                              const char *instructions, const char *override, char **err) {
-    char *base = override ? xstrdup(override) : load_prompt(prev ? "compaction-update-summary" : "compaction-summary");
+                              const char *instructions, const char *override, char **err, int *status) {
+    bool has_prev = prev && *prev;
+    char *base = override ? xstrdup(override) : load_prompt(has_prev ? "compaction-update-summary" : "compaction-summary");
     if (instructions && *instructions) {
         char *b2 = xasprintf("%s\n\nAdditional focus: %s", base, instructions);
         free(base);
@@ -631,65 +672,106 @@ static char *summarize_window(app_t *a, const ai_model_t *m, const char *conv, c
     }
     sb_t p = SB_INIT;
     sb_appendf(&p, "<conversation>\n%s\n</conversation>\n\n", conv);
-    if (prev) {
-        char *esc = dialect_escape_summary_tags(prev);
-        sb_appendf(&p, "<previous-summary>\n%s\n</previous-summary>\n\n", esc);
-        free(esc);
-    }
+    if (has_prev) sb_appendf(&p, "<previous-summary>\n%s\n</previous-summary>\n\n", prev);
     sb_append(&p, base);
     free(base);
     char *sys = load_prompt("summarization-system");
-    char *out = oneshot(a, m, sys, sb_cstr(&p), max_tokens, "Summarization failed", err, NULL);
+    char *out = oneshot(a, m, sys, sb_cstr(&p), max_tokens, "Summarization failed", err, status);
     free(sys);
     sb_free(&p);
     return out;
 }
 
-/* generateSummary: windows planned against the summarizer's input budget, the summary folded through them */
+/* regularSummaryMaxTokens: min(0.8 x reserve, MAX_SUMMARY_TOKENS) unless `compaction.summaryMaxTokens` is set (> 0),
+ * which replaces it, bounded by the summarizer's own output limit (omp e2c57a3455) */
+static int64_t regular_summary_max_tokens(const ai_model_t *m) {
+    double conf = settings_num("compaction.summaryMaxTokens", -1);
+    if (!(conf > 0) || !isfinite(conf)) return MIN((int64_t)floor(0.8 * (double)reserve_tokens()), MAX_SUMMARY_TOKENS);
+    int64_t requested = (int64_t)floor(conf);
+    return m->max_tokens > 0 ? MIN(requested, m->max_tokens) : requested;
+}
+
+static int64_t window_tokens(const json_t *msgs, size_t start, size_t end, const char *dialect, bool drop, char **text) {
+    json_t *win = json_arr();
+    for (size_t i = start; i < end; i++) json_push(win, json_clone(json_at(msgs, i)));
+    char *t = dialect_serialize_for_summary(win, dialect, drop);
+    json_free(win);
+    int64_t n = text_tokens(t);
+    if (text) *text = t;
+    else free(t);
+    return n;
+}
+
+/* generateSummary: the conversation folded through windows that each fit the summarizer's input budget less the
+ * summary actually carried into it; a provider context overflow halves the window and retries it (omp 21d6b30d93) */
 static char *generate_summary(app_t *a, const ai_model_t *m, const json_t *msgs, const char *instructions,
                               const char *prev, char **err) {
-    int64_t max_tokens = MIN((int64_t)floor(0.8 * (double)reserve_tokens()), MAX_SUMMARY_TOKENS);
+    int64_t max_tokens = regular_summary_max_tokens(m);
     const char *dialect = dialect_for_model(m);
     bool drop = dialect_drops_thinking(m);
     int64_t w = m->context_window > 0 ? m->context_window : DEFAULT_SUMMARY_INPUT_WINDOW;
-    int64_t budget = MAX(min_summary_input(m), (int64_t)floor((double)w * 0.8) - max_tokens - MAX_SUMMARY_TOKENS);
-    char *whole = dialect_serialize_for_summary(msgs, dialect, drop);
+    int64_t catalog_budget = MAX(1, (int64_t)floor((double)w * 0.8) - max_tokens), input_budget = catalog_budget;
+    size_t n = json_len(msgs), start = 0;
+    int64_t *msg_tokens = NULL;
     char *carried = prev ? xstrdup(prev) : NULL;
-    if (text_tokens(whole) <= budget) {
-        char *s = summarize_window(a, m, whole, carried, max_tokens, instructions, NULL, err);
-        free(whole);
-        free(carried);
-        return s;
-    }
-    free(whole);
-    /* planSummaryWindows */
-    size_t n = json_len(msgs), i = 0;
-    while (i < n) {
-        json_t *win = json_arr();
-        int64_t cur = 0;
-        for (; i < n; i++) {
-            json_t *one = json_arr();
-            json_push(one, json_clone(json_at(msgs, i)));
-            char *t = dialect_serialize_for_summary(one, dialect, drop);
-            int64_t k = text_tokens(t);
-            free(t);
-            json_free(one);
-            if (cur > 0 && cur + k > budget) break;
-            json_push(win, json_clone(json_at(msgs, i)));
-            cur += k;
+    do {
+        char *escaped = carried && *carried ? dialect_escape_summary_tags(carried) : NULL;
+        int64_t carried_tokens = escaped ? text_tokens(escaped) : 0;
+        int64_t budget = MAX(1, input_budget - carried_tokens);
+        /* nextWindow: most histories fit without a per-message sizing pass */
+        char *text = NULL;
+        size_t end = start;
+        int64_t tokens = 0;
+        bool done = false;
+        if (start == 0 && input_budget == catalog_budget) {
+            tokens = window_tokens(msgs, 0, n, dialect, drop, &text);
+            if (tokens <= budget || n <= 1) end = n, done = true;
+            else free(text), text = NULL;
         }
-        char *text = dialect_serialize_for_summary(win, dialect, drop);
-        char *clamped = clamp_to_budget(text, budget, text_tokens(text));
-        char *s = summarize_window(a, m, clamped, carried, max_tokens, instructions, NULL, err);
-        free(text), free(clamped);
-        json_free(win);
+        if (!done) {
+            if (!msg_tokens) {
+                msg_tokens = xcalloc(n ? n : 1, sizeof *msg_tokens);
+                for (size_t i = 0; i < n; i++) msg_tokens[i] = -1;
+            }
+            int64_t sum = 0;
+            while (end < n) {
+                if (msg_tokens[end] < 0) msg_tokens[end] = window_tokens(msgs, end, end + 1, dialect, drop, NULL);
+                if (end > start && sum + msg_tokens[end] > budget) break;
+                sum += msg_tokens[end];
+                end++;
+            }
+            /* separators can make the packed conversation larger than its parts: split at a message boundary */
+            for (;;) {
+                tokens = window_tokens(msgs, start, end, dialect, drop, &text);
+                if (tokens <= budget || end <= start + 1) break;
+                free(text);
+                end--;
+            }
+        }
+        char *clamped = clamp_to_budget(text, budget, tokens);
+        free(text);
+        int status = 0;
+        char *s = summarize_window(a, m, clamped, escaped, max_tokens, instructions, NULL, err, &status);
+        free(clamped);
+        free(escaped);
         if (!s) {
-            free(carried);
-            return NULL;
+            int64_t sent = MIN(budget, tokens);
+            bool overflow = *err && aie_is(aie_classify_text(*err, status, m->api, m->provider), AIE_CONTEXT_OVERFLOW);
+            if (!overflow || sent <= min_summary_input(m) || cancelled(a)) {
+                free(carried);
+                free(msg_tokens);
+                return NULL;
+            }
+            free(*err);
+            *err = NULL;
+            input_budget = carried_tokens + MAX(min_summary_input(m), sent / 2);
+            continue;
         }
         free(carried);
         carried = s;
-    }
+        start = end;
+    } while (start < n);
+    free(msg_tokens);
     return carried ? carried : xstrdup("");
 }
 
@@ -1508,6 +1590,11 @@ static void collect_regions(json_t **ents, size_t n, const shake_cfg_t *cfg, reg
                 continue;
             }
             region_t r = {.tool = true, .entry = e, .tokens = text_tokens(sb_cstr(&txt)), .label = json_get_str(m, "toolName")};
+            /* replacing a result no larger than its placeholder only grows context (omp d59ab9dba4) */
+            if (r.tokens <= PLACEHOLDER_TOKEN_ESTIMATE) {
+                sb_free(&txt);
+                continue;
+            }
             r.text = sb_detach(&txt);
             if (!r.label) r.label = "tool";
             vec_push(out, r);
@@ -1836,6 +1923,43 @@ static int64_t context_overrun(const ai_model_t *m, const json_t *sys, const jso
     return tokens > budget ? tokens : 0;
 }
 
+/* compaction.handoffTimeoutSeconds: a wall-clock limit on one handoff generation. The request watches a private flag
+ * that mirrors the caller's cancel and is also raised when the deadline passes; a fired deadline is a failure, not a
+ * cancel, so automatic maintenance moves on to its next method (omp 74d0c63d35). */
+typedef struct {
+    volatile sig_atomic_t flag;
+    volatile sig_atomic_t *source;
+    int64_t deadline_ms;
+    bool done, fired;
+    pthread_mutex_t mu;
+    pthread_cond_t cv;
+    pthread_t th;
+} handoff_deadline_t;
+
+static void *handoff_deadline_main(void *arg) {
+    handoff_deadline_t *d = arg;
+    pthread_mutex_lock(&d->mu);
+    while (!d->done) {
+        if (d->source && *d->source) d->flag = 1;
+        if (now_ms() >= d->deadline_ms) {
+            d->fired = true;
+            d->flag = 1;
+        }
+        if (d->flag) break;
+        struct timespec ts;
+        clock_gettime(CLOCK_REALTIME, &ts);
+        ts.tv_nsec += 50 * 1000000L;
+        if (ts.tv_nsec >= 1000000000L) ts.tv_sec++, ts.tv_nsec -= 1000000000L;
+        pthread_cond_timedwait(&d->cv, &d->mu, &ts);
+    }
+    pthread_mutex_unlock(&d->mu);
+    return NULL;
+}
+
+static char *js_seconds(double v) {
+    return v == floor(v) && fabs(v) < 1e15 ? xasprintf("%lld", (long long)v) : xasprintf("%g", v);
+}
+
 /* SessionHandoff.generateDocument's request: owned text, NULL + *err on failure; NULL without *err for an empty
  * auto-triggered document */
 static char *handoff_exec(app_t *a, handoff_req_t *h, bool auto_triggered, char **err) {
@@ -1865,6 +1989,20 @@ static char *handoff_exec(app_t *a, handoff_req_t *h, bool auto_triggered, char 
     o.cancel = cancel_ptr(a);
     o.on_payload = NULL;
     o.cursor_exec = NULL;
+    /* bound the document like a summary: a local server without its own limit would stream forever, and hitting the
+     * cap ends with stopReason "length", rejected below (omp 74d0c63d35) */
+    o.max_tokens = MAX_SUMMARY_TOKENS;
+    double timeout_s = settings_num("compaction.handoffTimeoutSeconds", 0);
+    handoff_deadline_t dl = {0};
+    bool timed = timeout_s > 0 && isfinite(timeout_s);
+    if (timed) {
+        dl.source = cancel_ptr(a);
+        dl.deadline_ms = now_ms() + (int64_t)(timeout_s * 1000);
+        pthread_mutex_init(&dl.mu, NULL);
+        pthread_cond_init(&dl.cv, NULL);
+        if (pthread_create(&dl.th, NULL, handoff_deadline_main, &dl) == 0) o.cancel = &dl.flag;
+        else timed = false;
+    }
     json_t *none = json_str("none"), *autoc = json_str("auto");
     o.tool_choice = none;
     json_t *r = ai_complete(model, &c, &o);
@@ -1878,9 +2016,26 @@ static char *handoff_exec(app_t *a, handoff_req_t *h, bool auto_triggered, char 
         note(a, "compaction:handoff", r);
     }
     json_free(none), json_free(autoc);
+    bool timed_out = false;
+    if (timed) {
+        pthread_mutex_lock(&dl.mu);
+        dl.done = true;
+        pthread_cond_broadcast(&dl.cv);
+        pthread_mutex_unlock(&dl.mu);
+        pthread_join(dl.th, NULL);
+        timed_out = dl.fired && !cancelled(a);
+        pthread_mutex_destroy(&dl.mu);
+        pthread_cond_destroy(&dl.cv);
+    }
     char *text = NULL;
     const char *stop = json_get_str(r, "stopReason");
-    if (str_eq(stop, "aborted") || cancelled(a)) *err = xstrdup("Handoff cancelled");
+    if (cancelled(a)) *err = xstrdup("Handoff cancelled");
+    else if (timed_out) {
+        /* an aborted stream returns its partial text; never validate or commit it */
+        char *secs = js_seconds(timeout_s);
+        *err = xasprintf("Handoff timed out after %ss (compaction.handoffTimeoutSeconds)", secs);
+        free(secs);
+    } else if (str_eq(stop, "aborted")) *err = xstrdup("Handoff cancelled");
     else if (str_eq(stop, "error") || !r) {
         em = json_get_str(r, "errorMessage");
         *err = xasprintf("Handoff generation failed: %s", em && *em ? em : "Unknown error");
@@ -2114,6 +2269,17 @@ done:
 
 /* ---------- manual ---------- */
 
+/* SessionMaintenance.overrunsNativeCompaction: `reader` cannot replay the OpenAI-native compaction the active model
+ * reads, nor hold the history behind it (omp e5014b6962, dce1b54a61) */
+bool cmp_overruns_native(app_t *a, const ai_model_t *reader) {
+    const ai_model_t *m = a->model;
+    if (!m || !reader || !a->session) return false;
+    const char *id = session_readable_compaction(a->session, m->provider, m->api);
+    const json_t *e = id ? session_get(a->session, id) : NULL;
+    if (!e || session_compaction_readable(e, reader->provider, reader->api)) return false;
+    return !cmp_context_fits_model(a, reader, NULL);
+}
+
 /* SessionMaintenance.compact: manual /compact over the (mode-overridden) method order */
 static int manual(app_t *a, const char *mode, const char *instructions, char **err) {
     const ai_model_t *model = a->model;
@@ -2121,12 +2287,23 @@ static int manual(app_t *a, const char *mode, const char *instructions, char **e
         *err = xstrdup("No model selected");
         return -1;
     }
-    strvec_t methods = mode_methods(mode);
+    strvec_t methods = mode_methods(a, mode);
     bool explicit_snap = str_eq(mode, "snapcompact");
     /* a manual pass always compacts: soft summarization runs on any model, so it ends a configured order that omits
      * it; `/compact <mode>` keeps its pinned chain */
     bool pinned = str_eq(mode, "soft") || str_eq(mode, "remote") || explicit_snap;
     if (!pinned && !strvec_contains(&methods, "soft")) strvec_push(&methods, "soft");
+    /* one handoff request by the active model instead of a summary of history the switch target cannot hold, even
+     * outside methodOrder */
+    bool handoff_for_reader = !pinned && (!mode || !*mode) && cmp_overruns_native(a, a->compact_reader);
+    if (handoff_for_reader) {
+        strvec_t v = {0};
+        strvec_push(&v, "handoff");
+        for (size_t i = 0; i < methods.n; i++)
+            if (!str_eq(methods.v[i], "handoff")) strvec_push(&v, methods.v[i]);
+        strvec_free(&methods);
+        methods = v;
+    }
     int rc = -1;
     for (size_t idx = 0; idx < methods.n; idx++) {
         const char *m = methods.v[idx];
@@ -2135,6 +2312,40 @@ static int manual(app_t *a, const char *mode, const char *instructions, char **e
         for (size_t k = idx + 1; k < methods.n && !has_next; k++)
             has_next = str_eq(methods.v[k], "soft") || (str_eq(methods.v[k], "remote") && remote_usable(model)) ||
                        (str_eq(methods.v[k], "snapcompact") && explicit_snap);
+        if (str_eq(m, "handoff") && handoff_for_reader) {
+            prep_t p;
+            int pr = prepare(a, model, &p);
+            if (pr) {
+                *err = xstrdup(pr == 1 ? "Already compacted" : "Nothing to compact (session too small)");
+                prep_free(&p);
+                break;
+            }
+            app_notice(a, "info", "Compacting context\xe2\x80\xa6");
+            free(*err);
+            *err = NULL;
+            char *doc = handoff_document(a, instructions, false, err);
+            if (doc) {
+                result_t r;
+                memset(&r, 0, sizeof r);
+                handoff_result(&p, doc, &r);
+                free(doc);
+                commit(a, &p, &r, "handoff");
+                result_free(&r);
+                prep_free(&p);
+                app_notice(a, "info", "Context compacted");
+                rc = 0;
+                break;
+            }
+            prep_free(&p);
+            if (cancelled(a)) {
+                free(*err);
+                *err = xstrdup("Compaction cancelled");
+                break;
+            }
+            if (!has_next) break;
+            app_notice(a, "warning", "%s compaction failed (%s); trying the next preferred method", m, *err ? *err : "unknown error");
+            continue;
+        }
         if (str_eq(m, "remote")) {
             if (!remote_usable(model)) continue;
         } else if (str_eq(m, "snapcompact")) {
@@ -2142,7 +2353,7 @@ static int manual(app_t *a, const char *mode, const char *instructions, char **e
              * manual method (remote or soft); the ladder passes over it */
             if (!explicit_snap) continue;
             const char *fallback = "soft";
-            strvec_t order = cmp_method_order();
+            strvec_t order = cmp_method_order(a);
             for (size_t k = 0; k < order.n; k++) {
                 if (str_eq(order.v[k], "soft") || (str_eq(order.v[k], "remote") && remote_usable(model))) {
                     fallback = str_eq(order.v[k], "remote") ? "remote" : "soft";
@@ -2382,7 +2593,7 @@ static bool async_enabled(void) {
  * turn's transformed prefix, which a background thread cannot rebuild, so it is not speculated in omc. */
 static const char *spec_method(app_t *a, bool skip_remote) {
     const ai_model_t *m = a->model;
-    strvec_t methods = cmp_method_order();
+    strvec_t methods = cmp_method_order(a);
     const char *out = NULL;
     for (size_t i = 0; i < methods.n; i++) {
         const char *c = methods.v[i];
@@ -2760,7 +2971,7 @@ static int cmp_auto_locked(app_t *a, cmp_reason_t reason, bool will_retry, int64
     if (a->compacting || !a->session) return CMP_NONE;
     /* every threshold caller and strategy goes through here, so the fixed-context gate lives here once */
     if (reason == CMP_THRESHOLD && threshold_fixed_context_dead_end(a)) return CMP_BLOCKED;
-    strvec_t methods = cmp_method_order();
+    strvec_t methods = cmp_method_order(a);
     if (!methods.n) {
         strvec_free(&methods);
         return CMP_NONE;
@@ -3216,7 +3427,7 @@ static void cmp_after_turn_locked(app_t *a) {
     cmp_bg_apply(a); /* a background compaction ready for the run's end */
     prune_stale(a);
     if (!settings_bool("compaction.enabled", true)) return;
-    strvec_t methods = cmp_method_order();
+    strvec_t methods = cmp_method_order(a);
     size_t nm = methods.n;
     strvec_free(&methods);
     if (!nm) return;
@@ -3242,7 +3453,7 @@ static void cmp_after_turn_locked(app_t *a) {
 static void cmp_before_prompt_locked(app_t *a, const json_t *pending) {
     if (!a->session || !a->model || a->compacting || a->model->context_window <= 0) return;
     if (!settings_bool("compaction.enabled", true)) return;
-    strvec_t methods = cmp_method_order();
+    strvec_t methods = cmp_method_order(a);
     size_t nm = methods.n;
     strvec_free(&methods);
     if (!nm) return;
@@ -3261,7 +3472,7 @@ static void cmp_mid_turn_locked(app_t *a, const json_t *assistant) {
     if (!a->session || !a->model || a->compacting || cancelled(a)) return;
     if (cmp_bg_apply(a)) return; /* maintainContextMidRun: a prepared background compaction lands first */
     if (!settings_bool("compaction.enabled", true) || !settings_bool("compaction.midTurnEnabled", true)) return;
-    strvec_t methods = cmp_method_order();
+    strvec_t methods = cmp_method_order(a);
     size_t nm = methods.n;
     strvec_free(&methods);
     if (!nm || !assistant) return;
@@ -3351,7 +3562,7 @@ static const char *bridge_method(app_t *a) {
     const char *m = spec_method(a, skip_remote);
     if (str_eq(m, "soft")) {
         /* resolveSpeculationMethod over the order without soft */
-        strvec_t methods = cmp_method_order();
+        strvec_t methods = cmp_method_order(a);
         m = NULL;
         for (size_t i = 0; i < methods.n && !m; i++) {
             const char *c = methods.v[i];

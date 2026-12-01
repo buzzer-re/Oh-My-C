@@ -1968,11 +1968,20 @@ static void test_retry_hints(void) {
         time_t future = time(NULL) + 7200;
         char stamp[40], body[120];
         strftime(stamp, sizeof stamp, "%Y-%m-%dT%H:%M:%SZ", gmtime(&future));
+        /* omp 8203466db6 dropped the Cloud Code Assist quotaResetTimeStamp grammar with the transport */
         snprintf(body, sizeof body, "{\"quotaResetTimeStamp\": \"%s\"}", stamp);
+        CHECK(ai_extract_retry_hint(NULL, body) == -1);
+        /* omp 26d85a648d: "rests until <ISO-8601>" (af2af97a7c: not "resets until" / "resets at") */
+        snprintf(body, sizeof body, "429 rests until %s (quota)", stamp);
         int64_t wait_ms = ai_extract_retry_hint(NULL, body);
         CHECK(wait_ms > 7100000 && wait_ms <= 7200000);
-        stamp[19] = 0; /* naive (no Z): not this grammar */
-        snprintf(body, sizeof body, "{\"quotaResetTimeStamp\": \"%s\"}", stamp);
+        snprintf(body, sizeof body, "429 resets until %s (quota)", stamp);
+        CHECK(ai_extract_retry_hint(NULL, body) == -1);
+        snprintf(body, sizeof body, "429 resets at %s (quota)", stamp);
+        CHECK(ai_extract_retry_hint(NULL, body) == -1);
+        time_t past = time(NULL) - 60;
+        strftime(stamp, sizeof stamp, "%Y-%m-%dT%H:%M:%SZ", gmtime(&past));
+        snprintf(body, sizeof body, "429 rests until %s (quota)", stamp);
         CHECK(ai_extract_retry_hint(NULL, body) == -1);
     }
     /* omp 6d091aba7f: QUOTA_RESET_PATTERN takes ms as well as s, and covers "resets in" and quotaResetDelay */

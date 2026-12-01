@@ -160,6 +160,9 @@ void session_context_free(session_context_t *c);
 
 /* new branch file containing only root..leaf path (leaf NULL: the current leaf; "": an empty session) */
 session_t *session_fork(const session_t *s, const char *leaf_id, const char *session_dir);
+/* the header's forkBaseline {own, subagents}: the spend the fork's copy already holds (plus `tree_cost`, the subagent
+ * tree it carries); the status line's cost counts above it (omp 7ec130f963) */
+void session_set_fork_baseline(session_t *s, double tree_cost);
 
 /* multi-root workspace: header.additionalDirectories, the roots beyond cwd (session-workspace.ts) */
 char *session_normalize_workspace_dir(const char *dir, const char *base); /* ~ expanded, resolved (owned) */

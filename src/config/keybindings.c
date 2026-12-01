@@ -111,37 +111,6 @@ static json_t *ordered(const json_t *cfg) {
     return out;
 }
 
-/* JSONC -> JSON: drop // and block comments outside strings, and trailing commas */
-static char *strip_jsonc(const char *s, size_t n) {
-    sb_t b = SB_INIT;
-    for (size_t i = 0; i < n; i++) {
-        char c = s[i];
-        if (c == '"') {
-            sb_putc(&b, c);
-            for (i++; i < n; i++) {
-                sb_putc(&b, s[i]);
-                if (s[i] == '\\' && i + 1 < n) sb_putc(&b, s[++i]);
-                else if (s[i] == '"') break;
-            }
-        } else if (c == '/' && i + 1 < n && s[i + 1] == '/') {
-            while (i < n && s[i] != '\n') i++;
-            if (i < n) sb_putc(&b, '\n');
-        } else if (c == '/' && i + 1 < n && s[i + 1] == '*') {
-            for (i += 2; i + 1 < n && !(s[i] == '*' && s[i + 1] == '/'); i++) {
-            }
-            i++;
-        } else if (c == ',') {
-            size_t j = i + 1;
-            while (j < n && (s[j] == ' ' || s[j] == '\t' || s[j] == '\r' || s[j] == '\n')) j++;
-            if (j < n && (s[j] == '}' || s[j] == ']')) continue;
-            sb_putc(&b, c);
-        } else {
-            sb_putc(&b, c);
-        }
-    }
-    return sb_detach(&b);
-}
-
 /* loadRawConfig: parsed value, or NULL when missing/unreadable/invalid */
 static json_t *load_raw(const char *path) {
     size_t len = 0;
@@ -149,7 +118,7 @@ static json_t *load_raw(const char *path) {
     if (!data) return NULL;
     json_t *j = NULL;
     if (str_ends(path, ".json")) {
-        char *clean = strip_jsonc(data, len);
+        char *clean = json_strip_jsonc(data, len);
         j = json_parse(clean, strlen(clean), NULL);
         free(clean);
     } else {

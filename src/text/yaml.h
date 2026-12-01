@@ -21,6 +21,11 @@ json_t *yaml_parse_all(const char *s, size_t len, char **err);
 /* Block-style YAML (2-space indent, object key order kept, strings quoted only when needed,
  * multi-line strings as `|` blocks). Owned, ends with "\n". */
 char *yaml_dump(const json_t *j);
+/* reconcileYamlConfig (yaml_edit.c): `source` (a config file's text) edited so it reads as `target`, keeping the
+ * comments, quoting, blank lines, order and indentation of every entry that did not change. Returns `source` itself
+ * (a copy) when it already reads as `target`, NULL when the file cannot be edited in place (the caller serializes
+ * `target` whole). Owned, ends with "\n". */
+char *yaml_reconcile(const char *source, const json_t *target);
 /* Markdown frontmatter: text starting with `---` (after optional BOM) up to a `---`/`...` line.
  * Returns the parsed value (NULL if absent or on error, with *err set on error); *body_out (may be
  * NULL) points just past the closing fence line, or at text when there is no frontmatter. */

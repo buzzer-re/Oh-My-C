@@ -1783,7 +1783,7 @@ static void flush_tool_results(agent_t *a, json_t *run_msgs, json_t *results_out
 }
 
 static void execute_tools(agent_t *a, json_t *run_msgs, const json_t *assistant, json_t *results_out,
-                          const json_t *resolved) {
+                          const json_t *resolved, json_t *unresolved_out) {
     json_t *content = json_get(assistant, "content");
     VEC(tool_job_t *) jobs = {0};
     json_t *blk;
@@ -1795,6 +1795,7 @@ static void execute_tools(agent_t *a, json_t *run_msgs, const json_t *assistant,
         j->call = blk;
         const char *name = json_get_str(blk, "name");
         j->tool = name ? find_call_tool(a, name) : NULL;
+        if (!j->tool && unresolved_out) json_push_str(unresolved_out, json_get_str(blk, "id") ? json_get_str(blk, "id") : "");
         json_t *args = json_get(blk, "arguments");
         j->args = json_is_obj(args) ? json_clone(args) : json_obj();
         j->intent = extract_intent(j->tool, j->args, &j->intent_too_long);
@@ -1985,7 +1986,7 @@ static void run_loop(agent_t *a, json_t *new_messages, bool poll_steering) {
         if (!turn_open) emit_simple(a, AGENT_EV_TURN_START);
         turn_open = false;
         json_t *results = json_arr();
-        execute_tools(a, run_msgs, resume, results, NULL);
+        execute_tools(a, run_msgs, resume, results, NULL, NULL);
         agent_event_t te = {.type = AGENT_EV_TURN_END, .message = resume, .tool_results = results};
         emit(a, &te);
         json_free(results);
@@ -2095,10 +2096,15 @@ static void run_loop(agent_t *a, json_t *new_messages, bool poll_steering) {
             if (str_eq(json_get_str(blk, "type"), "toolCall") && !resolved_call(cursor_results, json_get_str(blk, "id")))
                 has_tools = true;
         }
-        if (!failed && has_tools) execute_tools(a, run_msgs, assistant, results, cursor_results);
+        json_t *unresolved = NULL;
+        if (!failed && has_tools) {
+            unresolved = json_arr();
+            execute_tools(a, run_msgs, assistant, results, cursor_results, unresolved);
+        }
         json_free(cursor_results);
-        agent_event_t te = {.type = AGENT_EV_TURN_END, .message = assistant, .tool_results = results};
+        agent_event_t te = {.type = AGENT_EV_TURN_END, .message = assistant, .tool_results = results, .unresolved_ids = unresolved};
         emit(a, &te);
+        json_free(unresolved);
         json_free(results);
         turns++;
         if (!failed && has_tools && a->cancel) end_aborted_before_model(a, run_msgs); /* the batch was stopped */

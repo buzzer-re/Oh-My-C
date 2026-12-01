@@ -19,6 +19,8 @@ typedef struct {
 /* cfgCompaction with the model's compaction.modelThresholds entry applied (model may be NULL) */
 cp_settings_t cp_settings_for(const ai_model_t *m);
 /* resolveThresholdTokens */
+/* DEFAULT_THRESHOLD_CEILING_TOKENS: the reserve-based default (no percent, no fixed trigger, no model base) stops here */
+#define CP_DEFAULT_CEILING_TOKENS 690000
 int64_t cp_threshold_tokens(int64_t window, const cp_settings_t *s);
 /* the trigger for a model on its window (0 when the window is unknown) */
 int64_t cp_model_threshold(const ai_model_t *m, int64_t window);

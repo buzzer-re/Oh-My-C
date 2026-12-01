@@ -6,7 +6,8 @@ CWPORT=$((PORT + 33))
 mkdir -p "$T/cwagent"
 printf 'providers:\n  anthropic:\n    modelOverrides:\n      claude-opus-4-6:\n        promptCache:\n          short: 12\n' > "$T/cwagent/models.yml"
 printf 'modelRoles:\n  default: anthropic/claude-opus-4-6\n' > "$T/cwagent/config.yml"
-CWENV=(env OMC_CODING_AGENT_DIR="$T/cwagent" ANTHROPIC_API_KEY=sk-ant-api-test OMC_NO_TITLE=1
+# a 12 s lifetime refreshes 2 s in, right at omp's 10 s expiry margin (omp 7e274bb8a0): the margin is narrowed to 1 s
+CWENV=(env OMC_CODING_AGENT_DIR="$T/cwagent" ANTHROPIC_API_KEY=sk-ant-api-test OMC_NO_TITLE=1 OMC_TEST_CACHE_WARMING_MARGIN_MS=1000
        OMC_PROVIDER_URL_REWRITE="https://api.anthropic.com=http://127.0.0.1:$CWPORT")
 cw_run() { # tag [env...]: one RPC turn, then 5 idle seconds of refreshes (a 12 s lifetime refreshes every 2 s)
     local tag=$1; shift

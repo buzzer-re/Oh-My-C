@@ -32,6 +32,7 @@ struct guards {
     int loop_count;
     char *loop_norm_hash; /* digit-erased fingerprint, kept only beside assistant text */
     char *loop_text;      /* the turn's assistant text, whitespace-collapsed */
+    int unresolved_count; /* consecutive turns whose every call named no tool */
     /* TodoTracker */
     int todo_reminders;
     bool todo_awaiting;
@@ -156,7 +157,7 @@ static json_t *custom_msg(const char *type, const char *content, json_t *details
 
 static bool exempt_tool(const char *name) {
     json_t *ex = settings_get("model.toolCallLoopGuard.exemptTools");
-    if (!json_is_arr(ex)) return str_eq(name, "wait"); /* DEFAULT_TOOL_CALL_LOOP_EXEMPT_TOOLS */
+    if (!json_is_arr(ex)) return str_eq(name, "wait") || str_eq(name, "vibe_wait"); /* DEFAULT_TOOL_CALL_LOOP_EXEMPT_TOOLS */
     json_t *x;
     json_arr_foreach(ex, i, x) if (json_is_str(x) && *json_sv(x) && str_eq(json_sv(x), name)) return true;
     return false;
@@ -294,9 +295,18 @@ static void loop_reset(guards_t *g) {
     g->loop_norm_hash = NULL;
     free(g->loop_text);
     g->loop_text = NULL;
+    g->unresolved_count = 0;
 }
 
-static void loop_guard_turn(app_t *a, const json_t *msg, const json_t *results) {
+static bool id_listed(const json_t *ids, const char *id) {
+    const json_t *x;
+    json_arr_foreach(ids, i, x) if (str_eq(json_sv(x), id)) return true;
+    return false;
+}
+
+/* ToolCallLoopGuard.observe: consecutive identical calls, and consecutive turns whose every call named no tool
+ * (`unresolved_tool_call`, omp 27ef250111: nothing ran, so varying the missing name or its arguments is no progress) */
+static void loop_guard_turn(app_t *a, const json_t *msg, const json_t *results, const json_t *unresolved) {
     guards_t *g = a->guards;
     if (!settings_bool("model.toolCallLoopGuard.enabled", true)) {
         loop_reset(g);
@@ -311,16 +321,23 @@ static void loop_guard_turn(app_t *a, const json_t *msg, const json_t *results) 
         json_free(calls);
         return;
     }
-    bool all_exempt = true;
+    bool all_exempt = true, all_unresolved = unresolved != NULL;
     json_t *c;
-    json_arr_foreach(calls, i, c) all_exempt = all_exempt && exempt_call(c);
-    if (all_exempt) {
+    json_arr_foreach(calls, i, c) {
+        all_exempt = all_exempt && exempt_call(c);
+        all_unresolved = all_unresolved && id_listed(unresolved, json_get_str(c, "id"));
+    }
+    if (all_unresolved) {
+        g->unresolved_count++;
+    } else if (all_exempt) {
         /* an idle exempt poll (every result flagged useless) does not end the repetition */
         bool idle = true;
         json_arr_foreach(calls, i, c) idle = idle && json_get_bool(find_result(results, json_get_str(c, "id")), "useless", false);
         if (!idle) loop_reset(g);
         json_free(calls);
         return;
+    } else {
+        g->unresolved_count = 0;
     }
     strvec_t canon = {0};
     json_arr_foreach(calls, i, c) {
@@ -360,12 +377,15 @@ static void loop_guard_turn(app_t *a, const json_t *msg, const json_t *results) 
     g->loop_norm_hash = *text ? nhash : NULL;
     g->loop_text = *text ? text : NULL;
     if (!*text) free(nhash), free(text);
-    if (g->loop_count < threshold) {
+    /* the unresolved streak wins a tie: "that tool does not exist" is the corrective an identical miss needs */
+    bool unresolved_loop = g->unresolved_count >= threshold;
+    if (!unresolved_loop && g->loop_count < threshold) {
         json_free(calls);
         return;
     }
-    const json_t *report = json_at(calls, 0);
-    json_arr_foreach(calls, i, c) if (!exempt_call(c)) {
+    int count = unresolved_loop ? g->unresolved_count : g->loop_count;
+    const json_t *report = unresolved_loop ? json_at(calls, json_len(calls) - 1) : json_at(calls, 0);
+    if (!unresolved_loop) json_arr_foreach(calls, i, c) if (!exempt_call(c)) {
         report = c;
         break;
     }
@@ -378,14 +398,19 @@ static void loop_guard_turn(app_t *a, const json_t *msg, const json_t *results) 
     const char *tool = json_get_str(report, "name") ? json_get_str(report, "name") : "";
     json_t *ctx = json_obj();
     json_set_str(ctx, "tool_name", tool);
-    json_set_int(ctx, "count", g->loop_count);
+    json_set_int(ctx, "count", count);
     json_set_str(ctx, "arguments_summary", asum);
     json_set_str(ctx, "result_summary", *rsum ? rsum : "(no text result)");
-    char *content = prompt_render("coding-agent/prompts/system/tool-call-loop-redirect.md", ctx);
+    char *content = prompt_render(unresolved_loop ? "coding-agent/prompts/system/unresolved-tool-call-loop-redirect.md"
+                                                  : "coding-agent/prompts/system/tool-call-loop-redirect.md",
+                                  ctx);
     json_free(ctx);
+    LOGW("cross-turn tool-call loop detected kind=%s toolName=%s count=%d", unresolved_loop ? "unresolved_tool_call" : "repeated_tool_call",
+         tool, count);
     json_t *details = json_obj();
+    json_set_str(details, "kind", unresolved_loop ? "unresolved_tool_call" : "repeated_tool_call");
     json_set_str(details, "toolName", tool);
-    json_set_int(details, "count", g->loop_count);
+    json_set_int(details, "count", count);
     json_set_str(details, "argumentsSummary", asum);
     json_set_str(details, "resultSummary", rsum);
     agent_steer(a->agent, custom_msg("tool-call-loop-redirect", content ? content : "", details));
@@ -496,7 +521,7 @@ void guards_on_event(app_t *a, const agent_event_t *ev) {
         }
         g->todo_awaiting = false;
     } else if (ev->type == AGENT_EV_TURN_END && ev->message && str_eq(json_get_str(ev->message, "role"), "assistant")) {
-        loop_guard_turn(a, ev->message, ev->tool_results);
+        loop_guard_turn(a, ev->message, ev->tool_results, ev->unresolved_ids);
     }
 }
 
@@ -712,6 +737,20 @@ static int closing_ask(const char *paragraph) {
     return a0 == ASK_QUESTION || a1 == ASK_QUESTION ? ASK_QUESTION : ASK_NONE;
 }
 
+/* RECOMMENDATION_RE: a recommendation hands the choice back rather than answering it: English / Chinese lead words,
+ * or the `➡️` that leads each recommended answer in the grilling skill's rounds (omp af84fcb5ce) */
+static bool recommendation(const char *t) {
+    if (!strncmp(t, "\xe2\x9e\xa1", 3)) return true; /* U+27A1, optionally followed by U+FE0F */
+    if (rx_test(RE_RECOMMENDATION, RX_ICASE, t)) return true;
+    if (!strncasecmp(t, "recommended", 11)) {
+        const char *p = t + 11;
+        while (*p == ' ' || *p == '\t') p++;
+        if (*p == ':' || !strncmp(p, "\xef\xbc\x9a", 3)) return true; /* ':' or U+FF1A */
+    }
+    const char *c = !strncmp(t, "\xe6\x88\x91", 3) ? t + 3 : t; /* 我 */
+    return !strncmp(c, "\xe6\x8e\xa8\xe8\x8d\x90", 6) || !strncmp(c, "\xe5\xbb\xba\xe8\xae\xae", 6); /* 推荐 / 建议 */
+}
+
 bool guards_awaiting_user_answer(const char *raw) {
     char *text = str_trim(raw ? raw : "");
     if (!*text) {
@@ -726,25 +765,24 @@ bool guards_awaiting_user_answer(const char *raw) {
         goto done;
     }
     if (paras.n >= 2) {
-        /* a one-line closing note does not withdraw an instruction in the paragraph before it, and a recommendation
+        /* a one-line closing note does not withdraw the paragraph before it, and neither does a recommendation, which
          * leaves the choice open ("❓ Q1 - …?\n\n➡️ Recommended: accept.") */
         char *prev = str_trim(paras.v[paras.n - 2]);
-        bool cue = false;
+        bool hit = false;
         if (*prev && !rx_test(RE_OPTION_LINE, 0, lastp)) {
-            int prev_ask = closing_ask(prev);
-            if (prev_ask == ASK_CUE && !strchr(lastp, '\n')) cue = true;
-            else if (prev_ask != ASK_NONE) {
-                size_t ol = strcspn(lastp, "\n");
-                if (ol && lastp[ol - 1] == '\r') ol--;
+            int ask = closing_ask(prev);
+            if (ask == ASK_CUE && !strchr(lastp, '\n')) hit = true;
+            else if (ask != ASK_NONE) {
+                size_t ol = strcspn(lastp, "\r\n");
                 char *opening = xstrndup(lastp, ol);
                 pline_t c = prompt_line(opening);
-                cue = rx_test(RE_RECOMMENDATION, RX_ICASE, c.text);
+                hit = recommendation(c.text);
                 free(c.text);
                 free(opening);
             }
         }
         free(prev);
-        if (cue) {
+        if (hit) {
             result = true;
             goto done;
         }
@@ -773,7 +811,7 @@ bool guards_awaiting_user_answer(const char *raw) {
                 free(line);
                 break;
             }
-            if (rx_test(RE_RECOMMENDATION, RX_ICASE, c.text)) {
+            if (recommendation(c.text)) {
                 rec = true;
                 free(c.text);
                 free(line);

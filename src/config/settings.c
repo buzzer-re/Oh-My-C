@@ -31,7 +31,7 @@ static const char *DEFAULTS_JSON =
     "\"autoContinue\":true},"
     "\"theme\":{\"dark\":\"titanium\",\"light\":\"light\"},"
     "\"todo\":{\"enabled\":true},"
-    "\"task\":{\"enabled\":true,\"maxConcurrency\":32,\"maxRecursionDepth\":2},"
+    "\"task\":{\"enabled\":true,\"maxConcurrency\":32,\"maxRecursionDepth\":1},"
     "\"web\":{\"enabled\":true},"
     "\"lsp\":{\"enabled\":true,\"diagnosticsOnWrite\":true,\"diagnosticsOnEdit\":false},"
     "\"startup\":{\"quiet\":false},"
@@ -52,6 +52,7 @@ static char *g_cwd;
 
 extern json_t *yaml_parse_file_json(const char *path, char **err) __attribute__((weak));
 extern char *yaml_dump(const json_t *j) __attribute__((weak));
+extern char *yaml_reconcile(const char *source, const json_t *target) __attribute__((weak));
 
 /* #migrateRawSettings: display.hideToolActivity (boolean) -> display.toolActivity (detailed | concise | hidden): true hid
  * tool calls, false drew full cards. Nested values win over quoted-dotted ones; an explicit new mode wins over both. */
@@ -646,10 +647,36 @@ static char *yaml_text(const json_t *j) {
     return text;
 }
 
+/* reconcileYamlConfig (omp 0e1843250f): the file's own text edited to hold `target`, so a hand-maintained config.yml
+ * keeps its comments and formatting; a blank file, or one the editor cannot follow, is serialized whole (the latter
+ * with omp's warning). NULL when the text already holds `target` (nothing to write). */
+static char *yaml_config_text(const char *path, const json_t *target) {
+    char *source = fs_read(path, NULL);
+    char *trimmed = source ? str_trim(source) : NULL;
+    bool blank = !trimmed || !*trimmed;
+    free(trimmed);
+    if (blank || !yaml_reconcile) {
+        free(source);
+        return yaml_text(target);
+    }
+    char *r = yaml_reconcile(source, target);
+    if (r && !strcmp(r, source)) {
+        free(r);
+        free(source);
+        return NULL;
+    }
+    free(source);
+    if (r) return r;
+    LOGW("Settings: rewrote config without preserving its comments path=%s", path);
+    return yaml_text(target);
+}
+
 static int save_global(void) {
     char *text;
-    if (yaml_dump && !str_ends(g_global_path, ".json")) text = yaml_text(g_global);
-    else text = json_dump(g_global, 2);
+    if (yaml_dump && !str_ends(g_global_path, ".json")) {
+        text = yaml_config_text(g_global_path, g_global);
+        if (!text) return 0;
+    } else text = json_dump(g_global, 2);
     int rc = fs_write_atomic(g_global_path, text, strlen(text), 0600);
     free(text);
     return rc;
@@ -785,8 +812,8 @@ int settings_set_project_entry(const char *parent, const char *key, json_t *val)
     fs_mkdir_p(dir, 0755);
     if (!g_project_dir) g_project_dir = xstrdup(dir);
     free(dir);
-    char *text = yaml_dump ? yaml_text(file) : json_dump(file, 2);
-    int rc = fs_write_atomic(path, text, strlen(text), 0644);
+    char *text = yaml_dump ? yaml_config_text(path, file) : json_dump(file, 2);
+    int rc = text ? fs_write_atomic(path, text, strlen(text), 0644) : 0;
     free(text);
     free(path);
     json_free(file);

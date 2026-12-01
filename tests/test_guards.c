@@ -347,6 +347,15 @@ int main(void) {
 
     /* todo tracker: does the stop hand control back to the user? */
     CHECK(guards_awaiting_user_answer("Should I continue with the refactor?"));
+    /* a recommendation closing a question round leaves the decision open (omp af84fcb5ce, #17253) */
+    CHECK(guards_awaiting_user_answer("Which approach?\n\nI recommend the second."));
+    CHECK(guards_awaiting_user_answer("\xe2\x9d\x93 **Q1** - **Baseline**: Should the audit use each repo's current `miniprogram` branch?\n\n"
+                                      "\xe2\x9e\xa1\xef\xb8\x8f Recommended: accept. This keeps the current implementation separate from unmerged work."));
+    CHECK(guards_awaiting_user_answer("\xe2\x9d\x93 **Q5** - **\xe5\x9b\x9e\xe6\xbb\x9a**\xef\xbc\x9a\xe6\x98\xaf\xe5\x90\xa6\xe4\xbf\x9d\xe7\x95\x99\xe6\x97\xa7\xe6\x8e\xa5\xe5\x8f\xa3\xef\xbc\x9f\n\n"
+                                      "\xe2\x9e\xa1\xef\xb8\x8f \xe4\xbf\x9d\xe7\x95\x99\xe3\x80\x82\n\n---\n\n"
+                                      "\xe2\x9d\x93 **Q6** - **\xe4\xb8\x8a\xe7\xba\xbf\xe6\x96\x87\xe6\xa1\xa3**\xef\xbc\x9a\xe6\x98\xaf\xe5\x90\xa6\xe6\x8c\x89\xe7\x94\x9f\xe4\xba\xa7\xe9\x9b\xb6\xe5\x81\x9c\xe6\x9c\xba\xef\xbc\x9f\n\n"
+                                      "\xe2\x9e\xa1\xef\xb8\x8f \xe6\x8e\xa8\xe8\x8d\x90\xe6\x8e\xa5\xe5\x8f\x97\xe3\x80\x82"));
+    CHECK(guards_awaiting_user_answer("\xe2\x9d\x93 **Q2** - **Transport**: Which transport should the bridge use?\n\n- stdio\n- HTTP\n\n\xe2\x9e\xa1\xef\xb8\x8f stdio"));
     CHECK(guards_awaiting_user_answer("Done with step one.\n\nLet me know if you want the rest."));
     CHECK(guards_awaiting_user_answer("Which option do you prefer?\n- A\n- B"));
     CHECK(guards_awaiting_user_answer("Options:\n- A\n- B\nWhich do you want?") == false ||

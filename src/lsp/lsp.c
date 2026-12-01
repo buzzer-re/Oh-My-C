@@ -499,10 +499,8 @@ static json_t *load_config(const char *cwd, json_t **nested_out, json_t **unreso
     static const char *const names[] = {".lsp.yml", "lsp.yml", ".lsp.yaml", "lsp.yaml", ".lsp.json", "lsp.json"};
     strvec_t dirs = {0};
     strvec_push(&dirs, home_dir());
-    char *cl = path_join(home_dir(), ".claude");
-    strvec_push_own(&dirs, cl);
     strvec_push(&dirs, omc_agent_dir());
-    static const char *const pdirs[] = {".claude", ".pi", ".omp", ".omc"};
+    static const char *const pdirs[] = {".pi", ".omp", ".omc"};
     for (size_t k = 0; k < ARRAY_LEN(pdirs); k++) strvec_push_own(&dirs, path_join(cwd, pdirs[k]));
     strvec_push(&dirs, cwd);
     for (size_t k = 0; k < dirs.n; k++) {

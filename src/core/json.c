@@ -986,3 +986,34 @@ char *json_dump_js(const json_t *j) {
     dump_js(&b, j);
     return sb_detach(&b);
 }
+
+/* JSONC -> JSON: drop // and block comments outside strings, and trailing commas */
+char *json_strip_jsonc(const char *s, size_t n) {
+    sb_t b = SB_INIT;
+    for (size_t i = 0; i < n; i++) {
+        char c = s[i];
+        if (c == '"') {
+            sb_putc(&b, c);
+            for (i++; i < n; i++) {
+                sb_putc(&b, s[i]);
+                if (s[i] == '\\' && i + 1 < n) sb_putc(&b, s[++i]);
+                else if (s[i] == '"') break;
+            }
+        } else if (c == '/' && i + 1 < n && s[i + 1] == '/') {
+            while (i < n && s[i] != '\n') i++;
+            if (i < n) sb_putc(&b, '\n');
+        } else if (c == '/' && i + 1 < n && s[i + 1] == '*') {
+            for (i += 2; i + 1 < n && !(s[i] == '*' && s[i + 1] == '/'); i++) {
+            }
+            i++;
+        } else if (c == ',') {
+            size_t j = i + 1;
+            while (j < n && (s[j] == ' ' || s[j] == '\t' || s[j] == '\r' || s[j] == '\n')) j++;
+            if (j < n && (s[j] == '}' || s[j] == ']')) continue;
+            sb_putc(&b, c);
+        } else {
+            sb_putc(&b, c);
+        }
+    }
+    return sb_detach(&b);
+}

@@ -6,14 +6,11 @@
                                                 -> access token ya29.mock-sa
   POST /v1beta1/projects/P/locations/L/publishers/google/models/M:streamGenerateContent?alt=sse
                                                 Vertex AI (Bearer ya29.mock-sa), Gemini SSE chunks
-  POST /v1internal:streamGenerateContent?alt=sse
-                                                Cloud Code Assist (Bearer cca-token, project proj-cca), chunks wrapped
-                                                in {"response": ...}
 Replies: last user text "bash:<cmd>" -> functionCall bash; a functionResponse -> "Tool said: <output>";
 "segments:<n>" -> a long decode split into n segments (Gemini 4 Hydrogen): each but the last ends with finishReason
-CONTINUATION + continuationToken "tok-<k>", and a resend carrying that token (top level on Vertex, request.* on CCA)
+CONTINUATION + continuationToken "tok-<k>", and a resend carrying that token (top level)
 streams segment k+1 ("seg<k+1> "); usage is per segment (prompt 12 + 4 per earlier segment, 4 candidates);
-anything else -> a thought part plus "plain google answer" (CCA: "plain cca answer").
+anything else -> a thought part plus "plain google answer".
 Requests are appended to $MOCK_LOG (JSONL: path, headers subset, body)."""
 import base64, json, os, sys, urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -104,19 +101,6 @@ class H(BaseHTTPRequestHandler):
             if seg and seg[2]: chunks[-1]["candidates"][0]["continuationToken"] = seg[2]
             chunks[-1]["usageMetadata"] = seg[3] if seg else {"promptTokenCount": 12, "candidatesTokenCount": 4, "totalTokenCount": 16}
             wrap = lambda c: c
-        elif path == "/v1internal:streamGenerateContent?alt=sse":
-            if auth != "Bearer cca-token":
-                return self.send(401, '{"error":{"code":401,"message":"unauthenticated"}}')
-            if req.get("project") != "proj-cca" or "request" not in req:
-                return self.send(400, '{"error":{"code":400,"message":"bad envelope"}}')
-            seg = segment_reply(req["request"].get("contents", []), req["request"].get("continuationToken"))
-            parts, finish = seg[:2] if seg else reply_parts(req["request"].get("contents", []), "plain cca answer")
-            chunks = [{"candidates": [{"content": {"role": "model", "parts": [p]}}]} for p in parts]
-            chunks[-1]["candidates"][0]["finishReason"] = finish
-            if seg and seg[2]: chunks[-1]["candidates"][0]["continuationToken"] = seg[2]
-            chunks[-1]["usageMetadata"] = seg[3] if seg else {"promptTokenCount": 12, "candidatesTokenCount": 4, "totalTokenCount": 16}
-            chunks[0]["responseId"] = "resp-mock"
-            wrap = lambda c: {"response": c, "traceId": "trace-mock"}
         else:
             return self.send(404, '{"error":{"code":404,"message":"not found"}}')
         data = b"".join(b"data: " + json.dumps(wrap(c)).encode() + b"\r\n\r\n" for c in chunks)

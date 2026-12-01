@@ -332,8 +332,8 @@ static const char *priority_alias(const char *role) {
 
 /* catalog role-defaults (omp behavior.kdl), used when the catalog does not carry them */
 static const char *const DEF_SMOL[] = {
-    "claude-haiku-5-5", "claude-haiku-5.5", "haiku-5-5", "haiku-5.5", "google-antigravity/gemini-3.8-flash",
-    "gemini-3.8-flash", "gemini-3-8-flash", "gemini-3.7-flash", "gemini-3-7-flash", "gemini-3.6-flash",
+    "claude-haiku-5-5", "claude-haiku-5.5", "haiku-5-5", "haiku-5.5", "gemini-3.8-flash",
+    "gemini-3-8-flash", "gemini-3.7-flash", "gemini-3-7-flash", "gemini-3.6-flash",
     "gemini-3-6-flash", "gemini-3.5-flash", "gemini-3-5-flash", "openai-codex/gpt-5.3-codex-spark",
     "gpt-5.3-codex-spark", "5.3-spark", "spark", "zai/glm-5.3-flash", "glm-5.3-flash", "gemini-3.1-flash-lite",
     "gemini-3-1-flash-lite", "flash-lite", "cerebras/gpt-oss-120b", "gpt-oss-120b", "oss-120b", "cerebras/zai-glm-4.7",
@@ -347,7 +347,7 @@ static const char *const DEF_SLOW[] = {
     "claude-opus-5-5", "opus-5-5", "anthropic/claude-opus-5", "claude-opus-5", "opus-5", "gpt-5.5", "claude-opus-4-8",
     "claude-opus-4.8", "opus-4-8", "opus-4.8", NULL};
 static const char *const DEF_IMAGE[] = {
-    "openai/gpt-image-2", "openai-codex/gpt-image-2", "google-antigravity/gemini-3-pro-image", "xai/grok-imagine-image",
+    "openai/gpt-image-2", "openai-codex/gpt-image-2", "xai/grok-imagine-image",
     "xai-oauth/grok-imagine-image", "openrouter/google/gemini-3-pro-image", "google/gemini-3-pro-image",
     "deepinfra/black-forest-labs/FLUX-2-pro", "factory-droid/gpt-image-2.6-sunburst",
     "factory-droid/gpt-image-2.6-flare", "factory-droid/gpt-image-2.5-sunburst", "factory-droid/gpt-image-2.5-flare",
@@ -1057,7 +1057,7 @@ static bool parse_session_selector(const char *selector, char **prov, char **id,
     return true;
 }
 
-/* resolveSessionModelSelector (resolveRoutedModelSelector + hasConfiguredAuth): an exact registry lookup, an
+/* resolveSessionModelSelector (resolveRoutedModelSelector + hasConfiguredAuth + a chat-transport kind): an exact registry lookup, an
  * `@upstream` reading naming its aggregator base (omc keeps no per-request pins; older selectors put the pin before
  * the level), and only a model whose provider has credentials or needs none */
 const ai_model_t *mr_session_selector(const char *selector, const char **level) {
@@ -1089,6 +1089,9 @@ const ai_model_t *mr_session_selector(const char *selector, const char **level) 
     free(prov);
     free(id);
     if (m && !catalog_model_available(m)) m = NULL;
+    /* only a chat transport (kind chat or tiny) restores as the session model: a runner kind such as web/exa (search,
+     * api web-search) falls back like a missing model (omp c3a89f15d1) */
+    if (m && !str_eq(catalog_model_kind(m), "chat") && !str_eq(catalog_model_kind(m), "tiny")) m = NULL;
     if (m) *level = lv;
     return m;
 }
@@ -2094,8 +2097,7 @@ const char *mr_rate_limit_reason(const char *msg) {
     char *l = lower_dup(msg);
     const char *r;
     /* a zero-allowance notice is the same quota state, though its "Rate limit exceeded" body would land below */
-    if (strstr(l, "quota will reset") || strstr(l, "exhausted your capacity") || ai_zero_allowance_text(msg) ||
-        ai_budget_exceeded_text(msg))
+    if (ai_zero_allowance_text(msg) || ai_budget_exceeded_text(msg))
         r = "QUOTA_EXHAUSTED";
     else if (strstr(l, "concurrent") || strstr(l, "concurrency")) r = "CONCURRENT_LIMIT";
     else if (strstr(l, "capacity") || strstr(l, "overloaded") || strstr(l, "529") || strstr(l, "503"))

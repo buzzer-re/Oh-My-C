@@ -125,6 +125,7 @@ typedef struct {
     const tool_result_t *result; /* tool_update (partial) / tool_end */
     bool is_error;
     const json_t *tool_results; /* turn_end: array of toolResult messages */
+    const json_t *unresolved_ids; /* turn_end: ids of the calls that named no tool (nothing ran); NULL when none ran */
     const json_t *messages;     /* agent_end: messages added in this run; agent_start: resumedToolCallIds (ids) */
 } agent_event_t;
 

@@ -117,7 +117,7 @@ Some state is shared by all of them:
 
 | Process-wide | Where |
 |---|---|
-| Settings (defaults < global `config.yml` < project `.omc/`/`.omp/` `config.yml` < `--config` overlays < runtime overrides; `disabledProviders: [native]` from any layer drops the project files except their `config.yml` `modelRoles`) | `config/settings.c` |
+| Settings (defaults < global `config.yml` < project `.omc/`/`.omp/` `config.yml` < `--config` overlays < runtime overrides; `disabledProviders: [native]` from any layer drops the project files except their `config.yml` `modelRoles`; a save edits a hand-written `config.yml` in place, keeping its comments and formatting, `text/yaml_edit.c`, omp yaml-reconcile.ts) | `config/settings.c` |
 | Credentials (`auth.json`, runtime `--api-key`, OAuth refresh) | `config/auth.c` |
 | Model catalog + custom `models.yml` providers, API registry | `ai/catalog.c`, `ai/ai_common.c` |
 | Token caches: AWS credential chain, Google ADC, GitLab direct-access, Copilot identity | `ai/aws.c`, `ai/google_auth.c`, `ai/provider_gitlab_duo.c`, `ai/provider_transport.c` |
@@ -180,7 +180,6 @@ usually because Bun, npm packages or Rust crates provide it in omp.
 | `ai/provider_openai_completions.c` | `providers/openai-completions.ts`, `openai-shared.ts` |
 | `ai/provider_openai_responses.c` | `providers/openai-responses.ts`, `azure-openai-responses.ts`, `openai-codex-responses.ts` |
 | `ai/provider_google.c`, `google_schema.c`, `google_auth.c` | `providers/google.ts`, `google-vertex.ts`, `google-shared.ts`, `google-auth.ts`, `utils/schema/*` |
-| `ai/provider_gemini_cli.c`, `google_cca.c` | `providers/google-gemini-cli.ts`, `catalog/src/wire/gemini-headers.ts`, `registry/oauth/google-antigravity.ts` |
 | `ai/provider_ollama.c` | `providers/ollama.ts` |
 | `ai/provider_bedrock.c`, `aws.c` | `providers/amazon-bedrock.ts`, `aws-sigv4.ts`, `aws-eventstream.ts`, `aws-credentials.ts`, `registry/aws.ts` |
 | `ai/provider_cursor.c`, `cursor_proto.c`, `pb.c` | `providers/cursor.ts`, `connect-frame.ts`, `connect-error-detail.ts`, `catalog/src/discovery/cursor-proto.ts`, `coding-agent/src/cursor.ts` (exec handlers) |

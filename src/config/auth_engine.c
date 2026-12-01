@@ -5,7 +5,6 @@
 #include "config/auth_engine.h"
 
 #include "ai/ai.h"
-#include "ai/google_cca.h"
 #include "ai/provider_anthropic.h"
 #include "core/fs.h"
 
@@ -626,8 +625,6 @@ static char *value_hook(const char *name, const actx_t *c, char **err) {
 
 /* ---------- after-exchange hooks ---------- */
 
-static void cca_progress(void *ud, const char *msg) { actx_progress(ud, msg); }
-
 static json_t *jget2(const json_t *o, const char *a, const char *b) { return json_get(json_get(o, a), b); }
 
 static char *lower_trim(const char *s) {
@@ -1093,29 +1090,6 @@ static int factory_region(const actx_t *c, const char *phase, json_t **credp, co
 int auth_after_exchange(const char *hook, const actx_t *c, const char *phase, json_t **cred, const json_t *raw,
                         const json_t *stored, char **err) {
     if (!hook) return 0;
-    if (str_eq(hook, "google-antigravity-project")) {
-        if (!str_eq(phase, "login")) return 0; /* refresh keeps the stored projectId (merged by the caller) */
-        const char *rt = json_get_str(raw, "refresh_token");
-        if (!rt || !*rt) {
-            *err = xstrdup("No refresh token received. Please try again.");
-            return -1;
-        }
-        char *project = NULL, *derr = NULL;
-        if (cca_discover_project(c->provider, json_get_str(*cred, "access"), NULL, cca_progress, (void *)c, &project, &derr) != 0) {
-            char *vu = cca_extract_validation_url(derr);
-            if (vu) {
-                *err = cca_validation_message(vu, "sign in again", json_get_str(*cred, "email"));
-                free(vu);
-                free(derr);
-            } else {
-                *err = derr;
-            }
-            return -1;
-        }
-        json_set_str(*cred, "projectId", project);
-        free(project);
-        return 0;
-    }
     if (str_eq(hook, "openai-codex-profile")) return codex_profile(c, phase, *cred, raw, stored, err);
     if (str_eq(hook, "anthropic-identity")) {
         anthropic_identity(c, phase, *cred);

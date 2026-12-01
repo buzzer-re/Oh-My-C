@@ -35,6 +35,8 @@ struct json {
 /* parsing */
 json_t *json_parse(const char *s, size_t len, char **err);
 json_t *json_parse_str(const char *s); /* NULL on error */
+/* JSONC -> JSON text: // and block comments outside strings and trailing commas dropped (owned) */
+char *json_strip_jsonc(const char *s, size_t n);
 /* Best-effort parse of a truncated JSON document (streaming tool args). Never NULL for non-empty input
  * that starts like JSON; returns NULL otherwise. */
 json_t *json_parse_partial(const char *s, size_t len);

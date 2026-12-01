@@ -17,7 +17,7 @@ bool think_supported(const ai_model_t *m) {
     /* transports that reject `reasoning.effort` cannot honour forceReasoningOff */
     if (m->reasoning && (model_compat_bool(m, "omitReasoningEffort", false) || !model_compat_bool(m, "supportsReasoningEffort", true)))
         return false;
-    if (str_eq(api, "google-generative-ai") || str_eq(api, "google-gemini-cli") || str_eq(api, "google-vertex"))
+    if (str_eq(api, "google-generative-ai") || str_eq(api, "google-vertex"))
         return !m->reasoning || str_eq(json_get_str(m->thinking, "mode"), "budget") || thinking_flag(m, "suppressWhenOff");
     return str_eq(api, "openai-responses") || str_eq(api, "azure-openai-responses") || str_eq(api, "openai-codex-responses") ||
            str_eq(api, "anthropic-messages");

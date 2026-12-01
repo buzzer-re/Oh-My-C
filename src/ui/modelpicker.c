@@ -16,6 +16,7 @@
 #include "ui/overlays.h"
 #include "ui/ui.h"
 
+#include "coding/compaction.h"
 #include "config/settings.h"
 #include "modes/interactive.h"
 
@@ -351,6 +352,7 @@ static void picker_close(picker_t *p) {
 typedef struct {
     const ai_model_t *m;
     char *level;
+    bool native_overrun; /* compacting first only because the target cannot read the native compaction */
 } pending_t;
 
 static void apply_now(ui_t *u, const ai_model_t *m, const char *level) {
@@ -376,17 +378,25 @@ static void apply_now(ui_t *u, const ai_model_t *m, const char *level) {
 
 static void after_compact(ui_t *u, bool ok, void *ud) {
     pending_t *pd = ud;
-    if (ok) apply_now(u, pd->m, pd->level);
+    u->app->compact_reader = NULL;
+    /* a failed native-overrun pass still switches: the target then compacts that history itself; a cancel never does */
+    if (ok || (pd->native_overrun && !u->app->agent->cancel)) apply_now(u, pd->m, pd->level);
     free(pd->level);
     free(pd);
 }
 
 void ui_switch_session_model(ui_t *u, const ai_model_t *m, const char *level) {
     int64_t used = ui_context_used(u->app);
-    if (m->context_window > 0 && used > m->context_window) {
+    bool over = m->context_window > 0 && used > m->context_window;
+    /* compact first when over context, or when the target cannot read the current native compaction and cannot hold the
+     * history behind it (omp e5014b6962): the pass then starts with a handoff by the current model */
+    bool native = !over && cmp_overruns_native(u->app, m);
+    if (over || native) {
         pending_t *pd = xcalloc(1, sizeof *pd);
         pd->m = m;
         pd->level = level ? xstrdup(level) : NULL;
+        pd->native_overrun = native;
+        u->app->compact_reader = m;
         iq_compact_then(u, after_compact, pd);
         return;
     }

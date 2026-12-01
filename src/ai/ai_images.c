@@ -84,7 +84,6 @@ int ai_image_count_budget(const ai_model_t *m) {
     if (!strcmp(p, "openai")) return 200;
     if (!strcmp(p, "openai-codex")) return official ? 2000 : 200;
     if (!strcmp(p, "google") || !strcmp(p, "google-vertex")) return 200;
-    if (!strcmp(p, "google-antigravity")) return claude ? 20 : 60;
     if (!strcmp(p, "amazon-bedrock")) return 90;
     if (!strcmp(p, "cursor")) return str_eq(m->id, "default") || claude ? 20 : 60;
     if (!strcmp(p, "openrouter")) return 90;
@@ -541,9 +540,7 @@ bool ai_anthropic_prepare_images(json_t *messages, const ai_model_t *m) {
     json_t *cd = model_compat_get(m, "maxImageDimension"), *cp = model_compat_get(m, "maxImagePayloadBytes");
     double cdv = json_is_num(cd) ? cd->u.num.d : 0, cpv = json_is_num(cp) ? cp->u.num.d : 0;
     int host_dim = cdv >= 1 ? (int)cdv : ANTHROPIC_MAX_IMAGE_DIMENSION;
-    int64_t max_payload = cpv >= 1 ? (int64_t)cpv
-                          : str_eq(m->provider, "google-antigravity") ? 5242880 /* max-image-payload-bytes (Vertex Anthropic) */
-                                                                       : ANTHROPIC_MAX_IMAGE_PAYLOAD_BYTES;
+    int64_t max_payload = cpv >= 1 ? (int64_t)cpv : ANTHROPIC_MAX_IMAGE_PAYLOAD_BYTES;
     int maxdim = count > ANTHROPIC_MANY_IMAGE_THRESHOLD ? MIN(ANTHROPIC_MANY_IMAGE_MAX_DIMENSION, host_dim) : host_dim;
     int64_t budget = (int64_t)floor((double)max_payload * 0.9);
     bool changed = false;

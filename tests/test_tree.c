@@ -339,6 +339,21 @@ static void test_picker_first_pass(void) {
     session_list(dir, &l);
     CHECK(l.n == 2);
     session_list_free(&l);
+    /* a skill-started session previews by its invocation, never the expanded SKILL.md (omp a5875b69f4, 4b0544947a) */
+    char *k = path_join(dir, "k.jsonl");
+    const char *skilled = "{\"type\":\"session\",\"id\":\"s3\",\"cwd\":\"/w\"}\n"
+                          "{\"type\":\"custom_message\",\"customType\":\"skill-prompt\",\"attribution\":\"user\","
+                          "\"content\":\"# SKILL BODY\",\"details\":{\"name\":\"review\",\"args\":\" the diff \"}}\n"
+                          "{\"type\":\"message\",\"message\":{\"role\":\"user\",\"content\":\"later\"}}\n";
+    fs_write(k, skilled, strlen(skilled));
+    session_list(dir, &l);
+    bool seen = false;
+    for (size_t i = 0; i < l.n; i++)
+        if (str_eq(l.v[i].id, "s3")) seen = str_eq(l.v[i].first_message, "/skill:review the diff");
+    CHECK(seen);
+    session_list_free(&l);
+    unlink(k);
+    free(k);
     unlink(a);
     unlink(b);
     CHECK(!session_dir_has_sessions(dir));
@@ -448,6 +463,49 @@ static void test_session_write_failure(void) {
     session_free(s);
     json_free(u);
     json_free(a);
+}
+
+/* SessionManager.fork's forkBaseline (omp 7ec130f963, test/session/session-manager-fork.test.ts): the spend the copy
+ * holds, own calls apart from completed task results; nothing for a free session */
+static void test_fork_baseline(void) {
+    char tmpl[] = "/tmp/omc-forkb-XXXXXX";
+    char *dir = mkdtemp(tmpl);
+    CHECK(dir != NULL);
+    if (!dir) return;
+    session_t *s = session_create("/tmp", dir);
+    json_t *u = json_parse_str("{\"role\":\"user\",\"content\":\"one\",\"timestamp\":1}");
+    json_t *a = json_parse_str("{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"two\"}],"
+                               "\"usage\":{\"cost\":{\"total\":0.5}},\"timestamp\":2}");
+    json_t *t = json_parse_str("{\"role\":\"toolResult\",\"toolName\":\"task\",\"toolCallId\":\"c1\",\"content\":[],"
+                               "\"details\":{\"usage\":{\"cost\":{\"total\":0.25}}},\"timestamp\":3}");
+    session_t *free_fork = session_fork(s, NULL, dir);
+    session_set_fork_baseline(free_fork, 0);
+    CHECK(!json_get(free_fork->header, "forkBaseline"));
+    session_free(free_fork);
+    session_append_message(s, u);
+    session_append_message(s, a);
+    session_append_message(s, t);
+    session_t *f = session_fork(s, NULL, dir);
+    session_set_fork_baseline(f, 0.1);
+    const json_t *b = json_get_obj(f->header, "forkBaseline");
+    CHECK(b && json_get_num(b, "own", -1) == 0.5 && json_get_num(b, "subagents", -1) == 0.25);
+    char *err = NULL;
+    session_t *r = session_open(f->file, &err);
+    CHECK(r && json_get_obj(r->header, "forkBaseline"));
+    session_free(r);
+    free(err);
+    session_set_fork_baseline(f, 0.75); /* the live tree counted more than the task results */
+    CHECK(json_get_num(json_get_obj(f->header, "forkBaseline"), "subagents", -1) == 0.75);
+    if (f->file) unlink(f->file);
+    if (s->file) unlink(s->file);
+    session_free(f);
+    session_free(s);
+    char *cmd = xasprintf("rm -rf '%s'", dir);
+    if (system(cmd) != 0) {}
+    free(cmd);
+    json_free(u);
+    json_free(a);
+    json_free(t);
 }
 
 /* SessionManager.getTreePosition (omp c9f03a4657, test/session-manager/tree-position.test.ts) */
@@ -638,6 +696,7 @@ static void test_recent_entries(void) {
 int main(void) {
     test_recent_entries();
     test_restorable_models();
+    test_fork_baseline();
     test_tree_position();
     test_session_write_failure();
     test_session_concurrent_reads();

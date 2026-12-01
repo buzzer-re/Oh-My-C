@@ -173,7 +173,6 @@ vault.enabled	inert	no vault:// URLs
 security.enabled	inert	no security scan
 github.cache.softTtlSec	inert	omc keeps no view cache
 github.cache.hardTtlSec	inert	omc keeps no view cache
-tools.speculativeExecution.*	inert	no speculative execution
 
 # ---------- inert: Tasks / skills / maintenance ----------
 task.isolation.*	inert	no isolated task runs
@@ -248,8 +247,6 @@ tui.scrollbar	wired	src/modes/interactive.c ui_apply_screen_mode -> render.c fs_
 tui.codeFrame	wired	src/tui/markdown.c tui_md_set_code_frame (src/modes/interactive.c, src/ui/settings.c)
 tui.showLinkUrl	wired	src/tui/markdown.c tui_md_set_link_urls (src/modes/interactive.c, src/ui/settings.c)
 display.toolActivity	wired	src/modes/interactive.c (startup), src/ui/settings.c (live), src/ui/chat.c ui_toggle_tool_activity; src/config/settings.c migrates display.hideToolActivity
-compaction.handoffTimeoutSeconds	inert	added in omp v19.3-19.4, not ported yet (stream d)
-compaction.summaryMaxTokens	inert	added in omp v19.3-19.4, not ported yet (stream d)
 tier.devin	inert	no Devin fast lanes (priorityLane comes from Devin model discovery, which omc lacks)
 act.enabled	inert	added in omp v19.3-19.4 (browser tab.act / computer-use win.act): browser and computer tools are out of scope
 find.timeoutMs	inert	added in omp v19.3-19.4, not ported yet (stream b)

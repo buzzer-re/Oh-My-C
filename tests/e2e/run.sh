@@ -1087,20 +1087,16 @@ check "bedrock no creds" "No API key found for amazon-bedrock."  "${BENV[@]}" "$
 grep -q '"path": "/model/us.anthropic.claude-sonnet-4-5-20250929-v1%3A0/converse-stream"' "$T/bedrock.jsonl" && echo "   ok  bedrock request path" || { echo "   FAIL bedrock request path"; fail=1; }
 grep -q '"toolResult": {"toolUseId": "tooluse_mock1"' "$T/bedrock.jsonl" && echo "   ok  bedrock toolResult replay" || { echo "   FAIL bedrock toolResult replay"; fail=1; }
 cp "$T/models.yml.bak" "$T/agent/models.yml"
-# Google: Vertex AI via Application Default Credentials (service-account RS256 JWT -> token endpoint) and Cloud Code
-# Assist (api google-gemini-cli: google-antigravity with a stored OAuth credential, and a custom models.yml provider with
-# a structured key; omp 39c050d4ad removed the google-gemini-cli provider), against a local mock; no real creds.
+# Google: Vertex AI via Application Default Credentials (service-account RS256 JWT -> token endpoint), against a local
+# mock; no real creds. omp 8203466db6 removed google-antigravity and the Cloud Code Assist api (google-gemini-cli).
 GPORT=$((PORT + 2))
 MOCK_LOG="$T/google.jsonl" python3 -I "$ROOT/tests/e2e/mock_google.py" $GPORT & GPID=$!
 trap 'kill $(jobs -p) $MPID $BPID $GPID 2>/dev/null; rm -rf "$T"' EXIT
 for _ in $(seq 50); do (exec 3<>/dev/tcp/127.0.0.1/$GPORT) 2>/dev/null && break; sleep 0.1; done
-printf '  google-vertex:\n    baseUrl: http://127.0.0.1:%s\n  google-antigravity:\n    baseUrl: http://127.0.0.1:%s\n' \
-    $GPORT $GPORT >> "$T/agent/models.yml"
-printf '  my-cca:\n    baseUrl: http://127.0.0.1:%s\n    api: google-gemini-cli\n    apiKey: '"'"'{"token":"cca-token","projectId":"proj-cca"}'"'"'\n    models:\n      - id: gemini-2.5-pro\n        reasoning: true\n' \
-    $GPORT >> "$T/agent/models.yml"
+printf '  google-vertex:\n    baseUrl: http://127.0.0.1:%s\n' $GPORT >> "$T/agent/models.yml"
 GENV=(env -u GOOGLE_APPLICATION_CREDENTIALS -u GOOGLE_CLOUD_ACCESS_TOKEN -u CLOUDSDK_AUTH_ACCESS_TOKEN -u GOOGLE_CLOUD_API_KEY \
     -u GOOGLE_CLOUD_PROJECT -u GCP_PROJECT -u GCLOUD_PROJECT -u GOOGLE_VERTEX_LOCATION -u GOOGLE_CLOUD_LOCATION -u VERTEX_LOCATION \
-    HOME="$T" GCE_METADATA_HOST=127.0.0.1:1 PI_AI_ANTIGRAVITY_VERSION=2.26.0)
+    HOME="$T" GCE_METADATA_HOST=127.0.0.1:1)
 if openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$T/sa.pem" 2>/dev/null; then
     python3 -I -c 'import json,sys; print(json.dumps({"type":"service_account","client_email":"sa@mock.iam.gserviceaccount.com","private_key":open(sys.argv[1]).read(),"private_key_id":"k1","token_uri":"http://127.0.0.1:%s/token" % sys.argv[2]}))' "$T/sa.pem" $GPORT > "$T/sa.json"
     VENV=("${GENV[@]}" GOOGLE_APPLICATION_CREDENTIALS="$T/sa.json" GOOGLE_CLOUD_PROJECT=proj-v GOOGLE_CLOUD_LOCATION=us-central1)
@@ -1120,35 +1116,10 @@ cp "$T/agent/auth.json" "$T/auth.json.bak" 2>/dev/null
 FAR=$(( $(date +%s) * 1000 + 3600000 ))
 printf '{"google-gemini-cli":{"type":"oauth","access":"cca-token","refresh":"r1","expires":%s,"projectId":"proj-cca","email":"me@example.com"},"google-antigravity":{"type":"oauth","access":"cca-token","refresh":"r2","expires":%s,"projectId":"proj-cca"}}' \
     $FAR $FAR > "$T/agent/auth.json"
-# a stored google-gemini-cli login is inert: the provider has no models any more
+# stored google-gemini-cli / google-antigravity logins are inert: both providers are gone (omp 8203466db6)
 check "gemini-cli retired" 'No models matching "google-gemini-cli/"'  "${GENV[@]}" "$B" models google-gemini-cli/
-check "cca custom models" "my-cca"               "${GENV[@]}" "$B" models my-cca/gemini-2.5-pro
-check "cca custom text"   "plain cca answer"     "${GENV[@]}" "$B" --model my-cca/gemini-2.5-pro --no-session -p "hi"
-check "cca custom tool"   "Tool said: gc-e2e"    "${GENV[@]}" "$B" --model my-cca/gemini-2.5-pro --no-session -p "bash:echo gc-e2e"
-check "cca continuation" "seg1 seg2"  "${GENV[@]}" "$B" --model my-cca/gemini-2.5-pro --no-session -p "segments:2"
-check "cca continuation token" "tok-1"  python3 -I -c 'import json,sys; print([r["body"]["request"].get("continuationToken") for r in map(json.loads, open(sys.argv[1])) if r["path"].startswith("/v1internal")])' "$T/google.jsonl"
-# omp 9a37046d3a paused Google Antigravity again: a stored credential is never used and login refuses it.
-# auth.unpausedProviders (omp af8e4c142b) turns it back on from operator layers only (global config, --config,
-# runtime); a project's .omc/config.yml cannot.
-check "antigravity paused" "No API key found for google-antigravity"  "${GENV[@]}" "$B" --model google-antigravity/claude-opus-4-6 --no-session -p "hi"
+check "antigravity retired" 'No models matching "google-antigravity/"'  "${GENV[@]}" "$B" models google-antigravity/
 check "antigravity login"  "Unknown OAuth provider 'google-antigravity'"  "${GENV[@]}" bash -c 'printf "no\n" | "$0" login google-antigravity' "$B"
-printf 'auth:\n  unpausedProviders:\n    - google-antigravity\n' > "$T/unpause.yml"
-mkdir -p "$T/agproj/.omc" && cp "$T/unpause.yml" "$T/agproj/.omc/config.yml"
-check "antigravity project unpause" "No API key found for google-antigravity"  "${GENV[@]}" bash -c 'cd "$1" && "$0" --model google-antigravity/claude-opus-4-6 --no-session -p hi' "$B" "$T/agproj"
-check "antigravity claude" "plain cca answer"    "${GENV[@]}" "$B" --config "$T/unpause.yml" --model google-antigravity/claude-opus-4-6 --no-session -p "hi"
-check "antigravity tool"  "Tool said: ag-e2e"    "${GENV[@]}" "$B" --config "$T/unpause.yml" --model google-antigravity/gemini-3.1-pro --no-session -p "bash:echo ag-e2e"
-# a new login of an unpaused provider still shows the account risk, and anything but "yes" stores nothing
-[ -f "$T/agent/config.yml" ] && mv "$T/agent/config.yml" "$T/config.yml.bak"
-cp "$T/unpause.yml" "$T/agent/config.yml"
-check "antigravity risk"  'Google has suspended accounts that did'  "${GENV[@]}" bash -c 'printf "no\n" | "$0" login google-antigravity' "$B"
-check "antigravity declined" 'Login failed: Login cancelled'  "${GENV[@]}" bash -c 'printf "no\n" | "$0" login google-antigravity' "$B"
-if [ -f "$T/config.yml.bak" ]; then mv "$T/config.yml.bak" "$T/agent/config.yml"; else rm -f "$T/agent/config.yml"; fi
-# a custom Cloud Code Assist provider sends no Gemini CLI identity (omp 39c050d4ad)
-grep -q '"path": "/v1internal:streamGenerateContent?alt=sse"' "$T/google.jsonl" && ! grep -q '"ua": "GeminiCLI/' "$T/google.jsonl" \
-    && echo "   ok  cca custom client headers" || { echo "   FAIL cca custom client headers"; fail=1; }
-grep -q '"ua": "antigravity/hub/2.26.0 (aidev_client; .*"model": "claude-opus-4-6-thinking", "userAgent": "antigravity"' "$T/google.jsonl" \
-    && echo "   ok  antigravity envelope" || { echo "   FAIL antigravity envelope"; fail=1; }
-grep -q '"functionResponse": {"name": "bash"' "$T/google.jsonl" && echo "   ok  cca functionResponse replay" || { echo "   FAIL cca functionResponse replay"; fail=1; }
 if [ -f "$T/auth.json.bak" ]; then mv "$T/auth.json.bak" "$T/agent/auth.json"; else rm -f "$T/agent/auth.json"; fi
 # Cursor agent (Connect + protobuf over HTTP/1.1: RunSSE stream + BidiAppend unary appends, exec channel, KV blobs)
 CPORT=$((PORT + 3))
@@ -1410,6 +1381,9 @@ check "loop guard drifting args" 'The `bash` call pattern repeated for 5 consecu
 SWEEP='calls:'$(python3 -I -c 'import json; print(json.dumps([["read",{"path":"f%d.txt" % i},"Reading the next file."] for i in range(6)]))')
 n=$(mark); "$B" --model mock/mock-1 --no-session -p "$SWEEP" >/dev/null 2>&1 </dev/null
 out=$(python3 -I -c "$REQS" "$T/req.jsonl" $n); [[ "$out" != *"consecutive turns"* ]] && echo "   ok  loop guard path sweep" || { echo "   FAIL loop guard path sweep: $out"; fail=1; }
+# turns that call only tools that do not exist trip the guard whatever the names (omp 27ef250111)
+n=$(mark); "$B" --model mock/mock-1 --no-session -p 'calls:[["nope_a",{"x":1}],["nope_b",{"x":2}],["nope_c",{}],["nope_d",{"y":3}],["nope_e",{}],["nope_f",{}]]' >/dev/null 2>&1 </dev/null
+check "unresolved tool loop guard" 'Your last 5 turns called only tools that do not exist. Latest: `nope_e` with'  python3 -I -c "$REQS" "$T/req.jsonl" $n
 # an exemption naming a tool command covers the bash calls that run it (omp 7a6f101b82, de21c0ac45)
 mkdir -p "$T/lgx" && cp "$T/agent/models.yml" "$T/lgx/" && printf 'model:\n  toolCallLoopGuard:\n    exemptTools: [wait, report_issue]\n' > "$T/lgx/config.yml"
 LGX='calls:'$(python3 -I -c 'import json; print(json.dumps([["bash",{"command":"report_issue \"read: same\""}]]*6))')

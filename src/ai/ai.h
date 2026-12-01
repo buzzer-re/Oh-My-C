@@ -416,15 +416,14 @@ json_t *ai_error_message(const ai_model_t *m, const char *stop_reason, const cha
  *   AI_RETRY_OPENAI      fetchWithRetry + LiteLLM concurrency-admission 429s fail at once (postOpenAIStream; 5)
  *   AI_RETRY_OLLAMA      fetchWithRetry with 2 s / 5 s / 10 s, llama.cpp tool-call parse 500s fail at once (4)
  *   AI_RETRY_CODEX       fetchWithRetry with 500 ms·(n+1) (5)
- *   AI_RETRY_GEMINI_CLI  fetchWithRetry with 1 s·2^n
  *   AI_RETRY_ANTHROPIC   the anthropic.ts provider loop: provider-retryable errors, min(0.5 s·2^n, 8 s) with up
  *                        to 25% jitter, a header retry-after wins when longer (10)
  * fetchWithRetry delays use the server hint (headers, then body text) when present; a hint above the cap
- * (opts->max_retry_delay_ms for anthropic / gemini-cli, else 60 s) fails at once. A final HTTP error whose
+ * (opts->max_retry_delay_ms for anthropic / codex, else 60 s) fails at once. A final HTTP error whose
  * headers carry retry timing gets omp's " retry-after-ms=N" suffix. */
 /* networkFailureMessage: omp's sentence for a transport failure (net/http.c wording), the error itself otherwise. Owned. */
 char *ai_network_failure_message(const char *http_error, const char *url);
-enum { AI_RETRY_FETCH, AI_RETRY_OPENAI, AI_RETRY_OLLAMA, AI_RETRY_CODEX, AI_RETRY_GEMINI_CLI, AI_RETRY_ANTHROPIC };
+enum { AI_RETRY_FETCH, AI_RETRY_OPENAI, AI_RETRY_OLLAMA, AI_RETRY_CODEX, AI_RETRY_ANTHROPIC };
 /* extractRetryHint: server-suggested delay from headers (may be NULL) and/or an error body (may be NULL); -1 none */
 int64_t ai_extract_retry_hint(const http_headers_t *h, const char *body);
 /* a zero x-ratelimit-limit-* allowance named in an error text (rate-limit.ts ZERO_ALLOWANCE_PATTERN) */
@@ -540,7 +539,6 @@ json_t *provider_openai_responses_stream(const ai_model_t *, const ai_context_t 
 json_t *provider_google_stream(const ai_model_t *, const ai_context_t *, const ai_stream_opts_t *, ai_event_cb, void *);
 json_t *provider_ollama_stream(const ai_model_t *, const ai_context_t *, const ai_stream_opts_t *, ai_event_cb, void *);
 json_t *provider_bedrock_stream(const ai_model_t *, const ai_context_t *, const ai_stream_opts_t *, ai_event_cb, void *);
-json_t *provider_gemini_cli_stream(const ai_model_t *, const ai_context_t *, const ai_stream_opts_t *, ai_event_cb, void *);
 json_t *provider_devin_stream(const ai_model_t *, const ai_context_t *, const ai_stream_opts_t *, ai_event_cb, void *);
 json_t *provider_cursor_stream(const ai_model_t *, const ai_context_t *, const ai_stream_opts_t *, ai_event_cb, void *);
 /* provider "gitlab-duo" (any of its chat APIs): direct-access token + GitLab Cloud Connector proxy */

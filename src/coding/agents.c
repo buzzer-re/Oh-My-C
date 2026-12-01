@@ -1621,7 +1621,7 @@ char *agents_model_control(tool_env_t *env, const char *named, const char *field
         /* resolveModelChange: `kind[:effort]`, a permitted task agent kind */
         char *kind = NULL;
         const char *lv = mr_split_level(v, 0, true, &kind);
-        int64_t max_depth = settings_int("task.maxRecursionDepth", 2);
+        int64_t max_depth = settings_int("task.maxRecursionDepth", 1);
         int depth = env->subagent_depth;
         const char *blocked = env_get("PI_BLOCKED_AGENT");
         json_t *dis = settings_get("task.disabledAgents"), *d;

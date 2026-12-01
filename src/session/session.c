@@ -1367,6 +1367,46 @@ session_t *session_fork(const session_t *s, const char *leaf_id, const char *ses
     return n;
 }
 
+/* SessionManager #forkBaseline (omp 7ec130f963): what the fork's copied entries and `tree_cost` (the subagent tree's
+ * spend it carries) already spent, as sessionSpend splits it: completed `task` results carry their children's spend
+ * inside the entries' cost, and the tree counts the same children, so the subagents take the larger. Nothing is
+ * written when they spent nothing (a free session's fork keeps the cost segment hidden). AI credits are not tracked. */
+void session_set_fork_baseline(session_t *s, double tree_cost) {
+    session_lock(s);
+    double cost = 0, task_cost = 0;
+    const json_t *e;
+    json_arr_foreach(s->entries, i, e) {
+        const char *t = json_get_str(e, "type");
+        const json_t *usage = NULL;
+        bool task = false;
+        if (str_eq(t, "model_usage")) usage = json_get_obj(e, "usage");
+        else if (str_eq(t, "message")) {
+            const json_t *m = json_get_obj(e, "message");
+            const char *role = json_get_str(m, "role");
+            if (str_eq(role, "assistant")) usage = json_get_obj(m, "usage");
+            else if (str_eq(role, "toolResult") && str_eq(json_get_str(m, "toolName"), "task")) {
+                usage = json_get_obj(json_get_obj(m, "details"), "usage");
+                task = true;
+            }
+        }
+        double c = json_get_num(json_get_obj(usage, "cost"), "total", 0);
+        if (!isfinite(c)) continue;
+        cost += c;
+        if (task) task_cost += c;
+    }
+    double own = MAX(0, cost - task_cost), subagents = MAX(tree_cost > 0 ? tree_cost : 0, task_cost);
+    if (own || subagents) {
+        json_t *b = json_obj();
+        json_set_num(b, "own", own);
+        json_set_num(b, "subagents", subagents);
+        json_set(s->header, "forkBaseline", b);
+    } else {
+        json_del(s->header, "forkBaseline");
+    }
+    session_rewrite(s);
+    session_unlock(s);
+}
+
 /* ---------- multi-root workspace (session-workspace.ts + SessionManager workspace directories) ---------- */
 
 char *session_normalize_workspace_dir(const char *dir, const char *base) { return path_abs(dir, base); }
@@ -1684,6 +1724,30 @@ char *session_recorded_cwd(const char *path) {
     return cwd;
 }
 
+
+/* titleTextFromSkillPrompt of a persisted user skill-prompt record (owned), else NULL */
+static char *skill_invocation(const json_t *e) {
+    if (!str_eq(json_get_str(e, "customType"), "skill-prompt") || !str_eq(json_get_str(e, "attribution"), "user")) return NULL;
+    const json_t *d = json_get(e, "details");
+    const char *chip = json_get_str(d, "__queueChipText"), *prompt = json_get_str(d, "prompt");
+    char *t = str_trim(chip ? chip : "");
+    if (*t) return t;
+    free(t);
+    t = str_trim(prompt ? prompt : "");
+    if (*t) return t;
+    free(t);
+    char *name = str_trim(json_get_str(d, "name") ? json_get_str(d, "name") : "");
+    char *args = str_trim(json_get_str(d, "args") ? json_get_str(d, "args") : "");
+    char *r = *name && *args ? xasprintf("/skill:%s %s", name, args) : *name ? xasprintf("/skill:%s", name) : xstrdup(args);
+    free(name);
+    free(args);
+    if (!*r) {
+        free(r);
+        return NULL;
+    }
+    return r;
+}
+
 static bool read_info(const char *path, session_info_t *info) {
     memset(info, 0, sizeof(*info));
     bool trunc = false;
@@ -1705,6 +1769,10 @@ static bool read_info(const char *path, session_info_t *info) {
             info->id = xstrdup(json_get_str(j, "id"));
             info->cwd = xstrdup(json_get_str(j, "cwd"));
             if (!info->title && json_get_str(j, "title")) info->title = xstrdup(json_get_str(j, "title"));
+        } else if (str_eq(t, "custom_message") && !info->first_message) {
+            /* a skill-started session previews by its `/skill:<name> [args]`, never the expanded SKILL.md (omp
+             * a5875b69f4, 4b0544947a titleTextFromSkillPrompt) */
+            info->first_message = skill_invocation(j);
         } else if (str_eq(t, "message")) {
             json_t *m = json_get(j, "message");
             const char *role = json_get_str(m, "role");

@@ -32,7 +32,7 @@ catalog or auth symbols and run without the rest of the program.
 | `test_outsink` | OutputSink/output-meta port against strings captured from omp 18.14.2 |
 | `test_providers_ag` | Anthropic and Google request shaping, recorded SSE streams |
 | `test_providers_oai` | Chat Completions, Responses (Azure, Codex), Ollama |
-| `test_providers_google` | Vertex ADC (RS256 JWT, token exchange, caching, impersonation), Cloud Code Assist envelopes, healing, schema normalizer, onboarding, against an in-process loopback server |
+| `test_providers_google` | Vertex ADC (RS256 JWT, token exchange, caching, impersonation), healing, finish mapping, against an in-process loopback server |
 | `test_providers_bedrock` | SigV4 (AWS test suite), event-stream framing, request mapping, stream state machine |
 | `test_kiro` | Kiro routing (regions, profile ARNs), credential codec, Kiro CLI headers, model mapping, request transform and budget, `GetUsageLimits` parsing; `foldUserAfterToolResult` |
 | `test_cursor` | protobuf codec, Cursor schema, Connect framing |
@@ -47,6 +47,7 @@ catalog or auth symbols and run without the rest of the program.
 | `test_fuzz_regress` | replays every saved fuzzing finding (`tests/fuzz/regress/<harness>/*`) through its harness built without libFuzzer, plus direct checks of those fixes (JSON-RPC framing, saturating number conversions, trim). Runs from the repo root |
 | `test_update` | `omc update` mechanics: omp's version comparison cases, the reported-version parse, SHA256SUMS lookup, the strict tar.gz member reader (dialects, caps, corrupt / truncated / duplicate / link members), source-checkout detection, the auto-update status file and lock |
 | `test_htmlform` | the `ask` tool's HTML form: parser (sections, groups, captions, implied closes, truncated markup), form data, validation, `JSON.stringify` output, pagination, and the form dialog (layout, dropdown, hide row, timeout, paging, validation, pictures) |
+| `test_foreigncfg` | the first-launch offer to keep inherited foreign `~/` config (opt-in detection, the marker, per-tool scans, notes, symlink/copy keeping, MCP copies) against a throwaway home |
 
 `test_http` (manual network smoke test) and `tests/tui_demo.c` (interactive TUI playground) are
 not part of `make test`.
@@ -86,7 +87,7 @@ Other mocks reach real provider code paths through `OMC_PROVIDER_URL_REWRITE` /
 | Mock | Exercises |
 |---|---|
 | `mock_bedrock.py` | Bedrock ConverseStream, SigV4 and bearer auth |
-| `mock_google.py` | Google OAuth token endpoint, Vertex and Cloud Code Assist |
+| `mock_google.py` | Google OAuth token endpoint and Vertex |
 | `mock_cursor.py` | Cursor RunSSE/BidiAppend, exec frames |
 | `mock_devin.py` | Devin Cascade Connect stream (`providers_devin.sh`) |
 | `mock_kiro.py` | Kiro runtime event stream, management API (models, profiles, usage), AWS SSO-OIDC and the social device flow (`providers_kiro.sh`) |

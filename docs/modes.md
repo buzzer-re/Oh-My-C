@@ -93,13 +93,11 @@ source `mcp_prompt`) and file commands (source `file`, hint from `argument-hint`
 Non-builtin commands (`src/coding/commands.c`, port of omp's slash-command capability,
 extensibility/slash-commands.ts and config/prompt-templates.ts):
 - **File commands** are `commands/<name>.md` from the providers in omp's priority order: native
-  (`<cwd>/.omc|.omp/commands`, then `<agentDir>/commands`), Claude Code (`~/.claude/commands` when
-  `commands.enableClaudeUser` or the `claude` provider is opted in; `<cwd>/.claude/commands` unless
-  `commands.enableClaudeProject: false`; recursive, nested files also as `dir:name`), installed Claude Code
-  plugins (`<plugin>:<name>`), `.agent[s]/commands` (walk up to the repo root, then `~/`), Codex
-  (`.codex/commands`), OpenCode (`.opencode/commands`, `~/.config/opencode/commands` opt-in), and the
-  bundled `/init`. Frontmatter: `description` (else the first body line, 60 characters), `argument-hint`
-  / `argumentHint`, `side: true`; Codex/OpenCode honour `name` (and, like omp, take the description from
+  (`<cwd>/.omc|.omp/commands`, then `<agentDir>/commands`), Claude Code (`<cwd>/.claude/commands` unless
+  `commands.enableClaudeProject: false`; recursive, nested files also as `dir:name`), installed
+  plugins (`<plugin>:<name>`), `.agent[s]/commands` (walk up to the repo root, then `~/`), OpenCode
+  (`.opencode/commands`), and the bundled `/init`. Other agents' user-level commands are not read (omp 55237d7e69). Frontmatter: `description` (else the first body line, 60 characters), `argument-hint`
+  / `argumentHint`, `side: true`; OpenCode honours `name` (and, like omp, take the description from
   the body). `disabledProviders` and `disabledExtensions: [slash-command:<name>]` apply. The body renders as a
   lenient template (renderArgTemplate) with `args` (a list), `ARGUMENTS` and `arguments`; `$1`…, `$@`, `$ARGUMENTS`
   and `$@[start:len]` in its text become values, so argument text is never parsed as template syntax. Arguments are
@@ -141,8 +139,9 @@ removed after the terminal is handed back, messages on stderr; one whose hook st
 …: its post-checkout hook is still running.`). `worktree.onStart` runs on
 fresh launches only. `/restart` closes the TUI like `/exit` and `cli.c` execs `/proc/self/exe` with omp's
 restartArgv (one-shot session selectors and positionals dropped, `--restore <session file>` appended when the
-session is on disk, so a turn the teardown cut off goes on; omp also revives the subagents it cut off, which omc does
-not). `.`/`c` on a running turn interrupts it like Esc and continues: input queued behind the turn continues the run
+session is on disk). The teardown is a process exit (omp f793019693): a running turn is cut off with the
+interrupted-turn abort and the session's `session_exit` records `exit` / `process_exit`, so the relaunch's `--restore`
+goes on with it exactly as after a crash; omp also revives the subagents it cut off, which omc does not. `.`/`c` on a running turn interrupts it like Esc and continues: input queued behind the turn continues the run
 in place of the directive, else the continuation starts once the turn unwinds. `/local [name]` and Alt+G (`app.local.open`) open a `local://` file in $VISUAL/$EDITOR,
 with a picker when no name is given.
 

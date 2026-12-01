@@ -1212,7 +1212,6 @@ static int64_t policy_default_delay(int policy, int attempt) {
     switch (policy) {
     case AI_RETRY_OLLAMA: return ollama[MIN(attempt, 2)];
     case AI_RETRY_CODEX: return 500LL * (attempt + 1);     /* CODEX_RETRY_DELAY_MS * (attempt + 1) */
-    case AI_RETRY_GEMINI_CLI: return 1000LL << n;          /* BASE_DELAY_MS * 2 ** attempt */
     default: return 500LL << n;                            /* fetchWithRetry: 500 ms * 2 ** attempt */
     }
 }
@@ -1372,9 +1371,9 @@ static int stream_post_url(const char *url, http_headers_t *headers, const char 
     if (sse_cb && !http_headers_get(headers, "Accept")) http_headers_add(headers, "Accept", "text/event-stream");
     int max_retries = opts && opts->max_retries > 0 && !opts->single_http_attempt ? opts->max_retries : 0;
     int policy = opts ? opts->retry_policy : AI_RETRY_FETCH;
-    /* the per-delay cap: maxRetryDelayMs for anthropic / gemini-cli, fetchWithRetry's 60 s default elsewhere */
+    /* the per-delay cap: maxRetryDelayMs for anthropic / codex, fetchWithRetry's 60 s default elsewhere */
     int64_t max_delay = 60000;
-    if ((policy == AI_RETRY_ANTHROPIC || policy == AI_RETRY_GEMINI_CLI || policy == AI_RETRY_CODEX) && opts &&
+    if ((policy == AI_RETRY_ANTHROPIC || policy == AI_RETRY_CODEX) && opts &&
         opts->max_retry_delay_ms)
         max_delay = opts->max_retry_delay_ms;
     *err = NULL;

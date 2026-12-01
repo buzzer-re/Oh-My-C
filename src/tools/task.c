@@ -91,7 +91,7 @@ static void scan_agents(json_t *out, const char *dir) {
 
 /* Bundled agents in upstream order (task/agents.ts EMBEDDED_AGENT_DEFS): scout, reviewer, security-reviewer
  * from their markdown (seance removed upstream: omp db5d932058); `task` and `sonic` share the task.md body with synthesized frontmatter. Then user agents
- * (~/.omc/agent/agents) and project agents (.omc/.omp/.claude agents dirs). Returns owned object name -> def. */
+ * (~/.omc/agent/agents) and project agents (.omc/.omp agents dirs). Returns owned object name -> def. */
 json_t *agent_defs_load(const char *cwd) {
     json_t *out = json_obj();
     static const char *files[] = {"scout", "reviewer", "security-reviewer"};
@@ -131,7 +131,7 @@ json_t *agent_defs_load(const char *cwd) {
     char *ua = omc_agent_path("agents");
     scan_agents(out, ua);
     free(ua);
-    const char *pd[] = {".omc/agents", ".omp/agents", ".claude/agents"};
+    const char *pd[] = {".omc/agents", ".omp/agents"};
     for (size_t i = 0; i < ARRAY_LEN(pd); i++) {
         char *p = path_join(cwd, pd[i]);
         scan_agents(out, p);
@@ -166,7 +166,7 @@ static bool disabled_agent(const char *name) {
 
 /* task/types.ts canSpawnAtDepth */
 static bool can_spawn_at_depth(int depth) {
-    int64_t max = settings_int("task.maxRecursionDepth", 2);
+    int64_t max = settings_int("task.maxRecursionDepth", 1);
     return max < 0 || depth < max;
 }
 
