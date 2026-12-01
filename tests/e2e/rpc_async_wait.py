@@ -10,7 +10,12 @@ import json, os, subprocess, sys, threading, time
 
 omc, reqlog = sys.argv[1], sys.argv[2]
 start_req = sum(1 for _ in open(reqlog)) if os.path.exists(reqlog) else 0
-p = subprocess.Popen([omc, "--model", "mock/mock-1", "--mode", "rpc"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+# a subagent spawns its own child here: task.maxRecursionDepth defaults to 1 since omp eb71209b46, so widen it
+overlay = os.path.join(os.environ.get("TMPDIR", "/tmp"), "rpc-async-wait-depth.yml")
+with open(overlay, "w") as f:
+    f.write("task:\n  maxRecursionDepth: 2\n")
+p = subprocess.Popen([omc, "--model", "mock/mock-1", "--mode", "rpc", "--config", overlay], stdin=subprocess.PIPE,
+                     stdout=subprocess.PIPE, text=True)
 lock = threading.Lock()
 frames = []
 

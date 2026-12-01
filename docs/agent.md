@@ -728,7 +728,7 @@ tools are exclusive and mountable as bash tool commands.
   the assignment wrapper or step framing.
 - **Spawning** (`coding/agents.c`, the process-wide agent registry, port of `AgentRegistry` plus the
   IRC bus): `task` creates child `app_t`s via `app_subagent_new()`. Children share the parent's MCP,
-  LSP and artifact store, run at most `task.maxRecursionDepth` deep, and use the `task` model role
+  LSP and artifact store, run at most `task.maxRecursionDepth` deep (default 1 since omp 19.4: subagents spawn no subagents), and use the `task` model role
   or the definition's model. With `async.enabled` (the default), each spawn becomes a background
   job and the result is delivered automatically. Otherwise the call blocks.
 - **Peer messaging**: subagents stay alive and idle after their run. `write agent://<id>` (or
