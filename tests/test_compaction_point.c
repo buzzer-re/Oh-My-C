@@ -77,6 +77,28 @@ int main(void) {
     CHECK(streq_free(cp_draft(&m), "f150k"));
     CHECK(cp_set(&m, "", &status, &err) == 0);
     CHECK(streq_free(status, "Compaction limit for p/m1: reset \xc2\xb7 compacts at 170K \xc2\xb7 85% of window"));
+    /* omp 2c324a70c6: the bare default stops at 690K on a 1M-class window; a percentage or a model base does not */
+    {
+        cp_settings_t d = {.enabled = true, .threshold_percent = -1, .threshold_tokens = -1, .reserve_tokens = 16384};
+        CHECK(cp_threshold_tokens(1000000, &d) == 690000);
+        CHECK(cp_threshold_tokens(800000, &d) == 680000);
+        cp_settings_t pc = d;
+        pc.threshold_percent = 85;
+        CHECK(cp_threshold_tokens(1000000, &pc) == 850000);
+        cp_settings_t base = d;
+        base.base_window = 1000000;
+        CHECK(cp_threshold_tokens(1000000, &base) == 850000);
+        json_t *wraw = json_parse_str("{\"id\":\"w1\",\"provider\":\"p\",\"api\":\"openai-completions\",\"contextWindow\":1000000}");
+        ai_model_t w = {0};
+        w.raw = wraw;
+        w.id = "w1";
+        w.provider = "p";
+        w.context_window = 1000000;
+        CHECK(cp_model_threshold(&w, 1000000) == 690000);
+        CHECK(streq_free(cp_preview(&w, ""), "resets: compacts at exactly 690K"));
+        CHECK(streq_free(cp_preview(&w, "1m"), "compacts at 850K \xc2\xb7 85% of window")); /* a base, uncapped */
+        json_free(wraw);
+    }
     CHECK(cp_draft(&m) == NULL);
 
     /* keyed global entries keep dots/slashes in the key; YAML has no trailing newline */

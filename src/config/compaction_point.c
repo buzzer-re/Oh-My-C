@@ -146,8 +146,12 @@ int64_t cp_threshold_tokens(int64_t window, const cp_settings_t *s) {
         if (s->threshold_tokens >= window) return prompt_budget(window, s);
         return MIN(window - 1, MAX(1, s->threshold_tokens));
     }
-    if (s->base_window > 0) window = MIN(window, s->base_window);
-    if (!(s->threshold_percent > 0)) return prompt_budget(window, s);
+    bool scaled_from_base = s->base_window > 0;
+    if (scaled_from_base) window = MIN(window, s->base_window);
+    /* the bare default stops at DEFAULT_THRESHOLD_CEILING_TOKENS; a model entry's base is a window the user chose to
+     * scale from (omp 2c324a70c6) */
+    if (!(s->threshold_percent > 0))
+        return scaled_from_base ? prompt_budget(window, s) : MIN(prompt_budget(window, s), CP_DEFAULT_CEILING_TOKENS);
     double pct = MIN(99.0, MAX(1.0, s->threshold_percent));
     return (int64_t)floor((double)window * (pct / 100));
 }
@@ -328,7 +332,9 @@ static char *summarize(const plan_t *pl) {
     const cp_settings_t *s = &pl->settings;
     int64_t tokens = cp_threshold_tokens(pl->window, s);
     char *tw = cp_format_window(tokens), *r;
-    if (s->threshold_tokens > 0) {
+    if (s->threshold_tokens <= 0 && !(s->threshold_percent > 0) && s->base_window <= 0 && tokens < prompt_budget(pl->window, s)) {
+        r = xasprintf("compacts at exactly %s", tw); /* the default's absolute ceiling on a wide window */
+    } else if (s->threshold_tokens > 0) {
         if (tokens < s->threshold_tokens) {
             char *cf = cp_format_window(s->threshold_tokens);
             r = xasprintf("compacts at %s \xc2\xb7 fixed %s, capped by window", tw, cf);

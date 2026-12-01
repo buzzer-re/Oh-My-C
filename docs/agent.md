@@ -389,7 +389,8 @@ chars/4 estimates (omp uses its tokenizer); provider usage floors them where omp
   RPC and the TUI.
 
 `app_compaction_threshold()` gives the trigger (`compaction.thresholdTokens`, `thresholdPercent`,
-per-model `compaction.modelThresholds`, else the reserve-based budget); the status-line gauge uses the
+per-model `compaction.modelThresholds`, else the reserve-based budget, which stops at 690K tokens on 1M-class
+windows since omp 19.3; a percentage, a fixed trigger or a model base is not capped); the status-line gauge uses the
 same value.
 
 **`/handoff` = `/compact handoff`** (`app_handoff_background`; omp `compact(focus, {mode: "handoff"})`) is a background
