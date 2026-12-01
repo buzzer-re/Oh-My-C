@@ -101,13 +101,14 @@ int main(void) {
     }
     CHECK(cp_draft(&m) == NULL);
 
-    /* keyed global entries keep dots/slashes in the key; YAML has no trailing newline */
+    /* keyed global entries keep dots/slashes in the key; an existing config.yml is edited in place, which ends the
+     * document with a newline as omp's yaml-reconcile does (a fresh file has none) */
     settings_set_global_entry("retry.fallbackChains", "openai/gpt-5.5", json_parse_str("[\"a/b\"]"));
     json_t *ch = json_get(settings_get("retry.fallbackChains"), "openai/gpt-5.5");
     CHECK(json_is_arr(ch) && json_len(ch) == 1);
     size_t n;
     char *text = fs_read(settings_global_path(), &n);
-    CHECK(text && n && text[n - 1] != '\n');
+    CHECK(text && n && text[n - 1] == '\n' && strstr(text, "  openai/gpt-5.5:\n"));
     free(text);
 
     /* project roles: a null tombstone falls back to the global value */
@@ -118,7 +119,7 @@ int main(void) {
     CHECK(!strcmp(settings_str("modelRoles.smol", ""), "g/smol"));
     char *pp = settings_project_config_path();
     text = fs_read(pp, &n);
-    CHECK(text && !strcmp(text, "modelRoles:\n  smol: null"));
+    CHECK(text && !strcmp(text, "modelRoles:\n  smol: null\n"));
     free(text);
     free(pp);
 
