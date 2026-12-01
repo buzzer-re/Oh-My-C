@@ -309,7 +309,24 @@ static void exit_pending(void) {
     json_free(args);
 }
 
+/* AIError.isSignedContentRejection (omp d143dae5a0) */
+static void signed_content(void) {
+    json_t *mm = json_parse_str("{\"stopReason\":\"error\",\"errorStatus\":400,\"errorMessage\":\"400 {\\\"type\\\":"
+                                "\\\"invalid_request_error\\\",\\\"message\\\":\\\"compaction_content_mismatch: the block was modified\\\"}\"}");
+    CHECK(tr_signed_content_rejection("anthropic-messages", mm));
+    CHECK(!tr_signed_content_rejection("openai-responses", mm));
+    json_free(mm);
+    json_t *th = json_parse_str("{\"stopReason\":\"error\",\"errorMessage\":\"400 messages.3.content.1: `thinking` or "
+                                "`redacted_thinking` blocks in the latest assistant message cannot be modified.\"}");
+    CHECK(tr_signed_content_rejection("anthropic-messages", th));
+    json_free(th);
+    json_t *other = json_parse_str("{\"stopReason\":\"error\",\"errorStatus\":429,\"errorMessage\":\"429 compaction_content_mismatch\"}");
+    CHECK(!tr_signed_content_rejection("anthropic-messages", other));
+    json_free(other);
+}
+
 int main(void) {
+    signed_content();
     restore_tails();
     restore_jobs();
     exit_pending();

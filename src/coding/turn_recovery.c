@@ -494,6 +494,23 @@ static bool classifier_refusal(const json_t *msg) {
     return is_error_stop(msg) && (str_eq(sd, "refusal") || str_eq(sd, "sensitive"));
 }
 
+bool tr_signed_content_rejection(const char *api, const json_t *msg) {
+    if (!str_eq(api, "anthropic-messages") || !is_error_stop(msg)) return false;
+    const char *text = json_get_str(msg, "errorMessage");
+    if (!text) text = "";
+    if (json_get_int(msg, "errorStatus", 0) != 400 && json_get_int(msg, "errorId", 0) != 400 && !str_starts(text, "400 "))
+        return false;
+    /* IMMUTABLE_LATEST_THINKING_PATTERN (messages.N.content.N ... thinking ... latest assistant message cannot be
+     * modified) or COMPACTION_CONTENT_MISMATCH_PATTERN */
+    const char *mc = str_istr(text, "messages.");
+    bool immutable = mc && isdigit((unsigned char)mc[9]) && str_istr(mc, ".content.") &&
+                     (str_istr(mc, "thinking") != NULL) && str_istr(mc, "latest assistant message cannot be modified");
+    const char *cm = str_istr(text, "compaction_content_mismatch");
+    bool mismatch = cm && (cm == text || !(isalnum((unsigned char)cm[-1]) || cm[-1] == '_')) &&
+                    !(isalnum((unsigned char)cm[27]) || cm[27] == '_');
+    return immutable || mismatch;
+}
+
 bool tr_is_retryable_error(const json_t *msg, bool text_committed) {
     if (!is_error_stop(msg)) return false;
     const char *e = json_get_str(msg, "errorMessage");

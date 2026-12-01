@@ -1673,6 +1673,8 @@ static int hook_should_retry(void *ud, agent_t *ag, const json_t *assistant, int
     }
     const char *stop = json_get_str(assistant, "stopReason");
     if (str_eq(stop, "aborted") || ag->cancel) return false;
+    /* a signed-content rejection replays identically: no retry, fallback, usage-limit marking or compaction */
+    if (tr_signed_content_rejection(a->model ? a->model->api : json_get_str(assistant, "api"), assistant)) return false;
     const char *err = json_get_str(assistant, "errorMessage");
     bool flagged = false; /* providers mark opaque overflow errors (Devin large-history invalid_argument) */
     json_t *fl;
