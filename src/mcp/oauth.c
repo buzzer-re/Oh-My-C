@@ -237,13 +237,16 @@ json_t *mcp_oauth_descriptor(const char *server_url, const json_t *server_cfg, c
         *err = xasprintf("MCP server %s: no OAuth authorization server metadata found", server_url);
         goto out;
     }
-    /* scopes: configured, else the resource's, else the server's */
+    /* scopes: a configured `oauth.scope` is the exact request (omp 559f052534); else the configured list, else the
+     * resource's */
     sb_t scope = SB_INIT;
-    json_t *sc = json_get_arr(oc, "scopes");
-    if (!sc) sc = json_get_arr(prm, "scopes_supported");
+    char *cs = str_trim(json_get_str(oc, "scope") ? json_get_str(oc, "scope") : "");
+    if (*cs) sb_append(&scope, cs);
+    free(cs);
+    json_t *sc = scope.len ? NULL : json_get_arr(oc, "scopes");
+    if (!sc && !scope.len) sc = json_get_arr(prm, "scopes_supported");
     json_t *x;
     json_arr_foreach(sc, i, x) if (json_is_str(x)) sb_appendf(&scope, "%s%s", scope.len ? " " : "", json_sv(x));
-    if (!scope.len && json_get_str(oc, "scope")) sb_append(&scope, json_get_str(oc, "scope"));
     int port = (int)json_get_int(oc, "callbackPort", 0);
     if (!port) port = free_port();
     const char *cpath = json_get_str(oc, "callbackPath") ? json_get_str(oc, "callbackPath") : "/callback";
