@@ -1027,6 +1027,7 @@ check "continue lease" "continue lease ok"  python3 -I "$ROOT/tests/e2e/continue
 if python3 -c 'import pty' 2>/dev/null; then
     check "tui mcp/ssh"  "mcp tui ok"  python3 -I "$ROOT/tests/e2e/mcp_tui.py" "$B" "$ROOT/tests/e2e/mock_mcp.py" "$T/req.jsonl"
     check "tui quiet"    "quiet tui ok"  python3 -I "$ROOT/tests/e2e/quiet_tui.py" "$B" "$ROOT/tests/e2e/mock_mcp.py" "$T/quiet"
+    check "tui mentions"  "mentions tui ok"  python3 -I "$ROOT/tests/e2e/mentions_tui.py" "$B" "$T/mentions"
     check "tui resume"   "resume tui ok" python3 -I "$ROOT/tests/e2e/resume_tui.py" "$B" "$T/req.jsonl" "$T/resume"
     check "tui btw inject"  "btw inject tui ok"  python3 -I "$ROOT/tests/e2e/btw_inject_tui.py" "$B" "$T/req.jsonl" "$T/btw_inject"
     check "tui rewind branch" "rewind tui ok"  python3 -I "$ROOT/tests/e2e/rewind_tui.py" "$B" "$T/rewind"
