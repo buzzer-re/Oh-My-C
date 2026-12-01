@@ -211,6 +211,7 @@ bool tui_kitty_placeholders(void) {
 }
 
 static int g_cell_w = 9, g_cell_h = 18;
+static bool g_iterm_cell; /* an iTerm2 ReportCellSize answer set the cell size */
 void tui_cell_dims(int *w, int *h) {
     *w = g_cell_w;
     *h = g_cell_h;
@@ -267,7 +268,8 @@ bool tui_termcaps_response(const char *seq, size_t n, bool *changed) {
         }
         used = true;
     } else if (sscanf(s, "\x1b[6;%d;%dt", &a, &b) == 2) { /* CSI 6 ; height ; width t */
-        if (a > 0 && b > 0 && (a != g_cell_h || b != g_cell_w)) {
+        /* iTerm2 answers CSI 16 t in points: its ReportCellSize (device pixels) wins (omp b66315182c) */
+        if (a > 0 && b > 0 && !g_iterm_cell && (a != g_cell_h || b != g_cell_w)) {
             tui_set_cell_dims(b, a);
             *changed = true;
         }
@@ -276,6 +278,7 @@ bool tui_termcaps_response(const char *seq, size_t n, bool *changed) {
         double h = 0, w = 0, scale = 1;
         int k = sscanf(s + 23, "%lf;%lf;%lf", &h, &w, &scale);
         if (k >= 2 && h > 0 && w > 0) {
+            g_iterm_cell = true;
             tui_set_cell_dims((int)lround(w * (k >= 3 ? scale : 1)), (int)lround(h * (k >= 3 ? scale : 1)));
             *changed = true;
         }
