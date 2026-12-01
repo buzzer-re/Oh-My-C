@@ -177,6 +177,15 @@ rm -rf gig
 check "glob none"      "No files found matching pattern" "$B" --model mock/mock-1 -p 'call:glob:{"path":"*.zzq"}'
 # the schema bounds limit to 1-200 (omp 1d9d5d1d46: no silent clamp); glob validates its own arguments: a `pattern` is
 # scoped under `path`, other unknown keys are refused, a list of missing paths names each
+# an edit in a sibling worktree of the session's repository names it (omp 4fa2df9495, 9d5fcdebb3)
+mkdir -p "$T/wtr" && (cd "$T/wtr" && git init -q -b main . && git config user.email a@b && git config user.name a && echo one > f.txt && git add f.txt && git commit -qm i && git worktree add -q -b feat ../wtr2 2>/dev/null)
+printf 'edit:\n  mode: replace\n' > "$T/agent/config.yml"
+check "edit worktree note" $'\n'"Edited worktree: feat (session: main)"  bash -c "cd '$T/wtr' && '$B' --model mock/mock-1 --no-session --mode json -p 'call:edit:{\"path\":\"../wtr2/f.txt\",\"old_string\":\"one\",\"new_string\":\"two\"}' </dev/null | python3 -I -c 'import json,sys
+for l in sys.stdin:
+    e=json.loads(l)
+    if e.get(\"type\")==\"tool_execution_end\": print(\"\\n\".join(c.get(\"text\",\"\") for c in e[\"result\"][\"content\"]))'"
+check "edit same checkout" "no note"  bash -c "cd '$T/wtr' && '$B' --model mock/mock-1 --no-session --mode json -p 'call:edit:{\"path\":\"f.txt\",\"old_string\":\"one\",\"new_string\":\"two\"}' </dev/null | grep -q 'Edited worktree' && echo note || echo no note"
+rm -f "$T/agent/config.yml"
 # a limit above 200 is clamped, and the clamp rides on the result-limit notice once the cap is reached (omp 55133239fe,
 # 1439af228e); filesystem-root scopes are refused, a bare `/` stays the workspace (omp de3ae67ff8)
 mkdir -p glc && for i in $(seq 1 205); do : > glc/f$i.txt; done

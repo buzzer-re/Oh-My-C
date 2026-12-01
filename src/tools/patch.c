@@ -3484,6 +3484,7 @@ const char *pe_mode_name(pe_mode_t m) {
 
 void pe_result_free(pe_result_t *r) {
     free(r->text);
+    free(r->notes);
     json_free(r->details);
     memset(r, 0, sizeof(*r));
 }
@@ -3670,6 +3671,165 @@ static int write_file(const pe_opts_t *o, const staged_t *s, char **err) {
 
 #define MAX_SNAPSHOT_CHARS 32768
 
+
+/* ---------- cross-worktree edit notice (omp edit/checkout-notice.ts: 4fa2df9495, dcf39f1ae6, 9d5fcdebb3) ---------- */
+
+typedef struct {
+    char *git_dir, *common_dir; /* canonical */
+} gitinfo_t;
+
+/* realpath of `p`, or of its deepest existing ancestor with the rest re-appended (resolveEquivalentPath throughMissing) */
+static char *real_through_missing(const char *p) {
+    char *r = path_real(p);
+    if (r) return r;
+    char *dir = path_dirname(p);
+    if (!strcmp(dir, p)) return dir;
+    char *rd = real_through_missing(dir);
+    char *j = path_join(rd, path_basename(p));
+    free(dir);
+    free(rd);
+    return j;
+}
+
+/* the git checkout holding `dir`: its git dir and common dir (both canonical); false outside a repository */
+static bool checkout_git_info(const char *dir, gitinfo_t *out) {
+    memset(out, 0, sizeof *out);
+    char *d = xstrdup(dir);
+    for (int depth = 0; depth < 256; depth++) {
+        char *dotgit = path_join(d, ".git");
+        struct stat st;
+        if (stat(dotgit, &st) == 0) {
+            char *gd = NULL;
+            if (S_ISDIR(st.st_mode)) gd = xstrdup(dotgit);
+            else {
+                char *txt = fs_read(dotgit, NULL);
+                if (txt && str_starts(txt, "gitdir:")) {
+                    char *v = str_trim(txt + 7);
+                    gd = path_abs(v, d);
+                    free(v);
+                }
+                free(txt);
+            }
+            free(dotgit);
+            free(d);
+            if (!gd) return false;
+            char *cf = path_join(gd, "commondir"), *ct = fs_read(cf, NULL);
+            char *cd = NULL;
+            if (ct) {
+                char *v = str_trim(ct);
+                cd = path_abs(v, gd);
+                free(v);
+            }
+            free(ct);
+            free(cf);
+            out->git_dir = path_real(gd);
+            if (!out->git_dir) out->git_dir = xstrdup(gd);
+            char *cdr = cd ? path_real(cd) : NULL;
+            out->common_dir = cdr ? cdr : cd ? xstrdup(cd) : xstrdup(out->git_dir);
+            if (cdr) free(cd);
+            free(gd);
+            return true;
+        }
+        free(dotgit);
+        char *up = path_dirname(d);
+        bool top = !strcmp(up, d);
+        free(d);
+        d = up;
+        if (top) break;
+    }
+    free(d);
+    return false;
+}
+
+/* HEAD's branch, else its commit's first 8 characters (owned), NULL when unreadable */
+static char *checkout_branch(const char *git_dir) {
+    char *hp = path_join(git_dir, "HEAD"), *h = fs_read(hp, NULL);
+    free(hp);
+    if (!h) return NULL;
+    char *t = str_trim(h);
+    free(h);
+    char *r = NULL;
+    if (str_starts(t, "ref: refs/heads/")) r = xstrdup(t + 16);
+    else if (str_starts(t, "ref: ")) r = xstrdup(t + 5);
+    else if (strlen(t) >= 8) r = xstrndup(t, 8);
+    free(t);
+    return r;
+}
+
+static void gitinfo_free(gitinfo_t *g) {
+    free(g->git_dir);
+    free(g->common_dir);
+}
+
+/* the branch of the sibling worktree (same common dir, another git dir) holding `file`, else NULL (owned) */
+static char *sibling_worktree(const gitinfo_t *session, const char *file, bool follow) {
+    if (!path_is_absolute(file)) return NULL;
+    char *dir;
+    if (follow) {
+        char *rf = real_through_missing(file);
+        dir = path_dirname(rf);
+        free(rf);
+    } else {
+        char *pd = path_dirname(file);
+        dir = real_through_missing(pd);
+        free(pd);
+    }
+    gitinfo_t g;
+    char *branch = NULL;
+    if (checkout_git_info(dir, &g)) {
+        if (!strcmp(g.common_dir, session->common_dir) && strcmp(g.git_dir, session->git_dir) != 0) branch = checkout_branch(g.git_dir);
+        gitinfo_free(&g);
+    }
+    free(dir);
+    return branch;
+}
+
+/* the notice for one mutation, or NULL: `Edited worktree: <branch> (session: <current>)`, the move forms naming both */
+static char *checkout_notice(const char *cwd, const char *path, const char *move_to, bool follow) {
+    gitinfo_t session;
+    if (!cwd || !checkout_git_info(cwd, &session)) return NULL;
+    char *r = NULL;
+    char *src = sibling_worktree(&session, path, move_to ? false : follow);
+    char *dst = move_to ? sibling_worktree(&session, move_to, true) : NULL;
+    char *cur = (src || dst) ? checkout_branch(session.git_dir) : NULL;
+    if (cur) {
+        if (!move_to) r = xasprintf("Edited worktree: %s (session: %s)", src, cur);
+        else if (src && dst) {
+            gitinfo_t a, b;
+            bool same = false;
+            char *ps = path_dirname(path), *pd = path_dirname(move_to);
+            char *rs = real_through_missing(ps), *rd = real_through_missing(pd);
+            if (checkout_git_info(rs, &a)) {
+                if (checkout_git_info(rd, &b)) {
+                    same = !strcmp(a.git_dir, b.git_dir);
+                    gitinfo_free(&b);
+                }
+                gitinfo_free(&a);
+            }
+            free(ps), free(pd), free(rs), free(rd);
+            r = same ? xasprintf("Edited worktree: %s (session: %s)", dst, cur)
+                     : xasprintf("Edited worktree: moved %s \xe2\x86\x92 %s (session: %s)", src, dst, cur);
+        } else if (dst) r = xasprintf("Edited worktree: moved to %s (session: %s)", dst, cur);
+        else r = xasprintf("Edited worktree: moved from %s (session: %s)", src, cur);
+    }
+    free(src);
+    free(dst);
+    free(cur);
+    gitinfo_free(&session);
+    return r;
+}
+
+/* the file label of a multi-file note: relative to the session cwd, `source → dest` for a move */
+static char *notice_label(const char *cwd, const staged_t *s) {
+    char *to = path_relative(cwd, s->move_abs ? s->move_abs : s->abs);
+    if (!s->move_abs) return to;
+    char *from = path_relative(cwd, s->abs);
+    char *r = xasprintf("%s \xe2\x86\x92 %s", from, to);
+    free(from);
+    free(to);
+    return r;
+}
+
 static json_t *per_file_json(const staged_t *s, pe_mode_t mode, bool single, bool *pruned_out, size_t *size_out) {
     json_t *o = json_obj();
     const char *path = s->move_abs ? s->move_abs : s->abs;
@@ -3714,6 +3874,7 @@ static json_t *per_file_json(const staged_t *s, pe_mode_t mode, bool single, boo
 
 static void finish(stageds_t *st, pe_mode_t mode, const pe_opts_t *o, hl_clip_t *clip, pe_result_t *out) {
     strvec_t texts = {0};
+    char **notices = xcalloc(st->n + 1, sizeof(char *)); /* per staged file: the cross-worktree notice of its write */
     for (size_t i = 0; i < st->n; i++) {
         staged_t *s = &st->v[i];
         if (s->op != OP_NOOP) {
@@ -3733,9 +3894,13 @@ static void finish(stageds_t *st, pe_mode_t mode, const pe_opts_t *o, hl_clip_t 
                 json_set_str(out->details, "diff", "");
                 json_set_str(out->details, "errorKind", K_WRITE);
                 strvec_free(&texts);
+                for (size_t k = 0; k < st->n; k++) free(notices[k]);
+                free(notices);
                 return;
             }
             out->writes++;
+            /* only an actual write reports an edited sibling worktree; a delete and a move source unlink the entry */
+            notices[i] = checkout_notice(o->cwd, s->abs, s->move_abs, s->op != OP_DELETE);
         }
         char *tag = NULL;
         const char *key = s->move_abs ? s->move_abs : s->abs;
@@ -3773,13 +3938,22 @@ static void finish(stageds_t *st, pe_mode_t mode, const pe_opts_t *o, hl_clip_t 
     }
     strvec_free(&texts);
     out->text = sb_detach(&b);
-    if (!st->n) return;
+    if (!st->n) {
+        free(notices);
+        return;
+    }
     if (st->n == 1) {
         bool pr;
         size_t sz;
         out->details = per_file_json(&st->v[0], mode, true, &pr, &sz);
+        if (notices[0]) {
+            json_set_str(out->details, "checkoutNotice", notices[0]);
+            out->notes = notices[0];
+        }
+        free(notices);
         return;
     }
+    sb_t notes = SB_INIT;
     json_t *d = json_obj(), *files = json_arr();
     sb_t diff = SB_INIT;
     int64_t first_changed = 0;
@@ -3794,6 +3968,13 @@ static void finish(stageds_t *st, pe_mode_t mode, const pe_opts_t *o, hl_clip_t 
         bool pr;
         size_t sz;
         json_t *f = per_file_json(s, mode, false, &pr, &sz);
+        if (notices[i]) { /* `<notice> — <file>` per mutated file */
+            json_set_str(f, "checkoutNotice", notices[i]);
+            char *label = notice_label(o->cwd, s);
+            sb_appendf(&notes, "%s%s \xe2\x80\x94 %s", notes.len ? "\n\n" : "", notices[i], label);
+            free(label);
+            free(notices[i]);
+        }
         if (!pr && sz) {
             if (sz <= remaining) remaining -= sz;
             else {
@@ -3809,6 +3990,8 @@ static void finish(stageds_t *st, pe_mode_t mode, const pe_opts_t *o, hl_clip_t 
     if (first_changed) json_set_int(d, "firstChangedLine", first_changed);
     json_set(d, "perFileResults", files);
     out->details = d;
+    free(notices);
+    out->notes = notes.len ? sb_detach(&notes) : (sb_free(&notes), NULL);
 }
 
 void pe_run(pe_mode_t mode, const json_t *args, const pe_opts_t *o, pe_result_t *out) {
