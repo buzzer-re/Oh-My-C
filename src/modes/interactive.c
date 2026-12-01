@@ -1102,6 +1102,7 @@ void ui_resume_session(ui_t *u, const char *path) {
         reload_chat(u);
         add_notice(u, "info", "Session resumed");
         ui_plan_restore(u);
+        pred_restore(u); /* the resumed branch's offered prediction (omp a64df6ce64) */
     }
     free(err);
     tui_request_render(u->tui);
@@ -4077,7 +4078,10 @@ int run_interactive_mode(app_t *a, const char *initial) {
     tui_set_key_hook(u.tui, key_hook, &u);
     /* replay resumed history */
     ui_chat_rebuild(&u);
-    if (json_len(a->session->entries)) ui_plan_restore(&u);
+    if (json_len(a->session->entries)) {
+        ui_plan_restore(&u);
+        pred_restore(&u);
+    }
     if (!a->plan_mode && !a->plan_yolo_target && app_plan_should_start(a) && a->opts.no_tools) /* #enterPlanMode refuses */
         add_notice(&u, "warning", "Plan mode is unavailable in a --no-tools session.");
     else if (!a->plan_mode && !a->plan_yolo_target && app_plan_should_start(a)) { /* #applyPlanModeDefault */

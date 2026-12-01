@@ -72,6 +72,7 @@ void lp_shutdown(ui_t *u);
 void pred_attach(ui_t *u);        /* wire the composer's ghost predictions */
 void pred_request(ui_t *u);       /* a run settled done: predict the next message */
 void pred_cancel(ui_t *u);        /* abort an in-flight prediction and retire the shown one */
+void pred_restore(ui_t *u);       /* a resumed session: revive its journaled, offered prediction */
 void pred_shutdown(ui_t *u);      /* teardown: cancel and join the side turns */
 void pred_job_done(void *ud);
 char *pred_parse_one(const char *reply);                     /* parseComposerPrediction (owned or NULL) */

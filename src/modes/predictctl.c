@@ -40,6 +40,8 @@ typedef struct job {
     int timer;          /* deadline timer id */
     char *reply, *err;
     json_t *assistant;
+    json_t *pending;              /* the finished reply's usage, journaled once the offer is decided */
+    app_usage_owner_t owner;      /* the session/leaf the request started from */
     /* the conversation point it was made for */
     anchor_t anchor;
     app_t *view;
@@ -215,7 +217,9 @@ static anchor_t anchor_of(app_t *a) {
     for (size_t i = json_len(msgs); i-- > 0;) {
         const json_t *m = json_at(msgs, i);
         if (json_get_bool(m, "excludeFromContext", false)) continue;
-        if (str_eq(json_get_str(m, "role"), "custom") && str_eq(json_get_str(m, "customType"), "advisor")) continue;
+        if (str_eq(json_get_str(m, "role"), "custom") && (str_eq(json_get_str(m, "customType"), "advisor") ||
+                                                          str_eq(json_get_str(m, "customType"), "eval-state-context")))
+            continue; /* the eval runtime snapshot a resume appends is no conversation point either (omp 7f59ffe5dc) */
         an.ptr = m;
         an.ts = json_get_int(m, "timestamp", 0);
         snprintf(an.role, sizeof an.role, "%s", json_get_str(m, "role") ? json_get_str(m, "role") : "");
@@ -247,6 +251,8 @@ static void *job_main(void *p) {
     app_ephemeral_t e = {.prompt_text = prompt ? prompt : "",
                          .cancel = &j->cancel,
                          .usage_purpose = USAGE_PURPOSE,
+                         .pending_usage = &j->pending,
+                         .pending_owner = &j->owner,
                          .max_tokens = app_ephemeral_max_tokens_preserves_request(a) ? PREDICTION_MAX_TOKENS : 0,
                          .minimize_effort = true};
     j->assistant = app_ephemeral_turn(a, &e, &j->reply, &j->err);
@@ -256,6 +262,8 @@ static void *job_main(void *p) {
 }
 
 static void job_free(job_t *j) {
+    json_free(j->pending);
+    app_usage_owner_free(&j->owner);
     free(j->reply);
     free(j->err);
     json_free(j->assistant);
@@ -279,6 +287,7 @@ void pred_job_done(void *ud) {
             break;
         }
     ui_t *u = j->u;
+    bool offered = false;
     if (P.job == j) {
         P.job = NULL;
         if (j->timer) tui_remove_timer(u->tui, j->timer);
@@ -298,10 +307,14 @@ void pred_job_done(void *ud) {
                 P.anchor = j->anchor;
                 P.view = j->view;
                 P.live = true;
+                offered = true;
                 tui_request_render(u->tui);
             } else strvec_free(&choices);
         }
     }
+    /* #recordUsage: a finished reply records whether it was offered (the only kind restore revives) and the offered
+     * text (omp a64df6ce64) */
+    if (j->pending) app_note_offered_usage(u->app, USAGE_PURPOSE, j->pending, &j->owner, offered ? j->reply : NULL);
     job_free(j);
 }
 
@@ -341,6 +354,66 @@ void pred_request(ui_t *u) {
     P.job = j;
     vec_push(&P.running, j);
     j->timer = tui_add_timer(u->tui, PREDICTION_DEADLINE_MS, false, deadline_cb, j);
+}
+
+/* restore (omp a64df6ce64, 7f59ffe5dc): on resume, an already-journaled reply on the active branch comes back as the
+ * prediction, without a side turn. Walking back from the leaf, rows that are no conversation point (advisor cards,
+ * excluded rows, the eval runtime snapshot) are passed over; any other message, a compaction, a branch summary or a
+ * reset ends the search; the newest prediction record counts only when it finished, was offered and has a reply. */
+void pred_restore(ui_t *u) {
+    pred_cancel(u);
+    if (!settings_bool("composer.predictions", true) || u->focus_id || u->view) return;
+    app_t *a = u->app;
+    if (u->worker_running || a->compacting || !a->session) return;
+    char *draft = tui_editor_get_text(u->editor);
+    bool typed = draft && *draft;
+    free(draft);
+    if (typed) return;
+    json_t *path = session_current_path(a->session);
+    for (size_t i = json_len(path); i-- > 0;) {
+        const json_t *e = json_at(path, i);
+        const char *t = json_get_str(e, "type");
+        if (str_eq(t, "message")) {
+            const json_t *m = json_get(e, "message");
+            const char *ct = str_eq(json_get_str(m, "role"), "custom") ? json_get_str(m, "customType") : NULL;
+            if (!str_eq(ct, "advisor") && !str_eq(ct, "eval-state-context") && !json_get_bool(m, "excludeFromContext", false)) break;
+        } else if (str_eq(t, "custom_message")) {
+            const char *ct = json_get_str(e, "customType");
+            if (!str_eq(ct, "advisor") && !str_eq(ct, "eval-state-context") && !json_get_bool(e, "excludeFromContext", false)) break;
+        } else if (str_eq(t, "compaction") || str_eq(t, "branch_summary") || str_eq(t, "reset_boundary")) {
+            break;
+        } else if (str_eq(t, "model_usage") && str_eq(json_get_str(e, "purpose"), USAGE_PURPOSE)) {
+            const json_t *c = json_get(e, "completion");
+            const char *reply = json_get_str(c, "reply");
+            if (!str_eq(json_get_str(e, "stopReason"), "stop") || json_get(e, "activeLeafId") || !reply || !*reply ||
+                (json_is_bool(json_get(c, "offered")) && !json_get_bool(c, "offered", true)))
+                break;
+            bool alternatives = settings_bool("composer.predictionAlternatives", false);
+            char *tr = str_trim(reply);
+            bool multiline = strpbrk(tr, "\r\n") != NULL;
+            free(tr);
+            /* legacy records do not say whether newlines separated alternatives or wrapped one reply */
+            if (!alternatives && multiline) break;
+            strvec_t choices = {0};
+            bool ok;
+            if (alternatives) ok = pred_parse_many(reply, MAX_PREDICTION_CHOICES, &choices);
+            else {
+                char *one = pred_parse_one(reply);
+                ok = one != NULL;
+                if (one) strvec_push_own(&choices, one);
+            }
+            if (ok) {
+                strvec_free(&P.choices);
+                P.choices = choices;
+                P.anchor = anchor_of(a);
+                P.view = NULL;
+                P.live = true;
+                tui_request_render(u->tui);
+            } else strvec_free(&choices);
+            break;
+        }
+    }
+    json_free(path);
 }
 
 /* the editor's predictions: the offered alternatives while they still fit the conversation */

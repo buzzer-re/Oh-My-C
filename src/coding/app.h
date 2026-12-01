@@ -408,6 +408,10 @@ typedef struct {
     /* onUsage: journal the billed request (errors included) as an off-transcript model_usage entry of this purpose
      * and charge it to the cost gate (NULL: not recorded) */
     const char *usage_purpose;
+    /* with usage_purpose: a reply that stopped normally is handed back here (owned) with its owner instead of being
+     * journaled, for app_note_offered_usage once the caller knows whether it offered it (composer predictions) */
+    json_t **pending_usage;
+    struct app_usage_owner *pending_owner;
     /* output cap (0 = none); a capped budget-thinking model turns reasoning off (a hard resource boundary) */
     int64_t max_tokens;
     /* minimizeEffort: the lowest effort where a per-message control carries it. omc has no mid-conversation effort
@@ -487,7 +491,7 @@ char *app_complete_text_for(app_t *a, const ai_model_t *m, const char *system, c
  * session writer next flushes */
 void app_note_side_usage(app_t *a, const char *purpose, const json_t *msg);
 /* the session and leaf a side request starts from: its model_usage entry is journaled there (appendModelUsage owner) */
-typedef struct {
+typedef struct app_usage_owner {
     char *session, *parent;
     bool set;
 } app_usage_owner_t;
@@ -497,6 +501,9 @@ void app_usage_owner_free(app_usage_owner_t *o);
  * record ({prompt?, reply}) */
 void app_note_side_usage_ex(app_t *a, const char *purpose, const json_t *msg, const app_usage_owner_t *owner,
                             bool completion, const char *prompt);
+/* the composer prediction's record: the completion carries `offered` and, when offered, the offered text as `reply` */
+void app_note_offered_usage(app_t *a, const char *purpose, const json_t *msg, const app_usage_owner_t *owner,
+                            const char *offered_reply);
 /* child session for subagent `agent_name` (agents dirs); model_override (pattern) and append_prompt are optional */
 app_t *app_subagent_new(app_t *parent, const char *agent_name, const char *model_override, const char *append_prompt,
                         char **err);
