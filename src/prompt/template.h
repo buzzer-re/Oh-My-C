@@ -35,6 +35,9 @@ bool tpl_check(const char *tpl, char **err);
 /* prompt.parameters: root names a template references (loop and set variables excluded), deduplicated, in first-use
  * order, appended to `out`. False (and *err) on a syntax error. */
 bool tpl_parameters(const char *tpl, strvec_t *out, char **err);
+/* Template.parameters with its flag: `required` gets the names output or iterated without a guard (an `if` test,
+ * `default`/`wrap`/`length`, `??`/`or`, `is defined`); either list may be NULL */
+bool tpl_parameters_ex(const char *tpl, strvec_t *out, strvec_t *required, char **err);
 
 /* PromptDocument: a template with named anchors ({% block name %}default{% endblock %} or {% slot name %}) and a
  * separate set of contributions per render. Text parts are placed verbatim as blocks; fragment parts are templates
@@ -70,5 +73,9 @@ char *prompt_load(const char *rel);
 char *prompt_render(const char *rel, const json_t *ctx);
 /* load + render (empty ctx); fallback text when the prompt is missing */
 char *prompt_load_or(const char *rel, const char *fallback);
+/* prompt.doc() over a bundled prompt (named `rel` in diagnostics); prompt_doc_render reports an error like
+ * tpl_render does (log, OMC_TEMPLATE_STRICT) and returns "" for it. Never NULL. */
+tpl_doc_t *prompt_doc(const char *rel, const json_t *ctx);
+char *prompt_doc_render(tpl_doc_t *d);
 
 #endif

@@ -559,7 +559,13 @@ json_t *app_goal_context_message(app_t *a) {
         }
         json_free(pp);
     }
-    char *txt = prompt_render("coding-agent/prompts/goals/goal-mode-context.md", c);
+    /* prompt.doc(goalModeContextPrompt, {}): goalContext, then todoContext, each placed as its own block */
+    tpl_doc_t *d = prompt_doc("coding-agent/prompts/goals/goal-mode-context.md", NULL);
+    tpl_doc_add(d, "goalContext", TPL_APPEND, json_get_str(c, "goalContext"), 0);
+    const char *todo_ctx = json_get_str(c, "todoContext");
+    if (todo_ctx && *todo_ctx) tpl_doc_add(d, "todoContext", TPL_APPEND, todo_ctx, 0);
+    char *txt = prompt_doc_render(d);
+    tpl_doc_free(d);
     json_free(c);
     json_t *m = msg_user_text(txt);
     json_set_bool(m, "synthetic", true);

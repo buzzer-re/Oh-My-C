@@ -384,6 +384,14 @@ static void substitutions(void) {
     CHECK(names.n == 4 && strvec_contains(&names, "a") && strvec_contains(&names, "xs") && strvec_contains(&names, "b") &&
           strvec_contains(&names, "args"));
     strvec_free(&names);
+    strvec_t all = {0}, req = {0};
+    CHECK(tpl_parameters_ex("{{ a }}{% if b %}{{ b.c }}{% endif %}{{ d | default('x') }}{% for x in xs %}{{ x }}{% endfor "
+                            "%}{{ e ?? f }}{{ g.h if g }}{{ i ~ 'j' }}",
+                            &all, &req, NULL));
+    CHECK(all.n == 8 && req.n == 4 && strvec_contains(&req, "a") && strvec_contains(&req, "xs") &&
+          strvec_contains(&req, "f") && strvec_contains(&req, "i"));
+    strvec_free(&all);
+    strvec_free(&req);
 }
 
 int main(void) {

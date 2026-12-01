@@ -995,7 +995,7 @@ static const json_t *system_prompt_templates(void) {
 }
 
 /* discoverSystemPromptOverride: project (.omc/.omp) then user (agent dir); a blank template is ignored */
-static void discover_system_override(const char *cwd, char **text, char **templ) {
+static void discover_system_override(const char *cwd, char **text, char **templ, char **templ_path) {
     for (int level = 0; level < 2; level++) {
         const char *dirs[] = {".omc", ".omp"};
         for (size_t k = 0; k < (level ? 1u : 2u); k++) {
@@ -1010,11 +1010,12 @@ static void discover_system_override(const char *cwd, char **text, char **templ)
         for (size_t k = 0; k < (level ? 1u : 2u); k++) {
             char *tp = level ? omc_agent_path("SYSTEM_TEMPLATE.md") : path_join3(cwd, dirs[k], "SYSTEM_TEMPLATE.md");
             char *t = read_nonempty(tp);
-            free(tp);
             if (t) {
                 *templ = t;
+                *templ_path = tp;
                 return;
             }
+            free(tp);
         }
     }
 }
@@ -1110,11 +1111,14 @@ json_t *build_system_prompt(const sysprompt_opts_t *o) {
         }
         discovery_free(&extra);
     }
-    /* omp e11a302d3a: a fence a file leaves open is closed at its end, so the rest of the prompt formats as usual */
+    /* omp e11a302d3a: a fence a file leaves open is closed at its end, so it never leaves the rest of the prompt
+     * unformatted; v19.4: rendering no longer formats, so each file is formatted on its own */
     json_t *cfe;
     json_arr_foreach(cf, i, cfe) {
         char *closed = prompt_close_code_fence(json_get_str(cfe, "content"));
-        json_set_str(cfe, "content", closed);
+        char *fmt = prompt_format(closed);
+        json_set_str(cfe, "content", fmt);
+        free(fmt);
         free(closed);
     }
     json_set(data, "contextFiles", cf);
@@ -1214,14 +1218,15 @@ json_t *build_system_prompt(const sysprompt_opts_t *o) {
         if (!ua || !*ua) {
             free(append);
             append = xstrdup(o->generated_append);
-        } else {
+        } else { /* prompt.doc(userAppendPromptTemplate, { userAppend }).block("generated").append(part) */
             json_t *uc = json_obj();
-            json_set_str(uc, "generatedAppend", o->generated_append);
             json_set_str(uc, "userAppend", append);
-            char *w = prompt_render("coding-agent/prompts/system/user-append.md", uc);
-            json_free(uc);
+            tpl_doc_t *d = prompt_doc("coding-agent/prompts/system/user-append.md", uc);
+            tpl_doc_add(d, "generated", TPL_APPEND, o->generated_append, 0);
             free(append);
-            append = w;
+            append = prompt_doc_render(d);
+            tpl_doc_free(d);
+            json_free(uc);
         }
         free(ua);
     }
@@ -1230,7 +1235,8 @@ json_t *build_system_prompt(const sysprompt_opts_t *o) {
     /* explicit prompt inputs win over discovered SYSTEM.md / SYSTEM_TEMPLATE.md (project level first; at one
      * level the literal SYSTEM.md wins over the template) */
     char *templ = o->custom_template && !custom ? xstrdup(o->custom_template) : NULL;
-    if (!custom && !templ) discover_system_override(o->cwd, &custom, &templ);
+    char *templ_file = NULL;
+    if (!custom && !templ) discover_system_override(o->cwd, &custom, &templ, &templ_file);
     /* systemPromptTemplates (omp 8a09723b3f..f79f5c869c): a per-model file is discovered input like
      * SYSTEM_TEMPLATE.md, read only when no prompt above applies; missing or empty falls back to the bundled prompt */
     const char *mtp = !custom && !templ ? model_pattern_match(system_prompt_templates(), o->model_key) : NULL;
@@ -1241,16 +1247,32 @@ json_t *build_system_prompt(const sysprompt_opts_t *o) {
         char *trimmed = t ? str_trim(t) : NULL;
         if (!t) LOGW("systemPromptTemplates template not found; using the bundled prompt (model %s, path %s)", o->model_key, file);
         else if (!*trimmed) LOGW("Ignoring empty systemPromptTemplates template; using the bundled prompt (model %s, path %s)", o->model_key, file);
-        else templ = xstrdup(t);
+        else {
+            templ = xstrdup(t);
+            free(templ_file);
+            templ_file = xstrdup(file);
+        }
         free(trimmed);
         free(t);
         free(file);
     }
     json_t *blocks = json_arr();
-    char *rendered;
+    char *rendered = NULL;
     if (templ) {
-        rendered = tpl_render(templ, data);
+        /* a user-authored template renders missing values as nothing; an invalid one is ignored for the bundled
+         * prompt */
+        tpl_opts_t to = {.lenient = true, .name = templ_file};
+        char *err = NULL;
+        rendered = tpl_render_opts(templ, data, &to, &err);
+        if (!rendered)
+            LOGW("Ignoring invalid system prompt template file; using the bundled prompt (path %s, error %s)",
+                 templ_file ? templ_file : "", err ? err : "?");
+        free(err);
         free(templ);
+    }
+    free(templ_file);
+    if (rendered) {
+        /* the user's template */
     } else if (custom) {
         json_set_str(data, "customPrompt", custom);
         char *tpl = prompt_load("coding-agent/prompts/system/custom-system-prompt.md");
@@ -1264,7 +1286,11 @@ json_t *build_system_prompt(const sysprompt_opts_t *o) {
     }
     json_push_str(blocks, rendered);
     free(rendered);
-    char *proj = prompt_render("coding-agent/prompts/system/project-prompt.md", data);
+    /* prompt.doc(projectPromptTemplate, data).block("append").append(resolvedAppendPrompt) */
+    tpl_doc_t *pd = prompt_doc("coding-agent/prompts/system/project-prompt.md", data);
+    if (append && *append) tpl_doc_add(pd, "append", TPL_APPEND, append, 0);
+    char *proj = prompt_doc_render(pd);
+    tpl_doc_free(pd);
     char *pt = str_trim(proj);
     if (*pt) json_push_str(blocks, pt);
     free(pt);

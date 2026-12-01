@@ -44,15 +44,19 @@ void prompt_templates_free(prompt_tpls_t *t);
 strvec_t commands_parse_args(const char *s);
 /* substituteArgs: $1.., $@, $ARGUMENTS, $@[start:len] */
 char *commands_substitute_args(const char *content, const strvec_t *args);
-/* renderFileSlashCommand / expandPromptTemplate body: substitute, render the template with
- * {args, ARGUMENTS, arguments}, append the args when the template has no inline placeholder (owned) */
+/* renderArgTemplate: render the user template leniently with {args, ARGUMENTS, arguments}, its `$1`/`$@`/`$ARGUMENTS`
+ * text placeholders substituted as values, and append the args when the template names none of them. NULL with *err
+ * ("<name>: <template error>") on a malformed template. */
+char *commands_render_named(const char *content, const char *args_string, const char *name, char **err);
+/* commands_render_named without a name; a malformed template renders as "" (logged). Owned. */
 char *commands_render(const char *content, const char *args_string);
 /* parseFileSlashInvocation: "/name args" -> name (whole first space-delimited token) + raw args */
 bool commands_parse_invocation(const char *text, char **name, char **args);
-/* expandSlashCommand: owned expansion, or NULL when `text` names no file command */
-char *commands_expand(const file_cmds_t *c, const char *text);
-/* expandPromptTemplate: owned expansion, or NULL when `text` names no template */
-char *prompt_templates_expand(const prompt_tpls_t *t, const char *text);
+/* expandSlashCommand: owned expansion, or NULL when `text` names no file command or (with *err set) its template is
+ * malformed */
+char *commands_expand(const file_cmds_t *c, const char *text, char **err);
+/* expandPromptTemplate: owned expansion, or NULL when `text` names no template or (with *err) it is malformed */
+char *prompt_templates_expand(const prompt_tpls_t *t, const char *text, char **err);
 
 /* ---------- /skill:<name> ---------- */
 

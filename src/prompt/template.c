@@ -2403,22 +2403,30 @@ char *tpl_render_opts(const char *tpl, const json_t *ctx, const tpl_opts_t *o, c
     return render_impl(tpl, ctx, o, NULL, err);
 }
 
-char *tpl_render(const char *tpl, const json_t *ctx) {
-    char *err = NULL;
-    char *r = render_impl(tpl, ctx, NULL, NULL, &err);
-    if (r) return r;
+static void report_bundled(const char *err) {
     LOGE("prompt template error: %s", err ? err : "?");
+    /* OMC_TEMPLATE_STRICT (tests): "warn" reports every error on stderr, anything else non-zero aborts */
     const char *strict = getenv("OMC_TEMPLATE_STRICT");
     if (strict && *strict && strcmp(strict, "0") != 0) {
         fprintf(stderr, "omc: prompt template error: %s\n", err ? err : "?");
         fflush(stderr);
-        abort();
+        if (strcmp(strict, "warn") != 0) abort();
     }
+}
+
+static char *render_bundled(const char *tpl, const json_t *ctx, const char *name) {
+    char *err = NULL;
+    tpl_opts_t no = {.name = name};
+    char *r = render_impl(tpl, ctx, &no, NULL, &err);
+    if (r) return r;
+    report_bundled(err);
     free(err);
     tpl_opts_t lo = {.lenient = true};
     r = render_impl(tpl, ctx, &lo, NULL, NULL);
     return r ? r : xstrdup("");
 }
+
+char *tpl_render(const char *tpl, const json_t *ctx) { return render_bundled(tpl, ctx, NULL); }
 
 bool tpl_check(const char *tpl, char **err) {
     if (err) *err = NULL;
@@ -2442,56 +2450,101 @@ bool tpl_check(const char *tpl, char **err) {
 /* ---------------- signature (prompt.parameters) ---------------- */
 
 
-static void sig_visit(rt_t *rt, const expr_t *e, const names_t *locals, strvec_t *out) {
-    if (!e) return;
-    switch (e->t) {
-    case E_NAME:
-        if (!names_has(locals, e->name) && !strvec_contains(out, e->name)) strvec_push(out, e->name);
-        break;
-    case E_ATTR:
-    case E_NOT:
-    case E_NEG:
-    case E_DEFINED: sig_visit(rt, e->a, locals, out); break;
-    case E_INDEX:
-    case E_BIN:
-        sig_visit(rt, e->a, locals, out);
-        sig_visit(rt, e->b, locals, out);
-        break;
-    case E_COND:
-        sig_visit(rt, e->a, locals, out);
-        sig_visit(rt, e->b, locals, out);
-        sig_visit(rt, e->c, locals, out);
-        break;
-    case E_FILTER:
-        sig_visit(rt, e->a, locals, out);
-        for (size_t i = 0; i < e->items.n; i++) sig_visit(rt, e->items.v[i], locals, out);
-        break;
-    case E_LIST:
-    case E_DICT:
-        for (size_t i = 0; i < e->items.n; i++) sig_visit(rt, e->items.v[i], locals, out);
-        break;
-    case E_LIT: break;
-    }
+typedef struct {
+    strvec_t *names;
+    VEC(bool) req; /* parallel to names */
+} sig_t;
+
+static void sig_note(sig_t *g, const char *name, bool required) {
+    for (size_t i = 0; i < g->names->n; i++)
+        if (!strcmp(g->names->v[i], name)) {
+            g->req.v[i] = g->req.v[i] || required;
+            return;
+        }
+    strvec_push(g->names, name);
+    vec_push(&g->req, required);
 }
 
+/* withGuard: root values the positive branch cannot reach without first testing */
 static names_t names_copy(rt_t *rt, const names_t *n) {
     names_t c = {0};
     for (size_t i = 0; i < n->n; i++) avec_push(rt, &c, n->v[i]);
     return c;
 }
 
-static void sig_walk(rt_t *rt, const nodes_t *body, names_t *locals, strvec_t *out) {
+static names_t with_guard(rt_t *rt, const names_t *guarded, const expr_t *e) {
+    if (e->t == E_BIN && e->op == OP_AND) {
+        names_t l = with_guard(rt, guarded, e->a);
+        return with_guard(rt, &l, e->b);
+    }
+    if (e->t == E_DEFINED && !e->negated) return with_guard(rt, guarded, e->a);
+    while (e->t == E_ATTR || e->t == E_INDEX) e = e->a;
+    names_t out = names_copy(rt, guarded);
+    if (e->t == E_NAME && !names_has(guarded, e->name)) avec_push(rt, &out, e->name);
+    return out;
+}
+
+static void sig_visit(rt_t *rt, sig_t *g, const expr_t *e, const names_t *locals, const names_t *guarded, bool required) {
+    if (!e) return;
+    switch (e->t) {
+    case E_NAME:
+        if (!names_has(locals, e->name)) sig_note(g, e->name, required && !names_has(guarded, e->name));
+        break;
+    case E_ATTR: sig_visit(rt, g, e->a, locals, guarded, required); break;
+    case E_INDEX:
+        sig_visit(rt, g, e->a, locals, guarded, required);
+        sig_visit(rt, g, e->b, locals, guarded, required);
+        break;
+    case E_FILTER:
+        sig_visit(rt, g, e->a, locals, guarded,
+                  required && strcmp(e->name, "default") && strcmp(e->name, "wrap") && strcmp(e->name, "length"));
+        for (size_t i = 0; i < e->items.n; i++) sig_visit(rt, g, e->items.v[i], locals, guarded, required);
+        break;
+    case E_DEFINED:
+    case E_NOT: sig_visit(rt, g, e->a, locals, guarded, false); break;
+    case E_NEG: sig_visit(rt, g, e->a, locals, guarded, required); break;
+    case E_COND: {
+        sig_visit(rt, g, e->a, locals, guarded, false);
+        names_t gd = with_guard(rt, guarded, e->a);
+        sig_visit(rt, g, e->b, locals, &gd, required);
+        if (e->c) sig_visit(rt, g, e->c, locals, guarded, required);
+        break;
+    }
+    case E_BIN:
+        if (e->op == OP_OR || e->op == OP_COAL) {
+            sig_visit(rt, g, e->a, locals, guarded, false);
+            sig_visit(rt, g, e->b, locals, guarded, required);
+        } else if (e->op == OP_AND) {
+            sig_visit(rt, g, e->a, locals, guarded, required);
+            names_t gd = with_guard(rt, guarded, e->a);
+            sig_visit(rt, g, e->b, locals, &gd, required);
+        } else {
+            bool arith = required && (e->op == OP_ADD || e->op == OP_SUB || e->op == OP_CAT);
+            sig_visit(rt, g, e->a, locals, guarded, arith);
+            sig_visit(rt, g, e->b, locals, guarded, arith);
+        }
+        break;
+    case E_LIST:
+    case E_DICT:
+        for (size_t i = 0; i < e->items.n; i++) sig_visit(rt, g, e->items.v[i], locals, guarded, required);
+        break;
+    case E_LIT: break;
+    }
+}
+
+static void sig_walk(rt_t *rt, sig_t *g, const nodes_t *body, names_t *locals, const names_t *guarded, bool required) {
     for (size_t i = 0; i < body->n; i++) {
         const node_t *n = body->v[i];
         switch (n->t) {
-        case N_OUTPUT: sig_visit(rt, n->expr, locals, out); break;
+        case N_OUTPUT: sig_visit(rt, g, n->expr, locals, guarded, required); break;
         case N_IF: {
             names_t after = names_copy(rt, locals);
-            sig_walk(rt, &n->otherwise, &after, out);
+            sig_walk(rt, g, &n->otherwise, &after, guarded, false);
             for (size_t b = 0; b < n->branches.n; b++) {
-                sig_visit(rt, n->branches.v[b]->test, locals, out);
+                sig_visit(rt, g, n->branches.v[b]->test, locals, guarded, false);
                 names_t bl = names_copy(rt, locals);
-                sig_walk(rt, &n->branches.v[b]->body, &bl, out);
+                names_t gd = with_guard(rt, guarded, n->branches.v[b]->test);
+                sig_walk(rt, g, &n->branches.v[b]->body, &bl, &gd, false);
                 names_t keep2 = {0};
                 for (size_t k = 0; k < after.n; k++)
                     if (names_has(&bl, after.v[k])) avec_push(rt, &keep2, after.v[k]);
@@ -2502,53 +2555,65 @@ static void sig_walk(rt_t *rt, const nodes_t *body, names_t *locals, strvec_t *o
             break;
         }
         case N_FOR: {
-            sig_visit(rt, n->iterable, locals, out);
-            if (n->sep) sig_visit(rt, n->sep, locals, out);
+            sig_visit(rt, g, n->iterable, locals, guarded, required);
+            if (n->sep) sig_visit(rt, g, n->sep, locals, guarded, false);
             names_t loop = names_copy(rt, locals);
             for (int k = 0; k < n->ntargets; k++) avec_push(rt, &loop, n->targets[k]);
-            if (n->filter) sig_visit(rt, n->filter, &loop, out);
+            if (n->filter) sig_visit(rt, g, n->filter, &loop, guarded, false);
             avec_push(rt, &loop, "loop");
-            sig_walk(rt, &n->body, &loop, out);
+            sig_walk(rt, g, &n->body, &loop, guarded, false);
             names_t other = names_copy(rt, locals);
-            sig_walk(rt, &n->otherwise, &other, out);
+            sig_walk(rt, g, &n->otherwise, &other, guarded, false);
             break;
         }
         case N_SET:
-            if (n->expr) sig_visit(rt, n->expr, locals, out);
-            else sig_walk(rt, &n->body, locals, out);
+            if (n->expr) sig_visit(rt, g, n->expr, locals, guarded, required);
+            else sig_walk(rt, g, &n->body, locals, guarded, required);
             if (!names_has(locals, n->name)) avec_push(rt, locals, n->name);
             break;
-        case N_BLOCK: sig_walk(rt, &n->body, locals, out); break;
+        case N_BLOCK: sig_walk(rt, g, &n->body, locals, guarded, required); break;
         case N_FILTER:
-            for (size_t k = 0; k < n->args.n; k++) sig_visit(rt, n->args.v[k], locals, out);
-            sig_walk(rt, &n->body, locals, out);
+            for (size_t k = 0; k < n->args.n; k++) sig_visit(rt, g, n->args.v[k], locals, guarded, required);
+            sig_walk(rt, g, &n->body, locals, guarded, required);
             break;
         default: break;
         }
     }
 }
 
-bool tpl_parameters(const char *tpl, strvec_t *out, char **err) {
+bool tpl_parameters_ex(const char *tpl, strvec_t *out, strvec_t *required, char **err) {
     if (err) *err = NULL;
     rt_t *rt = xcalloc(1, sizeof *rt);
     tpl_t *t = xcalloc(1, sizeof *t);
+    strvec_t names = {0};
+    sig_t *g = xcalloc(1, sizeof *g);
+    g->names = &names;
     volatile bool ok = true;
     if (setjmp(rt->jb) == 0) {
         parse(rt, tpl ? tpl : "", t);
-        names_t locals = {0};
-        sig_walk(rt, &t->root, &locals, out);
+        names_t locals = {0}, guarded = {0};
+        sig_walk(rt, g, &t->root, &locals, &guarded, true);
     } else {
         ok = false;
         char *e = finish_err(rt, NULL);
         if (err) *err = e;
         else free(e);
     }
+    for (size_t i = 0; i < names.n; i++) {
+        if (out && !strvec_contains(out, names.v[i])) strvec_push(out, names.v[i]);
+        if (required && g->req.v[i] && !strvec_contains(required, names.v[i])) strvec_push(required, names.v[i]);
+    }
+    strvec_free(&names);
+    vec_free(&g->req);
+    free(g);
     free(t);
     free(rt->err);
     rt_free(rt);
     free(rt);
     return ok;
 }
+
+bool tpl_parameters(const char *tpl, strvec_t *out, char **err) { return tpl_parameters_ex(tpl, out, NULL, err); }
 
 /* ---------------- documents ---------------- */
 
@@ -3019,7 +3084,7 @@ char *prompt_render(const char *rel, const json_t *ctx) {
     }
     t = prompt_load_embedded(rel);
     if (!t) return xstrdup("");
-    char *r = tpl_render(t, ctx);
+    char *r = render_bundled(t, ctx, rel);
     free(t);
     return r;
 }
@@ -3027,7 +3092,24 @@ char *prompt_render(const char *rel, const json_t *ctx) {
 char *prompt_load_or(const char *rel, const char *fallback) {
     char *t = prompt_load(rel);
     if (!t) return xstrdup(fallback ? fallback : "");
-    char *r = tpl_render(t, NULL);
+    char *r = render_bundled(t, NULL, rel);
     free(t);
     return r;
+}
+
+tpl_doc_t *prompt_doc(const char *rel, const json_t *ctx) {
+    char *t = prompt_load(rel);
+    tpl_opts_t o = {.name = rel};
+    tpl_doc_t *d = tpl_doc_new(t ? t : "", ctx, &o);
+    free(t);
+    return d;
+}
+
+char *prompt_doc_render(tpl_doc_t *d) {
+    char *err = NULL;
+    char *r = tpl_doc_render(d, &err);
+    if (r) return r;
+    report_bundled(err);
+    free(err);
+    return xstrdup("");
 }

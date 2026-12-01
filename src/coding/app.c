@@ -4142,23 +4142,35 @@ char *app_expand_input(app_t *a, const char *text, bool mcp) {
             cur = r;
         }
     }
+    char *err = NULL;
     if (cur[0] == '/') {
-        char *r = commands_expand(&a->file_cmds, cur);
+        char *r = commands_expand(&a->file_cmds, cur, &err);
         if (r) {
             free(cur);
             cur = r;
         }
     }
-    char *t = prompt_templates_expand(&a->prompt_tpls, cur);
+    char *t = err ? NULL : prompt_templates_expand(&a->prompt_tpls, cur, &err);
     if (t) {
         free(cur);
         cur = t;
+    }
+    if (err) { /* a malformed template (TemplateError) fails the prompt */
+        notice(a, "error", "%s", err);
+        free(err);
+        free(cur);
+        return NULL;
     }
     return cur;
 }
 
 char *app_expand_templates(app_t *a, const char *text) {
-    char *t = prompt_templates_expand(&a->prompt_tpls, text);
+    char *err = NULL;
+    char *t = prompt_templates_expand(&a->prompt_tpls, text, &err);
+    if (err) {
+        notice(a, "error", "%s", err);
+        free(err);
+    }
     return t ? t : xstrdup(text ? text : "");
 }
 

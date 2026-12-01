@@ -21,6 +21,7 @@
 #include "core/embed.h"
 #include "core/fs.h"
 #include "core/proc.h"
+#include "prompt/template.h"
 
 #include <errno.h>
 #include <poll.h>
@@ -1008,19 +1009,18 @@ static char *eval_description(const json_t *tool_names) {
     json_t *ctx = template_ctx(tool_names);
     if (json_len(tool_names)) json_set(ctx, "toolNames", json_clone(tool_names));
     /* a session without `read` cannot open help://eval/<topic>: inline every topic */
-    if (tool_names && !names_have(tool_names, "read")) {
-        json_t *topics = topics_for(tool_names);
-        sb_t b = SB_INIT;
-        const char *k;
-        json_t *v;
-        json_obj_foreach(topics, i, k, v) {
-            if (i) sb_append(&b, "\n\n");
-            sb_append(&b, json_sv(v));
-        }
-        json_set(ctx, "inlineTopics", json_str_own(sb_detach(&b)));
-        json_free(topics);
-    }
-    char *desc = tool_prompt("eval", ctx);
+    /* getEvalToolDescription: omc has no eval preludes (browser/computer/dsm/commit/archive) */
+    json_set(ctx, "preludes", json_arr());
+    json_set(ctx, "inlinePreludes", json_arr());
+    json_t *topics = tool_names && !names_have(tool_names, "read") ? topics_for(tool_names) : NULL;
+    json_set_bool(ctx, "inlineTopics", json_len(topics) > 0);
+    tpl_doc_t *d = prompt_doc("coding-agent/prompts/tools/eval.md", ctx);
+    const char *k;
+    json_t *v;
+    json_obj_foreach(topics, i, k, v) tpl_doc_add(d, "inlineTopics", TPL_APPEND, json_sv(v), 0);
+    char *desc = prompt_doc_render(d);
+    tpl_doc_free(d);
+    json_free(topics);
     json_free(ctx);
     return desc;
 }

@@ -555,51 +555,86 @@ char *commands_substitute_args(const char *content, const strvec_t *args) {
     return sb_detach(&b);
 }
 
-/* INLINE_ARG_SHELL_PATTERN / INLINE_ARG_TEMPLATE_PATTERN */
-static bool word_at(const char *s, const char *start, const char *w) {
-    size_t n = strlen(w);
-    if (strncmp(s, w, n)) return false;
-    bool lb = s == start || !(isalnum((unsigned char)s[-1]) || s[-1] == '_');
-    bool rb = !(isalnum((unsigned char)s[n]) || s[n] == '_');
-    return lb && rb;
-}
-
-static bool uses_inline_placeholders(const char *t) {
-    for (const char *p = t; (p = strchr(p, '$')); p++) {
-        if (!strncmp(p + 1, "ARGUMENTS", 9) || p[1] == '@' || isdigit((unsigned char)p[1])) return true;
-    }
-    for (const char *p = t; (p = strstr(p, "{{")); p += 2) {
-        const char *e = strstr(p + 2, "}}");
-        if (!e) break;
-        for (const char *q = p + 2; q < e; q++) {
-            if (word_at(q, p + 2, "arguments") || word_at(q, p + 2, "ARGUMENTS") || word_at(q, p + 2, "args")) return true;
-            if (word_at(q, p + 2, "arg") && isspace((unsigned char)q[3])) {
-                const char *r = q + 3;
-                while (r < e && isspace((unsigned char)*r)) r++;
-                if (r < e && *r != '}') return true;
+/* INLINE_ARG_SHELL_PATTERN = /\$(?:ARGUMENTS|@(?:\[\d+(?::\d*)?\])?|\d+)/: length of the placeholder at p, 0 if none */
+static size_t shell_placeholder(const char *p) {
+    if (p[0] != '$') return 0;
+    if (!strncmp(p + 1, "ARGUMENTS", 9)) return 10;
+    if (p[1] == '@') {
+        const char *q = p + 2;
+        if (*q == '[' && isdigit((unsigned char)q[1])) {
+            const char *r = q + 1;
+            while (isdigit((unsigned char)*r)) r++;
+            if (*r == ':') {
+                r++;
+                while (isdigit((unsigned char)*r)) r++;
             }
+            if (*r == ']') return (size_t)(r + 1 - p);
         }
+        return 2;
     }
-    return false;
+    if (isdigit((unsigned char)p[1])) {
+        size_t n = 1;
+        while (isdigit((unsigned char)p[n])) n++;
+        return n;
+    }
+    return 0;
 }
 
-char *commands_render(const char *content, const char *args_string) {
+/* templateUsesInlineArgPlaceholders: a shell placeholder in the source, or `args` / `arguments` / `ARGUMENTS`
+ * among the template's root names */
+static bool uses_inline_placeholders(const char *t) {
+    for (const char *p = t; (p = strchr(p, '$')); p++)
+        if (shell_placeholder(p)) return true;
+    strvec_t names = {0};
+    bool hit = false;
+    if (tpl_parameters(t, &names, NULL))
+        hit = strvec_contains(&names, "args") || strvec_contains(&names, "arguments") || strvec_contains(&names, "ARGUMENTS");
+    strvec_free(&names);
+    return hit;
+}
+
+/* substituteText: shell placeholders in template text resolve to values, so argument text is never parsed as
+ * template syntax */
+static void subst_args(void *ud, const char *lit, tpl_emit_fn emit, void *sink) {
+    const strvec_t *args = ud;
+    const char *cur = lit;
+    for (const char *p = lit; (p = strchr(p, '$'));) {
+        size_t n = shell_placeholder(p);
+        if (!n) {
+            p++;
+            continue;
+        }
+        if (p > cur) emit(sink, cur, (size_t)(p - cur), false);
+        char *m = xstrndup(p, n);
+        char *v = commands_substitute_args(m, args);
+        emit(sink, v, strlen(v), true);
+        free(v);
+        free(m);
+        p += n;
+        cur = p;
+    }
+    if (*cur) emit(sink, cur, strlen(cur), false);
+}
+
+char *commands_render_named(const char *content, const char *args_string, const char *name, char **err) {
+    if (err) *err = NULL;
     strvec_t args = commands_parse_args(args_string);
     sb_t at = SB_INIT;
     join_args(&at, &args, 0, args.n);
-    bool inline_ph = uses_inline_placeholders(content);
-    char *sub = commands_substitute_args(content, &args);
     json_t *ctx = json_obj(), *arr = json_arr();
     for (size_t i = 0; i < args.n; i++) json_push_str(arr, args.v[i]);
     json_set(ctx, "args", arr);
     json_set_str(ctx, "ARGUMENTS", sb_cstr(&at));
     json_set_str(ctx, "arguments", sb_cstr(&at));
-    char *r = tpl_render(sub, ctx);
+    tpl_opts_t o = {.lenient = true, .name = name, .subst = subst_args, .subst_ud = &args};
+    char *e = NULL;
+    char *r = tpl_render_opts(content, ctx, &o, &e);
     json_free(ctx);
-    free(sub);
-    if (!r) r = xstrdup("");
-    char *out;
-    if (!at.len || inline_ph) out = r;
+    char *out = NULL;
+    if (!r) {
+        if (err) *err = e;
+        else free(e);
+    } else if (!at.len || uses_inline_placeholders(content)) out = r;
     else if (!*r) {
         out = xstrdup(sb_cstr(&at));
         free(r);
@@ -612,6 +647,17 @@ char *commands_render(const char *content, const char *args_string) {
     return out;
 }
 
+char *commands_render(const char *content, const char *args_string) {
+    char *err = NULL;
+    char *r = commands_render_named(content, args_string, NULL, &err);
+    if (!r) {
+        LOGW("command template error: %s", err ? err : "?");
+        r = xstrdup("");
+    }
+    free(err);
+    return r;
+}
+
 bool commands_parse_invocation(const char *text, char **name, char **args) {
     if (!text || text[0] != '/') return false;
     const char *sp = strchr(text, ' ');
@@ -620,22 +666,31 @@ bool commands_parse_invocation(const char *text, char **name, char **args) {
     return true;
 }
 
-char *commands_expand(const file_cmds_t *c, const char *text) {
+char *commands_expand(const file_cmds_t *c, const char *text, char **err) {
+    if (err) *err = NULL;
     char *name, *args;
     if (!commands_parse_invocation(text, &name, &args)) return NULL;
     const file_cmd_t *f = commands_find(c, name);
-    char *r = f ? commands_render(f->content, args) : NULL;
+    char *label = xasprintf("/%s", name);
+    char *r = f ? commands_render_named(f->content, args, label, err) : NULL;
+    free(label);
     free(name);
     free(args);
     return r;
 }
 
-char *prompt_templates_expand(const prompt_tpls_t *t, const char *text) {
+char *prompt_templates_expand(const prompt_tpls_t *t, const char *text, char **err) {
+    if (err) *err = NULL;
     char *name, *args;
     if (!commands_parse_invocation(text, &name, &args)) return NULL;
     char *r = NULL;
-    for (size_t i = 0; t && i < t->n && !r; i++)
-        if (!strcmp(t->v[i].name, name)) r = commands_render(t->v[i].content, args);
+    char *label = xasprintf("/%s", name);
+    for (size_t i = 0; t && i < t->n; i++)
+        if (!strcmp(t->v[i].name, name)) {
+            r = commands_render_named(t->v[i].content, args, label, err);
+            break;
+        }
+    free(label);
     free(name);
     free(args);
     return r;

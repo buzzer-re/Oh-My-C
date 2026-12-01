@@ -316,6 +316,7 @@ build/examples/irc_bridge$(EXE): tests/e2e/irc_bridge.c $(LIB_STATIC)
 
 # Never the real ~/.omc or ~/.omp: each run gets a fresh HOME and agent dir under the build dir, and no launch looks for
 # a new omc release (OMC_NO_UPDATE_CHECK; tests/e2e/update.sh checks the update paths against a local mock).
+# OMC_TEMPLATE_STRICT: a bundled prompt that fails to render (a value the template needs is missing) aborts.
 # TEST_TMP: the tests' TMPDIR is a fresh directory holding a `.git` entry, so project discovery (skills, commands,
 # context files, which walk ancestors up to the repo root, else to /) stops there instead of reaching the real
 # home's .claude/.agents dirs when TMPDIR lies under it; removed after a passing run
@@ -323,7 +324,7 @@ TEST_TMP = tmp=$$(mktemp -d "$${TMPDIR:-/tmp}"/omc-test.XXXXXX); tmp=$$(cd "$$tm
 	export TMPDIR="$$tmp";
 test: $(addprefix $(O)/tests/,$(UNIT_TESTS)) build/examples/embed build/examples/main_twice build/examples/irc_bridge $(BIN)
 	@set -e; home=$$(mktemp -d "$(CURDIR)/$(O)/test-home.XXXXXX"); $(TEST_TMP) \
-	export HOME="$$home" OMC_CODING_AGENT_DIR="$$home/.omc/agent" PI_CODING_AGENT_DIR="$$home/.omp/agent" OMC_PLATFORM=linux OMC_NO_UPDATE_CHECK=1; \
+	export HOME="$$home" OMC_CODING_AGENT_DIR="$$home/.omc/agent" PI_CODING_AGENT_DIR="$$home/.omp/agent" OMC_PLATFORM=linux OMC_NO_UPDATE_CHECK=1 OMC_TEMPLATE_STRICT=1; \
 	for t in $(UNIT_TESTS); do echo "== $$t"; ./$(O)/tests/$$t >/dev/null || { echo "   FAIL ($$t)"; exit 1; }; echo "   ok"; done; \
 	OMC_BIN=$(CURDIR)/$(O)/omc ./tests/e2e/run.sh; \
 	rm -rf "$$tmp"
@@ -331,7 +332,7 @@ test: $(addprefix $(O)/tests/,$(UNIT_TESTS)) build/examples/embed build/examples
 # unit tests only (CI on platforms where the e2e suite's pty and process assumptions are not yet verified)
 test-unit: $(addprefix $(O)/tests/,$(UNIT_TESTS))
 	@set -e; home=$$(mktemp -d "$(CURDIR)/$(O)/test-home.XXXXXX"); $(TEST_TMP) \
-	export HOME="$$home" OMC_CODING_AGENT_DIR="$$home/.omc/agent" PI_CODING_AGENT_DIR="$$home/.omp/agent" OMC_PLATFORM=linux OMC_NO_UPDATE_CHECK=1; \
+	export HOME="$$home" OMC_CODING_AGENT_DIR="$$home/.omc/agent" PI_CODING_AGENT_DIR="$$home/.omp/agent" OMC_PLATFORM=linux OMC_NO_UPDATE_CHECK=1 OMC_TEMPLATE_STRICT=1; \
 	for t in $(UNIT_TESTS); do echo "== $$t"; ./$(O)/tests/$$t >/dev/null || { echo "   FAIL ($$t)"; exit 1; }; echo "   ok"; done; \
 	rm -rf "$$tmp"
 

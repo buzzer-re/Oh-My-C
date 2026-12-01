@@ -12,7 +12,9 @@
 
 /* ---------- agent definitions ---------- */
 
-static json_t *parse_agent_def(const char *text, const char *fallback_name) {
+/* bundled agents are templates (agents.ts buildAgentContent: prompt.render); user and project agent files are used
+ * as written (discovery.ts) */
+static json_t *parse_agent_def(const char *text, const char *fallback_name, bool bundled) {
     const char *body;
     json_t *fm = frontmatter_parse(text, &body);
     json_t *d = json_obj();
@@ -59,7 +61,7 @@ static json_t *parse_agent_def(const char *text, const char *fallback_name) {
         }
     }
     if (json_get_str(fm, "thinking-level")) json_set_str(d, "thinking", json_get_str(fm, "thinking-level"));
-    char *b = tpl_render(body, NULL);
+    char *b = bundled ? tpl_render(body, NULL) : xstrdup(body);
     json_set_str(d, "body", b);
     free(b);
     json_free(fm);
@@ -75,7 +77,7 @@ static void scan_agents(json_t *out, const char *dir) {
         char *t = fs_read(p, NULL);
         if (t) {
             char *nm = xstrndup(dl.v[i].name, strlen(dl.v[i].name) - 3);
-            json_t *d = parse_agent_def(t, nm);
+            json_t *d = parse_agent_def(t, nm, false);
             json_set_str(d, "source", p);
             json_set(out, json_get_str(d, "name"), d);
             free(nm);
@@ -98,7 +100,7 @@ json_t *agent_defs_load(const char *cwd) {
         char *t = prompt_load(rel);
         free(rel);
         if (!t) continue;
-        json_t *d = parse_agent_def(t, files[i]);
+        json_t *d = parse_agent_def(t, files[i], true);
         json_set_str(d, "source", "bundled");
         json_set(out, json_get_str(d, "name"), d);
         free(t);

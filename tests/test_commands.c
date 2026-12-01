@@ -69,6 +69,18 @@ static void test_args(void) {
     r = commands_render("Body", "");
     CHECK(str_eq(r, "Body"));
     free(r);
+    /* renderArgTemplate (omp v19.4): argument text is a value, never template syntax; a missing value renders as
+     * nothing; Handlebars blocks are a TemplateError naming the command */
+    r = commands_render("Run $1 then {{ args | join(\"+\") }}{{ missing }}", "{{x}} y");
+    CHECK(str_eq(r, "Run {{x}} then {{x}}+y"));
+    free(r);
+    r = commands_render("{% for a in args %}- {{ a }}\n{% endfor %}", "p q");
+    CHECK(str_eq(r, "- p\n- q"));
+    free(r);
+    char *err = NULL;
+    r = commands_render_named("{{#if x}}y{{/if}}", "", "/cmd", &err);
+    CHECK(!r && err && str_starts(err, "/cmd: Handlebars syntax is no longer supported"));
+    free(err);
     char *n, *g;
     CHECK(commands_parse_invocation("/ns:cmd  a b", &n, &g) && str_eq(n, "ns:cmd") && str_eq(g, " a b"));
     free(n);
@@ -123,17 +135,17 @@ static void test_discovery(const char *root) {
     const file_cmd_t *init = commands_find(&c, "init");
     CHECK(init && str_eq(init->description, "Generate AGENTS.md for current codebase") && !init->path);
     CHECK(str_eq(c.v[0].name, "hello") && str_eq(c.v[c.n - 1].name, "init")); /* native first, bundled last */
-    char *x = commands_expand(&c, "/hello Bob");
+    char *x = commands_expand(&c, "/hello Bob", NULL);
     CHECK(str_eq(x, "Hi Bob"));
     free(x);
-    CHECK(!commands_expand(&c, "/nope"));
+    CHECK(!commands_expand(&c, "/nope", NULL));
     commands_free(&c);
     prompt_tpls_t t;
     prompt_templates_load(proj, &t);
     CHECK(t.n == 3 && str_eq(t.v[0].name, "tpl") && str_eq(t.v[0].description, "Tpl (user)"));
     CHECK(str_eq(t.v[1].name, "deep") && str_eq(t.v[1].description, "Deep template (user:sub)"));
     CHECK(str_eq(t.v[2].description, "Project template (project)"));
-    x = prompt_templates_expand(&t, "/tpl one two");
+    x = prompt_templates_expand(&t, "/tpl one two", NULL);
     CHECK(str_eq(x, "Template one"));
     free(x);
     prompt_templates_free(&t);
