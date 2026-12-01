@@ -4084,12 +4084,13 @@ int run_interactive_mode(app_t *a, const char *initial) {
         postmortem_hints_snapshot(&sig_hints);
         postmortem_record_all(sig_reason);
     } else {
-        app_record_session_exit(a, code == 128 + SIGQUIT ? NULL : "dispose");
+        /* /restart tears down as a process exit (omp f793019693): the relaunched `--restore` goes on with the turn */
+        app_record_session_exit(a, code == 128 + SIGQUIT ? NULL : g_restart ? "exit" : "dispose");
     }
     if (u.worker_running) {
-        /* cutsTurnOff: the host's SIGTERM / SIGHUP (a terminal restarting) ends the process under the turn: label it
-         * interrupted so `omc --restore` goes on with it; a quit or Ctrl+C stops it */
-        if (code == 128 + SIGTERM || code == 128 + SIGHUP) agent_abort_reason(a->agent, INTERRUPTED_TURN_ERROR);
+        /* cutsTurnOff: the host's SIGTERM / SIGHUP (a terminal restarting) or /restart ends the process under the turn:
+         * label it interrupted so `omc --restore` goes on with it; a quit or Ctrl+C stops it */
+        if (code == 128 + SIGTERM || code == 128 + SIGHUP || g_restart) agent_abort_reason(a->agent, INTERRUPTED_TURN_ERROR);
         app_abort(a);
         pthread_join(u.worker, NULL);
     }
