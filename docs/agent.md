@@ -350,7 +350,10 @@ chars/4 estimates (omp uses its tokenizer); provider usage floors them where omp
   it (`session_build_context_as`): a model that cannot replay the newest OpenAI payload (another provider, or a
   non-Responses API) stands on the newest compaction it can read and carries the raw history behind the
   unreadable one, a model switch rebuilds the agent's messages when the two models stand on different
-  boundaries, and compaction preparation re-expands a trailing payload the active model cannot reuse.
+  boundaries, and compaction preparation re-expands a trailing payload the active model cannot reuse. A session-only
+  switch (`/switch`, Alt+P) to a model that cannot read the current OpenAI-native compaction and cannot hold the history
+  behind it compacts first, starting with a handoff by the current model (one request instead of a summary of all that
+  history, even outside `methodOrder`); when that pass fails the switch still runs (omp e5014b6962, dce1b54a61).
 - **Method ladder** (`compaction.methodOrder`, default remote → snapcompact → handoff → shake → soft):
   manual `/compact` (and plan approval) uses remote/soft and ends an order that omits `soft` with it, so a manual
   pass always compacts (a `/compact <mode>` keeps the mode's pinned chain); a failed method warns and falls through only

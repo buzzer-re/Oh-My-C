@@ -229,6 +229,7 @@ struct app {
     strvec_t mcp_routed_committed;
     char *prompt_tool_sig; /* the top-level tools the base prompt was built for */
     bool mcp_hold;         /* this rebuild keeps the committed MCP state */
+    const ai_model_t *compact_reader; /* a compact-first switch's target (the reader of the manual pass), else NULL */
     struct app *spawner;
     bool print_wait_expired; /* print mode's async.printWake wait reached --max-time with jobs still running */
     char *resume_warning; /* main.ts describePendingToolCalls on a -c / -r / --fork launch (owned; the mode shows it) */

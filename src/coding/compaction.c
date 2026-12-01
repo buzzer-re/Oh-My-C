@@ -2262,6 +2262,17 @@ done:
 
 /* ---------- manual ---------- */
 
+/* SessionMaintenance.overrunsNativeCompaction: `reader` cannot replay the OpenAI-native compaction the active model
+ * reads, nor hold the history behind it (omp e5014b6962, dce1b54a61) */
+bool cmp_overruns_native(app_t *a, const ai_model_t *reader) {
+    const ai_model_t *m = a->model;
+    if (!m || !reader || !a->session) return false;
+    const char *id = session_readable_compaction(a->session, m->provider, m->api);
+    const json_t *e = id ? session_get(a->session, id) : NULL;
+    if (!e || session_compaction_readable(e, reader->provider, reader->api)) return false;
+    return !cmp_context_fits_model(a, reader, NULL);
+}
+
 /* SessionMaintenance.compact: manual /compact over the (mode-overridden) method order */
 static int manual(app_t *a, const char *mode, const char *instructions, char **err) {
     const ai_model_t *model = a->model;
@@ -2275,6 +2286,17 @@ static int manual(app_t *a, const char *mode, const char *instructions, char **e
      * it; `/compact <mode>` keeps its pinned chain */
     bool pinned = str_eq(mode, "soft") || str_eq(mode, "remote") || explicit_snap;
     if (!pinned && !strvec_contains(&methods, "soft")) strvec_push(&methods, "soft");
+    /* one handoff request by the active model instead of a summary of history the switch target cannot hold, even
+     * outside methodOrder */
+    bool handoff_for_reader = !pinned && (!mode || !*mode) && cmp_overruns_native(a, a->compact_reader);
+    if (handoff_for_reader) {
+        strvec_t v = {0};
+        strvec_push(&v, "handoff");
+        for (size_t i = 0; i < methods.n; i++)
+            if (!str_eq(methods.v[i], "handoff")) strvec_push(&v, methods.v[i]);
+        strvec_free(&methods);
+        methods = v;
+    }
     int rc = -1;
     for (size_t idx = 0; idx < methods.n; idx++) {
         const char *m = methods.v[idx];
@@ -2283,6 +2305,40 @@ static int manual(app_t *a, const char *mode, const char *instructions, char **e
         for (size_t k = idx + 1; k < methods.n && !has_next; k++)
             has_next = str_eq(methods.v[k], "soft") || (str_eq(methods.v[k], "remote") && remote_usable(model)) ||
                        (str_eq(methods.v[k], "snapcompact") && explicit_snap);
+        if (str_eq(m, "handoff") && handoff_for_reader) {
+            prep_t p;
+            int pr = prepare(a, model, &p);
+            if (pr) {
+                *err = xstrdup(pr == 1 ? "Already compacted" : "Nothing to compact (session too small)");
+                prep_free(&p);
+                break;
+            }
+            app_notice(a, "info", "Compacting context\xe2\x80\xa6");
+            free(*err);
+            *err = NULL;
+            char *doc = handoff_document(a, instructions, false, err);
+            if (doc) {
+                result_t r;
+                memset(&r, 0, sizeof r);
+                handoff_result(&p, doc, &r);
+                free(doc);
+                commit(a, &p, &r, "handoff");
+                result_free(&r);
+                prep_free(&p);
+                app_notice(a, "info", "Context compacted");
+                rc = 0;
+                break;
+            }
+            prep_free(&p);
+            if (cancelled(a)) {
+                free(*err);
+                *err = xstrdup("Compaction cancelled");
+                break;
+            }
+            if (!has_next) break;
+            app_notice(a, "warning", "%s compaction failed (%s); trying the next preferred method", m, *err ? *err : "unknown error");
+            continue;
+        }
         if (str_eq(m, "remote")) {
             if (!remote_usable(model)) continue;
         } else if (str_eq(m, "snapcompact")) {
