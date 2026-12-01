@@ -366,9 +366,9 @@ call to it runs, every session sees.
     `subscriptions/listen` (`resources/subscribe` is a handshake-era request), `Mcp-Param-*` headers from tool
     schemas. clientInfo is omp's own, `omp-coding-agent`/`1.0.0`, in both eras (initialize and request `_meta`).
 - Config discovery (project first, then user; `mcp_discover_config`): `.omc/mcp.json`,
-  `.omp/mcp.json`, `mcp.json`, `.mcp.json`, `.claude/mcp.json`, `.cursor/mcp.json`,
-  `.vscode/mcp.json`, `<agent dir>/mcp.json`, `~/.cursor/mcp.json`, `~/.claude/mcp.json` and
-  `~/.claude.json` (global and per-project `mcpServers`).
+  `.omp/mcp.json`, `mcp.json`, `.mcp.json`, `.claude/.mcp.json`, `.claude/mcp.json` and `<agent dir>/mcp.json`.
+  Other agents' user-level configs (`~/.claude.json`, `~/.cursor/mcp.json`, ...) and the Cursor / VS Code project
+  files are not read since omp 19.3 (55237d7e69); the first-launch offer below copies their servers over.
 - Servers connect in parallel at session start (`mcp.startupTimeoutMs`). Their tools become
   `mcp__<server>_<tool>` (mounted as bash tool commands by default) and their instructions are appended to
   the system prompt. Like omp's `MCPTool`, a tool keeps the server's description (else `MCP tool from <server>`),

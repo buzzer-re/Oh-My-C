@@ -460,8 +460,19 @@ blocks or heading-aware fragments (prepend / replace / append, headings re-level
 **Context files.** User level: `<agent dir>/AGENTS.md`, `~/.agent(s)/AGENTS.md`. Project level,
 farthest ancestor first: `.agents/AGENTS.md`, `.agent/AGENTS.md`, `AGENTS.md`,
 `CLAUDE.md` (the first wins at one depth). Also the nearest `.omc/` / `.omp/` copy,
-`.claude/CLAUDE.md`, `.gemini/GEMINI.md`, `.github/copilot-instructions.md`, and
-`contextFiles.extra`.
+`.claude/CLAUDE.md` and `contextFiles.extra`. Other agents' user-level config (`~/.claude`, `~/.codex`,
+`~/.config/opencode`, `~/.cursor`, `~/.codeium/windsurf`, `~/.copilot`) is never read (omp 55237d7e69, which also
+removed the Gemini, Copilot, Cursor, Windsurf, VS Code and Cline providers); see the first-launch offer below.
+
+**First-launch offer for inherited config** (`coding/foreigncfg.c`, omp modes/foreign-config-migration.ts). A user
+whose global or project config opted into another agent's `~/` config (`enabledProviders`, a legacy
+`skills.enableClaudeUser` / `skills.enableCodexUser` / `commands.enableClaudeUser` / `commands.enableOpencodeUser`, or
+`CLAUDE_CONFIG_DIR`; `disabledProviders` wins) is asked once per tool, on the next interactive launch (after the
+`worktree.onStart` question), whether to keep what was inherited: context files (as `<agent dir>/AGENTS.md`),
+skills, commands (nested ones flattened to `ns:name`), Codex prompts, Cursor/Windsurf rules and MCP servers from
+`mcpServers` JSON files. "Keep, symlinked" links each file, "Keep, copied" copies it; MCP servers are added to the
+user `mcp.json` either way; taken targets are left alone and reported. Codex/OpenCode MCP servers and Claude Code
+plugins are only named. `<agent dir>/foreign-config-reviewed` records that the offer ran.
 
 Project discovery has three ancestor walks, each with omp's bound (`coding/discovery.c`):
 - `.agent(s)/` dirs and `.claude/skills` (agents.ts `getProjectPathCandidates`, claude.ts `loadSkills`): the cwd up to
@@ -474,9 +485,9 @@ Project discovery has three ancestor walks, each with omp's bound (`coding/disco
   stop at their root; dot-named directories are skipped.
 
 **Skills** (`SKILL.md` with frontmatter). Sources: `.omc/skills`, `.omp/skills`,
-`<agent dir>/skills`, Claude Code `~/.claude/skills` and `.claude/skills` up the tree,
-`.agents/skills`, installed Claude Code / agent-plugins plugins (`coding/plugins.c`), and
-auto-learn managed skills (lowest priority). The first name wins. Skill descriptions are compressed
+`<agent dir>/skills`, `.claude/skills` up the tree, `.agents/skills`, plugins installed through omc's
+registries (`coding/plugins.c`; Claude Code's own `~/.claude/plugins` registry is not read), `.codex/skills`,
+`.opencode/skills`, and auto-learn managed skills (lowest priority). The first name wins. Skill descriptions are compressed
 into short routing hints by `coding/skilldesc.c` (`skills.compressDescriptions`). A session renders
 a frozen snapshot from the cache `<agent dir>/skill-descriptions.json` and compresses missing ones in
 the background for later sessions: one plain-string user message per skill on the `smol` role (never the
@@ -498,9 +509,7 @@ skills added, skills whose description changed, and skills removed, compared wit
 still in context. It is sent only while `skillful` is on and `read` is active (session-tools.ts `takeSkillNotice`).
 
 **Rules** (markdown with `description`, `globs`, `alwaysApply`, `condition`, `scope`, ...).
-Sources: `.omc|.omp/rules`, `<agent dir>/rules`, `RULES.md`, `.cursor/rules/*.mdc`,
-`.cursorrules`, `.windsurfrules`, `.clinerules`, `.github/instructions/*.instructions.md`, and omp's
-built-in rules (`ttsr.builtinRules`). Rules with a stream trigger become TTSR rules. The others are
+Sources: `.omc|.omp/rules`, `<agent dir>/rules`, `RULES.md`, and omp's built-in rules (`ttsr.builtinRules`). Rules with a stream trigger become TTSR rules. The others are
 listed in the prompt and readable as `rule://<name>`.
 
 **Plugins** (`coding/plugins.c`): installed Claude Code plugins and omc's own registry are read for

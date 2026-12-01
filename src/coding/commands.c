@@ -285,22 +285,15 @@ void commands_load(const char *cwd, file_cmds_t *out) {
             free(cd);
         }
     }
-    /* claude (80): ~/.claude/commands (opt-in) and <cwd>/.claude/commands, recursive with ns aliases */
+    /* claude (80): <cwd>/.claude/commands, recursive with ns aliases (omp 55237d7e69: ~/.claude is not read) */
     if (!list_setting_has("disabledProviders", "claude")) {
-        if (settings_bool("commands.enableClaudeUser", false) || provider_user_source_enabled("claude")) {
-            char *cd = claude_config_dir();
-            char *d = path_join(cd, "commands");
-            load_claude_dir(out, d, "user");
-            free(d);
-            free(cd);
-        }
         if (settings_bool("commands.enableClaudeProject", true)) {
             char *d = path_join(cwd, ".claude/commands");
             load_claude_dir(out, d, "project");
             free(d);
         }
     }
-    /* priority 70, registration order: claude-plugins, agents, codex */
+    /* priority 70, registration order: claude-plugins, agents (codex has no commands since omp 55237d7e69) */
     if (!list_setting_has("disabledProviders", "claude-plugins")) {
         plugin_roots_t roots;
         plugin_roots_list(cwd, &roots);
@@ -326,23 +319,8 @@ void commands_load(const char *cwd, file_cmds_t *out) {
             free(d);
         }
     }
-    if (!list_setting_has("disabledProviders", "codex")) {
-        if (provider_user_source_enabled("codex")) {
-            char *d = path_join(home, ".codex/commands");
-            load_flat(out, d, "OpenAI Codex", "user", NULL, true, NULL);
-            free(d);
-        }
-        char *d = path_join(cwd, ".codex/commands");
-        load_flat(out, d, "OpenAI Codex", "project", NULL, true, NULL);
-        free(d);
-    }
-    /* opencode (55) */
+    /* opencode (55): <cwd>/.opencode/commands */
     if (!list_setting_has("disabledProviders", "opencode")) {
-        if (settings_bool("commands.enableOpencodeUser", false) || provider_user_source_enabled("opencode")) {
-            char *d = path_join(home, ".config/opencode/commands");
-            load_flat(out, d, "OpenCode", "user", NULL, true, NULL);
-            free(d);
-        }
         if (settings_bool("commands.enableOpencodeProject", true)) {
             char *d = path_join(cwd, ".opencode/commands");
             load_flat(out, d, "OpenCode", "project", NULL, true, NULL);

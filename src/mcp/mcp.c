@@ -184,16 +184,11 @@ json_t *mcp_discover_config(const char *cwd) {
         const char *rel, *provider;
     } proj[] = {{".omc/mcp.json", "OMP"},         {".omp/mcp.json", "OMP"},         {".omc/.mcp.json", "OMP"},
                 {".omp/.mcp.json", "OMP"},        {"mcp.json", "MCP Config"},      {".mcp.json", "MCP Config"},
-                {".claude/mcp.json", "Claude Code"}, {".claude/.mcp.json", "Claude Code"}, {".cursor/mcp.json", "Cursor"}};
+                {".claude/.mcp.json", "Claude Code"}, {".claude/mcp.json", "Claude Code"}};
     for (size_t i = 0; project && i < ARRAY_LEN(proj); i++) {
         char *p = path_join(cwd, proj[i].rel);
         add_servers(out, NULL, p, "mcpServers", proj[i].provider);
         free(p);
-    }
-    if (project) {
-        char *vs = path_join(cwd, ".vscode/mcp.json");
-        add_servers(out, NULL, vs, "servers", "VS Code");
-        free(vs);
     }
     /* the user mcp.json owns the disabledServers denylist */
     char *up = omc_agent_path("mcp.json");
@@ -202,52 +197,7 @@ json_t *mcp_discover_config(const char *cwd) {
     char *up2 = omc_agent_path(".mcp.json");
     add_servers(out, NULL, up2, "mcpServers", "OMP");
     free(up2);
-    /* foreign user-level sources are opt-in (settings enabledProviders: [claude, cursor] or "*") */
-    json_t *ep = settings_get("enabledProviders"), *e;
-    bool want_claude = false, want_cursor = false;
-    json_arr_foreach(ep, i, e) {
-        const char *v = json_sv(e);
-        if (str_eq(v, "*") || str_eq(v, "all")) want_claude = want_cursor = true;
-        if (str_eq(v, "claude")) want_claude = true;
-        if (str_eq(v, "cursor")) want_cursor = true;
-    }
-    if (env_get("CLAUDE_CONFIG_DIR")) want_claude = true;
-    if (want_cursor) {
-        char *p = path_join(home_dir(), ".cursor/mcp.json");
-        add_servers(out, NULL, p, "mcpServers", "Cursor");
-        free(p);
-    }
-    if (want_claude) {
-        char *p = path_join(home_dir(), ".claude/mcp.json");
-        add_servers(out, NULL, p, "mcpServers", "Claude Code");
-        free(p);
-        /* ~/.claude.json: global mcpServers + per-project projects.<cwd>.mcpServers */
-        char *cj = path_join(home_dir(), ".claude.json");
-        size_t n;
-        char *s = fs_read_limit(cj, 32u << 20, &n, NULL);
-        if (s) {
-            json_t *j = json_parse(s, n, NULL);
-            json_t *projs = json_get_obj(j, "projects");
-            json_t *pm = project ? json_get_obj(json_get_obj(projs, cwd), "mcpServers") : NULL;
-            const char *k;
-            json_t *v;
-            json_obj_foreach(pm, i, k, v) if (!json_get(out, k) && json_is_obj(v)) {
-                json_t *c = json_clone(v);
-                json_set_str(c, "_source", cj);
-                json_set_str(c, "_provider", "Claude Code");
-                json_set(out, k, c);
-            }
-            json_obj_foreach(json_get_obj(j, "mcpServers"), i, k, v) if (!json_get(out, k) && json_is_obj(v)) {
-                json_t *c = json_clone(v);
-                json_set_str(c, "_source", cj);
-                json_set_str(c, "_provider", "Claude Code");
-                json_set(out, k, c);
-            }
-            json_free(j);
-            free(s);
-        }
-        free(cj);
-    }
+    /* omp 55237d7e69: Claude Code's and Cursor's user-level MCP configs (~/.claude.json, ~/.cursor) are not read */
     json_t *x;
     json_arr_foreach(disabled, i, x) json_del(out, json_sv(x));
     json_t *sd = settings_get("mcp.disabledServers");
@@ -2353,9 +2303,7 @@ char *mcp_tool_name(const char *server, const char *tool) {
 /* a discovery provider's id from its display name (`_provider`), as omp's SourceMeta carries both */
 static const char *provider_id(const char *name) {
     static const char *const MAP[][2] = {{"OMP", "native"},       {"MCP Config", "mcp-json"}, {"Claude Code", "claude"},
-                                         {"Cursor", "cursor"},     {"VS Code", "vscode"},      {"OpenCode", "opencode"},
-                                         {"Gemini CLI", "gemini"}, {"OpenAI Codex", "codex"},  {"Windsurf", "windsurf"},
-                                         {"ACP Client", "acp"}};
+                                         {"OpenCode", "opencode"}, {"OpenAI Codex", "codex"},  {"ACP Client", "acp"}};
     for (size_t i = 0; name && i < ARRAY_LEN(MAP); i++)
         if (!strcmp(MAP[i][0], name)) return MAP[i][1];
     return NULL;

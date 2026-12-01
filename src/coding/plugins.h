@@ -1,4 +1,4 @@
-/* plugins.h - installed plugin roots (Claude Code + omc registries) and their skills
+/* plugins.h - installed plugin roots (omc's user and project registries) and their skills
  * (port of omp discovery/helpers listClaudePluginRoots, agent-plugins.ts, claude-plugins.ts). */
 #ifndef OMC_PLUGINS_H
 #define OMC_PLUGINS_H
@@ -12,22 +12,17 @@ typedef struct {
     char *marketplace;
     char *path;        /* install root */
     bool project;      /* project scope (else user) */
-    bool from_claude;  /* Claude Code registry (else omc registry) */
 } plugin_root_t;
 
 typedef VEC(plugin_root_t) plugin_roots_t;
 
-/* Installed plugin roots for cwd: Claude Code registry (honoring enabledPlugins and project-bound
- * installs), ~/.omc/plugins registry (authoritative per plugin id), nearest project registry. */
+/* Installed plugin roots for cwd: ~/.omc/plugins registry and the nearest project registry (which shadows user
+ * entries for the same plugin id). omp 55237d7e69 stopped reading Claude Code's own registry. */
 void plugin_roots_list(const char *cwd, plugin_roots_t *out);
 void plugin_roots_free(plugin_roots_t *r);
 
-/* Claude Code config dir: $CLAUDE_CONFIG_DIR or ~/.claude (owned) */
+/* Claude Code config dir: $CLAUDE_CONFIG_DIR or ~/.claude (owned); only the foreign-config migration reads it */
 char *claude_config_dir(void);
-
-/* Whether a foreign user-level provider ("claude", "claude-plugins", "cursor", ...) is opted in via
- * `enabledProviders` (and not listed in `disabledProviders`). Native providers are always enabled. */
-bool provider_user_source_enabled(const char *id);
 
 /* substitutePluginRoot: `${CLAUDE_PLUGIN_ROOT}` and `${OMP_PLUGIN_ROOT}` replaced with `root` (owned) */
 char *plugin_root_substitute(const char *s, const char *root);

@@ -91,13 +91,11 @@ source `mcp_prompt`) and file commands (source `file`, hint from `argument-hint`
 Non-builtin commands (`src/coding/commands.c`, port of omp's slash-command capability,
 extensibility/slash-commands.ts and config/prompt-templates.ts):
 - **File commands** are `commands/<name>.md` from the providers in omp's priority order: native
-  (`<cwd>/.omc|.omp/commands`, then `<agentDir>/commands`), Claude Code (`~/.claude/commands` when
-  `commands.enableClaudeUser` or the `claude` provider is opted in; `<cwd>/.claude/commands` unless
-  `commands.enableClaudeProject: false`; recursive, nested files also as `dir:name`), installed Claude Code
-  plugins (`<plugin>:<name>`), `.agent[s]/commands` (walk up to the repo root, then `~/`), Codex
-  (`.codex/commands`), OpenCode (`.opencode/commands`, `~/.config/opencode/commands` opt-in), and the
-  bundled `/init`. Frontmatter: `description` (else the first body line, 60 characters), `argument-hint`
-  / `argumentHint`, `side: true`; Codex/OpenCode honour `name` (and, like omp, take the description from
+  (`<cwd>/.omc|.omp/commands`, then `<agentDir>/commands`), Claude Code (`<cwd>/.claude/commands` unless
+  `commands.enableClaudeProject: false`; recursive, nested files also as `dir:name`), installed
+  plugins (`<plugin>:<name>`), `.agent[s]/commands` (walk up to the repo root, then `~/`), OpenCode
+  (`.opencode/commands`), and the bundled `/init`. Other agents' user-level commands are not read (omp 55237d7e69). Frontmatter: `description` (else the first body line, 60 characters), `argument-hint`
+  / `argumentHint`, `side: true`; OpenCode honours `name` (and, like omp, take the description from
   the body). `disabledProviders` and `disabledExtensions: [slash-command:<name>]` apply. The body renders as a
   lenient template (renderArgTemplate) with `args` (a list), `ARGUMENTS` and `arguments`; `$1`…, `$@`, `$ARGUMENTS`
   and `$@[start:len]` in its text become values, so argument text is never parsed as template syntax. Arguments are

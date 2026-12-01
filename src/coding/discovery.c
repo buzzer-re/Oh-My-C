@@ -607,12 +607,11 @@ void discover_all(const char *cwd, discovery_t *d, bool no_context, bool no_skil
         }
         strvec_free(&up);
         strvec_free(&standalone);
-        const char *cwd_cfg[] = {".claude/CLAUDE.md", ".gemini/GEMINI.md", ".github/copilot-instructions.md"};
-        for (size_t i = 0; i < ARRAY_LEN(cwd_cfg); i++) {
-            char *p = path_join(cwd, cwd_cfg[i]);
-            add_file(d, p, 0);
-            free(p);
-        }
+        /* claude.ts loadContextFiles: <cwd>/.claude/CLAUDE.md (omp 55237d7e69 dropped the Gemini and Copilot
+         * providers) */
+        char *ccm = path_join(cwd, ".claude/CLAUDE.md");
+        add_file(d, ccm, 0);
+        free(ccm);
     }
     if (!no_rules) {
         /* builtin provider (priority 100): project rules/, user rules/, sticky RULES.md files */
@@ -646,22 +645,7 @@ void discover_all(const char *cwd, discovery_t *d, bool no_context, bool no_skil
             if (d->rules.n > before) d->rules.v[d->rules.n - 1].always = true;
             free(p);
         }
-        char *cur = path_join(cwd, ".cursor/rules");
-        scan_rules_dir(d, cur, ".mdc");
-        free(cur);
-        const char *legacy[] = {".cursorrules", ".windsurfrules", ".clinerules"};
-        for (size_t i = 0; i < ARRAY_LEN(legacy); i++) {
-            char *p = path_join(cwd, legacy[i]);
-            if (fs_is_file(p)) {
-                before = d->rules.n;
-                add_rule(d, p, legacy[i] + 1);
-                if (d->rules.n > before) d->rules.v[d->rules.n - 1].always = true;
-            }
-            free(p);
-        }
-        char *gh = path_join(cwd, ".github/instructions");
-        scan_rules_dir(d, gh, ".instructions.md");
-        free(gh);
+        /* omp 55237d7e69 removed the Cursor, Windsurf, Cline and GitHub rule providers */
         /* builtin-defaults provider (priority 1): every other source wins a name conflict */
         if (settings_bool("ttsr.builtinRules", true)) {
             const char *pre = "prompts/coding-agent/discovery/builtin-rules/";
@@ -699,16 +683,8 @@ void discover_all(const char *cwd, discovery_t *d, bool no_context, bool no_skil
             scan_skills_dir_opt(d, u, true);
             free(u);
         }
-        /* Claude provider: user dir (foreign opt-in) then project .claude/skills up to the repo root */
-        if (provider_user_source_enabled("claude") || settings_bool("skills.enableClaudeUser", false)) {
-            char *cd = claude_config_dir();
-            char *p = path_join(cd, "skills");
-            scan_skills_dir(d, p);
-            free(p);
-            free(cd);
-        }
-        /* claude.ts loadSkills: cwd up to the repo root (else home, else /), home skipped ($HOME/.claude is the user
-         * source) */
+        /* claude.ts loadSkills: cwd up to the repo root (else home, else /), home skipped ($HOME/.claude is Claude
+         * Code's user config, which omp 55237d7e69 stopped reading) */
         for (size_t i = 0; i < project_walk.n && settings_bool("skills.enableClaudeProject", true); i++) {
             char *p = path_join(project_walk.v[i], ".claude/skills");
             scan_skills_dir(d, p);
@@ -734,6 +710,13 @@ void discover_all(const char *cwd, discovery_t *d, bool no_context, bool no_skil
         }
         plugin_skills_legacy(&roots, d);
         plugin_roots_free(&roots);
+        /* codex.ts (70) and opencode.ts (55): project skills only */
+        const char *tool_skills[] = {".codex/skills", ".opencode/skills"};
+        for (size_t i = 0; i < ARRAY_LEN(tool_skills); i++) {
+            char *p = path_join(cwd, tool_skills[i]);
+            scan_skills_dir(d, p);
+            free(p);
+        }
         /* `skills.customDirectories` (~ expanded, description required), after every provider */
         json_t *custom = settings_get("skills.customDirectories"), *cx;
         json_arr_foreach(custom, ci, cx) {

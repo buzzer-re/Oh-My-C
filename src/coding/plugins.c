@@ -19,38 +19,6 @@ static json_t *read_json_file(const char *path) {
     return j;
 }
 
-/* ---------- provider opt-in (capability/index.ts isUserSourceEnabled) ---------- */
-
-static bool setting_list_has(const char *key, const char *id) {
-    json_t *arr = settings_get(key), *x;
-    json_arr_foreach(arr, i, x) if (json_is_str(x) && !strcmp(json_sv(x), id)) return true;
-    return false;
-}
-
-bool provider_user_source_enabled(const char *id) {
-    if (*id == '.') id++;
-    if (setting_list_has("disabledProviders", id)) return false;
-    static const char *const foreign[] = {"cursor", "codex", "claude", "claude-plugins", "gemini", "opencode", "windsurf", "github"};
-    bool is_foreign = false;
-    for (size_t i = 0; i < ARRAY_LEN(foreign); i++)
-        if (!strcmp(foreign[i], id)) is_foreign = true;
-    if (!is_foreign) return true;
-    if (setting_list_has("enabledProviders", id) || setting_list_has("enabledProviders", "*") ||
-        setting_list_has("enabledProviders", "all"))
-        return true;
-    if (!strcmp(id, "claude-plugins") && setting_list_has("enabledProviders", "claude")) return true;
-    if (!strcmp(id, "claude")) {
-        const char *e = getenv("CLAUDE_CONFIG_DIR");
-        if (e) {
-            char *t = str_trim(e);
-            bool set = *t != 0;
-            free(t);
-            if (set) return true;
-        }
-    }
-    return false;
-}
-
 /* ---------- registry locations ---------- */
 
 char *claude_config_dir(void) {
@@ -145,10 +113,9 @@ void plugin_roots_free(plugin_roots_t *r) {
     vec_free(r);
 }
 
-static void root_push(plugin_roots_t *out, const char *id, const char *install, bool project, bool from_claude) {
+static void root_push(plugin_roots_t *out, const char *id, const char *install, bool project) {
     const char *at = strrchr(id, '@');
-    plugin_root_t r = {xstrdup(id), xstrndup(id, (size_t)(at - id)), xstrdup(at + 1), xstrdup(install), project,
-                       from_claude};
+    plugin_root_t r = {xstrdup(id), xstrndup(id, (size_t)(at - id)), xstrdup(at + 1), xstrdup(install), project};
     vec_push(out, r);
 }
 
@@ -159,27 +126,6 @@ static void roots_remove_id(plugin_roots_t *out, const char *id) {
         else out->v[w++] = out->v[i];
     }
     out->n = w;
-}
-
-/* enabledPlugins overrides: <claude>/settings.json, then <dir>/.claude/settings(.local).json */
-static json_t *claude_enabled_plugins(const char *claude_dir, const strvec_t *project_dirs) {
-    json_t *map = json_obj();
-    strvec_t files = {0};
-    strvec_push_own(&files, path_join(claude_dir, "settings.json"));
-    for (size_t i = 0; i < project_dirs->n; i++) {
-        strvec_push_own(&files, path_join(project_dirs->v[i], ".claude/settings.json"));
-        strvec_push_own(&files, path_join(project_dirs->v[i], ".claude/settings.local.json"));
-    }
-    for (size_t i = 0; i < files.n; i++) {
-        json_t *j = read_json_file(files.v[i]);
-        json_t *ep = json_get(j, "enabledPlugins");
-        const char *k;
-        json_t *v;
-        json_obj_foreach(ep, n, k, v) if (json_is_bool(v)) json_set_bool(map, k, v->u.b);
-        json_free(j);
-    }
-    strvec_free(&files);
-    return map;
 }
 
 static json_t *registry_plugins(const char *path) {
@@ -193,63 +139,19 @@ static json_t *registry_plugins(const char *path) {
 
 void plugin_roots_list(const char *cwd, plugin_roots_t *out) {
     memset(out, 0, sizeof(*out));
-    char *claude_dir = claude_config_dir();
     char *omc_registry = path_join3(omc_config_dir(), "plugins", "installed_plugins.json");
     char *project_registry = project_registry_path(cwd);
     if (project_registry && !strcmp(project_registry, omc_registry)) {
         free(project_registry);
         project_registry = NULL;
     }
-    /* active project = the project registry's anchor dir, else cwd (canonical) */
-    char *anchor = NULL;
-    if (project_registry) {
-        char *a = path_dirname(project_registry), *b = path_dirname(a), *c = path_dirname(b);
-        anchor = c;
-        free(a);
-        free(b);
-    }
-    char *active_project = path_real(anchor ? anchor : cwd);
-    char *canon_cwd = path_real(cwd);
-    strvec_t settings_dirs = {0};
-    if (active_project) strvec_push(&settings_dirs, active_project);
-    if (canon_cwd && !(active_project && !strcmp(active_project, canon_cwd))) strvec_push(&settings_dirs, canon_cwd);
-    json_t *overrides = claude_enabled_plugins(claude_dir, &settings_dirs);
-
-    /* Claude Code registry */
-    char *reg_path = path_join(claude_dir, "plugins/installed_plugins.json");
-    json_t *reg = registry_plugins(reg_path);
     const char *id;
-    json_t *entries;
-    json_obj_foreach(json_get(reg, "plugins"), i, id, entries) {
-        if (!json_is_arr(entries) || !strrchr(id, '@')) continue;
-        json_t *e;
-        json_arr_foreach(entries, k, e) {
-            const char *install = json_get_str(e, "installPath");
-            if (!install || !*install) continue;
-            if (json_is_bool(json_get(e, "enabled")) && !json_get_bool(e, "enabled", true)) continue;
-            json_t *ov = json_get(overrides, id);
-            if (json_is_bool(ov) && !ov->u.b) continue;
-            const char *scope = json_get_str(e, "scope");
-            bool project = scope && (!strcmp(scope, "local") || !strcmp(scope, "project"));
-            if (project && !(json_is_bool(ov) && ov->u.b)) {
-                const char *pp = json_get_str(e, "projectPath");
-                if (!pp || !active_project) continue;
-                char *real = path_real(pp);
-                bool same = real && !strcmp(real, active_project);
-                free(real);
-                if (!same) continue;
-            }
-            root_push(out, id, install, project, true);
-        }
-    }
-    json_free(reg);
-    free(reg_path);
+    json_t *entries, *reg;
 
-    /* omc user registry: authoritative per plugin id */
+    /* omc user registry */
     reg = registry_plugins(omc_registry);
     json_obj_foreach(json_get(reg, "plugins"), i, id, entries) {
         if (!json_is_arr(entries) || !json_len(entries) || !strrchr(id, '@')) continue;
-        roots_remove_id(out, id);
         json_t *e;
         json_arr_foreach(entries, k, e) {
             const char *install = json_get_str(e, "installPath");
@@ -259,8 +161,7 @@ void plugin_roots_list(const char *cwd, plugin_roots_t *out) {
             for (size_t m = 0; m < out->n; m++)
                 if (!strcmp(out->v[m].id, id) && !strcmp(out->v[m].path, install)) dup = true;
             if (dup) continue;
-            const char *scope = json_get_str(e, "scope");
-            root_push(out, id, install, scope && (!strcmp(scope, "local") || !strcmp(scope, "project")), false);
+            root_push(out, id, install, str_eq(json_get_str(e, "scope"), "project"));
         }
     }
     json_free(reg);
@@ -276,7 +177,7 @@ void plugin_roots_list(const char *cwd, plugin_roots_t *out) {
                 const char *install = json_get_str(e, "installPath");
                 if (!install || !*install) continue;
                 if (json_is_bool(json_get(e, "enabled")) && !json_get_bool(e, "enabled", true)) continue;
-                root_push(&proj, id, install, true, false);
+                root_push(&proj, id, install, true);
             }
         }
         json_free(reg);
@@ -292,14 +193,8 @@ void plugin_roots_list(const char *cwd, plugin_roots_t *out) {
             vec_free(&proj);
         }
     }
-    json_free(overrides);
-    strvec_free(&settings_dirs);
-    free(active_project);
-    free(canon_cwd);
-    free(anchor);
     free(project_registry);
     free(omc_registry);
-    free(claude_dir);
 }
 
 /* ---------- Agent Plugins standard (agent-plugin-format.ts) ---------- */
@@ -570,12 +465,8 @@ static void scan_legacy_dir(discovery_t *d, const char *dir, const char *root) {
 }
 
 void plugin_skills_legacy(const plugin_roots_t *roots, discovery_t *d) {
-    /* user-scope roots from the Claude registry need the foreign opt-in: allowedRoots() admits
-     * them for `claude` or `claude-plugins`, and loadSkills' isSourceEnabled for `claude-plugins` */
-    bool user_enabled = provider_user_source_enabled("claude-plugins");
     for (size_t r = 0; r < roots->n; r++) {
         const plugin_root_t *root = &roots->v[r];
-        if (!user_enabled && !root->project && root->from_claude) continue;
         char *real_root, *pname;
         root_kind_t kind = classify_root(root->path, &real_root, &pname);
         free(real_root);
@@ -613,10 +504,8 @@ void plugin_skills_legacy(const plugin_roots_t *roots, discovery_t *d) {
 void plugin_commands_each(const plugin_roots_t *roots, plugin_cmd_fn fn, void *ud) {
     /* claude-plugins loadSlashCommands: allowedRoots(ctx, "other") (standard roots allowed, invalid ones not),
      * resolvePluginDir(manifestKeys: commands, slash-commands; fallback commands/, includeFallback false) */
-    bool user_enabled = provider_user_source_enabled("claude-plugins") || provider_user_source_enabled("claude");
     for (size_t r = 0; r < roots->n; r++) {
         const plugin_root_t *root = &roots->v[r];
-        if (!user_enabled && !root->project && root->from_claude) continue;
         char *real_root, *pname;
         root_kind_t kind = classify_root(root->path, &real_root, &pname);
         free(real_root);

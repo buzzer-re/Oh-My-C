@@ -47,6 +47,7 @@ catalog or auth symbols and run without the rest of the program.
 | `test_fuzz_regress` | replays every saved fuzzing finding (`tests/fuzz/regress/<harness>/*`) through its harness built without libFuzzer, plus direct checks of those fixes (JSON-RPC framing, saturating number conversions, trim). Runs from the repo root |
 | `test_update` | `omc update` mechanics: omp's version comparison cases, the reported-version parse, SHA256SUMS lookup, the strict tar.gz member reader (dialects, caps, corrupt / truncated / duplicate / link members), source-checkout detection, the auto-update status file and lock |
 | `test_htmlform` | the `ask` tool's HTML form: parser (sections, groups, captions, implied closes, truncated markup), form data, validation, `JSON.stringify` output, pagination, and the form dialog (layout, dropdown, hide row, timeout, paging, validation, pictures) |
+| `test_foreigncfg` | the first-launch offer to keep inherited foreign `~/` config (opt-in detection, the marker, per-tool scans, notes, symlink/copy keeping, MCP copies) against a throwaway home |
 
 `test_http` (manual network smoke test) and `tests/tui_demo.c` (interactive TUI playground) are
 not part of `make test`.
