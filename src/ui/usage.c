@@ -1924,7 +1924,9 @@ static bool rsel_key(tui_component_t *c, const tui_key_t *k) {
         if (!a) return true;
         free(s->status);
         s->status = NULL;
-        if (json_get_int(a, "redeemableCount", 0) <= 0) {
+        if (json_get_str(a, "error")) /* the load error before the zero-redeemable guard (omp a860f76ca0) */
+            s->status = xasprintf("That account's saved resets could not be loaded: %s", json_get_str(a, "error"));
+        else if (json_get_int(a, "redeemableCount", 0) <= 0) {
             s->status = json_get_str(a, "unavailableReason")
                             ? xasprintf("That account's saved resets are unavailable: %s", json_get_str(a, "unavailableReason"))
                             : xstrdup("That account has no saved resets usable right now.");
