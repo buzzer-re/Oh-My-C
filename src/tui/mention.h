@@ -211,6 +211,8 @@ typedef VEC(mention_chip_t) mention_chips_t;
 void mention_url_chips(const char *text, const mention_chip_host_t *host,
                        bool (*taken)(void *ud, const char *label, const char *url), void *tud, mention_chips_t *out);
 void mention_chips_free(mention_chips_t *c);
+/* sessionMentionHead: a card title's own icon leads `CODE: title`, else the session glyph leads the title (owned) */
+void mention_session_head(const char *title, char **glyph, char **label);
 /* isLocalExecutionDraft: a `!cmd` / `$ code` draft (no chips) */
 bool mention_local_draft(const char *text);
 

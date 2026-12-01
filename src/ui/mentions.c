@@ -737,13 +737,15 @@ static mention_item_t *session_item(const sess_sum_t *e, int tier) {
     char *age = mention_short_age(e->modified);
     const char *detail = *e->first && strcmp(e->first, e->title) ? e->first : NULL;
     mention_item_t *it = mention_item_new(MCAT_CHAT, tier);
+    char *glyph, *head;
+    mention_session_head(e->title, &glyph, &head);
     it->value = xasprintf("session://%s", e->id);
     it->insert = xstrdup(it->value);
-    it->label = xstrdup(e->title);
+    it->label = xstrdup(head);
     it->description = xstrdup(age);
-    it->glyph = xstrdup(tui_sym("mention.session"));
+    it->glyph = glyph;
     it->id = xasprintf("session:%s", e->id);
-    it->plabel = xstrdup(e->title);
+    it->plabel = head;
     it->pdetail = detail ? xstrdup(detail) : xstrndup(e->id, 8);
     mention_item_badge(it, "history", "muted");
     it->fact_right = age;
@@ -821,10 +823,45 @@ static bool chat_async(mention_source_t *s, const mention_query_t *q, mention_re
     return true;
 }
 
+static void *hist_warm_main(void *arg) {
+    hist_t *h = arg;
+    pthread_mutex_lock(&h->mu);
+    char *cwd = xstrdup(h->inflight);
+    pthread_mutex_unlock(&h->mu);
+    hist_snap_t *s = hist_load(cwd);
+    s->loaded_at = 0; /* the warm publishes titles: only a query's refresh is fresh */
+    pthread_mutex_lock(&h->mu);
+    if (!h->snap || strcmp(h->snap->cwd, cwd)) {
+        hsnap_unref(h->snap);
+        h->snap = s;
+        s = NULL;
+    }
+    if (h->inflight && !strcmp(h->inflight, cwd)) {
+        free(h->inflight);
+        h->inflight = NULL;
+    }
+    pthread_mutex_unlock(&h->mu);
+    hsnap_unref(s);
+    free(cwd);
+    notify();
+    hist_unref(h);
+    return NULL;
+}
+
 static void chat_warm(mention_source_t *s) {
     hist_t *h = s->ud;
-    bool fresh, loading;
-    hsnap_unref(hist_get(h, ui_cwd(h->u), &fresh, &loading));
+    const char *cwd = ui_cwd(h->u);
+    pthread_mutex_lock(&h->mu);
+    if (!(h->snap && !strcmp(h->snap->cwd, cwd)) && !h->inflight) {
+        h->inflight = xstrdup(cwd);
+        h->refs++;
+        if (!spawn_detached(hist_warm_main, h)) {
+            h->refs--;
+            free(h->inflight);
+            h->inflight = NULL;
+        }
+    }
+    pthread_mutex_unlock(&h->mu);
 }
 
 static void chat_free(mention_source_t *s) {

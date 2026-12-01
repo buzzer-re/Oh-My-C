@@ -1681,6 +1681,39 @@ mention_source_t *mention_files_source(const char *(*cwd)(void *ud), strvec_t (*
     return s;
 }
 
+/* splitCardTitle: `<icon> <CODE>: <title>` with a 1-8 character non-ASCII icon */
+static bool split_card(const char *title, char **icon, char **code, char **rest) {
+    const char *sp = strchr(title, ' ');
+    if (!sp || sp == title) return false;
+    size_t cps = 0;
+    for (const char *p = title; p < sp;) {
+        uint32_t cp;
+        int k = utf8_decode(p, (size_t)(sp - p), &cp);
+        if (cp < 0x80 || isspace((unsigned char)*p) || ++cps > 8) return false;
+        p += k;
+    }
+    const char *c = sp + 1, *ce = c;
+    while (*ce && ((*ce >= 'A' && *ce <= 'Z') || isdigit((unsigned char)*ce))) ce++;
+    if (ce == c || ce - c > 6 || ce[0] != ':' || ce[1] != ' ' || !ce[2] || isspace((unsigned char)ce[2])) return false;
+    *icon = xstrndup(title, (size_t)(sp - title));
+    *code = xstrndup(c, (size_t)(ce - c));
+    *rest = xstrdup(ce + 2);
+    return true;
+}
+
+/* sessionMentionHead: a card title's own icon leads `CODE: title`, else the session glyph leads the title */
+void mention_session_head(const char *title, char **glyph, char **label) {
+    char *icon, *code, *rest;
+    if (split_card(title, &icon, &code, &rest)) {
+        *glyph = icon;
+        *label = xasprintf("%s: %s", code, rest);
+        free(code), free(rest);
+    } else {
+        *glyph = xstrdup(tui_sym("mention.session"));
+        *label = xstrdup(title);
+    }
+}
+
 /* ---------- chips (mention-chips.ts) ---------- */
 
 bool mention_local_draft(const char *text) {
@@ -1778,7 +1811,10 @@ static bool format_chip(const char *url, const mention_chip_host_t *h, char **la
             }
             flat = sb_detach(&b);
         }
-        char *head = flat && *flat ? xstrdup(flat) : xstrndup(id, 8);
+        char *hg, *head;
+        char *src = flat && *flat ? xstrdup(flat) : xstrndup(id, 8);
+        mention_session_head(src, &hg, &head);
+        free(src);
         char *shorter;
         if (utf8_strlen(head) > 32) { /* slice(0, 31) + "…" (UTF-16 units; ASCII titles in practice) */
             size_t bytes = 0, cps = 0;
@@ -1790,11 +1826,10 @@ static bool format_chip(const char *url, const mention_chip_host_t *h, char **la
             shorter = xasprintf("%.*s\xe2\x80\xa6", (int)bytes, head);
         } else
             shorter = xstrdup(head);
-        const char *glyph = tui_sym("mention.session");
-        *label = xasprintf("%s %s", glyph, shorter);
-        if (flat && *flat) *fallback = xasprintf("%s %s (%.6s)", glyph, shorter, id);
+        *label = xasprintf("%s %s", hg, shorter);
+        if (flat && *flat) *fallback = xasprintf("%s %s (%.6s)", hg, shorter, id);
         *style = xstrdup("customMessageLabel strong");
-        free(head), free(shorter), free(flat), free(title);
+        free(hg), free(head), free(shorter), free(flat), free(title);
         return true;
     }
     if (!strcmp(url, "git://diff") || str_starts(url, "git://diff/")) {

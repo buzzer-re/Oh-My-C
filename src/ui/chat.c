@@ -8,6 +8,7 @@
  *   - transcript replay from the session tree on resume/branch */
 #include "tui/motion.h"
 #include "ui/ui.h"
+#include "tui/mention.h"
 #include "modes/interactive.h"
 #include "tui/termcaps.h"
 #include "ui/signals.h"
@@ -194,10 +195,43 @@ static void fg_on_bg(tui_tc_t fgslot, tui_tc_t bgslot, char out[48]) {
     else snprintf(out, 48, "\x1b[38;5;%dm", tui_rgb_to_256(r, g, b));
 }
 
+/* a mention chip as the bubble draws it (termChips pill): bold, its kind's color, on the custom-message tint */
+static char *mention_pill(const char *label, const char *style) {
+    const tui_theme_t *th = TH();
+    strvec_t tok = str_split(style ? style : "", " ");
+    int slot = tok.n ? tui_theme_slot_from_name(tok.v[0]) : -1;
+    strvec_free(&tok);
+    return xasprintf("\x1b[1m%s%s%s\x1b[0m", slot >= 0 ? tui_fg_seq(th, (tui_tc_t)slot) : "",
+                     tui_bg_seq(th, TUI_TC_CUSTOM_MESSAGE_BG), label);
+}
+
+/* chipText's mention URLs: each one's label in place of its URL (labels/styles of the chips drawn pushed to *labels) */
+static char *collapse_mentions(const char *text, strvec_t *labels, strvec_t *styles) {
+    mention_chips_t chips;
+    mention_url_chips(text, ui_mention_chip_host(), NULL, NULL, &chips);
+    sb_t b = SB_INIT;
+    size_t at = 0;
+    for (size_t i = 0; i < chips.n; i++) {
+        sb_appendn(&b, text + at, chips.v[i].from - at);
+        sb_append(&b, chips.v[i].label);
+        at = chips.v[i].to;
+        if (!strvec_contains(labels, chips.v[i].label)) {
+            strvec_push(labels, chips.v[i].label);
+            strvec_push(styles, chips.v[i].style);
+        }
+    }
+    sb_append(&b, text + at);
+    mention_chips_free(&chips);
+    return sb_detach(&b);
+}
+
 static void render_user(msgview_t *v, int width, strvec_t *o) {
     char sgr[48];
-    /* display-only collapse: `[Image #N, WxH]` markers show as the composer's `📷 #N` chips */
-    char *shown = ui_collapse_image_markers(v->text, NULL);
+    /* display-only collapse: mention URLs show as their chips, `[Image #N, WxH]` markers as the composer's `📷 #N` */
+    strvec_t mlabels = {0}, mstyles = {0};
+    char *collapsed = collapse_mentions(v->text, &mlabels, &mstyles);
+    char *shown = ui_collapse_image_markers(collapsed, NULL);
+    free(collapsed);
     tui_markdown_t *m = tui_markdown_new(shown, 1, 1);
     if (v->synthetic) snprintf(sgr, sizeof sgr, "%s", tui_fg_seq(TH(), TUI_TC_DIM));
     else fg_on_bg(TUI_TC_USER_MESSAGE_TEXT, TUI_TC_USER_MESSAGE_BG, sgr);
@@ -216,6 +250,21 @@ static void render_user(msgview_t *v, int width, strvec_t *o) {
             }
         }
     }
+    /* mention chips: pills, then the bubble's fg and background */
+    for (size_t k = 0; k < mlabels.n && !v->synthetic; k++) {
+        char *pill = mention_pill(mlabels.v[k], mstyles.v[k]);
+        char *restore = xasprintf("%s%s", sgr, tui_bg_seq(TH(), TUI_TC_USER_MESSAGE_BG));
+        char *with = xasprintf("%s%s", pill, restore);
+        for (size_t i = first; i < o->n; i++) {
+            if (!strstr(o->v[i], mlabels.v[k])) continue;
+            char *r = str_replace(o->v[i], mlabels.v[k], with);
+            free(o->v[i]);
+            o->v[i] = r;
+        }
+        free(pill), free(restore), free(with);
+    }
+    strvec_free(&mlabels);
+    strvec_free(&mstyles);
     /* chips keep their identity color (userBubbleColor renderReference), the bubble fg resumes after */
     if (strcmp(shown, v->text) && !v->synthetic) {
         for (int n = 1; n <= 64; n++) {
