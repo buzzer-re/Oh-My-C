@@ -112,7 +112,9 @@ extensibility/slash-commands.ts and config/prompt-templates.ts):
 
 AgentSession.prompt's order is kept everywhere: TUI Enter, RPC `prompt` and ACP `session/prompt` try a skill
 invocation first (RPC/ACP), builtins, then MCP prompt commands, file commands and templates; print mode
-(`-p`) expands MCP/file/template commands but, like omp, does not run skills. `!cmd` / `!!cmd` run shell
+(`-p`) expands MCP/file/template commands. A CLI prompt (positional, also with `-p`) whose positional text is a
+`/skill:<name> args` runs that skill (omp submitCliPrompt): piped stdin and `@file` text before it join the skill's
+args as context (`<context>\n<args>`), and a `/skill:` token inside them never selects a skill. `!cmd` / `!!cmd` run shell
 commands as user bash (`app_user_bash`), recorded as `bashExecution` messages (with `!!` they are kept out of
 the model's context).
 

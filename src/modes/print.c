@@ -204,12 +204,36 @@ int run_print_mode(app_t *a, const print_opts_t *o) {
             fputs("Working...\n", stderr);
             wrote_working = true;
         }
-        /* session.prompt: MCP prompt / file / template commands expand (skill commands do not run here) */
         if (postmortem_signal()) break;
-        char *x = app_expand_input(a, o->messages.v[i], true);
-        if (!x) continue;
-        int prc = app_prompt(a, x, i == 0 && json_len(o->initial_images) ? json_clone(o->initial_images) : NULL);
-        free(x);
+        /* submitCliPrompt: a registered `/skill:<name>` in the positional text (from command_start) runs the skill
+         * with the stdin / @file text before it as context; otherwise session.prompt, where MCP prompt / file /
+         * template commands expand */
+        const char *text = o->messages.v[i];
+        size_t cs = i == 0 && o->command_start <= strlen(text) ? o->command_start : 0;
+        json_t *imgs = i == 0 && json_len(o->initial_images) ? json_clone(o->initial_images) : NULL;
+        int prc;
+        skill_invocation_t inv;
+        if (app_skill_command(a, text + cs, &inv)) {
+            skill_invocation_free(&inv);
+            char *ctx = xstrndup(text, cs), *err = NULL;
+            json_t *sm = app_skill_message_ctx(a, text + cs, ctx, imgs, &err);
+            free(ctx);
+            if (!sm) {
+                fprintf(stderr, "%s\n", err ? err : "Failed to load skill");
+                free(err);
+                rc = 1;
+                break;
+            }
+            prc = app_prompt_skill(a, sm);
+        } else {
+            char *x = app_expand_input(a, text, true);
+            if (!x) {
+                json_free(imgs);
+                continue;
+            }
+            prc = app_prompt(a, x, imgs);
+            free(x);
+        }
         /* a signal's teardown owns the exit (130/143/129): the aborted turn is not reported as a failure */
         if (postmortem_signal()) break;
         if (prc == APP_PROMPT_REFUSED) { /* session.prompt rejected: the run fails with no turn to report */

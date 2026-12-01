@@ -1053,6 +1053,12 @@ printf -- '---\nname: greet\ndescription: Greets\n---\nScript at ${CLAUDE_PLUGIN
 check "plugin cmd root"   "Run $T/plgpkg/bin/tool and $T/plgpkg/x"  cat "$T/req.jsonl"
 (cd "$T/plgwork" && ( echo '{"id":"1","type":"prompt","message":"/skill:greet"}'; sleep 2 ) | timeout 30 "$B" --model mock/mock-1 --no-session --mode rpc >/dev/null 2>&1)
 check "plugin skill root" "Script at $T/plgpkg/scripts/g.sh"  cat "$T/req.jsonl"
+# a positional /skill: runs the skill in print mode, the piped text joins its args; piped text never selects one
+# (omp 883e5dd019, 5982a5adca, 92f05bc345, 2ef4227f95; checked against omp 19.4.0)
+(cd "$T/plgwork" && echo "PIPED CTX" | timeout 30 "$B" --model mock/mock-1 --no-session -p "/skill:greet do it" >/dev/null 2>&1)
+check "print skill ctx"   'User: PIPED CTX\ndo it'  cat "$T/req.jsonl"
+(cd "$T/plgwork" && echo "/skill:greet" | timeout 30 "$B" --model mock/mock-1 --no-session -p "piped only" >/dev/null 2>&1)
+check "piped no skill"    'plain prompt'  bash -c "tail -n 1 '$T/req.jsonl' | grep -q 'skill; follow its instructions' && echo skill || echo plain prompt"
 # Amazon Bedrock ConverseStream against a mock that verifies SigV4 independently and speaks event-stream
 BPORT=$((PORT + 1))
 MOCK_LOG="$T/bedrock.jsonl" MOCK_BEDROCK_BEARER=br-token python3 -I "$ROOT/tests/e2e/mock_bedrock.py" $BPORT & BPID=$!

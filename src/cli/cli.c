@@ -803,7 +803,7 @@ static int launch_run(launch_args_t *A, bool force_acp) {
     /* buildInitialMessage */
     char *initial = NULL;
     bool has_ctx = piped || A->file_args.n || images;
-    size_t first_rest = 0;
+    size_t first_rest = 0, command_start = 0; /* commandStart: where the positional text begins */
     if (has_ctx) {
         sb_t body = SB_INIT;
         if (A->file_args.n) sb_append(&body, sb_cstr(&file_text));
@@ -815,6 +815,8 @@ static int launch_run(launch_args_t *A, bool force_acp) {
         else if (body.len) initial = xstrdup(sb_cstr(&body));
         else if (images) initial = xstrdup("");
         sb_free(&body);
+        size_t il = initial ? strlen(initial) : 0, cl = first_rest ? strlen(A->messages.v[0]) : 0;
+        command_start = il >= cl ? il - cl : 0;
     }
     strvec_t rest = {0};
     for (size_t i = first_rest; i < A->messages.n; i++) strvec_push(&rest, A->messages.v[i]);
@@ -1014,6 +1016,7 @@ static int launch_run(launch_args_t *A, bool force_acp) {
         }
         free(initial);
         initial = g;
+        command_start = 0;
     }
     deadline_t dl = {.app = app};
     pthread_t dlt;
@@ -1041,6 +1044,7 @@ static int launch_run(launch_args_t *A, bool force_acp) {
         print_opts_t po = {.json = json, .print_thoughts = A->print_thoughts};
         if (initial) strvec_push(&po.messages, initial);
         po.initial_images = images;
+        po.command_start = initial ? command_start : 0;
         for (size_t i = 0; i < rest.n; i++) strvec_push(&po.messages, rest.v[i]);
         if (!po.messages.n) {
             fprintf(stderr, "omc: no prompt given\n");
@@ -1062,7 +1066,7 @@ static int launch_run(launch_args_t *A, bool force_acp) {
             scope_notice = sb_detach(&b);
         }
         if (!A->continue_recent && !A->resume_set) interactive_startup_changelog(); /* getChangelogForDisplay */
-        interactive_start_t st = {.initial = initial, .images = images, .more = &rest, .resume_picker = picker,
+        interactive_start_t st = {.initial = initial, .images = images, .more = &rest, .command_start = command_start, .resume_picker = picker,
                                   .restore = A->restore, .notice = scope_notice, .warning = cwd_notice};
         images = NULL; /* owned by the interactive start */
         rc = run_interactive_mode_ex(app, &st);

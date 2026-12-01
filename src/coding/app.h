@@ -285,6 +285,8 @@ const skill_t *app_skill_command(app_t *a, const char *text, skill_invocation_t 
 /* the user-invoked `skill-prompt` custom message for `text` (owned; images appended to its content), or
  * NULL with *err ("Failed to load skill" cause) */
 json_t *app_skill_message(app_t *a, const char *text, json_t *images, char **err);
+/* the same with `context` (CLI stdin / @file text before the positional `/skill:` prompt) joined onto the args */
+json_t *app_skill_message_ctx(app_t *a, const char *text, const char *context, json_t *images, char **err);
 /* promptCustomMessage for a skill message (owned): runs the turn (blocking) */
 int app_prompt_skill(app_t *a, json_t *msg);
 /* run a hidden prompt (not shown in transcripts), e.g. goal continuations; custom_type tags the session entry */

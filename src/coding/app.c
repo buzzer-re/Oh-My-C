@@ -4172,6 +4172,10 @@ const skill_t *app_skill_command(app_t *a, const char *text, skill_invocation_t 
 }
 
 json_t *app_skill_message(app_t *a, const char *text, json_t *images, char **err) {
+    return app_skill_message_ctx(a, text, NULL, images, err);
+}
+
+json_t *app_skill_message_ctx(app_t *a, const char *text, const char *context, json_t *images, char **err) {
     *err = NULL;
     skill_invocation_t inv;
     const skill_t *s = app_skill_command(a, text, &inv);
@@ -4179,6 +4183,14 @@ json_t *app_skill_message(app_t *a, const char *text, json_t *images, char **err
         json_free(images);
         return NULL;
     }
+    /* buildSkillCommandPrompt: CLI stdin / @file text joins the invocation's args (it never selects the skill) */
+    char *ctx = str_trim(context ? context : "");
+    if (*ctx) {
+        char *args = inv.args && *inv.args ? xasprintf("%s\n%s", ctx, inv.args) : xstrdup(ctx);
+        free(inv.args);
+        inv.args = args;
+    }
+    free(ctx);
     char *message;
     json_t *details;
     if (skill_build_user_prompt(s, &inv, &message, &details, err) != 0) {

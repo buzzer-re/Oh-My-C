@@ -886,6 +886,10 @@ bool ix_is_skill_command(ui_t *u, const char *text) {
 }
 
 void ix_invoke_skill(ui_t *u, const char *text, json_t *attachments, bool follow_up) {
+    ix_invoke_skill_ctx(u, text, NULL, attachments, follow_up);
+}
+
+void ix_invoke_skill_ctx(ui_t *u, const char *text, const char *context, json_t *attachments, bool follow_up) {
     json_t *images = NULL, *e;
     json_arr_foreach(attachments, i, e) {
         json_t *img = json_get(e, "image");
@@ -895,7 +899,7 @@ void ix_invoke_skill(ui_t *u, const char *text, json_t *attachments, bool follow
     }
     json_free(attachments);
     char *err = NULL;
-    json_t *m = app_skill_message(u->app, text, images, &err);
+    json_t *m = app_skill_message_ctx(u->app, text, context, images, &err);
     if (!m) { /* invokeSkillCommandFromText: the draft comes back with the error */
         if (tui_editor_is_empty(u->editor)) tui_editor_set_text(u->editor, text);
         char *msg = xasprintf("Failed to load skill: %s", err ? err : "unknown error");
@@ -3721,10 +3725,32 @@ static bool g_start_cancelled;
 
 static void initial_prompt_cb(void *ud) {
     job_t *j = ud;
-    start_prompt_with(j->u, j->text, j->attachments);
+    /* submitCliPrompt: a registered `/skill:<name>` in the positional text runs the skill, with the stdin / @file
+     * text before it as context; only positional text selects a skill (omp 883e5dd019, 2ef4227f95) */
+    size_t cs = g_start ? g_start->command_start : 0;
+    if (cs > strlen(j->text)) cs = 0;
+    if (ix_is_skill_command(j->u, j->text + cs)) {
+        char *ctx = xstrndup(j->text, cs);
+        ix_invoke_skill_ctx(j->u, j->text + cs, ctx, j->attachments, false);
+        free(ctx);
+    } else {
+        start_prompt_with(j->u, j->text, j->attachments);
+    }
     j->attachments = NULL;
     /* further positional messages are prompts of their own after the first (omp awaits each session.prompt) */
     for (size_t i = 0; g_start && g_start->more && i < g_start->more->n; i++) {
+        char *serr = NULL;
+        json_t *sm = ix_is_skill_command(j->u, g_start->more->v[i]) ? app_skill_message(j->u->app, g_start->more->v[i], NULL, &serr) : NULL;
+        if (serr) {
+            char *msg = xasprintf("Failed to load skill: %s", serr);
+            add_notice(j->u, "error", msg);
+            free(msg), free(serr);
+            continue;
+        }
+        if (sm) {
+            agent_follow_up(j->u->app->agent, sm);
+            continue;
+        }
         char *x = app_expand_templates(j->u->app, g_start->more->v[i]);
         json_t *content = json_arr();
         json_push(content, text_block(x));
@@ -4058,6 +4084,7 @@ int run_interactive_mode_ex(app_t *a, const interactive_start_t *st) {
     /* without @file / piped context every positional message is its own prompt (omp initialMessages) */
     if (!initial && s.more && s.more->n) {
         initial = s.more->v[0];
+        s.command_start = 0;
         for (size_t i = 1; i < s.more->n; i++) strvec_push(&rest, s.more->v[i]);
         s.more = &rest;
     }

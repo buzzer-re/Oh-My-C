@@ -10,6 +10,7 @@ typedef struct {
     bool print_thoughts;
     bool quiet;
     const json_t *initial_images; /* @image attachments of messages[0] (borrowed, may be NULL) */
+    size_t command_start;  /* where messages[0]'s positional text starts (stdin / @file text before it) */
 } print_opts_t;
 
 int run_print_mode(app_t *a, const print_opts_t *o);
@@ -29,6 +30,7 @@ typedef struct {
     const char *initial;      /* first prompt (@file text + first message, or piped input), may be NULL */
     json_t *images;           /* its @image attachments (owned; consumed), may be NULL */
     const strvec_t *more;     /* further positional messages, each its own prompt after the first */
+    size_t command_start;     /* where `initial`'s positional text starts (stdin / @file text before it) */
     bool resume_picker;       /* `--resume` without a value: open the session picker first */
     bool restore;             /* `--restore`: go on with the resumed session's interrupted turn */
     const char *notice;       /* startup info notice (`Model scope: …`), may be NULL */
