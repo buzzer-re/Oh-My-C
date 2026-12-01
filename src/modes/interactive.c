@@ -2,6 +2,7 @@
 #include "tools/toolcmd.h"
 #include "modes.h"
 #include "modes/interactive.h"
+#include "tools/jobtext.h"
 #include "tui/termcaps.h"
 #include "ui/ui.h"
 #include "coding/migrate.h"
@@ -76,6 +77,69 @@ static void uiev_free(uiev_t *e) {
     free(e);
 }
 
+/* ---------- the working row names the running tool's intent (event-controller.ts #setWorkingToolIntent) ---------- */
+
+typedef struct {
+    char *id, *label;
+    int order;
+} wintent_t;
+static VEC(wintent_t) g_wi;  /* #runningToolIntents */
+static strvec_t g_wi_done;   /* #hasToolCompletion: calls whose result came in this loop */
+static char *g_wi_call;      /* #workingIntentCallId */
+static char *g_wi_label;     /* #workingIntent */
+static int g_wi_order;
+
+/* workingIntentLabel: toolIntentLabel, trimmed, trailing dots dropped; NULL when nothing is left */
+static char *working_intent_label(const char *intent) {
+    if (!intent) return NULL;
+    char *l = tool_intent_label(intent), *t = str_trim(l);
+    free(l);
+    size_t n = strlen(t);
+    while (n && t[n - 1] == '.') t[--n] = 0;
+    char *r = str_trim(t);
+    free(t);
+    if (!*r) {
+        free(r);
+        return NULL;
+    }
+    return r;
+}
+
+static void set_working_intent(ui_t *u, const char *id, const char *intent) {
+    free(g_wi_call);
+    g_wi_call = id ? xstrdup(id) : NULL;
+    if ((!intent && !g_wi_label) || (intent && g_wi_label && str_eq(intent, g_wi_label))) return;
+    free(g_wi_label);
+    g_wi_label = intent ? xstrdup(intent) : NULL;
+    if (!u->async_wait) ui_working_set_message(u, intent);
+}
+
+/* #forgetToolIntent: on completion the row falls back to the newest still-running call (by start order), else the
+ * default label (omp 1895b8f4b5) */
+static void forget_tool_intent(ui_t *u, const char *id) {
+    for (size_t i = 0; i < g_wi.n; i++)
+        if (str_eq(g_wi.v[i].id, id)) {
+            free(g_wi.v[i].id), free(g_wi.v[i].label);
+            g_wi.v[i] = g_wi.v[--g_wi.n];
+            break;
+        }
+    if (!g_wi_call || !str_eq(g_wi_call, id)) return;
+    const wintent_t *next = NULL;
+    for (size_t i = 0; i < g_wi.n; i++)
+        if (!next || g_wi.v[i].order > next->order) next = &g_wi.v[i];
+    char *nid = next ? xstrdup(next->id) : NULL, *nl = next ? xstrdup(next->label) : NULL;
+    set_working_intent(u, nid, nl);
+    free(nid), free(nl);
+}
+
+static void reset_tool_intents(void) {
+    for (size_t i = 0; i < g_wi.n; i++) free(g_wi.v[i].id), free(g_wi.v[i].label);
+    g_wi.n = 0;
+    g_wi_order = 0;
+    free(g_wi_call), free(g_wi_label);
+    g_wi_call = g_wi_label = NULL;
+}
+
 static void ui_apply_partial(void *ud) {
     ui_t *u = ud;
     pthread_mutex_lock(&u->mu);
@@ -102,6 +166,20 @@ static void ui_apply_partial(void *ud) {
     json_arr_foreach(json_get_arr(p, "content"), i, blk) {
         if (!str_eq(json_get_str(blk, "type"), "toolCall")) continue;
         toolcard_preview(u, json_get_str(blk, "id"), json_get_str(blk, "name"), json_get(blk, "arguments"));
+    }
+    /* the intent of the LAST intent-bearing streamed tool call that has not completed names the row */
+    const json_t *content = json_get_arr(p, "content");
+    for (size_t i = json_len(content); i > 0; i--) {
+        const json_t *b = json_at(content, i - 1);
+        const char *bid = json_get_str(b, "id");
+        if (!str_eq(json_get_str(b, "type"), "toolCall") || !bid || strvec_contains(&g_wi_done, bid)) continue;
+        const json_t *args = json_get(b, "arguments");
+        if (!json_is_obj(args) || !json_is_str(json_get(args, "i"))) continue;
+        char *l = working_intent_label(json_get_str(args, "i"));
+        if (!l) continue;
+        set_working_intent(u, bid, l);
+        free(l);
+        break;
     }
     tui_request_render(u->tui);
 }
@@ -137,6 +215,22 @@ static void ui_apply_event(void *ud) {
         }
         break;
     case AGENT_EV_TOOL_START: {
+        if (!strvec_contains(&g_wi_done, e->id)) { /* #handleToolExecutionStart */
+            const json_t *iv = json_get(e->args, "i");
+            char *intent = json_is_str(iv) ? working_intent_label(json_sv(iv)) : NULL;
+            if (!intent && g_wi_call && str_eq(g_wi_call, e->id) && g_wi_label) intent = xstrdup(g_wi_label);
+            if (intent) {
+                wintent_t *run = NULL;
+                for (size_t i = 0; i < g_wi.n && !run; i++)
+                    if (str_eq(g_wi.v[i].id, e->id)) run = &g_wi.v[i];
+                if (run) {
+                    free(run->label);
+                    run->label = xstrdup(intent);
+                } else vec_push(&g_wi, ((wintent_t){xstrdup(e->id), xstrdup(intent), g_wi_order++}));
+                set_working_intent(u, e->id, intent);
+                free(intent);
+            }
+        }
         ui_signals_tool_start(e->id, e->name, e->args);
         if (!hmap_get(&u->tools, e->id)) toolcard_prior_evict(u, e->id);
         msgview_t *v = toolcard_start(u, e->id, e->name, e->args ? e->args : json_obj());
@@ -187,7 +281,11 @@ static void ui_apply_event(void *ud) {
         }
         toolcard_result(u, v, e->id, e->result, e->type != AGENT_EV_TOOL_END, e->is_error);
         e->result = NULL;
-        if (e->type == AGENT_EV_TOOL_END) hmap_del(&u->tools, e->id);
+        if (e->type == AGENT_EV_TOOL_END) {
+            hmap_del(&u->tools, e->id);
+            strvec_push(&g_wi_done, e->id);
+            forget_tool_intent(u, e->id);
+        }
         if (e->type == AGENT_EV_TOOL_END) ui_signals_tool_end(e->id, e->name);
         if (todo_warning) {
             add_activity_warning(u, todo_warning);
@@ -209,6 +307,11 @@ static void ui_apply_event(void *ud) {
         if (!u->compact_pending && !u->async_hold) ui_chrome_turn(u, false); /* a /compact that interrupted the turn resumes it */
         break;
     case AGENT_EV_TURN_START:
+        /* #handleTurnStart: a fresh model request drops the previous turn's tool intent (omp 0a0757cb7d) */
+        if (g_wi_label && !u->async_wait) {
+            reset_tool_intents();
+            ui_working_set_message(u, NULL);
+        }
         /* a failed turn the run continues past (turn recovery: stream-stall continuation, a preserved tool turn, a
          * retry) stops pinning its error, as omp's agent.continue() agent_start does: it shows inline instead */
         if (u->pinned_error) {
@@ -222,6 +325,10 @@ static void ui_apply_event(void *ud) {
         ui_statusline_vcs_mark(); /* edits made while idle */
         pred_cancel(u);
         async_wait_end(u); /* a background result woke the run: the row follows this run again */
+        /* a new loop must not inherit a tool intent */
+        if (g_wi_call) ui_working_set_message(u, NULL);
+        reset_tool_intents();
+        strvec_free(&g_wi_done);
         u->synthetic_cards.n = 0;
         toolcard_break_group(u);
         ui_signals_agent_start();
