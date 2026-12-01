@@ -235,6 +235,8 @@ usually because Bun, npm packages or Rust crates provide it in omp.
 | `tui/render.c` | `tui/src/tui.ts` (component tree, differential renderer, overlays) |
 | `tui/term.c`, `keys.c` | `terminal.ts`, `keys.ts`, `stdin-buffer.ts`, `keybindings.ts` |
 | `tui/editor.c`, `composer.c` | `editor-component.ts`, `components/composer/*`, `autocomplete.ts` |
+| `tui/mention.c`, `ui/mentions.c` | `autocomplete/mentions/*`, `ui/styles/composer/popup.ts` (mention picker), `ui/composer/mention-chips.ts` |
+| `tools/git_url.c`, `tools/session_url.c` | `internal-urls/git-protocol.ts`, `internal-urls/session-protocol.ts` |
 | `tui/components.c` | `components/{text,truncated-text,box,spacer,loader,select-list}.ts` |
 | `tui/markdown.c`, `highlight.c` | `components/markdown.ts` + `utils/src/marked*`; `crates/pi-natives` highlight.rs |
 | `tui/theme.c`, `color.c`, `symbols.c` | `theme/*`, `utils/src/color.ts`, `theme/session-color.ts`, `theme/symbols.ts` |

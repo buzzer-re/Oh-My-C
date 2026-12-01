@@ -394,13 +394,30 @@ without Kitty Unicode placeholders), video contact-sheet attachments, chip hyper
   keywords; accepting removes the typed token and runs the action (`tui_editor_t.on_action`; undo uses
   `undoPastTransientText`). A standalone `#123` (or `pr #123` / `issue #123`) offers `PR #123` / `Issue #123`
   and inserts `pr://123 ` / `issue://123 `.
-- **`@` mentions (`tui/atmention.c`)**: ports `extractAtFilePrefix`, `#getFileSuggestions`,
-  `#getFuzzyFileSuggestions` and the native `fuzzyFind` scorer: a project-wide gitignore-aware walk (hidden
-  entries kept, `.git` / `node_modules` skipped, symlinked directories followed, 1.5 s deadline, reused for
-  2 s) scored by file name (exact / prefix / substring / fuzzy, by path when the query has a `/`,
-  directories +10), best 100 by score, depth, path; `@dir/query` scopes to that directory; a bare `@`, paths
-  outside the cwd and searches without hits list the directory. Files insert with a trailing space, paths
-  with spaces are quoted (`@"docs/my notes.md" `), directories keep completing.
+- **The mention palette (`tui/mention.c`, `ui/mentions.c`)**: ports omp's unified `@` / `^` / `#<N>` palette
+  (autocomplete/mentions/*, the `omp.mention-picker` painter, mention-chips.ts). `parse` reads the token before the
+  caret (`^model[:effort]`, `#N` / `pr #N` / `issue #N`, `@…` with the `@m:` `@chat:` `@git:` (`@git:branch:` …,
+  `@git:#N`) `@mcp:` `@ssh:` namespaces, quoted and explicit paths, `:line` suffixes, provider-vs-directory and hex-sha
+  locks). Every source answers twice, omp's Tier 0 frame and its settled pass; the engine keeps omp's continuity rule
+  (a query extending or trimming the last one narrows the last hits of a loading source) and the Intent Arbiter
+  (Files first; strong other categories below it, capped; a clear winner takes the list; `@ch` offers the `@chat:` jump
+  row; locks list one category). The highlighted row is the Tier 0 frame's first row, kept through the settled list;
+  a settled list still loading leaves the Tier 0 frame drawn. The painter draws the scope bar (Files, Models, Chat,
+  Git, MCP, SSH; the active scope bold in its category color on `selectedBg`, labels dropped then cells cut when
+  narrow), category heads with counts when mixed, glyph / label / detail / tags / meta / right columns, a scrollbar
+  past `autocompleteMaxVisible` rows and the `Thinking:` footer of a model row with a typed `:level` or a stepped
+  override. Keys: Tab and Shift+Tab walk the scopes while nothing is typed (Files pins the bare `@`; typing unpins it,
+  as in omp), Backspace right after a scope leaves it, Shift+Left/Right step a model row's effort, Up/Down/PgUp/PgDn,
+  Enter / Tab / Right at the end accept (directories and namespace rows reopen the palette), Esc closes; caret moves
+  close it. Sources: files (`@` dir listing with a 2 s cache, dirty files from the Git snapshot first, the rolling
+  fuzzy pool, the fuzzyFind walk of `atmention.c`), models (the session scope with ModelItemRanker's affinity and
+  order groups, role chips, `:effort` rows), Chat (this project's sessions, card-form titles, refreshed in the
+  background with a 30 s TTL), Git (branches, 80 commits, tags, porcelain counts and diff rows from a background `git`
+  snapshot with a 15 s TTL; `gh pr|issue list` into an in-memory index with omp's 2 min TTL and the debounced live
+  search, synthetic `PR #N` / `Issue #N` rows), MCP resources of connected servers, SSH hosts (ssh.json + OpenSSH
+  aliases). Background passes post a refresh of the open palette. Accepted mention URLs become composer chips (bold in
+  their kind's color) and pills in the sent prompt. Inside slash-command arguments the legacy `@` file completion
+  (`tui/atmention.c`) answers, as omp's base provider does.
 
 ## Inline images and display options (`tui/termcaps.c`)
 
