@@ -2157,6 +2157,84 @@ static json_t *syn_fetch(const usage_params_t *p, bool *rejected) {
 const usage_provider_t usage_provider_synthetic = {"synthetic", syn_supports, syn_fetch, 0};
 
 /* ============================================================================================
+ * Venice (usage/venice.ts): USD / DIEM / bundled-credit balances of a regular API key
+ * ============================================================================================ */
+
+static bool venice_supports(const usage_params_t *p) {
+    return str_eq(p->provider, "venice") && str_eq(json_get_str(p->cred, "type"), "api_key");
+}
+
+static json_t *venice_balance(const char *id, const char *label, double remaining, const char *unit, const char *status,
+                              json_t *window) {
+    json_t *s = scope_new("venice");
+    if (window) json_set_str(s, "windowId", json_get_str(window, "id"));
+    json_t *a = json_obj();
+    json_set_num(a, "remaining", remaining);
+    json_set_str(a, "unit", unit);
+    return limit_new(id, label, s, window, a, status);
+}
+
+static json_t *venice_fetch(const usage_params_t *p, bool *rejected) {
+    const char *key = cstr(p->cred, "apiKey");
+    if (!key) return NULL;
+    char *base = xstrdup(p->base_url && *p->base_url ? p->base_url : "https://api.venice.ai/api/v1");
+    for (size_t n = strlen(base); n && base[n - 1] == '/'; n--) base[n - 1] = 0;
+    char *url = xasprintf("%s/api_keys/rate_limits", base);
+    free(base);
+    http_headers_t h = {0};
+    char *a = xasprintf("Bearer %s", key);
+    http_headers_set(&h, "Authorization", a);
+    free(a);
+    http_headers_set(&h, "Accept", "application/json");
+    http_resp_t r;
+    json_t *payload = NULL;
+    int rc = uhttp("GET", url, &h, NULL, p, &r);
+    if (rc == 0 && (r.status == 401 || r.status == 403)) *rejected = true;
+    else if (rc == 0 && r.status >= 200 && r.status < 300) payload = resp_json(&r);
+    http_resp_free(&r);
+    http_headers_free(&h);
+    const json_t *data = json_get_obj(payload, "data"), *bal = json_get_obj(data, "balances");
+    json_t *report = NULL;
+    if (bal && json_is_bool(json_get(data, "accessPermitted"))) {
+        /* the balances are alternative funding sources, not independent quotas */
+        const char *status = json_get_bool(data, "accessPermitted", false) ? "ok" : "exhausted";
+        double reset, v;
+        json_t *epoch = NULL;
+        if (iso_ms(json_get_str(data, "nextEpochBegins"), &reset)) {
+            epoch = window_new("epoch", "Epoch");
+            json_set_num(epoch, "resetsAt", reset);
+        }
+        report = report_new(p->provider, now_ms());
+        json_t *limits = json_get_arr(report, "limits");
+        if (get_num(bal, "USD", &v)) json_push(limits, venice_balance("venice:usd", "USD balance", v, "usd", status, NULL));
+        if (get_num(bal, "DIEM", &v)) {
+            json_push(limits, venice_balance("venice:diem-credits:epoch", "DIEM balance", v, "credits", status, epoch));
+            epoch = NULL;
+        }
+        json_free(epoch);
+        if (get_num(bal, "BUNDLED_CREDITS", &v) && v > 0)
+            json_push(limits, venice_balance("venice:bundled-credits", "Bundled credits", v, "usd", status, NULL));
+        if (json_len(limits) == 0) {
+            json_free(report);
+            report = NULL;
+        } else {
+            json_t *md = json_obj();
+            json_set_str(md, "endpoint", url);
+            const char *tier = json_get_str(json_get_obj(data, "apiTier"), "id");
+            if (tier && *tier) json_set_str(md, "apiTier", tier);
+            json_set(report, "metadata", md);
+            json_set(report, "raw", payload);
+            payload = NULL;
+        }
+    }
+    json_free(payload);
+    free(url);
+    return report;
+}
+
+const usage_provider_t usage_provider_venice = {"venice", venice_supports, venice_fetch, 0};
+
+/* ============================================================================================
  * Ollama (usage/ollama.ts): no quota API, a note-only report
  * ============================================================================================ */
 

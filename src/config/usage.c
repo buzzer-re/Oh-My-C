@@ -22,12 +22,14 @@
 /* ---------- registry ---------- */
 
 extern const usage_provider_t usage_provider_anthropic, usage_provider_codex, usage_provider_copilot,
-    usage_provider_zai, usage_provider_synthetic, usage_provider_ollama, usage_provider_ollama_cloud, usage_provider_kiro;
+    usage_provider_zai, usage_provider_synthetic, usage_provider_venice, usage_provider_ollama, usage_provider_ollama_cloud,
+    usage_provider_kiro;
 
 /* DEFAULT_USAGE_PROVIDERS probe order (the ported subset) */
 static const usage_provider_t *const PROVIDERS[] = {
     &usage_provider_codex, &usage_provider_ollama,  &usage_provider_ollama_cloud, &usage_provider_anthropic,
-    &usage_provider_zai,   &usage_provider_copilot, &usage_provider_synthetic,   &usage_provider_kiro,
+    &usage_provider_zai,   &usage_provider_copilot, &usage_provider_synthetic,   &usage_provider_venice,
+    &usage_provider_kiro,
 };
 
 size_t usage_provider_count(void) { return ARRAY_LEN(PROVIDERS); }
@@ -728,9 +730,27 @@ bool usage_remaining_only_amount(const json_t *limit) {
            !usage_used_fraction(limit, &d);
 }
 
+/* Intl maximumSignificantDigits: 2 for |v| < 1 */
+static char *two_significant(double v) {
+    if (v == 0) return xstrdup("0");
+    char buf[64];
+    snprintf(buf, sizeof buf, "%.1e", v);
+    double r = strtod(buf, NULL);
+    int digits = (int)ceil(-log10(fabs(r)) + 1); /* fraction digits that keep two significant ones */
+    if (digits < 0) digits = 0;
+    snprintf(buf, sizeof buf, "%.*f", digits, r);
+    char *dot = strchr(buf, '.');
+    if (dot) {
+        char *e = buf + strlen(buf);
+        while (e > dot + 1 && e[-1] == '0') *--e = 0;
+        if (e == dot + 1) *dot = 0;
+    }
+    return xstrdup(buf);
+}
+
 static char *format_quantity(double v, const char *unit, const char *suffix) {
     if (str_eq(unit, "usd")) return xasprintf("$%.2f %s", v, suffix);
-    char *c = usage_fmt_compact(v);
+    char *c = fabs(v) < 1 ? two_significant(v) : usage_fmt_compact(v);
     char *r = xasprintf("%s %s %s", c, unit, suffix);
     free(c);
     return r;
@@ -1010,6 +1030,9 @@ static char *window_suffix(const char *label, const char *win) {
 }
 
 static char *amount_text(const json_t *limit) {
+    /* a prepaid balance with no total reads as its remaining amount (formatRemainingOnlyTotal) */
+    char *balance = usage_remaining_only_total(&limit, 1);
+    if (balance) return balance;
     const json_t *a = json_get_obj(limit, "amount");
     double used, uf, rf;
     bool has_used = num(a, "used", &used);
@@ -1170,7 +1193,7 @@ char *usage_report_text(const json_t *reports, int64_t now, const char *active_p
                 sb_appendf(&b, "\n- %s%s", title, suf);
                 free(title);
                 free(suf);
-                char *acct = report_account(r, peers, l, li), *amt = amount_text(l);
+                char *acct = report_account(r, peers, l, ri), *amt = amount_text(l);
                 sb_appendf(&b, "\n  %s: %s%s", acct, amt, in_use ? "  \xe2\x86\x90 in use by this session" : "");
                 free(acct);
                 free(amt);

@@ -37,6 +37,10 @@ check "usage codex"      $'\xe2\x97\x8f codex.user@example.com \xc2\xb7 plan: pl
 check "usage codex spark" '5 hours (Spark)' "${USGENV[@]}" "$B" usage -p openai-codex
 check "usage copilot"    "Premium Requests (individual) (Monthly)" "${USGENV[@]}" "$B" usage -p github-copilot
 check "usage zai"        "account 1 · plan: pro" "${USGENV[@]}" "$B" usage -p zai
+# Venice balances of a regular API key (omp 32d35e46c0), checked against omp 19.4.0 on the same mock
+mkdir -p "$T/venagent" && printf 'providers:\n  venice:\n    baseUrl: http://127.0.0.1:%s/api/v1\n' "$USGPORT" > "$T/venagent/models.yml"
+check "usage venice" $'      \xe2\x97\x8f DIEM balance (Epoch)  \xc2\xb7\xc2\xb7\xc2\xb7\xc2\xb7\xc2\xb7\xc2\xb7\xc2\xb7\xc2\xb7\xc2\xb7\xc2\xb7\xc2\xb7\xc2\xb7\xc2\xb7\xc2\xb7\xc2\xb7\xc2\xb7\xc2\xb7\xc2\xb7\xc2\xb7\xc2\xb7\xc2\xb7\xc2\xb7\xc2\xb7\xc2\xb7\xc2\xb7\xc2\xb7\xc2\xb7\xc2\xb7  0.05 credits left' \
+    env HOME="$T/usgwork" OMC_CODING_AGENT_DIR="$T/venagent" VENICE_API_KEY=venice-mock "$B" usage -p venice
 check "usage redact"     $'  \xe2\x97\x8f co* \xc2\xb7 plan: plus' "${USGENV[@]}" "$B" usage -p openai-codex -r
 check "usage json"       '"availableCount": 2' "${USGENV[@]}" "$B" usage -p openai-codex --json
 check "usage json raw"   "no raw" bash -c "${USGENV[*]} '$B' usage --json | grep -c '\"raw\"' | sed 's/^0$/no raw/'"

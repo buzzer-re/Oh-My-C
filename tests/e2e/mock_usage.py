@@ -77,6 +77,9 @@ ROUTES_GET = {
             {"type": "TIME_LIMIT", "unit": 5, "number": 1, "usage": 1000, "currentValue": 250, "remaining": 750, "percentage": 25,
              "nextResetTime": epoch(400) * 1000}]}},
     "/api/monitor/usage/model-usage": lambda: {"success": True, "data": {"totalUsage": 12345}},
+    "/api_keys/rate_limits": lambda: {"data": {
+        "accessPermitted": True, "apiTier": {"id": "paid", "isCharged": True}, "nextEpochBegins": iso(300),
+        "balances": {"USD": 12.5, "DIEM": "0.0456", "BUNDLED_CREDITS": 0}}},
     "/v2/quotas": lambda: {
         "planWeeklyLimit": {"percentRemaining": 60, "nextRegenAt": iso(30), "nextRegenPercent": 2}},
 }
