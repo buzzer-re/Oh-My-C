@@ -182,6 +182,8 @@ struct tui {
         void *copy_ud;
     } fs;
     bool clear_first; /* the first inline frame erases the screen and scrollback (omp clearInitialTerminalHistory) */
+    void (*before_stop)(void *ud); /* settles the last frame before the terminal is handed back */
+    void *before_stop_ud;
     bool at_bottom;   /* a frame of this display at this size reached the screen's last row */
     bool keep_dock;   /* the pending full render is a replay that keeps a bottom dock (omp preserveDock) */
     bool have_frame;
@@ -1363,6 +1365,11 @@ void tui_set_fullscreen(tui_t *t, bool on, bool scrollbar, bool exit_transcript)
 
 bool tui_fullscreen(const tui_t *t) { return t && t->fs.on; }
 
+void tui_set_before_stop(tui_t *t, void (*fn)(void *ud), void *ud) {
+    t->before_stop = fn;
+    t->before_stop_ud = ud;
+}
+
 void tui_set_clear_on_start(tui_t *t, bool on) {
     if (t) t->clear_first = on;
 }
@@ -1994,6 +2001,12 @@ static void move_below_content(tui_t *t) {
 void tui_shutdown(tui_t *t) {
     if (!t->started) return;
     resize_abort(t);
+    if (t->before_stop && t->have_frame) { /* the frame left on the terminal (and the exit transcript) is this one */
+        void (*fn)(void *) = t->before_stop;
+        t->before_stop = NULL;
+        fn(t->before_stop_ud);
+        if (!t->alt) tui_render_now(t);
+    }
     if (t->fs.entered) fs_leave(t, true);
     else move_below_content(t);
     tui_term_stop(t->term);

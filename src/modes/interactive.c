@@ -3844,6 +3844,11 @@ static bool fullscreen_key(ui_t *u, const tui_key_t *k) {
     return false;
 }
 
+static void final_frame_cb(void *ud) {
+    ui_t *u = ud;
+    if (u->editor) tui_editor_set_predictions(u->editor, NULL, NULL, NULL);
+}
+
 /* copySelection: the clipboard the terminal reaches (OSC 52) */
 static void copy_selection_cb(void *ud, const char *text) {
     ui_t *u = ud;
@@ -4219,6 +4224,8 @@ int run_interactive_mode(app_t *a, const char *initial) {
     ui_apply_screen_mode(&u); /* tui.screen (fullscreen) and the mouse capture it and tui.mouse need */
     /* main.ts clearInitialTerminalHistory: an inline session starts on an erased display, resumed ones too */
     tui_set_clear_on_start(u.tui, true);
+    /* shutdown: the composer's prediction ghost leaves with the session (omp's last frame shows none) */
+    tui_set_before_stop(u.tui, final_frame_cb, &u);
     tui_sym_set_preset(settings_str("symbolPreset", "unicode"));
     tui_sym_set_context_icon(settings_str("statusLine.contextIcon", "auto"));
     /* the session's config warnings head the header (interactive-mode.ts #buildConfigWarningComponents):

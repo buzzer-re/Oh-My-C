@@ -189,6 +189,9 @@ bool tui_fullscreen(const tui_t *t);
 /* host.ts `clear`: the first inline frame erases the screen and scrollback in its own write (\e[H\e[2J\e[3J) and paints
  * from the top row; a fullscreen session (alternate screen) never clears */
 void tui_set_clear_on_start(tui_t *t, bool on);
+/* called once when the TUI shuts down, before the last frame is rendered again and left on the terminal (fullscreen:
+ * written as the exit transcript) */
+void tui_set_before_stop(tui_t *t, void (*fn)(void *ud), void *ud);
 /* the width the transcript lays out at: fullscreen reserves the scrollbar's column */
 int tui_main_width(const tui_t *t, int width);
 /* Scroll the fullscreen window by `n` pages / half pages / lines (negative: up), to the top or to the end (following
