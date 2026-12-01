@@ -434,6 +434,31 @@ static void test_anthropic_abandoned_unsigned_thinking(void) {
     json_free(raw);
 }
 
+/* Copilot /v1/messages: the backend's session headers, X-Client-Session-Id from the catalog compat (omp d969c110b4,
+ * b8bb33d2d0, fb564dbe64) */
+static void test_anthropic_copilot_session_headers(void) {
+    json_t *raw = J("{\"id\":\"claude-x\",\"api\":\"anthropic-messages\",\"provider\":\"github-copilot\","
+                    "\"baseUrl\":\"https://api.githubcopilot.com\",\"reasoning\":false,\"maxTokens\":32000,"
+                    "\"compat\":{\"additiveSessionHeader\":\"x-client-session-id\"}}");
+    ai_model_t m = mk_model(raw);
+    json_t *msgs = J("[{\"role\":\"user\",\"content\":\"x\"}]");
+    ai_context_t ctx = {.messages = msgs};
+    ai_stream_opts_t o;
+    ai_stream_opts_init(&o);
+    o.session_id = "sess-1";
+    json_t *p = anthropic_build_request(&m, &ctx, &o, false);
+    http_headers_t h = {0};
+    anthropic_build_headers(&m, &o, &ctx, p, "tok", false, &h);
+    CHECK_STR(http_headers_get(&h, "X-Claude-Code-Session-Id"), "sess-1");
+    CHECK_STR(http_headers_get(&h, "x-client-session-id"), "sess-1");
+    CHECK_STR(http_headers_get(&h, "x-session-id"), "sess-1");
+    CHECK(http_headers_get(&h, "anthropic-beta") == NULL);
+    http_headers_free(&h);
+    json_free(p);
+    json_free(msgs);
+    json_free(raw);
+}
+
 static void test_anthropic_proxy_headers(void) {
     json_t *raw = J("{\"id\":\"glm-5\",\"api\":\"anthropic-messages\",\"provider\":\"zai\","
                     "\"baseUrl\":\"https://api.z.ai/api/anthropic/v1/\",\"reasoning\":false,\"maxTokens\":32000}");
@@ -1433,6 +1458,7 @@ int main(void) {
     test_anthropic_request_oauth();
     test_anthropic_proxy_headers();
     test_anthropic_abandoned_unsigned_thinking();
+    test_anthropic_copilot_session_headers();
     test_anthropic_schema();
     test_anthropic_strict_tools();
     test_anthropic_sse();

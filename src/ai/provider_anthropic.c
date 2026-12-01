@@ -8,6 +8,7 @@
 #include "ai/anthropic_slow.h"
 
 #include "ai/anthropic_threads.h"
+#include "ai/provider_transport.h"
 #include "coding/turn_recovery.h"
 
 #include <ctype.h>
@@ -2251,7 +2252,8 @@ void anthropic_build_headers(const ai_model_t *m, const ai_stream_opts_t *o, con
         http_headers_set(h, "Authorization", bearer);
         free(bearer);
         for (size_t i = 0; i < caller.n; i++) http_headers_set(h, caller.v[i].name, caller.v[i].value);
-        if (!str_empty(o->session_id)) http_headers_set(h, "X-Claude-Code-Session-Id", o->session_id);
+        /* buildGitHubCopilotAnthropicHeaders: the backend's session headers, Copilot's X-Client-Session-Id included */
+        ai_apply_inference_headers(h, m, o->session_id, o->parent_session_id, AI_PROTO_ANTHROPIC, false);
         free(beta_hdr);
         http_headers_free(&caller);
         free(base_url);
@@ -3023,9 +3025,56 @@ json_t *provider_anthropic_stream_ex(const ai_model_t *m, const ai_context_t *ct
 extern const json_t *compat_catalog_policy(const char *provider, const char *api, const char *id, const char *key)
     __attribute__((weak));
 
+static char *search_body(const ai_model_t *m, const char *query, const char *system_prompt, int64_t max_tokens, double temperature,
+                         const char *session_id, const char *search_instruction, bool oauth, bool server_fallback);
+
+/* resolveSearchEndpoint's GitHub Copilot branch: the streaming path's Copilot helpers (the OAuth key's token and
+ * (enterprise) endpoint, the dynamic Copilot headers with the agent initiator: a search is a tool call the agent made),
+ * buildGitHubCopilotAnthropicHeaders (no Anthropic betas or Claude Code fingerprint), `<base>/v1/messages` */
+static char *copilot_search_request(const ai_model_t *m, const char *key, const char *query, const char *system_prompt,
+                                    int64_t max_tokens, double temperature, const char *session_id,
+                                    const char *search_instruction, http_headers_t *h, char **url_out) {
+    ai_stream_opts_t o;
+    ai_stream_opts_init(&o);
+    o.api_key = key;
+    json_t *caller = json_obj();
+    json_set_str(caller, "X-Initiator", "agent");
+    o.headers = caller;
+    json_t *msgs = json_arr(), *um = json_obj();
+    json_set_str(um, "role", "user");
+    json_set_str(um, "content", query ? query : "");
+    json_push(msgs, um);
+    ai_context_t ctx = {.messages = msgs};
+    ai_transport_t t;
+    char *err = NULL;
+    ai_transport_prepare(m, &ctx, &o, &t, &err);
+    free(err);
+    char *base = normalize_base_url(t.model.base_url);
+    if (!base) base = xstrdup(t.model.base_url ? t.model.base_url : "");
+    *url_out = xasprintf("%s/v1/messages", base);
+    free(base);
+    http_headers_set(h, "Accept", "application/json");
+    http_headers_set(h, "Content-Type", "application/json");
+    http_headers_set(h, "anthropic-version", "2023-06-01");
+    http_headers_set(h, "Anthropic-Dangerous-Direct-Browser-Access", "true");
+    char *bearer = xasprintf("Bearer %s", t.api_key ? t.api_key : "");
+    http_headers_set(h, "Authorization", bearer);
+    free(bearer);
+    ai_apply_headers(h, &t.model, &t.opts); /* model headers below the dynamic Copilot headers */
+    ai_apply_inference_headers(h, &t.model, session_id, NULL, AI_PROTO_ANTHROPIC, false);
+    char *body = search_body(&t.model, query, system_prompt, max_tokens, temperature, session_id, search_instruction, false, false);
+    ai_transport_free(&t);
+    json_free(msgs);
+    json_free(caller);
+    return body;
+}
+
 char *anthropic_search_request(const ai_model_t *m, const char *key, const char *query, const char *system_prompt,
                                int64_t max_tokens, double temperature, const char *session_id, const char *search_instruction,
                                http_headers_t *h, char **url_out) {
+    if (str_eq(m->provider, "github-copilot"))
+        return copilot_search_request(m, key, query, system_prompt, max_tokens, temperature, session_id, search_instruction, h,
+                                      url_out);
     bool oauth = anthropic_is_oauth_token(key);
     /* buildAnthropicAuthConfig: the model's base URL, else ANTHROPIC_BASE_URL, else the default */
     char *base = normalize_base_url(m->base_url);
@@ -3095,10 +3144,17 @@ char *anthropic_search_request(const ai_model_t *m, const char *key, const char 
             http_headers_set(h, "X-Api-Key", in_key);
         }
     }
+    /* buildAnthropicSearchHeaders with the model's provider: the Messages path's backend session headers */
+    ai_apply_inference_headers(h, m, session_id, NULL, AI_PROTO_ANTHROPIC, false);
     free(beta_hdr);
     http_headers_free(&caller);
     free(base);
 
+    return search_body(m, query, system_prompt, max_tokens, temperature, session_id, search_instruction, oauth, server_fallback);
+}
+
+static char *search_body(const ai_model_t *m, const char *query, const char *system_prompt, int64_t max_tokens, double temperature,
+                         const char *session_id, const char *search_instruction, bool oauth, bool server_fallback) {
     json_t *body = json_obj();
     json_set_str(body, "model", m->id);
     json_set_int(body, "max_tokens", max_tokens > 0 ? max_tokens : 4096);

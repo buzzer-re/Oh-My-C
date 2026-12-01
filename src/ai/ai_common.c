@@ -677,6 +677,10 @@ void ai_apply_inference_headers(http_headers_t *h, const ai_model_t *m, const ch
     }
     if (!host_header && protocol != AI_PROTO_GOOGLE && !http_headers_get(h, "x-session-id"))
         http_headers_set(h, "x-session-id", !str_empty(parent_session_id) ? parent_session_id : session_id);
+    /* compat additiveSessionHeader rides next to the protocol's session headers (Copilot's `/v1/messages` answers
+     * `msg_blocked` without `X-Client-Session-Id`) */
+    const char *additive = model_compat_str(m, "additiveSessionHeader");
+    if (!str_empty(additive) && !http_headers_get(h, additive)) http_headers_set(h, additive, session_id);
     if (opencode) {
         if (!http_headers_get(h, "User-Agent")) http_headers_set(h, "User-Agent", OMC_NAME "/" OMC_VERSION);
         /* side requests ride their parent conversation's id, so they land on the worker holding its prompt cache */
