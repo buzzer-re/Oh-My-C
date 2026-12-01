@@ -1406,9 +1406,12 @@ static void plan_review_free_state(void) {
     g_pr.u = u;
 }
 
+bool ix_plan_review_open(void) { return g_pr.open; }
+
 static void plan_review_hide(ui_t *u) {
     if (!g_pr.open) return;
     g_pr.open = false;
+    ui_recap_refresh(); /* the idle delay restarts once the review settles (omp eb1c93418d) */
     if (g_pr.hold) ui_signals_release_blocked(g_pr.hold);
     g_pr.hold = 0;
     tui_component_t *c = ui_plan_review_component(g_pr.ov);
@@ -1959,6 +1962,7 @@ static void ui_plan_approval(ui_t *u, const char *plan_path, const char *title) 
     free(details);
     free(content);
     g_pr.open = true;
+    ui_recap_refresh(); /* a plan awaiting its answer holds idle work (omp eb1c93418d) */
     /* the plan waits on the user's approval, after the turn that proposed it has ended */
     char *wait = xasprintf("Review plan: %s", g_pr.title);
     g_pr.hold = ui_signals_hold_blocked("permission", wait);

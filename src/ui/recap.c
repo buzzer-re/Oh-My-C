@@ -23,6 +23,7 @@
 #include "prompt/template.h"
 #include "tools/jobs.h"
 #include "ui/ui.h"
+#include "modes/interactive.h"
 
 #include <ctype.h>
 #include <math.h>
@@ -93,6 +94,7 @@ static bool blocked(void) {
     ui_t *u = R.u;
     if (!u || !R.ready) return true;
     if (u->app->compacting || u->bg_kind) return true;
+    if (ix_plan_review_open()) return true; /* isReviewingPlan: idle work must not summarize the plan's exploration away */
     char *draft = tui_editor_get_text(u->editor);
     char *t = str_trim(draft ? draft : "");
     bool composing = *t != 0;
