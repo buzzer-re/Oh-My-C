@@ -17,7 +17,7 @@
 #define SKIP_REPLY "NO_PREDICTION"
 #define MAX_PREDICTION_LENGTH 500 /* UTF-16 code units, as JS `length` */
 #define MAX_PREDICTION_CHOICES 4
-#define PREDICTION_MAX_TOKENS 1024
+#define PREDICTION_MAX_TOKENS 4096
 #define PREDICTION_DEADLINE_MS 15000
 #define USAGE_PURPOSE "composer-prediction"
 
@@ -240,6 +240,15 @@ static bool is_current(ui_t *u, const anchor_t *an, app_t *view) {
 
 /* ---------- the side turn ---------- */
 
+/* capFits (omp fcc33ccabd): the cap goes out only where it cannot starve the reply: it reaches the provider without
+ * changing the request and reasoning does not run (omc has no per-message effort control, so a reasoning model keeps
+ * the session's effort and gets no cap) */
+static bool cap_fits(app_t *a) {
+    const ai_model_t *m = a->model;
+    if (!m || !app_ephemeral_max_tokens_preserves_request(a)) return false;
+    return !m->reasoning || a->thinking == EFFORT_OFF;
+}
+
 static void *job_main(void *p) {
     job_t *j = p;
     app_t *a = j->u->app;
@@ -253,7 +262,7 @@ static void *job_main(void *p) {
                          .usage_purpose = USAGE_PURPOSE,
                          .pending_usage = &j->pending,
                          .pending_owner = &j->owner,
-                         .max_tokens = app_ephemeral_max_tokens_preserves_request(a) ? PREDICTION_MAX_TOKENS : 0,
+                         .max_tokens = cap_fits(a) ? PREDICTION_MAX_TOKENS : 0,
                          .minimize_effort = true};
     j->assistant = app_ephemeral_turn(a, &e, &j->reply, &j->err);
     free(prompt);

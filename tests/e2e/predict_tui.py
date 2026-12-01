@@ -129,7 +129,7 @@ if not wait_requests(lambda: len(predictions(start)) == 1):
 p = predictions(start)[0]
 if "Reply with that message only" not in last_user(p) or "NO_PREDICTION" not in last_user(p):
     fail("prompt", last_user(p)[:300])
-if p.get("max_tokens", p.get("max_completion_tokens")) != 1024:
+if p.get("max_tokens", p.get("max_completion_tokens")) != 4096:
     fail("max tokens", {k: v for k, v in p.items() if "max" in k})
 if not wait_out("Run the tests", 10, mark):
     fail("ghost", [(m.get("role"), str(m.get("content"))[:80]) for m in p.get("messages", [])])
