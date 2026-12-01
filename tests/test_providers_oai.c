@@ -1,6 +1,7 @@
 /* test_providers_oai.c - offline tests for the OpenAI-family providers (request building + stream decoding). */
 #include <time.h>
 #include "ai/leaked_thinking.h"
+#include "ai/think_heal.h"
 #include "ai/provider_openai.h"
 #include "ai/toolschema.h"
 #include "core/fs.h"
@@ -812,6 +813,60 @@ static void test_tool_name_prefix(void) {
     json_free(tools);
     json_free(msgs);
     json_free(t.raw);
+}
+
+/* ThinkingInbandScanner v19.4.0 (omp 8f9046e058, e1a717b935): whole chunk and character stream */
+typedef struct {
+    sb_t text, thinking;
+} th_rec_t;
+
+static void th_cb(void *ud, int kind, const char *s, size_t n) {
+    th_rec_t *r = ud;
+    if (kind == THINK_HEAL_IMPLIED_END) sb_append(&r->text, "[implied]");
+    else sb_appendn(kind == THINK_HEAL_THINKING ? &r->thinking : &r->text, s, n);
+}
+
+static void th_check(const char *in, const char *want_text, const char *want_thinking) {
+    for (int mode = 0; mode < 2; mode++) {
+        think_heal_t h;
+        think_heal_init(&h);
+        th_rec_t r = {SB_INIT, SB_INIT};
+        size_t n = strlen(in);
+        if (mode == 0) think_heal_feed(&h, in, n, th_cb, &r);
+        else
+            for (size_t i = 0; i < n; i++) think_heal_feed(&h, in + i, 1, th_cb, &r);
+        think_heal_flush(&h, th_cb, &r);
+        if (strcmp(sb_cstr(&r.text), want_text) || strcmp(sb_cstr(&r.thinking), want_thinking)) {
+            fprintf(stderr, "think heal (%s) %s:\n  text  %s\n  think %s\n", mode ? "chars" : "whole", in, sb_cstr(&r.text),
+                    sb_cstr(&r.thinking));
+            CHECK(false);
+        }
+        think_heal_free(&h);
+        sb_free(&r.text);
+        sb_free(&r.thinking);
+    }
+}
+
+static void test_think_heal_code(void) {
+    /* an unmatched inline span ends with its paragraph */
+    static const char LIST[] =
+        "- **Contrastive probes** (`\"The incorrect option is: `\"`, `pos \xe2\x88\x92 neg`): crashed `74.4 \xe2\x86\x92 39.5` (negation).\n"
+        "- **Long probes** (`\"After carefully checking\xe2\x80\xa6\"`): `\xe2\x88\x92" "12 pts` vs short probes.\n"
+        "- **Verbose `<think>` lecture** (`INTENT_DEEP`): `\xe2\x88\x92" "8.4 pts` vs 1-line cue.";
+    th_check(LIST, LIST, "");
+    th_check("Quote `a\nb <think>` here.", "Quote `a\nb <think>` here.", "");
+    th_check("Run the `grep first.\n\n<think>plan</think>Answer.", "Run the `grep first.\n\nAnswer.", "plan");
+    /* reasoning ends only at a close tag outside quoted code */
+    th_check("<think>Qwen ends with `</think>` alone.</think>Answer.", "Answer.", "Qwen ends with `</think>` alone.");
+    th_check("<think>Template:\n```\n<think>\nr\n</think>\n```\nDone.</think>Answer.", "Answer.",
+             "Template:\n```\n<think>\nr\n</think>\n```\nDone.");
+    th_check("<think>Use the `grep tool.\n</think> Answer with `x`.", " Answer with `x`.", "Use the `grep tool.\n");
+    th_check("<think>Use the `grep tool.</think>\n\nAnswer with `x`.", "\n\nAnswer with `x`.", "Use the `grep tool.");
+    th_check("<think>Plan:\n```sh\nls\n</think>Answer.", "Answer.", "Plan:\n```sh\nls\n");
+    /* older cases keep their behaviour */
+    th_check("use `<think>` literally", "use `<think>` literally", "");
+    th_check("```c\n<think>x</think>\n```\n", "```c\n<think>x</think>\n```\n", "");
+    th_check("<thi" "nk>abc</think>tail", "tail", "abc");
 }
 
 /* resolveReasoningSummaryOption: a host's reasoningSummaryDefault when the caller names no level (omp c3d05ddde8) */
@@ -2284,6 +2339,7 @@ int main(void) {
     test_completions_deepseek_tokens();
     test_completions_blob_images();
     test_responses_summary_default();
+    test_think_heal_code();
     test_completions_dialects();
     test_completions_stream();
     test_reasoning_details();

@@ -1,7 +1,7 @@
 /*
  * think_heal.h - streaming healer for reasoning markup leaked into a model's visible text channel.
  *
- * Port of packages/ai/src/dialect/{thinking,fenced-thinking}.ts (ThinkingInbandScanner). Leaked `<think>`,
+ * Port of packages/ai/src/dialect/{thinking,fenced-thinking}.ts (ThinkingInbandScanner, omp v19.4.0). Leaked `<think>`,
  * `<thinking>`, `<scratchpad>`, Gemini ```thinking fences, Gemma and Harmony analysis channels are re-emitted as
  * thinking; Markdown code spans and fences keep a literal tag visible. Partial delimiters at a chunk tail are held
  * until they resolve. StreamMarkupHealing runs it without implied opens; the central leaked-thinking projector
@@ -33,6 +33,13 @@ typedef struct {
     bool code_fenced;
     int line_indent;       /* leading spaces on the current output line, -1 after a non-space */
     bool implied_open;     /* ThinkingInbandScannerOptions.impliedOpen; set after init */
+    /* bytes following a close tag quoted in code inside reasoning: committed as reasoning when the code closes around
+     * it, else replayed as visible text */
+    bool has_pending;
+    sb_t pending;
+    bool pending_own_line, pending_bare_fence;
+    int waiting;  /* a potentially unbounded fence line (1) or backtick run (2) waits for input that can finish it */
+    bool escaped; /* odd trailing backslash count in prose already emitted */
 } think_heal_t;
 
 void think_heal_init(think_heal_t *h);

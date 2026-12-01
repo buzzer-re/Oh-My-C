@@ -24,6 +24,7 @@ void think_heal_init(think_heal_t *h) { memset(h, 0, sizeof(*h)); }
 void think_heal_free(think_heal_t *h) {
     sb_free(&h->buf);
     sb_free(&h->fbuf);
+    sb_free(&h->pending);
 }
 
 typedef struct {
@@ -32,6 +33,8 @@ typedef struct {
     think_heal_t *h;
 } out_t;
 
+/* trailingLineIndent: leading indentation of the line at the tail of `s` (a tab counts 4), continuing from `prior`; -1
+ * once a non-space character appeared on the current line */
 static int trailing_line_indent(const char *s, size_t n, int prior) {
     size_t start = 0;
     int indent = prior;
@@ -44,7 +47,7 @@ static int trailing_line_indent(const char *s, size_t n, int prior) {
     }
     for (size_t i = start; i < n; i++) {
         if (indent == -1) break;
-        indent = s[i] == ' ' ? indent + 1 : -1;
+        indent = s[i] == ' ' ? indent + 1 : s[i] == '\t' ? indent + 4 : -1;
     }
     return indent;
 }
@@ -56,7 +59,9 @@ static void emit_text(out_t *o, const char *s, size_t n) {
 }
 
 static void emit_thinking(out_t *o, const char *s, size_t n) {
-    if (n) o->emit(o->ud, THINK_HEAL_THINKING, s, n);
+    if (!n) return;
+    o->emit(o->ud, THINK_HEAL_THINKING, s, n);
+    o->h->line_indent = trailing_line_indent(s, n, o->h->line_indent);
 }
 
 static void buf_consume(sb_t *b, size_t n) {
@@ -220,42 +225,63 @@ static bool fence_feed(think_heal_t *h, const char *s, size_t n, bool final, out
 
 /* ---------- ThinkingInbandScanner ---------- */
 
-enum { HIT_NONE, HIT_TAG, HIT_IMPLIED_CLOSE, HIT_CODE, HIT_HOLD };
+enum { HIT_NONE, HIT_CLOSE, HIT_TAG, HIT_IMPLIED_CLOSE, HIT_CODE, HIT_HOLD };
+enum { WAIT_NONE, WAIT_NEWLINE, WAIT_TICKS };
 
-static int scan_visible(const char *b, size_t n, bool final, bool implied, size_t *idx, const tag_t **tag, size_t *ticks) {
+static bool all_backticks(const char *s, size_t n) {
+    for (size_t i = 0; i < n; i++)
+        if (s[i] != '`') return false;
+    return n > 0;
+}
+
+/* escapedAt: an odd backslash run escapes the next punctuation in prose (not inside code) */
+static bool escaped_at(const char *s, size_t at, bool prior) {
+    size_t start = at;
+    while (start > 0 && s[start - 1] == '\\') start--;
+    return ((at - start) % 2 == 1) != (start == 0 && prior);
+}
+
+static bool delim_prefix(const char *delim, const char *s, size_t rl) {
+    return strlen(delim) > rl && memcmp(delim, s, rl) == 0;
+}
+
+/* scanProse: walk once to the first boundary (a close, a tag open, an implied close, a code opener or a held tail) */
+static int scan_prose(think_heal_t *h, bool final, size_t *idx, const tag_t **tag, size_t *ticks) {
+    const char *b = h->buf.s;
+    size_t n = h->buf.len;
+    const char *close = h->close_tag;
     size_t hold_from = final ? n : (n + 1 > MAX_DELIM ? n + 1 - MAX_DELIM : 0);
     for (size_t i = 0; i < n; i++) {
         char c = b[i];
-        if (c != '<' && c != '`') continue;
-        for (size_t t = 0; t < ARRAY_LEN(TAGS); t++) {
-            if (starts_at(b, n, i, TAGS[t].open)) {
-                *idx = i;
-                *tag = &TAGS[t];
-                return HIT_TAG;
-            }
-        }
-        if (implied) {
-            for (size_t t = 0; t < ARRAY_LEN(TAGS); t++) {
-                if (TAGS[t].implied_open && starts_at(b, n, i, TAGS[t].close)) {
-                    *idx = i;
+        if (c != '<' && c != '`') continue; /* the lead of every delimiter, and the backtick */
+        if (c == '`' && escaped_at(b, i, h->escaped)) continue;
+        *idx = i;
+        if (close) {
+            size_t cl = strlen(close);
+            if (starts_at(b, n, i, close)) return HIT_CLOSE;
+            if (!final && n - i < cl && memcmp(close, b + i, n - i) == 0) return HIT_HOLD;
+        } else {
+            for (size_t t = 0; t < ARRAY_LEN(TAGS); t++)
+                if (starts_at(b, n, i, TAGS[t].open)) {
                     *tag = &TAGS[t];
-                    return HIT_IMPLIED_CLOSE;
+                    return HIT_TAG;
                 }
-            }
-        }
-        if (i >= hold_from) {
-            size_t rl = n - i;
-            for (size_t t = 0; t < ARRAY_LEN(TAGS); t++) {
-                if ((strlen(TAGS[t].open) > rl && memcmp(TAGS[t].open, b + i, rl) == 0) ||
-                    (implied && TAGS[t].implied_open && strlen(TAGS[t].close) > rl && memcmp(TAGS[t].close, b + i, rl) == 0)) {
-                    *idx = i;
-                    return HIT_HOLD;
-                }
+            if (h->implied_open)
+                for (size_t t = 0; t < ARRAY_LEN(TAGS); t++)
+                    if (TAGS[t].implied_open && starts_at(b, n, i, TAGS[t].close)) {
+                        *tag = &TAGS[t];
+                        return HIT_IMPLIED_CLOSE;
+                    }
+            if (i >= hold_from) {
+                size_t rl = n - i;
+                for (size_t t = 0; t < ARRAY_LEN(TAGS); t++)
+                    if (delim_prefix(TAGS[t].open, b + i, rl) ||
+                        (h->implied_open && TAGS[t].implied_open && delim_prefix(TAGS[t].close, b + i, rl)))
+                        return HIT_HOLD;
             }
         }
         if (c == '`') {
             size_t run = backtick_run(b, n, i);
-            *idx = i;
             if (!final && i + run == n) return HIT_HOLD;
             *ticks = run;
             return HIT_CODE;
@@ -264,86 +290,319 @@ static int scan_visible(const char *b, size_t n, bool final, bool implied, size_
     return HIT_NONE;
 }
 
-/* first maximal backtick run of exactly `ticks` at/after `from`, or (size_t)-1 */
-static size_t find_backtick_run(const char *b, size_t n, size_t from, size_t ticks) {
-    for (size_t i = from; i < n;) {
-        if (b[i] != '`') {
-            i++;
-            continue;
-        }
-        size_t run = backtick_run(b, n, i);
-        if (run == ticks) return i;
-        i += run;
-    }
-    return (size_t)-1;
+/* emit to the open channel: reasoning inside a section, else visible text */
+static void emit_channel(out_t *o, const char *s, size_t n) {
+    if (o->h->close_tag) emit_thinking(o, s, n);
+    else emit_text(o, s, n);
 }
 
-static size_t find_fence_close_end(const char *b, size_t n, size_t ticks, bool final) {
-    for (size_t start = 0; start <= n;) {
-        const char *nl = start < n ? memchr(b + start, '\n', n - start) : NULL;
-        size_t end = nl ? (size_t)(nl - b) : n;
-        size_t ls = start, le = end;
-        while (ls < le && is_ws(b[ls])) ls++;
-        while (le > ls && is_ws(b[le - 1])) le--;
-        bool all_ticks = le > ls;
-        for (size_t i = ls; i < le; i++)
-            if (b[i] != '`') all_ticks = false;
-        if (all_ticks && le - ls >= ticks && (nl || final)) return nl ? end + 1 : n;
-        if (!nl) break;
-        start = end + 1;
-    }
-    return (size_t)-1;
+/* #takeCode: the first `end` bytes go to the channel, or onto the reply held after a quoted close */
+static void take(think_heal_t *h, size_t end, out_t *o) {
+    if (end > h->buf.len) end = h->buf.len;
+    if (h->has_pending) sb_appendn(&h->pending, h->buf.s, end);
+    else emit_channel(o, h->buf.s, end);
+    buf_consume(&h->buf, end);
 }
 
-/* inside a Markdown code region; returns true when it closed and the loop should continue */
-static bool emit_code(think_heal_t *h, bool final, out_t *o) {
-    const char *b = h->buf.s;
-    size_t n = h->buf.len;
-    if (h->code_fenced) {
-        size_t end = find_fence_close_end(b, n, (size_t)h->code_ticks, final);
-        if (end != (size_t)-1) {
-            emit_text(o, b, end);
-            buf_consume(&h->buf, end);
-            h->code_ticks = 0;
-            h->code_fenced = false;
-            return true;
+/* #endThinking: close the open reasoning section; the text after it starts a new block */
+static void end_thinking(think_heal_t *h) {
+    h->close_tag = NULL;
+    h->code_ticks = 0;
+    h->code_fenced = false;
+    h->line_indent = 0;
+    h->escaped = false;
+}
+
+/* #commitCode: the code closed around the tag, so everything held is literal reasoning */
+static void commit_code(think_heal_t *h, out_t *o) {
+    if (h->has_pending) {
+        sb_t t = SB_INIT;
+        sb_append(&t, h->close_tag ? h->close_tag : "");
+        sb_appendn(&t, h->pending.s ? h->pending.s : "", h->pending.len);
+        emit_thinking(o, t.s, t.len);
+        sb_free(&t);
+        sb_clear(&h->pending);
+        h->has_pending = false;
+    }
+    h->code_ticks = 0;
+    h->code_fenced = false;
+    h->pending_own_line = false;
+    h->pending_bare_fence = false;
+}
+
+/* #recoverReply: the code did not close around the tag; re-scan everything after it as visible prose */
+static void recover_reply(think_heal_t *h) {
+    sb_t nb = SB_INIT;
+    sb_appendn(&nb, h->pending.s ? h->pending.s : "", h->pending.len);
+    sb_appendn(&nb, h->buf.s ? h->buf.s : "", h->buf.len);
+    sb_free(&h->buf);
+    h->buf = nb;
+    sb_clear(&h->pending);
+    h->has_pending = false;
+    h->pending_own_line = false;
+    h->pending_bare_fence = false;
+    end_thinking(h);
+}
+
+/* #closeThinking: end the reasoning section at its close tag at `at` */
+static bool close_thinking(think_heal_t *h, size_t at, out_t *o) {
+    emit_thinking(o, h->buf.s, at);
+    buf_consume(&h->buf, at + strlen(h->close_tag));
+    end_thinking(h);
+    return true;
+}
+
+/* BLOCK_START at `i` (sticky): a list item, an ordered list starting at one, a heading, a quote or a fence */
+static bool block_start_at(const char *b, size_t n, size_t i) {
+    char c = b[i];
+    if ((c == '-' || c == '+' || c == '*') && i + 1 < n && (b[i + 1] == ' ' || b[i + 1] == '\t')) return true;
+    size_t z = 0; /* 0{0,8}1[.)][ \t] */
+    while (i + z < n && b[i + z] == '0' && z < 8) z++;
+    size_t k = i + z;
+    if (k + 2 < n && b[k] == '1' && (b[k + 1] == '.' || b[k + 1] == ')') && (b[k + 2] == ' ' || b[k + 2] == '\t')) return true;
+    size_t hs = 0;
+    while (i + hs < n && b[i + hs] == '#' && hs < 7) hs++;
+    if (hs >= 1 && hs <= 6 && i + hs < n && (b[i + hs] == ' ' || b[i + hs] == '\t')) return true;
+    if (c == '>') return true;
+    if (starts_at(b, n, i, "```") || starts_at(b, n, i, "~~~")) return true;
+    return false;
+}
+
+/* PARTIAL_BLOCK_START: the rest of the buffer from `i` could still become a block start */
+static bool partial_block_start_at(const char *b, size_t n, size_t i) {
+    const char *r = b + i;
+    size_t rl = n - i;
+    if (rl == 0) return false;
+    if (rl == 1 && (r[0] == '\r' || r[0] == '-' || r[0] == '+' || r[0] == '*')) return true;
+    bool all = true;
+    for (size_t k = 0; k < rl && all; k++) all = r[k] == '0';
+    if (all && rl <= 8) return true; /* 0{1,8} */
+    size_t z = 0;
+    while (z < rl && r[z] == '0') z++;
+    if (z <= 8 && z < rl && r[z] == '1' && (rl == z + 1 || (rl == z + 2 && (r[z + 1] == '.' || r[z + 1] == ')')))) return true;
+    all = true;
+    for (size_t k = 0; k < rl && all; k++) all = r[k] == '#';
+    if (all && rl <= 6) return true;
+    if (rl <= 2 && (all_backticks(r, rl) || (r[0] == '~' && (rl == 1 || r[1] == '~')))) return true;
+    return false;
+}
+
+/* TABLE_DELIMITER over one line (no newline): `| :--- | ---: |` */
+static bool table_delimiter(const char *s, size_t n) {
+    size_t i = 0;
+    while (i < n && (s[i] == ' ' || s[i] == '\t')) i++;
+    if (i < n && s[i] == '|') i++;
+    int cells = 0;
+    for (;;) {
+        while (i < n && (s[i] == ' ' || s[i] == '\t')) i++;
+        if (i < n && s[i] == ':') i++;
+        size_t d = 0;
+        while (i < n && s[i] == '-') i++, d++;
+        if (!d) return false;
+        if (i < n && s[i] == ':') i++;
+        cells++;
+        size_t j = i;
+        while (j < n && (s[j] == ' ' || s[j] == '\t')) j++;
+        if (j < n && s[j] == '|') {
+            size_t k = j + 1;
+            while (k < n && (s[k] == ' ' || s[k] == '\t')) k++;
+            if (k < n && (s[k] == ':' || s[k] == '-')) {
+                i = k;
+                continue;
+            }
+            j = k;
         }
-        if (final) {
-            emit_text(o, b, n);
-            sb_clear(&h->buf);
-            h->code_ticks = 0;
-            h->code_fenced = false;
-            return false;
-        }
-        for (size_t i = n; i > 0; i--) {
-            if (b[i - 1] == '\n') {
-                emit_text(o, b, i);
-                buf_consume(&h->buf, i);
-                break;
+        i = j;
+        break;
+    }
+    while (i < n && is_ws(s[i])) i++;
+    return cells >= 2 && i == n;
+}
+
+/* #scanInline: scan only up to the next inline boundary; an unmatched span ends at its paragraph. A quoted close must
+ * be followed by its matching tick run on the same line; hold the undecided reply */
+static bool scan_inline(think_heal_t *h, bool final, out_t *o) {
+    int indent = h->line_indent;
+    for (size_t i = 0; i < h->buf.len; i++) {
+        const char *b = h->buf.s;
+        size_t n = h->buf.len;
+        char c = b[i];
+        if (indent >= 0) {
+            if (c == ' ' || c == '\t') {
+                indent += c == ' ' ? 1 : 4;
+                continue;
+            }
+            if (c == '\n' || starts_at(b, n, i, "\r\n") || (indent <= 3 && block_start_at(b, n, i))) {
+                take(h, i, o);
+                h->code_ticks = 0;
+                return true;
+            }
+            if (indent <= 3 && c == '|') {
+                const char *f = memchr(b + i, '\n', n - i);
+                size_t first_end = f ? (size_t)(f - b) : (size_t)-1;
+                const char *sc = f ? memchr(f + 1, '\n', n - first_end - 1) : NULL;
+                size_t second_end = sc ? (size_t)(sc - b) : (size_t)-1;
+                if (second_end == (size_t)-1 && !final) {
+                    take(h, i, o);
+                    h->waiting = WAIT_NEWLINE;
+                    return false;
+                }
+                if (first_end != (size_t)-1 &&
+                    table_delimiter(b + first_end + 1, (second_end == (size_t)-1 ? n : second_end) - first_end - 1)) {
+                    take(h, i, o);
+                    h->code_ticks = 0;
+                    return true;
+                }
+            }
+            if (!final && partial_block_start_at(b, n, i)) {
+                take(h, i, o);
+                return false;
             }
         }
+        if (c == '`') {
+            size_t run = backtick_run(b, n, i);
+            if (!final && i + run == n) {
+                take(h, i, o);
+                h->waiting = WAIT_TICKS;
+                return false;
+            }
+            if ((int)run == h->code_ticks) {
+                take(h, i + run, o);
+                commit_code(h, o);
+                return true;
+            }
+            i += run - 1;
+        } else if (c == '\n' && h->has_pending) {
+            take(h, i, o);
+            recover_reply(h);
+            return true;
+        } else if (h->close_tag && c == h->close_tag[0] && !h->has_pending) {
+            size_t cl = strlen(h->close_tag);
+            if (starts_at(b, n, i, h->close_tag)) {
+                if (indent >= 0) return close_thinking(h, i, o);
+                take(h, i, o);
+                buf_consume(&h->buf, cl);
+                h->has_pending = true;
+                sb_clear(&h->pending);
+                return true;
+            }
+            if (!final && n - i < cl && memcmp(h->close_tag, b + i, n - i) == 0) {
+                take(h, i, o);
+                return false;
+            }
+        }
+        indent = c == '\n' ? 0 : -1;
+    }
+    take(h, h->buf.len, o);
+    return final;
+}
+
+/* classifyFenceLine: FENCE_LINE /^ {0,3}(`{3,})([^\n]*)/; a shorter or different fence is literal inside the current
+ * fence and cannot steal its close. 0 none, 1 open, 2 close */
+static int classify_fence_line(const char *s, size_t n, int ticks) {
+    size_t i = 0;
+    while (i < n && i < 3 && s[i] == ' ') i++;
+    size_t run = backtick_run(s, n, i);
+    if (run < 3 || (int)run < ticks) return 0;
+    const char *info = s + i + run;
+    size_t in = 0;
+    while (i + run + in < n && info[in] != '\n') in++;
+    size_t a = 0, e = in;
+    while (a < e && is_ws(info[a])) a++;
+    while (e > a && is_ws(info[e - 1])) e--;
+    if (a == e) return 2;
+    return memchr(info + a, '`', e - a) ? 0 : 1;
+}
+
+/* /^\s*<think> *`{3,}/ */
+static bool think_fence_line(const char *s, size_t n) {
+    size_t i = 0;
+    while (i < n && is_ws(s[i])) i++;
+    if (!starts_at(s, n, i, "<think>")) return false;
+    i += 7;
+    while (i < n && s[i] == ' ') i++;
+    return backtick_run(s, n, i) >= 3;
+}
+
+/* #scanFenceLine: classify each complete line once; a fresh info fence after a held tag belongs to the reply */
+static bool scan_fence_line(think_heal_t *h, bool final, out_t *o) {
+    const char *b = h->buf.s;
+    size_t n = h->buf.len;
+    const char *nl = memchr(b, '\n', n);
+    if (!nl && !final) {
+        h->waiting = WAIT_NEWLINE;
         return false;
     }
-    size_t close = find_backtick_run(b, n, 0, (size_t)h->code_ticks);
-    if (close != (size_t)-1 && (final || close + (size_t)h->code_ticks < n)) {
-        size_t e = close + (size_t)h->code_ticks;
-        emit_text(o, b, e);
-        buf_consume(&h->buf, e);
-        h->code_ticks = 0;
+    size_t end = nl ? (size_t)(nl - b) + 1 : n;
+    /* the opening backticks have already been consumed: their info string is not a fence line */
+    if (h->line_indent == 0 || h->has_pending) {
+        int fence = classify_fence_line(b, end, h->code_ticks);
+        if (fence == 2) {
+            if (h->pending_own_line) {
+                if (h->pending_bare_fence) {
+                    recover_reply(h);
+                    return true;
+                }
+                h->pending_bare_fence = true;
+                take(h, end, o);
+                return true;
+            }
+            take(h, end, o);
+            commit_code(h, o);
+            return true;
+        }
+        if (fence == 1 && h->pending_own_line && !h->pending_bare_fence) {
+            recover_reply(h);
+            return true;
+        }
+    }
+    if (h->pending_bare_fence && h->close_tag && find_bytes(b, end, h->close_tag)) {
+        commit_code(h, o);
         return true;
     }
-    size_t hold = 0;
-    if (!final)
-        while (hold < n && b[n - 1 - hold] == '`') hold++;
-    emit_text(o, b, n - hold);
-    buf_consume(&h->buf, n - hold);
-    if (final) h->code_ticks = 0;
-    return false;
+    if (h->pending_own_line && !h->pending_bare_fence && think_fence_line(b, end)) {
+        recover_reply(h);
+        return true;
+    }
+    const char *tag = h->close_tag && !h->has_pending ? find_bytes(b, end, h->close_tag) : NULL;
+    if (tag) {
+        size_t at = (size_t)(tag - b), cl = strlen(h->close_tag);
+        emit_thinking(o, b, at);
+        bool lead_blank = blank(b, at);
+        sb_clear(&h->pending);
+        sb_appendn(&h->pending, b + at + cl, end - at - cl);
+        h->has_pending = true;
+        h->pending_own_line = h->line_indent == 0 && lead_blank;
+        buf_consume(&h->buf, end);
+        /* a section boundary also starts a new line for the visible channel */
+        if (classify_fence_line(h->pending.s ? h->pending.s : "", h->pending.len, h->code_ticks) == 1) recover_reply(h);
+    } else {
+        take(h, end, o);
+    }
+    return true;
+}
+
+/* #advance: emit the open channel up to the hit (all of it, the text before a held tail, or through a code opener,
+ * entering code mode). True when code opened and scanning goes on */
+static bool advance(think_heal_t *h, int kind, size_t idx, size_t ticks, out_t *o) {
+    size_t before = kind == HIT_NONE ? h->buf.len : idx;
+    h->escaped = kind != HIT_CODE && escaped_at(h->buf.s ? h->buf.s : "", before, h->escaped);
+    emit_channel(o, h->buf.s, before);
+    buf_consume(&h->buf, before);
+    if (kind != HIT_CODE) {
+        if (kind == HIT_HOLD && all_backticks(h->buf.s, h->buf.len)) h->waiting = WAIT_TICKS;
+        return false;
+    }
+    h->code_fenced = ticks >= 3 && h->line_indent >= 0 && h->line_indent <= 3;
+    h->code_ticks = (int)ticks;
+    take(h, ticks, o);
+    return true;
 }
 
 static void consume(think_heal_t *h, bool final, out_t *o) {
     for (int guard = 0; guard < 1000000; guard++) {
         if (h->fenced) {
+            /* run even with an empty buffer so a held partial close flushes on final */
             sb_t rest = SB_INIT;
             size_t plen = h->buf.len;
             char *pending = sb_detach(&h->buf);
@@ -352,81 +611,63 @@ static void consume(think_heal_t *h, bool final, out_t *o) {
             if (closed) sb_appendn(&h->buf, rest.s ? rest.s : "", rest.len);
             sb_free(&rest);
             if (closed || final) {
-                h->close_tag = NULL;
                 h->fenced = false;
                 fence_reset(h);
+                end_thinking(h);
+                continue;
             }
-            if (h->fenced) break;
-            continue;
+            break;
         }
-        if (h->buf.len == 0) break;
-        if (h->close_tag) {
-            const char *b = h->buf.s;
-            const char *hit = find_bytes(b, h->buf.len, h->close_tag);
-            if (!hit) {
-                size_t hold = 0;
-                if (!final) {
-                    size_t cl = strlen(h->close_tag);
-                    size_t max = MIN(h->buf.len, cl - 1);
-                    for (size_t k = max; k > 0; k--) {
-                        if (memcmp(b + h->buf.len - k, h->close_tag, k) == 0) {
-                            hold = k;
-                            break;
-                        }
-                    }
-                }
-                emit_thinking(o, b, h->buf.len - hold);
-                buf_consume(&h->buf, h->buf.len - hold);
-                break;
+        if (h->buf.len == 0) {
+            if (final && h->has_pending) {
+                if (h->pending_bare_fence) commit_code(h, o);
+                else recover_reply(h);
+                continue;
             }
-            size_t at = (size_t)(hit - b);
-            emit_thinking(o, b, at);
-            buf_consume(&h->buf, at + strlen(h->close_tag));
-            h->close_tag = NULL;
-            continue;
+            break;
         }
         if (h->code_ticks > 0) {
-            if (emit_code(h, final, o)) continue;
+            if (h->code_fenced ? scan_fence_line(h, final, o) : scan_inline(h, final, o)) continue;
             break;
         }
         size_t idx = 0, ticks = 0;
         const tag_t *tag = NULL;
-        int kind = scan_visible(h->buf.s, h->buf.len, final, h->implied_open, &idx, &tag, &ticks);
-        if (kind == HIT_NONE) {
-            emit_text(o, h->buf.s, h->buf.len);
-            sb_clear(&h->buf);
-            break;
-        }
-        if (idx > 0) emit_text(o, h->buf.s, idx);
-        if (kind == HIT_HOLD) {
-            buf_consume(&h->buf, idx);
-            break;
+        int kind = scan_prose(h, final, &idx, &tag, &ticks);
+        if (kind == HIT_CLOSE) {
+            close_thinking(h, idx, o);
+            continue;
         }
         if (kind == HIT_IMPLIED_CLOSE) {
+            emit_text(o, h->buf.s, idx);
             buf_consume(&h->buf, idx + strlen(tag->close));
+            h->line_indent = 0;
+            h->escaped = false;
             o->emit(o->ud, THINK_HEAL_IMPLIED_END, NULL, 0);
             continue;
         }
-        if (kind == HIT_CODE) {
-            bool fenced = ticks >= 3 && h->line_indent >= 0 && h->line_indent <= 3;
-            emit_text(o, h->buf.s + idx, ticks);
-            buf_consume(&h->buf, idx + ticks);
-            h->code_ticks = (int)ticks;
-            h->code_fenced = fenced;
+        if (kind == HIT_TAG) {
+            emit_text(o, h->buf.s, idx);
+            buf_consume(&h->buf, idx + strlen(tag->open));
+            h->close_tag = tag->close;
+            h->line_indent = 0;
+            h->escaped = false;
+            if (tag->fenced) {
+                h->fenced = true;
+                fence_reset(h);
+            }
             continue;
         }
-        buf_consume(&h->buf, idx + strlen(tag->open));
-        h->close_tag = tag->close;
-        if (tag->fenced) {
-            h->fenced = true;
-            fence_reset(h);
-        }
+        if (advance(h, kind, idx, ticks, o)) continue;
+        break;
     }
 }
 
 void think_heal_feed(think_heal_t *h, const char *s, size_t n, think_heal_emit_fn emit, void *ud) {
     if (!n) return;
     sb_appendn(&h->buf, s, n);
+    if (h->waiting == WAIT_NEWLINE && !memchr(s, '\n', n)) return;
+    if (h->waiting == WAIT_TICKS && all_backticks(s, n)) return;
+    h->waiting = WAIT_NONE;
     out_t o = {emit, ud, h};
     consume(h, false, &o);
 }
@@ -435,8 +676,11 @@ void think_heal_flush(think_heal_t *h, think_heal_emit_fn emit, void *ud) {
     out_t o = {emit, ud, h};
     consume(h, true, &o);
     if (h->buf.len == 0) return;
-    if (h->close_tag) emit_thinking(&o, h->buf.s, h->buf.len);
-    else emit_text(&o, h->buf.s, h->buf.len);
+    if (h->close_tag) {
+        emit_thinking(&o, h->buf.s, h->buf.len);
+        end_thinking(h);
+    } else {
+        emit_text(&o, h->buf.s, h->buf.len);
+    }
     sb_clear(&h->buf);
-    h->close_tag = NULL;
 }
