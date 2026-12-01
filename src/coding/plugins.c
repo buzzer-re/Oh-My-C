@@ -406,14 +406,14 @@ char *plugin_root_substitute(const char *s, const char *root) {
     return b;
 }
 
-static void scan_legacy_dir(discovery_t *d, const char *dir, const char *root) {
+static void scan_legacy_dir(discovery_t *d, const char *dir, const char *root, bool self_only) {
     VEC(skill_t) items = {0};
     strvec_t paths = {0};
     char *self = path_join(dir, "SKILL.md");
     if (fs_is_file(self)) strvec_push(&paths, self);
     free(self);
     dirlist_t dl;
-    if (fs_list_dir(dir, &dl) == 0) {
+    if (!self_only && fs_list_dir(dir, &dl) == 0) {
         for (size_t i = 0; i < dl.n; i++) {
             if (dl.v[i].name[0] == '.' || !(dl.v[i].is_dir || dl.v[i].is_link)) continue;
             char *p = path_join3(dir, dl.v[i].name, "SKILL.md");
@@ -492,7 +492,13 @@ void plugin_skills_legacy(const plugin_roots_t *roots, discovery_t *d) {
                 free(abs);
             }
         }
-        for (size_t i = 0; i < dirs.n; i++) scan_legacy_dir(d, dirs.v[i], root->path);
+        /* Claude Code >= 2.1.142: a plugin that declares no skill path and has no skills/ dir, but holds a root
+         * SKILL.md, is itself one skill (omp f7179449c2, f2cc16ad11) */
+        char *root_skill = path_join(root->path, "SKILL.md");
+        if (!configured.n && !fs_exists(fallback) && fs_is_file(root_skill)) scan_legacy_dir(d, root->path, root->path, true);
+        else
+            for (size_t i = 0; i < dirs.n; i++) scan_legacy_dir(d, dirs.v[i], root->path, false);
+        free(root_skill);
         strvec_free(&dirs);
         strvec_free(&configured);
         free(fallback);
