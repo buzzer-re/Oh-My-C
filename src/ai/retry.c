@@ -513,7 +513,9 @@ bool ai_usage_limit_text(const char *msg, int status) {
     static const char *const pats[] = {
         "usage limit",       "usage_limit",        "limit_reached",         "quota exceeded",    "quota reached",
         "quota_exceeded",    "insufficient_quota", "insufficient quota",    "resource exhausted", "resource_exhausted",
-        "exhausted your capacity", "quota will reset", "insufficient balance", "balance exhausted", "out of credits",
+        "exhausted your capacity", "quota will reset",
+        /* Devin's account allowance refusal; the weekly form names no reset time */
+        "daily usage quota has been exhausted", "weekly usage quota has been exhausted", "insufficient balance", "balance exhausted", "out of credits",
         "spending limit",    "spending-limit",     "out of usage",          "access_terminated_error"};
     if (any_istr(msg, pats, ARRAY_LEN(pats))) return true;
     /* a 429/402 with an opaque body */

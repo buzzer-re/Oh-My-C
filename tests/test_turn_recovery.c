@@ -375,6 +375,20 @@ int main(void) {
     CHECK(!aie_is(aie_classify_text("Too many tokens in this request", 402, NULL, NULL), AIE_CONTEXT_OVERFLOW));
     CHECK(aie_is(aie_classify_text("Too many tokens in this request", 400, NULL, NULL), AIE_CONTEXT_OVERFLOW));
     CHECK(aie_is(aie_classify_text("Too many tokens in this request", 0, NULL, NULL), AIE_CONTEXT_OVERFLOW));
+    /* Vercel's 402 "A positive credit balance is required" is a billing cap (omp d17a2e9f13); Devin's statusless
+     * daily/weekly allowance refusals are usage limits (omp 8aff205eb1, d00bc66f23) */
+    CHECK(aie_is(aie_classify_text("402 A positive credit balance is required to use this model.", 402, NULL, NULL), AIE_USAGE_LIMIT));
+    CHECK(aie_is(aie_classify_text("Devin stream error resource_exhausted: Your weekly usage quota has been exhausted. Visit "
+                                   "https://app.devin.ai to purchase on-demand usage", 0, NULL, NULL), AIE_USAGE_LIMIT));
+    CHECK(aie_is(aie_classify_text("Your daily usage quota has been exhausted.", 0, NULL, NULL), AIE_USAGE_LIMIT));
+    /* the provider error code names the overflow when the wording does not (omp 37730522cc, a88a76b9b7, a37f01da62) */
+    static const char CODE_OVERFLOW[] = "400 Input rejected by the model (type=invalid_request_error code=context_window_exceeded)";
+    CHECK(aie_is(aie_classify_text(CODE_OVERFLOW, 400, NULL, NULL), AIE_CONTEXT_OVERFLOW));
+    CHECK(!aie_is(aie_classify_text("429 Slow down (type=tokens code=context_window_exceeded)", 429, NULL, NULL), AIE_CONTEXT_OVERFLOW));
+    CHECK(!aie_is(aie_classify_text("402 Top up (code=model_context_window_exceeded)", 402, NULL, NULL), AIE_CONTEXT_OVERFLOW));
+    uint32_t c413 = aie_classify_text("413 Request entity too large (code=context_length_exceeded)", 413, NULL, NULL);
+    CHECK(aie_is(c413, AIE_CONTEXT_OVERFLOW) && !aie_is(c413, AIE_PAYLOAD_REJECTED));
+    CHECK(!aie_is(aie_classify_text("400 bad (code=context_window_exceededx)", 400, NULL, NULL), AIE_CONTEXT_OVERFLOW));
 
     /* #isMidStreamTransportFailure: stall / premature close / envelope truncation; not a socket close */
     json_t *m = turn(STALL, "t");
