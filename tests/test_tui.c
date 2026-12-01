@@ -767,7 +767,7 @@ static void test_colorful_markdown(void) {
     CHECK(bare != NULL);
     if (bare) {
         tui_theme_t *one = tui_theme_from_json(bare, TUI_COLOR_TRUECOLOR, NULL);
-        CHECK(one && !strcmp(one->ansi_fg[5], "\x1b[38;2;188;63;188m"));
+        CHECK(one && !strcmp(one->ansi_fg[5], "\x1b[38;2;219;102;217m"));
         tui_theme_free(one);
         json_del(bare, "terminal");
         one = tui_theme_from_json(bare, TUI_COLOR_TRUECOLOR, NULL);
