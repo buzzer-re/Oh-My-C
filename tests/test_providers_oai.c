@@ -790,6 +790,27 @@ static void test_tool_name_prefix(void) {
     json_free(t.raw);
 }
 
+/* resolveReasoningSummaryOption: a host's reasoningSummaryDefault when the caller names no level (omp c3d05ddde8) */
+static void test_responses_summary_default(void) {
+    tmodel_t t;
+    model_init(&t, "{\"id\":\"gpt-6.2-sol\",\"api\":\"openai-responses\",\"provider\":\"github-copilot\",\"reasoning\":true,"
+                   "\"maxTokens\":128000,\"compat\":{\"supportsReasoningSummary\":true,\"reasoningSummaryDefault\":\"detailed\"}}");
+    json_t *msgs = J("[{\"role\":\"user\",\"content\":\"hi\"}]");
+    ai_context_t ctx = {.messages = msgs};
+    ai_stream_opts_t o;
+    ai_stream_opts_init(&o);
+    o.reasoning = EFFORT_HIGH;
+    json_t *p = oair_build_request(&t.m, &ctx, &o);
+    CHECK_STR(json_get_str(json_get_obj(p, "reasoning"), "summary"), "detailed");
+    json_free(p);
+    o.hide_thinking_summary = true; /* an explicit omission still wins */
+    p = oair_build_request(&t.m, &ctx, &o);
+    CHECK(json_get(json_get_obj(p, "reasoning"), "summary") == NULL);
+    json_free(p);
+    json_free(msgs);
+    json_free(t.raw);
+}
+
 static void test_responses_request(void) {
     tmodel_t t;
     model_init(&t, "{\"id\":\"gpt-5\",\"api\":\"openai-responses\",\"provider\":\"openai\",\"reasoning\":true,\"image\":true,"
@@ -2234,6 +2255,7 @@ int main(void) {
     test_completions_request();
     test_completions_mistral();
     test_completions_deepseek_tokens();
+    test_responses_summary_default();
     test_completions_dialects();
     test_completions_stream();
     test_reasoning_details();

@@ -846,7 +846,10 @@ static void apply_reasoning(json_t *p, const ai_model_t *m, const oai_policy_t *
     if (!pol->requested || pol->omit_effort) return;
     json_t *r = json_obj();
     json_set_str(r, "effort", pol->wire[0] ? pol->wire : oai_effort_wire(m, pol->over, pol->requested));
-    if (summary != 1) json_set_str(r, "summary", "auto");
+    /* resolveReasoningSummaryOption: the host's compat reasoningSummaryDefault (Copilot gpt-6.2-sol: detailed) when the
+     * caller names no level */
+    const char *sdef = summary == 0 ? oai_cstr(m, pol->over, "reasoningSummaryDefault", NULL) : NULL;
+    if (summary != 1) json_set_str(r, "summary", sdef && *sdef ? sdef : "auto");
     json_set(p, "reasoning", r);
 }
 
@@ -1018,8 +1021,10 @@ static json_t *build_codex(const ai_model_t *m, const ai_context_t *ctx, const a
     if (effort) {
         json_t *r = json_obj();
         json_set_str(r, "effort", effort);
-        if (!o->disable_reasoning && !o->hide_thinking_summary && model_compat_bool(m, "supportsReasoningSummary", true))
-            json_set_str(r, "summary", "auto");
+        if (!o->disable_reasoning && !o->hide_thinking_summary && model_compat_bool(m, "supportsReasoningSummary", true)) {
+            const char *sdef = model_compat_str(m, "reasoningSummaryDefault");
+            json_set_str(r, "summary", sdef && *sdef ? sdef : "auto");
+        }
         json_set(p, "reasoning", r);
     }
     if (!o->disable_reasoning) apply_reasoning_mode(p, m);
