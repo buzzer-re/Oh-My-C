@@ -211,7 +211,7 @@ function Invoke-PrintChecks {
     $m = @("--model", "mock/mock-1")
     Test-Contains "print say" "hello from windows" ($m + @("--no-session", "-p", "say:hello from windows"))
     Test-Contains "bash tool (Git Bash)" "Tool said: hello-e2e" ($m + @("-p", "bash:echo hello-e2e"))
-    Test-Contains "bash exit code" "Command exited with code 3" ($m + @("--no-session", "-p", 'call:bash:{"command":"exit 3"}'))
+    Test-Contains "bash exit code" "[exit code 3]" ($m + @("--no-session", "-p", 'call:bash:{"command":"exit 3"}'))
     Test-Contains "bash pipes and tools" "Tool said: 3" ($m + @("--no-session", "-p", "bash:printf 'a\nb\nc\n' | wc -l"))
     Test-Contains "bash cwd" "Tool said: $(($script:Work -replace '\\', '/').Substring(2))" ($m + @("--no-session", "-p", 'bash:pwd -W | cut -c3-'))
     if ((Test-Wanted "bash notify job") -and $env:MOCK_LOG) {
@@ -244,7 +244,7 @@ function Invoke-PrintChecks {
     Test-Contains "continue session" "Tool said" ($m + @("-c", "-p", "bash:echo again"))
     # PowerShell beside Git Bash: its own tool, UTF-8 output, native exit codes
     Test-Contains "powershell tool" "Tool said: ps-5" ($m + @("--no-session", "-p", 'call:powershell:{"command":"Write-Output (''ps-'' + (2+3))"}'))
-    Test-Contains "powershell exit code" "Command exited with code 4" ($m + @("--no-session", "-p", 'call:powershell:{"command":"cmd /c exit 4"}'))
+    Test-Contains "powershell exit code" "[exit code 4]" ($m + @("--no-session", "-p", 'call:powershell:{"command":"cmd /c exit 4"}'))
     Test-Contains "powershell utf-8" "Tool said: ñandú ü" ($m + @("--no-session", "-p", 'call:powershell:{"command":"Write-Output ''ñandú ü''"}'))
     if ((Test-Wanted "both shell tools") -and $env:MOCK_LOG) {
         $null = Invoke-Program $Omc ($m + @("--no-session", "-p", "say:tools"))

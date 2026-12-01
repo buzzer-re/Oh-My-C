@@ -291,9 +291,10 @@ static char *strip_bash_notices(const char *raw, const json_t *d) {
     char *t = xstrdup(raw ? raw : "");
     const json_t *as = json_get_obj(d, "async");
     if (as && str_eq(json_get_str(as, "state"), "running")) {
-        char *n = xasprintf("Backgrounded as job %s", json_get_str(as, "jobId") ? json_get_str(as, "jobId") : "");
+        /* the trailing `[backgrounded as <id>, …]` / `[backgrounded as <id> (<reason>), …]` line */
+        char *n = xasprintf("[backgrounded as %s", json_get_str(as, "jobId") ? json_get_str(as, "jobId") : "");
         char *at = strstr(t, n);
-        if (at) {
+        if (at && (at == t || at[-1] == '\n') && (at[strlen(n)] == ',' || at[strlen(n)] == ' ')) {
             *at = 0;
             char *r = tc_trim_end(t);
             free(t);
@@ -308,18 +309,18 @@ static char *strip_bash_notices(const char *raw, const json_t *d) {
         t = st;
     }
     if (json_get(d, "exitCode")) {
-        char *n = xasprintf("Command exited with code %lld", (long long)json_get_int(d, "exitCode", 0));
+        char *n = tool_exit_code_notice((int)json_get_int(d, "exitCode", 0));
         strip_trailing(&t, n);
         free(n);
     }
-    char *p = strstr(t, "\n\nCommand timed out after ");
-    if (!p && str_starts(t, "Command timed out after ")) p = t;
+    char *p = strstr(t, "\n\n[timed out after ");
+    if (!p && str_starts(t, "[timed out after ")) p = t;
     if (p) *p = 0;
     p = strstr(t, "\n\nCommand terminated by signal ");
     if (p) *p = 0;
-    if (str_ends(t, "\n\nCommand aborted")) t[strlen(t) - strlen("\n\nCommand aborted")] = 0;
+    if (str_ends(t, "\n\n[aborted]")) t[strlen(t) - strlen("\n\n[aborted]")] = 0;
     if (json_get(d, "wallTimeMs") && json_get_bool(d, "wallTimeNoticeEmitted", true)) {
-        char *n = xasprintf("Wall time: %.2f seconds", json_get_num(d, "wallTimeMs", 0) / 1000.0);
+        char *n = tool_wall_time_notice((int64_t)json_get_num(d, "wallTimeMs", 0));
         strip_trailing(&t, n);
         free(n);
     }

@@ -69,12 +69,12 @@ check "bash cd semi"   "after-cd"                         "$B" --model mock/mock
 check "bash cd root"   "Tool said: /"                     "$B" --model mock/mock-1 -p 'call:bash:{"command":"cd /; pwd"}'
 # a call that leaves a cd or `set -e` behind says the next call resets them; each call starts with `set -e` off
 # (omp cc3a18faa4)
-check "bash reset notice" $'hi\n\n\nReset before the next call: cwd \u2192 '"$PWD"', set -e off.'  "$B" --model mock/mock-1 --no-session -p 'call:bash:{"command":"echo hi; cd /; set -e"}'
-check "bash reset errexit" $'x\n\n\nReset before the next call: set -e off.'  "$B" --model mock/mock-1 --no-session -p 'call:bash:{"command":"set -e; echo x"}'
+check "bash reset notice" $'hi\n\n\n[next call: cwd \u2192 '"$PWD"', set -e off]'  "$B" --model mock/mock-1 --no-session -p 'call:bash:{"command":"echo hi; cd /; set -e"}'
+check "bash reset errexit" $'x\n\n\n[next call: set -e off]'  "$B" --model mock/mock-1 --no-session -p 'call:bash:{"command":"set -e; echo x"}'
 check "bash errexit off" 'Tool said: survived'  "$B" --model mock/mock-1 --no-session -p 'seq:[["bash",{"command":"set -e; echo x"}],["bash",{"command":"false; echo survived"}]]'
 # a stray `\` after `<<EOF &&` is dropped with a notice when the result parses (omp 362e328e68); `| \` whose repair
 # would not parse runs as written
-check "heredoc cont" $'Tool said: fix(js): x\nafter\n\n\nRan without the `\\` after `<<EOF &&`: a line continuation there makes the next line a command and starts the heredoc body after it. End such lines with the operator alone.'  "$B" --model mock/mock-1 --no-session -p 'call:bash:{"command":"cat <<'"'"'EOF'"'"' && \\\nfix(js): x\nEOF\necho after"}'
+check "heredoc cont" $'Tool said: fix(js): x\nafter\n\n\n[dropped stray `\\` after `<<EOF &&`]'  "$B" --model mock/mock-1 --no-session -p 'call:bash:{"command":"cat <<'"'"'EOF'"'"' && \\\nfix(js): x\nEOF\necho after"}'
 HC_OUT=$(timeout 30 "$B" --model mock/mock-1 --no-session -p 'call:bash:{"command":"cat <<EOF | \\\ncat\nhi\nEOF"}' </dev/null 2>&1)
 [[ $HC_OUT == *"Ran without"* ]] && HC_OUT="unexpected notice"
 check "heredoc cont kept" "Tool said: hi"  echo "$HC_OUT"
@@ -285,7 +285,7 @@ check "spill miss"     "Path 'local://99.log' not found"  python3 -I -c "$LASTMS
 check "spill skips"    "Read local://2.log for full output]"  python3 -I -c "$LASTMSG" "$T/req.jsonl"
 check "spill kept"     "mine"  bash -c 'cat "$0"/sink/*/local/1.log' "$T"
 "$B" --model mock/mock-1 --no-session -p "bash:python3 -c \"print('x'*2000)\"; printf 'a\\033[31mb\\rc\\n'; exit 3" >/dev/null 2>&1 </dev/null
-check "sink columns"   "…"$'\n'"ab"$'\n'"c"$'\n\n\n'"Command exited with code 3"  python3 -I -c "$LASTMSG" "$T/req.jsonl"
+check "sink columns"   "…"$'\n'"ab"$'\n'"c"$'\n\n\n'"[exit code 3]"  python3 -I -c "$LASTMSG" "$T/req.jsonl"
 check "sink col note"  "[Some lines truncated to 768 bytes. Use local://0.log:raw:1-1 to read line 1 whole]"  python3 -I -c "$LASTMSG" "$T/req.jsonl"
 # tool result text parity with omp: argument validation (omptype messages, coercion, received args), todo/task
 # errors, bash without bash's job-status notices
@@ -638,7 +638,7 @@ if command -v python3 >/dev/null; then
     check "eval c comments" $'Tool said: Traceback (most recent call last):\n  File "<cell-4>", line 3, in <module>\n    1/0'  "$B" --model mock/mock-1 -p 'call:eval:{"language":"py","code":"// setup\n/* note */\n1/0"}'
     check "eval sync await" "Tool said: 'hi\\n'"  "$B" --model mock/mock-1 -p 'call:eval:{"language":"py","code":"r = await sh(\"echo hi\")\nr"}'
     # a timeout that moves under the 1-3600 s range or tools.maxTimeout leads the result (omp eval.ts timeoutNotice)
-    check "eval timeout clamp" $'Tool said: Eval timeout clamped from 5000s to 3600s.\n\n42'  "$B" --model mock/mock-1 -p 'call:eval:{"language":"py","code":"6*7","timeout":5000}'
+    check "eval timeout clamp" $'Tool said: [timeout clamped: 5000s \u2192 3600s]\n\n42'  "$B" --model mock/mock-1 -p 'call:eval:{"language":"py","code":"6*7","timeout":5000}'
     # sh(): a command run to completion on the eval session's shell; a failure raises ShellError (omp d013a0a269)
     check "eval sh"        "Tool said: 'hi\\n/tmp\\n' 3 'bad\\n'"  "$B" --model mock/mock-1 -p 'call:eval:{"language":"py","code":"x = sh(\"echo hi; pwd\", cwd=\"/tmp\")\ntry:\n    sh(\"echo bad; exit 3\")\nexcept ShellError as e:\n    print(repr(x), e.exit_code, repr(e.output))"}'
     # the bridge (omp 3967d6bcc6, 6b4d6f3122): a FREEFORM tool takes its raw text (`tool.apply_patch(...)` is edit's
@@ -794,10 +794,10 @@ check "detach on interrupt" $'deliver backgrounded=True\nrestore backgrounded=Tr
 # async jobs: background bash delivered as a follow-up (print mode waits for it with --wait-async: async.printWake);
 # wait with nothing running returns at once
 : > "$T/req.jsonl"
-check "async bash"     "Backgrounded as job bg_1"  bash -c "'$B' --model mock/mock-1 --mode json --wait-async -p 'call:bash:{\"command\":\"sleep 1; echo bgdone\",\"async\":true}' | grep -o 'Backgrounded as job bg_1'"
+check "async bash"     "[backgrounded as bg_1"  bash -c "'$B' --model mock/mock-1 --mode json --wait-async -p 'call:bash:{\"command\":\"sleep 1; echo bgdone\",\"async\":true}' | grep -o '.backgrounded as bg_1'"
 grep -q "Background job bg_1 (sleep 1; echo bgdone) has completed" "$T/req.jsonl" && echo "   ok  async delivered" || { echo "   FAIL async delivered"; fail=1; }
 # the start notice no longer echoes the command; the completion header names it on one line, middle elided past 400 chars
-check "async start plain" "Backgrounded as job bg_1 (killed once" bash -c "'$B' --model mock/mock-1 --mode json -p 'call:bash:{\"command\":\"echo one; echo two\",\"async\":true}' | grep -o 'Backgrounded as job bg_1 ([a-z]* [a-z]*'"
+check "async start plain" "[backgrounded as bg_1, killed at 300s total;" bash -c "'$B' --model mock/mock-1 --mode json -p 'call:bash:{\"command\":\"echo one; echo two\",\"async\":true}' | grep -o '.backgrounded as bg_1, killed at [0-9]*s total;'"
 check "async multi-line"  "async ok" bash -c "'$B' --model mock/mock-1 --wait-async -p 'call:bash:{\"command\":\"echo a\\necho b\",\"async\":true}' >/dev/null; grep -qF 'Background job bg_1 (echo a\\\\necho b) has completed' '$T/req.jsonl' && echo async ok"
 long_cmd=": $(printf 'x%.0s' $(seq 500))"
 check "async long cmd"    "async ok" bash -c "'$B' --model mock/mock-1 --wait-async -p 'call:bash:{\"command\":\"$long_cmd\",\"async\":true}' >/dev/null; python3 -I -c 'import sys;d=open(sys.argv[1],encoding=\"utf-8\").read();x=\"x\"*198;sys.exit(0 if \": \"+x+\"\\\\u2026\"+\"x\"*200+\") has completed\" in d or \": \"+x+\"…\"+\"x\"*200+\") has completed\" in d else 1)' '$T/req.jsonl' && echo async ok"
@@ -809,7 +809,7 @@ check "shell scope" "shell scope ok"  python3 -I "$ROOT/tests/e2e/shell_scope.py
 printf 'bash:\n  autoBackground:\n    thresholdMs: 500\n' > "$T/agent/config.yml"
 ( for m in 'bash:export FORKV=bar; forkf() { echo fn-$FORKV; }' 'bash:sleep 4; echo slow' 'bash:echo got-$FORKV; forkf; FORKB=1' 'bash:echo forkb=[$FORKB]'; do python3 -c 'import json,sys; print(json.dumps({"id":"x","type":"prompt","message":sys.argv[1]}))' "$m"; sleep 2.5; done ) | timeout 60 "$B" --model mock/mock-1 --mode rpc >/dev/null 2>&1
 rm -f "$T/agent/config.yml"
-check "bash fork"      "got-bar|fn-bar|||Ran in a copy of the busy session shell; changes here won't persist.##forkb=[]"  python3 -I -c 'import json,sys; r=[json.loads(l) for l in open(sys.argv[1])]; m=[x for x in r[-1]["messages"] if x.get("role")=="tool"]; t=[x["content"] if isinstance(x["content"],str) else "".join(b.get("text","") for b in x["content"]) for x in m]; print("##".join(t[2:4]).replace("\n","|"))' "$T/req.jsonl"
+check "bash fork"      "got-bar|fn-bar|||[shell busy; state not kept]##forkb=[]"  python3 -I -c 'import json,sys; r=[json.loads(l) for l in open(sys.argv[1])]; m=[x for x in r[-1]["messages"] if x.get("role")=="tool"]; t=[x["content"] if isinstance(x["content"],str) else "".join(b.get("text","") for b in x["content"]) for x in m]; print("##".join(t[2:4]).replace("\n","|"))' "$T/req.jsonl"
 # wait: idle ladder and its nudge; settle window, progress notes vs direct messages, no broadcast from a subagent
 check "wait ladder" "wait ok"  python3 -I "$ROOT/tests/e2e/wait_ladder.py" "$B" "$T/req.jsonl" "$T/agent/models.yml" "$T/wl1" ladder
 check "wait lone"   "wait ok"  python3 -I "$ROOT/tests/e2e/wait_ladder.py" "$B" "$T/req.jsonl" "$T/agent/models.yml" "$T/wl3" lone

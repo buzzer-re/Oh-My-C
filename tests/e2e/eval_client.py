@@ -92,7 +92,7 @@ cell("judge_batch iter",
 cell("judge_batch start", "B = judge_batch(['SLOWJUDGE'] * 40, {'b': {'type': 'bool', 'instructions': 'ok?'}}, "
      "concurrency=2)\nwrite('bid.txt', B.id)\nprint(B.id.startswith('jdgb-'), B.total)", "True 40")
 cell("judge_batch attach after reset", "b2 = judge_batch.attach(read('bid.txt'))\nprint(b2.status()['running'], b2.cancel())",
-     "True True", reset=True, absent="Kernel restarted")
+     "True True", reset=True, absent="kernel restarted")
 cell("judge_batch cancelled", "import asyncio\nfor _ in range(50):\n    if not b2.status()['running']: break\n"
      "    await asyncio.sleep(0.2)\ntry:\n    while await b2.drain(1): pass\nexcept Exception as e:\n    print('raised', e)\n"
      "print(b2.status()['running'])", ["raised judge_batch cancelled", "False"])
@@ -100,25 +100,25 @@ cell("judge_batch min_ok", "b = judge_batch(['FAILJUDGE'], {'b': {'type': 'bool'
      "try:\n    while await b.drain(10): pass\nexcept Exception as e:\n    print('raised', e)", "only 0/1 item(s) judged")
 cell("judge_batch unknown", "judge_batch.attach('jdgb-nope')", 'unknown judge_batch "jdgb-nope"', error=True)
 cell("budget", "print(budget.total, budget.spent() >= 0, budget.remaining())", "None True inf")
-cell("timeout keeps state", "KEEP = 5\nimport time\ntime.sleep(10)", "eval cell timed out after 1s", timeout=1, error=True)
+cell("timeout keeps state", "KEEP = 5\nimport time\ntime.sleep(10)", "[timed out after 1s; kernel interrupted, state kept]", timeout=1, error=True)
 cell("state kept", "KEEP", "5")
 cell("helper wait pauses timeout", "b = judge_batch(['SLOWJUDGE', 'SLOWJUDGE'], {'b': {'type': 'bool', 'instructions': 'ok?'}}, "
      "concurrency=1)\nn = 0\nwhile True:\n    items = await b.drain()\n    if not items: break\n    n += len(items)\nn",
      "2", timeout=2)
 cell("kernel dies", "import os\nos._exit(7)", "Python kernel exited", error=True)
 cell("restart notice on the first cell", "print('again')",
-     ["Kernel restarted: the previous Python kernel is dead; state is unavailable. Re-run needed setup: variables, imports and definitions from earlier cells are gone.\nagain"])
-cell("once per replacement", "print('quiet')", "quiet", absent="Kernel restarted")
+     ["[Python kernel restarted; earlier state gone]\nagain"])
+cell("once per replacement", "print('quiet')", "quiet", absent="kernel restarted")
 cell("dies between cells", "import os, threading\nthreading.Timer(0.2, lambda: os._exit(9)).start()\nprint('bye')", "bye")
 time.sleep(0.8)
-cell("replaced on the next call", "print('back')", ["Kernel restarted", "back"])
+cell("replaced on the next call", "print('back')", ["kernel restarted", "back"])
 cell("help docs", "print(await tool.read({'path': 'help://eval/judge'}))", "judge_batch(states, questions")
 # omp 345271b1b4: a session switch releases the previous session's kernel; the new session's first cell starts fresh
 cell("before new session", "SESS_VAR = 1\nprint('set')", "set")
 p.stdin.write(json.dumps({"id": "ns", "type": "new_session"}) + "\n")
 p.stdin.flush()
 time.sleep(0.5)
-cell("fresh kernel after new session", "print('SESS_VAR' in globals())", "False", absent="Kernel restarted")
+cell("fresh kernel after new session", "print('SESS_VAR' in globals())", "False", absent="kernel restarted")
 p.stdin.close()
 p.wait(timeout=20)
 sys.exit(1 if fails else 0)

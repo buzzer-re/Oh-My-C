@@ -102,13 +102,13 @@ if ex["reason"] != "sigterm" or ex["kind"] != "signal" or len(pend) != 1 or \
         pend[0]["startedAt"] != es[2]["data"]["startedAt"]:
     fail(f"sigterm: exit {ex}")
 res = es[4]["message"]
-if res["content"][0]["text"] != "Command aborted" or not res["isError"] or res.get("details") != {}:
+if res["content"][0]["text"] != "[aborted]" or not res["isError"] or res.get("details") != {}:
     fail(f"sigterm: aborted result {res}")
 ab = es[-1]["message"]
 if ab.get("stopReason") != "aborted" or ab.get("errorMessage") != "Previous OMC process exited before completing the turn." or "errorId" in ab:
     fail(f"sigterm: abort {ab}")
 
-# an auto-background wait the abort wins: the output so far, without the [Command cancelled] notice
+# an auto-background wait the abort wins: the output so far, without the [cancelled] notice
 rc, out, err, all_, es = run("partial", "bash:echo partial; sleep 20", signal.SIGTERM)
 res = next((e["message"] for e in es if e["type"] == "message" and e["message"]["role"] == "toolResult"), {})
 if rc != 143 or (res.get("content") or [{}])[0].get("text") != "partial\n":

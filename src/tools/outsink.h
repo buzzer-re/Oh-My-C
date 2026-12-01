@@ -48,7 +48,7 @@ void out_trunc_free(out_trunc_t *r);
 /* byte windows on UTF-8 boundaries: returns the kept length (head) or the start offset (tail) */
 size_t out_head_bytes(const char *s, size_t len, size_t max);
 size_t out_tail_start(const char *s, size_t len, size_t max);
-/* final-defense inline cap (enforceInlineByteCap); artifact_id appends `[raw output: local://<id>.log]` (owned result) */
+/* final-defense inline cap (enforceInlineByteCap); artifact_id appends `[raw output: local://<id>.log:raw]` (owned result) */
 char *out_enforce_inline_cap(const char *text, size_t len, size_t max_bytes, const char *artifact_id, bool *capped);
 
 /* ---------- OutputSink ---------- */
@@ -125,5 +125,11 @@ void out_append_notice(json_t *content, const json_t *meta);
 char *out_bash_execution_text(const json_t *msg);
 /* omp pythonExecutionToText: a `$ code` run as the user message the model sees (owned) */
 char *out_python_execution_text(const json_t *msg);
+
+/* omp tools/details/bash.ts notices, owned: formatTimeoutNotice (body, unbracketed: `timed out after Ns`, `timed out`
+ * for timeout_ms <= 0), formatWallTimeNotice (`[took 1.23s]`), formatExitCodeNotice (`[exit code N]`) */
+char *tool_timeout_notice(int64_t timeout_ms);
+char *tool_wall_time_notice(int64_t wall_ms);
+char *tool_exit_code_notice(int exit_code);
 
 #endif

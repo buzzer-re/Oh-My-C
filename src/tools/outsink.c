@@ -559,7 +559,7 @@ char *out_enforce_inline_cap(const char *text, size_t len, size_t max_bytes, con
     sb_appendn(&b, text + ts, len - ts);
     if (artifact_id) {
         if (!(b.len && b.s[b.len - 1] == '\n')) sb_putc(&b, '\n');
-        sb_appendf(&b, "[raw output: local://%s.log]", artifact_id);
+        sb_appendf(&b, "[raw output: local://%s.log:raw]", artifact_id); /* the :raw selector reads it verbatim (omp 35c1725b05) */
     }
     return sb_detach(&b);
 }
@@ -1549,7 +1549,7 @@ char *out_bash_execution_text(const json_t *msg) {
     const json_t *ec = json_get(msg, "exitCode");
     if (json_get_bool(msg, "cancelled", false)) sb_append(&b, "\n\n(command cancelled)");
     else if (json_is_num(ec) && json_get_int(msg, "exitCode", 0) != 0)
-        sb_appendf(&b, "\n\nCommand exited with code %lld", (long long)json_get_int(msg, "exitCode", 0));
+        sb_appendf(&b, "\n\n[exit code %lld]", (long long)json_get_int(msg, "exitCode", 0));
     char *n = out_format_notice(json_get_obj(msg, "meta"));
     sb_append(&b, n);
     free(n);
@@ -1571,4 +1571,17 @@ char *out_python_execution_text(const json_t *msg) {
     sb_append(&b, n);
     free(n);
     return sb_detach(&b);
+}
+
+char *tool_timeout_notice(int64_t timeout_ms) {
+    if (timeout_ms <= 0) return xstrdup("timed out");
+    return xasprintf("timed out after %llds", (long long)MAX(1, (timeout_ms + 500) / 1000));
+}
+
+char *tool_wall_time_notice(int64_t wall_ms) {
+    return xasprintf("[took %.2fs]", (double)wall_ms / 1000.0);
+}
+
+char *tool_exit_code_notice(int exit_code) {
+    return xasprintf("[exit code %d]", exit_code);
 }

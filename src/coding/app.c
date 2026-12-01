@@ -4383,7 +4383,7 @@ json_t *app_user_bash_run(app_t *a, const char *cmd, bool exclude, proc_output_c
     out_sink_push(sink, r.out ? r.out : "", r.out_len);
     out_summary_t sum;
     bool cancelled = r.cancelled || r.timed_out;
-    out_sink_dump(sink, r.timed_out ? "Command timed out after 300 seconds" : r.cancelled ? "Command cancelled" : NULL, &sum);
+    out_sink_dump(sink, r.timed_out ? "timed out after 300s" : r.cancelled ? "cancelled" : NULL, &sum);
     out_sink_free(sink);
     int code = r.term_signal ? 128 + r.term_signal : r.exit_code;
     json_t *m = json_obj();

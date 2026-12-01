@@ -58,7 +58,7 @@ def scenario(mode):
     text = lambda f: "".join(c.get("text", "") for c in ((f or {}).get("result") or {}).get("content") or [])
     bash, write = text(ends.get("bash")), text(ends.get("write"))
     skipped = sum("Skipped due to" in text(f) for f in ends.values())
-    bash_state = "backgrounded" if "Backgrounded early to handle an incoming message" in bash else \
+    bash_state = "backgrounded" if "[backgrounded as bg_1 (incoming message)," in bash else \
         "finished" if "slow-done" in bash else "?" + bash[:80]
     write_state = "ok" if "Successfully wrote" in write else "?" + write[:80]
     # each toolResult message follows its tool_execution_end; the steer follows the next turn_start

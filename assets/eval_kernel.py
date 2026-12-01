@@ -716,14 +716,12 @@ class ShellError(RuntimeError):
         self.exit_code = exit_code
 
 
-def sh(command, cwd=None, timeout=None):
+def sh(command, timeout=None):
     """Run ``command`` on the session's bash and return its output (host side: eval.c eval_shell).
-    Raises ShellError on a non-zero exit or timeout."""
+    Every command starts in the session cwd. Raises ShellError on a non-zero exit or timeout."""
     if not isinstance(command, str):
         raise TypeError(f"sh() expects a command string (got {type(command).__name__})")
     args = {"command": command}
-    if cwd is not None:
-        args["cwd"] = str(cwd)
     if timeout is not None:
         args["timeout"] = timeout
     result = _bridge_call("__shell__", args)

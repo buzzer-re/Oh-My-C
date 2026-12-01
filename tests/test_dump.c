@@ -126,7 +126,7 @@ static void test_format(void) {
         "### Tool Result: bash\n(error)\n```\nboom\nmore\n```\n[Image output]\n\n"
         "## System Notice: LSP\n\n`````xml\n<system-notice>a ```` b</system-notice>\n`````\n\n\n"
         "## plain\n\nx\n[Image]\n\n\n## Compaction Summary\n\n(1234 tokens before compaction)\n\nS\n\n\n"
-        "## Branch Summary\n\n(from branch: abc)\n\nB\n\n\n## Bash Execution\n\nRan `echo x`\n```\nx\n```\n\nCommand exited with code 2";
+        "## Branch Summary\n\n(from branch: abc)\n\nB\n\n\n## Bash Execution\n\nRan `echo x`\n```\nx\n```\n\n[exit code 2]";
     CHECK_STR(t, want);
     free(t);
 
