@@ -13,6 +13,8 @@ check "devin auth 401"  "Devin auth error 401 Unauthorized: invalid api key" \
     env HOME="$T" DEVIN_API_KEY=wrong OMC_PROVIDER_URL_REWRITE="https://server.codeium.com=http://127.0.0.1:$DPORT" \
     "$B" --model devin/swe-1-6 --no-session -p "hi"
 check "devin json"      '"toolName":"bash"'    "${DVENV[@]}" "$B" --model devin/swe-1-6 --no-session --mode json -p "bash:echo j"
+check "devin signed empty thinking" '"thinking":"","thinkingSignature":"{\"signature\":\"gs-1\",\"type\":\"gemini\",\"modelUid\":\"swe-1-6\"}","summary":false' \
+    "${DVENV[@]}" "$B" --model devin/swe-1-6 --no-session --mode json -p "signed"
 # router model (compat.modelRouter): AssignModel first, then chat with the assigned uid + assignment JWT
 mkdir -p "$T/devin-agent"
 printf 'providers:\n  devin:\n    baseUrl: https://server.codeium.com\n    api: devin-agent\n    models:\n      - id: adaptive\n        compat:\n          modelRouter: true\n' > "$T/devin-agent/models.yml"
@@ -46,6 +48,9 @@ tool = [p for p in ps if p["source"] == 4][0]
 assert calls[0]["id"] == "call_1_item" and tool["toolCallId"] == "call_1_item", (calls, tool)
 assert json.loads(calls[0]["argumentsJson"]) == {"command": "echo dv-e2e"}, calls
 assert [p for p in ps if p["source"] == 2][0]["thinking"] == "Let me run it.", ps
+# the thought signature replays whole, with its issuer and the signing model uid
+sp = [p for p in ps if p["source"] == 2][0]
+assert (sp["signature"], sp["signatureType"], sp["signatureModelUid"]) == ("sig-1", "gemini", "swe-1-6"), sp
 assign = [r for r in rows if r["path"].endswith("/AssignModel")]
 assert assign and assign[0]["router"] == "adaptive" and assign[0]["metadata"]["userJwt"] == "", assign
 routed = [c["request"] for c in chat if c["request"]["modelAssignmentJwt"]]

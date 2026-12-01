@@ -285,6 +285,20 @@ void aib_set_thinking_signature(ai_builder_t *b, const char *sig) {
     if (blk && sig) json_set_str(blk, "thinkingSignature", sig);
 }
 
+void aib_signed_empty_thinking(ai_builder_t *b, const char *sig) {
+    aib_start(b);
+    aib_end_block(b);
+    json_t *blk = json_obj();
+    json_set_str(blk, "type", "thinking");
+    json_set_str(blk, "thinking", "");
+    json_set_str(blk, "thinkingSignature", sig ? sig : "");
+    json_set_bool(blk, "summary", false);
+    json_push(content(b), blk);
+    int idx = (int)json_len(content(b)) - 1;
+    emit(b, AI_EV_THINKING_START, idx, NULL, 0, NULL, NULL);
+    emit(b, AI_EV_THINKING_END, idx, NULL, 0, blk, NULL);
+}
+
 void aib_set_text_signature(ai_builder_t *b, const char *sig) {
     json_t *blk = last_block_of(b, "text");
     if (blk && sig) json_set_str(blk, "textSignature", sig);

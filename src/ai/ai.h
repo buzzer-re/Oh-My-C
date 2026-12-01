@@ -375,6 +375,9 @@ void aib_thinking_delta(ai_builder_t *b, const char *s, size_t n);
 void aib_set_thinking_signature(ai_builder_t *b, const char *sig); /* on current or last thinking block */
 void aib_set_text_signature(ai_builder_t *b, const char *sig);
 void aib_redacted_thinking(ai_builder_t *b, const char *data);
+/* an empty thinking block {thinking: "", thinkingSignature, summary: false} appended after the content, with its
+ * thinking_start/thinking_end (a signed reply without thinking text keeps its signature for the next turn) */
+void aib_signed_empty_thinking(ai_builder_t *b, const char *sig);
 /* Starts a tool call block; closes any open block first. */
 void aib_toolcall_start(ai_builder_t *b, const char *id, const char *name);
 void aib_toolcall_delta(ai_builder_t *b, const char *s, size_t n); /* argument JSON fragment */
