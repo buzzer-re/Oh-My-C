@@ -215,8 +215,8 @@ typedef struct {
     tui_editor_t *target;  /* receives the pick: the composer, or the prompt Ctrl+R was pressed in */
 } hs_t;
 
-/* pickerAge */
-static void picker_age(int64_t at_ms, char *buf, size_t n) {
+/* pickerAge (also the /resume rows' age) */
+void ui_picker_age(int64_t at_ms, char *buf, size_t n) {
     int64_t s = (now_ms() - at_ms) / 1000;
     if (s < 0) s = 0;
     if (s < 60) {
@@ -341,7 +341,7 @@ static void hs_render_list(hs_t *h, int width, strvec_t *out) {
         const ui_hist_entry_t *e = &h->items.v[i];
         bool selected = i == h->sel;
         char age[16];
-        picker_age(e->created_at * 1000, age, sizeof age);
+        ui_picker_age(e->created_at * 1000, age, sizeof age);
         int tw = tui_visible_width(age);
         bool show_time = row_w >= gutter + 12 + tw;
         int budget = MAX(4, row_w - gutter - (show_time ? tw + 1 : 0));

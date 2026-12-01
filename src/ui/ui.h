@@ -322,6 +322,7 @@ void ui_hint_record(const char *id);        /* composer hint gesture used ("effo
 void ui_statusline_vcs_mark(void);
 void ui_statusline_vcs_settle(ui_t *u);
 void ui_statusline_refresh_vcs(ui_t *u);
+void ui_picker_age(int64_t at_ms, char *buf, size_t n); /* pickerAge: now, 5m, 3h, 2d, 1w, 4mo, 2y */
 char *ui_key_hint(const char *key);         /* "shift+tab" -> "⇧⇥" (active symbol preset) */
 char *ui_key_hint_ascii(const char *key);   /* the same in the ascii preset: "Shift+Tab" (setup's keyLabel) */
 char *ui_editor_key_ascii(const char *action);

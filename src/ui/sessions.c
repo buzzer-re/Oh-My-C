@@ -1,6 +1,6 @@
-/* sessions.c - /resume session selector (port of omp overlays/session-selector.ts): fullscreen
- * "Resume Session (current folder)" panel with a search field, two/three-row session blocks
- * (title or first message, dim preview, "date · size · current · ✔ done · fork" metadata), pinned
+/* sessions.c - /resume session selector (port of omp overlays/session-selector.ts, styles/pickers/sessions.ts):
+ * fullscreen "Resume Session (current folder)" panel with a search field, compact session rows (title, badges, age
+ * and size trailing; a search passage under it; project headings in the all-projects scope), pinned
  * sessions first (📌, <agent>/session-pins.json, Alt+K / Alt+Shift+K), Delete/Backspace-on-empty
  * deletes after a "Delete session?" confirmation, F2 renames in a "Rename Session" panel, Tab
  * toggles all projects, Enter resumes, Esc cancels. */
@@ -9,6 +9,8 @@
 
 #include "core/fs.h"
 #include "tui/fuzzy.h"
+
+#include <ctype.h>
 
 #include <math.h>
 #include <strings.h>
@@ -40,6 +42,11 @@ typedef struct {
     strvec_t deleted;  /* paths deleted here: a listing scanned before the delete must not bring them back */
     json_t *renamed;   /* path -> title renamed here: a listing scanned before the rename must not revert them */
     long scroll_start; /* window start kept across renders (edge-triggered scrolling); -1 = seed centered */
+    char *scroll_key;  /* the list the kept window start belongs to (title, query, grouping) */
+    int first_group;   /* the heading kept in view above the window start */
+    strvec_t tokens;   /* the query's search tokens (lowercased, whitespace-split) */
+    char **headings;   /* per `vis` entry: the project heading drawn above it (all projects), NULL = none */
+    size_t nheadings;
 } sess_view_t;
 
 static sess_view_t *g_sess_view; /* the open picker; a full scan finishing after it closed finds no view */
@@ -207,20 +214,6 @@ char *ui_locale_date(const struct tm *tm, const char *locale) {
     return sb_detach(&b);
 }
 
-static char *format_date(int64_t ms) {
-    int64_t diff = now_ms() - ms;
-    int64_t mins = diff / 60000, hours = diff / 3600000, days = diff / 86400000;
-    if (mins < 1) return xstrdup("just now");
-    if (mins < 60) return xasprintf("%lld minute%s ago", (long long)mins, mins != 1 ? "s" : "");
-    if (hours < 24) return xasprintf("%lld hour%s ago", (long long)hours, hours != 1 ? "s" : "");
-    if (days == 1) return xstrdup("1 day ago");
-    if (days < 7) return xasprintf("%lld days ago", (long long)days);
-    time_t t = (time_t)(ms / 1000);
-    struct tm tm;
-    localtime_r(&t, &tm);
-    return ui_locale_date(&tm, ui_system_date_locale());
-}
-
 static char *format_bytes(int64_t n) {
     if (n < 1024) return xasprintf("%lldB", (long long)n);
     if (n < 1024 * 1024) return xasprintf("%.1fKB", n / 1024.0);
@@ -228,21 +221,136 @@ static char *format_bytes(int64_t n) {
     return xasprintf("%.1fGB", n / (1024.0 * 1024 * 1024));
 }
 
+static void headings_free(sess_view_t *v) {
+    for (size_t i = 0; i < v->nheadings; i++) free(v->headings[i]);
+    free(v->headings);
+    v->headings = NULL;
+    v->nheadings = 0;
+}
+
+static char *lower_dup(const char *t) {
+    char *l = xstrdup(t ? t : "");
+    for (char *p = l; *p; p++) *p = (char)tolower((unsigned char)*p);
+    return l;
+}
+
+static bool has_all_tokens(const char *lower, const strvec_t *tokens) {
+    for (size_t i = 0; i < tokens->n; i++)
+        if (!strstr(lower, tokens->v[i])) return false;
+    return true;
+}
+
+static const sess_view_t *g_cmp_view;
+static int cmp_recency(const void *a, const void *b) {
+    int64_t x = g_cmp_view->all.v[*(const size_t *)a].mtime_ms, y = g_cmp_view->all.v[*(const size_t *)b].mtime_ms;
+    return x < y ? 1 : x > y ? -1 : (*(const size_t *)a > *(const size_t *)b) - (*(const size_t *)a < *(const size_t *)b);
+}
+
+/* SessionSearch (omp 96c2c95b6c): literal token matches over the session's text in three recency tiers (exact title,
+ * title, other text), then fuzzy matches of the rest; pinned sessions first; in the all-projects scope the list
+ * nests under project headings, ordered by each project's first hit (projectSections). omc's rows carry no full
+ * message text or prompt-history excerpts, so the text is the id, title, cwd, first message and path. */
 static void sess_refilter(sess_view_t *v) {
     v->vis.n = 0;
+    headings_free(v);
+    strvec_free(&v->tokens);
+    char *lq = lower_dup(v->query);
+    for (char *w = strtok(lq, " \t\r\n"); w; w = strtok(NULL, " \t\r\n")) strvec_push(&v->tokens, w);
+    free(lq);
     size_t n = v->all.n;
-    char **texts = xcalloc(n ? n : 1, sizeof *texts);
-    for (size_t i = 0; i < n; i++)
-        texts[i] = xasprintf("%s %s %s", v->all.v[i].title ? v->all.v[i].title : "",
-                             v->all.v[i].first_message ? v->all.v[i].first_message : "", v->all.v[i].id ? v->all.v[i].id : "");
-    size_t *idx = xmalloc((n ? n : 1) * sizeof *idx);
-    size_t m = tui_fuzzy_rank(v->query ? v->query : "", (const char *const *)texts, n, idx);
-    for (int pass = 0; pass < 2; pass++) /* pinned sessions first, each group in rank order */
-        for (size_t i = 0; i < m; i++)
-            if (is_pinned(v, v->all.v[idx[i]].id) == (pass == 0)) vec_push(&v->vis, idx[i]);
-    free(idx);
-    for (size_t i = 0; i < n; i++) free(texts[i]);
-    free(texts);
+    VEC(size_t) ranked = {0};
+    if (!v->tokens.n) {
+        for (size_t i = 0; i < n; i++) vec_push(&ranked, i);
+    } else {
+        char *phrase = strvec_join(&v->tokens, " ");
+        VEC(size_t) exact = {0}, titles = {0}, literal = {0}, misses = {0};
+        for (size_t i = 0; i < n; i++) {
+            const session_info_t *e = &v->all.v[i];
+            char *t = xasprintf("%s %s %s %s %s", e->id ? e->id : "", e->title ? e->title : "", e->cwd ? e->cwd : "",
+                                e->first_message ? e->first_message : "", e->path ? e->path : "");
+            char *lt = lower_dup(t);
+            free(t);
+            bool lit = has_all_tokens(lt, &v->tokens);
+            free(lt);
+            if (!lit) {
+                vec_push(&misses, i);
+                continue;
+            }
+            char *tt = e->title ? str_trim(e->title) : NULL, *tl = tt && *tt ? lower_dup(tt) : NULL;
+            if (tl) { /* collapse whitespace runs */
+                char *w = tl;
+                bool sp = false;
+                for (char *r = tl; *r; r++) {
+                    if (isspace((unsigned char)*r)) sp = true;
+                    else {
+                        if (sp && w != tl) *w++ = ' ';
+                        sp = false;
+                        *w++ = *r;
+                    }
+                }
+                *w = 0;
+            }
+            if (tl && !strcmp(tl, phrase)) vec_push(&exact, i);
+            else if (tl && has_all_tokens(tl, &v->tokens)) vec_push(&titles, i);
+            else vec_push(&literal, i);
+            free(tt), free(tl);
+        }
+        g_cmp_view = v;
+        if (exact.n) xqsort(exact.v, exact.n, sizeof *exact.v, cmp_recency);
+        if (titles.n) xqsort(titles.v, titles.n, sizeof *titles.v, cmp_recency);
+        if (literal.n) xqsort(literal.v, literal.n, sizeof *literal.v, cmp_recency);
+        for (size_t i = 0; i < exact.n; i++) vec_push(&ranked, exact.v[i]);
+        for (size_t i = 0; i < titles.n; i++) vec_push(&ranked, titles.v[i]);
+        for (size_t i = 0; i < literal.n; i++) vec_push(&ranked, literal.v[i]);
+        /* fuzzy over the misses' title, cwd and first message head (FUZZY_HEAD_CHARS 240) */
+        char **texts = xcalloc(misses.n ? misses.n : 1, sizeof *texts);
+        for (size_t k = 0; k < misses.n; k++) {
+            const session_info_t *e = &v->all.v[misses.v[k]];
+            char *head = xstrndup(e->first_message ? e->first_message : "", 240);
+            texts[k] = xasprintf("%s %s %s", e->title ? e->title : "", e->cwd ? e->cwd : "", head);
+            free(head);
+        }
+        size_t *idx = xmalloc((misses.n ? misses.n : 1) * sizeof *idx);
+        size_t m = misses.n ? tui_fuzzy_rank(v->query, (const char *const *)texts, misses.n, idx) : 0;
+        for (size_t k = 0; k < m; k++) vec_push(&ranked, misses.v[idx[k]]);
+        for (size_t k = 0; k < misses.n; k++) free(texts[k]);
+        free(texts), free(idx), free(phrase);
+        vec_free(&exact);
+        vec_free(&titles);
+        vec_free(&literal);
+        vec_free(&misses);
+    }
+    for (int pass = 0; pass < 2; pass++) /* pinnedFirst, each group in rank order */
+        for (size_t i = 0; i < ranked.n; i++)
+            if (is_pinned(v, v->all.v[ranked.v[i]].id) == (pass == 0)) vec_push(&v->vis, ranked.v[i]);
+    vec_free(&ranked);
+    if (v->all_projects && v->vis.n) { /* projectSections: projects in order of their first hit */
+        size_t vn = v->vis.n;
+        size_t *order = xmalloc(vn * sizeof *order);
+        bool *used = xcalloc(vn, sizeof *used);
+        v->headings = xcalloc(vn, sizeof *v->headings);
+        v->nheadings = vn;
+        size_t k = 0;
+        for (size_t i = 0; i < vn; i++) {
+            if (used[i]) continue;
+            const session_info_t *e = &v->all.v[v->vis.v[i]];
+            char *folder = e->cwd && *e->cwd ? xstrdup(e->cwd) : path_dirname(e->path ? e->path : "");
+            v->headings[k] = path_display(folder, NULL);
+            for (size_t j = i; j < vn; j++) {
+                if (used[j]) continue;
+                const session_info_t *f = &v->all.v[v->vis.v[j]];
+                char *fo = f->cwd && *f->cwd ? xstrdup(f->cwd) : path_dirname(f->path ? f->path : "");
+                if (!strcmp(fo, folder)) {
+                    used[j] = true;
+                    order[k++] = v->vis.v[j];
+                }
+                free(fo);
+            }
+            free(folder);
+        }
+        memcpy(v->vis.v, order, vn * sizeof *order);
+        free(order), free(used);
+    }
     v->sel = 0;
 }
 
@@ -339,6 +447,7 @@ static void *sess_scan_main(void *p) {
 static void sess_load(sess_view_t *v) {
     char *dir = v->all_projects ? NULL : session_dir_for_cwd(v->u->app->cwd);
     v->scroll_start = -1;
+    v->first_group = -1;
     v->gen = ++g_sess_gen;
     session_list_t titled;
     memset(&titled, 0, sizeof titled);
@@ -370,8 +479,176 @@ static void sess_load(sess_view_t *v) {
     sess_refilter(v);
 }
 
-static int block_rows(const session_info_t *s) { return (s->title ? 3 : 2) + 1; }
+/* sessionLabel: the title, else the first message on one line, else the id */
+static char *session_label(const session_info_t *s) {
+    char *tt = s->title ? str_trim(s->title) : NULL;
+    const char *src = tt && *tt ? tt : s->first_message ? s->first_message : "";
+    sb_t b = SB_INIT; /* sanitizeText + flattenLine */
+    bool sp = false;
+    for (const char *p = src; *p; p++) {
+        unsigned char c = (unsigned char)*p;
+        if (isspace(c) || c < 0x20 || c == 0x7f) sp = b.len > 0;
+        else {
+            if (sp) sb_putc(&b, ' ');
+            sp = false;
+            sb_putc(&b, (char)c);
+        }
+    }
+    free(tt);
+    if (!b.len) sb_append(&b, s->id ? s->id : "");
+    return sb_detach(&b);
+}
 
+typedef VEC(int) ranges_t; /* [start, end) byte pairs */
+
+/* tokenHits: every occurrence of every token, sorted and merged */
+static void token_hits(const char *text, const strvec_t *tokens, ranges_t *out) {
+    out->n = 0;
+    char *lower = lower_dup(text);
+    VEC(int) raw = {0};
+    for (size_t t = 0; t < tokens->n; t++) {
+        size_t tl = strlen(tokens->v[t]);
+        if (!tl) continue;
+        for (const char *p = strstr(lower, tokens->v[t]); p; p = strstr(p + tl, tokens->v[t])) {
+            vec_push(&raw, (int)(p - lower));
+            vec_push(&raw, (int)(p - lower + (long)tl));
+        }
+    }
+    for (size_t i = 0; i + 2 < raw.n + 1 && i < raw.n; i += 2) /* insertion sort by start */
+        for (size_t j = i; j >= 2 && raw.v[j] < raw.v[j - 2]; j -= 2) {
+            int s0 = raw.v[j], e0 = raw.v[j + 1];
+            raw.v[j] = raw.v[j - 2], raw.v[j + 1] = raw.v[j - 1];
+            raw.v[j - 2] = s0, raw.v[j - 1] = e0;
+        }
+    for (size_t i = 0; i < raw.n; i += 2) {
+        if (out->n && raw.v[i] <= out->v[out->n - 1]) out->v[out->n - 1] = MAX(out->v[out->n - 1], raw.v[i + 1]);
+        else {
+            vec_push(out, raw.v[i]);
+            vec_push(out, raw.v[i + 1]);
+        }
+    }
+    vec_free(&raw);
+    free(lower);
+}
+
+/* highlightRanges(text, hits, "accent strong") inside a run drawn with `base` (0 = none) */
+static char *highlight(const char *text, const ranges_t *hits, int base) {
+    sb_t b = SB_INIT;
+    size_t len = strlen(text);
+    int pos = 0;
+    for (size_t i = 0; i + 1 < hits->n; i += 2) {
+        int st = hits->v[i], en = MIN(hits->v[i + 1], (int)len);
+        if (st >= (int)len) break;
+        if (st > pos) {
+            char *seg = xstrndup(text + pos, (size_t)(st - pos)), *c = base ? S(base, seg) : xstrdup(seg);
+            sb_append(&b, c);
+            free(seg), free(c);
+        }
+        char *hs = xstrndup(text + MAX(st, pos), (size_t)(en - MAX(st, pos))), *h = S(TUI_TC_ACCENT, hs), *hb = tui_bold(h);
+        sb_append(&b, hb);
+        free(hs), free(h), free(hb);
+        pos = en;
+    }
+    if (pos < (int)len) {
+        char *c = base ? S(base, text + pos) : xstrdup(text + pos);
+        sb_append(&b, c);
+        free(c);
+    }
+    return sb_detach(&b);
+}
+
+/* mark: narrow sheets still show the hit that explains a result, even when its context gets cut */
+static char *mark(const char *text, int room, const ranges_t *hits, int base) {
+    char *marked = highlight(text, hits, base);
+    if (!hits->n || room < 2) {
+        char *r = tui_truncate_to_width(marked, room, "\xe2\x80\xa6");
+        free(marked);
+        return r;
+    }
+    int st = tui_visible_width_n(text, (size_t)hits->v[0]), hw = tui_visible_width_n(text + hits->v[0], (size_t)(hits->v[1] - hits->v[0]));
+    if (st + hw >= room) {
+        int context = MIN(room / 4, MAX(0, room - hw - 1));
+        int from = MAX(0, st - context);
+        if (from > 0) {
+            char *sl = tui_slice_cols(marked, from, room - 1), *r = xasprintf("\xe2\x80\xa6%s", sl);
+            free(sl), free(marked);
+            return r;
+        }
+    }
+    char *r = tui_truncate_to_width(marked, room, "\xe2\x80\xa6");
+    free(marked);
+    return r;
+}
+
+/* the row's matching passage while searching (passageFor): the first message around the first literal hit, unless it
+ * repeats the label; NULL when none */
+static char *passage_for(const sess_view_t *v, const session_info_t *s, const char *label, ranges_t *hits) {
+    hits->n = 0;
+    const char *q = v->query ? v->query : "";
+    if (!v->tokens.n || (strlen(q) == 1 && (unsigned char)q[0] < 0x80) || !s->first_message) return NULL;
+    const char *src = s->first_message;
+    char *lower = lower_dup(src);
+    long hs = -1, he = 0;
+    for (size_t t = 0; t < v->tokens.n; t++) {
+        const char *at = strstr(lower, v->tokens.v[t]);
+        if (at && (hs < 0 || at - lower < hs)) hs = at - lower, he = hs + (long)strlen(v->tokens.v[t]);
+    }
+    free(lower);
+    if (hs < 0) return NULL;
+    sb_t b = SB_INIT;
+    size_t slen = strlen(src);
+    size_t from = 0, to = slen;
+    if (utf8_strlen(src) > 110) { /* excerptAround(source, hit, 20) */
+        from = hs > 20 ? (size_t)hs - 20 : 0;
+        to = MIN(slen, (size_t)MIN(he, hs + 100) + 100);
+        while (from > 0 && ((unsigned char)src[from] & 0xC0) == 0x80) from--;
+        while (to < slen && ((unsigned char)src[to] & 0xC0) == 0x80) to++;
+    }
+    bool sp = false;
+    if (from > 0) sb_append(&b, "\xe2\x80\xa6");
+    size_t lead = b.len;
+    for (size_t i = from; i < to; i++) {
+        unsigned char c = (unsigned char)src[i];
+        if (isspace(c) || c < 0x20 || c == 0x7f) sp = b.len > lead;
+        else {
+            if (sp) sb_putc(&b, ' ');
+            sp = false;
+            sb_putc(&b, (char)c);
+        }
+    }
+    if (to < slen) sb_append(&b, "\xe2\x80\xa6");
+    char *text = sb_detach(&b);
+    if (!strcmp(text, label)) {
+        free(text);
+        return NULL;
+    }
+    token_hits(text, &v->tokens, hits);
+    return text;
+}
+
+typedef struct {
+    char *label, *detail;
+    ranges_t title_hits, detail_hits;
+} srow_t;
+
+static void srow_free(srow_t *r) {
+    free(r->label), free(r->detail);
+    vec_free(&r->title_hits);
+    vec_free(&r->detail_hits);
+}
+
+static void srow_make(const sess_view_t *v, size_t i, srow_t *r) {
+    memset(r, 0, sizeof *r);
+    const session_info_t *s = &v->all.v[v->vis.v[i]];
+    r->label = session_label(s);
+    token_hits(r->label, &v->tokens, &r->title_hits);
+    r->detail = passage_for(v, s, r->label, &r->detail_hits);
+}
+
+static const char *heading_at(const sess_view_t *v, size_t i) { return i < v->nheadings ? v->headings[i] : NULL; }
+
+/* listRows of styles/pickers/sessions.ts (omp 96c2c95b6c): compact titles with a trailing age and size, an optional
+ * search passage, and in the all-projects scope the rows nest under their folder headings */
 static void sess_list_lines(sess_view_t *v, int width, int budget, strvec_t *out) {
     /* after a delete omp's search Input loses the terminal cursor and paints its own cell */
     char *in = v->fake_cursor ? xasprintf("> %s\x1b[7m \x1b[27m", v->query ? v->query : "")
@@ -380,8 +657,8 @@ static void sess_list_lines(sess_view_t *v, int width, int budget, strvec_t *out
     strvec_push(out, "");
     if (!v->vis.n) {
         char *m;
-        if (v->all_projects) {
-            m = S(TUI_TC_MUTED, "No sessions found");
+        if ((v->query && *v->query) || v->all_projects) {
+            m = S(TUI_TC_MUTED, "No matching sessions");
         } else {
             char *k = ui_key_hint("tab");
             char *t = xasprintf("No sessions in current folder. Press %s to view all.", k);
@@ -394,131 +671,128 @@ static void sess_list_lines(sess_view_t *v, int width, int budget, strvec_t *out
         return;
     }
     size_t n = v->vis.n;
-    /* window by actual block height around the selection (getMenuWindow) */
-    int total = 0;
-    for (size_t i = 0; i < n; i++) total += block_rows(&v->all.v[v->vis.v[i]]);
     budget = MAX(1, budget);
-    size_t start = v->sel, end = v->sel + 1;
-    int used = block_rows(&v->all.v[v->vis.v[v->sel]]);
-    if (v->scroll_start >= 0) { /* "nearest": keep the window until the selection moves past its edge */
-        start = MIN((size_t)v->scroll_start, v->sel);
-        used = 0;
-        for (size_t i = start; i <= v->sel; i++) used += block_rows(&v->all.v[v->vis.v[i]]);
-        while (used > budget && start < v->sel) used -= block_rows(&v->all.v[v->vis.v[start++]]);
-    } else { /* "center" */
-        int before = 0, target = MAX(0, budget - MIN(used, budget)) / 2;
-        while (start > 0 && before + block_rows(&v->all.v[v->vis.v[start - 1]]) <= target) before += block_rows(&v->all.v[v->vis.v[--start]]);
-        used += before;
-    }
-    while (end < n && used + block_rows(&v->all.v[v->vis.v[end]]) <= budget) used += block_rows(&v->all.v[v->vis.v[end++]]);
-    while (start > 0 && used + block_rows(&v->all.v[v->vis.v[start - 1]]) <= budget) used += block_rows(&v->all.v[v->vis.v[--start]]);
+    bool groups = v->all_projects && budget >= 2;
+    bool details = budget >= (groups ? 3 : 2);
+    srow_t *rows_cache = xcalloc(n, sizeof *rows_cache);
+    bool *made = xcalloc(n, sizeof *made);
+#define AT(i) (made[i] ? &rows_cache[i] : (srow_make(v, (i), &rows_cache[i]), made[i] = true, &rows_cache[i]))
+#define HEIGHT(i) (1 + (details && AT(i)->detail ? 1 : 0) + (groups && heading_at(v, (i)) ? 1 : 0))
+#define STICKY(i) (groups && !heading_at(v, (i)) ? 1 : 0)
+    /* sessionWindow: whole sessions around the selection; a fresh list centres it, later the window moves only as far
+     * as the selection needs */
+    char *key = xasprintf("%d\x1f%s\x1f%d", v->all_projects, v->query ? v->query : "", groups);
+    bool keep = v->scroll_key && !strcmp(v->scroll_key, key) && v->scroll_start >= 0;
+    size_t sel = v->sel, start = sel, end = sel + 1;
+    int used = HEIGHT(sel);
+    size_t stop = keep ? MIN((size_t)v->scroll_start, sel) : 0;
+    int limit = keep ? budget : (budget + used + STICKY(start)) / 2;
+    while (start > stop && used + HEIGHT(start - 1) + STICKY(start - 1) <= limit) used += HEIGHT(start - 1), start--;
+    while (end < n && used + HEIGHT(end) + STICKY(start) <= budget) used += HEIGHT(end), end++;
+    while (start > 0 && used + HEIGHT(start - 1) + STICKY(start - 1) <= budget) used += HEIGHT(start - 1), start--;
+    /* keep the project name in view when its first sessions scroll off */
+    size_t first_group = start;
+    if (groups)
+        while (first_group > 0 && !heading_at(v, first_group)) {
+            if (keep && v->first_group >= 0 && first_group >= (size_t)v->first_group && first_group <= (size_t)v->scroll_start) {
+                first_group = (size_t)v->first_group;
+                break;
+            }
+            first_group--;
+        }
     v->scroll_start = (long)start;
-    int offset = 0;
-    for (size_t i = 0; i < start; i++) offset += block_rows(&v->all.v[v->vis.v[i]]);
-    int total_rows = total - 1;
-    bool bar = total_rows > budget;
-    int rw = MAX(1, width - (bar ? 1 : 0));
+    v->first_group = (int)first_group;
+    free(v->scroll_key);
+    v->scroll_key = key;
+    bool overflow = start > 0 || end < n;
+    int rw = MAX(0, width - (overflow ? 1 : 0));
+    const char *indent = groups ? "  " : "";
+    int gutter = (int)strlen(indent) + 2;
     const char *cur_path = v->u->app->session ? v->u->app->session->file : NULL;
     strvec_t rows = {0};
-    const char *dotsym = tui_sym("sep.dot");
-    char *dot = S(TUI_TC_DIM, dotsym && *dotsym ? dotsym : "\xc2\xb7");
     for (size_t i = start; i < end; i++) {
-        const session_info_t *s = &v->all.v[v->vis.v[i]];
-        bool selected = i == v->sel;
-        char *cursym = xasprintf("%s ", tui_sym("nav.cursor"));
-        int cw = tui_visible_width(cursym);
-        char *cursor = selected ? S(TUI_TC_ACCENT, cursym) : xasprintf("%*s", cw, "");
-        char *msg = xstrdup(s->first_message ? s->first_message : "");
-        for (char *q = msg; *q; q++)
-            if (*q == '\n') *q = ' ';
-        char *m2 = str_trim(msg);
-        free(msg);
-        int maxw = rw - cw;
-        const char *head = s->title ? s->title : m2;
-        bool pinned = is_pinned(v, s->id);
-        char *pin = pinned ? S(TUI_TC_ACCENT, tui_sym("icon.pin")) : NULL;
-        char *pinp = pin ? xasprintf("%s ", pin) : xstrdup("");
-        int pinw = pinned ? tui_visible_width(tui_sym("icon.pin")) + 1 : 0;
-        char *t = tui_truncate_to_width(head, MAX(0, maxw - pinw), NULL);
-        char *tb = selected ? tui_bold(t) : xstrdup(t);
-        strvec_push_own(&rows, xasprintf("%s%s%s", cursor, pinp, tb));
-        free(pin);
-        free(pinp);
-        if (s->title) {
-            char *pv = tui_truncate_to_width(m2, MAX(0, maxw), NULL);
-            char *pd = S(TUI_TC_DIM, pv);
-            strvec_push_own(&rows, xasprintf("  %s", pd));
-            free(pv);
-            free(pd);
+        const char *group = groups ? heading_at(v, i == start ? first_group : i) : NULL;
+        if (group) {
+            char *g = tui_truncate_to_width(group, rw, "\xe2\x80\xa6"), *gm = S(TUI_TC_MUTED, g), *gb = tui_bold(gm);
+            strvec_push_own(&rows, gb);
+            free(g), free(gm);
         }
-        struct stat st;
-        int64_t size = s->path && stat(s->path, &st) == 0 ? (int64_t)st.st_size : 0;
-        char *date = format_date(s->mtime_ms), *bytes = format_bytes(size);
-        char *dd = S(TUI_TC_DIM, date), *bd = S(TUI_TC_DIM, bytes);
-        sb_t meta = SB_INIT;
-        sb_appendf(&meta, "  %s %s %s", dd, dot, bd);
+        const session_info_t *s = &v->all.v[v->vis.v[i]];
+        srow_t *r = AT(i);
+        char *cursym = xasprintf("%s ", tui_sym("nav.cursor"));
+        char *lead = i == sel ? S(TUI_TC_ACCENT, cursym) : xstrdup("  ");
+        free(cursym);
+        char *pinc = is_pinned(v, s->id) ? S(TUI_TC_ACCENT, tui_sym("icon.pin")) : NULL;
+        char *pin = pinc ? xasprintf("%s ", pinc) : xstrdup("");
+        free(pinc);
+        sb_t badges = SB_INIT;
         if (cur_path && s->path && !strcmp(cur_path, s->path)) {
             char *c = S(TUI_TC_ACCENT, "current");
-            sb_appendf(&meta, " %s %s", dot, c);
+            sb_appendf(&badges, " %s", c);
             free(c);
+        }
+        if (v->forked[v->vis.v[i]]) {
+            char *t2 = xasprintf("%s fork", tui_sym("icon.branch")), *c = S(TUI_TC_DIM, t2);
+            sb_appendf(&badges, " %s", c);
+            free(c), free(t2);
         }
         static const struct {
             int slot;
             const char *sym, *label;
         } STATUS[] = {{0, NULL, NULL},
-                      {TUI_TC_SUCCESS, "status.success", "done"},
+                      {0, NULL, NULL}, /* a finished session shows no status */
                       {TUI_TC_WARNING, "status.warning", "interrupted"},
                       {TUI_TC_MUTED, "status.aborted", "aborted"},
                       {TUI_TC_ERROR, "status.error", "error"},
                       {TUI_TC_ACCENT, "status.pending", "pending"}};
         int stv = v->status[v->vis.v[i]];
-        if (stv > ST_UNKNOWN) {
+        if (stv > ST_COMPLETE) {
             char *t2 = xasprintf("%s %s", tui_sym(STATUS[stv].sym), STATUS[stv].label), *c = S(STATUS[stv].slot, t2);
-            sb_appendf(&meta, " %s %s", dot, c);
-            free(c);
-            free(t2);
+            sb_appendf(&badges, " %s", c);
+            free(c), free(t2);
         }
-        if (v->forked[v->vis.v[i]]) {
-            char *t2 = xasprintf("%s fork", tui_sym("icon.branch")), *c = S(TUI_TC_DIM, t2);
-            sb_appendf(&meta, " %s %s", dot, c);
-            free(c);
-            free(t2);
+        struct stat st;
+        int64_t size = s->path && stat(s->path, &st) == 0 ? (int64_t)st.st_size : 0;
+        char age[16];
+        ui_picker_age(s->mtime_ms, age, sizeof age);
+        char *bytes = format_bytes(size), *meta = xasprintf("%s  %s", age, bytes);
+        const char *trail = tui_visible_width(meta) + gutter + 8 <= rw ? meta : bytes;
+        bool facts = tui_visible_width(trail) + gutter + 4 <= rw;
+        int main_w = rw - (facts ? tui_visible_width(trail) + 1 : 0);
+        int title_w = MAX(4, main_w - gutter - tui_visible_width(pin) - tui_visible_width(sb_cstr(&badges)));
+        char *tm = mark(r->label, title_w, &r->title_hits, 0), *title = tui_bold(tm);
+        char *main_row = xasprintf("%s%s%s%s%s", indent, lead, pin, title, sb_cstr(&badges));
+        if (facts) {
+            char *tr = tui_truncate_to_width(main_row, main_w, ""), *pad = tui_pad_to_width(tr, main_w), *dt = S(TUI_TC_DIM, trail);
+            strvec_push_own(&rows, xasprintf("%s %s", pad, dt));
+            free(tr), free(pad), free(dt);
+        } else strvec_push_own(&rows, tui_truncate_to_width(main_row, rw, "\xe2\x80\xa6"));
+        if (details && r->detail) {
+            char *d = mark(r->detail, rw - gutter, &r->detail_hits, TUI_TC_DIM);
+            strvec_push_own(&rows, xasprintf("%s  %s", indent, d));
+            free(d);
         }
-        if (v->all_projects && s->cwd) {
-            char *pd = path_display(s->cwd, NULL);
-            char *ps = S(TUI_TC_DIM, pd);
-            sb_appendf(&meta, " %s %s", dot, ps);
-            free(ps);
-            free(pd);
-        }
-        strvec_push_own(&rows, tui_truncate_to_width(sb_cstr(&meta), rw, NULL));
-        sb_free(&meta);
-        if (i + 1 < end) strvec_push(&rows, "");
-        free(dd);
-        free(bd);
-        free(date);
-        free(bytes);
-        free(t);
-        free(tb);
-        free(m2);
-        free(cursor);
-        free(cursym);
+        free(tm), free(title), free(main_row), free(meta), free(bytes), free(lead), free(pin);
+        sb_free(&badges);
     }
-    free(dot);
-    int h = (int)rows.n;
-    int ts = 0, te = h;
-    if (bar) {
-        int size = MAX(1, MIN((h * h) / total_rows, h)), maxoff = MAX(0, total_rows - h);
-        ts = maxoff ? (int)lround((double)MIN(offset, maxoff) / maxoff * (h - size)) : 0;
-        te = ts + size;
+    for (size_t i = 0; i < n; i++)
+        if (made[i]) srow_free(&rows_cache[i]);
+    free(rows_cache), free(made);
+#undef AT
+#undef HEIGHT
+#undef STICKY
+    if (!overflow) {
+        for (size_t r = 0; r < rows.n; r++) strvec_push(out, rows.v[r]);
+        strvec_free(&rows);
+        return;
     }
+    /* scrollColumn: a thumb proportional to the visible session count */
+    int h = (int)rows.n, shown = (int)(end - start);
+    int size = MAX(1, (h * shown) / (int)n), travel = h - size;
+    int top = (int)lround((double)start / (double)(n - (size_t)shown) * travel);
     for (int r = 0; r < h; r++) {
-        if (!bar) {
-            strvec_push(out, rows.v[r]);
-            continue;
-        }
         char *fit = ui_fit_line(rows.v[r], rw);
-        bool thumb = r >= ts && r < te;
+        bool thumb = r >= top && r < top + size;
         char *b = S(thumb ? TUI_TC_ACCENT : TUI_TC_MUTED, thumb ? "\xe2\x96\x88" : "\xe2\x94\x82");
         strvec_push_own(out, xasprintf("%s%s", fit, b));
         free(fit);
@@ -866,6 +1140,9 @@ static void sess_destroy(tui_component_t *c) {
     free(v->error);
     vec_free(&v->vis);
     free(v->query);
+    headings_free(v);
+    strvec_free(&v->tokens);
+    free(v->scroll_key);
     free(v);
 }
 

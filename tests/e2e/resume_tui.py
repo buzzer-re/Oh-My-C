@@ -285,7 +285,10 @@ if not wait_for("Picker Titled Row"):
     fail("titled row", plain()[-600:])
 if not wait_for("say:picker-untitled-prompt"):
     fail("untitled row after the full scan", plain()[-600:])
+# compact rows (omp 96c2c95b6c): a titled row shows its title alone; its prompt comes back as the matching passage
+# when a search finds it there
+os.write(fd, b"named")
 if not wait_for("say:picker-named-prompt"):
-    fail("titled row's prompt after the full scan", plain()[-600:])
+    fail("titled row's passage while searching", plain()[-600:])
 stop()
 print("resume tui ok")
