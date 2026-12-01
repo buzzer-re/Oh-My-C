@@ -804,6 +804,9 @@ static int resize_in_place_override(void) {
 static bool resize_repaints_in_place(void) {
     int o = resize_in_place_override();
     if (o >= 0) return o == 1;
+    /* Herdr: an alt-screen switch toggles its scrollbar gutter, changing the pane width by one column and looping
+     * resize -> ?1049h/l -> SIGWINCH (omp 6c4ac09bd7) */
+    if (tui_inside_herdr()) return true;
     if (tui_inside_multiplexer()) return false;
     return str_ieq(env_get("TERM_PROGRAM"), "warpterminal");
 }

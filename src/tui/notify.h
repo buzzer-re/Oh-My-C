@@ -37,6 +37,7 @@ tui_notify_proto_t tui_terminal_notify_protocol(const char *terminal_id);
 /* a multiplexer owns the screen grid (isInsideTerminalMultiplexer) */
 bool tui_inside_multiplexer(void);
 bool tui_inside_tmux(void);
+bool tui_inside_herdr(void); /* a Herdr pane (HERDR_ENV / HERDR_*_ID) */
 
 /* \x1bPtmux;<payload, ESC doubled>\x1b\\ (owned) */
 char *tui_wrap_tmux_passthrough(const char *payload);

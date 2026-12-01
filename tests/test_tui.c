@@ -52,6 +52,15 @@ static void key_id_of(const char *bytes, char *buf, size_t cap) {
 
 static void test_keys(void) {
     char id[64];
+    { /* a bare `$` ends the rxvt key: the next key is its own */
+        tui_key_t k[4];
+        size_t n = tui_keys_decode_all("\x1b[3$x", 5, k, 4);
+        char a[32] = "", b[32] = "";
+        if (n >= 1) tui_key_id(&k[0], a, sizeof a);
+        if (n >= 2) tui_key_id(&k[1], b, sizeof b);
+        CHECK(n == 2 && !strcmp(a, "shift+delete") && !strcmp(b, "x"));
+        for (size_t i = 0; i < n; i++) tui_key_free(&k[i]);
+    }
     struct {
         const char *in, *id;
     } cases[] = {
@@ -69,6 +78,10 @@ static void test_keys(void) {
         {"\x1b[1;3D", "alt+left"},
         {"\x1b[3~", "delete"},
         {"\x1b[3;5~", "ctrl+delete"},
+        {"\x1b[2$", "shift+insert"}, /* rxvt suffixes end at the `$` (omp 585ea46c13) */
+        {"\x1b[7$", "shift+home"},
+        {"\x1b[8^", "ctrl+end"},
+        {"\x1b[a", "shift+up"},
         {"\x1b[5~", "pageup"},
         {"\x1b[6~", "pagedown"},
         {"\x1b[H", "home"},

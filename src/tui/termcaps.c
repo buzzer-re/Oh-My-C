@@ -167,7 +167,10 @@ tui_img_proto_t tui_resolve_image_protocol(const char *id, bool is_tty) {
     }
     if (p != TUI_IMG_NONE && env_get("PASEO_TERMINAL_ID")) return TUI_IMG_NONE; /* isPaseoEmbedder */
     if (p != TUI_IMG_NONE && herdr_inside()) return TUI_IMG_NONE;             /* imagesRequireOverride */
-    if (p == TUI_IMG_KITTY && env_get("TMUX") && !tmux_allows_passthrough()) return TUI_IMG_NONE;
+    /* through tmux a direct Kitty placement lands at tmux's outer cursor, not the pane's; only Unicode placeholders
+     * stay in place (omp 45ce9c2ddd) */
+    if (p == TUI_IMG_KITTY && env_get("TMUX") && (!tmux_allows_passthrough() || !tui_kitty_placeholders_detect(id)))
+        return TUI_IMG_NONE;
     return p;
 }
 
@@ -197,7 +200,8 @@ bool tui_kitty_placeholders_detect(const char *id) {
         if (kitty) return true;
     }
     if (herdr_inside()) return false;
-    return str_eq(id, "kitty") || str_eq(id, "ghostty") || str_eq(id, "monstar") || str_eq(id, "otty") || str_eq(id, "rio");
+    return str_eq(id, "kitty") || str_eq(id, "ghostty") || str_eq(id, "monstar") || str_eq(id, "otty") || str_eq(id, "rio") ||
+           str_eq(id, "tern") || str_eq(id, "rex");
 }
 
 bool tui_kitty_placeholders(void) {
