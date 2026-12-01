@@ -1480,7 +1480,7 @@ static json_t *help_topics(agent_t *agent, const char *name, char **err) {
 static void help_resolve(agent_t *agent, const char *url, tool_result_t *out) {
     char *tool = NULL, *topic = NULL, *err = NULL;
     if (!parse_help_url(url, &tool, &topic)) {
-        tool_result_error(out, "Invalid help:// URL: %s. Use help://<tool>/<topic>.", url);
+        tool_result_error(out, "Invalid help:// URL: %s. Use help://<tool-name>/<topic>.", url);
         return;
     }
     if (!tool) {
