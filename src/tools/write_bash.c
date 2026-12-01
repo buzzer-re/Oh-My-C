@@ -290,7 +290,13 @@ static int64_t read_projection_payload_length(const char *content) {
  * were stripped. */
 static char *read_projection_refusal(const char *display, const char *raw_content, const char *current, const char *write_content) {
     int64_t raw_payload = read_projection_payload_length(raw_content);
-    if (raw_payload < 0 || !current) return NULL;
+    if (raw_payload < 0) return NULL;
+    /* no source to discard, but the new file would be a silently incomplete copy ending in the notice (omp 4719ce36c0) */
+    if (!current)
+        return xasprintf("Refusing to create '%s' from an incomplete read projection: the content ends with an omp read truncation notice, "
+                         "so the new file would be missing the omitted content and contain the notice. Re-read the omitted ranges and "
+                         "write the complete file.",
+                         display);
     /* A column-cap notice proves the page lossy at any length: a cut line ends in `…` in place of its tail, and a line one
      * column past the cap renders exactly as long as its source. So does a truncation notice carrying the column clause,
      * whose line-number prefixes pad the payload. */
@@ -548,7 +554,7 @@ static int write_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args
     char *err = NULL;
     size_t n = strlen(content);
     if (ends_with_read_projection_notice(raw_content)) {
-        /* not shorter than the resource a read projected; a missing target has no source to discard, as for a new disk file */
+        /* not shorter than the resource a read projected; a missing target would be an incomplete copy, as a new disk file */
         char *current = NULL;
         size_t clen = 0;
         bool is_dir = false, missing = false;
