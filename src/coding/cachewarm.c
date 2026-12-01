@@ -18,7 +18,7 @@
 /* billed output tokens a replay is priced at before the session observed one for the model */
 #define REPLAY_OUTPUT_PRIOR_TOKENS 512
 #define BRIDGE_COMPACTION_LEAD_MS 60000 /* a bridge compaction is decided this long before its entry expires */
-#define BRIDGE_FALLBACK_MARGIN_MS 10000 /* a refresh replacing an unaccepted bridge must go out this long before expiry */
+#define CACHE_WARMING_EXPIRY_MARGIN_MS 10000 /* minimum remaining cache lifetime for a warming decision to act */
 #define BRIDGE_IN_PROGRESS_REASON "bridge compaction in progress"
 
 /* CacheWarmingDecision: a priced warming decision */
@@ -133,8 +133,8 @@ static int64_t wall_ms(void) {
 /* ---------- pure helpers ---------- */
 
 int64_t cachewarm_delay_ms(int64_t ttl_ms) {
-    if (ttl_ms <= 10000) return -1;
-    return MAX((int64_t)1, (int64_t)floor(MIN(ttl_ms * 0.9, (double)(ttl_ms - 10000))));
+    if (ttl_ms <= CACHE_WARMING_EXPIRY_MARGIN_MS) return -1;
+    return MAX((int64_t)1, (int64_t)floor(MIN(ttl_ms * 0.9, (double)(ttl_ms - CACHE_WARMING_EXPIRY_MARGIN_MS))));
 }
 
 static bool supports_long(const ai_model_t *m) {
@@ -810,6 +810,12 @@ static bool validate_locked(cache_warmer_t *w, uint64_t gen) {
         if (!run_live(w, r, gen)) return false;
         if (!current) reason = "conversation context changed";
     }
+    /* a late decision or retry never acts on an entry about to expire (omp 7e274bb8a0) */
+    if (!reason) {
+        int64_t exp = expires_at(w, r);
+        if (exp < 0) reason = "cache lifetime unavailable";
+        else if (wall_ms() > exp - CACHE_WARMING_EXPIRY_MARGIN_MS) reason = "cache expiry safety margin reached";
+    }
     if (reason) {
         stop_locked(w, reason, NULL);
         return false;
@@ -931,8 +937,7 @@ static void bridge_locked(cache_warmer_t *w, const decision_t *d) {
     r->bridge_failed = true;
     if (outcome == CMP_BRIDGE_FAILED_UNACCEPTED && validate_locked(w, gen)) {
         const char *method = rent_method(w, r);
-        int64_t exp = expires_at(w, r);
-        if (method && exp >= 0 && wall_ms() <= exp - BRIDGE_FALLBACK_MARGIN_MS) {
+        if (method) {
             refresh_send_locked(w, method);
             return;
         }
