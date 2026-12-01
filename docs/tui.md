@@ -358,6 +358,8 @@ without Kitty Unicode placeholders), video contact-sheet attachments, chip hyper
   submission's time and cwd, newest first; a query keeps rows matching every whitespace-delimited term, either as one
   phrase of the term's letter/digit runs (adjacent words, the last a prefix: `git-commit` finds `git commit`) or
   literally as a case-insensitive substring (`a/b` needs `a/b`), at most 100. Enter puts the prompt in the composer, Esc cancels.
+  It does not open while a dialog (hook editor, select, ask dialog) holds the composer's place; over the docked ask
+  form it does. The ask and form dialogs pass Ctrl+T, Ctrl+G (outside their own prompt), Alt+L and Ctrl+Shift+O on.
 - **Large pastes (`ui/attach.c`)**: a marker-sized paste (> 10 lines or > 1000 chars) in the composer becomes a
   text-attachment chip `📄 #N` (`tui_editor_insert_text_attachment`, numbered per draft, palette offset 2)
   whose card in the attachment band shows the first 4 rows x 12 cells and `+N lines` / `N chars`; it expands
