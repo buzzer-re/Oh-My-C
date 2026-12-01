@@ -163,7 +163,6 @@ struct tui {
     int dock;         /* this frame's first dock row (tui_mark_dock), -1: none */
     bool at_bottom;   /* a frame of this display at this size reached the screen's last row */
     bool keep_dock;   /* the pending full render is a replay that keeps a bottom dock (omp preserveDock) */
-    bool dock_pin;    /* the dock stays on the last row: blank rows above it while the frame is short */
     bool have_frame;
     /* fullscreen pages on the alternate screen (tui_alt_screen): the normal screen's renderer state is
      * parked meanwhile and restored on exit, so leaving repaints nothing (the terminal restores it) */
@@ -1217,17 +1216,20 @@ static void do_render(tui_t *t) {
      * (omp c1b4efa086, f70a1973ef) */
     bool size_same = width == t->prev_width && height == t->prev_height;
     if (!t->alt && !borrowed && t->have_frame && !t->overlays.n) {
-        if (t->full_pending && !size_same) t->dock_pin = t->at_bottom; /* a settled resize rebuild */
-        else if (t->full_pending && t->keep_dock) t->dock_pin = t->at_bottom;
-        else if (t->full_pending) t->dock_pin = t->at_bottom = false; /* a display reset: a fresh viewport */
-        else if (!size_same) t->dock_pin = false;                      /* other resizes keep their placement */
-        if (t->dock_pin && t->dock >= 0 && t->dock <= (int)lines.n && (int)lines.n < height) {
-            size_t add = (size_t)height - lines.n, at = (size_t)t->dock, old_n = lines.n;
+        /* rows the screen holds of this frame from its commit point: after a replay (cleared screen) all of them */
+        int live = -1;
+        if (t->full_pending && (!size_same || t->keep_dock)) live = (int)lines.n; /* a resize rebuild / dock replay */
+        else if (t->full_pending) t->at_bottom = false; /* a display reset: a fresh viewport */
+        else if (size_same) live = (int)lines.n - MAX(0, t->committed);
+        /* once the viewport reached the screen bottom it keeps its height there when its content shrinks: blank rows
+         * between the transcript and the dock, never rows pulled back out of scrollback (omp's pinned viewport) */
+        if (live >= 0 && t->at_bottom && t->dock >= 0 && t->dock <= (int)lines.n && live < height) {
+            size_t add = (size_t)(height - live), at = (size_t)t->dock, old_n = lines.n;
             for (size_t i = 0; i < add; i++) vec_push(&lines, (char *)NULL);
             memmove(lines.v + at + add, lines.v + at, (old_n - at) * sizeof *lines.v);
             for (size_t i = 0; i < add; i++) lines.v[at + i] = xstrdup("");
             if (t->hold != INT_MAX && (size_t)t->hold >= at) t->hold += (int)add;
-        } else if ((int)lines.n >= height) t->dock_pin = false;
+        }
     }
     t->keep_dock = false;
     cursor_pos_t cp = extract_cursor(&lines, height);

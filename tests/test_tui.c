@@ -1433,9 +1433,24 @@ static void test_renderer_keep_dock(void) {
     char *r3 = vt_row(v.screen[3]);
     CHECK(str_eq(last, "dock") && str_eq(r3, "row 3"));
     free(last), free(r3);
+    /* a viewport at the bottom whose content shrinks keeps the dock there with blank rows: no scrolled-off row is
+     * pulled back on screen, so none reaches scrollback twice */
+    for (int i = 3; i < 15; i++) rows[i]->base.hidden = false;
+    vt_render(&v, t, pfd[0]);
+    size_t sb = v.scrollback.n;
+    for (int i = 10; i < 15; i++) rows[i]->base.hidden = true;
+    vt_render(&v, t, pfd[0]);
+    last = vt_row(v.screen[VT_ROWS - 1]);
+    CHECK(str_eq(last, "dock"));
+    free(last);
+    for (int i = 10; i < 15; i++) rows[i]->base.hidden = false;
+    vt_render(&v, t, pfd[0]);
+    for (size_t i = 1; i < v.scrollback.n; i++) CHECK(!str_eq(v.scrollback.v[i], v.scrollback.v[i - 1]) || !*v.scrollback.v[i]);
+    CHECK(v.scrollback.n >= sb);
+    for (int i = 3; i < 15; i++) rows[i]->base.hidden = true;
     tui_request_full_render(t); /* a display reset: fresh viewport */
     vt_render(&v, t, pfd[0]);
-    char *r4 = vt_row(v.screen[4]);
+    char *r4 = vt_row(v.screen[3]);
     CHECK(str_eq(r4, "dock"));
     free(r4);
     tui_free(t);
