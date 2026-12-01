@@ -2118,8 +2118,32 @@ static void test_markdown_look(void) {
     tui_md_set_code_frame(false);
 }
 
+/* tui.imeSafeCursor with the hardware cursor: the box's last input row draws nothing right of its text and its bottom
+ * border takes its own row (omp 4747228cdd) */
+static void test_ime_safe_box(void) {
+    tui_editor_t *ed = tui_editor_new();
+    tui_editor_set_composer(ed, "box");
+    tui_editor_set_text(ed, "hello");
+    ed->use_terminal_cursor = true;
+    strvec_t a = {0}, b = {0};
+    tui_component_render(&ed->base, 40, &a);
+    ed->ime_safe_cursor = true;
+    tui_component_render(&ed->base, 40, &b);
+    CHECK(b.n == a.n + 1);
+    if (b.n >= 2 && b.n == a.n + 1) {
+        char *last = tui_strip_ansi(b.v[b.n - 1]), *text = tui_strip_ansi(b.v[b.n - 2]);
+        CHECK(str_starts(last, "\xe2\x95\xb0\xe2\x94\x80") && tui_visible_width(last) == 40);
+        char *t = str_trim(text);
+        CHECK(str_ends(t, "hello"));
+        free(t), free(last), free(text);
+    }
+    strvec_free(&a), strvec_free(&b);
+    tui_component_destroy(&ed->base);
+}
+
 int main(void) {
     test_markdown_look();
+    test_ime_safe_box();
     test_agent_colors();
     test_cooked_enter();
     test_pending_bullet();

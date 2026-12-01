@@ -1780,6 +1780,11 @@ static void apply_change(settings_view_t *v, const char *path) {
         tui_md_set_colorful(get_bool(path, true));
         ui_chat_rebuild(u);
     }
+    if (!strcmp(path, "tui.imeSafeCursor") || !strcmp(path, "showHardwareCursor")) {
+        u->editor->ime_safe_cursor = get_bool("tui.imeSafeCursor", false);
+        u->editor->use_terminal_cursor = get_bool("showHardwareCursor", true);
+        tui_set_show_hardware_cursor(u->tui, u->editor->use_terminal_cursor);
+    }
     if (!strcmp(path, "tui.showLinkUrl") || !strcmp(path, "tui.codeFrame")) { /* setMarkdownLook: every surface repaints */
         tui_md_set_link_urls(get_bool("tui.showLinkUrl", true));
         tui_md_set_code_frame(get_bool("tui.codeFrame", false));

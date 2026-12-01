@@ -1863,6 +1863,10 @@ static void composer_render(tui_editor_t *ed, int width, strvec_t *out) {
                                 .gutter = gutter,
                                 .is_last_row = vi == ed->scroll + vis - 1,
                                 .cursor_overflow = overflow};
+        /* the IME-safe layout: the last row of a side-bordered shape draws nothing right of its text (the box moves
+         * its bottom border to its own row), so macOS IME preedit cannot push chrome onto the next row
+         * (omp 4747228cdd, 4f175bf277, 9696493778) */
+        r.ime_safe_tail = r.is_last_row && ed->ime_safe_cursor && ed->use_terminal_cursor && st->side_borders;
         st->render_row(&r, out);
         free(rendered);
         free(disp);

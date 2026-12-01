@@ -2176,6 +2176,7 @@ void ui_chrome_setup(ui_t *u) {
     char b[32];
     snprintf(ed->text_fg, sizeof ed->text_fg, "%s", tui_rgb_fg(TH(), tui_theme_rgb(TH(), TUI_TC_TEXT), b, sizeof b));
     ed->use_terminal_cursor = settings_bool("showHardwareCursor", true);
+    ed->ime_safe_cursor = settings_bool("tui.imeSafeCursor", false);
     tui_set_show_hardware_cursor(u->tui, ed->use_terminal_cursor);
     tui_set_resize_scrollback(u->tui, tui_resize_scrollback_parse(settings_str("tui.resizeScrollback", "rebuild"),
                                                                   TUI_RESIZE_REBUILD));
