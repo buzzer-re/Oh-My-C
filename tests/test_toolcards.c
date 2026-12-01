@@ -395,6 +395,17 @@ int main(void) {
         "\"files\":[\"a.txt\",\"src/util.c\"],\"displayContent\":\"# a.txt#13A8\\n*1\xe2\x94\x82hello\\n 2\xe2\x94\x82world\\n"
         " 3\xe2\x94\x82line3\\n\\n# src/\\n## util.c#CE50\\n 1\xe2\x94\x82#include <stdio.h>\\n*2\xe2\x94\x82void hello(void) { puts(\\\"hello\\\"); }\"}}",
         false);
+    { /* a task result saved without `results` (an aborted or synthetic one) draws as the plain result (omp 6c24e5233d) */
+        json_t *a = J("{\"agent\":\"explore\",\"task\":\"look\"}");
+        json_t *r = J("{\"content\":[{\"type\":\"text\",\"text\":\"Aborted\\tby user\\u0007\"}],\"details\":{\"__synthetic\":true}}");
+        tc_call_t c = call("task", a, r, false);
+        strvec_t out = {0};
+        tc_render(&c, 100, &out);
+        CHECK(has_row(&out, "Task: explore") && has_row(&out, "Aborted   by user"), "saved task result without results");
+        strvec_free(&out);
+        json_free(a);
+        json_free(r);
+    }
     run("glob1", "Glob:", "glob", "{\"path\":\"**/*.c\"}",
         "{\"content\":[{\"type\":\"text\",\"text\":\"x\"}],\"details\":{\"fileCount\":2,\"scopePath\":\".\","
         "\"files\":[\"src/main.c\",\"src/util.c\"]}}",
@@ -656,7 +667,7 @@ int main(void) {
     /* a1e7a928 / e2fbe87d: Task rows; a frozen live row dims its glyph; a merge failure is a warning */
     {
         json_t *a = J("{}");
-        json_t *r = J("{\"content\":[],\"details\":{\"progress\":[{\"id\":\"A\",\"status\":\"running\",\"index\":0},{\"id\":\"B\",\"status\":\"pending\",\"index\":1}]}}");
+        json_t *r = J("{\"content\":[],\"details\":{\"results\":[],\"progress\":[{\"id\":\"A\",\"status\":\"running\",\"index\":0},{\"id\":\"B\",\"status\":\"pending\",\"index\":1}]}}");
         tc_call_t c = call("task", a, r, false);
         c.partial = true;
         c.now_ms = 1000;

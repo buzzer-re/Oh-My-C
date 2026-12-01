@@ -352,6 +352,27 @@ char *tc_shorten_path(const char *p) {
     return xstrdup(p);
 }
 
+/* shortenEmbeddedPaths (approximation): the home directory inside free text, where it starts a path (at the start,
+ * after whitespace or opening punctuation, and followed by a separator, the end, whitespace or closing punctuation),
+ * shown as `~` */
+char *tc_shorten_embedded_paths(const char *text) {
+    const char *home = home_dir();
+    size_t hl = home ? strlen(home) : 0;
+    while (hl > 1 && home[hl - 1] == '/') hl--;
+    if (!text || hl <= 1) return xstrdup(text ? text : "");
+    sb_t b = SB_INIT;
+    for (const char *p = text; *p;) {
+        bool lead = p == text || isspace((unsigned char)p[-1]) || strchr("(\"'`[=", p[-1]);
+        if (lead && !strncmp(p, home, hl) && (!p[hl] || p[hl] == '/' || isspace((unsigned char)p[hl]) || strchr(")\"'`,.;:]", p[hl]))) {
+            sb_putc(&b, '~');
+            p += hl;
+            continue;
+        }
+        sb_putc(&b, *p++);
+    }
+    return sb_detach(&b);
+}
+
 char *tc_rel_path(const char *p, const char *cwd) {
     if (!p) return xstrdup("");
     if (cwd && path_is_absolute(p)) {

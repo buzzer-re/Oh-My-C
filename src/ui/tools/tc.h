@@ -122,7 +122,9 @@ char *tc_expand_key(void);
 char *tc_sanitize_line(const char *s);                        /* tabs->spaces, CR overwrite, ctrl chars */
 /* mcp.renderMarkdownResults (setMcpRenderMarkdownResults): non-JSON MCP text results render as Markdown */
 extern bool tc_mcp_markdown;
-char *tc_shorten_path(const char *p);                         /* $HOME -> ~ */
+char *tc_shorten_path(const char *p);
+char *tc_shorten_embedded_paths(const char *text); /* $HOME starting a path inside text -> ~ */
+char *tc_clean_text(const char *s);              /* cleanText: escapes and control characters out, tabs as spaces */                         /* $HOME -> ~ */
 /* color of a file's name, or a whole URL, in tool bodies (omp FILE_NAME_COLOR; bronze in titanium) */
 #define TC_FILE_NAME_COLOR TUI_TC_CUSTOM_MESSAGE_LABEL
 char *tc_styled_path(const char *path);                       /* formatStyledPath: dim directory + FILE_NAME_COLOR name */

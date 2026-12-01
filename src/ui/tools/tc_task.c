@@ -701,10 +701,17 @@ void tc_task(const tc_call_t *c, int width, strvec_t *out) {
     if (secs[ns].lines.n) ns++;
     md_section(json_get_str(a, "task"), width, &secs[ns]);
     if (secs[ns].lines.n) ns++;
-    if (!d) {
+    /* an aborted or synthetic result persists details without `results` (`{}`, `{"__synthetic":true,…}`): it draws as
+     * the plain result, its text cleaned (control characters out, tabs as spaces) and home shortened (omp 6c24e5233d,
+     * 07d3024a73, 82cb9baeb5) */
+    if (!d || !json_is_arr(json_get(d, "results"))) {
         tc_status_line_t sl = {.icon = c->is_error ? TC_ST_ERROR : TC_ST_SUCCESS, .spinner = -1, .title = "Task", .title_slot = -1,
                                .description = agent};
         char *h = tc_status_line(&sl);
+        char *ct = tc_clean_text(text);
+        free(text);
+        text = tc_shorten_embedded_paths(ct);
+        free(ct);
         if (*text) {
             char *t = tui_truncate_to_width(text, width, NULL);
             strvec_push_own(&secs[ns].lines, tc_fg(TUI_TC_DIM, t));
