@@ -1001,6 +1001,86 @@ static void test_walker_linked_exclude(void) {
     free(root);
 }
 
+/* omp config/yaml-reconcile.ts (0e1843250f, 57807065bb; test/config/settings-yaml-comments.test.ts) */
+static char *reconciled(const char *source, const char *target_json) {
+    json_t *t = json_parse_str(target_json);
+    char *r = yaml_reconcile(source, t);
+    json_free(t);
+    return r;
+}
+
+static void test_yaml_reconcile(void) {
+    static const char *HAND =
+        "# omp global config, hand maintained\n"
+        "# fallback ladder documented below\n"
+        "modelRoles:\n"
+        "  default: anthropic/claude-fable-5-1:xhigh   # daily driver\n"
+        "\n"
+        "# deny floor, keep in step with dotfiles\n"
+        "bash:\n"
+        "  patterns:\n"
+        "  - match: \"git push --force*\"\n"
+        "    approval: deny\n"
+        "defaultThinkingLevel: high\n";
+    char *r = reconciled(HAND, "{\"modelRoles\":{\"default\":\"anthropic/claude-fable-5-1:xhigh\",\"smol\":\"anthropic/claude-haiku-4-5\"},"
+                               "\"bash\":{\"patterns\":[{\"match\":\"git push --force*\",\"approval\":\"deny\"}]},"
+                               "\"defaultThinkingLevel\":\"high\",\"theme\":{\"dark\":\"titanium\"}}");
+    CHECK(r && !strcmp(r, "# omp global config, hand maintained\n"
+                          "# fallback ladder documented below\n"
+                          "modelRoles:\n"
+                          "  default: anthropic/claude-fable-5-1:xhigh # daily driver\n"
+                          "  smol: anthropic/claude-haiku-4-5\n"
+                          "\n"
+                          "# deny floor, keep in step with dotfiles\n"
+                          "bash:\n"
+                          "  patterns:\n"
+                          "  - match: \"git push --force*\"\n"
+                          "    approval: deny\n"
+                          "defaultThinkingLevel: high\n"
+                          "theme:\n"
+                          "  dark: titanium\n"),
+          "role + setting write: [%s]", r ? r : "(null)");
+    free(r);
+    /* four-space nesting is kept */
+    const char *four = "# note\nmodelRoles:\n    default: a/b\nbash:\n    patterns:\n        - match: x\n          approval: deny\n";
+    r = reconciled(four, "{\"modelRoles\":{\"default\":\"a/b\",\"smol\":\"c/d\"},\"bash\":{\"patterns\":[{\"match\":\"x\",\"approval\":\"deny\"}]}}");
+    CHECK(r && !strcmp(r, "# note\nmodelRoles:\n    default: a/b\n    smol: c/d\nbash:\n    patterns:\n        - match: x\n          approval: deny\n"),
+          "four spaces: [%s]", r ? r : "(null)");
+    free(r);
+    /* only the replaced value changes; a cleared entry leaves nothing behind */
+    r = reconciled(HAND, "{\"modelRoles\":{\"default\":\"openai/gpt-5\"},\"bash\":{\"patterns\":[{\"match\":\"git push --force*\",\"approval\":\"deny\"}]},"
+                         "\"defaultThinkingLevel\":\"high\"}");
+    CHECK(r && strstr(r, "  default: openai/gpt-5 # daily driver\n\n# deny floor") && !strstr(r, "smol"), "replace: [%s]", r ? r : "(null)");
+    free(r);
+    r = reconciled("# project pins\nmodelRoles:\n  plan: openai/plan # keep\n  slow: openai/project\n", "{\"modelRoles\":{\"plan\":\"openai/plan\"}}");
+    CHECK(r && !strcmp(r, "# project pins\nmodelRoles:\n  plan: openai/plan # keep\n"), "remove: [%s]", r ? r : "(null)");
+    free(r);
+    r = reconciled("# project pins\nmodelRoles:\n  plan: openai/plan # keep\n", "{\"modelRoles\":{\"plan\":\"openai/plan\",\"slow\":\"openai/project\"}}");
+    CHECK(r && !strcmp(r, "# project pins\nmodelRoles:\n  plan: openai/plan # keep\n  slow: openai/project\n"), "project add: [%s]", r ? r : "(null)");
+    free(r);
+    /* an unchanged document comes back as it was */
+    r = reconciled("a: 1   # x\n", "{\"a\":1}");
+    CHECK(r && !strcmp(r, "a: 1   # x\n"), "unchanged: [%s]", r ? r : "(null)");
+    free(r);
+    /* a quoted scalar keeps its quotes; a changed list is replaced whole in the file's list style */
+    r = reconciled("theme:\n  dark: 'night' # mine\nlist:\n- a\n- b\n", "{\"theme\":{\"dark\":\"day's\"},\"list\":[\"c\"]}");
+    CHECK(r && !strcmp(r, "theme:\n  dark: 'day''s' # mine\nlist:\n- c\n"), "quote + list: [%s]", r ? r : "(null)");
+    free(r);
+    /* an alias it cannot edit through still reads back as the target, or is left to the full rewrite */
+    r = reconciled("shared: &roles\n  default: a/b\nmodelRoles: *roles\n", "{\"shared\":{\"default\":\"a/b\"},\"modelRoles\":{\"default\":\"a/b\",\"smol\":\"c/d\"}}");
+    if (r) {
+        json_t *back = yaml_parse(r, strlen(r), NULL), *want = json_parse_str("{\"shared\":{\"default\":\"a/b\"},\"modelRoles\":{\"default\":\"a/b\",\"smol\":\"c/d\"}}");
+        CHECK(json_equal(back, want), "alias: [%s]", r);
+        json_free(back);
+        json_free(want);
+    }
+    free(r);
+    /* a key the file spells as a number cannot be edited by its string name (omp 57807065bb): full rewrite */
+    r = reconciled("# chains\nretry:\n  fallbackChains:\n    1: [a/b]\n", "{\"retry\":{\"fallbackChains\":{\"1\":[\"c/d\"]}}}");
+    CHECK(r == NULL, "numeric key: [%s]", r ? r : "(null)");
+    free(r);
+}
+
 int main(int argc, char **argv) {
     printf("regex...\n");
     test_regex_cases();
@@ -1019,6 +1099,7 @@ int main(int argc, char **argv) {
     free(root);
     printf("yaml...\n");
     test_yaml();
+    test_yaml_reconcile();
     printf("fuzzy...\n");
     test_fuzzy();
     if (!(argc > 1 && strcmp(argv[1], "--no-bench") == 0)) bench();

@@ -77,10 +77,10 @@ for l in open(sys.argv[1]):
     if m and "Summarize user" in json.dumps(m[0]):
         print("budget", r.get("max_completion_tokens", r.get("max_tokens")))' "$T/req.jsonl"
 # compaction.handoffTimeoutSeconds fails a handoff that runs too long, so the ladder moves on (omp 74d0c63d35)
-cagent "$T/cg7" $'modelRoles:\n  default: mock/mock-1\ncompaction:\n  thresholdTokens: 75000\n  asyncEnabled: false\n  methodOrder: [handoff, soft]\n  handoffTimeoutSeconds: 1'
-RPC_COMPACT_QUIET=6 OMC_CODING_AGENT_DIR="$T/cg7" "${CR[@]}" "{\"type\":\"prompt\",\"message\":\"$BIG1 SLOWSUMMARY\"}" "{\"type\":\"prompt\",\"message\":\"$BIG2\"}" > "$T/cg7.out"
-check "handoff timeout"  '"action": "handoff", "aborted": false, "willRetry": false, "errorMessage": "Auto-compaction failed: Handoff timed out after 1s (compaction.handoffTimeoutSeconds); trying the next preferred compaction method."'  cat "$T/cg7.out"
-check "handoff timeout next method"  '"reason": "threshold", "action": "context-full"'  cat "$T/cg7.out"
+cagent "$T/cg7t" $'modelRoles:\n  default: mock/mock-1\ncompaction:\n  thresholdTokens: 75000\n  asyncEnabled: false\n  methodOrder: [handoff, soft]\n  handoffTimeoutSeconds: 1'
+RPC_COMPACT_QUIET=6 OMC_CODING_AGENT_DIR="$T/cg7t" "${CR[@]}" "{\"type\":\"prompt\",\"message\":\"$BIG1 SLOWSUMMARY\"}" "{\"type\":\"prompt\",\"message\":\"$BIG2\"}" > "$T/cg7t.out"
+check "handoff timeout"  '"action": "handoff", "aborted": false, "willRetry": false, "errorMessage": "Auto-compaction failed: Handoff timed out after 1s (compaction.handoffTimeoutSeconds); trying the next preferred compaction method."'  cat "$T/cg7t.out"
+check "handoff timeout next method"  '"reason": "threshold", "action": "context-full"'  cat "$T/cg7t.out"
 # the default ladder at the threshold: remote is unavailable, so auto-handoff writes the document (saved to the
 # session artifacts with compaction.handoffSaveToDisk) and commits it as a handoff compaction
 cagent "$T/cg5" $'modelRoles:\n  default: mock/mock-1\ncompaction:\n  thresholdTokens: 75000\n  asyncEnabled: false\n  handoffSaveToDisk: true'
