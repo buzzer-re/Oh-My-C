@@ -49,10 +49,14 @@ static double find_hit_threshold(void) {
 #define FIND_FAILURES_KEPT 5
 #define FIND_RANGES_SHOWN 3
 #define FIND_TIMEOUT_DEFAULT_MS 20000
-/* OMC_FIND_TIMEOUT_MS: test hook */
+/* find.timeoutMs (omp 82baa3329d): the wall-clock budget of one call, an integer from 1000 to 600000 ms; anything else
+ * is the default (omp's registry refuses it). OMC_FIND_TIMEOUT_MS overrides it as a test hook (any positive value). */
 static double find_timeout_ms(void) {
     const char *v = env_get("OMC_FIND_TIMEOUT_MS");
-    return v && atof(v) > 0 ? atof(v) : FIND_TIMEOUT_DEFAULT_MS;
+    if (v && atof(v) > 0) return atof(v);
+    const json_t *t = settings_get("find.timeoutMs");
+    double d = json_is_num(t) ? t->u.num.d : FIND_TIMEOUT_DEFAULT_MS;
+    return d == floor(d) && d >= 1000 && d <= 600000 ? d : FIND_TIMEOUT_DEFAULT_MS;
 }
 #define FIND_TIMEOUT_MS find_timeout_ms()
 #define FIND_BINARY_PROBE 8192
@@ -963,7 +967,7 @@ static void *dispatch_worker(void *arg) {
 }
 
 typedef struct {
-    int64_t listed, requests, failed, unanswered, judged, files_read, file_bytes, windows_judged, windows_pruned, map_cards;
+    int64_t listed, requests, failed, unanswered, judged, files_read, files_verified, file_bytes, windows_judged, windows_pruned, map_cards;
     double input_tokens, output_tokens, cost, api_ms;
     strvec_t failures;
 } fstats_t;
@@ -1579,6 +1583,7 @@ static int find_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
     for (size_t i = 0; i < results.n; i++) {
         fresult_t *r = &results.v[i];
         st.files_read++;
+        if (r->heat.n) st.files_verified++; /* a usable score for at least one full passage */
         st.file_bytes += r->bytes;
         if (r->score < hit_threshold) continue;
         size_t k = hit_order.n;
@@ -1610,7 +1615,14 @@ static int find_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
         sb_appendf(&b, "find unavailable for \"%s\"%s: all %lld judge requests failed, nothing was judged. This is not "
                        "evidence of absence; use grep.",
                    query, where, (long long)st.requests);
-    else if (!hit_order.n) sb_appendf(&b, "no hits for \"%s\"%s (\xcf\x84 %s)", query, where, thr);
+    else if (!hit_order.n) {
+        sb_appendf(&b, "no hits for \"%s\"%s (\xcf\x84 %s)", query, where, thr);
+        /* verified content coverage, apart from file scoring (omp 5fb6698e3a, 63fe2d2ab8) */
+        if (st.files_verified < st.listed)
+            sb_appendf(&b, "\nnot exhaustive: passages were verified in %lld of %lld eligible files; the others may still match. "
+                           "Narrow `path` or use grep.",
+                       (long long)st.files_verified, (long long)st.listed);
+    }
     else sb_appendf(&b, "%zu hit(s) for \"%s\"%s (\xcf\x84 %s), strongest first", hit_order.n, query, where, thr);
     if (deadline_cut) {
         char *d = fmt_duration(FIND_TIMEOUT_MS);
@@ -1742,8 +1754,11 @@ static int find_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
     {
         char *fb = fmt_bytes(st.file_bytes), *tok = fmt_number(st.input_tokens), *cost = js_fixed(st.cost, 4);
         char *wall = fmt_duration(elapsed), *api = fmt_duration(st.api_ms);
-        sb_appendf(&b, "\n\nlisted %lld \xc2\xb7 judged %lld \xc2\xb7 read %lld files (%s) \xc2\xb7 %lld requests", (long long)st.listed,
-                   (long long)st.judged, (long long)st.files_read, fb, (long long)st.requests);
+        sb_appendf(&b,
+                   "\n\nlisted %lld \xc2\xb7 scored %lld filenames \xc2\xb7 read %lld files (%s) \xc2\xb7 verified %lld passages \xc2\xb7 %lld "
+                   "requests",
+                   (long long)st.listed, (long long)st.judged, (long long)st.files_read, fb, (long long)st.windows_judged,
+                   (long long)st.requests);
         if (st.unanswered > 0) sb_appendf(&b, " \xc2\xb7 %lld unanswered", (long long)st.unanswered);
         sb_appendf(&b, " \xc2\xb7 %s tokens \xc2\xb7 $%s \xc2\xb7 %s wall / %s api", tok, cost, wall, api);
         free(fb);
@@ -1775,6 +1790,7 @@ static int find_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
     json_set_int(sj, "unanswered", st.unanswered);
     json_set_int(sj, "judged", st.judged);
     json_set_int(sj, "filesRead", st.files_read);
+    json_set_int(sj, "filesVerified", st.files_verified);
     json_set_int(sj, "fileBytes", st.file_bytes);
     json_set_num(sj, "inputTokens", st.input_tokens);
     json_set_num(sj, "outputTokens", st.output_tokens);
