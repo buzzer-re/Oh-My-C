@@ -1963,6 +1963,7 @@ static void ui_plan_approval(ui_t *u, const char *plan_path, const char *title) 
     free(content);
     g_pr.open = true;
     ui_recap_refresh(); /* a plan awaiting its answer holds idle work (omp eb1c93418d) */
+    ui_signals_plan_ready();
     /* the plan waits on the user's approval, after the turn that proposed it has ended */
     char *wait = xasprintf("Review plan: %s", g_pr.title);
     g_pr.hold = ui_signals_hold_blocked("permission", wait);

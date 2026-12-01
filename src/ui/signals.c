@@ -677,6 +677,12 @@ void ui_signals_run_settled(const json_t *run_messages, bool interrupted) {
         notify(session_title(), "Complete", "completion", NULL);
 }
 
+/* the plan review opened: a plan awaits approval (omp 24705e1a07; completion.notify, like the completion toast) */
+void ui_signals_plan_ready(void) {
+    if (str_eq(settings_str("completion.notify", "on"), "off")) return;
+    notify(session_title(), "Plan ready for approval", "completion", NULL);
+}
+
 void ui_signals_agent_end(const json_t *run_messages) {
     json_free(S.ended);
     S.ended = run_messages ? json_clone(run_messages) : json_arr();
