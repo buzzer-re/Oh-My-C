@@ -94,8 +94,8 @@ static void test_capture(const char *plan) {
     CHECK(strstr(got.v[0], "\x1b[38;2;0;180;255m Plan Review "), "title color: %s", got.v[0]);
     CHECK(strstr(got.v[1], "\x1b[38;2;0;180;255m\xe2\x96\x8e" "Context"), "toc glow: %s", got.v[1]);
     CHECK(strstr(got.v[33], "\x1b[38;2;0;180;255m"), "cursor color");
-    CHECK(strstr(got.v[35], "\x1b[38;2;107;114;128m(~105 / 100k)"), "keep-context meta dim: %s", got.v[35]);
-    CHECK(strstr(got.v[38], "\x1b[38;2;107;114;128m"), "help dim");
+    CHECK(strstr(got.v[35], "\x1b[38;2;141;148;163m(~105 / 100k)"), "keep-context meta dim: %s", got.v[35]);
+    CHECK(strstr(got.v[38], "\x1b[38;2;141;148;163m"), "help dim");
     strvec_free(&got);
     strvec_free(&want);
     free(ref);

@@ -6,14 +6,14 @@
 		"obsidian": "#111018",
 		"corona": "#f5c542",
 		"ember": "#e08a2e",
-		"violet": "#3b1d5e",
-		"astral": "#4c6b8a",
+		"violet": "#ab7de9",
+		"astral": "#6dadea",
 		"silver": "#cfc7b8",
 		"success": "#5fbf87",
-		"error": "#d1495b",
+		"error": "#f3586a",
 		"warning": "#f0b25c",
-		"muted": "#8b8792",
-		"dim": "#67616c"
+		"muted": "#a9a5b2",
+		"dim": "#898390"
 	},
 	"colors": {
 		"accent": "corona",
@@ -40,7 +40,7 @@
 		"toolOutput": "muted",
 		"mdHeading": "corona",
 		"mdLink": "astral",
-		"mdLinkUrl": "dim",
+		"mdLinkUrl": "muted",
 		"mdCode": "silver",
 		"mdCodeBlock": "silver",
 		"mdCodeBlockBorder": "dim",
@@ -60,8 +60,8 @@
 		"syntaxType": "success",
 		"syntaxOperator": "silver",
 		"syntaxPunctuation": "silver",
-		"thinkingOff": "obsidian",
-		"thinkingMinimal": "dim",
+		"thinkingOff": "dim",
+		"thinkingMinimal": "muted",
 		"thinkingLow": "astral",
 		"thinkingMedium": "violet",
 		"thinkingHigh": "ember",
@@ -95,8 +95,22 @@
 		"chrome": "void",
 		"widget": "obsidian",
 		"ansi": [
-			"#26232e", "error", "success", "corona", "#7096bf", "#a77cc9", "#5fb3b8", "silver",
-			"dim", "#e57584", "#83d4a3", "#f9d877", "#98b6d6", "#c6a0e0", "#86cdd1", "#f3eee4"
+			"#26232e",
+			"error",
+			"success",
+			"corona",
+			"#64a2e7",
+			"#a77cc9",
+			"#42c3c9",
+			"silver",
+			"dim",
+			"#ff8797",
+			"#83d4a3",
+			"#f9d877",
+			"#8cc2ff",
+			"#d7a7f7",
+			"#79e5eb",
+			"#f3eee4"
 		]
 	}
 }

@@ -149,7 +149,7 @@ static void test_band(void) {
     }
     /* colors: heading muted, rows dim (titanium) */
     CHECK(out.n > 2 && strstr(out.v[1], "\x1b[38;2;156;163;176mSteering"), "heading is muted: %s", out.n > 1 ? out.v[1] : "");
-    CHECK(out.n > 2 && strstr(out.v[2], "\x1b[38;2;107;114;128m  1. steer one"), "row is dim");
+    CHECK(out.n > 2 && strstr(out.v[2], "\x1b[38;2;141;148;163m  1. steer one"), "row is dim");
     strvec_free(&out);
     strvec_free(&u.q_steer);
     strvec_t none = {0};

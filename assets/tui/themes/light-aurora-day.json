@@ -4,16 +4,16 @@
 	"vars": {
 		"arctic": "#fbfcfd",
 		"ice": "#e6f0f1",
-		"mint": "#8bcbb8",
-		"glow": "#c9f1e3",
-		"rose": "#e3a7b4",
-		"sky": "#7fb0d6",
+		"mint": "#3b7a69",
+		"glow": "#52766a",
+		"rose": "#96606d",
+		"sky": "#457497",
 		"ink": "#2f3b3a",
 		"muted": "#4f5f5c",
-		"dim": "#6c7a78",
-		"success": "#3fa977",
-		"error": "#c9545c",
-		"warning": "#d8a34a"
+		"dim": "#63716f",
+		"success": "#007f51",
+		"error": "#b6434d",
+		"warning": "#946600"
 	},
 	"colors": {
 		"accent": "mint",
@@ -35,7 +35,7 @@
 		"customMessageLabel": "rose",
 		"toolPendingBg": "#f0f4f5",
 		"toolSuccessBg": "#edf7f1",
-		"toolErrorBg": "#f9eef0",
+		"toolErrorBg": "#fcf1f3",
 		"toolTitle": "",
 		"toolOutput": "muted",
 		"mdHeading": "mint",
@@ -60,7 +60,7 @@
 		"syntaxType": "success",
 		"syntaxOperator": "ink",
 		"syntaxPunctuation": "ink",
-		"thinkingOff": "#dfe9ea",
+		"thinkingOff": "dim",
 		"thinkingMinimal": "dim",
 		"thinkingLow": "glow",
 		"thinkingMedium": "mint",
@@ -81,7 +81,7 @@
 		"statusLineOutput": "ink",
 		"statusLineCost": "rose",
 		"statusLineSubagents": "mint",
-		"pythonMode": "#f0c040",
+		"pythonMode": "#8b6a00",
 		"btwMode": "mint"
 	},
 	"export": {
@@ -95,8 +95,22 @@
 		"chrome": "#f1f6f6",
 		"widget": "#ffffff",
 		"ansi": [
-			"ink", "error", "#259564", "#a1800b", "#4c88c3", "#ba67a4", "#2c9196", "#a9b6b4",
-			"dim", "#e36b72", "#36a170", "#ae8c22", "#5894d1", "#c974b2", "#3c9da2", "ice"
+			"ink",
+			"#aa3844",
+			"#006f47",
+			"#765d00",
+			"#26639c",
+			"#934380",
+			"#006c70",
+			"#a9b6b4",
+			"dim",
+			"#c04b55",
+			"#008354",
+			"#8c6e00",
+			"#3a75b0",
+			"#a75592",
+			"#107f84",
+			"ice"
 		]
 	}
 }

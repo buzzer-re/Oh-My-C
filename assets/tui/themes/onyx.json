@@ -7,12 +7,12 @@
 		"band2": "#25252f",
 		"band3": "#32323e",
 		"vein": "#d4a853",
-		"veinDim": "#9d7f3e",
+		"veinDim": "#c39b44",
 		"bronze": "#cd7f32",
-		"copper": "#b87333",
+		"copper": "#df8352",
 		"cream": "#f0ebe4",
 		"warmGray": "#b8b3aa",
-		"ruby": "#d16969",
+		"ruby": "#e66e6f",
 		"emerald": "#6fb37f"
 	},
 	"colors": {
@@ -24,7 +24,7 @@
 		"error": "ruby",
 		"warning": "bronze",
 		"muted": "warmGray",
-		"dim": "#6a6760",
+		"dim": "#918e86",
 		"text": "",
 		"thinkingText": "warmGray",
 		"selectedBg": "band2",
@@ -51,7 +51,7 @@
 		"toolDiffAdded": "emerald",
 		"toolDiffRemoved": "ruby",
 		"toolDiffContext": "warmGray",
-		"syntaxComment": "#6a6760",
+		"syntaxComment": "#918e86",
 		"syntaxKeyword": "vein",
 		"syntaxFunction": "bronze",
 		"syntaxVariable": "cream",
@@ -95,8 +95,22 @@
 		"chrome": "#0a0a0e",
 		"widget": "band1",
 		"ansi": [
-			"#4c4c55", "ruby", "emerald", "vein", "#78a3cf", "#c57fa6", "#74b9b8", "warmGray",
-			"#6a6760", "#f29797", "#8ed09c", "#f2cc7a", "#a1c1e4", "#dda3c3", "#9dd7d7", "#faf7f2"
+			"#4c4c55",
+			"ruby",
+			"emerald",
+			"vein",
+			"#6da9e7",
+			"#d381c2",
+			"#4fc5cb",
+			"warmGray",
+			"#918e86",
+			"#ff9a9a",
+			"#89da9b",
+			"#f7cf73",
+			"#89c3ff",
+			"#eaa3da",
+			"#68e4e8",
+			"#faf7f2"
 		]
 	}
 }
