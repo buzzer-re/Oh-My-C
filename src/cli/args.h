@@ -9,6 +9,7 @@ typedef struct {
     const char *cwd;
     strvec_t add_dir;
     const char *provider, *model, *smol, *slow, *plan;
+    const char *preset; /* --preset: a saved model preset's roles + default thinking level (ephemeral) */
     strvec_t config;
     const char *goal;
     bool plan_yolo;

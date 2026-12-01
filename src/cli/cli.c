@@ -3,6 +3,9 @@
  * extra commands (migrate, mcp, export, sessions, logout, glob, bash). */
 #include "cli/args.h"
 #include "cli/cli_int.h"
+#include "coding/modelpreset.h"
+#include "ui/tools/tc.h"
+#include "tui/ansi.h"
 
 #include "ai/ai.h"
 #include "coding/app.h"
@@ -653,6 +656,23 @@ static int launch_run(launch_args_t *A, bool force_acp) {
     if (A->has_max_cost) settings_set_runtime("session.maxCost", json_num(A->max_cost));
     /* omp main.ts: autoTitle = isInteractive (print, json and protocol modes never send a title request) */
     if (A->no_title || !interactive) setenv("OMC_NO_TITLE", "1", 1);
+    /* --preset first: a later --smol/--slow/--plan wins for the role it names (omp cab0273c1c) */
+    const char *preset_level = NULL;
+    if (A->preset) {
+        char *perr = NULL;
+        if (mp_launch_overrides(A->preset, &preset_level, &perr) != 0) {
+            /* sanitizeDisplayWarnings: the flag value and a project role key reach the terminal verbatim */
+            for (char *p = perr; *p; p++)
+                if (*p == '\r' || *p == '\n') *p = ' ';
+            char *san = tc_sanitize_line(perr), *t = str_trim(san), *cut = tui_truncate_to_width(t, 100, "\xe2\x80\xa6");
+            char *red = cli_red(cut);
+            fprintf(stderr, "%s\n", red);
+            free(red), free(cut), free(t), free(san), free(perr);
+            rc = 1;
+            goto out;
+        }
+    }
+    (void)preset_level;
     /* model role overrides from CLI args or env vars (ephemeral) */
     const char *smol = A->smol ? A->smol : env_get("PI_SMOL_MODEL");
     const char *slow = A->slow ? A->slow : env_get("PI_SLOW_MODEL");

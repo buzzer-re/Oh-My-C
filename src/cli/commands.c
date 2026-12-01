@@ -17,6 +17,7 @@ const cflag_t LAUNCH_FLAGS[] = {
     {.name = "smol", .kind = CF_STR, .ch = 0, .desc = "Smol/fast model for lightweight tasks (or PI_SMOL_MODEL env)"},
     {.name = "slow", .kind = CF_STR, .ch = 0, .desc = "Slow/reasoning model for thorough analysis (or PI_SLOW_MODEL env)"},
     {.name = "plan", .kind = CF_STR, .ch = 0, .desc = "Plan model for architectural planning (or PI_PLAN_MODEL env)"},
+    {.name = "preset", .kind = CF_STR, .ch = 0, .desc = "Start on a saved model preset (its role models and default thinking level)"},
     {.name = "goal", .kind = CF_STR, .ch = 0,
      .desc = "Start fresh in goal mode (interactive only; bypasses autoResume; no positional prompt, startup plan mode, or "
      "explicit resume)"},
@@ -98,6 +99,7 @@ static const char *const LAUNCH_EXAMPLES[] = {
     "# Continue previous session\n  omc --continue \"What did we discuss?\"",
     "# Pick a session back up after a crash\n  omc --restore ~/.omc/agent/sessions/--path--/session.jsonl",
     "# Use different model (fuzzy matching)\n  omc --model opus \"Help me refactor this code\"",
+    "# Start on a saved model preset\n  omc --preset deep \"Help me refactor this code\"",
     "# Limit model cycling to specific models\n  omc --models claude-sonnet,claude-haiku,gpt-4o",
     "# Export a session file to HTML\n  omc --export ~/.omc/agent/sessions/--path--/session.jsonl",
     NULL};

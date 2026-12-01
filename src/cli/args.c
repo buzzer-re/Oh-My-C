@@ -15,7 +15,7 @@
 
 static const char *const STRING_FLAGS[] = {
     "--cwd", "--config", "--add-dir", "--mode", "--fork", "--provider", "--model", "--smol", "--slow", "--goal",
-    "--plan", "--plan-yolo-into", "--prewalk-into", "--spinner-interval", "--max-fps", "--motion", "--max-time", "--warn-cost", "--max-cost", "--api-key", "--system-prompt",
+    "--plan", "--preset", "--plan-yolo-into", "--prewalk-into", "--spinner-interval", "--max-fps", "--motion", "--max-time", "--warn-cost", "--max-cost", "--api-key", "--system-prompt",
     "--system-prompt-template", "--append-system-prompt", "--session-dir", "--models", "--tools", "--thinking",
     "--export", "--skills", "--approval-mode", "--service-tier",
     "--max-turns", /* omc: stop after n turns */
@@ -189,6 +189,7 @@ static bool set_string(launch_args_t *r, const char *flag, const char *value) {
         free(t);
         r->goal = value; /* trimmed by the caller (goal_create trims) */
     } else if (!strcmp(flag, "--plan")) r->plan = value;
+    else if (!strcmp(flag, "--preset")) r->preset = value;
     else if (!strcmp(flag, "--plan-yolo-into")) r->plan_yolo_into = value;
     else if (!strcmp(flag, "--prewalk-into")) r->prewalk_into = value;
     else if (!strcmp(flag, "--spinner-interval")) {
