@@ -330,6 +330,7 @@ struct ui_plan_review {
     char *refine_label;
     bool has_feedback; /* Refine is listed while the plan has feedback */
     char *help_suffix, *editor_label, *prompt_title;
+    char *save_notice; /* the last successful local export, above the key hints (omp 3cbd6f93f0) */
     int selected;
     /* slider */
     bool has_slider;
@@ -1442,8 +1443,28 @@ static void footer_lines(ui_plan_review_t *p, int inner, int max_chooser_rows, s
         return;
     }
     char *help = build_help(p);
+    if (p->save_notice) { /* truncateMiddle(sanitizeDisplaySingleLine(saveNotice), inner, ellipsis), success */
+        char *t = sanitize_status(p->save_notice), *cut;
+        int w = tui_visible_width(t);
+        if (w <= inner) cut = xstrdup(t);
+        else if (inner < 1) cut = xstrdup("");
+        else {
+            int tail = (inner - 1 + 1) / 2, headw = inner - 1 - tail;
+            char *h = tui_slice_cols(t, 0, headw), *tl = tui_slice_cols(t, w - tail, tail);
+            cut = xasprintf("%s\xe2\x80\xa6%s", h, tl);
+            free(h), free(tl);
+        }
+        strvec_push_own(out, tui_fgs(NULL, TUI_TC_SUCCESS, cut));
+        free(cut), free(t);
+    }
     strvec_push_own(out, tui_fgs(NULL, TUI_TC_DIM, help));
     free(help);
+}
+
+void ui_plan_review_set_save_notice(ui_plan_review_t *p, const char *message) {
+    free(p->save_notice);
+    p->save_notice = message ? xstrdup(message) : NULL;
+    tui_component_request_render(&p->base);
 }
 
 /* ScrollView(scrollbar auto, ellipsis Omit, track dim / thumb accent) over the body lines */
@@ -1662,6 +1683,7 @@ static void pr_destroy(tui_component_t *c) {
     strvec_free(&p->metas);
     free(p->refine_label);
     free(p->help_suffix);
+    free(p->save_notice);
     free(p->editor_label);
     free(p->prompt_title);
     free(p->slider_caption);

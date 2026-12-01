@@ -1641,6 +1641,7 @@ static void plan_save_done_now(ui_t *u, const char *path) {
             free(m);
         } else {
             char *m = xasprintf("Saved plan to %s", sp);
+            if (g_pr.open && g_pr.ov) ui_plan_review_set_save_notice(g_pr.ov, m); /* the review hides the transcript */
             plan_status(u, m);
             free(m);
         }
