@@ -918,7 +918,9 @@ static void test_codex_azure(void) {
     json_t *meta_msgs = J(
         "[{\"role\":\"user\",\"content\":\"s\",\"providerPayload\":{\"type\":\"openaiResponsesHistory\",\"items\":["
         "{\"type\":\"message\",\"role\":\"assistant\",\"id\":\"msg_1\",\"status\":\"completed\","
-        "\"content\":[],\"internal_chat_message_metadata_passthrough\":{\"turn_id\":\"t\"}}]}},"
+        "\"content\":[],\"created_by\":null,\"internal_chat_message_metadata_passthrough\":{\"turn_id\":\"t\"}},"
+        "{\"type\":\"shell_call_output\",\"call_id\":\"sh_1\",\"created_by\":\"svc\",\"output\":[{\"stdout\":\"ok\","
+        "\"created_by\":\"svc\"}]}]}},"
         "{\"role\":\"assistant\",\"api\":\"openai-codex-responses\",\"provider\":\"openai-codex\",\"model\":\"gpt-5.6-luna\","
         "\"stopReason\":\"stop\",\"content\":[{\"type\":\"thinking\",\"thinking\":\"x\",\"thinkingSignature\":"
         "\"{\\\"type\\\":\\\"reasoning\\\",\\\"id\\\":\\\"rs_1\\\",\\\"summary\\\":[],"
@@ -930,6 +932,8 @@ static void test_codex_azure(void) {
     char *pms = json_dump(json_get(pm, "input"), 0);
     CHECK(strstr(pms, "turn_id") == NULL); /* only the base-instructions item carries the passthrough key */
     CHECK(strstr(pms, "\"reasoning\"") != NULL);
+    /* created_by at any value, also on each shell_call_output entry, never replays (omp ae6ed41573) */
+    CHECK(strstr(pms, "created_by") == NULL && strstr(pms, "\"stdout\":\"ok\"") != NULL);
     free(pms);
     json_free(pm);
     json_free(meta_msgs);

@@ -153,6 +153,17 @@ static json_t *input_content(const ai_model_t *m, const json_t *content) {
 /* stripOpenAIResponsesInternalMetadataForReplay: captured output items can carry it; Codex rejects it on input */
 #define INTERNAL_METADATA_KEY "internal_chat_message_metadata_passthrough"
 
+/* stripOpenAIResponsesInternalMetadataForReplay on a replayed item, in place: Codex's internal metadata and
+ * `created_by` at any value (the API sets it on output items and on each entry of a shell_call_output item's
+ * `output`, and refuses it on input: "400 Unknown parameter: input[7].created_by") */
+static void strip_replay_metadata(json_t *item) {
+    json_del(item, INTERNAL_METADATA_KEY);
+    json_del(item, "created_by");
+    if (!str_eq(json_get_str(item, "type"), "shell_call_output")) return;
+    json_t *e;
+    json_arr_foreach(json_get_arr(item, "output"), i, e) if (json_is_obj(e)) json_del(e, "created_by");
+}
+
 static json_t *parse_reasoning_item(const char *sig) {
     if (!sig || sig[0] != '{') return NULL;
     json_t *j = json_parse_str(sig);
@@ -205,7 +216,7 @@ static void convert_assistant(json_t *out, const json_t *msg, const ai_model_t *
         if (str_eq(t, "thinking")) {
             if (errored || !include_sigs) continue;
             json_t *it = parse_reasoning_item(json_get_str(b, "thinkingSignature"));
-            if (it) json_push(out, it);
+            if (it) strip_replay_metadata(it), json_push(out, it);
         } else if (str_eq(t, "text")) {
             char *id, *phase;
             parse_text_sig(json_get_str(b, "textSignature"), &id, &phase);
@@ -427,7 +438,7 @@ static json_t *convert_input(const ai_model_t *m, const ai_context_t *ctx, int v
                         c = json_clone(it);
                         if (!str_eq(json_get_str(it, "type"), "computer_call")) json_del(c, "id");
                         json_del(c, "status");
-                        json_del(c, INTERNAL_METADATA_KEY);
+                        strip_replay_metadata(c);
                     }
                     if (str_eq(json_get_str(c, "type"), "function_call") || str_eq(json_get_str(c, "type"), "custom_tool_call"))
                         if (json_get_str(c, "call_id")) strvec_push(&known, json_get_str(c, "call_id"));
@@ -467,7 +478,7 @@ static json_t *convert_input(const ai_model_t *m, const ai_context_t *ctx, int v
         json_t *it;
         json_arr_foreach(out, i, it) {
             if (!str_eq(json_get_str(it, "type"), "computer_call")) json_del(it, "id");
-            json_del(it, INTERNAL_METADATA_KEY);
+            strip_replay_metadata(it);
         }
     }
     return out;
@@ -2007,7 +2018,7 @@ json_t *ai_openai_remote_compact(const ai_model_t *m, const char *api_key, const
     json_t *input = json_arr(), *it;
     json_arr_foreach(previous, i, it) {
         json_t *c = json_clone(it);
-        json_del(c, INTERNAL_METADATA_KEY);
+        strip_replay_metadata(c);
         json_push(input, c);
     }
     json_t *conv = oair_convert_input(m, &ctx, variant);
@@ -2022,7 +2033,7 @@ json_t *ai_openai_remote_compact(const ai_model_t *m, const char *api_key, const
             json_obj_foreach(it, x, k, v) json_set(c, k, json_clone(v));
         } else c = json_clone(it);
         json_del(c, "status"); /* stripOpenAIResponsesOutputOnlyStatusesForReplay */
-        json_del(c, INTERNAL_METADATA_KEY);
+        strip_replay_metadata(c);
         json_push(input, c);
     }
     json_free(conv);
