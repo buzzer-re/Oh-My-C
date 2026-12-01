@@ -3,6 +3,7 @@
 #include "modes.h"
 #include "modes/interactive.h"
 #include "tools/jobtext.h"
+#include "coding/schedule.h"
 #include "tui/termcaps.h"
 #include "ui/ui.h"
 #include "coding/migrate.h"
@@ -75,6 +76,98 @@ static void uiev_free(uiev_t *e) {
     free(e->out);
     json_free(e->result);
     free(e);
+}
+
+/* ---------- /schedule (omp f35dec6ead): due prompts go in as user turns, queued behind a running turn ---------- */
+
+static sched_t g_sched = {.next_id = 1};
+static int g_sched_timer;
+static int64_t g_sched_retry_at;
+static void start_prompt(ui_t *u, const char *text);
+
+static void sched_arm(ui_t *u);
+
+/* #fire: hand every due prompt to the session; a compaction defers them BUSY_RETRY_MS */
+static void sched_fire(void *ud) {
+    ui_t *u = ud;
+    g_sched_timer = 0;
+    while (g_sched.prompts.n && g_sched.prompts.v[0].due_at <= now_ms()) {
+        if (u->app->compacting || iq_busy(u)) {
+            g_sched_retry_at = now_ms() + SCHEDULE_BUSY_RETRY_MS;
+            break;
+        }
+        g_sched_retry_at = 0;
+        char *text = xstrdup(g_sched.prompts.v[0].text);
+        sched_pop(&g_sched, u->app);
+        if (u->worker_running) { /* streamingBehavior followUp */
+            json_t *content = json_arr();
+            json_push(content, text_block(text));
+            agent_follow_up(u->app->agent, msg_user_content(content));
+            ui_queue_refresh(u);
+        } else start_prompt(u, text);
+        free(text);
+    }
+    sched_arm(u);
+    tui_request_render(u->tui);
+}
+
+static void sched_arm(ui_t *u) {
+    if (g_sched_timer) tui_remove_timer(u->tui, g_sched_timer);
+    g_sched_timer = 0;
+    if (!g_sched.prompts.n) return;
+    int64_t now = now_ms(), delay = MAX(0, MAX(g_sched.prompts.v[0].due_at - now, g_sched_retry_at - now));
+    g_sched_timer = tui_add_timer(u->tui, (int)MIN(delay, (int64_t)2147483647), false, sched_fire, u);
+}
+
+/* reload: the session's snapshot after a start, resume, /new or fork; overdue prompts go out at once */
+static void sched_reload(ui_t *u) {
+    sched_load(&g_sched, u->app);
+    g_sched_retry_at = 0;
+    sched_arm(u);
+}
+
+size_t ix_schedule_count(void) { return g_sched.prompts.n; }
+
+/* handleScheduleTui: list, cancel, or schedule the prompt written after the time; a prompt that cannot be scheduled
+ * stays in the editor so a long draft is never lost to a typo in the time */
+static void schedule_command(ui_t *u, const char *arg, const char *line) {
+    char *when = NULL, *rest = NULL;
+    int kind = sched_parse(arg, &when, &rest);
+    if (kind == 0) {
+        char *t = sched_format_list(&g_sched, now_ms());
+        if (!g_sched.prompts.n) add_notice(u, "info", t);
+        else ui_show_report(u, "Scheduled prompts", &tui_text_new(t, 0, 0)->base); /* reportTextView */
+        free(t);
+    } else if (kind == 1) {
+        char *t = sched_cancel_reply(&g_sched, u->app, rest);
+        add_notice(u, "info", t);
+        free(t);
+        sched_arm(u);
+    } else {
+        char *err = NULL;
+        int64_t due = 0, reset = 0;
+        if (!*rest) err = xstrdup("Write the prompt after the time, on the same or following lines. Usage: /schedule "
+                                  "<2h30m|14:05|reset> <prompt>, /schedule [list] or /schedule cancel <id>|all");
+        else {
+            json_t *ls = app_usage_limit_state(u->app); /* getUsageLimitState: the block omc knows of */
+            if (json_is_num(json_get(ls, "resetsAtSec"))) reset = (int64_t)json_get_num(ls, "resetsAtSec", 0) * 1000;
+            json_free(ls);
+            sched_resolve_when(when, now_ms(), reset, &due, &err);
+        }
+        if (err) {
+            if (tui_editor_is_empty(u->editor)) tui_editor_set_text(u->editor, line);
+            add_notice(u, "warning", err);
+            free(err);
+        } else {
+            const sched_prompt_t *p = sched_add(&g_sched, u->app, rest, due);
+            char *m = p ? sched_format_confirmation(p, now_ms()) : NULL;
+            if (m) add_notice(u, "info", m);
+            free(m);
+            sched_arm(u);
+        }
+    }
+    free(when);
+    free(rest);
 }
 
 /* ---------- the working row names the running tool's intent (event-controller.ts #setWorkingToolIntent) ---------- */
@@ -649,6 +742,7 @@ static void fork_now(ui_t *u) {
     char *prev = s && s->persist && s->file && fs_exists(s->file) ? xstrdup(session_id(s)) : NULL;
     if (app_fork_from(u->app, NULL, &err) != 0) add_notice(u, "error", "Fork failed (session not persisted or cancelled)");
     else {
+        sched_reload(u);
         char *label = prev ? xasprintf("%s Session forked \xc2\xb7 return to original: omc --resume %s or /resume %s",
                                        tui_sym("status.success"), prev, prev)
                            : xasprintf("%s Session forked", tui_sym("status.success"));
@@ -1102,6 +1196,7 @@ void ui_resume_session(ui_t *u, const char *path) {
         reload_chat(u);
         add_notice(u, "info", "Session resumed");
         ui_plan_restore(u);
+        sched_reload(u);
         pred_restore(u); /* the resumed branch's offered prediction (omp a64df6ce64) */
     }
     free(err);
@@ -3183,9 +3278,12 @@ static bool handle_command_inner(ui_t *u, const char *line) {
             ui_session_banner(u, m);
             free(m);
         }
+    } else if (!strcmp(cmd, "schedule")) {
+        schedule_command(u, arg, line);
     } else if (!strcmp(cmd, "new")) {
         ui_btw_dispose(u);
         app_new_session(a);
+        sched_reload(u);
         ui_session_banner(u, "New session started");
         ui_sync_retry_hint(u); /* clearTransientSessionUi */
     } else if (!strcmp(cmd, "resume")) {
@@ -4082,6 +4180,7 @@ int run_interactive_mode(app_t *a, const char *initial) {
         ui_plan_restore(&u);
         pred_restore(&u);
     }
+    sched_reload(&u);
     if (!a->plan_mode && !a->plan_yolo_target && app_plan_should_start(a) && a->opts.no_tools) /* #enterPlanMode refuses */
         add_notice(&u, "warning", "Plan mode is unavailable in a --no-tools session.");
     else if (!a->plan_mode && !a->plan_yolo_target && app_plan_should_start(a)) { /* #applyPlanModeDefault */

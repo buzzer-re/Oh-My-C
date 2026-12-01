@@ -82,6 +82,7 @@ static const struct {
     {"dump", "*", true, h_dump},
     {"copy", NULL, true, NULL},
     {"open", NULL, true, NULL},
+    {"schedule", "*", true, NULL},
     {"todo", "*", true, NULL},
     {"session", "info delete pin", true, NULL},
     {"jobs", "full kill", true, NULL},

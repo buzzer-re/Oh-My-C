@@ -13,6 +13,7 @@
 #include "coding/ttsr.h"
 #include "core/fs.h"
 #include "coding/slashcmd.h"
+#include "coding/schedule.h"
 #include "tui/ansi.h"
 #include "ui/ui.h"
 
@@ -471,8 +472,55 @@ static void test_ttsr_frontmatter(void) {
     free(a), free(b), free(c), free(rules), free(base);
 }
 
+/* /schedule (omp f35dec6ead): command parsing, `when` resolution, list and cancel replies */
+static void test_schedule(void) {
+    char *when, *rest;
+    CHECK(sched_parse("", &when, &rest) == 0 && !when && !rest);
+    CHECK(sched_parse("List", &when, &rest) == 0);
+    CHECK(sched_parse("cancel #2", &when, &rest) == 1 && str_eq(rest, "#2"));
+    free(rest);
+    CHECK(sched_parse("2h30m  fix\nthe build", &when, &rest) == 2 && str_eq(when, "2h30m") && str_eq(rest, "fix\nthe build"));
+    free(when), free(rest);
+    int64_t due = 0, now = 1700000000000LL;
+    char *err = NULL;
+    CHECK(sched_resolve_when("2h30m", now, 0, &due, &err) == 0 && due == now + 9000000);
+    CHECK(sched_resolve_when("45s", now, 0, &due, &err) == 0 && due == now + 45000);
+    CHECK(sched_resolve_when("0m", now, 0, &due, &err) != 0 && str_eq(err, "A duration must be longer than zero."));
+    free(err);
+    CHECK(sched_resolve_when("5", now, 0, &due, &err) != 0 && str_starts(err, "Unknown time \"5\"."));
+    free(err);
+    CHECK(sched_resolve_when("13pm", now, 0, &due, &err) != 0 && str_eq(err, "\"13pm\" is not a valid clock time."));
+    free(err);
+    CHECK(sched_resolve_when("14:05", now, 0, &due, &err) == 0 && due > now && due - now <= 86400000LL + 3600000);
+    CHECK(sched_resolve_when("reset", now, 0, &due, &err) != 0 && strstr(err, "rate limit resets"));
+    free(err);
+    CHECK(sched_resolve_when("limit", now, now + 60000, &due, &err) == 0 && due == now + 90000);
+    sched_t s = {.next_id = 1};
+    char *l = sched_format_list(&s, now);
+    CHECK(str_eq(l, "No scheduled prompts. Schedule one with /schedule <2h30m|14:05|reset> <prompt>."));
+    free(l);
+    const sched_prompt_t *p = sched_add(&s, NULL, "first\nline", now + 120000);
+    CHECK(p && p->id == 1);
+    sched_add(&s, NULL, "second", now + 60000);
+    CHECK(s.prompts.n == 2 && s.prompts.v[0].id == 2);
+    l = sched_format_list(&s, now);
+    CHECK(strstr(l, "#2  ") && strstr(l, "(in 1m)  second\n#1  ") && strstr(l, "first line\n\nCancel one with"));
+    free(l);
+    char *r = sched_cancel_reply(&s, NULL, "#9");
+    CHECK(str_eq(r, "No scheduled prompt #9; /schedule lists them."));
+    free(r);
+    r = sched_cancel_reply(&s, NULL, "x");
+    CHECK(str_eq(r, "Usage: /schedule cancel <id>|all"));
+    free(r);
+    r = sched_cancel_reply(&s, NULL, "all");
+    CHECK(str_eq(r, "Cancelled 2 scheduled prompts."));
+    free(r);
+    sched_free(&s);
+}
+
 int main(void) {
     test_skilldesc_valid();
+    test_schedule();
     setenv("OMC_CODING_AGENT_DIR", "/nonexistent-omc-wp28b-agent", 1); /* discovery never reads the real agent dir */
     test_views();
     test_ttsr_frontmatter();

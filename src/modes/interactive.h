@@ -23,7 +23,8 @@ bool ix_is_skill_command(ui_t *u, const char *text);  /* isKnownSkillCommand */
  * streaming); a skill that fails to load reports "Failed to load skill: ..." and restores the draft */
 void ix_invoke_skill(ui_t *u, const char *text, json_t *attachments, bool follow_up);
 void ix_async_wait_restore(ui_t *u);
-bool ix_plan_review_open(void); /* a Plan Review awaits the user's pick (idle maintenance waits) */ /* the working row's label for a run waiting on background work */
+bool ix_plan_review_open(void);
+size_t ix_schedule_count(void); /* the /schedule'd prompts pending */ /* a Plan Review awaits the user's pick (idle maintenance waits) */ /* the working row's label for a run waiting on background work */
 /* the same with CLI stdin / @file `context` joined onto the skill's args (submitCliPrompt) */
 void ix_invoke_skill_ctx(ui_t *u, const char *text, const char *context, json_t *attachments, bool follow_up);
 
