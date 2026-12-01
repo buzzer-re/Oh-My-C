@@ -472,6 +472,7 @@ char *slash_advisor_status_text(app_t *a) {
 const ai_model_t *slash_resolve_session_model(const char *selector, char **level) {
     *level = NULL;
     char *t = str_trim(selector ? selector : "");
+    if (*t == '^') memmove(t, t + 1, strlen(t)); /* modelMentionSelector: the composer's `^` model mention (omp 2bfc110f73) */
     ai_effort_t e;
     bool has_e = false;
     const ai_model_t *m = *t ? app_resolve_model_pattern(t, &e, &has_e) : NULL;
@@ -530,7 +531,7 @@ static void h_model(const slash_parsed_t *c, slash_rt_t *rt, slash_result_t *res
     app_t *a = rt->app;
     if (*c->args) {
         char *err = NULL;
-        if (app_set_model(a, c->args, &err) != 0) {
+        if (app_set_model(a, c->args[0] == '^' ? c->args + 1 : c->args, &err) != 0) {
             char *m = xasprintf("Unknown model: %s. Use ACP `session/setModel` for picker-driven selection or list available models with /model.", c->args);
             usage(rt, res, m);
             free(m);
