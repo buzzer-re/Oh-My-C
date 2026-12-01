@@ -394,6 +394,16 @@ static void test_model_segment(ui_t *u) {
     snprintf(sid13, sizeof sid13, "%.13s", sid);
     CHECK(strlen(sid) >= 13 && strstr(plain, sid13), "13-char session id: %s", plain);
     free(plain), free(r);
+    /* a fork's cost starts from zero, its copy's spend bracketed (omp 7ec130f963) */
+    settings_set_global("statusLine.leftSegments", json_parse_str("[\"cost\"]"));
+    u->app->total_cost = 3.52;
+    json_set(u->app->session->header, "forkBaseline", json_parse_str("{\"own\":3.0,\"subagents\":0.1}"));
+    r = ui_status_render(u, 120, "plain-left");
+    plain = tui_strip_ansi(r ? r : "");
+    CHECK(strstr(plain, "$0.42 [$3.10]") != NULL, "fork cost: %s", plain);
+    free(plain), free(r);
+    json_del(u->app->session->header, "forkBaseline");
+    u->app->total_cost = 0;
     u->app->auto_thinking = false;
     g_model.reasoning = false;
     settings_set_global("statusLine.preset", NULL);

@@ -1082,9 +1082,15 @@ static char *render_segment(const char *id, const segctx_t *c) {
         return r;
     }
     if (str_eq(id, "cost")) {
-        if (!(a->total_cost > 0)) return NULL;
-        char t[48];
-        snprintf(t, sizeof t, "$%.2f", a->total_cost);
+        /* a fork or branch counts from zero and shows what its copy held bracketed, `$0.42 [$3.10]` (omp 7ec130f963:
+         * the session header's forkBaseline {own, subagents} as stream d's fork writes it) */
+        const json_t *fb = a->session && a->session->header ? json_get_obj(a->session->header, "forkBaseline") : NULL;
+        double held = fb ? MAX(0, json_get_num(fb, "own", 0)) + MAX(0, json_get_num(fb, "subagents", 0)) : 0;
+        double since = MAX(0, a->total_cost - held);
+        if (!(since > 0) && !fb) return NULL;
+        char t[96];
+        int n = snprintf(t, sizeof t, "$%.2f", since);
+        if (held > 0) snprintf(t + n, sizeof t - (size_t)n, " [$%.2f]", held);
         return fgw(TUI_TC_STATUS_LINE_COST, t);
     }
     if (str_eq(id, "tree")) { /* treeSegment (omp c9f03a4657); none while a subagent is focused: /tree acts on main */
