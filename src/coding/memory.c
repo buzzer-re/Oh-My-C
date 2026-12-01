@@ -1298,6 +1298,9 @@ static char *mem_complete(const ai_model_t *m, const char *system, const char *u
     o.reasoning = model_clamp_effort(m, effort);
     o.session_id = session_id;
     o.cancel = cancel;
+    /* one-shot prompts nothing reads again: no prompt-cache write (Anthropic OAuth would default it to the 1h tier,
+     * omp 3793cc819b MEMORY_CACHE_RETENTION) */
+    o.cache_retention = "none";
     /* chat-completions owns its transient retries in the HTTP transport (memories/index.ts maxHttpAttempts) */
     if (str_eq(m->api, "openai-completions")) o.max_http_attempts = 3;
     json_t *r = ai_complete(m, &ctx, &o);
