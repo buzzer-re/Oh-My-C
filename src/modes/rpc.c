@@ -4180,6 +4180,18 @@ static void handle(rpc_t *r, json_t *cmd) {
         else respond(r, id, type, false, NULL, err ? err : "Compaction failed");
         free(err);
         rpc_wake(r); /* results that settled during the compaction go into the compacted context */
+    } else if (!strcmp(type, "clear_context")) {
+        /* resetSessionContext like the TUI /clear (omp cee0ace9bb): refused while a response streams, a foreground
+         * bash runs or (omc: no compaction abort) a compaction runs */
+        size_t dropped = json_len(a->agent->messages);
+        if (r->running || r->bash_running || a->compacting || app_clear_context(a) != 0) {
+            respond_code(r, id, type, false, NULL, "Cannot clear the context while session maintenance or user work is still running",
+                         "session_busy");
+        } else {
+            json_t *d = json_obj();
+            json_set_int(d, "droppedCount", (int64_t)dropped);
+            respond(r, id, type, true, d, NULL);
+        }
     } else if (!strcmp(type, "new_session") || !strcmp(type, "switch_session") || !strcmp(type, "fork") ||
                !strcmp(type, "branch") || !strcmp(type, "open_session")) {
         session_change(r, cmd, id, type);
