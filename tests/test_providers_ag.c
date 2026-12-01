@@ -411,6 +411,29 @@ static void test_anthropic_request_oauth(void) {
     json_free(raw);
 }
 
+/* the latest abandoned same-model turn on a signing target drops its unsigned thinking instead of replaying it as text
+ * (omp 50cf48c63c); signed thinking stays byte-for-byte */
+static void test_anthropic_abandoned_unsigned_thinking(void) {
+    json_t *raw = J("{\"id\":\"claude-sonnet-4-5\",\"api\":\"anthropic-messages\",\"provider\":\"anthropic\","
+                    "\"baseUrl\":\"https://api.anthropic.com\",\"reasoning\":true,\"maxTokens\":32000}");
+    ai_model_t m = mk_model(raw);
+    json_t *msgs = J("[{\"role\":\"user\",\"content\":\"x\"},"
+                     "{\"role\":\"assistant\",\"api\":\"anthropic-messages\",\"provider\":\"anthropic\",\"model\":\"claude-sonnet-4-5\","
+                     "\"stopReason\":\"stop\",\"content\":[{\"type\":\"thinking\",\"thinking\":\"plan\"},"
+                     "{\"type\":\"toolCall\",\"id\":\"toolu_1\",\"name\":\"read\",\"arguments\":{}}]},"
+                     "{\"role\":\"user\",\"content\":\"go on\"}]");
+    ai_context_t ctx = {.messages = msgs};
+    ai_stream_opts_t o;
+    ai_stream_opts_init(&o);
+    json_t *p = anthropic_build_request(&m, &ctx, &o, false);
+    char *wire = json_dump(json_get(p, "messages"), 0);
+    CHECK(strstr(wire, "plan") == NULL && strstr(wire, "\"tool_use\"") != NULL);
+    free(wire);
+    json_free(p);
+    json_free(msgs);
+    json_free(raw);
+}
+
 static void test_anthropic_proxy_headers(void) {
     json_t *raw = J("{\"id\":\"glm-5\",\"api\":\"anthropic-messages\",\"provider\":\"zai\","
                     "\"baseUrl\":\"https://api.z.ai/api/anthropic/v1/\",\"reasoning\":false,\"maxTokens\":32000}");
@@ -1409,6 +1432,7 @@ int main(void) {
     test_anthropic_request_adaptive();
     test_anthropic_request_oauth();
     test_anthropic_proxy_headers();
+    test_anthropic_abandoned_unsigned_thinking();
     test_anthropic_schema();
     test_anthropic_strict_tools();
     test_anthropic_sse();

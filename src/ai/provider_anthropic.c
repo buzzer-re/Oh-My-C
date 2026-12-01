@@ -1526,9 +1526,24 @@ typedef struct {
     int demoted;
 } demote_enc_t;
 
-static json_t *convert_assistant(const ai_model_t *m, const json_t *msg, bool oauth, demote_enc_t *enc) {
+/* transformMessages' latest abandoned turn: the newest assistant message, which neither failed nor stopped for its tool
+ * calls but holds some (they never ran) */
+static bool abandoned_tool_use(const json_t *msg) {
+    const char *stop = json_get_str(msg, "stopReason");
+    if (str_eq(stop, "aborted") || str_eq(stop, "error") || str_eq(stop, "toolUse")) return false;
+    json_t *b;
+    json_arr_foreach(json_get(msg, "content"), i, b) if (str_eq(json_get_str(b, "type"), "toolCall")) return true;
+    return false;
+}
+
+static json_t *convert_assistant(const ai_model_t *m, const json_t *msg, bool oauth, demote_enc_t *enc, bool latest) {
     json_t *content = json_get(msg, "content");
     json_t *blocks = json_arr(), *blk;
+    /* on a signing target the latest abandoned same-model turn's unsigned thinking cannot replay natively; it is
+     * dropped, never demoted to text Claude would read as its own reasoning quoted back */
+    bool drop_unsigned = latest && cflag(m, "signingEndpoint") && abandoned_tool_use(msg) &&
+                         str_eq(json_get_str(msg, "provider"), m->provider) && str_eq(json_get_str(msg, "model"), m->id) &&
+                         str_eq(json_get_str(msg, "api"), m->api);
     bool has_signed = false;
     json_arr_foreach(content, i, blk) {
         if (str_eq(json_get_str(blk, "type"), "thinking") && !str_blank(json_get_str(blk, "thinkingSignature"))) has_signed = true;
@@ -1549,6 +1564,7 @@ static json_t *convert_assistant(const ai_model_t *m, const json_t *msg, bool oa
             const char *sig = json_get_str(blk, "thinkingSignature");
             bool signed_ = !str_blank(sig);
             if (!th) th = "";
+            if (!signed_ && drop_unsigned) continue;
             if (str_blank(th) && (!has_signed || !signed_)) continue;
             if (signed_) {
                 json_push(blocks, thinking_wire(th, sig));
@@ -1678,6 +1694,9 @@ static json_t *convert_messages(const ai_model_t *m, const json_t *msgs, bool oa
             }
         }
     }
+    size_t latest_assistant = n;
+    for (size_t i = n; i > 0 && latest_assistant == n; i--)
+        if (str_eq(json_get_str(json_at(msgs, i - 1), "role"), "assistant")) latest_assistant = i - 1;
     for (size_t i = 0; i < n; i++) {
         json_t *msg = json_at(msgs, i);
         const char *role = json_get_str(msg, "role");
@@ -1718,7 +1737,7 @@ static json_t *convert_messages(const ai_model_t *m, const json_t *msgs, bool oa
             if (str_eq(role, "user") && !agent_authored) json_set_bool(p, CONV_KEY, true);
             json_push(params, p);
         } else if (str_eq(role, "assistant")) {
-            json_t *blocks = convert_assistant(m, msg, oauth, enc);
+            json_t *blocks = convert_assistant(m, msg, oauth, enc, i == latest_assistant);
             if (json_len(blocks) == 0) {
                 json_free(blocks);
                 continue;
