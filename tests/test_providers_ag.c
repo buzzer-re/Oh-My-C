@@ -1028,6 +1028,31 @@ static void test_message_threads(void) {
         anth_threads_release_session(sid);
     }
 
+    /* a create past the reuse window bridges to the previous request's cache entry: the first block after the stored
+     * response gets a breakpoint, the newest keeps its own (omp 871d5bd40c, c28b915d79) */
+    t = anth_thread_turn_new("https://api.anthropic.com", "tm6", "s-bridge", false);
+    p = thread_params("[" T_U1 "]", "sys");
+    w = anth_thread_plan(t, p, "", 1000, &cont);
+    json_free(w);
+    json_free(p);
+    anth_thread_settle(t, "msg_b", a1, 1000);
+    anth_thread_turn_free(t);
+    t = anth_thread_turn_new("https://api.anthropic.com", "tm6", "s-bridge", false);
+    p = thread_params("[" T_U1 "," T_A1 ",{\"role\":\"user\",\"content\":\"three\"}," T_A1 "," T_U2 "]", "sys");
+    w = anth_thread_plan(t, p, "", 1000 + 270000, &cont);
+    CHECK(w && !cont && json_len(json_get(w, "messages")) == 5);
+    {
+        char *got = json_dump(json_get(json_at(json_get(w, "messages"), 2), "content"), 0);
+        CHECK_STR(got, "[{\"type\":\"text\",\"text\":\"three\",\"cache_control\":{\"type\":\"ephemeral\"}}]");
+        free(got);
+        CHECK(json_get(json_at(json_get(json_at(json_get(w, "messages"), 4), "content"), 0), "cache_control") != NULL);
+        CHECK(json_is_str(json_get(json_at(json_get(w, "messages"), 0), "content"))); /* stored history untouched */
+    }
+    json_free(w);
+    json_free(p);
+    anth_thread_turn_free(t);
+    anth_threads_release_session("s-bridge");
+
     /* OAuth traffic keeps system and tools on a continue */
     t = anth_thread_turn_new("https://api.anthropic.com", "tm3", "s-oauth", true);
     p = thread_params("[" T_U1 "]", "sys");
