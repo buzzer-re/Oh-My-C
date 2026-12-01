@@ -1057,7 +1057,7 @@ static bool parse_session_selector(const char *selector, char **prov, char **id,
     return true;
 }
 
-/* resolveSessionModelSelector (resolveRoutedModelSelector + hasConfiguredAuth): an exact registry lookup, an
+/* resolveSessionModelSelector (resolveRoutedModelSelector + hasConfiguredAuth + a chat-transport kind): an exact registry lookup, an
  * `@upstream` reading naming its aggregator base (omc keeps no per-request pins; older selectors put the pin before
  * the level), and only a model whose provider has credentials or needs none */
 const ai_model_t *mr_session_selector(const char *selector, const char **level) {
@@ -1089,6 +1089,9 @@ const ai_model_t *mr_session_selector(const char *selector, const char **level) 
     free(prov);
     free(id);
     if (m && !catalog_model_available(m)) m = NULL;
+    /* only a chat transport (kind chat or tiny) restores as the session model: a runner kind such as web/exa (search,
+     * api web-search) falls back like a missing model (omp c3a89f15d1) */
+    if (m && !str_eq(catalog_model_kind(m), "chat") && !str_eq(catalog_model_kind(m), "tiny")) m = NULL;
     if (m) *level = lv;
     return m;
 }
