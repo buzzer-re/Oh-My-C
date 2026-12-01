@@ -3801,6 +3801,8 @@ int run_interactive_mode(app_t *a, const char *initial) {
     tokrate_init(&u.tokrate);
     tui_set_tight(settings_bool("tui.tight", false));
     tui_md_set_colorful(settings_bool("tui.colorfulMarkdown", true));
+    tui_md_set_link_urls(settings_bool("tui.showLinkUrl", true));
+    tui_md_set_code_frame(settings_bool("tui.codeFrame", false));
     ui_apply_motion();
     tui_hyperlinks_apply_setting(settings_str("tui.hyperlinks", "auto")); /* applyHyperlinkSetting */
     tui_set_terminal_background_light(str_eq(tui_detect_theme_name(), "light"));

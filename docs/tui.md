@@ -404,7 +404,8 @@ Ports of omp's terminal-capabilities.ts image/hyperlink policy, kitty-graphics.t
   WidthAwareText and Loader drop a padding column; boxed cards and notices keep theirs), `display.toolActivity` /
   Ctrl+Shift+O cycling detailed → concise → hidden (concise: each tool call is the Agent Hub's recent-activity row,
   `21:59:20 ✓ bash Listing`, with its elapsed time, rows packed without blank lines, Ctrl+O opening the full cards;
-  hidden: tool activity views render no rows; the legacy `display.hideToolActivity` migrates on load), `display.collapseCompacted`, `display.cacheMissMarker`
+  hidden: tool activity views render no rows; the legacy `display.hideToolActivity` migrates on load), `tui.showLinkUrl` (off drops a named link's ` (href)` where OSC 8 links the label), `tui.codeFrame` (code blocks
+  between `╌╌ lang ╌╌` hairlines, at most 80 cells), `display.collapseCompacted`, `display.cacheMissMarker`
   (`────────── ⊘ cache miss · 51K tokens` after the turn), `composer.tokenRate` (`coding/tokrate.c`, docked before the band
   title on the working row and idle), `tui.mouse` (`CSI ?1000;1003;1006 h`; hover band and click-to-focus on the subagent HUD).
 

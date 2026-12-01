@@ -1780,6 +1780,11 @@ static void apply_change(settings_view_t *v, const char *path) {
         tui_md_set_colorful(get_bool(path, true));
         ui_chat_rebuild(u);
     }
+    if (!strcmp(path, "tui.showLinkUrl") || !strcmp(path, "tui.codeFrame")) { /* setMarkdownLook: every surface repaints */
+        tui_md_set_link_urls(get_bool("tui.showLinkUrl", true));
+        tui_md_set_code_frame(get_bool("tui.codeFrame", false));
+        ui_chat_rebuild(u);
+    }
     /* usage rows, cache-miss markers and the compacted-history collapse are baked in at build time */
     if (!strcmp(path, "display.cacheMissMarker") || !strcmp(path, "display.collapseCompacted") ||
         !strcmp(path, "display.showTokenUsage") || !strcmp(path, "display.showTurnTime"))

@@ -2074,7 +2074,39 @@ static void test_agent_colors(void) {
     tui_theme_free(ti);
 }
 
+/* MarkdownLook.linkUrls (tui.showLinkUrl): off drops ` (href)` only where OSC 8 links the label (omp ce32dc5f17);
+ * codeFrame (tui.codeFrame): dashed hairlines with the language, capped at 80 cells (omp #20913, f3e4fa984f) */
+static void test_markdown_look(void) {
+    tui_md_opts_t o;
+    tui_md_opts_default(&o);
+    strvec_t out = {0};
+    tui_md_set_link_urls(false);
+    o.hyperlinks = true;
+    tui_md_render("see [docs](https://x.dev/d)", 80, &o, &out);
+    char *p = tui_strip_ansi(out.n ? out.v[0] : "");
+    CHECK(!strstr(p, "(https://x.dev/d)"));
+    free(p);
+    strvec_free(&out);
+    o.hyperlinks = false; /* without OSC 8 the label alone would lose the target */
+    tui_md_render("see [docs](https://x.dev/d)", 80, &o, &out);
+    p = tui_strip_ansi(out.n ? out.v[0] : "");
+    CHECK(strstr(p, "docs (https://x.dev/d)") != NULL);
+    free(p);
+    strvec_free(&out);
+    tui_md_set_link_urls(true);
+    tui_md_set_code_frame(true);
+    o.code_indent = 2;
+    tui_md_render("```c\nint a;\n```", 120, &o, &out);
+    char *top = tui_strip_ansi(out.n > 0 ? out.v[0] : ""), *bot = tui_strip_ansi(out.n > 2 ? out.v[2] : "");
+    CHECK(out.n == 3 && str_starts(top, "\xe2\x95\x8c\xe2\x95\x8c c \xe2\x95\x8c") && tui_visible_width(top) == 80);
+    CHECK(tui_visible_width(bot) == 80 && !strstr(bot, "c"));
+    free(top), free(bot);
+    strvec_free(&out);
+    tui_md_set_code_frame(false);
+}
+
 int main(void) {
+    test_markdown_look();
     test_agent_colors();
     test_cooked_enter();
     test_pending_bullet();
