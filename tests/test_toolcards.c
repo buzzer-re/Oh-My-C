@@ -853,10 +853,11 @@ int main(void) {
         strvec_free(&out);
         json_free(a);
     }
-    /* omp cf00fca50c / 140108f134: a scoped single-file grep drops the redundant `1 file`; scope-less keeps it */
+    /* omp cf00fca50c / 140108f134 / 0875b32c33: a scoped grep of one reported, headerless file drops the redundant
+     * `1 file`; scope-less keeps it */
     {
         const char *r = "{\"content\":[{\"type\":\"text\",\"text\":\"x\"}],\"details\":{\"matchCount\":2,\"fileCount\":1,"
-                        "\"scopePath\":\"a.txt\",\"displayContent\":\"*1\xe2\x94\x82hello\\n*3\xe2\x94\x82hello\"}}";
+                        "\"scopePath\":\"a.txt\",\"files\":[\"a.txt\"],\"displayContent\":\"*1\xe2\x94\x82hello\\n*3\xe2\x94\x82hello\"}}";
         json_t *a = J("{\"pattern\":\"hello\",\"path\":\"a.txt\"}"), *rj = J(r);
         tc_call_t c = call("grep", a, rj, false);
         strvec_t out = {0};

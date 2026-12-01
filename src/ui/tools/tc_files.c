@@ -122,39 +122,48 @@ static char *read_path_display(const tc_call_t *c) {
 void tc_render_read_group(const tc_call_t *calls, size_t n, int width, strvec_t *out) {
     char *title_b = tc_bold("Read");
     char *title = tc_fg(TUI_TC_TOOL_TITLE, title_b);
-    strvec_t lines = {0};
-    /* the standard prose inset (terminalPaddingX: tui.tight drops it), the tree two cells further in (omp dd7aaca546) */
+    /* the standard prose inset (terminalPaddingX: tui.tight drops it), the tree two cells further in (omp dd7aaca546);
+     * wrapped rows hang under their text (omp fa91f73125) */
     int pad = tui_padding_x(1);
+    char *bullet_prefix = xasprintf("%*s%s ", pad, "", tc_sym("format.bullet"));
+    char *bullet_hang = xasprintf("%*s", tui_visible_width(bullet_prefix), "");
     if (n == 0) {
-        strvec_push_own(&lines, xasprintf("%*s%s %s", pad, "", tc_sym("format.bullet"), title));
+        tc_wrap_prefixed(bullet_prefix, bullet_hang, title, width, out);
     } else if (n == 1) {
         char *st = read_status_glyph(&calls[0]);
         char *pd = read_path_display(&calls[0]);
-        char *l = xasprintf("%*s%s %s %s", pad, "", st, title, pd);
-        strvec_push_own(&lines, tc_trim_end(l));
-        free(l);
-        free(pd);
-        free(st);
+        char *prefix = xasprintf("%*s%s ", pad, "", st);
+        char *hang = xasprintf("%*s", tui_visible_width(prefix), "");
+        char *l = xasprintf("%s %s", title, pd);
+        char *t = tc_trim_end(l);
+        tc_wrap_prefixed(prefix, hang, t, width, out);
+        free(t), free(l), free(hang), free(prefix), free(pd), free(st);
     } else {
         char *cnt = xasprintf(" (%zu)", n);
         char *dc = tc_fg(TUI_TC_DIM, cnt);
-        strvec_push_own(&lines, xasprintf("%*s%s %s%s", pad, "", tc_sym("format.bullet"), title, dc));
+        char *head = xasprintf("%s%s", title, dc);
+        tc_wrap_prefixed(bullet_prefix, bullet_hang, head, width, out);
+        free(head);
         free(dc);
         free(cnt);
+        const char *vertical = tc_sym("tree.vertical");
         for (size_t i = 0; i < n; i++) {
-            char *conn = tc_fg(TUI_TC_DIM, i + 1 == n ? tc_sym("tree.last") : tc_sym("tree.branch"));
+            bool end = i + 1 == n;
+            const char *connector = end ? tc_sym("tree.last") : tc_sym("tree.branch");
+            int cw = tui_visible_width(connector), vw = tui_visible_width(vertical);
+            char *conn = tc_fg(TUI_TC_DIM, connector);
+            char *prefix = xasprintf("%*s  %s ", pad, "", conn);
+            char *cont = end ? xasprintf("%*s  %*s ", pad, "", cw, "") : xasprintf("%*s  %s%*s ", pad, "", vertical, MAX(0, cw - vw), "");
             char *pd = read_path_display(&calls[i]);
             char *st = read_ok(&calls[i]) ? xstrdup("") : read_status_glyph(&calls[i]);
-            char *l = xasprintf("%*s  %s %s%s%s", pad, "", conn, st, *st ? " " : "", pd);
-            strvec_push_own(&lines, tc_trim_end(l));
-            free(l);
-            free(st);
-            free(pd);
-            free(conn);
+            char *l = xasprintf("%s%s%s", st, *st ? " " : "", pd);
+            char *t = tc_trim_end(l);
+            tc_wrap_prefixed(prefix, cont, t, width, out);
+            free(t), free(l), free(st), free(pd), free(cont), free(prefix), free(conn);
         }
     }
-    for (size_t i = 0; i < lines.n; i++) tc_push_wrapped(out, lines.v[i], width);
-    strvec_free(&lines);
+    free(bullet_hang);
+    free(bullet_prefix);
     free(title);
     free(title_b);
 }

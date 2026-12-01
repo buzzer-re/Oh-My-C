@@ -312,7 +312,10 @@ void tc_generic(const tc_call_t *c, int width, strvec_t *out) {
         strvec_push(&body, "");
         strvec_push_own(&body, tc_fg(TUI_TC_DIM, "Args"));
         bool tr = false;
-        tc_json_tree(c->args, 6, 200, 2000, true, &body, &tr);
+        strvec_t at = {0}; /* tree rows are cut to the width (omp fa91f73125) */
+        tc_json_tree(c->args, 6, 200, 2000, true, &at, &tr);
+        for (size_t i = 0; i < at.n; i++) strvec_push_own(&body, tui_truncate_to_width(at.v[i], cw, NULL));
+        strvec_free(&at);
         if (tr) strvec_push_own(&body, tc_fg(TUI_TC_DIM, "\xe2\x80\xa6"));
         strvec_push(&body, "");
     }
@@ -407,8 +410,11 @@ void tc_mcp(const tc_call_t *c, int width, strvec_t *out) {
         int budget = MAX(20, cw - tui_visible_width(tc_sym("tree.last")) - 2);
         char *pv = tc_json_inline(c->args, budget);
         if (*pv) {
+            /* the summary hangs under the branch (omp fa91f73125) */
             char *a = tc_fg(TUI_TC_DIM, tc_sym("tree.last")), *b = tc_fg(TUI_TC_DIM, pv);
-            strvec_push_own(&body, xasprintf(" %s %s", a, b));
+            char *pre = xasprintf(" %s ", a);
+            tc_wrap_prefixed(pre, "    ", b, cw, &body);
+            free(pre);
             free(b);
             free(a);
         }
@@ -427,7 +433,10 @@ void tc_mcp(const tc_call_t *c, int width, strvec_t *out) {
         if (c->expanded && json_is_obj(c->args) && json_len(c->args) > 0) {
             strvec_push_own(&body, tc_fg(TUI_TC_DIM, "Args"));
             bool tr = false;
-            tc_json_tree(c->args, 6, 200, 2000, true, &body, &tr);
+            strvec_t at = {0};
+            tc_json_tree(c->args, 6, 200, 2000, true, &at, &tr);
+            for (size_t i = 0; i < at.n; i++) strvec_push_own(&body, tui_truncate_to_width(at.v[i], cw, NULL));
+            strvec_free(&at);
             if (tr) strvec_push_own(&body, tc_fg(TUI_TC_DIM, "\xe2\x80\xa6"));
             strvec_push(&body, "");
         }
@@ -472,7 +481,8 @@ void tc_mcp(const tc_call_t *c, int width, strvec_t *out) {
                 if (c->expanded) tc_json_tree(j, 6, 200, 2000, false, &tl, &tr);
                 else tc_json_tree(j, 2, 6, 60, false, &tl, &tr);
                 if (tl.n) {
-                    for (size_t i = 0; i < tl.n; i++) strvec_push(&body, tl.v[i]);
+                    /* tree rows are cut to the width: a wrapped row would restart left of its gutter */
+                    for (size_t i = 0; i < tl.n; i++) strvec_push_own(&body, tui_truncate_to_width(tl.v[i], cw, NULL));
                     if (!c->expanded) strvec_push_own(&body, tc_expand_hint());
                     else if (tr) strvec_push_own(&body, tc_fg(TUI_TC_DIM, "\xe2\x80\xa6"));
                     done = true;

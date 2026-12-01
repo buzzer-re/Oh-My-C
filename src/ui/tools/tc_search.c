@@ -448,10 +448,9 @@ void tc_grep(const tc_call_t *c, int width, strvec_t *out) {
         char *t = json_get_str(d, "error") ? xstrdup(json_get_str(d, "error")) : tc_text_of(c->content);
         tc_status_line_t sl = {.icon = TC_ST_ERROR, .spinner = -1, .title = "Grep", .title_slot = TUI_TC_TOOL_TITLE, .description = subject};
         char *h = tc_status_line(&sl);
+        tc_push_wrapped(out, h, width);
         char *e = tc_error_detail(*t ? t : "Unknown error");
-        char *j = xasprintf("%s\n%s", h, e);
-        tc_push_wrapped(out, j, width);
-        free(j);
+        tc_wrap_prefixed("  ", "  ", e + 2, width, out); /* the error hangs under its text (omp fa91f73125) */
         free(e);
         free(h);
         free(t);
@@ -540,12 +539,10 @@ void tc_grep(const tc_call_t *c, int width, strvec_t *out) {
                      json_get_bool(json_get_obj(mt, "limits"), "columnTruncated", false);
     strvec_t meta = {0};
     meta_push(&meta, tc_format_count("match", matches));
-    /* a scoped single-file search prints no `#` headers: its one file is the scope, so no `1 file` */
-    char *scope_paths = tc_paths_of(c->args);
+    /* a scoped search of one reported file prints no `#` headers (headerlessFile): no `1 file` (omp 0875b32c33) */
     const char *scope_path = json_get_str(d, "scopePath");
-    bool has_scope = (scope_path && *scope_path) || scope_paths;
-    free(scope_paths);
-    if (!(has_scope && files == 1 && !grouped_has_header(text))) meta_push(&meta, tc_format_count("file", files));
+    bool headerless = json_len(json_get_arr(d, "files")) == 1 && !grouped_has_header(text);
+    if (!(scope_path && *scope_path && headerless)) meta_push(&meta, tc_format_count("file", files));
     if (truncated) meta_push(&meta, tc_fg(TUI_TC_WARNING, "truncated"));
     char *ic = truncated ? NULL : search_icon();
     tc_status_line_t sl = {.icon = truncated ? TC_ST_WARNING : TC_ST_NONE, .icon_override = ic, .spinner = -1, .title = "Grep",
