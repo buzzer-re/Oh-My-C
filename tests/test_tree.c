@@ -339,6 +339,21 @@ static void test_picker_first_pass(void) {
     session_list(dir, &l);
     CHECK(l.n == 2);
     session_list_free(&l);
+    /* a skill-started session previews by its invocation, never the expanded SKILL.md (omp a5875b69f4, 4b0544947a) */
+    char *k = path_join(dir, "k.jsonl");
+    const char *skilled = "{\"type\":\"session\",\"id\":\"s3\",\"cwd\":\"/w\"}\n"
+                          "{\"type\":\"custom_message\",\"customType\":\"skill-prompt\",\"attribution\":\"user\","
+                          "\"content\":\"# SKILL BODY\",\"details\":{\"name\":\"review\",\"args\":\" the diff \"}}\n"
+                          "{\"type\":\"message\",\"message\":{\"role\":\"user\",\"content\":\"later\"}}\n";
+    fs_write(k, skilled, strlen(skilled));
+    session_list(dir, &l);
+    bool seen = false;
+    for (size_t i = 0; i < l.n; i++)
+        if (str_eq(l.v[i].id, "s3")) seen = str_eq(l.v[i].first_message, "/skill:review the diff");
+    CHECK(seen);
+    session_list_free(&l);
+    unlink(k);
+    free(k);
     unlink(a);
     unlink(b);
     CHECK(!session_dir_has_sessions(dir));

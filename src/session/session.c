@@ -1684,6 +1684,30 @@ char *session_recorded_cwd(const char *path) {
     return cwd;
 }
 
+
+/* titleTextFromSkillPrompt of a persisted user skill-prompt record (owned), else NULL */
+static char *skill_invocation(const json_t *e) {
+    if (!str_eq(json_get_str(e, "customType"), "skill-prompt") || !str_eq(json_get_str(e, "attribution"), "user")) return NULL;
+    const json_t *d = json_get(e, "details");
+    const char *chip = json_get_str(d, "__queueChipText"), *prompt = json_get_str(d, "prompt");
+    char *t = str_trim(chip ? chip : "");
+    if (*t) return t;
+    free(t);
+    t = str_trim(prompt ? prompt : "");
+    if (*t) return t;
+    free(t);
+    char *name = str_trim(json_get_str(d, "name") ? json_get_str(d, "name") : "");
+    char *args = str_trim(json_get_str(d, "args") ? json_get_str(d, "args") : "");
+    char *r = *name && *args ? xasprintf("/skill:%s %s", name, args) : *name ? xasprintf("/skill:%s", name) : xstrdup(args);
+    free(name);
+    free(args);
+    if (!*r) {
+        free(r);
+        return NULL;
+    }
+    return r;
+}
+
 static bool read_info(const char *path, session_info_t *info) {
     memset(info, 0, sizeof(*info));
     bool trunc = false;
@@ -1705,6 +1729,10 @@ static bool read_info(const char *path, session_info_t *info) {
             info->id = xstrdup(json_get_str(j, "id"));
             info->cwd = xstrdup(json_get_str(j, "cwd"));
             if (!info->title && json_get_str(j, "title")) info->title = xstrdup(json_get_str(j, "title"));
+        } else if (str_eq(t, "custom_message") && !info->first_message) {
+            /* a skill-started session previews by its `/skill:<name> [args]`, never the expanded SKILL.md (omp
+             * a5875b69f4, 4b0544947a titleTextFromSkillPrompt) */
+            info->first_message = skill_invocation(j);
         } else if (str_eq(t, "message")) {
             json_t *m = json_get(j, "message");
             const char *role = json_get_str(m, "role");
