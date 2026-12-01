@@ -198,6 +198,9 @@ struct app {
     struct guards *guards;  /* loop guard, todo reminders, stop recovery (guards.c) */
     struct thinkloop *thinkloop; /* stream loop guard of the current assistant stream (thinkloop.c) */
     int gemini_interrupt;   /* planning headers counted when the Gemini header guard interrupted the stream */
+    /* the header reminder is spent for this prompt: each interrupt discards the whole reasoning turn, so the guard stays
+     * disarmed until the model starts a tool call or a new prompt begins */
+    bool gemini_reminder_spent;
     /* outermost permission gate (ACP client permission, omp #wrapToolForAcpPermission), run before the approval
      * gate: TOOL_BLOCK with *reason, or TOOL_ALLOW with *client_approved when the client approved this call */
     tool_gate_t (*permission_gate)(void *ud, app_t *a, const json_t *call, const json_t *args, bool *client_approved,

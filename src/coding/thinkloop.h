@@ -18,6 +18,8 @@ thinkloop_t *thinkloop_new(void);
 void thinkloop_free(thinkloop_t *t);
 /* a new assistant stream for model m */
 void thinkloop_reset(thinkloop_t *t, const ai_model_t *m);
+/* the Gemini planning-header guard stays off for this message (its reminder for the prompt is spent) */
+void thinkloop_disarm_headers(thinkloop_t *t);
 /* feed a stream event (deltas, block starts/ends, AI_EV_DONE with the final message as partial). Returns a
  * verdict once; THINKLOOP_LOOP sets the error message, THINKLOOP_GEMINI_HEADERS the header count. */
 int thinkloop_on_event(thinkloop_t *t, const ai_event_t *ev);

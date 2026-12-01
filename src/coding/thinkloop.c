@@ -674,6 +674,10 @@ static int model_level(const ai_model_t *m) {
 
 static bool is_gemini(const ai_model_t *m) { return m && m->id && str_istr(m->id, "gemini"); }
 
+void thinkloop_disarm_headers(thinkloop_t *t) {
+    if (t) t->gemini_reminder = false;
+}
+
 void thinkloop_reset(thinkloop_t *t, const ai_model_t *m) {
     clear(t);
     const char *env = getenv("PI_NO_THINKING_LOOP_GUARD");
