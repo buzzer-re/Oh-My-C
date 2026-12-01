@@ -1459,6 +1459,57 @@ static void test_renderer_keep_dock(void) {
     strvec_free(&v.scrollback);
 }
 
+/* tui.screen: fullscreen: the alternate screen, the dock on the bottom rows, the transcript in a window over them with a
+ * scrollbar; PgUp scrolls a page (the window less one row), the end follows the tail again */
+static void test_renderer_fullscreen(void) {
+    int pfd[2];
+    CHECK(pipe(pfd) == 0);
+    fcntl(pfd[0], F_SETFL, O_NONBLOCK);
+    tui_term_t *tm = tui_term_new(-1, pfd[1]);
+    tui_term_set_size(tm, VT_COLS, VT_ROWS);
+    tui_t *t = tui_new(tm);
+    vt_t v;
+    vt_init(&v);
+    for (int i = 0; i < 25; i++) {
+        char buf[32];
+        snprintf(buf, sizeof buf, "row %d", i);
+        tui_container_add(tui_root(t), &tui_text_new(buf, 0, 0)->base);
+    }
+    tui_component_t *mark = xcalloc(1, sizeof *mark);
+    tui_component_init(mark, &DOCKMARK_VT);
+    tui_container_add(tui_root(t), mark);
+    tui_container_add(tui_root(t), &tui_text_new("dock", 0, 0)->base);
+    tui_set_fullscreen(t, true, true, true);
+    tui_render_now(t);
+    char *o = drain_fd(pfd[0]);
+    CHECK(strstr(o, "\x1b[?1049h") != NULL);
+    vt_feed(&v, o);
+    free(o);
+    char *last = vt_row(v.screen[VT_ROWS - 1]), *above = vt_row(v.screen[VT_ROWS - 2]);
+    CHECK(str_eq(last, "dock") && str_starts(above, "row 24") && str_ends(above, "\xe2\x94\x83") == false);
+    free(last), free(above);
+    CHECK(v.scrollback.n == 0);
+    CHECK(tui_fullscreen_scroll(t, TUI_FS_PAGE, -1));
+    vt_render(&v, t, pfd[0]);
+    char *top = vt_row(v.screen[0]);
+    CHECK(str_starts(top, "row 8")); /* tail top 16, a page of 9 rows less one */
+    free(top);
+    CHECK(tui_fullscreen_scroll(t, TUI_FS_END, 0));
+    vt_render(&v, t, pfd[0]);
+    top = vt_row(v.screen[0]);
+    CHECK(str_starts(top, "row 16"));
+    free(top);
+    tui_set_fullscreen(t, false, true, true);
+    o = drain_fd(pfd[0]);
+    CHECK(strstr(o, "\x1b[?1049l") != NULL);
+    free(o);
+    CHECK(!tui_fullscreen_scroll(t, TUI_FS_PAGE, -1));
+    tui_free(t);
+    free(drain_fd(pfd[0]));
+    close(pfd[0]);
+    strvec_free(&v.scrollback);
+}
+
 static void test_renderer_viewport(void) {
     int pfd[2];
     CHECK(pipe(pfd) == 0);
@@ -2267,6 +2318,7 @@ int main(void) {
     test_renderer();
     test_renderer_viewport();
     test_renderer_keep_dock();
+    test_renderer_fullscreen();
     test_resize_scrollback();
     test_loop();
     tui_theme_set(NULL);

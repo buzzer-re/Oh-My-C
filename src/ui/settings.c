@@ -1767,8 +1767,13 @@ static void apply_change(settings_view_t *v, const char *path) {
     if (!strcmp(path, "hideThinkingBlock")) u->hide_thinking = get_bool(path, false);
     if (!strcmp(path, "display.toolActivity")) ui_set_tool_activity(u, ui_tool_activity_mode(get_str(path, "detailed")));
     if (!strcmp(path, "tui.hyperlinks")) tui_hyperlinks_apply_setting(get_str(path, "auto"));
+    if (!strcmp(path, "tui.resizeScrollback")) /* applies without a restart (omp fd44ed342a) */
+        tui_set_resize_scrollback(u->tui, tui_resize_scrollback_parse(get_str(path, "rebuild"), TUI_RESIZE_REBUILD));
+    if (!strcmp(path, "tui.screen") || !strcmp(path, "tui.scrollbar") || !strcmp(path, "tui.exitTranscript") ||
+        !strcmp(path, "tui.fullscreenMouse"))
+        ui_apply_screen_mode(u);
     if (!strcmp(path, "tui.mouse")) {
-        tui_term_set_mouse_capture(tui_term(u->tui), get_bool(path, false));
+        ui_apply_screen_mode(u);
         free(u->hover_id); /* a disabled capture clears the band (and the cached target) */
         u->hover_id = NULL;
     }

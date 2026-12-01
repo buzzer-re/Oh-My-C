@@ -92,7 +92,7 @@ static bool mv_compact(tui_component_t *c);
  * rows that draw nothing spend no room. Cut to fewer than 3 rows it keeps its tail. */
 static bool mv_live_card(tui_component_t *c);
 static void cut_live_card(tui_component_t *ch, strvec_t *rows, size_t *a, size_t *b, tui_t *tui, bool gap) {
-    if (!mv_live_card(ch)) return;
+    if (!mv_live_card(ch) || tui_fullscreen(tui)) return; /* fullscreen blocks paint at natural height */
     int room = tui_screen_rows_above_dock(tui); (void)gap; /* the separator above scrolls into history */
     size_t n = *b - *a;
     if (room < 3 || (int)n <= room) return;
@@ -117,6 +117,7 @@ static void cut_live_card(tui_component_t *ch, strvec_t *rows, size_t *a, size_t
 
 static void transcript_render(tui_component_t *cp, int width, strvec_t *out) {
     transcript_t *t = (transcript_t *)cp;
+    if (g_ui && cp == &g_ui->chat->base) width = tui_main_width(cp->tui, width);
     bool any = false, prev_compact = false;
     for (size_t i = 0; i < t->c.children.n; i++) {
         tui_component_t *ch = t->c.children.v[i];

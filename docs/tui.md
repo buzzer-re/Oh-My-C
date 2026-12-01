@@ -97,6 +97,19 @@ REP-encode its padding.
 scrollback, the rows on screen, `reset` for a scrollback clear, `alt` for a fullscreen page); `/record`
 feeds its `.ompcast` encoder from it.
 
+**Fullscreen screen mode** (`tui.screen: fullscreen`, `tui_set_fullscreen`; omp's `FramePlan.fullscreen`): the session
+keeps the alternate screen; the dock (the rows after the main transcript's `tui_mark_dock`) is pinned to the bottom rows,
+also under a short transcript, and the transcript paints at natural height (no card cut, no scrollback) in a window
+above it. The window follows the tail, or stays at a row once scrolled (output below never moves it; scrolled back to
+the end it follows again). `app.transcript.pageUp`/`pageDown` (a page is the window less one row), `halfPage*`,
+`lineUp`/`lineDown` (Ctrl+Up/Down) and `top`/`bottom` (Ctrl+Home/End) scroll it while the composer has the keys and no
+completion list is open, and the mouse wheel does with `tui.fullscreenMouse` (`tui.wheelLines` rows a report, else
+TranscriptWheel's velocity curve). `tui.scrollbar` reserves the right column (the transcript lays out one cell
+narrower, `tui_main_width`) for a dim `│` track and a muted `┃` thumb on overflow; without it the last window row reads
+`↓ N lines below` while rows hide below. Pages borrow the same alternate screen; on exit the last frame is written to
+the normal screen unless `tui.exitTranscript` is off. Not ported: drag/word/line selection and `tui.copyOnSelect`,
+transcript search, prompt navigation, scrollbar dragging, keeping the reading position across a width rewrap.
+
 Fullscreen pages (`/settings`, `/resume`, the Models hub, `/hotkeys`, the setup wizard, the BTW
 history, plan review) borrow the alternate screen through `tui_alt_screen(tui, on)`: the normal screen's frame is
 parked meanwhile and resumes untouched on exit (the terminal restores that screen, nothing is

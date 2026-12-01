@@ -263,7 +263,8 @@ bool ui_inline_images(void); /* terminal.showImages and an image protocol: image
 void ui_image_rows(const char *b64, const char *mime, const char *key, int width, strvec_t *out);
 /* a grouped read's result images: shown by the assistant message that issued the call */
 void ui_read_images(ui_t *u, const char *tool_call_id, const json_t *content);
-void ui_set_tool_activity(ui_t *u, int mode);             /* display.toolActivity changed */
+void ui_set_tool_activity(ui_t *u, int mode);
+void ui_apply_screen_mode(ui_t *u); /* tui.screen + fullscreen options (modes/interactive.c) */             /* display.toolActivity changed */
 /* replay transcript entries (message / custom_message, one path) into `dest`, a container apart from the
  * live transcript (rewind selector replica); ends[i] receives dest's child count after entries[i] */
 void ui_chat_replay_into(ui_t *u, tui_container_t *dest, const json_t *entries, size_t *ends);

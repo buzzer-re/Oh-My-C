@@ -6,6 +6,7 @@
 
 #include <errno.h>
 #include <limits.h>
+#include <math.h>
 #include <fcntl.h>
 #include <poll.h>
 #include <pthread.h>
@@ -162,6 +163,16 @@ struct tui {
     int hold;         /* this frame's first row that may still change (tui_hold_history), INT_MAX: none */
     int dock;         /* this frame's first dock row (tui_mark_dock), -1: none */
     int dock_rows;    /* rows of the last frame's dock (0: unknown) */
+    /* tui.screen: fullscreen (omp FramePlan.fullscreen): the alternate screen for the whole session, the dock pinned
+     * to the bottom rows, the transcript (rows above the dock mark) in a window over them */
+    struct {
+        bool on, entered, scrollbar, exit_transcript;
+        int top;           /* window's first transcript row while anchored; -1 follows the tail */
+        int rows, total;   /* the last frame's window rows and transcript rows */
+        strvec_t screen;   /* the composed screen last written */
+        strvec_t frame;    /* the last logical frame (transcript + dock), for the exit transcript */
+        bool repaint;      /* the next frame rewrites every row */
+    } fs;
     bool at_bottom;   /* a frame of this display at this size reached the screen's last row */
     bool keep_dock;   /* the pending full render is a replay that keeps a bottom dock (omp preserveDock) */
     bool have_frame;
@@ -1074,6 +1085,11 @@ static void begin_resize_alt(tui_t *t) {
 
 void tui_handle_resize(tui_t *t) {
     tui_component_invalidate(&t->root->base);
+    if (t->fs.on && !t->alt) { /* the alternate screen repaints whole at the new size */
+        t->fs.repaint = true;
+        tui_request_render(t);
+        return;
+    }
     if (!t->have_frame || t->alt) { /* a fullscreen page just repaints at the new size */
         tui_request_render(t);
         return;
@@ -1115,12 +1131,20 @@ static void paint_resize_alt(tui_t *t, strvec_t *lines, const cursor_pos_t *cp, 
         free(t->pending_alt_enter);
         t->pending_alt_enter = NULL;
     }
+    /* the viewport paints at the row it held when the burst began, so a short session does not jump to the bottom
+     * mid-drag; one that reached the bottom stays there, its tail moving up only as far as a shrink needs (omp
+     * 301474336f) */
+    int nn = (int)lines->n, rows = MIN(nn, height);
+    int top = MAX(0, MIN(MAX(0, -t->viewport_top), height - rows)), first = nn - rows;
     tui_term_puts(tm, "\x1b[H");
+    if (top > 0) tui_term_puts(tm, "\x1b[J");
+    tui_term_printf(tm, "\x1b[%d;1H", top + 1);
     bool any = false;
-    write_run(t, lines, 0, (int)lines->n, &any, width);
-    if ((int)lines->n < height) tui_term_puts(tm, lines->n ? ERASE_BELOW : "\x1b[J");
+    write_run(t, lines, first, nn, &any, width);
+    if (top + rows < height) tui_term_puts(tm, rows ? ERASE_BELOW : "\x1b[J");
     if (cp->found && lines->n) {
-        tui_term_printf(tm, "\x1b[%d;%dH", MIN(cp->row, (int)lines->n - 1) + 1, cp->col + 1);
+        int crow = top + MIN(cp->row, nn - 1) - first;
+        tui_term_printf(tm, "\x1b[%d;%dH", MAX(0, MIN(crow, height - 1)) + 1, cp->col + 1);
         if (t->show_hw_cursor) tui_term_cursor_show(tm, true);
     }
     tui_term_puts(tm, "\x1b[?7h");
@@ -1193,6 +1217,163 @@ static int align_viewport(const tui_t *t, const strvec_t *lines, int height) {
     return best_len >= MIN(3, vis) ? best_k : 0;
 }
 
+/* the scrollbar's thumb over `room` window rows of `total` transcript rows with the window at `top` (omp transcript-
+ * pointer.ts thumb: at least one travel cell when a track of two or more rows overflows) */
+static void fs_thumb(int room, int total, int top, int *start, int *size) {
+    int max = MAX(1, total - room);
+    *size = MAX(1, MIN(room - 1, (int)lround((double)room * room / total)));
+    *start = (int)lround((double)top / max * (room - *size));
+}
+
+static void fs_paint(tui_t *t, strvec_t *lines, int width, int height) {
+    tui_term_t *tm = t->term;
+    int nn = (int)lines->n;
+    int dock = t->dock >= 0 && t->dock <= nn ? t->dock : nn;
+    int dock_h = nn - dock, skip = 0;
+    if (dock_h > height) skip = dock_h - height, dock_h = height; /* a dock taller than the screen keeps its bottom */
+    t->dock_rows = dock_h;
+    int room = MAX(0, height - dock_h), total = dock;
+    bool lane = width > 1 && t->fs.scrollbar;
+    int tw = lane ? width - 1 : width;
+    int max_top = MAX(0, total - room);
+    if (t->fs.top >= max_top) t->fs.top = -1; /* an anchor whose rows from there on fit follows the tail again */
+    int offset = t->fs.top < 0 ? max_top : t->fs.top;
+    int below = offset < max_top ? max_top - offset + 1 : 0; /* the indicator replaces the last content row */
+    bool indicator = below > 0 && !lane && room > 1;
+    int content = indicator ? room - 1 : room;
+    strvec_t screen = {0};
+    for (int i = offset; i < total && (int)screen.n < content; i++) strvec_push(&screen, lines->v[i]);
+    if (indicator) {
+        char *txt = xasprintf("\xe2\x86\x93 %d %s below", below, below == 1 ? "line" : "lines");
+        char *d = tui_fgs(NULL, TUI_TC_DIM, txt), *c = tui_truncate_to_width(d, tw, "");
+        strvec_push_own(&screen, c);
+        free(d), free(txt);
+    }
+    while ((int)screen.n < room) strvec_push(&screen, "");
+    if (lane && room > 0 && total > room) {
+        int start, size;
+        fs_thumb(room, total, offset, &start, &size);
+        for (int y = 0; y < room; y++) {
+            bool on = y >= start && y < start + size;
+            char *row = tui_truncate_to_width(screen.v[y], tw, "");
+            sb_t b = SB_INIT;
+            sb_append(&b, row);
+            tui_sb_spaces(&b, tw - tui_visible_width(row));
+            sb_append(&b, "\x1b[0m");
+            tui_fg(&b, NULL, on ? TUI_TC_MUTED : TUI_TC_DIM, on ? "\xe2\x94\x83" : "\xe2\x94\x82");
+            free(row);
+            free(screen.v[y]);
+            screen.v[y] = sb_detach(&b);
+        }
+    }
+    for (int i = dock + skip; i < nn; i++) strvec_push(&screen, lines->v[i]);
+    t->fs.rows = room;
+    t->fs.total = total;
+    if (t->overlays.n) composite_overlays(t, &screen, width, height);
+    cursor_pos_t cp = extract_cursor(&screen, height);
+    normalize_lines(&screen, width);
+    /* the logical frame, kept for the exit transcript (markers stripped) */
+    for (size_t i = 0; i < lines->n; i++) strip_markers(lines->v[i]);
+    normalize_lines(lines, width);
+    strvec_free(&t->fs.frame);
+    t->fs.frame = *lines;
+    memset(lines, 0, sizeof *lines);
+    paint_begin(t);
+    bool all = t->fs.repaint || !t->fs.entered || (int)t->fs.screen.n != (int)screen.n;
+    if (!t->fs.entered) {
+        char *enter = alt_enter_seq(tm);
+        tui_term_puts(tm, enter);
+        free(enter);
+        tui_term_puts(tm, "\x1b[H\x1b[2J");
+        t->fs.entered = true;
+    }
+    for (int r = 0; r < (int)screen.n && r < height; r++) {
+        if (!all && r < (int)t->fs.screen.n && !strcmp(t->fs.screen.v[r], screen.v[r])) continue;
+        tui_term_printf(tm, "\x1b[%d;1H", r + 1);
+        write_row(tm, screen.v[r], width);
+    }
+    t->fs.repaint = false;
+    t->hw_row = (int)screen.n - 1;
+    tui_term_printf(tm, "\x1b[%d;1H", t->hw_row + 1);
+    t->viewport_top = 0;
+    position_cursor(t, &cp, (int)screen.n);
+    tui_term_puts(tm, "\x1b[?7h");
+    tui_term_sync_end(tm);
+    tui_term_flush(tm);
+    strvec_free(&t->fs.screen);
+    t->fs.screen = screen;
+    t->prev_width = width;
+    t->prev_height = height;
+    t->have_frame = true;
+    t->render_count++;
+    t->last_cost = (int)(mono_ms() - t->last_render);
+}
+
+/* leave the fullscreen alternate screen; with the exit transcript, write the last frame below where the session
+ * started (omp's shutdown flush) */
+static void fs_leave(tui_t *t, bool transcript) {
+    if (!t->fs.entered) return;
+    tui_term_t *tm = t->term;
+    if (t->alt) { /* a page holds the alternate screen: its close leaves it */
+        t->fs.entered = false;
+        return;
+    }
+    char *exit = alt_exit_seq(tm);
+    tui_term_puts(tm, exit);
+    free(exit);
+    t->fs.entered = false;
+    if (transcript && t->fs.exit_transcript && !t->alt) {
+        tui_term_puts(tm, "\r");
+        for (size_t i = 0; i < t->fs.frame.n; i++) {
+            write_row(tm, t->fs.frame.v[i], MAX(1, tm->cols));
+            tui_term_puts(tm, "\r\n");
+        }
+    }
+    tui_term_flush(tm);
+}
+
+void tui_set_fullscreen(tui_t *t, bool on, bool scrollbar, bool exit_transcript) {
+    t->fs.scrollbar = scrollbar;
+    t->fs.exit_transcript = exit_transcript;
+    if (on == t->fs.on) {
+        t->fs.repaint = true;
+        tui_request_render(t);
+        return;
+    }
+    t->fs.on = on;
+    t->fs.top = -1;
+    if (on) {
+        t->fs.repaint = true;
+    } else {
+        fs_leave(t, false); /* back inline: a fresh frame on the normal screen */
+        t->full_pending = true;
+    }
+    tui_component_invalidate(&t->root->base);
+    tui_request_render(t);
+}
+
+bool tui_fullscreen(const tui_t *t) { return t && t->fs.on; }
+
+int tui_main_width(const tui_t *t, int width) { return t && t->fs.on && t->fs.scrollbar && width > 1 ? width - 1 : width; }
+
+bool tui_fullscreen_scroll(tui_t *t, int kind, int n) {
+    if (!t || !t->fs.on || t->alt) return false;
+    int room = MAX(1, t->fs.rows), max_top = MAX(0, t->fs.total - t->fs.rows);
+    int cur = t->fs.top < 0 ? max_top : t->fs.top, next = cur;
+    switch (kind) {
+    case TUI_FS_PAGE: next = cur + n * MAX(1, room - 1); break; /* a page is the window less one row */
+    case TUI_FS_HALF: next = cur + n * MAX(1, room / 2); break;
+    case TUI_FS_LINE: next = cur + n; break;
+    case TUI_FS_TOP: next = 0; break;
+    case TUI_FS_END: next = max_top; break;
+    default: return false;
+    }
+    next = MAX(0, MIN(next, max_top));
+    t->fs.top = next >= max_top ? -1 : next;
+    tui_request_render(t);
+    return true;
+}
+
 static void do_render(tui_t *t) {
     tui_term_t *tm = t->term;
     int width = MAX(1, tm->cols), height = MAX(1, tm->rows);
@@ -1204,6 +1385,10 @@ static void do_render(tui_t *t) {
     t->hold = INT_MAX;
     t->dock = -1;
     tui_component_render(&t->root->base, width, &lines);
+    if (t->fs.on && !t->alt) {
+        fs_paint(t, &lines, width, height);
+        return;
+    }
     if (t->overlays.n) composite_overlays(t, &lines, width, height);
     bool borrowed = t->resize_alt && !t->alt;
     if ((t->alt || borrowed) && (int)lines.n > height) { /* the alternate screen shows the frame's last screenful */
@@ -1363,6 +1548,8 @@ void tui_alt_screen(tui_t *t, bool on) {
             t->pending_alt_enter = t->pending_alt_exit = NULL;
             t->resize_alt = t->resize_alt_exit_fused = false;
             tui_term_puts(t->term, "\x1b[H\x1b[2J");
+        } else if (t->fs.entered) {
+            tui_term_puts(t->term, "\x1b[H\x1b[2J"); /* fullscreen already holds the alternate screen */
         } else {
             tui_term_puts(t->term, "\x1b[?1049h\x1b[H\x1b[2J");
         }
@@ -1380,7 +1567,8 @@ void tui_alt_screen(tui_t *t, bool on) {
         t->have_frame = true;
         t->alt_full = false;
     } else {
-        tui_term_puts(t->term, "\x1b[?1049l");
+        if (t->fs.entered) t->fs.repaint = true; /* the page leaves the fullscreen frame to repaint */
+        else tui_term_puts(t->term, "\x1b[?1049l");
         strvec_free(&t->prev);
         t->prev = t->normal.prev;
         memset(&t->normal.prev, 0, sizeof t->normal.prev);
@@ -1676,7 +1864,8 @@ static void move_below_content(tui_t *t) {
 void tui_shutdown(tui_t *t) {
     if (!t->started) return;
     resize_abort(t);
-    move_below_content(t);
+    if (t->fs.entered) fs_leave(t, true);
+    else move_below_content(t);
     tui_term_stop(t->term);
     t->started = false;
 }
@@ -1684,7 +1873,8 @@ void tui_shutdown(tui_t *t) {
 int tui_suspend(tui_t *t) {
     if (!t->started) return 0;
     resize_abort(t);
-    move_below_content(t);
+    if (t->fs.entered) fs_leave(t, false); /* the next frame enters the alternate screen again */
+    else move_below_content(t);
     tui_term_stop(t->term);
     tui_term_set_loop_active(false);
     /* SIGSTOP to the whole foreground process group (omp handleCtrlZ): launcher shims and pipeline
