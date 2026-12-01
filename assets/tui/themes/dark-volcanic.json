@@ -3,17 +3,17 @@
 	"name": "dark-volcanic",
 	"vars": {
 		"basaltBlack": "#100908",
-		"craterDark": "#1A100E",
+		"craterDark": "#1a100e",
 		"lavaRock": "#261513",
-		"emberBorder": "#3A201C",
-		"ashGray": "#8F7D74",
-		"dimAsh": "#66574F",
-		"magmaOrange": "#FF7A3D",
-		"sulfurYellow": "#F3C24F",
-		"obsidianBlue": "#6A8CA0",
-		"mossGreen": "#4FC48A",
-		"fireRed": "#FF5C5C",
-		"emberGold": "#F2A53A"
+		"emberBorder": "#3a201c",
+		"ashGray": "#b19a91",
+		"dimAsh": "#95837b",
+		"magmaOrange": "#ff7a3d",
+		"sulfurYellow": "#f3c24f",
+		"obsidianBlue": "#61b1e6",
+		"mossGreen": "#53d08b",
+		"fireRed": "#ff5c5c",
+		"emberGold": "#f2a53a"
 	},
 	"colors": {
 		"accent": "magmaOrange",
@@ -30,12 +30,12 @@
 		"selectedBg": "lavaRock",
 		"userMessageBg": "craterDark",
 		"userMessageText": "",
-		"customMessageBg": "#1F1412",
+		"customMessageBg": "#1f1412",
 		"customMessageText": "",
 		"customMessageLabel": "emberGold",
 		"toolPendingBg": "basaltBlack",
-		"toolSuccessBg": "#0F1813",
-		"toolErrorBg": "#24100E",
+		"toolSuccessBg": "#0f1813",
+		"toolErrorBg": "#24100e",
 		"toolTitle": "",
 		"toolOutput": "ashGray",
 		"mdHeading": "emberGold",
@@ -60,14 +60,14 @@
 		"syntaxType": "obsidianBlue",
 		"syntaxOperator": "ashGray",
 		"syntaxPunctuation": "ashGray",
-		"thinkingOff": "lavaRock",
+		"thinkingOff": "dimAsh",
 		"thinkingMinimal": "dimAsh",
-		"thinkingLow": "emberBorder",
+		"thinkingLow": "ashGray",
 		"thinkingMedium": "magmaOrange",
 		"thinkingHigh": "sulfurYellow",
 		"thinkingXhigh": "emberGold",
 		"bashMode": "magmaOrange",
-		"statusLineBg": "#0B0706",
+		"statusLineBg": "#0b0706",
 		"statusLineSep": "emberBorder",
 		"statusLineModel": "emberGold",
 		"statusLinePath": "obsidianBlue",
@@ -85,8 +85,8 @@
 		"btwMode": "magmaOrange"
 	},
 	"export": {
-		"pageBg": "#0B0706",
-		"cardBg": "#1A100E",
+		"pageBg": "#0b0706",
+		"cardBg": "#1a100e",
 		"infoBg": "#261513"
 	},
 	"terminal": {
@@ -95,8 +95,22 @@
 		"chrome": "#0b0706",
 		"widget": "craterDark",
 		"ansi": [
-			"emberBorder", "fireRed", "mossGreen", "sulfurYellow", "obsidianBlue", "#c97bb6", "#5bb8b0", "#c9bab1",
-			"ashGray", "#ff8a80", "#7dd9a8", "#f8d97f", "#93b2c6", "#e0a3d0", "#8ad4cc", "#f6ece6"
+			"emberBorder",
+			"fireRed",
+			"mossGreen",
+			"sulfurYellow",
+			"obsidianBlue",
+			"#c97bb6",
+			"#4bc7be",
+			"#c9bab1",
+			"dimAsh",
+			"#ff8a80",
+			"#7dd9a8",
+			"#f8d97f",
+			"#8dccf9",
+			"#e0a3d0",
+			"#88e5da",
+			"#f6ece6"
 		]
 	}
 }

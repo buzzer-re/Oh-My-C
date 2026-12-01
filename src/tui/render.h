@@ -175,6 +175,28 @@ void tui_render_now(tui_t *t);
  * and written to scrollback once no hold covers them. omp: unfinalized transcript blocks never retire
  * into history. */
 void tui_hold_history(tui_t *t, size_t row);
+/* the lowest row a component held in the frame being rendered (INT_MAX: none; for tests) */
+int tui_history_hold(const tui_t *t);
+/* Called while rendering: frame rows from `row` on (absolute) are the dock under the transcript (composer chrome). */
+void tui_mark_dock(tui_t *t, size_t row);
+/* screen rows above the last frame's dock: what a live transcript block can show (0: unknown) */
+int tui_screen_rows_above_dock(const tui_t *t);
+/* tui.screen: fullscreen: the alternate screen for the session, the dock (tui_mark_dock) pinned to the bottom and the
+ * transcript in a window above it with a scrollbar (`scrollbar`) or a `↓ N lines below` row; on exit the last frame
+ * is written to the normal screen unless `exit_transcript` is off */
+void tui_set_fullscreen(tui_t *t, bool on, bool scrollbar, bool exit_transcript);
+bool tui_fullscreen(const tui_t *t);
+/* the width the transcript lays out at: fullscreen reserves the scrollbar's column */
+int tui_main_width(const tui_t *t, int width);
+/* Scroll the fullscreen window by `n` pages / half pages / lines (negative: up), to the top or to the end (following
+ * new output). False when no window is on screen (inline, a page up): the key goes elsewhere. */
+enum { TUI_FS_PAGE, TUI_FS_HALF, TUI_FS_LINE, TUI_FS_TOP, TUI_FS_END, TUI_FS_PROMPT /* n: -1 previous, 1 next */ };
+/* Called while rendering: a user prompt's block starts at frame row `row` (fullscreen prompt navigation). */
+void tui_mark_prompt(tui_t *t, size_t row);
+bool tui_fullscreen_scroll(tui_t *t, int kind, int n);
+/* A full render that replays the transcript (a compaction) and keeps a dock that had reached the screen bottom there,
+ * blank rows above it while the frame is shorter than the screen (omp replayHistory({preserveDock: true})). */
+void tui_request_replay_keep_dock(tui_t *t);
 /* Enter/leave the alternate screen for a fullscreen page (omp: fullscreen overlays borrow it). The
  * normal screen's frame is parked and resumes untouched on exit (the terminal restores that screen);
  * a full render requested meanwhile is applied to the normal screen when the page closes. */

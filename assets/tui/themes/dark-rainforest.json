@@ -2,18 +2,18 @@
 	"$schema": "https://raw.githubusercontent.com/can1357/oh-my-pi/main/packages/coding-agent/theme-schema.json",
 	"name": "dark-rainforest",
 	"vars": {
-		"canopyBlack": "#0A0D0B",
+		"canopyBlack": "#0a0d0b",
 		"deepGreen": "#101613",
 		"jungleGreen": "#172018",
-		"vineGreen": "#1E2A20",
-		"barkBorder": "#2A3A2D",
-		"orchidPurple": "#B07AD9",
-		"treefrogOrange": "#F28A3B",
-		"successGreen": "#6EBE78",
-		"fireflyGold": "#D7B247",
-		"errorRed": "#E07A6A",
-		"mutedLeaf": "#A6B5AA",
-		"dimLeaf": "#6E7E72"
+		"vineGreen": "#1e2a20",
+		"barkBorder": "#2a3a2d",
+		"orchidPurple": "#bb80e9",
+		"treefrogOrange": "#f78b39",
+		"successGreen": "#69c676",
+		"fireflyGold": "#e1b942",
+		"errorRed": "#f06b68",
+		"mutedLeaf": "#a6b5aa",
+		"dimLeaf": "#809184"
 	},
 	"colors": {
 		"accent": "orchidPurple",
@@ -30,7 +30,7 @@
 		"selectedBg": "jungleGreen",
 		"userMessageBg": "deepGreen",
 		"userMessageText": "",
-		"customMessageBg": "#141D17",
+		"customMessageBg": "#141d17",
 		"customMessageText": "",
 		"customMessageLabel": "orchidPurple",
 		"toolPendingBg": "canopyBlack",
@@ -60,14 +60,14 @@
 		"syntaxType": "orchidPurple",
 		"syntaxOperator": "mutedLeaf",
 		"syntaxPunctuation": "mutedLeaf",
-		"thinkingOff": "vineGreen",
+		"thinkingOff": "dimLeaf",
 		"thinkingMinimal": "dimLeaf",
-		"thinkingLow": "barkBorder",
+		"thinkingLow": "successGreen",
 		"thinkingMedium": "orchidPurple",
 		"thinkingHigh": "treefrogOrange",
 		"thinkingXhigh": "fireflyGold",
 		"bashMode": "orchidPurple",
-		"statusLineBg": "#080C0A",
+		"statusLineBg": "#080c0a",
 		"statusLineSep": "barkBorder",
 		"statusLineModel": "orchidPurple",
 		"statusLinePath": "treefrogOrange",
@@ -85,7 +85,7 @@
 		"btwMode": "orchidPurple"
 	},
 	"export": {
-		"pageBg": "#080C0A",
+		"pageBg": "#080c0a",
 		"cardBg": "#101613",
 		"infoBg": "#172018"
 	},
@@ -95,8 +95,22 @@
 		"chrome": "#080c0a",
 		"widget": "deepGreen",
 		"ansi": [
-			"vineGreen", "errorRed", "successGreen", "fireflyGold", "#6a9fd4", "orchidPurple", "#5fb8a8", "mutedLeaf",
-			"dimLeaf", "#f09a8b", "#92d69a", "#ecca6a", "#8fbbe6", "#c99ae6", "#85d0c2", "#e4ebe5"
+			"vineGreen",
+			"errorRed",
+			"successGreen",
+			"fireflyGold",
+			"#67aaed",
+			"orchidPurple",
+			"#4cc5b3",
+			"mutedLeaf",
+			"dimLeaf",
+			"#ff908a",
+			"#92e59b",
+			"#f6d56b",
+			"#8fc6ff",
+			"#d6a6fd",
+			"#7ce3d3",
+			"#e4ebe5"
 		]
 	}
 }

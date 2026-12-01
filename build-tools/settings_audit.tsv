@@ -65,7 +65,7 @@ tui.autoGraph	inert	no table charts (WP-29 remainder)
 tui.reactions	inert	no agent reactions (WP-29 remainder; not advertised)
 tui.codexResetFireworks	inert	no Codex reset overlay
 display.advisorCollapsedLines	inert	advisor card preview not capped
-tui.imeSafeCursor	inert	no separate IME border row
+tui.imeSafeCursor	wired	src/ui/statusline.c and src/ui/settings.c set the editor's ime_safe_cursor (src/tui/editor.c ime_safe_tail)
 tui.vimMode	inert	no vim mode in the editor
 tui.vimModeDisplay	inert	no vim mode in the editor
 tui.vimShowCommand	inert	no vim mode in the editor
@@ -238,16 +238,16 @@ task.crossInstance	inert	no cross-instance agent:// peers yet (added in omp v19.
 tools.commands	wired	src/tools/tools_common.c tools_finalize: mounts discoverable tools as bash tool commands while bash is on (toolcmd.c)
 auth.encrypt	inert	added in omp v19.3-19.4, not ported yet (stream a)
 git.childRepoDiscovery	inert	added in omp v19.3-19.4, not ported yet (stream d)
-composer.providerIcon	inert	added in omp v19.3-19.4, not ported yet (stream c)
-tui.screen	inert	added in omp v19.3-19.4, not ported yet (stream c)
-tui.copyOnSelect	inert	added in omp v19.3-19.4, not ported yet (stream c)
-tui.wheelLines	inert	added in omp v19.3-19.4, not ported yet (stream c)
-tui.fullscreenMouse	inert	added in omp v19.3-19.4, not ported yet (stream c)
-tui.exitTranscript	inert	added in omp v19.3-19.4, not ported yet (stream c)
-tui.scrollbar	inert	added in omp v19.3-19.4, not ported yet (stream c)
-tui.codeFrame	inert	added in omp v19.3-19.4, not ported yet (stream c)
-tui.showLinkUrl	inert	added in omp v19.3-19.4, not ported yet (stream c)
-display.toolActivity	inert	added in omp v19.3-19.4, replaces display.hideToolActivity, not ported yet (stream c)
+composer.providerIcon	oos	the native (Tern) composer bar only
+tui.screen	partial	src/modes/interactive.c ui_apply_screen_mode -> src/tui/render.c fullscreen path (window, scrollbar, keys, wheel); no selection or search
+tui.copyOnSelect	inert	fullscreen text selection is not ported (stream c)
+tui.wheelLines	wired	src/modes/interactive.c wheel_lines (TranscriptWheel)
+tui.fullscreenMouse	partial	src/modes/interactive.c ui_apply_screen_mode: mouse reports for the wheel; no drag selection, scrollbar dragging or clicks
+tui.exitTranscript	wired	src/modes/interactive.c ui_apply_screen_mode -> render.c fs_leave
+tui.scrollbar	wired	src/modes/interactive.c ui_apply_screen_mode -> render.c fs_paint
+tui.codeFrame	wired	src/tui/markdown.c tui_md_set_code_frame (src/modes/interactive.c, src/ui/settings.c)
+tui.showLinkUrl	wired	src/tui/markdown.c tui_md_set_link_urls (src/modes/interactive.c, src/ui/settings.c)
+display.toolActivity	wired	src/modes/interactive.c (startup), src/ui/settings.c (live), src/ui/chat.c ui_toggle_tool_activity; src/config/settings.c migrates display.hideToolActivity
 startup.modelScopeNotice	inert	added in omp v19.3-19.4, not ported yet (stream e)
 compaction.handoffTimeoutSeconds	inert	added in omp v19.3-19.4, not ported yet (stream d)
 compaction.summaryMaxTokens	inert	added in omp v19.3-19.4, not ported yet (stream d)

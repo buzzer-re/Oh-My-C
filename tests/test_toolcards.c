@@ -395,10 +395,43 @@ int main(void) {
         "\"files\":[\"a.txt\",\"src/util.c\"],\"displayContent\":\"# a.txt#13A8\\n*1\xe2\x94\x82hello\\n 2\xe2\x94\x82world\\n"
         " 3\xe2\x94\x82line3\\n\\n# src/\\n## util.c#CE50\\n 1\xe2\x94\x82#include <stdio.h>\\n*2\xe2\x94\x82void hello(void) { puts(\\\"hello\\\"); }\"}}",
         false);
+    { /* a task result saved without `results` (an aborted or synthetic one) draws as the plain result (omp 6c24e5233d) */
+        json_t *a = J("{\"agent\":\"explore\",\"task\":\"look\"}");
+        json_t *r = J("{\"content\":[{\"type\":\"text\",\"text\":\"Aborted\\tby user\\u0007\"}],\"details\":{\"__synthetic\":true}}");
+        tc_call_t c = call("task", a, r, false);
+        strvec_t out = {0};
+        tc_render(&c, 100, &out);
+        CHECK(has_row(&out, "Task: explore") && has_row(&out, "Aborted   by user"), "saved task result without results");
+        strvec_free(&out);
+        json_free(a);
+        json_free(r);
+    }
     run("glob1", "Glob:", "glob", "{\"path\":\"**/*.c\"}",
         "{\"content\":[{\"type\":\"text\",\"text\":\"x\"}],\"details\":{\"fileCount\":2,\"scopePath\":\".\","
         "\"files\":[\"src/main.c\",\"src/util.c\"]}}",
         false);
+    { /* the glob head: `pattern` scoped under `path`, wildcards, classes and alternations highlighted, a URL-led `;`
+       * list kept whole, home shortened (omp 8d4714b148, 9707fcf467) */
+        static const struct { const char *args, *plain, *op; } G[] = {
+            {"{\"path\":\"src\",\"pattern\":\"**/*.{ts,tsx}\"}", "Glob: src/**/*.{ts,tsx}", "{"},
+            {"{\"path\":\"a/[!x]?.c;b\"}", "Glob: a/[!x]?.c;b", "[!"},
+            {"{\"path\":\"https://x.dev/a;b*\"}", "Glob: https://x.dev/a;b*", NULL},
+            {"{\"paths\":[\"a\",\"b/*\"]}", "Glob: a;b/*", "*"},
+        };
+        for (size_t i = 0; i < ARRAY_LEN(G); i++) {
+            json_t *a = J(G[i].args);
+            tc_call_t c = call("glob", a, NULL, false);
+            strvec_t out = {0};
+            tc_render(&c, 120, &out);
+            CHECK(has_row(&out, G[i].plain), "glob head %s", G[i].args);
+            char *kw = G[i].op ? tc_fg(TUI_TC_SYNTAX_KEYWORD, G[i].op) : tc_fg(TUI_TC_SYNTAX_KEYWORD, "*");
+            CHECK(out.n && (G[i].op ? strstr(out.v[0], kw) != NULL : strstr(out.v[0], kw) == NULL), "glob operators %s: %s",
+                  G[i].args, out.n ? out.v[0] : "");
+            free(kw);
+            strvec_free(&out);
+            json_free(a);
+        }
+    }
     {
         json_t *a = J("{\"path\":\"a.txt\"}"), *r = J("{\"content\":[{\"type\":\"text\",\"text\":\"x\"}],\"details\":{}}");
         tc_call_t c = call("read", a, r, false);
@@ -634,7 +667,7 @@ int main(void) {
     /* a1e7a928 / e2fbe87d: Task rows; a frozen live row dims its glyph; a merge failure is a warning */
     {
         json_t *a = J("{}");
-        json_t *r = J("{\"content\":[],\"details\":{\"progress\":[{\"id\":\"A\",\"status\":\"running\",\"index\":0},{\"id\":\"B\",\"status\":\"pending\",\"index\":1}]}}");
+        json_t *r = J("{\"content\":[],\"details\":{\"results\":[],\"progress\":[{\"id\":\"A\",\"status\":\"running\",\"index\":0},{\"id\":\"B\",\"status\":\"pending\",\"index\":1}]}}");
         tc_call_t c = call("task", a, r, false);
         c.partial = true;
         c.now_ms = 1000;
@@ -774,9 +807,9 @@ int main(void) {
         CHECK(strstr(out.v[3], w3), "row url: %s", out.v[3]);
         free(w3);
         strvec_free(&out);
-        /* a lone read is a header: accent subject, success glyph */
+        /* a lone read is a header: its path painted like a tree row's (omp 3f9cb363cf), success glyph */
         tc_render_read_group(cs, 1, 80, &out);
-        char *acc = tc_fg(TUI_TC_ACCENT, "src/a.ts");
+        char *acc = tc_fg(TUI_TC_CUSTOM_MESSAGE_LABEL, "a.ts");
         CHECK(strstr(out.v[0], acc) && has_row(&out, "\xe2\x9c\x94 "), "header row: %s", out.v[0]);
         free(acc);
         strvec_free(&out);
@@ -831,10 +864,11 @@ int main(void) {
         strvec_free(&out);
         json_free(a);
     }
-    /* omp cf00fca50c / 140108f134: a scoped single-file grep drops the redundant `1 file`; scope-less keeps it */
+    /* omp cf00fca50c / 140108f134 / 0875b32c33: a scoped grep of one reported, headerless file drops the redundant
+     * `1 file`; scope-less keeps it */
     {
         const char *r = "{\"content\":[{\"type\":\"text\",\"text\":\"x\"}],\"details\":{\"matchCount\":2,\"fileCount\":1,"
-                        "\"scopePath\":\"a.txt\",\"displayContent\":\"*1\xe2\x94\x82hello\\n*3\xe2\x94\x82hello\"}}";
+                        "\"scopePath\":\"a.txt\",\"files\":[\"a.txt\"],\"displayContent\":\"*1\xe2\x94\x82hello\\n*3\xe2\x94\x82hello\"}}";
         json_t *a = J("{\"pattern\":\"hello\",\"path\":\"a.txt\"}"), *rj = J(r);
         tc_call_t c = call("grep", a, rj, false);
         strvec_t out = {0};

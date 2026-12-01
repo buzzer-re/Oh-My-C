@@ -1047,6 +1047,7 @@ static void refresh_ac(tui_editor_t *ed, bool forced) {
     close_ac(ed);
     ed->ac_list = tui_select_list_new(ed->ac_max_visible);
     ed->ac_list->filter_enabled = false;
+    ed->ac_list->layout.popup = true;
     if (r.slash) {
         /* SLASH_COMMAND_SELECT_LIST_LAYOUT */
         ed->ac_list->layout.min_primary = 12;
@@ -1478,7 +1479,9 @@ bool tui_editor_handle_key(tui_editor_t *ed, const tui_key_t *k) {
     if (k->kind == TUI_KEY_PASTE) {
         if (ed->paste_hook && ed->paste_hook(ed->paste_hook_ud, ed, k->text ? k->text : "")) return true;
         tui_editor_paste(ed, k->text ? k->text : "");
-        maybe_trigger_ac(ed);
+        /* pasted text is content, not a request to complete: a trailing `@name` must not turn the next Enter into a
+         * file pick; Tab still completes it (omp 07b6194087) */
+        close_ac(ed);
         return true;
     } else if (tui_kb(k, "tui.editor.undo")) {
         ed->last_action = prev_last;
@@ -1863,6 +1866,10 @@ static void composer_render(tui_editor_t *ed, int width, strvec_t *out) {
                                 .gutter = gutter,
                                 .is_last_row = vi == ed->scroll + vis - 1,
                                 .cursor_overflow = overflow};
+        /* the IME-safe layout: the last row of a side-bordered shape draws nothing right of its text (the box moves
+         * its bottom border to its own row), so macOS IME preedit cannot push chrome onto the next row
+         * (omp 4747228cdd, 4f175bf277, 9696493778) */
+        r.ime_safe_tail = r.is_last_row && ed->ime_safe_cursor && ed->use_terminal_cursor && st->side_borders;
         st->render_row(&r, out);
         free(rendered);
         free(disp);

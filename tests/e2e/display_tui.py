@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """WP-29 display options under a pty: inline images per protocol (PI_FORCE_IMAGE_PROTOCOL kitty / sixel / iterm2 /
 off) on a resumed transcript with a grouped read image and a generic tool image, the cache-miss marker
-(display.cacheMissMarker), Ctrl+Shift+O (display.hideToolActivity) and Ctrl+O while tool activity is hidden.
+(display.cacheMissMarker), Ctrl+Shift+O (display.toolActivity: detailed -> concise -> hidden -> detailed) and Ctrl+O
+while tool activity is hidden.
 Escape shapes are omp v18.14.2's, captured under `script`.
 
 usage: display_tui.py <omc> <work dir> <kitty|other|keys>   (agent dir from OMC_CODING_AGENT_DIR, like tests/e2e/run.sh)
@@ -129,10 +130,11 @@ if group == "other":
     plain = ANSI.sub("", out)
     check("fallback text", "[Image: image/png]" in plain and "[Image: [image/png] 48x24]" in plain, plain)
 if group == "keys":
-    out = run("off", keys=["\x1b[111;6u", "\x0f", "\x1b[111;6u"])
+    out = run("off", keys=["\x1b[111;6u", "\x1b[111;6u", "\x0f", "\x1b[111;6u"])
     plain = ANSI.sub("", out)
+    check("concise tool activity", "Tool activity: concise" in plain, plain)
     check("hide tool activity", "Tool activity: hidden" in plain, plain)
     check("expand while hidden", "Tool activity is hidden — show it with" in plain and "or /settings before expanding" in plain, plain)
-    check("show tool activity", "Tool activity: visible" in plain, plain)
+    check("show tool activity", "Tool activity: detailed" in plain, plain)
     out = run("off", config="tui:\n  mouse: true\n")
     check("mouse capture", "\x1b[?1000h\x1b[?1003h\x1b[?1006h" in out, out[:400])

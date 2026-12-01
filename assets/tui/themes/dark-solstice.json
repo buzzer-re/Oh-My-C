@@ -4,15 +4,15 @@
 	"vars": {
 		"midnight": "#0b1120",
 		"deepBlue": "#13213a",
-		"aurora": "#5ac8a7",
+		"aurora": "#43d2b1",
 		"ice": "#c7d2e3",
-		"frost": "#8fb2d9",
-		"violet": "#4a4f9e",
-		"success": "#6bd6a2",
+		"frost": "#85b8f2",
+		"violet": "#9390f8",
+		"success": "#66da85",
 		"error": "#e06b6b",
 		"warning": "#f0c37a",
-		"muted": "#8c98ad",
-		"dim": "#657289"
+		"muted": "#9aa5b8",
+		"dim": "#7e8a9f"
 	},
 	"colors": {
 		"accent": "aurora",
@@ -52,14 +52,14 @@
 		"toolDiffContext": "muted",
 		"syntaxComment": "dim",
 		"syntaxKeyword": "violet",
-		"syntaxFunction": "ice",
-		"syntaxVariable": "frost",
+		"syntaxFunction": "frost",
+		"syntaxVariable": "ice",
 		"syntaxString": "warning",
 		"syntaxNumber": "aurora",
 		"syntaxType": "success",
 		"syntaxOperator": "ice",
 		"syntaxPunctuation": "ice",
-		"thinkingOff": "midnight",
+		"thinkingOff": "dim",
 		"thinkingMinimal": "dim",
 		"thinkingLow": "frost",
 		"thinkingMedium": "aurora",
@@ -94,8 +94,22 @@
 		"chrome": "#0a0f1c",
 		"widget": "#111827",
 		"ansi": [
-			"deepBlue", "error", "success", "warning", "#6b93d6", "#c77dd8", "#5cc4d6", "#b4c0d2",
-			"dim", "#f08d8d", "#93e6bd", "#f6d59e", "frost", "#d9a6e6", "#8adbe6", "#e8eef7"
+			"deepBlue",
+			"error",
+			"success",
+			"warning",
+			"#6499e8",
+			"#c77dd8",
+			"#4acbe2",
+			"#b4c0d2",
+			"dim",
+			"#f08d8d",
+			"#99efb0",
+			"#fed48d",
+			"frost",
+			"#d9a6e6",
+			"#83e6f5",
+			"#e8eef7"
 		]
 	}
 }

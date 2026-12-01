@@ -213,6 +213,7 @@ struct tui_editor {
     char text_fg[32];    /* foreground escape for typed text ("" = terminal default) */
     int theme_padding_x; /* theme's editor padding request (-1 = unset) */
     bool use_terminal_cursor; /* park the hardware cursor instead of drawing a cursor cell */
+    bool ime_safe_cursor;     /* tui.imeSafeCursor: with the hardware cursor, nothing drawn right of the last row's text */
     const char *eol_cursor;   /* one-column end-of-line caret glyph (theme inputCursor); NULL = reverse-video cell */
     /* composer predictions (editor.ts `predictions`): whole-message guesses for the next prompt, most likely first
      * (borrowed, NULL = none); the first one the single-line buffer is a strict prefix of shows as ghost text after an

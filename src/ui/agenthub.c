@@ -315,7 +315,7 @@ static const char *ref_task(const json_t *ref) {
 /* ---------- activity rows (agent-activity.ts + activity/index.ts over in-memory transcripts) ---------- */
 
 enum { AK_RESPONSE, AK_TOOL, AK_IRC, AK_LIFECYCLE };
-enum { AS_NONE, AS_PENDING, AS_SUCCESS, AS_ERROR, AS_ABORTED };
+enum { AS_NONE, AS_PENDING = UI_ACT_PENDING, AS_SUCCESS = UI_ACT_SUCCESS, AS_ERROR = UI_ACT_ERROR, AS_ABORTED = UI_ACT_ABORTED };
 
 typedef struct {
     char *id, *agent;
@@ -413,26 +413,36 @@ static char *first_arg(const json_t *args, const char *const *keys) {
     return NULL;
 }
 
+/* pathSummary: the call's `path` arg, the home directory shown as `~` */
+static char *path_summary(const json_t *args) {
+    static const char *const PATH[] = {"path", NULL};
+    char *p = first_arg(args, PATH);
+    if (!p) return NULL;
+    char *r = tc_shorten_path(p);
+    free(p);
+    return r;
+}
+
 /* argumentsSummary */
 static char *activity_args_summary(const char *tool, const json_t *args) {
-    static const char *const INTENT[] = {"intent", NULL}, *const PATH[] = {"path", NULL}, *const CMD[] = {"command", NULL},
+    static const char *const INTENT[] = {"intent", NULL}, *const CMD[] = {"command", NULL},
                              *const PAT[] = {"pattern", NULL},
                              *const COMMON[] = {"path", "query", "name", "task", "title", NULL};
     char *v = first_arg(args, INTENT);
     if (v) return v;
-    if (str_eq(tool, "read")) return (v = first_arg(args, PATH)) ? v : xstrdup("Read resource");
+    if (str_eq(tool, "read")) return (v = path_summary(args)) ? v : xstrdup("Read resource");
     if (str_eq(tool, "grep")) {
-        char *p = first_arg(args, PAT), *q = first_arg(args, PATH);
+        char *p = first_arg(args, PAT), *q = path_summary(args);
         char *r = p && q ? xasprintf("%s · %s", p, q) : p ? xstrdup(p) : q ? xstrdup(q) : xstrdup("Search text");
         free(p), free(q);
         return r;
     }
-    if (str_eq(tool, "glob")) return (v = first_arg(args, PATH)) ? v : xstrdup("Map files");
+    if (str_eq(tool, "glob")) return (v = path_summary(args)) ? v : xstrdup("Map files");
     if (str_eq(tool, "bash") || str_eq(tool, "powershell")) return (v = first_arg(args, CMD)) ? v : xstrdup("Run command");
     if (str_eq(tool, "write") || str_eq(tool, "edit"))
-        return (v = first_arg(args, PATH)) ? v : xstrdup(str_eq(tool, "write") ? "Write files" : "Edit files");
+        return (v = path_summary(args)) ? v : xstrdup(str_eq(tool, "write") ? "Write files" : "Edit files");
     if (str_eq(tool, "wait")) return xstrdup("Waiting for background work or a peer");
-    if ((v = first_arg(args, COMMON))) return v;
+    if ((v = path_summary(args)) || (v = first_arg(args, COMMON))) return v;
     char *j = args ? json_dump(args, 0) : xstrdup("{}");
     char *s = squash(j);
     free(j);
@@ -528,6 +538,41 @@ static char *activity_glyph(const arow_t *r) {
 }
 
 static const char *arow_title(const arow_t *r) { return r->kind == AK_TOOL && r->tool ? r->tool : r->title; }
+
+/* conciseActivityLine + recentActivityRow (tool-block.tsx, agent-hub.ts): a tool call as the hub inspector's
+ * recent-activity row, `21:59:20 ✓ bash Checking repo states`, cut to `width`: when it was made, its status, the tool
+ * and its intent's label (else a short summary of its args). A failure appends the last line of what it reported
+ * after the summary's first 48 cells, so the error stays readable without opening the card. */
+char *ui_concise_activity_row(const char *tool, const json_t *args, int64_t ts, int status, const char *error, int width) {
+    static const char *const I[] = {"i", NULL};
+    char *intent = first_arg(args, I);
+    char *summary;
+    if (intent) {
+        summary = tool_intent_label(intent);
+        free(intent);
+    } else summary = activity_args_summary(tool ? tool : "", args);
+    if (status == AS_ERROR && error) {
+        char *t = tc_trim_end(error);
+        const char *nl = strrchr(t, '\n');
+        char *gist = str_trim(nl ? nl + 1 : t);
+        if (*gist) {
+            char *cut = tui_truncate_to_width(summary, 48, NULL);
+            free(summary);
+            summary = xasprintf("%s \xe2\x80\x94 %s", cut, gist);
+            free(cut);
+        }
+        free(gist);
+        free(t);
+    }
+    arow_t r = {.kind = AK_TOOL, .status = status};
+    char *clk = clock_hms(ts), *dc = S(TUI_TC_DIM, clk), *gl = activity_glyph(&r);
+    char *tt = one_line(tool ? tool : ""), *ttt = trunc_w(tt, width), *mt = S(TUI_TC_MUTED, ttt);
+    char *prefix = xasprintf("%s %s %s ", dc, gl, mt);
+    char *sm = one_line(summary), *smt = trunc_w(sm, MAX(1, width - tui_visible_width(prefix)));
+    char *row = xasprintf("%s%s", prefix, smt);
+    free(clk), free(dc), free(gl), free(tt), free(ttt), free(mt), free(prefix), free(sm), free(smt), free(summary);
+    return row;
+}
 
 /* ======================================================================================================== */
 /* ---------- subagent HUD ---------- */

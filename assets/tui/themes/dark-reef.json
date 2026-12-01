@@ -2,18 +2,19 @@
 	"$schema": "https://raw.githubusercontent.com/can1357/oh-my-pi/main/packages/coding-agent/theme-schema.json",
 	"name": "dark-reef",
 	"vars": {
-		"deepBlue": "#0A0F14",
-		"abyssBlue": "#101A22",
-		"reefBlue": "#16242E",
-		"currentBlue": "#1C2E3B",
+		"deepBlue": "#0a0f14",
+		"abyssBlue": "#101a22",
+		"reefBlue": "#16242e",
+		"currentBlue": "#1c2e3b",
 		"borderBlue": "#294052",
-		"coralPink": "#F07F6A",
-		"anemonePurple": "#9B6AD4",
-		"fishYellow": "#F2C45C",
-		"kelpGreen": "#58B39E",
-		"errorRed": "#E36D7C",
-		"mutedSea": "#A6B8C7",
-		"dimSea": "#6B7F8D"
+		"coralPink": "#f98662",
+		"anemonePurple": "#b383ef",
+		"fishYellow": "#f3c351",
+		"kelpGreen": "#48c6a8",
+		"lagoon": "#42c4db",
+		"errorRed": "#f15f7a",
+		"mutedSea": "#a6b8c7",
+		"dimSea": "#7b8f9e"
 	},
 	"colors": {
 		"accent": "coralPink",
@@ -30,11 +31,11 @@
 		"selectedBg": "reefBlue",
 		"userMessageBg": "abyssBlue",
 		"userMessageText": "",
-		"customMessageBg": "#13202A",
+		"customMessageBg": "#13202a",
 		"customMessageText": "",
 		"customMessageLabel": "anemonePurple",
 		"toolPendingBg": "deepBlue",
-		"toolSuccessBg": "#11201B",
+		"toolSuccessBg": "#11201b",
 		"toolErrorBg": "#231418",
 		"toolTitle": "",
 		"toolOutput": "mutedSea",
@@ -60,14 +61,14 @@
 		"syntaxType": "anemonePurple",
 		"syntaxOperator": "mutedSea",
 		"syntaxPunctuation": "mutedSea",
-		"thinkingOff": "reefBlue",
+		"thinkingOff": "dimSea",
 		"thinkingMinimal": "dimSea",
-		"thinkingLow": "borderBlue",
+		"thinkingLow": "lagoon",
 		"thinkingMedium": "anemonePurple",
 		"thinkingHigh": "coralPink",
 		"thinkingXhigh": "fishYellow",
 		"bashMode": "coralPink",
-		"statusLineBg": "#070B10",
+		"statusLineBg": "#070b10",
 		"statusLineSep": "borderBlue",
 		"statusLineModel": "anemonePurple",
 		"statusLinePath": "coralPink",
@@ -85,9 +86,9 @@
 		"btwMode": "coralPink"
 	},
 	"export": {
-		"pageBg": "#070B10",
-		"cardBg": "#101A22",
-		"infoBg": "#16242E"
+		"pageBg": "#070b10",
+		"cardBg": "#101a22",
+		"infoBg": "#16242e"
 	},
 	"terminal": {
 		"background": "#070b10",
@@ -95,8 +96,22 @@
 		"chrome": "#070b10",
 		"widget": "abyssBlue",
 		"ansi": [
-			"currentBlue", "errorRed", "#79c27a", "fishYellow", "#5c9ee0", "anemonePurple", "#4fb8c9", "mutedSea",
-			"dimSea", "#f2909b", "#9dd89e", "#f7d88a", "#8bbcef", "#b994e6", "#7fd3df", "#e6edf3"
+			"currentBlue",
+			"errorRed",
+			"#74c878",
+			"fishYellow",
+			"#61a5f0",
+			"anemonePurple",
+			"lagoon",
+			"mutedSea",
+			"dimSea",
+			"#ff8d9d",
+			"#9ee6a0",
+			"#ffda7d",
+			"#8cc2ff",
+			"#cba5ff",
+			"#7ce3f7",
+			"#e6edf3"
 		]
 	}
 }

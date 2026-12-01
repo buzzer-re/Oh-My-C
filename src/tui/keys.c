@@ -321,6 +321,31 @@ static void handle_csi(const char *seq, size_t len, tui_key_t *k) {
         key_set_text(k, seq, len);
         return;
     }
+    /* rxvt: `$` adds Shift, `^` adds Ctrl to a `~` key number (`CSI 2 $` Shift+Insert, `CSI 7 ^` Ctrl+Home) */
+    if ((fin == '$' || fin == '^') && pn > 0 && strspn(p, "0123456789") == pn) {
+        unsigned m = fin == '$' ? TUI_MOD_SHIFT : TUI_MOD_CTRL;
+        int num = atoi(p);
+        tui_key_kind_t kt = num == 1 || num == 7 ? TUI_KEY_HOME : num == 2 ? TUI_KEY_INSERT : num == 3 ? TUI_KEY_DELETE
+                            : num == 4 || num == 8 ? TUI_KEY_END : num == 5 ? TUI_KEY_PAGEUP : num == 6 ? TUI_KEY_PAGEDOWN
+                                                                                                       : TUI_KEY_NONE;
+        if (kt != TUI_KEY_NONE) {
+            mk(k, kt, 0, m);
+            return;
+        }
+        uint32_t f = num >= 11 && num <= 15 ? (uint32_t)(num - 10) : num >= 17 && num <= 21 ? (uint32_t)(num - 11)
+                     : num >= 23 && num <= 26 ? (uint32_t)(num - 12) : num >= 28 && num <= 29 ? (uint32_t)(num - 13)
+                     : num >= 31 && num <= 34 ? (uint32_t)(num - 14) : 0;
+        if (f) {
+            mk(k, TUI_KEY_F, f, m);
+            return;
+        }
+    }
+    /* rxvt shifted arrows and clear: CSI a…e */
+    if (pn == 0 && fin >= 'a' && fin <= 'e') {
+        static const tui_key_kind_t RX[] = {TUI_KEY_UP, TUI_KEY_DOWN, TUI_KEY_RIGHT, TUI_KEY_LEFT, TUI_KEY_CLEAR};
+        mk(k, RX[fin - 'a'], 0, TUI_MOD_SHIFT);
+        return;
+    }
     /* intermediate bytes (e.g. "$y" replies) -> response */
     for (size_t i = 0; i < pn; i++) {
         unsigned char c = (unsigned char)p[i];
@@ -421,7 +446,13 @@ static int decode_one(const char *s, size_t n, tui_key_t *k, bool force, size_t 
         unsigned char c1 = (unsigned char)s[1];
         if (c1 == '[') {
             size_t i = 2;
-            while (i < n && i < 256 && s[i] != 0x1b && !((unsigned char)s[i] >= 0x40 && (unsigned char)s[i] <= 0x7e)) i++;
+            while (i < n && i < 256 && s[i] != 0x1b && !((unsigned char)s[i] >= 0x40 && (unsigned char)s[i] <= 0x7e)) {
+                /* `$` is DECRPM's intermediate (`CSI ? Ps ; Pm $ y`) or rxvt's Shift suffix (`CSI 2 $`); only DECRPM
+                 * carries two parameters, so a bare `$` ends the key without waiting (omp 585ea46c13) */
+                if (s[i] == '$' && !memchr(s + 2, ';', i - 2)) break;
+                if (s[i] == '$' && i + 1 < n && !((unsigned char)s[i + 1] >= 0x40 && (unsigned char)s[i + 1] <= 0x7e)) break;
+                i++;
+            }
             if (i < n && s[i] == 0x1b) { /* a CSI never holds a raw ESC: the fragment ends at the next sequence */
                 mk(k, TUI_KEY_UNKNOWN, 0, 0);
                 key_set_text(k, s, i);
@@ -861,6 +892,18 @@ static const struct {
     {"app.clipboard.pasteTextRaw", {"ctrl+shift+v", "alt+shift+v"}},
     {"app.clipboard.copyLine", {"alt+shift+l"}},
     {"app.clipboard.copyPrompt", {"alt+shift+c"}},
+    /* fullscreen screen mode only (tui.screen); inline, these keys reach the editor. omp's search and selection
+     * actions are not ported */
+    {"app.transcript.pageUp", {"pageup"}},
+    {"app.transcript.pageDown", {"pagedown"}},
+    {"app.transcript.halfPageUp", {NULL}},
+    {"app.transcript.halfPageDown", {NULL}},
+    {"app.transcript.previousPrompt", {"alt+pageup"}},
+    {"app.transcript.nextPrompt", {"alt+pagedown"}},
+    {"app.transcript.lineUp", {"ctrl+shift+up", "ctrl+up"}},
+    {"app.transcript.lineDown", {"ctrl+shift+down", "ctrl+down"}},
+    {"app.transcript.top", {"ctrl+home"}},
+    {"app.transcript.bottom", {"ctrl+end"}},
     {"app.session.new", {NULL}},
     {"app.session.tree", {NULL}},
     {"app.session.fork", {NULL}},

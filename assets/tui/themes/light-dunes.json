@@ -6,14 +6,14 @@
 		"dunesPanel": "#F2E3CC",
 		"dunesSurface": "#FFF8ED",
 		"dunesBorder": "#D8C3A0",
-		"seaFoam": "#7FB7B2",
-		"sunBakedOrange": "#C27B2B",
-		"successGreen": "#7B8D3A",
-		"warningGold": "#D08A2C",
-		"errorRed": "#C55A4D",
-		"seaBlue": "#5B7C8A",
+		"seaFoam": "#3c736f",
+		"sunBakedOrange": "#9c5b00",
+		"successGreen": "#61711a",
+		"warningGold": "#975e00",
+		"errorRed": "#ac4338",
+		"seaBlue": "#4f6f7d",
 		"mutedText": "#6C5644",
-		"dimText": "#8B735F"
+		"dimText": "#77604d"
 	},
 	"colors": {
 		"accent": "seaFoam",
@@ -27,15 +27,15 @@
 		"dim": "dimText",
 		"text": "",
 		"thinkingText": "mutedText",
-		"selectedBg": "dunesPanel",
+		"selectedBg": "#f9ead2",
 		"userMessageBg": "dunesSurface",
 		"userMessageText": "",
-		"customMessageBg": "#F3E5D2",
+		"customMessageBg": "#f8ead7",
 		"customMessageText": "",
 		"customMessageLabel": "sunBakedOrange",
 		"toolPendingBg": "dunesBg",
 		"toolSuccessBg": "#E8EFDB",
-		"toolErrorBg": "#F4E0DB",
+		"toolErrorBg": "#fbe7e2",
 		"toolTitle": "",
 		"toolOutput": "mutedText",
 		"mdHeading": "sunBakedOrange",
@@ -60,7 +60,7 @@
 		"syntaxType": "seaFoam",
 		"syntaxOperator": "mutedText",
 		"syntaxPunctuation": "mutedText",
-		"thinkingOff": "dunesBorder",
+		"thinkingOff": "dimText",
 		"thinkingMinimal": "dimText",
 		"thinkingLow": "seaFoam",
 		"thinkingMedium": "sunBakedOrange",
@@ -81,7 +81,7 @@
 		"statusLineOutput": "sunBakedOrange",
 		"statusLineCost": "warningGold",
 		"statusLineSubagents": "seaFoam",
-		"pythonMode": "#f0c040",
+		"pythonMode": "#866600",
 		"btwMode": "seaFoam"
 	},
 	"export": {
@@ -95,8 +95,22 @@
 		"chrome": "dunesPanel",
 		"widget": "dunesSurface",
 		"ansi": [
-			"#3b2f25", "errorRed", "#728330", "#a07407", "#477a9f", "#9a587f", "#4e8581", "dunesBorder",
-			"dimText", "#dd6456", "successGreen", "#b28108", "#568fb9", "#bd719e", "#569490", "dunesSurface"
+			"#3b2f25",
+			"#a23a30",
+			"#505f00",
+			"#795600",
+			"#2d6084",
+			"#87476d",
+			"#2d6461",
+			"dunesBorder",
+			"dimText",
+			"#bc463b",
+			"successGreen",
+			"#8f6600",
+			"#39729b",
+			"#9e5581",
+			"#397774",
+			"dunesSurface"
 		]
 	}
 }

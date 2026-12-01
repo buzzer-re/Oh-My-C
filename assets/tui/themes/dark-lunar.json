@@ -5,18 +5,18 @@
 		"night": "#0b0d12",
 		"crater": "#1a1d26",
 		"moonlight": "#d6dbe3",
-		"glow": "#a5c4e0",
-		"ice": "#7aa2c8",
-		"success": "#6fc49b",
-		"error": "#e06a6a",
-		"warning": "#f0c27d",
-		"muted": "#9aa7b8",
-		"dim": "#6a7686"
+		"glow": "#71bbff",
+		"ice": "#61a0f4",
+		"success": "#59ce9b",
+		"error": "#f17070",
+		"warning": "#fac463",
+		"muted": "#a5b2c3",
+		"dim": "#818d9d"
 	},
 	"colors": {
-		"accent": "moonlight",
+		"accent": "glow",
 		"border": "crater",
-		"borderAccent": "glow",
+		"borderAccent": "ice",
 		"borderMuted": "night",
 		"success": "success",
 		"error": "error",
@@ -58,7 +58,7 @@
 		"syntaxType": "success",
 		"syntaxOperator": "moonlight",
 		"syntaxPunctuation": "moonlight",
-		"thinkingOff": "night",
+		"thinkingOff": "dim",
 		"thinkingMinimal": "dim",
 		"thinkingLow": "ice",
 		"thinkingMedium": "glow",
@@ -93,8 +93,22 @@
 		"chrome": "#07080c",
 		"widget": "#11151c",
 		"ansi": [
-			"#252a35", "error", "success", "warning", "ice", "#b294d4", "#6cc0cc", "#b9c2cf",
-			"dim", "#ec8d8d", "#93d6b5", "#f6d6a3", "glow", "#ccb4e6", "#95d6df", "#f0f3f7"
+			"#252a35",
+			"error",
+			"success",
+			"warning",
+			"ice",
+			"#be95ec",
+			"#4bc8d5",
+			"#b9c2cf",
+			"dim",
+			"#ff9a97",
+			"#82eab9",
+			"#ffdc9d",
+			"glow",
+			"#d7b6ff",
+			"#7de8f3",
+			"#f0f3f7"
 		]
 	}
 }

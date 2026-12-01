@@ -2,18 +2,18 @@
 	"$schema": "https://raw.githubusercontent.com/can1357/oh-my-pi/main/packages/coding-agent/theme-schema.json",
 	"name": "dark-taiga",
 	"vars": {
-		"nightPine": "#0B100D",
-		"deepPine": "#121A16",
-		"shadowPine": "#1B2620",
-		"spruce": "#2A3A31",
-		"wolfGray": "#8D9891",
-		"dimWolf": "#67726B",
-		"snowWhite": "#E7EFE7",
-		"auroraGreen": "#6FCE8A",
-		"lichenGreen": "#8DBB7F",
-		"frostBlue": "#7FB7C9",
-		"emberAmber": "#D8B15A",
-		"errorRed": "#E06A6A"
+		"nightPine": "#0b100d",
+		"deepPine": "#121a16",
+		"shadowPine": "#1b2620",
+		"spruce": "#2a3a31",
+		"wolfGray": "#9ca89e",
+		"dimWolf": "#818d83",
+		"snowWhite": "#e7efe7",
+		"auroraGreen": "#5ad791",
+		"lichenGreen": "#9cc86c",
+		"frostBlue": "#5bc7ea",
+		"emberAmber": "#e4b24d",
+		"errorRed": "#e06a6a"
 	},
 	"colors": {
 		"accent": "frostBlue",
@@ -30,11 +30,11 @@
 		"selectedBg": "shadowPine",
 		"userMessageBg": "deepPine",
 		"userMessageText": "",
-		"customMessageBg": "#18221D",
+		"customMessageBg": "#18221d",
 		"customMessageText": "",
 		"customMessageLabel": "snowWhite",
 		"toolPendingBg": "nightPine",
-		"toolSuccessBg": "#101C16",
+		"toolSuccessBg": "#101c16",
 		"toolErrorBg": "#201313",
 		"toolTitle": "",
 		"toolOutput": "wolfGray",
@@ -60,14 +60,14 @@
 		"syntaxType": "frostBlue",
 		"syntaxOperator": "wolfGray",
 		"syntaxPunctuation": "wolfGray",
-		"thinkingOff": "shadowPine",
+		"thinkingOff": "dimWolf",
 		"thinkingMinimal": "dimWolf",
-		"thinkingLow": "spruce",
+		"thinkingLow": "wolfGray",
 		"thinkingMedium": "frostBlue",
 		"thinkingHigh": "auroraGreen",
 		"thinkingXhigh": "snowWhite",
 		"bashMode": "auroraGreen",
-		"statusLineBg": "#080C0A",
+		"statusLineBg": "#080c0a",
 		"statusLineSep": "spruce",
 		"statusLineModel": "snowWhite",
 		"statusLinePath": "frostBlue",
@@ -85,9 +85,9 @@
 		"btwMode": "frostBlue"
 	},
 	"export": {
-		"pageBg": "#080C0A",
-		"cardBg": "#121A16",
-		"infoBg": "#1B2620"
+		"pageBg": "#080c0a",
+		"cardBg": "#121a16",
+		"infoBg": "#1b2620"
 	},
 	"terminal": {
 		"background": "nightPine",
@@ -95,8 +95,22 @@
 		"chrome": "#080c0a",
 		"widget": "deepPine",
 		"ansi": [
-			"spruce", "errorRed", "auroraGreen", "emberAmber", "#7c9fd4", "#c08fc6", "frostBlue", "#b8c2bb",
-			"dimWolf", "#f08c88", "#93e0a8", "#ead07f", "#9db8e6", "#d6aedb", "#a3d2e0", "#f5f9f5"
+			"spruce",
+			"errorRed",
+			"auroraGreen",
+			"emberAmber",
+			"#709fe9",
+			"#c98ad0",
+			"frostBlue",
+			"#b8c2bb",
+			"dimWolf",
+			"#f08c88",
+			"#93e0a8",
+			"#ead07f",
+			"#99bfff",
+			"#e7b2ed",
+			"#90e3f7",
+			"#f5f9f5"
 		]
 	}
 }

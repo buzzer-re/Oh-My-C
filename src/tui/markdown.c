@@ -22,12 +22,22 @@ typedef struct {
     bool run_forced;        /* text runs have their own color (a non-proseFg default): role colors stay outside it */
     bool html_fresh;        /* renderInlineMarkdown: each inline HTML tag is normalized with a fresh list state */
     bool plain;             /* plainInlineTokens: entities and html tags stay as written, links give their label */
+    int full_width;         /* the whole row (renderer fullWidth): a literal code body's frame spans it */
 } md_ctx_t;
 
 /* tui.colorfulMarkdown (setMarkdownColorful): headings, emphasis, inline code and table headers take their hues
  * from the theme's terminal.ansi palette */
 static bool g_colorful = true;
 void tui_md_set_colorful(bool on) { g_colorful = on; }
+
+/* MarkdownLook.linkUrls (tui.showLinkUrl): named links draw ` (href)`; off hides it only where OSC 8 makes the label
+ * clickable (drawsLinkUrls) */
+static bool g_link_urls = true;
+void tui_md_set_link_urls(bool on) { g_link_urls = on; }
+
+/* MarkdownLook.codeFrame (tui.codeFrame): code blocks between dashed hairlines instead of ``` rows */
+static bool g_code_frame;
+void tui_md_set_code_frame(bool on) { g_code_frame = on; }
 bool tui_md_colorful(void) { return g_colorful; }
 
 /* theme.code */
@@ -324,7 +334,7 @@ static void emit_link(const char *text, size_t tn, const char *url, size_t un, c
     sb_append(b, outer);
     bool same = un == 0 || (tn == un && !memcmp(text, url, un));
     if (un > 7 && !strncmp(url, "mailto:", 7) && tn == un - 7 && !memcmp(text, url + 7, tn)) same = true;
-    if (!same) {
+    if (!same && (g_link_urls || !c->o->hyperlinks)) {
         sb_putc(b, ' ');
         if (hl) {
             sb_append(b, "\x1b]8;;");
@@ -1306,7 +1316,8 @@ typedef struct {
 
 typedef VEC(tok_t) toks_t;
 
-/* one rendered row; literal rows (code bodies with code_indent 0) skip margins and quote borders */
+/* one rendered row; literal rows (code bodies and their ``` fence rows with code_indent 0, omp a3118ba78e) skip
+ * margins and quote borders, so copying the whole block yields its markdown */
 typedef struct {
     char *text;
     bool literal;
@@ -1810,8 +1821,38 @@ static void code_rows(const lines_t *L, const tok_t *t, const md_ctx_t *c, rows_
     sb_free(&code);
 }
 
-static char *code_border(const char *lang, const md_ctx_t *c) {
-    char *s = xasprintf("```%s", lang ? lang : "");
+/* frameBar: a code frame's dashed hairline `width` cells wide, `╌╌ lang ╌╌╌╌` with the language cut to fit, bare
+ * without one (the label is display text: escapes and controls dropped) */
+static char *frame_bar(int width, const char *lang) {
+    const char *dash = str_eq(tui_sym_preset(), "ascii") ? "-" : "\xe2\x95\x8c";
+    sb_t b = SB_INIT;
+    char *text = lang && *lang ? tui_strip_ansi(lang) : xstrdup("");
+    size_t k = 0;
+    for (size_t i = 0; text[i]; i++)
+        if ((unsigned char)text[i] >= 0x20 && text[i] != 0x7f) text[k++] = text[i];
+    text[k] = 0;
+    int room = width - 5;
+    if (!*text || room < 1) sb_repeat(&b, dash, MAX(0, width));
+    else {
+        char *label = tui_truncate_to_width(text, room, "\xe2\x80\xa6");
+        sb_repeat(&b, dash, 2);
+        sb_appendf(&b, " %s ", label);
+        sb_repeat(&b, dash, MAX(0, width - 4 - tui_visible_width(label)));
+        free(label);
+    }
+    free(text);
+    return sb_detach(&b);
+}
+
+/* a code block's opening (`lang` given, possibly "") or closing border row: ``` rows, or with tui.codeFrame the
+ * hairlines, spanning what the fence rows would (the container's width, the full row for a literal body), capped at
+ * 80 cells like a thematic break */
+static char *code_border(const char *lang, bool opening, int width, const md_ctx_t *c) {
+    char *s;
+    if (g_code_frame) {
+        int bw = MIN(c->o->code_indent > 0 ? width : (c->full_width > 0 ? c->full_width : width), 80);
+        s = frame_bar(bw, opening ? lang : NULL);
+    } else s = xasprintf("```%s", opening && lang ? lang : "");
     char *r = tui_fgs(c->th, TUI_TC_MD_CODE_BLOCK_BORDER, s);
     free(s);
     return r;
@@ -1928,9 +1969,9 @@ static void render_list_item(const lines_t *IL, int depth, int width, int conten
             break;
         }
         case T_CODE:
-            rows_push(out, code_border(t->lang, c), false);
+            rows_push(out, code_border(t->lang, true, content_width, c), c->o->code_indent == 0);
             code_rows(IL, t, c, out);
-            rows_push(out, code_border("", c), false);
+            rows_push(out, code_border(NULL, false, content_width, c), c->o->code_indent == 0);
             break;
         case T_TABLE: render_table(IL, t->from, t->to, content_width, k + 1 < T.n ? T.v[k + 1].t : T_NONE, c, out); break;
         case T_HEADING: rows_push(out, heading_str(IL, t, c), false); break;
@@ -2460,9 +2501,9 @@ static void render_tokens(const lines_t *L, const toks_t *T, int width, const md
             break;
         }
         case T_CODE:
-            rows_push(out, code_border(t->lang, c), false);
+            rows_push(out, code_border(t->lang, true, width, c), c->o->code_indent == 0);
             code_rows(L, t, c, out);
-            rows_push(out, code_border("", c), false);
+            rows_push(out, code_border(NULL, false, width, c), c->o->code_indent == 0);
             if (gap) rows_push(out, xstrdup(""), false);
             break;
         case T_LIST: {
@@ -2565,6 +2606,7 @@ void tui_md_render(const char *text, int width, const tui_md_opts_t *opts, strve
     int cw = MAX(1, width - 2 * pad);
     md_ctx_t c;
     init_ctx(&c, opts);
+    c.full_width = width;
     char *clean = tui_replace_tabs(text ? text : "");
     strvec_t lines = str_split_lines(clean, strlen(clean));
     lines_t L = {(const char *const *)lines.v, lines.n};

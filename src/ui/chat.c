@@ -12,6 +12,7 @@
 #include "tui/termcaps.h"
 #include "ui/signals.h"
 #include "ui/tools/tc.h"
+#include "tools/outsink.h"
 #include "ui/usage.h"
 
 #include "config/settings.h"
@@ -84,10 +85,41 @@ static bool plain_blank(const char *s) {
 }
 
 static int mv_unsettled_from(tui_component_t *c, const strvec_t *rows, size_t a, size_t b);
+static bool mv_compact(tui_component_t *c);
+static bool mv_is_prompt(tui_component_t *c);
+
+/* paintAllocated / headAndTail (omp 9a2a65c082, 3d82f47d2f, b71a8e5a55): a running tool card taller than the rows the
+ * screen leaves above the dock keeps its head (through its first non-blank row: the titled edge) over its newest rows;
+ * rows that draw nothing spend no room. Cut to fewer than 3 rows it keeps its tail. */
+static bool mv_live_card(tui_component_t *c);
+static void cut_live_card(tui_component_t *ch, strvec_t *rows, size_t *a, size_t *b, tui_t *tui, bool gap) {
+    if (!mv_live_card(ch) || tui_fullscreen(tui)) return; /* fullscreen blocks paint at natural height */
+    int room = tui_screen_rows_above_dock(tui); (void)gap; /* the separator above scrolls into history */
+    size_t n = *b - *a;
+    if (room < 3 || (int)n <= room) return;
+    size_t head = 1; /* rows [a, a+head) */
+    size_t keep_from = *b;
+    int left = room - (int)head;
+    strvec_t out = {0};
+    for (size_t i = *b; i > *a + head && left > 0; i--) {
+        if (plain_blank(rows->v[i - 1])) continue;
+        keep_from = i - 1;
+        left--;
+    }
+    for (size_t i = *a; i < *a + head; i++) strvec_push(&out, rows->v[i]);
+    for (size_t i = keep_from; i < *b; i++)
+        if (!plain_blank(rows->v[i])) strvec_push(&out, rows->v[i]);
+    for (size_t i = 0; i < rows->n; i++) free(rows->v[i]);
+    free(rows->v);
+    *rows = out;
+    *a = 0;
+    *b = rows->n;
+}
 
 static void transcript_render(tui_component_t *cp, int width, strvec_t *out) {
     transcript_t *t = (transcript_t *)cp;
-    bool any = false;
+    if (g_ui && cp == &g_ui->chat->base) width = tui_main_width(cp->tui, width);
+    bool any = false, prev_compact = false;
     for (size_t i = 0; i < t->c.children.n; i++) {
         tui_component_t *ch = t->c.children.v[i];
         if (ch->hidden) continue;
@@ -96,10 +128,15 @@ static void transcript_render(tui_component_t *cp, int width, strvec_t *out) {
         size_t a = 0, b = rows.n;
         while (a < b && plain_blank(rows.v[a])) a++;
         while (b > a && plain_blank(rows.v[b - 1])) b--;
+        if (a < b && i + 1 == t->c.children.n && g_ui && cp == &g_ui->chat->base) cut_live_card(ch, &rows, &a, &b, cp->tui, any);
         if (a < b) {
-            if (any || t->lead_gap) strvec_push(out, "");
+            /* compact blocks (concise tool rows) pack against compact neighbours (TranscriptContainer gapBetween) */
+            bool compact = mv_compact(ch);
+            if ((any && !(compact && prev_compact)) || (!any && t->lead_gap)) strvec_push(out, "");
+            prev_compact = compact;
             /* a block that can still change stays out of native scrollback (omp: unfinalized blocks
              * never retire into history) */
+            if (g_ui && cp == &g_ui->chat->base && mv_is_prompt(ch)) tui_mark_prompt(cp->tui, out->n);
             int unsettled = mv_unsettled_from(ch, &rows, a, b);
             if (unsettled >= 0) tui_hold_history(cp->tui, out->n + (size_t)unsettled);
             for (size_t k = a; k < b; k++) {
@@ -110,6 +147,8 @@ static void transcript_render(tui_component_t *cp, int width, strvec_t *out) {
         }
         strvec_free(&rows);
     }
+    /* the dock (working row, composer chrome) starts under the main transcript */
+    if (g_ui && cp == &g_ui->chat->base) tui_mark_dock(cp->tui, out->n);
 }
 
 static void transcript_invalidate(tui_component_t *cp) {
@@ -734,7 +773,7 @@ void ui_read_images(ui_t *u, const char *id, const json_t *content) {
 /* #renderToolImages: a spacer, then each grouped read's images (text placeholders without a protocol) */
 static void tool_image_rows(msgview_t *v, int width, strvec_t *o) {
     if (!v->tool_images || !json_len(v->tool_images) || !settings_bool("terminal.showImages", true)) return;
-    if (g_ui && g_ui->hide_tool_activity) return; /* setToolResultImagesVisible(false) */
+    if (g_ui && g_ui->tool_activity == TOOL_ACTIVITY_HIDDEN) return; /* setToolResultImagesVisible(false) */
     strvec_push(o, "");
     const char *id;
     json_t *arr;
@@ -757,7 +796,54 @@ static void tool_image_rows(msgview_t *v, int width, strvec_t *o) {
     }
 }
 
+/* streamingFence (omp 5085a0b7e4, 7b7d34b5a9): `t` ends inside a top-level fenced code block whose opening line has
+ * ended and that names a language (a bare fence may still be dropped as an orphan closer; svg and mermaid draw
+ * differently once closed). Returns the offset of its last line (the one that can still grow or turn out to be the
+ * closing fence), or -1. */
+static ssize_t open_fence_last_line(const char *t) {
+    bool open = false;
+    char fc = 0;
+    size_t flen = 0;
+    ssize_t opener_end = -1;
+    for (const char *p = t; *p;) {
+        const char *e = strchr(p, '\n');
+        size_t n = e ? (size_t)(e - p) : strlen(p);
+        size_t ind = 0;
+        while (ind < n && ind < 4 && p[ind] == ' ') ind++;
+        const char *q = p + ind;
+        size_t run = 0;
+        if (ind < 4 && (*q == '`' || *q == '~'))
+            while (run < n - ind && q[run] == *q) run++;
+        if (!open && run >= 3) {
+            const char *info = q + run;
+            size_t il = n - ind - run;
+            if (*q == '`' && memchr(info, '`', il)) {
+                /* a backtick fence's info string has no backticks */
+            } else {
+                open = true, fc = *q, flen = run;
+                while (il && (*info == ' ' || *info == '\t')) info++, il--;
+                size_t ll = 0;
+                while (ll < il && !isspace((unsigned char)info[ll])) ll++;
+                bool lang = ll > 0 && !(ll == 3 && !strncmp(info, "svg", 3)) && !(ll == 7 && !strncmp(info, "mermaid", 7));
+                opener_end = lang && e ? (ssize_t)(e + 1 - t) : -2;
+            }
+        } else if (open && run >= flen && *q == fc) {
+            const char *rest = q + run;
+            size_t rl = n - ind - run;
+            while (rl && (*rest == ' ' || *rest == '\t')) rest++, rl--;
+            if (!rl) open = false;
+        }
+        if (!e) break;
+        p = e + 1;
+    }
+    if (!open || opener_end < 0) return -1;
+    const char *last = strrchr(t, '\n');
+    ssize_t off = last ? (ssize_t)(last + 1 - t) : 0;
+    return off >= opener_end ? off : -1;
+}
+
 static void render_assistant_body(msgview_t *v, int width, strvec_t *o) {
+    v->fence_stable = -1;
     json_t *content = json_get(v->msg, "content");
     bool hide = g_ui && g_ui->hide_thinking;
     json_t *shown = NULL;
@@ -800,7 +886,19 @@ static void render_assistant_body(msgview_t *v, int width, strvec_t *o) {
             tail = 1;
             char *tr = trim_dup(tx);
             if (v->streaming) tui_md_hold_pending_bullet(tr); /* omp d9382eb30a */
+            size_t before = o->n;
             md_rows(o, tr, width, false);
+            /* the finished lines of a streaming fence are final: rows of the text without its last line, less that
+             * render's closing fence row */
+            ssize_t last = v->streaming ? open_fence_last_line(tr) : -1;
+            if (last > 0) {
+                char *head = xstrndup(tr, (size_t)last - 1);
+                strvec_t hr = {0};
+                md_rows(&hr, head, width, false);
+                if (hr.n > 1) v->fence_stable = (int)(before + hr.n - 1);
+                strvec_free(&hr);
+                free(head);
+            }
             free(tr);
         } else if (str_eq(t, "thinking")) {
             if (canonical_nonempty(json_get_str(blk, "thinking"))) tail = 2;
@@ -1235,7 +1333,7 @@ msgview_t *ui_parent_irc_view(const json_t *m) {
 
 static void mv_render(tui_component_t *c, int width, strvec_t *out) {
     msgview_t *v = (msgview_t *)c;
-    if (v->activity && g_ui && g_ui->hide_tool_activity) return; /* ToolActivityComponent hidden: no rows */
+    if (v->activity && g_ui && g_ui->tool_activity == TOOL_ACTIVITY_HIDDEN) return; /* ToolActivityComponent hidden: no rows */
     bool animated = v->kind == MV_ASSISTANT && v->streaming && g_ui && g_ui->hide_thinking;
     if (!v->dirty && v->cache_w == width && !animated) {
         for (size_t i = 0; i < v->cache.n; i++) strvec_push(out, v->cache.v[i]);
@@ -1290,9 +1388,25 @@ static int mv_unsettled_from(tui_component_t *c, const strvec_t *rows, size_t a,
     msgview_t *v = (msgview_t *)c;
     if (v->kind == MV_TOOL || v->kind == MV_BASH) return !v->done || toolcard_group_open(v) ? 0 : -1;
     if (v->kind != MV_ASSISTANT || (!v->streaming && !v->reveal_timer)) return -1;
+    int from = 0;
     for (size_t i = b; i > a; i--)
-        if (plain_blank(rows->v[i - 1])) return (int)(i - a);
-    return 0;
+        if (plain_blank(rows->v[i - 1])) {
+            from = (int)(i - a);
+            break;
+        }
+    /* an open fence's finished lines enter scrollback as they move offscreen */
+    if (v->fence_stable > 0 && (size_t)v->fence_stable > a && (size_t)v->fence_stable < b) from = MAX(from, (int)((size_t)v->fence_stable - a));
+    return from;
+}
+
+static bool mv_compact(tui_component_t *c) { return c->vt == &MV_VT && toolcard_concise((msgview_t *)c); }
+
+static bool mv_is_prompt(tui_component_t *c) { return c->vt == &MV_VT && ((msgview_t *)c)->kind == MV_USER; }
+
+static bool mv_live_card(tui_component_t *c) {
+    if (c->vt != &MV_VT) return false;
+    msgview_t *v = (msgview_t *)c;
+    return v->kind == MV_TOOL && !v->done && !toolcard_concise(v) && !json_get_arr(v->msg, "group");
 }
 
 msgview_t *mv_new(mv_kind_t k) {
@@ -1301,6 +1415,7 @@ msgview_t *mv_new(mv_kind_t k) {
     v->kind = k;
     v->dirty = true;
     v->activity = k == MV_TOOL || k == MV_TTSR || k == MV_TODO;
+    v->fence_stable = -1;
     return v;
 }
 
@@ -1309,20 +1424,33 @@ void add_view(ui_t *u, msgview_t *v) {
     tui_request_render(u->tui);
 }
 
-/* display.hideToolActivity: tool activity blocks stay mounted and render no rows while hidden; showing them
- * again collapses tool output (toggleToolActivityVisibility). The change applies to scrollback too. */
-void ui_set_tool_activity_hidden(ui_t *u, bool hidden) {
-    u->hide_tool_activity = hidden;
-    if (!hidden) u->expand_tools = false;
+static const char *const TOOL_ACTIVITY_NAMES[] = {"detailed", "concise", "hidden"};
+
+int ui_tool_activity_mode(const char *name) {
+    for (int i = 0; i < 3; i++)
+        if (str_eq(name, TOOL_ACTIVITY_NAMES[i])) return i;
+    return TOOL_ACTIVITY_DETAILED;
+}
+
+/* display.toolActivity: hidden activity blocks stay mounted and render no rows; concise tool calls draw their
+ * recent-activity row. A new mode starts folded (Ctrl+O left on would draw every concise row as its full card), and
+ * the change applies to scrollback too (omp replays history). */
+void ui_set_tool_activity(ui_t *u, int mode) {
+    if (mode < TOOL_ACTIVITY_DETAILED || mode > TOOL_ACTIVITY_HIDDEN) mode = TOOL_ACTIVITY_DETAILED;
+    u->tool_activity = mode;
+    u->expand_tools = false;
     for (size_t i = 0; i < tui_container_count(u->chat); i++) tui_component_invalidate(u->chat->children.v[i]);
     tui_request_full_render(u->tui);
 }
 
+/* app.tools.toggleVisibility (cycleToolActivity): detailed → concise → hidden → detailed */
 void ui_toggle_tool_activity(ui_t *u) {
-    bool hidden = !u->hide_tool_activity;
-    settings_set_global("display.hideToolActivity", json_bool(hidden));
-    ui_set_tool_activity_hidden(u, hidden);
-    add_notice(u, "info", hidden ? "Tool activity: hidden" : "Tool activity: visible");
+    int next = (u->tool_activity + 1) % 3;
+    settings_set_global("display.toolActivity", json_str(TOOL_ACTIVITY_NAMES[next]));
+    ui_set_tool_activity(u, next);
+    char *msg = xasprintf("Tool activity: %s", TOOL_ACTIVITY_NAMES[next]);
+    add_notice(u, "info", msg);
+    free(msg);
 }
 
 static msgview_t *last_view(ui_t *u) {
@@ -1351,6 +1479,68 @@ void ui_retry_restore_hidden(ui_t *u) {
     u->retry_hidden.n = 0;
 }
 
+/* flattenLine: whitespace runs as one space, trimmed */
+static char *flatten_line(const char *s) {
+    sb_t b = SB_INIT;
+    bool sp = false;
+    for (const char *p = s ? s : ""; *p; p++) {
+        if (isspace((unsigned char)*p)) sp = b.len > 0;
+        else {
+            if (sp) sb_putc(&b, ' ');
+            sp = false;
+            sb_putc(&b, *p);
+        }
+    }
+    return sb_detach(&b);
+}
+
+static char *sanitized_line(const char *s) {
+    size_t n = 0;
+    char *c = out_sanitize(s ? s : "", strlen(s ? s : ""), &n);
+    char *r = flatten_line(c);
+    free(c);
+    return r;
+}
+
+/* resolveAssistantErrorPresentation compact-recovered (omp adbbbd1ece): why the attempt failed, then what recovered
+ * it: `<reason> — recovered on <provider>/<model>` after a model switch, else `<reason> — <saved note>`; the reason
+ * is the failed message's error (home shortened), at most 40 cells or what the outcome leaves of 80 */
+static char *recovered_note(const char *note, const char *error_message, const char *model) {
+    char *saved = sanitized_line(note);
+    char *outcome;
+    if (model) {
+        char *t = xasprintf("recovered on %s", model);
+        outcome = sanitized_line(t);
+        free(t);
+    } else outcome = xstrdup(*saved ? saved : "retried");
+    char *error = xstrdup("");
+    if (error_message && *error_message) {
+        size_t n = 0;
+        char *le = str_replace(error_message, "\r\n", "\n");
+        for (char *q = le; *q; q++)
+            if (*q == '\r') *q = ' ';
+        char *sz = out_sanitize(le, strlen(le), &n), *sh = tc_shorten_embedded_paths(sz), *tb = tc_replace_tabs(sh);
+        free(error);
+        error = str_trim(tb);
+        free(le), free(sz), free(sh), free(tb);
+    }
+    const char *detail = *error ? error : model ? saved : "";
+    const char *sep = " \xe2\x80\x94 ";
+    int remaining = 80 - tui_visible_width(outcome) - tui_visible_width(sep);
+    int reason_w = remaining > 0 ? MIN(remaining, 40) : 40;
+    char *reason = NULL;
+    if (*detail && strcmp(detail, outcome)) {
+        char *f = flatten_line(detail);
+        reason = tui_truncate_to_width(f, reason_w, NULL);
+        free(f);
+    }
+    char *joined = reason ? xasprintf("%s%s%s", reason, sep, outcome) : xstrdup(outcome);
+    char *f = flatten_line(joined);
+    char *text = tui_truncate_to_width(f, 80, NULL);
+    free(f), free(joined), free(reason), free(error), free(outcome), free(saved);
+    return text;
+}
+
 /* auto_retry_end success: the failed attempts of this run (newest last) take the recovery notes
  * ("\n"-separated, oldest first) and the pinned error banner goes away */
 void ui_retry_recovered(ui_t *u, const char *notes) {
@@ -1364,18 +1554,25 @@ void ui_retry_recovered(ui_t *u, const char *notes) {
         s = nl ? nl + 1 : NULL;
     }
     size_t k = v.n;
+    char *winner = NULL; /* supersededBy: the message that recovered the run */
     for (size_t i = u->chat->children.n; i-- > 0 && k > 0;) {
         tui_component_t *c = u->chat->children.v[i];
         if (c->vt != &MV_VT) continue;
         msgview_t *mv = (msgview_t *)c;
         if (mv->kind == MV_USER || mv->kind == MV_SKILL) break;
+        if (!winner && mv->kind == MV_ASSISTANT && !str_eq(json_get_str(mv->msg, "stopReason"), "error") &&
+            json_get_str(mv->msg, "provider") && json_get_str(mv->msg, "model"))
+            winner = xasprintf("%s/%s", json_get_str(mv->msg, "provider"), json_get_str(mv->msg, "model"));
         if (mv->kind != MV_ASSISTANT || mv->retry_note || !str_eq(json_get_str(mv->msg, "stopReason"), "error")) continue;
-        mv->retry_note = xstrdup(v.v[--k]);
+        const char *note = v.v[--k];
+        /* recovery "model": the note of a fallback switch */
+        mv->retry_note = recovered_note(note, json_get_str(mv->msg, "errorMessage"), strstr(note, "switched model") ? winner : NULL);
         mv->error_pinned = false;
         mv->dirty = true;
         if (u->pinned_error == mv) u->pinned_error = NULL;
     }
     strvec_free(&v);
+    free(winner);
     u->retry_hidden.n = 0;
     ui_error_banner_clear(u);
 }
@@ -1552,6 +1749,7 @@ void add_notice(ui_t *u, const char *level, const char *text) {
         if (u->worker_running) ui_working_start(u);
         else ui_working_stop(u);
         ui_chat_rebuild(u);
+        tui_request_replay_keep_dock(u->tui); /* the dock stays at the bottom (omp c1b4efa086) */
         return;
     }
     msgview_t *last = last_view(u);
@@ -1572,7 +1770,7 @@ void add_notice(ui_t *u, const char *level, const char *text) {
     add_view(u, v);
 }
 
-/* showWarning(…, {hideWithToolActivity: true}): a warning display.hideToolActivity hides with the tool cards */
+/* showWarning(…, {hideWithToolActivity: true}): a warning hidden tool activity hides with the tool cards */
 void add_activity_warning(ui_t *u, const char *text) {
     msgview_t *v = mv_new(MV_NOTICE);
     v->level = "warning";
@@ -2175,6 +2373,7 @@ static void replay_message(ui_t *u, const json_t *m, hmap_t *pending) {
         } else free(text);
     } else if (str_eq(role, "assistant")) {
         toolcard_note_message(u, m, true); /* keeps read grouping identical to the live transcript */
+        toolcard_set_replay_ts(json_d2i(json_get_num(m, "timestamp", 0))); /* the calls' concise-row clock */
         msgview_t *v = mv_new(MV_ASSISTANT);
         v->msg = json_clone(m);
         cache_usage_seen(v, m, rt_message(m));

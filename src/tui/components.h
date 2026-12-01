@@ -93,6 +93,7 @@ typedef struct {
     bool no_wrap_navigation;      /* up/down stop at the edges */
     bool wrap_description;        /* wrap long descriptions onto extra rows */
     int max_description_rows;     /* cap for wrapped descriptions (0 = none) */
+    bool popup;                   /* the composer's completion popup (popup.ts): windowed over rows, whole items */
     const char *empty_text;       /* default "No items" */
     const char *no_match_text;    /* default "No matching items" */
 } tui_select_layout_t;

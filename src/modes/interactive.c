@@ -3,6 +3,7 @@
 #include "modes.h"
 #include "modes/interactive.h"
 #include "tui/termcaps.h"
+#include "tui/notify.h"
 #include "ui/ui.h"
 #include "coding/migrate.h"
 #include "coding/goal.h"
@@ -3506,6 +3507,66 @@ static bool inline_mouse(ui_t *u, const tui_key_t *k) {
     return true;
 }
 
+/* TranscriptWheel.lines (omp e34383d8c1): tui.wheelLines rows per report, else one row per isolated notch up to six on a
+ * fast spin (the gap between reports sets the rate) */
+static int wheel_lines(int direction) {
+    static int64_t last = INT64_MIN / 2;
+    static int last_dir;
+    static double average, fraction;
+    double fixed = settings_num("tui.wheelLines", 0);
+    if (fixed > 0 && isfinite(fixed)) {
+        average = fraction = 0;
+        return MAX(1, (int)fixed);
+    }
+    int64_t now = mono_ms(), gap = now - last;
+    bool same = direction == last_dir && gap >= 0;
+    last_dir = direction;
+    last = now;
+    if (!same || gap > 200) {
+        average = fraction = 0;
+        return 1;
+    }
+    if (gap < 5) return 1;
+    average = average > 0 ? (average + (double)gap) / 2 : (double)gap;
+    double total = MAX(1.0, MIN(6.0, 100.0 / average)) + fraction;
+    int lines = (int)floor(total);
+    fraction = total - lines;
+    return lines;
+}
+
+/* tui.screen: fullscreen: the transcript window's keys (app.transcript.*) and wheel; inline they reach the editor */
+static bool fullscreen_key(ui_t *u, const tui_key_t *k) {
+    tui_t *t = u->tui;
+    if (!tui_fullscreen(t)) return false;
+    if (k->kind == TUI_KEY_MOUSE) {
+        int b, x, y;
+        char fin = 0;
+        if (!k->text || sscanf(k->text, "\x1b[<%d;%d;%d%c", &b, &x, &y, &fin) != 4 || !(b & 64) || (b & 32)) return false;
+        int dir = (b & 1) ? 1 : -1;
+        return tui_fullscreen_scroll(t, TUI_FS_LINE, dir * wheel_lines(dir));
+    }
+    if (u->editor->ac_list) return false; /* the completion list keeps its own paging */
+    if (tui_kb(k, "app.transcript.pageUp")) return tui_fullscreen_scroll(t, TUI_FS_PAGE, -1);
+    if (tui_kb(k, "app.transcript.pageDown")) return tui_fullscreen_scroll(t, TUI_FS_PAGE, 1);
+    if (tui_kb(k, "app.transcript.halfPageUp")) return tui_fullscreen_scroll(t, TUI_FS_HALF, -1);
+    if (tui_kb(k, "app.transcript.halfPageDown")) return tui_fullscreen_scroll(t, TUI_FS_HALF, 1);
+    if (tui_kb(k, "app.transcript.previousPrompt")) return tui_fullscreen_scroll(t, TUI_FS_PROMPT, -1);
+    if (tui_kb(k, "app.transcript.nextPrompt")) return tui_fullscreen_scroll(t, TUI_FS_PROMPT, 1);
+    if (tui_kb(k, "app.transcript.lineUp")) return tui_fullscreen_scroll(t, TUI_FS_LINE, -1);
+    if (tui_kb(k, "app.transcript.lineDown")) return tui_fullscreen_scroll(t, TUI_FS_LINE, 1);
+    if (tui_kb(k, "app.transcript.top")) return tui_fullscreen_scroll(t, TUI_FS_TOP, 0);
+    if (tui_kb(k, "app.transcript.bottom")) return tui_fullscreen_scroll(t, TUI_FS_END, 0);
+    return false;
+}
+
+/* apply tui.screen and its fullscreen options (startup and /settings) */
+void ui_apply_screen_mode(ui_t *u) {
+    bool fs = str_eq(settings_str("tui.screen", "inline"), "fullscreen");
+    tui_set_fullscreen(u->tui, fs, settings_bool("tui.scrollbar", true), settings_bool("tui.exitTranscript", true));
+    /* the wheel and scrollbar need mouse reports; tui.mouse keeps them inline */
+    tui_term_set_mouse_capture(tui_term(u->tui), (fs && settings_bool("tui.fullscreenMouse", true)) || settings_bool("tui.mouse", false));
+}
+
 static bool key_hook(tui_t *t, const tui_key_t *k, void *ud) {
     ui_t *u = ud;
     if (tui_key_matches(k, "ctrl+shift+d") && !ui_pause_active()) { /* the TUI's global onDebug key (Shift+Ctrl+D) */
@@ -3522,6 +3583,7 @@ static bool key_hook(tui_t *t, const tui_key_t *k, void *ud) {
         }
     }
     if (tui_overlay_visible(t) || ui_selector_open(u)) return false;
+    if (fullscreen_key(u, k)) return true;
     if (k->kind == TUI_KEY_MOUSE) return inline_mouse(u, k);
     if (ui_btw_key(u, k)) return true; /* the /btw panel owns Esc while shown; c/f/b act on its answer */
 
@@ -3552,7 +3614,7 @@ static bool key_hook(tui_t *t, const tui_key_t *k, void *ud) {
         return true;
     }
     if (tui_kb(k, "app.tools.expand")) {
-        if (u->hide_tool_activity) { /* toggleToolOutputExpansion while tool activity is hidden */
+        if (u->tool_activity == TOOL_ACTIVITY_HIDDEN) { /* toggleToolOutputExpansion while tool activity is hidden */
             char *key = ui_editor_key("app.tools.toggleVisibility");
             char *hint = *key ? xasprintf("%s or /settings", key) : xstrdup("/settings");
             char *msg = xasprintf("Tool activity is hidden \xe2\x80\x94 show it with %s before expanding", hint);
@@ -3797,10 +3859,17 @@ int run_interactive_mode(app_t *a, const char *initial) {
     g_ui = &u;
     u.app = a;
     u.hide_thinking = settings_bool("hideThinkingBlock", false);
-    u.hide_tool_activity = settings_bool("display.hideToolActivity", false);
+    u.tool_activity = ui_tool_activity_mode(settings_str("display.toolActivity", "detailed"));
     tokrate_init(&u.tokrate);
     tui_set_tight(settings_bool("tui.tight", false));
+    { /* emoji glyph forms per terminal (omp c589710b61) */
+        bool vs16 = false, bare = true;
+        tui_emoji_support(tui_terminal_id(), &vs16, &bare);
+        tui_sym_set_emoji(vs16, bare);
+    }
     tui_md_set_colorful(settings_bool("tui.colorfulMarkdown", true));
+    tui_md_set_link_urls(settings_bool("tui.showLinkUrl", true));
+    tui_md_set_code_frame(settings_bool("tui.codeFrame", false));
     ui_apply_motion();
     tui_hyperlinks_apply_setting(settings_str("tui.hyperlinks", "auto")); /* applyHyperlinkSetting */
     tui_set_terminal_background_light(str_eq(tui_detect_theme_name(), "light"));
@@ -3815,7 +3884,7 @@ int run_interactive_mode(app_t *a, const char *initial) {
         return 1;
     }
     tui_container_t *root = tui_root(u.tui);
-    tui_term_set_mouse_capture(tui_term(u.tui), settings_bool("tui.mouse", false));
+    ui_apply_screen_mode(&u); /* tui.screen (fullscreen) and the mouse capture it and tui.mouse need */
     tui_sym_set_preset(settings_str("symbolPreset", "unicode"));
     tui_sym_set_context_icon(settings_str("statusLine.contextIcon", "auto"));
     /* the session's config warnings head the header (interactive-mode.ts #buildConfigWarningComponents):

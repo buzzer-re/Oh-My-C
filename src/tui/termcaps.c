@@ -167,7 +167,10 @@ tui_img_proto_t tui_resolve_image_protocol(const char *id, bool is_tty) {
     }
     if (p != TUI_IMG_NONE && env_get("PASEO_TERMINAL_ID")) return TUI_IMG_NONE; /* isPaseoEmbedder */
     if (p != TUI_IMG_NONE && herdr_inside()) return TUI_IMG_NONE;             /* imagesRequireOverride */
-    if (p == TUI_IMG_KITTY && env_get("TMUX") && !tmux_allows_passthrough()) return TUI_IMG_NONE;
+    /* through tmux a direct Kitty placement lands at tmux's outer cursor, not the pane's; only Unicode placeholders
+     * stay in place (omp 45ce9c2ddd) */
+    if (p == TUI_IMG_KITTY && env_get("TMUX") && (!tmux_allows_passthrough() || !tui_kitty_placeholders_detect(id)))
+        return TUI_IMG_NONE;
     return p;
 }
 
@@ -197,7 +200,8 @@ bool tui_kitty_placeholders_detect(const char *id) {
         if (kitty) return true;
     }
     if (herdr_inside()) return false;
-    return str_eq(id, "kitty") || str_eq(id, "ghostty") || str_eq(id, "monstar") || str_eq(id, "otty") || str_eq(id, "rio");
+    return str_eq(id, "kitty") || str_eq(id, "ghostty") || str_eq(id, "monstar") || str_eq(id, "otty") || str_eq(id, "rio") ||
+           str_eq(id, "tern") || str_eq(id, "rex");
 }
 
 bool tui_kitty_placeholders(void) {
@@ -207,6 +211,7 @@ bool tui_kitty_placeholders(void) {
 }
 
 static int g_cell_w = 9, g_cell_h = 18;
+static bool g_iterm_cell; /* an iTerm2 ReportCellSize answer set the cell size */
 void tui_cell_dims(int *w, int *h) {
     *w = g_cell_w;
     *h = g_cell_h;
@@ -263,7 +268,8 @@ bool tui_termcaps_response(const char *seq, size_t n, bool *changed) {
         }
         used = true;
     } else if (sscanf(s, "\x1b[6;%d;%dt", &a, &b) == 2) { /* CSI 6 ; height ; width t */
-        if (a > 0 && b > 0 && (a != g_cell_h || b != g_cell_w)) {
+        /* iTerm2 answers CSI 16 t in points: its ReportCellSize (device pixels) wins (omp b66315182c) */
+        if (a > 0 && b > 0 && !g_iterm_cell && (a != g_cell_h || b != g_cell_w)) {
             tui_set_cell_dims(b, a);
             *changed = true;
         }
@@ -272,6 +278,7 @@ bool tui_termcaps_response(const char *seq, size_t n, bool *changed) {
         double h = 0, w = 0, scale = 1;
         int k = sscanf(s + 23, "%lf;%lf;%lf", &h, &w, &scale);
         if (k >= 2 && h > 0 && w > 0) {
+            g_iterm_cell = true;
             tui_set_cell_dims((int)lround(w * (k >= 3 ? scale : 1)), (int)lround(h * (k >= 3 ? scale : 1)));
             *changed = true;
         }
@@ -921,4 +928,17 @@ void tui_image_render(const char *b64, const char *mime, const char *key, const 
     int up = rows - 1;
     strvec_push_own(out, up > 0 ? xasprintf("\x1b" "7\x1b[%dA%s\x1b" "8", up, seq) : xstrdup(seq));
     free(seq);
+}
+
+/* emojiSupportFor (omp driver/caps/identity.ts, c589710b61): the terminal profile's emojiVs16 / emojiBare facts. Kitty,
+ * Ghostty and Monstar advance glyph + U+FE0F two cells and fit a bare pictograph in one; WezTerm fits the bare one;
+ * Rio and a local Windows Terminal advance U+FE0F two cells. Inside a multiplexer its own grid decides the U+FE0F
+ * advance, so those forms stay off; how a bare glyph draws is the outer terminal's. omp also refines unknown
+ * terminals from a DEC 2027 reply and a CPR measurement at startup; omc keeps the profile. */
+void tui_emoji_support(const char *id, bool *vs16_wide, bool *bare_fits) {
+    bool kittyish = str_eq(id, "kitty") || str_eq(id, "ghostty") || str_eq(id, "monstar");
+    bool wt = env_get("WT_SESSION") && !env_get("SSH_CONNECTION") && !env_get("SSH_TTY") && !tui_inside_multiplexer() &&
+              (!env_get("TERM_PROGRAM") || str_eq(env_get("TERM_PROGRAM"), "Windows_Terminal"));
+    *bare_fits = kittyish || str_eq(id, "wezterm");
+    *vs16_wide = !tui_inside_multiplexer() && (kittyish || str_eq(id, "rio") || wt);
 }

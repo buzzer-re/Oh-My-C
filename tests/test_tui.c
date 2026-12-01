@@ -52,6 +52,15 @@ static void key_id_of(const char *bytes, char *buf, size_t cap) {
 
 static void test_keys(void) {
     char id[64];
+    { /* a bare `$` ends the rxvt key: the next key is its own */
+        tui_key_t k[4];
+        size_t n = tui_keys_decode_all("\x1b[3$x", 5, k, 4);
+        char a[32] = "", b[32] = "";
+        if (n >= 1) tui_key_id(&k[0], a, sizeof a);
+        if (n >= 2) tui_key_id(&k[1], b, sizeof b);
+        CHECK(n == 2 && !strcmp(a, "shift+delete") && !strcmp(b, "x"));
+        for (size_t i = 0; i < n; i++) tui_key_free(&k[i]);
+    }
     struct {
         const char *in, *id;
     } cases[] = {
@@ -69,6 +78,10 @@ static void test_keys(void) {
         {"\x1b[1;3D", "alt+left"},
         {"\x1b[3~", "delete"},
         {"\x1b[3;5~", "ctrl+delete"},
+        {"\x1b[2$", "shift+insert"}, /* rxvt suffixes end at the `$` (omp 585ea46c13) */
+        {"\x1b[7$", "shift+home"},
+        {"\x1b[8^", "ctrl+end"},
+        {"\x1b[a", "shift+up"},
         {"\x1b[5~", "pageup"},
         {"\x1b[6~", "pagedown"},
         {"\x1b[H", "home"},
@@ -767,7 +780,7 @@ static void test_colorful_markdown(void) {
     CHECK(bare != NULL);
     if (bare) {
         tui_theme_t *one = tui_theme_from_json(bare, TUI_COLOR_TRUECOLOR, NULL);
-        CHECK(one && !strcmp(one->ansi_fg[5], "\x1b[38;2;188;63;188m"));
+        CHECK(one && !strcmp(one->ansi_fg[5], "\x1b[38;2;219;102;217m"));
         tui_theme_free(one);
         json_del(bare, "terminal");
         one = tui_theme_from_json(bare, TUI_COLOR_TRUECOLOR, NULL);
@@ -1381,6 +1394,133 @@ static void held_render(tui_component_t *c, int width, strvec_t *out) {
 }
 
 static const tui_component_vt HELD_VT = {"held", held_render, NULL, NULL, NULL};
+
+static void dock_mark_render(tui_component_t *c, int width, strvec_t *out) { tui_mark_dock(c->tui, out->n); }
+static void prompt_mark_render(tui_component_t *c, int width, strvec_t *out) { tui_mark_prompt(c->tui, out->n); }
+static const tui_component_vt PROMPTMARK_VT = {"promptmark", prompt_mark_render, NULL, NULL, NULL};
+static const tui_component_vt DOCKMARK_VT = {"dockmark", dock_mark_render, NULL, NULL, NULL};
+
+/* a compaction's replay keeps a dock that reached the screen bottom there, blank rows above it; a plain display reset
+ * starts a fresh viewport (omp c1b4efa086) */
+static void test_renderer_keep_dock(void) {
+    int pfd[2];
+    CHECK(pipe(pfd) == 0);
+    fcntl(pfd[0], F_SETFL, O_NONBLOCK);
+    tui_term_t *tm = tui_term_new(-1, pfd[1]);
+    tui_term_set_size(tm, VT_COLS, VT_ROWS);
+    tui_t *t = tui_new(tm);
+    vt_t v;
+    vt_init(&v);
+    tui_text_t *rows[15];
+    for (int i = 0; i < 15; i++) {
+        char buf[32];
+        snprintf(buf, sizeof buf, "row %d", i);
+        rows[i] = tui_text_new(buf, 0, 0);
+        tui_container_add(tui_root(t), &rows[i]->base);
+    }
+    tui_component_t *mark = xcalloc(1, sizeof *mark);
+    tui_component_init(mark, &DOCKMARK_VT);
+    tui_container_add(tui_root(t), mark);
+    tui_container_add(tui_root(t), &tui_text_new("dock", 0, 0)->base);
+    vt_render(&v, t, pfd[0]);
+    for (int i = 3; i < 15; i++) rows[i]->base.hidden = true;
+    tui_request_replay_keep_dock(t);
+    vt_render(&v, t, pfd[0]);
+    char *last = vt_row(v.screen[VT_ROWS - 1]), *mid = vt_row(v.screen[4]), *top = vt_row(v.screen[0]);
+    CHECK(str_eq(last, "dock") && str_eq(mid, "") && str_eq(top, "row 0"));
+    free(last), free(mid), free(top);
+    rows[3]->base.hidden = false; /* growing content fills the gap; the dock stays put */
+    vt_render(&v, t, pfd[0]);
+    last = vt_row(v.screen[VT_ROWS - 1]);
+    char *r3 = vt_row(v.screen[3]);
+    CHECK(str_eq(last, "dock") && str_eq(r3, "row 3"));
+    free(last), free(r3);
+    /* a viewport at the bottom whose content shrinks keeps the dock there with blank rows: no scrolled-off row is
+     * pulled back on screen, so none reaches scrollback twice */
+    for (int i = 3; i < 15; i++) rows[i]->base.hidden = false;
+    vt_render(&v, t, pfd[0]);
+    size_t sb = v.scrollback.n;
+    for (int i = 10; i < 15; i++) rows[i]->base.hidden = true;
+    vt_render(&v, t, pfd[0]);
+    last = vt_row(v.screen[VT_ROWS - 1]);
+    CHECK(str_eq(last, "dock"));
+    free(last);
+    for (int i = 10; i < 15; i++) rows[i]->base.hidden = false;
+    vt_render(&v, t, pfd[0]);
+    for (size_t i = 1; i < v.scrollback.n; i++) CHECK(!str_eq(v.scrollback.v[i], v.scrollback.v[i - 1]) || !*v.scrollback.v[i]);
+    CHECK(v.scrollback.n >= sb);
+    for (int i = 3; i < 15; i++) rows[i]->base.hidden = true;
+    tui_request_full_render(t); /* a display reset: fresh viewport */
+    vt_render(&v, t, pfd[0]);
+    char *r4 = vt_row(v.screen[3]);
+    CHECK(str_eq(r4, "dock"));
+    free(r4);
+    tui_free(t);
+    free(drain_fd(pfd[0]));
+    close(pfd[0]);
+    strvec_free(&v.scrollback);
+}
+
+/* tui.screen: fullscreen: the alternate screen, the dock on the bottom rows, the transcript in a window over them with a
+ * scrollbar; PgUp scrolls a page (the window less one row), the end follows the tail again */
+static void test_renderer_fullscreen(void) {
+    int pfd[2];
+    CHECK(pipe(pfd) == 0);
+    fcntl(pfd[0], F_SETFL, O_NONBLOCK);
+    tui_term_t *tm = tui_term_new(-1, pfd[1]);
+    tui_term_set_size(tm, VT_COLS, VT_ROWS);
+    tui_t *t = tui_new(tm);
+    vt_t v;
+    vt_init(&v);
+    for (int i = 0; i < 25; i++) {
+        char buf[32];
+        snprintf(buf, sizeof buf, "row %d", i);
+        if (i == 5) {
+            tui_component_t *pm = xcalloc(1, sizeof *pm);
+            tui_component_init(pm, &PROMPTMARK_VT);
+            tui_container_add(tui_root(t), pm);
+        }
+        tui_container_add(tui_root(t), &tui_text_new(buf, 0, 0)->base);
+    }
+    tui_component_t *mark = xcalloc(1, sizeof *mark);
+    tui_component_init(mark, &DOCKMARK_VT);
+    tui_container_add(tui_root(t), mark);
+    tui_container_add(tui_root(t), &tui_text_new("dock", 0, 0)->base);
+    tui_set_fullscreen(t, true, true, true);
+    tui_render_now(t);
+    char *o = drain_fd(pfd[0]);
+    CHECK(strstr(o, "\x1b[?1049h") != NULL);
+    vt_feed(&v, o);
+    free(o);
+    char *last = vt_row(v.screen[VT_ROWS - 1]), *above = vt_row(v.screen[VT_ROWS - 2]);
+    CHECK(str_eq(last, "dock") && str_starts(above, "row 24") && str_ends(above, "\xe2\x94\x83") == false);
+    free(last), free(above);
+    CHECK(v.scrollback.n == 0);
+    CHECK(tui_fullscreen_scroll(t, TUI_FS_PAGE, -1));
+    vt_render(&v, t, pfd[0]);
+    char *top = vt_row(v.screen[0]);
+    CHECK(str_starts(top, "row 8")); /* tail top 16, a page of 9 rows less one */
+    free(top);
+    CHECK(tui_fullscreen_scroll(t, TUI_FS_END, 0));
+    vt_render(&v, t, pfd[0]);
+    top = vt_row(v.screen[0]);
+    CHECK(str_starts(top, "row 16"));
+    free(top);
+    CHECK(tui_fullscreen_scroll(t, TUI_FS_PROMPT, -1)); /* the previous user prompt */
+    vt_render(&v, t, pfd[0]);
+    top = vt_row(v.screen[0]);
+    CHECK(str_starts(top, "row 5"));
+    free(top);
+    tui_set_fullscreen(t, false, true, true);
+    o = drain_fd(pfd[0]);
+    CHECK(strstr(o, "\x1b[?1049l") != NULL);
+    free(o);
+    CHECK(!tui_fullscreen_scroll(t, TUI_FS_PAGE, -1));
+    tui_free(t);
+    free(drain_fd(pfd[0]));
+    close(pfd[0]);
+    strvec_free(&v.scrollback);
+}
 
 static void test_renderer_viewport(void) {
     int pfd[2];
@@ -2074,7 +2214,101 @@ static void test_agent_colors(void) {
     tui_theme_free(ti);
 }
 
+/* MarkdownLook.linkUrls (tui.showLinkUrl): off drops ` (href)` only where OSC 8 links the label (omp ce32dc5f17);
+ * codeFrame (tui.codeFrame): dashed hairlines with the language, capped at 80 cells (omp #20913, f3e4fa984f) */
+static void test_markdown_look(void) {
+    tui_md_opts_t o;
+    tui_md_opts_default(&o);
+    strvec_t out = {0};
+    tui_md_set_link_urls(false);
+    o.hyperlinks = true;
+    tui_md_render("see [docs](https://x.dev/d)", 80, &o, &out);
+    char *p = tui_strip_ansi(out.n ? out.v[0] : "");
+    CHECK(!strstr(p, "(https://x.dev/d)"));
+    free(p);
+    strvec_free(&out);
+    o.hyperlinks = false; /* without OSC 8 the label alone would lose the target */
+    tui_md_render("see [docs](https://x.dev/d)", 80, &o, &out);
+    p = tui_strip_ansi(out.n ? out.v[0] : "");
+    CHECK(strstr(p, "docs (https://x.dev/d)") != NULL);
+    free(p);
+    strvec_free(&out);
+    tui_md_set_link_urls(true);
+    tui_md_set_code_frame(true);
+    o.code_indent = 2;
+    tui_md_render("```c\nint a;\n```", 120, &o, &out);
+    char *top = tui_strip_ansi(out.n > 0 ? out.v[0] : ""), *bot = tui_strip_ansi(out.n > 2 ? out.v[2] : "");
+    CHECK(out.n == 3 && str_starts(top, "\xe2\x95\x8c\xe2\x95\x8c c \xe2\x95\x8c") && tui_visible_width(top) == 80);
+    CHECK(tui_visible_width(bot) == 80 && !strstr(bot, "c"));
+    free(top), free(bot);
+    strvec_free(&out);
+    tui_md_set_code_frame(false);
+}
+
+/* tui.imeSafeCursor with the hardware cursor: the box's last input row draws nothing right of its text and its bottom
+ * border takes its own row (omp 4747228cdd) */
+static void test_ime_safe_box(void) {
+    tui_editor_t *ed = tui_editor_new();
+    tui_editor_set_composer(ed, "box");
+    tui_editor_set_text(ed, "hello");
+    ed->use_terminal_cursor = true;
+    strvec_t a = {0}, b = {0};
+    tui_component_render(&ed->base, 40, &a);
+    ed->ime_safe_cursor = true;
+    tui_component_render(&ed->base, 40, &b);
+    CHECK(b.n == a.n + 1);
+    if (b.n >= 2 && b.n == a.n + 1) {
+        char *last = tui_strip_ansi(b.v[b.n - 1]), *text = tui_strip_ansi(b.v[b.n - 2]);
+        CHECK(str_starts(last, "\xe2\x95\xb0\xe2\x94\x80") && tui_visible_width(last) == 40);
+        char *t = str_trim(text);
+        CHECK(str_ends(t, "hello"));
+        free(t), free(last), free(text);
+    }
+    strvec_free(&a), strvec_free(&b);
+    tui_component_destroy(&ed->base);
+}
+
+/* the completion popup's window is budgeted in rows and centred on the selection's row (omp d59197e2f5) */
+static void test_popup_window(void) {
+    tui_select_list_t *l = tui_select_list_new(10);
+    l->layout.popup = true;
+    l->filter_enabled = false;
+    for (int i = 0; i < 15; i++) {
+        char v[16];
+        snprintf(v, sizeof v, "item%02d", i);
+        tui_select_list_add_item(l, v, v, NULL, NULL, false);
+    }
+    tui_select_list_move(l, 7, false);
+    strvec_t out = {0};
+    tui_component_render(&l->base, 60, &out);
+    char *p0 = out.n ? tui_strip_ansi(out.v[0]) : xstrdup("");
+    CHECK(out.n == 10 && strstr(p0, "item02"));
+    free(p0);
+    strvec_free(&out);
+    tui_component_destroy(&l->base);
+}
+
+/* emoji glyph forms per terminal (omp c589710b61): one-cell slots take their text fallback where a bare pictograph
+ * spills, icons take U+FE0F (two cells) where the terminal advances it so */
+static void test_emoji_forms(void) {
+    tui_sym_set_preset("unicode");
+    tui_sym_set_emoji(false, false);
+    CHECK(!strcmp(tui_sym("status.success"), "\xe2\x9c\x93") && !strcmp(tui_sym("status.warning"), "\xe2\x96\xb2"));
+    CHECK(!strcmp(tui_sym("icon.job"), "\xe2\x9a\x99"));
+    tui_sym_set_emoji(true, true);
+    CHECK(!strcmp(tui_sym("status.success"), "\xe2\x9c\x94") && !strcmp(tui_sym("icon.job"), "\xe2\x9a\x99\xef\xb8\x8f"));
+    CHECK(tui_visible_width(tui_sym("icon.job")) == 2 && tui_visible_width("a\xef\xb8\x8f") == 1);
+    char *t = tui_truncate_to_width("\xe2\x9a\x99\xef\xb8\x8f ab", 3, "");
+    CHECK(tui_visible_width(t) <= 3);
+    free(t);
+    tui_sym_set_emoji(false, true);
+}
+
 int main(void) {
+    test_emoji_forms();
+    test_markdown_look();
+    test_popup_window();
+    test_ime_safe_box();
     test_agent_colors();
     test_cooked_enter();
     test_pending_bullet();
@@ -2095,6 +2329,8 @@ int main(void) {
     test_fuzzy_select();
     test_renderer();
     test_renderer_viewport();
+    test_renderer_keep_dock();
+    test_renderer_fullscreen();
     test_resize_scrollback();
     test_loop();
     tui_theme_set(NULL);

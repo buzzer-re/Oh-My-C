@@ -30,6 +30,10 @@ typedef struct {
 void tui_md_opts_default(tui_md_opts_t *o);
 /* tui.colorfulMarkdown (setMarkdownColorful); on by default */
 void tui_md_set_colorful(bool on);
+/* tui.showLinkUrl (MarkdownLook.linkUrls, default on): off drops a named link's ` (href)` where OSC 8 links its label */
+void tui_md_set_link_urls(bool on);
+/* tui.codeFrame (MarkdownLook.codeFrame, default off): code blocks between dashed hairlines, the language on the top one */
+void tui_md_set_code_frame(bool on);
 bool tui_md_colorful(void);
 /* whether OSC 8 links are on by default for this terminal (upstream terminal-capabilities policy) */
 bool tui_md_hyperlinks_supported(void);

@@ -591,6 +591,75 @@ static char *sl_status_line(const tui_select_list_t *l, int width) {
     return r;
 }
 
+/* popup.ts paintPopup (omp d59197e2f5, 0bd6831c76): the window is budgeted in rows. More items than rows overflow
+ * outright; otherwise the items lay out at full width first and give up the scrollbar column only when their rows
+ * do not fit. The window opens at the item holding the row that centres the selection, moved down while the selected
+ * item would still be cut off; the thumb follows the row offset. */
+static void popup_render(tui_select_list_t *l, int width, int primary, int icon_w, int budget, const tui_theme_t *th,
+                         strvec_t *out) {
+    size_t n = l->visible.n;
+    bool items_overflow = (int)n > budget;
+    int row_w = MAX(0, width - (items_overflow ? 1 : 0));
+    strvec_t *blocks = NULL;
+    int total = 0;
+    for (int pass = 0; pass < 2; pass++) {
+        if (blocks) {
+            for (size_t i = 0; i < n; i++) strvec_free(&blocks[i]);
+            free(blocks);
+        }
+        blocks = xcalloc(n, sizeof *blocks);
+        total = 0;
+        for (size_t i = 0; i < n; i++) {
+            const tui_select_item_t *it = sl_vis(l, i);
+            strvec_t ir = {0};
+            sl_render_item(l, it, i == l->selected, row_w, primary, icon_w, &ir);
+            if (!l->layout.wrap_description)
+                while (ir.n > 1) free(ir.v[--ir.n]);
+            for (size_t k = 0; k < ir.n; k++)
+                strvec_push_own(&blocks[i], it->disabled ? tui_fgs(th, TUI_TC_MUTED, ir.v[k]) : xstrdup(ir.v[k]));
+            strvec_free(&ir);
+            total += (int)blocks[i].n;
+        }
+        if (pass == 0 && !items_overflow && total > budget) row_w = MAX(0, width - 1);
+        else break;
+    }
+    if (total <= budget) {
+        for (size_t i = 0; i < n; i++)
+            for (size_t k = 0; k < blocks[i].n; k++) strvec_push_own(out, tui_truncate_to_width(blocks[i].v[k], width, NULL));
+    } else {
+        size_t sel = MIN(l->selected, n - 1);
+        int *offsets = xmalloc((n + 1) * sizeof *offsets);
+        for (size_t i = 0, row = 0; i <= n; i++) {
+            offsets[i] = (int)row;
+            if (i < n) row += blocks[i].n;
+        }
+        int sel_end = offsets[sel] + (int)blocks[sel].n;
+        int centre = MAX(0, MIN(offsets[sel] - budget / 2, total - budget));
+        size_t first = 0;
+        while (first < sel && offsets[first + 1] <= centre) first++;
+        while (first < sel && sel_end - offsets[first] > budget) first++;
+        strvec_t rows = {0};
+        for (size_t i = first; i < n && (int)rows.n < budget; i++)
+            for (size_t k = 0; k < blocks[i].n && (int)rows.n < budget; k++) strvec_push(&rows, blocks[i].v[k]);
+        int thumb = MAX(1, (budget * budget) / total);
+        int at = (int)lround(MIN(1.0, (double)offsets[first] / (double)(total - budget)) * (double)((int)rows.n - thumb));
+        for (size_t r = 0; r < rows.n; r++) {
+            sb_t b = SB_INIT;
+            char *tr = tui_truncate_to_width(rows.v[r], row_w, NULL);
+            sb_append(&b, tr);
+            tui_sb_spaces(&b, row_w - tui_visible_width(tr));
+            free(tr);
+            bool on = (int)r >= at && (int)r < at + thumb;
+            tui_fg(&b, th, on ? TUI_TC_ACCENT : TUI_TC_MUTED, on ? "\xe2\x96\x88" : "\xe2\x94\x82");
+            strvec_push_own(out, sb_detach(&b));
+        }
+        strvec_free(&rows);
+        free(offsets);
+    }
+    for (size_t i = 0; i < n; i++) strvec_free(&blocks[i]);
+    free(blocks);
+}
+
 static void select_render(tui_component_t *c, int width, strvec_t *out) {
     tui_select_list_t *l = (tui_select_list_t *)c;
     const tui_theme_t *th = tui_theme();
@@ -619,6 +688,11 @@ static void select_render(tui_component_t *c, int width, strvec_t *out) {
     }
     int primary = widest < pmin ? pmin : widest > pmax ? pmax : widest;
     int budget = MAX(1, l->max_visible);
+    if (l->layout.popup) {
+        popup_render(l, width, primary, icon_w, budget, th, out);
+        if (show_status) strvec_push_own(out, sl_status_line(l, width));
+        return;
+    }
     int *counts = xmalloc(n * sizeof *counts);
     for (size_t i = 0; i < n; i++)
         counts[i] = l->layout.wrap_description ? sl_row_count(l, sl_vis(l, i), MAX(0, width - 1), primary, icon_w) : 1;

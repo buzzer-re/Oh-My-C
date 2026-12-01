@@ -29,14 +29,16 @@ void tc_wrap_prefixed(const char *prefix, const char *cont, const char *content,
     strvec_free(&rows);
 }
 
-/* clean: model-authored text made safe for a terminal row (no escapes or control characters, tabs expanded) */
-static char *clean(const char *s) {
+/* clean (cleanText): model-authored text made safe for a terminal row (no escapes or control characters, tabs expanded) */
+char *tc_clean_text(const char *s) {
     size_t n = 0;
     char *a = out_sanitize(s ? s : "", strlen(s ? s : ""), &n);
     char *r = tc_replace_tabs(a);
     free(a);
     return r;
 }
+
+#define clean tc_clean_text
 
 static char *one_line(const char *s) {
     char *c = clean(s), *r = hf_one_line(c);

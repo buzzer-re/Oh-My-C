@@ -49,9 +49,15 @@ renders (the streaming reply from its last Markdown block on, a running tool car
 group, the welcome banner while its intro plays): held rows never scroll into scrollback; when the
 frame outgrows the screen they are clipped and the screen shows the frame's tail (omp: an unfinalized
 block never retires; the viewport shows its tail), and they are written to scrollback once they settle.
-When a scrolled frame shrinks so its last row would end above the screen bottom (an autocomplete list,
-picker or tall block going away), the rows above are pulled back down so the composer stays on the
-last screen row, as omp's bottom-anchored viewport does (they are also still in scrollback).
+Once the viewport reached the screen bottom it keeps its height there when its content shrinks (an
+autocomplete list, picker or tall block going away): blank rows between the transcript and the dock hold the composer on
+the last row (omp's pinned viewport), so no row already in scrollback is shown or written again. Frames without a marked
+dock (pages, tests) still pull the rows above back down.
+After a compaction the transcript is replayed with `tui_request_replay_keep_dock`: when a frame of this display had
+reached the screen bottom, the dock (the rows after the main transcript, `tui_mark_dock`) stays on the last row and blank
+rows fill the gap while the frame is shorter than the screen, until the content fills it again; a settled resize rebuild
+keeps such a dock at the bottom too, and a plain full render (display reset) starts a fresh viewport (omp's pinned
+dock, `replayHistory({preserveDock})`).
 Frames are framed like omp's paints (cursor hidden, `CSI ?2026` synchronized output, autowrap off,
 each row written then erased to its end). Clearing screen and scrollback is reserved for explicit
 full requests (`tui_request_full_render`: session replaced, transcript rebuilt, thinking visibility
@@ -90,6 +96,19 @@ REP-encode its padding.
 `tui_set_paint_listener` reports each written frame like omp's `TuiPaint` (rows newly committed to
 scrollback, the rows on screen, `reset` for a scrollback clear, `alt` for a fullscreen page); `/record`
 feeds its `.ompcast` encoder from it.
+
+**Fullscreen screen mode** (`tui.screen: fullscreen`, `tui_set_fullscreen`; omp's `FramePlan.fullscreen`): the session
+keeps the alternate screen; the dock (the rows after the main transcript's `tui_mark_dock`) is pinned to the bottom rows,
+also under a short transcript, and the transcript paints at natural height (no card cut, no scrollback) in a window
+above it. The window follows the tail, or stays at a row once scrolled (output below never moves it; scrolled back to
+the end it follows again). `app.transcript.pageUp`/`pageDown` (a page is the window less one row), `halfPage*`,
+`lineUp`/`lineDown` (Ctrl+Up/Down), `top`/`bottom` (Ctrl+Home/End) and `previousPrompt`/`nextPrompt` (Alt+PgUp/PgDn: a user prompt's first row) scroll it while the composer has the keys and no
+completion list is open, and the mouse wheel does with `tui.fullscreenMouse` (`tui.wheelLines` rows a report, else
+TranscriptWheel's velocity curve). `tui.scrollbar` reserves the right column (the transcript lays out one cell
+narrower, `tui_main_width`) for a dim `│` track and a muted `┃` thumb on overflow; without it the last window row reads
+`↓ N lines below` while rows hide below. Pages borrow the same alternate screen; on exit the last frame is written to
+the normal screen unless `tui.exitTranscript` is off. Not ported: drag/word/line selection and `tui.copyOnSelect`,
+transcript search, scrollbar dragging, keeping the reading position across a width rewrap.
 
 Fullscreen pages (`/settings`, `/resume`, the Models hub, `/hotkeys`, the setup wizard, the BTW
 history, plan review) borrow the alternate screen through `tui_alt_screen(tui, on)`: the normal screen's frame is
@@ -401,8 +420,11 @@ Ports of omp's terminal-capabilities.ts image/hyperlink policy, kitty-graphics.t
   tools' images below their card; without a protocol the text fallbacks are omp's (`[Image: image/png]`,
   `[Image: [image/png] 48x24]` in generic cards).
 - **Display options:** `tui.hyperlinks` (off/auto/always over the detected OSC 8 support), `tui.tight` (Text, Markdown,
-  WidthAwareText and Loader drop a padding column; boxed cards and notices keep theirs), `display.hideToolActivity` /
-  Ctrl+Shift+O (tool activity views render no rows), `display.collapseCompacted`, `display.cacheMissMarker`
+  WidthAwareText and Loader drop a padding column; boxed cards and notices keep theirs), `display.toolActivity` /
+  Ctrl+Shift+O cycling detailed → concise → hidden (concise: each tool call is the Agent Hub's recent-activity row,
+  `21:59:20 ✓ bash Listing`, with its elapsed time, rows packed without blank lines, Ctrl+O opening the full cards;
+  hidden: tool activity views render no rows; the legacy `display.hideToolActivity` migrates on load), `tui.showLinkUrl` (off drops a named link's ` (href)` where OSC 8 links the label), `tui.codeFrame` (code blocks
+  between `╌╌ lang ╌╌` hairlines, at most 80 cells), `display.collapseCompacted`, `display.cacheMissMarker`
   (`────────── ⊘ cache miss · 51K tokens` after the turn), `composer.tokenRate` (`coding/tokrate.c`, docked before the band
   title on the working row and idle), `tui.mouse` (`CSI ?1000;1003;1006 h`; hover band and click-to-focus on the subagent HUD).
 

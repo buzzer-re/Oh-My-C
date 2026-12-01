@@ -86,36 +86,43 @@ static void fallback_text(const char *text, bool expanded, int width, strvec_t *
     char *icon = tc_status_icon(TC_ST_WARNING, -1);
     char *resp = tc_fg(TUI_TC_DIM, "Response");
     char *hint = !expanded && remaining > 0 ? tc_expand_hint() : xstrdup("");
-    sb_t b = SB_INIT;
-    sb_appendf(&b, "%s %s%s", icon, resp, hint);
+    char *head = xasprintf("%s %s%s", icon, resp, hint);
+    tc_push_wrapped(out, head, width);
+    free(head);
+    /* each line hangs under its text beside the tree's trunk (omp fa91f73125) */
+    char *vert = tc_fg(TUI_TC_DIM, tc_sym("tree.vertical"));
+    char *trunk = xasprintf(" %s  ", vert);
+    free(vert);
+#define WEB_ITEM(last, text)                                                                                           \
+    do {                                                                                                               \
+        char *br_ = tc_fg(TUI_TC_DIM, tc_sym((last) ? "tree.last" : "tree.branch"));                                  \
+        char *pre_ = xasprintf(" %s ", br_);                                                                           \
+        tc_wrap_prefixed(pre_, (last) ? "    " : trunk, (text), width, out);                                           \
+        free(pre_);                                                                                                    \
+        free(br_);                                                                                                     \
+    } while (0)
     if (!shown) {
-        char *br = tc_fg(TUI_TC_DIM, tc_sym("tree.last"));
         char *m = tc_fg(TUI_TC_MUTED, "No response data");
-        sb_appendf(&b, "\n %s %s", br, m);
+        WEB_ITEM(true, m);
         free(m);
-        free(br);
     }
     for (size_t i = 0; i < shown; i++) {
         bool last = i + 1 == shown && remaining == 0;
-        char *br = tc_fg(TUI_TC_DIM, tc_sym(last ? "tree.last" : "tree.branch"));
         char *clip = expanded ? xstrdup(lines.v[i]) : tui_truncate_to_width(lines.v[i], 110, NULL);
         char *l = tc_fg(TUI_TC_DIM, clip);
-        sb_appendf(&b, "\n %s %s", br, l);
+        WEB_ITEM(last, l);
         free(l);
         free(clip);
-        free(br);
     }
     if (!expanded && remaining > 0) {
-        char *br = tc_fg(TUI_TC_DIM, tc_sym("tree.last"));
         char *mi = tc_more_items((int64_t)remaining, "line");
         char *m = tc_fg(TUI_TC_MUTED, mi);
-        sb_appendf(&b, "\n %s %s", br, m);
+        WEB_ITEM(true, m);
         free(m);
         free(mi);
-        free(br);
     }
-    tc_push_wrapped(out, sb_cstr(&b), width);
-    sb_free(&b);
+#undef WEB_ITEM
+    free(trunk);
     free(hint);
     free(resp);
     free(icon);

@@ -836,6 +836,7 @@ static int style_of(const char *tag, int dflt) {
     if (!strcmp(tag, "b") || !strcmp(tag, "strong")) return HF_STRONG;
     if (!strcmp(tag, "code") || !strcmp(tag, "kbd") || !strcmp(tag, "samp") || !strcmp(tag, "tt")) return HF_CODE;
     if (!strcmp(tag, "em") || !strcmp(tag, "i")) return HF_EM;
+    if (!strcmp(tag, "mark")) return HF_MARK; /* omp 3c06c24c12 */
     return dflt;
 }
 

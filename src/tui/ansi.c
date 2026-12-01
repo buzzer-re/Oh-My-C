@@ -28,9 +28,59 @@ int tui_cp_width(uint32_t cp) {
     return wcwidth_cp(cp);
 }
 
+static bool in_ranges(uint32_t cp, const uint32_t (*r)[2], size_t n) {
+    for (size_t i = 0; i < n; i++)
+        if (cp >= r[i][0] && cp <= r[i][1]) return true;
+    return false;
+}
+
+/* \p{Extended_Pictographic} without \p{Emoji_Presentation} (Unicode emoji-data): pictographs that default to text
+ * presentation and take the two-cell emoji form with U+FE0F. In the BMP, emoji-data's Extended_Pictographic ranges
+ * less Emoji_Presentation; above it, the text-default emoji. */
+bool tui_text_emoji(uint32_t cp) {
+    static const uint32_t EP[][2] = {
+        {0xA9, 0xA9}, {0xAE, 0xAE}, {0x203C, 0x203C}, {0x2049, 0x2049}, {0x2122, 0x2122}, {0x2139, 0x2139},
+        {0x2194, 0x2199}, {0x21A9, 0x21AA}, {0x231A, 0x231B}, {0x2328, 0x2328}, {0x2388, 0x2388}, {0x23CF, 0x23CF},
+        {0x23E9, 0x23F3}, {0x23F8, 0x23FA}, {0x24C2, 0x24C2}, {0x25AA, 0x25AB}, {0x25B6, 0x25B6}, {0x25C0, 0x25C0},
+        {0x25FB, 0x25FE}, {0x2600, 0x2605}, {0x2607, 0x2612}, {0x2614, 0x2685}, {0x2690, 0x2705}, {0x2708, 0x2712},
+        {0x2714, 0x2714}, {0x2716, 0x2716}, {0x271D, 0x271D}, {0x2721, 0x2721}, {0x2728, 0x2728}, {0x2733, 0x2734},
+        {0x2744, 0x2744}, {0x2747, 0x2747}, {0x274C, 0x274C}, {0x274E, 0x274E}, {0x2753, 0x2755}, {0x2757, 0x2757},
+        {0x2763, 0x2767}, {0x2795, 0x2797}, {0x27A1, 0x27A1}, {0x27B0, 0x27B0}, {0x27BF, 0x27BF}, {0x2934, 0x2935},
+        {0x2B05, 0x2B07}, {0x2B1B, 0x2B1C}, {0x2B50, 0x2B50}, {0x2B55, 0x2B55}, {0x3030, 0x3030}, {0x303D, 0x303D},
+        {0x3297, 0x3297}, {0x3299, 0x3299}};
+    static const uint32_t PRES[][2] = {
+        {0x231A, 0x231B}, {0x23E9, 0x23EC}, {0x23F0, 0x23F0}, {0x23F3, 0x23F3}, {0x25FD, 0x25FE}, {0x2614, 0x2615},
+        {0x2648, 0x2653}, {0x267F, 0x267F}, {0x2693, 0x2693}, {0x26A1, 0x26A1}, {0x26AA, 0x26AB}, {0x26BD, 0x26BE},
+        {0x26C4, 0x26C5}, {0x26CE, 0x26CE}, {0x26D4, 0x26D4}, {0x26EA, 0x26EA}, {0x26F2, 0x26F3}, {0x26F5, 0x26F5},
+        {0x26FA, 0x26FA}, {0x26FD, 0x26FD}, {0x2705, 0x2705}, {0x270A, 0x270B}, {0x2728, 0x2728}, {0x274C, 0x274C},
+        {0x274E, 0x274E}, {0x2753, 0x2755}, {0x2757, 0x2757}, {0x2795, 0x2797}, {0x27B0, 0x27B0}, {0x27BF, 0x27BF},
+        {0x2B1B, 0x2B1C}, {0x2B50, 0x2B50}, {0x2B55, 0x2B55}};
+    static const uint32_t SMP[][2] = {
+        {0x1F170, 0x1F171}, {0x1F17E, 0x1F17F}, {0x1F202, 0x1F202}, {0x1F237, 0x1F237}, {0x1F321, 0x1F321},
+        {0x1F324, 0x1F32C}, {0x1F336, 0x1F336}, {0x1F37D, 0x1F37D}, {0x1F396, 0x1F397}, {0x1F399, 0x1F39B},
+        {0x1F39E, 0x1F39F}, {0x1F3CB, 0x1F3CE}, {0x1F3D4, 0x1F3DF}, {0x1F3F3, 0x1F3F3}, {0x1F3F5, 0x1F3F5},
+        {0x1F3F7, 0x1F3F7}, {0x1F43F, 0x1F43F}, {0x1F441, 0x1F441}, {0x1F4FD, 0x1F4FD}, {0x1F549, 0x1F54A},
+        {0x1F56F, 0x1F570}, {0x1F573, 0x1F579}, {0x1F587, 0x1F587}, {0x1F58A, 0x1F58D}, {0x1F590, 0x1F590},
+        {0x1F5A5, 0x1F5A5}, {0x1F5A8, 0x1F5A8}, {0x1F5B1, 0x1F5B2}, {0x1F5BC, 0x1F5BC}, {0x1F5C2, 0x1F5C4},
+        {0x1F5D1, 0x1F5D3}, {0x1F5DC, 0x1F5DE}, {0x1F5E1, 0x1F5E1}, {0x1F5E3, 0x1F5E3}, {0x1F5E8, 0x1F5E8},
+        {0x1F5EF, 0x1F5EF}, {0x1F5F3, 0x1F5F3}, {0x1F5FA, 0x1F5FA}, {0x1F6CB, 0x1F6CB}, {0x1F6CD, 0x1F6CF},
+        {0x1F6E0, 0x1F6E5}, {0x1F6E9, 0x1F6E9}, {0x1F6F0, 0x1F6F0}, {0x1F6F3, 0x1F6F3}};
+    if (cp < 0x10000)
+        return in_ranges(cp, EP, sizeof EP / sizeof EP[0]) && !in_ranges(cp, PRES, sizeof PRES / sizeof PRES[0]);
+    return in_ranges(cp, SMP, sizeof SMP / sizeof SMP[0]);
+}
+
+/* the width of `cp` after `prev`: U+FE0F turns a one-cell text-default pictograph into its two-cell emoji form
+ * (Bun.stringWidth) */
+static int cp_width_after(uint32_t prev, uint32_t cp) {
+    if (cp == 0xFE0F) return prev && tui_text_emoji(prev) && tui_cp_width(prev) == 1 ? 1 : 0;
+    return tui_cp_width(cp);
+}
+
 int tui_visible_width_n(const char *s, size_t n) {
     int w = 0;
     size_t i = 0;
+    uint32_t prev = 0;
     while (i < n) {
         unsigned char c = (unsigned char)s[i];
         if (c == 0x1b) {
@@ -42,12 +92,14 @@ int tui_visible_width_n(const char *s, size_t n) {
         if (c < 0x80) {
             if (c >= 0x20 && c < 0x7f) w++;
             else if (c == '\t') w += TUI_TAB_WIDTH;
+            prev = c;
             i++;
             continue;
         }
         uint32_t cp;
         int k = utf8_decode(s + i, n - i, &cp);
-        w += tui_cp_width(cp);
+        w += cp_width_after(prev, cp);
+        prev = cp;
         i += (size_t)k;
     }
     return w;
@@ -226,6 +278,7 @@ char *tui_truncate_to_width(const char *s, int width, const char *ellipsis) {
     tui_sgr_t st;
     memset(&st, 0, sizeof st);
     int col = 0;
+    uint32_t prev = 0;
     size_t i = 0;
     while (i < n) {
         if (s[i] == '\x1b') {
@@ -238,11 +291,12 @@ char *tui_truncate_to_width(const char *s, int width, const char *ellipsis) {
         }
         uint32_t cp;
         int k = utf8_decode(s + i, n - i, &cp);
-        int w = tui_cp_width(cp);
+        int w = cp_width_after(prev, cp);
         if (col + w > target) break;
         if (cp == '\t') tui_sb_spaces(&b, TUI_TAB_WIDTH);
         else sb_appendn(&b, s + i, (size_t)k);
         col += w;
+        prev = cp;
         i += (size_t)k;
     }
     sb_append(&b, TUI_RESET);
@@ -263,6 +317,7 @@ char *tui_slice_cols(const char *s, int start, int len) {
     tui_sgr_t st;
     memset(&st, 0, sizeof st);
     int col = 0;
+    uint32_t prev = 0;
     bool started = false;
     size_t i = 0;
     while (i < n && col < end) {
@@ -276,7 +331,8 @@ char *tui_slice_cols(const char *s, int start, int len) {
         }
         uint32_t cp;
         int k = utf8_decode(s + i, n - i, &cp);
-        int w = tui_cp_width(cp);
+        int w = cp_width_after(prev, cp);
+        prev = cp;
         if (col + w > start && !started) {
             started = true;
             tui_sgr_emit(&st, &b);
@@ -345,6 +401,7 @@ static void wrap_one_line(wrapper_t *w, const char *s, size_t n) {
         /* logical word: non-ws chars plus embedded escapes */
         size_t e = i;
         int ww = 0;
+        uint32_t wprev = 0, cprev = 0;
         while (e < n && !is_ws(s[e])) {
             if (s[e] == '\x1b') {
                 size_t l = tui_esc_len(s + e, n - e);
@@ -354,7 +411,8 @@ static void wrap_one_line(wrapper_t *w, const char *s, size_t n) {
             }
             uint32_t cp;
             int k = utf8_decode(s + e, n - e, &cp);
-            ww += tui_cp_width(cp);
+            ww += cp_width_after(wprev, cp);
+            wprev = cp;
             e += (size_t)k;
         }
         bool long_word = ww > w->width;
@@ -379,7 +437,8 @@ static void wrap_one_line(wrapper_t *w, const char *s, size_t n) {
             }
             uint32_t cp;
             int k = utf8_decode(s + i, e - i, &cp);
-            int cw = tui_cp_width(cp);
+            int cw = cp_width_after(cprev, cp);
+            cprev = cp;
             if (long_word && w->col > 0 && w->col + cw > w->width) wr_break(w);
             sb_appendn(&w->line, s + i, (size_t)k);
             w->col += cw;

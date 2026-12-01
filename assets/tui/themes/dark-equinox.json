@@ -4,14 +4,14 @@
 	"vars": {
 		"charcoal": "#121418",
 		"slate": "#1c1f25",
-		"cool": "#5aa6b8",
-		"warm": "#d6a55b",
-		"violet": "#6a5fa8",
-		"success": "#6fbf8c",
-		"error": "#d96a6a",
-		"warning": "#e8b45a",
-		"muted": "#8b919a",
-		"dim": "#666b73",
+		"cool": "#36c1dd",
+		"warm": "#e9a546",
+		"violet": "#a494f6",
+		"success": "#5ccb89",
+		"error": "#f17070",
+		"warning": "#f1ca47",
+		"muted": "#a5abb5",
+		"dim": "#888e98",
 		"light": "#d7dbe0"
 	},
 	"colors": {
@@ -59,7 +59,7 @@
 		"syntaxType": "success",
 		"syntaxOperator": "light",
 		"syntaxPunctuation": "light",
-		"thinkingOff": "charcoal",
+		"thinkingOff": "dim",
 		"thinkingMinimal": "dim",
 		"thinkingLow": "cool",
 		"thinkingMedium": "violet",
@@ -94,8 +94,22 @@
 		"chrome": "#0c0e11",
 		"widget": "#161a20",
 		"ansi": [
-			"#2a2e36", "error", "success", "warning", "#6f93d6", "#9a85d6", "cool", "#b9bec6",
-			"dim", "#e88a8a", "#8fd4a7", "#f2cb80", "#93b1e6", "#b8a6e6", "#82c3d1", "#f0f2f5"
+			"#2a2e36",
+			"error",
+			"success",
+			"warning",
+			"#77a4f6",
+			"#b58eed",
+			"cool",
+			"#b9bec6",
+			"dim",
+			"#ff9a97",
+			"#83e7a8",
+			"#fce076",
+			"#9fc1ff",
+			"#cfafff",
+			"#78dff4",
+			"#f0f2f5"
 		]
 	}
 }

@@ -13,10 +13,11 @@
 
 /* ---------- multiplexers (terminal-multiplexer.ts registry) ---------- */
 
-static bool herdr_inside(void) {
+bool tui_inside_herdr(void) {
     return str_eq(env_get("HERDR_ENV"), "1") || env_get("HERDR_PANE_ID") || env_get("HERDR_TAB_ID") ||
            env_get("HERDR_WORKSPACE_ID");
 }
+#define herdr_inside tui_inside_herdr
 static bool cmux_inside(void) {
     return env_get("CMUX_WORKSPACE_ID") || env_get("CMUX_SURFACE_ID") || env_get("CMUX_REMOTE_TRANSPORT");
 }

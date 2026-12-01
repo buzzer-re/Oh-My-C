@@ -358,6 +358,132 @@ static void test_goal_card(ui_t *u) {
     strvec_free(&only);
 }
 
+/* statusLine.segmentOptions.model (display/showProvider/maxLength), the 13-char session id and the auto-thinking
+ * indicator on a resolved level (omp segments.ts modelLabel / thinkingPieces) */
+static void test_model_segment(ui_t *u) {
+    json_t *left = json_parse_str("[\"model\",\"session\"]");
+    settings_set_global("statusLine.preset", json_str("custom"));
+    settings_set_global("statusLine.leftSegments", left);
+    settings_set_global("statusLine.rightSegments", json_parse_str("[]"));
+    settings_set_global("statusLine.compactThinkingLevel", json_bool(false));
+    struct { const char *opts, *want; } cases[] = {
+        {"{}", "Mock One"},
+        {"{\"model\":{\"display\":\"id\"}}", "mock-1"},
+        {"{\"model\":{\"display\":\"full\"}}", "mock-1 (Mock One)"},
+        {"{\"model\":{\"showProvider\":true}}", "mock/Mock One"},
+        {"{\"model\":{\"showProvider\":true,\"maxLength\":7}}", "mock/M\xe2\x80\xa6"},
+    };
+    for (size_t i = 0; i < ARRAY_LEN(cases); i++) {
+        settings_set_global("statusLine.segmentOptions", json_parse_str(cases[i].opts));
+        char *r = ui_status_render(u, 120, "plain-left");
+        char *plain = tui_strip_ansi(r ? r : "");
+        CHECK(strstr(plain, cases[i].want), "model label %s: %s", cases[i].opts, plain);
+        free(plain), free(r);
+    }
+    settings_set_global("statusLine.segmentOptions", json_parse_str("{}"));
+    u->app->auto_thinking = true;
+    u->app->auto_resolved = EFFORT_HIGH;
+    g_model.reasoning = true;
+    char *r = ui_status_render(u, 120, "plain-left");
+    char *plain = tui_strip_ansi(r ? r : "");
+    char want[64];
+    snprintf(want, sizeof want, "%s high", tui_sym("thinking.autoPending"));
+    CHECK(strstr(plain, want), "auto indicator stays on a resolved level: %s", plain);
+    const char *sid = session_id(u->app->session);
+    char sid13[16];
+    snprintf(sid13, sizeof sid13, "%.13s", sid);
+    CHECK(strlen(sid) >= 13 && strstr(plain, sid13), "13-char session id: %s", plain);
+    free(plain), free(r);
+    /* a fork's cost starts from zero, its copy's spend bracketed (omp 7ec130f963) */
+    settings_set_global("statusLine.leftSegments", json_parse_str("[\"cost\"]"));
+    u->app->total_cost = 3.52;
+    json_set(u->app->session->header, "forkBaseline", json_parse_str("{\"own\":3.0,\"subagents\":0.1}"));
+    r = ui_status_render(u, 120, "plain-left");
+    plain = tui_strip_ansi(r ? r : "");
+    CHECK(strstr(plain, "$0.42 [$3.10]") != NULL, "fork cost: %s", plain);
+    free(plain), free(r);
+    json_del(u->app->session->header, "forkBaseline");
+    u->app->total_cost = 0;
+    u->app->auto_thinking = false;
+    g_model.reasoning = false;
+    settings_set_global("statusLine.preset", NULL);
+    settings_set_global("statusLine.leftSegments", NULL);
+    settings_set_global("statusLine.rightSegments", NULL);
+    settings_set_global("statusLine.compactThinkingLevel", NULL);
+}
+
+/* display.toolActivity: concise draws each call as its recent-activity row (clock, status, tool, intent) packed
+ * against its concise neighbours, a failure's last error line after the summary; Ctrl+O (expand) opens the cards;
+ * hidden draws nothing; the toggle cycles detailed → concise → hidden (omp tool-block.tsx, block.ts paintConcise) */
+static void test_tool_activity(ui_t *u) {
+    u->chat = ui_transcript_new(false);
+    msgview_t *a = toolcard_start(u, "c1", "bash", json_parse_str("{\"command\":\"ls\",\"i\":\"Listing: the repo\"}"));
+    toolcard_result(u, a, "c1", json_parse_str("{\"content\":[{\"type\":\"text\",\"text\":\"a\\nb\"}],\"details\":{}}"), false, false);
+    msgview_t *b = toolcard_start(u, "c2", "grep", json_parse_str("{\"pattern\":\"foo\",\"path\":\"src\"}"));
+    toolcard_result(u, b, "c2", json_parse_str("{\"content\":[{\"type\":\"text\",\"text\":\"bad\\nregex parse error\"}]}"), false, true);
+    ui_set_tool_activity(u, TOOL_ACTIVITY_CONCISE);
+    strvec_t out = {0};
+    tui_component_render(&u->chat->base, 100, &out);
+    CHECK(out.n == 2, "concise: %zu rows (two packed rows)", out.n);
+    char *p0 = out.n > 0 ? tui_strip_ansi(out.v[0]) : xstrdup(""), *p1 = out.n > 1 ? tui_strip_ansi(out.v[1]) : xstrdup("");
+    char want0[96], want1[160];
+    snprintf(want0, sizeof want0, " %s bash Listing ", tui_sym("status.success"));
+    snprintf(want1, sizeof want1, " %s grep foo \xc2\xb7 src \xe2\x80\x94 regex parse error", tui_sym("status.error"));
+    CHECK(strlen(p0) > 8 && p0[2] == ':' && p0[5] == ':' && strstr(p0, want0), "concise row: %s", p0);
+    CHECK(strstr(p1, want1) != NULL, "concise error row: %s", p1);
+    free(p0), free(p1);
+    strvec_free(&out);
+    u->expand_tools = true; /* Ctrl+O opens the concise rows into their cards */
+    tui_component_invalidate(&u->chat->base);
+    tui_component_render(&u->chat->base, 100, &out);
+    CHECK(out.n > 4, "expanded concise draws the cards (%zu rows)", out.n);
+    strvec_free(&out);
+    ui_set_tool_activity(u, TOOL_ACTIVITY_HIDDEN);
+    tui_component_render(&u->chat->base, 100, &out);
+    CHECK(out.n == 0, "hidden: %zu rows", out.n);
+    strvec_free(&out);
+    ui_toggle_tool_activity(u);
+    CHECK(u->tool_activity == TOOL_ACTIVITY_DETAILED && str_eq(settings_str("display.toolActivity", NULL), "detailed"),
+          "toggle wraps to detailed");
+    ui_toggle_tool_activity(u);
+    CHECK(u->tool_activity == TOOL_ACTIVITY_CONCISE, "toggle: concise");
+    ui_set_tool_activity(u, TOOL_ACTIVITY_DETAILED);
+    settings_set_global("display.toolActivity", NULL);
+}
+
+/* a recovered retry's note names why the attempt failed and what recovered it (omp adbbbd1ece) */
+static void test_recovered_note(ui_t *u) {
+    u->chat = ui_transcript_new(false);
+    msgview_t *e1 = mv_new(MV_ASSISTANT), *e2 = mv_new(MV_ASSISTANT), *ok = mv_new(MV_ASSISTANT);
+    e1->msg = json_parse_str("{\"role\":\"assistant\",\"content\":[],\"stopReason\":\"error\",\"errorMessage\":\"503\\tservice busy\"}");
+    e2->msg = json_parse_str("{\"role\":\"assistant\",\"content\":[],\"stopReason\":\"error\",\"errorMessage\":\"429 rate limited\"}");
+    ok->msg = json_parse_str("{\"role\":\"assistant\",\"content\":[],\"stopReason\":\"stop\",\"provider\":\"mock\",\"model\":\"mock-2\"}");
+    add_view(u, e1), add_view(u, e2), add_view(u, ok);
+    ui_retry_recovered(u, "error; retried\nswitched model; retried");
+    CHECK(e1->retry_note && !strcmp(e1->retry_note, "503 service busy \xe2\x80\x94 error; retried"), "note: %s", e1->retry_note);
+    CHECK(e2->retry_note && !strcmp(e2->retry_note, "429 rate limited \xe2\x80\x94 recovered on mock/mock-2"), "model note: %s",
+          e2->retry_note);
+}
+
+/* a streaming fenced code block's finished lines settle: the hold starts at its last line (omp 5085a0b7e4) */
+static void test_fence_settles(ui_t *u) {
+    u->chat = ui_transcript_new(false);
+    u->chat->base.tui = u->tui;
+    msgview_t *v = mv_new(MV_ASSISTANT);
+    v->msg = json_parse_str("{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":"
+                            "\"Intro\\n\\n```c\\nint a;\\nint b;\\nint c\"}]}");
+    v->streaming = true;
+    v->revealed = (size_t)-1;
+    add_view(u, v);
+    strvec_t out = {0};
+    tui_component_render(&u->chat->base, 80, &out);
+    int hold = tui_history_hold(u->tui);
+    /* Intro, blank, ```c, int a;, int b;, int c, ``` : held from `int c` */
+    CHECK(out.n == 7 && hold == 5, "fence hold at row %d of %zu", hold, out.n);
+    strvec_free(&out);
+    v->streaming = false;
+}
+
 int main(void) {
     char *dir = fs_mktempdir("omc-chrome");
     setenv("OMC_CODING_AGENT_DIR", dir, 1);
@@ -374,6 +500,10 @@ int main(void) {
     test_titled(u);
     test_rebuild_drops_live_cards(u);
     test_goal_card(u);
+    test_model_segment(u);
+    test_tool_activity(u);
+    test_recovered_note(u);
+    test_fence_settles(u);
     fs_rm_rf(dir);
     free(dir);
     if (failures) {
