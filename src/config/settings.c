@@ -31,7 +31,7 @@ static const char *DEFAULTS_JSON =
     "\"autoContinue\":true},"
     "\"theme\":{\"dark\":\"titanium\",\"light\":\"light\"},"
     "\"todo\":{\"enabled\":true},"
-    "\"task\":{\"enabled\":true,\"maxConcurrency\":32,\"maxRecursionDepth\":2},"
+    "\"task\":{\"enabled\":true,\"maxConcurrency\":32,\"maxRecursionDepth\":1},"
     "\"web\":{\"enabled\":true},"
     "\"lsp\":{\"enabled\":true,\"diagnosticsOnWrite\":true,\"diagnosticsOnEdit\":false},"
     "\"startup\":{\"quiet\":false},"

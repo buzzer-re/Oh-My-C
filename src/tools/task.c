@@ -166,7 +166,7 @@ static bool disabled_agent(const char *name) {
 
 /* task/types.ts canSpawnAtDepth */
 static bool can_spawn_at_depth(int depth) {
-    int64_t max = settings_int("task.maxRecursionDepth", 2);
+    int64_t max = settings_int("task.maxRecursionDepth", 1);
     return max < 0 || depth < max;
 }
 

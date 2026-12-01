@@ -427,8 +427,8 @@ static bool builtin_allowed(tool_env_t *env, const char *name) {
     if (!strcmp(name, "wait"))
         return env->jobs && (setting_on("async.enabled", true) || setting_on("launch.enabled", true));
     if (!strcmp(name, "task"))
-        return env->subagent_depth < (int)settings_int("task.maxRecursionDepth", 2) ||
-               settings_int("task.maxRecursionDepth", 2) < 0;
+        return env->subagent_depth < (int)settings_int("task.maxRecursionDepth", 1) ||
+               settings_int("task.maxRecursionDepth", 1) < 0;
     return true;
 }
 

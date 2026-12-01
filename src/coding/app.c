@@ -2157,7 +2157,7 @@ static void install_agent(app_t *a) {
         if (!a->dap) a->dap = dap_manager_new(a->cwd);
         agent_add_tool(ag, tool_debug_new(a->env, a->dap));
     }
-    if (a->opts.subagent && a->opts.subagent_depth >= (int)settings_int("task.maxRecursionDepth", 2))
+    if (a->opts.subagent && a->opts.subagent_depth >= (int)settings_int("task.maxRecursionDepth", 1))
         agent_remove_tool(ag, "task");
     /* todos are parent-owned bookkeeping, stripped from subagents (task/executor.ts isParentOwnedTool) */
     if (a->opts.subagent) agent_remove_tool(ag, "todo");
