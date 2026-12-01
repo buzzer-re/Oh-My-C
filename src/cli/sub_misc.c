@@ -501,8 +501,8 @@ static void bash_value_branch(sb_t *b, const cflag_t *f) {
     case VS_SESSIONS:
         sb_appendf(b, "COMPREPLY=( $(compgen -W \"$(command %s __complete sessions -- \"$cur\" 2>/dev/null | cut -f1)\" -- \"$cur\") ); return 0", CLI_BIN);
         break;
-    case VS_FILE: sb_append(b, "COMPREPLY=( $(compgen -f -- \"$cur\") ); compopt -o filenames; return 0"); break;
-    case VS_DIR: sb_append(b, "COMPREPLY=( $(compgen -d -- \"$cur\") ); compopt -o filenames; return 0"); break;
+    case VS_FILE: sb_append(b, "_omc_path -f; return 0"); break;
+    case VS_DIR: sb_append(b, "_omc_path -d; return 0"); break;
     }
 }
 
@@ -578,6 +578,9 @@ static char *gen_bash(void) {
                   "\tlocal -a matches\n\tmatches=( $(compgen -W \"$words\" -- \"$realcur\") )\n\tlocal i\n"
                   "\tfor (( i=0; i < ${#matches[@]}; i++ )); do matches[i]=\"$prefix${matches[i]}\"; done\n"
                   "\tCOMPREPLY=( \"${matches[@]}\" )\n\tcompopt -o nospace 2>/dev/null\n}\n\n");
+    /* each path stays one candidate, spaces included, without Bash 4's mapfile (omp 6fa3e8831e) */
+    sb_append(&b, "_omc_path() {\n\tlocal candidate\n\tCOMPREPLY=()\n\twhile IFS= read -r candidate; do\n\t\tCOMPREPLY+=(\"$candidate\")\n"
+                  "\tdone < <(compgen \"$1\" -- \"$cur\")\n\tcompopt -o filenames\n}\n\n");
     /* subcommand tokens, sorted */
     VEC(const char *) toks = {0};
     for (size_t i = 0; i < n; i++) {
@@ -609,7 +612,7 @@ static char *gen_bash(void) {
             sb_append(&b, "COMPREPLY=( $(compgen -W \"");
             words(&b, ea->options);
             sb_append(&b, "\" -- \"$cur\") )");
-        } else if (has_file_arg(c)) sb_append(&b, "COMPREPLY=( $(compgen -f -- \"$cur\") ); compopt -o filenames");
+        } else if (has_file_arg(c)) sb_append(&b, "_omc_path -f");
         else sb_append(&b, ":");
         sb_append(&b, "\n\tfi\n}\n\n");
     }
