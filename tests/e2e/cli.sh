@@ -66,7 +66,7 @@ check "cli template miss" "ENOENT: no such file or directory, open '$T/none.md'"
 # omp v19.4: templates are Jinja-style; a template that does not compile (old Handlebars blocks) fails the launch, and
 # a file command whose body does not compile fails the prompt (checked against omp 19.4.0: the same TemplateError text)
 printf 'Old {{#if x}}y{{/if}}\n' > "$T/tpl-hbs.md"
-check "cli template hbs"  'error: Invalid system prompt template: TemplateError: Handlebars syntax is no longer supported: write `{% if x %}…{% endif %}`, `{% for x in xs %}…{% endfor %}` and `{{ value }}` (line 1:5: Old {{#if x}}y{{/if}})'  "$B" --system-prompt-template "$T/tpl-hbs.md" -p x
+check "cli template hbs"  'error: Invalid system prompt template: TemplateError: Handlebars syntax is no longer supported: write `{% if x %}…{% endif %}`, `{% for x in xs %}…{% endfor %}` and `{{ value }}` (line 1:7: Old {{#if x}}y{{/if}})'  "$B" --system-prompt-template "$T/tpl-hbs.md" -p x
 check "cli template hbs rc" "rc=1"  bash -c "'$B' --system-prompt-template '$T/tpl-hbs.md' -p x >/dev/null 2>&1 </dev/null; echo rc=\$?"
 mkdir -p .omc/commands
 printf -- '---\ndescription: Bad\n---\nOld {{#if x}}y{{/if}} $1\n' > .omc/commands/hbscmd.md

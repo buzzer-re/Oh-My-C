@@ -11,7 +11,7 @@ r=[json.loads(l) for l in open(sys.argv[1])]
 for m in r[-1]["messages"]:
     c=m["content"] if isinstance(m["content"],str) else "".join(b.get("text","") for b in m["content"] if isinstance(b,dict))
     if "Your bash calls left" in c: print(c)' "$T/req.jsonl" | sed -E 's/pid [0-9]+/pid N/; s/started [0-9.]+m?s ago/started T ago/')
-check "leftover reminder" $'<system-reminder>\nYour bash calls left 2 processes running:\n- pid N (&, started T ago): `sleep 77`\n- pid N (nohup, started T ago): `sleep 78`\n\nFor each one, decide now:\n- Keep it: register it with `o2ctl services add <name> <pid>` so it is supervised, listed and stoppable like any service.\n- Otherwise kill it (`kill <pid>`) if you no longer need it.\n`&` processes not registered as a service are killed when this session ends.\n`nohup` processes are never killed for you: if you keep one, it must be registered as a service.\n</system-reminder>'  echo "$LO_TEXT"
+check "leftover reminder" $'<system-reminder>\nYour bash calls left 2 processes running:\n- pid N (&, started T ago): `sleep 77`\n- pid N (nohup, started T ago): `sleep 78`\n\nAn inherited session tag is not proof of ownership. NEVER adopt or kill another tool\'s self-managed daemon; report any cleanup risk instead.\nFor jobs you intentionally backgrounded: use `o2ctl services add <name> <pid>` if they need supervision; stop them if no longer needed.\n`&` processes not registered as a service are killed when this session ends.\n`nohup` processes already survive session cleanup; they do not need registration to stay alive.\n</system-reminder>'  echo "$LO_TEXT"
 LO_P=($(lo_pids "$T/req.jsonl"))
 check "leftover reaped" "gone alive"  echo "$(lo_alive "${LO_P[0]:-0}") $(lo_alive "${LO_P[1]:-0}")"
 kill "${LO_P[1]:-0}" 2>/dev/null
