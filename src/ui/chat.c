@@ -1904,6 +1904,14 @@ void ui_working_stop(ui_t *u) {
         w->mode = 0;
         working_timer(w, 0);
     }
+    /* clearWorking -> restoreAsyncWait: a run that yielded into a wait on background work keeps its wait row when
+     * another row (an error, a maintenance step, a settled prompt) comes down (omp d5b9795cca, a1b62c30dd) */
+    if (u->async_wait && !u->worker_running) {
+        loader_visible(u, true);
+        ix_async_wait_restore(u);
+        tui_request_render(u->tui);
+        return;
+    }
     loader_visible(u, false);
     tui_request_render(u->tui);
 }

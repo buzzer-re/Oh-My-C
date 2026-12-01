@@ -471,6 +471,12 @@ static char *async_wait_label(app_t *a) {
     return s;
 }
 
+void ix_async_wait_restore(ui_t *u) {
+    char *l = async_wait_label(u->app);
+    ui_working_set_message(u, l);
+    free(l);
+}
+
 static void async_wait_end(ui_t *u) {
     if (!u->async_wait) return;
     u->async_wait = false;
@@ -492,6 +498,7 @@ static void async_wait_tick(void *ud) {
         async_wait_end(u);
         return;
     }
+    if (u->loader && u->loader->base.hidden && !ui_working_busy(u)) ui_working_start(u); /* restoreAsyncWait */
     char *l = async_wait_label(u->app);
     ui_working_set_message(u, l);
     free(l);
