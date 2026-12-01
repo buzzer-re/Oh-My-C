@@ -105,6 +105,8 @@ tc() { python3 -I -c 'import json,shlex,sys; print("call:bash:"+json.dumps({"com
 check "tc help"        $'Usage:\n  debug <action> [OPTIONS] [@FILE] [-]'  "$B" --model mock/mock-1 -p "bash:debug --help"
 check "tc dispatch"    'Invalid arguments for lsp: Validation failed for tool "lsp":'  "$B" --model mock/mock-1 -p "$(tc lsp '{"action":"bogus"}')"
 check "tc usage"       $'lsp: invalid value for `bogus`; expected an enum member\nlsp: run `lsp --help`'  "$B" --model mock/mock-1 -p "bash:lsp bogus"
+# after a `cd` a tool command refuses a path argument that would resolve against the session directory (omp 9b5ae70e0f)
+check "tc shell cwd"   'lsp: `--file (omitted)` would resolve against the session directory `'"$PWD"'`, not the shell'"'"'s `'"$PWD"'/tcsub`; pass an absolute path or cd back first'  "$B" --model mock/mock-1 -p "bash:mkdir -p tcsub && cd tcsub && lsp status"
 # lsp rename_file: a bare new name stays beside the source; a rename no server rewrites imports for says so (omp 290d787845)
 mkdir -p rnf && echo x > rnf/old.txt
 check "lsp rename bare" $'Tool said: Renamed rnf/old.txt \u2192 rnf/new.txt; imports NOT rewritten: no language server handles these files'  "$B" --model mock/mock-1 -p "$(tc lsp '{"action":"rename_file","file":"rnf/old.txt","new_name":"new.txt"}')"

@@ -147,6 +147,24 @@ int main(void) {
 #if defined(__linux__)
     leftover_ownership();
 #endif
+    /* a repeatable flag takes every bare word up to the next flag or `--` (omp beeb5bb0e7) */
+    CHECK(parses_to(SCHEMA, (const char *const[]){"--mode", "fast", "--tags", "one", "two", "--settings.label=x", NULL}, NULL,
+                    "{\"mode\":\"fast\",\"tags\":[\"one\",\"two\"],\"settings\":{\"label\":\"x\"}}"));
+    CHECK(parses_to(SCHEMA, (const char *const[]){"--settings.label=x", "--tags", "one", "--", "safe", NULL}, NULL,
+                    "{\"mode\":\"safe\",\"tags\":[\"one\"],\"settings\":{\"label\":\"x\"}}"));
+    /* --help lists the fields of array items under their flag (omp ae42a2545c) */
+    {
+        json_t *sc = json_parse_str("{\"type\":\"object\",\"properties\":{\"items\":{\"type\":\"array\",\"items\":{\"type\":"
+                                    "\"object\",\"properties\":{\"name\":{\"type\":\"string\",\"description\":\"The name.\"},"
+                                    "\"tags\":{\"type\":\"array\",\"items\":{\"type\":\"integer\"}},\"opt\":{\"type\":\"object\","
+                                    "\"properties\":{\"on\":{\"type\":\"boolean\"}}}},\"required\":[\"name\"]}}}}");
+        char *h = toolcli_render_help("x", "d", sc);
+        CHECK(strstr(h, "  --items <JSON_OBJECT>...  (repeatable)\n      .name <STRING>  The name.  (required)\n      .tags <INTEGER>[]\n"
+                        "      .opt.on <BOOLEAN>\n") != NULL);
+        if (!strstr(h, ".name <STRING>")) fprintf(stderr, "%s\n", h);
+        free(h);
+        json_free(sc);
+    }
     /* binding: positionals, flags, booleans, arrays, dotted keys */
     CHECK(parses_to(SCHEMA,
                     (const char *const[]){"safe", "--count", "4", "--settings.label=fixture", "--settings.enabled", "--tags",
