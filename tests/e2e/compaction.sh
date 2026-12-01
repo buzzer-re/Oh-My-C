@@ -65,6 +65,17 @@ for f in glob.glob(sys.argv[1] + "/**/*.jsonl", recursive=True):
     for l in open(f):
         e = json.loads(l)
         if e.get("type") == "compaction": print(e["method"], e["shortSummary"], e["fromExtension"] is False)' "$T/cg1"
+# compaction.summaryMaxTokens replaces the regular summary's output budget (omp e2c57a3455)
+cagent "$T/cg1b" $'modelRoles:\n  default: mock/mock-1\ncompaction:\n  thresholdTokens: 75000\n  asyncEnabled: false\n  methodOrder: [soft]\n  summaryMaxTokens: 3000'
+: > "$T/req.jsonl"
+OMC_CODING_AGENT_DIR="$T/cg1b" "${CR[@]}" "{\"type\":\"prompt\",\"message\":\"$BIG1\"}" "{\"type\":\"prompt\",\"message\":\"$BIG2\"}" > "$T/cg1b.out"
+check "summary output budget"  "budget 3000"  python3 -I -c '
+import json, sys
+for l in open(sys.argv[1]):
+    r = json.loads(l)
+    m = r.get("messages") or []
+    if m and "Summarize user" in json.dumps(m[0]):
+        print("budget", r.get("max_completion_tokens", r.get("max_tokens")))' "$T/req.jsonl"
 # the default ladder at the threshold: remote is unavailable, so auto-handoff writes the document (saved to the
 # session artifacts with compaction.handoffSaveToDisk) and commits it as a handoff compaction
 cagent "$T/cg5" $'modelRoles:\n  default: mock/mock-1\ncompaction:\n  thresholdTokens: 75000\n  asyncEnabled: false\n  handoffSaveToDisk: true'

@@ -620,10 +620,11 @@ static char *clamp_to_budget(const char *text, int64_t budget, int64_t tokens) {
     return xasprintf("%.*s\n\n[... %zu more characters truncated]", (int)keep, text, len - keep);
 }
 
-/* summarizeConversationWindow */
+/* summarizeConversationWindow: `prev` is the already-escaped carried summary (NULL or empty: none) */
 static char *summarize_window(app_t *a, const ai_model_t *m, const char *conv, const char *prev, int64_t max_tokens,
-                              const char *instructions, const char *override, char **err) {
-    char *base = override ? xstrdup(override) : load_prompt(prev ? "compaction-update-summary" : "compaction-summary");
+                              const char *instructions, const char *override, char **err, int *status) {
+    bool has_prev = prev && *prev;
+    char *base = override ? xstrdup(override) : load_prompt(has_prev ? "compaction-update-summary" : "compaction-summary");
     if (instructions && *instructions) {
         char *b2 = xasprintf("%s\n\nAdditional focus: %s", base, instructions);
         free(base);
@@ -631,65 +632,106 @@ static char *summarize_window(app_t *a, const ai_model_t *m, const char *conv, c
     }
     sb_t p = SB_INIT;
     sb_appendf(&p, "<conversation>\n%s\n</conversation>\n\n", conv);
-    if (prev) {
-        char *esc = dialect_escape_summary_tags(prev);
-        sb_appendf(&p, "<previous-summary>\n%s\n</previous-summary>\n\n", esc);
-        free(esc);
-    }
+    if (has_prev) sb_appendf(&p, "<previous-summary>\n%s\n</previous-summary>\n\n", prev);
     sb_append(&p, base);
     free(base);
     char *sys = load_prompt("summarization-system");
-    char *out = oneshot(a, m, sys, sb_cstr(&p), max_tokens, "Summarization failed", err, NULL);
+    char *out = oneshot(a, m, sys, sb_cstr(&p), max_tokens, "Summarization failed", err, status);
     free(sys);
     sb_free(&p);
     return out;
 }
 
-/* generateSummary: windows planned against the summarizer's input budget, the summary folded through them */
+/* regularSummaryMaxTokens: min(0.8 x reserve, MAX_SUMMARY_TOKENS) unless `compaction.summaryMaxTokens` is set (> 0),
+ * which replaces it, bounded by the summarizer's own output limit (omp e2c57a3455) */
+static int64_t regular_summary_max_tokens(const ai_model_t *m) {
+    double conf = settings_num("compaction.summaryMaxTokens", -1);
+    if (!(conf > 0) || !isfinite(conf)) return MIN((int64_t)floor(0.8 * (double)reserve_tokens()), MAX_SUMMARY_TOKENS);
+    int64_t requested = (int64_t)floor(conf);
+    return m->max_tokens > 0 ? MIN(requested, m->max_tokens) : requested;
+}
+
+static int64_t window_tokens(const json_t *msgs, size_t start, size_t end, const char *dialect, bool drop, char **text) {
+    json_t *win = json_arr();
+    for (size_t i = start; i < end; i++) json_push(win, json_clone(json_at(msgs, i)));
+    char *t = dialect_serialize_for_summary(win, dialect, drop);
+    json_free(win);
+    int64_t n = text_tokens(t);
+    if (text) *text = t;
+    else free(t);
+    return n;
+}
+
+/* generateSummary: the conversation folded through windows that each fit the summarizer's input budget less the
+ * summary actually carried into it; a provider context overflow halves the window and retries it (omp 21d6b30d93) */
 static char *generate_summary(app_t *a, const ai_model_t *m, const json_t *msgs, const char *instructions,
                               const char *prev, char **err) {
-    int64_t max_tokens = MIN((int64_t)floor(0.8 * (double)reserve_tokens()), MAX_SUMMARY_TOKENS);
+    int64_t max_tokens = regular_summary_max_tokens(m);
     const char *dialect = dialect_for_model(m);
     bool drop = dialect_drops_thinking(m);
     int64_t w = m->context_window > 0 ? m->context_window : DEFAULT_SUMMARY_INPUT_WINDOW;
-    int64_t budget = MAX(min_summary_input(m), (int64_t)floor((double)w * 0.8) - max_tokens - MAX_SUMMARY_TOKENS);
-    char *whole = dialect_serialize_for_summary(msgs, dialect, drop);
+    int64_t catalog_budget = MAX(1, (int64_t)floor((double)w * 0.8) - max_tokens), input_budget = catalog_budget;
+    size_t n = json_len(msgs), start = 0;
+    int64_t *msg_tokens = NULL;
     char *carried = prev ? xstrdup(prev) : NULL;
-    if (text_tokens(whole) <= budget) {
-        char *s = summarize_window(a, m, whole, carried, max_tokens, instructions, NULL, err);
-        free(whole);
-        free(carried);
-        return s;
-    }
-    free(whole);
-    /* planSummaryWindows */
-    size_t n = json_len(msgs), i = 0;
-    while (i < n) {
-        json_t *win = json_arr();
-        int64_t cur = 0;
-        for (; i < n; i++) {
-            json_t *one = json_arr();
-            json_push(one, json_clone(json_at(msgs, i)));
-            char *t = dialect_serialize_for_summary(one, dialect, drop);
-            int64_t k = text_tokens(t);
-            free(t);
-            json_free(one);
-            if (cur > 0 && cur + k > budget) break;
-            json_push(win, json_clone(json_at(msgs, i)));
-            cur += k;
+    do {
+        char *escaped = carried && *carried ? dialect_escape_summary_tags(carried) : NULL;
+        int64_t carried_tokens = escaped ? text_tokens(escaped) : 0;
+        int64_t budget = MAX(1, input_budget - carried_tokens);
+        /* nextWindow: most histories fit without a per-message sizing pass */
+        char *text = NULL;
+        size_t end = start;
+        int64_t tokens = 0;
+        bool done = false;
+        if (start == 0 && input_budget == catalog_budget) {
+            tokens = window_tokens(msgs, 0, n, dialect, drop, &text);
+            if (tokens <= budget || n <= 1) end = n, done = true;
+            else free(text), text = NULL;
         }
-        char *text = dialect_serialize_for_summary(win, dialect, drop);
-        char *clamped = clamp_to_budget(text, budget, text_tokens(text));
-        char *s = summarize_window(a, m, clamped, carried, max_tokens, instructions, NULL, err);
-        free(text), free(clamped);
-        json_free(win);
+        if (!done) {
+            if (!msg_tokens) {
+                msg_tokens = xcalloc(n ? n : 1, sizeof *msg_tokens);
+                for (size_t i = 0; i < n; i++) msg_tokens[i] = -1;
+            }
+            int64_t sum = 0;
+            while (end < n) {
+                if (msg_tokens[end] < 0) msg_tokens[end] = window_tokens(msgs, end, end + 1, dialect, drop, NULL);
+                if (end > start && sum + msg_tokens[end] > budget) break;
+                sum += msg_tokens[end];
+                end++;
+            }
+            /* separators can make the packed conversation larger than its parts: split at a message boundary */
+            for (;;) {
+                tokens = window_tokens(msgs, start, end, dialect, drop, &text);
+                if (tokens <= budget || end <= start + 1) break;
+                free(text);
+                end--;
+            }
+        }
+        char *clamped = clamp_to_budget(text, budget, tokens);
+        free(text);
+        int status = 0;
+        char *s = summarize_window(a, m, clamped, escaped, max_tokens, instructions, NULL, err, &status);
+        free(clamped);
+        free(escaped);
         if (!s) {
-            free(carried);
-            return NULL;
+            int64_t sent = MIN(budget, tokens);
+            bool overflow = *err && aie_is(aie_classify_text(*err, status, m->api, m->provider), AIE_CONTEXT_OVERFLOW);
+            if (!overflow || sent <= min_summary_input(m) || cancelled(a)) {
+                free(carried);
+                free(msg_tokens);
+                return NULL;
+            }
+            free(*err);
+            *err = NULL;
+            input_budget = carried_tokens + MAX(min_summary_input(m), sent / 2);
+            continue;
         }
         free(carried);
         carried = s;
-    }
+        start = end;
+    } while (start < n);
+    free(msg_tokens);
     return carried ? carried : xstrdup("");
 }
 
