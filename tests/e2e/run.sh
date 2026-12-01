@@ -511,6 +511,9 @@ for f in glob.glob(sys.argv[1]+"/**/*.jsonl", recursive=True):
 printf 'retry:\n  maxRetries: 1\n  baseDelayMs: 10\n' > "$T/agent/config.yml"
 s0=$(date +%s%N); out=$(timeout 40 "$B" --model mock/mock-1 --no-session -p "fail:503:try again later" </dev/null 2>&1); s1=$(date +%s%N)
 (( (s1 - s0) / 1000000 < 30000 )) && [[ "$out" == *"Retrying (1/1): 503 try again later"* ]] && echo "   ok  503 retry backoff" || { echo "   FAIL 503 retry backoff ($(( (s1 - s0) / 1000000 )) ms): $out"; fail=1; }
+# OpenCode Zen's free-tier refusal explains itself and points at /model (omp 6f0910dd9a)
+check "zen free tier" $'OpenCode Zen only serves its free models to the OpenCode app, so omp cannot use this one; your key still works for paid Zen models. Pick another model with /model, or run this one in OpenCode.\n403 OpenCode\'s free tier can only be used from within OpenCode' \
+    "$B" --model mock/mock-1 --no-session -p "fail:403:OpenCode's free tier can only be used from within OpenCode"
 # a rejected request: omp's error text, the dump line and file with its credentials redacted, no `omc:` prefix
 printf 'retry:\n  enabled: false\n' > "$T/agent/config.yml"
 out=$(timeout 30 "$B" --model mock/mock-1 --no-session -p "fail:400:bad things" </dev/null 2>&1)
