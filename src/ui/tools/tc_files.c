@@ -109,7 +109,7 @@ static char *read_path_display(const tc_call_t *c, bool row) {
     }
     int64_t conflicts = c->details ? json_get_int(c->details, "conflictCount", 0) : 0;
     if (conflicts > 0) {
-        char *t = xasprintf("(\xe2\x9a\xa0 %lld conflict%s)", (long long)conflicts, conflicts == 1 ? "" : "s");
+        char *t = xasprintf("(%s %lld conflict%s)", tc_sym("status.warning"), (long long)conflicts, conflicts == 1 ? "" : "s");
         sb_putc(&b, ' ');
         tc_fg_sb(&b, TUI_TC_WARNING, t);
         free(t);

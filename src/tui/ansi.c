@@ -28,6 +28,11 @@ int tui_cp_width(uint32_t cp) {
     return wcwidth_cp(cp);
 }
 
+int tui_cp_width_at(uint32_t cp, const char *next, size_t n) {
+    if (cp == '\t') return TUI_TAB_WIDTH;
+    return wcwidth_vs16(cp, next, n);
+}
+
 int tui_visible_width_n(const char *s, size_t n) {
     int w = 0;
     size_t i = 0;
@@ -47,7 +52,7 @@ int tui_visible_width_n(const char *s, size_t n) {
         }
         uint32_t cp;
         int k = utf8_decode(s + i, n - i, &cp);
-        w += tui_cp_width(cp);
+        w += tui_cp_width_at(cp, s + i + k, n - i - (size_t)k);
         i += (size_t)k;
     }
     return w;
@@ -238,7 +243,7 @@ char *tui_truncate_to_width(const char *s, int width, const char *ellipsis) {
         }
         uint32_t cp;
         int k = utf8_decode(s + i, n - i, &cp);
-        int w = tui_cp_width(cp);
+        int w = tui_cp_width_at(cp, s + i + k, n - i - (size_t)k);
         if (col + w > target) break;
         if (cp == '\t') tui_sb_spaces(&b, TUI_TAB_WIDTH);
         else sb_appendn(&b, s + i, (size_t)k);
@@ -276,7 +281,7 @@ char *tui_slice_cols(const char *s, int start, int len) {
         }
         uint32_t cp;
         int k = utf8_decode(s + i, n - i, &cp);
-        int w = tui_cp_width(cp);
+        int w = tui_cp_width_at(cp, s + i + k, n - i - (size_t)k);
         if (col + w > start && !started) {
             started = true;
             tui_sgr_emit(&st, &b);
@@ -354,7 +359,7 @@ static void wrap_one_line(wrapper_t *w, const char *s, size_t n) {
             }
             uint32_t cp;
             int k = utf8_decode(s + e, n - e, &cp);
-            ww += tui_cp_width(cp);
+            ww += tui_cp_width_at(cp, s + e + k, n - e - (size_t)k);
             e += (size_t)k;
         }
         bool long_word = ww > w->width;
@@ -379,7 +384,7 @@ static void wrap_one_line(wrapper_t *w, const char *s, size_t n) {
             }
             uint32_t cp;
             int k = utf8_decode(s + i, e - i, &cp);
-            int cw = tui_cp_width(cp);
+            int cw = tui_cp_width_at(cp, s + i + k, e - i - (size_t)k);
             if (long_word && w->col > 0 && w->col + cw > w->width) wr_break(w);
             sb_appendn(&w->line, s + i, (size_t)k);
             w->col += cw;

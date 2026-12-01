@@ -132,6 +132,7 @@ int utf8_encode(uint32_t cp, char out[4]);
 bool utf8_valid(const char *s, size_t len);
 size_t utf8_strlen(const char *s);
 int wcwidth_cp(uint32_t cp); /* terminal column width of a code point */
+int wcwidth_vs16(uint32_t cp, const char *next, size_t n); /* wcwidth_cp, 2 for a 1-cell cp followed by U+FE0F */
 size_t str_display_width(const char *s); /* ANSI-aware */
 char *utf8_sanitize(const char *s, size_t len); /* replace invalid sequences with U+FFFD */
 

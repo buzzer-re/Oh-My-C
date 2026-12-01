@@ -21,6 +21,7 @@ size_t tui_esc_len(const char *s, size_t n);
 
 /* Column width of a code point (tab = TUI_TAB_WIDTH). */
 int tui_cp_width(uint32_t cp);
+int tui_cp_width_at(uint32_t cp, const char *next, size_t n); /* with the U+FE0F lookahead (next: bytes after cp) */
 int tui_visible_width(const char *s);
 int tui_visible_width_n(const char *s, size_t n);
 

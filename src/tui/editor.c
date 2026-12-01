@@ -845,7 +845,7 @@ static void layout(const tui_editor_t *ed, int W, segvec_t *segs) {
         while (i < n) {
             uint32_t cp;
             int k = utf8_decode(s + i, n - i, &cp);
-            int cw = tui_cp_width(cp);
+            int cw = tui_cp_width_at(cp, s + i + k, n - i - (size_t)k);
             if (col + cw > W && i > seg_start) {
                 size_t brk = last_break > seg_start ? last_break : i;
                 seg_t sg = {li, seg_start, brk};
@@ -886,7 +886,7 @@ static size_t offset_for_col(const char *s, size_t start, size_t end, int target
     while (i < end) {
         uint32_t cp;
         int k = utf8_decode(s + i, end - i, &cp);
-        int cw = tui_cp_width(cp);
+        int cw = tui_cp_width_at(cp, s + i + k, end - i - (size_t)k);
         if (col + cw > target) break;
         col += cw;
         i += (size_t)k;

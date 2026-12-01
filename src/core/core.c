@@ -476,6 +476,14 @@ int wcwidth_cp(uint32_t cp) {
     return 1;
 }
 
+/* U+FE0F (VS16) after a one-cell character asks for emoji presentation: terminals draw two cells, and omp's
+ * stringWidth counts two (omp 02f72d0795 gives the emoji-capable unicode icons this selector) */
+int wcwidth_vs16(uint32_t cp, const char *next, size_t n) {
+    int w = wcwidth_cp(cp);
+    if (w == 1 && cp >= 0x80 && n >= 3 && (unsigned char)next[0] == 0xEF && (unsigned char)next[1] == 0xB8 && (unsigned char)next[2] == 0x8F) return 2;
+    return w;
+}
+
 size_t str_display_width(const char *s) {
     size_t w = 0, len = strlen(s), i = 0;
     while (i < len) {
@@ -498,7 +506,7 @@ size_t str_display_width(const char *s) {
         uint32_t cp;
         int n = utf8_decode(s + i, len - i, &cp);
         if (cp == '\t') w += 3;
-        else w += (size_t)wcwidth_cp(cp);
+        else w += (size_t)wcwidth_vs16(cp, s + i + n, len - i - (size_t)n);
         i += (size_t)n;
     }
     return w;
