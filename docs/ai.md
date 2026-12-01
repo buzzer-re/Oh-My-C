@@ -57,7 +57,9 @@ followed by its result, text and thinking on the first call and without the turn
 - Session headers (`ai_apply_inference_headers`, omp applyInferenceHeaders): Anthropic-protocol requests carry
   `X-Claude-Code-Session-Id`, first-party OpenAI `session-id` / `thread-id` / `x-client-request-id`, OpenCode
   `x-opencode-session`; every other OpenAI- or Anthropic-protocol host without its own session header (compat
-  `sessionHeader` / `promptCacheSessionHeader`) also gets `x-session-id`. Side requests (`/btw`, recaps, other
+  `sessionHeader` / `promptCacheSessionHeader`) also gets `x-session-id`. A compat `additiveSessionHeader` rides next
+  to them (GitHub Copilot's `/v1/messages` answers `msg_blocked` without `x-client-session-id`); the Copilot Messages
+  path and hosted Anthropic web search apply them too. Side requests (`/btw`, recaps, other
   ephemeral turns) route OpenCode's and the generic header by the parent session (`parent_session_id`).
 - Tool schema dialects (compat `toolSchemaFlavor`, omp applyToolSchemaFlavor): chat completions rewrites each tool's
   parameters into `moonshot-mfjs` (Moonshot/Kimi hosts: `moonshot_normalize_schema`, also on the Responses route after
@@ -207,6 +209,12 @@ Healing happens at two levels, as in omp:
   block that never streamed is still projected; blocks no event announced (`redactedThinking`) are left
   out, and an error with empty content passes through untouched. Healing is idempotent, so a stream
   already healed by its provider passes through.
+- **Code awareness** (omp v19.4.0 scanner): a delimiter inside a Markdown code span or fence stays literal. An inline
+  span left unmatched ends with its paragraph (a blank line, list item, heading, quote, fence or table row), so one stray
+  backtick cannot shift later span pairing; an escaped backtick opens no span. Inside a leaked reasoning section the
+  close tag is code-aware too: a close quoted in code that closes around it stays reasoning (the bytes after it are
+  held until the code decides), while one in code that never closes (at a line start, with the span still open at the
+  line end, or in a fence still open at stream end) ends the section; an answer fence never closes a reasoning fence.
 
 ### Stream events
 
@@ -343,7 +351,11 @@ transport layer turns them into the request shape. It ports the registry `prepar
   Xiaomi Token Plan keys (regional base URLs), Kilo device tokens
 - GitHub Copilot: plan/enterprise endpoint from the stored key, Copilot CLI identity headers,
   per-turn `X-Initiator`, vision header, and a one-shot identity retry on 403 or
-  `model_not_supported` with a per-credential cache
+  `model_not_supported` with a per-credential cache. Hosted Anthropic web search on a Copilot Claude model goes through the
+  same preparation (agent initiator, `<base>/v1/messages`, no Anthropic betas). Catalog `reports-aiu` models record the
+  `copilot_usage` billing frame of the terminal event (`message_delta`, `response.completed`) as `usage.aiu`
+  `{nano, nanoByType?}`, or `usage.aiuMissing` when a finished reply carried none; the premium-request estimate stays
+  (omc does not learn the account's billing mode)
 
 `AI_NO_AUTH_SENTINEL` (`"N/A"`) marks keyless providers: no Authorization header is sent.
 
@@ -548,7 +560,9 @@ on the official endpoint (`supportsMessageThreads`); `PI_ANTHROPIC_MESSAGE_THREA
 override it, and a reroute through `ANTHROPIC_BASE_URL` turns it off. The first request carries `thread: {type: "create"}`, later
 ones `thread: {type: "continue", previous_message_id}` with the appended messages only, without `system` and `tools` (OAuth
 traffic keeps them) and with the `message-threads-2026-08-12` beta. A continue marks its first appended block besides its
-newest one, so prompt cache reads survive turns of many parallel tool calls. Chains are capped at 16 per endpoint and model
+newest one, so prompt cache reads survive turns of many parallel tool calls. A create after a thread expired, or the replay
+of a refused continue, bridges the same way to the previous request's cache entry (a breakpoint on the first block after the
+stored response, the newest kept, older ones newest first within 4 minus the system/tools breakpoints). Chains are capped at 16 per endpoint and model
 (least recently used evicted); side requests release theirs. A refused continue replays as a create, two in a row or a
 refused create stop threading the session, and an unexplained 400 gets one unthreaded resend. Only requests with
 `provider_session_state` thread: the main loop, compaction and side requests without a per-call message.
