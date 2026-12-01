@@ -810,11 +810,14 @@ static bool validate_locked(cache_warmer_t *w, uint64_t gen) {
         if (!run_live(w, r, gen)) return false;
         if (!current) reason = "conversation context changed";
     }
-    /* a late decision or retry never acts on an entry about to expire (omp 7e274bb8a0) */
+    /* a late decision or retry never acts on an entry about to expire (omp 7e274bb8a0). OMC_TEST_CACHE_WARMING_MARGIN_MS
+     * (tests only) narrows the margin, so the e2e suite can warm a seconds-long lifetime */
     if (!reason) {
-        int64_t exp = expires_at(w, r);
+        int64_t exp = expires_at(w, r), margin = CACHE_WARMING_EXPIRY_MARGIN_MS;
+        const char *tm = getenv("OMC_TEST_CACHE_WARMING_MARGIN_MS");
+        if (tm && *tm) margin = strtoll(tm, NULL, 10);
         if (exp < 0) reason = "cache lifetime unavailable";
-        else if (wall_ms() > exp - CACHE_WARMING_EXPIRY_MARGIN_MS) reason = "cache expiry safety margin reached";
+        else if (wall_ms() > exp - margin) reason = "cache expiry safety margin reached";
     }
     if (reason) {
         stop_locked(w, reason, NULL);

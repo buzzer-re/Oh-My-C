@@ -60,7 +60,7 @@ check "extended window"    "│ gpt-5.6                  │    1.1M │"  "${KE
 # prompt-cache warming: one RPC turn on a 12 s cache lifetime, then idle refreshes (one-token replays) that hit
 kcfg 'modelRoles:\n  default: anthropic/claude-opus-4-6\n'
 rm -rf "$T/kagent/sessions"
-"${KENV[@]}" OMC_NO_TITLE=1 timeout 60 python3 -I "$ROOT/tests/parity/rpc_drive.py" "$B" "say hello" 5 >/dev/null 2>&1
+"${KENV[@]}" OMC_NO_TITLE=1 OMC_TEST_CACHE_WARMING_MARGIN_MS=1000 timeout 60 python3 -I "$ROOT/tests/parity/rpc_drive.py" "$B" "say hello" 5 >/dev/null 2>&1
 check "cache warm replays" "replays ok"  python3 -I -c '
 import json, sys
 rs = [json.loads(l) for l in open(sys.argv[1]) if "opus-4-6" in l]
