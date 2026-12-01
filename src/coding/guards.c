@@ -605,6 +605,20 @@ static int closing_ask(const char *paragraph) {
     return a0 == ASK_QUESTION || a1 == ASK_QUESTION ? ASK_QUESTION : ASK_NONE;
 }
 
+/* RECOMMENDATION_RE: a recommendation hands the choice back rather than answering it: English / Chinese lead words,
+ * or the `➡️` that leads each recommended answer in the grilling skill's rounds (omp af84fcb5ce) */
+static bool recommendation(const char *t) {
+    if (!strncmp(t, "\xe2\x9e\xa1", 3)) return true; /* U+27A1, optionally followed by U+FE0F */
+    if (rx_test(RE_RECOMMENDATION, RX_ICASE, t)) return true;
+    if (!strncasecmp(t, "recommended", 11)) {
+        const char *p = t + 11;
+        while (*p == ' ' || *p == '\t') p++;
+        if (*p == ':' || !strncmp(p, "\xef\xbc\x9a", 3)) return true; /* ':' or U+FF1A */
+    }
+    const char *c = !strncmp(t, "\xe6\x88\x91", 3) ? t + 3 : t; /* 我 */
+    return !strncmp(c, "\xe6\x8e\xa8\xe8\x8d\x90", 6) || !strncmp(c, "\xe5\xbb\xba\xe8\xae\xae", 6); /* 推荐 / 建议 */
+}
+
 bool guards_awaiting_user_answer(const char *raw) {
     char *text = str_trim(raw ? raw : "");
     if (!*text) {
@@ -619,10 +633,24 @@ bool guards_awaiting_user_answer(const char *raw) {
         goto done;
     }
     if (paras.n >= 2) {
+        /* a one-line closing note does not withdraw the paragraph before it, and neither does a recommendation, which
+         * leaves the choice open ("❓ Q1 - …?\n\n➡️ Recommended: accept.") */
         char *prev = str_trim(paras.v[paras.n - 2]);
-        bool cue = *prev && !strchr(lastp, '\n') && !rx_test(RE_OPTION_LINE, 0, lastp) && closing_ask(prev) == ASK_CUE;
+        bool hit = false;
+        if (*prev && !rx_test(RE_OPTION_LINE, 0, lastp)) {
+            int ask = closing_ask(prev);
+            if (ask == ASK_CUE && !strchr(lastp, '\n')) hit = true;
+            else if (ask != ASK_NONE) {
+                size_t ol = strcspn(lastp, "\r\n");
+                char *opening = xstrndup(lastp, ol);
+                pline_t c = prompt_line(opening);
+                hit = recommendation(c.text);
+                free(c.text);
+                free(opening);
+            }
+        }
         free(prev);
-        if (cue) {
+        if (hit) {
             result = true;
             goto done;
         }
@@ -651,7 +679,7 @@ bool guards_awaiting_user_answer(const char *raw) {
                 free(line);
                 break;
             }
-            if (rx_test(RE_RECOMMENDATION, RX_ICASE, c.text)) {
+            if (recommendation(c.text)) {
                 rec = true;
                 free(c.text);
                 free(line);
