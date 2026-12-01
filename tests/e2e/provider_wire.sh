@@ -66,3 +66,7 @@ grep -q '"path": "/v1beta1/projects/proj-k/locations/us-central1/publishers/goog
 check "vertex key express" "plain google answer"  "${VXK[@]}" "$B" --model google-vertex/gemini-3.1-pro-preview --no-session -p "hi"
 grep -q '"path": "/v1beta1/publishers/google/models/gemini-3.1-pro-preview:streamGenerateContent?alt=sse"' "$T/google.jsonl" \
     && echo "   ok  vertex key express path" || { echo "   FAIL vertex key express path"; fail=1; }
+# the Anthropic OAuth callback port follows PI_ANTHROPIC_OAUTH_CALLBACK_PORT (the rule's `port-env`); a value that is
+# no port fails the login before anything opens (omp 1d7fadbc2d)
+check "oauth callback port env" "PI_ANTHROPIC_OAUTH_CALLBACK_PORT must be a port number between 0 and 65535, got: 70000" \
+    env HOME="$T" OMC_CODING_AGENT_DIR="$T/vxkey" PI_ANTHROPIC_OAUTH_CALLBACK_PORT=70000 BROWSER=true "$B" login anthropic
