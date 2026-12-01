@@ -13,6 +13,9 @@ size_t ttsr_rule_count(const ttsr_t *t);
 
 /* Reset stream buffers (call at the start of each assistant attempt). */
 void ttsr_reset(ttsr_t *t);
+/* TtsrManager.resetSession (omp ec0f18532e): a new transcript (/new, RPC new_session) starts with no repeat history;
+ * the rules stay registered. /clear and compaction keep it. */
+void ttsr_reset_session(ttsr_t *t);
 /* TtsrCoordinator.onTurnEnd: one more completed turn for the repeat gap */
 void ttsr_turn_end(ttsr_t *t);
 /* Feed a streaming event. Returns true when the stream must be interrupted now. */

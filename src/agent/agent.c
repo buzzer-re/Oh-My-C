@@ -1296,7 +1296,7 @@ static void on_ai_event(void *ud, const ai_event_t *ev) {
     if (a->hooks.on_stream_delta && !s->abort_requested &&
         (ev->type == AI_EV_TEXT_DELTA || ev->type == AI_EV_THINKING_DELTA || ev->type == AI_EV_TOOLCALL_DELTA ||
          ev->type == AI_EV_TEXT_START || ev->type == AI_EV_THINKING_START || ev->type == AI_EV_THINKING_END ||
-         ev->type == AI_EV_TOOLCALL_START)) {
+         ev->type == AI_EV_TOOLCALL_START || ev->type == AI_EV_TOOLCALL_END)) {
         int r = a->hooks.on_stream_delta(a->hooks.ud, a, ev);
         if (r) {
             s->abort_requested = r;

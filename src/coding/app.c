@@ -4512,6 +4512,7 @@ int app_new_session(app_t *a) {
     a->plan_reference_path = NULL;
     a->plan_reference_approved = false;
     agent_replace_messages(a->agent, json_arr());
+    ttsr_reset_session(a->ttsr); /* the new transcript has no TTSR repeat history (omp ec0f18532e) */
     xdnotice_reset_announced(a);
     free(a->agent->session_id);
     a->agent->session_id = xstrdup(session_id(ns));
