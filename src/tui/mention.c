@@ -1043,13 +1043,11 @@ void mention_paint(const mention_snap_t *s, int selected, const char *effort, bo
         if (trail.n) {
             char *j = strvec_join(&trail, "  ");
             char *t = xasprintf("  %s", j);
-            /* trimEnd (escape sequences after trailing blanks keep them) */
-            char *plain = tui_strip_ansi(t);
-            size_t pl = strlen(plain);
-            while (pl && plain[pl - 1] == ' ') pl--;
+            size_t tl = strlen(t); /* trimEnd: blanks after the last escape sequence */
+            while (tl && t[tl - 1] == ' ') t[--tl] = 0;
             free(tail);
-            tail = tui_slice_cols(t, 0, (int)tui_visible_width_n(plain, pl));
-            free(plain), free(t), free(j);
+            tail = t;
+            free(j);
         }
         strvec_free(&trail);
         char *lc = sb_detach(&cell);

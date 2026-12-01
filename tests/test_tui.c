@@ -15,6 +15,7 @@
 #include "tui/agentcolor.h"
 #include "tui/color.h"
 #include "tui/symbols.h"
+#include "tui/mention.h"
 
 #include <fcntl.h>
 #include <unistd.h>
@@ -2313,6 +2314,207 @@ static void test_emoji_forms(void) {
     tui_sym_set_emoji(false, true);
 }
 
+/* ---------- the unified mention palette (tui/mention.c) ---------- */
+
+typedef struct {
+    int id;
+    const char *const *labels; /* items: label|insert pairs */
+    size_t n;
+    int tier;
+    bool loading;
+} stub_src_t;
+
+static void stub_sync(mention_source_t *s, const mention_query_t *q, mention_result_t *out) {
+    stub_src_t *st = s->ud;
+    char *ql = str_lower(q->query);
+    for (size_t i = 0; i < st->n; i++) {
+        char *ll = str_lower(st->labels[2 * i]);
+        bool hit = !*ql || strstr(ll, ql);
+        free(ll);
+        if (!hit) continue;
+        mention_item_t *it = mention_item_new(st->id, *ql ? st->tier : MTIER_MEDIUM);
+        it->value = xstrdup(st->labels[2 * i + 1]);
+        it->insert = xstrdup(st->labels[2 * i + 1]);
+        it->label = xstrdup(st->labels[2 * i]);
+        it->description = xstrdup("");
+        it->glyph = xstrdup("*");
+        it->id = xasprintf("stub:%s", st->labels[2 * i + 1]);
+        it->plabel = xstrdup(st->labels[2 * i]);
+        vec_push(&out->items, it);
+    }
+    free(ql);
+    out->best_tier = mention_best_tier(&out->items);
+    out->total = out->items.n;
+    out->available = true;
+    out->loading = st->loading;
+}
+
+static void stub_free(mention_source_t *s) { free(s); }
+
+static mention_source_t *stub_source(stub_src_t *st, const char *label) {
+    mention_source_t *s = xcalloc(1, sizeof *s);
+    s->id = st->id;
+    s->label = label;
+    s->ud = st;
+    s->query_sync = stub_sync;
+    s->free = stub_free;
+    return s;
+}
+
+static const char *const FILES_ITEMS[] = {"opus-notes.md", "@opus-notes.md", "main.c", "@main.c", "src/", "@src/"};
+static const char *const MODEL_ITEMS[] = {"opus", "^anthropic/opus", "sonnet", "^anthropic/sonnet"};
+static const char *const SSH_ITEMS[] = {"prod", "ssh://prod/", "stage", "ssh://stage/"};
+
+static void test_mentions(void) {
+    /* parse: triggers, namespaces, locks, suffixes */
+    mention_engine_t *e = mention_engine_new();
+    mention_query_t *q = mention_engine_parse(e, "see @m:opus:h", MCAT_NONE);
+    CHECK(q && q->trigger == '@' && q->lock == MCAT_MODELS && !strcmp(q->query, "opus") && str_eq(q->effort, "h"));
+    CHECK_STR(q ? q->prefix : NULL, "@m:opus:h");
+    mention_query_free(q);
+    q = mention_engine_parse(e, "^anthropic/opus:", MCAT_NONE);
+    CHECK(q && q->trigger == '^' && q->lock == MCAT_MODELS && str_eq(q->effort, "") && !strcmp(q->query, "anthropic/opus"));
+    mention_query_free(q);
+    q = mention_engine_parse(e, "fix pr #12", MCAT_NONE);
+    CHECK(q && q->trigger == '#' && q->sub == MSUB_PR && !strcmp(q->prefix, "pr #12") && !strcmp(q->query, "12"));
+    mention_query_free(q);
+    q = mention_engine_parse(e, "a#12", MCAT_NONE);
+    CHECK(q == NULL);
+    mention_query_free(q);
+    q = mention_engine_parse(e, "@git:branch:ma", MCAT_NONE);
+    CHECK(q && q->lock == MCAT_VCS && q->sub == MSUB_BRANCH && !strcmp(q->query, "ma"));
+    mention_query_free(q);
+    q = mention_engine_parse(e, "@git:#7", MCAT_NONE);
+    CHECK(q && q->sub == MSUB_GITHUB && !strcmp(q->query, "7"));
+    mention_query_free(q);
+    q = mention_engine_parse(e, "@src/ui/composer.c:42-80", MCAT_NONE);
+    CHECK(q && q->lock == MCAT_FILES && str_eq(q->line_suffix, ":42-80") && !strcmp(q->query, "src/ui/composer.c"));
+    mention_query_free(q);
+    q = mention_engine_parse(e, "@./x", MCAT_NONE);
+    CHECK(q && q->lock == MCAT_FILES);
+    mention_query_free(q);
+    q = mention_engine_parse(e, "@deadbeef1", MCAT_NONE);
+    CHECK(q && q->lock == MCAT_VCS);
+    mention_query_free(q);
+    q = mention_engine_parse(e, "@\"my fi", MCAT_NONE);
+    CHECK(q && q->quoted && q->lock == MCAT_FILES && !strcmp(q->query, "my fi"));
+    mention_query_free(q);
+    q = mention_engine_parse(e, "@foo", MCAT_FILES);
+    CHECK(q && q->lock == MCAT_FILES);
+    mention_query_free(q);
+    CHECK(mention_engine_parse(e, "plain words", MCAT_NONE) == NULL);
+    char *typed;
+    CHECK(mention_typed_part('@', "@m:opus", &typed) == 1 && !strcmp(typed, "opus"));
+    free(typed);
+    char *tok = mention_scope_token(MCAT_VCS, "ma");
+    CHECK_STR(tok, "@git:ma");
+    free(tok);
+    tok = mention_scope_token(MCAT_FILES, "x");
+    CHECK_STR(tok, "@x");
+    free(tok);
+    mention_engine_free(e);
+
+    /* arbiter: Files first; a strong other category below it (capped); a clear winner takes the list; namespace rows */
+    stub_src_t fs = {MCAT_FILES, FILES_ITEMS, 3, MTIER_STRONG, true}, ms = {MCAT_MODELS, MODEL_ITEMS, 2, MTIER_STRONG, false},
+               ss = {MCAT_SSH, SSH_ITEMS, 2, MTIER_STRONG, false};
+    e = mention_engine_new();
+    mention_engine_add(e, stub_source(&fs, "Files"));
+    mention_engine_add(e, stub_source(&ms, "Models"));
+    mention_engine_add(e, stub_source(&ss, "SSH"));
+    mention_snap_t a, b;
+    CHECK(mention_engine_query(e, "@opus", MCAT_NONE, &a, &b));
+    CHECK(b.items.n == 2 && b.items.v[0]->category == MCAT_FILES && b.items.v[1]->category == MCAT_MODELS);
+    CHECK(b.view.order.n == 4 && b.view.order.v[0].group && b.view.order.v[2].group);
+    CHECK(b.view.nscopes == 3 && b.view.scope == MCAT_NONE && !strcmp(b.view.typed, "opus"));
+    mention_snap_free(&a), mention_snap_free(&b);
+    CHECK(mention_engine_query(e, "@sonn", MCAT_NONE, &a, &b));
+    CHECK(b.items.n == 1 && b.view.locked == MCAT_MODELS && b.view.order.n == 1 && !b.view.order.v[0].group);
+    mention_snap_free(&a), mention_snap_free(&b);
+    CHECK(mention_engine_query(e, "@s", MCAT_NONE, &a, &b)); /* `s` prefixes the ssh namespace */
+    bool ns = false;
+    for (size_t i = 0; i < b.items.n; i++) ns = ns || (b.items.v[i]->is_ns && !strcmp(b.items.v[i]->insert, "@ssh:"));
+    CHECK(ns);
+    mention_snap_free(&a), mention_snap_free(&b);
+    /* continuity: a loading source narrows the last hits in the Tier 0 frame */
+    CHECK(mention_engine_query(e, "@", MCAT_NONE, &a, &b));
+    CHECK(b.items.n == 2 && mention_view_scope_entry(&b.view)); /* the loading files source keeps `@s`'s hits */
+    mention_snap_free(&a), mention_snap_free(&b);
+    CHECK(mention_engine_query(e, "@ma", MCAT_NONE, &a, &b));
+    CHECK(a.items.n >= 1 && !strcmp(a.items.v[0]->value, "@main.c"));
+    mention_snap_free(&a), mention_snap_free(&b);
+    /* a lock lists its category alone */
+    CHECK(mention_engine_query(e, "@ssh:", MCAT_NONE, &a, &b));
+    CHECK(b.items.n == 2 && b.view.scope == MCAT_SSH && b.view.order.n == 2);
+    /* the painter: scope strip, then the rows */
+    strvec_t out = {0};
+    mention_paint(&b, 0, NULL, false, 10, 60, &out);
+    CHECK(out.n == 3);
+    char *plain = out.n ? tui_strip_ansi(out.v[0]) : NULL;
+    CHECK(plain && strstr(plain, " SSH "));
+    free(plain);
+    plain = out.n > 1 ? tui_strip_ansi(out.v[1]) : NULL;
+    CHECK(plain && str_starts(plain, "\xe2\x9d\xaf * prod"));
+    free(plain);
+    strvec_free(&out);
+    char *ins = mention_completion_text(b.items.v[0], NULL);
+    CHECK_STR(ins, "ssh://prod/ ");
+    free(ins);
+    mention_snap_free(&a), mention_snap_free(&b);
+
+    /* the editor: Tab walks the scopes before anything is typed, Backspace leaves one, Enter accepts */
+    tui_editor_t *ed = tui_editor_new();
+    tui_ac_default_t *p = tui_ac_default_new(NULL);
+    tui_editor_set_autocomplete(ed, tui_ac_default_provider, p);
+    tui_editor_set_mentions(ed, e, NULL, NULL);
+    feed(ed, "@");
+    CHECK(tui_editor_mention_open(ed));
+    feed(ed, "\t");
+    check_text(ed, "@");
+    CHECK(ed->msnap && ed->msnap->view.scope == MCAT_FILES);
+    feed(ed, "\t");
+    check_text(ed, "@m:");
+    feed(ed, "\x1b[Z"); /* Shift+Tab: back to Files */
+    check_text(ed, "@");
+    feed(ed, "\x1b[Z"); /* around the start: the last scope */
+    check_text(ed, "@ssh:");
+    feed(ed, "\x7f");
+    check_text(ed, "@");
+    CHECK(ed->msnap && ed->msnap->view.scope == MCAT_NONE);
+    feed(ed, "ssh:st");
+    feed(ed, "\r");
+    check_text(ed, "ssh://stage/ ");
+    CHECK(!tui_editor_mention_open(ed));
+    tui_component_destroy(&ed->base);
+    tui_ac_default_free(p);
+    mention_engine_free(e);
+
+    /* chips */
+    mention_chips_t c;
+    mention_url_chips("see git://branch/main, pr://12 and issue://x then mcp://srv/a/b.", NULL, NULL, NULL, &c);
+    CHECK(c.n == 3);
+    if (c.n == 3) {
+        char *l0 = xasprintf("%s main", tui_sym("mention.branch")), *l1 = xasprintf("%s #12", tui_sym("mention.pr"));
+        CHECK_STR(c.v[0].label, l0);
+        CHECK_STR(c.v[0].url, "git://branch/main");
+        CHECK(c.v[0].to - c.v[0].from == strlen("git://branch/main") && c.v[0].match_end == c.v[0].to + 1);
+        CHECK_STR(c.v[1].label, l1);
+        CHECK_STR(c.v[2].url, "mcp://srv/a/b");
+        free(l0), free(l1);
+    }
+    mention_chips_free(&c);
+    mention_url_chips("!ls git://diff", NULL, NULL, NULL, &c);
+    CHECK(c.n == 0);
+    mention_chips_free(&c);
+    char *g, *l;
+    mention_session_head("\xf0\x9f\xa7\xaa PARK: Fix flaky park tests", &g, &l);
+    CHECK_STR(g, "\xf0\x9f\xa7\xaa");
+    CHECK_STR(l, "PARK: Fix flaky park tests");
+    free(g), free(l);
+    mention_session_head("Fix: the parser", &g, &l);
+    CHECK_STR(l, "Fix: the parser");
+    free(g), free(l);
+}
+
 int main(void) {
     test_emoji_forms();
     test_markdown_look();
@@ -2325,6 +2527,7 @@ int main(void) {
     test_motion_knobs();
     test_keys();
     test_wp6_editor();
+    test_mentions();
     test_app_keybindings();
     test_kill_ring_jump();
     test_ansi();
