@@ -55,3 +55,14 @@ mcp = next(t for n, t in tools.items() if n.endswith("get_design_context"))
 assert mcp.get("strict") is False and "additionalProperties" not in mcp["parameters"], mcp
 PY
 kill $SPID 2>/dev/null; wait $SPID 2>/dev/null
+# a Vertex API key with a known project goes through the explicit project/location path (models published only on
+# locations/global); without one, the express URL (omp eb719fabfb). mock_google.py from run.sh is still up.
+mkdir -p "$T/vxkey" && printf 'providers:\n  google-vertex:\n    baseUrl: http://127.0.0.1:%s\n' "$GPORT" > "$T/vxkey/models.yml"
+VXK=(env -u GOOGLE_APPLICATION_CREDENTIALS -u GOOGLE_CLOUD_PROJECT -u GCP_PROJECT -u GCLOUD_PROJECT -u GOOGLE_VERTEX_LOCATION
+     -u VERTEX_LOCATION HOME="$T" OMC_CODING_AGENT_DIR="$T/vxkey" GOOGLE_CLOUD_API_KEY=vx-key GOOGLE_CLOUD_LOCATION=us-central1)
+check "vertex key project" "plain google answer"  "${VXK[@]}" GOOGLE_CLOUD_PROJECT=proj-k "$B" --model google-vertex/gemini-3.1-pro-preview --no-session -p "hi"
+grep -q '"path": "/v1beta1/projects/proj-k/locations/us-central1/publishers/google/models/gemini-3.1-pro-preview:streamGenerateContent?alt=sse"' "$T/google.jsonl" \
+    && echo "   ok  vertex key project path" || { echo "   FAIL vertex key project path"; fail=1; }
+check "vertex key express" "plain google answer"  "${VXK[@]}" "$B" --model google-vertex/gemini-3.1-pro-preview --no-session -p "hi"
+grep -q '"path": "/v1beta1/publishers/google/models/gemini-3.1-pro-preview:streamGenerateContent?alt=sse"' "$T/google.jsonl" \
+    && echo "   ok  vertex key express path" || { echo "   FAIL vertex key express path"; fail=1; }
