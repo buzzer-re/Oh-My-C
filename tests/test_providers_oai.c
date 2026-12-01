@@ -225,6 +225,30 @@ static void test_completions_deepseek_tokens(void) {
     json_free(t.raw);
 }
 
+/* an unresolved blob:sha256 image (bare or data-URL-wrapped, no url) goes out as a text placeholder (omp 8222377c47,
+ * fb80ddbb5c); a url wins over stale blob data */
+static void test_completions_blob_images(void) {
+    tmodel_t t;
+    model_init(&t, "{\"id\":\"m-img\",\"api\":\"openai-completions\",\"provider\":\"test\",\"reasoning\":false,\"image\":true,"
+                   "\"maxTokens\":8192,\"compat\":{}}");
+    json_t *msgs = J("[{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"look\"},"
+                     "{\"type\":\"image\",\"mimeType\":\"image/png\",\"data\":\"blob:sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"},"
+                     "{\"type\":\"image\",\"mimeType\":\"image/png\",\"data\":\"data:image/png;base64,blob:sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"},"
+                     "{\"type\":\"image\",\"mimeType\":\"image/png\",\"url\":\"https://x/a.png\",\"data\":\"blob:sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"}]}]");
+    ai_context_t ctx = {.messages = msgs};
+    ai_stream_opts_t o;
+    ai_stream_opts_init(&o);
+    json_t *p = oaic_build_request(&t.m, &ctx, &o);
+    json_t *c = json_get(json_at(json_get(p, "messages"), 0), "content");
+    CHECK(json_len(c) == 4);
+    CHECK_STR(json_get_str(json_at(c, 1), "text"), "[image omitted: unresolved blob reference]");
+    CHECK_STR(json_get_str(json_at(c, 2), "text"), "[image omitted: unresolved blob reference]");
+    CHECK_STR(json_get_str(json_get_obj(json_at(c, 3), "image_url"), "url"), "https://x/a.png");
+    json_free(p);
+    json_free(msgs);
+    json_free(t.raw);
+}
+
 static void test_completions_mistral(void) {
     tmodel_t t;
     model_init(&t, "{\"id\":\"devstral\",\"api\":\"openai-completions\",\"provider\":\"mistral\",\"reasoning\":false,"
@@ -968,7 +992,8 @@ static void test_codex_azure(void) {
         "{\"type\":\"message\",\"role\":\"assistant\",\"id\":\"msg_1\",\"status\":\"completed\","
         "\"content\":[],\"created_by\":null,\"internal_chat_message_metadata_passthrough\":{\"turn_id\":\"t\"}},"
         "{\"type\":\"shell_call_output\",\"call_id\":\"sh_1\",\"created_by\":\"svc\",\"output\":[{\"stdout\":\"ok\","
-        "\"created_by\":\"svc\"}]}]}},"
+        "\"created_by\":\"svc\"}]},{\"type\":\"message\",\"role\":\"user\",\"content\":[{\"type\":\"input_image\",\"detail\":\"auto\","
+        "\"image_url\":\"blob:sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"}]}]}},"
         "{\"role\":\"assistant\",\"api\":\"openai-codex-responses\",\"provider\":\"openai-codex\",\"model\":\"gpt-5.6-luna\","
         "\"stopReason\":\"stop\",\"content\":[{\"type\":\"thinking\",\"thinking\":\"x\",\"thinkingSignature\":"
         "\"{\\\"type\\\":\\\"reasoning\\\",\\\"id\\\":\\\"rs_1\\\",\\\"summary\\\":[],"
@@ -980,6 +1005,8 @@ static void test_codex_azure(void) {
     char *pms = json_dump(json_get(pm, "input"), 0);
     CHECK(strstr(pms, "turn_id") == NULL); /* only the base-instructions item carries the passthrough key */
     CHECK(strstr(pms, "\"reasoning\"") != NULL);
+    /* a replayed native input_image holding an unresolved blob ref becomes the placeholder (omp fb80ddbb5c) */
+    CHECK(strstr(pms, "blob:sha256:") == NULL && strstr(pms, "[image omitted: unresolved blob reference]") != NULL);
     /* created_by at any value, also on each shell_call_output entry, never replays (omp ae6ed41573) */
     CHECK(strstr(pms, "created_by") == NULL && strstr(pms, "\"stdout\":\"ok\"") != NULL);
     free(pms);
@@ -2255,6 +2282,7 @@ int main(void) {
     test_completions_request();
     test_completions_mistral();
     test_completions_deepseek_tokens();
+    test_completions_blob_images();
     test_responses_summary_default();
     test_completions_dialects();
     test_completions_stream();

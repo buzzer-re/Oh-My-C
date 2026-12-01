@@ -335,7 +335,9 @@ static bool drop_unreadable(json_t *messages) {
         json_arr_foreach(c, k, b) {
             if (!is_image(b) || !inline_bytes(b)) continue;
             const char *mime = json_get_str(b, "mimeType");
-            char *why = img_decode_failure_reason(json_get_str(b, "data"), mime ? mime : "");
+            /* an unresolved blob reference: decoding its text payload is meaningless */
+            char *why = ai_is_unresolved_blob_ref(json_get_str(b, "data")) ? xstrdup("unresolved blob reference")
+                                                                          : img_decode_failure_reason(json_get_str(b, "data"), mime ? mime : "");
             if (!why) continue;
             char *t = xasprintf("[image omitted: undecodable %s data (%s)]", mime ? mime : "image", why);
             replace_at(c, k, text_block(t));

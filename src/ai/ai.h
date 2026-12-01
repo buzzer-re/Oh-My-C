@@ -383,6 +383,12 @@ void aib_signed_empty_thinking(ai_builder_t *b, const char *sig);
  * usage.aiu {nano, nanoByType?} (left alone without a valid total_nano_aiu); usage.aiuMissing on a reports-aiu call
  * whose reply carried none (not on one that failed before any token or content) */
 bool ai_reports_aiu(const ai_model_t *m);
+
+/* blob-ref.ts: an image block whose data is an unresolved `blob:sha256:<64 hex>` reference (bare, or wrapped in a
+ * data URL) and has no URL never reaches the wire as an image: it becomes this text placeholder */
+#define AI_UNRESOLVED_BLOB_IMAGE_PLACEHOLDER "[image omitted: unresolved blob reference]"
+bool ai_is_unresolved_blob_ref(const char *data);
+bool ai_unresolved_blob_image(const json_t *img); /* image block: unresolved data and no `url` */
 void ai_copilot_usage_frame(json_t *usage, const json_t *event);
 void ai_copilot_mark_missing(const ai_model_t *m, json_t *msg);
 /* Starts a tool call block; closes any open block first. */

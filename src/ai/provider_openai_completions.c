@@ -432,6 +432,7 @@ static json_t *text_part(const char *t) {
 }
 
 static json_t *image_url_part(const json_t *img) {
+    if (ai_unresolved_blob_image(img)) return text_part(AI_UNRESOLVED_BLOB_IMAGE_PLACEHOLDER);
     json_t *p = json_obj();
     json_set_str(p, "type", "image_url");
     json_t *iu = json_obj();
@@ -813,7 +814,9 @@ json_t *oaic_convert_messages(const ai_model_t *m, const ai_context_t *ctx, cons
                         first = false;
                     } else if (str_eq(t, "image")) {
                         has_img = true;
-                        if (images_ok) {
+                        if (images_ok && ai_unresolved_blob_image(blk)) {
+                            json_push(imgs, text_part(AI_UNRESOLVED_BLOB_IMAGE_PLACEHOLDER));
+                        } else if (images_ok) {
                             json_t *p = json_obj();
                             json_set_str(p, "type", "image_url");
                             json_t *iu = json_obj();

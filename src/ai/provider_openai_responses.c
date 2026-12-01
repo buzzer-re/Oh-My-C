@@ -118,6 +118,7 @@ static json_t *input_text(const char *t) {
 }
 
 static json_t *input_image(const ai_model_t *m, const json_t *img) {
+    if (ai_unresolved_blob_image(img)) return input_text(AI_UNRESOLVED_BLOB_IMAGE_PLACEHOLDER);
     json_t *p = json_obj();
     json_set_str(p, "type", "input_image");
     const char *detail = json_get_str(img, "detail");
@@ -156,6 +157,25 @@ static json_t *input_content(const ai_model_t *m, const json_t *content) {
 /* stripOpenAIResponsesInternalMetadataForReplay on a replayed item, in place: Codex's internal metadata and
  * `created_by` at any value (the API sets it on output items and on each entry of a shell_call_output item's
  * `output`, and refuses it on input: "400 Unknown parameter: input[7].created_by") */
+/* degradeUnresolvedBlobHistoryItem: a replayed native `input_image` (the item, or a part of its content) whose
+ * image_url is an unresolved `blob:sha256:` reference becomes the text placeholder, in place */
+static void degrade_blob_part(json_t *part) {
+    if (!str_eq(json_get_str(part, "type"), "input_image") || !ai_is_unresolved_blob_ref(json_get_str(part, "image_url"))) return;
+    while (json_len(part)) {
+        char *k = xstrdup(part->u.obj.keys[0]);
+        json_del(part, k);
+        free(k);
+    }
+    json_set_str(part, "type", "input_text");
+    json_set_str(part, "text", AI_UNRESOLVED_BLOB_IMAGE_PLACEHOLDER);
+}
+
+static void degrade_blob_history_item(json_t *item) {
+    degrade_blob_part(item);
+    json_t *p;
+    json_arr_foreach(json_get_arr(item, "content"), i, p) if (json_is_obj(p)) degrade_blob_part(p);
+}
+
 static void strip_replay_metadata(json_t *item) {
     json_del(item, INTERNAL_METADATA_KEY);
     json_del(item, "created_by");
@@ -439,6 +459,7 @@ static json_t *convert_input(const ai_model_t *m, const ai_context_t *ctx, int v
                         if (!str_eq(json_get_str(it, "type"), "computer_call")) json_del(c, "id");
                         json_del(c, "status");
                         strip_replay_metadata(c);
+                        degrade_blob_history_item(c);
                     }
                     if (str_eq(json_get_str(c, "type"), "function_call") || str_eq(json_get_str(c, "type"), "custom_tool_call"))
                         if (json_get_str(c, "call_id")) strvec_push(&known, json_get_str(c, "call_id"));
@@ -2043,6 +2064,7 @@ json_t *ai_openai_remote_compact(const ai_model_t *m, const char *api_key, const
     json_arr_foreach(previous, i, it) {
         json_t *c = json_clone(it);
         strip_replay_metadata(c);
+        degrade_blob_history_item(c);
         json_push(input, c);
     }
     json_t *conv = oair_convert_input(m, &ctx, variant);

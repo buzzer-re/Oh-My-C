@@ -800,6 +800,11 @@ static json_t *root_prompt_user_content(const json_t *content) {
                 json_push(parts, p);
             }
             free(t);
+        } else if (str_eq(json_get_str(it, "type"), "image") && ai_unresolved_blob_image(it)) {
+            json_t *p = json_obj();
+            json_set_str(p, "type", "text");
+            json_set_str(p, "text", AI_UNRESOLVED_BLOB_IMAGE_PLACEHOLDER);
+            json_push(parts, p);
         } else if (str_eq(json_get_str(it, "type"), "image")) {
             json_t *p = json_obj();
             json_set_str(p, "type", "image");

@@ -688,6 +688,32 @@ void ai_apply_inference_headers(http_headers_t *h, const ai_model_t *m, const ch
     }
 }
 
+/* ---------- unresolved blob image references (utils/blob-ref.ts) ---------- */
+
+static bool blob_hash(const char *h, size_t n) {
+    if (n != 64) return false;
+    for (size_t i = 0; i < n; i++)
+        if (!((h[i] >= '0' && h[i] <= '9') || (h[i] >= 'a' && h[i] <= 'f'))) return false;
+    return true;
+}
+
+bool ai_is_unresolved_blob_ref(const char *v) {
+    static const char pfx[] = "blob:sha256:";
+    if (!v) return false;
+    if (!strncmp(v, pfx, sizeof pfx - 1)) return blob_hash(v + sizeof pfx - 1, strlen(v + sizeof pfx - 1));
+    /* /^data:[^;,]+;base64,(blob:sha256:[a-f0-9]{64})$/ */
+    if (strncmp(v, "data:", 5)) return false;
+    const char *p = v + 5, *q = p;
+    while (*q && *q != ';' && *q != ',') q++;
+    if (q == p || strncmp(q, ";base64,", 8)) return false;
+    q += 8;
+    return !strncmp(q, pfx, sizeof pfx - 1) && blob_hash(q + sizeof pfx - 1, strlen(q + sizeof pfx - 1));
+}
+
+bool ai_unresolved_blob_image(const json_t *img) {
+    return !json_get_str(img, "url") && ai_is_unresolved_blob_ref(json_get_str(img, "data"));
+}
+
 /* ---------- GitHub Copilot AI credits (providers/github-copilot-billing.ts) ---------- */
 
 extern const json_t *compat_catalog_policy(const char *provider, const char *api, const char *id, const char *key)
