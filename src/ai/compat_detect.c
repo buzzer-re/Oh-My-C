@@ -748,7 +748,7 @@ static const host_t HOSTS[] = {
     {"qwenPortal", {"qwen-portal"}, NULL, {"portal.qwen.ai"}},
     {"nvidia", {"nvidia"}, NULL, {"integrate.api.nvidia.com"}},
     {"venice", {"venice"}, NULL, {"api.venice.ai"}},
-    {"moonshotNative", {"moonshot", "kimi-code"}, NULL, {"api.moonshot.ai", "api.kimi.com"}},
+    {"moonshotNative", {"moonshot", "kimi-code", "kimi-code-global"}, NULL, {"api.moonshot.ai", "api.kimi.com", "api.kimi.ai"}},
     {"googleAistudio", {0}, NULL, {"generativelanguage.googleapis.com"}},
     {"opencode", {"opencode-go", "opencode-zen"}, NULL, {"opencode.ai"}},
     {"zenmux", {"zenmux"}, NULL, {"zenmux.ai"}},
@@ -835,7 +835,8 @@ static bool official_openai(const char *provider, const char *url) {
 }
 
 static const char *healing_pattern(const char *provider, const model_identity_t *idn, const char *url) {
-    if (str_eq(provider, "kimi-code") || str_eq(provider, "moonshot") ||
+    /* the Kimi Code providers own the pattern in their provider rules (`stream-markup-healing-pattern "kimi"`) */
+    if (str_eq(provider, "moonshot") ||
         (is_cls(idn, "kimi") && idn->family && str_starts(idn->family, "k2")))
         return "kimi";
     if (is_cls(idn, "deepseek")) return "dsml";
@@ -973,6 +974,7 @@ static json_t *chat_compat(const char *provider, const char *backend, const char
     if (local_serving) json_set_int(c, "streamFirstEventTimeoutMs", 0);
     if (idle > 0) json_set_int(c, "streamIdleTimeoutMs", idle);
     json_set_bool(c, "stripDeepseekSpecialTokens", false);
+    json_set_bool(c, "neutralizeDeepseekSpecialTokens", false);
     if (official_openai(provider, u)) json_set_bool(c, "officialEndpoint", true);
     if (heal) json_set_str(c, "streamMarkupHealingPattern", heal);
     json_set_bool(c, "reasoningDeltasMayBeCumulative", false);
@@ -1222,7 +1224,8 @@ static bool anthropic_signing_proxy(const char *url) {
 }
 
 static const char *const ANTHROPIC_DECLARED[] = {"bedrockMessagesApi", "maxImageDimension", "maxImagePayloadBytes", "thinkingLoopGuard",
-                                                 "stripThinkingHistory", "fastMode", "disabledThinking", "streamIdleTimeoutMs"};
+                                                 "stripThinkingHistory", "fastMode", "additiveSessionHeader", "disabledThinking",
+                                                 "streamIdleTimeoutMs"};
 
 static json_t *anthropic_compat(const char *provider, const char *url, const model_identity_t *idn, bool spec_reasoning,
                                 const json_t *user, const axes_t *ax) {
@@ -1418,6 +1421,14 @@ static json_t *merge_effort_map(const char *api, const char *provider, const cha
         json_set(out, json_sv(e), json_clone(mapped));
     }
     json_free(merged);
+    /* effortAliases: rule entries that send an unserved effort to a served tier (`medium "high"` on a low/high/max
+     * ladder), which clamping follows instead of stepping down; wire-value maps never alias */
+    for (int i = 0; rule_map && i < 6; i++) {
+        const char *target = json_get_str(rule_map, EFFORT_ORDER[i]);
+        if (effort_idx(target) < 0 || arr_has(efforts, EFFORT_ORDER[i]) || !arr_has(efforts, target)) continue;
+        if (!out) out = json_obj();
+        json_set_str(out, EFFORT_ORDER[i], target);
+    }
     return out;
 }
 
@@ -1728,7 +1739,7 @@ static void build_model(json_t *model) {
                                            "supportsAllTurnsReasoningContext", "supportsConfigurationUpdate", "supportsSteering",
                                            "officialEndpoint", "harmonyLeakMitigation", "cacheControlFormat",
                                            "requiresReasoningOffJuiceInstruction", "supportsReasoningSummary", "statefulResponses",
-                                           "isVercelGatewayHost"};
+                                           "isVercelGatewayHost", "reasoningSummaryDefault"};
         for (size_t i = 0; i < ARRAY_LEN(only); i++) {
             json_t *v = json_get(resp, only[i]);
             if (v) json_set(compat, only[i], json_clone(v));

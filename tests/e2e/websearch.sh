@@ -8,9 +8,9 @@ for _ in $(seq 50); do (exec 3<>/dev/tcp/127.0.0.1/$WSPORT) 2>/dev/null && break
 WSM=http://127.0.0.1:$WSPORT
 mkdir -p "$T/wsagent" "$T/wswork"
 WSENV=(env -u ANTHROPIC_API_KEY -u ANTHROPIC_OAUTH_TOKEN -u OPENAI_API_KEY -u GEMINI_API_KEY -u XAI_API_KEY -u ZAI_API_KEY
-       -u PERPLEXITY_API_KEY -u KEENABLE_API_KEY -u SOFYA_API_KEY -u EXA_API_KEY -u BRAVE_API_KEY -u TAVILY_API_KEY
+       -u PERPLEXITY_API_KEY -u KIMI_API_KEY -u KIMI_CODE_GLOBAL_API_KEY -u KEENABLE_API_KEY -u SOFYA_API_KEY -u EXA_API_KEY -u BRAVE_API_KEY -u TAVILY_API_KEY
        HOME="$T" OMC_CODING_AGENT_DIR="$T/wsagent" NO_COLOR=1 SEARXNG_ENDPOINT="$WSM/searx"
-       OMC_PROVIDER_URL_REWRITE="https://api.anthropic.com=$WSM/anthropic,https://api.openai.com=$WSM/openai,https://chatgpt.com=$WSM/chatgpt,https://generativelanguage.googleapis.com=$WSM/google,https://api.x.ai=$WSM/xai,https://api.perplexity.ai=$WSM/pplx,https://api.kimi.com=$WSM/kimi,https://api.keenable.ai=$WSM/keenable,https://sofya.co=$WSM/sofya,https://api.z.ai=$WSM/zai,https://search.parallel.ai=$WSM/parallel,https://html.duckduckgo.com=$WSM/ddg,https://registry.npmjs.org=$WSM/npm")
+       OMC_PROVIDER_URL_REWRITE="https://api.anthropic.com=$WSM/anthropic,https://api.openai.com=$WSM/openai,https://chatgpt.com=$WSM/chatgpt,https://generativelanguage.googleapis.com=$WSM/google,https://api.x.ai=$WSM/xai,https://api.perplexity.ai=$WSM/pplx,https://api.kimi.com=$WSM/kimi,https://api.kimi.ai=$WSM/kimiglobal,https://api.keenable.ai=$WSM/keenable,https://sofya.co=$WSM/sofya,https://api.z.ai=$WSM/zai,https://search.parallel.ai=$WSM/parallel,https://html.duckduckgo.com=$WSM/ddg,https://registry.npmjs.org=$WSM/npm")
 ws_search() { # selector query [env...] -> rendered output of `omc search`
     local sel=$1 q=$2; shift 2
     (cd "$T/wswork" && timeout 30 "${WSENV[@]}" "$@" "$B" search ${sel:+--model "$sel"} "$q" 2>&1 | sed 's/\x1b\[[0-9;]*m//g')
@@ -61,6 +61,10 @@ out=$(ws_search web/perplexity "pplx query" PERPLEXITY_API_KEY=p-fake)
 out=$(ws_search web/kimi "kimi query" MOONSHOT_SEARCH_API_KEY=k-fake)
 [[ "$out" == *"Kimi Source"* && "$(ws_last)" == *'"text_query": "kimi query", "limit": 10'* ]] \
     && echo "   ok  web search: kimi" || { echo "   FAIL web search kimi: $out"; fail=1; }
+# a global-region Kimi Code login searches its own host (omp 7935cf4a79)
+out=$(ws_search web/kimi "kimi global" KIMI_CODE_GLOBAL_API_KEY=k-global)
+[[ "$out" == *"Kimi Source"* && "$(ws_last)" == /kimiglobal/coding/v1/search* ]] \
+    && echo "   ok  web search: kimi global region" || { echo "   FAIL web search kimi global: $out / $(ws_last)"; fail=1; }
 out=$(ws_search web/zai "zai query" ZAI_API_KEY=z-fake)
 [[ "$out" == *"Z.AI Source"* && $(grep -c '/web_search_prime/mcp' "$T/websearch.jsonl") -eq 3 ]] \
     && echo "   ok  web search: z.ai mcp" || { echo "   FAIL web search zai: $out"; fail=1; }
