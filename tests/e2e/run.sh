@@ -188,6 +188,14 @@ for l in sys.stdin:
     if e.get(\"type\")==\"tool_execution_end\": print(\"\\n\".join(c.get(\"text\",\"\") for c in e[\"result\"][\"content\"]))'"
 check "edit same checkout" "no note"  bash -c "cd '$T/wtr' && '$B' --model mock/mock-1 --no-session --mode json -p 'call:edit:{\"path\":\"f.txt\",\"old_string\":\"one\",\"new_string\":\"two\"}' </dev/null | grep -q 'Edited worktree' && echo note || echo no note"
 rm -f "$T/agent/config.yml"
+# URL reads keep cookies across redirects and follow refresh redirects (omp 791261a9b9's reader)
+PPORT=$((PORT + 7)); python3 -I "$ROOT/tests/e2e/mock_pages.py" $PPORT & PPID_=$!
+for _ in $(seq 50); do (exec 3<>/dev/tcp/127.0.0.1/$PPORT) 2>/dev/null && break; sleep 0.1; done
+check "url cookies"    "cookie ok"   "$B" --model mock/mock-1 --no-session -p "read:http://127.0.0.1:$PPORT/redir"
+check "url meta refresh" "final page" "$B" --model mock/mock-1 --no-session -p "read:http://127.0.0.1:$PPORT/meta"
+check "url refresh header" "final page" "$B" --model mock/mock-1 --no-session -p "read:http://127.0.0.1:$PPORT/header"
+check "url refresh loop" "looping"   "$B" --model mock/mock-1 --no-session -p "read:http://127.0.0.1:$PPORT/loop"
+kill $PPID_ 2>/dev/null
 # a limit above 200 is clamped, and the clamp rides on the result-limit notice once the cap is reached (omp 55133239fe,
 # 1439af228e); filesystem-root scopes are refused, a bare `/` stays the workspace (omp de3ae67ff8)
 mkdir -p glc && for i in $(seq 1 205); do : > glc/f$i.txt; done

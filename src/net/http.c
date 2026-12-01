@@ -972,7 +972,154 @@ body_done:
     return RR_OK;
 }
 
+/* ---------- cookie jar across redirects ---------- */
+
+typedef struct {
+    char *name, *value, *domain; /* domain: host-only cookie's host, or a Domain attribute (lowercase, no leading dot) */
+    bool host_only;
+} jar_cookie_t;
+typedef VEC(jar_cookie_t) jar_t;
+
+static char *trim_n(const char *s, size_t n) {
+    while (n && isspace((unsigned char)*s)) s++, n--;
+    while (n && isspace((unsigned char)s[n - 1])) n--;
+    return xstrndup(s, n);
+}
+
+static void jar_free(jar_t *j) {
+    for (size_t i = 0; i < j->n; i++) {
+        free(j->v[i].name);
+        free(j->v[i].value);
+        free(j->v[i].domain);
+    }
+    vec_free(j);
+}
+
+/* the Set-Cookie headers of a response from `url` into the jar (name=value, Domain; expiry and paths ignored) */
+static void jar_take(jar_t *j, const char *url, const http_headers_t *h) {
+    url_t u;
+    if (url_parse(url, &u) != 0) return;
+    for (size_t i = 0; i < h->n; i++) {
+        if (strcasecmp(h->v[i].name, "Set-Cookie") != 0) continue;
+        const char *v = h->v[i].value;
+        size_t pair = strcspn(v, ";");
+        const char *eq = memchr(v, '=', pair);
+        if (!eq || eq == v) continue;
+        char *name = trim_n(v, (size_t)(eq - v));
+        char *value = trim_n(eq + 1, pair - (size_t)(eq + 1 - v));
+        char *domain = NULL;
+        bool expired = false;
+        for (const char *a = v + pair; *a;) {
+            a += *a == ';';
+            size_t al = strcspn(a, ";");
+            char *attr = trim_n(a, al);
+            if (!strncasecmp(attr, "domain=", 7)) {
+                const char *d = attr + 7;
+                while (*d == '.') d++;
+                if (*d) {
+                    free(domain);
+                    domain = str_lower(d);
+                }
+            } else if (!strncasecmp(attr, "max-age=", 8) && atoll(attr + 8) <= 0) {
+                expired = true;
+            }
+            free(attr);
+            a += al;
+        }
+        char *host = str_lower(u.host ? u.host : "");
+        /* a Domain the response's host does not belong to is refused */
+        if (domain) {
+            size_t hl = strlen(host), dl = strlen(domain);
+            if (!(hl == dl ? !strcmp(host, domain) : hl > dl && host[hl - dl - 1] == '.' && !strcmp(host + hl - dl, domain))) {
+                free(domain), free(host), free(name), free(value);
+                continue;
+            }
+        }
+        for (size_t k = 0; k < j->n; k++)
+            if (!strcmp(j->v[k].name, name) && !strcmp(j->v[k].domain, domain ? domain : host)) {
+                free(j->v[k].name);
+                free(j->v[k].value);
+                free(j->v[k].domain);
+                j->v[k] = j->v[--j->n];
+                break;
+            }
+        if (expired) {
+            free(domain), free(host), free(name), free(value);
+            continue;
+        }
+        jar_cookie_t c = {name, value, domain ? domain : host, domain == NULL};
+        if (domain) free(host);
+        vec_push(j, c);
+    }
+    url_free(&u);
+}
+
+/* the Cookie header for `url` (owned) or NULL */
+static char *jar_header(const jar_t *j, const char *url) {
+    url_t u;
+    if (!j->n || url_parse(url, &u) != 0) return NULL;
+    char *host = str_lower(u.host ? u.host : "");
+    sb_t b = SB_INIT;
+    size_t hl = strlen(host);
+    for (size_t i = 0; i < j->n; i++) {
+        const char *d = j->v[i].domain;
+        size_t dl = strlen(d);
+        bool ok = !strcmp(host, d) || (!j->v[i].host_only && hl > dl && host[hl - dl - 1] == '.' && !strcmp(host + hl - dl, d));
+        if (ok) sb_appendf(&b, "%s%s=%s", b.len ? "; " : "", j->v[i].name, j->v[i].value);
+    }
+    free(host);
+    url_free(&u);
+    return b.len ? sb_detach(&b) : (sb_free(&b), NULL);
+}
+
 int http_request(const http_req_t *req, http_resp_t *resp) {
+    if (req->cookies && req->max_redirects > 0) {
+        /* one hop at a time, the jar's cookies on each */
+        http_req_t hop = *req;
+        hop.cookies = false;
+        hop.max_redirects = 0;
+        jar_t jar = {0};
+        char *url = xstrdup(req->url);
+        const char *method = req->method;
+        for (int redirects = 0;; redirects++) {
+            http_headers_t h = {0};
+            for (size_t i = 0; req->headers && i < req->headers->n; i++)
+                if (strcasecmp(req->headers->v[i].name, "Cookie") != 0) http_headers_add(&h, req->headers->v[i].name, req->headers->v[i].value);
+            char *ck = jar_header(&jar, url);
+            if (ck) http_headers_add(&h, "Cookie", ck);
+            free(ck);
+            hop.url = url;
+            hop.headers = &h;
+            hop.method = method;
+            int rc = http_request(&hop, resp);
+            http_headers_free(&h);
+            if (rc != 0) {
+                free(url);
+                jar_free(&jar);
+                return rc;
+            }
+            jar_take(&jar, url, &resp->headers);
+            int st = resp->status;
+            const char *loc = http_headers_get(&resp->headers, "Location");
+            if (redirects < req->max_redirects && loc && (st == 301 || st == 302 || st == 303 || st == 307 || st == 308)) {
+                char *next = url_resolve(url, loc);
+                free(url);
+                url = next;
+                if (st == 303) {
+                    method = "GET";
+                    hop.body = NULL;
+                    hop.body_len = 0;
+                }
+                http_resp_free(resp);
+                memset(resp, 0, sizeof *resp);
+                continue;
+            }
+            free(resp->final_url);
+            resp->final_url = url;
+            jar_free(&jar);
+            return 0;
+        }
+    }
     http_global_init();
     memset(resp, 0, sizeof(*resp));
     char *url = xstrdup(req->url);
