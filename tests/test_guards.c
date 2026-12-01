@@ -326,6 +326,17 @@ int main(void) {
     CHECK(!guards_awaiting_user_answer("The type is `foo?: string`"));
     CHECK(!guards_awaiting_user_answer(""));
     CHECK(!guards_awaiting_user_answer("Finally, answer validation is complete."));
+    /* a recommendation closing a question round leaves the decision open (omp 87903f605d) */
+    CHECK(guards_awaiting_user_answer("Which approach?\n\nI recommend the second."));
+    CHECK(guards_awaiting_user_answer("❓ **Q1** - **Baseline**: Should the audit use each repo's current `miniprogram` "
+                                      "branch?\n\n➡️ Recommended: accept. This keeps the current implementation "
+                                      "separate from unmerged work."));
+    CHECK(guards_awaiting_user_answer("❓ **Q5** - **回滚**：是否保留旧接口？\n\n➡️ "
+                                      "保留。\n\n---\n\n❓ **Q6** - **上线文档**："
+                                      "是否按生产零停机、可灰度、可回滚编写？"
+                                      "\n\n➡️ 推荐接受。"));
+    CHECK(guards_awaiting_user_answer("❓ **Q2** - **Transport**: Which transport should the bridge use?\n\n- stdio\n- "
+                                      "HTTP\n\n➡️ stdio"));
 
     /* tool-call canonicalization drops the intent field and sorts keys */
     json_t *args = json_parse_str("{\"z\":1,\"i\":\"intent\",\"a\":{\"y\":[1,{\"c\":2,\"b\":3}],\"x\":\"s\"}}");

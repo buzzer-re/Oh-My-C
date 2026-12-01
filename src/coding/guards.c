@@ -414,7 +414,11 @@ static char *trim_own(char *s) {
 #define RE_PROMPT_LABEL "^(?:q(?:uestion)?|ask)\\s*\\d*\\s*[:.)-]\\s*"
 #define RE_WRAPPED_EMPHASIS "^(\\*\\*\\*|\\*\\*|\\*|___|__|_)([\\s\\S]+)\\1$"
 #define RE_OPTION_LINE "^(?:[-*+]|\\d+[.)])\\s+\\S"
-#define RE_RECOMMENDATION "^(?:i(?:'d| would)?\\s+recommend|(?:my\\s+)?recommendation)\\b"
+/* a recommendation hands the choice back rather than answering it: English/Chinese lead words, or the `➡️` that leads
+ * each recommended answer in the grilling skill's rounds */
+#define RE_RECOMMENDATION                                                                                              \
+    "^(?:\\x{27A1}\\x{FE0F}?|(?:i(?:'d| would)?\\s+recommend|(?:my\\s+)?recommendation)\\b|recommended\\s*[:\\x{FF1A}]|"         \
+    "\\x{6211}?(?:\\x{63A8}\\x{8350}|\\x{5EFA}\\x{8BAE}))"
 #define RE_CHOICE_CONFIRMATION "^(?:go|proceed|continue|stick)\\s+with\\b"
 #define RE_QUESTION_PROMPT                                                                                             \
     "^(?:what|which|when|where|why|how|who|whom|whose|do|does|did|can|could|would|will|should|is|are|am|may|shall)\\b"
@@ -592,8 +596,23 @@ bool guards_awaiting_user_answer(const char *raw) {
         goto done;
     }
     if (paras.n >= 2) {
+        /* a one-line closing note does not withdraw an instruction in the paragraph before it, and a recommendation
+         * leaves the choice open ("❓ Q1 - …?\n\n➡️ Recommended: accept.") */
         char *prev = str_trim(paras.v[paras.n - 2]);
-        bool cue = *prev && !strchr(lastp, '\n') && !rx_test(RE_OPTION_LINE, 0, lastp) && closing_ask(prev) == ASK_CUE;
+        bool cue = false;
+        if (*prev && !rx_test(RE_OPTION_LINE, 0, lastp)) {
+            int prev_ask = closing_ask(prev);
+            if (prev_ask == ASK_CUE && !strchr(lastp, '\n')) cue = true;
+            else if (prev_ask != ASK_NONE) {
+                size_t ol = strcspn(lastp, "\n");
+                if (ol && lastp[ol - 1] == '\r') ol--;
+                char *opening = xstrndup(lastp, ol);
+                pline_t c = prompt_line(opening);
+                cue = rx_test(RE_RECOMMENDATION, RX_ICASE, c.text);
+                free(c.text);
+                free(opening);
+            }
+        }
         free(prev);
         if (cue) {
             result = true;
