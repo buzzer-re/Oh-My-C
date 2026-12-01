@@ -402,6 +402,45 @@ static void test_model_segment(ui_t *u) {
     settings_set_global("statusLine.compactThinkingLevel", NULL);
 }
 
+/* display.toolActivity: concise draws each call as its recent-activity row (clock, status, tool, intent) packed
+ * against its concise neighbours, a failure's last error line after the summary; Ctrl+O (expand) opens the cards;
+ * hidden draws nothing; the toggle cycles detailed → concise → hidden (omp tool-block.tsx, block.ts paintConcise) */
+static void test_tool_activity(ui_t *u) {
+    u->chat = ui_transcript_new(false);
+    msgview_t *a = toolcard_start(u, "c1", "bash", json_parse_str("{\"command\":\"ls\",\"i\":\"Listing: the repo\"}"));
+    toolcard_result(u, a, "c1", json_parse_str("{\"content\":[{\"type\":\"text\",\"text\":\"a\\nb\"}],\"details\":{}}"), false, false);
+    msgview_t *b = toolcard_start(u, "c2", "grep", json_parse_str("{\"pattern\":\"foo\",\"path\":\"src\"}"));
+    toolcard_result(u, b, "c2", json_parse_str("{\"content\":[{\"type\":\"text\",\"text\":\"bad\\nregex parse error\"}]}"), false, true);
+    ui_set_tool_activity(u, TOOL_ACTIVITY_CONCISE);
+    strvec_t out = {0};
+    tui_component_render(&u->chat->base, 100, &out);
+    CHECK(out.n == 2, "concise: %zu rows (two packed rows)", out.n);
+    char *p0 = out.n > 0 ? tui_strip_ansi(out.v[0]) : xstrdup(""), *p1 = out.n > 1 ? tui_strip_ansi(out.v[1]) : xstrdup("");
+    char want0[96], want1[160];
+    snprintf(want0, sizeof want0, " %s bash Listing ", tui_sym("status.success"));
+    snprintf(want1, sizeof want1, " %s grep foo \xc2\xb7 src \xe2\x80\x94 regex parse error", tui_sym("status.error"));
+    CHECK(strlen(p0) > 8 && p0[2] == ':' && p0[5] == ':' && strstr(p0, want0), "concise row: %s", p0);
+    CHECK(strstr(p1, want1) != NULL, "concise error row: %s", p1);
+    free(p0), free(p1);
+    strvec_free(&out);
+    u->expand_tools = true; /* Ctrl+O opens the concise rows into their cards */
+    tui_component_invalidate(&u->chat->base);
+    tui_component_render(&u->chat->base, 100, &out);
+    CHECK(out.n > 4, "expanded concise draws the cards (%zu rows)", out.n);
+    strvec_free(&out);
+    ui_set_tool_activity(u, TOOL_ACTIVITY_HIDDEN);
+    tui_component_render(&u->chat->base, 100, &out);
+    CHECK(out.n == 0, "hidden: %zu rows", out.n);
+    strvec_free(&out);
+    ui_toggle_tool_activity(u);
+    CHECK(u->tool_activity == TOOL_ACTIVITY_DETAILED && str_eq(settings_str("display.toolActivity", NULL), "detailed"),
+          "toggle wraps to detailed");
+    ui_toggle_tool_activity(u);
+    CHECK(u->tool_activity == TOOL_ACTIVITY_CONCISE, "toggle: concise");
+    ui_set_tool_activity(u, TOOL_ACTIVITY_DETAILED);
+    settings_set_global("display.toolActivity", NULL);
+}
+
 int main(void) {
     char *dir = fs_mktempdir("omc-chrome");
     setenv("OMC_CODING_AGENT_DIR", dir, 1);
@@ -419,6 +458,7 @@ int main(void) {
     test_rebuild_drops_live_cards(u);
     test_goal_card(u);
     test_model_segment(u);
+    test_tool_activity(u);
     fs_rm_rf(dir);
     free(dir);
     if (failures) {

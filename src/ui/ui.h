@@ -42,7 +42,7 @@ typedef struct {
     size_t revealed;    /* assistant: smooth streaming reveal position (codepoints of visible text) */
     int reveal_timer;
     bool activity;      /* tool activity (cards, read groups, TTSR / todo notices, job rows): hidden by
-                         * display.hideToolActivity (omp ToolActivityComponent) */
+                         * display.toolActivity: hidden (omp ToolActivityComponent) */
     int64_t cache_miss; /* assistant: prompt tokens reprocessed after a cache invalidation (0 = no marker) */
     json_t *tool_images; /* assistant: {toolCallId: [image blocks]} of its grouped reads (setToolResultImages) */
     /* tool */
@@ -55,6 +55,13 @@ typedef struct {
     strvec_t cache;
     bool dirty;
 } msgview_t;
+
+/* display.toolActivity: full cards, one recent-activity row per call (Ctrl+O opens the cards), or none */
+enum { TOOL_ACTIVITY_DETAILED, TOOL_ACTIVITY_CONCISE, TOOL_ACTIVITY_HIDDEN };
+int ui_tool_activity_mode(const char *name); /* "detailed" | "concise" | "hidden" (else detailed) */
+/* a tool call's concise row (agenthub.c, the hub inspector's recent-activity format); `error`: a failed call's text */
+enum { UI_ACT_PENDING = 1, UI_ACT_SUCCESS, UI_ACT_ERROR, UI_ACT_ABORTED };
+char *ui_concise_activity_row(const char *tool, const json_t *args, int64_t ts, int status, const char *error, int width);
 
 typedef struct ui ui_t;
 extern ui_t *g_ui; /* the running interactive UI (one per process) */
@@ -85,7 +92,7 @@ struct ui {
     bool wt_hook_row; /* the working row shows /wt's "Running post-checkout hook…": a turn starting takes it over */
     bool expand_tools;
     bool hide_thinking;
-    bool hide_tool_activity;  /* display.hideToolActivity (app.tools.toggleVisibility) */
+    int tool_activity;        /* display.toolActivity: TOOL_ACTIVITY_* (app.tools.toggleVisibility cycles it) */
     tokrate_t tokrate;        /* generation tok/s of the main session (composer.tokenRate) */
     char *hover_id;           /* tui.mouse: agent whose HUD rows carry the hover band */
     int64_t last_ctrl_c;      /* app.clear double-press window (500 ms) */
@@ -207,7 +214,7 @@ void add_view(ui_t *u, msgview_t *v);
 /* "info" -> dim status line (consecutive ones update in place), "warning" -> "Warning: …",
  * "error" -> "Error: …"; "Injecting rule: …" becomes a TTSR notice, "Retrying (n/m) in Ns…" the retry row */
 void add_notice(ui_t *u, const char *level, const char *text);
-void add_activity_warning(ui_t *u, const char *text); /* a warning hidden with tool activity (display.hideToolActivity) */
+void add_activity_warning(ui_t *u, const char *text); /* a warning hidden with tool activity (display.toolActivity) */
 void ui_open_in_browser(const char *url_or_path); /* openPath: xdg-open/open, detached; OMC_NO_BROWSER skips */
 /* chrome/segment-track.ts renderSegmentTrack (modelhub.c); owned */
 char *ui_segment_track(const char *const *labels, size_t n, int active);
@@ -255,7 +262,7 @@ bool ui_inline_images(void); /* terminal.showImages and an image protocol: image
 void ui_image_rows(const char *b64, const char *mime, const char *key, int width, strvec_t *out);
 /* a grouped read's result images: shown by the assistant message that issued the call */
 void ui_read_images(ui_t *u, const char *tool_call_id, const json_t *content);
-void ui_set_tool_activity_hidden(ui_t *u, bool hidden); /* display.hideToolActivity changed */
+void ui_set_tool_activity(ui_t *u, int mode);             /* display.toolActivity changed */
 /* replay transcript entries (message / custom_message, one path) into `dest`, a container apart from the
  * live transcript (rewind selector replica); ends[i] receives dest's child count after entries[i] */
 void ui_chat_replay_into(ui_t *u, tui_container_t *dest, const json_t *entries, size_t *ends);
@@ -266,6 +273,7 @@ msgview_t *toolcard_group_swap(msgview_t *group);
 
 /* toolcards.c - tool cards (MV_TOOL views keep their card state in `msg`) */
 void render_tool(msgview_t *v, int width, strvec_t *out);
+bool toolcard_concise(const msgview_t *v); /* drawn as its concise row (display.toolActivity: concise) */
 char *args_summary(const char *tool, const json_t *args);
 /* tool_execution_start: creates the card (or joins the current read group); takes `args`. */
 msgview_t *toolcard_start(ui_t *u, const char *id, const char *name, json_t *args);

@@ -3552,7 +3552,7 @@ static bool key_hook(tui_t *t, const tui_key_t *k, void *ud) {
         return true;
     }
     if (tui_kb(k, "app.tools.expand")) {
-        if (u->hide_tool_activity) { /* toggleToolOutputExpansion while tool activity is hidden */
+        if (u->tool_activity == TOOL_ACTIVITY_HIDDEN) { /* toggleToolOutputExpansion while tool activity is hidden */
             char *key = ui_editor_key("app.tools.toggleVisibility");
             char *hint = *key ? xasprintf("%s or /settings", key) : xstrdup("/settings");
             char *msg = xasprintf("Tool activity is hidden \xe2\x80\x94 show it with %s before expanding", hint);
@@ -3797,7 +3797,7 @@ int run_interactive_mode(app_t *a, const char *initial) {
     g_ui = &u;
     u.app = a;
     u.hide_thinking = settings_bool("hideThinkingBlock", false);
-    u.hide_tool_activity = settings_bool("display.hideToolActivity", false);
+    u.tool_activity = ui_tool_activity_mode(settings_str("display.toolActivity", "detailed"));
     tokrate_init(&u.tokrate);
     tui_set_tight(settings_bool("tui.tight", false));
     tui_md_set_colorful(settings_bool("tui.colorfulMarkdown", true));

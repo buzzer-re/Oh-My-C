@@ -1765,7 +1765,7 @@ static void apply_change(settings_view_t *v, const char *path) {
         app_set_thinking_level(u->app, get_str(path, "high"));
     }
     if (!strcmp(path, "hideThinkingBlock")) u->hide_thinking = get_bool(path, false);
-    if (!strcmp(path, "display.hideToolActivity")) ui_set_tool_activity_hidden(u, get_bool(path, false));
+    if (!strcmp(path, "display.toolActivity")) ui_set_tool_activity(u, ui_tool_activity_mode(get_str(path, "detailed")));
     if (!strcmp(path, "tui.hyperlinks")) tui_hyperlinks_apply_setting(get_str(path, "auto"));
     if (!strcmp(path, "tui.mouse")) {
         tui_term_set_mouse_capture(tui_term(u->tui), get_bool(path, false));

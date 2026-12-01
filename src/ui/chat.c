@@ -84,10 +84,11 @@ static bool plain_blank(const char *s) {
 }
 
 static int mv_unsettled_from(tui_component_t *c, const strvec_t *rows, size_t a, size_t b);
+static bool mv_compact(tui_component_t *c);
 
 static void transcript_render(tui_component_t *cp, int width, strvec_t *out) {
     transcript_t *t = (transcript_t *)cp;
-    bool any = false;
+    bool any = false, prev_compact = false;
     for (size_t i = 0; i < t->c.children.n; i++) {
         tui_component_t *ch = t->c.children.v[i];
         if (ch->hidden) continue;
@@ -97,7 +98,10 @@ static void transcript_render(tui_component_t *cp, int width, strvec_t *out) {
         while (a < b && plain_blank(rows.v[a])) a++;
         while (b > a && plain_blank(rows.v[b - 1])) b--;
         if (a < b) {
-            if (any || t->lead_gap) strvec_push(out, "");
+            /* compact blocks (concise tool rows) pack against compact neighbours (TranscriptContainer gapBetween) */
+            bool compact = mv_compact(ch);
+            if ((any && !(compact && prev_compact)) || (!any && t->lead_gap)) strvec_push(out, "");
+            prev_compact = compact;
             /* a block that can still change stays out of native scrollback (omp: unfinalized blocks
              * never retire into history) */
             int unsettled = mv_unsettled_from(ch, &rows, a, b);
@@ -734,7 +738,7 @@ void ui_read_images(ui_t *u, const char *id, const json_t *content) {
 /* #renderToolImages: a spacer, then each grouped read's images (text placeholders without a protocol) */
 static void tool_image_rows(msgview_t *v, int width, strvec_t *o) {
     if (!v->tool_images || !json_len(v->tool_images) || !settings_bool("terminal.showImages", true)) return;
-    if (g_ui && g_ui->hide_tool_activity) return; /* setToolResultImagesVisible(false) */
+    if (g_ui && g_ui->tool_activity == TOOL_ACTIVITY_HIDDEN) return; /* setToolResultImagesVisible(false) */
     strvec_push(o, "");
     const char *id;
     json_t *arr;
@@ -1235,7 +1239,7 @@ msgview_t *ui_parent_irc_view(const json_t *m) {
 
 static void mv_render(tui_component_t *c, int width, strvec_t *out) {
     msgview_t *v = (msgview_t *)c;
-    if (v->activity && g_ui && g_ui->hide_tool_activity) return; /* ToolActivityComponent hidden: no rows */
+    if (v->activity && g_ui && g_ui->tool_activity == TOOL_ACTIVITY_HIDDEN) return; /* ToolActivityComponent hidden: no rows */
     bool animated = v->kind == MV_ASSISTANT && v->streaming && g_ui && g_ui->hide_thinking;
     if (!v->dirty && v->cache_w == width && !animated) {
         for (size_t i = 0; i < v->cache.n; i++) strvec_push(out, v->cache.v[i]);
@@ -1295,6 +1299,8 @@ static int mv_unsettled_from(tui_component_t *c, const strvec_t *rows, size_t a,
     return 0;
 }
 
+static bool mv_compact(tui_component_t *c) { return c->vt == &MV_VT && toolcard_concise((msgview_t *)c); }
+
 msgview_t *mv_new(mv_kind_t k) {
     msgview_t *v = xcalloc(1, sizeof(*v));
     tui_component_init(&v->base, &MV_VT);
@@ -1309,20 +1315,33 @@ void add_view(ui_t *u, msgview_t *v) {
     tui_request_render(u->tui);
 }
 
-/* display.hideToolActivity: tool activity blocks stay mounted and render no rows while hidden; showing them
- * again collapses tool output (toggleToolActivityVisibility). The change applies to scrollback too. */
-void ui_set_tool_activity_hidden(ui_t *u, bool hidden) {
-    u->hide_tool_activity = hidden;
-    if (!hidden) u->expand_tools = false;
+static const char *const TOOL_ACTIVITY_NAMES[] = {"detailed", "concise", "hidden"};
+
+int ui_tool_activity_mode(const char *name) {
+    for (int i = 0; i < 3; i++)
+        if (str_eq(name, TOOL_ACTIVITY_NAMES[i])) return i;
+    return TOOL_ACTIVITY_DETAILED;
+}
+
+/* display.toolActivity: hidden activity blocks stay mounted and render no rows; concise tool calls draw their
+ * recent-activity row. A new mode starts folded (Ctrl+O left on would draw every concise row as its full card), and
+ * the change applies to scrollback too (omp replays history). */
+void ui_set_tool_activity(ui_t *u, int mode) {
+    if (mode < TOOL_ACTIVITY_DETAILED || mode > TOOL_ACTIVITY_HIDDEN) mode = TOOL_ACTIVITY_DETAILED;
+    u->tool_activity = mode;
+    u->expand_tools = false;
     for (size_t i = 0; i < tui_container_count(u->chat); i++) tui_component_invalidate(u->chat->children.v[i]);
     tui_request_full_render(u->tui);
 }
 
+/* app.tools.toggleVisibility (cycleToolActivity): detailed → concise → hidden → detailed */
 void ui_toggle_tool_activity(ui_t *u) {
-    bool hidden = !u->hide_tool_activity;
-    settings_set_global("display.hideToolActivity", json_bool(hidden));
-    ui_set_tool_activity_hidden(u, hidden);
-    add_notice(u, "info", hidden ? "Tool activity: hidden" : "Tool activity: visible");
+    int next = (u->tool_activity + 1) % 3;
+    settings_set_global("display.toolActivity", json_str(TOOL_ACTIVITY_NAMES[next]));
+    ui_set_tool_activity(u, next);
+    char *msg = xasprintf("Tool activity: %s", TOOL_ACTIVITY_NAMES[next]);
+    add_notice(u, "info", msg);
+    free(msg);
 }
 
 static msgview_t *last_view(ui_t *u) {
@@ -1572,7 +1591,7 @@ void add_notice(ui_t *u, const char *level, const char *text) {
     add_view(u, v);
 }
 
-/* showWarning(…, {hideWithToolActivity: true}): a warning display.hideToolActivity hides with the tool cards */
+/* showWarning(…, {hideWithToolActivity: true}): a warning hidden tool activity hides with the tool cards */
 void add_activity_warning(ui_t *u, const char *text) {
     msgview_t *v = mv_new(MV_NOTICE);
     v->level = "warning";

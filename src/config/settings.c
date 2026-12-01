@@ -53,6 +53,26 @@ static char *g_cwd;
 extern json_t *yaml_parse_file_json(const char *path, char **err) __attribute__((weak));
 extern char *yaml_dump(const json_t *j) __attribute__((weak));
 
+/* #migrateRawSettings: display.hideToolActivity (boolean) -> display.toolActivity (detailed | concise | hidden): true hid
+ * tool calls, false drew full cards. Nested values win over quoted-dotted ones; an explicit new mode wins over both. */
+static void migrate_raw(json_t *raw) {
+    json_t *display = json_get(raw, "display");
+    if (!json_is_obj(display)) display = NULL;
+    const json_t *nested = display ? json_get(display, "hideToolActivity") : NULL;
+    const json_t *dotted = json_get(raw, "display.hideToolActivity");
+    int legacy = json_is_bool(nested) ? json_get_bool(display, "hideToolActivity", false)
+                 : json_is_bool(dotted) ? json_get_bool(raw, "display.hideToolActivity", false)
+                                        : -1;
+    if (display) json_del(display, "hideToolActivity");
+    json_del(raw, "display.hideToolActivity");
+    if (legacy < 0 || (display && json_get(display, "toolActivity")) || json_get(raw, "display.toolActivity")) return;
+    if (!display) {
+        display = json_obj();
+        json_set(raw, "display", display);
+    }
+    json_set_str(display, "toolActivity", legacy ? "hidden" : "detailed");
+}
+
 static json_t *load_file(const char *path) {
     if (!fs_is_file(path)) return NULL;
     json_t *j = NULL;
@@ -73,6 +93,7 @@ static json_t *load_file(const char *path) {
         json_free(j);
         j = NULL;
     }
+    if (j) migrate_raw(j);
     return j;
 }
 

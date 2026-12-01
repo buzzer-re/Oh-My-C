@@ -56,6 +56,10 @@ static json_t *state_of(msgview_t *v) {
     return v->msg;
 }
 
+/* the wall-clock ms the model made the call (a concise row's clock): its message's timestamp on a rebuild */
+static int64_t g_replay_ts;
+static int64_t call_ts(void) { return g_replaying && g_replay_ts > 0 ? g_replay_ts : now_ms(); }
+
 char *args_summary(const char *tool, const json_t *args) {
     const char *keys[] = {"path", "command", "pattern", "query", "url", "op", "input"};
     for (size_t i = 0; i < ARRAY_LEN(keys); i++) {
@@ -109,21 +113,24 @@ static bool stream_spinning(msgview_t *v) {
 
 static void tick(void *ud) {
     UNUSED(ud);
-    bool any = false;
+    bool any = false, clocked = false;
     for (size_t i = 0; i < g_live.n;) {
         msgview_t *v = g_live.v[i];
-        /* a body-streaming card only ticks for its header spinner, which stops with the args */
-        bool settled = streams_body(v->tool_name) && !tc_wants_tick(v->tool_name) && !stream_spinning(v);
+        /* a body-streaming card only ticks for its header spinner, which stops with the args; a concise row's
+         * elapsed seconds tick until the call returns */
+        bool concise = toolcard_concise(v);
+        bool settled = !concise && streams_body(v->tool_name) && !tc_wants_tick(v->tool_name) && !stream_spinning(v);
         if (!view_attached(v) || v->done || settled) {
             g_live.v[i] = g_live.v[--g_live.n];
             continue;
         }
         v->dirty = true;
         any = true;
+        clocked |= concise;
         i++;
     }
     /* a tick under a static spinner paints frame 0: nothing to repaint */
-    if (any && tui_spinner_animated()) tui_request_render(g_ui->tui);
+    if (any && (clocked || tui_spinner_animated())) tui_request_render(g_ui->tui);
     if (!g_live.n && g_timer) {
         tui_remove_timer(g_ui->tui, g_timer);
         g_timer = 0;
@@ -185,6 +192,7 @@ void toolcard_preview(ui_t *u, const char *id, const char *name, const json_t *a
     v->tool_id = xstrdup(id);
     v->args = args ? json_clone(args) : json_obj();
     json_set_bool(state_of(v), "partial", true);
+    json_set_int(state_of(v), "calledAt", call_ts());
     add_view(u, v);
     hmap_put(&g_preview, id, v);
     strvec_push(&g_stream_ids, id);
@@ -247,7 +255,7 @@ msgview_t *toolcard_start(ui_t *u, const char *id, const char *name, json_t *arg
             pv->args = args;
             json_set_int(state_of(pv), "startMs", mono_ms());
             pv->dirty = true;
-            if (tc_wants_tick(name)) live_add(pv);
+            if (tc_wants_tick(name) || toolcard_concise(pv)) live_add(pv);
             if (str_eq(name, "task") && !g_replaying) hmap_put(&g_bg, id, pv);
             return pv;
         }
@@ -258,6 +266,7 @@ msgview_t *toolcard_start(ui_t *u, const char *id, const char *name, json_t *arg
             json_t *e = json_obj();
             json_set_str(e, "id", id);
             json_set(e, "args", args);
+            json_set_int(e, "calledAt", call_ts());
             json_push(grp, e);
             g_read_group->done = false;
             g_read_group->dirty = true;
@@ -272,6 +281,7 @@ msgview_t *toolcard_start(ui_t *u, const char *id, const char *name, json_t *arg
         json_t *e = json_obj();
         json_set_str(e, "id", id);
         json_set(e, "args", args);
+        json_set_int(e, "calledAt", call_ts());
         json_push(grp, e);
         json_set(st, "group", grp);
         add_view(u, v);
@@ -285,8 +295,10 @@ msgview_t *toolcard_start(ui_t *u, const char *id, const char *name, json_t *arg
     v->args = args;
     json_set_int(state_of(v), "startMs", mono_ms());
     json_set_bool(state_of(v), "partial", true);
+    json_set_int(state_of(v), "calledAt", call_ts());
+    if (g_replaying) json_set_bool(state_of(v), "replayed", true);
     add_view(u, v);
-    if (tc_wants_tick(name)) live_add(v);
+    if (tc_wants_tick(name) || (!g_replaying && toolcard_concise(v))) live_add(v);
     if (str_eq(name, "task") && id && !g_replaying) hmap_put(&g_bg, id, v);
     return v;
 }
@@ -413,9 +425,53 @@ static void fill_call(tc_call_t *c, const char *name, const json_t *args, const 
     c->show_images = ui_inline_images();
 }
 
+/* display.toolActivity: concise (and not unfolded with Ctrl+O): each call is its recent-activity row */
+bool toolcard_concise(const msgview_t *v) {
+    return v->kind == MV_TOOL && g_ui && g_ui->tool_activity == TOOL_ACTIVITY_CONCISE && !g_ui->expand_tools;
+}
+
+static void concise_rows(msgview_t *v, int width, strvec_t *out) {
+    json_t *st = state_of(v);
+    json_t *grp = json_get_arr(st, "group");
+    if (grp) { /* each read its own row, no elapsed time (read-group.ts presented.activityLine) */
+        const json_t *e;
+        json_arr_foreach(grp, i, e) {
+            bool done = json_get_bool(e, "done", false), err = json_get_bool(e, "isError", false);
+            char *etext = err ? tc_text_of(json_get_arr(json_get_obj(e, "result"), "content")) : NULL;
+            strvec_push_own(out, ui_concise_activity_row("read", json_get(e, "args"), json_get_int(e, "calledAt", now_ms()),
+                                                         !done ? UI_ACT_PENDING : err ? UI_ACT_ERROR : UI_ACT_SUCCESS, etext,
+                                                         width));
+            free(etext);
+        }
+        return;
+    }
+    bool err = v->done && v->is_error;
+    const json_t *result = json_get_obj(st, "result");
+    char *etext = err && result ? tc_text_of(json_get_arr(result, "content")) : err && v->output ? xstrdup(v->output) : NULL;
+    /* paintConcise: how long the call has run (whole seconds, ticking) or ran, when the transcript saw it run */
+    char *tail = NULL;
+    int64_t start = json_get_int(st, "startMs", 0);
+    if (start && !json_get_bool(st, "replayed", false)) {
+        if (!v->done) tail = xasprintf("%llds", (long long)MAX(0, (mono_ms() - start) / 1000));
+        else if (json_get_int(st, "endMs", 0)) tail = tc_format_duration(json_get_int(st, "endMs", 0) - start);
+    }
+    char *tl = tail ? xasprintf(" %s", tail) : xstrdup("");
+    char *td = *tl ? tc_fg(TUI_TC_DIM, tl) : xstrdup("");
+    char *row = ui_concise_activity_row(v->tool_name, v->args, json_get_int(st, "calledAt", now_ms()),
+                                        !v->done ? UI_ACT_PENDING : err ? UI_ACT_ERROR : UI_ACT_SUCCESS, etext,
+                                        MAX(1, width - tui_visible_width(tl)));
+    char *joined = xasprintf("%s%s", row, td);
+    strvec_push_own(out, tui_truncate_to_width(joined, width, NULL));
+    free(joined), free(row), free(td), free(tl), free(tail), free(etext);
+}
+
 void render_tool(msgview_t *v, int width, strvec_t *out) {
     json_t *st = state_of(v);
     json_t *grp = json_get_arr(st, "group");
+    if (toolcard_concise(v)) {
+        concise_rows(v, width, out);
+        return;
+    }
     if (grp) {
         size_t n = json_len(grp);
         tc_call_t *calls = xcalloc(n ? n : 1, sizeof(tc_call_t));
@@ -501,6 +557,7 @@ static void replay_msg(ui_t *u, const json_t *msg) {
     }
     if (str_eq(role, "assistant")) {
         toolcard_note_message(u, msg, true);
+        g_replay_ts = json_d2i(json_get_num(msg, "timestamp", 0));
         json_t *blk;
         json_arr_foreach(json_get_arr(msg, "content"), i, blk) {
             if (!str_eq(json_get_str(blk, "type"), "toolCall")) continue;
