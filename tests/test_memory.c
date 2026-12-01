@@ -296,6 +296,27 @@ static void test_managed_skills(const char *agent) {
     CHECK(autolearn_write_skill("create", "demo", "d", "b", NULL, &err) != 0 && has(err, "already exists"));
     free(err);
     CHECK(autolearn_write_skill("update", "demo", "New", "Body2", NULL, &err) == 0);
+    /* provenance (omp 464e873354): the writing tool, created/updated dates, sessions and projects; an update keeps the
+     * created date and moves the writer's session to the recent end */
+    {
+        char *pp = NULL;
+        CHECK(autolearn_write_skill_ex("create", "prov", "D", "B", "manage_skill", "s1", "/p1", &pp, &err) == 0);
+        char *pt = pp ? fs_read(pp, NULL) : NULL;
+        CHECK(pt && strstr(pt, "x-omp-provenance:\n  generator: manage_skill\n  created: ") &&
+              strstr(pt, "\n  sessions:\n    - s1\n  projects:\n    - /p1\n---\n"));
+        char *created = pt ? strstr(pt, "created: ") : NULL;
+        char cdate[32] = "";
+        if (created) snprintf(cdate, sizeof cdate, "%.24s", created + 9);
+        free(pt);
+        CHECK(autolearn_write_skill_ex("update", "prov", "D2", "B2", "learn", "s2", "/p1", NULL, &err) == 0);
+        pt = pp ? fs_read(pp, NULL) : NULL;
+        char *want = xasprintf("  generator: learn\n  created: %s", cdate);
+        CHECK(pt && *cdate && strstr(pt, want) && strstr(pt, "  sessions:\n    - s1\n    - s2\n  projects:\n    - /p1\n"));
+        if (pt && !strstr(pt, "- s2")) fprintf(stderr, "%s\n", pt);
+        free(want);
+        free(pt);
+        free(pp);
+    }
     CHECK(autolearn_write_skill("create", "empty", "\x01", "b", NULL, &err) != 0 && has(err, "non-empty description"));
     free(err);
     /* refuse a hard-linked SKILL.md */

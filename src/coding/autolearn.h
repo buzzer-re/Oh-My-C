@@ -19,6 +19,10 @@ bool autolearn_valid_skill_name(const char *name);
 /* create|update a managed SKILL.md; 0 (and *path owned) or -1 with *err (owned) */
 int autolearn_write_skill(const char *action, const char *name, const char *description, const char *body, char **path,
                           char **err);
+/* the same, stamping `x-omp-provenance` (omp 464e873354): the writing tool ("manage_skill" | "learn"), created/updated
+ * ISO dates and the contributing sessions and projects (most recent last, 20 kept); generator NULL: none */
+int autolearn_write_skill_ex(const char *action, const char *name, const char *description, const char *body,
+                             const char *generator, const char *session_id, const char *project, char **path, char **err);
 int autolearn_delete_skill(const char *name, char **err);
 
 /* register `manage_skill` / `learn` per autolearn.enabled + memory.backend + session depth (tools/index.ts) */

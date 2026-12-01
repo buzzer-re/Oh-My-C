@@ -71,12 +71,89 @@ static int assert_root_safe(char **err) {
     return rc;
 }
 
-static char *skill_frontmatter(const char *name, const char *description) {
+/* MANAGED_SKILL_PROVENANCE_KEY (omp 464e873354): where a managed skill came from; never rendered into a prompt */
+#define PROVENANCE_KEY "x-omp-provenance"
+#define MAX_PROVENANCE_ENTRIES 20
+
+/* provenanceString: single-line, control-free */
+static char *prov_string(const json_t *v) {
+    if (!json_is_str(v)) return xstrdup("");
+    sb_t b = SB_INIT;
+    for (const char *p = json_sv(v); *p; p++)
+        if ((unsigned char)*p >= 0x20 && *p != 0x7f) sb_putc(&b, *p);
+    char *t = str_trim(sb_cstr(&b));
+    sb_free(&b);
+    return t;
+}
+
+/* readManagedSkillProvenance: the stored block, NULL when absent or unusable */
+static json_t *read_provenance(const json_t *fm) {
+    const json_t *r = json_get_obj(fm, PROVENANCE_KEY);
+    const char *gen = json_get_str(r, "generator");
+    char *updated = r ? prov_string(json_get(r, "updated")) : NULL;
+    if (!r || !(str_eq(gen, "manage_skill") || str_eq(gen, "learn")) || !*updated) {
+        free(updated);
+        return NULL;
+    }
+    json_t *o = json_obj();
+    json_set_str(o, "generator", gen);
+    char *created = prov_string(json_get(r, "created"));
+    if (*created) json_set_str(o, "created", created);
+    free(created);
+    json_set_str(o, "updated", updated);
+    free(updated);
+    static const char *const lists[] = {"sessions", "projects"};
+    for (size_t l = 0; l < 2; l++) {
+        json_t *a = json_arr();
+        const json_t *e;
+        json_arr_foreach(json_get_arr(r, lists[l]), i, e) {
+            char *t = prov_string(e);
+            if (*t) json_push_str(a, t);
+            free(t);
+        }
+        json_set(o, lists[l], a);
+    }
+    return o;
+}
+
+/* appendRecent: `value` moved to the most recent end, at most MAX_PROVENANCE_ENTRIES kept */
+static json_t *append_recent(const json_t *list, const char *value) {
+    json_t *n = json_arr();
+    const json_t *e;
+    json_arr_foreach(list, i, e) if (json_is_str(e) && !str_eq(json_sv(e), value)) json_push_str(n, json_sv(e));
+    if (value && *value) json_push_str(n, value);
+    while (json_len(n) > MAX_PROVENANCE_ENTRIES) json_free(json_arr_remove(n, 0));
+    return n;
+}
+
+/* nextProvenance: `created` survives updates; the writer's session and project move to the recent end */
+static json_t *next_provenance(const char *action, const json_t *prior, const char *generator, const char *session_id,
+                               const char *project) {
+    char now[64];
+    time_t t = time(NULL);
+    struct tm tmv;
+    gmtime_r(&t, &tmv);
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    snprintf(now, sizeof now, "%04d-%02d-%02dT%02d:%02d:%02d.%03dZ", tmv.tm_year + 1900, tmv.tm_mon + 1, tmv.tm_mday, tmv.tm_hour,
+             tmv.tm_min, tmv.tm_sec, (int)(ts.tv_nsec / 1000000));
+    json_t *o = json_obj();
+    json_set_str(o, "generator", generator);
+    const char *created = str_eq(action, "create") ? now : json_get_str(prior, "created");
+    if (created) json_set_str(o, "created", created);
+    json_set_str(o, "updated", now);
+    json_set(o, "sessions", append_recent(json_get_arr(prior, "sessions"), session_id));
+    json_set(o, "projects", append_recent(json_get_arr(prior, "projects"), project));
+    return o;
+}
+
+static char *skill_frontmatter_ex(const char *name, const char *description, const json_t *provenance) {
     json_t *o = json_obj();
     json_set_str(o, "name", name);
     char *d = memory_neutralize(description);
     json_set_str(o, "description", d);
     free(d);
+    if (provenance) json_set(o, PROVENANCE_KEY, json_clone(provenance));
     char *y = yaml_dump(o);
     json_free(o);
     size_t n = strlen(y);
@@ -88,6 +165,11 @@ static char *skill_frontmatter(const char *name, const char *description) {
 
 int autolearn_write_skill(const char *action, const char *raw_name, const char *raw_desc, const char *raw_body,
                           char **out_path, char **err) {
+    return autolearn_write_skill_ex(action, raw_name, raw_desc, raw_body, NULL, NULL, NULL, out_path, err);
+}
+
+int autolearn_write_skill_ex(const char *action, const char *raw_name, const char *raw_desc, const char *raw_body,
+                             const char *generator, const char *session_id, const char *project, char **out_path, char **err) {
     *err = NULL;
     if (out_path) *out_path = NULL;
     char *name = autolearn_sanitize_skill_name(raw_name, err);
@@ -104,7 +186,10 @@ int autolearn_write_skill(const char *action, const char *raw_name, const char *
         *err = xasprintf("Managed skill \"%s\" needs a non-empty body.", name);
         goto out;
     }
-    char *fm = skill_frontmatter(name, desc);
+    /* fail an oversized write before touching the filesystem; an update re-renders once the stored provenance is known */
+    json_t *prov = generator ? next_provenance(action, NULL, generator, session_id, project) : NULL;
+    char *fm = skill_frontmatter_ex(name, desc, prov);
+    json_free(prov);
     content = xasprintf("%s\n%s\n", fm, body);
     free(fm);
     size_t bytes = strlen(content);
@@ -170,6 +255,27 @@ int autolearn_write_skill(const char *action, const char *raw_name, const char *
         close(fd);
         *err = xasprintf("Managed skill \"%s\" SKILL.md is not a regular file; refusing to overwrite it.", name);
         goto unlock;
+    }
+    if (generator) { /* carry the stored provenance forward: created date, contributing sessions and projects */
+        size_t cur_len = 0;
+        char *cur = fs_read(file, &cur_len);
+        json_t *fmj = cur ? yaml_frontmatter(cur, cur_len, NULL, NULL) : NULL;
+        json_t *prior = read_provenance(fmj);
+        json_t *np = next_provenance(action, prior, generator, session_id, project);
+        char *fm2 = skill_frontmatter_ex(name, desc, np);
+        free(content);
+        content = xasprintf("%s\n%s\n", fm2, body);
+        bytes = strlen(content);
+        free(fm2);
+        json_free(np);
+        json_free(prior);
+        json_free(fmj);
+        free(cur);
+        if (bytes > MAX_MANAGED_SKILL_BYTES) {
+            close(fd);
+            *err = xasprintf("Managed skill is %zu bytes; the limit is %d. Trim the body or description.", bytes, MAX_MANAGED_SKILL_BYTES);
+            goto unlock;
+        }
     }
     if (ftruncate(fd, 0) != 0 || write(fd, content, bytes) != (ssize_t)bytes) {
         close(fd);
@@ -446,8 +552,9 @@ static int learn_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args
         }
         free(safe);
         char *err = NULL;
-        if (autolearn_write_skill(action ? action : "create", sname, json_get_str(skill, "description"),
-                                  json_get_str(skill, "body"), NULL, &err) != 0) {
+        if (autolearn_write_skill_ex(action ? action : "create", sname, json_get_str(skill, "description"),
+                                     json_get_str(skill, "body"), "learn", a->agent ? a->agent->session_id : NULL, a->cwd, NULL,
+                                     &err) != 0) {
             tool_result_error(out, "%s, but the managed skill could not be written: %s", memory_message, err);
             free(err);
             return 0;
@@ -505,7 +612,8 @@ static int manage_skill_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_
     }
     free(safe);
     char *path = NULL;
-    if (autolearn_write_skill(action, name, desc, body, &path, &err) != 0) {
+    if (autolearn_write_skill_ex(action, name, desc, body, "manage_skill", a->agent ? a->agent->session_id : NULL, a->cwd, &path,
+                                 &err) != 0) {
         tool_result_error(out, "%s", err);
         free(err);
         return 0;
