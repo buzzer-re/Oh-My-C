@@ -186,7 +186,8 @@ instead lets the run in flight finish.
 On start the endpoint emits `{"type":"ready","protocolVersion":1,"supportedProtocolVersions":[1,2],
 "maxFrameBytes":1048576,"maxReassembledFrameBytes":67108864,"supportsBashExcludeFromContext":true}` (`bash`
 takes `excludeFromContext: true` to keep a run out of model context, like `!!`; a non-boolean is rejected), then `advisor_cost_changed` and
-`available_commands_update`. **Commands** carry `{"type": "<command>", "id"?: "..."}` and get exactly one
+`available_commands_update`. A stdin record (one line) over `maxReassembledFrameBytes` is refused as a `parse`
+error once it passes the cap and skipped through its newline; one that is not UTF-8 is refused and dropped. **Commands** carry `{"type": "<command>", "id"?: "..."}` and get exactly one
 response (`code` is a machine-readable reason on some errors):
 
 ```json

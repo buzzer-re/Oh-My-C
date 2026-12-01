@@ -4389,6 +4389,20 @@ void rpc_detach(rpc_t *r) {
     free(r);
 }
 
+/* readRpcInputFrames' parseRecord: a record that is not UTF-8 is reported and dropped, never repaired */
+static void rpc_record(rpc_t *r, const sb_t *line) {
+    const char *d = line->len ? line->s : "";
+    if (!utf8_valid(d, line->len)) {
+        respond(r, NULL, "parse", false, NULL, "Failed to parse command: line is not valid UTF-8");
+        return;
+    }
+    if (memchr(d, 0, line->len)) { /* valid UTF-8, but no JSON text holds a raw NUL */
+        respond(r, NULL, "parse", false, NULL, "Failed to parse command: JSON Parse error: Unexpected input");
+        return;
+    }
+    rpc_handle_line(r, sb_cstr((sb_t *)line));
+}
+
 int run_rpc_mode(app_t *a) {
     /* postmortem: a termination signal records each live session's exit and ends the process (no teardown runs) */
     postmortem_install(NULL, NULL, false);
@@ -4396,6 +4410,9 @@ int run_rpc_mode(app_t *a) {
     rpc_t *r = rpc_attach(a, NULL, NULL);
     sb_t line = SB_INIT;
     char buf[65536];
+    /* a record over the protocol ceiling is reported once it passes the cap and its bytes are skipped through its
+     * newline, so the buffer never holds more than the cap (omp e07ee033a9, efbdaef3b3) */
+    bool overflowed = false;
     for (;;) {
         /* wake now and then: an output failure on another thread ends the session */
         struct pollfd pfd = {.fd = 0, .events = POLLIN};
@@ -4407,11 +4424,19 @@ int run_rpc_mode(app_t *a) {
         if (n <= 0) break;
         for (ssize_t i = 0; i < n; i++) {
             if (buf[i] != '\n') {
+                if (overflowed) continue;
+                if (line.len + 1 > RPC_MAX_REASSEMBLED_BYTES) {
+                    overflowed = true;
+                    sb_free(&line);
+                    respond(r, NULL, "parse", false, NULL, "Failed to parse command: line is over the 67108864-byte cap");
+                    continue;
+                }
                 sb_putc(&line, buf[i]);
                 continue;
             }
-            rpc_handle_line(r, sb_cstr(&line));
+            if (!overflowed) rpc_record(r, &line);
             sb_clear(&line);
+            overflowed = false;
         }
     }
     if (g_out_failed) {
@@ -4430,7 +4455,7 @@ int run_rpc_mode(app_t *a) {
         rpc_detach(r);
         return 1; /* the caller frees the app (its MCP servers) and exits 1 */
     }
-    if (line.len) rpc_handle_line(r, sb_cstr(&line)); /* a last line without a newline */
+    if (line.len && !overflowed) rpc_record(r, &line); /* a last line without a newline */
     /* stdin closed: pending dialogs fail, then an in-flight run finishes (scripted clients pipe commands then EOF) */
     rpc_close_input(r);
     pthread_mutex_lock(&r->mu);
