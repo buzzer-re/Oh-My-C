@@ -516,7 +516,7 @@ static const struct {
     {"grep", "Grep", "Search file contents by regex"},
     {"find", "Find", "Semantic grep: find files and line ranges by describing what they do"},
     {"lsp", "LSP", "Query LSP (language server) for diagnostics, hover info, and references"},
-    {"checkpoint", "Checkpoint", "Create a git-based checkpoint to save and restore session state"},
+    {"checkpoint", "Checkpoint", "Mark a conversation checkpoint before exploratory work; rewind keeps only its report"},
     {"rewind", "Rewind", "Rewind to a previously created checkpoint"},
     {"task", "Task", NULL},
     {"wait", "Wait", "Wait for the next result of a background job or service you started, or a reply you asked for"},

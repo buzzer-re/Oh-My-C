@@ -511,7 +511,7 @@ char *cli_extra_help(void) {
         "  %s\n"
         "  ast_grep      - Search code with AST patterns\n"
         "  github        - Query and act on GitHub repositories, issues, and PRs\n"
-        "  checkpoint    - Save a git-based checkpoint of session state\n"
+        "  checkpoint    - Mark a conversation checkpoint before exploratory work\n"
         "  rewind        - Rewind to a saved checkpoint\n"
         "  learn         - Capture reusable lessons in long-term memory\n"
         "  manage_skill  - Create, update, or delete managed skills\n"
