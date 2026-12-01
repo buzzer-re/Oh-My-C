@@ -15,7 +15,7 @@
 
 static const char *const STRING_FLAGS[] = {
     "--cwd", "--config", "--add-dir", "--mode", "--fork", "--provider", "--model", "--smol", "--slow", "--goal",
-    "--plan", "--preset", "--plan-yolo-into", "--prewalk-into", "--spinner-interval", "--max-fps", "--motion", "--max-time", "--warn-cost", "--max-cost", "--api-key", "--system-prompt",
+    "--plan", "--preset", "--prepaint", "--plan-yolo-into", "--prewalk-into", "--spinner-interval", "--max-fps", "--motion", "--max-time", "--warn-cost", "--max-cost", "--api-key", "--system-prompt",
     "--system-prompt-template", "--append-system-prompt", "--session-dir", "--models", "--tools", "--thinking",
     "--export", "--skills", "--approval-mode", "--service-tier",
     "--max-turns", /* omc: stop after n turns */
@@ -208,6 +208,14 @@ static bool set_string(launch_args_t *r, const char *flag, const char *value) {
             return false;
         }
         r->has_max_fps = true;
+    } else if (!strcmp(flag, "--prepaint")) {
+        /* omc draws no speculative early frame: the flag is accepted for omp's launch lines and validated as omp does
+         * (a bad value fails the launch), but changes nothing and is left out of --help (omp da3f2ee3bf) */
+        if (strcmp(value, "on") && strcmp(value, "off") && strcmp(value, "force")) {
+            char *q = js_quote(value);
+            strvec_push_own(&r->invalid_values, xasprintf("Invalid --prepaint value: %s. Expected one of: on, off, force.", q));
+            free(q);
+        }
     } else if (!strcmp(flag, "--motion")) {
         char *e = NULL;
         tui_motion_mode_t m;
