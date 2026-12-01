@@ -40,7 +40,7 @@ static void lsp_request_status(const json_t *a, const char *fallback, char **des
         free(f);
     }
     char *target = NULL;
-    bool has_line = json_get(a, "line") != NULL;
+    bool has_line = json_get(a, "line") && !json_is_null(json_get(a, "line")); /* a `null` optional arg is omitted */
     char *ln = has_line ? json_dump(json_get(a, "line"), 0) : NULL;
     if (json_get_str(a, "file") && *json_get_str(a, "file")) {
         char *s = tc_shorten_path(json_get_str(a, "file"));
