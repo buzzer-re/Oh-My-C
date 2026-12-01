@@ -62,9 +62,9 @@ static const char *read_query_start(const char *p) {
     return NULL;
 }
 
-/* #formatPathValue: a `Read <path>` header keeps the accent subject color; group rows share the tool-body path
- * style with muted selectors */
-static char *read_path_display(const tc_call_t *c, bool row) {
+/* readPath: the single head and the tree rows paint a read's path alike: dim directory, the name in the file color
+ * (a URL whole), muted selectors, then the notes (omp 3f9cb363cf) */
+static char *read_path_display(const tc_call_t *c) {
     const char *raw = json_get_str(c->args, "path");
     if (!raw) raw = json_get_str(c->args, "file_path");
     const json_t *sr = c->details ? json_get_obj(c->details, "suffixResolution") : NULL;
@@ -80,7 +80,6 @@ static char *read_path_display(const tc_call_t *c, bool row) {
     char *shown = tc_shorten_path(path);
     sb_t b = SB_INIT;
     if (!*shown) tc_fg_sb(&b, TUI_TC_TOOL_OUTPUT, "\xe2\x80\xa6");
-    else if (!row) tc_fg_sb(&b, TUI_TC_ACCENT, shown);
     else if (tc_is_url_like(path)) tc_fg_sb(&b, TC_FILE_NAME_COLOR, shown);
     else {
         char *sp = tc_styled_path(shown);
@@ -96,7 +95,7 @@ static char *read_path_display(const tc_call_t *c, bool row) {
     }
     if (sel || query) {
         char *s = sel ? xasprintf("%s:%s", query ? query : "", sel) : xstrdup(query);
-        tc_fg_sb(&b, row ? TUI_TC_MUTED : TUI_TC_ACCENT, s);
+        tc_fg_sb(&b, TUI_TC_MUTED, s);
         free(s);
     }
     free(query);
@@ -130,7 +129,7 @@ void tc_render_read_group(const tc_call_t *calls, size_t n, int width, strvec_t 
         strvec_push_own(&lines, xasprintf("%*s%s %s", pad, "", tc_sym("format.bullet"), title));
     } else if (n == 1) {
         char *st = read_status_glyph(&calls[0]);
-        char *pd = read_path_display(&calls[0], false);
+        char *pd = read_path_display(&calls[0]);
         char *l = xasprintf("%*s%s %s %s", pad, "", st, title, pd);
         strvec_push_own(&lines, tc_trim_end(l));
         free(l);
@@ -144,7 +143,7 @@ void tc_render_read_group(const tc_call_t *calls, size_t n, int width, strvec_t 
         free(cnt);
         for (size_t i = 0; i < n; i++) {
             char *conn = tc_fg(TUI_TC_DIM, i + 1 == n ? tc_sym("tree.last") : tc_sym("tree.branch"));
-            char *pd = read_path_display(&calls[i], true);
+            char *pd = read_path_display(&calls[i]);
             char *st = read_ok(&calls[i]) ? xstrdup("") : read_status_glyph(&calls[i]);
             char *l = xasprintf("%*s  %s %s%s%s", pad, "", conn, st, *st ? " " : "", pd);
             strvec_push_own(&lines, tc_trim_end(l));

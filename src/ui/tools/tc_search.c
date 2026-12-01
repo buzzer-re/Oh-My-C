@@ -5,6 +5,7 @@
 #include <ctype.h>
 #include <unistd.h>
 
+#include "tools/tools.h"
 #include "tui/ansi.h"
 #include "tui/markdown.h"
 
@@ -596,9 +597,156 @@ void tc_grep(const tc_call_t *c, int width, strvec_t *out) {
 
 /* ---------- glob ---------- */
 
+/* splitUrlScheme: a `scheme://` lead */
+static bool glob_url_led(const char *s) {
+    if (!isalpha((unsigned char)s[0])) return false;
+    const char *q = s + 1;
+    while (isalnum((unsigned char)*q) || *q == '+' || *q == '.' || *q == '-') q++;
+    return !strncmp(q, "://", 3);
+}
+
+/* globSpans: wildcards (`*`, `?`), class brackets with their negation, and `{a,b}` braces and commas as operators in
+ * the regex grammar's operator style (syntaxKeyword), the rest muted; a `\` is plain (glob reads it as a separator)
+ * and a URL stays plain */
+static void glob_spans(sb_t *b, const char *g) {
+    if (glob_url_led(g)) {
+        tc_fg_sb(b, TUI_TC_MUTED, g);
+        return;
+    }
+    size_t n = strlen(g), plain = 0;
+    int depth = 0;
+    bool classes_close = true; /* once a `[` finds no `]` after it, no later `[` can */
+#define GLOB_OP(from, to)                                                                                              \
+    do {                                                                                                               \
+        if (plain < (from)) {                                                                                          \
+            char *t_ = xstrndup(g + plain, (from) - plain);                                                            \
+            tc_fg_sb(b, TUI_TC_MUTED, t_);                                                                             \
+            free(t_);                                                                                                  \
+        }                                                                                                              \
+        char *o_ = xstrndup(g + (from), (to) - (from));                                                                \
+        tc_fg_sb(b, TUI_TC_SYNTAX_KEYWORD, o_);                                                                        \
+        free(o_);                                                                                                      \
+        plain = (to);                                                                                                  \
+    } while (0)
+    for (size_t i = 0; i < n; i++) {
+        char ch = g[i];
+        if (ch == '*' || ch == '?') GLOB_OP(i, i + 1);
+        else if (ch == '{') {
+            depth++;
+            GLOB_OP(i, i + 1);
+        } else if ((ch == ',' || ch == '}') && depth > 0) {
+            if (ch == '}') depth--;
+            GLOB_OP(i, i + 1);
+        } else if (ch == '[' && classes_close) {
+            size_t first = i + 1;
+            if (g[first] == '!' || g[first] == '^') first++;
+            if (g[first] == ']') first++;
+            const char *close = first <= n ? strchr(g + first, ']') : NULL;
+            if (!close) classes_close = false;
+            else {
+                bool neg = g[i + 1] == '!' || g[i + 1] == '^';
+                size_t c = (size_t)(close - g);
+                GLOB_OP(i, neg ? i + 2 : i + 1);
+                GLOB_OP(c, c + 1);
+                i = c;
+            }
+        }
+    }
+#undef GLOB_OP
+    if (plain < n) tc_fg_sb(b, TUI_TC_MUTED, g + plain);
+}
+
+/* splitTopLevelDelimitedPath(…, "semicolon"): `;` outside braces, a `\` escaping the next character */
+static void split_top_semicolons(const char *e, strvec_t *out) {
+    int depth = 0;
+    const char *start = e;
+    for (const char *p = e; *p; p++) {
+        if (*p == '\\' && p[1]) {
+            p++;
+            continue;
+        }
+        if (*p == '{') depth++;
+        else if (*p == '}') {
+            if (depth > 0) depth--;
+        } else if (depth == 0 && *p == ';') {
+            strvec_push_own(out, xstrndup(start, (size_t)(p - start)));
+            start = p + 1;
+        }
+    }
+    strvec_push(out, start);
+}
+
+/* scopeText: the globs a call searches (its path with a separate `pattern` scoped under it), listed and split as the
+ * tool does (a `;` list led by a URL splits only when every part is one), home shortened to `~`, highlighted; NULL
+ * when the call names none (omp 8d4714b148, 9707fcf467) */
+static char *glob_scope_text(const json_t *args) {
+    const json_t *raw = json_get(args, "path");
+    if (!raw) raw = json_get(args, "paths");
+    json_t *a = json_obj();
+    if (json_is_arr(raw)) { /* old transcripts' `paths`, a lenient model's `path`: the `;` list it stands for */
+        strvec_t parts = {0};
+        const json_t *e;
+        json_arr_foreach(raw, i, e) if (json_is_str(e) && *json_sv(e)) strvec_push(&parts, json_sv(e));
+        if (parts.n) {
+            char *j = strvec_join(&parts, ";");
+            json_set_str(a, "path", j);
+            free(j);
+        }
+        strvec_free(&parts);
+    } else if (json_is_str(raw)) json_set_str(a, "path", json_sv(raw));
+    if (json_get_str(args, "pattern")) json_set_str(a, "pattern", json_get_str(args, "pattern"));
+    char *searched = glob_search_path(a);
+    json_free(a);
+    if (!searched || !*searched) {
+        free(searched);
+        return NULL;
+    }
+    /* toPathList: a JSON-encoded string array stands for its entries */
+    strvec_t list = {0};
+    char *tr = str_trim(searched);
+    json_t *enc = tr[0] == '[' && str_ends(tr, "]") ? json_parse_str(tr) : NULL;
+    bool all_str = json_is_arr(enc);
+    const json_t *e;
+    if (all_str) json_arr_foreach(enc, i, e) if (!json_is_str(e)) all_str = false;
+    if (all_str) json_arr_foreach(enc, i, e) strvec_push(&list, json_sv(e));
+    else strvec_push(&list, searched);
+    json_free(enc);
+    free(tr);
+    strvec_t entries = {0};
+    for (size_t i = 0; i < list.n; i++) {
+        strvec_t parts = {0};
+        split_top_semicolons(list.v[i], &parts);
+        char *lt = str_trim(list.v[i]);
+        bool every = true;
+        for (size_t k = 0; k < parts.n && every; k++) {
+            char *pt = str_trim(parts.v[k]);
+            every = glob_url_led(pt);
+            free(pt);
+        }
+        if (!glob_url_led(lt) || every)
+            for (size_t k = 0; k < parts.n; k++) strvec_push(&entries, parts.v[k]);
+        else strvec_push(&entries, list.v[i]);
+        free(lt);
+        strvec_free(&parts);
+    }
+    sb_t b = SB_INIT;
+    for (size_t i = 0; i < entries.n; i++) {
+        if (i) tc_fg_sb(&b, TUI_TC_MUTED, ";");
+        char *sp = tc_shorten_path(entries.v[i]);
+        char *t = tc_replace_tabs(sp);
+        glob_spans(&b, t);
+        free(t);
+        free(sp);
+    }
+    strvec_free(&entries);
+    strvec_free(&list);
+    free(searched);
+    return sb_detach(&b);
+}
+
 void tc_glob(const tc_call_t *c, int width, strvec_t *out) {
     const json_t *d = c->details;
-    char *desc = tc_paths_of(c->args);
+    char *desc = glob_scope_text(c->args);
     if (!c->has_result || c->partial) {
         strvec_t meta = {0};
         if (json_get(c->args, "limit")) meta_push(&meta, xasprintf("limit:%lld", (long long)json_get_int(c->args, "limit", 0)));
