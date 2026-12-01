@@ -177,6 +177,11 @@ void tui_render_now(tui_t *t);
 void tui_hold_history(tui_t *t, size_t row);
 /* the lowest row a component held in the frame being rendered (INT_MAX: none; for tests) */
 int tui_history_hold(const tui_t *t);
+/* Called while rendering: frame rows from `row` on (absolute) are the dock under the transcript (composer chrome). */
+void tui_mark_dock(tui_t *t, size_t row);
+/* A full render that replays the transcript (a compaction) and keeps a dock that had reached the screen bottom there,
+ * blank rows above it while the frame is shorter than the screen (omp replayHistory({preserveDock: true})). */
+void tui_request_replay_keep_dock(tui_t *t);
 /* Enter/leave the alternate screen for a fullscreen page (omp: fullscreen overlays borrow it). The
  * normal screen's frame is parked and resumes untouched on exit (the terminal restores that screen);
  * a full render requested meanwhile is applied to the normal screen when the page closes. */

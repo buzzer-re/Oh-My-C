@@ -115,6 +115,8 @@ static void transcript_render(tui_component_t *cp, int width, strvec_t *out) {
         }
         strvec_free(&rows);
     }
+    /* the dock (working row, composer chrome) starts under the main transcript */
+    if (g_ui && cp == &g_ui->chat->base) tui_mark_dock(cp->tui, out->n);
 }
 
 static void transcript_invalidate(tui_component_t *cp) {
@@ -1707,6 +1709,7 @@ void add_notice(ui_t *u, const char *level, const char *text) {
         if (u->worker_running) ui_working_start(u);
         else ui_working_stop(u);
         ui_chat_rebuild(u);
+        tui_request_replay_keep_dock(u->tui); /* the dock stays at the bottom (omp c1b4efa086) */
         return;
     }
     msgview_t *last = last_view(u);

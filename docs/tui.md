@@ -52,6 +52,11 @@ block never retires; the viewport shows its tail), and they are written to scrol
 When a scrolled frame shrinks so its last row would end above the screen bottom (an autocomplete list,
 picker or tall block going away), the rows above are pulled back down so the composer stays on the
 last screen row, as omp's bottom-anchored viewport does (they are also still in scrollback).
+After a compaction the transcript is replayed with `tui_request_replay_keep_dock`: when a frame of this display had
+reached the screen bottom, the dock (the rows after the main transcript, `tui_mark_dock`) stays on the last row and blank
+rows fill the gap while the frame is shorter than the screen, until the content fills it again; a settled resize rebuild
+keeps such a dock at the bottom too, and a plain full render (display reset) starts a fresh viewport (omp's pinned
+dock, `replayHistory({preserveDock})`).
 Frames are framed like omp's paints (cursor hidden, `CSI ?2026` synchronized output, autowrap off,
 each row written then erased to its end). Clearing screen and scrollback is reserved for explicit
 full requests (`tui_request_full_render`: session replaced, transcript rebuilt, thinking visibility

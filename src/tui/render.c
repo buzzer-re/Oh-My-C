@@ -160,6 +160,10 @@ struct tui {
     int committed;    /* rows [0, committed) are in native scrollback; [committed, viewport_top) are held off
                          screen (an unsettled block's head, omp's live-tail clipping) */
     int hold;         /* this frame's first row that may still change (tui_hold_history), INT_MAX: none */
+    int dock;         /* this frame's first dock row (tui_mark_dock), -1: none */
+    bool at_bottom;   /* a frame of this display at this size reached the screen's last row */
+    bool keep_dock;   /* the pending full render is a replay that keeps a bottom dock (omp preserveDock) */
+    bool dock_pin;    /* the dock stays on the last row: blank rows above it while the frame is short */
     bool have_frame;
     /* fullscreen pages on the alternate screen (tui_alt_screen): the normal screen's renderer state is
      * parked meanwhile and restored on exit, so leaving repaints nothing (the terminal restores it) */
@@ -246,6 +250,7 @@ tui_t *tui_new(tui_term_t *term) {
     t->root = tui_container_new();
     t->root->base.tui = t;
     t->hold = INT_MAX;
+    t->dock = -1;
     t->resize_top = -1;
     t->resize_mode = tui_resize_scrollback_parse(getenv("PI_TUI_RESIZE_SCROLLBACK"), TUI_RESIZE_PRESERVE);
     t->min_interval = -1; /* the tui.maxFps ceiling */
@@ -644,6 +649,7 @@ static void finish_frame(tui_t *t, strvec_t *lines, const cursor_pos_t *cp, int 
     t->prev_height = height;
     t->have_frame = true;
     t->render_count++;
+    if (!t->alt && t->prev.n > 0 && (int)t->prev.n - t->viewport_top >= height) t->at_bottom = true;
     if (!t->alt) { /* a normal-screen frame commits the geometry: the burst is over */
         memset(&t->burst, 0, sizeof t->burst);
         t->replay_w = t->replay_h = 0;
@@ -1196,6 +1202,7 @@ static void do_render(tui_t *t) {
     /* an in-place resize burst: the normal-screen anchor is stale until the settle, which paints */
     if (t->resize_inplace && !t->alt) return;
     t->hold = INT_MAX;
+    t->dock = -1;
     tui_component_render(&t->root->base, width, &lines);
     if (t->overlays.n) composite_overlays(t, &lines, width, height);
     bool borrowed = t->resize_alt && !t->alt;
@@ -1205,6 +1212,24 @@ static void do_render(tui_t *t) {
         memmove(lines.v, lines.v + drop, (size_t)height * sizeof *lines.v);
         lines.n = (size_t)height;
     }
+    /* omp's pinned dock: once a viewport reached the screen bottom it keeps the dock there when its content shrinks or
+     * an internal replay (a compaction) writes a shorter transcript: blank rows between the transcript and the dock
+     * (omp c1b4efa086, f70a1973ef) */
+    bool size_same = width == t->prev_width && height == t->prev_height;
+    if (!t->alt && !borrowed && t->have_frame && !t->overlays.n) {
+        if (t->full_pending && !size_same) t->dock_pin = t->at_bottom; /* a settled resize rebuild */
+        else if (t->full_pending && t->keep_dock) t->dock_pin = t->at_bottom;
+        else if (t->full_pending) t->dock_pin = t->at_bottom = false; /* a display reset: a fresh viewport */
+        else if (!size_same) t->dock_pin = false;                      /* other resizes keep their placement */
+        if (t->dock_pin && t->dock >= 0 && t->dock <= (int)lines.n && (int)lines.n < height) {
+            size_t add = (size_t)height - lines.n, at = (size_t)t->dock, old_n = lines.n;
+            for (size_t i = 0; i < add; i++) vec_push(&lines, (char *)NULL);
+            memmove(lines.v + at + add, lines.v + at, (old_n - at) * sizeof *lines.v);
+            for (size_t i = 0; i < add; i++) lines.v[at + i] = xstrdup("");
+            if (t->hold != INT_MAX && (size_t)t->hold >= at) t->hold += (int)add;
+        } else if ((int)lines.n >= height) t->dock_pin = false;
+    }
+    t->keep_dock = false;
     cursor_pos_t cp = extract_cursor(&lines, height);
     normalize_lines(&lines, width);
     if (borrowed) {
@@ -1396,6 +1421,17 @@ void tui_request_render(tui_t *t) {
     t->render_pending = true;
     pthread_mutex_unlock(&t->mu);
     if (!was && !on_ui_thread(t)) wake(t);
+}
+
+void tui_mark_dock(tui_t *t, size_t row) {
+    if (t && t->dock < 0) t->dock = (int)row;
+}
+
+void tui_request_replay_keep_dock(tui_t *t) {
+    pthread_mutex_lock(&t->mu);
+    t->keep_dock = true;
+    pthread_mutex_unlock(&t->mu);
+    tui_request_full_render(t);
 }
 
 void tui_request_full_render(tui_t *t) {

@@ -1395,6 +1395,55 @@ static void held_render(tui_component_t *c, int width, strvec_t *out) {
 
 static const tui_component_vt HELD_VT = {"held", held_render, NULL, NULL, NULL};
 
+static void dock_mark_render(tui_component_t *c, int width, strvec_t *out) { tui_mark_dock(c->tui, out->n); }
+static const tui_component_vt DOCKMARK_VT = {"dockmark", dock_mark_render, NULL, NULL, NULL};
+
+/* a compaction's replay keeps a dock that reached the screen bottom there, blank rows above it; a plain display reset
+ * starts a fresh viewport (omp c1b4efa086) */
+static void test_renderer_keep_dock(void) {
+    int pfd[2];
+    CHECK(pipe(pfd) == 0);
+    fcntl(pfd[0], F_SETFL, O_NONBLOCK);
+    tui_term_t *tm = tui_term_new(-1, pfd[1]);
+    tui_term_set_size(tm, VT_COLS, VT_ROWS);
+    tui_t *t = tui_new(tm);
+    vt_t v;
+    vt_init(&v);
+    tui_text_t *rows[15];
+    for (int i = 0; i < 15; i++) {
+        char buf[32];
+        snprintf(buf, sizeof buf, "row %d", i);
+        rows[i] = tui_text_new(buf, 0, 0);
+        tui_container_add(tui_root(t), &rows[i]->base);
+    }
+    tui_component_t *mark = xcalloc(1, sizeof *mark);
+    tui_component_init(mark, &DOCKMARK_VT);
+    tui_container_add(tui_root(t), mark);
+    tui_container_add(tui_root(t), &tui_text_new("dock", 0, 0)->base);
+    vt_render(&v, t, pfd[0]);
+    for (int i = 3; i < 15; i++) rows[i]->base.hidden = true;
+    tui_request_replay_keep_dock(t);
+    vt_render(&v, t, pfd[0]);
+    char *last = vt_row(v.screen[VT_ROWS - 1]), *mid = vt_row(v.screen[4]), *top = vt_row(v.screen[0]);
+    CHECK(str_eq(last, "dock") && str_eq(mid, "") && str_eq(top, "row 0"));
+    free(last), free(mid), free(top);
+    rows[3]->base.hidden = false; /* growing content fills the gap; the dock stays put */
+    vt_render(&v, t, pfd[0]);
+    last = vt_row(v.screen[VT_ROWS - 1]);
+    char *r3 = vt_row(v.screen[3]);
+    CHECK(str_eq(last, "dock") && str_eq(r3, "row 3"));
+    free(last), free(r3);
+    tui_request_full_render(t); /* a display reset: fresh viewport */
+    vt_render(&v, t, pfd[0]);
+    char *r4 = vt_row(v.screen[4]);
+    CHECK(str_eq(r4, "dock"));
+    free(r4);
+    tui_free(t);
+    free(drain_fd(pfd[0]));
+    close(pfd[0]);
+    strvec_free(&v.scrollback);
+}
+
 static void test_renderer_viewport(void) {
     int pfd[2];
     CHECK(pipe(pfd) == 0);
@@ -2202,6 +2251,7 @@ int main(void) {
     test_fuzzy_select();
     test_renderer();
     test_renderer_viewport();
+    test_renderer_keep_dock();
     test_resize_scrollback();
     test_loop();
     tui_theme_set(NULL);
