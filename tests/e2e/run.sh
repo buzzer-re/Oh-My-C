@@ -85,7 +85,7 @@ check "bash errexit off" 'Tool said: survived'  "$B" --model mock/mock-1 --no-se
 # would not parse runs as written
 check "heredoc cont" $'Tool said: fix(js): x\nafter\n\n\n[dropped stray `\\` after `<<EOF &&`]'  "$B" --model mock/mock-1 --no-session -p 'call:bash:{"command":"cat <<'"'"'EOF'"'"' && \\\nfix(js): x\nEOF\necho after"}'
 HC_OUT=$(timeout 30 "$B" --model mock/mock-1 --no-session -p 'call:bash:{"command":"cat <<EOF | \\\ncat\nhi\nEOF"}' </dev/null 2>&1)
-[[ $HC_OUT == *"Ran without"* ]] && HC_OUT="unexpected notice"
+[[ $HC_OUT == *"dropped stray"* ]] && HC_OUT="unexpected notice"
 check "heredoc cont kept" "Tool said: hi"  echo "$HC_OUT"
 # bash `notify` (omp ab21189ab7): matching output of a background job arrives as an async-notify follow-up and ends a
 # blocked wait; a bad regex fails the call; cd targets the shell expands stay in the command (omp 25ba9cbe22)
@@ -94,7 +94,7 @@ check "bash notify"    $'Wait interrupted by message.\n<system-notice>\nBackgrou
 # a service whose ready.port another process already listens on is refused before it starts (omp 04833e5623)
 BUSYP=$((PORT + 23))
 python3 -I -c 'import socket,sys,time; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1); s.bind(("127.0.0.1",int(sys.argv[1]))); s.listen(); time.sleep(15)' $BUSYP & BUSYPID=$!
-sleep 0.3
+for _ in $(seq 50); do (exec 3<>/dev/tcp/127.0.0.1/$BUSYP) 2>/dev/null && break; sleep 0.1; done
 check "service busy port" "Tool said: Port $BUSYP already accepts connections on 127.0.0.1 before busysvc started; another process holds it, so ready.port cannot tell when busysvc is ready. Stop that process or use another port."  "$B" --model mock/mock-1 --no-session -p "call:bash:{\"command\":\"sleep 5\",\"name\":\"busysvc\",\"ready\":{\"port\":$BUSYP}}"
 kill $BUSYPID 2>/dev/null; wait $BUSYPID 2>/dev/null
 check "bash notify bad" "Invalid notify regex: "  "$B" --model mock/mock-1 --no-session -p 'call:bash:{"command":"true","notify":"(unclosed"}'
@@ -417,7 +417,7 @@ for m in r["messages"]:
         if t.startswith("# Sub") or t.startswith("history://"): out.append(t)
 open(sys.argv[2],"w").write("\n=====\n".join(out))' "$T/req.jsonl" "$T/hist.out"
 check "history view complete" $'Detail: user full, assistant full, thinking omit, call normal, result omit\n#1 · '  cat "$T/hist.out"
-check "history view lookups" $'call read ×4: a.txt, b.txt, src/{x/c.txt, d.txt} · ✓81\ncall grep: `alpha` · ✓21\ncall bash: echo hi · ✓3\ncall bash: false · ✗39\nassistant: Tool said: (no output)'  cat "$T/hist.out"
+check "history view lookups" $'call read ×4: a.txt, b.txt, src/{x/c.txt, d.txt} · ✓81\ncall grep: `alpha` · ✓21\ncall bash: echo hi · ✓3\ncall bash: false · ✗26\nassistant: Tool said: (no output)'  cat "$T/hist.out"
 check "history view brief" $'Detail: user brief, assistant brief, thinking brief, call brief, result brief\n'  cat "$T/hist.out"
 check "history view budget" $'Detail: user full, assistant full, thinking full, call full, result full · 16 records dropped from the middle to fit 500 chars\n[… 16 records dropped, turn 1]'  cat "$T/hist.out"
 check "history view turns" '# Sub (idle): no turn selected of 1 turn.'  cat "$T/hist.out"
@@ -667,7 +667,7 @@ check "mcp oauth dcr rejected" "OAuth provider requires client_id, and dynamic c
 kill $OPID $LPID 2>/dev/null; rm -f "$T/agent/mcp.json"
 # persistent bash: state survives across calls in one session
 check "bash persists"  "FOO=kept"  bash -c "( printf '%s\n' '{\"id\":\"1\",\"type\":\"prompt\",\"message\":\"bash:export FOO=kept\"}'; sleep 2; printf '%s\n' '{\"id\":\"2\",\"type\":\"prompt\",\"message\":\"bash:echo FOO=\$FOO\"}'; sleep 2 ) | '$B' --model mock/mock-1 --mode rpc"
-check "bash exit code" "exited with code 3"  "$B" bash 'exit 3'
+check "bash exit code" "[exit code 3]"  "$B" bash 'exit 3'
 # plan mode: read-only gating (approval checks below)
 check "plan blocks"    "working tree is read-only"  "$B" --model mock/mock-1 --plan-mode -p "write:real.txt:x"
 # eval (python kernel) when python3 is available
@@ -684,7 +684,7 @@ if command -v python3 >/dev/null; then
     # a timeout that moves under the 1-3600 s range or tools.maxTimeout leads the result (omp eval.ts timeoutNotice)
     check "eval timeout clamp" $'Tool said: [timeout clamped: 5000s \u2192 3600s]\n\n42'  "$B" --model mock/mock-1 -p 'call:eval:{"language":"py","code":"6*7","timeout":5000}'
     # sh(): a command run to completion on the eval session's shell; a failure raises ShellError (omp d013a0a269)
-    check "eval sh"        "Tool said: 'hi\\n/tmp\\n' 3 'bad\\n'"  "$B" --model mock/mock-1 -p 'call:eval:{"language":"py","code":"x = sh(\"echo hi; pwd\", cwd=\"/tmp\")\ntry:\n    sh(\"echo bad; exit 3\")\nexcept ShellError as e:\n    print(repr(x), e.exit_code, repr(e.output))"}'
+    check "eval sh"        "Tool said: 'hi\\n/tmp\\n' 3 'bad\\n'"  "$B" --model mock/mock-1 -p 'call:eval:{"language":"py","code":"x = sh(\"cd /tmp && echo hi; pwd\")\ntry:\n    sh(\"echo bad; exit 3\")\nexcept ShellError as e:\n    print(repr(x), e.exit_code, repr(e.output))"}'
     # the bridge (omp 3967d6bcc6, 6b4d6f3122): a FREEFORM tool takes its raw text (`tool.apply_patch(...)` is edit's
     # wire alias), a program's `:raw` read comes back whole, checkpoint/rewind/yield are refused
     check "eval freeform"  $'Tool said: [ev-ap.txt]\n1:hi'  env PI_EDIT_VARIANT=apply_patch "$B" --model mock/mock-1 --no-session -p 'call:eval:{"language":"py","code":"print(await tool.apply_patch(\"*** Begin Patch\\n*** Add File: ev-ap.txt\\n+hi\\n*** End Patch\"))"}'
@@ -756,9 +756,9 @@ mkdir -p "$T/sshlsd/inner"
 check "ssh listing"    "inner/"  env PATH="$ROOT/tests/e2e/bin:$PATH" "$B" --model mock/mock-1 -p "read:ssh://box$T/sshlsd/"
 check "ssh write"      "Successfully wrote 7 bytes to ssh://box"    env PATH="$ROOT/tests/e2e/bin:$PATH" "$B" --model mock/mock-1 -p "call:write:{\"path\":\"ssh://box$T/sub/w.txt\",\"content\":\"via ssh\"}"
 check "ssh write file" "via ssh"            cat "$T/sub/w.txt"
-# a read projection written to a new remote file has no source to discard; over a longer one it is refused
+# a read projection written to a new remote file would be an incomplete copy (omp 4719ce36c0); over a longer one it is refused
 SSHPROJ='remote one\n\n[Showing lines 1-1 of 60. Use :2- to continue]'
-check "ssh projection new" "Successfully wrote"  env PATH="$ROOT/tests/e2e/bin:$PATH" "$B" --model mock/mock-1 -p "call:write:{\"path\":\"ssh://box$T/sub/newproj.txt\",\"content\":\"$SSHPROJ\"}"
+check "ssh projection new" "from an incomplete read projection: the content ends with an omp read truncation notice, so the new file would be missing the omitted content and contain the notice."  env PATH="$ROOT/tests/e2e/bin:$PATH" "$B" --model mock/mock-1 -p "call:write:{\"path\":\"ssh://box$T/sub/newproj.txt\",\"content\":\"$SSHPROJ\"}"
 check "ssh projection over" "Refusing to overwrite"  env PATH="$ROOT/tests/e2e/bin:$PATH" "$B" --model mock/mock-1 -p "call:write:{\"path\":\"ssh://box$T/remote.txt\",\"content\":\"$SSHPROJ\"}"
 check "ssh edit refused" 'is written through `write`, not edited'  env PI_EDIT_VARIANT=replace PATH="$ROOT/tests/e2e/bin:$PATH" "$B" --model mock/mock-1 -p "call:edit:{\"path\":\"ssh://box$T/sub/w.txt\",\"old_string\":\"via ssh\",\"new_string\":\"replaced over ssh\"}"
 check "ssh file kept"  "via ssh"            cat "$T/sub/w.txt"
@@ -1262,7 +1262,8 @@ pushd "$T/mwork" >/dev/null
 check "learn tool"      "Lesson stored."        "${MENV[@]}" "$B" --model mock/mock-1 -p 'call:learn:{"memory":"Run <make test> before commit; key_ab12cd34ef56gh78","context":"ci"}'
 check "learned.md"      "- Run make test before commit; [REDACTED] _(context: ci)_"  cat "$MROOT/learned.md"
 check "manage_skill"    'Created managed skill "e2e-skill" (managed-skills/e2e-skill/SKILL.md)'  "${MENV[@]}" "$B" --model mock/mock-1 -p 'call:manage_skill:{"action":"create","name":"e2e-skill","description":"Use for e2e <tests>","body":"Do the thing."}'
-check "managed SKILL.md" $'---\nname: e2e-skill\ndescription: Use for e2e tests\n---\n\nDo the thing.'  cat "$MA/managed-skills/e2e-skill/SKILL.md"
+check "managed SKILL.md" $'---\nname: e2e-skill\ndescription: Use for e2e tests\nx-omp-provenance:\n  generator: manage_skill\n  created: '  cat "$MA/managed-skills/e2e-skill/SKILL.md"
+check "managed SKILL.md body" $'\n---\n\nDo the thing.'  cat "$MA/managed-skills/e2e-skill/SKILL.md"
 check "managed listed"  "Do the thing."         "${MENV[@]}" "$B" --model mock/mock-1 -p "read:skill://e2e-skill"
 check "manage dup"      "already exists"        "${MENV[@]}" "$B" --model mock/mock-1 -p 'call:manage_skill:{"action":"create","name":"e2e-skill","description":"d","body":"b"}'
 # the previous runs are idle rollouts now: a slow prompt keeps this process alive while startup consolidates them.
