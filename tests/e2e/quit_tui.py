@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""The TUI's quit lines (omp InteractiveMode.shutdown): Ctrl+D shows the `Closing session…` status, then, once the
+"""The TUI's quit lines (omp InteractiveMode.shutdown): Ctrl+D closes silently (no `Closing session…` status since
+omp fff5380c94), then, once the
 terminal is back, `\\nResume this session with\\n<app> --resume <id>\\n` (dim) for a session on disk; SIGTERM prints
 postmortem's `[Stopped by SIGTERM]` recovery hints instead.
 usage: quit_tui.py <omc> <scratch dir>
@@ -60,7 +61,7 @@ def session(mode):
 
 
 text, sid, st = session("quit")
-if "Closing session…" not in text or f"\nResume this session with\nomc --resume {sid}\n" not in text or "Session saved" in text:
+if "Closing session…" in text or f"\nResume this session with\nomc --resume {sid}\n" not in text or "Session saved" in text:
     print("FAIL quit:", repr(text[-600:]))
     sys.exit(1)
 text, sid, st = session("term")

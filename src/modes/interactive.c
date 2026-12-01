@@ -2487,7 +2487,7 @@ static void ix_shutdown(ui_t *u) {
         return;
     }
     g_closing = true;
-    add_notice(u, "info", "Closing session\xe2\x80\xa6"); /* #beginClose: the close is acknowledged before any wait */
+    /* #beginClose no longer shows a status: a fast close stays silent (omp fff5380c94) */
     if (str_eq(settings_str("worktree.onExit", "keep"), "keep") || !g_owned_wt.n) {
         tui_stop(u->tui, 0);
         return;
@@ -2542,7 +2542,6 @@ static void restart_command(ui_t *u) {
     g_restart = true;
     free(g_restart_resume);
     g_restart_resume = a->session && a->session->file && a->session->on_disk ? xstrdup(a->session->file) : NULL;
-    add_notice(u, "info", "Closing session\xe2\x80\xa6"); /* #beginClose */
     tui_stop(u->tui, 0);
 }
 
