@@ -40,7 +40,9 @@ Loader, SelectList). The multi-line editor is in `editor.c`.
    output (`CSI ?2026 h/l`) when the terminal supports it, then flushes in one `write`.
 
 Rendering is **inline**, without the alternate screen: the transcript scrolls into the terminal's
-native scrollback, as in omp. Rows above the screen are **committed history** (omp's retired history
+native scrollback, as in omp. The interactive session's first frame erases the screen and the scrollback in the same
+write (`tui_set_clear_on_start`: `\e[H\e[2J\e[3J`, omp's `clearInitialTerminalHistory`), resumed sessions included;
+a fullscreen session leaves the normal screen alone. Rows above the screen are **committed history** (omp's retired history
 batches): they are never repainted, so a change up there (a block re-wrapping, a card updating, a read
 group's count) never clears the terminal. The renderer re-aligns the rows still on screen
 (`align_viewport`: the shift that lines the old visible rows up with the new frame) and rewrites only
