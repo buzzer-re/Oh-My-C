@@ -177,6 +177,26 @@ char *tool_resolve_path(tool_env_t *env, const char *p) {
     return path_abs(p, env->cwd);
 }
 
+char *tool_root_search_refusal(const char *abs) {
+    if (!abs || strstr(abs, "://")) return NULL;
+    bool root = abs[0] == '/' && !abs[strspn(abs, "/")];
+#ifdef _WIN32
+    root = root || (isalpha((unsigned char)abs[0]) && abs[1] == ':' && (!abs[2] || ((abs[2] == '/' || abs[2] == '\\') && !abs[3])));
+#endif
+    if (!root) return NULL;
+    json_t *ctx = json_obj();
+    json_set_str(ctx, "root", abs);
+    char *m = tool_prompt("root-search-refused", ctx);
+    json_free(ctx);
+    /* omp names its embedded shell's opt-in flags; real find and rg have none, so the whole-disk advice keeps only "run
+     * it in bash" */
+    char *r = str_replace(m, " with the opt-in flag (`find / -allow-root \xe2\x80\xa6`, `rg --allow-root \xe2\x80\xa6`)", "");
+    free(m);
+    size_t n = strlen(r);
+    while (n && r[n - 1] == '\n') r[--n] = 0;
+    return r;
+}
+
 char *tool_resolve_internal_url(tool_env_t *env, const char *url, char **err) {
     *err = NULL;
     if (str_starts(url, "attachment://")) { /* attachment-protocol.ts: the image file behind `attachment://N` */

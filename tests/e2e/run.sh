@@ -177,7 +177,15 @@ rm -rf gig
 check "glob none"      "No files found matching pattern" "$B" --model mock/mock-1 -p 'call:glob:{"path":"*.zzq"}'
 # the schema bounds limit to 1-200 (omp 1d9d5d1d46: no silent clamp); glob validates its own arguments: a `pattern` is
 # scoped under `path`, other unknown keys are refused, a list of missing paths names each
-check "glob limit"     "Tool said: limit must be a number at most 200 (was 500)" "$B" --model mock/mock-1 -p 'call:glob:{"path":"a","limit":500}'
+# a limit above 200 is clamped, and the clamp rides on the result-limit notice once the cap is reached (omp 55133239fe,
+# 1439af228e); filesystem-root scopes are refused, a bare `/` stays the workspace (omp de3ae67ff8)
+mkdir -p glc && for i in $(seq 1 205); do : > glc/f$i.txt; done
+check "glob limit"     "[200 results limit reached (limit=500 clamped to the max of 200)]" "$B" --model mock/mock-1 -p 'call:glob:{"path":"glc","limit":500}'
+check "glob limit under" "Tool said: # a/"$'\n'"b.txt" "$B" --model mock/mock-1 -p 'call:glob:{"path":"a","limit":500}'
+rm -rf glc
+check "glob root"      'Tool said: Refusing to search the filesystem root `/`. You most likely did not mean this. Never search a full disk: walking every file on the machine can take hours to days.'$'\n''Search the directory you actually need instead: the workspace (omit `path` or pass `.`), the project root, or a specific subdirectory.'$'\n''Only when the user explicitly asked for a whole-disk search, run it in bash.'  "$B" --model mock/mock-1 -p 'call:glob:{"path":"/usr/.."}'
+check "grep root"      'Tool said: Refusing to search the filesystem root `/`.'  "$B" --model mock/mock-1 -p 'call:grep:{"pattern":"x","path":"/etc/.."}'
+check "glob bare root" "b.txt"  "$B" --model mock/mock-1 -p 'call:glob:{"path":"/"}'
 check "glob pattern"   $'Tool said: # a/\nb.txt'  "$B" --model mock/mock-1 -p 'call:glob:{"path":"a","pattern":"*.txt"}'
 check "glob unknown"   'Tool said: glob has no `bogus` argument; put the glob in `path`'  "$B" --model mock/mock-1 -p 'call:glob:{"path":"a","bogus":1}'
 check "glob missing"   $'Tool said: None of the 2 paths exist:\n- nope/*.ts\n- also/*.ts'  "$B" --model mock/mock-1 -p 'call:glob:{"path":"nope/*.ts;also/*.ts"}'
@@ -675,6 +683,7 @@ rm -f "$T/agent/config.yml"
 printf "astGrep:\n  enabled: true\n" > "$T/agent/config.yml"
 printf 'function f(a) {\n  console.log(a, 1);\n  if (q == q) {}\n}\n' > s.ts
 check "ast_grep"       '$A = q'  "$B" --model mock/mock-1 -p 'call:ast_grep:{"pat":"$A == $A","path":"s.ts"}'
+check "ast_grep root"  'Tool said: Refusing to search the filesystem root `/`.'  "$B" --model mock/mock-1 -p 'call:ast_grep:{"pat":"x","path":"/tmp/.."}'
 rm -f "$T/agent/config.yml"
 # find: jfind cascade through the judge role (off by default: find.enabled)
 printf "find:\n  enabled: on\n" > "$T/agent/config.yml"

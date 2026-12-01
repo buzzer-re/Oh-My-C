@@ -378,8 +378,9 @@ static void pat_free(cpat_t *cp) {
     vec_free(&cp->toks);
 }
 
-/* collect candidate files from a path spec ("a; b; !c") */
-static void collect_files(tool_env_t *env, const char *spec, strvec_t *files) {
+/* collect candidate files from a path spec ("a; b; !c"); *refusal (owned) when a scope resolves to a filesystem root
+ * (assertNotFilesystemRoot, omp de3ae67ff8: a bare `/` is the workspace) */
+static void collect_files(tool_env_t *env, const char *spec, strvec_t *files, char **refusal) {
     strvec_t parts = str_split(spec && *spec ? spec : ".", ";");
     globset_t exc = {0};
     for (size_t i = 0; i < parts.n; i++) {
@@ -394,6 +395,12 @@ static void collect_files(tool_env_t *env, const char *spec, strvec_t *files) {
             continue;
         }
         char *abs = tool_resolve_path(env, t);
+        if (refusal && !*refusal) *refusal = tool_root_search_refusal(abs);
+        if (refusal && *refusal) {
+            free(abs);
+            free(t);
+            break;
+        }
         if (fs_is_file(abs)) {
             strvec_push(files, abs);
         } else {
@@ -411,6 +418,12 @@ static void collect_files(tool_env_t *env, const char *spec, strvec_t *files) {
                 free(b2);
                 free(abs);
                 abs = NULL;
+                if (refusal && (*refusal = tool_root_search_refusal(base))) {
+                    free(base);
+                    free(glob);
+                    free(t);
+                    break;
+                }
             }
             globset_t inc = {0};
             if (glob) {
@@ -471,7 +484,16 @@ static int astgrep_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *ar
     const char *lang = json_get_str(args, "lang");
     int64_t skip = json_get_int(args, "skip", 0);
     strvec_t files = {0};
-    collect_files(env, json_get_str(args, "path"), &files);
+    char *refused = NULL;
+    collect_files(env, json_get_str(args, "path"), &files, &refused);
+    if (refused) {
+        tool_result_error(out, "%s", refused);
+        free(refused);
+        strvec_free(&files);
+        pat_free(&cp);
+        free(pt);
+        return 0;
+    }
     sb_t b = SB_INIT;
     size_t total = 0, shown = 0, nfiles = 0;
     const size_t LIMIT = 100;
@@ -717,7 +739,16 @@ static int astedit_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *ar
     }
     strvec_t files = {0};
     json_t *pj;
-    json_arr_foreach(paths, i, pj) if (json_is_str(pj)) collect_files(env, json_sv(pj), &files);
+    char *refused = NULL;
+    json_arr_foreach(paths, i, pj) if (json_is_str(pj) && !refused) collect_files(env, json_sv(pj), &files, &refused);
+    if (refused) {
+        tool_result_error(out, "%s", refused);
+        free(refused);
+        strvec_free(&files);
+        for (size_t k = 0; k < pats.n; k++) pat_free(&pats.v[k]);
+        vec_free(&pats);
+        return 0;
+    }
     staged_clear();
     size_t total = 0;
     sb_t preview = SB_INIT;

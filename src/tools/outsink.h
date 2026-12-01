@@ -102,6 +102,8 @@ void out_meta_from_trunc(json_t **meta, const out_trunc_t *r, const char *direct
 /* limits: matchLimit / resultLimit(suggestion < 0: none) / headLimit / columnTruncated */
 void out_meta_match_limit(json_t **meta, int64_t reached, int64_t suggestion);
 void out_meta_result_limit(json_t **meta, int64_t reached, int64_t suggestion);
+/* the hard cap reached, without advice; `requested` (> 0) is the caller's limit clamped to it */
+void out_meta_result_limit_clamped(json_t **meta, int64_t reached, int64_t requested);
 void out_meta_head_limit(json_t **meta, int64_t reached, int64_t suggestion);
 void out_meta_column_truncated(json_t **meta, int64_t max_column, const char *unit, const char *artifact_id,
                                int64_t artifact_elided_bytes, int64_t first, int64_t last, const char *selector_base);
