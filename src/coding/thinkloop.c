@@ -182,41 +182,60 @@ static void push_bounded(sset_t **arr, size_t *n, size_t cap, sset_t *s) {
 }
 
 /* normalizeSegment: lowercase, unwrap code spans, keep [a-z0-9] runs that contain a letter */
+/* SEGMENT_TOKEN: group 1 is a run of a script written without spaces between words (Han, kana, Thai, Lao, Khmer,
+ * Myanmar, plus the katakana prolonged-sound mark); otherwise a letter/mark/digit run in any other script */
+#define UNSPACED_SCRIPTS                                                                                               \
+    "\\p{Han}\\p{Hiragana}\\p{Katakana}\\p{Thai}\\x{0E80}-\\x{0EFF}\\x{1780}-\\x{17FF}\\x{19E0}-\\x{19FF}"             \
+    "\\x{1000}-\\x{109F}\\x{A9E0}-\\x{A9FF}\\x{AA60}-\\x{AA7F}\\x{30FC}"
+static rx_t *g_seg_rx, *g_letter_rx;
+static pthread_once_t g_seg_once = PTHREAD_ONCE_INIT;
+static void seg_rx_init(void) {
+    g_seg_rx = rx_compile("([" UNSPACED_SCRIPTS "]+)|[[\\p{L}\\p{M}\\p{N}]--[" UNSPACED_SCRIPTS "]]+", 0, NULL);
+    g_letter_rx = rx_compile("\\p{L}", 0, NULL);
+}
+
+/* normalizeSegment: lowercased, tokenized into space-joined words, pure numbers dropped. Space-delimited scripts split
+ * on word boundaries; runs of unspaced scripts (CJK, Thai, …) become overlapping character bigrams, the word-sized
+ * unit the novelty and trigram signals compare. Lowercasing is ASCII-only here. */
 static char *normalize_segment(const char *seg) {
-    sb_t un = SB_INIT;
-    for (const char *p = seg; *p;) { /* /`([^`]*)`/g -> " $1 " */
-        if (*p == '`') {
-            const char *q = strchr(p + 1, '`');
-            if (q) {
-                sb_putc(&un, ' ');
-                sb_appendn(&un, p + 1, (size_t)(q - p - 1));
-                sb_putc(&un, ' ');
-                p = q + 1;
-                continue;
-            }
-        }
-        sb_putc(&un, *p++);
-    }
+    pthread_once(&g_seg_once, seg_rx_init);
+    char *low = xstrdup(seg);
+    for (char *p = low; *p; p++) *p = (char)tolower((unsigned char)*p);
     sb_t out = SB_INIT;
-    const char *s = sb_cstr(&un);
-    for (size_t i = 0; s[i];) {
-        if (!isalnum((unsigned char)s[i]) || ((unsigned char)s[i] & 0x80)) {
-            i++;
+    size_t len = strlen(low), pos = 0;
+    rx_match_t mt;
+    while (g_seg_rx && pos < len && rx_search(g_seg_rx, low, len, pos, &mt)) {
+        if (mt.end <= mt.start) {
+            pos = mt.end + 1;
             continue;
         }
-        size_t j = i;
-        bool letter = false;
-        while (s[j] && isalnum((unsigned char)s[j]) && !((unsigned char)s[j] & 0x80)) {
-            letter = letter || isalpha((unsigned char)s[j]);
-            j++;
-        }
-        if (letter) {
+        if (mt.ngroups > 1 && mt.groups[1].start >= 0) {
+            /* character bigrams; a single character stands alone */
+            const char *r = low + mt.groups[1].start;
+            size_t rn = (size_t)(mt.groups[1].end - mt.groups[1].start), prev = 0, prev_len = 0;
+            int count = 0;
+            for (size_t i = 0; i < rn;) {
+                uint32_t cp;
+                int nb = utf8_decode(r + i, rn - i, &cp);
+                if (count) {
+                    if (out.len) sb_putc(&out, ' ');
+                    sb_appendn(&out, r + prev, prev_len + (size_t)nb);
+                }
+                prev = i, prev_len = (size_t)nb;
+                i += (size_t)nb;
+                count++;
+            }
+            if (count == 1) {
+                if (out.len) sb_putc(&out, ' ');
+                sb_appendn(&out, r, rn);
+            }
+        } else if (rx_is_match(g_letter_rx, low + mt.start, mt.end - mt.start, 0)) {
             if (out.len) sb_putc(&out, ' ');
-            for (size_t k = i; k < j; k++) sb_putc(&out, (char)tolower((unsigned char)s[k]));
+            sb_appendn(&out, low + mt.start, mt.end - mt.start);
         }
-        i = j;
+        pos = mt.end;
     }
-    sb_free(&un);
+    free(low);
     return sb_detach(&out);
 }
 
@@ -484,7 +503,7 @@ static char *consume_segment(tl_detector_t *d, const char *raw) {
     char *norm = normalize_segment(segment);
     /* structured answer content is not reasoning: its rows differ only in data normalization drops, so they would cluster
      * like a loop. Skipping it leaves the cluster window and the stall run untouched. */
-    if (strlen(norm) < SEGMENT_MIN_NORM_CHARS || is_structured_segment(segment)) {
+    if (utf16_len(norm, strlen(norm)) < SEGMENT_MIN_NORM_CHARS || is_structured_segment(segment)) {
         free(norm);
         free(segment);
         return NULL;
