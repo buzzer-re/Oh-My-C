@@ -3817,6 +3817,7 @@ int run_interactive_mode(app_t *a, const char *initial) {
     tui_container_t *root = tui_root(u.tui);
     tui_term_set_mouse_capture(tui_term(u.tui), settings_bool("tui.mouse", false));
     tui_sym_set_preset(settings_str("symbolPreset", "unicode"));
+    tui_sym_set_context_icon(settings_str("statusLine.contextIcon", "auto"));
     /* the session's config warnings head the header (interactive-mode.ts #buildConfigWarningComponents):
      * retry.fallbackChains validation (turn-recovery validateRetryFallbackChains), then the discovery failures of
      * env-redirected local providers, which omp's initial background discovery moves there once it settles

@@ -112,6 +112,7 @@ void ui_theme_auto(void) {
 void ui_apply_appearance(void) {
     const char *preset = settings_str("symbolPreset", "unicode");
     if (!tui_sym_set_preset(preset)) tui_sym_set_preset("unicode");
+    tui_sym_set_context_icon(settings_str("statusLine.contextIcon", "auto"));
     g_color_blind = settings_bool("colorBlindMode", false);
     ui_theme_auto();
 }

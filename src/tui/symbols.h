@@ -11,6 +11,10 @@ const char *tui_sym(const char *key);
 /* "unicode" (default), "nerd" or "ascii"; returns false for an unknown preset */
 bool tui_sym_set_preset(const char *preset);
 const char *tui_sym_preset(void);
+/* omc extension, statusLine.contextIcon: with the Nerd Font preset, icon.context is the OS logo. "auto" (the
+ * running OS: Linux penguin, Apple, Windows), "linux", "macos" or "windows" (omp's glyph); anything else keeps the
+ * preset's glyph. The Unicode and ASCII presets are never changed. */
+void tui_sym_set_context_icon(const char *mode);
 /* spinner frames of the active preset; type is "status" or "activity". Returns frame count. */
 size_t tui_sym_spinner(const char *type, const char *const **frames);
 

@@ -1759,7 +1759,7 @@ static const tui_component_vt SETTINGS_VT = {"settings-selector", settings_rende
 static void apply_change(settings_view_t *v, const char *path) {
     ui_t *u = v->u;
     if (!strcmp(path, "theme.dark") || !strcmp(path, "theme.light") || !strcmp(path, "symbolPreset") ||
-        !strcmp(path, "colorBlindMode"))
+        !strcmp(path, "colorBlindMode") || !strcmp(path, "statusLine.contextIcon"))
         ui_apply_appearance();
     if (!strcmp(path, "defaultThinkingLevel")) {
         app_set_thinking_level(u->app, get_str(path, "high"));
