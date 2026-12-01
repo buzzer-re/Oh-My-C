@@ -1590,6 +1590,11 @@ static void collect_regions(json_t **ents, size_t n, const shake_cfg_t *cfg, reg
                 continue;
             }
             region_t r = {.tool = true, .entry = e, .tokens = text_tokens(sb_cstr(&txt)), .label = json_get_str(m, "toolName")};
+            /* replacing a result no larger than its placeholder only grows context (omp d59ab9dba4) */
+            if (r.tokens <= PLACEHOLDER_TOKEN_ESTIMATE) {
+                sb_free(&txt);
+                continue;
+            }
             r.text = sb_detach(&txt);
             if (!r.label) r.label = "tool";
             vec_push(out, r);
