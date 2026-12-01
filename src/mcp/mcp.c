@@ -2699,24 +2699,28 @@ static size_t utf16_prefix_bytes(const char *s, size_t max) {
 
 static int str_ptr_cmp(const void *x, const void *y) { return strcmp(*(char *const *)x, *(char *const *)y); }
 
-char *mcp_instructions(mcp_manager_t *m) {
-    strvec_t names = {0};
+json_t *mcp_instructions_map(mcp_manager_t *m) {
     json_t *by = json_obj();
+    if (!m) return by;
     srv_vec_t v;
     snapshot(m, &v);
     for (size_t i = 0; i < v.n; i++) {
         mcp_server_t *s = v.v[i];
         if (!ready(s)) continue;
         pthread_mutex_lock(&s->mu);
-        if (s->instructions && *s->instructions && !json_get(by, s->name)) {
-            strvec_push(&names, s->name);
-            json_set_str(by, s->name, s->instructions);
-        }
+        if (s->instructions && *s->instructions && !json_get(by, s->name)) json_set_str(by, s->name, s->instructions);
         pthread_mutex_unlock(&s->mu);
     }
     snap_free(&v);
+    return by;
+}
+
+char *mcp_instructions_render(const json_t *by) {
+    strvec_t names = {0};
+    const char *k;
+    json_t *val;
+    json_obj_foreach(by, i, k, val) if (json_is_str(val) && *json_sv(val)) strvec_push(&names, k);
     if (!names.n) {
-        json_free(by);
         strvec_free(&names);
         return xstrdup("");
     }
@@ -2729,9 +2733,15 @@ char *mcp_instructions(mcp_manager_t *m) {
         size_t cut = utf16_prefix_bytes(text, 4000);
         sb_appendf(&b, "\n\n### %s\n%.*s%s", names.v[i], (int)cut, text, text[cut] ? "\n[truncated]" : "");
     }
-    json_free(by);
     strvec_free(&names);
     return sb_detach(&b);
+}
+
+char *mcp_instructions(mcp_manager_t *m) {
+    json_t *by = mcp_instructions_map(m);
+    char *r = mcp_instructions_render(by);
+    json_free(by);
+    return r;
 }
 
 static const char *tr_name(const mcp_server_t *s) { return s->transport == T_STDIO ? "stdio" : s->transport == T_HTTP ? "http" : "sse"; }

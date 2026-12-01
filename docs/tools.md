@@ -371,7 +371,12 @@ call to it runs, every session sees.
   files are not read since omp 19.3 (55237d7e69); the first-launch offer below copies their servers over.
 - Servers connect in parallel at session start (`mcp.startupTimeoutMs`). Their tools become
   `mcp__<server>_<tool>` (mounted as bash tool commands by default) and their instructions are appended to
-  the system prompt. Like omp's `MCPTool`, a tool keeps the server's description (else `MCP tool from <server>`),
+  the system prompt. Once the conversation has started, a server that connects, reconnects with new instructions or
+  disconnects no longer rewrites the system prompt (omp 48736259d8): the base keeps the instructions and route guidance
+  it rendered, and a hidden `mcp-instructions-notice` (`prompts/system/mcp-instructions-notice.md`) names what was
+  added, changed or withdrawn since the base and the notices still in context; it rides with the next user prompt, or
+  is steered in at the run's next step boundary (with the pending tool-command mount notice) when the change landed
+  mid-run (`app_mcp_surface_changed`, `app_take_mcp_instructions_notice`). Like omp's `MCPTool`, a tool keeps the server's description (else `MCP tool from <server>`),
   its input schema goes through `normalizeSchemaForMCP` and the wire pass ([ai.md](ai.md), tool schemas), and it is
   never sent strict (`strict: false`). Resources are read through `mcp://`. Subagents share the parent's connections.
 - A failed tool call returns omp's `formatMCPToolFailure` block (`src/mcp/mcperr.c`, `mcp/errors.ts`): `MCP failure`,

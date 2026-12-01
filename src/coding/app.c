@@ -1548,8 +1548,13 @@ static void hook_turn_boundary(void *ud, agent_t *ag, const json_t *assistant) {
         ag->mcp_tools_dirty = 0;
         mcp_sync_tools(a->mcp, ag);
         tools_finalize(ag, a->opts.tools);
-        app_rebuild_system_prompt(a);
+        app_mcp_surface_changed(a);
         xdnotice_sync(a, NULL);
+        /* takeStepNotices: a tool-surface change a call made reaches the next model call, not the next prompt */
+        json_t *xn = xdnotice_take(a);
+        if (xn) agent_steer(ag, xn);
+        json_t *mn = app_take_mcp_instructions_notice(a);
+        if (mn) agent_steer(ag, mn);
     }
     /* #steerAnthropicWrapUp: once per wrap-up window, tell the model to checkpoint when nothing (low priority, extra
      * usage) carries the work past the allowance */
@@ -2180,6 +2185,16 @@ static void install_agent(app_t *a) {
     tools_finalize(ag, a->opts.tools);
 }
 
+/* the top-level tools (name, label, description) a base prompt renders */
+static char *tool_surface_sig(agent_t *ag) {
+    sb_t b = SB_INIT;
+    if (ag)
+        for (size_t i = 0; i < ag->tools.n; i++)
+            sb_appendf(&b, "%s=%s|%s\x02", ag->tools.v[i]->name, ag->tools.v[i]->label ? ag->tools.v[i]->label : "",
+                       ag->tools.v[i]->description ? ag->tools.v[i]->description : "");
+    return sb_detach(&b);
+}
+
 void app_rebuild_system_prompt(app_t *a) {
     think_reconcile(a); /* model / externalThinking changes rebuild the prompt */
     strvec_t names = {0};
@@ -2204,10 +2219,25 @@ void app_rebuild_system_prompt(app_t *a) {
     /* mounted MCP route guidance (a routed tool carries its catalog summary on the route line, no catalog line),
      * then the connected servers' instructions */
     strvec_t routed = {0};
-    char *routes = toolcmd_mcp_guidance(a->agent, &routed);
+    char *routes;
+    json_t *live_mi = a->mcp ? mcp_instructions_map(a->mcp) : json_obj();
+    if (a->mcp_hold && a->mcp_committed) {
+        /* the committed base keeps the MCP state it rendered */
+        routes = a->mcp_routes_committed ? xstrdup(a->mcp_routes_committed) : NULL;
+        for (size_t i = 0; i < a->mcp_routed_committed.n; i++) strvec_push(&routed, a->mcp_routed_committed.v[i]);
+        json_free(live_mi);
+    } else {
+        routes = toolcmd_mcp_guidance(a->agent, &routed);
+        json_free(a->mcp_committed);
+        a->mcp_committed = live_mi;
+        free(a->mcp_routes_committed);
+        a->mcp_routes_committed = routes ? xstrdup(routes) : NULL;
+        strvec_free(&a->mcp_routed_committed);
+        for (size_t i = 0; i < routed.n; i++) strvec_push(&a->mcp_routed_committed, routed.v[i]);
+    }
     if (routes) sb_appendf(&gen, "%s%s", gen.len ? "\n\n" : "", routes);
     free(routes);
-    char *mi = a->mcp ? mcp_instructions(a->mcp) : NULL;
+    char *mi = mcp_instructions_render(a->mcp_committed);
     if (mi && *mi) sb_appendf(&gen, "%s%s", gen.len ? "\n\n" : "", mi);
     free(mi);
     char *tc_docs = json_len(mounted) ? toolcmd_prompt_docs(a->agent, &routed) : xstrdup("");
@@ -2250,6 +2280,78 @@ void app_rebuild_system_prompt(app_t *a) {
     agent_set_system_prompt_parts(a->agent, blocks);
     free(label);
     strvec_free(&names);
+    free(a->prompt_tool_sig);
+    a->prompt_tool_sig = tool_surface_sig(a->agent);
+}
+
+void app_mcp_surface_changed(app_t *a) {
+    bool started = a->agent && json_len(a->agent->messages) > 0;
+    if (!started || !a->mcp_committed) {
+        app_rebuild_system_prompt(a);
+        return;
+    }
+    /* MCP instructions and routes ride notices; only a changed top-level tool surface rebuilds, keeping them */
+    char *sig = tool_surface_sig(a->agent);
+    bool same = a->prompt_tool_sig && !strcmp(sig, a->prompt_tool_sig);
+    free(sig);
+    if (same) return;
+    a->mcp_hold = true;
+    app_rebuild_system_prompt(a);
+    a->mcp_hold = false;
+}
+
+#define MCP_INSTRUCTIONS_NOTICE_TYPE "mcp-instructions-notice"
+
+json_t *app_take_mcp_instructions_notice(app_t *a) {
+    if (!a->mcp_committed) return NULL;
+    json_t *known = json_clone(a->mcp_committed), *m;
+    pthread_mutex_lock(&a->agent->mu);
+    json_arr_foreach(a->agent->messages, i, m) {
+        if (!str_eq(json_get_str(m, "customType"), MCP_INSTRUCTIONS_NOTICE_TYPE)) continue;
+        const json_t *d = json_get_obj(m, "details");
+        if (!json_is_arr(json_get(d, "announced")) || !json_is_arr(json_get(d, "removed"))) continue;
+        const json_t *e;
+        json_arr_foreach(json_get(d, "announced"), k, e) {
+            const char *srv = json_get_str(e, "server"), *ins = json_get_str(e, "instructions");
+            if (srv && ins) json_set_str(known, srv, ins);
+        }
+        json_arr_foreach(json_get(d, "removed"), k, e) if (json_is_str(e)) json_del(known, json_sv(e));
+    }
+    pthread_mutex_unlock(&a->agent->mu);
+    json_t *live = a->mcp ? mcp_instructions_map(a->mcp) : json_obj();
+    json_t *announced = json_arr(), *removed = json_arr();
+    const char *k;
+    json_t *v;
+    json_obj_foreach(live, i, k, v) {
+        if (str_eq(json_get_str(known, k), json_sv(v))) continue;
+        json_t *e = json_obj();
+        json_set_str(e, "server", k);
+        json_set_str(e, "instructions", json_sv(v));
+        json_push(announced, e);
+    }
+    json_obj_foreach(known, i, k, v) if (!json_get(live, k)) json_push_str(removed, k);
+    json_free(known);
+    json_free(live);
+    if (!json_len(announced) && !json_len(removed)) {
+        json_free(announced);
+        json_free(removed);
+        return NULL;
+    }
+    json_t *ctx = json_obj();
+    json_set(ctx, "announced", json_clone(announced));
+    json_set(ctx, "removed", json_clone(removed));
+    char *content = prompt_render("coding-agent/prompts/system/mcp-instructions-notice.md", ctx);
+    json_free(ctx);
+    json_t *msg = msg_developer_text(content ? content : "");
+    free(content);
+    json_set_str(msg, "attribution", "agent");
+    json_set_str(msg, "customType", MCP_INSTRUCTIONS_NOTICE_TYPE);
+    json_set_bool(msg, "display", false);
+    json_t *details = json_obj();
+    json_set(details, "announced", announced);
+    json_set(details, "removed", removed);
+    json_set(msg, "details", details);
+    return msg;
 }
 
 static void record_initial_model_change(app_t *a, const char *role) {
@@ -2703,6 +2805,10 @@ void app_free(app_t *a) {
     free(a->plan_reference_path);
     free(a->fallback.role);
     free(a->fallback.original);
+    json_free(a->mcp_committed);
+    free(a->mcp_routes_committed);
+    strvec_free(&a->mcp_routed_committed);
+    free(a->prompt_tool_sig);
     strvec_free(&a->retry_notes);
     strvec_free(&a->leftover_reported);
     strvec_free(&a->refusal_walk);
@@ -4074,6 +4180,8 @@ int app_prompt_ex(app_t *a, const char *text, json_t *images, json_t *notices) {
     /* the pending tool-command mount delta rides with the next user prompt, right before it */
     json_t *xn = xdnotice_take(a);
     if (xn) json_push(msgs, xn);
+    json_t *mn = app_take_mcp_instructions_notice(a); /* server instructions added, changed or withdrawn */
+    if (mn) json_push(msgs, mn);
     json_t *sn = autolearn_take_skill_notice(a); /* skills written or found since the prompt listed them */
     if (sn) json_push(msgs, sn);
     json_push(msgs, msg_user_typed(content));

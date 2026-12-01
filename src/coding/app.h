@@ -222,6 +222,13 @@ struct app {
      * process shutdown cut off (a running subagent) records a process exit; `spawner` is the app that created this
      * subagent (borrowed, cleared when that app goes; postmortem.c's live list) */
     bool exit_recorded, exit_cutoff;
+    /* the MCP server instructions and mounted-route guidance the base system prompt renders (omp PromptSurface
+     * mcpInstructions / mcpRoutes): once the conversation started an MCP-only change leaves them (omp 48736259d8) */
+    json_t *mcp_committed;
+    char *mcp_routes_committed;
+    strvec_t mcp_routed_committed;
+    char *prompt_tool_sig; /* the top-level tools the base prompt was built for */
+    bool mcp_hold;         /* this rebuild keeps the committed MCP state */
     struct app *spawner;
     bool print_wait_expired; /* print mode's async.printWake wait reached --max-time with jobs still running */
     char *resume_warning; /* main.ts describePendingToolCalls on a -c / -r / --fork launch (owned; the mode shows it) */
@@ -347,6 +354,13 @@ size_t app_role_model_cycle(app_t *a, app_role_model_t **out, int *current);
 void app_role_model_cycle_free(app_role_model_t *v, size_t n);
 void app_apply_role_model(app_t *a, const app_role_model_t *e);
 void app_rebuild_system_prompt(app_t *a);
+/* MCP tools were synced (a server connected, reconnected or went away): before the first message the prompt is
+ * rebuilt with the live servers; afterwards an MCP-only change leaves the base prompt byte-stable and reaches the model
+ * through the mcp-instructions notice (omp 48736259d8) */
+void app_mcp_surface_changed(app_t *a);
+/* takeMcpInstructionsNotice: the hidden notice of server instructions the model has not seen (added, changed or
+ * withdrawn since the base prompt and the notices still in context), or NULL; owned message */
+json_t *app_take_mcp_instructions_notice(app_t *a);
 /* token count at which context maintenance triggers for a window (omp compaction.threshold* semantics) */
 int64_t app_compaction_threshold(const ai_model_t *m, int64_t window); /* with compaction.modelThresholds */
 int app_compact(app_t *a, const char *instructions, char **err);

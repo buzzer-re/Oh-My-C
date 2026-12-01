@@ -259,7 +259,7 @@ static void sync_tools(ui_t *u) {
     }
     mcp_sync_tools(a->mcp, a->agent);
     tools_finalize(a->agent, a->opts.tools);
-    app_rebuild_system_prompt(a);
+    app_mcp_surface_changed(a);
     char *xn;
     xdnotice_sync(a, &xn);
     if (xn) { /* emitted while the refresh runs, ahead of the command's own result */
@@ -336,6 +336,8 @@ static void late_connect_ui(void *ud);
 static void cb_tools(void *ud, const char *server) {
     UNUSED(server);
     ui_t *u = ud;
+    /* a running turn re-registers at its next step boundary, where the notices of the change go out (omp 48736259d8) */
+    if (u->app->agent) u->app->agent->mcp_tools_dirty = 1;
     post(u, P_SYNC, NULL, NULL);
 }
 
