@@ -16,6 +16,7 @@
 #include "shell.h"
 #include "artifacts.h"
 #include "outsink.h"
+#include "approval.h"
 #include "patch.h"
 #include "hashline.h"
 #include "fuzzy.h"
@@ -1662,6 +1663,11 @@ char *bash_tool_description(bool has_eval, bool pty_ok) {
     char *secs = thr % 1000 ? xasprintf("%g", (double)thr / 1000.0) : xasprintf("%lld", (long long)(thr / 1000));
     json_set_str(ctx, "autoBackgroundSeconds", secs);
     free(secs);
+    /* the bash.patterns guidance shows when an allow rule can spare a prompt (omp b1e010c4fa, e72cb9df38, 8fb21c5b3e);
+     * omc approves no `&&` chain clause by clause (bash.allowCompoundCommands is not implemented), so the compound
+     * exception is never offered */
+    json_set_bool(ctx, "approvalPatternsActive", approval_can_allow_avoid_prompt("bash", TIER_EXEC) && approval_bash_has_allow_rule());
+    json_set_bool(ctx, "allowCompoundCommands", false);
     json_set_bool(ctx, "hasLaunch", settings_bool("launch.enabled", true));
     json_set_bool(ctx, "hasPty", pty_ok || settings_bool("launch.enabled", true));
     /* omp lists its embedded shell's in-process builtins (shellBuiltins); omc runs the system's real bash, which has

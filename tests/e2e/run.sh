@@ -71,6 +71,15 @@ check "bash cd root"   "Tool said: /"                     "$B" --model mock/mock
 # (omp cc3a18faa4)
 check "bash reset notice" $'hi\n\n\n[next call: cwd \u2192 '"$PWD"', set -e off]'  "$B" --model mock/mock-1 --no-session -p 'call:bash:{"command":"echo hi; cd /; set -e"}'
 check "bash reset errexit" $'x\n\n\n[next call: set -e off]'  "$B" --model mock/mock-1 --no-session -p 'call:bash:{"command":"set -e; echo x"}'
+# the bash.patterns guidance shows only when an allow rule can spare a prompt (omp b1e010c4fa, 8fb21c5b3e); omc offers
+# no per-clause && exception (bash.allowCompoundCommands is not implemented)
+BASHDESC='import json,sys; r=[json.loads(l) for l in open(sys.argv[1])]; t=[x for x in r if x.get("tools")][-1]["tools"]; d=[x["function"]["description"] for x in t if x["function"]["name"]=="bash"][0]; print("guide" if "allow rules auto-approve only one plain" in d else "none", "chain" if "Exception: a one-line" in d else "nochain")'
+"$B" --model mock/mock-1 --no-session -p 'say:x' >/dev/null 2>&1 </dev/null
+check "bash guide off" "none nochain"  python3 -I -c "$BASHDESC" "$T/req.jsonl"
+printf 'tools:\n  approvalMode: always-ask\nbash:\n  allowCompoundCommands: true\n  patterns:\n    - match: "git status*"\n      approval: allow\n' > "$T/agent/config.yml"
+"$B" --model mock/mock-1 --no-session -p 'say:x' >/dev/null 2>&1 </dev/null
+check "bash guide on"  "guide nochain"  python3 -I -c "$BASHDESC" "$T/req.jsonl"
+rm -f "$T/agent/config.yml"
 check "bash errexit off" 'Tool said: survived'  "$B" --model mock/mock-1 --no-session -p 'seq:[["bash",{"command":"set -e; echo x"}],["bash",{"command":"false; echo survived"}]]'
 # a stray `\` after `<<EOF &&` is dropped with a notice when the result parses (omp 362e328e68); `| \` whose repair
 # would not parse runs as written
