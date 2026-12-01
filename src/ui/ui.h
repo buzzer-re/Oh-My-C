@@ -274,7 +274,8 @@ msgview_t *toolcard_group_swap(msgview_t *group);
 
 /* toolcards.c - tool cards (MV_TOOL views keep their card state in `msg`) */
 void render_tool(msgview_t *v, int width, strvec_t *out);
-bool toolcard_concise(const msgview_t *v); /* drawn as its concise row (display.toolActivity: concise) */
+bool toolcard_concise(const msgview_t *v);
+void toolcard_set_replay_ts(int64_t ts); /* the replayed message's timestamp (concise rows' clock) */ /* drawn as its concise row (display.toolActivity: concise) */
 char *args_summary(const char *tool, const json_t *args);
 /* tool_execution_start: creates the card (or joins the current read group); takes `args`. */
 msgview_t *toolcard_start(ui_t *u, const char *id, const char *name, json_t *args);

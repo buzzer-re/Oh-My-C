@@ -2330,6 +2330,7 @@ static void replay_message(ui_t *u, const json_t *m, hmap_t *pending) {
         } else free(text);
     } else if (str_eq(role, "assistant")) {
         toolcard_note_message(u, m, true); /* keeps read grouping identical to the live transcript */
+        toolcard_set_replay_ts(json_d2i(json_get_num(m, "timestamp", 0))); /* the calls' concise-row clock */
         msgview_t *v = mv_new(MV_ASSISTANT);
         v->msg = json_clone(m);
         cache_usage_seen(v, m, rt_message(m));

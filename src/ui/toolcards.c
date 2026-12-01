@@ -59,6 +59,7 @@ static json_t *state_of(msgview_t *v) {
 /* the wall-clock ms the model made the call (a concise row's clock): its message's timestamp on a rebuild */
 static int64_t g_replay_ts;
 static int64_t call_ts(void) { return g_replaying && g_replay_ts > 0 ? g_replay_ts : now_ms(); }
+void toolcard_set_replay_ts(int64_t ts) { g_replay_ts = ts; }
 
 char *args_summary(const char *tool, const json_t *args) {
     const char *keys[] = {"path", "command", "pattern", "query", "url", "op", "input"};
