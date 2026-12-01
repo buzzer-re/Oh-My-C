@@ -1479,7 +1479,9 @@ bool tui_editor_handle_key(tui_editor_t *ed, const tui_key_t *k) {
     if (k->kind == TUI_KEY_PASTE) {
         if (ed->paste_hook && ed->paste_hook(ed->paste_hook_ud, ed, k->text ? k->text : "")) return true;
         tui_editor_paste(ed, k->text ? k->text : "");
-        maybe_trigger_ac(ed);
+        /* pasted text is content, not a request to complete: a trailing `@name` must not turn the next Enter into a
+         * file pick; Tab still completes it (omp 07b6194087) */
+        close_ac(ed);
         return true;
     } else if (tui_kb(k, "tui.editor.undo")) {
         ed->last_action = prev_last;
