@@ -179,6 +179,8 @@ void tui_hold_history(tui_t *t, size_t row);
 int tui_history_hold(const tui_t *t);
 /* Called while rendering: frame rows from `row` on (absolute) are the dock under the transcript (composer chrome). */
 void tui_mark_dock(tui_t *t, size_t row);
+/* screen rows above the last frame's dock: what a live transcript block can show (0: unknown) */
+int tui_screen_rows_above_dock(const tui_t *t);
 /* A full render that replays the transcript (a compaction) and keeps a dock that had reached the screen bottom there,
  * blank rows above it while the frame is shorter than the screen (omp replayHistory({preserveDock: true})). */
 void tui_request_replay_keep_dock(tui_t *t);

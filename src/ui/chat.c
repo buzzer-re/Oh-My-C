@@ -87,6 +87,34 @@ static bool plain_blank(const char *s) {
 static int mv_unsettled_from(tui_component_t *c, const strvec_t *rows, size_t a, size_t b);
 static bool mv_compact(tui_component_t *c);
 
+/* paintAllocated / headAndTail (omp 9a2a65c082, 3d82f47d2f, b71a8e5a55): a running tool card taller than the rows the
+ * screen leaves above the dock keeps its head (through its first non-blank row: the titled edge) over its newest rows;
+ * rows that draw nothing spend no room. Cut to fewer than 3 rows it keeps its tail. */
+static bool mv_live_card(tui_component_t *c);
+static void cut_live_card(tui_component_t *ch, strvec_t *rows, size_t *a, size_t *b, tui_t *tui, bool gap) {
+    if (!mv_live_card(ch)) return;
+    int room = tui_screen_rows_above_dock(tui); (void)gap; /* the separator above scrolls into history */
+    size_t n = *b - *a;
+    if (room < 3 || (int)n <= room) return;
+    size_t head = 1; /* rows [a, a+head) */
+    size_t keep_from = *b;
+    int left = room - (int)head;
+    strvec_t out = {0};
+    for (size_t i = *b; i > *a + head && left > 0; i--) {
+        if (plain_blank(rows->v[i - 1])) continue;
+        keep_from = i - 1;
+        left--;
+    }
+    for (size_t i = *a; i < *a + head; i++) strvec_push(&out, rows->v[i]);
+    for (size_t i = keep_from; i < *b; i++)
+        if (!plain_blank(rows->v[i])) strvec_push(&out, rows->v[i]);
+    for (size_t i = 0; i < rows->n; i++) free(rows->v[i]);
+    free(rows->v);
+    *rows = out;
+    *a = 0;
+    *b = rows->n;
+}
+
 static void transcript_render(tui_component_t *cp, int width, strvec_t *out) {
     transcript_t *t = (transcript_t *)cp;
     bool any = false, prev_compact = false;
@@ -98,6 +126,7 @@ static void transcript_render(tui_component_t *cp, int width, strvec_t *out) {
         size_t a = 0, b = rows.n;
         while (a < b && plain_blank(rows.v[a])) a++;
         while (b > a && plain_blank(rows.v[b - 1])) b--;
+        if (a < b && i + 1 == t->c.children.n && g_ui && cp == &g_ui->chat->base) cut_live_card(ch, &rows, &a, &b, cp->tui, any);
         if (a < b) {
             /* compact blocks (concise tool rows) pack against compact neighbours (TranscriptContainer gapBetween) */
             bool compact = mv_compact(ch);
@@ -1368,6 +1397,12 @@ static int mv_unsettled_from(tui_component_t *c, const strvec_t *rows, size_t a,
 }
 
 static bool mv_compact(tui_component_t *c) { return c->vt == &MV_VT && toolcard_concise((msgview_t *)c); }
+
+static bool mv_live_card(tui_component_t *c) {
+    if (c->vt != &MV_VT) return false;
+    msgview_t *v = (msgview_t *)c;
+    return v->kind == MV_TOOL && !v->done && !toolcard_concise(v) && !json_get_arr(v->msg, "group");
+}
 
 msgview_t *mv_new(mv_kind_t k) {
     msgview_t *v = xcalloc(1, sizeof(*v));

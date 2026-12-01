@@ -161,6 +161,7 @@ struct tui {
                          screen (an unsettled block's head, omp's live-tail clipping) */
     int hold;         /* this frame's first row that may still change (tui_hold_history), INT_MAX: none */
     int dock;         /* this frame's first dock row (tui_mark_dock), -1: none */
+    int dock_rows;    /* rows of the last frame's dock (0: unknown) */
     bool at_bottom;   /* a frame of this display at this size reached the screen's last row */
     bool keep_dock;   /* the pending full render is a replay that keeps a bottom dock (omp preserveDock) */
     bool have_frame;
@@ -1215,6 +1216,7 @@ static void do_render(tui_t *t) {
      * an internal replay (a compaction) writes a shorter transcript: blank rows between the transcript and the dock
      * (omp c1b4efa086, f70a1973ef) */
     bool size_same = width == t->prev_width && height == t->prev_height;
+    if (!t->alt && !borrowed && t->dock >= 0 && t->dock <= (int)lines.n) t->dock_rows = (int)lines.n - t->dock;
     if (!t->alt && !borrowed && t->have_frame && !t->overlays.n) {
         /* rows the screen holds of this frame from its commit point: after a replay (cleared screen) all of them */
         int live = -1;
@@ -1408,6 +1410,12 @@ void tui_hold_history(tui_t *t, size_t row) {
 }
 
 int tui_history_hold(const tui_t *t) { return t ? t->hold : INT_MAX; }
+
+int tui_screen_rows_above_dock(const tui_t *t) {
+    if (!t || t->alt) return 0;
+    int h = t->term ? t->term->rows : 0;
+    return h > 0 ? MAX(0, h - t->dock_rows) : 0;
+}
 
 void tui_render_now(tui_t *t) {
     pthread_mutex_lock(&t->mu);
