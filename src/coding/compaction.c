@@ -46,7 +46,7 @@ static bool is_method(const char *m) {
     return false;
 }
 
-strvec_t cmp_method_order(void) {
+static strvec_t configured_method_order(void) {
     strvec_t v = {0};
     json_t *o = settings_get("compaction.methodOrder"), *x;
     if (!o) {
@@ -58,15 +58,53 @@ strvec_t cmp_method_order(void) {
     return v;
 }
 
+static bool openai_remote_api(const char *api) {
+    return str_eq(api, "openai-responses") || str_eq(api, "azure-openai-responses") || str_eq(api, "openai-codex-responses");
+}
+
+/* canReplayRemoteCompactionFrom: `reader` replays what `compactor`'s provider-native compaction writes */
+static bool can_replay_remote_from(const ai_model_t *compactor, const ai_model_t *reader) {
+    const char *rapi = json_get_str(json_get_obj(compactor->raw, "remoteCompaction"), "api");
+    return !openai_remote_api(rapi ? rapi : compactor->api) ||
+           (str_eq(compactor->provider, reader->provider) && openai_remote_api(reader->api));
+}
+
+/* the primary model an active retry fallback stands in for (TurnRecovery.retryFallbackPrimary), NULL when none */
+static const ai_model_t *retry_fallback_primary(const app_t *a) {
+    if (!a || !a->fallback.active || !a->fallback.original) return NULL;
+    mr_selector_t sel;
+    if (!mr_parse_selector(a->fallback.original, &sel)) return NULL;
+    const ai_model_t *m = catalog_find(sel.provider, sel.id);
+    mr_selector_free(&sel);
+    return m;
+}
+
+/* SessionMaintenance#compactionSettings' method order: while a retry fallback stands in for a primary that cannot
+ * replay the fallback's provider-native compaction, `remote` drops out (soft when it was the only method), so the
+ * session returning to that primary does not stand on an older compaction (omp 2952caf73e) */
+strvec_t cmp_method_order(const app_t *a) {
+    strvec_t v = configured_method_order();
+    const ai_model_t *m = a ? a->model : NULL;
+    if (!m || !strvec_contains(&v, "remote")) return v;
+    const ai_model_t *primary = retry_fallback_primary(a);
+    if (!primary || can_replay_remote_from(m, primary)) return v;
+    strvec_t out = {0};
+    for (size_t i = 0; i < v.n; i++)
+        if (!str_eq(v.v[i], "remote")) strvec_push(&out, v.v[i]);
+    if (!out.n) strvec_push(&out, "soft");
+    strvec_free(&v);
+    return out;
+}
+
 /* compact-modes.ts overrides */
-static strvec_t mode_methods(const char *mode) {
+static strvec_t mode_methods(const app_t *a, const char *mode) {
     strvec_t v = {0};
     if (str_eq(mode, "soft")) strvec_push(&v, "soft");
     else if (str_eq(mode, "remote")) {
         strvec_push(&v, "remote");
         strvec_push(&v, "soft");
     } else if (str_eq(mode, "snapcompact")) strvec_push(&v, "snapcompact");
-    else return cmp_method_order();
+    else return cmp_method_order(a);
     return v;
 }
 
@@ -2231,7 +2269,7 @@ static int manual(app_t *a, const char *mode, const char *instructions, char **e
         *err = xstrdup("No model selected");
         return -1;
     }
-    strvec_t methods = mode_methods(mode);
+    strvec_t methods = mode_methods(a, mode);
     bool explicit_snap = str_eq(mode, "snapcompact");
     /* a manual pass always compacts: soft summarization runs on any model, so it ends a configured order that omits
      * it; `/compact <mode>` keeps its pinned chain */
@@ -2252,7 +2290,7 @@ static int manual(app_t *a, const char *mode, const char *instructions, char **e
              * manual method (remote or soft); the ladder passes over it */
             if (!explicit_snap) continue;
             const char *fallback = "soft";
-            strvec_t order = cmp_method_order();
+            strvec_t order = cmp_method_order(a);
             for (size_t k = 0; k < order.n; k++) {
                 if (str_eq(order.v[k], "soft") || (str_eq(order.v[k], "remote") && remote_usable(model))) {
                     fallback = str_eq(order.v[k], "remote") ? "remote" : "soft";
@@ -2492,7 +2530,7 @@ static bool async_enabled(void) {
  * turn's transformed prefix, which a background thread cannot rebuild, so it is not speculated in omc. */
 static const char *spec_method(app_t *a, bool skip_remote) {
     const ai_model_t *m = a->model;
-    strvec_t methods = cmp_method_order();
+    strvec_t methods = cmp_method_order(a);
     const char *out = NULL;
     for (size_t i = 0; i < methods.n; i++) {
         const char *c = methods.v[i];
@@ -2870,7 +2908,7 @@ static int cmp_auto_locked(app_t *a, cmp_reason_t reason, bool will_retry, int64
     if (a->compacting || !a->session) return CMP_NONE;
     /* every threshold caller and strategy goes through here, so the fixed-context gate lives here once */
     if (reason == CMP_THRESHOLD && threshold_fixed_context_dead_end(a)) return CMP_BLOCKED;
-    strvec_t methods = cmp_method_order();
+    strvec_t methods = cmp_method_order(a);
     if (!methods.n) {
         strvec_free(&methods);
         return CMP_NONE;
@@ -3326,7 +3364,7 @@ static void cmp_after_turn_locked(app_t *a) {
     cmp_bg_apply(a); /* a background compaction ready for the run's end */
     prune_stale(a);
     if (!settings_bool("compaction.enabled", true)) return;
-    strvec_t methods = cmp_method_order();
+    strvec_t methods = cmp_method_order(a);
     size_t nm = methods.n;
     strvec_free(&methods);
     if (!nm) return;
@@ -3352,7 +3390,7 @@ static void cmp_after_turn_locked(app_t *a) {
 static void cmp_before_prompt_locked(app_t *a, const json_t *pending) {
     if (!a->session || !a->model || a->compacting || a->model->context_window <= 0) return;
     if (!settings_bool("compaction.enabled", true)) return;
-    strvec_t methods = cmp_method_order();
+    strvec_t methods = cmp_method_order(a);
     size_t nm = methods.n;
     strvec_free(&methods);
     if (!nm) return;
@@ -3371,7 +3409,7 @@ static void cmp_mid_turn_locked(app_t *a, const json_t *assistant) {
     if (!a->session || !a->model || a->compacting || cancelled(a)) return;
     if (cmp_bg_apply(a)) return; /* maintainContextMidRun: a prepared background compaction lands first */
     if (!settings_bool("compaction.enabled", true) || !settings_bool("compaction.midTurnEnabled", true)) return;
-    strvec_t methods = cmp_method_order();
+    strvec_t methods = cmp_method_order(a);
     size_t nm = methods.n;
     strvec_free(&methods);
     if (!nm || !assistant) return;
@@ -3461,7 +3499,7 @@ static const char *bridge_method(app_t *a) {
     const char *m = spec_method(a, skip_remote);
     if (str_eq(m, "soft")) {
         /* resolveSpeculationMethod over the order without soft */
-        strvec_t methods = cmp_method_order();
+        strvec_t methods = cmp_method_order(a);
         m = NULL;
         for (size_t i = 0; i < methods.n && !m; i++) {
             const char *c = methods.v[i];

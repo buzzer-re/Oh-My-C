@@ -366,8 +366,15 @@ chars/4 estimates (omp uses its tokenizer); provider usage floors them where omp
   history, handoff prompt) is counted against the model's window without usage anchors or a tokenizer margin, stopping
   at the first message past it (omp `countContextOverrun`); one that leaves less than the smallest output a request
   asks for (window − 64 − 1024) is refused locally ("Handoff input does not fit …"), so automatic and speculative
-  passes move on without calling the provider. A document cut off at the output limit fails as
-  `Handoff generation failed: model output ended incomplete (stopReason: length)`.
+  passes move on without calling the provider. The document is capped at 16,384 output tokens; one cut off there fails
+  as `Handoff generation failed: model output ended incomplete (stopReason: length)`, and with
+  `compaction.handoffTimeoutSeconds` (> 0) a generation running longer fails as `Handoff timed out after Ns
+  (compaction.handoffTimeoutSeconds)` (a failure, not a cancel: the ladder moves on). Regular history summaries ask for
+  `min(0.8 × reserveTokens, 16384)` output tokens, or `compaction.summaryMaxTokens` (clamped to the summarizer's
+  `maxTokens`); each summarization window is packed against the summarizer's input budget (`0.8 × window − output`)
+  less the summary it actually carries, and a provider context overflow halves the window and retries it. While a
+  retry fallback stands in for a primary that cannot replay the fallback's OpenAI-native compaction (another provider,
+  or not a Responses api), `remote` drops out of the configured order (`soft` when it was the only method).
 - **Triggers**: after each turn (`cmp_after_turn`: stale-read supersession and useless-result elision
   with `compaction.supersedeReads` / `dropUseless`, tool-output pruning, then the threshold), between
   tool-loop turns (`cmp_mid_turn`, `compaction.midTurnEnabled`, through the agent's `turn_boundary`

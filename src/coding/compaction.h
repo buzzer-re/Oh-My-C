@@ -49,8 +49,9 @@ bool cmp_bridge_estimate(app_t *a, int64_t prompt_tokens, int64_t *summary_token
 enum { CMP_BRIDGE_ARMED = 1, CMP_BRIDGE_FAILED_ACCEPTED, CMP_BRIDGE_FAILED_UNACCEPTED };
 int cmp_bridge_start(app_t *a, volatile sig_atomic_t *stop);
 
-/* resolveCompactionMethodOrder of compaction.methodOrder (owned strings) */
-strvec_t cmp_method_order(void);
+/* resolveCompactionMethodOrder of compaction.methodOrder (owned strings); `a` (may be NULL) drops `remote` while a retry
+ * fallback stands in for a primary that cannot replay its provider-native compaction */
+strvec_t cmp_method_order(const app_t *a);
 /* canUseRemoteCompaction for omc's transports (OpenAI Responses V1, Anthropic compaction beta) */
 bool cmp_remote_supported(const ai_model_t *m);
 /* SessionMaintenance.contextFitsModel: the stored context (minus `excluded`) fits m's window less its reserve */
