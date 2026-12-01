@@ -616,13 +616,11 @@ static ai_effort_t effective_effort(const app_t *a) {
 static char *thinking_display(const segctx_t *c) {
     const app_t *a = c->a;
     if (!seg_bool(c->set, "model", "showThinkingLevel", true) || !a->model || !a->model->reasoning) return xstrdup("");
-    if (a->auto_thinking) { /* pending: "<autoPending> auto"; once a turn is classified: the resolved level */
-        if (a->auto_resolved < 0) return xasprintf("%s auto", sym("thinking.autoPending"));
-        char key[48];
-        snprintf(key, sizeof key, "thinking.%s", effort_name((ai_effort_t)a->auto_resolved));
-        const char *d = sym(key);
-        return xstrdup(*d ? d : effort_name((ai_effort_t)a->auto_resolved));
-    }
+    /* auto: "<autoPending> auto", then "<autoPending> high" once a turn is classified (the auto indicator stays on a
+     * resolved level so it reads differently from a pinned one) */
+    if (a->auto_thinking)
+        return xasprintf("%s %s", sym("thinking.autoPending"),
+                         a->auto_resolved < 0 ? "auto" : effort_name((ai_effort_t)a->auto_resolved));
     if (a->thinking == EFFORT_OFF) return xasprintf("%s off", sym("status.disabled"));
     char key[48];
     snprintf(key, sizeof key, "thinking.%s", effort_name(a->thinking));
@@ -726,6 +724,35 @@ static bool tree_position(const session_t *s, session_tree_pos_t *out) {
     return g_tree.ok;
 }
 
+/* modelLabel: segmentOptions.model `display` id|full shows the selector instead of the name, `showProvider` prefixes
+ * the provider, `maxLength` cuts the end with `…`; sanitized to one row (ids and providers come from custom configs) */
+static char *model_label(const segctx_t *c) {
+    const ai_model_t *m = c->a->model;
+    const char *id = m && m->id && *m->id ? m->id : "no-model";
+    const char *raw = m && m->name && *m->name ? m->name : id;
+    const char *name = str_starts(raw, "Claude ") ? raw + 7 : raw;
+    const json_t *o = json_get(c->set->opts, "model");
+    const char *display = json_get_str(o, "display");
+    char *label = str_eq(display, "id")                          ? xstrdup(id)
+                  : str_eq(display, "full") && strcmp(name, id) ? xasprintf("%s (%s)", id, name)
+                  : str_eq(display, "full")                      ? xstrdup(id)
+                                                                 : xstrdup(name);
+    if (json_get_bool(o, "showProvider", false) && m && m->provider && *m->provider) {
+        char *p = xasprintf("%s/%s", m->provider, label);
+        free(label);
+        label = p;
+    }
+    char *clean = sanitize_status(label);
+    free(label);
+    const json_t *ml = json_get(o, "maxLength");
+    if (json_is_num(ml)) {
+        char *t = tui_truncate_to_width(clean, (int)MAX(0, json_get_int(o, "maxLength", 0)), NULL);
+        free(clean);
+        clean = t;
+    }
+    return clean;
+}
+
 static char *render_segment(const char *id, const segctx_t *c) {
     const app_t *a = c->a;
     if (str_eq(id, "pi")) {
@@ -760,18 +787,30 @@ static char *render_segment(const char *id, const segctx_t *c) {
         return r;
     }
     if (str_eq(id, "model")) {
-        const char *name = a->model ? (a->model->name && *a->model->name ? a->model->name : a->model->id) : "no-model";
-        if (str_starts(name, "Claude ")) name += 7;
+        char *name = model_label(c);
         char *td = thinking_display(c);
         bool compact = settings_bool("statusLine.compactThinkingLevel", true) && *td;
-        char *icon;
-        if (compact) {
-            char *sp = strchr(td, ' ');
-            icon = sp ? xstrndup(td, (size_t)(sp - td)) : xstrdup(td);
+        char *icon, *wi;
+        if (compact && a->auto_thinking && a->auto_resolved >= 0) {
+            /* the auto glyph's lead, then the resolved level's glyph lead (else `high `) before the name */
+            const char *ap = sym("thinking.autoPending");
+            const char *lv = effort_name((ai_effort_t)a->auto_resolved);
+            char key[48];
+            snprintf(key, sizeof key, "%s%s", a->auto_resolved == EFFORT_OFF ? "status.disabled" : "thinking.",
+                     a->auto_resolved == EFFORT_OFF ? "" : lv);
+            const char *g = sym(key);
+            size_t al = strcspn(ap, " "), gl = strcspn(g, " ");
+            icon = NULL;
+            wi = *g ? xasprintf("%.*s%.*s %s", (int)al, ap, (int)gl, g, name) : xasprintf("%.*s%s %s", (int)al, ap, lv, name);
         } else {
-            icon = xstrdup(sym("icon.model"));
+            if (compact) {
+                char *sp = strchr(td, ' ');
+                icon = sp ? xstrndup(td, (size_t)(sp - td)) : xstrdup(td);
+            } else {
+                icon = xstrdup(sym("icon.model"));
+            }
+            wi = with_icon(icon, name);
         }
-        char *wi = with_icon(icon, name);
         char *content = accent_fg(c, TUI_TC_STATUS_LINE_MODEL, wi);
         if (a->advisor_enabled) {
             /* modelAdvisorBadge: success while an advisor runs; a configured advisor without a model is
@@ -806,7 +845,7 @@ static char *render_segment(const char *id, const segctx_t *c) {
             content = n;
             free(slow);
         }
-        free(wi), free(icon), free(td);
+        free(wi), free(icon), free(td), free(name);
         return content;
     }
     if (str_eq(id, "mode")) {
@@ -1097,7 +1136,7 @@ static char *render_segment(const char *id, const segctx_t *c) {
     if (str_eq(id, "session")) {
         const char *sid = a->session ? session_id(a->session) : NULL;
         char d[16];
-        snprintf(d, sizeof d, "%.8s", sid && *sid ? sid : "new");
+        snprintf(d, sizeof d, "%.13s", sid && *sid ? sid : "new"); /* the full UUIDv7 timestamp */
         return with_icon(sym("icon.session"), d);
     }
     if (str_eq(id, "hostname")) {

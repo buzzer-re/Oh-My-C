@@ -358,6 +358,50 @@ static void test_goal_card(ui_t *u) {
     strvec_free(&only);
 }
 
+/* statusLine.segmentOptions.model (display/showProvider/maxLength), the 13-char session id and the auto-thinking
+ * indicator on a resolved level (omp segments.ts modelLabel / thinkingPieces) */
+static void test_model_segment(ui_t *u) {
+    json_t *left = json_parse_str("[\"model\",\"session\"]");
+    settings_set_global("statusLine.preset", json_str("custom"));
+    settings_set_global("statusLine.leftSegments", left);
+    settings_set_global("statusLine.rightSegments", json_parse_str("[]"));
+    settings_set_global("statusLine.compactThinkingLevel", json_bool(false));
+    struct { const char *opts, *want; } cases[] = {
+        {"{}", "Mock One"},
+        {"{\"model\":{\"display\":\"id\"}}", "mock-1"},
+        {"{\"model\":{\"display\":\"full\"}}", "mock-1 (Mock One)"},
+        {"{\"model\":{\"showProvider\":true}}", "mock/Mock One"},
+        {"{\"model\":{\"showProvider\":true,\"maxLength\":7}}", "mock/M\xe2\x80\xa6"},
+    };
+    for (size_t i = 0; i < ARRAY_LEN(cases); i++) {
+        settings_set_global("statusLine.segmentOptions", json_parse_str(cases[i].opts));
+        char *r = ui_status_render(u, 120, "plain-left");
+        char *plain = tui_strip_ansi(r ? r : "");
+        CHECK(strstr(plain, cases[i].want), "model label %s: %s", cases[i].opts, plain);
+        free(plain), free(r);
+    }
+    settings_set_global("statusLine.segmentOptions", json_parse_str("{}"));
+    u->app->auto_thinking = true;
+    u->app->auto_resolved = EFFORT_HIGH;
+    g_model.reasoning = true;
+    char *r = ui_status_render(u, 120, "plain-left");
+    char *plain = tui_strip_ansi(r ? r : "");
+    char want[64];
+    snprintf(want, sizeof want, "%s high", tui_sym("thinking.autoPending"));
+    CHECK(strstr(plain, want), "auto indicator stays on a resolved level: %s", plain);
+    const char *sid = session_id(u->app->session);
+    char sid13[16];
+    snprintf(sid13, sizeof sid13, "%.13s", sid);
+    CHECK(strlen(sid) >= 13 && strstr(plain, sid13), "13-char session id: %s", plain);
+    free(plain), free(r);
+    u->app->auto_thinking = false;
+    g_model.reasoning = false;
+    settings_set_global("statusLine.preset", NULL);
+    settings_set_global("statusLine.leftSegments", NULL);
+    settings_set_global("statusLine.rightSegments", NULL);
+    settings_set_global("statusLine.compactThinkingLevel", NULL);
+}
+
 int main(void) {
     char *dir = fs_mktempdir("omc-chrome");
     setenv("OMC_CODING_AGENT_DIR", dir, 1);
@@ -374,6 +418,7 @@ int main(void) {
     test_titled(u);
     test_rebuild_drops_live_cards(u);
     test_goal_card(u);
+    test_model_segment(u);
     fs_rm_rf(dir);
     free(dir);
     if (failures) {
