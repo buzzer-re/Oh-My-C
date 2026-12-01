@@ -1359,6 +1359,9 @@ n=$(mark); "$B" --model mock/mock-1 --no-session -p 'say:' >/dev/null 2>&1 </dev
 check "empty stop retry" "Stopped without actionable output; task incomplete."  python3 -I -c "$REQS" "$T/req.jsonl" $n
 n=$(mark); "$B" --model mock/mock-1 --no-session -p 'calls:[["bash",{"command":"echo same"}],["bash",{"command":"echo same"}],["bash",{"command":"echo same"}],["bash",{"command":"echo same"}],["bash",{"command":"echo same"}],["bash",{"command":"echo same"}]]' >/dev/null 2>&1 </dev/null
 check "tool-call loop guard" 'The `bash` call pattern repeated for 5 consecutive turns:'  python3 -I -c "$REQS" "$T/req.jsonl" $n
+# turns that call only tools that do not exist trip the guard whatever the names (omp 27ef250111)
+n=$(mark); "$B" --model mock/mock-1 --no-session -p 'calls:[["nope_a",{"x":1}],["nope_b",{"x":2}],["nope_c",{}],["nope_d",{"y":3}],["nope_e",{}],["nope_f",{}]]' >/dev/null 2>&1 </dev/null
+check "unresolved tool loop guard" 'Your last 5 turns called only tools that do not exist. Latest: `nope_e` with'  python3 -I -c "$REQS" "$T/req.jsonl" $n
 # an exemption naming a tool command covers the bash calls that run it (omp 7a6f101b82, de21c0ac45)
 mkdir -p "$T/lgx" && cp "$T/agent/models.yml" "$T/lgx/" && printf 'model:\n  toolCallLoopGuard:\n    exemptTools: [wait, report_issue]\n' > "$T/lgx/config.yml"
 LGX='calls:'$(python3 -I -c 'import json; print(json.dumps([["bash",{"command":"report_issue \"read: same\""}]]*6))')

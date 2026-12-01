@@ -30,6 +30,7 @@ struct guards {
     /* ToolCallLoopGuard */
     char *loop_hash;
     int loop_count;
+    int unresolved_count; /* consecutive turns whose every call named no tool */
     /* TodoTracker */
     int todo_reminders;
     bool todo_awaiting;
@@ -152,7 +153,7 @@ static json_t *custom_msg(const char *type, const char *content, json_t *details
 
 static bool exempt_tool(const char *name) {
     json_t *ex = settings_get("model.toolCallLoopGuard.exemptTools");
-    if (!json_is_arr(ex)) return str_eq(name, "wait"); /* DEFAULT_TOOL_CALL_LOOP_EXEMPT_TOOLS */
+    if (!json_is_arr(ex)) return str_eq(name, "wait") || str_eq(name, "vibe_wait"); /* DEFAULT_TOOL_CALL_LOOP_EXEMPT_TOOLS */
     json_t *x;
     json_arr_foreach(ex, i, x) if (json_is_str(x) && *json_sv(x) && str_eq(json_sv(x), name)) return true;
     return false;
@@ -175,12 +176,21 @@ static const json_t *find_result(const json_t *results, const char *id) {
 
 /* ---------- tool-call loop guard ---------- */
 
-static void loop_guard_turn(app_t *a, const json_t *msg, const json_t *results) {
+static bool id_listed(const json_t *ids, const char *id) {
+    const json_t *x;
+    json_arr_foreach(ids, i, x) if (str_eq(json_sv(x), id)) return true;
+    return false;
+}
+
+/* ToolCallLoopGuard.observe: consecutive identical calls, and consecutive turns whose every call named no tool
+ * (`unresolved_tool_call`, omp 27ef250111: nothing ran, so varying the missing name or its arguments is no progress) */
+static void loop_guard_turn(app_t *a, const json_t *msg, const json_t *results, const json_t *unresolved) {
     guards_t *g = a->guards;
     if (!settings_bool("model.toolCallLoopGuard.enabled", true)) {
         free(g->loop_hash);
         g->loop_hash = NULL;
         g->loop_count = 0;
+        g->unresolved_count = 0;
         return;
     }
     int64_t threshold = settings_int("model.toolCallLoopGuard.threshold", 5);
@@ -191,13 +201,19 @@ static void loop_guard_turn(app_t *a, const json_t *msg, const json_t *results) 
         free(g->loop_hash);
         g->loop_hash = NULL;
         g->loop_count = 0;
+        g->unresolved_count = 0;
         json_free(calls);
         return;
     }
-    bool all_exempt = true;
+    bool all_exempt = true, all_unresolved = unresolved != NULL;
     json_t *c;
-    json_arr_foreach(calls, i, c) all_exempt = all_exempt && exempt_call(c);
-    if (all_exempt) {
+    json_arr_foreach(calls, i, c) {
+        all_exempt = all_exempt && exempt_call(c);
+        all_unresolved = all_unresolved && id_listed(unresolved, json_get_str(c, "id"));
+    }
+    if (all_unresolved) {
+        g->unresolved_count++;
+    } else if (all_exempt) {
         /* an idle exempt poll (every result flagged useless) does not end the repetition */
         bool idle = true;
         json_arr_foreach(calls, i, c) idle = idle && json_get_bool(find_result(results, json_get_str(c, "id")), "useless", false);
@@ -205,9 +221,12 @@ static void loop_guard_turn(app_t *a, const json_t *msg, const json_t *results) 
             free(g->loop_hash);
             g->loop_hash = NULL;
             g->loop_count = 0;
+            g->unresolved_count = 0;
         }
         json_free(calls);
         return;
+    } else {
+        g->unresolved_count = 0;
     }
     strvec_t canon = {0};
     json_arr_foreach(calls, i, c) {
@@ -230,12 +249,15 @@ static void loop_guard_turn(app_t *a, const json_t *msg, const json_t *results) 
         g->loop_hash = hash;
         g->loop_count = 1;
     }
-    if (g->loop_count < threshold) {
+    /* the unresolved streak wins a tie: "that tool does not exist" is the corrective an identical miss needs */
+    bool unresolved_loop = g->unresolved_count >= threshold;
+    if (!unresolved_loop && g->loop_count < threshold) {
         json_free(calls);
         return;
     }
-    const json_t *report = json_at(calls, 0);
-    json_arr_foreach(calls, i, c) if (!exempt_call(c)) {
+    int count = unresolved_loop ? g->unresolved_count : g->loop_count;
+    const json_t *report = unresolved_loop ? json_at(calls, json_len(calls) - 1) : json_at(calls, 0);
+    if (!unresolved_loop) json_arr_foreach(calls, i, c) if (!exempt_call(c)) {
         report = c;
         break;
     }
@@ -248,14 +270,19 @@ static void loop_guard_turn(app_t *a, const json_t *msg, const json_t *results) 
     const char *tool = json_get_str(report, "name") ? json_get_str(report, "name") : "";
     json_t *ctx = json_obj();
     json_set_str(ctx, "tool_name", tool);
-    json_set_int(ctx, "count", g->loop_count);
+    json_set_int(ctx, "count", count);
     json_set_str(ctx, "arguments_summary", asum);
     json_set_str(ctx, "result_summary", *rsum ? rsum : "(no text result)");
-    char *content = prompt_render("coding-agent/prompts/system/tool-call-loop-redirect.md", ctx);
+    char *content = prompt_render(unresolved_loop ? "coding-agent/prompts/system/unresolved-tool-call-loop-redirect.md"
+                                                  : "coding-agent/prompts/system/tool-call-loop-redirect.md",
+                                  ctx);
     json_free(ctx);
+    LOGW("cross-turn tool-call loop detected kind=%s toolName=%s count=%d", unresolved_loop ? "unresolved_tool_call" : "repeated_tool_call",
+         tool, count);
     json_t *details = json_obj();
+    json_set_str(details, "kind", unresolved_loop ? "unresolved_tool_call" : "repeated_tool_call");
     json_set_str(details, "toolName", tool);
-    json_set_int(details, "count", g->loop_count);
+    json_set_int(details, "count", count);
     json_set_str(details, "argumentsSummary", asum);
     json_set_str(details, "resultSummary", rsum);
     agent_steer(a->agent, custom_msg("tool-call-loop-redirect", content ? content : "", details));
@@ -366,7 +393,7 @@ void guards_on_event(app_t *a, const agent_event_t *ev) {
         }
         g->todo_awaiting = false;
     } else if (ev->type == AGENT_EV_TURN_END && ev->message && str_eq(json_get_str(ev->message, "role"), "assistant")) {
-        loop_guard_turn(a, ev->message, ev->tool_results);
+        loop_guard_turn(a, ev->message, ev->tool_results, ev->unresolved_ids);
     }
 }
 

@@ -219,8 +219,10 @@ continuations print mode suppresses).
   message, when the keyword's tools are enabled (active tools plus mounted tool commands). `workflowz` is recognised
   but not injected: its notice teaches eval `agent()`/`workpool()`, which omc lacks.
 - **Guards** (`coding/guards.c`). `guards_on_event` runs the cross-turn tool-call loop guard at each turn end
-  (`model.toolCallLoopGuard.*`; the redirect is steered in and persisted as a `tool-call-loop-redirect`
-  custom_message) and counts mutating tool results for the todo tracker; `guards_mid_run_nudge` steers the hidden
+  (`model.toolCallLoopGuard.*`, exempt by default `wait` and `vibe_wait`; identical calls repeated `threshold` turns, or
+  `threshold` consecutive turns whose every call named no tool, which the agent reports at turn end and which redirect
+  with `unresolved-tool-call-loop-redirect.md`; the redirect is steered in and persisted as a `tool-call-loop-redirect`
+  custom_message with its `kind`) and counts mutating tool results for the todo tracker; `guards_mid_run_nudge` steers the hidden
   `mid-run-todo-nudge`. After every run `app_prompt` / `app_prompt_hidden` call `guards_after_run`, which may append a
   hidden developer message and continue the agent: the empty-stop retry (`empty-stop-retry.md`, 3 attempts, each
   logged as `Empty-stop retry scheduled` with the reply's model, provider and stop metadata; the capped error is logged
