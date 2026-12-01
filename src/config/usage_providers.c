@@ -1737,8 +1737,17 @@ static int copilot_get(const char *url, const char *token, bool github_api, cons
     return *out ? 0 : -1;
 }
 
-static json_t *copilot_quota_limit(const char *key, const char *label, const json_t *q, const char *plan, const json_t *window,
-                                   const char *acc) {
+/* readCopilotTokenBilling: usage-based (AI credit) billing on the account or its premium-interactions snapshot; true
+ * wins, then an explicit false; -1 when neither is a boolean */
+static int copilot_token_billing(const json_t *data) {
+    const json_t *a = json_get(data, "token_based_billing");
+    const json_t *b = json_get(json_get_obj(json_get_obj(data, "quota_snapshots"), "premium_interactions"), "token_based_billing");
+    if ((json_is_bool(a) && a->u.b) || (json_is_bool(b) && b->u.b)) return 1;
+    return json_is_bool(a) || json_is_bool(b) ? 0 : -1;
+}
+
+static json_t *copilot_quota_limit(const char *key, const char *label, const char *credits_label, bool credits, const json_t *q,
+                                   const char *plan, const json_t *window, const char *acc) {
     double ent, rem, pct;
     if (!get_num(q, "entitlement", &ent) || !get_num(q, "remaining", &rem) || !get_num(q, "percent_remaining", &pct) ||
         !json_is_bool(json_get(q, "unlimited")))
@@ -1746,8 +1755,9 @@ static json_t *copilot_quota_limit(const char *key, const char *label, const jso
     bool unlimited = json_get_bool(q, "unlimited", false);
     double over = 0;
     get_num(q, "overage_count", &over);
-    json_t *amount = unlimited ? copilot_amount(false, 0, false, 0, "requests")
-                               : copilot_amount(true, MAX(0.0, ent - rem), true, ent, "requests");
+    const char *unit = credits ? "credits" : "requests";
+    json_t *amount = unlimited ? copilot_amount(false, 0, false, 0, unit) : copilot_amount(true, MAX(0.0, ent - rem), true, ent, unit);
+    if (credits) label = credits_label;
     char *id = xasprintf("copilot:%s", key);
     json_t *s = scope_new("github-copilot");
     if (acc) json_set_str(s, "accountId", acc);
@@ -1758,7 +1768,8 @@ static json_t *copilot_quota_limit(const char *key, const char *label, const jso
     json_t *notes = json_arr();
     if (unlimited) json_push_str(notes, "Unlimited");
     if (over > 0) {
-        char *n = xasprintf("Overage requests: %g", over);
+        /* GitHub reports a bare `overage_count`; only the request-billed unit is established */
+        char *n = credits ? xasprintf("Overage: %g", over) : xasprintf("Overage requests: %g", over);
         json_push_str(notes, n);
         free(n);
     }
@@ -1778,12 +1789,20 @@ static json_t *copilot_from_internal(const json_t *data, const char *acc, const 
     const char *plan = json_get_str(data, "copilot_plan");
     json_t *r = report_new("github-copilot", now_ms());
     json_t *limits = json_get_arr(r, "limits"), *l;
-    if ((l = copilot_quota_limit("premium", "Premium Requests", json_get_obj(snaps, "premium_interactions"), plan, window, acc))) json_push(limits, l);
+    /* the account-level billing flag applies to premium interactions; chat and completions follow their own snapshot */
+    int billing = copilot_token_billing(data);
+    if ((l = copilot_quota_limit("premium", "Premium Requests", "AI Credits", billing == 1, json_get_obj(snaps, "premium_interactions"),
+                                 plan, window, acc)))
+        json_push(limits, l);
     const json_t *chat = json_get_obj(snaps, "chat");
-    if (chat && !json_get_bool(chat, "unlimited", false) && (l = copilot_quota_limit("chat", "Chat Requests", chat, plan, window, acc)))
+    if (chat && !json_get_bool(chat, "unlimited", false) &&
+        (l = copilot_quota_limit("chat", "Chat Requests", "Chat AI Credits", json_get_bool(chat, "token_based_billing", false), chat,
+                                 plan, window, acc)))
         json_push(limits, l);
     const json_t *comp = json_get_obj(snaps, "completions");
-    if (comp && !json_get_bool(comp, "unlimited", false) && (l = copilot_quota_limit("completions", "Completions", comp, plan, window, acc)))
+    if (comp && !json_get_bool(comp, "unlimited", false) &&
+        (l = copilot_quota_limit("completions", "Completions", "Completion AI Credits", json_get_bool(comp, "token_based_billing", false),
+                                 comp, plan, window, acc)))
         json_push(limits, l);
     json_free(window);
     json_t *md = json_obj();
@@ -1791,6 +1810,7 @@ static json_t *copilot_from_internal(const json_t *data, const char *acc, const 
     if (!api_key && email) json_set_str(md, "email", email);
     if (plan) json_set_str(md, "plan", plan);
     if (json_get_str(data, "quota_reset_date")) json_set_str(md, "quotaResetDate", json_get_str(data, "quota_reset_date"));
+    if (billing >= 0) json_set_bool(md, "tokenBasedBilling", billing == 1); /* billingMetadata */
     json_set(r, "metadata", md);
     json_set(r, "raw", json_clone(data));
     return r;

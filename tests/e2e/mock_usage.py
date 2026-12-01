@@ -61,7 +61,9 @@ ROUTES_GET = {
     "/backend-api/wham/usage": codex_usage,
     "/backend-api/wham/rate-limit-reset-credits": codex_credits,
     "/backend-api/accounts/verified_access": lambda: {"programs": [{"program": "cyber", "state": "active", "grants": []}]},
+    # $MOCK_COPILOT_CREDITS names a file: while it exists the account is usage-billed (token_based_billing)
     "/copilot_internal/user": lambda: {
+        **({"token_based_billing": True} if os.path.exists(os.environ.get("MOCK_COPILOT_CREDITS", "/nonexistent")) else {}),
         "copilot_plan": "individual", "quota_reset_date": iso(240),
         "quota_snapshots": {
             "premium_interactions": {"entitlement": 300, "remaining": 120, "percent_remaining": 40, "unlimited": False,
