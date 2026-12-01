@@ -688,6 +688,63 @@ void ai_apply_inference_headers(http_headers_t *h, const ai_model_t *m, const ch
     }
 }
 
+/* ---------- GitHub Copilot AI credits (providers/github-copilot-billing.ts) ---------- */
+
+extern const json_t *compat_catalog_policy(const char *provider, const char *api, const char *id, const char *key)
+    __attribute__((weak));
+
+bool ai_reports_aiu(const ai_model_t *m) {
+    if (!m || !compat_catalog_policy) return false;
+    const char *backend = json_get_str(m->raw, "providerType") ? json_get_str(m->raw, "providerType") : m->provider;
+    const json_t *v = compat_catalog_policy(backend, m->api, m->id, "reportsAiu");
+    return json_is_bool(v) && v->u.b;
+}
+
+static bool finite_nonneg(const json_t *v, double *out) {
+    if (!json_is_num(v)) return false;
+    double d = v->u.num.d;
+    if (!isfinite(d) || d < 0) return false;
+    *out = d;
+    return true;
+}
+
+void ai_copilot_usage_frame(json_t *usage, const json_t *event) {
+    /* parseCopilotUsageFrame: unknown, never zero, without a valid total_nano_aiu */
+    const json_t *f = json_get_obj(event, "copilot_usage");
+    double nano;
+    if (!usage || !f || !finite_nonneg(json_get(f, "total_nano_aiu"), &nano)) return;
+    json_t *aiu = json_obj();
+    json_set_num(aiu, "nano", nano);
+    static const char *const types[][2] = {{"input", "input"}, {"cache_read", "cacheRead"}, {"cache_write", "cacheWrite"},
+                                           {"output", "output"}};
+    json_t *by = NULL, *row;
+    json_arr_foreach(json_get_arr(f, "token_details"), i, row) {
+        const char *tt = json_get_str(row, "token_type");
+        const char *key = NULL;
+        for (size_t k = 0; tt && k < ARRAY_LEN(types) && !key; k++)
+            if (!strcmp(tt, types[k][0])) key = types[k][1];
+        double count, per, size;
+        if (!key || !finite_nonneg(json_get(row, "token_count"), &count) || !finite_nonneg(json_get(row, "cost_per_batch"), &per) ||
+            !finite_nonneg(json_get(row, "batch_size"), &size) || size == 0)
+            continue;
+        if (!by) by = json_obj();
+        json_set_num(by, key, json_get_num(by, key, 0) + count * per / size);
+    }
+    if (by) json_set(aiu, "nanoByType", by);
+    json_set(usage, "aiu", aiu);
+}
+
+void ai_copilot_mark_missing(const ai_model_t *m, json_t *msg) {
+    json_t *usage = json_get_obj(msg, "usage");
+    if (!usage || json_get(usage, "aiu") || !ai_reports_aiu(m)) return;
+    const char *stop = json_get_str(msg, "stopReason");
+    /* a call that ended before any token or content never reached the frame */
+    if ((str_eq(stop, "error") || str_eq(stop, "aborted")) && json_get_int(usage, "totalTokens", 0) == 0 &&
+        json_len(json_get(msg, "content")) == 0)
+        return;
+    json_set_bool(usage, "aiuMissing", true);
+}
+
 /* ---------- provider error text and the rejected-request dump (http-inspector.ts, openai-http.ts, classes.ts) ---------- */
 
 static char *trimmed_copy(const char *s) {

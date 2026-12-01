@@ -663,6 +663,39 @@ static json_t *run_anth(const ai_model_t *m, const char *sse, int *rc_out) {
     "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n" \
     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"" t "\"}}\n\n"
 
+/* GitHub Copilot's `copilot_usage` billing frame on message_delta: usage.aiu, or usage.aiuMissing when a reports-aiu
+ * reply carried none (omp d812f95411, 40f69c0d8e, 2c7ac3451a) */
+static void test_anthropic_copilot_aiu(void) {
+    json_t *raw = J("{\"id\":\"claude-x\",\"api\":\"anthropic-messages\",\"provider\":\"github-copilot\","
+                    "\"baseUrl\":\"https://api.githubcopilot.com\",\"reasoning\":false,\"maxTokens\":32000}");
+    ai_model_t m = mk_model(raw);
+    json_t *msg = run_anth(&m, MSG_START TEXT_BLOCK("hi")
+                           "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},"
+                           "\"usage\":{\"output_tokens\":2},\"copilot_usage\":{\"total_nano_aiu\":1500000,\"token_details\":["
+                           "{\"token_type\":\"input\",\"token_count\":1000,\"cost_per_batch\":30,\"batch_size\":1000},"
+                           "{\"token_type\":\"output\",\"token_count\":2,\"cost_per_batch\":150,\"batch_size\":1}]}}\n\n"
+                           "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
+                           NULL);
+    char *aiu = json_dump(json_get(json_get_obj(msg, "usage"), "aiu"), 0);
+    CHECK_STR(aiu, "{\"nano\":1500000,\"nanoByType\":{\"input\":30,\"output\":300}}");
+    free(aiu);
+    json_free(msg);
+    msg = run_anth(&m, MSG_START TEXT_BLOCK("hi")
+                   "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":2}}\n\n"
+                   "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
+                   NULL);
+    CHECK(json_get_bool(json_get_obj(msg, "usage"), "aiuMissing", false));
+    json_free(msg);
+    json_free(raw);
+    /* a model that reports no credits records neither */
+    raw = J(SONNET45);
+    m = mk_model(raw);
+    msg = run_anth(&m, MSG_START TEXT_BLOCK("hi") "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n", NULL);
+    CHECK(json_get(json_get_obj(msg, "usage"), "aiuMissing") == NULL);
+    json_free(msg);
+    json_free(raw);
+}
+
 static void test_anthropic_sse_edges(void) {
     json_t *raw = J(SONNET45);
     ai_model_t m = mk_model(raw);
@@ -1474,6 +1507,7 @@ int main(void) {
     test_anthropic_proxy_headers();
     test_anthropic_abandoned_unsigned_thinking();
     test_anthropic_copilot_session_headers();
+    test_anthropic_copilot_aiu();
     test_anthropic_schema();
     test_anthropic_strict_tools();
     test_anthropic_sse();

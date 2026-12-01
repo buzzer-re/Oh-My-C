@@ -1717,6 +1717,8 @@ int oair_stream_on_sse(void *ud, const char *event, const char *data, size_t len
         on_item_done(s, ev);
     } else if (str_eq(type, "response.completed") || str_eq(type, "response.incomplete") || str_eq(type, "response.done")) {
         handle_terminal(s, json_get_obj(ev, "response"));
+        /* Copilot reports the charge as a top-level `copilot_usage` field of the terminal event, beside `response` */
+        if (ai_reports_aiu(s->m)) ai_copilot_usage_frame(json_get_obj(s->b.msg, "usage"), ev);
         rc = OAI_STREAM_STOP;
     } else if (str_eq(type, "response.failed")) {
         json_t *resp = json_get_obj(ev, "response");
@@ -1757,6 +1759,7 @@ json_t *oair_stream_finish(oair_stream_t *s, int rc, const char *terr) {
     }
     if (strcmp(stop, "error") == 0 || strcmp(stop, "aborted") == 0) finalize_pending_calls(s);
     json_t *msg = aib_finish(&s->b, stop, err);
+    ai_copilot_mark_missing(s->m, msg);
     for (size_t i = 0; i < s->items.n; i++) {
         ritem_t *it = s->items.v[i];
         free(it->item_id);

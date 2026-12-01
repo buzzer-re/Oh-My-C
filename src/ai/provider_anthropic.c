@@ -2551,6 +2551,8 @@ static void on_block_stop(anthropic_sse_t *s, const json_t *ev) {
 
 static void on_message_delta(anthropic_sse_t *s, const json_t *ev) {
     if (s->saw_terminal) return;
+    /* Copilot reports the per-request charge as a top-level `copilot_usage` field */
+    if (ai_reports_aiu(s->model)) ai_copilot_usage_frame(json_get_obj(s->b.msg, "usage"), ev);
     json_t *d = json_get_obj(ev, "delta");
     const char *raw = d ? json_get_str(d, "stop_reason") : NULL;
     if (raw) {
@@ -2709,6 +2711,9 @@ json_t *anthropic_sse_finish(anthropic_sse_t *s, int rc, const char *err) {
         if (s->compaction) json_set(msg, "providerPayload", json_clone(s->compaction));
     }
     if (s->stop_details && str_eq(json_get_str(msg, "stopReason"), "error")) json_set(msg, "stopDetails", json_clone(s->stop_details));
+    /* only a finished call records a missing billing frame */
+    const char *stop = json_get_str(msg, "stopReason");
+    if (!str_eq(stop, "error") && !str_eq(stop, "aborted")) ai_copilot_mark_missing(s->model, msg);
     return msg;
 }
 

@@ -378,6 +378,13 @@ void aib_redacted_thinking(ai_builder_t *b, const char *data);
 /* an empty thinking block {thinking: "", thinkingSignature, summary: false} appended after the content, with its
  * thinking_start/thinking_end (a signed reply without thinking text keeps its signature for the next turn) */
 void aib_signed_empty_thinking(ai_builder_t *b, const char *sig);
+
+/* GitHub Copilot AI credits: the catalog's `reports-aiu`; the `copilot_usage` billing frame of a terminal event as
+ * usage.aiu {nano, nanoByType?} (left alone without a valid total_nano_aiu); usage.aiuMissing on a reports-aiu call
+ * whose reply carried none (not on one that failed before any token or content) */
+bool ai_reports_aiu(const ai_model_t *m);
+void ai_copilot_usage_frame(json_t *usage, const json_t *event);
+void ai_copilot_mark_missing(const ai_model_t *m, json_t *msg);
 /* Starts a tool call block; closes any open block first. */
 void aib_toolcall_start(ai_builder_t *b, const char *id, const char *name);
 void aib_toolcall_delta(ai_builder_t *b, const char *s, size_t n); /* argument JSON fragment */
