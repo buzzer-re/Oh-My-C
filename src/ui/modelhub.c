@@ -612,11 +612,21 @@ static void browser_roles(hub_t *h, ui_model_browser_t *b) {
     free(ra);
 }
 
+/* #acceptedByChatSectionRole: fallback chains are consumed by chat-section roles (tiny and memory included) */
+static bool chat_section_accepts(const ai_model_t *m) {
+    static const char *const CHAT[] = {"default", "smol", "slow", "vision", "plan", "commit", "tiny", "memory", "task", "advisor", "widget"};
+    for (size_t i = 0; i < ARRAY_LEN(CHAT); i++)
+        if (mr_role_accepts(CHAT[i], m)) return true;
+    return false;
+}
+
 /* #setCandidateItems: assigning a role or a role-keyed fallback re-applies the role's accepts predicate; model-keyed
- * chains (`provider/model-id`, `provider/<any>`) have no role predicate and stay unfiltered */
+ * chains (`provider/model-id`, `provider/<any>`) have no single role predicate: a model any chat-section role accepts
+ * is eligible, kind-section models (image, judge, …) are not (omp 1888b4b595, 004fe1436d) */
 static bool assign_accepts(const hub_t *h, const ai_model_t *m) {
     bool role = h->assigning == A_ROLE || (h->assigning == A_FALLBACK && h->assign_role && !strchr(h->assign_role, '/'));
-    return !role || mr_role_accepts(h->assign_role, m);
+    if (role) return mr_role_accepts(h->assign_role, m);
+    return h->assigning == A_FALLBACK || h->assigning == A_FALLBACKKEY ? chat_section_accepts(m) : true;
 }
 
 static void rebuild_browser(hub_t *h) {
@@ -1836,11 +1846,14 @@ static void open_role_strip(hub_t *h, const ai_model_t *m) {
         rinfo_free(&ri);
     }
     strvec_free(&vis);
-    char *fm = xasprintf("fallbacks:%s", m->id), *fp = xasprintf("fallbacks:%s/*", m->provider);
-    push_chip(h, fm, S(TUI_TC_MUTED, fm), CH_FALLBACK_MODEL, NULL, SC_NONE, NULL);
-    push_chip(h, fp, S(TUI_TC_MUTED, fp), CH_FALLBACK_PROVIDER, NULL, SC_NONE, NULL);
-    free(fm);
-    free(fp);
+    /* `fallbacks:*` chains only for a model a chat-section role accepts: a non-chat model never keys a chain */
+    if (chat_section_accepts(m)) {
+        char *fm = xasprintf("fallbacks:%s", m->id), *fp = xasprintf("fallbacks:%s/*", m->provider);
+        push_chip(h, fm, S(TUI_TC_MUTED, fm), CH_FALLBACK_MODEL, NULL, SC_NONE, NULL);
+        push_chip(h, fp, S(TUI_TC_MUTED, fp), CH_FALLBACK_PROVIDER, NULL, SC_NONE, NULL);
+        free(fm);
+        free(fp);
+    }
     if (mr_role_accepts("default", m)) push_chip(h, "fallback", S(TUI_TC_MUTED, "retry-fallback"), CH_FALLBACK, NULL, SC_NONE, NULL);
     h->strip = S_ROLE;
     h->chip_index = 0;
