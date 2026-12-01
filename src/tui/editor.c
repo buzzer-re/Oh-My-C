@@ -1047,6 +1047,7 @@ static void refresh_ac(tui_editor_t *ed, bool forced) {
     close_ac(ed);
     ed->ac_list = tui_select_list_new(ed->ac_max_visible);
     ed->ac_list->filter_enabled = false;
+    ed->ac_list->layout.popup = true;
     if (r.slash) {
         /* SLASH_COMMAND_SELECT_LIST_LAYOUT */
         ed->ac_list->layout.min_primary = 12;

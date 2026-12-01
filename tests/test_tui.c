@@ -2141,8 +2141,29 @@ static void test_ime_safe_box(void) {
     tui_component_destroy(&ed->base);
 }
 
+/* the completion popup's window is budgeted in rows and centred on the selection's row (omp d59197e2f5) */
+static void test_popup_window(void) {
+    tui_select_list_t *l = tui_select_list_new(10);
+    l->layout.popup = true;
+    l->filter_enabled = false;
+    for (int i = 0; i < 15; i++) {
+        char v[16];
+        snprintf(v, sizeof v, "item%02d", i);
+        tui_select_list_add_item(l, v, v, NULL, NULL, false);
+    }
+    tui_select_list_move(l, 7, false);
+    strvec_t out = {0};
+    tui_component_render(&l->base, 60, &out);
+    char *p0 = out.n ? tui_strip_ansi(out.v[0]) : xstrdup("");
+    CHECK(out.n == 10 && strstr(p0, "item02"));
+    free(p0);
+    strvec_free(&out);
+    tui_component_destroy(&l->base);
+}
+
 int main(void) {
     test_markdown_look();
+    test_popup_window();
     test_ime_safe_box();
     test_agent_colors();
     test_cooked_enter();
