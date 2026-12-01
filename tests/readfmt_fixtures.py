@@ -93,6 +93,15 @@ c.execute('INSERT INTO "odd name" VALUES (\'v\', 7)')
 db.commit()
 db.close()
 
+# a table past the 50000-row count probe (omp 342bdc83ce, caef93b78c, 9f0b0c2331)
+if os.path.exists(P("big.db")):
+    os.remove(P("big.db"))
+b = sqlite3.connect(P("big.db"))
+b.execute("CREATE TABLE big(a INTEGER)")
+b.executemany("INSERT INTO big VALUES (?)", [(i,) for i in range(1, 50004)])
+b.commit()
+b.close()
+
 # WAL database whose newest rows live only in the -wal file (copied while the writer is still open)
 w = sqlite3.connect(P("live.db"))
 w.execute("PRAGMA journal_mode=WAL")

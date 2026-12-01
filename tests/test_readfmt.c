@@ -147,6 +147,24 @@ static void test_archives(void) {
 
 static void test_sqlite(void) {
     bool e;
+    /* past the count probe a paged total is a lower bound (`N+`), and the lookahead row keeps the footer alive at the cap;
+     * a filtered count on a table past the cap is skipped (omp 342bdc83ce, caef93b78c, 9f0b0c2331) */
+    {
+        char *bp = fx("big.db");
+        char *br = rf_sqlite_read(bp, "big", "", &e);
+        expect_has("big schema", br, "[49995+ more rows; append :big?limit=20&offset=5 to the database path to continue]");
+        free(br);
+        br = rf_sqlite_read(bp, "big", "limit=5&offset=49995", &e);
+        expect_has("big cap page", br, "[1+ more rows; append :big?limit=5&offset=50000 to the database path to continue]");
+        free(br);
+        br = rf_sqlite_read(bp, "big", "limit=5&offset=49998", &e);
+        CHECK(br && !strstr(br, "more rows"), "big last page: %s", br ? br : "");
+        free(br);
+        br = rf_sqlite_read(bp, "big", "where=a%3E10&limit=5", &e);
+        expect_has("big filtered", br, "[1+ more rows; append :big?limit=5&offset=5&where=a%3E10 to the database path to continue]");
+        free(br);
+        free(bp);
+    }
     char *r = sqlite("", "", &e);
     CHECK(!e && !strcmp(r, "empty (0 rows)\nkv (500 rows)\nodd name (1 rows)\nplain (4 rows)\nusers (3000 rows)"), "list: %s", r);
     free(r);

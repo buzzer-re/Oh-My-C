@@ -3773,16 +3773,55 @@ static int count_rows_cb(void *ud, sqv_t *row, int64_t rowid) {
     return 0;
 }
 
-static int count_matching(sqdb_t *db, const sqtab_t *t, sqx_t *where, uint64_t *out) {
-    *out = 0;
-    if (!where) return sq_count(db, t->root, t->without_rowid, UINT64_MAX, out) < 0 ? -1 : 0;
-    void *u[2] = {where, out};
-    return tab_scan(db, t, count_rows_cb, u) < 0 ? -1 : 0;
+/* TableRowCount: exact, a planner estimate (`~N`), or a lower bound (`N+`) */
+typedef enum { RC_EXACT, RC_ESTIMATE, RC_AT_LEAST } rowcount_kind_t;
+typedef struct {
+    rowcount_kind_t kind;
+    uint64_t rows;
+} rowcount_t;
+
+/* count_rows_cb that stops once more than `cap` rows matched */
+static int count_rows_capped_cb(void *ud, sqv_t *row, int64_t rowid) {
+    void **u = ud;
+    count_rows_cb(ud, row, rowid);
+    return *(uint64_t *)u[1] > *(uint64_t *)u[2];
 }
 
-/* upstream queryRows: SELECT * [WHERE] [ORDER BY col dir] LIMIT ? OFFSET ? + total count */
+/* probeRowCount (omp 342bdc83ce, 9f0b0c2331): a count reading at most cap + 1 rows, exact up to `cap`, else `cap+`. A
+ * filtered probe also needs the table itself under `cap` (its limit caps matched rows, not visited ones): past it, or
+ * with a planner estimate `est` (-1: none) above it, the count is `0+` and the page's lookahead decides */
+static int probe_row_count(sqdb_t *db, const sqtab_t *t, sqx_t *where, uint64_t cap, int64_t est, rowcount_t *out) {
+    uint64_t n = 0;
+    if (where) {
+        if (est >= 0 && (uint64_t)est > cap) {
+            *out = (rowcount_t){RC_AT_LEAST, 0};
+            return 0;
+        }
+        rowcount_t whole;
+        if (probe_row_count(db, t, NULL, cap, -1, &whole) != 0) return -1;
+        if (whole.kind != RC_EXACT) {
+            *out = (rowcount_t){RC_AT_LEAST, 0};
+            return 0;
+        }
+        void *u[3] = {where, &n, &cap};
+        if (tab_scan(db, t, count_rows_capped_cb, u) < 0) return -1;
+    } else if (sq_count(db, t->root, t->without_rowid, cap, &n) < 0) {
+        return -1;
+    }
+    *out = n > cap ? (rowcount_t){RC_AT_LEAST, cap} : (rowcount_t){RC_EXACT, n};
+    return 0;
+}
+
+/* formatRemainingRows: "N more rows" (`N+` / `~N` as the count's marker) for the rows behind `shown`, NULL when none */
+static char *remaining_rows(rowcount_t c, uint64_t shown) {
+    if (c.rows <= shown) return NULL;
+    return xasprintf("%llu%s more rows", (unsigned long long)(c.rows - shown), c.kind == RC_AT_LEAST ? "+" : c.kind == RC_ESTIMATE ? "~" : "");
+}
+
+/* upstream queryRows: SELECT * [WHERE] [ORDER BY col dir] LIMIT ? OFFSET ? + the total (bounded probe); `est` is the
+ * table's planner estimate (-1: none) */
 static int query_rows(sqdb_t *db, const sqtab_t *t, const char *where_sql, const char *order, int64_t limit,
-                      int64_t offset, qx_t *q, uint64_t *total, char **err) {
+                      int64_t offset, int64_t est, qx_t *q, rowcount_t *total, char **err) {
     memset(q, 0, sizeof *q);
     q->t = t;
     q->star = true;
@@ -3825,11 +3864,15 @@ static int query_rows(sqdb_t *db, const sqtab_t *t, const char *where_sql, const
         q->out.n = (size_t)limit;
     }
     bool ends = !more && (q->out.n > 0 || offset == 0);
-    if (ends) *total = (uint64_t)offset + q->out.n;
-    else if (count_matching(db, t, q->where, total) != 0) {
+    uint64_t shown = (uint64_t)offset + q->out.n;
+    if (ends) *total = (rowcount_t){RC_EXACT, shown};
+    else if (probe_row_count(db, t, q->where, SQ_ROW_COUNT_PROBE_CAP, est, total) != 0) {
         *err = xstrdup(db->err ? db->err : "database disk image is malformed");
         return -1;
     }
+    /* the lookahead row proves one more: a lower bound the shown rows reached becomes shown + 1, so the footer survives
+     * at the cap (omp caef93b78c) */
+    if (more && total->kind == RC_AT_LEAST && total->rows <= shown) *total = (rowcount_t){RC_AT_LEAST, shown + 1};
     return 0;
 }
 
@@ -4011,6 +4054,28 @@ static int stat1_cb(void *ud, sqv_t *row, int64_t rowid) {
     return 0;
 }
 
+/* loadRowEstimates for one table: sqlite_stat1's row estimate, -1 when there is none */
+static int64_t table_estimate(sqdb_t *db, sqschemas_t *sch, const char *name) {
+    int64_t r = -1;
+    for (size_t i = 0; i < sch->n; i++)
+        if (!strcmp(sch->v[i].type, "table") && !strcmp(sch->v[i].name, "sqlite_stat1")) {
+            hmap_t est;
+            hmap_init(&est);
+            sqtab_t st;
+            char *e2 = NULL;
+            if (load_table(db, sch, "sqlite_stat1", true, &st, &e2) == 0 && st.cols.n >= 3) tab_scan(db, &st, stat1_cb, &est);
+            sqtab_free(&st);
+            free(e2);
+            free(db->err);
+            db->err = NULL;
+            intptr_t e = (intptr_t)hmap_get(&est, name);
+            if (e) r = (int64_t)(e - 1);
+            hmap_free(&est, NULL);
+            break;
+        }
+    return r;
+}
+
 static char *sq_list(sqdb_t *db, sqschemas_t *sch) {
     strvec_t names = {0};
     for (size_t i = 0; i < sch->n; i++)
@@ -4069,9 +4134,9 @@ static char *sq_schema(sqdb_t *db, sqschemas_t *sch, const sqsel_t *s, char **er
         return NULL;
     }
     qx_t q;
-    uint64_t total = 0;
+    rowcount_t total = {0};
     char *out = NULL;
-    if (query_rows(db, &t, NULL, NULL, s->limit, 0, &q, &total, err) == 0) {
+    if (query_rows(db, &t, NULL, NULL, s->limit, 0, table_estimate(db, sch, s->table), &q, &total, err) == 0) {
         sb_t b = SB_INIT;
         char *sql = replace_tabs(t.sql);
         strvec_t lines = str_split(sql, "\n");
@@ -4089,9 +4154,9 @@ static char *sq_schema(sqdb_t *db, sqschemas_t *sch, const sqsel_t *s, char **er
         sb_appendf(&b, "\n\nSample rows:\n%s", tab);
         free(tab);
         strvec_free(&cols);
-        if (q.out.n < total)
-            sb_appendf(&b, "\n[%llu more rows; append :%s?limit=20&offset=%zu to the database path to continue]",
-                       (unsigned long long)(total - q.out.n), s->table, q.out.n);
+        char *rem = remaining_rows(total, q.out.n);
+        if (rem) sb_appendf(&b, "\n[%s; append :%s?limit=20&offset=%zu to the database path to continue]", rem, s->table, q.out.n);
+        free(rem);
         out = sb_detach(&b);
     }
     qx_free(&q);
@@ -4238,9 +4303,9 @@ static char *sq_query(sqdb_t *db, sqschemas_t *sch, const sqsel_t *s, char **err
         return NULL;
     }
     qx_t q;
-    uint64_t total = 0;
+    rowcount_t total = {0};
     char *out = NULL;
-    if (query_rows(db, &t, s->where, s->order, s->limit, s->offset, &q, &total, err) == 0) {
+    if (query_rows(db, &t, s->where, s->order, s->limit, s->offset, table_estimate(db, sch, s->table), &q, &total, err) == 0) {
         strvec_t cols;
         table_cols(&t, &cols);
         sb_t b = SB_INIT;
@@ -4248,11 +4313,11 @@ static char *sq_query(sqdb_t *db, sqschemas_t *sch, const sqsel_t *s, char **err
         sb_append(&b, tab);
         free(tab);
         strvec_free(&cols);
-        uint64_t shown = MIN(total, (uint64_t)s->offset + q.out.n);
-        if (shown < total) {
+        char *rem = remaining_rows(total, (uint64_t)s->offset + q.out.n);
+        if (rem) {
             sb_t p = SB_INIT;
-            sb_appendf(&p, "[%llu more rows; append :%s?limit=%lld&offset=%llu", (unsigned long long)(total - shown),
-                       s->table, (long long)s->limit, (unsigned long long)(s->offset + q.out.n));
+            sb_appendf(&p, "[%s; append :%s?limit=%lld&offset=%llu", rem, s->table, (long long)s->limit,
+                       (unsigned long long)(s->offset + q.out.n));
             if (s->where) {
                 sb_append(&p, "&where=");
                 url_encode(&p, s->where);
@@ -4267,6 +4332,7 @@ static char *sq_query(sqdb_t *db, sqschemas_t *sch, const sqsel_t *s, char **err
             free(r);
             sb_free(&p);
         }
+        free(rem);
         out = sb_detach(&b);
     }
     qx_free(&q);
