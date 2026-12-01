@@ -319,6 +319,11 @@ check "todo errors"    $'Errors: Task "nope" not found\nRemaining items (1):'  p
 check "todo append"    $'  - a [in_progress] (A)\n  - c [pending] (A)\n  - b [pending] (Tasks)'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
 "$B" --model mock/mock-1 --no-session -p 'call:todo:{"op":"append","phase":"","items":["x"]}' >/dev/null 2>&1 </dev/null
 check "todo append ''" 'Errors: Missing phase name for append operation'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
+# unknown fields are named with the expected shape; JSON objects as task entries are refused (omp ff5c9b2754, 1c479ebe85)
+"$B" --model mock/mock-1 --no-session -p 'call:todo:{"op":"init","tasks":["a"]}' >/dev/null 2>&1 </dev/null
+check "todo unknown field" 'Invalid todo arguments: unknown field "tasks"; init wants list: [{"phase": "Name", "items": ["task", ...]}] or flat items: ["task", ...] (JSON arrays, not strings)'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
+"$B" --model mock/mock-1 --no-session -p 'call:todo:{"op":"init","items":["{\"phase\":\"A\",\"items\":[\"x\"]}"]}' >/dev/null 2>&1 </dev/null
+check "todo object entry" 'Errors: Task entries must be plain strings, got {"phase":"A","items":["x"]}; group tasks into phases with list: [{phase, items: [...]}]'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
 # launch.persist (omp 5bc2903877): a print-mode run starts its services persistent, so they outlive the process
 "$B" --model mock/mock-1 --no-session -p 'call:bash:{"command":"sleep 3","name":"e2e-persist"}' </dev/null >/dev/null 2>&1
 check "service persists" '"persist": true'  bash -c "cat \$(find '$T/agent' -name '*.json' -path '*e2e-persist*' | head -1)"
