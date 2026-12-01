@@ -2520,6 +2520,18 @@ static void wt_exit_remove(void) {
  * session when it is on disk (cli.c restart_exec) */
 static void restart_command(ui_t *u) {
     app_t *a = u->app;
+    if (g_closing) return;
+#ifndef _WIN32
+    /* a removed working directory keeps the session open (omp 81becfed1c, 4662a48a23: stat what realpath names) */
+    char *rp = realpath(".", NULL);
+    struct stat cst;
+    bool gone = (!rp && errno == ENOENT) || (rp && stat(rp, &cst) != 0 && errno == ENOENT);
+    free(rp);
+    if (gone) {
+        add_notice(u, "error", "Could not restart: the working directory no longer exists. Run /move <dir> first.");
+        return;
+    }
+#endif
     g_restart = true;
     free(g_restart_resume);
     g_restart_resume = a->session && a->session->file && a->session->on_disk ? xstrdup(a->session->file) : NULL;
