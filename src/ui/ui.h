@@ -323,6 +323,8 @@ void ui_statusline_vcs_mark(void);
 void ui_statusline_vcs_settle(ui_t *u);
 void ui_statusline_refresh_vcs(ui_t *u);
 char *ui_key_hint(const char *key);         /* "shift+tab" -> "⇧⇥" (active symbol preset) */
+char *ui_key_hint_ascii(const char *key);   /* the same in the ascii preset: "Shift+Tab" (setup's keyLabel) */
+char *ui_editor_key_ascii(const char *action);
 char *ui_double_tap_hint(const char *key);
 /* $VISUAL / $EDITOR on a temp file with the TUI stopped (interactive.c); owned result, NULL when it failed or
  * exited non-zero; *no_editor when none is configured */
