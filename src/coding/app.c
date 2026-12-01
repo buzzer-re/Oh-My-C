@@ -3105,10 +3105,9 @@ bool app_pending_async_work(app_t *a) {
 
 char *app_after_run(app_t *a, const json_t *run_messages, const char *prev_type, const char *mode, const char **custom_type) {
     *custom_type = NULL;
-    /* print-mode.ts: single-shot by default (the dispose cancels the run's background jobs); `async.printWake` /
-     * `--wait-async` keeps it alive while they run, each result waking the session for another turn, with no time
+    /* print-mode.ts: `async.printWake` (on by default since omp 8eaa22fd6c) / `--wait-async` keeps it alive while they run, each result waking the session for another turn, with no time
      * limit but --max-time's (reaching it ends the wait: print mode reports it and fails) */
-    if (!strcmp(mode, "print") && settings_bool("async.printWake", false) && jobs_running(a->env->jobs) &&
+    if (!strcmp(mode, "print") && settings_bool("async.printWake", true) && jobs_running(a->env->jobs) &&
         !str_eq(json_get_str(last_assistant(a->agent->messages), "stopReason"), "aborted")) {
         int64_t dl = app_deadline(a);
         while ((dl <= 0 || now_ms() < dl) && !agents_has_pending(a) &&

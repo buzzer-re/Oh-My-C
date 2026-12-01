@@ -683,6 +683,9 @@ static int launch_run(launch_args_t *A, bool force_acp) {
     if (A->hide_thinking) settings_set_runtime("hideThinkingBlock", json_bool(true));
     if (A->advisor) settings_set_runtime("advisor.enabled", json_bool(true));
     if (A->wait_async) settings_set_runtime("async.printWake", json_bool(true)); /* only print mode reads it */
+    /* without print wake a promoted job's follow-up never arrives: long calls stay in the foreground (omp b03254abac) */
+    if (!interactive && !protocol && !settings_bool("async.printWake", true))
+        settings_set_runtime("bash.autoBackground.enabled", json_bool(false));
     if (A->external_thinking) settings_set_runtime("externalThinking", json_bool(true)); /* ephemeral */
     if (A->no_lsp) settings_set_runtime("lsp.enabled", json_bool(false));
     /* omp 8b9b1ad22f: runtime overrides, never persisted */

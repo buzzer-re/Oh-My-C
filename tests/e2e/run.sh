@@ -474,6 +474,9 @@ out=$("${NOCRED[@]}" "$B" -p "hello" --model noauth/mock-1 2>&1 </dev/null); nrc
 # a foreground command past the auto-background threshold: detaching it used to loop forever holding the jobs lock
 printf 'bash:\n  autoBackground:\n    enabled: true\n    thresholdMs: 300\n' > "$T/agent/config.yml"
 check "bash auto-background" "plain answer"  "$B" --model mock/mock-1 --no-session --wait-async -p "bash:sleep 2; echo finished"
+# async.printWake off: print mode cannot deliver a job's result, so the call stays in the foreground (omp b03254abac)
+printf 'async:\n  printWake: false\nbash:\n  autoBackground:\n    enabled: true\n    thresholdMs: 300\n' > "$T/agent/config.yml"
+check "print foreground"   "Tool said: finished-fg"  "$B" --model mock/mock-1 --no-session -p "bash:sleep 1; echo finished-fg"
 rm -f "$T/agent/config.yml"
 # an overflow known only from the error text while the context fits walks the fallback chain (omp 44a52fe4f5)
 mkdir -p "$T/prefill" && sed 's/^\(      - id: mock-2\)$/      - id: mock-prefill\n        contextWindow: 100000\n        maxTokens: 4096\n\1/' "$T/agent/models.yml" > "$T/prefill/models.yml"

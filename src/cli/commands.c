@@ -60,8 +60,8 @@ const cflag_t LAUNCH_FLAGS[] = {
     {.name = "hide-thinking", .kind = CF_BOOL, .ch = 0, .desc = "Hide thinking blocks in TUI output (display only, does not disable model thinking)"},
     {.name = "advisor", .kind = CF_BOOL, .ch = 0, .desc = "Enable the advisor runtime (passively reviews each turn and injects notes)"},
     {.name = "wait-async", .kind = CF_BOOL, .ch = 0,
-     .desc = "Print mode: before exiting, wait for this run's background jobs and wake the session with each result "
-             "(async.printWake); no time limit unless --max-time is set"},
+     .desc = "Print mode: before exiting, wait for this run's background jobs and wake the session with each result, "
+             "even when async.printWake is off; no time limit unless --max-time is set"},
     {.name = "external-thinking", .kind = CF_BOOL, .ch = 0,
      .desc = "Use a private scratchpad while disabling supported GPT, Claude, and Gemini reasoning (at your own risk: providers "
              "have flagged this request shape as abuse)"},
