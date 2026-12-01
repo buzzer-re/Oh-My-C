@@ -7,7 +7,10 @@ the `TMPDIR` of everything it runs): project discovery walks ancestors up to the
 that a `TMPDIR` under the real home would load its `.agents`/`.claude` skills and commands. It
 needs a C compiler and `python3` (for the mock servers). It needs **no network access, no real
 credentials and no omp install**; `OMC_NO_UPDATE_CHECK=1` keeps every interactive launch from looking for a new omc
-release (`tests/e2e/update.sh` lifts it against `mock_release.py`). The parity harnesses that compare against a live `omp` are
+release (`tests/e2e/update.sh` lifts it against `mock_release.py`), and `OMC_TEMPLATE_STRICT=1` makes a bundled prompt
+that fails to render (a value its template outputs or iterates is missing) abort with
+`omc: prompt template error: <prompt>: <message>` instead of falling back to a lenient render (`warn` only prints it,
+handy with the parity harnesses). The parity harnesses that compare against a live `omp` are
 separate developer tools (below).
 
 Rule of thumb: prefer the mock servers. Real-model checks cost the user's tokens and are only for

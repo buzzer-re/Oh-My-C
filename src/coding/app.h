@@ -29,7 +29,7 @@ typedef struct {
     const char *session_file;   /* persist the session at this path (subagent transcripts); wins over no_session */
     const char *system_prompt;
     const char *append_system_prompt;
-    const char *system_prompt_template; /* --system-prompt-template: Handlebars template text replacing the bundled one */
+    const char *system_prompt_template; /* --system-prompt-template: template text replacing the bundled one */
     const strvec_t *tools;      /* --tools; NULL => defaults */
     bool no_tools;
     bool no_context_files, no_skills, no_rules;
@@ -96,6 +96,7 @@ struct app {
     char *demoted_omitted_for;
     int retry_saga; /* attempt of the last auto_retry_start (0: no retry saga open) */
     char *prompt_refusal; /* why the last APP_PROMPT_REFUSED prompt was refused (owned) */
+    char *expand_error;   /* app_expand_input: the TemplateError that failed the last expansion, NULL if none (owned) */
     char *cost_refusal;   /* a subagent's cost-cap refusal of a mid-run model request (owned; costgate.c) */
     int stall_continues; /* committed-text stream-stall continuations this prompt (turn_recovery.h) */
     bool text_buffered;  /* streamed text is not committed to an output sink yet (subagents, print-mode text):

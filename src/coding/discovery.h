@@ -121,5 +121,8 @@ strvec_t internal_url_reference(void);
 
 /* returns owned array of system prompt blocks (strings) */
 json_t *build_system_prompt(const sysprompt_opts_t *o);
+/* the SYSTEM_TEMPLATE.md discovery picks for `cwd` (project .omc/.omp, then the agent dir; a SYSTEM.md at the same or
+ * a closer level wins, giving NULL). Owned. */
+char *discovery_system_template(const char *cwd);
 
 #endif

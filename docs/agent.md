@@ -410,17 +410,52 @@ its clock above the working row beside a turn; it reports "Compaction complete" 
 templates with the result. The system prompt is a list of parts:
 
 1. `system-prompt.md`, or `custom-system-prompt.md` when a custom prompt is given (`--system-prompt`
-   text or file, or `SYSTEM.md` in `.omc/`, `.omp/` or the agent dir), with tool inventory and
+   text or file, or `SYSTEM.md` in `.omc/`, `.omp/` or the agent dir), or a user template
+   (`--system-prompt-template`, `SYSTEM_TEMPLATE.md`, the `systemPromptTemplates` setting), with tool inventory and
    labels, tool-command docs, skills, rules, internal-URL docs, delegation settings (`delegationTier`:
    the catalog delegation bias, `balanced` without a rule, lifted to `eager` by `task.eager` in the main
-   agent only; `task.*`), personality (`personality` setting or `PERSONALITY.md`), the model
-   name, and the append prompt (`--append-system-prompt` or `APPEND_SYSTEM.md`) composed after
-   generated memory and auto-learn blocks (`user-append.md`);
-2. `project-prompt.md` (context files, cwd);
-3. MCP server instructions.
+   agent only; `task.*`), personality (`personality` setting or `PERSONALITY.md`) and the model name;
+2. `project-prompt.md` (workstation, context files, cwd), a prompt document whose `{% slot append %}` anchor gets the
+   append prompt (`--append-system-prompt` or `APPEND_SYSTEM.md`) as a verbatim block. Generated memory, auto-learn and
+   MCP blocks come first; with user text as well, `user-append.md` places them in its `{% slot generated %}` anchor
+   and the user text under `## User Instructions`.
+
+Each context file is closed (`prompt_close_code_fence`: a fence it leaves open) and formatted (`prompt_format`) on
+its own before it is placed, since rendering no longer formats the prompt. A user template renders leniently (a
+missing value is nothing); `--system-prompt-template` or a discovered `SYSTEM_TEMPLATE.md` that does not compile
+fails the launch (`error: Invalid system prompt template: TemplateError: …`), a `systemPromptTemplates` file that
+fails to render is logged and the bundled prompt is used.
 
 `app_rebuild_system_prompt()` re-renders it when tools, plan mode or memory change. The prompt is
 byte-stable across turns: the volatile date and cwd ride on user messages instead (below).
+
+### Prompt templates (`src/prompt/template.c`)
+
+Port of omp's renderer (`utils/src/template.ts`, `prompt.ts`, v19.4), a strict subset of Jinja2 with renderer-owned
+layout. `{{ expr }}` outputs a value; `{% if %}`/`{% elif %}`/`{% else %}`, `{% for x in xs [if cond] [sep "…"] %}`
+(with `{% else %}`, `loop.index/index0/first/last/length`, `{% for k, v in obj %}`), `{% set x = … %}` and
+`{% set x %}…{% endset %}`, `{% filter name(args) %}`, `{% block name %}…{% endblock %}` and `{% slot name %}`
+anchors, `{% raw %}` and `{# comments #}`; `{%-`/`-%}` strip the neighbouring whitespace. Expressions: literals
+(`none`, `true`, lists, dicts), `.attr`, `[index]`, `not`/`and`/`or`, `??`, comparisons, `in`/`not in`,
+`is [not] defined`, `~`, `+`, `-`, `a if c else b`. Filters: `join`, `length`, `default`, `tojson`, `plural`,
+`wrap`, `trim`, `verbatim`, `fence`, `tagged`, `indent`, `level`, `format` (omp's `yield_schema` is not
+registered: omc never passes `outputSchema` to the subagent prompt). Scope is lexical: `set` and loop variables never
+reach the caller's context.
+
+Values are strict: outputting or iterating an undefined or null value, or outputting an array/object, is a
+`TemplateError` with omp's text and position (`` `{{ x }}` is undefined (line 3:5: a {{ x }}) ``); Handlebars tags get
+the migration hint. Bundled prompts render strictly (`tpl_render`, `prompt_render`); an error is logged and the
+prompt re-rendered leniently, and `OMC_TEMPLATE_STRICT=1` (set by `make test`) aborts instead (`warn` prints every
+error and goes on). User templates render with `lenient`, a `name` for diagnostics and, for commands, a
+`substituteText` hook (`tpl_opts_t`).
+
+Layout belongs to the renderer: a line that holds only tags and renders blank disappears, blank lines collapse to
+one and are dropped at the edges and before a closing `</tag>` line, a heading left empty by an optional value is
+dropped, a standalone `{{ value }}` is laid out as an indented block, and interpolated values are opaque (never
+trimmed, collapsed or parsed). `prompt_format` (omp `format`, the old post-render pass) now runs only through the
+`format` filter and for context files. Prompt documents (`tpl_doc_*`, `prompt_doc`) fill named anchors with text
+blocks or heading-aware fragments (prepend / replace / append, headings re-levelled under the anchor);
+`tpl_parameters_ex` is `Template.parameters` (root names, and which are required).
 
 **Context files.** User level: `<agent dir>/AGENTS.md`, `~/.agent(s)/AGENTS.md`. Project level,
 farthest ancestor first: `.agents/AGENTS.md`, `.agent/AGENTS.md`, `AGENTS.md`,

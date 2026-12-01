@@ -63,6 +63,20 @@ printf 'CUSTOM TEMPLATE for {{cwd}}\n' > "$T/tpl.md"
 check "cli template"      "tplok"                "$B" --model mock/mock-1 --no-session --system-prompt-template "$T/tpl.md" -p "say:tplok"
 check "cli template wire" "CUSTOM TEMPLATE for $T/work"  cat "$T/req.jsonl"
 check "cli template miss" "ENOENT: no such file or directory, open '$T/none.md'"  "$B" --system-prompt-template "$T/none.md" -p x
+# omp v19.4: templates are Jinja-style; a template that does not compile (old Handlebars blocks) fails the launch, and
+# a file command whose body does not compile fails the prompt (checked against omp 19.4.0: the same TemplateError text)
+printf 'Old {{#if x}}y{{/if}}\n' > "$T/tpl-hbs.md"
+check "cli template hbs"  'error: Invalid system prompt template: TemplateError: Handlebars syntax is no longer supported: write `{% if x %}…{% endif %}`, `{% for x in xs %}…{% endfor %}` and `{{ value }}` (line 1:5: Old {{#if x}}y{{/if}})'  "$B" --system-prompt-template "$T/tpl-hbs.md" -p x
+check "cli template hbs rc" "rc=1"  bash -c "'$B' --system-prompt-template '$T/tpl-hbs.md' -p x >/dev/null 2>&1 </dev/null; echo rc=\$?"
+mkdir -p .omc/commands
+printf -- '---\ndescription: Bad\n---\nOld {{#if x}}y{{/if}} $1\n' > .omc/commands/hbscmd.md
+check "cmd template hbs"  'TemplateError: /hbscmd: Handlebars syntax is no longer supported: write `{% if x %}…{% endif %}`, `{% for x in xs %}…{% endfor %}` and `{{ value }}` (line 1:7: Old {{#if x}}y{{/if}} $1)'  "$B" --model mock/mock-1 --no-session -p "/hbscmd one"
+check "cmd template hbs rc" "rc=1"  bash -c "'$B' --model mock/mock-1 --no-session -p '/hbscmd one' >/dev/null 2>&1 </dev/null; echo rc=\$?"
+printf -- '---\ndescription: Jinja\n---\n{%% for a in args %%}[{{ a }}]{%% endfor %%} $1 {{ nothing }}\n' > .omc/commands/jcmd.md
+: > "$T/req.jsonl"
+timeout 30 "$B" --model mock/mock-1 --no-session -p '/jcmd {{x}} two' </dev/null >/dev/null 2>&1
+check "cmd template jinja" '[{{x}}][two] {{x}}'  python3 -I -c 'import json,sys; r=[json.loads(l) for l in open(sys.argv[1])]; m=[x for x in r if x.get("tools")][-1]["messages"]; c=[x for x in m if x["role"]=="user"][-1]["content"]; print(c if isinstance(c,str) else c[-1]["text"])' "$T/req.jsonl"
+rm -f .omc/commands/hbscmd.md .omc/commands/jcmd.md
 # systemPromptTemplates: the longest matching model pattern picks the template file; a missing file falls back to the
 # bundled prompt (omp 8a09723b3f, ea9e49444c, f79f5c869c)
 mkdir -p "$T/agent-spt" && cp "$T/agent/models.yml" "$T/agent-spt/"

@@ -8,6 +8,7 @@
 #include "coding/app.h"
 #include "coding/postmortem.h"
 #include "coding/modelctl.h"
+#include "prompt/template.h"
 #include "coding/costgate.h"
 #include "coding/skilldesc.h"
 #include "coding/goal.h"
@@ -937,6 +938,21 @@ static int launch_run(launch_args_t *A, bool force_acp) {
     o.continue_recent = A->continue_recent;
     o.no_session = A->no_session;
     o.system_prompt = A->system_prompt;
+    if (!A->system_prompt) {
+        /* main.ts applyResolvedSystemPromptInputs: a discovered SYSTEM_TEMPLATE.md is forwarded as the explicit
+         * template, so a malformed one fails the launch like --system-prompt-template (buildSystemPrompt: "Invalid
+         * system prompt template: <TemplateError>") */
+        char *disc = template ? NULL : discovery_system_template(cwd);
+        char *terr = NULL;
+        if ((template || disc) && !tpl_check(template ? template : disc, &terr)) {
+            fprintf(stderr, "error: Invalid system prompt template: TemplateError: %s\n", terr ? terr : "");
+            free(terr);
+            free(disc);
+            rc = 1;
+            goto out;
+        }
+        free(disc);
+    }
     o.system_prompt_template = template;
     o.append_system_prompt = A->append_system_prompt;
     o.tools = A->has_tools ? &A->tools : NULL;

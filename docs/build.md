@@ -68,13 +68,15 @@ single self-contained file:
    (served to the model as `omc://` docs).
 3. Code reads an asset with `embed_get("assets/...", &len)`. Prompts go through
    `prompt_load()` (`src/prompt/template.c`), which first looks for a user override at
-   `<agent dir>/prompts/<rel>` and otherwise uses the embedded `prompts/<rel>`.
+   `<agent dir>/prompts/<rel>` and otherwise uses the embedded `prompts/<rel>`. `prompt_render()` falls back to the
+   embedded prompt when an override does not render (for example one still written in the Handlebars syntax omp
+   used before v19.4).
 
 What is embedded and why:
 
 | Path | Content | Why |
 |---|---|---|
-| `prompts/**` (about 370 files, MIT, `prompts/UPSTREAM-LICENSE`) | omp's prompt markdown verbatim: system prompt, tool descriptions, compaction, agents, rules, memory, goal, advisor, judgment, provider notes, pi-edit docs | The model must see byte-identical instructions to omp (checked by `tests/parity/request_diff.sh`) |
+| `prompts/**` (about 450 files, MIT, `prompts/UPSTREAM-LICENSE`) | omp's prompt markdown verbatim: system prompt, tool descriptions, compaction, agents, rules, memory, goal, advisor, judgment, provider notes, pi-edit docs | The model must see byte-identical instructions to omp (checked by `tests/parity/request_diff.sh`) |
 | `assets/models.json.z` | zlib-compressed model catalog (5,948 models, 79 providers): omp's `catalog/src/models.json` with per-API `compat` defaults factored out | Model metadata, costs, context windows, compat flags without network discovery |
 | `assets/providers.json.z` | provider metadata (env vars, default models, base URLs) and the login descriptors of omp's auth registry | `omc login`, key resolution, `omc models` |
 | `assets/tui/themes/*.json` | omp's 102 bundled themes (`dark`, `light`, the default `titanium`, ...; theme format unchanged) | `/settings` theme picker, setup wizard |

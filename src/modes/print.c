@@ -207,6 +207,11 @@ int run_print_mode(app_t *a, const print_opts_t *o) {
         /* session.prompt: MCP prompt / file / template commands expand (skill commands do not run here) */
         if (postmortem_signal()) break;
         char *x = app_expand_input(a, o->messages.v[i], true);
+        if (!x && a->expand_error) { /* session.prompt threw (a malformed command template): the run fails */
+            fprintf(stderr, "%s\n", a->expand_error);
+            rc = 1;
+            break;
+        }
         if (!x) continue;
         int prc = app_prompt(a, x, i == 0 && json_len(o->initial_images) ? json_clone(o->initial_images) : NULL);
         free(x);

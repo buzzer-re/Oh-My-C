@@ -30,9 +30,10 @@ Launch flags (`src/cli/args.c`, port of `cli/args.ts` + `flag-tables.ts`; `--fla
 runtime `modelRoles` overrides), `--models a,b` (scope: a remembered default resolved within it, else its first model,
 starts a fresh session at that entry's explicit `:level` (else the remembered role's); an explicit `--model` in the
 scope without a level of its own starts at its entry's level, one outside the scope keeps its own), `--provider`, `--api-key`, `--thinking`, `--goal`, `--plan-yolo[-into]`,
-`--system-prompt`, `--system-prompt-template <file>` (Handlebars, replaces the bundled template; a project or
-agent-dir `SYSTEM_TEMPLATE.md` is discovered like `SYSTEM.md`; failing those, the `systemPromptTemplates` setting maps
-model substrings to template files, longest match wins, a missing or empty file keeps the bundled prompt), `--append-system-prompt`, `--cwd`, `--mode`,
+`--system-prompt`, `--system-prompt-template <file>` (a Jinja-style template, docs/agent.md "Prompt templates",
+replacing the bundled one and rendered leniently; a project or agent-dir `SYSTEM_TEMPLATE.md` is discovered like
+`SYSTEM.md`; either one that does not compile fails the launch; failing those, the `systemPromptTemplates` setting maps
+model substrings to template files, longest match wins, a missing, empty or broken file keeps the bundled prompt), `--append-system-prompt`, `--cwd`, `--mode`,
 `--config` (repeatable), `-p`, `-c`, `-r/--resume [id|path]` (no value: the session picker; Esc prints
 `No session selected`), `--restore <session>` (resume, then go on with the interrupted turn:
 `src/coding/restore.c`, reading the branch's entries like omp's exit-diagnostics.ts, so a trailing eval runtime snapshot
@@ -97,9 +98,11 @@ extensibility/slash-commands.ts and config/prompt-templates.ts):
   (`.codex/commands`), OpenCode (`.opencode/commands`, `~/.config/opencode/commands` opt-in), and the
   bundled `/init`. Frontmatter: `description` (else the first body line, 60 characters), `argument-hint`
   / `argumentHint`, `side: true`; Codex/OpenCode honour `name` (and, like omp, take the description from
-  the body). `disabledProviders` and `disabledExtensions: [slash-command:<name>]` apply. The body expands
-  with `$1`…, `$@`, `$ARGUMENTS`, `$@[start:len]`, then the template engine (`{{arguments}}`, `{{arg N}}`);
-  arguments are appended after a blank line when the body has no placeholder.
+  the body). `disabledProviders` and `disabledExtensions: [slash-command:<name>]` apply. The body renders as a
+  lenient template (renderArgTemplate) with `args` (a list), `ARGUMENTS` and `arguments`; `$1`…, `$@`, `$ARGUMENTS`
+  and `$@[start:len]` in its text become values, so argument text is never parsed as template syntax. Arguments are
+  appended after a blank line when the body names none of these. A body that does not compile (old Handlebars
+  blocks such as `{{#if}}`) fails the prompt with `/<name>: <TemplateError>`.
 - **Prompt templates** are `<agentDir>/prompts/**/<name>.md` and `<cwd>/.omc|.omp/prompts`; they expand the
   same way after file commands (and also in RPC `steer`/`follow_up`).
 - **MCP prompts** of connected servers (`prompts/list`) run as `/<server>:<prompt> key=value …`

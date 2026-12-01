@@ -1020,6 +1020,14 @@ static void discover_system_override(const char *cwd, char **text, char **templ,
     }
 }
 
+char *discovery_system_template(const char *cwd) {
+    char *text = NULL, *templ = NULL, *path = NULL;
+    discover_system_override(cwd, &text, &templ, &path);
+    free(text);
+    free(path);
+    return templ;
+}
+
 static char *maybe_file(const char *s) {
     if (!s) return NULL;
     char *p = path_expand_home(s);

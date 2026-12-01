@@ -24,7 +24,7 @@ between the two programs, and most source files name the omp file they port in t
                  │
             ai/   catalog, API registry, providers, credential transports
                  │
-            net/  HTTP/1.1 + TLS + SSE, WebSocket          prompt/ (Handlebars templates)
+            net/  HTTP/1.1 + TLS + SSE, WebSocket          prompt/ (Jinja-style templates)
                  │                                         text/ (regex, glob, walker, search, yaml, htmlform)
             core/  alloc, strings, vectors, hash map, JSON, fs, processes, embedded files
 ```
@@ -167,7 +167,7 @@ usually because Bun, npm packages or Rust crates provide it in omp.
 | `text/fuzzy.c` | fzf-style scorer (omc-only; exercised by tests, not used at runtime) |
 | `img/img.c`, `png.c`, `jpeg.c`, `gif.c`, `webp.c`, `webp_enc.c`, `vp8*.c` | `Bun.Image` (libpng / libjpeg-turbo / giflib / libwebp inside Bun): from-scratch bounds-checked decoders (PNG all color types + Adam7, JPEG baseline/progressive, GIF first frame, WebP VP8/VP8L/ALPH), encoders (PNG, baseline JPEG, lossy WebP), separable resampling; header sniffing = `utils/src/mime.ts` `parseImageMetadata` |
 | `img/imgpipe.c` | `coding-agent/src/utils/image-resize.ts` (`resizeImage`, `formatDimensionNote`), `utils/image-loading.ts` (`loadImageInput`), `tui/src/chat/image-loading.ts` (`imageDecodeFailureReason`, size limits) |
-| `prompt/template.c` | `utils/src/template.ts` (Handlebars) + `utils/src/prompt.ts` (format pass) |
+| `prompt/template.c` | `utils/src/template.ts` (Jinja-style renderer, prompt documents) + `utils/src/prompt.ts` (`format`, `closeCodeFence`, `parameters`) |
 
 ### AI layer (`packages/ai`, `packages/catalog`)
 

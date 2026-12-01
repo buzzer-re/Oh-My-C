@@ -2649,6 +2649,8 @@ void app_free(app_t *a) {
     if (!a->opts.subagent) postmortem_cut_off_children(a);
     postmortem_unregister_app(a);
     json_free(a->rewind_graveyard);
+    free(a->expand_error);
+    a->expand_error = NULL;
     xdnotice_free(a);
     json_free(a->queue_snapshot);
     a->queue_snapshot = NULL;
@@ -4155,8 +4157,11 @@ char *app_expand_input(app_t *a, const char *text, bool mcp) {
         free(cur);
         cur = t;
     }
+    free(a->expand_error);
+    a->expand_error = NULL;
     if (err) { /* a malformed template (TemplateError) fails the prompt */
         notice(a, "error", "%s", err);
+        a->expand_error = xasprintf("TemplateError: %s", err);
         free(err);
         free(cur);
         return NULL;
