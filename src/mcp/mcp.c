@@ -1236,7 +1236,10 @@ static int era_handshake(mcp_server_t *s, char **err) {
                  * the caller's to see: an auth challenge, an outage. A server that lists a handshake-era revision asked
                  * for the handshake, whatever status carried that. */
                 int st = s->http_status;
-                bool refused = st ? (st == 400 || st == 404 || st == 405) : (fail.set && !strcmp(fail.failure, "json_rpc"));
+                /* LEGACY_HTTP_STATUS: rmcp 0.2 answers an unknown method with a plain 415, newer rmcp with 422 (omp 1edd84f85c,
+                 * d3d6cae623) */
+                bool refused = st ? (st == 400 || st == 404 || st == 405 || st == 415 || st == 422)
+                                  : (fail.set && !strcmp(fail.failure, "json_rpc"));
                 if (!refused) {
                     mcp_fail_free(&fail);
                     return -1;
