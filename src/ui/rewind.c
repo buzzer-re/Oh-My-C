@@ -177,16 +177,26 @@ void ui_tx_replay(ui_t *u, tui_container_t *c, const json_t *entries, ui_tx_targ
     free(ends);
 }
 
-/* recentTranscriptEntries: the tail from a user-request boundary within the last 600 entries */
+/* opensTurn: any message but a tool result (which folds into the call before it), or a custom message */
+static bool opens_turn(const json_t *e) {
+    if (str_eq(json_get_str(e, "type"), "message")) return !str_eq(json_get_str(json_get(e, "message"), "role"), "toolResult");
+    const json_t *c = json_get(e, "content");
+    return json_is_str(c) || json_is_arr(c);
+}
+
+/* recentTranscriptEntries: at most the last 600 entries, from the first that opens a turn; only when the whole window
+ * is tool results does it reach back to the call they belong to (omp fcbaeb90e2) */
 json_t *ui_tx_recent_entries(const json_t *entries) {
     size_t n = json_len(entries);
     size_t from = 0;
-    if (n > RECENT_LIMIT)
-        for (size_t i = n - RECENT_LIMIT; i > 0; i--)
-            if (ui_tx_is_user_request(json_at(entries, i))) {
-                from = i;
-                break;
-            }
+    if (n > RECENT_LIMIT) {
+        size_t cut = n - RECENT_LIMIT;
+        bool found = false;
+        for (size_t i = cut; i < n && !found; i++)
+            if (opens_turn(json_at(entries, i))) from = i, found = true;
+        for (size_t i = cut; !found && i-- > 1;)
+            if (opens_turn(json_at(entries, i))) from = i, found = true;
+    }
     json_t *out = json_arr();
     for (size_t i = from; i < n; i++) json_push(out, json_clone(json_at(entries, i)));
     return out;
@@ -595,6 +605,7 @@ static void step_filtered(rewind_t *r, int delta, bool users_only) {
 }
 
 static void filter_changed(rewind_t *r) {
+    if (*ui_input_value(&r->filter)) load_full(r); /* a query searches the whole branch, not just the tail (omp fcbaeb90e2) */
     idxv_t m = {0};
     filter_matches(r, &m);
     bool has = false;
@@ -960,7 +971,6 @@ static bool rewind_key(tui_component_t *c, const tui_key_t *k) {
         finish_cancel(r);
         return true;
     } else if (str_eq(tui_key_text(k), "f")) {
-        load_full(r);
         ui_input_free(&r->filter);
         r->filtering = true;
         r->active = 0;
@@ -1035,7 +1045,23 @@ tui_component_t *ui_rewind_selector_new(ui_t *u, const ui_rewind_cb_t *cb) {
     r->u = u;
     if (cb) r->cb = *cb;
     r->entries = entries;
+    /* termTail: the recent tail, reaching back to the newest prompt or reply when it holds none (omp 43c8cc6b6e) */
     json_t *tail = ui_tx_recent_entries(entries);
+    bool point = false;
+    const json_t *te;
+    json_arr_foreach(tail, i, te) {
+        const char *role = json_get_str(json_get(te, "message"), "role");
+        point = point || (str_eq(json_get_str(te, "type"), "message") && (str_eq(role, "user") || str_eq(role, "assistant")));
+    }
+    for (size_t i = json_len(entries); !point && i > 0; i--) {
+        const json_t *x = json_at(entries, i - 1);
+        const char *role = json_get_str(json_get(x, "message"), "role");
+        if (!str_eq(json_get_str(x, "type"), "message") || !(str_eq(role, "user") || str_eq(role, "assistant"))) continue;
+        json_free(tail);
+        tail = json_arr();
+        for (size_t k = i - 1; k < json_len(entries); k++) json_push(tail, json_clone(json_at(entries, k)));
+        point = true;
+    }
     r->truncated = json_len(tail) < json_len(entries);
     load_main(r, tail);
     json_free(tail);

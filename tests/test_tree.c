@@ -614,7 +614,29 @@ static void test_usage_entries(void) {
     for (size_t i = 0; i < sizeof V / sizeof V[0]; i++) CHECK(hash_wyhash(V[i].seed, V[i].in, strlen(V[i].in)) == V[i].expected);
 }
 
+/* recentTranscriptEntries (omp fcbaeb90e2): the 600-entry tail starts at the first entry that opens a turn */
+static void test_recent_entries(void) {
+    json_t *all = json_arr();
+    for (int i = 0; i < 700; i++) {
+        json_t *e = json_obj(), *m = json_obj();
+        json_set_str(e, "type", "message");
+        json_set_str(m, "role", i == 0 ? "user" : i < 101 ? "toolResult" : i % 2 ? "assistant" : "toolResult");
+        json_set(e, "message", m);
+        json_push(all, e);
+    }
+    json_t *tail = ui_tx_recent_entries(all);
+    CHECK(json_len(tail) == 599); /* entry 100 is a tool result, 101 an assistant reply */
+    json_free(tail);
+    /* a window of tool results only reaches back to the call they belong to */
+    for (int i = 1; i < 700; i++) json_set_str(json_get(json_at(all, i), "message"), "role", i == 50 ? "assistant" : "toolResult");
+    tail = ui_tx_recent_entries(all);
+    CHECK(json_len(tail) == 650);
+    json_free(tail);
+    json_free(all);
+}
+
 int main(void) {
+    test_recent_entries();
     test_restorable_models();
     test_tree_position();
     test_session_write_failure();
