@@ -175,6 +175,8 @@ void tui_render_now(tui_t *t);
  * and written to scrollback once no hold covers them. omp: unfinalized transcript blocks never retire
  * into history. */
 void tui_hold_history(tui_t *t, size_t row);
+/* the lowest row a component held in the frame being rendered (INT_MAX: none; for tests) */
+int tui_history_hold(const tui_t *t);
 /* Enter/leave the alternate screen for a fullscreen page (omp: fullscreen overlays borrow it). The
  * normal screen's frame is parked and resumes untouched on exit (the terminal restores that screen);
  * a full render requested meanwhile is applied to the normal screen when the page closes. */

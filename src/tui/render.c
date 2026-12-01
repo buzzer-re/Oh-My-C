@@ -1377,6 +1377,8 @@ void tui_hold_history(tui_t *t, size_t row) {
     if (t && row < (size_t)t->hold) t->hold = (int)row;
 }
 
+int tui_history_hold(const tui_t *t) { return t ? t->hold : INT_MAX; }
+
 void tui_render_now(tui_t *t) {
     pthread_mutex_lock(&t->mu);
     t->render_pending = false;

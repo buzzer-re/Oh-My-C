@@ -455,6 +455,25 @@ static void test_recovered_note(ui_t *u) {
           e2->retry_note);
 }
 
+/* a streaming fenced code block's finished lines settle: the hold starts at its last line (omp 5085a0b7e4) */
+static void test_fence_settles(ui_t *u) {
+    u->chat = ui_transcript_new(false);
+    u->chat->base.tui = u->tui;
+    msgview_t *v = mv_new(MV_ASSISTANT);
+    v->msg = json_parse_str("{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":"
+                            "\"Intro\\n\\n```c\\nint a;\\nint b;\\nint c\"}]}");
+    v->streaming = true;
+    v->revealed = (size_t)-1;
+    add_view(u, v);
+    strvec_t out = {0};
+    tui_component_render(&u->chat->base, 80, &out);
+    int hold = tui_history_hold(u->tui);
+    /* Intro, blank, ```c, int a;, int b;, int c, ``` : held from `int c` */
+    CHECK(out.n == 7 && hold == 5, "fence hold at row %d of %zu", hold, out.n);
+    strvec_free(&out);
+    v->streaming = false;
+}
+
 int main(void) {
     char *dir = fs_mktempdir("omc-chrome");
     setenv("OMC_CODING_AGENT_DIR", dir, 1);
@@ -474,6 +493,7 @@ int main(void) {
     test_model_segment(u);
     test_tool_activity(u);
     test_recovered_note(u);
+    test_fence_settles(u);
     fs_rm_rf(dir);
     free(dir);
     if (failures) {

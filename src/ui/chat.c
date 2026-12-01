@@ -762,7 +762,54 @@ static void tool_image_rows(msgview_t *v, int width, strvec_t *o) {
     }
 }
 
+/* streamingFence (omp 5085a0b7e4, 7b7d34b5a9): `t` ends inside a top-level fenced code block whose opening line has
+ * ended and that names a language (a bare fence may still be dropped as an orphan closer; svg and mermaid draw
+ * differently once closed). Returns the offset of its last line (the one that can still grow or turn out to be the
+ * closing fence), or -1. */
+static ssize_t open_fence_last_line(const char *t) {
+    bool open = false;
+    char fc = 0;
+    size_t flen = 0;
+    ssize_t opener_end = -1;
+    for (const char *p = t; *p;) {
+        const char *e = strchr(p, '\n');
+        size_t n = e ? (size_t)(e - p) : strlen(p);
+        size_t ind = 0;
+        while (ind < n && ind < 4 && p[ind] == ' ') ind++;
+        const char *q = p + ind;
+        size_t run = 0;
+        if (ind < 4 && (*q == '`' || *q == '~'))
+            while (run < n - ind && q[run] == *q) run++;
+        if (!open && run >= 3) {
+            const char *info = q + run;
+            size_t il = n - ind - run;
+            if (*q == '`' && memchr(info, '`', il)) {
+                /* a backtick fence's info string has no backticks */
+            } else {
+                open = true, fc = *q, flen = run;
+                while (il && (*info == ' ' || *info == '\t')) info++, il--;
+                size_t ll = 0;
+                while (ll < il && !isspace((unsigned char)info[ll])) ll++;
+                bool lang = ll > 0 && !(ll == 3 && !strncmp(info, "svg", 3)) && !(ll == 7 && !strncmp(info, "mermaid", 7));
+                opener_end = lang && e ? (ssize_t)(e + 1 - t) : -2;
+            }
+        } else if (open && run >= flen && *q == fc) {
+            const char *rest = q + run;
+            size_t rl = n - ind - run;
+            while (rl && (*rest == ' ' || *rest == '\t')) rest++, rl--;
+            if (!rl) open = false;
+        }
+        if (!e) break;
+        p = e + 1;
+    }
+    if (!open || opener_end < 0) return -1;
+    const char *last = strrchr(t, '\n');
+    ssize_t off = last ? (ssize_t)(last + 1 - t) : 0;
+    return off >= opener_end ? off : -1;
+}
+
 static void render_assistant_body(msgview_t *v, int width, strvec_t *o) {
+    v->fence_stable = -1;
     json_t *content = json_get(v->msg, "content");
     bool hide = g_ui && g_ui->hide_thinking;
     json_t *shown = NULL;
@@ -805,7 +852,19 @@ static void render_assistant_body(msgview_t *v, int width, strvec_t *o) {
             tail = 1;
             char *tr = trim_dup(tx);
             if (v->streaming) tui_md_hold_pending_bullet(tr); /* omp d9382eb30a */
+            size_t before = o->n;
             md_rows(o, tr, width, false);
+            /* the finished lines of a streaming fence are final: rows of the text without its last line, less that
+             * render's closing fence row */
+            ssize_t last = v->streaming ? open_fence_last_line(tr) : -1;
+            if (last > 0) {
+                char *head = xstrndup(tr, (size_t)last - 1);
+                strvec_t hr = {0};
+                md_rows(&hr, head, width, false);
+                if (hr.n > 1) v->fence_stable = (int)(before + hr.n - 1);
+                strvec_free(&hr);
+                free(head);
+            }
             free(tr);
         } else if (str_eq(t, "thinking")) {
             if (canonical_nonempty(json_get_str(blk, "thinking"))) tail = 2;
@@ -1295,9 +1354,15 @@ static int mv_unsettled_from(tui_component_t *c, const strvec_t *rows, size_t a,
     msgview_t *v = (msgview_t *)c;
     if (v->kind == MV_TOOL || v->kind == MV_BASH) return !v->done || toolcard_group_open(v) ? 0 : -1;
     if (v->kind != MV_ASSISTANT || (!v->streaming && !v->reveal_timer)) return -1;
+    int from = 0;
     for (size_t i = b; i > a; i--)
-        if (plain_blank(rows->v[i - 1])) return (int)(i - a);
-    return 0;
+        if (plain_blank(rows->v[i - 1])) {
+            from = (int)(i - a);
+            break;
+        }
+    /* an open fence's finished lines enter scrollback as they move offscreen */
+    if (v->fence_stable > 0 && (size_t)v->fence_stable > a && (size_t)v->fence_stable < b) from = MAX(from, (int)((size_t)v->fence_stable - a));
+    return from;
 }
 
 static bool mv_compact(tui_component_t *c) { return c->vt == &MV_VT && toolcard_concise((msgview_t *)c); }
@@ -1308,6 +1373,7 @@ msgview_t *mv_new(mv_kind_t k) {
     v->kind = k;
     v->dirty = true;
     v->activity = k == MV_TOOL || k == MV_TTSR || k == MV_TODO;
+    v->fence_stable = -1;
     return v;
 }
 

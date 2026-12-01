@@ -44,6 +44,7 @@ typedef struct {
     bool activity;      /* tool activity (cards, read groups, TTSR / todo notices, job rows): hidden by
                          * display.toolActivity: hidden (omp ToolActivityComponent) */
     int64_t cache_miss; /* assistant: prompt tokens reprocessed after a cache invalidation (0 = no marker) */
+    int fence_stable;   /* streaming assistant: rows of its render that an open fence's finished lines settle (-1 none) */
     json_t *tool_images; /* assistant: {toolCallId: [image blocks]} of its grouped reads (setToolResultImages) */
     /* tool */
     char *tool_name, *tool_id;
