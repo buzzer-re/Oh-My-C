@@ -73,6 +73,7 @@ static const struct {
     {"modelpreset", "*", true, h_modelpreset},
     {"effort", "*", true, h_effort},
     {"fast", "*", true, h_fast},
+    {"ultrafast", "*", true, h_fast},
     {"slow", "*", true, h_slow},
     {"skillful", "*", true, slash_skillful_text},
     {"extended-context", "*", true, h_extended_context},
@@ -498,12 +499,13 @@ static char *lower_trim(const char *args) {
     return t;
 }
 
-/* builtin-modes.ts fast / slow / extended-context handle */
+/* builtin-modes.ts fast / ultrafast (speedToggle) / slow / extended-context handle */
 static void h_fast(const slash_parsed_t *c, slash_rt_t *rt, slash_result_t *res) {
     char *arg = lower_trim(c->args);
-    char *m = modelctl_fast_command(rt->app, arg);
+    bool ultra = str_eq(c->name, "ultrafast");
+    char *m = modelctl_speed_command(rt->app, ultra, arg);
     if (m) out(rt, m);
-    else usage(rt, res, "Usage: /fast [on|ultra|off|status]");
+    else usage(rt, res, ultra ? SPEED_USAGE("ultrafast") : SPEED_USAGE("fast"));
     free(m);
     free(arg);
 }

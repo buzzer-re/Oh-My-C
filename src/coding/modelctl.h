@@ -44,10 +44,11 @@ void app_slow_hooks_init(app_t *a);
 int64_t app_anthropic_wrap_up_key(app_t *a); /* wrap-up window to steer the model about once, -1 none */
 
 /* slash commands: reply text (owned), or NULL for an unknown argument (the caller prints the usage) */
-char *modelctl_fast_command(app_t *a, const char *arg);
+/* /fast (ultrafast false) or /ultrafast: toggle, `on` or `off` (and `/fast ultra`) */
+char *modelctl_speed_command(app_t *a, bool ultrafast, const char *arg);
+const char *modelctl_fast_tier_label(app_t *a); /* /session info "Fast tier": Ultrafast, Fast (priority), off */
 char *modelctl_slow_command(app_t *a, const char *arg);
 char *modelctl_extended_context_command(const char *args);
-char *modelctl_fast_description(app_t *a); /* getTuiAutocompleteDescription */
 char *modelctl_slow_description(app_t *a);
 char *modelctl_extended_context_description(void);
 

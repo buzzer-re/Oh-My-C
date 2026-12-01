@@ -451,29 +451,28 @@ int64_t app_anthropic_wrap_up_key(app_t *a) {
 
 /* ---------- slash commands ---------- */
 
-static const char *fast_status(app_t *a) {
-    if (app_ultrafast_mode_enabled(a)) return "ultra";
-    return app_fast_mode_enabled(a) ? "on" : "off";
+/* builtin-modes.ts speedToggle: Fast and Ultrafast toggle their own tier; the legacy `/fast ultra` always
+ * enables Ultrafast. `arg` is lowercased. */
+char *modelctl_speed_command(app_t *a, bool ultrafast_cmd, const char *arg) {
+    bool legacy_ultra = !ultrafast_cmd && str_eq(arg, "ultra");
+    bool ultra = ultrafast_cmd || legacy_ultra;
+    const char *label = ultra ? "Ultrafast" : "Fast";
+    bool ultra_on = app_ultrafast_mode_enabled(a);
+    bool enabled = ultra ? ultra_on : !ultra_on && app_fast_mode_enabled(a);
+    const char *target = legacy_ultra ? "on" : arg;
+    bool enable;
+    if (!*target) enable = !enabled; /* toggleTarget */
+    else if (str_eq(target, "on")) enable = true;
+    else if (str_eq(target, "off")) enable = false;
+    else return NULL;
+    bool applied = ultra ? (!enable && !ultra_on) || app_set_ultrafast_mode(a, enable) : app_set_fast_mode(a, enable);
+    if (!applied) return xasprintf("%s mode is unavailable for the current model.", label);
+    return xasprintf("%s mode %s.", label, enable ? "enabled" : "disabled");
 }
 
-char *modelctl_fast_description(app_t *a) { return xasprintf("Fast: %s", fast_status(a)); }
-
-char *modelctl_fast_command(app_t *a, const char *arg) {
-    if (!*arg || str_eq(arg, "toggle")) {
-        /* toggleFastMode cannot tell "toggled off" from "refused": a tier-less model reports unavailability (omp 252b5d5875) */
-        if (app_fast_mode_enabled(a)) {
-            app_set_fast_mode(a, false);
-            return xstrdup("Fast mode disabled.");
-        }
-        return xstrdup(app_set_fast_mode(a, true) ? "Fast mode enabled." : "Fast mode is unavailable for the current model.");
-    }
-    if (str_eq(arg, "on")) return xstrdup(app_set_fast_mode(a, true) ? "Fast mode enabled." : "Fast mode is unavailable for the current model.");
-    if (str_eq(arg, "ultra") || str_eq(arg, "ultrafast"))
-        return xstrdup(app_set_ultrafast_mode(a, true) ? "Ultrafast mode enabled." : "Ultrafast is unavailable for the current model.");
-    if (str_eq(arg, "off")) /* omp 276a3081be */
-        return xstrdup(app_set_fast_mode(a, false) ? "Fast mode disabled." : "Fast mode is unavailable for the current model.");
-    if (str_eq(arg, "status")) return xasprintf("Fast mode is %s.", fast_status(a));
-    return NULL;
+/* helpers/session-modes.ts: the "Fast tier" row of /session info */
+const char *modelctl_fast_tier_label(app_t *a) {
+    return app_ultrafast_mode_enabled(a) ? "Ultrafast" : app_fast_mode_enabled(a) ? "Fast (priority)" : "off";
 }
 
 #define SLOW_UNSUPPORTED                                                                                               \

@@ -2,6 +2,7 @@
  * handleJobsCommand, overlays/session-info-overlay.ts, overlays/job-tree.ts, prompt/tools-markdown.ts and the
  * builtin-session.ts `/session` and `/jobs` subcommands). */
 #include "coding/cachewarm.h"
+#include "coding/modelctl.h"
 #include "ui/ui.h"
 #include "coding/agents.h"
 #include "ui/tools/tc.h"
@@ -272,6 +273,10 @@ static char *session_info_text(ui_t *u) {
     kv(s, "ID:", json_get_str(st, "sessionId") ? json_get_str(st, "sessionId") : "");
     if (a->env && a->env->local_dir) kv(s, "Local:", a->env->local_dir); /* omp 7cc6ba48cc */
     kv(s, "Build:", OMC_VERSION);
+    /* helpers/session-modes.ts sessionModeRows; the computer-use rows are left out (omc has no computer use) */
+    sb_append(s, "\n");
+    head(s, "Modes");
+    kv(s, "Fast tier:", modelctl_fast_tier_label(a));
     sb_append(s, "\n");
     head(s, "Provider");
     const ai_model_t *mdl = a->model;

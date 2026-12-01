@@ -125,7 +125,6 @@ static char *live_description(void *ud, const char *name) {
         }
         return xstrdup(a->advisor_enabled ? "Advisor: configured, no model" : "Advisor: off");
     }
-    if (!strcmp(name, "fast")) return modelctl_fast_description(a);
     if (!strcmp(name, "slow")) return modelctl_slow_description(a);
     if (!strcmp(name, "extended-context")) return modelctl_extended_context_description();
     if (!strcmp(name, "effort")) /* configuredThinkingLevel(): none for a model without a reasoning dial */

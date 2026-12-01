@@ -787,7 +787,10 @@ static char *render_segment(const char *id, const segctx_t *c) {
         }
         /* fast-mode icon and thinking tail trail the model name in its colour */
         sb_t tail = SB_INIT;
-        if (app_fast_mode_active((app_t *)a) && *sym("icon.fast")) sb_appendf(&tail, " %s", sym("icon.fast"));
+        if (app_fast_mode_active((app_t *)a)) { /* facts.fastTier: Ultrafast draws the rocket (symbols.icon("rocket")) */
+            const char *fi = str_eq(app_effective_service_tier((app_t *)a, a->model), "ultrafast") ? sym("cmd.rocket") : sym("icon.fast");
+            if (*fi) sb_appendf(&tail, " %s", fi);
+        }
         if (!compact && *td) sb_appendf(&tail, "%s%s", sym("sep.dot"), td);
         if (tail.len) {
             char *tc = accent_fg(c, TUI_TC_STATUS_LINE_MODEL, sb_cstr(&tail));
