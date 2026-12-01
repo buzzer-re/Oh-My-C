@@ -1367,6 +1367,46 @@ session_t *session_fork(const session_t *s, const char *leaf_id, const char *ses
     return n;
 }
 
+/* SessionManager #forkBaseline (omp 7ec130f963): what the fork's copied entries and `tree_cost` (the subagent tree's
+ * spend it carries) already spent, as sessionSpend splits it: completed `task` results carry their children's spend
+ * inside the entries' cost, and the tree counts the same children, so the subagents take the larger. Nothing is
+ * written when they spent nothing (a free session's fork keeps the cost segment hidden). AI credits are not tracked. */
+void session_set_fork_baseline(session_t *s, double tree_cost) {
+    session_lock(s);
+    double cost = 0, task_cost = 0;
+    const json_t *e;
+    json_arr_foreach(s->entries, i, e) {
+        const char *t = json_get_str(e, "type");
+        const json_t *usage = NULL;
+        bool task = false;
+        if (str_eq(t, "model_usage")) usage = json_get_obj(e, "usage");
+        else if (str_eq(t, "message")) {
+            const json_t *m = json_get_obj(e, "message");
+            const char *role = json_get_str(m, "role");
+            if (str_eq(role, "assistant")) usage = json_get_obj(m, "usage");
+            else if (str_eq(role, "toolResult") && str_eq(json_get_str(m, "toolName"), "task")) {
+                usage = json_get_obj(json_get_obj(m, "details"), "usage");
+                task = true;
+            }
+        }
+        double c = json_get_num(json_get_obj(usage, "cost"), "total", 0);
+        if (!isfinite(c)) continue;
+        cost += c;
+        if (task) task_cost += c;
+    }
+    double own = MAX(0, cost - task_cost), subagents = MAX(tree_cost > 0 ? tree_cost : 0, task_cost);
+    if (own || subagents) {
+        json_t *b = json_obj();
+        json_set_num(b, "own", own);
+        json_set_num(b, "subagents", subagents);
+        json_set(s->header, "forkBaseline", b);
+    } else {
+        json_del(s->header, "forkBaseline");
+    }
+    session_rewrite(s);
+    session_unlock(s);
+}
+
 /* ---------- multi-root workspace (session-workspace.ts + SessionManager workspace directories) ---------- */
 
 char *session_normalize_workspace_dir(const char *dir, const char *base) { return path_abs(dir, base); }

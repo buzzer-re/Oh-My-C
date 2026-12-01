@@ -4667,6 +4667,8 @@ int app_fork_from(app_t *a, const char *entry_id, char **err) {
         *err = xstrdup("fork failed");
         return -1;
     }
+    /* the copied artifacts carry the subagent tree, so its spend counts in the fork's baseline */
+    session_set_fork_baseline(ns, a->subagent_cost);
     if (whole && omitted) {
         free(a->demoted_omitted_for);
         a->demoted_omitted_for = xstrdup(session_id(ns));
@@ -4737,6 +4739,7 @@ int app_branch_from_btw(app_t *a, const char *question, const json_t *images, co
         *err = xstrdup("fork failed");
         return -1;
     }
+    session_set_fork_baseline(ns, 0); /* no artifacts are copied, so no subagent spend is carried into the branch */
     char *old_dir = a->env->artifacts && artifacts_dir(a->env->artifacts) ? xstrdup(artifacts_dir(a->env->artifacts)) : NULL;
     session_free(a->session);
     a->session = ns;

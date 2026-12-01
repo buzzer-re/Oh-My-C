@@ -465,6 +465,49 @@ static void test_session_write_failure(void) {
     json_free(a);
 }
 
+/* SessionManager.fork's forkBaseline (omp 7ec130f963, test/session/session-manager-fork.test.ts): the spend the copy
+ * holds, own calls apart from completed task results; nothing for a free session */
+static void test_fork_baseline(void) {
+    char tmpl[] = "/tmp/omc-forkb-XXXXXX";
+    char *dir = mkdtemp(tmpl);
+    CHECK(dir != NULL);
+    if (!dir) return;
+    session_t *s = session_create("/tmp", dir);
+    json_t *u = json_parse_str("{\"role\":\"user\",\"content\":\"one\",\"timestamp\":1}");
+    json_t *a = json_parse_str("{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"two\"}],"
+                               "\"usage\":{\"cost\":{\"total\":0.5}},\"timestamp\":2}");
+    json_t *t = json_parse_str("{\"role\":\"toolResult\",\"toolName\":\"task\",\"toolCallId\":\"c1\",\"content\":[],"
+                               "\"details\":{\"usage\":{\"cost\":{\"total\":0.25}}},\"timestamp\":3}");
+    session_t *free_fork = session_fork(s, NULL, dir);
+    session_set_fork_baseline(free_fork, 0);
+    CHECK(!json_get(free_fork->header, "forkBaseline"));
+    session_free(free_fork);
+    session_append_message(s, u);
+    session_append_message(s, a);
+    session_append_message(s, t);
+    session_t *f = session_fork(s, NULL, dir);
+    session_set_fork_baseline(f, 0.1);
+    const json_t *b = json_get_obj(f->header, "forkBaseline");
+    CHECK(b && json_get_num(b, "own", -1) == 0.5 && json_get_num(b, "subagents", -1) == 0.25);
+    char *err = NULL;
+    session_t *r = session_open(f->file, &err);
+    CHECK(r && json_get_obj(r->header, "forkBaseline"));
+    session_free(r);
+    free(err);
+    session_set_fork_baseline(f, 0.75); /* the live tree counted more than the task results */
+    CHECK(json_get_num(json_get_obj(f->header, "forkBaseline"), "subagents", -1) == 0.75);
+    if (f->file) unlink(f->file);
+    if (s->file) unlink(s->file);
+    session_free(f);
+    session_free(s);
+    char *cmd = xasprintf("rm -rf '%s'", dir);
+    if (system(cmd) != 0) {}
+    free(cmd);
+    json_free(u);
+    json_free(a);
+    json_free(t);
+}
+
 /* SessionManager.getTreePosition (omp c9f03a4657, test/session-manager/tree-position.test.ts) */
 static void test_tree_position(void) {
     session_tree_pos_t tp;
@@ -631,6 +674,7 @@ static void test_usage_entries(void) {
 
 int main(void) {
     test_restorable_models();
+    test_fork_baseline();
     test_tree_position();
     test_session_write_failure();
     test_session_concurrent_reads();
