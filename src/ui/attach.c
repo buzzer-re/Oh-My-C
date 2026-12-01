@@ -609,6 +609,8 @@ static void paste_menu_done(void *ud, int choice) {
         free(wrapped);
     } else if (choice == 1) {
         attach_paste_as_file(u, m->text, m->lines);
+    } else if (choice == 3) { /* the raw text, uncollapsed (omp 6402bd438e) */
+        tui_editor_insert_text(u->editor, m->text);
     } else { /* "Paste inline" and Esc both stage the text-attachment chip */
         insert_text_chip(u, m->text, NULL);
     }
@@ -626,17 +628,19 @@ static bool large_paste_hook(void *ud, tui_editor_t *ed, const char *text, size_
         insert_text_chip(u, text, NULL);
         return true;
     }
-    static const char *const labels[] = {"Attach as a wrapped block", "Attach as local file", "Paste inline"};
+    static const char *const labels[] = {"Attach as a wrapped block", "Attach as local file", "Paste inline",
+                                         "Insert as editable text"};
     static const char *const descs[] = {"Wrap the text in <attachment> tags, collapsed to a chip",
                                         "Save the text to a local://paste file",
-                                        "Collapse the text to an inline chip"};
+                                        "Collapse the text to an inline chip",
+                                        "Insert the raw text into the editor, uncollapsed"};
     paste_menu_t *m = xcalloc(1, sizeof *m);
     m->u = u;
     m->text = xstrdup(text);
     m->lines = lines;
     char *title = xasprintf("Pasted %zu lines", lines);
     char *esc = ui_editor_key("tui.select.cancel"), *help = xasprintf("%s to paste inline", esc);
-    ui_hook_select_desc(u, title, labels, descs, 3, help, paste_menu_done, m);
+    ui_hook_select_desc(u, title, labels, descs, 4, help, paste_menu_done, m);
     free(title), free(esc), free(help);
     return true;
 }
