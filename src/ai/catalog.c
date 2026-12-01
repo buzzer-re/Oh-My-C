@@ -747,6 +747,17 @@ bool model_supports_effort(const ai_model_t *m, ai_effort_t e) {
 ai_effort_t model_clamp_effort(const ai_model_t *m, ai_effort_t e) {
     if (e == EFFORT_OFF || !m || !m->reasoning) return m && m->reasoning ? e : EFFORT_OFF;
     if (model_supports_effort(m, e)) return e;
+    /* a thinking.effortMap entry that sends an unserved effort to a served tier reaching the wire unchanged (a gateway
+     * answering `medium` as `high`) is followed instead of stepping down */
+    const json_t *map = json_get_obj(m->thinking, "effortMap");
+    const char *aliased = json_get_str(map, effort_name(e));
+    if (aliased) {
+        ai_effort_t a = EFFORT_OFF;
+        for (int k = EFFORT_MINIMAL; k <= EFFORT_MAX; k++)
+            if (str_eq(aliased, effort_name((ai_effort_t)k))) a = (ai_effort_t)k;
+        const char *self = a != EFFORT_OFF ? json_get_str(map, effort_name(a)) : NULL;
+        if (a != EFFORT_OFF && model_supports_effort(m, a) && (!self || str_eq(self, aliased))) return a;
+    }
     /* nearest lower supported, else nearest higher */
     for (int k = (int)e - 1; k >= EFFORT_MINIMAL; k--)
         if (model_supports_effort(m, (ai_effort_t)k)) return (ai_effort_t)k;

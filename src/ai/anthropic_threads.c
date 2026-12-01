@@ -265,6 +265,37 @@ static bool block_cacheable(const json_t *b) {
     return str_eq(t, "text") || str_eq(t, "image") || str_eq(t, "tool_use") || str_eq(t, "tool_result");
 }
 
+/* placeBreakpoints: exactly the blocks in `keep` ({message, block} pairs) carry a breakpoint: unmarked blocks lose
+ * theirs, marked cacheable blocks without one get a copy of `tmpl`. String content becomes a text block only in
+ * `first_m`. */
+static void place_breakpoints(json_t *messages, long first_m, const json_t *tmpl, const long *keep, int nkeep) {
+    json_t *cc = json_clone(tmpl); /* tmpl lives in a block this loop edits */
+    for (size_t m = 0; m < json_len(messages); m++) {
+        json_t *msg = json_at(messages, m);
+        json_t *content = json_get(msg, "content");
+        if ((long)m != first_m && json_is_str(content)) continue;
+        if (json_is_str(content)) {
+            json_t *arr = json_arr(), *tb = json_obj();
+            json_set_str(tb, "type", "text");
+            json_set_str(tb, "text", json_sv(content));
+            json_push(arr, tb);
+            json_set(msg, "content", arr);
+            content = arr;
+        }
+        for (size_t b = 0; b < json_len(content); b++) {
+            json_t *block = json_at(content, b);
+            bool marked = false;
+            for (int k = 0; k < nkeep && !marked; k++) marked = keep[2 * k] == (long)m && keep[2 * k + 1] == (long)b;
+            if (!marked) {
+                if (has_cache_control(block)) json_del(block, "cache_control");
+            } else if (block_cacheable(block) && !has_cache_control(block)) {
+                json_set(block, "cache_control", json_clone(cc));
+            }
+        }
+    }
+    json_free(cc);
+}
+
 /* continueBreakpoints: keep the newest breakpoint, which writes the turn, add one on the first appended block, which
  * reads up to the previous request, and drop the rest; with the create's system and tools breakpoints that stays
  * within the four a request may count. Messages without a breakpoint (caching off) pass through. */
@@ -285,30 +316,62 @@ static void continue_breakpoints(json_t *appended) {
         }
     }
     if (!tmpl || first_m < 0) return;
-    json_t *cc = json_clone(tmpl); /* tmpl lives in a block this loop edits */
-    for (size_t m = 0; m < json_len(appended); m++) {
-        json_t *msg = json_at(appended, m);
-        json_t *content = json_get(msg, "content");
-        if ((long)m != first_m && json_is_str(content)) continue;
+    long keep[4] = {first_m, first_b, newest_m, newest_b};
+    place_breakpoints(appended, first_m, tmpl, keep, newest_m >= 0 ? 2 : 1);
+}
+
+/* Cache breakpoints Anthropic counts per request, system and tools included */
+#define MAX_REQUEST_BREAKPOINTS 4
+
+static int head_breakpoints(const json_t *params) {
+    int count = 0;
+    const json_t *sys = json_get(params, "system"), *x;
+    if (json_is_arr(sys)) json_arr_foreach(sys, i, x) if (has_cache_control(x)) count++;
+    json_arr_foreach(json_get_arr(params, "tools"), j, x) if (has_cache_control(x)) count++;
+    return count;
+}
+
+/* bridgeBreakpoints, on the create's own messages: a thread past its reuse window, or one the server refused to
+ * continue, still leaves the previous request's cache entry alive, but the full body's breakpoints sit on the tail and
+ * on decimation checkpoints; when the turn appended more blocks than the ~20-block lookback none reaches the entry.
+ * Add a breakpoint on the first block after the stored response, keep the newest one, and keep older ones newest first
+ * while the request stays within its breakpoint limit. Messages without a breakpoint (caching off) pass through. */
+static void bridge_breakpoints(json_t *messages, const json_t *params, size_t stored_len) {
+    const json_t *tmpl = NULL;
+    long first_m = -1, first_b = -1;
+    VEC(long) marks = {0};
+    for (size_t m = 0; m < json_len(messages); m++) {
+        const json_t *content = json_get(json_at(messages, m), "content");
         if (json_is_str(content)) {
-            json_t *arr = json_arr(), *tb = json_obj();
-            json_set_str(tb, "type", "text");
-            json_set_str(tb, "text", json_sv(content));
-            json_push(arr, tb);
-            json_set(msg, "content", arr);
-            content = arr;
+            if (m >= stored_len && first_m < 0) first_m = (long)m, first_b = 0;
+            continue;
         }
         for (size_t b = 0; b < json_len(content); b++) {
-            json_t *block = json_at(content, b);
-            bool marked = ((long)m == first_m && (long)b == first_b) || ((long)m == newest_m && (long)b == newest_b);
-            if (!marked) {
-                if (has_cache_control(block)) json_del(block, "cache_control");
-            } else if (block_cacheable(block) && !has_cache_control(block)) {
-                json_set(block, "cache_control", json_clone(cc));
+            const json_t *block = json_at(content, b);
+            if (m >= stored_len && first_m < 0 && block_cacheable(block)) first_m = (long)m, first_b = (long)b;
+            if (has_cache_control(block)) {
+                vec_push(&marks, (long)m);
+                vec_push(&marks, (long)b);
+                if (block_cacheable(block)) tmpl = json_get(block, "cache_control");
             }
         }
     }
-    json_free(cc);
+    int budget = MAX_REQUEST_BREAKPOINTS - head_breakpoints(params);
+    bool skip = !tmpl || first_m < 0 || marks.n == 0 || budget < 2;
+    for (size_t i = 0; !skip && i < marks.n; i += 2) skip = marks.v[i] == first_m && marks.v[i + 1] == first_b;
+    if (!skip) {
+        long keep[2 * MAX_REQUEST_BREAKPOINTS] = {first_m, first_b};
+        int nkeep = 1;
+        for (size_t i = marks.n; i >= 2 && nkeep < budget; i -= 2) {
+            bool dup = false;
+            for (int k = 0; k < nkeep; k++) dup = dup || (keep[2 * k] == marks.v[i - 2] && keep[2 * k + 1] == marks.v[i - 1]);
+            if (dup) continue;
+            keep[2 * nkeep] = marks.v[i - 2], keep[2 * nkeep + 1] = marks.v[i - 1];
+            nkeep++;
+        }
+        place_breakpoints(messages, first_m, tmpl, keep, nkeep);
+    }
+    vec_free(&marks);
 }
 
 json_t *anth_thread_plan(anth_thread_turn_t *t, const json_t *params, const char *beta_header, int64_t now,
@@ -341,6 +404,10 @@ json_t *anth_thread_plan(anth_thread_turn_t *t, const json_t *params, const char
             json_del(body, "tools");
         }
     } else {
+        /* a thread past its reuse window, or one the server refused to continue, bridges to the previous request */
+        anchor_t *previous = t->claimed ? t->claimed : t->chain->anchor;
+        if (previous && json_equal(previous->fingerprint, fp) && extends_conversation(messages, previous->messages))
+            bridge_breakpoints(json_get(body, "messages"), params, json_len(previous->messages));
         json_set_str(thread, "type", "create");
     }
     json_set(body, "thread", thread);
@@ -424,9 +491,8 @@ anth_thread_recovery_t anth_thread_recover(anth_thread_turn_t *t, int status, co
         disable_chain(t);
         r = ANTH_THREAD_UNTHREADED;
     } else {
-        /* expired, unstored, already continued, in flight, or the fixed fields drifted: replay in full */
-        anchor_free(t->claimed);
-        t->claimed = NULL;
+        /* expired, unstored, already continued, in flight, or the fixed fields drifted: replay in full; the claimed
+         * anchor stays, so the replayed create still bridges its breakpoints from it */
         t->chain->refused++;
         if (t->chain->refused >= MAX_REFUSED_CONTINUES) {
             disable_chain(t);

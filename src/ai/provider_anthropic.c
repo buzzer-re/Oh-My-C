@@ -8,6 +8,7 @@
 #include "ai/anthropic_slow.h"
 
 #include "ai/anthropic_threads.h"
+#include "ai/provider_transport.h"
 #include "coding/turn_recovery.h"
 
 #include <ctype.h>
@@ -243,9 +244,17 @@ const char *anthropic_claude_code_version(void) {
     return adopted ? g_version_buf : DEFAULT_CLAUDE_CODE_VERSION;
 }
 
+/* RELEASE_VERSION /^\d+\.\d+\.\d+$/ only: v-prefixed, prerelease and malformed versions are no release */
 static bool parse_semver(const char *s, int v[3]) {
-    char tail;
-    return s && sscanf(s, "%d.%d.%d%c", &v[0], &v[1], &v[2], &tail) == 3;
+    if (!s) return false;
+    for (int k = 0; k < 3; k++) {
+        if (!isdigit((unsigned char)*s)) return false;
+        long n = 0;
+        while (isdigit((unsigned char)*s)) n = n * 10 + (*s++ - '0'), n = n > 1000000000 ? 1000000000 : n;
+        v[k] = (int)n;
+        if (k < 2 && *s++ != '.') return false;
+    }
+    return *s == '\0';
 }
 
 static int semver_cmp(const int a[3], const int b[3]) {
@@ -1526,9 +1535,24 @@ typedef struct {
     int demoted;
 } demote_enc_t;
 
-static json_t *convert_assistant(const ai_model_t *m, const json_t *msg, bool oauth, demote_enc_t *enc) {
+/* transformMessages' latest abandoned turn: the newest assistant message, which neither failed nor stopped for its tool
+ * calls but holds some (they never ran) */
+static bool abandoned_tool_use(const json_t *msg) {
+    const char *stop = json_get_str(msg, "stopReason");
+    if (str_eq(stop, "aborted") || str_eq(stop, "error") || str_eq(stop, "toolUse")) return false;
+    json_t *b;
+    json_arr_foreach(json_get(msg, "content"), i, b) if (str_eq(json_get_str(b, "type"), "toolCall")) return true;
+    return false;
+}
+
+static json_t *convert_assistant(const ai_model_t *m, const json_t *msg, bool oauth, demote_enc_t *enc, bool latest) {
     json_t *content = json_get(msg, "content");
     json_t *blocks = json_arr(), *blk;
+    /* on a signing target the latest abandoned same-model turn's unsigned thinking cannot replay natively; it is
+     * dropped, never demoted to text Claude would read as its own reasoning quoted back */
+    bool drop_unsigned = latest && cflag(m, "signingEndpoint") && abandoned_tool_use(msg) &&
+                         str_eq(json_get_str(msg, "provider"), m->provider) && str_eq(json_get_str(msg, "model"), m->id) &&
+                         str_eq(json_get_str(msg, "api"), m->api);
     bool has_signed = false;
     json_arr_foreach(content, i, blk) {
         if (str_eq(json_get_str(blk, "type"), "thinking") && !str_blank(json_get_str(blk, "thinkingSignature"))) has_signed = true;
@@ -1549,6 +1573,7 @@ static json_t *convert_assistant(const ai_model_t *m, const json_t *msg, bool oa
             const char *sig = json_get_str(blk, "thinkingSignature");
             bool signed_ = !str_blank(sig);
             if (!th) th = "";
+            if (!signed_ && drop_unsigned) continue;
             if (str_blank(th) && (!has_signed || !signed_)) continue;
             if (signed_) {
                 json_push(blocks, thinking_wire(th, sig));
@@ -1678,6 +1703,9 @@ static json_t *convert_messages(const ai_model_t *m, const json_t *msgs, bool oa
             }
         }
     }
+    size_t latest_assistant = n;
+    for (size_t i = n; i > 0 && latest_assistant == n; i--)
+        if (str_eq(json_get_str(json_at(msgs, i - 1), "role"), "assistant")) latest_assistant = i - 1;
     for (size_t i = 0; i < n; i++) {
         json_t *msg = json_at(msgs, i);
         const char *role = json_get_str(msg, "role");
@@ -1718,7 +1746,7 @@ static json_t *convert_messages(const ai_model_t *m, const json_t *msgs, bool oa
             if (str_eq(role, "user") && !agent_authored) json_set_bool(p, CONV_KEY, true);
             json_push(params, p);
         } else if (str_eq(role, "assistant")) {
-            json_t *blocks = convert_assistant(m, msg, oauth, enc);
+            json_t *blocks = convert_assistant(m, msg, oauth, enc, i == latest_assistant);
             if (json_len(blocks) == 0) {
                 json_free(blocks);
                 continue;
@@ -2232,7 +2260,8 @@ void anthropic_build_headers(const ai_model_t *m, const ai_stream_opts_t *o, con
         http_headers_set(h, "Authorization", bearer);
         free(bearer);
         for (size_t i = 0; i < caller.n; i++) http_headers_set(h, caller.v[i].name, caller.v[i].value);
-        if (!str_empty(o->session_id)) http_headers_set(h, "X-Claude-Code-Session-Id", o->session_id);
+        /* buildGitHubCopilotAnthropicHeaders: the backend's session headers, Copilot's X-Client-Session-Id included */
+        ai_apply_inference_headers(h, m, o->session_id, o->parent_session_id, AI_PROTO_ANTHROPIC, false);
         free(beta_hdr);
         http_headers_free(&caller);
         free(base_url);
@@ -2530,6 +2559,8 @@ static void on_block_stop(anthropic_sse_t *s, const json_t *ev) {
 
 static void on_message_delta(anthropic_sse_t *s, const json_t *ev) {
     if (s->saw_terminal) return;
+    /* Copilot reports the per-request charge as a top-level `copilot_usage` field */
+    if (ai_reports_aiu(s->model)) ai_copilot_usage_frame(json_get_obj(s->b.msg, "usage"), ev);
     json_t *d = json_get_obj(ev, "delta");
     const char *raw = d ? json_get_str(d, "stop_reason") : NULL;
     if (raw) {
@@ -2564,14 +2595,40 @@ static void on_message_delta(anthropic_sse_t *s, const json_t *ev) {
     apply_usage(s, json_get(ev, "usage"), false);
 }
 
-static char *stream_error_message(const char *data, size_t len) {
+/* ANTHROPIC_STREAM_ERROR_STATUS: a rate limit or an overload streamed in a 200 response's `error` frame is the same
+ * refusal as the HTTP 429 / 529 one, so the message carries that status (errorStatus: slow mode, turn recovery) */
+static int stream_error_status(const char *data, size_t len) {
+    json_t *j = json_parse(data, len, NULL);
+    const char *type = json_get_str(json_get_obj(j, "error"), "type");
+    int st = str_eq(type, "rate_limit_error") ? 429 : str_eq(type, "overloaded_error") ? 529 : 0;
+    json_free(j);
+    return st;
+}
+
+/* createAnthropicSseStreamError. `mid` marks a frame inside an open message envelope (after message_start, before the
+ * terminal frame): a frame the provider loop retries reads there as an envelope truncation, except a rate limit, which
+ * is the provider refusing the request (it stays the 429) */
+static char *stream_error_message(const char *data, size_t len, bool mid, int status) {
     json_t *j = json_parse(data, len, NULL);
     json_t *e = json_get_obj(j, "error");
     const char *type = e ? json_get_str(e, "type") : NULL;
+    const char *code = e ? json_get_str(e, "code") : NULL;
     const char *msg = e ? json_get_str(e, "message") : NULL;
     char *out;
     if (msg) out = type ? xasprintf("Anthropic stream error (%s): %s", type, msg) : xasprintf("Anthropic stream error: %s", msg);
     else out = len > 600 ? xasprintf("%.600s…", data) : xstrndup(data, len);
+    if (mid && status != 429 && ai_provider_retryable_error(out, status)) {
+        sb_t f = SB_INIT;
+        if (type) sb_appendf(&f, "type=%s", type);
+        if (code) sb_appendf(&f, "%scode=%s", f.len ? " " : "", code);
+        char *raw = xstrndup(data, len);
+        char *t = f.len ? xasprintf("error frame received before message_stop (%s): %s", f.s, msg ? msg : raw)
+                        : xasprintf("error frame received before message_stop: %s", msg ? msg : raw);
+        free(raw);
+        sb_free(&f);
+        free(out);
+        out = t;
+    }
     json_free(j);
     return out;
 }
@@ -2579,7 +2636,14 @@ static char *stream_error_message(const char *data, size_t len) {
 int anthropic_sse_event(void *ud, const char *event, const char *data, size_t len) {
     anthropic_sse_t *s = ud;
     if (str_eq(event, "error")) {
-        set_error(s, stream_error_message(data, len));
+        if (!s->error) {
+            int st = stream_error_status(data, len);
+            bool mid = s->saw_start && !s->saw_terminal;
+            char *m = stream_error_message(data, len, mid, st);
+            /* an envelope truncation is a cut wire, not the HTTP refusal */
+            s->error_status = strncmp(m, "error frame received", 20) ? st : 0;
+            set_error(s, m);
+        }
         return 2;
     }
     if (str_eq(event, "ping")) return 0;
@@ -2593,7 +2657,14 @@ int anthropic_sse_event(void *ud, const char *event, const char *data, size_t le
     int rc = 0;
     if (str_eq(type, "error")) {
         json_free(ev);
-        set_error(s, stream_error_message(data, len));
+        if (!s->error) {
+            int st = stream_error_status(data, len);
+            bool mid = s->saw_start && !s->saw_terminal;
+            char *m = stream_error_message(data, len, mid, st);
+            /* an envelope truncation is a cut wire, not the HTTP refusal */
+            s->error_status = strncmp(m, "error frame received", 20) ? st : 0;
+            set_error(s, m);
+        }
         return 2;
     }
     if (str_eq(type, "message_start")) {
@@ -2633,8 +2704,10 @@ json_t *anthropic_sse_finish(anthropic_sse_t *s, int rc, const char *err) {
             json_set(json_at(content_arr(s), (size_t)b->ci), "thinkingSignature", json_strn(b->sig.s, b->sig.len));
     }
     if (rc == -2) msg = aib_finish(&s->b, "aborted", err ? err : "Request was aborted");
-    else if (s->error) msg = aib_finish(&s->b, "error", s->error);
-    else if (rc < 0 || (rc > 2)) msg = aib_finish(&s->b, "error", err ? err : "request failed");
+    else if (s->error) {
+        msg = aib_finish(&s->b, "error", s->error);
+        if (s->error_status) json_set_int(msg, "errorStatus", s->error_status);
+    } else if (rc < 0 || (rc > 2)) msg = aib_finish(&s->b, "error", err ? err : "request failed");
     else if (!s->saw_start) msg = aib_finish(&s->b, "error", "Anthropic stream ended before message_start");
     else if (!s->saw_terminal) msg = aib_finish(&s->b, "error", "Anthropic stream ended before message_stop");
     else msg = aib_finish(&s->b, s->stop_reason, NULL);
@@ -2646,6 +2719,9 @@ json_t *anthropic_sse_finish(anthropic_sse_t *s, int rc, const char *err) {
         if (s->compaction) json_set(msg, "providerPayload", json_clone(s->compaction));
     }
     if (s->stop_details && str_eq(json_get_str(msg, "stopReason"), "error")) json_set(msg, "stopDetails", json_clone(s->stop_details));
+    /* only a finished call records a missing billing frame */
+    const char *stop = json_get_str(msg, "stopReason");
+    if (!str_eq(stop, "error") && !str_eq(stop, "aborted")) ai_copilot_mark_missing(s->model, msg);
     return msg;
 }
 
@@ -3004,9 +3080,56 @@ json_t *provider_anthropic_stream_ex(const ai_model_t *m, const ai_context_t *ct
 extern const json_t *compat_catalog_policy(const char *provider, const char *api, const char *id, const char *key)
     __attribute__((weak));
 
+static char *search_body(const ai_model_t *m, const char *query, const char *system_prompt, int64_t max_tokens, double temperature,
+                         const char *session_id, const char *search_instruction, bool oauth, bool server_fallback);
+
+/* resolveSearchEndpoint's GitHub Copilot branch: the streaming path's Copilot helpers (the OAuth key's token and
+ * (enterprise) endpoint, the dynamic Copilot headers with the agent initiator: a search is a tool call the agent made),
+ * buildGitHubCopilotAnthropicHeaders (no Anthropic betas or Claude Code fingerprint), `<base>/v1/messages` */
+static char *copilot_search_request(const ai_model_t *m, const char *key, const char *query, const char *system_prompt,
+                                    int64_t max_tokens, double temperature, const char *session_id,
+                                    const char *search_instruction, http_headers_t *h, char **url_out) {
+    ai_stream_opts_t o;
+    ai_stream_opts_init(&o);
+    o.api_key = key;
+    json_t *caller = json_obj();
+    json_set_str(caller, "X-Initiator", "agent");
+    o.headers = caller;
+    json_t *msgs = json_arr(), *um = json_obj();
+    json_set_str(um, "role", "user");
+    json_set_str(um, "content", query ? query : "");
+    json_push(msgs, um);
+    ai_context_t ctx = {.messages = msgs};
+    ai_transport_t t;
+    char *err = NULL;
+    ai_transport_prepare(m, &ctx, &o, &t, &err);
+    free(err);
+    char *base = normalize_base_url(t.model.base_url);
+    if (!base) base = xstrdup(t.model.base_url ? t.model.base_url : "");
+    *url_out = xasprintf("%s/v1/messages", base);
+    free(base);
+    http_headers_set(h, "Accept", "application/json");
+    http_headers_set(h, "Content-Type", "application/json");
+    http_headers_set(h, "anthropic-version", "2023-06-01");
+    http_headers_set(h, "Anthropic-Dangerous-Direct-Browser-Access", "true");
+    char *bearer = xasprintf("Bearer %s", t.api_key ? t.api_key : "");
+    http_headers_set(h, "Authorization", bearer);
+    free(bearer);
+    ai_apply_headers(h, &t.model, &t.opts); /* model headers below the dynamic Copilot headers */
+    ai_apply_inference_headers(h, &t.model, session_id, NULL, AI_PROTO_ANTHROPIC, false);
+    char *body = search_body(&t.model, query, system_prompt, max_tokens, temperature, session_id, search_instruction, false, false);
+    ai_transport_free(&t);
+    json_free(msgs);
+    json_free(caller);
+    return body;
+}
+
 char *anthropic_search_request(const ai_model_t *m, const char *key, const char *query, const char *system_prompt,
                                int64_t max_tokens, double temperature, const char *session_id, const char *search_instruction,
                                http_headers_t *h, char **url_out) {
+    if (str_eq(m->provider, "github-copilot"))
+        return copilot_search_request(m, key, query, system_prompt, max_tokens, temperature, session_id, search_instruction, h,
+                                      url_out);
     bool oauth = anthropic_is_oauth_token(key);
     /* buildAnthropicAuthConfig: the model's base URL, else ANTHROPIC_BASE_URL, else the default */
     char *base = normalize_base_url(m->base_url);
@@ -3076,10 +3199,17 @@ char *anthropic_search_request(const ai_model_t *m, const char *key, const char 
             http_headers_set(h, "X-Api-Key", in_key);
         }
     }
+    /* buildAnthropicSearchHeaders with the model's provider: the Messages path's backend session headers */
+    ai_apply_inference_headers(h, m, session_id, NULL, AI_PROTO_ANTHROPIC, false);
     free(beta_hdr);
     http_headers_free(&caller);
     free(base);
 
+    return search_body(m, query, system_prompt, max_tokens, temperature, session_id, search_instruction, oauth, server_fallback);
+}
+
+static char *search_body(const ai_model_t *m, const char *query, const char *system_prompt, int64_t max_tokens, double temperature,
+                         const char *session_id, const char *search_instruction, bool oauth, bool server_fallback) {
     json_t *body = json_obj();
     json_set_str(body, "model", m->id);
     json_set_int(body, "max_tokens", max_tokens > 0 ? max_tokens : 4096);

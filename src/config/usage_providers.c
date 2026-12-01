@@ -1030,26 +1030,33 @@ json_t *usage_claude_consume_reset(const char *token, const char *org_in, const 
 #undef FAIL
 }
 
-/* claudeProfilePlan: "Max 5x" / "Max 20x" from organization.rate_limit_tier, else the organization type (Max, Pro, Team,
- * Enterprise); NULL when the profile names no recognised plan. Owned. */
+/* claudeProfilePlan: the organization type (Max, Pro, Team, Enterprise) followed by the rate-limit tier's multiplier
+ * when it has one ("Max 5x", "Max 20x", and "Team 5x" for a Team premium seat, which shares the Max tier); a multiplier
+ * with an unrecognised organization type reads as Max. NULL when the profile names no recognised plan. Owned. */
 char *claude_profile_plan(const json_t *profile) {
     json_t *org = json_get_obj(profile, "organization");
     if (!org) return NULL;
     const char *tier = json_get_str(org, "rate_limit_tier");
+    char mult[32] = "";
     for (const char *q = tier; q && (q = str_istr(q, "max_")); q++) {
         const char *d = q + 4;
         size_t n = 0;
         while (isdigit((unsigned char)d[n])) n++;
-        if (n && (d[n] == 'x' || d[n] == 'X')) return xasprintf("Max %.*sx", (int)n, d);
+        if (n && n < sizeof mult - 1 && (d[n] == 'x' || d[n] == 'X')) {
+            snprintf(mult, sizeof mult, "%.*sx", (int)n, d);
+            break;
+        }
     }
     char *type = json_get_str(org, "organization_type") ? str_lower(json_get_str(org, "organization_type")) : NULL;
     static const char *const plans[][2] = {{"claude_max", "Max"}, {"claude_pro", "Pro"}, {"claude_team", "Team"},
                                            {"claude_enterprise", "Enterprise"}};
-    char *out = NULL;
-    for (size_t i = 0; type && i < ARRAY_LEN(plans) && !out; i++)
-        if (!strcmp(type, plans[i][0])) out = xstrdup(plans[i][1]);
+    const char *plan = NULL;
+    for (size_t i = 0; type && i < ARRAY_LEN(plans) && !plan; i++)
+        if (!strcmp(type, plans[i][0])) plan = plans[i][1];
     free(type);
-    return out;
+    if (!plan && *mult) plan = "Max";
+    if (!plan) return NULL;
+    return *mult ? xasprintf("%s %s", plan, mult) : xstrdup(plan);
 }
 
 static json_t *claude_fetch(const usage_params_t *p, bool *rejected) {
@@ -1730,8 +1737,17 @@ static int copilot_get(const char *url, const char *token, bool github_api, cons
     return *out ? 0 : -1;
 }
 
-static json_t *copilot_quota_limit(const char *key, const char *label, const json_t *q, const char *plan, const json_t *window,
-                                   const char *acc) {
+/* readCopilotTokenBilling: usage-based (AI credit) billing on the account or its premium-interactions snapshot; true
+ * wins, then an explicit false; -1 when neither is a boolean */
+static int copilot_token_billing(const json_t *data) {
+    const json_t *a = json_get(data, "token_based_billing");
+    const json_t *b = json_get(json_get_obj(json_get_obj(data, "quota_snapshots"), "premium_interactions"), "token_based_billing");
+    if ((json_is_bool(a) && a->u.b) || (json_is_bool(b) && b->u.b)) return 1;
+    return json_is_bool(a) || json_is_bool(b) ? 0 : -1;
+}
+
+static json_t *copilot_quota_limit(const char *key, const char *label, const char *credits_label, bool credits, const json_t *q,
+                                   const char *plan, const json_t *window, const char *acc) {
     double ent, rem, pct;
     if (!get_num(q, "entitlement", &ent) || !get_num(q, "remaining", &rem) || !get_num(q, "percent_remaining", &pct) ||
         !json_is_bool(json_get(q, "unlimited")))
@@ -1739,8 +1755,9 @@ static json_t *copilot_quota_limit(const char *key, const char *label, const jso
     bool unlimited = json_get_bool(q, "unlimited", false);
     double over = 0;
     get_num(q, "overage_count", &over);
-    json_t *amount = unlimited ? copilot_amount(false, 0, false, 0, "requests")
-                               : copilot_amount(true, MAX(0.0, ent - rem), true, ent, "requests");
+    const char *unit = credits ? "credits" : "requests";
+    json_t *amount = unlimited ? copilot_amount(false, 0, false, 0, unit) : copilot_amount(true, MAX(0.0, ent - rem), true, ent, unit);
+    if (credits) label = credits_label;
     char *id = xasprintf("copilot:%s", key);
     json_t *s = scope_new("github-copilot");
     if (acc) json_set_str(s, "accountId", acc);
@@ -1751,7 +1768,8 @@ static json_t *copilot_quota_limit(const char *key, const char *label, const jso
     json_t *notes = json_arr();
     if (unlimited) json_push_str(notes, "Unlimited");
     if (over > 0) {
-        char *n = xasprintf("Overage requests: %g", over);
+        /* GitHub reports a bare `overage_count`; only the request-billed unit is established */
+        char *n = credits ? xasprintf("Overage: %g", over) : xasprintf("Overage requests: %g", over);
         json_push_str(notes, n);
         free(n);
     }
@@ -1771,12 +1789,20 @@ static json_t *copilot_from_internal(const json_t *data, const char *acc, const 
     const char *plan = json_get_str(data, "copilot_plan");
     json_t *r = report_new("github-copilot", now_ms());
     json_t *limits = json_get_arr(r, "limits"), *l;
-    if ((l = copilot_quota_limit("premium", "Premium Requests", json_get_obj(snaps, "premium_interactions"), plan, window, acc))) json_push(limits, l);
+    /* the account-level billing flag applies to premium interactions; chat and completions follow their own snapshot */
+    int billing = copilot_token_billing(data);
+    if ((l = copilot_quota_limit("premium", "Premium Requests", "AI Credits", billing == 1, json_get_obj(snaps, "premium_interactions"),
+                                 plan, window, acc)))
+        json_push(limits, l);
     const json_t *chat = json_get_obj(snaps, "chat");
-    if (chat && !json_get_bool(chat, "unlimited", false) && (l = copilot_quota_limit("chat", "Chat Requests", chat, plan, window, acc)))
+    if (chat && !json_get_bool(chat, "unlimited", false) &&
+        (l = copilot_quota_limit("chat", "Chat Requests", "Chat AI Credits", json_get_bool(chat, "token_based_billing", false), chat,
+                                 plan, window, acc)))
         json_push(limits, l);
     const json_t *comp = json_get_obj(snaps, "completions");
-    if (comp && !json_get_bool(comp, "unlimited", false) && (l = copilot_quota_limit("completions", "Completions", comp, plan, window, acc)))
+    if (comp && !json_get_bool(comp, "unlimited", false) &&
+        (l = copilot_quota_limit("completions", "Completions", "Completion AI Credits", json_get_bool(comp, "token_based_billing", false),
+                                 comp, plan, window, acc)))
         json_push(limits, l);
     json_free(window);
     json_t *md = json_obj();
@@ -1784,6 +1810,7 @@ static json_t *copilot_from_internal(const json_t *data, const char *acc, const 
     if (!api_key && email) json_set_str(md, "email", email);
     if (plan) json_set_str(md, "plan", plan);
     if (json_get_str(data, "quota_reset_date")) json_set_str(md, "quotaResetDate", json_get_str(data, "quota_reset_date"));
+    if (billing >= 0) json_set_bool(md, "tokenBasedBilling", billing == 1); /* billingMetadata */
     json_set(r, "metadata", md);
     json_set(r, "raw", json_clone(data));
     return r;
@@ -2017,8 +2044,12 @@ static json_t *zai_fetch(const usage_params_t *p, bool *rejected) {
             const char *wid = json_get_str(w, "id"), *wl = json_get_str(w, "label");
             if (!strcmp(type, "TOKENS_LIMIT") || !strcmp(type, "CREDIT_LIMIT")) {
                 bool credit = !strcmp(type, "CREDIT_LIMIT");
+                /* credits: the exact ratio when there is one, else the server percentage (also for rows that carry only
+                 * `remaining`); the unit is `percent` only for a row without any absolute field */
                 bool abs_meter = credit && hcv && hus && us > 0;
-                json_t *amount = counter_amount(hcv, cv, hus, us, hrem, rem, hpct && !abs_meter, pf, credit ? "credits" : "tokens");
+                bool pct_only = credit && !hcv && !hus && !hrem && hpct;
+                json_t *amount = counter_amount(hcv, cv, hus, us, hrem, rem, hpct && !abs_meter, pf,
+                                                credit ? (pct_only ? "percent" : "credits") : "tokens");
                 char *id = xasprintf("zai:%s:%s", credit ? "credits" : "tokens", wid);
                 char *label = xasprintf("ZAI %s %s Quota", wl, credit ? "Credit" : "Token");
                 json_t *s = scope_new("zai");
@@ -2144,6 +2175,84 @@ static json_t *syn_fetch(const usage_params_t *p, bool *rejected) {
 }
 
 const usage_provider_t usage_provider_synthetic = {"synthetic", syn_supports, syn_fetch, 0};
+
+/* ============================================================================================
+ * Venice (usage/venice.ts): USD / DIEM / bundled-credit balances of a regular API key
+ * ============================================================================================ */
+
+static bool venice_supports(const usage_params_t *p) {
+    return str_eq(p->provider, "venice") && str_eq(json_get_str(p->cred, "type"), "api_key");
+}
+
+static json_t *venice_balance(const char *id, const char *label, double remaining, const char *unit, const char *status,
+                              json_t *window) {
+    json_t *s = scope_new("venice");
+    if (window) json_set_str(s, "windowId", json_get_str(window, "id"));
+    json_t *a = json_obj();
+    json_set_num(a, "remaining", remaining);
+    json_set_str(a, "unit", unit);
+    return limit_new(id, label, s, window, a, status);
+}
+
+static json_t *venice_fetch(const usage_params_t *p, bool *rejected) {
+    const char *key = cstr(p->cred, "apiKey");
+    if (!key) return NULL;
+    char *base = xstrdup(p->base_url && *p->base_url ? p->base_url : "https://api.venice.ai/api/v1");
+    for (size_t n = strlen(base); n && base[n - 1] == '/'; n--) base[n - 1] = 0;
+    char *url = xasprintf("%s/api_keys/rate_limits", base);
+    free(base);
+    http_headers_t h = {0};
+    char *a = xasprintf("Bearer %s", key);
+    http_headers_set(&h, "Authorization", a);
+    free(a);
+    http_headers_set(&h, "Accept", "application/json");
+    http_resp_t r;
+    json_t *payload = NULL;
+    int rc = uhttp("GET", url, &h, NULL, p, &r);
+    if (rc == 0 && (r.status == 401 || r.status == 403)) *rejected = true;
+    else if (rc == 0 && r.status >= 200 && r.status < 300) payload = resp_json(&r);
+    http_resp_free(&r);
+    http_headers_free(&h);
+    const json_t *data = json_get_obj(payload, "data"), *bal = json_get_obj(data, "balances");
+    json_t *report = NULL;
+    if (bal && json_is_bool(json_get(data, "accessPermitted"))) {
+        /* the balances are alternative funding sources, not independent quotas */
+        const char *status = json_get_bool(data, "accessPermitted", false) ? "ok" : "exhausted";
+        double reset, v;
+        json_t *epoch = NULL;
+        if (iso_ms(json_get_str(data, "nextEpochBegins"), &reset)) {
+            epoch = window_new("epoch", "Epoch");
+            json_set_num(epoch, "resetsAt", reset);
+        }
+        report = report_new(p->provider, now_ms());
+        json_t *limits = json_get_arr(report, "limits");
+        if (get_num(bal, "USD", &v)) json_push(limits, venice_balance("venice:usd", "USD balance", v, "usd", status, NULL));
+        if (get_num(bal, "DIEM", &v)) {
+            json_push(limits, venice_balance("venice:diem-credits:epoch", "DIEM balance", v, "credits", status, epoch));
+            epoch = NULL;
+        }
+        json_free(epoch);
+        if (get_num(bal, "BUNDLED_CREDITS", &v) && v > 0)
+            json_push(limits, venice_balance("venice:bundled-credits", "Bundled credits", v, "usd", status, NULL));
+        if (json_len(limits) == 0) {
+            json_free(report);
+            report = NULL;
+        } else {
+            json_t *md = json_obj();
+            json_set_str(md, "endpoint", url);
+            const char *tier = json_get_str(json_get_obj(data, "apiTier"), "id");
+            if (tier && *tier) json_set_str(md, "apiTier", tier);
+            json_set(report, "metadata", md);
+            json_set(report, "raw", payload);
+            payload = NULL;
+        }
+    }
+    json_free(payload);
+    free(url);
+    return report;
+}
+
+const usage_provider_t usage_provider_venice = {"venice", venice_supports, venice_fetch, 0};
 
 /* ============================================================================================
  * Ollama (usage/ollama.ts): no quota API, a note-only report

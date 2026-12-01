@@ -22,12 +22,14 @@
 /* ---------- registry ---------- */
 
 extern const usage_provider_t usage_provider_anthropic, usage_provider_codex, usage_provider_copilot,
-    usage_provider_zai, usage_provider_synthetic, usage_provider_ollama, usage_provider_ollama_cloud, usage_provider_kiro;
+    usage_provider_zai, usage_provider_synthetic, usage_provider_venice, usage_provider_ollama, usage_provider_ollama_cloud,
+    usage_provider_kiro;
 
 /* DEFAULT_USAGE_PROVIDERS probe order (the ported subset) */
 static const usage_provider_t *const PROVIDERS[] = {
     &usage_provider_codex, &usage_provider_ollama,  &usage_provider_ollama_cloud, &usage_provider_anthropic,
-    &usage_provider_zai,   &usage_provider_copilot, &usage_provider_synthetic,   &usage_provider_kiro,
+    &usage_provider_zai,   &usage_provider_copilot, &usage_provider_synthetic,   &usage_provider_venice,
+    &usage_provider_kiro,
 };
 
 size_t usage_provider_count(void) { return ARRAY_LEN(PROVIDERS); }
@@ -728,9 +730,27 @@ bool usage_remaining_only_amount(const json_t *limit) {
            !usage_used_fraction(limit, &d);
 }
 
+/* Intl maximumSignificantDigits: 2 for |v| < 1 */
+static char *two_significant(double v) {
+    if (v == 0) return xstrdup("0");
+    char buf[64];
+    snprintf(buf, sizeof buf, "%.1e", v);
+    double r = strtod(buf, NULL);
+    int digits = (int)ceil(-log10(fabs(r)) + 1); /* fraction digits that keep two significant ones */
+    if (digits < 0) digits = 0;
+    snprintf(buf, sizeof buf, "%.*f", digits, r);
+    char *dot = strchr(buf, '.');
+    if (dot) {
+        char *e = buf + strlen(buf);
+        while (e > dot + 1 && e[-1] == '0') *--e = 0;
+        if (e == dot + 1) *dot = 0;
+    }
+    return xstrdup(buf);
+}
+
 static char *format_quantity(double v, const char *unit, const char *suffix) {
     if (str_eq(unit, "usd")) return xasprintf("$%.2f %s", v, suffix);
-    char *c = usage_fmt_compact(v);
+    char *c = fabs(v) < 1 ? two_significant(v) : usage_fmt_compact(v);
     char *r = xasprintf("%s %s %s", c, unit, suffix);
     free(c);
     return r;
@@ -1010,6 +1030,9 @@ static char *window_suffix(const char *label, const char *win) {
 }
 
 static char *amount_text(const json_t *limit) {
+    /* a prepaid balance with no total reads as its remaining amount (formatRemainingOnlyTotal) */
+    char *balance = usage_remaining_only_total(&limit, 1);
+    if (balance) return balance;
     const json_t *a = json_get_obj(limit, "amount");
     double used, uf, rf;
     bool has_used = num(a, "used", &used);
@@ -1170,7 +1193,7 @@ char *usage_report_text(const json_t *reports, int64_t now, const char *active_p
                 sb_appendf(&b, "\n- %s%s", title, suf);
                 free(title);
                 free(suf);
-                char *acct = report_account(r, peers, l, li), *amt = amount_text(l);
+                char *acct = report_account(r, peers, l, ri), *amt = amount_text(l);
                 sb_appendf(&b, "\n  %s: %s%s", acct, amt, in_use ? "  \xe2\x86\x90 in use by this session" : "");
                 free(acct);
                 free(amt);
@@ -1229,33 +1252,37 @@ static char *norm(const char *v) {
 
 static bool eqn(const char *a, const char *b) { return a && b && !strcmp(a, b); }
 
+/* matchesUsageAccount(report, identity, {limit, allowOrgOnly: true}): attribute a column only when every comparable
+ * member identifier (email, accountId, projectId) agrees and at least one matches; account and project ids fall back
+ * to the column's scope. The org is a gate (mismatched presence or different orgs never match), and a shared workspace
+ * or project cannot override an email mismatch. An org-only identity matches its own org's reports. */
 bool usage_limit_matches_active(const json_t *r, const json_t *limit, const json_t *id) {
     if (!id) return false;
     const json_t *md = json_get_obj(r, "metadata");
-    char *aa = norm(json_get_str(id, "accountId")), *ae = norm(json_get_str(id, "email")),
-         *ap = norm(json_get_str(id, "projectId")), *ao = norm(json_get_str(id, "orgId")),
-         *ro = norm(json_get_str(md, "orgId")), *re = norm(json_get_str(md, "email"));
-    bool res = false, done = false;
-    if (ao || ro) {
-        if (!eqn(ao, ro) && !(ao == NULL && ro == NULL)) done = true, res = false;
-        else if (!aa && !ae && !ap) done = true, res = true;
+    const char *prov = json_get_str(id, "provider");
+    if (prov && !str_eq(prov, json_get_str(r, "provider"))) return false;
+    char *org = norm(json_get_str(id, "orgId")), *rorg = norm(json_get_str(md, "orgId"));
+    bool res = false;
+    if (!(org == NULL && rorg == NULL) && !eqn(org, rorg)) goto out;
+    static const char *const fields[] = {"email", "accountId", "projectId"};
+    bool comparable = false, member = false;
+    for (size_t i = 0; i < ARRAY_LEN(fields); i++) {
+        char *want = norm(json_get_str(id, fields[i]));
+        if (!want) continue;
+        member = true;
+        char *have = norm(json_get_str(md, fields[i]));
+        if (!have && i == 1) have = norm(json_get_str(md, "account_id"));
+        if (!have && i > 0) have = norm(json_get_str(json_get_obj(limit, "scope"), fields[i]));
+        bool mismatch = have && strcmp(have, want);
+        if (have && !mismatch) comparable = true;
+        free(have);
+        free(want);
+        if (mismatch) goto out;
     }
-    if (!done && ae && re) done = true, res = !strcmp(ae, re);
-    if (!done && aa) {
-        char *ra = norm(json_get_str(md, "accountId"));
-        if (!ra) ra = norm(json_get_str(md, "account_id"));
-        char *sa = norm(json_get_str(json_get_obj(limit, "scope"), "accountId"));
-        if (eqn(ra, aa) || eqn(sa, aa)) done = true, res = true;
-        free(ra);
-        free(sa);
-    }
-    if (!done && ap) {
-        char *rp = norm(json_get_str(md, "projectId")), *sp = norm(json_get_str(json_get_obj(limit, "scope"), "projectId"));
-        if (eqn(rp, ap) || eqn(sp, ap)) res = true;
-        free(rp);
-        free(sp);
-    }
-    free(aa), free(ae), free(ap), free(ao), free(ro), free(re);
+    res = member ? comparable : (org && eqn(org, rorg));
+out:
+    free(org);
+    free(rorg);
     return res;
 }
 

@@ -411,6 +411,54 @@ static void test_anthropic_request_oauth(void) {
     json_free(raw);
 }
 
+/* the latest abandoned same-model turn on a signing target drops its unsigned thinking instead of replaying it as text
+ * (omp 50cf48c63c); signed thinking stays byte-for-byte */
+static void test_anthropic_abandoned_unsigned_thinking(void) {
+    json_t *raw = J("{\"id\":\"claude-sonnet-4-5\",\"api\":\"anthropic-messages\",\"provider\":\"anthropic\","
+                    "\"baseUrl\":\"https://api.anthropic.com\",\"reasoning\":true,\"maxTokens\":32000}");
+    ai_model_t m = mk_model(raw);
+    json_t *msgs = J("[{\"role\":\"user\",\"content\":\"x\"},"
+                     "{\"role\":\"assistant\",\"api\":\"anthropic-messages\",\"provider\":\"anthropic\",\"model\":\"claude-sonnet-4-5\","
+                     "\"stopReason\":\"stop\",\"content\":[{\"type\":\"thinking\",\"thinking\":\"plan\"},"
+                     "{\"type\":\"toolCall\",\"id\":\"toolu_1\",\"name\":\"read\",\"arguments\":{}}]},"
+                     "{\"role\":\"user\",\"content\":\"go on\"}]");
+    ai_context_t ctx = {.messages = msgs};
+    ai_stream_opts_t o;
+    ai_stream_opts_init(&o);
+    json_t *p = anthropic_build_request(&m, &ctx, &o, false);
+    char *wire = json_dump(json_get(p, "messages"), 0);
+    CHECK(strstr(wire, "plan") == NULL && strstr(wire, "\"tool_use\"") != NULL);
+    free(wire);
+    json_free(p);
+    json_free(msgs);
+    json_free(raw);
+}
+
+/* Copilot /v1/messages: the backend's session headers, X-Client-Session-Id from the catalog compat (omp d969c110b4,
+ * b8bb33d2d0, fb564dbe64) */
+static void test_anthropic_copilot_session_headers(void) {
+    json_t *raw = J("{\"id\":\"claude-x\",\"api\":\"anthropic-messages\",\"provider\":\"github-copilot\","
+                    "\"baseUrl\":\"https://api.githubcopilot.com\",\"reasoning\":false,\"maxTokens\":32000,"
+                    "\"compat\":{\"additiveSessionHeader\":\"x-client-session-id\"}}");
+    ai_model_t m = mk_model(raw);
+    json_t *msgs = J("[{\"role\":\"user\",\"content\":\"x\"}]");
+    ai_context_t ctx = {.messages = msgs};
+    ai_stream_opts_t o;
+    ai_stream_opts_init(&o);
+    o.session_id = "sess-1";
+    json_t *p = anthropic_build_request(&m, &ctx, &o, false);
+    http_headers_t h = {0};
+    anthropic_build_headers(&m, &o, &ctx, p, "tok", false, &h);
+    CHECK_STR(http_headers_get(&h, "X-Claude-Code-Session-Id"), "sess-1");
+    CHECK_STR(http_headers_get(&h, "x-client-session-id"), "sess-1");
+    CHECK_STR(http_headers_get(&h, "x-session-id"), "sess-1");
+    CHECK(http_headers_get(&h, "anthropic-beta") == NULL);
+    http_headers_free(&h);
+    json_free(p);
+    json_free(msgs);
+    json_free(raw);
+}
+
 static void test_anthropic_proxy_headers(void) {
     json_t *raw = J("{\"id\":\"glm-5\",\"api\":\"anthropic-messages\",\"provider\":\"zai\","
                     "\"baseUrl\":\"https://api.z.ai/api/anthropic/v1/\",\"reasoning\":false,\"maxTokens\":32000}");
@@ -615,6 +663,39 @@ static json_t *run_anth(const ai_model_t *m, const char *sse, int *rc_out) {
     "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n" \
     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"" t "\"}}\n\n"
 
+/* GitHub Copilot's `copilot_usage` billing frame on message_delta: usage.aiu, or usage.aiuMissing when a reports-aiu
+ * reply carried none (omp d812f95411, 40f69c0d8e, 2c7ac3451a) */
+static void test_anthropic_copilot_aiu(void) {
+    json_t *raw = J("{\"id\":\"claude-x\",\"api\":\"anthropic-messages\",\"provider\":\"github-copilot\","
+                    "\"baseUrl\":\"https://api.githubcopilot.com\",\"reasoning\":false,\"maxTokens\":32000}");
+    ai_model_t m = mk_model(raw);
+    json_t *msg = run_anth(&m, MSG_START TEXT_BLOCK("hi")
+                           "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},"
+                           "\"usage\":{\"output_tokens\":2},\"copilot_usage\":{\"total_nano_aiu\":1500000,\"token_details\":["
+                           "{\"token_type\":\"input\",\"token_count\":1000,\"cost_per_batch\":30,\"batch_size\":1000},"
+                           "{\"token_type\":\"output\",\"token_count\":2,\"cost_per_batch\":150,\"batch_size\":1}]}}\n\n"
+                           "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
+                           NULL);
+    char *aiu = json_dump(json_get(json_get_obj(msg, "usage"), "aiu"), 0);
+    CHECK_STR(aiu, "{\"nano\":1500000,\"nanoByType\":{\"input\":30,\"output\":300}}");
+    free(aiu);
+    json_free(msg);
+    msg = run_anth(&m, MSG_START TEXT_BLOCK("hi")
+                   "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":2}}\n\n"
+                   "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
+                   NULL);
+    CHECK(json_get_bool(json_get_obj(msg, "usage"), "aiuMissing", false));
+    json_free(msg);
+    json_free(raw);
+    /* a model that reports no credits records neither */
+    raw = J(SONNET45);
+    m = mk_model(raw);
+    msg = run_anth(&m, MSG_START TEXT_BLOCK("hi") "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n", NULL);
+    CHECK(json_get(json_get_obj(msg, "usage"), "aiuMissing") == NULL);
+    json_free(msg);
+    json_free(raw);
+}
+
 static void test_anthropic_sse_edges(void) {
     json_t *raw = J(SONNET45);
     ai_model_t m = mk_model(raw);
@@ -625,8 +706,23 @@ static void test_anthropic_sse_edges(void) {
                            &rc);
     CHECK_INT(rc, 2);
     CHECK_STR(json_get_str(msg, "stopReason"), "error");
-    CHECK_STR(json_get_str(msg, "errorMessage"), "Anthropic stream error (overloaded_error): Overloaded");
+    /* inside an open message a retryable frame is an envelope truncation */
+    CHECK_STR(json_get_str(msg, "errorMessage"), "error frame received before message_stop (type=overloaded_error): Overloaded");
+    CHECK(json_get(msg, "errorStatus") == NULL);
     CHECK_STR(P(msg, "content.0.text"), "partial");
+    json_free(msg);
+    /* a streamed rate limit is the 429 refusal, also inside an open message; an overload before output is the 529
+     * (omp d2805dfaee) */
+    msg = run_anth(&m, MSG_START TEXT_BLOCK("partial")
+                   "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\",\"message\":\"Slow down\"}}\n\n",
+                   &rc);
+    CHECK_STR(json_get_str(msg, "errorMessage"), "Anthropic stream error (rate_limit_error): Slow down");
+    CHECK_INT(json_get_int(msg, "errorStatus", 0), 429);
+    json_free(msg);
+    msg = run_anth(&m, "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}\n\n",
+                   &rc);
+    CHECK_STR(json_get_str(msg, "errorMessage"), "Anthropic stream error (overloaded_error): Overloaded");
+    CHECK_INT(json_get_int(msg, "errorStatus", 0), 529);
     json_free(msg);
     /* refusal with stop_details */
     msg = run_anth(&m, MSG_START
@@ -1028,6 +1124,31 @@ static void test_message_threads(void) {
         anth_threads_release_session(sid);
     }
 
+    /* a create past the reuse window bridges to the previous request's cache entry: the first block after the stored
+     * response gets a breakpoint, the newest keeps its own (omp 871d5bd40c, c28b915d79) */
+    t = anth_thread_turn_new("https://api.anthropic.com", "tm6", "s-bridge", false);
+    p = thread_params("[" T_U1 "]", "sys");
+    w = anth_thread_plan(t, p, "", 1000, &cont);
+    json_free(w);
+    json_free(p);
+    anth_thread_settle(t, "msg_b", a1, 1000);
+    anth_thread_turn_free(t);
+    t = anth_thread_turn_new("https://api.anthropic.com", "tm6", "s-bridge", false);
+    p = thread_params("[" T_U1 "," T_A1 ",{\"role\":\"user\",\"content\":\"three\"}," T_A1 "," T_U2 "]", "sys");
+    w = anth_thread_plan(t, p, "", 1000 + 270000, &cont);
+    CHECK(w && !cont && json_len(json_get(w, "messages")) == 5);
+    {
+        char *got = json_dump(json_get(json_at(json_get(w, "messages"), 2), "content"), 0);
+        CHECK_STR(got, "[{\"type\":\"text\",\"text\":\"three\",\"cache_control\":{\"type\":\"ephemeral\"}}]");
+        free(got);
+        CHECK(json_get(json_at(json_get(json_at(json_get(w, "messages"), 4), "content"), 0), "cache_control") != NULL);
+        CHECK(json_is_str(json_get(json_at(json_get(w, "messages"), 0), "content"))); /* stored history untouched */
+    }
+    json_free(w);
+    json_free(p);
+    anth_thread_turn_free(t);
+    anth_threads_release_session("s-bridge");
+
     /* OAuth traffic keeps system and tools on a continue */
     t = anth_thread_turn_new("https://api.anthropic.com", "tm3", "s-oauth", true);
     p = thread_params("[" T_U1 "]", "sys");
@@ -1384,6 +1505,9 @@ int main(void) {
     test_anthropic_request_adaptive();
     test_anthropic_request_oauth();
     test_anthropic_proxy_headers();
+    test_anthropic_abandoned_unsigned_thinking();
+    test_anthropic_copilot_session_headers();
+    test_anthropic_copilot_aiu();
     test_anthropic_schema();
     test_anthropic_strict_tools();
     test_anthropic_sse();

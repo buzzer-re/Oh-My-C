@@ -953,13 +953,21 @@ json_t *provider_google_stream(const ai_model_t *m, const ai_context_t *ctx, con
             char *host = vertex_host(location);
             /* v1beta1, the Google Gen AI SDK's default: Agent Platform resumes long decodes (continuationToken,
              * Gemini 4 Hydrogen past 65,536 output tokens) only there */
-            char *path = xasprintf("v1beta1/publishers/google/models/%s:streamGenerateContent?alt=sse", m->id);
+            /* with a known project, the explicit project/location path: the project-less express URL resolves to the
+             * key's default region, which 404s for models published only on `locations/global` */
+            const char *project = env_first("GOOGLE_CLOUD_PROJECT", "GCP_PROJECT", "GCLOUD_PROJECT");
+            char *path = project ? xasprintf("v1beta1/projects/%s/locations/%s/publishers/google/models/%s:streamGenerateContent?alt=sse",
+                                             project, location, m->id)
+                                 : xasprintf("v1beta1/publishers/google/models/%s:streamGenerateContent?alt=sse", m->id);
             if (custom) {
                 url = xasprintf("%s/%s", custom, path);
             } else {
                 url = xasprintf("https://%s/%s", host, path);
                 if (loc && strcmp(host, "aiplatform.googleapis.com") != 0)
-                    fallback_url = xasprintf("https://aiplatform.googleapis.com/%s", path);
+                    fallback_url = project ? xasprintf("https://aiplatform.googleapis.com/v1beta1/projects/%s/locations/global/publishers/"
+                                                       "google/models/%s:streamGenerateContent?alt=sse",
+                                                       project, m->id)
+                                           : xasprintf("https://aiplatform.googleapis.com/%s", path);
             }
             http_headers_set(&h, "x-goog-api-key", key);
             free(host);

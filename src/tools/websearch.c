@@ -1984,26 +1984,46 @@ static bool has_perplexity(const ai_model_t *m) {
 
 /* ---------- Kimi Code (providers/kimi.ts) ---------- */
 
-static char *kimi_key(void) {
+/* stored Kimi Code logins searched in order; mainland first keeps pre-split behavior */
+static const char *const KIMI_SEARCH_PROVIDERS[] = {"kimi-code", "kimi-code-global"};
+
+/* the provider's declared managed base URL (providerBaseUrl), owned */
+static char *kimi_search_url(const char *provider) {
+    const char *base = json_get_str(catalog_provider_info(provider), "baseUrl");
+    return xasprintf("%s/search", base ? base : "");
+}
+
+/* resolveKey: the search-key env override (mainland endpoint, like the official client), else the first stored Kimi
+ * Code login, each paired with its own regional host; MOONSHOT_SEARCH_BASE_URL / KIMI_SEARCH_BASE_URL override it */
+static char *kimi_key(char **url) {
+    char *over = env_trimmed("MOONSHOT_SEARCH_BASE_URL");
+    if (!over) over = env_trimmed("KIMI_SEARCH_BASE_URL");
     char *k = env_trimmed("MOONSHOT_SEARCH_API_KEY");
     if (!k) k = env_trimmed("KIMI_SEARCH_API_KEY");
-    if (!k && key_kind("kimi-code")) k = auth_get_api_key("kimi-code");
+    const char *provider = k ? "kimi-code" : NULL;
+    for (size_t i = 0; !k && i < ARRAY_LEN(KIMI_SEARCH_PROVIDERS); i++) {
+        if (!key_kind(KIMI_SEARCH_PROVIDERS[i])) continue;
+        k = auth_get_api_key(KIMI_SEARCH_PROVIDERS[i]);
+        provider = KIMI_SEARCH_PROVIDERS[i];
+    }
+    *url = k ? (over ? over : kimi_search_url(provider)) : NULL;
+    if (!k) free(over);
     return k;
 }
 
 static json_t *s_kimi(const ws_params_t *p, ws_err_t *e) {
-    char *key = kimi_key();
+    char *url = NULL;
+    char *key = kimi_key(&url);
     if (!key || !*key) {
         free(key);
-        fail_plain(e, xstrdup("Kimi search credentials not found. Kimi web search uses the Kimi Code service (api.kimi.com); set "
-                              "MOONSHOT_SEARCH_API_KEY / KIMI_SEARCH_API_KEY to a Kimi Code Console key, or login with 'omp "
-                              "/login kimi-code'. A Moonshot Open Platform key (MOONSHOT_API_KEY) is not accepted here."));
+        free(url);
+        fail_plain(e, xstrdup("Kimi search credentials not found. Kimi web search uses the Kimi Code service (api.kimi.ai / "
+                              "api.kimi.com); set MOONSHOT_SEARCH_API_KEY / KIMI_SEARCH_API_KEY to a Kimi Code Console key, or "
+                              "login with 'omp /login kimi-code-global' (or 'kimi-code' for mainland China). A Moonshot Open "
+                              "Platform key (MOONSHOT_API_KEY) is not accepted here."));
         return NULL;
     }
     int limit = clamp_results(want_results(p), 10, 20);
-    char *url = env_trimmed("MOONSHOT_SEARCH_BASE_URL");
-    if (!url) url = env_trimmed("KIMI_SEARCH_BASE_URL");
-    if (!url) url = xstrdup("https://api.kimi.com/coding/v1/search");
     json_t *body = json_obj();
     json_set_str(body, "text_query", p->query);
     json_set_int(body, "limit", limit);
@@ -2067,7 +2087,7 @@ static json_t *s_kimi(const ws_params_t *p, ws_err_t *e) {
 
 static bool has_kimi(const ai_model_t *m) {
     char *a = env_trimmed("MOONSHOT_SEARCH_API_KEY"), *b = env_trimmed("KIMI_SEARCH_API_KEY");
-    bool r = a || b || key_kind("kimi-code");
+    bool r = a || b || key_kind("kimi-code") || key_kind("kimi-code-global");
     free(a);
     free(b);
     return r;

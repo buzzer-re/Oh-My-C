@@ -514,6 +514,9 @@ for f in glob.glob(sys.argv[1]+"/**/*.jsonl", recursive=True):
 printf 'retry:\n  maxRetries: 1\n  baseDelayMs: 10\n' > "$T/agent/config.yml"
 s0=$(date +%s%N); out=$(timeout 40 "$B" --model mock/mock-1 --no-session -p "fail:503:try again later" </dev/null 2>&1); s1=$(date +%s%N)
 (( (s1 - s0) / 1000000 < 30000 )) && [[ "$out" == *"Retrying (1/1): 503 try again later"* ]] && echo "   ok  503 retry backoff" || { echo "   FAIL 503 retry backoff ($(( (s1 - s0) / 1000000 )) ms): $out"; fail=1; }
+# OpenCode Zen's free-tier refusal explains itself and points at /model (omp 6f0910dd9a)
+check "zen free tier" $'OpenCode Zen only serves its free models to the OpenCode app, so omp cannot use this one; your key still works for paid Zen models. Pick another model with /model, or run this one in OpenCode.\n403 OpenCode\'s free tier can only be used from within OpenCode' \
+    "$B" --model mock/mock-1 --no-session -p "fail:403:OpenCode's free tier can only be used from within OpenCode"
 # a rejected request: omp's error text, the dump line and file with its credentials redacted, no `omc:` prefix
 printf 'retry:\n  enabled: false\n' > "$T/agent/config.yml"
 out=$(timeout 30 "$B" --model mock/mock-1 --no-session -p "fail:400:bad things" </dev/null 2>&1)
@@ -1399,6 +1402,14 @@ n=$(mark); "$B" --model mock/mock-1 --no-session -p 'say:' >/dev/null 2>&1 </dev
 check "empty stop retry" "Stopped without actionable output; task incomplete."  python3 -I -c "$REQS" "$T/req.jsonl" $n
 n=$(mark); "$B" --model mock/mock-1 --no-session -p 'calls:[["bash",{"command":"echo same"}],["bash",{"command":"echo same"}],["bash",{"command":"echo same"}],["bash",{"command":"echo same"}],["bash",{"command":"echo same"}],["bash",{"command":"echo same"}]]' >/dev/null 2>&1 </dev/null
 check "tool-call loop guard" 'The `bash` call pattern repeated for 5 consecutive turns:'  python3 -I -c "$REQS" "$T/req.jsonl" $n
+# calls whose numbers drift while the assistant repeats its text still loop; distinct file paths are progress
+# (omp 81728c2d69)
+DRIFT='calls:'$(python3 -I -c 'import json; print(json.dumps([["bash",{"command":"sleep 0; echo try %d" % i},"Checking again."] for i in range(6)]))')
+n=$(mark); "$B" --model mock/mock-1 --no-session -p "$DRIFT" >/dev/null 2>&1 </dev/null
+check "loop guard drifting args" 'The `bash` call pattern repeated for 5 consecutive turns:'  python3 -I -c "$REQS" "$T/req.jsonl" $n
+SWEEP='calls:'$(python3 -I -c 'import json; print(json.dumps([["read",{"path":"f%d.txt" % i},"Reading the next file."] for i in range(6)]))')
+n=$(mark); "$B" --model mock/mock-1 --no-session -p "$SWEEP" >/dev/null 2>&1 </dev/null
+out=$(python3 -I -c "$REQS" "$T/req.jsonl" $n); [[ "$out" != *"consecutive turns"* ]] && echo "   ok  loop guard path sweep" || { echo "   FAIL loop guard path sweep: $out"; fail=1; }
 # an exemption naming a tool command covers the bash calls that run it (omp 7a6f101b82, de21c0ac45)
 mkdir -p "$T/lgx" && cp "$T/agent/models.yml" "$T/lgx/" && printf 'model:\n  toolCallLoopGuard:\n    exemptTools: [wait, report_issue]\n' > "$T/lgx/config.yml"
 LGX='calls:'$(python3 -I -c 'import json; print(json.dumps([["bash",{"command":"report_issue \"read: same\""}]]*6))')

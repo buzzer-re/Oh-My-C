@@ -68,6 +68,7 @@ def prompt(b):
     fs = fields(b)
     return {"messageId": s(get(fs, 1)), "source": get(fs, 2, 0), "prompt": s(get(fs, 3)), "toolCallId": s(get(fs, 7)),
             "toolResultIsError": bool(get(fs, 9, 0)), "thinking": s(get(fs, 11)),
+            "signature": s(get(fs, 12)), "signatureType": s(get(fs, 18)), "signatureModelUid": s(get(fs, 22)),
             "toolCalls": [{"id": s(get(t, 1)), "name": s(get(t, 2)), "argumentsJson": s(get(t, 3))}
                           for t in map(fields, getall(fs, 6))],
             "images": [s(get(fields(im), 2)) for im in getall(fs, 10)]}
@@ -87,7 +88,7 @@ def chat_request(b):
 
 def frame(payload, flags=0): return bytes([flags]) + struct.pack(">I", len(payload)) + payload
 
-def resp(message_id="", text=None, thinking=None, sig=None, tool=None, stop=0, usage=None, actual=None):
+def resp(message_id="", text=None, thinking=None, sig=None, tool=None, stop=0, usage=None, actual=None, sigtype=None):
     b = b""
     if message_id: b += f_len(1, message_id)
     if text: b += f_len(3, text)
@@ -96,6 +97,7 @@ def resp(message_id="", text=None, thinking=None, sig=None, tool=None, stop=0, u
     if usage: b += f_len(7, f_int(2, usage[0]) + f_int(3, usage[1]) + f_int(5, usage[2]))
     if thinking: b += f_len(9, thinking)
     if sig: b += f_len(10, sig)
+    if sigtype: b += f_len(21, sigtype)
     if actual: b += f_len(23, actual)
     return b
 
@@ -157,11 +159,16 @@ class H(BaseHTTPRequestHandler):
                 return self.stream(out)
             if u.startswith("bash:"):
                 args = json.dumps({"command": u[5:]})
-                out.append(frame(resp("msg-1", thinking="Let me run it.", sig="sig-1")))
+                out.append(frame(resp("msg-1", thinking="Let me run it.", sig="sig-")))
                 half = len(args) // 2
-                out.append(frame(resp(tool=[(1, "call.1|item"), (2, "bash"), (3, args[:half])])))
+                # the signature's last piece and its issuer arrive on a frame without thinking
+                out.append(frame(resp(tool=[(1, "call.1|item"), (2, "bash"), (3, args[:half])], sig="1", sigtype="gemini")))
                 out.append(frame(resp(tool=[(1, ""), (2, ""), (3, args)])))  # cumulative, active-id continuation
                 out.append(frame(resp(stop=10, usage=(12, 7, 3))))
+            elif u == "signed":
+                # a signed reply without thinking text
+                out.append(frame(resp("msg-1", text="signed answer", sig="gs-1", sigtype="gemini")))
+                out.append(frame(resp(stop=1, usage=(10, 4, 0))))
             else:
                 out.append(frame(resp("msg-1", text="plain devin ", actual="MODEL_ACTUAL")))
                 out.append(frame(gzip.compress(resp(text="answer", usage=(10, 4, 2))), 1))

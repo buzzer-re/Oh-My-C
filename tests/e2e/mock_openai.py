@@ -15,6 +15,8 @@ Display commands (used by tests/tui/compare.sh to exercise transcript views):
   - "chunks:<JSON list>"     one content delta per string as is (a ["r", <text>] item is a reasoning_content delta)
   - "seq:[[tool, args], ...]" one tool call per turn, in order, then the usual "Tool said:" answer; a later step written
     as a list of [tool, args] pairs is several calls in one assistant message
+  - "calls:[[tool, args, text?], ...]" sequential tool calls (an optional text streams before its call), then
+    "script done"
   - "batch:[[tool, args], ...]" all the tool calls in one assistant message, then the usual "Tool said:" answer
   - model "mock-flaky"        every request fails with HTTP 429 (retry fallback chains)
   - model "mock-prefill"      every request fails with a 400 worded as a context overflow (text-only overflow)
@@ -297,7 +299,8 @@ class H(BaseHTTPRequestHandler):
         if not side and ui >= 0 and not advisor and (last.get("role") == "tool" or ui == len(msgs) - 1):
             script = json.loads(text_of(msgs[ui])[6:])
             done = sum(1 for m in msgs[ui + 1:] if m.get("role") == "tool")
-            side = ("call", script[done][0], script[done][1], f"call_{done + 1}") if done < len(script) else ("say", "script done")
+            side = (("call", script[done][0], script[done][1], f"call_{done + 1}") + tuple(script[done][2:3])
+                    if done < len(script) else ("say", "script done"))
         if not side and last.get("role") == "user" and text_of(last).startswith("batch:"):
             for k, (tname, targs) in enumerate(json.loads(text_of(last)[6:])):
                 chunks.append({**base, "choices": [{"index": 0, "delta": {"tool_calls": [{"index": k, "id": f"call_{k + 1}", "type": "function", "function": {"name": tname, "arguments": json.dumps(targs)}}]}}]})
@@ -316,6 +319,8 @@ class H(BaseHTTPRequestHandler):
             chunks.append({**base, "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]})
         elif side:
             a = json.dumps(side[2])
+            if len(side) > 4:  # a `calls:` step's third item: the assistant text before its call
+                chunks.append({**base, "choices": [{"index": 0, "delta": {"content": side[4]}}]})
             chunks.append({**base, "choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0, "id": side[3] if len(side) > 3 else "call_s", "type": "function", "function": {"name": side[1], "arguments": a}}]}}]})
             chunks.append({**base, "choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]})
         elif advisor and last.get("role") == "tool":

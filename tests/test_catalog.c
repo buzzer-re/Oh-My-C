@@ -128,6 +128,14 @@ static void test_custom_policy(void) {
     c = json_get(m, "compat");
     CHECK(str_eq(json_get_str(c, "toolSchemaFlavor"), "moonshot-mfjs") && str_eq(json_get_str(c, "streamMarkupHealingPattern"), "kimi"));
     CHECK(json_get_bool(c, "alwaysSendMaxTokens", false) && str_eq(json_get_str(c, "streamRevision"), "possible"));
+    /* the Kimi Code providers take the kimi healer from their provider rules; the global deployment is a Moonshot host */
+    json_free(m);
+    m = resolved("kimi-code", "https://api.kimi.com/coding/v1", "{\"id\":\"k3.1-pro\",\"reasoning\":true}");
+    CHECK(str_eq(json_get_str(json_get_obj(m, "compat"), "streamMarkupHealingPattern"), "kimi"));
+    json_free(m);
+    m = resolved("my-kimi", "https://api.kimi.ai/coding/v1", "{\"id\":\"kimi-k2.6\",\"reasoning\":true}");
+    CHECK(str_eq(json_get_str(json_get_obj(m, "compat"), "toolSchemaFlavor"), "moonshot-mfjs"));
+    CHECK(json_get(json_get_obj(m, "compat"), "neutralizeDeepseekSpecialTokens"));
     json_free(m);
     m = resolved("splash", "http://127.0.0.1:9/v1", "{\"id\":\"gpt-oss-120b\",\"reasoning\":true}");
     check_json(json_get(m, "thinking"), "{\"mode\":\"effort\",\"efforts\":[\"low\",\"medium\",\"high\"]}", "gpt-oss thinking");
@@ -586,6 +594,12 @@ int main(void) {
             CHECK(me->context_window_ext == 1048576 && me->context_window_std == 200000);
         }
     }
+    /* clampThinkingLevelForModel follows an effortMap alias onto a served tier (refuseless low/high/max: medium -> high) */
+    {
+        const ai_model_t *rl = catalog_find("refuseless", "glm-5.3-abliterated");
+        CHECK(rl && model_clamp_effort(rl, EFFORT_MEDIUM) == EFFORT_HIGH && model_clamp_effort(rl, EFFORT_XHIGH) == EFFORT_MAX);
+        CHECK(rl && model_clamp_effort(rl, EFFORT_MINIMAL) == EFFORT_LOW);
+    }
     /* providers present in omp's catalog but absent from its bundled rows */
     CHECK(catalog_find("charm-hyper", "glm-5.3") || catalog_find("charm-hyper", "deepseek-v4-flash-0731"));
     bool droid = false;
@@ -596,7 +610,7 @@ int main(void) {
     /* built-in local / web pseudo-providers: keyless, with omp's kinds */
     CHECK(catalog_provider_keyless("local") && catalog_provider_keyless("web") && catalog_provider_keyless("ollama"));
     CHECK(!catalog_provider_keyless("anthropic"));
-    const ai_model_t *kokoro = catalog_find("local", "phonon-31m"), *par = catalog_find("local", "parakeet-tdt-0.6b-v3");
+    const ai_model_t *kokoro = catalog_find("local", "phonon-31m"), *par = catalog_find("local", "parakeet-tdt-0.6b-v2");
     CHECK(kokoro && str_eq(catalog_model_kind(kokoro), "tts") && catalog_model_available(kokoro));
     CHECK(par && str_eq(catalog_model_kind(par), "stt"));
     CHECK(str_eq(catalog_model_kind(catalog_find("local", "lfm2.5-230m")), "tiny"));
@@ -615,7 +629,8 @@ int main(void) {
     /* model_perf: tps over total duration, ttft only when 0 < ttft < duration */
     double tps, ttft, n;
     CHECK(!model_perf_get("anthropic/claude-opus-4-8", &tps, &ttft, &n));
-    check_cell("anthropic", "claude-opus-4-8", true, "");
+    check_cell("anthropic", "claude-opus-4-8", true, "~84t/s"); /* the bundled output speed (omp 19e696e080) */
+    check_cell("anthropic", "claude-sonnet-4-5", true, "");      /* no bundled speed */
     model_perf_record("anthropic/claude-opus-4-8", 500, 4000, 800);
     model_perf_record("anthropic/claude-opus-4-8", 100, 1000, 5000); /* bogus ttft ignored */
     CHECK(model_perf_get("anthropic/claude-opus-4-8", &tps, &ttft, &n));

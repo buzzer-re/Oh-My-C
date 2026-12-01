@@ -140,6 +140,39 @@ static void loop_guard_structured(void) {
     CHECK(tl_trips(b.s, 20, NULL));
     sb_clear(&b);
     sb_clear(&items);
+    /* issue #20096 (omp ab906cf3d6): advancing Chinese reasoning whose Latin tool/metric names recur must not trip; a
+     * reshuffled Chinese filler loop must */
+    {
+        static const char *const vocab[] = {"tool_a", "tool_b", "campaign", "spend", "impressions", "clicks", "dashboard", "ctr", "roi", "budget"};
+        static const char *const steps[] = {
+            "首先确认用户要的是哪个广告账户，以及统计周期是最近七天还是自然月，这决定了查询参数怎么填。",
+            "接着检查返回的字段里有没有缺失值，如果某天没有投放，需要补零而不是直接跳过，否则折线图会断开。",
+            "然后按渠道分组汇总花费，计算每个渠道的点击率和千次展示成本，并把结果按花费从高到低排序。",
+            "第四步是设计面板布局：顶部放核心指标卡片，中间放趋势折线图，底部放渠道明细表格，方便老板快速浏览。",
+            "颜色方面，花费用橙色，点击用蓝色，转化用绿色，保持和公司品牌规范一致，避免红绿色盲用户看不清。",
+            "另外要考虑时区问题，接口返回的是协调世界时，而用户在北京，需要统一换算成东八区再按天切分。",
+            "如果某个活动在周期中途被暂停，表格里应该标注状态，并在备注列说明暂停原因，免得被误读为数据异常。",
+            "写入之前先做一次小规模试跑，只写一个面板验证格式正确，确认无误后再批量创建剩余的六个面板。",
+            "最后整理一段中文说明，告诉用户每个指标的口径、数据刷新频率，以及遇到空数据时应该联系谁处理。",
+            "还要设置每天早上八点自动刷新，并在刷新失败时给负责人发送提醒消息，保证看板数据始终是最新的。"};
+        sb_t c = SB_INIT;
+        for (size_t i = 0; i < 10; i++) {
+            if (i) sb_append(&c, "\n\n");
+            sb_append(&c, steps[i]);
+            for (size_t k = 0; k < 10; k++) sb_appendf(&c, "%s 的", vocab[(i + k) % 10]);
+        }
+        CHECK(tl_trips(c.s, 51, NULL));
+        sb_clear(&c);
+        static const char *const clauses[] = {"我现在继续推进这个任务", "保持专注并且全力执行", "确保一切都正确无误",
+                                              "不再犹豫而是马上行动", "持续保持当前的节奏", "坚定地朝着目标前进"};
+        for (size_t i = 0; i < 12; i++) {
+            if (i) sb_append(&c, "\n\n");
+            for (size_t k = 0; k < 6; k++) sb_appendf(&c, "%s%s", k ? "，" : "", clauses[(i % 6 + k) % 6]);
+            sb_append(&c, "。");
+        }
+        CHECK(tl_trips(c.s, 51, "segments"));
+        sb_free(&c);
+    }
     /* a long table whose cells are prose */
     sb_append(&b, "| case_id | status | note |\n| --- | --- | --- |");
     for (int i = 0; i < 150; i++) sb_appendf(&b, "\n| %d | Verify the login page loads | Pass |", 35350 + i);
@@ -326,6 +359,17 @@ int main(void) {
     CHECK(!guards_awaiting_user_answer("The type is `foo?: string`"));
     CHECK(!guards_awaiting_user_answer(""));
     CHECK(!guards_awaiting_user_answer("Finally, answer validation is complete."));
+    /* a recommendation closing a question round leaves the decision open (omp 87903f605d) */
+    CHECK(guards_awaiting_user_answer("Which approach?\n\nI recommend the second."));
+    CHECK(guards_awaiting_user_answer("❓ **Q1** - **Baseline**: Should the audit use each repo's current `miniprogram` "
+                                      "branch?\n\n➡️ Recommended: accept. This keeps the current implementation "
+                                      "separate from unmerged work."));
+    CHECK(guards_awaiting_user_answer("❓ **Q5** - **回滚**：是否保留旧接口？\n\n➡️ "
+                                      "保留。\n\n---\n\n❓ **Q6** - **上线文档**："
+                                      "是否按生产零停机、可灰度、可回滚编写？"
+                                      "\n\n➡️ 推荐接受。"));
+    CHECK(guards_awaiting_user_answer("❓ **Q2** - **Transport**: Which transport should the bridge use?\n\n- stdio\n- "
+                                      "HTTP\n\n➡️ stdio"));
 
     /* tool-call canonicalization drops the intent field and sorts keys */
     json_t *args = json_parse_str("{\"z\":1,\"i\":\"intent\",\"a\":{\"y\":[1,{\"c\":2,\"b\":3}],\"x\":\"s\"}}");

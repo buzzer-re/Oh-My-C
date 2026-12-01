@@ -58,6 +58,7 @@ typedef struct {
     bool saw_stop;     /* message_stop */
     const char *stop_reason; /* mapped, static string */
     char *error;             /* stream error / refusal message (owned) */
+    int error_status;        /* an in-stream rate limit (429) or overload (529): the HTTP status it stands for */
     VEC(anthropic_block_t) blocks;
     json_t *compaction;   /* streamed `compaction` block as an anthropicCompaction payload (owned) */
     bool compaction_stop; /* stop_reason "compaction" */

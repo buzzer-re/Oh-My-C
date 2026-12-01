@@ -522,6 +522,22 @@ static void strip_trailing_slashes(char *s) {
 int auth_oauth_code_flow(const actx_t *c, const json_t *login, json_t **cred_out, char **err) {
     const auth_login_hooks_t *hooks = c->h;
     *cred_out = NULL;
+    /* resolveCallbackPort: the callback rule's `port-env` override when set; `0` binds a random free port */
+    int env_port = -1;
+    const char *penv = json_get_str(json_get_obj(login, "callback"), "portEnv");
+    char *praw = penv && env_get(penv) ? str_trim(env_get(penv)) : NULL;
+    if (praw && *praw) {
+        bool digits = true;
+        for (const char *q = praw; *q && digits; q++) digits = isdigit((unsigned char)*q);
+        long v = digits && strlen(praw) <= 5 ? strtol(praw, NULL, 10) : -1;
+        if (v < 0 || v > 65535) {
+            *err = xasprintf("%s must be a port number between 0 and 65535, got: %s", penv, praw);
+            free(praw);
+            return -1;
+        }
+        env_port = (int)v;
+    }
+    free(praw);
     char *client_id = json_get(login, "clientId") ? auth_resolve_value(json_get(login, "clientId"), c, err) : NULL;
     char *client_secret = json_get(login, "clientSecret") ? auth_resolve_value(json_get(login, "clientSecret"), c, err) : NULL;
     char *base = json_get(login, "baseUrl") ? auth_resolve_value(json_get(login, "baseUrl"), c, err) : NULL;
@@ -531,6 +547,8 @@ int auth_oauth_code_flow(const actx_t *c, const json_t *login, json_t **cred_out
     strip_trailing_slashes(authb);
     const json_t *cb = json_get_obj(login, "callback");
     int port = (int)json_get_int(cb, "port", 0);
+    bool listen_any = port != 0;
+    if (env_port >= 0) port = env_port, listen_any = true;
     int preferred = port;
     char *redirect = json_get(cb, "redirectUri") ? auth_resolve_value(json_get(cb, "redirectUri"), c, err) : NULL;
     if (redirect && !*redirect) {
@@ -539,7 +557,7 @@ int auth_oauth_code_flow(const actx_t *c, const json_t *login, json_t **cred_out
     }
     /* bind before building the redirect: a busy preferred port falls back to a free one when allowed */
     int lfd = -1;
-    if (port && !json_get_bool(cb, "manualOnly", false)) {
+    if (listen_any && !json_get_bool(cb, "manualOnly", false)) {
         int bound = port;
         lfd = listen_port(port, &bound);
         if (lfd < 0 && json_get_bool(cb, "portFallback", false) && !redirect) lfd = listen_port(0, &bound);

@@ -118,6 +118,7 @@ static json_t *input_text(const char *t) {
 }
 
 static json_t *input_image(const ai_model_t *m, const json_t *img) {
+    if (ai_unresolved_blob_image(img)) return input_text(AI_UNRESOLVED_BLOB_IMAGE_PLACEHOLDER);
     json_t *p = json_obj();
     json_set_str(p, "type", "input_image");
     const char *detail = json_get_str(img, "detail");
@@ -152,6 +153,36 @@ static json_t *input_content(const ai_model_t *m, const json_t *content) {
 
 /* stripOpenAIResponsesInternalMetadataForReplay: captured output items can carry it; Codex rejects it on input */
 #define INTERNAL_METADATA_KEY "internal_chat_message_metadata_passthrough"
+
+/* stripOpenAIResponsesInternalMetadataForReplay on a replayed item, in place: Codex's internal metadata and
+ * `created_by` at any value (the API sets it on output items and on each entry of a shell_call_output item's
+ * `output`, and refuses it on input: "400 Unknown parameter: input[7].created_by") */
+/* degradeUnresolvedBlobHistoryItem: a replayed native `input_image` (the item, or a part of its content) whose
+ * image_url is an unresolved `blob:sha256:` reference becomes the text placeholder, in place */
+static void degrade_blob_part(json_t *part) {
+    if (!str_eq(json_get_str(part, "type"), "input_image") || !ai_is_unresolved_blob_ref(json_get_str(part, "image_url"))) return;
+    while (json_len(part)) {
+        char *k = xstrdup(part->u.obj.keys[0]);
+        json_del(part, k);
+        free(k);
+    }
+    json_set_str(part, "type", "input_text");
+    json_set_str(part, "text", AI_UNRESOLVED_BLOB_IMAGE_PLACEHOLDER);
+}
+
+static void degrade_blob_history_item(json_t *item) {
+    degrade_blob_part(item);
+    json_t *p;
+    json_arr_foreach(json_get_arr(item, "content"), i, p) if (json_is_obj(p)) degrade_blob_part(p);
+}
+
+static void strip_replay_metadata(json_t *item) {
+    json_del(item, INTERNAL_METADATA_KEY);
+    json_del(item, "created_by");
+    if (!str_eq(json_get_str(item, "type"), "shell_call_output")) return;
+    json_t *e;
+    json_arr_foreach(json_get_arr(item, "output"), i, e) if (json_is_obj(e)) json_del(e, "created_by");
+}
 
 static json_t *parse_reasoning_item(const char *sig) {
     if (!sig || sig[0] != '{') return NULL;
@@ -205,7 +236,7 @@ static void convert_assistant(json_t *out, const json_t *msg, const ai_model_t *
         if (str_eq(t, "thinking")) {
             if (errored || !include_sigs) continue;
             json_t *it = parse_reasoning_item(json_get_str(b, "thinkingSignature"));
-            if (it) json_push(out, it);
+            if (it) strip_replay_metadata(it), json_push(out, it);
         } else if (str_eq(t, "text")) {
             char *id, *phase;
             parse_text_sig(json_get_str(b, "textSignature"), &id, &phase);
@@ -427,7 +458,8 @@ static json_t *convert_input(const ai_model_t *m, const ai_context_t *ctx, int v
                         c = json_clone(it);
                         if (!str_eq(json_get_str(it, "type"), "computer_call")) json_del(c, "id");
                         json_del(c, "status");
-                        json_del(c, INTERNAL_METADATA_KEY);
+                        strip_replay_metadata(c);
+                        degrade_blob_history_item(c);
                     }
                     if (str_eq(json_get_str(c, "type"), "function_call") || str_eq(json_get_str(c, "type"), "custom_tool_call"))
                         if (json_get_str(c, "call_id")) strvec_push(&known, json_get_str(c, "call_id"));
@@ -467,7 +499,7 @@ static json_t *convert_input(const ai_model_t *m, const ai_context_t *ctx, int v
         json_t *it;
         json_arr_foreach(out, i, it) {
             if (!str_eq(json_get_str(it, "type"), "computer_call")) json_del(it, "id");
-            json_del(it, INTERNAL_METADATA_KEY);
+            strip_replay_metadata(it);
         }
     }
     return out;
@@ -835,7 +867,10 @@ static void apply_reasoning(json_t *p, const ai_model_t *m, const oai_policy_t *
     if (!pol->requested || pol->omit_effort) return;
     json_t *r = json_obj();
     json_set_str(r, "effort", pol->wire[0] ? pol->wire : oai_effort_wire(m, pol->over, pol->requested));
-    if (summary != 1) json_set_str(r, "summary", "auto");
+    /* resolveReasoningSummaryOption: the host's compat reasoningSummaryDefault (Copilot gpt-6.2-sol: detailed) when the
+     * caller names no level */
+    const char *sdef = summary == 0 ? oai_cstr(m, pol->over, "reasoningSummaryDefault", NULL) : NULL;
+    if (summary != 1) json_set_str(r, "summary", sdef && *sdef ? sdef : "auto");
     json_set(p, "reasoning", r);
 }
 
@@ -1007,8 +1042,10 @@ static json_t *build_codex(const ai_model_t *m, const ai_context_t *ctx, const a
     if (effort) {
         json_t *r = json_obj();
         json_set_str(r, "effort", effort);
-        if (!o->disable_reasoning && !o->hide_thinking_summary && model_compat_bool(m, "supportsReasoningSummary", true))
-            json_set_str(r, "summary", "auto");
+        if (!o->disable_reasoning && !o->hide_thinking_summary && model_compat_bool(m, "supportsReasoningSummary", true)) {
+            const char *sdef = model_compat_str(m, "reasoningSummaryDefault");
+            json_set_str(r, "summary", sdef && *sdef ? sdef : "auto");
+        }
         json_set(p, "reasoning", r);
     }
     if (!o->disable_reasoning) apply_reasoning_mode(p, m);
@@ -1497,6 +1534,22 @@ static void handle_terminal(oair_stream_t *s, const json_t *resp) {
     finalize_pending_calls(s);
     if (json_get_str(resp, "id")) aib_set(&s->b, "responseId", json_str(json_get_str(resp, "id")));
     apply_usage(s, json_get_obj(resp, "usage"));
+    /* recordResponsesInputTransformations: input rewrites the API applied (GPT-6.2+ removes reasoning items after an
+     * edited or inserted prefix, reason `prefix_mismatch`) */
+    json_t *tr = json_get_arr(resp, "input_transformations"), *e, *keep = NULL;
+    size_t removed = 0;
+    json_arr_foreach(tr, ti, e) {
+        if (!json_is_obj(e) || !json_is_str(json_get(e, "type"))) continue;
+        if (!keep) keep = json_arr();
+        json_push(keep, json_clone(e));
+        removed += str_eq(json_get_str(e, "reason"), "prefix_mismatch");
+    }
+    if (keep) {
+        aib_set(&s->b, "inputTransformations", keep);
+        if (removed)
+            LOGW("%s: API removed reasoning items after conversation prefix changed (model=%s count=%zu)", s->m->provider, s->m->id,
+                 removed);
+    }
     const char *stop = "stop";
     if (str_eq(status, "incomplete")) stop = "length";
     else if (str_eq(status, "failed") || str_eq(status, "cancelled")) stop = "error";
@@ -1706,6 +1759,8 @@ int oair_stream_on_sse(void *ud, const char *event, const char *data, size_t len
         on_item_done(s, ev);
     } else if (str_eq(type, "response.completed") || str_eq(type, "response.incomplete") || str_eq(type, "response.done")) {
         handle_terminal(s, json_get_obj(ev, "response"));
+        /* Copilot reports the charge as a top-level `copilot_usage` field of the terminal event, beside `response` */
+        if (ai_reports_aiu(s->m)) ai_copilot_usage_frame(json_get_obj(s->b.msg, "usage"), ev);
         rc = OAI_STREAM_STOP;
     } else if (str_eq(type, "response.failed")) {
         json_t *resp = json_get_obj(ev, "response");
@@ -1746,6 +1801,7 @@ json_t *oair_stream_finish(oair_stream_t *s, int rc, const char *terr) {
     }
     if (strcmp(stop, "error") == 0 || strcmp(stop, "aborted") == 0) finalize_pending_calls(s);
     json_t *msg = aib_finish(&s->b, stop, err);
+    ai_copilot_mark_missing(s->m, msg);
     for (size_t i = 0; i < s->items.n; i++) {
         ritem_t *it = s->items.v[i];
         free(it->item_id);
@@ -2007,7 +2063,8 @@ json_t *ai_openai_remote_compact(const ai_model_t *m, const char *api_key, const
     json_t *input = json_arr(), *it;
     json_arr_foreach(previous, i, it) {
         json_t *c = json_clone(it);
-        json_del(c, INTERNAL_METADATA_KEY);
+        strip_replay_metadata(c);
+        degrade_blob_history_item(c);
         json_push(input, c);
     }
     json_t *conv = oair_convert_input(m, &ctx, variant);
@@ -2022,7 +2079,7 @@ json_t *ai_openai_remote_compact(const ai_model_t *m, const char *api_key, const
             json_obj_foreach(it, x, k, v) json_set(c, k, json_clone(v));
         } else c = json_clone(it);
         json_del(c, "status"); /* stripOpenAIResponsesOutputOnlyStatusesForReplay */
-        json_del(c, INTERNAL_METADATA_KEY);
+        strip_replay_metadata(c);
         json_push(input, c);
     }
     json_free(conv);

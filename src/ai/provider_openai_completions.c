@@ -9,6 +9,7 @@
 #include "ai/think_heal.h"
 #include "ai/toolschema.h"
 
+#include <ctype.h>
 #include <math.h>
 
 #define OPENAI_MAX_OUTPUT_TOKENS 64000
@@ -431,6 +432,7 @@ static json_t *text_part(const char *t) {
 }
 
 static json_t *image_url_part(const json_t *img) {
+    if (ai_unresolved_blob_image(img)) return text_part(AI_UNRESOLVED_BLOB_IMAGE_PLACEHOLDER);
     json_t *p = json_obj();
     json_set_str(p, "type", "image_url");
     json_t *iu = json_obj();
@@ -655,6 +657,78 @@ static void convert_assistant(json_t *out, const json_t *msg, const ai_model_t *
 
 static void free_str(void *p) { free(p); }
 
+/* neutralizeDeepseekSpecialTokens: the DeepSeek encoder parses `<｜…｜>` in message text as special tokens (V4.1 rejects
+ * its image placeholder outright), so a tool result quoting the chat template would fail every later request. A
+ * zero-width space after `<` breaks each fullwidth-pipe token, and `｜DSML｜` becomes `｜\u200bDSML｜`; ASCII spellings stay.
+ * Wire copy only. Owned. */
+#define FW_PIPE "\xef\xbd\x9c"  /* ｜ */
+#define ZWSP "\xe2\x80\x8b"
+static char *neutralize_deepseek_text(const char *t) {
+    if (!strstr(t, FW_PIPE)) return NULL;
+    sb_t b = SB_INIT;
+    for (const char *p = t; *p;) {
+        if (*p == '<' && !strncmp(p + 1, FW_PIPE, 3)) {
+            /* /<(?=｜[A-Za-z0-9_.｜▁]{1,64}｜>)/ */
+            const char *q = p + 4;
+            int n = 0;
+            bool ok = false;
+            while (n <= 64) {
+                if (!strncmp(q, FW_PIPE ">", 4) && n >= 1) {
+                    ok = true;
+                    break;
+                }
+                if (isalnum((unsigned char)*q) || *q == '_' || *q == '.') q++, n++;
+                else if (!strncmp(q, FW_PIPE, 3)) q += 3, n++;
+                else if (!strncmp(q, "\xe2\x96\x81", 3)) q += 3, n++; /* ▁ */
+                else break;
+            }
+            if (!ok && n >= 1 && n <= 64 && !strncmp(q, FW_PIPE ">", 4)) ok = true;
+            sb_putc(&b, '<');
+            if (ok) sb_append(&b, ZWSP);
+            p++;
+            continue;
+        }
+        if (!strncmp(p, FW_PIPE "DSML" FW_PIPE, 10)) {
+            sb_append(&b, FW_PIPE ZWSP "DSML" FW_PIPE);
+            p += 10;
+            continue;
+        }
+        sb_putc(&b, *p++);
+    }
+    return sb_detach(&b);
+}
+
+static void neutralize_field(json_t *o, const char *k) {
+    const char *v = json_get_str(o, k);
+    char *n = v ? neutralize_deepseek_text(v) : NULL;
+    if (n) json_set(o, k, json_str_own(n));
+}
+
+static void neutralize_deepseek_tokens(json_t *params) {
+    json_t *p;
+    json_arr_foreach(params, i, p) {
+        json_t *c = json_get(p, "content"), *part;
+        if (json_is_str(c)) neutralize_field(p, "content");
+        else
+            json_arr_foreach(c, j, part) {
+                if (str_eq(json_get_str(part, "type"), "text")) neutralize_field(part, "text");
+                else if (str_eq(json_get_str(part, "type"), "thinking")) {
+                    json_t *inner;
+                    json_arr_foreach(json_get_arr(part, "thinking"), k, inner) neutralize_field(inner, "text");
+                }
+            }
+        if (!str_eq(json_get_str(p, "role"), "assistant")) continue;
+        /* reasoning can replay under the configured field or a signature-derived one */
+        neutralize_field(p, "reasoning_content");
+        neutralize_field(p, "reasoning");
+        neutralize_field(p, "reasoning_text");
+        json_t *tc;
+        json_arr_foreach(json_get_arr(p, "tool_calls"), k, tc) {
+            if (str_eq(json_get_str(tc, "type"), "function")) neutralize_field(json_get_obj(tc, "function"), "arguments");
+        }
+    }
+}
+
 json_t *oaic_convert_messages(const ai_model_t *m, const ai_context_t *ctx, const json_t *over) {
     json_t *out = json_arr();
     idnorm_t idn = {.m = m,
@@ -740,7 +814,9 @@ json_t *oaic_convert_messages(const ai_model_t *m, const ai_context_t *ctx, cons
                         first = false;
                     } else if (str_eq(t, "image")) {
                         has_img = true;
-                        if (images_ok) {
+                        if (images_ok && ai_unresolved_blob_image(blk)) {
+                            json_push(imgs, text_part(AI_UNRESOLVED_BLOB_IMAGE_PLACEHOLDER));
+                        } else if (images_ok) {
                             json_t *p = json_obj();
                             json_set_str(p, "type", "image_url");
                             json_t *iu = json_obj();
@@ -797,6 +873,7 @@ json_t *oaic_convert_messages(const ai_model_t *m, const ai_context_t *ctx, cons
     }
     json_free(msgs);
     hmap_free(&idn.remap, free_str);
+    if (oai_cbool(m, over, "neutralizeDeepseekSpecialTokens", false)) neutralize_deepseek_tokens(out);
     return out;
 }
 

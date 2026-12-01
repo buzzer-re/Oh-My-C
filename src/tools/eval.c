@@ -578,6 +578,16 @@ static char *find_python(void) {
     return NULL;
 }
 
+/* omp getSafeProjectCwd(dir): `dir` when it is still a directory, else the process directory, else home. A removed
+ * session cwd (a deleted worktree) must not keep the kernel from starting. */
+static char *safe_spawn_cwd(const char *dir) {
+    if (dir && *dir && fs_is_dir(dir)) return xstrdup(dir);
+    char *here = get_cwd();
+    if (here && fs_is_dir(here)) return here;
+    free(here);
+    return xstrdup(home_dir());
+}
+
 static int kernel_start(eval_state_t *st, char **err) {
     if (st->k) return 0;
     if (!st->python) st->python = find_python();
@@ -600,7 +610,9 @@ static int kernel_start(eval_state_t *st, char **err) {
     kernel_t *k = xcalloc(1, sizeof(*k));
     k->st = st;
     k->child.in_fd = k->child.out_fd = k->child.err_fd = -1;
-    int rc = child_spawn(argv, env->cwd, env_extra, true, &k->child);
+    char *spawn_cwd = safe_spawn_cwd(env->cwd);
+    int rc = child_spawn(argv, spawn_cwd, env_extra, true, &k->child);
+    free(spawn_cwd);
     free(code);
     free(local);
     if (rc != 0) {

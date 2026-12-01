@@ -30,6 +30,8 @@ struct guards {
     /* ToolCallLoopGuard */
     char *loop_hash;
     int loop_count;
+    char *loop_norm_hash; /* digit-erased fingerprint, kept only beside assistant text */
+    char *loop_text;      /* the turn's assistant text, whitespace-collapsed */
     /* TodoTracker */
     int todo_reminders;
     bool todo_awaiting;
@@ -50,6 +52,8 @@ guards_t *guards_new(void) {
 void guards_free(guards_t *g) {
     if (!g) return;
     free(g->loop_hash);
+    free(g->loop_norm_hash);
+    free(g->loop_text);
     pthread_mutex_destroy(&g->mu);
     free(g);
 }
@@ -175,12 +179,127 @@ static const json_t *find_result(const json_t *results, const char *id) {
 
 /* ---------- tool-call loop guard ---------- */
 
+static bool rx_test(const char *pat, int flags, const char *s);
+
+/* argument keys naming paths, files or URLs, and keys that advance through a result set, keep their values verbatim */
+#define RE_PATH_ARGUMENT_KEY "(?:^|[_-])(?:paths?|files?|filepaths?|filenames?|dirs?|directories?|cwd|urls?|uris?)(?:[_-]|$)"
+#define RE_PROGRESS_ARGUMENT_KEY                                                                                       \
+    "(?:^|[_-])(?:skip|offset|limit|page(?:num|index|size)?|cursor|since|before|after|start|from|first|take)(?:[_-]|$)"
+/* a whitespace-delimited token that names a distinct filesystem target; digits inside it stay */
+#define RE_PATH_LIKE_TOKEN "[/\\\\]|\\.[A-Za-z0-9_-]{1,8}$"
+
+/* normalizeStringDigits: digits in prose-like strings become <n>, path-like tokens stay verbatim */
+static char *normalize_string_digits(const char *v) {
+    sb_t b = SB_INIT;
+    const char *p = v;
+    while (*p) {
+        size_t ws = 0;
+        while (p[ws] && isspace((unsigned char)p[ws])) ws++;
+        sb_appendn(&b, p, ws);
+        p += ws;
+        size_t n = 0;
+        while (p[n] && !isspace((unsigned char)p[n])) n++;
+        if (!n) break;
+        char *tok = xstrndup(p, n);
+        if (rx_test(RE_PATH_LIKE_TOKEN, 0, tok)) sb_append(&b, tok);
+        else
+            for (size_t i = 0; i < n;) {
+                if (!isdigit((unsigned char)tok[i])) {
+                    sb_putc(&b, tok[i++]);
+                    continue;
+                }
+                while (i < n && isdigit((unsigned char)tok[i])) i++;
+                sb_append(&b, "<n>");
+            }
+        free(tok);
+        p += n;
+    }
+    return sb_detach(&b);
+}
+
+/* normalizeToolCallValue */
+static json_t *normalize_call_value(const json_t *v, const char *key) {
+    if (json_is_arr(v)) {
+        json_t *out = json_arr(), *x;
+        json_arr_foreach(v, i, x) json_push(out, normalize_call_value(x, key));
+        return out;
+    }
+    bool verbatim = false;
+    if (key) {
+        sb_t sk = SB_INIT; /* key.replace(/([a-z0-9])([A-Z])/g, "$1_$2") */
+        for (const char *q = key; *q; q++) {
+            sb_putc(&sk, *q);
+            if ((islower((unsigned char)*q) || isdigit((unsigned char)*q)) && isupper((unsigned char)q[1])) sb_putc(&sk, '_');
+        }
+        char *snake = sb_detach(&sk);
+        verbatim = rx_test(RE_PATH_ARGUMENT_KEY, RX_ICASE, snake) || rx_test(RE_PROGRESS_ARGUMENT_KEY, RX_ICASE, snake);
+        free(snake);
+    }
+    if (json_is_str(v)) {
+        json_t *pair = json_arr();
+        json_push_str(pair, "string");
+        if (verbatim) json_push(pair, json_clone(v));
+        else json_push(pair, json_str_own(normalize_string_digits(json_sv(v))));
+        return pair;
+    }
+    if (json_is_num(v)) {
+        if (verbatim) return json_clone(v);
+        json_t *pair = json_arr();
+        json_push_str(pair, "number");
+        return pair;
+    }
+    if (!json_is_obj(v)) return json_clone(v);
+    strvec_t keys = {0};
+    const char *k;
+    json_t *x;
+    json_obj_foreach(v, i, k, x) if (strcmp(k, "i") && strcmp(k, "__intent")) strvec_push(&keys, k);
+    strvec_sort(&keys);
+    json_t *out = json_obj();
+    for (size_t i = 0; i < keys.n; i++) json_set(out, keys.v[i], normalize_call_value(json_get(v, keys.v[i]), keys.v[i]));
+    strvec_free(&keys);
+    return out;
+}
+
+/* normalizeAssistantText: text parts joined by a space, whitespace runs collapsed, trimmed (owned) */
+static char *normalize_assistant_text(const json_t *msg) {
+    sb_t b = SB_INIT;
+    bool first = true;
+    json_t *blk;
+    json_arr_foreach(json_get(msg, "content"), i, blk) {
+        if (!str_eq(json_get_str(blk, "type"), "text")) continue;
+        if (!first) sb_putc(&b, ' ');
+        sb_append(&b, json_get_str(blk, "text") ? json_get_str(blk, "text") : "");
+        first = false;
+    }
+    sb_t o = SB_INIT;
+    bool ws = false;
+    for (size_t i = 0; i < b.len; i++) {
+        if (isspace((unsigned char)b.s[i])) {
+            ws = true;
+            continue;
+        }
+        if (ws && o.len) sb_putc(&o, ' ');
+        ws = false;
+        sb_putc(&o, b.s[i]);
+    }
+    sb_free(&b);
+    return sb_detach(&o);
+}
+
+static void loop_reset(guards_t *g) {
+    free(g->loop_hash);
+    g->loop_hash = NULL;
+    g->loop_count = 0;
+    free(g->loop_norm_hash);
+    g->loop_norm_hash = NULL;
+    free(g->loop_text);
+    g->loop_text = NULL;
+}
+
 static void loop_guard_turn(app_t *a, const json_t *msg, const json_t *results) {
     guards_t *g = a->guards;
     if (!settings_bool("model.toolCallLoopGuard.enabled", true)) {
-        free(g->loop_hash);
-        g->loop_hash = NULL;
-        g->loop_count = 0;
+        loop_reset(g);
         return;
     }
     int64_t threshold = settings_int("model.toolCallLoopGuard.threshold", 5);
@@ -188,9 +307,7 @@ static void loop_guard_turn(app_t *a, const json_t *msg, const json_t *results) 
     json_t *calls = json_arr(), *blk;
     json_arr_foreach(json_get(msg, "content"), i, blk) if (str_eq(json_get_str(blk, "type"), "toolCall")) json_push(calls, json_clone(blk));
     if (!json_len(calls)) {
-        free(g->loop_hash);
-        g->loop_hash = NULL;
-        g->loop_count = 0;
+        loop_reset(g);
         json_free(calls);
         return;
     }
@@ -201,11 +318,7 @@ static void loop_guard_turn(app_t *a, const json_t *msg, const json_t *results) 
         /* an idle exempt poll (every result flagged useless) does not end the repetition */
         bool idle = true;
         json_arr_foreach(calls, i, c) idle = idle && json_get_bool(find_result(results, json_get_str(c, "id")), "useless", false);
-        if (!idle) {
-            free(g->loop_hash);
-            g->loop_hash = NULL;
-            g->loop_count = 0;
-        }
+        if (!idle) loop_reset(g);
         json_free(calls);
         return;
     }
@@ -222,14 +335,31 @@ static void loop_guard_turn(app_t *a, const json_t *msg, const json_t *results) 
     strvec_sort(&canon);
     char *hash = strvec_join(&canon, "\x1f");
     strvec_free(&canon);
-    if (g->loop_hash && !strcmp(hash, g->loop_hash)) {
-        g->loop_count++;
-        free(hash);
-    } else {
-        free(g->loop_hash);
-        g->loop_hash = hash;
-        g->loop_count = 1;
+    /* the normalized fingerprint (digits erased outside path-like tokens and path / progress keys) continues the run
+     * only when the assistant's own text repeats too: narration-varying iteration, pagination and sweeps over distinct
+     * files read as distinct turns */
+    strvec_t norm = {0};
+    json_arr_foreach(calls, i, c) {
+        json_t *pair = json_arr();
+        json_push(pair, json_str(json_get_str(c, "name") ? json_get_str(c, "name") : ""));
+        json_push(pair, normalize_call_value(json_get(c, "arguments") ? json_get(c, "arguments") : json_null(), NULL));
+        strvec_push_own(&norm, json_dump(pair, 0));
+        json_free(pair);
     }
+    strvec_sort(&norm);
+    char *nhash = strvec_join(&norm, "\x1f");
+    strvec_free(&norm);
+    char *text = normalize_assistant_text(msg);
+    bool norm_repeat = *text && g->loop_norm_hash && !strcmp(nhash, g->loop_norm_hash) && g->loop_text && !strcmp(text, g->loop_text);
+    if ((g->loop_hash && !strcmp(hash, g->loop_hash)) || norm_repeat) g->loop_count++;
+    else g->loop_count = 1;
+    free(g->loop_hash);
+    g->loop_hash = hash;
+    free(g->loop_norm_hash);
+    free(g->loop_text);
+    g->loop_norm_hash = *text ? nhash : NULL;
+    g->loop_text = *text ? text : NULL;
+    if (!*text) free(nhash), free(text);
     if (g->loop_count < threshold) {
         json_free(calls);
         return;
@@ -414,7 +544,11 @@ static char *trim_own(char *s) {
 #define RE_PROMPT_LABEL "^(?:q(?:uestion)?|ask)\\s*\\d*\\s*[:.)-]\\s*"
 #define RE_WRAPPED_EMPHASIS "^(\\*\\*\\*|\\*\\*|\\*|___|__|_)([\\s\\S]+)\\1$"
 #define RE_OPTION_LINE "^(?:[-*+]|\\d+[.)])\\s+\\S"
-#define RE_RECOMMENDATION "^(?:i(?:'d| would)?\\s+recommend|(?:my\\s+)?recommendation)\\b"
+/* a recommendation hands the choice back rather than answering it: English/Chinese lead words, or the `➡️` that leads
+ * each recommended answer in the grilling skill's rounds */
+#define RE_RECOMMENDATION                                                                                              \
+    "^(?:\\x{27A1}\\x{FE0F}?|(?:i(?:'d| would)?\\s+recommend|(?:my\\s+)?recommendation)\\b|recommended\\s*[:\\x{FF1A}]|"         \
+    "\\x{6211}?(?:\\x{63A8}\\x{8350}|\\x{5EFA}\\x{8BAE}))"
 #define RE_CHOICE_CONFIRMATION "^(?:go|proceed|continue|stick)\\s+with\\b"
 #define RE_QUESTION_PROMPT                                                                                             \
     "^(?:what|which|when|where|why|how|who|whom|whose|do|does|did|can|could|would|will|should|is|are|am|may|shall)\\b"
@@ -592,8 +726,23 @@ bool guards_awaiting_user_answer(const char *raw) {
         goto done;
     }
     if (paras.n >= 2) {
+        /* a one-line closing note does not withdraw an instruction in the paragraph before it, and a recommendation
+         * leaves the choice open ("❓ Q1 - …?\n\n➡️ Recommended: accept.") */
         char *prev = str_trim(paras.v[paras.n - 2]);
-        bool cue = *prev && !strchr(lastp, '\n') && !rx_test(RE_OPTION_LINE, 0, lastp) && closing_ask(prev) == ASK_CUE;
+        bool cue = false;
+        if (*prev && !rx_test(RE_OPTION_LINE, 0, lastp)) {
+            int prev_ask = closing_ask(prev);
+            if (prev_ask == ASK_CUE && !strchr(lastp, '\n')) cue = true;
+            else if (prev_ask != ASK_NONE) {
+                size_t ol = strcspn(lastp, "\n");
+                if (ol && lastp[ol - 1] == '\r') ol--;
+                char *opening = xstrndup(lastp, ol);
+                pline_t c = prompt_line(opening);
+                cue = rx_test(RE_RECOMMENDATION, RX_ICASE, c.text);
+                free(c.text);
+                free(opening);
+            }
+        }
         free(prev);
         if (cue) {
             result = true;

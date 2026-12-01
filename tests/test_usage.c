@@ -214,7 +214,51 @@ static void test_activity(void) {
     free(lines), free(file), free(fork), free(sub), free(dir);
 }
 
+/* matchesUsageAccount for the active-account marker (omp 074f59e73b) */
+static void test_active_account(void) {
+    json_t *r = json_parse_str("{\"provider\":\"openai-codex\",\"metadata\":{\"email\":\"a@x.io\",\"accountId\":\"team-1\"},"
+                               "\"limits\":[{\"id\":\"l\",\"scope\":{\"accountId\":\"team-1\"}}]}");
+    const json_t *l = json_at(json_get_arr(r, "limits"), 0);
+    json_t *same = json_parse_str("{\"email\":\"A@x.io\",\"accountId\":\"team-1\"}");
+    json_t *member = json_parse_str("{\"email\":\"b@x.io\",\"accountId\":\"team-1\"}"); /* a Team seat sharing the workspace */
+    json_t *acct = json_parse_str("{\"accountId\":\"team-1\"}");
+    json_t *other = json_parse_str("{\"email\":\"a@x.io\",\"accountId\":\"team-2\"}");
+    json_t *orged = json_parse_str("{\"email\":\"a@x.io\",\"orgId\":\"o1\"}");
+    CHECK(usage_limit_matches_active(r, l, same), "same account");
+    CHECK(!usage_limit_matches_active(r, l, member), "a shared workspace does not override an email mismatch");
+    CHECK(usage_limit_matches_active(r, l, acct), "account id alone");
+    CHECK(!usage_limit_matches_active(r, l, other), "every comparable id must agree");
+    CHECK(!usage_limit_matches_active(r, l, orged), "org presence must agree");
+    json_t *ro = json_parse_str("{\"provider\":\"anthropic\",\"metadata\":{\"orgId\":\"O1\"},\"limits\":[{\"scope\":{}}]}");
+    json_t *org_only = json_parse_str("{\"orgId\":\"o1\"}");
+    CHECK(usage_limit_matches_active(ro, json_at(json_get_arr(ro, "limits"), 0), org_only), "org-only identity");
+    json_free(r), json_free(same), json_free(member), json_free(acct), json_free(other), json_free(orged), json_free(ro),
+        json_free(org_only);
+}
+
+/* claudeProfilePlan: the organization type picks the plan, the tier adds the multiplier (omp 2103fa779d, 608867f8f5) */
+static void test_claude_plan(void) {
+    static const struct {
+        const char *profile, *want;
+    } cases[] = {
+        {"{\"organization\":{\"organization_type\":\"claude_team\",\"rate_limit_tier\":\"default_claude_max_5x\"}}", "Team 5x"},
+        {"{\"organization\":{\"organization_type\":\"claude_max\",\"rate_limit_tier\":\"default_claude_max_20x\"}}", "Max 20x"},
+        {"{\"organization\":{\"organization_type\":\"constructor\",\"rate_limit_tier\":\"default_claude_max_5x\"}}", "Max 5x"},
+        {"{\"organization\":{\"organization_type\":\"claude_pro\"}}", "Pro"},
+        {"{\"organization\":{\"organization_type\":\"other\"}}", NULL},
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        json_t *p = json_parse_str(cases[i].profile);
+        char *got = claude_profile_plan(p);
+        CHECK(cases[i].want ? got && !strcmp(got, cases[i].want) : !got, "claude plan %zu: %s", i, got ? got : "(null)");
+        free(got);
+        json_free(p);
+    }
+}
+
 int main(void) {
+    test_claude_plan();
+    test_active_account();
     test_formatters();
     test_fractions();
     test_resets();

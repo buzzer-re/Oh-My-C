@@ -3,7 +3,7 @@
 # overrides (as omp does), Codex (canonical ChatGPT origin only) through OMC_AUTH_URL_REWRITE. Expected strings
 # were checked against omp v18.14.2 driven against the same mock.
 USGPORT=$((PORT + 13))
-MOCK_LOG="$T/usage.jsonl" python3 -I "$ROOT/tests/e2e/mock_usage.py" $USGPORT & USGPID=$!
+MOCK_LOG="$T/usage.jsonl" MOCK_COPILOT_CREDITS="$T/copilot-credits" python3 -I "$ROOT/tests/e2e/mock_usage.py" $USGPORT & USGPID=$!
 for _ in $(seq 50); do (exec 3<>/dev/tcp/127.0.0.1/$USGPORT) 2>/dev/null && break; sleep 0.1; done
 mkdir -p "$T/usgagent" "$T/usgwork"
 cat > "$T/usgagent/models.yml" <<YML
@@ -36,7 +36,16 @@ check "usage capacity"   $'capacity: 5h \xe2\x86\x92 0.42/1 account used (0.58\x
 check "usage codex"      $'\xe2\x97\x8f codex.user@example.com \xc2\xb7 plan: plus \xc2\xb7 daybreak \xc2\xb7 \xe2\x9c\xa6 2 saved resets' "${USGENV[@]}" "$B" usage -p openai-codex
 check "usage codex spark" '5 hours (Spark)' "${USGENV[@]}" "$B" usage -p openai-codex
 check "usage copilot"    "Premium Requests (individual) (Monthly)" "${USGENV[@]}" "$B" usage -p github-copilot
+# a usage-billed Copilot account reports AI Credits and its billing mode (omp c4d0377ff3, 81e6aba9c9, b6fe48a763)
+touch "$T/copilot-credits"; "${USGENV[@]}" "$B" usage invalidate -p github-copilot >/dev/null 2>&1 </dev/null
+check "usage copilot credits" "AI Credits (individual) (Monthly)" "${USGENV[@]}" "$B" usage -p github-copilot
+check "usage copilot billing" '"tokenBasedBilling": true' "${USGENV[@]}" "$B" usage -p github-copilot --json
+rm -f "$T/copilot-credits"; "${USGENV[@]}" "$B" usage invalidate -p github-copilot >/dev/null 2>&1 </dev/null
 check "usage zai"        "account 1 · plan: pro" "${USGENV[@]}" "$B" usage -p zai
+# Venice balances of a regular API key (omp 32d35e46c0), checked against omp 19.4.0 on the same mock
+mkdir -p "$T/venagent" && printf 'providers:\n  venice:\n    baseUrl: http://127.0.0.1:%s/api/v1\n' "$USGPORT" > "$T/venagent/models.yml"
+check "usage venice" $'      \xe2\x97\x8f DIEM balance (Epoch)  \xc2\xb7\xc2\xb7\xc2\xb7\xc2\xb7\xc2\xb7\xc2\xb7\xc2\xb7\xc2\xb7\xc2\xb7\xc2\xb7\xc2\xb7\xc2\xb7\xc2\xb7\xc2\xb7\xc2\xb7\xc2\xb7\xc2\xb7\xc2\xb7\xc2\xb7\xc2\xb7\xc2\xb7\xc2\xb7\xc2\xb7\xc2\xb7\xc2\xb7\xc2\xb7\xc2\xb7\xc2\xb7  0.05 credits left' \
+    env HOME="$T/usgwork" OMC_CODING_AGENT_DIR="$T/venagent" VENICE_API_KEY=venice-mock "$B" usage -p venice
 check "usage redact"     $'  \xe2\x97\x8f co* \xc2\xb7 plan: plus' "${USGENV[@]}" "$B" usage -p openai-codex -r
 check "usage json"       '"availableCount": 2' "${USGENV[@]}" "$B" usage -p openai-codex --json
 check "usage json raw"   "no raw" bash -c "${USGENV[*]} '$B' usage --json | grep -c '\"raw\"' | sed 's/^0$/no raw/'"

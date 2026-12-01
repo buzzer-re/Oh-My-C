@@ -285,6 +285,20 @@ void aib_set_thinking_signature(ai_builder_t *b, const char *sig) {
     if (blk && sig) json_set_str(blk, "thinkingSignature", sig);
 }
 
+void aib_signed_empty_thinking(ai_builder_t *b, const char *sig) {
+    aib_start(b);
+    aib_end_block(b);
+    json_t *blk = json_obj();
+    json_set_str(blk, "type", "thinking");
+    json_set_str(blk, "thinking", "");
+    json_set_str(blk, "thinkingSignature", sig ? sig : "");
+    json_set_bool(blk, "summary", false);
+    json_push(content(b), blk);
+    int idx = (int)json_len(content(b)) - 1;
+    emit(b, AI_EV_THINKING_START, idx, NULL, 0, NULL, NULL);
+    emit(b, AI_EV_THINKING_END, idx, NULL, 0, blk, NULL);
+}
+
 void aib_set_text_signature(ai_builder_t *b, const char *sig) {
     json_t *blk = last_block_of(b, "text");
     if (blk && sig) json_set_str(blk, "textSignature", sig);
@@ -663,11 +677,98 @@ void ai_apply_inference_headers(http_headers_t *h, const ai_model_t *m, const ch
     }
     if (!host_header && protocol != AI_PROTO_GOOGLE && !http_headers_get(h, "x-session-id"))
         http_headers_set(h, "x-session-id", !str_empty(parent_session_id) ? parent_session_id : session_id);
+    /* compat additiveSessionHeader rides next to the protocol's session headers (Copilot's `/v1/messages` answers
+     * `msg_blocked` without `X-Client-Session-Id`) */
+    const char *additive = model_compat_str(m, "additiveSessionHeader");
+    if (!str_empty(additive) && !http_headers_get(h, additive)) http_headers_set(h, additive, session_id);
     if (opencode) {
         if (!http_headers_get(h, "User-Agent")) http_headers_set(h, "User-Agent", OMC_NAME "/" OMC_VERSION);
         /* side requests ride their parent conversation's id, so they land on the worker holding its prompt cache */
         http_headers_set(h, "x-opencode-session", !str_empty(parent_session_id) ? parent_session_id : session_id);
     }
+}
+
+/* ---------- unresolved blob image references (utils/blob-ref.ts) ---------- */
+
+static bool blob_hash(const char *h, size_t n) {
+    if (n != 64) return false;
+    for (size_t i = 0; i < n; i++)
+        if (!((h[i] >= '0' && h[i] <= '9') || (h[i] >= 'a' && h[i] <= 'f'))) return false;
+    return true;
+}
+
+bool ai_is_unresolved_blob_ref(const char *v) {
+    static const char pfx[] = "blob:sha256:";
+    if (!v) return false;
+    if (!strncmp(v, pfx, sizeof pfx - 1)) return blob_hash(v + sizeof pfx - 1, strlen(v + sizeof pfx - 1));
+    /* /^data:[^;,]+;base64,(blob:sha256:[a-f0-9]{64})$/ */
+    if (strncmp(v, "data:", 5)) return false;
+    const char *p = v + 5, *q = p;
+    while (*q && *q != ';' && *q != ',') q++;
+    if (q == p || strncmp(q, ";base64,", 8)) return false;
+    q += 8;
+    return !strncmp(q, pfx, sizeof pfx - 1) && blob_hash(q + sizeof pfx - 1, strlen(q + sizeof pfx - 1));
+}
+
+bool ai_unresolved_blob_image(const json_t *img) {
+    return !json_get_str(img, "url") && ai_is_unresolved_blob_ref(json_get_str(img, "data"));
+}
+
+/* ---------- GitHub Copilot AI credits (providers/github-copilot-billing.ts) ---------- */
+
+extern const json_t *compat_catalog_policy(const char *provider, const char *api, const char *id, const char *key)
+    __attribute__((weak));
+
+bool ai_reports_aiu(const ai_model_t *m) {
+    if (!m || !compat_catalog_policy) return false;
+    const char *backend = json_get_str(m->raw, "providerType") ? json_get_str(m->raw, "providerType") : m->provider;
+    const json_t *v = compat_catalog_policy(backend, m->api, m->id, "reportsAiu");
+    return json_is_bool(v) && v->u.b;
+}
+
+static bool finite_nonneg(const json_t *v, double *out) {
+    if (!json_is_num(v)) return false;
+    double d = v->u.num.d;
+    if (!isfinite(d) || d < 0) return false;
+    *out = d;
+    return true;
+}
+
+void ai_copilot_usage_frame(json_t *usage, const json_t *event) {
+    /* parseCopilotUsageFrame: unknown, never zero, without a valid total_nano_aiu */
+    const json_t *f = json_get_obj(event, "copilot_usage");
+    double nano;
+    if (!usage || !f || !finite_nonneg(json_get(f, "total_nano_aiu"), &nano)) return;
+    json_t *aiu = json_obj();
+    json_set_num(aiu, "nano", nano);
+    static const char *const types[][2] = {{"input", "input"}, {"cache_read", "cacheRead"}, {"cache_write", "cacheWrite"},
+                                           {"output", "output"}};
+    json_t *by = NULL, *row;
+    json_arr_foreach(json_get_arr(f, "token_details"), i, row) {
+        const char *tt = json_get_str(row, "token_type");
+        const char *key = NULL;
+        for (size_t k = 0; tt && k < ARRAY_LEN(types) && !key; k++)
+            if (!strcmp(tt, types[k][0])) key = types[k][1];
+        double count, per, size;
+        if (!key || !finite_nonneg(json_get(row, "token_count"), &count) || !finite_nonneg(json_get(row, "cost_per_batch"), &per) ||
+            !finite_nonneg(json_get(row, "batch_size"), &size) || size == 0)
+            continue;
+        if (!by) by = json_obj();
+        json_set_num(by, key, json_get_num(by, key, 0) + count * per / size);
+    }
+    if (by) json_set(aiu, "nanoByType", by);
+    json_set(usage, "aiu", aiu);
+}
+
+void ai_copilot_mark_missing(const ai_model_t *m, json_t *msg) {
+    json_t *usage = json_get_obj(msg, "usage");
+    if (!usage || json_get(usage, "aiu") || !ai_reports_aiu(m)) return;
+    const char *stop = json_get_str(msg, "stopReason");
+    /* a call that ended before any token or content never reached the frame */
+    if ((str_eq(stop, "error") || str_eq(stop, "aborted")) && json_get_int(usage, "totalTokens", 0) == 0 &&
+        json_len(json_get(msg, "content")) == 0)
+        return;
+    json_set_bool(usage, "aiuMissing", true);
 }
 
 /* ---------- provider error text and the rejected-request dump (http-inspector.ts, openai-http.ts, classes.ts) ---------- */
@@ -1424,6 +1525,16 @@ static int stream_post_url(const char *url, http_headers_t *headers, const char 
             if (http_fail) {
                 g_req_status = c.status;
                 msg = with_request_dump(msg, c.status, url, headers, body);
+            }
+            /* formatMessage's rewriteOpenCodeFreeTierError, on the provider's text (custom providers fronting Zen get it
+             * too): Zen answers its free models only from the OpenCode app */
+            if (msg && strcasestr(msg, "free tier can only be used from within OpenCode")) {
+                char *t = xasprintf("OpenCode Zen only serves its free models to the OpenCode app, so omp cannot use this one; "
+                                    "your key still works for paid Zen models. Pick another model with /model, or run this one "
+                                    "in OpenCode.\n%s",
+                                    msg);
+                free(msg);
+                msg = t;
             }
             *err = msg;
             return -1;

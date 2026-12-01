@@ -513,7 +513,9 @@ bool ai_usage_limit_text(const char *msg, int status) {
     static const char *const pats[] = {
         "usage limit",       "usage_limit",        "limit_reached",         "quota exceeded",    "quota reached",
         "quota_exceeded",    "insufficient_quota", "insufficient quota",    "resource exhausted", "resource_exhausted",
-        "exhausted your capacity", "quota will reset", "insufficient balance", "balance exhausted", "out of credits",
+        "exhausted your capacity", "quota will reset",
+        /* Devin's account allowance refusal; the weekly form names no reset time */
+        "daily usage quota has been exhausted", "weekly usage quota has been exhausted", "insufficient balance", "balance exhausted", "out of credits",
         "spending limit",    "spending-limit",     "out of usage",          "access_terminated_error"};
     if (any_istr(msg, pats, ARRAY_LEN(pats))) return true;
     /* a 429/402 with an opaque body */
@@ -541,7 +543,9 @@ bool ai_provider_retryable_error(const char *message, int status) {
         "upstream connect", "upstream_connect", "upstream request failed", "reset before headers", "socket hang up",
         "timed out", "time out", "timeout", "terminated", "retry delay", "stream stall", "no error details in response",
         "http2streamreset", "http2refusedstream", "http2enhanceyourcalm", "nghttp2_internal_error",
-        "nghttp2_refused_stream", "etimeout", "enotfound", "enetunreach", "ehostunreach", "failedtoopensocket",
+        "nghttp2_refused_stream", "etimeout", "etimedout", "enotfound", "enetunreach", "ehostunreach", "eai_again",
+        "econnaborted", "econnrefused", "econnreset", "epipe", "und_err_body_timeout", "und_err_closed",
+        "und_err_connect_timeout", "und_err_headers_timeout", "und_err_socket", "failedtoopensocket",
         "no internet connection", "couldn't reach", "couldnt reach", "couldn't connect to", "couldnt connect to",
         "tls certificate verification failed", "malformed function call", "malformed_function_call",
         "malformedfunctioncall", "unable to connect", "transport error reading codex response body",

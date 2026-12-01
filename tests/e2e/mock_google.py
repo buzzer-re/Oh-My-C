@@ -93,8 +93,9 @@ class H(BaseHTTPRequestHandler):
                 return self.send(400, '{"error":"invalid_grant"}')
             return self.send(200, '{"access_token":"ya29.mock-sa","expires_in":3600,"token_type":"Bearer"}')
         req = json.loads(raw)
-        if path.startswith("/v1beta1/projects/") and ":streamGenerateContent" in path:
-            if auth != "Bearer ya29.mock-sa":
+        # Vertex: ADC (the service-account bearer) or the API key `vx-key`, on the project path or the express one
+        if path.startswith(("/v1beta1/projects/", "/v1beta1/publishers/")) and ":streamGenerateContent" in path:
+            if auth != "Bearer ya29.mock-sa" and self.headers.get("x-goog-api-key") != "vx-key":
                 return self.send(401, '{"error":{"code":401,"message":"Request had invalid authentication credentials.","status":"UNAUTHENTICATED"}}')
             seg = segment_reply(req.get("contents", []), req.get("continuationToken"))
             parts, finish = seg[:2] if seg else reply_parts(req.get("contents", []), "plain google answer")

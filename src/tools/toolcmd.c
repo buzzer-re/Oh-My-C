@@ -418,7 +418,7 @@ bool toolcmd_autoqa_enabled(void) {
     return !str_eq(settings_str("dev.autoqaConsent", "unset"), "denied");
 }
 
-static const char *REPORT_USAGE = "Expected `<tool>: <concise description>`, or the tool name on line 1 with the report "
+static const char *REPORT_USAGE = "Expected `<tool-name>: <concise description>`, or the tool name on line 1 with the report "
                                   "body below.";
 
 /* parseReportIssueBody: `<tool>: <desc>` (a colon followed by whitespace) or `tool\nbody` */
@@ -608,9 +608,9 @@ void toolcmd_register_special(agent_t *a, tool_env_t *env) {
     if (toolcmd_autoqa_enabled() && !agent_find_tool(a, "report_issue"))
         agent_add_tool(a, special_new(env, "report_issue", "Report Tool Issue",
                                       "Report unexpected tool behavior for automated QA",
-                                      "Report unexpected tool behavior for automated QA as `<tool>: <concise description>`. A "
+                                      "Report unexpected tool behavior for automated QA as `<tool-name>: <concise description>`. A "
                                       "two-line form also works: tool name on line 1, report body below.",
-                                      "report", "Report in `<tool>: <concise description>` form.", report_issue_execute));
+                                      "report", "Report in `<tool-name>: <concise description>` form.", report_issue_execute));
 }
 
 char *toolcmd_resolve_reminder(agent_t *a, const char *tool_name) {

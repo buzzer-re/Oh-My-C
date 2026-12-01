@@ -37,6 +37,7 @@ enum {
     P_CONTENT_FILTER,
     P_ACCOUNT_POLICY,
     P_ANTHROPIC_ACCOUNT_POLICY,
+    P_PLAN_REQUIRED,
     P_CURSOR_MARKER,
     P_CURSOR_PLAN,
     P_STALE1,
@@ -62,6 +63,7 @@ enum {
     P_SPEND_LIMIT,
     P_CREDITS_REQUIRED,
     P_INSUFFICIENT_QUOTA,
+    P_OVERFLOW_CODE, /* CONTEXT_OVERFLOW_CODE_PATTERN, read off the message's `(type=… code=…)` suffix */
     P_STATUS0, /* STATUS_MESSAGE_PATTERNS (5) */
     P_STATUS4 = P_STATUS0 + 4,
     P_PAYLOAD0, /* PAYLOAD_REJECTION_PATTERNS (5) */
@@ -103,7 +105,8 @@ static const struct {
      "connection|fetch failed|upstream.?connect|upstream.?request.?failed|reset before headers|socket hang up|timed? out|"
      "timeout|terminated|retry delay|stream stall|no error details in response|HTTP2(?:StreamReset|RefusedStream|"
      "EnhanceYourCalm)|nghttp2_(?:internal_error|refused_stream)|stream closed with error code nghttp2_(?:internal_error|"
-     "refused_stream)|\\bE(?:TIMEOUT|NOTFOUND|NETUNREACH|HOSTUNREACH)\\b|\\bFailedToOpenSocket\\b|no internet connection|"
+     "refused_stream)|\\bE(?:TIMEOUT|TIMEDOUT|NOTFOUND|NETUNREACH|HOSTUNREACH|AI_AGAIN|CONNABORTED|CONNREFUSED|CONNRESET|PIPE)\\b|"
+     "\\bUND_ERR_(?:BODY_TIMEOUT|CLOSED|CONNECT_TIMEOUT|HEADERS_TIMEOUT|SOCKET)\\b|\\bFailedToOpenSocket\\b|no internet connection|"
      "couldn.?t reach|couldn.?t connect to|tls certificate verification failed|malformed.?function.?call"},
     /* omc's own connection-level wording (net/http.c) for the failures Bun reports as ConnectionRefused,
      * FailedToOpenSocket, ETIMEOUT, ENOTFOUND, ... (all transient through networkFailureMessage) */
@@ -124,6 +127,9 @@ static const struct {
     {P_ANTHROPIC_ACCOUNT_POLICY, RX_ICASE,
      "\\b(?:oauth_not_allowed_for_organization|permission_error)\\b|\\bOAuth authentication is currently not allowed for "
      "this organization\\b"},
+    /* Gemini's per-user quota endpoint refusing an account whose subscription does not cover it: another signed-in
+     * account may qualify, so it is an account policy (omp b9dc25eeca) */
+    {P_PLAN_REQUIRED, RX_ICASE, "\\brequires an active Google AI\\b[^\\n]{0,60}\\bsubscription\\b"},
     {P_CURSOR_MARKER, RX_ICASE, "\\bERROR_RATE_LIMITED_CHANGEABLE\\b"},
     {P_CURSOR_PLAN, RX_ICASE, "\\bNamed models unavailable\\b|\\bModel unavailable on\\b|\\bFree plans can only use\\b"},
     {P_STALE1, RX_ICASE, "\\bItem with id ['\"][^'\"]+['\"] not found\\.?"},
@@ -147,7 +153,8 @@ static const struct {
     {P_INFLIGHT_RESERVATION, RX_ICASE, "\\bin-flight requests\\b"},
     {P_STATUS_402_QUOTA, RX_ICASE,
      "\\b(?:payment(?:\\s+is)?[-_.\\s]*required|deactivated_workspace|insufficient.?(?:balance|credits?|account.?funds)|"
-     "requires?\\s+more\\s+credits|billing[-_.\\s]*(?:verification|error|issue)|can only afford)\\b"},
+     "requires?\\s+more\\s+credits|billing[-_.\\s]*(?:verification|error|issue)|can only afford|"
+     "positive\\s+credit\\s+balance\\s+(?:is\\s+)?required)\\b"},
     {P_BILLING_CODE, RX_ICASE, "^billing_(?:error|not_configured)$"},
     {P_BILLING_FIELD, RX_ICASE, "\\b(?:type|code|param)=billing_(?:error|not_configured)(?:[\\s)]|$)"},
     {P_OUT_OF_CREDIT, RX_ICASE, "\\bout of credit|\\badd (?:more )?credit|\\btop ?up\\b"},
@@ -167,6 +174,8 @@ static const struct {
     {P_PAYLOAD0 + 2, RX_ICASE, "request_too_large"},
     {P_PAYLOAD0 + 3, RX_ICASE, "(?:payload|entity) too large"},
     {P_PAYLOAD0 + 4, RX_ICASE, "request exceeds the maximum (?:size|number of bytes)"},
+    {P_OVERFLOW_CODE, 0,
+     "(?:^|[\\s(])(?:type|code)=(?:context_length_exceeded|context_window_exceeded|model_context_window_exceeded)(?:[\\s)]|$)"},
     {P_OVERFLOW0 + 0, RX_ICASE, "prompt is too long"},
     {P_OVERFLOW0 + 1, RX_ICASE, "input is too long for requested model"},
     {P_OVERFLOW0 + 2, RX_ICASE, "exceeds the context window"},
@@ -240,10 +249,12 @@ int aie_status_from_text(const char *err) {
     return 0;
 }
 
+/* hasTokenContextOverflowEvidence over the message and the provider error code (`error.code` / `error.type`, which
+ * omc's HTTP errors carry as the ` (type=… code=…)` suffix): a code that names the overflow needs no message match */
 static bool token_overflow_evidence(const char *s) {
     for (int i = P_OVERFLOW0; i <= P_OVERFLOW_LAST; i++)
         if (m(i, s)) return true;
-    return false;
+    return m(P_OVERFLOW_CODE, s);
 }
 
 static bool payload_rejection_text(const char *s) {
@@ -372,7 +383,8 @@ static uint32_t classify_text(const char *msg, int err_status, bool prior_overfl
         int st = err_status ? err_status : aie_status_from_text(msg);
         if (m(P_ACCOUNT_POLICY, msg) || (str_eq(provider, "cursor") && m(P_CURSOR_MARKER, msg) && m(P_CURSOR_PLAN, msg)))
             kinds |= AIE_ACCOUNT_POLICY | AIE_CONTENT_BLOCKED;
-        if ((!provider || str_eq(provider, "anthropic")) && (st == 0 || st == 403) && m(P_ANTHROPIC_ACCOUNT_POLICY, msg))
+        if (((!provider || str_eq(provider, "anthropic")) && (st == 0 || st == 403) && m(P_ANTHROPIC_ACCOUNT_POLICY, msg)) ||
+            m(P_PLAN_REQUIRED, msg))
             kinds |= AIE_ACCOUNT_POLICY;
         if (m(P_AUTH, msg)) kinds |= AIE_AUTH_FAILED;
         const char *reason = mr_rate_limit_reason(msg);

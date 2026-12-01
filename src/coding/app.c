@@ -383,6 +383,7 @@ static void log_provider_turn_error(const json_t *msg) {
 static void on_agent_event(void *ud, const agent_event_t *ev) {
     app_t *a = ud;
     if (ev->type == AGENT_EV_AGENT_START) strvec_free(&a->retry_notes);
+    if (ev->type == AGENT_EV_AGENT_START) a->gemini_reminder_spent = false;
     /* #recordToolExecutionStart: the start marker precedes the tool's result on the branch */
     if (ev->type == AGENT_EV_TOOL_START) app_record_tool_start(a, ev->tool_call_id, ev->tool_name, ev->args, ev->intent);
     /* settleAutoThinkingLevel: a run no classification resolved (IRC wakes, resumed, agent-originated and synthetic
@@ -468,8 +469,10 @@ static void on_agent_event(void *ud, const agent_event_t *ev) {
     if (ev->type == AGENT_EV_TURN_END) ttsr_turn_end(a->ttsr);
     if (ev->type == AGENT_EV_TURN_START || ev->type == AGENT_EV_MESSAGE_START) {
         if (ev->type == AGENT_EV_TURN_START || str_eq(json_get_str(ev->message, "role"), "assistant")) ttsr_reset(a->ttsr);
-        if (ev->type == AGENT_EV_MESSAGE_START && str_eq(json_get_str(ev->message, "role"), "assistant"))
+        if (ev->type == AGENT_EV_MESSAGE_START && str_eq(json_get_str(ev->message, "role"), "assistant")) {
             thinkloop_reset(a->thinkloop, a->model);
+            if (a->gemini_reminder_spent) thinkloop_disarm_headers(a->thinkloop);
+        }
     }
     if (ev->type == AGENT_EV_TURN_END && a->pending_rewind && a->checkpoint_index > 0) {
         /* cut the context back to the checkpoint and retain only the report */
@@ -1094,6 +1097,7 @@ static int hook_stream(void *ud, agent_t *ag, const ai_event_t *ev) {
         a->ttsr_interrupting = true;
         return AGENT_STREAM_INTERRUPT;
     }
+    if (ev->type == AI_EV_TOOLCALL_START) a->gemini_reminder_spent = false;
     switch (thinkloop_on_event(a->thinkloop, ev)) {
     case THINKLOOP_LOOP:
         free(ag->stream_error);
@@ -1101,6 +1105,7 @@ static int hook_stream(void *ud, agent_t *ag, const ai_event_t *ev) {
         return AGENT_STREAM_ERROR;
     case THINKLOOP_GEMINI_HEADERS: /* interrupt; should_retry(-1) discards the turn and reminds the model */
         a->gemini_interrupt = thinkloop_header_count(a->thinkloop);
+        a->gemini_reminder_spent = true;
         a->ttsr_interrupting = true;
         return AGENT_STREAM_INTERRUPT;
     default: return AGENT_STREAM_CONTINUE;

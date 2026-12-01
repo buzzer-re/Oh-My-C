@@ -1,6 +1,7 @@
 /* test_providers_oai.c - offline tests for the OpenAI-family providers (request building + stream decoding). */
 #include <time.h>
 #include "ai/leaked_thinking.h"
+#include "ai/think_heal.h"
 #include "ai/provider_openai.h"
 #include "ai/toolschema.h"
 #include "core/fs.h"
@@ -195,6 +196,57 @@ static void test_completions_request(void) {
     json_free(msgs);
     json_free(sys);
     json_free(tools);
+    json_free(t.raw);
+}
+
+/* neutralizeDeepseekSpecialTokens: a zero-width space breaks `<｜…｜>` and `｜DSML｜` on the wire copy (omp 00a8501119,
+ * 42bb9986c9); ASCII spellings stay */
+static void test_completions_deepseek_tokens(void) {
+    tmodel_t t;
+    model_init(&t, "{\"id\":\"deepseek-v4.1\",\"api\":\"openai-completions\",\"provider\":\"deepseek\",\"reasoning\":false,"
+                   "\"maxTokens\":8192,\"compat\":{\"neutralizeDeepseekSpecialTokens\":true}}");
+    json_t *msgs = J("[{\"role\":\"user\",\"content\":\"quote <\uff5cdeepseek_image\uff5c> and \uff5cDSML\uff5c and <|EOT|> and <\uff5c\uff5c>\"},"
+                     "{\"role\":\"assistant\",\"api\":\"openai-completions\",\"provider\":\"deepseek\",\"model\":\"deepseek-v4.1\","
+                     "\"stopReason\":\"toolUse\",\"content\":[{\"type\":\"toolCall\",\"id\":\"c1\",\"name\":\"ls\","
+                     "\"arguments\":{\"q\":\"<\uff5cend\u2581of\u2581sentence\uff5c>\"}}]},"
+                     "{\"role\":\"toolResult\",\"toolCallId\":\"c1\",\"toolName\":\"ls\",\"content\":[{\"type\":\"text\",\"text\":\"<\uff5cUser\uff5c>\"}]}]");
+    ai_context_t ctx = {.messages = msgs};
+    ai_stream_opts_t o;
+    ai_stream_opts_init(&o);
+    json_t *p = oaic_build_request(&t.m, &ctx, &o);
+    json_t *m = json_get(p, "messages");
+    CHECK_STR(json_get_str(json_at(m, 0), "content"),
+              "quote <\xe2\x80\x8b\xef\xbd\x9c" "deepseek_image\xef\xbd\x9c> and \xef\xbd\x9c\xe2\x80\x8b" "DSML\xef\xbd\x9c and <|EOT|> and "
+              "<\xef\xbd\x9c\xef\xbd\x9c>");
+    const char *args = json_get_str(json_get_obj(json_at(json_get(json_at(m, 1), "tool_calls"), 0), "function"), "arguments");
+    CHECK(args && strstr(args, "<\xe2\x80\x8b\xef\xbd\x9c" "end"));
+    CHECK_STR(json_get_str(json_at(m, 2), "content"), "<\xe2\x80\x8b\xef\xbd\x9cUser\xef\xbd\x9c>");
+    json_free(p);
+    json_free(msgs);
+    json_free(t.raw);
+}
+
+/* an unresolved blob:sha256 image (bare or data-URL-wrapped, no url) goes out as a text placeholder (omp 8222377c47,
+ * fb80ddbb5c); a url wins over stale blob data */
+static void test_completions_blob_images(void) {
+    tmodel_t t;
+    model_init(&t, "{\"id\":\"m-img\",\"api\":\"openai-completions\",\"provider\":\"test\",\"reasoning\":false,\"image\":true,"
+                   "\"maxTokens\":8192,\"compat\":{}}");
+    json_t *msgs = J("[{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"look\"},"
+                     "{\"type\":\"image\",\"mimeType\":\"image/png\",\"data\":\"blob:sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"},"
+                     "{\"type\":\"image\",\"mimeType\":\"image/png\",\"data\":\"data:image/png;base64,blob:sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"},"
+                     "{\"type\":\"image\",\"mimeType\":\"image/png\",\"url\":\"https://x/a.png\",\"data\":\"blob:sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"}]}]");
+    ai_context_t ctx = {.messages = msgs};
+    ai_stream_opts_t o;
+    ai_stream_opts_init(&o);
+    json_t *p = oaic_build_request(&t.m, &ctx, &o);
+    json_t *c = json_get(json_at(json_get(p, "messages"), 0), "content");
+    CHECK(json_len(c) == 4);
+    CHECK_STR(json_get_str(json_at(c, 1), "text"), "[image omitted: unresolved blob reference]");
+    CHECK_STR(json_get_str(json_at(c, 2), "text"), "[image omitted: unresolved blob reference]");
+    CHECK_STR(json_get_str(json_get_obj(json_at(c, 3), "image_url"), "url"), "https://x/a.png");
+    json_free(p);
+    json_free(msgs);
     json_free(t.raw);
 }
 
@@ -763,6 +815,90 @@ static void test_tool_name_prefix(void) {
     json_free(t.raw);
 }
 
+/* ThinkingInbandScanner v19.4.0 (omp 8f9046e058, e1a717b935): whole chunk and character stream */
+typedef struct {
+    sb_t text, thinking;
+} th_rec_t;
+
+static void th_cb(void *ud, int kind, const char *s, size_t n) {
+    th_rec_t *r = ud;
+    if (kind == THINK_HEAL_IMPLIED_END) sb_append(&r->text, "[implied]");
+    else sb_appendn(kind == THINK_HEAL_THINKING ? &r->thinking : &r->text, s, n);
+}
+
+static void th_check(const char *in, const char *want_text, const char *want_thinking) {
+    for (int mode = 0; mode < 2; mode++) {
+        think_heal_t h;
+        think_heal_init(&h);
+        th_rec_t r = {SB_INIT, SB_INIT};
+        size_t n = strlen(in);
+        if (mode == 0) think_heal_feed(&h, in, n, th_cb, &r);
+        else
+            for (size_t i = 0; i < n; i++) think_heal_feed(&h, in + i, 1, th_cb, &r);
+        think_heal_flush(&h, th_cb, &r);
+        if (strcmp(sb_cstr(&r.text), want_text) || strcmp(sb_cstr(&r.thinking), want_thinking)) {
+            fprintf(stderr, "think heal (%s) %s:\n  text  %s\n  think %s\n", mode ? "chars" : "whole", in, sb_cstr(&r.text),
+                    sb_cstr(&r.thinking));
+            CHECK(false);
+        }
+        think_heal_free(&h);
+        sb_free(&r.text);
+        sb_free(&r.thinking);
+    }
+}
+
+static void test_think_heal_code(void) {
+    /* an unmatched inline span ends with its paragraph */
+    static const char LIST[] =
+        "- **Contrastive probes** (`\"The incorrect option is: `\"`, `pos \xe2\x88\x92 neg`): crashed `74.4 \xe2\x86\x92 39.5` (negation).\n"
+        "- **Long probes** (`\"After carefully checking\xe2\x80\xa6\"`): `\xe2\x88\x92" "12 pts` vs short probes.\n"
+        "- **Verbose `<think>` lecture** (`INTENT_DEEP`): `\xe2\x88\x92" "8.4 pts` vs 1-line cue.";
+    th_check(LIST, LIST, "");
+    th_check("Quote `a\nb <think>` here.", "Quote `a\nb <think>` here.", "");
+    th_check("Run the `grep first.\n\n<think>plan</think>Answer.", "Run the `grep first.\n\nAnswer.", "plan");
+    /* reasoning ends only at a close tag outside quoted code */
+    th_check("<think>Qwen ends with `</think>` alone.</think>Answer.", "Answer.", "Qwen ends with `</think>` alone.");
+    th_check("<think>Template:\n```\n<think>\nr\n</think>\n```\nDone.</think>Answer.", "Answer.",
+             "Template:\n```\n<think>\nr\n</think>\n```\nDone.");
+    th_check("<think>Use the `grep tool.\n</think> Answer with `x`.", " Answer with `x`.", "Use the `grep tool.\n");
+    th_check("<think>Use the `grep tool.</think>\n\nAnswer with `x`.", "\n\nAnswer with `x`.", "Use the `grep tool.");
+    th_check("<think>Plan:\n```sh\nls\n</think>Answer.", "Answer.", "Plan:\n```sh\nls\n");
+    /* linear scan, answers visible (omp e1a717b935) */
+    th_check("Run `a\n| <think> b` now.", "Run `a\n| <think> b` now.", "");
+    th_check("Run `a\n2. <think> b` now.", "Run `a\n2. <think> b` now.", "");
+    th_check("<think>Explain the escaped backtick \\`.</think>Use `x` here.", "Use `x` here.", "Explain the escaped backtick \\`.");
+    th_check("<think>Quote `</think>\\` here.</think>Answer.", "Answer.", "Quote `</think>\\` here.");
+    th_check("<think>Thinking:\n```bash\nx\n</think>\n```ts\nanswer\n```\n", "\n```ts\nanswer\n```\n", "Thinking:\n```bash\nx\n");
+    th_check("<think>Plan:\n```sh\nls\n</think>```md\nanswer\n```", "```md\nanswer\n```", "Plan:\n```sh\nls\n");
+    th_check("<think>Sample:\n````md\n</think>\n```ts\ncode\n```\n````\nDone.</think>Answer.", "Answer.",
+             "Sample:\n````md\n</think>\n```ts\ncode\n```\n````\nDone.");
+    /* older cases keep their behaviour */
+    th_check("use `<think>` literally", "use `<think>` literally", "");
+    th_check("```c\n<think>x</think>\n```\n", "```c\n<think>x</think>\n```\n", "");
+    th_check("<thi" "nk>abc</think>tail", "tail", "abc");
+}
+
+/* resolveReasoningSummaryOption: a host's reasoningSummaryDefault when the caller names no level (omp c3d05ddde8) */
+static void test_responses_summary_default(void) {
+    tmodel_t t;
+    model_init(&t, "{\"id\":\"gpt-6.2-sol\",\"api\":\"openai-responses\",\"provider\":\"github-copilot\",\"reasoning\":true,"
+                   "\"maxTokens\":128000,\"compat\":{\"supportsReasoningSummary\":true,\"reasoningSummaryDefault\":\"detailed\"}}");
+    json_t *msgs = J("[{\"role\":\"user\",\"content\":\"hi\"}]");
+    ai_context_t ctx = {.messages = msgs};
+    ai_stream_opts_t o;
+    ai_stream_opts_init(&o);
+    o.reasoning = EFFORT_HIGH;
+    json_t *p = oair_build_request(&t.m, &ctx, &o);
+    CHECK_STR(json_get_str(json_get_obj(p, "reasoning"), "summary"), "detailed");
+    json_free(p);
+    o.hide_thinking_summary = true; /* an explicit omission still wins */
+    p = oair_build_request(&t.m, &ctx, &o);
+    CHECK(json_get(json_get_obj(p, "reasoning"), "summary") == NULL);
+    json_free(p);
+    json_free(msgs);
+    json_free(t.raw);
+}
+
 static void test_responses_request(void) {
     tmodel_t t;
     model_init(&t, "{\"id\":\"gpt-5\",\"api\":\"openai-responses\",\"provider\":\"openai\",\"reasoning\":true,\"image\":true,"
@@ -918,7 +1054,10 @@ static void test_codex_azure(void) {
     json_t *meta_msgs = J(
         "[{\"role\":\"user\",\"content\":\"s\",\"providerPayload\":{\"type\":\"openaiResponsesHistory\",\"items\":["
         "{\"type\":\"message\",\"role\":\"assistant\",\"id\":\"msg_1\",\"status\":\"completed\","
-        "\"content\":[],\"internal_chat_message_metadata_passthrough\":{\"turn_id\":\"t\"}}]}},"
+        "\"content\":[],\"created_by\":null,\"internal_chat_message_metadata_passthrough\":{\"turn_id\":\"t\"}},"
+        "{\"type\":\"shell_call_output\",\"call_id\":\"sh_1\",\"created_by\":\"svc\",\"output\":[{\"stdout\":\"ok\","
+        "\"created_by\":\"svc\"}]},{\"type\":\"message\",\"role\":\"user\",\"content\":[{\"type\":\"input_image\",\"detail\":\"auto\","
+        "\"image_url\":\"blob:sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"}]}]}},"
         "{\"role\":\"assistant\",\"api\":\"openai-codex-responses\",\"provider\":\"openai-codex\",\"model\":\"gpt-5.6-luna\","
         "\"stopReason\":\"stop\",\"content\":[{\"type\":\"thinking\",\"thinking\":\"x\",\"thinkingSignature\":"
         "\"{\\\"type\\\":\\\"reasoning\\\",\\\"id\\\":\\\"rs_1\\\",\\\"summary\\\":[],"
@@ -930,6 +1069,10 @@ static void test_codex_azure(void) {
     char *pms = json_dump(json_get(pm, "input"), 0);
     CHECK(strstr(pms, "turn_id") == NULL); /* only the base-instructions item carries the passthrough key */
     CHECK(strstr(pms, "\"reasoning\"") != NULL);
+    /* a replayed native input_image holding an unresolved blob ref becomes the placeholder (omp fb80ddbb5c) */
+    CHECK(strstr(pms, "blob:sha256:") == NULL && strstr(pms, "[image omitted: unresolved blob reference]") != NULL);
+    /* created_by at any value, also on each shell_call_output entry, never replays (omp ae6ed41573) */
+    CHECK(strstr(pms, "created_by") == NULL && strstr(pms, "\"stdout\":\"ok\"") != NULL);
     free(pms);
     json_free(pm);
     json_free(meta_msgs);
@@ -979,7 +1122,8 @@ static void test_responses_stream(void) {
         "data: {\"type\":\"response.function_call_arguments.done\",\"item_id\":\"fc_1\",\"output_index\":2,\"arguments\":\"{\\\"path\\\":\\\"a.c\\\"}\"}\n\n"
         "data: {\"type\":\"response.output_item.done\",\"output_index\":2,\"item\":{\"type\":\"function_call\",\"id\":\"fc_1\",\"call_id\":\"call_1\",\"name\":\"read\",\"arguments\":\"{\\\"path\\\":\\\"a.c\\\"}\"}}\n\n"
         "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"status\":\"completed\",\"usage\":{\"input_tokens\":500,"
-        "\"input_tokens_details\":{\"cached_tokens\":200},\"output_tokens\":50,\"output_tokens_details\":{\"reasoning_tokens\":30},\"total_tokens\":550}}}\n\n";
+        "\"input_tokens_details\":{\"cached_tokens\":200},\"output_tokens\":50,\"output_tokens_details\":{\"reasoning_tokens\":30},\"total_tokens\":550},"
+        "\"input_transformations\":[{\"type\":\"item_removed\",\"reason\":\"prefix_mismatch\",\"item_id\":\"rs_0\"},7]}}\n\n";
     size_t chunks[] = {3, 4096};
     for (int ci = 0; ci < 2; ci++) {
         evlog_t l = {0};
@@ -1007,6 +1151,10 @@ static void test_responses_stream(void) {
         CHECK(json_get_int(u, "cacheRead", -1) == 200);
         CHECK(json_get_int(u, "output", -1) == 50);
         CHECK(json_get_int(u, "reasoningTokens", -1) == 30);
+        /* recordResponsesInputTransformations (omp bbed360d38): typed entries only */
+        char *itr = json_dump(json_get(msg, "inputTransformations"), 0);
+        CHECK_STR(itr, "[{\"type\":\"item_removed\",\"reason\":\"prefix_mismatch\",\"item_id\":\"rs_0\"}]");
+        free(itr);
         CHECK(l.counts[AI_EV_THINKING_END] == 1 && l.counts[AI_EV_TEXT_END] == 1 && l.counts[AI_EV_TOOLCALL_END] == 1);
         CHECK(l.counts[AI_EV_DONE] == 1);
         CHECK_STR(sb_cstr(&l.text), "Hi there!");
@@ -2197,6 +2345,10 @@ int main(void) {
     test_replay_safe();
     test_completions_request();
     test_completions_mistral();
+    test_completions_deepseek_tokens();
+    test_completions_blob_images();
+    test_responses_summary_default();
+    test_think_heal_code();
     test_completions_dialects();
     test_completions_stream();
     test_reasoning_details();

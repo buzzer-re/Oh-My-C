@@ -52,7 +52,7 @@ static const char DEVIN_PROTO_DSL[] =
     " 5:safeForCodeTelemetry:bool 6:toolCalls:ChatToolCall* 7:toolCallId:string"
     " 8:promptCacheOptions:PromptCacheOptions 9:toolResultIsError:bool 10:images:ImageData* 11:thinking:string"
     " 12:signature:string 13:thinkingRedacted:bool 15:outputId:string 16:thinkingId:string"
-    " 17:geminiThoughtSignature:bytes 18:signatureType:string 19:phase:string\n"
+    " 17:geminiThoughtSignature:bytes 18:signatureType:string 19:phase:string 22:signatureModelUid:string\n"
     "ChatToolChoice 1:optionName:string? 2:toolName:string?\n"
     "ChatToolDefinition 1:name:string 2:description:string 3:jsonSchemaString:string 5:attributionFieldNames:string*"
     " 6:serverName:string 7:readOnlyHint:bool? 9:isCustomTool:bool? 10:customToolGrammar:string?"
@@ -439,6 +439,23 @@ static char *seeded_id(const char *cascade, size_t index, const char *role, cons
     return r;
 }
 
+/* decodeThoughtSignature: the {signature, type, modelUid} envelope streamDevin persists in thinkingSignature (all
+ * strings), or a bare signature recorded before it (owned) */
+static json_t *decode_thought_signature(const char *raw) {
+    if (raw[0] == '{') {
+        json_t *v = json_parse(raw, strlen(raw), NULL);
+        if (json_is_obj(v) && json_is_str(json_get(v, "signature")) && json_is_str(json_get(v, "type")) &&
+            json_is_str(json_get(v, "modelUid")))
+            return v;
+        json_free(v);
+    }
+    json_t *o = json_obj();
+    json_set_str(o, "signature", raw);
+    json_set_str(o, "type", "");
+    json_set_str(o, "modelUid", "");
+    return o;
+}
+
 /* buildChatMessagePrompts */
 static json_t *chat_prompts(const json_t *msgs, const char *cascade, const ai_model_t *m) {
     json_t *out = json_arr();
@@ -454,6 +471,7 @@ static json_t *chat_prompts(const json_t *msgs, const char *cascade, const ai_mo
                           str_eq(json_get_str(msg, "model"), m->id);
             sb_t text = SB_INIT, thinking = SB_INIT;
             const char *signature = NULL;
+            json_t *signed_env = NULL;
             json_t *calls = json_arr();
             json_t *p;
             json_arr_foreach(json_get_arr(msg, "content"), k, p) {
@@ -463,7 +481,10 @@ static json_t *chat_prompts(const json_t *msgs, const char *cascade, const ai_mo
                 } else if (str_eq(t, "thinking")) {
                     if (json_get_str(p, "thinking")) sb_append(&thinking, json_get_str(p, "thinking"));
                     const char *sig = json_get_str(p, "thinkingSignature");
-                    if (native && !signature && sig && *sig) signature = sig;
+                    if (native && !signature && sig && *sig) {
+                        signature = sig;
+                        signed_env = decode_thought_signature(sig);
+                    }
                 } else if (str_eq(t, "toolCall")) {
                     json_t *tc = json_obj();
                     json_set_str(tc, "id", json_get_str(p, "id") ? json_get_str(p, "id") : "");
@@ -485,8 +506,10 @@ static json_t *chat_prompts(const json_t *msgs, const char *cascade, const ai_mo
             json_set_int(pr, "source", SRC_SYSTEM);
             json_set(pr, "prompt", json_strn(text.s ? text.s : "", text.len));
             json_set(pr, "thinking", json_strn(thinking.s ? thinking.s : "", thinking.len));
-            json_set_str(pr, "signature", signature ? signature : "");
-            json_set_str(pr, "signatureType", "");
+            json_set_str(pr, "signature", signed_env ? json_get_str(signed_env, "signature") : "");
+            json_set_str(pr, "signatureType", signed_env ? json_get_str(signed_env, "type") : "");
+            json_set_str(pr, "signatureModelUid", signed_env ? json_get_str(signed_env, "modelUid") : "");
+            json_free(signed_env);
             json_set(pr, "toolCalls", calls);
             json_push(out, pr);
             sb_free(&text);
@@ -688,6 +711,8 @@ typedef struct {
     char *active_tool;
     int stop_reason;
     double credit_cost, committed_credit, acu_cost;
+    sb_t signature;       /* concatenated delta_signature */
+    char *signature_type; /* last delta_signature_type */
 } dstream_t;
 
 static dtool_t *find_tool(dstream_t *s, const char *id) {
@@ -710,8 +735,15 @@ static void handle_response(dstream_t *s, const json_t *msg) {
         bool fresh = s->b.cur_kind != 2;
         aib_thinking_delta(&s->b, th->u.str.s, th->u.str.len);
         if (fresh) json_set_bool(json_at(json_get(s->b.msg, "content"), (size_t)s->b.cur_index), "summary", false);
-        const char *sig = json_get_str(msg, "deltaSignature");
-        if (sig && *sig) aib_set_thinking_signature(&s->b, sig);
+    }
+    /* the turn's thought signature streams as `delta_signature` pieces, often on frames without thinking (Gemini signs
+     * replies that have no visible thinking), with its issuer in `delta_signature_type` */
+    const char *sig = json_get_str(msg, "deltaSignature");
+    if (sig && *sig) sb_append(&s->signature, sig);
+    const char *sigt = json_get_str(msg, "deltaSignatureType");
+    if (sigt && *sigt) {
+        free(s->signature_type);
+        s->signature_type = xstrdup(sigt);
     }
     json_t *tx = json_get(msg, "deltaText");
     if (json_is_str(tx) && tx->u.str.len) {
@@ -1027,6 +1059,21 @@ json_t *provider_devin_stream(const ai_model_t *m, const ai_context_t *ctx, cons
         free(e);
     } else {
         aib_end_block(&b);
+        if (s.signature.len) {
+            json_t *env = json_obj();
+            json_set(env, "signature", json_strn(s.signature.s, s.signature.len));
+            json_set_str(env, "type", s.signature_type ? s.signature_type : "");
+            json_set_str(env, "modelUid", json_get_str(request, "chatModelUid") ? json_get_str(request, "chatModelUid") : "");
+            char *ts = json_dump(env, 0);
+            json_free(env);
+            json_t *c = json_get(b.msg, "content"), *blk, *first = NULL;
+            json_arr_foreach(c, k, blk) {
+                if (!first && str_eq(json_get_str(blk, "type"), "thinking")) first = blk;
+            }
+            if (first) json_set_str(first, "thinkingSignature", ts);
+            else aib_signed_empty_thinking(&b, ts);
+            free(ts);
+        }
         /* final argument parse for every streamed call (toolcall_end) */
         for (size_t i = 0; i < s.tools.n; i++) {
             json_t *c = json_get(b.msg, "content"), *blk;
@@ -1069,6 +1116,8 @@ out:
     free(s.error);
     free(s.trailer_code);
     free(s.trailer_msg);
+    sb_free(&s.signature);
+    free(s.signature_type);
     for (size_t i = 0; i < s.tools.n; i++) {
         free(s.tools.v[i].id);
         sb_free(&s.tools.v[i].json);
