@@ -1878,6 +1878,43 @@ static int64_t context_overrun(const ai_model_t *m, const json_t *sys, const jso
     return tokens > budget ? tokens : 0;
 }
 
+/* compaction.handoffTimeoutSeconds: a wall-clock limit on one handoff generation. The request watches a private flag
+ * that mirrors the caller's cancel and is also raised when the deadline passes; a fired deadline is a failure, not a
+ * cancel, so automatic maintenance moves on to its next method (omp 74d0c63d35). */
+typedef struct {
+    volatile sig_atomic_t flag;
+    volatile sig_atomic_t *source;
+    int64_t deadline_ms;
+    bool done, fired;
+    pthread_mutex_t mu;
+    pthread_cond_t cv;
+    pthread_t th;
+} handoff_deadline_t;
+
+static void *handoff_deadline_main(void *arg) {
+    handoff_deadline_t *d = arg;
+    pthread_mutex_lock(&d->mu);
+    while (!d->done) {
+        if (d->source && *d->source) d->flag = 1;
+        if (now_ms() >= d->deadline_ms) {
+            d->fired = true;
+            d->flag = 1;
+        }
+        if (d->flag) break;
+        struct timespec ts;
+        clock_gettime(CLOCK_REALTIME, &ts);
+        ts.tv_nsec += 50 * 1000000L;
+        if (ts.tv_nsec >= 1000000000L) ts.tv_sec++, ts.tv_nsec -= 1000000000L;
+        pthread_cond_timedwait(&d->cv, &d->mu, &ts);
+    }
+    pthread_mutex_unlock(&d->mu);
+    return NULL;
+}
+
+static char *js_seconds(double v) {
+    return v == floor(v) && fabs(v) < 1e15 ? xasprintf("%lld", (long long)v) : xasprintf("%g", v);
+}
+
 /* SessionHandoff.generateDocument's request: owned text, NULL + *err on failure; NULL without *err for an empty
  * auto-triggered document */
 static char *handoff_exec(app_t *a, handoff_req_t *h, bool auto_triggered, char **err) {
@@ -1907,6 +1944,20 @@ static char *handoff_exec(app_t *a, handoff_req_t *h, bool auto_triggered, char 
     o.cancel = cancel_ptr(a);
     o.on_payload = NULL;
     o.cursor_exec = NULL;
+    /* bound the document like a summary: a local server without its own limit would stream forever, and hitting the
+     * cap ends with stopReason "length", rejected below (omp 74d0c63d35) */
+    o.max_tokens = MAX_SUMMARY_TOKENS;
+    double timeout_s = settings_num("compaction.handoffTimeoutSeconds", 0);
+    handoff_deadline_t dl = {0};
+    bool timed = timeout_s > 0 && isfinite(timeout_s);
+    if (timed) {
+        dl.source = cancel_ptr(a);
+        dl.deadline_ms = now_ms() + (int64_t)(timeout_s * 1000);
+        pthread_mutex_init(&dl.mu, NULL);
+        pthread_cond_init(&dl.cv, NULL);
+        if (pthread_create(&dl.th, NULL, handoff_deadline_main, &dl) == 0) o.cancel = &dl.flag;
+        else timed = false;
+    }
     json_t *none = json_str("none"), *autoc = json_str("auto");
     o.tool_choice = none;
     json_t *r = ai_complete(model, &c, &o);
@@ -1920,9 +1971,26 @@ static char *handoff_exec(app_t *a, handoff_req_t *h, bool auto_triggered, char 
         note(a, "compaction:handoff", r);
     }
     json_free(none), json_free(autoc);
+    bool timed_out = false;
+    if (timed) {
+        pthread_mutex_lock(&dl.mu);
+        dl.done = true;
+        pthread_cond_broadcast(&dl.cv);
+        pthread_mutex_unlock(&dl.mu);
+        pthread_join(dl.th, NULL);
+        timed_out = dl.fired && !cancelled(a);
+        pthread_mutex_destroy(&dl.mu);
+        pthread_cond_destroy(&dl.cv);
+    }
     char *text = NULL;
     const char *stop = json_get_str(r, "stopReason");
-    if (str_eq(stop, "aborted") || cancelled(a)) *err = xstrdup("Handoff cancelled");
+    if (cancelled(a)) *err = xstrdup("Handoff cancelled");
+    else if (timed_out) {
+        /* an aborted stream returns its partial text; never validate or commit it */
+        char *secs = js_seconds(timeout_s);
+        *err = xasprintf("Handoff timed out after %ss (compaction.handoffTimeoutSeconds)", secs);
+        free(secs);
+    } else if (str_eq(stop, "aborted")) *err = xstrdup("Handoff cancelled");
     else if (str_eq(stop, "error") || !r) {
         em = json_get_str(r, "errorMessage");
         *err = xasprintf("Handoff generation failed: %s", em && *em ? em : "Unknown error");

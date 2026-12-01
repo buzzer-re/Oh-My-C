@@ -248,7 +248,6 @@ tui.codeFrame	inert	added in omp v19.3-19.4, not ported yet (stream c)
 tui.showLinkUrl	inert	added in omp v19.3-19.4, not ported yet (stream c)
 display.toolActivity	inert	added in omp v19.3-19.4, replaces display.hideToolActivity, not ported yet (stream c)
 startup.modelScopeNotice	inert	added in omp v19.3-19.4, not ported yet (stream e)
-compaction.handoffTimeoutSeconds	inert	added in omp v19.3-19.4, not ported yet (stream d)
 tier.devin	inert	added in omp v19.3-19.4, not ported yet (stream a)
 act.enabled	inert	added in omp v19.3-19.4 (browser tab.act / computer-use win.act): browser and computer tools are out of scope
 find.timeoutMs	inert	added in omp v19.3-19.4, not ported yet (stream b)
