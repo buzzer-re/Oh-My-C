@@ -186,6 +186,9 @@ int tui_screen_rows_above_dock(const tui_t *t);
  * is written to the normal screen unless `exit_transcript` is off */
 void tui_set_fullscreen(tui_t *t, bool on, bool scrollbar, bool exit_transcript);
 bool tui_fullscreen(const tui_t *t);
+/* host.ts `clear`: the first inline frame erases the screen and scrollback in its own write (\e[H\e[2J\e[3J) and paints
+ * from the top row; a fullscreen session (alternate screen) never clears */
+void tui_set_clear_on_start(tui_t *t, bool on);
 /* the width the transcript lays out at: fullscreen reserves the scrollbar's column */
 int tui_main_width(const tui_t *t, int width);
 /* Scroll the fullscreen window by `n` pages / half pages / lines (negative: up), to the top or to the end (following

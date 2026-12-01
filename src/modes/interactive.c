@@ -4217,6 +4217,8 @@ int run_interactive_mode(app_t *a, const char *initial) {
     }
     tui_container_t *root = tui_root(u.tui);
     ui_apply_screen_mode(&u); /* tui.screen (fullscreen) and the mouse capture it and tui.mouse need */
+    /* main.ts clearInitialTerminalHistory: an inline session starts on an erased display, resumed ones too */
+    tui_set_clear_on_start(u.tui, true);
     tui_sym_set_preset(settings_str("symbolPreset", "unicode"));
     tui_sym_set_context_icon(settings_str("statusLine.contextIcon", "auto"));
     /* the session's config warnings head the header (interactive-mode.ts #buildConfigWarningComponents):

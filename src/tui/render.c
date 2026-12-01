@@ -181,6 +181,7 @@ struct tui {
         void (*copy)(void *ud, const char *text);
         void *copy_ud;
     } fs;
+    bool clear_first; /* the first inline frame erases the screen and scrollback (omp clearInitialTerminalHistory) */
     bool at_bottom;   /* a frame of this display at this size reached the screen's last row */
     bool keep_dock;   /* the pending full render is a replay that keeps a bottom dock (omp preserveDock) */
     bool have_frame;
@@ -1362,6 +1363,10 @@ void tui_set_fullscreen(tui_t *t, bool on, bool scrollbar, bool exit_transcript)
 
 bool tui_fullscreen(const tui_t *t) { return t && t->fs.on; }
 
+void tui_set_clear_on_start(tui_t *t, bool on) {
+    if (t) t->clear_first = on;
+}
+
 int tui_main_width(const tui_t *t, int width) { return t && t->fs.on && t->fs.scrollbar && width > 1 ? width - 1 : width; }
 
 bool tui_fullscreen_scroll(tui_t *t, int kind, int n) {
@@ -1548,8 +1553,12 @@ static void do_render(tui_t *t) {
     bool full = t->full_pending;
     t->full_pending = false;
     if (!t->have_frame) {
-        dbg_note(t, "first", 0, NULL, NULL);
-        full_render(t, &lines, &cp, width, height, false);
+        /* resetDisplay before the first frame: CLEAR_ALL in the same write, so the session never shows below what the
+         * terminal held */
+        bool clear = t->clear_first && !t->alt;
+        if (clear) t->clear_first = false;
+        dbg_note(t, clear ? "first:clear" : "first", 0, NULL, NULL);
+        full_render(t, &lines, &cp, width, height, clear);
         return;
     }
     if (full && t->alt) {
