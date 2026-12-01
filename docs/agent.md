@@ -738,8 +738,9 @@ tools are exclusive and mountable as bash tool commands.
 - **Jobs** (`tools/jobs.c`, port of `async/` AsyncJobManager): async bash (`async: true`), bash
   auto-backgrounded after `bash.autoBackground.*` thresholds, task jobs, and service watchers.
   Settled results go to the owning agent as an `async-result` follow-up, or wake an idle session
-  through `app_t.wake`. The `wait` tool and `/jobs` inspect them. Print mode is single-shot: its teardown
-  cancels the run's background jobs, unless `async.printWake` / `--wait-async` keeps it running until no job or result
-  is pending (each result wakes another turn; `--max-time` ends the wait with an error).
+  through `app_t.wake`. The `wait` tool and `/jobs` inspect them. Print mode keeps running while the run's
+  background jobs are active (`async.printWake`, on by default; `--wait-async` forces it) until no job or result is
+  pending (each result wakes another turn; `--max-time` ends the wait with an error). With it off, the teardown cancels
+  the jobs and long bash calls are not auto-backgrounded.
 - **Services** (`tools/services.c`, port of `launch/`): named long-lived processes under a detached
   supervisor with log/port readiness checks, controlled through `proc://`.

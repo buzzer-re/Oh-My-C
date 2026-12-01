@@ -164,8 +164,8 @@ notice stays off text mode, as in omp. Notices carry omp's source tag through `a
 `{"type":"session","id",...,"cwd","model"}`, then every agent event in omp's shape
 (`agent_start`, `message_update`, `tool_execution_start`, ..., `agent_end`). Hidden follow-ups
 (async job results, goal continuations) run before exit. Background jobs still running at the end are
-cancelled (a spawned `task` subagent too), unless `async.printWake` / `--wait-async` waits for them, waking the
-session with each result, without a time limit but `--max-time` (`Error: --max-time reached before the run ended; any
+waited for (`async.printWake`, on by default; `--wait-async` overrides it off), waking the session with each result
+(with it off they are cancelled, a spawned `task` subagent too, and long bash calls stay in the foreground), without a time limit but `--max-time` (`Error: --max-time reached before the run ended; any
 running jobs were cancelled.`, exit 1).
 SIGTERM, SIGHUP and SIGINT go through `coding/postmortem.c` (omp `postmortem.ts`): every live session records its
 `session_exit`, the turn stops (labelled interrupted for SIGTERM / SIGHUP, so `--restore` goes on with it), and after the
