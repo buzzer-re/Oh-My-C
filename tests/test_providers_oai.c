@@ -1010,7 +1010,8 @@ static void test_responses_stream(void) {
         "data: {\"type\":\"response.function_call_arguments.done\",\"item_id\":\"fc_1\",\"output_index\":2,\"arguments\":\"{\\\"path\\\":\\\"a.c\\\"}\"}\n\n"
         "data: {\"type\":\"response.output_item.done\",\"output_index\":2,\"item\":{\"type\":\"function_call\",\"id\":\"fc_1\",\"call_id\":\"call_1\",\"name\":\"read\",\"arguments\":\"{\\\"path\\\":\\\"a.c\\\"}\"}}\n\n"
         "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"status\":\"completed\",\"usage\":{\"input_tokens\":500,"
-        "\"input_tokens_details\":{\"cached_tokens\":200},\"output_tokens\":50,\"output_tokens_details\":{\"reasoning_tokens\":30},\"total_tokens\":550}}}\n\n";
+        "\"input_tokens_details\":{\"cached_tokens\":200},\"output_tokens\":50,\"output_tokens_details\":{\"reasoning_tokens\":30},\"total_tokens\":550},"
+        "\"input_transformations\":[{\"type\":\"item_removed\",\"reason\":\"prefix_mismatch\",\"item_id\":\"rs_0\"},7]}}\n\n";
     size_t chunks[] = {3, 4096};
     for (int ci = 0; ci < 2; ci++) {
         evlog_t l = {0};
@@ -1038,6 +1039,10 @@ static void test_responses_stream(void) {
         CHECK(json_get_int(u, "cacheRead", -1) == 200);
         CHECK(json_get_int(u, "output", -1) == 50);
         CHECK(json_get_int(u, "reasoningTokens", -1) == 30);
+        /* recordResponsesInputTransformations (omp bbed360d38): typed entries only */
+        char *itr = json_dump(json_get(msg, "inputTransformations"), 0);
+        CHECK_STR(itr, "[{\"type\":\"item_removed\",\"reason\":\"prefix_mismatch\",\"item_id\":\"rs_0\"}]");
+        free(itr);
         CHECK(l.counts[AI_EV_THINKING_END] == 1 && l.counts[AI_EV_TEXT_END] == 1 && l.counts[AI_EV_TOOLCALL_END] == 1);
         CHECK(l.counts[AI_EV_DONE] == 1);
         CHECK_STR(sb_cstr(&l.text), "Hi there!");

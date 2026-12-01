@@ -1508,6 +1508,22 @@ static void handle_terminal(oair_stream_t *s, const json_t *resp) {
     finalize_pending_calls(s);
     if (json_get_str(resp, "id")) aib_set(&s->b, "responseId", json_str(json_get_str(resp, "id")));
     apply_usage(s, json_get_obj(resp, "usage"));
+    /* recordResponsesInputTransformations: input rewrites the API applied (GPT-6.2+ removes reasoning items after an
+     * edited or inserted prefix, reason `prefix_mismatch`) */
+    json_t *tr = json_get_arr(resp, "input_transformations"), *e, *keep = NULL;
+    size_t removed = 0;
+    json_arr_foreach(tr, ti, e) {
+        if (!json_is_obj(e) || !json_is_str(json_get(e, "type"))) continue;
+        if (!keep) keep = json_arr();
+        json_push(keep, json_clone(e));
+        removed += str_eq(json_get_str(e, "reason"), "prefix_mismatch");
+    }
+    if (keep) {
+        aib_set(&s->b, "inputTransformations", keep);
+        if (removed)
+            LOGW("%s: API removed reasoning items after conversation prefix changed (model=%s count=%zu)", s->m->provider, s->m->id,
+                 removed);
+    }
     const char *stop = "stop";
     if (str_eq(status, "incomplete")) stop = "length";
     else if (str_eq(status, "failed") || str_eq(status, "cancelled")) stop = "error";
