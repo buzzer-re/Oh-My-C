@@ -1030,26 +1030,33 @@ json_t *usage_claude_consume_reset(const char *token, const char *org_in, const 
 #undef FAIL
 }
 
-/* claudeProfilePlan: "Max 5x" / "Max 20x" from organization.rate_limit_tier, else the organization type (Max, Pro, Team,
- * Enterprise); NULL when the profile names no recognised plan. Owned. */
+/* claudeProfilePlan: the organization type (Max, Pro, Team, Enterprise) followed by the rate-limit tier's multiplier
+ * when it has one ("Max 5x", "Max 20x", and "Team 5x" for a Team premium seat, which shares the Max tier); a multiplier
+ * with an unrecognised organization type reads as Max. NULL when the profile names no recognised plan. Owned. */
 char *claude_profile_plan(const json_t *profile) {
     json_t *org = json_get_obj(profile, "organization");
     if (!org) return NULL;
     const char *tier = json_get_str(org, "rate_limit_tier");
+    char mult[32] = "";
     for (const char *q = tier; q && (q = str_istr(q, "max_")); q++) {
         const char *d = q + 4;
         size_t n = 0;
         while (isdigit((unsigned char)d[n])) n++;
-        if (n && (d[n] == 'x' || d[n] == 'X')) return xasprintf("Max %.*sx", (int)n, d);
+        if (n && n < sizeof mult - 1 && (d[n] == 'x' || d[n] == 'X')) {
+            snprintf(mult, sizeof mult, "%.*sx", (int)n, d);
+            break;
+        }
     }
     char *type = json_get_str(org, "organization_type") ? str_lower(json_get_str(org, "organization_type")) : NULL;
     static const char *const plans[][2] = {{"claude_max", "Max"}, {"claude_pro", "Pro"}, {"claude_team", "Team"},
                                            {"claude_enterprise", "Enterprise"}};
-    char *out = NULL;
-    for (size_t i = 0; type && i < ARRAY_LEN(plans) && !out; i++)
-        if (!strcmp(type, plans[i][0])) out = xstrdup(plans[i][1]);
+    const char *plan = NULL;
+    for (size_t i = 0; type && i < ARRAY_LEN(plans) && !plan; i++)
+        if (!strcmp(type, plans[i][0])) plan = plans[i][1];
     free(type);
-    return out;
+    if (!plan && *mult) plan = "Max";
+    if (!plan) return NULL;
+    return *mult ? xasprintf("%s %s", plan, mult) : xstrdup(plan);
 }
 
 static json_t *claude_fetch(const usage_params_t *p, bool *rejected) {

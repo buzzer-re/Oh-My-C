@@ -236,7 +236,28 @@ static void test_active_account(void) {
         json_free(org_only);
 }
 
+/* claudeProfilePlan: the organization type picks the plan, the tier adds the multiplier (omp 2103fa779d, 608867f8f5) */
+static void test_claude_plan(void) {
+    static const struct {
+        const char *profile, *want;
+    } cases[] = {
+        {"{\"organization\":{\"organization_type\":\"claude_team\",\"rate_limit_tier\":\"default_claude_max_5x\"}}", "Team 5x"},
+        {"{\"organization\":{\"organization_type\":\"claude_max\",\"rate_limit_tier\":\"default_claude_max_20x\"}}", "Max 20x"},
+        {"{\"organization\":{\"organization_type\":\"constructor\",\"rate_limit_tier\":\"default_claude_max_5x\"}}", "Max 5x"},
+        {"{\"organization\":{\"organization_type\":\"claude_pro\"}}", "Pro"},
+        {"{\"organization\":{\"organization_type\":\"other\"}}", NULL},
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        json_t *p = json_parse_str(cases[i].profile);
+        char *got = claude_profile_plan(p);
+        CHECK(cases[i].want ? got && !strcmp(got, cases[i].want) : !got, "claude plan %zu: %s", i, got ? got : "(null)");
+        free(got);
+        json_free(p);
+    }
+}
+
 int main(void) {
+    test_claude_plan();
     test_active_account();
     test_formatters();
     test_fractions();
