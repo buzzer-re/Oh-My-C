@@ -244,9 +244,17 @@ const char *anthropic_claude_code_version(void) {
     return adopted ? g_version_buf : DEFAULT_CLAUDE_CODE_VERSION;
 }
 
+/* RELEASE_VERSION /^\d+\.\d+\.\d+$/ only: v-prefixed, prerelease and malformed versions are no release */
 static bool parse_semver(const char *s, int v[3]) {
-    char tail;
-    return s && sscanf(s, "%d.%d.%d%c", &v[0], &v[1], &v[2], &tail) == 3;
+    if (!s) return false;
+    for (int k = 0; k < 3; k++) {
+        if (!isdigit((unsigned char)*s)) return false;
+        long n = 0;
+        while (isdigit((unsigned char)*s)) n = n * 10 + (*s++ - '0'), n = n > 1000000000 ? 1000000000 : n;
+        v[k] = (int)n;
+        if (k < 2 && *s++ != '.') return false;
+    }
+    return *s == '\0';
 }
 
 static int semver_cmp(const int a[3], const int b[3]) {
