@@ -26,7 +26,6 @@
 /* ---------- constants (diagnostics.ts / client.ts) ---------- */
 
 #define SINGLE_DIAGNOSTICS_WAIT_TIMEOUT_MS 3000
-#define BATCH_DIAGNOSTICS_WAIT_TIMEOUT_MS 400
 #define DIAGNOSTICS_POLL_MS 100
 #define BUILD_STATUS_POLL_MS 20
 #define DIAGNOSTICS_SETTLE_MS 250
@@ -3503,7 +3502,19 @@ static void do_diagnostics(call_t *k) {
         strvec_push_own(&results, xasprintf("%s Pattern matched more than %d files; showing first %d. Narrow the glob or use "
                                             "workspace diagnostics.",
                                             sym("status.warning", "!"), MAX_GLOB_DIAGNOSTIC_TARGETS, MAX_GLOB_DIAGNOSTIC_TARGETS));
+    /* a multi-target batch keeps the reports it has at the deadline and names the targets left unverified; a caller abort
+     * still aborts (omp 95c6114ef8) */
+#define DEADLINE_ONLY() (detailed && budget_expired(&k->bg) && !(k->bg.cancel && *k->bg.cancel))
     for (size_t t = 0; t < targets.n; t++) {
+        if (DEADLINE_ONLY()) {
+            strvec_t rest = {0};
+            for (size_t q = t; q < targets.n; q++) strvec_push(&rest, targets.v[q]);
+            char *j = strvec_join(&rest, ", ");
+            strvec_push_own(&results, xasprintf("%s Deadline reached; unverified: %s", sym("status.warning", "!"), j));
+            free(j);
+            strvec_free(&rest);
+            break;
+        }
         if (deadline_hit(k, NULL)) goto done;
         char *resolved = resolve_to_cwd(targets.v[t], cwd);
         names_t servers = {0};
@@ -3537,6 +3548,10 @@ static void do_diagnostics(call_t *k) {
             lsp_client_t *c = get_client(m, sn, &k->bg, &err);
             if (!c) {
                 free(err);
+                if (DEADLINE_ONLY()) {
+                    for (size_t q = s; q < servers.n; q++) strvec_push(&unreported, servers.v[q]);
+                    break;
+                }
                 if (deadline_hit(k, sn)) {
                     stop = true;
                     break;
@@ -3563,12 +3578,19 @@ static void do_diagnostics(call_t *k) {
             }
             int64_t expected = open_version(c, resolved);
             bool pa = project_aware(sn, c->cfg);
-            int64_t cap = detailed ? BATCH_DIAGNOSTICS_WAIT_TIMEOUT_MS : pa ? k->wait_ms : SINGLE_DIAGNOSTICS_WAIT_TIMEOUT_MS;
+            /* each file waits as long as a single-file query does, bounded by the call's deadline (omp a882488c74) */
+            int64_t cap = pa ? k->wait_ms : SINGLE_DIAGNOSTICS_WAIT_TIMEOUT_MS;
             int64_t tmo = MIN(cap, k->timeout_sec * 1000);
             json_t *items;
             char *pfail = NULL;
             if (rebuild_since >= 0 && expected >= 0) items = wait_for_rebuilt_diagnostics(c, uri, expected, rebuild_since, tmo, &k->bg);
             else items = wait_for_diagnostics(c, uri, tmo, &k->bg, min_version, expected, pa, &pfail);
+            if (DEADLINE_ONLY()) {
+                json_free(items);
+                free(pfail);
+                for (size_t q = s; q < servers.n; q++) strvec_push(&unreported, servers.v[q]);
+                break;
+            }
             if (deadline_hit(k, sn)) {
                 json_free(items);
                 free(pfail);
@@ -3609,7 +3631,7 @@ static void do_diagnostics(call_t *k) {
         if (unreported.n) {
             char *names_s = strvec_join(&unreported, ", ");
             strvec_push_own(&notes, xasprintf("%s %s: no diagnostics report yet from %s; %s", sym("status.warning", "!"), rel, names_s,
-                                              detailed ? "query the file alone for a longer wait" : "retry once it finishes analyzing"));
+                                              "retry once it finishes analyzing"));
             free(names_s);
         }
         if (failed.n && (succeeded > 0 || unreported.n)) {
@@ -3669,6 +3691,7 @@ static void do_diagnostics(call_t *k) {
         free(text);
     }
 done:
+#undef DEADLINE_ONLY
     strvec_free(&results);
     strvec_free(&all_servers);
     strvec_free(&targets);
