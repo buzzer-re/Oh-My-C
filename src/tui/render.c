@@ -1230,7 +1230,10 @@ static void fs_paint(tui_t *t, strvec_t *lines, int width, int height) {
     int nn = (int)lines->n;
     int dock = t->dock >= 0 && t->dock <= nn ? t->dock : nn;
     int dock_h = nn - dock, skip = 0;
-    if (dock_h > height) skip = dock_h - height, dock_h = height; /* a dock taller than the screen keeps its bottom */
+    /* inline dock painters include breathing room between the transcript and the controls: on the fixed screen the
+     * leading blank rows go back to the transcript */
+    while (dock_h > 0 && !*lines->v[dock + skip]) skip++, dock_h--;
+    if (dock_h > height) skip += dock_h - height, dock_h = height; /* a dock taller than the screen keeps its bottom */
     t->dock_rows = dock_h;
     int room = MAX(0, height - dock_h), total = dock;
     bool lane = width > 1 && t->fs.scrollbar;
