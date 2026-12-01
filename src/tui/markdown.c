@@ -1306,7 +1306,8 @@ typedef struct {
 
 typedef VEC(tok_t) toks_t;
 
-/* one rendered row; literal rows (code bodies with code_indent 0) skip margins and quote borders */
+/* one rendered row; literal rows (code bodies and their ``` fence rows with code_indent 0, omp a3118ba78e) skip
+ * margins and quote borders, so copying the whole block yields its markdown */
 typedef struct {
     char *text;
     bool literal;
@@ -1928,9 +1929,9 @@ static void render_list_item(const lines_t *IL, int depth, int width, int conten
             break;
         }
         case T_CODE:
-            rows_push(out, code_border(t->lang, c), false);
+            rows_push(out, code_border(t->lang, c), c->o->code_indent == 0);
             code_rows(IL, t, c, out);
-            rows_push(out, code_border("", c), false);
+            rows_push(out, code_border("", c), c->o->code_indent == 0);
             break;
         case T_TABLE: render_table(IL, t->from, t->to, content_width, k + 1 < T.n ? T.v[k + 1].t : T_NONE, c, out); break;
         case T_HEADING: rows_push(out, heading_str(IL, t, c), false); break;
@@ -2460,9 +2461,9 @@ static void render_tokens(const lines_t *L, const toks_t *T, int width, const md
             break;
         }
         case T_CODE:
-            rows_push(out, code_border(t->lang, c), false);
+            rows_push(out, code_border(t->lang, c), c->o->code_indent == 0);
             code_rows(L, t, c, out);
-            rows_push(out, code_border("", c), false);
+            rows_push(out, code_border("", c), c->o->code_indent == 0);
             if (gap) rows_push(out, xstrdup(""), false);
             break;
         case T_LIST: {
