@@ -238,7 +238,7 @@ task.crossInstance	inert	no cross-instance agent:// peers yet (added in omp v19.
 tools.commands	wired	src/tools/tools_common.c tools_finalize: mounts discoverable tools as bash tool commands while bash is on (toolcmd.c)
 auth.encrypt	inert	added in omp v19.3-19.4, not ported yet (stream a)
 git.childRepoDiscovery	inert	added in omp v19.3-19.4, not ported yet (stream d)
-composer.providerIcon	inert	added in omp v19.3-19.4, not ported yet (stream c)
+composer.providerIcon	oos	the native (Tern) composer bar only
 tui.screen	partial	src/modes/interactive.c ui_apply_screen_mode -> src/tui/render.c fullscreen path (window, scrollbar, keys, wheel); no selection or search
 tui.copyOnSelect	inert	fullscreen text selection is not ported (stream c)
 tui.wheelLines	wired	src/modes/interactive.c wheel_lines (TranscriptWheel)
