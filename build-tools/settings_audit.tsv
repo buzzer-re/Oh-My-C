@@ -236,7 +236,7 @@ mcp.builtinTransforms	inert	its only transform (drop Codex's node_repl) applies 
 pty.notify	inert	no pty input notification yet (added in omp v19.0-19.1)
 task.crossInstance	inert	no cross-instance agent:// peers yet (added in omp v19.0-19.1)
 tools.commands	wired	src/tools/tools_common.c tools_finalize: mounts discoverable tools as bash tool commands while bash is on (toolcmd.c)
-auth.encrypt	inert	added in omp v19.3-19.4, not ported yet (stream a)
+auth.encrypt	inert	no credential encryption: omc keeps auth.json (omp encrypts agent.db rows with an OS-vault key)
 git.childRepoDiscovery	inert	added in omp v19.3-19.4, not ported yet (stream d)
 composer.providerIcon	inert	added in omp v19.3-19.4, not ported yet (stream c)
 tui.screen	inert	added in omp v19.3-19.4, not ported yet (stream c)
@@ -251,7 +251,7 @@ display.toolActivity	inert	added in omp v19.3-19.4, replaces display.hideToolAct
 startup.modelScopeNotice	inert	added in omp v19.3-19.4, not ported yet (stream e)
 compaction.handoffTimeoutSeconds	inert	added in omp v19.3-19.4, not ported yet (stream d)
 compaction.summaryMaxTokens	inert	added in omp v19.3-19.4, not ported yet (stream d)
-tier.devin	inert	added in omp v19.3-19.4, not ported yet (stream a)
+tier.devin	inert	no Devin fast lanes (priorityLane comes from Devin model discovery, which omc lacks)
 act.enabled	inert	added in omp v19.3-19.4 (browser tab.act / computer-use win.act): browser and computer tools are out of scope
 find.timeoutMs	inert	added in omp v19.3-19.4, not ported yet (stream b)
 images.questionRouting	inert	added in omp v19.3-19.4, not ported yet (stream d)
