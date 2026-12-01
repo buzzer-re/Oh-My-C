@@ -441,6 +441,20 @@ static void test_tool_activity(ui_t *u) {
     settings_set_global("display.toolActivity", NULL);
 }
 
+/* a recovered retry's note names why the attempt failed and what recovered it (omp adbbbd1ece) */
+static void test_recovered_note(ui_t *u) {
+    u->chat = ui_transcript_new(false);
+    msgview_t *e1 = mv_new(MV_ASSISTANT), *e2 = mv_new(MV_ASSISTANT), *ok = mv_new(MV_ASSISTANT);
+    e1->msg = json_parse_str("{\"role\":\"assistant\",\"content\":[],\"stopReason\":\"error\",\"errorMessage\":\"503\\tservice busy\"}");
+    e2->msg = json_parse_str("{\"role\":\"assistant\",\"content\":[],\"stopReason\":\"error\",\"errorMessage\":\"429 rate limited\"}");
+    ok->msg = json_parse_str("{\"role\":\"assistant\",\"content\":[],\"stopReason\":\"stop\",\"provider\":\"mock\",\"model\":\"mock-2\"}");
+    add_view(u, e1), add_view(u, e2), add_view(u, ok);
+    ui_retry_recovered(u, "error; retried\nswitched model; retried");
+    CHECK(e1->retry_note && !strcmp(e1->retry_note, "503 service busy \xe2\x80\x94 error; retried"), "note: %s", e1->retry_note);
+    CHECK(e2->retry_note && !strcmp(e2->retry_note, "429 rate limited \xe2\x80\x94 recovered on mock/mock-2"), "model note: %s",
+          e2->retry_note);
+}
+
 int main(void) {
     char *dir = fs_mktempdir("omc-chrome");
     setenv("OMC_CODING_AGENT_DIR", dir, 1);
@@ -459,6 +473,7 @@ int main(void) {
     test_goal_card(u);
     test_model_segment(u);
     test_tool_activity(u);
+    test_recovered_note(u);
     fs_rm_rf(dir);
     free(dir);
     if (failures) {

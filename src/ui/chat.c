@@ -12,6 +12,7 @@
 #include "tui/termcaps.h"
 #include "ui/signals.h"
 #include "ui/tools/tc.h"
+#include "tools/outsink.h"
 #include "ui/usage.h"
 
 #include "config/settings.h"
@@ -1370,6 +1371,68 @@ void ui_retry_restore_hidden(ui_t *u) {
     u->retry_hidden.n = 0;
 }
 
+/* flattenLine: whitespace runs as one space, trimmed */
+static char *flatten_line(const char *s) {
+    sb_t b = SB_INIT;
+    bool sp = false;
+    for (const char *p = s ? s : ""; *p; p++) {
+        if (isspace((unsigned char)*p)) sp = b.len > 0;
+        else {
+            if (sp) sb_putc(&b, ' ');
+            sp = false;
+            sb_putc(&b, *p);
+        }
+    }
+    return sb_detach(&b);
+}
+
+static char *sanitized_line(const char *s) {
+    size_t n = 0;
+    char *c = out_sanitize(s ? s : "", strlen(s ? s : ""), &n);
+    char *r = flatten_line(c);
+    free(c);
+    return r;
+}
+
+/* resolveAssistantErrorPresentation compact-recovered (omp adbbbd1ece): why the attempt failed, then what recovered
+ * it: `<reason> — recovered on <provider>/<model>` after a model switch, else `<reason> — <saved note>`; the reason
+ * is the failed message's error (home shortened), at most 40 cells or what the outcome leaves of 80 */
+static char *recovered_note(const char *note, const char *error_message, const char *model) {
+    char *saved = sanitized_line(note);
+    char *outcome;
+    if (model) {
+        char *t = xasprintf("recovered on %s", model);
+        outcome = sanitized_line(t);
+        free(t);
+    } else outcome = xstrdup(*saved ? saved : "retried");
+    char *error = xstrdup("");
+    if (error_message && *error_message) {
+        size_t n = 0;
+        char *le = str_replace(error_message, "\r\n", "\n");
+        for (char *q = le; *q; q++)
+            if (*q == '\r') *q = ' ';
+        char *sz = out_sanitize(le, strlen(le), &n), *sh = tc_shorten_embedded_paths(sz), *tb = tc_replace_tabs(sh);
+        free(error);
+        error = str_trim(tb);
+        free(le), free(sz), free(sh), free(tb);
+    }
+    const char *detail = *error ? error : model ? saved : "";
+    const char *sep = " \xe2\x80\x94 ";
+    int remaining = 80 - tui_visible_width(outcome) - tui_visible_width(sep);
+    int reason_w = remaining > 0 ? MIN(remaining, 40) : 40;
+    char *reason = NULL;
+    if (*detail && strcmp(detail, outcome)) {
+        char *f = flatten_line(detail);
+        reason = tui_truncate_to_width(f, reason_w, NULL);
+        free(f);
+    }
+    char *joined = reason ? xasprintf("%s%s%s", reason, sep, outcome) : xstrdup(outcome);
+    char *f = flatten_line(joined);
+    char *text = tui_truncate_to_width(f, 80, NULL);
+    free(f), free(joined), free(reason), free(error), free(outcome), free(saved);
+    return text;
+}
+
 /* auto_retry_end success: the failed attempts of this run (newest last) take the recovery notes
  * ("\n"-separated, oldest first) and the pinned error banner goes away */
 void ui_retry_recovered(ui_t *u, const char *notes) {
@@ -1383,18 +1446,25 @@ void ui_retry_recovered(ui_t *u, const char *notes) {
         s = nl ? nl + 1 : NULL;
     }
     size_t k = v.n;
+    char *winner = NULL; /* supersededBy: the message that recovered the run */
     for (size_t i = u->chat->children.n; i-- > 0 && k > 0;) {
         tui_component_t *c = u->chat->children.v[i];
         if (c->vt != &MV_VT) continue;
         msgview_t *mv = (msgview_t *)c;
         if (mv->kind == MV_USER || mv->kind == MV_SKILL) break;
+        if (!winner && mv->kind == MV_ASSISTANT && !str_eq(json_get_str(mv->msg, "stopReason"), "error") &&
+            json_get_str(mv->msg, "provider") && json_get_str(mv->msg, "model"))
+            winner = xasprintf("%s/%s", json_get_str(mv->msg, "provider"), json_get_str(mv->msg, "model"));
         if (mv->kind != MV_ASSISTANT || mv->retry_note || !str_eq(json_get_str(mv->msg, "stopReason"), "error")) continue;
-        mv->retry_note = xstrdup(v.v[--k]);
+        const char *note = v.v[--k];
+        /* recovery "model": the note of a fallback switch */
+        mv->retry_note = recovered_note(note, json_get_str(mv->msg, "errorMessage"), strstr(note, "switched model") ? winner : NULL);
         mv->error_pinned = false;
         mv->dirty = true;
         if (u->pinned_error == mv) u->pinned_error = NULL;
     }
     strvec_free(&v);
+    free(winner);
     u->retry_hidden.n = 0;
     ui_error_banner_clear(u);
 }
