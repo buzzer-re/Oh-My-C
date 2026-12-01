@@ -2585,14 +2585,40 @@ static void on_message_delta(anthropic_sse_t *s, const json_t *ev) {
     apply_usage(s, json_get(ev, "usage"), false);
 }
 
-static char *stream_error_message(const char *data, size_t len) {
+/* ANTHROPIC_STREAM_ERROR_STATUS: a rate limit or an overload streamed in a 200 response's `error` frame is the same
+ * refusal as the HTTP 429 / 529 one, so the message carries that status (errorStatus: slow mode, turn recovery) */
+static int stream_error_status(const char *data, size_t len) {
+    json_t *j = json_parse(data, len, NULL);
+    const char *type = json_get_str(json_get_obj(j, "error"), "type");
+    int st = str_eq(type, "rate_limit_error") ? 429 : str_eq(type, "overloaded_error") ? 529 : 0;
+    json_free(j);
+    return st;
+}
+
+/* createAnthropicSseStreamError. `mid` marks a frame inside an open message envelope (after message_start, before the
+ * terminal frame): a frame the provider loop retries reads there as an envelope truncation, except a rate limit, which
+ * is the provider refusing the request (it stays the 429) */
+static char *stream_error_message(const char *data, size_t len, bool mid, int status) {
     json_t *j = json_parse(data, len, NULL);
     json_t *e = json_get_obj(j, "error");
     const char *type = e ? json_get_str(e, "type") : NULL;
+    const char *code = e ? json_get_str(e, "code") : NULL;
     const char *msg = e ? json_get_str(e, "message") : NULL;
     char *out;
     if (msg) out = type ? xasprintf("Anthropic stream error (%s): %s", type, msg) : xasprintf("Anthropic stream error: %s", msg);
     else out = len > 600 ? xasprintf("%.600s…", data) : xstrndup(data, len);
+    if (mid && status != 429 && ai_provider_retryable_error(out, status)) {
+        sb_t f = SB_INIT;
+        if (type) sb_appendf(&f, "type=%s", type);
+        if (code) sb_appendf(&f, "%scode=%s", f.len ? " " : "", code);
+        char *raw = xstrndup(data, len);
+        char *t = f.len ? xasprintf("error frame received before message_stop (%s): %s", f.s, msg ? msg : raw)
+                        : xasprintf("error frame received before message_stop: %s", msg ? msg : raw);
+        free(raw);
+        sb_free(&f);
+        free(out);
+        out = t;
+    }
     json_free(j);
     return out;
 }
@@ -2600,7 +2626,14 @@ static char *stream_error_message(const char *data, size_t len) {
 int anthropic_sse_event(void *ud, const char *event, const char *data, size_t len) {
     anthropic_sse_t *s = ud;
     if (str_eq(event, "error")) {
-        set_error(s, stream_error_message(data, len));
+        if (!s->error) {
+            int st = stream_error_status(data, len);
+            bool mid = s->saw_start && !s->saw_terminal;
+            char *m = stream_error_message(data, len, mid, st);
+            /* an envelope truncation is a cut wire, not the HTTP refusal */
+            s->error_status = strncmp(m, "error frame received", 20) ? st : 0;
+            set_error(s, m);
+        }
         return 2;
     }
     if (str_eq(event, "ping")) return 0;
@@ -2614,7 +2647,14 @@ int anthropic_sse_event(void *ud, const char *event, const char *data, size_t le
     int rc = 0;
     if (str_eq(type, "error")) {
         json_free(ev);
-        set_error(s, stream_error_message(data, len));
+        if (!s->error) {
+            int st = stream_error_status(data, len);
+            bool mid = s->saw_start && !s->saw_terminal;
+            char *m = stream_error_message(data, len, mid, st);
+            /* an envelope truncation is a cut wire, not the HTTP refusal */
+            s->error_status = strncmp(m, "error frame received", 20) ? st : 0;
+            set_error(s, m);
+        }
         return 2;
     }
     if (str_eq(type, "message_start")) {
@@ -2654,8 +2694,10 @@ json_t *anthropic_sse_finish(anthropic_sse_t *s, int rc, const char *err) {
             json_set(json_at(content_arr(s), (size_t)b->ci), "thinkingSignature", json_strn(b->sig.s, b->sig.len));
     }
     if (rc == -2) msg = aib_finish(&s->b, "aborted", err ? err : "Request was aborted");
-    else if (s->error) msg = aib_finish(&s->b, "error", s->error);
-    else if (rc < 0 || (rc > 2)) msg = aib_finish(&s->b, "error", err ? err : "request failed");
+    else if (s->error) {
+        msg = aib_finish(&s->b, "error", s->error);
+        if (s->error_status) json_set_int(msg, "errorStatus", s->error_status);
+    } else if (rc < 0 || (rc > 2)) msg = aib_finish(&s->b, "error", err ? err : "request failed");
     else if (!s->saw_start) msg = aib_finish(&s->b, "error", "Anthropic stream ended before message_start");
     else if (!s->saw_terminal) msg = aib_finish(&s->b, "error", "Anthropic stream ended before message_stop");
     else msg = aib_finish(&s->b, s->stop_reason, NULL);

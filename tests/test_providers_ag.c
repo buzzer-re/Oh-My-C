@@ -673,8 +673,23 @@ static void test_anthropic_sse_edges(void) {
                            &rc);
     CHECK_INT(rc, 2);
     CHECK_STR(json_get_str(msg, "stopReason"), "error");
-    CHECK_STR(json_get_str(msg, "errorMessage"), "Anthropic stream error (overloaded_error): Overloaded");
+    /* inside an open message a retryable frame is an envelope truncation */
+    CHECK_STR(json_get_str(msg, "errorMessage"), "error frame received before message_stop (type=overloaded_error): Overloaded");
+    CHECK(json_get(msg, "errorStatus") == NULL);
     CHECK_STR(P(msg, "content.0.text"), "partial");
+    json_free(msg);
+    /* a streamed rate limit is the 429 refusal, also inside an open message; an overload before output is the 529
+     * (omp d2805dfaee) */
+    msg = run_anth(&m, MSG_START TEXT_BLOCK("partial")
+                   "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\",\"message\":\"Slow down\"}}\n\n",
+                   &rc);
+    CHECK_STR(json_get_str(msg, "errorMessage"), "Anthropic stream error (rate_limit_error): Slow down");
+    CHECK_INT(json_get_int(msg, "errorStatus", 0), 429);
+    json_free(msg);
+    msg = run_anth(&m, "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}\n\n",
+                   &rc);
+    CHECK_STR(json_get_str(msg, "errorMessage"), "Anthropic stream error (overloaded_error): Overloaded");
+    CHECK_INT(json_get_int(msg, "errorStatus", 0), 529);
     json_free(msg);
     /* refusal with stop_details */
     msg = run_anth(&m, MSG_START
