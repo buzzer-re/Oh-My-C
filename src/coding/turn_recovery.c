@@ -105,7 +105,8 @@ static const struct {
      "connection|fetch failed|upstream.?connect|upstream.?request.?failed|reset before headers|socket hang up|timed? out|"
      "timeout|terminated|retry delay|stream stall|no error details in response|HTTP2(?:StreamReset|RefusedStream|"
      "EnhanceYourCalm)|nghttp2_(?:internal_error|refused_stream)|stream closed with error code nghttp2_(?:internal_error|"
-     "refused_stream)|\\bE(?:TIMEOUT|NOTFOUND|NETUNREACH|HOSTUNREACH)\\b|\\bFailedToOpenSocket\\b|no internet connection|"
+     "refused_stream)|\\bE(?:TIMEOUT|TIMEDOUT|NOTFOUND|NETUNREACH|HOSTUNREACH|AI_AGAIN|CONNABORTED|CONNREFUSED|CONNRESET|PIPE)\\b|"
+     "\\bUND_ERR_(?:BODY_TIMEOUT|CLOSED|CONNECT_TIMEOUT|HEADERS_TIMEOUT|SOCKET)\\b|\\bFailedToOpenSocket\\b|no internet connection|"
      "couldn.?t reach|couldn.?t connect to|tls certificate verification failed|malformed.?function.?call"},
     /* omc's own connection-level wording (net/http.c) for the failures Bun reports as ConnectionRefused,
      * FailedToOpenSocket, ETIMEOUT, ENOTFOUND, ... (all transient through networkFailureMessage) */

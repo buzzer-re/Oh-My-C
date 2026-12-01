@@ -375,6 +375,10 @@ int main(void) {
     CHECK(!aie_is(aie_classify_text("Too many tokens in this request", 402, NULL, NULL), AIE_CONTEXT_OVERFLOW));
     CHECK(aie_is(aie_classify_text("Too many tokens in this request", 400, NULL, NULL), AIE_CONTEXT_OVERFLOW));
     CHECK(aie_is(aie_classify_text("Too many tokens in this request", 0, NULL, NULL), AIE_CONTEXT_OVERFLOW));
+    /* relayed errno / undici transport codes are transient (omp b49a75d27d) */
+    CHECK(retriable("relay failed: ECONNRESET"));
+    CHECK(retriable("upstream UND_ERR_SOCKET other side gone"));
+    CHECK(retriable("getaddrinfo EAI_AGAIN api.example.com"));
     /* Vercel's 402 "A positive credit balance is required" is a billing cap (omp d17a2e9f13); Devin's statusless
      * daily/weekly allowance refusals are usage limits (omp 8aff205eb1, d00bc66f23) */
     CHECK(aie_is(aie_classify_text("402 A positive credit balance is required to use this model.", 402, NULL, NULL), AIE_USAGE_LIMIT));
