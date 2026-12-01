@@ -1481,6 +1481,96 @@ static void terminal_take_output(json_t *o, tool_terminal_res_t *res) {
     res->truncated = json_get_bool(o, "truncated", false);
 }
 
+
+/* a signal name of the client's exit status -> its number on this platform (os.constants.signals); 0 when unknown */
+static int acp_signal_number(const char *name) {
+    static const struct {
+        const char *name;
+        int no;
+    } T[] = {
+#ifdef SIGHUP
+        {"SIGHUP", SIGHUP},
+#endif
+        {"SIGINT", SIGINT},
+#ifdef SIGQUIT
+        {"SIGQUIT", SIGQUIT},
+#endif
+        {"SIGILL", SIGILL},
+#ifdef SIGTRAP
+        {"SIGTRAP", SIGTRAP},
+#endif
+        {"SIGABRT", SIGABRT},
+#ifdef SIGBUS
+        {"SIGBUS", SIGBUS},
+#endif
+        {"SIGFPE", SIGFPE},
+#ifdef SIGKILL
+        {"SIGKILL", SIGKILL},
+#else
+        {"SIGKILL", 9},
+#endif
+#ifdef SIGUSR1
+        {"SIGUSR1", SIGUSR1},
+#endif
+        {"SIGSEGV", SIGSEGV},
+#ifdef SIGUSR2
+        {"SIGUSR2", SIGUSR2},
+#endif
+#ifdef SIGPIPE
+        {"SIGPIPE", SIGPIPE},
+#endif
+#ifdef SIGALRM
+        {"SIGALRM", SIGALRM},
+#endif
+        {"SIGTERM", SIGTERM},
+#ifdef SIGCHLD
+        {"SIGCHLD", SIGCHLD},
+#endif
+#ifdef SIGCONT
+        {"SIGCONT", SIGCONT},
+#endif
+#ifdef SIGSTOP
+        {"SIGSTOP", SIGSTOP},
+#endif
+#ifdef SIGTSTP
+        {"SIGTSTP", SIGTSTP},
+#endif
+#ifdef SIGTTIN
+        {"SIGTTIN", SIGTTIN},
+#endif
+#ifdef SIGTTOU
+        {"SIGTTOU", SIGTTOU},
+#endif
+#ifdef SIGURG
+        {"SIGURG", SIGURG},
+#endif
+#ifdef SIGXCPU
+        {"SIGXCPU", SIGXCPU},
+#endif
+#ifdef SIGXFSZ
+        {"SIGXFSZ", SIGXFSZ},
+#endif
+#ifdef SIGVTALRM
+        {"SIGVTALRM", SIGVTALRM},
+#endif
+#ifdef SIGPROF
+        {"SIGPROF", SIGPROF},
+#endif
+#ifdef SIGWINCH
+        {"SIGWINCH", SIGWINCH},
+#endif
+#ifdef SIGIO
+        {"SIGIO", SIGIO},
+#endif
+#ifdef SIGSYS
+        {"SIGSYS", SIGSYS},
+#endif
+    };
+    for (size_t i = 0; i < ARRAY_LEN(T); i++)
+        if (!strcmp(T[i].name, name)) return T[i].no;
+    return 0;
+}
+
 static int bridge_terminal(tool_bridge_t *b, tool_ctx_t *ctx, const tool_terminal_req_t *req, tool_terminal_res_t *res,
                            char **err) {
     asess_t *s = b->ud;
@@ -1597,7 +1687,9 @@ static int bridge_terminal(tool_bridge_t *b, tool_ctx_t *ctx, const tool_termina
         json_t *code = json_get(exit_status, "exitCode");
         res->exited = true;
         res->exit_code = json_is_num(code) ? (int)json_get_int(exit_status, "exitCode", 0) : -1;
-        res->signaled = !json_is_num(code) && json_get_str(exit_status, "signal") != NULL;
+        const char *sig = json_get_str(exit_status, "signal");
+        res->signaled = !json_is_num(code) && sig && *sig;
+        res->signal_no = res->signaled ? acp_signal_number(sig) : 0;
     }
     json_free(exit_status);
     json_free(terminal_call(s, "terminal/release", tid, 1000));

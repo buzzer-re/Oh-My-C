@@ -1461,7 +1461,12 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
         r.timed_out = tr.timed_out;
         r.cancelled = tr.aborted;
         r.exit_code = tr.exit_code >= 0 ? tr.exit_code : 0;
-        if (tr.signaled && tr.exit_code < 0) r.term_signal = 9; /* null exit code with a signal: 137 */
+        /* a supplied exit code is kept; a signal maps to 128 + its number only when none is, an unknown name to 128
+         * (omp fcaf6e36a6, 522a1e0ba8) */
+        if (tr.signaled && tr.exit_code < 0) {
+            r.term_signal = tr.signal_no;
+            if (!tr.signal_no) r.exit_code = 128;
+        }
         if (tr.truncated) strvec_push(&notices, "[output truncated]");
         bash_finish(env, out, &r, &bs, tsec, req_tsec, timeout_ms, cwd, tdur, &notices);
         out_redirect_collect(&reply_files, out);

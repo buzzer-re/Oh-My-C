@@ -101,7 +101,8 @@ typedef struct {
     bool truncated;
     bool exited;             /* exit status known */
     int exit_code;           /* -1 = none */
-    bool signaled;           /* terminated by a signal (exit code 137) */
+    bool signaled;           /* terminated by a signal, named in the exit status */
+    int signal_no;           /* that signal's number on this platform (os.constants.signals), 0 when unknown */
     bool timed_out, aborted;
 } tool_terminal_res_t;
 
