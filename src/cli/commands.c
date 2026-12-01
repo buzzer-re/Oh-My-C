@@ -152,6 +152,7 @@ static const cflag_t CONFIG_FLAGS[] = {
      .desc = "With list: only the keys the \"global\" (config.yml in the agent dir) or \"project\" (<cwd>/.omc) layer sets, "
      "as written",
      .options = CONFIG_SCOPES},
+    {.name = "config", .kind = CF_STR, .ch = 0, .desc = "Load an extra config.yml-style overlay for get/list (repeatable)", .options = NOOPT, .multiple = true},
     {0}};
 
 static const carg_t GREP_ARGS[] = {{.name = "pattern", .desc = "Regex pattern to search for"}, {.name = "path", .desc = "Directory or file to search"}, {0}};

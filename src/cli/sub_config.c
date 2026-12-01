@@ -223,7 +223,9 @@ int cmd_config(cparse_t *p) {
         free(value);
         return 1;
     }
-    cli_init_runtime(NULL);
+    /* get/list layer --config overlays; set/reset always write the global config (omp 1ef7afd812) */
+    bool reads = !strcmp(action, "get") || !strcmp(action, "list");
+    cli_init_runtime(reads ? cp_strs(p, "config") : NULL);
     if (!strcmp(action, "list")) rc = scope ? handle_list_layer(scope, json) : handle_list(json);
     else if (!strcmp(action, "path")) printf("%s\n", omc_agent_dir());
     else if (!strcmp(action, "get")) {

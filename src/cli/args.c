@@ -582,7 +582,14 @@ bool resolve_cli_argv(int argc, char **argv, strvec_t *out, char **err) {
         const cli_cmd_t *c = cli_find_command(name);
         bool launch_like = c && (!strcmp(c->name, "launch") || !strcmp(c->name, "acp"));
         strvec_push(out, name);
+        /* config and models take --config overlays: a leading one is forwarded, not stripped (omp 1ef7afd812) */
+        bool keeps_config = c && (!strcmp(c->name, "config") || !strcmp(c->name, "models"));
         for (int i = 0; i < sub; i++) {
+            if (keeps_config && (!strcmp(argv[i], "--config") || str_starts(argv[i], "--config="))) {
+                strvec_push(out, argv[i]);
+                if (!strcmp(argv[i], "--config") && i + 1 < sub) strvec_push(out, argv[++i]);
+                continue;
+            }
             if (!launch_like && is_launch_global_flag(argv[i])) {
                 if (flag_consumes_value(argv[i], i + 1 < sub ? argv[i + 1] : NULL)) i++;
                 continue;
