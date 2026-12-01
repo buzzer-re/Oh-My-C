@@ -173,7 +173,6 @@ vault.enabled	inert	no vault:// URLs
 security.enabled	inert	no security scan
 github.cache.softTtlSec	inert	omc keeps no view cache
 github.cache.hardTtlSec	inert	omc keeps no view cache
-tools.speculativeExecution.*	inert	no speculative execution
 
 # ---------- inert: Tasks / skills / maintenance ----------
 task.isolation.*	inert	no isolated task runs
