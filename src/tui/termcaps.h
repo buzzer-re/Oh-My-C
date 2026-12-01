@@ -36,7 +36,9 @@ void tui_set_image_protocol(tui_img_proto_t p);
 bool tui_image_protocol_forced(void); /* PI_FORCE_IMAGE_PROTOCOL set (incl. off) */
 /* resolveImageProtocol for a terminal id (tmux passthrough and multiplexer carve-outs included) */
 tui_img_proto_t tui_resolve_image_protocol(const char *terminal_id, bool is_tty);
-bool tui_kitty_placeholders(void);                       /* Unicode placeholders in use */
+bool tui_kitty_placeholders(void);
+/* how terminal `id` draws emoji-capable glyphs (omp emojiSupportFor; feeds tui_sym_set_emoji) */
+void tui_emoji_support(const char *id, bool *vs16_wide, bool *bare_fits);                       /* Unicode placeholders in use */
 bool tui_kitty_placeholders_detect(const char *terminal_id); /* detectKittyUnicodePlaceholdersSupport */
 void tui_cell_dims(int *w_px, int *h_px);                /* default 9x18 until the terminal answers CSI 16 t */
 void tui_set_cell_dims(int w_px, int h_px);

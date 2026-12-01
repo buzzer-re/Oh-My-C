@@ -8,6 +8,8 @@
 /* glyph for an upstream symbol key ("boxRound.topLeft", "status.success", "sep.powerline", ...) in the
  * active preset; "" for unknown keys. Returned strings live for the process. */
 const char *tui_sym(const char *key);
+/* EmojiSupport of the terminal (tui_emoji_support); default: bare glyphs, no U+FE0F forms */
+void tui_sym_set_emoji(bool vs16_wide, bool bare_fits);
 /* "unicode" (default), "nerd" or "ascii"; returns false for an unknown preset */
 bool tui_sym_set_preset(const char *preset);
 const char *tui_sym_preset(void);

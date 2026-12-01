@@ -21,6 +21,7 @@ size_t tui_esc_len(const char *s, size_t n);
 
 /* Column width of a code point (tab = TUI_TAB_WIDTH). */
 int tui_cp_width(uint32_t cp);
+bool tui_text_emoji(uint32_t cp); /* Extended_Pictographic without Emoji_Presentation (takes U+FE0F) */
 int tui_visible_width(const char *s);
 int tui_visible_width_n(const char *s, size_t n);
 

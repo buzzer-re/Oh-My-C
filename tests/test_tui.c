@@ -2161,7 +2161,24 @@ static void test_popup_window(void) {
     tui_component_destroy(&l->base);
 }
 
+/* emoji glyph forms per terminal (omp c589710b61): one-cell slots take their text fallback where a bare pictograph
+ * spills, icons take U+FE0F (two cells) where the terminal advances it so */
+static void test_emoji_forms(void) {
+    tui_sym_set_preset("unicode");
+    tui_sym_set_emoji(false, false);
+    CHECK(!strcmp(tui_sym("status.success"), "\xe2\x9c\x93") && !strcmp(tui_sym("status.warning"), "\xe2\x96\xb2"));
+    CHECK(!strcmp(tui_sym("icon.job"), "\xe2\x9a\x99"));
+    tui_sym_set_emoji(true, true);
+    CHECK(!strcmp(tui_sym("status.success"), "\xe2\x9c\x94") && !strcmp(tui_sym("icon.job"), "\xe2\x9a\x99\xef\xb8\x8f"));
+    CHECK(tui_visible_width(tui_sym("icon.job")) == 2 && tui_visible_width("a\xef\xb8\x8f") == 1);
+    char *t = tui_truncate_to_width("\xe2\x9a\x99\xef\xb8\x8f ab", 3, "");
+    CHECK(tui_visible_width(t) <= 3);
+    free(t);
+    tui_sym_set_emoji(false, true);
+}
+
 int main(void) {
+    test_emoji_forms();
     test_markdown_look();
     test_popup_window();
     test_ime_safe_box();

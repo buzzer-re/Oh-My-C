@@ -3,6 +3,7 @@
 #include "modes.h"
 #include "modes/interactive.h"
 #include "tui/termcaps.h"
+#include "tui/notify.h"
 #include "ui/ui.h"
 #include "coding/migrate.h"
 #include "coding/goal.h"
@@ -3800,6 +3801,11 @@ int run_interactive_mode(app_t *a, const char *initial) {
     u.tool_activity = ui_tool_activity_mode(settings_str("display.toolActivity", "detailed"));
     tokrate_init(&u.tokrate);
     tui_set_tight(settings_bool("tui.tight", false));
+    { /* emoji glyph forms per terminal (omp c589710b61) */
+        bool vs16 = false, bare = true;
+        tui_emoji_support(tui_terminal_id(), &vs16, &bare);
+        tui_sym_set_emoji(vs16, bare);
+    }
     tui_md_set_colorful(settings_bool("tui.colorfulMarkdown", true));
     tui_md_set_link_urls(settings_bool("tui.showLinkUrl", true));
     tui_md_set_code_frame(settings_bool("tui.codeFrame", false));

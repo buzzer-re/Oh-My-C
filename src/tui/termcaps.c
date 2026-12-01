@@ -926,3 +926,16 @@ void tui_image_render(const char *b64, const char *mime, const char *key, const 
     strvec_push_own(out, up > 0 ? xasprintf("\x1b" "7\x1b[%dA%s\x1b" "8", up, seq) : xstrdup(seq));
     free(seq);
 }
+
+/* emojiSupportFor (omp driver/caps/identity.ts, c589710b61): the terminal profile's emojiVs16 / emojiBare facts. Kitty,
+ * Ghostty and Monstar advance glyph + U+FE0F two cells and fit a bare pictograph in one; WezTerm fits the bare one;
+ * Rio and a local Windows Terminal advance U+FE0F two cells. Inside a multiplexer its own grid decides the U+FE0F
+ * advance, so those forms stay off; how a bare glyph draws is the outer terminal's. omp also refines unknown
+ * terminals from a DEC 2027 reply and a CPR measurement at startup; omc keeps the profile. */
+void tui_emoji_support(const char *id, bool *vs16_wide, bool *bare_fits) {
+    bool kittyish = str_eq(id, "kitty") || str_eq(id, "ghostty") || str_eq(id, "monstar");
+    bool wt = env_get("WT_SESSION") && !env_get("SSH_CONNECTION") && !env_get("SSH_TTY") && !tui_inside_multiplexer() &&
+              (!env_get("TERM_PROGRAM") || str_eq(env_get("TERM_PROGRAM"), "Windows_Terminal"));
+    *bare_fits = kittyish || str_eq(id, "wezterm");
+    *vs16_wide = !tui_inside_multiplexer() && (kittyish || str_eq(id, "rio") || wt);
+}
