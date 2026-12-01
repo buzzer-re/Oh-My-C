@@ -642,9 +642,33 @@ static bool classifier_cot_extraction(const ai_model_t *m) {
     return json_is_bool(cot) && cot->u.b;
 }
 
+/* refusedDemotedReasoning: the branch records a reasoning_extraction refusal of a request that replayed other models'
+ * reasoning as text */
+static bool refused_demoted_reasoning(session_t *s) {
+    json_t *path = session_current_path(s), *e;
+    bool hit = false;
+    json_arr_foreach(path, i, e) {
+        if (hit || !str_eq(json_get_str(e, "type"), "custom") || !str_eq(json_get_str(e, "customType"), "provider_refusal")) continue;
+        const json_t *d = json_get_obj(e, "data");
+        hit = str_eq(json_get_str(d, "category"), "reasoning_extraction") && json_get_num(d, "demotedReasoningBlocks", 0) > 0;
+    }
+    json_free(path);
+    return hit;
+}
+
 bool app_omits_demoted_reasoning(app_t *a, const ai_model_t *m) {
-    return m && a->session && a->demoted_omitted_for && str_eq(a->demoted_omitted_for, session_id(a->session)) &&
-           classifier_cot_extraction(m);
+    if (!m || !a->session || !classifier_cot_extraction(m)) return false;
+    const char *sid = session_id(a->session);
+    /* a resumed session restores the choice its branch recorded, once, instead of paying for the refusal again */
+    if (!str_eq(a->demoted_restored_for, sid)) {
+        free(a->demoted_restored_for);
+        a->demoted_restored_for = xstrdup(sid);
+        if (refused_demoted_reasoning(a->session)) {
+            free(a->demoted_omitted_for);
+            a->demoted_omitted_for = xstrdup(sid);
+        }
+    }
+    return a->demoted_omitted_for && str_eq(a->demoted_omitted_for, sid);
 }
 
 void app_omit_demoted_opts(app_t *a, const ai_model_t *m, ai_stream_opts_t *o) {
@@ -2230,7 +2254,8 @@ void app_rebuild_system_prompt(app_t *a) {
         json_free(live_mi);
     } else {
         routes = toolcmd_mcp_guidance(a->agent, &routed);
-        json_free(a->mcp_committed);
+        free(a->demoted_restored_for);
+    json_free(a->mcp_committed);
         a->mcp_committed = live_mi;
         free(a->mcp_routes_committed);
         a->mcp_routes_committed = routes ? xstrdup(routes) : NULL;
