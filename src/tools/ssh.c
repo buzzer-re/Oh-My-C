@@ -225,6 +225,24 @@ static void load_hosts(const char *cwd, ssh_hosts_t *out) {
     strvec_free(&pairs);
 }
 
+void ssh_load_host_list(const char *cwd, ssh_host_list_t *out) {
+    memset(out, 0, sizeof *out);
+    ssh_hosts_t h;
+    load_hosts(cwd, &h);
+    for (size_t i = 0; i < h.n; i++) {
+        ssh_host_info_t e = {xstrdup(h.v[i].name), xstrdup(h.v[i].host ? h.v[i].host : h.v[i].name),
+                             h.v[i].user ? xstrdup(h.v[i].user) : NULL, h.v[i].desc ? xstrdup(h.v[i].desc) : NULL,
+                             h.v[i].port};
+        vec_push(out, e);
+    }
+    hosts_free(&h);
+}
+
+void ssh_host_list_free(ssh_host_list_t *l) {
+    for (size_t i = 0; i < l->n; i++) free(l->v[i].name), free(l->v[i].host), free(l->v[i].user), free(l->v[i].desc);
+    vec_free(l);
+}
+
 /* ---------- ssh.json config files (ssh/config-writer.ts) ---------- */
 
 char *ssh_config_path(const char *scope, const char *cwd) {

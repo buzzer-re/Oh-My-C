@@ -7,6 +7,7 @@
 #include "tui/termcaps.h"
 #include "tui/notify.h"
 #include "ui/ui.h"
+#include "tui/mention.h"
 #include "coding/migrate.h"
 #include "coding/goal.h"
 #include "coding/memory.h"
@@ -1047,8 +1048,8 @@ static void ui_plan_restore(ui_t *u) {
 
 /* CustomEditor #collapseSkillTokens: a completed `/skill:<name>` token for a registered skill becomes the
  * `✦ <name>` chip (skillChipStyle) that expands back to the token on submit */
-static bool skill_chip_hook(void *ud, const char *text, const char *line, size_t from, size_t *s, size_t *e, char **label,
-                            char **expansion, char **style) {
+static bool skill_chip_token(void *ud, const char *text, const char *line, size_t from, size_t *s, size_t *e, char **label,
+                             char **expansion, char **style) {
     ui_t *u = ud;
     if (!strstr(line + from, "/skill:") || !skill_tokens_allowed(text) || !settings_bool("skills.enableSkillCommands", true))
         return false;
@@ -1066,6 +1067,41 @@ static bool skill_chip_hook(void *ud, const char *text, const char *line, size_t
         from = *e;
     }
     return false;
+}
+
+/* the atomizers of the draft (combineAtomizers: skills, then mention URLs; the first of overlapping tokens wins) */
+static bool skill_chip_hook(void *ud, const char *text, const char *line, size_t from, size_t *s, size_t *e, char **label,
+                            char **expansion, char **style) {
+    size_t ss, se;
+    char *sl = NULL, *sx = NULL, *st = NULL;
+    bool skill = skill_chip_token(ud, text, line, from, &ss, &se, &sl, &sx, &st);
+    mention_chips_t chips;
+    memset(&chips, 0, sizeof chips);
+    if (!mention_local_draft(text)) mention_url_chips(line, ui_mention_chip_host(), NULL, NULL, &chips);
+    const mention_chip_t *m = NULL;
+    for (size_t i = 0; i < chips.n && !m; i++)
+        if (chips.v[i].from >= from) m = &chips.v[i];
+    bool use_mention = m && (!skill || m->from < ss);
+    if (use_mention) {
+        *s = m->from;
+        *e = m->to;
+        *label = xstrdup(m->label);
+        *expansion = xstrdup(m->url);
+        /* mention chips: bold in their kind's color */
+        strvec_t tok = str_split(m->style, " ");
+        int slot = tok.n ? tui_theme_slot_from_name(tok.v[0]) : -1;
+        strvec_free(&tok);
+        *style = xasprintf("\x1b[1m%s", slot >= 0 ? tui_fg_seq(tui_theme(), (tui_tc_t)slot) : "");
+        free(sl), free(sx), free(st);
+    } else if (skill) {
+        *s = ss, *e = se, *label = sl, *expansion = sx, *style = st;
+    }
+    mention_chips_free(&chips);
+    return use_mention || skill;
+}
+
+static bool slash_args_cb(void *ud, const char *line_before, bool first_line) {
+    return tui_ac_default_in_slash_args(ud, line_before, first_line);
 }
 
 bool ix_side_file_command(ui_t *u, const char *text) {
@@ -3934,7 +3970,7 @@ static bool key_hook(tui_t *t, const tui_key_t *k, void *ud) {
         tui_request_render(t);
         return true;
     }
-    if (tui_kb(k, "app.thinking.cycle")) {
+    if (tui_kb(k, "app.thinking.cycle") && !tui_editor_autocomplete_open(u->editor)) {
         /* Shift+Tab, Tab's way back: from the composer to the ask waiting above it */
         if (ui_ask_focus(u)) return true;
         /* cycleThinkingLevel: off -> auto -> minimal..max -> off */
@@ -4235,6 +4271,9 @@ int run_interactive_mode(app_t *a, const char *initial) {
     tui_editor_set_inline_hint(u.editor, tui_ac_default_inline_hint, ac);
     tui_editor_set_autocomplete(u.editor, tui_ac_default_provider, ac);
     tui_editor_set_token_hook(u.editor, skill_chip_hook, &u);
+    mention_engine_t *mentions = ui_mentions_new(&u);
+    tui_editor_set_mentions(u.editor, mentions, slash_args_cb, ac);
+    mention_engine_warm(mentions);
     ui_keywords_attach(&u);
     ui_queue_shorthand_attach(&u);
     tc_expand_key_fn = expand_key_label;
@@ -4368,6 +4407,7 @@ int run_interactive_mode(app_t *a, const char *initial) {
     if (g_pr.open) plan_review_hide(&u);
     plan_review_free_state();
     if (u.picker && tui_overlay_visible(u.tui)) tui_overlay_hide(u.tui, &u.picker->base);
+    ui_mentions_free(mentions);
     tui_free(u.tui);
     tui_ac_default_free(ac);
     hmap_free(&u.tools, NULL);

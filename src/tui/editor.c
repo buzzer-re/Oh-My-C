@@ -1,6 +1,7 @@
 /* editor.c - multi-line editor component with undo, kill/yank, history, paste markers and
  * autocomplete. */
 #include "tui/editor.h"
+#include "tui/mention.h"
 #include "core/fs.h"
 #include "tui/symbols.h"
 
@@ -442,6 +443,32 @@ bool tui_ac_default_provider(void *ud, const char *line_before, bool first_line,
     return false;
 }
 
+bool tui_ac_default_in_slash_args(void *ud, const char *line_before, bool first_line) {
+    tui_ac_default_t *p = ud;
+    long lead = first_line ? leading_slash_start(line_before) : -1;
+    if (!p || lead < 0) return false;
+    const char *cmd = line_before + lead + 1, *sp = strchr(cmd, ' ');
+    if (!sp) return false;
+    char *name = xstrndup(cmd, (size_t)(sp - cmd));
+    bool found = false;
+    for (size_t i = 0; i < p->commands.n && !found; i++) found = !strcmp(p->commands.v[i], name);
+    for (size_t i = 0; i < p->alias_names.n && !found; i++)
+        if (!strcmp(p->alias_names.v[i], name)) {
+            found = true;
+            free(name);
+            name = xstrdup(p->alias_targets.v[i]);
+        }
+    bool args = found;
+    if (found && p->args) { /* allowArgs: false (the provider suppresses its arguments) */
+        tui_ac_result_t r;
+        memset(&r, 0, sizeof r);
+        args = p->args(p->args_ud, name, "", &r) >= 0;
+        tui_ac_result_free(&r);
+    }
+    free(name);
+    return args;
+}
+
 char *tui_ac_default_inline_hint(void *ud, const char *line_before, bool first_line) {
     tui_ac_default_t *p = ud;
     if (!p || !first_line || line_before[0] != '/') return NULL;
@@ -579,7 +606,21 @@ void tui_editor_undo(tui_editor_t *ed) {
     notify_change(ed);
 }
 
+static void mention_close(tui_editor_t *ed) {
+    if (ed->msnap) {
+        mention_snap_free(ed->msnap);
+        free(ed->msnap);
+        ed->msnap = NULL;
+    }
+    ed->msel = 0;
+    ed->mchosen = false;
+    free(ed->meffort);
+    ed->meffort = NULL;
+}
+
 static void close_ac(tui_editor_t *ed) {
+    mention_close(ed);
+    ed->mpending = false;
     if (ed->ac_list) tui_component_destroy(&ed->ac_list->base);
     ed->ac_list = NULL;
     ed->ac_args = false;
@@ -1032,8 +1073,222 @@ static bool lines_above_blank(const tui_editor_t *ed) {
     return true;
 }
 
+/* ---------- the unified mention palette (composer.tsx #complete / showMention / #accept / scopes) ---------- */
+
+/* the item at `value` in the snapshot, or -1 */
+static int mention_index(const mention_snap_t *s, const char *value) {
+    for (size_t i = 0; value && i < s->items.n; i++)
+        if (!strcmp(s->items.v[i]->value, value)) return (int)i;
+    return -1;
+}
+
+/* query the engine for the token before the caret: false when there is none (or it is a slash-command argument).
+ * `keep` refreshes the open palette in place (same prefix: the highlighted row and its override stay). */
+static bool mention_try(tui_editor_t *ed, bool keep) {
+    if (!ed->mentions) return false;
+    char *before = xstrndup(cur_line(ed), ed->cc);
+    bool first = lines_above_blank(ed);
+    if (ed->mention_slash_args && ed->mention_slash_args(ed->mention_ud, before, first)) {
+        free(before);
+        return false;
+    }
+    long at = tui_ac_at_prefix_start(before);
+    bool pinned = at >= 0 && at == ed->mfiles_at;
+    if (!pinned) ed->mfiles_at = -1;
+    mention_snap_t sync, fin;
+    if (!mention_engine_query(ed->mentions, before, pinned ? MCAT_FILES : MCAT_NONE, &sync, &fin)) {
+        free(before);
+        return false;
+    }
+    free(before);
+    char *value = NULL, *effort = NULL;
+    bool chosen = false;
+    if (keep && ed->msnap && !strcmp(ed->msnap->view.prefix, fin.view.prefix)) {
+        if (ed->msel >= 0 && (size_t)ed->msel < ed->msnap->items.n) value = xstrdup(ed->msnap->items.v[ed->msel]->value);
+        chosen = ed->mchosen;
+        effort = ed->meffort ? xstrdup(ed->meffort) : NULL;
+    } else if (sync.items.n)
+        value = xstrdup(sync.items.v[0]->value); /* the Tier 0 frame's highlight survives the async pass */
+    bool show_sync = sync.items.n || mention_view_scope_entry(&sync.view);
+    ed->mpending = fin.view.loading;
+    if (!fin.items.n && !mention_view_scope_entry(&fin.view)) {
+        /* showMention: an empty settled list closes the palette; one still loading leaves what is drawn (the Tier 0
+         * frame, or the open palette on a refresh) */
+        mention_snap_free(&fin);
+        free(value), free(effort);
+        if (!ed->mpending) {
+            mention_snap_free(&sync);
+            mention_close(ed);
+        } else if (!keep) {
+            mention_close(ed);
+            if (show_sync) {
+                ed->msnap = xmalloc(sizeof *ed->msnap);
+                *ed->msnap = sync;
+            } else
+                mention_snap_free(&sync);
+        } else
+            mention_snap_free(&sync);
+        return true;
+    }
+    mention_snap_free(&sync);
+    mention_close(ed);
+    ed->msnap = xmalloc(sizeof *ed->msnap);
+    *ed->msnap = fin;
+    int idx = mention_index(ed->msnap, value);
+    ed->msel = idx >= 0 ? idx : 0;
+    ed->mchosen = idx >= 0 && chosen;
+    ed->meffort = idx >= 0 ? effort : (free(effort), NULL);
+    free(value);
+    return true;
+}
+
+static void refresh_ac(tui_editor_t *ed, bool forced);
+
+/* #setMentionScope: the token at the caret in `scope` (MCAT_NONE: unscoped), keeping what is typed after it */
+static bool mention_set_scope(tui_editor_t *ed, int scope) {
+    mention_snap_t *s = ed->msnap;
+    if (!s) return false;
+    size_t pl = strlen(s->view.prefix);
+    if (pl > ed->cc || strncmp(cur_line(ed) + ed->cc - pl, s->view.prefix, pl)) return false;
+    size_t from = ed->cc - pl;
+    char *token = mention_scope_token(scope, s->view.typed);
+    if (strcmp(token, s->view.prefix)) {
+        push_undo(ed, ACT_OTHER);
+        char *line = cur_line(ed);
+        char *nl = xasprintf("%.*s%s%s", (int)from, line, token, line + ed->cc);
+        ed->cc = from + strlen(token);
+        set_line(ed, ed->cl, nl);
+        ed->last_action = ACT_OTHER;
+    }
+    free(token);
+    close_ac(ed);
+    ed->mfiles_at = scope == MCAT_FILES ? (long)from : -1;
+    mention_try(ed, false);
+    notify_change(ed);
+    return true;
+}
+
+/* #cycleMentionScope: Tab / Shift+Tab with nothing typed walks the scopes, around the ends */
+static bool mention_cycle(tui_editor_t *ed, int step) {
+    mention_snap_t *s = ed->msnap;
+    if (!s || !mention_view_scope_entry(&s->view)) return false;
+    int count = (int)s->view.nscopes, at = -1;
+    for (int i = 0; i < count; i++)
+        if (s->view.scopes[i].id == s->view.scope) at = i;
+    int next = at < 0 ? (step > 0 ? 0 : count - 1) : (at + step + count) % count;
+    return mention_set_scope(ed, s->view.scopes[next].id);
+}
+
+/* #accept for a mention row */
+static void mention_accept(tui_editor_t *ed) {
+    mention_snap_t *s = ed->msnap;
+    if (!s || ed->msel < 0 || (size_t)ed->msel >= s->items.n) return;
+    mention_item_t *it = mention_item_ref(s->items.v[ed->msel]);
+    char *text = mention_completion_text(it, ed->meffort);
+    char *before = xstrndup(cur_line(ed), ed->cc);
+    mention_query_t *live = mention_engine_parse(ed->mentions, before, MCAT_NONE);
+    size_t pl = strlen(live ? live->prefix : s->view.prefix);
+    mention_query_free(live);
+    free(before);
+    bool reopen = it->is_ns || (it->is_dir && s->view.prefix[0] == '@');
+    size_t start = ed->cc - MIN(pl, ed->cc);
+    push_undo(ed, ACT_OTHER);
+    char *line = cur_line(ed);
+    char *nl = xasprintf("%.*s%s%s", (int)start, line, text, line + ed->cc);
+    ed->cc = start + strlen(text);
+    set_line(ed, ed->cl, nl);
+    close_ac(ed);
+    ed->mfiles_at = -1;
+    ed->last_action = ACT_OTHER;
+    if (reopen) mention_try(ed, false);
+    notify_change(ed);
+    free(text);
+    mention_item_unref(it);
+}
+
+/* the palette's keys; true when consumed */
+static bool mention_key(tui_editor_t *ed, const tui_key_t *k) {
+    mention_snap_t *s = ed->msnap;
+    if (!s) return false;
+    if (tui_kb(k, "tui.select.cancel") || (k->kind == TUI_KEY_ESCAPE && !k->mods)) {
+        close_ac(ed);
+        ed->mfiles_at = -1;
+        tui_component_request_render(&ed->base);
+        return true;
+    }
+    bool tab = tui_kb(k, "tui.input.tab"), stab = tui_key_matches(k, "shift+tab");
+    if (((tab && !ed->mchosen) || stab) && mention_cycle(ed, tab ? 1 : -1)) return true;
+    if (!s->items.n) return false; /* a scope that lists nothing leaves its keys to the draft */
+    if (tui_key_matches(k, "shift+left") || tui_key_matches(k, "shift+right")) {
+        const mention_item_t *it = s->items.v[ed->msel];
+        if (it->effort_selector && it->efforts.n) {
+            const char *active = ed->meffort ? ed->meffort : it->effort_selected ? it->effort_selected : "auto";
+            int idx = 0, n = (int)it->efforts.n + 1;
+            for (int i = 1; i < n; i++)
+                if (!strcmp(it->efforts.v[i - 1], active)) idx = i;
+            idx = MAX(0, MIN(n - 1, idx + (tui_key_matches(k, "shift+right") ? 1 : -1)));
+            free(ed->meffort);
+            ed->meffort = xstrdup(idx == 0 ? "auto" : it->efforts.v[idx - 1]);
+            ed->mchosen = true;
+            tui_component_request_render(&ed->base);
+            return true;
+        }
+    }
+    int count = (int)s->items.n, sel = ed->msel;
+    bool moved = true;
+    if (tui_kb(k, "tui.select.up")) sel = (sel + count - 1) % count;
+    else if (tui_kb(k, "tui.select.down")) sel = (sel + 1) % count;
+    else if (tui_kb(k, "tui.select.pageUp")) sel = MAX(0, sel - ed->ac_max_visible);
+    else if (tui_kb(k, "tui.select.pageDown")) sel = MIN(count - 1, sel + ed->ac_max_visible);
+    else moved = false;
+    if (moved) {
+        ed->msel = sel;
+        ed->mchosen = true;
+        free(ed->meffort);
+        ed->meffort = NULL;
+        tui_component_request_render(&ed->base);
+        return true;
+    }
+    bool at_end = tui_kb(k, "tui.editor.cursorRight") && ed->cc == strlen(cur_line(ed));
+    if (tui_kb(k, "tui.input.submit") || tab || at_end) {
+        mention_accept(ed);
+        return true;
+    }
+    return false;
+}
+
+void tui_editor_set_mentions(tui_editor_t *ed, struct mention_engine *engine,
+                             bool (*in_slash_args)(void *ud, const char *line_before, bool first_line), void *ud) {
+    ed->mentions = engine;
+    ed->mention_slash_args = in_slash_args;
+    ed->mention_ud = ud;
+    ed->mfiles_at = -1;
+}
+
+void tui_editor_mention_refresh(tui_editor_t *ed) {
+    if (!ed->mentions || (!ed->msnap && !ed->mpending) || ed->ac_list) return;
+    mention_try(ed, true);
+    tui_component_request_render(&ed->base);
+}
+
+bool tui_editor_mention_open(const tui_editor_t *ed) { return ed->msnap != NULL; }
+
 static void refresh_ac(tui_editor_t *ed, bool forced) {
     if (!ed->ac_fn) return;
+    {
+        /* #complete: a leading command name completes commands; any other mention token goes to the palette (an
+         * explicit Tab on an `@` token lists files the legacy way) */
+        char *b0 = xstrndup(cur_line(ed), ed->cc);
+        bool first = lines_above_blank(ed);
+        long lead = first ? leading_slash_start(b0) : -1;
+        bool command_name = lead >= 0 && !strpbrk(b0 + lead, " \t");
+        bool regular = !forced || command_name || tui_ac_at_prefix_start(b0) < 0;
+        free(b0);
+        if (regular && !command_name) {
+            close_ac(ed);
+            if (mention_try(ed, false)) return;
+        }
+    }
     char *before = xstrndup(cur_line(ed), ed->cc);
     tui_ac_result_t r;
     memset(&r, 0, sizeof r);
@@ -1071,7 +1326,8 @@ static void refresh_ac(tui_editor_t *ed, bool forced) {
 
 static void maybe_trigger_ac(tui_editor_t *ed) {
     if (!ed->ac_fn) return;
-    if (ed->ac_list) {
+    ed->mfiles_at = -1; /* an edit closes the completion (#change): the Files pin goes with it */
+    if (ed->ac_list || ed->msnap) {
         refresh_ac(ed, false);
         return;
     }
@@ -1090,6 +1346,11 @@ static void maybe_trigger_ac(tui_editor_t *ed) {
         char *before = xstrndup(line, ed->cc);
         const char *hash = strrchr(before, '#');
         trig = tui_ac_at_prefix_start(before) >= 0 || (hash && !strpbrk(hash + 1, " \t\r\n\v\f"));
+        if (!trig && ed->mentions) { /* a `^model` token */
+            mention_query_t *q = mention_engine_parse(ed->mentions, before, MCAT_NONE);
+            trig = q != NULL;
+            mention_query_free(q);
+        }
         free(before);
     }
     if (trig) refresh_ac(ed, false);
@@ -1162,7 +1423,7 @@ static void accept_ac(tui_editor_t *ed) {
 /* the first prediction the single-line buffer is a strict prefix of (cursor at its end, no list open); none while
  * the buffer is a prediction insert equal to one of two or more predictions (Tab opens their list instead) */
 static int shown_prediction(tui_editor_t *ed, const strvec_t **out) {
-    if (ed->ac_list || !ed->predictions_fn || ed->lines.n != 1) return -1;
+    if (ed->ac_list || ed->msnap || !ed->predictions_fn || ed->lines.n != 1) return -1;
     const strvec_t *pv = ed->predictions_fn(ed->predictions_ud);
     if (!pv || !pv->n) return -1;
     const char *typed = ed->lines.v[0];
@@ -1187,7 +1448,7 @@ char *tui_editor_prediction_suffix(tui_editor_t *ed) {
 
 /* two or more predictions and the one the single-line buffer equals (cursor at its end), else -1 */
 static int prediction_alternative(tui_editor_t *ed, const strvec_t **out) {
-    if (ed->ac_list || !ed->predictions_fn || ed->lines.n != 1) return -1;
+    if (ed->ac_list || ed->msnap || !ed->predictions_fn || ed->lines.n != 1) return -1;
     const strvec_t *pv = ed->predictions_fn(ed->predictions_ud);
     if (!pv || pv->n < 2) return -1;
     if (ed->cc != strlen(ed->lines.v[0])) return -1;
@@ -1399,6 +1660,15 @@ static void insert_typed(tui_editor_t *ed, const char *text, int prev_last) {
 }
 
 bool tui_editor_handle_key(tui_editor_t *ed, const tui_key_t *k) {
+    /* the mention palette */
+    if (ed->msnap && k->kind != TUI_KEY_PASTE) {
+        if (mention_key(ed, k)) return true;
+        /* Backspace right after a scope with nothing typed drops the scope, not a character */
+        if ((tui_kb(k, "tui.editor.deleteCharBackward") || tui_key_matches(k, "shift+backspace")) &&
+            ed->msnap->view.scope != MCAT_NONE && mention_view_scope_entry(&ed->msnap->view) &&
+            mention_set_scope(ed, MCAT_NONE))
+            return true;
+    }
     /* autocomplete navigation */
     if (ed->ac_list) {
         if (k->kind == TUI_KEY_ESCAPE && !k->mods) {
@@ -1614,6 +1884,10 @@ bool tui_editor_handle_key(tui_editor_t *ed, const tui_key_t *k) {
 
     if (moved) {
         ed->preferred_col = -1;
+        if (ed->msnap || ed->mpending) { /* a caret move closes the palette (#onEdit) */
+            close_ac(ed);
+            ed->mfiles_at = -1;
+        }
         if (ed->ac_list) refresh_ac(ed, false);
         tui_component_request_render(&ed->base);
         return true;
@@ -1689,6 +1963,11 @@ static const char *composer_gutter(const tui_editor_t *ed) {
 
 /* editor.ts render: the dropdown shows max(3, min(autocompleteMaxVisible, viewport rows - editor rows - 2)) items */
 static void ac_render(tui_editor_t *ed, int width, strvec_t *out, size_t first_row) {
+    if (ed->msnap) { /* the mention picker holds autocompleteMaxVisible rows (no viewport clamp) */
+        mention_paint(ed->msnap, ed->msel, ed->meffort, mention_level_shown(ed->msnap, ed->msel, ed->meffort),
+                      ed->ac_max_visible, width, out);
+        return;
+    }
     if (!ed->ac_list) return;
     int rows = ed->base.tui ? tui_term(ed->base.tui)->rows : 0;
     if (rows <= 0) rows = 24;
@@ -1741,7 +2020,7 @@ static void composer_render(tui_editor_t *ed, int width, strvec_t *out) {
 
     bool empty = tui_editor_is_empty(ed);
     char *psuf = tui_editor_prediction_suffix(ed);
-    char *ph = empty && !ed->ac_list && !psuf && ed->placeholder_fn ? ed->placeholder_fn(ed->placeholder_ud) : NULL;
+    char *ph = empty && !ed->ac_list && !ed->msnap && !psuf && ed->placeholder_fn ? ed->placeholder_fn(ed->placeholder_ud) : NULL;
     free(psuf);
     if (ph && !*ph) {
         free(ph);
@@ -2031,6 +2310,7 @@ tui_editor_t *tui_editor_new(void) {
     ed->preferred_col = -1;
     ed->hist_index = -1;
     ed->ac_max_visible = 10;
+    ed->mfiles_at = -1;
     ed->border_slot = TUI_TC_BORDER;
     return ed;
 }
@@ -2205,7 +2485,7 @@ void tui_editor_set_placeholder(tui_editor_t *ed, const char *text) {
     ed->placeholder = text ? xstrdup(text) : NULL;
 }
 
-bool tui_editor_autocomplete_open(const tui_editor_t *ed) { return ed->ac_list != NULL; }
+bool tui_editor_autocomplete_open(const tui_editor_t *ed) { return ed->ac_list != NULL || ed->msnap != NULL; }
 
 void tui_editor_set_composer(tui_editor_t *ed, const char *shape) {
     ed->composer = shape ? tui_composer_style(shape) : NULL;
