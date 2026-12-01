@@ -135,11 +135,12 @@ static void transcript_render(tui_component_t *cp, int width, strvec_t *out) {
         if (a < b) {
             /* compact blocks (concise tool rows) pack against compact neighbours (TranscriptContainer gapBetween) */
             bool compact = mv_compact(ch);
+            /* a prompt's entry starts at its leading separator (omp entry.top includes the lead) */
+            if (g_ui && cp == &g_ui->chat->base && mv_is_prompt(ch)) tui_mark_prompt(cp->tui, out->n);
             if ((any && !(compact && prev_compact)) || (!any && t->lead_gap)) strvec_push(out, "");
             prev_compact = compact;
             /* a block that can still change stays out of native scrollback (omp: unfinalized blocks
              * never retire into history) */
-            if (g_ui && cp == &g_ui->chat->base && mv_is_prompt(ch)) tui_mark_prompt(cp->tui, out->n);
             int unsettled = mv_unsettled_from(ch, &rows, a, b);
             if (unsettled >= 0) tui_hold_history(cp->tui, out->n + (size_t)unsettled);
             for (size_t k = a; k < b; k++) {

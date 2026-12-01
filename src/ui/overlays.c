@@ -271,8 +271,8 @@ char *ui_hotkeys_markdown(void) {
     HA("app.plan.toggle", "Toggle plan mode");
     HA("app.history.search", "Search prompt history");
     HA("app.tools.expand", "Toggle tool output expansion");
-    HA("app.tools.toggleVisibility", "Toggle tool activity visibility");
-    HA("app.links.hint", "Pick an extension link on screen by its tag");
+    HA("app.tools.toggleVisibility", "Cycle tool activity (detailed, concise, hidden)");
+    HA("app.links.hint", "Pick an extension link on screen by its tag; press again to browse the whole transcript");
     HA("app.ask.hide", "Hide/show a pending ask question");
     HA("app.ask.note", "Add or edit a note on an ask option");
     HA("app.approval.approve", "Approve a pending tool call");
