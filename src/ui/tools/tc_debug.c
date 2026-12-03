@@ -57,6 +57,17 @@ static char *summarize_call(const json_t *a) {
     return r;
 }
 
+/* String(value) of a snapshot fact, NULL when undefined, null or empty */
+static char *debug_fact(const json_t *v) {
+    if (!v || json_is_null(v)) return NULL;
+    char *r = json_is_str(v) ? xstrdup(json_sv(v)) : json_dump_js(v);
+    if (!*r) {
+        free(r);
+        return NULL;
+    }
+    return r;
+}
+
 void tc_debug(const tc_call_t *c, int width, strvec_t *out) {
     if (!c->has_result) {
         char *d = summarize_call(c->args);
@@ -82,25 +93,31 @@ void tc_debug(const tc_call_t *c, int width, strvec_t *out) {
     if (snap) {
         strvec_t *l = &secs[ns].lines;
         secs[ns].label = labels[0];
-        strvec_push_own(l, xasprintf("Session %s", json_get_str(snap, "id") ? json_get_str(snap, "id") : ""));
-        strvec_push_own(l, xasprintf("Adapter: %s", json_get_str(snap, "adapter") ? json_get_str(snap, "adapter") : ""));
-        strvec_push_own(l, xasprintf("Status: %s", json_get_str(snap, "status") ? json_get_str(snap, "status") : ""));
-        strvec_push_own(l, xasprintf("CWD: %s", json_get_str(snap, "cwd") ? json_get_str(snap, "cwd") : ""));
-        if (json_get_str(snap, "program")) strvec_push_own(l, xasprintf("Program: %s", json_get_str(snap, "program")));
-        if (json_get_str(snap, "stopReason")) strvec_push_own(l, xasprintf("Stop reason: %s", json_get_str(snap, "stopReason")));
-        if (json_get_str(snap, "frameName")) strvec_push_own(l, xasprintf("Frame: %s", json_get_str(snap, "frameName")));
-        if (json_get_str(snap, "instructionPointerReference"))
-            strvec_push_own(l, xasprintf("Instruction pointer: %s", json_get_str(snap, "instructionPointerReference")));
-        const char *sp = json_get_str(json_get_obj(snap, "source"), "path");
-        if (sp && json_get(snap, "line")) {
-            if (json_get(snap, "column"))
-                strvec_push_own(l, xasprintf("Location: %s:%lld:%lld", sp, (long long)json_get_int(snap, "line", 0),
-                                             (long long)json_get_int(snap, "column", 0)));
-            else strvec_push_own(l, xasprintf("Location: %s:%lld", sp, (long long)json_get_int(snap, "line", 0)));
+        /* sessionFacts: a fact shows only with a value (not null, not empty) */
+        static const char *const F[][2] = {{"Session", "id"},       {"Adapter", "adapter"},   {"Status", "status"},
+                                           {"CWD", "cwd"},          {"Program", "program"},   {"Stop reason", "stopReason"},
+                                           {"Frame", "frameName"},  {"Instruction pointer", "instructionPointerReference"}};
+        for (size_t f = 0; f < ARRAY_LEN(F); f++) {
+            char *v = debug_fact(json_get(snap, F[f][1]));
+            if (v) strvec_push_own(l, f ? xasprintf("%s: %s", F[f][0], v) : xasprintf("Session %s", v));
+            free(v);
         }
-        if (json_get_bool(snap, "needsConfigurationDone", false))
-            strvec_push(l, "Configuration: pending configurationDone; set breakpoints, then continue.");
-        if (json_get(snap, "exitCode")) strvec_push_own(l, xasprintf("Exit code: %lld", (long long)json_get_int(snap, "exitCode", 0)));
+        const char *sp = json_get_str(json_get_obj(snap, "source"), "path");
+        if (sp && *sp) {
+            sb_t loc = SB_INIT;
+            sb_append(&loc, sp);
+            const json_t *ln = json_get(snap, "line"), *col = json_get(snap, "column");
+            char *lv = ln ? debug_fact(ln) : NULL, *cv = col ? debug_fact(col) : NULL;
+            if (ln) sb_appendf(&loc, ":%s", lv ? lv : "null");
+            if (ln && col) sb_appendf(&loc, ":%s", cv ? cv : "null");
+            free(lv);
+            free(cv);
+            strvec_push_own(l, xasprintf("Location: %s", sb_cstr(&loc)));
+            sb_free(&loc);
+        }
+        char *ec = debug_fact(json_get(snap, "exitCode"));
+        if (ec) strvec_push_own(l, xasprintf("Exit code: %s", ec));
+        free(ec);
         for (size_t i = 0; i < l->n; i++) {
             char *t = tc_replace_tabs(l->v[i]);
             free(l->v[i]);
