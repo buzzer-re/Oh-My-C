@@ -178,27 +178,73 @@ void http_headers_free(http_headers_t *h) {
 
 /* ---------- TLS context ---------- */
 
+/* The process's TLS context. http_set_tls replaces it (a new trust set), and the replaced one is retired, never freed:
+ * a connection made with it may still be running, and the Windows shim keeps a plain pointer to its context. Changes
+ * are rare (a user's settings), so the retired contexts cost nothing that matters. */
 static SSL_CTX *g_ctx;
 static pthread_once_t g_once = PTHREAD_ONCE_INIT;
+static pthread_mutex_t g_ctx_mu = PTHREAD_MUTEX_INITIALIZER;
+static SSL_CTX **g_retired_ctx;
+static size_t g_nretired_ctx;
+static strvec_t g_insecure_hosts;     /* http_set_tls: hosts whose certificates are not verified (under g_ctx_mu) */
+static unsigned g_tls_gen;            /* bumped by http_set_tls: pooled connections of an older trust set are not reused */
 
-static void init_ctx(void) {
-    OPENSSL_init_ssl(OPENSSL_INIT_LOAD_SSL_STRINGS, NULL);
-    g_ctx = SSL_CTX_new(TLS_client_method());
-    if (!g_ctx) die("SSL_CTX_new failed");
-    SSL_CTX_set_min_proto_version(g_ctx, TLS1_2_VERSION);
-    SSL_CTX_set_verify(g_ctx, SSL_VERIFY_PEER, NULL);
-    SSL_CTX_set_default_verify_paths(g_ctx);
+static const char *env_extra_ca(void) {
     const char *extra = env_get("OMC_EXTRA_CA_CERTS");
     if (!extra) extra = env_get("NODE_EXTRA_CA_CERTS");
     if (!extra) extra = env_get("SSL_CERT_FILE");
-    if (extra) SSL_CTX_load_verify_locations(g_ctx, extra, NULL);
-    SSL_CTX_set_mode(g_ctx, SSL_MODE_AUTO_RETRY);
-    SSL_CTX_set_session_cache_mode(g_ctx, SSL_SESS_CACHE_CLIENT);
+    return extra;
+}
+
+static SSL_CTX *new_ctx(const char *extra) {
+    SSL_CTX *ctx = SSL_CTX_new(TLS_client_method());
+    if (!ctx) die("SSL_CTX_new failed");
+    SSL_CTX_set_min_proto_version(ctx, TLS1_2_VERSION);
+    SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER, NULL);
+    SSL_CTX_set_default_verify_paths(ctx);
+    if (extra && *extra) SSL_CTX_load_verify_locations(ctx, extra, NULL);
+    SSL_CTX_set_mode(ctx, SSL_MODE_AUTO_RETRY);
+    SSL_CTX_set_session_cache_mode(ctx, SSL_SESS_CACHE_CLIENT);
     static const unsigned char alpn[] = {8, 'h', 't', 't', 'p', '/', '1', '.', '1'};
-    SSL_CTX_set_alpn_protos(g_ctx, alpn, sizeof alpn);
+    SSL_CTX_set_alpn_protos(ctx, alpn, sizeof alpn);
+    return ctx;
+}
+
+static void init_ctx(void) {
+    OPENSSL_init_ssl(OPENSSL_INIT_LOAD_SSL_STRINGS, NULL);
+    g_ctx = new_ctx(env_extra_ca());
 }
 
 void http_global_init(void) { pthread_once(&g_once, init_ctx); }
+
+int http_set_tls(const char *extra_ca_file, const char *insecure_hosts) {
+    http_global_init();
+    /* the new trust set is built before the swap: a bad file leaves the system store, as at startup */
+    SSL_CTX *fresh = new_ctx(extra_ca_file && *extra_ca_file ? extra_ca_file : env_extra_ca());
+    strvec_t hosts = {0};
+    if (insecure_hosts) {
+        char *dup = xstrdup(insecure_hosts), *save = NULL;
+        for (char *t = strtok_r(dup, ", \t\n", &save); t; t = strtok_r(NULL, ", \t\n", &save)) strvec_push(&hosts, t);
+        free(dup);
+    }
+    pthread_mutex_lock(&g_ctx_mu);
+    g_retired_ctx = xrealloc(g_retired_ctx, (g_nretired_ctx + 1) * sizeof *g_retired_ctx);
+    g_retired_ctx[g_nretired_ctx++] = g_ctx;
+    g_ctx = fresh;
+    strvec_free(&g_insecure_hosts);
+    g_insecure_hosts = hosts;
+    g_tls_gen++;
+    pthread_mutex_unlock(&g_ctx_mu);
+    http_pool_clear(); /* idle connections made with the old trust set */
+    return 0;
+}
+
+static unsigned tls_gen(void) {
+    pthread_mutex_lock(&g_ctx_mu);
+    unsigned g = g_tls_gen;
+    pthread_mutex_unlock(&g_ctx_mu);
+    return g;
+}
 
 /* ---------- connections ---------- */
 
@@ -209,6 +255,7 @@ struct net_conn {
     char rbuf[16384];
     size_t rpos, rlen;
     int64_t idle_since;
+    unsigned tls_gen; /* the trust set it was made with (http_set_tls) */
 };
 
 int net_fd(net_conn_t *c) { return c->fd; }
@@ -299,11 +346,15 @@ static const char *tls_verify_code(long vr) {
 
 static int tls_handshake(net_conn_t *c, const char *host, int64_t timeout_ms, char **err) {
     http_global_init();
+    pthread_mutex_lock(&g_ctx_mu);
     c->ssl = SSL_new(g_ctx);
+    bool insecure = false;
+    for (size_t i = 0; i < g_insecure_hosts.n && !insecure; i++) insecure = strcasecmp(g_insecure_hosts.v[i], host) == 0;
+    pthread_mutex_unlock(&g_ctx_mu);
     SSL_set_fd(c->ssl, c->fd);
     bool is_ip = strchr(host, ':') != NULL || strspn(host, "0123456789.") == strlen(host);
     if (!is_ip) SSL_set_tlsext_host_name(c->ssl, host);
-    if (env_truthy("OMC_INSECURE_TLS")) {
+    if (insecure || env_truthy("OMC_INSECURE_TLS")) {
         SSL_set_verify(c->ssl, SSL_VERIFY_NONE, NULL);
     } else if (is_ip) {
         X509_VERIFY_PARAM_set1_ip_asc(SSL_get0_param(c->ssl), host);
@@ -343,6 +394,7 @@ static int tls_handshake(net_conn_t *c, const char *host, int64_t timeout_ms, ch
 static net_conn_t *conn_new(int fd) {
     net_conn_t *c = xcalloc(1, sizeof(*c));
     c->fd = fd;
+    c->tls_gen = tls_gen();
     return c;
 }
 
@@ -462,12 +514,13 @@ static pthread_mutex_t g_pool_mu = PTHREAD_MUTEX_INITIALIZER;
 
 static net_conn_t *pool_take(const char *key) {
     net_conn_t *found = NULL;
+    unsigned gen = tls_gen();
     pthread_mutex_lock(&g_pool_mu);
     int64_t now = mono_ms();
     for (int i = 0; i < POOL_MAX; i++) {
         net_conn_t *c = g_pool[i];
         if (!c) continue;
-        if (now - c->idle_since > 50000) {
+        if (now - c->idle_since > 50000 || c->tls_gen != gen) {
             g_pool[i] = NULL;
             net_close(c);
             continue;

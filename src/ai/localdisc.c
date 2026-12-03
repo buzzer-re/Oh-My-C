@@ -46,6 +46,7 @@ typedef struct {
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
 static json_t *g_state; /* {provider: {status, optional, error?, fetchedAt?}} */
 static bool g_started;
+static int g_enabled = -1; /* catalog_set_local_discovery: 1 on, 0 off; -1 = the OMC_NO_LOCAL_DISCOVERY environment */
 static json_t *g_last_warning;  /* {provider: error} (omp #lastDiscoveryWarnings: one warning per distinct error) */
 static strvec_t g_config_warnings; /* omp #configWarnings, drained by the interactive startup */
 
@@ -566,9 +567,16 @@ static bool configured_in_models_yml(const char *provider) {
     return json_get_bool(catalog_provider_info(provider), "modelsYml", false);
 }
 
+static bool discovery_off(void) {
+    pthread_mutex_lock(&g_mu);
+    int on = g_enabled;
+    pthread_mutex_unlock(&g_mu);
+    return on < 0 ? env_truthy("OMC_NO_LOCAL_DISCOVERY") : !on;
+}
+
 /* `only`: probe just that provider (a login), leaving the others' models and cache rows alone */
 static int discover(bool force, const char *only) {
-    if (env_truthy("OMC_NO_LOCAL_DISCOVERY")) return 0;
+    if (discovery_off()) return 0;
     probe_t probes[3];
     size_t np = 0;
 #define WANTED(id) ((!only || !strcmp(only, id)) && !configured_in_models_yml(id) && !provider_disabled(id))
@@ -657,7 +665,7 @@ static int discover(bool force, const char *only) {
 static int64_t g_online_refresh_at; /* mono ms of the last pass that may reach the network, 0 = none (under g_mu) */
 
 void catalog_note_online_refresh(void) {
-    if (env_truthy("OMC_NO_LOCAL_DISCOVERY")) return; /* a registry that never refreshed online stays offline */
+    if (discovery_off()) return; /* a registry that never refreshed online stays offline */
     pthread_mutex_lock(&g_mu);
     g_online_refresh_at = mono_ms();
     pthread_mutex_unlock(&g_mu);
@@ -680,6 +688,32 @@ int catalog_discover_local(bool force) {
     }
     catalog_note_online_refresh();
     return discover(force, NULL);
+}
+
+void catalog_local_discovery_enable(bool on) {
+    pthread_mutex_lock(&g_mu);
+    g_enabled = on;
+    pthread_mutex_unlock(&g_mu);
+}
+
+int catalog_set_local_discovery(bool on) {
+    catalog_init();
+    catalog_local_discovery_enable(on);
+    pthread_mutex_lock(&g_mu);
+    g_started = true; /* the first session's automatic probe is this one now */
+    pthread_mutex_unlock(&g_mu);
+    if (on) {
+        catalog_note_online_refresh();
+        return discover(true, NULL);
+    }
+    /* off: the models the probes found leave the catalog (marked gone, still allocated for sessions using them) */
+    json_t *none = json_arr();
+    for (const char *const *p = (const char *const[]){"ollama", "llama.cpp", "lm-studio", NULL}; *p; p++) {
+        register_models(*p, none);
+        set_state(*p, "unavailable", true, NULL, 0);
+    }
+    json_free(none);
+    return 0;
 }
 
 int catalog_rediscover(void) {

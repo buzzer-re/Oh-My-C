@@ -457,10 +457,9 @@ static void apply_custom(json_t *cfg) {
     g_yml_keys = keys;
 }
 
-bool catalog_refresh_if_stale(void) {
+static bool refresh(bool force) {
     catalog_init();
-    int64_t now = cfg_mtime();
-    if (now == g_cfg_mtime) return false;
+    if (!force && cfg_mtime() == g_cfg_mtime) return false;
     /* parse outside the lock; an empty config (file deleted) still retires the previous models */
     json_t *custom = load_custom_models_file();
     pthread_rwlock_wrlock(&g_lock);
@@ -472,6 +471,9 @@ bool catalog_refresh_if_stale(void) {
     LOGI("models config changed on disk: catalog reloaded");
     return true;
 }
+
+bool catalog_refresh_if_stale(void) { return refresh(false); }
+void catalog_reload_models_file(void) { refresh(true); }
 
 static void do_init(void) {
     json_t *cat = load_embedded_json("assets/models.json.z");

@@ -86,6 +86,8 @@ void catalog_model_free(ai_model_t *m);
 /* ModelRegistry.refreshIfStale: re-applies models.yml when it changed on disk since the last load (new models
  * appear, edited ones update in place, removed ones are marked gone); true when the catalog changed */
 bool catalog_refresh_if_stale(void);
+/* The same, whatever the file's modification time says (a rewrite within the file system's time resolution). */
+void catalog_reload_models_file(void);
 /* omp's built-in role selector chains (behavior.kdl role-defaults): borrowed {role: [selector, ...]} */
 json_t *catalog_role_defaults(void);
 /* provider usable without credentials (omp #keylessProviders: local, web, ollama, llama.cpp, lm-studio, apple,
@@ -111,6 +113,11 @@ bool catalog_discovery_stale(void);
  * (fresh cache rows replay, llama.cpp is probed) and the Kiro roster (its own 2 h cache), keeping retry-fallback
  * cooldowns. Notes the refresh; blocks for the probes: call off the UI thread. Returns the models registered. */
 int catalog_rediscover(void);
+/* Turns local model discovery on (a forced probe now, whatever OMC_NO_LOCAL_DISCOVERY says) or off (the models the
+ * probes found are retired). Returns the number of models found. Blocks while the probes run. */
+int catalog_set_local_discovery(bool on);
+/* Only records the switch, for the first session's automatic probe (before the library has started). */
+void catalog_local_discovery_enable(bool on);
 /* omp ModelRegistry.drainConfigWarnings: discovery warnings for built-in providers an env var redirected (moved
  * into `out`, which the interactive startup shows as warnings) */
 void catalog_drain_config_warnings(strvec_t *out);

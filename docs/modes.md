@@ -340,6 +340,8 @@ Reject / Always reject), unless an explicit yolo or `--auto-approve` is set.
 | `omc_abort`, `omc_wait_idle`, `omc_busy` | control a running turn |
 | `omc_register_tool(s, name, description, schema_json, fn, ud)` | native host tool. `fn(ud, args_json, &is_error)` returns malloc'd result text and runs on a worker thread |
 | `omc_set_result_filter(s, fn, release, ud)` | rewrite every tool result's text blocks (built-in, MCP and host tools) before the model and the session see them. `fn(ud, tool_name, text)` returns replacement text or NULL to keep it; omc copies it and passes it to `release` (NULL: `free`) |
+| `omc_set_tls(extra_ca_file, insecure_hosts)` | process-wide trust set of every HTTPS connection from the next one on: a PEM bundle trusted on top of the system's (NULL: `OMC_EXTRA_CA_CERTS`) and comma-separated hosts whose certificates are not verified. Idle pooled connections of the old trust set are dropped (`OMC_API_VERSION` 3) |
+| `omc_reload_models(discover_local)` | re-read `models.yml` (removed models retire) and turn local model server discovery on (probing now, whatever `OMC_NO_LOCAL_DISCOVERY` says) or off (its models retire); blocks while the probes run (`OMC_API_VERSION` 3) |
 | `omc_session_id`, `omc_version`, `omc_api_version`, `omc_free` | utilities |
 
 `on_event` receives one JSON object per call (responses and events, exactly what `--mode rpc` would
