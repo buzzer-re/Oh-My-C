@@ -532,6 +532,7 @@ static int run_locked(shell_t *s, const char *cmd, const char *cwd, const proc_o
                 /* the command exited the shell itself (e.g. `exit 3`): report its status, restart next time */
                 int st = child_wait(&s->child, 2000);
                 res->exit_code = st >= 0 ? st : -1;
+                res->exited = true;
                 child_close(&s->child);
                 s->started = false;
                 __atomic_store_n(&s->pid, 0, __ATOMIC_RELEASE);

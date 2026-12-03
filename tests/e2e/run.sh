@@ -327,7 +327,7 @@ check "spill miss"     "Path 'local://99.log' not found"  python3 -I -c "$LASTMS
 check "spill skips"    "Read local://2.log for full output]"  python3 -I -c "$LASTMSG" "$T/req.jsonl"
 check "spill kept"     "mine"  bash -c 'cat "$0"/sink/*/local/1.log' "$T"
 "$B" --model mock/mock-1 --no-session -p "bash:python3 -c \"print('x'*2000)\"; printf 'a\\033[31mb\\rc\\n'; exit 3" >/dev/null 2>&1 </dev/null
-check "sink columns"   "…"$'\n'"ab"$'\n'"c"$'\n\n\n'"[exit code 3]"  python3 -I -c "$LASTMSG" "$T/req.jsonl"
+check "sink columns"   "…"$'\n'"ab"$'\n'"c"$'\n\n\n'"[ended by exit/errexit]"$'\n\n'"[exit code 3]"  python3 -I -c "$LASTMSG" "$T/req.jsonl"
 check "sink col note"  "[Some lines truncated to 768 bytes. Use local://0.log:raw:1-1 to read line 1 whole]"  python3 -I -c "$LASTMSG" "$T/req.jsonl"
 # tool result text parity with omp: argument validation (omptype messages, coercion, received args), todo/task
 # errors, bash without bash's job-status notices

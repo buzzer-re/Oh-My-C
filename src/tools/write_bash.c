@@ -868,9 +868,11 @@ static void bash_finish(tool_env_t *env, tool_result_t *out, proc_result_t *r, b
     out_summary_free(&sum);
 }
 
-/* formatShellResetNotice: what the command changed in the session shell that the next call starts without, a `cd`
+/* ENDED_BY_EXIT_NOTICE when the command ended the session shell (`exit`, errexit; omp d84d8de6d5), then
+ * formatShellResetNotice: what the command changed in the session shell that the next call starts without, a `cd`
  * (calls start in the session cwd) and `set -e` (omp cc3a18faa4) */
 static void bash_reset_notice(const proc_result_t *r, const char *session_cwd, strvec_t *notices) {
+    if (r->exited) strvec_push(notices, "[ended by exit/errexit]");
     if (!r->moved_cwd && !r->errexit) return;
     sb_t b = SB_INIT;
     sb_append(&b, "[next call: ");
