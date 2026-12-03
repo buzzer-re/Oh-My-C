@@ -53,3 +53,4 @@ Parity harnesses (both run the installed `omp` next to `build/omc` against the s
   every change).
 - [docs/](docs/) — architecture and module docs (keep them current when you change behaviour).
 - [UPDATE.md](UPDATE.md) — how to track and port upstream omp commits; holds the upstream pin.
+- [docs/porting.md](docs/porting.md) — the whole port-and-release workflow for an agent doing the next upstream port.
