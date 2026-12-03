@@ -882,7 +882,7 @@ strvec_t internal_url_docs(const sysprompt_url_host_t *h) {
 }
 
 /* InternalUrlRouter.reference(): the protocol handlers' promptReference entries in registration order (proc, ssh
- * when the ssh CLI is installed, issue/pr when gh is, help); the body of help://read/urls, inlined into the system
+ * when the ssh CLI is installed, issue/pr when gh is, mr when glab is, help); the body of help://read/urls, inlined into the system
  * prompt when `read` is off */
 strvec_t internal_url_reference(void) {
     strvec_t out = {0};
@@ -893,6 +893,9 @@ strvec_t internal_url_reference(void) {
     char *gh = which("gh");
     if (gh) push_url_doc(&out, "issue-reference", NULL, NULL);
     free(gh);
+    char *glab = which("glab");
+    if (glab) push_url_doc(&out, "mr-reference", NULL, NULL);
+    free(glab);
     push_url_doc(&out, "help-reference", NULL, NULL);
     return out;
 }

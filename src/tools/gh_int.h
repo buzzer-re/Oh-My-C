@@ -78,4 +78,14 @@ char *gh_save_artifact(tool_env_t *env, const char *text);    /* saveArtifactTex
 void gh_emit_update(tool_ctx_t *ctx, char *text, json_t *details); /* onUpdate; takes both */
 bool gh_rate_limited(const char *err);                         /* GH_RATE_LIMIT_ERROR_PATTERN */
 
+/* internal-URL parts (github.c; shared with mr.c) */
+typedef struct {
+    char *host;    /* raw authority ("" when none) */
+    char *path;    /* raw path after the authority (may be "") */
+    json_t *query; /* decoded search params: name -> first value */
+} gh_iurl_t;
+void gh_iurl_parse(const char *url, size_t scheme_len, gh_iurl_t *u);
+void gh_iurl_free(gh_iurl_t *u);
+/* splitInternalUrlSegments; false + *err on an empty/unsafe segment */
+bool gh_split_segments(const gh_iurl_t *u, const char *scheme, strvec_t *out, char **err);
 #endif

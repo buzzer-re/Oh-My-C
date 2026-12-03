@@ -8,13 +8,7 @@
 
 #include <ctype.h>
 
-typedef struct {
-    char *host;       /* raw authority ("" when none) */
-    char *path;       /* raw path after the authority (may be "") */
-    json_t *query;    /* decoded search params: name -> first value */
-} iurl_t;
-
-static void iurl_free(iurl_t *u) {
+void gh_iurl_free(gh_iurl_t *u) {
     free(u->host);
     free(u->path);
     json_free(u->query);
@@ -29,7 +23,7 @@ static char *form_decode(const char *s, size_t n) {
     return d;
 }
 
-static void iurl_parse(const char *url, size_t scheme_len, iurl_t *u) {
+void gh_iurl_parse(const char *url, size_t scheme_len, gh_iurl_t *u) {
     memset(u, 0, sizeof *u);
     const char *rest = url + scheme_len;
     const char *q = strchr(rest, '?');
@@ -59,10 +53,10 @@ static void iurl_parse(const char *url, size_t scheme_len, iurl_t *u) {
     }
 }
 
-static const char *qget(const iurl_t *u, const char *k) { return json_get_str(u->query, k); }
+static const char *qget(const gh_iurl_t *u, const char *k) { return json_get_str(u->query, k); }
 
 /* splitInternalUrlSegments; false + *err on an empty/unsafe segment */
-static bool split_segments(const iurl_t *u, const char *scheme, strvec_t *out, char **err) {
+bool gh_split_segments(const gh_iurl_t *u, const char *scheme, strvec_t *out, char **err) {
     memset(out, 0, sizeof *out);
     const char *p = u->path;
     if (*p == '/') p++;
@@ -104,7 +98,7 @@ static void parsed_free(parsed_t *p) {
     free(p->label);
 }
 
-static bool parse_list(const iurl_t *u, bool pr, char *repo, parsed_t *p, char **err) {
+static bool parse_list(const gh_iurl_t *u, bool pr, char *repo, parsed_t *p, char **err) {
     p->kind = P_LIST;
     p->repo = repo;
     const char *st = qget(u, "state");
@@ -139,12 +133,12 @@ static bool parse_list(const iurl_t *u, bool pr, char *repo, parsed_t *p, char *
     return true;
 }
 
-static bool parse_url(const iurl_t *u, bool pr, parsed_t *p, char **err) {
+static bool parse_url(const gh_iurl_t *u, bool pr, parsed_t *p, char **err) {
     memset(p, 0, sizeof *p);
     p->fetched_at = -1;
     const char *scheme = pr ? "pr" : "issue";
     strvec_t parts;
-    if (!split_segments(u, scheme, &parts, err)) return false;
+    if (!gh_split_segments(u, scheme, &parts, err)) return false;
     const char *host = u->host;
     char *repo_host = NULL;
     size_t off = 0; /* parts consumed by a host prefix */
@@ -400,11 +394,11 @@ int github_resolve(tool_env_t *env, const char *url, char **content, bool *markd
     *markdown = true;
     bool pr = str_starts(url, "pr://");
     const char *scheme = pr ? "pr" : "issue";
-    iurl_t u;
-    iurl_parse(url, pr ? 5 : 8, &u);
+    gh_iurl_t u;
+    gh_iurl_parse(url, pr ? 5 : 8, &u);
     parsed_t p;
     if (!parse_url(&u, pr, &p, err)) {
-        iurl_free(&u);
+        gh_iurl_free(&u);
         return -1;
     }
     char *e = NULL;
@@ -446,6 +440,6 @@ int github_resolve(tool_env_t *env, const char *url, char **content, bool *markd
     }
     free(e);
     parsed_free(&p);
-    iurl_free(&u);
+    gh_iurl_free(&u);
     return *content ? 0 : -1;
 }
