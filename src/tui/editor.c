@@ -1088,7 +1088,10 @@ static bool mention_try(tui_editor_t *ed, bool keep) {
     if (!ed->mentions) return false;
     char *before = xstrndup(cur_line(ed), ed->cc);
     bool first = lines_above_blank(ed);
-    if (ed->mention_slash_args && ed->mention_slash_args(ed->mention_ud, before, first)) {
+    mention_query_t *pq = mention_engine_parse(ed->mentions, before, MCAT_NONE);
+    bool token = pq != NULL;
+    mention_query_free(pq);
+    if (!token || (ed->mention_slash_args && ed->mention_slash_args(ed->mention_ud, before, first))) {
         free(before);
         return false;
     }
