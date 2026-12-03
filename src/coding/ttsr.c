@@ -1,3 +1,4 @@
+#define _GNU_SOURCE /* memmem */
 #include "ttsr.h"
 
 #include "config/settings.h"
