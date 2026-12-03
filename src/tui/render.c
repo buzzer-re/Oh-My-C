@@ -773,7 +773,9 @@ static void full_render(tui_t *t, strvec_t *lines, const cursor_pos_t *cp, int w
         /* a destructive reset purges every Kitty image (text erases leave placements painted), after the erases: d=A
          * removes only on-screen placements, and a terminal that keeps a scrollback-anchored one moves it to the
          * top-left when ED3 erases its row (omp 9eaf37275e); the live ones are transmitted again */
-        char *purge = tui_image_reset_display();
+        /* the first frame's clear (clearInitialTerminalHistory) finds no image of ours on the terminal: the ones queued
+         * so far have not been written yet, and re-queuing them would transmit each twice */
+        char *purge = t->have_frame ? tui_image_reset_display() : NULL;
         if (purge) tui_term_puts(tm, purge);
         free(purge);
         write_transmits(tm);

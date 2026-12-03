@@ -68,7 +68,7 @@ elif part == "idle":
         r = next(x for x in map(json.loads, open(reqlog)) if x.get("tools"))
         return next(t["function"]["description"] for t in r["tools"] if t["function"]["name"] == "wait")
     cfg = os.path.join(agent, "config.yml")
-    open(cfg, "w").write("wait:\n  idleTimeout: 2s\n")
+    open(cfg, "w").write("wait:\n  idleTimeout: 2s\nasync:\n  printWake: false\n")
     run([["bash", {"command": "sleep 6", "async": True}], ["wait", {}], ["wait", {}]])
     res = tool_results(requests())
     check("fixed window", len(res) >= 3 and res[1].endswith("No job finished within 2.0s. Nothing else left? Call `wait` again right "

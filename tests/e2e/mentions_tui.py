@@ -100,7 +100,7 @@ def keys(data, settle=0.4):
 
 
 launch("")
-if not wait_plain("Mock One", 15):
+if not wait_plain("mock-1", 15):
     fail("start", out)
 if b"\x1b[H\x1b[2J\x1b[3J" not in out:
     fail("startup clear", out[:200])
@@ -133,7 +133,7 @@ keys(["\x1b"])
 stop()
 
 launch("tui:\n  screen: fullscreen\n")
-if not wait_plain("Mock One", 15):
+if not wait_plain("mock-1", 15):
     fail("fullscreen start", out)
 keys("hello mentions")
 keys(["\r"])
