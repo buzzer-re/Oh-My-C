@@ -7,13 +7,13 @@ commit omc currently matches and how to bring later upstream changes over.
 
 | | |
 |---|---|
-| **Upstream commit** | `b55cd1bb664d8ab46ddc77f2a34eb47555dbf1ac` |
-| **Tag / version** | `v19.2.1` (`omp --version` → `omp/19.2.1`) |
-| **Upstream date** | 2026-11-25 |
-| **Pinned on** | 2026-11-28 |
+| **Upstream commit** | `b28a3d938dfc2dc51a94c4e068e7f5041f77379a` |
+| **Tag / version** | `v19.4.0` (`omp --version` → `omp/19.4.0`) |
+| **Upstream date** | 2026-11-30 |
+| **Pinned on** | 2026-12-02 |
 
 Everything model-facing (prompts, tool schemas/descriptions, system prompt, output formatting), the TUI
-(verified side by side against `omp/18.17.0`; the v18.18, v18.22, v19.1, v19.1.1 and v19.2.1 changes were then checked side by side against `omp/18.18.7`, `omp/18.22.0`, `omp/19.1.0`, `omp/19.1.1` and `omp/19.2.1`, see docs/status.md's update section) and the embedded data (catalog, themes,
+(verified side by side against `omp/18.17.0`; the v18.18, v18.22, v19.1, v19.1.1, v19.2.1 and v19.4.0 changes were then checked side by side against `omp/18.18.7`, `omp/18.22.0`, `omp/19.1.0`, `omp/19.1.1`, `omp/19.2.1` and `omp/19.4.0`, see docs/status.md's update section) and the embedded data (catalog, themes,
 symbols, settings table, slash commands, tips) corresponds to this commit. Update this table — and the
 matching line in [AGENTS.md](AGENTS.md) — every time an update pass is finished.
 
@@ -25,7 +25,7 @@ matching line in [AGENTS.md](AGENTS.md) — every time an update pass is finishe
    UP=/path/to/scratch/omp
    git clone https://github.com/can1357/oh-my-pi.git "$UP"
    cd "$UP"
-   PIN=b55cd1bb664d8ab46ddc77f2a34eb47555dbf1ac   # from the table above
+   PIN=b28a3d938dfc2dc51a94c4e068e7f5041f77379a   # from the table above
    git fetch --tags origin
    TARGET=origin/main                               # or the newest release tag: git tag --sort=-v:refname | head -1
    git log --oneline --no-merges "$PIN..$TARGET" | wc -l

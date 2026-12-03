@@ -1,6 +1,6 @@
 # omc implementation status
 
-Status of the port against upstream oh-my-pi (reference: omp v19.2.1, see [UPDATE.md](../UPDATE.md) for the pinned upstream commit). ✅ ported and tested · 🟡 partial · ❌ not yet.
+Status of the port against upstream oh-my-pi (reference: omp v19.4.0, see [UPDATE.md](../UPDATE.md) for the pinned upstream commit). ✅ ported and tested · 🟡 partial · ❌ not yet.
 This file is the single source of truth for what is implemented; it is updated with every change.
 [gaps.md](gaps.md) audits omp's full user-facing surface against omc and lists the missing pieces as prioritized work packages. Keep both in sync when a gap closes.
 
@@ -60,6 +60,131 @@ session. The Windows script checks both against `tests/e2e/mock_release.py` (upd
 **Not yet:** the Windows console title from run state, Windows toast notifications, PowerShell profile aliases, MSVC
 linking (documented, not checked here); the full Linux e2e suite is not run on Windows (it assumes POSIX tools), the
 Windows script covers the platform paths.
+
+## omp v19.4.0 update (2026-12-02)
+
+Ported from v19.2.1 to v19.4.0, covering v19.3.0 (2,126 non-merge upstream commits; 1,019 skipped by triage as
+changelog-only, upstream tests and CI, Rust natives and the Rust shell engine, the browser, JS eval, stats, collab,
+robomp, speech, metaharness and other parts omc doesn't have). Seven streams: the Jinja prompt renderer (omp replaced
+Handlebars and migrated every prompt), TUI rendering, modes/CLI/slash commands, providers, agent core/sessions, tools,
+and the follow-ups (the @ mention palette, fullscreen selection and search, the startup clear). Embedded data refreshed
+to v19.4.0: prompts, catalog (6,385 models; charm-hyper and factory-droid rows kept), compat rules, providers, symbols,
+the 100 themes, settings tables, slash commands, export viewer, changelog.
+
+Not ported this pass (each with its reason in the stream notes): the `gitlab` tool and the expanded `mr://` listings
+and overviews (omc keeps the diff-only `mr://` description in `internal-urls/mr.md` until then; a prompt sync
+overwrites it), `auth.encrypt` and the OS credential vault (omp encrypts its SQLite credential store, which omc doesn't
+have), live model discovery, credential pools, Devin fast lanes, Copilot AI-credit totals in the status line and
+`/session`, subagent revival on `--restore`, `/tan`, snapcompact, `omp mv`, `--prepaint`'s early frame (accepted, no
+effect), the `@` palette sources omc lacks, and omp's Rust-shell `timeout` change (real bash exception).
+
+**Prompts and the Jinja renderer:**
+
+- Prompt templates (`src/prompt/template.c`, port of pi-utils template.ts + prompt.ts v19.4.0): Jinja-style renderer
+  (if/elif/else, for with filter/sep/else/loop, set, filter, block/slot anchors with prompt documents and
+  heading-aware fragments, raw, comments, `-` whitespace control; expressions incl. `??`, `in`, `is defined`, `~`,
+  conditionals, lists/dicts; filters join, length, default, tojson, plural, wrap, trim, verbatim, fence, tagged,
+  indent, level, format), strict values with upstream TemplateError texts, renderer-owned layout, `format()` with
+  pre-render options, `closeCodeFence`, `parameters` (+ required) | ✅ | tests/test_template.c ports template.test.ts
+  and prompt.test.ts; request_diff identical apart from features listed under the v19.4 update | not ported: tracked
+  ranges (no `/context` source map), `yield_schema`, Fragment values inside contexts.
+- Bundled prompts: v19.4.0 (`build-tools/sync_prompts.sh`), judge JSON auto-thinking.json v19.4.0.
+- Command templates (file commands, prompt templates): renderArgTemplate (lenient, `$` placeholders as values,
+  `/<cmd>: TemplateError` fails the prompt) | ✅ | unit: tests/test_commands.c.
+- SYSTEM_TEMPLATE.md / --system-prompt-template: Jinja-style, lenient; a template that does not compile fails the
+  launch like omp; systemPromptTemplates falls back to the bundled prompt with a warning.
+
+**TUI rendering:**
+
+- TUI v19.4.0 (stream c): `display.toolActivity` detailed|concise|hidden (concise recent-activity rows, Ctrl+O opens cards, legacy hideToolActivity migrated); status-line model `segmentOptions.model` (display id|full, showProvider, maxLength), 13-char session id, `⟳ high` auto effort; glob head globs highlighted; read heads painted like tree rows; hanging wraps in tool rows; recovered-retry reasons; `tui.showLinkUrl`, `tui.codeFrame`; codeIndent 0 fences at column 0; streaming fences settle line by line; emoji glyph forms per terminal (✓ ▲ ■ ▣ fallbacks, U+FE0F icons); v19.4.0 theme palettes; completion popup row window; paste closes completion; IME-safe composer layout; rxvt key suffixes; Herdr/Rex/tmux Kitty capability fixes; pinned dock (compaction replay, resize rebuild, shrinking bottom viewport pads instead of re-showing scrollback rows); a tall running card keeps its head; `tui.screen: fullscreen` 🟡 (window, scrollbar, keys, wheel, exit transcript; no selection/search/prompt navigation); ask-form `<mark>`; verified side by side with omp 19.4.0 at 100x30 / 80x24 / 80x15 (concise rows, cards, status line, scrollback of bash/write/live cards and long streams, resize)
+
+**Modes, CLI, slash commands:**
+
+- Slash commands: registry and extractor at v19.4.0 (subcommands({...}), speedToggle, replyHandlers); /fast and
+  /ultrafast toggles with on|off; /schedule (no countdown row); /session info Modes (Fast tier).
+- CLI: --preset; --prepaint accepted (no early frame); positional /skill: prompts run the skill; config get/list
+  --config; bash completions keep paths with spaces; print mode waits for background jobs by default.
+- TUI: /resume compact rows, passages and project headings; working-row tool intents; background-wait row restored;
+  title spinner centered at 250 ms; VS16 two-cell symbols; Ctrl+R ignored over composer-slot dialogs; setup hints in
+  words; resumed sessions revive the offered composer prediction.
+- RPC: stdin record cap and UTF-8 check; clear_context.
+- MCP: /mcp precedence and override lists, enabledServers allowlist in discovery, oauth.scope precedence.
+- Not ported (e): unified @ mention palette, Copilot AI credits, --tools validation, models --json compat.
+
+**Providers and wire formats:**
+
+- Providers (v19.4 update): kimi-code-global (Moonshot host class, priority, regional Kimi web search), refuseless
+  (effort-map aliases followed by clamping), Verda and ArkaneCloud logins (ArkaneCloud lists no models: live discovery
+  ❌); Devin Gemini thought signatures replayed signed; Vertex API keys use the project path when a project is set;
+  `PI_ANTHROPIC_OAUTH_CALLBACK_PORT`.
+- Wire fixes (v19.4): Responses `created_by` never replays, `inputTransformations` recorded, `reasoningSummaryDefault`;
+  DeepSeek special tokens neutralized on chat completions; unresolved `blob:sha256` images become placeholders;
+  Anthropic thread creates bridge cache breakpoints; streamed 429/529 statuses and envelope truncation; Claude's
+  abandoned unsigned thinking dropped on signing targets; strict Claude Code version adoption; Copilot
+  `x-client-session-id` + session headers, Copilot Claude web search through Copilot, `usage.aiu` billing frames.
+- Error classification (v19.4): overflow by provider error code, Vercel credit-balance 402, Devin daily/weekly
+  allowance, Gemini plan-required account policy, errno/undici socket codes transient, Zen free-tier explanation.
+- Guards (v19.4): todo reminder stays off recommendation-closed rounds; tool-call loop guard catches drifting numbers;
+  Gemini header guard fires once per prompt; CJK-aware thinking-loop normalizer.
+- Leaked-reasoning healing (think_heal.c, v19.4.0 ThinkingInbandScanner): code-aware close tags, paragraph-bounded
+  inline spans.
+- Usage (v19.4): Venice balances, Copilot AI Credits / billing mode metadata, Z.AI percent-only meters, Claude Team 5x,
+  conjunctive active-account matching, text `/usage` balances. Not ported: Kimi, OpenCode Go fetchers.
+- auth.encrypt ⛔/inert: omc keeps auth.json (omp encrypts SQLite rows with an OS-vault key).
+
+**Agent core, sessions, compaction, MCP:**
+
+- google-antigravity / google-gemini-cli: removed (omp 19.3) | ✅ | e2e antigravity retired/login.
+- Foreign agent config: only project-level `.claude` (MCP, CLAUDE.md, skills, commands), `.codex` (skills),
+  `.opencode` (skills, commands) are read; first-launch offer to keep inherited ~/ config (foreigncfg.c) | ✅ |
+  tests/test_foreigncfg.c.
+- task.maxRecursionDepth default 1 | ✅.
+- Compaction: 690K default ceiling, compaction.summaryMaxTokens, handoff output cap + compaction.handoffTimeoutSeconds,
+  window packing against the carried summary with overflow halving, retry-fallback drops unreadable `remote`,
+  compact-first switch for a native overrun, pre-/clear kept tail, shake placeholder floor | ✅ | test_compaction_point,
+  e2e compaction.sh (summary output budget, handoff timeout).
+- Loop guard: unresolved-tool-call streaks (unresolved-tool-call-loop-redirect.md), vibe_wait exempt | ✅ | e2e
+  "unresolved tool loop guard".
+- 429 hints: `rests until <ISO>` | ✅ | test_providers_oai.
+- config.yml saves keep comments and formatting (text/yaml_edit.c) | ✅ | test_text.
+- MCP mid-session changes: hidden mcp-instructions-notice, base prompt byte-stable | ✅ (TUI verified by hand).
+- /restart cuts the turn off like a process exit (subagent revival not ported) | partial.
+- forkBaseline written on fork / branch / /btw branch (no AIU) | ✅ | test_tree.
+- Session picker previews skill-started sessions by invocation | ✅ | test_tree.
+- Signed-content rejections end recovery; recommendation closes keep the todo reminder off; resumed sessions keep
+  omitting demoted reasoning after a recorded refusal; usage base URL from chat rows; MCP 415/422 legacy fallback;
+  memory requests without cache writes; plugin root SKILL.md | ✅.
+
+**Tools:**
+
+- Bash notices (bash.ts v19.4): bracketed `[took …]`, `[exit code N]`, `[timed out after Ns]`, `[cancelled]`/`[aborted]`,
+  `[next call: …]`, `[shell busy; state not kept]`, `[timeout clamped: a → b]`, `[backgrounded as …]` | ✅ |
+  e2e shell_scope, run.sh bash checks
+- bash `cwd` parameter removed (bash, eval sh()) | ✅
+- Leftover processes: `<session>@<pid>` tags, ownership, self-detached daemons, no reaping in non-interactive runs | ✅ |
+  leftover.sh, leftover_tui.py, test_toolcmd
+- Root-search refusal (grep/glob/ast_grep/ast_edit) | ✅ | shell builtins' refusal: not applicable (real bash)
+- find.timeoutMs, wait.idleTimeout | ✅
+- LSP idle shutdown (idleTimeoutMs, 15 min) | ✅ | lsp_reload.py
+- cfg:// record patches | ✅ | cfg_tui.py
+- URL reads: cookies across redirects, refresh redirects | 🟡 | omp's Rust reader engine (site readers, browser
+  fallback) not ported
+- gitlab tool / mr:// listings and overviews | ❌ | gitlab.enabled inert
+
+**Mention palette, fullscreen, startup:**
+
+- TUI: unified `@` / `^` / `#<N>` mention palette (v19.4.0): scope bar (Files, Models, Chat, Git, MCP, SSH), Tab/Shift+Tab
+  scopes, Files pin, mixed lists with category heads, clear winners, namespace jump rows, effort footer with
+  Shift+Left/Right, sources files / models / chat history / git refs / GitHub (gh) / MCP resources / SSH hosts, mention
+  chips in the composer and sent prompts; verified side by side with omp 19.4.0 (plain + ANSI) at 100x30, 50x20, 40x20.
+  Not ported: live peers in Chat (mesh daemon), `^` model-mention delegation chips (pre-19.2.1 gap)
+- Internal URLs: git:// (overview, commit, branch, tag, diffs) and session:// (listing, transcripts), byte-identical tool
+  results to omp 19.4.0 on a mock repo
+- TUI fullscreen (`tui.screen: fullscreen`) ✅: selection (drag, word, row), `tui.copyOnSelect`, copySelection / select*
+  keys, scrollbar dragging and clicks, the Alt+/ find bar, `tui.fullscreenMouse`; prompt jumps; verified side by side
+  with omp 19.4.0. Not ported: keeping the reading position across a width rewrap
+- Startup: an inline interactive session erases the screen and scrollback with its first frame (omp
+  clearInitialTerminalHistory); no prediction ghost in the exit frame; `/schedule` countdown row under the status bar
 
 ## omp v19.2.1 update (2026-11-28)
 
