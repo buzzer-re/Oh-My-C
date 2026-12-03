@@ -215,6 +215,14 @@ void add_view(ui_t *u, msgview_t *v);
 /* "info" -> dim status line (consecutive ones update in place), "warning" -> "Warning: …",
  * "error" -> "Error: …"; "Injecting rule: …" becomes a TTSR notice, "Retrying (n/m) in Ns…" the retry row */
 void add_notice(ui_t *u, const char *level, const char *text);
+/* setHookStatus: a keyed status row under the status bar (NULL / "" removes it; statusLine.showHookStatus) */
+void ui_set_hook_status(ui_t *u, const char *key, const char *text);
+/* the composer's mention palette engine (ui/mentions.c): every source of the interactive session; free before the TUI */
+struct mention_engine *ui_mentions_new(ui_t *u);
+void ui_mentions_free(struct mention_engine *e);
+/* resolvers for mention chip labels (session titles, subagent names) */
+const struct mention_chip_host *ui_mention_chip_host(void);
+
 void add_activity_warning(ui_t *u, const char *text); /* a warning hidden with tool activity (display.toolActivity) */
 void ui_open_in_browser(const char *url_or_path); /* openPath: xdg-open/open, detached; OMC_NO_BROWSER skips */
 /* chrome/segment-track.ts renderSegmentTrack (modelhub.c); owned */

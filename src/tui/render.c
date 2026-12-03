@@ -1,5 +1,6 @@
 /* render.c - component model, differential renderer, overlays, event loop. */
 #include "tui/render.h"
+#include "tui/fsview.h"
 #include "tui/motion.h"
 #include "tui/notify.h"
 #include "tui/termcaps.h"
@@ -174,7 +175,15 @@ struct tui {
         VEC(int) prompts;  /* this frame's user-prompt block starts (tui_mark_prompt) */
         VEC(int) shown;    /* the last fullscreen frame's prompt starts */
         bool repaint;      /* the next frame rewrites every row */
+        tui_fsview_t *view; /* the pointer (selection, scrollbar drags) and the find bar (tui/fsview.c) */
+        bool copy_on_select;
+        int (*wheel)(int direction);
+        void (*copy)(void *ud, const char *text);
+        void *copy_ud;
     } fs;
+    bool clear_first; /* the first inline frame erases the screen and scrollback (omp clearInitialTerminalHistory) */
+    void (*before_stop)(void *ud); /* settles the last frame before the terminal is handed back */
+    void *before_stop_ud;
     bool at_bottom;   /* a frame of this display at this size reached the screen's last row */
     bool keep_dock;   /* the pending full render is a replay that keeps a bottom dock (omp preserveDock) */
     bool have_frame;
@@ -299,6 +308,7 @@ void tui_free(tui_t *t) {
     free(t->pending_alt_enter);
     free(t->pending_alt_exit);
     tui_keydec_free(&t->dec);
+    fsv_free(t->fs.view);
     vec_free(&t->timers);
     vec_free(&t->posted);
     if (t->wake[0] >= 0) close(t->wake[0]);
@@ -1221,11 +1231,6 @@ static int align_viewport(const tui_t *t, const strvec_t *lines, int height) {
 
 /* the scrollbar's thumb over `room` window rows of `total` transcript rows with the window at `top` (omp transcript-
  * pointer.ts thumb: at least one travel cell when a track of two or more rows overflows) */
-static void fs_thumb(int room, int total, int top, int *start, int *size) {
-    int max = MAX(1, total - room);
-    *size = MAX(1, MIN(room - 1, (int)lround((double)room * room / total)));
-    *start = (int)lround((double)top / max * (room - *size));
-}
 
 static void fs_paint(tui_t *t, strvec_t *lines, int width, int height) {
     tui_term_t *tm = t->term;
@@ -1236,8 +1241,11 @@ static void fs_paint(tui_t *t, strvec_t *lines, int width, int height) {
      * leading blank rows go back to the transcript */
     while (dock_h > 0 && !*lines->v[dock + skip]) skip++, dock_h--;
     if (dock_h > height) skip += dock_h - height, dock_h = height; /* a dock taller than the screen keeps its bottom */
+    bool search = t->fs.view && fsv_search_open(t->fs.view);
+    if (search) dock_h = 1; /* the find bar takes the dock's place */
     t->dock_rows = dock_h;
     int room = MAX(0, height - dock_h), total = dock;
+    if (search) t->fs.top = fsv_search_reveal(t->fs.view, lines, total, t->fs.top, room);
     bool lane = width > 1 && t->fs.scrollbar;
     int tw = lane ? width - 1 : width;
     int max_top = MAX(0, total - room);
@@ -1247,7 +1255,8 @@ static void fs_paint(tui_t *t, strvec_t *lines, int width, int height) {
     bool indicator = below > 0 && !lane && room > 1;
     int content = indicator ? room - 1 : room;
     strvec_t screen = {0};
-    for (int i = offset; i < total && (int)screen.n < content; i++) strvec_push(&screen, lines->v[i]);
+    for (int i = offset; i < total && (int)screen.n < content; i++)
+        strvec_push_own(&screen, search ? fsv_search_highlight(t->fs.view, i, lines->v[i]) : xstrdup(lines->v[i]));
     if (indicator) {
         char *txt = xasprintf("\xe2\x86\x93 %d %s below", below, below == 1 ? "line" : "lines");
         char *d = tui_fgs(NULL, TUI_TC_DIM, txt), *c = tui_truncate_to_width(d, tw, "");
@@ -1255,23 +1264,15 @@ static void fs_paint(tui_t *t, strvec_t *lines, int width, int height) {
         free(d), free(txt);
     }
     while ((int)screen.n < room) strvec_push(&screen, "");
-    if (lane && room > 0 && total > room) {
-        int start, size;
-        fs_thumb(room, total, offset, &start, &size);
-        for (int y = 0; y < room; y++) {
-            bool on = y >= start && y < start + size;
-            char *row = tui_truncate_to_width(screen.v[y], tw, "");
-            sb_t b = SB_INIT;
-            sb_append(&b, row);
-            tui_sb_spaces(&b, tw - tui_visible_width(row));
-            sb_append(&b, "\x1b[0m");
-            tui_fg(&b, NULL, on ? TUI_TC_MUTED : TUI_TC_DIM, on ? "\xe2\x94\x83" : "\xe2\x94\x82");
-            free(row);
-            free(screen.v[y]);
-            screen.v[y] = sb_detach(&b);
-        }
+    /* the pointer: the selection over the window rows, the scrollbar lane (its thumb accent while dragged) */
+    if (t->fs.view) {
+        fsv_window(t->fs.view, lines, total, offset, room, MIN(content, total - offset), tw, lane && room > 0 && total > room,
+                   t->fs.top >= 0);
+        fsv_paint(t->fs.view, &screen);
     }
-    for (int i = dock + skip; i < nn; i++) strvec_push(&screen, lines->v[i]);
+    if (search) strvec_push_own(&screen, fsv_search_bar(t->fs.view, width, room));
+    else
+        for (int i = dock + skip; i < nn; i++) strvec_push(&screen, lines->v[i]);
     t->fs.rows = room;
     t->fs.total = total;
     t->fs.shown.n = 0;
@@ -1285,6 +1286,9 @@ static void fs_paint(tui_t *t, strvec_t *lines, int width, int height) {
     strvec_free(&t->fs.frame);
     t->fs.frame = *lines;
     memset(lines, 0, sizeof *lines);
+    if (t->fs.view) /* between frames the pointer reads the kept frame */
+        fsv_window(t->fs.view, &t->fs.frame, total, offset, room, MIN(content, total - offset), tw,
+                   lane && room > 0 && total > room, t->fs.top >= 0);
     paint_begin(t);
     bool all = t->fs.repaint || !t->fs.entered || (int)t->fs.screen.n != (int)screen.n;
     if (!t->fs.entered) {
@@ -1361,6 +1365,15 @@ void tui_set_fullscreen(tui_t *t, bool on, bool scrollbar, bool exit_transcript)
 
 bool tui_fullscreen(const tui_t *t) { return t && t->fs.on; }
 
+void tui_set_before_stop(tui_t *t, void (*fn)(void *ud), void *ud) {
+    t->before_stop = fn;
+    t->before_stop_ud = ud;
+}
+
+void tui_set_clear_on_start(tui_t *t, bool on) {
+    if (t) t->clear_first = on;
+}
+
 int tui_main_width(const tui_t *t, int width) { return t && t->fs.on && t->fs.scrollbar && width > 1 ? width - 1 : width; }
 
 bool tui_fullscreen_scroll(tui_t *t, int kind, int n) {
@@ -1393,6 +1406,100 @@ bool tui_fullscreen_scroll(tui_t *t, int kind, int n) {
     t->fs.top = next >= max_top ? -1 : next;
     tui_request_render(t);
     return true;
+}
+
+/* ---------- the fullscreen pointer and find bar (tui/fsview.c) ---------- */
+
+static void fsh_scroll(void *ud, int delta) { tui_fullscreen_scroll(ud, TUI_FS_LINE, delta); }
+
+static void fsh_scroll_to(void *ud, int top) {
+    tui_t *t = ud;
+    int max_top = MAX(0, t->fs.total - t->fs.rows);
+    top = MAX(0, MIN(top, max_top));
+    t->fs.top = top >= max_top ? -1 : top;
+    tui_request_render(t);
+}
+
+static void fsh_copy(void *ud, const char *text) {
+    tui_t *t = ud;
+    if (t->fs.copy) t->fs.copy(t->fs.copy_ud, text);
+    else tui_term_copy_osc52(t->term, text, strlen(text));
+}
+
+static void fsh_render(void *ud) { tui_request_render(ud); }
+static int fsh_add_timer(void *ud, int ms, void (*fn)(void *), void *arg) { return tui_add_timer(ud, ms, true, fn, arg); }
+static void fsh_remove_timer(void *ud, int id) { tui_remove_timer(ud, id); }
+static int fsh_wheel(void *ud, int dir) {
+    tui_t *t = ud;
+    return t->fs.wheel ? t->fs.wheel(dir) : 1;
+}
+static bool fsh_copy_on_select(void *ud) { return ((tui_t *)ud)->fs.copy_on_select; }
+
+static tui_fsview_t *fs_view(tui_t *t) {
+    if (!t->fs.view) {
+        tui_fsview_host_t h = {fsh_scroll, fsh_scroll_to, fsh_copy, fsh_render, fsh_add_timer, fsh_remove_timer, fsh_wheel,
+                               fsh_copy_on_select, t};
+        t->fs.view = fsv_new(&h);
+    }
+    return t->fs.view;
+}
+
+void tui_set_fullscreen_pointer(tui_t *t, bool copy_on_select, int (*wheel)(int direction), void (*copy)(void *ud, const char *text),
+                                void *ud) {
+    t->fs.copy_on_select = copy_on_select;
+    t->fs.wheel = wheel;
+    t->fs.copy = copy;
+    t->fs.copy_ud = ud;
+    fs_view(t);
+}
+
+static bool fs_live(const tui_t *t) { return t && t->fs.on && t->fs.entered && !t->alt; }
+
+bool tui_fullscreen_mouse(tui_t *t, const tui_key_t *k) {
+    if (!fs_live(t) || !k->text) return false;
+    int b, x, y;
+    char fin = 0;
+    if (sscanf(k->text, "\x1b[<%d;%d;%d%c", &b, &x, &y, &fin) != 4) return false;
+    tui_fsview_t *v = fs_view(t);
+    if (fsv_search_open(v)) return false;
+    return fsv_mouse(v, b, x - 1, y - 1, fin == 'm', !t->overlays.n);
+}
+
+bool tui_fullscreen_copy_selection(tui_t *t) { return fs_live(t) && t->fs.view && fsv_copy(t->fs.view); }
+
+bool tui_fullscreen_select(tui_t *t, int motion) { return fs_live(t) && t->fs.view && fsv_adjust(t->fs.view, motion); }
+
+bool tui_fullscreen_search(tui_t *t) {
+    if (!fs_live(t) || t->overlays.n) return false;
+    fsv_search_begin(fs_view(t), t->fs.top);
+    tui_request_render(t);
+    return true;
+}
+
+bool tui_fullscreen_search_open(const tui_t *t) { return t && t->fs.view && fsv_search_open(t->fs.view); }
+
+bool tui_fullscreen_search_key(tui_t *t, const tui_key_t *k) {
+    if (!t->fs.view || !fsv_search_open(t->fs.view)) return false;
+    if (!fs_live(t) || t->overlays.n) { /* no longer searchable: the bar closes */
+        int top;
+        tui_key_t esc = {.kind = TUI_KEY_ESCAPE};
+        fsv_search_key(t->fs.view, &esc, &top);
+        t->fs.top = top;
+        tui_request_render(t);
+        return false;
+    }
+    int top = t->fs.top;
+    int r = fsv_search_key(t->fs.view, k, &top);
+    if (r == 2) {
+        int max_top = MAX(0, t->fs.total - t->fs.rows);
+        t->fs.top = top >= max_top ? -1 : top;
+    }
+    if (r) tui_request_render(t);
+    return r != 0;
+}
+
+void tui_fullscreen_blur(tui_t *t) {
+    if (t && t->fs.view && fsv_blur(t->fs.view)) tui_request_render(t);
 }
 
 static void do_render(tui_t *t) {
@@ -1453,8 +1560,12 @@ static void do_render(tui_t *t) {
     bool full = t->full_pending;
     t->full_pending = false;
     if (!t->have_frame) {
-        dbg_note(t, "first", 0, NULL, NULL);
-        full_render(t, &lines, &cp, width, height, false);
+        /* resetDisplay before the first frame: CLEAR_ALL in the same write, so the session never shows below what the
+         * terminal held */
+        bool clear = t->clear_first && !t->alt;
+        if (clear) t->clear_first = false;
+        dbg_note(t, clear ? "first:clear" : "first", 0, NULL, NULL);
+        full_render(t, &lines, &cp, width, height, clear);
         return;
     }
     if (full && t->alt) {
@@ -1890,6 +2001,12 @@ static void move_below_content(tui_t *t) {
 void tui_shutdown(tui_t *t) {
     if (!t->started) return;
     resize_abort(t);
+    if (t->before_stop && t->have_frame) { /* the frame left on the terminal (and the exit transcript) is this one */
+        void (*fn)(void *) = t->before_stop;
+        t->before_stop = NULL;
+        fn(t->before_stop_ud);
+        if (!t->alt) tui_render_now(t);
+    }
     if (t->fs.entered) fs_leave(t, true);
     else move_below_content(t);
     tui_term_stop(t->term);

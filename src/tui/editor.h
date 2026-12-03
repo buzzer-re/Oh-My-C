@@ -96,6 +96,8 @@ long tui_ac_at_prefix_start(const char *text);
 /* Tab on a plain path token: the listing of its directory (#getFileSuggestions) */
 bool tui_ac_path_suggestions(const char *cwd, const char *token, tui_ac_result_t *out);
 void tui_ac_default_free(tui_ac_default_t *p);
+/* #isInSlashCommandArguments: `/name args` of a registered command that takes arguments */
+bool tui_ac_default_in_slash_args(void *ud, const char *line_before, bool first_line);
 /* ghost hint for the text before the cursor (provider-level getInlineHint); owned or NULL */
 char *tui_ac_default_inline_hint(void *ud, const char *line_before, bool first_line);
 bool tui_ac_default_provider(void *ud, const char *line_before, bool first_line, bool forced, tui_ac_result_t *out);
@@ -224,6 +226,17 @@ struct tui_editor {
     char *(*prediction_tab_hint)(void); /* owned display of tui.input.tab ("" = unbound) for the alternatives hint */
     char *inserted_prediction; /* the line a prediction insert left; any later edit clears it */
     bool ac_prediction;        /* the open list offers the predictions for the whole line */
+
+    /* the unified mention palette (`@`, `^`, `#<N>`; tui/mention.h), borrowed engine */
+    struct mention_engine *mentions;
+    bool (*mention_slash_args)(void *ud, const char *line_before, bool first_line); /* in slash-command arguments */
+    void *mention_ud;
+    struct mention_snap *msnap; /* the open palette (NULL when closed) */
+    int msel;                   /* selected item */
+    bool mchosen;               /* the user moved the selection */
+    char *meffort;              /* Shift+Left/Right thinking override of the selected model row (NULL none) */
+    long mfiles_at;             /* line offset of the `@` pinned to the Files scope, -1 */
+    bool mpending;              /* the last palette query was still loading (a source refresh may open it) */
 };
 
 tui_editor_t *tui_editor_new(void);
@@ -277,6 +290,13 @@ char *tui_editor_ghost(tui_editor_t *ed); /* the ghost text shown after the curs
 void tui_editor_set_placeholder(tui_editor_t *ed, const char *text);
 void tui_editor_set_autocomplete_max_visible(tui_editor_t *ed, double n); /* autocompleteMaxVisible: clamped to 3..20 */
 bool tui_editor_autocomplete_open(const tui_editor_t *ed);
+/* the unified mention palette: `engine` (borrowed) answers `@`, `^` and `#<N>` tokens outside slash-command arguments
+ * (`in_slash_args`, optional) */
+void tui_editor_set_mentions(tui_editor_t *ed, struct mention_engine *engine,
+                             bool (*in_slash_args)(void *ud, const char *line_before, bool first_line), void *ud);
+/* a mention source has new data: refresh the open (or still loading) palette in place */
+void tui_editor_mention_refresh(tui_editor_t *ed);
+bool tui_editor_mention_open(const tui_editor_t *ed);
 /* Composer chrome: render through the named composer shape (box, band, claude, pi, borderless,
  * rule, field, rail; NULL restores the classic rules). */
 void tui_editor_set_composer(tui_editor_t *ed, const char *shape);

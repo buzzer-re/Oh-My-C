@@ -53,4 +53,14 @@ json_t *cfg_parse(const json_t *setting, const char *text, char **err);
 /* the effective value omp reports: configured layers, else the registry default (borrowed; NULL = undefined) */
 const json_t *cfg_value(const json_t *setting);
 
+/* ---------- git:// (git_url.c) ---------- */
+/* resolve a git:// URL (selectors peeled) for the repository of `cwd`: the Markdown resource (owned) and whether it is
+ * immutable (a commit named by its full sha); -1 with *err (owned) */
+int git_url_resolve(const char *cwd, const char *url, char **content, bool *immutable, char **err);
+
+/* ---------- session:// (session_url.c) ---------- */
+/* resolve a session:// URL (selectors peeled): the Markdown resource and its session file (*source_path, NULL for the
+ * listing), owned; -1 with *err (owned) */
+int session_url_resolve(const char *cwd, const char *url, char **content, char **source_path, char **err);
+
 #endif

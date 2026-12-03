@@ -263,6 +263,12 @@ printf 'a\r\nb\r\n' > crlf.txt
 check "write crlf"     "Note: kept the replaced file's CRLF line endings."  "$B" --model mock/mock-1 -p 'call:write:{"path":"crlf.txt","content":"x\ny\n"}'
 # help:// docs take line selectors (omp c51e68b454, de21c0ac45)
 check "help doc range"  "more lines in resource. Use :6- to continue]"  "$B" --model mock/mock-1 --no-session -p 'call:read:{"path":"help://read/sources:1-2"}'
+# git:// and session:// internal URLs (omp 82fa4b5298)
+mkdir -p "$T/gitrepo" && (cd "$T/gitrepo" && git init -q -b main . && git -c user.email=t@t -c user.name=t commit -q --allow-empty -m "first commit" && git tag v1) >/dev/null 2>&1
+check "git:// overview" "## Tags (1)"  bash -c "cd '$T/gitrepo' && '$B' --model mock/mock-1 --no-session -p 'call:read:{\"path\":\"git://\"}'"
+check "git://commit"    ": first commit"  bash -c "cd '$T/gitrepo' && '$B' --model mock/mock-1 --no-session -p 'call:read:{\"path\":\"git://commit/HEAD\"}'"
+check "git:// no repo"  "git:// requires a git repository"  bash -c "cd '$T' && mkdir -p nogit && cd nogit && GIT_CEILING_DIRECTORIES='$T' '$B' --model mock/mock-1 --no-session -p 'call:read:{\"path\":\"git://diff\"}'"
+check "session://"      "# Recent Sessions"  "$B" --model mock/mock-1 --no-session -p 'call:read:{"path":"session://"}'
 check "write no content" "content: content must be a string (was missing)"  "$B" --model mock/mock-1 -p 'call:write:{"path":"nc.txt"}'
 check "write eisdir"   "EISDIR: illegal operation on a directory, open '"  "$B" --model mock/mock-1 -p "write:a:x"
 # non-interactive env: a config-file sequence.editor and GCM prompts must not hang a command
@@ -1074,6 +1080,7 @@ check "continue lease" "continue lease ok"  python3 -I "$ROOT/tests/e2e/continue
 if python3 -c 'import pty' 2>/dev/null; then
     check "tui mcp/ssh"  "mcp tui ok"  python3 -I "$ROOT/tests/e2e/mcp_tui.py" "$B" "$ROOT/tests/e2e/mock_mcp.py" "$T/req.jsonl"
     check "tui quiet"    "quiet tui ok"  python3 -I "$ROOT/tests/e2e/quiet_tui.py" "$B" "$ROOT/tests/e2e/mock_mcp.py" "$T/quiet"
+    check "tui mentions"  "mentions tui ok"  python3 -I "$ROOT/tests/e2e/mentions_tui.py" "$B" "$T/mentions"
     check "tui resume"   "resume tui ok" python3 -I "$ROOT/tests/e2e/resume_tui.py" "$B" "$T/req.jsonl" "$T/resume"
     check "tui btw inject"  "btw inject tui ok"  python3 -I "$ROOT/tests/e2e/btw_inject_tui.py" "$B" "$T/req.jsonl" "$T/btw_inject"
     check "tui rewind branch" "rewind tui ok"  python3 -I "$ROOT/tests/e2e/rewind_tui.py" "$B" "$T/rewind"

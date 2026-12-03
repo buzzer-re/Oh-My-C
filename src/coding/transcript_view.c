@@ -1138,3 +1138,69 @@ bool tv_history_options(const char *query, const char *title, tv_opts_t *o, char
     free(turns);
     return ok;
 }
+
+/* sessionViewOptions (internal-urls/session-protocol.ts): the history:// parameters with session:// errors; the
+ * budget is checked first, then the detail, then the turns */
+bool tv_session_options(const char *query, const char *title, tv_opts_t *o, char **err) {
+    *err = NULL;
+    memset(o, 0, sizeof *o);
+    o->title = title;
+    o->budget = INFINITY;
+    char *detail = query ? query_get(query, "detail") : NULL;
+    char *budget = query ? query_get(query, "budget") : NULL;
+    char *turns = query ? query_get(query, "turns") : NULL;
+    bool ok = true;
+    if (budget) {
+        double v = all_digits(budget, false) ? strtod(budget, NULL) : NAN;
+        if (!(v >= MIN_BUDGET)) {
+            *err = xasprintf("Invalid session:// budget \"%s\". Expected a whole number >= %d.", budget, MIN_BUDGET);
+            ok = false;
+        } else o->budget = v;
+    }
+    static const int COMPLETE[TV_KINDS] = {TV_FULL, TV_FULL, TV_OMIT, TV_NORMAL, TV_OMIT};
+    for (int k = 0; k < TV_KINDS; k++) o->detail[k] = budget ? TV_AUTO : COMPLETE[k];
+    if (ok && detail) {
+        int all = parse_level(detail);
+        if (all >= -1)
+            for (int k = 0; k < TV_KINDS; k++) o->detail[k] = all;
+        else {
+            for (int k = 0; k < TV_KINDS; k++) o->detail[k] = TV_AUTO;
+            strvec_t pairs = str_split(detail, ",");
+            for (size_t i = 0; i < pairs.n && ok; i++) {
+                char *colon = strchr(pairs.v[i], ':');
+                int kind = -1, level = -2;
+                if (colon) {
+                    *colon = 0;
+                    for (int k = 0; k < TV_KINDS; k++)
+                        if (str_eq(pairs.v[i], KIND_NAMES[k])) kind = k;
+                    char *rest = colon + 1, *c2 = strchr(rest, ':');
+                    if (c2) *c2 = 0;
+                    level = parse_level(rest);
+                }
+                if (kind < 0 || level < -1) {
+                    *err = xasprintf("Invalid session:// detail \"%s\". Use brief|normal|full or kind:level pairs.", detail);
+                    ok = false;
+                } else if (level >= 0)
+                    o->detail[kind] = level;
+            }
+            strvec_free(&pairs);
+        }
+    }
+    if (ok && turns) {
+        char *t = str_trim(turns);
+        char *comma = strchr(t, ',');
+        char *a = comma ? xstrndup(t, (size_t)(comma - t)) : xstrdup(t);
+        const char *bpart = comma ? comma + 1 : NULL;
+        if (!all_digits(a, true) || (bpart && !all_digits(bpart, true))) {
+            *err = xasprintf("Invalid session:// turns \"%s\". Expected a turn or range like 3,5 or -3,-1.", turns);
+            ok = false;
+        } else {
+            o->has_turns = true;
+            o->turn_from = strtoll(a, NULL, 10);
+            o->turn_to = bpart ? strtoll(bpart, NULL, 10) : o->turn_from;
+        }
+        free(a), free(t);
+    }
+    free(detail), free(budget), free(turns);
+    return ok;
+}

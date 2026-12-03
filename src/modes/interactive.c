@@ -7,6 +7,8 @@
 #include "tui/termcaps.h"
 #include "tui/notify.h"
 #include "ui/ui.h"
+#include "tui/mention.h"
+#include "tui/fsview.h"
 #include "coding/migrate.h"
 #include "coding/foreigncfg.h"
 #include "coding/goal.h"
@@ -113,9 +115,24 @@ static void sched_fire(void *ud) {
     tui_request_render(u->tui);
 }
 
+/* #runScheduledPrompts' countdown on the status line (omp.schedule), refreshed when it reads differently */
+static int g_sched_status_timer;
+static void sched_status(void *ud) {
+    ui_t *u = ud;
+    g_sched_status_timer = 0;
+    int64_t now = now_ms();
+    char *t = sched_format_status(&g_sched, now);
+    ui_set_hook_status(u, "omp.schedule", t);
+    free(t);
+    int64_t delay = sched_status_refresh_ms(&g_sched, now);
+    if (delay > 0) g_sched_status_timer = tui_add_timer(u->tui, (int)MIN(delay, (int64_t)2147483647), false, sched_status, u);
+}
+
 static void sched_arm(ui_t *u) {
     if (g_sched_timer) tui_remove_timer(u->tui, g_sched_timer);
     g_sched_timer = 0;
+    if (g_sched_status_timer) tui_remove_timer(u->tui, g_sched_status_timer);
+    sched_status(u);
     if (!g_sched.prompts.n) return;
     int64_t now = now_ms(), delay = MAX(0, MAX(g_sched.prompts.v[0].due_at - now, g_sched_retry_at - now));
     g_sched_timer = tui_add_timer(u->tui, (int)MIN(delay, (int64_t)2147483647), false, sched_fire, u);
@@ -1048,8 +1065,8 @@ static void ui_plan_restore(ui_t *u) {
 
 /* CustomEditor #collapseSkillTokens: a completed `/skill:<name>` token for a registered skill becomes the
  * `✦ <name>` chip (skillChipStyle) that expands back to the token on submit */
-static bool skill_chip_hook(void *ud, const char *text, const char *line, size_t from, size_t *s, size_t *e, char **label,
-                            char **expansion, char **style) {
+static bool skill_chip_token(void *ud, const char *text, const char *line, size_t from, size_t *s, size_t *e, char **label,
+                             char **expansion, char **style) {
     ui_t *u = ud;
     if (!strstr(line + from, "/skill:") || !skill_tokens_allowed(text) || !settings_bool("skills.enableSkillCommands", true))
         return false;
@@ -1067,6 +1084,41 @@ static bool skill_chip_hook(void *ud, const char *text, const char *line, size_t
         from = *e;
     }
     return false;
+}
+
+/* the atomizers of the draft (combineAtomizers: skills, then mention URLs; the first of overlapping tokens wins) */
+static bool skill_chip_hook(void *ud, const char *text, const char *line, size_t from, size_t *s, size_t *e, char **label,
+                            char **expansion, char **style) {
+    size_t ss, se;
+    char *sl = NULL, *sx = NULL, *st = NULL;
+    bool skill = skill_chip_token(ud, text, line, from, &ss, &se, &sl, &sx, &st);
+    mention_chips_t chips;
+    memset(&chips, 0, sizeof chips);
+    if (!mention_local_draft(text)) mention_url_chips(line, ui_mention_chip_host(), NULL, NULL, &chips);
+    const mention_chip_t *m = NULL;
+    for (size_t i = 0; i < chips.n && !m; i++)
+        if (chips.v[i].from >= from) m = &chips.v[i];
+    bool use_mention = m && (!skill || m->from < ss);
+    if (use_mention) {
+        *s = m->from;
+        *e = m->to;
+        *label = xstrdup(m->label);
+        *expansion = xstrdup(m->url);
+        /* mention chips: bold in their kind's color */
+        strvec_t tok = str_split(m->style, " ");
+        int slot = tok.n ? tui_theme_slot_from_name(tok.v[0]) : -1;
+        strvec_free(&tok);
+        *style = xasprintf("\x1b[1m%s", slot >= 0 ? tui_fg_seq(tui_theme(), (tui_tc_t)slot) : "");
+        free(sl), free(sx), free(st);
+    } else if (skill) {
+        *s = ss, *e = se, *label = sl, *expansion = sx, *style = st;
+    }
+    mention_chips_free(&chips);
+    return use_mention || skill;
+}
+
+static bool slash_args_cb(void *ud, const char *line_before, bool first_line) {
+    return tui_ac_default_in_slash_args(ud, line_before, first_line);
 }
 
 bool ix_side_file_command(ui_t *u, const char *text) {
@@ -3853,18 +3905,28 @@ static int wheel_lines(int direction) {
     return lines;
 }
 
-/* tui.screen: fullscreen: the transcript window's keys (app.transcript.*) and wheel; inline they reach the editor */
+/* tui.screen: fullscreen: the transcript window's keys (app.transcript.*), the find bar, and the pointer (wheel,
+ * selection, scrollbar); inline they reach the editor */
 static bool fullscreen_key(ui_t *u, const tui_key_t *k) {
     tui_t *t = u->tui;
     if (!tui_fullscreen(t)) return false;
-    if (k->kind == TUI_KEY_MOUSE) {
-        int b, x, y;
-        char fin = 0;
-        if (!k->text || sscanf(k->text, "\x1b[<%d;%d;%d%c", &b, &x, &y, &fin) != 4 || !(b & 64) || (b & 32)) return false;
-        int dir = (b & 1) ? 1 : -1;
-        return tui_fullscreen_scroll(t, TUI_FS_LINE, dir * wheel_lines(dir));
+    if (tui_fullscreen_search_key(t, k)) return true; /* the open find bar takes every key */
+    if (k->kind == TUI_KEY_FOCUS_OUT) tui_fullscreen_blur(t);
+    if (k->kind == TUI_KEY_MOUSE) return tui_fullscreen_mouse(t, k);
+    if (tui_editor_autocomplete_open(u->editor)) return false; /* the completion list keeps its own paging */
+    if (tui_kb(k, "tui.input.submit")) { /* a submitted prompt brings the transcript back to its live end */
+        tui_fullscreen_scroll(t, TUI_FS_END, 0);
+        return false;
     }
-    if (u->editor->ac_list) return false; /* the completion list keeps its own paging */
+    if (tui_kb(k, "app.transcript.search")) return tui_fullscreen_search(t);
+    if (tui_kb(k, "app.transcript.copySelection") && tui_fullscreen_copy_selection(t)) return true;
+    static const struct {
+        const char *action;
+        int motion;
+    } SEL[] = {{"app.transcript.selectLeft", FSV_LEFT},          {"app.transcript.selectRight", FSV_RIGHT},
+               {"app.transcript.selectUp", FSV_UP},              {"app.transcript.selectDown", FSV_DOWN},
+               {"app.transcript.selectLineStart", FSV_LINE_START}, {"app.transcript.selectLineEnd", FSV_LINE_END},
+               {"app.transcript.clearSelection", FSV_CLEAR}};
     if (tui_kb(k, "app.transcript.pageUp")) return tui_fullscreen_scroll(t, TUI_FS_PAGE, -1);
     if (tui_kb(k, "app.transcript.pageDown")) return tui_fullscreen_scroll(t, TUI_FS_PAGE, 1);
     if (tui_kb(k, "app.transcript.halfPageUp")) return tui_fullscreen_scroll(t, TUI_FS_HALF, -1);
@@ -3875,15 +3937,32 @@ static bool fullscreen_key(ui_t *u, const tui_key_t *k) {
     if (tui_kb(k, "app.transcript.lineDown")) return tui_fullscreen_scroll(t, TUI_FS_LINE, 1);
     if (tui_kb(k, "app.transcript.top")) return tui_fullscreen_scroll(t, TUI_FS_TOP, 0);
     if (tui_kb(k, "app.transcript.bottom")) return tui_fullscreen_scroll(t, TUI_FS_END, 0);
+    for (size_t i = 0; i < ARRAY_LEN(SEL); i++)
+        if (tui_kb(k, SEL[i].action)) return tui_fullscreen_select(t, SEL[i].motion);
     return false;
+}
+
+static void final_frame_cb(void *ud) {
+    ui_t *u = ud;
+    if (u->editor) tui_editor_set_predictions(u->editor, NULL, NULL, NULL);
+}
+
+/* copySelection: the clipboard the terminal reaches (OSC 52) */
+static void copy_selection_cb(void *ud, const char *text) {
+    ui_t *u = ud;
+    tui_term_copy_osc52(tui_term(u->tui), text, strlen(text));
 }
 
 /* apply tui.screen and its fullscreen options (startup and /settings) */
 void ui_apply_screen_mode(ui_t *u) {
     bool fs = str_eq(settings_str("tui.screen", "inline"), "fullscreen");
     tui_set_fullscreen(u->tui, fs, settings_bool("tui.scrollbar", true), settings_bool("tui.exitTranscript", true));
-    /* the wheel and scrollbar need mouse reports; tui.mouse keeps them inline */
-    tui_term_set_mouse_capture(tui_term(u->tui), (fs && settings_bool("tui.fullscreenMouse", true)) || settings_bool("tui.mouse", false));
+    /* shell.ts: fullscreen owns button drags (any motion when tui.mouse asks for it), tui.fullscreenMouse off leaves
+     * the mouse to the terminal; inline, tui.mouse */
+    bool inline_any = settings_bool("tui.mouse", false);
+    int mode = !fs ? (inline_any ? 2 : 0) : !settings_bool("tui.fullscreenMouse", true) ? 0 : inline_any ? 2 : 1;
+    tui_term_set_mouse_mode(tui_term(u->tui), mode);
+    tui_set_fullscreen_pointer(u->tui, settings_bool("tui.copyOnSelect", true), wheel_lines, copy_selection_cb, u);
 }
 
 static bool key_hook(tui_t *t, const tui_key_t *k, void *ud) {
@@ -4017,7 +4096,7 @@ static bool key_hook(tui_t *t, const tui_key_t *k, void *ud) {
         tui_request_render(t);
         return true;
     }
-    if (tui_kb(k, "app.thinking.cycle")) {
+    if (tui_kb(k, "app.thinking.cycle") && !tui_editor_autocomplete_open(u->editor)) {
         /* Shift+Tab, Tab's way back: from the composer to the ask waiting above it */
         if (ui_ask_focus(u)) return true;
         /* cycleThinkingLevel: off -> auto -> minimal..max -> off */
@@ -4241,6 +4320,10 @@ int run_interactive_mode(app_t *a, const char *initial) {
     }
     tui_container_t *root = tui_root(u.tui);
     ui_apply_screen_mode(&u); /* tui.screen (fullscreen) and the mouse capture it and tui.mouse need */
+    /* main.ts clearInitialTerminalHistory: an inline session starts on an erased display, resumed ones too */
+    tui_set_clear_on_start(u.tui, true);
+    /* shutdown: the composer's prediction ghost leaves with the session (omp's last frame shows none) */
+    tui_set_before_stop(u.tui, final_frame_cb, &u);
     tui_sym_set_preset(settings_str("symbolPreset", "unicode"));
     tui_sym_set_context_icon(settings_str("statusLine.contextIcon", "auto"));
     /* the session's config warnings head the header (interactive-mode.ts #buildConfigWarningComponents):
@@ -4318,6 +4401,9 @@ int run_interactive_mode(app_t *a, const char *initial) {
     tui_editor_set_inline_hint(u.editor, tui_ac_default_inline_hint, ac);
     tui_editor_set_autocomplete(u.editor, tui_ac_default_provider, ac);
     tui_editor_set_token_hook(u.editor, skill_chip_hook, &u);
+    mention_engine_t *mentions = ui_mentions_new(&u);
+    tui_editor_set_mentions(u.editor, mentions, slash_args_cb, ac);
+    mention_engine_warm(mentions);
     ui_keywords_attach(&u);
     ui_queue_shorthand_attach(&u);
     tc_expand_key_fn = expand_key_label;
@@ -4458,6 +4544,7 @@ int run_interactive_mode(app_t *a, const char *initial) {
     if (g_pr.open) plan_review_hide(&u);
     plan_review_free_state();
     if (u.picker && tui_overlay_visible(u.tui)) tui_overlay_hide(u.tui, &u.picker->base);
+    ui_mentions_free(mentions);
     tui_free(u.tui);
     tui_ac_default_free(ac);
     hmap_free(&u.tools, NULL);

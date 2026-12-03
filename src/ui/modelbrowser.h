@@ -55,6 +55,12 @@ void ui_model_browser_set_roles(ui_model_browser_t *b, const ui_role_assign_t *r
 /* omp sortModelItems: role rank (MODEL_ROLE_IDS order), MRU, provider, priority, version, date */
 void ui_model_sort_items(const ai_model_t **models, size_t n, const ui_role_assign_t *roles, size_t nroles,
                          const strvec_t *mru);
+/* modelItemComparator with skipRoleRank (MRU, provider, priority, version, recency, id): ModelItemRanker's order groups */
+int ui_model_order_cmp(const ai_model_t *a, const ai_model_t *b, const strvec_t *mru);
+/* priceWith(model, sep): `$3·15` (sep "·"), `free`, the credit badge (owned) */
+char *ui_model_price(const ai_model_t *m, const char *sep);
+/* getRoleInfo(role): its chip text (`tag ?? role`, owned) and whether modelTags hides it (modelhub.c) */
+char *ui_model_role_tag(const char *role, bool *hidden);
 /* mouse (routeMouse): wheel pans, motion hovers, click selects / activates; line is browser-local */
 int ui_model_browser_mouse(ui_model_browser_t *b, int line, int wheel, bool motion, bool click);
 void ui_model_browser_set_query(ui_model_browser_t *b, const char *q);

@@ -913,6 +913,7 @@ static const char *date_suffix(const char *id) {
 static const ui_role_assign_t *g_sort_roles;
 static size_t g_sort_nroles;
 static const strvec_t *g_sort_mru;
+static bool g_skip_role;
 
 static int role_rank(const ai_model_t *m) {
     /* SESSION_ROLE_IDS: only the roles the session runs pin a row above recent use; background roles (tiny, memory,
@@ -947,7 +948,7 @@ static int locale_cmp(const char *a, const char *b) {
 
 static int item_cmp(const void *pa, const void *pb) {
     const ai_model_t *a = *(const ai_model_t *const *)pa, *b = *(const ai_model_t *const *)pb;
-    int ra = role_rank(a), rb = role_rank(b);
+    int ra = g_skip_role ? 0 : role_rank(a), rb = g_skip_role ? 0 : role_rank(b);
     if (ra != rb) return ra - rb;
     long ma = mru_index(a), mb = mru_index(b);
     if (ma != mb) return ma < mb ? -1 : 1;
@@ -965,6 +966,27 @@ static int item_cmp(const void *pa, const void *pb) {
     if (la != lb) return la ? -1 : 1;
     if (*da && *db) return strcmp(db, da);
     return locale_cmp(a->id, b->id);
+}
+
+int ui_model_order_cmp(const ai_model_t *a, const ai_model_t *b, const strvec_t *mru) {
+    g_sort_mru = mru;
+    g_skip_role = true;
+    int c = item_cmp(&a, &b);
+    g_skip_role = false;
+    return c;
+}
+
+char *ui_model_price(const ai_model_t *m, const char *sep) {
+    char *pair = cost_pair(m);
+    if (strcmp(sep, "/") && pair[0] == '$') {
+        char *slash = strchr(pair, '/');
+        if (slash) {
+            char *r = xasprintf("%.*s%s%s", (int)(slash - pair), pair, sep, slash + 1);
+            free(pair);
+            return r;
+        }
+    }
+    return pair;
 }
 
 void ui_model_sort_items(const ai_model_t **models, size_t n, const ui_role_assign_t *roles, size_t nroles,

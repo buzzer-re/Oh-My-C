@@ -44,7 +44,7 @@ extensionHandlers.*	oos	JS extension runtime
 extensionRenderers.*	oos	JS extension runtime
 eval.js	oos	Bun JS eval kernel
 eval.autoProvision	oos	provisions the managed JavaScript eval package environment
-statusLine.showHookStatus	oos	hook statuses come from JS hooks/extensions
+statusLine.showHookStatus	partial	src/ui/statusline.c status_render: the hook rows under the bar (only /schedule sets one; no JS hooks/extensions)
 update.channel	oos	omc's GitHub releases have one channel (no canary); hidden from /settings (src/ui/settings.c)
 skills.registryUrl	oos	omp-hosted skills registry (skills.omp.sh)
 dev.autoqaPush.*	oos	omp-hosted Auto QA collector (qa.omp.sh)
@@ -238,10 +238,10 @@ tools.commands	wired	src/tools/tools_common.c tools_finalize: mounts discoverabl
 auth.encrypt	inert	no credential encryption: omc keeps auth.json (omp encrypts agent.db rows with an OS-vault key)
 git.childRepoDiscovery	inert	added in omp v19.3-19.4, not ported yet (stream d)
 composer.providerIcon	oos	the native (Tern) composer bar only
-tui.screen	partial	src/modes/interactive.c ui_apply_screen_mode -> src/tui/render.c fullscreen path (window, scrollbar, keys, wheel); no selection or search
-tui.copyOnSelect	inert	fullscreen text selection is not ported (stream c)
+tui.screen	wired	src/modes/interactive.c ui_apply_screen_mode -> src/tui/render.c fullscreen path (window, scrollbar, keys, wheel) + src/tui/fsview.c (selection, find bar)
+tui.copyOnSelect	wired	src/modes/interactive.c ui_apply_screen_mode -> tui_set_fullscreen_pointer (fsview.c copy on release)
 tui.wheelLines	wired	src/modes/interactive.c wheel_lines (TranscriptWheel)
-tui.fullscreenMouse	partial	src/modes/interactive.c ui_apply_screen_mode: mouse reports for the wheel; no drag selection, scrollbar dragging or clicks
+tui.fullscreenMouse	wired	src/modes/interactive.c ui_apply_screen_mode: drag mouse mode (off leaves the mouse to the terminal) -> src/tui/fsview.c
 tui.exitTranscript	wired	src/modes/interactive.c ui_apply_screen_mode -> render.c fs_leave
 tui.scrollbar	wired	src/modes/interactive.c ui_apply_screen_mode -> render.c fs_paint
 tui.codeFrame	wired	src/tui/markdown.c tui_md_set_code_frame (src/modes/interactive.c, src/ui/settings.c)

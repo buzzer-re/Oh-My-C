@@ -40,7 +40,9 @@ Loader, SelectList). The multi-line editor is in `editor.c`.
    output (`CSI ?2026 h/l`) when the terminal supports it, then flushes in one `write`.
 
 Rendering is **inline**, without the alternate screen: the transcript scrolls into the terminal's
-native scrollback, as in omp. Rows above the screen are **committed history** (omp's retired history
+native scrollback, as in omp. The interactive session's first frame erases the screen and the scrollback in the same
+write (`tui_set_clear_on_start`: `\e[H\e[2J\e[3J`, omp's `clearInitialTerminalHistory`), resumed sessions included;
+a fullscreen session leaves the normal screen alone. Rows above the screen are **committed history** (omp's retired history
 batches): they are never repainted, so a change up there (a block re-wrapping, a card updating, a read
 group's count) never clears the terminal. The renderer re-aligns the rows still on screen
 (`align_viewport`: the shift that lines the old visible rows up with the new frame) and rewrites only
@@ -107,8 +109,19 @@ completion list is open, and the mouse wheel does with `tui.fullscreenMouse` (`t
 TranscriptWheel's velocity curve). `tui.scrollbar` reserves the right column (the transcript lays out one cell
 narrower, `tui_main_width`) for a dim `│` track and a muted `┃` thumb on overflow; without it the last window row reads
 `↓ N lines below` while rows hide below. Pages borrow the same alternate screen; on exit the last frame is written to
-the normal screen unless `tui.exitTranscript` is off. Not ported: drag/word/line selection and `tui.copyOnSelect`,
-transcript search, scrollbar dragging, keeping the reading position across a width rewrap.
+the normal screen unless `tui.exitTranscript` is off. The pointer (`tui/fsview.c`, omp transcript-pointer.ts; mouse
+in drag mode, DEC 1002, unless `tui.mouse` asks for any motion; `tui.fullscreenMouse` off leaves the mouse to the
+terminal): a left drag selects cells (inverse), a double click a word (Intl word segments joined by `/-+\~_.`), a
+triple click a row; the selection keeps its endpoints while the window scrolls (dragging at the top or bottom edge
+scrolls it every 50 ms) and drops when a row's text changes under it; release copies it with `tui.copyOnSelect`
+(OSC 52), `app.transcript.copySelection` (Alt+C, Ctrl+Shift+C, Super+C) copies it, the unbound `app.transcript.select*`
+motions move its free end. A press on the scrollbar grabs the thumb (accent `█` while held; a press off it jumps
+there), a press on the `↓ N lines below` row follows the tail again. `app.transcript.search` (Alt+/) opens the find bar
+in the dock's place (`Find: ` field, `n/m` / `No matches`, `enter next · ctrl+enter keep · escape cancel`, `↑ ↓`
+buttons): words match case-insensitively with any whitespace run between them, across rows; the current match is
+inverse, the others underlined; Enter / Down / Ctrl+G next, Shift+Enter / Up / Ctrl+Shift+G previous, PgUp/PgDn and the
+wheel browse, Ctrl+Enter keeps the match's position, Esc / Ctrl+C restore the window. Not ported: keeping the reading
+position across a width rewrap.
 
 Fullscreen pages (`/settings`, `/resume`, the Models hub, `/hotkeys`, the setup wizard, the BTW
 history, plan review) borrow the alternate screen through `tui_alt_screen(tui, on)`: the normal screen's frame is
@@ -394,13 +407,30 @@ without Kitty Unicode placeholders), video contact-sheet attachments, chip hyper
   keywords; accepting removes the typed token and runs the action (`tui_editor_t.on_action`; undo uses
   `undoPastTransientText`). A standalone `#123` (or `pr #123` / `issue #123`) offers `PR #123` / `Issue #123`
   and inserts `pr://123 ` / `issue://123 `.
-- **`@` mentions (`tui/atmention.c`)**: ports `extractAtFilePrefix`, `#getFileSuggestions`,
-  `#getFuzzyFileSuggestions` and the native `fuzzyFind` scorer: a project-wide gitignore-aware walk (hidden
-  entries kept, `.git` / `node_modules` skipped, symlinked directories followed, 1.5 s deadline, reused for
-  2 s) scored by file name (exact / prefix / substring / fuzzy, by path when the query has a `/`,
-  directories +10), best 100 by score, depth, path; `@dir/query` scopes to that directory; a bare `@`, paths
-  outside the cwd and searches without hits list the directory. Files insert with a trailing space, paths
-  with spaces are quoted (`@"docs/my notes.md" `), directories keep completing.
+- **The mention palette (`tui/mention.c`, `ui/mentions.c`)**: ports omp's unified `@` / `^` / `#<N>` palette
+  (autocomplete/mentions/*, the `omp.mention-picker` painter, mention-chips.ts). `parse` reads the token before the
+  caret (`^model[:effort]`, `#N` / `pr #N` / `issue #N`, `@…` with the `@m:` `@chat:` `@git:` (`@git:branch:` …,
+  `@git:#N`) `@mcp:` `@ssh:` namespaces, quoted and explicit paths, `:line` suffixes, provider-vs-directory and hex-sha
+  locks). Every source answers twice, omp's Tier 0 frame and its settled pass; the engine keeps omp's continuity rule
+  (a query extending or trimming the last one narrows the last hits of a loading source) and the Intent Arbiter
+  (Files first; strong other categories below it, capped; a clear winner takes the list; `@ch` offers the `@chat:` jump
+  row; locks list one category). The highlighted row is the Tier 0 frame's first row, kept through the settled list;
+  a settled list still loading leaves the Tier 0 frame drawn. The painter draws the scope bar (Files, Models, Chat,
+  Git, MCP, SSH; the active scope bold in its category color on `selectedBg`, labels dropped then cells cut when
+  narrow), category heads with counts when mixed, glyph / label / detail / tags / meta / right columns, a scrollbar
+  past `autocompleteMaxVisible` rows and the `Thinking:` footer of a model row with a typed `:level` or a stepped
+  override. Keys: Tab and Shift+Tab walk the scopes while nothing is typed (Files pins the bare `@`; typing unpins it,
+  as in omp), Backspace right after a scope leaves it, Shift+Left/Right step a model row's effort, Up/Down/PgUp/PgDn,
+  Enter / Tab / Right at the end accept (directories and namespace rows reopen the palette), Esc closes; caret moves
+  close it. Sources: files (`@` dir listing with a 2 s cache, dirty files from the Git snapshot first, the rolling
+  fuzzy pool, the fuzzyFind walk of `atmention.c`), models (the session scope with ModelItemRanker's affinity and
+  order groups, role chips, `:effort` rows), Chat (this project's sessions, card-form titles, refreshed in the
+  background with a 30 s TTL), Git (branches, 80 commits, tags, porcelain counts and diff rows from a background `git`
+  snapshot with a 15 s TTL; `gh pr|issue list` into an in-memory index with omp's 2 min TTL and the debounced live
+  search, synthetic `PR #N` / `Issue #N` rows), MCP resources of connected servers, SSH hosts (ssh.json + OpenSSH
+  aliases). Background passes post a refresh of the open palette. Accepted mention URLs become composer chips (bold in
+  their kind's color) and pills in the sent prompt. Inside slash-command arguments the legacy `@` file completion
+  (`tui/atmention.c`) answers, as omp's base provider does.
 
 ## Inline images and display options (`tui/termcaps.c`)
 

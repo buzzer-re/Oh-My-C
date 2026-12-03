@@ -291,6 +291,14 @@ char *ssh_config_path(const char *scope, const char *cwd);
 /* discovery/ssh-config.ts: concrete Host aliases of ~/.ssh/config then /etc/ssh/ssh_config (Include followed), as
  * name/file pairs appended to `pairs` */
 void ssh_openssh_aliases(strvec_t *pairs);
+/* the `ssh` capability's hosts for `cwd` (ssh.json files in priority order, then ~/.ssh/config aliases) */
+typedef struct {
+    char *name, *host, *user, *desc; /* user / desc NULL when unset */
+    int port;                        /* 0 when unset */
+} ssh_host_info_t;
+typedef VEC(ssh_host_info_t) ssh_host_list_t;
+void ssh_load_host_list(const char *cwd, ssh_host_list_t *out);
+void ssh_host_list_free(ssh_host_list_t *l);
 /* readSSHConfigFile: {hosts:{}} when missing; NULL with owned *err ("Failed to parse SSH config file …") */
 json_t *ssh_config_read(const char *path, char **err);
 const char *ssh_validate_host_name(const char *name); /* validateHostName: NULL when valid */

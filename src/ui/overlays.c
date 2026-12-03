@@ -253,7 +253,7 @@ char *ui_hotkeys_markdown(void) {
     }
     HA("app.suspend", "Suspend to background");
     HA("app.display.reset", "Reset terminal display");
-    { /* the fullscreen transcript rows (omp's search and copy-selection rows are left out: not ported) */
+    { /* the fullscreen transcript rows */
         char *a = hk_act("app.transcript.pageUp"), *z = hk_act("app.transcript.pageDown"), *k = xasprintf("%s / %s", a, z);
         hk_row(&b, k, "Scroll the transcript a page (fullscreen screen)");
         free(a), free(z), free(k);
@@ -261,6 +261,8 @@ char *ui_hotkeys_markdown(void) {
         hk_row(&b, k, "Transcript start / end and follow (fullscreen screen)");
         free(a), free(z), free(k);
     }
+    HA("app.transcript.search", "Find text in the fullscreen transcript");
+    HA("app.transcript.copySelection", "Copy selected fullscreen transcript text");
     HA("app.thinking.cycle", "Cycle thinking level");
     HA("app.model.cycleForward", "Cycle role models (slow/default/smol)");
     HA("app.model.cycleBackward", "Cycle role models (backward)");
@@ -269,8 +271,8 @@ char *ui_hotkeys_markdown(void) {
     HA("app.plan.toggle", "Toggle plan mode");
     HA("app.history.search", "Search prompt history");
     HA("app.tools.expand", "Toggle tool output expansion");
-    HA("app.tools.toggleVisibility", "Toggle tool activity visibility");
-    HA("app.links.hint", "Pick an extension link on screen by its tag");
+    HA("app.tools.toggleVisibility", "Cycle tool activity (detailed, concise, hidden)");
+    HA("app.links.hint", "Pick an extension link on screen by its tag; press again to browse the whole transcript");
     HA("app.ask.hide", "Hide/show a pending ask question");
     HA("app.ask.note", "Add or edit a note on an ask option");
     HA("app.approval.approve", "Approve a pending tool call");

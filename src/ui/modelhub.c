@@ -96,6 +96,14 @@ static rinfo_t role_info(const char *role) {
 
 static void rinfo_free(rinfo_t *r) { free(r->name); }
 
+char *ui_model_role_tag(const char *role, bool *hidden) {
+    rinfo_t ri = role_info(role);
+    char *t = xstrdup(ri.tag ? ri.tag : role);
+    if (hidden) *hidden = ri.hidden;
+    rinfo_free(&ri);
+    return t;
+}
+
 static const char *const KINDS[] = {"all", "chat", "tiny", "image", "tts", "stt", "search", "judge", "embedding", "rerank", "video"};
 
 static const char *model_kind(const ai_model_t *m) { return catalog_model_kind(m); }

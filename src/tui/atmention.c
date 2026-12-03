@@ -12,6 +12,7 @@
  * root for 2 s (typing a query re-scores it instead of walking per key) under the same deadline.
  */
 #include "tui/editor.h"
+#include "tui/mention.h"
 #include "core/fs.h"
 #include "text/walker.h"
 
@@ -431,6 +432,31 @@ static void fuzzy(const char *base, const char *raw, bool quoted, suggvec_t *out
     pthread_mutex_unlock(&g_walk_mu);
 done:
     free(trimmed), free(lower), free(norm), free(search), free(display_base);
+}
+
+/* fuzzyFind({query, path: root, maxResults: max, hidden, gitignore, cache}): the best `max` matches, best first */
+void tui_ac_fuzzy_find(const char *root, const char *query, size_t max, strvec_t *paths, mention_bools_t *dirs) {
+    char *trimmed = str_trim(query ? query : ""), *lower = str_lower(trimmed), *norm = fuzzy_norm(lower);
+    fquery_t q = {lower, norm, strchr(lower, '/') != NULL};
+    if (!*lower || *norm) {
+        pthread_mutex_lock(&g_walk_mu);
+        const fentries_t *all = walk_root(root);
+        VEC(ranked_t) top = {0};
+        for (size_t i = 0; i < all->n; i++) {
+            int s = score_path(all->v[i].path, all->v[i].dir, &q);
+            if (s <= 0) continue;
+            ranked_t r = {&all->v[i], s, depth_of(all->v[i].path)};
+            vec_push(&top, r);
+        }
+        if (top.n) xqsort(top.v, top.n, sizeof(ranked_t), ranked_cmp);
+        for (size_t i = 0; i < top.n && i < max; i++) {
+            strvec_push(paths, top.v[i].e->path);
+            vec_push(dirs, top.v[i].e->dir);
+        }
+        vec_free(&top);
+        pthread_mutex_unlock(&g_walk_mu);
+    }
+    free(trimmed), free(lower), free(norm);
 }
 
 /* #isOutsideCwd: a lexical resolve of the prefix leaves the cwd */
