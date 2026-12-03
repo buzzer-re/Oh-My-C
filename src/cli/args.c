@@ -135,7 +135,7 @@ static const char *const THINKING[] = {"off", "minimal", "low", "medium", "high"
 /* normalizeToolName: built-in ids lower-cased, legacy `search` -> grep */
 static char *normalize_tool_name(const char *name) {
     static const char *const BUILTIN[] = {"read", "bash", "edit", "ast_grep", "ast_edit", "ask", "debug", "ida", "eval",
-                                          "github", "glob", "grep", "find", "lsp", "checkpoint", "rewind",
+                                          "github", "gitlab", "glob", "grep", "find", "lsp", "checkpoint", "rewind",
                                           "context_notes", "new_context", "security_scan", "task", "wait", "todo",
                                           "web_search", "write", "memory_edit", "retain", "recall", "reflect", "learn",
                                           "manage_skill", "yield", "goal", "think", NULL};

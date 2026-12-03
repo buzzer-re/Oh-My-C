@@ -398,13 +398,13 @@ void format_hashline_header(sb_t *b, const char *display_path, const char *tag) 
  * tool-command catalog follow it. Names omc does not implement are kept so the order stays canonical. */
 static const char *const BUILTIN_ORDER[] = {
     "read",     "security_scan", "bash",       "powershell", "edit",  "ast_grep",  "ast_edit", "ask",    "debug",
-    "ida",      "eval",          "github",     "glob",    "grep",      "find",     "lsp",    "checkpoint",
+    "ida",      "eval",          "github",     "gitlab",     "glob",    "grep",      "find",     "lsp",    "checkpoint",
     "rewind",   "context_notes", "new_context", "task",   "wait",      "todo",     "web_search", "write",
     "memory_edit", "retain",     "recall",     "reflect", "learn",     "manage_skill", NULL};
 
 /* upstream loadMode "discoverable" built-ins (mountable as bash tool commands unless kept top-level) */
 static const char *const DISCOVERABLE[] = {"security_scan", "ast_grep", "ast_edit", "ask",      "debug",  "ida",
-                                           "github",        "grep",     "lsp",      "checkpoint", "rewind", "todo",
+                                           "github",        "gitlab",   "grep",     "lsp",      "checkpoint", "rewind", "todo",
                                            "web_search",    "memory_edit", "retain", "recall", "reflect", NULL};
 /* discoverable built-ins that stay top-level (tool-commands.ts TOOL_COMMAND_KEEP_TOP_LEVEL) + the bash transport */
 static const char *const KEEP_TOP_LEVEL[] = {"todo", "yield", "ask", "grep", "web_search", "bash", NULL};
@@ -512,6 +512,7 @@ static const struct {
     {"debug", "Debug", "Debug a running process with DAP (debugger adapter protocol)"},
     {"eval", "Eval", NULL},
     {"github", "GitHub", "Interact with GitHub repositories, files, pull requests, and Actions"},
+    {"gitlab", "GitLab", "Interact with GitLab projects, files, merge requests, discussions, and CI pipelines"},
     {"glob", "Glob", NULL},
     {"grep", "Grep", "Search file contents by regex"},
     {"find", "Find", "Semantic grep: find files and line ranges by describing what they do"},

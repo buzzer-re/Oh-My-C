@@ -45,6 +45,7 @@
 #include "dap/dap.h"
 #include "lsp/lsp.h"
 #include "tools/gh.h"
+#include "tools/gl.h"
 #include "mcp/mcp.h"
 #include "prompt/template.h"
 #include "ai/compat_detect.h"
@@ -2208,6 +2209,11 @@ static void install_agent(app_t *a) {
         agent_tool_t *gt = tool_github_new(a->env);
         if (gt) agent_add_tool(ag, gt);
     }
+    /* gitlab: discoverable; only with the glab CLI on PATH and gitlab.enabled (tools/registry.ts) */
+    if ((!restricted || a->opts.tools) && settings_bool("gitlab.enabled", false) && (!a->opts.tools || strvec_contains(a->opts.tools, "gitlab"))) {
+        agent_tool_t *gt = tool_gitlab_new(a->env);
+        if (gt) agent_add_tool(ag, gt);
+    }
     if ((!restricted || a->opts.tools) && settings_bool("debug.enabled", true) && (!a->opts.tools || strvec_contains(a->opts.tools, "debug"))) {
         if (!a->dap) a->dap = dap_manager_new(a->cwd);
         agent_add_tool(ag, tool_debug_new(a->env, a->dap));
@@ -2226,7 +2232,7 @@ static void install_agent(app_t *a) {
     /* discoverable (command-mountable) tools added outside tools_register_builtin; MCP tools too */
     for (size_t i = 0; i < ag->all_tools.n; i++) {
         agent_tool_t *t = ag->all_tools.v[i];
-        if (str_eq(t->name, "lsp") || str_eq(t->name, "debug") || str_eq(t->name, "github") || str_eq(t->name, "checkpoint") ||
+        if (str_eq(t->name, "lsp") || str_eq(t->name, "debug") || str_eq(t->name, "github") || str_eq(t->name, "gitlab") || str_eq(t->name, "checkpoint") ||
             str_eq(t->name, "rewind") || str_starts(t->name, "mcp__"))
             t->discoverable = true;
     }

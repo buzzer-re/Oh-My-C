@@ -75,4 +75,7 @@ char *gl_format_mr_view(const json_t *payload, bool unresolved_only);
 /* fetchMrDiffFresh: the verbatim `glab mr diff --raw` text (owned) or NULL + *err; asserts host trust first */
 char *gl_mr_diff_text(const char *cwd, const char *project, int64_t iid, char **err);
 
+/* the `gitlab` tool (gl_tool.c); NULL when glab is not on PATH */
+agent_tool_t *tool_gitlab_new(tool_env_t *env);
+
 #endif

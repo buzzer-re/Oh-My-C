@@ -1376,6 +1376,17 @@ check "gh prefers origin"  "repo:me/fork"  cat "$T/ghorigin/a"
 gh_search_q '{"name":"from","owner":{"login":"merged"}}' > "$T/ghorigin/b"
 check "gh keeps fork parent"  "repo:merged/from"  cat "$T/ghorigin/b"
 check "gh needs enable"  "github: command not found"  env PATH="$ROOT/tests/e2e/bin-gh:$PATH" "$B" --model mock/mock-1 --no-session -p "$(tc github '{"op":"repo_view"}')"
+# gitlab tool through the fake `glab` (tests/e2e/bin-glab: canned gitlab.example.com/grp/sub/proj data, never GitLab)
+mkdir -p "$T/glagent" "$T/glcfg"; cp "$T/agent/models.yml" "$T/glagent/"; printf 'gitlab:\n  enabled: true\n' > "$T/glagent/config.yml"
+LENVG=(env -u GITLAB_TOKEN -u GITLAB_ACCESS_TOKEN -u OAUTH_TOKEN -u GITLAB_HOST PATH="$ROOT/tests/e2e/bin-glab:$PATH" GLAB_CONFIG_DIR="$T/glcfg" OMC_CODING_AGENT_DIR="$T/glagent")
+check "gl repo_view"     "Default branch: main"  "${LENVG[@]}" "$B" --model mock/mock-1 --no-session -p "$(tc gitlab '{"op":"repo_view"}')"
+check "gl mr_discussions" "Summary: 2 unresolved, 1 resolved (4 shown)"  "${LENVG[@]}" "$B" --model mock/mock-1 --no-session -p "$(tc gitlab '{"op":"mr_discussions","mr":"!7"}')"
+check "gl search_mrs"    "Scope: gitlab.example.com/grp/sub/proj"  "${LENVG[@]}" "$B" --model mock/mock-1 --no-session -p "$(tc gitlab '{"op":"search_mrs","query":"init"}')"
+check "gl pipeline_view" "- [failed] test (30s)  id:201"  "${LENVG[@]}" "$B" --model mock/mock-1 --no-session -p "$(tc gitlab '{"op":"pipeline_view","pipeline":"100"}')"
+check "gl pipeline_watch" "Last 3 log lines:"  "${LENVG[@]}" "$B" --model mock/mock-1 --no-session -p "$(tc gitlab '{"op":"pipeline_watch","pipeline":"100","tail":3}')"
+check "gl job_log"       "Last 5 of 251 log lines:"  "${LENVG[@]}" "$B" --model mock/mock-1 --no-session -p "$(tc gitlab '{"op":"job_log","job":"201","tail":5}')"
+check "gl mr_note"       "Discussion ID: new0discussion0000000000000000000000000001"  "${LENVG[@]}" "$B" --model mock/mock-1 --no-session -p "$(tc gitlab '{"op":"mr_note","mr":"7","body":"hi"}')"
+check "gl needs enable"  "gitlab: command not found"  env PATH="$ROOT/tests/e2e/bin-glab:$PATH" "$B" --model mock/mock-1 --no-session -p "$(tc gitlab '{"op":"repo_view"}')"
 # implicit local servers (ollama / llama.cpp / LM Studio discovery) against tests/e2e/mock_local.py
 DPORT=$((PORT + 9)); python3 -I "$ROOT/tests/e2e/mock_local.py" $DPORT & DPID=$!
 for _ in $(seq 50); do (exec 3<>/dev/tcp/127.0.0.1/$DPORT) 2>/dev/null && break; sleep 0.1; done

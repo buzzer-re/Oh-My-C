@@ -1235,6 +1235,9 @@ static bool in_list(const char *s, const char *const *list) {
 
 static const char *const GITHUB_READONLY[] = {"repo_view", "file_read", "search_issues", "search_prs", "search_code",
                                               "search_commits", "search_repos", "run_watch", NULL};
+static const char *const GITLAB_READONLY[] = {"repo_view", "file_read", "issue_view", "mr_discussions", "search_mrs",
+                                              "search_issues", "search_code", "search_commits", "search_projects",
+                                              "pipeline_list", "pipeline_view", "pipeline_watch", "job_log", NULL};
 static const char *const DEBUG_READONLY[] = {"output", "threads", "stack_trace", "scopes", "variables", "disassemble",
                                              "read_memory", "loaded_sources", "modules", "sessions", NULL};
 static const char *const LSP_READONLY[] = {"diagnostics", "definition", "type_definition", "implementation", "references",
@@ -1321,6 +1324,8 @@ static void tool_decision_depth(const approval_call_t *c, approval_decision_t *o
         json_free(g);
     } else if (!strcmp(t, "grep") || !strcmp(t, "ast_grep") || !strcmp(t, "find")) {
         dec_tier(out, search_path_tier(args));
+    } else if (!strcmp(t, "gitlab")) { /* gl.ts GITLAB_OPS tiers; an unknown op is exec */
+        dec_tier(out, in_list(json_get_str(args, "op"), GITLAB_READONLY) ? TIER_READ : TIER_EXEC);
     } else if (!strcmp(t, "github")) {
         dec_tier(out, in_list(json_get_str(args, "op"), GITHUB_READONLY) ? TIER_READ : TIER_EXEC);
     } else if (!strcmp(t, "debug")) {

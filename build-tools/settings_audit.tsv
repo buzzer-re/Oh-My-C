@@ -250,4 +250,3 @@ display.toolActivity	wired	src/modes/interactive.c (startup), src/ui/settings.c 
 tier.devin	inert	no Devin fast lanes (priorityLane comes from Devin model discovery, which omc lacks)
 act.enabled	inert	added in omp v19.3-19.4 (browser tab.act / computer-use win.act): browser and computer tools are out of scope
 images.questionRouting	inert	added in omp v19.3-19.4, not ported yet (stream d)
-gitlab.enabled	inert	added in omp v19.3-19.4, not ported yet (stream b)
