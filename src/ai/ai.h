@@ -86,6 +86,8 @@ void catalog_model_free(ai_model_t *m);
 /* ModelRegistry.refreshIfStale: re-applies models.yml when it changed on disk since the last load (new models
  * appear, edited ones update in place, removed ones are marked gone); true when the catalog changed */
 bool catalog_refresh_if_stale(void);
+/* A model leaves the available ones (raw "gone": true), safely for threads reading it (a marked copy replaces raw). */
+void catalog_mark_gone(const ai_model_t *m);
 /* The same, whatever the file's modification time says (a rewrite within the file system's time resolution). */
 void catalog_reload_models_file(void);
 /* omp's built-in role selector chains (behavior.kdl role-defaults): borrowed {role: [selector, ...]} */

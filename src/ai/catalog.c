@@ -325,7 +325,9 @@ static char *provider_row_base_url(const json_t *pv, const ai_model_t *m, const 
 static void row_override(ai_model_t *m, json_t *mv) {
     const json_t *pc = json_get_obj(mv, "compat");
     if (!pc) {
-        json_merge(m->raw, mv);
+        json_t *o = json_clone(m->raw); /* the old raw stays allocated: other threads may hold it */
+        json_merge(o, mv);
+        m->raw = o;
         fill_model(m);
         return;
     }
@@ -352,8 +354,28 @@ static void row_override(ai_model_t *m, json_t *mv) {
     if (compat_api_has_record(m->api)) m->compat_defaults = NULL;
 }
 
+/* m->raw is read without the lock: the marked copy replaces it and the old one stays allocated (m's strings and
+ * callers borrow from it) */
+static void mark_gone(ai_model_t *m) {
+    if (json_get_bool(m->raw, "gone", false)) return;
+    json_t *o = json_clone(m->raw);
+    json_set_bool(o, "gone", true);
+    __atomic_store_n(&m->raw, o, __ATOMIC_RELEASE);
+}
+
+void catalog_mark_gone(const ai_model_t *m) {
+    if (!m) return;
+    pthread_rwlock_wrlock(&g_lock);
+    mark_gone((ai_model_t *)m);
+    pthread_rwlock_unlock(&g_lock);
+}
+
 static void apply_custom(json_t *cfg) {
     strvec_t keys = {0};
+    /* provider info is read without the lock (catalog_provider_info): the reload edits a private copy of the map and
+     * publishes it when it differs; the map it replaces stays allocated, since a reader may hold it or its strings */
+    json_t *pmap_live = json_get_obj(g_providers, "providers");
+    json_t *pmap = pmap_live ? json_clone(pmap_live) : json_obj();
     json_t *provs = json_get_obj(cfg, "providers");
     const char *pid;
     json_t *pv;
@@ -426,8 +448,7 @@ static void apply_custom(json_t *cfg) {
             }
         }
         /* register provider info for key resolution */
-        json_t *pmap = json_get_obj(g_providers, "providers");
-        if (pmap && !json_get(pmap, pid)) {
+        if (!json_get(pmap, pid)) {
             json_t *info = json_obj();
             json_set_str(info, "id", pid);
             json_set(pmap, pid, info);
@@ -437,21 +458,18 @@ static void apply_custom(json_t *cfg) {
         /* `auth: none`: an endpoint that takes no credential (keylessProviders) */
         if (info && str_eq(json_get_str(pv, "auth"), "none") && !json_get_bool(info, "keyless", false))
             json_set_bool(info, "keyless", true);
-        /* other threads may hold the previous key string (ai_env_api_key): only touch it when it changed, and
-         * leak the replaced value instead of freeing it */
         const char *key = json_get_str(pv, "apiKey");
-        if (info && key && !str_eq(json_get_str(info, "configApiKey"), key)) {
-            (void)json_take(info, "configApiKey");
-            json_set_str(info, "configApiKey", key);
-        }
+        if (info && key && !str_eq(json_get_str(info, "configApiKey"), key)) json_set_str(info, "configApiKey", key);
         if (info && headers) json_set(info, "headers", json_clone(headers));
     }
+    if (pmap_live && json_equal(pmap, pmap_live)) json_free(pmap);
+    else (void)json_swap(g_providers, "providers", pmap); /* the replaced map is retired, never freed */
     /* a reload retires the models the previous config defined and this one no longer does (omp drops them):
      * they leave the index and are marked gone, but stay allocated for sessions that still point at them */
     for (size_t i = 0; i < g_yml_keys.n; i++) {
         if (strvec_contains(&keys, g_yml_keys.v[i])) continue;
         ai_model_t *m = hmap_del(&g_index, g_yml_keys.v[i]);
-        if (m) json_set_bool(m->raw, "gone", true);
+        if (m) mark_gone(m);
     }
     strvec_free(&g_yml_keys);
     g_yml_keys = keys;

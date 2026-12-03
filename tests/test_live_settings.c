@@ -4,6 +4,8 @@
  *     verification only for a host named insecure. Needs openssl and python3 (skipped without them).
  *   - Models: a models.yml rewritten after the catalog loaded is applied by omc_reload_models: the new model appears,
  *     the removed one retires. Before the first session the call only records the discovery switch.
+ *   - Reloads while other threads read the catalog, as an embedder's sessions do while its settings are saved. Built
+ *     with ASan (`make OPT="-O1 -g -fsanitize=address" ...`) any read of freed catalog memory fails the run.
  * The parts that run a server (TLS, discovery) are POSIX-only: Windows has its own TLS layer (src/plat/win/tls.c). */
 #include "../include/omc.h"
 #include "ai/ai.h"
@@ -11,6 +13,8 @@
 #include "net/http.h"
 
 #include <fcntl.h>
+#include <pthread.h>
+#include <stdatomic.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -144,6 +148,82 @@ static const char *LMSTUDIO_PY =
     "s.serve_forever()\n";
 #endif
 
+static atomic_bool g_stop;
+static atomic_long g_saw_headers, g_saw_stress; /* the readers met the data the reloads change */
+
+static void *catalog_reader(void *ud) {
+    (void)ud;
+    size_t seen = 0;
+    while (!atomic_load(&g_stop)) {
+        for (size_t i = 0, n = catalog_count(); i < n; i++) {
+            const ai_model_t *m = catalog_at(i);
+            if (!m) continue;
+            seen += strlen(m->id) + strlen(m->provider);
+            seen += catalog_model_available(m);
+            const char *b = json_get_str(m->raw, "baseUrl");
+            if (b) seen += strlen(b);
+            if (!strncmp(m->provider, "stress", 6)) atomic_fetch_add(&g_saw_stress, 1);
+        }
+        const ai_model_t *f = catalog_find("stress", "m0");
+        if (f) seen += strlen(f->id) + (json_get_bool(f->raw, "gone", false) ? 1 : 0);
+        json_t *info = catalog_provider_info("stress");
+        if (info) {
+            const char *h = json_get_str(json_get_obj(info, "headers"), "X-Round");
+            const char *k = json_get_str(info, "configApiKey");
+            seen += (h ? strlen(h) : 0) + (k ? strlen(k) : 0);
+            if (h) atomic_fetch_add(&g_saw_headers, 1);
+        }
+    }
+    return (void *)seen;
+}
+
+/* a provider's info only, the tightest loop: the object a reload replaces is read while it is being replaced */
+static void *info_reader(void *ud) {
+    (void)ud;
+    size_t seen = 0;
+    while (!atomic_load(&g_stop)) {
+        json_t *info = catalog_provider_info("stress");
+        const char *h = json_get_str(json_get_obj(info, "headers"), "X-Round");
+        if (h) {
+            seen += strlen(h);
+            atomic_fetch_add(&g_saw_headers, 1);
+        }
+        json_t *odd = catalog_provider_info("stress-1");
+        seen += json_get_str(odd, "id") != NULL;
+    }
+    return (void *)seen;
+}
+
+/* models come and go, a provider's address, headers and key change, providers appear and leave */
+static void stress_reload(const char *agent) {
+    char *p = path_join(agent, "models.yml");
+    pthread_t th[6];
+    atomic_store(&g_stop, false);
+    for (int i = 0; i < 6; i++) pthread_create(&th[i], NULL, i < 3 ? catalog_reader : info_reader, NULL);
+    for (int round = 0; round < 400; round++) {
+        char body[1024];
+        int n = snprintf(body, sizeof body,
+                         "providers:\n  stress:\n    baseUrl: http://127.0.0.1:9/v%d\n    api: openai-completions\n"
+                         "    apiKey: k%d\n    headers:\n      X-Round: \"%d\"\n    models:\n",
+                         round % 3, round, round);
+        for (int k = 0; k < 1 + round % 5; k++) n += snprintf(body + n, sizeof body - (size_t)n, "      - id: m%d\n", (round + k) % 7);
+        if (round % 2)
+            n += snprintf(body + n, sizeof body - (size_t)n, "  stress-%d:\n    baseUrl: http://127.0.0.1:9\n    models:\n      - id: x\n",
+                          round);
+        fs_write(p, body, (size_t)n);
+        omc_reload_models(false);
+    }
+    atomic_store(&g_stop, true);
+    for (int i = 0; i < 6; i++) pthread_join(th[i], NULL);
+    write_models(agent, "second");
+    omc_reload_models(false);
+    CHECK(catalog_find("live-test", "second") != NULL);
+    CHECK(atomic_load(&g_saw_stress) > 0 && atomic_load(&g_saw_headers) > 0);
+    printf("stress: %ld model reads, %ld header reads\n", atomic_load(&g_saw_stress), atomic_load(&g_saw_headers));
+    CHECK(!catalog_model_available(catalog_find("stress", "m0")));
+    free(p);
+}
+
 static void test_models(const char *root) {
     char *agent = path_join(root, "agent");
     fs_mkdir_p(agent, 0700);
@@ -210,6 +290,7 @@ static void test_models(const char *root) {
         close(out[0]);
     }
 #endif
+    stress_reload(agent);
     if (s) omc_session_free(s);
     free(work);
     free(agent);

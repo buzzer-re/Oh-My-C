@@ -683,7 +683,7 @@ static int register_models(const json_t *models) {
         bool keep = false;
         json_t *x;
         json_arr_foreach(models, k, x) if (str_eq(json_get_str(x, "id"), m->id)) keep = true;
-        if (!keep) json_set_bool(m->raw, "gone", true);
+        if (!keep) catalog_mark_gone(m);
     }
     int n = 0;
     json_t *x;

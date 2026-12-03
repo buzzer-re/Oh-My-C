@@ -153,6 +153,22 @@ json_t *json_get_arr(const json_t *o, const char *key) {
     return json_is_arr(v) ? v : NULL;
 }
 
+json_t *json_swap(json_t *o, const char *key, json_t *val) {
+    if (!json_is_obj(o)) {
+        json_free(val);
+        return NULL;
+    }
+    if (!val) val = json_null();
+    ssize_t i = obj_find(o, key);
+    if (i < 0) {
+        json_set(o, key, val);
+        return NULL;
+    }
+    json_t *old = o->u.obj.vals[i];
+    __atomic_store_n(&o->u.obj.vals[i], val, __ATOMIC_RELEASE);
+    return old;
+}
+
 void json_set(json_t *o, const char *key, json_t *val) {
     if (!json_is_obj(o)) {
         json_free(val);
