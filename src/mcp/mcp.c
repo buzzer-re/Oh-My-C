@@ -1750,9 +1750,13 @@ static void connect_wait(mcp_manager_t *m, mcp_server_t **srv, size_t n, int64_t
         pthread_cond_timedwait(&m->cv, &m->mu, &ts);
     }
     bool *finished = xcalloc(n ? n : 1, sizeof(bool));
+    pthread_t *owned_th = xcalloc(n ? n : 1, sizeof(pthread_t));
     for (size_t i = 0; i < n; i++) {
         finished[i] = jobs[i]->done;
-        if (!finished[i]) jobs[i]->waited = false; /* the thread owns the job now */
+        if (!finished[i]) {
+            owned_th[i] = jobs[i]->th; /* read before handing over: the thread may free the job once it owns it */
+            jobs[i]->waited = false;   /* the thread owns the job now */
+        }
     }
     pthread_mutex_unlock(&m->mu);
     /* connectServers: a server still pending when the window closes gets its cached tools as DeferredMCPTools */
@@ -1768,7 +1772,7 @@ static void connect_wait(mcp_manager_t *m, mcp_server_t **srv, size_t n, int64_t
     }
     for (size_t i = 0; i < n; i++) {
         if (!finished[i]) {
-            pthread_detach(jobs[i]->th);
+            pthread_detach(owned_th[i]);
             continue;
         }
         if (jobs[i]->th) pthread_join(jobs[i]->th, NULL);
@@ -1777,6 +1781,7 @@ static void connect_wait(mcp_manager_t *m, mcp_server_t **srv, size_t n, int64_t
         bg_leave(m);
     }
     free(finished);
+    free(owned_th);
     free(jobs);
 }
 
