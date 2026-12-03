@@ -1225,6 +1225,7 @@ static char *cwd_relative_path_argument(const json_t *args, const json_t *schema
     json_t *v;
     json_obj_foreach(json_get_obj(schema, "properties"), i, k, v) strvec_push(&keys, k);
     json_obj_foreach(args, i, k, v) if (!strvec_contains(&keys, k)) strvec_push(&keys, k);
+    (void)v;
     char *hit = NULL;
     *value = NULL;
     for (size_t i = 0; i < keys.n && !hit; i++) {
