@@ -451,7 +451,7 @@ int cmd_setup(cparse_t *p) {
 typedef enum { VS_FLAG, VS_VALUE, VS_ENUM, VS_LIST, VS_MODELS, VS_MODELS_MULTI, VS_SESSIONS, VS_FILE, VS_DIR } vs_kind_t;
 
 static const char *const TOOL_NAMES[] = {
-    "read", "bash", "edit", "ast_grep", "ast_edit", "ask", "debug", "eval", "github", "glob", "grep", "find", "lsp",
+    "read", "bash", "edit", "ast_grep", "ast_edit", "ask", "debug", "eval", "github", "gitlab", "glob", "grep", "find", "lsp",
     "checkpoint", "rewind", "context_notes", "new_context", "task", "wait", "todo", "web_search", "write",
     "memory_edit", "retain", "recall", "reflect", "learn", "manage_skill", NULL};
 

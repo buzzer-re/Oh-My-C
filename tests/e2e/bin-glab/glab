@@ -1,17 +1,57 @@
 #!/usr/bin/env python3
-"""Dev-only fake GitLab CLI for the mr:// reader (omc and omp). Never contacts GitLab and never runs a real `glab`.
-Answers `glab repo view -F json` (project gitlab.example.com/grp/sub/proj) and `glab mr diff <iid> -R <url> --raw
---color never` from canned data: MR 7 changes two files, MR 8 has no changes, MR 9 fails unauthenticated.
-Every invocation is appended to $FAKE_GLAB_LOG (JSONL: argv, selected env) when set."""
-import json, os, sys
+"""Dev-only fake GitLab CLI for the mr:// reader and the gitlab tool (omc and omp). Never contacts GitLab and never
+runs a real `glab`. Answers `glab repo view -F json`, `glab mr diff`, `glab mr create|update`, `glab ci lint` and the
+`glab api --hostname <host> [-X M] <endpoint> [-f k=v…] [--input body.json]` calls both apps make, from canned data for
+the project gitlab.example.com/grp/sub/proj (and a few error paths). Every invocation is appended to $FAKE_GLAB_LOG
+(or $TD_CASE_LOG) as JSONL (argv, selected env, the --input / --description-file body) when set. $FAKE_GLAB_REMOTE
+names the bare git repository that backs MR source branches (`sha` is read from it with `git rev-parse`)."""
+import base64, json, os, subprocess, sys
 
 argv = sys.argv[1:]
-LOG = os.environ.get("FAKE_GLAB_LOG")
-if LOG:
-    with open(LOG, "a") as f:
-        f.write(json.dumps({"argv": argv, "env": {k: os.environ.get(k) for k in ("GLAB_NO_PROMPT", "GLAB_CHECK_UPDATE", "NO_COLOR")}}) + "\n")
+LOG = os.environ.get("FAKE_GLAB_LOG") or os.environ.get("TD_CASE_LOG")
 
-PROJECT = "https://gitlab.example.com/grp/sub/proj"
+
+def opt(name, default=None):
+    if name in argv:
+        i = argv.index(name)
+        if i + 1 < len(argv): return argv[i + 1]
+    return default
+
+
+if LOG:
+    entry = {"argv": argv, "env": {k: os.environ.get(k) for k in ("GLAB_NO_PROMPT", "GLAB_CHECK_UPDATE", "NO_COLOR")}}
+    for flag in ("--input", "--description-file"):
+        p = opt(flag)
+        if p:
+            try: entry["body"] = open(p).read()
+            except OSError: entry["body"] = None
+            entry["argv"] = [("<tmp>/" + os.path.basename(a)) if a == p else a for a in entry["argv"]]
+    with open(LOG, "a") as f: f.write(json.dumps(entry) + "\n")
+
+HOST = "gitlab.example.com"
+PATH = "grp/sub/proj"
+ENC = "grp%2Fsub%2Fproj"
+WEB = f"https://{HOST}/{PATH}"
+
+
+def out(obj):
+    sys.stdout.write(obj if isinstance(obj, str) else json.dumps(obj))
+    sys.stdout.write("\n")
+    sys.exit(0)
+
+
+def fail(stderr, code=1):
+    sys.stderr.write(stderr + "\n")
+    sys.exit(code)
+
+
+def remote_sha(ref):
+    remote = os.environ.get("FAKE_GLAB_REMOTE")
+    if not remote: return "0123456789abcdef0123456789abcdef01234567"
+    r = subprocess.run(["git", "--git-dir", remote, "rev-parse", ref], capture_output=True, text=True)
+    return r.stdout.strip() or "0123456789abcdef0123456789abcdef01234567"
+
+
 DIFF7 = """diff --git a/src/app.c b/src/app.c
 index 1111111..2222222 100644
 --- a/src/app.c
@@ -34,23 +74,243 @@ index 3333333..4444444 100644
  Body
 """
 
+USER = lambda u, n=None: {"username": u, "name": n if n is not None else u.title()}
+
+PROJECT = {
+    "id": 42, "name": "proj", "path_with_namespace": PATH, "description": "Project\tfor\r\ntests.", "visibility": "internal",
+    "default_branch": "main", "web_url": WEB, "http_url_to_repo": WEB + ".git", "ssh_url_to_repo": f"git@{HOST}:{PATH}.git",
+    "star_count": 5, "forks_count": 2, "open_issues_count": 3, "archived": False, "topics": ["c", " ", "cli"], "tag_list": [],
+    "readme_url": WEB + "/-/blob/main/README.md", "last_activity_at": "2026-11-20T10:00:00Z",
+}
+FORK = {"id": 43, "name": "proj", "path_with_namespace": "forker/proj", "web_url": f"https://{HOST}/forker/proj",
+        "http_url_to_repo": f"https://{HOST}/forker/proj.git",
+        # $FAKE_GLAB_FORK (a local bare repository) stands in for the fork's clone URL, so checkouts never reach a host
+        "ssh_url_to_repo": os.environ.get("FAKE_GLAB_FORK") or f"git@{HOST}:forker/proj.git"}
+
+
+def mr(iid):
+    base = {
+        "iid": iid, "title": "Add init", "description": "Calls\tinit().\r\n\r\nCloses #3", "state": "opened",
+        "author": USER("alice"), "assignees": [USER("bob")], "reviewers": [USER("carol"), {"name": "Nameless"}],
+        "labels": ["feature", " ", "p2"], "milestone": {"title": "v1"}, "web_url": f"{WEB}/-/merge_requests/{iid}",
+        "created_at": "2026-11-01T09:00:00Z", "updated_at": "2026-11-02T09:00:00Z", "source_project_id": 42,
+        "target_project_id": 42, "draft": False, "work_in_progress": False, "source_branch": "feature/x",
+        "target_branch": "main", "sha": remote_sha("refs/heads/feature/x"), "merge_status": "can_be_merged",
+        "detailed_merge_status": "mergeable", "has_conflicts": False, "blocking_discussions_resolved": True,
+        "diff_refs": {"base_sha": "b" * 40, "head_sha": remote_sha("refs/heads/feature/x"), "start_sha": "c" * 40},
+        "head_pipeline": {"id": 100, "status": "failed", "web_url": f"{WEB}/-/pipelines/100", "project_id": 42},
+        "remove_source_branch": True, "squash": False, "allow_collaboration": True,
+    }
+    if iid == 8:
+        base.update({"title": "Docs", "state": "merged", "draft": True, "labels": [], "milestone": None, "head_pipeline": None,
+                     "pipeline": {"id": 101, "status": "success"}, "description": None, "reviewers": [], "assignees": [],
+                     "detailed_merge_status": None, "source_branch": "docs", "has_conflicts": None})
+        del base["blocking_discussions_resolved"]
+    if iid == 11:
+        base.update({"title": "Fork MR", "source_project_id": 43, "source_branch": "fork-feature",
+                     "sha": remote_sha("refs/heads/fork-feature")})
+    return base
+
+
+MR_LIST = [mr(7), mr(8)]
+DISCUSSIONS = [
+    {"id": "d1a2b3c4e5f60718293a4b5c6d7e8f9012345678", "notes": [
+        {"id": 901, "type": "DiffNote", "body": "Please\tguard this.", "author": USER("carol"), "created_at": "2026-11-02T10:00:00Z",
+         "system": False, "resolvable": True, "resolved": False, "position": {"old_path": "src/app.c", "new_path": "src/app.c", "old_line": None, "new_line": 2}},
+        {"id": 902, "type": "DiffNote", "body": "Done.", "author": USER("alice"), "created_at": "2026-11-02T11:00:00Z",
+         "system": False, "resolvable": True, "resolved": False, "internal": True}]},
+    {"id": "e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3", "notes": [
+        {"id": 903, "type": "DiffNote", "body": "Old name", "author": USER("bob"), "created_at": "2026-11-02T12:00:00Z",
+         "system": False, "resolvable": True, "resolved": True, "position": {"old_path": "docs/old.md", "new_path": "docs/new.md", "old_line": 1, "new_line": None}}]},
+    {"id": "f00dfeed00000000000000000000000000000001", "notes": [
+        {"id": 904, "type": None, "body": "", "author": USER("dave"), "created_at": "2026-11-03T09:00:00Z", "system": False, "resolvable": False}]},
+    {"id": "5y5tem00000000000000000000000000000000001", "notes": [
+        {"id": 905, "type": None, "body": "added 1 commit", "author": USER("alice"), "created_at": "2026-11-03T10:00:00Z", "system": True}]},
+    {"id": "d1a2b3c4ffff0000000000000000000000000000", "notes": [
+        {"id": 906, "type": None, "body": "General question", "author": None, "system": False, "resolvable": True, "resolved": False}]},
+]
+ISSUE3 = {"iid": 3, "title": "Crash on start", "description": "Steps:\r\n1. run", "state": "opened", "issue_type": "issue",
+          "confidential": True, "author": USER("erin"), "assignees": [USER("bob")], "labels": ["bug"], "milestone": None,
+          "web_url": f"{WEB}/-/issues/3", "created_at": "2026-10-01T09:00:00Z", "updated_at": "2026-10-02T09:00:00Z"}
+ISSUE_NOTES = [
+    {"id": 1, "body": "Confirmed.", "author": USER("bob"), "created_at": "2026-10-01T10:00:00Z", "system": False},
+    {"id": 2, "body": "changed the description", "author": USER("bob"), "system": True},
+    {"id": 3, "body": "secret", "author": USER("carol"), "created_at": "2026-10-01T11:00:00Z", "system": False, "internal": True},
+]
+FILES = {
+    "README.md": b"# Proj\n\nA test project.\n",
+    "src/app.c": b"int main(void) {\n    return 0;\n}\n",
+    "logo.png": base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="),
+    "data.bin": b"\x00\x01\x02\xff",
+}
+TREE = {
+    None: [{"name": "README.md", "type": "blob", "path": "README.md"}, {"name": "src", "type": "tree", "path": "src"},
+           {"name": "vendor", "type": "commit", "path": "vendor"}],
+    "src": [{"name": "app.c", "type": "blob", "path": "src/app.c"}],
+}
+PIPELINE = {"id": 100, "project_id": 42, "sha": remote_sha("refs/heads/feature/x"), "ref": "feature/x", "status": "failed",
+            "source": "merge_request_event", "created_at": "2026-11-02T09:00:00Z", "updated_at": "2026-11-02T09:10:00Z",
+            "finished_at": "2026-11-02T09:10:00Z", "duration": 61.4, "web_url": f"{WEB}/-/pipelines/100"}
+PIPELINE_OK = dict(PIPELINE, id=101, status="success", ref="main", source="push", web_url=f"{WEB}/-/pipelines/101")
+JOBS = {
+    100: [
+        {"id": 200, "name": "build", "stage": "build", "status": "success", "duration": 12.2, "web_url": f"{WEB}/-/jobs/200", "ref": "feature/x"},
+        {"id": 201, "name": "test", "stage": "test", "status": "failed", "failure_reason": "script_failure", "duration": 30,
+         "web_url": f"{WEB}/-/jobs/201", "ref": "feature/x", "pipeline": {"id": 100}},
+        {"id": 202, "name": "lint", "stage": "test", "status": "failed", "allow_failure": True, "started_at": "2026-11-02T09:00:00Z",
+         "finished_at": "2026-11-02T09:00:05Z", "web_url": f"{WEB}/-/jobs/202"},
+        {"id": 199, "name": "test", "stage": "test", "status": "failed", "web_url": f"{WEB}/-/jobs/199"},
+    ],
+    101: [{"id": 210, "name": "build", "status": "success", "duration": 3}],
+}
+BRIDGES = {100: [{"id": 300, "name": "deploy", "stage": "deploy", "status": "failed", "web_url": f"{WEB}/-/jobs/300",
+                  "downstream_pipeline": {"id": 500, "status": "failed", "web_url": f"https://{HOST}/grp/deploy/-/pipelines/500"}}],
+           101: []}
+TRACE = "".join(f"\x1b[0Ksection_start:1:step{i}\r\x1b[0K\x1b[32mline {i}\x1b[0m\r\n" for i in range(1, 251)) + "FAILED\n"
+
+
+def body():
+    p = opt("--input")
+    if not p: return None
+    try: return json.load(open(p))
+    except (OSError, ValueError): return None
+
+
+def api():
+    rest = argv[1:]
+    host, method, endpoint, fields = None, "GET", None, {}
+    i = 0
+    while i < len(rest):
+        a = rest[i]
+        if a == "--hostname": host = rest[i + 1]; i += 2; continue
+        if a == "-X": method = rest[i + 1]; i += 2; continue
+        if a == "-f":
+            k, _, v = rest[i + 1].partition("="); fields.setdefault(k, []).append(v); i += 2; continue
+        if a in ("-H", "--input"): i += 2; continue
+        if endpoint is None: endpoint = a
+        i += 1
+    f = lambda k, d=None: fields.get(k, [d])[0]
+    if host != HOST: fail(f"error connecting to {host}")
+    page = int(f("page", "1"))
+    paged = lambda items: out(items if page == 1 else [])
+    P = f"projects/{ENC}"
+    if endpoint == P: return out(PROJECT)
+    if endpoint == "projects/43": return out(FORK)
+    if endpoint == "projects/grp%2Fmissing": fail("404 Project Not Found")
+    if endpoint.startswith(P + "/repository/files/"):
+        name = endpoint[len(P + "/repository/files/"):].replace("%2F", "/")
+        if name == "big.txt": return out({"size": 2048, "encoding": "text", "ref": f("ref")})
+        if name not in FILES: fail("404 File Not Found")
+        return out({"size": len(FILES[name]), "encoding": "base64", "ref": f("ref"),
+                    "content": base64.b64encode(FILES[name]).decode()})
+    if endpoint == P + "/repository/tree":
+        path = f("path")
+        if path not in TREE: return out([])
+        return paged(TREE[path])
+    if endpoint == P + "/repository/commits":
+        return out([{"id": "a" * 40, "short_id": "aaaaaaa", "title": "Initial\tcommit", "message": "Initial commit\n\nbody",
+                     "author_name": "Alice", "committed_date": "2026-11-01T09:00:00Z", "web_url": WEB + "/-/commit/" + "a" * 40}])
+    if endpoint == P + "/merge_requests" and method in ("GET", None):
+        sb = f("source_branch")
+        if sb == "dup": return out([{"iid": 7}, {"iid": 12}])
+        if sb == "nothing": return out([])
+        if sb == "closed-only": return out([]) if f("state") == "opened" else out([{"iid": 8}])
+        if sb == "feature/x": return out([{"iid": 7}])
+        if sb == "main": return out([])
+        if sb is not None: return out([])
+        if f("search") == "none" or f("author_username") == "ghost": return out([])
+        items = MR_LIST if f("state", "opened") in ("all",) else [m for m in MR_LIST if m["state"] == f("state", "opened")]
+        return out(items[: int(f("per_page", "20"))])
+    for g in (P + "/merge_requests/", ):
+        if endpoint.startswith(g):
+            tail = endpoint[len(g):].split("/")
+            iid = int(tail[0]) if tail[0].isdigit() else 0
+            if iid not in (7, 8, 11): fail("404 Not Found")
+            if len(tail) == 1:
+                if method == "PUT":
+                    m = mr(iid); b = body() or {}
+                    if "description" in b: m["description"] = b["description"]
+                    for k in ("remove_source_branch", "squash"):
+                        if k in b: m[k] = b[k]
+                    return out(m)
+                return out(mr(iid))
+            if tail[1] == "approvals":
+                if iid == 8: fail("403 Forbidden")
+                return out({"approvals_required": 2, "approved_by": [{"user": USER("bob")}, {"user": None}]})
+            if tail[1] == "discussions":
+                if len(tail) == 2:
+                    if method == "POST":
+                        b = body() or {}
+                        return out({"id": "new0discussion0000000000000000000000000001", "notes": [{"id": 950, "body": b.get("body")}]})
+                    return paged(DISCUSSIONS if iid == 7 else [])
+                if len(tail) == 4 and tail[3] == "notes": return out({"id": 951, "body": (body() or {}).get("body")})
+                if len(tail) == 3 and method == "PUT": return out({"id": tail[2]})
+            if tail[1] == "notes" and method == "POST": return out({"id": 952})
+            if tail[1] == "diffs": return paged([{"old_path": "docs/old.md", "new_path": "docs/new.md"}, {"old_path": "src/app.c", "new_path": "src/app.c"}])
+            if tail[1] == "pipelines": return out([PIPELINE] if iid == 7 else [])
+            fail("404 Not Found")
+    if endpoint == P + "/issues" or endpoint in ("issues", "groups/grp/issues"):
+        if f("search") == "none": return out([])
+        return out([ISSUE3, {"iid": 4, "title": None, "state": "closed"}])
+    if endpoint == P + "/issues/3": return out(ISSUE3)
+    if endpoint == P + "/issues/3/notes": return paged(ISSUE_NOTES)
+    if endpoint.startswith(P + "/issues/"): fail("404 Issue Not Found")
+    if endpoint in ("merge_requests", "groups/grp/merge_requests"):
+        return out(MR_LIST[:1])
+    if endpoint in (P + "/search", "groups/grp/search", "search"):
+        if f("scope") == "blobs":
+            if f("search") == "none": return out([])
+            return out([{"data": "int main(void) {\n    return 0;\n}\nmore", "path": "src/app.c", "filename": "app.c", "ref": "main", "startline": 1, "project_id": 42},
+                        {"data": "", "filename": "x.h"}])
+        return out([{"id": "d" * 40, "short_id": "ddddddd", "title": None, "message": "Fix\tcrash\nbody", "author_name": "Bob",
+                     "authored_date": "2026-11-05T09:00:00Z", "project_id": 42}])
+    if endpoint in ("projects", "groups/grp/projects"):
+        if f("search") == "none": return out([])
+        return out([PROJECT, {"name": "other", "description": None, "default_branch": None}])
+    if endpoint == P + "/pipelines":
+        ref = f("ref")
+        if ref == "nopipe": return out([])
+        if ref == "main": return out([PIPELINE_OK])
+        return out([PIPELINE, PIPELINE_OK][: int(f("per_page", "20"))])
+    if endpoint.startswith(P + "/pipelines/") or endpoint.startswith("projects/42/pipelines/"):
+        tail = endpoint.split("/pipelines/", 1)[1].split("/")
+        pid = int(tail[0])
+        if pid not in (100, 101): fail("404 Not Found")
+        if len(tail) == 1: return out(PIPELINE if pid == 100 else PIPELINE_OK)
+        if tail[1] == "jobs": return paged(JOBS[pid])
+        if tail[1] == "bridges": return paged(BRIDGES[pid])
+    if endpoint.startswith(P + "/jobs/") or endpoint.startswith("projects/42/jobs/"):
+        tail = endpoint.split("/jobs/", 1)[1].split("/")
+        jid = int(tail[0])
+        job = next((j for js in JOBS.values() for j in js if j["id"] == jid), None)
+        if job is None: fail("404 Not Found")
+        if len(tail) == 1: return out(dict(job, pipeline={"id": 100}))
+        if tail[1] == "trace":
+            if jid == 199: fail("403 Forbidden")
+            sys.stdout.write(TRACE if jid == 201 else "ok\n"); sys.exit(0)
+        if tail[1] == "retry": return out(dict(job, id=jid + 1000, status="pending", pipeline={"id": 100}))
+    fail(f"fake glab: unsupported api call: {method} {endpoint}")
+
+
 if argv[:2] == ["repo", "view"]:
-    print(json.dumps({"web_url": PROJECT, "http_url_to_repo": PROJECT + ".git"}))
-    sys.exit(0)
+    if os.environ.get("FAKE_GLAB_NO_REPO"): fail("none of the git remotes configured for this repository points to a known GitLab host")
+    out({"web_url": WEB, "http_url_to_repo": WEB + ".git"})
+if argv[:1] == ["api"]: api()
 if argv[:2] == ["mr", "diff"] and len(argv) >= 5 and argv[3] == "-R":
     iid, repo = argv[2], argv[4]
-    if repo.rstrip("/") != PROJECT:
-        sys.stderr.write("404 Project Not Found\n")
-        sys.exit(1)
-    if iid == "7":
-        sys.stdout.write(DIFF7)
-        sys.exit(0)
-    if iid == "8":
-        sys.exit(0)
-    if iid == "9":
-        sys.stderr.write("glab: could not authenticate; run glab auth login\n")
-        sys.exit(1)
-    sys.stderr.write("404 Not Found\n")
-    sys.exit(1)
-sys.stderr.write("fake glab: unsupported command: %s\n" % " ".join(argv))
-sys.exit(1)
+    if repo.rstrip("/") != WEB: fail("404 Project Not Found")
+    if iid == "7": sys.stdout.write(DIFF7); sys.exit(0)
+    if iid == "8": sys.exit(0)
+    if iid == "9": fail("glab: could not authenticate; run glab auth login")
+    fail("404 Not Found")
+if argv[:2] == ["mr", "create"]:
+    if opt("--source-branch") == "dup": fail("failed to create merge request. Another open merge request already exists for this source branch: !7")
+    if opt("--source-branch") == "nourl": out("Creating merge request for nourl into main in grp/sub/proj")
+    out(f"Creating merge request for feature/x into main in grp/sub/proj\n\n!7 Add init (feature/x)\n {WEB}/-/merge_requests/7\n")
+if argv[:2] == ["mr", "update"]:
+    out(f"- Updating merge request !{argv[2]}\n✓ updated")
+if argv[:2] == ["ci", "lint"]:
+    if argv[-1] == "bad.yml": fail("Error: .gitlab-ci.yml is invalid\njobs:test config should implement a script: or a trigger: keyword")
+    if "--dry-run" in argv: out("")
+    out("Validating...\n✓ CI/CD YAML is valid!")
+fail("fake glab: unsupported command: %s" % " ".join(argv))

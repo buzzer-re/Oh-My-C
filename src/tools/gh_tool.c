@@ -43,7 +43,7 @@ static void fail(tool_result_t *out, char *msg) {
 }
 
 /* buildTextResult with an optional artifact reference */
-static void text_result(tool_result_t *out, const char *text, const char *artifact_id, const char *label, bool useless) {
+void gh_text_result(tool_result_t *out, const char *text, const char *artifact_id, const char *label, bool useless) {
     if (artifact_id) {
         char *t = xasprintf("%s\n\n%s: local://%s.log", text, label ? label : "Saved artifact", artifact_id);
         tool_result_text(out, t);
@@ -60,36 +60,31 @@ static void det_str(json_t *d, const char *k, const char *v) {
     if (v) json_set_str(d, k, v);
 }
 
-static bool cancelled(tool_ctx_t *ctx) { return ctx && ctx->cancel && *ctx->cancel; }
+bool gh_cancelled(tool_ctx_t *ctx) { return ctx && ctx->cancel && *ctx->cancel; }
 
 /* scheduler.wait with abort: false when cancelled */
-static bool wait_ms(tool_ctx_t *ctx, int64_t ms) {
+bool gh_wait_ms(tool_ctx_t *ctx, int64_t ms) {
     int64_t end = mono_ms() + ms;
     while (mono_ms() < end) {
-        if (cancelled(ctx)) return false;
+        if (gh_cancelled(ctx)) return false;
         usleep(50000);
     }
-    return !cancelled(ctx);
+    return !gh_cancelled(ctx);
 }
 
 /* ---------- formatBytes / image sniffing ---------- */
 
-static char *fmt_bytes(int64_t n) {
+char *gh_fmt_bytes(int64_t n) {
     if (n < 1024) return xasprintf("%lldB", (long long)n);
     if (n < 1024 * 1024) return xasprintf("%.1fKB", n / 1024.0);
     if (n < 1024LL * 1024 * 1024) return xasprintf("%.1fMB", n / (1024.0 * 1024));
     return xasprintf("%.1fGB", n / (1024.0 * 1024 * 1024));
 }
 
-typedef struct {
-    const char *mime;
-    int64_t w, h; /* -1 unknown */
-} gh_img_meta_t;
-
 static uint32_t be32(const unsigned char *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
 
 /* parseImageMetadata (png/jpeg/gif/webp) */
-static bool image_meta(const unsigned char *b, size_t n, gh_img_meta_t *m) {
+bool gh_image_meta(const unsigned char *b, size_t n, gh_img_meta_t *m) {
     m->w = m->h = -1;
     if (n >= 8 && !memcmp(b, "\x89PNG\r\n\x1a\n", 8)) {
         m->mime = "image/png";
@@ -142,7 +137,7 @@ static bool image_meta(const unsigned char *b, size_t n, gh_img_meta_t *m) {
 }
 
 /* isProbablyBinaryHeader: NUL or invalid UTF-8 in the first 8 KiB (a sequence cut at the sniff boundary is fine) */
-static bool probably_binary(const unsigned char *b, size_t n) {
+bool gh_probably_binary(const unsigned char *b, size_t n) {
     size_t sniff = n < 8192 ? n : 8192;
     if (memchr(b, 0, sniff)) return true;
     if (utf8_valid((const char *)b, sniff)) return false;
@@ -213,7 +208,7 @@ static void op_repo_view(tool_env_t *env, const json_t *args, tool_result_t *out
     if (!d) fail(out, err);
     else {
         char *t = format_repo_view(d, repo, branch);
-        text_result(out, t, NULL, NULL, false);
+        gh_text_result(out, t, NULL, NULL, false);
         free(t);
     }
     json_free(d);
@@ -224,6 +219,64 @@ static void op_repo_view(tool_env_t *env, const json_t *args, tool_result_t *out
 
 /* ---------- file_read ---------- */
 
+/* forgeFileContentResult: a forge file's base64 `content` as an image attachment, UTF-8 text, or a notice pointing at
+ * `src` for binary data (shared by the GitHub and GitLab file reads) */
+void gh_forge_file_result(tool_env_t *env, const char *path, const char *b64, const char *src, tool_result_t *out) {
+    unsigned char *bytes = NULL;
+    {
+        sb_t enc = SB_INIT;
+        for (const char *p = b64; *p; p++)
+            if (!isspace((unsigned char)*p)) sb_putc(&enc, *p);
+        size_t n = 0;
+        bytes = base64_decode(enc.s ? enc.s : "", enc.len, &n);
+        if (!bytes) {
+            bytes = (unsigned char *)xstrdup("");
+            n = 0;
+        }
+        gh_img_meta_t im;
+        if (gh_image_meta(bytes, n, &im)) {
+            char *sz = gh_fmt_bytes((int64_t)n);
+            char *dims = im.w >= 0 && im.h >= 0 ? xasprintf("\nDimensions: %lldx%lld", (long long)im.w, (long long)im.h) : xstrdup("");
+            /* loadImageAttachmentInput: the size and encoder policy of file-backed image inputs */
+            img_loaded_t l;
+            char *lerr = NULL;
+            const ai_model_t *model = active_model(env);
+            if (img_load_input(bytes, n, im.mime, src, "Read image attachment", settings_bool("images.autoResize", true),
+                               ai_model_lacks_webp(model) ? 1 : 0, &l, &lerr) < 0) {
+                tool_result_error(out, "%s", lerr);
+            } else {
+                char *t = xasprintf("Image file: %s\nMIME: %s\nSize: %s%s", path, l.mime, sz, dims);
+                tool_result_text(out, t);
+                tool_result_image(out, l.data, l.mime);
+                free(t);
+                img_loaded_free(&l);
+            }
+            free(lerr);
+            free(dims);
+            free(sz);
+            sb_free(&enc);
+            goto out;
+        }
+        sb_free(&enc);
+        if (gh_probably_binary(bytes, n) || !utf8_valid((const char *)bytes, n)) {
+            char *sz = gh_fmt_bytes((int64_t)n);
+            char *t = xasprintf("[Cannot read binary file '%s' (%s); not valid UTF-8 text. Open %s to view it.]", path, sz, src);
+            gh_text_result(out, t, NULL, NULL, false);
+            free(t);
+            free(sz);
+            goto out;
+        }
+        /* TextDecoder drops a leading BOM */
+        const char *txt = (const char *)bytes;
+        size_t off = n >= 3 && !memcmp(txt, "\xEF\xBB\xBF", 3) ? 3 : 0;
+        char *t = xstrndup(txt + off, n - off);
+        gh_text_result(out, t, NULL, NULL, false);
+        free(t);
+    }
+out:
+    free(bytes);
+}
+
 static void op_file_read(tool_env_t *env, const json_t *args, tool_result_t *out) {
     char *err = NULL, *prepo = opt_str(args, "repo");
     char *repo = gh_resolve_repo(env->cwd, prepo, NULL, &err);
@@ -232,7 +285,6 @@ static void op_file_read(tool_env_t *env, const json_t *args, tool_result_t *out
     char *path = opt_str(args, "path");
     char *branch = NULL, *endpoint = NULL, *src = NULL;
     json_t *resp = NULL;
-    unsigned char *bytes = NULL;
     gh_ref_t ref = {0};
     if (!path) {
         fail(out, xstrdup("path must not be empty"));
@@ -292,66 +344,16 @@ static void op_file_read(tool_env_t *env, const json_t *args, tool_result_t *out
     const json_t *content = json_get(resp, "content");
     if (!str_eq(json_get_str(resp, "encoding"), "base64") || !json_is_str(content)) {
         const json_t *sz = json_get(resp, "size");
-        char *size = json_is_num(sz) && json_get_num(resp, "size", -1) >= 0 ? fmt_bytes(json_d2i(json_get_num(resp, "size", 0)))
+        char *size = json_is_num(sz) && json_get_num(resp, "size", -1) >= 0 ? gh_fmt_bytes(json_d2i(json_get_num(resp, "size", 0)))
                                                                              : xstrdup("unknown size");
         char *t = xasprintf("[GitHub did not return file bytes for '%s' (%s). Open %s to view it.]", path, size, src);
-        text_result(out, t, NULL, NULL, false);
+        gh_text_result(out, t, NULL, NULL, false);
         free(t);
         free(size);
         goto done;
     }
-    {
-        sb_t enc = SB_INIT;
-        for (const char *p = json_sv(content); *p; p++)
-            if (!isspace((unsigned char)*p)) sb_putc(&enc, *p);
-        size_t n = 0;
-        bytes = base64_decode(enc.s ? enc.s : "", enc.len, &n);
-        if (!bytes) {
-            bytes = (unsigned char *)xstrdup("");
-            n = 0;
-        }
-        gh_img_meta_t im;
-        if (image_meta(bytes, n, &im)) {
-            char *sz = fmt_bytes((int64_t)n);
-            char *dims = im.w >= 0 && im.h >= 0 ? xasprintf("\nDimensions: %lldx%lld", (long long)im.w, (long long)im.h) : xstrdup("");
-            /* loadImageAttachmentInput: the size and encoder policy of file-backed image inputs */
-            img_loaded_t l;
-            char *lerr = NULL;
-            const ai_model_t *model = active_model(env);
-            if (img_load_input(bytes, n, im.mime, src, "Read image attachment", settings_bool("images.autoResize", true),
-                               ai_model_lacks_webp(model) ? 1 : 0, &l, &lerr) < 0) {
-                tool_result_error(out, "%s", lerr);
-            } else {
-                char *t = xasprintf("Image file: %s\nMIME: %s\nSize: %s%s", path, l.mime, sz, dims);
-                tool_result_text(out, t);
-                tool_result_image(out, l.data, l.mime);
-                free(t);
-                img_loaded_free(&l);
-            }
-            free(lerr);
-            free(dims);
-            free(sz);
-            sb_free(&enc);
-            goto done;
-        }
-        sb_free(&enc);
-        if (probably_binary(bytes, n) || !utf8_valid((const char *)bytes, n)) {
-            char *sz = fmt_bytes((int64_t)n);
-            char *t = xasprintf("[Cannot read binary file '%s' (%s); not valid UTF-8 text. Open %s to view it.]", path, sz, src);
-            text_result(out, t, NULL, NULL, false);
-            free(t);
-            free(sz);
-            goto done;
-        }
-        /* TextDecoder drops a leading BOM */
-        const char *txt = (const char *)bytes;
-        size_t off = n >= 3 && !memcmp(txt, "\xEF\xBB\xBF", 3) ? 3 : 0;
-        char *t = xstrndup(txt + off, n - off);
-        text_result(out, t, NULL, NULL, false);
-        free(t);
-    }
+    gh_forge_file_result(env, path, json_sv(content), src, out);
 done:
-    free(bytes);
     json_free(resp);
     gh_ref_free(&ref);
     free(src);
@@ -366,7 +368,7 @@ done:
 #define SEARCH_LIMIT_DEFAULT 10
 #define SEARCH_LIMIT_MAX 50
 
-static int64_t search_limit(const json_t *args, char **err) {
+int64_t gh_search_limit(const json_t *args, char **err) {
     const json_t *v = json_get(args, "limit");
     if (!v) return SEARCH_LIMIT_DEFAULT;
     double d = json_get_num(args, "limit", 0);
@@ -385,7 +387,7 @@ static char *iso_date_utc(time_t t) {
 }
 
 /* Date.parse for the ISO-ish shapes (date-time forms; offsets; local time without one); seconds since epoch */
-static bool parse_datetime(const char *s, double *out) {
+bool gh_parse_datetime(const char *s, double *out) {
     int Y = 0, M = 1, D = 1, h = 0, mi = 0, sec = 0, n = 0;
     double frac = 0;
     if (sscanf(s, "%4d%n", &Y, &n) != 1 || n != 4) return false;
@@ -452,7 +454,7 @@ static bool parse_datetime(const char *s, double *out) {
 }
 
 /* parseSearchDateBound (owned) */
-static char *date_bound(const char *raw, char **err) {
+char *gh_date_bound(const char *raw, char **err) {
     char *t = gh_js_trim(raw);
     if (!*t) {
         free(t);
@@ -490,7 +492,7 @@ static char *date_bound(const char *raw, char **err) {
     }
     if (strlen(t) == 10 && isdigit((unsigned char)t[0]) && t[4] == '-' && t[7] == '-' && strspn(t, "0123456789-") == 10) return t;
     double secs;
-    if (parse_datetime(t, &secs)) {
+    if (gh_parse_datetime(t, &secs)) {
         time_t tt = (time_t)floor(secs);
         struct tm tm;
         gmtime_r(&tt, &tm);
@@ -509,11 +511,11 @@ static char *date_bound(const char *raw, char **err) {
 static char *date_qualifier(const char *field, const char *since, const char *until, char **err, bool *ok) {
     *ok = true;
     char *s = NULL, *u = NULL;
-    if (since && *since && !(s = date_bound(since, err))) {
+    if (since && *since && !(s = gh_date_bound(since, err))) {
         *ok = false;
         return NULL;
     }
-    if (until && *until && !(u = date_bound(until, err))) {
+    if (until && *until && !(u = gh_date_bound(until, err))) {
         free(s);
         *ok = false;
         return NULL;
@@ -810,13 +812,13 @@ static void op_search(tool_env_t *env, const json_t *args, search_kind_t kind, t
             fail(out, xstrdup("search_code does not support since/until; GitHub code search has no date qualifier."));
             goto done;
         }
-        if ((limit = search_limit(args, &err)) < 0) {
+        if ((limit = gh_search_limit(args, &err)) < 0) {
             fail(out, err);
             goto done;
         }
         display = xstrdup(query);
     } else {
-        if ((limit = search_limit(args, &err)) < 0) {
+        if ((limit = gh_search_limit(args, &err)) < 0) {
             fail(out, err);
             goto done;
         }
@@ -862,7 +864,7 @@ static void op_search(tool_env_t *env, const json_t *args, search_kind_t kind, t
                  : kind == S_COMMITS ? format_commit_search(display, repo, items)
                  : kind == S_REPOS   ? format_repo_search(display, items)
                                      : format_issue_search(kind == S_ISSUES ? "issues" : "pull requests", display, repo, items);
-    text_result(out, text, NULL, NULL, json_len(items) == 0);
+    gh_text_result(out, text, NULL, NULL, json_len(items) == 0);
     free(text);
     json_free(empty);
 done:
@@ -878,7 +880,7 @@ done:
 
 /* ---------- git helpers (pr_checkout / pr_push) ---------- */
 
-static char *git_out(const char *cwd, char **err, const char *first, ...) {
+char *gh_git_out(const char *cwd, char **err, const char *first, ...) {
     strvec_t v = {0};
     strvec_push(&v, "git");
     va_list ap;
@@ -909,22 +911,22 @@ static char *git_out(const char *cwd, char **err, const char *first, ...) {
     return res;
 }
 
-static char *git_config_get(const char *root, const char *key) {
-    char *v = git_out(root, NULL, "config", "--get", key, NULL);
+char *gh_git_config_get(const char *root, const char *key) {
+    char *v = gh_git_out(root, NULL, "config", "--get", key, NULL);
     return v;
 }
 
-static bool git_ref_exists(const char *root, const char *ref) {
-    char *v = git_out(root, NULL, "rev-parse", "--verify", "--quiet", ref, NULL);
+bool gh_git_ref_exists(const char *root, const char *ref) {
+    char *v = gh_git_out(root, NULL, "rev-parse", "--verify", "--quiet", ref, NULL);
     bool ok = v != NULL;
     free(v);
     return ok;
 }
 
-static char *git_repo_root(const char *cwd) { return git_out(cwd, NULL, "rev-parse", "--show-toplevel", NULL); }
+char *gh_git_repo_root(const char *cwd) { return gh_git_out(cwd, NULL, "rev-parse", "--show-toplevel", NULL); }
 
-static char *git_primary_root(const char *root) {
-    char *common = git_out(root, NULL, "rev-parse", "--path-format=absolute", "--git-common-dir", NULL);
+char *gh_git_primary_root(const char *root) {
+    char *common = gh_git_out(root, NULL, "rev-parse", "--path-format=absolute", "--git-common-dir", NULL);
     if (!common) return NULL;
     char *r;
     if (!strcmp(path_basename(common), ".git")) r = path_dirname(common);
@@ -933,19 +935,14 @@ static char *git_primary_root(const char *root) {
     return r;
 }
 
-static char *git_current_branch(const char *root) { return git_out(root, NULL, "symbolic-ref", "--quiet", "--short", "HEAD", NULL); }
+char *gh_git_current_branch(const char *root) { return gh_git_out(root, NULL, "symbolic-ref", "--quiet", "--short", "HEAD", NULL); }
 
-typedef struct {
-    char *path, *branch;
-} wt_entry_t;
-typedef VEC(wt_entry_t) wt_list_t;
-
-static void git_worktrees(const char *root, wt_list_t *out) {
+void gh_git_worktrees(const char *root, gh_wt_list_t *out) {
     memset(out, 0, sizeof *out);
-    char *t = git_out(root, NULL, "worktree", "list", "--porcelain", NULL);
+    char *t = gh_git_out(root, NULL, "worktree", "list", "--porcelain", NULL);
     if (!t) return;
     strvec_t lines = str_split(t, "\n");
-    wt_entry_t cur = {0};
+    gh_wt_entry_t cur = {0};
     for (size_t i = 0; i <= lines.n; i++) {
         const char *l = i < lines.n ? lines.v[i] : "";
         if (!*l) {
@@ -960,7 +957,7 @@ static void git_worktrees(const char *root, wt_list_t *out) {
     free(t);
 }
 
-static void wt_list_free(wt_list_t *l) {
+void gh_wt_list_free(gh_wt_list_t *l) {
     for (size_t i = 0; i < l->n; i++) {
         free(l->v[i].path);
         free(l->v[i].branch);
@@ -992,7 +989,7 @@ static void checkout_free(checkout_t *c) {
     free(c->head);
 }
 
-static char *slugify(const char *s) {
+char *gh_slugify(const char *s) {
     /* pi-utils slugify: lowercase, non-alphanumerics -> '-', collapse, trim '-' */
     sb_t b = SB_INIT;
     bool dash = false;
@@ -1010,7 +1007,7 @@ static char *slugify(const char *s) {
 
 static bool ensure_remote(const char *root, const json_t *d, char **name, char **url, char **err) {
     if (!gh_truthy(json_get(d, "isCrossRepository"))) {
-        char *u = git_out(root, NULL, "remote", "get-url", "origin", NULL);
+        char *u = gh_git_out(root, NULL, "remote", "get-url", "origin", NULL);
         if (!u || !*u) {
             free(u);
             *err = xstrdup("origin remote is unavailable for this repository.");
@@ -1040,7 +1037,7 @@ static bool ensure_remote(const char *root, const json_t *d, char **name, char *
         free(head_repo);
         return false;
     }
-    char *origin = git_out(root, NULL, "remote", "get-url", "origin", NULL);
+    char *origin = gh_git_out(root, NULL, "remote", "get-url", "origin", NULL);
     char *ru = NULL;
     char *hu = gh_norm_opt(json_get_str(summary, "url")), *su = gh_norm_opt(json_get_str(summary, "sshUrl"));
     if (origin && (str_starts(origin, "http://") || str_starts(origin, "https://"))) ru = hu ? xstrdup(hu) : su ? xstrdup(su) : xstrdup("");
@@ -1055,12 +1052,12 @@ static bool ensure_remote(const char *root, const json_t *d, char **name, char *
         free(head_repo);
         return false;
     }
-    char *remotes = git_out(root, NULL, "remote", NULL);
+    char *remotes = gh_git_out(root, NULL, "remote", NULL);
     strvec_t rl = remotes ? str_split(remotes, "\n") : (strvec_t){0};
     free(remotes);
     for (size_t i = 0; i < rl.n; i++) {
         if (!*rl.v[i]) continue;
-        char *u = git_out(root, NULL, "remote", "get-url", rl.v[i], NULL);
+        char *u = gh_git_out(root, NULL, "remote", "get-url", rl.v[i], NULL);
         bool hit = u && !strcmp(u, ru);
         free(u);
         if (hit) {
@@ -1073,7 +1070,7 @@ static bool ensure_remote(const char *root, const json_t *d, char **name, char *
     }
     const char *owner = json_sv(gh_oc(gh_nn(json_get(d, "headRepositoryOwner")), "login"));
     char *own = owner ? xstrdup(owner) : xstrndup(head_repo, strcspn(head_repo, "/"));
-    char *sl = slugify(own);
+    char *sl = gh_slugify(own);
     char *pref = *sl ? xasprintf("fork-%s", sl) : xstrdup("fork");
     free(sl);
     free(own);
@@ -1085,7 +1082,7 @@ static bool ensure_remote(const char *root, const json_t *d, char **name, char *
     free(pref);
     strvec_free(&rl);
     char *e2 = NULL;
-    char *ok = git_out(root, &e2, "remote", "add", rn, ru, NULL);
+    char *ok = gh_git_out(root, &e2, "remote", "add", rn, ru, NULL);
     if (!ok) {
         *err = e2;
         free(rn);
@@ -1098,6 +1095,40 @@ static bool ensure_remote(const char *root, const json_t *d, char **name, char *
     *url = ru;
     free(head_repo);
     return true;
+}
+
+/* ensureCheckoutWorktree without an existing worktree: `git worktree add` of `branch` at the first free path among
+ * `base`, `base-2`, … (resolveAvailableWorktreePath); the chosen path (owned) or NULL + *err */
+char *gh_worktree_add(const char *root, const char *branch, const char *base, const gh_wt_list_t *wts, char **err) {
+    char *final = NULL;
+    for (int attempt = 0; attempt < 100 && !final; attempt++) {
+        char *cand = attempt ? xasprintf("%s-%d", base, attempt + 1) : xstrdup(base);
+        char *norm = path_normalize(cand);
+        bool registered = false;
+        for (size_t i = 0; i < wts->n; i++) {
+            char *np = path_normalize(wts->v[i].path);
+            if (!strcmp(np, norm)) registered = true;
+            free(np);
+        }
+        struct stat st;
+        if (!registered && lstat(norm, &st) != 0 && errno == ENOENT) final = xstrdup(cand);
+        free(norm);
+        free(cand);
+    }
+    if (!final) {
+        *err = xasprintf("could not find an unused worktree path under %s (tried 100 suffixes)", base);
+        return NULL;
+    }
+    char *parent = path_dirname(final);
+    fs_mkdir_p(parent, 0755);
+    free(parent);
+    char *r = gh_git_out(root, err, "worktree", "add", "--quiet", final, branch, NULL);
+    if (!r) {
+        free(final);
+        return NULL;
+    }
+    free(r);
+    return final;
 }
 
 static bool checkout_one(tool_env_t *env, const char *pr_ref, const char *repo, bool force, checkout_t *c, char **err) {
@@ -1130,10 +1161,10 @@ static bool checkout_one(tool_env_t *env, const char *pr_ref, const char *repo, 
         *err = xstrdup("head commit must not be empty");
         return false;
     }
-    char *root = git_repo_root(env->cwd);
-    char *primary = root ? git_primary_root(root) : NULL;
+    char *root = gh_git_repo_root(env->cwd);
+    char *primary = root ? gh_git_primary_root(root) : NULL;
     bool ok = false;
-    wt_list_t wts = {0};
+    gh_wt_list_t wts = {0};
     char *wt_base = NULL, *lref = NULL, *rtrack = NULL;
     if (!root || !primary) {
         *err = xstrdup("Current git repository is unavailable.");
@@ -1148,23 +1179,23 @@ static bool checkout_one(tool_env_t *env, const char *pr_ref, const char *repo, 
         free(h);
         free(dir);
     }
-    git_worktrees(root, &wts);
+    gh_git_worktrees(root, &wts);
     lref = xasprintf("refs/heads/%s", c->local_branch);
-    const wt_entry_t *existing = NULL;
+    const gh_wt_entry_t *existing = NULL;
     for (size_t i = 0; i < wts.n; i++)
         if (str_eq(wts.v[i].branch, lref)) existing = &wts.v[i];
     if (!ensure_remote(root, c->data, &c->remote, &c->remote_url, err)) goto out;
     rtrack = xasprintf("refs/remotes/%s/%s", c->remote, head);
     {
         char *spec = xasprintf("+refs/heads/%s:%s", head, rtrack);
-        char *r = git_out(root, err, "fetch", "--quiet", "--no-tags", c->remote, spec, NULL);
+        char *r = gh_git_out(root, err, "fetch", "--quiet", "--no-tags", c->remote, spec, NULL);
         free(spec);
         if (!r) goto out;
         free(r);
     }
     if (!existing) {
-        if (git_ref_exists(root, lref)) {
-            char *cur = git_out(root, NULL, "rev-parse", "--verify", lref, NULL);
+        if (gh_git_ref_exists(root, lref)) {
+            char *cur = gh_git_out(root, NULL, "rev-parse", "--verify", lref, NULL);
             if (!cur || strcmp(cur, oid)) {
                 if (!force) {
                     char *s = gh_short_sha(cur);
@@ -1174,7 +1205,7 @@ static bool checkout_one(tool_env_t *env, const char *pr_ref, const char *repo, 
                     free(cur);
                     goto out;
                 }
-                char *r = git_out(root, err, "branch", "--no-track", "-f", c->local_branch, rtrack, NULL);
+                char *r = gh_git_out(root, err, "branch", "--no-track", "-f", c->local_branch, rtrack, NULL);
                 if (!r) {
                     free(cur);
                     goto out;
@@ -1183,7 +1214,7 @@ static bool checkout_one(tool_env_t *env, const char *pr_ref, const char *repo, 
             }
             free(cur);
         } else {
-            char *r = git_out(root, err, "branch", "--no-track", c->local_branch, rtrack, NULL);
+            char *r = gh_git_out(root, err, "branch", "--no-track", c->local_branch, rtrack, NULL);
             if (!r) goto out;
             free(r);
         }
@@ -1202,7 +1233,7 @@ static bool checkout_one(tool_env_t *env, const char *pr_ref, const char *repo, 
         bool cfg_ok = true;
         for (size_t i = 0; i < ARRAY_LEN(kv) && cfg_ok; i++) {
             char *k = xasprintf("%s%s", pfx, kv[i][0]);
-            char *r = git_out(root, err, "config", k, kv[i][1], NULL);
+            char *r = gh_git_out(root, err, "config", k, kv[i][1], NULL);
             cfg_ok = r != NULL;
             free(r);
             free(k);
@@ -1211,43 +1242,15 @@ static bool checkout_one(tool_env_t *env, const char *pr_ref, const char *repo, 
         free(merge);
         if (!cfg_ok) goto out;
     }
-    char *final = existing ? xstrdup(existing->path) : NULL;
-    if (!existing) {
-        for (int attempt = 0; attempt < 100 && !final; attempt++) {
-            char *cand = attempt ? xasprintf("%s-%d", wt_base, attempt + 1) : xstrdup(wt_base);
-            char *norm = path_normalize(cand);
-            bool registered = false;
-            for (size_t i = 0; i < wts.n; i++) {
-                char *np = path_normalize(wts.v[i].path);
-                if (!strcmp(np, norm)) registered = true;
-                free(np);
-            }
-            struct stat st;
-            if (!registered && lstat(norm, &st) != 0 && errno == ENOENT) final = xstrdup(cand);
-            free(norm);
-            free(cand);
-        }
-        if (!final) {
-            *err = xasprintf("could not find an unused worktree path under %s (tried 100 suffixes)", wt_base);
-            goto out;
-        }
-        char *parent = path_dirname(final);
-        fs_mkdir_p(parent, 0755);
-        free(parent);
-        char *r = git_out(root, err, "worktree", "add", "--quiet", final, c->local_branch, NULL);
-        if (!r) {
-            free(final);
-            goto out;
-        }
-        free(r);
-    }
+    char *final = existing ? xstrdup(existing->path) : gh_worktree_add(root, c->local_branch, wt_base, &wts, err);
+    if (!final) goto out;
     char *real = path_real(final);
     c->worktree = real ? real : xstrdup(final);
     free(final);
     c->reused = existing != NULL;
     ok = true;
 out:
-    wt_list_free(&wts);
+    gh_wt_list_free(&wts);
     free(wt_base);
     free(lref);
     free(rtrack);
@@ -1294,7 +1297,7 @@ static json_t *checkout_summary(const checkout_t *c) {
     return o;
 }
 
-static void sections_join(strvec_t *L, char **sections, size_t n) {
+void gh_sections_join(strvec_t *L, char **sections, size_t n) {
     for (size_t i = 0; i < n; i++) {
         if (i) {
             strvec_push(L, "");
@@ -1356,13 +1359,13 @@ static void op_pr_checkout(tool_env_t *env, const json_t *args, tool_result_t *o
                     secs[k++] = format_checkout(&cs[i]);
                     json_push(sums, checkout_summary(&cs[i]));
                 }
-            sections_join(&L, secs, okn);
+            gh_sections_join(&L, secs, okn);
             strvec_push(&L, "");
             strvec_push(&L, "## Failed");
             for (size_t i = 0; i < n; i++)
                 if (errs[i]) strvec_push_own(&L, xasprintf("- %s: %s", refs.n ? refs.v[i] : "(current branch)", errs[i]));
             char *t = gh_join_trim(&L);
-            text_result(out, t, NULL, NULL, false);
+            gh_text_result(out, t, NULL, NULL, false);
             free(t);
             for (size_t i = 0; i < okn; i++) free(secs[i]);
             free(secs);
@@ -1371,7 +1374,7 @@ static void op_pr_checkout(tool_env_t *env, const json_t *args, tool_result_t *o
         }
     } else if (n == 1) {
         char *t = format_checkout(&cs[0]);
-        text_result(out, t, NULL, NULL, false);
+        gh_text_result(out, t, NULL, NULL, false);
         free(t);
         const char *hr = json_sv(gh_oc(gh_nn(json_get(cs[0].data, "headRepository")), "nameWithOwner"));
         if (!repo && hr) json_set_str(det, "repo", hr);
@@ -1398,9 +1401,9 @@ static void op_pr_checkout(tool_env_t *env, const json_t *args, tool_result_t *o
         strvec_t L = {0};
         strvec_push_own(&L, xasprintf("# %zu Pull Request Worktrees (%s)", n, pj));
         strvec_push(&L, "");
-        sections_join(&L, secs, n);
+        gh_sections_join(&L, secs, n);
         char *t = gh_join_trim(&L);
-        text_result(out, t, NULL, NULL, false);
+        gh_text_result(out, t, NULL, NULL, false);
         free(t);
         free(pj);
         strvec_free(&parts);
@@ -1454,36 +1457,36 @@ static char *pr_checkout_branch(const json_t *pr) {
 }
 
 static void op_pr_push(tool_env_t *env, const json_t *args, tool_result_t *out) {
-    char *root = git_repo_root(env->cwd);
+    char *root = gh_git_repo_root(env->cwd);
     if (!root) {
         tool_result_error(out, "Current git repository is unavailable.");
         return;
     }
     char *local = opt_str(args, "branch");
     if (!local) local = pr_checkout_branch(json_get(args, "pr"));
-    if (!local) local = git_current_branch(root);
+    if (!local) local = gh_git_current_branch(root);
     char *lref = NULL, *head = NULL, *push_remote = NULL, *remote = NULL, *pr_url = NULL, *rurl = NULL, *cur = NULL;
     if (!local || !*local) {
         tool_result_error(out, "Current git branch is unavailable. Pass `branch` or `run` explicitly.");
         goto done;
     }
     lref = xasprintf("refs/heads/%s", local);
-    if (!git_ref_exists(root, lref)) {
+    if (!gh_git_ref_exists(root, lref)) {
         tool_result_error(out, "local branch %s does not exist", local);
         goto done;
     }
     {
         char *k = xasprintf("branch.%s.ompPrHeadRef", local);
-        head = git_config_get(root, k);
+        head = gh_git_config_get(root, k);
         free(k);
         k = xasprintf("branch.%s.pushRemote", local);
-        push_remote = git_config_get(root, k);
+        push_remote = gh_git_config_get(root, k);
         free(k);
         k = xasprintf("branch.%s.remote", local);
-        remote = git_config_get(root, k);
+        remote = gh_git_config_get(root, k);
         free(k);
         k = xasprintf("branch.%s.ompPrUrl", local);
-        pr_url = git_config_get(root, k);
+        pr_url = gh_git_config_get(root, k);
         free(k);
     }
     if (!head) {
@@ -1495,14 +1498,14 @@ static void op_pr_push(tool_env_t *env, const json_t *args, tool_result_t *out) 
         tool_result_error(out, "branch %s has no configured push remote", local);
         goto done;
     }
-    rurl = git_out(root, NULL, "remote", "get-url", rn, NULL);
-    cur = git_current_branch(root);
+    rurl = gh_git_out(root, NULL, "remote", "get-url", rn, NULL);
+    cur = gh_git_current_branch(root);
     {
         char *spec = xasprintf("%s:refs/heads/%s", str_eq(cur, local) ? "HEAD" : lref, head);
         bool lease = json_get_bool(args, "forceWithLease", false);
         char *err = NULL;
-        char *r = lease ? git_out(root, &err, "push", "--quiet", "--force-with-lease", rn, spec, NULL)
-                        : git_out(root, &err, "push", "--quiet", rn, spec, NULL);
+        char *r = lease ? gh_git_out(root, &err, "push", "--quiet", "--force-with-lease", rn, spec, NULL)
+                        : gh_git_out(root, &err, "push", "--quiet", rn, spec, NULL);
         free(spec);
         if (!r) {
             fail(out, err);
@@ -1521,7 +1524,7 @@ static void op_pr_push(tool_env_t *env, const json_t *args, tool_result_t *out) 
         strvec_push(&L, "");
         strvec_push_own(&L, xasprintf("Pushed %s to %s:%s.", local, rn, head));
         char *t = gh_join_trim(&L);
-        text_result(out, t, NULL, NULL, false);
+        gh_text_result(out, t, NULL, NULL, false);
         free(t);
         strvec_free(&L);
         json_t *det = details_new();
@@ -1665,7 +1668,7 @@ static void op_pr_create(tool_env_t *env, const json_t *args, tool_result_t *out
         gh_push_s(&L, "Labels", lb);
         free(lb);
         char *t = gh_join_trim(&L);
-        text_result(out, t, NULL, NULL, false);
+        gh_text_result(out, t, NULL, NULL, false);
         free(t);
         strvec_free(&L);
     }
@@ -2156,7 +2159,7 @@ static char *format_commit_result(const char *repo, const char *sha, const char 
 /* Date.parse of an ISO timestamp in ms, or -1 */
 static double ts_ms(const char *v) {
     double s;
-    return v && parse_datetime(v, &s) ? s * 1000.0 : -1;
+    return v && gh_parse_datetime(v, &s) ? s * 1000.0 : -1;
 }
 
 static json_t *watch_run_details(const json_t *run, double observed) {
@@ -2299,7 +2302,7 @@ static json_t *commit_watch_details(const char *repo, const char *sha, const cha
     return d;
 }
 
-static void emit_update(tool_ctx_t *ctx, char *text, json_t *details) {
+void gh_emit_update(tool_ctx_t *ctx, char *text, json_t *details) {
     if (ctx && ctx->update) {
         tool_result_t p = {0};
         tool_result_text(&p, text);
@@ -2400,7 +2403,7 @@ static const char *logs_artifact_label(const json_t *logs) {
     return all ? "Full failed-job logs" : "Partial failed-job logs";
 }
 
-static char *save_artifact(tool_env_t *env, const char *text) {
+char *gh_save_artifact(tool_env_t *env, const char *text) {
     if (!env->artifacts) return NULL;
     char *path = NULL, *id = NULL;
     path = artifacts_alloc(env->artifacts, "github", &id);
@@ -2413,7 +2416,7 @@ static char *save_artifact(tool_env_t *env, const char *text) {
     return id;
 }
 
-static bool rate_limited(const char *err) {
+bool gh_rate_limited(const char *err) {
     return err && (str_istr(err, "rate limit") || strstr(err, "HTTP 429") || str_istr(err, "abuse detection"));
 }
 
@@ -2460,26 +2463,26 @@ static void op_run_watch(tool_env_t *env, tool_ctx_t *ctx, const json_t *args, t
 #define INTERVAL() ((mono_ms() - start < RUN_WATCH_FAST_WINDOW_MS ? RUN_WATCH_INTERVAL_DEFAULT : RUN_WATCH_INTERVAL_SLOW) * 1000)
 #define POLL_ERROR()                                                                                                           \
     do {                                                                                                                       \
-        if (cancelled(ctx)) {                                                                                                  \
+        if (gh_cancelled(ctx)) {                                                                                                  \
             tool_result_error(out, "Operation aborted");                                                                       \
             goto done;                                                                                                         \
         }                                                                                                                      \
         failures++;                                                                                                            \
-        if (!rate_limited(err) || failures > RUN_WATCH_MAX_POLL_FAILURES) {                                                    \
+        if (!gh_rate_limited(err) || failures > RUN_WATCH_MAX_POLL_FAILURES) {                                                    \
             fail(out, err);                                                                                                    \
             err = NULL;                                                                                                        \
             goto done;                                                                                                         \
         }                                                                                                                      \
         free(err);                                                                                                             \
         err = NULL;                                                                                                            \
-        if (!wait_ms(ctx, RUN_WATCH_INTERVAL_SLOW * 1000)) {                                                                   \
+        if (!gh_wait_ms(ctx, RUN_WATCH_INTERVAL_SLOW * 1000)) {                                                                   \
             tool_result_error(out, "Operation aborted");                                                                       \
             goto done;                                                                                                         \
         }                                                                                                                      \
     } while (0)
     if (run_id >= 0) {
         for (int poll = 1;; poll++) {
-            if (cancelled(ctx)) {
+            if (gh_cancelled(ctx)) {
                 tool_result_error(out, "Operation aborted");
                 goto done;
             }
@@ -2489,17 +2492,17 @@ static void op_run_watch(tool_env_t *env, tool_ctx_t *ctx, const json_t *args, t
                 continue;
             }
             failures = 0;
-            emit_update(ctx, format_run_snapshot(repo, run, poll, NULL, false), run_watch_details(repo, run, "watching", poll, NULL, NULL));
+            gh_emit_update(ctx, format_run_snapshot(repo, run, poll, NULL, false), run_watch_details(repo, run, "watching", poll, NULL, NULL));
             size_t failed = count_failed(json_get(run, "jobs"));
             bool completed = str_eq(json_get_str(run, "status"), "completed");
             if (failed) {
                 if (!completed) {
                     char *note = xasprintf("Failure detected. Waiting %ds to capture concurrent failures before fetching logs.",
                                            RUN_WATCH_GRACE);
-                    emit_update(ctx, format_run_snapshot(repo, run, poll, note, false),
+                    gh_emit_update(ctx, format_run_snapshot(repo, run, poll, note, false),
                                 run_watch_details(repo, run, "watching", poll, note, NULL));
                     free(note);
-                    if (!wait_ms(ctx, RUN_WATCH_GRACE * 1000)) {
+                    if (!gh_wait_ms(ctx, RUN_WATCH_GRACE * 1000)) {
                         json_free(run);
                         tool_result_error(out, "Operation aborted");
                         goto done;
@@ -2526,10 +2529,10 @@ static void op_run_watch(tool_env_t *env, tool_ctx_t *ctx, const json_t *args, t
                 json_t *logs = fetch_failed_logs(env->cwd, repo, pairs, tail);
                 json_free(pairs);
                 char *full = format_run_result(repo, run, logs, tail, true);
-                char *aid = save_artifact(env, full);
+                char *aid = gh_save_artifact(env, full);
                 free(full);
                 char *t = format_run_result(repo, run, logs, tail, false);
-                text_result(out, t, aid, logs_artifact_label(logs), false);
+                gh_text_result(out, t, aid, logs_artifact_label(logs), false);
                 free(t);
                 out->details = run_watch_details(repo, run, "completed", 0, NULL, logs);
                 if (aid) json_set_str(out->details, "artifactId", aid);
@@ -2540,14 +2543,14 @@ static void op_run_watch(tool_env_t *env, tool_ctx_t *ctx, const json_t *args, t
             }
             if (completed) {
                 char *t = format_run_result(repo, run, NULL, tail, false);
-                text_result(out, t, NULL, NULL, false);
+                gh_text_result(out, t, NULL, NULL, false);
                 free(t);
                 out->details = run_watch_details(repo, run, "completed", 0, NULL, NULL);
                 json_free(run);
                 goto done;
             }
             json_free(run);
-            if (!wait_ms(ctx, INTERVAL())) {
+            if (!gh_wait_ms(ctx, INTERVAL())) {
                 tool_result_error(out, "Operation aborted");
                 goto done;
             }
@@ -2590,12 +2593,12 @@ static void op_run_watch(tool_env_t *env, tool_ctx_t *ctx, const json_t *args, t
             goto done;
         }
         free(cwd_repo);
-        branch = git_out(env->cwd, NULL, "symbolic-ref", "--quiet", "--short", "HEAD", NULL);
+        branch = gh_git_out(env->cwd, NULL, "symbolic-ref", "--quiet", "--short", "HEAD", NULL);
         if (!branch || !*branch) {
             tool_result_error(out, "Current git branch is unavailable. Pass `branch` or `run` explicitly.");
             goto done;
         }
-        sha = git_out(env->cwd, NULL, "rev-parse", "HEAD", NULL);
+        sha = gh_git_out(env->cwd, NULL, "rev-parse", "HEAD", NULL);
         if (!sha || !*sha) {
             tool_result_error(out, "Current git HEAD is unavailable. Pass `run` explicitly.");
             goto done;
@@ -2605,20 +2608,20 @@ static void op_run_watch(tool_env_t *env, tool_ctx_t *ctx, const json_t *args, t
     char *settled = NULL;
     bool ever = false;
     for (int poll = 1;; poll++) {
-        if (cancelled(ctx)) {
+        if (gh_cancelled(ctx)) {
             tool_result_error(out, "Operation aborted");
             free(settled);
             goto done;
         }
         json_t *runs = fetch_runs_for_commit(env->cwd, repo, sha, cache, &err);
         if (!runs) {
-            if (cancelled(ctx)) {
+            if (gh_cancelled(ctx)) {
                 free(settled);
                 tool_result_error(out, "Operation aborted");
                 goto done;
             }
             failures++;
-            if (!rate_limited(err) || failures > RUN_WATCH_MAX_POLL_FAILURES) {
+            if (!gh_rate_limited(err) || failures > RUN_WATCH_MAX_POLL_FAILURES) {
                 fail(out, err);
                 err = NULL;
                 free(settled);
@@ -2626,7 +2629,7 @@ static void op_run_watch(tool_env_t *env, tool_ctx_t *ctx, const json_t *args, t
             }
             free(err);
             err = NULL;
-            if (!wait_ms(ctx, RUN_WATCH_INTERVAL_SLOW * 1000)) {
+            if (!gh_wait_ms(ctx, RUN_WATCH_INTERVAL_SLOW * 1000)) {
                 free(settled);
                 tool_result_error(out, "Operation aborted");
                 goto done;
@@ -2635,15 +2638,15 @@ static void op_run_watch(tool_env_t *env, tool_ctx_t *ctx, const json_t *args, t
         }
         failures = 0;
         if (json_len(runs)) ever = true;
-        emit_update(ctx, format_commit_snapshot(repo, sha, branch, runs, poll, NULL),
+        gh_emit_update(ctx, format_commit_snapshot(repo, sha, branch, runs, poll, NULL),
                     commit_watch_details(repo, sha, branch, runs, "watching", poll, NULL, NULL));
         const char *outcome = runs_outcome(runs);
         if (!strcmp(outcome, "failure")) {
             char *note = xasprintf("Failure detected. Waiting %ds to capture concurrent failures before fetching logs.", RUN_WATCH_GRACE);
-            emit_update(ctx, format_commit_snapshot(repo, sha, branch, runs, poll, note),
+            gh_emit_update(ctx, format_commit_snapshot(repo, sha, branch, runs, poll, note),
                         commit_watch_details(repo, sha, branch, runs, "watching", poll, note, NULL));
             free(note);
-            if (!wait_ms(ctx, RUN_WATCH_GRACE * 1000)) {
+            if (!gh_wait_ms(ctx, RUN_WATCH_GRACE * 1000)) {
                 json_free(runs);
                 free(settled);
                 tool_result_error(out, "Operation aborted");
@@ -2674,10 +2677,10 @@ static void op_run_watch(tool_env_t *env, tool_ctx_t *ctx, const json_t *args, t
             json_t *logs = fetch_failed_logs(env->cwd, repo, pairs, tail);
             json_free(pairs);
             char *full = format_commit_result(repo, sha, branch, runs, logs, tail, true);
-            char *aid = save_artifact(env, full);
+            char *aid = gh_save_artifact(env, full);
             free(full);
             char *t = format_commit_result(repo, sha, branch, runs, logs, tail, false);
-            text_result(out, t, aid, logs_artifact_label(logs), false);
+            gh_text_result(out, t, aid, logs_artifact_label(logs), false);
             free(t);
             out->details = commit_watch_details(repo, sha, branch, runs, "completed", 0, NULL, logs);
             if (aid) json_set_str(out->details, "artifactId", aid);
@@ -2702,7 +2705,7 @@ static void op_run_watch(tool_env_t *env, tool_ctx_t *ctx, const json_t *args, t
             vec_free(&ids);
             if (settled && !strcmp(settled, sb_cstr(&sig))) {
                 char *t = format_commit_result(repo, sha, branch, runs, NULL, tail, false);
-                text_result(out, t, NULL, NULL, false);
+                gh_text_result(out, t, NULL, NULL, false);
                 free(t);
                 out->details = commit_watch_details(repo, sha, branch, runs, "completed", 0, NULL, NULL);
                 sb_free(&sig);
@@ -2716,11 +2719,11 @@ static void op_run_watch(tool_env_t *env, tool_ctx_t *ctx, const json_t *args, t
             char *note = xasprintf("All known workflow runs completed successfully. Waiting %llds to ensure no additional runs appear "
                                    "for this commit.",
                                    (long long)confirm);
-            emit_update(ctx, format_commit_snapshot(repo, sha, branch, runs, poll, note),
+            gh_emit_update(ctx, format_commit_snapshot(repo, sha, branch, runs, poll, note),
                         commit_watch_details(repo, sha, branch, runs, "watching", poll, note, NULL));
             free(note);
             json_free(runs);
-            if (!wait_ms(ctx, confirm * 1000)) {
+            if (!gh_wait_ms(ctx, confirm * 1000)) {
                 free(settled);
                 tool_result_error(out, "Operation aborted");
                 goto done;
@@ -2735,14 +2738,14 @@ static void op_run_watch(tool_env_t *env, tool_ctx_t *ctx, const json_t *args, t
                                 "Actions workflows, or Actions may be disabled for this repository. Pass `run` to watch a specific run.",
                                 repo, ss ? ss : sha, (long long)llround((double)(mono_ms() - start) / 1000.0), poll);
             free(ss);
-            text_result(out, t, NULL, NULL, true);
+            gh_text_result(out, t, NULL, NULL, true);
             free(t);
             out->details = commit_watch_details(repo, sha, branch, runs, "completed", poll, NULL, NULL);
             json_free(runs);
             goto done;
         }
         json_free(runs);
-        if (!wait_ms(ctx, INTERVAL())) {
+        if (!gh_wait_ms(ctx, INTERVAL())) {
             tool_result_error(out, "Operation aborted");
             goto done;
         }

@@ -514,6 +514,7 @@ char *cli_extra_help(void) {
         "  %s\n"
         "  ast_grep      - Search code with AST patterns\n"
         "  github        - Query and act on GitHub repositories, issues, and PRs\n"
+        "  gitlab        - Query and act on GitLab projects, issues, MRs, and CI pipelines\n"
         "  checkpoint    - Mark a conversation checkpoint before exploratory work\n"
         "  rewind        - Rewind to a saved checkpoint\n"
         "  learn         - Capture reusable lessons in long-term memory\n"

@@ -104,8 +104,8 @@ command keeps its run until its shell run ends; a run whose call is over answers
 available`. Approval: a line made only of tool commands is read tier; each command passes its own approval
 (`hooks.approve_tool`) when it runs.
 
-The default mounts are `ast_grep`, `ast_edit`, `debug`, `lsp`, `checkpoint`, `rewind`, `github`, `generate_image` and
-MCP tools. `todo`, `ask`, `grep`, `web_search` and `yield` stay top-level (omp's `TOOL_COMMAND_KEEP_TOP_LEVEL`), as do
+The default mounts are `ast_grep`, `ast_edit`, `debug`, `lsp`, `checkpoint`, `rewind`, `github`, `gitlab` (with
+`gitlab.enabled`), `generate_image` and MCP tools. `todo`, `ask`, `grep`, `web_search` and `yield` stay top-level (omp's `TOOL_COMMAND_KEEP_TOP_LEVEL`), as do
 `bash` itself and any tool named explicitly in `--tools`. The system prompt carries inline help sections and a
 catalog (`tools.commandDocs`: `inline`/`builtins`/`catalog`, `tools.commandInline` globs; 48,000-character budget,
 10,000 per tool, 200-character descriptions for third-party tools); mounted MCP tools are listed once, in the
@@ -134,7 +134,7 @@ from omp's `prompts/internal-urls/*.md`, listing only what the session can serve
 | `git://…` | `git_url.c` | repository overview, `commit/<rev>` (metadata, numstat, 256 KiB patch), `branch/<name>` (ahead/behind the default branch, recent commits), `tag/<name>`, `diff[/staged\|/unstaged\|/<base>]` over the git CLI (omp's vcs natives use the same forms for reftable repos); mutable views are numbered without a snapshot anchor; byte-identical to omp 19.4.0 on a mock repo | `git-protocol.ts` |
 | `proc://[<id>[/…]]` | `vurl.c`, `jobs.c`, `services.c` | jobs, agents and services: listing, status, output streams, `stdin`, `kill`, mode | `proc-protocol.ts` |
 | `mcp://<resource-uri>` | `read.c`, `mcp.c` | MCP resource read (the server owning the URI answers) | `mcp-protocol.ts` |
-| `mr://[<host>/<group…>/<project>/]<iid>/diff[/i\|all]` | `tools/mr.c` | GitLab merge request diffs through `glab` (advertised only with glab on PATH) | `mr-protocol.ts` |
+| `mr://`, `mr://[<host>/<group…>/<project>/]<iid>[/diff[/i\|all]]` | `tools/mr.c`, `tools/gl.c` | GitLab merge requests through `glab`: recent listing (`?state=&limit=&author=&reviewer=&label=&source_branch=`), an explicit project's listing, MR overview with discussions (`?comments=0&unresolved=1`), changed files and diffs (advertised, with `mr-reference.md` in the URL reference, only with glab on PATH) | `mr-protocol.ts`, `gl-view.ts` |
 | `attachment://N` | `coding/imgattach.c`, `tools_common.c` | the file behind the newest message's `Image #N` (the attachment notice's path, else a session blob) | `attachment-protocol.ts` |
 | `pr://[owner/repo/]N[/diff[/i\|all]]`, `issue://[owner/repo/]N` | `tools/github.c` | GitHub REST; repo defaults to the cwd's github.com remote; token from `GITHUB_TOKEN`, `GH_TOKEN` or `gh` | `issue-pr-protocol.ts` |
 | `ssh://[user@]host[:port]/path` | `tools/ssh.c` | remote UTF-8 text (≤1 MiB) and directory listings through OpenSSH (ControlMaster, `BatchMode=yes`, hosts from `ssh.json`); byte-exact staged writes; read/write/edit | `ssh-protocol.ts` |
@@ -196,7 +196,7 @@ per-call prompt. In yolo a tool's override prompt (critical bash) is ignored; a 
 | `resolve`, `reject`, `propose` / `report_issue` | read / write |
 | `bash` | exec (read for a line made only of session tool commands, each of which passes its own approval); `bash.patterns` (`*` globs: `allow` must match the whole command without shell control, a `#` comment, `{a,b}` brace expansion, a `!`/`time` prefix or a glob in the command name (`$'…'` is literal; matching is linear-time), `deny`/`prompt` any segment, with a `deny` on any segment outranking another segment's `prompt`; operator (non-project) `deny`/`prompt` rules outrank a project-layer `allow`; an `allow` also matches after leading `NAME=value` assignments whose exact names its `env` list or `bash.allowedEnvVars` names, and `deny`/`prompt` segments match with or without leading assignments; a `prompt` rule's reason wins over a critical pattern; project and `--config` overlay lists prepend onto the global one, `[]` resets, runtime overrides replace; entries with `path`/`paths`/`pathPrefix`/`pathPrefixes` apply only under that tree, inline or through nested `patterns`/`values`/`items`), a line made only of tool commands skips `bash.patterns` and the critical patterns; the critical patterns (`rm -rf` of `/`, system directories, home roots or macOS `/private` paths, `--no-preserve-root`, `sudo rm`, `curl … \| sh`, `mkfs`, `dd of=/dev/…`, fork bomb, `reboot`, `nc -e`, …) |
 | `grep`, `glob`, `ast_grep`, `find` | read (exec when a path names `ssh://`) |
-| `github`, `debug`, `lsp` | read for their read-only ops/actions, else exec (`lsp`: write) |
+| `github`, `gitlab`, `debug`, `lsp` | read for their read-only ops/actions, else exec (`lsp`: write) |
 | `goal` (`get`), `learn` (project scope, no local backend), `todo`, `ask`, `wait`, `checkpoint`, `rewind`, `web_search` | read |
 | `goal`, `learn` (global / skill / local backend), `manage_skill`, MCP tools | write |
 | `eval`, `task` and any tool that declares nothing | exec |

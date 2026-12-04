@@ -124,6 +124,17 @@ system prompt, tool schemas, per-tool bytes where they differ) and how many side
 it. `OMC_BIN` picks the omc binary, `RD_TITLE=1` keeps title generation on. Use it after any change to prompts,
 tools, schemas, tool output or discovery.
 
+## GitLab tool parity (`tests/parity/gl_parity.sh`)
+
+```sh
+tests/parity/gl_parity.sh [case]     # GL_FILTER=<regex> runs the matching cases of tests/parity/gl_cases.py
+```
+
+Runs each `gitlab` tool and `mr://` case in omp and omc through `tool_diff.sh` with the fake `glab`
+(`tests/e2e/bin-glab/glab`, canned `gitlab.example.com` data, never GitLab) on PATH, `gitlab.enabled: true`, a throwaway
+glab config and worktree dir, and a fresh git fixture per run (bare remote, clone, a local fork for fork checkouts),
+then compares the tool text byte for byte.
+
 ## First-request timing (`tests/parity/first_request_timing.py`)
 
 ```sh

@@ -139,9 +139,11 @@ check "grep grouped"   $'Tool said: # a/\n## b.txt#'      "$B" --model mock/mock
 GLP="$ROOT/tests/e2e/bin-glab:$PATH"
 check "mr listing"     $'Tool said: # Merge Request Diff: gitlab.example.com/grp/sub/proj!7 (2 files)\n\n1. src/app.c  +1 -0  [modified]\n   mr://gitlab.example.com/grp/sub/proj/7/diff/1' env PATH="$GLP" "$B" --model mock/mock-1 -p "read:mr://7/diff"
 check "mr slice"       $'Tool said: diff --git a/docs/old.md b/docs/new.md\nsimilarity index 90%' env PATH="$GLP" "$B" --model mock/mock-1 -p "read:mr://gitlab.example.com/grp/sub/proj/7/diff/2"
-check "mr range"       "mr:// diff resolution failed: mr://gitlab.example.com/grp/sub/proj/7/diff/5 is out of range; MR has 2 files." env PATH="$GLP" "$B" --model mock/mock-1 -p "read:mr://7/diff/5"
-check "mr auth"        'mr:// diff resolution failed: GitLab CLI is not authenticated. Run `glab auth login`.' env PATH="$GLP" "$B" --model mock/mock-1 -p "read:mr://9/diff"
-check "mr invalid"     "Invalid mr:// URL. Expected mr://<iid>/diff" env PATH="$GLP" "$B" --model mock/mock-1 -p "read:mr://bad"
+check "mr range"       "mr://gitlab.example.com/grp/sub/proj/7/diff/5 is out of range; MR has 2 files." env PATH="$GLP" "$B" --model mock/mock-1 -p "read:mr://7/diff/5"
+check "mr auth"        'GitLab CLI is not authenticated. Run `glab auth login`.' env PATH="$GLP" "$B" --model mock/mock-1 -p "read:mr://9/diff"
+check "mr overview"    $'Tool said: # Merge Request !7: Add init\n\nState: opened\nBranch: feature/x \u2192 main' env PATH="$GLP" "$B" --model mock/mock-1 -p "read:mr://7"
+check "mr list"        $'# Merge Requests in gitlab.example.com/grp/sub/proj (opened, up to 30)\n\n- [opened] !7  feature/x \u2192 main  Alice (@alice)  2026-11-02T09:00:00Z\n    Add init  labels: feature, p2\n    mr://gitlab.example.com/grp/sub/proj/7' env PATH="$GLP" "$B" --model mock/mock-1 -p "read:mr://"
+check "mr invalid"     "Invalid mr:// URL. Expected mr://, mr://<iid>, mr://<iid>/diff, mr://<host>/<group>/<project>, or" env PATH="$GLP" "$B" --model mock/mock-1 -p "read:mr://bad"
 # attachment:// (WP-27): the image file behind the prompt's Image #N
 check "attachment none" "Available attachment URIs: none. Use one of the listed attachment URIs"  "$B" --model mock/mock-1 -p "read:attachment://1"
 mkdir -p "$T/agent-img" && sed 's/^\(      - id: mock-1\)$/\1\n        input: [text, image]/' "$T/agent/models.yml" > "$T/agent-img/models.yml"
@@ -1381,6 +1383,17 @@ check "gh prefers origin"  "repo:me/fork"  cat "$T/ghorigin/a"
 gh_search_q '{"name":"from","owner":{"login":"merged"}}' > "$T/ghorigin/b"
 check "gh keeps fork parent"  "repo:merged/from"  cat "$T/ghorigin/b"
 check "gh needs enable"  "github: command not found"  env PATH="$ROOT/tests/e2e/bin-gh:$PATH" "$B" --model mock/mock-1 --no-session -p "$(tc github '{"op":"repo_view"}')"
+# gitlab tool through the fake `glab` (tests/e2e/bin-glab: canned gitlab.example.com/grp/sub/proj data, never GitLab)
+mkdir -p "$T/glagent" "$T/glcfg"; cp "$T/agent/models.yml" "$T/glagent/"; printf 'gitlab:\n  enabled: true\n' > "$T/glagent/config.yml"
+LENVG=(env -u GITLAB_TOKEN -u GITLAB_ACCESS_TOKEN -u OAUTH_TOKEN -u GITLAB_HOST PATH="$ROOT/tests/e2e/bin-glab:$PATH" GLAB_CONFIG_DIR="$T/glcfg" OMC_CODING_AGENT_DIR="$T/glagent")
+check "gl repo_view"     "Default branch: main"  "${LENVG[@]}" "$B" --model mock/mock-1 --no-session -p "$(tc gitlab '{"op":"repo_view"}')"
+check "gl mr_discussions" "Summary: 2 unresolved, 1 resolved (4 shown)"  "${LENVG[@]}" "$B" --model mock/mock-1 --no-session -p "$(tc gitlab '{"op":"mr_discussions","mr":"!7"}')"
+check "gl search_mrs"    "Scope: gitlab.example.com (global)"  "${LENVG[@]}" "$B" --model mock/mock-1 --no-session -p "$(tc gitlab '{"op":"search_mrs","query":"init"}')"
+check "gl pipeline_view" "- [failed] test (30s) — script_failure  id:201"  "${LENVG[@]}" "$B" --model mock/mock-1 --no-session -p "$(tc gitlab '{"op":"pipeline_view","pipeline":"100"}')"
+check "gl pipeline_watch" "Last 3 log lines:"  "${LENVG[@]}" "$B" --model mock/mock-1 --no-session -p "$(tc gitlab '{"op":"pipeline_watch","pipeline":"100","tail":3}')"
+check "gl job_log"       "Last 5 of 251 log lines:"  "${LENVG[@]}" "$B" --model mock/mock-1 --no-session -p "$(tc gitlab '{"op":"job_log","job":"201","tail":5}')"
+check "gl mr_note"       "Discussion ID: new0discussion0000000000000000000000000001"  "${LENVG[@]}" "$B" --model mock/mock-1 --no-session -p "$(tc gitlab '{"op":"mr_note","mr":"7","body":"hi"}')"
+check "gl needs enable"  "gitlab: command not found"  env PATH="$ROOT/tests/e2e/bin-glab:$PATH" "$B" --model mock/mock-1 --no-session -p "$(tc gitlab '{"op":"repo_view"}')"
 # implicit local servers (ollama / llama.cpp / LM Studio discovery) against tests/e2e/mock_local.py
 DPORT=$((PORT + 9)); python3 -I "$ROOT/tests/e2e/mock_local.py" $DPORT & DPID=$!
 for _ in $(seq 50); do (exec 3<>/dev/tcp/127.0.0.1/$DPORT) 2>/dev/null && break; sleep 0.1; done
