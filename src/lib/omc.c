@@ -9,6 +9,7 @@
 #include "core/fs.h"
 #include "core/proc.h"
 #include "modes/modes.h"
+#include "net/http.h"
 #include "tools/tools.h"
 
 #include <errno.h>
@@ -48,12 +49,36 @@ void omc_free(void *p) { free(p); }
 
 static pthread_once_t g_once = PTHREAD_ONCE_INIT;
 static char *g_init_cwd;
+static pthread_mutex_t g_init_mu = PTHREAD_MUTEX_INITIALIZER;
+static bool g_initialized; /* global_init ran (under g_init_mu) */
 
 static void global_init(void) {
     proc_ignore_sigpipe();
     settings_init(g_init_cwd, NULL);
     catalog_init();
     auth_init();
+    pthread_mutex_lock(&g_init_mu);
+    g_initialized = true;
+    pthread_mutex_unlock(&g_init_mu);
+}
+
+int omc_set_tls(const char *extra_ca_file, const char *insecure_hosts) {
+#ifdef _WIN32
+    omc_win_init();
+#endif
+    return http_set_tls(extra_ca_file, insecure_hosts);
+}
+
+int omc_reload_models(bool discover_local) {
+    /* before the first session the catalog is not loaded yet: it reads models.yml then, and the first session's
+     * probe follows the switch (the settings and the first session's cwd are the library's to set up, not this call's) */
+    pthread_mutex_lock(&g_init_mu);
+    bool ready = g_initialized;
+    if (!ready) catalog_local_discovery_enable(discover_local);
+    pthread_mutex_unlock(&g_init_mu);
+    if (!ready) return 0;
+    catalog_reload_models_file();
+    return catalog_set_local_discovery(discover_local);
 }
 
 static void sink(void *ud, const json_t *msg) {

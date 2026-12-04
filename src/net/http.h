@@ -86,6 +86,10 @@ int http_post_json(const char *url, const http_headers_t *headers, const char *j
 
 void http_global_init(void);
 void http_pool_clear(void);
+/* The trust set of every TLS connection from now on (omc_set_tls): extra_ca_file (PEM) on top of the system store
+ * (NULL/"" => the OMC_EXTRA_CA_CERTS environment, as at startup), and the hosts whose certificates are not verified
+ * (comma-separated; NULL/"" => none; OMC_INSECURE_TLS still applies to all). Thread-safe. */
+int http_set_tls(const char *extra_ca_file, const char *insecure_hosts);
 
 /* ---------- Server-Sent Events ---------- */
 typedef int (*sse_event_cb)(void *ud, const char *event, const char *data, size_t data_len);

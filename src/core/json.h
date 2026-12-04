@@ -65,6 +65,10 @@ bool json_get_bool(const json_t *obj, const char *key, bool def);
 json_t *json_get_obj(const json_t *obj, const char *key); /* NULL if not object */
 json_t *json_get_arr(const json_t *obj, const char *key); /* NULL if not array */
 void json_set(json_t *obj, const char *key, json_t *val); /* takes ownership, replaces */
+/* json_set for an object other threads read without a lock: an existing value is replaced by one pointer store and
+ * returned, never freed (a reader may hold it: the caller retires it); a missing key is added (NULL returned), which
+ * may move the object's arrays, so only objects no reader holds yet may gain keys. */
+json_t *json_swap(json_t *obj, const char *key, json_t *val);
 void json_set_str(json_t *obj, const char *key, const char *s);
 void json_set_int(json_t *obj, const char *key, int64_t i);
 void json_set_num(json_t *obj, const char *key, double d);

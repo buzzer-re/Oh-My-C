@@ -39,7 +39,7 @@ extern "C" {
 #define OMC_API __attribute__((visibility("default")))
 #endif
 
-#define OMC_API_VERSION 2
+#define OMC_API_VERSION 3
 
 /* library version string: the omp release this build matches, e.g. "18.18.7" */
 OMC_API const char *omc_version(void);
@@ -116,6 +116,18 @@ OMC_API int omc_register_tool(omc_session_t *s, const char *name, const char *de
 typedef char *(*omc_result_filter_fn)(void *ud, const char *tool_name, const char *text);
 OMC_API void omc_set_result_filter(omc_session_t *s, omc_result_filter_fn fn, void (*release)(void *ud, char *text),
                                    void *ud);
+
+/* Process-wide settings that apply from the next request on, without restarting (since API version 3). Both are
+ * thread-safe and may be called before or between sessions.
+ *
+ * omc_set_tls: the trust set of every HTTPS connection: extra_ca_file is a PEM bundle trusted on top of the system's
+ * (NULL or "" => the OMC_EXTRA_CA_CERTS environment, as at startup); insecure_hosts lists host names, separated by
+ * commas, whose certificates are not verified (NULL or "" => none). Idle pooled connections are dropped. Returns 0. */
+OMC_API int omc_set_tls(const char *extra_ca_file, const char *insecure_hosts);
+/* omc_reload_models: re-reads models.yml (custom providers and models; removed ones retire, sessions using them keep
+ * them) and turns local model server discovery on (probing now) or off (its models retire). Blocks while the local
+ * probes run: call it off any thread that must stay responsive. Returns the number of discovered models. */
+OMC_API int omc_reload_models(bool discover_local);
 
 OMC_API void omc_free(void *p);
 
