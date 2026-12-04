@@ -382,6 +382,17 @@ typedef VEC(ui_qrange_t) ui_qranges_t;
 bool ui_queue_marks(const char *text, size_t *prefix_len, ui_qranges_t *markers);
 void ui_queue_shorthand_attach(ui_t *u); /* queue-shorthand.ts attachQueueShorthand on the composer */
 
+/* todohud.c - the todo HUD docked above the composer (ui/dock/todo.tsx) */
+tui_component_t *ui_todo_hud_new(ui_t *u);
+void ui_todo_hud_set(ui_t *u, json_t *phases); /* setTodos (takes `phases`); syncs the persisted visibility */
+void ui_todo_hud_reload(ui_t *u);              /* the session's latest todo snapshot (loadTodoList) */
+void ui_todo_hud_refresh(ui_t *u);             /* reload when the session or its plan changed */
+bool ui_todo_hud_expanded(void);
+void ui_todo_hud_set_expanded(ui_t *u, bool expanded);
+char *ui_todo_compact_line(ui_t *u); /* the HUD folded into the status row under 18 rows, else NULL */
+char *ui_dock_right(const char *left, const char *right, int width); /* statusline.c dockRight */
+json_t *ui_todo_current_phases(app_t *a); /* todocmd.c: the latest todo snapshot on the branch, else the live state */
+
 /* agenthub.c - subagent HUD, Agent Hub (/hub, Alt+A, ←←), transcript viewer, session focus */
 tui_component_t *ui_subagent_hud_new(ui_t *u);
 const char *ui_hud_agent_at(int frame_row); /* agent id drawn on a frame row of the HUD (tui.mouse), or NULL */   /* "Subagents · N running" block (display.pinnedAgents) */

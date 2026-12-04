@@ -2711,6 +2711,7 @@ void ui_chat_rebuild(ui_t *u) {
      * which change its anchor anyway); a stale one is never offered (predictctl is_current) */
     tui_container_clear(u->chat);
     ui_report_clear(u);
+    if (!u->view) ui_todo_hud_refresh(u);
     hmap_free(&u->tools, NULL);
     hmap_init(&u->tools);
     u->cur_assistant = NULL;
