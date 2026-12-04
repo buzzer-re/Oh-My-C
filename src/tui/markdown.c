@@ -2482,62 +2482,62 @@ static void render_html(const lines_t *L, const tok_t *t, int width, const md_ct
     free(s);
 }
 
+/* renderBlocks / renderMarkdown (omp 19.4 text/markdown/render.ts): blocks separated by one blank row, except a list
+ * that interrupts a paragraph (no blank source line between them); blank source lines and blocks that draw nothing
+ * add no rows of their own */
 static void render_tokens(const lines_t *L, const toks_t *T, int width, const md_ctx_t *c, int depth, rows_t *out) {
+    ttype_t prev = T_NONE;
+    bool any = false;
     for (size_t k = 0; k < T->n; k++) {
         const tok_t *t = &T->v[k];
-        ttype_t next = k + 1 < T->n ? T->v[k + 1].t : T_NONE;
-        bool gap = next != T_NONE && next != T_SPACE;
+        if (t->t == T_SPACE || t->t == T_NONE) {
+            prev = t->t;
+            continue;
+        }
+        rows_t br = {0};
+        bool nested = false;
         switch (t->t) {
-        case T_SPACE: rows_push(out, xstrdup(""), false); break;
-        case T_HEADING:
-            rows_push(out, heading_str(L, t, c), false);
-            if (gap) rows_push(out, xstrdup(""), false);
-            break;
+        case T_HEADING: rows_push(&br, heading_str(L, t, c), false); break;
         case T_PARA: {
             char *src = para_source(L, t->from, t->to);
-            rows_push(out, inline_str(src, strlen(src), c), false);
+            rows_push(&br, inline_str(src, strlen(src), c), false);
             free(src);
-            if (gap && next != T_LIST) rows_push(out, xstrdup(""), false);
             break;
         }
         case T_CODE:
-            rows_push(out, code_border(t->lang, true, width, c), c->o->code_indent == 0);
-            code_rows(L, t, c, out);
-            rows_push(out, code_border(NULL, false, width, c), c->o->code_indent == 0);
-            if (gap) rows_push(out, xstrdup(""), false);
+            rows_push(&br, code_border(t->lang, true, width, c), c->o->code_indent == 0);
+            code_rows(L, t, c, &br);
+            rows_push(&br, code_border(NULL, false, width, c), c->o->code_indent == 0);
             break;
-        case T_LIST: {
-            rows_t lr = {0};
-            render_list(L, t, 0, width, c, &lr);
-            for (size_t r = 0; r < lr.n; r++) lr.v[r].nested = true; /* already wrapped */
-            for (size_t r = 0; r < lr.n; r++) vec_push(out, lr.v[r]);
-            free(lr.v);
+        case T_LIST:
+            render_list(L, t, 0, width, c, &br);
+            nested = true; /* already wrapped */
             break;
+        case T_TABLE:
+            render_table(L, t->from, t->to, width, T_NONE, c, &br);
+            nested = true; /* fitted to width already */
+            break;
+        case T_QUOTE:
+            render_quote(L, t, width, c, depth, &br);
+            nested = true; /* wrapped already */
+            break;
+        case T_HR: rows_push(&br, hr_str(width, t->hrc, c), false); break;
+        case T_HTML: render_html(L, t, width, c, &br); break;
+        default: break;
         }
-        case T_TABLE: {
-            rows_t tr = {0};
-            render_table(L, t->from, t->to, width, next, c, &tr);
-            for (size_t r = 0; r < tr.n; r++) tr.v[r].nested = true; /* fitted to width already */
-            for (size_t r = 0; r < tr.n; r++) vec_push(out, tr.v[r]);
-            free(tr.v);
-            break;
+        if (!br.n) { /* a comment-only HTML block is blank: it still separates a paragraph from a list */
+            if (t->t == T_HTML) prev = T_HTML;
+            free(br.v);
+            continue;
         }
-        case T_QUOTE: {
-            rows_t q = {0};
-            render_quote(L, t, width, c, depth, &q);
-            for (size_t r = 0; r < q.n; r++) q.v[r].nested = true; /* wrapped already */
-            for (size_t r = 0; r < q.n; r++) vec_push(out, q.v[r]);
-            free(q.v);
-            if (gap) rows_push(out, xstrdup(""), false);
-            break;
+        if (any && !(prev == T_PARA && t->t == T_LIST)) rows_push(out, xstrdup(""), false);
+        for (size_t r = 0; r < br.n; r++) {
+            if (nested) br.v[r].nested = true;
+            vec_push(out, br.v[r]);
         }
-        case T_HR:
-            rows_push(out, hr_str(width, t->hrc, c), false);
-            if (gap) rows_push(out, xstrdup(""), false);
-            break;
-        case T_HTML: render_html(L, t, width, c, out); break;
-        case T_NONE: break;
-        }
+        free(br.v);
+        prev = t->t;
+        any = true;
     }
 }
 
