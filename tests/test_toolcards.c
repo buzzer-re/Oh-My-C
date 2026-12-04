@@ -392,6 +392,28 @@ int main(void) {
                   !tc_bash_sole_invocation("lspx status", "lsp") && !tc_bash_sole_invocation("lsp \"$X\"", "lsp") &&
                   tc_bash_sole_invocation("lsp '$X'", "lsp") && !tc_bash_sole_invocation("FOO=1 lsp status", "lsp"),
               "isSoleInvocation");
+        /* a nested propose paints omp's `propose` look over the command-tool column: the success mark alone, the label
+         * row, then the text (checked against omp 19.4.0 in tests/tui/compare.sh, in and out of plan mode) */
+        json_t *a = J("{\"command\":\"propose retry\"}");
+        json_t *r = J("{\"content\":[{\"type\":\"text\",\"text\":\"No plan is awaiting approval\\n\"}],\"details\":{\"exitCode\":1,"
+                      "\"toolCommands\":[{\"tool\":\"propose\",\"mode\":\"execute\",\"exitCode\":1,\"args\":{\"title\":\"retry\"}}]}}");
+        tc_call_t c = call("bash", a, r, true);
+        strvec_t out = {0};
+        tc_render(&c, 120, &out);
+        size_t k = 0;
+        for (; k < out.n; k++) {
+            char *p = stripped_trim(out.v[k]);
+            bool hit = strstr(p, "$ propose retry") != NULL;
+            free(p);
+            if (hit) break;
+        }
+        char *r1 = k + 1 < out.n ? stripped_trim(out.v[k + 1]) : xstrdup(""), *r2 = k + 2 < out.n ? stripped_trim(out.v[k + 2]) : xstrdup("");
+        CHECK(str_starts(r1, "\xe2\x94\x82 \xe2\x9c\x93   ") && str_starts(r2, "\xe2\x94\x82 Propose retry   ") && has_row(&out, "No plan is awaiting approval"),
+              "nested propose: '%s' / '%s'", r1, r2);
+        free(r1), free(r2);
+        strvec_free(&out);
+        json_free(a);
+        json_free(r);
     }
     run("write1", "Write:", "write", "{\"path\":\"new.txt\",\"content\":\"alpha\\\\nbeta\"}",
         "{\"content\":[{\"type\":\"text\",\"text\":\"ok\"}],\"details\":{}}", false);

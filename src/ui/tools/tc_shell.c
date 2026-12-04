@@ -493,7 +493,7 @@ static void tool_command_card(const tc_call_t *c, const json_t *dispatch, const 
                     .expanded = c->expanded, .spinner = running ? c->spinner : -1, .elapsed_ms = -1, .exec_started = true,
                     .cwd = c->cwd, .term_rows = c->term_rows, .now_ms = c->now_ms, .label_of = c->label_of,
                     .args_complete = true, .unregistered = !args};
-    tc_render(&in, width, out);
+    if (!args || !tc_propose_nested(&in, width, out)) tc_render(&in, width, out);
     json_free(empty);
     json_free(content);
     free(label);

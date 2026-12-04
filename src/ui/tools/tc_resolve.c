@@ -1,60 +1,73 @@
 /* tc_resolve.c - cards for the staged-action and plan tools run top-level (omp packages/tui/src/tools/resolve.ts,
  * report-tool-issue.ts): `resolve` / `reject` (the accepted or discarded preview as an inverse block), `propose` and
- * `report_issue` (textArgumentRenderer: `Title: <first line>`, then the result text). */
+ * `report_issue` (omp 19.4's labelPresenter and `propose` look: `Title: <first line>`, then the result text). */
 #include "tc.h"
 
 #include "tui/ansi.h"
 
-/* firstLine: the trimmed argument's first line, tabs expanded ("" for a non-string) */
-static char *first_line(const json_t *args, const char *field) {
-    const char *v = json_get_str(args, field);
-    if (!v) return xstrdup("");
-    char *t = str_trim(v);
-    char *nl = strchr(t, '\n');
-    if (nl) *nl = 0;
-    char *r = tc_replace_tabs(t);
-    free(t);
-    return r;
-}
-
-/* resultText: the joined text blocks, trimmed */
-static char *result_text(const json_t *content) {
-    sb_t b = SB_INIT;
-    const json_t *blk;
-    json_arr_foreach(content, i, blk) {
-        const char *t = str_eq(json_get_str(blk, "type"), "text") ? json_get_str(blk, "text") : NULL;
-        if (!t || !*t) continue;
-        if (b.len) sb_putc(&b, '\n');
-        sb_append(&b, t);
-    }
-    char *r = str_trim(sb_cstr(&b));
-    sb_free(&b);
-    return r;
-}
-
-/* textArgumentRenderer(title, field) */
-static void text_argument(const tc_call_t *c, const char *title, const char *field, int width, strvec_t *out) {
-    char *body = first_line(c->args, field);
-    char *desc = *body ? tui_truncate_to_width(body, 72, "") : NULL;
+/* labelPresenter(title, field) and the `propose` look (ui/tools/propose.tsx, ui/styles/tools/propose.ts): the still
+ * mark, the accent title and `: <first line>` muted, wrapped; then the result text (muted, or in the error color).
+ * Nested in a bash run (tool-command.tsx) the look paints the command-tool column: its props carry no title or status,
+ * so the first row is the success mark alone, then the label row (`Propose <subject>`) and the body. */
+static void label_look(const tc_call_t *c, const char *title, const char *field, bool nested, int width, strvec_t *out) {
+    const char *v = json_get_str(c->args, field);
+    char *line = v ? xstrndup(v, strcspn(v, "\n")) : xstrdup("");
+    char *trimmed = str_trim(line), *subject = tc_replace_tabs(trimmed);
+    free(line);
+    free(trimmed);
     bool done = c->has_result && !c->partial;
-    tc_status_line_t sl = {.icon = !done ? TC_ST_PENDING : c->is_error ? TC_ST_ERROR : TC_ST_SUCCESS,
-                           .spinner = -1,
-                           .title = title,
-                           .title_slot = -1,
-                           .description = desc};
-    strvec_push_own(out, tc_status_line(&sl));
+    char *mark = nested || (done && !c->is_error) ? tc_styled_sym("status.success", TUI_TC_SUCCESS)
+                 : done ? tc_styled_sym("status.error", TUI_TC_ERROR)
+                        : tc_styled_sym("status.pending", TUI_TC_MUTED);
+    char *muted = *subject ? tc_fg(TUI_TC_MUTED, subject) : NULL;
+    char *head;
+    if (nested) {
+        char *empty = tc_fg(TUI_TC_ACCENT, "");
+        head = xasprintf("%s %s", mark, empty);
+        tc_push_wrapped(out, head, width);
+        free(head);
+        free(empty);
+        char *b = tc_bold(title), *t = tc_fg(TUI_TC_TOOL_TITLE, b);
+        head = muted ? xasprintf("%s %s", t, muted) : xstrdup(t);
+        free(b);
+        free(t);
+    } else {
+        char *t = tc_fg(TUI_TC_ACCENT, title);
+        head = muted ? xasprintf("%s %s: %s", mark, t, muted) : xasprintf("%s %s", mark, t);
+        free(t);
+    }
+    tc_push_wrapped(out, head, width);
+    free(head);
     if (done) {
-        char *rt = result_text(c->content), *output = tc_replace_tabs(rt);
-        if (*output) {
-            char *col = tc_fg(c->is_error ? TUI_TC_ERROR : TUI_TC_TOOL_OUTPUT, output);
+        /* resultText: the text blocks joined as they are */
+        sb_t b = SB_INIT;
+        const json_t *blk;
+        bool any = false;
+        json_arr_foreach(c->content, i, blk) {
+            const char *t = str_eq(json_get_str(blk, "type"), "text") ? json_get_str(blk, "text") : NULL;
+            if (!t) continue;
+            if (any && b.len) sb_putc(&b, '\n');
+            sb_append(&b, t);
+            any = true;
+        }
+        if (b.len || c->is_error) {
+            char *col = tc_fg(c->is_error ? TUI_TC_ERROR : TUI_TC_MUTED, sb_cstr(&b));
             tc_push_wrapped(out, col, width);
             free(col);
         }
-        free(output);
-        free(rt);
+        sb_free(&b);
     }
-    free(desc);
-    free(body);
+    free(muted);
+    free(mark);
+    free(subject);
+}
+
+bool tc_propose_nested(const tc_call_t *c, int width, strvec_t *out) {
+    const char *n = c->name ? c->name : "";
+    if (!strcmp(n, "propose")) label_look(c, "Propose", "title", true, width, out);
+    else if (!strcmp(n, "report_issue")) label_look(c, "Report Tool Issue", "report", true, width, out);
+    else return false;
+    return true;
 }
 
 /* resolutionRenderer(defaultAction).renderCall */
@@ -141,8 +154,8 @@ static void resolution_result(const tc_call_t *c, int width, strvec_t *out) {
 
 bool tc_resolve_tools(const tc_call_t *c, int width, strvec_t *out) {
     const char *n = c->name ? c->name : "";
-    if (!strcmp(n, "propose")) text_argument(c, "Propose", "title", width, out);
-    else if (!strcmp(n, "report_issue")) text_argument(c, "Report Tool Issue", "report", width, out);
+    if (!strcmp(n, "propose")) label_look(c, "Propose", "title", false, width, out);
+    else if (!strcmp(n, "report_issue")) label_look(c, "Report Tool Issue", "report", false, width, out);
     else if (!strcmp(n, "resolve") || !strcmp(n, "reject")) {
         if (c->has_result && !c->partial) resolution_result(c, width, out);
         else resolution_call(c, !strcmp(n, "reject") ? "discard" : "apply", out);
