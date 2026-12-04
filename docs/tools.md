@@ -104,8 +104,8 @@ command keeps its run until its shell run ends; a run whose call is over answers
 available`. Approval: a line made only of tool commands is read tier; each command passes its own approval
 (`hooks.approve_tool`) when it runs.
 
-The default mounts are `ast_grep`, `ast_edit`, `debug`, `lsp`, `checkpoint`, `rewind`, `github`, `generate_image` and
-MCP tools. `todo`, `ask`, `grep`, `web_search` and `yield` stay top-level (omp's `TOOL_COMMAND_KEEP_TOP_LEVEL`), as do
+The default mounts are `ast_grep`, `ast_edit`, `debug`, `lsp`, `checkpoint`, `rewind`, `github`, `gitlab` (with
+`gitlab.enabled`), `generate_image` and MCP tools. `todo`, `ask`, `grep`, `web_search` and `yield` stay top-level (omp's `TOOL_COMMAND_KEEP_TOP_LEVEL`), as do
 `bash` itself and any tool named explicitly in `--tools`. The system prompt carries inline help sections and a
 catalog (`tools.commandDocs`: `inline`/`builtins`/`catalog`, `tools.commandInline` globs; 48,000-character budget,
 10,000 per tool, 200-character descriptions for third-party tools); mounted MCP tools are listed once, in the
@@ -194,7 +194,7 @@ per-call prompt. In yolo a tool's override prompt (critical bash) is ignored; a 
 | `resolve`, `reject`, `propose` / `report_issue` | read / write |
 | `bash` | exec (read for a line made only of session tool commands, each of which passes its own approval); `bash.patterns` (`*` globs: `allow` must match the whole command without shell control, a `#` comment, `{a,b}` brace expansion, a `!`/`time` prefix or a glob in the command name (`$'…'` is literal; matching is linear-time), `deny`/`prompt` any segment, with a `deny` on any segment outranking another segment's `prompt`; operator (non-project) `deny`/`prompt` rules outrank a project-layer `allow`; an `allow` also matches after leading `NAME=value` assignments whose exact names its `env` list or `bash.allowedEnvVars` names, and `deny`/`prompt` segments match with or without leading assignments; a `prompt` rule's reason wins over a critical pattern; project and `--config` overlay lists prepend onto the global one, `[]` resets, runtime overrides replace; entries with `path`/`paths`/`pathPrefix`/`pathPrefixes` apply only under that tree, inline or through nested `patterns`/`values`/`items`), a line made only of tool commands skips `bash.patterns` and the critical patterns; the critical patterns (`rm -rf` of `/`, system directories, home roots or macOS `/private` paths, `--no-preserve-root`, `sudo rm`, `curl … \| sh`, `mkfs`, `dd of=/dev/…`, fork bomb, `reboot`, `nc -e`, …) |
 | `grep`, `glob`, `ast_grep`, `find` | read (exec when a path names `ssh://`) |
-| `github`, `debug`, `lsp` | read for their read-only ops/actions, else exec (`lsp`: write) |
+| `github`, `gitlab`, `debug`, `lsp` | read for their read-only ops/actions, else exec (`lsp`: write) |
 | `goal` (`get`), `learn` (project scope, no local backend), `todo`, `ask`, `wait`, `checkpoint`, `rewind`, `web_search` | read |
 | `goal`, `learn` (global / skill / local backend), `manage_skill`, MCP tools | write |
 | `eval`, `task` and any tool that declares nothing | exec |
