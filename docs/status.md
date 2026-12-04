@@ -189,6 +189,10 @@ effect), the `@` palette sources omc lacks, and omp's Rust-shell `timeout` chang
 - Tool cards recaptured from omp 19.4.0 (goal, debug, task, lsp, github, propose, report_issue, bash, read, write, edit,
   grep, glob, todo, `!cmd`) | ✅ | test_toolcards, compare.sh
 - Tool calls resolve only to offered tools or mounted tool commands (`Tool <name> not found` otherwise) | ✅ | e2e
+- Login link hint: `Cmd+click` in a Mac terminal (TERM_PROGRAM Apple_Terminal/iTerm.app/Monad, LC_TERMINAL iTerm2) also
+  when omc runs on another machine; omp goes by its own platform (omc extension) | ✅ | test_chrome
+- Installers put the install directory on PATH without asking (shell profile / Windows user PATH) and the running
+  session picks it up (omc only) | ✅ |
 
 **Mention palette, fullscreen, startup:**
 
