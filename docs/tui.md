@@ -247,17 +247,17 @@ shapes: `box`, `band` (default), `claude`, `pi`, `borderless`, `rule`, `field`, 
   depth is capped. While a reply streams, a trailing lone `-` line that would underline a paragraph
   (a setext heading) is held back as a bullet being typed. The copy overlay's code/quote blocks
   (`tui_md_extract_blocks`) come from this same lexer.
-- HTML follows omp's `markdown.ts` and its marked fork. Inline, any well-formed tag (`<name …>` up to
-  the first `>` outside quotes) or `<!--…-->` comment is one raw token, so escapes inside it stay as
-  written. `<code>…</code>` runs become code spans; every other tag goes through
-  `normalizeHtmlForTerminal`. That function drops comments and decodes entities (a surrogate entity draws as omp's
-  terminal writer draws the lone UTF-16 unit: a low one is U+FFFD, a high one combines unchecked with the next unit
-  and swallows it, so `&#xD800; ` is `␠` and `&#xD83D;&#xDE00;` the emoji). `<br>`/`<hr>` break
-  the line, `<p>`/`<blockquote>` separate paragraphs, and `<ol start=N>`/`<ul>`/`<li>` become
-  numbered or `•` lines indented by list depth. `<span>`/`<text>` vanish and any other tag stays
-  verbatim. A block (`isHtmlStart`'s element list or a comment) runs to the line holding its
-  closing tag (or `-->`), or to the end of the input. A standalone `<hr>` in it draws a rule and a
-  balanced `<blockquote>` draws a quote.
+- HTML follows omp 19.4's `text/markdown` renderer (`renderInline`, `renderHtmlBlock`) over its marked fork's tokens.
+  Inline, any well-formed tag (`<name …>` up to the first `>` outside quotes) or `<!--…-->` comment is one raw token.
+  Only FORMATTING_TAGS draw structure: `<br>`/`<hr>` break the line, a closed `<p>` or list puts what follows on its
+  own line, `<ol start=N>`/`<ul>`/`<li>` become numbered or `•` lines (accent markers) indented by list depth,
+  `<span>`/`<text>`/`<blockquote>` vanish, `<code>…</code>` runs become code spans of their source, entities decoded;
+  any other tag shows as written. Formatting whitespace between structural tags draws nothing. Entities decode as
+  omp's `decodeEntities` (the six named ones and code points 1..0x10FFFF; others stay as written; a surrogate draws
+  as omp's terminal writer draws the lone UTF-16 unit). A block (`isHtmlStart`'s element list or a comment) runs to
+  the line holding its closing tag (or `-->`); a blank line inside it hands the rest back to Markdown. A block with
+  any non-formatting tag shows as written, a comment-only block draws nothing, a lone `<hr>` is a rule, a
+  `<blockquote>…</blockquote>` a quote, and the rest renders inline.
 - `highlight.c` uses hand-written lexers per language family that assign the color category omp's
   syntect-based highlighter (`crates/pi-natives` highlight.rs) would give each token: comment,
   keyword, function, string, number, type, operator, punctuation, inserted/deleted.
