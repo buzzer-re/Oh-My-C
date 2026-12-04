@@ -152,8 +152,27 @@ char *ui_editor_key_ascii(const char *action) {
     return keys && keys->n ? ui_key_hint_ascii(keys->v[0]) : xstrdup("");
 }
 
+static int g_hint_mac = -1; /* ui_key_hint_mac: Mac labels whatever the platform */
+
+/* the terminal runs on a Mac, even with omc on another machine (ssh, a Linux VM): Mac-only terminals say so in
+ * TERM_PROGRAM, iTerm2 also in LC_TERMINAL (forwarded over ssh) */
+bool ui_terminal_is_mac(void) {
+    const char *tp = env_get("TERM_PROGRAM"), *lt = env_get("LC_TERMINAL");
+    return omc_platform_darwin() || (tp && (str_eq(tp, "Apple_Terminal") || str_eq(tp, "iTerm.app") || str_eq(tp, "Monad"))) ||
+           (lt && str_eq(lt, "iTerm2"));
+}
+
+/* a chord done in the terminal itself (Cmd+click on a link): Mac labels in a Mac terminal; omc extension, omp goes by
+ * its own platform */
+char *ui_key_hint_terminal(const char *key) {
+    g_hint_mac = ui_terminal_is_mac();
+    char *r = ui_key_hint(key);
+    g_hint_mac = -1;
+    return r;
+}
+
 char *ui_key_hint(const char *key) {
-    const bool mac = omc_platform_darwin();
+    const bool mac = g_hint_mac >= 0 ? g_hint_mac != 0 : omc_platform_darwin();
     static const char *const MODS[4][3] = {
         {"ctrl", "key.ctrl", "key.ctrlMac"}, {"alt", "key.alt", "key.altMac"}, {"shift", "key.shift", "key.shift"}, {"super", "key.super", "key.superMac"}};
     static const char *const KEYS[][2] = {{"esc", "key.esc"},     {"escape", "key.esc"}, {"enter", "key.enter"},

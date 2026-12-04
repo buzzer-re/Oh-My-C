@@ -275,6 +275,18 @@ static void test_pieces(void) {
     char *k = ui_key_hint("shift+tab");
     CHECK(str_eq(k, "\xe2\x87\xa7\xe2\x87\xa5"), "shift+tab hint: %s", k);
     free(k);
+    /* a link click happens in the terminal: Cmd in a Mac terminal even when omc runs elsewhere (omc extension) */
+    unsetenv("LC_TERMINAL");
+    setenv("TERM_PROGRAM", "Monad", 1);
+    char *mac = ui_key_hint_terminal("super"), *sup = ui_key_hint("super");
+    CHECK(ui_terminal_is_mac() && !str_eq(mac, sup), "Mac terminal click: %s (platform super: %s)", mac, sup);
+    free(mac);
+    setenv("TERM_PROGRAM", "xterm", 1);
+    mac = ui_key_hint_terminal("super");
+    CHECK(!ui_terminal_is_mac() && str_eq(mac, sup), "other terminal click: %s", mac);
+    free(mac);
+    free(sup);
+    unsetenv("TERM_PROGRAM");
     k = ui_double_tap_hint("left");
     CHECK(str_eq(k, "\xe2\x86\x90\xe2\x86\x90"), "double tap: %s", k);
     free(k);

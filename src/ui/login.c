@@ -400,7 +400,8 @@ static void show_auth(ui_login_t *l, const char *url, const char *instructions, 
     char *acc = xasprintf("\x1b]8;;%s\x07%s\x1b]8;;\x07", url, url);
     dpush(l, DI_TEXT, S(TUI_TC_ACCENT, acc));
     free(acc);
-    char *k = ui_key_hint(omc_platform_darwin() ? "super" : "ctrl");
+    /* the click happens in the terminal: Cmd on a Mac terminal, even with omc on another machine (omp: its platform) */
+    char *k = ui_key_hint_terminal(ui_terminal_is_mac() ? "super" : "ctrl");
     char *hint = xasprintf("\x1b]8;;%s\x07%s+click to open\x1b]8;;\x07", url, k);
     dpush(l, DI_TEXT, S(TUI_TC_DIM, hint));
     free(hint);
