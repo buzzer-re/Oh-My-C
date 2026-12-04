@@ -1,11 +1,11 @@
 /* test_chrome.c - screen chrome regression checks against captured omp output.
  *
- * The fixtures under tests/fixtures/chrome/ are `tmux capture-pane -e` captures of omp v18.17.0
- * (tests/tui/compare.sh, 120 columns, titanium theme, truecolor, unicode glyphs, mock model
- * "Mock One" with a 100K window). Each test renders the same rows through omc's welcome,
+ * The fixtures under tests/fixtures/chrome/ are `tmux capture-pane -e` captures of omp v19.4.0
+ * (tests/tui/compare.sh with its work dir at $TMPDIR/cmp/work, 120 columns, titanium theme, truecolor, unicode
+ * glyphs, mock model "Mock One" with a 100K window). Each test renders the same rows through omc's welcome,
  * working/idle row, editor top gap and band composer, then compares cell by cell: glyph,
  * foreground, background and attributes. The wordmark rows only compare the logo cells (omc
- * draws `omc` and its own version where omp draws `omp v18.17.0`). */
+ * draws `omc` and its own version where omp draws `omp v19.4.0`). */
 #include "coding/app.h"
 #include "config/settings.h"
 #include "core/fs.h"
@@ -235,12 +235,13 @@ static void test_band_welcome(ui_t *u) {
     strvec_t want = {0}, got = {0};
     load_fixture("band120.omp.ansi", &want);
     tui_component_t *w = ui_welcome_new();
-    ui_welcome_set_tip(w, "Type `/` at the start of your prompt to browse every command");
-    /* a fresh session: system prompt + tools estimated at 4.1 chars/token; 7600 tokens is omp's count of its
-     * default request (8%) */
-    char *sys = xmalloc(31161);
-    memset(sys, 'x', 31160);
-    sys[31160] = 0;
+    ui_welcome_set_tip(w, "Use /tan to fork the current conversation into a background agent");
+    /* a fresh session: system prompt + tools estimated at 4.1 chars/token; omp's default request shows 10% (40000 chars
+     * land the label where omp's does; omc's own request is smaller: it leaves out the browser, commit, dsm, peers
+     * and in-process builtins it doesn't implement) */
+    char *sys = xmalloc(40001);
+    memset(sys, 'x', 40000);
+    sys[40000] = 0;
     agent_set_system_prompt(u->app->agent, sys);
     free(sys);
     render_screen(u, w, 120, &got);
@@ -489,15 +490,20 @@ int main(void) {
     setenv("OMC_CODING_AGENT_DIR", dir, 1);
     setenv("TMPDIR", "/tmp", 1);
     setenv("COLORTERM", "truecolor", 1);
-    const char *cwd = "/tmp/claude-501/-Users-neo-Documents-research-core-projects-ohmyc/879821bf-68dd-4be4-b028-c3f225dea888/"
-                      "scratchpad/cmp-chrome/work";
+    const char *cwd = "/tmp/cmp/work"; /* a scratch dir under TMPDIR: the status line shows `cmp/work` */
     settings_init(dir, NULL);
     tui_theme_set(tui_theme_builtin("titanium", TUI_COLOR_TRUECOLOR));
     tui_sym_set_preset("unicode");
     ui_t *u = make_ui(cwd);
     test_pieces();
+    /* the harness's mock model reasons (no `reasoning: false` in models.yml) at omp's default high level: ◒ before the
+     * name, the composer outline in the thinkingHigh color */
+    g_model.reasoning = true;
+    u->app->thinking = EFFORT_HIGH;
     test_band_welcome(u);
     test_titled(u);
+    g_model.reasoning = false;
+    u->app->thinking = EFFORT_MEDIUM;
     test_rebuild_drops_live_cards(u);
     test_goal_card(u);
     test_model_segment(u);
