@@ -926,6 +926,37 @@ static void md_spans_build(md_spans_t *sp, const char *s, size_t n, html_scan_t 
     }
 }
 
+/* PROSE_HEX / CODE_HEX: `#` and 6 hex digits, or 3 with at least one letter; its length, else 0 */
+static size_t hex_color_len(const char *s, size_t n) {
+    if (!n || s[0] != '#') return 0;
+    size_t k = 1;
+    while (k < n && k <= 7 && isxdigit((unsigned char)s[k])) k++;
+    size_t d = k - 1;
+    if (d >= 6) return 7;
+    if (d >= 3) {
+        for (size_t q = 1; q <= 3; q++)
+            if (isalpha((unsigned char)s[q])) return 4;
+    }
+    return 0;
+}
+
+/* swatch: the md.colorSwatch glyph in the color, then the code on a fill of it with a readable foreground */
+static void emit_swatch(sb_t *b, const char *hex, size_t n, const md_ctx_t *c) {
+    UNUSED(c);
+    unsigned rgb[3];
+    char d[7];
+    if (n == 4) snprintf(d, sizeof d, "%c%c%c%c%c%c", hex[1], hex[1], hex[2], hex[2], hex[3], hex[3]);
+    else snprintf(d, sizeof d, "%.6s", hex + 1);
+    for (int k = 0; k < 3; k++) {
+        char t[3] = {d[2 * k], d[2 * k + 1], 0};
+        rgb[k] = (unsigned)strtoul(t, NULL, 16);
+    }
+    const char *glyph = *tui_sym("md.colorSwatch") ? tui_sym("md.colorSwatch") : "\xe2\x96\xa0";
+    bool light = (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) / 255 > 0.5;
+    sb_appendf(b, "\x1b[38;2;%u;%u;%um%s\x1b[39m \x1b[48;2;%u;%u;%um\x1b[38;2;%sm%.*s\x1b[39m\x1b[49m", rgb[0], rgb[1], rgb[2],
+               glyph, rgb[0], rgb[1], rgb[2], light ? "0;0;0" : "255;255;255", (int)n, hex);
+}
+
 /* atLineStart: the inline output since `start` is empty or ends with a newline (trailing SGR ignored) */
 static bool inline_at_line_start(const sb_t *b, size_t start) {
     size_t e = b->len;
@@ -1089,7 +1120,15 @@ static void render_inline(const char *s, size_t n, const md_ctx_t *c, sb_t *b, i
             char *ct = xstrndup(cs, cl);
             for (size_t q = 0; q < cl; q++)
                 if (ct[q] == '\n') ct[q] = ' ';
-            emit_code(b, c, &st, ct, cl);
+            sb_t dec = SB_INIT; /* decodeEntities(codespan.text); a lone hex color code draws as a swatch */
+            html_decode_entities(ct, cl, &dec);
+            if (!c->plain && dec.len && dec.s[0] == '#' && hex_color_len(dec.s, dec.len) == dec.len) {
+                emit_swatch(b, dec.s, dec.len, c);
+                emit_style(b, c, &st);
+            } else {
+                emit_code(b, c, &st, dec.s ? dec.s : "", dec.len);
+            }
+            sb_free(&dec);
             free(ct);
             i = close + r;
             continue;
@@ -1377,6 +1416,15 @@ static void render_inline(const char *s, size_t n, const md_ctx_t *c, sb_t *b, i
                     i = e;
                     continue;
                 }
+            }
+        }
+        if (ch == '#' && !c->plain && (i == 0 || !(isalnum((unsigned char)s[i - 1]) || s[i - 1] == '_' || s[i - 1] == '#' || s[i - 1] == '&'))) {
+            size_t hl = hex_color_len(s + i, n - i);
+            if (hl && !(i + hl < n && (isalnum((unsigned char)s[i + hl]) || s[i + hl] == '_' || s[i + hl] == '-'))) {
+                emit_swatch(b, s + i, hl, c);
+                emit_style(b, c, &st);
+                i += hl;
+                continue;
             }
         }
         uint32_t cp;

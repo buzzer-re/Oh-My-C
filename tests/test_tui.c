@@ -730,6 +730,12 @@ static void test_markdown_html(void) {
     CHECK(!strcmp(sp, "Use &self not &mut self"));
     free(s);
     free(sp);
+    /* hex colors in prose and a lone hex code span draw as swatches (omp 19.4 inline.ts swatch) */
+    s = tui_md_inline("Color #ff8800, `#0af`, not#abc, #abc-x", &o);
+    sp = tui_strip_ansi(s);
+    CHECK(!strcmp(sp, "Color \xe2\x96\xa0 #ff8800, \xe2\x96\xa0 #0af, not#abc, #abc-x") && strstr(s, "\x1b[48;2;255;136;0m\x1b[38;2;0;0;0m#ff8800"));
+    free(s);
+    free(sp);
     s = tui_md_inline("<ol start=3><li>a</li><li>b</li></ol>", &o);
     sp = tui_strip_ansi(s);
     CHECK(!strcmp(sp, "3. a\n4. b"));
