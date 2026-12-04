@@ -6,9 +6,9 @@
 # compat (enable_thinking / preserve_thinking, no store, no reasoning_effort), skill-description compression with
 # thinking off and plain-string content, the request order, and the first request's size (omc must never send
 # more than omp: FR_OMP_BYTES is omp's size for this exact setup, measured with first_request_check.py size; omp
-# 18.18.7 on Linux arm64).
+# 19.4.0 on Linux arm64).
 FRPORT=$((PORT + 31))
-FR_OMP_BYTES=31908
+FR_OMP_BYTES=35652
 mkdir -p "$T/fragent" "$T/frhome" "$T/frwork/.omp/skills/deploy" "$T/frwork/.omp/skills/db-migrate"
 cat > "$T/fragent/models.yml" <<YML
 providers:
