@@ -115,7 +115,11 @@ static void test_every_format(void) {
     CHECK(f.n == 2);
     if (f.n == 2) {
         char *s = items_of(&f.v[0]);
+#ifdef _WIN32 /* a namespaced command is only named there: Windows file names cannot hold ":" */
+        CHECK(str_eq(s, "context:CLAUDE.md,skill:review,mcp:notion"));
+#else
         CHECK(str_eq(s, "context:CLAUDE.md,skill:review,command:git:commit,mcp:notion"));
+#endif
         free(s);
         CHECK(f.v[1].items.n == 0);
         CHECK(f.v[1].notes.n == 1 && strstr(f.v[1].notes.v[0], "docs"));
@@ -123,7 +127,10 @@ static void test_every_format(void) {
               str_eq(f.v[1].notes.v[0], "MCP servers in ~/.codex/config.toml are not copied: docs. Add them again with /mcp add."));
         char *d = fc_describe(&f.v[0], g_agent);
         CHECK(str_starts(d, "omc no longer reads Claude Code config from ~/.claude.\nYou were inheriting:\n"
-                            "\xe2\x80\xa2 Context: CLAUDE.md\n\xe2\x80\xa2 Skills: review\n\xe2\x80\xa2 Commands: git:commit\n"
+                            "\xe2\x80\xa2 Context: CLAUDE.md\n\xe2\x80\xa2 Skills: review\n"
+#ifndef _WIN32
+                            "\xe2\x80\xa2 Commands: git:commit\n"
+#endif
                             "\xe2\x80\xa2 MCP servers: notion\nKeep them in "));
         free(d);
         d = fc_describe(&f.v[1], g_agent);

@@ -2453,9 +2453,9 @@ bool tpl_check(const char *tpl, char **err) {
 typedef struct {
     strvec_t *names;
     VEC(bool) req; /* parallel to names */
-} sig_t;
+} sigscan_t;
 
-static void sig_note(sig_t *g, const char *name, bool required) {
+static void sig_note(sigscan_t *g, const char *name, bool required) {
     for (size_t i = 0; i < g->names->n; i++)
         if (!strcmp(g->names->v[i], name)) {
             g->req.v[i] = g->req.v[i] || required;
@@ -2484,7 +2484,7 @@ static names_t with_guard(rt_t *rt, const names_t *guarded, const expr_t *e) {
     return out;
 }
 
-static void sig_visit(rt_t *rt, sig_t *g, const expr_t *e, const names_t *locals, const names_t *guarded, bool required) {
+static void sig_visit(rt_t *rt, sigscan_t *g, const expr_t *e, const names_t *locals, const names_t *guarded, bool required) {
     if (!e) return;
     switch (e->t) {
     case E_NAME:
@@ -2532,7 +2532,7 @@ static void sig_visit(rt_t *rt, sig_t *g, const expr_t *e, const names_t *locals
     }
 }
 
-static void sig_walk(rt_t *rt, sig_t *g, const nodes_t *body, names_t *locals, const names_t *guarded, bool required) {
+static void sig_walk(rt_t *rt, sigscan_t *g, const nodes_t *body, names_t *locals, const names_t *guarded, bool required) {
     for (size_t i = 0; i < body->n; i++) {
         const node_t *n = body->v[i];
         switch (n->t) {
@@ -2586,7 +2586,7 @@ bool tpl_parameters_ex(const char *tpl, strvec_t *out, strvec_t *required, char 
     rt_t *rt = xcalloc(1, sizeof *rt);
     tpl_t *t = xcalloc(1, sizeof *t);
     strvec_t names = {0};
-    sig_t *g = xcalloc(1, sizeof *g);
+    sigscan_t *g = xcalloc(1, sizeof *g);
     g->names = &names;
     volatile bool ok = true;
     if (setjmp(rt->jb) == 0) {

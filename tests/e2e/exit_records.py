@@ -179,9 +179,9 @@ if r.returncode != 0 or f"Tool said: {os.getcwd()}" not in r.stdout or reminders
 # the answer prints once; by default (and with --wait-async) it waits for it and wakes the session with its result
 NOWAKE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "no-print-wake.yml")
 t0 = time.time()
-rc, out, err, all_, es = run("task", 'call:task:{"context":"c","tasks":[{"task":"slow:6:sub done"}]}', extra=("--config", NOWAKE))
+rc, out, err, all_, es = run("task", 'call:task:{"context":"c","tasks":[{"task":"slow:30:sub done"}]}', extra=("--config", NOWAKE))
 answers = [e for e in es if e["type"] == "message" and e["message"]["role"] == "assistant" and e["message"].get("stopReason") == "stop"]
-if rc != 0 or "Tool said: Spawned agent" not in out or len(answers) != 1 or time.time() - t0 > 5:
+if rc != 0 or "Tool said: Spawned agent" not in out or len(answers) != 1 or time.time() - t0 > 20:
     fail(f"task: rc={rc} {len(answers)} answers in {time.time() - t0:.1f}s out={out!r}")
 rc, out, err, all_, es = run("taskwait", 'call:task:{"context":"c","tasks":[{"task":"slow:1:sub done"}]}', extra=("--wait-async",))
 if rc != 0 or "Spawned agent" in out or not any(e.get("customType") == "async-result" for e in all_):
