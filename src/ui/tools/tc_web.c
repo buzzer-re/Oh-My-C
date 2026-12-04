@@ -74,15 +74,10 @@ char *tc_format_age(int64_t secs) {
     return xstrdup("just now");
 }
 
-/* renderFallbackText: `⚠ Response` + dim tree of the non-blank lines (6 collapsed) */
+/* paintLines: `⚠ Response` + dim tree of the text's lines, blank ones included (6 collapsed), each hang-wrapped */
 static void fallback_text(const char *text, bool expanded, int width, strvec_t *out) {
-    strvec_t all = {0}, lines = {0};
-    tc_split_lines(text, &all);
-    for (size_t i = 0; i < all.n; i++) {
-        char *t = str_trim(all.v[i]);
-        if (*t) strvec_push_own(&lines, t);
-        else free(t);
-    }
+    strvec_t lines = {0};
+    if (*text) tc_split_lines(text, &lines);
     size_t shown = expanded ? lines.n : MIN(lines.n, 6);
     size_t remaining = lines.n - shown;
     char *icon = tc_status_icon(TC_ST_WARNING, -1);
@@ -110,14 +105,16 @@ static void fallback_text(const char *text, bool expanded, int width, strvec_t *
     }
     for (size_t i = 0; i < shown; i++) {
         bool last = i + 1 == shown && remaining == 0;
-        char *clip = expanded ? xstrdup(lines.v[i]) : tui_truncate_to_width(lines.v[i], 110, NULL);
+        char *te = tc_trim_end(lines.v[i]);
+        char *clip = tc_replace_tabs(te);
         char *l = tc_fg(TUI_TC_DIM, clip);
         WEB_ITEM(last, l);
         free(l);
         free(clip);
+        free(te);
     }
     if (!expanded && remaining > 0) {
-        char *mi = tc_more_items((int64_t)remaining, "line");
+        char *mi = xasprintf("\xe2\x80\xa6 %zu more lines", remaining);
         char *m = tc_fg(TUI_TC_MUTED, mi);
         WEB_ITEM(true, m);
         free(m);
@@ -129,7 +126,6 @@ static void fallback_text(const char *text, bool expanded, int width, strvec_t *
     free(resp);
     free(icon);
     strvec_free(&lines);
-    strvec_free(&all);
 }
 
 /* most excerpt lines under a source when the provider returned no synthesized answer (PREVIEW_LIMITS.COLLAPSED_LINES) */
@@ -388,543 +384,431 @@ static void ws_result(const tc_call_t *c, int width, strvec_t *out) {
     free(raw);
 }
 
-/* ---------- github (tools/github.ts) ---------- */
+/* ---------- github (ui/tools/github.tsx githubPresenter + ui/styles/tools/github.ts paintGithub) ---------- */
 
-static const char *gh_title(const char *op) {
-    static const char *const T[][2] = {{"repo_view", "GitHub Repo"},           {"pr_checkout", "GitHub PR Checkout"},
-                                       {"pr_push", "GitHub PR Push"},          {"search_issues", "GitHub Search Issues"},
-                                       {"search_prs", "GitHub Search PRs"},    {"search_code", "GitHub Search Code"},
-                                       {"search_commits", "GitHub Search Commits"}, {"search_repos", "GitHub Search Repos"},
-                                       {"run_watch", "GitHub Run Watch"}};
+/* forgeOpTitle("GitHub", op): a known title, else the op's `_` words capitalized (pr/prs/ci kept as acronyms) */
+static char *gh_title(const char *op) {
+    if (!op || !*op) return xstrdup("GitHub");
+    static const char *const T[][2] = {{"pr_view", ""},           {"repo_view", "Repo"},     {"issue_view", "Issue"},
+                                       {"pr_push", "PR Push"},    {"pr_diff", "PR Diff"},    {"pr_checkout", "PR Checkout"},
+                                       {"run_watch", "Run Watch"}};
     for (size_t i = 0; i < ARRAY_LEN(T); i++)
-        if (str_eq(op, T[i][0])) return T[i][1];
-    return "GitHub";
+        if (str_eq(op, T[i][0])) return *T[i][1] ? xasprintf("GitHub %s", T[i][1]) : xstrdup("GitHub");
+    sb_t b = SB_INIT;
+    strvec_t words = str_split(op, "_");
+    for (size_t i = 0; i < words.n; i++) {
+        if (i) sb_putc(&b, ' ');
+        const char *w = words.v[i];
+        if (str_eq(w, "pr")) sb_append(&b, "PR");
+        else if (str_eq(w, "prs")) sb_append(&b, "PRs");
+        else if (str_eq(w, "ci")) sb_append(&b, "CI");
+        else if (*w) {
+            sb_putc(&b, (char)toupper((unsigned char)*w));
+            sb_append(&b, w + 1);
+        }
+    }
+    strvec_free(&words);
+    char *r = b.len ? xasprintf("GitHub %s", sb_cstr(&b)) : xstrdup("GitHub");
+    sb_free(&b);
+    return r;
 }
 
-static char *gh_issue_id(const char *v) {
-    char *t = str_trim(v ? v : "");
-    if (!*t) {
-        free(t);
+/* String(value) of an arg (NULL when absent, null or empty) */
+static char *gh_arg(const json_t *v) {
+    if (!v || json_is_null(v)) return NULL;
+    char *r = json_is_str(v) ? xstrdup(json_sv(v)) : json_dump_js(v);
+    if (!*r) {
+        free(r);
         return NULL;
     }
-    if (strspn(t, "0123456789") == strlen(t)) {
-        char *r = xasprintf("#%s", t);
-        free(t);
-        return r;
-    }
-    const char *m = strstr(t, "/issues/");
-    if (!m) m = strstr(t, "/pull/");
-    if (m) {
-        m = strchr(m + 1, '/') + 1;
-        size_t n = strspn(m, "0123456789");
-        if (n) {
-            char *r = xasprintf("#%.*s", (int)n, m);
-            free(t);
+    return r;
+}
+
+/* callSubject joined ` · `: a watch's `#run` / branch / `current HEAD`, else the query and the repo (NULL: none) */
+static char *gh_subject(const json_t *a, bool watch) {
+    if (watch) {
+        char *run = gh_arg(json_get(a, "run"));
+        if (run) {
+            char *r = xasprintf("#%s", run);
+            free(run);
             return r;
         }
+        char *br = gh_arg(json_get(a, "branch"));
+        return br ? br : xstrdup("current HEAD");
     }
-    char *r = tui_truncate_to_width(t, 40, NULL);
+    strvec_t parts = {0};
+    char *q = gh_arg(json_get(a, "query")), *repo = gh_arg(json_get(a, "repo"));
+    if (q) strvec_push_own(&parts, q);
+    if (repo) strvec_push_own(&parts, repo);
+    char *r = parts.n ? strvec_join(&parts, " \xc2\xb7 ") : NULL;
+    strvec_free(&parts);
+    return r;
+}
+
+typedef enum { GH_SUCCESS, GH_RUNNING, GH_FAILURE, GH_PENDING } gh_state_t;
+
+/* stateOf */
+static gh_state_t gh_state(const json_t *o) {
+    const char *status = json_get_str(o, "status"), *concl = json_get_str(o, "conclusion");
+    if (str_eq(status, "in_progress")) return GH_RUNNING;
+    if (!str_eq(status, "completed")) return GH_PENDING;
+    return str_eq(concl, "success") || str_eq(concl, "skipped") || str_eq(concl, "neutral") ? GH_SUCCESS : GH_FAILURE;
+}
+
+/* statusText: `success`, `in progress`, `queued` */
+static char *gh_status_text(const json_t *o) {
+    const char *status = json_get_str(o, "status"), *concl = json_get_str(o, "conclusion");
+    const char *v = str_eq(status, "completed") ? (concl ? concl : "completed") : status ? status : "queued";
+    return str_replace(v, "_", " ");
+}
+
+static tui_tc_t gh_state_color(gh_state_t s) {
+    return s == GH_SUCCESS ? TUI_TC_SUCCESS : s == GH_RUNNING ? TUI_TC_WARNING : s == GH_FAILURE ? TUI_TC_ERROR : TUI_TC_MUTED;
+}
+
+static char *gh_state_glyph(gh_state_t s) {
+    switch (s) {
+    case GH_SUCCESS: return tc_styled_sym("status.success", TUI_TC_SUCCESS);
+    case GH_RUNNING: return tc_styled_sym("status.running", TUI_TC_ACCENT);
+    case GH_FAILURE: return tc_styled_sym("status.error", TUI_TC_ERROR);
+    default: return tc_styled_sym("status.pending", TUI_TC_MUTED);
+    }
+}
+
+/* seconds(): `45s`, `2m30s` (NULL without a value) */
+static char *gh_seconds(const json_t *v) {
+    if (!json_is_num(v)) return NULL;
+    double s = v->u.num.d;
+    if (s < 60) return xasprintf("%.0fs", floor(s + 0.5));
+    return xasprintf("%.0fm%.0fs", floor(s / 60), floor(fmod(s, 60) + 0.5));
+}
+
+static bool gh_blank(const char *l) {
+    char *t = str_trim(l);
+    bool b = !*t;
     free(t);
-    return r;
+    return b;
 }
 
-static void gh_meta(const json_t *a, const char *op, strvec_t *meta) {
-    const char *repo = json_get_str(a, "repo"), *branch = json_get_str(a, "branch"), *q = json_get_str(a, "query");
-    if (str_eq(op, "pr_checkout") || str_eq(op, "pr_push")) {
-        const json_t *pr = json_get(a, "pr");
-        char *id = NULL;
-        if (json_is_str(pr)) id = gh_issue_id(json_sv(pr));
-        else if (json_is_arr(pr)) {
-            strvec_t parts = {0};
-            json_t *x;
-            json_arr_foreach(pr, i, x) {
-                char *p = json_is_str(x) ? gh_issue_id(json_sv(x)) : NULL;
-                if (p) strvec_push_own(&parts, p);
-            }
-            if (parts.n > 3) {
-                char *f = xasprintf("%s, %s, %s, +%zu more", parts.v[0], parts.v[1], parts.v[2], parts.n - 3);
-                id = f;
-            } else if (parts.n) id = strvec_join(&parts, ", ");
-            strvec_free(&parts);
-        }
-        if (id) strvec_push_own(meta, id);
-        else if (branch) strvec_push(meta, branch);
-        if (repo) strvec_push(meta, repo);
-    } else if (str_starts(op ? op : "", "search_")) {
-        if (q) strvec_push_own(meta, tui_truncate_to_width(q, 80, NULL));
-        if (repo && !str_eq(op, "search_repos")) strvec_push(meta, repo);
-    } else if (str_eq(op, "repo_view")) {
-        if (repo) strvec_push(meta, repo);
-        if (branch) strvec_push(meta, branch);
-    } else if (!str_eq(op, "run_watch")) {
-        if (repo) strvec_push(meta, repo);
-    }
-}
+static char *gh_trunc(const char *s, int w) { return tui_truncate_to_width(s, MAX(0, w), NULL); }
 
-/* run_watch live view (buildWatchSections / renderRunBlock / renderFailedLogs) */
-static bool gh_in(const char *v, const char *const *set) {
-    for (; v && *set; set++)
-        if (!strcmp(v, *set)) return true;
-    return false;
-}
-static const char *const GH_OK[] = {"success", "neutral", "skipped", NULL};
-static const char *const GH_FAIL[] = {"failure", "timed_out", "cancelled", "action_required", "startup_failure", NULL};
-static const char *const GH_PENDING[] = {"queued", "requested", "waiting", "pending", NULL};
-
-static char *gh_watch_header(const json_t *w) {
-    const json_t *run = json_get_obj(w, "run");
-    bool watching = str_eq(json_get_str(w, "state"), "watching");
-    const char *repo = json_get_str(w, "repo");
-    if (str_eq(json_get_str(w, "mode"), "run") && run)
-        return xasprintf("%srun #%lld on %s", watching ? "watching " : "", (long long)json_get_int(run, "id", 0), repo ? repo : "");
-    const char *sha = json_get_str(w, "headSha");
-    char *ss = sha && *sha ? xstrndup(sha, 12) : xstrdup("this commit");
-    char *r = watching ? xasprintf("watching %s on %s", ss, repo ? repo : "") : xasprintf("workflow runs for %s on %s", ss, repo ? repo : "");
-    free(ss);
-    return r;
-}
-
-/* sanitizeDisplayLine: ANSI / C0 / C1 stripped, tabs expanded, newline runs collapsed to a space, trimmed */
-static char *gh_disp(const char *s) {
-    char *plain = tui_strip_ansi(s ? s : "");
-    char *u8 = utf8_sanitize(plain, strlen(plain));
-    sb_t b = SB_INIT;
-    for (const unsigned char *p = (const unsigned char *)u8; *p; p++) {
-        if (*p == 0xc2 && p[1] >= 0x80 && p[1] <= 0x9f) {
-            p++;
-            continue;
-        }
-        if (*p == '\r' || *p == '\n') {
-            while (p[1] == '\r' || p[1] == '\n') p++;
-            sb_putc(&b, ' ');
-            continue;
-        }
-        if ((*p < 0x20 && *p != '\t') || *p == 0x7f) continue;
-        sb_putc(&b, (char)*p);
-    }
-    char *tabs = tc_replace_tabs(sb_cstr(&b));
-    char *r = str_trim(tabs);
-    free(tabs);
-    sb_free(&b);
-    free(u8);
-    free(plain);
-    return r;
-}
-
-/* ---- workflow steps (omp 4c73c16e0b: getStepProgress / renderStepProgressLine / renderStepLine) ---- */
-typedef enum { GS_SUCCESS, GS_ERROR, GS_WARNING, GS_MUTED } gh_tone_t;
-
-static gh_tone_t gh_step_tone(const json_t *st) {
-    const char *c = json_get_str(st, "conclusion"), *s = json_get_str(st, "status");
-    if (gh_in(c, GH_OK)) return GS_SUCCESS;
-    if (gh_in(c, GH_FAIL)) return GS_ERROR;
-    if (!c && str_eq(s, "in_progress")) return GS_WARNING;
-    return GS_MUTED;
-}
-
-static tui_tc_t gh_tone_color(gh_tone_t t) {
-    return t == GS_SUCCESS ? TUI_TC_SUCCESS : t == GS_ERROR ? TUI_TC_ERROR : t == GS_WARNING ? TUI_TC_WARNING : TUI_TC_MUTED;
-}
-
-static char *gh_step_icon(const json_t *st) {
-    gh_tone_t t = gh_step_tone(st);
-    if (t == GS_SUCCESS) return tc_status_icon(TC_ST_SUCCESS, -1);
-    if (t == GS_ERROR) return tc_status_icon(TC_ST_ERROR, -1);
-    if (t == GS_WARNING) return tc_status_icon(TC_ST_RUNNING, -1);
-    if (!json_get_str(st, "conclusion") && gh_in(json_get_str(st, "status"), GH_PENDING)) return tc_status_icon(TC_ST_PENDING, -1);
-    return tc_styled_sym("status.shadowed", TUI_TC_MUTED);
-}
-
-static char *gh_step_state(const json_t *st) {
-    const char *c = json_get_str(st, "conclusion"), *s = json_get_str(st, "status");
-    const char *v = c && *c ? c : s && *s ? s : "unknown";
-    char *u = str_replace(v, "_", " ");
-    char *r = gh_disp(u);
-    free(u);
-    return r;
-}
-
-/* getStepProgressLabel over a job's steps; *summary = the current or failed step (NULL when neither) */
-static char *gh_step_progress(const json_t *steps, const json_t **summary, bool *all_ok) {
-    size_t total = json_len(steps), completed = 0;
-    ssize_t cur = -1;
-    const json_t *failed = NULL;
-    *all_ok = true;
-    for (size_t i = 0; i < total; i++) {
-        const json_t *st = json_at(steps, i);
-        const char *c = json_get_str(st, "conclusion"), *s = json_get_str(st, "status");
-        if ((c && *c) || str_eq(s, "completed")) completed++;
-        if (cur < 0 && !(c && *c) && str_eq(s, "in_progress")) cur = (ssize_t)i;
-        if (!failed && gh_in(c, GH_FAIL)) failed = st;
-        if (!gh_in(c, GH_OK)) *all_ok = false;
-    }
-    if (cur < 0 && !failed)
-        for (size_t i = 0; i < total && cur < 0; i++) {
-            const json_t *st = json_at(steps, i);
-            const char *c = json_get_str(st, "conclusion"), *s = json_get_str(st, "status");
-            if (!(c && *c) && !str_eq(s, "completed") && s && gh_in(s, GH_PENDING)) cur = (ssize_t)i;
-        }
-    *summary = cur >= 0 ? json_at(steps, (size_t)cur) : failed;
-    if (cur >= 0) {
-        const json_t *st = json_at(steps, (size_t)cur);
-        char *nm = gh_disp(json_get_str(st, "name")), *sl = gh_step_state(st);
-        char *r = xasprintf("%zd/%zu #%lld %s \xc2\xb7 %s", cur + 1, total, (long long)json_get_int(st, "number", 0), nm, sl);
-        free(nm);
-        free(sl);
-        return r;
-    }
-    if (failed) {
-        char *nm = gh_disp(json_get_str(failed, "name")), *sl = gh_step_state(failed);
-        char *r = xasprintf("#%lld %s \xc2\xb7 %s \xc2\xb7 %zu/%zu", (long long)json_get_int(failed, "number", 0), nm, sl, completed, total);
-        free(nm);
-        free(sl);
-        return r;
-    }
-    return xasprintf("%zu/%zu steps complete", completed, total);
-}
-
-static char *gh_step_progress_line(const json_t *steps, int width, bool hint) {
-    const json_t *summary = NULL;
-    bool all_ok = false;
-    char *label = gh_step_progress(steps, &summary, &all_ok);
-    tui_tc_t color = summary ? gh_tone_color(gh_step_tone(summary)) : all_ok ? TUI_TC_SUCCESS : TUI_TC_MUTED;
-    char *icon = summary ? gh_step_icon(summary) : tc_status_icon(all_ok ? TC_ST_SUCCESS : TC_ST_PENDING, -1);
-    char *arrow = tc_fg(TUI_TC_DIM, "\xe2\x86\xb3");
-    char *prefix = xasprintf("  %s %s ", arrow, icon);
-    char *h = hint ? tc_expand_hint() : xstrdup("");
-    char *hs = *h ? xasprintf(" %s", h) : xstrdup("");
-    int lw = MAX(0, width - tui_visible_width(prefix) - tui_visible_width(hs));
-    char *tl = tui_truncate_to_width(label, lw, NULL);
-    char *cl = tc_fg(color, tl);
-    char *line = xasprintf("%s%s%s", prefix, cl, hs);
-    char *r = tui_truncate_to_width(line, MAX(1, width), NULL);
-    free(line), free(cl), free(tl), free(hs), free(h), free(prefix), free(arrow), free(icon), free(label);
-    return r;
-}
-
-static char *gh_step_line(const json_t *st, int width) {
-    tui_tc_t color = gh_tone_color(gh_step_tone(st));
-    char *icon = gh_step_icon(st);
-    char *prefix = xasprintf("    %s #%lld ", icon, (long long)json_get_int(st, "number", 0));
-    char *sl = gh_step_state(st);
-    char *state = tc_fg(color, sl);
-    char *dur = NULL;
-    if (json_get(st, "durationSeconds")) {
-        char *d = xasprintf("%llds", (long long)json_get_int(st, "durationSeconds", 0));
-        char *m = tc_fg(TUI_TC_MUTED, d);
-        dur = xasprintf("  %s", m);
-        free(m);
+/* termJob + jobLines: the job row (duration on the right), then the folded summary or every step */
+static void gh_job_lines(const json_t *job, int inner, bool expanded, strvec_t *out) {
+    gh_state_t st = gh_state(job);
+    tui_tc_t tone = gh_state_color(st);
+    char *glyph = gh_state_glyph(st);
+    char *nm = tc_replace_tabs(json_get_str(job, "name") ? json_get_str(job, "name") : "");
+    char *tn = tc_fg(tone, nm);
+    char *head = xasprintf("%s %s", glyph, tn);
+    char *dur = gh_seconds(json_get(job, "durationSeconds"));
+    if (dur) {
+        char *d = tc_fg(tone, dur);
+        int gap = inner - tui_visible_width(head) - tui_visible_width(d);
+        char *h2 = gap >= 1 ? xasprintf("%s%*s%s", head, gap, "", d) : xasprintf("%s %s", head, d);
+        free(head);
+        head = h2;
         free(d);
     }
-    char *suffix = xasprintf("  %s%s", state, dur ? dur : "");
-    int nw = MAX(0, width - tui_visible_width(prefix) - tui_visible_width(suffix));
-    char *nm = gh_disp(json_get_str(st, "name"));
-    char *tn = tui_truncate_to_width(nm, nw, NULL);
-    char *name = tc_fg(color, tn);
-    char *line = xasprintf("%s%s%s", prefix, name, suffix);
-    char *r = tui_truncate_to_width(line, MAX(1, width), NULL);
-    free(line), free(name), free(tn), free(nm), free(suffix), free(dur), free(state), free(sl), free(prefix), free(icon);
-    return r;
+    strvec_push_own(out, gh_trunc(head, inner));
+    const json_t *steps = json_get_arr(job, "steps");
+    size_t n = json_len(steps);
+    if (!expanded) {
+        ssize_t running = -1, failed = -1;
+        for (size_t i = 0; i < n; i++) {
+            gh_state_t s = gh_state(json_at(steps, i));
+            if (running < 0 && s == GH_RUNNING) running = (ssize_t)i;
+            if (failed < 0 && s == GH_FAILURE) failed = (ssize_t)i;
+        }
+        char *summary = NULL;
+        if (running >= 0 || failed >= 0) {
+            const json_t *s = json_at(steps, (size_t)(running >= 0 ? running : failed));
+            char *sn = tc_replace_tabs(json_get_str(s, "name") ? json_get_str(s, "name") : "");
+            char *ss = gh_status_text(s);
+            char *num = gh_arg(json_get(s, "number"));
+            summary = running >= 0 ? xasprintf("%zd/%zu #%s %s \xc2\xb7 %s", running + 1, n, num ? num : "", sn, ss)
+                                   : xasprintf("#%s %s \xc2\xb7 %s \xc2\xb7 %zd/%zu", num ? num : "", sn, ss, failed + 1, n);
+            free(num);
+            free(ss);
+            free(sn);
+        }
+        if (summary) {
+            char *arrow = tc_fg(TUI_TC_DIM, "\xe2\x86\xb3");
+            char *lead = xasprintf("  %s %s ", arrow, glyph);
+            char *eh = tc_expand_hint();
+            char *hint = n > 1 ? xasprintf(" %s", eh) : xstrdup("");
+            int room = MAX(0, inner - tui_visible_width(lead) - tui_visible_width(hint));
+            char *ts = gh_trunc(summary, room);
+            char *cs = tc_fg(tone, ts);
+            char *l = xasprintf("%s%s%s", lead, cs, hint);
+            strvec_push_own(out, gh_trunc(l, inner));
+            free(l), free(cs), free(ts), free(hint), free(eh), free(lead), free(arrow), free(summary);
+        }
+    } else {
+        for (size_t i = 0; i < n; i++) {
+            const json_t *s = json_at(steps, i);
+            gh_state_t ss = gh_state(s);
+            tui_tc_t stone = gh_state_color(ss);
+            char *sg = gh_state_glyph(ss);
+            char *num = gh_arg(json_get(s, "number"));
+            char *lead = xasprintf("    %s #%s ", sg, num ? num : "");
+            char *stt = gh_status_text(s);
+            char *cst = tc_fg(stone, stt);
+            sb_t tail = SB_INIT;
+            sb_appendf(&tail, "  %s", cst);
+            char *sd = gh_seconds(json_get(s, "durationSeconds"));
+            if (sd) {
+                char *md = tc_fg(TUI_TC_MUTED, sd);
+                sb_appendf(&tail, "  %s", md);
+                free(md);
+            }
+            int room = MAX(0, inner - tui_visible_width(lead) - tui_visible_width(sb_cstr(&tail)));
+            char *sn = tc_replace_tabs(json_get_str(s, "name") ? json_get_str(s, "name") : "");
+            char *tsn = gh_trunc(sn, room);
+            char *csn = tc_fg(stone, tsn);
+            char *l = xasprintf("%s%s%s", lead, csn, sb_cstr(&tail));
+            strvec_push_own(out, gh_trunc(l, inner));
+            free(l), free(csn), free(tsn), free(sn), free(sd), free(cst), free(stt), free(lead), free(num), free(sg);
+            sb_free(&tail);
+        }
+    }
+    free(dur);
+    free(head);
+    free(tn);
+    free(nm);
+    free(glyph);
 }
 
-static void gh_run_block(const json_t *run, int width, bool expanded, strvec_t *out) {
-    const char *wf = json_get_str(run, "workflowName");
-    if (!wf) wf = json_get_str(run, "displayTitle");
-    char *label = tc_replace_tabs(wf ? wf : "GitHub Actions");
-    strvec_t parts = {0};
-    const char *br = json_get_str(run, "branch"), *sha = json_get_str(run, "headSha");
-    if (br) strvec_push_own(&parts, tc_replace_tabs(br));
-    else if (sha) strvec_push_own(&parts, xstrndup(sha, 12));
-    strvec_push_own(&parts, xasprintf("#%lld", (long long)json_get_int(run, "id", 0)));
-    sb_t line = SB_INIT;
-    char *t = tc_fg(TUI_TC_ACCENT, label);
-    sb_append(&line, t);
-    free(t);
-    for (size_t i = 0; i < parts.n; i++) {
-        char *m = tc_fg(i + 1 == parts.n ? TUI_TC_MUTED : TUI_TC_TEXT, parts.v[i]);
-        sb_appendf(&line, "  %s", m);
-        free(m);
-    }
-    strvec_push_own(out, sb_detach(&line));
-    strvec_free(&parts);
-    free(label);
-    const json_t *jobs = json_get_arr(run, "jobs");
-    if (!json_len(jobs)) {
-        strvec_push_own(out, tc_fg(TUI_TC_DIM, "waiting for workflow jobs..."));
-        return;
-    }
-    bool hint_shown = false;
-    for (size_t i = 0; i < json_len(jobs); i++) {
-        const json_t *j = json_at(jobs, i);
-        const char *concl = json_get_str(j, "conclusion"), *st = json_get_str(j, "status");
-        char *icon;
-        tui_tc_t tcol;
-        if (gh_in(concl, GH_OK)) icon = tc_status_icon(TC_ST_SUCCESS, -1), tcol = TUI_TC_SUCCESS;
-        else if (gh_in(concl, GH_FAIL)) icon = tc_status_icon(TC_ST_ERROR, -1), tcol = TUI_TC_ERROR;
-        else if (str_eq(st, "in_progress")) icon = tc_status_icon(TC_ST_RUNNING, -1), tcol = TUI_TC_WARNING;
-        else if (gh_in(st, GH_PENDING)) icon = tc_status_icon(TC_ST_PENDING, -1), tcol = TUI_TC_MUTED;
-        /* an unrecognized state (e.g. a finished job with a new conclusion) claims neither queued nor settled */
-        else icon = tc_styled_sym("status.shadowed", TUI_TC_MUTED), tcol = TUI_TC_MUTED;
-        char *prefix = xasprintf("%s ", icon);
-        free(icon);
-        char *dur = NULL;
-        if (json_get(j, "durationSeconds")) {
-            char *d = xasprintf("%llds", (long long)json_get_int(j, "durationSeconds", 0));
-            dur = tc_fg(tcol, d);
-            free(d);
-        }
-        int reserved = tui_visible_width(prefix) + (dur ? 1 + tui_visible_width(dur) : 0);
-        int nw = MAX(8, width - reserved);
-        char *nm = gh_disp(json_get_str(j, "name"));
-        char *tr = tui_truncate_to_width(nm, nw, NULL);
-        char *name = tc_fg(tcol, tr);
-        sb_t l = SB_INIT;
-        sb_append(&l, prefix);
-        sb_append(&l, name);
-        if (dur) {
-            int pad = MAX(1, width - tui_visible_width(sb_cstr(&l)) - tui_visible_width(dur));
-            for (int k = 0; k < pad; k++) sb_putc(&l, ' ');
-            sb_append(&l, dur);
-        }
-        strvec_push_own(out, sb_detach(&l));
-        free(name);
-        free(tr);
-        free(nm);
-        free(prefix);
-        free(dur);
-        /* steps: every one when expanded, else one progress row (the first one carries the expand hint) */
-        const json_t *steps = json_get_arr(j, "steps");
-        if (expanded) {
-            for (size_t k = 0; k < json_len(steps); k++) strvec_push_own(out, gh_step_line(json_at(steps, k), width));
-        } else if (json_len(steps)) {
-            strvec_push_own(out, gh_step_progress_line(steps, width, !hint_shown));
-            hint_shown = true;
-        }
-    }
-}
-
-static void gh_failed_logs(const json_t *logs, int width, bool expanded, strvec_t *out) {
-    for (size_t i = 0; i < json_len(logs); i++) {
-        const json_t *e = json_at(logs, i);
+/* termFailedLog + failedLogLines */
+static void gh_failed_logs(const json_t *logs, int inner, bool expanded, strvec_t *out) {
+    char *glyph = tc_styled_sym("status.error", TUI_TC_ERROR);
+    json_t *e;
+    json_arr_foreach(logs, i, e) {
         const char *wf = json_get_str(e, "workflowName");
-        int64_t rid = json_get_int(e, "runId", 0);
-        char *ctx = wf ? xasprintf("%s  #%lld", wf, (long long)rid) : xasprintf("run #%lld", (long long)rid);
-        char *mctx = tc_fg(TUI_TC_MUTED, ctx);
-        char *jn = tc_replace_tabs(json_get_str(e, "jobName") ? json_get_str(e, "jobName") : "");
-        char *eic = tc_status_icon(TC_ST_ERROR, -1), *ejn = tc_fg(TUI_TC_ERROR, jn);
-        strvec_push_own(out, xasprintf("%s %s  %s", eic, ejn, mctx));
-        free(ejn);
-        free(eic);
-        free(jn);
-        free(mctx);
-        free(ctx);
+        char *rid = gh_arg(json_get(e, "runId"));
+        char *ctx;
+        if (wf && *wf) {
+            char *w0 = tc_clean_text(wf);
+            ctx = xasprintf("%s  #%s", w0, rid ? rid : "undefined");
+            free(w0);
+        } else ctx = xasprintf("run #%s", rid ? rid : "undefined");
+        char *jn = tc_clean_text(json_get_str(e, "jobName") ? json_get_str(e, "jobName") : "");
+        char *ej = tc_fg(TUI_TC_ERROR, jn), *mc = tc_fg(TUI_TC_MUTED, ctx);
+        char *row = xasprintf("%s %s  %s", glyph, ej, mc);
+        strvec_push_own(out, gh_trunc(row, inner));
+        free(row), free(mc), free(ej), free(jn), free(ctx), free(rid);
         const char *tail = json_get_str(e, "tail");
         if (!json_get_bool(e, "available", false) || !tail || !*tail) {
             const char *reason = json_get_str(e, "unavailableReason");
             char *rs = reason ? tc_sanitize_line(reason) : NULL;
             char *msg = rs && *rs ? xasprintf("  log tail unavailable: %s", rs) : xstrdup("  log tail unavailable");
-            char *tr = tui_truncate_to_width(msg, MAX(8, width), NULL);
+            char *tr = gh_trunc(msg, MAX(8, inner));
             strvec_push_own(out, tc_fg(TUI_TC_DIM, tr));
-            free(tr);
-            free(msg);
-            free(rs);
+            free(tr), free(msg), free(rs);
             continue;
         }
-        char *tt = tc_replace_tabs(tail);
+        char *tt = tc_clean_text(tail);
         strvec_t all = {0}, lines = {0};
         tc_split_lines(tt, &all);
         for (size_t k = 0; k < all.n; k++)
             if (*all.v[k]) strvec_push(&lines, all.v[k]);
-        size_t lim = expanded ? lines.n : MIN((size_t)3, lines.n);
-        for (size_t k = lines.n - lim; k < lines.n; k++) {
-            char *tr = tui_truncate_to_width(lines.v[k], MAX(8, width - 2), NULL);
+        size_t shown = expanded ? lines.n : MIN((size_t)10, lines.n);
+        for (size_t k = lines.n - shown; k < lines.n; k++) {
+            char *tr = gh_trunc(lines.v[k], MAX(8, inner - 2));
             char *l = xasprintf("  %s", tr);
             strvec_push_own(out, tc_fg(TUI_TC_DIM, l));
-            free(l);
-            free(tr);
+            free(l), free(tr);
         }
-        if (!expanded && lines.n > lim) {
-            char *hint = tc_expand_hint();
-            char *l = xasprintf("  \xe2\x80\xa6 %zu more log lines %s", lines.n - lim, hint);
-            strvec_push_own(out, tc_fg(TUI_TC_DIM, l));
-            free(l);
-            free(hint);
+        if (lines.n > shown) {
+            char *m0 = xasprintf("\xe2\x80\xa6 %zu more log lines ", lines.n - shown);
+            char *m = tc_fg(TUI_TC_DIM, m0), *h = tc_expand_hint();
+            strvec_push_own(out, xasprintf("  %s%s", m, h));
+            free(h), free(m), free(m0);
         }
         strvec_free(&all);
         strvec_free(&lines);
         free(tt);
     }
-}
-
-static void gh_watch_result(const tc_call_t *c, const json_t *w, int width, strvec_t *out) {
-    char *wh = gh_watch_header(w);
-    const char *meta[1] = {wh};
-    bool err = c->is_error, part = c->partial;
-    char *ov = !part && !err ? tc_styled_sym("tool.gh", TUI_TC_ACCENT) : NULL;
-    tc_status_line_t sl = {.icon = part ? (c->spinner >= 0 ? TC_ST_RUNNING : TC_ST_PENDING) : TC_ST_ERROR, .icon_override = ov,
-                           .spinner = part ? c->spinner : -1, .title = "GitHub Run Watch",
-                           .title_slot = part ? -1 : err ? TUI_TC_ERROR : TUI_TC_ACCENT, .meta = meta, .nmeta = 1};
-    char *header = tc_status_line(&sl);
-    int iw = tc_block_content_width(width, -1, -1);
-    tc_section_t secs[2];
-    memset(secs, 0, sizeof secs);
-    size_t ns = 0;
-    strvec_t main = {0};
-    const char *note = json_get_str(w, "note");
-    if (note) {
-        char *n = tc_replace_tabs(note);
-        strvec_push_own(&main, tc_fg(TUI_TC_DIM, n));
-        free(n);
-    }
-    if (str_eq(json_get_str(w, "mode"), "run") && json_get_obj(w, "run")) {
-        gh_run_block(json_get_obj(w, "run"), iw, c->expanded, &main);
-    } else if (str_eq(json_get_str(w, "mode"), "commit")) {
-        const json_t *runs = json_get_arr(w, "runs");
-        if (!json_len(runs)) strvec_push_own(&main, tc_fg(TUI_TC_DIM, "waiting for workflow runs..."));
-        for (size_t i = 0; i < json_len(runs); i++) {
-            if (i) strvec_push(&main, "");
-            gh_run_block(json_at(runs, i), iw, c->expanded, &main);
-        }
-    }
-    if (main.n) secs[ns++].lines = main;
-    strvec_t failed = {0};
-    gh_failed_logs(json_get_arr(w, "failedLogs"), iw, c->expanded, &failed);
-    if (failed.n) {
-        secs[ns].label = "failed logs";
-        secs[ns++].lines = failed;
-    }
-    tc_block_t blk = {.header = header, .state = part ? TC_STATE_RUNNING : err ? TC_STATE_ERROR : TC_STATE_SUCCESS, .sections = secs,
-                      .nsections = ns, .width = width, .no_bg = true, .pad_left = -1, .pad_right = -1,
-                      .border_slot = err ? TUI_TC_ERROR : TUI_TC_BORDER_MUTED};
-    tc_output_block(&blk, out);
-    strvec_free(&main);
-    strvec_free(&failed);
-    free(header);
-    free(ov);
-    free(wh);
+    free(glyph);
 }
 
 void tc_github(const tc_call_t *c, int width, strvec_t *out) {
     char *op = json_get_str(c->args, "op") ? str_trim(json_get_str(c->args, "op")) : NULL;
-    if (op && !*op) {
-        free(op);
-        op = NULL;
-    }
+    char *title = gh_title(op);
+    bool watch_call = str_eq(op, "run_watch");
     const json_t *watch = c->has_result ? json_get_obj(c->details, "watch") : NULL;
-    if (watch) {
-        gh_watch_result(c, watch, width, out);
-        free(op);
-        return;
-    }
-    if (!c->has_result && str_eq(op, "run_watch")) {
-        /* renderWatchCall */
-        char *icon = tc_status_icon(c->spinner >= 0 ? TC_ST_RUNNING : TC_ST_PENDING, c->spinner);
-        char *run = json_get_str(c->args, "run") ? str_trim(json_get_str(c->args, "run")) : xstrdup("");
-        char *br = json_get_str(c->args, "branch") ? str_trim(json_get_str(c->args, "branch")) : xstrdup("");
-        char *meta;
-        if (*run) {
-            char *m = xasprintf("#%s", run);
-            meta = tc_fg(TUI_TC_MUTED, m);
-            free(m);
-        } else if (*br) {
-            meta = tc_fg(TUI_TC_TEXT, br);
-        } else {
-            meta = tc_fg(TUI_TC_MUTED, "current HEAD");
-        }
-        char *title = tc_fg(TUI_TC_ACCENT, "GitHub Run Watch");
-        char *wait = tc_fg(TUI_TC_DIM, "waiting for workflow data...");
-        char *all = xasprintf("%s %s  %s\n%s", icon, title, meta, wait);
-        tc_push_wrapped(out, all, width);
-        free(all);
-        free(wait);
-        free(title);
-        free(meta);
-        free(br);
-        free(run);
-        free(icon);
-        free(op);
-        return;
-    }
-    strvec_t meta = {0};
-    gh_meta(c->args, op, &meta);
-    const char *title = gh_title(op);
+    bool running = c->partial;
+    bool failed = c->has_result && c->is_error;
+    char *ttl = tc_fg(failed && !running ? TUI_TC_ERROR : TUI_TC_ACCENT, title);
     if (!c->has_result) {
-        tc_status_line_t sl = {.icon = c->spinner >= 0 ? TC_ST_RUNNING : TC_ST_PENDING, .spinner = c->spinner, .title = title,
-                               .title_slot = -1, .meta = (const char *const *)meta.v, .nmeta = meta.n};
-        char *h = tc_status_line(&sl);
-        tc_push_wrapped(out, h, width);
-        free(h);
-        strvec_free(&meta);
+        char *subject = gh_subject(c->args, watch_call);
+        char *glyph = c->spinner >= 0 ? xstrdup(tc_spinner_frame(c->spinner)) : tc_styled_sym("status.pending", TUI_TC_MUTED);
+        sb_t h = SB_INIT;
+        sb_appendf(&h, "%s %s", glyph, ttl);
+        if (subject) {
+            char *rs = tc_replace_tabs(subject);
+            if (watch_call) {
+                bool branch = !gh_arg(json_get(c->args, "run")) && json_get_str(c->args, "branch") && *json_get_str(c->args, "branch");
+                char *m = branch ? xstrdup(rs) : tc_fg(TUI_TC_MUTED, subject);
+                sb_appendf(&h, "  %s", m);
+                free(m);
+            } else {
+                char *t = tui_truncate_to_width(rs, 80, NULL);
+                char *d = tc_fg(TUI_TC_DIM, t);
+                sb_appendf(&h, " %s", d);
+                free(d);
+                free(t);
+            }
+            free(rs);
+        }
+        tc_push_wrapped(out, sb_cstr(&h), width);
+        if (watch_call) {
+            char *w = tc_fg(TUI_TC_DIM, "waiting for workflow data...");
+            tc_push_wrapped(out, w, width);
+            free(w);
+        }
+        sb_free(&h);
+        free(glyph);
+        free(subject);
+        free(ttl);
+        free(title);
         free(op);
         return;
     }
-    sb_t tb = SB_INIT;
-    json_t *blk;
-    json_arr_foreach(c->content, i, blk) {
-        const char *t = str_eq(json_get_str(blk, "type"), "text") ? json_get_str(blk, "text") : NULL;
-        if (!t || !*t) continue;
-        if (tb.len) sb_putc(&tb, '\n');
-        sb_append(&tb, t);
-    }
-    bool err = c->is_error, success = !err && tb.len;
-    char *ov = success ? tc_styled_sym("tool.gh", TUI_TC_ACCENT) : NULL;
-    tc_status_line_t sl = {.icon = err ? TC_ST_ERROR : TC_ST_WARNING, .icon_override = ov, .spinner = -1, .title = title,
-                           .title_slot = err ? TUI_TC_ERROR : TUI_TC_ACCENT, .meta = (const char *const *)meta.v, .nmeta = meta.n};
-    char *header = tc_status_line(&sl);
-    if (!tb.len) {
-        char *d = tc_fg(TUI_TC_DIM, err ? "request failed" : "no output");
-        char *all = xasprintf("%s\n%s", header, d);
-        tc_push_wrapped(out, all, width);
-        free(all);
-        free(d);
-    } else {
-        char *txt = tc_replace_tabs(sb_cstr(&tb));
-        strvec_t all = {0};
-        tc_split_lines(txt, &all);
-        size_t s = 0, e = all.n;
-        while (s < e && strspn(all.v[s], " \t") == strlen(all.v[s])) s++;
-        while (e > s && strspn(all.v[e - 1], " \t") == strlen(all.v[e - 1])) e--;
-        if (e - s <= 1 && !err) {
-            if (e > s) {
-                char *b = tc_fg(TUI_TC_TOOL_OUTPUT, all.v[s]);
-                char *j = xasprintf("%s\n%s", header, b);
-                tc_push_wrapped(out, j, width);
-                free(j);
-                free(b);
-            } else tc_push_wrapped(out, header, width);
+    int inner = MAX(0, width - 4);
+    char *subject = NULL;
+    bool warn = false;
+    strvec_t lines = {0};
+    char *empty = NULL;
+    if (watch) {
+        /* watchView: the subject always reads `watching …` */
+        const char *repo = json_get_str(watch, "repo") ? json_get_str(watch, "repo") : "";
+        if (str_eq(json_get_str(watch, "mode"), "commit")) {
+            const char *sha = json_get_str(watch, "headSha") ? json_get_str(watch, "headSha") : "";
+            subject = xasprintf("watching %.12s on %s", sha, repo);
         } else {
-            int lw = tc_block_content_width(width, -1, -1);
-            size_t n = e - s, lim = c->expanded ? n : MIN(n, (size_t)10);
-            tc_section_t sec = {0};
-            for (size_t i = s; i < s + lim; i++) {
-                char *col = tc_fg(err ? TUI_TC_ERROR : TUI_TC_TOOL_OUTPUT, all.v[i]);
-                strvec_push_own(&sec.lines, tui_truncate_to_width(col, lw, NULL));
-                free(col);
-            }
-            if (!c->expanded && n > lim) {
-                char *mi = tc_more_items((int64_t)(n - lim), "line");
-                char *hint = tc_expand_hint();
-                char *hp = tui_strip_ansi(hint);
-                char *m = xasprintf("%s %s", mi, hp);
-                strvec_push_own(&sec.lines, tc_fg(TUI_TC_DIM, m));
-                free(m);
-                free(hp);
-                free(hint);
-                free(mi);
-            }
-            tc_block_t blk2 = {.header = header, .state = err ? TC_STATE_ERROR : TC_STATE_SUCCESS, .sections = &sec,
-                               .nsections = sec.lines.n ? 1 : 0, .width = width, .no_bg = true, .pad_left = -1, .pad_right = -1,
-                               .border_slot = err ? TUI_TC_ERROR : TUI_TC_BORDER_MUTED};
-            tc_output_block(&blk2, out);
-            strvec_free(&sec.lines);
+            char *id = gh_arg(json_get(json_get_obj(watch, "run"), "id"));
+            subject = xasprintf("watching run #%s on %s", id ? id : "?", repo);
+            free(id);
         }
-        strvec_free(&all);
-        free(txt);
+    } else {
+        subject = gh_subject(c->args, false);
+        sb_t tb = SB_INIT;
+        const json_t *blk;
+        bool any = false;
+        json_arr_foreach(c->content, i, blk) if (str_eq(json_get_str(blk, "type"), "text") && json_get_str(blk, "text")) {
+            if (any) sb_putc(&tb, '\n');
+            sb_append(&tb, json_get_str(blk, "text"));
+            any = true;
+        }
+        char *trimmed = str_trim(sb_cstr(&tb));
+        if (*trimmed) {
+            /* outputLines: no leading or trailing blank lines */
+            strvec_t all = {0};
+            tc_split_lines(sb_cstr(&tb), &all);
+            size_t s = 0, e = all.n;
+            while (s < e && gh_blank(all.v[s])) s++;
+            while (e > s && gh_blank(all.v[e - 1])) e--;
+            for (size_t i = s; i < e; i++) strvec_push(&lines, all.v[i]);
+            strvec_free(&all);
+        } else if (failed) empty = xstrdup("request failed");
+        else {
+            empty = xstrdup("no output");
+            warn = true;
+        }
+        free(trimmed);
+        sb_free(&tb);
     }
-    sb_free(&tb);
-    free(header);
-    free(ov);
-    strvec_free(&meta);
+    char *glyph;
+    if (running && watch && c->spinner >= 0) glyph = xstrdup(tc_spinner_frame(c->spinner));
+    else if (failed) glyph = tc_styled_sym("status.error", TUI_TC_ERROR);
+    else if (warn) glyph = tc_styled_sym("status.warning", TUI_TC_WARNING);
+    else glyph = tc_styled_sym("tool.gh", TUI_TC_ACCENT);
+    sb_t hb = SB_INIT;
+    sb_appendf(&hb, "%s %s", glyph, ttl);
+    if (subject) {
+        char *rs = tc_replace_tabs(subject);
+        char *d = tc_fg(TUI_TC_DIM, rs);
+        sb_appendf(&hb, " %s", d);
+        free(d);
+        free(rs);
+    }
+    int border = failed ? TUI_TC_ERROR : TUI_TC_BORDER_MUTED;
+    tc_section_t secs[2];
+    memset(secs, 0, sizeof secs);
+    size_t ns = 0;
+    if (watch) {
+        const json_t *runs = json_get_arr(watch, "runs");
+        json_t *one = NULL;
+        if (!str_eq(json_get_str(watch, "mode"), "commit")) {
+            one = json_arr();
+            if (json_get_obj(watch, "run")) json_push(one, json_clone(json_get_obj(watch, "run")));
+            runs = one;
+        }
+        json_t *run;
+        json_arr_foreach(runs, i, run) {
+            char *id = gh_arg(json_get(run, "id"));
+            const char *wf = json_get_str(run, "workflowName");
+            char *name0 = wf ? xstrdup(wf) : xasprintf("Run %s", id ? id : "undefined");
+            char *name = tc_replace_tabs(name0);
+            char *an = tc_fg(TUI_TC_ACCENT, name);
+            char *hid = xasprintf("#%s", id ? id : "undefined");
+            char *mid = tc_fg(TUI_TC_MUTED, hid);
+            char *row = xasprintf("%s  %s", an, mid);
+            strvec_push_own(&secs[0].lines, gh_trunc(row, inner));
+            free(row), free(mid), free(hid), free(an), free(name), free(name0), free(id);
+            json_t *job;
+            json_arr_foreach(json_get_arr(run, "jobs"), k, job) gh_job_lines(job, inner, c->expanded, &secs[0].lines);
+        }
+        json_free(one);
+        ns = 1;
+        if (json_len(json_get_arr(watch, "failedLogs"))) {
+            secs[1].label = "failed logs";
+            gh_failed_logs(json_get_arr(watch, "failedLogs"), inner, c->expanded, &secs[1].lines);
+            ns = 2;
+        }
+    } else if (lines.n <= 1 && !subject) {
+        tc_push_wrapped(out, sb_cstr(&hb), width);
+        char *row;
+        if (lines.n) {
+            char *r = tc_replace_tabs(lines.v[0]);
+            row = tc_fg(TUI_TC_MUTED, r);
+            free(r);
+        } else row = tc_fg(TUI_TC_DIM, empty ? empty : "");
+        tc_push_wrapped(out, row, width);
+        free(row);
+        goto done;
+    } else {
+        size_t hidden = c->expanded ? 0 : lines.n > 10 ? lines.n - 10 : 0;
+        for (size_t i = 0; i < lines.n - hidden; i++) {
+            char *r = tc_replace_tabs(lines.v[i]);
+            char *col = tc_fg(failed ? TUI_TC_ERROR : TUI_TC_MUTED, r);
+            strvec_push_own(&secs[0].lines, gh_trunc(col, inner));
+            free(col);
+            free(r);
+        }
+        if (hidden) {
+            char *m0 = xasprintf("\xe2\x80\xa6 %zu more lines ", hidden);
+            char *m = tc_fg(TUI_TC_DIM, m0), *h = tc_expand_hint();
+            strvec_push_own(&secs[0].lines, xasprintf("%s%s", m, h));
+            free(h), free(m), free(m0);
+        }
+        if (!secs[0].lines.n) strvec_push_own(&secs[0].lines, tc_fg(TUI_TC_DIM, empty ? empty : ""));
+        ns = 1;
+    }
+    {
+        tc_block_t blk = {.header = sb_cstr(&hb), .state = failed ? TC_STATE_ERROR : TC_STATE_SUCCESS, .sections = secs,
+                          .nsections = ns, .width = width, .no_bg = true, .pad_left = -1, .pad_right = -1, .border_slot = border};
+        tc_output_block(&blk, out);
+    }
+done:
+    for (size_t i = 0; i < 2; i++) strvec_free(&secs[i].lines);
+    sb_free(&hb);
+    free(glyph);
+    free(empty);
+    strvec_free(&lines);
+    free(subject);
+    free(ttl);
+    free(title);
     free(op);
 }
 

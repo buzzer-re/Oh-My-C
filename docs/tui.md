@@ -240,7 +240,8 @@ shapes: `box`, `band` (default), `claude`, `pi`, `borderless`, `rule`, `field`, 
 
 ### Markdown and highlighting
 
-- `markdown.c` renders a marked-style block lexer with omp's per-token spacing: headings, lists with
+- `markdown.c` renders a marked-style block lexer with omp 19.4's block spacing (one blank row between blocks, none
+  before a list that interrupts a paragraph; blank source lines add none of their own): headings, lists with
   hanging wraps, task lists, `▏` quotes, sharp tables with row rules, code fences, OSC 8 links,
   entities and glyph-preset rules. Unclosed fences render to the end, so streaming is safe. Nesting
   depth is capped. While a reply streams, a trailing lone `-` line that would underline a paragraph

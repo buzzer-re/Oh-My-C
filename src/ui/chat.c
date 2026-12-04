@@ -1277,10 +1277,10 @@ static void render_ttsr(msgview_t *v, int width, strvec_t *o) {
     char *header;
     if (rules.n <= 1) {
         char *b = tui_bold(rules.n ? rules.v[0] : "");
-        header = xasprintf("%s Injecting rule: %s  %s", tui_sym("icon.warning"), b, tui_sym("icon.rewind"));
+        header = xasprintf("%s Injecting rule: %s  %s", tui_sym("status.warning"), b, tui_sym("icon.rewind"));
         free(b);
     } else {
-        header = xasprintf("%s Injecting %zu rules:  %s", tui_sym("icon.warning"), rules.n, tui_sym("icon.rewind"));
+        header = xasprintf("%s Injecting %zu rules:  %s", tui_sym("status.warning"), rules.n, tui_sym("icon.rewind"));
     }
     strvec_t body = {0};
     int cw = MAX(1, width - 2);
@@ -1338,7 +1338,7 @@ static void notice_box(const strvec_t *body, int width, strvec_t *o) {
 static void render_todo_reminder(msgview_t *v, int width, strvec_t *o) {
     json_t *todos = json_get_arr(v->msg, "todos"), *t;
     size_t n = json_len(todos);
-    char *header = xasprintf("%s %zu incomplete %s - reminder %lld/%lld", tui_sym("icon.warning"), n, n == 1 ? "todo" : "todos",
+    char *header = xasprintf("%s %zu incomplete %s - reminder %lld/%lld", tui_sym("status.warning"), n, n == 1 ? "todo" : "todos",
                              (long long)json_get_int(v->msg, "attempt", 0), (long long)json_get_int(v->msg, "maxAttempts", 0));
     strvec_t body = {0};
     int cw = MAX(1, width - 2);

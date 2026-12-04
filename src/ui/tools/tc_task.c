@@ -587,6 +587,13 @@ static char *hidden_progress_line(const json_t **v, size_t n) {
     return r;
 }
 
+/* Identity slots go to agents in the order the expanded card lists them, hidden rows included: omp paints the
+ * card's agents before the collapsed cut, so an agent folded into `… N more agents` still takes its slot first */
+static void claim_colors(const json_t **v, size_t n) {
+    for (size_t i = 0; i < n; i++)
+        if (json_get_str(v[i], "id")) (void)tui_agent_color(tui_theme(), json_get_str(v[i], "id"));
+}
+
 static void task_call(const tc_call_t *c, int width, strvec_t *out) {
     const json_t *a = c->args;
     char *ov = tc_styled_sym("tool.task", TUI_TC_ACCENT);
@@ -755,12 +762,14 @@ void tc_task(const tc_call_t *c, int width, strvec_t *out) {
     const json_t **ord = xcalloc(MAX(nprog, nres) + 1, sizeof *ord);
     if (nprog && !nres) {
         size_t n = order_progress(progress, ord);
+        claim_colors(ord, n);
         size_t start = c->expanded || n <= 4 ? 0 : n - 4;
         if (start) strvec_push_own(&lines, hidden_progress_line(ord, start));
         for (size_t i = start; i < n; i++) agent_progress(ord[i], c->expanded, cw, c->spinner, c->frozen, now, &lines);
     } else if (nres) {
         for (size_t i = 0; i < nres; i++) ord[i] = json_at(results, i);
         xqsort(ord, nres, sizeof *ord, cmp_dur);
+        claim_colors(ord, nres);
         bool *pick = xcalloc(nres, sizeof(bool));
         size_t picked = 0;
         if (c->expanded || nres <= 4) {
@@ -784,13 +793,17 @@ void tc_task(const tc_call_t *c, int width, strvec_t *out) {
             free(mi);
         }
         free(pick);
-        /* async spawns of a mixed call keep their progress rows */
-        json_t *p;
-        json_arr_foreach(progress, i, p) {
+        /* async spawns of a mixed call keep their progress rows, in display order */
+        const json_t **live = xcalloc(nprog + 1, sizeof *live);
+        size_t nl = order_progress(progress, live), kept = 0;
+        for (size_t i = 0; i < nl; i++) {
             bool in = false;
-            json_arr_foreach(results, k, r) in |= str_eq(json_get_str(r, "id"), json_get_str(p, "id"));
-            if (!in) agent_progress(p, c->expanded, cw, c->spinner, c->frozen, now, &lines);
+            json_arr_foreach(results, k, r) in |= str_eq(json_get_str(r, "id"), json_get_str(live[i], "id"));
+            if (!in) live[kept++] = live[i];
         }
+        claim_colors(live, kept);
+        for (size_t i = 0; i < kept; i++) agent_progress(live[i], c->expanded, cw, c->spinner, c->frozen, now, &lines);
+        free(live);
         strvec_t parts = {0};
         char buf[64];
         if (aborted) snprintf(buf, sizeof buf, "%lld aborted", (long long)aborted), strvec_push_own(&parts, tc_fg(TUI_TC_ERROR, buf));

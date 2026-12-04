@@ -1,6 +1,8 @@
 /* tc_files.c - read (grouped), write and edit cards (port of omp chat/read-tool-group.ts,
  * tools/write.ts, tools/edit.ts and chrome/diff.ts). */
 #include "ui/tools/tc.h"
+
+#include "core/fs.h"
 #include "tui/components.h"
 #include "tools/readsel.h"
 #include "tools/outsink.h"
@@ -175,13 +177,16 @@ static int64_t line_no_at(const json_t *nums, size_t i) {
     return v->is_int ? v->u.num.i : (int64_t)v->u.num.d;
 }
 
-/* readResultIsMarkdown: Markdown content, unless the call reads `raw` (arg or a `:raw` selector chunk) */
+/* isMarkdown: Markdown content, unless the call reads `raw` (the arg, or a `:raw` chunk of a filesystem path's selector;
+ * splitTarget keeps an internal URL's selector inside its path, so `skill://x:raw` still draws as Markdown) */
 static bool read_result_is_markdown(const tc_call_t *c, const char *raw) {
     if (!str_eq(json_get_str(c->details, "contentType"), "text/markdown") || json_get_bool(c->args, "raw", false)) return false;
-    const char *sel = strstr(raw, "://");
-    sel = sel ? strchr(sel + 3, ':') : NULL;
+    char *path = NULL, *sel = NULL;
+    split_path_sel(raw, &path, &sel);
+    free(path);
     if (!sel) return true;
-    strvec_t chunks = str_split(sel + 1, ":");
+    strvec_t chunks = str_split(sel, ":");
+    free(sel);
     bool rawsel = false;
     for (size_t i = 0; i < chunks.n; i++)
         if (!strcasecmp(chunks.v[i], "raw")) rawsel = true;
@@ -310,11 +315,9 @@ static bool read_full_card(const tc_call_t *c, int width, strvec_t *out) {
         sb_t vis = SB_INIT;
         for (size_t i = 0; i < maxl; i++) sb_appendf(&vis, "%s%s", i ? "\n" : "", rows.v[i]);
         strvec_t hl = {0};
-        /* splitReadRenderPath: an internal URL's language comes from its path with the `:sel` peeled */
-        const char *sep = strstr(path, "://");
-        char *lp = sep ? xstrndup(sep + 3, strcspn(sep + 3, ":")) : xstrdup(path);
-        tc_highlight(sb_cstr(&vis), tc_lang_from_path(lp), &hl);
-        free(lp);
+        /* languageFromPath(splitTarget(raw).path): an internal URL keeps its `:sel` inside the path, so
+         * `skill://x/run.py:2-3` has no language (the extension reads `py:2-3`) */
+        tc_highlight(sb_cstr(&vis), tc_lang_from_path(path), &hl);
         const json_t *nums = json_get_arr(dc, "lineNumbers");
         int64_t start = dc ? json_get_int(dc, "startLine", 0) : 0;
         int64_t maxv = 0;
@@ -1018,13 +1021,24 @@ static char *mid_trunc(const char *s, int maxw) {
     return r;
 }
 
-static char *edit_header(int width, const char *title, tc_status_t icon, const char *icon_override, const char *raw_path,
-                         const char *rename, const char *suffix) {
+/* displayPath: an absolute path inside the working directory reads relative to it, anything else home-shortened */
+static char *edit_display_path(const char *p, const char *cwd) {
+    if (p && cwd && *cwd && path_is_absolute(p)) {
+        char *rel = path_relative(cwd, p);
+        bool inside = rel && *rel && strncmp(rel, "..", 2) && !path_is_absolute(rel);
+        if (inside) return rel;
+        free(rel);
+    }
+    return tc_shorten_path(p ? p : "");
+}
+
+static char *edit_header(int width, const char *cwd, const char *title, tc_status_t icon, const char *icon_override,
+                         const char *raw_path, const char *rename, const char *suffix) {
     const char *lang = tc_lang_from_path(raw_path);
     char *ic = tc_fg(TUI_TC_MUTED, tc_lang_icon(lang ? lang : "text"));
     char *res = NULL;
-    /* build; on overflow rebuild with the path middle-truncated to fit (renderEditHeader) */
-    char *shown = tc_shorten_path(raw_path);
+    /* build; on overflow rebuild with the path middle-truncated to fit (renderEditHeader, headPath) */
+    char *shown = edit_display_path(raw_path, cwd);
     char *tabs = tc_replace_tabs(shown);
     int budget = MAX(0, width - 4 - 1 - 2);
     int pathw = tui_visible_width(tabs);
@@ -1043,7 +1057,7 @@ static char *edit_header(int width, const char *title, tc_status_t icon, const c
         sb_putc(&d, ' ');
         tc_fg_sb(&d, *raw_path ? TUI_TC_ACCENT : TUI_TC_TOOL_OUTPUT, pd);
         if (rename) {
-            char *rs = tc_shorten_path(rename);
+            char *rs = edit_display_path(rename, cwd);
             char *rt = mid_trunc(rs, cap);
             sb_putc(&d, ' ');
             tc_fg_sb(&d, TUI_TC_DIM, "\xe2\x86\x92");
@@ -1180,7 +1194,7 @@ void tc_edit(const tc_call_t *c, int width, strvec_t *out) {
     if (c->has_result && !c->partial && !c->is_error && !diff && (str_eq(op, "delete") || rename)) {
         bool del = str_eq(op, "delete");
         char *ov = tc_styled_sym(del ? "tool.delete" : "tool.move", TUI_TC_ACCENT);
-        char *h = edit_header(width, del ? "Delete" : "Move", TC_ST_NONE, ov, raw_path, rename, NULL);
+        char *h = edit_header(width, c->cwd, del ? "Delete" : "Move", TC_ST_NONE, ov, raw_path, rename, NULL);
         tc_push_wrapped(out, h, width);
         free(h);
         free(ov);
@@ -1191,7 +1205,7 @@ void tc_edit(const tc_call_t *c, int width, strvec_t *out) {
         /* pending call: only a live spinner fills the icon slot (a pending hourglass after it stops would read
          * as a step backwards while the edit executes); no body (omc has no streamed diff preview) */
         char *sp = c->spinner >= 0 ? xstrdup(tc_spinner_frame(c->spinner)) : NULL;
-        char *h = edit_header(width, title, TC_ST_NONE, sp, raw_path, rename, NULL);
+        char *h = edit_header(width, c->cwd, title, TC_ST_NONE, sp, raw_path, rename, NULL);
         free(sp);
         tc_block_t blk = {.header = h, .state = TC_STATE_PENDING, .width = width, .pad_left = 0, .pad_right = -1,
                           .border_slot = TUI_TC_BORDER_MUTED};
@@ -1202,7 +1216,7 @@ void tc_edit(const tc_call_t *c, int width, strvec_t *out) {
     }
     char *suffix = diff ? stats_suffix(diff) : xstrdup("");
     char *ov = !c->is_error && !c->partial ? tc_styled_sym("tool.edit", TUI_TC_ACCENT) : NULL;
-    char *header = edit_header(width, title, c->is_error ? TC_ST_ERROR : TC_ST_SUCCESS, ov, raw_path, rename, suffix);
+    char *header = edit_header(width, c->cwd, title, c->is_error ? TC_ST_ERROR : TC_ST_SUCCESS, ov, raw_path, rename, suffix);
     int inner = MAX(1, width - 2);
     strvec_t body = {0};
     if (c->is_error) {
@@ -1256,7 +1270,7 @@ void tc_edit(const tc_call_t *c, int width, strvec_t *out) {
         strvec_free(&rd);
         free(shown);
     } else if (d && !str_eq(op, "delete") && !str_eq(op, "create") && !rename) {
-        char *p = tc_shorten_path(detail_path ? detail_path : raw_path);
+        char *p = edit_display_path(detail_path ? detail_path : raw_path, c->cwd);
         char *t = *p ? xasprintf("No changes were made to %s.", p) : xstrdup("No changes were made.");
         strvec_push_own(&body, tc_fg(TUI_TC_DIM, t));
         free(t);

@@ -2,7 +2,8 @@
  *
  * Fixtures under tests/fixtures/dump/ come from omp 18.14.2 run against the scripted mock
  * (tests/tui/compare.sh): session.jsonl is omp's session file, anon.jsonl its `/dump anon` member,
- * transcript.md the transcript part of its `/dump all` session.md.
+ * transcript.md the transcript part of its `/dump all` session.md. (v19.4.0 changed neither the dump format nor
+ * the anonymizer beyond a new id field, so they stand.)
  *
  * Tool mode (manual comparison against omp): test_dump anon|transcript|history <session.jsonl> */
 #include "session/anon.h"

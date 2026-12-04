@@ -43,6 +43,8 @@ typedef struct {
     /* shell_run only: the command ended in another directory than it started in, or with `set -e` on (the next command
      * starts in its own cwd with `set -e` off) */
     bool moved_cwd, errexit;
+    /* shell_run only: the command ended the session shell itself (`exit`, or a `set -e` failure) */
+    bool exited;
 } proc_result_t;
 
 int proc_run(const char *const *argv, const proc_opts_t *opts, proc_result_t *res);

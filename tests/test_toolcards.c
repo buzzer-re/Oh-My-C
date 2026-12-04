@@ -204,11 +204,19 @@ static void run_spec(const char *name) {
                        .cwd = "/work", .term_rows = 80};
         strvec_t out = {0};
         tc_render(&c, 120, &out);
-        char *anchor = out.n ? stripped_trim(out.v[0]) : xstrdup("");
+        /* the card's first non-blank row locates it (an inline eval result starts with a blank row) */
+        size_t lead = 0;
+        char *anchor = xstrdup("");
+        while (lead < out.n) {
+            free(anchor);
+            anchor = stripped_trim(out.v[lead]);
+            if (*anchor) break;
+            lead++;
+        }
         size_t start = SIZE_MAX;
-        for (size_t k = pos; k < f.raw.n && start == SIZE_MAX; k++) {
+        for (size_t k = pos + lead; k < f.raw.n && start == SIZE_MAX; k++) {
             char *p = stripped_trim(f.raw.v[k]);
-            if (*anchor && !strcmp(p, anchor)) start = k;
+            if (*anchor && !strcmp(p, anchor)) start = k - lead;
             free(p);
         }
         CHECK(start != SIZE_MAX, "%s: card %zu '%s' not found in fixture", name, i, anchor);
@@ -302,6 +310,8 @@ static void run(const char *fixture, const char *anchor, const char *name, const
 int main(void) {
     tui_theme_set(tui_theme_builtin("titanium", TUI_COLOR_TRUECOLOR));
     tui_sym_set_preset("unicode");
+    /* the captures ran in tmux: no U+FE0F forms, one-cell status slots use their text fallbacks (✓ ▲ ■ ▣) */
+    tui_sym_set_emoji(false, false);
 
     { /* answerless web search: no Answer section, each source shows its cleaned excerpt (omp e42b1f9e89) */
         json_t *a = J("{\"query\":\"q\"}");
@@ -329,7 +339,7 @@ int main(void) {
         strvec_t out = {0};
         tc_render(&c, 120, &out);
         CHECK(has_row(&out, "Starting the dev server") && !has_row(&out, "watch it"), "bash intent header");
-        CHECK(has_row(&out, "dev \xc2\xb7 \xe2\x9c\x94 running \xc2\xb7 \xe2\x9a\xa0 ready timed out \xc2\xb7 #42 \xc2\xb7 "),
+        CHECK(has_row(&out, "dev \xc2\xb7 \xe2\x9c\x93 running \xc2\xb7 \xe2\x96\xb2 ready timed out \xc2\xb7 #42 \xc2\xb7 "),
               "bash service chips");
         for (size_t q = 0; q < out.n && getenv("TC_DEBUG"); q++) fprintf(stderr, "%s\n", out.v[q]);
         strvec_free(&out);
@@ -345,16 +355,16 @@ int main(void) {
 
     run("bash1", "\xe2\x95\xad", "bash", "{\"command\":\"echo hi; ls\"}",
         "{\"content\":[{\"type\":\"text\",\"text\":\"hi\\na.txt\\nlong.txt\\nsrc\"}],"
-        "\"details\":{\"exitCode\":0,\"wallTimeMs\":44,\"timeoutSeconds\":300}}",
+        "\"details\":{\"exitCode\":0,\"wallTimeMs\":31,\"timeoutSeconds\":300}}",
         false);
     run("basherr", "\xe2\x95\xad", "bash", "{\"command\":\"echo oops; exit 3\"}",
-        "{\"content\":[{\"type\":\"text\",\"text\":\"oops\\n\\n[exit code 3]\"}],"
-        "\"details\":{\"exitCode\":3,\"wallTimeMs\":19,\"timeoutSeconds\":300}}",
+        "{\"content\":[{\"type\":\"text\",\"text\":\"oops\\n\\n\\n[ended by exit/errexit]\\n\\n[exit code 3]\"}],"
+        "\"details\":{\"exitCode\":3,\"wallTimeMs\":72,\"timeoutSeconds\":300}}",
         true);
     /* shell highlighting of the command row (Sublime Bash scopes: keywords, options, quotes, vars, redirects) */
     run("bashhl", "\xe2\x95\xad", "bash", "{\"command\":\"if test -n \\\"$HOME\\\"; then FOO=1 echo 'x' \\\"y $HOME\\\" 2>/dev/null\"}",
         "{\"content\":[{\"type\":\"text\",\"text\":\"bash: -c: line 2: syntax error: unexpected end of file from `if' command on line 1\\n\\n[exit code 2]\"}],"
-        "\"details\":{\"exitCode\":2,\"wallTimeMs\":14,\"timeoutSeconds\":300}}",
+        "\"details\":{\"exitCode\":2,\"wallTimeMs\":17,\"timeoutSeconds\":300}}",
         true);
     { /* tool commands run inside bash draw as nested cards (tools/tool-commands.ts renderToolCommandDispatch): a sole
        * executed command's card stands for the whole output (no Output section); otherwise the cards sit between the
@@ -362,8 +372,8 @@ int main(void) {
         static const struct {
             const char *fixture, *command, *result;
         } TC[] = {
-            {"bashtc1", "lsp status", "{\"content\": [{\"type\": \"text\", \"text\": \"No language servers configured for this project\\n\"}], \"details\": {\"wallTimeNoticeEmitted\": false, \"timeoutSeconds\": 300, \"wallTimeMs\": 34.17894000000069, \"toolCommands\": [{\"tool\": \"lsp\", \"mode\": \"execute\", \"exitCode\": 0, \"args\": {\"action\": \"status\"}, \"tier\": \"read\", \"inner\": {\"action\": \"status\", \"success\": true, \"request\": {\"action\": \"status\"}}}]}, \"isError\": false}"},
-            {"bashtc2", "lsp status; lsp --help >/dev/null; echo hi", "{\"content\": [{\"type\": \"text\", \"text\": \"No language servers configured for this project\\nhi\\n\"}], \"details\": {\"wallTimeNoticeEmitted\": false, \"timeoutSeconds\": 300, \"wallTimeMs\": 29.343002999999953, \"toolCommands\": [{\"tool\": \"lsp\", \"mode\": \"execute\", \"exitCode\": 0, \"args\": {\"action\": \"status\"}, \"tier\": \"read\", \"inner\": {\"action\": \"status\", \"success\": true, \"request\": {\"action\": \"status\"}}}, {\"tool\": \"lsp\", \"mode\": \"help\", \"exitCode\": 0}]}, \"isError\": false}"},
+            {"bashtc1", "lsp status", "{\"content\": [{\"type\": \"text\", \"text\": \"No language servers configured for this project\\n\"}], \"details\": {\"wallTimeNoticeEmitted\": false, \"timeoutSeconds\": 300, \"wallTimeMs\": 27.4, \"toolCommands\": [{\"tool\": \"lsp\", \"mode\": \"execute\", \"exitCode\": 0, \"args\": {\"action\": \"status\"}, \"tier\": \"read\", \"inner\": {\"action\": \"status\", \"success\": true, \"request\": {\"action\": \"status\"}}}]}, \"isError\": false}"},
+            {"bashtc2", "lsp status; lsp --help >/dev/null; echo hi", "{\"content\": [{\"type\": \"text\", \"text\": \"No language servers configured for this project\\nhi\\n\"}], \"details\": {\"wallTimeNoticeEmitted\": false, \"timeoutSeconds\": 300, \"wallTimeMs\": 27.4, \"toolCommands\": [{\"tool\": \"lsp\", \"mode\": \"execute\", \"exitCode\": 0, \"args\": {\"action\": \"status\"}, \"tier\": \"read\", \"inner\": {\"action\": \"status\", \"success\": true, \"request\": {\"action\": \"status\"}}}, {\"tool\": \"lsp\", \"mode\": \"help\", \"exitCode\": 0}]}, \"isError\": false}"},
         };
         for (size_t i = 0; i < ARRAY_LEN(TC); i++) {
             json_t *a = json_obj();
@@ -382,6 +392,28 @@ int main(void) {
                   !tc_bash_sole_invocation("lspx status", "lsp") && !tc_bash_sole_invocation("lsp \"$X\"", "lsp") &&
                   tc_bash_sole_invocation("lsp '$X'", "lsp") && !tc_bash_sole_invocation("FOO=1 lsp status", "lsp"),
               "isSoleInvocation");
+        /* a nested propose paints omp's `propose` look over the command-tool column: the success mark alone, the label
+         * row, then the text (checked against omp 19.4.0 in tests/tui/compare.sh, in and out of plan mode) */
+        json_t *a = J("{\"command\":\"propose retry\"}");
+        json_t *r = J("{\"content\":[{\"type\":\"text\",\"text\":\"No plan is awaiting approval\\n\"}],\"details\":{\"exitCode\":1,"
+                      "\"toolCommands\":[{\"tool\":\"propose\",\"mode\":\"execute\",\"exitCode\":1,\"args\":{\"title\":\"retry\"}}]}}");
+        tc_call_t c = call("bash", a, r, true);
+        strvec_t out = {0};
+        tc_render(&c, 120, &out);
+        size_t k = 0;
+        for (; k < out.n; k++) {
+            char *p = stripped_trim(out.v[k]);
+            bool hit = strstr(p, "$ propose retry") != NULL;
+            free(p);
+            if (hit) break;
+        }
+        char *r1 = k + 1 < out.n ? stripped_trim(out.v[k + 1]) : xstrdup(""), *r2 = k + 2 < out.n ? stripped_trim(out.v[k + 2]) : xstrdup("");
+        CHECK(str_starts(r1, "\xe2\x94\x82 \xe2\x9c\x93   ") && str_starts(r2, "\xe2\x94\x82 Propose retry   ") && has_row(&out, "No plan is awaiting approval"),
+              "nested propose: '%s' / '%s'", r1, r2);
+        free(r1), free(r2);
+        strvec_free(&out);
+        json_free(a);
+        json_free(r);
     }
     run("write1", "Write:", "write", "{\"path\":\"new.txt\",\"content\":\"alpha\\\\nbeta\"}",
         "{\"content\":[{\"type\":\"text\",\"text\":\"ok\"}],\"details\":{}}", false);
@@ -444,8 +476,7 @@ int main(void) {
     }
     /* edit: numbered diff with a single-line replacement (inverse word diff, deduped gutter) and an insertion */
     {
-        char *dir = xstrdup("/tmp/claude-501/-Users-neo-Documents-research-core-projects-ohmyc/"
-                            "879821bf-68dd-4be4-b028-c3f225dea888/scratchpad/tc/cmp/omp/work/a.txt");
+        char *dir = xstrdup("/work/a.txt"); /* inside the cwd: shown relative */
         json_t *a = J("{\"input\":\"[a.txt#13A8]\\nPUT 2.=2:\\n+WORLD\\nPUT >3:\\n+added\"}");
         json_t *r = json_obj();
         json_t *content = J("[{\"type\":\"text\",\"text\":\"x\"}]");
@@ -474,9 +505,8 @@ int main(void) {
         strvec_free(&rows);
         strvec_free(&out);
     }
-    /* replayed transcripts (tests/tui/specs) against omp captures; lsp1 hover / cells error highlighting differ in
-     * token colors (omc's highlighter vs syntect), so those specs avoid such tokens or are compared via lsp2 only */
-    static const char *const SPECS[] = {"ws", "goal", "find", "ast", "ask", "debug", "task", "wait", "lsp2", "github", "ghwatch", "located"};
+    /* replayed transcripts (tests/tui/specs) against omp captures (omp 19.4.0) */
+    static const char *const SPECS[] = {"ws", "goal", "find", "ast", "ask", "debug", "task", "wait", "lsp1", "lsp2", "cells", "github", "ghwatch", "located"};
     for (size_t i = 0; i < ARRAY_LEN(SPECS); i++) run_spec(SPECS[i]);
     /* omp 093f499464: the pending ask call paints no transcript card (the ask panel over the composer owns the
      * questions while they wait); the result card draws each field's question over its answer. The spec_ask capture
@@ -500,7 +530,7 @@ int main(void) {
         json_set(r, "details", json_clone(json_get(e, "details")));
         c = call("ask", json_get(e, "args"), r, false);
         tc_render(&c, 80, &out);
-        CHECK(has_row(&out, " Session store") && has_row(&out, "\xe2\x9c\x94 Redis: shared") && has_row(&out, "\xe2\x9c\x94 7") &&
+        CHECK(has_row(&out, " Session store") && has_row(&out, "\xe2\x9c\x93 Redis: shared") && has_row(&out, "\xe2\x9c\x93 7") &&
                   !has_row(&out, "auto-selected"),
               "ask answers");
         strvec_free(&out);
@@ -605,12 +635,11 @@ int main(void) {
         CHECK(has_row(&out, "starts with the glyph"), "request response keeps its text");
         strvec_free(&out);
         json_free(a);
-        /* no action known: inference stays, anchored at a line start */
+        /* no action known: the head names `lsp` (lspTerm), the answer is a tree of its lines */
         a = J("{}");
         c = call("lsp", a, r, false);
         tc_render(&c, 80, &out);
-        CHECK(has_row(&out, "No issues") || has_row(&out, "starts with"), "unknown action infers");
-        CHECK(has_row(&out, "Diagnostics") || has_row(&out, "diagnostics"), "unknown action infers diagnostics");
+        CHECK(has_row(&out, "LSP: lsp") && has_row(&out, "starts with"), "unknown action: lsp head, answer lines");
         strvec_free(&out);
         json_free(a);
         json_free(r);
@@ -688,7 +717,7 @@ int main(void) {
         r = J("{\"content\":[],\"details\":{\"results\":[{\"id\":\"M\",\"exitCode\":0,\"error\":\"merge conflict\",\"durationMs\":5}]}}");
         c = call("task", a, r, false);
         tc_render(&c, 80, &out);
-        CHECK(has_row(&out, "\xe2\x9a\xa0 M"), "merge failure draws the warning glyph");
+        CHECK(has_row(&out, "\xe2\x96\xb2 M"), "merge failure draws the warning glyph");
         strvec_free(&out);
         json_free(r);
         json_free(a);
@@ -810,7 +839,7 @@ int main(void) {
         /* a lone read is a header: its path painted like a tree row's (omp 3f9cb363cf), success glyph */
         tc_render_read_group(cs, 1, 80, &out);
         char *acc = tc_fg(TUI_TC_CUSTOM_MESSAGE_LABEL, "a.ts");
-        CHECK(strstr(out.v[0], acc) && has_row(&out, "\xe2\x9c\x94 "), "header row: %s", out.v[0]);
+        CHECK(strstr(out.v[0], acc) && has_row(&out, "\xe2\x9c\x93 "), "header row: %s", out.v[0]);
         free(acc);
         strvec_free(&out);
         json_free(r), json_free(a1), json_free(a2), json_free(a3);
