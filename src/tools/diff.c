@@ -877,7 +877,8 @@ char *diff_numbered_unified(const char *old_text, const char *new_text, int cont
 static bool is_sep(const char *l) { return !strcmp(l, "…") || !*l; }
 
 static void preview_push(strvec_t *out, const char *line) {
-    const char *norm = (!strcmp(line, "...") || !strcmp(line, "…") || !strcmp(line, "+…")) ? "…" : line;
+    /* a blank row (a hunk separator) reads as an elision too (omp 5de4b03810) */
+    const char *norm = (!*line || !strcmp(line, "...") || !strcmp(line, "…") || !strcmp(line, "+…")) ? "…" : line;
     if (is_sep(norm) && (!out->n || is_sep(out->v[out->n - 1]))) return;
     strvec_push(out, norm);
 }
