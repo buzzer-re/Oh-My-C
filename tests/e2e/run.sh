@@ -1091,6 +1091,8 @@ if python3 -c 'import pty' 2>/dev/null; then
     mkdir -p "$T/ask_form" && check "tui ask form" "ask form tui ok"  python3 -I "$ROOT/tests/e2e/ask_form_tui.py" "$B" "$T/req.jsonl" "$T/ask_form"
     # manual retry (omp TurnRecovery.retry, syncRetryHintRow): the idle "F5 to retry" row, tool replay, -c, nothing to retry
     mkdir -p "$T/retry_tui" && check "tui retry"  "retry tui ok"  python3 -I "$ROOT/tests/e2e/retry_tui.py" "$B" "$T/req.jsonl" "$T/retry_tui"
+    # bare autolinks in assistant markdown: git@host addresses, www. addresses, a scheme glued to a word (omp lexer.ts)
+    check "tui autolinks"  "autolink tui ok"  python3 -I "$ROOT/tests/e2e/autolink_tui.py" "$B" "$T/autolink"
     # --restore (omp 97c79a0673, 54e5ba00a6, e88d3525d8): an idle eval snapshot after a finished turn is not replayed; a
     # background job the killed process left without an outcome is reported failed after the replayed call
     mkdir -p "$T/restore_tui" && check "tui restore"  "restore tui ok"  python3 -I "$ROOT/tests/e2e/restore_tui.py" "$B" "$T/req.jsonl" "$T/restore_tui"

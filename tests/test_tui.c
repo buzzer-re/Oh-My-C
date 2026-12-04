@@ -562,6 +562,31 @@ static void test_markdown(void) {
     CHECK(strstr(sp, "a ] b") != NULL && strstr(sp, "](") == NULL && strstr(sp, "x *** y") != NULL);
     free(sp);
     free(s);
+    /* bare e-mail addresses (marked/core.ts url step): a mailto: link from the start of the local-character run */
+    tui_md_opts_t mo;
+    tui_md_opts_default(&mo);
+    mo.hyperlinks = true;
+    s = tui_md_inline("clone git@gitlab.example.com:grp/p.git or mail (a.b+c@x-y.example.org).", &mo);
+    CHECK(strstr(s, "\x1b]8;;mailto:git@gitlab.example.com\a") != NULL);
+    CHECK(strstr(s, "\x1b]8;;mailto:a.b+c@x-y.example.org\a") != NULL);
+    free(s);
+    s = tui_md_inline("x_y@a.com, no@tld, foo@bar. and _em@x.io_", &mo);
+    CHECK(strstr(s, "mailto:x_y@a.com\a") != NULL);
+    CHECK(strstr(s, "mailto:no@tld") == NULL && strstr(s, "mailto:foo@bar") == NULL);
+    CHECK(strstr(s, "mailto:em@x.io\a") != NULL);
+    free(s);
+    s = tui_md_inline("see www.ex.com/a@b.io and www.ex.com/q ok", &mo);
+    sp = tui_strip_ansi(s);
+    CHECK_STR(sp, "see www.ex.com/a@b.io and www.ex.com/q (http://www.ex.com/q) ok");
+    CHECK(strstr(s, "\x1b]8;;mailto:www.ex.com/a@b.io\a") != NULL);
+    free(sp);
+    free(s);
+    /* bare URLs: omp-autolink-boundary keeps a scheme glued to a word as text; trimBareUrl; ~~ bounds them */
+    s = tui_md_inline("foohttps://a.io/x, HTTPS://B.IO/y. (see https://d.io/p_(q))) \"https://g.io/h ~~www.s.io~~ foo/www.a@b.com", &mo);
+    CHECK(strstr(s, "8;;https://a.io") == NULL && strstr(s, "8;;https://g.io") == NULL);
+    CHECK(strstr(s, "\x1b]8;;HTTPS://B.IO/y\a") != NULL && strstr(s, "\x1b]8;;https://d.io/p_(q)\a") != NULL);
+    CHECK(strstr(s, "\x1b]8;;http://www.s.io\a") != NULL && strstr(s, "\x1b]8;;mailto:a@b.com\a") != NULL);
+    free(s);
 }
 
 /* ---------- golden transcript renders (captures of omp under tmux, titanium theme; recaptured from v18.17.0) ----------

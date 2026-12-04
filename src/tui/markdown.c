@@ -301,6 +301,9 @@ static void put_url(sb_t *b, const char *u, size_t n) {
         if ((unsigned char)u[i] >= 0x20 && u[i] != 0x7f) sb_putc(b, u[i]);
 }
 
+/* an autolink's label is one text token (core.ts: tokens [{type: "text"}]): emitted as is, never lexed again */
+#define AUTOLINK_DEPTH 3
+
 /* [text](href): link-colored underlined text, then " (href)" in linkUrl color unless the text is the href
  * (or the address of a mailto: href). OSC 8 wraps both when hyperlinks are on. */
 static void emit_link(const char *text, size_t tn, const char *url, size_t un, const md_ctx_t *c, sb_t *b,
@@ -351,19 +354,68 @@ static void emit_link(const char *text, size_t tn, const char *url, size_t un, c
     emit_style(b, c, st);
 }
 
-static size_t url_end(const char *s, size_t i, size_t n) {
+static size_t js_space(const char *s, size_t n);
+
+/* the bare-URL rule's scheme alternative at s[i] (`(?:https?:\/\/|ftp:\/\/|www\.)[^\s<]+`, case-insensitive, before
+ * `lim`) cut by trimBareUrl: one past the link's end, or 0 when no scheme starts here */
+/* the length of the bare-URL scheme (`www.`, `http://`, `https://`, `ftp://`, any case) at s[i], else 0 */
+static size_t url_scheme_len(const char *s, size_t i, size_t lim) {
+    return lim - i >= 8 && !strncasecmp(s + i, "https://", 8)  ? 8
+           : lim - i >= 7 && !strncasecmp(s + i, "http://", 7) ? 7
+           : lim - i >= 6 && !strncasecmp(s + i, "ftp://", 6)  ? 6
+           : lim - i >= 4 && !strncasecmp(s + i, "www.", 4)    ? 4
+                                                               : 0;
+}
+
+static size_t url_end(const char *s, size_t i, size_t lim) {
+    size_t k = url_scheme_len(s, i, lim);
+    if (!k) return 0;
     size_t j = i;
-    int paren = 0;
-    while (j < n && !isspace((unsigned char)s[j]) && s[j] != '<' && s[j] != '>' && s[j] != '"' && s[j] != '`') {
-        if (s[j] == '(') paren++;
-        else if (s[j] == ')') {
-            if (paren == 0) break;
-            paren--;
-        }
-        j++;
+    while (j < lim && s[j] != '<' && !js_space(s + j, lim - j)) j++;
+    if (j <= i + k) return 0;
+    /* an unbalanced ")" right before non-ASCII text ends the URL there */
+    size_t end = j;
+    int depth = 0;
+    for (size_t q = i; q < end; q++) {
+        if (s[q] == '(') depth++;
+        else if (s[q] == ')' && depth > 0) depth--;
+        else if (s[q] == ')' && q + 1 < end && (unsigned char)s[q + 1] > 0x7f) end = q;
     }
-    while (j > i && strchr(".,;:!?'*_~", s[j - 1])) j--;
-    return j;
+    while (end > i && strchr(".,:;!?", s[end - 1])) end--;
+    int opens = 0, closes = 0;
+    for (size_t q = i; q < end; q++) {
+        if (s[q] == '(') opens++;
+        else if (s[q] == ')') closes++;
+    }
+    while (closes > opens && end > i && s[end - 1] == ')') {
+        end--;
+        closes--;
+    }
+    return end;
+}
+
+/* [A-Za-z0-9._+-]: the local part of a bare e-mail address (marked/inline-text.ts isMailLocalChar) */
+static bool mail_local(char ch) {
+    return isalnum((unsigned char)ch) || ch == '.' || ch == '_' || ch == '+' || ch == '-';
+}
+
+/* the bare-URL rule's e-mail alternative at s[i], `[A-Za-z0-9._+-]+@[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)+` before `lim`:
+ * one past its end, or 0 (trimBareUrl leaves such a match whole) */
+static size_t mail_autolink_end(const char *s, size_t i, size_t lim) {
+    size_t j = i;
+    while (j < lim && mail_local(s[j])) j++;
+    if (j == i || j >= lim || s[j] != '@') return 0;
+#define DOMAIN_CH(c) (isalnum((unsigned char)(c)) || (c) == '_' || (c) == '-')
+    size_t k = j + 1, labels = 0;
+    while (k < lim && DOMAIN_CH(s[k])) k++;
+    if (k == j + 1) return 0;
+    while (k + 1 < lim && s[k] == '.' && DOMAIN_CH(s[k + 1])) {
+        k++;
+        while (k < lim && DOMAIN_CH(s[k])) k++;
+        labels++;
+    }
+#undef DOMAIN_CH
+    return labels ? k : 0;
 }
 
 /* one character of JavaScript's \s at s (ASCII and Unicode spaces): its byte length, else 0 */
@@ -925,6 +977,20 @@ static void md_spans_build(md_spans_t *sp, const char *s, size_t n, html_scan_t 
     }
 }
 
+/* a bare e-mail address at s[*i] (core.ts inlineTokens' url step) renders as a mailto: link; the run of local
+ * characters must start here, not continue the plain text before it */
+static bool mail_link(const char *s, size_t i0, size_t lim, size_t plain_end, const md_ctx_t *c, sb_t *b, istyle_t *st,
+                      size_t *i) {
+    if (!mail_local(s[i0]) || (i0 == plain_end && i0 > 0 && mail_local(s[i0 - 1]))) return false;
+    size_t e = mail_autolink_end(s, i0, lim);
+    if (!e) return false;
+    char *href = xasprintf("mailto:%.*s", (int)(e - i0), s + i0);
+    emit_link(s + i0, e - i0, href, strlen(href), c, b, st, AUTOLINK_DEPTH);
+    free(href);
+    *i = e;
+    return true;
+}
+
 static void render_inline(const char *s, size_t n, const md_ctx_t *c, sb_t *b, int depth) {
     istyle_t st = {0};
     scan_cache_t sc;
@@ -945,6 +1011,9 @@ static void render_inline(const char *s, size_t n, const md_ctx_t *c, sb_t *b, i
     bool styled = c->base[0] || c->deflt[0];
     size_t i = 0;
     bool line_start = false; /* after a hard break: drop the next line's leading whitespace */
+    /* where the last plain character ended: a run of e-mail local characters it belongs to started before it, and the
+     * bare-URL rule is tried only where a text step starts (marked/inline-text.ts bareUrlCanStart) */
+    size_t plain_end = SIZE_MAX;
     while (i < n) {
         char ch = s[i];
         if (en && i >= es[en - 1].at) { /* the emphasis closes here */
@@ -1093,8 +1162,9 @@ static void render_inline(const char *s, size_t n, const md_ctx_t *c, sb_t *b, i
                 nest_start = i;
                 continue;
             }
+            if (mail_link(s, i, en ? es[en - 1].at : n, plain_end, c, b, &st, &i)) continue;
             sb_putc(b, ch);
-            i++;
+            plain_end = ++i;
             continue;
         }
         if (ch == '~' && i + 1 < n && s[i + 1] == '~') {
@@ -1181,13 +1251,13 @@ static void render_inline(const char *s, size_t n, const md_ctx_t *c, sb_t *b, i
                 size_t ul = j - i - 1;
                 if ((ul > 7 && (!strncmp(u, "http://", 7) || !strncmp(u, "https://", 8))) ||
                     (ul > 7 && !strncmp(u, "mailto:", 7))) {
-                    emit_link(u, ul, u, ul, c, b, &st, depth);
+                    emit_link(u, ul, u, ul, c, b, &st, AUTOLINK_DEPTH);
                     i = j + 1;
                     continue;
                 }
                 if (memchr(u, '@', ul) && !memchr(u, ':', ul) && ul > 2) {
                     char *mu = xasprintf("mailto:%.*s", (int)ul, u);
-                    emit_link(u, ul, mu, strlen(mu), c, b, &st, depth);
+                    emit_link(u, ul, mu, strlen(mu), c, b, &st, AUTOLINK_DEPTH);
                     free(mu);
                     i = j + 1;
                     continue;
@@ -1246,30 +1316,46 @@ static void render_inline(const char *s, size_t n, const md_ctx_t *c, sb_t *b, i
                 continue;
             }
         }
-        if ((ch == 'h' || ch == 'w' || ch == 'f') && (i == 0 || strchr(" \t\n*_~(", s[i - 1]))) {
-            bool www = n - i > 4 && !strncmp(s + i, "www.", 4);
-            bool sch = (n - i > 8 && (!strncmp(s + i, "http://", 7) || !strncmp(s + i, "https://", 8))) ||
-                       (n - i > 6 && !strncmp(s + i, "ftp://", 6));
-            if (www || sch) {
-                size_t e = url_end(s, i, n);
-                if (e > i + (www ? 5 : 8)) {
-                    if (www) {
-                        char *href = xasprintf("http://%.*s", (int)(e - i), s + i);
-                        emit_link(s + i, e - i, href, strlen(href), c, b, &st, depth);
-                        free(href);
-                    } else {
-                        emit_link(s + i, e - i, s + i, e - i, c, b, &st, depth);
+        if (strchr("hHwWfF", ch)) {
+            /* core.ts inlineTokens' url step, behind omp's omp-autolink-boundary extension (tui lexer.ts): a scheme
+             * right after anything but whitespace, `*`, `_`, `~` or `(` in the same source is text */
+            size_t lim = en ? es[en - 1].at : n, k = url_scheme_len(s, i, lim);
+            if (k && st.strike) /* inside ~~…~~ (omp-strike's nested source) the URL ends at the closer (strikeClose) */
+                for (size_t q = i + 1; q + 1 < lim; q++)
+                    if (s[q] == '~' && s[q + 1] == '~' && s[q - 1] != '\\' && !isspace((unsigned char)s[q - 1]) &&
+                        (q + 2 >= lim || s[q + 2] != '~')) {
+                        lim = q;
+                        break;
                     }
-                    i = e;
+            if (k && i > nest_start) {
+                size_t p = i - 1;
+                while (p > nest_start && ((unsigned char)s[p] & 0xc0) == 0x80) p--;
+                if (!strchr("*_~(", s[p]) && js_space(s + p, i - p) != i - p) {
+                    sb_appendn(b, s + i, k);
+                    i += k;
                     continue;
                 }
             }
+            size_t e = k ? url_end(s, i, lim) : 0;
+            if (e) {
+                const char *t = s + i;
+                size_t tl = e - i;
+                char *href = memchr(t, '@', tl) && !memmem(t, tl, "://", 3) ? xasprintf("mailto:%.*s", (int)tl, t)
+                             : tl >= 4 && !strncmp(t, "www.", 4) ? xasprintf("http://%.*s", (int)tl, t) /* startsWith: case-sensitive */
+                                                                   : xstrndup(t, tl);
+                emit_link(t, tl, href, strlen(href), c, b, &st, AUTOLINK_DEPTH);
+                free(href);
+                i = e;
+                continue;
+            }
         }
+        if (mail_link(s, i, en ? es[en - 1].at : n, plain_end, c, b, &st, &i)) continue;
         uint32_t cp;
         int k = utf8_decode(s + i, n - i, &cp);
         if (cp < 0x20 && cp != '\t') sb_putc(b, ' ');
         else sb_appendn(b, s + i, (size_t)k);
         i += (size_t)k;
+        plain_end = i;
     }
     free(spans.v.v);
     for (int x = 0; x < 2; x++)
