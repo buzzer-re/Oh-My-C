@@ -2605,8 +2605,14 @@ int sl_standalone_block_at(const char *content, const char *path, size_t line, s
         const char *dot = strrchr(path, '.');
         bool rust = dot && !strcmp(dot, ".rs");
         node_end = brace_block(content, ls, hash_comments(path), rust, &indent_mode);
-        if (node_end == SIZE_MAX && (indent_mode || lang == LANG_INDENT) && !indent_block(content, ls, &node_end))
-            return 0;
+        /* an indentation language's block is its indented body, unless a bracket left open on the opener spans
+         * further (`def f(x):` closes its parentheses on the line) */
+        bool one_line = node_end != SIZE_MAX && line_end_of(content, node_end) <= le;
+        if (lang == LANG_INDENT && (node_end == SIZE_MAX || one_line)) {
+            if (!indent_block(content, ls, &node_end)) return 0;
+        } else if (node_end == SIZE_MAX && indent_mode) {
+            if (!indent_block(content, ls, &node_end)) return 0;
+        }
         if (node_end == SIZE_MAX) return 0;
     }
     size_t e = line_end_of(content, node_end > 0 && content[node_end - 1] == '\n' ? node_end - 1 : node_end);

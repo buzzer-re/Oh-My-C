@@ -1028,6 +1028,21 @@ static void test_sloppy_upstream(void) {
         range_case("idx\n", "*** Find\nid\n*** Replace\nkey\n", "keyx\n", NULL);
         range_case("xa.b a.bc\n", "*** Find all\na.b\n*** Replace\ny\n", "xy yc\n", NULL);
     }
+    /* Block selectors in indentation and Markdown files (results checked against omp 19.4.0) */
+    {
+        srun_t r = sl_run("g6.py", "import os\n\ndef f(x):\n    if x:\n        return 1\n    return 2\n\ndef g():\n    pass\n", NULL,
+                          NULL, "*** Edit File: g6.py\n*** Delete Block: def f(\n");
+        CHECK(!r.is_error && str_eq(r.a, "import os\n\ndef g():\n    pass\n"), "python block: %s / %s", r.text, r.a);
+        srun_free(&r);
+        r = sl_run("g17.md", "# Title\n\nintro\n\n## Section\n\nbody text\n\n## Other\n\nmore\n", NULL, NULL,
+                   "*** Edit File: g17.md\n*** Delete Block: ## Section\n");
+        CHECK(!r.is_error && str_eq(r.a, "# Title\n\nintro\n\n## Other\n\nmore\n"), "markdown block: %s / %s", r.text, r.a);
+        srun_free(&r);
+        r = sl_run("a.txt", "if (a) {\n  b();\n}\n", NULL, NULL, "*** Edit File: a.txt\n*** Delete Block: if (a)\n");
+        CHECK(r.is_error && strstr(r.text, "a.txt:1 does not open a standalone multiline syntax block"), "no language: %s",
+              r.text);
+        srun_free(&r);
+    }
     /* normalize_text maps spans across astral characters */
     {
         ntext_t n;
