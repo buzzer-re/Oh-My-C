@@ -1,487 +1,1275 @@
-/* sloppy.c - "sloppy" edit mode: *** Edit File / *** Find / *** Replace / *** Insert Before|After sections with
- * whitespace-insensitive anchors, … gap captures and ＋/－ marker lines.
- * Port of the taught surface of omp pi-edit modes/sloppy (parse.rs + apply.rs); see PARITY.md for the
- * recovery heuristics that are not ported. */
-#include "patch.h"
+/* sloppy.c - "sloppy" edit mode, payload side: `*** Edit File:` sections of `*** Find` / `*** Replace` / `*** Insert
+ * Before|After` / `*** Cut` / `*** Paste Before|After` operations and `*** <Action> Block: <opener>` selectors,
+ * compiled to the internal «/» op stream and parsed into operations with every parse-time recovery.
+ * Port of omp crates/edit/src/modes/sloppy/parse.rs + update_patch.rs (v19.4.0); the matcher and applier are in
+ * sloppy_apply.c. */
+#include "sloppy_int.h"
 
-#include "fuzzy.h"
+#include "text/regex.h"
 
 #include <ctype.h>
+#include <errno.h>
+#include <stdarg.h>
 #include <stdatomic.h>
 
-/* shared with the conflicting-operators error so region extraction can recognize a payload the pipeline must report */
-#define CONFLICTING_OPERATORS_LEAD "*** Find is followed by both"
-
-#define GAP "…"
-#define ADD_MARK "＋"
-#define REM_MARK "－"
-#define SEL_OPEN "⟪"
-#define SEL_CLOSE "⟫"
-#define IR_OPEN "«"
-#define IR_PUT "»"
-#define IR_BEFORE "\x01" "BEFORE "
+/* JSON keeps literal insertion lines out of legacy rewrite recovery and control parsing. */
 #define IR_AFTER "\x01" "AFTER "
-#define MAX_TUPLES 20000
-/* PARSE_FAILURE_NOTICE leads a section that does not parse (nothing of it applies); PARTIAL_NOTICE leads a file's rejected
- * operations (the patch layer adds it) */
-#define PARSE_FAILURE_NOTICE "No operations were applied — the payload did not parse; re-send the full corrected payload."
+#define IR_BEFORE "\x01" "BEFORE "
+/* a legacy marked Find is already a complete edit: its pattern stays opaque on the second normalization pass */
+#define IR_EMBEDDED "\x01" "EMBEDDED "
+/* a Block selector is one literal row on its opener; Replace, like Insert, carries a JSON body */
+#define IR_BLOCK "\x01" "BLOCK "
+#define IR_BLOCK_REPLACE "\x01" "LITERAL REPLACE "
+/* body-less actions closing a `*** Find` */
+#define IR_CUT "\x01" "CUT"
+#define IR_PASTE_AFTER "\x01" "PASTE AFTER"
+#define IR_PASTE_BEFORE "\x01" "PASTE BEFORE"
 
-#define K_PARSE "parse"
-#define K_MATCH "no_match"
-#define K_NOCHANGE "no_change"
+#define LIT_OPEN "\x01" "V8LITOPEN" "\x01"
+#define LIT_CLOSE "\x01" "V8LITCLOSE" "\x01"
+#define LIT_DIV "\x01" "V8LITDIV" "\x01"
 
 /* ======================================================================================
- * payload parsing
+ * errors, operations
  * ====================================================================================== */
 
-enum { H_NONE, H_EDIT, H_FIND, H_REPLACE, H_BEFORE, H_AFTER };
+serr_t sl_err(const char *kind, char *msg_owned) { return (serr_t){kind, msg_owned}; }
 
-static bool ws_word(const char **p, const char *word) {
-    size_t n = strlen(word);
-    if (strncasecmp(*p, word, n) != 0) return false;
-    *p += n;
-    return true;
+serr_t sl_errf(const char *kind, const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    char *m = xvasprintf(fmt, ap);
+    va_end(ap);
+    return sl_err(kind, m);
 }
 
-static bool skip_hws(const char **p) {
-    const char *s = *p;
-    while (**p == ' ' || **p == '\t') (*p)++;
-    return *p != s;
+void sl_err_free(serr_t *e) {
+    free(e->msg);
+    e->msg = NULL;
 }
 
-/* parse a standalone header line; for H_EDIT, *path (owned, NULL = continue) and *all */
-static int parse_header(const char *line, char **path, bool *all) {
-    char *t = fz_trim(line);
-    int kind = H_NONE;
-    const char *p = t;
-    if (strncmp(p, "***", 3) != 0) goto out;
-    p += 3;
-    if (!skip_hws(&p)) goto out;
-    int k = H_NONE;
-    const char *save = p;
-    if (ws_word(&p, "edit") && skip_hws(&p) && ws_word(&p, "file")) k = H_EDIT;
-    else if ((p = save, ws_word(&p, "find"))) k = H_FIND;
-    else if ((p = save, ws_word(&p, "replace"))) k = H_REPLACE;
-    else if ((p = save, ws_word(&p, "insert")) && skip_hws(&p)) {
-        if (ws_word(&p, "after")) k = H_AFTER;
-        else if (ws_word(&p, "before")) k = H_BEFORE;
-    }
-    if (k == H_NONE) goto out;
-    if (*p == ':' || *p == ' ' || *p == '\t') p++;
-    else if (*p) goto out;
-    skip_hws(&p);
-    char *rest = fz_trim(p);
-    if (k != H_EDIT) {
-        if (!*rest) kind = k;
-        free(rest);
-        goto out;
-    }
-    bool a = false;
-    size_t rl = strlen(rest);
-    if (!strcasecmp(rest, "all")) {
-        rest[0] = 0;
-        a = true;
+serr_t sl_remessage(serr_t e, char *msg_owned) {
+    const char *kind = !strcmp(e.kind, SL_K_NOCHANGE) ? SL_K_NOCHANGE : SL_K_MATCH;
+    free(e.msg);
+    return sl_err(kind, msg_owned);
+}
+
+static serr_t perr(const char *msg) { return sl_err(SL_K_PARSE, xstrdup(msg)); }
+#define PERRF(...) sl_errf(SL_K_PARSE, __VA_ARGS__)
+
+const char *sl_place_header(place_t at) { return at == AT_BEFORE ? "*** Insert Before" : "*** Insert After"; }
+const char *sl_place_paste_header(place_t at) { return at == AT_BEFORE ? "*** Paste Before" : "*** Paste After"; }
+
+static void rw_free(srw_t *r) {
+    free(r->text);
+    strvec_free(&r->repl);
+}
+
+static srw_t rw_clone(const srw_t *r) {
+    srw_t c = *r;
+    c.text = r->text ? xstrdup(r->text) : NULL;
+    memset(&c.repl, 0, sizeof c.repl);
+    for (size_t i = 0; i < r->repl.n; i++) strvec_push(&c.repl, r->repl.v[i]);
+    return c;
+}
+
+void sl_op_free(sop_t *o) {
+    free(o->pattern_text);
+    free(o->source_pattern_text);
+    rw_free(&o->rw);
+    free(o->recovery_note);
+    memset(o, 0, sizeof *o);
+}
+
+sop_t sl_op_clone(const sop_t *o) {
+    sop_t c = *o;
+    c.pattern_text = xstrdup(o->pattern_text);
+    c.source_pattern_text = xstrdup(o->source_pattern_text);
+    c.rw = rw_clone(&o->rw);
+    c.recovery_note = o->recovery_note ? xstrdup(o->recovery_note) : NULL;
+    return c;
+}
+
+void sl_ops_free(sops_t *v) {
+    for (size_t i = 0; i < v->n; i++) sl_op_free(&v->v[i]);
+    vec_free(v);
+}
+
+void sl_rejs_free(srejs_t *r) {
+    for (size_t i = 0; i < r->n; i++) sl_err_free(&r->v[i].err);
+    vec_free(r);
+}
+
+void sl_psection_free(psection_t *p) {
+    sl_ops_free(&p->ops);
+    sl_rejs_free(&p->rejected);
+    strvec_free(&p->notes);
+}
+
+static sop_t op_new(const char *pattern, const char *source, srw_t rw, bool all) {
+    sop_t o;
+    memset(&o, 0, sizeof o);
+    o.pattern_text = xstrdup(pattern);
+    o.source_pattern_text = xstrdup(source);
+    o.rw = rw;
+    o.all = all;
+    return o;
+}
+
+static srw_t rw_explicit(const char *text) {
+    srw_t r;
+    memset(&r, 0, sizeof r);
+    r.kind = RW_EXPLICIT;
+    r.text = xstrdup(text);
+    return r;
+}
+
+/* the note leads, an earlier recovery note follows */
+static void prepend_note(sop_t *o, char *note) {
+    if (o->recovery_note) {
+        char *n = xasprintf("%s\n%s", note, o->recovery_note);
+        free(o->recovery_note);
+        free(note);
+        o->recovery_note = n;
     } else {
-        size_t e = rl;
-        while (e > 0 && !isspace((unsigned char)rest[e - 1])) e--;
-        if (e > 0 && !strcasecmp(rest + e, "all")) {
-            a = true;
-            while (e > 0 && isspace((unsigned char)rest[e - 1])) e--;
-            rest[e] = 0;
-        }
+        o->recovery_note = note;
     }
-    char *pth = NULL;
-    if (*rest == '"') {
-        json_t *j = json_parse_str(rest);
-        if (!json_is_str(j)) {
-            json_free(j);
-            free(rest);
-            goto out;
-        }
-        if (*json_sv(j)) pth = xstrdup(json_sv(j));
-        json_free(j);
-    } else if (*rest) {
-        pth = xstrdup(rest);
+}
+
+/* ======================================================================================
+ * string helpers (Rust str semantics)
+ * ====================================================================================== */
+
+bool sl_ws(uint32_t c) {
+    return c == ' ' || (c >= 9 && c <= 13) || c == 0x85 || c == 0xA0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200A) ||
+           c == 0x2028 || c == 0x2029 || c == 0x202F || c == 0x205F || c == 0x3000;
+}
+
+size_t sl_lead_ws(const char *s, size_t len) {
+    size_t i = 0;
+    while (i < len) {
+        uint32_t cp;
+        int k = utf8_decode(s + i, len - i, &cp);
+        if (!sl_ws(cp)) break;
+        i += (size_t)k;
     }
-    free(rest);
-    if (path) *path = pth;
-    else free(pth);
-    if (all) *all = a;
-    kind = H_EDIT;
-out:
-    free(t);
-    return kind;
+    return i;
 }
 
-/* fileAlias: the path after a recovered file-header spelling (`*** Update File:`, `*** Begin Edit File:`, `*** Begin
- * File:`, `*** Input - File:`, `*** Patch File:`), trimmed (owned), NULL when none. These spellings are ambiguous with
- * source text: never taught to parse_header, which also runs on inline prose and compiled file bodies. */
-static char *file_alias(const char *line) {
-    char *t = fz_trim(line);
-    static const char *const prefixes[] = {"*** Update File:", "*** Begin Edit File:", "*** Begin File:", "*** Input - File:",
-                                           "*** Patch File:"};
-    char *r = NULL;
-    if (str_starts(t, "*** "))
-        for (size_t i = 0; i < ARRAY_LEN(prefixes) && !r; i++)
-            if (str_starts(t, prefixes[i])) r = fz_trim(t + strlen(prefixes[i]));
-    free(t);
-    return r;
+/* start of the code point that ends at `end` */
+static size_t cp_back(const char *s, size_t end) {
+    size_t i = end - 1;
+    while (i > 0 && ((unsigned char)s[i] & 0xC0) == 0x80 && end - i < 4) i--;
+    return i;
 }
 
-static bool foreign_action(const char *line) {
-    char *t = fz_trim(line);
-    bool r = str_starts(t, "*** Add File:") || str_starts(t, "*** Delete File:") || str_starts(t, "*** Move to:");
-    free(t);
-    return r;
-}
-
-/* is_envelope_prefix: ^\*{3}\s*(Begin|End)(\s+of)?\s+(patch|edits?|file)\b | Abort | Update/Add/Delete File: */
-static bool envelope_prefix(const char *t) {
-    if (strncmp(t, "***", 3) != 0) return false;
-    const char *p = t + 3;
-    while (isspace((unsigned char)*p)) p++;
-    if (!strncasecmp(p, "Abort", 5) || !strncasecmp(p, "Update File:", 12) || !strncasecmp(p, "Add File:", 9) ||
-        !strncasecmp(p, "Delete File:", 12))
-        return true;
-    if (!ws_word(&p, "begin") && !ws_word(&p, "end")) return false;
-    const char *q = p;
-    if (isspace((unsigned char)*q)) {
-        while (isspace((unsigned char)*q)) q++;
-        if (ws_word(&q, "of")) p = q;
+size_t sl_trail_ws(const char *s, size_t len) {
+    size_t e = len;
+    while (e > 0) {
+        size_t b = cp_back(s, e);
+        uint32_t cp;
+        utf8_decode(s + b, e - b, &cp);
+        if (!sl_ws(cp)) break;
+        e = b;
     }
-    if (!isspace((unsigned char)*p)) return false;
-    while (isspace((unsigned char)*p)) p++;
-    if (ws_word(&p, "patch") || ws_word(&p, "edits") || ws_word(&p, "edit") || ws_word(&p, "file"))
-        return !(isalnum((unsigned char)*p) || *p == '_');
-    return false;
+    return len - e;
 }
 
-/* file instructions are not noise: an unaccompanied one in a Find or replacement can itself be the line being edited
- * (omp f53e423de9) */
-static bool envelope_line(const char *t) {
-    if (!envelope_prefix(t) || foreign_action(t)) return false;
-    char *alias = file_alias(t);
-    free(alias);
-    return !alias;
+char *sl_trimn(const char *s, size_t len) {
+    size_t a = sl_lead_ws(s, len);
+    size_t t = sl_trail_ws(s + a, len - a);
+    return xstrndup(s + a, len - a - t);
 }
 
-static bool envelope_end(const char *t) {
-    if (strncmp(t, "***", 3) != 0) return false;
-    const char *p = t + 3;
-    while (isspace((unsigned char)*p)) p++;
-    return !strncasecmp(p, "end", 3) && !(isalnum((unsigned char)p[3]) || p[3] == '_');
+char *sl_trim(const char *s) { return sl_trimn(s, strlen(s)); }
+const char *sl_trim_start(const char *s) { return s + sl_lead_ws(s, strlen(s)); }
+
+size_t sl_trim_end_len(const char *s) {
+    size_t n = strlen(s);
+    return n - sl_trail_ws(s, n);
 }
 
-static bool fence_line(const char *l) {
-    while (isspace((unsigned char)*l)) l++;
-    return str_starts(l, "```") || str_starts(l, "~~~");
-}
+bool sl_blankn(const char *s, size_t len) { return sl_lead_ws(s, len) == len; }
+bool sl_blank(const char *s) { return sl_blankn(s, strlen(s)); }
 
-static strvec_t strip_envelope_noise(const strvec_t *in) {
-    strvec_t out = {0};
-    bool skipping = false, inserting = false, writing = false;
-    for (size_t i = 0; i < in->n; i++) {
-        const char *line = in->v[i];
-        char *path = NULL;
-        bool all;
-        int h = parse_header(line, &path, &all);
-        free(path);
-        char *t = fz_trim(line);
-        if (h != H_NONE) {
-            inserting = !skipping && (h == H_BEFORE || h == H_AFTER);
-            writing = !skipping && (h == H_REPLACE || h == H_BEFORE || h == H_AFTER);
-        } else if (writing && envelope_end(t)) {
-            /* a closing sentinel ending a Replace or Insert body is never content: before blank or fence lines only it
-             * closes the payload, before a header or envelope row it closes that one body. Find bodies keep such
-             * lines, so a stray one can be matched and removed. */
-            const char *next = NULL;
-            for (size_t k = i + 1; k < in->n && !next; k++)
-                if (!fz_blank(in->v[k]) && !fence_line(in->v[k])) next = in->v[k];
-            if (!next) {
-                free(t);
-                break;
-            }
-            char *nt = fz_trim(next);
-            bool closes_body = parse_header(next, NULL, NULL) != H_NONE || envelope_line(nt);
-            free(nt);
-            if (closes_body) {
-                free(t);
-                continue;
-            }
-        }
-        if (inserting && h == H_NONE) {
-            strvec_push(&out, line);
-            free(t);
-            continue;
-        }
-        if (envelope_line(t)) {
-            skipping = envelope_end(t);
-            free(t);
-            continue;
-        }
-        free(t);
-        if (skipping) {
-            if (h == H_EDIT) {
-                skipping = false;
-                strvec_push(&out, line);
-            }
-            continue;
-        }
-        strvec_push(&out, line);
-    }
-    return out;
-}
-
-typedef struct {
-    char *path;
-    strvec_t ir;
-} csec_t;
-typedef VEC(csec_t) csecs_t;
-
-static void trim_blank_lines(strvec_t *v) {
-    size_t s = 0, e = v->n;
-    while (s < e && fz_blank(v->v[s])) s++;
-    while (e > s && fz_blank(v->v[e - 1])) e--;
-    for (size_t i = 0; i < s; i++) free(v->v[i]);
-    for (size_t i = e; i < v->n; i++) free(v->v[i]);
-    if (e > s) memmove(v->v, v->v + s, (e - s) * sizeof(char *));
-    v->n = e - s;
-}
-
-typedef struct {
-    bool active;
-    int insert; /* 0 = Replace, H_BEFORE, H_AFTER */
-    strvec_t lines;
-} putbuf_t;
-
-static void flush_compiled(csecs_t *secs, bool all, strvec_t *find, putbuf_t *put) {
-    trim_blank_lines(find);
-    bool empty_put = !put->active || (!put->insert && ({
-                                          bool b = true;
-                                          for (size_t i = 0; i < put->lines.n && b; i++) b = fz_blank(put->lines.v[i]);
-                                          b;
-                                      }));
-    if (!find->n && empty_put) goto clear;
-    if (!secs->n) {
-        csec_t s = {xstrdup(""), {0}};
-        vec_push(secs, s);
-    }
-    strvec_t *ir = &secs->v[secs->n - 1].ir;
-    strvec_push(ir, all ? IR_OPEN "*" : IR_OPEN);
-    if (put->active && put->insert) {
-        for (size_t i = 0; i < find->n; i++) strvec_push(ir, find->v[i]);
-        char *text = strvec_join(&put->lines, "\n");
-        if (put->lines.n) {
-            char *t2 = xasprintf("%s\n", text);
-            free(text);
-            text = t2;
-        }
-        char *q = json_quote(text);
-        strvec_push_own(ir, xasprintf("%s%s", put->insert == H_BEFORE ? IR_BEFORE : IR_AFTER, q));
-        free(q);
-        free(text);
-        goto clear;
-    }
-    if (put->active) trim_blank_lines(&put->lines);
-    if (!find->n) {
-        if (put->active)
-            for (size_t i = 0; i < put->lines.n; i++) strvec_push(ir, put->lines.v[i]);
-        goto clear;
-    }
-    for (size_t i = 0; i < find->n; i++) strvec_push(ir, find->v[i]);
-    if (put->active) {
-        strvec_push(ir, IR_PUT);
-        for (size_t i = 0; i < put->lines.n; i++) strvec_push(ir, put->lines.v[i]);
-    }
-clear:
-    strvec_free(find);
-    strvec_free(&put->lines);
-    put->active = false;
-    put->insert = 0;
-}
-
-static const char *put_operator(const putbuf_t *p) {
-    return p->insert == H_BEFORE ? "*** Insert Before" : p->insert == H_AFTER ? "*** Insert After" : "*** Replace";
-}
-
-static bool compile_sections(const strvec_t *lines, bool recovered, csecs_t *secs, char **err) {
-    enum { S_IDLE, S_FIND, S_PUT } state = S_IDLE;
-    bool all = false;
-    strvec_t find = {0};
-    putbuf_t put = {0};
-    for (size_t i = 0; i < lines->n; i++) {
-        const char *line = lines->v[i];
-        char *path = NULL;
-        bool nall = false;
-        int h = parse_header(line, &path, &nall);
-        if (h == H_NONE) {
-            if (state == S_PUT) strvec_push(&put.lines, line);
-            else if (state == S_FIND) strvec_push(&find, line);
-            else if (!fz_blank(line)) {
-                if (recovered) { /* a recovered payload has no legacy bare-text find */
-                    *err = xstrdup("Expected a *** Find or block selector before edit text.");
-                    strvec_free(&find);
-                    strvec_free(&put.lines);
-                    free(path);
-                    return false;
-                }
-                state = S_FIND;
-                strvec_push(&find, line);
-            }
-            continue;
-        }
-        if (h == H_EDIT) {
-            flush_compiled(secs, all, &find, &put);
-            state = S_IDLE;
-            if (path) {
-                csec_t s = {path, {0}};
-                vec_push(secs, s);
-                path = NULL;
-            }
-            all = nall;
-        } else if (h == H_FIND) {
-            flush_compiled(secs, all, &find, &put);
-            state = S_FIND;
-        } else {
-            const char *incoming = h == H_REPLACE ? "*** Replace" : h == H_BEFORE ? "*** Insert Before" : "*** Insert After";
-            if (put.active) {
-                *err = xasprintf("*** Find is followed by both %s and %s. Use exactly one of *** Replace, *** Insert "
-                                 "Before, or *** Insert After per *** Find.",
-                                 put_operator(&put), incoming);
-                strvec_free(&find);
-                strvec_free(&put.lines);
-                free(path);
-                return false;
-            }
-            bool blank_find = true;
-            for (size_t k = 0; k < find.n && blank_find; k++) blank_find = fz_blank(find.v[k]);
-            if (recovered && (state != S_FIND || blank_find)) {
-                *err = xstrdup("An edit action needs its own nonempty *** Find selector.");
-                strvec_free(&find);
-                strvec_free(&put.lines);
-                free(path);
-                return false;
-            }
-            put.active = true;
-            put.insert = h == H_REPLACE ? 0 : h;
-            state = S_PUT;
-        }
-        free(path);
-    }
-    flush_compiled(secs, all, &find, &put);
+bool sl_only_hws(const char *s, size_t a, size_t b) {
+    for (size_t i = a; i < b; i++)
+        if (s[i] != ' ' && s[i] != '\t') return false;
     return true;
 }
 
-/* Rust str::lines(): split on \n, strip a trailing \r, no trailing empty line */
-static strvec_t rust_lines(const char *input) {
+uint32_t sl_first_cp(const char *s) {
+    if (!*s) return 0;
+    uint32_t cp;
+    utf8_decode(s, strlen(s), &cp);
+    return cp;
+}
+
+uint32_t sl_last_cp(const char *s, size_t len) {
+    if (!len) return 0;
+    size_t b = cp_back(s, len);
+    uint32_t cp;
+    utf8_decode(s + b, len - b, &cp);
+    return cp;
+}
+
+size_t sl_cp_len(const char *s) {
+    if (!*s) return 1;
+    uint32_t cp;
+    return (size_t)utf8_decode(s, strlen(s), &cp);
+}
+
+const char *sl_find_any(const char *s, const char *const *needles, size_t n) {
+    const char *best = NULL;
+    for (size_t i = 0; i < n; i++) {
+        const char *h = strstr(s, needles[i]);
+        if (h && (!best || h < best)) best = h;
+    }
+    return best;
+}
+
+char *sl_strip_markers(const char *s) {
+    char *a = str_replace(s, SL_SEL_OPEN, "");
+    char *b = str_replace(a, SL_SEL_CLOSE, "");
+    free(a);
+    return b;
+}
+
+strvec_t sl_split(const char *s) { return str_split(s, "\n"); }
+
+strvec_t sl_lines(const char *input) {
     strvec_t raw = {0};
     const char *p = input;
     while (*p) {
         const char *nl = strchr(p, '\n');
         size_t len = nl ? (size_t)(nl - p) : strlen(p);
-        size_t l2 = len && p[len - 1] == '\r' ? len - 1 : len;
+        size_t l2 = nl && len && p[len - 1] == '\r' ? len - 1 : len; /* \r only before \n */
         strvec_push_own(&raw, xstrndup(p, l2));
         p += len + (nl ? 1 : 0);
     }
     return raw;
 }
 
+bool sl_alpha(uint32_t cp) {
+    if (cp < 0x80) return isalpha((int)cp);
+    return rx_unicode_is(cp, RX_UC_LETTER);
+}
+
+bool sl_alnum(uint32_t cp) {
+    if (cp < 0x80) return isalnum((int)cp);
+    return rx_unicode_is(cp, RX_UC_LETTER | RX_UC_DIGIT);
+}
+
+bool sl_ident_char(uint32_t cp) { return sl_alnum(cp) || cp == '_' || cp == '$'; }
+
 static bool trimmed_is(const char *line, const char *want) {
-    char *t = fz_trim(line);
+    char *t = sl_trim(line);
     bool r = !strcmp(t, want);
     free(t);
     return r;
 }
 
-static bool is_wrapper(const char *line) {
-    return trimmed_is(line, "*** Begin") || trimmed_is(line, "*** Input") || trimmed_is(line, "*** Start Patch");
+static bool has_char(const char *s, const char *ch) { return strstr(s, ch) != NULL; }
+
+static char *join_range(char *const *v, size_t a, size_t b, const char *sep) {
+    sb_t s = SB_INIT;
+    for (size_t i = a; i < b; i++) {
+        if (i > a) sb_append(&s, sep);
+        sb_append(&s, v[i]);
+    }
+    return sb_detach(&s);
+}
+
+static void strvec_insert(strvec_t *v, size_t at, char *owned) {
+    strvec_push_own(v, owned);
+    memmove(v->v + at + 1, v->v + at, (v->n - 1 - at) * sizeof(char *));
+    v->v[at] = owned;
+}
+
+static void strvec_remove(strvec_t *v, size_t at) {
+    free(v->v[at]);
+    memmove(v->v + at, v->v + at + 1, (v->n - at - 1) * sizeof(char *));
+    v->n--;
+}
+
+static void strvec_set(strvec_t *v, size_t at, char *owned) {
+    free(v->v[at]);
+    v->v[at] = owned;
+}
+
+static void strvec_clear(strvec_t *v) {
+    for (size_t i = 0; i < v->n; i++) free(v->v[i]);
+    v->n = 0;
+}
+
+static strvec_t strvec_slice(char *const *v, size_t a, size_t b) {
+    strvec_t r = {0};
+    for (size_t i = a; i < b; i++) strvec_push(&r, v[i]);
+    return r;
+}
+
+static size_t utf16_len(const char *s) { return fz_utf16_len(s); }
+
+/* scan.rs */
+static const char *scan_keyword(const char *s, const char *word) {
+    size_t n = strlen(word);
+    if (strlen(s) < n || strncasecmp(s, word, n) != 0) return NULL;
+    return s + n;
+}
+
+static const char *scan_space(const char *s) {
+    const char *r = sl_trim_start(s);
+    return r > s ? r : NULL;
+}
+
+static const char *scan_digits(const char *s, size_t *n) {
+    size_t i = 0;
+    while (isdigit((unsigned char)s[i])) i++;
+    if (!i) return NULL;
+    if (n) *n = i;
+    return s + i;
+}
+
+static bool is_word(uint32_t c) {
+    if (c < 0x80) return isalnum((int)c) || c == '_';
+    return rx_unicode_is(c, RX_UC_LETTER | RX_UC_MARK | RX_UC_DIGIT | RX_UC_CONNECT) || c == 0x200c || c == 0x200d ||
+           (c >= 0x24b6 && c <= 0x24e9) || (c >= 0x1f130 && c <= 0x1f149) || (c >= 0x1f150 && c <= 0x1f169) ||
+           (c >= 0x1f170 && c <= 0x1f189);
+}
+
+static bool ends_word(const char *s) { return !*s || !is_word(sl_first_cp(s)); }
+
+/* serde_json::from_str::<String>: the whole text is one JSON string */
+static char *json_string(const char *s) {
+    json_t *j = json_parse_str(s);
+    char *r = json_is_str(j) ? xstrdup(json_sv(j)) : NULL;
+    json_free(j);
+    return r;
+}
+
+/* ======================================================================================
+ * headers
+ * ====================================================================================== */
+
+enum { HD_NONE, HD_EDIT, HD_FIND, HD_ACTION, HD_BLOCK, HD_INVALID };
+enum { ACT_REPLACE, ACT_INSERT, ACT_CUT, ACT_PASTE };
+enum { BA_CUT, BA_PASTE, BA_DELETE, BA_REPLACE };
+
+typedef struct {
+    int kind;
+    char *path;   /* HD_EDIT (owned, NULL = none) */
+    bool all;     /* HD_EDIT, HD_FIND */
+    int act, ba;  /* HD_ACTION / HD_BLOCK */
+    place_t at;   /* insert / paste placement */
+    char *sel;    /* HD_BLOCK selector (owned) */
+    const char *invalid;
+} hdr_t;
+
+static void hdr_free(hdr_t *h) {
+    free(h->path);
+    free(h->sel);
+    h->path = h->sel = NULL;
+}
+
+static const char *ba_header(int ba, place_t at) {
+    switch (ba) {
+    case BA_CUT: return "*** Cut Block";
+    case BA_PASTE: return at == AT_BEFORE ? "*** Paste Before Block" : "*** Paste After Block";
+    case BA_DELETE: return "*** Delete Block";
+    default: return "*** Replace Block";
+    }
+}
+
+static const char *act_header(int act, place_t at) {
+    switch (act) {
+    case ACT_REPLACE: return "*** Replace";
+    case ACT_INSERT: return sl_place_header(at);
+    case ACT_CUT: return "*** Cut";
+    default: return sl_place_paste_header(at);
+    }
+}
+
+#define OLD_BLOCK_ERROR                                                                                                \
+    "Invalid block edit: standalone *** Block is not supported. Put the action and opening-line prefix together, "     \
+    "e.g. *** Delete Block: <opening-line prefix>."
+#define BLOCK_SELECTOR_ERROR "Invalid block edit: follow the action with a colon and a nonblank opening-line prefix."
+#define BLOCK_REPLACE_EMPTY                                                                                            \
+    "Invalid block edit: *** Replace Block needs a nonempty replacement body. To delete the block, use *** Delete "    \
+    "Block: <opening-line prefix>."
+#define BLOCK_ALL_ERROR "Invalid block edit: a block selects one unique opener; drop all."
+#define INSERT_BLOCK_ERROR                                                                                             \
+    "Invalid block edit: for insertion use *** Find followed by *** Insert Before or *** Insert After."
+#define CONFLICTING_OPERATORS_LEAD "*** Find is followed by both"
+#define MISSING_ACTION                                                                                                 \
+    "Incomplete edit has *** Find but no *** Replace or other action. Send one complete pair: *** Find with current "  \
+    "text, then *** Replace with new text."
+#define IGNORED_CLOSED_FIND                                                                                            \
+    "Ignored the last *** Find: the patch ended before its *** Replace or other action. The other operations were "    \
+    "applied; to also change that text, send its *** Find again with an action."
+
+/* consumes a header keyword only if it ends before a delimiter or EOF */
+static const char *header_word(const char *text, const char *word) {
+    const char *rest = scan_keyword(text, word);
+    if (!rest) return NULL;
+    return (!*rest || *rest == ':' || *rest == ' ' || *rest == '\t') ? rest : NULL;
+}
+
+/* consumes a required run of header spaces and tabs */
+static const char *header_gap(const char *text) {
+    const char *r = text;
+    while (*r == ' ' || *r == '\t') r++;
+    return r > text ? r : NULL;
+}
+
+static const char *header_placement(const char *text, place_t *at) {
+    const char *t = header_gap(text);
+    if (!t) return NULL;
+    const char *r;
+    if ((r = header_word(t, "Before"))) {
+        *at = AT_BEFORE;
+        return r;
+    }
+    if ((r = header_word(t, "After"))) {
+        *at = AT_AFTER;
+        return r;
+    }
+    return NULL;
+}
+
+/* `rest` after an optional ':' prefix, trimmed (owned) */
+static char *colon_rest(const char *tail) { return sl_trim(*tail == ':' ? tail + 1 : tail); }
+
+/* parses `*** Edit File`, `*** Find` or an action or block header */
+static bool parse_header(const char *line, hdr_t *h) {
+    memset(h, 0, sizeof *h);
+    const char *trimmed = sl_trim_start(line);
+    if (strncmp(trimmed, "***", 3) != 0) return false;
+    size_t tlen = strlen(trimmed);
+    size_t text_end = 3 + sl_trim_end_len(trimmed + 3);
+    size_t trailing = tlen - text_end;
+    char *textbuf = xstrndup(trimmed + 3, text_end - 3);
+    const char *text = header_gap(textbuf);
+    bool ok = false;
+    if (!text || strchr(text, '\n')) goto out;
+    const char *file = header_word(text, "Edit");
+    if (file) {
+        const char *g = header_gap(file);
+        const char *tail = g ? header_word(g, "File") : NULL;
+        if (!tail) goto out;
+        char *rest = colon_rest(tail);
+        bool all = false;
+        char *path;
+        if (!strcasecmp(rest, "all")) {
+            path = xstrdup("");
+            all = true;
+        } else {
+            /* rsplit_once(char::is_whitespace) */
+            size_t n = strlen(rest), split = SIZE_MAX, after = 0;
+            for (size_t i = 0; i < n;) {
+                uint32_t cp;
+                int k = utf8_decode(rest + i, n - i, &cp);
+                if (sl_ws(cp)) {
+                    split = i;
+                    after = i + (size_t)k;
+                }
+                i += (size_t)k;
+            }
+            if (split != SIZE_MAX && !strcasecmp(rest + after, "all")) {
+                size_t e = split - sl_trail_ws(rest, split);
+                path = xstrndup(rest, e);
+                all = true;
+            } else {
+                path = xstrdup(rest);
+            }
+        }
+        free(rest);
+        if (!*path) {
+            free(path);
+            path = NULL;
+        } else if (path[0] == '"') {
+            char *j = json_string(path);
+            free(path);
+            if (!j) goto out;
+            if (!*j) {
+                free(j);
+                j = NULL;
+            }
+            path = j;
+        }
+        h->kind = HD_EDIT;
+        h->path = path;
+        h->all = all;
+        ok = true;
+        goto out;
+    }
+    const char *tail = header_word(text, "Find");
+    if (tail) {
+        char *rest = colon_rest(tail);
+        if (!strcasecmp(rest, "all")) {
+            h->kind = HD_FIND;
+            h->all = true;
+            ok = true;
+        } else if (!*rest) {
+            h->kind = HD_FIND;
+            ok = true;
+        }
+        free(rest);
+        goto out;
+    }
+    if (header_word(text, "Block")) {
+        h->kind = HD_INVALID;
+        h->invalid = OLD_BLOCK_ERROR;
+        ok = true;
+        goto out;
+    }
+    int act = -1, ba = -1;
+    const char *block_err = NULL;
+    place_t at = AT_BEFORE;
+    if ((tail = header_word(text, "Replace"))) {
+        act = ACT_REPLACE;
+        ba = BA_REPLACE;
+    } else if ((tail = header_word(text, "Cut"))) {
+        act = ACT_CUT;
+        ba = BA_CUT;
+    } else if ((tail = header_word(text, "Delete"))) {
+        ba = BA_DELETE;
+    } else if ((tail = header_word(text, "Paste"))) {
+        tail = header_placement(tail, &at);
+        if (!tail) goto out;
+        act = ACT_PASTE;
+        ba = BA_PASTE;
+    } else {
+        tail = header_word(text, "Insert");
+        if (!tail) goto out;
+        const char *p = header_placement(tail, &at);
+        if (p) {
+            act = ACT_INSERT;
+            tail = p;
+        }
+        block_err = INSERT_BLOCK_ERROR;
+    }
+    const char *g = header_gap(tail);
+    const char *btail = g ? header_word(g, "Block") : NULL;
+    if (btail) {
+        h->kind = HD_INVALID;
+        ok = true;
+        if (block_err) {
+            h->invalid = block_err;
+            goto out;
+        }
+        if (*btail == ':') {
+            const char *selector = btail + 1;
+            if (!sl_blank(selector)) {
+                /* one optional space belongs to the header; the rest, indentation and trailing spaces included, is
+                 * literal */
+                size_t slen = strlen(selector);
+                const char *s = trimmed + (tlen - trailing - slen);
+                if (*s == ' ') s++;
+                h->kind = HD_BLOCK;
+                h->ba = ba;
+                h->at = at;
+                h->sel = xstrdup(s);
+                goto out;
+            }
+        }
+        h->invalid = BLOCK_SELECTOR_ERROR;
+        goto out;
+    }
+    char *rest = colon_rest(tail);
+    if (!*rest && act >= 0) {
+        h->kind = HD_ACTION;
+        h->act = act;
+        h->at = at;
+        ok = true;
+    }
+    free(rest);
+out:
+    free(textbuf);
+    if (!ok) hdr_free(h);
+    return ok;
+}
+
+static int header_kind(const char *line) {
+    hdr_t h;
+    if (!parse_header(line, &h)) return HD_NONE;
+    int k = h.kind;
+    hdr_free(&h);
+    return k;
+}
+
+/* the header is an Edit with a path */
+static bool header_edit_path(const char *line) {
+    hdr_t h;
+    if (!parse_header(line, &h)) return false;
+    bool r = h.kind == HD_EDIT && h.path;
+    hdr_free(&h);
+    return r;
+}
+
+/* Insert action or Replace Block: a body kept literal */
+static bool header_literal_body(const hdr_t *h) {
+    return (h->kind == HD_ACTION && h->act == ACT_INSERT) || (h->kind == HD_BLOCK && h->ba == BA_REPLACE);
+}
+
+static serr_t conflicting_operators(const char *staged, const char *incoming) {
+    return PERRF(CONFLICTING_OPERATORS_LEAD " %s and %s. Use exactly one of *** Replace, *** Insert Before, or *** "
+                                            "Insert After per *** Find.",
+                 staged, incoming);
+}
+
+static size_t find_count(const strvec_t *lines) {
+    size_t n = 0;
+    for (size_t i = 0; i < lines->n; i++) n += header_kind(lines->v[i]) == HD_FIND;
+    return n;
+}
+
+static serr_t missing_action(const strvec_t *lines, size_t ordinal) {
+    return PERRF(MISSING_ACTION " The one missing its action is *** Find %zu of %zu in this edit.", ordinal,
+                 find_count(lines));
+}
+
+/* region extraction preserves recognizable header errors for the pipeline to report */
+static bool is_header_pair_error(const char *msg) {
+    return str_starts(msg, MISSING_ACTION) || str_starts(msg, "Invalid block edit:") ||
+           str_starts(msg, CONFLICTING_OPERATORS_LEAD);
+}
+
+/* ======================================================================================
+ * envelopes
+ * ====================================================================================== */
+
+/* consumes the words `Begin [of] Patch`, `End Edit`, or `End File` */
+static const char *envelope_label(const char *text) {
+    const char *rest = scan_keyword(text, "Begin");
+    if (!rest) rest = scan_keyword(text, "End");
+    if (!rest) return NULL;
+    rest = scan_space(rest);
+    if (!rest) return NULL;
+    const char *of = scan_keyword(rest, "of");
+    if (of && (of = scan_space(of))) rest = of;
+    static const char *const words[] = {"patch", "edits", "edit", "file"};
+    for (size_t i = 0; i < ARRAY_LEN(words); i++) {
+        const char *r = scan_keyword(rest, words[i]);
+        if (r) return r;
+    }
+    return NULL;
+}
+
+static bool envelope_words(const char *line) {
+    const char *r = envelope_label(sl_trim_start(line));
+    return r && ends_word(r);
+}
+
+static bool is_envelope_prefix(const char *line) {
+    if (strncmp(line, "***", 3) != 0) return false;
+    const char *rest = sl_trim_start(line + 3);
+    if (envelope_label(rest)) return true;
+    static const char *const words[] = {"Abort", "Update File:", "Add File:", "Delete File:"};
+    for (size_t i = 0; i < ARRAY_LEN(words); i++)
+        if (scan_keyword(rest, words[i])) return true;
+    return false;
+}
+
+static bool is_envelope_end(const char *line) {
+    if (strncmp(line, "***", 3) != 0) return false;
+    const char *r = scan_keyword(sl_trim_start(line + 3), "End");
+    return r && ends_word(r);
+}
+
+static bool is_envelope_end_trim(const char *line) {
+    char *t = sl_trim(line);
+    bool r = is_envelope_end(t);
+    free(t);
+    return r;
+}
+
+static bool is_fence_line(const char *line) {
+    const char *r = sl_trim_start(line);
+    return str_starts(r, "```") || str_starts(r, "~~~");
+}
+
+/* these spellings are ambiguous with source text: never teach them to parse_header, which also runs on inline prose
+ * and compiled file bodies. The path after the alias, trimmed (owned), or NULL. */
+static char *file_alias(const char *line) {
+    char *t = sl_trim(line);
+    char *r = NULL;
+    static const char *const prefixes[] = {"*** Update File:", "*** Begin Edit File:", "*** Begin File:",
+                                           "*** Input - File:", "*** Patch File:"};
+    if (str_starts(t, "*** "))
+        for (size_t i = 0; i < ARRAY_LEN(prefixes) && !r; i++)
+            if (str_starts(t, prefixes[i])) r = sl_trim(t + strlen(prefixes[i]));
+    free(t);
+    return r;
+}
+
+static bool has_file_alias(const char *line) {
+    char *a = file_alias(line);
+    free(a);
+    return a != NULL;
+}
+
+static bool foreign_action(const char *line) {
+    char *t = sl_trim(line);
+    bool r = str_starts(t, "*** Add File:") || str_starts(t, "*** Delete File:") || str_starts(t, "*** Move to:");
+    free(t);
+    return r;
+}
+
+/* file instructions are not noise: an unaccompanied one in a Find or replacement can itself be the line being edited */
+static bool envelope_line(const char *line) {
+    return is_envelope_prefix(line) && !has_file_alias(line) && !foreign_action(line);
+}
+
+static bool envelope_line_trim(const char *line) {
+    char *t = sl_trim(line);
+    bool r = envelope_line(t);
+    free(t);
+    return r;
+}
+
+/* Remove foreign patch envelopes and the noise following end sentinels. Insert bodies are literal, so envelope rows
+ * inside them are kept. A closing sentinel ending a Replace or Insert body is never content: before blank or fence
+ * lines only it closes the payload, and before a header or envelope row it closes that one body. Find bodies keep
+ * such lines, so a stray one can be matched and removed. Consumes `lines`. */
+static strvec_t clean_envelope(strvec_t lines) {
+    strvec_t result = {0};
+    bool skipping = false, inserting = false, writing = false;
+    size_t index = 0;
+    while (index < lines.n) {
+        char *line = lines.v[index];
+        lines.v[index] = NULL;
+        hdr_t h;
+        bool header = parse_header(line, &h);
+        if (header) {
+            inserting = !skipping && header_literal_body(&h);
+            writing = inserting || (!skipping && h.kind == HD_ACTION && h.act == ACT_REPLACE);
+            hdr_free(&h);
+        } else if (writing && is_envelope_end_trim(line)) {
+            const char *next = NULL;
+            for (size_t k = index + 1; k < lines.n && !next; k++)
+                if (!sl_blank(lines.v[k]) && !is_fence_line(lines.v[k])) next = lines.v[k];
+            if (!next) {
+                free(line);
+                break;
+            }
+            if (header_kind(next) != HD_NONE || envelope_line_trim(next)) {
+                free(line);
+                index++;
+                continue;
+            }
+        }
+        if (inserting && !header) {
+            strvec_push_own(&result, line);
+            index++;
+            continue;
+        }
+        if (trimmed_is(line, "***") && index + 1 < lines.n && envelope_words(lines.v[index + 1])) {
+            char *t = sl_trim(lines.v[index + 1]);
+            free(line);
+            line = xasprintf("*** %s", t);
+            free(t);
+            index++;
+        }
+        if (envelope_line_trim(line)) {
+            skipping = is_envelope_end_trim(line);
+            free(line);
+            index++;
+            continue;
+        }
+        if (skipping) {
+            if (header_kind(line) == HD_EDIT) {
+                skipping = false;
+                strvec_push_own(&result, line);
+            } else {
+                free(line);
+            }
+            index++;
+            continue;
+        }
+        strvec_push_own(&result, line);
+        index++;
+    }
+    strvec_free(&lines);
+    return result;
+}
+
+/* ======================================================================================
+ * compiling sections
+ * ====================================================================================== */
+
+typedef struct {
+    char *path;
+    strvec_t ir, warnings;
+} csec_t;
+typedef VEC(csec_t) csecs_t;
+
+static void csecs_free(csecs_t *v) {
+    for (size_t i = 0; i < v->n; i++) {
+        free(v->v[i].path);
+        strvec_free(&v->v[i].ir);
+        strvec_free(&v->v[i].warnings);
+    }
+    vec_free(v);
+}
+
+/* how a payload ends, which decides what a final `*** Find` without an action or a final empty `*** Replace Block:`
+ * means */
+typedef enum {
+    TAIL_STREAMING, /* the action or body may be on its way */
+    TAIL_CLOSED,    /* an end marker directly follows the final Find or Replace Block body */
+    TAIL_FINAL,     /* complete: it may be truncated output, so the edit fails */
+} tail_t;
+
+static tail_t tail_of(const char *input, bool streaming) {
+    if (streaming) return TAIL_STREAMING;
+    strvec_t rows = sl_lines(input);
+    tail_t r = TAIL_FINAL;
+    size_t i = rows.n;
+    while (i > 0 && (sl_blank(rows.v[i - 1]) || is_fence_line(rows.v[i - 1]))) i--;
+    if (i > 0 && is_envelope_end_trim(rows.v[i - 1])) {
+        for (size_t k = i - 1; k-- > 0;) {
+            if (sl_blank(rows.v[k]) || is_fence_line(rows.v[k])) continue;
+            hdr_t h;
+            if (!parse_header(rows.v[k], &h)) continue;
+            if (h.kind == HD_FIND || (h.kind == HD_BLOCK && h.ba == BA_REPLACE)) r = TAIL_CLOSED;
+            hdr_free(&h);
+            break;
+        }
+    }
+    strvec_free(&rows);
+    return r;
+}
+
+static strvec_t trim_blank(const strvec_t *buf) {
+    size_t s = 0, e = buf->n;
+    while (s < e && sl_blank(buf->v[s])) s++;
+    while (e > s && sl_blank(buf->v[e - 1])) e--;
+    return strvec_slice(buf->v, s, e);
+}
+
+typedef enum { SIDE_FIND, SIDE_REPLACE, SIDE_REPLACE_NUMBERED } side_t;
+static char *normalize_block(char *const *lines, size_t n, side_t side);
+static bool has_inline_selection(const char *pattern);
+
+/* check a header-authored Find before it loses its provenance in the IR; false for a Find with no action that is no
+ * longer streaming */
+static bool finish_find(strvec_t *lines, bool streaming) {
+    bool marked = false;
+    for (size_t i = 0; i < lines->n && !marked; i++)
+        marked = has_char(lines->v[i], SL_SEL_OPEN) || has_char(lines->v[i], SL_ADD) || has_char(lines->v[i], SL_REMOVE);
+    if (marked) {
+        size_t start = 0;
+        while (start < lines->n && sl_blank(lines->v[start])) start++;
+        if (start == lines->n) start = 0;
+        char *source = normalize_block(lines->v + start, lines->n - start, SIDE_FIND);
+        if (has_inline_selection(source) || sl_has_marker_lines(source)) {
+            char *enc = json_quote(source);
+            strvec_clear(lines);
+            strvec_push_own(lines, xasprintf(IR_EMBEDDED "%s", enc));
+            free(enc);
+            free(source);
+            return true;
+        }
+        free(source);
+    }
+    if (streaming) strvec_clear(lines);
+    return streaming;
+}
+
+static strvec_t *section_ir(csecs_t *secs) {
+    if (!secs->n) {
+        csec_t s = {xstrdup(""), {0}, {0}};
+        vec_push(secs, s);
+    }
+    return &secs->v[secs->n - 1].ir;
+}
+
+static const char *paste_line(place_t at) { return at == AT_BEFORE ? IR_PASTE_BEFORE : IR_PASTE_AFTER; }
+
+/* compile one block operation into the current section's IR. An empty Replace Block body that was closed deletes the
+ * block; unclosed, it may be truncated output: a streaming preview skips it and a final payload fails. */
+static bool compile_block(csecs_t *secs, int ba, place_t at, const char *selector, char *const *body, size_t nbody,
+                          tail_t end, serr_t *err) {
+    if (ba != BA_REPLACE)
+        for (size_t i = 0; i < nbody; i++)
+            if (!sl_blank(body[i])) {
+                *err = PERRF("Invalid block edit: %s takes no body. Start the next operation with a new header.",
+                             ba_header(ba, at));
+                return false;
+            }
+    char *instruction;
+    switch (ba) {
+    case BA_DELETE: instruction = xstrdup(IR_BLOCK_REPLACE "\"\""); break;
+    case BA_CUT: instruction = xstrdup(IR_CUT); break;
+    case BA_PASTE: instruction = xstrdup(paste_line(at)); break;
+    default: {
+        char *text = join_range(body, 0, nbody, "\n");
+        if (!*text) {
+            if (end == TAIL_STREAMING) {
+                free(text);
+                return true;
+            }
+            if (end == TAIL_FINAL) {
+                free(text);
+                *err = perr(BLOCK_REPLACE_EMPTY);
+                return false;
+            }
+        }
+        char *enc = json_quote(text);
+        instruction = xasprintf(IR_BLOCK_REPLACE "%s", enc);
+        free(enc);
+        free(text);
+    }
+    }
+    strvec_t *ir = section_ir(secs);
+    strvec_push_own(ir, xasprintf(IR_BLOCK "%s", selector));
+    strvec_push_own(ir, instruction);
+    return true;
+}
+
+typedef struct {
+    bool active;
+    int act;
+    place_t at;
+    strvec_t lines;
+} putbuf_t;
+
+static void flush_compiled(csecs_t *secs, bool all, strvec_t *find_lines, putbuf_t *put) {
+    strvec_t find = trim_blank(find_lines);
+    strvec_clear(find_lines);
+    bool empty = !find.n;
+    if (empty && put->active && put->act == ACT_REPLACE)
+        for (size_t i = 0; i < put->lines.n && empty; i++) empty = sl_blank(put->lines.v[i]);
+    if (empty && (!put->active || put->act == ACT_REPLACE)) goto done;
+    strvec_t *ir = section_ir(secs);
+    strvec_push(ir, all ? SL_OPEN "*" : SL_OPEN);
+    if (put->active && put->act == ACT_INSERT) {
+        for (size_t i = 0; i < find.n; i++) strvec_push(ir, find.v[i]);
+        char *text = strvec_join(&put->lines, "\n");
+        if (put->lines.n) {
+            char *t2 = xasprintf("%s\n", text);
+            free(text);
+            text = t2;
+        }
+        char *enc = json_quote(text);
+        strvec_push_own(ir, xasprintf("%s%s", put->at == AT_BEFORE ? IR_BEFORE : IR_AFTER, enc));
+        free(enc);
+        free(text);
+        goto done;
+    }
+    if (put->active && (put->act == ACT_CUT || put->act == ACT_PASTE)) {
+        for (size_t i = 0; i < find.n; i++) strvec_push(ir, find.v[i]);
+        strvec_push(ir, put->act == ACT_CUT ? IR_CUT : paste_line(put->at));
+        goto done;
+    }
+    {
+        strvec_t p = {0};
+        if (put->active) p = trim_blank(&put->lines);
+        if (!find.n) {
+            for (size_t i = 0; i < p.n; i++) strvec_push(ir, p.v[i]);
+        } else {
+            for (size_t i = 0; i < find.n; i++) strvec_push(ir, find.v[i]);
+            if (put->active) {
+                strvec_push(ir, SL_PUT);
+                for (size_t i = 0; i < p.n; i++) strvec_push(ir, p.v[i]);
+            }
+        }
+        strvec_free(&p);
+    }
+done:
+    strvec_free(&find);
+    strvec_free(&put->lines);
+    put->active = false;
+}
+
+/* whether the file of secs[section] has an operation in any of its sections */
+static bool file_applies(const csecs_t *secs, size_t section) {
+    const char *path = secs->v[section].path;
+    for (size_t i = 0; i < secs->n; i++)
+        if (!strcmp(secs->v[i].path, path) && secs->v[i].ir.n) return true;
+    return false;
+}
+
+/* warns on the current file that its stray final Find is ignored, unless that file has no other operation */
+static bool ignore_stray_find(csecs_t *secs) {
+    if (!secs->n) return false;
+    size_t current = secs->n - 1;
+    bool applies = file_applies(secs, current);
+    if (applies) strvec_push(&secs->v[current].warnings, IGNORED_CLOSED_FIND);
+    return applies;
+}
+
+/* compile payload lines into per-file internal op streams */
+static bool compile_sections(const strvec_t *lines, tail_t tail, bool recovered, csecs_t *secs, serr_t *err) {
+    enum { ST_IDLE, ST_LEGACY, ST_FIND, ST_PUT, ST_BLOCK } state = ST_IDLE;
+    int b_ba = 0;
+    place_t b_at = AT_BEFORE;
+    char *b_sel = NULL;
+    size_t b_start = 0;
+    /* `all` holds for the file section (`*** Edit File: path all`), `find_all` for the operation (`*** Find all`) */
+    bool all = false, find_all = false;
+    strvec_t find_lines = {0};
+    putbuf_t put = {0};
+    size_t finds = 0;
+    /* Finds without an action, dropped alone if their file has other operations: (section index, Find ordinal) */
+    VEC(span_t) dropped = {0};
+    bool ok = true;
+    memset(secs, 0, sizeof *secs);
+
+    for (size_t index = 0; index < lines->n && ok; index++) {
+        const char *line = lines->v[index];
+        hdr_t h;
+        if (!parse_header(line, &h)) {
+            switch (state) {
+            case ST_PUT: strvec_push(&put.lines, line); break;
+            case ST_FIND:
+            case ST_LEGACY: strvec_push(&find_lines, line); break;
+            case ST_IDLE:
+                if (!sl_blank(line)) {
+                    if (recovered) {
+                        *err = perr("Expected a *** Find or block selector before edit text.");
+                        ok = false;
+                        break;
+                    }
+                    state = ST_LEGACY;
+                    strvec_push(&find_lines, line);
+                }
+                break;
+            default: break;
+            }
+            continue;
+        }
+        if (state == ST_BLOCK) {
+            if (!compile_block(secs, b_ba, b_at, b_sel, lines->v + b_start, index - b_start, TAIL_CLOSED, err)) {
+                ok = false;
+            } else if (h.kind == HD_ACTION) {
+                *err = PERRF("Invalid block edit: %s already names its action. Start a new selector before %s.",
+                             ba_header(b_ba, b_at), act_header(h.act, h.at));
+                ok = false;
+            }
+            free(b_sel);
+            b_sel = NULL;
+            if (!ok) {
+                hdr_free(&h);
+                break;
+            }
+        } else if (h.kind != HD_ACTION) {
+            if (state == ST_FIND && !finish_find(&find_lines, false)) {
+                if (!secs->n) {
+                    *err = missing_action(lines, finds);
+                    ok = false;
+                    hdr_free(&h);
+                    break;
+                }
+                strvec_clear(&find_lines);
+                span_t d = {secs->n - 1, finds};
+                vec_push(&dropped, d);
+            }
+            flush_compiled(secs, all || find_all, &find_lines, &put);
+        }
+        switch (h.kind) {
+        case HD_EDIT:
+            state = ST_IDLE;
+            if (h.path) {
+                csec_t s = {h.path, {0}, {0}};
+                h.path = NULL;
+                vec_push(secs, s);
+            }
+            all = h.all;
+            find_all = false;
+            hdr_free(&h);
+            continue;
+        case HD_FIND:
+            finds++;
+            state = ST_FIND;
+            find_all = h.all;
+            hdr_free(&h);
+            continue;
+        case HD_BLOCK:
+            if (all) {
+                *err = perr(BLOCK_ALL_ERROR);
+                ok = false;
+                hdr_free(&h);
+                break;
+            }
+            state = ST_BLOCK;
+            b_ba = h.ba;
+            b_at = h.at;
+            b_sel = h.sel;
+            h.sel = NULL;
+            b_start = index + 1;
+            find_all = false;
+            hdr_free(&h);
+            continue;
+        case HD_INVALID:
+            *err = perr(h.invalid);
+            ok = false;
+            hdr_free(&h);
+            break;
+        default: break;
+        }
+        if (!ok) break;
+        /* HD_ACTION */
+        if (put.active) {
+            *err = conflicting_operators(act_header(put.act, put.at), act_header(h.act, h.at));
+            ok = false;
+            break;
+        }
+        bool blank_find = true;
+        for (size_t k = 0; k < find_lines.n && blank_find; k++) blank_find = sl_blank(find_lines.v[k]);
+        if (recovered && (state != ST_FIND || blank_find)) {
+            *err = perr("An edit action needs its own nonempty *** Find selector.");
+            ok = false;
+            break;
+        }
+        put.active = true;
+        put.act = h.act;
+        put.at = h.at;
+        strvec_clear(&put.lines);
+        if (h.act == ACT_CUT || h.act == ACT_PASTE) {
+            /* body-less: the operation is complete at its header */
+            flush_compiled(secs, all || find_all, &find_lines, &put);
+            state = ST_IDLE;
+            find_all = false;
+        } else {
+            state = ST_PUT;
+        }
+    }
+    if (ok) {
+        bool streaming = tail == TAIL_STREAMING;
+        if (state == ST_BLOCK) {
+            ok = compile_block(secs, b_ba, b_at, b_sel, lines->v + b_start, lines->n - b_start, tail, err);
+        } else {
+            if (state == ST_FIND && !finish_find(&find_lines, streaming)) {
+                if (tail != TAIL_CLOSED || !ignore_stray_find(secs)) {
+                    if (!secs->n) {
+                        *err = missing_action(lines, finds);
+                        ok = false;
+                    } else {
+                        span_t d = {secs->n - 1, finds};
+                        vec_push(&dropped, d);
+                    }
+                }
+                strvec_clear(&find_lines);
+            }
+            if (ok) flush_compiled(secs, all || find_all, &find_lines, &put);
+        }
+    }
+    /* a Find without an action is dropped alone while its file has another operation to apply; otherwise the payload
+     * fails on it */
+    for (size_t i = 0; ok && i < dropped.n; i++) {
+        size_t section = dropped.v[i].a, ordinal = dropped.v[i].b;
+        if (!file_applies(secs, section)) {
+            *err = missing_action(lines, ordinal);
+            ok = false;
+            break;
+        }
+        strvec_push_own(&secs->v[section].warnings,
+                        xasprintf("Ignored *** Find %zu of %zu: it has no *** Replace or other action. The other "
+                                  "operations were applied; to also change that text, send its *** Find again with an "
+                                  "action.",
+                                  ordinal, find_count(lines)));
+    }
+    free(b_sel);
+    strvec_free(&find_lines);
+    strvec_free(&put.lines);
+    vec_free(&dropped);
+    if (!ok) csecs_free(secs);
+    return ok;
 }
 
 /* header_path: a header's path as written, JSON-quoted when it would not read back as itself */
 static char *header_path(const char *path) {
-    size_t n = strlen(path);
-    bool quote = n == 0 || isspace((unsigned char)path[0]) || isspace((unsigned char)path[n - 1]) || path[0] == '"' ||
-                 strpbrk(path, "\n\r") || !strcasecmp(path, "all");
+    char *t = sl_trim(path);
+    bool quote = strcmp(t, path) != 0 || path[0] == '"' || strpbrk(path, "\n\r") || !strcasecmp(path, "all");
+    free(t);
     if (!quote) {
-        size_t e = n;
-        while (e > 0 && !isspace((unsigned char)path[e - 1])) e--;
-        quote = e > 0 && !strcasecmp(path + e, "all");
+        size_t n = strlen(path), after = SIZE_MAX;
+        for (size_t i = 0; i < n;) {
+            uint32_t cp;
+            int k = utf8_decode(path + i, n - i, &cp);
+            if (sl_ws(cp)) after = i + (size_t)k;
+            i += (size_t)k;
+        }
+        quote = after != SIZE_MAX && !strcasecmp(path + after, "all");
     }
     return quote ? json_quote(path) : xstrdup(path);
+}
+
+static bool is_wrapper_row(const char *trimmed) {
+    return !strcmp(trimmed, "*** Begin") || !strcmp(trimmed, "*** Input") || !strcmp(trimmed, "*** Start Patch");
 }
 
 /* the first nonblank line after `index`, trimmed (owned), NULL when none */
 static char *next_nonblank(const strvec_t *lines, size_t index) {
     for (size_t k = index + 1; k < lines->n; k++)
-        if (!fz_blank(lines->v[k])) return fz_trim(lines->v[k]);
+        if (!sl_blank(lines->v[k])) return sl_trim(lines->v[k]);
     return NULL;
 }
 
-/* tool_lines: only an explicit tool payload starting in the recovered dialect (a wrapper row, or a file-header alias
- * such as `*** Update File: path`) opts into its aliases, rewritten to `*** Edit File:`; a canonical file's bodies are
- * source text, not places to discover new targets (omp f53e423de9). False with *err when the payload mixes dialects or
- * names no target. */
-static bool tool_lines(const char *input, bool partial, strvec_t *out, bool *recovered, char **err) {
-    strvec_t lines = rust_lines(input);
+/* Only an explicit tool payload starting in the recovered dialect opts into its aliases. A canonical file's
+ * Find/Replace/Insert bodies are source text, not places to discover new targets. */
+static bool tool_lines(const char *input, bool partial, strvec_t *out, bool *recovered, serr_t *err) {
+    strvec_t lines = sl_lines(input);
     *recovered = false;
     size_t first = 0;
-    while (first < lines.n && fz_blank(lines.v[first])) first++;
-    const char *lead = first < lines.n ? lines.v[first] : NULL;
-    while (lead && (*lead == ' ' || *lead == '\t')) lead++;
-    if (!lead || !str_starts(lead, "***")) {
-        *out = strip_envelope_noise(&lines);
-        strvec_free(&lines);
+    while (first < lines.n && sl_blank(lines.v[first])) first++;
+    if (first == lines.n || !str_starts(sl_trim_start(lines.v[first]), "***")) {
+        *out = lines;
         return true;
     }
-    bool wrapper = is_wrapper(lines.v[first]);
+    char *ft = sl_trim(lines.v[first]);
+    bool wrapper = is_wrapper_row(ft);
     size_t start = first;
-    if (wrapper || trimmed_is(lines.v[first], "*** Begin Patch")) {
+    if (wrapper || !strcmp(ft, "*** Begin Patch")) {
         start = first + 1;
-        while (start < lines.n && fz_blank(lines.v[start])) start++;
+        while (start < lines.n && sl_blank(lines.v[start])) start++;
     }
-    char *alias0 = start < lines.n ? file_alias(lines.v[start]) : NULL;
-    bool rec = wrapper || alias0;
-    static const char INVALID[] = "Expected an explicit file target followed by a sloppy selector. Use *** Edit File: path and *** Find.";
+    free(ft);
+    bool rec = wrapper || (start < lines.n && has_file_alias(lines.v[start]));
+    static const char INVALID[] =
+        "Expected an explicit file target followed by a sloppy selector. Use *** Edit File: path and *** Find.";
     static const char MIXED[] = "Do not mix sloppy selectors and patch hunks or file actions in one edit.";
     const char *fail = NULL;
     if (rec) {
-        char *p0 = NULL;
-        bool edit0 = start < lines.n && parse_header(lines.v[start], &p0, NULL) == H_EDIT && p0;
-        free(p0);
-        if (!alias0 && !edit0) fail = INVALID;
-        if (!fail && start != first) {
-            free(lines.v[first]);
-            lines.v[first] = xstrdup("");
-        }
-        size_t end = lines.n;
-        while (end > 0 && fz_blank(lines.v[end - 1])) end--;
-        if (!fail && end > 0 && (trimmed_is(lines.v[end - 1], "*** End") || trimmed_is(lines.v[end - 1], "*** End Patch"))) {
-            for (size_t k = end - 1; k < lines.n; k++) free(lines.v[k]);
-            lines.n = end - 1;
+        if (!(start < lines.n && (has_file_alias(lines.v[start]) || header_edit_path(lines.v[start])))) fail = INVALID;
+        if (!fail) {
+            if (start != first) strvec_set(&lines, first, xstrdup(""));
+            size_t end = lines.n;
+            while (end > 0 && sl_blank(lines.v[end - 1])) end--;
+            if (end > 0 && (trimmed_is(lines.v[end - 1], "*** End") || trimmed_is(lines.v[end - 1], "*** End Patch"))) {
+                for (size_t k = end - 1; k < lines.n; k++) free(lines.v[k]);
+                lines.n = end - 1;
+            }
         }
     }
-    free(alias0);
     bool body_closers = false, literal_body = false;
     for (size_t index = start; index < lines.n && !fail; index++) {
-        char *line = fz_trim(lines.v[index]);
-        if (rec && str_starts(line, "@@")) fail = MIXED;
-        if (fail || !str_starts(line, "***")) {
+        char *line = sl_trim(lines.v[index]);
+        if (rec && str_starts(line, "@@")) {
+            fail = MIXED;
+            free(line);
+            break;
+        }
+        if (!str_starts(line, "***")) {
             free(line);
             continue;
         }
-        int h = parse_header(line, NULL, NULL);
-        if (!rec && h != H_NONE) {
-            literal_body = h == H_BEFORE || h == H_AFTER;
+        hdr_t h;
+        if (!rec && parse_header(line, &h)) {
+            literal_body = header_literal_body(&h);
+            hdr_free(&h);
             free(line);
             continue;
         }
-        if (rec && is_wrapper(line)) {
+        if (rec && is_wrapper_row(line)) {
             fail = INVALID;
             free(line);
             break;
         }
         char *next = next_nonblank(&lines, index);
-        bool selector = next && parse_header(next, NULL, NULL) == H_FIND;
+        int nk = next ? header_kind(next) : HD_NONE;
+        bool selector = nk == HD_FIND || nk == HD_BLOCK;
         char *alias = file_alias(line);
         if (foreign_action(line)) {
             if (rec || selector || (!literal_body && next && (next[0] == '+' || next[0] == '@'))) fail = MIXED;
@@ -489,102 +1277,156 @@ static bool tool_lines(const char *input, bool partial, strvec_t *out, bool *rec
             /* could be a second target, not a literal row: never apply its selector to the preceding canonical file */
             if (alias && (selector || (!literal_body && next && str_starts(next, "@@")))) fail = MIXED;
         } else if (alias) {
-            /* a trailing " all" in an Update File path is part of the path, not an all-matches flag */
-            char *path = NULL;
-            if (alias[0] == '"') {
-                json_t *j = json_parse_str(alias);
-                if (json_is_str(j)) path = xstrdup(json_sv(j));
-                json_free(j);
-            } else path = xstrdup(alias);
+            /* a trailing " all" in an Update File path is part of the path, not an all-matches instruction */
+            char *path = alias[0] == '"' ? json_string(alias) : xstrdup(alias);
             if (!path || !*path || (!partial && !selector)) fail = INVALID;
             else {
                 char *hp = header_path(path);
-                free(lines.v[index]);
-                lines.v[index] = xasprintf("*** Edit File: %s", hp);
+                strvec_set(&lines, index, xasprintf("*** Edit File: %s", hp));
                 free(hp);
             }
             free(path);
-        } else if (h == H_EDIT) {
-            char *ep = NULL;
-            parse_header(line, &ep, NULL);
-            if (!ep || (!partial && !selector)) fail = INVALID;
-            free(ep);
-        } else if ((!strcmp(line, "*** End") || !strcmp(line, "*** End Patch")) && selector) {
+        } else if (header_kind(line) == HD_EDIT) {
+            if (!header_edit_path(line) || (!partial && !selector)) fail = INVALID;
+        } else {
+            bool closer = false;
+            if ((!strcmp(line, "*** End") || !strcmp(line, "*** End Patch")) && selector) {
+                for (size_t k = index; k-- > 0;) {
+                    hdr_t p;
+                    if (!parse_header(lines.v[k], &p)) continue;
+                    closer = (p.kind == HD_ACTION && (p.act == ACT_REPLACE || p.act == ACT_INSERT)) ||
+                             (p.kind == HD_BLOCK && p.ba == BA_REPLACE);
+                    hdr_free(&p);
+                    break;
+                }
+            }
             /* the model closed each replacement, not the file: the envelope pass removes the marker */
-            int prev = H_NONE;
-            for (size_t k = index; k-- > 0 && prev == H_NONE;) prev = parse_header(lines.v[k], NULL, NULL);
-            if (prev == H_REPLACE || prev == H_BEFORE || prev == H_AFTER) body_closers = true;
-            else if (envelope_line(line) || envelope_end(line)) fail = MIXED;
-        } else if (envelope_line(line) || envelope_end(line)) {
-            fail = MIXED;
+            if (closer) body_closers = true;
+            else if (envelope_line(line) || is_envelope_end(line)) fail = MIXED;
         }
         free(alias);
         free(next);
         free(line);
     }
     if (fail) {
-        *err = xstrdup(fail);
+        *err = perr(fail);
         strvec_free(&lines);
         return false;
     }
     *recovered = rec;
-    if (rec && !body_closers) *out = lines;
-    else {
-        *out = strip_envelope_noise(&lines);
+    *out = rec && !body_closers ? lines : clean_envelope(lines);
+    return true;
+}
+
+static void drop_leading_blank(strvec_t *v) {
+    size_t s = 0;
+    while (s < v->n && sl_blank(v->v[s])) s++;
+    for (size_t i = 0; i < s; i++) free(v->v[i]);
+    if (s) memmove(v->v, v->v + s, (v->n - s) * sizeof(char *));
+    v->n -= s;
+}
+
+static void drop_trailing_blank(strvec_t *v) {
+    while (v->n && sl_blank(v->v[v->n - 1])) free(v->v[--v->n]);
+}
+
+/* every declared section, including targets without operations */
+static bool all_sections(const char *input, bool streaming, sloppy_sections_t *out, serr_t *err) {
+    memset(out, 0, sizeof *out);
+    strvec_t lines;
+    bool recovered = false;
+    if (!tool_lines(input, streaming, &lines, &recovered, err)) return false;
+    drop_leading_blank(&lines);
+    if (!lines.n || !header_edit_path(lines.v[0])) {
         strvec_free(&lines);
+        return true;
     }
+    csecs_t secs;
+    bool ok = compile_sections(&lines, tail_of(input, streaming), recovered, &secs, err);
+    strvec_free(&lines);
+    if (!ok) return false;
+    for (size_t i = 0; i < secs.n; i++) {
+        csec_t *s = &secs.v[i];
+        if (!*s->path) continue;
+        size_t k = 0;
+        while (k < out->n && strcmp(out->v[k].path, s->path) != 0) k++;
+        if (k == out->n) {
+            sloppy_section_t sec;
+            memset(&sec, 0, sizeof sec);
+            sec.path = xstrdup(s->path);
+            sec.body = NULL;
+            vec_push(out, sec);
+        }
+        sloppy_section_t *d = &out->v[k];
+        for (size_t j = 0; j < s->ir.n; j++) {
+            char *b = d->body ? xasprintf("%s\n%s", d->body, s->ir.v[j]) : xstrdup(s->ir.v[j]);
+            free(d->body);
+            d->body = b;
+        }
+        for (size_t j = 0; j < s->warnings.n; j++) strvec_push(&d->warnings, s->warnings.v[j]);
+    }
+    for (size_t i = 0; i < out->n; i++)
+        if (!out->v[i].body) out->v[i].body = xstrdup("");
+    csecs_free(&secs);
     return true;
 }
 
 bool sloppy_split_sections(const char *input, sloppy_sections_t *out, char **err) {
-    memset(out, 0, sizeof(*out));
     *err = NULL;
-    strvec_t lines;
-    bool recovered = false;
-    if (!tool_lines(input, false, &lines, &recovered, err)) return false;
-    size_t s = 0;
-    while (s < lines.n && fz_blank(lines.v[s])) s++;
-    char *path = NULL;
-    bool ok = true;
-    if (s >= lines.n || parse_header(lines.v[s], &path, NULL) != H_EDIT || !path) {
-        free(path);
-        strvec_free(&lines);
-        return true;
+    serr_t e = {0};
+    if (!all_sections(input, false, out, &e)) {
+        *err = e.msg;
+        return false;
     }
-    free(path);
-    strvec_t rest = {0};
-    for (size_t i = s; i < lines.n; i++) strvec_push(&rest, lines.v[i]);
-    strvec_free(&lines);
-    csecs_t secs = {0};
-    if (!compile_sections(&rest, recovered, &secs, err)) ok = false;
-    strvec_free(&rest);
-    for (size_t i = 0; ok && i < secs.n; i++) {
-        if (!*secs.v[i].path || !secs.v[i].ir.n) continue;
-        char *body = strvec_join(&secs.v[i].ir, "\n");
-        size_t k = 0;
-        while (k < out->n && strcmp(out->v[k].path, secs.v[i].path) != 0) k++;
-        if (k < out->n) {
-            char *b2 = xasprintf("%s\n%s", out->v[k].body, body);
-            free(out->v[k].body);
-            out->v[k].body = b2;
-            free(body);
-        } else {
-            sloppy_section_t sec = {xstrdup(secs.v[i].path), body};
-            vec_push(out, sec);
+    size_t w = 0;
+    for (size_t i = 0; i < out->n; i++) {
+        if (*out->v[i].body) out->v[w++] = out->v[i];
+        else {
+            free(out->v[i].path);
+            free(out->v[i].body);
+            strvec_free(&out->v[i].warnings);
         }
     }
-    for (size_t i = 0; i < secs.n; i++) {
-        free(secs.v[i].path);
-        strvec_free(&secs.v[i].ir);
-    }
-    vec_free(&secs);
-    if (!ok) sloppy_sections_free(out);
-    return ok;
+    out->n = w;
+    return true;
 }
 
-/* ---------- update-only foreign patches (update_patch.rs) ----------
+void sloppy_sections_free(sloppy_sections_t *s) {
+    for (size_t i = 0; i < s->n; i++) {
+        free(s->v[i].path);
+        free(s->v[i].body);
+        strvec_free(&s->v[i].warnings);
+    }
+    vec_free(s);
+}
+
+/* file targets visible before their selectors have actions; a path is not evidence of an executable edit */
+static void declared_paths(const char *input, strvec_t *paths) {
+    strvec_t lines;
+    bool rec;
+    serr_t e = {0};
+    if (!tool_lines(input, true, &lines, &rec, &e)) {
+        sl_err_free(&e);
+        return;
+    }
+    size_t s = 0;
+    while (s < lines.n && sl_blank(lines.v[s])) s++;
+    if (s < lines.n && header_edit_path(lines.v[s])) {
+        for (size_t i = s; i < lines.n; i++) {
+            hdr_t h;
+            if (!parse_header(lines.v[i], &h)) continue;
+            if (h.kind == HD_EDIT && h.path && !strvec_contains(paths, h.path)) strvec_push(paths, h.path);
+            hdr_free(&h);
+        }
+    }
+    strvec_free(&lines);
+}
+
+/* ======================================================================================
+ * update-only foreign patches (update_patch.rs)
  * A foreign update hunk must not pass through sloppy's marker recovery or Codex's first-match placement: the whole
- * argument parses first, then each hunk is placed exactly once against the original file. */
+ * argument parses first, then each hunk is placed exactly once against the original file.
+ * ====================================================================================== */
 
 #define UP_END "*** End Patch"
 #define UP_UPDATE "*** Update File: "
@@ -602,9 +1444,9 @@ static bool row_change(const char *r) { return r[0] == ' ' || r[0] == '-' || r[0
 int sloppy_update_parse(const char *input, sloppy_updates_t *out, char **err) {
     memset(out, 0, sizeof *out);
     *err = NULL;
-    strvec_t lines = rust_lines(input);
+    strvec_t lines = sl_lines(input);
     size_t i = 0;
-    while (i < lines.n && fz_blank(lines.v[i])) i++;
+    while (i < lines.n && sl_blank(lines.v[i])) i++;
     if (i < lines.n && !strcmp(lines.v[i], "*** Begin Patch")) i++;
     int rc = -1;
     /* dispatch on the first section's shape only: a later `@@` in a Find or Insert body is not a patch opener */
@@ -616,7 +1458,7 @@ int sloppy_update_parse(const char *input, sloppy_updates_t *out, char **err) {
     }
     if (!str_starts(lines.v[i], "*** Update File:")) goto done;
     size_t b = i + 1;
-    while (b < lines.n && fz_blank(lines.v[b])) b++;
+    while (b < lines.n && sl_blank(lines.v[b])) b++;
     if (b >= lines.n) goto done;
     if (str_starts(lines.v[b], "*** Move to:")) {
         *err = xstrdup("Sloppy patches cannot move files.");
@@ -629,7 +1471,7 @@ int sloppy_update_parse(const char *input, sloppy_updates_t *out, char **err) {
         const char *header = i < lines.n ? lines.v[i++] : "";
         if (!strcmp(header, UP_END)) {
             bool rest_blank = true;
-            for (size_t k = i; k < lines.n && rest_blank; k++) rest_blank = fz_blank(lines.v[k]);
+            for (size_t k = i; k < lines.n && rest_blank; k++) rest_blank = sl_blank(lines.v[k]);
             if (rest_blank) {
                 rc = 0;
                 break;
@@ -638,7 +1480,7 @@ int sloppy_update_parse(const char *input, sloppy_updates_t *out, char **err) {
         }
         const char *path = str_starts(header, UP_UPDATE) ? header + strlen(UP_UPDATE) : NULL;
         if (path) {
-            char *t = fz_trim(path);
+            char *t = sl_trim(path);
             if (!*path || strcmp(t, path)) path = NULL;
             free(t);
         }
@@ -725,6 +1567,7 @@ char *sloppy_update_apply(const sloppy_update_t *u, const char *text, char **err
     return r;
 }
 
+/* mod.rs inspect: an update patch's targets, else every declared section, else the declared paths */
 void sloppy_inspect_paths(const char *input, strvec_t *paths) {
     sloppy_updates_t ups;
     char *err = NULL;
@@ -736,27 +1579,34 @@ void sloppy_inspect_paths(const char *input, strvec_t *paths) {
         return;
     }
     if (rc == 1) { /* a partially streamed payload may already name more than one file; ` *** Update File:` is context */
-        strvec_t lines = rust_lines(input);
+        strvec_t lines = sl_lines(input);
         for (size_t i = 0; i < lines.n; i++)
-            if (str_starts(lines.v[i], UP_UPDATE) && lines.v[i][strlen(UP_UPDATE)]) strvec_push(paths, lines.v[i] + strlen(UP_UPDATE));
+            if (str_starts(lines.v[i], UP_UPDATE) && lines.v[i][strlen(UP_UPDATE)])
+                strvec_push(paths, lines.v[i] + strlen(UP_UPDATE));
         strvec_free(&lines);
         return;
     }
-    sloppy_sections_t secs = {0};
-    if (sloppy_split_sections(input, &secs, &err))
+    sloppy_sections_t secs;
+    serr_t e = {0};
+    if (all_sections(input, false, &secs, &e)) {
         for (size_t i = 0; i < secs.n; i++) strvec_push(paths, secs.v[i].path);
-    free(err);
-    sloppy_sections_free(&secs);
+        sloppy_sections_free(&secs);
+    } else {
+        sl_err_free(&e);
+        declared_paths(input, paths);
+    }
 }
 
-/* ---------- payloads written as text ---------- */
+/* ======================================================================================
+ * payloads written as text (extract_inline_sloppy_regions, recoverInlineSloppyEdit)
+ * ====================================================================================== */
 
 void sloppy_inline_regions(const char *text, sloppy_regions_t *out) {
     memset(out, 0, sizeof(*out));
     if (!strstr(text, "***")) return;
     size_t text_len = strlen(text);
     strvec_t lines = {0};
-    VEC(size_t) starts = {0};
+    sizes_t starts = {0};
     for (const char *p = text;;) {
         const char *nl = strchr(p, '\n');
         size_t n = nl ? (size_t)(nl - p) : strlen(p);
@@ -769,29 +1619,23 @@ void sloppy_inline_regions(const char *text, sloppy_regions_t *out) {
     size_t index = 0;
     while (index < lines.n) {
         const char *line = lines.v[index];
-        if (fence_line(line)) {
+        if (is_fence_line(line)) {
             in_fence = !in_fence;
             index++;
             continue;
         }
-        char *path = NULL;
-        bool opener = !in_fence && parse_header(line, &path, NULL) == H_EDIT && path;
-        free(path);
-        if (!opener) {
+        if (in_fence || !header_edit_path(line)) {
             index++;
             continue;
         }
         size_t last = index, scan = index + 1;
-        bool in_block = false;
+        bool collecting_body = false;
         while (scan < lines.n) {
-            char *t = fz_trim(lines.v[scan]);
-            bool end = envelope_end(t);
-            free(t);
-            if (end) break;
-            int header = parse_header(lines.v[scan], NULL, NULL);
-            if (header == H_NONE) {
-                if (!in_block) {
-                    if (fz_blank(lines.v[scan])) {
+            if (is_envelope_end_trim(lines.v[scan])) break;
+            hdr_t h;
+            if (!parse_header(lines.v[scan], &h)) {
+                if (!collecting_body) {
+                    if (sl_blank(lines.v[scan])) {
                         scan++;
                         continue;
                     }
@@ -800,7 +1644,10 @@ void sloppy_inline_regions(const char *text, sloppy_regions_t *out) {
                 last = scan++;
                 continue;
             }
-            in_block = header != H_EDIT;
+            /* keep stray body rows on a structural action: the pipeline must report them rather than applying a
+             * truncated deletion or move */
+            collecting_body = !(h.kind == HD_EDIT || (h.kind == HD_ACTION && (h.act == ACT_CUT || h.act == ACT_PASTE)));
+            hdr_free(&h);
             last = scan++;
         }
         sb_t payload = SB_INIT;
@@ -808,16 +1655,21 @@ void sloppy_inline_regions(const char *text, sloppy_regions_t *out) {
             if (i > index) sb_putc(&payload, '\n');
             sb_append(&payload, lines.v[i]);
         }
+        /* a literal blank body row immediately before an envelope still has a terminator */
+        if (collecting_body && last + 1 < lines.n && (!strcmp(lines.v[last], "") || !strcmp(lines.v[last], "\r")))
+            sb_putc(&payload, '\n');
         char *body = sb_detach(&payload);
-        /* a payload the parser rejects is prose, except conflicting operators, which the edit pipeline must report */
+        /* a payload the parser rejects is not an inline region, except recognizable header errors */
         sloppy_sections_t secs;
         char *err = NULL;
         bool parsed = sloppy_split_sections(body, &secs, &err);
-        bool recognized = parsed ? secs.n > 0 : err && str_starts(err, CONFLICTING_OPERATORS_LEAD);
+        bool recognized = parsed ? secs.n > 0 : err && is_header_pair_error(err);
         if (parsed) sloppy_sections_free(&secs);
         free(err);
         if (recognized) {
-            sloppy_region_t r = {.start = starts.v[index], .end = MIN(starts.v[last] + strlen(lines.v[last]) + 1, text_len), .payload = body};
+            sloppy_region_t r = {.start = starts.v[index],
+                                 .end = MIN(starts.v[last] + strlen(lines.v[last]) + 1, text_len),
+                                 .payload = body};
             vec_push(out, r);
         } else {
             free(body);
@@ -825,7 +1677,7 @@ void sloppy_inline_regions(const char *text, sloppy_regions_t *out) {
         index = MAX(scan, last + 1);
     }
     strvec_free(&lines);
-    free(starts.v);
+    vec_free(&starts);
 }
 
 void sloppy_regions_free(sloppy_regions_t *r) {
@@ -909,1418 +1761,2336 @@ int sloppy_recover_inline(json_t *message) {
     return recovered;
 }
 
-void sloppy_sections_free(sloppy_sections_t *s) {
-    for (size_t i = 0; i < s->n; i++) {
-        free(s->v[i].path);
-        free(s->v[i].body);
+/* ======================================================================================
+ * op-stream normalization
+ * ====================================================================================== */
+
+enum { OPENER_NONE, OPENER_SINGLE, OPENER_ALL, OPENER_BLOCK };
+
+static int parse_opener(const char *line) {
+    if (str_starts(line, IR_BLOCK)) return OPENER_BLOCK;
+    char *t = sl_trim(line);
+    int r = !strcmp(t, SL_OPEN) ? OPENER_SINGLE : !strcmp(t, SL_OPEN "*") ? OPENER_ALL : OPENER_NONE;
+    free(t);
+    return r;
+}
+
+/* a positive decimal ordinal after an internal control marker (borrowed), NULL otherwise */
+static const char *control_ordinal(const char *line, const char *marker) {
+    if (!str_starts(line, marker)) return NULL;
+    const char *o = line + strlen(marker);
+    if (*o < '1' || *o > '9') return NULL;
+    for (const char *p = o + 1; *p; p++)
+        if (!isdigit((unsigned char)*p)) return NULL;
+    return o;
+}
+
+static bool is_ordinal_opener(const char *line) {
+    char *t = sl_trim(line);
+    bool r = control_ordinal(t, SL_OPEN) != NULL;
+    free(t);
+    return r;
+}
+
+static bool is_outer_fence(const char *line) {
+    if (!str_starts(line, "```")) return false;
+    char *label = xstrndup(line + 3, sl_trim_end_len(line + 3));
+    static const char *const tags[] = {"text", "xml", "html", "typescript", "ts", "tsx", "javascript", "js"};
+    bool r = !*label;
+    for (size_t i = 0; i < ARRAY_LEN(tags) && !r; i++) r = !strcasecmp(label, tags[i]);
+    free(label);
+    return r;
+}
+
+/* splits a glued control such as `«*   source` into its marker and body (borrowed) */
+static const char *glued_control(const char *line, const char **body) {
+    const char *l = line;
+    while (*l == ' ' || *l == '\t') l++;
+    const char *marker = str_starts(l, SL_OPEN "*") ? SL_OPEN "*"
+                         : str_starts(l, SL_OPEN)   ? SL_OPEN
+                         : str_starts(l, SL_PUT)    ? SL_PUT
+                                                    : NULL;
+    if (!marker) return NULL;
+    const char *b = l + strlen(marker);
+    const char *text = header_gap(b);
+    if (!text || !*text || sl_ws(sl_first_cp(text)) || strchr(text, '\n')) return NULL;
+    *body = b;
+    return marker;
+}
+
+/* normalize section headers or internal IR into a canonical op stream */
+static bool normalize_section(const char *input, bool streaming, char **out, serr_t *err) {
+    strvec_t lines = clean_envelope(sl_lines(input));
+    drop_leading_blank(&lines);
+    if (lines.n) {
+        char *t = sl_trim(lines.v[0]);
+        bool fence = is_outer_fence(t);
+        free(t);
+        if (fence) {
+            strvec_remove(&lines, 0);
+            drop_trailing_blank(&lines);
+            if (lines.n && trimmed_is(lines.v[lines.n - 1], "```")) free(lines.v[--lines.n]);
+        }
     }
-    vec_free(s);
+    bool headers = false;
+    for (size_t i = 0; i < lines.n && !headers; i++) headers = header_kind(lines.v[i]) != HD_NONE;
+    if (headers) {
+        /* section warnings have no way out of this pass, so no Find is ignored */
+        csecs_t secs;
+        if (!compile_sections(&lines, streaming ? TAIL_STREAMING : TAIL_FINAL, false, &secs, err)) {
+            strvec_free(&lines);
+            return false;
+        }
+        strvec_clear(&lines);
+        for (size_t i = 0; i < secs.n; i++)
+            for (size_t j = 0; j < secs.v[i].ir.n; j++) strvec_push(&lines, secs.v[i].ir.v[j]);
+        csecs_free(&secs);
+    } else {
+        strvec_t split = {0};
+        for (size_t i = 0; i < lines.n; i++) {
+            const char *body = NULL;
+            const char *marker = glued_control(lines.v[i], &body);
+            if (marker) {
+                strvec_push(&split, marker);
+                strvec_push(&split, body);
+            } else {
+                strvec_push(&split, lines.v[i]);
+            }
+        }
+        strvec_free(&lines);
+        lines = split;
+    }
+    drop_leading_blank(&lines);
+    drop_trailing_blank(&lines);
+    *out = strvec_join(&lines, "\n");
+    strvec_free(&lines);
+    return true;
 }
 
 /* ======================================================================================
- * operations
+ * numbered copies and tool-output notices
  * ====================================================================================== */
 
-enum { RW_NONE, RW_EXPLICIT, RW_BEFORE, RW_AFTER, RW_MARKERS };
-
-typedef struct {
-    int number;
-    bool all;
-    strvec_t find;    /* authored Find lines (IR) */
-    int kind;
-    strvec_t rewrite; /* RW_EXPLICIT lines */
-    char *insert;     /* RW_BEFORE/RW_AFTER text */
-} sop_t;
-typedef VEC(sop_t) sops_t;
-
-static void sops_free(sops_t *v) {
-    for (size_t i = 0; i < v->n; i++) {
-        strvec_free(&v->v[i].find);
-        strvec_free(&v->v[i].rewrite);
-        free(v->v[i].insert);
-    }
-    vec_free(v);
+/* splits a numbered output row such as ` 12:source` into number and body (borrowed), NULL when not numbered */
+static const char *numbered_line(const char *line, const char **number, size_t *nlen) {
+    const char *t = sl_trim_start(line);
+    size_t n;
+    const char *rest = scan_digits(t, &n);
+    if (!rest) return NULL;
+    rest = sl_trim_start(rest);
+    if (*rest != ':' && *rest != '|') return NULL;
+    if (number) *number = t;
+    if (nlen) *nlen = n;
+    return rest + 1;
 }
 
-/* full-line marker with retained indentation: returns owned stripped line or NULL */
-static char *marker_content(const char *line, const char *marker) {
-    size_t ind = fz_leading_ws(line);
+static bool is_numbered_literal(const char *line) {
+    const char *body = numbered_line(line, NULL, NULL);
+    if (!body) return false;
+    unsigned char c = (unsigned char)*sl_trim_start(body);
+    return isdigit(c) || c == '"' || c == '\'' || c == '`';
+}
+
+/* line number of a row copied from numbered tool output; 0 when the row is code that merely starts with a number */
+static size_t copied_line_number(const char *line) {
+    const char *number;
+    size_t n;
+    const char *body = numbered_line(line, &number, &n);
+    if (!body || *body == ':' || *body == '|' || *body == '=') return 0;
+    if (n > 19) {
+        char *d = xstrndup(number, n);
+        errno = 0;
+        unsigned long long v = strtoull(d, NULL, 10);
+        bool over = errno == ERANGE;
+        free(d);
+        return over ? 0 : (size_t)v;
+    }
+    size_t v = 0;
+    for (size_t i = 0; i < n; i++) v = v * 10 + (size_t)(number[i] - '0');
+    return v;
+}
+
+static bool is_showing_lines(const char *line) {
+    size_t n = strlen(line);
+    if (n < 2 || line[0] != '[' || line[n - 1] != ']') return false;
+    char *body = xstrndup(line + 1, n - 2);
+    const char *rest = scan_keyword(body, "Showing lines");
+    if (!rest) {
+        const char *count = str_starts(body, SL_GAP) ? body + strlen(SL_GAP) : str_starts(body, "...") ? body + 3 : NULL;
+        const char *after = count ? scan_digits(count, NULL) : NULL;
+        rest = after ? scan_keyword(after, "ln elided") : NULL;
+    }
+    bool r = rest && ends_word(rest) && !strchr(rest, '\n');
+    free(body);
+    return r;
+}
+
+static bool is_elided_line(const char *line) {
+    const char *rest = scan_digits(line, NULL);
+    if (!rest) return false;
+    if (*rest == '-') {
+        rest = scan_digits(rest + 1, NULL);
+        if (!rest) return false;
+    }
+    if (*rest != ':') return false;
+    char *m = sl_trim(rest + 1);
+    bool r = !strcmp(m, SL_GAP) || !strcmp(m, "...");
+    free(m);
+    return r;
+}
+
+/* strips the trailing notice word and one required whitespace separator: the kept length, or SIZE_MAX */
+static size_t notice_tail(const char *line, size_t len, const char *word) {
+    size_t w = strlen(word);
+    if (len < w || ((unsigned char)line[len - w] & 0xC0) == 0x80) return SIZE_MAX;
+    if (strncasecmp(line + len - w, word, w) != 0) return SIZE_MAX;
+    size_t rest = len - w;
+    if (!rest) return SIZE_MAX;
+    size_t b = cp_back(line, rest);
+    uint32_t cp;
+    utf8_decode(line + b, rest - b, &cp);
+    return sl_ws(cp) ? b : SIZE_MAX;
+}
+
+static const char *strip_one_ws(const char *s) {
+    if (!*s) return NULL;
+    uint32_t cp;
+    int k = utf8_decode(s, strlen(s), &cp);
+    return sl_ws(cp) ? s + k : NULL;
+}
+
+/* recognizes the `[more lines in file. use … to continue]` notice */
+static bool is_read_more_notice(const char *line) {
+    if (*line != '[') return false;
+    const char *rest = sl_trim_start(line + 1);
+    const char *after = scan_digits(rest, NULL);
+    if (after && !(rest = scan_space(after))) return false;
+    if (!(rest = scan_keyword(rest, "more")) || !(rest = scan_space(rest))) return false;
+    if (!(rest = scan_keyword(rest, "line"))) return false;
+    const char *s = scan_keyword(rest, "s");
+    if (!(rest = scan_space(s ? s : rest))) return false;
+    if (!(rest = scan_keyword(rest, "in"))) return false;
+    const char *after_in = strip_one_ws(rest);
+    if (!after_in) return false;
+    size_t bc = notice_tail(after_in, strlen(after_in), "continue]");
+    if (bc == SIZE_MAX) return false;
+    bc -= sl_trail_ws(after_in, bc);
+    size_t bt = notice_tail(after_in, bc, "to");
+    if (bt == SIZE_MAX) return false;
+    char *before_to = xstrndup(after_in, bt);
+    bool hit = false;
+    for (const char *d = strchr(before_to, '.'); d && !hit; d = strchr(d + 1, '.')) {
+        if (d == before_to) continue;
+        const char *r = scan_space(d + 1);
+        if (r) r = scan_keyword(r, "use");
+        if (r) r = strip_one_ws(r);
+        hit = r && *r;
+    }
+    free(before_to);
+    return hit;
+}
+
+/* a notice or fold row of tool output, never file text */
+static bool is_read_notice(const char *line) {
+    char *t = sl_trim(line);
+    bool r = is_showing_lines(t) || is_read_more_notice(t) || is_elided_line(t);
+    free(t);
+    return r;
+}
+
+/* every row of file text carries an ascending line-number prefix */
+static bool numbered_copy(char *const *lines, size_t n) {
+    size_t prev = 0, count = 0;
+    for (size_t i = 0; i < n; i++) {
+        if (sl_blank(lines[i]) || is_read_notice(lines[i])) continue;
+        size_t num = copied_line_number(lines[i]);
+        if (!num) return false;
+        if (count && !(prev < num)) return false;
+        prev = num;
+        count++;
+    }
+    return count > 0;
+}
+
+static char *marker_line_content(const char *line, const char *marker) {
+    size_t ind = 0;
+    while (line[ind] == ' ' || line[ind] == '\t') ind++;
     if (!str_starts(line + ind, marker)) return NULL;
     return xasprintf("%.*s%s", (int)ind, line, line + ind + strlen(marker));
 }
 
-static bool has_marker_lines(const strvec_t *v) {
-    for (size_t i = 0; i < v->n; i++) {
-        char *a = marker_content(v->v[i], ADD_MARK), *r = marker_content(v->v[i], REM_MARK);
-        bool m = a || r;
-        free(a);
-        free(r);
-        if (m) return true;
+static bool is_marker_line(const char *line, const char *marker) {
+    char *c = marker_line_content(line, marker);
+    free(c);
+    return c != NULL;
+}
+
+static char *normalize_block(char *const *lines, size_t n, side_t side) {
+    bool rewrite = side != SIDE_FIND;
+    strvec_t cleaned = {0};
+    for (size_t i = 0; i < n; i++)
+        if (!is_read_notice(lines[i])) strvec_push(&cleaned, lines[i]);
+    if (!rewrite)
+        for (size_t i = 0; i < cleaned.n; i++)
+            if (sl_blank(cleaned.v[i])) strvec_set(&cleaned, i, xstrdup(""));
+    drop_trailing_blank(&cleaned);
+    bool has_non_blank = false, numbered_literals = true, all_plus = true;
+    for (size_t i = 0; i < cleaned.n; i++) {
+        if (sl_blank(cleaned.v[i])) continue;
+        has_non_blank = true;
+        numbered_literals &= is_numbered_literal(cleaned.v[i]);
+        all_plus &= cleaned.v[i][0] == '+';
     }
-    return false;
-}
-
-static void parse_ir(const char *body, sops_t *ops) {
-    strvec_t lines = fz_split(body);
-    sop_t *cur = NULL;
-    bool in_put = false;
-    for (size_t i = 0; i < lines.n; i++) {
-        const char *l = lines.v[i];
-        if (!strcmp(l, IR_OPEN) || !strcmp(l, IR_OPEN "*")) {
-            sop_t o;
-            memset(&o, 0, sizeof(o));
-            o.number = (int)ops->n + 1;
-            o.all = l[strlen(IR_OPEN)] == '*';
-            vec_push(ops, o);
-            cur = &ops->v[ops->n - 1];
-            in_put = false;
-            continue;
+    numbered_literals &= has_non_blank;
+    all_plus &= has_non_blank;
+    bool numbered_lines = side != SIDE_REPLACE && numbered_copy(cleaned.v, cleaned.n);
+    if (numbered_lines && !numbered_literals)
+        for (size_t i = 0; i < cleaned.n; i++) {
+            const char *body = numbered_line(cleaned.v[i], NULL, NULL);
+            if (body) strvec_set(&cleaned, i, xstrdup(body));
         }
-        if (!cur) continue;
-        if (!in_put && (str_starts(l, IR_BEFORE) || str_starts(l, IR_AFTER))) {
-            bool before = str_starts(l, IR_BEFORE);
-            json_t *j = json_parse_str(l + strlen(before ? IR_BEFORE : IR_AFTER));
-            free(cur->insert);
-            cur->insert = xstrdup(json_is_str(j) ? json_sv(j) : "");
-            json_free(j);
-            cur->kind = before ? RW_BEFORE : RW_AFTER;
-            continue;
+    if (rewrite) {
+        if (cleaned.n && trimmed_is(cleaned.v[0], "//")) strvec_remove(&cleaned, 0);
+        bool any_rem = false, any_add = false;
+        for (size_t i = 0; i < cleaned.n; i++) {
+            any_rem |= is_marker_line(cleaned.v[i], SL_REMOVE);
+            any_add |= is_marker_line(cleaned.v[i], SL_ADD);
         }
-        if (!in_put && !strcmp(l, IR_PUT)) {
-            in_put = true;
-            cur->kind = RW_EXPLICIT;
-            continue;
+        if (any_rem && any_add)
+            for (size_t i = cleaned.n; i-- > 0;)
+                if (is_marker_line(cleaned.v[i], SL_REMOVE)) strvec_remove(&cleaned, i);
+        for (size_t i = 0; i < cleaned.n; i++) {
+            char *s = marker_line_content(cleaned.v[i], SL_ADD);
+            if (s) strvec_set(&cleaned, i, s);
         }
-        strvec_push(in_put ? &cur->rewrite : &cur->find, l);
-    }
-    strvec_free(&lines);
-}
-
-/* ======================================================================================
- * normalized matching
- * ====================================================================================== */
-
-typedef struct {
-    char *text;
-    size_t *starts, *ends; /* per normalized byte: raw start / end */
-    size_t n;
-} ntext_t;
-
-static bool ascii_ws(uint32_t c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == 0x0c || c == 0x0b; }
-
-static void ntext_build(ntext_t *t, const char *s) {
-    sb_t b = SB_INIT;
-    size_t len = strlen(s);
-    VEC(size_t) st = {0}, en = {0};
-    for (size_t i = 0; i < len;) {
-        uint32_t cp;
-        int k = utf8_decode(s + i, len - i, &cp);
-        size_t start = i, end = i + (size_t)k;
-        i = end;
-        if (ascii_ws(cp)) continue;
-        if (cp < 0x80) {
-            sb_putc(&b, (char)cp);
-            vec_push(&st, start);
-            vec_push(&en, end);
-            continue;
+        bool has_old = false, has_new = false;
+        for (size_t i = 0; i < cleaned.n; i++) {
+            has_old |= cleaned.v[i][0] == '-' && !str_starts(cleaned.v[i], "---");
+            has_new |= cleaned.v[i][0] == '+' && !str_starts(cleaned.v[i], "+++");
         }
-        char *one = xstrndup(s + start, (size_t)k);
-        char *nm = fz_normalize_unicode(one);
-        size_t nl = strlen(nm);
-        sb_append(&b, nm);
-        for (size_t q = 0; q < nl; q++) {
-            vec_push(&st, start);
-            vec_push(&en, end);
-        }
-        free(one);
-        free(nm);
-    }
-    t->n = b.len;
-    t->text = sb_detach(&b);
-    t->starts = st.v;
-    t->ends = en.v;
-}
-
-static char *normalize_str(const char *s) {
-    ntext_t t;
-    ntext_build(&t, s);
-    free(t.starts);
-    free(t.ends);
-    return t.text;
-}
-
-static void ntext_free(ntext_t *t) {
-    free(t->text);
-    free(t->starts);
-    free(t->ends);
-}
-
-/* pattern token: literal (raw + normalized) followed by an optional gap */
-typedef struct {
-    char *raw;
-    char *norm;
-    bool gap_after;
-    bool line_bounded; /* the gap after this literal stays on one line */
-    bool whole_line;   /* the gap after this literal is a whole-line … */
-} plit_t;
-typedef VEC(plit_t) plits_t;
-
-static void plits_free(plits_t *v) {
-    for (size_t i = 0; i < v->n; i++) {
-        free(v->v[i].raw);
-        free(v->v[i].norm);
-    }
-    vec_free(v);
-}
-
-typedef struct {
-    size_t start, end;      /* raw span */
-    size_t ls[64], le[64];  /* per literal raw extents (bounded by MAX literal count) */
-    size_t nlit;
-} cand_t;
-typedef VEC(cand_t) cands_t;
-
-#define MAX_LITS 64
-
-static bool is_hws(char c) { return c == ' ' || c == '\t'; }
-
-/* count newlines in the leading / trailing whitespace of s */
-static size_t lead_newlines(const char *s) {
-    size_t n = 0;
-    for (; *s && isspace((unsigned char)*s); s++)
-        if (*s == '\n') n++;
-    return n;
-}
-static size_t trail_newlines(const char *s) {
-    size_t n = 0, l = strlen(s);
-    while (l > 0 && isspace((unsigned char)s[l - 1])) {
-        if (s[l - 1] == '\n') n++;
-        l--;
-    }
-    return n;
-}
-static bool lead_ws(const char *s) { return *s && isspace((unsigned char)*s); }
-static bool trail_ws(const char *s) {
-    size_t l = strlen(s);
-    return l && isspace((unsigned char)s[l - 1]);
-}
-
-typedef struct {
-    const char *content;
-    const ntext_t *nt;
-    const plits_t *lits;
-    cands_t *out;
-    size_t ln[MAX_LITS], le[MAX_LITS]; /* normalized literal starts / ends */
-    size_t count;
-    bool overflow;
-} search_t;
-
-static void extend_candidate(search_t *s, cand_t *c) {
-    const char *content = s->content;
-    size_t clen = strlen(content);
-    for (size_t i = 0; i < s->lits->n; i++) {
-        const plit_t *L = &s->lits->v[i];
-        size_t rs, re;
-        if (*L->norm) {
-            rs = s->nt->starts[s->ln[i]];
-            re = s->nt->ends[s->le[i] - 1];
-        } else {
-            rs = re = i ? c->le[i - 1] : (s->ln[i] < s->nt->n ? s->nt->starts[s->ln[i]] : clen);
-        }
-        /* leading whitespace of the literal: horizontal ws, then up to k newlines backwards */
-        size_t floor = i ? c->le[i - 1] : 0;
-        if (lead_ws(L->raw)) {
-            size_t k = lead_newlines(L->raw);
-            while (rs > floor && is_hws(content[rs - 1])) rs--;
-            while (k > 0 && rs > floor && (content[rs - 1] == '\n' || content[rs - 1] == '\r')) {
-                if (content[rs - 1] == '\n') k--;
-                rs--;
-                if (k > 0)
-                    while (rs > floor && is_hws(content[rs - 1])) rs--;
+        if ((has_old && has_new) || all_plus) {
+            strvec_t kept = {0};
+            for (size_t i = 0; i < cleaned.n; i++) {
+                const char *l = cleaned.v[i];
+                if (has_old && has_new && (l[0] == '-' || str_starts(l, "+++"))) continue;
+                strvec_push(&kept, l[0] == '+' ? l + 1 : l);
             }
-        }
-        if (trail_ws(L->raw)) {
-            size_t k = trail_newlines(L->raw);
-            while (re < clen && (is_hws(content[re]) || content[re] == '\r')) re++;
-            while (k > 0 && re < clen && content[re] == '\n') {
-                re++;
-                k--;
-                if (k > 0)
-                    while (re < clen && (is_hws(content[re]) || content[re] == '\r')) re++;
-            }
-        }
-        if (rs < floor) rs = floor;
-        if (re < rs) re = rs;
-        c->ls[i] = rs;
-        c->le[i] = re;
-    }
-    c->nlit = s->lits->n;
-    c->start = c->ls[0];
-    c->end = c->le[s->lits->n - 1];
-}
-
-static bool gap_ok(search_t *s, size_t i, size_t next_norm_start) {
-    /* literal i-1 gap must stay on one line when line_bounded */
-    const plit_t *P = &s->lits->v[i - 1];
-    if (!P->line_bounded) return true;
-    size_t from = *P->norm ? s->nt->ends[s->le[i - 1] - 1] : 0;
-    size_t to = next_norm_start < s->nt->n ? s->nt->starts[next_norm_start] : strlen(s->content);
-    for (size_t k = from; k < to; k++)
-        if (s->content[k] == '\n') return false;
-    return true;
-}
-
-static void dfs(search_t *s, size_t i, size_t npos) {
-    if (s->overflow) return;
-    if (i == s->lits->n) {
-        if (s->count >= MAX_TUPLES) {
-            s->overflow = true;
-            return;
-        }
-        s->count++;
-        cand_t c;
-        memset(&c, 0, sizeof(c));
-        extend_candidate(s, &c);
-        if (s->out->n < 200) vec_push(s->out, c);
-        return;
-    }
-    const plit_t *L = &s->lits->v[i];
-    if (!*L->norm) {
-        s->ln[i] = s->le[i] = npos;
-        dfs(s, i + 1, npos);
-        return;
-    }
-    size_t ll = strlen(L->norm);
-    const char *p = s->nt->text + npos;
-    while ((p = strstr(p, L->norm))) {
-        size_t at = (size_t)(p - s->nt->text);
-        if (i > 0 && !gap_ok(s, i, at)) {
-            if (s->lits->v[i - 1].line_bounded) break; /* later occurrences are further away */
-        } else {
-            s->ln[i] = at;
-            s->le[i] = at + ll;
-            dfs(s, i + 1, at + ll);
-            if (s->overflow) return;
-        }
-        p++;
-        while (*p && ((unsigned char)*p & 0xc0) == 0x80) p++;
-    }
-}
-
-/* ======================================================================================
- * pattern compilation
- * ====================================================================================== */
-
-typedef struct {
-    plits_t lits;
-    bool lead_edge, trail_edge;
-} pattern_t;
-
-static bool line_is_gap(const char *l) {
-    char *t = fz_trim(l);
-    bool g = !strcmp(t, GAP);
-    free(t);
-    return g;
-}
-
-/* strip open edge gaps from a line list; returns flags */
-static void strip_edges(strvec_t *v, bool *lead, bool *trail) {
-    *lead = *trail = false;
-    while (v->n && line_is_gap(v->v[0])) {
-        free(v->v[0]);
-        memmove(v->v, v->v + 1, (v->n - 1) * sizeof(char *));
-        v->n--;
-        *lead = true;
-    }
-    while (v->n && line_is_gap(v->v[v->n - 1])) {
-        free(v->v[--v->n]);
-        *trail = true;
-    }
-    if (v->n) {
-        char *first = v->v[0];
-        const char *t = fz_trim_start(first);
-        if (str_starts(t, GAP)) {
-            char *n = xstrdup(t + strlen(GAP));
-            free(first);
-            v->v[0] = n;
-            *lead = true;
-        }
-        char *last = v->v[v->n - 1];
-        char *te = fz_trim_end(last);
-        if (str_ends(te, GAP)) {
-            te[strlen(te) - strlen(GAP)] = 0;
-            free(last);
-            v->v[v->n - 1] = te;
-            *trail = true;
-        } else {
-            free(te);
+            char *r = strvec_join(&kept, "\n");
+            strvec_free(&kept);
+            strvec_free(&cleaned);
+            return r;
         }
     }
-}
-
-static bool compile_pattern(const strvec_t *find_in, pattern_t *pt) {
-    memset(pt, 0, sizeof(*pt));
-    strvec_t v = {0};
-    for (size_t i = 0; i < find_in->n; i++) strvec_push(&v, find_in->v[i]);
-    strip_edges(&v, &pt->lead_edge, &pt->trail_edge);
-    char *text = strvec_join(&v, "\n");
-    strvec_free(&v);
-    /* split on … */
-    const char *p = text;
-    for (;;) {
-        const char *g = strstr(p, GAP);
-        plit_t L;
-        memset(&L, 0, sizeof(L));
-        L.raw = g ? xstrndup(p, (size_t)(g - p)) : xstrdup(p);
-        L.norm = normalize_str(L.raw);
-        L.gap_after = g != NULL;
-        if (g) {
-            const char *after = g + strlen(GAP);
-            /* line text before the gap on its line / after it */
-            const char *ls = g;
-            while (ls > text && ls[-1] != '\n') ls--;
-            bool before_blank = true, after_blank = true;
-            for (const char *q = ls; q < g; q++)
-                if (!isspace((unsigned char)*q)) before_blank = false;
-            for (const char *q = after; *q && *q != '\n'; q++)
-                if (!isspace((unsigned char)*q)) after_blank = false;
-            L.whole_line = before_blank && after_blank;
-            L.line_bounded = !before_blank && !after_blank;
-            if (L.whole_line) {
-                /* drop the gap line's own indentation from the literal and its newline from the next */
-                size_t keep = (size_t)(ls - p);
-                L.raw[keep] = 0;
-            }
-            p = after; /* a whole-line gap's newline stays on the next literal (line-anchored) */
-        }
-        vec_push(&pt->lits, L);
-        if (!g || pt->lits.n >= MAX_LITS) break;
-    }
-    free(text);
-    return true;
-}
-
-static bool visible_identifier(const char *s) {
-    size_t len = strlen(s);
-    for (size_t i = 0; i < len;) {
-        uint32_t cp;
-        int k = utf8_decode(s + i, len - i, &cp);
-        if (cp >= 0x80 || isalnum((int)cp) || cp == '_' || cp == '$') {
-            if (cp < 0x80 || !fz_is_js_ws(cp)) return true;
-        }
-        i += (size_t)k;
-    }
-    return false;
-}
-
-/* ======================================================================================
- * apply
- * ====================================================================================== */
-
-typedef struct {
-    size_t start, end;
-    char *repl;
-    int op;
-} pedit_t;
-typedef VEC(pedit_t) pedits_t;
-
-static int cmp_pedit(const void *a, const void *b) {
-    const pedit_t *x = a, *y = b;
-    if (x->start != y->start) return x->start < y->start ? -1 : 1;
-    if (x->end != y->end) return x->end < y->end ? -1 : 1;
-    return x->op - y->op;
-}
-
-typedef struct {
-    const char *path;
-    char *err;
-    const char *kind;
-    size_t nops;
-} actx_t;
-
-static bool aerr(actx_t *a, const char *kind, char *msg) {
-    free(a->err);
-    a->err = msg;
-    a->kind = kind;
-    return false;
-}
-
-static size_t line_number_at(const char *content, size_t off) {
-    size_t n = 1, len = strlen(content);
-    for (size_t i = 0; i < off && i < len; i++)
-        if (content[i] == '\n') n++;
-    return n;
-}
-
-static char *numbered_preview(const char *content, size_t off) {
-    strvec_t lines = fz_split(content);
-    size_t anchor = line_number_at(content, off) - 1;
-    size_t start = anchor >= 4 ? anchor - 4 : 0;
-    if (lines.n - MIN(start, lines.n) < 10) start = lines.n > 10 ? lines.n - 10 : 0;
-    sb_t b = SB_INIT;
-    for (size_t i = start; i < lines.n && i < start + 10; i++) {
-        if (i > start) sb_putc(&b, '\n');
-        sb_appendf(&b, "%zu: %s", i + 1, lines.v[i]);
-    }
-    strvec_free(&lines);
-    return sb_detach(&b);
-}
-
-static char *display_fragment(const char *text) {
-    if (strchr(text, '\n')) {
-        size_t n = 1;
-        for (const char *p = text; *p; p++)
-            if (*p == '\n') n++;
-        if (n <= 8) return xasprintf("\n%s", text);
-    }
-    sb_t b = SB_INIT;
-    const char *p = text;
-    bool first = true;
-    while (*p) {
-        while (*p && isspace((unsigned char)*p)) p++;
-        if (!*p) break;
-        const char *s = p;
-        while (*p && !isspace((unsigned char)*p)) p++;
-        if (!first) sb_putc(&b, ' ');
-        sb_appendn(&b, s, (size_t)(p - s));
-        first = false;
-    }
-    char *compact = sb_detach(&b);
-    if (fz_char_count(compact) > 80) {
-        size_t k = 0, i = 0;
-        while (compact[i] && k < 77) {
-            i++;
-            while (compact[i] && ((unsigned char)compact[i] & 0xc0) == 0x80) i++;
-            k++;
-        }
-        char *c2 = xasprintf("%.*s…", (int)i, compact);
-        free(compact);
-        compact = c2;
-    }
-    char *q = json_quote(compact);
-    free(compact);
-    return q;
-}
-
-static char *edit_header(const char *path, bool all) {
-    return xasprintf("*** Edit File: %s%s", path, all ? " all" : "");
-}
-
-static char *op_payload(const sop_t *op, const char *path, bool all, const char *pattern) {
-    char *h = edit_header(path, all);
-    char *pat = pattern ? xstrdup(pattern) : strvec_join(&op->find, "\n");
-    char *r;
-    if (op->kind == RW_BEFORE || op->kind == RW_AFTER)
-        r = xasprintf("%s\n*** Find\n%s\n%s\n%s", h, pat, op->kind == RW_BEFORE ? "*** Insert Before" : "*** Insert After",
-                      op->insert ? op->insert : "");
-    else if (op->kind == RW_EXPLICIT) {
-        char *rw = strvec_join(&op->rewrite, "\n");
-        r = xasprintf("%s\n*** Find\n%s\n*** Replace\n%s", h, pat, rw);
-        free(rw);
-    } else {
-        r = xasprintf("%s\n*** Find\n%s\n", h, pat);
-    }
-    free(h);
-    free(pat);
+    char *r = strvec_join(&cleaned, "\n");
+    strvec_free(&cleaned);
     return r;
 }
 
-/* closest line to a normalized fragment: (raw line, offset, score) */
-static void closest_fragment(const char *content, const char *needle, char **best_text, size_t *best_off, double *best_score) {
-    *best_text = xstrdup(needle);
-    *best_off = 0;
-    *best_score = 1.0;
-    strvec_t lines = fz_split(content);
-    size_t off = 0;
-    size_t np;
-    uint32_t *pc = fz_decode(needle, &np);
-    bool have = false;
-    for (size_t i = 0; i < lines.n; i++) {
-        char *nl = normalize_str(lines.v[i]);
-        if (*nl) {
-            size_t nc;
-            uint32_t *cc = fz_decode(nl, &nc);
-            size_t d = fz_levenshtein(pc, np, cc, nc);
-            double den = (double)MAX(MAX(strlen(needle), strlen(nl)), (size_t)1);
-            double score = (double)d / den;
-            if (!have || score < *best_score) {
-                have = true;
-                *best_score = score;
-                free(*best_text);
-                *best_text = fz_trim(lines.v[i]);
-                *best_off = off;
-            }
-            free(cc);
-        }
-        free(nl);
-        off += strlen(lines.v[i]) + 1;
-    }
-    free(pc);
-    strvec_free(&lines);
+static char *normalize_find(char *const *lines, size_t n) { return normalize_block(lines, n, SIDE_FIND); }
+
+static char *normalize_replace(char *const *rewrite, size_t nr, char *const *find, size_t nf) {
+    return normalize_block(rewrite, nr, numbered_copy(find, nf) ? SIDE_REPLACE_NUMBERED : SIDE_REPLACE);
 }
 
-static bool no_match_error(actx_t *a, const char *content, const pattern_t *pt, const sop_t *op, const strvec_t *source_find) {
-    const char *literal = NULL, *needle = NULL;
-    for (size_t i = 0; i < pt->lits.n; i++)
-        if (*pt->lits.v[i].norm) {
-            literal = pt->lits.v[i].raw;
-            needle = pt->lits.v[i].norm;
-            break;
-        }
-    char *pat_text = strvec_join(&op->find, "\n");
-    if (!literal) literal = needle = pat_text;
-    char *lit_trim = fz_trim(literal);
-    char *nc = normalize_str(content);
-    bool occurs = *needle && strstr(nc, needle);
-    char *ctext;
-    size_t coff;
-    double cscore;
-    closest_fragment(content, needle, &ctext, &coff, &cscore);
-    char *frag = display_fragment(lit_trim);
-    char *reason;
-    size_t offset = coff;
-    if (!occurs) {
-        reason = xasprintf("Failed fragment: %s has 0 occurrences.", frag);
-    } else {
-        reason = xasprintf("Failed fragment: %s could not align.", frag);
-        ntext_t nt;
-        ntext_build(&nt, content);
-        const char *f = strstr(nt.text, needle);
-        offset = f ? nt.starts[f - nt.text] : 0;
-        ntext_free(&nt);
-    }
-    char *first = op->all ? xasprintf("Operation %d (all) found 0 matches in %s. %s", op->number, a->path, reason)
-                          : xasprintf("Operation %d did not match %s. %s", op->number, a->path, reason);
-    sb_t missing = SB_INIT;
-    if (has_marker_lines(source_find)) {
-        strvec_t miss = {0};
-        for (size_t i = 0; i < source_find->n; i++) {
-            const char *l = source_find->v[i];
-            char *am = marker_content(l, ADD_MARK), *rm = marker_content(l, REM_MARK);
-            bool skip = am || rm || strstr(l, SEL_OPEN) || strstr(l, SEL_CLOSE);
-            free(am);
-            free(rm);
-            if (skip) continue;
-            strvec_t frs = str_split(l, GAP);
-            bool any = false, absent = false;
-            for (size_t k = 0; k < frs.n; k++) {
-                char *nf = normalize_str(frs.v[k]);
-                if (*nf) {
-                    any = true;
-                    if (!strstr(nc, nf)) absent = true;
-                }
-                free(nf);
+/* ======================================================================================
+ * legacy separator recoveries
+ * ====================================================================================== */
+
+static bool recover_missing_separator(const strvec_t *lines, const char *content, char **pattern_out, char **rewrite_out) {
+    char *joined = strvec_join(lines, "\n");
+    bool diff = sl_is_diff_shaped(joined);
+    free(joined);
+    if (diff) return false;
+    strvec_t pats = {0}, rws = {0};
+    for (size_t split = 1; split < lines->n; split++) {
+        size_t rs = split;
+        while (rs < lines->n && sl_blank(lines->v[rs])) rs++;
+        if (rs >= lines->n) continue;
+        char *pattern = normalize_find(lines->v, split);
+        char *rewrite = normalize_replace(lines->v + rs, lines->n - rs, lines->v, split);
+        char *nogap = str_replace(rewrite, SL_GAP, "");
+        bool skip = utf16_len(pattern) < 4 || sl_blank(nogap);
+        free(nogap);
+        if (!skip) {
+            strvec_t rl = sl_split(rewrite);
+            for (size_t i = 0; i < rl.n && !skip; i++) {
+                if (sl_blank(rl.v[i])) continue;
+                char *t = sl_trim(rl.v[i]);
+                char *g = str_replace(t, SL_GAP, "");
+                skip = !*g;
+                free(g);
+                free(t);
             }
-            strvec_free(&frs);
-            if (any && absent) strvec_push_own(&miss, fz_trim(l));
+            strvec_free(&rl);
         }
-        if (miss.n) {
-            sb_append(&missing, "\nUnmarked MATCH lines must already exist in the file; ");
-            for (size_t i = 0; i < miss.n && i < 3; i++) {
-                if (i) sb_append(&missing, ", ");
-                char *d = display_fragment(miss.v[i]);
-                sb_append(&missing, d);
-                free(d);
-            }
-            if (miss.n > 3) sb_append(&missing, ", …");
-            sb_appendf(&missing, " %s not. Copy real lines from the file, and mark new lines to insert with ＋.",
-                       miss.n == 1 ? "does" : "do");
-        }
-        strvec_free(&miss);
-    }
-    char *correction;
-    if (!occurs && cscore < 0.35 && *ctext) {
-        /* replacen(literal, closest, 1) over the authored pattern */
-        const char *at = strstr(pat_text, lit_trim);
-        char *corrected = at ? xasprintf("%.*s%s%s", (int)(at - pat_text), pat_text, ctext, at + strlen(lit_trim))
-                             : xstrdup(pat_text);
-        char *pl = op_payload(op, a->path, op->all, corrected);
-        correction = xasprintf("Copy-ready corrected operation:\n%s", pl);
-        free(pl);
-        free(corrected);
-    } else {
-        correction = xstrdup("No copy-ready correction — the closest current text is only a fuzzy match. Re-read the "
-                             "region above and rebuild *** Find from the exact current text.");
-    }
-    char *prev = numbered_preview(content, offset);
-    char *msg = xasprintf("%s%s\nCurrent file content near the closest match (no re-read needed):\n%s\n%s", first,
-                          sb_cstr(&missing), prev, correction);
-    free(prev);
-    free(correction);
-    sb_free(&missing);
-    free(first);
-    free(reason);
-    free(frag);
-    free(ctext);
-    free(nc);
-    free(lit_trim);
-    free(pat_text);
-    return aerr(a, K_MATCH, msg);
-}
-
-static bool no_op_error(actx_t *a, int op, const char *content, size_t off, int64_t all_count) {
-    char *base;
-    if (op > 0) {
-        if (all_count >= 0)
-            base = xasprintf("Operation %d (all) matched %lld occurrences but all make no change to %s.", op,
-                             (long long)all_count, a->path);
-        else base = xasprintf("Operation %d makes no change to %s.", op, a->path);
-    } else {
-        base = xasprintf("Edits to %s made no change.", a->path);
-    }
-    char *msg;
-    if (content) {
-        char *prev = numbered_preview(content, off);
-        msg = xasprintf("%s\nYour rewrite normalized to text identical to these lines. Indentation-only changes are "
-                        "applied verbatim; adjust the authored *** Replace if another whitespace change was "
-                        "intended.\nCurrent file content near the closest match (no re-read needed):\n%s",
-                        base, prev);
-        free(prev);
-        free(base);
-    } else {
-        msg = base;
-    }
-    return aerr(a, K_NOCHANGE, msg);
-}
-
-/* render a Replace body: … re-emits captures in order */
-static bool render_rewrite(actx_t *a, int opnum, const char *rewrite, char **caps, size_t ncaps, bool *whole_caps,
-                           char **out) {
-    sb_t b = SB_INIT;
-    size_t used = 0;
-    const char *p = rewrite;
-    for (;;) {
-        const char *g = strstr(p, GAP);
-        if (!g) {
-            sb_append(&b, p);
-            break;
-        }
-        const char *ls = g;
-        while (ls > rewrite && ls[-1] != '\n') ls--;
-        const char *le = g + strlen(GAP);
-        while (*le && *le != '\n') le++;
-        bool whole = true;
-        for (const char *q = ls; q < le; q++)
-            if (q < g || q >= g + strlen(GAP)) {
-                if (!isspace((unsigned char)*q)) whole = false;
-            }
-        if (used >= ncaps) {
-            if (whole) {
-                sb_free(&b);
-                return aerr(a, K_MATCH,
-                            xasprintf("Operation %d *** Replace has a whole-line … with no *** Find gap to re-emit. *** "
-                                      "Replace is final text written verbatim: type the elided lines out, or add a "
-                                      "matching … gap to *** Find. To write a literal … line, use the write tool.",
-                                      opnum));
-            }
-            sb_appendn(&b, p, (size_t)(g - p) + strlen(GAP));
-            p = g + strlen(GAP);
-            continue;
-        }
-        const char *cap = caps[used];
-        if (whole && whole_caps[used]) {
-            /* replace the whole "…" line (with its own indentation) by the captured lines */
-            sb_appendn(&b, p, (size_t)(ls - p));
-            if (!*cap) {
-                /* empty capture: drop the line and one adjoining newline */
-                p = *le == '\n' ? le + 1 : le;
-                if (!*le && b.len && b.s[b.len - 1] == '\n') sb_truncate(&b, b.len - 1);
-            } else {
-                sb_append(&b, cap);
-                p = le;
-            }
-        } else {
-            sb_appendn(&b, p, (size_t)(g - p));
-            sb_append(&b, cap);
-            p = g + strlen(GAP);
-        }
-        used++;
-    }
-    *out = sb_detach(&b);
-    return true;
-}
-
-typedef struct {
-    pedits_t edits;
-    strvec_t notes;
-    VEC(char *) deletions; /* indexed by op number - 1 (NULL = none) */
-    size_t last_match;
-    bool have_last;
-} plan_t;
-
-static size_t line_start_of(const char *c, size_t off) {
-    while (off > 0 && c[off - 1] != '\n') off--;
-    return off;
-}
-static size_t line_end_of(const char *c, size_t off) {
-    while (c[off] && c[off] != '\n') off++;
-    return off;
-}
-
-static bool only_hws(const char *c, size_t a, size_t b) {
-    for (size_t i = a; i < b; i++)
-        if (!is_hws(c[i]) && c[i] != '\r') return false;
-    return true;
-}
-
-static size_t count_nonblank_lines(const char *s, size_t len) {
-    size_t n = 0;
-    const char *p = s, *e = s + len;
-    while (p < e) {
-        const char *nl = memchr(p, '\n', (size_t)(e - p));
-        const char *le = nl ? nl : e;
-        bool blank = true;
-        for (const char *q = p; q < le; q++)
-            if (!isspace((unsigned char)*q)) blank = false;
-        if (!blank) n++;
-        p = nl ? nl + 1 : e;
-    }
-    return n;
-}
-
-static bool blank_line_at(const char *c, size_t ls) {
-    size_t le = line_end_of(c, ls);
-    return only_hws(c, ls, le);
-}
-
-/* marker op rendering: keep matched file lines for context rows, drop － rows, insert ＋ rows */
-static char *render_markers(const char *content, size_t rs, size_t re, const strvec_t *find) {
-    /* raw lines of the region */
-    strvec_t raw = {0};
-    {
-        char *reg = xstrndup(content + rs, re - rs);
-        raw = fz_split(reg);
-        free(reg);
-    }
-    /* pattern rows: kind 0 context, 1 removed, 2 added */
-    size_t nrows = find->n;
-    int *kind = xmalloc((nrows + 1) * sizeof(int));
-    char **text = xmalloc((nrows + 1) * sizeof(char *));
-    size_t nmapped = 0;
-    for (size_t i = 0; i < nrows; i++) {
-        char *am = marker_content(find->v[i], ADD_MARK), *rm = am ? NULL : marker_content(find->v[i], REM_MARK);
-        kind[i] = am ? 2 : rm ? 1 : 0;
-        text[i] = am ? am : rm ? rm : xstrdup(find->v[i]);
-        if (kind[i] != 2 && !fz_blank(text[i])) nmapped++;
-    }
-    size_t raw_nonblank = 0;
-    for (size_t i = 0; i < raw.n; i++)
-        if (!fz_blank(raw.v[i])) raw_nonblank++;
-    char *result = NULL;
-    if (raw_nonblank == nmapped) {
-        /* map pattern non-blank rows -> raw non-blank rows */
-        int *raw_kind = xcalloc(raw.n + 1, sizeof(int));
-        strvec_t *after = xcalloc(raw.n + 1, sizeof(strvec_t));
-        strvec_t before = {0};
-        size_t r = 0;
-        int64_t last_mapped = -1;
-        for (size_t i = 0; i < nrows; i++) {
-            if (kind[i] == 2) {
-                if (last_mapped < 0) strvec_push(&before, text[i]);
-                else strvec_push(&after[last_mapped], text[i]);
-                continue;
-            }
-            if (fz_blank(text[i])) continue;
-            while (r < raw.n && fz_blank(raw.v[r])) r++;
-            if (r >= raw.n) break;
-            raw_kind[r] = kind[i];
-            last_mapped = (int64_t)r;
-            r++;
-        }
-        strvec_t out = {0};
-        for (size_t i = 0; i < before.n; i++) strvec_push(&out, before.v[i]);
-        for (size_t i = 0; i < raw.n; i++) {
-            if (raw_kind[i] != 1) strvec_push(&out, raw.v[i]);
-            for (size_t k = 0; k < after[i].n; k++) strvec_push(&out, after[i].v[k]);
-            strvec_free(&after[i]);
-        }
-        result = strvec_join(&out, "\n");
-        strvec_free(&out);
-        strvec_free(&before);
-        free(after);
-        free(raw_kind);
-    } else {
-        strvec_t out = {0};
-        for (size_t i = 0; i < nrows; i++)
-            if (kind[i] != 1) strvec_push(&out, text[i]);
-        result = strvec_join(&out, "\n");
-        strvec_free(&out);
-    }
-    for (size_t i = 0; i < nrows; i++) free(text[i]);
-    free(text);
-    free(kind);
-    strvec_free(&raw);
-    return result;
-}
-
-/* marker op with whole-line … gaps: render each literal's rows over its own region, keep gap text verbatim */
-static char *render_marker_groups(const char *content, size_t start, size_t end, const cand_t *c, const strvec_t *find,
-                                  size_t nlits) {
-    /* split authored rows at whole-line gap rows (open edge gaps dropped) */
-    VEC(strvec_t) groups = {0};
-    strvec_t cur = {0};
-    size_t s0 = 0, e0 = find->n;
-    while (s0 < e0 && line_is_gap(find->v[s0])) s0++;
-    while (e0 > s0 && line_is_gap(find->v[e0 - 1])) e0--;
-    for (size_t i = s0; i < e0; i++) {
-        if (line_is_gap(find->v[i])) {
-            vec_push(&groups, cur);
-            memset(&cur, 0, sizeof(cur));
-        } else {
-            strvec_push(&cur, find->v[i]);
-        }
-    }
-    vec_push(&groups, cur);
-    char *r;
-    if (groups.n <= 1 || groups.n != nlits) {
-        r = render_markers(content, start, end, find);
-    } else {
-        sb_t b = SB_INIT;
-        size_t pos = start;
-        for (size_t i = 0; i < groups.n; i++) {
-            size_t rs = i ? line_start_of(content, c->ls[i]) : start;
-            if (rs < pos) rs = pos;
-            size_t re = i + 1 < groups.n ? c->le[i] : end;
-            if (re > rs && content[re - 1] == '\n') re--;
-            sb_appendn(&b, content + pos, rs - pos);
-            char *part = render_markers(content, rs, re, &groups.v[i]);
-            sb_append(&b, part);
-            free(part);
-            pos = re;
-        }
-        sb_appendn(&b, content + pos, end > pos ? end - pos : 0);
-        r = sb_detach(&b);
-    }
-    for (size_t i = 0; i < groups.n; i++) strvec_free(&groups.v[i]);
-    vec_free(&groups);
-    return r;
-}
-
-/* locate one op against content and append its planned edits */
-static bool plan_op(actx_t *a, const char *content, const sop_t *op, plan_t *plan) {
-    int num = op->number;
-    strvec_t find = {0}, rewrite = {0};
-    int kind = op->kind;
-    bool markers = false;
-    char *insert = op->insert ? xstrdup(op->insert) : NULL;
-    for (size_t i = 0; i < op->find.n; i++) strvec_push(&find, op->find.v[i]);
-    for (size_t i = 0; i < op->rewrite.n; i++) strvec_push(&rewrite, op->rewrite.v[i]);
-    bool ok = false;
-    pattern_t pt;
-    memset(&pt, 0, sizeof(pt));
-    cands_t cands = {0};
-    ntext_t nt;
-    memset(&nt, 0, sizeof(nt));
-
-    if (kind == RW_NONE) {
-        if (has_marker_lines(&find)) {
-            markers = true;
-            kind = RW_MARKERS;
-        } else {
-            char *src = strvec_join(&find, "\n");
-            char *ns = normalize_str(src), *nc = normalize_str(content);
-            const char *echo = *ns && strstr(nc, ns) ? "\nIts lines already exist in the file unchanged — if this "
-                                                       "operation only restated context, delete it; anchors belong "
-                                                       "inside the operation that edits them."
-                                                     : "";
-            char *h = edit_header(a->path, op->all);
-            aerr(a, K_PARSE,
-                 xasprintf("Operation %d has *** Find but no *** Replace.%s\nCopy-ready corrected payload (fill in the "
-                           "new text):\n%s\n*** Find\n%s\n*** Replace\n{new text}\n",
-                           num, echo, h, src));
-            free(h);
-            free(src);
-            free(ns);
-            free(nc);
-            goto done;
-        }
-    } else if (kind == RW_EXPLICIT && has_marker_lines(&rewrite)) {
-        /* ＋/－ rows inside Replace: drop － rows, strip ＋; an all-＋ body inserts after the match */
-        bool all_add = true;
-        strvec_t nr = {0};
-        for (size_t i = 0; i < rewrite.n; i++) {
-            char *am = marker_content(rewrite.v[i], ADD_MARK), *rm = am ? NULL : marker_content(rewrite.v[i], REM_MARK);
-            if (!am && !fz_blank(rewrite.v[i])) all_add = false;
-            if (rm) {
-                all_add = false;
-                free(rm);
-                continue;
-            }
-            strvec_push_own(&nr, am ? am : xstrdup(rewrite.v[i]));
-        }
-        strvec_free(&rewrite);
-        rewrite = nr;
-        if (all_add) {
-            char *t = strvec_join(&rewrite, "\n");
-            free(insert);
-            insert = xasprintf("%s\n", t);
-            free(t);
-            kind = RW_AFTER;
-        }
-    }
-
-    /* the text that must be found: for marker ops, context + removed rows */
-    strvec_t match_rows = {0};
-    for (size_t i = 0; i < find.n; i++) {
-        if (markers) {
-            char *am = marker_content(find.v[i], ADD_MARK);
-            if (am) {
-                free(am);
-                continue;
-            }
-            char *rm = marker_content(find.v[i], REM_MARK);
-            strvec_push_own(&match_rows, rm ? rm : xstrdup(find.v[i]));
-        } else {
-            strvec_push(&match_rows, find.v[i]);
-        }
-    }
-    {
-        char *all_text = strvec_join(&find, "\n");
-        bool blank = fz_blank(all_text);
-        size_t opens = str_count(all_text, SEL_OPEN), closes = str_count(all_text, SEL_CLOSE);
-        free(all_text);
-        if (blank) {
-            aerr(a, K_MATCH, xasprintf("Operation %d has an empty pattern.", num));
-            strvec_free(&match_rows);
-            goto done;
-        }
-        if (opens > closes || closes > opens) {
-            aerr(a, K_MATCH,
-                 opens > closes ? xasprintf("Operation %d has an unclosed selection marker ⟪; add closing ⟫.", num)
-                                : xasprintf("Operation %d has an unmatched closing selection marker ⟫; add opening ⟪.", num));
-            strvec_free(&match_rows);
-            goto done;
-        }
-    }
-    compile_pattern(&match_rows, &pt);
-    strvec_free(&match_rows);
-    {
-        bool any = false, ident = false;
-        for (size_t i = 0; i < pt.lits.n; i++)
-            if (*pt.lits.v[i].norm) {
-                any = true;
-                if (visible_identifier(pt.lits.v[i].raw)) ident = true;
-            }
-        if (!any) {
-            aerr(a, K_MATCH, xasprintf("Operation %d needs visible current text.", num));
-            goto done;
-        }
-        if (!ident) {
-            aerr(a, K_MATCH, xasprintf("Operation %d pattern is too generic; include a distinctive name or statement.", num));
-            goto done;
-        }
-    }
-    /* a Replace made only of … lines has nothing to re-emit */
-    if (kind == RW_EXPLICIT && rewrite.n) {
-        bool only_gaps = true;
-        for (size_t i = 0; i < rewrite.n && only_gaps; i++) only_gaps = line_is_gap(rewrite.v[i]);
-        if (only_gaps) {
-            aerr(a, K_MATCH,
-                 xasprintf("Operation %d *** Replace has a whole-line … with no *** Find gap to re-emit. *** Replace is "
-                           "final text written verbatim: type the elided lines out, or add a matching … gap to *** "
-                           "Find. To write a literal … line, use the write tool.",
-                           num));
-            goto done;
-        }
-    }
-    /* Replace edge gaps re-emit as nothing */
-    if (kind == RW_EXPLICIT && (pt.lead_edge || pt.trail_edge)) {
-        /* only strip the edges the Find had */
-        bool l2, t2;
-        strvec_t copy = {0};
-        for (size_t i = 0; i < rewrite.n; i++) strvec_push(&copy, rewrite.v[i]);
-        strip_edges(&copy, &l2, &t2);
-        if ((!l2 || pt.lead_edge) && (!t2 || pt.trail_edge)) {
-            strvec_free(&rewrite);
-            rewrite = copy;
-        } else {
-            strvec_free(&copy);
-        }
-    }
-
-    ntext_build(&nt, content);
-    search_t s;
-    memset(&s, 0, sizeof(s));
-    s.content = content;
-    s.nt = &nt;
-    s.lits = &pt.lits;
-    s.out = &cands;
-    dfs(&s, 0, 0);
-    if (!cands.n) {
-        no_match_error(a, content, &pt, op, &op->find);
-        goto done;
-    }
-    if (s.overflow) {
-        aerr(a, K_MATCH, xasprintf("Operation %d pattern is too broad; add another distinctive … anchor or more context.", num));
-        goto done;
-    }
-    {
-        /* raw exact match? (whitespace-lenient note for marker ops) */
-        char *raw_pat = NULL;
-        {
-            sb_t b = SB_INIT;
-            for (size_t i = 0; i < pt.lits.n; i++) sb_append(&b, pt.lits.v[i].raw);
-            raw_pat = sb_detach(&b);
-        }
-        bool exact = pt.lits.n == 1 && strstr(content, raw_pat);
-        free(raw_pat);
-
-        /* render each candidate */
-        size_t nc = cands.n;
-        VEC(pedit_t) planned = {0};
-        size_t noops = 0;
-        for (size_t ci = 0; ci < nc; ci++) {
-            cand_t *c = &cands.v[ci];
-            /* all: skip candidates overlapping an earlier chosen one */
-            if (op->all) {
-                bool ov = false;
-                for (size_t k = 0; k < planned.n; k++)
-                    if (c->start < planned.v[k].end && planned.v[k].start < c->end) ov = true;
-                for (size_t k = 0; k < ci && !ov; k++)
-                    if (cands.v[k].start == c->start) ov = true; /* lazy: first tuple per start */
-                if (ov) continue;
-            }
-            size_t start = c->start, end = c->end;
-            char *repl = NULL;
-            if (kind == RW_BEFORE || kind == RW_AFTER) {
-                size_t at = kind == RW_BEFORE ? line_start_of(content, start) : line_end_of(content, end);
-                if (kind == RW_AFTER) {
-                    if (content[at] == '\n') {
-                        at++;
-                        repl = xstrdup(insert);
-                    } else {
-                        size_t il = strlen(insert);
-                        repl = xasprintf("\n%.*s", (int)(il && insert[il - 1] == '\n' ? il - 1 : il), insert);
-                    }
-                } else {
-                    repl = xstrdup(insert);
-                }
-                start = end = at;
-                if (!*repl) {
-                    free(repl);
-                    noops++;
-                    if (!plan->have_last) {
-                        plan->last_match = c->start;
-                        plan->have_last = true;
-                    }
-                    continue;
-                }
-            } else if (kind == RW_MARKERS) {
-                start = line_start_of(content, start);
-                if (!only_hws(content, start, c->start)) start = c->start;
-                size_t le = line_end_of(content, end);
-                if (only_hws(content, end, le)) end = le;
-                repl = render_marker_groups(content, start, end, c, &op->find, pt.lits.n);
-                if (!exact) {
-                    char *note = xasprintf("Note: operation %d's *** Find differed from the file in whitespace only and "
-                                           "was matched leniently. Inserted lines are written exactly as authored — "
-                                           "verify their indentation.",
-                                           num);
-                    if (!strvec_contains(&plan->notes, note)) strvec_push(&plan->notes, note);
-                    free(note);
-                }
-            } else {
-                /* explicit Replace */
-                char **caps = xcalloc(MAX_LITS, sizeof(char *));
-                bool *whole = xcalloc(MAX_LITS, sizeof(bool));
-                size_t ncaps = 0;
-                for (size_t i = 0; i + 1 < pt.lits.n; i++) {
-                    size_t cs = c->le[i], ce = c->ls[i + 1];
-                    if (pt.lits.v[i].whole_line) {
-                        /* whole lines between the anchors, without the newline before the next literal */
-                        whole[ncaps] = true;
-                        if (ce > cs && content[ce - 1] == '\n') ce--;
-                    }
-                    caps[ncaps++] = xstrndup(content + cs, ce > cs ? ce - cs : 0);
-                }
-                char *rw = strvec_join(&rewrite, "\n");
-                if (pt.lits.v[0].raw[0] && is_hws(pt.lits.v[0].raw[0])) {
-                    size_t ls = line_start_of(content, start);
-                    if (only_hws(content, ls, start)) start = ls;
-                }
-                bool r = render_rewrite(a, num, rw, caps, ncaps, whole, &repl);
-                free(rw);
-                for (size_t i = 0; i < ncaps; i++) free(caps[i]);
-                free(caps);
-                free(whole);
-                if (!r) {
-                    for (size_t k = 0; k < planned.n; k++) free(planned.v[k].repl);
-                    vec_free(&planned);
-                    goto done;
-                }
-                if (!*repl) {
-                    /* deletion of whole lines */
-                    size_t ls = line_start_of(content, start), le = line_end_of(content, end);
-                    if (only_hws(content, ls, start) && only_hws(content, end, le)) {
-                        start = ls;
-                        end = le;
-                        if (content[end] == '\n') {
-                            end++;
-                            /* collapse a blank seam when both neighbours are blank */
-                            if (start > 0 && content[end]) {
-                                size_t prev_ls = line_start_of(content, start - 1);
-                                if (blank_line_at(content, prev_ls) && blank_line_at(content, end)) {
-                                    size_t nle = line_end_of(content, end);
-                                    end = content[nle] == '\n' ? nle + 1 : nle;
-                                }
-                            }
-                        } else if (start > 0) {
-                            start--; /* last line without newline: take the preceding one */
-                        }
-                    }
-                    size_t lines = count_nonblank_lines(content + start, end - start);
-                    if (lines && (size_t)(num - 1) < plan->deletions.n && !plan->deletions.v[num - 1])
-                        plan->deletions.v[num - 1] = xasprintf("Note: operation %d deleted %zu line(s); an empty *** "
-                                                               "Replace means deletion — resend with the final text if "
-                                                               "you meant to replace.",
-                                                               num, lines);
-                }
-            }
-            if (!plan->have_last) {
-                plan->last_match = c->start;
-                plan->have_last = true;
-            }
-            if (end - start == strlen(repl) && !memcmp(content + start, repl, end - start)) {
-                free(repl);
-                noops++;
-                continue;
-            }
-            pedit_t e = {start, end, repl, num};
-            vec_push(&planned, e);
-            if (!op->all) break;
-        }
-        if (!op->all && cands.n > 1) {
-            /* ambiguity: unless every candidate yields the same outcome */
-            bool same = true;
-            for (size_t ci = 1; ci < cands.n && same && planned.n; ci++)
-                same = cands.v[ci].start == cands.v[0].start && cands.v[ci].end == cands.v[0].end;
-            if (!same) {
-                for (size_t k = 0; k < planned.n; k++) free(planned.v[k].repl);
-                vec_free(&planned);
-                sb_t b = SB_INIT;
-                for (size_t ci = 0; ci < 2 && ci < cands.n; ci++) {
-                    if (ci) sb_append(&b, "\n\n");
-                    char *pl = op_payload(op, a->path, false, NULL);
-                    sb_appendf(&b, "Near line %zu:\n%s", line_number_at(content, cands.v[ci].start), pl);
-                    free(pl);
-                }
-                char *pl_all = NULL;
-                if (kind == RW_EXPLICIT || kind == RW_BEFORE || kind == RW_AFTER) {
-                    char *p = op_payload(op, a->path, true, NULL);
-                    pl_all = xasprintf("\n\nAll candidates receive the same rewrite; retry every match:\n%s", p);
-                    free(p);
-                }
-                aerr(a, K_MATCH,
-                     xasprintf("Operation %d is ambiguous: %zu ordered tuples match.\n\nAdd context that only the intended "
-                               "match has — one of these:\n\n%s%s",
-                               num, s.count, sb_cstr(&b), pl_all ? pl_all : ""));
-                free(pl_all);
-                sb_free(&b);
-                goto done;
+        if (!skip) {
+            const char *occ = strstr(content, pattern);
+            skip = !occ || str_count(content, pattern) != 1;
+            if (!skip) {
+                char *through = normalize_find(lines->v, rs + 1);
+                skip = str_starts(occ, through);
+                free(through);
             }
         }
-        if (!planned.n) {
-            vec_free(&planned);
-            if (op->all) no_op_error(a, num, NULL, 0, (int64_t)noops);
-            else no_op_error(a, num, content, plan->last_match, -1);
-            goto done;
+        if (!skip) {
+            bool dup = false;
+            for (size_t i = 0; i < pats.n && !dup; i++) dup = !strcmp(pats.v[i], pattern) && !strcmp(rws.v[i], rewrite);
+            if (!dup) {
+                strvec_push(&pats, pattern);
+                strvec_push(&rws, rewrite);
+            }
         }
-        for (size_t k = 0; k < planned.n; k++) vec_push(&plan->edits, planned.v[k]);
-        vec_free(&planned);
+        free(pattern);
+        free(rewrite);
     }
-    ok = true;
-done:
-    free(insert);
-    strvec_free(&find);
-    strvec_free(&rewrite);
-    plits_free(&pt.lits);
-    vec_free(&cands);
-    ntext_free(&nt);
+    bool ok = pats.n == 1;
+    if (ok) {
+        *pattern_out = xstrdup(pats.v[0]);
+        *rewrite_out = xstrdup(rws.v[0]);
+    }
+    strvec_free(&pats);
+    strvec_free(&rws);
     return ok;
 }
 
-static void plan_free(plan_t *p) {
-    for (size_t i = 0; i < p->edits.n; i++) free(p->edits.v[i].repl);
-    vec_free(&p->edits);
-    strvec_free(&p->notes);
-    for (size_t i = 0; i < p->deletions.n; i++) free(p->deletions.v[i]);
-    vec_free(&p->deletions);
+/* one match/rewrite pair is a plausible recovered edit: the match exists, the rewrite does not yet */
+static bool recovered_pair_ok(const strvec_t *lines, size_t ma, size_t mb, size_t ra, size_t rb, const char *ncontent) {
+    char *mblock = normalize_find(lines->v + ma, mb - ma);
+    char *rblock = normalize_replace(lines->v + ra, rb - ra, lines->v + ma, mb - ma);
+    char *nm = sl_norm(mblock), *nr = sl_norm(rblock);
+    bool sel = false;
+    for (size_t i = ra; i < rb && !sel; i++) sel = has_char(lines->v[i], SL_SEL_OPEN);
+    bool ok = *nm && *nr && !sel && strstr(ncontent, nm) && !strstr(ncontent, nr);
+    free(mblock);
+    free(rblock);
+    free(nm);
+    free(nr);
+    return ok;
 }
 
-/* join_failures: messages in order, repeats dropped, blank-line separated (owned) */
-static char *join_failures(char **msgs, size_t n) {
-    strvec_t seen = {0};
-    for (size_t i = 0; i < n; i++)
-        if (msgs[i] && !strvec_contains(&seen, msgs[i])) strvec_push(&seen, msgs[i]);
-    char *r = seen.n ? strvec_join(&seen, "\n\n") : NULL;
-    strvec_free(&seen);
+static bool recover_alternating_separators(const strvec_t *lines, const char *content, strvec_t *out) {
+    for (size_t i = 0; i < lines->n; i++)
+        if (trimmed_is(lines->v[i], SL_PUT)) return false;
+    sizes_t headers = {0};
+    for (size_t i = 0; i < lines->n; i++)
+        if (parse_opener(lines->v[i])) vec_push(&headers, i);
+    bool ok = headers.n >= 2 && headers.n % 2 == 0 && headers.v[0] == 0;
+    strvec_t rec = {0};
+    char *nc = ok ? sl_norm(content) : NULL;
+    for (size_t pair = 0; ok && pair < headers.n; pair += 2) {
+        size_t ms = headers.v[pair], rs = headers.v[pair + 1];
+        size_t next = pair + 2 < headers.n ? headers.v[pair + 2] : lines->n;
+        if (!recovered_pair_ok(lines, ms + 1, rs, rs + 1, next, nc)) {
+            ok = false;
+            break;
+        }
+        for (size_t i = ms; i < rs; i++) strvec_push(&rec, lines->v[i]);
+        strvec_push(&rec, SL_PUT);
+        for (size_t i = rs + 1; i < next; i++) strvec_push(&rec, lines->v[i]);
+    }
+    free(nc);
+    vec_free(&headers);
+    if (!ok) {
+        strvec_free(&rec);
+        return false;
+    }
+    *out = rec;
+    return true;
+}
+
+static bool recover_bracket_pairs(const strvec_t *lines, const char *content, strvec_t *out) {
+    spans_t items = {0};
+    size_t open = SIZE_MAX;
+    bool ok = true;
+    for (size_t i = 0; i < lines->n && ok; i++) {
+        char *t = sl_trim(lines->v[i]);
+        if (parse_opener(lines->v[i])) {
+            if (open != SIZE_MAX) ok = false;
+            open = i;
+        } else if (!strcmp(t, SL_PUT)) {
+            if (open == SIZE_MAX) ok = false;
+            else {
+                span_t s = {open, i};
+                vec_push(&items, s);
+                open = SIZE_MAX;
+            }
+        } else if (open == SIZE_MAX && *t) {
+            ok = false;
+        }
+        free(t);
+    }
+    ok = ok && open == SIZE_MAX && items.n >= 2 && items.n % 2 == 0;
+    strvec_t rec = {0};
+    char *nc = ok ? sl_norm(content) : NULL;
+    for (size_t pair = 0; ok && pair < items.n; pair += 2) {
+        span_t first = items.v[pair], second = items.v[pair + 1];
+        if (!recovered_pair_ok(lines, first.a + 1, first.b, second.a + 1, second.b, nc)) {
+            ok = false;
+            break;
+        }
+        strvec_push(&rec, lines->v[first.a]);
+        for (size_t i = first.a + 1; i < first.b; i++) strvec_push(&rec, lines->v[i]);
+        strvec_push(&rec, SL_PUT);
+        for (size_t i = second.a + 1; i < second.b; i++) strvec_push(&rec, lines->v[i]);
+    }
+    free(nc);
+    vec_free(&items);
+    if (!ok) {
+        strvec_free(&rec);
+        return false;
+    }
+    *out = rec;
+    return true;
+}
+
+/* ======================================================================================
+ * inline selections (legacy surface)
+ * ====================================================================================== */
+
+static bool has_inline_selection(const char *pattern) {
+    const char *p = strstr(pattern, SL_SEL_OPEN);
+    while (p) {
+        const char *seg = p + strlen(SL_SEL_OPEN);
+        const char *next = strstr(seg, SL_SEL_OPEN);
+        size_t seglen = next ? (size_t)(next - seg) : strlen(seg);
+        char *s = xstrndup(seg, seglen);
+        char *close = strstr(s, SL_SEL_CLOSE);
+        if (close) *close = 0;
+        bool hit = has_char(s, SL_SEL_DIV);
+        free(s);
+        if (hit) return true;
+        p = next;
+    }
+    return false;
+}
+
+static bool validate_selection_markers(const char *pattern, size_t number, serr_t *err) {
+    size_t opens = str_count(pattern, SL_SEL_OPEN), closes = str_count(pattern, SL_SEL_CLOSE);
+    if (opens == closes) return true;
+    *err = opens > closes ? PERRF("Operation %zu has an unclosed selection marker ⟪; add closing ⟫.", number)
+                          : PERRF("Operation %zu has an unmatched closing selection marker ⟫; add opening ⟪.", number);
+    return false;
+}
+
+#define LITERAL_DIV_ADVICE                                                                                             \
+    "Selections containing literal " SL_SEL_DIV " are ambiguous; state those lines with a " SL_PUT                    \
+    " block rewrite instead."
+
+static void resolve_literal_dividers(const char *selected, size_t number, char **old, char **desired, char **note) {
+    sizes_t d = {0};
+    for (const char *p = strstr(selected, SL_SEL_DIV); p; p = strstr(p + strlen(SL_SEL_DIV), SL_SEL_DIV))
+        vec_push(&d, (size_t)(p - selected));
+    size_t last = d.v[d.n - 1], dl = strlen(SL_SEL_DIV);
+    if (last + dl == strlen(selected)) {
+        *old = xstrndup(selected, last);
+        *desired = xstrdup("");
+        *note = xasprintf("Note: operation %zu's selection contained %zu " SL_SEL_DIV " characters and ended with one; "
+                          "it was read as a deletion of the selected text with the inner " SL_SEL_DIV
+                          "s literal. " LITERAL_DIV_ADVICE,
+                          number, d.n);
+    } else if (d.n % 2 == 1) {
+        size_t middle = d.v[(d.n - 1) / 2];
+        *old = xstrndup(selected, middle);
+        *desired = xstrdup(selected + middle + dl);
+        *note = xasprintf("Note: operation %zu's selection contained %zu " SL_SEL_DIV " characters; the middle one was "
+                          "read as the divider and the others as literal text. " LITERAL_DIV_ADVICE,
+                          number, d.n);
+    } else {
+        *old = xstrdup(selected);
+        *desired = xstrdup("");
+        *note = xasprintf("Note: operation %zu's selection contained %zu " SL_SEL_DIV " characters with no unambiguous "
+                          "divider; it was read as a deletion of the selected text. " LITERAL_DIV_ADVICE,
+                          number, d.n);
+    }
+    vec_free(&d);
+}
+
+static bool parse_inline_pattern(const char *pattern, size_t number, char **pattern_out, strvec_t *repl, strvec_t *notes,
+                                 serr_t *err) {
+    if (!validate_selection_markers(pattern, number, err)) return false;
+    sb_t text = SB_INIT;
+    strvec_t r = {0}, nt = {0};
+    bool saw_bare = false, saw_inline = false, ok = true;
+    size_t len = strlen(pattern), ol = strlen(SL_SEL_OPEN), cl = strlen(SL_SEL_CLOSE), dl = strlen(SL_SEL_DIV);
+    size_t index = 0;
+    while (index < len) {
+        if (str_starts(pattern + index, SL_SEL_CLOSE)) {
+            *err = PERRF("Operation %zu has an unmatched closing selection marker ⟫; add opening ⟪.", number);
+            ok = false;
+            break;
+        }
+        if (!str_starts(pattern + index, SL_SEL_OPEN)) {
+            size_t k = sl_cp_len(pattern + index);
+            sb_appendn(&text, pattern + index, k);
+            index += k;
+            continue;
+        }
+        size_t ss = index + ol;
+        size_t close = (size_t)(strstr(pattern + ss, SL_SEL_CLOSE) - pattern);
+        char *selected = xstrndup(pattern + ss, close - ss);
+        if (has_char(selected, SL_SEL_OPEN)) {
+            *err = PERRF("Operation %zu has nested selection markers; use one selection per replacement.", number);
+            free(selected);
+            ok = false;
+            break;
+        }
+        const char *div = strstr(selected, SL_SEL_DIV);
+        if (div) {
+            saw_inline = true;
+            if (strstr(div + dl, SL_SEL_DIV)) {
+                char *old, *desired, *note;
+                resolve_literal_dividers(selected, number, &old, &desired, &note);
+                sb_appendf(&text, SL_SEL_OPEN "%s" SL_SEL_CLOSE, old);
+                strvec_push_own(&r, desired);
+                strvec_push_own(&nt, note);
+                free(old);
+            } else {
+                sb_append(&text, SL_SEL_OPEN);
+                sb_appendn(&text, selected, (size_t)(div - selected));
+                sb_append(&text, SL_SEL_CLOSE);
+                strvec_push(&r, div + dl);
+            }
+        } else {
+            saw_bare = true;
+            sb_appendn(&text, pattern + index, close + cl - index);
+        }
+        free(selected);
+        index = close + cl;
+    }
+    if (ok && saw_bare && saw_inline) {
+        *err = PERRF("Operation %zu mixes inline and bare selections. Use " SL_SEL_OPEN "old" SL_SEL_DIV "new" SL_SEL_CLOSE
+                     " for every selection, or use a " SL_PUT " rewrite for all bare selections.",
+                     number);
+        ok = false;
+    }
+    if (!ok) {
+        sb_free(&text);
+        strvec_free(&r);
+        strvec_free(&nt);
+        return false;
+    }
+    *pattern_out = sb_detach(&text);
+    *repl = r;
+    *notes = nt;
+    return true;
+}
+
+/* the contents of a single ⟪selection⟫ spanning the whole line (owned), NULL otherwise */
+static char *selection_only(const char *line) {
+    if (!str_starts(line, SL_SEL_OPEN) || !str_ends(line, SL_SEL_CLOSE)) return NULL;
+    size_t ol = strlen(SL_SEL_OPEN), cl = strlen(SL_SEL_CLOSE), n = strlen(line);
+    if (n < ol + cl) return NULL;
+    char *body = xstrndup(line + ol, n - ol - cl);
+    if (has_char(body, SL_SEL_OPEN) || has_char(body, SL_SEL_CLOSE)) {
+        free(body);
+        return NULL;
+    }
+    return body;
+}
+
+static char *relocate_selection_lines(const char *pattern_text) {
+    strvec_t lines = sl_split(pattern_text);
+    size_t index = 1;
+    while (index < lines.n) {
+        char *previous = xstrdup(lines.v[index - 1]);
+        char *cur = sl_trim(lines.v[index]);
+        char *selection = selection_only(cur);
+        bool moved = false;
+        if (selection && !has_char(previous, SL_SEL_OPEN) && !has_char(previous, SL_GAP) && !sl_blank(previous)) {
+            char *old = sl_norm(selection);
+            if (*old) {
+                ntext_t nt;
+                sl_ntext(&nt, previous);
+                const char *f = strstr(nt.text, old);
+                size_t ol = strlen(old);
+                if (f && !strstr(f + ol, old) && strcmp(nt.text, old) != 0) {
+                    size_t first = (size_t)(f - nt.text);
+                    size_t raw_start = first < nt.n ? nt.starts[first] : 0;
+                    size_t raw_end = first + ol - 1 < nt.n ? nt.ends[first + ol - 1] : strlen(previous);
+                    strvec_set(&lines, index - 1,
+                               xasprintf("%.*s%s%s", (int)raw_start, previous, cur, previous + raw_end));
+                    strvec_remove(&lines, index);
+                    index = index > 1 ? index - 1 : 1;
+                    moved = true;
+                }
+                sl_ntext_free(&nt);
+            }
+            free(old);
+        }
+        free(selection);
+        free(cur);
+        free(previous);
+        if (!moved) index++;
+    }
+    char *r = strvec_join(&lines, "\n");
+    strvec_free(&lines);
     return r;
 }
 
-/* apply_operations: locate every operation and splice the edits of those that apply; a failing operation is rejected
- * alone. An operation whose edits overlap an earlier one's without reconciling is withheld and located again in that
- * pass's result. A section that does not parse fails whole. */
-sloppy_outcome_t sloppy_apply(const char *text, const char *body, const char *path, strvec_t *notes, char **out_text,
-                              char **err, const char **err_kind) {
-    *err = NULL;
-    *out_text = NULL;
-    sops_t ops = {0};
-    parse_ir(body, &ops);
-    actx_t a = {path, NULL, K_MATCH, ops.n};
-    char *cur = xstrdup(text);
-    bool *pending = xcalloc(ops.n + 1, sizeof(bool));
-    for (size_t i = 0; i < ops.n; i++) pending[i] = true;
-    int *overlapped = xcalloc(ops.n + 1, sizeof(int)); /* later -> earlier (1-based), 0 none */
-    strvec_t all_notes = {0};
-    char **deletions = xcalloc(ops.n + 1, sizeof(char *));
-    char **rejected = xcalloc(ops.n + 1, sizeof(char *)); /* by op index */
-    const char **rejected_kind = xcalloc(ops.n + 1, sizeof(char *));
-    bool parse_failed = false, have_last = false;
-    size_t last_match = 0;
-    for (;;) {
-        bool any = false;
-        for (size_t i = 0; i < ops.n; i++) any |= pending[i];
-        if (!any || parse_failed) break;
-        plan_t plan;
-        memset(&plan, 0, sizeof(plan));
-        for (size_t i = 0; i < ops.n; i++) vec_push(&plan.deletions, NULL);
-        for (size_t i = 0; i < ops.n && !parse_failed; i++) {
-            if (!pending[i]) continue;
-            size_t nedits = plan.edits.n, nnotes = plan.notes.n, lm = plan.last_match;
-            bool hl = plan.have_last;
-            if (plan_op(&a, cur, &ops.v[i], &plan)) continue;
-            if (!strcmp(a.kind, K_PARSE)) { /* parse-level: nothing of the section applies */
-                parse_failed = true;
-                break;
+static const char *register_reference(const char *trimmed) { return control_ordinal(trimmed, SL_PUT); }
+
+/* the ordinal of the first `»N` line (owned), NULL when none */
+static char *pattern_reference(const char *pattern) {
+    strvec_t lines = sl_split(pattern);
+    char *r = NULL;
+    for (size_t i = 0; i < lines.n && !r; i++) {
+        char *t = sl_trim(lines.v[i]);
+        const char *o = register_reference(t);
+        if (o) r = xstrdup(o);
+        free(t);
+    }
+    strvec_free(&lines);
+    return r;
+}
+
+static const char *const SEL_STOPS[] = {SL_SEL_OPEN, SL_SEL_CLOSE, SL_SEL_DIV, "\n", SL_GAP};
+
+/* starts of bare selected text, excluding gaps, dividers and line breaks */
+static sizes_t bare_desired_starts(const char *text) {
+    sizes_t r = {0};
+    size_t ol = strlen(SL_SEL_OPEN);
+    for (const char *p = strstr(text, SL_SEL_OPEN); p; p = strstr(p + ol, SL_SEL_OPEN)) {
+        const char *content = p + ol;
+        const char *end = sl_find_any(content, SEL_STOPS, ARRAY_LEN(SEL_STOPS));
+        if (end && end > content && str_starts(end, SL_SEL_CLOSE)) vec_push(&r, (size_t)(content - text));
+    }
+    return r;
+}
+
+static bool has_bare_desired(const char *pattern) {
+    if (!strchr(pattern, SL_SEL_OPEN[0])) return false;
+    sizes_t s = bare_desired_starts(pattern);
+    bool r = s.n > 0;
+    vec_free(&s);
+    return r;
+}
+
+/* rewrites bare selected text as ⟪…│desired⟫ */
+static char *embed_bare_desired(const char *pattern) {
+    sizes_t starts = bare_desired_starts(pattern);
+    if (!starts.n) {
+        vec_free(&starts);
+        return xstrdup(pattern);
+    }
+    sb_t out = SB_INIT;
+    size_t from = 0;
+    for (size_t i = 0; i < starts.n; i++) {
+        sb_appendn(&out, pattern + from, starts.v[i] - from);
+        sb_append(&out, SL_GAP SL_SEL_DIV);
+        from = starts.v[i];
+    }
+    sb_append(&out, pattern + from);
+    vec_free(&starts);
+    return sb_detach(&out);
+}
+
+static char *expand_echoed_line_selection(const char *pattern_text, const char *rewrite_text) {
+    strvec_t rl = sl_split(rewrite_text);
+    strvec_t nonblank = {0};
+    for (size_t i = 0; i < rl.n; i++)
+        if (!sl_blank(rl.v[i])) strvec_push(&nonblank, rl.v[i]);
+    strvec_free(&rl);
+    char *result = NULL;
+    strvec_t lines = sl_split(pattern_text);
+    if (nonblank.n != 1) goto out;
+    size_t index = SIZE_MAX;
+    for (size_t i = 0; i < lines.n && index == SIZE_MAX; i++)
+        if (has_char(lines.v[i], SL_SEL_OPEN)) index = i;
+    if (index == SIZE_MAX) goto out;
+    const char *line = lines.v[index];
+    if (has_char(line, SL_GAP)) goto out;
+    size_t ol = strlen(SL_SEL_OPEN), cl = strlen(SL_SEL_CLOSE);
+    size_t open = (size_t)(strstr(line, SL_SEL_OPEN) - line);
+    const char *c = strstr(line + open + ol, SL_SEL_CLOSE);
+    if (!c) goto out;
+    size_t close = (size_t)(c - line);
+    char *inner_after_open = xstrdup(line + open + ol);
+    bool nested = str_count(inner_after_open, SL_SEL_OPEN) > 0;
+    free(inner_after_open);
+    for (size_t i = 0; i < lines.n && !nested; i++) nested = i != index && has_char(lines.v[i], SL_SEL_OPEN);
+    if (nested) goto out;
+    char *prefix = xstrndup(line, open);
+    const char *suffix = line + close + cl;
+    if (sl_blank(prefix) || has_char(suffix, SL_SEL_CLOSE)) {
+        free(prefix);
+        goto out;
+    }
+    char *selected = xstrndup(line + open + ol, close - open - ol);
+    char *nr = sl_norm(nonblank.v[0]), *np = sl_norm(prefix);
+    if (!has_char(selected, SL_SEL_DIV) && str_starts(nr, np)) {
+        strvec_set(&lines, index, xasprintf(SL_SEL_OPEN "%s%s%s" SL_SEL_CLOSE, prefix, selected, suffix));
+        result = strvec_join(&lines, "\n");
+    }
+    free(nr);
+    free(np);
+    free(selected);
+    free(prefix);
+out:
+    strvec_free(&lines);
+    strvec_free(&nonblank);
+    return result;
+}
+
+bool sl_has_marker_lines(const char *pattern) {
+    if (!has_char(pattern, SL_ADD) && !has_char(pattern, SL_REMOVE)) return false;
+    strvec_t lines = sl_split(pattern);
+    bool r = false;
+    for (size_t i = 0; i < lines.n && !r; i++) r = is_marker_line(lines.v[i], SL_ADD) || is_marker_line(lines.v[i], SL_REMOVE);
+    strvec_free(&lines);
+    return r;
+}
+
+strvec_t sl_missing_unmarked_lines(const char *content, const char *source) {
+    char *hay = sl_norm(content);
+    strvec_t missing = {0};
+    strvec_t lines = sl_split(source);
+    for (size_t i = 0; i < lines.n; i++) {
+        const char *line = lines.v[i];
+        if (is_marker_line(line, SL_ADD) || is_marker_line(line, SL_REMOVE) || has_char(line, SL_SEL_OPEN) ||
+            has_char(line, SL_SEL_CLOSE))
+            continue;
+        strvec_t frags = str_split(line, SL_GAP);
+        bool any = false, absent = false;
+        for (size_t k = 0; k < frags.n; k++) {
+            char *f = sl_norm(frags.v[k]);
+            if (*f) {
+                any = true;
+                absent |= !strstr(hay, f);
             }
-            /* rejected alone: its edits and advisories are dropped */
-            for (size_t k = nedits; k < plan.edits.n; k++) free(plan.edits.v[k].repl);
-            plan.edits.n = nedits;
-            while (plan.notes.n > nnotes) free(plan.notes.v[--plan.notes.n]);
-            plan.last_match = lm;
-            plan.have_last = hl;
-            free(plan.deletions.v[i]);
-            plan.deletions.v[i] = NULL;
-            char *msg = a.err;
-            a.err = NULL;
-            if (overlapped[i]) {
-                char *m = xasprintf("Note: operation %zu overlaps operation %d, so it was located in the file as operation %d "
-                                    "left it.\n%s",
-                                    i + 1, overlapped[i], overlapped[i], msg);
-                free(msg);
-                msg = m;
-            }
-            free(rejected[i]);
-            rejected[i] = msg;
-            rejected_kind[i] = a.kind;
+            free(f);
         }
-        if (parse_failed) {
-            plan_free(&plan);
+        strvec_free(&frags);
+        if (any && absent) strvec_push_own(&missing, sl_trim(line));
+    }
+    strvec_free(&lines);
+    free(hay);
+    return missing;
+}
+
+/* a scalar that can occur in a source token: letters, numbers, `$` and `_` */
+static bool is_token_char(uint32_t c) {
+    if (c < 0x80) return isalnum((int)c) || c == '$' || c == '_';
+    return rx_unicode_is(c, RX_UC_LETTER | RX_UC_DIGIT);
+}
+
+static strvec_t source_tokens(const char *line) {
+    strvec_t r = {0};
+    size_t n = strlen(line), start = SIZE_MAX;
+    for (size_t i = 0; i <= n;) {
+        uint32_t cp = 0;
+        int k = i < n ? utf8_decode(line + i, n - i, &cp) : 1;
+        bool tok = i < n && is_token_char(cp);
+        if (tok && start == SIZE_MAX) start = i;
+        if (!tok && start != SIZE_MAX) {
+            strvec_push_own(&r, xstrndup(line + start, i - start));
+            start = SIZE_MAX;
+        }
+        i += (size_t)k;
+    }
+    return r;
+}
+
+static size_t count_in(const strvec_t *v, const char *s) {
+    size_t c = 0;
+    for (size_t i = 0; i < v->n; i++) c += !strcmp(v->v[i], s);
+    return c;
+}
+
+static bool is_near_variant(const char *anchor, const char *added) {
+    if (has_char(anchor, SL_SEL_OPEN) || sl_blank(anchor)) return false;
+    char *left = sl_trim(anchor), *right = sl_trim(added);
+    bool r = false;
+    if (strcmp(left, right) != 0 && utf16_len(left) >= 4 && utf16_len(right) >= 4) {
+        strvec_t lt = source_tokens(left), rt = source_tokens(right);
+        if (lt.n && rt.n) {
+            size_t shared = 0;
+            for (size_t i = 0; i < lt.n; i++) {
+                bool seen = false;
+                for (size_t k = 0; k < i && !seen; k++) seen = !strcmp(lt.v[k], lt.v[i]);
+                if (seen) continue;
+                shared += MIN(count_in(&lt, lt.v[i]), count_in(&rt, lt.v[i]));
+            }
+            r = (2.0 * (double)shared) / (double)(lt.n + rt.n) >= 0.8;
+        }
+        strvec_free(&lt);
+        strvec_free(&rt);
+    }
+    free(left);
+    free(right);
+    return r;
+}
+
+static char *encode_literal_markers(const char *text) {
+    char *a = str_replace(text, SL_SEL_OPEN, LIT_OPEN);
+    char *b = str_replace(a, SL_SEL_CLOSE, LIT_CLOSE);
+    char *c = str_replace(b, SL_SEL_DIV, LIT_DIV);
+    free(a);
+    free(b);
+    return c;
+}
+
+char *sl_decode_literal_markers(const char *text) {
+    if (!strchr(text, '\x01')) return xstrdup(text);
+    char *a = str_replace(text, LIT_OPEN, SL_SEL_OPEN);
+    char *b = str_replace(a, LIT_CLOSE, SL_SEL_CLOSE);
+    char *c = str_replace(b, LIT_DIV, SL_SEL_DIV);
+    free(a);
+    free(b);
+    return c;
+}
+
+static bool wrap_trailing_anchor(strvec_t *out, const strvec_t *added) {
+    if (!out->n) return false;
+    const char *previous = out->v[out->n - 1];
+    const char *close = NULL;
+    for (const char *p = strstr(previous, SL_SEL_CLOSE); p; p = strstr(p + 1, SL_SEL_CLOSE)) close = p;
+    size_t split = close ? (size_t)(close - previous) + strlen(SL_SEL_CLOSE) : 0;
+    const char *tail = previous + split;
+    if (sl_blank(tail) || has_char(tail, SL_GAP) || has_char(tail, SL_SEL_DIV) || has_char(tail, SL_SEL_OPEN)) return false;
+    char *joined = strvec_join(added, "\n");
+    char *n = xasprintf("%.*s" SL_SEL_OPEN "%s" SL_SEL_DIV "%s\n%s" SL_SEL_CLOSE, (int)split, previous, tail, tail, joined);
+    free(joined);
+    strvec_set(out, out->n - 1, n);
+    return true;
+}
+
+static char *embed_marker_lines(const char *pattern_text) {
+    if (!sl_has_marker_lines(pattern_text)) return xstrdup(pattern_text);
+    strvec_t lines = sl_split(pattern_text);
+    strvec_t out = {0};
+    size_t index = 0;
+    while (index < lines.n) {
+        strvec_t removed = {0}, added = {0};
+        char *c;
+        while (index < lines.n && (c = marker_line_content(lines.v[index], SL_REMOVE))) {
+            strvec_push_own(&removed, c);
+            index++;
+        }
+        while (index < lines.n && (c = marker_line_content(lines.v[index], SL_ADD))) {
+            strvec_push_own(&added, encode_literal_markers(c));
+            free(c);
+            index++;
+        }
+        if (removed.n) {
+            char *r = strvec_join(&removed, "\n"), *a = strvec_join(&added, "\n");
+            strvec_push_own(&out, xasprintf(SL_SEL_OPEN "%s" SL_SEL_DIV "%s" SL_SEL_CLOSE, r, a));
+            free(r);
+            free(a);
+        } else if (!added.n) {
+            strvec_push(&out, lines.v[index]);
+            index++;
+        } else if (added.n == 1 && out.n && is_near_variant(out.v[out.n - 1], added.v[0])) {
+            char *anchor = out.v[--out.n];
+            strvec_push_own(&out, xasprintf(SL_SEL_OPEN "%s" SL_SEL_DIV "%s" SL_SEL_CLOSE, anchor, added.v[0]));
+            free(anchor);
+        } else {
+            const char *next = index < lines.n ? lines.v[index] : NULL;
+            size_t look = index;
+            while (look < lines.n && sl_blank(lines.v[look])) look++;
+            bool gap_below = look < lines.n && trimmed_is(lines.v[look], SL_GAP);
+            char *a = strvec_join(&added, "\n");
+            if (next) {
+                if (gap_below && wrap_trailing_anchor(&out, &added)) strvec_push(&out, next);
+                else strvec_push_own(&out, xasprintf(SL_SEL_OPEN SL_SEL_DIV "%s\n" SL_SEL_CLOSE "%s", a, next));
+                index++;
+            } else {
+                strvec_push_own(&out, xasprintf(SL_SEL_OPEN SL_SEL_DIV "%s\n" SL_SEL_CLOSE, a));
+            }
+            free(a);
+        }
+        strvec_free(&removed);
+        strvec_free(&added);
+    }
+    char *r = strvec_join(&out, "\n");
+    strvec_free(&out);
+    strvec_free(&lines);
+    return r;
+}
+
+static const char *const STRAY_STOPS[] = {SL_SEL_OPEN, SL_SEL_CLOSE, SL_SEL_DIV, "\n"};
+
+/* repairs ⟪old⟫new⟫ when the stray closes explain all unbalanced markers */
+static char *recover_stray_close_divider(const char *pattern) {
+    if (!strchr(pattern, SL_SEL_OPEN[0])) return NULL;
+    size_t opens = str_count(pattern, SL_SEL_OPEN), closes = str_count(pattern, SL_SEL_CLOSE);
+    if (closes <= opens || !opens) return NULL;
+    size_t surplus = closes - opens, ol = strlen(SL_SEL_OPEN), cl = strlen(SL_SEL_CLOSE);
+    sb_t repaired = SB_INIT;
+    size_t from = 0;
+    for (const char *p = strstr(pattern, SL_SEL_OPEN); p; p = strstr(p + ol, SL_SEL_OPEN)) {
+        size_t content_at = (size_t)(p - pattern) + ol;
+        const char *content = pattern + content_at;
+        const char *first = sl_find_any(content, STRAY_STOPS, ARRAY_LEN(STRAY_STOPS));
+        if (!first) break;
+        if (!str_starts(first, SL_SEL_CLOSE)) continue;
+        const char *after = first + cl;
+        const char *second = sl_find_any(after, STRAY_STOPS, ARRAY_LEN(STRAY_STOPS));
+        if (!second) break;
+        if (str_starts(second, SL_SEL_CLOSE)) {
+            if (!surplus) {
+                sb_free(&repaired);
+                return NULL;
+            }
+            surplus--;
+            size_t f = (size_t)(first - pattern);
+            sb_appendn(&repaired, pattern + from, f - from);
+            sb_append(&repaired, SL_SEL_DIV);
+            from = f + cl;
+        }
+    }
+    if (surplus) {
+        sb_free(&repaired);
+        return NULL;
+    }
+    sb_append(&repaired, pattern + from);
+    return sb_detach(&repaired);
+}
+
+/* splits an inline ⟪old│new⟫ directive line into its two literal operands (owned) */
+static bool rewrite_directive(const char *line, char **old, char **new_) {
+    char *content = selection_only(line);
+    if (!content) return false;
+    const char *d = strstr(content, SL_SEL_DIV);
+    bool ok = false;
+    if (d && d > content && !has_char(d + strlen(SL_SEL_DIV), SL_SEL_DIV)) {
+        *old = xstrndup(content, (size_t)(d - content));
+        *new_ = xstrdup(d + strlen(SL_SEL_DIV));
+        ok = true;
+    }
+    free(content);
+    return ok;
+}
+
+static bool create_operation_text(const char *src, const char *rewrite, bool all, size_t number, bool explicit_rw,
+                                  sop_t *out, serr_t *err);
+
+typedef struct {
+    char *text;
+    bool locked;
+} seg_t;
+
+/* -1 error, 0 none, 1 *out filled */
+static int recover_directive_rewrite(const char *pattern, const char *rewrite, bool all, size_t number, sop_t *out,
+                                     serr_t *err) {
+    strvec_t rl = sl_split(rewrite);
+    strvec_t olds = {0}, news = {0};
+    int rc = 0;
+    bool any = false, bad = false;
+    for (size_t i = 0; i < rl.n && !bad; i++) {
+        char *t = sl_trim(rl.v[i]);
+        if (*t) {
+            any = true;
+            char *o, *n;
+            if (!rewrite_directive(t, &o, &n)) bad = true;
+            else if (strvec_contains(&olds, o)) {
+                free(o);
+                free(n);
+            } else {
+                strvec_push_own(&olds, o);
+                strvec_push_own(&news, n);
+            }
+        }
+        free(t);
+    }
+    strvec_free(&rl);
+    if (!any || bad) goto done;
+    /* stable sort by UTF-16 length, longest first */
+    for (size_t i = 1; i < olds.n; i++)
+        for (size_t k = i; k > 0 && utf16_len(olds.v[k - 1]) < utf16_len(olds.v[k]); k--) {
+            char *t = olds.v[k];
+            olds.v[k] = olds.v[k - 1];
+            olds.v[k - 1] = t;
+            t = news.v[k];
+            news.v[k] = news.v[k - 1];
+            news.v[k - 1] = t;
+        }
+    VEC(seg_t) segs = {0};
+    seg_t s0 = {xstrdup(pattern), false};
+    vec_push(&segs, s0);
+    bool matched_any = false;
+    for (size_t u = 0; u < olds.n; u++) {
+        const char *old = olds.v[u];
+        size_t olen = strlen(old);
+        VEC(seg_t) next = {0};
+        for (size_t i = 0; i < segs.n; i++) {
+            if (segs.v[i].locked) {
+                vec_push(&next, segs.v[i]);
+                continue;
+            }
+            const char *seg = segs.v[i].text;
+            size_t from = 0, sl = strlen(seg);
+            const char *hit;
+            while ((hit = strstr(seg + from, old))) {
+                size_t at = (size_t)(hit - seg);
+                if (at > from) {
+                    seg_t s = {xstrndup(seg + from, at - from), false};
+                    vec_push(&next, s);
+                }
+                seg_t s = {xasprintf(SL_SEL_OPEN "%s" SL_SEL_DIV "%s" SL_SEL_CLOSE, old, news.v[u]), true};
+                vec_push(&next, s);
+                matched_any = true;
+                from = at + olen;
+            }
+            if (from < sl) {
+                seg_t s = {xstrdup(seg + from), false};
+                vec_push(&next, s);
+            }
+            free(segs.v[i].text);
+        }
+        vec_free(&segs);
+        segs.v = next.v;
+        segs.n = next.n;
+        segs.cap = next.cap;
+    }
+    sb_t marked = SB_INIT;
+    for (size_t i = 0; i < segs.n; i++) {
+        sb_append(&marked, segs.v[i].text);
+        free(segs.v[i].text);
+    }
+    vec_free(&segs);
+    if (!matched_any) {
+        sb_free(&marked);
+        goto done;
+    }
+    if (!create_operation_text(sb_cstr(&marked), "", all, number, false, out, err)) {
+        rc = -1;
+    } else {
+        free(out->recovery_note);
+        out->recovery_note = xasprintf(
+            "Note: operation %zu's REWRITE listed ⟪old│new⟫ directives; they were applied to every occurrence inside "
+            "the MATCH. Put selections in the MATCH itself, or state the final text in REWRITE.",
+            number);
+        rc = 1;
+    }
+    sb_free(&marked);
+done:
+    strvec_free(&olds);
+    strvec_free(&news);
+    return rc;
+}
+
+static bool recover_mixed_rewrite_forms(const char *src, const char *rewrite, bool all, size_t number, sop_t *out,
+                                        serr_t *err) {
+    char *inline_pattern;
+    strvec_t repl, notes;
+    if (!parse_inline_pattern(src, number, &inline_pattern, &repl, &notes, err)) return false;
+    sb_t current = SB_INIT, desired = SB_INIT;
+    size_t ri = 0, index = 0, ol = strlen(SL_SEL_OPEN), cl = strlen(SL_SEL_CLOSE);
+    const char *o;
+    while ((o = strstr(inline_pattern + index, SL_SEL_OPEN))) {
+        size_t open = (size_t)(o - inline_pattern);
+        size_t close = (size_t)(strstr(inline_pattern + open + ol, SL_SEL_CLOSE) - inline_pattern);
+        sb_appendn(&current, inline_pattern + index, open - index);
+        sb_appendn(&current, inline_pattern + open + ol, close - open - ol);
+        sb_appendn(&desired, inline_pattern + index, open - index);
+        if (ri < repl.n) sb_append(&desired, repl.v[ri]);
+        else sb_appendn(&desired, inline_pattern + open + ol, close - open - ol);
+        ri++;
+        index = close + cl;
+    }
+    sb_append(&current, inline_pattern + index);
+    sb_append(&desired, inline_pattern + index);
+    char *nrw = sl_norm(rewrite), *ndes = sl_norm(sb_cstr(&desired)), *ncur = sl_norm(sb_cstr(&current));
+    strvec_t rlines = {0};
+    strvec_t rs = sl_split(rewrite);
+    for (size_t i = 0; i < rs.n; i++) {
+        char *n = sl_norm(rs.v[i]);
+        if (*n) strvec_push_own(&rlines, n);
+        else free(n);
+    }
+    strvec_free(&rs);
+    bool echoes = rlines.n && rlines.n == repl.n;
+    for (size_t i = 0; echoes && i < rlines.n; i++) {
+        char *n = sl_norm(repl.v[i]);
+        echoes = !strcmp(rlines.v[i], n);
+        free(n);
+    }
+    bool redundant = !*nrw || !strcmp(nrw, ndes) || !strcmp(nrw, ncur) || strstr(ndes, nrw) || echoes;
+    bool ok;
+    if (redundant) {
+        ok = create_operation_text(src, "", all, number, false, out, err);
+        if (ok)
+            strvec_push_own(&notes, xasprintf("Note: operation %zu combined " SL_SEL_OPEN "current" SL_SEL_DIV
+                                              "desired" SL_SEL_CLOSE " replacements with a " SL_PUT
+                                              " REWRITE; the REWRITE only restated the inline result and was ignored. "
+                                              "Use one form per operation.",
+                                              number));
+    } else {
+        ok = create_operation_text(sb_cstr(&current), rewrite, all, number, true, out, err);
+        if (ok)
+            strvec_push_own(&notes, xasprintf("Note: operation %zu combined " SL_SEL_OPEN "current" SL_SEL_DIV
+                                              "desired" SL_SEL_CLOSE " replacements with a " SL_PUT
+                                              " REWRITE; the " SL_PUT
+                                              " REWRITE was applied as the final text for the match. Use one form per "
+                                              "operation.",
+                                              number));
+    }
+    if (ok) {
+        free(out->recovery_note);
+        out->recovery_note = strvec_join(&notes, "\n");
+    }
+    free(nrw);
+    free(ndes);
+    free(ncur);
+    strvec_free(&rlines);
+    sb_free(&current);
+    sb_free(&desired);
+    free(inline_pattern);
+    strvec_free(&repl);
+    strvec_free(&notes);
+    return ok;
+}
+
+/* the text before an empty ⟪⟫ selection on the final row (owned), NULL otherwise */
+static char *before_empty_selection_tail(const char *text) {
+    const char *nl = strrchr(text, '\n');
+    size_t blen = nl ? (size_t)(nl - text) : 0;
+    const char *line = nl ? nl + 1 : text;
+    const char *a = line;
+    while (*a == ' ' || *a == '\t') a++;
+    size_t e = strlen(a);
+    while (e > 0 && (a[e - 1] == ' ' || a[e - 1] == '\t')) e--;
+    if (e != strlen("⟪⟫") || strncmp(a, "⟪⟫", e) != 0) return NULL;
+    return xstrndup(text, blen);
+}
+
+static bool create_operation_text(const char *src, const char *rewrite, bool all, size_t number, bool explicit_rw,
+                                  sop_t *out, serr_t *err) {
+    char *embedded = embed_marker_lines(src);
+    char *repaired = recover_stray_close_divider(embedded);
+    if (repaired) {
+        bool ok = create_operation_text(repaired, rewrite, all, number, explicit_rw, out, err);
+        free(repaired);
+        free(embedded);
+        if (!ok) return false;
+        free(out->source_pattern_text);
+        out->source_pattern_text = xstrdup(src);
+        prepend_note(out, xasprintf("Note: operation %zu wrote " SL_SEL_CLOSE " where the " SL_SEL_DIV
+                                    " divider belongs; " SL_SEL_OPEN "old" SL_SEL_CLOSE "new" SL_SEL_CLOSE
+                                    " was read as " SL_SEL_OPEN "old" SL_SEL_DIV "new" SL_SEL_CLOSE ".",
+                                    number));
+        return true;
+    }
+    if (!explicit_rw && has_bare_desired(embedded)) {
+        char *e2 = embed_bare_desired(embedded);
+        free(embedded);
+        embedded = e2;
+    }
+    bool ok = true;
+    if (!has_inline_selection(embedded) && explicit_rw) {
+        int rc = recover_directive_rewrite(embedded, rewrite, all, number, out, err);
+        if (rc) {
+            free(embedded);
+            return rc > 0;
+        }
+    }
+    if (has_inline_selection(embedded)) {
+        if (explicit_rw) {
+            ok = recover_mixed_rewrite_forms(embedded, rewrite, all, number, out, err);
+            free(embedded);
+            return ok;
+        }
+        char *inline_pattern;
+        strvec_t repl, notes;
+        if (!parse_inline_pattern(embedded, number, &inline_pattern, &repl, &notes, err)) {
+            free(embedded);
+            return false;
+        }
+        char *remainder = NULL;
+        if (repl.n == 1 && !*repl.v[0] && (remainder = before_empty_selection_tail(inline_pattern))) {
+            char *nr = sl_norm(remainder);
+            bool visible = *nr;
+            free(nr);
+            if (visible) {
+                *out = op_new(remainder, src, rw_explicit(""), all);
+                if (notes.n) out->recovery_note = strvec_join(&notes, "\n");
+                free(remainder);
+                goto inline_done;
+            }
+            free(remainder);
+        }
+        char *ref = pattern_reference(inline_pattern);
+        if (ref) {
+            *err = PERRF(SL_PUT "%s is valid only inside an inline replacement or REWRITE, never MATCH.", ref);
+            free(ref);
+            ok = false;
+            goto inline_done;
+        }
+        {
+            char *relocated = relocate_selection_lines(inline_pattern);
+            srw_t rw;
+            memset(&rw, 0, sizeof rw);
+            rw.kind = RW_INLINE;
+            rw.repl = repl;
+            memset(&repl, 0, sizeof repl);
+            *out = op_new(relocated, src, rw, all);
+            if (notes.n) out->recovery_note = strvec_join(&notes, "\n");
+            free(relocated);
+        }
+    inline_done:
+        free(inline_pattern);
+        strvec_free(&repl);
+        strvec_free(&notes);
+        free(embedded);
+        return ok;
+    }
+    free(embedded);
+    char *ref = pattern_reference(src);
+    if (ref) {
+        *err = PERRF(SL_PUT "%s is valid only in REWRITE, never MATCH.", ref);
+        free(ref);
+        return false;
+    }
+    if (!sl_blank(rewrite)) {
+        char *echoed = expand_echoed_line_selection(src, rewrite);
+        if (echoed) {
+            *out = op_new(echoed, src, rw_explicit(rewrite), all);
+            out->recovery_note = xasprintf(
+                "Note: operation %zu's REWRITE restated the whole selection-bearing line, so the full line was "
+                "replaced. A REWRITE after a bare selection replaces only the selected span; state just the span's "
+                "new text, or select the whole line.",
+                number);
+            free(echoed);
+            return true;
+        }
+    }
+    *out = op_new(src, src, rw_explicit(rewrite), all);
+    return true;
+}
+
+static bool literal_operation(const char *source, srw_t rw, bool all, bool block, size_t number, sop_t *out,
+                              serr_t *err) {
+    if (rw.kind == RW_INSERT && !*rw.text) {
+        *err = PERRF("Operation %zu has an empty %s; include the new lines to insert.", number, sl_place_header(rw.at));
+        rw_free(&rw);
+        return false;
+    }
+    *out = op_new(source, source, rw, all);
+    out->block = block;
+    return true;
+}
+
+/* ======================================================================================
+ * payload rendering
+ * ====================================================================================== */
+
+char *sl_find_opener(const char *path, bool all) {
+    char *hp = header_path(path);
+    char *r = xasprintf("*** Edit File: %s\n*** Find%s", hp, all ? " all" : "");
+    free(hp);
+    return r;
+}
+
+static void render_block(sb_t *out, const char *path, const char *selector, int ba, place_t at, const char *text) {
+    char *hp = header_path(path);
+    sb_appendf(out, "*** Edit File: %s\n%s: %s\n", hp, ba_header(ba, at), selector);
+    free(hp);
+    if (*text) {
+        sb_append(out, text);
+        sb_putc(out, '\n');
+    }
+}
+
+static bool insert_line(const char *line, place_t *at, const char **enc) {
+    if (str_starts(line, IR_AFTER)) {
+        *at = AT_AFTER;
+        *enc = line + strlen(IR_AFTER);
+        return true;
+    }
+    if (str_starts(line, IR_BEFORE)) {
+        *at = AT_BEFORE;
+        *enc = line + strlen(IR_BEFORE);
+        return true;
+    }
+    return false;
+}
+
+/* the body-less action an internal line stands for: ACT_CUT / ACT_PASTE (with *at), -1 otherwise */
+static int bodyless_action(const char *line, place_t *at) {
+    if (!strcmp(line, IR_CUT)) return ACT_CUT;
+    if (!strcmp(line, IR_PASTE_BEFORE)) {
+        *at = AT_BEFORE;
+        return ACT_PASTE;
+    }
+    if (!strcmp(line, IR_PASTE_AFTER)) {
+        *at = AT_AFTER;
+        return ACT_PASTE;
+    }
+    return -1;
+}
+
+/* render internal operations as copy-ready section-delimited edits */
+static char *ir_to_payload(char *const *lines, size_t n, const char *path) {
+    sb_t out = SB_INIT;
+    bool in_find = false;
+    for (size_t i = 0; i < n; i++) {
+        const char *line = lines[i];
+        place_t at = AT_BEFORE;
+        const char *enc;
+        char *text = NULL;
+        int op;
+        if (str_starts(line, IR_BLOCK)) {
+            const char *selector = line + strlen(IR_BLOCK);
+            const char *instruction = i + 1 < n ? lines[++i] : "";
+            text = str_starts(instruction, IR_BLOCK_REPLACE) ? json_string(instruction + strlen(IR_BLOCK_REPLACE)) : NULL;
+            if (text) {
+                render_block(&out, path, selector, *text ? BA_REPLACE : BA_DELETE, AT_BEFORE, text);
+                free(text);
+            } else {
+                int a = bodyless_action(instruction, &at);
+                if (a < 0) continue;
+                render_block(&out, path, selector, a == ACT_CUT ? BA_CUT : BA_PASTE, at, "");
+            }
+            in_find = false;
+        } else if ((op = parse_opener(line))) {
+            char *o = sl_find_opener(path, op == OPENER_ALL);
+            sb_appendf(&out, "%s\n", o);
+            free(o);
+            in_find = true;
+        } else if (in_find && str_starts(line, IR_EMBEDDED) && (enc = json_string(line + strlen(IR_EMBEDDED)))) {
+            sb_appendf(&out, "%s\n", enc);
+            free((char *)enc);
+            in_find = false;
+        } else if (in_find && (op = bodyless_action(line, &at)) >= 0) {
+            sb_appendf(&out, "%s\n", act_header(op, at));
+            in_find = false;
+        } else if (in_find && insert_line(line, &at, &enc) && (text = json_string(enc))) {
+            sb_appendf(&out, "%s\n%s", sl_place_header(at), text);
+            free(text);
+            text = NULL;
+            in_find = false;
+        } else if (in_find && trimmed_is(line, SL_PUT)) {
+            sb_append(&out, "*** Replace\n");
+            in_find = false;
+        } else {
+            sb_appendf(&out, "%s\n", line);
+        }
+    }
+    return sb_detach(&out);
+}
+
+static char *render_inline_pattern(const char *pattern, const strvec_t *repl) {
+    sb_t r = SB_INIT;
+    size_t ri = 0, index = 0, len = strlen(pattern), ol = strlen(SL_SEL_OPEN), cl = strlen(SL_SEL_CLOSE);
+    while (index < len) {
+        const char *o = strstr(pattern + index, SL_SEL_OPEN);
+        if (!o) {
+            sb_append(&r, pattern + index);
             break;
         }
-        if (!have_last && plan.have_last) {
-            last_match = plan.last_match;
-            have_last = true;
-        }
-        xqsort(plan.edits.v, plan.edits.n, sizeof(pedit_t), cmp_pedit);
-        /* defer later ops whose edits overlap an earlier op's */
-        int *deferred = xcalloc(ops.n + 1, sizeof(int));
-        for (size_t i = 0; i < plan.edits.n; i++)
-            for (size_t j = i + 1; j < plan.edits.n; j++) {
-                pedit_t *x = &plan.edits.v[i], *y = &plan.edits.v[j];
-                if (x->op == y->op || deferred[x->op - 1] || deferred[y->op - 1]) continue;
-                /* merge_edits: an insertion at a replacement's start stays beside it, two insertions at one spot do not */
-                bool ov = (x->start < y->end && y->start < x->end) || (x->start == y->start && x->end == x->start && y->end == y->start);
-                if (!ov) continue;
-                int later = MAX(x->op, y->op), earlier = MIN(x->op, y->op);
-                deferred[later - 1] = earlier;
-            }
-        sb_t b = SB_INIT;
-        size_t pos = 0;
-        for (size_t i = 0; i < plan.edits.n; i++) {
-            pedit_t *e = &plan.edits.v[i];
-            if (deferred[e->op - 1] || e->start < pos) continue;
-            sb_appendn(&b, cur + pos, e->start - pos);
-            sb_append(&b, e->repl);
-            pos = e->end;
-        }
-        sb_append(&b, cur + pos);
-        free(cur);
-        cur = sb_detach(&b);
-        for (size_t i = 0; i < plan.notes.n; i++) strvec_push(&all_notes, plan.notes.v[i]);
-        for (size_t i = 0; i < ops.n; i++) {
-            if (!deferred[i] && plan.deletions.v[i] && !deletions[i]) {
-                deletions[i] = plan.deletions.v[i];
-                plan.deletions.v[i] = NULL;
-            }
-            if (!deferred[i] && overlapped[i] && pending[i] && !rejected[i]) {
-                char *n = xasprintf("Note: operation %zu overlaps operation %d, so it was located in the file as "
-                                    "operation %d left it.",
-                                    i + 1, overlapped[i], overlapped[i]);
-                strvec_push_own(&all_notes, n);
-            }
-        }
-        for (size_t i = 0; i < ops.n; i++) {
-            pending[i] = deferred[i] != 0;
-            overlapped[i] = deferred[i];
-        }
-        free(deferred);
-        plan_free(&plan);
+        size_t open = (size_t)(o - pattern);
+        sb_appendn(&r, pattern + index, open - index);
+        const char *c = strstr(pattern + open + ol, SL_SEL_CLOSE);
+        size_t close = c ? (size_t)(c - pattern) : len;
+        sb_appendn(&r, pattern + open, close - open);
+        sb_append(&r, SL_SEL_DIV);
+        char *d = sl_decode_literal_markers(ri < repl->n ? repl->v[ri] : "");
+        sb_append(&r, d);
+        free(d);
+        sb_append(&r, SL_SEL_CLOSE);
+        ri++;
+        index = MIN(close + cl, len);
     }
-    sloppy_outcome_t outcome;
-    const char *first_kind = NULL;
-    for (size_t i = 0; i < ops.n && !first_kind; i++)
-        if (rejected[i]) first_kind = rejected_kind[i];
-    if (parse_failed) {
-        *err = xasprintf("%s\n%s", PARSE_FAILURE_NOTICE, a.err);
-        *err_kind = a.kind;
-        outcome = SLOPPY_FAILED;
-    } else if (!strcmp(cur, text)) {
-        *err = join_failures(rejected, ops.n);
-        if (*err) *err_kind = first_kind;
-        else {
-            no_op_error(&a, 0, text, have_last ? last_match : 0, -1);
-            *err = a.err;
-            a.err = NULL;
-            *err_kind = a.kind;
+    return sb_detach(&r);
+}
+
+static char *operation_pattern(const sop_t *op, const char *pattern_text) {
+    if (op->block) return xstrdup(op->source_pattern_text);
+    const char *pattern = pattern_text ? pattern_text : op->pattern_text;
+    if (op->rw.kind == RW_INLINE) {
+        if (strcmp(pattern, op->pattern_text) != 0) return render_inline_pattern(pattern, &op->rw.repl);
+        return xstrdup(op->source_pattern_text);
+    }
+    return xstrdup(pattern);
+}
+
+/* render an operation as a copy-ready payload; `all` selects every match */
+char *sl_operation_payload(const sop_t *op, const char *path, bool all, const char *pattern_text) {
+    char *pattern = operation_pattern(op, pattern_text);
+    sb_t out = SB_INIT;
+    if (op->block) {
+        int ba;
+        const char *text = "";
+        switch (op->rw.kind) {
+        case RW_CUT: ba = BA_CUT; break;
+        case RW_PASTE: ba = BA_PASTE; break;
+        default:
+            ba = *op->rw.text ? BA_REPLACE : BA_DELETE;
+            text = op->rw.text;
         }
-        outcome = SLOPPY_UNCHANGED;
+        render_block(&out, path, pattern, ba, op->rw.at, text);
+        free(pattern);
+        return sb_detach(&out);
+    }
+    char *open = sl_find_opener(path, all);
+    switch (op->rw.kind) {
+    case RW_INLINE: sb_appendf(&out, "%s\n%s\n", open, pattern); break;
+    case RW_INSERT: sb_appendf(&out, "%s\n%s\n%s\n%s", open, pattern, sl_place_header(op->rw.at), op->rw.text); break;
+    case RW_EXPLICIT: sb_appendf(&out, "%s\n%s\n*** Replace\n%s", open, pattern, op->rw.text); break;
+    case RW_CUT: sb_appendf(&out, "%s\n%s\n*** Cut\n", open, pattern); break;
+    default: sb_appendf(&out, "%s\n%s\n%s\n", open, pattern, sl_place_paste_header(op->rw.at));
+    }
+    free(open);
+    free(pattern);
+    return sb_detach(&out);
+}
+
+/* a `*** Cut` whose block no later operation pastes */
+static serr_t unpasted_cut(size_t number, bool structural) {
+    if (structural)
+        return PERRF("Operation %zu has *** Cut Block but no paste follows it. Add *** Paste Before Block: "
+                     "<opening-line prefix> or *** Paste After Block: <opening-line prefix>. To delete the block "
+                     "instead, use *** Delete Block: <opening-line prefix>.",
+                     number);
+    return PERRF("Operation %zu has *** Cut but no *** Paste Before or *** Paste After follows it. To delete the block "
+                 "instead, use an empty *** Replace.",
+                 number);
+}
+
+/* `text` quoted for an advisory, cut at 60 characters */
+static char *display_snippet(const char *text) {
+    sb_t s = SB_INIT;
+    size_t n = strlen(text), i = 0, chars = 0;
+    while (i < n && chars < 60) {
+        size_t k = sl_cp_len(text + i);
+        sb_appendn(&s, text + i, k);
+        i += k;
+        chars++;
+    }
+    if (s.len < n) sb_append(&s, SL_GAP);
+    char *q = json_quote(sb_cstr(&s));
+    sb_free(&s);
+    return q;
+}
+
+/* ======================================================================================
+ * operations from the op stream
+ * ====================================================================================== */
+
+static bool finish_operation(const strvec_t *lines, size_t end_index, const char *path, const strvec_t *pattern_lines,
+                             const strvec_t *rewrite_lines, const char *reference, bool all, sops_t *ops, serr_t *err) {
+    char *source = normalize_find(pattern_lines->v, pattern_lines->n);
+    char *rewrite = normalize_replace(rewrite_lines->v, rewrite_lines->n, pattern_lines->v, pattern_lines->n);
+    size_t number = ops->n + 1;
+    sop_t op;
+    bool ok = true;
+    if (reference && sl_blank(rewrite)) {
+        if (!has_inline_selection(source)) {
+            strvec_t corrected = strvec_slice(lines->v, 0, lines->n);
+            for (size_t i = end_index; i-- > 0;)
+                if (trimmed_is(corrected.v[i], reference)) {
+                    strvec_set(&corrected, i, xstrdup(SL_PUT));
+                    strvec_insert(&corrected, end_index, xstrdup("{final text}"));
+                    break;
+                }
+            char *payload = ir_to_payload(corrected.v, corrected.n, path);
+            *err = PERRF("%s after *** Find reads as the *** Replace separator, leaving *** Replace empty.\nCopy-ready "
+                         "corrected payload (fill in the final text):\n%s",
+                         reference, payload);
+            free(payload);
+            strvec_free(&corrected);
+            ok = false;
+        } else if ((ok = create_operation_text(source, "", all, number, false, &op, err))) {
+            vec_push(ops, op);
+        }
+        free(source);
+        free(rewrite);
+        return ok;
+    }
+    if (!has_inline_selection(source) && !sl_has_marker_lines(source)) {
+        strvec_t body = trim_blank(rewrite_lines);
+        char *ns = sl_norm(source);
+        bool any_add = false, all_add = true;
+        for (size_t i = 0; i < body.n; i++) {
+            bool add = is_marker_line(body.v[i], SL_ADD);
+            any_add |= add;
+            all_add &= sl_blank(body.v[i]) || add;
+        }
+        bool add_only = *ns && any_add && all_add;
+        free(ns);
+        if (add_only) {
+            sb_t text = SB_INIT;
+            sb_append(&text, source);
+            for (size_t i = 0; i < body.n; i++) sb_appendf(&text, "\n%s", sl_blank(body.v[i]) ? SL_ADD : body.v[i]);
+            ok = create_operation_text(sb_cstr(&text), "", all, number, false, &op, err);
+            sb_free(&text);
+            if (ok) {
+                prepend_note(&op, xasprintf("Note: operation %zu's REWRITE contained only " SL_ADD
+                                            " add lines; they were inserted after the kept MATCH. Use *** Insert After "
+                                            "with only the new lines to insert after *** Find; *** Replace replaces the "
+                                            "match.",
+                                            number));
+                vec_push(ops, op);
+            }
+            strvec_free(&body);
+            free(source);
+            free(rewrite);
+            return ok;
+        }
+        strvec_free(&body);
+    }
+    if ((ok = create_operation_text(source, rewrite, all, number, true, &op, err))) vec_push(ops, op);
+    free(source);
+    free(rewrite);
+    return ok;
+}
+
+/* UTF-16 code units of s (owned) */
+static uint16_t *utf16_units(const char *s, size_t *n) {
+    size_t len = strlen(s), k = 0;
+    uint16_t *u = xmalloc((len + 1) * sizeof(uint16_t));
+    for (size_t i = 0; i < len;) {
+        uint32_t cp;
+        i += (size_t)utf8_decode(s + i, len - i, &cp);
+        if (cp >= 0x10000) {
+            cp -= 0x10000;
+            u = xrealloc(u, (len + 2 + k) * sizeof(uint16_t));
+            u[k++] = (uint16_t)(0xD800 + (cp >> 10));
+            u[k++] = (uint16_t)(0xDC00 + (cp & 0x3FF));
+        } else {
+            u[k++] = (uint16_t)cp;
+        }
+    }
+    *n = k;
+    return u;
+}
+
+/* desired text that lies right beside an equal copy of its match (normalized, UTF-16 units, at least 8 shared) */
+static bool neighbors_duplicate(const char *content, size_t match_start, size_t match_end) {
+    char *m = xstrndup(content + match_start, match_end - match_start);
+    char *nm = sl_norm(m);
+    free(m);
+    size_t mn;
+    uint16_t *mu = utf16_units(nm, &mn);
+    free(nm);
+    bool dup = false;
+    if (mn >= 8) {
+        char *b = xstrndup(content, match_start);
+        char *nb = sl_norm(b), *na = sl_norm(content + match_end);
+        free(b);
+        size_t bn, an;
+        uint16_t *bu = utf16_units(nb, &bn), *au = utf16_units(na, &an);
+        for (size_t overlap = mn; overlap >= 8 && !dup; overlap--) {
+            if (bn >= overlap && !memcmp(bu + bn - overlap, mu, overlap * sizeof(uint16_t))) dup = true;
+            else if (an >= overlap && !memcmp(au, mu + mn - overlap, overlap * sizeof(uint16_t))) dup = true;
+        }
+        free(bu);
+        free(au);
+        free(nb);
+        free(na);
+    }
+    free(mu);
+    return dup;
+}
+
+typedef VEC(span_t) pendings_t; /* (operation index, index into pending messages) */
+
+static bool finish_pattern(const strvec_t *lines, size_t end_index, const char *content, const char *path,
+                           const strvec_t *pattern_lines, bool all, bool streaming, sops_t *ops, strvec_t *pending_msgs,
+                           sizes_t *pending_idx, serr_t *err) {
+    char *source = normalize_find(pattern_lines->v, pattern_lines->n);
+    size_t number = ops->n + 1;
+    sop_t op;
+    bool ok = true;
+    char *normalized_pattern = NULL;
+    hay_t hay;
+    sl_hay_init(&hay, content, false);
+    if (has_inline_selection(source) || sl_has_marker_lines(source) || has_bare_desired(source)) {
+        if ((ok = create_operation_text(source, "", all, number, false, &op, err))) vec_push(ops, op);
+        goto out;
+    }
+    /* a Find whose Replace has not streamed in yet: the recovery ladder would be discarded anyway */
+    if (streaming) goto out;
+    char *rp, *rr;
+    if (recover_missing_separator(pattern_lines, content, &rp, &rr)) {
+        if ((ok = create_operation_text(rp, rr, all, number, true, &op, err))) vec_push(ops, op);
+        free(rp);
+        free(rr);
+        goto out;
+    }
+    {
+        strvec_t cands = sl_diff_shaped_candidates(source);
+        bool have_fallback = false, done = false;
+        sop_t fallback;
+        for (size_t i = 0; i < cands.n && !done; i++) {
+            serr_t e = {0};
+            if (!create_operation_text(cands.v[i], "", all, number, false, &op, &e)) {
+                sl_err_free(&e);
+                continue;
+            }
+            free(op.recovery_note);
+            op.recovery_note = xasprintf("Note: operation %zu was written as a unified diff and was applied as inline "
+                                         "changes; state edits as *** Find / *** Replace pairs instead.",
+                                         number);
+            ppat_t pat;
+            bool located = false;
+            if (sl_parse_pattern(op.pattern_text, number, &pat, &e)) {
+                cands_t found = {0};
+                located = sl_locate(&hay, &pat, &op, number, "", NULL, 0, &found, &e);
+                sl_cands_free(&found);
+                sl_pattern_free(&pat);
+            }
+            sl_err_free(&e);
+            if (located) {
+                vec_push(ops, op);
+                done = true;
+            } else if (!have_fallback) {
+                fallback = op;
+                have_fallback = true;
+            } else {
+                sl_op_free(&op);
+            }
+        }
+        strvec_free(&cands);
+        if (done) {
+            if (have_fallback) sl_op_free(&fallback);
+            goto out;
+        }
+        if (have_fallback) {
+            vec_push(ops, fallback);
+            goto out;
+        }
+    }
+    normalized_pattern = sl_norm(source);
+    bool in_file = *normalized_pattern && strstr(sl_hay_norm(&hay)->text, normalized_pattern);
+    if (!has_char(source, SL_GAP)) {
+        sop_t desired;
+        if (!create_operation_text(source, source, all, number, true, &desired, err)) {
+            ok = false;
+            goto out;
+        }
+        desired.desired_state = true;
+        ppat_t pat;
+        serr_t e = {0};
+        if (sl_parse_pattern(desired.pattern_text, number, &pat, &e)) {
+            cands_t located = {0};
+            if (sl_locate(&hay, &pat, &desired, number, "", NULL, 0, &located, &e)) {
+                if (located.n && neighbors_duplicate(content, located.v[0].match_start, located.v[0].match_end)) {
+                    free(desired.recovery_note);
+                    desired.recovery_note = xasprintf(
+                        "Note: operation %zu stated desired text without markers; the closest matching block was "
+                        "replaced with it. State the current text in *** Find and the new text in *** Replace.",
+                        number);
+                    vec_push(ops, desired);
+                    sl_cands_free(&located);
+                    sl_pattern_free(&pat);
+                    goto out;
+                }
+            } else if (strstr(e.msg, " is ambiguous: ")) {
+                sop_t every = sl_op_clone(&desired);
+                every.all = true;
+                cands_t m = {0};
+                serr_t e2 = {0};
+                if (sl_locate(&hay, &pat, &every, number, "", NULL, 0, &m, &e2) && m.n == 2) {
+                    cand_t *first = &m.v[0], *second = &m.v[1];
+                    if (first->match_start > second->match_start) {
+                        cand_t *t = first;
+                        first = second;
+                        second = t;
+                    }
+                    if (first->match_end > second->match_start) {
+                        *err = e;
+                        e.msg = NULL;
+                        ok = false;
+                    } else if (sl_blankn(content + first->match_end, second->match_start - first->match_end)) {
+                        size_t span_start = first->match_start;
+                        while (span_start > 0 && content[span_start - 1] != '\n') span_start--;
+                        char *span = xstrndup(content + span_start, second->match_end - span_start);
+                        char *replacement = xstrndup(content + span_start, first->match_end - span_start);
+                        sop_t collapse;
+                        if ((ok = create_operation_text(span, replacement, false, number, true, &collapse, err))) {
+                            free(collapse.recovery_note);
+                            collapse.recovery_note = xasprintf("Note: operation %zu stated desired text that currently "
+                                                               "appears twice back-to-back; the duplicate copy was "
+                                                               "collapsed.",
+                                                               number);
+                            vec_push(ops, collapse);
+                        }
+                        free(span);
+                        free(replacement);
+                        sl_cands_free(&m);
+                        sl_err_free(&e2);
+                        sl_op_free(&every);
+                        sl_cands_free(&located);
+                        sl_pattern_free(&pat);
+                        sl_err_free(&e);
+                        sl_op_free(&desired);
+                        goto out;
+                    }
+                }
+                sl_cands_free(&m);
+                sl_err_free(&e2);
+                sl_op_free(&every);
+                if (!ok) {
+                    sl_cands_free(&located);
+                    sl_pattern_free(&pat);
+                    sl_op_free(&desired);
+                    goto out;
+                }
+            }
+            sl_cands_free(&located);
+            sl_pattern_free(&pat);
+        }
+        sl_err_free(&e);
+        sl_op_free(&desired);
+        /* text the file already holds is a Find that lost its action, not a statement of desired text */
+        char *closest = in_file ? NULL : sl_closest_desired_block(content, source);
+        if (closest) {
+            op = op_new(closest, source, rw_explicit(source), false);
+            op.recovery_note = xasprintf("Note: operation %zu stated desired text without markers; the closest "
+                                         "matching block was replaced with it. State the current text in *** Find "
+                                         "and the new text in *** Replace.",
+                                         number);
+            vec_push(ops, op);
+            free(closest);
+            goto out;
+        }
+    }
+    {
+        const char *context_echo =
+            in_file ? "\nIts lines already exist in the file unchanged — if this operation only restated context, "
+                      "delete it; anchors belong inside the operation that edits them."
+                    : "";
+        strvec_t corrected = strvec_slice(lines->v, 0, end_index);
+        strvec_push(&corrected, SL_PUT);
+        strvec_push(&corrected, "{new text}");
+        for (size_t i = end_index; i < lines->n; i++) strvec_push(&corrected, lines->v[i]);
+        char *payload = ir_to_payload(corrected.v, corrected.n, path);
+        strvec_free(&corrected);
+        char *needs = xasprintf("Operation %zu has *** Find but no *** Replace.%s\nCopy-ready corrected payload (fill in "
+                                "the new text):\n%s",
+                                number, context_echo, payload);
+        free(payload);
+        if (!has_char(source, "\n") || utf16_len(normalized_pattern) < 24) {
+            *err = sl_err(SL_K_PARSE, needs);
+            ok = false;
+            goto out;
+        }
+        if (!(ok = create_operation_text(source, "", all, number, true, &op, err))) {
+            free(needs);
+            goto out;
+        }
+        op.assumed_deletion = true;
+        vec_push(pending_idx, ops->n);
+        strvec_push_own(pending_msgs, needs);
+        vec_push(ops, op);
+    }
+out:
+    free(normalized_pattern);
+    free(source);
+    sl_hay_free(&hay);
+    return ok;
+}
+
+/* rows collected for one side of an operation, with running ⟪/⟫ counts */
+typedef struct {
+    strvec_t lines;
+    size_t opens, closes;
+    bool has_content;
+} rows_t;
+
+static void rows_push(rows_t *r, const char *line) {
+    r->opens += str_count(line, SL_SEL_OPEN);
+    r->closes += str_count(line, SL_SEL_CLOSE);
+    r->has_content |= !sl_blank(line);
+    strvec_push(&r->lines, line);
+}
+
+static void rows_clear(rows_t *r) {
+    strvec_clear(&r->lines);
+    r->opens = r->closes = 0;
+    r->has_content = false;
+}
+
+/* operations collected so far, plus those rejected on the way; a rejected operation keeps its slot as a placeholder so
+ * operation numbers (and Cut / »N references) stay the authored ones */
+typedef struct {
+    sops_t ops;
+    srejs_t rejected;
+    bool poisoned;
+    serr_t poison;
+} collected_t;
+
+static sop_t placeholder(void) { return op_new("", "", rw_explicit(""), false); }
+
+static void col_reject(collected_t *c, serr_t e) {
+    vec_push(&c->ops, placeholder());
+    srej_t r = {c->ops.n, e};
+    vec_push(&c->rejected, r);
+}
+
+static void col_revoke(collected_t *c, size_t number, serr_t e) {
+    sl_op_free(&c->ops.v[number - 1]);
+    c->ops.v[number - 1] = placeholder();
+    srej_t r = {number, e};
+    vec_push(&c->rejected, r);
+}
+
+static void col_poison(collected_t *c, serr_t e) {
+    if (c->poisoned) {
+        sl_err_free(&e);
+        return;
+    }
+    c->poisoned = true;
+    c->poison = e;
+}
+
+static void col_clear_poison(collected_t *c) {
+    if (c->poisoned) sl_err_free(&c->poison);
+    c->poisoned = false;
+}
+
+/* settle: a poisoned operation is rejected without running its finisher; returns whether to run it */
+static bool col_settle_begin(collected_t *c) {
+    if (!c->poisoned) return true;
+    c->poisoned = false;
+    col_reject(c, c->poison);
+    c->poison.msg = NULL;
+    return false;
+}
+
+static void col_settle_end(collected_t *c, size_t before, bool ok, serr_t e) {
+    if (ok) return;
+    while (c->ops.n > before) sl_op_free(&c->ops.v[--c->ops.n]);
+    col_reject(c, e);
+}
+
+typedef struct {
+    const strvec_t *lines;
+    const char *content, *path;
+    rows_t *pattern, *rewrite;
+    const char *reference;
+    bool all;
+    strvec_t *pending_msgs;
+    sizes_t *pending_idx;
+} collect_ctx_t;
+
+static void settle_operation(collected_t *c, collect_ctx_t *x, size_t end_index) {
+    if (!col_settle_begin(c)) return;
+    size_t before = c->ops.n;
+    serr_t e = {0};
+    bool ok = finish_operation(x->lines, end_index, x->path, &x->pattern->lines, &x->rewrite->lines, x->reference,
+                               x->all, &c->ops, &e);
+    col_settle_end(c, before, ok, e);
+}
+
+static void settle_pattern(collected_t *c, collect_ctx_t *x, size_t end_index, bool streaming) {
+    if (!col_settle_begin(c)) return;
+    size_t before = c->ops.n;
+    serr_t e = {0};
+    bool ok = finish_pattern(x->lines, end_index, x->content, x->path, &x->pattern->lines, x->all, streaming, &c->ops,
+                             x->pending_msgs, x->pending_idx, &e);
+    col_settle_end(c, before, ok, e);
+}
+
+static void settle_op(collected_t *c, bool ok, sop_t op, serr_t e) {
+    if (!col_settle_begin(c)) {
+        if (ok) sl_op_free(&op);
+        else sl_err_free(&e);
+        return;
+    }
+    if (ok) vec_push(&c->ops, op);
+    else col_reject(c, e);
+}
+
+/* the rewrite texts an operation can carry references in */
+static void op_rewrites(const sop_t *o, bool with_insert, strvec_t *out) {
+    if (o->rw.kind == RW_EXPLICIT || (with_insert && o->rw.kind == RW_INSERT)) strvec_push(out, o->rw.text);
+    else if (o->rw.kind == RW_INLINE)
+        for (size_t i = 0; i < o->rw.repl.n; i++) strvec_push(out, o->rw.repl.v[i]);
+}
+
+/* collect one section's operations, rejecting the ones that do not parse; *notes gets the advisories about skipped
+ * input. False when the section's structure cannot be read. */
+static bool collect_section(const char *input, const char *content, const char *path, bool streaming, collected_t *col,
+                            strvec_t *notes, serr_t *err) {
+    char *payload;
+    if (!normalize_section(input, streaming, &payload, err)) return false;
+    strvec_t lines = sl_split(payload);
+    free(payload);
+    /* text before the first opener is a Find that lost its header only if it already reads as one */
+    size_t head = 0;
+    while (head < lines.n && !parse_opener(lines.v[head])) head++;
+    if (head) {
+        bool reads = false;
+        for (size_t i = 0; i < head && !reads; i++)
+            reads = trimmed_is(lines.v[i], SL_PUT) || has_char(lines.v[i], SL_SEL_OPEN) || has_char(lines.v[i], SL_SEL_CLOSE);
+        if (!reads) {
+            char *h = join_range(lines.v, 0, head, "\n");
+            reads = sl_has_marker_lines(h);
+            free(h);
+        }
+        if (reads) strvec_insert(&lines, 0, xstrdup(SL_OPEN));
+    }
+    bool literal_ir = false;
+    for (size_t i = 0; i < lines.n && !literal_ir; i++) {
+        place_t at;
+        const char *enc;
+        literal_ir = str_starts(lines.v[i], IR_BLOCK) || str_starts(lines.v[i], IR_EMBEDDED) ||
+                     insert_line(lines.v[i], &at, &enc);
+    }
+    if (!literal_ir) {
+        strvec_t r;
+        if (recover_alternating_separators(&lines, content, &r)) {
+            strvec_free(&lines);
+            lines = r;
+        }
+        if (recover_bracket_pairs(&lines, content, &r)) {
+            strvec_free(&lines);
+            lines = r;
+        }
+    }
+    enum { S_OUT, S_PAT, S_RW } state = S_OUT;
+    rows_t pattern = {0}, rewrite = {0};
+    char *reference = NULL;
+    strvec_t pending_msgs = {0};
+    sizes_t pending_idx = {0};
+    /* the planner uses the cut's index to resolve its original selector */
+    bool have_cut = false, cut_structural = false;
+    size_t cut_number = 0;
+    const char *block = NULL;
+    /* text outside any operation: (first input line, its text, line count) */
+    size_t stray_line = 0, stray_count = 0;
+    char *stray_text = NULL;
+    collect_ctx_t x = {&lines, content, path, &pattern, &rewrite, NULL, false, &pending_msgs, &pending_idx};
+    bool ok = true;
+
+    for (size_t index = 0; index < lines.n && ok; index++) {
+        const char *line = lines.v[index];
+        const char *selector = block;
+        block = str_starts(line, IR_BLOCK) ? line + strlen(IR_BLOCK) : NULL;
+        int opener = parse_opener(line);
+        char *trimmed = sl_trim(line);
+        bool has_reference = register_reference(trimmed) != NULL;
+        x.reference = reference;
+        int act = -1;
+        place_t at = AT_BEFORE;
+        const char *encoded = "";
+        if (insert_line(line, &at, &encoded)) act = ACT_INSERT;
+        else if (str_starts(line, IR_BLOCK_REPLACE)) {
+            act = ACT_REPLACE;
+            encoded = line + strlen(IR_BLOCK_REPLACE);
+        } else {
+            act = bodyless_action(line, &at);
+        }
+        if (act >= 0) {
+            const char *header = act_header(act, at);
+            if (state == S_RW) settle_operation(col, &x, index); /* only the action lacks its own *** Find */
+            if (state != S_PAT || (!selector && !pattern.has_content)) {
+                size_t number = col->ops.n + 1;
+                col_clear_poison(col);
+                col_reject(col, PERRF("Operation %zu needs a non-empty *** Find before %s.", number, header));
+                state = S_OUT;
+                free(trimmed);
+                continue;
+            }
+            size_t number = col->ops.n + 1;
+            srw_t rw;
+            memset(&rw, 0, sizeof rw);
+            bool have = true;
+            if (act == ACT_REPLACE || act == ACT_INSERT) {
+                char *text = json_string(encoded);
+                if (!text) {
+                    *err = PERRF("Invalid %s body: %s", header, "expected a JSON string");
+                    ok = false;
+                } else if (act == ACT_INSERT) {
+                    if (selector) {
+                        *err = perr("Invalid internal block instruction.");
+                        ok = false;
+                        free(text);
+                    } else {
+                        rw.kind = RW_INSERT;
+                        rw.text = text;
+                        rw.at = at;
+                    }
+                } else if (selector) {
+                    rw.kind = RW_EXPLICIT;
+                    rw.text = text;
+                } else {
+                    *err = perr("Unexpected literal block replacement.");
+                    ok = false;
+                    free(text);
+                }
+            } else if (x.all) {
+                col_reject(col, PERRF("Operation %zu: %s moves one block; drop all.", number, header));
+                have = false;
+            } else if (act == ACT_CUT) {
+                if (have_cut) col_revoke(col, cut_number, unpasted_cut(cut_number, cut_structural));
+                have_cut = true;
+                cut_number = number;
+                cut_structural = selector != NULL;
+                rw.kind = RW_CUT;
+            } else if (have_cut) {
+                have_cut = false;
+                rw.kind = RW_PASTE;
+                rw.cut = cut_number;
+                rw.at = at;
+            } else {
+                col_reject(col,
+                           selector ? PERRF("Operation %zu has %s but nothing is cut. Use *** Cut Block: "
+                                            "<opening-line prefix> first; each cut pastes once.",
+                                            number, ba_header(BA_PASTE, at))
+                                    : PERRF("Operation %zu has %s but nothing is cut. Quote the block to move in a *** "
+                                            "Find followed by *** Cut first; each *** Cut pastes once.",
+                                            number, header));
+                have = false;
+            }
+            free(trimmed);
+            if (!ok) break;
+            state = S_OUT;
+            if (!have) continue;
+            if (selector && sl_blank(selector)) {
+                rw_free(&rw);
+                col_reject(col, perr(BLOCK_SELECTOR_ERROR));
+                continue;
+            }
+            char *source = selector ? xstrdup(selector) : normalize_find(pattern.lines.v, pattern.lines.n);
+            sop_t op;
+            serr_t e = {0};
+            bool lok = literal_operation(source, rw, x.all, selector != NULL, number, &op, &e);
+            free(source);
+            settle_op(col, lok, op, e);
+            continue;
+        }
+        if (selector) {
+            *err = perr("Invalid internal block instruction.");
+            free(trimmed);
+            ok = false;
+            break;
+        }
+        if (str_starts(line, IR_EMBEDDED)) {
+            if (state != S_PAT || pattern.has_content) {
+                *err = perr("Unexpected embedded edit.");
+                free(trimmed);
+                ok = false;
+                break;
+            }
+            char *source = json_string(line + strlen(IR_EMBEDDED));
+            if (!source) {
+                *err = perr("Invalid embedded edit: expected a JSON string");
+                free(trimmed);
+                ok = false;
+                break;
+            }
+            sop_t op;
+            serr_t e = {0};
+            bool lok = col->poisoned ? false : create_operation_text(source, "", x.all, col->ops.n + 1, false, &op, &e);
+            if (col->poisoned) col_settle_begin(col);
+            else settle_op(col, lok, op, e);
+            free(source);
+            state = S_OUT;
+            free(trimmed);
+            continue;
+        }
+        if (is_ordinal_opener(line)) {
+            *err = PERRF("%s is not a valid opener. Use a *** Find that matches once — add context only the intended "
+                         "match has — or *** Edit File: path all to change every match.",
+                         trimmed);
+            free(trimmed);
+            ok = false;
+            break;
+        }
+        if (!strcmp(trimmed, SL_OPEN SL_PUT)) {
+            if (state == S_PAT && pattern.has_content) state = S_RW;
+            free(trimmed);
+            continue;
+        }
+        if (!opener && (str_starts(trimmed, SL_OPEN) ||
+                        (str_starts(trimmed, SL_PUT) && strcmp(trimmed, SL_PUT) != 0 && !has_reference))) {
+            char *json = json_quote(trimmed);
+            *err = PERRF("Invalid control line %s; use only " SL_OPEN ", " SL_OPEN "*, " SL_PUT ", or " SL_PUT
+                         "N in REWRITE.",
+                         json);
+            free(json);
+            free(trimmed);
+            ok = false;
+            break;
+        }
+        if (state == S_OUT) {
+            if (opener) {
+                x.all = opener == OPENER_ALL;
+                rows_clear(&pattern);
+                rows_clear(&rewrite);
+                free(reference);
+                reference = NULL;
+                state = S_PAT;
+            } else if (*trimmed) {
+                /* prose or a stray line between operations: skipped, the operations around it still apply */
+                if (stray_text) stray_count++;
+                else {
+                    stray_line = index + 1;
+                    stray_text = xstrdup(trimmed);
+                    stray_count = 1;
+                }
+            }
+            free(trimmed);
+            continue;
+        }
+        if (state == S_PAT) {
+            bool balanced = pattern.opens == pattern.closes;
+            if (!strcmp(trimmed, SL_PUT) || (!strcmp(trimmed, "***") && balanced && pattern.has_content) ||
+                (!strcmp(trimmed, SL_SEL_CLOSE) && balanced && pattern.has_content)) {
+                state = S_RW;
+            } else if (has_reference && balanced) {
+                if (!pattern.has_content) col_poison(col, PERRF("%s is valid only in REWRITE, never MATCH.", trimmed));
+                state = S_RW;
+                free(reference);
+                reference = xstrdup(trimmed);
+            } else if (opener) {
+                if (pattern.has_content) settle_pattern(col, &x, index, false);
+                x.all = opener == OPENER_ALL;
+                rows_clear(&pattern);
+                rows_clear(&rewrite);
+                free(reference);
+                reference = NULL;
+            } else {
+                rows_push(&pattern, line);
+            }
+            free(trimmed);
+            continue;
+        }
+        if (opener) {
+            settle_operation(col, &x, index);
+            x.all = opener == OPENER_ALL;
+            rows_clear(&pattern);
+            rows_clear(&rewrite);
+            free(reference);
+            reference = NULL;
+            state = S_PAT;
+        } else if (!strcmp(trimmed, "***")) {
+        } else if (!strcmp(trimmed, SL_PUT)) {
+            const char *next = NULL;
+            for (size_t k = index + 1; k < lines.n && !next; k++)
+                if (!sl_blank(lines.v[k])) next = lines.v[k];
+            if (next && !parse_opener(next))
+                col_poison(col, PERRF("Operation %zu has a second " SL_PUT " line.", col->ops.n + 1));
+        } else if (!strcmp(trimmed, SL_SEL_CLOSE) && rewrite.opens == rewrite.closes) {
+        } else {
+            rows_push(&rewrite, line);
+        }
+        free(trimmed);
+    }
+    if (ok) {
+        x.reference = reference;
+        if (state == S_RW) settle_operation(col, &x, lines.n);
+        else if (state == S_PAT) settle_pattern(col, &x, lines.n, streaming);
+        if (block) {
+            *err = perr("Invalid internal block instruction.");
+            ok = false;
+        }
+    }
+    if (ok) {
+        /* while streaming, the paste may simply not have arrived yet */
+        if (have_cut && !streaming) col_revoke(col, cut_number, unpasted_cut(cut_number, cut_structural));
+        VEC(srej_t) forward = {0};
+        for (size_t index = 0; index < col->ops.n; index++) {
+            const sop_t *o = &col->ops.v[index];
+            if (o->block || (o->rw.kind != RW_EXPLICIT && o->rw.kind != RW_INLINE)) continue;
+            strvec_t rws = {0};
+            op_rewrites(o, false, &rws);
+            char *found = NULL;
+            for (size_t r = 0; r < rws.n && !found; r++) {
+                strvec_t rl = sl_split(rws.v[r]);
+                for (size_t k = 0; k < rl.n && !found; k++) {
+                    char *t = sl_trim(rl.v[k]);
+                    const char *ref = register_reference(t);
+                    if (ref) {
+                        errno = 0;
+                        unsigned long long v = strtoull(ref, NULL, 10);
+                        if (errno != ERANGE && v > index) found = xstrdup(ref);
+                    }
+                    free(t);
+                }
+                strvec_free(&rl);
+            }
+            strvec_free(&rws);
+            if (found) {
+                srej_t f = {index + 1, PERRF(SL_PUT "%s must reference an earlier operation, not self/forward.", found)};
+                vec_push(&forward, f);
+                free(found);
+            }
+        }
+        for (size_t i = 0; i < forward.n; i++) col_revoke(col, forward.v[i].number, forward.v[i].err);
+        vec_free(&forward);
+        VEC(srej_t) unjustified = {0};
+        for (size_t p = 0; p < pending_idx.n; p++) {
+            size_t index = pending_idx.v[p];
+            char *np = sl_norm(col->ops.v[index].pattern_text);
+            char *ref_line = xasprintf(SL_PUT "%zu", index + 1);
+            bool justified = false;
+            for (size_t o = 0; o < col->ops.n && !justified; o++) {
+                if (o == index) continue;
+                strvec_t rws = {0};
+                op_rewrites(&col->ops.v[o], true, &rws);
+                for (size_t r = 0; r < rws.n && !justified; r++) {
+                    char *nr = sl_norm(rws.v[r]);
+                    justified = strstr(nr, np) != NULL;
+                    free(nr);
+                    if (!justified) {
+                        strvec_t rl = sl_split(rws.v[r]);
+                        for (size_t k = 0; k < rl.n && !justified; k++) justified = trimmed_is(rl.v[k], ref_line);
+                        strvec_free(&rl);
+                    }
+                }
+                strvec_free(&rws);
+            }
+            free(np);
+            free(ref_line);
+            if (!justified) {
+                srej_t u = {index + 1, perr(pending_msgs.v[p])};
+                vec_push(&unjustified, u);
+            }
+        }
+        for (size_t i = 0; i < unjustified.n; i++) col_revoke(col, unjustified.v[i].number, unjustified.v[i].err);
+        vec_free(&unjustified);
+        if (stray_text) {
+            char *snippet = display_snippet(stray_text);
+            char *more = stray_count > 1 ? xasprintf(" and %zu more line(s)", stray_count - 1) : xstrdup("");
+            strvec_push_own(notes, xasprintf("Note: ignored text outside any operation (input line %zu: %s%s). Start "
+                                             "every edit with *** Find.",
+                                             stray_line, snippet, more));
+            free(snippet);
+            free(more);
+        }
+    }
+    free(stray_text);
+    free(reference);
+    strvec_free(&pattern.lines);
+    strvec_free(&rewrite.lines);
+    strvec_free(&pending_msgs);
+    vec_free(&pending_idx);
+    strvec_free(&lines);
+    return ok;
+}
+
+/* one section's operations, parsed leniently: an operation that does not parse is rejected alone; only a section where
+ * no operation parses, or whose structure cannot be read at all, fails to parse */
+bool sl_parse_section(const char *input, const char *content, const char *path, bool streaming, psection_t *out,
+                      serr_t *err) {
+    collected_t col;
+    memset(&col, 0, sizeof col);
+    strvec_t notes = {0};
+    serr_t e = {0};
+    bool ok = collect_section(input, content, path, streaming, &col, &notes, &e);
+    col_clear_poison(&col);
+    memset(out, 0, sizeof *out);
+    if (ok && col.rejected.n < col.ops.n) {
+        out->ops = col.ops;
+        out->rejected = col.rejected;
+        out->notes = notes;
+        return true;
+    }
+    if (ok && !col.ops.n)
+        *err = perr("Empty patch. Provide *** Find followed by *** Replace, *** Insert Before, or *** Insert After.");
+    else if (ok || col.rejected.n) {
+        *err = col.rejected.v[0].err;
+        col.rejected.v[0].err.msg = NULL;
+        sl_err_free(&e);
     } else {
-        /* a rejected operation located again in the final text quotes the file as written; one that would now apply
-         * keeps the failure it hit */
-        for (size_t i = 0; i < ops.n; i++) {
-            if (!rejected[i]) continue;
-            plan_t again;
-            memset(&again, 0, sizeof(again));
-            for (size_t k = 0; k < ops.n; k++) vec_push(&again.deletions, NULL);
-            if (!plan_op(&a, cur, &ops.v[i], &again)) {
-                free(rejected[i]);
-                rejected[i] = a.err;
-                a.err = NULL;
-            }
-            plan_free(&again);
-        }
-        *err = join_failures(rejected, ops.n);
-        if (*err) *err_kind = first_kind;
-        for (size_t i = 0; i < all_notes.n; i++) strvec_push(notes, all_notes.v[i]);
-        for (size_t i = 0; i < ops.n; i++)
-            if (deletions[i]) strvec_push(notes, deletions[i]);
-        *out_text = cur;
-        cur = NULL;
-        outcome = SLOPPY_CHANGED;
+        *err = e;
     }
-    free(cur);
-    free(a.err);
-    for (size_t i = 0; i < ops.n; i++) {
-        free(deletions[i]);
-        free(rejected[i]);
-    }
-    free(deletions);
-    free(rejected);
-    free(rejected_kind);
-    strvec_free(&all_notes);
-    free(pending);
-    free(overlapped);
-    sops_free(&ops);
-    return outcome;
+    sl_ops_free(&col.ops);
+    sl_rejs_free(&col.rejected);
+    strvec_free(&notes);
+    return false;
 }
