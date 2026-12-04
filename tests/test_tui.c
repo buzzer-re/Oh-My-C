@@ -7,6 +7,7 @@
 #include "tui/editor.h"
 #include "tui/fuzzy.h"
 #include "tui/keys.h"
+#include "tui/latex.h"
 #include "tui/markdown.h"
 #include "tui/motion.h"
 #include "tui/render.h"
@@ -830,7 +831,7 @@ static void test_golden(void) {
     o.hyperlinks = false;
     o.padding_x = 1;
     o.code_indent = 0;
-    const char *const names[] = {"basic", "code", "lists", "mdedge", "regex", "hlpyts", "hlts"};
+    const char *const names[] = {"basic", "code", "lists", "mdedge", "regex", "hlpyts", "hlts", "math"};
     for (size_t i = 0; i < ARRAY_LEN(names); i++) {
         strvec_t got = render_fixture(names[i], &o, 100);
         check_golden(names[i], &got);
@@ -2604,8 +2605,161 @@ static void test_fsview(void) {
     g_copied = NULL;
 }
 
+
+/* ---------- LaTeX math (omp 19.4 text/latex*.ts; expectations from packages/tui/test/text/latex*.test.ts) ---------- */
+
+static bool latex_eq(const char *src, const char *want) {
+    char *got = tui_latex_to_unicode(src);
+    bool ok = !strcmp(got, want);
+    if (!ok) fprintf(stderr, "latex %s\n  got  %s\n  want %s\n", src, got, want);
+    free(got);
+    return ok;
+}
+
+/* latexToBlock rows (trailing blanks trimmed when `trim`), each row stripped of SGR when `strip` */
+static bool block_eq(const char *src, bool trim, bool strip, const char *const *want) {
+    strvec_t rows = {0};
+    tui_latex_to_block(src, &rows);
+    size_t n = 0;
+    while (want[n]) n++;
+    bool ok = rows.n == n;
+    for (size_t i = 0; i < rows.n; i++) {
+        char *r = strip ? tui_strip_ansi(rows.v[i]) : xstrdup(rows.v[i]);
+        size_t l = strlen(r);
+        while (trim && l && r[l - 1] == ' ') r[--l] = 0;
+        if (ok && strcmp(r, want[i])) ok = false;
+        free(rows.v[i]);
+        rows.v[i] = r;
+    }
+    if (!ok) {
+        fprintf(stderr, "latex block %s:\n", src);
+        for (size_t i = 0; i < rows.n; i++) fprintf(stderr, "  |%s|\n", rows.v[i]);
+    }
+    strvec_free(&rows);
+    return ok;
+}
+
+#define RED "\x1b[38;2;255;0;0m"
+#define W(...) ((const char *const[]){__VA_ARGS__, NULL})
+
+static void test_latex(void) {
+    CHECK(latex_eq("\\textcolor{red}{x}", RED "x\x1b[39m"));
+    CHECK(latex_eq("\\textcolor[HTML]{C5FFD6}{x}", "\x1b[38;2;197;255;214mx\x1b[39m"));
+    CHECK(latex_eq("\\textcolor[RGB]{128,64,32}{x}", "\x1b[38;2;128;64;32mx\x1b[39m"));
+    CHECK(latex_eq("\\textcolor{red!50!blue}{x}", "\x1b[38;2;128;0;128mx\x1b[39m"));
+    CHECK(latex_eq("{\\color{red}a {\\color{blue}b} c} d", RED "a \x1b[38;2;0;0;255mb" RED " c\x1b[39m d"));
+    CHECK(latex_eq("\\colorbox{yellow}{x}", "\x1b[48;2;255;255;0mx\x1b[49m"));
+    CHECK(latex_eq("\\fcolorbox{red}{yellow}{x}", RED "[\x1b[39m\x1b[48;2;255;255;0mx\x1b[49m" RED "]\x1b[39m"));
+    char *pr = tui_latex_render_in_text("\\textcolor{red}{alert}"), *pp = tui_strip_ansi(pr);
+    CHECK(!strcmp(pp, "alert") && strstr(pr, RED));
+    free(pr), free(pp);
+    CHECK(latex_eq("\\textbf{\\frac{\\textit{ab}}{c}}", "\x1b[1m(\x1b[3mab\x1b[23m)/c\x1b[22m"));
+    CHECK(latex_eq("\\textit{x^{\\textcolor{red}{q}}}", "\x1b[3mx^(" RED "q\x1b[39m)\x1b[23m"));
+    CHECK(latex_eq("\\color{red}\\xrightarrow[n]{x}", RED "\xe2\x86\x92\xcb\xa3\xe2\x82\x99\x1b[39m"));
+    CHECK(latex_eq("\\begin{pmatrix}\\color{red}a\\end{pmatrix}b", "(" RED "a\x1b[39m)b"));
+    CHECK(latex_eq("\\textbf{\\textit{A\\textnormal{B}C}}", "\x1b[1m\x1b[3mA\x1b[22m\x1b[23mB\x1b[1m\x1b[3mC\x1b[22m\x1b[23m"));
+    CHECK(latex_eq("\\texttt{x}\\textsf{y}", "xy"));
+    CHECK(latex_eq("\\textbf{x}", "\x1b[1mx\x1b[22m") && latex_eq("\\textsl{x}", "\x1b[3mx\x1b[23m") &&
+          latex_eq("\\emph{x}", "\x1b[3mx\x1b[23m"));
+    char *nb = tui_latex_to_unicode("\\textbf{outer \\textbf{inner} outer}"), *nbp = tui_strip_ansi(nb);
+    CHECK(!strcmp(nbp, "outer inner outer") && strstr(nb, "\x1b[22m\x1b[1m outer"));
+    free(nb), free(nbp);
+    CHECK(latex_eq("\\hat{\\textbf{x}}", "\x1b[1mx\xcc\x82\x1b[22m"));
+    CHECK(latex_eq("\\frac{\\textbf{a}}{b}", "\x1b[1ma\x1b[22m/b"));
+    CHECK(latex_eq("\\sqrt{\\textbf{x}}", "\xe2\x88\x9a\x1b[1mx\x1b[22m"));
+    CHECK(latex_eq("\\boxed{\\textcolor{red}{x}}", "[" RED "x\x1b[39m]"));
+    CHECK(latex_eq("\\pmod{\\textbf{x}}", "(mod \x1b[1mx\x1b[22m)"));
+    CHECK(latex_eq("x_{\\textit{word}}", "x_(\x1b[3mword\x1b[23m)"));
+    CHECK(latex_eq("\\textbf{A\\textmd{B}C}", "\x1b[1mA\x1b[22mB\x1b[1mC\x1b[22m"));
+    CHECK(latex_eq("\\textit{A\\textup{B}C}", "\x1b[3mA\x1b[23mB\x1b[3mC\x1b[23m"));
+    CHECK(latex_eq("\\subseteqq \\supseteqq \\frac{1}{2} \\alpha \\leq \\gamma",
+                   "\xe2\xab\x85 \xe2\xab\x86 \xc2\xbd \xce\xb1 \xe2\x89\xa4 \xce\xb3"));
+    CHECK(latex_eq("\\sum_{i=1}^{n} i = \\frac{n(n+1)}{2}",
+                   "\xe2\x88\x91\xe1\xb5\xa2\xe2\x82\x8c\xe2\x82\x81\xe2\x81\xbf i = (n(n+1))/2"));
+    CHECK(latex_eq("\\mathbb{R}^n \\to \\mathbb{R}", "\xe2\x84\x9d\xe2\x81\xbf \xe2\x86\x92 \xe2\x84\x9d"));
+    CHECK(latex_eq("x' + f''(x) \\not\\in \\sqrt[3]{x}", "x\xe2\x80\xb2 + f\xe2\x80\xb3(x) \xe2\x88\x89 \xe2\x88\x9bx"));
+    /* renderMathInText */
+    char *t = tui_latex_render_in_text("Inline math $E = mc^2$ and $\\alpha + \\beta \\leq \\gamma$ in prose.");
+    CHECK_STR(t, "Inline math E = mc\xc2\xb2 and \xce\xb1 + \xce\xb2 \xe2\x89\xa4 \xce\xb3 in prose.");
+    free(t);
+    t = tui_latex_render_in_text("Also \\(a^2 + b^2 = c^2\\) and $$x_1$$ and \\[y^2\\].");
+    CHECK_STR(t, "Also a\xc2\xb2 + b\xc2\xb2 = c\xc2\xb2 and x\xe2\x82\x81 and y\xc2\xb2.");
+    free(t);
+    t = tui_latex_render_in_text("f(x) =\n\\begin{cases}\n1 & x > 0 \\\\\n0 & x \\le 0\n\\end{cases}");
+    CHECK(!strstr(t, "\\begin{cases}") && strstr(t, "f(x) =") && !strstr(t, "f(x) =\n"));
+    free(t);
+    const char *verb = "\\begin{verbatim}\n\\frac{a}{b}\n\\end{verbatim}";
+    t = tui_latex_render_in_text(verb);
+    CHECK_STR(t, verb);
+    free(t);
+    t = tui_latex_render_in_text("I paid \\$5 for it.");
+    CHECK_STR(t, "I paid $5 for it.");
+    free(t);
+    t = tui_latex_render_in_text("Costs $5 and $10 today");
+    CHECK_STR(t, "Costs $5 and $10 today");
+    free(t);
+    /* latexToBlock */
+    CHECK(block_eq("\\frac{1}{2}", false, false, W(" 1 ", "\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80", " 2 ")));
+    CHECK(block_eq("x = \\frac{a+b}{c}", false, false, W("     a+b ", "x = \xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80", "      c  ")));
+    CHECK(block_eq("\\frac{\\frac{a}{b}}{c}", false, false,
+                   W("  a  ", " \xe2\x94\x80\xe2\x94\x80\xe2\x94\x80 ", "  b  ", "\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80", "  c  ")));
+    CHECK(block_eq("x^2 + y_1 = 0", false, false, W("x\xc2\xb2 + y\xe2\x82\x81 = 0")));
+    CHECK(block_eq("\\begin{equation} x = \\frac{a+b}{c} \\end{equation}", false, false,
+                   W("     a+b ", "x = \xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80", "      c  ")));
+    CHECK(block_eq("e^{i\\pi} + 1 = 0", true, false, W(" i\xcf\x80", "e   + 1 = 0")));
+    CHECK(block_eq("\\begin{bmatrix} a & b \\\\ c & d \\end{bmatrix}", false, false,
+                   W("\xe2\x8e\xa1 a  b \xe2\x8e\xa4", "\xe2\x8e\xa2      \xe2\x8e\xa5", "\xe2\x8e\xa3 c  d \xe2\x8e\xa6")));
+    CHECK(block_eq("\\begin{pmatrix} a & b & c \\end{pmatrix}", false, false, W("(a  b  c)")));
+    CHECK(block_eq("\\frac{\\textcolor{red}{a}}{b}", false, true, W(" a ", "\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80", " b ")));
+    strvec_t none = {0};
+    tui_latex_to_block("   ", &none);
+    CHECK(none.n == 0);
+    CHECK(block_eq("\\begin{bmatrix} \\frac{1}{2} & x \\\\ y & z \\end{bmatrix}", false, false,
+                   W("\xe2\x8e\xa1  1     \xe2\x8e\xa4", "\xe2\x8e\xa2 \xe2\x94\x80\xe2\x94\x80\xe2\x94\x80  x \xe2\x8e\xa5",
+                     "\xe2\x8e\xa2  2     \xe2\x8e\xa5", "\xe2\x8e\xa2        \xe2\x8e\xa5", "\xe2\x8e\xa3  y   z \xe2\x8e\xa6")));
+    CHECK(block_eq("A = \\begin{bmatrix} a \\\\ b \\end{bmatrix}", false, false,
+                   W("    \xe2\x8e\xa1 a \xe2\x8e\xa4", "A = \xe2\x8e\xa2   \xe2\x8e\xa5", "    \xe2\x8e\xa3 b \xe2\x8e\xa6")));
+    CHECK(block_eq("\\sum_{i=0}^{n} i^2", false, false, W(" n    ", " \xe2\x88\x91  i\xc2\xb2", "i=0   ")));
+    CHECK(block_eq("( \\frac{a}{b} )", false, false,
+                   W("\xe2\x8e\x9b   a   \xe2\x8e\x9e", "\xe2\x8e\x9c  \xe2\x94\x80\xe2\x94\x80\xe2\x94\x80  \xe2\x8e\x9f", "\xe2\x8e\x9d   b   \xe2\x8e\xa0")));
+    CHECK(block_eq("[0, 1)", false, false, W("[0, 1)")));
+    CHECK(block_eq("\\binom{n}{k}", false, false, W("\xe2\x8e\x9b n \xe2\x8e\x9e", "\xe2\x8e\x9c   \xe2\x8e\x9f", "\xe2\x8e\x9d k \xe2\x8e\xa0")));
+    CHECK(block_eq("\\begin{gather} a = b \\\\ longer = expression \\end{gather}", false, false,
+                   W("       a = b       ", "longer = expression")));
+    CHECK(block_eq("a \\\\ b", false, false, W("a", "b")));
+    CHECK(block_eq("\\mathbf{\\frac{a}{b}}", false, false, W(" \xf0\x9d\x90\x9a ", "\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80", " \xf0\x9d\x90\x9b ")));
+    CHECK(block_eq("\\begin{array}{lcr} 1 & 22 & 333 \\\\ aaa & b & c \\end{array}", true, false,
+                   W("1    22  333", "", "aaa  b     c")));
+    CHECK(block_eq("\\left( \\frac{a+b}{c} \\right)^2", true, false,
+                   W("\xe2\x8e\x9b  a+b  \xe2\x8e\x9e\xc2\xb2", "\xe2\x8e\x9c \xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80 \xe2\x8e\x9f",
+                     "\xe2\x8e\x9d   c   \xe2\x8e\xa0")));
+    CHECK(block_eq("e^{\\frac{x}{2}}", true, false, W("  x", " \xe2\x94\x80\xe2\x94\x80\xe2\x94\x80", "  2", "e")));
+    CHECK(block_eq("x + \\underbrace{a+b}_{\\text{sum}}", true, false, W("x + a+b", "    \xe2\x95\xb0\xe2\x94\xac\xe2\x95\xaf", "    sum")));
+    CHECK(block_eq("\\overbrace{a+b}^{\\text{sum}} + x", true, false, W("sum", "\xe2\x95\xad\xe2\x94\xb4\xe2\x95\xae", "a+b + x")));
+    CHECK(block_eq("\\underbrace{a+b+c}", true, false, W("a+b+c", "\xe2\x95\xb0\xe2\x94\x80\xe2\x94\xac\xe2\x94\x80\xe2\x95\xaf")));
+    CHECK(block_eq("\\begin{align} f(x) &= x^2 + 1 \\\\ g(x) &= \\frac{x}{2} \\end{align}", true, false,
+                   W("f(x) = x\xc2\xb2 + 1", "        x", "g(x) = \xe2\x94\x80\xe2\x94\x80\xe2\x94\x80", "        2")));
+    CHECK(block_eq("f(x) = \\begin{cases} x & x > 0 \\\\ 0 & \\text{otherwise} \\end{cases}", true, false,
+                   W("       \xe2\x8e\xa7 x  x > 0", "f(x) = \xe2\x8e\xa8", "       \xe2\x8e\xa9 0  otherwise")));
+    CHECK(block_eq("\\int_a^b f(x) dx", false, false, W("\xe2\x88\xab\xe2\x82\x90\xe1\xb5\x87 f(x) dx")));
+    CHECK(block_eq("\\int\\limits_a^b f(x) dx", true, false, W("b", "\xe2\x88\xab f(x) dx", "a")));
+    CHECK(block_eq("\\sqrt{x}", true, false, W(" \xe2\x94\x8c\xe2\x94\x80\xe2\x94\x80", "\xe2\x95\xb2\xe2\x94\x82 x")));
+    CHECK(block_eq("x^q", true, false, W(" q", "x")) && block_eq("x_q^q", true, false, W(" q", "x", " q")));
+    CHECK(block_eq("N_{turns} + 1", true, false, W("N      + 1", " turns")) && block_eq("x_i + y_1", false, false, W("x\xe1\xb5\xa2 + y\xe2\x82\x81")));
+    CHECK(block_eq("A \\overset{!}{=} B", true, false, W("  !", "A = B")));
+    CHECK(block_eq("\\frac{a}\n{b}", false, false, W(" a ", "\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80", " b ")));
+    CHECK(block_eq("x^\n\\alpha", false, false, W("x\xe1\xb5\x85")));
+    CHECK(block_eq("\\frac\\sqrt{a}{b}", false, false,
+                   W("  \xe2\x94\x8c\xe2\x94\x80\xe2\x94\x80 ", " \xe2\x95\xb2\xe2\x94\x82 a ", "\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80", "  b   ")));
+    CHECK(block_eq("y =\n\\frac{1}{2}", false, false, W("y =", " 1 ", "\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80", " 2 ")));
+    CHECK(block_eq("a\n{b+c}", false, false, W("a  ", "b+c")));
+    CHECK(block_eq("\\textcolor{red}{\\sum_{i=1}^n}", true, true, W(" n", " \xe2\x88\x91", "i=1")));
+    CHECK(block_eq("\\textsl{\\sqrt[n]{x}}", true, true, W("\xe2\x81\xbf \xe2\x94\x8c\xe2\x94\x80\xe2\x94\x80", " \xe2\x95\xb2\xe2\x94\x82 x")));
+}
+
 int main(void) {
     test_emoji_forms();
+    test_latex();
     test_markdown_look();
     test_popup_window();
     test_ime_safe_box();

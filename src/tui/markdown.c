@@ -2,6 +2,8 @@
 #define _GNU_SOURCE /* memmem, strcasestr, vasprintf: glibc before 2.38 declares them only with it */
 #include "tui/markdown.h"
 
+#include "tui/latex.h"
+
 #include <ctype.h>
 #include <strings.h>
 
@@ -1058,6 +1060,19 @@ static void render_inline(const char *s, size_t n, const md_ctx_t *c, sb_t *b, i
                 h_marker[en] = false;
             }
         }
+        if (!c->plain && (ch == '$' || (ch == '\\' && i + 1 < n && (s[i + 1] == '(' || s[i + 1] == '[')))) {
+            /* omp-math (text/markdown/lexer.ts): `$…$`, `$$…$$`, `\(…\)`, `\[…\]` spans as unicode math */
+            size_t lim0 = en ? es[en - 1].at : n, mb = 0, ml = 0, me = 0;
+            if (tui_math_span_at(s, n, i, i, lim0, &mb, &ml, &me)) {
+                char *body = xstrndup(s + mb, ml), *u = tui_latex_to_unicode(body);
+                sb_append(b, u);
+                emit_style(b, c, &st);
+                free(u);
+                free(body);
+                i = me;
+                continue;
+            }
+        }
         if (ch == '\\' && i + 1 < n && s[i + 1] == '\n') { /* backslash hard break */
             sb_putc(b, '\n');
             i += 2;
@@ -1457,7 +1472,7 @@ static void render_inline(const char *s, size_t n, const md_ctx_t *c, sb_t *b, i
 /* upstream Markdown component's per-token layout and spacing rules        */
 /* ====================================================================== */
 
-typedef enum { T_NONE, T_SPACE, T_PARA, T_HEADING, T_CODE, T_LIST, T_QUOTE, T_TABLE, T_HR, T_HTML } ttype_t;
+typedef enum { T_NONE, T_SPACE, T_PARA, T_HEADING, T_CODE, T_LIST, T_QUOTE, T_TABLE, T_HR, T_HTML, T_MATH } ttype_t;
 
 typedef struct {
     const char *const *v;
@@ -1768,7 +1783,17 @@ static void lex_blocks(const lines_t *L, size_t from, size_t to, toks_t *out) {
         size_t flen;
         const char *info;
         int hl;
-        if (indent_of(s) >= 4) {
+        size_t mclose = 0;
+        if (tui_math_block_at(L->v, i, to, &mclose)) { /* omp-math-block: own-line `$$` / `\[` display math */
+            t.t = T_MATH;
+            t.fenced = true;
+            t.to = mclose + 1;
+            i = t.to;
+        } else if (tui_math_env_at(L->v, i, to, &mclose)) { /* omp-math-env: a bare math environment */
+            t.t = T_MATH;
+            t.to = mclose;
+            i = t.to;
+        } else if (indent_of(s) >= 4) {
             /* indented code: the paragraph loop has already taken lines attached to its text */
             t.t = T_CODE;
             t.strip = 4;
@@ -1877,6 +1902,7 @@ static void lex_blocks(const lines_t *L, size_t from, size_t to, toks_t *out) {
 
 static void render_tokens(const lines_t *L, const toks_t *T, int width, const md_ctx_t *c, int depth, rows_t *out);
 static void render_html_block(const char *raw, size_t n, int width, const md_ctx_t *c, int depth, rows_t *out);
+static void render_math(const lines_t *L, const tok_t *t, const md_ctx_t *c, rows_t *out);
 static void render_table(const lines_t *L, size_t from, size_t to, int width, ttype_t next, const md_ctx_t *c,
                          rows_t *out);
 
@@ -2140,6 +2166,7 @@ static void render_list_item(const lines_t *IL, int depth, int width, int conten
         case T_HEADING: rows_push(out, heading_str(IL, t, c), false); break;
         case T_HR: rows_push(out, hr_str(content_width, t->hrc, c), false); break;
         case T_QUOTE: render_quote(IL, t, content_width, c, depth + 1, out); break;
+        case T_MATH: render_math(IL, t, c, out); break;
         case T_HTML: { /* renderBlock: an item's html token renders as an HTML block */
             char *src = html_source(IL, t->from, t->to);
             size_t sn = strlen(src);
@@ -2685,6 +2712,25 @@ static void render_html(const lines_t *L, const tok_t *t, int width, const md_ct
     free(s);
 }
 
+/* renderDisplayMath: the 2-D layout of a display math block (own-line `$$` / `\[` fences around the body, or a bare
+ * environment with its `lhs =` line); one line of unicode math when the layout has no rows */
+static void render_math(const lines_t *L, const tok_t *t, const md_ctx_t *c, rows_t *out) {
+    char *src = t->fenced ? html_source(L, t->from + 1, t->to - 1) : html_source(L, t->from, t->to);
+    size_t n = strlen(src);
+    while (n && (src[n - 1] == ' ' || src[n - 1] == '\t' || src[n - 1] == '\n')) n--; /* /\n[ \t]*$/ */
+    src[n] = 0;
+    strvec_t rows = {0};
+    tui_latex_to_block(src, &rows);
+    if (!rows.n) {
+        char *u = tui_latex_to_unicode(src);
+        rows_push(out, xasprintf(TUI_RESET "%s%s%s" TUI_RESET, c->base, c->deflt, u), false);
+        free(u);
+    }
+    for (size_t i = 0; i < rows.n; i++) rows_push(out, xstrdup(rows.v[i]), false);
+    strvec_free(&rows);
+    free(src);
+}
+
 /* renderBlocks / renderMarkdown (omp 19.4 text/markdown/render.ts): blocks separated by one blank row, except a list
  * that interrupts a paragraph (no blank source line between them); blank source lines and blocks that draw nothing
  * add no rows of their own */
@@ -2726,6 +2772,7 @@ static void render_tokens(const lines_t *L, const toks_t *T, int width, const md
             break;
         case T_HR: rows_push(&br, hr_str(width, t->hrc, c), false); break;
         case T_HTML: render_html(L, t, width, c, depth, &br); break;
+        case T_MATH: render_math(L, t, c, &br); break;
         default: break;
         }
         if (!br.n) { /* a comment-only HTML block is blank: it still separates a paragraph from a list */
