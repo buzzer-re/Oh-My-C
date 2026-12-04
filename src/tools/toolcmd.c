@@ -867,9 +867,10 @@ bool toolcmd_is_propose_call(const json_t *call) {
 
 #define KITTY_CHUNK_BYTES 3072
 
-/* a Kitty direct PNG transmission of an image block; NULL when it is no usable image */
-static char *encode_terminal_image(const json_t *block) {
+/* an image block's bytes as PNG (a PNG passes through, other formats are re-encoded); NULL when it is no usable image */
+static uint8_t *block_png(const json_t *block, size_t *plen_out) {
     const char *data = json_get_str(block, "data"), *mime = json_get_str(block, "mimeType");
+    *plen_out = 0;
     if (!data) return NULL;
     size_t n = 0;
     unsigned char *bytes = base64_decode(data, strlen(data), &n);
@@ -890,6 +891,14 @@ static char *encode_terminal_image(const json_t *block) {
         free(err);
     }
     free(bytes);
+    *plen_out = plen;
+    return png;
+}
+
+/* a Kitty direct PNG transmission of an image block; NULL when it is no usable image */
+static char *encode_terminal_image(const json_t *block) {
+    size_t plen = 0;
+    uint8_t *png = block_png(block, &plen);
     if (!png) return NULL;
     sb_t b = SB_INIT;
     size_t count = plen ? (plen + KITTY_CHUNK_BYTES - 1) / KITTY_CHUNK_BYTES : 1;
@@ -1405,7 +1414,19 @@ static void dispatch_call(void *ud, json_t *args, toolcli_result_t *res) {
     /* the images the command prints as terminal graphics reach the bash result as image blocks */
     json_t *blk;
     pthread_mutex_lock(&r->mu);
-    json_arr_foreach(out.content, i, blk) if (str_eq(json_get_str(blk, "type"), "image")) json_push(r->images, json_clone(blk));
+    json_arr_foreach(out.content, i, blk) {
+        if (!str_eq(json_get_str(blk, "type"), "image")) continue;
+        /* omp's TerminalGraphicsDecoder hands back PNG (normalizePng); a frame that does not decode is omitted */
+        size_t plen = 0;
+        uint8_t *png = block_png(blk, &plen);
+        if (!png) continue;
+        json_t *im = json_obj();
+        json_set_str(im, "type", "image");
+        json_set(im, "data", json_str_own(base64_encode(png, plen)));
+        json_set_str(im, "mimeType", "image/png");
+        json_push(r->images, im);
+        free(png);
+    }
     pthread_mutex_unlock(&r->mu);
     render_tool_result(&out, res);
     tool_result_free(&out);

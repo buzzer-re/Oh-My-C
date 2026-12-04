@@ -23,6 +23,8 @@ int64_t app_deadline(app_t *a); /* the --max-time deadline (now_ms clock), 0 for
 bool costgate_take_refusal(app_t *a);
 /* costGate.admit for a side request: false once the session's spend reached session.maxCost */
 bool costgate_admits(void);
+/* costGate.admit's refusal (CostCapError message, owned), or NULL when the request may go */
+char *costgate_refusal(void);
 /* costGate.record for a background request whose cost the session's totals do not show */
 void costgate_record(double cost);
 

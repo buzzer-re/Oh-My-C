@@ -18,6 +18,7 @@
 #include "coding/discovery.h"
 #include "ai/ai_images.h"
 #include "img/imgpipe.h"
+#include "coding/imgquestion.h"
 
 #include <errno.h>
 
@@ -1102,6 +1103,99 @@ static void read_pdf_bytes(tool_env_t *env, const char *abs, const char *data, s
     strvec_free(&pages);
 }
 
+/* read.ts IMAGE_QUESTION_SELECTOR_ERROR */
+#define IMAGE_QUESTION_SELECTOR_ERROR                                                                                    \
+    "The ?q= selector only supports images (raster files, .svg:img, file-backed image URLs, PDF page screenshots)."
+
+/* the `?q=<question>` the current read asks a vision model about its image (splitImageQuestionTarget), NULL for none */
+static _Thread_local const char *t_question;
+
+/* URLSearchParams decoding of one query component: `+` is a space, %XX a byte, a malformed escape stays */
+static char *form_decode(const char *s, size_t n) {
+    sb_t b = SB_INIT;
+    for (size_t i = 0; i < n; i++) {
+        if (s[i] == '+') sb_putc(&b, ' ');
+        else if (s[i] == '%' && i + 2 < n + 0 && isxdigit((unsigned char)s[i + 1]) && isxdigit((unsigned char)s[i + 2])) {
+            char hex[3] = {s[i + 1], s[i + 2], 0};
+            sb_putc(&b, (char)strtol(hex, NULL, 16));
+            i += 2;
+        } else sb_putc(&b, s[i]);
+    }
+    return sb_detach(&b);
+}
+
+/* new URLSearchParams(query).get(name): the first value (owned), NULL when absent */
+static char *query_param(const char *query, const char *name) {
+    for (const char *p = query; *p;) {
+        size_t n = strcspn(p, "&");
+        size_t eq = strcspn(p, "=");
+        size_t kl = eq < n ? eq : n;
+        char *k = form_decode(p, kl);
+        bool hit = !strcmp(k, name);
+        free(k);
+        if (hit) return eq < n ? form_decode(p + eq + 1, n - eq - 1) : xstrdup("");
+        p += n;
+        if (*p == '&') p++;
+    }
+    return NULL;
+}
+
+/* splitImageQuestionTarget's peel: the path before the first `?` (owned) when its query carries a non-empty `q`, which
+ * goes to *question (owned); NULL otherwise */
+static char *image_question_split(const char *path, char **question) {
+    *question = NULL;
+    const char *qm = strchr(path, '?');
+    if (!qm) return NULL;
+    char *q = query_param(qm + 1, "q");
+    if (!q || !*q) {
+        free(q);
+        return NULL;
+    }
+    *question = q;
+    return xstrndup(path, (size_t)(qm - path));
+}
+
+/* resolveJsonReadPath's admission: a JSON selector query on a `.json`/`.jsonl`/`.ndjson` name, or on a file that opens
+ * like JSON and is no image, belongs to the JSON reader */
+static bool json_query_admits(tool_env_t *env, const char *path) {
+    const char *qm = strchr(path, '?');
+    if (!qm) return false;
+    const char *query = qm + 1;
+    bool selector = false;
+    static const char *const KEYS[] = {"q", "query", "raw", "compact", "offset", "limit"};
+    for (size_t i = 0; i < ARRAY_LEN(KEYS) && !selector; i++) {
+        char *v = query_param(query, KEYS[i]);
+        selector = v != NULL;
+        free(v);
+    }
+    if (!selector) return false;
+    char *base = xstrndup(path, (size_t)(qm - path));
+    char *abs = tool_resolve_path(env, base);
+    bool admits = false;
+    if (fs_is_file(abs)) {
+        size_t hn = 0;
+        char *head = fs_read_limit(abs, 256u << 10, &hn, NULL);
+        img_meta_t meta;
+        if (head && !img_sniff((const uint8_t *)head, hn, &meta)) {
+            /* JSON_FILE_PATTERN: .json, .jsonl or .ndjson, optionally followed by a backup suffix */
+            const char *slash = strrchr(base, '/');
+            const char *name = slash ? slash + 1 : base;
+            bool named = false;
+            for (const char *d = strchr(name, '.'); d && !named; d = strchr(d + 1, '.')) {
+                size_t el = !strncasecmp(d, ".jsonl", 6) ? 6 : !strncasecmp(d, ".ndjson", 7) ? 7 : !strncasecmp(d, ".json", 5) ? 5 : 0;
+                if (el && (!d[el] || ((d[el] == '.' || d[el] == '~') && !strpbrk(d + el, "/\\")))) named = true;
+            }
+            size_t k = hn >= 3 && !memcmp(head, "\xef\xbb\xbf", 3) ? 3 : 0;
+            while (k < hn && (head[k] == ' ' || head[k] == '\t' || head[k] == '\n' || head[k] == '\r')) k++;
+            admits = named || (k < hn && (head[k] == '{' || head[k] == '['));
+        }
+        free(head);
+    }
+    free(abs);
+    free(base);
+    return admits;
+}
+
 static bool read_image(tool_ctx_t *ctx, const char *abs, const char *display, int64_t size, tool_result_t *out);
 static void read_archive(tool_env_t *env, tool_ctx_t *ctx, const char *path, const char *abs, const char *sub, tool_result_t *out) {
     char *err = NULL;
@@ -1322,6 +1416,25 @@ static bool read_structured(tool_env_t *env, tool_ctx_t *ctx, const char *path, 
         rf_splits_free(&c);
     }
     return false;
+}
+
+/* "doc.pdf:pageN.png" / "doc.pdf:pageN-M" naming pages of an existing PDF (no such literal file) */
+static bool read_pdf_pages_target(tool_env_t *env, const char *path) {
+    const char *hit = NULL;
+    for (const char *p = path; (p = strchr(p, ':')); p++)
+        if (p - path >= 4 && !strncasecmp(p - 4, ".pdf", 4)) hit = p;
+    if (!hit) return false;
+    char *full = tool_resolve_path(env, path);
+    bool literal = fs_exists(full);
+    free(full);
+    if (literal) return false;
+    char *rest = xstrdup(hit + 1);
+    char *selpart = strchr(rest, ':');
+    if (selpart) *selpart = 0;
+    int first, last;
+    bool ok = pdf_page_token(rest, &first, &last);
+    free(rest);
+    return ok;
 }
 
 /* "doc.pdf:page2.png" / "doc.pdf:page2-4[:sel]" when no such literal file exists; true when handled */
@@ -1871,16 +1984,19 @@ static bool read_image(tool_ctx_t *ctx, const char *abs, const char *display, in
     if (!is_img) return false;
     const char *mime = img_fmt_mime(meta.fmt);
     const ai_model_t *model = ctx && ctx->agent ? ctx->agent->model : NULL;
-    if (model && !model->input_image) {
+    if (!t_question && model && !model->input_image) {
         char *fb = img_format_bytes((uint64_t)size);
         char *dims = meta.w && meta.h ? xasprintf("%dx%d", meta.w, meta.h) : xstrdup("unknown");
         char *ch = meta.channels ? xasprintf("%d", meta.channels) : xstrdup("unknown");
-        tool_result_textf(out,
-                          "Image metadata:\n- MIME: %s\n- Bytes: %lld (%s)\n- Dimensions: %s\n- Channels: %s\n- Alpha: %s\n\n"
-                          "To analyze the image, read `%s?q=<question>` \u2014 the question is answered by a vision model and "
-                          "returned as text.",
+        /* under images.questionRouting: active a text-only active model cannot answer `?q=` either */
+        char *hint = imgq_active_only() ? xstrdup("")
+                                        : xasprintf("\n\nTo analyze the image, read `%s?q=<question>` \u2014 the question is "
+                                                    "answered by a vision model and returned as text.",
+                                                    display);
+        tool_result_textf(out, "Image metadata:\n- MIME: %s\n- Bytes: %lld (%s)\n- Dimensions: %s\n- Channels: %s\n- Alpha: %s%s",
                           mime, (long long)size, fb, dims, ch, meta.has_alpha == 1 ? "yes" : meta.has_alpha == 0 ? "no" : "unknown",
-                          display);
+                          hint);
+        free(hint);
         free(fb), free(dims), free(ch);
         return true;
     }
@@ -1898,14 +2014,35 @@ static bool read_image(tool_ctx_t *ctx, const char *abs, const char *display, in
     }
     img_loaded_t l;
     char *err = NULL;
-    if (img_load_input((const uint8_t *)data, n, mime, abs, "Read image file", settings_bool("images.autoResize", true),
-                       ai_model_lacks_webp(model) ? 1 : 0, &l, &err) < 0) {
+    /* `?q=`: resolveImageQuestionModel before the image loads (its webp exclusion follows the answering model) */
+    char *selected = NULL;
+    const ai_model_t *qmodel = NULL;
+    if (t_question && !(qmodel = imgq_resolve(model, &selected, &err))) {
         tool_result_error(out, "%s", err);
+        free(err);
+        free(data);
+        return true;
+    }
+    if (img_load_input((const uint8_t *)data, n, mime, abs, "Read image file", settings_bool("images.autoResize", true),
+                       ai_model_lacks_webp(qmodel ? qmodel : model) ? 1 : 0, &l, &err) < 0) {
+        tool_result_error(out, "%s", err);
+    } else if (qmodel) {
+        char *answer = imgq_ask(ctx ? ctx->app : NULL, qmodel, selected, l.data, l.mime, t_question,
+                                ctx ? ctx->cancel : NULL, &err);
+        if (answer) {
+            tool_result_text(out, answer);
+            out->details = json_obj();
+            json_set_str(out->details, "resolvedPath", abs);
+            json_set_str(out->details, "contentType", l.mime);
+        } else tool_result_error(out, "%s", err);
+        free(answer);
+        img_loaded_free(&l);
     } else {
         tool_result_text(out, l.text_note);
         tool_result_image(out, l.data, l.mime);
         img_loaded_free(&l);
     }
+    free(selected);
     free(err);
     free(data);
     return true;
@@ -2128,8 +2265,27 @@ static int read_execute_inner(agent_tool_t *self, tool_ctx_t *ctx, const json_t 
     if (str_starts(path, "omc://")) return read_omc_docs(env, path, out);
     if (str_starts(path, "mcp://")) return read_mcp(env, ctx, path, out);
     if (str_starts(path, "rule://")) return read_rule(env, path, out);
+    /* attachment:// declares imageQuestion (attachment-protocol.ts): its `?q=` is peeled before the URL resolves */
+    char *aq_path = NULL, *aq = NULL;
+    const char *outer_question = t_question;
+    if (str_starts(path, "attachment://") && !t_question && (aq_path = image_question_split(path, &aq))) {
+        path = aq_path;
+        t_question = aq;
+    }
     char *uerr = NULL;
     char *internal = tool_resolve_internal_url(env, path, &uerr);
+    if (aq_path) { /* the rest of this read runs with the question; restored on return below */
+        int rc = 0;
+        if (uerr) {
+            tool_result_error(out, "%s", uerr);
+            free(uerr);
+        } else read_located(env, ctx, path, internal ? internal : path, out);
+        free(internal);
+        t_question = outer_question;
+        free(aq_path);
+        free(aq);
+        return rc;
+    }
     if (uerr) {
         tool_result_error(out, "%s", uerr);
         free(uerr);
@@ -2143,10 +2299,42 @@ static int read_execute_inner(agent_tool_t *self, tool_ctx_t *ctx, const json_t 
     return read_path(env, ctx, path, NULL, out);
 }
 
+static int read_path_inner(tool_env_t *env, tool_ctx_t *ctx, const char *path, const located_t *loc, tool_result_t *out);
+static bool read_pdf_pages_target(tool_env_t *env, const char *path);
+
 /* the filesystem read pipeline: directories, archives, sqlite, PDFs, images, notebooks and text. `loc` carries the
  * URL a routed read resolved to `path`; its hints name that URL. */
 static int read_path(tool_env_t *env, tool_ctx_t *ctx, const char *path, const located_t *loc, tool_result_t *out) {
     if (read_structured(env, ctx, path, out) || read_pdf_pages(env, path, out)) return 0;
+    /* `?q=<question>` (JSON admission has ruled the target out; a literal file name with a `?` wins): the path before
+     * the query names the image a vision model answers about */
+    char *qpeeled = NULL, *question = NULL;
+    const char *outer_question = t_question;
+    if (!t_question && strchr(path, '?')) {
+        char *full = tool_resolve_path(env, path);
+        bool literal = fs_exists(full);
+        free(full);
+        if (!literal && !json_query_admits(env, path)) qpeeled = image_question_split(path, &question);
+        if (qpeeled) {
+            path = qpeeled;
+            t_question = question;
+            if (read_pdf_pages_target(env, path)) { /* omc renders no PDF page screenshots */
+                tool_result_error(out, IMAGE_QUESTION_SELECTOR_ERROR);
+                t_question = outer_question;
+                free(qpeeled);
+                free(question);
+                return 0;
+            }
+        }
+    }
+    int rc = read_path_inner(env, ctx, path, loc, out);
+    t_question = outer_question;
+    free(qpeeled);
+    free(question);
+    return rc;
+}
+
+static int read_path_inner(tool_env_t *env, tool_ctx_t *ctx, const char *path, const located_t *loc, tool_result_t *out) {
     selector_t sel;
     char *abs = split_path_sel(env, path, &sel);
     sel.loc = loc;
@@ -2183,6 +2371,10 @@ static int read_path(tool_env_t *env, tool_ctx_t *ctx, const char *path, const l
         tool_result_error(out, "Path '%s' not found", ss ? sp : path);
         free(sp);
         free(ss);
+        goto done;
+    }
+    if (S_ISDIR(st.st_mode) && t_question) {
+        tool_result_error(out, IMAGE_QUESTION_SELECTOR_ERROR);
         goto done;
     }
     if (S_ISDIR(st.st_mode)) {
@@ -2225,6 +2417,10 @@ static int read_path(tool_env_t *env, tool_ctx_t *ctx, const char *path, const l
         goto done;
     }
     if (!sel.raw && read_image(ctx, abs, display, (int64_t)st.st_size, out)) goto done;
+    if (t_question) {
+        tool_result_error(out, IMAGE_QUESTION_SELECTOR_ERROR);
+        goto done;
+    }
     if (!strcasecmp(path_ext(abs), ".pdf") && !sel.raw) {
         size_t plen = 0;
         char *pdata = fs_read_limit(abs, 256u << 20, &plen, NULL);

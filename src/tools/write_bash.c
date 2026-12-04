@@ -19,6 +19,7 @@
 #include "approval.h"
 #include "patch.h"
 #include "hashline.h"
+#include "gh.h"
 #include "fuzzy.h"
 
 #include <ctype.h>
@@ -785,8 +786,37 @@ static void background_result(tool_result_t *out, const char *jid, const char *p
 }
 
 /* completed foreground command -> tool result (omp BashTool #buildCompletedResult / #throwIfUnfinished) */
+/* utils/image-temp.ts appendImageLinks: each image saved under the temp dir as omc-image-<Bun.hash>.<ext> (omp names
+ * it omp-image-…, like generate_image) and one `Image saved: <path>` line per image after the output text */
+static char *append_image_links(char *text, const json_t *images) {
+    if (!json_len(images)) return text;
+    const char *tmp = getenv("TMPDIR");
+#ifdef _WIN32
+    if (!tmp || !*tmp) tmp = getenv("TEMP");
+    if (!tmp || !*tmp) tmp = getenv("TMP");
+#endif
+    if (!tmp || !*tmp) tmp = "/tmp";
+    sb_t lines = SB_INIT;
+    const json_t *im;
+    json_arr_foreach(images, i, im) {
+        const char *mt = json_get_str(im, "mimeType"), *data = json_get_str(im, "data");
+        const char *ext = str_eq(mt, "image/jpeg") ? "jpg" : str_eq(mt, "image/gif") ? "gif" : str_eq(mt, "image/webp") ? "webp" : "png";
+        size_t n = 0;
+        unsigned char *raw = data ? base64_decode(data, strlen(data), &n) : NULL;
+        char *p = xasprintf("%s/omc-image-%llx.%s", tmp, (unsigned long long)gh_wyhash(raw ? raw : (const unsigned char *)"", raw ? n : 0, 0), ext);
+        fs_write_atomic(p, raw ? (const void *)raw : "", raw ? n : 0, 0644);
+        free(raw);
+        sb_appendf(&lines, "%sImage saved: %s", lines.len ? "\n" : "", p);
+        free(p);
+    }
+    char *r = !*text ? sb_detach(&lines) : xasprintf("%s%s%s", text, text[strlen(text) - 1] == '\n' ? "" : "\n", sb_cstr(&lines));
+    sb_free(&lines);
+    free(text);
+    return r;
+}
+
 static void bash_finish(tool_env_t *env, tool_result_t *out, proc_result_t *r, bash_stream_t *bs, double tsec, double req_tsec,
-                        int64_t timeout_ms, const char *cwd, int64_t dur, const strvec_t *notices) {
+                        int64_t timeout_ms, const char *cwd, int64_t dur, const strvec_t *notices, const json_t *images) {
     if (r->spawn_errno && !r->out_len && !bs->pushed) {
         tool_result_error(out, "Failed to spawn shell: %s", strerror(r->spawn_errno));
         return;
@@ -798,6 +828,7 @@ static void bash_finish(tool_env_t *env, tool_result_t *out, proc_result_t *r, b
     out_summary_t sum;
     out_sink_dump(bs->sink, timed_out ? tnotice : cancelled ? "cancelled" : NULL, &sum);
     free(tnotice);
+    sum.output = append_image_links(sum.output, images);
     char *errn = sum.artifact_error ? xasprintf("\n\n[Full output was not saved completely (artifact %s failed)]", sum.artifact_error)
                                     : xstrdup("");
     if (cancelled) {
@@ -1476,7 +1507,7 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
             if (!tr.signal_no) r.exit_code = 128;
         }
         if (tr.truncated) strvec_push(&notices, "[output truncated]");
-        bash_finish(env, out, &r, &bs, tsec, req_tsec, timeout_ms, cwd, tdur, &notices);
+        bash_finish(env, out, &r, &bs, tsec, req_tsec, timeout_ms, cwd, tdur, &notices, NULL);
         out_redirect_collect(&reply_files, out);
         out_sink_free(bs.sink);
         proc_result_free(&r);
@@ -1592,13 +1623,14 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
         toolcmd_run_on_change(tc_run, NULL, NULL); /* bs goes away with this call */
         tc_records = toolcmd_run_records(tc_run);
     }
-    bash_finish(env, out, &r, &bs, tsec, req_tsec, timeout_ms, cwd, dur, &notices);
-    if (tc_run) { /* the commands' images follow the output text (bash.ts: [text, ...result.images]) */
-        json_t *imgs = toolcmd_run_images(tc_run), *im;
+    json_t *imgs = tc_run ? toolcmd_run_images(tc_run) : NULL;
+    bash_finish(env, out, &r, &bs, tsec, req_tsec, timeout_ms, cwd, dur, &notices, imgs);
+    if (json_len(imgs)) { /* the commands' images follow the output text (bash.ts: [text, ...result.images]) */
+        json_t *im;
         if (!out->content) out->content = json_arr();
         json_arr_foreach(imgs, i, im) json_push(out->content, json_clone(im));
-        json_free(imgs);
     }
+    json_free(imgs);
     out_redirect_collect(&reply_files, out);
     out_sink_free(bs.sink);
     proc_result_free(&r);

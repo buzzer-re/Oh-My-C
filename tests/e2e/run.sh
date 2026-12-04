@@ -152,6 +152,21 @@ env OMC_CODING_AGENT_DIR="$T/agent-img" "$B" --model mock/mock-1 -p "attach:read
 # (the last request carrying a tool result: a background skill-description compression may be logged after it)
 check "attachment read" "Read image file [image/"  python3 -I -c 'import json,sys; r=[x for x in map(json.loads, open(sys.argv[1])) if any(m.get("role") == "tool" for m in x.get("messages", []))][-1]; print([m["content"] for m in r["messages"] if m.get("role") == "tool"][-1])' "$T/req.jsonl"
 check "attachment list" "Available attachment URIs: attachment://1."  env OMC_CODING_AGENT_DIR="$T/agent-img" "$B" --model mock/mock-1 -p "attach:read:attachment://3" @red.png
+# read `<image>?q=` (omp utils/image-question.ts): a vision model answers about the image; mock-2 reads images here
+mkdir -p "$T/agent-vq" && sed 's/^\(      - id: mock-2\)$/\1\n        input: [text, image]/' "$T/agent/models.yml" > "$T/agent-vq/models.yml"
+printf 'images:\n  questionRouting: active\n' > "$T/vq-active.yml"; printf 'images:\n  questionTimeoutMs: 1000\n' > "$T/vq-timeout.yml"; printf 'images:\n  blockImages: true\n' > "$T/vq-block.yml"
+check "image question"  "Tool said: vision says: what color (1 image data:image/"  env OMC_CODING_AGENT_DIR="$T/agent-vq" "$B" --model mock/mock-1 --no-session -p "read:red.png?q=what+color"
+check "image question hint" 'To analyze the image, read `red.png?q=<question>`'  env OMC_CODING_AGENT_DIR="$T/agent-vq" "$B" --model mock/mock-1 --no-session -p "read:red.png"
+check "image question active"  "Active model mock/mock-1 does not support image input, and images.questionRouting=active keeps image questions on the active model."  env OMC_CODING_AGENT_DIR="$T/agent-vq" "$B" --model mock/mock-1 --no-session --config "$T/vq-active.yml" -p "read:red.png?q=what"
+check "image question none"  "Resolved model mock/mock-1 does not support image input. Configure a vision-capable model for modelRoles.vision."  "$B" --model mock/mock-1 --no-session -p "read:red.png?q=what"
+check "image question text"  "The ?q= selector only supports images (raster files, .svg:img, file-backed image URLs, PDF page screenshots)."  env OMC_CODING_AGENT_DIR="$T/agent-vq" "$B" --model mock/mock-1 --no-session -p "read:a/b.txt?q=what"
+check "image question timeout"  "Image question timed out after 1s. Increase images.questionTimeoutMs (currently 1000ms; 0 disables) or check the vision model provider."  env OMC_CODING_AGENT_DIR="$T/agent-vq" "$B" --model mock/mock-1 --no-session --config "$T/vq-timeout.yml" -p "read:red.png?q=SLOWVISION"
+check "image question empty"  "Vision model returned no text output."  env OMC_CODING_AGENT_DIR="$T/agent-vq" "$B" --model mock/mock-1 --no-session -p "read:red.png?q=EMPTYVISION"
+check "image question blocked"  "Image submission is disabled by settings (images.blockImages=true). Disable it to ask about images."  env OMC_CODING_AGENT_DIR="$T/agent-vq" "$B" --model mock/mock-1 --no-session --config "$T/vq-block.yml" -p "read:red.png?q=what"
+# (a text-only prompt with an attached image carries a placeholder after the scripted path, so only the start is checked)
+check "image question attachment"  "Tool said: vision says: what color"  env OMC_CODING_AGENT_DIR="$T/agent-vq" "$B" --model mock/mock-1 --no-session -p "attach:read:attachment://1?q=what+color" @red.png
+env OMC_CODING_AGENT_DIR="$T/agent-vq" "$B" --model mock/mock-1 -p "read:red.png?q=journal+me" >/dev/null 2>&1 </dev/null
+check "image question usage"  '"purpose":"image-question"'  bash -c "grep -rh 'journal me' '$T/agent-vq/sessions' | grep -o '\"purpose\":\"image-question\"' | head -1"
 # an input modality the catalog cannot express is dropped with a warning instead of failing models.yml (omp 69dbcc599f)
 mkdir -p "$T/agent-vid" && sed 's/^\(      - id: mock-1\)$/\1\n        input: [text, video]/' "$T/agent/models.yml" > "$T/agent-vid/models.yml"
 check "models.yml modality" "Warning: $T/agent-vid/models.yml: provider \"mock\", model \"mock-1\": input modality \"video\" is not supported yet (allowed: text, image) — ignoring"  env OMC_CODING_AGENT_DIR="$T/agent-vid" "$B" --model mock/mock-1 -p "say:modality ok"
@@ -1091,6 +1106,8 @@ if python3 -c 'import pty' 2>/dev/null; then
     mkdir -p "$T/ask_form" && check "tui ask form" "ask form tui ok"  python3 -I "$ROOT/tests/e2e/ask_form_tui.py" "$B" "$T/req.jsonl" "$T/ask_form"
     # manual retry (omp TurnRecovery.retry, syncRetryHintRow): the idle "F5 to retry" row, tool replay, -c, nothing to retry
     mkdir -p "$T/retry_tui" && check "tui retry"  "retry tui ok"  python3 -I "$ROOT/tests/e2e/retry_tui.py" "$B" "$T/req.jsonl" "$T/retry_tui"
+    # bare autolinks in assistant markdown: git@host addresses, www. addresses, a scheme glued to a word (omp lexer.ts)
+    check "tui autolinks"  "autolink tui ok"  python3 -I "$ROOT/tests/e2e/autolink_tui.py" "$B" "$T/autolink"
     # --restore (omp 97c79a0673, 54e5ba00a6, e88d3525d8): an idle eval snapshot after a finished turn is not replayed; a
     # background job the killed process left without an outcome is reported failed after the replayed call
     mkdir -p "$T/restore_tui" && check "tui restore"  "restore tui ok"  python3 -I "$ROOT/tests/e2e/restore_tui.py" "$B" "$T/req.jsonl" "$T/restore_tui"
@@ -1392,6 +1409,8 @@ check "gl search_mrs"    "Scope: gitlab.example.com (global)"  "${LENVG[@]}" "$B
 check "gl pipeline_view" "- [failed] test (30s) — script_failure  id:201"  "${LENVG[@]}" "$B" --model mock/mock-1 --no-session -p "$(tc gitlab '{"op":"pipeline_view","pipeline":"100"}')"
 check "gl pipeline_watch" "Last 3 log lines:"  "${LENVG[@]}" "$B" --model mock/mock-1 --no-session -p "$(tc gitlab '{"op":"pipeline_watch","pipeline":"100","tail":3}')"
 check "gl job_log"       "Last 5 of 251 log lines:"  "${LENVG[@]}" "$B" --model mock/mock-1 --no-session -p "$(tc gitlab '{"op":"job_log","job":"201","tail":5}')"
+# an image a tool command returns is saved to the temp dir, its path on a line after the output (utils/image-temp.ts)
+check "bash image saved"  "Image saved: ${TMPDIR:-/tmp}/omc-image-"  "${LENVG[@]}" "$B" --model mock/mock-1 --no-session -p "$(tc gitlab '{"op":"file_read","path":"logo.png"}')"
 check "gl mr_note"       "Discussion ID: new0discussion0000000000000000000000000001"  "${LENVG[@]}" "$B" --model mock/mock-1 --no-session -p "$(tc gitlab '{"op":"mr_note","mr":"7","body":"hi"}')"
 check "gl needs enable"  "gitlab: command not found"  env PATH="$ROOT/tests/e2e/bin-glab:$PATH" "$B" --model mock/mock-1 --no-session -p "$(tc gitlab '{"op":"repo_view"}')"
 # implicit local servers (ollama / llama.cpp / LM Studio discovery) against tests/e2e/mock_local.py

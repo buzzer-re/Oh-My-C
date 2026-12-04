@@ -243,7 +243,9 @@ shapes: `box`, `band` (default), `claude`, `pi`, `borderless`, `rule`, `field`, 
 - `markdown.c` renders a marked-style block lexer with omp 19.4's block spacing (one blank row between blocks, none
   before a list that interrupts a paragraph; blank source lines add none of their own): headings, lists with
   hanging wraps, task lists, `▏` quotes, sharp tables with row rules, code fences, OSC 8 links,
-  entities and glyph-preset rules. Unclosed fences render to the end, so streaming is safe. Nesting
+  entities and glyph-preset rules. Bare URLs follow marked's url step: `(?:https?://|ftp://|www\.)[^\s<]+` in any case,
+  cut by trimBareUrl, a scheme glued to a word stays text (omp's `omp-autolink-boundary`), an address with an `@`
+  and no `://` (and a bare `git@host.tld` e-mail run) links as `mailto:` without a URL suffix. Unclosed fences render to the end, so streaming is safe. Nesting
   depth is capped. While a reply streams, a trailing lone `-` line that would underline a paragraph
   (a setext heading) is held back as a bullet being typed. The copy overlay's code/quote blocks
   (`tui_md_extract_blocks`) come from this same lexer.
