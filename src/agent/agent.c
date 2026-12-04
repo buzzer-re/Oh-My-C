@@ -736,8 +736,18 @@ agent_tool_t *agent_find_tool(agent_t *a, const char *name) {
     return NULL;
 }
 
-/* the tool a model's call names: the exact tool (a mounted tool command's exact name is the name itself) */
-static agent_tool_t *find_call_tool(agent_t *a, const char *name) { return agent_find_tool(a, name); }
+/* resolveToolForCall: the tool a model's call names, among the advertised tools, else a mounted tool command by its
+ * exact name (resolveToolCommandTool); a hidden or deselected tool stays unreachable (`propose` while it is a bash
+ * command answers `Tool propose not found`, like omp) */
+static agent_tool_t *find_call_tool(agent_t *a, const char *name) {
+    agent_tool_t *t = agent_find_tool(a, name);
+    if (!t || t->mounted) return t;
+    pthread_mutex_lock(&a->mu);
+    bool advertised = false;
+    for (size_t i = 0; i < a->tools.n && !advertised; i++) advertised = a->tools.v[i] == t;
+    pthread_mutex_unlock(&a->mu);
+    return advertised ? t : NULL;
+}
 
 void agent_remove_tool(agent_t *a, const char *name) {
     pthread_mutex_lock(&a->mu);
