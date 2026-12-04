@@ -16,7 +16,7 @@
  *     targets and properties stay plain (TypeScript colors properties except in an assignment target); `new Foo` is
  *     function color in TypeScript, variable in JavaScript; annotation and conditional colons are keyword color;
  *     TypeScript leaves call / control-statement parens and index brackets unscoped, JavaScript punctuates them
- * Unsupported languages render verbatim, as omp does. */
+ * Markdown: see lex_md. Unsupported languages render verbatim, as omp does. */
 #define _GNU_SOURCE /* memmem, strcasestr, vasprintf: glibc before 2.38 declares them only with it */
 #include "tui/markdown.h"
 
@@ -31,7 +31,7 @@ static const tui_tc_t HSLOT[] = {TUI_TC_SYNTAX_COMMENT,  TUI_TC_SYNTAX_KEYWORD, 
                                  TUI_TC_SYNTAX_TYPE,     TUI_TC_SYNTAX_OPERATOR, TUI_TC_SYNTAX_PUNCTUATION,
                                  TUI_TC_TOOL_DIFF_ADDED, TUI_TC_TOOL_DIFF_REMOVED};
 
-typedef enum { F_C, F_JS, F_PY, F_SH, F_JSON, F_YAML, F_TOML, F_SQL, F_DIFF, F_RUBY, F_LUA, F_HTML, F_CSS, F_REGEX } family_t;
+typedef enum { F_C, F_JS, F_PY, F_SH, F_JSON, F_YAML, F_TOML, F_SQL, F_DIFF, F_RUBY, F_LUA, F_HTML, F_CSS, F_REGEX, F_MD } family_t;
 
 typedef struct {
     const char *names; /* space separated aliases, padded with spaces */
@@ -150,6 +150,7 @@ static const lang_t LANGS[] = {
      " int integer text varchar char boolean float real date timestamp serial bigint numeric decimal ", "",
      " null true false ", " count sum avg min max coalesce now ", "", "", false, false, false},
     {" diff patch udiff ", F_DIFF, "", "", "", "", "", "", "", false, false, false},
+    {" md markdown ", F_MD, "", "", "", "", "", "", "", false, false, false},
     {" ruby rb ", F_RUBY,
      " if elsif else unless case when while until for in do end def class module return yield begin rescue ensure "
      "raise break next redo retry super then and or not alias undef ",
@@ -1375,6 +1376,257 @@ static void lex_html(em_t *e, hs_t *st, const char *s, size_t n) {
     }
 }
 
+/* ---------- Markdown (syntect's Markdown grammar under omp's scope mapping) ----------
+ * Observed against omp's native highlighter (a write card of a .md file): ATX `#` marks, list bullets, the `.` of an
+ * ordered marker, emphasis / strong / code-span delimiters, link and image brackets, autolink and HTML tag angle
+ * brackets, entity `&` `;`, fences and rules are punctuation; heading text and HTML tag names are variable; a fence's
+ * language and a reference link's id are number; escapes and entity names are string. Quotes, tables, setext
+ * headings, indented code, fenced code bodies, reference definitions and strikethrough stay plain. */
+
+static bool md_punct(char c) { return c && strchr("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~", c) != NULL; }
+
+/* the closing run of `n` copies of `c` after `from` (not part of a longer run); SIZE_MAX if none */
+static size_t md_close(const char *s, size_t n, size_t from, char c, size_t len) {
+    for (size_t i = from; i + len <= n; i++) {
+        if (s[i] == '\\') {
+            i++;
+            continue;
+        }
+        size_t k = 0;
+        while (i + k < n && s[i + k] == c) k++;
+        if (k == len && i > from) return i;
+        if (k) i += k - 1;
+    }
+    return SIZE_MAX;
+}
+
+static void md_inline(em_t *e, int base, const char *s, size_t n) {
+    size_t i = 0, run = 0;
+#define FLUSH()                                                                                                        \
+    do {                                                                                                               \
+        if (i > run) em(e, base, s + run, i - run);                                                                    \
+    } while (0)
+    while (i < n) {
+        char c = s[i];
+        if (c == '\\' && (i + 1 == n || md_punct(s[i + 1]))) {
+            FLUSH();
+            em(e, H_STRING, s + i, i + 1 < n ? 2 : 1);
+            i += i + 1 < n ? 2 : 1;
+            run = i;
+            continue;
+        }
+        if (c == '`') {
+            size_t len = 0;
+            while (i + len < n && s[i + len] == '`') len++;
+            size_t close = md_close(s, n, i + len, '`', len);
+            if (close != SIZE_MAX) {
+                FLUSH();
+                em(e, H_PUNCT, s + i, len);
+                em(e, base, s + i + len, close - i - len);
+                em(e, H_PUNCT, s + close, len);
+                i = run = close + len;
+                continue;
+            }
+            i += len;
+            continue;
+        }
+        if (c == '*' || c == '_') {
+            size_t len = 0;
+            while (i + len < n && s[i + len] == c && len < 2) len++;
+            bool open = i + len < n && !isspace((unsigned char)s[i + len]) &&
+                        (c == '*' || i == 0 || !isalnum((unsigned char)s[i - 1]));
+            size_t close = open ? md_close(s, n, i + len, c, len) : SIZE_MAX;
+            if (close != SIZE_MAX && !isspace((unsigned char)s[close - 1])) {
+                FLUSH();
+                em(e, H_PUNCT, s + i, len);
+                md_inline(e, base, s + i + len, close - i - len);
+                em(e, H_PUNCT, s + close, len);
+                i = run = close + len;
+                continue;
+            }
+            i += len;
+            continue;
+        }
+        if (c == '[' || (c == '!' && i + 1 < n && s[i + 1] == '[')) {
+            size_t lb = c == '!' ? i + 1 : i, depth = 0, rb = SIZE_MAX;
+            for (size_t k = lb; k < n; k++) {
+                if (s[k] == '\\') {
+                    k++;
+                    continue;
+                }
+                if (s[k] == '[') depth++;
+                else if (s[k] == ']' && --depth == 0) {
+                    rb = k;
+                    break;
+                }
+            }
+            if (rb != SIZE_MAX && rb + 1 < n && s[rb + 1] == '(') {
+                const char *cp = memchr(s + rb + 2, ')', n - rb - 2);
+                if (cp) {
+                    size_t close = (size_t)(cp - s);
+                    FLUSH();
+                    em(e, H_PUNCT, s + i, lb + 1 - i);
+                    md_inline(e, base, s + lb + 1, rb - lb - 1);
+                    em(e, H_PUNCT, s + rb, 2);
+                    em(e, base, s + rb + 2, close - rb - 2);
+                    em(e, H_PUNCT, s + close, 1);
+                    i = run = close + 1;
+                    continue;
+                }
+            }
+            if (rb != SIZE_MAX && rb + 1 < n && s[rb + 1] == '[') {
+                const char *cp = memchr(s + rb + 2, ']', n - rb - 2);
+                if (cp) {
+                    size_t close = (size_t)(cp - s);
+                    FLUSH();
+                    em(e, H_PUNCT, s + i, lb + 1 - i);
+                    md_inline(e, base, s + lb + 1, rb - lb - 1);
+                    em(e, H_PUNCT, s + rb, 2);
+                    em(e, H_NUMBER, s + rb + 2, close - rb - 2);
+                    em(e, H_PUNCT, s + close, 1);
+                    i = run = close + 1;
+                    continue;
+                }
+            }
+            i++;
+            continue;
+        }
+        if (c == '<') {
+            size_t k = i + 1;
+            bool closing = k < n && s[k] == '/';
+            if (closing) k++;
+            size_t ns = k;
+            while (k < n && (isalnum((unsigned char)s[k]) || s[k] == '-' || s[k] == '+' || s[k] == '.')) k++;
+            const char *gt = memchr(s + i, '>', n - i);
+            if (gt && k > ns && isalpha((unsigned char)s[ns])) {
+                size_t close = (size_t)(gt - s);
+                bool autolink = !closing && k < n && s[k] == ':';
+                FLUSH();
+                em(e, H_PUNCT, s + i, ns - i);
+                if (autolink) {
+                    em(e, base, s + ns, close - ns);
+                } else {
+                    em(e, H_VARIABLE, s + ns, k - ns);
+                    em(e, base, s + k, close - k);
+                }
+                em(e, H_PUNCT, s + close, 1);
+                i = run = close + 1;
+                continue;
+            }
+            i++;
+            continue;
+        }
+        if (c == '&') {
+            size_t k = i + 1;
+            if (k < n && s[k] == '#') k++;
+            size_t ns = k;
+            while (k < n && isalnum((unsigned char)s[k])) k++;
+            if (k > ns && k < n && s[k] == ';') {
+                FLUSH();
+                em(e, H_PUNCT, s + i, 1);
+                em(e, H_STRING, s + i + 1, k - i - 1);
+                em(e, H_PUNCT, s + k, 1);
+                i = run = k + 1;
+                continue;
+            }
+        }
+        i++;
+    }
+    FLUSH();
+#undef FLUSH
+}
+
+static void lex_md(em_t *e, hs_t *st, const char *s, size_t n) {
+    size_t ind = 0;
+    while (ind < n && s[ind] == ' ') ind++;
+    const char *p = s + ind;
+    size_t rest = n - ind;
+    if (st->mode == 3) { /* inside a fence: its closing line is punctuation, the body plain */
+        size_t k = 0;
+        while (k < rest && p[k] == st->delim[0]) k++;
+        if (ind <= 3 && k >= (size_t)(unsigned char)st->delim[1] && k == rest) {
+            em(e, H_NONE, s, ind);
+            em(e, H_PUNCT, p, k);
+            st->mode = 0;
+        } else {
+            em(e, H_NONE, s, n);
+        }
+        return;
+    }
+    if (ind <= 3 && rest >= 3 && (p[0] == '`' || p[0] == '~')) {
+        size_t k = 0;
+        while (k < rest && p[k] == p[0]) k++;
+        if (k >= 3 && !(p[0] == '`' && memchr(p + k, '`', rest - k))) {
+            em(e, H_NONE, s, ind);
+            em(e, H_PUNCT, p, k);
+            size_t l = k;
+            while (l < rest && p[l] == ' ') l++;
+            size_t le = l;
+            while (le < rest && !isspace((unsigned char)p[le])) le++;
+            em(e, H_NONE, p + k, l - k);
+            em(e, H_NUMBER, p + l, le - l);
+            em(e, H_NONE, p + le, rest - le);
+            st->mode = 3;
+            st->delim[0] = p[0];
+            st->delim[1] = (char)MIN(k, 127);
+            return;
+        }
+    }
+    if (ind >= 4 || (rest && (p[0] == '>' || p[0] == '|'))) {
+        em(e, H_NONE, s, n);
+        return;
+    }
+    if (rest && p[0] == '[') { /* a reference definition stays plain */
+        const char *rb = memchr(p, ']', rest);
+        if (rb && (size_t)(rb - p) + 1 < rest && rb[1] == ':') {
+            em(e, H_NONE, s, n);
+            return;
+        }
+    }
+    if (rest && p[0] == '#') {
+        size_t k = 0;
+        while (k < rest && p[k] == '#') k++;
+        if (k <= 6 && (k == rest || p[k] == ' ')) {
+            em(e, H_NONE, s, ind);
+            em(e, H_PUNCT, p, k);
+            size_t t = k;
+            while (t < rest && p[t] == ' ') t++;
+            em(e, H_NONE, p + k, t - k);
+            md_inline(e, H_VARIABLE, p + t, rest - t);
+            return;
+        }
+    }
+    if (rest >= 3 && (p[0] == '-' || p[0] == '*' || p[0] == '_')) { /* thematic break */
+        size_t marks = 0;
+        bool ok = true;
+        for (size_t k = 0; k < rest && ok; k++) {
+            if (p[k] == p[0]) marks++;
+            else if (p[k] != ' ') ok = false;
+        }
+        if (ok && marks >= 3) {
+            em(e, H_NONE, s, ind);
+            em(e, H_PUNCT, p, rest);
+            return;
+        }
+    }
+    if (rest >= 2 && (p[0] == '-' || p[0] == '*' || p[0] == '+') && p[1] == ' ') {
+        em(e, H_NONE, s, ind);
+        em(e, H_PUNCT, p, 1);
+        md_inline(e, H_NONE, p + 1, rest - 1);
+        return;
+    }
+    size_t d = 0;
+    while (d < rest && isdigit((unsigned char)p[d])) d++;
+    if (d && d <= 9 && d + 1 < rest && (p[d] == '.' || p[d] == ')') && p[d + 1] == ' ') {
+        em(e, H_NONE, s, ind + d);
+        em(e, H_PUNCT, p + d, 1);
+        md_inline(e, H_NONE, p + d + 1, rest - d - 1);
+        return;
+    }
+    em(e, H_NONE, s, ind);
+    md_inline(e, H_NONE, p, rest);
+}
+
 static void lex_css(em_t *e, hs_t *st, const char *s, size_t n) {
     size_t i = 0;
     while (i < n) {
@@ -1449,6 +1701,7 @@ void tui_highlight_code(const char *code, const char *lang, const tui_theme_t *t
             case F_REGEX: lex_regex(&e, s, n); break;
             case F_HTML: lex_html(&e, &st, s, n); break;
             case F_CSS: lex_css(&e, &st, s, n); break;
+            case F_MD: lex_md(&e, &st, s, n); break;
             default: lex_code(&e, L, &st, s, n); break;
             }
             em_end(&e);

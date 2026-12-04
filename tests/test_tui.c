@@ -869,6 +869,17 @@ static void test_golden(void) {
     tui_highlight_code("const std = @import(\"std\"); // greet", "zig", tui_theme(), &hl);
     CHECK(hl.n == 1 && strstr(hl.v[0], "mconst\x1b[39m") && strstr(hl.v[0], "mstd\x1b[39m") && strstr(hl.v[0], " greet"));
     strvec_free(&hl);
+    /* markdown (syntect's Markdown under omp's mapping, checked against omp 19.4.0): `#` punctuation, heading text
+     * variable, a fence's language number, fence bodies and quotes plain */
+    CHECK(tui_highlight_supported("md") && tui_highlight_supported("markdown"));
+    hl = (strvec_t){0};
+    tui_highlight_code("# Title\n> quote *x*\n```js\nconst a = 1;\n```\n- [l](u) &amp;", "md", tui_theme(), &hl);
+    char *punct = xstrdup(tui_fg_seq(tui_theme(), TUI_TC_SYNTAX_PUNCTUATION)), *var = xstrdup(tui_fg_seq(tui_theme(), TUI_TC_SYNTAX_VARIABLE));
+    char *h0 = xasprintf("%s#\x1b[39m %sTitle\x1b[39m", punct, var);
+    CHECK(hl.n == 6 && !strcmp(hl.v[0], h0) && !strcmp(hl.v[1], "> quote *x*") && !strcmp(hl.v[3], "const a = 1;") &&
+          strstr(hl.v[2], tui_fg_seq(tui_theme(), TUI_TC_SYNTAX_NUMBER)) && strstr(hl.v[5], "&\x1b[39m"));
+    free(h0), free(punct), free(var);
+    strvec_free(&hl);
     tui_theme_set(NULL);
 }
 
