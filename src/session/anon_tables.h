@@ -191,6 +191,7 @@ static const char *const ANON_FIELD_RULES[][2] = {
     {"responseId", "id"},
     {"firstKeptEntryId", "id"},
     {"providerReplayThroughEntryId", "id"},
+    {"inheritedThroughEntryId", "id"},
     {"fromId", "id"},
     {"targetId", "id"},
     {"sourceEntryId", "id"},
@@ -559,9 +560,10 @@ static const char *const ANON_CONTENT_BLOCK_KEYS[] = {
 };
 
 static const char *const ANON_BUILTIN_TOOLS[] = {
-    "read", "bash", "edit", "ast_grep", "ast_edit", "ask", "debug", "eval", "github", "glob", "grep", "find",
-    "lsp", "checkpoint", "rewind", "context_notes", "new_context", "security_scan", "task", "wait", "todo",
-    "web_search", "write", "memory_edit", "retain", "recall", "reflect", "learn", "manage_skill",
+    "read", "bash", "edit", "ast_grep", "ast_edit", "ask", "debug", "eval", "github", "gitlab", "glob",
+    "grep", "find", "lsp", "checkpoint", "rewind", "context_notes", "new_context", "security_scan", "task",
+    "wait", "todo", "web_search", "write", "memory_edit", "retain", "recall", "reflect", "learn",
+    "manage_skill",
     NULL,
 };
 
