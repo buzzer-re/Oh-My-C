@@ -48,8 +48,10 @@ run() { # app env-var agent-dir binary prompt
         timeout 120 "$4" -p "$5" </dev/null >"$D/out/$1.stdout" 2>&1)
     cp "$D/mock.jsonl" "$D/out/$1.req.jsonl"
     python3 -I - "$D/mock.jsonl" "$D/work" <<'PY' > "$D/out/$1.txt"
-import json, sys
+import json, re, sys
 log, work = sys.argv[1], sys.argv[2]
+# bash's `Image saved:` temp files: omc names them omc-image-…, and the hash is of omp's Bun.Image PNG re-encode
+img = re.compile(r"\bom[pc]-image-[0-9a-f]+\.")
 reqs = [json.loads(l) for l in open(log)]
 seen = set()
 for r in reqs:
@@ -58,7 +60,7 @@ for r in reqs:
         seen.add(m.get("tool_call_id"))
         c = m.get("content")
         t = c if isinstance(c, str) else "".join(p.get("text", "") for p in c if isinstance(p, dict))
-        sys.stdout.write(t.replace(work, "<work>") + "\n")
+        sys.stdout.write(img.sub("omc-image-<hash>.", t.replace(work, "<work>")) + "\n")
 PY
 }
 fails=0; name=""; n=0

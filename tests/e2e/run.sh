@@ -1392,6 +1392,8 @@ check "gl search_mrs"    "Scope: gitlab.example.com (global)"  "${LENVG[@]}" "$B
 check "gl pipeline_view" "- [failed] test (30s) — script_failure  id:201"  "${LENVG[@]}" "$B" --model mock/mock-1 --no-session -p "$(tc gitlab '{"op":"pipeline_view","pipeline":"100"}')"
 check "gl pipeline_watch" "Last 3 log lines:"  "${LENVG[@]}" "$B" --model mock/mock-1 --no-session -p "$(tc gitlab '{"op":"pipeline_watch","pipeline":"100","tail":3}')"
 check "gl job_log"       "Last 5 of 251 log lines:"  "${LENVG[@]}" "$B" --model mock/mock-1 --no-session -p "$(tc gitlab '{"op":"job_log","job":"201","tail":5}')"
+# an image a tool command returns is saved to the temp dir, its path on a line after the output (utils/image-temp.ts)
+check "bash image saved"  "Image saved: ${TMPDIR:-/tmp}/omc-image-"  "${LENVG[@]}" "$B" --model mock/mock-1 --no-session -p "$(tc gitlab '{"op":"file_read","path":"logo.png"}')"
 check "gl mr_note"       "Discussion ID: new0discussion0000000000000000000000000001"  "${LENVG[@]}" "$B" --model mock/mock-1 --no-session -p "$(tc gitlab '{"op":"mr_note","mr":"7","body":"hi"}')"
 check "gl needs enable"  "gitlab: command not found"  env PATH="$ROOT/tests/e2e/bin-glab:$PATH" "$B" --model mock/mock-1 --no-session -p "$(tc gitlab '{"op":"repo_view"}')"
 # implicit local servers (ollama / llama.cpp / LM Studio discovery) against tests/e2e/mock_local.py
