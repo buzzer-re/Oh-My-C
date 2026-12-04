@@ -83,7 +83,9 @@ PROJECT = {
     "readme_url": WEB + "/-/blob/main/README.md", "last_activity_at": "2026-11-20T10:00:00Z",
 }
 FORK = {"id": 43, "name": "proj", "path_with_namespace": "forker/proj", "web_url": f"https://{HOST}/forker/proj",
-        "http_url_to_repo": f"https://{HOST}/forker/proj.git", "ssh_url_to_repo": f"git@{HOST}:forker/proj.git"}
+        "http_url_to_repo": f"https://{HOST}/forker/proj.git",
+        # $FAKE_GLAB_FORK (a local bare repository) stands in for the fork's clone URL, so checkouts never reach a host
+        "ssh_url_to_repo": os.environ.get("FAKE_GLAB_FORK") or f"git@{HOST}:forker/proj.git"}
 
 
 def mr(iid):

@@ -19,7 +19,8 @@ if [ "${1:-}" = "--reset" ]; then # internal: build the git fixture in $2
     g -C "$S" checkout -qb feature/x; printf 'int init(void);\n' > "$S/init.h"; g -C "$S" add -A; g -C "$S" commit -qm init-h
     g -C "$S" checkout -qb fork-feature main; printf 'fork\n' > "$S/fork.txt"; g -C "$S" add -A; g -C "$S" commit -qm fork
     g -C "$S" push -q "$R" main feature/x fork-feature
-    rm -rf "$W"; g clone -q "$R" "$W" 2>/dev/null
+    rm -rf "$W" "$(dirname "$W")/fork.git"; g clone -q "$R" "$W" 2>/dev/null
+    g clone -q --bare "$R" "$(dirname "$W")/fork.git" 2>/dev/null
     g -C "$W" config user.name Fix; g -C "$W" config user.email fix@example.com; g -C "$W" config commit.gpgsign false
     # a branch with mr_checkout's push metadata (as if `op: mr_checkout` had run) plus one local commit
     g -C "$W" branch -q mr-pre origin/feature/x
@@ -39,7 +40,7 @@ chmod +x "$TD_SETUP" "$TD_RESET"
 mkdir -p "$TD_DIR/glabconfig"
 unset GITLAB_TOKEN GITLAB_ACCESS_TOKEN OAUTH_TOKEN GITLAB_HOST GITLAB_URI GITLAB_URL GL_HOST
 export GLAB_CONFIG_DIR="$TD_DIR/glabconfig" OMP_GITHUB_CACHE_DB="$TD_DIR/gh-cache.db" OMP_WORKTREE_DIR="$WT_DIR" \
-    OMC_WORKTREE_DIR="$WT_DIR" FAKE_GLAB_REMOTE="$TD_DIR/remote.git"
+    OMC_WORKTREE_DIR="$WT_DIR" FAKE_GLAB_REMOTE="$TD_DIR/remote.git" FAKE_GLAB_FORK="$TD_DIR/fork.git"
 # GL_FILTER=<regex> keeps only the cases whose name matches
 python3 "$ROOT/tests/parity/gl_cases.py" | python3 -c '
 import re, sys
