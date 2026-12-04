@@ -1381,8 +1381,8 @@ mkdir -p "$T/glagent" "$T/glcfg"; cp "$T/agent/models.yml" "$T/glagent/"; printf
 LENVG=(env -u GITLAB_TOKEN -u GITLAB_ACCESS_TOKEN -u OAUTH_TOKEN -u GITLAB_HOST PATH="$ROOT/tests/e2e/bin-glab:$PATH" GLAB_CONFIG_DIR="$T/glcfg" OMC_CODING_AGENT_DIR="$T/glagent")
 check "gl repo_view"     "Default branch: main"  "${LENVG[@]}" "$B" --model mock/mock-1 --no-session -p "$(tc gitlab '{"op":"repo_view"}')"
 check "gl mr_discussions" "Summary: 2 unresolved, 1 resolved (4 shown)"  "${LENVG[@]}" "$B" --model mock/mock-1 --no-session -p "$(tc gitlab '{"op":"mr_discussions","mr":"!7"}')"
-check "gl search_mrs"    "Scope: gitlab.example.com/grp/sub/proj"  "${LENVG[@]}" "$B" --model mock/mock-1 --no-session -p "$(tc gitlab '{"op":"search_mrs","query":"init"}')"
-check "gl pipeline_view" "- [failed] test (30s)  id:201"  "${LENVG[@]}" "$B" --model mock/mock-1 --no-session -p "$(tc gitlab '{"op":"pipeline_view","pipeline":"100"}')"
+check "gl search_mrs"    "Scope: gitlab.example.com (global)"  "${LENVG[@]}" "$B" --model mock/mock-1 --no-session -p "$(tc gitlab '{"op":"search_mrs","query":"init"}')"
+check "gl pipeline_view" "- [failed] test (30s) — script_failure  id:201"  "${LENVG[@]}" "$B" --model mock/mock-1 --no-session -p "$(tc gitlab '{"op":"pipeline_view","pipeline":"100"}')"
 check "gl pipeline_watch" "Last 3 log lines:"  "${LENVG[@]}" "$B" --model mock/mock-1 --no-session -p "$(tc gitlab '{"op":"pipeline_watch","pipeline":"100","tail":3}')"
 check "gl job_log"       "Last 5 of 251 log lines:"  "${LENVG[@]}" "$B" --model mock/mock-1 --no-session -p "$(tc gitlab '{"op":"job_log","job":"201","tail":5}')"
 check "gl mr_note"       "Discussion ID: new0discussion0000000000000000000000000001"  "${LENVG[@]}" "$B" --model mock/mock-1 --no-session -p "$(tc gitlab '{"op":"mr_note","mr":"7","body":"hi"}')"
