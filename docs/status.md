@@ -167,10 +167,16 @@ effect), the `@` palette sources omc lacks, and omp's Rust-shell `timeout` chang
 - cfg:// record patches | ✅ | cfg_tui.py
 - URL reads: cookies across redirects, refresh redirects | 🟡 | omp's Rust reader engine (site readers, browser
   fallback) not ported
-- `gitlab` tool (gitlab.enabled; all ops, card, approval tiers) | ✅ | gl_parity.sh (146/147, image-temp gap), e2e gl
+- `gitlab` tool (gitlab.enabled; all ops, card, approval tiers) | ✅ | gl_parity.sh (147/147), e2e gl
   checks, TUI compare | no worktree.clone backend for mr_checkout (same as pr_checkout)
 - `mr://` listing (six filters), overview (`?comments=0`, `?unresolved=1`), other-project forms, diffs; mr-reference in
   the URL reference | ✅ | e2e mr checks, gl_parity.sh
+- read `?q=` image questions (images.questionRouting, images.questionTimeoutMs) | ✅ | tool_diff vs omp, e2e image
+  question checks | no PDF page / .svg:img / video / HEIF questions (no renderer)
+- bash: tool-command images saved as `omc-image-<hash>.<ext>` with `Image saved:` lines | ✅ | gl_parity file_read_image,
+  e2e "bash image saved" | hash differs from omp's (Bun.Image PNG re-encode)
+- TUI markdown bare autolinks (e-mail/mailto:, omp-autolink-boundary, trimBareUrl, www.+@ addresses) | ✅ |
+  compare.sh, e2e "tui autolinks", test_tui
 
 **Mention palette, fullscreen, startup:**
 
