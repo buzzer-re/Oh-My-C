@@ -1267,6 +1267,27 @@ static void render_summary(msgview_t *v, int width, strvec_t *o) {
 /* MessageNoticeComponent for TTSR (TtsrNotificationComponent): inverse warning box, padding 1 */
 static void notice_box(const strvec_t *body, int width, strvec_t *o);
 
+/* ruleDescription: the rule's description, else its content, trimmed; NULL when empty (the rule found by name in the
+ * session's discovered rules) */
+static char *ttsr_rule_description(const char *name) {
+    const app_t *a = g_ui ? g_ui->app : NULL;
+    if (!a || !name) return NULL;
+    for (size_t i = 0; i < a->disc.rules.n; i++) {
+        const rule_t *r = &a->disc.rules.v[i];
+        if (!r->name || strcmp(r->name, name)) continue;
+        const char *d = r->description && *r->description ? r->description : r->content;
+        char *t = d ? str_trim(d) : NULL;
+        if (t && !*t) {
+            free(t);
+            t = NULL;
+        }
+        return t;
+    }
+    return NULL;
+}
+
+/* ttsrBox (ui/transcript/messages/notices.tsx): one rule shows its description (two lines collapsed), several rules
+ * list `name: first line…` (four collapsed, then `… +N more`) */
 static void render_ttsr(msgview_t *v, int width, strvec_t *o) {
     strvec_t rules = {0};
     for (const char *p = v->text; p && *p;) {
@@ -1274,37 +1295,81 @@ static void render_ttsr(msgview_t *v, int width, strvec_t *o) {
         strvec_push_own(&rules, xstrndup(p, e ? (size_t)(e - p) : strlen(p)));
         p = e ? e + 2 : NULL;
     }
+    bool expanded = g_ui && g_ui->expand_tools;
+    char *hint = expanded ? xstrdup("") : xasprintf(" (%s to expand)", expand_key_hint());
     char *header;
+    strvec_t texts = {0};
     if (rules.n <= 1) {
         char *b = tui_bold(rules.n ? rules.v[0] : "");
         header = xasprintf("%s Injecting rule: %s  %s", tui_sym("status.warning"), b, tui_sym("icon.rewind"));
         free(b);
+        char *desc = ttsr_rule_description(rules.n ? rules.v[0] : NULL);
+        if (desc) {
+            size_t nl = 0;
+            const char *third = desc;
+            for (int k = 0; k < 2 && third; k++) {
+                third = strchr(third, '\n');
+                if (third) third++, nl++;
+            }
+            if (expanded || !third) {
+                strvec_push_own(&texts, tui_italic(desc));
+            } else {
+                char *two = xasprintf("%.*s\xe2\x80\xa6", (int)(third - desc - 1), desc);
+                strvec_push_own(&texts, tui_italic(two));
+                strvec_push_own(&texts, tui_italic(hint));
+                free(two);
+            }
+            free(desc);
+        }
     } else {
         header = xasprintf("%s Injecting %zu rules:  %s", tui_sym("status.warning"), rules.n, tui_sym("icon.rewind"));
+        size_t shown = expanded ? rules.n : MIN(rules.n, (size_t)4);
+        bool elided = false;
+        for (size_t i = 0; i < shown; i++) {
+            char *line = tui_bold(rules.v[i]);
+            char *desc = ttsr_rule_description(rules.v[i]);
+            if (desc) {
+                char *cut = expanded ? NULL : strchr(desc, '\n');
+                char *d;
+                if (cut) {
+                    elided = true;
+                    size_t n = (size_t)(cut - desc);
+                    while (n && isspace((unsigned char)desc[n - 1])) n--;
+                    d = xasprintf("%.*s\xe2\x80\xa6", (int)n, desc);
+                } else {
+                    d = xstrdup(desc);
+                }
+                char *it = tui_italic(d), *x = xasprintf("%s: %s", line, it);
+                free(line);
+                line = x;
+                free(it);
+                free(d);
+                free(desc);
+            }
+            strvec_push_own(&texts, line);
+        }
+        if (rules.n > shown) {
+            char *m = xasprintf("\xe2\x80\xa6 +%zu more%s", rules.n - shown, hint);
+            strvec_push_own(&texts, tui_italic(m));
+            free(m);
+        } else if (elided) {
+            strvec_push_own(&texts, tui_italic(hint));
+        }
     }
     strvec_t body = {0};
     int cw = MAX(1, width - 2);
     strvec_push(&body, "");
     tui_wrap_text_with_ansi(header, cw, &body);
-    if (rules.n > 1) {
+    if (texts.n) {
         strvec_push(&body, "");
-        for (size_t i = 0; i < rules.n && (i < 4 || (g_ui && g_ui->expand_tools)); i++) {
-            char *b = tui_bold(rules.v[i]);
-            tui_wrap_text_with_ansi(b, cw, &body);
-            free(b);
-        }
-        if (rules.n > 4 && !(g_ui && g_ui->expand_tools)) {
-            char *m = xasprintf("\xe2\x80\xa6 +%zu more (%s to expand)", rules.n - 4, expand_key_hint());
-            char *it = tui_italic(m);
-            tui_wrap_text_with_ansi(it, cw, &body);
-            free(it);
-            free(m);
-        }
+        for (size_t i = 0; i < texts.n; i++) tui_wrap_text_with_ansi(texts.v[i], cw, &body);
     }
     strvec_push(&body, "");
     notice_box(&body, width, o);
     strvec_free(&body);
+    strvec_free(&texts);
     free(header);
+    free(hint);
     strvec_free(&rules);
 }
 
