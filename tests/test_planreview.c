@@ -1,4 +1,5 @@
-/* test_planreview.c - plan review overlay (ui/planreview.c) against an omp v18.22.0 capture.
+/* test_planreview.c - plan review overlay (ui/planreview.c) against an omp v18.22.0 capture (recaptured unchanged
+ * from omp v19.4.0).
  *
  * tests/fixtures/planreview/overlay.ansi is `tmux capture-pane -e` of omp's plan review overlay (120x40,
  * titanium, truecolor, unicode glyphs) for tests/fixtures/planreview/plan.md, proposed in plan mode
