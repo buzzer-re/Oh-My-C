@@ -23,11 +23,8 @@ static const char USAGE[] = "Usage: /todo <verb> [args]\n"
                             "  /todo drop   [<task|phase>]        Mark task/phase/all abandoned\n"
                             "  /todo rm     [<task|phase>]        Remove task/phase/all";
 
-/* the HUD expansion flag (omc has no live todo HUD yet; kept for when it lands) */
-static bool g_expanded;
-
 /* getLatestTodoPhasesFromEntries over the active branch, else the session's todo state (owned) */
-static json_t *current_phases(app_t *a) {
+json_t *ui_todo_current_phases(app_t *a) {
     json_t *path = a->session ? session_current_path(a->session) : NULL, *found = NULL;
     for (size_t i = json_len(path); i-- > 0 && !found;) {
         const json_t *e = json_at(path, i);
@@ -55,6 +52,7 @@ static json_t *current_phases(app_t *a) {
     }
     if (found && json_len(found)) return found;
     json_free(found);
+    if (!a->env) return json_arr();
     pthread_mutex_lock(&a->env->mu);
     json_t *r = json_clone(a->env->todo.phases);
     pthread_mutex_unlock(&a->env->mu);
@@ -178,7 +176,7 @@ static void commit(ui_t *u, json_t *next, const char *action, bool removed) {
     agent_append_message(a->agent, msg);
     pthread_mutex_unlock(&a->agent->mu);
     free(text);
-    json_free(next);
+    ui_todo_hud_set(u, next); /* setTodos(nextPhases) */
 }
 
 static void status(ui_t *u, const char *m) { add_notice(u, "info", m); }
@@ -237,7 +235,7 @@ static void append_cmd(ui_t *u, const char *rest) {
         add_notice(u, "error", "Usage: /todo append [<phase>] <task...>");
         return;
     }
-    json_t *next = current_phases(u->app), *target = NULL;
+    json_t *next = ui_todo_current_phases(u->app), *target = NULL;
     const char *content_src;
     char *joined = NULL;
     if (tok.n == 1) {
@@ -280,7 +278,7 @@ static void append_cmd(ui_t *u, const char *rest) {
 }
 
 static void op_cmd(ui_t *u, const char *op, const char *task, const char *phase, const char *action, bool removed, const char *ok) {
-    json_t *cur = current_phases(u->app), *args = json_obj();
+    json_t *cur = ui_todo_current_phases(u->app), *args = json_obj();
     if (task) json_set_str(args, "task", task);
     if (phase) json_set_str(args, "phase", phase);
     strvec_t errs = {0};
@@ -304,7 +302,7 @@ static void start_cmd(ui_t *u, const char *rest) {
         add_notice(u, "error", "Usage: /todo start <task>");
         return;
     }
-    json_t *cur = current_phases(u->app);
+    json_t *cur = ui_todo_current_phases(u->app);
     const json_t *hit = find_task(cur, rest);
     if (!hit) statusf(u, "error", "No task matched \"%s\". Use /todo to list current tasks.", rest);
     else {
@@ -320,7 +318,7 @@ static void start_cmd(ui_t *u, const char *rest) {
 static void mutate_cmd(ui_t *u, const char *verb, const char *rest) {
     bool rm = !strcmp(verb, "rm");
     const char *target = rm ? NULL : !strcmp(verb, "done") ? "completed" : "abandoned";
-    json_t *cur = current_phases(u->app);
+    json_t *cur = ui_todo_current_phases(u->app);
     char *trimmed = str_trim(rest);
     if (!*trimmed) {
         if (rm) {
@@ -394,7 +392,7 @@ static void edit_cmd(ui_t *u) {
         return;
     }
     free(ed);
-    json_t *cur = current_phases(u->app);
+    json_t *cur = ui_todo_current_phases(u->app);
     char *initial = json_len(cur) ? todo_phases_to_markdown(cur) : xstrdup("# Todos\n- [ ] (replace this with your tasks)\n");
     json_free(cur);
     bool no_editor = false;
@@ -423,7 +421,7 @@ static void edit_cmd(ui_t *u) {
 void ui_todo_command(ui_t *u, const char *arg) {
     char *trimmed = str_trim(arg);
     if (!*trimmed) {
-        json_t *cur = current_phases(u->app);
+        json_t *cur = ui_todo_current_phases(u->app);
         if (!json_len(cur)) status(u, "No todos. Use /todo append <task> to start one.");
         else {
             char *md = todo_phases_to_markdown(cur);
@@ -440,11 +438,13 @@ void ui_todo_command(ui_t *u, const char *arg) {
     char *v0 = xstrndup(trimmed, vl), *verb = lower(v0);
     free(v0);
     char *rest = str_trim(trimmed + vl);
-    if (!strcmp(verb, "expand")) g_expanded = true;
-    else if (!strcmp(verb, "collapse")) g_expanded = false;
+    if (!strcmp(verb, "expand")) ui_todo_hud_set_expanded(u, true);
+    else if (!strcmp(verb, "collapse")) {
+        if (ui_todo_hud_expanded()) ui_todo_hud_set_expanded(u, false);
+    }
     else if (!strcmp(verb, "edit")) edit_cmd(u);
     else if (!strcmp(verb, "copy")) {
-        json_t *cur = current_phases(u->app);
+        json_t *cur = ui_todo_current_phases(u->app);
         if (!json_len(cur)) add_notice(u, "warning", "No todos to copy.");
         else {
             char *md = todo_phases_to_markdown(cur);
@@ -454,7 +454,7 @@ void ui_todo_command(ui_t *u, const char *arg) {
         }
         json_free(cur);
     } else if (!strcmp(verb, "export")) {
-        json_t *cur = current_phases(u->app);
+        json_t *cur = ui_todo_current_phases(u->app);
         if (!json_len(cur)) add_notice(u, "warning", "No todos to export.");
         else {
             char *target = todo_path(u, rest), *md = todo_phases_to_markdown(cur);

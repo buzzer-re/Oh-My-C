@@ -7,6 +7,7 @@
 #include "tui/editor.h"
 #include "tui/fuzzy.h"
 #include "tui/keys.h"
+#include "tui/latex.h"
 #include "tui/markdown.h"
 #include "tui/motion.h"
 #include "tui/render.h"
@@ -669,10 +670,8 @@ static strvec_t render_fixture(const char *name, tui_md_opts_t *o, int width) {
     return out;
 }
 
-/* inline and block HTML (markdown.ts normalizeHtmlForTerminal, #renderHtmlBlock, collapseInlineHtml and marked's
- * inline html rule); the expected rows are omp 18.18.7's assistant-message render at 100 columns (98 content), with
- * the blank rows between blocks of omp 19.4's renderBlocks (checked against omp 19.4.0; the rest of 19.4's HTML
- * rendering is not ported yet) */
+/* inline and block HTML (omp 19.4 text/markdown renderInline / renderHtmlBlock over marked's html tokens); the expected
+ * rows are omp 19.4.0's assistant-message render at 100 columns (98 content), captured with tests/tui/compare.sh */
 static void test_markdown_html(void) {
     tui_theme_set(tui_theme_builtin("dark", TUI_COLOR_TRUECOLOR));
     const struct {
@@ -680,25 +679,25 @@ static void test_markdown_html(void) {
         const char **want;
     } cases[] = {
         {"call <form><p>Pick a <b>store</b></p><fieldset><legend>Store</legend><label><input type=\\\"radio\\\" name=\\\"s\\\" value=\\\"sqlite\\\" checked> SQLite</label></fieldset></form> end",
-         (const char *[]){"call <form>Pick a <b>store</b>", "<fieldset><legend>Store</legend><label><input type=\\\"radio\\\" name=\\\"s\\\" value=\\\"sqlite\\\" checked>", "SQLite</label></fieldset></form> end", NULL}},
+         (const char *[]){"call <form>", "Pick a <b>store</b>", "<fieldset><legend>Store</legend><label><input type=\\\"radio\\\" name=\\\"s\\\" value=\\\"sqlite\\\" checked>", "SQLite</label></fieldset></form> end", NULL}},
         {"x <ol start=3><li>a</li><li>b</li></ol> y\n\n<ol start=3><li>a</li><li>b</li></ol>\n\nafter",
-         (const char *[]){"x 3. a", "", "4. b", "y", "", "3. a", "4. b", "", "after", NULL}},
+         (const char *[]){"x", "3. a", "4. b", " y", "", "3. a", "4. b", "", "after", NULL}},
         {"<ul><li>Parent<ul><li>Child</li><li>Second child</li></ul><ol start=\"3\"><li>Ordered child</li></ol></li><li>Sibling</li></ul>\n\nFirst<br><br>Second, a<br/>b<br />c\n\n<p></p>Visible\n\n<ul>\n  <li>First</li>\n  <li>Second</li>\n</ul>\n\nend",
-         (const char *[]){"\xe2\x80\xa2" " Parent", "  \xe2\x80\xa2" " Child", "  \xe2\x80\xa2" " Second child", "  3. Ordered child", "\xe2\x80\xa2" " Sibling", "", "First", "", "Second, a", "b", "c", "", "", "Visible", "", "\xe2\x80\xa2" " First", "\xe2\x80\xa2" " Second", "", "end", NULL}},
+         (const char *[]){"\xe2\x80\xa2" " Parent", "  " "\xe2\x80\xa2" " Child", "  " "\xe2\x80\xa2" " Second child", "  3. Ordered child", "\xe2\x80\xa2" " Sibling", "", "First", "", "Second, a", "b", "c", "", "Visible", "", "\xe2\x80\xa2" " First", "\xe2\x80\xa2" " Second", "", "end", NULL}},
         {"before\n\n<hr>\n\nafter <hr/> x <blockquote>q</blockquote> y\n\n<blockquote>heads up, <code>a &lt; b</code> warning</blockquote>\n\ntail",
-         (const char *[]){"before", "", "<hr80>", "", "", "after", "<hr80>", " x", "\xe2\x96\x8f" " q", " y", "\xe2\x96\x8f" " heads up, a < b warning", "", "", "tail", NULL}},
+         (const char *[]){"before", "", "<hr80>", "", "after", "x q y", "", "\xe2\x96\x8f" " heads up, a < b warning", "", "tail", NULL}},
         {"a <code>a &lt; b</code> c <!-- hidden --> d <code>x \\* `y` *z* [l](http://u) &amp;lt; <b>t</b></code> **<code>b</code>** <span>s</span> e &#10; f &#x41;&amp;&nbsp;g <a title=\"x>y\" href=\\\"q\\\">L</a> <img src=\"a.png\"/> </code> h <code>dangling",
-         (const char *[]){"a a < b c  d x * y z l &lt; <b>t</b> b s e", " f A& g <a title=\"x>y\" href=\\\"q\\\">L</a> <img src=\"a.png\"/>  h dangling", NULL}},
+         (const char *[]){"a a < b c  d x \\* `y` *z* [l](http://u) &lt; <b>t</b> b s e", " f A& g <a title=\"x>y\" href=\\\"q\\\">L</a> <img src=\"a.png\"/>  h dangling", NULL}},
         {"# Head <code>x</code> <br> two\n\n- item <b>bold</b><br>next\n- <ul><li>in</li></ul>\n- item\n  <div>\n  blk <p>p</p>\n  </div>\n  after\n\n| A | B |\n| --- | --- |\n| x<hr>y | <code>&amp;self</code> <ol start=\"2\"><li>q</li><li>r</li></ol> |\n\n> quote <br> line\n> <p>para</p>\n\n<div class=\"a\">\n<p>Hello &amp; <em>world</em></p>\n\n<ol start=' 7'><li>s</li></ol>\n</div>\nfinal",
-         (const char *[]){"Head x", "two", "", "- item <b>bold</b>", "  next", "- \xe2\x80\xa2" " in", "", "- item", "  <div>", "  blk", "  p", "", "  </div>", "", "  after", "", "\xe2\x94\x8c" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\xac" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\x90", "\xe2\x94\x82" " A \xe2\x94\x82" " B          \xe2\x94\x82", "\xe2\x94\x9c" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\xbc" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\xa4", "\xe2\x94\x82" " x \xe2\x94\x82" " &self 2. q \xe2\x94\x82", "\xe2\x94\x82" " y \xe2\x94\x82" "            \xe2\x94\x82", "\xe2\x94\x82" "   \xe2\x94\x82" " 3. r       \xe2\x94\x82", "\xe2\x94\x94" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\xb4" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\x98", "", "\xe2\x96\x8f" " quote", "\xe2\x96\x8f" " line", "\xe2\x96\x8f", "\xe2\x96\x8f" " para", "", "<div class=\"a\">", "Hello & <em>world</em>", "1. s", "", "</div>", "", "final", NULL}},
+         (const char *[]){"Head x", "two", "", "- item <b>bold</b>", "  next", "- " "\xe2\x80\xa2" " in", "- item", "  <div>", "  blk <p>p</p>", "  </div>", "  after", "", "\xe2\x94\x8c" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\xac" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\x90", "\xe2\x94\x82" " A " "\xe2\x94\x82" " B     " "\xe2\x94\x82", "\xe2\x94\x9c" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\xbc" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\xa4", "\xe2\x94\x82" " x " "\xe2\x94\x82" " &self " "\xe2\x94\x82", "\xe2\x94\x82" " y " "\xe2\x94\x82" " 2. q  " "\xe2\x94\x82", "\xe2\x94\x82" "   " "\xe2\x94\x82" " 3. r  " "\xe2\x94\x82", "\xe2\x94\x94" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\xb4" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\x98", "", "\xe2\x96\x8f" " quote", "\xe2\x96\x8f" " line", "\xe2\x96\x8f", "\xe2\x96\x8f" " para", "", "<div class=\"a\">", "<p>Hello &amp; <em>world</em></p>", "", "1. s", "", "</div>", "", "final", NULL}},
         {"a</p>\n\nb<br>\n\n**c<br>**\n\nd\n\n- e<br>\n- f\n\n| g |\n| - |\n| h<br> |\n\nend",
-         (const char *[]){"a", "", "", "b", "", "", "c", "", "", "d", "", "- e", "", "- f", "", "\xe2\x94\x8c" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\x90", "\xe2\x94\x82" " g \xe2\x94\x82", "\xe2\x94\x9c" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\xa4", "\xe2\x94\x82" " h \xe2\x94\x82", "\xe2\x94\x94" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\x98", "", "end", NULL}},
+         (const char *[]){"a", "", "b", "", "", "c", "", "", "d", "", "- e", "", "- f", "", "\xe2\x94\x8c" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\x90", "\xe2\x94\x82" " g " "\xe2\x94\x82", "\xe2\x94\x9c" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\xa4", "\xe2\x94\x82" " h " "\xe2\x94\x82", "\xe2\x94\x94" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\x80" "\xe2\x94\x98", "", "end", NULL}},
         {"x **<ol><li>a</li></ol>** <li>b</li> *<ul><li>c<ul><li>d</li></ul></li></ul>* e ~~f<br>~~ g\n\nA <input\nvalue=\"q\"> B <a title=\"x> C <p class=\"a>b\">D</p> <BR>E<P>F</P> G<Br/>H\n\nI &#0; J &#99999999; L &#65 M &AMP; N &#x4a;&#X4B;\n\n<!-- multi\nline -->\nafter comment\n\n<!-->\nz",
-         (const char *[]){"x 1. a", " \xe2\x80\xa2" " b", "\xe2\x80\xa2" " c", "  \xe2\x80\xa2" " d", "", " e f", " g", "", "A <input", "value=\"q\"> B <a title=\"x> C", "b\">D", "", "EF", "G", "H", "", "I  J  L &#65 M & N JK", "", "after comment", "", "<!-->", "", "z", NULL}},
+         (const char *[]){"x 1. a", "\xe2\x80\xa2" " b " "\xe2\x80\xa2" " c", "  " "\xe2\x80\xa2" " d e f", " g", "", "A <input", "value=\"q\"> B <a title=\"x> C <p class=\"a>b\">D", "E", "F", " G", "H", "", "I &#0; J &#99999999; L &#65 M & N JK", "", "after comment", "", "<!-->", "", "z", NULL}},
         {"<details>\n<summary>More</summary>\n\nhidden <b>x</b>\n</details>\n\n<p>open para\n\nstill html</p>\nnext",
          (const char *[]){"<details>", "<summary>More</summary>", "", "hidden <b>x</b>", "</details>", "", "open para", "", "still html", "", "next", NULL}},
         {"<pre>\n  keep  <code>c</code>\n</pre>\n\n<table><tr><td>1</td></tr></table>\n\nok <user@example.com> <http://a.b/c> <x-y z=\"1\">w</x-y>",
-         (const char *[]){"<pre>", "  keep  c", "</pre>", "", "<table><tr><td>1</td></tr></table>", "", "ok user@example.com http://a.b/c <x-y z=\"1\">w</x-y>", NULL}},
+         (const char *[]){"<pre>", "  keep  <code>c</code>", "</pre>", "", "<table><tr><td>1</td></tr></table>", "", "ok user@example.com http://a.b/c <x-y z=\"1\">w</x-y>", NULL}},
     };
     sb_t hr = SB_INIT;
     sb_repeat(&hr, "\xe2\x94\x80", 80);
@@ -751,15 +750,21 @@ static void test_markdown_html(void) {
     CHECK(a.n == 1 && b.n == 1 && !strcmp(a.v[0], b.v[0]));
     strvec_free(&a);
     strvec_free(&b);
-    /* renderInlineMarkdown: <code> runs collapse, and each other tag is normalized with a fresh list state */
+    /* inlineMarkdown (renderInline of the inline tokens): <code> runs collapse, an <ol> numbers its items */
     char *s = tui_md_inline("Use <code>&amp;self</code> not <code>&amp;mut self</code>", &o);
     char *sp = tui_strip_ansi(s);
     CHECK(!strcmp(sp, "Use &self not &mut self"));
     free(s);
     free(sp);
+    /* hex colors in prose and a lone hex code span draw as swatches (omp 19.4 inline.ts swatch) */
+    s = tui_md_inline("Color #ff8800, `#0af`, not#abc, #abc-x", &o);
+    sp = tui_strip_ansi(s);
+    CHECK(!strcmp(sp, "Color \xe2\x96\xa0 #ff8800, \xe2\x96\xa0 #0af, not#abc, #abc-x") && strstr(s, "\x1b[48;2;255;136;0m\x1b[38;2;0;0;0m#ff8800"));
+    free(s);
+    free(sp);
     s = tui_md_inline("<ol start=3><li>a</li><li>b</li></ol>", &o);
     sp = tui_strip_ansi(s);
-    CHECK(!strcmp(sp, "\xe2\x80\xa2 a\n\xe2\x80\xa2 b\n"));
+    CHECK(!strcmp(sp, "3. a\n4. b"));
     free(s);
     free(sp);
 }
@@ -851,7 +856,7 @@ static void test_golden(void) {
     o.hyperlinks = false;
     o.padding_x = 1;
     o.code_indent = 0;
-    const char *const names[] = {"basic", "code", "lists", "mdedge", "regex", "hlpyts", "hlts"};
+    const char *const names[] = {"basic", "code", "lists", "mdedge", "regex", "hlpyts", "hlts", "math"};
     for (size_t i = 0; i < ARRAY_LEN(names); i++) {
         strvec_t got = render_fixture(names[i], &o, 100);
         check_golden(names[i], &got);
@@ -893,6 +898,17 @@ static void test_golden(void) {
     hl = (strvec_t){0};
     tui_highlight_code("const std = @import(\"std\"); // greet", "zig", tui_theme(), &hl);
     CHECK(hl.n == 1 && strstr(hl.v[0], "mconst\x1b[39m") && strstr(hl.v[0], "mstd\x1b[39m") && strstr(hl.v[0], " greet"));
+    strvec_free(&hl);
+    /* markdown (syntect's Markdown under omp's mapping, checked against omp 19.4.0): `#` punctuation, heading text
+     * variable, a fence's language number, fence bodies and quotes plain */
+    CHECK(tui_highlight_supported("md") && tui_highlight_supported("markdown"));
+    hl = (strvec_t){0};
+    tui_highlight_code("# Title\n> quote *x*\n```js\nconst a = 1;\n```\n- [l](u) &amp;", "md", tui_theme(), &hl);
+    char *punct = xstrdup(tui_fg_seq(tui_theme(), TUI_TC_SYNTAX_PUNCTUATION)), *var = xstrdup(tui_fg_seq(tui_theme(), TUI_TC_SYNTAX_VARIABLE));
+    char *h0 = xasprintf("%s#\x1b[39m %sTitle\x1b[39m", punct, var);
+    CHECK(hl.n == 6 && !strcmp(hl.v[0], h0) && !strcmp(hl.v[1], "> quote *x*") && !strcmp(hl.v[3], "const a = 1;") &&
+          strstr(hl.v[2], tui_fg_seq(tui_theme(), TUI_TC_SYNTAX_NUMBER)) && strstr(hl.v[5], "&\x1b[39m"));
+    free(h0), free(punct), free(var);
     strvec_free(&hl);
     tui_theme_set(NULL);
 }
@@ -2614,8 +2630,161 @@ static void test_fsview(void) {
     g_copied = NULL;
 }
 
+
+/* ---------- LaTeX math (omp 19.4 text/latex*.ts; expectations from packages/tui/test/text/latex*.test.ts) ---------- */
+
+static bool latex_eq(const char *src, const char *want) {
+    char *got = tui_latex_to_unicode(src);
+    bool ok = !strcmp(got, want);
+    if (!ok) fprintf(stderr, "latex %s\n  got  %s\n  want %s\n", src, got, want);
+    free(got);
+    return ok;
+}
+
+/* latexToBlock rows (trailing blanks trimmed when `trim`), each row stripped of SGR when `strip` */
+static bool block_eq(const char *src, bool trim, bool strip, const char *const *want) {
+    strvec_t rows = {0};
+    tui_latex_to_block(src, &rows);
+    size_t n = 0;
+    while (want[n]) n++;
+    bool ok = rows.n == n;
+    for (size_t i = 0; i < rows.n; i++) {
+        char *r = strip ? tui_strip_ansi(rows.v[i]) : xstrdup(rows.v[i]);
+        size_t l = strlen(r);
+        while (trim && l && r[l - 1] == ' ') r[--l] = 0;
+        if (ok && strcmp(r, want[i])) ok = false;
+        free(rows.v[i]);
+        rows.v[i] = r;
+    }
+    if (!ok) {
+        fprintf(stderr, "latex block %s:\n", src);
+        for (size_t i = 0; i < rows.n; i++) fprintf(stderr, "  |%s|\n", rows.v[i]);
+    }
+    strvec_free(&rows);
+    return ok;
+}
+
+#define RED "\x1b[38;2;255;0;0m"
+#define W(...) ((const char *const[]){__VA_ARGS__, NULL})
+
+static void test_latex(void) {
+    CHECK(latex_eq("\\textcolor{red}{x}", RED "x\x1b[39m"));
+    CHECK(latex_eq("\\textcolor[HTML]{C5FFD6}{x}", "\x1b[38;2;197;255;214mx\x1b[39m"));
+    CHECK(latex_eq("\\textcolor[RGB]{128,64,32}{x}", "\x1b[38;2;128;64;32mx\x1b[39m"));
+    CHECK(latex_eq("\\textcolor{red!50!blue}{x}", "\x1b[38;2;128;0;128mx\x1b[39m"));
+    CHECK(latex_eq("{\\color{red}a {\\color{blue}b} c} d", RED "a \x1b[38;2;0;0;255mb" RED " c\x1b[39m d"));
+    CHECK(latex_eq("\\colorbox{yellow}{x}", "\x1b[48;2;255;255;0mx\x1b[49m"));
+    CHECK(latex_eq("\\fcolorbox{red}{yellow}{x}", RED "[\x1b[39m\x1b[48;2;255;255;0mx\x1b[49m" RED "]\x1b[39m"));
+    char *pr = tui_latex_render_in_text("\\textcolor{red}{alert}"), *pp = tui_strip_ansi(pr);
+    CHECK(!strcmp(pp, "alert") && strstr(pr, RED));
+    free(pr), free(pp);
+    CHECK(latex_eq("\\textbf{\\frac{\\textit{ab}}{c}}", "\x1b[1m(\x1b[3mab\x1b[23m)/c\x1b[22m"));
+    CHECK(latex_eq("\\textit{x^{\\textcolor{red}{q}}}", "\x1b[3mx^(" RED "q\x1b[39m)\x1b[23m"));
+    CHECK(latex_eq("\\color{red}\\xrightarrow[n]{x}", RED "\xe2\x86\x92\xcb\xa3\xe2\x82\x99\x1b[39m"));
+    CHECK(latex_eq("\\begin{pmatrix}\\color{red}a\\end{pmatrix}b", "(" RED "a\x1b[39m)b"));
+    CHECK(latex_eq("\\textbf{\\textit{A\\textnormal{B}C}}", "\x1b[1m\x1b[3mA\x1b[22m\x1b[23mB\x1b[1m\x1b[3mC\x1b[22m\x1b[23m"));
+    CHECK(latex_eq("\\texttt{x}\\textsf{y}", "xy"));
+    CHECK(latex_eq("\\textbf{x}", "\x1b[1mx\x1b[22m") && latex_eq("\\textsl{x}", "\x1b[3mx\x1b[23m") &&
+          latex_eq("\\emph{x}", "\x1b[3mx\x1b[23m"));
+    char *nb = tui_latex_to_unicode("\\textbf{outer \\textbf{inner} outer}"), *nbp = tui_strip_ansi(nb);
+    CHECK(!strcmp(nbp, "outer inner outer") && strstr(nb, "\x1b[22m\x1b[1m outer"));
+    free(nb), free(nbp);
+    CHECK(latex_eq("\\hat{\\textbf{x}}", "\x1b[1mx\xcc\x82\x1b[22m"));
+    CHECK(latex_eq("\\frac{\\textbf{a}}{b}", "\x1b[1ma\x1b[22m/b"));
+    CHECK(latex_eq("\\sqrt{\\textbf{x}}", "\xe2\x88\x9a\x1b[1mx\x1b[22m"));
+    CHECK(latex_eq("\\boxed{\\textcolor{red}{x}}", "[" RED "x\x1b[39m]"));
+    CHECK(latex_eq("\\pmod{\\textbf{x}}", "(mod \x1b[1mx\x1b[22m)"));
+    CHECK(latex_eq("x_{\\textit{word}}", "x_(\x1b[3mword\x1b[23m)"));
+    CHECK(latex_eq("\\textbf{A\\textmd{B}C}", "\x1b[1mA\x1b[22mB\x1b[1mC\x1b[22m"));
+    CHECK(latex_eq("\\textit{A\\textup{B}C}", "\x1b[3mA\x1b[23mB\x1b[3mC\x1b[23m"));
+    CHECK(latex_eq("\\subseteqq \\supseteqq \\frac{1}{2} \\alpha \\leq \\gamma",
+                   "\xe2\xab\x85 \xe2\xab\x86 \xc2\xbd \xce\xb1 \xe2\x89\xa4 \xce\xb3"));
+    CHECK(latex_eq("\\sum_{i=1}^{n} i = \\frac{n(n+1)}{2}",
+                   "\xe2\x88\x91\xe1\xb5\xa2\xe2\x82\x8c\xe2\x82\x81\xe2\x81\xbf i = (n(n+1))/2"));
+    CHECK(latex_eq("\\mathbb{R}^n \\to \\mathbb{R}", "\xe2\x84\x9d\xe2\x81\xbf \xe2\x86\x92 \xe2\x84\x9d"));
+    CHECK(latex_eq("x' + f''(x) \\not\\in \\sqrt[3]{x}", "x\xe2\x80\xb2 + f\xe2\x80\xb3(x) \xe2\x88\x89 \xe2\x88\x9bx"));
+    /* renderMathInText */
+    char *t = tui_latex_render_in_text("Inline math $E = mc^2$ and $\\alpha + \\beta \\leq \\gamma$ in prose.");
+    CHECK_STR(t, "Inline math E = mc\xc2\xb2 and \xce\xb1 + \xce\xb2 \xe2\x89\xa4 \xce\xb3 in prose.");
+    free(t);
+    t = tui_latex_render_in_text("Also \\(a^2 + b^2 = c^2\\) and $$x_1$$ and \\[y^2\\].");
+    CHECK_STR(t, "Also a\xc2\xb2 + b\xc2\xb2 = c\xc2\xb2 and x\xe2\x82\x81 and y\xc2\xb2.");
+    free(t);
+    t = tui_latex_render_in_text("f(x) =\n\\begin{cases}\n1 & x > 0 \\\\\n0 & x \\le 0\n\\end{cases}");
+    CHECK(!strstr(t, "\\begin{cases}") && strstr(t, "f(x) =") && !strstr(t, "f(x) =\n"));
+    free(t);
+    const char *verb = "\\begin{verbatim}\n\\frac{a}{b}\n\\end{verbatim}";
+    t = tui_latex_render_in_text(verb);
+    CHECK_STR(t, verb);
+    free(t);
+    t = tui_latex_render_in_text("I paid \\$5 for it.");
+    CHECK_STR(t, "I paid $5 for it.");
+    free(t);
+    t = tui_latex_render_in_text("Costs $5 and $10 today");
+    CHECK_STR(t, "Costs $5 and $10 today");
+    free(t);
+    /* latexToBlock */
+    CHECK(block_eq("\\frac{1}{2}", false, false, W(" 1 ", "\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80", " 2 ")));
+    CHECK(block_eq("x = \\frac{a+b}{c}", false, false, W("     a+b ", "x = \xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80", "      c  ")));
+    CHECK(block_eq("\\frac{\\frac{a}{b}}{c}", false, false,
+                   W("  a  ", " \xe2\x94\x80\xe2\x94\x80\xe2\x94\x80 ", "  b  ", "\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80", "  c  ")));
+    CHECK(block_eq("x^2 + y_1 = 0", false, false, W("x\xc2\xb2 + y\xe2\x82\x81 = 0")));
+    CHECK(block_eq("\\begin{equation} x = \\frac{a+b}{c} \\end{equation}", false, false,
+                   W("     a+b ", "x = \xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80", "      c  ")));
+    CHECK(block_eq("e^{i\\pi} + 1 = 0", true, false, W(" i\xcf\x80", "e   + 1 = 0")));
+    CHECK(block_eq("\\begin{bmatrix} a & b \\\\ c & d \\end{bmatrix}", false, false,
+                   W("\xe2\x8e\xa1 a  b \xe2\x8e\xa4", "\xe2\x8e\xa2      \xe2\x8e\xa5", "\xe2\x8e\xa3 c  d \xe2\x8e\xa6")));
+    CHECK(block_eq("\\begin{pmatrix} a & b & c \\end{pmatrix}", false, false, W("(a  b  c)")));
+    CHECK(block_eq("\\frac{\\textcolor{red}{a}}{b}", false, true, W(" a ", "\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80", " b ")));
+    strvec_t none = {0};
+    tui_latex_to_block("   ", &none);
+    CHECK(none.n == 0);
+    CHECK(block_eq("\\begin{bmatrix} \\frac{1}{2} & x \\\\ y & z \\end{bmatrix}", false, false,
+                   W("\xe2\x8e\xa1  1     \xe2\x8e\xa4", "\xe2\x8e\xa2 \xe2\x94\x80\xe2\x94\x80\xe2\x94\x80  x \xe2\x8e\xa5",
+                     "\xe2\x8e\xa2  2     \xe2\x8e\xa5", "\xe2\x8e\xa2        \xe2\x8e\xa5", "\xe2\x8e\xa3  y   z \xe2\x8e\xa6")));
+    CHECK(block_eq("A = \\begin{bmatrix} a \\\\ b \\end{bmatrix}", false, false,
+                   W("    \xe2\x8e\xa1 a \xe2\x8e\xa4", "A = \xe2\x8e\xa2   \xe2\x8e\xa5", "    \xe2\x8e\xa3 b \xe2\x8e\xa6")));
+    CHECK(block_eq("\\sum_{i=0}^{n} i^2", false, false, W(" n    ", " \xe2\x88\x91  i\xc2\xb2", "i=0   ")));
+    CHECK(block_eq("( \\frac{a}{b} )", false, false,
+                   W("\xe2\x8e\x9b   a   \xe2\x8e\x9e", "\xe2\x8e\x9c  \xe2\x94\x80\xe2\x94\x80\xe2\x94\x80  \xe2\x8e\x9f", "\xe2\x8e\x9d   b   \xe2\x8e\xa0")));
+    CHECK(block_eq("[0, 1)", false, false, W("[0, 1)")));
+    CHECK(block_eq("\\binom{n}{k}", false, false, W("\xe2\x8e\x9b n \xe2\x8e\x9e", "\xe2\x8e\x9c   \xe2\x8e\x9f", "\xe2\x8e\x9d k \xe2\x8e\xa0")));
+    CHECK(block_eq("\\begin{gather} a = b \\\\ longer = expression \\end{gather}", false, false,
+                   W("       a = b       ", "longer = expression")));
+    CHECK(block_eq("a \\\\ b", false, false, W("a", "b")));
+    CHECK(block_eq("\\mathbf{\\frac{a}{b}}", false, false, W(" \xf0\x9d\x90\x9a ", "\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80", " \xf0\x9d\x90\x9b ")));
+    CHECK(block_eq("\\begin{array}{lcr} 1 & 22 & 333 \\\\ aaa & b & c \\end{array}", true, false,
+                   W("1    22  333", "", "aaa  b     c")));
+    CHECK(block_eq("\\left( \\frac{a+b}{c} \\right)^2", true, false,
+                   W("\xe2\x8e\x9b  a+b  \xe2\x8e\x9e\xc2\xb2", "\xe2\x8e\x9c \xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80 \xe2\x8e\x9f",
+                     "\xe2\x8e\x9d   c   \xe2\x8e\xa0")));
+    CHECK(block_eq("e^{\\frac{x}{2}}", true, false, W("  x", " \xe2\x94\x80\xe2\x94\x80\xe2\x94\x80", "  2", "e")));
+    CHECK(block_eq("x + \\underbrace{a+b}_{\\text{sum}}", true, false, W("x + a+b", "    \xe2\x95\xb0\xe2\x94\xac\xe2\x95\xaf", "    sum")));
+    CHECK(block_eq("\\overbrace{a+b}^{\\text{sum}} + x", true, false, W("sum", "\xe2\x95\xad\xe2\x94\xb4\xe2\x95\xae", "a+b + x")));
+    CHECK(block_eq("\\underbrace{a+b+c}", true, false, W("a+b+c", "\xe2\x95\xb0\xe2\x94\x80\xe2\x94\xac\xe2\x94\x80\xe2\x95\xaf")));
+    CHECK(block_eq("\\begin{align} f(x) &= x^2 + 1 \\\\ g(x) &= \\frac{x}{2} \\end{align}", true, false,
+                   W("f(x) = x\xc2\xb2 + 1", "        x", "g(x) = \xe2\x94\x80\xe2\x94\x80\xe2\x94\x80", "        2")));
+    CHECK(block_eq("f(x) = \\begin{cases} x & x > 0 \\\\ 0 & \\text{otherwise} \\end{cases}", true, false,
+                   W("       \xe2\x8e\xa7 x  x > 0", "f(x) = \xe2\x8e\xa8", "       \xe2\x8e\xa9 0  otherwise")));
+    CHECK(block_eq("\\int_a^b f(x) dx", false, false, W("\xe2\x88\xab\xe2\x82\x90\xe1\xb5\x87 f(x) dx")));
+    CHECK(block_eq("\\int\\limits_a^b f(x) dx", true, false, W("b", "\xe2\x88\xab f(x) dx", "a")));
+    CHECK(block_eq("\\sqrt{x}", true, false, W(" \xe2\x94\x8c\xe2\x94\x80\xe2\x94\x80", "\xe2\x95\xb2\xe2\x94\x82 x")));
+    CHECK(block_eq("x^q", true, false, W(" q", "x")) && block_eq("x_q^q", true, false, W(" q", "x", " q")));
+    CHECK(block_eq("N_{turns} + 1", true, false, W("N      + 1", " turns")) && block_eq("x_i + y_1", false, false, W("x\xe1\xb5\xa2 + y\xe2\x82\x81")));
+    CHECK(block_eq("A \\overset{!}{=} B", true, false, W("  !", "A = B")));
+    CHECK(block_eq("\\frac{a}\n{b}", false, false, W(" a ", "\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80", " b ")));
+    CHECK(block_eq("x^\n\\alpha", false, false, W("x\xe1\xb5\x85")));
+    CHECK(block_eq("\\frac\\sqrt{a}{b}", false, false,
+                   W("  \xe2\x94\x8c\xe2\x94\x80\xe2\x94\x80 ", " \xe2\x95\xb2\xe2\x94\x82 a ", "\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80", "  b   ")));
+    CHECK(block_eq("y =\n\\frac{1}{2}", false, false, W("y =", " 1 ", "\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80", " 2 ")));
+    CHECK(block_eq("a\n{b+c}", false, false, W("a  ", "b+c")));
+    CHECK(block_eq("\\textcolor{red}{\\sum_{i=1}^n}", true, true, W(" n", " \xe2\x88\x91", "i=1")));
+    CHECK(block_eq("\\textsl{\\sqrt[n]{x}}", true, true, W("\xe2\x81\xbf \xe2\x94\x8c\xe2\x94\x80\xe2\x94\x80", " \xe2\x95\xb2\xe2\x94\x82 x")));
+}
+
 int main(void) {
     test_emoji_forms();
+    test_latex();
     test_markdown_look();
     test_popup_window();
     test_ime_safe_box();

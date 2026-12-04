@@ -391,6 +391,12 @@ static void ui_apply_event(void *ud) {
                                              : xstrdup("Todo update failed. Progress may be stale until todo succeeds.");
             free(detail);
         }
+        json_t *todo_phases = NULL; /* #handleToolExecutionEnd: a todo result's phases (not a view) feed the HUD */
+        if (e->type == AGENT_EV_TOOL_END && !e->is_error && str_eq(e->name, "todo")) {
+            const json_t *det = json_get_obj(e->result, "details");
+            if (!str_eq(json_get_str(det, "op"), "view") && json_is_arr(json_get(det, "phases")))
+                todo_phases = json_clone(json_get(det, "phases"));
+        }
         toolcard_result(u, v, e->id, e->result, e->type != AGENT_EV_TOOL_END, e->is_error);
         e->result = NULL;
         if (e->type == AGENT_EV_TOOL_END) {
@@ -403,6 +409,7 @@ static void ui_apply_event(void *ud) {
             add_activity_warning(u, todo_warning);
             free(todo_warning);
         }
+        if (todo_phases) ui_todo_hud_set(u, todo_phases);
         if (pres) maybe_plan_approval(u, e->name, pres, e->is_error);
         json_free(pres);
         break;
@@ -4368,6 +4375,7 @@ int run_interactive_mode(app_t *a, const char *initial) {
     tui_container_add(root, &u.chat->base);
     u.pending_shell = tui_container_new();
     tui_container_add(root, &u.pending_shell->base);
+    tui_container_add(root, ui_todo_hud_new(&u)); /* omp dock slot "todo": the plan above the subagents */
     tui_container_add(root, ui_subagent_hud_new(&u)); /* omp subagentContainer: pinned running-agent list */
     tui_container_add(root, ui_btw_container_new(&u)); /* omp btwContainer: right below the transcript */
     tui_container_add(root, ui_report_slot_new(&u));    /* omp reportContainer: short command reports dock here */

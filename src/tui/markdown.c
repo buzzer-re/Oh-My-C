@@ -2,6 +2,8 @@
 #define _GNU_SOURCE /* memmem, strcasestr, vasprintf: glibc before 2.38 declares them only with it */
 #include "tui/markdown.h"
 
+#include "tui/latex.h"
+
 #include <ctype.h>
 #include <strings.h>
 
@@ -20,7 +22,6 @@ typedef struct {
     char deflt[128]; /* default prose style of the component (color, italic), applied to text runs */
     char deflt_exempt[128]; /* deflt inside a themed role under a `proseFg` default: the color is dropped */
     bool run_forced;        /* text runs have their own color (a non-proseFg default): role colors stay outside it */
-    bool html_fresh;        /* renderInlineMarkdown: each inline HTML tag is normalized with a fresh list state */
     bool plain;             /* plainInlineTokens: entities and html tags stay as written, links give their label */
     int full_width;         /* the whole row (renderer fullWidth): a literal code body's frame spans it */
 } md_ctx_t;
@@ -188,6 +189,7 @@ typedef struct {
     size_t at;
     int width;
     bool strong;
+    size_t out; /* b->len where the level's content starts (its renderInline output) */
 } em_open_t;
 
 static int em_delim_cmp(const void *a, const void *b) {
@@ -495,8 +497,9 @@ static size_t html_entity(const char *s, size_t n, sb_t *b) {
         if (v <= 0x10ffff) v = v * (hex ? 16 : 10) + (unsigned long)d;
     }
     if (k == p || k >= n || s[k] != ';') return 0;
-    /* parseCodePoint: out of range -> "" ; a lone surrogate reaches the terminal as U+FFFD */
-    if (v > 0x10ffff || v == 0) return k + 1;
+    /* decodeEntities (omp 19.4 text/markdown/inline.ts): a code point outside 1..0x10FFFF stays as written; a lone
+     * surrogate reaches the terminal as U+FFFD */
+    if (v > 0x10ffff || v == 0) return 0;
     if (v < 0x20) {
         if (v == '\n') sb_putc(b, '\n'); /* other control characters are not drawn */
         return k + 1;
@@ -991,6 +994,78 @@ static bool mail_link(const char *s, size_t i0, size_t lim, size_t plain_end, co
     return true;
 }
 
+/* PROSE_HEX / CODE_HEX: `#` and 6 hex digits, or 3 with at least one letter; its length, else 0 */
+static size_t hex_color_len(const char *s, size_t n) {
+    if (!n || s[0] != '#') return 0;
+    size_t k = 1;
+    while (k < n && k <= 7 && isxdigit((unsigned char)s[k])) k++;
+    size_t d = k - 1;
+    if (d >= 6) return 7;
+    if (d >= 3) {
+        for (size_t q = 1; q <= 3; q++)
+            if (isalpha((unsigned char)s[q])) return 4;
+    }
+    return 0;
+}
+
+/* swatch: the md.colorSwatch glyph in the color, then the code on a fill of it with a readable foreground */
+static void emit_swatch(sb_t *b, const char *hex, size_t n, const md_ctx_t *c) {
+    UNUSED(c);
+    unsigned rgb[3];
+    char d[7];
+    if (n == 4) snprintf(d, sizeof d, "%c%c%c%c%c%c", hex[1], hex[1], hex[2], hex[2], hex[3], hex[3]);
+    else snprintf(d, sizeof d, "%.6s", hex + 1);
+    for (int k = 0; k < 3; k++) {
+        char t[3] = {d[2 * k], d[2 * k + 1], 0};
+        rgb[k] = (unsigned)strtoul(t, NULL, 16);
+    }
+    const char *glyph = *tui_sym("md.colorSwatch") ? tui_sym("md.colorSwatch") : "\xe2\x96\xa0";
+    bool light = (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) / 255 > 0.5;
+    sb_appendf(b, "\x1b[38;2;%u;%u;%um%s\x1b[39m \x1b[48;2;%u;%u;%um\x1b[38;2;%sm%.*s\x1b[39m\x1b[49m", rgb[0], rgb[1], rgb[2],
+               glyph, rgb[0], rgb[1], rgb[2], light ? "0;0;0" : "255;255;255", (int)n, hex);
+}
+
+/* atLineStart: the inline output since `start` is empty or ends with a newline (trailing SGR ignored) */
+static bool inline_at_line_start(const sb_t *b, size_t start) {
+    size_t e = b->len;
+    for (;;) {
+        if (e <= start) return true;
+        if (b->s[e - 1] == 'm') { /* step back over a trailing SGR */
+            size_t k = e - 1;
+            while (k > start && b->s[k - 1] != '\x1b' && (isdigit((unsigned char)b->s[k - 1]) || b->s[k - 1] == ';' || b->s[k - 1] == '[')) k--;
+            if (k > start && b->s[k - 1] == '\x1b' && b->s[k] == '[') {
+                e = k - 1;
+                continue;
+            }
+        }
+        return b->s[e - 1] == '\n';
+    }
+}
+
+/* lineBreak: trailing spaces before the break are not drawn (trimLineEnd keeps a trailing SGR run) */
+static void inline_line_break(sb_t *b) {
+    size_t e = b->len;
+    for (;;) {
+        if (e && b->s[e - 1] == 'm') {
+            size_t k = e - 1;
+            while (k && (isdigit((unsigned char)b->s[k - 1]) || b->s[k - 1] == ';' || b->s[k - 1] == '[')) k--;
+            if (k && b->s[k - 1] == '\x1b' && b->s[k] == '[') {
+                e = k - 1;
+                continue;
+            }
+        }
+        break;
+    }
+    size_t sp = e;
+    while (sp && b->s[sp - 1] == ' ') sp--;
+    if (sp < e) {
+        memmove(b->s + sp, b->s + e, b->len - e);
+        b->len -= e - sp;
+        b->s[b->len] = 0;
+    }
+    sb_putc(b, '\n');
+}
+
 static void render_inline(const char *s, size_t n, const md_ctx_t *c, sb_t *b, int depth) {
     istyle_t st = {0};
     scan_cache_t sc;
@@ -1014,6 +1089,7 @@ static void render_inline(const char *s, size_t n, const md_ctx_t *c, sb_t *b, i
     /* where the last plain character ended: a run of e-mail local characters it belongs to started before it, and the
      * bare-URL rule is tried only where a text step starts (marked/inline-text.ts bareUrlCanStart) */
     size_t plain_end = SIZE_MAX;
+    bool h_pending[65] = {false}, h_marker[65] = {false}; /* renderInline pendingBreak / afterMarker per level */
     while (i < n) {
         char ch = s[i];
         if (en && i >= es[en - 1].at) { /* the emphasis closes here */
@@ -1033,6 +1109,38 @@ static void render_inline(const char *s, size_t n, const md_ctx_t *c, sb_t *b, i
             while (i < n && js_space(s + i, n - i)) i += js_space(s + i, n - i);
             if (i >= n) break;
             ch = s[i];
+        }
+        if (!c->plain && (h_pending[en] || h_marker[en] || hst[en].n || at_line_start)) {
+            /* formatting whitespace between structural tags draws nothing; other content first takes a pending
+             * line break */
+            size_t lim0 = en ? es[en - 1].at : n, k = i;
+            while (k < lim0 && (s[k] == ' ' || s[k] == '\t' || s[k] == '\n')) k++;
+            bool tag_next = k >= lim0 || (s[k] == '<' && inline_html_len(&hx, k, lim0));
+            if (k > i && tag_next && (h_pending[en] || h_marker[en] || hst[en].n || at_line_start)) {
+                i = k;
+                line_start = at_line_start;
+                continue;
+            }
+            if (!(ch == '<' && inline_html_len(&hx, i, lim0)) && h_pending[en]) {
+                if (!inline_at_line_start(b, en ? es[en - 1].out : start)) inline_line_break(b);
+                h_pending[en] = false;
+                h_marker[en] = false;
+            } else if (!(ch == '<' && inline_html_len(&hx, i, lim0))) {
+                h_marker[en] = false;
+            }
+        }
+        if (!c->plain && (ch == '$' || (ch == '\\' && i + 1 < n && (s[i + 1] == '(' || s[i + 1] == '[')))) {
+            /* omp-math (text/markdown/lexer.ts): `$…$`, `$$…$$`, `\(…\)`, `\[…\]` spans as unicode math */
+            size_t lim0 = en ? es[en - 1].at : n, mb = 0, ml = 0, me = 0;
+            if (tui_math_span_at(s, n, i, i, lim0, &mb, &ml, &me)) {
+                char *body = xstrndup(s + mb, ml), *u = tui_latex_to_unicode(body);
+                sb_append(b, u);
+                emit_style(b, c, &st);
+                free(u);
+                free(body);
+                i = me;
+                continue;
+            }
         }
         if (ch == '\\' && i + 1 < n && s[i + 1] == '\n') { /* backslash hard break */
             sb_putc(b, '\n');
@@ -1096,7 +1204,15 @@ static void render_inline(const char *s, size_t n, const md_ctx_t *c, sb_t *b, i
             char *ct = xstrndup(cs, cl);
             for (size_t q = 0; q < cl; q++)
                 if (ct[q] == '\n') ct[q] = ' ';
-            emit_code(b, c, &st, ct, cl);
+            sb_t dec = SB_INIT; /* decodeEntities(codespan.text); a lone hex color code draws as a swatch */
+            html_decode_entities(ct, cl, &dec);
+            if (!c->plain && dec.len && dec.s[0] == '#' && hex_color_len(dec.s, dec.len) == dec.len) {
+                emit_swatch(b, dec.s, dec.len, c);
+                emit_style(b, c, &st);
+            } else {
+                emit_code(b, c, &st, dec.s ? dec.s : "", dec.len);
+            }
+            sb_free(&dec);
             free(ct);
             i = close + r;
             continue;
@@ -1150,14 +1266,16 @@ static void render_inline(const char *s, size_t n, const md_ctx_t *c, sb_t *b, i
                 }
             }
             if (open && en < ARRAY_LEN(es)) {
-                es[en++] = (em_open_t){close, strong ? 2 : 1, strong};
+                es[en++] = (em_open_t){close, strong ? 2 : 1, strong, 0};
                 hst[en].n = 0;
+                h_pending[en] = h_marker[en] = false;
                 line_start = false;
                 if (strong) nbold++;
                 else nitalic++;
                 st.bold = nbold > 0;
                 st.italic = nitalic > 0;
                 emit_style(b, c, &st);
+                es[en - 1].out = b->len;
                 i += skip;
                 nest_start = i;
                 continue;
@@ -1275,43 +1393,93 @@ static void render_inline(const char *s, size_t n, const md_ctx_t *c, sb_t *b, i
             if (hl) {
                 char name[16];
                 html_tag_name(s + i, hl, name, sizeof name);
+                bool closing = s[i + 1] == '/', comment = hl >= 4 && !strncmp(s + i, "<!--", 4);
+                html_state_t *hs = &hst[en];
+                /* renderInline (omp 19.4 text/markdown/inline.ts): FORMATTING_TAGS draw structure, any other tag
+                 * shows as written (entities decoded); a closed <p> or list puts what follows on its own line */
+                if (comment) {
+                    line_start = at_line_start;
+                    i += hl;
+                    continue;
+                }
                 if (!strcmp(name, "code")) {
-                    size_t cl = 0, cj = s[i + 1] == '/' ? lim : html_code_close(&hx, i + hl, lim, &cl);
+                    size_t cl = 0, cj = closing ? lim : html_code_close(&hx, i + hl, lim, &cl);
                     if (cj < lim) {
-                        /* the run's tokens as plain text (plainInlineTokens), entities decoded */
-                        md_ctx_t pc = *c;
-                        pc.plain = true;
-                        pc.base[0] = pc.deflt[0] = pc.deflt_exempt[0] = 0;
-                        sb_t raw = SB_INIT, dec = SB_INIT;
-                        render_inline(s + i + hl, cj - i - hl, &pc, &raw, depth + 1);
-                        char *plain = tui_strip_ansi(sb_cstr(&raw));
-                        html_decode_entities(plain, strlen(plain), &dec);
+                        /* the run's source between the tags, entities decoded */
+                        if (h_pending[en] && !inline_at_line_start(b, en ? es[en - 1].out : start)) inline_line_break(b), line_start = false;
+                        h_pending[en] = h_marker[en] = false;
+                        sb_t dec = SB_INIT;
+                        html_decode_entities(s + i + hl, cj - i - hl, &dec);
                         emit_code(b, c, &st, dec.s ? dec.s : "", dec.len);
-                        free(plain);
-                        sb_free(&raw);
                         sb_free(&dec);
                         i = cj + cl;
                         continue;
                     }
-                    /* a stray </code> or an unmatched <code> is dropped */
                     i += hl;
                     line_start = at_line_start;
+                    h_marker[en] = false;
                     continue;
                 }
-                sb_t o = SB_INIT;
-                html_state_t fresh = {0};
-                html_normalize(s + i, hl, c->html_fresh ? &fresh : &hst[en], NULL, &o);
-                free(fresh.v);
-                for (size_t q = 0; q < o.len;) {
-                    uint32_t cp;
-                    int k = utf8_decode(o.s + q, o.len - q, &cp);
-                    if (cp < 0x20 && cp != '\t' && cp != '\n') sb_putc(b, ' ');
-                    else sb_appendn(b, o.s + q, (size_t)k);
-                    q += (size_t)k;
+                bool formatting = !strcmp(name, "br") || !strcmp(name, "hr") || !strcmp(name, "p") ||
+                                  !strcmp(name, "ul") || !strcmp(name, "ol") || !strcmp(name, "li") ||
+                                  !strcmp(name, "span") || !strcmp(name, "text") || !strcmp(name, "blockquote");
+                if (!formatting) {
+                    if (h_pending[en] && !inline_at_line_start(b, en ? es[en - 1].out : start)) inline_line_break(b);
+                    h_pending[en] = h_marker[en] = false;
+                    sb_t dec = SB_INIT;
+                    html_decode_entities(s + i, hl, &dec);
+                    for (size_t q = 0; q < dec.len;) {
+                        uint32_t cp;
+                        int k = utf8_decode(dec.s + q, dec.len - q, &cp);
+                        if (cp < 0x20 && cp != '\t' && cp != '\n') sb_putc(b, ' ');
+                        else sb_appendn(b, dec.s + q, (size_t)k);
+                        q += (size_t)k;
+                    }
+                    sb_free(&dec);
+                    i += hl;
+                    continue;
                 }
-                if (o.len && o.s[o.len - 1] == '\n') line_start = true;
-                else if (!o.len) line_start = at_line_start;
-                sb_free(&o);
+                bool keep_marker = false;
+                if (!strcmp(name, "br") || !strcmp(name, "hr")) {
+                    if (!closing) {
+                        inline_line_break(b);
+                        line_start = true;
+                    }
+                } else if (!strcmp(name, "span") || !strcmp(name, "text") || !strcmp(name, "blockquote")) {
+                    line_start = at_line_start;
+                } else if (!strcmp(name, "ul") || !strcmp(name, "ol")) {
+                    if (closing) {
+                        if (hs->n) hs->n--;
+                        h_pending[en] = true;
+                    } else {
+                        html_list_t l = {name[0] == 'o', name[0] == 'o' ? html_ol_start(s + i, hl) : 1, false, false};
+                        vec_push(hs, l);
+                        if (!inline_at_line_start(b, en ? es[en - 1].out : start)) inline_line_break(b), line_start = true;
+                    }
+                } else if (!strcmp(name, "li")) {
+                    if (!closing) {
+                        if (!inline_at_line_start(b, en ? es[en - 1].out : start)) inline_line_break(b);
+                        line_start = false;
+                        size_t depth_l = hs->n ? hs->n - 1 : 0;
+                        for (size_t k = 0; k < depth_l * 2; k++) sb_putc(b, ' ');
+                        char mk[32];
+                        if (hs->n && hs->v[hs->n - 1].ol) snprintf(mk, sizeof mk, "%.0f. ", hs->v[hs->n - 1].next++);
+                        else snprintf(mk, sizeof mk, "%s ", *tui_sym("md.bullet") ? tui_sym("md.bullet") : "\xe2\x80\xa2");
+                        sb_append(b, tui_fg_seq(c->th, TUI_TC_MD_LIST_BULLET));
+                        sb_append(b, mk);
+                        emit_style(b, c, &st);
+                        h_pending[en] = false;
+                        h_marker[en] = true;
+                        i += hl;
+                        continue;
+                    }
+                } else if (!strcmp(name, "p")) {
+                    if (closing) h_pending[en] = true;
+                    else if (!h_marker[en] && !inline_at_line_start(b, en ? es[en - 1].out : start)) inline_line_break(b), line_start = true;
+                    else line_start = at_line_start;
+                    keep_marker = !closing;
+                }
+                h_marker[en] = h_marker[en] && keep_marker;
                 i += hl;
                 continue;
             }
@@ -1350,6 +1518,15 @@ static void render_inline(const char *s, size_t n, const md_ctx_t *c, sb_t *b, i
             }
         }
         if (mail_link(s, i, en ? es[en - 1].at : n, plain_end, c, b, &st, &i)) continue;
+        if (ch == '#' && !c->plain && (i == 0 || !(isalnum((unsigned char)s[i - 1]) || s[i - 1] == '_' || s[i - 1] == '#' || s[i - 1] == '&'))) {
+            size_t hl = hex_color_len(s + i, n - i);
+            if (hl && !(i + hl < n && (isalnum((unsigned char)s[i + hl]) || s[i + hl] == '_' || s[i + hl] == '-'))) {
+                emit_swatch(b, s + i, hl, c);
+                emit_style(b, c, &st);
+                i += hl;
+                continue;
+            }
+        }
         uint32_t cp;
         int k = utf8_decode(s + i, n - i, &cp);
         if (cp < 0x20 && cp != '\t') sb_putc(b, ' ');
@@ -1381,7 +1558,7 @@ static void render_inline(const char *s, size_t n, const md_ctx_t *c, sb_t *b, i
 /* upstream Markdown component's per-token layout and spacing rules        */
 /* ====================================================================== */
 
-typedef enum { T_NONE, T_SPACE, T_PARA, T_HEADING, T_CODE, T_LIST, T_QUOTE, T_TABLE, T_HR, T_HTML } ttype_t;
+typedef enum { T_NONE, T_SPACE, T_PARA, T_HEADING, T_CODE, T_LIST, T_QUOTE, T_TABLE, T_HR, T_HTML, T_MATH } ttype_t;
 
 typedef struct {
     const char *const *v;
@@ -1692,7 +1869,17 @@ static void lex_blocks(const lines_t *L, size_t from, size_t to, toks_t *out) {
         size_t flen;
         const char *info;
         int hl;
-        if (indent_of(s) >= 4) {
+        size_t mclose = 0;
+        if (tui_math_block_at(L->v, i, to, &mclose)) { /* omp-math-block: own-line `$$` / `\[` display math */
+            t.t = T_MATH;
+            t.fenced = true;
+            t.to = mclose + 1;
+            i = t.to;
+        } else if (tui_math_env_at(L->v, i, to, &mclose)) { /* omp-math-env: a bare math environment */
+            t.t = T_MATH;
+            t.to = mclose;
+            i = t.to;
+        } else if (indent_of(s) >= 4) {
             /* indented code: the paragraph loop has already taken lines attached to its text */
             t.t = T_CODE;
             t.strip = 4;
@@ -1800,6 +1987,8 @@ static void lex_blocks(const lines_t *L, size_t from, size_t to, toks_t *out) {
 /* ---------- rendering ---------- */
 
 static void render_tokens(const lines_t *L, const toks_t *T, int width, const md_ctx_t *c, int depth, rows_t *out);
+static void render_html_block(const char *raw, size_t n, int width, const md_ctx_t *c, int depth, rows_t *out);
+static void render_math(const lines_t *L, const tok_t *t, const md_ctx_t *c, rows_t *out);
 static void render_table(const lines_t *L, size_t from, size_t to, int width, ttype_t next, const md_ctx_t *c,
                          rows_t *out);
 
@@ -2063,22 +2252,12 @@ static void render_list_item(const lines_t *IL, int depth, int width, int conten
         case T_HEADING: rows_push(out, heading_str(IL, t, c), false); break;
         case T_HR: rows_push(out, hr_str(content_width, t->hrc, c), false); break;
         case T_QUOTE: render_quote(IL, t, content_width, c, depth + 1, out); break;
-        case T_HTML: { /* an html token in a list item renders as inline html: normalized, no rules or quotes */
+        case T_MATH: render_math(IL, t, c, out); break;
+        case T_HTML: { /* renderBlock: an item's html token renders as an HTML block */
             char *src = html_source(IL, t->from, t->to);
-            sb_t o = SB_INIT;
-            html_state_t st = {0};
-            html_normalize(src, strlen(src), &st, NULL, &o);
-            if (t->to < IL->n && !is_blank(IL->v[t->to])) sb_putc(&o, '\n'); /* the token's raw keeps its newline */
-            if (o.len) {
-                sb_t r = SB_INIT;
-                sb_append(&r, c->base);
-                sb_append(&r, c->deflt);
-                sb_appendn(&r, o.s, o.len);
-                if (c->base[0] || c->deflt[0]) sb_append(&r, TUI_RESET);
-                rows_push(out, sb_detach(&r), false);
-            }
-            free(st.v);
-            sb_free(&o);
+            size_t sn = strlen(src);
+            while (sn && src[sn - 1] == '\n') sn--;
+            render_html_block(src, sn, content_width, c, depth + 1, out);
             free(src);
             break;
         }
@@ -2477,26 +2656,6 @@ done:
 }
 
 /* #renderHtmlBlock's flushText: a normalized run of block HTML as default-styled lines */
-static void html_block_text(const char *s, size_t n, html_state_t *st, const md_ctx_t *c, rows_t *out) {
-    char after[sizeof c->base + sizeof c->deflt + 8];
-    snprintf(after, sizeof after, "%s%s", c->base, c->deflt);
-    html_hook_t hook = {c, after};
-    sb_t o = SB_INIT;
-    html_normalize(s, n, st, &hook, &o);
-    if (!js_blank(o.s, o.len)) {
-        strvec_t lines = str_split_lines(o.s, o.len); /* splitTerminalLines */
-        while (lines.n > 1 && !lines.v[lines.n - 1][0]) free(vec_pop(&lines));
-        for (size_t i = 0; i < lines.n; i++) {
-            const char *l = lines.v[i];
-            size_t ln = js_trim_end(l, strlen(l));
-            if (js_blank(l, ln)) rows_push(out, xstrdup(""), false);
-            else rows_push(out, xasprintf(TUI_RESET "%s%s%.*s" TUI_RESET, c->base, c->deflt, (int)ln, l), false);
-        }
-        strvec_free(&lines);
-    }
-    sb_free(&o);
-}
-
 /* #renderHtmlBlockquote: the inner HTML of a <blockquote>, normalized, behind the quote border */
 static void html_blockquote(const char *s, size_t n, int width, const md_ctx_t *c, rows_t *out) {
     md_ctx_t qc;
@@ -2520,52 +2679,142 @@ static void html_blockquote(const char *s, size_t n, int width, const md_ctx_t *
     sb_free(&o);
 }
 
-/* #renderHtmlBlock: a standalone <hr> becomes a rule and a balanced <blockquote>..</blockquote> a quote
- * (BLOCK_HTML_REGEX /<hr\b[^>]*\/?>|<blockquote\b[^>]*>([\s\S]*?)<\/blockquote>/gi); the HTML between them is
- * normalized to text with one list state */
-static void render_html(const lines_t *L, const tok_t *t, int width, const md_ctx_t *c, rows_t *out) {
-    char *s = html_source(L, t->from, t->to);
-    size_t n = strlen(s), last = 0;
-    html_state_t st = {0};
-    bool no_gt = false, no_close = false; /* a failed search fails from every later start too */
-    for (size_t p = 0; p < n; p++) {
-        if (s[p] != '<' || no_gt) continue;
-        size_t end = 0, in0 = 0, in1 = 0;
-        bool quote = false;
-        if (!strncasecmp(s + p, "<hr", 3) && !(isalnum((unsigned char)s[p + 3]) || s[p + 3] == '_')) {
-            const char *gt = strchr(s + p + 3, '>');
-            if (gt) end = (size_t)(gt - s) + 1;
-            else no_gt = true;
-        } else if (!no_close && !strncasecmp(s + p, "<blockquote", 11) &&
-                   !(isalnum((unsigned char)s[p + 11]) || s[p + 11] == '_')) {
-            const char *gt = strchr(s + p + 11, '>');
-            const char *cl = gt ? strcasestr(gt + 1, "</blockquote>") : NULL;
-            if (!gt) no_gt = true;
-            else if (!cl) no_close = true;
-            if (cl) {
-                quote = true;
-                in0 = (size_t)(gt - s) + 1;
-                in1 = (size_t)(cl - s);
-                end = in1 + 13;
-            }
+static void render_tokens(const lines_t *L, const toks_t *T, int width, const md_ctx_t *c, int depth, rows_t *out);
+
+/* FORMATTING_TAGS (text/markdown/inline.ts): tags drawn as structure; any other tag shows the block as written */
+static bool html_formatting_tag(const char *name) {
+    static const char *const T[] = {"br", "hr", "p", "ul", "ol", "li", "code", "span", "text", "blockquote"};
+    for (size_t i = 0; i < ARRAY_LEN(T); i++)
+        if (!strcmp(name, T[i])) return true;
+    return false;
+}
+
+/* renderHtmlBlock (omp 19.4 text/markdown/render.ts): the lexer can run an HTML block past a blank line, and what
+ * follows is Markdown again; a block with any tag outside FORMATTING_TAGS (HTML_TAG /<\/?([a-z][a-z0-9]*)\b[^>]*>/gi)
+ * shows as written, entities and all; the rest goes through render_html_formatting */
+/* isBlank: an HTML token of comments only draws nothing */
+static bool html_comments_only(const char *s, size_t n) {
+    size_t i = 0;
+    bool any = false;
+    for (;;) {
+        while (i < n && isspace((unsigned char)s[i])) i++;
+        if (i >= n) return any;
+        if (n - i < 4 || strncmp(s + i, "<!--", 4)) return false;
+        const char *e = strstr_n(s + i + 4, n - i - 4, "-->");
+        if (!e) return false;
+        i = (size_t)(e - s) + 3;
+        any = true;
+    }
+}
+
+static void render_html_block(const char *raw, size_t n, int width, const md_ctx_t *c, int depth, rows_t *out) {
+    if (html_comments_only(raw, n)) return;
+    for (size_t i = 0; i < n; i++) {
+        if (raw[i] != '\n') continue;
+        size_t j = i + 1;
+        while (j < n && (raw[j] == ' ' || raw[j] == '\t')) j++;
+        if (j >= n || raw[j] != '\n') continue;
+        rows_t head = {0}, rest = {0};
+        render_html_block(raw, i, width, c, depth, &head);
+        char *tail = xstrndup(raw + j + 1, n - j - 1);
+        strvec_t lines = str_split_lines(tail, strlen(tail));
+        lines_t RL = {(const char *const *)lines.v, lines.n};
+        toks_t T = {0};
+        if (depth + 1 < MD_MAX_DEPTH) {
+            lex_blocks(&RL, 0, RL.n, &T);
+            render_tokens(&RL, &T, width, c, depth + 1, &rest);
         }
-        if (!end) continue;
-        html_block_text(s + last, p - last, &st, c, out);
-        if (quote) {
+        free(T.v);
+        for (size_t r = 0; r < head.n; r++) vec_push(out, head.v[r]);
+        if (head.n && rest.n) rows_push(out, xstrdup(""), false);
+        for (size_t r = 0; r < rest.n; r++) vec_push(out, rest.v[r]);
+        free(head.v);
+        free(rest.v);
+        strvec_free(&lines);
+        free(tail);
+        return;
+    }
+    for (size_t p = 0; p < n; p++) {
+        if (raw[p] != '<') continue;
+        size_t k = p + 1;
+        if (k < n && raw[k] == '/') k++;
+        if (k >= n || !isalpha((unsigned char)raw[k])) continue;
+        char name[32];
+        size_t nl = 0;
+        while (k < n && isalnum((unsigned char)raw[k])) {
+            if (nl + 1 < sizeof name) name[nl++] = (char)tolower((unsigned char)raw[k]);
+            k++;
+        }
+        name[nl] = 0;
+        if (k < n && (isalnum((unsigned char)raw[k]) || raw[k] == '_')) continue; /* \b */
+        const char *gt = memchr(raw + k, '>', n - k);
+        if (!gt) break;
+        if (!html_formatting_tag(name)) { /* wrap(ctx.text(raw)) */
+            strvec_t lines = str_split_lines(raw, n);
+            for (size_t i = 0; i < lines.n; i++)
+                rows_push(out, xasprintf(TUI_RESET "%s%s%s" TUI_RESET, c->base, c->deflt, lines.v[i]), false);
+            strvec_free(&lines);
+            return;
+        }
+        p = (size_t)(gt - raw);
+    }
+    size_t a = 0, b = n;
+    while (a < b && isspace((unsigned char)raw[a])) a++;
+    while (b > a && isspace((unsigned char)raw[b - 1])) b--;
+    const char *t = raw + a;
+    size_t tn = b - a;
+    if (tn >= 4 && !strncasecmp(t, "<hr", 3) && t[tn - 1] == '>') { /* /^<hr\s*\/?>$/i */
+        size_t q = 3;
+        while (q < tn && isspace((unsigned char)t[q])) q++;
+        if (q < tn && t[q] == '/') q++;
+        if (q == tn - 1) {
+            rows_push(out, hr_str(width, NULL, c), false);
+            return;
+        }
+    }
+    if (tn >= 24 && !strncasecmp(t, "<blockquote", 11) && !isalnum((unsigned char)t[11]) &&
+        !strncasecmp(t + tn - 13, "</blockquote>", 13)) {
+        const char *gt = memchr(t, '>', tn);
+        if (gt && gt < t + tn - 13) {
+            size_t in0 = (size_t)(gt - t) + 1, in1 = tn - 13;
+            while (in0 < in1 && isspace((unsigned char)t[in0])) in0++;
+            while (in1 > in0 && isspace((unsigned char)t[in1 - 1])) in1--;
             rows_t q = {0};
-            html_blockquote(s + in0, in1 - in0, width, c, &q);
+            html_blockquote(t + in0, in1 - in0, width, c, &q);
             for (size_t r = 0; r < q.n; r++) q.v[r].nested = true; /* wrapped already */
             for (size_t r = 0; r < q.n; r++) vec_push(out, q.v[r]);
             free(q.v);
-        } else {
-            rows_push(out, hr_str(width, NULL, c), false);
+            return;
         }
-        last = end;
-        p = end - 1;
     }
-    html_block_text(s + last, n - last, &st, c, out);
-    free(st.v);
+    rows_push(out, inline_str(t, tn, c), false);
+}
+
+static void render_html(const lines_t *L, const tok_t *t, int width, const md_ctx_t *c, int depth, rows_t *out) {
+    char *s = html_source(L, t->from, t->to);
+    size_t n = strlen(s);
+    while (n && s[n - 1] == '\n') n--;
+    render_html_block(s, n, width, c, depth, out);
     free(s);
+}
+
+/* renderDisplayMath: the 2-D layout of a display math block (own-line `$$` / `\[` fences around the body, or a bare
+ * environment with its `lhs =` line); one line of unicode math when the layout has no rows */
+static void render_math(const lines_t *L, const tok_t *t, const md_ctx_t *c, rows_t *out) {
+    char *src = t->fenced ? html_source(L, t->from + 1, t->to - 1) : html_source(L, t->from, t->to);
+    size_t n = strlen(src);
+    while (n && (src[n - 1] == ' ' || src[n - 1] == '\t' || src[n - 1] == '\n')) n--; /* /\n[ \t]*$/ */
+    src[n] = 0;
+    strvec_t rows = {0};
+    tui_latex_to_block(src, &rows);
+    if (!rows.n) {
+        char *u = tui_latex_to_unicode(src);
+        rows_push(out, xasprintf(TUI_RESET "%s%s%s" TUI_RESET, c->base, c->deflt, u), false);
+        free(u);
+    }
+    for (size_t i = 0; i < rows.n; i++) rows_push(out, xstrdup(rows.v[i]), false);
+    strvec_free(&rows);
+    free(src);
 }
 
 /* renderBlocks / renderMarkdown (omp 19.4 text/markdown/render.ts): blocks separated by one blank row, except a list
@@ -2608,7 +2857,8 @@ static void render_tokens(const lines_t *L, const toks_t *T, int width, const md
             nested = true; /* wrapped already */
             break;
         case T_HR: rows_push(&br, hr_str(width, t->hrc, c), false); break;
-        case T_HTML: render_html(L, t, width, c, &br); break;
+        case T_HTML: render_html(L, t, width, c, depth, &br); break;
+        case T_MATH: render_math(L, t, c, &br); break;
         default: break;
         }
         if (!br.n) { /* a comment-only HTML block is blank: it still separates a paragraph from a list */
@@ -2741,7 +2991,6 @@ char *tui_md_inline(const char *text, const tui_md_opts_t *opts) {
     }
     md_ctx_t c;
     init_ctx(&c, opts);
-    c.html_fresh = true;
     sb_t b = SB_INIT;
     render_inline(text ? text : "", text ? strlen(text) : 0, &c, &b, 0);
     return sb_detach(&b);

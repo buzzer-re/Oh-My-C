@@ -2106,6 +2106,34 @@ void ui_sync_retry_hint(ui_t *u) {
     tui_request_render(u->tui);
 }
 
+/* dockRight (ui/styles/dock/status.ts): `left` and `right` on one row, `right` one cell from the edge, two cells kept
+ * between them */
+char *ui_dock_right(const char *left, const char *right, int width) {
+    int rw = tui_visible_width(right) + 1, lw = tui_visible_width(left);
+    sb_t b = SB_INIT;
+    if (lw == 0) {
+        char *shown = rw <= width ? xstrdup(right) : tui_truncate_to_width(right, MAX(4, width - 1), "\xe2\x80\xa6");
+        tui_sb_spaces(&b, MAX(0, width - tui_visible_width(shown) - 1));
+        sb_appendf(&b, "%s ", shown);
+        free(shown);
+        return sb_detach(&b);
+    }
+    if (lw + 2 + rw <= width) {
+        sb_append(&b, left);
+        tui_sb_spaces(&b, width - lw - rw);
+        sb_appendf(&b, "%s ", right);
+        return sb_detach(&b);
+    }
+    char *sr = tui_truncate_to_width(right, MIN(rw, MAX(10, width * 45 / 100)), "\xe2\x80\xa6");
+    int srw = tui_visible_width(sr) + 1;
+    char *sl = tui_truncate_to_width(left, MAX(4, width - srw - 2), "\xe2\x80\xa6");
+    sb_append(&b, sl);
+    tui_sb_spaces(&b, MAX(2, width - tui_visible_width(sl) - srw));
+    sb_appendf(&b, "%s ", sr);
+    free(sr), free(sl);
+    return sb_detach(&b);
+}
+
 static void statusrow_render(tui_component_t *c, int width, strvec_t *out) {
     statusrow_t *r = (statusrow_t *)c;
     size_t before = out->n;
@@ -2115,7 +2143,14 @@ static void statusrow_render(tui_component_t *c, int width, strvec_t *out) {
     } else if (r->u->retry_hint && !ui_working_busy(r->u)) {
         retry_hint_row(width, out);
     }
-    if (out->n == before && !ui_working_busy(r->u)) {
+    char *todo = ui_todo_compact_line(r->u);
+    if (todo) { /* paintActivity: the plan folded into the status row's last line, docked right */
+        char *left = out->n > before ? vec_pop(out) : xstrdup("");
+        if (out->n == before) strvec_push(out, "");
+        strvec_push_own(out, ui_dock_right(left, todo, width));
+        free(left);
+        free(todo);
+    } else if (out->n == before && !ui_working_busy(r->u)) {
         char *t = ui_title_trailer(r->u);
         if (t) {
             strvec_push(out, "");

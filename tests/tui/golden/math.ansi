@@ -1,0 +1,30 @@
+[49m Inline: x² + y₁, α ≤ β, a² + b² = c², and ½ in prose.
+ Costs $5 and $10 today; an escaped $ stays.
+
+ Fractions inline: (n(n+1))/2, roots ∛x, ℝⁿ → ℝ, [38;2;255;0;0malert[39m.
+
+                  ┌──
+  ∞  -x²         ╲│ π
+ ∫  e      dx = ──────
+  0               2
+
+  n        n(n+1)(2n+1)
+  ∑  i² = ──────────────
+ i=0            6
+
+ f(x) =
+ ⎧ x  x > 0
+ ⎨
+ ⎩ 0  otherwise
+
+ ⎡ a  b ⎤
+ ⎢      ⎥
+ ⎣ c  d ⎦
+
+ [38;2;0;180;255m- [39ma list item with e^(iπ) + 1 = 0
+ [38;2;0;180;255m- [39mand a display block:
+          sin x
+    lim  ─────── = 1
+   x → 0    x
+
+ Done.

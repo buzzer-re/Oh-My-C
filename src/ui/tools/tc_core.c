@@ -487,7 +487,10 @@ const char *tc_lang_icon(const char *lang) {
 
 void tc_highlight(const char *code, const char *lang, strvec_t *out) {
     if (lang && strcmp(lang, "text") && strcmp(lang, "diff") && tui_highlight_supported(lang)) {
+        size_t before = out->n, want = 1;
+        for (const char *p = code ? code : ""; *p; p++) want += *p == '\n';
         tui_highlight_code(code, lang, NULL, out);
+        while (out->n - before < want) strvec_push(out, ""); /* a trailing newline keeps its empty last line */
         return;
     }
     tc_split_lines(code, out);

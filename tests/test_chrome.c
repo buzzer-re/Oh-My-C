@@ -453,6 +453,34 @@ static void test_tool_activity(ui_t *u) {
 }
 
 /* a recovered retry's note names why the attempt failed and what recovered it (omp adbbbd1ece) */
+/* the todo HUD (ui/dock/todo.tsx): a blank row, TODO, the active stage's tasks on the spine, the next stage's title,
+ * the elbow tail; progress paints the spine (rows checked against omp 19.4.0 in tests/tui/compare.sh) */
+static void test_todo_hud(ui_t *u) {
+    ui_todo_hud_set(u, json_parse_str("[{\"name\":\"Tasks\",\"tasks\":[{\"content\":\"first task\",\"status\":\"completed\"},"
+                                      "{\"content\":\"second task\",\"status\":\"pending\"},{\"content\":\"third\",\"status\":\"pending\"}]},"
+                                      "{\"name\":\"Review\",\"tasks\":[{\"content\":\"read the diff\",\"status\":\"pending\"}]}]"));
+    tui_component_t *h = ui_todo_hud_new(u);
+    strvec_t out = {0};
+    tui_component_render(h, 120, &out);
+    const char *want[] = {"", " TODO", "  \xe2\x94\x9c\xe2\x94\x80 I. Tasks \xc2\xb7 1/3",
+                          "  \xe2\x94\x82  \xe2\x94\x9c\xe2\x94\x80 \xe2\x98\x91 first task",
+                          "  \xe2\x94\x82  \xe2\x94\x9c\xe2\x94\x80 \xe2\x98\x90 second task",
+                          "  \xe2\x94\x82  \xe2\x94\x94\xe2\x94\x80 \xe2\x98\x90 third", "  \xe2\x94\x9c\xe2\x94\x80 II. Review \xc2\xb7 0/1",
+                          "  \xe2\x94\x94\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80"};
+    CHECK(out.n == ARRAY_LEN(want), "todo hud rows %zu", out.n);
+    for (size_t i = 0; i < MIN(out.n, ARRAY_LEN(want)); i++) {
+        char *p = tui_strip_ansi(out.v[i]);
+        CHECK(str_eq(p, want[i]), "todo hud row %zu: '%s'", i, p);
+        free(p);
+    }
+    /* one of four tasks done fills a quarter of the 12-cell path: the first three spine rows accent, the rest dim */
+    CHECK(out.n > 5 && strstr(out.v[4], "\x1b[38;2;0;180;255m\xe2\x94\x82") && !strstr(out.v[5], "\x1b[38;2;0;180;255m\xe2\x94\x82"),
+          "todo hud progress");
+    strvec_free(&out);
+    tui_component_destroy(h);
+    ui_todo_hud_set(u, NULL);
+}
+
 static void test_recovered_note(ui_t *u) {
     u->chat = ui_transcript_new(false);
     msgview_t *e1 = mv_new(MV_ASSISTANT), *e2 = mv_new(MV_ASSISTANT), *ok = mv_new(MV_ASSISTANT);
@@ -509,6 +537,7 @@ int main(void) {
     test_model_segment(u);
     test_tool_activity(u);
     test_recovered_note(u);
+    test_todo_hud(u);
     test_fence_settles(u);
     fs_rm_rf(dir);
     free(dir);
