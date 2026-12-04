@@ -632,10 +632,9 @@ typedef struct {
 static void *cancel_watch(void *p) {
     watch_t *w = p;
     while (!__atomic_load_n(&w->done, __ATOMIC_ACQUIRE)) {
-        if (__atomic_load_n(w->flag, __ATOMIC_RELAXED)) {
-            agent_abort_kill(w->ag); /* a cancelled task job: the parent's kill (AGENT_KILL_LABEL) */
-            break;
-        }
+        /* a cancelled task job: the parent's kill (AGENT_KILL_LABEL), kept up until the turn ends, since a run that
+         * starts after the cancel clears the agent's abort (a parent finishing before its child's turn began) */
+        if (__atomic_load_n(w->flag, __ATOMIC_RELAXED)) agent_abort_kill(w->ag);
         sleep_ms(50);
     }
     return NULL;

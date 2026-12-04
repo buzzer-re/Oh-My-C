@@ -128,10 +128,12 @@ static void test_every_format(void) {
         char *d = fc_describe(&f.v[0], g_agent);
         CHECK(str_starts(d, "omc no longer reads Claude Code config from ~/.claude.\nYou were inheriting:\n"
                             "\xe2\x80\xa2 Context: CLAUDE.md\n\xe2\x80\xa2 Skills: review\n"
-#ifndef _WIN32
+#ifdef _WIN32 /* the namespaced command's note comes between the list and the question */
+                            "\xe2\x80\xa2 MCP servers: notion\nNamespaced command "));
+#else
                             "\xe2\x80\xa2 Commands: git:commit\n"
-#endif
                             "\xe2\x80\xa2 MCP servers: notion\nKeep them in "));
+#endif
         free(d);
         d = fc_describe(&f.v[1], g_agent);
         CHECK(str_eq(d, "omc no longer reads Codex config from ~/.codex.\n"
