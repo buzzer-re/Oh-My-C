@@ -243,7 +243,7 @@ strvec_t sl_lines(const char *input) {
     while (*p) {
         const char *nl = strchr(p, '\n');
         size_t len = nl ? (size_t)(nl - p) : strlen(p);
-        size_t l2 = len && p[len - 1] == '\r' ? len - 1 : len;
+        size_t l2 = nl && len && p[len - 1] == '\r' ? len - 1 : len; /* \r only before \n */
         strvec_push_own(&raw, xstrndup(p, l2));
         p += len + (nl ? 1 : 0);
     }
