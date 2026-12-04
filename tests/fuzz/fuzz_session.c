@@ -8,6 +8,8 @@
 #include "session/session.h"
 #include "fuzz.h"
 
+#include <unistd.h>
+
 static char g_dir[600], g_file[700];
 
 static void cleanup(void) {

@@ -11,6 +11,7 @@
 #include <ctype.h>
 #include <errno.h>
 #include <pthread.h>
+#include <unistd.h> /* mkdtemp on macOS */
 
 #define GLAB_TIMEOUT_MS (5 * 60 * 1000)
 #define GLAB_OUTPUT_LIMIT (8u * 1024 * 1024)

@@ -7,6 +7,13 @@
 cd "$(dirname "$0")/.." || exit 2
 CC=${CC:-cc}
 rc=0
+# macOS declares mkdtemp in <unistd.h> only (glibc has it in <stdlib.h>), and its <signal.h> defines sig_t
+for f in $(grep -rlw 'mkdtemp' src tests --include='*.c' | grep -v '^src/plat/win/'); do
+    grep -q '<unistd.h>' "$f" || { echo "== $f: mkdtemp without <unistd.h>"; rc=1; }
+done
+for f in $(grep -rlE 'typedef .*\bsig_t\b|\} *sig_t *;' src tests --include='*.c' --include='*.h'); do
+    echo "== $f: typedef sig_t clashes with macOS <signal.h>"; rc=1
+done
 for f in $(grep -rl '__APPLE__' src --include='*.c' | grep -v '^src/plat/win/'); do # plat/win: Windows-only
     out=$($CC -std=gnu11 -fsyntax-only -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare \
         -Werror=implicit-function-declaration -D__APPLE__ -DOMC_COMPAT_H -DOMC_COMPAT_SYS_H -Isrc -Iinclude "$f" 2>&1 |
