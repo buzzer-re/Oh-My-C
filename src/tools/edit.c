@@ -139,6 +139,11 @@ static json_t *edit_schema(const char *mode) {
         return schema_lit("{\"type\":\"object\",\"properties\":{\"input\":{\"type\":\"string\",\"description\":\"One "
                           "section per file: the file, then the changes to it in words.\"}},\"required\":[\"input\"],"
                           "\"additionalProperties\":false}");
+    if (!strcmp(mode, "sloppy")) /* edit/schemas.ts sloppyEditSchema */
+        return schema_lit("{\"type\":\"object\",\"properties\":{\"input\":{\"type\":\"string\",\"description\":\"Complete "
+                          "patch. Use `*** Replace Block: opener` plus new code for a whole block. For `*** Find`, "
+                          "include the action (Replace, Insert, Cut, or Paste) in this SAME string before sending.\"}},"
+                          "\"required\":[\"input\"],\"additionalProperties\":false}");
     if (!strcmp(mode, "replace"))
         return schema_lit("{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"old_string\":{\"type\":"
                           "\"string\"},\"new_string\":{\"type\":\"string\"},\"replace_all\":{\"type\":\"boolean\"}},"
