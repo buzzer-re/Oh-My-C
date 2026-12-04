@@ -23,6 +23,8 @@ Display commands (used by tests/tui/compare.sh to exercise transcript views):
   - a compaction summary (tool-less) or handoff-document request whose messages mention SLOWSUMMARY answers after 4 s
   - a handoff-document request answers "## Goal\nplain answer" (plain "plain answer" when the transcript mentions BADHANDOFF)
 Eval helper side requests (omc eval completion()/judge()):
+  - image question (system "Image-analysis assistant." from read's `?q=`) -> "vision says: <question> (<n> image <data
+    URL prefix>) model=<id>"; a question with SLOWVISION answers after 3 s, EMPTYVISION answers with no text
   - completion (system "You are a helpful assistant." or a forced `respond` tool) -> "completion says: <prompt>", or a
     `respond` call whose fields echo the prompt (strings) / 42 (numbers) / true (booleans)
   - judgment (user text "State:\n...") -> keyword answers: choice = first option label named in the state (else the
@@ -288,6 +290,11 @@ class H(BaseHTTPRequestHandler):
             side = ("magic", magic_turn(msgs))  # magic edit apply model (edit/magic-apply-system.md)
         elif last.get("role") == "user" and sysc.startswith("You explain one background shell command"):  # job caption request
             side = ("say", '- "Waits about 2 min, printing a tick every 3s."\nExtra')
+        elif last.get("role") == "user" and sysc.startswith("Image-analysis assistant."):  # read `<image>?q=` question
+            imgs = [p.get("image_url", {}).get("url", "")[:22] for p in (last.get("content") or []) if isinstance(p, dict) and p.get("type") == "image_url"]
+            q = lu_all
+            if "SLOWVISION" in q: time.sleep(3)
+            side = ("say", "" if "EMPTYVISION" in q else f"vision says: {q} ({len(imgs)} image {imgs[0] if imgs else ''}) model={body.get('model')}")
         elif last.get("role") == "user" and sysc == "You are a helpful assistant.":
             side = ("say", "completion says: " + lu_all)
         elif last.get("role") == "user" and lu_all.startswith("State:\n"):

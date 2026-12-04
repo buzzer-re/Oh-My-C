@@ -110,6 +110,12 @@ bool costgate_admits(void) {
     return !G.app || !threshold("session.maxCost", &cap) || spent() < cap;
 }
 
+char *costgate_refusal(void) {
+    double cap;
+    if (!G.app || !threshold("session.maxCost", &cap) || spent() < cap) return NULL;
+    return refusal_text(cap);
+}
+
 void costgate_record(double cost) {
     if (!(cost > 0) || !isfinite(cost)) return;
     pthread_mutex_lock(&g_side_mu);
