@@ -116,7 +116,7 @@ Ctrl+C via a console control handler. Target Windows Terminal; conhost best effo
 - `install.ps1`: default mode installs a release zip verified against `SHA256SUMS` (for later); `-Build -Ref <branch>`
   builds from source after checking prerequisites (MinGW toolchain, Git for Windows, Python 3 for tests) and printing
   what's missing without installing anything; installs to `%LOCALAPPDATA%\Programs\omc` (+ `lib`, `include` for
-  libomc), adds it to the user PATH with consent, renames a running `omc.exe` aside before replacing it. Works in
+  libomc), adds it to the user PATH, renames a running `omc.exe` aside before replacing it. Works in
   Windows PowerShell 5.1 and PowerShell 7; all logic in functions.
 - `tests/windows/run-tests.ps1`: one command, PASS/FAIL/SKIP per check, a summary and a report file to paste back.
   Throwaway HOME/agent dir, local mocks only. Cover: unit tests; `--version`/`--help`; print mode; every core tool

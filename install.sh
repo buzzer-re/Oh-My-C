@@ -15,6 +15,7 @@
 #   OMC_INSTALL_DIR   where `omc` goes (default: ~/.local/bin)
 #   OMC_BUILD=1       the same as --build
 #   OMC_JOBS          parallel build jobs for --build (default: the number of CPUs)
+#   OMC_NO_PATH=1     don't add the install directory to PATH
 #   OMC_REPO          GitHub repository (default: buzzer-re/Oh-My-C)
 #   OMC_DOWNLOAD_URL  base URL holding <tag>/<asset> (default: https://github.com/$OMC_REPO/releases/download)
 #
@@ -131,10 +132,45 @@ main() {
     mv -f "$dest/.omc.new.$$" "$dest/omc"
     say "installed $("$dest/omc" --version 2>/dev/null || echo "omc $version") to $dest/omc"
 
-    case ":$PATH:" in
-    *":$dest:"*) ;;
-    *) say "$dest is not on your PATH; add this to your shell profile: export PATH=\"$dest:\$PATH\"" ;;
+    [ "${OMC_NO_PATH:-0}" = 1 ] || add_to_path "$dest"
+}
+
+# puts $1 on PATH, unless it is already there, in the profile of the user's shell (and ~/.profile for login shells),
+# once; with a terminal attached it then starts a fresh login shell so `omc` works right away
+add_to_path() {
+    dir=$1
+    case ":$PATH:" in *":$dir:"*) return 0 ;; esac
+    case "$dir" in "$HOME"/*) shown="\$HOME/${dir#"$HOME"/}" ;; *) shown=$dir ;; esac
+    sh_name=$(basename "${SHELL:-sh}")
+    line="case \":\$PATH:\" in *\":$shown:\"*) ;; *) export PATH=\"$shown:\$PATH\" ;; esac # omc"
+    case "$sh_name" in
+    fish)
+        conf=${XDG_CONFIG_HOME:-$HOME/.config}/fish/conf.d
+        mkdir -p "$conf"
+        if ! grep -qF "$shown" "$conf/omc.fish" 2>/dev/null; then
+            printf 'fish_add_path -g %s # omc\n' "$shown" >"$conf/omc.fish"
+            say "added $dir to PATH in $conf/omc.fish"
+        fi
+        profiles=""
+        ;;
+    zsh) profiles="${ZDOTDIR:-$HOME}/.zshrc $HOME/.profile" ;;
+    bash)
+        profiles="$HOME/.bashrc $HOME/.profile"
+        [ -f "$HOME/.bash_profile" ] && profiles="$profiles $HOME/.bash_profile"
+        ;;
+    *) profiles="$HOME/.profile" ;;
     esac
+    for f in $profiles; do
+        if ! grep -qF "$line" "$f" 2>/dev/null; then
+            printf '\n%s\n' "$line" >>"$f"
+            say "added $dir to PATH in $f"
+        fi
+    done
+    if [ -t 1 ] && [ -n "${SHELL:-}" ] && { : </dev/tty; } 2>/dev/null; then
+        say "starting a new $sh_name so omc is on PATH"
+        exec "$SHELL" -l </dev/tty
+    fi
+    say "open a new terminal to use omc"
 }
 
 # --build: the compiler and make must exist before anything is downloaded; the OpenSSL and zlib headers show up in the build

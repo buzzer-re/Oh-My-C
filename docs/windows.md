@@ -15,7 +15,7 @@ irm https://raw.githubusercontent.com/buzzer-re/Oh-My-C/main/install.ps1 | iex  
 ```
 
 `install.ps1` (Windows PowerShell 5.1 and PowerShell 7) installs `omc.exe` into `%LOCALAPPDATA%\Programs\omc`
-(`-InstallDir`), adds it to the user PATH after asking (`-AddToPath`, `-Yes`, `-NoPath`), and renames a running
+(`-InstallDir`), adds it to the user PATH and the running session (`-NoPath` leaves PATH alone), and renames a running
 `omc.exe` aside before replacing it. A release install checks the zip against the release's `SHA256SUMS`. Run through
 `irm ... | iex` it leaves the PowerShell session as it was (strict mode and the error preference are set inside its
 function); `$env:OMC_VERSION`, `OMC_INSTALL_DIR`, `OMC_BUILD=1` and `OMC_NO_PATH=1` stand in for the parameters there. `-Build`

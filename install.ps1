@@ -33,11 +33,11 @@
 .PARAMETER Jobs
     Parallel build jobs (default: the number of processors). Also $env:OMC_JOBS.
 .PARAMETER AddToPath
-    Add the install directory to the user PATH without asking.
+    Kept for older command lines: the install directory always goes on the user PATH.
 .PARAMETER NoPath
     Leave the user PATH alone. Also $env:OMC_NO_PATH=1.
 .PARAMETER Yes
-    Never ask: implies -AddToPath.
+    Never ask.
 #>
 [CmdletBinding()]
 param(
@@ -196,24 +196,22 @@ function Remove-StaleCopies([string]$Dir) {
     }
 }
 
-function Add-UserPath([string]$Dir, [bool]$Ask) {
+function Add-UserPath([string]$Dir) {
+    # this session sees it at once (`irm ... | iex` runs in the caller's session); the user PATH keeps it for new ones
+    $inSession = $false
+    foreach ($p in ($env:Path.Split(";") | Where-Object { $_ })) {
+        if ($p.TrimEnd("\") -ieq $Dir.TrimEnd("\")) { $inSession = $true }
+    }
+    if (-not $inSession) { $env:Path = "$env:Path;$Dir" }
     $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
     if (-not $userPath) { $userPath = "" }
     $parts = $userPath.Split(";") | Where-Object { $_ }
     foreach ($p in $parts) {
         if ($p.TrimEnd("\") -ieq $Dir.TrimEnd("\")) { return }
     }
-    if ($Ask) {
-        $answer = Read-Host "omc-install: add $Dir to your user PATH? [Y/n]"
-        if ($answer -and $answer.Trim().ToLowerInvariant().StartsWith("n")) {
-            Write-Step "not added; run it as $Dir\omc.exe or add $Dir to PATH yourself"
-            return
-        }
-    }
     $new = ($parts + $Dir) -join ";"
     [Environment]::SetEnvironmentVariable("Path", $new, "User")
-    $env:Path = "$env:Path;$Dir"
-    Write-Step "added $Dir to your user PATH (new terminals pick it up)"
+    Write-Step "added $Dir to your user PATH"
 }
 
 function Test-GitBash {
@@ -320,7 +318,7 @@ function Invoke-OmcInstall {
         $installed = & (Join-Path $dest "omc.exe") --version 2>$null
         Write-Step "installed $installed to $(Join-Path $dest 'omc.exe')"
 
-        if (-not ($NoPath -or $env:OMC_NO_PATH -eq "1")) { Add-UserPath $dest (-not ($AddToPath -or $Yes)) }
+        if (-not ($NoPath -or $env:OMC_NO_PATH -eq "1")) { Add-UserPath $dest }
         if (-not (Test-GitBash)) {
             Write-Step "note: no Git Bash found, so omc's bash tool will run PowerShell; for bash, install Git for Windows: https://git-scm.com/download/win"
         }
