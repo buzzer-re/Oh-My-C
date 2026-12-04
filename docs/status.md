@@ -71,9 +71,7 @@ and the follow-ups (the @ mention palette, fullscreen selection and search, the 
 to v19.4.0: prompts, catalog (6,385 models; charm-hyper and factory-droid rows kept), compat rules, providers, symbols,
 the 100 themes, settings tables, slash commands, export viewer, changelog.
 
-Not ported this pass (each with its reason in the stream notes): the `gitlab` tool and the expanded `mr://` listings
-and overviews (omc keeps the diff-only `mr://` description in `internal-urls/mr.md` until then; a prompt sync
-overwrites it), `auth.encrypt` and the OS credential vault (omp encrypts its SQLite credential store, which omc doesn't
+Not ported this pass (each with its reason in the stream notes): `auth.encrypt` and the OS credential vault (omp encrypts its SQLite credential store, which omc doesn't
 have), live model discovery, credential pools, Devin fast lanes, Copilot AI-credit totals in the status line and
 `/session`, subagent revival on `--restore`, `/tan`, snapcompact, `omp mv`, `--prepaint`'s early frame (accepted, no
 effect), the `@` palette sources omc lacks, and omp's Rust-shell `timeout` change (real bash exception).
@@ -169,7 +167,10 @@ effect), the `@` palette sources omc lacks, and omp's Rust-shell `timeout` chang
 - cfg:// record patches | ✅ | cfg_tui.py
 - URL reads: cookies across redirects, refresh redirects | 🟡 | omp's Rust reader engine (site readers, browser
   fallback) not ported
-- gitlab tool / mr:// listings and overviews | ❌ | gitlab.enabled inert
+- `gitlab` tool (gitlab.enabled; all ops, card, approval tiers) | ✅ | gl_parity.sh (146/147, image-temp gap), e2e gl
+  checks, TUI compare | no worktree.clone backend for mr_checkout (same as pr_checkout)
+- `mr://` listing (six filters), overview (`?comments=0`, `?unresolved=1`), other-project forms, diffs; mr-reference in
+  the URL reference | ✅ | e2e mr checks, gl_parity.sh
 
 **Mention palette, fullscreen, startup:**
 

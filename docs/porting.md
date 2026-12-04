@@ -14,7 +14,8 @@ them: the rules, how to split the work, how to check it, and how to release.
   the `omp` binary, don't run `build-tools/extract_settings.sh`.
 - **1:1 with omp.** Exact strings, glyphs, colors, layout, wire shapes. When omc and omp differ, omc is wrong.
 - **Never advertise what omc can't do.** When a synced prompt describes a feature omc lacks, port the feature or keep
-  the old text (v19.4.0 kept the diff-only `internal-urls/mr.md`; a later prompt sync overwrites it, so check).
+  the old text until it lands (v19.4.0 kept the diff-only `internal-urls/mr.md` until the `gitlab` stream ported the
+  listings).
 - **Real bash, on purpose.** omc runs the system's `bash`, never omp's Rust shell engine (`crates/pi-shell`). Don't copy
   its behaviour even where omp's output differs (EXIT traps, `jobs`, `$SHLVL`, its built-ins' GNU-compat fixes, its
   `timeout` built-in). The bash *tool*'s output format and policy checks still follow omp.
