@@ -272,6 +272,19 @@ static const uint32_t UT_MARK[] = {
     0x1DC0, 0x1DFF, 0x20D0, 0x20F0, 0x302A, 0x302F, 0x3099, 0x309A, 0xFE00, 0xFE0F, 0xFE20, 0xFE2F,
 };
 static const uint32_t UT_CONNECT[] = {'_', '_', 0x203F, 0x2040, 0x2054, 0x2054, 0xFE33, 0xFE34, 0xFE4D, 0xFE4F, 0xFF3F, 0xFF3F};
+static bool ut_has(const uint32_t *t, size_t n, uint32_t cp) {
+    for (size_t i = 0; i + 1 < n; i += 2)
+        if (cp >= t[i] && cp <= t[i + 1]) return true;
+    return false;
+}
+
+bool rx_unicode_is(uint32_t cp, int cats) {
+    return ((cats & RX_UC_LETTER) && ut_has(UT_LETTER, ARRAY_LEN(UT_LETTER), cp)) ||
+           ((cats & RX_UC_DIGIT) && ut_has(UT_DIGIT, ARRAY_LEN(UT_DIGIT), cp)) ||
+           ((cats & RX_UC_MARK) && ut_has(UT_MARK, ARRAY_LEN(UT_MARK), cp)) ||
+           ((cats & RX_UC_CONNECT) && ut_has(UT_CONNECT, ARRAY_LEN(UT_CONNECT), cp));
+}
+
 static const uint32_t UT_PUNCT[] = {
     0x21,   0x23,   0x25,   0x2A,   0x2C,   0x2F,   0x3A,   0x3B,   0x3F,   0x40,   0x5B,   0x5D,
     0x5F,   0x5F,   0x7B,   0x7B,   0x7D,   0x7D,   0xA1,   0xA1,   0xA7,   0xA7,   0xAB,   0xAB,

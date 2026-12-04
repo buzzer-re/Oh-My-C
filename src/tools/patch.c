@@ -3263,7 +3263,8 @@ static bool sloppy_stage(fsrc_t *fs, const json_t *args, stageds_t *out, perr_t 
         strvec_t notes = {0};
         const char *kind = K_APPLY;
         char *after = NULL;
-        sloppy_outcome_t oc = sloppy_apply(r->text, secs.v[i].body, r->display, &notes, &after, &err, &kind);
+        sloppy_outcome_t oc =
+            sloppy_apply(r->text, secs.v[i].body, r->display, fs->o->store, r->abs, &notes, &after, &err, &kind);
         if (oc == SLOPPY_FAILED) { /* a section that does not parse fails the whole payload */
             fail(e, kind, err);
             err = NULL;
@@ -3296,6 +3297,8 @@ static bool sloppy_stage(fsrc_t *fs, const json_t *args, stageds_t *out, perr_t 
         free(err);
         err = NULL;
         s.after_preview = notes;
+        s.warnings = secs.v[i].warnings;
+        memset(&secs.v[i].warnings, 0, sizeof secs.v[i].warnings);
         vec_push(out, s);
     }
     if (ok && unchanged.n) {

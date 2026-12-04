@@ -82,7 +82,8 @@ char *pe_auto_generated_file_message(const char *abs_path, const char *display);
 /* ---- sloppy engine (sloppy.c) ---- */
 typedef struct {
     char *path;
-    char *body;
+    char *body;        /* compiled op stream */
+    strvec_t warnings; /* parse-time recoveries the result reports under `Warnings:` */
 } sloppy_section_t;
 typedef VEC(sloppy_section_t) sloppy_sections_t;
 /* split a payload into per-file sections; false + *err (owned, parse error) on malformed input */
@@ -102,14 +103,15 @@ char *sloppy_update_apply(const sloppy_update_t *u, const char *text, char **err
 void sloppy_updates_free(sloppy_updates_t *u);
 /* the files a sloppy payload names, for approval inspection (an update patch's targets, else its sections') */
 void sloppy_inspect_paths(const char *input, strvec_t *paths);
-/* apply one section body to LF text, rejecting failing operations alone:
+/* apply one section body to LF text, rejecting failing operations alone (omp modes/sloppy/apply.rs apply_sloppy):
  * SLOPPY_CHANGED: *out_text (owned) is the new text, *err (owned, may be NULL) the rejected operations' failures;
  * SLOPPY_UNCHANGED: nothing changed, *err (owned) says why (every operation rejected, or a no-op);
  * SLOPPY_FAILED: the section does not parse, *err (owned) leads with the parse-failure notice.
- * *err_kind is the first failure's kind; notes receives post-apply advisories. */
+ * *err_kind is the failure's kind; notes receives post-apply advisories. `store` (the session edit store, may be NULL)
+ * counts identical no-ops of `canonical`. */
 typedef enum { SLOPPY_CHANGED, SLOPPY_UNCHANGED, SLOPPY_FAILED } sloppy_outcome_t;
-sloppy_outcome_t sloppy_apply(const char *text, const char *body, const char *path, strvec_t *notes, char **out_text,
-                              char **err, const char **err_kind);
+sloppy_outcome_t sloppy_apply(const char *text, const char *body, const char *path, void *store, const char *canonical,
+                              strvec_t *notes, char **out_text, char **err, const char **err_kind);
 /* pathful sloppy payloads embedded in prose (omp extract_inline_sloppy_regions), byte offsets */
 typedef struct {
     size_t start, end;

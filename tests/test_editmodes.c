@@ -7,6 +7,8 @@
 #include "text/regex.h"
 #include "tools/diff.h"
 #include "tools/patch.h"
+#include "tools/sloppy_int.h"
+#include "tools/tools.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -28,77 +30,6 @@ static bool verbose = false;
             fails++;                                                                                                   \
         }                                                                                                              \
     } while (0)
-
-/* Upstream sloppy fixtures for the internal legacy surface omc does not port: inline ⟪old│new⟫ selection markers
- * (incl. positional multi-selection rewrites), marker-less desired-text recovery, diff-shaped recovery and
- * punctuation-typo tolerance. None of these are taught by the sloppy prompt/grammar. See PARITY.md. */
-static const char *const SLOPPY_GAPS[] = {
-    "rejects punctuation-only patterns but accepts short identifiers",
-    "applies an inline all-match replacement",
-    "replaces only the selected token and preserves outside gaps",
-    "applies inline replacements to each named selection",
-    "re-emits selected gaps from an inline replacement",
-    "mixes add lines with inline replacements in one operation",
-    "replaces a contained region through one multi-line selection",
-    "allows zero rewrite gaps to replace a selection containing gaps",
-    "keeps a same-line insertion inline",
-    "deletes a selected whole line including indentation and newline",
-    "accepts a unique single-fragment sparse selection",
-    "substitutes multiple selections positionally when REWRITE has one line per selection",
-    "uses whole-line ellipses as positional separators when the pattern has no gaps",
-    "supports multi-line positional groups separated by whole-line ellipses",
-    "fails closed on whole-line rewrite ellipses when a multi-selection pattern has gaps",
-    "fails closed when a multi-selection rewrite proves neither interpretation",
-    "drops an echoed literal before an inline selection",
-    "drops an echoed anchor line above an embedded selection",
-    "keeps the unmatched-close error when a stray ⟫ follows a proper selection",
-    "supports an empty directional selection at the exact line boundary",
-    "keeps a genuine empty inline insertion anchored to a neighbor line as a no-op error",
-    "lands a trailing insert-only selection line on its own line",
-    "lands a multi-line insert selection before a blank line on its own line",
-    "applies inline insertion and deletion as independent operations",
-    "reuses an inline deletion register in a later inline insertion",
-    "treats empty double selection markers as an insertion point",
-    "allows one punctuation insertion typo for a unique changing candidate",
-    "accepts a small fragment typo only when the fuzzy tuple is unique",
-    "collapses back-to-back duplicates when desired text matches both copies",
-    "applies marker-less desired text over its closest near-match block",
-    "applies a marker-less desired import line over its near-match",
-    "collapses a duplicated block stated once as mono desired text",
-    "recovers a unified-diff-shaped rewrite-less op as inline changes",
-    "binds a diff added-run to its context line and hunk markers to gaps",
-    "treats several OLD selections as one whole sparse region",
-    "checks ordered-tuple uniqueness before choosing a match",
-    "bounds same-line gaps and aligns a full-line rewrite around the selection",
-    "strips full-statement envelope echoes around an inner selection",
-    "keeps a mid-line ellipsis in REWRITE literal when the capture is multi-line",
-    "replaces the whole line when a bare selection's REWRITE restates it",
-    "allows proven whole-span replacement for multiple selections",
-    "never rewrites part of a longer punctuation run",
-    "applies a bare selection beside inline pairs as desired text",
-    "preserves a large region outside a tiny selection",
-    "maps provided rewrite gaps positionally and drops omitted later gaps",
-    "re-emits selected gaps positionally without retyping their spans",
-    "uses an empty rewrite as a blank line only for an insertion operation",
-    "applies the all-match opener to every match with one identical rewrite",
-    "accepts the Unicode ellipsis gap",
-    "still deletes one of two adjacent duplicate lines without echo dedup",
-    "opens a new line for an insert after the last line of a file without a trailing newline",
-    "rejects an overlapping op that no longer matches the earlier op's result alone",
-    "resolves every batch anchor against the original content",
-    "normalizes Unicode punctuation in sparse literals",
-    "treats rewrite ellipses beyond the capture count as literal",
-    "treats candidates with whitespace-equivalent outcomes as unambiguous",
-    "strips harmless leading and trailing sparse gaps",
-    "applies a non-overlapping batch and accepts an EOF transport newline",
-    NULL,
-};
-
-static bool is_gap(const char *name) {
-    for (size_t i = 0; SLOPPY_GAPS[i]; i++)
-        if (!strcmp(SLOPPY_GAPS[i], name)) return true;
-    return false;
-}
 
 static bool expect_matches(const char *actual, const char *pattern) {
     if (pattern[0] != '^') return strstr(actual, pattern) != NULL;
@@ -146,10 +77,6 @@ static void run_case(const json_t *c, const char *default_mode, const char *file
     if (!mode_name) mode_name = default_mode;
     int mode = pe_mode_parse(mode_name);
     if (mode < 0) {
-        skipped++;
-        return;
-    }
-    if (!strcmp(mode_name, "sloppy") && is_gap(name) && !getenv("OMC_TEST_ALL")) {
         skipped++;
         return;
     }
@@ -532,6 +459,588 @@ static void test_sloppy_recovery(void) {
     sloppy_sections_free(&secs);
 }
 
+/* ---- omp crates/edit/tests/sloppy_parse.rs, sloppy.rs, sloppy_range_safety.rs (v19.4.0) ---- */
+
+/* parse_operations: one section's operations, strict (the first rejected operation fails it) */
+static bool sl_ops(const char *input, const char *content, const char *path, sops_t *ops, char **err) {
+    psection_t ps;
+    serr_t e = {0};
+    *err = NULL;
+    memset(ops, 0, sizeof *ops);
+    if (!sl_parse_section(input, content, path, false, &ps, &e)) {
+        *err = e.msg;
+        return false;
+    }
+    bool ok = !ps.rejected.n;
+    if (ok) {
+        *ops = ps.ops;
+        memset(&ps.ops, 0, sizeof ps.ops);
+    } else {
+        *err = ps.rejected.v[0].err.msg;
+        ps.rejected.v[0].err.msg = NULL;
+    }
+    sl_psection_free(&ps);
+    return ok;
+}
+
+static char *sl_message(const char *input, const char *content) {
+    sops_t ops;
+    char *err;
+    if (sl_ops(input, content, "a.ts", &ops, &err)) {
+        sl_ops_free(&ops);
+        return xstrdup("");
+    }
+    return err;
+}
+
+/* run a payload through pe_run against files a (a.ts) and b (b.ts) */
+typedef struct {
+    bool is_error;
+    char *text, *a, *b;
+    const char *kind;
+} srun_t;
+
+static srun_t sl_run(const char *path_a, const char *a, const char *path_b, const char *b, const char *input) {
+    char *dir = fs_mktempdir("omc-edit");
+    char *cwd = path_real(dir);
+    if (a) write_file(cwd, path_a, a);
+    if (b) write_file(cwd, path_b, b);
+    json_t *args = json_obj();
+    json_set_str(args, "input", input);
+    pe_opts_t o = opts_for(cwd, NULL);
+    pe_result_t r;
+    pe_run(PE_SLOPPY, args, &o, &r);
+    srun_t out = {r.is_error, xstrdup(r.text ? r.text : ""), read_rel(cwd, path_a), path_b ? read_rel(cwd, path_b) : NULL,
+                  r.error_kind};
+    pe_result_free(&r);
+    json_free(args);
+    fs_rm_rf(cwd);
+    free(cwd);
+    free(dir);
+    return out;
+}
+
+static void srun_free(srun_t *r) {
+    free(r->text);
+    free(r->a);
+    free(r->b);
+}
+
+/* sloppy_range_safety.rs apply(): a.txt before -> after, or a failure containing `reason` that leaves it unchanged */
+static void range_case(const char *before, const char *body, const char *after, const char *reason) {
+    char *in = xasprintf("*** Edit File: a.txt\n%s", body);
+    srun_t r = sl_run("a.txt", before, NULL, NULL, in);
+    if (reason) CHECK(r.is_error && strstr(r.text, reason) && str_eq(r.a, before), "%s: %s / %s", body, r.text, r.a);
+    else CHECK(!r.is_error && str_eq(r.a, after), "%s: %s / [%s]", body, r.text, r.a ? r.a : "");
+    srun_free(&r);
+    free(in);
+    passed++;
+}
+
+static bool explicit_text_is(const sop_t *o, const char *text) { return o->rw.kind == RW_EXPLICIT && str_eq(o->rw.text, text); }
+
+static bool inline_is(const sop_t *o, const char *one) {
+    return o->rw.kind == RW_INLINE && o->rw.repl.n == 1 && str_eq(o->rw.repl.v[0], one);
+}
+
+static void test_sloppy_upstream(void) {
+    sops_t ops;
+    char *err;
+    /* parses_delimited_multi_file_bare_and_all_sections */
+    {
+        sloppy_sections_t secs;
+        CHECK(sloppy_split_sections("*** edit file: src/config.ts\n*** find\nconst timeout = 1000;\n*** replace\nconst timeout "
+                                    "= 5000;\n*** Edit File:\n*** Find\nconst retries = 3;\n*** Replace\nconst retries = 5;\n"
+                                    "*** Edit File: src/catalog.ts all\n*** Find\nlogger.debug(\n*** Replace\nlogger.trace(",
+                                    &secs, &err) &&
+                  secs.n == 2 && str_eq(secs.v[0].path, "src/config.ts") && str_eq(secs.v[1].path, "src/catalog.ts"),
+              "multi-file sections");
+        if (secs.n == 2) {
+            CHECK(sl_ops(secs.v[0].body, "const timeout = 1000;\nconst retries = 3;\n", "src/config.ts", &ops, &err) &&
+                      ops.n == 2 && !ops.v[0].all && !ops.v[1].all,
+                  "config ops: %s", err ? err : "");
+            sl_ops_free(&ops);
+            free(err);
+            CHECK(sl_ops(secs.v[1].body, "logger.debug(a);\nlogger.debug(b);\n", "src/catalog.ts", &ops, &err) &&
+                      ops.n == 1 && ops.v[0].all,
+                  "catalog ops: %s", err ? err : "");
+            sl_ops_free(&ops);
+            free(err);
+        }
+        sloppy_sections_free(&secs);
+    }
+    /* accepts_begin_patch_and_trims_or_quotes_ambiguous_paths */
+    {
+        sloppy_sections_t secs;
+        CHECK(sloppy_split_sections("*** Begin Patch\n*** Edit File: \" all \" all\n*** Find\nold\n*** Replace\nnew\n*** End Patch",
+                                    &secs, &err) &&
+                  secs.n == 1 && str_eq(secs.v[0].path, " all "),
+              "quoted path");
+        if (secs.n == 1) {
+            CHECK(sl_ops(secs.v[0].body, "old\n", " all ", &ops, &err) && ops.n && ops.v[0].all, "quoted path all");
+            sl_ops_free(&ops);
+            free(err);
+        }
+        sloppy_sections_free(&secs);
+    }
+    /* headers_are_boundaries_only_when_the_whole_trimmed_line_is_recognized, old_xml_looking_lines_are_literal */
+    CHECK(sl_ops("*** Edit File: src/a.ts\n*** Find\nold\n*** Replace trailing text\n<Replace>\nliteral\n*** Replace\nnew\n",
+                 "old\n*** Replace trailing text\n<Replace>\nliteral\n", "src/a.ts", &ops, &err) &&
+              str_eq(ops.v[0].pattern_text, "old\n*** Replace trailing text\n<Replace>\nliteral") &&
+              explicit_text_is(&ops.v[0], "new"),
+          "header boundaries: %s", err ? err : "");
+    sl_ops_free(&ops);
+    free(err);
+    /* empty_put_deletes_before_next_find_edit_and_eof */
+    static const char *const empty_puts[] = {
+        "*** Edit File: a.ts\n*** Find\nold\n*** Replace\n*** Find\nkeep\n*** Replace\nkept",
+        "*** Edit File: a.ts\n*** Find\nold\n*** Replace\n*** Edit File: b.ts\n*** Find\nother\n*** Replace\nnext",
+        "*** Edit File: a.ts\n*** Find\nold\n*** Replace",
+    };
+    for (size_t i = 0; i < ARRAY_LEN(empty_puts); i++) {
+        sloppy_sections_t secs;
+        sloppy_split_sections(empty_puts[i], &secs, &err);
+        CHECK(secs.n && sl_ops(secs.v[0].body, "old\nkeep\n", "a.ts", &ops, &err) && str_eq(ops.v[0].pattern_text, "old") &&
+                  explicit_text_is(&ops.v[0], ""),
+              "empty put %zu", i);
+        sl_ops_free(&ops);
+        free(err);
+        sloppy_sections_free(&secs);
+    }
+    /* after_preserves_authored_blank_lines_without_a_terminal_phantom */
+    CHECK(sl_ops("*** Edit File: a.ts\n*** Find\nanchor\n*** Insert After\n\ninserted\n\n*** Find\nnext\n*** Replace\nchanged",
+                 "anchor\nnext\n", "a.ts", &ops, &err) &&
+              ops.v[0].rw.kind == RW_INSERT && str_eq(ops.v[0].rw.text, "\ninserted\n\n") && ops.v[0].rw.at == AT_AFTER,
+          "insert blank lines");
+    sl_ops_free(&ops);
+    free(err);
+    /* returns_empty_without_a_pathful_leading_edit_header */
+    {
+        sloppy_sections_t secs;
+        CHECK(sloppy_split_sections("*** Find\nold\n*** Replace\nnew", &secs, &err) && !secs.n, "no target");
+        sloppy_sections_free(&secs);
+        CHECK(sloppy_split_sections("*** Edit File:\n*** Find\nold", &secs, &err) && !secs.n, "no path");
+        sloppy_sections_free(&secs);
+    }
+    /* a_second_operator_on_one_find_is_rejected_instead_of_discarding_the_staged_body */
+    {
+        sloppy_sections_t secs;
+        CHECK(!sloppy_split_sections("*** Edit File: src/a.ts\n*** Find\nold\n*** Replace\nnew\n*** Insert After\nstaged\n", &secs,
+                                     &err) &&
+                  strstr(err, "*** Replace") && strstr(err, "*** Insert After"),
+              "second operator: %s", err ? err : "");
+        free(err);
+    }
+    /* a_plain_find_without_an_action_rejects_the_whole_call_before_writes */
+    static const char *const finds[][2] = {
+        {"*** Edit File: a.ts\n*** Find\nconst result = computeValue();\nreport(result);", "1 of 1"},
+        {"*** Edit File: a.ts\n*** Find all\nconst result = computeValues();", "1 of 1"},
+        {"*** Edit File: a.ts\n*** Find\nreport(result);\nreport(other);", "1 of 1"},
+        {"*** Edit File: b.ts\n*** Find\none();\n*** Replace\ntwo();\n*** Edit File: a.ts\n*** Find\nconst result = computeValue();",
+         "2 of 2"},
+        {"*** Edit File: a.ts\n*** Find\nreport(result);\n*** Edit File: b.ts\n*** Find\none();\n*** Replace\ntwo();", "1 of 2"},
+        {"*** Edit File: b.ts\n*** Find\none();\n*** Replace\ntwo();\n*** Edit File: a.ts\n*** Find\nreport(result);\n*** End Patch",
+         "2 of 2"},
+        {"*** Edit File: a.ts\n*** Find\nreport(result);\n*** End Patch\n*** Replace\nlog(result);\n*** End Patch", "1 of 1"},
+    };
+    const char *content = "const result = computeValue();\nreport(result);\n";
+    for (size_t i = 0; i < ARRAY_LEN(finds); i++) {
+        srun_t r = sl_run("a.ts", content, "b.ts", "one();\n", finds[i][0]);
+        char *want = xasprintf("*** Find %s in this edit", finds[i][1]);
+        CHECK(r.is_error && strstr(r.text, "Send one complete pair") && strstr(r.text, want) &&
+                  !strstr(r.text, "computeValue") && !strstr(r.text, "report(") && str_eq(r.a, content) && str_eq(r.b, "one();\n"),
+              "find without action %zu: %s", i, r.text);
+        free(want);
+        srun_free(&r);
+    }
+    /* a_stray_find_closed_by_end_patch_is_ignored_with_a_warning */
+    static const char *const heads[] = {"*** Edit File: a.ts", "*** Begin Patch\n*** Update File: a.ts"};
+    for (size_t i = 0; i < ARRAY_LEN(heads); i++) {
+        char *in = xasprintf("%s\n*** Find\nreport(result);\n*** Replace\nlog(result);\n*** Find\nreport(other);\n*** End Patch",
+                             heads[i]);
+        srun_t r = sl_run("a.ts", content, NULL, NULL, in);
+        CHECK(!r.is_error && str_eq(r.a, "const result = computeValue();\nlog(result);\n") &&
+                  strstr(r.text, "Warnings:\nIgnored the last *** Find"),
+              "stray closed find: %s", r.text);
+        srun_free(&r);
+        free(in);
+    }
+    /* a_find_without_an_action_is_dropped_alone_when_its_file_has_other_operations */
+    static const char *const dropped[][2] = {
+        {"*** Edit File: a.ts\n*** Find\nreport(other);\n*** Find\nreport(result);\n*** Replace\nlog(result);", "1 of 2"},
+        {"*** Edit File: a.ts\n*** Find\n*** Find\nreport(result);\n*** Replace\nlog(result);", "1 of 2"},
+        {"*** Edit File: a.ts\n*** Find\nreport(result);\n*** Replace\nlog(result);\n*** Find\nreport(other);", "2 of 2"},
+    };
+    for (size_t i = 0; i < ARRAY_LEN(dropped); i++) {
+        srun_t r = sl_run("a.ts", content, NULL, NULL, dropped[i][0]);
+        char *want = xasprintf("Ignored *** Find %s: it has no *** Replace", dropped[i][1]);
+        CHECK(!r.is_error && str_eq(r.a, "const result = computeValue();\nlog(result);\n") && strstr(r.text, want),
+              "dropped find %zu: %s", i, r.text);
+        free(want);
+        srun_free(&r);
+    }
+    /* an_incomplete_find_is_dropped_by_normalization_and_kept_by_inline_extraction */
+    {
+        const char *in = "*** Edit File: a.ts\n*** Find\nold\n*** Replace\nnew\n*** Find\ncontext";
+        sloppy_sections_t secs;
+        CHECK(sloppy_split_sections(in, &secs, &err) && secs.n && secs.v[0].warnings.n &&
+                  str_starts(secs.v[0].warnings.v[0], "Ignored *** Find 2 of 2"),
+              "incomplete find warning");
+        sloppy_sections_free(&secs);
+        sloppy_regions_t regs;
+        sloppy_inline_regions(in, &regs);
+        CHECK(regs.n == 1 && str_eq(regs.v[0].payload, in), "incomplete find region");
+        sloppy_regions_free(&regs);
+    }
+    /* an_embedded_edit_stays_one_operation_across_both_normalization_passes */
+    {
+        sloppy_sections_t secs;
+        sloppy_split_sections("*** Edit File: a.ts\n*** Find all\nbefore\n«\nvalue = ⟪1│2⟫", &secs, &err);
+        CHECK(secs.n && sl_ops(secs.v[0].body, "before\n«\nvalue = 1\n", "a.ts", &ops, &err) && ops.n == 1 && ops.v[0].all &&
+                  str_eq(ops.v[0].pattern_text, "before\n«\nvalue = ⟪1⟫") && inline_is(&ops.v[0], "2"),
+              "embedded edit");
+        sl_ops_free(&ops);
+        free(err);
+        sloppy_sections_free(&secs);
+    }
+    /* block_selectors_and_replacements_round_trip_as_literal_data */
+    {
+        const char *selector = "  fn open(arg: \"»1 …\"): {  ", *replacement = "«\n»9\n＋literal\n…\n";
+        char *in = xasprintf("*** Edit File: a.ts\n*** Replace Block: %s\n%s\n", selector, replacement);
+        sloppy_sections_t secs;
+        sloppy_split_sections(in, &secs, &err);
+        CHECK(secs.n && sl_ops(secs.v[0].body, "", "a.ts", &ops, &err) && ops.n == 1 && ops.v[0].block && !ops.v[0].all &&
+                  str_eq(ops.v[0].pattern_text, selector) && explicit_text_is(&ops.v[0], replacement),
+              "block round trip: %s", err ? err : "");
+        if (ops.n == 1) {
+            char *payload = sl_operation_payload(&ops.v[0], "a.ts", true, "ignore fuzzy suggestions");
+            sops_t again;
+            CHECK(sl_ops(payload, "", "a.ts", &again, &err) && again.n == 1 && str_eq(again.v[0].pattern_text, selector) &&
+                      explicit_text_is(&again.v[0], replacement) && again.v[0].block,
+                  "block payload round trip: %s", payload);
+            sl_ops_free(&again);
+            free(payload);
+        }
+        sl_ops_free(&ops);
+        free(err);
+        sloppy_sections_free(&secs);
+        free(in);
+    }
+    /* block_moves_link_to_the_cut_operation_without_copying_its_selector */
+    static const char *const pastes[] = {"Paste Before", "Paste After"};
+    for (size_t i = 0; i < 2; i++) {
+        char *in = xasprintf("*** Edit File: a.ts\n*** Find all\nold\n*** Replace\nnew\n*** Cut Block: function first\n*** %s "
+                             "Block: function last\n*** Delete Block: function unused\n",
+                             pastes[i]);
+        CHECK(sl_ops(in, "old\n", "a.ts", &ops, &err) && ops.n == 4 && ops.v[0].all && !ops.v[0].block &&
+                  ops.v[1].block && ops.v[1].rw.kind == RW_CUT && ops.v[2].rw.kind == RW_PASTE && ops.v[2].rw.cut == 2 &&
+                  ops.v[2].rw.at == (i ? AT_AFTER : AT_BEFORE) && explicit_text_is(&ops.v[3], ""),
+              "block move ops: %s", err ? err : "");
+        if (ops.n == 4) {
+            char *p3 = sl_operation_payload(&ops.v[3], "a.ts", false, NULL);
+            CHECK(str_eq(p3, "*** Edit File: a.ts\n*** Delete Block: function unused\n"), "delete payload: %s", p3);
+            free(p3);
+        }
+        sl_ops_free(&ops);
+        free(err);
+        free(in);
+    }
+    /* a_structural_header_requires_a_supported_action_and_one_literal_selector */
+    static const char *const structural[][2] = {
+        {"*** Block\nfunction first", "standalone *** Block"},
+        {"*** Block\nfirst\n*** Replace\nnew", "standalone *** Block"},
+        {"*** Delete Block:  \t", "nonblank opening-line prefix"},
+        {"*** Replace Block first\nnew", "colon"},
+        {"*** Insert Before Block: first\nnew", "for insertion use *** Find"},
+        {"*** Insert Block: first\nnew", "for insertion use *** Find"},
+        {"*** Replace Block: first\nnew\n*** Insert After\nnew", "already names its action"},
+    };
+    for (size_t i = 0; i < ARRAY_LEN(structural); i++) {
+        char *in = xasprintf("*** Edit File: a.ts\n%s", structural[i][0]);
+        char *m = sl_message(in, "");
+        CHECK(strstr(m, structural[i][1]), "structural %s: %s", structural[i][0], m);
+        free(m);
+        free(in);
+    }
+    static const char *const actions[] = {"Cut", "Paste Before", "Paste After", "Delete", "Replace"};
+    for (size_t i = 0; i < ARRAY_LEN(actions); i++) {
+        char *in = xasprintf("*** Edit File: a.ts all\n*** %s Block: function first", actions[i]);
+        char *m = sl_message(in, "");
+        CHECK(strstr(m, "drop all"), "%s with all: %s", actions[i], m);
+        free(m);
+        free(in);
+        if (i == 4) continue;
+        in = xasprintf("*** Edit File: a.ts\n*** %s Block: function first\nstray", actions[i]);
+        m = sl_message(in, "");
+        char *want = xasprintf("Invalid block edit: *** %s Block takes no body. Start the next operation with a new header.",
+                               actions[i]);
+        CHECK(str_eq(m, want), "%s body: %s", actions[i], m);
+        char *text = xasprintf("Before.\n%s\n*** End Patch\nAfter.", in);
+        sloppy_regions_t regs;
+        sloppy_inline_regions(text, &regs);
+        CHECK(regs.n == 1 && str_eq(regs.v[0].payload, in), "%s body region", actions[i]);
+        sloppy_regions_free(&regs);
+        free(text);
+        free(want);
+        free(m);
+        free(in);
+    }
+    /* incomplete_block_replacement_never_becomes_a_deletion */
+    {
+        const char *before = "alpha\nfunction keep() {\n  beta();\n}\n";
+        const char *in = "*** Edit File: a.ts\n*** Find\nalpha\n*** Replace\nALPHA\n*** Replace Block: function keep";
+        srun_t r = sl_run("a.ts", before, NULL, NULL, in);
+        CHECK(r.is_error && strstr(r.text, "*** Replace Block needs a nonempty replacement body") && str_eq(r.a, before),
+              "incomplete block replacement: %s", r.text);
+        srun_free(&r);
+        sloppy_regions_t regs;
+        sloppy_inline_regions(in, &regs);
+        CHECK(regs.n == 1 && str_eq(regs.v[0].payload, in), "incomplete block region");
+        sloppy_regions_free(&regs);
+    }
+    /* truncated_register_rewrite_returns_a_parseable_all_match_skeleton */
+    {
+        char *m = sl_message("«*\nenwlineIndex\n»1", "const first = enwlineIndex;\n");
+        const char *start = strstr(m, "*** Edit File:");
+        CHECK(start, "skeleton: %s", m);
+        if (start) {
+            char *completed = str_replace(start, "{final text}", "newlineIndex");
+            sloppy_sections_t secs;
+            sloppy_split_sections(completed, &secs, &err);
+            CHECK(secs.n && sl_ops(secs.v[0].body, "const first = enwlineIndex;\n", "a.ts", &ops, &err) && ops.n == 1 &&
+                      ops.v[0].all && str_eq(ops.v[0].pattern_text, "enwlineIndex"),
+                  "skeleton parses: %s", completed);
+            sl_ops_free(&ops);
+            free(err);
+            sloppy_sections_free(&secs);
+            free(completed);
+        }
+        free(m);
+    }
+    /* rejects_a_numbered_internal_opener, rejects_malformed_markers_and_register_references */
+    static const char *const malformed[] = {
+        "«2\nreturn value;\n»\nreturn nextValue;", "«\nconst ⟪value│next\n»\nnext", "«\nconst ⟪value│next⟫⟫\n»\nnext",
+        "«\nconst value = oldValue;\n»2 extra", "«\nconst first = oldFirst;\n»\n»1",
+        "«\nconst first = oldFirst;\n»\n»2\n«\nconst second = oldSecond;\n»", "«\n»1\n»\nnext",
+    };
+    for (size_t i = 0; i < ARRAY_LEN(malformed); i++) {
+        bool ok = sl_ops(malformed[i], "const value = oldValue;\nconst first = oldFirst;\nconst second = oldSecond;\n", "a.ts",
+                         &ops, &err);
+        CHECK(!ok, "malformed must fail: %s", malformed[i]);
+        sl_ops_free(&ops);
+        free(err);
+    }
+    /* parses_marker_add_runs_as_inline_insertions_without_consuming_the_next_anchor_twice */
+    CHECK(sl_ops("«\nfirst();\n＋added();\nlast();", "first();\nlast();\n", "a.ts", &ops, &err) && ops.n == 1 &&
+              inline_is(&ops.v[0], "added();\n") && str_eq(ops.v[0].pattern_text, "first();\n⟪⟫last();"),
+          "marker add run");
+    sl_ops_free(&ops);
+    free(err);
+    /* recovers_a_rewrite_written_as_a_selection_directive_list */
+    CHECK(sl_ops("«\nconst value = oldValue;\n»\n⟪oldValue│newValue⟫", "const value = oldValue;\n", "a.ts", &ops, &err) &&
+              ops.n == 1 && inline_is(&ops.v[0], "newValue"),
+          "directive list");
+    sl_ops_free(&ops);
+    free(err);
+    /* recovers_a_stray_close_typed_as_an_inline_divider */
+    CHECK(sl_ops("«\nconst ⟪old⟫new⟫;", "const old;\n", "a.ts", &ops, &err) && str_eq(ops.v[0].pattern_text, "const ⟪old⟫;") &&
+              inline_is(&ops.v[0], "new"),
+          "stray close divider");
+    sl_ops_free(&ops);
+    free(err);
+    /* auto_splits_a_uniquely_matching_match_prefix_from_an_omitted_separator */
+    CHECK(sl_ops("«\nconst value = oldValue;\nconst value = newValue;", "const value = oldValue;\nreport(value);\n", "a.ts", &ops,
+                 &err) &&
+              str_eq(ops.v[0].pattern_text, "const value = oldValue;") && explicit_text_is(&ops.v[0], "const value = newValue;"),
+          "missing separator");
+    sl_ops_free(&ops);
+    free(err);
+    /* recovers_guillemets_used_as_brackets_around_old_and_new_blocks */
+    CHECK(sl_ops("«\nconst first = old;\n»\n«\nconst first = new;\n»", "const first = old;\n", "a.ts", &ops, &err) && ops.n == 1 &&
+              str_eq(ops.v[0].pattern_text, "const first = old;") && explicit_text_is(&ops.v[0], "const first = new;"),
+          "bracket pairs");
+    sl_ops_free(&ops);
+    free(err);
+    /* drops_a_copied_more_lines_notice_like_the_other_read_notices */
+    static const char *const notices[] = {
+        "[Showing lines 1-2 of 8. Use :3 to continue]",
+        "[6 more lines in file. Use :3 to continue]",
+        "[6 more lines in notebook. Use :3 to continue]",
+        "[6 more lines in archive entry. Use :3 to continue]",
+        "[6 more lines in artifact. Use https://omp.sh/a:3 to continue]",
+        "[More lines in artifact (1.2 MB total; not scanned to EOF). Use https://omp.sh/a:3 to continue]",
+        "[…6ln elided; re-read needed ranges with a.txt:3-8]",
+    };
+    for (size_t i = 0; i < ARRAY_LEN(notices); i++) {
+        char *in = xasprintf("*** Edit File: a.txt\n*** Find\nkeep a\nkeep b\n%s\n*** Replace\nkeep a\nchanged b\n%s", notices[i],
+                             notices[i]);
+        CHECK(sl_ops(in, "keep a\nkeep b\n", "a.ts", &ops, &err) && str_eq(ops.v[0].pattern_text, "keep a\nkeep b") &&
+                  explicit_text_is(&ops.v[0], "keep a\nchanged b"),
+              "notice dropped: %s (%s)", notices[i], err ? err : "");
+        sl_ops_free(&ops);
+        free(err);
+        free(in);
+    }
+    /* keeps_content_that_only_resembles_a_more_lines_notice */
+    static const char *const lookalikes[] = {"[3 more lines in the appendix]", "[More lines in artifact]"};
+    for (size_t i = 0; i < ARRAY_LEN(lookalikes); i++) {
+        char *in = xasprintf("*** Edit File: a.txt\n*** Find\nkeep a\n%s\n*** Replace\nkeep b\n%s", lookalikes[i], lookalikes[i]);
+        char *c = xasprintf("keep a\n%s\n", lookalikes[i]);
+        char *wp = xasprintf("keep a\n%s", lookalikes[i]), *wr = xasprintf("keep b\n%s", lookalikes[i]);
+        CHECK(sl_ops(in, c, "a.ts", &ops, &err) && str_eq(ops.v[0].pattern_text, wp) && explicit_text_is(&ops.v[0], wr),
+              "lookalike kept: %s", lookalikes[i]);
+        sl_ops_free(&ops);
+        free(err);
+        free(in);
+        free(c);
+        free(wp);
+        free(wr);
+    }
+    /* sloppy.rs: insertion placement, line endings, literal bodies, ambiguity */
+    static const char *const eol[][2] = {
+        {"anchor\nnext\n", "anchor\nadded\nnext\n"}, {"anchor\n", "anchor\nadded\n"}, {"anchor", "anchor\nadded"}};
+    for (size_t i = 0; i < ARRAY_LEN(eol); i++) {
+        srun_t r = sl_run("a.txt", eol[i][0], NULL, NULL, "*** Edit File: a.txt\n*** Find\nanchor\n*** Insert After\nadded\n");
+        CHECK(!r.is_error && str_eq(r.a, eol[i][1]), "after eol %zu: %s / %s", i, r.text, r.a);
+        srun_free(&r);
+    }
+    {
+        srun_t r = sl_run("a.txt", "function run() {\n\tfirst(😀);  \n\tsecond();\t\n}\nnext();\n", NULL, NULL,
+                          "*** Edit File: a.txt\n*** Find\nfunction run() {\n…\n    second();\n*** Insert After\n\tthird();\n");
+        CHECK(!r.is_error && str_eq(r.a, "function run() {\n\tfirst(😀);  \n\tsecond();\t\n\tthird();\n}\nnext();\n"),
+              "after lenient gap: %s / %s", r.text, r.a);
+        srun_free(&r);
+        const char *ins = "\n\t+literal <a> & \"b\"\n…\n»1\n*** End Patch\n＋kept\n\n";
+        char *in = xasprintf("*** Edit File: a.txt\n*** Find\nanchor\n*** Insert After\n%s", ins);
+        r = sl_run("a.txt", "anchor\n\nnext\n", NULL, NULL, in);
+        char *want = xasprintf("anchor\n%s\nnext\n", ins);
+        CHECK(!r.is_error && str_eq(r.a, want), "literal insertion: %s / %s", r.text, r.a);
+        srun_free(&r);
+        free(want);
+        free(in);
+        r = sl_run("a.txt", "item\nitem\n", NULL, NULL, "*** Edit File: a.txt\n*** Find\nitem\n*** Insert After\nitem\n");
+        CHECK(r.is_error && strstr(r.text, "ambiguous") && str_eq(r.a, "item\nitem\n"), "ambiguous insert: %s", r.text);
+        srun_free(&r);
+        r = sl_run("a.txt", "item\nitem\n", NULL, NULL, "*** Edit File: a.txt\n*** Find all\nitem\n*** Insert After\nitem\n");
+        CHECK(!r.is_error && str_eq(r.a, "item\nitem\nitem\nitem\n"), "all insert: %s", r.text);
+        srun_free(&r);
+    }
+    static const char *const closers[] = {"*** End Patch", "*** End Patch\n```\n", "*** End Patch\n\n"};
+    for (size_t i = 0; i < ARRAY_LEN(closers); i++) {
+        char *in = xasprintf("*** Begin Patch\n*** Edit File: a.txt\n*** Find\n  case 'b':\n*** Insert Before\n    break;\n%s",
+                             closers[i]);
+        srun_t r = sl_run("a.txt", "  case 'a':\n  case 'b':\n", NULL, NULL, in);
+        CHECK(!r.is_error && str_eq(r.a, "  case 'a':\n    break;\n  case 'b':\n"), "wrapped insert %zu: %s", i, r.text);
+        srun_free(&r);
+        free(in);
+    }
+    /* no_match_correction_resends_verbatim */
+    {
+        const char *before = "const RUNNER = compute(1);\nkeep();\n";
+        srun_t r = sl_run("a.txt", before, NULL, NULL,
+                          "*** Edit File: a.txt\n*** Find\nconst RUNNER = computeValue(1);\n*** Replace\nconst RUNNER = compute(2);\n");
+        const char *copy = r.is_error ? strstr(r.text, "*** Edit File: a.txt") : NULL;
+        CHECK(copy, "correction offered: %s", r.text);
+        if (copy) {
+            srun_t r2 = sl_run("a.txt", before, NULL, NULL, copy);
+            CHECK(!r2.is_error && str_eq(r2.a, "const RUNNER = compute(2);\nkeep();\n"), "correction applies: %s", r2.text);
+            srun_free(&r2);
+        }
+        srun_free(&r);
+    }
+    /* no_op_recovery_respects_utf8_boundaries_in_source_and_replacement */
+    static const char *const noops[][2] = {{"abcdefgh\n══════\n", "abcdefgh"},
+                                           {"══════\nabcdefgh\n", "abcdefgh"},
+                                           {"0123456789\nabcdefgh😀\n", "abcdefgh😀"},
+                                           {"😀abcdefgh\n0123456789\n", "😀abcdefgh"}};
+    for (size_t i = 0; i < ARRAY_LEN(noops); i++) {
+        char *in = xasprintf("*** Edit File: a.txt\n*** Find\n%s\n*** Replace\n%s\n", noops[i][1], noops[i][1]);
+        srun_t r = sl_run("a.txt", noops[i][0], NULL, NULL, in);
+        CHECK(r.is_error && str_eq(r.kind, "no_change") && str_eq(r.a, noops[i][0]), "no-op %zu: %s (%s)", i, r.text,
+              r.kind ? r.kind : "");
+        srun_free(&r);
+        free(in);
+    }
+    {
+        srun_t r = sl_run("a.txt", "abcabcabc\n", NULL, NULL, "*** Edit File: a.txt\nabcabc");
+        CHECK(r.is_error && strstr(r.text, "ambiguous") && str_eq(r.a, "abcabcabc\n"), "overlapping desired: %s", r.text);
+        srun_free(&r);
+        r = sl_run("a.txt", "ab戸cd\n", NULL, NULL, "*** Edit File: a.txt\n*** Find\nwxyz\n*** Replace\nnew();\n");
+        CHECK(r.is_error && strstr(r.text, "did not match"), "cjk miss: %s", r.text);
+        srun_free(&r);
+        r = sl_run("a.txt", "d", NULL, NULL, "*** Edit File: a.txt\n*** Find\n⟫⟪⟫d⟪\n*** Replace\n戸");
+        CHECK(r.is_error && str_eq(r.a, "d"), "overlapping spans: %s", r.text);
+        srun_free(&r);
+    }
+    /* escalates_the_third_identical_no_op_with_stop_guidance (the session store counts per payload) */
+    {
+        const char *noop_content = "const a = current;\nconst b = current;\n";
+        const char *noop_input = "«\nconst a = current;\n»\nconst a = current;\n«\nconst b = current;\n»\nconst b = current;";
+        edit_store_t store_v;
+        edit_store_init(&store_v);
+        edit_store_t *store = &store_v;
+        for (int attempt = 1; attempt <= 3; attempt++) {
+            strvec_t notes = {0};
+            char *out = NULL, *e = NULL;
+            const char *kind = NULL;
+            sloppy_outcome_t oc = sloppy_apply(noop_content, noop_input, "noop.ts", store, "/tmp/noop.ts", &notes, &out, &e, &kind);
+            CHECK(oc == SLOPPY_UNCHANGED, "no-op must change nothing");
+            if (attempt < 3)
+                CHECK(e && strstr(e, "Operation 1 makes no change to noop.ts.") && strstr(e, "Operation 2 makes no change to noop.ts."),
+                      "attempt %d: %s", attempt, e ? e : "");
+            else CHECK(e && strstr(e, "STOP: identical no-op repeated 3 times for noop.ts."), "attempt 3: %s", e ? e : "");
+            free(e);
+            free(out);
+            strvec_free(&notes);
+        }
+        edit_store_free(store);
+    }
+    /* sloppy_range_safety.rs */
+    {
+        const char *body = "*** Find\n * Explain the lookup.\n*** Replace\n * Describe the cache.\n";
+        const char *inl = "\t/** Explain the lookup. */\n\t#lookup() {\n\t\treturn read();\n\t}\n";
+        range_case(inl, body, NULL, "did not match");
+        range_case("/**\n * Explain the lookup.\n */\n", body, "/**\n * Describe the cache.\n */\n", NULL);
+        range_case(inl, "*** Find\n/** Explain the lookup. */\n*** Replace\n/** Describe the cache. */\n",
+                   "\t/** Describe the cache. */\n\t#lookup() {\n\t\treturn read();\n\t}\n", NULL);
+        srun_t r = sl_run("a.ts",
+                          "class Table {\n\t/** Reads an entry. */\n\t#lookup(\n\t\tkey: string,\n\t) {\n\t\treturn "
+                          "this.old[key];\n\t}\n}\n",
+                          NULL, NULL,
+                          "*** Edit File: a.ts\n*** Replace Block: #lookup(\n\t#lookup(\n\t\tkey: string,\n\t) {\n\t\treturn "
+                          "this.entries[key];\n\t}\n");
+        CHECK(!r.is_error && str_eq(r.a, "class Table {\n\t/** Reads an entry. */\n\t#lookup(\n\t\tkey: string,\n\t) {\n\t\treturn "
+                                         "this.entries[key];\n\t}\n}\n"),
+              "private method block: %s / %s", r.text, r.a);
+        srun_free(&r);
+        const char *sb = "*** Find\nif (ready) {\n…\n}\n*** Replace\nchanged\n";
+        range_case("if (ready) {\n  work();\n} else {\n", sb, NULL, "did not match");
+        range_case("if (ready) {\n  nested {\n  }\n", sb, NULL, "did not match");
+        range_case("if (ready) {\n…\n} else {\n", sb, NULL, "did not match");
+        range_case("head\n  label café😀\n    body\n  stop\ntail\n", "*** Find\nlabel café😀\n…\nstop\n*** Replace\ndone\n",
+                   "head\n  done\ntail\n", NULL);
+        const char *db = "*** Find\nblock {\n…\n}\n*** Replace\n";
+        range_case("block {\n  a\n}\nblock {\n  a\n}\n", db, "block {\n  a\n}\n", NULL);
+        range_case("block {\n  a\n}\nblock {\n a\n}\n", db, NULL, "ambiguous");
+        range_case("head\n\nblock {\n a\n}\n\nblock {\n a\n}\ntail\n", db, NULL, "ambiguous");
+        range_case("_id idx $id\n", "*** Find all\nid\n*** Replace\nkey\n", NULL, "found 0 matches");
+        range_case("_id idx $id id\n", "*** Find all\nid\n*** Replace\nkey\n", "_id idx $id key\n", NULL);
+        range_case("idx\n", "*** Find\nid\n*** Replace\nkey\n", "keyx\n", NULL);
+        range_case("xa.b a.bc\n", "*** Find all\na.b\n*** Replace\ny\n", "xy yc\n", NULL);
+    }
+    /* normalize_text maps spans across astral characters */
+    {
+        ntext_t n;
+        const char *src = "😀 const oldValue = 1;";
+        sl_ntext(&n, src);
+        const char *f = strstr(n.text, "oldValue");
+        size_t at = f ? (size_t)(f - n.text) : 0;
+        CHECK(f && n.ends[at + 7] - n.starts[at] == 8 && !strncmp(src + n.starts[at], "oldValue", 8), "astral spans");
+        sl_ntext_free(&n);
+    }
+    passed++;
+}
+
 static void test_parser_errors(void) {
     expect_error(PE_APPLY_PATCH, "bad", "The first line of the patch must be '*** Begin Patch'");
     expect_error(PE_APPLY_PATCH, "*** Begin Patch\nbad", "The last line of the patch must be '*** End Patch'");
@@ -816,6 +1325,7 @@ int main(int argc, char **argv) {
     test_parser_errors();
     test_sloppy_sentinels();
     test_sloppy_recovery();
+    test_sloppy_upstream();
     test_auto_generated();
     test_inline_regions();
     test_recover_inline();
@@ -824,6 +1334,6 @@ int main(int argc, char **argv) {
     run_fixture_dir("apply_patch");
     run_scenarios();
     run_fixture_dir("sloppy");
-    fprintf(stderr, "editmodes: %d passed, %d skipped (sloppy recovery gaps), %d failed\n", passed, skipped, fails);
+    fprintf(stderr, "editmodes: %d passed, %d skipped, %d failed\n", passed, skipped, fails);
     return fails ? 1 : 0;
 }

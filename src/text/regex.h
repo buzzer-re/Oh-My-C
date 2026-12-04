@@ -55,6 +55,9 @@ rx_t *rx_compile(const char *pattern, int flags, char **err);
  * backreferences) still return an error. */
 rx_t *rx_compile_grep(const char *pattern, int flags, char **err);
 void rx_free(rx_t *rx);
+/* membership in the engine's approximate Unicode tables (the \p{L} / \p{Nd} / \p{M} / \p{Pc} classes) */
+enum { RX_UC_LETTER = 1, RX_UC_DIGIT = 2, RX_UC_MARK = 4, RX_UC_CONNECT = 8 };
+bool rx_unicode_is(uint32_t cp, int cats);
 
 /* Leftmost-first search in s[start..len). Context before `start` is visible to assertions. */
 bool rx_search(const rx_t *rx, const char *s, size_t len, size_t start, rx_match_t *m);
