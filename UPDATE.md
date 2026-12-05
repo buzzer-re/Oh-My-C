@@ -31,8 +31,10 @@ matching line in [AGENTS.md](AGENTS.md) — every time an update pass is finishe
    git log --oneline --no-merges "$PIN..$TARGET" | wc -l
    ```
 
-   Prefer a release tag that matches the omp you can run locally (`omp --version`; `omp update` installs
-   the latest), so the side-by-side harnesses compare against the same code.
+   Prefer a release tag that matches the installed omp, so the side-by-side harnesses compare against the same
+   code. Check its version only through the throwaway-HOME wrapper in [docs/porting.md](docs/porting.md) (never
+   `omp --version` with the real HOME: it self-updates and writes `~/.omp`), and never run `omp update` yourself:
+   ask the user to update omp.
 
 2. **List what changed, by area:**
 
@@ -100,7 +102,7 @@ Partial passes are fine: if you stop midway, pin the last upstream commit whose 
 
 ## Things that went wrong before, so check them
 
-- The installed `omp` must match the target (`omp update`) for the side-by-side checks to mean anything. Run it only with a throwaway `HOME` and agent dir plus a symlink to `~/.omp/natives`. Some providers ignore a mock `baseUrl` and reach the real service (`google-vertex` does): keep those out of comparison matrices.
+- The installed `omp` must match the target for the side-by-side checks to mean anything; the user updates it, never run `omp update` yourself. Run it only with a throwaway `HOME` and agent dir plus a symlink to `~/.omp/natives`. Some providers ignore a mock `baseUrl` and reach the real service (`google-vertex` does): keep those out of comparison matrices.
 - `crates/pi-shell` is out of scope: omc keeps real bash (AGENTS.md).
 - Most of a release's commits amend or revert earlier ones in it. Port the final state at the tag, not each step.
 - `settings_patch.py` only sees `register({...})` calls: a setting registered through a helper (v18.18.7's
