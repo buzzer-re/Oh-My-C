@@ -199,6 +199,9 @@ typedef VEC(session_info_t) session_list_t;
 int session_list(const char *dir, session_list_t *out);   /* one project dir, sorted newest first */
 /* isSessionLeaseHeld: whether a running process (this one included) writes the session with this id */
 bool session_lease_held(const char *id);
+/* a switch that reloads the session `from` holds (same id): `to` takes over its ownership lease with no gap another
+ * process could claim it in (SessionManager commitSessionClaim); a no-op for another session */
+void session_hand_over_lease(session_t *from, session_t *to);
 int session_list_all(session_list_t *out);                /* all projects */
 void session_list_free(session_list_t *l);
 /* the resume picker's first pass: titled sessions only, from each file's header, without a content scan */

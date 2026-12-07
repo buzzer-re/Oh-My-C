@@ -308,7 +308,9 @@ assistant message, and then the whole session is written at once.
   (`--fork`, `/fork`, and the rewind selector's `/branch` / Esc Esc pick). Labels (`set_label`) annotate entries.
 - **Ownership lease**: the first write of a session takes an exclusive `flock` on
   `<agent dir>/run/session-owners/<id>` (omp's `sessionLeasePath`), held until the session is freed or the process
-  exits; `session_lease_held()` probes it.
+  exits; `session_lease_held()` probes it. A switch opens its target before it lets the current session go, so a
+  failed switch keeps the lease; a reload of the same session hands the open lease over (`session_hand_over_lease`)
+  with no gap another process could claim it in.
 - **Listing / resume**: `session_list` (one project) and `session_list_all`; `-c` continues the
   newest one for the cwd that no other running process writes (its lease is free), else starts a new one;
   `-r <id-prefix|path>` resumes. Export to Markdown/HTML lives here too.

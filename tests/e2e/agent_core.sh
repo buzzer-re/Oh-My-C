@@ -186,3 +186,6 @@ check "context at-imports" "agents=True nested=True code=True append=True" pytho
 s="".join(text(m) for r in main for m in r["messages"][:1])
 print("agents=%s nested=%s code=%s append=%s" % ("Project rules." in s and "NOTE-BODY from" in s, "INNER-BODY." in s,
       "`@nope.md`" in s and "a@b.c" in s, "Append: APPEND-BODY" in s))'
+# a same-session reload (switch_session to its own file) and a failed switch keep the session's ownership lease
+# (omp 817aae606f, 634b47a997)
+check "reload keeps lease" "reload lease kept=True failed-switch kept=True released=True" python3 -I "$ROOT/tests/e2e/rpc_reload_lease.py" "$B" "$T/agent"

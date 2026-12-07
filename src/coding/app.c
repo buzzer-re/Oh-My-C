@@ -4721,7 +4721,8 @@ int app_new_session(app_t *a) {
 
 int app_switch_session(app_t *a, const char *path, char **err) {
     session_t *s = session_open(path, err);
-    if (!s) return -1;
+    if (!s) return -1; /* a failed switch keeps the current session and its lease */
+    session_hand_over_lease(a->session, s); /* a reload of this session keeps its lease without a gap */
     session_free(a->session);
     a->session = s;
     app_bind_artifacts(a, NULL);

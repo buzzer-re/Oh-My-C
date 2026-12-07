@@ -350,6 +350,12 @@ bool session_lease_held(const char *id) {
     return held;
 }
 
+void session_hand_over_lease(session_t *from, session_t *to) {
+    if (!from || !to || from->lease_fd <= 0 || to->lease_fd > 0 || !str_eq(session_id(from), session_id(to))) return;
+    to->lease_fd = from->lease_fd;
+    from->lease_fd = 0;
+}
+
 static int write_full_locked(session_t *s) {
     if (!s->persist || !s->file) return 0;
     claim_lease(s);
