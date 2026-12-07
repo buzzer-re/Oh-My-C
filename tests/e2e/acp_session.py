@@ -14,8 +14,8 @@ WORK = os.getcwd()
 
 
 class Client:
-    def __init__(self, caps):
-        self.p = subprocess.Popen([OMC, "acp", "--model", "mock/mock-1"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+    def __init__(self, caps, extra=()):
+        self.p = subprocess.Popen([OMC, "acp", "--model", "mock/mock-1", *extra], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                   stderr=subprocess.DEVNULL)
         self.buf, self.frames, self.next_id, self.caps = b"", [], 0, caps
         self.buffers, self.terms = {}, {}
@@ -198,3 +198,24 @@ check("mcp details", det == {"serverName": "mock", "mcpToolName": "echo_text",
                              "rawContent": [{"type": "text", "text": "mcp echo: via mcp"}], "provider": "acp",
                              "providerName": "ACP Client"}, det)
 c.close()
+
+# mcp.acpServers (omp 1eac58bdcd): named on-disk servers join the client's in every ACP session; the session's
+# allow-list (--only-mcp) still bounds them (omp e5b92959b5)
+os.makedirs(os.path.join(WORK, ".omc"), exist_ok=True)
+disk_cfg, acp_yml = os.path.join(WORK, ".omc", "mcp.json"), os.path.join(WORK, "acp-mcp.yml")
+json.dump({"mcpServers": {"disk": {"command": sys.executable, "args": ["-I", MOCK_MCP]}}}, open(disk_cfg, "w"))
+open(acp_yml, "w").write("mcp:\n  acpServers: [disk]\n")
+try:
+    results = []
+    for extra in (["--config", acp_yml], ["--config", acp_yml, "--only-mcp", "other"]):
+        c = Client({}, extra)
+        c.call("initialize", {"protocolVersion": 1, "clientCapabilities": {}})
+        r, _ = c.call("session/new", {"cwd": WORK, "mcpServers": []})
+        r, fr = prompt(c, r["result"]["sessionId"], "call:mcp__disk_echo_text:" + json.dumps({"text": "from disk"}))
+        results.append(texts(fr))
+        c.close()
+    check("mcp acp servers", "mcp echo: from disk" in results[0] and "Tool mcp__disk_echo_text not found" in results[1],
+          results)
+finally:
+    os.remove(disk_cfg)
+    os.remove(acp_yml)

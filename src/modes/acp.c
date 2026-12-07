@@ -2140,14 +2140,22 @@ static int mcp_connect(const json_t *servers, const char *cwd, mcp_manager_t **o
     *failed = json_arr();
     json_t *cfg = mcp_config(servers, err);
     if (!cfg) return -1;
-    json_t *acp_names = settings_get("mcp.acpServers");
-    if (json_len(acp_names)) {
-        json_t *disk = mcp_discover_config_ex(cwd, acp_names, NULL), *v;
+    /* the session's own allow-list (mcp.allowedServers, --only-mcp) still bounds them (omp e5b92959b5) */
+    json_t *allowed = settings_get("mcp.allowedServers"), *names = json_arr(), *x, *y;
+    json_arr_foreach(settings_get("mcp.acpServers"), i, x) {
+        if (!json_is_str(x)) continue;
+        bool ok = !json_len(allowed);
+        json_arr_foreach(allowed, k, y) ok = ok || str_eq(json_sv(y), json_sv(x));
+        if (ok) json_push_str(names, json_sv(x));
+    }
+    if (json_len(names)) {
+        json_t *disk = mcp_discover_config_ex(cwd, names, NULL), *v;
         const char *k;
         json_obj_foreach(cfg, i, k, v) json_set(disk, k, json_clone(v));
         json_free(cfg);
         cfg = disk;
     }
+    json_free(names);
     if (!json_len(cfg)) {
         json_free(cfg);
         return 0;
