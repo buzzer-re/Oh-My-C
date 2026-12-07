@@ -1419,7 +1419,9 @@ static void dispatch_call(void *ud, json_t *args, toolcli_result_t *res) {
                               .tool_name = t->name,
                               .cancel = r->cancel,
                               .update = dispatch_progress,
-                              .app = r->app};
+                              .app = r->app,
+                              /* stdout feeds pipes and redirects: a program reads it (omp 54b46c28f9) */
+                              .programmatic = true};
         /* `propose` waits on the user's verdict (omp awaitingVerdict): the bash run's deadline and its foreground wait
          * hold until it returns */
         bool verdict = str_eq(t->name, "propose");
