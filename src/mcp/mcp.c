@@ -2918,6 +2918,29 @@ mcp_manager_t *mcp_default_manager(void) {
     return m;
 }
 
+char *mcp_resource_catalog(mcp_manager_t *m) {
+    sb_t b = SB_INIT;
+    if (m) {
+        mcp_wait_startup(m, 0); /* pending connects settle first */
+        srv_vec_t v;
+        snapshot(m, &v);
+        for (size_t i = 0; i < v.n; i++) {
+            mcp_server_t *s = v.v[i];
+            if (!ready(s)) continue;
+            json_t *res = list_all(s, "resources/list", "resources", NULL), *x;
+            json_arr_foreach(res, k, x) if (json_get_str(x, "uri")) sb_appendf(&b, "%s  %s (%s)", b.len ? "\n" : "", json_get_str(x, "uri"), s->name);
+            json_free(res);
+            json_t *tpls = list_all(s, "resources/templates/list", "resourceTemplates", NULL);
+            json_arr_foreach(tpls, k, x) if (json_get_str(x, "uriTemplate"))
+                sb_appendf(&b, "%s  %s (%s, template)", b.len ? "\n" : "", json_get_str(x, "uriTemplate"), s->name);
+            json_free(tpls);
+        }
+        snap_free(&v);
+    }
+    if (!b.len) sb_append(&b, "  (none)");
+    return sb_detach(&b);
+}
+
 int mcp_read_resource(mcp_manager_t *m, const char *uri, char **text, char **server, char **err) {
     return mcp_read_resource_ex(m, uri, text, server, NULL, NULL, NULL, err);
 }

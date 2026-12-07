@@ -675,6 +675,8 @@ rm -f "$T/agent/mcp.json"
 printf '{"mcpServers":{"mockmcp":{"command":"python3","args":["-I","%s","--full","--blobs"]}}}' "$ROOT/tests/e2e/mock_mcp.py" > "$T/agent/mcp.json"
 check "mcp blob image" 'read `mcp://mem://blob/logo.png?q=<question>`'  "$B" --model mock/mock-1 --no-session -p "read:mcp://mem://blob/logo.png"
 check "mcp blob binary" "Tool said: [Cannot read binary file 'mcp://mem://blob/data' (6B); not valid UTF-8 text. Use ':raw' to read bytes verbatim.]"  "$B" --model mock/mock-1 --no-session -p "read:mcp://mem://blob/data"
+# a bare mcp:// lists every connected server's resources and templates (omp 7b1236c60a)
+check "mcp bare list" $'Tool said: MCP resources (read one with mcp://<uri>; fill a template\'s {placeholders} first):\n  mem://notes (mockmcp)'  "$B" --model mock/mock-1 --no-session -p "read:mcp://"
 rm -f "$T/agent/mcp.json"
 # MCP OAuth: discovery -> dynamic registration -> PKCE code (curl plays the browser) -> bearer token
 OPORT=$((PORT + 1)); python3 -I "$ROOT/tests/e2e/mock_mcp_oauth.py" $OPORT & OPID=$!
