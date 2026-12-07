@@ -60,6 +60,10 @@ reached the screen bottom, the dock (the rows after the main transcript, `tui_ma
 rows fill the gap while the frame is shorter than the screen, until the content fills it again; a settled resize rebuild
 keeps such a dock at the bottom too, and a plain full render (display reset) starts a fresh viewport (omp's pinned
 dock, `replayHistory({preserveDock})`).
+Closing a dock panel the user is done with (the inline /btw panel, a docked command report) calls `tui_release_dock`
+(omp `Shell.dismissDock`, `replayHistory({ifHeld})`): when the next inline frame would hold the panel's rows blank over a
+dock at the bottom, that frame replays the transcript instead and the dock moves up against it (a replay already owed
+that frame lets the dock go too); inside a multiplexer, whose history survives the clear, the rows stay held.
 Frames are framed like omp's paints (cursor hidden, `CSI ?2026` synchronized output, autowrap off,
 each row written then erased to its end). Clearing screen and scrollback is reserved for explicit
 full requests (`tui_request_full_render`: session replaced, transcript rebuilt, thinking visibility
@@ -129,7 +133,9 @@ history, plan review) borrow the alternate screen through `tui_alt_screen(tui, o
 parked meanwhile and resumes untouched on exit (the terminal restores that screen, nothing is
 repainted); a full render requested while a page is open applies to the normal screen when it closes. An external editor
 opened from a page (`$VISUAL`/`$EDITOR`) gets the normal screen back meanwhile; only the page is
-repainted after it.
+repainted after it. A page keeps the keys while a prompt (an ask, an approval, a selector) opens behind it
+(`tui_overlay_block_under`, omp blockUnderlyingFocus): the prompt's focus request waits, Esc still closes the page,
+and the prompt has the keys once it does.
 
 A focused component may emit `TUI_CURSOR_MARKER` (an APC sequence) where the hardware cursor should
 sit (for IMEs). The renderer strips it and parks the cursor there. Renders are coalesced and
