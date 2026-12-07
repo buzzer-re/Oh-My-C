@@ -13,6 +13,7 @@
 #include "config/settings.h"
 #include "core/fs.h"
 #include "tui/fuzzy.h"
+#include "tui/motion.h"
 
 #include <math.h>
 #include <ctype.h>
@@ -61,6 +62,9 @@ struct wizard {
     void (*done)(void *ud);
     void *done_ud;
     bool no_mark; /* runProviderSetupWizard: markComplete false (setupVersion untouched) */
+    /* splash, dissolve and outro play (tui.motion full); reduced or no motion opens on the first scene and ends right
+     * after the last (omp 1984760ff6, #18066) */
+    bool animate;
 };
 
 static wizard_t *g_wizard;
@@ -457,6 +461,10 @@ static void sync_timer(wizard_t *w) {
 static void begin_outro(wizard_t *w) {
     if (w->phase == PH_DONE) return;
     unmount_scene(w);
+    if (!w->animate) {
+        complete(w);
+        return;
+    }
     w->phase = PH_OUTRO;
     w->phase_start = mono_ms();
     sync_timer(w);
@@ -1409,12 +1417,18 @@ static void setup_start(ui_t *u, bool providers_only, void (*done)(void *ud), vo
     for (size_t i = 0; i < ARRAY_LEN(SCENES); i++)
         if (providers_only ? str_eq(SCENES[i].id, "providers") : SCENES[i].min_version > stored)
             w->scenes[w->nscenes++] = &SCENES[i];
+    w->animate = tui_motion_effects_enabled();
     w->phase = w->nscenes ? PH_SPLASH : PH_OUTRO;
     w->phase_start = mono_ms();
     g_wizard = w;
     tui_alt_screen(u->tui, true);
     tui_overlay_opts_t o = {TUI_ANCHOR_TOP, 0, 0, 0, 0};
     tui_overlay_show(u->tui, &w->base, &o);
+    if (!w->animate) {
+        if (w->nscenes) mount_scene(w, PH_SCENE); /* without the splash the keys go to the first scene at once */
+        else complete(w);
+        return;
+    }
     sync_timer(w);
 }
 
