@@ -488,11 +488,17 @@ const ai_model_t *slash_resolve_session_model(const char *selector, char **level
     return m;
 }
 
-/* resolveModelSwitch (builtin-modes.ts, /model and /switch): the session selector. Upstream first splits a
- * `:<speed>` suffix off (splitCliModelSpeed) and applies it after the switch (setModelSpeed); omc's speed
- * helpers live with the service tiers (src/ai/service_tier.c) and plug in here. */
-const ai_model_t *slash_resolve_model_switch(const char *selector, char **level) {
-    return slash_resolve_session_model(selector, level);
+/* resolveModelSwitch (builtin-modes.ts, /model and /switch): a `:<speed>` suffix split off as `--model` does
+ * (splitCliModelSpeed, `opus:high:fast`), then the session selector */
+const ai_model_t *slash_resolve_model_switch(const char *selector, char **level, ai_model_speed_t *speed) {
+    size_t nm = catalog_count();
+    const ai_model_t **all = xcalloc(nm + 1, sizeof *all);
+    for (size_t i = 0; i < nm; i++) all[i] = catalog_at(i);
+    char *base = ai_split_cli_model_speed(selector, all, nm, speed);
+    free(all);
+    const ai_model_t *m = slash_resolve_session_model(base, level);
+    free(base);
+    return m;
 }
 
 static void out(slash_rt_t *rt, const char *text) {
@@ -542,11 +548,20 @@ static void h_model(const slash_parsed_t *c, slash_rt_t *rt, slash_result_t *res
     app_t *a = rt->app;
     if (*c->args) {
         char *lv = NULL;
-        const ai_model_t *match = slash_resolve_model_switch(c->args, &lv);
+        ai_model_speed_t speed = AI_SPEED_NONE;
+        const ai_model_t *match = slash_resolve_model_switch(c->args, &lv, &speed);
         if (!match) {
             char *m = xasprintf("Unknown model: %s. Use ACP `session/setModel` for picker-driven selection or list available models with /model.", c->args);
             usage(rt, res, m);
             free(m);
+            free(lv);
+            return;
+        }
+        char *speed_err = speed ? ai_model_speed_error(match, speed) : NULL;
+        if (speed_err) {
+            usage(rt, res, speed_err);
+            free(speed_err);
+            free(lv);
             return;
         }
         char *err = NULL, *sel = xasprintf("%s/%s", match->provider, match->id);
@@ -556,6 +571,7 @@ static void h_model(const slash_parsed_t *c, slash_rt_t *rt, slash_result_t *res
             free(m);
         } else {
             if (lv) app_set_thinking_level(a, lv);
+            if (speed) app_set_model_speed(a, speed);
             char *m = xasprintf("Model set to %s/%s.", a->model->provider, a->model->id);
             out(rt, m);
             free(m);
@@ -581,11 +597,19 @@ static void h_switch(const slash_parsed_t *c, slash_rt_t *rt, slash_result_t *re
         return;
     }
     char *lv = NULL;
-    const ai_model_t *m = slash_resolve_model_switch(c->args, &lv);
+    ai_model_speed_t speed = AI_SPEED_NONE;
+    const ai_model_t *m = slash_resolve_model_switch(c->args, &lv, &speed);
     if (!m) {
         char *u = xasprintf("Unknown model: %s", c->args);
         usage(rt, res, u);
         free(u);
+        free(lv);
+        return;
+    }
+    char *speed_err = speed ? ai_model_speed_error(m, speed) : NULL;
+    if (speed_err) {
+        usage(rt, res, speed_err);
+        free(speed_err);
         free(lv);
         return;
     }
@@ -595,6 +619,7 @@ static void h_switch(const slash_parsed_t *c, slash_rt_t *rt, slash_result_t *re
         usage(rt, res, u);
         free(u);
     } else {
+        if (speed) app_set_model_speed(a, speed);
         char *o = xasprintf("Session-only model: %s/%s.", m->provider, m->id);
         out(rt, o);
         free(o);

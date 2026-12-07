@@ -85,6 +85,9 @@ if ((st or {}).get("data") or {}).get("model", {}).get("id") != "mock-2":
     fail("/switch did not change the session model: %s" % json.dumps(st))
 print("ok /switch state")
 command("/switch mock/mock-1", "Session-only model: mock/mock-1.")
+# a `:<speed>` suffix the model cannot run is refused before the switch (modelSpeedError, omp eca5412f32)
+command("/switch mock/mock-2:fast", 'mock/mock-2 cannot run at the "fast" speed.')
+command("/model mock/mock-2:std", 'mock/mock-2 cannot run at the "std" speed.')
 
 # /modelpreset
 command("/modelpreset", "No model presets saved. Use /modelpreset save <name> to create one.")

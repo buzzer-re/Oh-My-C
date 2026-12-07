@@ -322,6 +322,20 @@ bool app_set_fast_mode(app_t *a, bool enabled) {
     return true;
 }
 
+bool app_set_model_speed(app_t *a, ai_model_speed_t speed) {
+    const ai_model_t *m = a->model;
+    const char *family = m ? ai_service_tier_family(m) : NULL;
+    ai_model_speed_t ok[4];
+    int n = m && family ? ai_supported_model_speeds(m, ok) : 0;
+    bool supported = false;
+    for (int i = 0; i < n; i++) supported |= ok[i] == speed;
+    if (!supported) return false;
+    if (speed == AI_SPEED_FAST) return app_set_fast_mode(a, true);
+    if (speed == AI_SPEED_ULTRAFAST) return app_set_ultrafast_mode(a, true);
+    app_set_service_tier_family(a, family, ai_model_speed_tier(speed));
+    return true;
+}
+
 bool app_set_ultrafast_mode(app_t *a, bool enabled) {
     const ai_model_t *m = a->model;
     if (!enabled) {

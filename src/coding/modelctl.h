@@ -32,6 +32,9 @@ bool app_fast_mode_configured_for(app_t *a, const ai_model_t *m);
 bool app_set_fast_mode(app_t *a, bool enabled);
 bool app_set_ultrafast_mode(app_t *a, bool enabled);
 bool app_toggle_fast_mode(app_t *a);
+/* setModelSpeed: the active model family's tier from a `:<speed>` suffix (`/model opus:fast`), `std` clearing it;
+ * false (tiers unchanged) when the model cannot run the speed */
+bool app_set_model_speed(app_t *a, ai_model_speed_t speed);
 bool app_anthropic_fast_disabled(app_t *a, const ai_model_t *m); /* fast mode auto-disabled after a rejection */
 bool app_slow_mode_supported(app_t *a);
 bool app_slow_mode_enabled(app_t *a);

@@ -94,7 +94,7 @@ void slash_result_free(slash_result_t *res);
  * selector in *level (owned or NULL) */
 const ai_model_t *slash_resolve_session_model(const char *selector, char **level);
 /* resolveModelSwitch: /model <selector> and /switch <selector> (the session selector; see slashcmd.c) */
-const ai_model_t *slash_resolve_model_switch(const char *selector, char **level);
+const ai_model_t *slash_resolve_model_switch(const char *selector, char **level, ai_model_speed_t *speed);
 /* whether running builtin `name` now starts an agent turn (/retry after a failed turn): RPC's agentInvoked */
 bool slash_invokes_agent(app_t *a, const char *name);
 

@@ -3216,13 +3216,20 @@ static bool handle_command_inner(ui_t *u, const char *line) {
             if (!strcmp(cmd, "model")) ui_overlay_model(u);
             else ui_overlay_model_picker(u);
         } else {
-            char *lv = NULL;
-            const ai_model_t *m = slash_resolve_model_switch(arg, &lv);
+            char *lv = NULL, *speed_err = NULL;
+            ai_model_speed_t speed = AI_SPEED_NONE;
+            const ai_model_t *m = slash_resolve_model_switch(arg, &lv, &speed);
             if (!m) {
                 char *e = xasprintf("Unknown model: %s", arg);
                 add_notice(u, "error", e);
                 free(e);
-            } else ui_switch_session_model(u, m, lv);
+            } else if (speed && (speed_err = ai_model_speed_error(m, speed))) {
+                add_notice(u, "error", speed_err); /* switchModelTui: showError(modelSpeedError) */
+                free(speed_err);
+            } else {
+                ui_switch_session_model(u, m, lv);
+                if (speed) app_set_model_speed(a, speed); /* switchSessionModel(model, level, speed) */
+            }
             free(lv);
         }
     } else if (!strcmp(cmd, "modelpreset")) { /* builtin-modes.ts modelpreset handleTui */
