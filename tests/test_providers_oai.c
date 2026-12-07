@@ -1995,6 +1995,39 @@ static void test_retry_hints(void) {
     CHECK(ai_extract_retry_hint(NULL, "try again in 2s, or reset after 10s") == 10000); /* longest wins */
     CHECK(ai_extract_retry_hint(NULL, "retry-after: 0") == 0);
     CHECK(ai_extract_retry_hint(NULL, "try again later") == -1);
+    /* omp f6e538d695 / 09916d422f: body retry-after as an HTTP date (IMF, RFC 850, asctime) or ISO stamp, every label
+     * considered, delimited values only */
+    {
+        static const struct {
+            const char *body;
+            int64_t at;
+        } dates[] = {
+            {"429 Too Many Requests; Retry-After: Wed, 21 Oct 2099 07:28:00 GMT; request-id=abc", 4096250880000LL},
+            {"Retry-After: Sunday, 06-Nov-2099 08:49:37 GMT", 4097638177000LL},
+            {"Retry-After: Sun Nov  6 08:49:37 2099", 4097638177000LL},
+            {"{\"error\":\"rate_limited\",\"retry-after\":\"Wed, 21 Oct 2099 07:28:00 GMT\"}", 4096250880000LL},
+            {"Rate limited (retry-after: 2099-10-21 07:28:00Z)", 4096250880000LL},
+        };
+        for (size_t i = 0; i < sizeof dates / sizeof dates[0]; i++) {
+            int64_t d = ai_extract_retry_hint(NULL, dates[i].body) - (dates[i].at - now_ms());
+            CHECK(d > -1000 && d < 1000);
+        }
+        http_headers_set(&h, "retry-after", "Sun Nov  6 08:49:37 2099");
+        int64_t d = ai_extract_retry_hint(&h, NULL) - (4097638177000LL - now_ms());
+        CHECK(d > -1000 && d < 1000);
+        http_headers_free(&h);
+    }
+    CHECK(ai_extract_retry_hint(NULL, "429 Too Many Requests. Retry-After: Wed, 21 Oct 2020 07:28:00 GMT") == 0);
+    CHECK(ai_extract_retry_hint(NULL, "429 quota exceeded. reset in 5 minutes; Retry-After: Wed, 21 Oct 2020 07:28:00 GMT") == 300000);
+    CHECK(ai_extract_retry_hint(NULL, "Rate limited (retry-after=60)") == 60000);
+    CHECK(ai_extract_retry_hint(NULL, "{\"error\":\"rate_limited\",\"retry-after\":\"60\"}") == 60000);
+    CHECK(ai_extract_retry_hint(NULL, "{\"error\":\"rate_limited\",\"retry-after\":\"\"}") == -1);
+    CHECK(ai_extract_retry_hint(NULL, "Retry-After:\n500") == -1);
+    CHECK(ai_extract_retry_hint(NULL, "retry-after: 30-60") == -1);
+    /* omp 8c4e1d700c / 318a2d2481: hours-and-minutes remainders in words, a whole-hour compound kept */
+    CHECK(ai_extract_retry_hint(NULL, "Your limit will reset in 9 hours 45 minutes") == (9 * 60 + 45) * 60000LL);
+    CHECK(ai_extract_retry_hint(NULL, "Your limit will reset in 1 hour 1 minute") == 61 * 60000LL);
+    CHECK(ai_extract_retry_hint(NULL, "Your limit will reset in 20 hours 0 minutes") == 20 * 3600000LL);
     /* isProviderRetryableError */
     CHECK(ai_provider_retryable_error("503 try again later", 0));
     CHECK(ai_provider_retryable_error("429 Rate limit exceeded for mock-flaky", 0));
