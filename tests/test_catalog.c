@@ -5,6 +5,8 @@
 #include "ai/compat_detect.h"
 #include "ai/provider_openai.h"
 #include "ai/thinkprobe.h"
+#include "ai/ai_images.h"
+#include <limits.h>
 #include "core/fs.h"
 #include "tui/ansi.h"
 #include "tui/symbols.h"
@@ -571,6 +573,27 @@ static void test_v1911_rules(void) {
     json_free(m);
 }
 
+/* models.yml root fallbackImageCountBudget (omp bdccb0f20c): the image budget of a host no catalog rule or model entry
+ * covers; a reload without it restores the default 5 */
+static void test_fallback_image_budget(const char *dir) {
+    ai_model_t m = {.provider = "gateway-x", .id = "some-model", .api = "openai-completions"};
+    CHECK(ai_image_count_budget(&m) == 5);
+    char *yml = path_join(dir, "models.yml");
+    fs_write(yml, "fallbackImageCountBudget: 50\n", 29);
+    catalog_reload_models_file();
+    CHECK(ai_image_count_budget(&m) == 50);
+    m.provider = "openrouter";
+    CHECK(ai_image_count_budget(&m) == 90); /* a catalog rule outranks it */
+    m.provider = "gateway-x";
+    fs_write(yml, "fallbackImageCountBudget: off\n", 30);
+    catalog_reload_models_file();
+    CHECK(ai_image_count_budget(&m) == INT_MAX);
+    unlink(yml);
+    catalog_reload_models_file();
+    CHECK(ai_image_count_budget(&m) == 5);
+    free(yml);
+}
+
 int main(void) {
     char tmpl[] = "/tmp/omc-test-catalog.XXXXXX";
     char *dir = mkdtemp(tmpl);
@@ -586,6 +609,7 @@ int main(void) {
     test_paused_provider_stream();
     test_deepseek_hyphen_flash();
     test_v1911_rules();
+    test_fallback_image_budget(dir);
 
     /* omp f31041c637 / 895d5838f8: bundled Muse Ember rows, max-capable ladder, >200K long-context card */
     {

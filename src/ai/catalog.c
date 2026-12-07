@@ -1,5 +1,6 @@
 /* catalog.c - bundled model catalog (assets/models.json.z) + provider metadata + custom models. */
 #include "ai.h"
+#include "ai/ai_images.h"
 #include "ai/compat_detect.h"
 #include "ai/thinkprobe.h"
 #include "core/embed.h"
@@ -371,6 +372,7 @@ void catalog_mark_gone(const ai_model_t *m) {
 }
 
 static void apply_custom(json_t *cfg) {
+    ai_set_fallback_image_budget(json_get(cfg, "fallbackImageCountBudget")); /* a reload without it restores 5 */
     strvec_t keys = {0};
     /* provider info is read without the lock (catalog_provider_info): the reload edits a private copy of the map and
      * publishes it when it differs; the map it replaces stays allocated, since a reader may hold it or its strings */

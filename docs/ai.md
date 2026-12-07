@@ -610,7 +610,8 @@ Every request runs omp's image policy before the provider converts messages (`ag
 1. **Count budget** (`clampProviderContextImages`): images in user/developer/tool-result messages past the
    host's `image-count-budget` are dropped oldest first (Anthropic 90, 600 on the official API / 100 for
    Claude < 4.6; OpenAI 200; Codex 200 / 2,000 official; Google 200; Bedrock 90;
-   Cursor 60 / 20; OpenRouter 90; xAI 60; unknown hosts 5; a model's own `imageCountBudget` wins). A message
+   Cursor 60 / 20; OpenRouter 90; xAI 60; unknown hosts the models.yml root `fallbackImageCountBudget`, a positive
+   count or `off` for no count limit, default 5; a model's own `imageCountBudget` wins). A message
    left without content becomes `[image omitted: provider image limit]`.
 2. **STB WebP rewrite** for llama.cpp-backed servers (Ollama, LM Studio, `imageInputDecoder: stb`): WebP history
    is re-encoded, or replaced by `[image omitted: WebP could not be decoded for this model]`.
