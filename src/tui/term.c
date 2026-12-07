@@ -359,17 +359,32 @@ void tui_term_printf(tui_term_t *t, const char *fmt, ...) {
 
 #ifdef _WIN32
 /* terminal.ts chunkForConPTY: ConPTY ties viewport tracking to each WriteFile, and a write past ~32 KiB leaves the host's
- * viewport parked where it started. Writes stay within 16 KiB, cut after the last line terminator in range (a `\n`, or
- * a `\r` that does not open a `\r\n`, so rows and escape sequences stay whole), else at a UTF-8 boundary. */
+ * viewport parked where it started. Writes stay within 16 KiB, cut at the last point a write may end (mayEndBefore, omp
+ * 2386e63b58: past a line terminator, past a string terminator `ESC \`, or before a CSI, a tmux passthrough's doubled
+ * ESCs not counting), so another program writing to the console never lands inside a row or a sequence; a window
+ * without such a point is cut at a UTF-8 boundary. */
 #define CONPTY_WRITE_CHUNK (16 * 1024)
+
+/* the ESC at `at` is a real one, not the second of a pair a tmux passthrough doubles */
+static bool real_esc(const char *s, size_t at) {
+    size_t run = 0;
+    while (run < at && s[at - 1 - run] == '\x1b') run++;
+    return run % 2 == 0;
+}
+
+static bool may_end_before(const char *s, size_t n, size_t at) {
+    char prev = s[at - 1];
+    if (prev == '\n') return true;
+    if (prev == '\r') return at >= n || s[at] != '\n';
+    if (prev == '\\') return at >= 2 && s[at - 2] == '\x1b' && real_esc(s, at - 2);
+    return at + 1 < n && s[at] == '\x1b' && s[at + 1] == '[' && real_esc(s, at);
+}
 
 static size_t conpty_chunk(const char *s, size_t n) {
     if (n <= CONPTY_WRITE_CHUNK) return n;
     size_t cut = 0;
-    for (size_t i = 0; i < CONPTY_WRITE_CHUNK; i++) {
-        if (s[i] == '\n') cut = i + 1;
-        else if (s[i] == '\r' && s[i + 1] != '\n') cut = i + 1;
-    }
+    for (size_t i = 1; i <= CONPTY_WRITE_CHUNK; i++)
+        if (may_end_before(s, n, i)) cut = i;
     if (cut) return cut;
     cut = CONPTY_WRITE_CHUNK;
     while (cut > 0 && ((unsigned char)s[cut] & 0xC0) == 0x80) cut--;
