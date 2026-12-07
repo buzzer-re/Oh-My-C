@@ -1407,6 +1407,64 @@ static json_t *anthropic_against(const canned_t *resp, int n, int *served) {
     return r;
 }
 
+/* omp 40201ec6ad: an agent-loop OAuth reply the first-party API pauses with a resumption token continues in the same
+ * message: the cut block re-opens, replayed deltas are dropped, output tokens add up */
+static void test_anthropic_resumption(void) {
+    static const char HEAD[] = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nrequest-id: req_mock";
+    static const char PAUSED[] =
+        "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_a\",\"usage\":{\"input_tokens\":5,\"output_tokens\":0}}}\n\n"
+        "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n"
+        "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Hello\"}}\n\n"
+        "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0,\"incomplete\":true}\n\n"
+        "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"server_timeout\",\"stop_details\":"
+        "{\"resumption\":{\"type\":\"available\",\"token\":\"tok1\"}}},\"usage\":{\"output_tokens\":7}}\n\n"
+        "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n";
+    static const char CONT[] =
+        "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_b\",\"usage\":{\"input_tokens\":5,\"output_tokens\":0}}}\n\n"
+        "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n"
+        "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"replayed\":true,\"delta\":{\"type\":\"text_delta\",\"text\":\"Hello\"}}\n\n"
+        "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\" world\"}}\n\n"
+        "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n"
+        "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":3}}\n\n"
+        "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n";
+    int lfd = socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_in sa = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+    socklen_t sl = sizeof sa;
+    CHECK(bind(lfd, (struct sockaddr *)&sa, sizeof sa) == 0 && listen(lfd, 4) == 0);
+    getsockname(lfd, (struct sockaddr *)&sa, &sl);
+    canned_t resp[] = {{HEAD, PAUSED}, {HEAD, CONT}};
+    canned_srv_t c = {.lfd = lfd, .resp = resp, .n = 2};
+    pthread_t th;
+    pthread_create(&th, NULL, canned_server, &c);
+    char *rw = xasprintf("https://api.anthropic.com=http://127.0.0.1:%d", ntohs(sa.sin_port));
+    setenv("OMC_PROVIDER_URL_REWRITE", rw, 1);
+    json_t *raw = J("{\"id\":\"claude-sonnet-4-5\",\"api\":\"anthropic-messages\",\"provider\":\"anthropic\","
+                    "\"baseUrl\":\"https://api.anthropic.com\",\"reasoning\":false,\"input\":[\"text\"],\"maxTokens\":64000}");
+    ai_model_t m = mk_model(raw);
+    json_t *msgs = J("[{\"role\":\"user\",\"content\":\"hi\",\"timestamp\":1}]");
+    json_t *tools = J(CTX_TOOLS);
+    ai_context_t ctx = {.messages = msgs, .tools = tools};
+    ai_stream_opts_t o;
+    ai_stream_opts_init(&o);
+    o.api_key = "sk-ant-oat01-test";
+    json_t *r = provider_anthropic_stream(&m, &ctx, &o, NULL, NULL);
+    unsetenv("OMC_PROVIDER_URL_REWRITE");
+    shutdown(lfd, SHUT_RDWR);
+    close(lfd);
+    pthread_join(th, NULL);
+    CHECK_INT(c.served, 2);
+    CHECK_STR(P(r, "stopReason"), "stop");
+    CHECK_STR(P(r, "content.0.text"), "Hello world");
+    CHECK(json_len(json_get(r, "content")) == 1);
+    CHECK_INT(json_get_int(json_get(r, "usage"), "output", 0), 10);
+    CHECK_STR(P(r, "responseId"), "msg_b");
+    json_free(r);
+    json_free(tools);
+    json_free(msgs);
+    json_free(raw);
+    free(rw);
+}
+
 /* omp 832ef9d8e5/f9d2917f32: the streamed response's `request-id` stays on the turn, a refusal included (between timestamp
  * and responseId, where omp's message holds it); a turn whose request got no successful response has none, also when
  * an earlier, retried attempt had one */
@@ -1549,6 +1607,7 @@ int main(void) {
     test_claude_foreign_reasoning();
     test_anthropic_empty_request();
     test_anthropic_request_id();
+    test_anthropic_resumption();
     test_anthropic_compaction_gate();
     test_anthropic_request_apikey();
     test_anthropic_request_adaptive();
