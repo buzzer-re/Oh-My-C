@@ -1225,6 +1225,14 @@ check "cursor end err"  "Connect error resource_exhausted: Error"  "${CENV[@]}" 
 check "cursor retry"    "recovered"             "${CENV[@]}" "$B" --model "$CM" --no-session -p "flaky"
 check "cursor 401"      "Cursor RunSSE failed with HTTP 401"  env HOME="$T" CURSOR_ACCESS_TOKEN=wrong "$B" --model "$CM" --no-session -p "hi"
 check "cursor effort"   "plain cursor answer"   "${CENV[@]}" "$B" --model cursor/gpt-5.4 --thinking high --no-session -p "hi"
+# omitThinking: Cursor's thinking streams as empty deltas and the block stays empty (omp c97e3834dc)
+[ -f "$T/agent/config.yml" ] && cp "$T/agent/config.yml" "$T/agent/config.yml.bak"
+printf 'omitThinking: true\n' >> "$T/agent/config.yml"
+check "cursor omit thinking" "thinking blocks: ['']"  bash -c "${CENV[*]} timeout 30 '$B' --model '$CM' --no-session --mode json -p hi </dev/null 2>/dev/null | python3 -I -c 'import json,sys
+ev=[json.loads(l) for l in sys.stdin if l.startswith(\"{\")]
+m=[e[\"message\"] for e in ev if e.get(\"type\")==\"message_end\" and e[\"message\"].get(\"role\")==\"assistant\"][-1]
+print(\"thinking blocks:\", [b[\"thinking\"] for b in m[\"content\"] if b[\"type\"]==\"thinking\"])'"
+if [ -f "$T/agent/config.yml.bak" ]; then mv "$T/agent/config.yml.bak" "$T/agent/config.yml"; else rm -f "$T/agent/config.yml"; fi
 check "cursor json"     '"toolName":"bash"'     "${CENV[@]}" "$B" --model "$CM" --no-session --mode json -p "bash:echo j"
 check "cursor 24h cap"  '"timeout":3600'       "${CENV[@]}" "$B" --model "$CM" --no-session --mode json -p "bash24h:echo j"
 grep -q '"requestedModel": "gpt-5.4", "maxMode": false, "parameters": \[{"id": "context", "value": "272k"}, {"id": "reasoning", "value": "high"}, {"id": "fast", "value": "false"}\]' "$T/cursor.jsonl" \

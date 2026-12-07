@@ -607,11 +607,6 @@ static const char *model_class(const ai_model_t *m) {
     return id ? json_get_str(id, "class") : NULL;
 }
 
-static const char *model_family(const ai_model_t *m) {
-    json_t *id = json_get_obj(m->raw, "identity");
-    return id ? json_get_str(id, "family") : NULL;
-}
-
 /* wire id after thinking-effort routing (resolveWireModelId) */
 static char *resolve_wire_model_id(const ai_model_t *m, const ai_stream_opts_t *o) {
     const char *effort = "off";
@@ -846,10 +841,12 @@ static json_t *normalize_mcp_arguments(const json_t *args) {
     return out;
 }
 
-static bool is_k3(const ai_model_t *m) { return str_eq(model_family(m), "k3"); }
+/* the `replays-cursor-thinking-from-content` catalog flag (Kimi K3, omp c97e3834dc): turns without replayable server
+ * records rebuild their reasoning from content */
+static bool replays_thinking(const ai_model_t *m) { return json_get_bool(m->raw, "replaysCursorThinkingFromContent", false); }
 
 static bool can_replay_thinking(const json_t *msg, const ai_model_t *target) {
-    return is_k3(target) && str_eq(json_get_str(msg, "api"), "cursor-agent") &&
+    return replays_thinking(target) && str_eq(json_get_str(msg, "api"), "cursor-agent") &&
            str_eq(json_get_str(msg, "provider"), "cursor") && str_eq(json_get_str(msg, "model"), target->id);
 }
 
@@ -1169,7 +1166,7 @@ static json_t *build_turns(conv_t *c, const json_t *messages, long active_idx, c
 
 /* K3 history must come from the same model (assertCursorKimiK3HistoryReplayable). Owned error or NULL. */
 static char *check_k3_history(const json_t *messages, long active_idx, const ai_model_t *target) {
-    if (!is_k3(target)) return NULL;
+    if (!replays_thinking(target)) return NULL;
     size_t end = active_idx >= 0 ? (size_t)active_idx : json_len(messages);
     for (size_t i = 0; i < end; i++) {
         json_t *m = json_at(messages, i);
@@ -1913,8 +1910,11 @@ static void text_delta(cs_t *s, const json_t *t) {
 
 static void thinking_delta(cs_t *s, const json_t *t) {
     first_token(s);
-    const char *d = json_is_str(t) ? t->u.str.s : "";
-    size_t n = json_is_str(t) ? t->u.str.len : 0;
+    /* omitThinking: hidden thinking streams empty deltas, the block stays empty (as Anthropic's display "omitted") and
+     * still ends the tool round before it; models that replay thinking from content keep it */
+    bool omit = s->opts && s->opts->hide_thinking_summary && !replays_thinking(s->model);
+    const char *d = json_is_str(t) && !omit ? t->u.str.s : "";
+    size_t n = json_is_str(t) && !omit ? t->u.str.len : 0;
     if (s->think_idx < 0) {
         json_t *b = json_obj();
         json_set_str(b, "type", "thinking");
