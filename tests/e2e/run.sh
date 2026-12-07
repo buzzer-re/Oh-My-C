@@ -121,6 +121,8 @@ check "lsp no marker"  $'Tool said: No language server for .go:\n  gopls: no go.
 rm -f nols.zzz nols.go
 check "tc pipeline"    $'No active debug session.\nok'  "$B" --model mock/mock-1 -p "bash:echo x | debug sessions && echo ok"
 check "tc report"      "Noted, thanks!"                   "$B" --model mock/mock-1 -p 'bash:report_issue "read: wrong output"'
+# a recorded report has identifiers redacted: local:// names, credentials, emails, UUIDs, non-loopback IPs (omp bf253fe9a6)
+check "tc report redacts"  '"report": "local://*** at <email> from <ip> and 127.0.0.1 for <uuid>"'  bash -c "PI_AUTO_QA_PUSH=1 '$B' --model mock/mock-1 -p 'bash:report_issue \"read: local://3.log at a@b.io from 10.0.0.9 and 127.0.0.1 for 123e4567-e89b-12d3-a456-426614174000\"' >/dev/null 2>&1 </dev/null; tail -1 '$T/agent/autoqa.jsonl' | python3 -c 'import json,sys; print(json.dumps({\"report\": json.loads(sys.stdin.read())[\"report\"]}))'"
 # a direct call by a mounted command's exact name still runs it (sdk.ts resolveToolCommandTool)
 check "tc direct call" "Tool said: No active debug session."  "$B" --model mock/mock-1 -p 'call:debug:{"action":"sessions"}'
 check "tc records"     '"toolCommands":[{"tool":"debug","mode":"help","exitCode":0},{"tool":"debug","mode":"execute","exitCode":0,"args":{"action":"sessions"},"tier":"read","inner":{"action":"sessions","success":true}}]'  "$B" --model mock/mock-1 --mode json -p "bash:debug --help >/dev/null; debug sessions"

@@ -78,7 +78,7 @@ inside a `bash` call:
 | `<tool> args…` | argv parsed against the schema (usage errors exit 2), validated like a normal call (a mismatch returns the help text), approved, executed; text goes to stdout (stderr and exit 1 on error), images to stdout as Kitty graphics; the bash result carries them as PNG blocks and saves each to `$TMPDIR/omc-image-<Bun.hash>.<ext>` with an `Image saved: <path>` line after the output (omp `utils/image-temp.ts` names them `omp-image-…`) |
 | `resolve <reason>`, `reject <reason>` | apply or discard a staged preview (`ast_edit`) |
 | `propose <title>` | plan-mode approval ([agent.md](agent.md#plan-mode)) |
-| `report_issue <tool>: <report>` | automated-QA report, recorded locally to `autoqa.jsonl` after consent and never sent anywhere |
+| `report_issue <tool>: <report>` | automated-QA report, recorded locally to `autoqa.jsonl` after consent and never sent anywhere; identifiers (`local://` names, credentials, URL credentials, emails, UUIDs, non-loopback IP and MAC addresses, long opaque IDs) and the home directory and login name are redacted first, and a `tool` over 128 bytes is cut (its line kept atop the report) |
 
 Every dispatch is recorded on the bash result as `details.toolCommands` (`{tool, mode: help|execute, exitCode, args?,
 tier?, inner?}`, in invocation order). Without `bash` (or with `tools.commands` off) every tool is an ordinary tool, and

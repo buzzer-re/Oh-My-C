@@ -4,6 +4,7 @@
 #include "services.h"
 
 #include "approval.h"
+#include "qaredact.h"
 #include "config/settings.h"
 #include "core/compat_sys.h"
 #include "core/fs.h"
@@ -499,7 +500,20 @@ static int report_issue_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_
             free(err);
             return 0;
         }
-        record_issue(ctx, tool, report);
+        /* normalizeGrievance: identifiers and the user's identity redacted; an over-long `tool` (prose put on line 1)
+         * is cut to 128 bytes, its whole line kept at the head of the report */
+        char *rt = autoqa_redact(tool), *rr = autoqa_redact(report);
+        if (strlen(rt) > 128) {
+            size_t n = 128;
+            while (n > 0 && ((unsigned char)rt[n] & 0xC0) == 0x80) n--;
+            char *joined = xasprintf("%s\n%s", rt, rr);
+            free(rr);
+            rr = joined;
+            rt[n] = 0;
+        }
+        record_issue(ctx, rt, rr);
+        free(rt);
+        free(rr);
         free(tool);
         free(report);
     }
