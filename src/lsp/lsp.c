@@ -1264,6 +1264,36 @@ static void client_stop(lsp_client_t *c, bool graceful) {
     client_free(c);
 }
 
+/* virtualEnvOverlay: the environment that activates the Python virtual environment in `dir` (`.venv` or `venv` with a
+ * pyvenv.cfg), as `source <venv>/bin/activate` would: Python servers analyze against the interpreter on PATH, and
+ * pyright does not look for a project venv itself */
+static void venv_overlay(const char *dir, strvec_t *out) {
+    static const char *const NAMES[] = {".venv", "venv"};
+    for (size_t i = 0; i < ARRAY_LEN(NAMES); i++) {
+        char *venv = path_join(dir, NAMES[i]);
+        char *cfg = path_join(venv, "pyvenv.cfg");
+        bool ok = fs_is_file(cfg);
+        free(cfg);
+        if (!ok) {
+            free(venv);
+            continue;
+        }
+#ifdef _WIN32
+        char *bin = path_join(venv, "Scripts");
+        const char *delim = ";";
+#else
+        char *bin = path_join(venv, "bin");
+        const char *delim = ":";
+#endif
+        const char *path = getenv("PATH");
+        strvec_push_own(out, xasprintf("VIRTUAL_ENV=%s", venv));
+        strvec_push_own(out, path && *path ? xasprintf("PATH=%s%s%s", bin, delim, path) : xasprintf("PATH=%s", bin));
+        free(bin);
+        free(venv);
+        return;
+    }
+}
+
 /* getOrCreateClient body: spawn + initialize; NULL with *err on failure */
 static lsp_client_t *client_start(const char *name, const json_t *cfg, const char *cwd, budget_t *bg, char **err, bool *transient) {
     const char *bin = json_get_str(cfg, "resolvedCommand");
@@ -1293,7 +1323,12 @@ static lsp_client_t *client_start(const char *name, const json_t *cfg, const cha
     c->exit_code = -1;
     pthread_mutex_init(&c->mu, NULL);
     pthread_cond_init(&c->cv, NULL);
-    int rc = child_spawn((const char *const *)argv.v, cwd, NULL, true, &c->child);
+    strvec_t venv = {0};
+    venv_overlay(cwd, &venv);
+    if (venv.n) vec_push(&venv, NULL);
+    int rc = child_spawn((const char *const *)argv.v, cwd, venv.n ? (const char *const *)venv.v : NULL, true, &c->child);
+    if (venv.n) venv.n--;
+    strvec_free(&venv);
     argv.n--;
     strvec_free(&argv);
     if (rc != 0) {

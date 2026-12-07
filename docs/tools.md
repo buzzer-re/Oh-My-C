@@ -466,7 +466,8 @@ RPC/ACP: `coding/slashmcp.c`) and `omc ssh` share it; `ssh://` reads the same fi
 
 JSON-RPC over stdio to language servers chosen by file type from `assets/lsp-servers.json` (omp's
 definitions) merged with user `lsp.json`/`.lsp.json`/`lsp.yml`. Servers start lazily and are shared
-with subagents. `lsp_after_write()` syncs written files and returns diagnostics, which are appended to
+with subagents. A server whose root holds a Python venv (`.venv/` or `venv/` with `pyvenv.cfg`) starts with it
+activated (`VIRTUAL_ENV`, its `bin`/`Scripts` first on `PATH`). `lsp_after_write()` syncs written files and returns diagnostics, which are appended to
 write results (`lsp.diagnosticsOnWrite`, on) and to edit results only with `lsp.diagnosticsOnEdit`
 (off by default, like omp). The wait is `lsp.diagnosticsWaitMs`.
 Timeouts follow omp's `resolveLspTimeouts`.
@@ -486,8 +487,9 @@ reader thread handles events. The e2e suite runs it against a scripted adapter
 ## Adding a tool
 
 1. Implement `agent_tool_t *tool_<name>_new(tool_env_t *)` in `src/tools/`. Use omp's description
-   file via `tool_prompt()` and omp's exact schema via `schema_lit()`. Set `exclusive` if the tool
-   mutates state, and `strict` as omp's tool declares it.
+   file via `tool_prompt()` and omp's exact schema via `schema_lit()`. Set `strict` as omp's tool declares it,
+   `effect` when omp's tool declares one (else its approval tier stands for it), and wait on the earlier calls of the
+   batch it depends on at the top of `execute` (`tools_wait_*`, `tools/earlier.c`) as omp's tool does.
 2. Add it to `CTORS` and gating in `tools_common.c` (and `TOOL_META` for label/summary). Keep
    `BUILTIN_ORDER` canonical.
 3. Report failures with `tool_result_error()` using omp's wording. Put renderer data in

@@ -951,6 +951,15 @@ for i in 1 2; do
 done
 rm -f "$T/agent/config.yml"
 rm -rf hang
+# a server whose directory holds a Python venv (.venv/pyvenv.cfg) starts with it activated (omp dafc3535bf)
+mkdir -p venvp/.venv && : > venvp/.venv/pyvenv.cfg && echo x > venvp/a.vv
+printf '#!/bin/sh\necho "$VIRTUAL_ENV|${PATH%%%%:*}" > "$VENV_OUT"\nexec "%s/tests/e2e/bin-lsp/rust-analyzer"\n' "$ROOT" > venvp/venv-lsp && chmod +x venvp/venv-lsp
+printf '{"vv":{"command":"%s/venvp/venv-lsp","fileTypes":[".vv"],"rootMarkers":["a.vv"]}}\n' "$PWD" > venvp/lsp.json
+printf 'lsp:\n  enabled: true\n' > "$T/agent/config.yml"
+(cd venvp && VENV_OUT="$PWD/venv.out" timeout 30 "$B" --model mock/mock-1 --no-session -p "$(tc lsp '{"action":"symbols","file":"a.vv"}')" </dev/null >/dev/null 2>&1)
+check "lsp venv"  "$PWD/venvp/.venv|$PWD/venvp/.venv/bin"  cat venvp/venv.out
+rm -f "$T/agent/config.yml"
+rm -rf venvp
 # automatic session title (interactive only, like omp's autoTitle): fork side request returns a card title
 : > "$T/req.jsonl"
 check "print no title"  "0"  bash -c "env -u OMC_NO_TITLE '$B' --model mock/mock-1 -p 'bash:echo untitled' >/dev/null; grep -c '<title-request>' '$T/req.jsonl'"
