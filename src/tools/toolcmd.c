@@ -1370,12 +1370,11 @@ static void dispatch_call(void *ud, json_t *args, toolcli_result_t *res) {
     approval_tool_decision(&ac, &dec);
     const char *tier = approval_tier_name(dec.tier);
     d->dispatch = dispatch_obj(t->name, "execute", 1);
-    /* PR creation renders only its operation and repository */
-    if (str_eq(t->name, "github") && str_eq(json_get_str(validated, "op"), "pr_create")) {
-        json_t *ra = json_obj();
-        json_set_str(ra, "op", "pr_create");
-        json_t *repo = json_get(validated, "repo");
-        if (repo) json_set(ra, "repo", json_clone(repo));
+    /* PR creation/update records every argument but the body: multi-KB markdown stays only in the execution input */
+    const char *gop = str_eq(t->name, "github") ? json_get_str(validated, "op") : NULL;
+    if (str_eq(gop, "pr_create") || str_eq(gop, "pr_update")) {
+        json_t *ra = json_clone(validated);
+        json_del(ra, "body");
         json_set(d->dispatch, "args", ra);
     } else {
         json_set(d->dispatch, "args", json_clone(validated));

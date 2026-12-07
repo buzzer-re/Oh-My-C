@@ -1395,6 +1395,17 @@ check "gh repo_view"     "Default branch: main"  "${GENV[@]}" "$B" --model mock/
 check "gh search"        "Labels: bug, p1"       "${GENV[@]}" "$B" --model mock/mock-1 --no-session -p "$(tc github '{"op":"search_issues","query":"crash","repo":"acme/widgets"}')"
 check "gh run_watch"     "All jobs passed."      "${GENV[@]}" "$B" --model mock/mock-1 --no-session -p "$(tc github '{"op":"run_watch","run":"1001","repo":"acme/widgets"}')"
 check "gh bad op"        "op must be github operation (was \"nope\")"  "${GENV[@]}" "$B" --model mock/mock-1 --no-session -p "$(tc github '{"op":"nope"}')"
+# file_read lists directories and slices line ranges; search_code cites the matched line and explains OR/quotes; pr_update
+# edits, then marks ready, in one call (omp 238dc71e77 and follow-ups)
+check "gh file_read range"  $'Tool said: 2|\n3|Hello\twidgets.\n\n[Showing lines 2-3 of 3]'  "${GENV[@]}" "$B" --model mock/mock-1 --no-session -p "$(tc github '{"op":"file_read","repo":"acme/widgets","path":"README.md:2-"}')"
+check "gh file_read tail"  $'Tool said: 3|Hello\twidgets.\n\n[Showing lines 3-3 of 3]'  "${GENV[@]}" "$B" --model mock/mock-1 --no-session -p "$(tc github '{"op":"file_read","repo":"acme/widgets","path":"README.md:-1"}')"
+check "gh file_read dir"  $'Tool said: # Directory / in acme/widgets\n\nEntries: 3\n\n- [dir] src/\n- [file] README.md\n- [submodule] vendor'  "${GENV[@]}" "$B" --model mock/mock-1 --no-session -p "$(tc github '{"op":"file_read","repo":"acme/widgets"}')"
+check "gh file_read dir range"  "Line range is not supported for directory 'src'."  "${GENV[@]}" "$B" --model mock/mock-1 --no-session -p "$(tc github '{"op":"file_read","repo":"acme/widgets","path":"src/:1-2"}')"
+check "gh search_code match"  "  Match: return 1;"  "${GENV[@]}" "$B" --model mock/mock-1 --no-session -p "$(tc github '{"op":"search_code","query":"frob","repo":"acme/widgets"}')"
+check "gh search_code OR"  "Note: GitHub REST /search/code treats OR as a literal word (run separate queries) and requires double quotes for phrases."  "${GENV[@]}" "$B" --model mock/mock-1 --no-session -p "$(tc github '{"op":"search_code","query":"nothing OR other","repo":"acme/widgets"}')"
+check "gh pr_update"  $'Tool said: # Updated Pull Request #12: Add frobnicator\n\nURL: https://github.com/acme/widgets/pull/12'  "${GENV[@]}" "$B" --model mock/mock-1 --no-session -p "$(tc github '{"op":"pr_update","repo":"acme/widgets","pr":"12","title":"Renamed","draft":false}')"
+check "gh pr_update partial"  "GraphQL: Could not resolve to a PullRequest with the number of 99. (repository.pullRequest)"  "${GENV[@]}" "$B" --model mock/mock-1 --no-session -p "$(tc github '{"op":"pr_update","repo":"acme/widgets","pr":"99","state":"closed"}')"
+check "gh pr_update empty"  "pr_update requires at least one field to update"  "${GENV[@]}" "$B" --model mock/mock-1 --no-session -p "$(tc github '{"op":"pr_update","repo":"acme/widgets","pr":"12","body":"  "}')"
 check "pr:// view"       "Review Comments (2)"   "${GENV[@]}" "$B" --model mock/mock-1 --no-session -p "read:pr://acme/widgets/12"
 check "pr:// diff list"  "3. new.txt  +0 -0  [renamed]  (renamed from old.txt)"  "${GENV[@]}" "$B" --model mock/mock-1 --no-session -p "read:pr://acme/widgets/12/diff"
 check "issue:// list"    "# Issues in acme/widgets (open, up to 30)"  "${GENV[@]}" "$B" --model mock/mock-1 --no-session -p "read:issue://acme/widgets"

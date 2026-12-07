@@ -624,6 +624,24 @@ static char *unrelated_origin(const char *cwd, const char *picked) {
     return origin;
 }
 
+/* resolveOriginRepo: the `origin` remote's repository as `[HOST/]OWNER/REPO`, resolved by `gh` from the remote URL (so
+ * SSH host aliases map like any other `gh` remote); NULL without an `origin` URL or when `gh` cannot answer */
+char *gh_origin_repo(const char *cwd) {
+    const char *get[] = {"git", "remote", "get-url", "origin", NULL};
+    char *origin_url = git_text(cwd, get);
+    if (!origin_url) return NULL;
+    strvec_t a = gh_args("repo", "view", origin_url, "--json", "url,parent", NULL);
+    char *err = NULL;
+    json_t *view = gh_json(cwd, &a, false, false, &err);
+    strvec_free(&a);
+    free(err);
+    free(origin_url);
+    const char *url = json_get_str(view, "url");
+    char *r = url ? gh_repo_from_url(url) : NULL;
+    json_free(view);
+    return r;
+}
+
 /* resolveRepoFromCwd */
 char *gh_repo_from_cwd(const char *cwd, char **err) {
     strvec_t a = gh_args("repo", "view", "--json", "url", "-q", ".url", NULL);

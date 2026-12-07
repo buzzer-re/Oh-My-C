@@ -154,6 +154,7 @@ CONTENTS = {
                  "html_url": URL + "/blob/main/data.bin"},
     "big.txt": {"type": "file", "encoding": "none", "size": 2048000, "content": "", "html_url": None},
     "src": [{"type": "file", "name": "frob.c"}],
+    "": [{"type": "dir", "name": "src"}, {"type": "file", "name": "README.md"}, {"type": "submodule", "name": "vendor"}],
 }
 
 def issue_item(n, title, state, user, pr=None, labels=()):
@@ -216,7 +217,8 @@ def api():
                 items[1]["user"] = None
         elif kind == "code":
             items = [{"name": "frob.c", "path": "src/frob.c", "sha": "deadbeefcafebabe0123", "html_url": URL + "/blob/main/src/frob.c",
-                      "repository": {"full_name": REPO}, "text_matches": [{"property": "content", "fragment": "int\tfrob(void) {\n  return 1;"}]},
+                      "repository": {"full_name": REPO}, "text_matches": [{"property": "content", "fragment": "int\tfrob(void) {\n  return 1;",
+                                                                         "matches": [{"text": "return", "indices": [18, 24]}]}]},
                      {"name": "x.h", "path": "x.h", "repository": {"full_name": REPO}}]
         elif kind == "commits":
             items = [{"sha": "c0ffee0000000000000000000000000000000001", "node_id": "C_1", "html_url": URL + "/commit/c0ffee",
@@ -232,7 +234,7 @@ def api():
     if not path.startswith(prefix + "/") and path != prefix:
         fail("gh: Not Found (HTTP 404)", json.dumps({"message": "Not Found", "documentation_url": "https://docs.github.com/rest", "status": "404"}))
     sub = path[len(prefix):]
-    if sub.startswith("/contents/"):
+    if sub == "/contents" or sub.startswith("/contents/"):
         p = sub[len("/contents/"):]
         if p not in CONTENTS:
             fail("gh: Not Found (HTTP 404)", json.dumps({"message": "Not Found", "documentation_url": "https://docs.github.com/rest/repos/contents", "status": "404"}))
@@ -329,6 +331,9 @@ def main():
         if opt("--head") == "dup":
             fail('a pull request for branch "dup" into branch "main" already exists:\n' + URL + "/pull/12")
         sys.stdout.write("\nCreating pull request for topic into main in acme/widgets\n\n" + URL + "/pull/13\n"); sys.exit(0)
+    if argv[:2] in (["pr", "edit"], ["pr", "ready"], ["pr", "reopen"], ["pr", "close"]):
+        if argv[2] == "99": fail(f"GraphQL: Could not resolve to a PullRequest with the number of 99. (repository.pullRequest)")
+        sys.stdout.write(URL + "/pull/" + argv[2].rsplit("/", 1)[-1] + "\n"); sys.exit(0)
     if argv[:2] == ["auth", "token"]: fail("no oauth token found for github.com")
     fail(f"unknown command \"{' '.join(argv[:2])}\" for \"gh\"")
 

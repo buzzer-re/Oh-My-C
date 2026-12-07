@@ -35,6 +35,7 @@ char *gh_repo_from_url(const char *value);
 int64_t gh_parse_item_url(const char *value, const char *kind, char **repo);
 bool gh_repo_slug_equals(const char *left, const char *right);
 char *gh_repo_from_cwd(const char *cwd, char **err);                         /* fresh `gh repo view` */
+char *gh_origin_repo(const char *cwd); /* resolveOriginRepo's repo: `origin` as `gh` resolves it, or NULL */
 char *gh_resolve_repo(const char *cwd, const char *repo, const char *run_repo, char **err);
 void gh_append_repo_flag(strvec_t *args, const char *repo, const char *identifier);
 
@@ -58,7 +59,10 @@ bool gh_wait_ms(tool_ctx_t *ctx, int64_t ms); /* false when cancelled */
 char *gh_fmt_bytes(int64_t n);                /* formatBytes */
 bool gh_image_meta(const unsigned char *b, size_t n, gh_img_meta_t *m);
 bool gh_probably_binary(const unsigned char *b, size_t n);
-void gh_forge_file_result(tool_env_t *env, const char *path, const char *b64, const char *src, tool_result_t *out);
+/* forgeFileContentResult: an image, UTF-8 text (reshaped by `select` when given: owned result) or a binary notice */
+typedef char *(*gh_select_text_fn)(const char *text, void *ud);
+void gh_forge_file_result(tool_env_t *env, const char *path, const char *b64, const char *src, gh_select_text_fn select,
+                          void *select_ud, tool_result_t *out);
 int64_t gh_search_limit(const json_t *args, char **err); /* resolveSearchLimit; -1 + *err */
 bool gh_parse_datetime(const char *s, double *out);      /* Date.parse (ISO shapes), seconds */
 char *gh_date_bound(const char *raw, char **err);        /* parseSearchDateBound */
