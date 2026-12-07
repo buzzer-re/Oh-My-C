@@ -60,6 +60,11 @@ static char *live_description(void *ud, const char *name) {
         char *m = a->model ? xasprintf("Model: %s/%s", a->model->provider, a->model->id) : xstrdup("Model: none selected");
         return m;
     }
+    if (!strcmp(name, "fast") || !strcmp(name, "ultrafast")) { /* speedToggle: speedTierEnabled */
+        bool ultra = name[0] == 'u', ultra_on = app_ultrafast_mode_enabled(a);
+        bool on = ultra ? ultra_on : !ultra_on && app_fast_mode_enabled(a);
+        return xasprintf("%s: %s", ultra ? "Ultrafast" : "Fast", on ? "on" : "off");
+    }
     if (!strcmp(name, "plan")) {
         if (!settings_bool("plan.enabled", true)) return xstrdup("Plan: disabled in settings");
         if (a->plan_mode) {
