@@ -5196,6 +5196,8 @@ static void lsp_timeouts(const json_t *args, int64_t *call, int64_t *wait) {
 static int lsp_execute_inner(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args, tool_result_t *out);
 
 static int lsp_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args, tool_result_t *out) {
+    /* diagnostics, hovers and renames see the files as the batch's earlier calls left them */
+    if (!tools_wait_observed(ctx, TOOL_EFFECT_READ)) return 0;
     lsp_tool_t *lt = self->ud;
     lsp_enter(lt->m);
     int rc = lsp_execute_inner(self, ctx, args, out);

@@ -1104,6 +1104,7 @@ static int cmp_rank_lex(const void *a, const void *b) {
 }
 
 static int find_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args, tool_result_t *out) {
+    if (!tools_wait_observed(ctx, TOOL_EFFECT_READ)) return 0;
     tool_env_t *env = self->ud;
     double hit_threshold = find_hit_threshold();
     char *query = trim_dup(json_get_str(args, "query") ? json_get_str(args, "query") : "");

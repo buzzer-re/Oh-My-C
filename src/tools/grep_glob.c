@@ -746,6 +746,7 @@ static int grep_fail(tool_result_t *out, char *msg) {
 }
 
 static int grep_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args, tool_result_t *out) {
+    if (!tools_wait_observed(ctx, TOOL_EFFECT_READ)) return 0;
     tool_env_t *env = self->ud;
     UNUSED(ctx);
     const char *pattern = json_get_str(args, "pattern");
@@ -1620,6 +1621,7 @@ static bool glob_walk_cb(const walk_entry_t *e, void *ud) {
 }
 
 static int glob_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args, tool_result_t *out) {
+    if (!tools_wait_observed(ctx, TOOL_EFFECT_READ)) return 0;
     tool_env_t *env = self->ud;
     UNUSED(ctx);
     /* unknown keys reach execute (lenient validation) so a misplaced `pattern` is refused, not dropped unread */

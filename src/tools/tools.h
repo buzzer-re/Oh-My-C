@@ -222,6 +222,18 @@ void tools_finalize(agent_t *a, const strvec_t *requested);
 bool tools_scout_available(void);                     /* `scout` not in task.disabledAgents */
 bool tools_eager_delegation(const tool_env_t *env);   /* model delegation bias is "eager" */
 
+/* earlier.c (tools/earlier-calls.ts): waits on the earlier calls of the call's batch; false when the run aborted first */
+bool tools_wait_observed(tool_ctx_t *ctx, tool_effect_t effect);   /* OBSERVED_BY[effect] */
+bool tools_wait_every(tool_ctx_t *ctx);                            /* everyCall */
+/* fileOrder(effect, files): `files` NULL when unknown */
+bool tools_wait_files(tool_ctx_t *ctx, tool_effect_t effect, const strvec_t *files);
+/* fileOrder(effect, self.touchedFiles(args)) */
+bool tools_wait_touched(tool_ctx_t *ctx, agent_tool_t *self, tool_effect_t effect, const json_t *args);
+/* touched_files implementations: none (ask, todo, web_search), the written files (edit, write), the read target */
+bool tools_touches_nothing(agent_tool_t *self, const json_t *args, strvec_t *out);
+bool tools_write_touched(agent_tool_t *self, const json_t *args, strvec_t *out);
+bool tools_read_touched(agent_tool_t *self, const json_t *args, strvec_t *out);
+
 /* individual constructors */
 agent_tool_t *tool_read_new(tool_env_t *env);
 agent_tool_t *tool_write_new(tool_env_t *env);

@@ -519,6 +519,8 @@ done:
 }
 
 static int write_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args, tool_result_t *out) {
+    /* after the batch's earlier commands and its earlier calls on this file; writes to other files run alongside */
+    if (!tools_wait_touched(ctx, self, TOOL_EFFECT_WRITE, args)) return 0;
     tool_env_t *env = self->ud;
     const char *path = json_get_str(args, "path");
     const char *raw_content = json_get_str(args, "content");
@@ -609,7 +611,7 @@ agent_tool_t *tool_write_new(tool_env_t *env) {
                            "\"string\"}},\"required\":[\"path\",\"content\"],\"additionalProperties\":false}");
     agent_tool_t *t = agent_tool_new("write", "Write", desc, s, write_execute);
     t->strict = TOOL_STRICT;
-    t->exclusive = true;
+    t->touched_files = tools_write_touched;
     free(desc);
     t->ud = env;
     return t;
@@ -1232,6 +1234,10 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
         tool_result_error(out, "command is required");
         return 0;
     }
+    /* commands run beside the batch's other commands and reads (an overlapping run on the session shell runs in a copy
+     * of it) but after its earlier writes (edits, writes, a `wait`); a pty takes over the terminal UI, so it follows
+     * every earlier call */
+    if (!(json_get_bool(args, "pty", false) ? tools_wait_every(ctx) : tools_wait_observed(ctx, TOOL_EFFECT_EXEC))) return 0;
     /* the Windows `powershell` tool runs here too: one PowerShell process per call, in the foreground, without the
      * bash-only parts (tool commands, shellCommandPrefix, client terminals, services, jobs); its schema has none of
      * those arguments */
@@ -1612,11 +1618,20 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
         free(exports);
         free(tcpre);
         o.shell_preamble = pre;
-        int rc = (!pty && persistent) ? shell_run(env->shell, full, cwd, &o, &r) : shell_exec_once(full, &o, &r);
+        int rc;
+        bool forked = false;
+        if (!pty && persistent) {
+            rc = shell_run_try(env->shell, full, cwd, &o, &r);
+            /* another call of the batch holds the session shell: this one runs in a copy of it */
+            if (rc == -2) rc = shell_exec_fork(env->shell, full, &o, &r), forked = true;
+        } else {
+            rc = shell_exec_once(full, &o, &r);
+        }
         if (rc != 0 && !r.spawn_errno) r.spawn_errno = errno ? errno : EIO;
         free(pre);
         free(envv);
         bash_reset_notice(&r, env->cwd, &notices);
+        if (forked) strvec_push(&notices, "[shell busy; state not kept]");
     }
     int64_t dur = mono_ms() - t0;
     if (tc_run) {
@@ -1793,7 +1808,6 @@ agent_tool_t *tool_powershell_new(tool_env_t *env) {
                                     "\"timeout\":{\"type\":\"number\",\"description\":\"" BASH_TIMEOUT_DESC "\"},"
                                     "\"cwd\":{\"type\":\"string\"}},\"required\":[\"command\"],\"additionalProperties\":false}");
     agent_tool_t *t = agent_tool_new("powershell", "PowerShell", desc, schema, bash_execute);
-    t->exclusive = true;
     free(desc);
     t->ud = env;
     return t;
@@ -1815,7 +1829,6 @@ agent_tool_t *tool_bash_new(tool_env_t *env) {
 #endif
     agent_tool_t *t = agent_tool_new("bash", "Bash", desc, bash_tool_schema(pty_available(env)), bash_execute);
     t->strict = TOOL_STRICT;
-    t->exclusive = true;
     free(desc);
     t->ud = env;
     return t;
@@ -2060,6 +2073,8 @@ static int wait_run(agent_tool_t *self, tool_ctx_t *ctx, tool_env_t *env, tool_r
                     int64_t idle_ended, int64_t idle_waited, const strvec_t *settled_at_entry, int64_t call_started);
 
 static int wait_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args, tool_result_t *out) {
+    /* the earlier `task`/`bash`/`eval` calls of the batch register the jobs this call waits on */
+    if (!tools_wait_every(ctx)) return 0;
     tool_env_t *env = self->ud;
     UNUSED(args);
     out->details = json_obj();
@@ -2264,6 +2279,7 @@ agent_tool_t *tool_wait_new(tool_env_t *env) {
     t->intent_mode = INTENT_OPTIONAL; /* wait.ts: intent = "optional" */
     t->interruptible = true;          /* wait.ts: interruptible + handlesToolInterrupt (it drains the wake itself) */
     t->handles_tool_interrupt = true;
+    t->effect = TOOL_EFFECT_WRITE;    /* later calls of its batch (reading proc:// or agent:// output) wait for it */
     t->ud = env;
     return t;
 }

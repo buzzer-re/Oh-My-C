@@ -2141,6 +2141,17 @@ done:
     return gate;
 }
 
+/* resolveToolEffect's approval step: the tool's tier asked with the call's arguments and no context */
+static tool_effect_t hook_tool_effect(void *ud, agent_t *ag, agent_tool_t *tool, const json_t *args) {
+    app_t *a = ud;
+    approval_call_t c = {a->env, ag, tool->name, args};
+    approval_decision_t d;
+    approval_tool_decision(&c, &d);
+    tool_effect_t e = d.tier == TIER_READ ? TOOL_EFFECT_READ : d.tier == TIER_WRITE ? TOOL_EFFECT_WRITE : TOOL_EFFECT_EXEC;
+    approval_decision_free(&d);
+    return e;
+}
+
 static void install_agent(app_t *a) {
     agent_t *ag = agent_new();
     a->agent = ag;
@@ -2160,6 +2171,7 @@ static void install_agent(app_t *a) {
     ag->hooks.turn_boundary = hook_turn_boundary;
     ag->hooks.queue_changed = hook_queue_changed;
     ag->hooks.pause_change = hook_pause_change;
+    ag->hooks.tool_effect = hook_tool_effect;
     ag->hooks.ud = a;
     free(ag->session_id);
     ag->session_id = a->session ? xstrdup(session_id(a->session)) : uuid_v7();

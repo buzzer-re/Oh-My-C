@@ -818,6 +818,8 @@ rm -f "$T/agent/config.yml"
 check "rpc host tool"  "Tool said: host says hi"  python3 -I "$ROOT/tests/e2e/rpc_client.py" "$B"
 check "rpc navigate"   '"editorText": "second"'   python3 -I "$ROOT/tests/e2e/rpc_client.py" "$B"
 check "rpc host exclusive"  "host exclusive ok"  python3 -I "$ROOT/tests/e2e/host_exclusive_rpc.py" "$B"
+# one message's tool calls start together; each waits only on the earlier calls it depends on (omp f972b51d69)
+check "batch order"  $'read after bash: ok\nbash beside bash: parallel   [shell busy; state not kept]\nwrite after bash: c | ok'  python3 -I "$ROOT/tests/e2e/batch_order.py" "$B" "$T/req.jsonl"
 # branch summary on navigation (WP-8): omp's branch_summary entry at the new leaf and summarizer request
 check "branch summary entry" $'summary leaf True fromId parent True\nsummary "User explored another conversation branch, then returned here.\\nExploration summary:plain answer"\ndetails {"readFiles": [], "modifiedFiles": []} fromExtension False' python3 -I "$ROOT/tests/e2e/rpc_tree.py" "$B" "$T/req.jsonl"
 check "branch summary request" 'request "<conversation>\n\n\nAssistant: plain answer\n</conversation>\n\nYou MUST create a structured summary' python3 -I "$ROOT/tests/e2e/rpc_tree.py" "$B" "$T/req.jsonl"

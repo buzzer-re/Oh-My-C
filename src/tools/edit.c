@@ -96,6 +96,8 @@ static size_t edit_max_columns(void) {
 }
 
 static int edit_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args, tool_result_t *out) {
+    /* after the batch's earlier commands and its earlier calls on these files; edits to other files run alongside */
+    if (!tools_wait_touched(ctx, self, TOOL_EFFECT_WRITE, args)) return 0;
     tool_env_t *env = self->ud;
     bool magic = str_eq(env->edit_mode, "magic");
     int mode = magic ? PE_REPLACE : pe_mode_parse(env->edit_mode);
@@ -196,7 +198,7 @@ agent_tool_t *tool_edit_new(tool_env_t *env) {
     free(rel);
     agent_tool_t *t = agent_tool_new("edit", "Edit", desc, edit_schema(mode), edit_execute);
     t->strict = TOOL_STRICT;
-    t->exclusive = true;
+    t->touched_files = tools_write_touched;
     t->examples = edit_examples(mode);
     free(desc);
     t->ud = env;

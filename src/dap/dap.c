@@ -599,6 +599,8 @@ static json_t *snapshot_json(dsession_t *s, const char *cwd) {
 }
 
 static int debug_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args, tool_result_t *out) {
+    /* one debugger session drives a live program the batch's earlier calls may have rebuilt or changed */
+    if (!tools_wait_every(ctx)) return 0;
     dtool_t *dt = self->ud;
     dap_manager_t *m = dt->m;
     UNUSED(ctx);
@@ -928,7 +930,6 @@ agent_tool_t *tool_debug_new(tool_env_t *env, dap_manager_t *m) {
     dt->m = m;
     t->ud = dt;
     t->destroy = dtool_destroy;
-    t->exclusive = true;
     t->lenient_args = true;
     return t;
 }

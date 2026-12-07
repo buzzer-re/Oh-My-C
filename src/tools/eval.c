@@ -701,7 +701,15 @@ static double eval_clamp_timeout(bool given, double raw) {
     return eval_clamp_timeout_ex(given, raw, settings_num("tools.maxTimeout", 0));
 }
 
+/* like a shell command, a cell follows the batch's earlier writes; it also follows earlier cells, since one kernel runs
+ * one foreground cell at a time in the order the model wrote them */
+static bool eval_waits_for(const tool_earlier_t *call, void *ud) {
+    (void)ud;
+    return str_eq(call->name, "eval") || tool_effect_waits_for(TOOL_EFFECT_EXEC, call->effect);
+}
+
 static int eval_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args, tool_result_t *out) {
+    if (!tool_ctx_wait_earlier(ctx, eval_waits_for, NULL)) return 0;
     eval_state_t *st = self->ud;
     const char *lang = json_get_str(args, "language");
     const char *code = json_get_str(args, "code");
@@ -1108,6 +1116,5 @@ agent_tool_t *tool_eval_new(tool_env_t *env) {
     t->ud = st;
     t->destroy = eval_destroy;
     t->doc_topics = eval_doc_topics;
-    t->exclusive = true;
     return t;
 }

@@ -2605,8 +2605,12 @@ static void append_repeat_read_hint(tool_env_t *env, const char *path, tool_resu
 }
 
 static int read_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args, tool_result_t *out) {
-    int rc = read_execute_inner(self, ctx, args, out);
     const char *path = json_get_str(args, "path");
+    /* beside an earlier call that may change files (a `bash` before this read in the same message), wait for it so the
+     * read returns the file as it left it; a single web fetch reads nothing an earlier call could change */
+    bool web = path && !strchr(path, ';') && (!strncasecmp(path, "http://", 7) || !strncasecmp(path, "https://", 8));
+    if (!web && !tools_wait_touched(ctx, self, TOOL_EFFECT_READ, args)) return 0;
+    int rc = read_execute_inner(self, ctx, args, out);
     if (path) append_repeat_read_hint(self->ud, path, out);
     return rc;
 }
@@ -2660,6 +2664,7 @@ agent_tool_t *tool_read_new(tool_env_t *env) {
     t->strict = TOOL_STRICT;
     free(desc);
     t->doc_topics = read_doc_topics;
+    t->touched_files = tools_read_touched;
     t->ud = env;
     return t;
 }

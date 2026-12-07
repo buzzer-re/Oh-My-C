@@ -1502,7 +1502,80 @@ typedef struct {
     bool quiet;            /* no tool events (a Cursor edit's materialization frames) */
     char *intent;          /* extracted `i` (owned) */
     size_t intent_too_long; /* >0: length of an over-long `i` (tool not run) */
+    tool_effect_t effect;  /* resolveToolEffect, fixed before the batch starts */
+    json_t *eff_args;      /* the arguments later calls of the batch see (owned, never changed while it runs) */
+    bool settled;          /* finished (under the batch's mu) */
 } tool_job_t;
+
+/* one assistant message's tool calls: they start together and each waits only on the earlier calls it depends on
+ * (agent-loop.ts executeToolCalls `earlierSettled`) */
+struct tool_batch {
+    pthread_mutex_t mu;
+    pthread_cond_t cv;
+    tool_job_t **jobs;
+    size_t n;
+    /* emitToolResult + flushResultMessages run as one step under `emit_mu`, like omp's single-threaded loop: a call's
+     * tool_execution_end is followed by the result messages it releases */
+    pthread_mutex_t emit_mu;
+    json_t *run_msgs, *results_out;
+    size_t flushed;
+};
+
+bool tool_effect_waits_for(tool_effect_t later, tool_effect_t earlier) {
+    return later == TOOL_EFFECT_WRITE || earlier == TOOL_EFFECT_WRITE ||
+           (later == TOOL_EFFECT_READ && earlier == TOOL_EFFECT_EXEC);
+}
+
+/* resolveToolEffect: the tool's declared effect, else its approval tier asked with the call's arguments, else exec;
+ * an unknown tool runs nothing (read). omc's `exclusive` host tools count as writes. */
+static tool_effect_t resolve_tool_effect(agent_t *a, agent_tool_t *t, const json_t *args) {
+    if (!t) return TOOL_EFFECT_READ;
+    if (t->exclusive) return TOOL_EFFECT_WRITE;
+    if (t->effect) return t->effect;
+    tool_effect_t e = a->hooks.tool_effect ? a->hooks.tool_effect(a->hooks.ud, a, t, args) : TOOL_EFFECT_UNSET;
+    return e ? e : TOOL_EFFECT_EXEC;
+}
+
+bool tool_ctx_wait_earlier(tool_ctx_t *ctx, tool_earlier_match_fn match, void *ud) {
+    struct tool_batch *b = ctx ? ctx->batch : NULL;
+    if (!b || !ctx->batch_index) return true;
+    size_t n = ctx->batch_index;
+    bool *need = xcalloc(n, sizeof(bool)), any = false;
+    for (size_t k = 0; k < n; k++) {
+        tool_job_t *e = b->jobs[k];
+        tool_earlier_t c = {.id = json_get_str(e->call, "id"), .name = json_get_str(e->call, "name"), .tool = e->tool,
+                            .args = e->eff_args, .effect = e->effect};
+        need[k] = match(&c, ud);
+        any |= need[k];
+    }
+    bool ok = true;
+    pthread_mutex_lock(&b->mu);
+    for (size_t k = 0; any && k < n && ok; k++) {
+        while (need[k] && !b->jobs[k]->settled) {
+            if (ctx->cancel && *ctx->cancel) {
+                ok = false;
+                break;
+            }
+            struct timespec ts;
+            clock_gettime(CLOCK_REALTIME, &ts);
+            ts.tv_nsec += 50 * 1000000L;
+            if (ts.tv_nsec >= 1000000000L) {
+                ts.tv_sec++;
+                ts.tv_nsec -= 1000000000L;
+            }
+            pthread_cond_timedwait(&b->cv, &b->mu, &ts);
+        }
+    }
+    pthread_mutex_unlock(&b->mu);
+    free(need);
+    return ok;
+}
+
+static bool match_every(const tool_earlier_t *call, void *ud) {
+    (void)call;
+    (void)ud;
+    return true;
+}
 
 static void tool_update_cb(tool_ctx_t *ctx, const tool_result_t *partial) {
     tool_job_t *j = (tool_job_t *)((char *)ctx - offsetof(tool_job_t, ctx));
@@ -1591,6 +1664,8 @@ static void run_tool(tool_job_t *j) {
         char *msg = tool_not_found_message(a, name ? name : "(null)");
         tool_result_validation_error(&j->res, "%s", msg);
         free(msg);
+    } else if (a->cancel) { /* abortBeforeToolExecution: the run ended before this call could start */
+        tool_result_error(&j->res, "Tool execution was aborted");
     } else if (j->intent_too_long) {
         tool_result_error(&j->res,
                           "`%s` is a short intent label (at most %d chars); the value you sent is %zu chars. The tool was "
@@ -1628,7 +1703,9 @@ static void run_tool(tool_job_t *j) {
                 j->ctx.update = tool_update_cb;
                 j->ctx.app = a->app;
                 j->ctx.intent = j->intent;
-                j->tool->execute(j->tool, &j->ctx, j->args, &j->res);
+                /* an omc `exclusive` host tool follows every earlier call of its batch */
+                if (!j->tool->exclusive || tool_ctx_wait_earlier(&j->ctx, match_every, NULL))
+                    j->tool->execute(j->tool, &j->ctx, j->args, &j->res);
                 if (a->cancel && !j->res.content) tool_result_error(&j->res, "Tool execution was aborted");
                 /* coerceToolResult: the result's text is sanitized where it enters the loop, so the events, the history
                  * and the session file all carry the clean text */
@@ -1649,11 +1726,49 @@ static void run_tool(tool_job_t *j) {
     if (!j->res.content) j->res.content = json_arr();
     agent_event_t en = {.type = AGENT_EV_TOOL_END, .tool_call_id = id, .tool_name = name, .result = &j->res,
                         .is_error = j->res.is_error};
-    if (!j->quiet) emit(a, &en);
+    if (!j->quiet && !j->ctx.batch) emit(a, &en); /* a batch call's end goes out with its results (run_tool_settle) */
+}
+
+/* agent-loop.ts flushResultMessages: a tool's result message joins the history (message_start/end) as soon as it and
+ * every call before it have results, in batch order */
+static void flush_tool_results(agent_t *a, json_t *run_msgs, json_t *results_out, tool_job_t **jobs, size_t *flushed,
+                               size_t upto) {
+    for (; *flushed < upto; ++*flushed) {
+        tool_job_t *j = jobs[*flushed];
+        if (!j->res.content) tool_result_error(&j->res, "Tool execution was aborted");
+        json_t *m = msg_tool_result(json_get_str(j->call, "id"), json_get_str(j->call, "name"), &j->res);
+        json_push(results_out, json_clone(m));
+        add_message(a, run_msgs, m);
+    }
+}
+
+/* runTool(...).finally: the call's tool_execution_end and the result messages it releases go out, then it settles and
+ * the calls waiting on it go on */
+static void run_tool_settle(tool_job_t *j) {
+    run_tool(j);
+    struct tool_batch *b = j->ctx.batch;
+    agent_t *a = j->a;
+    pthread_mutex_lock(&b->emit_mu);
+    agent_event_t en = {.type = AGENT_EV_TOOL_END, .tool_call_id = json_get_str(j->call, "id"),
+                        .tool_name = json_get_str(j->call, "name"), .result = &j->res, .is_error = j->res.is_error};
+    emit(a, &en);
+    pthread_mutex_lock(&b->mu);
+    j->settled = true;
+    size_t upto = b->flushed;
+    while (upto < b->n && b->jobs[upto]->settled) upto++;
+    pthread_mutex_unlock(&b->mu);
+    flush_tool_results(a, b->run_msgs, b->results_out, b->jobs, &b->flushed, upto);
+    pthread_mutex_unlock(&b->emit_mu);
+    pthread_mutex_lock(&a->mu);
+    check_steering_locked(a); /* the post-tool steering probe */
+    pthread_mutex_unlock(&a->mu);
+    pthread_mutex_lock(&b->mu);
+    pthread_cond_broadcast(&b->cv);
+    pthread_mutex_unlock(&b->mu);
 }
 
 static void *tool_thread(void *p) {
-    run_tool(p);
+    run_tool_settle(p);
     return NULL;
 }
 
@@ -1779,19 +1894,6 @@ static bool resolved_call(const json_t *resolved, const char *id) {
     return false;
 }
 
-/* agent-loop.ts flushResultMessages: a tool's result message joins the history (message_start/end) as soon as it and
- * every call before it have results, in batch order */
-static void flush_tool_results(agent_t *a, json_t *run_msgs, json_t *results_out, tool_job_t **jobs, size_t *flushed,
-                               size_t upto) {
-    for (; *flushed < upto; ++*flushed) {
-        tool_job_t *j = jobs[*flushed];
-        if (!j->res.content) tool_result_error(&j->res, "Tool execution was aborted");
-        json_t *m = msg_tool_result(json_get_str(j->call, "id"), json_get_str(j->call, "name"), &j->res);
-        json_push(results_out, json_clone(m));
-        add_message(a, run_msgs, m);
-    }
-}
-
 static void execute_tools(agent_t *a, json_t *run_msgs, const json_t *assistant, json_t *results_out,
                           const json_t *resolved, json_t *unresolved_out) {
     json_t *content = json_get(assistant, "content");
@@ -1813,61 +1915,62 @@ static void execute_tools(agent_t *a, json_t *run_msgs, const json_t *assistant,
     }
     batch_interrupt_reset(a);
     a->in_batch = 1;
-    size_t i = 0, flushed = 0;
-    while (i < jobs.n) {
-        if (a->cancel) {
-            for (size_t k = i; k < jobs.n; k++) {
-                tool_result_error(&jobs.v[k]->res, "Tool execution was aborted");
-                agent_event_t st = {.type = AGENT_EV_TOOL_START, .tool_call_id = json_get_str(jobs.v[k]->call, "id"),
-                                    .tool_name = json_get_str(jobs.v[k]->call, "name"), .args = jobs.v[k]->args};
-                emit(a, &st);
-                agent_event_t en = {.type = AGENT_EV_TOOL_END, .tool_call_id = st.tool_call_id, .tool_name = st.tool_name,
-                                    .result = &jobs.v[k]->res, .is_error = true};
-                emit(a, &en);
-            }
-            break;
+    if (a->cancel) {
+        for (size_t k = 0; k < jobs.n; k++) {
+            tool_result_error(&jobs.v[k]->res, "Tool execution was aborted");
+            agent_event_t st = {.type = AGENT_EV_TOOL_START, .tool_call_id = json_get_str(jobs.v[k]->call, "id"),
+                                .tool_name = json_get_str(jobs.v[k]->call, "name"), .args = jobs.v[k]->args};
+            emit(a, &st);
+            agent_event_t en = {.type = AGENT_EV_TOOL_END, .tool_call_id = st.tool_call_id, .tool_name = st.tool_name,
+                                .result = &jobs.v[k]->res, .is_error = true};
+            emit(a, &en);
         }
-        /* agent-loop.ts runTool: a pending interrupt preempts only not-yet-started interruptible tools that don't
-         * drain the wake themselves; every other already-emitted call runs (#10439) and the steer injects at the batch
-         * boundary. Steering is peeked before each start (omp's watch + post-tool checkSteering). */
+        size_t flushed = 0;
+        flush_tool_results(a, run_msgs, results_out, jobs.v, &flushed, jobs.n);
+    } else {
+        /* agent-loop.ts runTool: an interrupt already pending when the batch starts preempts only interruptible tools
+         * that don't drain the wake themselves; every other emitted call runs (#10439) and the steer injects at the
+         * batch boundary */
         pthread_mutex_lock(&a->mu);
         check_steering_locked(a);
         bool interrupted = a->batch_source != NULL;
         pthread_mutex_unlock(&a->mu);
-        if (interrupted)
-            for (size_t k = i; k < jobs.n; k++)
-                if (jobs.v[k]->tool && jobs.v[k]->tool->interruptible && !jobs.v[k]->tool->handles_tool_interrupt)
-                    jobs.v[k]->skip = true;
-        bool excl = !jobs.v[i]->tool || jobs.v[i]->tool->exclusive || jobs.v[i]->skip;
-        if (excl) {
-            run_tool(jobs.v[i]);
-            i++;
-            flush_tool_results(a, run_msgs, results_out, jobs.v, &flushed, i);
-            continue;
+        struct tool_batch b = {.jobs = jobs.v, .n = jobs.n, .run_msgs = run_msgs, .results_out = results_out};
+        pthread_mutex_init(&b.mu, NULL);
+        pthread_mutex_init(&b.emit_mu, NULL);
+        pthread_cond_init(&b.cv, NULL);
+        /* every call starts at once; one whose result depends on an earlier call's effect waits for it through
+         * tool_ctx_wait_earlier. Effects come from the arguments before any call runs. */
+        for (size_t k = 0; k < jobs.n; k++) {
+            tool_job_t *j = jobs.v[k];
+            if (interrupted && j->tool && j->tool->interruptible && !j->tool->handles_tool_interrupt) j->skip = true;
+            j->eff_args = json_clone(j->args);
+            j->effect = resolve_tool_effect(a, j->tool, j->eff_args);
+            j->ctx.batch = &b;
+            j->ctx.batch_index = k;
         }
-        /* batch of consecutive shared tools, run in parallel (cap 8) */
-        size_t end = i;
-        while (end < jobs.n && end - i < 8 && jobs.v[end]->tool && !jobs.v[end]->tool->exclusive) end++;
-        if (end - i == 1) {
-            run_tool(jobs.v[i]);
+        if (jobs.n == 1) {
+            run_tool_settle(jobs.v[0]);
         } else {
-            for (size_t k = i; k < end; k++) {
+            /* a call that can't get a thread runs here: the calls it may wait on have all started */
+            for (size_t k = 0; k < jobs.n; k++) {
                 if (pthread_create(&jobs.v[k]->th, NULL, tool_thread, jobs.v[k]) != 0) {
                     jobs.v[k]->th = 0;
-                    run_tool(jobs.v[k]);
+                    run_tool_settle(jobs.v[k]);
                 }
             }
-            for (size_t k = i; k < end; k++)
-                if (jobs.v[k]->th) pthread_join(jobs.v[k]->th, NULL);
         }
-        i = end;
-        flush_tool_results(a, run_msgs, results_out, jobs.v, &flushed, i);
+        for (size_t k = 0; k < jobs.n; k++)
+            if (jobs.v[k]->th) pthread_join(jobs.v[k]->th, NULL);
+        pthread_cond_destroy(&b.cv);
+        pthread_mutex_destroy(&b.emit_mu);
+        pthread_mutex_destroy(&b.mu);
     }
-    flush_tool_results(a, run_msgs, results_out, jobs.v, &flushed, jobs.n);
     for (size_t k = 0; k < jobs.n; k++) {
         tool_job_t *j = jobs.v[k];
         tool_result_free(&j->res);
         json_free(j->args);
+        json_free(j->eff_args);
         free(j->intent);
         free(j);
     }

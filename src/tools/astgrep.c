@@ -463,6 +463,7 @@ static int64_t line_of(const char *s, size_t off) {
 /* ---------- ast_grep ---------- */
 
 static int astgrep_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args, tool_result_t *out) {
+    if (!tools_wait_observed(ctx, TOOL_EFFECT_READ)) return 0;
     tool_env_t *env = self->ud;
     UNUSED(ctx);
     const char *pat = json_get_str(args, "pat");
@@ -713,6 +714,7 @@ static void staged_clear(void) {
 }
 
 static int astedit_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args, tool_result_t *out) {
+    if (!tools_wait_observed(ctx, TOOL_EFFECT_WRITE)) return 0;
     tool_env_t *env = self->ud;
     UNUSED(ctx);
     json_t *ops = json_get_arr(args, "ops");
@@ -960,6 +962,5 @@ agent_tool_t *tool_ast_edit_new(tool_env_t *env) {
         "t($$$ARGS)\",\"out\":\"logger.info($$$ARGS)\"}],\"paths\":[\"src/**/*.py\"]}}]");
     free(desc);
     t->ud = env;
-    t->exclusive = true;
     return t;
 }
