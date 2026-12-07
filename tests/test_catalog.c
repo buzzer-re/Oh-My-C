@@ -3,6 +3,7 @@
  * expected values are omp v18.14.2's get_available_models output for the same models.yml entries). */
 #include "ai/ai.h"
 #include "ai/compat_detect.h"
+#include "ai/endpoint_type.h"
 #include "ai/provider_openai.h"
 #include "ai/thinkprobe.h"
 #include "core/fs.h"
@@ -392,6 +393,75 @@ static void test_catalog_policy(void) {
 }
 
 /* thinking-capability.ts: cache key, validation, freshness and the overlay on a provisional ladder (omp 3f8862bf9e) */
+/* omp 6160f427fd: endpoint types (closest-value.ts, provider-endpoint-type.ts, endpoint-detection.ts) */
+static void test_endpoint_types(void) {
+    static const char *const vocab[] = {"omit", "lowest-effort", "none-effort"};
+    CHECK(str_eq(et_closest_value("none", vocab, 3, NULL), "none-effort"));
+    CHECK(str_eq(et_closest_value("Lowest_Effort", vocab, 3, NULL), "lowest-effort"));
+    CHECK(!et_closest_value("xy", vocab, 3, NULL));
+    CHECK(str_eq(et_type_of_name("acme-sglang"), "sglang") && str_eq(et_type_of_name("aphrodite-prod"), "vllm"));
+    CHECK(!et_type_of_name("vllm-sglang") && !et_type_of_name("my-llm"));
+    CHECK(str_eq(et_closest_type("vLLM"), "vllm") && str_eq(et_closest_type("llama_cpp"), "llama.cpp"));
+    json_t *pv = json_parse_str("{\"baseUrl\":\"http://10.0.0.5:8000/v1\",\"api\":\"openai-completions\"}");
+    CHECK(str_eq(et_resolve("gpu-box-sglang", pv, NULL), "sglang") && str_eq(et_resolve("gpu", pv, "vllm"), "vllm"));
+    CHECK(!et_resolve("ollama-cloud", pv, NULL)); /* catalog providers keep their own rules */
+    char *u = et_probe_base_url("gpu", pv);
+    CHECK(str_eq(u, "http://10.0.0.5:8000/v1"));
+    free(u);
+    CHECK(!et_probe_base_url("gpu-vllm", pv) && !et_probe_base_url("openai", pv));
+    json_free(pv);
+    pv = json_parse_str("{\"baseUrl\":\"http://h/v1\",\"discovery\":{\"type\":\"litellm\"}}");
+    CHECK(str_eq(et_resolve("gw", pv, NULL), "litellm"));
+    json_free(pv);
+    u = et_root_url("http://h:8000/v1/?x=1");
+    CHECK(str_eq(u, "http://h:8000"));
+    free(u);
+    u = et_models_url("http://h:8000/v1/");
+    CHECK(str_eq(u, "http://h:8000/v1/models"));
+    free(u);
+    /* the card owner identifies vLLM; a server header outranks a card owner; two types at one level are ambiguous */
+    json_t *obs = json_parse_str("{\"models\":{\"status\":200,\"headers\":{},\"body\":\"{\\\"data\\\":[{\\\"id\\\":\\\"m\\\",\\\"owned_by\\\":\\\"vllm\\\"}]}\"},\"root\":{}}");
+    json_t *d = et_detect(obs);
+    CHECK(str_eq(json_get_str(d, "type"), "vllm") && str_eq(json_get_str(d, "evidence"), "owned-by=\"vllm\""));
+    json_free(d);
+    json_set(json_get(json_get(obs, "models"), "headers"), "server", json_str("llama.cpp"));
+    d = et_detect(obs);
+    CHECK(str_eq(json_get_str(d, "type"), "llama.cpp"));
+    json_free(d);
+    json_free(obs);
+    obs = json_parse_str("{\"models\":{\"status\":200,\"headers\":{},\"body\":\"{\\\"data\\\":[{\\\"id\\\":\\\"m\\\"}]}\"},"
+                         "\"root\":{\"/\":{\"status\":200,\"headers\":{},\"body\":\"Ollama is running\"}}}");
+    d = et_detect(obs);
+    CHECK(str_eq(json_get_str(d, "type"), "ollama") && str_eq(json_get_str(d, "evidence"), "get=\"/\" text-prefix=\"Ollama is running\""));
+    json_free(d);
+    d = et_conclude("http://h/v1", obs, 5); /* undetected rounds conclude only when every planned GET answered */
+    CHECK(d && json_get(d, "type"));
+    json_free(d);
+    json_free(obs);
+    obs = json_parse_str("{\"models\":{\"status\":200,\"headers\":{},\"body\":\"{}\"},\"root\":{}}");
+    CHECK(!et_conclude("http://h/v1", obs, 5));
+    json_free(obs);
+    /* the cache: 7 days with a type, 1 day without; a type the rules do not declare is stale */
+    json_t *det = json_parse_str("{\"checkedAt\":0,\"type\":\"sglang\",\"evidence\":\"owned-by=\\\"sglang\\\"\"}");
+    json_set_int(det, "checkedAt", now_ms() - 3LL * 86400000);
+    et_write_detection("gpu", "http://u:p@h:8000/v1/?k=1", det);
+    json_t *got = et_read_detection("gpu", "http://h:8000/v1");
+    CHECK(got && str_eq(json_get_str(got, "type"), "sglang"));
+    json_free(got);
+    json_del(det, "type");
+    json_del(det, "evidence");
+    et_write_detection("gpu", "http://h:8000/v1", det);
+    CHECK(!et_read_detection("gpu", "http://h:8000/v1"));
+    json_free(det);
+    /* a typed provider's models resolve that engine's rules */
+    json_t *m = json_parse_str("{\"id\":\"Qwen/Qwen3.6-27B\",\"provider\":\"gpu\",\"providerType\":\"sglang\",\"api\":\"openai-completions\","
+                               "\"baseUrl\":\"http://10.0.0.5:8000/v1\",\"reasoning\":true}");
+    compat_resolve_model(m);
+    CHECK(str_eq(json_get_str(json_get(m, "compat"), "thinkingFormat"), "chat-template"));
+    CHECK(!json_get(json_get(m, "thinking"), "dialectUnverified"));
+    json_free(m);
+}
+
 /* {"enable": <text>} (owned) */
 static json_t *enable_cap(const char *text) {
     json_t *c = json_obj();
@@ -805,6 +875,7 @@ int main(void) {
 
     test_custom_policy();
     test_thinking_capability();
+    test_endpoint_types();
 
     fs_rm_rf(dir);
     if (fails) return 1;
