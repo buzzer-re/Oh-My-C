@@ -219,7 +219,8 @@ static void collect(const char *filter, ureq_vec_t *out) {
         if (filter && strcasecmp(filter, p)) continue;
         const usage_provider_t *impl = usage_provider_for(p);
         if (!impl) continue;
-        json_t *entry = auth_get_credential(p);
+        /* the key requests send (omp 16bdb026c0): a runtime --api-key outranks the stored login row */
+        json_t *entry = auth_has_runtime_key(p) ? NULL : auth_get_credential(p);
         json_t *cred = NULL;
         if (entry) {
             cred = usage_credential(entry);
