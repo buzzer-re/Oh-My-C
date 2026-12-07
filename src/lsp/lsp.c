@@ -3959,10 +3959,11 @@ static void do_rename_file(call_t *k) {
         goto out;
     }
     struct stat sst, dst;
-    if (stat(source, &sst) != 0) {
+    /* the final entry is moved, not followed: a symlink (dangling too) moves as the link (omp c8471758f9) */
+    if (lstat(source, &sst) != 0) {
         char *rs = rename_stat_path(source, cwd);
         text = errno == ENOENT ? xasprintf("Error: source path does not exist: %s", rs)
-                               : xasprintf("Error: cannot read source path %s: %s during stat", rs, errno_code(errno));
+                               : xasprintf("Error: cannot read source path %s: %s during lstat", rs, errno_code(errno));
         free(rs);
         reply(k->out, text, k->action, NULL, false, k->args);
         goto out;

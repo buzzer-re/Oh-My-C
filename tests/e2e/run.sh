@@ -119,6 +119,11 @@ check "tc shell cwd"   'lsp: `--file (omitted)` would resolve against the sessio
 mkdir -p rnf && echo x > rnf/old.txt
 check "lsp rename bare" $'Tool said: Renamed rnf/old.txt \u2192 rnf/new.txt; imports NOT rewritten: no language server handles these files'  "$B" --model mock/mock-1 -p "$(tc lsp '{"action":"rename_file","file":"rnf/old.txt","new_name":"new.txt"}')"
 rm -rf rnf
+# the final entry is moved, not followed: a dangling symlink moves as the link (omp c8471758f9)
+mkdir -p rnl && ln -s missing-target rnl/dangling.txt
+check "lsp rename dangling" $'Tool said: Renamed rnl/dangling.txt \u2192 rnl/moved.txt'  "$B" --model mock/mock-1 -p "$(tc lsp '{"action":"rename_file","file":"rnl/dangling.txt","new_name":"moved.txt"}')"
+check "lsp rename dangling moved" "missing-target"  readlink rnl/moved.txt
+rm -rf rnl
 # no server for a file says why: none claims the type, or a claiming one lacks its root marker / binary (omp 290d787845)
 echo x > nols.zzz; echo 'package main' > nols.go
 check "lsp no server"  'Tool said: ✗ nols.zzz: No language server handles .zzz files'  "$B" --model mock/mock-1 -p "$(tc lsp '{"action":"diagnostics","file":"nols.zzz"}')"
