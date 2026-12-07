@@ -1502,6 +1502,8 @@ check "scope level outside"  "mock-think high"  python3 -I -c "$LASTEFF" "$T/req
 printf 'modelRoles:\n  default: mock/mock-think\n' > "$T/scopelv/config.yml"
 OMC_CODING_AGENT_DIR="$T/scopelv" timeout 30 "$B" --models mock/mock-1:low,mock/mock-think:medium --no-session -p 'say:hi' >/dev/null 2>&1 </dev/null
 check "scope level remembered"  "mock-think medium"  python3 -I -c "$LASTEFF" "$T/req.jsonl"
+# mock-think's dialect is unverified (loopback, no thinkingFormat): a first run settles its probes in the cache
+"$B" --model mock/mock-think --thinking auto --no-session -p 'say:medium sized change' >/dev/null 2>&1 </dev/null
 n=$(mark); "$B" --model mock/mock-think --thinking auto --no-session -p 'say:medium sized change' >/dev/null 2>&1 </dev/null
 check "auto thinking judge" $'2\nlow State:\n<request>say:medium sized change</request>'  python3 -I -c "$REQS" "$T/req.jsonl" $n all
 check "auto thinking level" "medium <system-reminder>"  python3 -I -c "$REQS" "$T/req.jsonl" $n
