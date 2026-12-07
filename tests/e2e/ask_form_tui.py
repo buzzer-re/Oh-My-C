@@ -14,6 +14,8 @@ Scenarios, each a fresh `omc --model mock/mock-1 --no-session call:ask:{html}`:
            and ↑ hand the keys back and forth; sending the draft skips the ask and the model gets the answers given so
            far (omp 093f499464, 792c2986d5)
   status   the status line's spinner is a question mark while the ask waits
+  behind   the ask arrives while /settings is open: the page keeps the keys, Esc closes it and the form gets them back
+           (omp 61384081d3, #21522)
 Prints "ask form tui ok" or the first failing step."""
 import json, os, pty, re, select, sys, time
 NOPRED = os.path.join(os.path.dirname(os.path.abspath(__file__)), "no-predictions.yml")  # composer.predictions off
@@ -41,7 +43,8 @@ def tool_results():
     return res
 
 
-def run(name, html, keys, expect_tool=None, expect_screen=None, agent=None, before=None):
+def run(name, html, keys, expect_tool=None, expect_screen=None, agent=None, before=None, prompt=None, ready="Submit",
+        ignore=None):
     n0 = len(tool_results())
     pid, fd = pty.fork()
     if pid == 0:
@@ -50,7 +53,8 @@ def run(name, html, keys, expect_tool=None, expect_screen=None, agent=None, befo
             env.pop(k, None)
         if agent:
             env["OMC_CODING_AGENT_DIR"] = agent
-        os.execvpe(omc, [omc, "--config", NOPRED, "--model", "mock/mock-1", "--no-session", "call:ask:" + json.dumps({"html": html})], env)
+        script = prompt if prompt is not None else "call:ask:" + json.dumps({"html": html})
+        os.execvpe(omc, [omc, "--config", NOPRED, "--model", "mock/mock-1", "--no-session", script], env)
     raw = b""
 
     def pump(until, timeout):
@@ -79,12 +83,15 @@ def run(name, html, keys, expect_tool=None, expect_screen=None, agent=None, befo
         sys.exit(1)
 
     try:
-        if not pump(lambda s: "Submit" in s, 20):
-            fail("no form")
+        if not pump(lambda s: ready in s, 20):
+            fail("no " + ready)
         time.sleep(0.5)
         if before and not pump(lambda s: before in s, 10):
             fail("before " + before)
         for k in keys:
+            if isinstance(k, float):  # a pause
+                pump(lambda s: False, k)
+                continue
             if isinstance(k, tuple):  # (wait-for-text,)
                 if not pump(lambda s, t=k[0]: t in s, 10):
                     fail("waiting for " + k[0])
@@ -96,7 +103,7 @@ def run(name, html, keys, expect_tool=None, expect_screen=None, agent=None, befo
             got = None
             while time.time() < end and got is None:
                 pump(lambda s: False, 0.2)
-                new = tool_results()[n0:]
+                new = [r for r in tool_results()[n0:] if not (ignore and ignore in r)]
                 if new:
                     got = new[0]
             if got is None or expect_tool not in got:
@@ -139,4 +146,8 @@ run("skip", FORM, [DOWN, ENTER, ESC, "go on", ("Sending your message skips these
                    BTAB, ESC, UP, ESC, ENTER],
     expect_tool='Ask interrupted by message. Answers the user gave before it:\n{\n  "color": "blue"\n}')
 run("status", FORM, [("\u2753",), ESC, ESC], expect_screen="Ask input was cancelled")
+BEHIND = "seq:" + json.dumps([["bash", {"command": "sleep 2"}], ["ask", {"html": FORM}]])
+run("behind", FORM, ["/settings", ENTER, ("Settings",), 4.0, ESC, ("Submit",), DOWN, ENTER, END, BS, "5", TAB, ENTER],
+    prompt=BEHIND, ready="sleep 2", ignore="exit code",
+    expect_tool='User answers:\n{\n  "color": "blue",\n  "n": 5\n}')
 print("ask form tui ok")

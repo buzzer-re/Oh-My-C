@@ -2925,6 +2925,7 @@ static void ask_unmount(ui_t *u, tui_component_t *ask) {
     if (g_slot.ask == ask) g_slot.ask = NULL;
     ui_status_set_awaiting_answer(u, g_slot.ask != NULL);
     if (had_keys || !ui_selector_open(u)) focus_composer(u);
+    tui_focus_forget(u->tui, ask);
     tui_component_destroy(ask);
     tui_request_render(u->tui);
 }

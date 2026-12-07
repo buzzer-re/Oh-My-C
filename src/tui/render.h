@@ -95,6 +95,9 @@ typedef struct {
     int offset_y;       /* rows from the anchored edge */
 } tui_overlay_opts_t;
 
+/* blockUnderlyingFocus for a shown overlay: a component under it that asks for the keys (an ask, an approval) gets
+ * them when the overlay closes, not while it hides that component */
+void tui_overlay_block_under(tui_t *t, tui_component_t *c);
 /* Show `c` over the viewport and give it focus; the previous focus is restored on hide.
  * The TUI does not take ownership. */
 void tui_overlay_show(tui_t *t, tui_component_t *c, const tui_overlay_opts_t *opts);
@@ -103,6 +106,9 @@ void tui_overlay_hide(tui_t *t, tui_component_t *c);
  * omp's overlays over a short transcript */
 void tui_overlay_fill_screen(tui_t *t, tui_component_t *c);
 bool tui_overlay_visible(const tui_t *t);
+/* `c` is going away: an overlay that would hand it the keys on closing hands none (omp: a disposed previous falls
+ * back to the home node) */
+void tui_focus_forget(tui_t *t, tui_component_t *c);
 
 /* ---------- TUI ---------- */
 /* `term` NULL => stdin/stdout. The TUI owns the terminal. */

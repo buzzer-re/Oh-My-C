@@ -931,7 +931,8 @@ static void sess_close(sess_view_t *v) {
     ui_t *u = v->u;
     tui_overlay_hide(u->tui, &v->base);
     tui_alt_screen(u->tui, false);
-    tui_set_focus(u->tui, &u->editor->base);
+    /* a prompt that asked for the keys while the page was open has them now */
+    if (!tui_focus(u->tui) || tui_focus(u->tui) == &u->editor->base) ui_focus_editor_area(u);
     tui_component_destroy(&v->base);
 }
 
@@ -1158,4 +1159,5 @@ void ui_overlay_session(ui_t *u) {
     tui_alt_screen(u->tui, true);
     tui_overlay_opts_t o = {TUI_ANCHOR_TOP, 0, 0, 0, 0};
     tui_overlay_show(u->tui, &v->base, &o);
+    tui_overlay_block_under(u->tui, &v->base); /* blockUnderlyingFocus (omp 61384081d3) */
 }

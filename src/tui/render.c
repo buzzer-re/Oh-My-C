@@ -130,6 +130,7 @@ typedef struct {
     tui_overlay_opts_t opts;
     tui_component_t *prev_focus;
     bool fill;
+    bool block_under; /* tui_overlay_block_under */
 } overlay_t;
 
 typedef struct {
@@ -330,6 +331,14 @@ void tui_attach(tui_t *t, tui_component_t *c) {
 
 void tui_set_focus(tui_t *t, tui_component_t *c) {
     if (t->focus == c) return;
+    /* a blocking overlay at or above which `c` does not sit keeps the keys: `c` gets them when it closes */
+    for (size_t i = t->overlays.n; i-- > 0;) {
+        if (t->overlays.v[i].comp == c) break;
+        if (t->overlays.v[i].block_under) {
+            t->overlays.v[i].prev_focus = c;
+            return;
+        }
+    }
     if (t->focus) t->focus->focused = false;
     t->focus = c;
     if (c) {
@@ -389,6 +398,11 @@ void tui_overlay_show(tui_t *t, tui_component_t *c, const tui_overlay_opts_t *op
     tui_request_render(t);
 }
 
+void tui_overlay_block_under(tui_t *t, tui_component_t *c) {
+    for (size_t i = 0; i < t->overlays.n; i++)
+        if (t->overlays.v[i].comp == c) t->overlays.v[i].block_under = true;
+}
+
 void tui_overlay_fill_screen(tui_t *t, tui_component_t *c) {
     for (size_t i = 0; i < t->overlays.n; i++)
         if (t->overlays.v[i].comp == c) t->overlays.v[i].fill = true;
@@ -411,6 +425,11 @@ void tui_overlay_hide(tui_t *t, tui_component_t *c) {
 }
 
 bool tui_overlay_visible(const tui_t *t) { return t->overlays.n > 0; }
+
+void tui_focus_forget(tui_t *t, tui_component_t *c) {
+    for (size_t i = 0; i < t->overlays.n; i++)
+        if (t->overlays.v[i].prev_focus == c) t->overlays.v[i].prev_focus = NULL;
+}
 
 static char *composite_line(const char *base, const char *ol, int col, int ow, int width) {
     sb_t b = SB_INIT;

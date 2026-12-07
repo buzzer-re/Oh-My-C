@@ -69,7 +69,8 @@ void ui_show_selector_over(ui_t *u, tui_component_t *comp, tui_component_t *focu
         return;
     }
     g_under = g_sel;
-    g_under_focus = tui_focus(u->tui);
+    /* under a fullscreen page the keys sit with the page: the covered selector's own focus is what returns */
+    g_under_focus = tui_overlay_visible(u->tui) ? (g_sel_focus ? g_sel_focus : g_sel) : tui_focus(u->tui);
     g_under->hidden = true;
     g_sel = comp;
     g_sel_focus = focus ? focus : comp;
