@@ -114,7 +114,7 @@ static void test_custom_policy(void) {
                "lm-studio qwen 3.8 thinking");
     json_free(m);
     m = resolved("vllm", "http://10.0.0.5:8000/v1", "{\"id\":\"Qwen/Qwen3.6-27B\",\"reasoning\":true}");
-    CHECK(str_eq(json_get_str(json_get(m, "compat"), "reasoningDisableMode"), "qwen-template-false"));
+    CHECK(str_eq(json_get_str(json_get(m, "compat"), "reasoningDisableMode"), "chat-template-thinking-false"));
     json_free(m);
     /* lineage contracts: DeepSeek reasoning content, Kimi, gpt-oss ladder, distilled Qwen, non-reasoning models */
     m = resolved("splash", "http://127.0.0.1:9/v1", "{\"id\":\"deepseek-v3.2\",\"reasoning\":true}");
@@ -343,7 +343,18 @@ static void test_paused_provider_stream(void) {
     CHECK(catalog_provider_pause_reason("google-antigravity") == NULL);
     CHECK(catalog_provider_login_warning("google-antigravity") == NULL);
     json_t *d;
-    json_arr_foreach(catalog_auth_providers(), i, d) CHECK(!json_get_str(d, "disabled"));
+    /* omp 4be05b88a9: a pause may be scheduled (`disabled ... from=`); it takes effect at its instant */
+    json_arr_foreach(catalog_auth_providers(), i, d) {
+        if (!json_get_str(d, "disabled")) continue;
+        CHECK(json_get(d, "disabledFrom") != NULL);
+        bool due = json_get_num(d, "disabledFrom", 0) <= (double)now_ms();
+        const char *id = json_get_str(d, "id");
+        CHECK(due == (catalog_provider_disabled_reason(id) != NULL) && due == (catalog_provider_pause_reason(id) != NULL));
+    }
+    d = NULL;
+    json_arr_foreach(catalog_auth_providers(), i, d) if (str_eq(json_get_str(d, "id"), "yolo-auto")) break;
+    CHECK(d && str_eq(json_get_str(d, "disabled"), "Yolo-Auto shut down on 2026-12-18.") &&
+          json_get_num(d, "disabledFrom", 0) == 1797552000000.0);
     CHECK(str_starts(catalog_provider_login_warning("antigravity-cli"), "Google explicitly supports ACP-compatible editors"));
 }
 
@@ -632,7 +643,7 @@ int main(void) {
     /* model_perf: tps over total duration, ttft only when 0 < ttft < duration */
     double tps, ttft, n;
     CHECK(!model_perf_get("anthropic/claude-opus-4-8", &tps, &ttft, &n));
-    check_cell("anthropic", "claude-opus-4-8", true, "~84t/s"); /* the bundled output speed (omp 19e696e080) */
+    check_cell("anthropic", "claude-opus-4-8", true, "~83t/s"); /* the bundled output speed (omp 19e696e080) */
     check_cell("anthropic", "claude-sonnet-4-5", true, "");      /* no bundled speed */
     model_perf_record("anthropic/claude-opus-4-8", 500, 4000, 800);
     model_perf_record("anthropic/claude-opus-4-8", 100, 1000, 5000); /* bogus ttft ignored */

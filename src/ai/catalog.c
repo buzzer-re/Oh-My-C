@@ -706,17 +706,33 @@ static bool unpaused(const char *provider) {
     return r;
 }
 
-/* providerPauseReason: why the auth rules turn `provider` off (`disabled "<reason>"`), else NULL. Listing it in
- * `auth.unpausedProviders` takes the id back (the end user's choice); omc has no extension-registered logins that
- * could. Borrowed. */
+static const json_t *auth_descriptor(const char *provider) {
+    json_t *d;
+    json_arr_foreach(catalog_auth_providers(), i, d) if (str_eq(json_get_str(d, "id"), provider)) return d;
+    return NULL;
+}
+
+/* providerDisabledReason (compat/auth.ts): why the auth rules turn `provider` off (`disabled "<reason>"`); a
+ * `from=` instant (`disabledFrom`, Unix ms) still ahead of now leaves it on. Borrowed. */
+const char *catalog_provider_disabled_reason(const char *provider) {
+    const json_t *d = provider ? auth_descriptor(provider) : NULL;
+    const char *r = json_get_str(d, "disabled");
+    if (!r || !*r) return NULL;
+    if (json_get_num(d, "disabledFrom", -1) > (double)now_ms()) return NULL;
+    return r;
+}
+
+/* providerListedFrom: when login pickers start offering `provider` (`listed-from "<instant>"`, Unix ms), else -1 */
+int64_t catalog_provider_listed_from(const char *provider) {
+    return (int64_t)json_get_num(provider ? auth_descriptor(provider) : NULL, "listedFrom", -1);
+}
+
+/* providerPauseReason: the disabled reason, unless `auth.unpausedProviders` lists the id (the end user's choice);
+ * omc has no extension-registered logins that could take it back. A scheduled pause takes effect in running
+ * sessions too: every read checks the clock. Borrowed. */
 const char *catalog_provider_pause_reason(const char *provider) {
     if (!provider || unpaused(provider)) return NULL;
-    json_t *d;
-    json_arr_foreach(catalog_auth_providers(), i, d) if (str_eq(json_get_str(d, "id"), provider)) {
-        const char *r = json_get_str(d, "disabled");
-        return r && *r ? r : NULL;
-    }
-    return NULL;
+    return catalog_provider_disabled_reason(provider);
 }
 
 const char *catalog_provider_login_warning(const char *provider) {

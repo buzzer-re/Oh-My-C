@@ -47,8 +47,8 @@ static void test_catalog_new_providers(void) {
         const char *want;
     } cases[] = {
         {"modular", "MiniMaxAI/MiniMax-M3.1-Flash", EFFORT_HIGH, "{\"reasoning\":{\"effort\":\"high\"}}"},
-        {"modular", "minimax/minimax-m3", EFFORT_HIGH, "{\"reasoning\":{\"enabled\":true}}"},
-        {"modular", "minimax/minimax-m3", EFFORT_OFF, "{\"reasoning\":{\"enabled\":false}}"},
+        {"modular", "deepseek/deepseek-v4.1-flash-1017", EFFORT_HIGH, "{\"reasoning\":{\"effort\":\"high\"}}"},
+        {"modular", "deepseek/deepseek-v4.1-flash-1017", EFFORT_OFF, "{\"reasoning\":{\"enabled\":false}}"},
         {"modular", "google/gemma-4-31b-it", EFFORT_HIGH, "{\"reasoning\":{\"enabled\":true}}"},
         {"modular", "google/gemma-4-31b-it", EFFORT_OFF, "{\"reasoning\":{\"enabled\":false}}"},
         {"scaleway", "glm-5.3", EFFORT_HIGH, "{\"reasoning_effort\":\"high\"}"},
@@ -63,6 +63,8 @@ static void test_catalog_new_providers(void) {
         free(got);
     }
     CHECK(str_eq(json_get_str(catalog_provider_info("modular"), "defaultModel"), "google/gemma-4-31b-it"));
+    /* omp 44fee63412: Modular's retired ids left the bundle */
+    CHECK(!catalog_find("modular", "minimax/minimax-m3") && !catalog_find("modular", "deepseek/deepseek-v4.1-flash"));
     CHECK(str_eq(json_get_str(catalog_provider_info("scaleway"), "defaultModel"), "glm-5.3"));
     setenv("SCW_API_KEY", "legacy-key", 1); /* the legacy env name still resolves */
     char *key = ai_env_api_key("scaleway");

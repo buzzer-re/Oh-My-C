@@ -73,6 +73,8 @@ json_t *catalog_auth_providers(void);                  /* borrowed array of OAut
 /* auth rule `disabled "<reason>"` (providerPauseReason): the provider offers no login and nothing may call it;
  * stored logins stay on disk. The reason is borrowed; the error ("<provider> is turned off: <reason>") owned. */
 const char *catalog_provider_pause_reason(const char *provider);
+const char *catalog_provider_disabled_reason(const char *provider);
+int64_t catalog_provider_listed_from(const char *provider);
 char *catalog_provider_disabled_error(const char *provider);
 /* setUnpausedProviders: paused ids (a json string array) that ignore their `disabled` rule; replaces the list */
 void catalog_set_unpaused_providers(const json_t *ids);

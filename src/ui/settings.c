@@ -98,19 +98,19 @@ static const char *omc_description(const char *path, const char *desc) {
     return desc;
 }
 
-/* PAUSED_PROVIDER_CHOICES (model-settings.ts): the providers the auth rules pause, offered as a membership picker
+/* PAUSED_PROVIDER_CHOICES (model-settings.ts): the providers the auth rules pause as of startup, offered as a membership picker
  * (UiArray options) that writes the global layer, hidden while a project layer supplies the list */
 static void paused_provider_choices(sdef_t *d) {
     d->type = "multiselect";
     d->condition = "unpausedProvidersNotProject";
     json_t *a;
     size_t n = 0;
-    json_arr_foreach(catalog_auth_providers(), i, a) if (json_get_str(a, "disabled")) n++;
+    json_arr_foreach(catalog_auth_providers(), i, a) if (catalog_provider_disabled_reason(json_get_str(a, "id"))) n++;
     if (!n || d->nopt) return;
     free(d->opts);
     d->opts = xcalloc(n + 1, sizeof *d->opts);
     json_arr_foreach(catalog_auth_providers(), i, a) {
-        const char *reason = json_get_str(a, "disabled"), *id = json_get_str(a, "id"), *name = json_get_str(a, "name");
+        const char *id = json_get_str(a, "id"), *reason = catalog_provider_disabled_reason(id), *name = json_get_str(a, "name");
         if (!reason || !id) continue;
         d->opts[d->nopt++] = (sopt_t){xstrdup(id), xstrdup(name ? name : id), xstrdup(reason)};
     }

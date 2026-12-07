@@ -133,8 +133,19 @@ static json_t *descriptor(const char *provider) {
 
 json_t *auth_oauth_providers(void) { return catalog_auth_providers(); }
 
+/* isLoginListed: a built-in login whose `listed-from` instant is still ahead stays out of the pickers unless a login
+ * for it is stored; `/login <id>` still reaches it */
 bool auth_login_listed(const json_t *d) {
-    return json_get_obj(d, "login") && !catalog_provider_pause_reason(json_get_str(d, "id"));
+    const char *id = json_get_str(d, "id");
+    if (!json_get_obj(d, "login") || catalog_provider_pause_reason(id)) return false;
+    int64_t from = catalog_provider_listed_from(id);
+    if (from < 0 || from <= now_ms()) return true;
+    const char *store = json_get_str(d, "storeAs");
+    pthread_mutex_lock(&g_mu);
+    load();
+    bool held = json_get_obj(g_store, store ? store : id) != NULL;
+    pthread_mutex_unlock(&g_mu);
+    return held;
 }
 
 char *auth_login_name(const json_t *d) {
