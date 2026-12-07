@@ -1,6 +1,6 @@
 /* sessions.c - /resume session selector (port of omp overlays/session-selector.ts, styles/pickers/sessions.ts):
  * fullscreen "Resume Session (current folder)" panel with a search field, compact session rows (title, badges, age
- * and size trailing; a search passage under it; project headings in the all-projects scope), pinned
+ * and size trailing; a detail line under it: the session's folder across projects, then any search passage), pinned
  * sessions first (📌, <agent>/session-pins.json, Alt+K / Alt+Shift+K), Delete/Backspace-on-empty
  * deletes after a "Delete session?" confirmation, F2 renames in a "Rename Session" panel, Tab
  * toggles all projects, Enter resumes, Esc cancels. */
@@ -42,11 +42,8 @@ typedef struct {
     strvec_t deleted;  /* paths deleted here: a listing scanned before the delete must not bring them back */
     json_t *renamed;   /* path -> title renamed here: a listing scanned before the rename must not revert them */
     long scroll_start; /* window start kept across renders (edge-triggered scrolling); -1 = seed centered */
-    char *scroll_key;  /* the list the kept window start belongs to (title, query, grouping) */
-    int first_group;   /* the heading kept in view above the window start */
+    char *scroll_key;  /* the list the kept window start belongs to (title, query) */
     strvec_t tokens;   /* the query's search tokens (lowercased, whitespace-split) */
-    char **headings;   /* per `vis` entry: the project heading drawn above it (all projects), NULL = none */
-    size_t nheadings;
 } sess_view_t;
 
 static sess_view_t *g_sess_view; /* the open picker; a full scan finishing after it closed finds no view */
@@ -221,13 +218,6 @@ static char *format_bytes(int64_t n) {
     return xasprintf("%.1fGB", n / (1024.0 * 1024 * 1024));
 }
 
-static void headings_free(sess_view_t *v) {
-    for (size_t i = 0; i < v->nheadings; i++) free(v->headings[i]);
-    free(v->headings);
-    v->headings = NULL;
-    v->nheadings = 0;
-}
-
 static char *lower_dup(const char *t) {
     char *l = xstrdup(t ? t : "");
     for (char *p = l; *p; p++) *p = (char)tolower((unsigned char)*p);
@@ -247,12 +237,10 @@ static int cmp_recency(const void *a, const void *b) {
 }
 
 /* SessionSearch (omp 96c2c95b6c): literal token matches over the session's text in three recency tiers (exact title,
- * title, other text), then fuzzy matches of the rest; pinned sessions first; in the all-projects scope the list
- * nests under project headings, ordered by each project's first hit (projectSections). omc's rows carry no full
- * message text or prompt-history excerpts, so the text is the id, title, cwd, first message and path. */
+ * title, other text), then fuzzy matches of the rest; pinned sessions first. omc's rows carry no full message text or
+ * prompt-history excerpts, so the text is the id, title, cwd, first message and path. */
 static void sess_refilter(sess_view_t *v) {
     v->vis.n = 0;
-    headings_free(v);
     strvec_free(&v->tokens);
     char *lq = lower_dup(v->query);
     for (char *w = strtok(lq, " \t\r\n"); w; w = strtok(NULL, " \t\r\n")) strvec_push(&v->tokens, w);
@@ -324,33 +312,6 @@ static void sess_refilter(sess_view_t *v) {
         for (size_t i = 0; i < ranked.n; i++)
             if (is_pinned(v, v->all.v[ranked.v[i]].id) == (pass == 0)) vec_push(&v->vis, ranked.v[i]);
     vec_free(&ranked);
-    if (v->all_projects && v->vis.n) { /* projectSections: projects in order of their first hit */
-        size_t vn = v->vis.n;
-        size_t *order = xmalloc(vn * sizeof *order);
-        bool *used = xcalloc(vn, sizeof *used);
-        v->headings = xcalloc(vn, sizeof *v->headings);
-        v->nheadings = vn;
-        size_t k = 0;
-        for (size_t i = 0; i < vn; i++) {
-            if (used[i]) continue;
-            const session_info_t *e = &v->all.v[v->vis.v[i]];
-            char *folder = e->cwd && *e->cwd ? xstrdup(e->cwd) : path_dirname(e->path ? e->path : "");
-            v->headings[k] = path_display(folder, NULL);
-            for (size_t j = i; j < vn; j++) {
-                if (used[j]) continue;
-                const session_info_t *f = &v->all.v[v->vis.v[j]];
-                char *fo = f->cwd && *f->cwd ? xstrdup(f->cwd) : path_dirname(f->path ? f->path : "");
-                if (!strcmp(fo, folder)) {
-                    used[j] = true;
-                    order[k++] = v->vis.v[j];
-                }
-                free(fo);
-            }
-            free(folder);
-        }
-        memcpy(v->vis.v, order, vn * sizeof *order);
-        free(order), free(used);
-    }
     v->sel = 0;
 }
 
@@ -447,7 +408,6 @@ static void *sess_scan_main(void *p) {
 static void sess_load(sess_view_t *v) {
     char *dir = v->all_projects ? NULL : session_dir_for_cwd(v->u->app->cwd);
     v->scroll_start = -1;
-    v->first_group = -1;
     v->gen = ++g_sess_gen;
     session_list_t titled;
     memset(&titled, 0, sizeof titled);
@@ -637,18 +597,29 @@ static void srow_free(srow_t *r) {
     vec_free(&r->detail_hits);
 }
 
+/* describe: across projects the detail names the session's folder (its recorded cwd, else the folder holding a legacy
+ * transcript), then ` · ` and the matching passage, its hits moved along */
 static void srow_make(const sess_view_t *v, size_t i, srow_t *r) {
     memset(r, 0, sizeof *r);
     const session_info_t *s = &v->all.v[v->vis.v[i]];
     r->label = session_label(s);
     token_hits(r->label, &v->tokens, &r->title_hits);
     r->detail = passage_for(v, s, r->label, &r->detail_hits);
+    if (!v->all_projects) return;
+    char *raw = s->cwd && *s->cwd ? xstrdup(s->cwd) : path_dirname(s->path ? s->path : ""), *folder = path_display(raw, NULL);
+    free(raw);
+    if (r->detail) {
+        char *d = xasprintf("%s \xc2\xb7 %s", folder, r->detail);
+        int shift = (int)strlen(d) - (int)strlen(r->detail);
+        for (size_t k = 0; k < r->detail_hits.n; k++) r->detail_hits.v[k] += shift;
+        free(r->detail);
+        free(folder);
+        r->detail = d;
+    } else r->detail = folder;
 }
 
-static const char *heading_at(const sess_view_t *v, size_t i) { return i < v->nheadings ? v->headings[i] : NULL; }
-
-/* listRows of styles/pickers/sessions.ts (omp 96c2c95b6c): compact titles with a trailing age and size, an optional
- * search passage, and in the all-projects scope the rows nest under their folder headings */
+/* listRows of styles/pickers/sessions.ts (omp 96c2c95b6c): compact titles with a trailing age and size, and a detail
+ * line (the folder across projects, the search passage) */
 static void sess_list_lines(sess_view_t *v, int width, int budget, strvec_t *out) {
     /* after a delete omp's search Input loses the terminal cursor and paints its own cell */
     char *in = v->fake_cursor ? xasprintf("> %s\x1b[7m \x1b[27m", v->query ? v->query : "")
@@ -672,51 +643,31 @@ static void sess_list_lines(sess_view_t *v, int width, int budget, strvec_t *out
     }
     size_t n = v->vis.n;
     budget = MAX(1, budget);
-    bool groups = v->all_projects && budget >= 2;
-    bool details = budget >= (groups ? 3 : 2);
+    bool details = budget >= 2;
     srow_t *rows_cache = xcalloc(n, sizeof *rows_cache);
     bool *made = xcalloc(n, sizeof *made);
 #define AT(i) (made[i] ? &rows_cache[i] : (srow_make(v, (i), &rows_cache[i]), made[i] = true, &rows_cache[i]))
-#define HEIGHT(i) (1 + (details && AT(i)->detail ? 1 : 0) + (groups && heading_at(v, (i)) ? 1 : 0))
-#define STICKY(i) (groups && !heading_at(v, (i)) ? 1 : 0)
+#define HEIGHT(i) (1 + (details && AT(i)->detail ? 1 : 0))
     /* sessionWindow: whole sessions around the selection; a fresh list centres it, later the window moves only as far
      * as the selection needs */
-    char *key = xasprintf("%d\x1f%s\x1f%d", v->all_projects, v->query ? v->query : "", groups);
+    char *key = xasprintf("%d\x1f%s", v->all_projects, v->query ? v->query : "");
     bool keep = v->scroll_key && !strcmp(v->scroll_key, key) && v->scroll_start >= 0;
     size_t sel = v->sel, start = sel, end = sel + 1;
     int used = HEIGHT(sel);
     size_t stop = keep ? MIN((size_t)v->scroll_start, sel) : 0;
-    int limit = keep ? budget : (budget + used + STICKY(start)) / 2;
-    while (start > stop && used + HEIGHT(start - 1) + STICKY(start - 1) <= limit) used += HEIGHT(start - 1), start--;
-    while (end < n && used + HEIGHT(end) + STICKY(start) <= budget) used += HEIGHT(end), end++;
-    while (start > 0 && used + HEIGHT(start - 1) + STICKY(start - 1) <= budget) used += HEIGHT(start - 1), start--;
-    /* keep the project name in view when its first sessions scroll off */
-    size_t first_group = start;
-    if (groups)
-        while (first_group > 0 && !heading_at(v, first_group)) {
-            if (keep && v->first_group >= 0 && first_group >= (size_t)v->first_group && first_group <= (size_t)v->scroll_start) {
-                first_group = (size_t)v->first_group;
-                break;
-            }
-            first_group--;
-        }
+    int limit = keep ? budget : (budget + used) / 2;
+    while (start > stop && used + HEIGHT(start - 1) <= limit) used += HEIGHT(start - 1), start--;
+    while (end < n && used + HEIGHT(end) <= budget) used += HEIGHT(end), end++;
+    while (start > 0 && used + HEIGHT(start - 1) <= budget) used += HEIGHT(start - 1), start--;
     v->scroll_start = (long)start;
-    v->first_group = (int)first_group;
     free(v->scroll_key);
     v->scroll_key = key;
     bool overflow = start > 0 || end < n;
     int rw = MAX(0, width - (overflow ? 1 : 0));
-    const char *indent = groups ? "  " : "";
-    int gutter = (int)strlen(indent) + 2;
+    int gutter = 2;
     const char *cur_path = v->u->app->session ? v->u->app->session->file : NULL;
     strvec_t rows = {0};
     for (size_t i = start; i < end; i++) {
-        const char *group = groups ? heading_at(v, i == start ? first_group : i) : NULL;
-        if (group) {
-            char *g = tui_truncate_to_width(group, rw, "\xe2\x80\xa6"), *gm = S(TUI_TC_MUTED, g), *gb = tui_bold(gm);
-            strvec_push_own(&rows, gb);
-            free(g), free(gm);
-        }
         const session_info_t *s = &v->all.v[v->vis.v[i]];
         srow_t *r = AT(i);
         char *cursym = xasprintf("%s ", tui_sym("nav.cursor"));
@@ -761,7 +712,7 @@ static void sess_list_lines(sess_view_t *v, int width, int budget, strvec_t *out
         int main_w = rw - (facts ? tui_visible_width(trail) + 1 : 0);
         int title_w = MAX(4, main_w - gutter - tui_visible_width(pin) - tui_visible_width(sb_cstr(&badges)));
         char *tm = mark(r->label, title_w, &r->title_hits, 0), *title = tui_bold(tm);
-        char *main_row = xasprintf("%s%s%s%s%s", indent, lead, pin, title, sb_cstr(&badges));
+        char *main_row = xasprintf("%s%s%s%s", lead, pin, title, sb_cstr(&badges));
         if (facts) {
             char *tr = tui_truncate_to_width(main_row, main_w, ""), *pad = tui_pad_to_width(tr, main_w), *dt = S(TUI_TC_DIM, trail);
             strvec_push_own(&rows, xasprintf("%s %s", pad, dt));
@@ -769,7 +720,7 @@ static void sess_list_lines(sess_view_t *v, int width, int budget, strvec_t *out
         } else strvec_push_own(&rows, tui_truncate_to_width(main_row, rw, "\xe2\x80\xa6"));
         if (details && r->detail) {
             char *d = mark(r->detail, rw - gutter, &r->detail_hits, TUI_TC_DIM);
-            strvec_push_own(&rows, xasprintf("%s  %s", indent, d));
+            strvec_push_own(&rows, xasprintf("  %s", d));
             free(d);
         }
         free(tm), free(title), free(main_row), free(meta), free(bytes), free(lead), free(pin);
@@ -780,7 +731,6 @@ static void sess_list_lines(sess_view_t *v, int width, int budget, strvec_t *out
     free(rows_cache), free(made);
 #undef AT
 #undef HEIGHT
-#undef STICKY
     if (!overflow) {
         for (size_t r = 0; r < rows.n; r++) strvec_push(out, rows.v[r]);
         strvec_free(&rows);
@@ -1143,7 +1093,6 @@ static void sess_destroy(tui_component_t *c) {
     free(v->error);
     vec_free(&v->vis);
     free(v->query);
-    headings_free(v);
     strvec_free(&v->tokens);
     free(v->scroll_key);
     free(v);
