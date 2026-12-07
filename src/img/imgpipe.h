@@ -12,7 +12,8 @@
 
 #define IMG_MAX_INPUT_BYTES (20u * 1024 * 1024) /* MAX_IMAGE_INPUT_BYTES */
 
-/* resizeImage options; zero fields take omp's defaults (1568x1568, min edge 200, 500 KiB, JPEG q80). */
+/* resizeImage options; zero fields take omp's defaults (1568x1568, min edge 200, 500 KiB, JPEG q80).
+ * min_dim -1 turns the lift floor off (omp minDimension: 0); INT_MAX / SIZE_MAX caps stand for Infinity. */
 typedef struct {
     int max_w, max_h;
     int min_dim;

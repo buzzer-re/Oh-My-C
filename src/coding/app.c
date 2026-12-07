@@ -4198,7 +4198,7 @@ void app_steer_attachments(app_t *a, const char *text, json_t *attachments) {
     json_free(attachments);
     json_t *content = json_arr();
     json_push(content, text_block(text));
-    json_t *norm = ai_normalize_images(images, a->model), *img;
+    json_t *norm = ai_normalize_images(images, a->model, !settings_bool("images.noAutoResize", false)), *img;
     json_arr_foreach(norm, i, img) json_push(content, json_clone(img));
     json_free(norm);
     json_free(images);
@@ -4221,7 +4221,7 @@ int app_prompt_ex(app_t *a, const char *text, json_t *images, json_t *notices) {
     json_push(content, text_block(text));
     add_mentions(a, text, content);
     /* normalizeModelContextImages: every attached image is resized / re-encoded for the active model */
-    json_t *norm = ai_normalize_images(images, a->model), *img;
+    json_t *norm = ai_normalize_images(images, a->model, !settings_bool("images.noAutoResize", false)), *img;
     json_arr_foreach(norm, i, img) json_push(content, json_clone(img));
     json_free(norm);
     json_free(images);
@@ -4385,7 +4385,7 @@ json_t *app_skill_message_ctx(app_t *a, const char *text, const char *context, j
     }
     json_t *content = json_arr();
     json_push(content, text_block(message));
-    json_t *norm = ai_normalize_images(images, a->model), *img;
+    json_t *norm = ai_normalize_images(images, a->model, !settings_bool("images.noAutoResize", false)), *img;
     json_arr_foreach(norm, i, img) json_push(content, json_clone(img));
     json_free(norm);
     json_free(images);

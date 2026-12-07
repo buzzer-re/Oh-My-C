@@ -205,7 +205,7 @@ int img_resize_image(const uint8_t *in, size_t n, const char *caller_mime, const
     int max_w = o->max_w > 0 ? o->max_w : DEFAULT_MAX_EDGE, max_h = o->max_h > 0 ? o->max_h : DEFAULT_MAX_EDGE;
     size_t max_bytes = o->max_bytes ? o->max_bytes : DEFAULT_MAX_BYTES;
     int quality = o->jpeg_quality > 0 ? o->jpeg_quality : DEFAULT_JPEG_QUALITY;
-    int min_dim = MIN(o->min_dim > 0 ? o->min_dim : DEFAULT_MIN_DIMENSION, MIN(max_w, max_h));
+    int min_dim = MIN(o->min_dim > 0 ? o->min_dim : o->min_dim < 0 ? 0 : DEFAULT_MIN_DIMENSION, MIN(max_w, max_h));
 
     img_meta_t meta;
     img_t src = {0};

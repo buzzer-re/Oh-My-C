@@ -209,7 +209,6 @@ lsp.localBinaries	inert	stream b (omp v19.4.8): not wired yet
 lsp.workspaceDiagnostics	inert	stream b (omp v19.4.8): not wired yet
 mcp.allowedServers	inert	stream f (omp v19.4.8): not wired yet
 mcp.acpServers	inert	stream f (omp v19.4.8): not wired yet
-images.noAutoResize	inert	stream f (omp v19.4.8): replaces images.autoResize, not wired yet
 tui.titlePrefix	inert	stream c (omp v19.4.8): not wired yet
 input.confirmExit	inert	stream e (omp v19.4.8): not wired yet
 input.confirmClear	inert	stream e (omp v19.4.8): not wired yet
@@ -226,7 +225,6 @@ tools.approvalKeys	inert	stream b (omp v19.4.8): not wired yet
 toolInterceptor.*	inert	stream b (omp v19.4.8): not wired yet
 launch.ownerNotifications	inert	stream e (omp v19.4.8): not wired yet (or oos if omc has no launch services)
 exa.searchMode	inert	stream b (omp v19.4.8): not wired yet
-images.autoResize	omc-only	removed in omp v19.4.8 (images.noAutoResize); stream f migrates the reader
 # ---------- omc-only keys (read by omc, absent from omp's registry; parity says omp has no such switch) ----------
 startup.quietWarnings	omc-only	/quiet: startup warnings and status lines off, banner stays (omp's startup.quiet also drops the banner)
 compaction.strategy	omc-only	legacy omp key; omp migrates it into compaction.methodOrder at load and deletes it

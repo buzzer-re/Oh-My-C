@@ -351,7 +351,7 @@ static char *resolve_file_arg(const char *arg) {
 
 /* processFileArguments; exits 1 on a missing file like omp */
 static int process_file_args(const strvec_t *files, sb_t *text, json_t **images) {
-    bool auto_resize = settings_bool("images.autoResize", true);
+    bool auto_resize = !settings_bool("images.noAutoResize", false);
     for (size_t i = 0; i < files->n; i++) {
         char *abs = resolve_file_arg(files->v[i]);
         struct stat st;

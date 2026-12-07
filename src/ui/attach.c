@@ -3,7 +3,7 @@
  * prompt/attachment-chips.ts band).
  *
  * A pasted / dropped image path, an empty bracketed paste or ctrl+v with an image on the clipboard
- * becomes a pending attachment: the image is normalized for the model (images.autoResize), the buffer gets
+ * becomes a pending attachment: the image is normalized for the model (images.noAutoResize off), the buffer gets
  * an atomic `📷 #N` chip that expands to `[Image #N, WxH]` on submit, and a card per referenced chip is
  * drawn above the composer. On submit unreferenced attachments are dropped and the rest renumbered in
  * order (compactImageMarkers); the source path of each reaches the model as a hidden image-attachment
@@ -237,7 +237,7 @@ static void insert_pending(ui_t *u, const char *b64, const char *mime, const cha
     tui_request_render(u->tui);
 }
 
-/* #normalizePastedImage + insert: images.autoResize re-encodes for the model (no model-specific policy) */
+/* #normalizePastedImage + insert: unless images.noAutoResize, re-encodes for the model (no model-specific policy) */
 static bool attach_bytes(ui_t *u, const uint8_t *bytes, size_t n, const char *source, const char *unsupported) {
     img_meta_t m;
     if (!img_sniff(bytes, n, &m)) {
@@ -246,7 +246,7 @@ static bool attach_bytes(ui_t *u, const uint8_t *bytes, size_t n, const char *so
     }
     char *b64 = NULL;
     const char *mime = img_fmt_mime(m.fmt);
-    if (settings_bool("images.autoResize", true)) {
+    if (!settings_bool("images.noAutoResize", false)) {
         img_resized_t r;
         if (img_resize_image(bytes, n, mime, NULL, &r, NULL) == 0) {
             b64 = base64_encode(r.buf, r.len);

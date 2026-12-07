@@ -2884,7 +2884,7 @@ static void handle_steering(acp_t *a, const json_t *id, const json_t *params) {
         char *x = app_expand_templates(s->app, text);
         json_t *content = json_arr(), *img;
         json_push(content, text_block(x));
-        json_t *norm = ai_normalize_images(images, s->app->model);
+        json_t *norm = ai_normalize_images(images, s->app->model, !settings_bool("images.noAutoResize", false));
         json_arr_foreach(norm, i, img) json_push(content, json_clone(img));
         json_free(norm);
         free(x);

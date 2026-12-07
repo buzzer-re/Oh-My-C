@@ -27,10 +27,10 @@ int64_t ai_inline_image_byte_budget(const ai_model_t *m);  /* -1 none */
 int64_t ai_request_body_byte_limit(const ai_model_t *m);   /* -1 none */
 
 /* normalizeModelContextImages: each image block of `images` (array) resized/re-encoded for the model;
- * undecodable ones are kept. Returns an owned array (one slot per input image) or NULL when empty. */
-json_t *ai_normalize_images(const json_t *images, const ai_model_t *m);
-/* Normalize the image blocks inside a message's content array in place (normalizeAgentMessageImages). */
-void ai_normalize_message_images(json_t *message, const ai_model_t *m);
+ * undecodable ones are kept. `auto_resize` is the inverse of images.noAutoResize: off keeps every image at its
+ * size except WebP a model cannot decode, re-encoded uncapped. Returns an owned array (one slot per input
+ * image) or NULL when empty. */
+json_t *ai_normalize_images(const json_t *images, const ai_model_t *m, bool auto_resize);
 
 /* The provider-boundary chain sdk.ts runs before every request: count clamp, WebP rewrite for STB models,
  * undecodable-image replacement, byte-budget clamp. Edits `messages` (owned) in place; system/tools only

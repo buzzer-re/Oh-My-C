@@ -1973,7 +1973,7 @@ static int read_mcp(tool_env_t *env, tool_ctx_t *ctx, const char *path, tool_res
 
 /* Images are recognized by their magic bytes, never the extension (omp parseImageMetadata), and enter the
  * model context through the shared pipeline: size cap, full decode check, resize/re-encode for the model
- * (images.autoResize), "Read image file [mime] (displayed as ...)" note. Text-only models get metadata.
+ * (images.noAutoResize off), "Read image file [mime] (displayed as ...)" note. Text-only models get metadata.
  * Returns false when the file is not an image. */
 static bool read_image(tool_ctx_t *ctx, const char *abs, const char *display, int64_t size, tool_result_t *out) {
     size_t hn = 0;
@@ -2023,7 +2023,7 @@ static bool read_image(tool_ctx_t *ctx, const char *abs, const char *display, in
         free(data);
         return true;
     }
-    if (img_load_input((const uint8_t *)data, n, mime, abs, "Read image file", settings_bool("images.autoResize", true),
+    if (img_load_input((const uint8_t *)data, n, mime, abs, "Read image file", !settings_bool("images.noAutoResize", false),
                        ai_model_lacks_webp(qmodel ? qmodel : model) ? 1 : 0, &l, &err) < 0) {
         tool_result_error(out, "%s", err);
     } else if (qmodel) {
