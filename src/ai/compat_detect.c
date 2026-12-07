@@ -1247,7 +1247,7 @@ static bool anthropic_signing_proxy(const char *url) {
 
 static const char *const ANTHROPIC_DECLARED[] = {"bedrockMessagesApi", "maxImageDimension", "maxImagePayloadBytes", "thinkingLoopGuard",
                                                  "stripThinkingHistory", "fastMode", "additiveSessionHeader", "disabledThinking",
-                                                 "streamIdleTimeoutMs"};
+                                                 "streamIdleTimeoutMs", "supportsNoneToolChoice"};
 
 static json_t *anthropic_compat(const char *provider, const char *url, const model_identity_t *idn, bool spec_reasoning,
                                 const json_t *user, const axes_t *ax) {
@@ -1277,6 +1277,7 @@ static json_t *anthropic_compat(const char *provider, const char *url, const mod
     json_set_bool(c, "supportsTurnScopedSystem", false);
     json_set_bool(c, "supportsMidConversationToolChanges", false);
     json_set_bool(c, "supportsPerMessageEffort", false);
+    json_set_bool(c, "supportsThinkingDisplayUpdates", false);
     json_set_bool(c, "supportsThinkingBindingControls", false);
     json_set_bool(c, "supportsBetweenToolsThinking", false);
     json_set_bool(c, "supportsForcedToolChoice", !requires_thinking && !is_fam(idn, "fable") && !is_fam(idn, "mythos"));
@@ -1292,6 +1293,10 @@ static json_t *anthropic_compat(const char *provider, const char *url, const mod
     if (idle) json_set(c, "streamIdleTimeoutMs", json_clone(idle));
     apply_wire(c, ax->wire, "anthropic-messages");
     apply_overrides(c, user, ANTHROPIC_DECLARED, ARRAY_LEN(ANTHROPIC_DECLARED));
+    /* a signing endpoint declared in models.yml refuses unsigned thinking like a detected one, unless the same block
+     * sets the replay explicitly (omp 4847dee432) */
+    if (json_get_bool(user, "signingEndpoint", false) && !json_get(user, "replayUnsignedThinking"))
+        json_set_bool(c, "replayUnsignedThinking", false);
     return c;
 }
 

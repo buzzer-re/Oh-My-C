@@ -3,6 +3,8 @@
 #include "provider_transport.h"
 #include "leaked_thinking.h"
 #include "thinkprobe.h"
+#include "think_heal.h"
+#include "compat_detect.h"
 #include "coding/turn_recovery.h"
 
 #include <ctype.h>
@@ -1726,7 +1728,129 @@ static json_t *split_tool_calls(json_t *in) {
     return out;
 }
 
+/* compat_detect.c; weak so the provider unit tests link without it (a "claude" id then stands in for the class) */
+extern void model_identity_classify(const char *provider, const char *id, model_identity_t *out) __attribute__((weak));
+
+/* classifyModel(provider, id, {lenient: true}).class === "anthropic" */
+static bool anthropic_class(const char *provider, const char *id) {
+    if (!id) return false;
+    if (!model_identity_classify) return str_istr(id, "claude") != NULL;
+    model_identity_t idn;
+    model_identity_classify(provider ? provider : "", id, &idn);
+    return str_eq(idn.cls, "anthropic");
+}
+
+static bool unknown_class(const char *provider, const char *id) {
+    if (!model_identity_classify) return !str_istr(id, "claude");
+    model_identity_t idn;
+    model_identity_classify(provider ? provider : "", id ? id : "", &idn);
+    return str_eq(idn.cls, "unknown");
+}
+
+static bool blank_str(const char *s) {
+    for (; s && *s; s++)
+        if (!isspace((unsigned char)*s)) return false;
+    return true;
+}
+
+/* DIRECT_REPLAY_APIS[api] === false: agent-proxy wires whose unclassified selectors may serve Claude */
+static bool agent_proxy_api(const char *api) {
+    return str_eq(api, "cursor-agent") || str_eq(api, "factory-droid-agent") || str_eq(api, "gitlab-duo-agent") ||
+           str_eq(api, "devin-agent") || str_eq(api, "antigravity-acp");
+}
+
+static json_t *demoted_text_block(const ai_model_t *target, const char *th) {
+    char *txt;
+    if (str_istr(target->id, "claude")) txt = xstrdup(th);
+    else if (str_istr(target->id, "gemini")) txt = xasprintf("```thinking\n%s\n```", th);
+    else txt = xasprintf("<think>\n%s\n</think>", th);
+    json_t *tb = json_obj();
+    json_set_str(tb, "type", "text");
+    json_set_str(tb, "text", txt);
+    json_set_bool(tb, AI_DEMOTED_THINKING_KEY, true); /* kDemotedThinking: never on the wire */
+    free(txt);
+    return tb;
+}
+
+typedef struct {
+    sb_t visible, thinking;
+    bool visible_seen, in_span, quoted; /* quoted: a span opened after visible text */
+    json_t *blocks;
+    const ai_model_t *target;
+} inband_split_t;
+
+static void inband_push_visible(inband_split_t *st) {
+    bool blank = true;
+    for (size_t i = 0; i < st->visible.len; i++) blank &= isspace((unsigned char)st->visible.s[i]) != 0;
+    if (!blank) {
+        json_t *t = json_obj();
+        json_set_str(t, "type", "text");
+        json_set(t, "text", json_strn(st->visible.s, st->visible.len));
+        json_push(st->blocks, t);
+    }
+    sb_clear(&st->visible);
+}
+
+static void inband_end_span(inband_split_t *st) {
+    if (!st->in_span) return;
+    st->in_span = false;
+    bool blank = true;
+    for (size_t i = 0; i < st->thinking.len; i++) blank &= isspace((unsigned char)st->thinking.s[i]) != 0;
+    if (!blank) json_push(st->blocks, demoted_text_block(st->target, sb_cstr(&st->thinking)));
+    sb_clear(&st->thinking);
+}
+
+static void inband_emit(void *ud, int kind, const char *s, size_t n) {
+    inband_split_t *st = ud;
+    if (kind == THINK_HEAL_THINKING) {
+        if (!st->in_span) {
+            if (st->visible_seen) st->quoted = true; /* only the leading run of spans is reasoning */
+            inband_push_visible(st);
+            st->in_span = true;
+        }
+        sb_appendn(&st->thinking, s, n);
+    } else if (kind == THINK_HEAL_TEXT) {
+        inband_end_span(st);
+        for (size_t i = 0; i < n; i++) st->visible_seen |= !isspace((unsigned char)s[i]);
+        sb_appendn(&st->visible, s, n);
+    }
+}
+
+/* splitInbandThinking: reasoning another model wrote into its visible text (`<think>...</think>` or another idiom the
+ * healer reads) split into demoted-thinking blocks, so a Claude target counts and omits it like other foreign
+ * reasoning. Only a leading run of closed spans splits; NULL leaves the block as written. Owned. */
+static json_t *split_inband_thinking(const char *text, const ai_model_t *target) {
+    const char *p = text;
+    while (*p && isspace((unsigned char)*p)) p++;
+    if (*p != '<' && *p != '`') return NULL;
+    think_heal_t h;
+    think_heal_init(&h);
+    inband_split_t st = {.visible = SB_INIT, .thinking = SB_INIT, .blocks = json_arr(), .target = target};
+    think_heal_feed(&h, text, strlen(text), inband_emit, &st);
+    bool open = h.close_tag != NULL && !h.fenced; /* an unclosed ```thinking fence runs to the end of the block */
+    think_heal_flush(&h, inband_emit, &st);
+    bool split = st.in_span || json_len(st.blocks) > 0 || st.thinking.len > 0;
+    inband_end_span(&st);
+    bool any_thinking = false;
+    json_t *b;
+    json_arr_foreach(st.blocks, i, b) any_thinking |= json_get_bool(b, AI_DEMOTED_THINKING_KEY, false);
+    json_t *out = NULL;
+    if (split && any_thinking && !open && !st.quoted) {
+        inband_push_visible(&st);
+        out = st.blocks;
+        st.blocks = NULL;
+    }
+    json_free(st.blocks);
+    sb_free(&st.visible);
+    sb_free(&st.thinking);
+    think_heal_free(&h);
+    return out;
+}
+
 json_t *ai_transform_messages(const json_t *messages, const ai_model_t *target) {
+    /* Claude reads another model's reasoning only as demoted text, which the omitDemotedReasoning retry can leave out */
+    bool splits_inband = target && anthropic_class("", target->id);
+    bool claude_target = target && anthropic_class(target->provider, target->id);
     json_t *out = json_arr();
     json_t *msg;
     /* pending tool calls awaiting results: ids */
@@ -1782,18 +1906,28 @@ json_t *ai_transform_messages(const json_t *messages, const ai_model_t *target) 
                         json_push(nc, json_clone(blk));
                     } else {
                         const char *th = json_get_str(blk, "thinking");
-                        if (!str_empty(th) && target) {
-                            /* foreign thinking: demote to text in the target model's thinking dialect */
-                            char *txt;
-                            if (str_istr(target->id, "claude")) txt = xstrdup(th);
-                            else if (str_istr(target->id, "gemini")) txt = xasprintf("```thinking\n%s\n```", th);
-                            else txt = xasprintf("<think>\n%s\n</think>", th);
-                            json_t *tb = json_obj();
-                            json_set_str(tb, "type", "text");
-                            json_set_str(tb, "text", txt);
-                            json_set_bool(tb, AI_DEMOTED_THINKING_KEY, true); /* kDemotedThinking: never on the wire */
-                            json_push(nc, tb);
-                            free(txt);
+                        if (!blank_str(th) && target) {
+                            /* Claude's reasoning from a non-Anthropic wire (cursor-agent, Bedrock Converse) carries no
+                             * signature a Claude target can verify, and demoting Claude's own trace risks
+                             * reasoning_extraction refusals: it is dropped, as is an unclassified agent-proxy
+                             * selector's unsigned reasoning; user-addressed narration stays as plain text */
+                            const char *src_provider = json_get_str(msg, "provider");
+                            const char *src_model = json_get_str(msg, "upstreamModel") ? json_get_str(msg, "upstreamModel")
+                                                                                         : json_get_str(msg, "model");
+                            bool proxy_unsigned = agent_proxy_api(json_get_str(msg, "api")) &&
+                                                  unknown_class(src_provider, src_model) &&
+                                                  blank_str(json_get_str(blk, "thinkingSignature"));
+                            if (claude_target && (anthropic_class(src_provider, src_model) || proxy_unsigned)) {
+                                if (json_get_bool(blk, "narration", false)) {
+                                    json_t *tb = json_obj();
+                                    json_set_str(tb, "type", "text");
+                                    json_set_str(tb, "text", th);
+                                    json_push(nc, tb);
+                                }
+                            } else {
+                                /* foreign thinking: demote to text in the target model's thinking dialect */
+                                json_push(nc, demoted_text_block(target, th));
+                            }
                         }
                     }
                 } else if (str_eq(t, "redactedThinking")) {
@@ -1805,6 +1939,14 @@ json_t *ai_transform_messages(const json_t *messages, const ai_model_t *target) 
                     strvec_push(&pending_ids, json_get_str(blk, "id") ? json_get_str(blk, "id") : "");
                     strvec_push(&pending_names, json_get_str(blk, "name") ? json_get_str(blk, "name") : "");
                 } else if (str_eq(t, "text")) {
+                    json_t *split = !same && splits_inband ? split_inband_thinking(json_get_str(blk, "text") ? json_get_str(blk, "text") : "", target)
+                                                           : NULL;
+                    if (split) {
+                        json_t *sb;
+                        json_arr_foreach(split, k, sb) json_push(nc, json_clone(sb));
+                        json_free(split);
+                        continue;
+                    }
                     json_t *tb = json_clone(blk);
                     if (!same) json_del(tb, "textSignature");
                     json_push(nc, tb);

@@ -1485,6 +1485,43 @@ static void test_anthropic_empty_request(void) {
     json_free(raw);
 }
 
+/* omp d395e4b185 / 4847dee432: another model's leading `<think>` text reaches a Claude target as demoted reasoning, and
+ * Claude's unsigned reasoning from a non-Anthropic wire is dropped (narration stays as text) */
+static void test_claude_foreign_reasoning(void) {
+    ai_model_t claude = {.id = "claude-sonnet-4-6", .provider = "anthropic", .api = "anthropic-messages", .input_image = true};
+    json_t *msgs = json_parse_str(
+        "[{\"role\":\"user\",\"content\":\"q\"},"
+        "{\"role\":\"assistant\",\"provider\":\"openai-codex\",\"api\":\"openai-codex-responses\",\"model\":\"gpt-6.2\",\"stopReason\":\"stop\","
+        "\"content\":[{\"type\":\"text\",\"text\":\"<think>plan it</think>The answer.\"}]},"
+        "{\"role\":\"user\",\"content\":\"q2\"},"
+        "{\"role\":\"assistant\",\"provider\":\"cursor\",\"api\":\"cursor-agent\",\"model\":\"claude-opus-4-8\",\"stopReason\":\"stop\","
+        "\"content\":[{\"type\":\"thinking\",\"thinking\":\"hidden trace\"},{\"type\":\"thinking\",\"thinking\":\"Told you\",\"narration\":true},"
+        "{\"type\":\"text\",\"text\":\"ok\"}]},"
+        "{\"role\":\"user\",\"content\":\"q3\"},"
+        "{\"role\":\"assistant\",\"provider\":\"openai-codex\",\"api\":\"openai-codex-responses\",\"model\":\"gpt-6.2\",\"stopReason\":\"stop\","
+        "\"content\":[{\"type\":\"text\",\"text\":\"Quote: <think>x</think> stays\"}]}]");
+    json_t *out = ai_transform_messages(msgs, &claude);
+    json_t *a1 = json_get(json_at(out, 1), "content");
+    CHECK(json_len(a1) == 2);
+    CHECK_STR(json_get_str(json_at(a1, 0), "text"), "plan it");
+    CHECK(json_get_bool(json_at(a1, 0), AI_DEMOTED_THINKING_KEY, false));
+    CHECK_STR(json_get_str(json_at(a1, 1), "text"), "The answer.");
+    json_t *a2 = json_get(json_at(out, 3), "content");
+    CHECK(json_len(a2) == 2);
+    CHECK_STR(json_get_str(json_at(a2, 0), "text"), "Told you");
+    CHECK(!json_get_bool(json_at(a2, 0), AI_DEMOTED_THINKING_KEY, false));
+    json_t *a3 = json_get(json_at(out, 5), "content");
+    CHECK(json_len(a3) == 1 && str_eq(json_get_str(json_at(a3, 0), "text"), "Quote: <think>x</think> stays"));
+    json_free(out);
+    /* a non-Claude target keeps demoting Claude's cross-wire reasoning */
+    ai_model_t gpt = {.id = "gpt-6.2", .provider = "openai", .api = "openai-responses", .input_image = true};
+    out = ai_transform_messages(msgs, &gpt);
+    a2 = json_get(json_at(out, 3), "content");
+    CHECK(json_len(a2) == 3 && json_get_bool(json_at(a2, 0), AI_DEMOTED_THINKING_KEY, false));
+    json_free(out);
+    json_free(msgs);
+}
+
 int main(void) {
     /* isolate the OAuth install-id file */
     const char *tmp = getenv("TMPDIR");
@@ -1498,6 +1535,7 @@ int main(void) {
     test_connection_lost_message();
     test_http_upload_progress();
     test_anthropic_omit_demoted();
+    test_claude_foreign_reasoning();
     test_anthropic_empty_request();
     test_anthropic_request_id();
     test_anthropic_compaction_gate();
