@@ -362,6 +362,12 @@ check "spill full width" "1:1$(printf 'x%.0s' $(seq 1000))"$'\n'  python3 -I -c 
 check "spill shared budget" $'x\n[Range 1-60 stopped before line 52 at the 50.0KB read budget. Use local://0.log:52-60,100-110 to continue]'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
 "$B" --model mock/mock-1 --session-dir "$T/sink2" -c -p "read:local://0.log:1-1,201-201" >/dev/null 2>&1 </dev/null
 check "spill huge line" '[Line 201 is 58.6KB, exceeds the 50.0KB read budget. Use local://0.log:raw:201-201 to read it byte-capped]'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
+# a raw read whose every range is past the end of a non-empty file explains it in the body (omp 40aac1efa7); raw
+# line numbers count the returned lines, not the kept terminator (omp a3832643aa)
+printf 'line %s\n' 1 2 3 4 5 6 7 8 9 10 > ten.txt
+check "read raw past eof"  'Tool said: Line 20 is beyond end of file (10 lines total). Use :1 to read from the start, or :10 to read the last line.'  "$B" --model mock/mock-1 -p 'call:read:{"path":"ten.txt:raw:20-30"}'
+check "read raw ranges past eof" $'Tool said: [Range 20-30 is beyond end of file (10 lines total); skipped]\n[Range 40-41 is beyond end of file (10 lines total); skipped]'  "$B" --model mock/mock-1 -p 'call:read:{"path":"ten.txt:raw:20-30,40-41"}'
+check "read raw line numbers" '"lineNumbers":[5,6,7,8,9]'  bash -c '"$0" --model mock/mock-1 --mode json -p "$1" | grep -o "\"lineNumbers\":\[[0-9,]*\]"' "$B" 'seq:[["write",{"path":"local://ten.md","content":"l1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\nl9\nl10\n"}],["read",{"path":"local://ten.md:raw:5-9"}]]'
 "$B" --model mock/mock-1 --session-dir "$T/sink" -c -p "read:local://0.log:40000" >/dev/null 2>&1 </dev/null
 check "spill eof"      'Line 40000 is beyond end of file (30000 lines total). Use local://0.log:1 to read from the start, or local://0.log:30000 to read the last line.'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
 "$B" --model mock/mock-1 --session-dir "$T/sink" -c -p "read:local://99.log" >/dev/null 2>&1 </dev/null

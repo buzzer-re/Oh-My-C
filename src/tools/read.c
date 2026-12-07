@@ -63,6 +63,7 @@ typedef struct {
     bool unlimited;
     /* buildInMemoryTextResult's details (rowPrefixes, displayContent; no pagedSource): skill:// and rule:// reads */
     bool builder_details;
+    bool programmatic; /* a program reads the result (tool_ctx.programmatic) */
     const located_t *loc; /* NULL for plain paths */
 } selector_t;
 
@@ -598,8 +599,8 @@ static void display_content(json_t *details, const strvec_t *lines, int64_t firs
     for (int64_t i = first; i <= last; i++) sb_appendf(&dc, "%s%s", i > first ? "\n" : "", lines->v[i - 1]);
     if (final_nl) sb_putc(&dc, '\n');
     json_t *o = json_obj(), *nums = json_arr();
-    int64_t n = dc.len ? (int64_t)str_count(sb_cstr(&dc), "\n") + 1 : 0;
-    for (int64_t i = 0; i < n; i++) json_push(nums, json_int(first + i));
+    /* the shown lines, not the text's: a raw page keeps its last line's terminator (omp a3832643aa) */
+    for (int64_t i = first; i <= last; i++) json_push(nums, json_int(i));
     json_set_str(o, "text", sb_cstr(&dc));
     json_set_int(o, "startLine", first);
     json_set(o, "lineNumbers", nums);
@@ -966,7 +967,10 @@ static int read_text(tool_env_t *env, const char *abs, const char *display, cons
         if (notes.len) {
             if (sel->raw) { /* appendReadNotice: a raw read keeps its notices out of the verbatim text */
                 while (notes.len && notes.s[notes.len - 1] == '\n') sb_truncate(&notes, notes.len - 1);
-                raw_note(details, sb_cstr(&notes));
+                /* appendReadBoundsNotice: every range past the end of a non-empty source selects nothing, so a
+                 * model-facing read explains the miss in the body; a program's read keeps it in the notes */
+                if (!rs.n && len > 0 && !sel->programmatic) sb_append(&b, sb_cstr(&notes));
+                else raw_note(details, sb_cstr(&notes));
             } else {
                 if (b.len && b.s[b.len - 1] != '\n') sb_putc(&b, '\n');
                 sb_append(&b, sb_cstr(&notes));
@@ -2437,6 +2441,7 @@ static int read_path_inner(tool_env_t *env, tool_ctx_t *ctx, const char *path, c
     /* located files are often large session storage (spilled tool output): a bare `:raw` read inlines one only below
      * the budget; bigger ones page with ranges */
     bool programmatic = ctx && ctx->programmatic;
+    sel.programmatic = programmatic;
     if (loc && !loc->unbounded && !programmatic && sel.raw && !sel.ranges.n && !sel.img && !sel.conflicts &&
         st.st_size > READ_MAX_BYTES) {
         char *notice = located_notice(loc->url, abs, (int64_t)st.st_size, true);
