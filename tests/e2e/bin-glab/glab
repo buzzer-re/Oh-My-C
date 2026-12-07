@@ -302,6 +302,7 @@ if argv[:2] == ["mr", "diff"] and len(argv) >= 5 and argv[3] == "-R":
     if iid == "7": sys.stdout.write(DIFF7); sys.exit(0)
     if iid == "8": sys.exit(0)
     if iid == "9": fail("glab: could not authenticate; run glab auth login")
+    if iid == "10": fail('Post "https://gitlab.example.com/oauth/token": oauth2: "invalid_grant" "The provided authorization grant is invalid"')
     fail("404 Not Found")
 if argv[:2] == ["mr", "create"]:
     if opt("--source-branch") == "dup": fail("failed to create merge request. Another open merge request already exists for this source branch: !7")

@@ -86,12 +86,114 @@ int gl_run(const char *cwd, const strvec_t *args, bool trim, gh_res_t *r, char *
     return 0;
 }
 
-/* formatGlabFailure */
+/* `word` at a word boundary in s (case-insensitive) */
+static bool has_word_ci(const char *s, const char *word) {
+    size_t n = strlen(word);
+    for (const char *p = str_istr(s, word); p; p = str_istr(p + 1, word)) {
+        bool before = p == s || !(isalnum((unsigned char)p[-1]) || p[-1] == '_');
+        bool after = !(isalnum((unsigned char)p[n]) || p[n] == '_');
+        if (before && after) return true;
+    }
+    return false;
+}
+
+/* GLAB_AUTH_FAILURE_PATTERN */
+static bool glab_auth_failure(const char *m) {
+    if (str_istr(m, "glab auth login") || str_istr(m, "401 Unauthorized") || str_istr(m, "has not been authenticated") ||
+        str_istr(m, "token is expired") || has_word_ci(m, "invalid_grant") || has_word_ci(m, "invalid_token"))
+        return true;
+    for (const char *p = str_istr(m, "oauth2:"); p; p = str_istr(p + 1, "oauth2:")) { /* oauth2:\s*"?unauthorized_client */
+        const char *q = p + 7;
+        while (isspace((unsigned char)*q)) q++;
+        if (*q == '"') q++;
+        if (!strncasecmp(q, "unauthorized_client", 19)) return true;
+    }
+    return false;
+}
+
+/* normalizeHost: a bare `host[:port]` or a URL's host, lowercased; NULL when it is neither (owned) */
+static char *glab_host(const char *raw) {
+    if (!raw) return NULL;
+    char *t = str_trim(raw);
+    const char *c = t;
+    size_t n = strlen(t);
+    const char *sch = strstr(t, "://");
+    if (sch) { /* new URL(raw).host */
+        c = sch + 3;
+        n = strcspn(c, "/?#");
+        const char *at = memchr(c, '@', n);
+        if (at) n -= (size_t)(at + 1 - c), c = at + 1;
+    }
+    char *h = xstrndup(c, n);
+    free(t);
+    for (char *p = h; *p; p++) *p = (char)tolower((unsigned char)*p);
+    size_t k = strspn(h, "abcdefghijklmnopqrstuvwxyz0123456789.-");
+    bool ok = k > 0 && (!h[k] || (h[k] == ':' && h[k + 1] && strspn(h + k + 1, "0123456789") == strlen(h + k + 1)));
+    if (!ok) {
+        free(h);
+        return NULL;
+    }
+    return h;
+}
+
+/* extractHostFromRepoArg: a URL, or the first path segment when it looks like a host */
+static char *glab_repo_host(const char *v) {
+    if (strstr(v, "://")) return glab_host(v);
+    char *first = xstrndup(v, strcspn(v, "/"));
+    char *r = *first && (strchr(first, '.') || strchr(first, ':') || !strcasecmp(first, "localhost")) ? glab_host(first) : NULL;
+    free(first);
+    return r;
+}
+
+/* extractGlabHost: --hostname, then -R/--repo, then a URL in the message, then GITLAB_HOST/GITLAB_URI/GITLAB_URL/GL_HOST */
+static char *glab_target_host(const strvec_t *args, const char *msg) {
+    char *h = NULL;
+    for (size_t i = 0; !h && i < args->n; i++) {
+        const char *a = args->v[i];
+        if (!strcmp(a, "--hostname") && i + 1 < args->n) h = glab_host(args->v[i + 1]);
+        else if (str_starts(a, "--hostname=")) h = glab_host(a + 11);
+    }
+    for (size_t i = 0; !h && i < args->n; i++) {
+        const char *a = args->v[i];
+        if ((!strcmp(a, "-R") || !strcmp(a, "--repo")) && i + 1 < args->n) h = glab_repo_host(args->v[i + 1]);
+        else if (str_starts(a, "-R=")) h = glab_repo_host(a + 3);
+        else if (str_starts(a, "--repo=")) h = glab_repo_host(a + 7);
+    }
+    /* MESSAGE_URL_HOST_PATTERN: https?://(host(:port)?) before `/`, a quote, whitespace or the end */
+    for (const char *p = str_istr(msg, "http"); !h && p; p = str_istr(p + 1, "http")) {
+        const char *q = p + 4;
+        if (*q == 's' || *q == 'S') q++;
+        if (strncmp(q, "://", 3)) continue;
+        q += 3;
+        size_t n = strspn(q, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.-");
+        if (!n) continue;
+        size_t end = n;
+        if (q[n] == ':' && isdigit((unsigned char)q[n + 1])) {
+            size_t d = strspn(q + n + 1, "0123456789");
+            char t = q[n + 1 + d];
+            if (!t || t == '/' || t == '"' || t == '\'' || isspace((unsigned char)t)) end = n + 1 + d;
+        }
+        char t = q[end];
+        if (end == n && !(!t || t == '/' || t == '"' || t == '\'' || isspace((unsigned char)t))) continue;
+        char *cand = xstrndup(q, end);
+        h = glab_host(cand);
+        free(cand);
+    }
+    static const char *const ENV_KEYS[] = {"GITLAB_HOST", "GITLAB_URI", "GITLAB_URL", "GL_HOST"};
+    for (size_t i = 0; !h && i < ARRAY_LEN(ENV_KEYS); i++) h = glab_host(env_get(ENV_KEYS[i]));
+    return h;
+}
+
+/* formatGlabFailure: an OAuth failure (expired or revoked token included) names the host to log in to */
 static char *glab_failure(const strvec_t *args, const char *out, const char *err) {
     char *msg = gh_js_trim(err && *err ? err : out ? out : "");
-    if (strstr(msg, "glab auth login") || strstr(msg, "401 Unauthorized") || strstr(msg, "has not been authenticated")) {
+    if (glab_auth_failure(msg)) {
+        char *host = glab_target_host(args, msg);
         free(msg);
-        return xstrdup("GitLab CLI is not authenticated. Run `glab auth login`.");
+        if (!host) return xstrdup("GitLab CLI is not authenticated. Run `glab auth login`.");
+        char *r = xasprintf("GitLab CLI is not authenticated for %s. Run `glab auth login --hostname %s`.", host, host);
+        free(host);
+        return r;
     }
     if (*msg) return msg;
     free(msg);
