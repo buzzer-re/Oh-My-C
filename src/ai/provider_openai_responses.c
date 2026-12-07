@@ -1479,6 +1479,26 @@ static void finalize_pending_calls(oair_stream_t *s) {
 
 static int64_t jint(const json_t *o, const char *k, int64_t def) { return json_is_num(json_get(o, k)) ? json_get_int(o, k, def) : def; }
 
+/* responsesCacheWriteTokens: the scalar input_tokens_details.cache_write_tokens, else the sum of the numeric TTL buckets
+ * (ttl_30m_tokens, ttl_12h_tokens) of cache_write_tokens_details, nested or top-level (Codex reports writes only
+ * there); -1 when neither reports any (omp c41cbf78df, c421ddc031, ce66d11365) */
+static int64_t ttl_sum(const json_t *t) {
+    int64_t sum = 0;
+    if (json_is_num(json_get(t, "ttl_30m_tokens"))) sum += json_get_int(t, "ttl_30m_tokens", 0);
+    if (json_is_num(json_get(t, "ttl_12h_tokens"))) sum += json_get_int(t, "ttl_12h_tokens", 0);
+    return sum;
+}
+
+static bool has_ttl(const json_t *t) { return json_is_num(json_get(t, "ttl_30m_tokens")) || json_is_num(json_get(t, "ttl_12h_tokens")); }
+
+static int64_t cache_write_tokens(const json_t *u, const json_t *d) {
+    if (json_is_num(json_get(d, "cache_write_tokens"))) return json_get_int(d, "cache_write_tokens", 0);
+    const json_t *t = json_get_obj(d, "cache_write_tokens_details");
+    if (!has_ttl(t)) t = json_get_obj(u, "cache_write_tokens_details");
+    int64_t sum = ttl_sum(t);
+    return sum > 0 ? sum : -1;
+}
+
 static void apply_usage(oair_stream_t *s, const json_t *u) {
     if (!json_is_obj(u)) return;
     json_t *d = json_get_obj(u, "input_tokens_details"), *od = json_get_obj(u, "output_tokens_details");
@@ -1486,7 +1506,7 @@ static void apply_usage(oair_stream_t *s, const json_t *u) {
     if (cached < 0) cached = jint(u, "prompt_cache_hit_tokens", 0);
     int64_t hit = jint(u, "prompt_cache_hit_tokens", -1), miss = jint(u, "prompt_cache_miss_tokens", -1);
     oai_usage_accounting(&s->b, jint(u, "input_tokens", 0), jint(u, "output_tokens", 0), cached,
-                         jint(od, "reasoning_tokens", 0), jint(d, "cache_write_tokens", -1), miss, hit >= 0 && miss >= 0);
+                         jint(od, "reasoning_tokens", 0), cache_write_tokens(u, d), miss, hit >= 0 && miss >= 0);
 }
 
 static void set_stop(oair_stream_t *s, const char *stop) {
@@ -2141,7 +2161,7 @@ json_t *ai_openai_remote_compact(const ai_model_t *m, const char *api_key, const
                 aib_init(&b, m, NULL, NULL);
                 oai_usage_accounting(&b, json_get_int(u, "input_tokens", 0), json_get_int(u, "output_tokens", 0),
                                      jint(idt, "cached_tokens", 0), jint(odt, "reasoning_tokens", 0),
-                                     jint(idt, "cache_write_tokens", -1), -1, false);
+                                     cache_write_tokens(u, idt), -1, false);
                 json_t *um = aib_finish(&b, "stop", NULL);
                 aib_free(&b);
                 json_set(um, "content", json_arr());

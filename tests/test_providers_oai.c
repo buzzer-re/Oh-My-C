@@ -567,6 +567,33 @@ static void test_completions_stream(void) {
     json_free(t.raw);
 }
 
+/* omp c41cbf78df / c421ddc031 / ce66d11365: Responses cache writes come from input_tokens_details.cache_write_tokens,
+ * else the numeric TTL buckets of cache_write_tokens_details (nested or top-level) */
+static int64_t responses_cache_write(const char *usage) {
+    tmodel_t t;
+    model_init(&t, "{\"id\":\"gpt-5.2\",\"api\":\"openai-responses\",\"provider\":\"openai\",\"compat\":{}}");
+    oair_stream_t *st = oair_stream_new(&t.m, NULL, NULL);
+    char *sse = xasprintf("data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"usage\":%s}}\n\n", usage);
+    int rc = feed_sse(oair_stream_on_sse, st, sse, 4096);
+    json_t *msg = oair_stream_finish(st, rc, NULL);
+    int64_t w = json_get_int(json_get(msg, "usage"), "cacheWrite", -1);
+    json_free(msg);
+    free(sse);
+    json_free(t.raw);
+    return w;
+}
+
+static void test_responses_cache_write_ttl(void) {
+    CHECK(responses_cache_write("{\"input_tokens\":5000,\"output_tokens\":10,\"input_tokens_details\":{\"cached_tokens\":0},"
+                                "\"cache_write_tokens_details\":{\"ttl_30m_tokens\":1000,\"ttl_12h_tokens\":200}}") == 1200);
+    CHECK(responses_cache_write("{\"input_tokens\":5000,\"output_tokens\":10,\"input_tokens_details\":{\"cached_tokens\":0,"
+                                "\"cache_write_tokens_details\":{\"ttl_30m_tokens\":700}}}") == 700);
+    CHECK(responses_cache_write("{\"input_tokens\":5000,\"output_tokens\":10,\"input_tokens_details\":{\"cached_tokens\":0,"
+                                "\"cache_write_tokens\":300},\"cache_write_tokens_details\":{\"ttl_30m_tokens\":1000}}") == 300);
+    CHECK(responses_cache_write("{\"input_tokens\":5000,\"output_tokens\":10,\"input_tokens_details\":{\"cached_tokens\":0},"
+                                "\"cache_write_tokens_details\":{\"ttl_30m_tokens\":\"1000\",\"ttl_12h_tokens\":50}}") == 50);
+}
+
 static void test_completions_stream_errors(void) {
     tmodel_t t;
     model_init(&t, "{\"id\":\"m1\",\"api\":\"openai-completions\",\"provider\":\"test\",\"compat\":{}}");
@@ -2414,6 +2441,7 @@ int main(void) {
     test_gemini_thought_signatures();
     test_split_tool_calls();
     test_completions_stream_errors();
+    test_responses_cache_write_ttl();
     test_responses_request();
     test_tool_name_prefix();
     test_cut_tool_calls_replay();
