@@ -197,7 +197,7 @@ if not res or "replayed-42" in res[-1] or "its outcome is unknown" not in res[-1
 stop()
 
 # sigterm: the host's SIGTERM ends the process under the turn: the cut-off turn is labelled interrupted (not a user
-# stop), so --restore goes on with it (omp bbde84bf1c)
+# stop), so --restore goes on with it (omp bbde84bf1c), answering from the started call's recorded outcome (omp 7bd3349bf4)
 for f in glob.glob(os.path.join(agent, "sessions", "*", "*.jsonl")):
     os.remove(f)
 launch()
@@ -226,7 +226,7 @@ launch("--restore", sessions[0])
 if not wait_for("Tool said:", 15):
     fail("sigterm restore answer", plain()[-800:])
 res = last_tool_results()
-if not res or "after-term-43" not in res[-1]:
+if not res or "after-term-43" in res[-1] or "[aborted]" not in res[-1]:
     fail("sigterm restore output", res)
 stop()
 
