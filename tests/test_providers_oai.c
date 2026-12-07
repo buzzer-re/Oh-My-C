@@ -1899,10 +1899,11 @@ static void test_tool_strict_flags(void) {
 
 /* ---------- transport retry helpers (fetch-retry.ts, retry-after.ts, retryable.ts) ---------- */
 
-/* omp bd075c82b9: the host's affinity header mirrors the normalized prompt-cache key, none when retention is off */
+/* omp bd075c82b9 / 85cda980cc: the host's affinity header (any name) mirrors the normalized prompt-cache key, none
+ * when retention is off */
 static void test_prompt_cache_session_header(void) {
     tmodel_t t;
-    model_init(&t, "{\"id\":\"m\",\"api\":\"openai-completions\",\"provider\":\"morph\","
+    model_init(&t, "{\"id\":\"m\",\"api\":\"openai-completions\",\"provider\":\"fal\","
                    "\"compat\":{\"promptCacheSessionHeader\":\"x-session-id\"}}");
     ai_stream_opts_t o = {.session_id = "sess-1"};
     http_headers_t h = {0};

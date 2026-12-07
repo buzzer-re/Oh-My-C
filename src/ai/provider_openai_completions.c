@@ -256,7 +256,7 @@ char *oai_prompt_cache_key(const ai_stream_opts_t *o, size_t max_len, const char
     return r;
 }
 
-/* omp openai-shared: the host's worker-affinity header (`x-grok-conv-id`, Morph's `x-session-id`) mirrors the normalized
+/* omp openai-shared: the host's worker-affinity header (xAI `x-grok-conv-id`, any name models.yml sets) mirrors the normalized
  * prompt-cache key (`promptCacheKey`, else the session id; none when cache retention is off) */
 void oai_apply_prompt_cache_session_header(http_headers_t *h, const ai_model_t *m, const ai_stream_opts_t *o) {
     const char *hdr = oai_cstr(m, NULL, "promptCacheSessionHeader", NULL);

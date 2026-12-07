@@ -55,16 +55,22 @@ static void test_custom_policy(void) {
                    "muse ember ladder");
         json_free(mm);
     }
-    /* omp bd075c82b9 / 827739e906: Morph pins a conversation to one worker by `x-session-id`, on both OpenAI wires */
+    /* omp 85cda980cc: session headers are no longer inferred from the base URL (Morph, a custom provider on api.x.ai);
+     * models.yml compat names any header, and an xAI endpoint type keeps x-grok-conv-id from its provider rules */
     {
         json_t *mm = resolved("morph", "https://api.morphllm.com/v1", "{\"id\":\"morph-v3-large\"}");
-        CHECK(str_eq(json_get_str(json_get(mm, "compat"), "promptCacheSessionHeader"), "x-session-id"));
-        json_free(mm);
-        mm = resolved("morph", "https://api.morphllm.com/v1", "{\"id\":\"morph-v3-large\",\"api\":\"openai-responses\"}");
-        CHECK(str_eq(json_get_str(json_get(mm, "compat"), "promptCacheSessionHeader"), "x-session-id"));
-        json_free(mm);
-        mm = resolved("other", "https://api.example.com/v1", "{\"id\":\"morph-v3-large\"}");
         CHECK(!json_get_str(json_get(mm, "compat"), "promptCacheSessionHeader"));
+        json_free(mm);
+        mm = resolved("grok-proxy", "https://api.x.ai/v1", "{\"id\":\"grok-4.3\"}");
+        CHECK(!json_get_str(json_get(mm, "compat"), "promptCacheSessionHeader"));
+        json_free(mm);
+        mm = resolved("fal", "https://fal.run/v1", "{\"id\":\"m\",\"api\":\"openai-responses\",\"compat\":"
+                                                 "{\"promptCacheSessionHeader\":\"x-fal-runner-hint\",\"sessionHeader\":\"x-conv\"}}");
+        CHECK(str_eq(json_get_str(json_get(mm, "compat"), "promptCacheSessionHeader"), "x-fal-runner-hint"));
+        CHECK(str_eq(json_get_str(json_get(mm, "compat"), "sessionHeader"), "x-conv"));
+        json_free(mm);
+        mm = resolved("xai", "https://api.x.ai/v1", "{\"id\":\"grok-4.3\"}");
+        CHECK(str_eq(json_get_str(json_get(mm, "compat"), "promptCacheSessionHeader"), "x-grok-conv-id"));
         json_free(mm);
     }
     /* the user's local Qwen: loopback, legacy thinking range */
