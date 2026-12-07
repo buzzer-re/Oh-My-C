@@ -38,6 +38,11 @@ out=$(ws_search openai/gpt-5.2 "openai query" OPENAI_API_KEY=sk-fake)
 req=$(ws_last)
 [[ "$out" == *"Responses answer about openai query"* && "$req" == *'"tool_choice": {"type": "web_search"}'* && "$req" == *'"include": ["web_search_call.action.sources"]'* ]] \
     && echo "   ok  web search: openai responses" || { echo "   FAIL web search openai: $out / $req"; fail=1; }
+# providers.openaiExternalWebAccess off: the search tool reads only OpenAI's cached index (omp v19.4.8)
+printf 'providers:\n  openaiExternalWebAccess: false\n' > "$T/wsagent/config.yml"
+ws_search openai/gpt-5.2 "openai cached" OPENAI_API_KEY=sk-fake >/dev/null
+rm -f "$T/wsagent/config.yml"
+check "openai cached index" '[{"type": "web_search", "external_web_access": false}]'  python3 -I -c 'import json,sys; print(json.dumps([json.loads(l) for l in open(sys.argv[1])][-1]["body"]["tools"]))' "$T/websearch.jsonl"
 out=$(ws_search google/gemini-2.5-pro "gemini query" GEMINI_API_KEY=g-fake)
 [[ "$out" == *"Gemini answer about gemini query"* && "$(ws_last)" == *':streamGenerateContent?alt=sse'*'"googleSearch": {}'* ]] \
     && echo "   ok  web search: gemini grounding" || { echo "   FAIL web search gemini: $out"; fail=1; }

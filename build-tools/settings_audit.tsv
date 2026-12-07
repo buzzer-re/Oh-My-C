@@ -213,7 +213,6 @@ input.confirmClear	inert	stream e (omp v19.4.8): not wired yet
 input.confirmInterrupt	inert	stream e (omp v19.4.8): not wired yet
 input.continueShortcuts	inert	stream e (omp v19.4.8): not wired yet
 prewalk.escalateTimeoutMs	inert	stream d (omp v19.4.8): not wired yet
-providers.openaiExternalWebAccess	inert	stream a (omp v19.4.8): not wired yet
 ssh.multiplexing	inert	stream b (omp v19.4.8): not wired yet
 task.peerMessaging	inert	stream d (omp v19.4.8): not wired yet
 task.maxEffortByModel	inert	stream d (omp v19.4.8): not wired yet
