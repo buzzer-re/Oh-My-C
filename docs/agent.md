@@ -661,12 +661,13 @@ switches to the `plan` role model (restored on exit), then appends a `mode_chang
 `data.planFilePath`, default `local://PLAN.md`, plus `prePlanModelIdentity` / `prePlanThinkingLevel` when the plan role
 replaced a model). Resuming re-enters the mode recorded by the last `mode_change` on the branch and takes the pre-plan
 model and level from it, so ending plan mode in the resumed session restores them (an identity that names no available
-model restores nothing; an `@upstream` one names its aggregator base); `/new` (and RPC `new_session`) ends plan mode,
-enabled or paused, and restores the pre-plan model before the new session records it. Each prompt carries
+model restores nothing; an `@upstream` one names its aggregator base); a recorded `plan_paused` (older sessions) reads
+as inactive, since one `/plan` now ends plan mode; `/new` (and RPC `new_session`) ends plan mode and restores the
+pre-plan model before the new session records it. Each prompt carries
 `plan-mode-active.md` as a hidden developer message (`plan-mode-context`, attribution `agent`, after the
 `plan-mode-reference` and before the goal context; `app_plan_mode_message`), steered into a running turn when plan mode
 starts mid-turn; it is never persisted, legacy persisted copies are left out of restored context, and every exit
-(`/plan` off or paused, approval, `--plan-yolo` hand-off, a session switch) drops it from live history and the queues
+(`/plan` off, approval, `--plan-yolo` hand-off, a session switch) drops it from live history and the queues
 (omp `#dropModeContext`). The `before_tool` hook
 enforces a read-only working tree:
 

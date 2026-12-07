@@ -127,7 +127,7 @@ struct app {
                                  * (the event and later listeners still point at the turn's assistant) */
     bool checkpoint_pending;    /* checkpoint tool ran; boundary captured at its message_end */
     char *plan_file; /* plan-mode state planFilePath (local://PLAN.md or the agent's local://<slug>-plan.md) */
-    bool plan_paused, plan_has_entered, plan_reentry;
+    bool plan_has_entered, plan_reentry;
     bool plan_review_ui;        /* `propose` opens a review (TUI) instead of approving automatically */
     char *plan_reference_path;  /* approved plan re-injected (plan-mode-reference.md) after history rewrites */
     bool plan_reference_sent;
@@ -321,15 +321,15 @@ void app_set_plan_mode(app_t *a, bool on);
 /* plan_file NULL: the reference path / local://PLAN.md; apply_model: drive the session from modelRoles.plan first
  * (#applyPlanModeModel: interactive entry), the mode_change then records the pre-plan model */
 void app_enter_plan_mode(app_t *a, const char *plan_file, bool apply_model);
-void app_exit_plan_mode(app_t *a, bool paused);
+void app_exit_plan_mode(app_t *a, bool approval); /* approval: the plan executes (the entered flag stays) */
 void app_plan_apply_model(app_t *a); /* switch to modelRoles.plan (interactive plan entry) */
 void app_set_plan_file(app_t *a, const char *plan_file);   /* promote a reviewed plan into plan-mode state */
 void app_set_plan_review_ui(app_t *a, bool on);
-/* restore plan mode from the session's last mode_change (resume / switch): 1 plan, 2 paused, 0 none */
+/* restore plan mode from the session's last mode_change (resume / switch): 1 plan, 0 none (plan_paused reads as none) */
 int app_plan_restore_from_session(app_t *a);
 void app_plan_record_approval(app_t *a, const char *path); /* mode_change none {approvedPlanFilePath} */
 void app_exit_plan_mode_silently(app_t *a);
-/* a `/new` boundary: plan mode (enabled or paused) ends unjournaled and the pre-plan model returns */
+/* a `/new` boundary: plan mode ends unjournaled and the pre-plan model returns */
 void app_plan_clear_transient(app_t *a);
 bool app_plan_should_start(app_t *a); /* plan.defaultOnStartup applies to this (fresh) session */
 void app_set_plan_reference(app_t *a, const char *path);

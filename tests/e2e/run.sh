@@ -1055,7 +1055,7 @@ if python3 -c 'import pty' 2>/dev/null; then
     # plan mode journals the pre-plan model; a resumed plan session runs the plan model (the last model change) and
     # restores the pre-plan model when planning ends (omp 05aca3f69c, sdk.ts restoreSessionModel)
     mkdir -p "$T/planres/agent" && cp "$T/agent/models.yml" "$T/planres/agent/"
-    check "plan resume tui" $'composer ok\nplan on ok\nturn ok\njournal ok\nplan model ok\nresumed in plan ok\nresumed on plan model ok\nplan off ok\nrestored ok'  python3 -I "$ROOT/tests/e2e/plan_resume_tui.py" "$B" "$T/planres/agent"
+    check "plan resume tui" $'composer ok\nplan on ok\nturn ok\njournal ok\nplan model ok\nresumed in plan ok\nresumed on plan model ok\nplan off ok\nrestored ok\nplan exit journal ok'  python3 -I "$ROOT/tests/e2e/plan_resume_tui.py" "$B" "$T/planres/agent"
     # /settings: option-less string rows are text fields; Todo Backend offers Native (omp b0d3834d78)
     check "settings rows tui" $'text field ok\ntodo backend row ok\nnative choice ok'  python3 -I "$ROOT/tests/e2e/settings_rows_tui.py" "$B" "$T/setrows"
     # Models hub: Enter Enter on a just-assigned row keeps its role; moving the strip or the cursor re-arms it (omp bb6d78c023)

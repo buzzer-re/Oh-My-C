@@ -1742,8 +1742,8 @@ static void *plan_exec_main(void *p) {
     plan_exec_t *x = p;
     ui_t *u = x->u;
     app_t *a = u->app;
-    /* #exitPlanMode({silent: true}) */
-    app_exit_plan_mode(a, false);
+    /* #tearDownPlanMode({deferModelRestore}) on approval */
+    app_exit_plan_mode(a, true);
     if (!x->preserve) {
         /* handleClearCommand + copyLocalArtifacts + rewrite the plan into the new local root */
         char *old_local = a->env->local_dir ? xstrdup(a->env->local_dir) : NULL;
@@ -2186,16 +2186,15 @@ static bool plan_has_draft(app_t *a) {
     return any;
 }
 
-/* #exitPlanMode({paused: true, interruptActiveTurn: true}) */
+/* #exitPlanMode: one exit restores the normal tools and model without approving the draft (omp 461a95d398) */
 static void plan_exit_confirmed(void *ud, bool yes) {
     ui_t *u = ud;
     if (!yes || !u->app->plan_mode) return;
-    /* an open review must not outlive the plan mode it approves: a later pick would autosave and dispatch the plan
-     * while plan mode is paused (omp 660900d90e) */
+    /* an open review must not outlive the plan mode it approves (omp 660900d90e) */
     if (g_pr.open || g_pr.exec_pending) pr_finish(u, NULL);
     if (u->worker_running) app_abort_user(u->app); /* abort({reason: USER_INTERRUPT_LABEL}) */
-    app_exit_plan_mode(u->app, true);
-    add_notice(u, "info", "Plan mode paused.");
+    app_exit_plan_mode(u->app, false);
+    add_notice(u, "info", "Plan mode disabled.");
     tui_request_render(u->tui);
 }
 
@@ -3307,16 +3306,6 @@ static bool handle_command_inner(ui_t *u, const char *line) {
             if (plan_has_draft(a))
                 ui_hook_confirm(u, "Exit plan mode?", "This exits plan mode without approving a plan.", plan_exit_confirmed, u);
             else plan_exit_confirmed(u, true);
-        } else if (a->plan_paused && !*arg) {
-            a->plan_paused = false;
-            a->plan_has_entered = false;
-            if (a->session) {
-                json_t *e = json_obj();
-                json_set_str(e, "type", "mode_change");
-                json_set_str(e, "mode", "none");
-                session_append_entry(a->session, e);
-            }
-            add_notice(u, "info", "Plan mode disabled.");
         } else if (!settings_bool("plan.enabled", true)) {
             add_notice(u, "warning", "Plan mode is disabled. Enable it in settings (plan.enabled).");
         } else if (a->opts.no_tools) { /* plan mode ends by `propose`, which a --no-tools session does not register */
