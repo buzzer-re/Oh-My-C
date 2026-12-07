@@ -56,6 +56,18 @@ es=[json.loads(l) for f in glob.glob(sys.argv[1]+"/**/*.jsonl",recursive=True) f
 rec=[e for e in es if e.get("type")=="custom" and e.get("customType")=="provider_refusal"]
 errs=[e for e in es if e.get("type")=="message" and e["message"].get("stopReason")=="error"]
 print("claude=%d carried=%s refusals=%d errors=%d" % (len(reqs), ",".join(map(str,carried)), len(rec), len(errs)))' "$T/rfcot/sessions" "$T/rfprov.jsonl"
+# the refusal category itself proves the classifier: a Claude behind a gateway id the catalog does not know is resent
+# without the reasoning too, and the session (resumed with -c) keeps it out of that model's later requests (omp b23952aaf3)
+mkdir -p "$T/rfgw/sessions"
+sed 's/claude-sonnet-4-5/gw-unknown-7/' "$T/rfcot/models.yml" > "$T/rfgw/models.yml"
+: > "$T/rfprov.jsonl"
+env OMC_CODING_AGENT_DIR="$T/rfgw" "$B" --model mocka/mock-a -p "think:carry" </dev/null >/dev/null 2>&1
+env OMC_CODING_AGENT_DIR="$T/rfgw" "$B" --model mocka/gw-unknown-7 -c -p "refusecot:1" </dev/null >/dev/null 2>&1
+check "cot strip unknown id" "gw=3 carried=1,0,0" bash -c 'env OMC_CODING_AGENT_DIR="$1/rfgw" "$2" --model mocka/gw-unknown-7 -c -p "refusecot:2" </dev/null >/dev/null 2>&1; python3 -I -c "
+import json,sys
+reqs=[r[\"body\"] for r in map(json.loads, open(sys.argv[1])) if r[\"body\"].get(\"tools\") and r[\"body\"].get(\"model\")==\"gw-unknown-7\"]
+carried=[sum(\"Private chain of thought.\" in (b.get(\"text\") or \"\") for m in r[\"messages\"] if m[\"role\"]==\"assistant\" for b in m[\"content\"] if isinstance(m[\"content\"],list)) for r in reqs]
+print(\"gw=%d carried=%s\" % (len(reqs), \",\".join(map(str,carried))))" "$1/rfprov.jsonl"' _ "$T" "$B"
 # a classifier refusal walks retry.fallbackChains instead of retrying the refused model, and visits any one model at
 # most once per turn: chains naming each other stop after both refused; no chain ends the turn after one request
 mkdir -p "$T/rfwalk"

@@ -43,10 +43,12 @@ agent_end(messages added in this run)
   token). A `reasoning_extraction` refusal that stopped output already streaming is resampled at once on the same model,
   once per retry saga, before the fallback walk. Before that, a `reasoning_extraction` refusal of a request that
   replayed other models' reasoning as text (the Anthropic encoder counts the demoted blocks it sent into the refused
-  turn's in-memory `demotedReasoningBlocks`) is resent at once on the same model without that reasoning, if the
-  model's catalog policy has `classifierCotExtraction`. From then on the session (`app_t.demoted_omitted_for`, a
-  session id; a whole-session fork carries it to the new id) sets `omit_demoted_reasoning` on every request to such a
-  model: main turns, compaction and branch summaries, native compaction, handoff and ephemeral side turns. Any other
+  turn's in-memory `demotedReasoningBlocks`) is resent at once on the same model without that reasoning, whatever the
+  model id (the category proves the classifier). From then on the session (`app_t.demoted_omitted_for`, a session id;
+  a whole-session fork carries it to the new id) sets `omit_demoted_reasoning` on every request to a model whose
+  catalog policy has `classifierCotExtraction` or that refused it (`demoted_refused_models`, `provider/id`, restored
+  from the branch's `provider_refusal` entries on resume): main turns, compaction and branch summaries, native
+  compaction, handoff and ephemeral side turns. Any other
   refusal walks `retry.fallbackChains` (the refusal walk, turn-recovery.ts `#refusalWalkTried`): it never retries the
   refused model, visits each model (provider/id) at most once per retry saga, so chains naming each other stop, puts
   no cooldown on the refused selector and pins the fallback (no revert on cooldown expiry). With no candidate left the

@@ -646,33 +646,51 @@ static bool classifier_cot_extraction(const ai_model_t *m) {
     return json_is_bool(cot) && cot->u.b;
 }
 
-/* refusedDemotedReasoning: the branch records a reasoning_extraction refusal of a request that replayed other models'
- * reasoning as text */
-static bool refused_demoted_reasoning(session_t *s) {
+/* demotedReasoningRefusals: `provider/id` of the models the branch records a reasoning_extraction refusal from, of a
+ * request that replayed other models' reasoning as text */
+static void demoted_reasoning_refusals(session_t *s, strvec_t *out) {
     json_t *path = session_current_path(s), *e;
-    bool hit = false;
     json_arr_foreach(path, i, e) {
-        if (hit || !str_eq(json_get_str(e, "type"), "custom") || !str_eq(json_get_str(e, "customType"), "provider_refusal")) continue;
+        if (!str_eq(json_get_str(e, "type"), "custom") || !str_eq(json_get_str(e, "customType"), "provider_refusal")) continue;
         const json_t *d = json_get_obj(e, "data");
-        hit = str_eq(json_get_str(d, "category"), "reasoning_extraction") && json_get_num(d, "demotedReasoningBlocks", 0) > 0;
+        if (!str_eq(json_get_str(d, "category"), "reasoning_extraction") || json_get_num(d, "demotedReasoningBlocks", 0) <= 0)
+            continue;
+        char *k = xasprintf("%s/%s", json_get_str(d, "provider") ? json_get_str(d, "provider") : "undefined",
+                            json_get_str(d, "model") ? json_get_str(d, "model") : "undefined");
+        if (!strvec_contains(out, k)) strvec_push_own(out, k);
+        else free(k);
     }
     json_free(path);
+}
+
+/* #omitsDemotedReasoningFor: the session turned it off, and `m`'s classifier refuses reasoning replayed as text, per
+ * the catalog or because it refused it (a Claude behind a gateway id the taxonomy does not know, omp b23952aaf3) */
+static bool omits_demoted_for(app_t *a, const ai_model_t *m, const char *sid) {
+    if (!a->demoted_omitted_for || !str_eq(a->demoted_omitted_for, sid)) return false;
+    if (classifier_cot_extraction(m)) return true;
+    char *k = xasprintf("%s/%s", m->provider, m->id);
+    bool hit = strvec_contains(&a->demoted_refused_models, k);
+    free(k);
     return hit;
 }
 
 bool app_omits_demoted_reasoning(app_t *a, const ai_model_t *m) {
-    if (!m || !a->session || !classifier_cot_extraction(m)) return false;
+    if (!m || !a->session) return false;
     const char *sid = session_id(a->session);
     /* a resumed session restores the choice its branch recorded, once, instead of paying for the refusal again */
     if (!str_eq(a->demoted_restored_for, sid)) {
         free(a->demoted_restored_for);
         a->demoted_restored_for = xstrdup(sid);
-        if (refused_demoted_reasoning(a->session)) {
+        strvec_t models = {0};
+        demoted_reasoning_refusals(a->session, &models);
+        if (models.n) {
             free(a->demoted_omitted_for);
             a->demoted_omitted_for = xstrdup(sid);
-        }
+            strvec_free(&a->demoted_refused_models);
+            a->demoted_refused_models = models;
+        } else strvec_free(&models);
     }
-    return a->demoted_omitted_for && str_eq(a->demoted_omitted_for, sid);
+    return omits_demoted_for(a, m, sid);
 }
 
 void app_omit_demoted_opts(app_t *a, const ai_model_t *m, ai_stream_opts_t *o) {
@@ -1808,11 +1826,16 @@ static int hook_should_retry(void *ud, agent_t *ag, const json_t *assistant, int
     /* a reasoning_extraction refusal of a request that replayed other models' reasoning as text: resent once on this
      * model without that reasoning, which stays out for the rest of the session, before walking the chain. A refusal
      * of a request that carried none would only be refused again (omp 873763609a, 69f22a4733) */
+    /* The category itself proves the classifier, whatever the model id says (omp b23952aaf3). */
     if (retryable && !exhausted && classifier_refusal && str_eq(json_get_str(rsd, "category"), "reasoning_extraction") &&
-        json_get_int(assistant, "demotedReasoningBlocks", 0) > 0 && a->model && classifier_cot_extraction(a->model) &&
-        a->session && !str_eq(a->demoted_omitted_for, session_id(a->session))) {
+        json_get_int(assistant, "demotedReasoningBlocks", 0) > 0 && a->model && a->session &&
+        !omits_demoted_for(a, a->model, session_id(a->session))) {
+        if (!str_eq(a->demoted_omitted_for, session_id(a->session))) strvec_free(&a->demoted_refused_models);
         free(a->demoted_omitted_for);
         a->demoted_omitted_for = xstrdup(session_id(a->session));
+        char *k = xasprintf("%s/%s", a->model->provider, a->model->id);
+        if (!strvec_contains(&a->demoted_refused_models, k)) strvec_push_own(&a->demoted_refused_models, k);
+        else free(k);
         LOGI("Classifier refused other models' reasoning replayed as text; retrying without it (%s/%s, %lld blocks)",
              a->model->provider, a->model->id, (long long)json_get_int(assistant, "demotedReasoningBlocks", 0));
         immediate = true;
@@ -2864,6 +2887,7 @@ void app_free(app_t *a) {
     free(a->sys_append);
     free(a->cost_refusal);
     free(a->demoted_omitted_for);
+    strvec_free(&a->demoted_refused_models);
     free(a->fixed_dead_end_session);
     free(a->failed_remote_spec);
     free(a->plan_file);

@@ -98,6 +98,7 @@ struct app {
      * leave other models' reasoning out (set by a reasoning_extraction refusal of a request that replayed some) */
     char *demoted_omitted_for;
     char *demoted_restored_for; /* the session whose branch was checked for a recorded refusal (omp 0feb36a40d) */
+    strvec_t demoted_refused_models; /* provider/id of models that refused it in that session (omp b23952aaf3) */
     int retry_saga; /* attempt of the last auto_retry_start (0: no retry saga open) */
     char *prompt_refusal; /* why the last APP_PROMPT_REFUSED prompt was refused (owned) */
     char *expand_error;   /* app_expand_input: the TemplateError that failed the last expansion, NULL if none (owned) */
