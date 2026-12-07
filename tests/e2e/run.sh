@@ -1014,6 +1014,8 @@ check "acp prompt"     "tool_call_update completed acp-ok"  python3 -I "$ROOT/te
 check "acp reject"     "tool_call_update failed Tool call rejected by user (bash)"  python3 -I "$ROOT/tests/e2e/acp_client.py" "$B" "bash:echo no" reject_once
 check "acp permission" "permission echo acp-title"  python3 -I "$ROOT/tests/e2e/acp_client.py" "$B" "bash:echo acp-title"
 check "acp yolo"       "tool_call_update completed acp-yolo"  python3 -I "$ROOT/tests/e2e/acp_client.py" "$B" "bash:echo acp-yolo" reject_once --yolo
+# the call's intent label rides _meta.intent beside a command title (omp 6dba3e097e)
+check "acp intent"     'tool_call execute $ echo acp-intent pending intent=Echoing a marker'  python3 -I "$ROOT/tests/e2e/acp_client.py" "$B" 'call:bash:{"command":"echo acp-intent","i":"Echoing a marker"}'
 check "acp forget"     "Remembered approvals forgotten; the next read or write asks again."  python3 -I "$ROOT/tests/e2e/acp_client.py" "$B" "/forget-approvals"
 # ACP parity (WP-16): `omc acp`, session lifecycle (load replay / resume / fork / close), configOptions, steering,
 # stop reasons, usage_update, and the fs / terminal / elicitation client bridges and client mcpServers

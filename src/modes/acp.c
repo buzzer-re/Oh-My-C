@@ -440,24 +440,34 @@ static json_t *start_content(const char *name, const json_t *args) {
     return c;
 }
 
-/* buildToolTitle */
-static char *tool_title(const char *name, const json_t *args, const char *intent) {
-    if (is_command_tool(name) || str_eq(name, "eval")) {
-        char *t = start_text(name, args);
-        if (t) return t;
-    }
-    /* the intent, else the args' `i`, as its brief label (omp 4d08e232b3) */
+/* resolveToolIntentLabel: the harness intent, else an `i` still in the args, as its brief label (owned or NULL) */
+static char *intent_label(const json_t *args, const char *intent) {
     char *t = intent ? trim_dup(intent) : NULL;
     if (!t || !*t) {
         free(t);
         t = str_prop(args, "i") ? trim_dup(str_prop(args, "i")) : NULL;
     }
-    if (t && *t) {
-        char *l = tool_intent_label(t);
+    if (!t || !*t) {
         free(t);
-        return l;
+        return NULL;
     }
+    char *l = tool_intent_label(t), *lt = trim_dup(l);
     free(t);
+    free(l);
+    if (!*lt) {
+        free(lt);
+        return NULL;
+    }
+    return lt;
+}
+
+/* buildToolTitle */
+static char *tool_title(const char *name, const json_t *args, const char *label) {
+    if (is_command_tool(name) || str_eq(name, "eval")) {
+        char *t = start_text(name, args);
+        if (t) return t;
+    }
+    if (label) return xstrdup(label); /* omp 4d08e232b3 */
     const char *keys[] = {"path", "command", "pattern", "query"};
     for (size_t i = 0; i < ARRAY_LEN(keys); i++) {
         const char *v = str_prop(args, keys[i]);
@@ -741,7 +751,8 @@ static json_t *tool_call_update(const char *id, const char *name, const json_t *
     json_set_str(u, "sessionUpdate", "tool_call");
     json_set_str(u, "toolCallId", id ? id : "");
     json_set_str(u, "name", name ? name : "");
-    char *t = tool_title(name, args, intent);
+    char *label = intent_label(args, intent);
+    char *t = tool_title(name, args, label);
     json_set_str(u, "title", t);
     free(t);
     json_set_str(u, "kind", tool_kind(name, args));
@@ -753,6 +764,12 @@ static json_t *tool_call_update(const char *id, const char *name, const json_t *
     json_t *l = tool_locations(args, cwd, name);
     if (json_len(l)) json_set(u, "locations", l);
     else json_free(l);
+    if (label) { /* titles prefer command/cell text: the intent rides `_meta` for clients to show beside it */
+        json_t *meta = json_obj();
+        json_set_str(meta, "intent", label);
+        json_set(u, "_meta", meta);
+    }
+    free(label);
     return u;
 }
 
@@ -2604,7 +2621,8 @@ static void replay_assistant(asess_t *s, const json_t *m, json_t *replayed) {
                 } else args = json_is_null(raw) ? json_obj() : json_clone(raw);
             } else if (str_eq(type, "tool_use") && json_get(it, "input")) args = json_clone(json_get(it, "input"));
             else args = json_obj();
-            notify_update(s->id, tool_call_update(json_get_str(it, "id"), json_get_str(it, "name"), args, NULL, s->app->cwd));
+            const char *it_intent = json_get_str(it, "intent");
+            notify_update(s->id, tool_call_update(json_get_str(it, "id"), json_get_str(it, "name"), args, it_intent, s->app->cwd));
             json_set(replayed, json_get_str(it, "id"), args);
             n++;
         }
