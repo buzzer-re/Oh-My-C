@@ -1545,6 +1545,10 @@ if script --version 2>/dev/null | grep -q util-linux; then
     tui_signals "$T/sig2.out" "fail:400:bad things" TERM_PROGRAM=WezTerm
     rm -f "$T/agent/config.yml"
     check "error signals" "signals ok"  python3 -I "$ROOT/tests/e2e/signals_check.py" "$T/sig2.out" error
+    printf 'tui:\n  titlePrefix: "\\u001b\\u0007 🔵 "\n' > "$T/agent/config.yml"
+    tui_signals "$T/sig3.out" "bash:echo signals"
+    rm -f "$T/agent/config.yml"
+    check "prefix signals" "signals ok"  python3 -I "$ROOT/tests/e2e/signals_check.py" "$T/sig3.out" prefix
 fi
 # editor I/O (WP-6) under a pty: Ctrl+G, Ctrl+R, paste chip / menu, raw paste, `#` actions and refs, `@` mentions
 mkdir -p "$T/eio"

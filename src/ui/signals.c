@@ -191,6 +191,7 @@ static struct {
     int interval; /* the title spinner's period (setTerminalTitleSpinnerInterval) */
     char *last_title;
     const char *style;
+    char *prefix; /* tui.titlePrefix, control characters dropped and trimmed; NULL for none */
     /* program status: the event flow's status (setRunStatus), shown unless a dialog holds `blocked` */
     run_state_t status;
     char *kind, *msg;
@@ -241,9 +242,20 @@ static void write_title(const char *title) {
     S.last_title = next;
 }
 
+/* setTerminalTitlePrefix (omp 1eac58bdcd, #20839): control characters (BEL, ESC) could end the OSC title early */
+static void load_prefix(void) {
+    free(S.prefix);
+    S.prefix = ui_title_sanitize(settings_str("tui.titlePrefix", ""));
+}
+
 static void emit_title(void) {
     /* tui.spinnerInterval 0 pins the working separator too */
     char *t = ui_title_compose(S.label, S.title_state, S.frame, title_state_enabled(), S.style, static_host() || tui_title_spinner_interval() == TUI_SPINNER_INTERVAL_STATIC);
+    if (S.prefix) { /* prefixTerminalTitle: `🔵 π > label` */
+        char *p = xasprintf("%s %s", S.prefix, t);
+        free(t);
+        t = p;
+    }
     write_title(t);
     free(t);
 }
@@ -394,6 +406,7 @@ void ui_signals_settings_changed(void) {
     }
     if (S.title_state == RUN_WORKING && title_state_enabled()) start_spinner();
     else stop_spinner();
+    load_prefix();
     emit_title();
     if (program_status_enabled()) report();
     else clear_report();
@@ -433,6 +446,7 @@ void ui_signals_init(ui_t *u) {
     S.disposed = false;
     S.style = norm_style(settings_str("tui.titleSpinner", "centered"));
     S.interval = tui_title_spinner_interval();
+    load_prefix();
     /* setTerminalTitleStateEnabled: emits before the session label is known (`π >`) */
     if (S.title_state == RUN_WORKING && title_state_enabled()) start_spinner();
     emit_title();
@@ -466,7 +480,8 @@ void ui_signals_dispose(void) {
     free(S.label);
     free(S.kind);
     free(S.msg);
-    S.label = S.kind = S.msg = NULL;
+    free(S.prefix);
+    S.label = S.kind = S.msg = S.prefix = NULL;
     drop_holds();
     free(S.holds.v);
     memset(&S.holds, 0, sizeof S.holds);
