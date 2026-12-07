@@ -347,11 +347,11 @@ static void preset_def(const char *name, sl_settings_t *s) {
          "{\"model\":{\"showThinkingLevel\":false},\"git\":{\"showBranch\":true,\"showStaged\":true,\"showUnstaged\":true,"
          "\"showUntracked\":false}}"},
         {"full", "pi vim hostname model mode path git pr subagents",
-         "session_name cache_hit token_in token_out token_rate cache_read cache cost context_pct time_spent time", "powerline",
+         "session_name cache_hit token_in token_out token_rate cache_read cache usage cost context_pct time_spent time", "powerline",
          "{\"model\":{\"showThinkingLevel\":true},\"path\":{\"abbreviate\":true,\"maxLength\":50},\"git\":{\"showBranch\":true,"
          "\"showStaged\":true,\"showUnstaged\":true,\"showUntracked\":true},\"time\":{\"format\":\"24h\",\"showSeconds\":false}}"},
         {"nerd", "pi vim hostname model mode path git pr session subagents",
-         "session_name token_in token_out cache_read cache_write token_rate cache cost context_pct context_total time_spent time",
+         "session_name token_in token_out cache_read cache_write token_rate cache usage cost context_pct context_total time_spent time",
          "powerline",
          "{\"model\":{\"showThinkingLevel\":true},\"path\":{\"abbreviate\":true,\"maxLength\":60},\"git\":{\"showBranch\":true,"
          "\"showStaged\":true,\"showUnstaged\":true,\"showUntracked\":true},\"time\":{\"format\":\"24h\",\"showSeconds\":true}}"},
@@ -1651,9 +1651,30 @@ typedef struct {
     const char *cap_l, *cap_r;     /* endCaps.left / endCaps.right; NULL = none */
 } sepdef_t;
 
+/* sym(key).trim() into a static slot */
+static const char *trimmed_sym(char *dst, size_t cap, const char *key) {
+    char *t = str_trim(sym(key));
+    snprintf(dst, cap, "%s", t);
+    free(t);
+    return dst;
+}
+
 static sepdef_t get_sep(const char *style, bool plain) {
-    static char slash[8], pipe_[8];
-    if (plain) return (sepdef_t){"\xc2\xb7", "\xc2\xb7", NULL, NULL};
+    static char slash[8], pipe_[8], dot[16], block[16], al[16], ar[16];
+    if (plain) {
+        /* plainSeparator (omp 1984760ff6, #19084): a plain bar and the rule chip join with the plain glyph of the
+         * configured separator; the powerline styles need a filled bar, so they keep the theme's dot; `none` joins
+         * with the spaces alone */
+        if (str_eq(style, "slash")) return (sepdef_t){trimmed_sym(slash, sizeof slash, "sep.slash"), slash, NULL, NULL};
+        if (str_eq(style, "pipe")) return (sepdef_t){trimmed_sym(pipe_, sizeof pipe_, "sep.pipe"), pipe_, NULL, NULL};
+        if (str_eq(style, "block")) return (sepdef_t){trimmed_sym(block, sizeof block, "sep.block"), block, NULL, NULL};
+        if (str_eq(style, "none")) return (sepdef_t){"", "", NULL, NULL};
+        if (str_eq(style, "ascii"))
+            return (sepdef_t){trimmed_sym(al, sizeof al, "sep.asciiLeft"), trimmed_sym(ar, sizeof ar, "sep.asciiRight"), NULL, NULL};
+        trimmed_sym(dot, sizeof dot, "sep.dot");
+        if (!*dot) snprintf(dot, sizeof dot, "\xc2\xb7");
+        return (sepdef_t){dot, dot, NULL, NULL};
+    }
     if (str_eq(style, "powerline")) return (sepdef_t){sym("sep.powerlineLeft"), sym("sep.powerlineRight"), sym("sep.powerlineRight"), sym("sep.powerlineLeft")};
     if (str_eq(style, "slash") || str_eq(style, "pipe")) {
         char *t = str_trim(sym(str_eq(style, "slash") ? "sep.slash" : "sep.pipe"));
