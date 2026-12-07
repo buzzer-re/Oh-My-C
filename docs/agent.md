@@ -495,7 +495,14 @@ Project discovery has three ancestor walks, each with omp's bound (`coding/disco
   `<dir>/.omp/agent` that is not the agent dir) is skipped.
 - `AGENTS.md`, `CLAUDE.md` and `contextFiles.extra` (helpers.ts `loadStandaloneContextFiles`): without a repo up to home
   (included) under it, else up to `/` (excluded); a repo nested below home continues to home (excluded); other repos
-  stop at their root; dot-named directories are skipped.
+  stop at their root; dot-named directories are skipped, except the project root itself (the repo root, or the cwd
+  without one), so a repo cloned to `~/.dotfiles` loads its own files.
+
+`@path` imports (`coding/atimports.c`, discovery/at-imports.ts) expand in context files, `SYSTEM.md`, `APPEND_SYSTEM.md`
+and a file given to `--append-system-prompt` (its literal text is left as is): an `@` at line start or after a space or
+tab whose token starts with `./~A-Za-z0-9_-` inlines that file, resolved against the importing file's directory (`~/`
+against home; `\ ` is a space; trailing punctuation is grammar). Fenced code and inline code spans stay as written;
+imports nest 5 hops, a cycle or an unreadable file leaves the token, and at most 256 files expand per document.
 
 **Skills** (`SKILL.md` with frontmatter). Sources: `.omc/skills`, `.omp/skills`,
 `<agent dir>/skills`, `.claude/skills` up the tree, `.agents/skills`, plugins installed through omc's

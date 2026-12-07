@@ -174,3 +174,15 @@ tools = " ".join(text(m) for r in main for m in r["messages"] if m.get("role") =
 ids = all(("`%s`" % i) in tools for i in ("local-2", "mytask", "con-2"))
 peers = "# Peers" in sysp(b) and "# Peers" not in sysp(d)
 print("memory=%s skills=%s cwd=%s ids=%s peers=%s" % (mem, sk, cwd, ids, peers))'
+# `@path` imports (omp 8500070700, b11df904a7) expand in context files and APPEND_SYSTEM.md (relative to the importing
+# file, not inside inline code), and a repository whose root is dot-named loads its AGENTS.md (omp 2ff9b5cda3)
+DR="$T/.dotrepo"; mkdir -p "$DR/.git" "$DR/.omc" "$DR/docs"
+printf 'Project rules.\n@docs/notes.md\nKeep `@nope.md` literal; mail me at a@b.c.\n' > "$DR/AGENTS.md"
+printf 'NOTE-BODY from @inner.md.\n' > "$DR/docs/notes.md"; printf 'INNER-BODY' > "$DR/docs/inner.md"
+printf 'Append: @../app.md\n' > "$DR/.omc/APPEND_SYSTEM.md"; printf 'APPEND-BODY' > "$DR/app.md"
+M=$(ac_mark)
+(cd "$DR" && timeout 60 "$B" --model mock/mock-1 --no-session -p 'say:imports' </dev/null >/dev/null 2>&1)
+check "context at-imports" "agents=True nested=True code=True append=True" python3 -I "$T/ac_req.py" "$T/req.jsonl" "$M" '
+s="".join(text(m) for r in main for m in r["messages"][:1])
+print("agents=%s nested=%s code=%s append=%s" % ("Project rules." in s and "NOTE-BODY from" in s, "INNER-BODY." in s,
+      "`@nope.md`" in s and "a@b.c" in s, "Append: APPEND-BODY" in s))'
