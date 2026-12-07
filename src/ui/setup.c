@@ -545,8 +545,6 @@ static void invalidate_ui(wizard_t *w) {
 /* scene: sign in (scenes/sign-in.ts, v18.14.2: provider panel, then a login dialog)        */
 /* ======================================================================================= */
 
-#define DIALOG_HEAD_ROWS 3
-
 typedef struct {
     scene_t s;
     ui_oauth_sel_t *sel;
@@ -573,16 +571,7 @@ static void signin_render(scene_t *s, int width, int max_lines, strvec_t *out) {
         si->login = NULL;
     }
     if (si->login) {
-        strvec_t lines = {0};
-        ui_login_render(si->login, width, &lines);
-        if ((int)lines.n <= max_lines) {
-            for (size_t i = 0; i < lines.n; i++) strvec_push(out, lines.v[i]);
-        } else {
-            int head = max_lines >= DIALOG_HEAD_ROWS * 2 ? DIALOG_HEAD_ROWS : 0;
-            for (int i = 0; i < head; i++) strvec_push(out, lines.v[i]);
-            for (size_t i = lines.n - (size_t)(max_lines - head); i < lines.n; i++) strvec_push(out, lines.v[i]);
-        }
-        strvec_free(&lines);
+        ui_login_render(si->login, width, max_lines, out); /* the dialog fits itself to the budget */
         return;
     }
     strvec_t intro = {0}, status = {0};

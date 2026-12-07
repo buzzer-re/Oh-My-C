@@ -424,7 +424,7 @@ typedef void (*ui_login_done_fn)(void *ud, int outcome, const char *provider_nam
 ui_login_t *ui_login_start(ui_t *u, const char *provider, ui_login_done_fn done, void *ud);
 void ui_login_free(ui_login_t *l); /* aborts a running flow */
 bool ui_login_active(const ui_login_t *l);
-void ui_login_render(ui_login_t *l, int width, strvec_t *out);
+void ui_login_render(ui_login_t *l, int width, int max, strvec_t *out); /* max < 0: no row budget */
 bool ui_login_key(ui_login_t *l, const tui_key_t *k);
 
 /* ---------- slash.c ---------- */
