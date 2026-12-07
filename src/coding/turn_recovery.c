@@ -66,8 +66,8 @@ enum {
     P_OVERFLOW_CODE, /* CONTEXT_OVERFLOW_CODE_PATTERN, read off the message's `(type=… code=…)` suffix */
     P_STATUS0, /* STATUS_MESSAGE_PATTERNS (5) */
     P_STATUS4 = P_STATUS0 + 4,
-    P_PAYLOAD0, /* PAYLOAD_REJECTION_PATTERNS (5) */
-    P_PAYLOAD4 = P_PAYLOAD0 + 4,
+    P_PAYLOAD0, /* PAYLOAD_REJECTION_PATTERNS (6) */
+    P_PAYLOAD_LAST = P_PAYLOAD0 + 5,
     P_OVERFLOW0, /* CONTEXT_OVERFLOW_EVIDENCE_PATTERNS (26) */
     P_OVERFLOW_LAST = P_OVERFLOW0 + 25,
     P_COUNT
@@ -175,6 +175,8 @@ static const struct {
     {P_PAYLOAD0 + 2, RX_ICASE, "request_too_large"},
     {P_PAYLOAD0 + 3, RX_ICASE, "(?:payload|entity) too large"},
     {P_PAYLOAD0 + 4, RX_ICASE, "request exceeds the maximum (?:size|number of bytes)"},
+    /* Vertex AI's 30 MB request cap, also relayed by gateways routing there (omp 083190ae65) */
+    {P_PAYLOAD0 + 5, RX_ICASE, "\\bmessage size \\(\\d+ bytes\\) exceeds [\\d.]+\\s*MB limit"},
     {P_OVERFLOW_CODE, 0,
      "(?:^|[\\s(])(?:type|code)=(?:context_length_exceeded|context_window_exceeded|model_context_window_exceeded)(?:[\\s)]|$)"},
     {P_OVERFLOW0 + 0, RX_ICASE, "prompt is too long"},
@@ -260,7 +262,7 @@ static bool token_overflow_evidence(const char *s) {
 
 static bool payload_rejection_text(const char *s) {
     bool any = false;
-    for (int i = P_PAYLOAD0; i <= P_PAYLOAD4 && !any; i++) any = m(i, s);
+    for (int i = P_PAYLOAD0; i <= P_PAYLOAD_LAST && !any; i++) any = m(i, s);
     return any && !token_overflow_evidence(s);
 }
 

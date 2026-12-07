@@ -567,6 +567,9 @@ int main(void) {
             CHECK(aie_is(id, AIE_TIMEOUT) && aie_is(id, AIE_TRANSIENT) && aie_retriable(id));
         }
         CHECK(!aie_is(aie_classify_text("upstream stalled", 0, "anthropic-messages", NULL), AIE_TIMEOUT));
+        /* omp 083190ae65: Vertex's 30 MB cap is a payload rejection */
+        CHECK(aie_is(aie_classify_text("400 The message size (30037042 bytes) exceeds 30.000MB limit.", 400, "openai-completions", NULL),
+                     AIE_PAYLOAD_REJECTED));
         /* omp 210b5c67e7: a blank 402 described as "<provider> request failed: HTTP 402 (no body)" stays opaque */
         CHECK(tr_402_billing_cap_body("openrouter request failed: HTTP 402 (no body)"));
         CHECK(aie_is(aie_classify_text("openrouter request failed: HTTP 402 (no body)", 402, "openai-completions", NULL), AIE_USAGE_LIMIT));

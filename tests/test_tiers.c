@@ -1,6 +1,7 @@
 /* test_tiers.c - WP-14 provider knobs: service-tier families and wire gating (pi-ai types.ts), catalog
  * context-window tiers, cache-warmer timing/tier/replay rules, Anthropic slow-mode headers and lane state machine,
  * the per-family tier map's session JSON. */
+#include "ai/ai_images.h"
 #include "ai/ai.h"
 #include "ai/anthropic_slow.h"
 #include "coding/cachewarm.h"
@@ -271,6 +272,20 @@ static void test_tier_json(void) {
     CHECK(modelctl_tiers_empty(&u));
 }
 
+/* omp 083190ae65: OpenRouter's Muse rows budget inline images (24 MB) and the body (30 MB) on openrouter.ai only */
+static void test_muse_budgets(void) {
+    ai_model_t m = {.id = "meta/muse-spark-1.3", .provider = "openrouter", .api = "openai-completions",
+                    .base_url = "https://openrouter.ai/api/v1"};
+    CHECK(ai_reaches_budgeted_host(&m));
+    CHECK(ai_inline_image_byte_budget(&m) == 24000000);
+    CHECK(ai_request_body_byte_limit(&m) == 30000000);
+    m.base_url = "https://gateway.example.com/v1";
+    CHECK(!ai_reaches_budgeted_host(&m) && ai_request_body_byte_limit(&m) == -1);
+    m.base_url = "https://openrouter.ai/api/v1";
+    m.id = "openai/gpt-5.2";
+    CHECK(ai_request_body_byte_limit(&m) == -1);
+}
+
 /* omp splitSpeedSuffix / splitCliModelSpeed / parseModelSpeed / supportedModelSpeeds / modelSpeedError */
 static void test_model_speeds(void) {
     ai_model_speed_t sp;
@@ -316,6 +331,7 @@ static void test_model_speeds(void) {
 int main(void) {
     catalog_init();
     test_model_speeds();
+    test_muse_budgets();
     test_families();
     test_catalog_new_providers();
     test_context_windows();

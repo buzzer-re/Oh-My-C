@@ -16,6 +16,7 @@
 
 static VEC(ai_model_t *) g_models;
 static hmap_t g_index; /* "provider/id" -> ai_model_t* */
+static hmap_t g_bundled_hosts; /* provider -> host of its bundled base URL (owned strings), before models.yml */
 static json_t *g_providers; /* {providers:{id:{...}}, auth:[...]} */
 static json_t *g_defaults;  /* per-api compat defaults */
 static pthread_once_t g_once = PTHREAD_ONCE_INIT;
@@ -595,6 +596,15 @@ static void do_init(void) {
         }
         json_free(cat);
         g_bundled = g_models.n;
+        hmap_init(&g_bundled_hosts);
+        for (size_t i = 0; i < g_bundled; i++) {
+            const ai_model_t *m = g_models.v[i];
+            if (!m->provider || !m->base_url || hmap_has(&g_bundled_hosts, m->provider)) continue;
+            const char *h = strstr(m->base_url, "://");
+            h = h ? h + 3 : m->base_url;
+            size_t n = strcspn(h, "/:?#");
+            if (n) hmap_put(&g_bundled_hosts, m->provider, xstrndup(h, n));
+        }
     } else {
         LOGE("bundled model catalog missing or corrupt");
     }
@@ -843,6 +853,12 @@ bool catalog_provider_keyless(const char *provider) {
 const char *catalog_model_kind(const ai_model_t *m) {
     const char *k = m ? json_get_str(m->raw, "kind") : NULL;
     return k && *k ? k : "chat";
+}
+
+/* bundledHost: the host of the provider's bundled base URL (every provider bundles one origin), NULL without rows */
+const char *catalog_bundled_host(const char *provider) {
+    catalog_init();
+    return provider ? hmap_get(&g_bundled_hosts, provider) : NULL;
 }
 
 const char *catalog_provider_default_model(const char *provider) {

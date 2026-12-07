@@ -68,6 +68,7 @@ const ai_model_t *catalog_find(const char *provider, const char *id); /* provide
 /* resolve user pattern "provider/id", "id", fuzzy substring; optional ":effort" suffix handled by caller */
 const ai_model_t *catalog_resolve(const char *pattern);
 const char *catalog_provider_default_model(const char *provider);
+const char *catalog_bundled_host(const char *provider); /* bundled base URL host (before models.yml), or NULL */
 json_t *catalog_provider_info(const char *provider);   /* borrowed: {id, envVars, defaultModel, ...} */
 json_t *catalog_auth_providers(void);                  /* borrowed array of OAuth login descriptors */
 /* auth rule `disabled "<reason>"` (providerPauseReason): the provider offers no login and nothing may call it;
