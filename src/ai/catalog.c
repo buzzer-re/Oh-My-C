@@ -967,8 +967,22 @@ static bool provider_has_credentials(const char *p) {
     return ok;
 }
 
+/* hasVertexUrlTemplate / vertexUrlTemplateValues (omp c28434de2a): a Vertex partner row carries its address as a
+ * `{project}` / `{location}` template only GOOGLE_CLOUD_PROJECT|GCP_PROJECT|GCLOUD_PROJECT with
+ * GOOGLE_VERTEX_LOCATION|GOOGLE_CLOUD_LOCATION|VERTEX_LOCATION fill; with either unset no request can address it */
+static bool unaddressable(const ai_model_t *m) {
+    const char *u = m->base_url;
+    if (!u || str_eq(m->api, "google-vertex")) return false;
+    if (!strstr(u, "{project}") && !strstr(u, "{location}") && !strstr(u, "%7Bproject%7D") && !strstr(u, "%7Blocation%7D"))
+        return false;
+    bool project = !str_empty(env_get("GOOGLE_CLOUD_PROJECT")) || !str_empty(env_get("GCP_PROJECT")) || !str_empty(env_get("GCLOUD_PROJECT"));
+    bool location = !str_empty(env_get("GOOGLE_VERTEX_LOCATION")) || !str_empty(env_get("GOOGLE_CLOUD_LOCATION")) ||
+                    !str_empty(env_get("VERTEX_LOCATION"));
+    return !(project && location);
+}
+
 bool catalog_model_available(const ai_model_t *m) {
-    return m && !json_get_bool(m->raw, "gone", false) && provider_has_credentials(m->provider);
+    return m && !json_get_bool(m->raw, "gone", false) && !unaddressable(m) && provider_has_credentials(m->provider);
 }
 
 /* Port of catalog compat delegation (rules.json cascade: classes/openai.kdl): openai-class revision 5.6.0 is
