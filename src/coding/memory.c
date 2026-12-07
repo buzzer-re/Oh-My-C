@@ -555,7 +555,8 @@ static char *read_summary(const char *root) {
 
 /* instructions for whichever backend is active; NULL when it contributes nothing */
 char *memory_instructions(struct app *a) {
-    if (!backend_is("local")) return NULL; /* off; hindsight/mnemopi/sharpshooter are not implemented */
+    /* off; hindsight/mnemopi/sharpshooter are not implemented. `memory: false` agents run with memory.backend off */
+    if (!backend_is("local") || a->opts.no_memory) return NULL;
     mem_cfg_t cfg;
     load_cfg(&cfg);
     memory_rt_t *m = a->memory;

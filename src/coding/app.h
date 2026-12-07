@@ -34,6 +34,7 @@ typedef struct {
     bool no_tools;
     bool no_context_files, no_skills, no_rules;
     bool subagent;
+    bool no_memory; /* agent frontmatter `memory: false`: no memory recall or instructions, memory tools or autolearn */
     const char *mcp_seed_scope; /* the spawner's view of the shared MCP manager (borrowed; NULL: the owner) */
     int subagent_depth;
     int max_turns;
@@ -469,6 +470,9 @@ char *app_resolve_user_path(app_t *a, const char *p);
  * to the calling turn) so the continuation re-executes the calls; a restored session whose context already lost the
  * failed turn asks the display transcript. False when busy or nothing to retry. Resets the retry budget. */
 bool app_retry_prepare(app_t *a);
+/* app_retry_prepare with replayTools: false never strips a failed tool batch for re-execution (the model answers from
+ * where the transcript stops) */
+bool app_retry_prepare_ex(app_t *a, bool replay_tools);
 bool app_retry_available(app_t *a);           /* app_retry_prepare would retry (no changes made) */
 int app_retry(app_t *a, char **err);          /* app_retry_prepare + agent_continue (blocking); *err "Nothing to retry" */
 /* hasAbortedToolCallTail: idle, and the last turn died on a tool call (Esc during a tool, a stream failure after

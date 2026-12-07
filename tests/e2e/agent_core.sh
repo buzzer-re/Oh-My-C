@@ -147,3 +147,30 @@ M=$(ac_mark)
 check "tool result sanitized" "read='[ctl.txt#B07C]\n1:alphabeta red gamma delta' thrown=\"Path 'no\x01such.txt' not found\"" python3 -I "$T/ac_req.py" "$T/req.jsonl" "$M" '
 tools=[text(m) for r in main for m in r["messages"] if m.get("role") == "tool"]
 print("read=%r thrown=%r" % (next(t for t in tools if "ctl.txt#" in t), next(t for t in tools if "not found" in t)))'
+# subagent definitions (omp 1eac58bdcd, 9c318a1ea9, ee43c81108, c0d6329a7c, bec1c82b44): `memory: false` drops the
+# memory bank (no memory:// namespace), a `skills` allowlist filters the listed skills, every child is told where its
+# relative paths resolve, ids are cleaned to [A-Za-z0-9_-] and a session-folder name (`local`) or Windows device name
+# (`con`) gets a numbered id; task.peerMessaging: false drops the child's peer roster
+SA="$T/acsub"; SAW="$T/acsubw"
+mkdir -p "$SA" "$SAW/.omc/agents" "$SAW/.omc/skills/keep-one" "$SAW/.omc/skills/drop-one"
+cp "$T/agent/models.yml" "$SA/models.yml"
+printf 'modelRoles:\n  default: mock/mock-1\nmemory:\n  backend: local\n' > "$SA/config.yml"
+printf -- '---\nname: nomem\ndescription: No memory agent\nmemory: false\nskills: [keep-*]\n---\nNo-memory role.\n' > "$SAW/.omc/agents/nomem.md"
+printf -- '---\nname: keep-one\ndescription: Kept skill\n---\nK\n' > "$SAW/.omc/skills/keep-one/SKILL.md"
+printf -- '---\nname: drop-one\ndescription: Dropped skill\n---\nD\n' > "$SAW/.omc/skills/drop-one/SKILL.md"
+M=$(ac_mark)
+(cd "$SAW" && timeout 60 env OMC_CODING_AGENT_DIR="$SA" "$B" --model mock/mock-1 --no-session -p \
+    'call:task:{"context":"c","tasks":[{"task":"say:sub-a","agent":"nomem","name":"local"},{"task":"say:sub-b","name":"my task"},{"task":"say:sub-c","name":"con"}]}' </dev/null >/dev/null 2>&1)
+printf 'modelRoles:\n  default: mock/mock-1\ntask:\n  peerMessaging: false\n' > "$SA/config.yml"
+(cd "$SAW" && timeout 60 env OMC_CODING_AGENT_DIR="$SA" "$B" --model mock/mock-1 --no-session -p 'call:task:{"context":"c","tasks":[{"task":"say:sub-d"}]}' </dev/null >/dev/null 2>&1)
+check "subagent definitions" "memory=True skills=True cwd=True ids=True peers=True" python3 -I "$T/ac_req.py" "$T/req.jsonl" "$M" '
+sysp=lambda r: "".join(text(m) for m in r["messages"] if m.get("role") == "system")
+sub=lambda w: [r for r in main if ("Complete assignment thoroughly:\n\n" + w) in text(r["messages"][-1])][0]
+a, b, d = sub("say:sub-a"), sub("say:sub-b"), sub("say:sub-d")
+mem = "memory://root" not in sysp(a) and "memory://root" in sysp(b)
+sk = "keep-one" in sysp(a) and "drop-one" not in sysp(a) and "drop-one" in sysp(b)
+cwd = "File tools resolve relative paths against `%s`" % sys.argv[1].replace("req.jsonl", "acsubw") in sysp(a)
+tools = " ".join(text(m) for r in main for m in r["messages"] if m.get("role") == "tool")
+ids = all(("`%s`" % i) in tools for i in ("local-2", "mytask", "con-2"))
+peers = "# Peers" in sysp(b) and "# Peers" not in sysp(d)
+print("memory=%s skills=%s cwd=%s ids=%s peers=%s" % (mem, sk, cwd, ids, peers))'

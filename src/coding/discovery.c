@@ -944,6 +944,24 @@ static void filter_skills(discovery_t *d) {
     d->skills.n = w;
 }
 
+/* filterSkillsByAllowlist: keep the skills whose name one of `allow`'s exact names or globs matches (Bun.Glob) */
+void discovery_keep_skills(discovery_t *d, const json_t *allow) {
+    size_t w = 0;
+    for (size_t i = 0; i < d->skills.n; i++) {
+        skill_t *s = &d->skills.v[i];
+        if (skill_name_matches(allow, s->name)) {
+            d->skills.v[w++] = *s;
+            continue;
+        }
+        free(s->name);
+        free(s->description);
+        free(s->path);
+        free(s->dir);
+        free(s->plugin_root);
+    }
+    d->skills.n = w;
+}
+
 /* compileModelPatterns + matchModelPattern (utils/model-patterns.ts): the value of the longest key occurring in
  * `model` (case-insensitive substring; equal lengths keep key order) */
 static const char *model_pattern_match(const json_t *record, const char *model) {
@@ -1154,7 +1172,7 @@ json_t *build_system_prompt(const sysprompt_opts_t *o) {
     sysprompt_url_host_t host = {
         .skill_uri_access = json_len(skills) > 0,
         .rule_count = json_len(rules),
-        .memory_local = str_eq(memory_backend(), "local"),
+        .memory_local = !o->no_memory && str_eq(memory_backend(), "local"),
         .out_replies = settings_configured("out.enabled") ? settings_bool("out.enabled", true) : o->tui_transcript,
         .settings_approval = o->tui_transcript,
         .subagent = o->subagent,

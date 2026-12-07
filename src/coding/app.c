@@ -2313,6 +2313,7 @@ void app_rebuild_system_prompt(app_t *a) {
                            .model_key = a->model ? label : NULL,
                            .append_prompt = a->sys_append,
                            .subagent = a->opts.subagent,
+                           .no_memory = a->opts.no_memory,
                            .skill_desc = skilldesc_render,
                            .skill_desc_ud = a->skilldesc,
                            .tool_labels = labels,
@@ -2321,7 +2322,8 @@ void app_rebuild_system_prompt(app_t *a) {
                            .auto_qa = !a->opts.tools && !a->opts.no_tools && toolcmd_autoqa_enabled(),
                            .tool_refs = refs,
                            .delegation_bias = model_delegation_bias(a->model),
-                           .irc_enabled = !a->opts.tools && !a->opts.no_tools && agent_find_tool(a->agent, "task") != NULL,
+                           .irc_enabled = !a->opts.tools && !a->opts.no_tools && agent_find_tool(a->agent, "task") != NULL &&
+                                          agents_irc_enabled(a->env->subagent_depth),
                            .generated_append = sb_cstr(&gen),
                            .tui_transcript = a->opts.has_ui && !a->opts.subagent};
     json_t *blocks = build_system_prompt(&so);
@@ -3783,13 +3785,15 @@ static void strip_for_tool_replay(app_t *a, json_t *msgs, size_t start) {
     while (json_len(msgs) > start) json_free(json_arr_remove(msgs, json_len(msgs) - 1));
 }
 
-bool app_retry_prepare(app_t *a) {
+bool app_retry_prepare(app_t *a) { return app_retry_prepare_ex(a, true); }
+
+bool app_retry_prepare_ex(app_t *a, bool replay_tools) {
     if (agent_is_running(a->agent)) return false;
     pthread_mutex_lock(&a->agent->mu);
     json_t *msgs = a->agent->messages;
     ssize_t turn_end = tr_retryable_turn_end(msgs);
     if (turn_end >= 0) {
-        ssize_t replay = tr_tool_replay_start(msgs);
+        ssize_t replay = replay_tools ? tr_tool_replay_start(msgs) : -1;
         if (replay >= 0) {
             strip_for_tool_replay(a, msgs, (size_t)replay);
         } else {
@@ -3808,7 +3812,7 @@ bool app_retry_prepare(app_t *a) {
         pthread_mutex_lock(&a->agent->mu);
         msgs = a->agent->messages;
         /* the boundary is already gone from active context; an intact failed batch still at the tail replays */
-        ssize_t replay = tr_tool_replay_start(msgs);
+        ssize_t replay = replay_tools ? tr_tool_replay_start(msgs) : -1;
         if (replay >= 0) strip_for_tool_replay(a, msgs, (size_t)replay);
     }
     pthread_mutex_unlock(&a->agent->mu);
@@ -4992,6 +4996,11 @@ app_t *app_subagent_new_at(app_t *parent, const char *agent_name, const char *mo
     o.auto_approve = parent->opts.auto_approve;
     o.subagent_depth = parent->env->subagent_depth + 1;
     o.no_context_files = false;
+    /* `memory: false` (executor.ts MEMORY_OFF_SETTINGS): memory.backend off and autolearn off for this child */
+    json_t *memv = json_get(def, "memory");
+    o.no_memory = json_is_bool(memv) && !memv->u.b;
+    /* `skills`: the allowlist the child's skill list is filtered by (absent: every skill) */
+    json_t *allow = json_is_arr(json_get(def, "skills")) ? json_clone(json_get(def, "skills")) : NULL;
     /* tier.subagent: inherit the parent's live per-family tiers (tracks /fast), or one tier for every family */
     ai_service_tiers_t parent_tiers, child_tiers;
     pthread_mutex_lock(&parent->tier_mu);
@@ -5007,7 +5016,16 @@ app_t *app_subagent_new_at(app_t *parent, const char *agent_name, const char *mo
     free(chosen);
     strvec_free(&tools);
     json_free(defs);
-    if (!child) return NULL;
+    if (!child) {
+        json_free(allow);
+        return NULL;
+    }
+    if (allow) { /* executor.ts subagentSkills: the child lists only what the agent's allowlist admits */
+        discovery_keep_skills(&child->disc, allow);
+        discovery_keep_skills(&child->prompt_skills, allow);
+        json_free(allow);
+        app_rebuild_system_prompt(child);
+    }
     postmortem_set_spawner(child, parent);
     costgate_attach_subagent(child);
     /* subagents share the parent's artifact id space and directory (omp adoptArtifactManager) */

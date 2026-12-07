@@ -656,7 +656,7 @@ static agent_tool_t *manage_skill_tool_new(tool_env_t *env) {
 }
 
 void autolearn_register_tools(app_t *a, agent_t *ag) {
-    if (!settings_bool("autolearn.enabled", false)) return;
+    if (!settings_bool("autolearn.enabled", false) || a->opts.no_memory) return; /* `memory: false` agents */
     const strvec_t *req = a->opts.tools;
     bool top = !a->opts.subagent;
     /* allowed: top-level, or an explicit tool list (tools/index.ts isToolAllowed) */

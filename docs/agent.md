@@ -718,7 +718,9 @@ tools are exclusive and mountable as bash tool commands.
 - **Agent definitions** (`tools/task.c` `agent_defs_load`): the bundled `scout`, `reviewer`,
   `security-reviewer`, `task` and `sonic` (omp `task/agents.ts` order), then user agents
   from `<agent dir>/agents` and project agents from `.omc/agents`, `.omp/agents`, `.claude/agents`
-  (markdown with frontmatter: tools, model, ...).
+  (markdown with frontmatter: tools, model, ...). `memory: false` runs the child with the memory backend and
+  autolearn off (no memory instructions or `memory://` namespace, no `learn`/`manage_skill`); a `skills` list (names or
+  globs, array or CSV) filters the child's skills to the ones it admits (`skills: []` passes none, absent passes all).
 - **task.steps** (off by default): items carry `steps` instead of `task` (schema and description switch). The steps
   go out in at most 4 prompts (`subagent-step.md`, earlier prompts taking the extra steps); the first is the
   assignment, each later one is sent once the child delivered the previous one with a clean final message, whose text
@@ -731,8 +733,16 @@ tools are exclusive and mountable as bash tool commands.
   LSP and artifact store, run at most `task.maxRecursionDepth` deep (default 1 since omp 19.4: subagents spawn no subagents), and use the `task` model role
   or the definition's model. With `async.enabled` (the default), each spawn becomes a background
   job and the result is delivered automatically. Otherwise the call blocks.
+- **Agent ids** (output-manager.ts): a requested name is trimmed and cut to `A-Za-z0-9_-` (48 chars; nothing left: a
+  generated name), and is unique without regard to letter case against every id the process handed out and the
+  `<id>.jsonl`/`<id>.md` stems already in the artifacts folder; repeats get `-2`, `-3`, … A top-level id also avoids the
+  artifacts folder's fixed entries (`local`, `btw-history`, `annotation-drafts`, `blobs`, `changes`, `mcp`,
+  `url-search`), `__advisor` and Windows device names (`con` → `con-2`). Every child's system prompt names the
+  directory its relative paths resolve against.
 - **Peer messaging**: subagents stay alive and idle after their run. `write agent://<id>` (or
   `agent://all`, main agent only) sends a message, an idle agent wakes to answer, and `wait` collects replies.
+  `task.peerMessaging: false` stops subagents messaging (no peer roster in their prompt; `write agent://` fails with
+  "Peer messaging is unavailable in this session."); a top-level session messages while it can spawn.
   `agent://<id>?progress` is an interim note. Progress notes, and broadcast legs from a peer rather than the recipient's
   ancestor, ask nothing, so they queue as asides (`agent_aside`) for the next step boundary: they never end a `wait` or
   interrupt bash. A broadcast from the recipient's ancestor (the main agent, the only broadcaster) interrupts: it ends a
