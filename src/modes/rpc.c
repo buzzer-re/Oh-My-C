@@ -1867,7 +1867,7 @@ again:;
     json_arr_foreach(waiting, wi, w) {
         json_t *x = json_obj();
         json_set_str(x, "type", "prompt_result");
-        if (json_is_str(w)) json_set_str(x, "id", json_sv(w));
+        if (json_get_str(w, "id")) json_set_str(x, "id", json_get_str(w, "id"));
         json_set_bool(x, "agentInvoked", true);
         json_set_str(x, "status", json_get_str(res, "status"));
         json_set_bool(x, "sessionSettled", settled);
@@ -3528,12 +3528,17 @@ static void handle(rpc_t *r, json_t *cmd) {
                 m = msg_user_typed(content_with_images(x, json_get_arr(cmd, "images")));
                 free(x);
             }
+            char *qtext = ai_message_text(m); /* the queued message's text: remove_queued_message names it */
             if (str_eq(behav, "followUp")) agent_follow_up(a->agent, m);
             else agent_steer(a->agent, m);
             pthread_mutex_lock(&r->mu);
             if (!r->waiting) r->waiting = json_arr();
-            json_push(r->waiting, id ? json_str(id) : json_null());
+            json_t *wt = json_obj();
+            json_set(wt, "id", id ? json_str(id) : json_null());
+            json_set_str(wt, "text", qtext ? qtext : "");
+            json_push(r->waiting, wt);
             pthread_mutex_unlock(&r->mu);
+            free(qtext);
             respond(r, id, type, true, NULL, NULL);
             return;
         }
@@ -4096,6 +4101,26 @@ static void handle(rpc_t *r, json_t *cmd) {
             }
         }
         respond(r, id, type, true, d, NULL);
+        /* the removed message was an RPC prompt's queued message: that prompt ends aborted, after this response */
+        if (done && !promote) {
+            json_t *owed = NULL;
+            pthread_mutex_lock(&r->mu);
+            for (size_t i = 0; r->waiting && i < json_len(r->waiting) && !owed; i++)
+                if (str_eq(json_get_str(json_at(r->waiting, i), "text"), msg)) owed = json_arr_remove(r->waiting, i);
+            bool running = r->running;
+            pthread_mutex_unlock(&r->mu);
+            if (owed) {
+                json_t *x = json_obj();
+                json_set_str(x, "type", "prompt_result");
+                if (json_get_str(owed, "id")) json_set_str(x, "id", json_get_str(owed, "id"));
+                json_set_bool(x, "agentInvoked", true);
+                json_set_str(x, "status", "aborted");
+                json_set_bool(x, "sessionSettled", !running);
+                emit(r, x);
+                json_free(x);
+                json_free(owed);
+            }
+        }
     } else if (!strcmp(type, "set_auto_compaction") || !strcmp(type, "set_auto_retry")) {
         settings_set_runtime(!strcmp(type, "set_auto_compaction") ? "compaction.enabled" : "retry.enabled",
                              json_bool(json_get_bool(cmd, "enabled", true)));
