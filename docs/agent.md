@@ -619,7 +619,9 @@ what is being fixed. An `advise` call from a cancelled review records nothing (`
   guidance, and a post-stop private capture turn.
   The private capture turn advertises the main turn's tool list in its order, so it reuses that turn's prompt cache
   (it sends the main session id as the cache key and keeps its own provider session id); every tool but `learn` and
-  `manage_skill` is a copy that refuses the call without running anything.
+  `manage_skill` is a copy that refuses the call without running anything. A capture stops after `autolearn.maxTurns`
+  model requests that went on with tool calls (default 10, read per capture), or once it repeats a tool call by the
+  `model.toolCallLoopGuard` rules, with an `auto-learn:` info notice saying why.
 
 ## Prompt-cache warming (`coding/cachewarm.c`)
 

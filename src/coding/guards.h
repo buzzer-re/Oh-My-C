@@ -31,6 +31,9 @@ void guards_mid_run_nudge(struct app *a, const agent_event_t *ev);
 int guards_stop_recovery(struct app *a);
 /* the stop-time todo completion reminder; true when it was appended and the caller must agent_continue() */
 bool guards_todo_reminder(struct app *a);
+/* a ToolCallLoopGuard of its own for a detached loop (the auto-learn capture; `g` from guards_new): records one turn
+ * end; returns the repeated tool's name (owned) and *count once the model.toolCallLoopGuard threshold is reached */
+char *guards_loop_observe(guards_t *g, const json_t *msg, const json_t *results, const json_t *unresolved, int *count);
 
 /* exposed for tests: todo-tracker isAwaitingUserAnswer over assistant text */
 bool guards_awaiting_user_answer(const char *text);
