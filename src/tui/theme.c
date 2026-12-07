@@ -92,6 +92,11 @@ tui_color_mode_t tui_detect_color_mode(void) {
                  strstr(term, "alacritty") || strstr(term, "foot")))
         return TUI_COLOR_TRUECOLOR;
     if (env_get("WT_SESSION")) return TUI_COLOR_TRUECOLOR;
+#ifdef _WIN32
+    /* omp 8d8fbbc47f: every local Windows console draws 24-bit color (conhost since 1703, Windows Terminal, which
+     * omits WT_SESSION when it adopts a console started from Win+R); SSH keeps the env-derived depth */
+    if (!env_get("SSH_CONNECTION") && !env_get("SSH_TTY") && !env_get("SSH_CLIENT")) return TUI_COLOR_TRUECOLOR;
+#endif
     return TUI_COLOR_256;
 }
 
@@ -449,11 +454,34 @@ char *tui_bgs(const tui_theme_t *th, tui_tc_t slot, const char *text) {
     return sb_detach(&b);
 }
 
+/* italicsDefault (omp 3aa0569c83): `screen`/`screen-*` terminfo maps smso to SGR 3 with no sitm, so GNU screen and
+ * tmux/byobu panes on a screen* TERM draw SGR 3 as reverse video; the theme's `em` then emits nothing */
+static bool screen_term(const char *t) {
+    char *l = str_lower(t ? t : "");
+    bool r = str_starts(l, "screen") && (l[6] == 0 || l[6] == '-' || l[6] == '.');
+    free(l);
+    return r;
+}
+bool tui_italics_detect(void) {
+    if (screen_term(env_get("TERM"))) return false;
+    const char *bt = env_get("BYOBU_TERM");
+    if (bt && *bt && screen_term(bt) && (env_get("TMUX") || env_get("STY"))) return false;
+    return true;
+}
+static int g_italics = -1;
+bool tui_italics(void) {
+    if (g_italics < 0) g_italics = tui_italics_detect();
+    return g_italics;
+}
+void tui_set_italics(bool on) { g_italics = on; }
+const char *tui_em_on(void) { return tui_italics() ? "\x1b[3m" : ""; }
+const char *tui_em_off(void) { return tui_italics() ? "\x1b[23m" : ""; }
+
 static char *wrap_attr(const char *on, const char *text, const char *off) {
     return xasprintf("%s%s%s", on, text ? text : "", off);
 }
 char *tui_bold(const char *text) { return wrap_attr("\x1b[1m", text, "\x1b[22m"); }
-char *tui_italic(const char *text) { return wrap_attr("\x1b[3m", text, "\x1b[23m"); }
+char *tui_italic(const char *text) { return wrap_attr(tui_em_on(), text, tui_em_off()); }
 char *tui_underline(const char *text) { return wrap_attr("\x1b[4m", text, "\x1b[24m"); }
 char *tui_dim(const char *text) { return wrap_attr("\x1b[2m", text, "\x1b[22m"); }
 char *tui_inverse(const char *text) { return wrap_attr("\x1b[7m", text, "\x1b[27m"); }

@@ -296,8 +296,8 @@ static char *composer_hint(void *ud) {
     if (running && !u->focus_id && hint_uses("agents") < 3) { /* the ←← gesture opens the agent hub */
         char *key = ui_double_tap_hint("left");
         char *k = fgw(TUI_TC_ACCENT, key);
-        char *r = xasprintf("%s %s\x1b[3mto see %zu running %s\x1b[23m\x1b[39m", k, tui_fg_seq(TH(), TUI_TC_DIM), running,
-                            running == 1 ? "agent" : "agents");
+        char *r = xasprintf("%s %s%sto see %zu running %s%s\x1b[39m", k, tui_fg_seq(TH(), TUI_TC_DIM), tui_em_on(), running,
+                            running == 1 ? "agent" : "agents", tui_em_off());
         free(k);
         free(key);
         return r;
@@ -306,7 +306,8 @@ static char *composer_hint(void *ud) {
     if (json_len(ui_view_app(u)->agent->messages) > 0) return NULL;
     char *key = ui_key_hint("shift+tab");
     char *k = fgw(TUI_TC_ACCENT, key);
-    char *r = xasprintf("%s %s\x1b[3mto change thinking effort\x1b[23m\x1b[39m", k, tui_fg_seq(TH(), TUI_TC_DIM));
+    char *r = xasprintf("%s %s%sto change thinking effort%s\x1b[39m", k, tui_fg_seq(TH(), TUI_TC_DIM), tui_em_on(),
+                        tui_em_off());
     free(k);
     free(key);
     return r;

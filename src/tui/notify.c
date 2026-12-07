@@ -56,7 +56,7 @@ static const char *from_program(const char *p) {
         {"kitty", "kitty"},   {"ghostty", "ghostty"}, {"wezterm", "wezterm"},   {"iterm.app", "iterm2"},
         {"iterm2", "iterm2"}, {"vscode", "vscode"},   {"alacritty", "alacritty"}, {"warpterminal", "warp"},
         {"orca", "orca"},     {"otty", "otty"},       {"rio", "rio"},           {"tern", "tern"},
-        {"monstar", "monstar"}, {"rex", "rex"},
+        {"monstar", "monstar"}, {"rex", "rex"},         {"zed", "alacritty"},
     };
     for (size_t i = 0; i < ARRAY_LEN(MAP); i++)
         if (str_ieq(p, MAP[i][0])) return MAP[i][1];
@@ -105,15 +105,34 @@ static strvec_t query_tmux_client_names(void) {
     return out;
 }
 
+/* classifyMultiplexer(env) !== null: a grid-owning multiplexer or Orca (paired, nonempty pane/worktree ids) */
+static bool any_multiplexer(void) {
+    if (tui_inside_multiplexer()) return true;
+    const char *pk = env_get("ORCA_PANE_KEY"), *wt = env_get("ORCA_WORKTREE_ID");
+    char *a = str_trim(pk ? pk : ""), *b = str_trim(wt ? wt : "");
+    bool orca = *a && *b;
+    free(a);
+    free(b);
+    return orca;
+}
+
+/* detectTerminalId (omp 3b79b0da39, ddf1dfeb4d): Kitty and Alacritty set no TERM_PROGRAM of their own, so their marker
+ * wins only beside their own TERM; then a known TERM_PROGRAM outranks the other emulator markers, which leak into apps
+ * launched from that emulator's shell; an unknown TERM_PROGRAM outside a multiplexer ignores those markers */
 static const char *detect(bool query_tmux) {
-    if (env_get("KITTY_WINDOW_ID")) return "kitty";
-    if (env_get("GHOSTTY_RESOURCES_DIR")) return "ghostty";
-    if (env_get("WEZTERM_PANE")) return "wezterm";
-    if (env_get("ITERM_SESSION_ID")) return "iterm2";
-    if (env_get("VSCODE_PID")) return "vscode";
-    if (env_get("ALACRITTY_WINDOW_ID")) return "alacritty";
+    const char *term_env = env_get("TERM");
+    if (env_get("KITTY_WINDOW_ID") && str_eq(term_env, "xterm-kitty")) return "kitty";
+    if (env_get("ALACRITTY_WINDOW_ID") && str_eq(term_env, "alacritty")) return "alacritty";
     const char *id = from_program(env_get("TERM_PROGRAM"));
     if (id) return id;
+    if (!env_get("TERM_PROGRAM") || any_multiplexer()) {
+        if (env_get("KITTY_WINDOW_ID")) return "kitty";
+        if (env_get("GHOSTTY_RESOURCES_DIR")) return "ghostty";
+        if (env_get("WEZTERM_PANE")) return "wezterm";
+        if (env_get("ITERM_SESSION_ID")) return "iterm2";
+        if (env_get("VSCODE_PID")) return "vscode";
+        if (env_get("ALACRITTY_WINDOW_ID")) return "alacritty";
+    }
     if (str_ieq(env_get("LC_TERMINAL"), "iTerm2") && !tui_inside_multiplexer()) return "iterm2";
     if (query_tmux && tui_inside_tmux()) {
         strvec_t names = query_tmux_client_names();
@@ -143,7 +162,7 @@ const char *tui_terminal_id(void) {
 tui_notify_proto_t tui_terminal_notify_protocol(const char *id) {
     if (str_eq(id, "kitty") || str_eq(id, "otty") || str_eq(id, "tern")) return TUI_NOTIFY_OSC99;
     if (str_eq(id, "ghostty") || str_eq(id, "wezterm") || str_eq(id, "iterm2") || str_eq(id, "warp") ||
-        str_eq(id, "monstar"))
+        str_eq(id, "monstar") || str_eq(id, "rex")) /* omp 5611fa88e2 */
         return TUI_NOTIFY_OSC9;
     return TUI_NOTIFY_BELL;
 }

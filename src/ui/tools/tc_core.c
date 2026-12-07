@@ -540,7 +540,7 @@ char *tc_format_number(double n) {
     return xasprintf("%.0f%s", (double)(int64_t)(n / d + 0.5), suf);
 }
 
-char *tc_italic(const char *s) { return xasprintf("\x1b[3m%s\x1b[23m", s ? s : ""); }
+char *tc_italic(const char *s) { return xasprintf("%s%s%s", tui_em_on(), s ? s : "", tui_em_off()); }
 
 char *tc_format_duration(int64_t ms) {
     const int64_t SEC = 1000, MIN = 60 * SEC, HOUR = 60 * MIN, DAY = 24 * HOUR;

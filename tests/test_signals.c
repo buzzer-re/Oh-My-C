@@ -29,7 +29,9 @@ static const char *ENV_KEYS[] = {"KITTY_WINDOW_ID", "GHOSTTY_RESOURCES_DIR", "WE
                                  "COLORTERM", "TMUX", "STY", "ZELLIJ", "HERDR_ENV", "HERDR_PANE_ID", "HERDR_TAB_ID",
                                  "HERDR_WORKSPACE_ID", "CMUX_WORKSPACE_ID", "CMUX_SURFACE_ID", "CMUX_REMOTE_TRANSPORT",
                                  "WMUX", "WMUX_SURFACE_ID", "PI_NOTIFICATIONS", "OMC_NOTIFICATIONS",
-                                 "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR", "PI_NO_DESKTOP_NOTIFY"};
+                                 "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR", "PI_NO_DESKTOP_NOTIFY",
+                                 "ORCA_PANE_KEY", "ORCA_WORKTREE_ID"};
+
 static void clear_env(void) {
     for (size_t i = 0; i < sizeof ENV_KEYS / sizeof *ENV_KEYS; i++) unsetenv(ENV_KEYS[i]);
 }
@@ -125,8 +127,24 @@ int main(void) {
     CHECK(str_eq(tui_terminal_id_detect(false), "iterm2"));
     setenv("TERM_PROGRAM", "WarpTerminal", 1);
     CHECK(str_eq(tui_terminal_id_detect(false), "warp"));
-    setenv("KITTY_WINDOW_ID", "1", 1);
+    setenv("KITTY_WINDOW_ID", "1", 1); /* omp 3b79b0da39: a leaked Kitty marker loses to a known TERM_PROGRAM */
+    CHECK(str_eq(tui_terminal_id_detect(false), "warp"));
+    setenv("TERM", "xterm-kitty", 1); /* ...but wins beside Kitty's own TERM */
     CHECK(str_eq(tui_terminal_id_detect(false), "kitty"));
+    clear_env();
+    setenv("GHOSTTY_RESOURCES_DIR", "/x", 1);
+    setenv("TERM_PROGRAM", "zed", 1); /* omp 6c2e31c9c8: Zed from a Ghostty shell is Zed (the alacritty profile) */
+    CHECK(str_eq(tui_terminal_id_detect(false), "alacritty"));
+    setenv("TERM_PROGRAM", "Hyper", 1); /* an unknown TERM_PROGRAM ignores leaked markers outside a multiplexer */
+    CHECK(str_eq(tui_terminal_id_detect(false), "base"));
+    setenv("TMUX", "/tmp/x,1,0", 1); /* ...but not inside one */
+    CHECK(str_eq(tui_terminal_id_detect(false), "ghostty"));
+    clear_env();
+    setenv("ALACRITTY_WINDOW_ID", "1", 1);
+    setenv("TERM_PROGRAM", "iTerm.app", 1);
+    CHECK(str_eq(tui_terminal_id_detect(false), "iterm2"));
+    setenv("TERM", "alacritty", 1); /* omp ddf1dfeb4d: Alacritty from an iTerm2 shell */
+    CHECK(str_eq(tui_terminal_id_detect(false), "alacritty"));
     clear_env();
     setenv("LC_TERMINAL", "iTerm2", 1);
     CHECK(str_eq(tui_terminal_id_detect(false), "iterm2"));
@@ -143,7 +161,7 @@ int main(void) {
     setenv("TERM_PROGRAM", "rex", 1); /* omp c76e737a */
     CHECK(str_eq(tui_terminal_id_detect(false), "rex"));
     unsetenv("TERM_PROGRAM");
-    CHECK(tui_terminal_notify_protocol("rex") == TUI_NOTIFY_BELL);
+    CHECK(tui_terminal_notify_protocol("rex") == TUI_NOTIFY_OSC9); /* omp 5611fa88e2 */
     CHECK(tui_terminal_notify_protocol("kitty") == TUI_NOTIFY_OSC99);
     CHECK(tui_terminal_notify_protocol("tern") == TUI_NOTIFY_OSC99);
     CHECK(tui_terminal_notify_protocol("ghostty") == TUI_NOTIFY_OSC9);

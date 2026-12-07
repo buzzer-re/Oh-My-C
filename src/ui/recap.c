@@ -162,7 +162,7 @@ static void present(ui_t *u, const char *reply) {
     char *line = tui_truncate_to_width(flat, RECAP_MAX_CELLS, "…");
     free(flat);
     if (*line) {
-        char *body = xasprintf("\x1b[3m※ recap: %s\x1b[23m", line);
+        char *body = xasprintf("%s※ recap: %s%s", tui_em_on(), line, tui_em_off());
         char *styled = tui_fgs(NULL, TUI_TC_DIM, body);
         tui_container_add(u->chat, &tui_text_new(styled, 1, 0)->base);
         free(styled);
