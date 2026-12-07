@@ -28,7 +28,10 @@ print("read after bash:", "ok" if len(r) == 2 and r[0].startswith("wrote") and r
 
 r = results([["bash", {"command": "sleep 1; echo first > bo2.txt; echo one"}],
              ["bash", {"command": "test -e bo2.txt && echo serial || echo parallel"}]])
-print("bash beside bash:", r[1].replace("\n", " ") if len(r) == 2 and r[0].startswith("one") else r)
+# whichever call takes the session shell first, the other runs in a copy of it and says so
+busy = "[shell busy; state not kept]"
+print("bash beside bash:", r[1].split("\n")[0] + (", one copied" if sum(busy in x for x in r) == 1 else "")
+      if len(r) == 2 and r[0].startswith("one") else r)
 
 open("bo3.txt", "w").write("a\n")
 r = results([["bash", {"command": "sleep 0.5; echo b >> bo3.txt; echo appended"}],

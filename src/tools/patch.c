@@ -444,10 +444,11 @@ static void nb_stringify(sb_t *b, const json_t *v, int depth) {
 }
 
 static json_t *nb_cell(const json_t *orig_cells, size_t norig, bool *used, const char *type, long idx,
-                       const strvec_t *src_lines) {
+                       const strvec_t *src_lines, bool *created) {
     char *src = strvec_join(src_lines, "\n");
     json_t *cell;
-    if (idx >= 0 && (size_t)idx < norig && !used[idx]) {
+    *created = !(idx >= 0 && (size_t)idx < norig && !used[idx]);
+    if (!*created) {
         used[idx] = true;
         cell = json_clone(json_at(orig_cells, (size_t)idx));
         json_set_str(cell, "cell_type", type);
@@ -496,12 +497,17 @@ static char *nb_serialize(const char *original, const char *text, const char *di
     char *ctype = NULL;
     long cidx = -1;
     strvec_t src = {0};
+    VEC(bool) fresh = {0}; /* per cell of `next`: created, not an original cell kept */
     bool ok = true;
     for (size_t i = 0; i < lines.n; i++) {
         char *t = NULL;
         long idx = -1;
         if (nb_marker(lines.v[i], 2, true, &t, &idx)) {
-            if (ctype) json_push(next, nb_cell(orig, norig, used, ctype, cidx, &src));
+            if (ctype) {
+                bool created;
+                json_push(next, nb_cell(orig, norig, used, ctype, cidx, &src, &created));
+                vec_push(&fresh, created);
+            }
             free(ctype);
             strvec_free(&src);
             ctype = t;
@@ -519,7 +525,11 @@ static char *nb_serialize(const char *original, const char *text, const char *di
         if (nb_marker(lines.v[i], 3, false, NULL, NULL)) strvec_push_own(&src, xasprintf("# %s", lines.v[i] + 3));
         else strvec_push(&src, lines.v[i]);
     }
-    if (ok && ctype) json_push(next, nb_cell(orig, norig, used, ctype, cidx, &src));
+    if (ok && ctype) {
+        bool created;
+        json_push(next, nb_cell(orig, norig, used, ctype, cidx, &src, &created));
+        vec_push(&fresh, created);
+    }
     /* nbformat 4.5+ cells need an ID: a created cell gets a fresh UUID (simple form) no original cell holds, even after
      * an unrelated cell was deleted in an earlier save; existing IDs and older formats stay as they are */
     const json_t *fmt = json_get(nb, "nbformat"), *minor = json_get(nb, "nbformat_minor");
@@ -535,7 +545,7 @@ static char *nb_serialize(const char *original, const char *text, const char *di
         }
         json_t *nc;
         json_arr_foreach(next, k, nc) {
-            if (json_get(nc, "id")) continue;
+            if (!fresh.v[k] || json_get(nc, "id")) continue;
             char *id = NULL;
             do {
                 free(id);
@@ -548,6 +558,7 @@ static char *nb_serialize(const char *original, const char *text, const char *di
         }
         strvec_free(&taken);
     }
+    vec_free(&fresh);
     char *out = NULL;
     if (ok) {
         json_set(nb, "cells", next);
