@@ -349,6 +349,55 @@ static void test_completions_dialects(void) {
 
 /* reasoning_details (omp 5759bdacc9, 4a064201a9, 67ccb2ca07, 25c2fb8211, e1cffa057e): Bifrost streams Gemini thinking
  * only as reasoning.text entries; a plain field arriving after them is a mirror; the entries replay verbatim */
+/* omp c901ebe54f / 482af2ba1a: GitHub Copilot's `reasoning_opaque` (reasoning-opaque-replay) is kept with the turn and
+ * replayed with the `reasoning_text` summary to the model that issued it; not when its call ids were rewritten */
+static void test_reasoning_opaque(void) {
+    tmodel_t t;
+    model_init(&t, "{\"id\":\"gemini-3.5-pro\",\"api\":\"openai-completions\",\"provider\":\"github-copilot\",\"reasoning\":true,"
+                   "\"compat\":{\"reasoningOpaqueReplay\":true}}");
+    const char *sse =
+        "data: {\"id\":\"c\",\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"Plan.\",\"reasoning_text\":\"Plan.\"}}]}\n\n"
+        "data: {\"id\":\"c\",\"choices\":[{\"index\":0,\"delta\":{\"reasoning_opaque\":\"OPQ1\"}}]}\n\n"
+        "data: {\"id\":\"c\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"function\":{\"name\":\"read\",\"arguments\":\"{}\"}}]}}]}\n\n"
+        "data: {\"id\":\"c\",\"choices\":[{\"index\":0,\"delta\":{\"reasoning_opaque\":\"OPQ2\"},\"finish_reason\":\"tool_calls\"}]}\n\n"
+        "data: {\"id\":\"c\",\"choices\":[{\"index\":0,\"delta\":{\"reasoning_opaque\":\"\"}}]}\n\n"
+        "data: [DONE]\n\n";
+    oaic_stream_t *st = oaic_stream_new(&t.m, NULL, NULL);
+    int rc = feed_sse(oaic_stream_on_sse, st, sse, 4096);
+    json_t *msg = oaic_stream_finish(st, rc, NULL);
+    json_t *th = block_of(msg, "thinking", 0);
+    CHECK_STR(json_get_str(th, "thinking"), "Plan.");
+    CHECK_STR(json_get_str(th, "thinkingSignature"), "{\"reasoningOpaque\":\"OPQ2\",\"field\":\"reasoning_text\"}");
+    json_t *msgs = json_arr();
+    json_push(msgs, J("{\"role\":\"user\",\"content\":\"hi\"}"));
+    json_push(msgs, msg);
+    json_push(msgs, J("{\"role\":\"toolResult\",\"toolCallId\":\"call_1\",\"toolName\":\"read\",\"content\":[{\"type\":\"text\",\"text\":\"ok\"}],\"isError\":false}"));
+    ai_context_t ctx = {.messages = msgs};
+    ai_stream_opts_t o;
+    ai_stream_opts_init(&o);
+    json_t *p = oaic_build_request(&t.m, &ctx, &o);
+    json_t *am = json_at(json_get(p, "messages"), 1);
+    CHECK_STR(json_get_str(am, "reasoning_opaque"), "OPQ2");
+    CHECK_STR(json_get_str(am, "reasoning_text"), "Plan.");
+    json_free(p);
+    /* another model never receives the state */
+    json_set_str(msg, "model", "gpt-5.2");
+    p = oaic_build_request(&t.m, &ctx, &o);
+    CHECK(!json_get(json_at(json_get(p, "messages"), 1), "reasoning_opaque"));
+    json_free(p);
+    json_free(msgs);
+    /* an errored turn persists no opaque state */
+    st = oaic_stream_new(&t.m, NULL, NULL);
+    rc = feed_sse(oaic_stream_on_sse, st,
+                  "data: {\"id\":\"c\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"x\",\"reasoning_opaque\":\"OPQ\"}}]}\n\n"
+                  "data: {\"error\":{\"message\":\"boom\",\"code\":500}}\n\n",
+                  4096);
+    msg = oaic_stream_finish(st, rc, NULL);
+    CHECK(!block_of(msg, "thinking", 0));
+    json_free(msg);
+    json_free(t.raw);
+}
+
 static void test_reasoning_details(void) {
     tmodel_t t;
     model_init(&t, "{\"id\":\"gemini-3.5-flash\",\"api\":\"openai-completions\",\"provider\":\"bifrost\",\"reasoning\":true,\"compat\":{}}");
@@ -2439,6 +2488,7 @@ int main(void) {
     test_completions_dialects();
     test_completions_stream();
     test_reasoning_details();
+    test_reasoning_opaque();
     test_gemini_thought_signatures();
     test_split_tool_calls();
     test_completions_stream_errors();

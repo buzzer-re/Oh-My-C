@@ -456,12 +456,18 @@ static bool has_key(const json_t *o, const char *k) { return json_get(o, k) != N
 /* signatureReasoningField: the reasoning field a thinking block's text arrived in, from its bare marker or its
  * reasoning_details envelope ({"reasoningDetails": [...], "field"?}); other signatures pass through. buf holds a parsed
  * field. */
+/* a chat-completions reasoning replay envelope: `reasoningDetails` entries and/or Copilot's `reasoningOpaque` */
+static bool replay_envelope(const json_t *env) {
+    const json_t *op = json_get(env, "reasoningOpaque");
+    return json_is_obj(env) && (json_is_arr(json_get(env, "reasoningDetails")) || (json_is_str(op) && op->u.str.len));
+}
+
 static const char *sig_field(const char *sig, char buf[32]) {
     if (!sig || sig[0] != '{') return sig;
     json_t *env = json_parse_str(sig);
-    const char *f = json_is_arr(json_get(env, "reasoningDetails")) ? json_get_str(env, "field") : NULL;
+    const char *f = replay_envelope(env) ? json_get_str(env, "field") : NULL;
     const char *r = sig;
-    if (json_is_arr(json_get(env, "reasoningDetails"))) {
+    if (replay_envelope(env)) {
         r = NULL;
         if (oai_is_reasoning_field(f)) {
             snprintf(buf, 32, "%s", f);
@@ -492,6 +498,7 @@ static void convert_assistant(json_t *out, const json_t *msg, const ai_model_t *
     const char *synth_fallback = oai_cstr(m, over, "syntheticReasoningContentFallback", "");
     bool same_model = str_eq(json_get_str(msg, "provider"), m->provider) && str_eq(json_get_str(msg, "api"), m->api) &&
                       str_eq(json_get_str(msg, "model"), m->id);
+    bool id_rewritten = false;
 
     json_t *am = json_obj();
     json_set_str(am, "role", "assistant");
@@ -585,6 +592,7 @@ static void convert_assistant(json_t *out, const json_t *msg, const ai_model_t *
             char seed[96];
             snprintf(seed, sizeof(seed), "%zu:%d:%.60s", msg_index, k++, name ? name : "");
             char *id = ensure_tool_id(idn, raw, same_model, seed);
+            if (!str_eq(id, raw)) id_rewritten = true;
             if (raw && !hmap_has(&idn->remap, raw)) hmap_put(&idn->remap, raw, xstrdup(id));
             json_t *tc = json_obj();
             json_set(tc, "id", json_str_own(id));
@@ -616,6 +624,37 @@ static void convert_assistant(json_t *out, const json_t *msg, const ai_model_t *
             if (msig) break;
         }
         json_set(am, "__per_call_details", details);
+    }
+    /* getReasoningOpaqueReplay: the latest opaque state with the whole turn's `reasoning_text` summary, only to the model
+     * that issued it, never from a failed turn, and not when the call ids were rewritten (the state belongs to them) */
+    if (oai_cbool(m, over, "reasoningOpaqueReplay", false) && !id_rewritten && same_model &&
+        !str_eq(json_get_str(msg, "stopReason"), "error") && !str_eq(json_get_str(msg, "stopReason"), "aborted")) {
+        char *opaque = NULL;
+        sb_t summary = SB_INIT;
+        json_arr_foreach(content, j, blk) {
+            if (!str_eq(json_get_str(blk, "type"), "thinking")) continue;
+            const char *sig = json_get_str(blk, "thinkingSignature");
+            json_t *env = sig && sig[0] == '{' ? json_parse_str(sig) : NULL;
+            if (!replay_envelope(env)) {
+                json_free(env);
+                env = NULL;
+            }
+            const char *op = json_get_str(env, "reasoningOpaque");
+            if (op && *op) {
+                free(opaque);
+                opaque = xstrdup(op);
+            }
+            if (str_eq(sig, "reasoning_text") || str_eq(json_get_str(env, "field"), "reasoning_text"))
+                sb_append(&summary, json_get_str(blk, "thinking") ? json_get_str(blk, "thinking") : "");
+            json_free(env);
+        }
+        if (opaque) {
+            json_set_str(am, "reasoning_opaque", opaque);
+            if (summary.len) json_set(am, "reasoning_text", json_strn(summary.s, summary.len));
+            has_rf = true;
+        }
+        free(opaque);
+        sb_free(&summary);
     }
     /* replay reasoning_details exactly as received; once the envelope is gone (a pass rewrote the turn, or it predates
      * it), the encrypted entries kept on unchanged tool calls still replay. A request that drops the model's own thinking
@@ -1268,6 +1307,9 @@ struct oaic_stream {
     const char *mirrored_field;
     json_t *received_details;
     char *msg_sig_field, *msg_sig; /* a message-level Gemini signature waiting for the turn's first tool call */
+    /* reasoningOpaqueReplay (GitHub Copilot, omp c901ebe54f / 482af2ba1a): the latest non-empty `reasoning_opaque` */
+    bool opaque_replay;
+    char *reasoning_opaque;
 };
 
 oaic_stream_t *oaic_stream_new(const ai_model_t *m, ai_event_cb cb, void *ud) {
@@ -1275,6 +1317,7 @@ oaic_stream_t *oaic_stream_new(const ai_model_t *m, ai_event_cb cb, void *ud) {
     s->m = m;
     aib_init(&s->b, m, cb, ud);
     s->b.defer_toolcall_end = true;
+    s->opaque_replay = oai_cbool(m, NULL, "reasoningOpaqueReplay", false);
     if (json_is_str(model_compat_get(m, "streamMarkupHealingPattern"))) {
         s->heal = xmalloc(sizeof(*s->heal));
         think_heal_init(s->heal);
@@ -1537,12 +1580,23 @@ int oaic_stream_on_sse(void *ud, const char *event, const char *data, size_t len
     }
     json_t *delta = json_get_obj(choice, "delta");
     if (delta) {
+        /* several aliases may mirror one reasoning text; with opaque replay `reasoning_text` comes first so a mirrored
+         * alias does not erase the replay summary's source marker */
         static const char *const fields[] = {"reasoning_content", "reasoning", "reasoning_text"};
+        static const char *const opaque_fields[] = {"reasoning_text", "reasoning_content", "reasoning"};
+        const char *const *order = s->opaque_replay ? opaque_fields : fields;
         const char *found = NULL;
         json_t *fv = NULL;
         for (int i = 0; i < 3 && !found; i++) {
-            json_t *v = json_get(delta, fields[i]);
-            if (json_is_str(v) && v->u.str.len) found = fields[i], fv = v;
+            json_t *v = json_get(delta, order[i]);
+            if (json_is_str(v) && v->u.str.len) found = order[i], fv = v;
+        }
+        if (s->opaque_replay) { /* interleaved reasoning sends a new state per tool call; empty never clears it */
+            json_t *op = json_get(delta, "reasoning_opaque");
+            if (json_is_str(op) && op->u.str.len) {
+                free(s->reasoning_opaque);
+                s->reasoning_opaque = xstrndup(op->u.str.s, op->u.str.len);
+            }
         }
         sb_t details_text = SB_INIT;
         json_t *det0;
@@ -1626,6 +1680,7 @@ static void free_stream(oaic_stream_t *s) {
         free(s->heal);
     }
     json_free(s->received_details);
+    free(s->reasoning_opaque);
     free(s->msg_sig_field);
     free(s->msg_sig);
     aib_free(&s->b);
@@ -1650,7 +1705,12 @@ json_t *oaic_stream_finish(oaic_stream_t *s, int rc, const char *terr) {
     /* keep the received reasoning_details on the first thinking block whose signature only names its text's source
      * field, so replay sends them back verbatim; with no such block an empty thinking block holds them only when the turn
      * has other content (an encrypted-only turn stays empty so the empty-stop retry still runs) */
-    if (json_len(s->received_details) > 0) {
+    /* turn-scoped opaque state from an errored or aborted turn is never persisted */
+    bool failed_turn = rc == -2 || (rc != 0 && rc != OAI_STREAM_STOP) || s->error || s->repetition || str_eq(s->stop, "error") ||
+                       str_eq(s->stop, "aborted");
+    const char *persist_opaque = failed_turn ? NULL : s->reasoning_opaque;
+    if (json_len(s->received_details) > 0 || persist_opaque) {
+        bool details = json_len(s->received_details) > 0;
         json_t *holder = NULL, *blk;
         json_arr_foreach(s_content(s), hi, blk) {
             if (holder || !str_eq(json_get_str(blk, "type"), "thinking")) continue;
@@ -1658,7 +1718,9 @@ json_t *oaic_stream_finish(oaic_stream_t *s, int rc, const char *terr) {
             if (!sig || oai_is_reasoning_field(sig)) holder = blk;
         }
         json_t *env = json_obj();
-        json_set(env, "reasoningDetails", s->received_details);
+        if (persist_opaque) json_set_str(env, "reasoningOpaque", persist_opaque);
+        if (details) json_set(env, "reasoningDetails", s->received_details);
+        else json_free(s->received_details);
         s->received_details = NULL;
         const char *hs = holder ? json_get_str(holder, "thinkingSignature") : NULL;
         const char *field = oai_is_reasoning_field(hs) ? hs : s->mirrored_field;
@@ -1666,7 +1728,7 @@ json_t *oaic_stream_finish(oaic_stream_t *s, int rc, const char *terr) {
         char *sig = json_dump_js(env);
         json_free(env);
         if (holder) json_set_str(holder, "thinkingSignature", sig);
-        else if (json_len(s_content(s)) > 0) {
+        else if (details ? json_len(s_content(s)) > 0 : has_visible(s_content(s))) {
             json_t *tb = json_obj();
             json_set_str(tb, "type", "thinking");
             json_set_str(tb, "thinking", "");
