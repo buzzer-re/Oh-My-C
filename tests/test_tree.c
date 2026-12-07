@@ -693,7 +693,17 @@ static void test_recent_entries(void) {
     json_free(all);
 }
 
+/* stripWindowsExtendedLengthPrefix (omp f8c3d4a151): a `\\?\`-prefixed cwd shares the plain spelling's bucket */
+static void test_extended_length_cwd(void) {
+    char *plain = session_dir_for_cwd("/");
+    char *pref = session_dir_for_cwd("//?//");
+    CHECK(plain && pref && !strcmp(plain, pref) && !strchr(pref, '?'));
+    free(plain);
+    free(pref);
+}
+
 int main(void) {
+    test_extended_length_cwd();
     test_recent_entries();
     test_restorable_models();
     test_fork_baseline();

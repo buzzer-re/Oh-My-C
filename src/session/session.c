@@ -72,9 +72,22 @@ static bool rel_within(const char *root, const char *path, const char **rel) {
     return true;
 }
 
+/* stripWindowsExtendedLengthPrefix (omp f8c3d4a151): `\\?\C:\x` is `C:\x` and `\\?\UNC\srv\share` is `\\srv\share`,
+ * so both spellings of a cwd share one bucket (Windows forbids `?` in the directory name). Owned. */
+static char *strip_extended_length_prefix(const char *p) {
+    bool ext = (p[0] == '\\' || p[0] == '/') && (p[1] == '\\' || p[1] == '/') && p[2] == '?' && (p[3] == '\\' || p[3] == '/');
+    if (!ext) return xstrdup(p);
+    if (!strncmp(p + 4, "UNC", 3) && (p[7] == '\\' || p[7] == '/')) return xasprintf("%c%c%s", p[0], p[1], p + 8);
+    return xstrdup(p + 4);
+}
+
 char *session_dir_for_cwd(const char *cwd) {
-    char *canon = path_real(cwd);
-    if (!canon) canon = path_abs(cwd, NULL);
+    char *plain = strip_extended_length_prefix(cwd);
+    char *real = path_real(plain);
+    if (!real) real = path_abs(plain, NULL);
+    free(plain);
+    char *canon = strip_extended_length_prefix(real);
+    free(real);
     const char *tmp = env_get("TMPDIR");
     char *tmp_canon = path_real(tmp ? tmp : "/tmp");
     char *home_canon = path_real(home_dir());
