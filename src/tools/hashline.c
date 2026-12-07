@@ -1335,6 +1335,48 @@ static bool parse_snapshot_row(const char *text, uint32_t *line, char **value) {
     return true;
 }
 
+static bool is_snapshot_tag4(const char *t, size_t n) {
+    if (n != 4) return false;
+    for (size_t i = 0; i < n; i++)
+        if (!isxdigit((unsigned char)t[i])) return false;
+    return true;
+}
+
+/* is_header_shaped: a row shaped like a file header (`[PATH#TAG]`) or an op verb (PUT/CUT/REM/MV + space or end) */
+static bool is_header_shaped(const char *line) {
+    const char *t = fz_trim_start(line);
+    if (*t == '[') {
+        const char *b = t + 1;
+        size_t n = strlen(b);
+        while (n && isspace((unsigned char)b[n - 1])) n--;
+        if (!n || b[n - 1] != ']') return false;
+        n--;
+        const char *hash = NULL;
+        for (size_t i = n; i > 0; i--)
+            if (b[i - 1] == '#') {
+                hash = b + i - 1;
+                break;
+            }
+        if (!hash || hash == b) return false;
+        if (memchr(b, ']', (size_t)(hash - b))) return false;
+        return is_snapshot_tag4(hash + 1, (size_t)(b + n - hash - 1));
+    }
+    size_t vl = (t[0] == 'P' || t[0] == 'C' || t[0] == 'R') ? 3 : t[0] == 'M' ? 2 : 0;
+    if (!vl || strlen(t) < vl) return false;
+    if (strncmp(t, "PUT", vl) && strncmp(t, "CUT", vl) && strncmp(t, "REM", vl) && strncmp(t, "MV", vl)) return false;
+    return !t[vl] || t[vl] == ' ' || t[vl] == '\t';
+}
+
+/* malformed_header_row_message: `in_hunk` rows could be meant as file content */
+static char *malformed_header_row_message(const char *text, bool in_hunk) {
+    char *q = jq(text);
+    char *r = xasprintf("%s is not a valid op or file header; nothing was applied. Ops: `PUT N.=M:`, `PUT N*:`, `PUT <N:`, "
+                        "`PUT >N:`, `CUT N.=M`, `CUT N*`, `REM`, `MV DEST`. File header: `[PATH#TAG]` on its own line.%s",
+                        q, in_hunk ? " If it is file content, prefix the row with `+`." : "");
+    free(q);
+    return r;
+}
+
 static bool handle_raw(exec_t *x, const char *text, uint32_t line_num) {
     if (!x->pending.active && is_read_metadata_line(text)) {
         warn_once(x, READ_METADATA_IGNORED_WARNING);
@@ -1351,6 +1393,7 @@ static bool handle_raw(exec_t *x, const char *text, uint32_t line_num) {
         }
         const char *m = bodyless_message(&p->target, p->had_colon);
         if (m) return fail_at(x, line_num, m);
+        if (is_header_shaped(text)) return fail_at_own(x, line_num, malformed_header_row_message(text, true));
         bool minus = *fz_trim_start(text) == '-';
         if (!minus) warn_once(x, BARE_BODY_AUTO_PIPED_WARNING);
         take_deferred(p);
@@ -1385,9 +1428,10 @@ static bool handle_raw(exec_t *x, const char *text, uint32_t line_num) {
         free(value);
         return true;
     }
+    if (is_header_shaped(text)) return fail_at_own(x, line_num, malformed_header_row_message(text, false));
     char *q = jq(text);
     bool r = fail_at_own(x, line_num,
-                         xasprintf("payload line has no preceding hunk header. Use `PUT N.=M:`, `CUT N.=M`, or `PUT "
+                         xasprintf("payload line has no preceding hunk header. Use `PUT N.=M:`, `PUT N*:`, or `PUT "
                                    "<N:`/`PUT >N:` above the body. Got %s.",
                                    q));
     free(q);
@@ -1583,10 +1627,12 @@ static bool exec_finish(exec_t *x) {
 }
 
 /* tokenizer.feed + end: split on '\n', strip one trailing '\r' per row; the final unterminated row only when non-empty */
-static bool parse_body(const char *diff, exec_t *x) {
+/* parse_section_body: each ascending 1-indexed row in `boundaries` began its own authored section (a merged same-path
+ * section), so no hunk continues across it: the open hunk closes there as at a file header */
+static bool parse_body(const char *diff, const u32v_t *boundaries, exec_t *x) {
     memset(x, 0, sizeof(*x));
     size_t len = strlen(diff);
-    size_t start = 0;
+    size_t start = 0, bi = 0;
     uint32_t ln = 1;
     bool ok = true;
     while (ok && start <= len) {
@@ -1596,6 +1642,14 @@ static bool parse_body(const char *diff, exec_t *x) {
         size_t e2 = end;
         if (e2 > start && diff[e2 - 1] == '\r') e2--;
         char *line = xstrndup(diff + start, e2 - start);
+        if (boundaries && bi < boundaries->n && boundaries->v[bi] <= ln) {
+            bi++;
+            if (!x->terminated) ok = consume_comments(x) && flush_pending(x);
+            if (!ok) {
+                free(line);
+                break;
+            }
+        }
         token_t t = classify_line(line, ln++);
         free(line);
         ok = exec_feed(x, &t);
@@ -1616,6 +1670,7 @@ typedef struct {
     char *file_hash;
     char *diff;
     bool interleaved, placeholder;
+    u32v_t boundaries; /* first `diff` row (1-indexed) of each same-path section merged in */
     /* memoized parse */
     int parsed; /* 0 not yet, 1 ok, -1 failed */
     exec_t exec;
@@ -1828,6 +1883,7 @@ static void hsection_free(hsection_t *s) {
     free(s->path);
     free(s->file_hash);
     free(s->diff);
+    vec_free(&s->boundaries);
     if (s->parsed) exec_free(&s->exec);
     free(s->perr);
 }
@@ -2010,6 +2066,11 @@ hl_patch_t *hl_patch_parse(const char *input, const char *cwd, char **err) {
                 ex->file_hash = NULL;
             }
             if (!previous || strcmp(previous, s->path) != 0) ex->interleaved = true;
+            /* merging drops this section's header; the boundary keeps the parser from reading its rows as the previous
+             * hunk's body */
+            uint32_t nls = 0;
+            for (const char *c = ex->diff; *c; c++) nls += *c == '\n';
+            vec_push(&ex->boundaries, nls + 2);
             char *d = xasprintf("%s\n%s", ex->diff, s->diff);
             free(ex->diff);
             ex->diff = d;
@@ -2074,7 +2135,7 @@ static bool has_clipboard_edit(const hedits_t *e) {
 bool hl_section_parse(hl_patch_t *p, size_t i, char **err, bool *range_err) {
     hsection_t *s = &p->secs.v[i];
     if (!s->parsed) {
-        bool ok = parse_body(s->diff, &s->exec);
+        bool ok = parse_body(s->diff, &s->boundaries, &s->exec);
         if (!ok) {
             s->perr = s->exec.err ? xstrdup(s->exec.err) : xstrdup("parse failed");
             s->range_err = s->exec.range_err;
@@ -3298,8 +3359,12 @@ static bool assert_seen_lines(hsection_t *s, const breses_t *blocks, const char 
         return true;
     }
     strvec_t src = split_nl(sn->content);
+    /* some display cut a line the reply cannot reveal whole: a plain re-read cuts it again, so the reply asks for
+     * `:raw` */
+    bool cut = false;
     for (size_t i = 0; i < unseen.n; i++) {
         uint32_t l = unseen.v[i];
+        if (l >= 1 && l <= src.n) cut |= max_columns && strlen(src.v[l - 1]) > max_columns;
         if (l >= 1 && l <= src.n && fz_char_count(src.v[l - 1]) > SEEN_LINE_REVEAL_MAX_COLUMNS) {
             pthread_mutex_unlock(&st->mu);
             char *ranges = format_line_ranges(&unseen);
@@ -3332,14 +3397,14 @@ static bool assert_seen_lines(hsection_t *s, const breses_t *blocks, const char 
     char *header = xasprintf("This edit anchors to lines %s of %s that [%s#%s] never displayed (it showed a partial "
                              "range, a search hit, or a folded summary).",
                              ranges, s->path, s->path, expected);
+    const char *raw = cut ? ":raw" : "";
     if (!revealed.n)
-        *err = xasprintf("%s Re-read them in full first with a ranged read like `%s:%s` — it skips summarization and "
-                         "mints a fresh tag (a plain re-read just re-folds them) — then re-issue the edit.",
-                         header, s->path, sel);
+        *err = xasprintf("%s Read `%s:%s%s` first, then re-issue the edit. A plain re-read folds them again.", header,
+                         s->path, sel, raw);
     else if (truncated)
-        *err = xasprintf("%s Preview of the actual file content at the first %zu unseen line(s):\n%s\nThe range exceeds "
-                         "the inline preview cap — re-read the remainder with `%s:%s` before re-issuing the edit.",
-                         header, revealed.n, sb_cstr(&preview), s->path, sel);
+        *err = xasprintf("%s Preview of the actual file content at the first %zu unseen line(s):\n%s\nThe preview is "
+                         "capped: read `%s:%s%s` first, then re-issue the edit.",
+                         header, revealed.n, sb_cstr(&preview), s->path, sel, raw);
     else
         *err = xasprintf("%s Actual file content at those lines:\n%s\nVerify the content matches what you intend to "
                          "touch, then re-issue the edit with the same [path#tag] header — a straight retry now succeeds "

@@ -967,7 +967,9 @@ static char *normalize_diff(const char *diff) {
     return r;
 }
 
-static char *normalize_create_content(const char *content) {
+static char *normalize_create_content(const char *raw) {
+    /* authored text reaching any engine is LF-normalized: a `\r\n`-framed create body writes no carriage returns */
+    char *content = fz_normalize_to_lf(raw);
     strvec_t lines = fz_split(content);
     bool any = false, all = true;
     for (size_t i = 0; i < lines.n; i++) {
@@ -989,6 +991,7 @@ static char *normalize_create_content(const char *content) {
     } else {
         r = xstrdup(content);
     }
+    free(content);
     strvec_free(&lines);
     return r;
 }
@@ -1373,13 +1376,18 @@ static size_t count_multi_file_markers(const char *diff) {
     return r;
 }
 
-static bool parse_hunks(const char *diff, bool recover, hunks_t *out, perr_t *e) {
+static bool parse_hunks(const char *raw_diff, bool recover, hunks_t *out, perr_t *e) {
     memset(out, 0, sizeof(*out));
+    /* a `\r\n` diff would keep a `\r` on every row: an old line never matches and the `\r` lands in the file */
+    char *diff = fz_normalize_to_lf(raw_diff);
     size_t mf = count_multi_file_markers(diff);
-    if (mf > 1)
+    if (mf > 1) {
+        free(diff);
         return FAIL(e, K_APPLY, "Diff contains %zu file markers. Single-file patches cannot contain multi-file markers.",
                     mf);
+    }
     char *norm = normalize_diff(diff);
+    free(diff);
     strvec_t lines = fz_split(norm);
     free(norm);
     size_t i = 0;
@@ -2924,9 +2932,12 @@ static void apentries_free(apentries_t *v) {
     vec_free(v);
 }
 
-static bool parse_apply_patch(const char *text, apentries_t *out, perr_t *e) {
+static bool parse_apply_patch(const char *raw, apentries_t *out, perr_t *e) {
     memset(out, 0, sizeof(*out));
+    /* `\r\n` rows would keep a `\r` in a path (`*** Move to: dest\r`) or in every added line */
+    char *text = fz_normalize_to_lf(raw);
     char *t = fz_trim(text);
+    free(text);
     strvec_t all = fz_split(t);
     free(t);
     size_t lo = 0, hi = all.n;

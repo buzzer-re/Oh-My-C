@@ -274,6 +274,10 @@ check "edit no-op"     "parsed and applied cleanly, but produced no change"  "$B
 check "edit hdr only"  "no ops follow the header; put them under this file's current tag, #$TAG."  "$B" --model mock/mock-1 -p "edit:[e.txt#$TAG]"
 check "edit no header" 'input must begin with "[PATH#HASH]" on the first non-blank line'  "$B" --model mock/mock-1 -p "edit:PUT 1.=1:\n+x"
 check "edit bare row"  'line 1: payload line has no preceding hunk header. Use `PUT N.=M:`'  "$B" --model mock/mock-1 -p "edit:[e.txt#$TAG]\nfoo"
+# a header-shaped row that does not parse fails whole; a repeated `[path]` header ends the previous hunk, so its bare
+# rows are not that hunk's body (omp 319ad7812e, f32206740d)
+check "edit bad op"    'line 1: "PUT 2.= junk:" is not a valid op or file header; nothing was applied.'  "$B" --model mock/mock-1 -p "edit:[e.txt#$TAG]\nPUT 2.= junk:\n+x"
+check "edit repeat hdr" 'line 3: payload line has no preceding hunk header.'  "$B" --model mock/mock-1 -p "edit:[e.txt#$TAG]\nPUT 1.=1:\n+one\n[e.txt#$TAG]\ny"
 check "edit range"     "Line 9 does not exist (file has 5 lines)"  "$B" --model mock/mock-1 -p "edit:[e.txt#$TAG]\nPUT 9.=9:\n+x"
 seq 1 30 > big.txt
 BTAG=$(timeout 30 "$B" --model mock/mock-1 -p "read:big.txt" </dev/null | grep -o 'big.txt#[0-9A-F]*' | head -1 | cut -d'#' -f2)
