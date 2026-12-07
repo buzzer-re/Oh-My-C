@@ -7,6 +7,7 @@
 #include "coding/postmortem.h"
 #include "coding/skilldesc.h"
 #include "coding/slashcmd.h"
+#include "coding/turn_recovery.h"
 #include "coding/xdnotice.h"
 #include "modes.h"
 
@@ -2374,23 +2375,53 @@ static void end_of_turn_updates(asess_t *s) {
 
 static bool silent_abort(const json_t *m) { return str_eq(json_get_str(m, "errorMessage"), "__omp.silent_abort__"); }
 
-/* #resolveStopReason */
+/* `word` standing as a whole word (\b…\b) in lowercased `s` */
+static bool has_word(const char *s, const char *word) {
+    size_t n = strlen(word);
+    for (const char *p = s; (p = strstr(p, word)); p++) {
+        bool lb = p == s || !(isalnum((unsigned char)p[-1]) || p[-1] == '_');
+        bool rb = !(isalnum((unsigned char)p[n]) || p[n] == '_');
+        if (lb && rb) return true;
+    }
+    return false;
+}
+
+/* #resolvePromptOutcome: the stop reason, or NULL for a terminal provider failure (a JSON-RPC error) */
 static const char *stop_reason(const json_t *last, bool cancel_requested) {
     if (cancel_requested) return "cancelled";
     const char *r = json_get_str(last, "stopReason");
     if (str_eq(r, "aborted")) return "cancelled";
     if (str_eq(r, "length")) return "max_tokens";
     if (str_eq(r, "error")) {
-        const char *m = json_get_str(last, "errorMessage");
+        const char *m = json_get_str(last, "errorMessage"), *sd = json_get_str(json_get(last, "stopDetails"), "type");
         char *low = xstrdup(m ? m : "");
         for (char *p = low; *p; p++) *p = (char)tolower((unsigned char)*p);
-        /* /content[_ ]?filter|refus(al|ed)/i */
-        bool refusal = strstr(low, "contentfilter") || strstr(low, "content_filter") || strstr(low, "content filter") ||
-                       strstr(low, "refusal") || strstr(low, "refused");
+        /* a refused connection is a transport failure, not a model refusal */
+        uint32_t id = json_get(last, "errorId") ? (uint32_t)json_get_int(last, "errorId", 0) : aie_classify_message(last);
+        bool refusal = str_eq(sd, "refusal") || str_eq(sd, "sensitive") || strstr(low, "contentfilter") ||
+                       strstr(low, "content_filter") || strstr(low, "content filter") || has_word(low, "refusal") ||
+                       (has_word(low, "refused") && !((id & AIE_CLASS) && (id & AIE_TRANSIENT)));
         free(low);
-        return refusal ? "refusal" : "end_turn";
+        if (refusal) return "refusal";
+        if (json_get_bool(last, "errorFromAgentLoop", false)) return "end_turn";
+        return NULL;
     }
     return "end_turn";
+}
+
+/* RequestError.internalError({provider, model, httpStatus}, "Provider request failed") */
+static void settle_provider_failure(turn_t *t, const json_t *last) {
+    asess_t *s = t->s;
+    pthread_mutex_lock(&s->mu);
+    bool was = t->settled;
+    t->settled = true;
+    pthread_mutex_unlock(&s->mu);
+    if (was) return;
+    json_t *d = json_obj();
+    if (json_get_str(last, "provider")) json_set_str(d, "provider", json_get_str(last, "provider"));
+    if (json_get_str(last, "model")) json_set_str(d, "model", json_get_str(last, "model"));
+    if (json_get(last, "errorStatus")) json_set(d, "httpStatus", json_clone(json_get(last, "errorStatus")));
+    reply_error(t->req_id, -32603, "Internal error: Provider request failed", d);
 }
 
 /* #convertPromptBlocks */
@@ -2522,7 +2553,9 @@ static void *turn_main(void *ud) {
             }
             push_config_if_changed(s, cfg_before); /* model_changed / thinking_level_changed during the turn */
             end_of_turn_updates(s);
-            settle(t, stop_result(stop_reason(last, t->cancel_requested), t));
+            const char *why = stop_reason(last, t->cancel_requested);
+            if (why) settle(t, stop_result(why, t));
+            else settle_provider_failure(t, last);
         }
         json_free(last);
         free(live);

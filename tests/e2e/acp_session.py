@@ -150,6 +150,11 @@ check("set_config_option", [u["sessionUpdate"] for u in updates(fr)] == ["curren
 c.call("session/set_mode", {"sessionId": sid, "modeId": "default"})
 r, fr = prompt(c, sid, "fail:400:content_filter blocked")
 check("refusal", r["result"]["stopReason"] == "refusal" and "content_filter blocked" in texts(fr), r)
+# a terminal provider failure rejects the prompt with a structured error (omp b6c5b030b1)
+r, fr = prompt(c, sid, "fail:400:bad request body")
+e = r.get("error") or {}
+check("provider failure", e.get("code") == -32603 and e.get("message") == "Internal error: Provider request failed" and
+      e.get("data", {}).get("provider") == "mock" and e["data"].get("model") == "mock-1" and e["data"].get("httpStatus") == 400, r)
 r, _ = c.call("session/fork", {"sessionId": sid, "cwd": WORK, "mcpServers": []})
 fid = r["result"]["sessionId"]
 r2, _ = c.call("session/close", {"sessionId": fid})
