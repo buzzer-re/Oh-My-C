@@ -2104,6 +2104,18 @@ static void test_wp6_editor(void) {
     check_text(ed, "hello ");
     feed(ed, "\x1f");
     check_text(ed, "hello");
+    /* redo (Ctrl+^, the prompt only) brings undone edits back; a new edit drops the redo history (omp 0684e54895) */
+    feed(ed, "\x1e");
+    check_text(ed, "hello"); /* other fields keep no redo key */
+    ed->redo_key = true;
+    feed(ed, "\x1e");
+    check_text(ed, "hello ");
+    feed(ed, "\x1e");
+    check_text(ed, "hello bar");
+    feed(ed, "\x1f");
+    feed(ed, "!");
+    feed(ed, "\x1e");
+    check_text(ed, "hello !");
     tui_component_destroy(&ed->base);
 
     /* # prompt actions: ranked list, accept runs the action; undo removes the transient token first */

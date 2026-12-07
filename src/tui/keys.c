@@ -877,6 +877,7 @@ static const struct {
     {"tui.editor.yank", {"ctrl+y"}},
     {"tui.editor.yankPop", {"alt+y"}},
     {"tui.editor.undo", {"ctrl+-", "ctrl+_"}},
+    {"tui.editor.redo", {"ctrl+^", "ctrl+shift+6"}},
     {"tui.editor.spellingSuggestions", {"ctrl+."}},
     {"tui.input.newLine", {"shift+enter", "ctrl+j"}},
     {"tui.input.submit", {"enter"}},

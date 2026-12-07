@@ -4394,6 +4394,7 @@ int run_interactive_mode(app_t *a, const char *initial) {
     u.loader->base.hidden = true;
     tui_container_add(root, ui_status_row_new(&u, &u.loader->base));
     u.editor = tui_editor_new();
+    u.editor->redo_key = true; /* tui.editor.redo is the prompt's (omp 0684e54895) */
     u.editor->faint_fn = editor_faint; /* the composer under an ask holding the keys draws faint */
     u.editor->up_from_top = editor_up_from_top;
     u.editor->ask_hook_ud = &u;
