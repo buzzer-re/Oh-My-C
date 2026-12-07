@@ -1276,6 +1276,7 @@ static void test_responses_stream(void) {
         CHECK(oair_refused_encrypted_reasoning("gateway: Encrypted content could not be verified"));
         CHECK(!oair_refused_encrypted_reasoning("encrypted content\nwas not issued to this caller"));
         CHECK(!oair_refused_encrypted_reasoning("400 bad request"));
+        CHECK(oair_refused_encrypted_reasoning("400 Encrypted reasoning was created for a different account or provider"));
     }
     json_free(msg);
 

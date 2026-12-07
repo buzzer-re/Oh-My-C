@@ -375,15 +375,19 @@ bool oair_encrypted_reasoning_floor(const json_t *msg) {
 }
 
 /* isOpenAIResponsesRefusedEncryptedReasoningError: the server refused a replayed `encrypted_content` blob it no
- * longer honors (another key or credential, expired, unverifiable); resending the same history fails the same way */
+ * longer honors (another key, credential, account or provider, expired, unverifiable); resending the same history fails the same way */
 bool oair_refused_encrypted_reasoning(const char *msg) {
     if (!msg) return false;
     if (strstr(msg, "invalid_encrypted_content")) return true;
-    static const char *const why[] = {"was not issued to this caller", "has expired", "could not be verified"};
+    /* Bedrock behind a gateway: "encrypted reasoning was created for a different account or provider" (omp bda28933a5) */
+    static const char *const why[] = {"was not issued to this caller", "has expired", "could not be verified",
+                                      "was created for a different account or provider"};
     for (const char *p = msg; (p = str_istr(p, "encrypted")); p++) {
         const char *q = p + 9;
-        if ((*q != ' ' && *q != '_') || strncasecmp(q + 1, "content", 7) != 0) continue;
-        q += 8;
+        if (*q != ' ' && *q != '_') continue;
+        if (!strncasecmp(q + 1, "content", 7)) q += 8;
+        else if (!strncasecmp(q + 1, "reasoning", 9)) q += 10;
+        else continue;
         if (isalnum((unsigned char)*q) || *q == '_') continue;
         const char *eol = strchr(q, '\n');
         size_t span = eol ? (size_t)(eol - q) : strlen(q);
