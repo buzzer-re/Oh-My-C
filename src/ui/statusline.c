@@ -649,6 +649,7 @@ typedef struct {
     uint32_t accent_rgb;  /* when accent */
     double pct;           /* context percent, <0 unknown */
     int64_t window, ctx_tokens;
+    int compactions; /* compactions on the active branch (the window's ` ×N` mark) */
     bool auto_compact;
     int64_t now;
     int path_max; /* override of path.maxLength (-1 = option) */
@@ -1131,6 +1132,11 @@ static char *render_segment(const char *id, const segctx_t *c) {
         char *n = fmt_number((double)c->window);
         char *w = with_icon(sym("icon.context"), n);
         char *r = fgw(TUI_TC_STATUS_LINE_CONTEXT, w);
+        if (c->compactions > 0) { /* `1M ×2`, the mark dim (omp 6f9e20382b) */
+            char *m = xasprintf(" \xc3\x97%d", c->compactions), *dm = fgw(TUI_TC_DIM, m), *rr = xasprintf("%s%s", r, dm);
+            free(m), free(dm), free(r);
+            r = rr;
+        }
         free(n), free(w);
         return r;
     }
@@ -1406,6 +1412,38 @@ int64_t ui_context_used(app_t *a) {
     return used < 0 ? estimate_context(a) + (-used - 1) : used;
 }
 
+/* SessionEntryIndex.compactionCount (omp e6c1c986b6): compactions on the active branch, memoized per leaf and entry
+ * count so a frame does not walk the branch again */
+static int compaction_count(app_t *a) {
+    static const session_t *memo_s;
+    static char *memo_leaf;
+    static size_t memo_n;
+    static int memo_count;
+    session_t *s = a->session;
+    if (!s) return 0;
+    session_lock(s);
+    size_t n = json_len(s->entries);
+    if (memo_s == s && memo_n == n && str_eq(memo_leaf, s->leaf_id)) {
+        session_unlock(s);
+        return memo_count;
+    }
+    int count = 0;
+    const char *cur = s->leaf_id;
+    for (size_t steps = 0; cur && steps <= n; steps++) {
+        const json_t *e = session_get(s, cur);
+        if (!e) break;
+        if (str_eq(json_get_str(e, "type"), "compaction")) count++;
+        cur = json_get_str(e, "parentId");
+    }
+    memo_s = s;
+    memo_n = n;
+    free(memo_leaf);
+    memo_leaf = s->leaf_id ? xstrdup(s->leaf_id) : NULL;
+    memo_count = count;
+    session_unlock(s);
+    return count;
+}
+
 static void fill_context(segctx_t *c) {
     app_t *a = c->a;
     c->window = a->model ? a->model->context_window : 0;
@@ -1414,6 +1452,20 @@ static void fill_context(segctx_t *c) {
     c->ctx_tokens = used;
     c->pct = c->window > 0 ? (double)used / (double)c->window * 100 : -1;
     c->auto_compact = settings_bool("compaction.enabled", true);
+    c->compactions = compaction_count(a);
+}
+
+/* compactionMark: ` ×2` after the context window once the active branch was compacted twice; "" before the first */
+static char *compaction_mark(const segctx_t *c) {
+    return c->compactions > 0 ? xasprintf(" \xc3\x97%d", c->compactions) : xstrdup("");
+}
+
+/* the gauge's window label: `1M`, `1M ×2` once compacted twice */
+static char *window_label(const segctx_t *c) {
+    char *n = fmt_number((double)c->window), *m = compaction_mark(c);
+    char *r = xasprintf("%s%s", n, m);
+    free(n), free(m);
+    return r;
 }
 
 /* auto-compaction trigger and speculation start, percent of the window (-1 = none) */
@@ -1458,15 +1510,15 @@ static char *fmt_embedded_pct(double p) {
     return p > 0 && p < 1 ? xasprintf("%.1f%%", p) : xasprintf("%.0f%%", floor(p + 0.5));
 }
 
-static int embedded_min_width(double pct, int64_t window) {
+static int embedded_min_width(const segctx_t *c) {
     int w = 0;
-    if (pct >= 0) {
-        char *s = fmt_embedded_pct(pct);
+    if (c->pct >= 0) {
+        char *s = fmt_embedded_pct(c->pct);
         w = (int)strlen(s) + 2;
         free(s);
     }
-    char *n = fmt_number((double)window);
-    w += (int)strlen(n) + 2;
+    char *n = window_label(c);
+    w += tui_visible_width(n) + 2;
     free(n);
     return w;
 }
@@ -1493,15 +1545,15 @@ static char *gauge_fill(int gap, const segctx_t *c, bool embed) {
     char *plabel = xstrdup(""), *wlabel = xstrdup("");
     int pstart = -1, wstart = -1, scale = gap;
     bool overflow = pct > 100;
-    if (embed && gap >= embedded_min_width(pct, c->window)) {
+    if (embed && gap >= embedded_min_width(c)) {
         free(plabel), free(wlabel);
         plabel = pct < 0 ? xstrdup("") : fmt_embedded_pct(overflow ? pct : clamped);
-        wlabel = fmt_number((double)c->window);
+        wlabel = window_label(c);
         if (overflow) {
             pstart = gap - (int)strlen(plabel);
-            wstart = pstart - 1 - (int)strlen(wlabel);
+            wstart = pstart - 1 - tui_visible_width(wlabel);
         } else {
-            wstart = gap - (int)strlen(wlabel) - 1;
+            wstart = gap - tui_visible_width(wlabel) - 1;
         }
         scale = wstart;
     }
@@ -1518,7 +1570,7 @@ static char *gauge_fill(int gap, const segctx_t *c, bool embed) {
             if (spec_i == thr_i) spec_i = -1;
         }
     }
-    int plen = (int)strlen(plabel), wlen = (int)strlen(wlabel);
+    int plen = (int)strlen(plabel), wlen = tui_visible_width(wlabel);
     if (plen && pstart < 0) {
         int maxs = scale - plen - 1, pref = MIN(maxs, MAX(1, ucount));
         for (int d = 0; d <= maxs; d++) {
@@ -1571,7 +1623,7 @@ static char *gauge_fill(int gap, const segctx_t *c, bool embed) {
             if (!inw && wstart > i && wstart < e) e = wstart;
             if (inw) {
                 color = thr_col;
-                text = xstrndup(wlabel + (i - wstart), (size_t)(e - i));
+                text = tui_slice_cols(wlabel, i - wstart, e - i); /* cells: the ` ×N` mark is multibyte */
             } else {
                 color = i < ucount ? used : unused;
                 text = repeat(H, e - i);
@@ -1765,7 +1817,7 @@ static char *render_status(ui_t *u, int width, layout_t layout) {
     const char *band_cap = layout == L_BAND && caps ? sym("sep.powerlineCapLeft") : "";
     int bcap = *band_cap ? tui_visible_width(band_cap) : 0;
     int lwidth = group_width(lw, nl, lcap + bcap, lsw), rwidth = group_width(rw, nr, rcap, rsw);
-    int emb_w = embed ? embedded_min_width(c.pct, c.window) : 0;
+    int emb_w = embed ? embedded_min_width(&c) : 0;
 #define MINGAP() (!emb_w ? ((nl > 0 && nr > 0) ? 1 : 0) : (nl + nr == 1 && lwidth + rwidth + emb_w > W) ? 1 : emb_w)
 #define TOTAL() (lwidth + rwidth + MINGAP())
     if (W > 0) {
