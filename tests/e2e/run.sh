@@ -1709,6 +1709,12 @@ check "conflict:// empty side"  $'\xef\xbb\xbfa\nb'  cat cfe.txt
 # (omp 68f3bc6733)
 printf 'a\n<<<<<<< ours\ny\n=======\nx\n>>>>>>> theirs\nb\n' > cfn.txt
 check "conflict:// no-op"  'Conflict #1 was not resolved: the content reproduces the marker block'  "$B" --model mock/mock-1 --no-session -p 'seq:[["read",{"path":"cfn.txt"}],["write",{"path":"conflict://1","content":"<<<<<<< ours\ny\n=======\nx\n>>>>>>> theirs"}]]'
+# one per-id bulk over blocks in two files: the first file's write retires its entries, the second file still resolves
+# (a use-after-free crashed omc 19.4.0 here)
+printf 'a\n<<<<<<< ours\n1\n=======\n2\n>>>>>>> theirs\nb\n<<<<<<< ours\n3\n=======\n4\n>>>>>>> theirs\n' > cfm1.txt
+printf 'c\n<<<<<<< ours\n5\n=======\n6\n>>>>>>> theirs\n' > cfm2.txt
+"$B" --model mock/mock-1 --no-session -p 'seq:[["read",{"path":"cfm1.txt:conflicts"}],["read",{"path":"cfm2.txt:conflicts"}],["write",{"path":"conflict://*","content":"1: @ours\n2: @theirs\n3: @theirs"}]]' >/dev/null 2>&1 </dev/null
+check "conflict://* two files"  $'a\n1\nb\n4\nc\n6'  cat cfm1.txt cfm2.txt
 # turn-lifecycle signals (WP-11): terminal title + run state, OSC 7501, completion / error notifications, under a pty
 if script --version 2>/dev/null | grep -q util-linux; then
     tui_signals() { # out-file prompt env...

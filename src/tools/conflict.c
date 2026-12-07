@@ -1277,13 +1277,19 @@ static void resolve_all(tool_env_t *env, conflict_history_t *h, const char *clea
         }
         sb_free(&unk);
     }
-    /* selected entries grouped by file (first-seen file order) */
+    /* selected entries grouped by file (first-seen file order). Each entry's file index is taken now: resolving a file
+     * retires (frees) its entries, so later files must not touch es[] entries of an earlier one. */
     strvec_t files = {0};
+    size_t *fidx = xcalloc(n, sizeof *fidx);
     for (size_t i = 0; i < n; i++) {
         char k[16];
         snprintf(k, sizeof k, "%d", es[i]->id);
+        fidx[i] = SIZE_MAX;
         if (dirs && !json_get(dirs, k)) continue;
-        if (!strvec_contains(&files, es[i]->abs)) strvec_push(&files, es[i]->abs);
+        size_t f = 0;
+        while (f < files.n && strcmp(files.v[f], es[i]->abs)) f++;
+        if (f == files.n) strvec_push(&files, es[i]->abs);
+        fidx[i] = f;
     }
     sb_t ok = SB_INIT, bad = SB_INIT;
     strvec_t headers = {0};
@@ -1291,12 +1297,8 @@ static void resolve_all(tool_env_t *env, conflict_history_t *h, const char *clea
     int total_resolved = 0, echo_total = 0;
     for (size_t f = 0; f < files.n; f++) {
         VEC(centry_t *) fe = {0};
-        for (size_t i = 0; i < n; i++) {
-            char k[16];
-            snprintf(k, sizeof k, "%d", es[i]->id);
-            if (strcmp(es[i]->abs, files.v[f]) || (dirs && !json_get(dirs, k))) continue;
-            vec_push(&fe, es[i]);
-        }
+        for (size_t i = 0; i < n; i++)
+            if (fidx[i] == f) vec_push(&fe, es[i]);
         /* bottom-up by recorded start line so earlier anchors stay valid */
         for (size_t i = 1; i < fe.n; i++)
             for (size_t j = i; j > 0 && fe.v[j]->b.start_line > fe.v[j - 1]->b.start_line; j--) {
@@ -1436,6 +1438,7 @@ static void resolve_all(tool_env_t *env, conflict_history_t *h, const char *clea
     strvec_free(&headers);
     strvec_free(&files);
     json_free(dirs);
+    free(fidx);
     free(es);
 }
 
