@@ -42,7 +42,11 @@ static double find_hit_threshold(void) {
     double d = v->u.num.d;
     return d > 0 && d <= 1 ? d : FIND_THRESHOLD;
 }
-#define FIND_READ_LIMIT (4 * 1024 * 1024)
+#define FIND_READ_LIMIT (4 * 1024 * 1024) /* a directory file; a cut one reports partial coverage */
+/* windows judged for one explicitly named file: the whole passage budget of a directory search, and the bytes it can
+ * judge whole */
+#define FIND_FILE_WINDOWS FIND_FULL_LIMIT
+#define FIND_FILE_BYTES ((size_t)FIND_FILE_WINDOWS * FIND_WINDOW_BYTES)
 #define FIND_SKETCH_STATE_BYTES 18000
 #define FIND_SKETCH_CARDS_MAX 48
 #define FIND_VERIFY_STATE_BYTES (24 * 1024)
@@ -691,6 +695,7 @@ typedef struct {
     int64_t start, end;
     char *text; /* `L<n>| line\n` tagged */
     double score;
+    bool truncated; /* a line exceeded the window budget and was clipped */
 } passage_t;
 typedef VEC(passage_t) passages_t;
 
@@ -698,6 +703,7 @@ static void make_windows(const strvec_t *src, size_t bytes, const strvec_t *kw, 
     size_t start = 0;
     while (start < src->n) {
         size_t end = start, used = 0;
+        bool truncated = false;
         sb_t content = SB_INIT;
         while (end < src->n) {
             const char *line = src->v[end];
@@ -707,6 +713,7 @@ static void make_windows(const strvec_t *src, size_t bytes, const strvec_t *kw, 
             if (end > start && used + strlen(line) + overhead > bytes) break;
             size_t room = bytes > used + overhead ? bytes - (used + overhead) : 0;
             size_t keep = clip_bytes(line, room);
+            if (keep < strlen(line)) truncated = true;
             size_t before = content.len;
             sb_append(&content, prefix);
             sb_appendn(&content, line, keep);
@@ -719,7 +726,7 @@ static void make_windows(const strvec_t *src, size_t bytes, const strvec_t *kw, 
         double score = 0;
         for (size_t k = 0; k < kw->n; k++) score += w[k] * log1p((double)count_occ(lower, kw->v[k]));
         free(lower);
-        passage_t p = {(int64_t)start + 1, (int64_t)end, sb_detach(&content), score};
+        passage_t p = {(int64_t)start + 1, (int64_t)end, sb_detach(&content), score, truncated};
         vec_push(out, p);
         start = end;
     }
@@ -1199,11 +1206,16 @@ static int find_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
         pthread_mutex_destroy(&lc.mu);
         if (entries.n > 1) xqsort(entries.v, entries.n, sizeof(fentry_t), cmp_fentry);
     }
+    /* an explicitly named file has one candidate: a lexical rank cannot reject it, so its windows score with neutral
+     * weights and the scan would only read it twice */
+    bool single = !root_is_dir;
     gindex_t ix;
-    grep_index(root, &kw, &ix);
+    if (single) memset(&ix, 0, sizeof ix);
+    else grep_index(root, &kw, &ix);
     st.listed = (int64_t)entries.n;
     double *weights = xcalloc(kw.n + 1, sizeof(double));
-    for (size_t k = 0; k < kw.n; k++) {
+    for (size_t k = 0; k < kw.n && single; k++) weights[k] = 1;
+    for (size_t k = 0; k < kw.n && !single; k++) {
         int64_t df = 0;
         for (size_t i = 0; i < ix.counts.n; i++)
             if (ix.counts.v[i][k] > 0) df++;
@@ -1212,10 +1224,10 @@ static int find_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
     }
     VEC(rank_t) ranked = {0};
     for (size_t i = 0; i < entries.n; i++) {
-        const double *c = index_counts(&ix, entries.v[i].rel);
+        const double *c = single ? NULL : index_counts(&ix, entries.v[i].rel);
         char *lower = js_lower(entries.v[i].rel);
         double score = 0;
-        for (size_t k = 0; k < kw.n; k++) {
+        for (size_t k = 0; k < kw.n && !single; k++) {
             double in_path = strstr(lower, kw.v[k]) ? 1 : 0;
             score += weights[k] * (2 * in_path + log1p(c ? c[k] : 0));
         }
@@ -1229,10 +1241,12 @@ static int find_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
     double *name_score = xmalloc((entries.n + 1) * sizeof(double));
     for (size_t i = 0; i <= entries.n; i++) name_score[i] = NAN;
 
-    /* wave 1: filename ranking over the lexical shortlist */
+    /* wave 1: filename ranking over the lexical shortlist. An explicit file is named, so its own name carries no
+     * signal: ranking it against itself cannot reject the only candidate. */
     const char *project = path_basename(root);
     jobs_t jobs = {0};
-    for (size_t s = 0; s < ranked.n; s += FIND_NAME_BATCH) {
+    char *refusal = NULL; /* an explicit file that cannot be judged whole (omp ToolError) */
+    for (size_t s = 0; s < ranked.n && !single; s += FIND_NAME_BATCH) {
         job_t j = {0};
         size_t e = MIN(ranked.n, s + FIND_NAME_BATCH);
         const fentry_t **batch = xmalloc((e - s) * sizeof(fentry_t *));
@@ -1263,7 +1277,7 @@ static int find_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
     }
     free(phase);
     phase = xasprintf("filename ranking 0/%zu", ranked.n);
-    dispatch(env, &jobs, &w.stop, &st);
+    if (!single) dispatch(env, &jobs, &w.stop, &st);
     if (w.stop) {
         size_t named = 0;
         for (size_t i = 0; i < jobs.n; i++)
@@ -1289,10 +1303,12 @@ static int find_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
     }
     jobs_free(&jobs);
 
-    /* the two strongest lexical candidates are read regardless; then name score, then lexical rank (stable) */
+    /* the two strongest lexical candidates are read regardless; then name score, then lexical rank (stable). An
+     * explicit file is the only candidate: it is read in full and judged with the whole passage budget. */
     VEC(size_t) selected = {0};
-    for (size_t i = 0; i < ranked.n && i < MIN((size_t)FIND_FILES, (size_t)2); i++) vec_push(&selected, ranked.v[i].node);
-    for (size_t i = 1; i < ranked.n; i++) { /* stable insertion sort */
+    for (size_t i = 0; i < ranked.n && (single || i < MIN((size_t)FIND_FILES, (size_t)2)); i++)
+        vec_push(&selected, ranked.v[i].node);
+    for (size_t i = 1; i < ranked.n && !single; i++) { /* stable insertion sort */
         rank_t x = ranked.v[i];
         double xs = isnan(name_score[x.node]) ? 0 : name_score[x.node];
         size_t k = i;
@@ -1322,7 +1338,8 @@ static int find_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
             free(ph);
             continue;
         }
-        size_t cap = FIND_READ_LIMIT + 1, n = 0;
+        size_t limit = single ? FIND_FILE_BYTES : FIND_READ_LIMIT;
+        size_t cap = limit + 1, n = 0;
         char *buf = xmalloc(cap + 1);
         for (;;) {
             ssize_t r = read(fd, buf + n, cap - n);
@@ -1336,7 +1353,12 @@ static int find_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
             free(buf);
             continue;
         }
-        bool truncated = n > FIND_READ_LIMIT;
+        bool truncated = n > limit;
+        if (truncated && single) {
+            free(buf);
+            refusal = xasprintf("find cannot judge the whole explicit file: exceeds the %s read limit", "320.0KB");
+            break;
+        }
         if (truncated) {
             n = FIND_READ_LIMIT;
             char *nl = NULL;
@@ -1366,7 +1388,20 @@ static int find_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
         plan_t pl = {selected.v[s], (int64_t)ls.n, truncated, {0}};
         make_windows(&ls, FIND_WINDOW_BYTES, &kw, weights, &pl.passages);
         strvec_free(&ls);
-        select_windows(&pl.passages, FIND_WINDOWS);
+        bool clipped = false;
+        for (size_t i = 0; i < pl.passages.n; i++) clipped |= pl.passages.v[i].truncated;
+        /* a named file is judged whole or refused: sampling would drop windows silently and turn a whole-file search
+         * into a plausible miss */
+        if (single && (clipped || pl.passages.n > FIND_FILE_WINDOWS)) {
+            refusal = clipped ? xasprintf("find cannot judge the whole explicit file: a line exceeds the %s passage limit", "8.0KB")
+                              : xasprintf("find cannot judge the whole explicit file: %zu passages exceed the %d-passage budget",
+                                          pl.passages.n, FIND_FILE_WINDOWS);
+            for (size_t i = 0; i < pl.passages.n; i++) free(pl.passages.v[i].text);
+            vec_free(&pl.passages);
+            break;
+        }
+        pl.truncated = truncated || clipped;
+        if (!single) select_windows(&pl.passages, FIND_WINDOWS);
         if (!pl.passages.n) {
             vec_free(&pl.passages);
             continue;
@@ -1374,8 +1409,14 @@ static int find_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
         vec_push(&files, pl);
     }
     vec_free(&selected);
+    if (refusal) {
+        tool_result_error(out, "%s", refusal);
+        free(refusal);
+        goto finish;
+    }
 
-    /* wave 2: sketch routing over mixed-file cards */
+    /* wave 2: sketch routing over mixed-file cards. An explicit file skips that lossy gate: every one of its
+     * windows is verified. */
     for (size_t f = 0; f < files.n; f++)
         for (size_t p = 0; p < files.v[f].passages.n; p++) {
             cand_t c = {f, p, 0};
@@ -1383,7 +1424,7 @@ static int find_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
         }
     int64_t sketch_bytes = 0;
     size_t per = MIN((size_t)FIND_SKETCH_CARDS_MAX, MAX((size_t)1, (size_t)(FIND_SKETCH_STATE_BYTES / FIND_SKETCH_BYTES)));
-    for (size_t s = 0; s < cards.n; s += per) {
+    for (size_t s = 0; s < cards.n && !single; s += per) {
         job_t j = {0};
         size_t e = MIN(cards.n, s + per);
         j.a = s;
@@ -1433,10 +1474,17 @@ static int find_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
         json_set_str(j.state, "search", query);
         vec_push(&jobs, j);
     }
-    st.map_cards += (int64_t)cards.n;
-    free(phase);
-    phase = xasprintf("scoring %zu passage sketches across %zu files", cards.n, files.n);
-    dispatch(env, &jobs, &w.stop, &st);
+    if (single) {
+        for (size_t c = 0; c < cards.n; c++) {
+            cand_t cd = {cards.v[c].f, cards.v[c].p, 1};
+            vec_push(&cands, cd);
+        }
+    } else {
+        st.map_cards += (int64_t)cards.n;
+        free(phase);
+        phase = xasprintf("scoring %zu passage sketches across %zu files", cards.n, files.n);
+        dispatch(env, &jobs, &w.stop, &st);
+    }
     if (w.stop) goto stopped;
     for (size_t i = 0; i < jobs.n; i++) {
         job_t *j = &jobs.v[i];
@@ -1473,9 +1521,9 @@ static int find_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
     }
     size_t nsurv = 0;
     for (size_t i = 0; i < cands.n && nsurv < FIND_FULL_LIMIT; i++)
-        if (cands.v[i].score >= FIND_CUTOFF) cands.v[nsurv++] = cands.v[i];
+        if (single || cands.v[i].score >= FIND_CUTOFF) cands.v[nsurv++] = cands.v[i];
+    st.windows_pruned += (int64_t)cands.n - (int64_t)nsurv;
     cands.n = nsurv;
-    st.windows_pruned += (int64_t)cards.n - (int64_t)nsurv;
     vec_free(&cards);
 
     /* wave 3: verification of complete passages, grouped per file */

@@ -765,6 +765,10 @@ ms=[json.loads(l).get("model") for l in open(sys.argv[1]) if "This passage only 
 print("verify=" + (ms[0] if ms else "none"))' "$T/req.jsonl"
 printf "find:\n  enabled: on\n" > "$T/agent/config.yml"
 check "find deadline, no hits" 'find timed out after 2.0s at "verifying 1 passages in 1 files", before any hit was verified. Narrow `path` to a smaller tree, or use grep.'  env OMC_FIND_TIMEOUT_MS=2000 "$B" --model mock/mock-1 -p 'call:find:{"query":"where are tokens parsed","grep_keywords":["parse_token"],"path":"fnd2"}'
+# an explicitly named file is judged whole (no filename or sketch wave) or refused (omp 56962c8327)
+check "find one file"  $'fnd/tok.c  1.00  3 lines judged\n  fnd/tok.c:1-3  1.00  int parse_token(const char *raw) {\n\nlisted 1 \xc2\xb7 scored 0 filenames \xc2\xb7 read 1 files'  "$B" --model mock/mock-1 -p 'call:find:{"query":"where are tokens parsed","grep_keywords":["parse_token"],"path":"fnd/tok.c"}'
+check "find one file, long line"  'Tool said: find cannot judge the whole explicit file: a line exceeds the 8.0KB passage limit'  bash -c "head -c 9000 /dev/zero | tr '\\0' x > fnd3.txt; '$B' --model mock/mock-1 -p 'call:find:{\"query\":\"x\",\"grep_keywords\":[\"x\"],\"path\":\"fnd3.txt\"}' </dev/null; rm -f fnd3.txt"
+check "find one file, too big"  'Tool said: find cannot judge the whole explicit file: exceeds the 320.0KB read limit'  bash -c "yes 'int parse_token(void);' | head -c 400000 > fnd3.c; '$B' --model mock/mock-1 -p 'call:find:{\"query\":\"x\",\"grep_keywords\":[\"x\"],\"path\":\"fnd3.c\"}' </dev/null; rm -f fnd3.c"
 check "find empty"     '`query` must be a non-empty description'  "$B" --model mock/mock-1 -p 'call:find:{"query":"  ","grep_keywords":[]}'
 rm -f "$T/agent/config.yml"
 check "ast_edit stage" "(proposed) 1 replacement" "$B" --model mock/mock-1 -p 'call:ast_edit:{"ops":[{"pat":"console.log($$$X)","out":"log($$$X)"}],"paths":["s.ts"]}'
