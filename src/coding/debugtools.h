@@ -31,13 +31,17 @@ char *debug_report_bundle(const char *reports_dir, const char *session_file, con
 int debug_write_tar_gz(const char *path, const char *const *names, const char *const *data, const size_t *lens,
                        size_t n, char **err);
 
-/* getArtifactCacheStats / clearArtifactCache over the sessions directory's subdirectories */
+/* getArtifactCacheStats / clearArtifactCache: saved tool outputs (spills) in the folders of the sessions under
+ * `sessions_dir` (`<project>/<session>/`: legacy `<id>.<tool>.log` at spill roots, `<N>.log` in `local/`). A session's
+ * last use is the newest mtime of its folder, its transcript and the transcripts directly in its spill roots; the
+ * clear keeps transcripts and every other file and removes only directories it leaves empty, up to the session
+ * folder. Temporary local:// roots outside the sessions folder are neither counted nor removed. */
 typedef struct {
     int count;
     int64_t total_size;
-    int64_t oldest_ms; /* 0 = none */
+    int64_t oldest_ms; /* earliest last use among sessions with spills; 0 = none */
 } debug_cache_stats_t;
 void debug_artifact_cache_stats(const char *sessions_dir, debug_cache_stats_t *out);
-int debug_clear_artifact_cache(const char *sessions_dir, int days_old); /* directories removed */
+int debug_clear_artifact_cache(const char *sessions_dir, int days_old); /* spills removed */
 
 #endif
