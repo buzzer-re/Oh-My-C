@@ -138,7 +138,7 @@ static void large_logo(strvec_t *rows) {
 
 static char *skip_hint(void) {
     char *k = ui_key_hint("enter");
-    char *r = xasprintf("press %s to skip", k);
+    char *r = *k ? xasprintf("press %s to skip", k) : xstrdup("to skip"); /* a blanked Enter (omp 6e040cec4f) */
     free(k);
     return r;
 }

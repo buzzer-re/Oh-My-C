@@ -230,7 +230,10 @@ shapes: `box`, `band` (default), `claude`, `pi`, `borderless`, `rule`, `field`, 
   (`assets/tui/themes`), and user themes load from `<agent dir>/themes/<name>.json`. The defaults are
   `titanium` (dark) and `light`, chosen by terminal background. Truecolor is used when `COLORTERM`
   (and similar) allows it; otherwise colors map to the nearest xterm-256 color. `colorBlindMode` shifts
-  diff-added colors toward blue (`ui/appearance.c`).
+  diff-added colors toward blue (`ui/appearance.c`). A theme's `symbols.overrides` (keys of the preset table) are drawn
+  as written, key hints included; a blank `key.*` override draws its chord as nothing and keeps no joiner or slash
+  (`tui_sym_set_overrides`, applied by `tui_theme_set`). Local Windows consoles draw truecolor; under a `screen*`
+  terminfo (GNU screen, byobu) SGR 3 italics are off (`tui_italics`).
 - `color.c`: OKLCH/HSV math and the per-session accent color derived from the title (omp
   `utils/color.ts`, `theme/session-color.ts`).
 - `agentcolor.c`: agent identity colours (omp `overlays/agent-identity.ts`): Main is the accent; subagents take

@@ -11,6 +11,7 @@
 #include "core/fs.h"
 #include "session/session.h"
 #include "tui/color.h"
+#include "tui/symbols.h"
 #include "ui/ui.h"
 
 #include <unistd.h>
@@ -290,6 +291,30 @@ static void test_pieces(void) {
     k = ui_double_tap_hint("left");
     CHECK(str_eq(k, "\xe2\x86\x90\xe2\x86\x90"), "double tap: %s", k);
     free(k);
+    /* a theme's symbols.overrides reach key hints; a blanked key draws nothing and keeps no joiner (omp e37f7d55fe,
+     * 6ab7619c87, 7bcde47caf, 6e040cec4f) */
+    {
+        json_t *ov = json_parse_str("{\"key.esc\":\"ESC!\",\"key.left\":\"\",\"key.shift\":\"\",\"nope\":\"x\"}");
+        tui_sym_set_overrides(ov);
+        json_free(ov);
+        k = ui_key_hint("escape");
+        CHECK(str_eq(k, "ESC!"), "overridden esc: %s", k);
+        free(k);
+        k = ui_key_hint("alt+left");
+        CHECK(str_eq(k, ""), "blanked base key: %s", k);
+        free(k);
+        k = ui_double_tap_hint("left");
+        CHECK(str_eq(k, ""), "blanked double tap: %s", k);
+        free(k);
+        k = ui_key_hint("shift+tab");
+        CHECK(str_eq(k, "\xe2\x87\xa5"), "blanked modifier: %s", k);
+        free(k);
+        CHECK(str_eq(tui_sym("nope"), ""), "unknown override key ignored");
+        tui_sym_set_overrides(NULL);
+        k = ui_key_hint("escape");
+        CHECK(!str_eq(k, "ESC!"), "overrides cleared: %s", k);
+        free(k);
+    }
     /* session accent: same hue as omp for the same title on titanium */
     uint32_t acc = tui_session_accent("\xf0\x9f\xa7\xaa PARK: Fix flaky park tests", tui_theme());
     CHECK(acc == 0xff9400, "accent %06x", acc);

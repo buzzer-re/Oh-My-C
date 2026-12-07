@@ -194,44 +194,56 @@ char *ui_key_hint(const char *key) {
         if (parts.n) parts.n--, free(parts.v[parts.n]);
         strvec_push(&parts, "+");
     }
-    sb_t b = SB_INIT;
-    if (!parts.n) return sb_detach(&b);
-    char *base = parts.v[parts.n - 1];
-    for (int m = 0; m < 4; m++) {
-        bool has = false;
-        for (size_t i = 0; i + 1 < parts.n; i++)
-            if (str_eq(parts.v[i], MODS[m][0])) has = true;
-        if (!has) continue;
-        const char *label = hint_sym(MODS[m][mac ? 2 : 1]);
-        bool letter = false;
-        for (const char *c = label; *c; c++)
-            if (isalnum((unsigned char)*c)) letter = true;
-        sb_append(&b, label);
-        sb_append(&b, letter ? "+" : hint_sym("key.joiner"));
+    if (!parts.n) {
+        strvec_free(&parts);
+        return xstrdup("");
     }
+    /* the base key first: a key a theme blanks (symbols.overrides "") draws its chord as nothing, so its modifiers
+     * never dangle without it (omp 6e040cec4f) */
+    char *base = parts.v[parts.n - 1];
+    sb_t lab = SB_INIT;
     char *lower = str_lower(base);
     bool done = false;
     for (int m = 0; m < 4 && !done; m++)
-        if (str_eq(lower, MODS[m][0])) sb_append(&b, hint_sym(MODS[m][mac ? 2 : 1])), done = true;
+        if (str_eq(lower, MODS[m][0])) sb_append(&lab, hint_sym(MODS[m][mac ? 2 : 1])), done = true;
     for (size_t i = 0; i < ARRAY_LEN(KEYS) && !done; i++)
-        if (str_eq(lower, KEYS[i][0])) sb_append(&b, hint_sym(KEYS[i][1])), done = true;
+        if (str_eq(lower, KEYS[i][0])) sb_append(&lab, hint_sym(KEYS[i][1])), done = true;
     for (size_t i = 0; i < ARRAY_LEN(WORDS) && !done; i++)
-        if (str_eq(lower, WORDS[i][0])) sb_append(&b, WORDS[i][1]), done = true;
+        if (str_eq(lower, WORDS[i][0])) sb_append(&lab, WORDS[i][1]), done = true;
     if (!done) {
         if (strlen(base) == 1) {
-            sb_putc(&b, parts.n == 1 ? base[0] : (char)toupper((unsigned char)base[0]));
+            sb_putc(&lab, parts.n == 1 ? base[0] : (char)toupper((unsigned char)base[0]));
         } else {
-            sb_putc(&b, (char)toupper((unsigned char)base[0]));
-            sb_append(&b, base + 1);
+            sb_putc(&lab, (char)toupper((unsigned char)base[0]));
+            sb_append(&lab, base + 1);
         }
     }
     free(lower);
+    sb_t b = SB_INIT;
+    if (lab.len) {
+        for (int m = 0; m < 4; m++) {
+            bool has = false;
+            for (size_t i = 0; i + 1 < parts.n; i++)
+                if (str_ieq(parts.v[i], MODS[m][0])) has = true;
+            if (!has) continue;
+            const char *label = hint_sym(MODS[m][mac ? 2 : 1]);
+            if (!*label) continue; /* a blanked modifier keeps no joiner (omp 7bcde47caf) */
+            bool letter = false;
+            for (const char *c = label; *c; c++)
+                if (isalnum((unsigned char)*c)) letter = true;
+            sb_append(&b, label);
+            sb_append(&b, letter ? "+" : hint_sym("key.joiner"));
+        }
+        sb_append(&b, sb_cstr(&lab));
+    }
+    sb_free(&lab);
     strvec_free(&parts);
     return sb_detach(&b);
 }
 
 char *ui_double_tap_hint(const char *key) {
     char *l = ui_key_hint(key);
+    if (!*l) return l; /* a blanked key draws nothing */
     bool letter = false;
     for (const char *c = l; *c; c++)
         if (isalnum((unsigned char)*c)) letter = true;

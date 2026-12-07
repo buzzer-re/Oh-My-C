@@ -1,5 +1,6 @@
 /* test_tui.c - unit tests for src/tui */
 #include "core/core.h"
+#include "core/embed.h"
 #include "core/fs.h"
 #include "core/json.h"
 #include "tui/ansi.h"
@@ -411,6 +412,18 @@ static void test_theme(void) {
     CHECK(th == NULL && err && strstr(err, "missing required colors"));
     free(err);
     json_free(j);
+    /* a theme without btwMode takes accent (omp bbeb8f328b) */
+    size_t dn = 0;
+    const char *dd = embed_get("assets/tui/themes/dark.json", &dn);
+    j = dd ? json_parse(dd, dn, NULL) : NULL;
+    CHECK(j != NULL);
+    if (j) {
+        json_del((json_t *)json_get(j, "colors"), "btwMode");
+        th = tui_theme_from_json(j, TUI_COLOR_TRUECOLOR, NULL);
+        CHECK(th && !strcmp(th->fg[TUI_TC_BTW_MODE], th->fg[TUI_TC_ACCENT]));
+        tui_theme_free(th);
+        json_free(j);
+    }
 }
 
 /* ---------- markdown ---------- */

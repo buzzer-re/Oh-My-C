@@ -67,6 +67,7 @@ typedef struct {
     char *spinner[TUI_MAX_SPINNER_FRAMES];
     int nspinner;
     bool spinner_custom; /* symbols.spinnerFrames override: wins over the preset's frames (omp getSpinnerFrames) */
+    json_t *sym_overrides; /* symbols.overrides (owned copy, NULL when none): applied by tui_theme_set */
     char ansi_fg[16][24]; /* foreground SGR per terminal.ansi slot; omitted slots use the terminal's palette */
     int64_t ansi_rgb[16]; /* getAnsiHex: 0xRRGGBB per terminal.ansi slot the theme declares, -1 where it leaves it */
     int64_t surface_rgb;  /* surfaceHex: terminal.background, else -1 (statusLineBg) */

@@ -442,6 +442,10 @@ const char *ui_theme_current_name(void);
 bool ui_theme_preview(const char *name, char **err);
 /* activate theme.dark / theme.light for the detected terminal appearance (titanium / light) */
 void ui_theme_auto(void);
+/* `Theme "<name>" could not load; using "dark". <reason>` while the configured theme failed and dark stands in;
+ * NULL otherwise (owned) */
+char *ui_theme_load_warning(void);
+void ui_warn_theme_load(ui_t *u);
 void ui_set_color_blind(bool on);
 bool ui_theme_is_light(const char *name);
 /* built-in + custom theme names, sorted */

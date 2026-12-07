@@ -3,6 +3,7 @@
 #include "tui/color.h"
 #include "core/embed.h"
 #include "core/fs.h"
+#include "tui/symbols.h"
 
 static const char *SLOT_NAMES[TUI_TC__COUNT] = {
 #define TUI_TC_NAME(id, name) name,
@@ -19,7 +20,7 @@ int tui_theme_slot_from_name(const char *name) {
 }
 
 static bool slot_optional(int i) {
-    return i == TUI_TC_THINKING_MAX || i == TUI_TC_ASSISTANT_MESSAGE_TEXT || i == TUI_TC_LINK ||
+    return i == TUI_TC_THINKING_MAX || i == TUI_TC_ASSISTANT_MESSAGE_TEXT || i == TUI_TC_LINK || i == TUI_TC_BTW_MODE ||
            (i >= TUI_TC_SUBAGENT1 && i <= TUI_TC_SUBAGENT6);
 }
 
@@ -251,6 +252,7 @@ static void resolve_ansi_palette(tui_theme_t *t, const json_t *terminal, const j
 void tui_theme_free(tui_theme_t *t) {
     if (!t) return;
     free(t->name);
+    json_free(t->sym_overrides);
     for (int i = 0; i < t->nspinner; i++) free(t->spinner[i]);
     free(t);
 }
@@ -292,6 +294,11 @@ tui_theme_t *tui_theme_from_json(const json_t *j, tui_color_mode_t mode, char **
         return NULL;
     }
     /* optional fallbacks */
+    if (!json_get(colors, "btwMode")) { /* omp bbeb8f328b: btwMode falls back to accent */
+        memcpy(t->fg[TUI_TC_BTW_MODE], t->fg[TUI_TC_ACCENT], sizeof t->fg[0]);
+        memcpy(t->bg[TUI_TC_BTW_MODE], t->bg[TUI_TC_ACCENT], sizeof t->bg[0]);
+        t->rgb[TUI_TC_BTW_MODE] = t->rgb[TUI_TC_ACCENT];
+    }
     if (!json_get(colors, "thinkingMax")) {
         memcpy(t->fg[TUI_TC_THINKING_MAX], t->fg[TUI_TC_THINKING_XHIGH], sizeof t->fg[0]);
         memcpy(t->bg[TUI_TC_THINKING_MAX], t->bg[TUI_TC_THINKING_XHIGH], sizeof t->bg[0]);
@@ -318,6 +325,8 @@ tui_theme_t *tui_theme_from_json(const json_t *j, tui_color_mode_t mode, char **
         }
     }
     t->spinner_custom = t->nspinner > 0;
+    const json_t *ov = sym ? json_get(sym, "overrides") : NULL;
+    if (json_is_obj(ov)) t->sym_overrides = json_clone(ov);
     if (!t->nspinner)
         for (size_t i = 0; i < ARRAY_LEN(DEFAULT_SPINNER); i++) t->spinner[t->nspinner++] = xstrdup(DEFAULT_SPINNER[i]);
     return t;
@@ -362,7 +371,7 @@ tui_theme_t *tui_theme_load(const char *name, tui_color_mode_t mode, char **err)
     size_t len;
     char *data = fs_read_limit(path, 1 << 20, &len, NULL);
     if (!data) {
-        if (err) *err = xasprintf("theme not found: %s", path);
+        if (err) *err = xasprintf("Theme not found: %s", name); /* loader.ts loadThemeJson */
         free(path);
         return NULL;
     }
@@ -370,7 +379,7 @@ tui_theme_t *tui_theme_load(const char *name, tui_color_mode_t mode, char **err)
     json_t *j = json_parse(data, len, &perr);
     free(data);
     if (!j) {
-        if (err) *err = xasprintf("%s: %s", path, perr ? perr : "invalid JSON");
+        if (err) *err = xasprintf("Failed to parse theme %s: %s", name, perr ? perr : "invalid JSON");
         free(perr);
         free(path);
         return NULL;
@@ -397,6 +406,7 @@ void tui_theme_set(tui_theme_t *t) {
     if (g_theme && g_theme != t) tui_theme_free(g_theme);
     g_theme = t;
     g_theme_loaded = true;
+    tui_sym_set_overrides(t ? t->sym_overrides : NULL); /* ThemeSymbols: the theme's glyph overrides */
 }
 
 bool tui_theme_loaded(void) { return g_theme_loaded; }
