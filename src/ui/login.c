@@ -543,6 +543,8 @@ static void login_finish_ui(void *ud) {
     ui_login_t *l = ud;
     bool was_closed = l->closed;
     l->closed = true;
+    /* refreshAfterLogin: a session with no model adopts a default, preferring the provider just signed in */
+    if (l->rc == 0) app_adopt_default_model(l->u->app, l->provider);
     if (!was_closed && l->done) {
         int outcome = l->rc == 0 ? UI_LOGIN_SUCCESS : UI_LOGIN_ERROR;
         l->done(l->done_ud, outcome, l->name, l->err);

@@ -3202,6 +3202,34 @@ int app_set_model_temporary(app_t *a, const ai_model_t *m, const char *level, co
     return 0;
 }
 
+/* ModelControls.adoptDefaultModel (after a sign-in): with no model selected, the configured `default` role resolved in
+ * the `enabledModels` scope, else the first credentialed available model, preferring `provider`'s models so a fresh
+ * sign-in lands on the provider just authenticated rather than an ambient one (#9967). Session-only. */
+const ai_model_t *app_adopt_default_model(app_t *a, const char *provider) {
+    if (a->model) return NULL;
+    mr_pool_t pool = {0}, preferred = {0};
+    mr_pool_enabled(&pool);
+    const ai_model_t *pick = NULL;
+    const char *level = NULL, *def = mr_role_get("default");
+    mr_result_t r = {0};
+    if (def && mr_resolve_value(def, &pool, &r) && r.model) {
+        pick = r.model;
+        if (r.explicit_level) level = r.level;
+    }
+    mr_result_clear(&r);
+    if (!pick) {
+        for (size_t i = 0; provider && i < pool.n; i++)
+            if (str_eq(pool.v[i]->provider, provider)) mr_pool_push(&preferred, pool.v[i]);
+        pick = mr_pick_default_available(preferred.n ? &preferred : &pool);
+    }
+    mr_pool_free(&preferred);
+    mr_pool_free(&pool);
+    char *err = NULL;
+    if (pick && app_set_model_temporary(a, pick, level, "default", &err) != 0) pick = NULL; /* logged upstream */
+    free(err);
+    return pick;
+}
+
 /* try each model (then the session model) until one answers */
 char *app_complete_first(app_t *a, const mr_pool_t *models, const char *system, const char *user, ai_effort_t effort) {
     for (size_t i = 0; models && i < models->n; i++) {

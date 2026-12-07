@@ -2826,6 +2826,7 @@ static void login_main(rpc_t *r, const json_t *cmd) {
     if (rc == 0) catalog_discover_provider(pid); /* refreshProvider after a login: the models appear in this session */
     if (rc == 0 && !c.error) {
         auth_reload();
+        app_adopt_default_model(r->a, pid); /* refreshAfterLogin */
         json_t *d = json_obj();
         json_set_str(d, "providerId", pid);
         respond(r, id, "login", true, d, NULL);
