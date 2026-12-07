@@ -1497,6 +1497,12 @@ check "auto thinking judge" $'2\nlow State:\n<request>say:medium sized change</r
 check "auto thinking level" "medium <system-reminder>"  python3 -I -c "$REQS" "$T/req.jsonl" $n
 n=$(mark); "$B" --model mock/mock-think --thinking auto --no-session -p 'say:please ultrathink' >/dev/null 2>&1 </dev/null
 check "ultrathink max level" "xhigh <system-notice>"  python3 -I -c "$REQS" "$T/req.jsonl" $n
+# each thinking block keeps how long it took (omp 9f5f6fbfb5)
+timeout 30 "$B" --model mock/mock-1 -p 'think:pondering the duration|thought timed' >/dev/null 2>&1 </dev/null
+check "thinking duration persisted" "int"  python3 -I -c 'import glob, json, os, sys
+f = max(glob.glob(sys.argv[1] + "/sessions/*/*.jsonl"), key=os.path.getmtime)
+b = [c for l in open(f) for e in [json.loads(l)] if e.get("type") == "message" for c in (e["message"].get("content") or []) if isinstance(c, dict) and c.get("type") == "thinking"]
+print(type(b[-1].get("duration")).__name__ if b else "none")' "$T/agent"
 # a thinking loop is cut and the turn continues in one follow-up request carrying the continuation notice (omp 773d42adc4)
 n=$(mark); out=$(timeout 60 "$B" --model mock/mock-1 --no-session -p 'think:abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij |never' 2>&1 </dev/null)
 check "thinking loop continuation" 'reason="thinking_loop_detected"'  python3 -I -c "$REQS" "$T/req.jsonl" $n

@@ -487,6 +487,52 @@ static void describe_blank_failure(const ai_model_t *m, json_t *msg) {
     free(d);
 }
 
+/* AssistantMessageEventStream #timeThinking (omp 9f5f6fbfb5): each thinking block's `duration` (ms) from its
+ * thinking_start to its thinking_end, stamped on the block (when it has none) and, by content index, on the final
+ * message. Never sent to a provider. */
+typedef struct {
+    ai_event_cb cb;
+    void *ud;
+    VEC(int64_t) since, took; /* by content index; -1 = none */
+} think_clock_t;
+
+static void clock_set(int64_t **v, size_t *n, size_t *cap, int idx, int64_t val) {
+    while (*n <= (size_t)idx) {
+        if (*n == *cap) {
+            *cap = *cap ? *cap * 2 : 8;
+            *v = xrealloc(*v, *cap * sizeof **v);
+        }
+        (*v)[(*n)++] = -1;
+    }
+    (*v)[idx] = val;
+}
+
+static void stamp_thinking(const json_t *msg, int idx, int64_t took) {
+    json_t *blk = json_at(json_get_arr(msg, "content"), (size_t)idx);
+    if (str_eq(json_get_str(blk, "type"), "thinking") && !json_get(blk, "duration")) json_set_int(blk, "duration", took);
+}
+
+static void stamp_all(think_clock_t *c, const json_t *msg) {
+    for (size_t i = 0; i < c->took.n; i++)
+        if (c->took.v[i] >= 0) stamp_thinking(msg, (int)i, c->took.v[i]);
+}
+
+static void think_clock_cb(void *ud, const ai_event_t *ev) {
+    think_clock_t *c = ud;
+    if (ev->type == AI_EV_THINKING_START && ev->content_index >= 0) {
+        clock_set(&c->since.v, &c->since.n, &c->since.cap, ev->content_index, mono_ms());
+    } else if (ev->type == AI_EV_THINKING_END && ev->content_index >= 0 && (size_t)ev->content_index < c->since.n &&
+               c->since.v[ev->content_index] >= 0) {
+        int64_t took = mono_ms() - c->since.v[ev->content_index];
+        c->since.v[ev->content_index] = -1;
+        clock_set(&c->took.v, &c->took.n, &c->took.cap, ev->content_index, took);
+        if (ev->partial) stamp_thinking(ev->partial, ev->content_index, took);
+    } else if ((ev->type == AI_EV_DONE || ev->type == AI_EV_ERROR) && ev->partial) {
+        stamp_all(c, ev->partial);
+    }
+    c->cb(c->ud, ev);
+}
+
 /* stream()/streamSimple(): one loop guard per request around the whole attempt (loop_guard.h) */
 json_t *ai_stream(const ai_model_t *model, const ai_context_t *ctx, const ai_stream_opts_t *opts, ai_event_cb cb,
                   void *ud) {
@@ -495,8 +541,14 @@ json_t *ai_stream(const ai_model_t *model, const ai_context_t *ctx, const ai_str
         ai_stream_opts_init(&def);
         opts = &def;
     }
-    json_t *r = ai_loop_guard_stream ? ai_loop_guard_stream(model, ctx, opts, cb, ud, stream_attempt)
-                                     : stream_attempt(model, ctx, opts, cb, ud);
+    think_clock_t clk = {.cb = cb, .ud = ud};
+    ai_event_cb scb = cb ? think_clock_cb : NULL;
+    void *sud = cb ? (void *)&clk : NULL;
+    json_t *r = ai_loop_guard_stream ? ai_loop_guard_stream(model, ctx, opts, scb, sud, stream_attempt)
+                                     : stream_attempt(model, ctx, opts, scb, sud);
+    stamp_all(&clk, r);
+    vec_free(&clk.since);
+    vec_free(&clk.took);
     describe_blank_failure(model, r);
     return r;
 }
