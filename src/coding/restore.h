@@ -41,6 +41,9 @@ char *restore_describe_pending(json_t *const *ents, size_t n);
  * without an outcome, [{id, label}] in first-seen order (owned) */
 bool restore_branch_restorable(const json_t *entries);
 json_t *restore_unsettled_bash_jobs(const json_t *branch);
+/* lastBatchStarted: a call of the branch's last tool batch since its last user prompt has a `tool_execution_start`
+ * marker after the batch (its effects may have landed, so --restore must not replay the batch) */
+bool restore_last_batch_started(const json_t *branch);
 /* collectPendingToolCalls over root..leaf entries: [{toolName, assistantTimestamp?, toolCallId?, args?, startedAt?,
  * intent?}] in omp's order and key order (owned); summarizeToolArguments: {command?, path?} truncated to 200 UTF-16
  * units, or NULL (owned) */

@@ -4242,9 +4242,11 @@ static void initial_prompt_cb(void *ud) {
 /* --restore: go on with the interrupted turn of the resumed session (AgentSession.restoreInterruptedTurn) */
 static void restore_cb(void *ud) {
     ui_t *u = ud;
-    /* restoreInterruptedTurn: close the cut-off turn, then retry() it (a fully cut-off batch runs again) */
+    /* restoreInterruptedTurn: close the cut-off turn, then retry() it (a batch cut off before any call started runs
+     * again; one whose call started never does: its effects may have landed) */
     json_t *branch = NULL;
-    if (u->worker_running || !app_restore_interrupted_turn(u->app, &branch) || !app_retry_prepare(u->app)) {
+    if (u->worker_running || !app_restore_interrupted_turn(u->app, &branch) ||
+        !app_retry_prepare_ex(u->app, !restore_last_batch_started(branch))) {
         json_free(branch);
         return;
     }

@@ -431,6 +431,29 @@ bool restore_branch_restorable(const json_t *entries) {
     return r;
 }
 
+bool restore_last_batch_started(const json_t *branch) {
+    /* lastToolBatch: the branch's last assistant with tool calls since its last user prompt */
+    size_t n = json_len(branch), at = n;
+    for (size_t i = n; i > 0 && at == n; i--) {
+        const json_t *m = msg_of(json_at(branch, i - 1));
+        if (!m) continue;
+        if (has_role(m, "user")) return false;
+        if (has_role(m, "assistant") && has_tool_calls(m)) at = i - 1;
+    }
+    if (at == n) return false;
+    const json_t *calls = json_get_arr(msg_of(json_at(branch, at)), "content");
+    for (size_t i = at + 1; i < n; i++) {
+        json_t *mk = read_tool_start(json_at(branch, i));
+        if (!mk) continue;
+        bool hit = false;
+        const json_t *b;
+        json_arr_foreach(calls, k, b) if (is_tool_call(b) && str_eq(json_get_str(b, "id"), json_get_str(mk, "toolCallId"))) hit = true;
+        json_free(mk);
+        if (hit) return true;
+    }
+    return false;
+}
+
 bool app_restore_interrupted_turn(app_t *a, json_t **branch) {
     if (branch) *branch = NULL;
     if (agent_is_running(a->agent) || !a->session) return false;

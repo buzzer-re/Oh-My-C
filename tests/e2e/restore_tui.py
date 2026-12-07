@@ -2,8 +2,10 @@
 """`omc --restore` under a pty (omp session/exit-diagnostics.ts, AgentSession.restoreInterruptedTurn):
   idle    a finished turn followed by an idle eval snapshot and a signal exit (a session another process wrote) is not
           replayed: no model request, no interrupted-turn abort written (omp 97c79a0673)
-  jobs    a process killed while a background bash job ran: --restore replays the cut-off call, then reports the job
-          whose outcome is unknown as a failed job, delivered after the retried run (omp 54e5ba00a6, e88d3525d8)
+  jobs    a process killed while a background bash job ran: --restore does not run the cut-off call again (it started,
+          so its effects may have landed: omp 7bd3349bf4); the model answers from its "outcome unknown" result, then
+          the job whose outcome is unknown is reported as a failed job, delivered after the retried run (omp
+          54e5ba00a6, e88d3525d8)
 usage: restore_tui.py <omc> <request log> <scratch dir>
 Prints "restore tui ok" or the first failing step."""
 import fcntl, glob, json, os, pty, re, select, signal, struct, sys, termios, time
@@ -174,12 +176,11 @@ while time.time() < end and not seen:
     seen = any(want in json.dumps(r.get("messages", []), ensure_ascii=False) for r in requests()[n:])
 if not seen:
     fail("jobs report", [json.dumps(r.get("messages", [])[-1:])[:400] for r in requests()[n:]])
-replay = [r for r in requests()[n:] if "replayed-44" in json.dumps(r.get("messages", []))]
-if not replay:
-    fail("jobs replay", len(requests()) - n)
+if any("replayed-44" in json.dumps(r.get("messages", [])) for r in requests()[n:]):
+    fail("jobs replayed a started call", len(requests()) - n)
 first = next(i for i, r in enumerate(requests()[n:]) if want in json.dumps(r.get("messages", []), ensure_ascii=False))
-if first < requests()[n:].index(replay[0]):
-    fail("jobs report before the replay")
+if first == 0:
+    fail("jobs report before the retried turn")
 stop()
 reap_job()
 print("restore tui ok")
