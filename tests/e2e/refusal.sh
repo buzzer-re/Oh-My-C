@@ -61,9 +61,9 @@ print("claude=%d carried=%s refusals=%d errors=%d" % (len(reqs), ",".join(map(st
 mkdir -p "$T/rfgw/sessions"
 sed 's/claude-sonnet-4-5/gw-unknown-7/' "$T/rfcot/models.yml" > "$T/rfgw/models.yml"
 : > "$T/rfprov.jsonl"
-env OMC_CODING_AGENT_DIR="$T/rfgw" "$B" --model mocka/mock-a -p "think:carry" </dev/null >/dev/null 2>&1
-env OMC_CODING_AGENT_DIR="$T/rfgw" "$B" --model mocka/gw-unknown-7 -c -p "refusecot:1" </dev/null >/dev/null 2>&1
-check "cot strip unknown id" "gw=3 carried=1,0,0" bash -c 'env OMC_CODING_AGENT_DIR="$1/rfgw" "$2" --model mocka/gw-unknown-7 -c -p "refusecot:2" </dev/null >/dev/null 2>&1; python3 -I -c "
+timeout 60 env OMC_CODING_AGENT_DIR="$T/rfgw" "$B" --model mocka/mock-a -p "think:carry" </dev/null >/dev/null 2>&1
+timeout 60 env OMC_CODING_AGENT_DIR="$T/rfgw" "$B" --model mocka/gw-unknown-7 -c -p "refusecot:1" </dev/null >/dev/null 2>&1
+check "cot strip unknown id" "gw=3 carried=1,0,0" bash -c 'timeout 60 env OMC_CODING_AGENT_DIR="$1/rfgw" "$2" --model mocka/gw-unknown-7 -c -p "refusecot:2" </dev/null >/dev/null 2>&1; python3 -I -c "
 import json,sys
 reqs=[r[\"body\"] for r in map(json.loads, open(sys.argv[1])) if r[\"body\"].get(\"tools\") and r[\"body\"].get(\"model\")==\"gw-unknown-7\"]
 carried=[sum(\"Private chain of thought.\" in (b.get(\"text\") or \"\") for m in r[\"messages\"] if m[\"role\"]==\"assistant\" for b in m[\"content\"] if isinstance(m[\"content\"],list)) for r in reqs]
