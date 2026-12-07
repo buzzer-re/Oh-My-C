@@ -372,6 +372,10 @@ static void test_anthropic_request_oauth(void) {
     char *want = xasprintf("x-anthropic-billing-header: cc_version=%s.", anthropic_claude_code_version());
     CHECK(b0 && str_starts(b0, want));
     CHECK(b0 && strstr(b0, "cc_entrypoint=cli; cch=00000;"));
+    /* omp 40201ec6ad: Claude Code 2.1.336's attribution: prompt id, origin and position in the billing header */
+    CHECK(b0 && strstr(b0, "; cc_prompt_id=") && strstr(b0, " cc_turn_origin=human; cc_prompt_index=1; cc_turn_index=1;"));
+    CHECK(b0 && !strstr(b0, "cc_prev_req="));
+    CHECK(json_path(p, "diagnostics") && json_is_null(json_path(p, "diagnostics.previous_message_id")));
     free(want);
     CHECK_STR(P(p, "system.1.text"), "You are Claude Code, Anthropic's official CLI for Claude.");
     /* OAuth defaults to 1h retention; head breakpoint moves to the last stable block before the volatile suffix */
@@ -398,8 +402,15 @@ static void test_anthropic_request_oauth(void) {
     const char *ua = http_headers_get(&h, "User-Agent");
     CHECK(ua && str_starts(ua, "claude-cli/"));
     const char *beta = http_headers_get(&h, "anthropic-beta");
-    CHECK(beta && str_starts(beta, "claude-code-20250219,oauth-2025-04-20,"));
-    CHECK(beta && strstr(beta, "fallback-credit-2026-06-01"));
+    CHECK(beta && str_starts(beta, "claude-code-20250219,oauth-2025-04-20,interleaved-thinking-2025-05-14,context-management-2025-06-27,"
+                                   "prompt-caching-scope-2026-01-05,tool-provenance-2026-10-26,thinking-token-count-2026-05-13,"
+                                   "extended-cache-ttl-2025-04-11,cache-diagnosis-2026-04-07,fallback-credit-2026-06-01"));
+    CHECK_STR(http_headers_get(&h, "x-claude-1p-request-class"), "main");
+    CHECK_STR(http_headers_get(&h, "x-claude-code-request-class"), "main");
+    CHECK_STR(http_headers_get(&h, "x-claude-code-sandy-plover"), "[]");
+    const char *pid = http_headers_get(&h, "x-claude-code-prompt-id");
+    CHECK(pid && strlen(pid) == 36 && pid[14] == '4' && strstr(b0 ? b0 : "", pid));
+    CHECK(http_headers_get(&h, "x-client-request-id") != NULL);
     http_headers_free(&h);
     char *url = anthropic_request_url(&m, true);
     CHECK_STR(url, "https://api.anthropic.com/v1/messages?beta=true");

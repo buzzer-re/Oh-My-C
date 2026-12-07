@@ -8,6 +8,7 @@
 #include "ai/anthropic_slow.h"
 
 #include "ai/anthropic_threads.h"
+#include "ai/anthropic_keepalive.h"
 #include "ai/provider_transport.h"
 #include "coding/turn_recovery.h"
 
@@ -30,7 +31,7 @@
 #define MAX_STREAM_BLOCKS 4096
 #define MAX_TOOL_ID_LEN 64
 
-#define DEFAULT_CLAUDE_CODE_VERSION "2.1.326"
+#define DEFAULT_CLAUDE_CODE_VERSION "2.1.336"
 #define CLAUDE_CODE_SDK_VERSION "0.128.0"
 #define CLAUDE_CODE_SYSTEM_INSTRUCTION "You are Claude Code, Anthropic's official CLI for Claude."
 #define CLAUDE_TOOL_PREFIX "_"
@@ -54,6 +55,18 @@
 #define BETA_EFFORT "effort-2025-11-24"
 #define BETA_COMPACTION "compact-2026-09-04"
 #define BETA_CLAUDE_CODE "claude-code-20250219"
+#define BETA_PER_TURN_CONTROL "per-turn-control-2026-07-01" /* Claude Code's OAuth name for per-message output_config */
+#define BETA_MID_CONV_OUTPUT_CONFIG "mid-conversation-output-config-2026-07-01"
+#define BETA_MID_CONV_TOOL_CHANGES "mid-conversation-tool-changes-2026-07-01"
+#define BETA_MID_CONV_SYSTEM_CLEAR_AT "mid-conversation-system-clear-at-2026-08-21"
+#define BETA_TOOL_PROVENANCE "tool-provenance-2026-10-26"
+#define BETA_ADVANCED_TOOL_USE "advanced-tool-use-2025-11-20"
+#define BETA_SIDE_QUERY "claude-code-side-query-2026-09-29"
+#define BETA_CACHE_DIAGNOSIS "cache-diagnosis-2026-04-07"
+#define BETA_THINKING_BINDING_CONTROLS "thinking-binding-controls-2026-08-01"
+#define BETA_THINKING_DISPLAY_UPDATES "thinking-display-updates-2026-08-18"
+#define BETA_RESUMPTION "resumption-2026-10-08"
+#define BETA_CACHE_KEEPALIVE "cache-keepalive-2026-09-03"
 
 /* ======================================================================
  * small helpers
@@ -439,12 +452,13 @@ static char *metadata_session_id(const char *user_id) {
 }
 
 char *anthropic_session_user_id(const char *session_id, const char *account_uuid) {
+    /* Claude Code's getAPIMetadata order: device_id, account_uuid, session_id */
     json_t *o = json_obj();
-    json_set_str(o, "session_id", session_id ? session_id : "");
     if (!str_empty(account_uuid)) {
-        json_set_str(o, "account_uuid", account_uuid);
         json_set(o, "device_id", json_str_own(derive_device_id(account_uuid)));
+        json_set_str(o, "account_uuid", account_uuid);
     }
+    json_set_str(o, "session_id", session_id ? session_id : "");
     char *s = json_dump(o, 0);
     json_free(o);
     return s;
@@ -469,11 +483,11 @@ static char *resolve_metadata_user_id(const json_t *md, bool oauth, const char *
     const char *account = metadata_str(md, "account_uuid");
     if (!account) account = metadata_str(md, "accountId");
     if (!account) account = metadata_str(md, "account_id");
-    json_t *o = json_obj();
+    json_t *o = json_obj(); /* device_id, account_uuid, session_id, in Claude Code's order */
     json_set(o, "device_id", json_str_own(derive_device_id(account)));
+    if (account) json_set_str(o, "account_uuid", account);
     if (session_id && *session_id) json_set_str(o, "session_id", session_id);
     else json_set(o, "session_id", json_str_own(uuid_v4()));
-    if (account) json_set_str(o, "account_uuid", account);
     char *s = json_dump(o, 0);
     json_free(o);
     return s;
@@ -497,7 +511,163 @@ static void utf16_char_at(const char *s, size_t want, sb_t *out) {
     sb_putc(out, '0');
 }
 
-static char *billing_header_text(const char *first_user_text) {
+/* ======================================================================
+ * Claude Code request attribution (claude-code-turn.ts, Claude Code 2.1.336)
+ * ====================================================================== */
+
+static bool is_builtin_tool_name(const char *name);
+
+typedef struct {
+    bool main;          /* x-claude-code-request-class: main (agent loop) or auxiliary (side query) */
+    char *prompt_id;    /* UUID of the prompt an agent-loop request serves */
+    const char *origin; /* human | auto_continuation | peer */
+    int prompt_index, turn_index;
+    bool has_position;
+    char *prev_req;   /* request-id of the conversation's last answered request */
+    char *prev_msg;   /* msg_ id of the conversation's last response */
+    char *tools_used; /* x-claude-code-sandy-plover */
+} cc_turn_t;
+
+static bool id_matches(const char *s, const char *prefix, size_t max, bool dash) {
+    size_t pl = strlen(prefix);
+    if (!s || strncmp(s, prefix, pl)) return false;
+    size_t n = strlen(s + pl);
+    if (n < 1 || n > max) return false;
+    for (const char *c = s + pl; *c; c++)
+        if (!isalnum((unsigned char)*c) && *c != '_' && !(dash && *c == '-')) return false;
+    return true;
+}
+
+static const char *prompt_origin(const json_t *msg) {
+    const char *role = json_get_str(msg, "role");
+    if (str_eq(role, "user")) {
+        if (json_truthy(json_get(msg, "steering"))) return NULL;
+        if (json_get_bool(msg, "synthetic", false)) return "auto_continuation";
+        return str_eq(json_get_str(msg, "attribution"), "agent") ? "peer" : "human";
+    }
+    if (str_eq(role, "developer") && json_get_bool(msg, "synthetic", false))
+        return json_get_bool(msg, "userInitiated", false) ? "human" : "auto_continuation";
+    return NULL;
+}
+
+/* toolsUsedHeader: the wire names (applyClaudeToolPrefix) the conversation has called, capped as Claude Code caps them */
+static char *tools_used_header(const json_t *messages) {
+    strvec_t seen = {0};
+    sb_t b = SB_INIT;
+    sb_putc(&b, '[');
+    size_t entries = 0, bytes = 2;
+    const json_t *msg, *blk;
+    json_arr_foreach(messages, i, msg) {
+        if (!str_eq(json_get_str(msg, "role"), "assistant")) continue;
+        json_arr_foreach(json_get_arr(msg, "content"), j, blk) {
+            if (!str_eq(json_get_str(blk, "type"), "toolCall")) continue;
+            const char *raw = json_get_str(blk, "name") ? json_get_str(blk, "name") : "";
+            char *name = is_builtin_tool_name(raw) ? xstrdup(raw) : xasprintf(CLAUDE_TOOL_PREFIX "%s", raw);
+            if (strvec_contains(&seen, name) || strlen(name) > 256) {
+                free(name);
+                continue;
+            }
+            json_t *e = json_obj();
+            json_set_str(e, "name", name);
+            char *entry = json_dump_js(e);
+            json_free(e);
+            size_t eb = strlen(entry) + (entries ? 1 : 0);
+            if (entries == 64 || bytes + eb > 7168) {
+                free(entry);
+                free(name);
+                goto done;
+            }
+            strvec_push(&seen, name);
+            if (entries) sb_putc(&b, ',');
+            sb_append(&b, entry);
+            entries++;
+            bytes += eb;
+            free(entry);
+            free(name);
+        }
+    }
+done:
+    sb_putc(&b, ']');
+    strvec_free(&seen);
+    return sb_detach(&b);
+}
+
+/* resolveClaudeCodeTurn: prompts are user messages (steers excluded) and synthetic developer messages that start a
+ * run; side queries carry only the class and the tools used */
+static void cc_turn_resolve(const json_t *messages, bool agent, const char *session_id, cc_turn_t *t) {
+    memset(t, 0, sizeof *t);
+    t->tools_used = tools_used_header(messages);
+    if (!agent) return;
+    t->main = true;
+    int64_t prompt_ts = 0;
+    bool have_prompt = false;
+    const json_t *msg;
+    json_arr_foreach(messages, i, msg) {
+        if (str_eq(json_get_str(msg, "role"), "assistant")) {
+            if (str_eq(json_get_str(msg, "stopReason"), "error")) continue;
+            const char *rid = json_get_str(msg, "requestId"), *mid = json_get_str(msg, "responseId");
+            if (id_matches(rid, "req_", 36, true)) {
+                free(t->prev_req);
+                t->prev_req = xstrdup(rid);
+            }
+            if (id_matches(mid, "msg_", 64, false)) {
+                free(t->prev_msg);
+                t->prev_msg = xstrdup(mid);
+            }
+            continue;
+        }
+        const char *origin = prompt_origin(msg);
+        if (!origin) continue;
+        t->turn_index++;
+        if (str_eq(origin, "human")) t->prompt_index++;
+        have_prompt = true;
+        prompt_ts = (int64_t)json_get_num(msg, "timestamp", 0);
+        t->origin = origin;
+    }
+    if (!have_prompt) return;
+    t->has_position = true;
+    /* promptUuid: a v4-shaped UUID derived from the prompt, so every request of its tool loop names the same prompt */
+    sb_t seed = SB_INIT;
+    sb_append(&seed, "claude-code-prompt");
+    sb_putc(&seed, 0);
+    sb_append(&seed, session_id ? session_id : "");
+    sb_putc(&seed, 0);
+    sb_appendf(&seed, "%lld", (long long)prompt_ts);
+    sb_putc(&seed, 0);
+    sb_appendf(&seed, "%d", t->turn_index);
+    char *hex = sha256_hex(seed.s, seed.len);
+    sb_free(&seed);
+    static const char digits[] = "0123456789abcdef";
+    char nibble[2] = {hex[16], 0};
+    int nib = (int)strtol(nibble, NULL, 16);
+    char variant = digits[(nib & 0x3) | 0x8];
+    t->prompt_id = xasprintf("%.8s-%.4s-4%.3s-%c%.3s-%.12s", hex, hex + 8, hex + 13, variant, hex + 17, hex + 20);
+    free(hex);
+}
+
+static void cc_turn_free(cc_turn_t *t) {
+    free(t->prompt_id);
+    free(t->prev_req);
+    free(t->prev_msg);
+    free(t->tools_used);
+}
+
+/* claudeCodeBillingFields: each ` key=value;` after `cch` */
+static char *cc_billing_fields(const cc_turn_t *t) {
+    sb_t b = SB_INIT;
+    if (t->prev_req) sb_appendf(&b, " cc_prev_req=%s;", t->prev_req);
+    if (t->prompt_id) sb_appendf(&b, " cc_prompt_id=%s;", t->prompt_id);
+    if (t->origin) sb_appendf(&b, " cc_turn_origin=%s;", t->origin);
+    if (t->has_position) sb_appendf(&b, " cc_prompt_index=%d; cc_turn_index=%d;", t->prompt_index, t->turn_index);
+    return sb_detach(&b);
+}
+
+/* agentRequest: tools or thinking make an agent-loop turn, else a side query */
+static bool cc_agent_request(const ai_context_t *ctx, bool thinking_enabled) {
+    return json_len(ctx ? ctx->tools : NULL) > 0 || thinking_enabled;
+}
+
+static char *billing_header_text(const char *first_user_text, const char *turn_fields) {
     sb_t k = SB_INIT;
     const char *t = first_user_text ? first_user_text : "";
     utf16_char_at(t, 4, &k);
@@ -507,7 +677,8 @@ static char *billing_header_text(const char *first_user_text) {
     char *seed = xasprintf("59cf53e54c78%s%s", sb_cstr(&k), ver);
     char *h = sha256_hex(seed, strlen(seed));
     h[3] = '\0';
-    char *out = xasprintf("%s cc_version=%s.%s; cc_entrypoint=cli; %s;", BILLING_PREFIX, ver, h, CCH_PLACEHOLDER);
+    char *out = xasprintf("%s cc_version=%s.%s; cc_entrypoint=cli; %s;%s", BILLING_PREFIX, ver, h, CCH_PLACEHOLDER,
+                          turn_fields ? turn_fields : "");
     free(h);
     free(seed);
     sb_free(&k);
@@ -1842,7 +2013,8 @@ static json_t *convert_messages(const ai_model_t *m, const json_t *msgs, bool oa
  * request params (buildParams)
  * ====================================================================== */
 
-static json_t *build_system_blocks(const ai_model_t *m, const ai_context_t *ctx, bool oauth, const json_t *cc) {
+static json_t *build_system_blocks(const ai_model_t *m, const ai_context_t *ctx, bool oauth, const json_t *cc,
+                                   const char *turn_fields) {
     json_t *prompts = json_arr(), *it;
     bool has_billing = false;
     json_arr_foreach(ctx->system_prompt, i, it) {
@@ -1854,7 +2026,7 @@ static json_t *build_system_blocks(const ai_model_t *m, const ai_context_t *ctx,
     bool inject = oauth && cflag(m, "injectClaudeCodeInstruction");
     if (inject && !has_billing) {
         json_t *out = json_arr();
-        char *billing = billing_header_text(first_user_text(ctx->messages));
+        char *billing = billing_header_text(first_user_text(ctx->messages), turn_fields);
         json_push(out, text_block(billing));
         free(billing);
         json_t *id = text_block(CLAUDE_CODE_SYSTEM_INSTRUCTION);
@@ -1905,10 +2077,21 @@ static json_t *build_request(const ai_model_t *m, const ai_context_t *ctx, const
     json_t *cc = resolve_cache_control(m, o, oauth);
     char *base = anthropic_request_url(m, false);
 
-    json_t *system = build_system_blocks(m, ctx, oauth, cc);
+    /* Claude Code's attribution of this request (OAuth only): billing fields, headers and `diagnostics` */
+    cc_turn_t turn;
+    if (oauth) cc_turn_resolve(ctx->messages, cc_agent_request(ctx, ro.thinking_enabled), o->session_id, &turn);
+    char *turn_fields = oauth ? cc_billing_fields(&turn) : NULL;
+    json_t *system = build_system_blocks(m, ctx, oauth, cc, turn_fields);
+    free(turn_fields);
 
+    /* auto-only Anthropic endpoints (MiniMax) ignore `tool_choice: {type: "none"}` and still call attached tools: they
+     * opt out by omitting both `tools` and `tool_choice` (supportsNoneToolChoice false, omp 218c41de56) */
+    const char *none_name = NULL;
+    const json_t *none_compat = model_compat_get(m, "supportsNoneToolChoice");
+    bool suppress_tools = str_eq(map_tool_choice(o->tool_choice, &none_name), "none") && json_is_bool(none_compat) && !none_compat->u.b;
     json_t *tools = NULL;
-    if (json_is_arr(ctx->tools)) tools = convert_tools(m, ctx->tools, oauth, base);
+    if (suppress_tools) tools = NULL;
+    else if (json_is_arr(ctx->tools)) tools = convert_tools(m, ctx->tools, oauth, base);
     else if (oauth) tools = json_arr();
 
     json_t *metadata = NULL;
@@ -1921,7 +2104,10 @@ static json_t *build_request(const ai_model_t *m, const ai_context_t *ctx, const
     /* thinking + output_config effort */
     json_t *thinking = NULL;
     const char *oc_effort = NULL;
-    const char *display = o->hide_thinking_summary ? "omitted" : "summarized";
+    /* omitted summaries win; progress updates replace them where the model writes them */
+    const char *display = o->hide_thinking_summary                                                    ? "omitted"
+                          : o->thinking_progress_updates && cflag(m, "supportsThinkingDisplayUpdates") ? "updates"
+                                                                                                         : "summarized";
     if (m->reasoning) {
         /* the route's (or models.yml's) Off dialect; omc sends no per-message effort controls, so
          * effortControlsBlockDisabledThinking never vetoes `disabled` */
@@ -2015,6 +2201,14 @@ static json_t *build_request(const ai_model_t *m, const ai_context_t *ctx, const
         json_set_str(oc, "effort", oc_effort);
         json_set(p, "output_config", oc);
     }
+    /* claudeCodeDiagnostics: agent-loop requests, null before the first response; only the first-party API accepts the
+     * field (strict gateways reject unknown body fields, omp 78dc634a20) */
+    if (oauth && turn.main && is_official_url(base)) {
+        json_t *d = json_obj();
+        json_set(d, "previous_message_id", turn.prev_msg ? json_str(turn.prev_msg) : json_null());
+        json_set(p, "diagnostics", d);
+    }
+    if (oauth) cc_turn_free(&turn);
     json_set_bool(p, "stream", true);
 
     bool sampling = cflag(m, "supportsSamplingParams") && (!ttype || !strcmp(ttype, "disabled"));
@@ -2032,7 +2226,7 @@ static json_t *build_request(const ai_model_t *m, const ai_context_t *ctx, const
     if (wants_fast_mode(m, o)) json_set_str(p, "speed", "fast");
 
     const char *tc_name = NULL;
-    const char *tc = map_tool_choice(o->tool_choice, &tc_name);
+    const char *tc = suppress_tools ? NULL : map_tool_choice(o->tool_choice, &tc_name);
     if (tc) {
         json_t *t = json_obj();
         if ((!strcmp(tc, "any") || !strcmp(tc, "tool")) && (comp_req || !cflag(m, "supportsForcedToolChoice"))) {
@@ -2141,31 +2335,60 @@ static void beta_add(strvec_t *v, const char *b) {
     strvec_push(v, b);
 }
 
-static void claude_code_betas(strvec_t *v, bool agent, bool thinking, bool no_strict, bool cm) {
-    if (agent) {
-        static const char *const a[] = {BETA_CLAUDE_CODE,          BETA_OAUTH,        BETA_INTERLEAVED,
-                                        BETA_THINKING_TOKEN_COUNT, BETA_CONTEXT_MGMT, BETA_PROMPT_CACHING_SCOPE};
-        for (size_t i = 0; i < ARRAY_LEN(a); i++) {
-            if (!cm && !strcmp(a[i], BETA_CONTEXT_MGMT)) continue;
-            beta_add(v, a[i]);
-        }
-        if (thinking) beta_add(v, BETA_EFFORT);
-        beta_add(v, BETA_FALLBACK_CREDIT);
-        return;
-    }
-    static const char *const u[] = {BETA_OAUTH,        BETA_INTERLEAVED,          BETA_THINKING_TOKEN_COUNT,
-                                    BETA_CONTEXT_MGMT, BETA_PROMPT_CACHING_SCOPE, BETA_STRUCTURED_OUTPUTS};
-    for (size_t i = 0; i < ARRAY_LEN(u); i++) {
-        if (no_strict && !strcmp(u[i], BETA_STRUCTURED_OUTPUTS)) continue;
-        if (!cm && !strcmp(u[i], BETA_CONTEXT_MGMT)) continue;
-        beta_add(v, u[i]);
-    }
+/* a prompt-cache breakpoint carries `ttl: "1h"` (the extended-cache-ttl beta rides with it) */
+static bool extended_cache_ttl(const ai_model_t *m, const ai_stream_opts_t *o, bool oauth, const char *base_url) {
+    json_t *cc = resolve_cache_control(m, o, oauth);
+    json_t *eb = model_compat_get(m, "extendedCacheTtlBeta");
+    bool r = !is_vertex_raw_predict(base_url) && !(json_is_bool(eb) && !eb->u.b) && cc && str_eq(json_get_str(cc, "ttl"), "1h");
+    json_free(cc);
+    return r;
+}
+
+/* Claude Code keeps only subscriber 1-hour caches alive, per session, on agent-loop requests to the first-party API */
+static bool cache_keepalive_wanted(const ai_model_t *m, const ai_stream_opts_t *o, bool agent, bool extended_ttl,
+                                   const char *base_url) {
+    return o->anthropic_cache_keepalive && !str_empty(o->session_id) && agent && extended_ttl && !o->prewarm &&
+           is_official_url(base_url) && anthropic_keepalive_available();
+}
+
+/* buildClaudeCodeBetas: Claude Code 2.1.336's `anthropic-beta` list, in its order, for an OAuth request; callers' extra
+ * betas and those riding with body fields append after it. `context-1m-2025-08-07` is never advertised: subscription
+ * credentials have no long-context credit balance (#7238). */
+typedef struct {
+    bool agent, thinking, no_strict, context_management, per_message_effort, tool_changes, turn_scoped, binding_controls;
+    bool resumption, cache_keepalive, extended_cache_ttl;
+} cc_beta_profile_t;
+
+static void claude_code_betas(strvec_t *v, const cc_beta_profile_t *p) {
+    bool thinking_turn = p->agent && p->thinking;
+    if (p->agent) beta_add(v, BETA_CLAUDE_CODE);
+    beta_add(v, BETA_OAUTH);
+    beta_add(v, BETA_INTERLEAVED);
+    if (p->context_management) beta_add(v, BETA_CONTEXT_MGMT);
+    beta_add(v, BETA_PROMPT_CACHING_SCOPE);
+    if (p->per_message_effort) beta_add(v, BETA_PER_TURN_CONTROL);
+    if (p->tool_changes) beta_add(v, BETA_MID_CONV_TOOL_CHANGES);
+    beta_add(v, BETA_TOOL_PROVENANCE);
+    beta_add(v, BETA_THINKING_TOKEN_COUNT);
+    if (p->turn_scoped) beta_add(v, BETA_MID_CONV_SYSTEM_CLEAR_AT);
+    if (!p->agent) beta_add(v, BETA_SIDE_QUERY);
+    if (thinking_turn) beta_add(v, BETA_EFFORT);
+    if (!p->agent && !p->no_strict) beta_add(v, BETA_STRUCTURED_OUTPUTS);
+    if (thinking_turn && p->binding_controls) beta_add(v, BETA_THINKING_BINDING_CONTROLS);
+    if (p->agent && p->resumption) beta_add(v, BETA_RESUMPTION);
+    if (p->extended_cache_ttl) beta_add(v, BETA_EXTENDED_CACHE_TTL);
+    beta_add(v, BETA_CACHE_DIAGNOSIS);
+    if (p->agent && p->cache_keepalive) beta_add(v, BETA_CACHE_KEEPALIVE);
+    /* Claude Code latches this only once a refusal-fallback lane is armed; omp keeps it on so a refusal can always
+     * mint a redeemable credit */
+    if (p->agent) beta_add(v, BETA_FALLBACK_CREDIT);
 }
 
 static const char *const ENFORCED_HEADERS[] = {
     "accept", "accept-encoding", "connection", "content-type", "anthropic-version",
     "anthropic-dangerous-direct-browser-access", "anthropic-beta", "user-agent", "x-app", "authorization",
-    "x-api-key", "x-claude-code-session-id", "x-client-request-id", "cf-aig-authorization"};
+    "x-api-key", "x-claude-code-session-id", "x-client-request-id", "cf-aig-authorization", "x-claude-1p-request-class",
+    "x-claude-code-prompt-id", "x-claude-code-request-class", "x-claude-code-sandy-plover"};
 
 static bool is_stainless(const char *k) {
     for (size_t i = 0; i < ARRAY_LEN(STAINLESS_KEYS); i++)
@@ -2208,21 +2431,31 @@ void anthropic_build_headers(const ai_model_t *m, const ai_stream_opts_t *o, con
                                          : (m->reasoning && cflag(m, "supportsOutputEffort") &&
                                             ((ro.thinking_enabled && !str_eq(ro.effort, "adaptive")) || adaptive_pin));
     strvec_t betas = {0};
-    if (oauth)
-        claude_code_betas(&betas, has_tools || ro.thinking_enabled, ro.thinking_enabled, cflag(m, "disableStrictTools"),
-                          cflag(m, "supportsContextManagement"));
+    /* a breakpoint `ttl: "1h"` rides with its beta (OAuth places it in Claude Code's profile) */
+    bool extended_ttl = extended_cache_ttl(m, o, oauth, base_url);
+    bool agent = cc_agent_request(ctx, ro.thinking_enabled);
+    if (oauth) {
+        cc_beta_profile_t prof = {.agent = agent,
+                                  .thinking = ro.thinking_enabled,
+                                  .no_strict = cflag(m, "disableStrictTools"),
+                                  .context_management = cflag(m, "supportsContextManagement"),
+                                  .per_message_effort = cflag(m, "supportsPerMessageEffort"),
+                                  .tool_changes = cflag(m, "supportsMidConversationToolChanges"),
+                                  .turn_scoped = cflag(m, "supportsTurnScopedSystem"),
+                                  .binding_controls = cflag(m, "supportsThinkingBindingControls"),
+                                  .resumption = json_get(params, "resumption") != NULL,
+                                  .cache_keepalive = cache_keepalive_wanted(m, o, agent, extended_ttl, base_url),
+                                  .extended_cache_ttl = extended_ttl};
+        claude_code_betas(&betas, &prof);
+    }
     if (wants_fast_mode(m, o)) beta_add(&betas, BETA_FAST_MODE);
     if (emits_effort) beta_add(&betas, BETA_EFFORT);
-    /* resolveAnthropicControlBetas (model capability, whether or not this request uses it) */
-    if (cflag(m, "supportsTurnScopedSystem")) beta_add(&betas, "mid-conversation-system-clear-at-2026-08-21");
-    if (cflag(m, "supportsMidConversationToolChanges")) beta_add(&betas, "mid-conversation-tool-changes-2026-07-01");
-    if (cflag(m, "supportsPerMessageEffort")) beta_add(&betas, "mid-conversation-output-config-2026-07-01");
-    json_t *cc = resolve_cache_control(m, o, oauth);
-    json_t *eb2 = model_compat_get(m, "extendedCacheTtlBeta");
-    if (!oauth && !is_vertex_raw_predict(base_url) && !(json_is_bool(eb2) && !eb2->u.b) && cc &&
-        str_eq(json_get_str(cc, "ttl"), "1h"))
-        beta_add(&betas, BETA_EXTENDED_CACHE_TTL);
-    json_free(cc);
+    /* resolveAnthropicControlBetas (model capability, whether or not this request uses it); Claude Code's OAuth profile
+     * names per-message effort `per-turn-control` */
+    if (cflag(m, "supportsTurnScopedSystem")) beta_add(&betas, BETA_MID_CONV_SYSTEM_CLEAR_AT);
+    if (cflag(m, "supportsMidConversationToolChanges")) beta_add(&betas, BETA_MID_CONV_TOOL_CHANGES);
+    if (cflag(m, "supportsPerMessageEffort") && !oauth) beta_add(&betas, BETA_MID_CONV_OUTPUT_CONFIG);
+    if (!oauth && extended_ttl) beta_add(&betas, BETA_EXTENDED_CACHE_TTL);
     if (!oauth && official) beta_add(&betas, BETA_FALLBACK_CREDIT);
     if (has_tools && !buffered && official && !eager_tool_streaming(m, base_url)) beta_add(&betas, BETA_FINE_GRAINED_TOOLS);
     bool signing_route = is_signing_proxy_url(base_url) || (cflag(m, "signingEndpoint") && !cflag(m, "officialEndpoint"));
@@ -2239,6 +2472,15 @@ void anthropic_build_headers(const ai_model_t *m, const ai_stream_opts_t *o, con
     }
     json_t *oc = json_get_obj(params, "output_config");
     if (json_is_bool(eb) && eb->u.b && oc && json_get_str(oc, "effort")) beta_add(&betas, BETA_EFFORT);
+    if (str_eq(json_get_str(json_get_obj(params, "thinking"), "display"), "updates")) beta_add(&betas, BETA_THINKING_DISPLAY_UPDATES);
+    /* Claude Code's fingerprint: deferred tools advertise tool search */
+    if (oauth) {
+        const json_t *wt;
+        json_arr_foreach(json_get(params, "tools"), i, wt) if (json_get_bool(wt, "defer_loading", false)) {
+            beta_add(&betas, BETA_ADVANCED_TOOL_USE);
+            break;
+        }
+    }
     /* the compaction beta: an on-demand compaction request or a replayed signed compaction block */
     if (!is_vertex_raw_predict(base_url) && anthropic_compaction_supported(m)) {
         bool replays = json_get(params, "compaction") != NULL;
@@ -2317,6 +2559,17 @@ void anthropic_build_headers(const ai_model_t *m, const ai_stream_opts_t *o, con
         http_headers_set(h, "Authorization", bearer);
         free(bearer);
         http_headers_set(h, "x-app", "cli");
+        /* claudeCodeTurnHeaders, after x-app in Claude Code's order; x-client-request-id is fresh per attempt */
+        cc_turn_t turn;
+        cc_turn_resolve(ctx ? ctx->messages : NULL, agent, o->session_id, &turn);
+        http_headers_set(h, "x-claude-1p-request-class", turn.main ? "main" : "summary-extraction");
+        if (turn.prompt_id) http_headers_set(h, "x-claude-code-prompt-id", turn.prompt_id);
+        http_headers_set(h, "x-claude-code-request-class", turn.main ? "main" : "auxiliary");
+        http_headers_set(h, "x-claude-code-sandy-plover", turn.tools_used);
+        char *crid = uuid_v4();
+        http_headers_set(h, "x-client-request-id", crid);
+        free(crid);
+        cc_turn_free(&turn);
         http_headers_set(h, "Connection", "keep-alive");
         if (in_key) http_headers_set(h, "X-Api-Key", in_key);
     } else {
@@ -2380,7 +2633,8 @@ const char *anthropic_map_stop_reason(const char *r) {
     if (!r) return "stop";
     if (!strcmp(r, "end_turn") || !strcmp(r, "stop_sequence") || !strcmp(r, "pause_turn") || !strcmp(r, "compaction"))
         return "stop";
-    if (!strcmp(r, "max_tokens") || !strcmp(r, "model_context_window_exceeded")) return "length";
+    /* server_timeout: the server's generation time limit cut the reply (valid content, truncated) */
+    if (!strcmp(r, "max_tokens") || !strcmp(r, "model_context_window_exceeded") || !strcmp(r, "server_timeout")) return "length";
     if (!strcmp(r, "tool_use")) return "toolUse";
     if (!strcmp(r, "refusal") || !strcmp(r, "sensitive")) return "error";
     LOGD("anthropic: unhandled stop reason: %s", r);
@@ -2444,6 +2698,13 @@ static void apply_usage(anthropic_sse_t *s, const json_t *u, bool all) {
         } else {
             json_del(usage, "server");
         }
+    }
+    /* compatible endpoints' output thinking-token details (MiniMax), omp 218c41de56 */
+    const json_t *od = json_get_obj(u, "output_tokens_details");
+    if (od) {
+        const json_t *tt = json_get(od, "thinking_tokens");
+        if (!json_is_num(tt)) tt = json_get(od, "reasoning_tokens");
+        if (json_is_num(tt) && tt->u.num.d >= 0) aib_usage_add_reasoning(&s->b, (int64_t)tt->u.num.d);
     }
 }
 
@@ -2617,7 +2878,13 @@ static char *stream_error_message(const char *data, size_t len, bool mid, int st
     const char *msg = e ? json_get_str(e, "message") : NULL;
     char *out;
     if (msg) out = type ? xasprintf("Anthropic stream error (%s): %s", type, msg) : xasprintf("Anthropic stream error: %s", msg);
-    else out = len > 600 ? xasprintf("%.600s…", data) : xstrndup(data, len);
+    else {
+        bool blank = true;
+        for (size_t i = 0; i < len; i++) blank &= isspace((unsigned char)data[i]) != 0;
+        out = blank ? xstrdup("Anthropic stream error frame without a payload") /* omp 1cb6e26806 */
+              : len > 600 ? xasprintf("%.600s…", data)
+                          : xstrndup(data, len);
+    }
     if (mid && status != 429 && ai_provider_retryable_error(out, status)) {
         sb_t f = SB_INIT;
         if (type) sb_appendf(&f, "type=%s", type);
@@ -2752,6 +3019,9 @@ typedef struct {
     anthropic_slow_signal_t sig; /* slow-mode headers of the latest failed attempt */
     int64_t wait_since;      /* first capacity wait (ms), -1 none */
     int attempts;            /* capacity waits taken */
+    bool keepalive;          /* the attempt advertised the cache-keepalive beta */
+    const char *touch_url;   /* POST /v1/messages/cache_touch on the request's base */
+    const http_headers_t *req_headers;
 } anth_hook_t;
 
 static bool fast_dropped(void *ud, const ai_model_t *m) {
@@ -2787,6 +3057,13 @@ static void anth_on_headers(void *ud, int status, const http_headers_t *h) {
         const char *rid = status >= 200 && status < 300 ? http_headers_get(h, "request-id") : NULL;
         if (rid) aib_set(&k->sse->b, "requestId", json_str(rid));
         else json_del(k->sse->b.msg, "requestId");
+    }
+    /* a live keepalive record replaces the session's last; any other answer ends it */
+    if (k->keepalive && status >= 200) {
+        const char *rid = status < 300 ? http_headers_get(h, "request-id") : NULL;
+        if (rid && str_eq(http_headers_get(h, ANTHROPIC_CACHE_KEEPALIVE_HEADER), "active"))
+            anthropic_keepalive_arm(k->o->session_id, rid, k->touch_url, k->req_headers);
+        else anthropic_keepalive_stop(k->o->session_id);
     }
     if (!k->lane) return;
     anthropic_slow_signal_t sig;
@@ -2946,6 +3223,15 @@ static json_t *anthropic_stream_once(const ai_model_t *m, const ai_context_t *ct
         http_headers_t h = {0};
         anthropic_build_headers(m, &lo, ctx, params, key, oauth, &h);
         hk.fast_wanted = json_get_str(params, "speed") != NULL;
+        char *base_now = resolve_base_url(m);
+        anth_ro_t kro;
+        resolve_opts(m, &lo, &kro);
+        hk.keepalive = oauth && cache_keepalive_wanted(m, &lo, cc_agent_request(ctx, kro.thinking_enabled),
+                                                       extended_cache_ttl(m, &lo, oauth, base_now), base_now);
+        char *touch_url = hk.keepalive ? xasprintf("%s/v1/messages/cache_touch", base_now) : NULL;
+        free(base_now);
+        hk.touch_url = touch_url;
+        hk.req_headers = &h;
         hk.fast_unsupported = false;
         hk.sent_slow = hk.lane && anthropic_slow_is_active(o->slow_hooks, hk.lane);
         if (hk.sent_slow) http_headers_set(&h, "anthropic-usage-limit", "slow");
@@ -2981,6 +3267,9 @@ static json_t *anthropic_stream_once(const ai_model_t *m, const ai_context_t *ct
         free(url);
         free(body);
         http_headers_free(&h);
+        free(touch_url);
+        hk.touch_url = NULL;
+        hk.req_headers = NULL;
         /* a thread refusal goes first; an undocumented 400 falls back to an unthreaded resend after the other rungs */
         bool retry = false;
         if (thread && rc == -1 && !s.saw_start) {
@@ -3020,6 +3309,8 @@ static json_t *anthropic_stream_once(const ai_model_t *m, const ai_context_t *ct
             continue;
         }
         result = anthropic_sse_finish(&s, rc, err);
+        if (hk.keepalive && json_get_str(result, "requestId"))
+            anthropic_keepalive_settle(lo.session_id, json_get_str(result, "requestId"));
         /* a refused request reports how much of other models' reasoning it replayed as text (turn recovery strips it) */
         if (demoted > 0 && str_eq(json_get_str(json_get_obj(result, "stopDetails"), "type"), "refusal"))
             json_set_int(result, "demotedReasoningBlocks", demoted);
@@ -3141,7 +3432,10 @@ char *anthropic_search_request(const ai_model_t *m, const char *key, const char 
 
     /* buildAnthropicSearchHeaders -> buildAnthropicHeaders({extraBetas: [web-search], stream: false}) */
     strvec_t betas = {0};
-    if (oauth) claude_code_betas(&betas, true, true, false, true);
+    if (oauth) { /* buildAnthropicHeaders' default profile: an agent turn with thinking */
+        cc_beta_profile_t prof = {.agent = true, .thinking = true, .context_management = true};
+        claude_code_betas(&betas, &prof);
+    }
     beta_add(&betas, "web-search-2025-03-05");
     /* server-side refusal fallback (fallbacks: "default", omp 88e412881e): only Anthropic's own endpoint runs the chain, and
      * only models with a refusal classifier have targets to fall back to */
@@ -3240,7 +3534,7 @@ static char *search_body(const ai_model_t *m, const char *query, const char *sys
     /* buildSystemBlocks: the Claude Code fingerprint and the extra instruction only on OAuth requests */
     json_t *sys = json_arr();
     if (oauth && cflag(m, "injectClaudeCodeInstruction")) {
-        char *billing = billing_header_text("");
+        char *billing = billing_header_text("", NULL);
         json_push(sys, text_block(billing));
         free(billing);
         json_t *id = text_block(CLAUDE_CODE_SYSTEM_INSTRUCTION);

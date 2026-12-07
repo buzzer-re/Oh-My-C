@@ -65,13 +65,13 @@ check "usage rpc"        $'Anthropic\\n  Models with usage data\\n    anthropic/
     bash -c "printf '%s\n' '{\"id\":\"u\",\"type\":\"prompt\",\"message\":\"/usage\"}' | (cat; sleep 3) | ${USGENV[*]} '$B' --model anthropic/claude-sonnet-4-5 --mode rpc"
 check "usage acp"        '"provider":"anthropic","fetchedAt"' \
     bash -c "printf '%s\n' '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":1}}' '{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"_omp/usage\",\"params\":{}}' | (cat; sleep 3) | ${USGENV[*]} '$B' acp"
-# probe shapes: Claude OAuth headers (usage betas, claude-cli UA), Codex account header, Z.AI raw Authorization
+# probe shapes: Claude OAuth headers (only the OAuth beta since omp 40201ec6ad, claude-cli UA), Codex account header, Z.AI raw Authorization
 python3 -I - "$T/usage.jsonl" <<'PY' && echo "   ok  usage request shape" || { echo "   FAIL usage request shape"; fail=1; }
 import json, sys
 rows = [json.loads(l) for l in open(sys.argv[1])]
 claude = [r for r in rows if r["path"] == "/api/oauth/usage"]
 assert claude and claude[0]["headers"]["authorization"] == "Bearer sk-ant-oat01-mock", claude[:1]
-assert claude[0]["headers"]["anthropic-beta"].startswith("claude-code-20250219,oauth-2025-04-20,"), claude[0]["headers"]
+assert claude[0]["headers"]["anthropic-beta"] == "oauth-2025-04-20", claude[0]["headers"]
 assert claude[0]["headers"]["user-agent"].startswith("claude-cli/"), claude[0]["headers"]
 assert any(r["path"] == "/api/oauth/usage?cedar_ember=1&skip_spend=1" for r in rows)
 codex = [r for r in rows if r["path"] == "/backend-api/wham/usage"]

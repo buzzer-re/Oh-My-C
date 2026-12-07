@@ -136,10 +136,8 @@ static json_t *scope_new(const char *provider) {
 
 #define CLAUDE_API_BASE "https://api.anthropic.com"
 #define CLAUDE_OAUTH_BASE CLAUDE_API_BASE "/api/oauth"
-#define CLAUDE_USAGE_BETAS                                                                                              \
-    "claude-code-20250219,oauth-2025-04-20,interleaved-thinking-2025-05-14,redact-thinking-2026-02-12,context-"         \
-    "management-2025-06-27,prompt-caching-scope-2026-01-05,advanced-tool-use-2025-11-20,effort-2025-11-24,extended-"   \
-    "cache-ttl-2025-04-11"
+/* Claude Code 2.1.336 sends `/api/oauth/usage` only the OAuth beta (CLAUDE_OAUTH_BETA) */
+#define CLAUDE_USAGE_BETAS "oauth-2025-04-20"
 
 /* normalizeClaudeApiBaseUrl */
 static char *claude_api_base(const char *base) {

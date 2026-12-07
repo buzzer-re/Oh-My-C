@@ -240,6 +240,8 @@ typedef struct {
      * reasoning_extraction refusal); a refused request reports demotedReasoningBlocks when it carried some */
     bool omit_demoted_reasoning;
     bool hide_thinking_summary;
+    bool thinking_progress_updates; /* thinkingProgressUpdates: Claude's progress notes instead of thinking summaries */
+    bool anthropic_cache_keepalive; /* providers.anthropic.cacheKeepalive: keep a subscription's 1-hour cache warm */
     /* prompt-cache pre-warm (Anthropic Messages only): the request is built as usual, then sent non-streaming with
      * max_tokens 0; the result has empty content, stopReason "length" and the request's usage. Budget thinking, a
      * forced tool_choice and structured output end in an error without sending. Callers gate it on the catalog's

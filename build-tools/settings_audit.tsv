@@ -85,7 +85,6 @@ marketplace.autoUpdate	inert	no plugin marketplace update check
 session.worktreeScope	inert	resume picker does not merge sibling worktrees
 
 # ---------- inert: Model / providers ----------
-omitThinking	inert	no hideThinkingSummary request option
 inlineToolDescriptors	inert	tool descriptors always in the tool schemas
 includeWorkspaceTree	inert	no workspace tree in the system prompt
 minP	inert	request options have no min_p field
@@ -215,8 +214,6 @@ input.confirmClear	inert	stream e (omp v19.4.8): not wired yet
 input.confirmInterrupt	inert	stream e (omp v19.4.8): not wired yet
 input.continueShortcuts	inert	stream e (omp v19.4.8): not wired yet
 prewalk.escalateTimeoutMs	inert	stream d (omp v19.4.8): not wired yet
-thinkingProgressUpdates	inert	stream a (omp v19.4.8): not wired yet
-providers.anthropic.cacheKeepalive	inert	stream a (omp v19.4.8): not wired yet
 providers.openaiExternalWebAccess	inert	stream a (omp v19.4.8): not wired yet
 ssh.multiplexing	inert	stream b (omp v19.4.8): not wired yet
 task.peerMessaging	inert	stream d (omp v19.4.8): not wired yet

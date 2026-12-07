@@ -626,6 +626,9 @@ static void fill_request_opts(app_t *a, ai_stream_opts_t *o) {
     if (top_p >= 0) o->top_p = top_p;
     if (top_k >= 1) o->top_k = (int64_t)top_k;
     o->text_verbosity = settings_str("textVerbosity", "low");
+    o->hide_thinking_summary = settings_bool("omitThinking", false);
+    o->thinking_progress_updates = settings_bool("thinkingProgressUpdates", false);
+    o->anthropic_cache_keepalive = settings_bool("providers.anthropic.cacheKeepalive", false);
     app_tier_request_opts(a, o);
     o->slow_hooks = &a->slow_hooks;
     o->first_event_timeout_ms = timeout_seconds_ms(settings_num("providers.streamFirstEventTimeoutSeconds", -1));

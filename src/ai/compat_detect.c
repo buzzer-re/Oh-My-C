@@ -762,7 +762,7 @@ static const host_t HOSTS[] = {
     {"together", {"together"}, NULL, {"api.together.xyz"}},
     {"fireworks", {0}, NULL, {"fireworks.ai"}},
     {"groq", {"groq"}, NULL, {"api.groq.com"}},
-    {"minimax", {"minimax", "minimax-code", "minimax-code-cn"}, NULL, {"api.minimax.io", "api.minimaxi.com"}},
+    {"minimax", {"minimax", "minimax-cn", "minimax-code", "minimax-code-cn"}, NULL, {"api.minimax.io", "api.minimaxi.com", "api.minimax.cn"}},
     {"qwenPortal", {"qwen-portal"}, NULL, {"portal.qwen.ai"}},
     {"nvidia", {"nvidia"}, NULL, {"integrate.api.nvidia.com"}},
     {"venice", {"venice"}, NULL, {"api.venice.ai"}},
