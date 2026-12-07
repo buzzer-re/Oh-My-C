@@ -303,10 +303,12 @@ static char *model_badge(const json_t *ref) {
     return sb_detach(&b);
 }
 
-/* the roster's one-line task: description, else the progress task, else the activity */
+/* the roster's one-line task (agentTask): description, else the assignment, else the progress task (the assignment
+ * rendered into the subagent template), else the activity */
 static const char *ref_task(const json_t *ref) {
     const json_t *p = json_get_obj(ref, "progress");
     const char *t = json_get_str(p, "description");
+    if (!t) t = json_get_str(p, "assignment");
     if (!t) t = json_get_str(p, "task");
     if (!t) t = json_get_str(ref, "activity");
     return t;
@@ -380,7 +382,8 @@ static void live_rows(const json_t *ref, int64_t last_update, arows_t *out) {
     }
     const char *st = json_get_str(p, "status");
     char *rid = xasprintf("live:%s:lifecycle", id);
-    const char *task = json_get_str(p, "task");
+    const char *task = json_get_str(p, "assignment");
+    if (!task) task = json_get_str(p, "task");
     if (!task) task = json_get_str(p, "description");
     char *sum = task ? squash(task) : xstrdup("Agent activity");
     arow_push(out, rid, id, last_update, AK_LIFECYCLE, st ? st : "running", sum,
