@@ -567,6 +567,9 @@ int main(void) {
             CHECK(aie_is(id, AIE_TIMEOUT) && aie_is(id, AIE_TRANSIENT) && aie_retriable(id));
         }
         CHECK(!aie_is(aie_classify_text("upstream stalled", 0, "anthropic-messages", NULL), AIE_TIMEOUT));
+        /* omp 210b5c67e7: a blank 402 described as "<provider> request failed: HTTP 402 (no body)" stays opaque */
+        CHECK(tr_402_billing_cap_body("openrouter request failed: HTTP 402 (no body)"));
+        CHECK(aie_is(aie_classify_text("openrouter request failed: HTTP 402 (no body)", 402, "openai-completions", NULL), AIE_USAGE_LIMIT));
         /* omp 8eeb445d0f / b446583a5c: EPROTO and TLS handshake failures are transient; Cursor's ALPN refusal is not */
         CHECK(aie_is(aie_classify_text("write EPROTO 0080:error:0A000126", 0, "openai-responses", NULL), AIE_TRANSIENT));
         CHECK(aie_is(aie_classify_text("TLS handshake failed", 0, "openai-responses", NULL), AIE_TRANSIENT));

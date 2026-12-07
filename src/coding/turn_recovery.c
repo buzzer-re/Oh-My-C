@@ -296,6 +296,10 @@ static size_t word_at(const char *s, size_t i, const char *w) {
  * words and "(no body)" removed, no run of three letters or digits is left */
 static bool opaque_status_body(const char *s) {
     static const char *const frame[] = {"429", "402", "http", "https", "status", "error", "code", "response", "message"};
+    /* the `<provider> request failed:` prefix a blank failure's description carries (omp 210b5c67e7) */
+    const char *pf = s;
+    while (*pf && !isspace((unsigned char)*pf)) pf++;
+    if (pf > s && str_starts(pf, " request failed:")) s = pf + strlen(" request failed:");
     sb_t c = SB_INIT;
     for (size_t i = 0; s[i];) {
         size_t skip = 0;

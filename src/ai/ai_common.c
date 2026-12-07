@@ -461,6 +461,32 @@ extern json_t *ai_loop_guard_stream(const ai_model_t *m, const ai_context_t *ctx
 static json_t *stream_attempt(const ai_model_t *model, const ai_context_t *ctx, const ai_stream_opts_t *opts, ai_event_cb cb,
                               void *ud);
 
+/* finalize describeBlankError (omp 1cb6e26806, 41a78dae11, 210b5c67e7): a failure whose message (without its trailing
+ * retry hint) is blank names the provider and the HTTP status instead; a blank 429/402 reads "(no body)", which the
+ * opaque-body check still takes for a usage limit */
+static void describe_blank_failure(const ai_model_t *m, json_t *msg) {
+    if (!json_is_obj(msg) || !str_eq(json_get_str(msg, "stopReason"), "error")) return;
+    const char *em = json_get_str(msg, "errorMessage");
+    if (!em) em = "";
+    size_t n = strlen(em);
+    const char *hint = strstr(em, " retry-after-ms=");
+    size_t cause = n;
+    if (hint) {
+        const char *p = hint + strlen(" retry-after-ms=");
+        while (isdigit((unsigned char)*p) || *p == '.') p++;
+        if (!*p) cause = (size_t)(hint - em);
+    }
+    for (size_t i = 0; i < cause; i++)
+        if (!isspace((unsigned char)em[i])) return;
+    int64_t status = json_get_int(msg, "errorStatus", 0);
+    const char *prov = m && m->provider ? m->provider : "Provider";
+    char *d = status == 429 || status == 402 ? xasprintf("%s request failed: HTTP %lld (no body)%s", prov, (long long)status, em + cause)
+              : status                       ? xasprintf("%s request failed: HTTP %lld%s", prov, (long long)status, em + cause)
+                                             : xasprintf("%s request failed: Error without a message%s", prov, em + cause);
+    json_set_str(msg, "errorMessage", d);
+    free(d);
+}
+
 /* stream()/streamSimple(): one loop guard per request around the whole attempt (loop_guard.h) */
 json_t *ai_stream(const ai_model_t *model, const ai_context_t *ctx, const ai_stream_opts_t *opts, ai_event_cb cb,
                   void *ud) {
@@ -469,8 +495,10 @@ json_t *ai_stream(const ai_model_t *model, const ai_context_t *ctx, const ai_str
         ai_stream_opts_init(&def);
         opts = &def;
     }
-    return ai_loop_guard_stream ? ai_loop_guard_stream(model, ctx, opts, cb, ud, stream_attempt)
-                                : stream_attempt(model, ctx, opts, cb, ud);
+    json_t *r = ai_loop_guard_stream ? ai_loop_guard_stream(model, ctx, opts, cb, ud, stream_attempt)
+                                     : stream_attempt(model, ctx, opts, cb, ud);
+    describe_blank_failure(model, r);
+    return r;
 }
 
 static json_t *stream_attempt(const ai_model_t *model, const ai_context_t *ctx, const ai_stream_opts_t *opts, ai_event_cb cb,
