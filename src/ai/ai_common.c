@@ -1657,11 +1657,11 @@ static int stream_post_url(const char *url, http_headers_t *headers, const char 
                 g_req_status = c.status;
                 msg = with_request_dump(msg, c.status, url, headers, body);
             }
-            /* formatMessage's rewriteOpenCodeFreeTierError, on the provider's text (custom providers fronting Zen get it
-             * too): Zen answers its free models only from the OpenCode app */
+            /* formatMessage's rewriteOpenCodeFreeTierError, on the provider's text (custom providers fronting it get it
+             * too): OpenCode Console (formerly Zen, omp 53041387c8) answers its free models only from the OpenCode app */
             if (msg && strcasestr(msg, "free tier can only be used from within OpenCode")) {
-                char *t = xasprintf("OpenCode Zen only serves its free models to the OpenCode app, so omp cannot use this one; "
-                                    "your key still works for paid Zen models. Pick another model with /model, or run this one "
+                char *t = xasprintf("OpenCode Console only serves its free models to the OpenCode app, so omp cannot use this one; "
+                                    "your key still works for paid Console models. Pick another model with /model, or run this one "
                                     "in OpenCode.\n%s",
                                     msg);
                 free(msg);
