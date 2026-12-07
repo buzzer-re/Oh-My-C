@@ -44,6 +44,8 @@ char *session_title_dup(const session_t *s);      /* owned copy of title, or NUL
 session_t *session_create(const char *cwd, const char *session_dir); /* lazy file creation */
 session_t *session_in_memory(const char *cwd);
 session_t *session_create_file(const char *cwd, const char *file); /* persisted at `file` (lazy, like session_create) */
+/* the session holds only startup metadata (model / thinking / tier entries): no conversation or extension state */
+bool session_metadata_only(const session_t *s);
 /* caller-chosen session ids (--session-id, RPC sessionId) */
 bool session_id_valid(const char *id);                 /* a lowercase UUID */
 void session_set_id(session_t *s, const char *id);     /* before the first write: the file name follows the id */

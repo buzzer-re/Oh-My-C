@@ -151,6 +151,21 @@ session_t *session_create_file(const char *cwd, const char *file) {
     return s;
 }
 
+bool session_metadata_only(const session_t *s) {
+    static const char *const META[] = {"model_change", "thinking_level_change", "service_tier_change", "session_info"};
+    bool only = true;
+    session_lock(s);
+    const json_t *e;
+    json_arr_foreach(s->entries, i, e) {
+        const char *t = json_get_str(e, "type");
+        bool meta = false;
+        for (size_t k = 0; k < ARRAY_LEN(META) && !meta; k++) meta = str_eq(t, META[k]);
+        if (!meta) only = false;
+    }
+    session_unlock(s);
+    return only;
+}
+
 /* SESSION_ID_RE: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/ */
 bool session_id_valid(const char *id) {
     if (!id || strlen(id) != 36) return false;

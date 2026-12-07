@@ -2956,6 +2956,19 @@ static void handle_steering(acp_t *a, const json_t *id, const json_t *params) {
 static json_t *list_page(acp_t *a, const char *cwd, int64_t offset) {
     session_list_t l;
     list_sessions(a, cwd, &l);
+    /* an unprompted session/new stub is not history (isEmptySession); session/load by id still finds it */
+    size_t kept = 0;
+    for (size_t i = 0; i < l.n; i++) {
+        session_info_t *x = &l.v[i];
+        bool empty = x->message_count == 0 && !(x->title && *x->title) &&
+                     !(x->first_message && *x->first_message && !str_eq(x->first_message, "(no messages)"));
+        if (!empty) {
+            l.v[kept++] = *x;
+            continue;
+        }
+        free(x->path), free(x->id), free(x->cwd), free(x->title), free(x->first_message);
+    }
+    l.n = kept;
     json_t *arr = json_arr();
     size_t end = MIN(l.n, (size_t)offset + SESSION_PAGE_SIZE);
     for (size_t i = (size_t)offset; i < end; i++) json_push(arr, session_info_json(&l.v[i]));
@@ -3193,7 +3206,14 @@ static void handle(acp_t *a, json_t *msg) {
         bootstrap_updates(s);
     } else if (!strcmp(method, "session/close")) {
         asess_t *s = find_session(a, json_get_str(params, "sessionId"));
-        if (s) close_record(a, s);
+        if (s) {
+            /* the client discarded this thread: a never-prompted stub goes with it (dropOnCloseIfEmpty); connection
+             * teardown keeps it, since clients restore their last open thread id on restart */
+            char *stub = session_metadata_only(s->app->session) && s->app->session->file ? xstrdup(s->app->session->file) : NULL;
+            close_record(a, s);
+            if (stub) unlink(stub);
+            free(stub);
+        }
         reply(id, NULL);
     } else if (!strcmp(method, "session/list")) {
         const char *cwd = json_get_str(params, "cwd");

@@ -172,6 +172,15 @@ prompt(c, psid, "call:write:" + json.dumps({"path": "local://retry-plan.md", "co
 r, fr = prompt(c, psid, "bash:propose retry")
 check("plan no form", "Plan approval needs a client that can show a confirmation form, and this client cannot. Plan mode "
       "stays on. Do not call propose again." in texts(fr) and not updates(fr, "current_mode_update"), texts(fr))
+# an unprompted session/new stub is hidden from session/list and deleted on session/close (omp #22033)
+r, _ = c.call("session/new", {"cwd": WORK, "mcpServers": []})
+esid = r["result"]["sessionId"]
+r, _ = c.call("session/list", {"cwd": WORK})
+listed = [s["sessionId"] for s in r["result"]["sessions"]]
+import glob
+stub = [f for f in glob.glob(os.path.join(os.environ["OMC_CODING_AGENT_DIR"], "sessions", "*", "*.jsonl")) if esid in f]
+c.call("session/close", {"sessionId": esid})
+check("empty session", esid not in listed and psid in listed and len(stub) == 1 and not os.path.exists(stub[0]), (listed, stub))
 c.close()
 
 c = Client({})
