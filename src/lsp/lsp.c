@@ -114,6 +114,10 @@ struct lsp_manager {
     /* servers whose root markers are not in the cwd itself (a monorepo package): each joins `servers` the first time a
      * file is looked up below a directory holding one of its markers; and servers whose binary does not resolve */
     json_t *nested, *unresolved;
+    /* every nested server (`candidates`), resolved per marker directory for files outside the cwd (`external`: dir ->
+     * {servers, unresolved}, built on first lookup), so one external project's server never serves another (omp
+     * 6f4dbf5fd2) */
+    json_t *candidates, *external;
     VEC(lsp_client_t *) clients;
     json_t *init_failures; /* name -> message */
     json_t *ledger;        /* path -> [identities] (diagnostics-ledger.ts) */
@@ -374,7 +378,15 @@ static bool has_root_markers(const char *dir, const json_t *markers) {
     return hit;
 }
 
-/* resolveCommand: project-local bin dirs, then $PATH */
+/* an `lsp.*` source policy switch as the operator set it: project settings cannot set these (omp 2847f53b50) */
+static bool lsp_operator_bool(const char *path) {
+    json_t *v = settings_operator_get(path);
+    bool r = !json_is_bool(v) || v->u.b;
+    json_free(v);
+    return r;
+}
+
+/* resolveCommand: project-local bin dirs (unless `lsp.localBinaries` is off), then $PATH */
 static char *resolve_command(const char *command, const char *cwd) {
     static const char *const py[] = {"pyproject.toml", "ty.toml", "requirements.txt", "setup.py", "setup.cfg",
                                      "Pipfile", "pyrightconfig.json", "ruff.toml", ".ruff.toml", NULL};
@@ -393,6 +405,7 @@ static char *resolve_command(const char *command, const char *cwd) {
         free(abs);
         return NULL;
     }
+    if (!lsp_operator_bool("lsp.localBinaries")) return which(command);
     for (size_t i = 0; i < ARRAY_LEN(local); i++) {
         bool any = false;
         for (const char *const *m = local[i].markers; *m && !any; m++) {
@@ -510,12 +523,14 @@ static json_t *load_config(const char *cwd, json_t **nested_out, json_t **unreso
     json_free(defaults);
     /* configFileSources("lsp"), lowest priority first: home, user dirs, project dirs, cwd */
     static const char *const names[] = {".lsp.yml", "lsp.yml", ".lsp.yaml", "lsp.yaml", ".lsp.json", "lsp.json"};
+    /* `lsp.projectConfig: false` loads user-level config only */
+    bool project = lsp_operator_bool("lsp.projectConfig");
     strvec_t dirs = {0};
     strvec_push(&dirs, home_dir());
     strvec_push(&dirs, omc_agent_dir());
     static const char *const pdirs[] = {".pi", ".omp", ".omc"};
-    for (size_t k = 0; k < ARRAY_LEN(pdirs); k++) strvec_push_own(&dirs, path_join(cwd, pdirs[k]));
-    strvec_push(&dirs, cwd);
+    for (size_t k = 0; project && k < ARRAY_LEN(pdirs); k++) strvec_push_own(&dirs, path_join(cwd, pdirs[k]));
+    if (project) strvec_push(&dirs, cwd);
     for (size_t k = 0; k < dirs.n; k++) {
         for (size_t i = 0; i < ARRAY_LEN(names); i++) {
             char *p = path_join(dirs.v[k], names[i]);
@@ -526,8 +541,9 @@ static json_t *load_config(const char *cwd, json_t **nested_out, json_t **unreso
         }
     }
     strvec_free(&dirs);
-    json_t *s2 = settings_get("lsp.servers");
+    json_t *s2 = project ? json_clone(settings_get("lsp.servers")) : settings_operator_get("lsp.servers");
     if (json_is_obj(s2)) merge_servers(merged, s2);
+    json_free(s2);
     json_t *servers = json_obj(), *nested = json_obj(), *unresolved = json_obj();
     const char *k;
     json_t *v;
@@ -576,13 +592,25 @@ static bool server_handles(const json_t *cfg, const char *path) {
 
 typedef VEC(const char *) names_t;
 
-/* the nearest directory from `path` up to (not including) `cwd` that holds one of `markers`, owned or NULL */
-static char *nested_marker_dir(const char *path, const char *cwd, const json_t *markers) {
+/* `path` is `cwd` or below it (lexically) */
+static bool path_inside(const char *path, const char *cwd) {
     size_t rl = strlen(cwd);
+    return !strncmp(path, cwd, rl) && (!path[rl] || path[rl] == '/' || (rl && cwd[rl - 1] == '/'));
+}
+
+/* nestedRootMarkerDir: the nearest directory from `path` upward that holds one of `markers`, owned or NULL. Files
+ * inside `cwd` stop below it (it lacks the markers, or the server would not be nested); files outside it search to the
+ * filesystem root (omp ece667e63c). */
+static char *nested_marker_dir(const char *path, const char *cwd, const json_t *markers) {
     char *dir = path_dirname(path);
-    while (strcmp(dir, cwd) && !strncmp(dir, cwd, rl) && dir[rl] == '/') {
+    bool inside = path_inside(dir, cwd);
+    while (inside ? strcmp(dir, cwd) != 0 : true) {
         if (has_root_markers(dir, markers)) return dir;
         char *up = path_dirname(dir);
+        if (!strcmp(up, dir)) {
+            free(up);
+            break;
+        }
         free(dir);
         dir = up;
     }
@@ -590,10 +618,69 @@ static char *nested_marker_dir(const char *path, const char *cwd, const json_t *
     return NULL;
 }
 
-/* activateNestedServers (omp 290d787845): enable the nested servers that claim `path` and have a root marker between it
- * and the session cwd, resolving their binary from that project first. Caller holds no lock on servers. */
+/* projectServers: the servers of the project at `dir`, outside the session cwd, resolved from PATH on first use
+ * (borrowed) */
+static json_t *project_servers(lsp_manager_t *m, const char *dir) {
+    json_t *p = json_get_obj(m->external, dir);
+    if (p) return p;
+    p = json_obj();
+    json_t *servers = json_obj(), *unresolved = json_obj();
+    const char *k;
+    json_t *v;
+    json_obj_foreach(m->candidates, i, k, v) {
+        if (!has_root_markers(dir, json_get_arr(v, "rootMarkers"))) continue;
+        /* PATH only: the `.venv/bin` or `node_modules/.bin` of a directory the agent merely touches never runs (omp
+         * 60b5d6a5ae) */
+        const char *cmd = json_get_str(v, "command");
+        char *res = strchr(cmd, '/') ? resolve_command(cmd, dir) : which(cmd);
+        if (!res) {
+            json_set(unresolved, k, json_clone(v));
+            continue;
+        }
+        json_t *c = json_clone(v);
+        json_set_str(c, "resolvedCommand", res);
+        free(res);
+        json_set(servers, k, c);
+    }
+    select_typescript_server(servers, dir);
+    json_set(p, "servers", servers);
+    json_set(p, "unresolved", unresolved);
+    json_set(m->external, dir, p);
+    return json_get_obj(m->external, dir);
+}
+
+/* externalProjects: for a file outside the session cwd, the project (or NULL: no marker above the file) of each
+ * nested server that claims it; calls fn(name, cfg, project, ud) */
+static void external_projects(lsp_manager_t *m, const char *path, void (*fn)(const char *, const json_t *, json_t *, void *),
+                              void *ud) {
+    if (!m->candidates || path_inside(path, m->cwd)) return;
+    const char *k;
+    json_t *v;
+    json_obj_foreach(m->candidates, i, k, v) {
+        if (!server_handles(v, path)) continue;
+        char *dir = nested_marker_dir(path, m->cwd, json_get_arr(v, "rootMarkers"));
+        fn(k, v, dir ? project_servers(m, dir) : NULL, ud);
+        free(dir);
+    }
+}
+
+/* the config of server `name` for `path`: its own project's for a file outside the cwd, else the session's (borrowed) */
+static const json_t *server_cfg_for(lsp_manager_t *m, const char *name, const char *path) {
+    if (path && m->candidates && !path_inside(path, m->cwd) && json_get(m->candidates, name)) {
+        const json_t *v = json_get(m->candidates, name);
+        char *dir = server_handles(v, path) ? nested_marker_dir(path, m->cwd, json_get_arr(v, "rootMarkers")) : NULL;
+        const json_t *c = dir ? json_get(json_get_obj(project_servers(m, dir), "servers"), name) : NULL;
+        free(dir);
+        if (c) return c;
+    }
+    return json_get(m->servers, name);
+}
+
+/* activateNestedServers (omp 290d787845): enable the nested servers that claim `path`, a file inside the session cwd,
+ * and have a root marker between it and the cwd, resolving their binary from that project first. Caller holds no lock on
+ * servers. */
 static void activate_nested(lsp_manager_t *m, const char *path) {
-    if (!m->nested || !json_len(m->nested)) return;
+    if (!m->nested || !json_len(m->nested) || !path_inside(path, m->cwd)) return;
     json_t *activated = json_obj();
     char *project = NULL;
     strvec_t done = {0};
@@ -638,6 +725,24 @@ static void activate_nested(lsp_manager_t *m, const char *path) {
     json_free(activated);
 }
 
+static char *missing_marker(const char *name, const json_t *cfg) {
+    strvec_t mk = {0};
+    json_t *x;
+    json_arr_foreach(json_get_arr(cfg, "rootMarkers"), q, x) if (json_is_str(x)) strvec_push(&mk, json_sv(x));
+    char *ms = strvec_join(&mk, ", ");
+    char *r = xasprintf("%s: no %s in the file's directory or its parents", name, ms);
+    free(ms);
+    strvec_free(&mk);
+    return r;
+}
+
+static void external_reason(const char *name, const json_t *cfg, json_t *project, void *ud) {
+    strvec_t *reasons = ud;
+    if (!project) strvec_push_own(reasons, missing_marker(name, cfg));
+    else if (json_get(json_get_obj(project, "unresolved"), name))
+        strvec_push_own(reasons, xasprintf("%s: `%s` not found on PATH", name, json_get_str(cfg, "command")));
+}
+
 /* describeMissingServers: why no server handles `path` (owned) */
 static char *describe_missing(lsp_manager_t *m, const char *path) {
     const char *ext = *path_ext(path) ? path_ext(path) : path_basename(path);
@@ -646,15 +751,9 @@ static char *describe_missing(lsp_manager_t *m, const char *path) {
     json_t *v;
     json_obj_foreach(m->unresolved, i, k, v) if (server_handles(v, path))
         strvec_push_own(&reasons, xasprintf("%s: `%s` not found on PATH", k, json_get_str(v, "command")));
-    json_obj_foreach(m->nested, i, k, v) if (server_handles(v, path)) {
-        strvec_t mk = {0};
-        json_t *x;
-        json_arr_foreach(json_get_arr(v, "rootMarkers"), q, x) if (json_is_str(x)) strvec_push(&mk, json_sv(x));
-        char *ms = strvec_join(&mk, ", ");
-        strvec_push_own(&reasons, xasprintf("%s: no %s in the file's directory or its parents", k, ms));
-        free(ms);
-        strvec_free(&mk);
-    }
+    if (path_inside(path, m->cwd))
+        json_obj_foreach(m->nested, i, k, v) if (server_handles(v, path)) strvec_push_own(&reasons, missing_marker(k, v));
+    external_projects(m, path, external_reason, &reasons);
     char *r;
     if (!reasons.n) {
         r = xasprintf("No language server handles %s files", ext);
@@ -678,6 +777,37 @@ static void servers_for_file(const json_t *servers, const char *path, names_t *o
             if (lsp_only && has_custom_client(k)) continue;
             if (server_handles(v, path)) vec_push(out, k);
         }
+    }
+}
+
+typedef struct {
+    names_t *out;
+    bool lsp_only;
+    int pass;
+} ext_add_t;
+
+static void external_add(const char *name, const json_t *cfg, json_t *project, void *ud) {
+    UNUSED(cfg);
+    ext_add_t *a = ud;
+    const json_t *srv = project ? json_get(json_get_obj(project, "servers"), name) : NULL;
+    if (!srv || is_linter(srv) != (a->pass == 1) || (a->lsp_only && has_custom_client(name))) return;
+    for (size_t i = 0; i < a->out->n; i++)
+        if (!strcmp(a->out->v[i], name)) return;
+    /* the key in the project's servers outlives this lookup (projects are only added until the next reload) */
+    json_t *servers = json_get_obj(project, "servers");
+    const char *k;
+    json_t *v;
+    json_obj_foreach(servers, q, k, v) if (!strcmp(k, name)) vec_push(a->out, k);
+}
+
+/* the servers for `path`: nested ones activated by a file inside the cwd, plus, for a file outside it, its own project's
+ * servers (omp 6f4dbf5fd2) */
+static void file_servers(lsp_manager_t *m, const char *path, names_t *out, bool lsp_only) {
+    activate_nested(m, path);
+    servers_for_file(m->servers, path, out, lsp_only);
+    for (int pass = 0; pass < 2; pass++) {
+        ext_add_t a = {out, lsp_only, pass};
+        external_projects(m, path, external_add, &a);
     }
 }
 
@@ -1264,6 +1394,36 @@ static void client_stop(lsp_client_t *c, bool graceful) {
     client_free(c);
 }
 
+/* virtualEnvOverlay: the environment that activates the Python virtual environment in `dir` (`.venv` or `venv` with a
+ * pyvenv.cfg), as `source <venv>/bin/activate` would: Python servers analyze against the interpreter on PATH, and
+ * pyright does not look for a project venv itself */
+static void venv_overlay(const char *dir, strvec_t *out) {
+    static const char *const NAMES[] = {".venv", "venv"};
+    for (size_t i = 0; i < ARRAY_LEN(NAMES); i++) {
+        char *venv = path_join(dir, NAMES[i]);
+        char *cfg = path_join(venv, "pyvenv.cfg");
+        bool ok = fs_is_file(cfg);
+        free(cfg);
+        if (!ok) {
+            free(venv);
+            continue;
+        }
+#ifdef _WIN32
+        char *bin = path_join(venv, "Scripts");
+        const char *delim = ";";
+#else
+        char *bin = path_join(venv, "bin");
+        const char *delim = ":";
+#endif
+        const char *path = getenv("PATH");
+        strvec_push_own(out, xasprintf("VIRTUAL_ENV=%s", venv));
+        strvec_push_own(out, path && *path ? xasprintf("PATH=%s%s%s", bin, delim, path) : xasprintf("PATH=%s", bin));
+        free(bin);
+        free(venv);
+        return;
+    }
+}
+
 /* getOrCreateClient body: spawn + initialize; NULL with *err on failure */
 static lsp_client_t *client_start(const char *name, const json_t *cfg, const char *cwd, budget_t *bg, char **err, bool *transient) {
     const char *bin = json_get_str(cfg, "resolvedCommand");
@@ -1293,7 +1453,12 @@ static lsp_client_t *client_start(const char *name, const json_t *cfg, const cha
     c->exit_code = -1;
     pthread_mutex_init(&c->mu, NULL);
     pthread_cond_init(&c->cv, NULL);
-    int rc = child_spawn((const char *const *)argv.v, cwd, NULL, true, &c->child);
+    strvec_t venv = {0};
+    venv_overlay(cwd, &venv);
+    if (venv.n) vec_push(&venv, NULL);
+    int rc = child_spawn((const char *const *)argv.v, cwd, venv.n ? (const char *const *)venv.v : NULL, true, &c->child);
+    if (venv.n) venv.n--;
+    strvec_free(&venv);
     argv.n--;
     strvec_free(&argv);
     if (rc != 0) {
@@ -1369,6 +1534,8 @@ lsp_manager_t *lsp_manager_new(const char *cwd) {
     lsp_manager_t *m = xcalloc(1, sizeof(*m));
     m->cwd = xstrdup(cwd);
     m->servers = load_config(cwd, &m->nested, &m->unresolved, &m->idle_timeout_ms);
+    m->candidates = m->nested ? json_clone(m->nested) : json_obj();
+    m->external = json_obj();
     pthread_cond_init(&m->reaper_cv, NULL);
     m->init_failures = json_obj();
     m->ledger = json_obj();
@@ -1400,6 +1567,8 @@ void lsp_manager_free(lsp_manager_t *m) {
     json_free(m->servers);
     json_free(m->nested);
     json_free(m->unresolved);
+    json_free(m->candidates);
+    json_free(m->external);
     json_free(m->init_failures);
     json_free(m->ledger);
     free(m->cwd);
@@ -1464,17 +1633,23 @@ static void lsp_leave(lsp_manager_t *m) {
     pthread_mutex_unlock(&m->mu);
 }
 
-static lsp_client_t *find_client(lsp_manager_t *m, const char *name) {
+/* the client of server `name`; with `cfg`, the one spawned from its command (an external project's server runs its
+ * own binary: clientKey) */
+static lsp_client_t *find_client(lsp_manager_t *m, const char *name, const json_t *cfg) {
     for (size_t i = 0; i < m->clients.n; i++)
-        if (!strcmp(m->clients.v[i]->name, name)) return m->clients.v[i];
+        if (!strcmp(m->clients.v[i]->name, name) &&
+            (!cfg || str_eq(json_get_str(m->clients.v[i]->cfg, "resolvedCommand"), json_get_str(cfg, "resolvedCommand"))))
+            return m->clients.v[i];
     return NULL;
 }
 
-/* getOrCreateClient: live client for server `name` (started on demand), NULL with *err */
-static lsp_client_t *get_client(lsp_manager_t *m, const char *name, budget_t *bg, char **err) {
+/* getOrCreateClient: live client for server `name` (started on demand) serving `path` (NULL: the session's server),
+ * NULL with *err */
+static lsp_client_t *get_client(lsp_manager_t *m, const char *name, const char *path, budget_t *bg, char **err) {
     *err = NULL;
     pthread_mutex_lock(&m->mu);
-    lsp_client_t *c = find_client(m, name);
+    const json_t *cfg = server_cfg_for(m, name, path);
+    lsp_client_t *c = find_client(m, name, cfg);
     if (c && !c->alive) { /* crashed: drop it, the next use respawns */
         for (size_t i = 0; i < m->clients.n; i++)
             if (m->clients.v[i] == c) {
@@ -1485,7 +1660,6 @@ static lsp_client_t *get_client(lsp_manager_t *m, const char *name, budget_t *bg
         c = NULL;
     }
     if (!c) {
-        json_t *cfg = json_get(m->servers, name);
         const char *fail = json_get_str(m->init_failures, name);
         if (fail) {
             *err = xasprintf("LSP server %s failed to initialize recently: %s", json_get_str(cfg, "command"), fail);
@@ -3128,7 +3302,7 @@ char *lsp_status(lsp_manager_t *m) {
     const char *k;
     json_t *v;
     json_obj_foreach(m->servers, i, k, v) {
-        lsp_client_t *c = find_client(m, k);
+        lsp_client_t *c = find_client(m, k, NULL);
         if (c) {
             sb_appendf(&b, "%s%s (%s)", b.len ? ", " : "", k, c->alive ? c->status : "error");
             continue;
@@ -3197,7 +3371,7 @@ char *lsp_after_write(lsp_manager_t *m, const char *abs, int64_t wait_ms) {
 
 static char *lsp_after_write_inner(lsp_manager_t *m, const char *abs, int64_t wait_ms) {
     names_t names = {0};
-    activate_nested(m, abs), servers_for_file(m->servers, abs, &names, true);
+    file_servers(m, abs, &names, true);
     if (!names.n) {
         vec_free(&names);
         return NULL;
@@ -3215,7 +3389,7 @@ static char *lsp_after_write_inner(lsp_manager_t *m, const char *abs, int64_t wa
     for (size_t i = 0; i < names.n; i++) {
         budget_t init = {.deadline = mono_ms() + 5000};
         char *err = NULL;
-        lsp_client_t *c = get_client(m, names.v[i], &init, &err);
+        lsp_client_t *c = get_client(m, names.v[i], abs, &init, &err);
         free(err);
         free(init.startup_err);
         if (!c) continue;
@@ -3491,6 +3665,12 @@ static void do_diagnostics(call_t *k) {
     const char *file = json_get_str(k->args, "file");
     const char *cwd = k->lt->env->cwd;
     if (str_eq(file, "*")) {
+        /* the project's own checkers run project-controlled build scripts: an operator can refuse them */
+        if (!lsp_operator_bool("lsp.workspaceDiagnostics")) {
+            reply(k->out, "Workspace diagnostics are disabled (lsp.workspaceDiagnostics). Pass a file path or glob instead of \"*\".",
+                  k->action, NULL, false, k->args);
+            return;
+        }
         char *s = workspace_diagnostics(cwd, &k->bg);
         reply(k->out, s, k->action, NULL, true, k->args);
         free(s);
@@ -3545,7 +3725,7 @@ static void do_diagnostics(call_t *k) {
         if (deadline_hit(k, NULL)) goto done;
         char *resolved = resolve_to_cwd(targets.v[t], cwd);
         names_t servers = {0};
-        activate_nested(m, resolved), servers_for_file(m->servers, resolved, &servers, false);
+        file_servers(m, resolved, &servers, false);
         if (!servers.n) {
             char *why = describe_missing(m, resolved);
             strvec_push_own(&results, xasprintf("%s %s: %s", sym("status.error", "x"), targets.v[t], why));
@@ -3572,7 +3752,7 @@ static void do_diagnostics(call_t *k) {
                 continue;
             }
             char *err = NULL;
-            lsp_client_t *c = get_client(m, sn, &k->bg, &err);
+            lsp_client_t *c = get_client(m, sn, resolved, &k->bg, &err);
             if (!c) {
                 free(err);
                 if (DEADLINE_ONLY()) {
@@ -3801,10 +3981,11 @@ static void do_rename_file(call_t *k) {
         goto out;
     }
     struct stat sst, dst;
-    if (stat(source, &sst) != 0) {
+    /* the final entry is moved, not followed: a symlink (dangling too) moves as the link (omp c8471758f9) */
+    if (lstat(source, &sst) != 0) {
         char *rs = rename_stat_path(source, cwd);
         text = errno == ENOENT ? xasprintf("Error: source path does not exist: %s", rs)
-                               : xasprintf("Error: cannot read source path %s: %s during stat", rs, errno_code(errno));
+                               : xasprintf("Error: cannot read source path %s: %s during lstat", rs, errno_code(errno));
         free(rs);
         reply(k->out, text, k->action, NULL, false, k->args);
         goto out;
@@ -3871,7 +4052,7 @@ static void do_rename_file(call_t *k) {
     for (size_t s = 0; s < relevant.n; s++) {
         const char *sn = relevant.v[s];
         char *err = NULL;
-        lsp_client_t *c = get_client(m, sn, &k->bg, &err);
+        lsp_client_t *c = get_client(m, sn, source, &k->bg, &err);
         if (!c) {
             if (deadline_hit(k, NULL)) {
                 free(err);
@@ -4149,12 +4330,13 @@ static void do_capabilities(call_t *k) {
     lsp_manager_t *m = k->lt->m;
     const char *file = json_get_str(k->args, "file");
     names_t list = {0};
+    char *resolved = NULL;
     if (file && *file && strcmp(file, "*") != 0) {
-        char *resolved = resolve_to_cwd(file, k->lt->env->cwd);
-        activate_nested(m, resolved), servers_for_file(m->servers, resolved, &list, true);
-        free(resolved);
+        resolved = resolve_to_cwd(file, k->lt->env->cwd);
+        file_servers(m, resolved, &list, true);
         if (!list.n) {
             reply(k->out, "No language server found for this file", k->action, NULL, false, k->args);
+            free(resolved);
             vec_free(&list);
             return;
         }
@@ -4165,13 +4347,14 @@ static void do_capabilities(call_t *k) {
     }
     if (!list.n) {
         reply(k->out, "No language servers configured", k->action, NULL, false, k->args);
+        free(resolved);
         vec_free(&list);
         return;
     }
     strvec_t sections = {0}, responding = {0};
     for (size_t i = 0; i < list.n; i++) {
         char *err = NULL;
-        lsp_client_t *c = get_client(m, list.v[i], &k->bg, &err);
+        lsp_client_t *c = get_client(m, list.v[i], resolved, &k->bg, &err);
         if (!c) {
             if (deadline_hit(k, NULL)) {
                 free(err);
@@ -4199,6 +4382,7 @@ static void do_capabilities(call_t *k) {
 done:
     strvec_free(&sections);
     strvec_free(&responding);
+    free(resolved);
     vec_free(&list);
 }
 
@@ -4218,7 +4402,7 @@ static void do_request(call_t *k) {
     if (file && *file && strcmp(file, "*") != 0) {
         resolved = resolve_to_cwd(file, cwd);
         names_t l = {0};
-        activate_nested(m, resolved), servers_for_file(m->servers, resolved, &l, true);
+        file_servers(m, resolved, &l, true);
         chosen = l.n ? l.v[0] : NULL;
         vec_free(&l);
         if (!chosen) {
@@ -4270,7 +4454,7 @@ static void do_request(call_t *k) {
     }
     {
         char *err = NULL;
-        lsp_client_t *c = get_client(m, chosen, &k->bg, &err);
+        lsp_client_t *c = get_client(m, chosen, resolved, &k->bg, &err);
         json_t *res = NULL;
         int code = 0;
         if (c) {
@@ -4335,7 +4519,7 @@ static void do_workspace_symbols(call_t *k) {
     for (char *p = needle; *p; p++) *p = (char)tolower((unsigned char)*p);
     for (size_t s = 0; s < servers.n; s++) {
         char *err = NULL;
-        lsp_client_t *c = get_client(m, servers.v[s], &k->bg, &err);
+        lsp_client_t *c = get_client(m, servers.v[s], NULL, &k->bg, &err);
         json_t *res = NULL;
         if (c) {
             json_t *p = json_obj();
@@ -4517,6 +4701,10 @@ static void do_reload_all(call_t *k) {
     m->servers = fresh;
     json_free(m->nested);
     m->nested = fresh_nested;
+    json_free(m->candidates);
+    m->candidates = m->nested ? json_clone(m->nested) : json_obj();
+    json_free(m->external);
+    m->external = json_obj();
     json_free(m->unresolved);
     m->unresolved = fresh_unresolved;
     pthread_mutex_unlock(&m->mu);
@@ -4539,7 +4727,7 @@ static void do_reload_all(call_t *k) {
     for (size_t s = 0; s < servers.n; s++) {
         json_del(m->init_failures, servers.v[s]);
         char *err = NULL;
-        lsp_client_t *c = get_client(m, servers.v[s], &k->bg, &err);
+        lsp_client_t *c = get_client(m, servers.v[s], NULL, &k->bg, &err);
         if (!c) {
             if (deadline_hit(k, NULL)) {
                 free(err);
@@ -4678,7 +4866,7 @@ static void do_file_action(call_t *k, const char *resolved) {
     const char *cwd = k->lt->env->cwd;
     const char *action = k->action;
     names_t l = {0};
-    activate_nested(m, resolved), servers_for_file(m->servers, resolved, &l, true);
+    file_servers(m, resolved, &l, true);
     if (!l.n) {
         char *why = describe_missing(m, resolved);
         reply(k->out, why, action, NULL, false, NULL);
@@ -4707,7 +4895,7 @@ static void do_file_action(call_t *k, const char *resolved) {
     const char *fallback_name = NULL;
     for (size_t i = 0; i < l.n && !c; i++) {
         char *e = NULL;
-        lsp_client_t *ci = get_client(m, l.v[i], &k->bg, &e);
+        lsp_client_t *ci = get_client(m, l.v[i], resolved, &k->bg, &e);
         if (!ci) {
             if (l.n == 1 || deadline_hit(k, l.v[i])) {
                 if (!deadline_hit(k, l.v[i])) {
@@ -5196,6 +5384,8 @@ static void lsp_timeouts(const json_t *args, int64_t *call, int64_t *wait) {
 static int lsp_execute_inner(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args, tool_result_t *out);
 
 static int lsp_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args, tool_result_t *out) {
+    /* diagnostics, hovers and renames see the files as the batch's earlier calls left them */
+    if (!tools_wait_observed(ctx, TOOL_EFFECT_READ)) return 0;
     lsp_tool_t *lt = self->ud;
     lsp_enter(lt->m);
     int rc = lsp_execute_inner(self, ctx, args, out);

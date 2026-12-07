@@ -43,6 +43,9 @@ for _ in $(seq 50); do (exec 3<>/dev/tcp/127.0.0.1/$PORT) 2>/dev/null && break; 
 # OMC_NO_UPDATE_CHECK: no interactive launch looks for a new omc release (tests/e2e/update.sh lifts it against a mock)
 # PI_INTENT_TRACING=1: tools.intentTracing is off by default outside the TUI since omp 96078472c4; the checks below were
 # written against tool calls that carry `i` (the "intent default" check runs without it)
+# the suite may run under an agent's bash tool: its session identity must not reach the commands checked below (omp's
+# `!` commands inherit PI_TOOL_CALL_ID, as omc's do)
+unset PI_SESSION_ID PI_SESSION_FILE PI_TOOL_CALL_ID OMP_BASH_SESSION
 export OMC_CODING_AGENT_DIR="$T/agent" MOCK_KEY=x OMC_NO_TITLE=1 OMC_NO_LOCAL_DISCOVERY=1 OMC_NO_UPDATE_CHECK=1 PI_INTENT_TRACING=1
 # the Codex client version stays at the pin unless a check unsets this (its npm refresh would reach the registry)
 export PI_AI_CODEX_CLIENT_VERSION=0.169.0
@@ -80,6 +83,11 @@ printf 'tools:\n  approvalMode: always-ask\nbash:\n  allowCompoundCommands: true
 "$B" --model mock/mock-1 --no-session -p 'say:x' >/dev/null 2>&1 </dev/null
 check "bash guide on"  "guide nochain"  python3 -I -c "$BASHDESC" "$T/req.jsonl"
 rm -f "$T/agent/config.yml"
+# a positive tools.maxTimeout caps `timeout: 0` and is named in the schema (omp 1984760ff6, bb2d66db39)
+printf 'tools:\n  maxTimeout: 60\n' > "$T/agent/config.yml"
+check "bash max timeout" $'Tool said: ok\n\n\n[timeout clamped: 0s \u2192 60s]'  "$B" --model mock/mock-1 --no-session -p 'call:bash:{"command":"echo ok","timeout":0}'
+check "bash max schema" "configured tools.maxTimeout: 60s (effective ceiling 60s)"  python3 -I -c 'import json,sys; r=[json.loads(l) for l in open(sys.argv[1])]; print([t["function"]["parameters"]["properties"]["timeout"]["description"] for t in r[-1]["tools"] if t["function"]["name"]=="bash"][0])' "$T/req.jsonl"
+rm -f "$T/agent/config.yml"
 check "bash errexit off" 'Tool said: survived'  "$B" --model mock/mock-1 --no-session -p 'seq:[["bash",{"command":"set -e; echo x"}],["bash",{"command":"false; echo survived"}]]'
 # a stray `\` after `<<EOF &&` is dropped with a notice when the result parses (omp 362e328e68); `| \` whose repair
 # would not parse runs as written
@@ -90,7 +98,7 @@ check "heredoc cont kept" "Tool said: hi"  echo "$HC_OUT"
 # bash `notify` (omp ab21189ab7): matching output of a background job arrives as an async-notify follow-up and ends a
 # blocked wait; a bad regex fails the call; cd targets the shell expands stay in the command (omp 25ba9cbe22)
 NOTIFYQ='import json,sys; r=[json.loads(l) for l in open(sys.argv[1])]; print("\n".join((m["content"] if isinstance(m["content"],str) else "".join(b.get("text","") for b in m["content"])) for m in r[-1]["messages"] if m["role"] in ("user","tool")))'
-check "bash notify"    $'Wait interrupted by message.\n<system-notice>\nBackground job bg_1 (echo start; echo ERROR one; sleep 2) is still running. Its output matched /ERROR/:\nERROR one\n</system-notice>'  bash -c "'$B' --model mock/mock-1 --no-session -p 'seq:[[\"bash\",{\"command\":\"echo start; echo ERROR one; sleep 2\",\"notify\":\"ERROR\"}],[\"wait\",{}]]' >/dev/null 2>&1 </dev/null; python3 -I -c '$NOTIFYQ' '$T/req.jsonl'"
+check "bash notify"    $'Wait interrupted by message.\n<system-notice>\nBackground job echo-start (echo start; echo ERROR one; sleep 2) is still running. Its output matched /ERROR/:\nERROR one\n</system-notice>'  bash -c "'$B' --model mock/mock-1 --no-session -p 'seq:[[\"bash\",{\"command\":\"echo start; echo ERROR one; sleep 2\",\"notify\":\"ERROR\"}],[\"wait\",{}]]' >/dev/null 2>&1 </dev/null; python3 -I -c '$NOTIFYQ' '$T/req.jsonl'"
 # a service whose ready.port another process already listens on is refused before it starts (omp 04833e5623)
 BUSYP=$((PORT + 23))
 python3 -I -c 'import socket,sys,time; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1); s.bind(("127.0.0.1",int(sys.argv[1]))); s.listen(); time.sleep(15)' $BUSYP & BUSYPID=$!
@@ -111,6 +119,11 @@ check "tc shell cwd"   'lsp: `--file (omitted)` would resolve against the sessio
 mkdir -p rnf && echo x > rnf/old.txt
 check "lsp rename bare" $'Tool said: Renamed rnf/old.txt \u2192 rnf/new.txt; imports NOT rewritten: no language server handles these files'  "$B" --model mock/mock-1 -p "$(tc lsp '{"action":"rename_file","file":"rnf/old.txt","new_name":"new.txt"}')"
 rm -rf rnf
+# the final entry is moved, not followed: a dangling symlink moves as the link (omp c8471758f9)
+mkdir -p rnl && ln -s missing-target rnl/dangling.txt
+check "lsp rename dangling" $'Tool said: Renamed rnl/dangling.txt \u2192 rnl/moved.txt'  "$B" --model mock/mock-1 -p "$(tc lsp '{"action":"rename_file","file":"rnl/dangling.txt","new_name":"moved.txt"}')"
+check "lsp rename dangling moved" "missing-target"  readlink rnl/moved.txt
+rm -rf rnl
 # no server for a file says why: none claims the type, or a claiming one lacks its root marker / binary (omp 290d787845)
 echo x > nols.zzz; echo 'package main' > nols.go
 check "lsp no server"  'Tool said: ✗ nols.zzz: No language server handles .zzz files'  "$B" --model mock/mock-1 -p "$(tc lsp '{"action":"diagnostics","file":"nols.zzz"}')"
@@ -118,6 +131,8 @@ check "lsp no marker"  $'Tool said: No language server for .go:\n  gopls: no go.
 rm -f nols.zzz nols.go
 check "tc pipeline"    $'No active debug session.\nok'  "$B" --model mock/mock-1 -p "bash:echo x | debug sessions && echo ok"
 check "tc report"      "Noted, thanks!"                   "$B" --model mock/mock-1 -p 'bash:report_issue "read: wrong output"'
+# a recorded report has identifiers redacted: local:// names, credentials, emails, UUIDs, non-loopback IPs (omp bf253fe9a6)
+check "tc report redacts"  '"report": "local://*** at <email> from <ip> and 127.0.0.1 for <uuid>"'  bash -c "PI_AUTO_QA_PUSH=1 '$B' --model mock/mock-1 -p 'bash:report_issue \"read: local://3.log at a@b.io from 10.0.0.9 and 127.0.0.1 for 123e4567-e89b-12d3-a456-426614174000\"' >/dev/null 2>&1 </dev/null; tail -1 '$T/agent/autoqa.jsonl' | python3 -c 'import json,sys; print(json.dumps({\"report\": json.loads(sys.stdin.read())[\"report\"]}))'"
 # a direct call by a mounted command's exact name still runs it (sdk.ts resolveToolCommandTool)
 check "tc direct call" "Tool said: No active debug session."  "$B" --model mock/mock-1 -p 'call:debug:{"action":"sessions"}'
 check "tc records"     '"toolCommands":[{"tool":"debug","mode":"help","exitCode":0},{"tool":"debug","mode":"execute","exitCode":0,"args":{"action":"sessions"},"tier":"read","inner":{"action":"sessions","success":true}}]'  "$B" --model mock/mock-1 --mode json -p "bash:debug --help >/dev/null; debug sessions"
@@ -194,6 +209,11 @@ mkdir -p gig/gen && (cd gig && git init -q . 2>/dev/null; echo "gen/" > .gitigno
 check "grep gitignored" $'Tool said: No matches found\nGitignored files match (e.g. gig/gen/x.txt); pass `gitignore: false` to search them.'  "$B" --model mock/mock-1 -p 'call:grep:{"pattern":"zqxtoken","path":"gig"}'
 rm -rf gig
 check "glob none"      "No files found matching pattern" "$B" --model mock/mock-1 -p 'call:glob:{"path":"*.zzq"}'
+# a bare glob part splits off a spaced entry only when it opens with a glob token (omp a4029b20d9)
+mkdir -p gsp && : > "gsp/a deep research b.md" && : > gsp/x.ts
+check "glob spaced name" 'a deep research b.md'  "$B" --model mock/mock-1 -p 'call:glob:{"path":"gsp/*deep research*.md"}'
+check "glob bare globs split" 'x.ts'  bash -c "cd gsp && '$B' --model mock/mock-1 -p 'call:glob:{\"path\":\"*.ts *.md\"}' </dev/null"
+rm -rf gsp
 # the schema bounds limit to 1-200 (omp 1d9d5d1d46: no silent clamp); glob validates its own arguments: a `pattern` is
 # scoped under `path`, other unknown keys are refused, a list of missing paths names each
 # an edit in a sibling worktree of the session's repository names it (omp 4fa2df9495, 9d5fcdebb3)
@@ -269,6 +289,10 @@ check "edit no-op"     "parsed and applied cleanly, but produced no change"  "$B
 check "edit hdr only"  "no ops follow the header; put them under this file's current tag, #$TAG."  "$B" --model mock/mock-1 -p "edit:[e.txt#$TAG]"
 check "edit no header" 'input must begin with "[PATH#HASH]" on the first non-blank line'  "$B" --model mock/mock-1 -p "edit:PUT 1.=1:\n+x"
 check "edit bare row"  'line 1: payload line has no preceding hunk header. Use `PUT N.=M:`'  "$B" --model mock/mock-1 -p "edit:[e.txt#$TAG]\nfoo"
+# a header-shaped row that does not parse fails whole; a repeated `[path]` header ends the previous hunk, so its bare
+# rows are not that hunk's body (omp 319ad7812e, f32206740d)
+check "edit bad op"    'line 1: "PUT 2.= junk:" is not a valid op or file header; nothing was applied.'  "$B" --model mock/mock-1 -p "edit:[e.txt#$TAG]\nPUT 2.= junk:\n+x"
+check "edit repeat hdr" 'line 3: payload line has no preceding hunk header.'  "$B" --model mock/mock-1 -p "edit:[e.txt#$TAG]\nPUT 1.=1:\n+one\n[e.txt#$TAG]\ny"
 check "edit range"     "Line 9 does not exist (file has 5 lines)"  "$B" --model mock/mock-1 -p "edit:[e.txt#$TAG]\nPUT 9.=9:\n+x"
 seq 1 30 > big.txt
 BTAG=$(timeout 30 "$B" --model mock/mock-1 -p "read:big.txt" </dev/null | grep -o 'big.txt#[0-9A-F]*' | head -1 | cut -d'#' -f2)
@@ -276,6 +300,11 @@ check "edit unseen"    "This edit anchors to lines 20 of big.txt that [big.txt#$
 printf 'int f(void) {\n    return 1;\n}\n' > blk.c
 CTAG=$(timeout 30 "$B" --model mock/mock-1 -p "read:blk.c" </dev/null | grep -o 'blk.c#[0-9A-F]*' | head -1 | cut -d'#' -f2)
 check "edit block"     "PUT 1*: → resolved lines 1-3 (3 lines)"  "$B" --model mock/mock-1 -p "edit:[blk.c#$CTAG]\nPUT 1*:\n+int f(void) { return 2; }"
+# a cell added to an nbformat 4.5 notebook gets a fresh UUID id; existing ids stay (omp 225e5c6249, b0d8da6569)
+printf '{"cells":[{"id":"a","cell_type":"markdown","metadata":{"k":1e-23},"source":["hi"]}],"metadata":{},"nbformat":4,"nbformat_minor":5}' > nbid.ipynb
+NTAG=$(timeout 30 "$B" --model mock/mock-1 -p "edit:[nbid.ipynb#0000]\nPUT 2.=2:\n+hi" </dev/null | grep -o 'hashes to #[0-9A-F]*' | head -1 | cut -d'#' -f2)
+timeout 30 "$B" --model mock/mock-1 -p "edit:[nbid.ipynb#$NTAG]\nPUT >2:\n+# %% [markdown]\n+new" </dev/null >/dev/null 2>&1
+check "edit notebook id"  "a 32 1e-23"  python3 -I -c 'import json,re,sys; t=open(sys.argv[1]).read(); c=json.loads(t)["cells"]; print(c[0]["id"], len(c[1]["id"]) if re.fullmatch("[0-9a-f]{32}", c[1].get("id","")) else c, re.search(r"1e-23", t).group(0))' nbid.ipynb
 printf 'a\r\nb\r\n' > crlf.txt
 check "write crlf"     "Note: kept the replaced file's CRLF line endings."  "$B" --model mock/mock-1 -p 'call:write:{"path":"crlf.txt","content":"x\ny\n"}'
 # help:// docs take line selectors (omp c51e68b454, de21c0ac45)
@@ -335,6 +364,20 @@ check "spill lines"    $']\n4:4\n5:5\n6:6\n7:7\n8:8\n9:9\n\n[Showing lines 4-9 o
 check "spill source"   '"source":{"type":"internal","value":"local://0.log"}'  bash -c 'cat "$0"/sink/*.jsonl' "$T"
 "$B" --model mock/mock-1 --session-dir "$T/sink" -c -p "read:local://0.log:raw" >/dev/null 2>&1 </dev/null
 check "spill raw cap"  'Unbounded raw read blocked for local://0.log (164.9KB). Reading the whole file verbatim can exhaust memory.'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
+# spill reads keep full-width lines and their ranges share one read budget (omp 50e131e326)
+"$B" --model mock/mock-1 --session-dir "$T/sink2" -p "bash:python3 -c \"[print(str(i)+'x'*1000) for i in range(1,201)]; print('y'*60000)\"" >/dev/null 2>&1 </dev/null
+"$B" --model mock/mock-1 --session-dir "$T/sink2" -c -p "read:local://0.log:1-1,3-3" >/dev/null 2>&1 </dev/null
+check "spill full width" "1:1$(printf 'x%.0s' $(seq 1000))"$'\n'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
+"$B" --model mock/mock-1 --session-dir "$T/sink2" -c -p "read:local://0.log:1-60,100-110" >/dev/null 2>&1 </dev/null
+check "spill shared budget" $'x\n[Range 1-60 stopped before line 52 at the 50.0KB read budget. Use local://0.log:52-60,100-110 to continue]'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
+"$B" --model mock/mock-1 --session-dir "$T/sink2" -c -p "read:local://0.log:1-1,201-201" >/dev/null 2>&1 </dev/null
+check "spill huge line" '[Line 201 is 58.6KB, exceeds the 50.0KB read budget. Use local://0.log:raw:201-201 to read it byte-capped]'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
+# a raw read whose every range is past the end of a non-empty file explains it in the body (omp 40aac1efa7); raw
+# line numbers count the returned lines, not the kept terminator (omp a3832643aa)
+printf 'line %s\n' 1 2 3 4 5 6 7 8 9 10 > ten.txt
+check "read raw past eof"  'Tool said: Line 20 is beyond end of file (10 lines total). Use :1 to read from the start, or :10 to read the last line.'  "$B" --model mock/mock-1 -p 'call:read:{"path":"ten.txt:raw:20-30"}'
+check "read raw ranges past eof" $'Tool said: [Range 20-30 is beyond end of file (10 lines total); skipped]\n[Range 40-41 is beyond end of file (10 lines total); skipped]'  "$B" --model mock/mock-1 -p 'call:read:{"path":"ten.txt:raw:20-30,40-41"}'
+check "read raw line numbers" '"lineNumbers":[5,6,7,8,9]'  bash -c '"$0" --model mock/mock-1 --mode json -p "$1" | grep -o "\"lineNumbers\":\[[0-9,]*\]"' "$B" 'seq:[["write",{"path":"local://ten.md","content":"l1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\nl9\nl10\n"}],["read",{"path":"local://ten.md:raw:5-9"}]]'
 "$B" --model mock/mock-1 --session-dir "$T/sink" -c -p "read:local://0.log:40000" >/dev/null 2>&1 </dev/null
 check "spill eof"      'Line 40000 is beyond end of file (30000 lines total). Use local://0.log:1 to read from the start, or local://0.log:30000 to read the last line.'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
 "$B" --model mock/mock-1 --session-dir "$T/sink" -c -p "read:local://99.log" >/dev/null 2>&1 </dev/null
@@ -418,6 +461,9 @@ check "agent model write" "Main: mock/mock-think (effort: medium)."  python3 -I 
 check "agent model unknown" 'Unknown agent kind "nosuch". Use a permitted task agent kind, optionally with :effort.'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
 "$B" --model mock/mock-think --no-session -p 'call:write:{"path":"agent://Main/effort","content":"bogus"}' </dev/null >/dev/null 2>&1
 check "agent effort unknown" 'Unknown effort "bogus". Use off, minimal, low, medium, high, xhigh, max, auto.'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
+# a main agent's agent:// view is its progress and promises no output (omp 8ae2a28308)
+check "agent main progress" $'Tool said: # Main (running)\n\nA main agent publishes no output; below is its progress. Concise transcript: `history://Main`.'  "$B" --model mock/mock-1 --no-session -p 'call:read:{"path":"agent://Main"}'
+check "agent main path" 'Main is a main agent; it publishes no output. Read agent://Main for its progress.'  "$B" --model mock/mock-1 --no-session -p 'call:read:{"path":"agent://Main/a"}'
 # history://<id>: omp's budgeted transcript view (numbered turns, grouped lookups, ?budget/?detail/?turns), output
 # checked against omp 19.2.1 on the same mock session (omp e9af982f6a)
 mkdir -p "$T/histw/src/x" && printf 'alpha\n' > "$T/histw/a.txt" && printf 'beta\n' > "$T/histw/b.txt" && printf 'c\n' > "$T/histw/src/x/c.txt" && printf 'd\n' > "$T/histw/src/d.txt"
@@ -714,6 +760,11 @@ if command -v python3 >/dev/null; then
     check "eval sync await" "Tool said: 'hi\\n'"  "$B" --model mock/mock-1 -p 'call:eval:{"language":"py","code":"r = await sh(\"echo hi\")\nr"}'
     # a timeout that moves under the 1-3600 s range or tools.maxTimeout leads the result (omp eval.ts timeoutNotice)
     check "eval timeout clamp" $'Tool said: [timeout clamped: 5000s \u2192 3600s]\n\n42'  "$B" --model mock/mock-1 -p 'call:eval:{"language":"py","code":"6*7","timeout":5000}'
+    # a Python kernel sees an allowlisted environment plus eval.envPassthrough names/prefixes; provider keys never
+    # (omp eval/py/runtime.ts filterEnv, 2847f53b50)
+    printf 'eval:\n  envPassthrough:\n    names: [PASS_ME, OPENAI_API_KEY]\n    prefixes: [ATRIUM_]\n' > "$T/agent/config.yml"
+    check "eval env filter" "Tool said: None None y z PI1 True"  env OPENAI_API_KEY=sk-x OTHER_SECRET=s PASS_ME=y ATRIUM_A=z PI_FOO=PI1 "$B" --model mock/mock-1 --no-session -p 'call:eval:{"language":"py","code":"import os; print(os.environ.get(\"OPENAI_API_KEY\"), os.environ.get(\"OTHER_SECRET\"), os.environ.get(\"PASS_ME\"), os.environ.get(\"ATRIUM_A\"), os.environ.get(\"PI_FOO\"), \"PATH\" in os.environ)"}'
+    rm -f "$T/agent/config.yml"
     # sh(): a command run to completion on the eval session's shell; a failure raises ShellError (omp d013a0a269)
     check "eval sh"        "Tool said: 'hi\\n/tmp\\n' 3 'bad\\n'"  "$B" --model mock/mock-1 -p 'call:eval:{"language":"py","code":"x = sh(\"cd /tmp && echo hi; pwd\")\ntry:\n    sh(\"echo bad; exit 3\")\nexcept ShellError as e:\n    print(repr(x), e.exit_code, repr(e.output))"}'
     # the bridge (omp 3967d6bcc6, 6b4d6f3122): a FREEFORM tool takes its raw text (`tool.apply_patch(...)` is edit's
@@ -764,7 +815,20 @@ ms=[json.loads(l).get("model") for l in open(sys.argv[1]) if "This passage only 
 print("verify=" + (ms[0] if ms else "none"))' "$T/req.jsonl"
 printf "find:\n  enabled: on\n" > "$T/agent/config.yml"
 check "find deadline, no hits" 'find timed out after 2.0s at "verifying 1 passages in 1 files", before any hit was verified. Narrow `path` to a smaller tree, or use grep.'  env OMC_FIND_TIMEOUT_MS=2000 "$B" --model mock/mock-1 -p 'call:find:{"query":"where are tokens parsed","grep_keywords":["parse_token"],"path":"fnd2"}'
+# an explicitly named file is judged whole (no filename or sketch wave) or refused (omp 56962c8327)
+check "find one file"  $'fnd/tok.c  1.00  3 lines judged\n  fnd/tok.c:1-3  1.00  int parse_token(const char *raw) {\n\nlisted 1 \xc2\xb7 scored 0 filenames \xc2\xb7 read 1 files'  "$B" --model mock/mock-1 -p 'call:find:{"query":"where are tokens parsed","grep_keywords":["parse_token"],"path":"fnd/tok.c"}'
+check "find one file, long line"  'Tool said: find cannot judge the whole explicit file: a line exceeds the 8.0KB passage limit'  bash -c "head -c 9000 /dev/zero | tr '\\0' x > fnd3.txt; '$B' --model mock/mock-1 -p 'call:find:{\"query\":\"x\",\"grep_keywords\":[\"x\"],\"path\":\"fnd3.txt\"}' </dev/null; rm -f fnd3.txt"
+check "find one file, too big"  'Tool said: find cannot judge the whole explicit file: exceeds the 320.0KB read limit'  bash -c "yes 'int parse_token(void);' | head -c 400000 > fnd3.c; '$B' --model mock/mock-1 -p 'call:find:{\"query\":\"x\",\"grep_keywords\":[\"x\"],\"path\":\"fnd3.c\"}' </dev/null; rm -f fnd3.c"
 check "find empty"     '`query` must be a non-empty description'  "$B" --model mock/mock-1 -p 'call:find:{"query":"  ","grep_keywords":[]}'
+rm -f "$T/agent/config.yml"
+# toolInterceptor (omp 82e74d45c8): a pattern rule blocks at once, a question rule asks the judge (the mock answers
+# YES when the state says yes), a rule whose suggestedTool is not active never fires; the default rules cover eval
+printf 'toolInterceptor:\n  enabled: true\n  rules:\n    - tools: bash\n      pattern: "rm -rf"\n      message: Use trash instead.\n      suggestedTool: bash\n    - tools: [ba*]\n      question: Does this command delete files?\n      message: Asked the judge.\n' > "$T/agent/config.yml"
+check "interceptor pattern"  $'Tool said: Tool "bash" is blocked by tool policy.\nReason: Use trash instead. (Suggested tool: `bash`)'  "$B" --model mock/mock-1 -p 'call:bash:{"command":"echo rm -rf x"}'
+check "interceptor judge"  $'Tool said: Tool "bash" is blocked by tool policy.\nReason: Asked the judge.'  "$B" --model mock/mock-1 -p 'call:bash:{"command":"echo yes"}'
+check "interceptor pass"  'Tool said: fine'  "$B" --model mock/mock-1 -p 'call:bash:{"command":"echo fine"}'
+printf 'toolInterceptor:\n  enabled: true\n' > "$T/agent/config.yml"
+check "interceptor default"  $'Tool said: Tool "eval" is blocked by tool policy.\nReason: Do not use `eval` to run standalone shell commands; use the `bash` tool directly.'  "$B" --model mock/mock-1 -p 'call:eval:{"language":"py","code":"print(sh(\"echo yes\"))"}'
 rm -f "$T/agent/config.yml"
 check "ast_edit stage" "(proposed) 1 replacement" "$B" --model mock/mock-1 -p 'call:ast_edit:{"ops":[{"pat":"console.log($$$X)","out":"log($$$X)"}],"paths":["s.ts"]}'
 # debug tool (DAP) against a scripted mock adapter
@@ -782,6 +846,13 @@ mkdir -p "$T/sshhome/.ssh/conf.d" && printf 'Host cfgalias box *.corp !neg\n  Ho
 printf 'Host included\n' > "$T/sshhome/.ssh/conf.d/a.conf"
 check "ssh config hosts" $'- [box](ssh://box/) — `me@localhost` (test box)\n- [cfgalias](ssh://cfgalias/)\n- [included](ssh://included/)'  env HOME="$T/sshhome" PATH="$ROOT/tests/e2e/bin:$PATH" "$B" --model mock/mock-1 -p "read:ssh://"
 check "ssh read sel"   "2:remote two"       env PATH="$ROOT/tests/e2e/bin:$PATH" "$B" --model mock/mock-1 -p "read:ssh://box$T/remote.txt:2"
+# ssh.multiplexing: false passes no ControlMaster/ControlPath/ControlPersist (omp #17532)
+printf 'ssh:\n  multiplexing: false\n' > "$T/agent/config.yml"
+env FAKE_SSH_ARGV="$T/sshargv" PATH="$ROOT/tests/e2e/bin:$PATH" "$B" --model mock/mock-1 -p "read:ssh://box$T/remote.txt:2" </dev/null >/dev/null 2>&1
+rm -f "$T/agent/config.yml"
+check "ssh no multiplexing" "plain"  bash -c 'grep -q ControlMaster "$0" && echo multiplexed || echo plain' "$T/sshargv"
+env FAKE_SSH_ARGV="$T/sshargv2" PATH="$ROOT/tests/e2e/bin:$PATH" "$B" --model mock/mock-1 -p "read:ssh://box$T/remote.txt:2" </dev/null >/dev/null 2>&1
+check "ssh multiplexing" "ControlMaster=auto"  cat "$T/sshargv2"
 # a directory listing's script goes to the remote shell over stdin (fish/csh login shells, omp 34bcf8dde8)
 mkdir -p "$T/sshlsd/inner"
 check "ssh listing"    "inner/"  env PATH="$ROOT/tests/e2e/bin:$PATH" "$B" --model mock/mock-1 -p "read:ssh://box$T/sshlsd/"
@@ -820,12 +891,18 @@ rm -f "$T/agent/config.yml"
 check "rpc host tool"  "Tool said: host says hi"  python3 -I "$ROOT/tests/e2e/rpc_client.py" "$B"
 check "rpc navigate"   '"editorText": "second"'   python3 -I "$ROOT/tests/e2e/rpc_client.py" "$B"
 check "rpc host exclusive"  "host exclusive ok"  python3 -I "$ROOT/tests/e2e/host_exclusive_rpc.py" "$B"
+# one message's tool calls start together; each waits only on the earlier calls it depends on (omp f972b51d69)
+check "batch order"  $'read after bash: ok\nbash beside bash: parallel, one copied\nwrite after bash: c | ok'  python3 -I "$ROOT/tests/e2e/batch_order.py" "$B" "$T/req.jsonl"
 # branch summary on navigation (WP-8): omp's branch_summary entry at the new leaf and summarizer request
 check "branch summary entry" $'summary leaf True fromId parent True\nsummary "User explored another conversation branch, then returned here.\\nExploration summary:plain answer"\ndetails {"readFiles": [], "modifiedFiles": []} fromExtension False' python3 -I "$ROOT/tests/e2e/rpc_tree.py" "$B" "$T/req.jsonl"
 check "branch summary request" 'request "<conversation>\n\n\nAssistant: plain answer\n</conversation>\n\nYou MUST create a structured summary' python3 -I "$ROOT/tests/e2e/rpc_tree.py" "$B" "$T/req.jsonl"
 # plan mode without a review surface: `propose` auto-approves (ACP-without-elicitation semantics)
 check "plan propose"   'Tool said: Plan approved at local://retry-plan.md. Plan mode exited; proceed with the implementation.' python3 -I "$ROOT/tests/e2e/plan_rpc.py" "$B" --plan-mode
 check "plan propose dispatch" '"toolCommands": [{"args": {"title": "retry"}, "exitCode": 0, "inner": {"planExists": true, "planFilePath": "local://retry-plan.md", "title": "retry"}, "mode": "execute", "tier": "read", "tool": "propose"}]' python3 -I "$ROOT/tests/e2e/plan_rpc.py" "$B" --plan-mode
+# a `propose` waiting on the user's verdict holds bash auto-background and pauses the deadline (omp 5eaae4803a, 83922ad416)
+printf 'bash:\n  autoBackground:\n    thresholdMs: 1000\n' > "$T/agent/config.yml"
+check "acp propose wait" "propose wait ok"  python3 -I "$ROOT/tests/e2e/acp_propose_wait.py" "$B"
+rm -f "$T/agent/config.yml"
 # the plan mode rules ride as a hidden per-prompt developer message (`plan-mode-context`), never in the system prompt,
 # never persisted, and leave live history once plan mode ends (omp c228352c6e)
 : > "$T/req.jsonl"; python3 -I "$ROOT/tests/e2e/plan_rpc.py" "$B" --plan-mode >/dev/null 2>&1 </dev/null
@@ -874,11 +951,11 @@ check "detach on interrupt" $'deliver backgrounded=True\nrestore backgrounded=Tr
 # async jobs: background bash delivered as a follow-up (print mode waits for it with --wait-async: async.printWake);
 # wait with nothing running returns at once
 : > "$T/req.jsonl"
-check "async bash"     "[backgrounded as bg_1"  bash -c "'$B' --model mock/mock-1 --mode json --wait-async -p 'call:bash:{\"command\":\"sleep 1; echo bgdone\",\"async\":true}' | grep -o '.backgrounded as bg_1'"
-grep -q "Background job bg_1 (sleep 1; echo bgdone) has completed" "$T/req.jsonl" && echo "   ok  async delivered" || { echo "   FAIL async delivered"; fail=1; }
+check "async bash"     "[backgrounded as sleep"  bash -c "'$B' --model mock/mock-1 --mode json --wait-async -p 'call:bash:{\"command\":\"sleep 1; echo bgdone\",\"async\":true}' | grep -o '.backgrounded as sleep'"
+grep -q "Background job sleep (sleep 1; echo bgdone) has completed" "$T/req.jsonl" && echo "   ok  async delivered" || { echo "   FAIL async delivered"; fail=1; }
 # the start notice no longer echoes the command; the completion header names it on one line, middle elided past 400 chars
-check "async start plain" "[backgrounded as bg_1, killed at 300s total;" bash -c "'$B' --model mock/mock-1 --mode json -p 'call:bash:{\"command\":\"echo one; echo two\",\"async\":true}' | grep -o '.backgrounded as bg_1, killed at [0-9]*s total;'"
-check "async multi-line"  "async ok" bash -c "'$B' --model mock/mock-1 --wait-async -p 'call:bash:{\"command\":\"echo a\\necho b\",\"async\":true}' >/dev/null; grep -qF 'Background job bg_1 (echo a\\\\necho b) has completed' '$T/req.jsonl' && echo async ok"
+check "async start plain" "[backgrounded as echo-one, deadline 300s total;" bash -c "'$B' --model mock/mock-1 --mode json -p 'call:bash:{\"command\":\"echo one; echo two\",\"async\":true}' | grep -o '.backgrounded as echo-one, deadline [0-9]*s total;'"
+check "async multi-line"  "async ok" bash -c "'$B' --model mock/mock-1 --wait-async -p 'call:bash:{\"command\":\"echo a\\necho b\",\"async\":true}' >/dev/null; grep -qF 'Background job echo-a (echo a\\\\necho b) has completed' '$T/req.jsonl' && echo async ok"
 long_cmd=": $(printf 'x%.0s' $(seq 500))"
 check "async long cmd"    "async ok" bash -c "'$B' --model mock/mock-1 --wait-async -p 'call:bash:{\"command\":\"$long_cmd\",\"async\":true}' >/dev/null; python3 -I -c 'import sys;d=open(sys.argv[1],encoding=\"utf-8\").read();x=\"x\"*198;sys.exit(0 if \": \"+x+\"\\\\u2026\"+\"x\"*200+\") has completed\" in d or \": \"+x+\"…\"+\"x\"*200+\") has completed\" in d else 1)' '$T/req.jsonl' && echo async ok"
 check "wait nothing"   "Nothing to wait for"  "$B" --model mock/mock-1 -p 'call:wait:{}'
@@ -935,6 +1012,40 @@ for i in 1 2; do
 done
 rm -f "$T/agent/config.yml"
 rm -rf hang
+# a server whose directory holds a Python venv (.venv/pyvenv.cfg) starts with it activated (omp dafc3535bf)
+mkdir -p venvp/.venv && : > venvp/.venv/pyvenv.cfg && echo x > venvp/a.vv
+printf '#!/bin/sh\necho "$VIRTUAL_ENV|${PATH%%%%:*}" > "$VENV_OUT"\nexec "%s/tests/e2e/bin-lsp/rust-analyzer"\n' "$ROOT" > venvp/venv-lsp && chmod +x venvp/venv-lsp
+printf '{"vv":{"command":"%s/venvp/venv-lsp","fileTypes":[".vv"],"rootMarkers":["a.vv"]}}\n' "$PWD" > venvp/lsp.json
+printf 'lsp:\n  enabled: true\n' > "$T/agent/config.yml"
+(cd venvp && VENV_OUT="$PWD/venv.out" timeout 30 "$B" --model mock/mock-1 --no-session -p "$(tc lsp '{"action":"symbols","file":"a.vv"}')" </dev/null >/dev/null 2>&1)
+check "lsp venv"  "$PWD/venvp/.venv|$PWD/venvp/.venv/bin"  cat venvp/venv.out
+rm -f "$T/agent/config.yml"
+rm -rf venvp
+# a file outside the session cwd finds its root marker above it and gets its own project's server; no marker up to the
+# filesystem root names the missing marker (omp ece667e63c, 6f4dbf5fd2)
+mkdir -p extcwd extA/sub extB && : > extA/ext.mark && echo x > extA/sub/a.ext && echo x > extB/b.ext
+printf '#!/bin/sh\necho started >> "%s/ext.out"\nexec "%s/tests/e2e/bin-lsp/rust-analyzer"\n' "$PWD" "$ROOT" > extA/ext-lsp && chmod +x extA/ext-lsp
+printf '{"ext":{"command":"%s/extA/ext-lsp","fileTypes":[".ext"],"rootMarkers":["ext.mark"]}}\n' "$PWD" > extcwd/lsp.json
+printf 'lsp:\n  enabled: true\n' > "$T/agent/config.yml"
+check "lsp external project"  "Tool said: No symbols found"  bash -c 'cd extcwd && "$0" --model mock/mock-1 --no-session -p "$1"' "$B" "$(tc lsp '{"action":"symbols","file":"'"$PWD"'/extA/sub/a.ext"}')"
+check "lsp external started"  "started"  cat ext.out
+check "lsp external no marker"  "ext: no ext.mark in the file's directory or its parents"  bash -c 'cd extcwd && "$0" --model mock/mock-1 --no-session -p "$1"' "$B" "$(tc lsp '{"action":"symbols","file":"'"$PWD"'/extB/b.ext"}')"
+rm -f "$T/agent/config.yml"
+rm -rf extcwd extA extB ext.out
+# lsp.workspaceDiagnostics / lsp.projectConfig are operator-only: a user config turns them off, the project layer
+# cannot (omp 2847f53b50)
+printf 'lsp:\n  enabled: true\n  workspaceDiagnostics: false\n' > "$T/agent/config.yml"
+check "lsp workspace diag off" 'Tool said: Workspace diagnostics are disabled (lsp.workspaceDiagnostics). Pass a file path or glob instead of "*".'  "$B" --model mock/mock-1 -p "$(tc lsp '{"action":"diagnostics","file":"*"}')"
+mkdir -p lpc/.omc && echo x > lpc/a.pcx && : > lpc/pcx.mark
+printf '{"pcx":{"command":"%s/tests/e2e/bin-lsp/rust-analyzer","fileTypes":[".pcx"],"rootMarkers":["pcx.mark"]}}\n' "$ROOT" > lpc/lsp.json
+printf 'lsp:\n  workspaceDiagnostics: false\n' > lpc/.omc/config.yml
+printf 'lsp:\n  enabled: true\n  projectConfig: false\n' > "$T/agent/config.yml"
+check "lsp project config off" 'No language server handles .pcx files'  bash -c 'cd lpc && "$0" --model mock/mock-1 -p "$1"' "$B" "$(tc lsp '{"action":"diagnostics","file":"a.pcx"}')"
+printf 'lsp:\n  enabled: true\n' > "$T/agent/config.yml"
+check "lsp project config on" 'served'  bash -c 'cd lpc && "$0" --model mock/mock-1 -p "$1" | grep -q "No language server" && echo unserved || echo served' "$B" "$(tc lsp '{"action":"diagnostics","file":"a.pcx"}')"
+check "lsp project layer ignored" 'allowed'  bash -c 'cd lpc && "$0" --model mock/mock-1 -p "$1" | grep -q "Workspace diagnostics are disabled" && echo refused || echo allowed' "$B" "$(tc lsp '{"action":"diagnostics","file":"*","timeout":5}')"
+rm -f "$T/agent/config.yml"
+rm -rf lpc
 # automatic session title (interactive only, like omp's autoTitle): fork side request returns a card title
 : > "$T/req.jsonl"
 check "print no title"  "0"  bash -c "env -u OMC_NO_TITLE '$B' --model mock/mock-1 -p 'bash:echo untitled' >/dev/null; grep -c '<title-request>' '$T/req.jsonl'"
@@ -1409,6 +1520,17 @@ check "gh repo_view"     "Default branch: main"  "${GENV[@]}" "$B" --model mock/
 check "gh search"        "Labels: bug, p1"       "${GENV[@]}" "$B" --model mock/mock-1 --no-session -p "$(tc github '{"op":"search_issues","query":"crash","repo":"acme/widgets"}')"
 check "gh run_watch"     "All jobs passed."      "${GENV[@]}" "$B" --model mock/mock-1 --no-session -p "$(tc github '{"op":"run_watch","run":"1001","repo":"acme/widgets"}')"
 check "gh bad op"        "op must be github operation (was \"nope\")"  "${GENV[@]}" "$B" --model mock/mock-1 --no-session -p "$(tc github '{"op":"nope"}')"
+# file_read lists directories and slices line ranges; search_code cites the matched line and explains OR/quotes; pr_update
+# edits, then marks ready, in one call (omp 238dc71e77 and follow-ups)
+check "gh file_read range"  $'Tool said: 2|\n3|Hello\twidgets.\n\n[Showing lines 2-3 of 3]'  "${GENV[@]}" "$B" --model mock/mock-1 --no-session -p "$(tc github '{"op":"file_read","repo":"acme/widgets","path":"README.md:2-"}')"
+check "gh file_read tail"  $'Tool said: 3|Hello\twidgets.\n\n[Showing lines 3-3 of 3]'  "${GENV[@]}" "$B" --model mock/mock-1 --no-session -p "$(tc github '{"op":"file_read","repo":"acme/widgets","path":"README.md:-1"}')"
+check "gh file_read dir"  $'Tool said: # Directory / in acme/widgets\n\nEntries: 3\n\n- [dir] src/\n- [file] README.md\n- [submodule] vendor'  "${GENV[@]}" "$B" --model mock/mock-1 --no-session -p "$(tc github '{"op":"file_read","repo":"acme/widgets"}')"
+check "gh file_read dir range"  "Line range is not supported for directory 'src'."  "${GENV[@]}" "$B" --model mock/mock-1 --no-session -p "$(tc github '{"op":"file_read","repo":"acme/widgets","path":"src/:1-2"}')"
+check "gh search_code match"  "  Match: return 1;"  "${GENV[@]}" "$B" --model mock/mock-1 --no-session -p "$(tc github '{"op":"search_code","query":"frob","repo":"acme/widgets"}')"
+check "gh search_code OR"  "Note: GitHub REST /search/code treats OR as a literal word (run separate queries) and requires double quotes for phrases."  "${GENV[@]}" "$B" --model mock/mock-1 --no-session -p "$(tc github '{"op":"search_code","query":"nothing OR other","repo":"acme/widgets"}')"
+check "gh pr_update"  $'Tool said: # Updated Pull Request #12: Add frobnicator\n\nURL: https://github.com/acme/widgets/pull/12'  "${GENV[@]}" "$B" --model mock/mock-1 --no-session -p "$(tc github '{"op":"pr_update","repo":"acme/widgets","pr":"12","title":"Renamed","draft":false}')"
+check "gh pr_update partial"  "GraphQL: Could not resolve to a PullRequest with the number of 99. (repository.pullRequest)"  "${GENV[@]}" "$B" --model mock/mock-1 --no-session -p "$(tc github '{"op":"pr_update","repo":"acme/widgets","pr":"99","state":"closed"}')"
+check "gh pr_update empty"  "pr_update requires at least one field to update"  "${GENV[@]}" "$B" --model mock/mock-1 --no-session -p "$(tc github '{"op":"pr_update","repo":"acme/widgets","pr":"12","body":"  "}')"
 check "pr:// view"       "Review Comments (2)"   "${GENV[@]}" "$B" --model mock/mock-1 --no-session -p "read:pr://acme/widgets/12"
 check "pr:// diff list"  "3. new.txt  +0 -0  [renamed]  (renamed from old.txt)"  "${GENV[@]}" "$B" --model mock/mock-1 --no-session -p "read:pr://acme/widgets/12/diff"
 check "issue:// list"    "# Issues in acme/widgets (open, up to 30)"  "${GENV[@]}" "$B" --model mock/mock-1 --no-session -p "read:issue://acme/widgets"
@@ -1570,6 +1692,10 @@ check "conflict:// unknown"  "Conflict #1 not found: it was resolved"  "$B" --mo
 printf '\xef\xbb\xbfa\n<<<<<<< ours\n=======\nx\n>>>>>>> theirs\nb\n' > cfe.txt
 "$B" --model mock/mock-1 --no-session -p 'seq:[["read",{"path":"cfe.txt"}],["write",{"path":"conflict://1","content":"@ours"}]]' >/dev/null 2>&1 </dev/null
 check "conflict:// empty side"  $'\xef\xbb\xbfa\nb'  cat cfe.txt
+# a resolution that leaves the file unchanged (it repeats the marker block) fails instead of reporting a resolve
+# (omp 68f3bc6733)
+printf 'a\n<<<<<<< ours\ny\n=======\nx\n>>>>>>> theirs\nb\n' > cfn.txt
+check "conflict:// no-op"  'Conflict #1 was not resolved: the content reproduces the marker block'  "$B" --model mock/mock-1 --no-session -p 'seq:[["read",{"path":"cfn.txt"}],["write",{"path":"conflict://1","content":"<<<<<<< ours\ny\n=======\nx\n>>>>>>> theirs"}]]'
 # turn-lifecycle signals (WP-11): terminal title + run state, OSC 7501, completion / error notifications, under a pty
 if script --version 2>/dev/null | grep -q util-linux; then
     tui_signals() { # out-file prompt env...

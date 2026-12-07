@@ -110,13 +110,30 @@ agent_end(messages added in this run)
 
 ### Tool execution
 
-The tool calls of one assistant message run in order, grouped like this:
+The tool calls of one assistant message all start at once, each in its own thread (omp f972b51d69). A call whose
+result depends on an earlier call's effect waits for it (`tool_ctx_wait_earlier`, omp `ctx.toolCall.earlierSettled`).
+Each call has an effect (`tool_effect_t`): the tool's declared `effect`, else its approval tier asked with the call's
+arguments (the `tool_effect` hook), else `exec`; an unknown tool counts as `read`. The rule (`tool_effect_waits_for`,
+omp `effectWaitsFor`): a write follows everything before it and everything after it follows a write; a read follows
+earlier commands (`exec`). Built-in tools apply it themselves (`tools/earlier.c`):
 
-- **Exclusive** tools (`agent_tool_t.exclusive`) run alone: `bash`, `write`, `edit`, `ask`,
-  `eval`, `ast_edit`, `debug`, `goal`, `checkpoint`, `rewind`.
-- **Shared** tools in a consecutive run (read, grep, glob, find, lsp, web_search, task, MCP tools,
-  ...) run in parallel threads, at most 8 at a time, and are joined before the next group. Results
-  are appended in call order, whatever the completion order.
+- `read`, `edit`, `write` name the files a call touches (`touched_files`, the approval cache keys) and wait only for
+  earlier calls on the same files (members of one archive share its key; a `;` list or a `conflict://` target is
+  unknown and overlaps everything); a single web URL read waits for nothing.
+- `grep`, `glob`, `find`, `ast_grep`, `lsp` wait for earlier writes and commands; `ast_edit` for every earlier call
+  (the write rule); `bash`/`powershell` for earlier writes (a `pty` call for every earlier call), so commands run
+  side by side: a call that overlaps another on the session shell runs in a copy of
+  it (`[shell busy; state not kept]`); `eval` for earlier cells and writes.
+- `todo`, `ask`, `debug`, `wait` wait for every earlier call; `ask`, `todo` and `web_search` touch no file, and
+  `wait` counts as a write so later reads of `proc://`/`agent://` see what it waited for.
+- `goal`, `checkpoint`, `rewind` and RPC host tools with `exclusive: true` keep omc's `exclusive` flag: they wait for
+  every earlier call and count as writes (omc-only, for the session state they change).
+
+An interrupt already pending when the batch starts skips its interruptible calls; a call the run's abort reaches
+before it starts returns `Tool execution was aborted`. A call's `tool_execution_end` and the result messages it
+releases go out together: a `toolResult` message joins the history once it and every call before it finished, so
+results keep call order whatever the completion order. omc has no LSP writethrough batch, so the batch's last
+`edit`/`write` does not wait for the others (omp's `fileWriteOrder` flush rule).
 
 Each call goes through: intent extraction → `before_tool` hook (may block with a reason) → JSON
 Schema validation (`schema_validate_args`, `agent/validate.c`: a port of omp's
@@ -595,7 +612,7 @@ are recognized but not evaluated.
 ## Goal mode (`coding/goal.c`)
 
 This ports `goals/*`: one persistent objective per session, with `active`, `paused`,
-`budget-limited`, `complete` and `dropped` states. It provides the `goal` tool (exclusive), hidden
+`budget-limited`, `complete` and `dropped` states. It provides the `goal` tool (`exclusive`), hidden
 goal and todo context per prompt, token/time budget accounting with a budget-limit steer, and
 automatic continuation turns after a run (stopping when there is no progress). Interrupts pause the
 goal. State persists as `mode_change` entries and is restored on resume. Entry points: `/goal`,
@@ -731,7 +748,7 @@ These are off by default (`checkpoint.enabled`) and limited to top-level session
 records the boundary (message count and session entry). `rewind` with a report cuts the live context
 back to that boundary at the end of the turn, branches the session to the checkpoint entry, and
 appends the report (`rewind-report.md`). The exploration in between is replaced by its summary. Both
-tools are exclusive and mountable as bash tool commands.
+tools are `exclusive` and mountable as bash tool commands.
 
 ## Subagents and background jobs
 

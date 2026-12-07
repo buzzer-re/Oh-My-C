@@ -444,10 +444,11 @@ static void nb_stringify(sb_t *b, const json_t *v, int depth) {
 }
 
 static json_t *nb_cell(const json_t *orig_cells, size_t norig, bool *used, const char *type, long idx,
-                       const strvec_t *src_lines) {
+                       const strvec_t *src_lines, bool *created) {
     char *src = strvec_join(src_lines, "\n");
     json_t *cell;
-    if (idx >= 0 && (size_t)idx < norig && !used[idx]) {
+    *created = !(idx >= 0 && (size_t)idx < norig && !used[idx]);
+    if (!*created) {
         used[idx] = true;
         cell = json_clone(json_at(orig_cells, (size_t)idx));
         json_set_str(cell, "cell_type", type);
@@ -496,12 +497,17 @@ static char *nb_serialize(const char *original, const char *text, const char *di
     char *ctype = NULL;
     long cidx = -1;
     strvec_t src = {0};
+    VEC(bool) fresh = {0}; /* per cell of `next`: created, not an original cell kept */
     bool ok = true;
     for (size_t i = 0; i < lines.n; i++) {
         char *t = NULL;
         long idx = -1;
         if (nb_marker(lines.v[i], 2, true, &t, &idx)) {
-            if (ctype) json_push(next, nb_cell(orig, norig, used, ctype, cidx, &src));
+            if (ctype) {
+                bool created;
+                json_push(next, nb_cell(orig, norig, used, ctype, cidx, &src, &created));
+                vec_push(&fresh, created);
+            }
             free(ctype);
             strvec_free(&src);
             ctype = t;
@@ -519,7 +525,40 @@ static char *nb_serialize(const char *original, const char *text, const char *di
         if (nb_marker(lines.v[i], 3, false, NULL, NULL)) strvec_push_own(&src, xasprintf("# %s", lines.v[i] + 3));
         else strvec_push(&src, lines.v[i]);
     }
-    if (ok && ctype) json_push(next, nb_cell(orig, norig, used, ctype, cidx, &src));
+    if (ok && ctype) {
+        bool created;
+        json_push(next, nb_cell(orig, norig, used, ctype, cidx, &src, &created));
+        vec_push(&fresh, created);
+    }
+    /* nbformat 4.5+ cells need an ID: a created cell gets a fresh UUID (simple form) no original cell holds, even after
+     * an unrelated cell was deleted in an earlier save; existing IDs and older formats stay as they are */
+    const json_t *fmt = json_get(nb, "nbformat"), *minor = json_get(nb, "nbformat_minor");
+    if (ok && json_is_num(fmt) && fmt->u.num.d == 4 && json_is_num(minor) && minor->u.num.d >= 5) {
+        strvec_t taken = {0};
+        const json_t *c;
+        json_arr_foreach(orig, k, c) {
+            const char *id = json_get_str(c, "id");
+            if (id) {
+                char *simple = str_replace(id, "-", "");
+                strvec_push_own(&taken, simple);
+            }
+        }
+        json_t *nc;
+        json_arr_foreach(next, k, nc) {
+            if (!fresh.v[k] || json_get(nc, "id")) continue;
+            char *id = NULL;
+            do {
+                free(id);
+                char *u = uuid_v4();
+                id = str_replace(u, "-", "");
+                free(u);
+            } while (strvec_contains(&taken, id));
+            strvec_push(&taken, id);
+            json_set(nc, "id", json_str_own(id));
+        }
+        strvec_free(&taken);
+    }
+    vec_free(&fresh);
     char *out = NULL;
     if (ok) {
         json_set(nb, "cells", next);
@@ -967,7 +1006,9 @@ static char *normalize_diff(const char *diff) {
     return r;
 }
 
-static char *normalize_create_content(const char *content) {
+static char *normalize_create_content(const char *raw) {
+    /* authored text reaching any engine is LF-normalized: a `\r\n`-framed create body writes no carriage returns */
+    char *content = fz_normalize_to_lf(raw);
     strvec_t lines = fz_split(content);
     bool any = false, all = true;
     for (size_t i = 0; i < lines.n; i++) {
@@ -989,6 +1030,7 @@ static char *normalize_create_content(const char *content) {
     } else {
         r = xstrdup(content);
     }
+    free(content);
     strvec_free(&lines);
     return r;
 }
@@ -1373,13 +1415,18 @@ static size_t count_multi_file_markers(const char *diff) {
     return r;
 }
 
-static bool parse_hunks(const char *diff, bool recover, hunks_t *out, perr_t *e) {
+static bool parse_hunks(const char *raw_diff, bool recover, hunks_t *out, perr_t *e) {
     memset(out, 0, sizeof(*out));
+    /* a `\r\n` diff would keep a `\r` on every row: an old line never matches and the `\r` lands in the file */
+    char *diff = fz_normalize_to_lf(raw_diff);
     size_t mf = count_multi_file_markers(diff);
-    if (mf > 1)
+    if (mf > 1) {
+        free(diff);
         return FAIL(e, K_APPLY, "Diff contains %zu file markers. Single-file patches cannot contain multi-file markers.",
                     mf);
+    }
     char *norm = normalize_diff(diff);
+    free(diff);
     strvec_t lines = fz_split(norm);
     free(norm);
     size_t i = 0;
@@ -2924,9 +2971,12 @@ static void apentries_free(apentries_t *v) {
     vec_free(v);
 }
 
-static bool parse_apply_patch(const char *text, apentries_t *out, perr_t *e) {
+static bool parse_apply_patch(const char *raw, apentries_t *out, perr_t *e) {
     memset(out, 0, sizeof(*out));
+    /* `\r\n` rows would keep a `\r` in a path (`*** Move to: dest\r`) or in every added line */
+    char *text = fz_normalize_to_lf(raw);
     char *t = fz_trim(text);
+    free(text);
     strvec_t all = fz_split(t);
     free(t);
     size_t lo = 0, hi = all.n;

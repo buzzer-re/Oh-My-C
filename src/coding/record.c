@@ -172,6 +172,14 @@ static const struct {
 #undef B
 #undef E
 
+/* the first 12 BUILTIN rows are omp's CREDENTIAL_PATTERNS (secrets/patterns.ts), in order */
+bool record_credential_pattern(size_t i, const char **src, int *flags) {
+    if (i >= 12) return false;
+    *src = BUILTIN[i].src;
+    *flags = BUILTIN[i].flags;
+    return true;
+}
+
 static void add_plain(strvec_t *v, const char *s) {
     if (s && strlen(s) >= MIN_PLAIN && !strvec_contains(v, s)) strvec_push(v, s);
 }

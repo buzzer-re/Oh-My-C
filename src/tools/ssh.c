@@ -2,6 +2,7 @@
  * (shared ControlMaster connection), host aliases from ssh.json files, byte-exact remote writes. */
 #include "tools.h"
 
+#include "config/settings.h"
 #include "core/fs.h"
 #include "core/proc.h"
 #include "net/http.h"
@@ -549,7 +550,8 @@ static const char *control_dir(void) {
 static char **build_argv(const target_t *t, const char *remote, bool allow_stdin, strvec_t *keep) {
     strvec_push(keep, "ssh");
     if (!allow_stdin) strvec_push(keep, "-n");
-    const char *cd = control_dir();
+    /* `ssh.multiplexing: false` passes no ControlMaster/ControlPath/ControlPersist (omp #17532) */
+    const char *cd = settings_bool("ssh.multiplexing", true) ? control_dir() : "";
     if (*cd) {
         strvec_push(keep, "-o");
         strvec_push(keep, "ControlMaster=auto");

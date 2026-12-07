@@ -503,6 +503,11 @@ static bool try_delim_split(tool_env_t *env, const char *entry, int mode, int re
             else free(p);
         }
         ok = parts.n > 0 && !(parts.n < 2 && raw.n == parts.n);
+        /* a bare glob part always "resolves" (its base is the cwd), so a spaced name (`notes/ *deep research*.md` without the space after the slash)
+         * would split into globs that match nothing (omp #12179): a bare glob part splits off only when it opens with a
+         * glob token (`*.ts *.md`) (omp a4029b20d9) */
+        for (size_t i = 0; ok && (mode == DL_WS || mode == DL_MIXED) && i < parts.n; i++)
+            if (has_glob_chars(parts.v[i]) && !strpbrk(parts.v[i], "/\\") && !strchr("*?[{", parts.v[i][0])) ok = false;
         if (ok && req) {
             size_t good = 0;
             for (size_t i = 0; i < parts.n; i++) good += part_resolves(env, parts.v[i], find_mode);
@@ -746,6 +751,7 @@ static int grep_fail(tool_result_t *out, char *msg) {
 }
 
 static int grep_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args, tool_result_t *out) {
+    if (!tools_wait_observed(ctx, TOOL_EFFECT_READ)) return 0;
     tool_env_t *env = self->ud;
     UNUSED(ctx);
     const char *pattern = json_get_str(args, "pattern");
@@ -1620,6 +1626,7 @@ static bool glob_walk_cb(const walk_entry_t *e, void *ud) {
 }
 
 static int glob_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args, tool_result_t *out) {
+    if (!tools_wait_observed(ctx, TOOL_EFFECT_READ)) return 0;
     tool_env_t *env = self->ud;
     UNUSED(ctx);
     /* unknown keys reach execute (lenient validation) so a misplaced `pattern` is refused, not dropped unread */

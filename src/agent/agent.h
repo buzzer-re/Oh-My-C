@@ -27,6 +27,21 @@ void tool_result_error(tool_result_t *r, const char *fmt, ...) PRINTF_LIKE(2, 3)
 void tool_result_free(tool_result_t *r);
 char *tool_result_joined_text(const tool_result_t *r);
 
+/* What a tool call does, as later calls of its batch see it (omp ToolEffect, tool-effects.ts): `read` observes files,
+ * `write` changes them, `exec` runs opaque code that may do either. The same levels as approval tiers. */
+typedef enum { TOOL_EFFECT_UNSET = 0, TOOL_EFFECT_READ, TOOL_EFFECT_WRITE, TOOL_EFFECT_EXEC } tool_effect_t;
+/* effectWaitsFor: whether a call doing `later` waits for an earlier call of its batch doing `earlier` */
+bool tool_effect_waits_for(tool_effect_t later, tool_effect_t earlier);
+
+/* An earlier call of the same batch, as tool_ctx_wait_earlier offers it (omp EarlierToolCall) */
+typedef struct {
+    const char *id, *name;
+    agent_tool_t *tool;   /* NULL for an unknown tool, which runs nothing */
+    const json_t *args;   /* its arguments as the call carried them */
+    tool_effect_t effect; /* its tool's effect, else its approval tier asked with its arguments, else exec */
+} tool_earlier_t;
+typedef bool (*tool_earlier_match_fn)(const tool_earlier_t *call, void *ud);
+
 typedef struct tool_ctx {
     agent_t *agent;
     const char *tool_call_id;
@@ -38,14 +53,31 @@ typedef struct tool_ctx {
     const char *intent; /* the call's `i` intent as the model wrote it (trimmed; may be NULL) */
     /* a program (eval's tool bridge) parses the result: `:raw` reads come back whole (omp context.programmatic) */
     bool programmatic;
+    /* the batch this call runs in (agent.c; NULL outside a batch) and its place there */
+    struct tool_batch *batch;
+    size_t batch_index;
 } tool_ctx_t;
+
+/* ctx.toolCall.earlierSettled: blocks until every earlier call of this call's batch that `match` accepts has
+ * finished. The calls of one assistant message start together, so a tool whose result depends on an earlier call's
+ * effect (a read after a shell command) waits here. Returns false when the run aborts first; true at once outside a
+ * batch or when nothing earlier matches. */
+bool tool_ctx_wait_earlier(tool_ctx_t *ctx, tool_earlier_match_fn match, void *ud);
 
 struct agent_tool {
     char *name;
     char *label;
     char *description;
     json_t *parameters; /* JSON schema object (owned) */
-    bool exclusive;     /* runs alone when several calls arrive in one turn */
+    /* omp AgentTool.effect: what a call does as later calls of its batch see it (TOOL_EFFECT_UNSET: the host's
+     * tool_effect hook, its approval tier, else exec) */
+    tool_effect_t effect;
+    /* omc-only (RPC host tools' `exclusive`): the call waits for every earlier call of its batch and counts as a
+     * write, so every later call waits for it */
+    bool exclusive;
+    /* omp FileTouchingTool.touchedFiles: the files a call touches, keyed like approval grants, into `out` ([] when it
+     * touches none); false when they are unknown. NULL: not a file-touching tool. */
+    bool (*touched_files)(agent_tool_t *self, const json_t *args, strvec_t *out);
     /* omp `interruptible`: a pure wait that queued steering / a peer interrupt cuts short in either interruptMode;
      * a not-yet-started one is skipped unless `handles_tool_interrupt` (it then runs and drains the wake itself).
      * Every other tool always runs once emitted (agent-loop.ts runTool, #10439). */
@@ -177,6 +209,9 @@ typedef struct {
     /* The loop parked at the process pause gate (paused) or resumed from it (omp Agent.onPauseChange). Called on the
      * loop's thread without agent locks held. */
     void (*pause_change)(void *ud, agent_t *a, bool paused);
+    /* resolveToolEffect's fallback for a tool that declares no effect: its approval tier asked with the call's
+     * arguments (TOOL_EFFECT_UNSET: exec). Called on the loop's thread before the batch starts. */
+    tool_effect_t (*tool_effect)(void *ud, agent_t *a, agent_tool_t *tool, const json_t *args);
     void *ud;
 } agent_hooks_t;
 

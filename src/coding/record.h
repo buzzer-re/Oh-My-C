@@ -29,6 +29,8 @@ record_redactor_t *record_redactor_load(const char *cwd, const json_t *extra);
 /* a redactor over explicit plain secrets only plus the builtin patterns (tests) */
 record_redactor_t *record_redactor_new(const char *const *plain, size_t n);
 void record_redactor_free(record_redactor_t *r);
+/* omp CREDENTIAL_PATTERNS #i (regex source and RX_* flags); false past the last */
+bool record_credential_pattern(size_t i, const char **src, int *flags);
 /* redactRow: the row unchanged, or its plain text with each sensitive span replaced by "••••••" (owned) */
 char *record_redact_row(record_redactor_t *r, const char *row);
 

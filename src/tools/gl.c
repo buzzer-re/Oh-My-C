@@ -331,18 +331,29 @@ static bool env_host_url(const char *name, glurl_t *u) {
     return ok;
 }
 
+/* gitlabHostFromEnv: the first of GITLAB_HOST / GITLAB_URI / GITLAB_URL / GL_HOST that parses to a valid host without
+ * userinfo (owned) or NULL */
+static char *gl_host_from_env(void) {
+    for (size_t i = 0; i < ARRAY_LEN(DEFAULT_HOST_ENV_VARS); i++) {
+        glurl_t u;
+        if (!env_host_url(DEFAULT_HOST_ENV_VARS[i], &u)) continue;
+        char *h = !u.creds && gl_host_ok(u.host) ? xstrdup(u.host) : NULL;
+        glurl_free(&u);
+        if (h) return h;
+    }
+    return NULL;
+}
+
 bool gl_host_trusted(const char *host, const char *cwd, char **err) {
     bool any = false;
     for (size_t i = 0; i < ARRAY_LEN(GITLAB_TOKEN_ENV_VARS); i++) any |= getenv(GITLAB_TOKEN_ENV_VARS[i]) && *getenv(GITLAB_TOKEN_ENV_VARS[i]);
     if (!any) return true;
     strvec_t t = {0};
     strvec_push(&t, "gitlab.com");
-    for (size_t i = 0; i < ARRAY_LEN(DEFAULT_HOST_ENV_VARS); i++) {
-        glurl_t u;
-        if (!env_host_url(DEFAULT_HOST_ENV_VARS[i], &u)) continue;
-        if (*u.host && !strvec_contains(&t, u.host)) strvec_push(&t, u.host);
-        glurl_free(&u);
-    }
+    /* the configured default host, validated like any other (omp 0c12a9bf06) */
+    char *envh = gl_host_from_env();
+    if (envh && !strvec_contains(&t, envh)) strvec_push(&t, envh);
+    free(envh);
     bool ok = strvec_contains(&t, host);
     if (!ok) {
         char *cp = glab_config_path();
@@ -385,16 +396,8 @@ bool gl_host_trusted(const char *host, const char *cwd, char **err) {
 }
 
 char *gl_default_host(const char *cwd) {
-    for (size_t i = 0; i < ARRAY_LEN(DEFAULT_HOST_ENV_VARS); i++) {
-        glurl_t u;
-        if (!env_host_url(DEFAULT_HOST_ENV_VARS[i], &u)) continue;
-        if (!u.creds && gl_host_ok(u.host)) {
-            char *h = xstrdup(u.host);
-            glurl_free(&u);
-            return h;
-        }
-        glurl_free(&u);
-    }
+    char *envh = gl_host_from_env();
+    if (envh) return envh;
     char *e = NULL;
     char *own = gl_default_project(cwd, &e);
     free(e);

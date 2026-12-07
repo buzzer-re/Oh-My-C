@@ -1215,7 +1215,8 @@ bool fz_replace_text(const char *content, const char *old_text, const char *new_
                 fz_outcome_free(&o);
                 break;
             }
-            repl_t rp = {m->start_index, MIN(m->start_index + MAX(strlen(m->actual_text), (size_t)1), clen), adj};
+            /* an empty window spans one synthetic byte, so the next search excludes it (even at EOF) */
+            repl_t rp = {m->start_index, m->start_index + MAX(strlen(m->actual_text), (size_t)1), adj};
             vec_push(&reps, rp);
             fz_outcome_free(&o);
         }
@@ -1228,7 +1229,7 @@ bool fz_replace_text(const char *content, const char *old_text, const char *new_
             si = reps.v[i].end;
             free(reps.v[i].text);
         }
-        sb_append(&b, nc + si);
+        sb_append(&b, nc + MIN(si, clen)); /* like JS substring: the synthetic EOF byte clamps only when copying */
         *out = sb_detach(&b);
         *count = reps.n;
         vec_free(&reps);

@@ -4,6 +4,7 @@
 #include "services.h"
 
 #include "approval.h"
+#include "qaredact.h"
 #include "config/settings.h"
 #include "core/compat_sys.h"
 #include "core/fs.h"
@@ -499,7 +500,20 @@ static int report_issue_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_
             free(err);
             return 0;
         }
-        record_issue(ctx, tool, report);
+        /* normalizeGrievance: identifiers and the user's identity redacted; an over-long `tool` (prose put on line 1)
+         * is cut to 128 bytes, its whole line kept at the head of the report */
+        char *rt = autoqa_redact(tool), *rr = autoqa_redact(report);
+        if (strlen(rt) > 128) {
+            size_t n = 128;
+            while (n > 0 && ((unsigned char)rt[n] & 0xC0) == 0x80) n--;
+            char *joined = xasprintf("%s\n%s", rt, rr);
+            free(rr);
+            rr = joined;
+            rt[n] = 0;
+        }
+        record_issue(ctx, rt, rr);
+        free(rt);
+        free(rr);
         free(tool);
         free(report);
     }
@@ -965,6 +979,7 @@ struct toolcmd_run {
     void (*on_change)(void *ud);
     void *on_change_ud;
     int change_calls; /* on_change calls in flight (detach waits them out: their ud dies with the bash call) */
+    volatile int verdict_waits; /* dispatches waiting on the user's verdict (toolcmd_run_verdict_waits) */
     pthread_cond_t change_done;
     pthread_mutex_t mu;
 };
@@ -988,6 +1003,8 @@ static void run_unref(toolcmd_run_t *r) {
     pthread_mutex_destroy(&r->mu);
     free(r);
 }
+
+const volatile int *toolcmd_run_verdict_waits(toolcmd_run_t *r) { return r ? &r->verdict_waits : NULL; }
 
 void toolcmd_run_ref(toolcmd_run_t *r) {
     if (!r) return;
@@ -1370,12 +1387,11 @@ static void dispatch_call(void *ud, json_t *args, toolcli_result_t *res) {
     approval_tool_decision(&ac, &dec);
     const char *tier = approval_tier_name(dec.tier);
     d->dispatch = dispatch_obj(t->name, "execute", 1);
-    /* PR creation renders only its operation and repository */
-    if (str_eq(t->name, "github") && str_eq(json_get_str(validated, "op"), "pr_create")) {
-        json_t *ra = json_obj();
-        json_set_str(ra, "op", "pr_create");
-        json_t *repo = json_get(validated, "repo");
-        if (repo) json_set(ra, "repo", json_clone(repo));
+    /* PR creation/update records every argument but the body: multi-KB markdown stays only in the execution input */
+    const char *gop = str_eq(t->name, "github") ? json_get_str(validated, "op") : NULL;
+    if (str_eq(gop, "pr_create") || str_eq(gop, "pr_update")) {
+        json_t *ra = json_clone(validated);
+        json_del(ra, "body");
         json_set(d->dispatch, "args", ra);
     } else {
         json_set(d->dispatch, "args", json_clone(validated));
@@ -1403,8 +1419,15 @@ static void dispatch_call(void *ud, json_t *args, toolcli_result_t *res) {
                               .tool_name = t->name,
                               .cancel = r->cancel,
                               .update = dispatch_progress,
-                              .app = r->app};
+                              .app = r->app,
+                              /* stdout feeds pipes and redirects: a program reads it (omp 54b46c28f9) */
+                              .programmatic = true};
+        /* `propose` waits on the user's verdict (omp awaitingVerdict): the bash run's deadline and its foreground wait
+         * hold until it returns */
+        bool verdict = str_eq(t->name, "propose");
+        if (verdict) __atomic_add_fetch(&r->verdict_waits, 1, __ATOMIC_SEQ_CST);
         t->execute(t, &d->ctx, validated, &out);
+        if (verdict) __atomic_sub_fetch(&r->verdict_waits, 1, __ATOMIC_SEQ_CST);
         if (!out.content) out.content = json_arr();
         json_set_int(d->dispatch, "exitCode", out.is_error ? 1 : 0);
         if (out.details) json_set(d->dispatch, "inner", json_clone(out.details));

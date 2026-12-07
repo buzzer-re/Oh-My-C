@@ -1028,15 +1028,33 @@ static void resolve_one(tool_env_t *env, conflict_history_t *h, centry_t *e, con
     char *spliced = orig ? splice(after_bom(orig), e, &exp, &echo, &err) : NULL;
     char *next = spliced && bom ? xasprintf("\xEF\xBB\xBF%s", spliced) : spliced;
     if (next != spliced) free(spliced);
-    free(orig);
     strvec_free(&exp.lines);
     if (!next) {
+        free(orig);
         tool_result_error(out, "%s", err ? err : "cannot read file");
         free(err);
         return;
     }
-    if (!write_file(e->abs, next)) {
+    /* commitResolution: a success report always means the bytes changed */
+    const char *failure = NULL;
+    if (!strcmp(next, orig)) {
+        failure = "the content reproduces the marker block, so the file would be left unchanged. Write the resolved text "
+                  "(or a token like @ours) without the conflict markers.";
+    } else if (!write_file(e->abs, next)) {
+        free(orig);
         tool_result_error(out, "Cannot write '%s'", e->display);
+        free(next);
+        return;
+    } else {
+        char *back = fs_read(e->abs, NULL);
+        if (!back || strcmp(back, next) != 0)
+            failure = "the file on disk does not hold the resolution after the write; another write replaced it. Re-read "
+                      "the file to re-register its conflicts.";
+        free(back);
+    }
+    free(orig);
+    if (failure) {
+        tool_result_error(out, "Conflict #%d was not resolved: %s", e->id, failure);
         free(next);
         return;
     }
@@ -1309,6 +1327,13 @@ static void resolve_all(tool_env_t *env, conflict_history_t *h, const char *clea
                 failure = e2;
                 break;
             }
+            if (!strcmp(next, text)) {
+                free(next);
+                failure = xasprintf("conflict #%d: the content reproduces its marker block, so the file would be left "
+                                    "unchanged",
+                                    fe.v[i]->id);
+                break;
+            }
             free(text);
             text = next;
         }
@@ -1334,6 +1359,20 @@ static void resolve_all(tool_env_t *env, conflict_history_t *h, const char *clea
             free(text);
             vec_free(&fe);
             continue;
+        }
+        {
+            char *back = fs_read(files.v[f], NULL);
+            bool held = back && !strcmp(after_bom(back), text);
+            free(back);
+            if (!held) {
+                sb_appendf(&bad, "\n  %s: %zu %s (the file on disk does not hold the resolution after the write; another "
+                                 "write replaced it. Re-read the file to re-register its conflicts.)",
+                           disp, cnt, cnt == 1 ? "conflict" : "conflicts");
+                bad_files++;
+                free(text);
+                vec_free(&fe);
+                continue;
+            }
         }
         echo_total += echo;
         char *display = xstrdup(disp), *abs = xstrdup(files.v[f]);

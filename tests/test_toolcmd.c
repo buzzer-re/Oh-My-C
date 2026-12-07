@@ -4,6 +4,8 @@
 #include "core/json.h"
 #include "tools/toolcmd.h"
 #include "tools/leftover.h"
+#include "tools/jobid.h"
+#include "tools/jobs.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -269,6 +271,65 @@ int main(void) {
     CHECK(!toolcmd_call_name("eval", args));
     json_free(args);
     strvec_free(&names);
+
+    /* job ids: 1-2 token slugs of the command (omp async-job-id.test.ts) */
+    static const char *const SLUGS[][2] = {
+        {"cargo build --release", "cargo-build"},
+        {"cargo nextest run", "cargo-nextest"},
+        {"cargo +nightly clippy --workspace", "cargo-clippy"},
+        {"bun test packages/coding-agent/test/foo.test.ts", "bun-test"},
+        {"bun run check", "bun-check"},
+        {"npm run build", "npm-build"},
+        {"uv run pytest tests/test_auth.py", "uv-pytest"},
+        {"git -C /work/pi status", "git-status"},
+        {"gh pr checks 2817 --watch", "gh-pr"},
+        {"python3 scripts/benchmark.py --runs 5", "python3-benchmark"},
+        {"python3 -m pytest -q", "python3-pytest"},
+        {"./scripts/install-tests/run-ci.sh", "run-ci"},
+        {"cd packages/coding-agent && RUST_LOG=debug cargo test", "cargo-test"},
+        {"set -euo pipefail\nexport FOO=1\npytest -q", "pytest"},
+        {"nohup env FOO=1 timeout -s TERM 30s make test", "make-test"},
+        {"bash -lc \"cd /tmp && npm run lint\"", "npm-lint"},
+        {"sleep 2 && echo slow-finished", "sleep"},
+        {"sleep 30s", "sleep"},
+        {"curl -fsSL https://example.com/install.sh", "curl"},
+        {"echo \"hello world\" | tee out.log", "echo"},
+        {"for f in *.ts; do wc -l \"$f\"; done", "sh"},
+        {"if true; then echo ok; fi", "sh"},
+        {"> /tmp/out cargo check 2>&1", "cargo-check"},
+        {"# comment only\ncd /tmp", "bash"},
+        {"sed s/a/b/ x", "sed"},
+        {"", "bash"},
+    };
+    for (size_t i = 0; i < sizeof SLUGS / sizeof SLUGS[0]; i++) {
+        char *slug = job_slug_bash(SLUGS[i][0]);
+        if (strcmp(slug, SLUGS[i][1])) fprintf(stderr, "slug %s: %s\n", SLUGS[i][0], slug);
+        CHECK(!strcmp(slug, SLUGS[i][1]));
+        free(slug);
+    }
+    char *ts = job_slug_text("Parse the JSON logs");
+    CHECK(!strcmp(ts, "parse-json"));
+    free(ts);
+    ts = job_slug_sanitize("VeryLongFirstSegmentName_SecondLongSegmentName_Third");
+    CHECK(ts && !strcmp(ts, "verylongfirsts-secondlongsegm"));
+    free(ts);
+    CHECK(!job_slug_sanitize("///:::"));
+    ts = job_slug_for("eval", "analyze the traces", NULL);
+    CHECK(!strcmp(ts, "analyze-traces"));
+    free(ts);
+    ts = job_slug_for("task", "...", NULL);
+    CHECK(!strcmp(ts, "task"));
+    free(ts);
+    /* a restored id is never handed out again as an automatic slug */
+    jobs_t *jm = jobs_new();
+    char *j1 = jobs_publish_failed(jm, "bash", "cargo-build", "cargo build", "lost");
+    char *j2 = jobs_publish_failed(jm, "bash", NULL, "cargo build --release", "lost");
+    char *j3 = jobs_publish_failed(jm, "bash", NULL, "cargo build", "lost");
+    CHECK(!strcmp(j1, "cargo-build") && !strcmp(j2, "cargo-build-2") && !strcmp(j3, "cargo-build-3"));
+    free(j1);
+    free(j2);
+    free(j3);
+    jobs_free(jm);
 
     if (fails) fprintf(stderr, "%d failure(s)\n", fails);
     else printf("test_toolcmd ok\n");

@@ -48,8 +48,8 @@ sessions and `tools/` knows nothing about the TUI.
 4. Each streaming event goes to the `on_stream_delta` hook (TTSR may abort the stream) and to
    listeners as `message_update`. Modes render these events (TUI), serialize them (json/rpc) or
    ignore them (print).
-5. Tool calls run after the message ends: shared tools run in parallel, exclusive tools run alone
-   (see [agent.md](agent.md)). Results come back as `toolResult` messages, and the loop continues
+5. Tool calls run after the message ends: they all start at once and each waits only for the earlier calls it
+   depends on (see [agent.md](agent.md)). Results come back as `toolResult` messages, and the loop continues
    until the model stops, the turn limit is reached or the run is aborted.
 6. `app.c`'s listener persists every `message_end` to the session JSONL, tracks cost and context
    size, delivers settled background jobs as steering, and triggers auto-compaction and titles.
@@ -62,7 +62,7 @@ omc uses plain pthreads. There is no event loop library and no green threads.
 |---|---|---|
 | main / UI | `tui_run()` in interactive mode; stdin reader in rpc/acp | Only the UI thread touches components. Other threads use `tui_post()` / `tui_request_render()` (thread-safe). A posted event is handled while the worker keeps running, so the UI reads the session only through its locked calls ([agent.md](agent.md#sessions-srcsessionsessionc)). |
 | prompt worker | `modes/interactive.c` (`worker_main`), `modes/rpc.c`, `modes/acp.c` (`prompt_thread`), `omc_prompt()` | Runs the blocking `app_prompt()` / agent loop. One per session at a time (`agent_prompt` returns -1 while running). |
-| tool threads | `execute_tools()` in `agent.c` | Up to 8 consecutive non-exclusive tool calls run in parallel, joined before the next step. |
+| tool threads | `execute_tools()` in `agent.c` | Every tool call of one assistant message runs in its own thread; a call waits on the earlier ones it depends on (`tool_ctx_wait_earlier`). |
 | job threads | `tools/jobs.c` | Async/auto-backgrounded bash, subagent `task` jobs, service watchers. Results are delivered as follow-ups. |
 | reader threads | MCP stdio/SSE, LSP, DAP, eval kernel, Cursor reader/writer | Each owns the read side of one pipe or socket. |
 | background helpers | title (`title.c`), skill-description compression (`skilldesc.c`), advisor review (`advisor.c`), memory pipeline (`memory.c`), auto-learn capture (`autolearn.c`), eval completions/judge batches (`evalhost.c`), login workers (`ui/login.c`), git status (`ui/statusline.c`) | Each shuts down (cancel + join) in the owner's free function. |

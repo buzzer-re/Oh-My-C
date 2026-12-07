@@ -172,7 +172,7 @@ static int proc_read(tool_env_t *env, const char *url, tool_result_t *out) {
     jobs_t *jobs = env->jobs;
     const char *id = t.id;
     if (str_eq(t.action, "streams")) {
-        if (!*id) tool_result_error(out, "proc://<id>/streams needs a job id, e.g. proc://bg_3/streams");
+        if (!*id) tool_result_error(out, "proc://<id>/streams needs a job id, e.g. proc://cargo-build/streams");
         else if (!jobs) tool_result_error(out, "Background job not found: %s", id);
         else {
             char *txt = jobs_streams(jobs, id, t.stream, &err);

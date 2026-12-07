@@ -20,7 +20,8 @@ void sres_add(sresults_t *v, const char *title, const char *url, const char *sni
 int ws_search_parallel(const char *q, int limit, const char *recency, sresults_t *out, char **err);
 int ws_search_brave(const char *q, int limit, const char *recency, sresults_t *out, char **err);
 int ws_search_tavily(const char *q, int limit, const char *recency, sresults_t *out, char **err);
-int ws_search_exa(const char *q, int limit, const char *recency, sresults_t *out, char **err);
+/* Exa API: `full` = exa.searchMode full (summaries; *answer synthesized from them, owned or NULL) */
+int ws_search_exa(const char *q, int limit, bool full, sresults_t *out, char **answer, char **err);
 int ws_search_ddg(const char *q, int limit, const char *recency, sresults_t *out, char **err);
 
 int64_t ws_timeout_ms(void);                        /* providers.webSearchTimeoutSeconds */

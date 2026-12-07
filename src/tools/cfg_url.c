@@ -416,11 +416,11 @@ static bool layer_in(const char *owner, const char *const *above, size_t n) {
 }
 
 /* keepsGlobalListEntries (omp f869369d81): a project or `--config` overlay list of a `merge: "prepend"` setting
- * (bash.patterns, bashInterceptor.patterns) adds its entries in front of the global ones instead of replacing them,
+ * (bash.patterns, bashInterceptor.patterns, toolInterceptor.rules) adds its entries in front of the global ones instead of replacing them,
  * unless it is empty: the global list then still takes effect */
 static bool keeps_global_list_entries(const setting_t *s, const char *owner, const json_t *eff, const json_t *global) {
     if (strcmp(owner, "project") != 0 && strcmp(owner, "overlay") != 0) return false;
-    if (strcmp(s->id, "bash.patterns") != 0 && strcmp(s->id, "bashInterceptor.patterns") != 0) return false;
+    if (!settings_prepend_list(s->id)) return false;
     if (!json_is_arr(eff) || !json_is_arr(global) || json_len(eff) <= json_len(global)) return false;
     size_t off = json_len(eff) - json_len(global);
     json_t *x;

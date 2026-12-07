@@ -519,6 +519,8 @@ done:
 }
 
 static int write_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args, tool_result_t *out) {
+    /* after the batch's earlier commands and its earlier calls on this file; writes to other files run alongside */
+    if (!tools_wait_touched(ctx, self, TOOL_EFFECT_WRITE, args)) return 0;
     tool_env_t *env = self->ud;
     const char *path = json_get_str(args, "path");
     const char *raw_content = json_get_str(args, "content");
@@ -609,7 +611,7 @@ agent_tool_t *tool_write_new(tool_env_t *env) {
                            "\"string\"}},\"required\":[\"path\",\"content\"],\"additionalProperties\":false}");
     agent_tool_t *t = agent_tool_new("write", "Write", desc, s, write_execute);
     t->strict = TOOL_STRICT;
-    t->exclusive = true;
+    t->touched_files = tools_write_touched;
     free(desc);
     t->ud = env;
     return t;
@@ -748,11 +750,12 @@ fail:
     return false;
 }
 
-#define BASH_TIMEOUT_DESC "timeout in seconds; 0 disables the command deadline; nonzero values are clamped to 1-3600"
+#define BASH_TIMEOUT_DESC                                                                                              \
+    "timeout in seconds; 0 disables the command deadline unless tools.maxTimeout caps it; nonzero values are clamped to 1-3600"
 
 /* formatBackgroundNotice: `reason` names why the call left the foreground before its threshold (`incoming message`) */
 char *tool_background_notice(const char *jid, double tsec, const char *reason) {
-    char *deadline = tsec > 0 ? xasprintf("killed at %.0fs total", tsec) : xstrdup("no deadline");
+    char *deadline = tsec > 0 ? xasprintf("deadline %.0fs total", tsec) : xstrdup("no deadline");
     char *r = xasprintf("[backgrounded as %s%s%s%s, %s; result arrives as follow-up; never poll]", jid, reason ? " (" : "",
                         reason ? reason : "", reason ? ")" : "", deadline);
     free(deadline);
@@ -1232,6 +1235,10 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
         tool_result_error(out, "command is required");
         return 0;
     }
+    /* commands run beside the batch's other commands and reads (an overlapping run on the session shell runs in a copy
+     * of it) but after its earlier writes (edits, writes, a `wait`); a pty takes over the terminal UI, so it follows
+     * every earlier call */
+    if (!(json_get_bool(args, "pty", false) ? tools_wait_every(ctx) : tools_wait_observed(ctx, TOOL_EFFECT_EXEC))) return 0;
     /* the Windows `powershell` tool runs here too: one PowerShell process per call, in the foreground, without the
      * bash-only parts (tool commands, shellCommandPrefix, client terminals, services, jobs); its schema has none of
      * those arguments */
@@ -1414,6 +1421,7 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
     double tsec = json_get_num(args, "timeout", 300);
     double req_tsec = json_get(args, "timeout") ? tsec : -1;
     int64_t max_to = settings_int("tools.maxTimeout", 0);
+    if (tsec == 0 && max_to > 0) tsec = (double)max_to; /* a positive tools.maxTimeout caps `0` too (omp #21164) */
     if (tsec > 0 && max_to > 0 && tsec > (double)max_to) tsec = (double)max_to;
     if (tsec > 0 && tsec < 1) tsec = 1;
     if (tsec > 3600) tsec = 3600;
@@ -1540,9 +1548,14 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
         bool fin = false, steered = false;
         char *aborted_text = NULL; /* raceJobSettlement "aborted": the job's latest text when the caller cancelled */
         int64_t deadline = mono_ms() + wait_ms;
+        const volatile int *verdict = toolcmd_run_verdict_waits(tc_run);
         for (;;) {
+            /* a tool command waiting on the user's verdict holds the wait, steering included; a fresh threshold window
+             * starts once it returns. A zero wait backgrounds before anything can hold the run. */
+            bool held = wait_ms > 0 && verdict && *verdict;
+            if (held) deadline = mono_ms() + wait_ms;
             /* raceJobSettlement: a steering signal already up (or raised mid-wait) backgrounds the command at once */
-            if (!(ctx && ctx->cancel && *ctx->cancel) && steer_signal(ctx)) {
+            if (!held && !(ctx && ctx->cancel && *ctx->cancel) && steer_signal(ctx)) {
                 steered = true;
                 break;
             }
@@ -1603,6 +1616,7 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
                          .new_session = true,
                          .use_pty = pty,
                          .cancel = ctx->cancel,
+                         .paused = toolcmd_run_verdict_waits(tc_run),
                          .on_output = bash_on_output,
                          .ud = &bs,
                          .powershell = ps};
@@ -1612,11 +1626,20 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
         free(exports);
         free(tcpre);
         o.shell_preamble = pre;
-        int rc = (!pty && persistent) ? shell_run(env->shell, full, cwd, &o, &r) : shell_exec_once(full, &o, &r);
+        int rc;
+        bool forked = false;
+        if (!pty && persistent) {
+            rc = shell_run_try(env->shell, full, cwd, &o, &r);
+            /* another call of the batch holds the session shell: this one runs in a copy of it */
+            if (rc == -2) rc = shell_exec_fork(env->shell, full, &o, &r), forked = true;
+        } else {
+            rc = shell_exec_once(full, &o, &r);
+        }
         if (rc != 0 && !r.spawn_errno) r.spawn_errno = errno ? errno : EIO;
         free(pre);
         free(envv);
         bash_reset_notice(&r, env->cwd, &notices);
+        if (forked) strvec_push(&notices, "[shell busy; state not kept]");
     }
     int64_t dur = mono_ms() - t0;
     if (tc_run) {
@@ -1752,9 +1775,14 @@ char *bash_tool_description(bool has_eval, bool pty_ok) {
  * service fields with launch */
 json_t *bash_tool_schema(bool pty_ok) {
     bool async_on = settings_bool("async.enabled", true), launch = settings_bool("launch.enabled", true);
+    int64_t max_to = settings_int("tools.maxTimeout", 0);
     sb_t b = SB_INIT;
     sb_append(&b, "{\"type\":\"object\",\"properties\":{\"command\":{\"type\":\"string\"},"
-                  "\"timeout\":{\"type\":\"number\",\"description\":\"" BASH_TIMEOUT_DESC "\"}");
+                  "\"timeout\":{\"type\":\"number\",\"description\":\"" BASH_TIMEOUT_DESC);
+    if (max_to > 0) /* name the configured ceiling so the model asks for a timeout it can get (omp bb2d66db39) */
+        sb_appendf(&b, "; configured tools.maxTimeout: %llds (effective ceiling %llds)", (long long)max_to,
+                   (long long)(max_to > 3600 ? 3600 : max_to));
+    sb_append(&b, "\"}");
     if (launch || pty_ok) sb_append(&b, ",\"pty\":{\"type\":\"boolean\"}");
     if (async_on) sb_append(&b, ",\"async\":{\"type\":\"boolean\"}");
     if (async_on || launch) sb_append(&b, ",\"notify\":{\"type\":\"string\"}");
@@ -1793,7 +1821,6 @@ agent_tool_t *tool_powershell_new(tool_env_t *env) {
                                     "\"timeout\":{\"type\":\"number\",\"description\":\"" BASH_TIMEOUT_DESC "\"},"
                                     "\"cwd\":{\"type\":\"string\"}},\"required\":[\"command\"],\"additionalProperties\":false}");
     agent_tool_t *t = agent_tool_new("powershell", "PowerShell", desc, schema, bash_execute);
-    t->exclusive = true;
     free(desc);
     t->ud = env;
     return t;
@@ -1815,7 +1842,6 @@ agent_tool_t *tool_bash_new(tool_env_t *env) {
 #endif
     agent_tool_t *t = agent_tool_new("bash", "Bash", desc, bash_tool_schema(pty_available(env)), bash_execute);
     t->strict = TOOL_STRICT;
-    t->exclusive = true;
     free(desc);
     t->ud = env;
     return t;
@@ -2060,6 +2086,8 @@ static int wait_run(agent_tool_t *self, tool_ctx_t *ctx, tool_env_t *env, tool_r
                     int64_t idle_ended, int64_t idle_waited, const strvec_t *settled_at_entry, int64_t call_started);
 
 static int wait_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args, tool_result_t *out) {
+    /* the earlier `task`/`bash`/`eval` calls of the batch register the jobs this call waits on */
+    if (!tools_wait_every(ctx)) return 0;
     tool_env_t *env = self->ud;
     UNUSED(args);
     out->details = json_obj();
@@ -2264,6 +2292,7 @@ agent_tool_t *tool_wait_new(tool_env_t *env) {
     t->intent_mode = INTENT_OPTIONAL; /* wait.ts: intent = "optional" */
     t->interruptible = true;          /* wait.ts: interruptible + handlesToolInterrupt (it drains the wake itself) */
     t->handles_tool_interrupt = true;
+    t->effect = TOOL_EFFECT_WRITE;    /* later calls of its batch (reading proc:// or agent:// output) wait for it */
     t->ud = env;
     return t;
 }

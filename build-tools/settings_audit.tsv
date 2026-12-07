@@ -111,7 +111,7 @@ advisor.evictStaleResults	inert	advisor context keeps old read/grep/glob output
 auth.broker.*	inert	no auth broker client
 auth.accountPolicies	inert	no per-account policies
 auth.unpausedProviders	wired	settings.c rebuild pushes the operator-layer value to catalog_set_unpaused_providers; ui/settings.c offers the paused providers
-judgment.attemptTimeoutMs	inert	omp registers it but no TypeScript reads it either
+judgment.attemptTimeoutMs	partial	the toolInterceptor judge deadline (src/tools/interceptor.c); the per-candidate deadline of omp judgment/index.ts #withCandidate is not ported
 prewalk.auto	inert	no automatic prewalk judging
 prewalk.autoTarget	inert	no automatic prewalk judging
 images.describeForTextModels	inert	images are not described for text-only models
@@ -199,11 +199,7 @@ task.agentAdvisor	wired	src/ui/agentshub.c reads json_get(settings_get("task"), 
 
 # ---------- new in omp v19.4.1-19.4.8 (base: annotated with the owning stream) ----------
 
-eval.envPassthrough.*	inert	stream b (omp v19.4.8): Python kernel env passthrough not wired yet
 live.sleepPrevention	oos	realtime voice audio
-lsp.projectConfig	inert	stream b (omp v19.4.8): not wired yet
-lsp.localBinaries	inert	stream b (omp v19.4.8): not wired yet
-lsp.workspaceDiagnostics	inert	stream b (omp v19.4.8): not wired yet
 mcp.allowedServers	inert	stream f (omp v19.4.8): not wired yet
 mcp.acpServers	inert	stream f (omp v19.4.8): not wired yet
 images.noAutoResize	inert	stream f (omp v19.4.8): replaces images.autoResize, not wired yet
@@ -213,12 +209,10 @@ input.confirmClear	inert	stream e (omp v19.4.8): not wired yet
 input.confirmInterrupt	inert	stream e (omp v19.4.8): not wired yet
 input.continueShortcuts	inert	stream e (omp v19.4.8): not wired yet
 prewalk.escalateTimeoutMs	inert	no automatic prewalk escalation judge (prewalk.auto)
-ssh.multiplexing	inert	stream b (omp v19.4.8): not wired yet
 task.maxEffortByModel	inert	no per-spawn effort hint or per-call model, so no task effort ceiling (task.maxEffort is inert too)
-tools.approvalKeys	inert	stream b (omp v19.4.8): not wired yet
-toolInterceptor.*	inert	stream b (omp v19.4.8): not wired yet
+tools.approvalKeys	inert	stream e (omp v19.4.8): approval prompt keys are the TUI's (not wired yet)
+toolInterceptor.rules	partial	src/tools/interceptor.c: omp's validateRaw errors for malformed rules are not reported; such entries never fire
 launch.ownerNotifications	inert	stream e (omp v19.4.8): not wired yet (or oos if omc has no launch services)
-exa.searchMode	inert	stream b (omp v19.4.8): not wired yet
 images.autoResize	omc-only	removed in omp v19.4.8 (images.noAutoResize); stream f migrates the reader
 # ---------- omc-only keys (read by omc, absent from omp's registry; parity says omp has no such switch) ----------
 startup.quietWarnings	omc-only	/quiet: startup warnings and status lines off, banner stays (omp's startup.quiet also drops the banner)

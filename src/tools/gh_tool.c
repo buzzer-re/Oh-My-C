@@ -221,7 +221,8 @@ static void op_repo_view(tool_env_t *env, const json_t *args, tool_result_t *out
 
 /* forgeFileContentResult: a forge file's base64 `content` as an image attachment, UTF-8 text, or a notice pointing at
  * `src` for binary data (shared by the GitHub and GitLab file reads) */
-void gh_forge_file_result(tool_env_t *env, const char *path, const char *b64, const char *src, tool_result_t *out) {
+void gh_forge_file_result(tool_env_t *env, const char *path, const char *b64, const char *src, gh_select_text_fn select,
+                          void *select_ud, tool_result_t *out) {
     unsigned char *bytes = NULL;
     {
         sb_t enc = SB_INIT;
@@ -270,6 +271,11 @@ void gh_forge_file_result(tool_env_t *env, const char *path, const char *b64, co
         const char *txt = (const char *)bytes;
         size_t off = n >= 3 && !memcmp(txt, "\xEF\xBB\xBF", 3) ? 3 : 0;
         char *t = xstrndup(txt + off, n - off);
+        if (select) { /* selectText reshapes decoded text (a line range), never image or binary notices */
+            char *sel = select(t, select_ud);
+            free(t);
+            t = sel;
+        }
         gh_text_result(out, t, NULL, NULL, false);
         free(t);
     }
@@ -277,39 +283,152 @@ out:
     free(bytes);
 }
 
-static void op_file_read(tool_env_t *env, const json_t *args, tool_result_t *out) {
-    char *err = NULL, *prepo = opt_str(args, "repo");
-    char *repo = gh_resolve_repo(env->cwd, prepo, NULL, &err);
-    free(prepo);
-    if (!repo) return fail(out, err);
-    char *path = opt_str(args, "path");
-    char *branch = NULL, *endpoint = NULL, *src = NULL;
-    json_t *resp = NULL;
-    gh_ref_t ref = {0};
-    if (!path) {
-        fail(out, xstrdup("path must not be empty"));
-        goto done;
+/* file_read's `:start-end` / `:start-` / `:-N` window (1-indexed, inclusive); tail > 0 for `:-N` */
+typedef struct {
+    bool set;
+    int64_t start, end, tail; /* end 0: to the end */
+} line_range_t;
+
+static bool all_digits(const char *s, size_t n) {
+    for (size_t i = 0; i < n; i++)
+        if (!isdigit((unsigned char)s[i])) return false;
+    return true;
+}
+
+/* parseFileReadPath: the repository path and an optional range suffix; a bare `:N` is not a range (a literal
+ * `notes:80` stays whole), omitted or `.` names the root tree. NULL with *err on an invalid range. */
+static char *parse_file_read_path(const char *raw, line_range_t *lr, char **err) {
+    memset(lr, 0, sizeof *lr);
+    char *t = gh_norm_opt(raw);
+    if (!t || str_eq(t, ".")) {
+        free(t);
+        return xstrdup("");
     }
-    if (path_is_absolute(path)) {
-        fail(out, xstrdup("path must be repository-relative"));
-        goto done;
-    }
-    branch = opt_str(args, "branch");
-    {
-        strvec_t segs = str_split(path, "/");
-        sb_t b = SB_INIT;
-        for (size_t i = 0; i < segs.n; i++) {
-            char *e = gh_uri_component(segs.v[i]);
-            sb_appendf(&b, "%s%s", i ? "/" : "", e);
-            free(e);
+    /* the last ':' whose suffix is `D+-D*` or `-D+` */
+    const char *c = strrchr(t, ':');
+    if (!c || c == t) return t;
+    const char *suf = c + 1;
+    size_t sl = strlen(suf);
+    const char *dash = strchr(suf, '-');
+    bool tail = sl > 1 && suf[0] == '-' && all_digits(suf + 1, sl - 1);
+    bool range = !tail && dash && dash > suf && all_digits(suf, (size_t)(dash - suf)) && all_digits(dash + 1, strlen(dash + 1));
+    if (!tail && !range) return t;
+    char *file = xstrndup(t, (size_t)(c - t));
+    if (tail) {
+        int64_t k = atoll(suf + 1);
+        if (k <= 0) {
+            *err = xasprintf("Invalid line range '%s': tail line count must be positive.", c);
+            free(file);
+            free(t);
+            return NULL;
         }
-        strvec_free(&segs);
-        endpoint = sb_detach(&b);
+        lr->set = true;
+        lr->tail = k;
+    } else {
+        int64_t a = atoll(suf), b = dash[1] ? atoll(dash + 1) : 0;
+        if (a <= 0 || (dash[1] && b < a)) {
+            *err = xasprintf("Invalid line range '%s': expected 1-indexed start <= end.", c);
+            free(file);
+            free(t);
+            return NULL;
+        }
+        lr->set = true;
+        lr->start = a;
+        lr->end = dash[1] ? b : 0;
     }
-    gh_parse_ref(repo, &ref);
+    free(t);
+    return file;
+}
+
+/* sliceFileLines: `N|line` rows inside the range, noting the window when it is not the whole file */
+static char *slice_file_lines(const char *text, void *ud) {
+    const line_range_t *r = ud;
+    if (!*text) return xstrdup("[File is empty.]");
+    size_t len = strlen(text);
+    char *body = xstrndup(text, len && text[len - 1] == '\n' ? len - 1 : len);
+    strvec_t lines = str_split(body, "\n");
+    free(body);
+    int64_t total = (int64_t)lines.n, si;
+    if (r->tail > 0) {
+        si = MAX(0, total - r->tail);
+    } else {
+        int64_t start = r->start ? r->start : 1;
+        if (start > total) {
+            strvec_free(&lines);
+            return xasprintf("[Line %lld is beyond end of file (%lld lines total).]", (long long)start, (long long)total);
+        }
+        si = start - 1;
+    }
+    int64_t ei = r->end ? MIN(total, r->end) - 1 : total - 1;
+    sb_t b = SB_INIT;
+    for (int64_t i = si; i <= ei; i++) {
+        const char *l = lines.v[i];
+        size_t ll = strlen(l);
+        if (ll && l[ll - 1] == '\r') ll--;
+        if (b.len) sb_putc(&b, '\n');
+        sb_appendf(&b, "%lld|", (long long)(i + 1));
+        sb_appendn(&b, l, ll);
+    }
+    if (si > 0 || ei < total - 1)
+        sb_appendf(&b, "\n\n[Showing lines %lld-%lld of %lld]", (long long)(si + 1), (long long)(ei + 1), (long long)total);
+    strvec_free(&lines);
+    return sb_detach(&b);
+}
+
+#define GITHUB_CONTENTS_DIR_LIMIT 1000
+
+/* formatDirectoryListing */
+static char *format_directory_listing(const char *repo, const char *dir, const char *branch, const json_t *entries) {
+    size_t n = json_len(entries);
+    bool truncated = n >= GITHUB_CONTENTS_DIR_LIMIT;
+    strvec_t L = {0};
+    strvec_push_own(&L, xasprintf("# Directory %s/ in %s", dir, repo));
+    strvec_push(&L, "");
+    gh_push_s(&L, "Branch", branch);
+    if (truncated) {
+        char *e = xasprintf("%zu+ (may be truncated)", n);
+        gh_push_s(&L, "Entries", e);
+        free(e);
+    } else {
+        gh_push_i(&L, "Entries", (int64_t)n);
+    }
+    strvec_push(&L, "");
+    if (!n) strvec_push(&L, "_Empty directory._");
+    for (size_t i = 0; i < n; i++) {
+        const json_t *e = json_at(entries, i);
+        const char *type = json_get_str(e, "type");
+        const char *kind = str_eq(type, "dir") || str_eq(type, "submodule") || str_eq(type, "symlink") ? type : "file";
+        const char *name = json_get_str(e, "name") ? json_get_str(e, "name") : json_get_str(e, "path") ? json_get_str(e, "path") : "(unknown)";
+        strvec_push_own(&L, xasprintf("- [%s] %s%s", kind, name, str_eq(kind, "dir") ? "/" : ""));
+    }
+    if (n && truncated) {
+        strvec_push(&L, "");
+        strvec_push(&L, "_Directory listing may be incomplete (GitHub Contents API caps directory responses at 1,000 entries)._");
+    }
+    char *r = gh_join_trim(&L);
+    strvec_free(&L);
+    return r;
+}
+
+static char *encode_path(const char *path) {
+    if (!*path) return xstrdup("");
+    strvec_t segs = str_split(path, "/");
+    sb_t b = SB_INIT;
+    for (size_t i = 0; i < segs.n; i++) {
+        char *e = gh_uri_component(segs.v[i]);
+        sb_appendf(&b, "%s%s", i ? "/" : "", e);
+        free(e);
+    }
+    strvec_free(&segs);
+    return sb_detach(&b);
+}
+
+static json_t *fetch_contents(tool_env_t *env, const gh_ref_t *ref, const char *path, const char *branch, char **err) {
+    char *enc = encode_path(path);
     strvec_t a = gh_args("api", NULL);
-    gh_api_host_args(&a, &ref);
-    strvec_push_own(&a, xasprintf("/repos/%s/contents/%s", ref.slug, endpoint));
+    gh_api_host_args(&a, ref);
+    strvec_push_own(&a, *enc ? xasprintf("/repos/%s/contents/%s", ref->slug, enc) : xasprintf("/repos/%s/contents", ref->slug));
+    free(enc);
     strvec_push(&a, "--method");
     strvec_push(&a, "GET");
     strvec_push(&a, "-H");
@@ -320,23 +439,81 @@ static void op_file_read(tool_env_t *env, const json_t *args, tool_result_t *out
         strvec_push(&a, "-f");
         strvec_push_own(&a, xasprintf("ref=%s", branch));
     }
-    resp = gh_json(env->cwd, &a, true, false, &err);
+    json_t *r = gh_json(env->cwd, &a, true, false, err);
     strvec_free(&a);
-    if (!resp) {
-        fail(out, xasprintf("GitHub file read failed for '%s@%s:%s': %s", repo, branch ? branch : "HEAD", path, err));
-        free(err);
+    return r;
+}
+
+static char *trim_trailing_slashes(char *s) {
+    size_t n = strlen(s);
+    while (n && s[n - 1] == '/') s[--n] = 0;
+    return s;
+}
+
+static void op_file_read(tool_env_t *env, const json_t *args, tool_result_t *out) {
+    char *err = NULL, *prepo = opt_str(args, "repo");
+    char *repo = gh_resolve_repo(env->cwd, prepo, NULL, &err);
+    free(prepo);
+    if (!repo) return fail(out, err);
+    line_range_t lr;
+    char *path = parse_file_read_path(json_get_str(args, "path"), &lr, &err);
+    char *branch = NULL, *endpoint = NULL, *src = NULL, *host = NULL;
+    json_t *resp = NULL;
+    gh_ref_t ref = {0};
+    if (!path) {
+        fail(out, err);
         goto done;
     }
-    if (!json_is_obj(resp) || !str_eq(json_get_str(resp, "type"), "file")) {
+    if (path[0] == '/') {
+        fail(out, xstrdup("path must be repository-relative"));
+        goto done;
+    }
+    trim_trailing_slashes(path);
+    branch = opt_str(args, "branch");
+    gh_parse_ref(repo, &ref);
+    resp = fetch_contents(env, &ref, path, branch, &err);
+    if (!resp) {
+        /* a range-shaped suffix may be part of a literal name (`reports/test:1-2`): retry the whole path once */
+        char *literal = lr.set ? trim_trailing_slashes(gh_norm_opt(json_get_str(args, "path"))) : NULL;
+        char *lerr = NULL;
+        json_t *lit = literal ? fetch_contents(env, &ref, literal, branch, &lerr) : NULL;
+        free(lerr);
+        if (!lit) {
+            free(literal);
+            fail(out, xasprintf("GitHub file read failed for '%s@%s:%s': %s", repo, branch ? branch : "HEAD", *path ? path : "/", err));
+            free(err);
+            goto done;
+        }
+        free(err);
+        resp = lit;
+        free(path);
+        path = literal;
+        lr.set = false;
+    }
+    endpoint = encode_path(path);
+    {
+        char *def = gh_default_host();
+        host = xstrdup(ref.host ? ref.host : def);
+        free(def);
+    }
+    if (json_is_arr(resp)) {
+        if (lr.set) {
+            fail(out, xasprintf("Line range is not supported for directory '%s'.", *path ? path : "/"));
+            goto done;
+        }
+        char *text = format_directory_listing(repo, path, branch, resp);
+        gh_text_result(out, text, NULL, NULL, false);
+        free(text);
+        goto done;
+    }
+    if (!str_eq(json_get_str(resp, "type"), "file")) {
         fail(out, xasprintf("GitHub path '%s' is not a file.", path));
         goto done;
     }
     {
-        char *def = gh_default_host();
         char *eb = gh_uri_component(branch ? branch : "HEAD");
-        char *fallback = xasprintf("https://%s/%s/blob/%s/%s", ref.host ? ref.host : def, ref.slug, eb, endpoint);
+        char *fallback = xasprintf("https://%s/%s/blob/%s/%s", host, ref.slug, eb, endpoint);
         free(eb);
-        free(def);
         const json_t *hu = json_get(resp, "html_url");
         src = gh_truthy(hu) ? gh_jsv(hu) : xstrdup(fallback);
         free(fallback);
@@ -352,10 +529,11 @@ static void op_file_read(tool_env_t *env, const json_t *args, tool_result_t *out
         free(size);
         goto done;
     }
-    gh_forge_file_result(env, path, json_sv(content), src, out);
+    gh_forge_file_result(env, path, json_sv(content), src, lr.set ? slice_file_lines : NULL, &lr, out);
 done:
     json_free(resp);
     gh_ref_free(&ref);
+    free(host);
     free(src);
     free(endpoint);
     free(branch);
@@ -563,6 +741,36 @@ static bool has_scope_qualifier(const char *q) {
     return false;
 }
 
+/* hasUnquotedPositiveRepoQualifier: an unquoted, non-negated `repo:<slug>` token (case-insensitive) */
+static bool has_repo_qualifier_for(const char *query, const char *slug) {
+    sb_t b = SB_INIT; /* the query with double-quoted strings blanked */
+    for (const char *p = query; *p; p++) {
+        if (*p == '"') {
+            const char *k = p + 1;
+            while (*k && *k != '"') k += *k == '\\' && k[1] ? 2 : 1;
+            if (*k == '"') {
+                sb_putc(&b, ' ');
+                p = k;
+                continue;
+            }
+        }
+        sb_putc(&b, *p);
+    }
+    char *target = xasprintf("repo:%s", slug);
+    bool hit = false;
+    const char *s = sb_cstr(&b);
+    while (*s && !hit) {
+        while (*s && isspace((unsigned char)*s)) s++;
+        const char *e = s;
+        while (*e && !isspace((unsigned char)*e)) e++;
+        hit = e > s && (size_t)(e - s) == strlen(target) && !strncasecmp(s, target, (size_t)(e - s));
+        s = e;
+    }
+    free(target);
+    sb_free(&b);
+    return hit;
+}
+
 static char *search_scope_repo(tool_env_t *env, const char *repo, const char *query) {
     if (repo) return xstrdup(repo);
     if (query && has_scope_qualifier(query)) return NULL;
@@ -678,6 +886,69 @@ static char *first_line_norm(const char *s) {
     return n;
 }
 
+/* the byte offset of UTF-16 index `u16` in `s` (clamped to its end) */
+static size_t utf16_to_byte(const char *s, size_t len, int64_t u16) {
+    size_t i = 0;
+    int64_t u = 0;
+    while (i < len && u < u16) {
+        unsigned char c = (unsigned char)s[i];
+        size_t cl = c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4;
+        u += cl == 4 ? 2 : 1;
+        i += cl;
+    }
+    return MIN(i, len);
+}
+
+/* extractCodeMatchLine: the fragment line holding the first reported match, else the first non-blank line */
+static char *code_match_line(const json_t *match) {
+    const char *frag = json_get_str(match, "fragment");
+    if (!frag || !*frag) return NULL;
+    size_t flen = strlen(frag);
+    const json_t *idx = json_get(json_at(json_get_arr(match, "matches"), 0), "indices");
+    const json_t *st = json_at(idx, 0);
+    if (json_is_num(st) && st->u.num.d >= 0) {
+        size_t start = utf16_to_byte(frag, flen, (int64_t)st->u.num.d);
+        size_t ls = start;
+        while (ls > 0 && frag[ls - 1] != '\n') ls--;
+        const char *e = strchr(frag + start, '\n');
+        size_t le = e ? (size_t)(e - frag) : flen;
+        char *raw = xstrndup(frag + ls, le - ls);
+        char *line = gh_norm_text(raw);
+        free(raw);
+        if (*line) return line;
+        free(line);
+    }
+    char *n = gh_norm_text(frag);
+    strvec_t lines = str_split(n, "\n");
+    free(n);
+    char *r = NULL;
+    for (size_t i = 0; i < lines.n && !r; i++) {
+        char *t = str_trim(lines.v[i]);
+        if (*t) r = xstrdup(lines.v[i]);
+        free(t);
+    }
+    strvec_free(&lines);
+    return r;
+}
+
+/* SEARCH_CODE_OR_PATTERN / SEARCH_CODE_SINGLE_QUOTE_PATTERN: `OR` as a word, or a whole-token '…' phrase */
+static bool code_query_needs_hint(const char *q) {
+    for (const char *p = q; *p; p++) {
+        bool at_start = p == q || isspace((unsigned char)p[-1]);
+        if (!at_start) continue;
+        if (p[0] == 'O' && p[1] == 'R' && (!p[2] || isspace((unsigned char)p[2]))) return true;
+        if (*p == '\'') {
+            const char *e = strchr(p + 1, '\'');
+            if (e && e > p + 1 && (!e[1] || isspace((unsigned char)e[1]))) {
+                bool clean = true;
+                for (const char *k = p + 1; k < e; k++) clean = clean && *k != '\'';
+                if (clean) return true;
+            }
+        }
+    }
+    return false;
+}
+
 static char *format_code_search(const char *query, const char *repo, const json_t *items) {
     strvec_t L = {0};
     strvec_push(&L, "# GitHub code search");
@@ -688,6 +959,9 @@ static char *format_code_search(const char *query, const char *repo, const json_
     if (!json_len(items)) {
         strvec_push(&L, "");
         strvec_push(&L, "No code matches found.");
+        if (code_query_needs_hint(query))
+            strvec_push(&L, "Note: GitHub REST /search/code treats OR as a literal word (run separate queries) and requires double "
+                            "quotes for phrases.");
     }
     for (size_t i = 0; i < json_len(items); i++) {
         const json_t *it = json_at(items, i);
@@ -705,7 +979,7 @@ static char *format_code_search(const char *query, const char *repo, const json_
         for (size_t k = 0; json_is_arr(tm) && k < json_len(tm); k++) {
             const json_t *f = gh_oc(json_at(tm, k), "fragment");
             if (gh_truthy(f)) {
-                char *fl = first_line_norm(json_sv(f));
+                char *fl = code_match_line(json_at(tm, k));
                 gh_push_s(&L, "  Match", fl);
                 free(fl);
                 break;
@@ -843,7 +1117,8 @@ static void op_search(tool_env_t *env, const json_t *args, search_kind_t kind, t
         free(prepo);
         if (repo) {
             gh_parse_ref(repo, &ref);
-            qualifier = xasprintf("repo:%s", ref.slug);
+            /* a query naming the same repo keeps only the host: the qualifier is not doubled */
+            if (!has_repo_qualifier_for(display, ref.slug)) qualifier = xasprintf("repo:%s", ref.slug);
         }
     }
     api = compose_query(display, qualifier, kind == S_ISSUES ? "is:issue" : kind == S_PRS ? "is:pr" : NULL, &err);
@@ -1558,6 +1833,29 @@ static void push_list(strvec_t *a, const char *flag, const json_t *v) {
     }
 }
 
+/* buildCrossForkHeadHint: a `head="<owner>:<branch>"` retry hint when `origin` is not the PR's target repository */
+static char *cross_fork_head_hint(const char *cwd, const char *target_repo, const char *head) {
+    char *origin = gh_origin_repo(cwd);
+    if (!origin) return NULL;
+    char *terr = NULL;
+    char *target = target_repo ? xstrdup(target_repo) : gh_repo_from_cwd(cwd, &terr);
+    free(terr);
+    char *r = NULL;
+    if (!(target && gh_repo_slug_equals(target, origin))) {
+        gh_ref_t ref;
+        gh_parse_ref(origin, &ref);
+        const char *slash = strchr(ref.slug, '/');
+        char *owner = slash ? xstrndup(ref.slug, (size_t)(slash - ref.slug)) : xstrdup(ref.slug);
+        r = xasprintf("Hint: 'origin' points to '%s'; if '%s' was pushed to a user-owned fork, retry with head=\"%s:%s\".", ref.slug,
+                      head, owner, head);
+        free(owner);
+        gh_ref_free(&ref);
+    }
+    free(target);
+    free(origin);
+    return r;
+}
+
 static void op_pr_create(tool_env_t *env, const json_t *args, tool_result_t *out) {
     char *repo = opt_str(args, "repo"), *title = opt_str(args, "title"), *base = opt_str(args, "base"), *head = opt_str(args, "head");
     const json_t *bodyv = json_get(args, "body");
@@ -1615,6 +1913,16 @@ static void op_pr_create(tool_env_t *env, const json_t *args, tool_result_t *out
     output = gh_text(env->cwd, &a, repo != NULL, true, &err);
     strvec_free(&a);
     if (!output) {
+        /* a head pushed to a user-owned fork needs `<owner>:<branch>` when `origin` is not the target repository */
+        if (err && head && !strchr(head, ':') && (strcasestr(err, "Head ref must be a branch") || strcasestr(err, "Head sha can't be blank"))) {
+            char *hint = cross_fork_head_hint(env->cwd, repo, head);
+            if (hint) {
+                char *e2 = xasprintf("%s\n%s", err, hint);
+                free(err);
+                free(hint);
+                err = e2;
+            }
+        }
         fail(out, err);
         goto done;
     }
@@ -1688,6 +1996,243 @@ done:
     free(title);
     free(base);
     free(head);
+}
+
+/* normalizePrIdentifierList: trimmed, blanks dropped */
+static void id_list(const json_t *v, strvec_t *out) {
+    if (json_is_str(v)) {
+        char *t = gh_norm_opt(json_sv(v));
+        if (t) strvec_push_own(out, t);
+        return;
+    }
+    for (size_t i = 0; json_is_arr(v) && i < json_len(v); i++) {
+        char *t = json_is_str(json_at(v, i)) ? gh_norm_opt(json_sv(json_at(v, i))) : NULL;
+        if (t) strvec_push_own(out, t);
+    }
+}
+
+static bool positive_decimal(const char *s, int64_t *out) {
+    if (!s || !*s) return false;
+    for (const char *p = s; *p; p++)
+        if (!isdigit((unsigned char)*p)) return false;
+    if (strlen(s) > 15) return false;
+    int64_t v = atoll(s);
+    if (v <= 0) return false;
+    *out = v;
+    return true;
+}
+
+/* one pr_update step: true when it ran; otherwise *err names the steps already applied */
+static bool pr_step(tool_env_t *env, const char *label, strvec_t *a, bool repo_provided, strvec_t *done, char **err) {
+    char *e = NULL;
+    char *o = gh_text(env->cwd, a, repo_provided, true, &e);
+    strvec_free(a);
+    if (!o) {
+        if (done->n) {
+            char *applied = strvec_join(done, ", ");
+            *err = xasprintf("%s (already applied: %s)", e ? e : "", applied);
+            free(applied);
+            free(e);
+        } else {
+            *err = e ? e : xstrdup("gh failed");
+        }
+        return false;
+    }
+    free(o);
+    strvec_push(done, label);
+    return true;
+}
+
+/* executePrUpdate: edit metadata, toggle draft, reopen/close one PR; steps in a fixed order (reopen first: `gh pr ready`
+ * rejects closed PRs), the body through a temp file prepared before any write */
+static void op_pr_update(tool_env_t *env, const json_t *args, tool_result_t *out) {
+    const json_t *prv = json_get(args, "pr");
+    char *repo = opt_str(args, "repo"), *title = opt_str(args, "title"), *base = opt_str(args, "base");
+    char *pr = NULL, *resolved_repo = NULL, *target_pr = NULL, *body_dir = NULL, *body_file = NULL, *err = NULL, *url_repo = NULL;
+    strvec_t reviewers = {0}, assignees = {0}, labels = {0}, done = {0};
+    json_t *view = NULL;
+    if (json_is_arr(prv)) {
+        tool_result_error(out, "pr_update accepts a single PR identifier, not an array");
+        goto out;
+    }
+    pr = json_is_str(prv) ? gh_norm_opt(json_sv(prv)) : NULL;
+    if (!pr) {
+        tool_result_error(out, "pr must not be empty");
+        goto out;
+    }
+    if (pr[0] == '-') {
+        tool_result_error(out, "pr_update pr identifier must not start with '-'");
+        goto out;
+    }
+    /* blank optional fields are ignored like omitted ones: an empty `body` never wipes the description */
+    char *bt = opt_str(args, "body");
+    const char *body = bt ? json_get_str(args, "body") : NULL;
+    free(bt);
+    const json_t *dv = json_get(args, "draft");
+    bool has_draft = json_is_bool(dv), draft = has_draft && dv->u.b;
+    const char *state = json_get_str(args, "state");
+    if (!str_eq(state, "open") && !str_eq(state, "closed")) state = NULL;
+    id_list(json_get(args, "reviewer"), &reviewers);
+    id_list(json_get(args, "assignee"), &assignees);
+    id_list(json_get(args, "label"), &labels);
+    bool has_edit = title || body || base || reviewers.n || assignees.n || labels.n;
+    if (!has_edit && !has_draft && !state) {
+        tool_result_error(out, "pr_update requires at least one field to update");
+        goto out;
+    }
+    int64_t url_num = gh_parse_item_url(pr, "pull", &url_repo);
+    if (url_repo && repo && !gh_repo_slug_equals(repo, url_repo)) {
+        tool_result_error(out, "pr URL repository does not match the provided repo");
+        goto out;
+    }
+    int64_t num_arg = 0, target = 0;
+    bool numeric = positive_decimal(pr[0] == '#' ? pr + 1 : pr, &num_arg);
+    target = numeric ? num_arg : url_num > 0 ? url_num : 0;
+    if (url_repo) resolved_repo = xstrdup(url_repo);
+    else if (repo) resolved_repo = xstrdup(repo);
+    else {
+        char *e = NULL;
+        resolved_repo = gh_repo_from_cwd(env->cwd, &e);
+        free(e);
+    }
+    target_pr = numeric ? xasprintf("%lld", (long long)num_arg) : xstrdup(pr);
+    /* a branch identifier resolves to a PR number before any write, so every step targets the same PR */
+    if (!target) {
+        strvec_t a = gh_args("pr", "view", pr, NULL);
+        gh_append_repo_flag(&a, resolved_repo, pr);
+        strvec_push(&a, "--json");
+        strvec_push(&a, "number,url");
+        json_t *r = gh_json(env->cwd, &a, resolved_repo != NULL, true, &err);
+        strvec_free(&a);
+        if (!r) {
+            fail(out, err);
+            err = NULL;
+            goto out;
+        }
+        const json_t *n = json_get(r, "number");
+        if (!json_is_num(n)) {
+            json_free(r);
+            tool_result_error(out, "Could not resolve pull request identifier '%s' to a PR number", pr);
+            goto out;
+        }
+        target = json_d2i(n->u.num.d);
+        const char *u = json_get_str(r, "url");
+        char *ur = NULL;
+        if (u && gh_parse_item_url(u, "pull", &ur) > 0 && ur) {
+            free(resolved_repo);
+            resolved_repo = ur;
+        } else {
+            free(ur);
+        }
+        free(target_pr);
+        target_pr = u ? xstrdup(u) : xasprintf("%lld", (long long)target);
+        json_free(r);
+    }
+    bool rp = resolved_repo != NULL;
+    if (body) { /* the body file exists before any remote mutation, so a local I/O error fails cleanly */
+        const char *tmp = env_get("TMPDIR");
+        char *tmpl = xasprintf("%s/gh-pr-body-XXXXXX", tmp && *tmp ? tmp : "/tmp");
+        if (!mkdtemp(tmpl)) {
+            tool_result_error(out, "%s", strerror(errno));
+            free(tmpl);
+            goto out;
+        }
+        body_dir = tmpl;
+        body_file = path_join(body_dir, "body.md");
+        if (fs_write(body_file, body, strlen(body)) != 0) {
+            tool_result_error(out, "%s", strerror(errno));
+            goto out;
+        }
+    }
+    bool ok = true;
+    if (state && !strcmp(state, "open")) {
+        strvec_t a = gh_args("pr", "reopen", target_pr, NULL);
+        gh_append_repo_flag(&a, resolved_repo, target_pr);
+        ok = pr_step(env, "reopen", &a, rp, &done, &err);
+    }
+    if (ok && has_edit) {
+        strvec_t a = gh_args("pr", "edit", target_pr, NULL);
+        gh_append_repo_flag(&a, resolved_repo, target_pr);
+        if (title) strvec_push(&a, "--title"), strvec_push(&a, title);
+        if (base) strvec_push(&a, "--base"), strvec_push(&a, base);
+        if (body_file) strvec_push(&a, "--body-file"), strvec_push(&a, body_file);
+        for (size_t i = 0; i < reviewers.n; i++) strvec_push(&a, "--add-reviewer"), strvec_push(&a, reviewers.v[i]);
+        for (size_t i = 0; i < assignees.n; i++) strvec_push(&a, "--add-assignee"), strvec_push(&a, assignees.v[i]);
+        for (size_t i = 0; i < labels.n; i++) strvec_push(&a, "--add-label"), strvec_push(&a, labels.v[i]);
+        ok = pr_step(env, "edit", &a, rp, &done, &err);
+    }
+    if (ok && has_draft) {
+        strvec_t a = gh_args("pr", "ready", target_pr, NULL);
+        if (draft) strvec_push(&a, "--undo");
+        gh_append_repo_flag(&a, resolved_repo, target_pr);
+        ok = pr_step(env, draft ? "draft" : "ready", &a, rp, &done, &err);
+    }
+    if (ok && state && !strcmp(state, "closed")) {
+        strvec_t a = gh_args("pr", "close", target_pr, NULL);
+        gh_append_repo_flag(&a, resolved_repo, target_pr);
+        ok = pr_step(env, "close", &a, rp, &done, &err);
+    }
+    if (!ok) {
+        fail(out, err);
+        err = NULL;
+        goto out;
+    }
+    {
+        strvec_t a = gh_args("pr", "view", target_pr, NULL);
+        gh_append_repo_flag(&a, resolved_repo, target_pr);
+        strvec_push(&a, "--json");
+        strvec_push(&a, GH_PR_CREATE_FIELDS);
+        char *e = NULL;
+        view = gh_json(env->cwd, &a, rp, true, &e); /* best effort: the update already succeeded */
+        free(e);
+        strvec_free(&a);
+    }
+    {
+        const json_t *vn = gh_nn(gh_oc(view, "number")), *vt = gh_nn(gh_oc(view, "title"));
+        char *ns = vn ? gh_jsv(vn) : xasprintf("%lld", (long long)target);
+        char *ht = vt ? gh_jsv(vt) : xstrdup(title ? title : pr);
+        strvec_t L = {0};
+        strvec_push_own(&L, xasprintf("# Updated Pull Request #%s: %s", ns, ht));
+        free(ns);
+        free(ht);
+        strvec_push(&L, "");
+        gh_push(&L, "URL", gh_oc(view, "url"));
+        const json_t *sv = gh_nn(gh_oc(view, "state"));
+        if (sv) gh_push(&L, "State", sv);
+        else if (state) gh_push_s(&L, "State", str_eq(state, "open") ? "OPEN" : "CLOSED");
+        const json_t *drv = gh_nn(gh_oc(view, "isDraft"));
+        if (drv) gh_push(&L, "Draft", drv);
+        else if (has_draft) gh_push_b(&L, "Draft", draft);
+        const json_t *bv = gh_nn(gh_oc(view, "baseRefName"));
+        if (bv) gh_push(&L, "Base", bv);
+        else gh_push_s(&L, "Base", base);
+        gh_push(&L, "Head", gh_oc(view, "headRefName"));
+        char *lb = gh_labels(gh_oc(view, "labels"));
+        gh_push_s(&L, "Labels", lb);
+        free(lb);
+        char *t = gh_join_trim(&L);
+        gh_text_result(out, t, NULL, NULL, false);
+        free(t);
+        strvec_free(&L);
+    }
+out:
+    if (body_file) unlink(body_file);
+    if (body_dir) rmdir(body_dir);
+    free(body_file);
+    free(body_dir);
+    json_free(view);
+    strvec_free(&reviewers);
+    strvec_free(&assignees);
+    strvec_free(&labels);
+    strvec_free(&done);
+    free(err);
+    free(url_repo);
+    free(target_pr);
+    free(resolved_repo);
+    free(pr);
+    free(repo);
+    free(title);
+    free(base);
 }
 
 /* ---------- run_watch (gh-run-watch.ts) ---------- */
@@ -2773,6 +3318,7 @@ static int github_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *arg
     if (str_eq(op, "repo_view")) op_repo_view(env, args, out);
     else if (str_eq(op, "file_read")) op_file_read(env, args, out);
     else if (str_eq(op, "pr_create")) op_pr_create(env, args, out);
+    else if (str_eq(op, "pr_update")) op_pr_update(env, args, out);
     else if (str_eq(op, "pr_checkout")) op_pr_checkout(env, args, out);
     else if (str_eq(op, "pr_push")) op_pr_push(env, args, out);
     else if (str_eq(op, "search_issues")) op_search(env, args, S_ISSUES, out);
@@ -2792,11 +3338,11 @@ agent_tool_t *tool_github_new(tool_env_t *env) {
     char *desc = tool_prompt("github", NULL);
     json_t *s = schema_lit(
         "{\"type\":\"object\",\"properties\":{"
-        "\"op\":{\"type\":\"string\",\"enum\":[\"repo_view\",\"file_read\",\"pr_create\",\"pr_checkout\",\"pr_push\",\"search_issues\","
+        "\"op\":{\"type\":\"string\",\"enum\":[\"repo_view\",\"file_read\",\"pr_create\",\"pr_update\",\"pr_checkout\",\"pr_push\",\"search_issues\","
         "\"search_prs\",\"search_code\",\"search_commits\",\"search_repos\",\"run_watch\"],\"description\":\"github operation\"},"
         "\"repo\":{\"type\":\"string\",\"description\":\"owner/repo\"},"
         "\"branch\":{\"type\":\"string\",\"description\":\"branch\"},"
-        "\"path\":{\"type\":\"string\",\"description\":\"repository-relative file path\"},"
+        "\"path\":{\"type\":\"string\",\"description\":\"repository-relative file or directory path (optional :start-end line range)\"},"
         "\"pr\":{\"anyOf\":[{\"type\":\"string\"},{\"type\":\"array\",\"items\":{\"type\":\"string\"}}],\"description\":\"pr number, url, or branch\"},"
         "\"force\":{\"type\":\"boolean\",\"description\":\"reset existing local branch\"},"
         "\"forceWithLease\":{\"type\":\"boolean\",\"description\":\"force-with-lease push\"},"
@@ -2804,11 +3350,12 @@ agent_tool_t *tool_github_new(tool_env_t *env) {
         "\"body\":{\"type\":\"string\",\"description\":\"pr body markdown\"},"
         "\"base\":{\"type\":\"string\",\"description\":\"pr base branch\"},"
         "\"head\":{\"type\":\"string\",\"description\":\"pr head branch\"},"
-        "\"draft\":{\"type\":\"boolean\",\"description\":\"open pr as draft\"},"
+        "\"draft\":{\"type\":\"boolean\",\"description\":\"open pr as draft or toggle draft state on pr_update\"},"
         "\"fill\":{\"type\":\"boolean\",\"description\":\"auto-fill pr title/body from commits\"},"
         "\"reviewer\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"reviewers\"},"
         "\"assignee\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"assignees\"},"
         "\"label\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"labels\"},"
+        "\"state\":{\"type\":\"string\",\"enum\":[\"open\",\"closed\"],\"description\":\"pr state\"},"
         "\"query\":{\"type\":\"string\",\"description\":\"search query\"},"
         "\"since\":{\"type\":\"string\",\"description\":\"lower-bound date filter\"},"
         "\"until\":{\"type\":\"string\",\"description\":\"upper-bound date filter\"},"

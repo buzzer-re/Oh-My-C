@@ -630,6 +630,8 @@ static const char *infer_op(const json_t *args, bool has_phases) {
 }
 
 static int todo_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args, tool_result_t *out) {
+    /* after every earlier call: each todo call rewrites the list the one before it left */
+    if (!tools_wait_every(ctx)) return 0;
     tool_env_t *env = self->ud;
     UNUSED(ctx);
     pthread_mutex_lock(&env->mu);
@@ -728,6 +730,7 @@ agent_tool_t *tool_todo_new(tool_env_t *env) {
         "\"description\":\"tasks for flat init or append\"}},\"required\":[\"op\"],\"additionalProperties\":false}");
     agent_tool_t *t = agent_tool_new("todo", "Todo", desc, s, todo_execute);
     t->strict = TOOL_STRICT;
+    t->touched_files = tools_touches_nothing; /* later edits and reads need not wait for it */
     t->lenient_args = true; /* omp lenientArgValidation: execute() reports schema errors itself */
     free(desc);
     t->ud = env;
@@ -1209,6 +1212,7 @@ static json_t *split_radio_fieldsets(const hf_form_t *form) {
 }
 
 static int ask_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args, tool_result_t *out) {
+    if (!tools_wait_every(ctx)) return 0;
     tool_env_t *env = self->ud;
     if (!env->ui.form && !(env->ui.select && env->ui.input && env->ui.editor)) {
         tool_result_error(out, "Ask tool requires interactive mode");
@@ -1350,7 +1354,9 @@ agent_tool_t *tool_ask_new(tool_env_t *env) {
     json_set_bool(s, "additionalProperties", false);
     agent_tool_t *t = agent_tool_new("ask", "Ask", desc, s, ask_execute);
     t->strict = TOOL_STRICT;
-    t->exclusive = true; /* the form example lives in the description (omp f2c2894ffa), no `examples` */
+    /* the form example lives in the description (omp f2c2894ffa), no `examples`; touches no file: later edits run
+     * while the user answers */
+    t->touched_files = tools_touches_nothing;
     t->lenient_args = true; /* raw args reach execute() on schema failure: a bare string or legacy `questions` still asks */
     free(desc);
     t->ud = env;

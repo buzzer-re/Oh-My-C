@@ -407,7 +407,7 @@ static void op_file_read(tool_env_t *env, const json_t *args, tool_result_t *out
             free(t);
             free(size);
         } else {
-            gh_forge_file_result(env, file_path, json_sv(content), src, out);
+            gh_forge_file_result(env, file_path, json_sv(content), src, NULL, NULL, out);
             if (!out->is_error) {
                 json_free(out->details);
                 out->details = det_repo(ref.full, effective);

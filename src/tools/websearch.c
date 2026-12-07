@@ -275,7 +275,25 @@ static json_t *run_engine(const char *id, engine_fn fn, int def, int max, const 
 static json_t *s_parallel(const ws_params_t *p, ws_err_t *e) { return run_engine("parallel", ws_search_parallel, 10, 40, p, e); }
 static json_t *s_brave(const ws_params_t *p, ws_err_t *e) { return run_engine("brave", ws_search_brave, 10, 20, p, e); }
 static json_t *s_tavily(const ws_params_t *p, ws_err_t *e) { return run_engine("tavily", ws_search_tavily, 5, 20, p, e); }
-static json_t *s_exa(const ws_params_t *p, ws_err_t *e) { return run_engine("exa", ws_search_exa, 10, 25, p, e); }
+static json_t *s_exa(const ws_params_t *p, ws_err_t *e) {
+    sresults_t res = {0};
+    char *err = NULL, *answer = NULL;
+    int rc = ws_search_exa(p->query, clamp_results(want_results(p), 10, 25), str_eq(settings_str("exa.searchMode", "lite"), "full"),
+                           &res, &answer, &err);
+    if (rc != 0) {
+        sres_free(&res);
+        if (rc == -2) fail_typed(e, "exa", 0, xasprintf("%s web search is not configured.", label_of("exa")));
+        else fail_plain(e, err ? err : xstrdup("Exa search failed"));
+        return NULL;
+    }
+    json_t *r = resp_new("exa"), *srcs = json_get(r, "sources");
+    if (answer) json_set_str(r, "answer", answer);
+    for (size_t i = 0; i < res.n; i++)
+        json_push(srcs, src_new(res.v[i].title, res.v[i].url, *res.v[i].snippet ? res.v[i].snippet : NULL, res.v[i].date));
+    sres_free(&res);
+    free(answer);
+    return r;
+}
 static json_t *s_ddg(const ws_params_t *p, ws_err_t *e) { return run_engine("duckduckgo", ws_search_ddg, 10, 30, p, e); }
 
 static bool always(const ai_model_t *m) { return true; }
@@ -585,7 +603,7 @@ static json_t *s_openai(const ws_params_t *p, ws_err_t *e) {
     json_set_str(body, "input", p->query);
     json_t *tools = json_arr(), *tool = json_obj();
     json_set_str(tool, "type", "web_search");
-    /* providers.openaiExternalWebAccess off: only OpenAI's cached index (sent only when off, live access is the default) */
+    /* index-only search (omp 83e0669c99): sent only when off, since live access is OpenAI's default */
     if (!settings_bool("providers.openaiExternalWebAccess", true)) json_set_bool(tool, "external_web_access", false);
     json_push(tools, tool);
     json_set(body, "tools", tools);
@@ -3757,6 +3775,7 @@ agent_tool_t *tool_web_search_new(tool_env_t *env) {
                            "\"additionalProperties\":false}");
     agent_tool_t *t = agent_tool_new("web_search", "Web Search", desc, s, web_search_execute);
     t->strict = TOOL_STRICT;
+    t->touched_files = tools_touches_nothing; /* later edits need not wait for the search */
     free(desc);
     t->ud = env;
     return t;

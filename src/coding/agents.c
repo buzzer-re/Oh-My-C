@@ -2237,16 +2237,18 @@ char *agents_read_output(const char *id_and_path, char **err) {
     }
     pthread_mutex_lock(&g_mu);
     aref_t *r = find_any_locked(id);
-    if (!r || r->is_main) {
+    if (!r || (r->is_main && r->gone)) {
         sb_t b = SB_INIT;
         size_t k = 0;
         for (size_t i = 0; i < g_refs.n && k < 5; i++)
             if (!g_refs.v[i]->is_main) sb_appendf(&b, "%s%s", k++ ? ", " : "", g_refs.v[i]->id);
         *err = b.len ? xasprintf("Not found: %s\nDid you mean: %s", id, sb_cstr(&b)) : xasprintf("Not found: %s\nList agents with history://", id);
         sb_free(&b);
-    } else if (r->has_output && !(r->running && !path) && (path || !blank_text(r->output))) {
+    } else if (r->is_main && path) { /* a main agent never publishes an output (omp 8ae2a28308) */
+        *err = xasprintf("%s is a main agent; it publishes no output. Read agent://%s for its progress.", r->id, r->id);
+    } else if (!r->is_main && r->has_output && !(r->running && !path) && (path || !blank_text(r->output))) {
         res = path ? json_path_extract(r->output, path, err) : xstrdup(r->output);
-    } else if (r->has_output && r->running) {
+    } else if (!r->is_main && r->has_output && r->running) {
         char *age = fmt_duration(now_ms() - r->published_at);
         res = xasprintf("[%s is running a newer turn; this output was published %s ago]\n\n%s", r->id, age, r->output);
         free(age);
@@ -2258,8 +2260,9 @@ char *agents_read_output(const char *id_and_path, char **err) {
          * shows what the agent did instead */
         json_t *c = json_obj();
         json_set_str(c, "id", r->id);
-        json_set_str(c, "status", r->running ? "running" : r->aborted ? "aborted" : "idle");
-        json_set_bool(c, "publishedEmpty", r->has_output && !r->running);
+        json_set_str(c, "status", ref_live_running(r) ? "running" : r->aborted ? "aborted" : "idle");
+        json_set_bool(c, "publishedEmpty", !r->is_main && r->has_output && !r->running);
+        json_set_bool(c, "main", r->is_main);
         json_set(c, "sections", json_arr());
         char *lt = last_text_of(ref_messages(r));
         if (lt) json_set_str(c, "lastText", lt);
