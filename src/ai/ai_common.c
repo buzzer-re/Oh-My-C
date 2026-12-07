@@ -448,10 +448,10 @@ json_t *ai_stream(const ai_model_t *model, const ai_context_t *ctx, const ai_str
     /* assertProviderEnabled: a provider the auth rules turn off is never called (nor probed), even with a key passed in */
     json_t *paused = paused_message(model, cb, ud);
     if (paused) return paused;
-    if (!tp_unverified || !tp_stream || !catalog_model_variant || !tp_unverified(model->raw))
+    if (!tp_unverified || !tp_stream || !catalog_model_variant || !model->thinking)
         return ai_stream_dispatch(model, ctx, opts, cb, ud);
     /* streamSimple: requests without an effort keep unknown thinking controls off the wire (withoutUnverifiedThinking) */
-    if (opts->reasoning == EFFORT_OFF || opts->disable_reasoning || opts->force_reasoning_off) {
+    if (tp_unverified(model->raw) && (opts->reasoning == EFFORT_OFF || opts->disable_reasoning || opts->force_reasoning_off)) {
         json_t *raw = json_clone(model->raw);
         json_del(raw, "thinking");
         json_set_bool(raw, "reasoning", false);

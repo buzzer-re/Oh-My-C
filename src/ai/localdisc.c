@@ -13,6 +13,7 @@
  * answered updates the cache. */
 #include "ai.h"
 #include "kiro.h"
+#include "ai/endpoint_type.h"
 #include "core/fs.h"
 
 #include <ctype.h>
@@ -574,6 +575,35 @@ static bool discovery_off(void) {
     return on < 0 ? env_truthy("OMC_NO_LOCAL_DISCOVERY") : !on;
 }
 
+/* #runEndpointProbes: fingerprint every untyped custom provider without a fresh cached detection (GETs only, with
+ * discovery's request auth); a newly detected type re-types its models (a static reload) */
+static void probe_endpoint_types(void) {
+    json_t *targets = catalog_endpoint_probe_targets(), *t;
+    bool retype = false;
+    json_arr_foreach(targets, i, t) {
+        const char *provider = json_get_str(t, "provider"), *base = json_get_str(t, "baseUrl");
+        if (provider_disabled(provider)) continue;
+        json_t *cached = et_read_detection(provider, base);
+        if (cached) {
+            json_free(cached);
+            continue;
+        }
+        char *key = probe_key(provider);
+        json_t *d = et_probe(base, json_get_obj(t, "headers"), key);
+        free(key);
+        if (!d) continue;
+        et_write_detection(provider, base, d);
+        if (json_get_str(d, "type")) {
+            LOGD("detected provider endpoint type: provider=%s type=%s evidence=%s", provider, json_get_str(d, "type"),
+                 json_get_str(d, "evidence"));
+            retype = true;
+        }
+        json_free(d);
+    }
+    json_free(targets);
+    if (retype) catalog_reload_models_file();
+}
+
 /* `only`: probe just that provider (a login), leaving the others' models and cache rows alone */
 static int discover(bool force, const char *only) {
     if (discovery_off()) return 0;
@@ -657,6 +687,7 @@ static int discover(bool force, const char *only) {
     }
     if (dirty) cache_save(cache);
     json_free(cache);
+    if (!only) probe_endpoint_types();
     return total;
 }
 

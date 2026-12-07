@@ -48,6 +48,24 @@ static const json_t *rules(void) {
     return g_rules;
 }
 
+const json_t *compat_rules_get(const char *key) { return json_get(rules(), key); }
+
+bool compat_provider_entry(const char *provider) {
+    const json_t *ids = json_get_arr(rules(), "providerIds");
+    if (!provider || !ids) return false;
+    size_t lo = 0, hi = json_len(ids); /* sorted */
+    while (lo < hi) {
+        size_t mid = (lo + hi) / 2;
+        int c = strcmp(json_sv(json_at(ids, mid)), provider);
+        if (!c) return true;
+        if (c < 0) lo = mid + 1;
+        else hi = mid;
+    }
+    return false;
+}
+
+bool compat_endpoint_type(const char *id) { return id && json_get(json_get_obj(rules(), "endpointTypes"), id) != NULL; }
+
 static bool arr_has(const json_t *arr, const char *s) {
     json_t *it;
     json_arr_foreach(arr, i, it) if (str_eq(json_sv(it), s)) return true;
@@ -1362,7 +1380,11 @@ static json_t *fallback_efforts(const char *api, const json_t *compat) {
     if (str_eq(api, "anthropic-messages")) n = 5;
     else if (str_eq(api, "bedrock-converse-stream")) n = 4;
     else if ((str_eq(api, "openai-completions") || str_eq(api, "openrouter")) && json_get(compat, "thinkingFormat"))
-        n = str_eq(json_get_str(compat, "thinkingFormat"), "openai") && json_get_bool(compat, "supportsReasoningEffort", false) ? 5 : 4;
+        /* both dialects pass the effort through unvalidated (top-level field or template kwarg) */
+        n = (str_eq(json_get_str(compat, "thinkingFormat"), "openai") || str_eq(json_get_str(compat, "thinkingFormat"), "chat-template")) &&
+                    json_get_bool(compat, "supportsReasoningEffort", false)
+                ? 5
+                : 4;
     else if (str_eq(api, "openai-responses") || str_eq(api, "openai-codex-responses") || str_eq(api, "azure-openai-responses"))
         n = 5;
     json_t *a = json_arr();
@@ -1699,6 +1721,21 @@ static char *clean_model_name(const char *name) {
     return t;
 }
 
+/* hasUnverifiedThinkingDialect: nothing establishes the chat-completions host's reasoning dialect: no endpoint type,
+ * catalog entry or endpoint-type rules for the provider id, known host, or rule- or config-set thinkingFormat /
+ * reasoningDisableMode. Loopback servers count: an unnamed local engine is as unknown as a remote one. */
+static bool unverified_dialect(const char *api, const char *provider, bool typed, const char *url, const json_t *user,
+                               const axes_t *ax) {
+    if (!str_eq(api, "openai-completions") || typed) return false;
+    if (compat_provider_entry(provider) || compat_endpoint_type(provider)) return false;
+    const json_t *sources[] = {user, json_get_obj(user, "whenThinking"), ax->wire};
+    for (size_t i = 0; i < ARRAY_LEN(sources); i++)
+        if (json_get(sources[i], "thinkingFormat") || json_get(sources[i], "reasoningDisableMode")) return false;
+    for (size_t i = 0; i < ARRAY_LEN(HOSTS); i++)
+        if (model_on(provider, url ? url : "", HOSTS[i].name)) return false;
+    return true;
+}
+
 /* ---------- buildModel ---------- */
 
 static void build_model(json_t *model) {
@@ -1757,6 +1794,11 @@ static void build_model(json_t *model) {
 
     json_t *thinking = resolve_thinking(api ? api : "", provider, url, id, json_get_str(model, "kind"), &idn, &ax, compat,
                                         json_get_obj(model, "thinking"), spec_reasoning);
+    if (thinking) { /* markThinkingDialect: derived afresh, a value carried in by explicit spec thinking is never trusted */
+        if (unverified_dialect(api, provider, json_get_str(model, "providerType") != NULL, url, user, &ax))
+            json_set_bool(thinking, "dialectUnverified", true);
+        else json_del(thinking, "dialectUnverified");
+    }
     if (thinking) json_set(model, "thinking", thinking);
     else json_del(model, "thinking");
     json_set_bool(model, "reasoning", reasoning || thinking != NULL);
@@ -1880,8 +1922,11 @@ void compat_finalize_custom(json_t *o, const json_t *reference) {
     /* reasoning ?? reference?.reasoning: left unset, nothing says whether the model reasons (the thinking probe decides) */
     if (!json_is_bool(json_get(o, "reasoning")) && json_is_bool(json_get(reference, "reasoning")))
         json_set_bool(o, "reasoning", json_get_bool(reference, "reasoning", false));
-    /* inheritReferenceThinking: wire routing is provider-specific, so only a same-provider reference */
-    if (!json_get_obj(o, "thinking") && json_get_obj(reference, "thinking") && str_eq(json_get_str(reference, "provider"), provider))
+    /* inheritReferenceThinking: wire routing is provider-specific, so only a same-provider reference (the endpoint type
+     * stands in for the provider) */
+    const char *host = json_get_str(o, "providerType") ? json_get_str(o, "providerType") : provider;
+    bool same_host = str_eq(json_get_str(reference, "provider"), host);
+    if (!json_get_obj(o, "thinking") && json_get_obj(reference, "thinking") && same_host)
         json_set(o, "thinking", json_clone(json_get(reference, "thinking")));
     if (!ex_ctx) json_set_int(o, "contextWindow", json_get_int(reference, "contextWindow", 128000));
     if (!ex_max) json_set_int(o, "maxTokens", json_get_int(reference, "maxTokens", 16384));
@@ -1889,7 +1934,16 @@ void compat_finalize_custom(json_t *o, const json_t *reference) {
         json_set(o, "omitMaxOutputTokens", json_clone(json_get(reference, "omitMaxOutputTokens")));
     const json_t *rc = json_get_obj(reference, "compatConfig");
     if (rc) {
-        json_t *m = compat_merge(rc, json_get_obj(o, "compat"));
+        /* referenceCompatForProvider: whether `reasoning_effort` is sent and its wire values are host contracts, so
+         * only a same-provider reference lends them, as with its thinking */
+        json_t *lent = json_clone(rc);
+        if (!same_host) {
+            json_del(lent, "supportsReasoningEffort");
+            json_del(lent, "omitReasoningEffort");
+            json_del(lent, "reasoningEffortMap");
+        }
+        json_t *m = compat_merge(lent, json_get_obj(o, "compat"));
+        json_free(lent);
         json_set(o, "compat", m);
     }
     build_model(o);

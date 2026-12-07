@@ -112,6 +112,9 @@ int catalog_discover_local(bool force);
  * F5, catalog_rediscover; never under OMC_NO_LOCAL_DISCOVERY). catalog_discovery_stale(): the last one is older than
  * the built-in discovery cache TTL (2 h; OMC_DISCOVERY_TTL_MS overrides it for tests); false before any. */
 void catalog_note_online_refresh(void);
+/* the untyped custom providers whose serving engine may be fingerprinted (endpointTypeProbeBaseUrl): owned
+ * [{provider, baseUrl, headers?}] */
+json_t *catalog_endpoint_probe_targets(void);
 bool catalog_discovery_stale(void);
 /* refreshIfStale's discovery pass (the quick picker past the TTL): "online-if-uncached" over the implicit local servers
  * (fresh cache rows replay, llama.cpp is probed) and the Kiro roster (its own 2 h cache), keeping retry-fallback

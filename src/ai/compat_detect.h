@@ -20,6 +20,13 @@ typedef struct {
     char logical[256]; /* logical id when it differs from the wire id, else "" */
 } model_identity_t;
 
+/* a top-level key of the embedded rules (endpointTypes, endpointTypeAliases, endpointTypeDetection, ...), borrowed */
+const json_t *compat_rules_get(const char *key);
+/* providerEntry(provider) !== undefined: the id has a catalog provider entry (`providers/<id>.kdl`) */
+bool compat_provider_entry(const char *provider);
+/* the id is an endpoint type (`endpoint-type` in its provider rules): an engine or gateway models.yml `type` names */
+bool compat_endpoint_type(const char *id);
+
 /* classifyModel(provider, id, {lenient: true}) */
 void model_identity_classify(const char *provider, const char *id, model_identity_t *out);
 
