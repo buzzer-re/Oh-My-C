@@ -1,6 +1,7 @@
 /* rpc mode: JSONL commands on stdin, responses + agent events on stdout (omp RPC protocol subset). */
 #include "modes.h"
 #include "coding/compaction.h"
+#include "coding/costgate.h"
 #include "coding/postmortem.h"
 #include "coding/agents.h"
 #include "coding/modelctl.h"
@@ -1791,13 +1792,22 @@ again:;
     json_set_str(res, "type", "prompt_result");
     if (r->prompt_id) json_set_str(res, "id", r->prompt_id);
     json_set_bool(res, "agentInvoked", !refused);
+    /* #costCapOutcome: the cost gate refused a request of this run: `error` with code `cost_cap` */
+    char *cap = costgate_take_refusal(r->a) ? costgate_refusal() : NULL;
     /* a run stopped from inside (a cancelled ask, Esc) ends aborted even when its last turn completed */
-    const char *status = refused ? "error"
+    const char *status = refused || cap                                  ? "error"
                          : str_eq(stop, "aborted") || r->a->agent->cancel ? "aborted"
                          : str_eq(stop, "error")                          ? "error"
                                                                           : "completed";
     json_set_str(res, "status", status);
-    if (refused) {
+    if (cap && !refused) {
+        json_t *e = json_obj();
+        json_set_str(e, "message", cap);
+        json_set_bool(e, "retryable", false);
+        json_set_str(e, "code", "cost_cap");
+        json_set(res, "error", e);
+    } else if (refused) {
+        /* (refused before the agent: the prompt refusal) */
         json_t *e = json_obj();
         json_set_str(e, "message", r->a->prompt_refusal ? r->a->prompt_refusal : "error");
         json_set_str(e, "provider", r->a->model ? r->a->model->provider : "");
@@ -1815,6 +1825,7 @@ again:;
         if (json_get(last, "errorStatus")) json_set_int(e, "httpStatus", json_get_int(last, "errorStatus", 0));
         json_set(res, "error", e);
     }
+    free(cap);
     /* goal mode: keep going with hidden continuation turns while the goal is active and making progress */
     bool was_cont = false;
     const char *prev_type = r->hidden;
