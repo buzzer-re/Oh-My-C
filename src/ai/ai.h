@@ -74,6 +74,10 @@ json_t *catalog_auth_providers(void);                  /* borrowed array of OAut
  * stored logins stay on disk. The reason is borrowed; the error ("<provider> is turned off: <reason>") owned. */
 const char *catalog_provider_pause_reason(const char *provider);
 char *catalog_provider_disabled_error(const char *provider);
+/* setCommandConfigValuesEnabled: whether `!command` API keys (models.yml, auth.json) may run in this process; a
+ * disabled command value resolves to nothing. `omc models` listing turns it off (only `refresh` runs them). */
+void ai_set_command_values_enabled(bool on);
+bool ai_command_values_enabled(void);
 /* setUnpausedProviders: paused ids (a json string array) that ignore their `disabled` rule; replaces the list */
 void catalog_set_unpaused_providers(const json_t *ids);
 /* auth rule `login-warning "<text>"` (providerLoginWarning): the account risk a new login must accept first. Borrowed */

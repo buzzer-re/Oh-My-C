@@ -836,11 +836,16 @@ char *ai_env_api_key(const char *provider) {
     if (ck) {
         const char *ev = env_get(ck);
         if (ev) return xstrdup(ev);
-        if (ck[0] == '!') return proc_shell_capture(ck + 1, NULL, 10000);
+        if (ck[0] == '!') return ai_command_values_enabled() ? proc_shell_capture(ck + 1, NULL, 10000) : NULL;
         return xstrdup(ck);
     }
     return NULL;
 }
+
+/* setCommandConfigValuesEnabled: metadata-only callers (`omc models` listing) never run `!command` values */
+static volatile bool g_command_values = true;
+void ai_set_command_values_enabled(bool on) { g_command_values = on; }
+bool ai_command_values_enabled(void) { return g_command_values; }
 
 /* hook implemented by the auth module; weak so ai can link standalone */
 extern bool auth_has_credentials(const char *provider) __attribute__((weak));

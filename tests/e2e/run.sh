@@ -1444,6 +1444,11 @@ check "discover flat window" "lm-studio flat-window ctx=1000000"  printf '%s\n' 
 check "discovery cache"    '"baseUrl": "http://127.0.0.1:'"$DPORT"'/lms/v1"'  python3 -I -m json.tool "$T/dagent/local-models.json"
 kill $DPID 2>/dev/null
 check "cached when down"   "│ llava:7b"  "${DENV[@]}" "$B" models
+# listing never runs a `!command` API key; only `models refresh` may (omp d2135f0649)
+printf '{"lm-studio":{"type":"api_key","key":"!touch %s"}}' "$T/dagent/cmd-ran" > "$T/dagent/auth.json"
+check "models no command"  "not run"  bash -c "${DENV[*]} '$B' models >/dev/null 2>&1 </dev/null; [ -e '$T/dagent/cmd-ran' ] && echo ran || echo 'not run'"
+check "refresh runs command" "ran"  bash -c "${DENV[*]} '$B' models refresh >/dev/null 2>&1 </dev/null; [ -e '$T/dagent/cmd-ran' ] && echo ran || echo 'not run'"
+rm -f "$T/dagent/auth.json"
 # an env var that redirects a built-in local provider to a dead endpoint: omp's header config warning
 if python3 -c 'import pty' 2>/dev/null; then
     check "discover warning" "localdisc warn tui ok"  python3 -I "$ROOT/tests/e2e/localdisc_warn_tui.py" "$B" "$T/ldwarn" "$((PORT + 43))"
