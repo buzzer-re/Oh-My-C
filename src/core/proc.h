@@ -19,6 +19,8 @@ typedef struct {
     bool new_session;             /* setsid (default true via proc_run) */
     bool use_pty;                 /* run attached to a pseudo-terminal */
     volatile sig_atomic_t *cancel;/* polled; nonzero => kill */
+    const volatile int *paused;   /* polled; nonzero => the deadline is paused, time spent so does not count (a tool
+                                   * command waiting on the user's verdict) */
     proc_output_cb on_output;
     void *ud;
     /* shell_run only: text run in the session shell right before the command file is sourced, on the wrapper line

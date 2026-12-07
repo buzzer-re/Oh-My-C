@@ -1548,9 +1548,14 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
         bool fin = false, steered = false;
         char *aborted_text = NULL; /* raceJobSettlement "aborted": the job's latest text when the caller cancelled */
         int64_t deadline = mono_ms() + wait_ms;
+        const volatile int *verdict = toolcmd_run_verdict_waits(tc_run);
         for (;;) {
+            /* a tool command waiting on the user's verdict holds the wait, steering included; a fresh threshold window
+             * starts once it returns. A zero wait backgrounds before anything can hold the run. */
+            bool held = wait_ms > 0 && verdict && *verdict;
+            if (held) deadline = mono_ms() + wait_ms;
             /* raceJobSettlement: a steering signal already up (or raised mid-wait) backgrounds the command at once */
-            if (!(ctx && ctx->cancel && *ctx->cancel) && steer_signal(ctx)) {
+            if (!held && !(ctx && ctx->cancel && *ctx->cancel) && steer_signal(ctx)) {
                 steered = true;
                 break;
             }
@@ -1611,6 +1616,7 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
                          .new_session = true,
                          .use_pty = pty,
                          .cancel = ctx->cancel,
+                         .paused = toolcmd_run_verdict_waits(tc_run),
                          .on_output = bash_on_output,
                          .ud = &bs,
                          .powershell = ps};

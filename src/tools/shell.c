@@ -484,7 +484,7 @@ static int run_locked(shell_t *s, const char *cmd, const char *cwd, const proc_o
     free(script);
     size_t cap = o && o->max_output ? o->max_output : (16u << 20);
     sb_t out = SB_INIT, ctl = SB_INIT;
-    int64_t deadline = o && o->timeout_ms > 0 ? mono_ms() + o->timeout_ms : 0;
+    int64_t deadline = o && o->timeout_ms > 0 ? mono_ms() + o->timeout_ms : 0, last = mono_ms();
     size_t emitted = 0, scan = 0;
     bool done = false, ofd_eof = false;
     while (!done) {
@@ -492,7 +492,10 @@ static int run_locked(shell_t *s, const char *cmd, const char *cwd, const proc_o
             res->cancelled = true;
             break;
         }
-        if (deadline && mono_ms() > deadline) {
+        int64_t now = mono_ms();
+        if (deadline && o->paused && *o->paused) deadline += now - last; /* a verdict wait does not count */
+        last = now;
+        if (deadline && now > deadline) {
             res->timed_out = true;
             break;
         }

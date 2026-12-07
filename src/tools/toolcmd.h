@@ -137,6 +137,9 @@ void toolcmd_run_ref(toolcmd_run_t *r);
 void toolcmd_run_unref(toolcmd_run_t *r);
 /* the bash call returned (its ctx is gone); dispatches keep running with the run's own state */
 void toolcmd_run_detach(toolcmd_run_t *r);
+/* awaitingVerdict: nonzero while one of the run's tool commands waits on the user's verdict (`propose`); a bash run's
+ * deadline and auto-background wait hold meanwhile. NULL without a run. */
+const volatile int *toolcmd_run_verdict_waits(toolcmd_run_t *r);
 /* the shell run is over: unregister and release */
 void toolcmd_run_end(toolcmd_run_t *r);
 

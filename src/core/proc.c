@@ -230,7 +230,7 @@ int proc_run(const char *const *argv, const proc_opts_t *o, proc_result_t *res) 
     int out_fd = out_p[0], err_fd = err_p[0];
     set_nonblock(out_fd);
     if (err_fd >= 0) set_nonblock(err_fd);
-    int64_t deadline = o->timeout_ms > 0 ? mono_ms() + o->timeout_ms : 0;
+    int64_t deadline = o->timeout_ms > 0 ? mono_ms() + o->timeout_ms : 0, last = mono_ms();
     bool killed = false;
     int status = 0;
     bool reaped = false;
@@ -244,7 +244,10 @@ int proc_run(const char *const *argv, const proc_opts_t *o, proc_result_t *res) 
         int wait = 100;
         int pr = poll(pf, (nfds_t)np, wait);
         if (pr < 0 && errno != EINTR) break;
-        if (!killed && ((o->cancel && *o->cancel) || (deadline && mono_ms() > deadline))) {
+        int64_t now = mono_ms();
+        if (deadline && o->paused && *o->paused) deadline += now - last;
+        last = now;
+        if (!killed && ((o->cancel && *o->cancel) || (deadline && now > deadline))) {
             if (o->cancel && *o->cancel) res->cancelled = true;
             else res->timed_out = true;
             kill(-pid, SIGTERM);

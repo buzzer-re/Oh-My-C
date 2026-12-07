@@ -858,6 +858,10 @@ check "branch summary request" 'request "<conversation>\n\n\nAssistant: plain an
 # plan mode without a review surface: `propose` auto-approves (ACP-without-elicitation semantics)
 check "plan propose"   'Tool said: Plan approved at local://retry-plan.md. Plan mode exited; proceed with the implementation.' python3 -I "$ROOT/tests/e2e/plan_rpc.py" "$B" --plan-mode
 check "plan propose dispatch" '"toolCommands": [{"args": {"title": "retry"}, "exitCode": 0, "inner": {"planExists": true, "planFilePath": "local://retry-plan.md", "title": "retry"}, "mode": "execute", "tier": "read", "tool": "propose"}]' python3 -I "$ROOT/tests/e2e/plan_rpc.py" "$B" --plan-mode
+# a `propose` waiting on the user's verdict holds bash auto-background and pauses the deadline (omp 5eaae4803a, 83922ad416)
+printf 'bash:\n  autoBackground:\n    thresholdMs: 1000\n' > "$T/agent/config.yml"
+check "acp propose wait" "propose wait ok"  python3 -I "$ROOT/tests/e2e/acp_propose_wait.py" "$B"
+rm -f "$T/agent/config.yml"
 # the plan mode rules ride as a hidden per-prompt developer message (`plan-mode-context`), never in the system prompt,
 # never persisted, and leave live history once plan mode ends (omp c228352c6e)
 : > "$T/req.jsonl"; python3 -I "$ROOT/tests/e2e/plan_rpc.py" "$B" --plan-mode >/dev/null 2>&1 </dev/null
