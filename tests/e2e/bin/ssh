@@ -1,5 +1,6 @@
 #!/bin/sh
 # Fake OpenSSH client for e2e tests: validates the argv shape omc builds and runs the remote command locally.
+[ -n "$FAKE_SSH_ARGV" ] && echo "$*" >> "$FAKE_SSH_ARGV"
 while [ $# -gt 0 ]; do
     case "$1" in
         -n|-T) shift ;;

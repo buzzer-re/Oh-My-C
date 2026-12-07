@@ -378,7 +378,15 @@ static bool has_root_markers(const char *dir, const json_t *markers) {
     return hit;
 }
 
-/* resolveCommand: project-local bin dirs, then $PATH */
+/* an `lsp.*` source policy switch as the operator set it: project settings cannot set these (omp 2847f53b50) */
+static bool lsp_operator_bool(const char *path) {
+    json_t *v = settings_operator_get(path);
+    bool r = !json_is_bool(v) || v->u.b;
+    json_free(v);
+    return r;
+}
+
+/* resolveCommand: project-local bin dirs (unless `lsp.localBinaries` is off), then $PATH */
 static char *resolve_command(const char *command, const char *cwd) {
     static const char *const py[] = {"pyproject.toml", "ty.toml", "requirements.txt", "setup.py", "setup.cfg",
                                      "Pipfile", "pyrightconfig.json", "ruff.toml", ".ruff.toml", NULL};
@@ -397,6 +405,7 @@ static char *resolve_command(const char *command, const char *cwd) {
         free(abs);
         return NULL;
     }
+    if (!lsp_operator_bool("lsp.localBinaries")) return which(command);
     for (size_t i = 0; i < ARRAY_LEN(local); i++) {
         bool any = false;
         for (const char *const *m = local[i].markers; *m && !any; m++) {
@@ -514,12 +523,14 @@ static json_t *load_config(const char *cwd, json_t **nested_out, json_t **unreso
     json_free(defaults);
     /* configFileSources("lsp"), lowest priority first: home, user dirs, project dirs, cwd */
     static const char *const names[] = {".lsp.yml", "lsp.yml", ".lsp.yaml", "lsp.yaml", ".lsp.json", "lsp.json"};
+    /* `lsp.projectConfig: false` loads user-level config only */
+    bool project = lsp_operator_bool("lsp.projectConfig");
     strvec_t dirs = {0};
     strvec_push(&dirs, home_dir());
     strvec_push(&dirs, omc_agent_dir());
     static const char *const pdirs[] = {".pi", ".omp", ".omc"};
-    for (size_t k = 0; k < ARRAY_LEN(pdirs); k++) strvec_push_own(&dirs, path_join(cwd, pdirs[k]));
-    strvec_push(&dirs, cwd);
+    for (size_t k = 0; project && k < ARRAY_LEN(pdirs); k++) strvec_push_own(&dirs, path_join(cwd, pdirs[k]));
+    if (project) strvec_push(&dirs, cwd);
     for (size_t k = 0; k < dirs.n; k++) {
         for (size_t i = 0; i < ARRAY_LEN(names); i++) {
             char *p = path_join(dirs.v[k], names[i]);
@@ -530,8 +541,9 @@ static json_t *load_config(const char *cwd, json_t **nested_out, json_t **unreso
         }
     }
     strvec_free(&dirs);
-    json_t *s2 = settings_get("lsp.servers");
+    json_t *s2 = project ? json_clone(settings_get("lsp.servers")) : settings_operator_get("lsp.servers");
     if (json_is_obj(s2)) merge_servers(merged, s2);
+    json_free(s2);
     json_t *servers = json_obj(), *nested = json_obj(), *unresolved = json_obj();
     const char *k;
     json_t *v;
@@ -3653,6 +3665,12 @@ static void do_diagnostics(call_t *k) {
     const char *file = json_get_str(k->args, "file");
     const char *cwd = k->lt->env->cwd;
     if (str_eq(file, "*")) {
+        /* the project's own checkers run project-controlled build scripts: an operator can refuse them */
+        if (!lsp_operator_bool("lsp.workspaceDiagnostics")) {
+            reply(k->out, "Workspace diagnostics are disabled (lsp.workspaceDiagnostics). Pass a file path or glob instead of \"*\".",
+                  k->action, NULL, false, k->args);
+            return;
+        }
         char *s = workspace_diagnostics(cwd, &k->bg);
         reply(k->out, s, k->action, NULL, true, k->args);
         free(s);

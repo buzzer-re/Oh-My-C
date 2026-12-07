@@ -839,6 +839,13 @@ mkdir -p "$T/sshhome/.ssh/conf.d" && printf 'Host cfgalias box *.corp !neg\n  Ho
 printf 'Host included\n' > "$T/sshhome/.ssh/conf.d/a.conf"
 check "ssh config hosts" $'- [box](ssh://box/) — `me@localhost` (test box)\n- [cfgalias](ssh://cfgalias/)\n- [included](ssh://included/)'  env HOME="$T/sshhome" PATH="$ROOT/tests/e2e/bin:$PATH" "$B" --model mock/mock-1 -p "read:ssh://"
 check "ssh read sel"   "2:remote two"       env PATH="$ROOT/tests/e2e/bin:$PATH" "$B" --model mock/mock-1 -p "read:ssh://box$T/remote.txt:2"
+# ssh.multiplexing: false passes no ControlMaster/ControlPath/ControlPersist (omp #17532)
+printf 'ssh:\n  multiplexing: false\n' > "$T/agent/config.yml"
+env FAKE_SSH_ARGV="$T/sshargv" PATH="$ROOT/tests/e2e/bin:$PATH" "$B" --model mock/mock-1 -p "read:ssh://box$T/remote.txt:2" </dev/null >/dev/null 2>&1
+rm -f "$T/agent/config.yml"
+check "ssh no multiplexing" "plain"  bash -c 'grep -q ControlMaster "$0" && echo multiplexed || echo plain' "$T/sshargv"
+env FAKE_SSH_ARGV="$T/sshargv2" PATH="$ROOT/tests/e2e/bin:$PATH" "$B" --model mock/mock-1 -p "read:ssh://box$T/remote.txt:2" </dev/null >/dev/null 2>&1
+check "ssh multiplexing" "ControlMaster=auto"  cat "$T/sshargv2"
 # a directory listing's script goes to the remote shell over stdin (fish/csh login shells, omp 34bcf8dde8)
 mkdir -p "$T/sshlsd/inner"
 check "ssh listing"    "inner/"  env PATH="$ROOT/tests/e2e/bin:$PATH" "$B" --model mock/mock-1 -p "read:ssh://box$T/sshlsd/"
@@ -1018,6 +1025,20 @@ check "lsp external started"  "started"  cat ext.out
 check "lsp external no marker"  "ext: no ext.mark in the file's directory or its parents"  bash -c 'cd extcwd && "$0" --model mock/mock-1 --no-session -p "$1"' "$B" "$(tc lsp '{"action":"symbols","file":"'"$PWD"'/extB/b.ext"}')"
 rm -f "$T/agent/config.yml"
 rm -rf extcwd extA extB ext.out
+# lsp.workspaceDiagnostics / lsp.projectConfig are operator-only: a user config turns them off, the project layer
+# cannot (omp 2847f53b50)
+printf 'lsp:\n  enabled: true\n  workspaceDiagnostics: false\n' > "$T/agent/config.yml"
+check "lsp workspace diag off" 'Tool said: Workspace diagnostics are disabled (lsp.workspaceDiagnostics). Pass a file path or glob instead of "*".'  "$B" --model mock/mock-1 -p "$(tc lsp '{"action":"diagnostics","file":"*"}')"
+mkdir -p lpc/.omc && echo x > lpc/a.pcx && : > lpc/pcx.mark
+printf '{"pcx":{"command":"%s/tests/e2e/bin-lsp/rust-analyzer","fileTypes":[".pcx"],"rootMarkers":["pcx.mark"]}}\n' "$ROOT" > lpc/lsp.json
+printf 'lsp:\n  workspaceDiagnostics: false\n' > lpc/.omc/config.yml
+printf 'lsp:\n  enabled: true\n  projectConfig: false\n' > "$T/agent/config.yml"
+check "lsp project config off" 'No language server handles .pcx files'  bash -c 'cd lpc && "$0" --model mock/mock-1 -p "$1"' "$B" "$(tc lsp '{"action":"diagnostics","file":"a.pcx"}')"
+printf 'lsp:\n  enabled: true\n' > "$T/agent/config.yml"
+check "lsp project config on" 'served'  bash -c 'cd lpc && "$0" --model mock/mock-1 -p "$1" | grep -q "No language server" && echo unserved || echo served' "$B" "$(tc lsp '{"action":"diagnostics","file":"a.pcx"}')"
+check "lsp project layer ignored" 'allowed'  bash -c 'cd lpc && "$0" --model mock/mock-1 -p "$1" | grep -q "Workspace diagnostics are disabled" && echo refused || echo allowed' "$B" "$(tc lsp '{"action":"diagnostics","file":"*","timeout":5}')"
+rm -f "$T/agent/config.yml"
+rm -rf lpc
 # automatic session title (interactive only, like omp's autoTitle): fork side request returns a card title
 : > "$T/req.jsonl"
 check "print no title"  "0"  bash -c "env -u OMC_NO_TITLE '$B' --model mock/mock-1 -p 'bash:echo untitled' >/dev/null; grep -c '<title-request>' '$T/req.jsonl'"

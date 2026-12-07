@@ -137,7 +137,7 @@ from omp's `prompts/internal-urls/*.md`, listing only what the session can serve
 | `mr://`, `mr://[<host>/<group…>/<project>/]<iid>[/diff[/i\|all]]` | `tools/mr.c`, `tools/gl.c` | GitLab merge requests through `glab`: recent listing (`?state=&limit=&author=&reviewer=&label=&source_branch=`), an explicit project's listing, MR overview with discussions (`?comments=0&unresolved=1`), changed files and diffs (advertised, with `mr-reference.md` in the URL reference, only with glab on PATH) | `mr-protocol.ts`, `gl-view.ts` |
 | `attachment://N` | `coding/imgattach.c`, `tools_common.c` | the file behind the newest message's `Image #N` (the attachment notice's path, else a session blob) | `attachment-protocol.ts` |
 | `pr://[owner/repo/]N[/diff[/i\|all]]`, `issue://[owner/repo/]N` | `tools/github.c` | GitHub REST; repo defaults to the cwd's github.com remote; token from `GITHUB_TOKEN`, `GH_TOKEN` or `gh` | `issue-pr-protocol.ts` |
-| `ssh://[user@]host[:port]/path` | `tools/ssh.c` | remote UTF-8 text (≤1 MiB) and directory listings through OpenSSH (ControlMaster, `BatchMode=yes`, hosts from `ssh.json`); byte-exact staged writes; read/write/edit | `ssh-protocol.ts` |
+| `ssh://[user@]host[:port]/path` | `tools/ssh.c` | remote UTF-8 text (≤1 MiB) and directory listings through OpenSSH (ControlMaster unless `ssh.multiplexing: false`, `BatchMode=yes`, hosts from `ssh.json`); byte-exact staged writes; read/write/edit | `ssh-protocol.ts` |
 | `out://` | `out_url.c` (`iurl.h`) | write-only mid-turn reply to the user (`Shown to the user.`; ≤64 KiB; `cmd > out://` redirects in bash become `details.replies`); on where `out.enabled` says, unset = top-level interactive TUI only; never for subagents | `out-protocol.ts` |
 | `cfg://[namespace\|setting][/save]` | `cfg_url.c` | settings view over omp's registry (`assets/config/settings-registry.json`): tree, namespace, setting detail with source; writes need the top-level TUI and the user's approval (runtime override, `/save` → config.yml) | `cfg-protocol.ts` A record setting's write is a patch: only the entries it names change, `null` removes one, the prompt and result show just those entries (previous value as the restoring patch); `/save` keeps the global record's other entries; a session write that would remove an entry the config files supply fails before asking (`cfg-entry-configured.md`). |
 | `conflict://N[/ours\|theirs\|base]`, `conflict://*` | `conflict.c` | git conflict blocks registered by `read` (window footer, `<path>:conflicts` index); `write` splices the block (`@ours`/`@theirs`/`@base`/`@both`) | `conflict-protocol.ts` |
@@ -470,7 +470,10 @@ RPC/ACP: `coding/slashmcp.c`) and `omc ssh` share it; `ssh://` reads the same fi
 JSON-RPC over stdio to language servers chosen by file type from `assets/lsp-servers.json` (omp's
 definitions) merged with user `lsp.json`/`.lsp.json`/`lsp.yml`. Servers start lazily and are shared
 with subagents. A server whose root holds a Python venv (`.venv/` or `venv/` with `pyvenv.cfg`) starts with it
-activated (`VIRTUAL_ENV`, its `bin`/`Scripts` first on `PATH`). `lsp_after_write()` syncs written files and returns diagnostics, which are appended to
+activated (`VIRTUAL_ENV`, its `bin`/`Scripts` first on `PATH`). Operator-only switches (a project config layer cannot
+set them, `settings_operator_get`): `lsp.projectConfig: false` loads user-level config only (no cwd `lsp.*`, project
+config dirs or project `lsp.servers`), `lsp.localBinaries: false` resolves binaries from `PATH` only, and
+`lsp.workspaceDiagnostics: false` refuses `diagnostics` with `file: "*"`. `lsp_after_write()` syncs written files and returns diagnostics, which are appended to
 write results (`lsp.diagnosticsOnWrite`, on) and to edit results only with `lsp.diagnosticsOnEdit`
 (off by default, like omp). The wait is `lsp.diagnosticsWaitMs`.
 Timeouts follow omp's `resolveLspTimeouts`.
