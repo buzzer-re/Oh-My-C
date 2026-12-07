@@ -3313,12 +3313,12 @@ static bool sloppy_stage(fsrc_t *fs, const json_t *args, stageds_t *out, perr_t 
         strvec_t notes = {0};
         const char *kind = K_APPLY;
         char *after = NULL;
-        sloppy_outcome_t oc =
-            sloppy_apply(r->text, secs.v[i].body, r->display, fs->o->store, r->abs, &notes, &after, &err, &kind);
-        if (oc == SLOPPY_FAILED) { /* a section that does not parse fails the whole payload */
+        sloppy_outcome_t oc = sloppy_apply(r->text, secs.v[i].body, r->display, fs->o->store, r->abs, multi, &notes,
+                                           &after, &err, &kind);
+        /* a section that does not parse fails a single-file payload; in a multi-file one it is that file's rejection */
+        if (oc == SLOPPY_FAILED) {
             fail(e, kind, err);
             err = NULL;
-            if (multi) wrap_in_file(e, r->display);
             strvec_free(&notes);
             ok = false;
             break;

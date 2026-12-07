@@ -106,12 +106,14 @@ void sloppy_inspect_paths(const char *input, strvec_t *paths);
 /* apply one section body to LF text, rejecting failing operations alone (omp modes/sloppy/apply.rs apply_sloppy):
  * SLOPPY_CHANGED: *out_text (owned) is the new text, *err (owned, may be NULL) the rejected operations' failures;
  * SLOPPY_UNCHANGED: nothing changed, *err (owned) says why (every operation rejected, or a no-op);
- * SLOPPY_FAILED: the section does not parse, *err (owned) leads with the parse-failure notice.
+ * SLOPPY_FAILED: the section does not parse, *err (owned) leads with the parse-failure notice. With `section` (one
+ * file of a multi-file payload, omp apply_section) a section that does not parse is SLOPPY_UNCHANGED instead, its
+ * failure without the notice.
  * *err_kind is the failure's kind; notes receives post-apply advisories. `store` (the session edit store, may be NULL)
  * counts identical no-ops of `canonical`. */
 typedef enum { SLOPPY_CHANGED, SLOPPY_UNCHANGED, SLOPPY_FAILED } sloppy_outcome_t;
 sloppy_outcome_t sloppy_apply(const char *text, const char *body, const char *path, void *store, const char *canonical,
-                              strvec_t *notes, char **out_text, char **err, const char **err_kind);
+                              bool section, strvec_t *notes, char **out_text, char **err, const char **err_kind);
 /* pathful sloppy payloads embedded in prose (omp extract_inline_sloppy_regions), byte offsets */
 typedef struct {
     size_t start, end;

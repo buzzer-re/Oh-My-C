@@ -1,5 +1,5 @@
 /* sloppy_int.h - internals shared by the sloppy edit engine's parser (sloppy.c) and matcher/applier (sloppy_apply.c).
- * Port of omp crates/edit/src/modes/sloppy/{types,parse,apply}.rs (v19.4.0). Every offset is a byte index into the
+ * Port of omp crates/edit/src/modes/sloppy/{types,parse,apply}.rs (v19.4.8). Every offset is a byte index into the
  * UTF-8 text it was computed against. */
 #ifndef OMC_SLOPPY_INT_H
 #define OMC_SLOPPY_INT_H
@@ -194,5 +194,7 @@ bool sl_ident_char(uint32_t cp);                     /* alphanumeric, _ or $ */
 /* ---------- Block selectors: the standalone multiline syntax block opening at a 1-based line ---------- */
 /* 1 = found (*start..*end: its first line's start to its last line's end), 0 = none, -1 = no language for path */
 int sl_standalone_block_at(const char *content, const char *path, size_t line, size_t *start, size_t *end);
+/* 0-based rows of `content` a (possibly multi-line) block selector opens on (apply.rs opener_rows) */
+sizes_t sl_opener_rows(const char *content, const char *selector);
 
 #endif
