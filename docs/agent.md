@@ -806,8 +806,12 @@ tools are exclusive and mountable as bash tool commands.
   `prompt_result` and its terminal `agent_end` emits `session_settled`; the TUI keeps the working row
   ("Waiting for background job <id>" / "Waiting for N background jobs: a, b, c +N") and the status-line
   activity window open, Esc ends the wait ("Stopped waiting · N background jobs still running (/jobs)")
-  and later results fold into context without starting a turn until a turn ends on its own. Job
-  wakes that land together deliver as one batch (100 ms coalescing).
+  and later results fold into context without starting a turn until a turn ends on its own. In the TUI, job
+  results, notify matches and peer messages that land within a second of each other start one turn (the 1 s idle
+  delivery window); a prompt submitted while they wait takes them along ahead of its message. RPC wakes at once.
+  An RPC `prompt` without `streamingBehavior` that lands while only a run the agent started streams (a background
+  delivery, a `resume`, a goal continuation) waits for it and takes the next turn (an `abort` meanwhile drops it
+  with `prompt_result {status: "aborted"}`); during a client prompt's run it still joins that run.
 - **Task result advisories** (task/index.ts `composeSpawnAdvisory`): a call that resolves ≥2 items to the
   generic `task`/`sonic` agents gets the `Tip:` specialization nudge (scout hint while scout is
   spawnable); a call with ≥2 async siblings gets the `Coordinate:` line (peer messaging on, spawn

@@ -916,7 +916,9 @@ static void ui_tool_frame(void *ud, const char *tool_call_id, const char *tool_n
     tui_post(u->tui, frame_apply, f);
 }
 
-/* jobs settling together deliver as one batch (omp's idle flush runs as a scheduled post-prompt task) */
+/* IDLE_DELIVERY_WINDOW_MS (omp bd8fe16e08): results, notices and peer messages landing within a second of each other
+ * start one turn; a prompt starting during the window takes them along (start_prompt_with) */
+#define IDLE_DELIVERY_WINDOW_MS 1000
 static int g_wake_timer;
 
 static void job_wake_flush(void *ud) {
@@ -926,7 +928,7 @@ static void job_wake_flush(void *ud) {
 
 static void job_wake_schedule(void *ud) {
     ui_t *u = ud;
-    if (!g_wake_timer) g_wake_timer = tui_add_timer(u->tui, 100, false, job_wake_flush, u);
+    if (!g_wake_timer) g_wake_timer = tui_add_timer(u->tui, IDLE_DELIVERY_WINDOW_MS, false, job_wake_flush, u);
 }
 
 static void ui_wake(void *ud) {
@@ -1018,6 +1020,13 @@ static void start_prompt_with(ui_t *u, const char *text, json_t *attachments) {
         free(rejected);
         restore_dropped_prompt(u, text, attachments);
         return;
+    }
+    /* #foldIdleDeliveriesIntoPrompt (omp 355d5521cb): what the idle delivery window holds rides this prompt's turn,
+     * ahead of the message, instead of starting a turn of its own after it */
+    json_t *held = app_fold_job_results(u->app);
+    if (held) {
+        ui_async_result(u, held);
+        json_free(held);
     }
     /* session.prompt expands file commands and prompt templates (drawn expanded, like the transcript row
      * omp reconciles); an MCP prompt command expands on the worker (prompts/get) and draws on message_start */

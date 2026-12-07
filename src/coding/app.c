@@ -3234,8 +3234,17 @@ char *app_job_results_text(app_t *a) {
 
 json_t *app_fold_job_results(app_t *a) {
     if (!a->env || !a->env->jobs) return NULL;
-    json_t *m = job_results_message(a);
-    if (!m) return NULL;
+    /* yieldQueue.takeIdle + irc.flushPending: notify matches, settled results and peer messages held for a turn */
+    char *t = app_job_results_text(a);
+    if (!t) return NULL;
+    json_t *m = msg_user_text(t);
+    free(t);
+    json_set_bool(m, "synthetic", true);
+    json_set_str(m, "customType", "async-result");
+    if (a->job_batch) {
+        json_set(m, "details", a->job_batch);
+        a->job_batch = NULL;
+    }
     if (a->session) { /* persisted like a delivered batch (on_agent_event's hidden custom_message entry) */
         char *txt = ai_message_text(m);
         json_t *e = json_obj();
