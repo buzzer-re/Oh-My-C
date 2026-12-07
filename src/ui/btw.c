@@ -1771,8 +1771,11 @@ static hist_t *hist_show(btw_ctl_t *c) {
     if (h_count(h) == 1) h->focus = 1;
     c->hist = h;
     tui_alt_screen(c->u->tui, true);
+    /* the sheet covers the whole screen: an ask or approval asking for the keys meanwhile gets them when it closes
+     * (omp 6756a6897e) */
     tui_overlay_opts_t o = {TUI_ANCHOR_TOP, 0, 0, 0, 0};
     tui_overlay_show(c->u->tui, &h->base, &o);
+    tui_overlay_block_under(c->u->tui, &h->base);
     return h;
 }
 
@@ -1788,7 +1791,8 @@ static void hist_close(btw_ctl_t *c) {
     ui_t *u = c->u;
     tui_overlay_hide(u->tui, &h->base);
     tui_alt_screen(u->tui, false);
-    ui_focus_editor_area(u);
+    /* a prompt that asked for the keys while the sheet was open has them now */
+    if (!tui_focus(u->tui) || tui_focus(u->tui) == &u->editor->base) ui_focus_editor_area(u);
     tui_component_destroy(&h->base);
     btw_req_t *r = c->active;
     if (r && is_active(c, r) && str_eq(latest_status(r), "running")) {
