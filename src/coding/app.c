@@ -2046,6 +2046,7 @@ static void approval_record_resolved(app_t *a, const char *call_id, const char *
     json_set_str(d, "toolName", name);
     json_set_bool(d, "approved", approved);
     if (why) json_set_str(d, "reason", why);
+    json_set_str(d, "by", "local"); /* omc has no extension that could answer (`extension`) */
     char *at = iso8601_now();
     json_set_str(d, "resolvedAt", at);
     free(at);
