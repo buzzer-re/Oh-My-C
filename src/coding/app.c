@@ -2504,6 +2504,7 @@ void app_refresh_skills_and_commands(app_t *a) {
     if (!a->opts.no_skills) {
         discovery_t fresh = {0};
         discover_all(a->cwd, &fresh, true, false, true);
+        discovery_add_explicit_skills(&fresh, &a->skill_paths); /* a reload keeps the --skill ones */
         autolearn_adopt_skills(a, &fresh);
         discovery_free(&fresh);
         discovery_copy_skills(&a->prompt_skills, &a->disc);
@@ -2648,7 +2649,10 @@ app_t *app_create(const app_opts_t *o, char **err) {
     a->env->session_ident = app_tool_session_ident;
     a->evalhost = evalhost_new(a);
     a->env->eval_bridge = app_eval_bridge;
+    if (o->skill_paths)
+        for (size_t i = 0; i < o->skill_paths->n; i++) strvec_push(&a->skill_paths, o->skill_paths->v[i]);
     discover_all(a->cwd, &a->disc, o->no_context_files, o->no_skills, o->no_rules);
+    discovery_add_explicit_skills(&a->disc, &a->skill_paths); /* --skill loads under --no-skills too */
     if (!o->subagent) { /* discoverSlashCommands / discoverPromptTemplates (top-level sessions take user input) */
         commands_load(a->cwd, &a->file_cmds);
         prompt_templates_load(a->cwd, &a->prompt_tpls);
@@ -2850,6 +2854,7 @@ void app_free(app_t *a) {
     discovery_free(&a->disc);
     discovery_free(&a->prompt_skills);
     autolearn_free_skill_graveyard(a);
+    strvec_free(&a->skill_paths);
     json_free(a->side_usage);
     free(a->captured_prompt_digest);
     commands_free(&a->file_cmds);
@@ -5140,6 +5145,7 @@ static void app_apply_cwd(app_t *a, const char *cwd) {
     a->env->settings = settings_effective();
     discovery_free(&a->disc);
     discover_all(cwd, &a->disc, a->opts.no_context_files, a->opts.no_skills, a->opts.no_rules);
+    discovery_add_explicit_skills(&a->disc, &a->skill_paths);
     discovery_copy_skills(&a->prompt_skills, &a->disc);
     a->env->disc = &a->disc;
     ttsr_free(a->ttsr);

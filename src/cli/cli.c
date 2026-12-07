@@ -990,6 +990,7 @@ static int launch_run(launch_args_t *A, bool force_acp) {
     o.no_tools = A->no_tools;
     o.no_context_files = A->no_context_files;
     o.no_skills = A->no_skills;
+    o.skill_paths = A->skill_paths.n ? &A->skill_paths : NULL;
     o.no_rules = A->no_rules;
     o.max_turns = A->max_turns;
     o.auto_approve = A->auto_approve;

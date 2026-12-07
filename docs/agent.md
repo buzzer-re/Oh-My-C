@@ -509,7 +509,10 @@ imports nest 5 hops, a cycle or an unreadable file leaves the token, and at most
 **Skills** (`SKILL.md` with frontmatter). Sources: `.omc/skills`, `.omp/skills`,
 `<agent dir>/skills`, `.claude/skills` up the tree, `.agents/skills`, plugins installed through omc's
 registries (`coding/plugins.c`; Claude Code's own `~/.claude/plugins` registry is not read), `.codex/skills`,
-`.opencode/skills`, and auto-learn managed skills (lowest priority). The first name wins. Skill descriptions are compressed
+`.opencode/skills`, and auto-learn managed skills (lowest priority). The first name wins. `--skill <path>` (repeatable;
+also under `--no-skills`) adds a skill directory, a `SKILL.md` (its directory) or a skills root outside discovery; such a
+skill replaces a discovered one of the same name and survives every rediscovery (`/new`, skill writes, `skill://`
+misses); a missing path or a file not named `SKILL.md` is logged as a warning. Skill descriptions are compressed
 into short routing hints by `coding/skilldesc.c` (`skills.compressDescriptions`). A session renders
 a frozen snapshot from the cache `<agent dir>/skill-descriptions.json` and compresses missing ones in
 the background for later sessions: one plain-string user message per skill on the `smol` role (never the

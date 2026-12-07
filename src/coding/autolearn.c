@@ -375,6 +375,7 @@ static void refresh_skills(app_t *a) {
     if (a->opts.no_skills) return;
     discovery_t fresh = {0};
     discover_all(a->cwd, &fresh, true, false, true);
+    discovery_add_explicit_skills(&fresh, &a->skill_paths); /* --skill paths survive reloads (omp 64e6e6160f) */
     adopt_skills(a, &fresh);
     discovery_free(&fresh);
 }
@@ -398,6 +399,7 @@ bool autolearn_rediscover_skills(tool_env_t *env) {
     a->next_unknown_skill_rediscovery = now + UNKNOWN_SKILL_REDISCOVERY_INTERVAL_MS;
     discovery_t fresh = {0};
     discover_all(a->cwd, &fresh, true, false, true);
+    discovery_add_explicit_skills(&fresh, &a->skill_paths);
     bool changed = !discovery_same_skills(&fresh, &a->disc);
     if (changed) adopt_skills(a, &fresh);
     discovery_free(&fresh);

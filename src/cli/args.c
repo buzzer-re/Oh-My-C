@@ -17,7 +17,7 @@ static const char *const STRING_FLAGS[] = {
     "--cwd", "--config", "--add-dir", "--mode", "--fork", "--provider", "--model", "--smol", "--slow", "--goal",
     "--plan", "--preset", "--prepaint", "--plan-yolo-into", "--prewalk-into", "--spinner-interval", "--max-fps", "--motion", "--max-time", "--warn-cost", "--max-cost", "--api-key", "--system-prompt",
     "--system-prompt-template", "--append-system-prompt", "--session-dir", "--models", "--tools", "--thinking",
-    "--export", "--skills", "--approval-mode", "--service-tier",
+    "--export", "--skills", "--skill", "--approval-mode", "--service-tier",
     "--max-turns", /* omc: stop after n turns */
     NULL};
 
@@ -165,6 +165,7 @@ static bool set_string(launch_args_t *r, const char *flag, const char *value) {
     if (!strcmp(flag, "--cwd")) r->cwd = value;
     else if (!strcmp(flag, "--config")) strvec_push(&r->config, value);
     else if (!strcmp(flag, "--add-dir")) strvec_push(&r->add_dir, value);
+    else if (!strcmp(flag, "--skill")) strvec_push(&r->skill_paths, value); /* repeatable (LIST_FIELDS skillPaths) */
     else if (!strcmp(flag, "--mode")) {
         static const char *const MODES[] = {"text", "json", "rpc", "acp", "rpc-ui", NULL};
         if (in_list(MODES, value)) r->mode = value;
@@ -469,6 +470,7 @@ void launch_args_free(launch_args_t *a) {
     strvec_free(&a->models);
     strvec_free(&a->tools);
     strvec_free(&a->skills);
+    strvec_free(&a->skill_paths);
     strvec_free(&a->messages);
     strvec_free(&a->file_args);
     strvec_free(&a->unrecognized);

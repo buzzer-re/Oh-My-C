@@ -189,3 +189,14 @@ print("agents=%s nested=%s code=%s append=%s" % ("Project rules." in s and "NOTE
 # a same-session reload (switch_session to its own file) and a failed switch keep the session's ownership lease
 # (omp 817aae606f, 634b47a997)
 check "reload keeps lease" "reload lease kept=True failed-switch kept=True released=True" python3 -I "$ROOT/tests/e2e/rpc_reload_lease.py" "$B" "$T/agent"
+# --skill <path> (omp 91be0a8307, 64e6e6160f): a skill directory outside discovery loads, also under --no-skills; a
+# SKILL.md file loads its directory; a file of another name is only warned about
+mkdir -p "$T/xskills/ext-one" "$T/xskills/ext-two"
+printf -- '---\nname: ext-one\ndescription: Explicit one\n---\nE1\n' > "$T/xskills/ext-one/SKILL.md"
+printf -- '---\nname: ext-two\ndescription: Explicit two\n---\nE2\n' > "$T/xskills/ext-two/SKILL.md"
+M=$(ac_mark)
+(cd "$ACW" && timeout 60 "$B" --model mock/mock-1 --no-session --no-skills --skill "$T/xskills/ext-one" \
+    --skill "$T/xskills/ext-two/SKILL.md" --skill "$T/xskills/ext-two/nope.md" -p 'say:explicit skills' </dev/null >/dev/null 2>&1)
+check "explicit skill paths" "one=True two=True" python3 -I "$T/ac_req.py" "$T/req.jsonl" "$M" '
+s="".join(text(m) for r in main for m in r["messages"][:1])
+print("one=%s two=%s" % ("ext-one" in s and "Explicit one" in s, "ext-two" in s))'

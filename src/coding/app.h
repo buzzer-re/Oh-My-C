@@ -33,6 +33,7 @@ typedef struct {
     const strvec_t *tools;      /* --tools; NULL => defaults */
     bool no_tools;
     bool no_context_files, no_skills, no_rules;
+    const strvec_t *skill_paths; /* --skill: skill files / directories loaded besides discovery (copied) */
     bool subagent;
     bool no_memory; /* agent frontmatter `memory: false`: no memory recall or instructions, memory tools or autolearn */
     const char *mcp_seed_scope; /* the spawner's view of the shared MCP manager (borrowed; NULL: the owner) */
@@ -67,6 +68,7 @@ struct app {
     discovery_t prompt_skills;
     int64_t next_unknown_skill_rediscovery; /* earliest ms a skill:// miss may rediscover again */
     struct skill_graveyard *skill_graveyard; /* replaced skill lists (autolearn.c) */
+    strvec_t skill_paths; /* --skill paths, re-added on every skill discovery (owned) */
     json_t *side_usage;                      /* pending model_usage records of side requests (under mu) */
     char *captured_prompt_digest;            /* recordPrimaryModelCall: the digest of the last primary request's prompt */
     bool power_held;                         /* this run holds a sleep-prevention reference (power.c) */
