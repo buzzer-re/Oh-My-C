@@ -65,6 +65,11 @@ check "usage rpc"        $'Anthropic\\n  Models with usage data\\n    anthropic/
     bash -c "printf '%s\n' '{\"id\":\"u\",\"type\":\"prompt\",\"message\":\"/usage\"}' | (cat; sleep 3) | ${USGENV[*]} '$B' --model anthropic/claude-sonnet-4-5 --mode rpc"
 check "usage acp"        '"provider":"anthropic","fetchedAt"' \
     bash -c "printf '%s\n' '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":1}}' '{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"_omp/usage\",\"params\":{}}' | (cat; sleep 3) | ${USGENV[*]} '$B' acp"
+# usage.refreshInterval off: a requested /usage drops cached reports and reaches the endpoint (omp requestUsageReports)
+printf 'usage:\n  refreshInterval: "off"\n' > "$T/usgagent/config.yml"
+n=$(wc -l < "$T/usage.jsonl")
+check "usage refresh off" "1"  bash -c "printf '%s\n' '{\"id\":\"u\",\"type\":\"prompt\",\"message\":\"/usage\"}' | (cat; sleep 3) | ${USGENV[*]} '$B' --model anthropic/claude-sonnet-4-5 --mode rpc >/dev/null 2>&1; tail -n +$((n + 1)) '$T/usage.jsonl' | grep -c '\"/api/oauth/usage\"'"
+rm -f "$T/usgagent/config.yml"
 # probe shapes: Claude OAuth headers (only the OAuth beta since omp 40201ec6ad, claude-cli UA), Codex account header, Z.AI raw Authorization
 python3 -I - "$T/usage.jsonl" <<'PY' && echo "   ok  usage request shape" || { echo "   FAIL usage request shape"; fail=1; }
 import json, sys

@@ -2926,7 +2926,7 @@ static int64_t clamp_limit(const json_t *params, int64_t lo, int64_t hi, int64_t
 /* `_omp/usage`: every account's provider usage report (fetchUsageReports), answered off the reader thread */
 static void *usage_ext_thread(void *arg) {
     json_t *id = arg, *r = json_obj();
-    json_set(r, "reports", usage_fetch_reports(NULL));
+    json_set(r, "reports", usage_request_reports());
     reply(id, r);
     json_free(id);
     return NULL;

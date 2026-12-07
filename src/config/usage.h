@@ -56,6 +56,9 @@ const usage_provider_t *usage_provider_at(size_t i); /* DEFAULT_USAGE_PROVIDERS 
 json_t *usage_fetch_reports(const char *provider);
 /* drop cached reports (all providers when NULL); the next fetch probes upstream */
 void usage_invalidate(const char *provider);
+/* requestUsageReports (usage.refreshInterval, omp v19.4.8): reports a user asked for (`/usage`, `_omp/usage`); with
+ * the setting `off` (no background polls) cached reports are dropped first so the read reaches the endpoints */
+json_t *usage_request_reports(void);
 /* invalidateAfterReset (omp bba269f272, d539a7edfd): a confirmed saved-reset spend expires the provider's reports and
  * lifts its failure cool-downs and 429 hold; the spent account's last-good report keeps only what the reset did not
  * restore (no reset inventory, none of the `cleared` limit ids), or is dropped when `cleared` is NULL */

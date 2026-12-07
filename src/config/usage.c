@@ -7,6 +7,7 @@
 
 #include "ai/ai.h"
 #include "config/auth.h"
+#include "config/settings.h"
 #include "core/fs.h"
 #include "session/trace.h"
 #include "tools/outsink.h"
@@ -494,6 +495,11 @@ void usage_invalidate_after_reset(const char *provider, const json_t *cleared) {
     free(hold);
     cache_save();
     pthread_mutex_unlock(&g_mu);
+}
+
+json_t *usage_request_reports(void) {
+    if (str_eq(settings_str("usage.refreshInterval", "5m"), "off")) usage_invalidate(NULL);
+    return usage_fetch_reports(NULL);
 }
 
 void usage_invalidate(const char *provider) {
