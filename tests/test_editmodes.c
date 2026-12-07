@@ -6,6 +6,7 @@
 #include "core/json.h"
 #include "text/regex.h"
 #include "tools/diff.h"
+#include "tools/fuzzy.h"
 #include "tools/patch.h"
 #include "tools/sloppy_int.h"
 #include "tools/tools.h"
@@ -1333,9 +1334,26 @@ static void test_post_write_verification(void) {
     passed++;
 }
 
+/* fuzzy replace-all over an empty window replaces each window once and ends (omp 85d0163ce5, db11883840) */
+static void test_fuzzy_replace_all_blank(void) {
+    const char *cases[][2] = {{"", "x"}, {"a\n", "a\nx"}, {"\n\xf0\x9f\xa6\x80", "x\xf0\x9f\xa6\x80"}};
+    for (size_t i = 0; i < 3; i++) {
+        char *out = NULL, *err = NULL;
+        size_t count = 0;
+        fz_outcome_t miss;
+        memset(&miss, 0, sizeof miss);
+        bool ok = fz_replace_text(cases[i][0], "\t", "x", true, true, 0.95, &out, &count, &miss, &err);
+        CHECK(ok && out && !strcmp(out, cases[i][1]) && count == 1, "fuzzy replace-all blank %zu: %s (%zu)", i, out ? out : "(miss)", count);
+        if (!ok) fz_outcome_free(&miss);
+        free(out);
+        free(err);
+    }
+}
+
 int main(int argc, char **argv) {
     verbose = argc > 1 && !strcmp(argv[1], "-v");
     test_post_write_verification();
+    test_fuzzy_replace_all_blank();
     test_diff_renderers();
     test_parser_errors();
     test_sloppy_sentinels();
