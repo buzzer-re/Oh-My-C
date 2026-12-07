@@ -2338,8 +2338,7 @@ void app_rebuild_system_prompt(app_t *a) {
         json_free(live_mi);
     } else {
         routes = toolcmd_mcp_guidance(a->agent, &routed);
-        free(a->demoted_restored_for);
-    json_free(a->mcp_committed);
+        json_free(a->mcp_committed);
         a->mcp_committed = live_mi;
         free(a->mcp_routes_committed);
         a->mcp_routes_committed = routes ? xstrdup(routes) : NULL;
@@ -2916,6 +2915,7 @@ void app_free(app_t *a) {
     free(a->sys_append);
     free(a->cost_refusal);
     free(a->demoted_omitted_for);
+    free(a->demoted_restored_for);
     strvec_free(&a->demoted_refused_models);
     strvec_free(&a->fit_rejections);
     free(a->fixed_dead_end_session);
