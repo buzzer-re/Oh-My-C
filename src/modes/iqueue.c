@@ -616,7 +616,8 @@ void iq_submit_mode(ui_t *u, const char *t, json_t *attachments, bool loop_body)
     } else if (ix_side_file_command(u, t)) {
     } else if (ix_is_skill_command(u, t)) {
         /* /skill:<name>: Enter steers like free text; behind a compaction it queues as typed */
-        lp_set_prompt(u, t);
+        if (loop_body) lp_set_prompt(u, t);
+        else lp_capture(u, t);
         if (u->bg_kind) {
             queue_compaction_message(u, t, "steer");
             json_free(attachments);
@@ -647,7 +648,8 @@ void iq_submit_mode(ui_t *u, const char *t, json_t *attachments, bool loop_body)
         return;
     }
     /* while loop mode is on, an idle prompt becomes the loop prompt (armed before the run starts) */
-    lp_set_prompt(u, t);
+    if (loop_body) lp_set_prompt(u, t);
+    else lp_capture(u, t);
     flush_pending_shell(u);
     ix_start_prompt_with(u, t, attachments);
 }

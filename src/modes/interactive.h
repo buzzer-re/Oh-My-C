@@ -68,6 +68,7 @@ void tc_shutdown(ui_t *u);    /* join a running branch summary */
 char *lp_command(ui_t *u, const char *args);     /* handleLoopCommand: toggle; the inline prompt (owned) or NULL */
 bool lp_enabled(ui_t *u);
 void lp_set_prompt(ui_t *u, const char *prompt); /* setLoopPrompt (loop mode on only) */
+void lp_capture(ui_t *u, const char *prompt);    /* typed input: the loop prompt only while the loop has none */
 bool lp_escape(ui_t *u);                         /* app.interrupt with loop mode on: abort the turn, pause */
 bool lp_run_end(ui_t *u);                        /* a run ended idle: schedule the next iteration; true when loop mode is on */
 void lp_shutdown(ui_t *u);
