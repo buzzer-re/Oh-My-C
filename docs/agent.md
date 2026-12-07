@@ -500,18 +500,9 @@ Project discovery has three ancestor walks, each with omp's bound (`coding/disco
 **Skills** (`SKILL.md` with frontmatter). Sources: `.omc/skills`, `.omp/skills`,
 `<agent dir>/skills`, `.claude/skills` up the tree, `.agents/skills`, plugins installed through omc's
 registries (`coding/plugins.c`; Claude Code's own `~/.claude/plugins` registry is not read), `.codex/skills`,
-`.opencode/skills`, and auto-learn managed skills (lowest priority). The first name wins. Skill descriptions are compressed
-into short routing hints by `coding/skilldesc.c` (`skills.compressDescriptions`). A session renders
-a frozen snapshot from the cache `<agent dir>/skill-descriptions.json` and compresses missing ones in
-the background for later sessions: one plain-string user message per skill on the `smol` role (never the
-session model; `models.offline` picks only from the main session's active provider, and none without one), at most 4
-at once, `temperature: 0`, 1,024 output tokens and reasoning disabled. A hint fitting 160
-characters is used however many words it has; an unusable answer is remembered per model and validation revision.
-Each provider attempt passes the session tree's cost cap (a refusal aborts it) and adds its cost to the cap. These
-requests start with the session, once its cost gate exists (the TUI starts them after its first frame), so on a
-single-slot local server the first prompt queues behind them (in omp too). With
-thinking disabled they stay short: a local Qwen gets `enable_thinking: false` from the detected compat
-(docs/ai.md).
+`.opencode/skills`, and auto-learn managed skills (lowest priority). The first name wins. The system prompt lists each
+skill's description as authored, whitespace collapsed to one line, never cut or model-condensed, so its trigger words
+reach the model (omp 5ad9e0ab89 removed the routing-hint compression); the `/skillful` notice lists them the same way.
 
 The system prompt lists a snapshot of the skills taken at startup (and on a cwd change). A skill that `learn` or
 `manage_skill` writes or deletes mid-session reloads the registry only, so `skill://` and `/skill:` find it at once

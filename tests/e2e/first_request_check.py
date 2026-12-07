@@ -7,8 +7,8 @@ what:
            work dir removed (so the number does not depend on where the test runs)
   params   the first request's parameters other than messages / tools, as sorted JSON
   side     the side requests (no tools): "<kind> think=<bool> content=<str|list>" lines, sorted
-  order    the other request kinds in arrival order, then the number of skill compressions (which run in the
-           background from session start, so they race the first request): e.g. "main title; 2 compress"
+  order    the main/title request kinds in arrival order, then the number of other side requests (which would race
+           the first request): e.g. "main title; 0 side"
   queue    "main queued <= <S>s": the main request's time in the single slot, rounded up to the next 0.5 s"""
 import json, math, sys
 
@@ -23,7 +23,6 @@ def text(m):
 def kind(r):
     last = text(r["messages"][-1]) if r.get("messages") else ""
     if "<title-request>" in last: return "title"
-    if last.startswith("Compress into one routing hint"): return "compress"
     return "main" if r.get("tools") else "side"
 
 def thinks(r):
@@ -42,7 +41,7 @@ elif what == "side":
     print("\n".join(sorted(lines)))
 elif what == "order":
     kinds = [e["kind"] for e in times if e["event"] == "arrive"]
-    print(" ".join(k for k in kinds if k != "compress") + f"; {kinds.count('compress')} compress")
+    print(" ".join(k for k in kinds if k != "side") + f"; {kinds.count('side')} side")
 elif what == "queue":
     q = next(e["queued"] for e in times if e["event"] == "start" and e["kind"] == "main")
     print(f"main queued <= {math.ceil(q * 2 + 1e-9) / 2:.1f}s")

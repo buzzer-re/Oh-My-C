@@ -5,7 +5,6 @@
 #define _GNU_SOURCE /* memmem, strcasestr, vasprintf: glibc before 2.38 declares them only with it */
 #include "tools/jobtext.h"
 #include "coding/postmortem.h"
-#include "coding/skilldesc.h"
 #include "coding/slashcmd.h"
 #include "coding/xdnotice.h"
 #include "modes.h"
@@ -2203,7 +2202,6 @@ static asess_t *open_record(acp_t *a, const char *cwd, const char *resume, const
     o.mcp = m;
     o.interactive_prompts = caps_form(a);
     app_t *app = app_create(&o, err);
-    if (app) skilldesc_start_compression(app->skilldesc);
     if (!app) {
         if (m) mcp_manager_free(m);
         json_free(failed);

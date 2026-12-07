@@ -33,7 +33,7 @@ Eval helper side requests (omc eval completion()/judge()):
 $MOCK_DELAY (seconds, default 0) is slept between streamed chunks.
 $MOCK_SLOT_SECS / $MOCK_THINK_SECS model a single-slot local server (llama.cpp with one slot): requests run one at a
   time, each waiting MOCK_SLOT_SECS (prefill) plus MOCK_THINK_SECS when it would think (no `enable_thinking: false`).
-  $MOCK_TIMELOG gets one JSON line per request arrival and per slot start (kind main/title/compress/side, bytes, queue
+  $MOCK_TIMELOG gets one JSON line per request arrival and per slot start (kind main/title/side, bytes, queue
   time), so tests can pin the order and timing of side requests against the main request.
 $MOCK_SHOULD_RETRY: `x-should-retry` header on "fail:" replies.
 $MOCK_FAIL_RETRY_AFTER_MS (default "0"): `retry-after-ms` header on retryable "fail:" replies (408/429/5xx) so the
@@ -123,11 +123,10 @@ def reasoning_controls(body):
         any(k in kw for k in ("thinking", "enable_thinking", "reasoning_effort"))
 
 def req_kind(body):
-    """main (tools + system prompt), title, compress (skill description), or side."""
+    """main (tools + system prompt), title, or side."""
     msgs = body.get("messages") or []
     last = text_of(msgs[-1]) if msgs else ""
     if "<title-request>" in last: return "title"
-    if last.startswith("Compress into one routing hint"): return "compress"
     return "main" if body.get("tools") else "side"
 
 def raw_text(msg):
@@ -358,9 +357,7 @@ class H(BaseHTTPRequestHandler):
             kind, _, rest = u.partition(":")
             if "<system-interrupt" in u:
                 kind, rest = "say", "complied with rule"
-            if u.startswith("Compress into one routing hint"):  # skill description compression
-                kind, rest = "say", "Use for demo skill test routing"
-            elif "<title-request>" in u:  # fork title side request (omp/omc title.generator: fork)
+            if "<title-request>" in u:  # fork title side request (omp/omc title.generator: fork)
                 kind, rest = "say", '<title emoji="🧪" code="PARK">Fix flaky park tests</title>'
             elif u.startswith("Custom agent request:") and "AGENTSPEC" in u:  # /agents architect (agent-creation-user.md)
                 kind, rest = "say", json.dumps({"identifier": "docs-writer", "whenToUse": "Use this agent when docs need writing.",

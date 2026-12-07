@@ -15,7 +15,6 @@
 #include "tools/outsink.h"
 #include "coding/branchsum.h"
 #include "coding/compaction.h"
-#include "coding/skilldesc.h"
 #include "coding/advisor.h"
 #include "coding/evalhost.h"
 #include "coding/autolearn.h"
@@ -2313,8 +2312,6 @@ void app_rebuild_system_prompt(app_t *a) {
                            .model_key = a->model ? label : NULL,
                            .append_prompt = a->sys_append,
                            .subagent = a->opts.subagent,
-                           .skill_desc = skilldesc_render,
-                           .skill_desc_ud = a->skilldesc,
                            .tool_labels = labels,
                            .mounted_commands = mounted,
                            .tool_command_docs = tc_docs,
@@ -2511,12 +2508,6 @@ void app_refresh_skills_and_commands(app_t *a) {
     app_rebuild_system_prompt(a);
 }
 
-
-/* AgentSession getSessionProvider: the active model's provider */
-static const char *session_provider(void *ud) {
-    app_t *a = ud;
-    return a && a->model ? a->model->provider : NULL;
-}
 
 static bool app_env_plan_mode(tool_env_t *env) { return env && env->session && ((app_t *)env->session)->plan_mode; }
 
@@ -2739,9 +2730,6 @@ app_t *app_create(const app_opts_t *o, char **err) {
     }
     if (!o->subagent) app_bind_artifacts(a, NULL);
     app_bind_local(a);
-    a->skilldesc = skilldesc_new();
-    if (o->subagent) skilldesc_start_compression(a->skilldesc); /* the tree's cost gate already exists */
-    else skilldesc_set_session_provider(session_provider, a);  /* getSessionProvider (offline compressions) */
     a->memory = memory_rt_new();
     if (!o->subagent) a->autolearn = autolearn_new(a);
     if (a->auto_thinking) { /* keep auto pending until the first turn while exposing a valid wire effort */
@@ -2878,8 +2866,6 @@ void app_free(app_t *a) {
     guards_free(a->guards);
     thinkloop_free(a->thinkloop);
     title_free(a);
-    skilldesc_clear_session_provider(a);
-    skilldesc_free(a->skilldesc);
     json_free(a->forced_choice);
     dcr_free(a->dcr);
     dcr_free(a->dcr_side);

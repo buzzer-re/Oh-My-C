@@ -72,6 +72,9 @@ strvec_t discovery_native_ancestors(const char *cwd);
  * closest first. Without a repo: up to home (included) when under it, else up to / (excluded); a repo nested below
  * home scans on to home (excluded); dot-named directories skipped (owned) */
 strvec_t discovery_standalone_dirs(const char *cwd);
+/* renderSkillDescriptions: a skill's description as the system prompt lists it, the authored text with whitespace runs
+ * (JS \s) collapsed to one space and trimmed; never cut or condensed (owned) */
+char *discovery_skill_description(const char *description);
 
 typedef struct {
     const char *cwd;
@@ -83,9 +86,6 @@ typedef struct {
     const char *model_key;            /* active "provider/id": selects the systemPromptTemplates file */
     const char *append_prompt;        /* --append-system-prompt */
     bool subagent;
-    /* optional: routing hint shown for a skill (compressed description catalog); owned result or NULL */
-    char *(*skill_desc)(void *ud, const char *name, const char *description);
-    void *skill_desc_ud;
     /* tool presentation (all optional) */
     const json_t *tool_labels;        /* object: tool name -> label for the Tool Inventory */
     const json_t *mounted_commands;   /* array of {name, summary, dynamic} mounted tool commands */

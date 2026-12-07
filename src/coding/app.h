@@ -158,7 +158,6 @@ struct app {
     struct goal *goal; /* goal mode state (goal.c) */
     struct prewalk *prewalk; /* one-shot model handoff (prewalk.c); top-level sessions only */
     struct title_state *title; /* automatic session title (title.c) */
-    struct skilldesc *skilldesc; /* compressed skill descriptions snapshot (skilldesc.c) */
     /* date/cwd reminder injected per request into user turns (never persisted) */
     struct dcr *dcr;      /* the main loop's date/cwd reminder injector, journaled in the session */
     struct dcr *dcr_side; /* the injector of another agent on the main transform (unjournaled) */

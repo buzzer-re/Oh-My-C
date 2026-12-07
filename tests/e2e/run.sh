@@ -149,7 +149,6 @@ check "attachment none" "Available attachment URIs: none. Use one of the listed 
 mkdir -p "$T/agent-img" && sed 's/^\(      - id: mock-1\)$/\1\n        input: [text, image]/' "$T/agent/models.yml" > "$T/agent-img/models.yml"
 python3 -c 'import base64,sys; open(sys.argv[1],"wb").write(base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAQAAAADCAIAAAA7ljmRAAAAEElEQVR4nGP4z8AARww4OQD1MQv1NXv7ggAAAABJRU5ErkJggg=="))' "$T/work/red.png"
 env OMC_CODING_AGENT_DIR="$T/agent-img" "$B" --model mock/mock-1 -p "attach:read:attachment://1" @red.png >/dev/null 2>&1 </dev/null
-# (the last request carrying a tool result: a background skill-description compression may be logged after it)
 check "attachment read" "Read image file [image/"  python3 -I -c 'import json,sys; r=[x for x in map(json.loads, open(sys.argv[1])) if any(m.get("role") == "tool" for m in x.get("messages", []))][-1]; print([m["content"] for m in r["messages"] if m.get("role") == "tool"][-1])' "$T/req.jsonl"
 check "attachment list" "Available attachment URIs: attachment://1."  env OMC_CODING_AGENT_DIR="$T/agent-img" "$B" --model mock/mock-1 -p "attach:read:attachment://3" @red.png
 # read `<image>?q=` (omp utils/image-question.ts): a vision model answers about the image; mock-2 reads images here
@@ -466,7 +465,7 @@ check "task string not array" '`tasks` must be an array of task items, not a JSO
 check "bash no notice" "xafter-kill"  python3 -I -c "$LASTMSG; import re; sys.exit(1) if re.search('Killed|Segmentation', c) else None" "$T/req.jsonl"
 # skills + internal URLs + context files
 mkdir -p "$T/agent/skills/demo"
-# (a description past the 100-char preview budget: a shorter one is used verbatim, never compressed (omp d36f905ad4))
+# (a description past 100 characters: rendered whole, never cut or model-condensed (omp 5ad9e0ab89))
 printf -- '---\nname: demo\ndescription: Demo skill for tests, covering routing hints, previews, compression of long descriptions and the skill URL reads\n---\nSKILL BODY LINE\n' > "$T/agent/skills/demo/SKILL.md"
 printf 'Project rule: always test.\n' > AGENTS.md
 check "skill url"      "SKILL BODY LINE"  "$B" --model mock/mock-1 -p "read:skill://demo"
@@ -497,13 +496,8 @@ printf -- '---\ndescription: Lint rule\n---\nRULE BODY\nrule line 2\n' > "$T/age
 "$B" --model mock/mock-1 --no-session -p "read:rule://e2e-lint" >/dev/null 2>&1 </dev/null
 check "rule resource"  $'RULE BODY\nrule line 2'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
 rm -rf "$T/agent/rules"
-grep -q "Demo skill for tests" "$T/req.jsonl" && echo "   ok  skill in system prompt" || { echo "   FAIL skill in system prompt"; fail=1; }
-# skill hints are compressed on the smol role chain (omp never falls back to the session model)
-printf 'modelRoles:\n  smol: mock/mock-1\n' > "$T/agent/config.yml"
-"$B" --model mock/mock-1 -p "warm hints" >/dev/null 2>&1 </dev/null
-sleep 1; "$B" --model mock/mock-1 -p "hi again" >/dev/null 2>&1 </dev/null
-tail -1 "$T/req.jsonl" | grep -q "Use for demo skill test routing" && echo "   ok  skill hint compressed" || { echo "   FAIL skill hint compressed"; fail=1; }
-rm -f "$T/agent/config.yml"
+grep -q "Demo skill for tests, covering routing hints, previews, compression of long descriptions and the skill URL reads" "$T/req.jsonl" \
+    && echo "   ok  skill in system prompt" || { echo "   FAIL skill in system prompt"; fail=1; }
 # a prompt on a provider with no usable credential walks retry.fallbackChains (no request reaches its host)
 mkdir -p "$T/nocred"
 cat > "$T/nocred/models.yml" <<YML
@@ -1087,7 +1081,6 @@ check "rpc non-utf8"   '"command":"parse","success":false,"error":"Failed to par
 # custom commands (WP-9): file commands, prompt templates, /skill:, MCP prompts over RPC, ACP and print mode
 check "rpc commands"   "ok empty MCP prompt consumed"  python3 -I "$ROOT/tests/e2e/commands_rpc.py" "$B" "$T/req.jsonl" "$ROOT/tests/e2e/mock_mcp.py"
 # MCP and SSH management (WP-18): /mcp and /ssh over RPC (text mode) and in the TUI (wizard, test, cancel)
-check "skill cost cap" "skill cost ok"  python3 -I "$ROOT/tests/e2e/skill_cost_rpc.py" "$B" "$T/req.jsonl" "$T/skill_cost" "$T/agent/models.yml"
 check "mcp tool scope" "mcp scope ok"  python3 -I "$ROOT/tests/e2e/mcp_scope_rpc.py" "$B" "$T/req.jsonl" "$ROOT/tests/e2e/mock_mcp.py" "$T/mcp_scope"
 check "rpc mcp/ssh"    "ok mcp rpc done"  python3 -I "$ROOT/tests/e2e/mcp_rpc.py" "$B" "$ROOT/tests/e2e/mock_mcp.py"
 # abort during a tool: the aborted boundary turn; /retry re-executes the failed batch (resumedToolCallIds)
