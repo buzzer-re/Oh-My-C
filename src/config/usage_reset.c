@@ -173,7 +173,7 @@ json_t *usage_redeem_reset_credit(const json_t *target) {
         json_set_str(out, "creditId", credit);
         json_free(r);
     }
-    if (json_get_bool(out, "ok", false)) usage_invalidate(provider);
+    if (json_get_bool(out, "ok", false)) usage_invalidate_after_reset(provider, json_get_arr(out, "cleared"));
     free(credit);
     json_free(cred);
     return out;

@@ -56,6 +56,10 @@ const usage_provider_t *usage_provider_at(size_t i); /* DEFAULT_USAGE_PROVIDERS 
 json_t *usage_fetch_reports(const char *provider);
 /* drop cached reports (all providers when NULL); the next fetch probes upstream */
 void usage_invalidate(const char *provider);
+/* invalidateAfterReset (omp bba269f272, d539a7edfd): a confirmed saved-reset spend expires the provider's reports and
+ * lifts its failure cool-downs and 429 hold; the spent account's last-good report keeps only what the reset did not
+ * restore (no reset inventory, none of the `cleared` limit ids), or is dropped when `cleared` is NULL */
+void usage_invalidate_after_reset(const char *provider, const json_t *cleared);
 /* newest snapshot from usage_fetch_reports without a network call (owned clone), NULL before the first fetch */
 json_t *usage_cached_reports(void);
 /* usageCacheIdentity of a UsageCredential (owned) */

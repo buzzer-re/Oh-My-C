@@ -451,6 +451,51 @@ json_t *usage_fetch_reports(const char *provider) {
     return out;
 }
 
+/* withoutSpentReset: the report minus its reset inventory and the restored limits; NULL without the restored ids */
+static json_t *without_spent_reset(const json_t *report, const json_t *cleared) {
+    if (!json_is_arr(cleared)) return NULL;
+    json_t *r = json_clone(report);
+    json_del(r, "resetCredits");
+    json_t *keep = json_arr(), *l;
+    json_arr_foreach(json_get_arr(r, "limits"), i, l) {
+        bool gone = false;
+        const json_t *c;
+        json_arr_foreach(cleared, j, c) gone = gone || str_eq(json_sv(c), json_get_str(l, "id"));
+        if (!gone) json_push(keep, json_clone(l));
+    }
+    json_set(r, "limits", keep);
+    return r;
+}
+
+void usage_invalidate_after_reset(const char *provider, const json_t *cleared) {
+    pthread_mutex_lock(&g_mu);
+    cache_load();
+    char *hold = throttle_key(provider);
+    for (size_t i = 0; i < g_cache.n;) {
+        centry_t *c = &g_cache.v[i];
+        if (strcasecmp(c->provider, provider)) {
+            i++;
+            continue;
+        }
+        if (!strcmp(c->key, hold)) {
+            free(c->key);
+            free(c->provider);
+            json_free(c->report);
+            g_cache.v[i] = g_cache.v[--g_cache.n];
+            continue;
+        }
+        json_t *r = c->report ? without_spent_reset(c->report, cleared) : NULL;
+        json_free(c->report);
+        c->report = r;
+        c->expires_at = 0;
+        c->retry_after = 0;
+        i++;
+    }
+    free(hold);
+    cache_save();
+    pthread_mutex_unlock(&g_mu);
+}
+
 void usage_invalidate(const char *provider) {
     pthread_mutex_lock(&g_mu);
     cache_load();

@@ -256,7 +256,39 @@ static void test_claude_plan(void) {
     }
 }
 
+/* omp bba269f272 / d539a7edfd: a confirmed reset spend expires the provider's reports and lifts its 429 hold; the spent
+ * account's last good report keeps the limits the reset did not restore, without its reset inventory */
+static void test_reset_spend_cache(void) {
+    char *path = omc_agent_path("usage-cache.json");
+    char *dir = path_dirname(path);
+    fs_mkdir_p(dir, 0700);
+    char *text = xasprintf("{\"anthropic|oauth|acct\":{\"provider\":\"anthropic\",\"report\":{\"provider\":\"anthropic\",\"fetchedAt\":%lld,"
+                           "\"limits\":[{\"id\":\"anthropic:5h\"},{\"id\":\"anthropic:7d\"}],\"resetCredits\":{\"banked\":1}},"
+                           "\"expiresAt\":%lld,\"retryAfter\":%lld},"
+                           "\"usage-throttle:anthropic\":{\"provider\":\"anthropic\",\"expiresAt\":0,\"retryAfter\":%lld}}",
+                           (long long)now_ms(), (long long)now_ms() + 60000, (long long)now_ms() + 60000, (long long)now_ms() + 3600000);
+    fs_write_atomic(path, text, strlen(text), 0600);
+    free(text);
+    json_t *cleared = json_parse_str("[\"anthropic:5h\"]");
+    usage_invalidate_after_reset("anthropic", cleared);
+    json_free(cleared);
+    size_t n = 0;
+    char *after = fs_read(path, &n);
+    json_t *j = after ? json_parse(after, n, NULL) : NULL;
+    const json_t *e = json_get_obj(j, "anthropic|oauth|acct");
+    CHECK(e && json_get_int(e, "expiresAt", -1) == 0 && json_get_int(e, "retryAfter", -1) == 0, "reset spend cache");
+    const json_t *limits = json_get_arr(json_get_obj(e, "report"), "limits");
+    CHECK(json_len(limits) == 1 && str_eq(json_get_str(json_at(limits, 0), "id"), "anthropic:7d"), "reset spend cache");
+    CHECK(!json_get(json_get_obj(e, "report"), "resetCredits"), "reset spend cache");
+    CHECK(!json_get(j, "usage-throttle:anthropic"), "reset spend cache");
+    json_free(j);
+    free(after);
+    free(dir);
+    free(path);
+}
+
 int main(void) {
+    test_reset_spend_cache();
     test_claude_plan();
     test_active_account();
     test_formatters();
