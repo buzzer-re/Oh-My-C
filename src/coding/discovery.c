@@ -364,15 +364,19 @@ void discovery_set_skill_paths(const strvec_t *paths) {
     for (size_t i = 0; paths && i < paths->n; i++) strvec_push(&g_skill_paths, paths->v[i]);
 }
 
-/* loadSkillPath + withExplicitSkills: a skill directory, its SKILL.md, or a skills root; the explicit skills replace
- * discovered ones of the same name and follow them */
-static void add_explicit_skills(discovery_t *d) {
+/* loadSkillPath + withExplicitSkills: a skill directory, its SKILL.md, or a skills root, resolved against the session
+ * cwd (omp 98ded4aee2); the explicit skills replace discovered ones of the same name and follow them */
+static void add_explicit_skills(discovery_t *d, const char *cwd) {
     discovery_t ex = {0};
     for (size_t i = 0; i < g_skill_paths.n; i++) {
-        const char *p = g_skill_paths.v[i];
+        char *p = path_abs(g_skill_paths.v[i], cwd);
         bool dir = fs_is_dir(p);
-        if (!dir && (!fs_is_file(p) || strcmp(path_basename(p), "SKILL.md"))) continue; /* missing, or not a SKILL.md */
+        if (!dir && (!fs_is_file(p) || strcmp(path_basename(p), "SKILL.md"))) { /* missing, or not a SKILL.md */
+            free(p);
+            continue;
+        }
         char *root = dir ? xstrdup(p) : path_dirname(p);
+        free(p);
         load_skill_at(&ex, root, path_basename(root), true); /* includeSelf */
         scan_skills_dir_opt(&ex, root, true);
         free(root);
@@ -780,7 +784,7 @@ void discover_all(const char *cwd, discovery_t *d, bool no_context, bool no_skil
         }
         if (d->skills.n > 1) xqsort(d->skills.v, d->skills.n, sizeof(skill_t), cmp_skill);
     }
-    if (g_skill_paths.n) add_explicit_skills(d);
+    if (g_skill_paths.n) add_explicit_skills(d, cwd);
     free(native);
     strvec_free(&native_walk);
     strvec_free(&project_walk);
