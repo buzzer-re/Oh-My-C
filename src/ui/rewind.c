@@ -12,6 +12,7 @@
  * filter, keeping the selection), `a` loads turns older than the 600-entry replay window, the expand key
  * toggles tool output, Enter rewinds, Esc cancels. PgUp/PgDn/Home/End/Shift+arrows and the wheel scroll
  * without moving the selection. */
+#include "ui/convtree.h"
 #include "ui/overlays.h"
 #include "ui/ui.h"
 
@@ -64,6 +65,8 @@ typedef struct {
     ui_input_t filter;
     rows_t main_rows; /* main rows of the last frame (filter haystack) */
     ui_tx_view_t view;
+    hmap_t leaves_under; /* entry id -> branch ends under it (sessionLeafCounts), built on first use */
+    bool leaves_counted;
     bool done;
 } rewind_t;
 
@@ -267,6 +270,18 @@ static json_t *sibling_paths(rewind_t *r, const char *entry_id, strvec_t *roots)
     return paths;
 }
 
+/* a fork column's head label, counting the branches that end under its turn when there are several (omp ba90fc9fbe) */
+static char *counted(rewind_t *r, const char *label, const char *root_id) {
+    session_t *s = r->u->app->session;
+    if (!r->leaves_counted && s) {
+        hmap_init(&r->leaves_under);
+        ct_leaf_counts(s->entries, s->leaf_id, &r->leaves_under);
+        r->leaves_counted = true;
+    }
+    uintptr_t n = r->leaves_counted && root_id ? (uintptr_t)hmap_get(&r->leaves_under, root_id) : 0;
+    return n > 1 ? xasprintf("%s%s%zu branches", label, tui_sym("sep.dot"), (size_t)n) : xstrdup(label);
+}
+
 static strip_t *strip_columns(rewind_t *r) {
     if (!r->targets.n) return NULL;
     const char *turn = r->targets.v[r->selected].turn_id;
@@ -287,7 +302,9 @@ static strip_t *strip_columns(rewind_t *r) {
             if (*l) c->label = l;
             else free(l);
         }
-        if (!c->label) c->label = xstrdup(c->root_id);
+        char *l = counted(r, c->label ? c->label : c->root_id, c->root_id);
+        free(c->label);
+        c->label = l;
         vec_push(&st.cols, c);
     }
     json_free(paths);
@@ -822,7 +839,9 @@ static void rewind_render(tui_component_t *c, int width, strvec_t *out) {
                     vec_push(&sts, t);
                 }
                 strvec_t hdr = {0};
-                column_header(r, 0, count, "current", col_w, &hdr);
+                char *cur = counted(r, "current", r->targets.v[r->selected].turn_id);
+                column_header(r, 0, count, cur, col_w, &hdr);
+                free(cur);
                 composed_t c0;
                 compose(&suffix, 0, 0, suffix.n, sts.v, r->active == 0 ? 0 : -1, col_w, &hdr, &c0);
                 vec_push(&cols, c0);
@@ -1015,6 +1034,7 @@ static void rewind_destroy(tui_component_t *c) {
     free(r->sib_visible);
     ui_tx_view_free(&r->view);
     ui_input_free(&r->filter);
+    if (r->leaves_counted) hmap_free(&r->leaves_under, NULL);
     json_free(r->entries);
     free(r);
 }

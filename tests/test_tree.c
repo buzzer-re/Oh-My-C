@@ -295,6 +295,7 @@ static void test_tree_selector(void) {
     session_free(e);
     session_free(s);
     free(last_select), free(last_label_id), free(last_label);
+    last_select = last_label_id = last_label = NULL;
 }
 
 /* old-session dates in /resume follow LC_ALL / LC_TIME / LANG (omp 1624f68779) */
@@ -693,6 +694,43 @@ static void test_recent_entries(void) {
     json_free(all);
 }
 
+/* the Branches tab (omp b818e438b8, ba90fc9fbe): the split snapped to its turn above the branch ends, each end named
+ * by why it split, Enter on a row switching to its entry; Alt+B swaps to the entry list and back */
+static void test_tree_branches(void) {
+    char ids[16][64];
+    session_t *s = seeded(ids);
+    ui_tree_cb_t cb = {on_select, on_cancel, on_label, NULL};
+    tui_component_t *c = ui_tree_selector_new(s->entries, ids[14], 40, "branches", &cb);
+    strvec_t out = {0};
+    plain(c, 120, &out);
+    sb_t all = SB_INIT;
+    for (size_t i = 0; i < out.n; i++) sb_appendf(&all, "%s\n", out.v[i]);
+    const char *txt = sb_cstr(&all);
+    CHECK(strstr(txt, "│   \xe2\x97\x8b\xe2\x94\x80\xe2\x95\xae after \xe2\x80\x9cSet up the project skeleton\xe2\x80\x9d   "));
+    CHECK(strstr(txt, "│ \xe2\x80\xba \xe2\x80\xa2 \xe2\x94\x82 Actually, write a Makefile instead \xc2\xb7 And add a test target "
+                      "\xe2\x86\x92 Added a test target that runs the unit tests.   "));
+    CHECK(strstr(txt, "│     \xe2\x80\xa2 Now add a build script \xc2\xb7 \xe2\x86\x92 Added build.sh with a placeholder build step.   "));
+    CHECK(strstr(txt, "│ [branches]"));
+    key(c, "\x1b[B");  /* down: the other branch's end */
+    key(c, "\r");
+    CHECK(last_select && str_eq(last_select, ids[9]) && !last_summarize);
+    key(c, "\x1b[A\x1b[A"); /* up twice: the split */
+    key(c, "\r");
+    CHECK(last_select && str_eq(last_select, ids[5]));
+    key(c, "\x1b" "b"); /* Alt+B: the entry list, the split's entry keeping the selection */
+    strvec_free(&out);
+    plain(c, 120, &out);
+    bool on_split = false;
+    for (size_t i = 0; i < out.n; i++) on_split |= strstr(out.v[i], "\xe2\x80\xba ") && strstr(out.v[i], "The README describes");
+    CHECK(on_split);
+    sb_free(&all);
+    strvec_free(&out);
+    tui_component_destroy(c);
+    session_free(s);
+    free(last_select);
+    last_select = NULL;
+}
+
 int main(void) {
     test_recent_entries();
     test_restorable_models();
@@ -709,6 +747,7 @@ int main(void) {
     free(err);
     test_branch_summary();
     test_tree_selector();
+    test_tree_branches();
     if (fails) fprintf(stderr, "%d failure(s)\n", fails);
     return fails ? 1 : 0;
 }
