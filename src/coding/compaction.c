@@ -1031,30 +1031,40 @@ static bool anthropic_compact(app_t *a, const ai_model_t *m, const prep_t *p, co
     return ok;
 }
 
-/* OpenAI Responses /responses/compact (requestOpenAiRemoteCompaction) over the whole history */
+/* OpenAI Responses /responses/compact (requestOpenAiRemoteCompaction) over the whole history, built as a live turn
+ * builds it (buildLiveRemoteContext, omp c36aff7a90): the previous summary leads as the live context renders it (its
+ * replacement history rides in its payload), the request-time transform adds the date/cwd reminder, and the live
+ * system prompt is the instructions, so the request shares the main loop's cached prefix */
 static bool openai_compact(app_t *a, const ai_model_t *m, const prep_t *p, result_t *r, char **err) {
     json_t *msgs = json_arr();
     const json_t *x;
-    const json_t *prev_hist = NULL;
-    if (p->prev) {
+    if (p->prev && json_get_str(p->prev, "summary")) {
+        json_t *sm = summary_message(json_get_str(p->prev, "summary"), json_get_str(p->prev, "method"));
         const json_t *oa = json_get_obj(json_get_obj(p->prev, "preserveData"), "openaiRemoteCompaction");
-        if (oa && str_eq(json_get_str(oa, "provider"), m->provider)) prev_hist = json_get_arr(oa, "replacementHistory");
-        else if (json_get_str(p->prev, "summary") && settings_bool("compaction.remoteEnabled", true)) {
-            /* a local summary has no native payload: encode it as history */
-            json_push(msgs, summary_message(json_get_str(p->prev, "summary"), json_get_str(p->prev, "method")));
+        if (oa && str_eq(json_get_str(oa, "provider"), m->provider) && json_is_arr(json_get(oa, "replacementHistory"))) {
+            json_t *pl = json_obj();
+            json_set_str(pl, "type", "openaiResponsesHistory");
+            json_set_str(pl, "provider", m->provider);
+            json_set(pl, "items", json_clone(json_get(oa, "replacementHistory")));
+            json_set(sm, "providerPayload", pl);
         }
+        json_push(msgs, sm);
     }
     json_arr_foreach(p->summarize, i, x) json_push(msgs, json_clone(x));
     json_arr_foreach(p->prefix, i, x) json_push(msgs, json_clone(x));
     json_arr_foreach(p->recent, i, x) json_push(msgs, json_clone(x));
+    json_t *tx = a->agent->hooks.transform_context ? a->agent->hooks.transform_context(a->agent->hooks.ud, a->agent, msgs) : NULL;
+    if (tx) {
+        json_free(msgs);
+        msgs = tx;
+    }
     char *instr = live_system_prompt(a);
     if (!*instr) {
         free(instr);
         instr = load_prompt("summarization-system");
     }
     char *key = app_api_key_for(m);
-    json_t *out = ai_openai_remote_compact(m, key, msgs, prev_hist, instr, a->agent->session_id, cancel_ptr(a), err,
-                                           &r->status);
+    json_t *out = ai_openai_remote_compact(m, key, msgs, NULL, instr, a->agent->session_id, cancel_ptr(a), err, &r->status);
     free(key);
     free(instr);
     json_free(msgs);
