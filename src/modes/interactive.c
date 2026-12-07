@@ -226,8 +226,8 @@ static void set_working_intent(ui_t *u, const char *id, const char *intent) {
     if (!u->async_wait) ui_working_set_message(u, intent);
 }
 
-/* #forgetToolIntent: on completion the row falls back to the newest still-running call (by start order), else the
- * default label (omp 1895b8f4b5) */
+/* #forgetToolIntent: on completion the row goes to the newest still-running call (by start order); with none left the
+ * finished call's intent stays until another intent replaces it (omp b93f6d0d64) */
 static void forget_tool_intent(ui_t *u, const char *id) {
     for (size_t i = 0; i < g_wi.n; i++)
         if (str_eq(g_wi.v[i].id, id)) {
@@ -239,7 +239,8 @@ static void forget_tool_intent(ui_t *u, const char *id) {
     const wintent_t *next = NULL;
     for (size_t i = 0; i < g_wi.n; i++)
         if (!next || g_wi.v[i].order > next->order) next = &g_wi.v[i];
-    char *nid = next ? xstrdup(next->id) : NULL, *nl = next ? xstrdup(next->label) : NULL;
+    if (!next) return;
+    char *nid = xstrdup(next->id), *nl = xstrdup(next->label);
     set_working_intent(u, nid, nl);
     free(nid), free(nl);
 }
@@ -427,11 +428,6 @@ static void ui_apply_event(void *ud) {
         if (!u->compact_pending && !u->async_hold) ui_chrome_turn(u, false); /* a /compact that interrupted the turn resumes it */
         break;
     case AGENT_EV_TURN_START:
-        /* #handleTurnStart: a fresh model request drops the previous turn's tool intent (omp 0a0757cb7d) */
-        if (g_wi_label && !u->async_wait) {
-            reset_tool_intents();
-            ui_working_set_message(u, NULL);
-        }
         /* a failed turn the run continues past (turn recovery: stream-stall continuation, a preserved tool turn, a
          * retry) stops pinning its error, as omp's agent.continue() agent_start does: it shows inline instead */
         if (u->pinned_error) {
