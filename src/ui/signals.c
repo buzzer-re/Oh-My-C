@@ -217,12 +217,13 @@ static void write_seq(const char *seq) {
 
 static bool title_state_enabled(void) { return settings_bool("tui.titleState", true); }
 static bool program_status_enabled(void) { return settings_bool("terminal.programStatus", true); }
+/* isStaticTitleHost: WSL (ConPTY cost) and VS Code (each title change redraws its tab list, dropping close clicks)
+ * keep the working title static (`:`) */
 static bool static_host(void) {
 #ifdef __linux__
-    return env_get("WSL_DISTRO_NAME") || env_get("WSL_INTEROP");
-#else
-    return false;
+    if (env_get("WSL_DISTRO_NAME") || env_get("WSL_INTEROP")) return true;
 #endif
+    return str_eq(tui_terminal_id_detect(false), "vscode");
 }
 
 /* writeTerminalTitle: the sink every title write funnels through (teardown latch, TTY gate, dedupe) */
