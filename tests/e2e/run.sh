@@ -209,6 +209,11 @@ mkdir -p gig/gen && (cd gig && git init -q . 2>/dev/null; echo "gen/" > .gitigno
 check "grep gitignored" $'Tool said: No matches found\nGitignored files match (e.g. gig/gen/x.txt); pass `gitignore: false` to search them.'  "$B" --model mock/mock-1 -p 'call:grep:{"pattern":"zqxtoken","path":"gig"}'
 rm -rf gig
 check "glob none"      "No files found matching pattern" "$B" --model mock/mock-1 -p 'call:glob:{"path":"*.zzq"}'
+# a bare glob part splits off a spaced entry only when it opens with a glob token (omp a4029b20d9)
+mkdir -p gsp && : > "gsp/a deep research b.md" && : > gsp/x.ts
+check "glob spaced name" 'a deep research b.md'  "$B" --model mock/mock-1 -p 'call:glob:{"path":"gsp/*deep research*.md"}'
+check "glob bare globs split" 'x.ts'  bash -c "cd gsp && '$B' --model mock/mock-1 -p 'call:glob:{\"path\":\"*.ts *.md\"}' </dev/null"
+rm -rf gsp
 # the schema bounds limit to 1-200 (omp 1d9d5d1d46: no silent clamp); glob validates its own arguments: a `pattern` is
 # scoped under `path`, other unknown keys are refused, a list of missing paths names each
 # an edit in a sibling worktree of the session's repository names it (omp 4fa2df9495, 9d5fcdebb3)
