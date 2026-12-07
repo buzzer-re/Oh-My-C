@@ -606,7 +606,8 @@ static char *nested_marker_dir(const char *path, const char *cwd, const json_t *
     return NULL;
 }
 
-/* projectServers: the servers of the project at `dir`, outside the session cwd, resolved on first use (borrowed) */
+/* projectServers: the servers of the project at `dir`, outside the session cwd, resolved from PATH on first use
+ * (borrowed) */
 static json_t *project_servers(lsp_manager_t *m, const char *dir) {
     json_t *p = json_get_obj(m->external, dir);
     if (p) return p;
@@ -616,7 +617,10 @@ static json_t *project_servers(lsp_manager_t *m, const char *dir) {
     json_t *v;
     json_obj_foreach(m->candidates, i, k, v) {
         if (!has_root_markers(dir, json_get_arr(v, "rootMarkers"))) continue;
-        char *res = resolve_command(json_get_str(v, "command"), dir);
+        /* PATH only: the `.venv/bin` or `node_modules/.bin` of a directory the agent merely touches never runs (omp
+         * 60b5d6a5ae) */
+        const char *cmd = json_get_str(v, "command");
+        char *res = strchr(cmd, '/') ? resolve_command(cmd, dir) : which(cmd);
         if (!res) {
             json_set(unresolved, k, json_clone(v));
             continue;
