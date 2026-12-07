@@ -2823,13 +2823,10 @@ static struct {
     tui_component_t *ask; /* the ask waiting for answers (not owned by the slot) */
 } g_slot;
 
-/* AskContainer: the ask, a blank row parting it from the working row under it */
+/* the dock's ask slot: the ask alone; the working row under it brings its own blank row (omp #mountAsk) */
 static void slot_render(tui_component_t *c, int width, strvec_t *out) {
     UNUSED(c);
-    if (!g_slot.ask) return;
-    size_t before = out->n;
-    tui_component_render(g_slot.ask, width, out);
-    if (out->n > before) strvec_push(out, "");
+    if (g_slot.ask) tui_component_render(g_slot.ask, width, out);
 }
 
 static void slot_invalidate(tui_component_t *c) {
