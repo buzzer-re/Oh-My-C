@@ -1094,6 +1094,9 @@ static bool sess_key(tui_component_t *c, const tui_key_t *k) {
     }
     if (tui_kb(k, "tui.select.up") && n) v->sel = (size_t)(((long)v->sel - 1 + n) % n);
     else if (tui_kb(k, "tui.select.down") && n) v->sel = (size_t)(((long)v->sel + 1) % n);
+    /* the query keeps Ctrl+A / Ctrl+E for its caret; Home and End move through the results */
+    else if (tui_key_matches(k, "home")) v->sel = 0;
+    else if (tui_key_matches(k, "end")) v->sel = n ? n - 1 : 0;
     else if (tui_key_matches(k, "tab")) {
         v->all_projects = !v->all_projects;
         sess_load(v);
