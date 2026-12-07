@@ -626,6 +626,34 @@ static void paste_add(tui_keydec_t *d, const char *s, size_t n) {
     sb_appendn(&d->paste, s, n);
 }
 
+/* decodePasteControls (omp c11f6b5029): tmux with `extended-keys` re-encodes the control bytes inside a bracketed
+ * paste as Ctrl+<letter> keys, `ESC [ 106 ; 5 u` (csi-u) or `ESC [ 27 ; 5 ; 106 ~` (xterm); only letters are
+ * re-encoded, so only they decode back to their byte (Ctrl+J -> LF); any other sequence stays as pasted. In place. */
+static void decode_paste_controls(sb_t *p) {
+    if (!p->len || !memchr(p->s, '\x1b', p->len)) return;
+    size_t w = 0, n = p->len;
+    char *s = p->s;
+    for (size_t i = 0; i < n;) {
+        if (s[i] == '\x1b' && i + 1 < n && s[i + 1] == '[') {
+            size_t j = i + 2;
+            bool xterm = n - j >= 5 && !memcmp(s + j, "27;5;", 5);
+            if (xterm) j += 5;
+            size_t d0 = j;
+            unsigned code = 0;
+            while (j < n && j - d0 < 6 && s[j] >= '0' && s[j] <= '9') code = code * 10 + (unsigned)(s[j++] - '0');
+            bool ok = j > d0 && (xterm ? j < n && s[j] == '~' : n - j >= 3 && !memcmp(s + j, ";5u", 3));
+            if (ok && ((code >= 97 && code <= 122) || (code >= 65 && code <= 90))) {
+                s[w++] = (char)(code >= 97 ? code - 96 : code - 64);
+                i = xterm ? j + 1 : j + 3;
+                continue;
+            }
+        }
+        s[w++] = s[i++];
+    }
+    p->len = w;
+    s[w] = 0;
+}
+
 static const char *find_mem(const char *h, size_t hn, const char *nd, size_t nn) {
     if (nn > hn) return NULL;
     for (size_t i = 0; i + nn <= hn; i++)
@@ -725,6 +753,7 @@ bool tui_keydec_next(tui_keydec_t *d, tui_key_t *out, int64_t now) {
                 paste_add(d, s, (size_t)(e - s));
                 d->pos += (size_t)(e - s) + 6;
                 d->in_paste = false;
+                decode_paste_controls(&d->paste);
                 out->kind = TUI_KEY_PASTE;
                 out->text_len = d->paste.len;
                 out->text = sb_detach(&d->paste);

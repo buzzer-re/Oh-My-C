@@ -171,6 +171,12 @@ static void test_keys(void) {
     CHECK_STR(k[1].text, "hello\r\nworld");
     CHECK(k[2].codepoint == 'y');
     for (size_t i = 0; i < n; i++) tui_key_free(&k[i]);
+    /* tmux extended-keys re-encodes a paste's control bytes as Ctrl+<letter> keys (omp c11f6b5029) */
+    p = "\x1b[200~a\x1b[106;5ub\x1b[27;5;109~c\x1b[27;5u\x1b[49;5u\x1b[201~";
+    n = tui_keys_decode_all(p, strlen(p), k, 8);
+    CHECK(n == 1 && k[0].kind == TUI_KEY_PASTE);
+    CHECK_STR(k[0].text, "a\nb\rc\x1b[27;5u\x1b[49;5u");
+    for (size_t i = 0; i < n; i++) tui_key_free(&k[i]);
 
     /* focus + responses */
     n = tui_keys_decode_all("\x1b[I\x1b[?1u\x1b[?62;22c\x1b]11;rgb:0000/0000/0000\x07", 40, k, 8);

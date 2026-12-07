@@ -28,6 +28,7 @@
 #include "img/img.h"
 #include "net/http.h"
 #include "text/htmlform.h"
+#include "tools/outsink.h"
 #include "tui/ansi.h"
 #include "tui/termcaps.h"
 #include "ui/tools/tc.h"
@@ -1044,12 +1045,15 @@ static bool paste_into(fd_t *v, const char *text) {
             if (*p == '\r') p++;
         } else sb_putc(&b, *p);
     }
-    const char *flat = sb_cstr(&b);
+    /* controls (escapes included) other than tab and newline would reach the terminal as-is (omp c11f6b5029) */
+    size_t fl = 0;
+    char *flat = out_sanitize(sb_cstr(&b), b.len, &fl);
     if (ed) tui_editor_insert_text(ed, flat);
     else {
         tui_key_t pk = {.kind = TUI_KEY_PASTE, .text = (char *)flat};
         ui_input_key(in, &pk);
     }
+    free(flat);
     sb_free(&b);
     return true;
 }
