@@ -43,6 +43,9 @@ for _ in $(seq 50); do (exec 3<>/dev/tcp/127.0.0.1/$PORT) 2>/dev/null && break; 
 # OMC_NO_UPDATE_CHECK: no interactive launch looks for a new omc release (tests/e2e/update.sh lifts it against a mock)
 # PI_INTENT_TRACING=1: tools.intentTracing is off by default outside the TUI since omp 96078472c4; the checks below were
 # written against tool calls that carry `i` (the "intent default" check runs without it)
+# the suite may run under an agent's bash tool: its session identity must not reach the commands checked below (omp's
+# `!` commands inherit PI_TOOL_CALL_ID, as omc's do)
+unset PI_SESSION_ID PI_SESSION_FILE PI_TOOL_CALL_ID OMP_BASH_SESSION
 export OMC_CODING_AGENT_DIR="$T/agent" MOCK_KEY=x OMC_NO_TITLE=1 OMC_NO_LOCAL_DISCOVERY=1 OMC_NO_UPDATE_CHECK=1 PI_INTENT_TRACING=1
 # the Codex client version stays at the pin unless a check unsets this (its npm refresh would reach the registry)
 export PI_AI_CODEX_CLIENT_VERSION=0.169.0

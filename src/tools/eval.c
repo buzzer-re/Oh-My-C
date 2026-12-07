@@ -286,6 +286,8 @@ static json_t *eval_shell(eval_state_t *st, const json_t *args, volatile sig_ato
     /* sessionShellEnv (omp 2637ea27dc): in the spawn environment and on the persistent shell's run line */
     strvec_t senv = {0};
     tool_session_shell_env(st->env, &senv);
+    /* shell-bridge.ts: no tool call id of its own (an empty value replaces one inherited from a parent agent) */
+    strvec_push(&senv, "PI_TOOL_CALL_ID=");
     const char **envv = tool_bash_env_with(&senv);
     char *exports = tool_env_exports(&senv);
     proc_opts_t o = {.cwd = cwd,

@@ -70,6 +70,8 @@ bool leftovers_remind(app_t *a) {
     json_set(ctx, "processes", procs);
     json_set_bool(ctx, "hasAmpersand", amp);
     json_set_bool(ctx, "hasNohup", nohup);
+    /* `o2ctl services add` is offered only while services can launch (omp #21583) */
+    json_set_bool(ctx, "servicesEnabled", settings_bool("launch.enabled", true));
     char *text = prompt_render("coding-agent/prompts/system/leftover-processes.md", ctx);
     json_free(ctx);
     LOGD("leftover processes: sending reminder (%zu)", fresh);
