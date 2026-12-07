@@ -456,6 +456,9 @@ check "agent model write" "Main: mock/mock-think (effort: medium)."  python3 -I 
 check "agent model unknown" 'Unknown agent kind "nosuch". Use a permitted task agent kind, optionally with :effort.'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
 "$B" --model mock/mock-think --no-session -p 'call:write:{"path":"agent://Main/effort","content":"bogus"}' </dev/null >/dev/null 2>&1
 check "agent effort unknown" 'Unknown effort "bogus". Use off, minimal, low, medium, high, xhigh, max, auto.'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
+# a main agent's agent:// view is its progress and promises no output (omp 8ae2a28308)
+check "agent main progress" $'Tool said: # Main (running)\n\nA main agent publishes no output; below is its progress. Concise transcript: `history://Main`.'  "$B" --model mock/mock-1 --no-session -p 'call:read:{"path":"agent://Main"}'
+check "agent main path" 'Main is a main agent; it publishes no output. Read agent://Main for its progress.'  "$B" --model mock/mock-1 --no-session -p 'call:read:{"path":"agent://Main/a"}'
 # history://<id>: omp's budgeted transcript view (numbered turns, grouped lookups, ?budget/?detail/?turns), output
 # checked against omp 19.2.1 on the same mock session (omp e9af982f6a)
 mkdir -p "$T/histw/src/x" && printf 'alpha\n' > "$T/histw/a.txt" && printf 'beta\n' > "$T/histw/b.txt" && printf 'c\n' > "$T/histw/src/x/c.txt" && printf 'd\n' > "$T/histw/src/d.txt"
