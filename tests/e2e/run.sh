@@ -1299,6 +1299,19 @@ r=[x for x in rs if x.get("tools") and "hello memory" in json.dumps(x["messages"
 s=r["messages"][0]["content"]; s=s if isinstance(s,str) else "".join(p.get("text","") for p in s)
 ok="Memory summary:\nMOCK SUMMARY from consolidation" in s and "Learned lessons" in s and "## Auto-Learn (experimental)" in s and "- memory://root: project-memory summary." in s
 print("ok" if ok else "missing memory block")' "$T/req.jsonl" | grep -q '^ok$' && echo "   ok  memory prompt block" || { echo "   FAIL memory prompt block"; fail=1; }
+# resumed sessions reuse the memory block their first request carried (omp b8bdf256a2, 52fc22b028): a lesson another
+# session adds later reaches a new session, not the resumed one's system prompt
+printf -- '- Late lesson from another session\n' >> "$MROOT/learned.md"
+"${MENV[@]}" "$B" --model mock/mock-1 -c -p "say:resumed memory" </dev/null >/dev/null 2>&1
+"${MENV[@]}" "$B" --model mock/mock-1 -p "say:fresh memory" </dev/null >/dev/null 2>&1
+check "memory snapshot resume" "resumed=False fresh=True recorded=True" python3 -I -c '
+import glob,json,sys
+rs=[json.loads(l) for l in open(sys.argv[1])]
+def sysp(w):
+    r=[x for x in rs if x.get("tools") and w in json.dumps(x["messages"][-1])][-1]
+    s=r["messages"][0]["content"]; return s if isinstance(s,str) else "".join(p.get("text","") for p in s)
+rec=any("\"customType\": \"memory-snapshot\"" in l.replace("\"customType\":\"", "\"customType\": \"") for f in glob.glob(sys.argv[2] + "/sessions/*/*.jsonl") for l in open(f))
+print("resumed=%s fresh=%s recorded=%s" % ("Late lesson" in sysp("say:resumed memory"), "Late lesson" in sysp("say:fresh memory"), rec))' "$T/req.jsonl" "$MA"
 # auto-continue capture: one tool call reaches minToolCalls; rpc mode keeps the session alive for the private turn
 printf '%s\n' '{"id":"1","type":"prompt","message":"bash:echo cap"}' | (cat; sleep 3) | "${MENV[@]}" "$B" --model mock/mock-1 --mode rpc >/dev/null 2>&1
 grep -q 'Automated capture turn' "$T/req.jsonl" && echo "   ok  autolearn capture turn" || { echo "   FAIL autolearn capture turn"; fail=1; }

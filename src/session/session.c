@@ -684,7 +684,7 @@ const char *session_append_branch_summary(session_t *s, const char *from_id, con
 const char *session_append_custom(session_t *s, const char *custom_type, json_t *data) {
     json_t *e = typed("custom");
     json_set_str(e, "customType", custom_type);
-    json_set(e, "data", data ? data : json_null());
+    if (data) json_set(e, "data", data); /* appendCustomEntry(type) without data writes no `data` */
     return session_append_entry(s, e);
 }
 

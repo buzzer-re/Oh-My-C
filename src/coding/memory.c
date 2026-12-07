@@ -553,6 +553,42 @@ static char *read_summary(const char *root) {
     return t;
 }
 
+/* The session's branch records the snapshot its prompt was built from (`memory-snapshot` custom entries {root, summary,
+ * learned}), so a resumed process reuses it instead of rereading files another session may have changed. */
+#define MEMORY_SNAPSHOT_TYPE "memory-snapshot"
+
+/* readPersistedMemoryToolDeveloperInstructionsSnapshot: the latest record on the branch when it is a full one for
+ * `root` (owned strings); an empty record (after /memory clear) or another root's yields false */
+static bool persisted_snapshot(struct app *a, const char *root, char **summary, char **learned) {
+    *summary = *learned = NULL;
+    if (!a->session) return false;
+    json_t *branch = session_current_path(a->session);
+    bool ok = false;
+    for (size_t i = json_len(branch); i > 0; i--) {
+        const json_t *e = json_at(branch, i - 1);
+        if (!str_eq(json_get_str(e, "type"), "custom") || !str_eq(json_get_str(e, "customType"), MEMORY_SNAPSHOT_TYPE)) continue;
+        const json_t *d = json_get(e, "data");
+        const char *r = json_get_str(d, "root"), *s = json_get_str(d, "summary"), *l = json_get_str(d, "learned");
+        if (r && s && l && str_eq(r, root)) {
+            *summary = xstrdup(s);
+            *learned = xstrdup(l);
+            ok = true;
+        }
+        break;
+    }
+    json_free(branch);
+    return ok;
+}
+
+static void record_snapshot(struct app *a, const char *root, const char *summary, const char *learned) {
+    if (!a->session) return;
+    json_t *d = json_obj();
+    json_set_str(d, "root", root);
+    json_set_str(d, "summary", summary ? summary : "");
+    json_set_str(d, "learned", learned ? learned : "");
+    session_append_custom(a->session, MEMORY_SNAPSHOT_TYPE, d);
+}
+
 /* instructions for whichever backend is active; NULL when it contributes nothing */
 char *memory_instructions(struct app *a) {
     /* off; hindsight/mnemopi/sharpshooter are not implemented. `memory: false` agents run with memory.backend off */
@@ -576,8 +612,12 @@ char *memory_instructions(struct app *a) {
         m->cached = true;
         m->cache_session = sf ? xstrdup(sf) : NULL;
         m->has_snapshot = true;
-        m->snap_summary = read_summary(root);
-        m->snap_learned = read_learned(root);
+        /* buildMemoryToolDeveloperInstructions: the branch's recorded snapshot first; a fresh read is recorded */
+        if (!persisted_snapshot(a, root, &m->snap_summary, &m->snap_learned)) {
+            m->snap_summary = read_summary(root);
+            m->snap_learned = read_learned(root);
+            record_snapshot(a, root, m->snap_summary, m->snap_learned);
+        }
     }
     char *r = m->has_snapshot ? memory_render_instructions(m->snap_summary, m->snap_learned, cfg.injection_limit) : NULL;
     pthread_mutex_unlock(&m->mu);
@@ -1629,20 +1669,29 @@ static void *startup_thread(void *p) {
          * the session already captured, and rebuild the prompt before the first request */
         memory_rt_t *m = s->rt;
         char *sum = read_summary(s->root);
+        /* this session's own record comes first (the first build may have recorded it under another cache key) */
+        char *rec_sum = NULL, *rec_learned = NULL;
+        bool recorded = persisted_snapshot(s->app, s->root, &rec_sum, &rec_learned);
         pthread_mutex_lock(&m->mu);
         const char *sf = app_session_path(s->app);
-        if (!m->cached || !str_eq(m->cache_session, sf)) {
-            free(m->snap_learned);
-            m->snap_learned = xstrdup("");
+        bool same = m->cached && str_eq(m->cache_session, sf);
+        char *learned = recorded ? xstrdup(rec_learned) : same && m->snap_learned ? xstrdup(m->snap_learned) : xstrdup("");
+        if (!same) {
             free(m->cache_session);
             m->cache_session = sf ? xstrdup(sf) : NULL;
             m->cached = true;
         }
+        free(m->snap_learned);
+        m->snap_learned = learned;
         free(m->snap_summary);
         m->snap_summary = sum;
         m->has_snapshot = true;
         m->refresh_prompt = true;
+        /* record only a change */
+        if (!recorded || !str_eq(rec_sum, sum) || !str_eq(rec_learned, learned)) record_snapshot(s->app, s->root, sum, learned);
         pthread_mutex_unlock(&m->mu);
+        free(rec_sum);
+        free(rec_learned);
     }
     mem_claims_free(&s->claims);
     pthread_mutex_destroy(&s->qmu);
@@ -1702,6 +1751,8 @@ static int local_clear(struct app *a, char **err) {
         cache_clear_locked(a->memory);
         pthread_mutex_unlock(&a->memory->mu);
     }
+    /* an empty record ends the recorded snapshot, so a resumed process rereads the files */
+    if (a->session) session_append_custom(a->session, MEMORY_SNAPSHOT_TYPE, NULL);
     char *state = memory_state_path(omc_agent_dir());
     int rc = memstore_clear_cwd(state, a->cwd);
     free(state);

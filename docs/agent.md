@@ -608,7 +608,10 @@ what is being fixed. An `advise` call from a cancelled review records nothing (`
   from idle past sessions (`stage_one_*` prompts, leases, retries, watermarks). Phase 2 consolidates
   them into `MEMORY.md`, `memory_summary.md`, `skills/` and `rollout_summaries/` under the memory
   root, with secrets redacted. A per-session memory block is added to the system prompt append, and
-  `memory://root` exposes the files.
+  `memory://root` exposes the files. The block a session's first prompt build read is recorded on its branch as a
+  `memory-snapshot` custom entry `{root, summary, learned}` (again when the startup refresh changes it); later builds
+  of that session, a resumed process included, reuse the latest record for the same memory root instead of rereading
+  the files another session may have changed. `/memory clear` appends an empty record, so the next build rereads them.
 - omp keeps job state in SQLite. omc stores the same tables in `<agent dir>/memory-state.json`,
   with `flock` plus atomic rewrite per transaction (`memstore.h`).
 - **Auto-learn** (`autolearn.enabled`) adds the `learn` and `manage_skill` tools, isolated managed
