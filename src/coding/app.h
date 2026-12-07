@@ -397,6 +397,10 @@ json_t *app_user_python_run(app_t *a, const char *code, bool exclude, volatile s
 void app_record_python(app_t *a, const json_t *result);
 /* apply the steeringMode / followUpMode / interruptMode settings to the agent */
 void app_sync_queue_modes(app_t *a);
+/* the session journal of an approval wait (tool-approval-records.ts): tool_approval_requested before the prompt or
+ * client dialog opens, one tool_approval_resolved on every exit (approved, rejected, cancelled) */
+void app_approval_record_requested(app_t *a, const char *call_id, const char *name, const char *mode, const char *why);
+void app_approval_record_resolved(app_t *a, const char *call_id, const char *name, bool approved, const char *why);
 int app_switch_session(app_t *a, const char *path, char **err);
 int app_fork_from(app_t *a, const char *entry_id, char **err); /* entry NULL: the whole branch; "": an empty fork */
 /* /btw branch: fork the session at `leaf_id` (which must still be the leaf of `session_id`) and append the side

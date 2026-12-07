@@ -1002,6 +1002,15 @@ check "acp api-key two providers" "--api-key requires exactly one enabled provid
 check "acp prompt"     "tool_call_update completed acp-ok"  python3 -I "$ROOT/tests/e2e/acp_client.py" "$B" "bash:echo acp-ok"
 check "acp reject"     "tool_call_update failed Tool call rejected by user (bash)"  python3 -I "$ROOT/tests/e2e/acp_client.py" "$B" "bash:echo no" reject_once
 check "acp permission" "permission echo acp-title"  python3 -I "$ROOT/tests/e2e/acp_client.py" "$B" "bash:echo acp-title"
+# the ACP permission wait is journaled: tool_approval_requested before the client's dialog, one resolved record (omp d56747bbc8)
+python3 -I "$ROOT/tests/e2e/acp_client.py" "$B" "bash:echo acp-journal" reject_once >/dev/null 2>&1
+check "acp approval journal" "requested resolved approved=False Tool call rejected by user (bash)" python3 -I -c '
+import glob, json, os, sys
+fs = [f for f in glob.glob(sys.argv[1] + "/sessions/**/*.jsonl", recursive=True) if "acp-journal" in open(f).read()]
+es = [json.loads(l) for l in open(max(fs, key=os.path.getmtime))]
+rec = [e for e in es if e.get("type") == "custom" and e.get("customType", "").startswith("tool_approval_")]
+d = rec[-1]["data"] if rec else {}
+print(" ".join(e["customType"][len("tool_approval_"):] for e in rec), "approved=%s" % d.get("approved"), d.get("reason"))' "${OMC_CODING_AGENT_DIR:-$HOME/.omc/agent}"
 check "acp yolo"       "tool_call_update completed acp-yolo"  python3 -I "$ROOT/tests/e2e/acp_client.py" "$B" "bash:echo acp-yolo" reject_once --yolo
 check "acp forget"     "Remembered approvals forgotten; the next read or write asks again."  python3 -I "$ROOT/tests/e2e/acp_client.py" "$B" "/forget-approvals"
 # ACP parity (WP-16): `omc acp`, session lifecycle (load replay / resume / fork / close), configOptions, steering,

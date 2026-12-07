@@ -216,7 +216,8 @@ clears every grant. Every wait is recorded in the session file (tool-approval-re
 `tool_approval_requested` custom entry (`toolCallId`, `toolName`, `approvalMode`, `reason?`, `requestedAt`) is on
 disk before the prompt opens (the file is created if no assistant message wrote it yet), and
 `tool_approval_resolved` (`approved`, `reason?`: `denied by user`, `approval aborted`, `no interactive UI available`,
-`resolvedAt`) ends it.
+`resolvedAt`) ends it. An ACP permission wait is journaled the same way: requested before `session/request_permission`
+goes out, resolved once on every exit (the client's answer, `Permission request cancelled`, an unknown option).
 
 **ACP** (`modes/acp.c`, omp `#wrapToolForAcpPermission`): `bash` (resolved with `always-ask` unless the
 yolo mode was configured explicitly or `--auto-approve` given) and edits that delete or move a file ask

@@ -2100,6 +2100,26 @@ static void approval_record_resolved(app_t *a, const char *call_id, const char *
     session_append_custom(a->session, "tool_approval_resolved", d);
 }
 
+void app_approval_record_resolved(app_t *a, const char *call_id, const char *name, bool approved, const char *why) {
+    approval_record_resolved(a, call_id, name, approved, why);
+}
+
+/* tool-approval-records.ts recordToolApprovalRequested: the wait is on disk before the prompt opens (the session file
+ * is created when no assistant message wrote it yet), so a process reading the file sees a session blocked on the user */
+void app_approval_record_requested(app_t *a, const char *call_id, const char *name, const char *mode, const char *why) {
+    if (!a->session) return;
+    json_t *rq = json_obj();
+    json_set_str(rq, "toolCallId", call_id);
+    json_set_str(rq, "toolName", name);
+    json_set_str(rq, "approvalMode", mode);
+    if (why && *why) json_set_str(rq, "reason", why);
+    char *at = iso8601_now();
+    json_set_str(rq, "requestedAt", at);
+    free(at);
+    session_ensure_on_disk(a->session);
+    session_append_custom(a->session, "tool_approval_requested", rq);
+}
+
 /* the extension wrapper's approval gate (extensibility/extensions/wrapper.ts execute): resolve against the
  * validated input, deny, or prompt through the UI (requestApproval) and remember what the answer covers */
 static tool_gate_t hook_approve_tool(void *ud, agent_t *ag, const json_t *call, const json_t *args, char **reason) {
@@ -2131,21 +2151,8 @@ static tool_gate_t hook_approve_tool(void *ud, agent_t *ag, const json_t *call, 
     bool cache_targets = grantable && targets.n > 0;
     bool scoped = !cache_targets && approval_session_scope(&r, name, &scope_subject, &scope_key);
     if (scoped && approval_session_has(sid, scope_key)) goto done;
-    /* tool-approval-records.ts: the wait is on disk before the prompt opens (the session file is created when no
-     * assistant message wrote it yet), so a process reading the file sees a session blocked on the user */
     const char *call_id = json_get_str(call, "id") ? json_get_str(call, "id") : "";
-    if (a->session) {
-        json_t *rq = json_obj();
-        json_set_str(rq, "toolCallId", call_id);
-        json_set_str(rq, "toolName", name);
-        json_set_str(rq, "approvalMode", approval_mode_name(ctx.mode));
-        if (r.reason && *r.reason) json_set_str(rq, "reason", r.reason);
-        char *at = iso8601_now();
-        json_set_str(rq, "requestedAt", at);
-        free(at);
-        session_ensure_on_disk(a->session);
-        session_append_custom(a->session, "tool_approval_requested", rq);
-    }
+    app_approval_record_requested(a, call_id, name, approval_mode_name(ctx.mode), r.reason);
     if (!a->env->ui.approve) {
         approval_record_resolved(a, call_id, name, false, "no interactive UI available");
         if (r.source == ASRC_RESTRICTION)
