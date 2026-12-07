@@ -9,7 +9,8 @@ if mode == "saved":  # the newest session's assistant content
     f = sorted(glob.glob(os.path.join(arg, "**", "*.jsonl"), recursive=True), key=os.path.getmtime)[-1]
     for l in open(f):
         e = json.loads(l)
-        if e.get("type") == "message" and e["message"]["role"] == "assistant": print(json.dumps(e["message"]["content"]))
+        if e.get("type") == "message" and e["message"]["role"] == "assistant":  # a thinking block's time varies (9f5f6fbfb5)
+            print(json.dumps([dict(b, duration="ms") if isinstance(b.get("duration"), int) else b for b in e["message"]["content"]]))
 else:  # the assistant turns of the last main request, as the model sees them again
     req = [r for r in (json.loads(l) for l in open(arg)) if r.get("tools")][-1]
     print(json.dumps([m for m in req["messages"] if m["role"] == "assistant"]))
@@ -19,16 +20,16 @@ lt_run() { # session-dir model prompt [env...]
     env "$@" timeout 30 "$B" --model "$model" --session-dir "$dir" -p "$prompt" </dev/null >/dev/null 2>&1
 }
 lt_run "$LT_SESS/a" mock/mock-1 'chunks:["<thin", "king>step one", " and two</thi", "nking>The answer."]'
-check "leaked tag healed" '[{"type": "thinking", "thinking": "step one and two", "summary": false}, {"type": "text", "text": "The answer."}]' \
+check "leaked tag healed" '[{"type": "thinking", "thinking": "step one and two", "summary": false, "duration": "ms"}, {"type": "text", "text": "The answer."}]' \
     python3 -I "$T/lt_check.py" saved "$LT_SESS/a"
 lt_run "$LT_SESS/b" mock/mock-1 'chunks:["reasoning behind the opener", "</think>Answer."]'
-check "prefilled opener" '[{"type": "thinking", "thinking": "reasoning behind the opener"}, {"type": "text", "text": "Answer."}]' \
+check "prefilled opener" '[{"type": "thinking", "thinking": "reasoning behind the opener", "duration": "ms"}, {"type": "text", "text": "Answer."}]' \
     python3 -I "$T/lt_check.py" saved "$LT_SESS/b"
 lt_run "$LT_SESS/c" mock/mock-1 'chunks:["```thinking\nfenced\n", "```\nreply"]'
-check "thinking fence" '[{"type": "thinking", "thinking": "fenced\n", "summary": false}, {"type": "text", "text": "\nreply"}]' \
+check "thinking fence" '[{"type": "thinking", "thinking": "fenced\n", "summary": false, "duration": "ms"}, {"type": "text", "text": "\nreply"}]' \
     python3 -I "$T/lt_check.py" saved "$LT_SESS/c"
 lt_run "$LT_SESS/d" mock/mock-1 'chunks:[["r", "native"], "<think>leak</think>visible"]'
-check "native wins" '[{"type": "thinking", "thinking": "native", "thinkingSignature": "reasoning_content", "summary": false}, {"type": "text", "text": "visible"}]' \
+check "native wins" '[{"type": "thinking", "thinking": "native", "thinkingSignature": "reasoning_content", "summary": false, "duration": "ms"}, {"type": "text", "text": "visible"}]' \
     python3 -I "$T/lt_check.py" saved "$LT_SESS/d"
 (cd "$T/work" && timeout 30 "$B" --model mock/mock-1 --session-dir "$LT_SESS/a" -c -p "say:again" </dev/null >/dev/null 2>&1)
 check "healed replay" '{"role": "assistant", "content": "The answer.", "reasoning_content": "step one and two"}' \
