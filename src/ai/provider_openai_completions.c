@@ -1310,7 +1310,16 @@ struct oaic_stream {
     /* reasoningOpaqueReplay (GitHub Copilot, omp c901ebe54f / 482af2ba1a): the latest non-empty `reasoning_opaque` */
     bool opaque_replay;
     char *reasoning_opaque;
+    /* Copilot AI credits (omp c2a5976c46): the `copilot_usage` frame of the finishing (or a trailing usage-only) chunk */
+    bool reports_aiu;
+    json_t *copilot_aiu;
 };
+
+/* a finished reply of a reports-aiu row waits for its billing frame; a failed one never does */
+static bool awaiting_copilot_usage(const oaic_stream_t *s) {
+    return s->reports_aiu && s->finished && !s->copilot_aiu && !s->error && !s->repetition && !str_eq(s->stop, "error") &&
+           !str_eq(s->stop, "aborted");
+}
 
 oaic_stream_t *oaic_stream_new(const ai_model_t *m, ai_event_cb cb, void *ud) {
     oaic_stream_t *s = xcalloc(1, sizeof(*s));
@@ -1318,6 +1327,7 @@ oaic_stream_t *oaic_stream_new(const ai_model_t *m, ai_event_cb cb, void *ud) {
     aib_init(&s->b, m, cb, ud);
     s->b.defer_toolcall_end = true;
     s->opaque_replay = oai_cbool(m, NULL, "reasoningOpaqueReplay", false);
+    s->reports_aiu = ai_reports_aiu(m);
     if (json_is_str(model_compat_get(m, "streamMarkupHealingPattern"))) {
         s->heal = xmalloc(sizeof(*s->heal));
         think_heal_init(s->heal);
@@ -1530,6 +1540,11 @@ int oaic_stream_on_sse(void *ud, const char *event, const char *data, size_t len
     }
     json_t *err = json_get(j, "error");
     const char *flat = json_get_str(j, "message");
+    if ((json_is_obj(err) || json_is_str(err) || (flat && !json_get(j, "choices"))) && awaiting_copilot_usage(s)) {
+        /* a late error chunk ends the billing wait of a reply that already finished (then unknown spend) */
+        json_free(j);
+        return OAI_STREAM_STOP;
+    }
     if (json_is_obj(err) || json_is_str(err) || (flat && !json_get(j, "choices"))) {
         const char *msg = json_is_obj(err) ? json_get_str(err, "message") : json_is_str(err) ? json_sv(err) : flat;
         json_t *code = json_is_obj(err) ? json_get(err, "code") : NULL;
@@ -1552,8 +1567,19 @@ int oaic_stream_on_sse(void *ud, const char *event, const char *data, size_t len
     }
     if (json_is_obj(json_get(j, "usage"))) apply_usage_cc(s, json_get(j, "usage"));
     json_t *choice = json_at(json_get_arr(j, "choices"), 0);
+    /* Copilot's per-request AI-credit charge rides the chunk that finishes the reply or the trailing usage-only one;
+     * Gemini repeats an all-zero placeholder on earlier chunks, so it is read only once the reply is complete */
+    if (json_is_obj(json_get(j, "copilot_usage")) &&
+        (s->finished || !json_is_obj(choice) || json_get_str(choice, "finish_reason"))) {
+        json_t *usage = json_get_obj(s->b.msg, "usage");
+        ai_copilot_usage_frame(usage, j);
+        if (json_get_obj(usage, "aiu")) {
+            json_free(s->copilot_aiu);
+            s->copilot_aiu = json_clone(json_get_obj(usage, "aiu"));
+        }
+    }
     if (!json_is_obj(choice)) {
-        int rc = s->finished && s->saw_usage ? OAI_STREAM_STOP : 0;
+        int rc = s->finished && s->saw_usage && !awaiting_copilot_usage(s) ? OAI_STREAM_STOP : 0;
         json_free(j);
         return rc;
     }
@@ -1681,6 +1707,7 @@ static void free_stream(oaic_stream_t *s) {
     }
     json_free(s->received_details);
     free(s->reasoning_opaque);
+    json_free(s->copilot_aiu);
     free(s->msg_sig_field);
     free(s->msg_sig);
     aib_free(&s->b);
@@ -1699,6 +1726,8 @@ static bool has_visible(const json_t *content) {
 }
 
 json_t *oaic_stream_finish(oaic_stream_t *s, int rc, const char *terr) {
+    /* a read failure while only the billing frame is outstanding ends the wait instead of failing a complete reply */
+    if (rc != 0 && rc != OAI_STREAM_STOP && rc != -2 && awaiting_copilot_usage(s)) rc = 0;
     /* held-back healer fragments flush once the stream completed (a thrown stream error skips this upstream) */
     if (s->heal && (rc == 0 || rc == OAI_STREAM_STOP) && !s->error) think_heal_flush(s->heal, heal_emit, s);
     aib_end_block(&s->b);
@@ -1773,7 +1802,10 @@ json_t *oaic_stream_finish(oaic_stream_t *s, int rc, const char *terr) {
         stop = "error";
         err = "Model returned no content: prompt filled the context window; raise Ollama num_ctx or shorten the prompt.";
     }
+    if (s->copilot_aiu && !json_get(json_get_obj(s->b.msg, "usage"), "aiu")) /* a later usage payload replaced it */
+        json_set(json_get_obj(s->b.msg, "usage"), "aiu", json_clone(s->copilot_aiu));
     json_t *msg = aib_finish(&s->b, stop, err);
+    if (!str_eq(stop, "error") && !str_eq(stop, "aborted")) ai_copilot_mark_missing(s->m, msg);
     if (rep_err) {
         json_set(msg, "content", json_arr());
         json_set(msg, "errorId", json_take(msg, "errorId")); /* after errorMessage, as omp's finalize writes it */

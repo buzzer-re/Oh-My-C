@@ -398,6 +398,42 @@ static void test_reasoning_opaque(void) {
     json_free(t.raw);
 }
 
+/* omp c2a5976c46: the Copilot AI-credit frame on Chat Completions, read once the reply finished (Gemini's all-zero
+ * placeholder on earlier chunks is not), from the finishing or a trailing usage-only chunk; a reports-aiu reply without
+ * one is unknown spend, and a late error chunk while only the frame is outstanding does not fail the reply */
+static void test_copilot_aiu_chat(void) {
+    tmodel_t t;
+    model_init(&t, "{\"id\":\"gemini-3.1-pro-preview\",\"api\":\"openai-completions\",\"provider\":\"github-copilot\",\"compat\":{}}");
+    const bool reports = ai_reports_aiu(&t.m);
+    oaic_stream_t *st = oaic_stream_new(&t.m, NULL, NULL);
+    int rc = feed_sse(oaic_stream_on_sse, st,
+                      "data: {\"id\":\"c\",\"copilot_usage\":{\"total_nano_aiu\":0},\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"}}]}\n\n"
+                      "data: {\"id\":\"c\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n"
+                      "data: {\"id\":\"c\",\"choices\":[],\"usage\":{\"prompt_tokens\":5,\"completion_tokens\":1},"
+                      "\"copilot_usage\":{\"total_nano_aiu\":1500}}\n\n"
+                      "data: [DONE]\n\n",
+                      4096);
+    json_t *msg = oaic_stream_finish(st, rc, NULL);
+    CHECK(json_get_num(json_get_obj(json_get_obj(msg, "usage"), "aiu"), "nano", -1) == 1500);
+    CHECK_STR(json_get_str(msg, "stopReason"), "stop");
+    json_free(msg);
+    st = oaic_stream_new(&t.m, NULL, NULL);
+    rc = feed_sse(oaic_stream_on_sse, st,
+                  "data: {\"id\":\"c\",\"copilot_usage\":{\"total_nano_aiu\":0},\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"}}]}\n\n"
+                  "data: {\"id\":\"c\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":5,\"completion_tokens\":1}}\n\n"
+                  "data: {\"error\":{\"message\":\"late\",\"code\":500}}\n\n",
+                  4096);
+    msg = oaic_stream_finish(st, rc, NULL);
+    CHECK(!json_get(json_get_obj(msg, "usage"), "aiu"));
+    if (reports) {
+        CHECK_STR(json_get_str(msg, "stopReason"), "stop");
+        CHECK(json_get_bool(json_get_obj(msg, "usage"), "aiuMissing", false));
+    }
+    json_free(msg);
+    json_free(t.raw);
+    CHECK(reports);
+}
+
 static void test_reasoning_details(void) {
     tmodel_t t;
     model_init(&t, "{\"id\":\"gemini-3.5-flash\",\"api\":\"openai-completions\",\"provider\":\"bifrost\",\"reasoning\":true,\"compat\":{}}");
@@ -2488,6 +2524,7 @@ int main(void) {
     test_completions_dialects();
     test_completions_stream();
     test_reasoning_details();
+    test_copilot_aiu_chat();
     test_reasoning_opaque();
     test_gemini_thought_signatures();
     test_split_tool_calls();
