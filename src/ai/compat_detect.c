@@ -1895,7 +1895,17 @@ void compat_finalize_custom(json_t *o, const json_t *reference) {
         json_set(o, "omitMaxOutputTokens", json_clone(json_get(reference, "omitMaxOutputTokens")));
     const json_t *rc = json_get_obj(reference, "compatConfig");
     if (rc) {
-        json_t *m = compat_merge(rc, json_get_obj(o, "compat"));
+        /* referenceCompatForProvider: whether reasoning_effort is sent, and each tier's wire value, are host contracts,
+         * so only a same-provider reference lends them (omp e5b9f24100) */
+        const char *host = json_get_str(o, "providerType") ? json_get_str(o, "providerType") : provider;
+        json_t *lent = json_clone(rc);
+        if (!str_eq(json_get_str(reference, "provider"), host)) {
+            json_del(lent, "supportsReasoningEffort");
+            json_del(lent, "omitReasoningEffort");
+            json_del(lent, "reasoningEffortMap");
+        }
+        json_t *m = compat_merge(lent, json_get_obj(o, "compat"));
+        json_free(lent);
         json_set(o, "compat", m);
     }
     build_model(o);
