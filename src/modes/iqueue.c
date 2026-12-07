@@ -824,6 +824,10 @@ bool iq_escape(ui_t *u) {
         u->bash->cancel = 1;
         return true;
     }
+    if (ui_ask_current(u)) { /* cancelAsk: no turn whose interrupt would cancel the ask waiting above (#21272) */
+        ui_ask_close(u, NULL);
+        return true;
+    }
     char *txt = tui_editor_get_text(u->editor);
     const char *p = txt ? txt : "";
     while (*p == ' ' || *p == '\t' || *p == '\n') p++;
