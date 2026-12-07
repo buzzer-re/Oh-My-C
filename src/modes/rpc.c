@@ -60,6 +60,7 @@ struct rpc {
     pthread_t th;
     bool running;
     bool settling;   /* the run's agent loop ended (agent_end sent): its thread only finishes and reports the run */
+    bool stretch;    /* a stretch of activity is open: session_settled closes it (agent_start, a busy report) */
     bool compacting; /* a manual compaction is replacing history */
     char *prompt_id;
     char *text;
@@ -1550,6 +1551,35 @@ static void set_settling(rpc_t *r, bool on) {
     pthread_mutex_unlock(&r->mu);
 }
 
+/* rpc-session-settle.ts: a stretch of activity opens at agent_start and at any busy report (get_state.isSettled or
+ * prompt_result.sessionSettled false); session_settled closes it once the session is done, so a busy report is always
+ * closed, even when the work it saw ends before dispatch (omp 83e5933da0) */
+static void stretch_open(rpc_t *r) {
+    pthread_mutex_lock(&r->mu);
+    r->stretch = true;
+    pthread_mutex_unlock(&r->mu);
+}
+
+static void stretch_close(rpc_t *r) {
+    pthread_mutex_lock(&r->mu);
+    bool open = r->stretch;
+    r->stretch = false;
+    pthread_mutex_unlock(&r->mu);
+    if (!open) return;
+    json_t *sf = json_obj();
+    json_set_str(sf, "type", "session_settled");
+    emit(r, sf);
+    json_free(sf);
+}
+
+/* the session is done but for the submission whose thread asks (a local completion reports before it ends) */
+static bool session_idle(rpc_t *r) {
+    app_t *a = r->a;
+    bool queued = json_len(a->agent->steering) || json_len(a->agent->follow_up);
+    return !agent_is_running(a->agent) && !queued && !jobs_running(a->env->jobs) && !jobs_undelivered(a->env->jobs);
+}
+static bool session_settled(rpc_t *r);
+
 static void rpc_listener(void *ud, const agent_event_t *ev) {
     rpc_t *r = ud;
     json_t *j = agent_event_to_json(ev);
@@ -1566,6 +1596,7 @@ static void rpc_listener(void *ud, const agent_event_t *ev) {
     /* past agent_end the prompt thread only finishes the run, unless another agent run starts (set before the
      * client can see the event and send its next prompt) */
     if (ev->type == AGENT_EV_AGENT_START || ev->type == AGENT_EV_AGENT_END) set_settling(r, ev->type == AGENT_EV_AGENT_END);
+    if (ev->type == AGENT_EV_AGENT_START) stretch_open(r);
     forward(r, j);
     if (ev->type == AGENT_EV_AGENT_END) {
         pthread_mutex_lock(&r->mu);
@@ -1582,12 +1613,13 @@ static void abort_barrier(rpc_t *r) {
     pthread_mutex_unlock(&r->mu);
 }
 
-/* rpc-prompt-results.ts #report: sessionSettled, then the error */
-static void prompt_result_settled(json_t *res, bool settled) {
+/* rpc-prompt-results.ts #report: sessionSettled, then the error; a busy answer opens a stretch */
+static void prompt_result_settled(rpc_t *r, json_t *res, bool settled) {
     json_t *e = json_get(res, "error") ? json_clone(json_get(res, "error")) : NULL;
     json_del(res, "error");
     json_set_bool(res, "sessionSettled", settled);
     if (e) json_set(res, "error", e);
+    if (!settled) stretch_open(r);
 }
 
 static void notice_rpc(void *ud, const char *level, const char *text) {
@@ -1754,6 +1786,7 @@ again:;
             r->prompt_id = NULL;
             r->running = false;
             pthread_mutex_unlock(&r->mu);
+            if (session_settled(r)) stretch_close(r); /* settledWithoutRun */
             return NULL;
         }
     } else if (r->resume) {
@@ -1784,6 +1817,7 @@ again:;
             if (r->prompt_id) json_set_str(res, "id", r->prompt_id);
             json_set_bool(res, "agentInvoked", false);
             json_set_str(res, "status", "completed");
+            prompt_result_settled(r, res, session_idle(r));
             emit(r, res);
             json_free(res);
             pthread_mutex_lock(&r->mu);
@@ -1793,6 +1827,7 @@ again:;
             r->prompt_id = NULL;
             r->running = false;
             pthread_mutex_unlock(&r->mu);
+            if (session_settled(r)) stretch_close(r); /* settledWithoutRun */
             return NULL;
         }
         refused = app_prompt(r->a, x, r->images) == APP_PROMPT_REFUSED;
@@ -1857,7 +1892,7 @@ again:;
         json_free(run);
         if (!cont) break;
         if (!was_cont && !wake_run) {
-            prompt_result_settled(res, false);
+            prompt_result_settled(r, res, false);
             emit(r, res);
         }
         was_cont = true;
@@ -1871,7 +1906,7 @@ again:;
     /* isSessionSettled: background work that can still wake the session keeps it unsettled; its wake run's
      * terminal agent_end closes the stretch with session_settled */
     bool settled = !rpc_pending_async_work(r->a);
-    prompt_result_settled(res, settled);
+    prompt_result_settled(r, res, settled);
     if (!was_cont && !wake_run) emit(r, res);
     /* prompts queued into this run (steer / follow-up) report at the same yield */
     pthread_mutex_lock(&r->mu);
@@ -1892,12 +1927,7 @@ again:;
     }
     json_free(waiting);
     json_free(res);
-    if (settled) {
-        json_t *sf = json_obj();
-        json_set_str(sf, "type", "session_settled");
-        emit(r, sf);
-        json_free(sf);
-    }
+    if (settled) stretch_close(r);
     pthread_mutex_lock(&r->mu);
     free(r->text);
     r->text = NULL;
@@ -2123,9 +2153,7 @@ static bool session_settled(rpc_t *r) {
     pthread_mutex_lock(&r->mu);
     bool running = r->running;
     pthread_mutex_unlock(&r->mu);
-    app_t *a = r->a;
-    bool queued = json_len(a->agent->steering) || json_len(a->agent->follow_up);
-    return !running && !agent_is_running(a->agent) && !queued && !jobs_running(a->env->jobs) && !jobs_undelivered(a->env->jobs);
+    return !running && session_idle(r);
 }
 
 /* getAvailableEffortSelectors: off, auto, then the model's efforts; [] without reasoning */
@@ -2262,7 +2290,9 @@ static json_t *state_json(rpc_t *r) {
     pthread_mutex_unlock(&a->agent->mu);
     json_set_int(s, "queuedMessageCount", queued);
     json_set_bool(s, "hasPendingAsyncWork", jobs_running(a->env->jobs) || jobs_undelivered(a->env->jobs));
-    json_set_bool(s, "isSettled", session_settled(r));
+    bool settled = session_settled(r);
+    json_set_bool(s, "isSettled", settled);
+    if (!settled) stretch_open(r); /* a busy report is always closed by session_settled */
     json_set(s, "queuedMessages", app_queued_messages(a));
     json_set(s, "todoPhases", a->env->todo.phases ? json_clone(a->env->todo.phases) : json_arr());
     json_set_bool(s, "fastModeEnabled", app_fast_mode_enabled(a));
@@ -4137,7 +4167,7 @@ static void handle(rpc_t *r, json_t *cmd) {
                 if (json_get_str(owed, "id")) json_set_str(x, "id", json_get_str(owed, "id"));
                 json_set_bool(x, "agentInvoked", true);
                 json_set_str(x, "status", "aborted");
-                json_set_bool(x, "sessionSettled", !running);
+                prompt_result_settled(r, x, !running);
                 emit(r, x);
                 json_free(x);
                 json_free(owed);
