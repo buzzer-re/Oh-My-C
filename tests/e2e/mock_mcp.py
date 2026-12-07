@@ -203,6 +203,10 @@ for line in sys.stdin:
                 res = {"content": [{"type": "text", "text": "x"}], "structuredContent": {"k": 1, "s": "v"}}
             elif kind == "err":
                 res = {"content": [{"type": "text", "text": "bad"}, {"type": "resource", "resource": {"uri": "mem://r", "text": "rt"}}], "isError": True}
+            elif kind == "link":  # resource links: MIME type in the header, title (else name) and description below
+                res = {"content": [{"type": "resource_link", "uri": "file:///r.csv", "name": "r.csv", "title": "Report",
+                                    "mimeType": "text/csv", "description": "Monthly totals"},
+                                   {"type": "resource_link", "uri": "file:///n.txt", "name": "n.txt"}]}
             else:
                 res = {"content": [{"type": "text", "text": '{"k": 1}'}], "structuredContent": {"k": 1}}
         else:

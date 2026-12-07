@@ -2534,6 +2534,19 @@ static int mcp_tool_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *a
             char *line = txt && *txt ? xasprintf("[Resource: %s]\n%s", uri, txt) : xasprintf("[Resource: %s]", uri);
             MCP_APPEND(line);
             free(line);
+        } else if (str_eq(t, "resource_link")) {
+            /* the MIME type in the header, then the title (or name) and description: they tell the model whether the
+             * link is worth reading */
+            const char *uri = json_get_str(c, "uri") ? json_get_str(c, "uri") : "";
+            const char *mime = json_get_str(c, "mimeType"), *desc = json_get_str(c, "description");
+            const char *title = json_is_str(json_get(c, "title")) ? json_get_str(c, "title") : json_get_str(c, "name");
+            sb_t l = SB_INIT;
+            if (mime && *mime) sb_appendf(&l, "[Resource: %s (%s)]", uri, mime);
+            else sb_appendf(&l, "[Resource: %s]", uri);
+            if (title && *title) sb_appendf(&l, "\n%s", title);
+            if (desc && *desc) sb_appendf(&l, "\n%s", desc);
+            MCP_APPEND(l.s);
+            sb_free(&l);
         }
     }
     MCP_FLUSH();

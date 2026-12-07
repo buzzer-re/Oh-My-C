@@ -659,6 +659,8 @@ check "mcp list dedup"   'no json'  python3 -I -c 'import json,sys; r=[x for x i
 check "mcp structured"   $'x\n```json\n{\n  "k": 1,\n  "s": "v"\n}\n```'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
 "$B" --model mock/mock-1 -p 'call:mcp__mockmcp_echo_text:{"text":"struct:err"}' >/dev/null 2>&1 </dev/null
 check "mcp error result" $'Error: bad\n\n[Resource: mem://r]\nrt'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
+"$B" --model mock/mock-1 -p 'call:mcp__mockmcp_echo_text:{"text":"struct:link"}' >/dev/null 2>&1 </dev/null
+check "mcp resource link" $'[Resource: file:///r.csv (text/csv)]\nReport\nMonthly totals\n\n[Resource: file:///n.txt]\nn.txt'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
 # a stdio server that exits before answering is reported with its exit status (omp b45330e867)
 mkdir -p "$T/mcpexit" && cp "$T/agent/models.yml" "$T/mcpexit/"
 printf '{"mcpServers":{"bad":{"command":"sh","args":["-c","read x; exit 3"]}}}' > "$T/mcpexit/mcp.json"
