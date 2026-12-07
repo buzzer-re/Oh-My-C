@@ -2376,12 +2376,10 @@ static void advisor_status_report(ui_t *u) {
     sb_free(&b);
 }
 
-/* command-controller.ts handleExportCommand + export/html/args.ts parseExportArgs */
+/* command-controller.ts handleExportCommand + export/html/args.ts parseExportArgs: a quoted path may contain spaces
+ * (parseCommandArgs), backslashes stay literal */
 static void export_command(ui_t *u, const char *arg) {
-    strvec_t parts = {0};
-    char *argdup = xstrdup(arg), *save = NULL;
-    for (char *t = strtok_r(argdup, " \t\n", &save); t; t = strtok_r(NULL, " \t\n", &save)) strvec_push(&parts, t);
-    free(argdup);
+    strvec_t parts = commands_parse_args(arg);
     const char *out = NULL;
     size_t paths = 0;
     bool themes = false;
