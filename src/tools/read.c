@@ -621,7 +621,10 @@ static int read_text(tool_env_t *env, const char *abs, const char *display, cons
     sb_t b = SB_INIT;
     json_t *details = json_obj();
     g_first_cut = false;
-    g_col_max = sel->raw || sel->resource ? 0 : settings_int("tools.outputMaxColumns", 768); /* buildInMemoryTextResult keeps lines whole */
+    /* spill reads (`local://<N>.log`) keep the full lines the column cap elided from the original output; their ranges
+     * share one byte budget (omp 50e131e326) */
+    bool spill = sel->loc && artifacts_parse_spill_url(sel->loc->url) >= 0;
+    g_col_max = sel->raw || sel->resource || spill ? 0 : settings_int("tools.outputMaxColumns", 768); /* buildInMemoryTextResult keeps lines whole */
     g_col_first = g_col_last = g_col_first_bytes = 0;
     /* numbered pages charge a cut line its capped width, so the budget bounds what is shown */
     int64_t display_columns = g_col_max > 0 ? g_col_max : 0;
@@ -810,7 +813,7 @@ static int read_text(tool_env_t *env, const char *abs, const char *display, cons
         bool paged = rs.n == 1 && sel->ranges.n == 1 && sel->ranges.v[0].start > 0 && (!sel->raw || can_first_exceed);
         /* readLocalFileMultiRange: a range of a raw read, or of a file past the 4 MiB snapshot cap, gets its own line/byte
          * budget; other multi-range reads slice the buffered file whole */
-        bool range_budget = sel->ranges.n > 1 && (sel->raw || len > READ_SNAPSHOT_MAX_BYTES);
+        bool range_budget = sel->ranges.n > 1 && (sel->raw || spill || len > READ_SNAPSHOT_MAX_BYTES);
         if (rs.n == 1 && !sel->raw && explicit_end && !paged) {
             rs.v[0].start = MAX(1, rs.v[0].start - CTX_BEFORE);
             rs.v[0].end = MIN(total, rs.v[0].end + CTX_AFTER);
@@ -862,24 +865,51 @@ static int read_text(tool_env_t *env, const char *abs, const char *display, cons
             rs.v[0].end = MIN(total, st + got);
         }
         if (range_budget) {
+            /* a spill read skips the outer inline cap, so its ranges share the budget one range of the same length gets */
+            int64_t spill_budget = 0, spill_bytes = 0;
+            if (spill) {
+                int64_t sum = 0;
+                for (size_t i = 0; i < rs.n; i++) sum += rs.v[i].req_end ? rs.v[i].req_end - rs.v[i].start + 1 : DEFAULT_LIMIT;
+                spill_budget = MAX((int64_t)READ_MAX_BYTES, MIN(sum, (int64_t)OUT_DEFAULT_MAX_LINES) * 512);
+            }
             for (size_t i = 0; i < rs.n; i++) {
                 lrange_t *r = &rs.v[i];
                 int64_t want = r->req_end ? r->req_end - r->start + 1 : DEFAULT_LIMIT;
-                int64_t max_lines = MIN(want, OUT_DEFAULT_MAX_LINES), budget = MAX((int64_t)READ_MAX_BYTES, max_lines * 512);
+                int64_t max_lines = MIN(want, OUT_DEFAULT_MAX_LINES), budget = spill ? spill_budget : MAX((int64_t)READ_MAX_BYTES, max_lines * 512);
                 line_window_t w;
-                collect_window(&t.lines, r->start - 1, max_lines, budget, max_lines, sel->raw ? 0 : display_columns, &w);
-                /* the read budget can end a range early (a line too large for it, or one whose cut display overflows it) */
-                if (w.stopped && r->start - 1 + w.n < MIN(r->start - 1 + max_lines, total)) {
-                    int64_t next = r->start + w.n;
-                    char *mb = out_format_bytes(budget);
-                    char *bound = r->req_end ? xasprintf("%lld-%lld", (long long)r->start, (long long)r->req_end) : xasprintf("%lld", (long long)r->start);
-                    char *rest = r->req_end ? xasprintf("%lld-%lld", (long long)next, (long long)r->req_end) : xasprintf("%lld", (long long)next);
-                    sb_appendf(&notes, "[Range %s stopped before line %lld at the %s read budget. Use %s:%s to continue]\n", bound, (long long)next, mb, base, rest);
-                    free(mb);
-                    free(bound);
-                    free(rest);
-                }
+                collect_window(&t.lines, r->start - 1, max_lines, budget - spill_bytes, max_lines, sel->raw ? 0 : display_columns, &w);
+                if (spill) spill_bytes += w.collected;
                 r->end = w.n > 0 ? r->start + w.n - 1 : r->start - 1;
+                /* the read budget can end a range early (a line too large for it, or one whose cut display overflows it) */
+                if (!w.stopped || r->start - 1 + w.n >= MIN(r->start - 1 + max_lines, total)) continue;
+                char *mb = out_format_bytes(budget);
+                if (spill && !sel->raw && w.n == 0 && w.limit_bytes > budget) {
+                    /* a line larger than the whole budget cannot be continued by line range */
+                    char *lb = out_format_bytes(w.limit_bytes);
+                    sb_appendf(&notes, "[Line %lld is %s, exceeds the %s read budget. Use %s:raw:%lld-%lld to read it byte-capped]\n",
+                               (long long)r->start, lb, mb, base, (long long)r->start, (long long)r->start);
+                    free(lb);
+                    free(mb);
+                    continue;
+                }
+                int64_t next = r->start + w.n;
+                char *bound = r->req_end ? xasprintf("%lld-%lld", (long long)r->start, (long long)r->req_end) : xasprintf("%lld", (long long)r->start);
+                sb_t rest = SB_INIT;
+                if (r->req_end) sb_appendf(&rest, "%lld-%lld", (long long)next, (long long)r->req_end);
+                else sb_appendf(&rest, "%lld", (long long)next);
+                /* a spill read's ranges share the budget: the continuation carries every later range, which this read skips */
+                for (size_t k = i + 1; spill && k < rs.n; k++) {
+                    lrange_t *q = &rs.v[k];
+                    if (q->req_end) sb_appendf(&rest, ",%lld-%lld", (long long)q->start, (long long)q->req_end);
+                    else sb_appendf(&rest, ",%lld", (long long)q->start);
+                    q->end = q->start - 1;
+                }
+                sb_appendf(&notes, "[Range %s stopped before line %lld at the %s read budget. Use %s:%s%s to continue]\n", bound,
+                           (long long)next, mb, base, sel->raw ? "raw:" : "", sb_cstr(&rest));
+                free(mb);
+                free(bound);
+                sb_free(&rest);
+                if (spill) break;
             }
         }
         sb_append(&notes, sb_cstr(&beyond));

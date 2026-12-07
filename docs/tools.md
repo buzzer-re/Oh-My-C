@@ -272,7 +272,10 @@ fits gets the partial preview (`Showing line N (partial, …)`), or the "Hashlin
 leading context line that leaves no room for the requested line is dropped (retried from the requested start). The
 column notice names the byte cap when the first cut line is larger than one raw read returns. Raw and
 past-the-4-MiB-cap multi-range reads budget each range and append `[Range A-B stopped before line N at the … read budget.
-Use :N-B to continue]`. omc holds the whole file in memory, so the streaming display-head logic of omp (`prefixLines`) has
+Use :N-B to continue]` (`:raw:N-B` for a raw read). Spill reads (`local://<N>.log`) keep full-width lines and multi-range
+spill reads share one budget (`max(50 KB, min(Σ range lines, 3000) * 512)`): the continuation names every range not read,
+and a line larger than the whole budget gets `[Line N is …, exceeds the … read budget. Use local://N.log:raw:N-N to read it
+byte-capped]`. omc holds the whole file in memory, so the streaming display-head logic of omp (`prefixLines`) has
 no counterpart.
 
 `write` refuses a payload that ends with a read notice when it would lose content (`read_projection_refusal`): a truncation

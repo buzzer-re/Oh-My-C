@@ -354,6 +354,14 @@ check "spill lines"    $']\n4:4\n5:5\n6:6\n7:7\n8:8\n9:9\n\n[Showing lines 4-9 o
 check "spill source"   '"source":{"type":"internal","value":"local://0.log"}'  bash -c 'cat "$0"/sink/*.jsonl' "$T"
 "$B" --model mock/mock-1 --session-dir "$T/sink" -c -p "read:local://0.log:raw" >/dev/null 2>&1 </dev/null
 check "spill raw cap"  'Unbounded raw read blocked for local://0.log (164.9KB). Reading the whole file verbatim can exhaust memory.'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
+# spill reads keep full-width lines and their ranges share one read budget (omp 50e131e326)
+"$B" --model mock/mock-1 --session-dir "$T/sink2" -p "bash:python3 -c \"[print(str(i)+'x'*1000) for i in range(1,201)]; print('y'*60000)\"" >/dev/null 2>&1 </dev/null
+"$B" --model mock/mock-1 --session-dir "$T/sink2" -c -p "read:local://0.log:1-1,3-3" >/dev/null 2>&1 </dev/null
+check "spill full width" "1:1$(printf 'x%.0s' $(seq 1000))"$'\n'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
+"$B" --model mock/mock-1 --session-dir "$T/sink2" -c -p "read:local://0.log:1-60,100-110" >/dev/null 2>&1 </dev/null
+check "spill shared budget" $'x\n[Range 1-60 stopped before line 52 at the 50.0KB read budget. Use local://0.log:52-60,100-110 to continue]'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
+"$B" --model mock/mock-1 --session-dir "$T/sink2" -c -p "read:local://0.log:1-1,201-201" >/dev/null 2>&1 </dev/null
+check "spill huge line" '[Line 201 is 58.6KB, exceeds the 50.0KB read budget. Use local://0.log:raw:201-201 to read it byte-capped]'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
 "$B" --model mock/mock-1 --session-dir "$T/sink" -c -p "read:local://0.log:40000" >/dev/null 2>&1 </dev/null
 check "spill eof"      'Line 40000 is beyond end of file (30000 lines total). Use local://0.log:1 to read from the start, or local://0.log:30000 to read the last line.'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
 "$B" --model mock/mock-1 --session-dir "$T/sink" -c -p "read:local://99.log" >/dev/null 2>&1 </dev/null
