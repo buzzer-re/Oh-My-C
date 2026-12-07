@@ -1019,32 +1019,47 @@ static char *check_dir(const char *path) {
     return NULL;
 }
 
+/* withQueueDrainPaused(() => abort({reason: USER_INTERRUPT_LABEL})): a turn still running would keep issuing tool
+ * calls against the directory being left, so /move and /wt stop it first and wait for it to unwind */
+static void interrupt_turn(app_t *a) {
+    if (!agent_is_running(a->agent)) return;
+    app_abort_user(a);
+    for (int i = 0; i < 6000 && agent_is_running(a->agent); i++) sleep_ms(10);
+}
+
+/* announceSessionMove, unless the session already ran in `cwd` */
+static void announce_move(app_t *a, const char *from_cwd) {
+    if (str_eq(from_cwd, a->cwd)) return;
+    json_free(app_announce_move(a, from_cwd, a->cwd));
+}
+
 static void h_move(const slash_parsed_t *c, slash_rt_t *rt, slash_result_t *res) {
     app_t *a = rt->app;
-    if (agent_is_running(a->agent)) {
-        usage(rt, res, "Cannot move while streaming.");
-        return;
-    }
     if (!*c->args) {
         usage(rt, res, "Usage: /move <path>");
         return;
     }
+    char *from = xstrdup(a->cwd);
     char *path = app_resolve_user_path(a, c->args);
     char *bad = check_dir(path), *err = NULL;
     if (bad) usage(rt, res, bad);
-    else if (app_move(a, path, &err) != 0) usage(rt, res, err);
-    else outf(rt, res, false, "Moved to %s.", a->cwd);
+    else {
+        interrupt_turn(a);
+        if (app_move(a, path, &err) != 0) usage(rt, res, err);
+        else {
+            announce_move(a, from);
+            outf(rt, res, false, "Moved to %s.", a->cwd);
+        }
+    }
     free(bad);
     free(err);
     free(path);
+    free(from);
 }
 
 static void h_wt(const slash_parsed_t *c, slash_rt_t *rt, slash_result_t *res) {
     app_t *a = rt->app;
-    if (agent_is_running(a->agent)) {
-        usage(rt, res, "Cannot create a worktree while streaming.");
-        return;
-    }
+    interrupt_turn(a);
     char *branch = *c->args ? xstrdup(c->args) : session_wt_default_branch();
     char *source = xstrdup(a->cwd), *err = NULL;
     session_wt_t wt;
@@ -1053,6 +1068,7 @@ static void h_wt(const slash_parsed_t *c, slash_rt_t *rt, slash_result_t *res) {
     } else if (app_move(a, wt.path, &err) != 0) {
         usage(rt, res, err);
     } else {
+        announce_move(a, source);
         char *cerr = NULL;
         int cleaned = session_wt_clean_source(source, &cerr);
         if (cleaned < 0) outf(rt, res, false, "Warning: Worktree created, but cleaning source checkout failed: %s", cerr);

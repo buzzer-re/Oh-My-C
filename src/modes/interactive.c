@@ -783,6 +783,7 @@ static void fork_now(ui_t *u) {
     free(prev);
     free(err);
 }
+static void move_settled(ui_t *u);
 
 static void plan_exec_resume(ui_t *u);
 static void wt_hook_turn_end(ui_t *u);
@@ -798,6 +799,7 @@ static void worker_done(void *ud) {
         g_fork_pending = false;
         fork_now(u);
     }
+    move_settled(u);
     tc_rewind_settled(u);
     iq_flush_deferred(u);
     plan_exec_resume(u);
@@ -2469,10 +2471,37 @@ typedef struct {
     char *path;
 } move_ctx_t;
 
-static void move_present(ui_t *u, const char *path) {
-    char *m = xasprintf("Moved to %s", path);
-    ui_success_line(u, m, false);
-    free(m);
+/* the move notice for the model (announceSessionMove), painted like other displayed custom messages */
+static void announce_move(ui_t *u, const char *from_cwd) {
+    msgview_t *v = mv_new(MV_CUSTOM);
+    v->msg = app_announce_move(u->app, from_cwd, u->app->cwd);
+    add_view(u, v);
+}
+
+/* a /move or /wt that interrupted a running turn lands once the turn unwound (worker_done) */
+static char *g_move_pending;
+static struct {
+    bool on, keep;
+    char *branch;
+} g_wt_pending;
+
+/* #relocateSession after the confirmations: a running turn is interrupted first (its tool calls would keep running
+ * against the directory being left), then the session moves and the move is recorded */
+static void move_land(ui_t *u, const char *path) {
+    if (u->worker_running) {
+        free(g_move_pending);
+        g_move_pending = xstrdup(path);
+        app_abort_user(u->app);
+        return;
+    }
+    char *from = xstrdup(u->app->cwd);
+    if (relocate_session(u, path)) {
+        char *m = xasprintf("Moved to %s", path);
+        ui_success_line(u, m, false);
+        free(m);
+        announce_move(u, from);
+    }
+    free(from);
 }
 
 static void move_create_confirmed(void *ud, bool yes) {
@@ -2482,9 +2511,7 @@ static void move_create_confirmed(void *ud, bool yes) {
             char *m = xasprintf("Failed to create directory: %s", strerror(errno));
             add_notice(c->u, "error", m);
             free(m);
-        } else if (relocate_session(c->u, c->path)) {
-            move_present(c->u, c->path);
-        }
+        } else move_land(c->u, c->path);
     }
     free(c->path);
     free(c);
@@ -2520,7 +2547,7 @@ static void move_to(ui_t *u, const char *input) {
         free(msg);
         return;
     }
-    if (relocate_session(u, resolved)) move_present(u, resolved);
+    move_land(u, resolved);
     free(resolved);
 }
 
@@ -2541,10 +2568,6 @@ static void move_overlay_done(void *ud, const char *dir) {
 }
 
 static void move_command(ui_t *u, const char *arg) {
-    if (u->worker_running) {
-        add_notice(u, "warning", "Wait for the current response to finish or abort it before moving.");
-        return;
-    }
     char *t = str_trim(arg);
     if (*t) move_to(u, t);
     else if (!g_move_ov) { /* no argument: the path autocomplete overlay */
@@ -2666,6 +2689,7 @@ static void wt_run_cb(void *ud) {
     } else if (!relocate_session(u, wt.path)) {
         session_wt_free(&wt);
     } else {
+        announce_move(u, source);
         int cleaned = 0;
         char *cerr = NULL;
         if (wt.kept_changes) cleaned = session_wt_clean_source(source, &cerr);
@@ -2690,8 +2714,12 @@ static void wt_run_cb(void *ud) {
 
 /* handleWorktreeCommand: create on the next tick so the "Creating worktree on …" row paints first */
 static void wt_command(ui_t *u, const char *arg, bool keep) {
-    if (u->worker_running) {
-        add_notice(u, "warning", "Wait for the current response to finish or abort it before creating a worktree.");
+    if (u->worker_running) { /* interrupt the turn first; the worktree is created once it unwound */
+        free(g_wt_pending.branch);
+        g_wt_pending.on = true;
+        g_wt_pending.keep = keep;
+        g_wt_pending.branch = arg ? xstrdup(arg) : NULL;
+        app_abort_user(u->app);
         return;
     }
     char *t = arg ? str_trim(arg) : xstrdup("");
@@ -2705,6 +2733,24 @@ static void wt_command(ui_t *u, const char *arg, bool keep) {
     free(m);
     ui_working_start(u);
     tui_add_timer(u->tui, 30, false, wt_run_cb, c);
+}
+
+/* worker_done: a /move or /wt that interrupted the turn lands now, before queued input can start a turn in the
+ * directory being left (withQueueDrainPaused) */
+static void move_settled(ui_t *u) {
+    if (g_move_pending) {
+        char *p = g_move_pending;
+        g_move_pending = NULL;
+        move_land(u, p);
+        free(p);
+    }
+    if (g_wt_pending.on) {
+        char *b = g_wt_pending.branch;
+        g_wt_pending.on = false;
+        g_wt_pending.branch = NULL;
+        wt_command(u, b, g_wt_pending.keep);
+        free(b);
+    }
 }
 
 /* ---------- the foreign-config offer (modes/foreign-config-migration.ts offerForeignConfigMigration) ---------- */

@@ -158,6 +158,13 @@ command("/dirs", "Workspace directories:\n  %s (working directory)\n  %s" % (oth
 moved = state().get("sessionFile") or ""
 if not os.path.exists(moved) or os.path.exists(sf) or os.path.dirname(moved) == os.path.dirname(sf):
     fail("session file did not move to the new bucket: %r (was %r)" % (moved, sf))
+# the move is recorded for the model as a displayed `session-move` custom message (omp 2971378a29)
+with open(moved) as f:
+    notes = [e for e in map(json.loads, filter(str.strip, f)) if e.get("customType") == "session-move"]
+want = "This session's working directory moved from `%s` to `%s`. Paths from earlier turns under `%s` now live under `%s`." % (work, other, work, other)
+if len(notes) != 1 or notes[0].get("content") != want or not notes[0].get("display") or notes[0].get("details") != {"fromCwd": work, "cwd": other}:
+    fail("session-move entry %r" % notes)
+print("ok move notice")
 print("ok session file moved")
 
 command("/move ../work", "Moved to %s." % work)

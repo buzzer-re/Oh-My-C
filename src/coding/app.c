@@ -5227,3 +5227,36 @@ out:
     free(prev);
     return rc;
 }
+
+/* session-move-notice.ts announceSessionMove: a displayed `session-move` custom message (prompts/session/move.md)
+ * so the model reads where the session now lives; the transcript entry and the context message. Returns the message
+ * (owned) for a host that paints it. */
+json_t *app_announce_move(app_t *a, const char *from_cwd, const char *cwd) {
+    json_t *det = json_obj();
+    json_set_str(det, "fromCwd", from_cwd);
+    json_set_str(det, "cwd", cwd);
+    char *raw = prompt_render("coding-agent/prompts/session/move.md", det), *body = str_trim(raw ? raw : "");
+    free(raw);
+    if (a->session) {
+        json_t *e = json_obj();
+        json_set_str(e, "type", "custom_message");
+        json_set_str(e, "customType", "session-move");
+        json_set_str(e, "content", body);
+        json_set_bool(e, "display", true);
+        json_set(e, "details", json_clone(det));
+        session_append_entry(a->session, e);
+    }
+    json_t *m = msg_user_text(body);
+    json_set_str(m, "customType", "session-move");
+    json_set_bool(m, "display", true);
+    json_set(m, "details", json_clone(det));
+    agent_append_message(a->agent, m);
+    json_t *shown = json_obj();
+    json_set_str(shown, "role", "custom");
+    json_set_str(shown, "customType", "session-move");
+    json_set_str(shown, "content", body);
+    json_set_bool(shown, "display", true);
+    json_set(shown, "details", det);
+    free(body);
+    return shown;
+}

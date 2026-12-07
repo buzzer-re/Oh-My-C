@@ -462,6 +462,8 @@ int app_fresh_session(app_t *a);
  * commands and the system prompt to it (InteractiveMode.applyCwdChange). 0, or -1 with *err (owned); a failure
  * leaves the session where it was */
 int app_move(app_t *a, const char *dir, char **err);
+/* announceSessionMove: record the move (`session-move` custom message) for the model; the message (owned) to paint */
+json_t *app_announce_move(app_t *a, const char *from_cwd, const char *cwd);
 /* multi-root workspace edits applied to the live session (system prompt refreshed) */
 int app_add_workspace_dir(app_t *a, const char *dir, char **resolved, char **err); /* session_add_workspace_dir */
 int app_remove_workspace_dir(app_t *a, const char *dir, char **resolved);          /* session_remove_workspace_dir */
