@@ -22,12 +22,18 @@
 
 enum { ST_UNKNOWN, ST_COMPLETE, ST_INTERRUPTED, ST_ABORTED, ST_ERROR, ST_PENDING };
 
+/* per listed session: lifecycle status, fork marker, last assistant's `provider/model` (owned, NULL unknown) */
+typedef struct {
+    int status;
+    bool forked;
+    char *model;
+} smeta_t;
+
 typedef struct {
     tui_component_t base;
     ui_t *u;
     session_list_t all;
-    int *status;  /* per `all` entry */
-    bool *forked; /* header parentSession */
+    smeta_t *meta; /* per `all` entry */
     VEC(size_t) vis;
     size_t sel;
     char *query;
@@ -106,9 +112,10 @@ static int status_of_message(const json_t *m) {
     return ST_UNKNOWN;
 }
 
-static void scan_session(const char *path, int *status, bool *forked) {
-    *status = ST_UNKNOWN;
-    *forked = false;
+/* deriveSessionTail: the lifecycle status from the last message in the tail window, and the `provider/model` of the
+ * last assistant reply there (none guessed past the window); the header's parentSession marks a fork */
+static void scan_session(const char *path, smeta_t *m) {
+    memset(m, 0, sizeof *m);
     FILE *f = path ? fopen(path, "rb") : NULL;
     if (!f) return;
     char head[8192];
@@ -117,7 +124,7 @@ static void scan_session(const char *path, int *status, bool *forked) {
     strvec_t hl = str_split_lines(head, hn);
     for (size_t i = 0; i < hl.n && i < 3; i++) {
         json_t *e = json_parse_str(hl.v[i]);
-        if (str_eq(json_get_str(e, "type"), "session") && json_get_str(e, "parentSession")) *forked = true;
+        if (str_eq(json_get_str(e, "type"), "session") && json_get_str(e, "parentSession")) m->forked = true;
         json_free(e);
     }
     strvec_free(&hl);
@@ -130,19 +137,27 @@ static void scan_session(const char *path, int *status, bool *forked) {
     buf[n] = 0;
     fclose(f);
     strvec_t lines = str_split_lines(buf, n);
-    for (size_t i = lines.n; i-- > 0;) {
+    bool status_found = false;
+    for (size_t i = lines.n; i-- > 0 && !(status_found && m->model);) {
         if (lines.v[i][0] != '{') continue;
         json_t *e = json_parse_str(lines.v[i]);
-        if (!e) continue;
-        if (str_eq(json_get_str(e, "type"), "message") && json_get(e, "message")) {
-            *status = status_of_message(json_get(e, "message"));
-            json_free(e);
-            break;
+        const json_t *msg = str_eq(json_get_str(e, "type"), "message") ? json_get(e, "message") : NULL;
+        if (msg && !status_found) {
+            m->status = status_of_message(msg);
+            status_found = true;
         }
+        const char *prov = json_get_str(msg, "provider"), *model = json_get_str(msg, "model");
+        if (msg && !m->model && str_eq(json_get_str(msg, "role"), "assistant") && prov && *prov && model && *model)
+            m->model = xasprintf("%s/%s", prov, model);
         json_free(e);
     }
     strvec_free(&lines);
     free(buf);
+}
+
+static void meta_free(smeta_t *m, size_t n) {
+    for (size_t i = 0; m && i < n; i++) free(m[i].model);
+    free(m);
 }
 
 static char *S(tui_tc_t slot, const char *s) { return tui_fgs(NULL, slot, s); }
@@ -254,8 +269,9 @@ static void sess_refilter(sess_view_t *v) {
         VEC(size_t) exact = {0}, titles = {0}, literal = {0}, misses = {0};
         for (size_t i = 0; i < n; i++) {
             const session_info_t *e = &v->all.v[i];
-            char *t = xasprintf("%s %s %s %s %s", e->id ? e->id : "", e->title ? e->title : "", e->cwd ? e->cwd : "",
-                                e->first_message ? e->first_message : "", e->path ? e->path : "");
+            char *t = xasprintf("%s %s %s %s %s %s", e->id ? e->id : "", e->title ? e->title : "", e->cwd ? e->cwd : "",
+                                e->first_message ? e->first_message : "", v->meta[i].model ? v->meta[i].model : "",
+                                e->path ? e->path : "");
             char *lt = lower_dup(t);
             free(t);
             bool lit = has_all_tokens(lt, &v->tokens);
@@ -315,24 +331,21 @@ static void sess_refilter(sess_view_t *v) {
     v->sel = 0;
 }
 
-/* takes `list` and the per-row arrays as the view's rows */
-static void sess_set_rows(sess_view_t *v, session_list_t list, int *status, bool *forked) {
+/* takes `list` and its per-row meta as the view's rows */
+static void sess_set_rows(sess_view_t *v, session_list_t list, smeta_t *meta) {
+    meta_free(v->meta, v->all.n);
     session_list_free(&v->all);
     v->all = list;
-    free(v->status);
-    free(v->forked);
-    v->status = status;
-    v->forked = forked;
+    v->meta = meta;
 }
 
 /* the full listing: prompts, status and untitled sessions (runs off the UI thread once rows are up) */
-static void sess_scan(bool all_projects, const char *dir, session_list_t *list, int **status, bool **forked) {
+static void sess_scan(bool all_projects, const char *dir, session_list_t *list, smeta_t **meta) {
     memset(list, 0, sizeof *list);
     if (all_projects) session_list_all(list);
     else session_list(dir, list);
-    *status = xcalloc(list->n + 1, sizeof **status);
-    *forked = xcalloc(list->n + 1, sizeof **forked);
-    for (size_t i = 0; i < list->n; i++) scan_session(list->v[i].path, &(*status)[i], &(*forked)[i]);
+    *meta = xcalloc(list->n + 1, sizeof **meta);
+    for (size_t i = 0; i < list->n; i++) scan_session(list->v[i].path, &(*meta)[i]);
 }
 
 typedef struct {
@@ -341,14 +354,12 @@ typedef struct {
     bool all_projects;
     char *dir;
     session_list_t list;
-    int *status;
-    bool *forked;
+    smeta_t *meta;
 } sess_job_t;
 
 static void sess_job_free(sess_job_t *j) {
+    meta_free(j->meta, j->list.n);
     session_list_free(&j->list);
-    free(j->status);
-    free(j->forked);
     free(j->dir);
     free(j);
 }
@@ -371,18 +382,24 @@ static void sess_complete(void *p) {
             free(j->list.v[i].title);
             j->list.v[i].title = xstrdup(title);
         }
-        j->status[w] = j->status[i];
-        j->forked[w] = j->forked[i];
+        if (w != i) {
+            free(j->meta[w].model); /* a dropped row's */
+            j->meta[w] = j->meta[i];
+            j->meta[i].model = NULL;
+        }
         session_info_t tmp = j->list.v[w];
         j->list.v[w] = j->list.v[i];
         j->list.v[i] = tmp;
         w++;
     }
+    for (size_t i = w; i < j->list.n; i++) {
+        free(j->meta[i].model);
+        j->meta[i].model = NULL;
+    }
     while (j->list.n > w) session_list_remove(&j->list, j->list.n - 1);
-    sess_set_rows(v, j->list, j->status, j->forked);
+    sess_set_rows(v, j->list, j->meta);
     memset(&j->list, 0, sizeof j->list);
-    j->status = NULL;
-    j->forked = NULL;
+    j->meta = NULL;
     sess_job_free(j);
     sess_refilter(v);
     for (size_t i = 0; selected && i < v->vis.n; i++) {
@@ -397,7 +414,7 @@ static void sess_complete(void *p) {
 
 static void *sess_scan_main(void *p) {
     sess_job_t *j = p;
-    sess_scan(j->all_projects, j->dir, &j->list, &j->status, &j->forked);
+    sess_scan(j->all_projects, j->dir, &j->list, &j->meta);
     tui_post(j->u->tui, sess_complete, j);
     return NULL;
 }
@@ -426,14 +443,13 @@ static void sess_load(sess_view_t *v) {
         else sess_job_free(j);
     }
     if (started) {
-        sess_set_rows(v, titled, xcalloc(titled.n + 1, sizeof *v->status), xcalloc(titled.n + 1, sizeof *v->forked));
+        sess_set_rows(v, titled, xcalloc(titled.n + 1, sizeof *v->meta));
     } else {
         session_list_free(&titled);
         session_list_t list;
-        int *status;
-        bool *forked;
-        sess_scan(v->all_projects, dir, &list, &status, &forked);
-        sess_set_rows(v, list, status, forked);
+        smeta_t *meta;
+        sess_scan(v->all_projects, dir, &list, &meta);
+        sess_set_rows(v, list, meta);
     }
     free(dir);
     sess_refilter(v);
@@ -682,7 +698,8 @@ static void sess_list_lines(sess_view_t *v, int width, int budget, strvec_t *out
             sb_appendf(&badges, " %s", c);
             free(c);
         }
-        if (v->forked[v->vis.v[i]]) {
+        const smeta_t *sm = &v->meta[v->vis.v[i]];
+        if (sm->forked) {
             char *t2 = xasprintf("%s fork", tui_sym("icon.branch")), *c = S(TUI_TC_DIM, t2);
             sb_appendf(&badges, " %s", c);
             free(c), free(t2);
@@ -696,7 +713,7 @@ static void sess_list_lines(sess_view_t *v, int width, int budget, strvec_t *out
                       {TUI_TC_MUTED, "status.aborted", "aborted"},
                       {TUI_TC_ERROR, "status.error", "error"},
                       {TUI_TC_ACCENT, "status.pending", "pending"}};
-        int stv = v->status[v->vis.v[i]];
+        int stv = sm->status;
         if (stv > ST_COMPLETE) {
             char *t2 = xasprintf("%s %s", tui_sym(STATUS[stv].sym), STATUS[stv].label), *c = S(STATUS[stv].slot, t2);
             sb_appendf(&badges, " %s", c);
@@ -707,7 +724,17 @@ static void sess_list_lines(sess_view_t *v, int width, int budget, strvec_t *out
         char age[16];
         ui_picker_age(s->mtime_ms, age, sizeof age);
         char *bytes = format_bytes(size), *meta = xasprintf("%s  %s", age, bytes);
-        const char *trail = tui_visible_width(meta) + gutter + 8 <= rw ? meta : bytes;
+        /* the model joins the trailing metadata when it fits, truncating on its own so it never costs the age or size
+         * their place on the row */
+        bool fits = tui_visible_width(meta) + gutter + 8 <= rw;
+        int model_room = rw - gutter - 8 - tui_visible_width(meta) - (sm->model ? 2 : 0);
+        if (fits && sm->model && model_room > 3) {
+            char *mt = tui_truncate_to_width(sm->model, model_room, "\xe2\x80\xa6"), *with = xasprintf("%s  %s", meta, mt);
+            free(mt);
+            free(meta);
+            meta = with;
+        }
+        const char *trail = fits ? meta : bytes;
         bool facts = tui_visible_width(trail) + gutter + 4 <= rw;
         int main_w = rw - (facts ? tui_visible_width(trail) + 1 : 0);
         int title_w = MAX(4, main_w - gutter - tui_visible_width(pin) - tui_visible_width(sb_cstr(&badges)));
@@ -907,8 +934,8 @@ static void delete_selected(sess_view_t *v) {
         strvec_push(&v->deleted, path);
         size_t row = v->vis.v[v->sel];
         session_list_remove(&v->all, row);
-        memmove(&v->status[row], &v->status[row + 1], (v->all.n - row) * sizeof v->status[0]);
-        memmove(&v->forked[row], &v->forked[row + 1], (v->all.n - row) * sizeof v->forked[0]);
+        free(v->meta[row].model);
+        memmove(&v->meta[row], &v->meta[row + 1], (v->all.n - row) * sizeof v->meta[0]);
         sess_refilter(v);
         if (v->vis.n) v->sel = MIN(keep, v->vis.n - 1);
     }
@@ -1085,9 +1112,8 @@ static void sess_destroy(tui_component_t *c) {
     if (g_sess_view == v) g_sess_view = NULL;
     strvec_free(&v->deleted);
     json_free(v->renamed);
+    meta_free(v->meta, v->all.n);
     session_list_free(&v->all);
-    free(v->status);
-    free(v->forked);
     strvec_free(&v->pins);
     sb_free(&v->rename);
     free(v->error);
