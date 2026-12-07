@@ -839,6 +839,13 @@ static bool resize_repaints_in_place(void) {
      * resize -> ?1049h/l -> SIGWINCH (omp 6c4ac09bd7) */
     if (tui_inside_herdr()) return true;
     if (tui_inside_multiplexer()) return false;
+#ifndef _WIN32
+    /* a Herdr desktop (herdr-core) pane sets HC_TERMINAL_ID: the core keeps the history and an ED3 replay erases it,
+     * so it repaints in place outside a multiplexer (Orca is an outer app, not one) and outside native Windows ConPTY
+     * (omp 8451265d2f, 675bc8c981, 67374e2a85; under WSL the core's own Linux pty owns the grid) */
+    const char *hc = env_get("HC_TERMINAL_ID");
+    if (hc && *hc) return true;
+#endif
     return str_ieq(env_get("TERM_PROGRAM"), "warpterminal");
 }
 
@@ -858,15 +865,18 @@ static int reflowed_rows(const strvec_t *w, int start, int end, int width) {
     return rows;
 }
 
-/* keyboard enhancement around the borrowed buffer (omp #keyboardEnhancementEnter / #altScreenExit) */
-static char *alt_enter_seq(const tui_term_t *tm) {
-    if (tm->kitty_active) return xasprintf("\x1b[?1049h\x1b[>%du", tm->kitty_flags);
-    return xstrdup(tm->modify_other_keys ? "\x1b[?1049h\x1b[>4;2m" : "\x1b[?1049h");
+/* keyboard enhancement and alternate scroll around the borrowed buffer (omp #keyboardEnhancementEnter /
+ * #altScreenExit, switchScreen: DEC 1007 is set only while the alternate screen is up) */
+static char *alt_enter_seq(tui_term_t *tm) {
+    const char *scroll = tui_term_alt_scroll_switch(tm, true);
+    if (tm->kitty_active) return xasprintf("\x1b[?1049h\x1b[>%du%s", tm->kitty_flags, scroll);
+    return xasprintf("\x1b[?1049h%s%s", tm->modify_other_keys ? "\x1b[>4;2m" : "", scroll);
 }
 
-static char *alt_exit_seq(const tui_term_t *tm) {
-    if (tm->kitty_active) return xasprintf("\x1b[<u\x1b[?1049l\x1b[=%d;1u", tm->kitty_flags);
-    return xstrdup("\x1b[?1049l");
+static char *alt_exit_seq(tui_term_t *tm) {
+    const char *scroll = tui_term_alt_scroll_switch(tm, false);
+    if (tm->kitty_active) return xasprintf("\x1b[<u%s\x1b[?1049l\x1b[=%d;1u", scroll, tm->kitty_flags);
+    return xasprintf("%s\x1b[?1049l", scroll);
 }
 
 static void latch_full(tui_t *t) {
@@ -1686,7 +1696,7 @@ void tui_alt_screen(tui_t *t, bool on) {
         } else if (t->fs.entered) {
             tui_term_puts(t->term, "\x1b[H\x1b[2J"); /* fullscreen already holds the alternate screen */
         } else {
-            tui_term_puts(t->term, "\x1b[?1049h\x1b[H\x1b[2J");
+            tui_term_printf(t->term, "\x1b[?1049h%s\x1b[H\x1b[2J", tui_term_alt_scroll_switch(t->term, true));
         }
         t->normal.prev = t->prev;
         memset(&t->prev, 0, sizeof t->prev);
@@ -1703,7 +1713,7 @@ void tui_alt_screen(tui_t *t, bool on) {
         t->alt_full = false;
     } else {
         if (t->fs.entered) t->fs.repaint = true; /* the page leaves the fullscreen frame to repaint */
-        else tui_term_puts(t->term, "\x1b[?1049l");
+        else tui_term_printf(t->term, "%s\x1b[?1049l", tui_term_alt_scroll_switch(t->term, false));
         strvec_free(&t->prev);
         t->prev = t->normal.prev;
         memset(&t->normal.prev, 0, sizeof t->normal.prev);

@@ -2782,7 +2782,41 @@ static void test_latex(void) {
     CHECK(block_eq("\\textsl{\\sqrt[n]{x}}", true, true, W("\xe2\x81\xbf \xe2\x94\x8c\xe2\x94\x80\xe2\x94\x80", " \xe2\x95\xb2\xe2\x94\x82 x")));
 }
 
+/* omp 4c0007d573 / 00212a772e: DEC 1007 reported reset is ours, set only while the alternate screen is up */
+static void test_alternate_scroll(void) {
+    int pfd[2];
+    CHECK(pipe(pfd) == 0);
+    fcntl(pfd[0], F_SETFL, O_NONBLOCK);
+    tui_term_t *tm = tui_term_new(-1, pfd[1]);
+    tm->started = true;
+    CHECK(str_eq(tui_term_alt_scroll_switch(tm, true), "")); /* not owned yet */
+    CHECK(tui_term_handle_response(tm, "\x1b[?1007;2$y", 11));
+    CHECK(tm->alt_scroll);
+    tui_term_flush(tm);
+    char buf[256];
+    ssize_t n = read(pfd[0], buf, sizeof buf - 1);
+    buf[n > 0 ? n : 0] = 0;
+    CHECK(str_eq(buf, "\x1b[?1007h")); /* the alternate screen was up when the reply came */
+    tm->mouse_capture = true;
+    tm->is_tty = true; /* the mouse modes are written only to a live terminal */
+    tui_term_set_mouse_mode(tm, 0); /* mouse reporting off on the alternate screen re-asserts it */
+    tm->is_tty = false;
+    tui_term_flush(tm);
+    n = read(pfd[0], buf, sizeof buf - 1);
+    buf[n > 0 ? n : 0] = 0;
+    CHECK(strstr(buf, "\x1b[?1007h") != NULL);
+    CHECK(str_eq(tui_term_alt_scroll_switch(tm, false), "\x1b[?1007l"));
+    tm->alt_scroll = false;
+    CHECK(tui_term_handle_response(tm, "\x1b[?1007;1$y", 11)); /* the user's own setting is never touched */
+    CHECK(!tm->alt_scroll);
+    tm->started = false;
+    tui_term_free(tm);
+    close(pfd[0]);
+    close(pfd[1]);
+}
+
 int main(void) {
+    test_alternate_scroll();
     test_emoji_forms();
     test_latex();
     test_markdown_look();

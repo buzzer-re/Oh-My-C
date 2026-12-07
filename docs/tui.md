@@ -72,7 +72,8 @@ old/new excerpt of the changed row).
 **Resize** is a transaction, ported from omp's tui.ts (`tui_handle_resize`, called on SIGWINCH). Every
 step of a burst is folded into burst flags (width changed, resized, shrank, grew, total grow), so a drag
 that ends where it started still counts; the burst settles once the size has been quiet for 120 ms.
-Meanwhile: inside tmux in `rebuild` mode with synchronized output, and on Warp (`TERM_PROGRAM`), nothing
+Meanwhile: inside tmux in `rebuild` mode with synchronized output, on Warp (`TERM_PROGRAM`), inside Herdr, and in a
+Herdr desktop pane (`HC_TERMINAL_ID`, outside a multiplexer and native Windows ConPTY), nothing
 paints until the settle (the old screen stays up); everywhere else the burst borrows the alternate screen
 and paints the frame's tail there, after blanking the live rows on the normal screen first (direct
 terminals only; the erase rides in the first resize frame's synchronized update), so the terminal's
@@ -144,7 +145,10 @@ updates). Timers (`tui_add_timer`) drive spinners, smooth streaming reveal and l
 
 - Raw mode, size, buffered output, and protocol toggles: bracketed paste (`?2004`), focus events
   (`?1004`), and the kitty keyboard protocol (queried at start with a DA1 sentinel; when there is no
-  kitty reply, xterm `modifyOtherKeys` mode 2 is used instead).
+  kitty reply, xterm `modifyOtherKeys` mode 2 is used instead). DEC 1007 (alternate scroll) is probed at start; when
+  the terminal reports it reset (iTerm2's default) it is set only while the alternate screen is up (pages, the
+  fullscreen transcript, a resize borrow), re-asserted when mouse reporting turns off there, and reset on exit, so the
+  wheel scrolls full-screen reports as arrow keys without turning the normal screen's wheel into history recall.
 - Signals (SIGWINCH, SIGINT, SIGTERM, SIGHUP, SIGQUIT, SIGTSTP, SIGCONT) arrive through a self-pipe.
   When a terminating signal arrives outside the loop, the handler restores the terminal itself
   (async-signal-safe) and re-raises. An `atexit` hook restores it too. ISIG is off, so Ctrl+Z

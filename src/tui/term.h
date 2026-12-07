@@ -40,6 +40,8 @@ typedef struct tui_term {
     bool sync_output; /* use CSI ?2026 synchronized output (default true) */
     bool mouse_capture; /* tui.mouse: SGR any-motion reporting on the normal screen */
     bool mouse_drag;    /* the capture reports button drags only (DEC 1002: the fullscreen transcript) */
+    bool alt_scroll;    /* DEC 1007 was reported reset: ours to set while the alternate screen is up */
+    bool alt_up;        /* the renderer has the alternate screen up (a page or the fullscreen transcript) */
     sb_t out;
 } tui_term_t;
 
@@ -95,6 +97,9 @@ void tui_term_set_title(tui_term_t *t, const char *title);
 void tui_term_set_mouse_capture(tui_term_t *t, bool on);
 /* omp setMouse: 0 off, 1 drag (1002 + 1006), 2 any motion (1000 + 1003 + 1006) */
 void tui_term_set_mouse_mode(tui_term_t *t, int mode);
+/* the DEC 1007 bytes around an alternate-screen switch: set on entry, reset before leaving ("" when not owned);
+ * also records whether the alternate screen is up */
+const char *tui_term_alt_scroll_switch(tui_term_t *t, bool alternate);
 #define TUI_MOUSE_ON "\x1b[?1000h\x1b[?1003h\x1b[?1006h"
 #define TUI_MOUSE_OFF "\x1b[?1006l\x1b[?1003l\x1b[?1000l"
 /* OSC 52 clipboard copy (base64 payload). */
