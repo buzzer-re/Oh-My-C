@@ -1926,6 +1926,29 @@ static void test_prompt_cache_session_header(void) {
     json_free(t.raw);
 }
 
+/* omp 246aaec28e: OpenAI-compatible requests omit top_k unless the route advertises it (compat.samplingParameters) */
+static void test_sampling_parameters(void) {
+    json_t *msgs = J("[{\"role\":\"user\",\"content\":\"hi\"}]");
+    ai_context_t ctx = {.messages = msgs};
+    ai_stream_opts_t o;
+    ai_stream_opts_init(&o);
+    o.temperature = 0.5;
+    o.top_k = 40;
+    tmodel_t t;
+    model_init(&t, "{\"id\":\"m\",\"api\":\"openai-completions\",\"provider\":\"gw\"}");
+    json_t *p = oaic_build_request(&t.m, &ctx, &o);
+    CHECK(json_get(p, "temperature") && !json_get(p, "top_k"));
+    json_free(p);
+    json_free(t.raw);
+    model_init(&t, "{\"id\":\"m\",\"api\":\"openai-completions\",\"provider\":\"gw\","
+                   "\"compat\":{\"samplingParameters\":[\"top_k\"]}}");
+    p = oaic_build_request(&t.m, &ctx, &o);
+    CHECK(!json_get(p, "temperature") && json_get_int(p, "top_k", 0) == 40);
+    json_free(p);
+    json_free(t.raw);
+    json_free(msgs);
+}
+
 static void test_retry_hints(void) {
     http_headers_t h = {0};
     CHECK(ai_extract_retry_hint(NULL, NULL) == -1);
@@ -2351,6 +2374,7 @@ int main(void) {
     test_codex_routing_order();
     test_codex_client_version();
     test_prompt_cache_session_header();
+    test_sampling_parameters();
     test_retry_hints();
     test_replay_safe();
     test_completions_request();

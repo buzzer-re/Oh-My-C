@@ -621,9 +621,10 @@ static void fill_request_opts(app_t *a, ai_stream_opts_t *o) {
     for (size_t i = 0; i < ARRAY_LEN(TB); i++) json_set_int(budgets, TB[i].key, settings_int(TB[i].path, TB[i].def));
     o->thinking_budgets = budgets;
     /* cfgSampling: a negative sampling setting means the provider default */
-    double temp = settings_num("temperature", -1), top_p = settings_num("topP", -1);
+    double temp = settings_num("temperature", -1), top_p = settings_num("topP", -1), top_k = settings_num("topK", -1);
     if (temp >= 0) o->temperature = temp;
     if (top_p >= 0) o->top_p = top_p;
+    if (top_k >= 1) o->top_k = (int64_t)top_k;
     o->text_verbosity = settings_str("textVerbosity", "low");
     app_tier_request_opts(a, o);
     o->slow_hooks = &a->slow_hooks;

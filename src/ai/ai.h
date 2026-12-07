@@ -173,6 +173,9 @@ void catalog_apply_context_policy(bool extended, bool (*opt_in)(const ai_model_t
 /* the model's standard/extended windows; false when it has a single window */
 bool catalog_context_tiers(const ai_model_t *m, int64_t *standard, int64_t *extended);
 
+/* the sampling knob ("temperature", "top_p", "top_k") may reach the model's route (omp resolveSamplingParameters:
+ * compat.samplingParameters, the standard temperature/top_p on the OpenAI-family APIs without one, else any) */
+bool ai_sampling_allowed(const ai_model_t *m, const char *name);
 json_t *model_compat_get(const ai_model_t *m, const char *key); /* override, else api default (borrowed) */
 bool model_compat_bool(const ai_model_t *m, const char *key, bool def);
 const char *model_compat_str(const ai_model_t *m, const char *key);
@@ -227,6 +230,7 @@ typedef struct {
     int64_t max_tokens;          /* 0 => model default policy */
     double temperature;          /* NAN => unset */
     double top_p;                /* NAN => unset */
+    int64_t top_k;               /* <= 0 => unset (topK, /sampling top_k) */
     ai_effort_t reasoning;       /* EFFORT_OFF => no thinking */
     bool disable_reasoning;
     /* forceReasoningOff (external-thinking scratchpad): implies disable_reasoning; the Responses APIs send

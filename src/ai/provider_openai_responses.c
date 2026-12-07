@@ -889,8 +889,9 @@ static void apply_sampling(json_t *p, const ai_model_t *m, const ai_stream_opts_
     int64_t cap = oai_output_tokens(m, o, model_compat_bool(m, "clampOutputToModelMax", false));
     if (cap > 0) json_set_int(p, "max_output_tokens", cap);
     if (model_compat_bool(m, "supportsSamplingParams", true)) {
-        if (!isnan(o->temperature)) json_set_num(p, "temperature", o->temperature);
-        if (!isnan(o->top_p)) json_set_num(p, "top_p", o->top_p);
+        if (!isnan(o->temperature) && ai_sampling_allowed(m, "temperature")) json_set_num(p, "temperature", o->temperature);
+        if (!isnan(o->top_p) && ai_sampling_allowed(m, "top_p")) json_set_num(p, "top_p", o->top_p);
+        if (o->top_k > 0 && ai_sampling_allowed(m, "top_k")) json_set_int(p, "top_k", o->top_k);
     }
     if (oai_send_service_tier(m, o->service_tier)) json_set_str(p, "service_tier", o->service_tier);
 }

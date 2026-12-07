@@ -1129,8 +1129,10 @@ json_t *oaic_build_request(const ai_model_t *m, const ai_context_t *ctx, const a
     }
     if (oai_cbool(m, iov, "supportsStore", false)) json_set_bool(p, "store", false);
     if (oai_cbool(m, iov, "supportsSamplingParams", true)) {
-        if (!isnan(o->temperature)) json_set_num(p, "temperature", o->temperature);
-        if (!isnan(o->top_p)) json_set_num(p, "top_p", o->top_p);
+        /* resolveOpenAISamplingParameters: the route's knobs (top_k only where advertised, omp 246aaec28e) */
+        if (!isnan(o->temperature) && ai_sampling_allowed(m, "temperature")) json_set_num(p, "temperature", o->temperature);
+        if (!isnan(o->top_p) && ai_sampling_allowed(m, "top_p")) json_set_num(p, "top_p", o->top_p);
+        if (o->top_k > 0 && ai_sampling_allowed(m, "top_k")) json_set_int(p, "top_k", o->top_k);
     }
     if (json_len(o->stop_sequences) > 0 && oai_cbool(m, iov, "supportsPenaltyAndStopParams", true)) {
         if (json_len(o->stop_sequences) == 1) {

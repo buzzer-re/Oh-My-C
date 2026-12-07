@@ -67,6 +67,18 @@ json_t *model_compat_get(const ai_model_t *m, const char *key) {
     return v;
 }
 
+bool ai_sampling_allowed(const ai_model_t *m, const char *name) {
+    const json_t *allowed = model_compat_get(m, "samplingParameters"), *x;
+    if (json_is_arr(allowed)) {
+        json_arr_foreach(allowed, i, x) if (str_eq(json_sv(x), name)) return true;
+        return false;
+    }
+    const char *api = m ? m->api : NULL;
+    bool openai = str_eq(api, "openai-completions") || str_eq(api, "openrouter") || str_eq(api, "openai-responses") ||
+                  str_eq(api, "azure-openai-responses") || str_eq(api, "openai-codex-responses");
+    return !openai || str_eq(name, "temperature") || str_eq(name, "top_p");
+}
+
 bool model_compat_bool(const ai_model_t *m, const char *key, bool def) {
     json_t *v = model_compat_get(m, key);
     return json_is_bool(v) ? v->u.b : def;
@@ -444,6 +456,23 @@ json_t *ai_stream(const ai_model_t *model, const ai_context_t *ctx, const ai_str
     if (!opts) {
         ai_stream_opts_init(&def);
         opts = &def;
+    }
+    /* withSupportedSamplingParams: a model that rejects every sampling override, or a route that allows only some knobs,
+     * never receives the others */
+    ai_stream_opts_t sampled;
+    if (!isnan(opts->temperature) || !isnan(opts->top_p) || opts->top_k > 0) {
+        const json_t *sp = model_compat_get(model, "supportsSamplingParams");
+        bool none = json_is_bool(sp) && !sp->u.b;
+        bool dt = !isnan(opts->temperature) && (none || !ai_sampling_allowed(model, "temperature"));
+        bool dp = !isnan(opts->top_p) && (none || !ai_sampling_allowed(model, "top_p"));
+        bool dk = opts->top_k > 0 && (none || !ai_sampling_allowed(model, "top_k"));
+        if (dt || dp || dk) {
+            sampled = *opts;
+            if (dt) sampled.temperature = NAN;
+            if (dp) sampled.top_p = NAN;
+            if (dk) sampled.top_k = 0;
+            opts = &sampled;
+        }
     }
     /* assertProviderEnabled: a provider the auth rules turn off is never called (nor probed), even with a key passed in */
     json_t *paused = paused_message(model, cb, ud);

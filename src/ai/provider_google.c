@@ -567,9 +567,12 @@ json_t *google_build_request(const ai_model_t *m, const ai_context_t *ctx, const
         json_set_str(body, "serviceTier", o->service_tier);
 
     json_t *gen = json_obj();
-    if (!isnan(o->temperature)) json_set_num(gen, "temperature", o->temperature);
+    const json_t *sp = model_compat_get(m, "supportsSamplingParams");
+    bool sampling = !(json_is_bool(sp) && !sp->u.b);
+    if (sampling && !isnan(o->temperature) && ai_sampling_allowed(m, "temperature")) json_set_num(gen, "temperature", o->temperature);
     if (th.max_tokens > 0) json_set_int(gen, "maxOutputTokens", th.max_tokens);
-    if (!isnan(o->top_p)) json_set_num(gen, "topP", o->top_p);
+    if (sampling && !isnan(o->top_p) && ai_sampling_allowed(m, "top_p")) json_set_num(gen, "topP", o->top_p);
+    if (sampling && o->top_k > 0 && ai_sampling_allowed(m, "top_k")) json_set_int(gen, "topK", o->top_k);
     if (json_is_arr(o->stop_sequences) && json_len(o->stop_sequences) > 0)
         json_set(gen, "stopSequences", json_clone(o->stop_sequences));
     if (m->reasoning && (th.enabled || th.level || th.has_budget)) {

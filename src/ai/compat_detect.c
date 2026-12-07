@@ -874,6 +874,14 @@ static void overlay_effort_map(json_t *c, const axes_t *ax, const json_t *user) 
     json_set(c, "reasoningEffortMap", m);
 }
 
+/* STANDARD_SAMPLING_PARAMETERS: the standard OpenAI API's knobs, without compatible-server extensions */
+static json_t *standard_sampling(void) {
+    json_t *a = json_arr();
+    json_push_str(a, "temperature");
+    json_push_str(a, "top_p");
+    return a;
+}
+
 /* ---------- openai-completions / openrouter chat record (resolve.ts) ---------- */
 
 /* the record's keys that exist without a value in the detected baseline */
@@ -944,6 +952,7 @@ static json_t *chat_compat(const char *provider, const char *backend, const char
     json_set_bool(c, "supportsReasoningEffort", !grok && !xiaomi_mimo && (!(is_zai || is_zhipu) || zai_effort));
     json_set_bool(c, "supportsReasoningParams", true);
     json_set_bool(c, "supportsSamplingParams", true);
+    json_set(c, "samplingParameters", standard_sampling());
     json_set_bool(c, "supportsPenaltyAndStopParams", !(grok && reasoning));
     json_set(c, "reasoningEffortMap", json_obj());
     json_set_bool(c, "supportsUsageInStreaming", !cerebras_host);
@@ -1108,6 +1117,7 @@ static json_t *responses_compat(const char *provider, const char *backend, const
     json_set(c, "reasoningEffortMap", json_obj());
     json_set_bool(c, "supportsReasoningParams", true);
     json_set_bool(c, "supportsSamplingParams", true);
+    json_set(c, "samplingParameters", standard_sampling());
     json_set_bool(c, "supportsPenaltyAndStopParams", !xai);
     json_set_str(c, "thinkingFormat", fmt);
     json_set_str(c, "reasoningDisableMode", disable_mode_for(fmt));
@@ -1302,10 +1312,11 @@ static json_t *bedrock_compat(bool spec_reasoning, const json_t *user, const axe
 }
 
 static json_t *ollama_compat(const json_t *user, const axes_t *ax) {
+    static const char *const declared[] = {"supportsSamplingParams"};
     json_t *c = json_obj();
     json_set_bool(c, "stripThinkingHistory", false);
     apply_wire(c, ax->wire, "ollama-chat");
-    apply_overrides(c, user, NULL, 0);
+    apply_overrides(c, user, declared, ARRAY_LEN(declared));
     return c;
 }
 
@@ -1321,7 +1332,8 @@ static json_t *devin_compat(const json_t *user, const axes_t *ax) {
 
 static json_t *google_compat(const char *api, const json_t *user, const axes_t *ax) {
     /* unset keys a KDL rule or a models.yml `compat` block may set */
-    static const char *const declared[] = {"maxImageDimension", "maxImagePayloadBytes", "base64SkipThoughtSignature"};
+    static const char *const declared[] = {"maxImageDimension", "maxImagePayloadBytes", "base64SkipThoughtSignature",
+                                           "supportsSamplingParams", "samplingParameters"};
     static const char *const flags[] = {"supportsFunctionPartId", "requiresSkipThoughtSignature",
                                         "requiresSkipThoughtSignatureOnFirstFunctionCall", "multimodalFunctionResponse",
                                         "stripImageInput"};

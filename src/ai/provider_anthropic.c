@@ -2020,6 +2020,7 @@ static json_t *build_request(const ai_model_t *m, const ai_context_t *ctx, const
     bool sampling = cflag(m, "supportsSamplingParams") && (!ttype || !strcmp(ttype, "disabled"));
     if (sampling && !isnan(o->temperature)) json_set_num(p, "temperature", o->temperature);
     if (sampling && !isnan(o->top_p)) json_set_num(p, "top_p", o->top_p);
+    if (sampling && o->top_k > 0) json_set_int(p, "top_k", o->top_k);
     if (!comp_req && json_is_arr(o->stop_sequences) && json_len(o->stop_sequences) > 0) {
         json_t *ss = json_arr(), *it;
         json_arr_foreach(o->stop_sequences, i, it) {
