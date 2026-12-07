@@ -135,6 +135,16 @@ def loop_part():
     if not wait_out("Loop condition `echo sid=${#PI_SESSION_ID}; exit 3` failed (exit 3): sid=36. Loop mode disabled.", 15, mark):
         fail("condition session env", out[-500:])
 
+    # typed input while the loop has its prompt steers it once; the loop keeps re-submitting its own prompt (#7348)
+    n = len(requests())
+    mark = len(out)
+    send("/loop 2 slow:1:base\r", 0.4)
+    send("say:steer-once\r")
+    if not wait_out("Loop limit reached. Loop mode disabled.", 25, mark):
+        fail("steer loop limit", out[-500:])
+    if prompts_since(n, "slow:1:base") != 3 or prompts_since(n, "say:steer-once") != 1:
+        fail("loop steer once", [last_user(r)[:80] for r in requests()[n:] if r.get("tools")])
+
     # Esc suspends the loop mid-turn (the turn aborts, loop mode stays on, paused); /loop again disables it
     mark = len(out)
     send("/loop\r", 0.5)

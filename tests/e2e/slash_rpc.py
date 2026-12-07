@@ -81,6 +81,15 @@ checks = [
     ("/compact snapcompact now", "/compact snapcompact does not take focus instructions"),
     ("/retry", "Nothing to retry."),
     ("/rename Hello there", "Session renamed to Hello there."),
+    # /sampling: session-only overrides (omp 19.4.2), shown as `name: value ?? "provider default"`
+    ("/sampling", "temperature: provider default, top_p: provider default, top_k: provider default"),
+    ("/sampling top_p 2", "top_p expects a number from 0 to 1, or default."),
+    ("/sampling top_k 1.5", "top_k expects a non-negative integer, or default."),
+    ("/sampling Temperature .30", "temperature: 0.3"),
+    ("/sampling top_k 4e1", "top_k: 40"),
+    ("/sampling", "temperature: 0.3, top_p: provider default, top_k: 40"),
+    ("/sampling top_k DEFAULT", "top_k: provider default"),
+    ("/sampling bogus", "Usage: /sampling [temperature|top_p|top_k] [value|default]"),
 ]
 for i, (text, want) in enumerate(checks):
     pid = "p%d" % i

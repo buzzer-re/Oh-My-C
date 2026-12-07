@@ -29,7 +29,8 @@ def wait(req_id):
             if kind in ("agent_message_chunk", "agent_thought_chunk", "user_message_chunk"):
                 print(kind, u["content"]["text"])
             elif kind == "tool_call":
-                print("tool_call", u["kind"], u["title"], u["status"])
+                intent = (u.get("_meta") or {}).get("intent")
+                print("tool_call", u["kind"], u["title"], u["status"], *(["intent=" + intent] if intent else []))
             elif kind == "tool_call_update":
                 texts = [c["content"]["text"] for c in u.get("content", []) if c.get("type") == "content" and c["content"].get("type") == "text"]
                 print("tool_call_update", u["status"], (texts[-1] if texts else "").strip()[:200])

@@ -21,6 +21,7 @@ memory.backend	partial	`local` works; `mnemopi`/`hindsight` are ⛔ and behave a
 compaction.methodOrder	partial	snapcompact entries are passed over (not implemented)
 autoResume	partial	src/cli/cli.c resumes like --continue; no "Auto resume skipped" fallback when the saved model cannot be restored
 power.sleepPrevention	partial	src/coding/power.c: systemd-inhibit / caffeinate; no desktop ScreenSaver inhibit
+topP	wired	src/coding/app.c app_sampling_value: the /sampling session override, else this setting
 extensions	oos	JS/TS extension module paths (JS runtime)
 images.blockImages	partial	read's ?q= image questions refuse under it; omp's convertToLlm image-to-text replacement is missing (also for text-only models)
 
@@ -204,13 +205,8 @@ mcp.allowedServers	inert	stream f (omp v19.4.8): not wired yet
 mcp.acpServers	inert	stream f (omp v19.4.8): not wired yet
 images.noAutoResize	inert	stream f (omp v19.4.8): replaces images.autoResize, not wired yet
 tui.titlePrefix	inert	stream c (omp v19.4.8): not wired yet
-input.confirmExit	inert	stream e (omp v19.4.8): not wired yet
-input.confirmClear	inert	stream e (omp v19.4.8): not wired yet
-input.confirmInterrupt	inert	stream e (omp v19.4.8): not wired yet
-input.continueShortcuts	inert	stream e (omp v19.4.8): not wired yet
 prewalk.escalateTimeoutMs	inert	no automatic prewalk escalation judge (prewalk.auto)
 task.maxEffortByModel	inert	no per-spawn effort hint or per-call model, so no task effort ceiling (task.maxEffort is inert too)
-tools.approvalKeys	inert	stream e (omp v19.4.8): approval prompt keys are the TUI's (not wired yet)
 toolInterceptor.rules	partial	src/tools/interceptor.c: omp's validateRaw errors for malformed rules are not reported; such entries never fire
 launch.ownerNotifications	inert	stream e (omp v19.4.8): not wired yet (or oos if omc has no launch services)
 images.autoResize	omc-only	removed in omp v19.4.8 (images.noAutoResize); stream f migrates the reader

@@ -117,6 +117,19 @@ if f"entry-{rid}.json" not in names or f"entry-{slow_id}.json" not in names:
 disk = json.load(open([f for f in files if rid in f][0]))
 if disk["status"] != "complete" or disk["followUps"][0]["status"] != "complete":
     fail(f"sidecar record {disk}")
+# `inject: true`: the completed btw_record carries the parsed <inject> prompt; without it, none (omp #21389)
+send({"id": "bi", "type": "btw", "question": "slow:0:Try this <inject>say:INJ-RPC</inject>", "inject": True})
+r = response("bi")
+iid = r and r["success"] and r["data"]["record"]["id"]
+done = wait_for(lambda f: f.get("type") == "btw_record" and f["record"]["id"] == iid and f["record"]["status"] == "complete")
+if not done or done.get("inject") != "say:INJ-RPC":
+    fail(f"inject frame {done}")
+send({"id": "bn", "type": "btw", "question": "slow:0:Try this <inject>say:NO-INJ</inject>"})
+r = response("bn")
+nid = r and r["success"] and r["data"]["record"]["id"]
+done = wait_for(lambda f: f.get("type") == "btw_record" and f["record"]["id"] == nid and f["record"]["status"] == "complete")
+if not done or "inject" in done:
+    fail(f"inject without the option {done}")
 p.stdin.close()
 p.wait(timeout=10)
 print("btw ok")

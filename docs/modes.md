@@ -138,7 +138,7 @@ lines. The worktrees a launch created are offered for removal on exit per `workt
 removed after the terminal is handed back, messages on stderr; one whose hook still runs is kept with `Kept worktree
 …: its post-checkout hook is still running.`). `worktree.onStart` runs on
 fresh launches only. `/restart` closes the TUI like `/exit` and `cli.c` execs `/proc/self/exe` with omp's
-restartArgv (one-shot session selectors and positionals dropped, `--restore <session file>` appended when the
+restartArgv (one-shot session selectors and positionals dropped, `--restore <session file>` right after the binary when the
 session is on disk). The teardown is a process exit (omp f793019693): a running turn is cut off with the
 interrupted-turn abort and the session's `session_exit` records `exit` / `process_exit`, so the relaunch's `--restore`
 goes on with it exactly as after a crash; omp also revives the subagents it cut off, which omc does not. `.`/`c` on a running turn interrupts it like Esc and continues: input queued behind the turn continues the run

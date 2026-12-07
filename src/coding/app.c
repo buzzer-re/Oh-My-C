@@ -595,6 +595,32 @@ static int64_t timeout_seconds_ms(double v) {
     return MAX((int64_t)1, (int64_t)(v * 1000));
 }
 
+/* session.agent[key] for a sampling parameter ("temperature", "topP", "topK"): the session's /sampling override,
+ * else the setting (negative: provider default); NAN for the provider default */
+double app_sampling_value(app_t *a, const char *key) {
+    json_t *ov = a->session ? session_sampling_overrides(a->session) : NULL;
+    bool set = json_is_num(json_get(ov, key));
+    double r = set ? json_get_num(ov, key, 0) : settings_num(key, -1);
+    json_free(ov);
+    return set || r >= 0 ? r : NAN;
+}
+
+/* setSamplingOverride: set (finite `value`) or clear (NAN) one sampling override for this session only */
+void app_set_sampling_override(app_t *a, const char *key, double value) {
+    if (!a->session) return;
+    json_t *ov = session_sampling_overrides(a->session);
+    if (!ov) ov = json_obj();
+    bool cur = json_is_num(json_get(ov, key));
+    if (isnan(value) ? !cur : (cur && json_get_num(ov, key, 0) == value)) {
+        json_free(ov);
+        return;
+    }
+    if (isnan(value)) json_del(ov, key);
+    else json_set_num(ov, key, value);
+    session_append_sampling_change(a->session, ov);
+    session_ensure_on_disk(a->session);
+}
+
 /* per-request options shared by the main loop and side requests (prepareSimpleStreamOptions) */
 static void fill_request_opts(app_t *a, ai_stream_opts_t *o) {
     /* omp resolveCacheRetention: explicit setting, else PI_CACHE_RETENTION (long|short|none), else "short" */
@@ -615,11 +641,12 @@ static void fill_request_opts(app_t *a, ai_stream_opts_t *o) {
     budgets = json_obj();
     for (size_t i = 0; i < ARRAY_LEN(TB); i++) json_set_int(budgets, TB[i].key, settings_int(TB[i].path, TB[i].def));
     o->thinking_budgets = budgets;
-    /* cfgSampling: a negative sampling setting means the provider default */
-    double temp = settings_num("temperature", -1), top_p = settings_num("topP", -1), top_k = settings_num("topK", -1);
-    if (temp >= 0) o->temperature = temp;
-    if (top_p >= 0) o->top_p = top_p;
-    if (top_k >= 1) o->top_k = (int64_t)top_k;
+    /* #applySamplingOverrides: the session's /sampling override, else cfgSampling (negative = provider default) */
+    double temp = app_sampling_value(a, "temperature"), top_p = app_sampling_value(a, "topP"),
+           top_k = app_sampling_value(a, "topK");
+    if (!isnan(temp)) o->temperature = temp;
+    if (!isnan(top_p)) o->top_p = top_p;
+    if (!isnan(top_k) && top_k >= 1) o->top_k = (int64_t)top_k;
     o->text_verbosity = settings_str("textVerbosity", "low");
     o->hide_thinking_summary = settings_bool("omitThinking", false);
     o->thinking_progress_updates = settings_bool("thinkingProgressUpdates", false);
@@ -2749,6 +2776,7 @@ app_t *app_create(const app_opts_t *o, char **err) {
         a->session = session_create_file(a->cwd, o->session_file);
     } else if (o->no_session) {
         a->session = session_in_memory(a->cwd);
+        if (o->session_id) session_set_id(a->session, o->session_id);
     } else if (o->resume) {
         char *path = session_resolve(o->resume, a->cwd);
         if (!path) {
@@ -2774,13 +2802,14 @@ app_t *app_create(const app_opts_t *o, char **err) {
             app_free(a);
             return NULL;
         }
-        a->session = session_fork(src, NULL, o->session_dir);
+        a->session = session_fork_id(src, NULL, o->session_dir, o->session_id, "fork");
         session_free(src);
     } else if (o->continue_recent) {
         a->session = session_continue_recent(a->cwd, o->session_dir);
         if (!a->session) a->session = session_create(a->cwd, o->session_dir);
     } else {
         a->session = session_create(a->cwd, o->session_dir);
+        if (o->session_id) session_set_id(a->session, o->session_id);
     }
     if (!a->model) {
         session_context_t sc;
@@ -3265,6 +3294,34 @@ int app_set_model_temporary(app_t *a, const ai_model_t *m, const char *level, co
     app_rebuild_system_prompt(a);
     app_model_state_changed(a, prev_model, prev_wire);
     return 0;
+}
+
+/* ModelControls.adoptDefaultModel (after a sign-in): with no model selected, the configured `default` role resolved in
+ * the `enabledModels` scope, else the first credentialed available model, preferring `provider`'s models so a fresh
+ * sign-in lands on the provider just authenticated rather than an ambient one (#9967). Session-only. */
+const ai_model_t *app_adopt_default_model(app_t *a, const char *provider) {
+    if (a->model) return NULL;
+    mr_pool_t pool = {0}, preferred = {0};
+    mr_pool_enabled(&pool);
+    const ai_model_t *pick = NULL;
+    const char *level = NULL, *def = mr_role_get("default");
+    mr_result_t r = {0};
+    if (def && mr_resolve_value(def, &pool, &r) && r.model) {
+        pick = r.model;
+        if (r.explicit_level) level = r.level;
+    }
+    mr_result_clear(&r);
+    if (!pick) {
+        for (size_t i = 0; provider && i < pool.n; i++)
+            if (str_eq(pool.v[i]->provider, provider)) mr_pool_push(&preferred, pool.v[i]);
+        pick = mr_pick_default_available(preferred.n ? &preferred : &pool);
+    }
+    mr_pool_free(&preferred);
+    mr_pool_free(&pool);
+    char *err = NULL;
+    if (pick && app_set_model_temporary(a, pick, level, "default", &err) != 0) pick = NULL; /* logged upstream */
+    free(err);
+    return pick;
 }
 
 /* try each model (then the session model) until one answers */
@@ -4784,9 +4841,13 @@ static void app_release_eval(app_t *a) {
         if (!strcmp(a->agent->all_tools.v[i]->name, "eval")) eval_release_session(a->agent->all_tools.v[i]);
 }
 
-int app_new_session(app_t *a) {
+int app_new_session(app_t *a) { return app_new_session_in(a, NULL, NULL); }
+
+int app_new_session_in(app_t *a, const char *session_dir, const char *new_id) {
     app_plan_clear_transient(a); /* the reconciler on a session switch: a fresh session has no plan mode */
-    session_t *ns = a->opts.no_session ? session_in_memory(a->cwd) : session_create(a->cwd, a->opts.session_dir);
+    session_t *ns = a->opts.no_session ? session_in_memory(a->cwd)
+                                       : session_create(a->cwd, session_dir ? session_dir : a->opts.session_dir);
+    if (new_id) session_set_id(ns, new_id);
     session_free(a->session);
     a->session = ns;
     app_bind_artifacts(a, NULL);
@@ -4839,11 +4900,11 @@ int app_switch_session(app_t *a, const char *path, char **err) {
     return 0;
 }
 
-int app_fork_from(app_t *a, const char *entry_id, char **err) {
+int app_fork_from(app_t *a, const char *entry_id, const char *trigger, char **err) {
     /* a whole-session fork keeps this recovery state running under the fresh id (reanchorServedAttribution) */
     bool whole = !entry_id || str_eq(entry_id, a->session->leaf_id);
     bool omitted = a->demoted_omitted_for && str_eq(a->demoted_omitted_for, session_id(a->session));
-    session_t *ns = session_fork(a->session, entry_id, a->opts.session_dir);
+    session_t *ns = session_fork(a->session, entry_id, a->opts.session_dir, trigger);
     if (!ns) {
         *err = xstrdup("fork failed");
         return -1;
@@ -4881,14 +4942,14 @@ int app_rewind_branch(app_t *a, const char *entry_id, char **draft, bool *user_t
         *err = xstrdup("Cannot branch the session while the agent is running.");
         return -1;
     }
-    if (!is_user_request_entry(target)) return app_fork_from(a, entry_id, err);
+    if (!is_user_request_entry(target)) return app_fork_from(a, entry_id, "rewind", err);
     const char *t = json_get_str(target, "type");
     const json_t *m = str_eq(t, "message") ? json_get(target, "message") : target;
     char *text = content_text(json_get(m, "content"));
     const char *parent = json_get_str(target, "parentId");
     char *pid = parent ? xstrdup(parent) : NULL;
     /* the first prompt: a new empty session (newSession with the source as parent), keeping the title */
-    int rc = app_fork_from(a, pid ? pid : "", err);
+    int rc = app_fork_from(a, pid ? pid : "", "rewind", err);
     free(pid);
     if (rc != 0) {
         free(text);
@@ -4915,7 +4976,7 @@ int app_branch_from_btw(app_t *a, const char *question, const json_t *images, co
         return -1;
     }
     agent_clear_queues(a->agent);
-    session_t *ns = session_fork(a->session, leaf_id, a->opts.session_dir);
+    session_t *ns = session_fork(a->session, leaf_id, a->opts.session_dir, "btw");
     if (!ns) {
         *err = xstrdup("fork failed");
         return -1;
@@ -5207,14 +5268,21 @@ char *app_resolve_user_path(app_t *a, const char *p) {
     return path_abs(s, a->cwd);
 }
 
-char *app_workspace_dirs_text(app_t *a, const char *note) {
+/* workspaceDirectoryLines: the working directory first and marked, one per line, each after `indent` */
+char *app_workspace_dir_lines(app_t *a, const char *indent) {
     sb_t b = SB_INIT;
-    if (note) sb_appendf(&b, "%s\n", note);
-    sb_appendf(&b, "Workspace directories:\n  %s (working directory)", a->cwd);
+    sb_appendf(&b, "%s%s (working directory)", indent, a->cwd);
     strvec_t roots = session_additional_dirs(a->session);
-    for (size_t i = 0; i < roots.n; i++) sb_appendf(&b, "\n  %s", roots.v[i]);
+    for (size_t i = 0; i < roots.n; i++) sb_appendf(&b, "\n%s%s", indent, roots.v[i]);
     strvec_free(&roots);
     return sb_detach(&b);
+}
+
+char *app_workspace_dirs_text(app_t *a, const char *note) {
+    char *lines = app_workspace_dir_lines(a, "  ");
+    char *r = note ? xasprintf("%s\nWorkspace directories:\n%s", note, lines) : xasprintf("Workspace directories:\n%s", lines);
+    free(lines);
+    return r;
 }
 
 int app_add_workspace_dir(app_t *a, const char *dir, char **resolved, char **err) {
@@ -5279,4 +5347,37 @@ out:
     free(target);
     free(prev);
     return rc;
+}
+
+/* session-move-notice.ts announceSessionMove: a displayed `session-move` custom message (prompts/session/move.md)
+ * so the model reads where the session now lives; the transcript entry and the context message. Returns the message
+ * (owned) for a host that paints it. */
+json_t *app_announce_move(app_t *a, const char *from_cwd, const char *cwd) {
+    json_t *det = json_obj();
+    json_set_str(det, "fromCwd", from_cwd);
+    json_set_str(det, "cwd", cwd);
+    char *raw = prompt_render("coding-agent/prompts/session/move.md", det), *body = str_trim(raw ? raw : "");
+    free(raw);
+    if (a->session) {
+        json_t *e = json_obj();
+        json_set_str(e, "type", "custom_message");
+        json_set_str(e, "customType", "session-move");
+        json_set_str(e, "content", body);
+        json_set_bool(e, "display", true);
+        json_set(e, "details", json_clone(det));
+        session_append_entry(a->session, e);
+    }
+    json_t *m = msg_user_text(body);
+    json_set_str(m, "customType", "session-move");
+    json_set_bool(m, "display", true);
+    json_set(m, "details", json_clone(det));
+    agent_append_message(a->agent, m);
+    json_t *shown = json_obj();
+    json_set_str(shown, "role", "custom");
+    json_set_str(shown, "customType", "session-move");
+    json_set_str(shown, "content", body);
+    json_set_bool(shown, "display", true);
+    json_set(shown, "details", det);
+    free(body);
+    return shown;
 }

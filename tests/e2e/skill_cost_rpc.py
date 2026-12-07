@@ -105,6 +105,11 @@ if not compressions(later, "Metered description"):
     fail("compression request", [json.dumps(r["messages"])[:200] for r in later])
 if any("first-after-compression" in json.dumps(r["messages"]) for r in later):
     fail("request past the cap after a metered compression", json.dumps(later[-1]["messages"])[-300:])
+# the refused prompt's prompt_result is an error with code cost_cap (omp #21681)
+pr = [f for f in frames if f.get("type") == "prompt_result"]
+if not pr or pr[-1].get("status") != "error" or (pr[-1].get("error") or {}).get("code") != "cost_cap" or \
+        not pr[-1]["error"].get("message", "").startswith("Cost cap reached"):
+    fail("cost_cap prompt_result", pr)
 if "Cost cap reached" not in json.dumps(frames):
     fail("no refusal notice", json.dumps(frames)[-400:])
 

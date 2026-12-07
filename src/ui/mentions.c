@@ -591,6 +591,7 @@ typedef struct {
     char *cwd;
     VEC(sess_sum_t) entries;
     int64_t loaded_at; /* 0: not a full refresh */
+    int64_t dir_mtime; /* the session directory's mtime when the refresh that built it started (-1: none) */
 } hist_snap_t;
 
 typedef struct {
@@ -645,12 +646,14 @@ static char *session_display(const session_info_t *s) {
 
 static hist_snap_t *hist_load(const char *cwd) {
     char *dir = session_dir_for_cwd(cwd);
+    int64_t mtime = fs_mtime_ms(dir); /* read before listing: a session created meanwhile still counts as a change */
     session_list_t l = {0};
     session_list(dir, &l);
     free(dir);
     hist_snap_t *s = xcalloc(1, sizeof *s);
     s->refs = 1;
     s->cwd = xstrdup(cwd);
+    s->dir_mtime = mtime;
     for (size_t i = 0; i < l.n; i++) {
         const session_info_t *si = &l.v[i];
         if (!si->id) continue;
@@ -716,7 +719,15 @@ static void *hist_main(void *arg) {
 static hist_snap_t *hist_get(hist_t *h, const char *cwd, bool *fresh, bool *loading) {
     pthread_mutex_lock(&h->mu);
     hist_snap_t *s = h->snap && !strcmp(h->snap->cwd, cwd) ? h->snap : NULL;
-    *fresh = s && s->loaded_at && mono_ms() - s->loaded_at < 30000;
+    /* fresh for 30 s; past that, a listing whose session directory kept its mtime (nothing created, removed or
+     * atomically rewritten) stays fresh up to 5 minutes: relisting a big bucket is what stalls typing (omp 864fa83d0f) */
+    int64_t age = s && s->loaded_at ? mono_ms() - s->loaded_at : -1;
+    *fresh = age >= 0 && age < 30000;
+    if (!*fresh && age >= 0 && age < 300000 && s->dir_mtime >= 0) {
+        char *dir = session_dir_for_cwd(cwd);
+        *fresh = fs_mtime_ms(dir) == s->dir_mtime;
+        free(dir);
+    }
     if (!*fresh && !(h->inflight && !strcmp(h->inflight, cwd))) {
         free(h->inflight);
         h->inflight = xstrdup(cwd);

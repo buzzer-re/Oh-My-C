@@ -34,12 +34,14 @@ typedef struct {
 } slash_result_t;
 
 typedef void (*slash_output_fn)(void *ud, const char *text);
+typedef void (*slash_report_fn)(void *ud, const char *title, const char *text);
 
 typedef struct {
     app_t *app;
     slash_output_fn output;
     void *ud;
     void (*agent_invoked)(void *ud); /* a builtin is about to run an agent turn (/retry): the host may answer now */
+    slash_report_fn report;          /* runtime.report: a titled read-only report (TUI only; NULL elsewhere) */
 } slash_rt_t;
 
 typedef void (*slash_handle_fn)(const slash_parsed_t *cmd, slash_rt_t *rt, slash_result_t *res);
@@ -84,10 +86,15 @@ void slash_execute_text(app_t *a, const char *text, slash_output_fn output, void
 /* the same, with `agent_invoked` called before a builtin starts its agent turn (RPC answers the prompt then) */
 void slash_execute_text_ex(app_t *a, const char *text, slash_output_fn output, void (*agent_invoked)(void *ud), void *ud,
                            slash_result_t *res);
+/* the TUI's adaptation: `report` is the host's report surface */
+void slash_execute_text_report(app_t *a, const char *text, slash_output_fn output, slash_report_fn report, void *ud,
+                               slash_result_t *res);
 void slash_result_free(slash_result_t *res);
 /* resolveSessionModelSelector (/switch, /prewalk): fuzzy ids, provider/id, @role, `:level`; the explicit level
  * selector in *level (owned or NULL) */
 const ai_model_t *slash_resolve_session_model(const char *selector, char **level);
+/* resolveModelSwitch: /model <selector> and /switch <selector> (the session selector; see slashcmd.c) */
+const ai_model_t *slash_resolve_model_switch(const char *selector, char **level);
 /* whether running builtin `name` now starts an agent turn (/retry after a failed turn): RPC's agentInvoked */
 bool slash_invokes_agent(app_t *a, const char *name);
 

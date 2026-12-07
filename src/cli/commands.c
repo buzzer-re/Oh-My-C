@@ -46,6 +46,7 @@ const cflag_t LAUNCH_FLAGS[] = {
     {.name = "restore", .kind = CF_STR, .ch = 0,
      .desc = "Resume a session as --resume does, then go on with what its last process left unfinished (the interrupted turn)"},
     {.name = "session-dir", .kind = CF_STR, .ch = 0, .desc = "Directory for session storage and lookup"},
+    {.name = "session-id", .kind = CF_STR, .ch = 0, .desc = "Open the session with this ID (a lowercase UUID), or start one under it"},
     {.name = "no-session", .kind = CF_BOOL, .ch = 0, .desc = "Don't save session (ephemeral)"},
     {.name = "models", .kind = CF_STR, .ch = 0, .desc = "Comma-separated model patterns for Ctrl+P cycling"},
     {.name = "no-tools", .kind = CF_BOOL, .ch = 0, .desc = "Allow only the built-in tools named in --tools; load no MCP, LSP, extensions, custom tools or memory"},

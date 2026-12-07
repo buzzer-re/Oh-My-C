@@ -150,6 +150,11 @@ check("set_config_option", [u["sessionUpdate"] for u in updates(fr)] == ["curren
 c.call("session/set_mode", {"sessionId": sid, "modeId": "default"})
 r, fr = prompt(c, sid, "fail:400:content_filter blocked")
 check("refusal", r["result"]["stopReason"] == "refusal" and "content_filter blocked" in texts(fr), r)
+# a terminal provider failure rejects the prompt with a structured error (omp b6c5b030b1)
+r, fr = prompt(c, sid, "fail:400:bad request body")
+e = r.get("error") or {}
+check("provider failure", e.get("code") == -32603 and e.get("message") == "Internal error: Provider request failed" and
+      e.get("data", {}).get("provider") == "mock" and e["data"].get("model") == "mock-1" and e["data"].get("httpStatus") == 400, r)
 r, _ = c.call("session/fork", {"sessionId": sid, "cwd": WORK, "mcpServers": []})
 fid = r["result"]["sessionId"]
 r2, _ = c.call("session/close", {"sessionId": fid})
@@ -163,6 +168,27 @@ c.call("session/close", {"sessionId": stub})
 l2, _ = c.call("session/list", {"cwd": WORK})
 listed = lambda l, i: any(s["sessionId"] == i for s in l["result"]["sessions"])
 check("stub close", listed(l1, stub) and not listed(l2, stub) and listed(l2, sid), (l1, l2))
+c.close()
+
+# a client without form elicitation cannot approve a plan: propose is refused and plan mode stays on (omp #11686)
+c = Client({})
+c.call("initialize", {"protocolVersion": 1, "clientCapabilities": {}})
+r, _ = c.call("session/new", {"cwd": WORK, "mcpServers": []})
+psid = r["result"]["sessionId"]
+c.call("session/set_mode", {"sessionId": psid, "modeId": "plan"})
+prompt(c, psid, "call:write:" + json.dumps({"path": "local://retry-plan.md", "content": "# Retry plan\n\n1. Add retry.\n"}))
+r, fr = prompt(c, psid, "bash:propose retry")
+check("plan no form", "Plan approval needs a client that can show a confirmation form, and this client cannot. Plan mode "
+      "stays on. Do not call propose again." in texts(fr) and not updates(fr, "current_mode_update"), texts(fr))
+# an unprompted session/new stub is hidden from session/list and deleted on session/close (omp #22033)
+r, _ = c.call("session/new", {"cwd": WORK, "mcpServers": []})
+esid = r["result"]["sessionId"]
+r, _ = c.call("session/list", {"cwd": WORK})
+listed = [s["sessionId"] for s in r["result"]["sessions"]]
+import glob
+stub = [f for f in glob.glob(os.path.join(os.environ["OMC_CODING_AGENT_DIR"], "sessions", "*", "*.jsonl")) if esid in f]
+c.call("session/close", {"sessionId": esid})
+check("empty session", esid not in listed and psid in listed and len(stub) == 1 and not os.path.exists(stub[0]), (listed, stub))
 c.close()
 
 c = Client({})

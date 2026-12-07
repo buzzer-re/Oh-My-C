@@ -97,6 +97,12 @@ void lp_set_prompt(ui_t *u, const char *prompt) {
     sync_status(u);
 }
 
+/* #capturesLoopPrompt: typed input becomes the loop prompt only while an enabled loop has none (fresh, or paused,
+ * which clears it); once captured, typed input steers once and `/loop <prompt>` replaces it (#7348) */
+void lp_capture(ui_t *u, const char *prompt) {
+    if (g.st.enabled && !g.st.prompt) lp_set_prompt(u, prompt);
+}
+
 /* pauseLoop: drop the captured prompt and the pending re-submit; the next prompt resumes */
 static void pause_loop(ui_t *u) {
     free(g.st.prompt);
@@ -107,11 +113,16 @@ static void pause_loop(ui_t *u) {
     sync_status(u);
 }
 
-bool lp_escape(ui_t *u) {
-    if (!g.st.enabled) return false;
-    /* Esc suspends the loop even mid-iteration: abort the live turn, then drop the captured prompt */
+/* Esc suspends the loop even mid-iteration: abort the live turn, then drop the captured prompt */
+static void stop_and_pause(ui_t *u) {
     if (u->worker_running) app_abort_user(u->app);
     pause_loop(u);
+}
+
+bool lp_escape(ui_t *u) {
+    if (!g.st.enabled) return false;
+    if (u->worker_running) iq_confirm_turn_stop(u, stop_and_pause); /* input.confirmInterrupt */
+    else pause_loop(u);
     return true;
 }
 
@@ -299,18 +310,22 @@ bool lp_run_end(ui_t *u) {
     return true;
 }
 
-/* handleLoopCommand: toggle; an inline prompt comes back (owned) for the normal submit flow */
+/* handleLoopCommand: enable (an inline prompt comes back, owned, for the normal submit flow); on an active loop
+ * `/loop <prompt>` replaces its prompt (typed input only steers it) and a bare `/loop` turns it off */
 char *lp_command(ui_t *u, const char *args) {
-    if (g.st.enabled) {
-        disable(u, NULL);
-        return NULL;
-    }
     loop_args_t a;
     char *err = loop_parse_args(args, &a);
     if (err) {
         add_notice(u, "error", err);
         free(err);
         return NULL;
+    }
+    if (g.st.enabled) {
+        char *prompt = a.prompt ? xstrdup(a.prompt) : NULL;
+        loop_args_free(&a);
+        if (!prompt) disable(u, NULL);
+        else lp_set_prompt(u, prompt);
+        return prompt;
     }
     /* #enableLoopMode */
     clear_state();

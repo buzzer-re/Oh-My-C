@@ -156,6 +156,8 @@ struct ui {
     bool async_hold;                /* agent_end kept the status-line activity window open for that wait */
     int async_wait_timer;
     bool wake_suppressed;           /* Esc ended that wait: settled results fold into context without a turn */
+    /* /session pin's explicit account pin (authStorage.sessions sticky with explicit: true): "<provider>\n<session id>" */
+    char *oauth_pin;
 };
 
 /* the session the view shows: the focused subagent's, else the main one */

@@ -14,6 +14,7 @@
 
 #include "config/settings.h"
 #include "prompt/template.h"
+#include "text/regex.h"
 
 #include <pthread.h>
 
@@ -104,10 +105,20 @@ static void queue_compaction_message(ui_t *u, const char *text, const char *mode
     status(u, "Queued message for after compaction");
 }
 
-/* "." or "c" resume the agent without a visible user message. During a /guided-goal interview "c" is a plausible answer
- * (e.g. option C), so it is sent as a normal reply there. */
+/* isContinueShortcut: submitting exactly one of input.continueShortcuts resumes the agent without a visible user
+ * message. While the agent is answering questions (a /guided-goal interview) a letter or digit is a plausible
+ * reply, so only punctuation shortcuts apply there. */
 static bool iq_is_continue_shortcut(ui_t *u, const char *t) {
-    return str_eq(t, ".") || (str_eq(t, "c") && !app_goal_interview_active(u->app));
+    bool answering = app_goal_interview_active(u->app);
+    for (size_t i = 0, n = strlen(t); answering && i < n;) {
+        uint32_t cp;
+        i += (size_t)utf8_decode(t + i, n - i, &cp);
+        if (rx_unicode_is(cp, RX_UC_LETTER | RX_UC_DIGIT)) return false;
+    }
+    const json_t *list = settings_get("input.continueShortcuts"), *v;
+    if (!json_is_arr(list)) return str_eq(t, ".") || str_eq(t, "c");
+    json_arr_foreach(list, i, v) if (str_eq(json_sv(v), t)) return true;
+    return false;
 }
 
 static void flush_compaction_queue(ui_t *u) {
@@ -597,7 +608,8 @@ void iq_submit_mode(ui_t *u, const char *t, json_t *attachments, bool loop_body)
     } else if (ix_side_file_command(u, t)) {
     } else if (ix_is_skill_command(u, t)) {
         /* /skill:<name>: Enter steers like free text; behind a compaction it queues as typed */
-        lp_set_prompt(u, t);
+        if (loop_body) lp_set_prompt(u, t);
+        else lp_capture(u, t);
         if (u->bg_kind) {
             queue_compaction_message(u, t, "steer");
             json_free(attachments);
@@ -628,7 +640,8 @@ void iq_submit_mode(ui_t *u, const char *t, json_t *attachments, bool loop_body)
         return;
     }
     /* while loop mode is on, an idle prompt becomes the loop prompt (armed before the run starts) */
-    lp_set_prompt(u, t);
+    if (loop_body) lp_set_prompt(u, t);
+    else lp_capture(u, t);
     flush_pending_shell(u);
     ix_start_prompt_with(u, t, attachments);
 }
@@ -750,6 +763,41 @@ static void restore_all(ui_t *u) {
 
 /* ---------- Esc (app.interrupt) ---------- */
 
+/* ---------- input.confirmInterrupt (#confirmTurnStop) ---------- */
+
+static tui_component_t *g_stop_dialog; /* the open "Stop current turn?" dialog */
+static void (*g_stop_fn)(ui_t *u);
+
+static void stop_answered(void *ud, bool yes) {
+    ui_t *u = ud;
+    void (*stop)(ui_t *) = g_stop_fn;
+    g_stop_dialog = NULL;
+    g_stop_fn = NULL;
+    if (yes && u->worker_running && stop) stop(u);
+}
+
+void iq_confirm_turn_stop(ui_t *u, void (*stop)(ui_t *u)) {
+    if (!settings_bool("input.confirmInterrupt", false)) {
+        stop(u);
+        return;
+    }
+    if (g_stop_dialog && ui_selector_top(u) == g_stop_dialog) return; /* already asking */
+    g_stop_fn = stop;
+    g_stop_dialog = ui_hook_confirm(u, "Stop current turn?", "This interrupts the agent's running turn.", stop_answered, u);
+}
+
+void iq_turn_ended(ui_t *u) {
+    if (g_stop_dialog) ui_hook_confirm_dismiss(u, g_stop_dialog);
+}
+
+/* Esc on a running turn: queued input returns to the editor, then the turn aborts */
+static void stop_turn(ui_t *u) {
+    /* Esc that returns queued input to the editor backgrounds running bash instead of killing it (omp d514f0660c) */
+    if (agent_has_interruptible_input(u->app->agent)) agent_detach_tools(u->app->agent);
+    restore_all(u);
+    app_abort_user(u->app);
+}
+
 bool iq_escape(ui_t *u) {
     if (u->bg_kind == BG_HANDOFF) { /* abortCompaction: cancels the background pass, never the live response */
         cmp_bg_abort(u->app);
@@ -761,14 +809,15 @@ bool iq_escape(ui_t *u) {
     }
     if (lp_escape(u)) return true; /* loop mode: Esc suspends the loop (and aborts the live turn) */
     if (u->worker_running) {
-        /* Esc that returns queued input to the editor backgrounds running bash instead of killing it (omp d514f0660c) */
-        if (agent_has_interruptible_input(u->app->agent)) agent_detach_tools(u->app->agent);
-        restore_all(u);
-        app_abort_user(u->app);
+        iq_confirm_turn_stop(u, stop_turn);
         return true;
     }
     if (u->bash) {
         u->bash->cancel = 1;
+        return true;
+    }
+    if (ui_ask_current(u)) { /* cancelAsk: no turn whose interrupt would cancel the ask waiting above (#21272) */
+        ui_ask_close(u, NULL);
         return true;
     }
     char *txt = tui_editor_get_text(u->editor);

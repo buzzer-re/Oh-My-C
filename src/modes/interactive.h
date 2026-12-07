@@ -38,6 +38,9 @@ bool iq_inject(ui_t *u, const char *text, char **reason); /* /btw inject: steer 
 void iq_follow_up(ui_t *u);                           /* app.message.followUp (ctrl+q / ctrl+enter) */
 void iq_dequeue(ui_t *u);                             /* app.message.dequeue (alt+up / shift+up) */
 bool iq_escape(ui_t *u);                              /* app.interrupt; false when Esc has nothing to do here */
+/* #confirmTurnStop: run `stop` now, or once "Stop current turn?" says yes when input.confirmInterrupt is on */
+void iq_confirm_turn_stop(ui_t *u, void (*stop)(ui_t *u));
+void iq_turn_ended(ui_t *u); /* agent_end: the turn's stop dialog closes unanswered */
 void iq_flush_deferred(ui_t *u);                      /* record `!`/`$` results that finished mid-run */
 bool iq_run_end(ui_t *u);                             /* a run's worker finished; true if it started follow-on work */
 void iq_user_message_start(ui_t *u, const json_t *msg); /* user message_start: draw it, refresh the band */
@@ -65,6 +68,7 @@ void tc_shutdown(ui_t *u);    /* join a running branch summary */
 char *lp_command(ui_t *u, const char *args);     /* handleLoopCommand: toggle; the inline prompt (owned) or NULL */
 bool lp_enabled(ui_t *u);
 void lp_set_prompt(ui_t *u, const char *prompt); /* setLoopPrompt (loop mode on only) */
+void lp_capture(ui_t *u, const char *prompt);    /* typed input: the loop prompt only while the loop has none */
 bool lp_escape(ui_t *u);                         /* app.interrupt with loop mode on: abort the turn, pause */
 bool lp_run_end(ui_t *u);                        /* a run ended idle: schedule the next iteration; true when loop mode is on */
 void lp_shutdown(ui_t *u);

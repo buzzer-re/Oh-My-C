@@ -30,6 +30,7 @@ typedef struct {
     const char *mode;       /* text|json|rpc|acp|rpc-ui or NULL */
     bool no_session;
     const char *session_dir;
+    const char *session_id; /* --session-id <uuid> */
     const char *fork;
     bool has_models;
     strvec_t models;

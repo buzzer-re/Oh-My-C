@@ -1,6 +1,7 @@
 /* rpc mode: JSONL commands on stdin, responses + agent events on stdout (omp RPC protocol subset). */
 #include "modes.h"
 #include "coding/compaction.h"
+#include "coding/costgate.h"
 #include "coding/postmortem.h"
 #include "coding/agents.h"
 #include "coding/modelctl.h"
@@ -59,6 +60,7 @@ struct rpc {
     pthread_t th;
     bool running;
     bool settling;   /* the run's agent loop ended (agent_end sent): its thread only finishes and reports the run */
+    bool stretch;    /* a stretch of activity is open: session_settled closes it (agent_start, a busy report) */
     bool compacting; /* a manual compaction is replacing history */
     char *prompt_id;
     char *text;
@@ -129,10 +131,25 @@ struct rpc {
 /* RpcOutputWriter's failure: stdout cannot take a frame any more (a closed or broken pipe). Later frames are dropped
  * and run_rpc_mode ends the session and exits 1, as omp's onFailure does (session.dispose, then process.exit(1)) */
 static volatile sig_atomic_t g_out_failed;
+/* stdin ended (close()): delivery waits for a reader that keeps accepting output, but a write that makes no progress
+ * for RPC_CLOSE_STALL_MS fails it (omp 7ee2143447, fbdf36d8fd). Until then a reader that stops draining only holds
+ * the writer back: omc writes through, so no spool grows (omp's 128 MiB spool cap has nothing to bound). */
+static volatile sig_atomic_t g_out_closing;
+#define RPC_CLOSE_STALL_MS 30000
 
 static void write_out(const char *s, size_t n) {
     while (n && !g_out_failed) {
-        ssize_t w = write(1, s, n);
+        if (g_out_closing) { /* wait for room with the deadline, then write no more than a free pipe buffer takes */
+            struct pollfd pfd = {.fd = 1, .events = POLLOUT};
+            int pr = poll(&pfd, 1, RPC_CLOSE_STALL_MS);
+            if (pr < 0 && errno == EINTR) continue;
+            if (pr == 0) {
+                g_out_failed = 1;
+                LOGE("RPC output delivery failed: Error: RPC output delivery made no progress for %dms", RPC_CLOSE_STALL_MS);
+                return;
+            }
+        }
+        ssize_t w = write(1, s, g_out_closing && n > 4096 ? 4096 : n);
         if (w < 0 && errno == EINTR) continue;
         if (w < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) { /* a non-blocking stdout: wait until it drains */
             struct pollfd pfd = {.fd = 1, .events = POLLOUT};
@@ -153,6 +170,7 @@ static void write_out(const char *s, size_t n) {
 static char *dump_js(const json_t *j, size_t *len) {
     sb_t b = SB_INIT;
     json_dump_js_sb(&b, j);
+    json_escape_line_breakers_sb(&b, 0); /* stringifyJsonLine */
     if (len) *len = b.len;
     return sb_detach(&b);
 }
@@ -1535,6 +1553,35 @@ static void set_settling(rpc_t *r, bool on) {
     pthread_mutex_unlock(&r->mu);
 }
 
+/* rpc-session-settle.ts: a stretch of activity opens at agent_start and at any busy report (get_state.isSettled or
+ * prompt_result.sessionSettled false); session_settled closes it once the session is done, so a busy report is always
+ * closed, even when the work it saw ends before dispatch (omp 83e5933da0) */
+static void stretch_open(rpc_t *r) {
+    pthread_mutex_lock(&r->mu);
+    r->stretch = true;
+    pthread_mutex_unlock(&r->mu);
+}
+
+static void stretch_close(rpc_t *r) {
+    pthread_mutex_lock(&r->mu);
+    bool open = r->stretch;
+    r->stretch = false;
+    pthread_mutex_unlock(&r->mu);
+    if (!open) return;
+    json_t *sf = json_obj();
+    json_set_str(sf, "type", "session_settled");
+    emit(r, sf);
+    json_free(sf);
+}
+
+/* the session is done but for the submission whose thread asks (a local completion reports before it ends) */
+static bool session_idle(rpc_t *r) {
+    app_t *a = r->a;
+    bool queued = json_len(a->agent->steering) || json_len(a->agent->follow_up);
+    return !agent_is_running(a->agent) && !queued && !jobs_running(a->env->jobs) && !jobs_undelivered(a->env->jobs);
+}
+static bool session_settled(rpc_t *r);
+
 static void rpc_listener(void *ud, const agent_event_t *ev) {
     rpc_t *r = ud;
     json_t *j = agent_event_to_json(ev);
@@ -1551,6 +1598,7 @@ static void rpc_listener(void *ud, const agent_event_t *ev) {
     /* past agent_end the prompt thread only finishes the run, unless another agent run starts (set before the
      * client can see the event and send its next prompt) */
     if (ev->type == AGENT_EV_AGENT_START || ev->type == AGENT_EV_AGENT_END) set_settling(r, ev->type == AGENT_EV_AGENT_END);
+    if (ev->type == AGENT_EV_AGENT_START) stretch_open(r);
     forward(r, j);
     if (ev->type == AGENT_EV_AGENT_END) {
         pthread_mutex_lock(&r->mu);
@@ -1567,12 +1615,13 @@ static void abort_barrier(rpc_t *r) {
     pthread_mutex_unlock(&r->mu);
 }
 
-/* rpc-prompt-results.ts #report: sessionSettled, then the error */
-static void prompt_result_settled(json_t *res, bool settled) {
+/* rpc-prompt-results.ts #report: sessionSettled, then the error; a busy answer opens a stretch */
+static void prompt_result_settled(rpc_t *r, json_t *res, bool settled) {
     json_t *e = json_get(res, "error") ? json_clone(json_get(res, "error")) : NULL;
     json_del(res, "error");
     json_set_bool(res, "sessionSettled", settled);
     if (e) json_set(res, "error", e);
+    if (!settled) stretch_open(r);
 }
 
 static void notice_rpc(void *ud, const char *level, const char *text) {
@@ -1756,6 +1805,7 @@ again:;
             r->prompt_id = NULL;
             r->running = false;
             pthread_mutex_unlock(&r->mu);
+            if (session_settled(r)) stretch_close(r); /* settledWithoutRun */
             return NULL;
         }
     } else if (r->resume) {
@@ -1786,6 +1836,7 @@ again:;
             if (r->prompt_id) json_set_str(res, "id", r->prompt_id);
             json_set_bool(res, "agentInvoked", false);
             json_set_str(res, "status", "completed");
+            prompt_result_settled(r, res, session_idle(r));
             emit(r, res);
             json_free(res);
             pthread_mutex_lock(&r->mu);
@@ -1795,6 +1846,7 @@ again:;
             r->prompt_id = NULL;
             r->running = false;
             pthread_mutex_unlock(&r->mu);
+            if (session_settled(r)) stretch_close(r); /* settledWithoutRun */
             return NULL;
         }
         refused = app_prompt(r->a, x, r->images) == APP_PROMPT_REFUSED;
@@ -1809,13 +1861,22 @@ again:;
     json_set_str(res, "type", "prompt_result");
     if (r->prompt_id) json_set_str(res, "id", r->prompt_id);
     json_set_bool(res, "agentInvoked", !refused);
+    /* #costCapOutcome: the cost gate refused a request of this run: `error` with code `cost_cap` */
+    char *cap = costgate_take_refusal(r->a) ? costgate_refusal() : NULL;
     /* a run stopped from inside (a cancelled ask, Esc) ends aborted even when its last turn completed */
-    const char *status = refused ? "error"
+    const char *status = refused || cap                                  ? "error"
                          : str_eq(stop, "aborted") || r->a->agent->cancel ? "aborted"
                          : str_eq(stop, "error")                          ? "error"
                                                                           : "completed";
     json_set_str(res, "status", status);
-    if (refused) {
+    if (cap && !refused) {
+        json_t *e = json_obj();
+        json_set_str(e, "message", cap);
+        json_set_bool(e, "retryable", false);
+        json_set_str(e, "code", "cost_cap");
+        json_set(res, "error", e);
+    } else if (refused) {
+        /* (refused before the agent: the prompt refusal) */
         json_t *e = json_obj();
         json_set_str(e, "message", r->a->prompt_refusal ? r->a->prompt_refusal : "error");
         json_set_str(e, "provider", r->a->model ? r->a->model->provider : "");
@@ -1833,6 +1894,7 @@ again:;
         if (json_get(last, "errorStatus")) json_set_int(e, "httpStatus", json_get_int(last, "errorStatus", 0));
         json_set(res, "error", e);
     }
+    free(cap);
     /* goal mode: keep going with hidden continuation turns while the goal is active and making progress */
     bool was_cont = false;
     const char *prev_type = r->hidden;
@@ -1854,7 +1916,7 @@ again:;
         json_free(run);
         if (!cont) break;
         if (!was_cont && !wake_run) {
-            prompt_result_settled(res, false);
+            prompt_result_settled(r, res, false);
             emit(r, res);
         }
         was_cont = true;
@@ -1871,7 +1933,7 @@ again:;
     /* isSessionSettled: background work that can still wake the session keeps it unsettled; its wake run's
      * terminal agent_end closes the stretch with session_settled */
     bool settled = !rpc_pending_async_work(r->a);
-    prompt_result_settled(res, settled);
+    prompt_result_settled(r, res, settled);
     if (!was_cont && !wake_run) emit(r, res);
     /* prompts queued into this run (steer / follow-up) report at the same yield */
     pthread_mutex_lock(&r->mu);
@@ -1882,7 +1944,7 @@ again:;
     json_arr_foreach(waiting, wi, w) {
         json_t *x = json_obj();
         json_set_str(x, "type", "prompt_result");
-        if (json_is_str(w)) json_set_str(x, "id", json_sv(w));
+        if (json_get_str(w, "id")) json_set_str(x, "id", json_get_str(w, "id"));
         json_set_bool(x, "agentInvoked", true);
         json_set_str(x, "status", json_get_str(res, "status"));
         json_set_bool(x, "sessionSettled", settled);
@@ -1892,12 +1954,7 @@ again:;
     }
     json_free(waiting);
     json_free(res);
-    if (settled) {
-        json_t *sf = json_obj();
-        json_set_str(sf, "type", "session_settled");
-        emit(r, sf);
-        json_free(sf);
-    }
+    if (settled) stretch_close(r);
     pthread_mutex_lock(&r->mu);
     free(r->text);
     r->text = NULL;
@@ -2143,9 +2200,7 @@ static bool session_settled(rpc_t *r) {
     pthread_mutex_lock(&r->mu);
     bool running = r->running;
     pthread_mutex_unlock(&r->mu);
-    app_t *a = r->a;
-    bool queued = json_len(a->agent->steering) || json_len(a->agent->follow_up);
-    return !running && !agent_is_running(a->agent) && !queued && !jobs_running(a->env->jobs) && !jobs_undelivered(a->env->jobs);
+    return !running && session_idle(r);
 }
 
 /* getAvailableEffortSelectors: off, auto, then the model's efforts; [] without reasoning */
@@ -2265,6 +2320,12 @@ static json_t *state_json(rpc_t *r) {
     json_set_str(s, "steeringMode", settings_str("steeringMode", "one-at-a-time"));
     json_set_str(s, "followUpMode", settings_str("followUpMode", "one-at-a-time"));
     json_set_str(s, "interruptMode", settings_str("interruptMode", "immediate"));
+    { /* cfgContinueShortcuts: the texts that, submitted alone, resume instead of prompting */
+        const json_t *cs = settings_get("input.continueShortcuts");
+        json_t *list = json_is_arr(cs) ? json_clone(cs) : json_arr();
+        if (!json_is_arr(cs)) json_push_str(list, "."), json_push_str(list, "c");
+        json_set(s, "continueShortcuts", list);
+    }
     if (a->session->file) json_set_str(s, "sessionFile", a->session->file);
     json_set_str(s, "sessionId", session_id(a->session));
     char *title = session_title_dup(a->session); /* the prompt thread may be renaming the session */
@@ -2276,7 +2337,9 @@ static json_t *state_json(rpc_t *r) {
     pthread_mutex_unlock(&a->agent->mu);
     json_set_int(s, "queuedMessageCount", queued);
     json_set_bool(s, "hasPendingAsyncWork", jobs_running(a->env->jobs) || jobs_undelivered(a->env->jobs));
-    json_set_bool(s, "isSettled", session_settled(r));
+    bool settled = session_settled(r);
+    json_set_bool(s, "isSettled", settled);
+    if (!settled) stretch_open(r); /* a busy report is always closed by session_settled */
     json_set(s, "queuedMessages", app_queued_messages(a));
     json_set(s, "todoPhases", a->env->todo.phases ? json_clone(a->env->todo.phases) : json_arr());
     json_set_bool(s, "fastModeEnabled", app_fast_mode_enabled(a));
@@ -2391,12 +2454,16 @@ typedef struct rpc_btw_run {
     json_t *history;
     char *conversation_key;
     volatile sig_atomic_t cancel;
+    bool inject; /* the turn asks for a steering prompt in an `<inject>` block (rpc-btw.ts inject) */
 } rpc_btw_run_t;
 
-static void btw_emit_record(rpc_t *r, const json_t *record) {
+static void btw_emit_record(rpc_t *r, const json_t *record, bool inject) {
     json_t *f = json_obj();
     json_set_str(f, "type", "btw_record");
     json_set(f, "record", btw_wire_record(record));
+    char *prompt = inject ? btw_record_inject(record) : NULL; /* the completed turn's parsed `<inject>` prompt */
+    if (prompt) json_set_str(f, "inject", prompt);
+    free(prompt);
     emit(r, f);
     json_free(f);
 }
@@ -2416,7 +2483,7 @@ static void btw_finish_locked(rpc_t *r, rpc_btw_run_t *run, const char *status, 
     if (r->btw_running != run) return;
     r->btw_running = NULL;
     btw_set_status(run->record, status, answer, error);
-    btw_emit_record(r, run->record);
+    btw_emit_record(r, run->record, run->inject);
     char *err = NULL;
     if (btw_store_upsert(run->store, run->record, &err) != 0) {
         if (run->store == r->btw_store) {
@@ -2456,7 +2523,7 @@ static void *btw_thread(void *p) {
     rpc_t *r = run->r;
     char *reply = NULL, *err = NULL;
     json_t *assistant = NULL;
-    int rc = btw_run_turn(r->a, run->question, NULL, run->history, false, run->conversation_key, NULL, btw_delta, run,
+    int rc = btw_run_turn(r->a, run->question, NULL, run->history, run->inject, run->conversation_key, NULL, btw_delta, run,
                           &run->cancel, &reply, &assistant, &err);
     pthread_mutex_lock(&r->btw_mu);
     if (rc == 0) btw_finish_locked(r, run, "complete", reply, NULL);
@@ -2548,7 +2615,7 @@ static btw_store_t *btw_open_store_locked(rpc_t *r, bool fresh, char **err) {
 }
 
 /* ask(question, recordId?): checkpointed as running, then the turn starts after the response */
-static json_t *btw_ask(rpc_t *r, const char *question, const char *record_id, char **err) {
+static json_t *btw_ask(rpc_t *r, const char *question, const char *record_id, bool inject, char **err) {
     app_t *a = r->a;
     char *trimmed = str_trim(question ? question : "");
     json_t *out = NULL;
@@ -2597,13 +2664,14 @@ static json_t *btw_ask(rpc_t *r, const char *question, const char *record_id, ch
     }
     rpc_btw_run_t *run = xcalloc(1, sizeof *run);
     run->r = r;
+    run->inject = inject;
     run->record = b.record;
     run->history = b.history;
     run->conversation_key = b.conversation_key;
     run->store = store;
     run->question = xstrdup(trimmed);
     r->btw_running = run;
-    btw_emit_record(r, run->record);
+    btw_emit_record(r, run->record, false);
     out = btw_wire_record(run->record);
     if (r->btw_th_live) pthread_join(r->btw_th, NULL); /* the previous turn already finished */
     r->btw_th_live = false;
@@ -2850,6 +2918,7 @@ static void login_main(rpc_t *r, const json_t *cmd) {
     if (rc == 0) catalog_discover_provider(pid); /* refreshProvider after a login: the models appear in this session */
     if (rc == 0 && !c.error) {
         auth_reload();
+        app_adopt_default_model(r->a, pid); /* refreshAfterLogin */
         json_t *d = json_obj();
         json_set_str(d, "providerId", pid);
         respond(r, id, "login", true, d, NULL);
@@ -3288,14 +3357,65 @@ static void session_change(rpc_t *r, const json_t *cmd, const char *id, const ch
         respond(r, id, type, false, NULL, "open_session requires session persistence (omit --no-session)");
         return;
     }
-    /* the side question of the old session must not outlive it */
-    if (btw_close(r, &err) != 0) {
+    /* validation first (resolveRpcSessionPath / assertSessionIdAvailable / findRpcOpenSessionTarget): a refused change
+     * must not cancel the running side question or the run */
+    char *switch_path = NULL, *open_resume = NULL, *open_dir = NULL;
+    const char *new_id = NULL;
+    bool open_already = false;
+    if (!strcmp(type, "switch_session")) {
+        const char *path = json_get_str(cmd, "sessionPath"), *sid = json_get_str(cmd, "sessionId");
+        if (path && sid) err = xstrdup("Give sessionPath or sessionId, not both");
+        else if (path) switch_path = xstrdup(path);
+        else if (!sid) err = xstrdup("sessionPath or sessionId is required");
+        else if (!(switch_path = session_resolve(sid, a->cwd))) { /* as `--resume <id>` resolves it */
+            char *q = json_quote(sid);
+            err = xasprintf("Session %s not found", q);
+            free(q);
+        }
+    } else if (!strcmp(type, "new_session") && json_get_str(cmd, "sessionId")) {
+        new_id = json_get_str(cmd, "sessionId");
+        session_explicit_id(new_id, a->opts.no_session ? NULL : a->session->dir, 0, &err);
+    } else if (!strcmp(type, "open_session")) {
+        const char *dir = json_get_str(cmd, "sessionDir"), *sid = json_get_str(cmd, "sessionId");
+        open_dir = dir ? path_abs(dir, a->cwd) : NULL;
+        if (!sid) {
+            if (!open_dir) err = xstrdup("sessionDir or sessionId is required");
+            else {
+                session_list_t list = {0};
+                session_list(open_dir, &list);
+                for (size_t i = 0; i < list.n && !open_resume; i++)
+                    if (list.v[i].message_count > 0) open_resume = xstrdup(list.v[i].path);
+                session_list_free(&list);
+                char *cur_dir = path_dirname(a->session->file);
+                open_already = open_resume ? str_eq(open_resume, a->session->file)
+                                           : str_eq(cur_dir, open_dir) && json_len(a->agent->messages) == 0;
+                free(cur_dir);
+            }
+        } else if (!session_id_valid(sid)) {
+            char *q = json_quote(sid);
+            err = xasprintf("Session id %s is not a lowercase UUID.", q);
+            free(q);
+        } else if ((open_resume = session_file_by_id(sid, open_dir ? open_dir : a->session->dir, !open_dir))) {
+            open_already = str_eq(open_resume, a->session->file);
+        } else if (str_eq(session_id(a->session), sid)) {
+            open_already = true; /* a session started under this id has no file to find until its first write */
+        } else if (session_explicit_id(sid, open_dir ? open_dir : a->session->dir, 0, &err) == 0) {
+            new_id = sid;
+        }
+    }
+    if (err) {
         respond(r, id, type, false, NULL, err);
-        free(err);
+        free(err), free(switch_path), free(open_resume), free(open_dir);
         return;
     }
-    /* new/switch detach a live run: stop it first */
-    if (busy && strcmp(type, "branch") && strcmp(type, "fork")) {
+    /* the side question of the old session must not outlive it */
+    if (!open_already && btw_close(r, &err) != 0) {
+        respond(r, id, type, false, NULL, err);
+        free(err), free(switch_path), free(open_resume), free(open_dir);
+        return;
+    }
+    /* new/switch detach a live run: stop it first (reopening the open session changes nothing) */
+    if (busy && strcmp(type, "branch") && strcmp(type, "fork") && !open_already) {
         app_abort(a);
         for (int k = 0; k < 600; k++) {
             pthread_mutex_lock(&r->mu);
@@ -3308,57 +3428,42 @@ static void session_change(rpc_t *r, const json_t *cmd, const char *id, const ch
     int rc = 0;
     json_t *d = json_obj();
     if (!strcmp(type, "new_session")) {
-        rc = app_new_session(a);
+        rc = app_new_session_in(a, NULL, new_id);
         json_set_bool(d, "cancelled", rc != 0);
     } else if (!strcmp(type, "switch_session")) {
-        const char *path = json_get_str(cmd, "sessionPath");
-        rc = path ? app_switch_session(a, path, &err) : (err = xstrdup("sessionPath must be a string"), -1);
+        rc = app_switch_session(a, switch_path, &err);
         if (rc == 0 && model && model != a->model) app_use_model(a, model);
         json_set_bool(d, "cancelled", false);
     } else if (!strcmp(type, "branch")) {
         char *text = ai_message_text(json_get(entry, "message"));
         const char *parent = json_get_str(entry, "parentId");
-        rc = parent ? app_fork_from(a, parent, &err) : app_new_session(a);
+        rc = parent ? app_fork_from(a, parent, "rewind", &err) : app_new_session(a);
         json_set_str(d, "text", text ? text : "");
         json_set_bool(d, "cancelled", false);
         free(text);
     } else if (!strcmp(type, "fork")) {
-        if (eid) rc = app_fork_from(a, eid, &err);
-        else rc = app_fork_from(a, a->session->leaf_id, &err);
+        if (eid) rc = app_fork_from(a, eid, "fork", &err);
+        else rc = app_fork_from(a, a->session->leaf_id, "fork", &err);
         json_set_bool(d, "cancelled", false);
-    } else { /* open_session: continue the newest non-empty session in sessionDir, or start one there */
-        const char *dir = json_get_str(cmd, "sessionDir");
-        char *abs = path_abs(dir ? dir : ".", a->cwd);
-        session_list_t list = {0};
-        session_list(abs, &list);
-        const char *latest = NULL;
-        for (size_t i = 0; i < list.n && !latest; i++)
-            if (list.v[i].message_count > 0) latest = list.v[i].path;
-        char *cur_dir = path_dirname(a->session->file);
-        bool already = latest ? str_eq(latest, a->session->file) : str_eq(cur_dir, abs) && json_len(a->agent->messages) == 0;
-        free(cur_dir);
-        bool resumed = false;
-        if (!already) {
-            if (latest) {
-                rc = app_switch_session(a, latest, &err);
-                resumed = rc == 0;
+    } else { /* open_session (findRpcOpenSessionTarget / openRpcSession) */
+        if (!open_already) {
+            if (open_resume) {
+                rc = app_switch_session(a, open_resume, &err);
             } else {
-                free(r->open_dir);
-                r->open_dir = xstrdup(abs);
-                const char *saved = a->opts.session_dir;
-                a->opts.session_dir = r->open_dir;
-                rc = app_new_session(a);
-                a->opts.session_dir = saved;
+                if (open_dir) {
+                    free(r->open_dir);
+                    r->open_dir = xstrdup(open_dir);
+                }
+                rc = app_new_session_in(a, open_dir ? r->open_dir : NULL, new_id);
             }
-        } else resumed = latest != NULL;
+        }
         if (rc == 0 && model && model != a->model) app_use_model(a, model);
-        session_list_free(&list);
-        free(abs);
         json_set_bool(d, "cancelled", false);
-        json_set_bool(d, "resumed", rc == 0 && resumed);
+        json_set_bool(d, "resumed", rc == 0 && open_resume != NULL);
         json_set_str(d, "sessionId", session_id(a->session));
         if (a->session->file) json_set_str(d, "sessionFile", a->session->file);
     }
+    free(switch_path), free(open_resume), free(open_dir);
     if (rc != 0) {
         json_free(d);
         respond(r, id, type, false, NULL, err ? err : "session change failed");
@@ -3537,12 +3642,17 @@ static void handle(rpc_t *r, json_t *cmd) {
                 m = msg_user_typed(content_with_images(x, json_get_arr(cmd, "images")));
                 free(x);
             }
+            char *qtext = ai_message_text(m); /* the queued message's text: remove_queued_message names it */
             if (str_eq(behav, "followUp")) agent_follow_up(a->agent, m);
             else agent_steer(a->agent, m);
             pthread_mutex_lock(&r->mu);
             if (!r->waiting) r->waiting = json_arr();
-            json_push(r->waiting, id ? json_str(id) : json_null());
+            json_t *wt = json_obj();
+            json_set(wt, "id", id ? json_str(id) : json_null());
+            json_set_str(wt, "text", qtext ? qtext : "");
+            json_push(r->waiting, wt);
             pthread_mutex_unlock(&r->mu);
+            free(qtext);
             respond(r, id, type, true, NULL, NULL);
             return;
         }
@@ -4005,7 +4115,8 @@ static void handle(rpc_t *r, json_t *cmd) {
     } else if (!strcmp(type, "btw")) {
         /* Side questions (/btw): answers stream as btw_delta / btw_record frames */
         char *err = NULL;
-        json_t *rec = btw_ask(r, json_get_str(cmd, "question"), json_get_str(cmd, "recordId"), &err);
+        json_t *rec = btw_ask(r, json_get_str(cmd, "question"), json_get_str(cmd, "recordId"), json_get_bool(cmd, "inject", false) &&
+                              json_is_bool(json_get(cmd, "inject")), &err);
         if (!rec) respond(r, id, type, false, NULL, err ? err : "btw failed");
         else {
             json_t *d = json_obj();
@@ -4108,6 +4219,26 @@ static void handle(rpc_t *r, json_t *cmd) {
             }
         }
         respond(r, id, type, true, d, NULL);
+        /* the removed message was an RPC prompt's queued message: that prompt ends aborted, after this response */
+        if (done && !promote) {
+            json_t *owed = NULL;
+            pthread_mutex_lock(&r->mu);
+            for (size_t i = 0; r->waiting && i < json_len(r->waiting) && !owed; i++)
+                if (str_eq(json_get_str(json_at(r->waiting, i), "text"), msg)) owed = json_arr_remove(r->waiting, i);
+            bool running = r->running;
+            pthread_mutex_unlock(&r->mu);
+            if (owed) {
+                json_t *x = json_obj();
+                json_set_str(x, "type", "prompt_result");
+                if (json_get_str(owed, "id")) json_set_str(x, "id", json_get_str(owed, "id"));
+                json_set_bool(x, "agentInvoked", true);
+                json_set_str(x, "status", "aborted");
+                prompt_result_settled(r, x, !running);
+                emit(r, x);
+                json_free(x);
+                json_free(owed);
+            }
+        }
     } else if (!strcmp(type, "set_auto_compaction") || !strcmp(type, "set_auto_retry")) {
         settings_set_runtime(!strcmp(type, "set_auto_compaction") ? "compaction.enabled" : "retry.enabled",
                              json_bool(json_get_bool(cmd, "enabled", true)));
@@ -4485,7 +4616,7 @@ static void rpc_record(rpc_t *r, const sb_t *line) {
 int run_rpc_mode(app_t *a) {
     /* postmortem: a termination signal records each live session's exit and ends the process (no teardown runs) */
     postmortem_install(NULL, NULL, false);
-    g_out_failed = 0;
+    g_out_failed = g_out_closing = 0;
     rpc_t *r = rpc_attach(a, NULL, NULL);
     sb_t line = SB_INIT;
     char buf[65536];
@@ -4535,7 +4666,9 @@ int run_rpc_mode(app_t *a) {
         return 1; /* the caller frees the app (its MCP servers) and exits 1 */
     }
     if (line.len && !overflowed) rpc_record(r, &line); /* a last line without a newline */
-    /* stdin closed: pending dialogs fail, then an in-flight run finishes (scripted clients pipe commands then EOF) */
+    /* stdin closed: pending dialogs fail, then an in-flight run finishes (scripted clients pipe commands then EOF);
+     * its output reaches a reader that keeps draining, one that stopped fails delivery after the stall deadline */
+    g_out_closing = 1;
     rpc_close_input(r);
     pthread_mutex_lock(&r->mu);
     pthread_t th = r->th;
@@ -4547,5 +4680,5 @@ int run_rpc_mode(app_t *a) {
     pthread_mutex_unlock(&r->mu);
     rpc_detach(r);
     sb_free(&line);
-    return 0;
+    return g_out_failed ? 1 : 0;
 }

@@ -117,6 +117,13 @@ if not wait_out("second-out", 10, mark):
     fail("held turn resumed", out[-500:])
 pump(1.0)
 
+# /dirs shows its listing as a report (omp 81d21d0517); Esc takes it away
+mark = len(out)
+send("/dirs\r", 0.8)
+if not wait_out("Workspace Directories", 5, mark) or not wait_out("%s (working directory)" % work, 2, mark):
+    fail("dirs report", out[-500:])
+send("\x1b", 0.5)
+
 # /debug: selector, then View: system info (fourth row)
 mark = len(out)
 send("/debug\r", 0.8)

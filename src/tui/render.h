@@ -95,6 +95,9 @@ typedef struct {
     int offset_y;       /* rows from the anchored edge */
 } tui_overlay_opts_t;
 
+/* blockUnderlyingFocus for a shown overlay: a component under it that asks for the keys (an ask, an approval) gets
+ * them when the overlay closes, not while it hides that component */
+void tui_overlay_block_under(tui_t *t, tui_component_t *c);
 /* Show `c` over the viewport and give it focus; the previous focus is restored on hide.
  * The TUI does not take ownership. */
 void tui_overlay_show(tui_t *t, tui_component_t *c, const tui_overlay_opts_t *opts);

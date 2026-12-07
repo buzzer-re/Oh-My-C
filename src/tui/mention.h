@@ -132,6 +132,8 @@ typedef struct mention_snap {
     mention_view_t view;
     mention_query_t *q;
     bool pending; /* hasAsyncPending */
+    /* a slash command's model argument (asModelArgument): rows insert the bare selector, no scope bar */
+    bool bare;
 } mention_snap_t;
 
 void mention_snap_free(mention_snap_t *s);

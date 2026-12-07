@@ -1,9 +1,11 @@
 /* sessions.c - /resume session selector (port of omp overlays/session-selector.ts, styles/pickers/sessions.ts):
  * fullscreen "Resume Session (current folder)" panel with a search field, compact session rows (title, badges, age
- * and size trailing; a search passage under it; project headings in the all-projects scope), pinned
+ * and size trailing; a detail line under it: the session's folder across projects, then any search passage), pinned
  * sessions first (📌, <agent>/session-pins.json, Alt+K / Alt+Shift+K), Delete/Backspace-on-empty
  * deletes after a "Delete session?" confirmation, F2 renames in a "Rename Session" panel, Tab
- * toggles all projects, Enter resumes, Esc cancels. */
+ * toggles all projects, Enter resumes, Esc cancels. Outside a search, automatic forks (rewind, edit, retry) fold into
+ * one row per family; Alt+E unfolds the selected family into its conversation tree (omp dbafb047bc, 31c194f115). */
+#include "ui/convtree.h"
 #include "ui/overlays.h"
 #include "ui/ui.h"
 
@@ -22,12 +24,37 @@
 
 enum { ST_UNKNOWN, ST_COMPLETE, ST_INTERRUPTED, ST_ABORTED, ST_ERROR, ST_PENDING };
 
+/* per listed session, from its file's tail: lifecycle status, the newest reply's `provider/model`, and the last prompt
+ * with the text it got back (each owned, NULL unknown) */
+typedef struct {
+    int status;
+    char *model;
+    char *last_prompt, *last_reply;
+} smeta_t;
+
+/* a split row of an unfolded family's conversation tree, drawn above the leaf row it leads into */
+typedef struct {
+    ct_shape_t shape;
+    char *label, *detail;
+} fsplit_t;
+
+/* a leaf row of an unfolded family's conversation tree: its name, detail and the splits drawn above it */
+typedef struct {
+    char *name, *detail;
+    VEC(fsplit_t) splits;
+} fleaf_t;
+
+/* the conversation tree of an unfolded family, read from its members' files (`key`: their paths) */
+typedef struct {
+    char *root, *key;
+    ct_node_t *tree;
+} ftree_t;
+
 typedef struct {
     tui_component_t base;
     ui_t *u;
     session_list_t all;
-    int *status;  /* per `all` entry */
-    bool *forked; /* header parentSession */
+    smeta_t *meta; /* per `all` entry */
     VEC(size_t) vis;
     size_t sel;
     char *query;
@@ -42,11 +69,19 @@ typedef struct {
     strvec_t deleted;  /* paths deleted here: a listing scanned before the delete must not bring them back */
     json_t *renamed;   /* path -> title renamed here: a listing scanned before the rename must not revert them */
     long scroll_start; /* window start kept across renders (edge-triggered scrolling); -1 = seed centered */
-    char *scroll_key;  /* the list the kept window start belongs to (title, query, grouping) */
-    int first_group;   /* the heading kept in view above the window start */
+    char *scroll_key;  /* the list the kept window start belongs to (title, query) */
     strvec_t tokens;   /* the query's search tokens (lowercased, whitespace-split) */
-    char **headings;   /* per `vis` entry: the project heading drawn above it (all projects), NULL = none */
-    size_t nheadings;
+    /* automatic-fork families (foldSessionFamilies), for the unsearched list; arrays per `all` entry */
+    strvec_t open;         /* root paths of the families unfolded into their trees */
+    VEC(ftree_t) trees;    /* the unfolded families' conversation trees */
+    size_t fam_n;          /* entries the arrays below hold (0: the list is not folded) */
+    size_t *fam_root;      /* the family's root (NONE: in no family of two or more) */
+    size_t *fam_folded;    /* members a folded family's row stands for besides itself */
+    ct_shape_t *fam_shape; /* its place in an unfolded family's graph (cells NULL: none) */
+    fleaf_t **fam_leaf;    /* its row of an unfolded family's conversation tree (NULL: none) */
+    bool *fam_first;       /* the first row of an unfolded family, which carries the family's heading */
+    size_t *fam_count;     /* by root: the family's members */
+    size_t *fam_newest;    /* by root: its most recently modified member */
 } sess_view_t;
 
 static sess_view_t *g_sess_view; /* the open picker; a full scan finishing after it closed finds no view */
@@ -109,21 +144,13 @@ static int status_of_message(const json_t *m) {
     return ST_UNKNOWN;
 }
 
-static void scan_session(const char *path, int *status, bool *forked) {
-    *status = ST_UNKNOWN;
-    *forked = false;
+/* deriveSessionTail: the lifecycle status from the last message in the tail window, the `provider/model` of the
+ * newest assistant reply there (one without an identity leaves it unknown: nothing older stands in), and the last
+ * prompt with the text of its reply (one-line excerpts; a pending prompt has no reply) */
+static void scan_session(const char *path, smeta_t *m) {
+    memset(m, 0, sizeof *m);
     FILE *f = path ? fopen(path, "rb") : NULL;
     if (!f) return;
-    char head[8192];
-    size_t hn = fread(head, 1, sizeof head - 1, f);
-    head[hn] = 0;
-    strvec_t hl = str_split_lines(head, hn);
-    for (size_t i = 0; i < hl.n && i < 3; i++) {
-        json_t *e = json_parse_str(hl.v[i]);
-        if (str_eq(json_get_str(e, "type"), "session") && json_get_str(e, "parentSession")) *forked = true;
-        json_free(e);
-    }
-    strvec_free(&hl);
     const long TAIL = 256 * 1024;
     fseek(f, 0, SEEK_END);
     long size = ftell(f), off = size > TAIL ? size - TAIL : 0;
@@ -133,19 +160,54 @@ static void scan_session(const char *path, int *status, bool *forked) {
     buf[n] = 0;
     fclose(f);
     strvec_t lines = str_split_lines(buf, n);
+    bool status_found = false, model_found = false;
     for (size_t i = lines.n; i-- > 0;) {
-        if (lines.v[i][0] != '{') continue;
-        json_t *e = json_parse_str(lines.v[i]);
-        if (!e) continue;
-        if (str_eq(json_get_str(e, "type"), "message") && json_get(e, "message")) {
-            *status = status_of_message(json_get(e, "message"));
-            json_free(e);
-            break;
+        const char *l = lines.v[i];
+        if (l[0] != '{') continue;
+        /* past the newest reply only the last prompt (and a text reply, when the newest had none) is wanted */
+        if (model_found && !strstr(l, "\"role\":\"user\"") && (m->last_reply || !strstr(l, "\"role\":\"assistant\"")))
+            continue;
+        json_t *e = json_parse_str(l);
+        const json_t *msg = str_eq(json_get_str(e, "type"), "message") ? json_get_obj(e, "message") : NULL;
+        const char *role = json_get_str(msg, "role");
+        bool stop = false;
+        if (msg && !status_found) {
+            m->status = status_of_message(msg);
+            status_found = true;
+        }
+        if (msg && str_eq(role, "user")) {
+            if (!m->last_prompt) m->last_prompt = ct_excerpt(json_get(msg, "content"));
+            stop = m->last_prompt && model_found;
+        } else if (msg && str_eq(role, "assistant")) {
+            if (!m->last_prompt && !m->last_reply) m->last_reply = ct_excerpt(json_get(msg, "content"));
+            if (!model_found) {
+                model_found = true;
+                const char *prov = json_get_str(msg, "provider"), *model = json_get_str(msg, "model");
+                if (prov && *prov && model && *model) { /* controls and line breaks out of the label */
+                    char *pm = xasprintf("%s/%s", prov, model);
+                    json_t *label = json_str(pm);
+                    m->model = ct_excerpt(label);
+                    json_free(label);
+                    free(pm);
+                }
+                stop = m->last_prompt != NULL;
+            }
         }
         json_free(e);
+        if (stop) break;
     }
     strvec_free(&lines);
     free(buf);
+}
+
+static void meta_clear(smeta_t *m) {
+    free(m->model), free(m->last_prompt), free(m->last_reply);
+    memset(m, 0, sizeof *m);
+}
+
+static void meta_free(smeta_t *m, size_t n) {
+    for (size_t i = 0; m && i < n; i++) meta_clear(&m[i]);
+    free(m);
 }
 
 static char *S(tui_tc_t slot, const char *s) { return tui_fgs(NULL, slot, s); }
@@ -221,13 +283,6 @@ static char *format_bytes(int64_t n) {
     return xasprintf("%.1fGB", n / (1024.0 * 1024 * 1024));
 }
 
-static void headings_free(sess_view_t *v) {
-    for (size_t i = 0; i < v->nheadings; i++) free(v->headings[i]);
-    free(v->headings);
-    v->headings = NULL;
-    v->nheadings = 0;
-}
-
 static char *lower_dup(const char *t) {
     char *l = xstrdup(t ? t : "");
     for (char *p = l; *p; p++) *p = (char)tolower((unsigned char)*p);
@@ -246,13 +301,341 @@ static int cmp_recency(const void *a, const void *b) {
     return x < y ? 1 : x > y ? -1 : (*(const size_t *)a > *(const size_t *)b) - (*(const size_t *)a < *(const size_t *)b);
 }
 
+/* ---------- automatic-fork families (session-families.ts foldSessionFamilies) ---------- */
+
+#define FNONE ((size_t)-1)
+
+static void fleaf_free(fleaf_t *l) {
+    if (!l) return;
+    free(l->name), free(l->detail);
+    for (size_t i = 0; i < l->splits.n; i++) {
+        ct_shape_free(&l->splits.v[i].shape);
+        free(l->splits.v[i].label), free(l->splits.v[i].detail);
+    }
+    vec_free(&l->splits);
+    free(l);
+}
+
+static void fam_clear(sess_view_t *v) {
+    for (size_t i = 0; i < v->fam_n; i++) {
+        ct_shape_free(&v->fam_shape[i]);
+        fleaf_free(v->fam_leaf[i]);
+    }
+    free(v->fam_root), free(v->fam_folded), free(v->fam_shape), free(v->fam_leaf), free(v->fam_first);
+    free(v->fam_count), free(v->fam_newest);
+    v->fam_root = v->fam_folded = v->fam_count = v->fam_newest = NULL;
+    v->fam_shape = NULL;
+    v->fam_leaf = NULL;
+    v->fam_first = NULL;
+    v->fam_n = 0;
+}
+
+/* the session's family root, FNONE when the list is not folded or it is in no family */
+static size_t fam_root_of(const sess_view_t *v, size_t i) { return i < v->fam_n ? v->fam_root[i] : FNONE; }
+
+static size_t index_of(const hmap_t *m, const char *key) {
+    void *x = key ? hmap_get(m, key) : NULL;
+    return x ? (size_t)(uintptr_t)x - 1 : FNONE;
+}
+
+typedef struct {
+    sess_view_t *v;
+    hmap_t by_path, by_id;
+    VEC(size_t) * kids; /* per `all` entry: its forks, oldest first */
+    bool *placed;
+    VEC(size_t) rows;
+    const char *current;
+} fold_t;
+
+static size_t fold_kids(void *ud, size_t node, const size_t **kids) {
+    fold_t *f = ud;
+    *kids = f->kids[node].v;
+    return f->kids[node].n;
+}
+
+static const sess_view_t *g_fold_view;
+static int cmp_created(const void *a, const void *b) {
+    const session_info_t *x = &g_fold_view->all.v[*(const size_t *)a], *y = &g_fold_view->all.v[*(const size_t *)b];
+    int64_t cx = x->created_ms ? x->created_ms : x->mtime_ms, cy = y->created_ms ? y->created_ms : y->mtime_ms;
+    return cx < cy ? -1 : cx > cy;
+}
+
+/* the copies of a leaf rank the current session first, then the most recently modified */
+static int cmp_rank(const void *a, const void *b) {
+    const session_info_t *x = &g_fold_view->all.v[*(const size_t *)a], *y = &g_fold_view->all.v[*(const size_t *)b];
+    const char *cur = g_fold_view->u->app->session ? g_fold_view->u->app->session->file : NULL;
+    bool cx = cur && str_eq(x->path, cur), cy = cur && str_eq(y->path, cur);
+    if (cx != cy) return cx ? -1 : 1;
+    return x->mtime_ms > y->mtime_ms ? -1 : x->mtime_ms < y->mtime_ms;
+}
+
+static void fam_place_sessions(fold_t *f, size_t root) {
+    sess_view_t *v = f->v;
+    size_t n = v->all.n;
+    ct_shape_t *shapes = xcalloc(n, sizeof *shapes);
+    ct_order_t order = {0};
+    ct_layout(n, root, fold_kids, f, &order, shapes);
+    for (size_t o = 0; o < order.n; o++) {
+        size_t s = order.v[o];
+        if (f->placed[s]) continue;
+        f->placed[s] = true;
+        vec_push(&f->rows, s);
+        v->fam_shape[s] = shapes[s];
+        memset(&shapes[s], 0, sizeof shapes[s]);
+    }
+    for (size_t i = 0; i < n; i++) ct_shape_free(&shapes[i]);
+    free(shapes);
+    vec_free(&order);
+}
+
+static void collect_keys(const ct_node_t *n, strvec_t *out) {
+    if (!n->split)
+        for (size_t i = 0; i < n->keys.n; i++) strvec_push(out, n->keys.v[i]);
+    for (size_t i = 0; i < n->kids.n; i++) collect_keys(n->kids.v[i], out);
+}
+
+/* placeTree: the family's rows from its conversation tree, each leaf the newest of the sessions ending there (the
+ * current one standing for its copies, a pinned copy keeping a row of its own); false when the tree misses a member */
+static bool fam_place_tree(fold_t *f, const ct_node_t *tree, const size_t *family, size_t nfam) {
+    sess_view_t *v = f->v;
+    strvec_t covered = {0};
+    collect_keys(tree, &covered);
+    bool all = true;
+    for (size_t i = 0; i < nfam && all; i++) all = strvec_contains(&covered, v->all.v[family[i]].path);
+    strvec_free(&covered);
+    if (!all) return false;
+    ct_rows_t rows = {0};
+    ct_rows(tree, false, &rows);
+    fleaf_t pending = {0};
+    for (size_t r = 0; r < rows.n; r++) {
+        ct_row_t *row = &rows.v[r];
+        if (row->split) {
+            fsplit_t sp = {row->shape, row->label, row->detail};
+            memset(&row->shape, 0, sizeof row->shape);
+            row->label = row->detail = NULL;
+            vec_push(&pending.splits, sp);
+            continue;
+        }
+        VEC(size_t) present = {0};
+        for (size_t k = 0; k < row->keys.n; k++) {
+            size_t s = index_of(&f->by_path, row->keys.v[k]);
+            if (s != FNONE && !f->placed[s]) vec_push(&present, s);
+        }
+        g_fold_view = v;
+        if (present.n) xqsort(present.v, present.n, sizeof *present.v, cmp_rank);
+        size_t shown = FNONE;
+        for (size_t k = 0; k < present.n && shown == FNONE; k++)
+            if (!is_pinned(v, v->all.v[present.v[k]].id)) shown = present.v[k];
+        if (shown == FNONE && present.n) shown = present.v[0];
+        if (shown == FNONE) { /* its splits lead into the next leaf shown */
+            vec_free(&present);
+            continue;
+        }
+        size_t copies = 0;
+        for (size_t k = 0; k < present.n; k++) {
+            f->placed[present.v[k]] = true;
+            copies += present.v[k] == shown || !is_pinned(v, v->all.v[present.v[k]].id);
+        }
+        const ct_node_t *self = row->node;
+        const ct_node_t *const *sibs = row->parent ? (const ct_node_t *const *)row->parent->kids.v : &self;
+        size_t nsib = row->parent ? row->parent->kids.n : 1;
+        fleaf_t *leaf = xcalloc(1, sizeof *leaf);
+        ct_leaf_text(row->node, sibs, nsib, copies, &leaf->name, &leaf->detail);
+        leaf->splits = pending.splits;
+        memset(&pending, 0, sizeof pending);
+        vec_push(&f->rows, shown);
+        ct_shape_copy(&v->fam_shape[shown], &row->shape);
+        v->fam_leaf[shown] = leaf;
+        for (size_t k = 0; k < present.n; k++) { /* pinned copies keep rows of their own, on the same node */
+            size_t s = present.v[k];
+            if (s == shown || !is_pinned(v, v->all.v[s].id)) continue;
+            fleaf_t *pl = xcalloc(1, sizeof *pl);
+            ct_leaf_text(row->node, sibs, nsib, 1, &pl->name, &pl->detail);
+            vec_push(&f->rows, s);
+            ct_shape_copy(&v->fam_shape[s], &row->shape);
+            v->fam_leaf[s] = pl;
+        }
+        vec_free(&present);
+    }
+    for (size_t i = 0; i < pending.splits.n; i++) {
+        ct_shape_free(&pending.splits.v[i].shape);
+        free(pending.splits.v[i].label), free(pending.splits.v[i].detail);
+    }
+    vec_free(&pending.splits);
+    ct_rows_free(&rows);
+    return true;
+}
+
+/* readFamilyTree: the family's conversation tree from each member's current path, keyed by its file (root first, then
+ * oldest first), read again only when its members change; NULL when none can be read */
+static const ct_node_t *fam_tree(sess_view_t *v, size_t root, const size_t *family, size_t nfam) {
+    size_t *order = xmalloc((nfam ? nfam : 1) * sizeof *order);
+    size_t k = 0;
+    order[k++] = root;
+    for (size_t i = 0; i < nfam; i++)
+        if (family[i] != root) order[k++] = family[i];
+    g_fold_view = v;
+    if (k > 2) xqsort(order + 1, k - 1, sizeof *order, cmp_created);
+    sb_t key = SB_INIT;
+    for (size_t i = 0; i < k; i++) sb_appendf(&key, "%s\x1f", v->all.v[order[i]].path);
+    const char *rp = v->all.v[root].path;
+    ftree_t *t = NULL;
+    for (size_t i = 0; i < v->trees.n && !t; i++)
+        if (str_eq(v->trees.v[i].root, rp)) t = &v->trees.v[i];
+    if (t && str_eq(t->key, sb_cstr(&key))) {
+        sb_free(&key);
+        free(order);
+        return t->tree;
+    }
+    ct_paths_t paths = {0};
+    for (size_t i = 0; i < k; i++) { /* a session that cannot be read is left out */
+        char *err = NULL;
+        session_t *s = session_open(v->all.v[order[i]].path, &err);
+        free(err);
+        if (!s) continue;
+        json_t *path = session_path_to(s, s->leaf_id);
+        ct_path_push(&paths, v->all.v[order[i]].path, path);
+        json_free(path);
+        session_free(s);
+    }
+    if (!t) {
+        ftree_t nt = {xstrdup(rp), NULL, NULL};
+        vec_push(&v->trees, nt);
+        t = &v->trees.v[v->trees.n - 1];
+    }
+    free(t->key);
+    ct_node_free(t->tree);
+    t->key = sb_detach(&key);
+    t->tree = ct_build(&paths);
+    ct_paths_free(&paths);
+    free(order);
+    return t->tree;
+}
+
+/* whether a fork that recorded no trigger folds into its parent: it still goes by its parent's name (title, else first
+ * prompt), so it reads as the same conversation, whichever way it was made; one renamed since stands on its own */
+static bool looks_automatic(const session_info_t *s, const session_info_t *p) {
+    const char *a = s->title ? s->title : s->first_message, *b = p->title ? p->title : p->first_message;
+    return a && b ? !strcmp(a, b) : a == b;
+}
+
+/* foldSessionFamilies over v->vis (recency order, pinned first): automatic forks (rewind, edit, retry, and unrecorded
+ * ones that look automatic) join their parents' families. A folded family shows one row in its newest member's place
+ * (the current session when it is a member); an unfolded one (its root in v->open) its conversation tree there, or,
+ * until that covers every member, its fork tree, root first, each session's forks oldest first. Pinned sessions never
+ * fold away. v->vis becomes the rows. */
+static void fam_fold(sess_view_t *v) {
+    fam_clear(v);
+    size_t n = v->all.n;
+    v->fam_n = n;
+    v->fam_root = xmalloc((n ? n : 1) * sizeof *v->fam_root);
+    v->fam_folded = xcalloc(n ? n : 1, sizeof *v->fam_folded);
+    v->fam_shape = xcalloc(n ? n : 1, sizeof *v->fam_shape);
+    v->fam_leaf = xcalloc(n ? n : 1, sizeof *v->fam_leaf);
+    v->fam_first = xcalloc(n ? n : 1, sizeof *v->fam_first);
+    v->fam_count = xcalloc(n ? n : 1, sizeof *v->fam_count);
+    v->fam_newest = xmalloc((n ? n : 1) * sizeof *v->fam_newest);
+    fold_t f = {v, {0}, {0}, xcalloc(n ? n : 1, sizeof *f.kids), xcalloc(n ? n : 1, sizeof *f.placed), {0},
+                v->u->app->session ? v->u->app->session->file : NULL};
+    hmap_init(&f.by_path);
+    hmap_init(&f.by_id);
+    size_t *parent = xmalloc((n ? n : 1) * sizeof *parent);
+    for (size_t i = 0; i < n; i++) {
+        v->fam_root[i] = v->fam_newest[i] = parent[i] = FNONE;
+        if (v->all.v[i].path) hmap_put(&f.by_path, v->all.v[i].path, (void *)(uintptr_t)(i + 1));
+        if (v->all.v[i].id) hmap_put(&f.by_id, v->all.v[i].id, (void *)(uintptr_t)(i + 1));
+    }
+    /* nest under the session it branches off in the conversation, else (unrecorded, or not listed) the one it was
+     * made from */
+    for (size_t k = 0; k < v->vis.n; k++) {
+        size_t s = v->vis.v[k];
+        const session_info_t *e = &v->all.v[s];
+        if (!e->parent || (e->fork_trigger && !session_fork_trigger_automatic(e->fork_trigger))) continue;
+        size_t p = index_of(&f.by_id, e->branch_of);
+        if (p == FNONE) p = index_of(&f.by_path, e->parent);
+        if (p == FNONE) p = index_of(&f.by_id, e->parent);
+        if (p == FNONE || p == s || (!e->fork_trigger && !looks_automatic(e, &v->all.v[p]))) continue;
+        parent[s] = p;
+        vec_push(&f.kids[p], s);
+    }
+    VEC(size_t) *members = xcalloc(n ? n : 1, sizeof *members);
+    for (size_t k = 0; k < v->vis.n; k++) {
+        size_t s = v->vis.v[k];
+        if (parent[s] == FNONE && !f.kids[s].n) continue;
+        size_t root = s;
+        for (size_t up = parent[root], guard = 0; up != FNONE && up != s && guard <= n; up = parent[root], guard++)
+            root = up;
+        v->fam_root[s] = root;
+        vec_push(&members[root], s);
+        v->fam_count[root]++;
+        size_t nw = v->fam_newest[root];
+        if (nw == FNONE || v->all.v[s].mtime_ms > v->all.v[nw].mtime_ms) v->fam_newest[root] = s;
+    }
+    g_fold_view = v;
+    for (size_t i = 0; i < n; i++)
+        if (f.kids[i].n > 1) xqsort(f.kids[i].v, f.kids[i].n, sizeof *f.kids[i].v, cmp_created);
+    for (size_t k = 0; k < v->vis.n; k++) {
+        size_t s = v->vis.v[k];
+        if (f.placed[s]) continue;
+        size_t root = v->fam_root[s];
+        if (root == FNONE) {
+            vec_push(&f.rows, s);
+            continue;
+        }
+        const size_t *fam = members[root].v;
+        size_t nfam = members[root].n;
+        bool pinned = is_pinned(v, v->all.v[s].id);
+        if (strvec_contains(&v->open, v->all.v[root].path)) {
+            /* an unfolded family opens whole where its first unpinned member stands, its pinned members in it */
+            bool all_pinned = true;
+            for (size_t i = 0; i < nfam && all_pinned; i++) all_pinned = is_pinned(v, v->all.v[fam[i]].id);
+            if (pinned && !all_pinned) continue;
+            const ct_node_t *tree = fam_tree(v, root, fam, nfam);
+            if (!tree || !fam_place_tree(&f, tree, fam, nfam)) fam_place_sessions(&f, root);
+            continue;
+        }
+        if (pinned) {
+            f.placed[s] = true;
+            vec_push(&f.rows, s);
+            continue;
+        }
+        /* recency order: the first unpinned member seen is the newest */
+        size_t shown = s, hidden = 0;
+        for (size_t i = 0; i < nfam; i++)
+            if (f.current && str_eq(v->all.v[fam[i]].path, f.current) && !is_pinned(v, v->all.v[fam[i]].id)) shown = fam[i];
+        for (size_t i = 0; i < nfam; i++) {
+            if (fam[i] == shown || is_pinned(v, v->all.v[fam[i]].id)) continue;
+            f.placed[fam[i]] = true;
+            hidden++;
+        }
+        f.placed[shown] = true;
+        vec_push(&f.rows, shown);
+        v->fam_folded[shown] = hidden;
+    }
+    /* the first row of each unfolded family carries the family's heading */
+    size_t previous = FNONE;
+    for (size_t k = 0; k < f.rows.n; k++) {
+        size_t s = f.rows.v[k], root = v->fam_shape[s].cells ? v->fam_root[s] : FNONE;
+        if (root != FNONE && root != previous) v->fam_first[s] = true;
+        previous = root;
+    }
+    v->vis.n = 0;
+    for (size_t k = 0; k < f.rows.n; k++) vec_push(&v->vis, f.rows.v[k]);
+    for (size_t i = 0; i < n; i++) {
+        vec_free(&f.kids[i]);
+        vec_free(&members[i]);
+    }
+    free(f.kids), free(f.placed), free(members), free(parent);
+    vec_free(&f.rows);
+    hmap_free(&f.by_path, NULL);
+    hmap_free(&f.by_id, NULL);
+}
+
 /* SessionSearch (omp 96c2c95b6c): literal token matches over the session's text in three recency tiers (exact title,
- * title, other text), then fuzzy matches of the rest; pinned sessions first; in the all-projects scope the list
- * nests under project headings, ordered by each project's first hit (projectSections). omc's rows carry no full
- * message text or prompt-history excerpts, so the text is the id, title, cwd, first message and path. */
+ * title, other text), then fuzzy matches of the rest; pinned sessions first. omc's rows carry no full message text or
+ * prompt-history excerpts, so the text is the id, title, cwd, first message and path. */
 static void sess_refilter(sess_view_t *v) {
     v->vis.n = 0;
-    headings_free(v);
     strvec_free(&v->tokens);
     char *lq = lower_dup(v->query);
     for (char *w = strtok(lq, " \t\r\n"); w; w = strtok(NULL, " \t\r\n")) strvec_push(&v->tokens, w);
@@ -266,8 +649,9 @@ static void sess_refilter(sess_view_t *v) {
         VEC(size_t) exact = {0}, titles = {0}, literal = {0}, misses = {0};
         for (size_t i = 0; i < n; i++) {
             const session_info_t *e = &v->all.v[i];
-            char *t = xasprintf("%s %s %s %s %s", e->id ? e->id : "", e->title ? e->title : "", e->cwd ? e->cwd : "",
-                                e->first_message ? e->first_message : "", e->path ? e->path : "");
+            char *t = xasprintf("%s %s %s %s %s %s", e->id ? e->id : "", e->title ? e->title : "", e->cwd ? e->cwd : "",
+                                e->first_message ? e->first_message : "", v->meta[i].model ? v->meta[i].model : "",
+                                e->path ? e->path : "");
             char *lt = lower_dup(t);
             free(t);
             bool lit = has_all_tokens(lt, &v->tokens);
@@ -324,54 +708,27 @@ static void sess_refilter(sess_view_t *v) {
         for (size_t i = 0; i < ranked.n; i++)
             if (is_pinned(v, v->all.v[ranked.v[i]].id) == (pass == 0)) vec_push(&v->vis, ranked.v[i]);
     vec_free(&ranked);
-    if (v->all_projects && v->vis.n) { /* projectSections: projects in order of their first hit */
-        size_t vn = v->vis.n;
-        size_t *order = xmalloc(vn * sizeof *order);
-        bool *used = xcalloc(vn, sizeof *used);
-        v->headings = xcalloc(vn, sizeof *v->headings);
-        v->nheadings = vn;
-        size_t k = 0;
-        for (size_t i = 0; i < vn; i++) {
-            if (used[i]) continue;
-            const session_info_t *e = &v->all.v[v->vis.v[i]];
-            char *folder = e->cwd && *e->cwd ? xstrdup(e->cwd) : path_dirname(e->path ? e->path : "");
-            v->headings[k] = path_display(folder, NULL);
-            for (size_t j = i; j < vn; j++) {
-                if (used[j]) continue;
-                const session_info_t *f = &v->all.v[v->vis.v[j]];
-                char *fo = f->cwd && *f->cwd ? xstrdup(f->cwd) : path_dirname(f->path ? f->path : "");
-                if (!strcmp(fo, folder)) {
-                    used[j] = true;
-                    order[k++] = v->vis.v[j];
-                }
-                free(fo);
-            }
-            free(folder);
-        }
-        memcpy(v->vis.v, order, vn * sizeof *order);
-        free(order), free(used);
-    }
+    /* the unsearched list folds its automatic-fork families; a search lists every session on its own */
+    if (v->tokens.n) fam_clear(v);
+    else fam_fold(v);
     v->sel = 0;
 }
 
-/* takes `list` and the per-row arrays as the view's rows */
-static void sess_set_rows(sess_view_t *v, session_list_t list, int *status, bool *forked) {
+/* takes `list` and its per-row meta as the view's rows */
+static void sess_set_rows(sess_view_t *v, session_list_t list, smeta_t *meta) {
+    meta_free(v->meta, v->all.n);
     session_list_free(&v->all);
     v->all = list;
-    free(v->status);
-    free(v->forked);
-    v->status = status;
-    v->forked = forked;
+    v->meta = meta;
 }
 
 /* the full listing: prompts, status and untitled sessions (runs off the UI thread once rows are up) */
-static void sess_scan(bool all_projects, const char *dir, session_list_t *list, int **status, bool **forked) {
+static void sess_scan(bool all_projects, const char *dir, session_list_t *list, smeta_t **meta) {
     memset(list, 0, sizeof *list);
     if (all_projects) session_list_all(list);
     else session_list(dir, list);
-    *status = xcalloc(list->n + 1, sizeof **status);
-    *forked = xcalloc(list->n + 1, sizeof **forked);
-    for (size_t i = 0; i < list->n; i++) scan_session(list->v[i].path, &(*status)[i], &(*forked)[i]);
+    *meta = xcalloc(list->n + 1, sizeof **meta);
+    for (size_t i = 0; i < list->n; i++) scan_session(list->v[i].path, &(*meta)[i]);
 }
 
 typedef struct {
@@ -380,14 +737,12 @@ typedef struct {
     bool all_projects;
     char *dir;
     session_list_t list;
-    int *status;
-    bool *forked;
+    smeta_t *meta;
 } sess_job_t;
 
 static void sess_job_free(sess_job_t *j) {
+    meta_free(j->meta, j->list.n);
     session_list_free(&j->list);
-    free(j->status);
-    free(j->forked);
     free(j->dir);
     free(j);
 }
@@ -410,18 +765,23 @@ static void sess_complete(void *p) {
             free(j->list.v[i].title);
             j->list.v[i].title = xstrdup(title);
         }
-        j->status[w] = j->status[i];
-        j->forked[w] = j->forked[i];
+        if (w != i) {
+            meta_clear(&j->meta[w]); /* a dropped row's */
+            j->meta[w] = j->meta[i];
+            memset(&j->meta[i], 0, sizeof j->meta[i]);
+        }
         session_info_t tmp = j->list.v[w];
         j->list.v[w] = j->list.v[i];
         j->list.v[i] = tmp;
         w++;
     }
+    for (size_t i = w; i < j->list.n; i++) {
+        meta_clear(&j->meta[i]);
+    }
     while (j->list.n > w) session_list_remove(&j->list, j->list.n - 1);
-    sess_set_rows(v, j->list, j->status, j->forked);
+    sess_set_rows(v, j->list, j->meta);
     memset(&j->list, 0, sizeof j->list);
-    j->status = NULL;
-    j->forked = NULL;
+    j->meta = NULL;
     sess_job_free(j);
     sess_refilter(v);
     for (size_t i = 0; selected && i < v->vis.n; i++) {
@@ -436,7 +796,7 @@ static void sess_complete(void *p) {
 
 static void *sess_scan_main(void *p) {
     sess_job_t *j = p;
-    sess_scan(j->all_projects, j->dir, &j->list, &j->status, &j->forked);
+    sess_scan(j->all_projects, j->dir, &j->list, &j->meta);
     tui_post(j->u->tui, sess_complete, j);
     return NULL;
 }
@@ -447,7 +807,6 @@ static void *sess_scan_main(void *p) {
 static void sess_load(sess_view_t *v) {
     char *dir = v->all_projects ? NULL : session_dir_for_cwd(v->u->app->cwd);
     v->scroll_start = -1;
-    v->first_group = -1;
     v->gen = ++g_sess_gen;
     session_list_t titled;
     memset(&titled, 0, sizeof titled);
@@ -466,14 +825,13 @@ static void sess_load(sess_view_t *v) {
         else sess_job_free(j);
     }
     if (started) {
-        sess_set_rows(v, titled, xcalloc(titled.n + 1, sizeof *v->status), xcalloc(titled.n + 1, sizeof *v->forked));
+        sess_set_rows(v, titled, xcalloc(titled.n + 1, sizeof *v->meta));
     } else {
         session_list_free(&titled);
         session_list_t list;
-        int *status;
-        bool *forked;
-        sess_scan(v->all_projects, dir, &list, &status, &forked);
-        sess_set_rows(v, list, status, forked);
+        smeta_t *meta;
+        sess_scan(v->all_projects, dir, &list, &meta);
+        sess_set_rows(v, list, meta);
     }
     free(dir);
     sess_refilter(v);
@@ -629,26 +987,109 @@ static char *passage_for(const sess_view_t *v, const session_info_t *s, const ch
 typedef struct {
     char *label, *detail;
     ranges_t title_hits, detail_hits;
+    char *heading, *heading_detail; /* an unfolded family's first row: the family's row as it reads folded */
+    const fleaf_t *leaf;            /* its conversation-tree row (borrowed): the splits drawn above it */
+    const ct_shape_t *shape;        /* its place in the family's graph (borrowed), NULL none */
 } srow_t;
 
 static void srow_free(srow_t *r) {
-    free(r->label), free(r->detail);
+    free(r->label), free(r->detail), free(r->heading), free(r->heading_detail);
     vec_free(&r->title_hits);
     vec_free(&r->detail_hits);
 }
 
-static void srow_make(const sess_view_t *v, size_t i, srow_t *r) {
-    memset(r, 0, sizeof *r);
-    const session_info_t *s = &v->all.v[v->vis.v[i]];
-    r->label = session_label(s);
-    token_hits(r->label, &v->tokens, &r->title_hits);
-    r->detail = passage_for(v, s, r->label, &r->detail_hits);
+/* familyPassage: a folded family's detail, how many branches it holds and when its newest moved */
+static char *family_passage(const sess_view_t *v, size_t s, size_t hidden) {
+    size_t root = fam_root_of(v, s), newest = root == FNONE || v->fam_newest[root] == FNONE ? s : v->fam_newest[root];
+    char age[16];
+    ui_picker_age(v->all.v[newest].mtime_ms, age, sizeof age);
+    if (!strcmp(age, "now")) return xasprintf("%zu branches \xc2\xb7 latest just now", hidden + 1);
+    return xasprintf("%zu branches \xc2\xb7 latest %s ago", hidden + 1, age);
 }
 
-static const char *heading_at(const sess_view_t *v, size_t i) { return i < v->nheadings ? v->headings[i] : NULL; }
+/* exchangePassage: a fork's or family member's last prompt and the start of its reply, the detail line outside a
+ * search (its title repeats its parent's; sibling branches differ there). A retry asks its parent's last prompt
+ * again, so only its reply tells them apart: it leads alone. */
+static char *exchange_passage(const sess_view_t *v, size_t s) {
+    const smeta_t *m = &v->meta[s];
+    const session_info_t *e = &v->all.v[s];
+    if (!m->last_prompt || (!e->parent && fam_root_of(v, s) == FNONE)) return NULL;
+    const char *parent_prompt = NULL;
+    for (size_t i = 0; e->parent && i < v->all.n && !parent_prompt; i++)
+        if (str_eq(v->all.v[i].path, e->parent) || str_eq(v->all.v[i].id, e->parent)) parent_prompt = v->meta[i].last_prompt;
+    if (m->last_reply && str_eq(parent_prompt, m->last_prompt)) return xasprintf("\xe2\x86\x92 %s", m->last_reply);
+    if (!m->last_reply) return xstrdup(m->last_prompt);
+    return xasprintf("%s \xe2\x86\x92 %s", m->last_prompt, m->last_reply);
+}
 
-/* listRows of styles/pickers/sessions.ts (omp 96c2c95b6c): compact titles with a trailing age and size, an optional
- * search passage, and in the all-projects scope the rows nest under their folder headings */
+/* describe: across projects the detail names the session's folder (its recorded cwd, else the folder holding a legacy
+ * transcript), then ` · ` and the passage (the search's, else a tree leaf's detail, a folded family's branches, a
+ * fork's last exchange), its hits moved along. An unfolded family's member goes by its branch in the family's
+ * conversation tree, its first row carrying the family's heading. */
+static void srow_make(const sess_view_t *v, size_t i, srow_t *r) {
+    memset(r, 0, sizeof *r);
+    size_t si = v->vis.v[i];
+    const session_info_t *s = &v->all.v[si];
+    r->leaf = si < v->fam_n ? v->fam_leaf[si] : NULL;
+    r->shape = si < v->fam_n && v->fam_shape[si].cells ? &v->fam_shape[si] : NULL;
+    r->label = r->leaf ? tui_replace_tabs(r->leaf->name) : session_label(s);
+    token_hits(r->label, &v->tokens, &r->title_hits);
+    r->detail = passage_for(v, s, r->label, &r->detail_hits);
+    size_t hidden = si < v->fam_n ? v->fam_folded[si] : 0;
+    if (!r->detail) {
+        if (r->leaf) r->detail = r->leaf->detail ? xstrdup(r->leaf->detail) : NULL;
+        else if (hidden) r->detail = family_passage(v, si, hidden);
+        else r->detail = exchange_passage(v, si);
+    }
+    if (si < v->fam_n && v->fam_first[si]) {
+        size_t root = v->fam_root[si];
+        char *l = session_label(&v->all.v[root]);
+        r->heading = tui_replace_tabs(l);
+        free(l);
+        r->heading_detail = family_passage(v, si, v->fam_count[root] - 1);
+    }
+    if (!v->all_projects) return;
+    char *raw = s->cwd && *s->cwd ? xstrdup(s->cwd) : path_dirname(s->path ? s->path : ""), *folder = path_display(raw, NULL);
+    free(raw);
+    if (r->detail) {
+        char *d = xasprintf("%s \xc2\xb7 %s", folder, r->detail);
+        int shift = (int)strlen(d) - (int)strlen(r->detail);
+        for (size_t k = 0; k < r->detail_hits.n; k++) r->detail_hits.v[k] += shift;
+        free(r->detail);
+        free(folder);
+        r->detail = d;
+    } else r->detail = folder;
+}
+
+/* the line counts of what is drawn above a row, top to bottom: its family heading, then each split it leads out of */
+static size_t context_groups(const srow_t *r, bool details, int *groups) {
+    size_t n = 0;
+    if (r->heading) groups[n++] = 1 + details;
+    for (size_t k = 0; r->leaf && k < r->leaf->splits.n; k++) groups[n++] = 1 + (details && r->leaf->splits.v[k].detail);
+    return n;
+}
+
+/* keptGroups: how many groups stay above the selected row when only `room` lines are left, whole groups dropped from
+ * the top */
+static size_t kept_groups(const int *groups, size_t n, int room) {
+    int lines = 0;
+    for (size_t k = 0; k < n; k++) lines += groups[k];
+    size_t drop = 0;
+    while (lines > room && drop < n) lines -= groups[drop++];
+    return n - drop;
+}
+
+/* a row's height: its own lines and the context drawn above it (for the selection, what fits beside it) */
+static int row_height(const srow_t *r, bool details, bool selected, int budget) {
+    int own = 1 + (details && r->detail), *groups = xmalloc((2 + (r->leaf ? r->leaf->splits.n : 0)) * sizeof *groups);
+    size_t n = context_groups(r, details, groups), from = selected ? n - kept_groups(groups, n, budget - own) : 0;
+    for (size_t k = from; k < n; k++) own += groups[k];
+    free(groups);
+    return own;
+}
+
+/* listRows of styles/pickers/sessions.ts (omp 96c2c95b6c): compact titles with a trailing age and size, and a detail
+ * line (the folder across projects, the search passage) */
 static void sess_list_lines(sess_view_t *v, int width, int budget, strvec_t *out) {
     /* after a delete omp's search Input loses the terminal cursor and paints its own cell */
     char *in = v->fake_cursor ? xasprintf("> %s\x1b[7m \x1b[27m", v->query ? v->query : "")
@@ -672,67 +1113,91 @@ static void sess_list_lines(sess_view_t *v, int width, int budget, strvec_t *out
     }
     size_t n = v->vis.n;
     budget = MAX(1, budget);
-    bool groups = v->all_projects && budget >= 2;
-    bool details = budget >= (groups ? 3 : 2);
+    bool details = budget >= 2;
     srow_t *rows_cache = xcalloc(n, sizeof *rows_cache);
     bool *made = xcalloc(n, sizeof *made);
 #define AT(i) (made[i] ? &rows_cache[i] : (srow_make(v, (i), &rows_cache[i]), made[i] = true, &rows_cache[i]))
-#define HEIGHT(i) (1 + (details && AT(i)->detail ? 1 : 0) + (groups && heading_at(v, (i)) ? 1 : 0))
-#define STICKY(i) (groups && !heading_at(v, (i)) ? 1 : 0)
+#define HEIGHT(i) row_height(AT(i), details, (i) == v->sel, budget)
     /* sessionWindow: whole sessions around the selection; a fresh list centres it, later the window moves only as far
      * as the selection needs */
-    char *key = xasprintf("%d\x1f%s\x1f%d", v->all_projects, v->query ? v->query : "", groups);
+    char *key = xasprintf("%d\x1f%s", v->all_projects, v->query ? v->query : "");
     bool keep = v->scroll_key && !strcmp(v->scroll_key, key) && v->scroll_start >= 0;
     size_t sel = v->sel, start = sel, end = sel + 1;
     int used = HEIGHT(sel);
     size_t stop = keep ? MIN((size_t)v->scroll_start, sel) : 0;
-    int limit = keep ? budget : (budget + used + STICKY(start)) / 2;
-    while (start > stop && used + HEIGHT(start - 1) + STICKY(start - 1) <= limit) used += HEIGHT(start - 1), start--;
-    while (end < n && used + HEIGHT(end) + STICKY(start) <= budget) used += HEIGHT(end), end++;
-    while (start > 0 && used + HEIGHT(start - 1) + STICKY(start - 1) <= budget) used += HEIGHT(start - 1), start--;
-    /* keep the project name in view when its first sessions scroll off */
-    size_t first_group = start;
-    if (groups)
-        while (first_group > 0 && !heading_at(v, first_group)) {
-            if (keep && v->first_group >= 0 && first_group >= (size_t)v->first_group && first_group <= (size_t)v->scroll_start) {
-                first_group = (size_t)v->first_group;
-                break;
-            }
-            first_group--;
-        }
+    int limit = keep ? budget : (budget + used) / 2;
+    while (start > stop && used + HEIGHT(start - 1) <= limit) used += HEIGHT(start - 1), start--;
+    while (end < n && used + HEIGHT(end) <= budget) used += HEIGHT(end), end++;
+    while (start > 0 && used + HEIGHT(start - 1) <= budget) used += HEIGHT(start - 1), start--;
     v->scroll_start = (long)start;
-    v->first_group = (int)first_group;
     free(v->scroll_key);
     v->scroll_key = key;
     bool overflow = start > 0 || end < n;
     int rw = MAX(0, width - (overflow ? 1 : 0));
-    const char *indent = groups ? "  " : "";
-    int gutter = (int)strlen(indent) + 2;
+    int gutter = 2;
     const char *cur_path = v->u->app->session ? v->u->app->session->file : NULL;
     strvec_t rows = {0};
     for (size_t i = start; i < end; i++) {
-        const char *group = groups ? heading_at(v, i == start ? first_group : i) : NULL;
-        if (group) {
-            char *g = tui_truncate_to_width(group, rw, "\xe2\x80\xa6"), *gm = S(TUI_TC_MUTED, g), *gb = tui_bold(gm);
-            strvec_push_own(&rows, gb);
-            free(g), free(gm);
-        }
         const session_info_t *s = &v->all.v[v->vis.v[i]];
         srow_t *r = AT(i);
+        /* the family heading and the splits the row leads out of, drawn above it, one group each */
+        int groups[64];
+        size_t ng = 0;
+        strvec_t context = {0};
+        if (r->heading) {
+            char *t = tui_truncate_to_width(r->heading, rw - gutter, "\xe2\x80\xa6"), *b = tui_bold(t);
+            strvec_push_own(&context, xasprintf("  %s", b));
+            free(t), free(b);
+            if (details) {
+                char *d = tui_truncate_to_width(r->heading_detail, rw - gutter, "\xe2\x80\xa6"), *dd = S(TUI_TC_DIM, d);
+                strvec_push_own(&context, xasprintf("  %s", dd));
+                free(d), free(dd);
+            }
+            groups[ng++] = (int)context.n;
+        }
+        for (size_t k = 0; r->leaf && k < r->leaf->splits.n && ng < ARRAY_LEN(groups); k++) {
+            const fsplit_t *sp = &r->leaf->splits.v[k];
+            size_t before = context.n;
+            char *guide = ct_graph_row(sp->shape.cells, sp->shape.ncells, false, true);
+            char *lab = tui_truncate_to_width(sp->label, rw - 4 - tui_visible_width(guide), "\xe2\x80\xa6");
+            strvec_push_own(&context, xasprintf("    %s%s", guide, lab));
+            free(guide), free(lab);
+            if (details && sp->detail) {
+                char *below = ct_lane_guide(&sp->shape);
+                char *d = tui_truncate_to_width(sp->detail, rw - 4 - tui_visible_width(below), "\xe2\x80\xa6"), *dd = S(TUI_TC_DIM, d);
+                strvec_push_own(&context, xasprintf("    %s%s", below, dd));
+                free(below), free(d), free(dd);
+            }
+            groups[ng++] = (int)(context.n - before);
+        }
+        int own = 1 + (details && r->detail);
+        size_t kept = i == sel ? kept_groups(groups, ng, budget - own) : ng, skip = 0;
+        for (size_t k = 0; k < ng - kept; k++) skip += (size_t)groups[k];
+        for (size_t k = skip; k < context.n; k++) strvec_push(&rows, context.v[k]);
+        strvec_free(&context);
+        /* a family's tree sits indented under its heading */
+        const char *indent = r->shape ? "  " : "";
+        bool current = cur_path && s->path && !strcmp(cur_path, s->path);
+        char *guide = r->shape ? ct_graph_row(r->shape->cells, r->shape->ncells, current, false) : xstrdup("");
+        char *detail_guide = r->shape ? ct_lane_guide(r->shape) : xstrdup("");
         char *cursym = xasprintf("%s ", tui_sym("nav.cursor"));
-        char *lead = i == sel ? S(TUI_TC_ACCENT, cursym) : xstrdup("  ");
-        free(cursym);
+        char *lead0 = i == sel ? S(TUI_TC_ACCENT, cursym) : xstrdup("  "), *lead = xasprintf("%s%s", lead0, indent);
+        free(cursym), free(lead0);
         char *pinc = is_pinned(v, s->id) ? S(TUI_TC_ACCENT, tui_sym("icon.pin")) : NULL;
         char *pin = pinc ? xasprintf("%s ", pinc) : xstrdup("");
         free(pinc);
         sb_t badges = SB_INIT;
-        if (cur_path && s->path && !strcmp(cur_path, s->path)) {
+        if (current) {
             char *c = S(TUI_TC_ACCENT, "current");
             sb_appendf(&badges, " %s", c);
             free(c);
         }
-        if (v->forked[v->vis.v[i]]) {
-            char *t2 = xasprintf("%s fork", tui_sym("icon.branch")), *c = S(TUI_TC_DIM, t2);
+        const smeta_t *sm = &v->meta[v->vis.v[i]];
+        /* what made the session a fork of its parent; a folded family's row stands for the family, not the fork */
+        size_t si = v->vis.v[i];
+        if (s->parent && !(si < v->fam_n && v->fam_folded[si])) {
+            const char *how = !s->fork_trigger ? "fork" : str_eq(s->fork_trigger, "btw") ? "/btw" : s->fork_trigger;
+            char *t2 = xasprintf("%s %s", tui_sym("icon.branch"), how), *c = S(TUI_TC_DIM, t2);
             sb_appendf(&badges, " %s", c);
             free(c), free(t2);
         }
@@ -745,7 +1210,7 @@ static void sess_list_lines(sess_view_t *v, int width, int budget, strvec_t *out
                       {TUI_TC_MUTED, "status.aborted", "aborted"},
                       {TUI_TC_ERROR, "status.error", "error"},
                       {TUI_TC_ACCENT, "status.pending", "pending"}};
-        int stv = v->status[v->vis.v[i]];
+        int stv = sm->status;
         if (stv > ST_COMPLETE) {
             char *t2 = xasprintf("%s %s", tui_sym(STATUS[stv].sym), STATUS[stv].label), *c = S(STATUS[stv].slot, t2);
             sb_appendf(&badges, " %s", c);
@@ -756,23 +1221,35 @@ static void sess_list_lines(sess_view_t *v, int width, int budget, strvec_t *out
         char age[16];
         ui_picker_age(s->mtime_ms, age, sizeof age);
         char *bytes = format_bytes(size), *meta = xasprintf("%s  %s", age, bytes);
-        const char *trail = tui_visible_width(meta) + gutter + 8 <= rw ? meta : bytes;
+        /* the model joins the trailing metadata when it fits, truncating on its own so it never costs the age or size
+         * their place on the row */
+        bool fits = tui_visible_width(meta) + gutter + 8 <= rw;
+        int model_room = rw - gutter - 8 - tui_visible_width(meta) - (sm->model ? 2 : 0);
+        if (fits && sm->model && model_room > 3) {
+            char *mt = tui_truncate_to_width(sm->model, model_room, "\xe2\x80\xa6"), *with = xasprintf("%s  %s", meta, mt);
+            free(mt);
+            free(meta);
+            meta = with;
+        }
+        const char *trail = fits ? meta : bytes;
         bool facts = tui_visible_width(trail) + gutter + 4 <= rw;
         int main_w = rw - (facts ? tui_visible_width(trail) + 1 : 0);
-        int title_w = MAX(4, main_w - gutter - tui_visible_width(pin) - tui_visible_width(sb_cstr(&badges)));
+        int title_w = MAX(4, main_w - gutter - (int)strlen(indent) - tui_visible_width(guide) - tui_visible_width(pin) -
+                                 tui_visible_width(sb_cstr(&badges)));
         char *tm = mark(r->label, title_w, &r->title_hits, 0), *title = tui_bold(tm);
-        char *main_row = xasprintf("%s%s%s%s%s", indent, lead, pin, title, sb_cstr(&badges));
+        char *main_row = xasprintf("%s%s%s%s%s", lead, guide, pin, title, sb_cstr(&badges));
         if (facts) {
             char *tr = tui_truncate_to_width(main_row, main_w, ""), *pad = tui_pad_to_width(tr, main_w), *dt = S(TUI_TC_DIM, trail);
             strvec_push_own(&rows, xasprintf("%s %s", pad, dt));
             free(tr), free(pad), free(dt);
         } else strvec_push_own(&rows, tui_truncate_to_width(main_row, rw, "\xe2\x80\xa6"));
         if (details && r->detail) {
-            char *d = mark(r->detail, rw - gutter, &r->detail_hits, TUI_TC_DIM);
-            strvec_push_own(&rows, xasprintf("%s  %s", indent, d));
+            char *d = mark(r->detail, rw - gutter - (int)strlen(indent) - tui_visible_width(detail_guide), &r->detail_hits,
+                           TUI_TC_DIM);
+            strvec_push_own(&rows, xasprintf("  %s%s%s", indent, detail_guide, d));
             free(d);
         }
-        free(tm), free(title), free(main_row), free(meta), free(bytes), free(lead), free(pin);
+        free(tm), free(title), free(main_row), free(meta), free(bytes), free(lead), free(pin), free(guide), free(detail_guide);
         sb_free(&badges);
     }
     for (size_t i = 0; i < n; i++)
@@ -780,7 +1257,6 @@ static void sess_list_lines(sess_view_t *v, int width, int budget, strvec_t *out
     free(rows_cache), free(made);
 #undef AT
 #undef HEIGHT
-#undef STICKY
     if (!overflow) {
         for (size_t r = 0; r < rows.n; r++) strvec_push(out, rows.v[r]);
         strvec_free(&rows);
@@ -907,12 +1383,19 @@ static void sess_render(tui_component_t *c, int width, strvec_t *out) {
     const session_info_t *cur = v->vis.n ? &v->all.v[v->vis.v[v->sel]] : NULL;
     bool unpin = cur && is_pinned(v, cur->id);
     char *pk = ui_editor_key(unpin ? "app.session.unpin" : "app.session.pin");
-    char *hint = xasprintf("[%s%s rename \xc2\xb7 %s %s \xc2\xb7 %s select \xc2\xb7 %s %s \xc2\xb7 %s cancel]", del, f2, pk,
-                           unpin ? "unpin" : "pin", e, tab, v->all_projects ? "current folder" : "all projects", esc);
+    /* the family toggle when the selected session is in one */
+    size_t root = cur ? fam_root_of(v, v->vis.v[v->sel]) : FNONE;
+    char *fk = root != FNONE ? ui_editor_key("app.session.family") : xstrdup("");
+    char *fam = *fk ? xasprintf(" \xc2\xb7 %s %s", fk, strvec_contains(&v->open, v->all.v[root].path) ? "fold forks" : "show forks")
+                    : xstrdup("");
+    char *hint = xasprintf("[%s%s rename \xc2\xb7 %s %s%s \xc2\xb7 %s select \xc2\xb7 %s %s \xc2\xb7 %s cancel]", del, f2, pk,
+                           unpin ? "unpin" : "pin", fam, e, tab, v->all_projects ? "current folder" : "all projects", esc);
     free(dk);
     free(del);
     free(f2);
     free(pk);
+    free(fk);
+    free(fam);
     char *hm = S(TUI_TC_MUTED, hint);
     strvec_push_own(&lines, ui_box_row("", width));
     strvec_push_own(&lines, ui_box_row(hm, width));
@@ -957,8 +1440,8 @@ static void delete_selected(sess_view_t *v) {
         strvec_push(&v->deleted, path);
         size_t row = v->vis.v[v->sel];
         session_list_remove(&v->all, row);
-        memmove(&v->status[row], &v->status[row + 1], (v->all.n - row) * sizeof v->status[0]);
-        memmove(&v->forked[row], &v->forked[row + 1], (v->all.n - row) * sizeof v->forked[0]);
+        meta_clear(&v->meta[row]);
+        memmove(&v->meta[row], &v->meta[row + 1], (v->all.n - row) * sizeof v->meta[0]);
         sess_refilter(v);
         if (v->vis.n) v->sel = MIN(keep, v->vis.n - 1);
     }
@@ -1000,6 +1483,34 @@ static void rename_selected(sess_view_t *v) {
         json_set_str(v->renamed, e->path, title);
     }
     free(title);
+}
+
+/* toggleFamily (app.session.family): unfolds the selected session's family into its tree in the list, or folds it
+ * back onto its newest session; the cursor stays on the session while it is still listed, else lands on the row the
+ * family folded onto */
+static void toggle_family(sess_view_t *v) {
+    size_t s = v->vis.v[v->sel], root = fam_root_of(v, s);
+    if (root == FNONE) return;
+    char *path = xstrdup(v->all.v[s].path), *root_path = xstrdup(v->all.v[root].path);
+    bool was_open = false;
+    for (size_t i = 0; i < v->open.n && !was_open; i++)
+        if (str_eq(v->open.v[i], root_path)) {
+            free(v->open.v[i]);
+            memmove(&v->open.v[i], &v->open.v[i + 1], (v->open.n - i - 1) * sizeof *v->open.v);
+            v->open.n--;
+            was_open = true;
+        }
+    if (!was_open) strvec_push(&v->open, root_path);
+    sess_refilter(v);
+    ssize_t at = -1, folded = -1;
+    for (size_t i = 0; i < v->vis.n; i++) {
+        size_t x = v->vis.v[i];
+        if (at < 0 && str_eq(v->all.v[x].path, path)) at = (ssize_t)i;
+        if (folded < 0 && v->fam_folded[x] && str_eq(v->all.v[v->fam_root[x]].path, root_path)) folded = (ssize_t)i;
+    }
+    if (at >= 0) v->sel = (size_t)at;
+    else if (folded >= 0) v->sel = (size_t)folded;
+    free(path), free(root_path);
 }
 
 static bool sess_key(tui_component_t *c, const tui_key_t *k) {
@@ -1092,8 +1603,16 @@ static bool sess_key(tui_component_t *c, const tui_key_t *k) {
         tui_component_request_render(c);
         return true;
     }
+    if (n && tui_kb(k, "app.session.family")) {
+        toggle_family(v);
+        tui_component_request_render(c);
+        return true;
+    }
     if (tui_kb(k, "tui.select.up") && n) v->sel = (size_t)(((long)v->sel - 1 + n) % n);
     else if (tui_kb(k, "tui.select.down") && n) v->sel = (size_t)(((long)v->sel + 1) % n);
+    /* the query keeps Ctrl+A / Ctrl+E for its caret; Home and End move through the results */
+    else if (tui_key_matches(k, "home")) v->sel = 0;
+    else if (tui_key_matches(k, "end")) v->sel = n ? n - 1 : 0;
     else if (tui_key_matches(k, "tab")) {
         v->all_projects = !v->all_projects;
         sess_load(v);
@@ -1132,17 +1651,22 @@ static void sess_destroy(tui_component_t *c) {
     if (g_sess_view == v) g_sess_view = NULL;
     strvec_free(&v->deleted);
     json_free(v->renamed);
+    meta_free(v->meta, v->all.n);
     session_list_free(&v->all);
-    free(v->status);
-    free(v->forked);
     strvec_free(&v->pins);
     sb_free(&v->rename);
     free(v->error);
     vec_free(&v->vis);
     free(v->query);
-    headings_free(v);
     strvec_free(&v->tokens);
     free(v->scroll_key);
+    fam_clear(v);
+    strvec_free(&v->open);
+    for (size_t i = 0; i < v->trees.n; i++) {
+        free(v->trees.v[i].root), free(v->trees.v[i].key);
+        ct_node_free(v->trees.v[i].tree);
+    }
+    vec_free(&v->trees);
     free(v);
 }
 

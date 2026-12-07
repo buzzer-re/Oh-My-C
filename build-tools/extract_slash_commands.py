@@ -5,9 +5,11 @@ Usage: build-tools/extract_slash_commands.py <omp checkout> > assets/tui/slash-c
 
 Reads packages/coding-agent/src/slash-commands/builtin-*.ts (plus compact-modes.ts and the thinking
 level table for the two computed subcommand lists) as text; nothing upstream is executed. Only top-level
-items of the exported arrays (one tab deep) are taken: command objects, and `speedToggle(name, description)`
-calls (omp >= 19.3, rebuilt from the helper's body). Subcommands are either an inline array of objects or
-(omp >= 19.3) the `subcommands({ name: "description", name: ["description", "usage"] })` helper; a spec
+items of the exported `ReadonlyArray<SlashCommandSpec>` arrays (one tab deep) are taken: command objects,
+and `speedToggle(name, description)` calls (omp >= 19.3, rebuilt from the helper's body). Subcommands are
+either an inline array of objects, (omp >= 19.3) the `subcommands({ name: "description", name: ["description",
+"usage"] })` helper, or (omp >= 19.4.1) a `<CONST>.map(({ name, description }) => ({ name, description, usage }))`
+over a top-level `const <CONST> = [{ name, ..., description }, ...]` table; a spec
 spreading `...replyHandlers(...)` has both handlers. Per command: name, aliases, icon, description (a `get description()`
 template keeps `{key:<id>}` placeholders for formatKeyHint), acpDescription, inlineHint, acpInputHint,
 allowArgs, subcommandOptional, subcommands [{name, description, usage}], and whether the spec has a
@@ -203,15 +205,43 @@ def const_string(src, ident):
     return js_string(m.group(1)) if m else None
 
 
+def mapped_subcommands(src, body):
+    """`subcommands: TABLE.map(({ name, description }) => ({ name, description, usage: "..." }))` (/sampling)."""
+    m = re.search(r'^\t\tsubcommands: ([A-Z][A-Z0-9_]*)\.map\(\(\{ name, description \}\) => \(\{\n(.*?)^\t\t\}\)\),$',
+                  body, re.M | re.S)
+    if not m:
+        return None
+    usage = re.search(r'^\t\t\tusage: ' + STR + r',?$', m.group(2), re.M)
+    table = re.search(r'^const ' + m.group(1) + r' = \[\n(.*?)^\]', src, re.M | re.S)
+    if not table:
+        raise SystemExit("subcommands: table " + m.group(1) + " not found")
+    out = []
+    # each row: "\t{ ... }," on one line or "\t{\n ... \n\t},"; name and description are string literals
+    for row in re.findall(r'^\t\{(.*?)\},?$', table.group(1), re.M | re.S):
+        name = re.search(r'\bname: ' + STR, row)
+        desc = re.search(r'\bdescription: ' + STR, row)
+        if not name or not desc:
+            raise SystemExit("subcommands: unsupported row in " + m.group(1))
+        sub = {"name": js_string(name.group(1)), "description": js_string(desc.group(1))}
+        if usage:
+            sub["usage"] = js_string(usage.group(1))
+        out.append(sub)
+    return out
+
+
 def main():
     checkout = sys.argv[1]
     root = os.path.join(checkout, "packages/coding-agent/src/slash-commands")
     out = []
     for name in ORDER:
         src = open(os.path.join(root, name), encoding="utf-8").read()
+        # the exported command arrays only: top-level tables (SAMPLING_PARAMETERS) hold objects too
+        arrays = re.findall(r'^export const \w+: ReadonlyArray<SlashCommandSpec> = \[\n(.*?)^\];$', src, re.M | re.S)
+        if not arrays:
+            raise SystemExit(name + ": no exported SlashCommandSpec array")
         # top-level items: "\t{\n" ... "\n\t}," objects and "\tspeedToggle(...)," calls
         item_re = r'^\t\{\n(.*?)^\t\},?$|^\tspeedToggle\("([^"]+)", ' + STR + r'\),$'
-        for m in re.finditer(item_re, src, re.M | re.S):
+        for m in (m for arr in arrays for m in re.finditer(item_re, arr, re.M | re.S)):
             if m.group(2):
                 out.append(speed_toggle(src, m.group(2), js_string(m.group(3))))
                 continue
@@ -245,6 +275,8 @@ def main():
                 entry["subcommands"] = compact_modes(root)
             elif re.search(r'^\t\tsubcommands: CLI_THINKING_LEVELS', body, re.M):
                 entry["subcommands"] = thinking_levels(checkout)
+            elif (mapped := mapped_subcommands(src, body)) is not None:
+                entry["subcommands"] = mapped
             else:
                 subs = parse_subcommands(body)
                 if subs:

@@ -115,9 +115,12 @@ try:
     check("resumed on plan model", "mock-2" in app.text() and "mock-think" not in app.text(), app.text())
     mark = len(app.raw)
     app.type("/plan")
-    check("plan off", app.wait_for("Plan mode paused", 10, mark), app.text(mark))
+    check("plan off", app.wait_for("Plan mode disabled", 10, mark), app.text(mark))
     app.pump(0.8)
 finally:
     app.kill()
 models = [(e.get("model"), e.get("role")) for e in entries() if e.get("type") == "model_change"]
 check("restored", models and models[-1] == ("mock/mock-think", "temporary"), models)
+# one /plan ends plan mode: the journal records `none`, never a pause (omp 461a95d398)
+mc = [e.get("mode") for e in entries() if e.get("type") == "mode_change"]
+check("plan exit journal", mc and mc[-1] == "none" and "plan_paused" not in mc, mc)

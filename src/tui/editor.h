@@ -230,6 +230,9 @@ struct tui_editor {
     /* the unified mention palette (`@`, `^`, `#<N>`; tui/mention.h), borrowed engine */
     struct mention_engine *mentions;
     bool (*mention_slash_args)(void *ud, const char *line_before, bool first_line); /* in slash-command arguments */
+    /* the model selector a slash command's model argument is typed as (`/switch opu` -> "opu", owned), else NULL:
+     * completed by the palette's `^` model rows (prompt-actions.ts modelArgumentOf) */
+    char *(*mention_model_arg)(void *ud, const char *line_before, bool first_line);
     void *mention_ud;
     struct mention_snap *msnap; /* the open palette (NULL when closed) */
     int msel;                   /* selected item */
@@ -294,6 +297,7 @@ bool tui_editor_autocomplete_open(const tui_editor_t *ed);
  * (`in_slash_args`, optional) */
 void tui_editor_set_mentions(tui_editor_t *ed, struct mention_engine *engine,
                              bool (*in_slash_args)(void *ud, const char *line_before, bool first_line), void *ud);
+void tui_editor_set_mention_model_arg(tui_editor_t *ed, char *(*model_arg)(void *ud, const char *line_before, bool first_line));
 /* a mention source has new data: refresh the open (or still loading) palette in place */
 void tui_editor_mention_refresh(tui_editor_t *ed);
 bool tui_editor_mention_open(const tui_editor_t *ed);

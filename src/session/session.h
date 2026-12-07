@@ -44,6 +44,17 @@ char *session_title_dup(const session_t *s);      /* owned copy of title, or NUL
 session_t *session_create(const char *cwd, const char *session_dir); /* lazy file creation */
 session_t *session_in_memory(const char *cwd);
 session_t *session_create_file(const char *cwd, const char *file); /* persisted at `file` (lazy, like session_create) */
+/* the session holds only startup metadata (model / thinking / tier entries): no conversation or extension state */
+bool session_metadata_only(const session_t *s);
+/* caller-chosen session ids (--session-id, RPC sessionId) */
+bool session_id_valid(const char *id);                 /* a lowercase UUID */
+void session_set_id(session_t *s, const char *id);     /* before the first write: the file name follows the id */
+/* findSessionFileById: a session file carrying `id` in `dir`, then (global) every project's; owned or NULL */
+char *session_file_by_id(const char *id, const char *dir, bool global);
+/* resolveExplicitSessionId: 1 resume (a saved session in `dir`, resume >= 1, or elsewhere, resume 2), 0 create; -1 with
+ * *err (owned) for a malformed id or one a saved session (outside the allowed scope) or a live process carries.
+ * resume: 0 never, 1 local, 2 global */
+int session_explicit_id(const char *id, const char *dir, int resume, char **err);
 session_t *session_open(const char *path, char **err);
 session_t *session_continue_recent(const char *cwd, const char *session_dir); /* NULL if none */
 void session_free(session_t *s);
@@ -66,6 +77,11 @@ const char *session_append_usage(session_t *s, json_t *entry, const char *owner_
 /* append `entry` (owned) just before the leaf while the session is still in memory (the leaf is the newest entry and
  * nothing is on disk yet): the leaf is reparented under it, so it reads as written first; else an ordinary append */
 const char *session_append_before_leaf(session_t *s, json_t *entry);
+/* appendSamplingChange: journal the session's sampling overrides `{temperature?, topP?, topK?}` (owned) as a
+ * `sampling_change` child of the leaf that keeps the leaf where it is (activeLeafId) */
+const char *session_append_sampling_change(session_t *s, json_t *sampling);
+/* getSamplingOverrides: the newest sampling_change snapshot on any branch (owned clone), NULL when none */
+json_t *session_sampling_overrides(const session_t *s);
 /* forEachActiveModelUsage: the `usage` of every model_usage entry on the active branch since the latest compaction's
  * kept window (or the latest /clear), oldest first (owned array of clones) */
 json_t *session_active_usages(session_t *s);
@@ -158,8 +174,15 @@ bool session_message_is_user(const json_t *m);
 json_t *session_compaction_payload(const json_t *compaction, bool *openai_history);
 void session_context_free(session_context_t *c);
 
-/* new branch file containing only root..leaf path (leaf NULL: the current leaf; "": an empty session) */
-session_t *session_fork(const session_t *s, const char *leaf_id, const char *session_dir);
+/* new branch file containing only root..leaf path (leaf NULL: the current leaf; "": an empty session). `trigger`
+ * (header forkTrigger; NULL: none recorded) says what made it: rewind, edit, retry (automatic: going back in the
+ * conversation, also recording forkedAt and branchOf), fork, btw, tan, transfer, collab, task, linked */
+session_t *session_fork(const session_t *s, const char *leaf_id, const char *session_dir, const char *trigger);
+/* the same under a caller-chosen id (--fork with --session-id); NULL new_id: a fresh one */
+session_t *session_fork_id(const session_t *s, const char *leaf_id, const char *session_dir, const char *new_id,
+                           const char *trigger);
+/* isAutomaticForkTrigger: a fork made by going back in a conversation (rewind, edit, retry) */
+bool session_fork_trigger_automatic(const char *trigger);
 /* the header's forkBaseline {own, subagents}: the spend the fork's copy already holds (plus `tree_cost`, the subagent
  * tree it carries); the status line's cost counts above it (omp 7ec130f963) */
 void session_set_fork_baseline(session_t *s, double tree_cost);
@@ -191,8 +214,11 @@ typedef struct {
     char *cwd;
     char *title;
     char *first_message;
+    char *parent;       /* header parentSession (the session it was forked from: an id or a path), NULL none */
+    char *fork_trigger; /* header forkTrigger when it names a known trigger, NULL none */
+    char *branch_of;    /* header branchOf: the session a rewind, edit or retry branches off */
     int64_t mtime_ms;
-    int64_t created_ms;
+    int64_t created_ms; /* header timestamp, 0 unknown */
     int message_count;
 } session_info_t;
 typedef VEC(session_info_t) session_list_t;

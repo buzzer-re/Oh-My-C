@@ -342,6 +342,10 @@ struct ui_plan_review {
     bool sidebar_shown, pending_scroll_to_toc;
     double scroll_progress;
     int scroll, height; /* scroll view */
+    /* the annotation cursor: rows below the scroll top (0 the top row); a change of the body geometry (view size, row
+     * count) puts it back on the top row */
+    int in_view;
+    int geo_w, geo_rows, geo_n, geo_region;
 
     bool committed;
     char *committed_label;
@@ -798,33 +802,49 @@ static void capture_progress(ui_plan_review_t *p) {
     if (m > 0) p->scroll_progress = (double)p->scroll / m;
 }
 
-static bool handle_scroll_key(ui_plan_review_t *p, const tui_key_t *k) {
-    if (tui_key_matches(k, "shift+up")) set_scroll(p, p->scroll - FAST_SCROLL_LINES);
-    else if (tui_key_matches(k, "shift+down")) set_scroll(p, p->scroll + FAST_SCROLL_LINES);
-    else if (tui_key_matches(k, "up")) set_scroll(p, p->scroll - 1);
-    else if (tui_key_matches(k, "down")) set_scroll(p, p->scroll + 1);
-    else if (tui_key_matches(k, "pageUp")) set_scroll(p, p->scroll - MAX(1, p->height - 1));
-    else if (tui_key_matches(k, "pageDown")) set_scroll(p, p->scroll + MAX(1, p->height - 1));
-    else if (tui_key_matches(k, "home")) set_scroll(p, 0);
-    else if (tui_key_matches(k, "end")) set_scroll(p, max_offset(p));
-    else return false;
-    return true;
+/* the last body row a view whose top row is `top` shows */
+static int view_bottom(ui_plan_review_t *p, int top) { return MIN((int)p->anchors.n - 1, top + MAX(0, p->height - 1)); }
+
+/* cursorRow: the body row the annotation cursor is on, inside the view; the scroll stops at the last page, so the
+ * cursor walks the rows below the top to reach the plan's final lines (omp bb5a1847c4 .. e4bdb9d1a5) */
+static int cursor_row(ui_plan_review_t *p) { return MAX(p->scroll, MIN(view_bottom(p, p->scroll), p->scroll + p->in_view)); }
+
+static void set_note(ui_plan_review_t *p, int top, int row) { p->in_view = MAX(top, MIN(view_bottom(p, top), row)) - top; }
+
+/* #scrollTo: a scroll by page or fast keys puts the annotation cursor back on the top row */
+static void scroll_to(ui_plan_review_t *p, int off) {
+    set_scroll(p, off);
+    capture_progress(p);
+    p->in_view = 0;
+}
+
+/* #moveBody: scroll by `delta` rows and move the annotation cursor as far, kept inside the view */
+static void move_body(ui_plan_review_t *p, int delta) {
+    int row = cursor_row(p) + delta;
+    int top = MAX(0, MIN(p->scroll + delta, max_offset(p)));
+    set_scroll(p, top);
+    capture_progress(p);
+    set_note(p, top, row);
+}
+
+/* #jumpBody: the top, or the last page with the annotation cursor on the plan's final row */
+static void jump_body(ui_plan_review_t *p, bool end) {
+    set_scroll(p, end ? max_offset(p) : 0);
+    p->scroll_progress = end ? 1 : 0;
+    if (end) set_note(p, p->scroll, (int)p->anchors.n - 1);
+    else p->in_view = 0;
 }
 
 static void body_scroll(ui_plan_review_t *p, const tui_key_t *k) {
-    if (handle_scroll_key(p, k)) {
-        if (tui_key_matches(k, "home")) p->scroll_progress = 0;
-        else if (tui_key_matches(k, "end")) p->scroll_progress = 1;
-        else capture_progress(p);
-        return;
-    }
-    if (k->text && !strcmp(k->text, "g") && !k->mods) {
-        set_scroll(p, 0);
-        p->scroll_progress = 0;
-    } else if (k->text && !strcmp(k->text, "G")) {
-        set_scroll(p, max_offset(p));
-        p->scroll_progress = 1;
-    }
+    int page = MAX(1, p->height - 1);
+    if (tui_key_matches(k, "shift+up")) scroll_to(p, p->scroll - FAST_SCROLL_LINES);
+    else if (tui_key_matches(k, "shift+down")) scroll_to(p, p->scroll + FAST_SCROLL_LINES);
+    else if (tui_key_matches(k, "up")) move_body(p, -1);
+    else if (tui_key_matches(k, "down")) move_body(p, 1);
+    else if (tui_key_matches(k, "pageUp")) scroll_to(p, p->scroll - page);
+    else if (tui_key_matches(k, "pageDown")) scroll_to(p, p->scroll + page);
+    else if (tui_key_matches(k, "home") || (k->text && !strcmp(k->text, "g") && !k->mods)) jump_body(p, false);
+    else if (tui_key_matches(k, "end") || (k->text && !strcmp(k->text, "G"))) jump_body(p, true);
 }
 
 /* ---------- toc ---------- */
@@ -975,10 +995,10 @@ static void start_section_annotate(ui_plan_review_t *p) {
     start_annotate(p, p->toc.v[p->toc_cursor], false, 0, NULL, false);
 }
 
+/* #cursorAnchor: the body row the annotation cursor is on (the top row until the cursor moves) */
 static int top_anchor(ui_plan_review_t *p) {
-    int max = (int)p->anchors.n - 1;
-    if (max < 0) return -1;
-    return MAX(0, MIN(max, p->scroll));
+    if (!p->anchors.n) return -1;
+    return MAX(0, MIN((int)p->anchors.n - 1, cursor_row(p)));
 }
 
 static void start_body_annotate(ui_plan_review_t *p) {
@@ -1479,11 +1499,19 @@ static void scroll_render(ui_plan_review_t *p, int width, strvec_t *out) {
         ts = maxoff ? (int)lround((double)p->scroll / maxoff * (h - size)) : 0;
         te = ts + size;
     }
+    /* while the body has focus the annotation cursor's row is drawn, the top row included */
+    int walked = p->focus == F_BODY ? cursor_row(p) - p->scroll : -1;
     for (int r = 0; r < h; r++) {
         int i = p->scroll + r;
         const char *src = i < total ? p->body_lines.v[i] : "";
         char *rt = tui_replace_tabs(src), *tr = tui_truncate_to_width(rt, cw, "");
         free(rt);
+        if (r == walked) {
+            char *pd = tui_pad_to_width(tr, cw), *bg = tui_bgs(NULL, TUI_TC_SELECTED_BG, pd);
+            free(pd);
+            free(tr);
+            tr = bg;
+        }
         if (!bar) {
             strvec_push_own(out, tr);
             continue;
@@ -1536,6 +1564,11 @@ static void pr_render(tui_component_t *c, int width, strvec_t *out) {
     p->height = region;
     int m = max_offset(p);
     if (m > 0) set_scroll(p, (int)lround(p->scroll_progress * m));
+    /* a resize, reflow or footer change moves the rows the cursor counted from: back to the top visible row */
+    if (width != p->geo_w || rows != p->geo_rows || (int)p->anchors.n != p->geo_n || region != p->geo_region) {
+        p->geo_w = width, p->geo_rows = rows, p->geo_n = (int)p->anchors.n, p->geo_region = region;
+        p->in_view = 0;
+    }
     if (p->pending_scroll_to_toc) {
         p->pending_scroll_to_toc = false;
         scrub_body_to_toc(p);
@@ -1597,17 +1630,12 @@ static void handle_body(ui_plan_review_t *p, const tui_key_t *k) {
     } else if (tui_key_matches(k, "right") || tui_key_matches(k, "l") || tui_key_matches(k, "enter") || tui_key_matches(k, "return"))
         set_focus(p, F_ACTIONS);
     else if (tui_kb(k, "tui.select.up") || tui_key_matches(k, "k")) {
-        if (p->scroll <= 0 && p->sidebar_shown) set_focus(p, F_TOC);
-        else {
-            set_scroll(p, p->scroll - 1);
-            capture_progress(p);
-        }
+        if (p->scroll <= 0 && cursor_row(p) <= 0 && p->sidebar_shown) set_focus(p, F_TOC);
+        else move_body(p, -1);
     } else if (tui_kb(k, "tui.select.down") || tui_key_matches(k, "j")) {
-        if (p->scroll >= max_offset(p)) set_focus(p, F_ACTIONS);
-        else {
-            set_scroll(p, p->scroll + 1);
-            capture_progress(p);
-        }
+        /* Down hands off to Actions only once the annotation cursor is on the final row */
+        if (p->scroll >= max_offset(p) && cursor_row(p) >= (int)p->anchors.n - 1) set_focus(p, F_ACTIONS);
+        else move_body(p, 1);
     } else body_scroll(p, k);
 }
 
@@ -1752,6 +1780,7 @@ void ui_plan_review_set_plan(ui_plan_review_t *p, const char *plan) {
     json_free(st);
     p->scroll = 0;
     p->scroll_progress = 0;
+    p->in_view = 0;
     p->toc_cursor = 0;
     strvec_free(&p->deleted);
     while (p->undo.n) {
@@ -2087,12 +2116,18 @@ void ui_hook_select(ui_t *u, const char *title, const char *const *options, size
     ui_show_selector(u, &h->base, &h->base);
 }
 
-void ui_hook_confirm(ui_t *u, const char *title, const char *message, void (*cb)(void *ud, bool yes), void *ud) {
+tui_component_t *ui_hook_confirm(ui_t *u, const char *title, const char *message, void (*cb)(void *ud, bool yes), void *ud) {
     static const char *const OPTS[] = {"Yes", "No"};
     hook_confirm_t *h = hc_new(u, title, message, OPTS, 2);
     h->yes_cb = cb;
     h->yes_ud = ud;
     ui_show_selector(u, &h->base, &h->base);
+    return &h->base;
+}
+
+void ui_hook_confirm_dismiss(ui_t *u, tui_component_t *c) {
+    if (!c || ui_selector_top(u) != c) return; /* closed meanwhile */
+    hc_finish((hook_confirm_t *)c, -1);
 }
 
 /* ---------- showHookEditor: HookEditorComponent (hook style) in the composer's place ---------- */

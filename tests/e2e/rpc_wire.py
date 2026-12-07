@@ -12,8 +12,8 @@ fails = []
 
 
 class Rpc:
-    def __init__(self, *args):
-        self.p = subprocess.Popen([B, "--model", "mock/mock-1", "--no-session", *args], stdin=subprocess.PIPE,
+    def __init__(self, *args, persist=False):
+        self.p = subprocess.Popen([B, "--model", "mock/mock-1", *([] if persist else ["--no-session"]), *args], stdin=subprocess.PIPE,
                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         self.frames, self.lock, self.ui = [], threading.Lock(), []
         self.raw = []
@@ -326,6 +326,38 @@ check("approval select", sel and sel["title"] == "Allow tool: bash\nCommand: ech
       sel["options"] == ["Approve", "Approve bash for this session", "Deny"], sel)
 te = r.wait(lambda f: f.get("type") == "tool_execution_end")
 check("approval deny", te and te["isError"] and te["result"]["content"][0]["text"] == "Tool call denied by user: bash", te)
+r.close()
+
+# caller-chosen session ids (omp cfc5049394, 50b572fc50, 4941cfd7c0): new_session / open_session start one under the id,
+# switch_session and open_session find it as `--resume <id>` does
+SID, SID2 = "0199aaaa-bbbb-7ccc-8ddd-0000000000aa", "0199aaaa-bbbb-7ccc-8ddd-0000000000bb"
+r = Rpc("--mode", "rpc", persist=True)
+x = r.call({"id": "ni", "type": "new_session", "sessionId": "Bad"})
+check("new_session bad id", x and x.get("error") == 'Session id "Bad" is not a lowercase UUID.', x)
+x = r.call({"id": "ni2", "type": "new_session", "sessionId": SID})
+st = r.call({"id": "gs3", "type": "get_state"})
+check("new_session id", x and x.get("success") and st["data"]["sessionId"] == SID, (x, st))
+r.prompt("sp", "say:kept")
+x = r.call({"id": "os", "type": "open_session", "sessionId": SID2})
+check("open_session fresh id", x and x["data"]["sessionId"] == SID2 and x["data"]["resumed"] is False, x)
+x = r.call({"id": "sw", "type": "switch_session", "sessionId": SID})
+st = r.call({"id": "gs4", "type": "get_state"})
+check("switch_session id", x and x.get("success") and st["data"]["sessionId"] == SID, (x, st))
+x = r.call({"id": "sw2", "type": "switch_session", "sessionId": SID, "sessionPath": "x"})
+check("switch_session both", x and x.get("error") == "Give sessionPath or sessionId, not both", x)
+x = r.call({"id": "os2", "type": "open_session", "sessionId": SID})
+check("open_session open id", x and x["data"]["sessionId"] == SID and x["data"]["resumed"] is True, x)
+x = r.call({"id": "ni3", "type": "new_session", "sessionId": SID})
+check("new_session taken id", x and x.get("error") == f"Session id {SID} is already in use.", x)
+# a prompt queued into a live run whose message the host takes back reports aborted after the removal (omp 82eaf9d48f)
+r.send({"id": "long", "type": "prompt", "message": "bash:sleep 2"})
+r.wait(lambda f: f.get("type") == "tool_execution_start")
+x = r.call({"id": "q1", "type": "prompt", "message": "queued-and-removed", "streamingBehavior": "steer"})
+rm = r.call({"id": "rm", "type": "remove_queued_message", "message": "queued-and-removed", "queue": "steering"})
+pr = r.wait(lambda f: f.get("type") == "prompt_result" and f.get("id") == "q1")
+check("removed queued prompt", rm and rm["data"]["removed"] is True and pr and pr["status"] == "aborted" and pr["agentInvoked"] is True
+      and r.frames.index(pr) > r.frames.index(rm), (rm, pr))
+r.wait(lambda f: f.get("type") == "prompt_result" and f.get("id") == "long")
 r.close()
 
 print("rpc wire ok" if not fails else "\n".join(fails))

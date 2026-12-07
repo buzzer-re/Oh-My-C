@@ -22,6 +22,7 @@ typedef struct {
                                  * neither --thinking nor the --model selector names one; seeds the session's thinking,
                                  * never the --model default role */
     const char *session_dir;
+    const char *session_id;     /* --session-id: a new, forked or in-memory session starts under this lowercase UUID */
     const char *resume;         /* --resume <id|path> */
     const char *fork;           /* --fork <id|path> */
     bool continue_recent;       /* -c */
@@ -131,7 +132,7 @@ struct app {
                                  * (the event and later listeners still point at the turn's assistant) */
     bool checkpoint_pending;    /* checkpoint tool ran; boundary captured at its message_end */
     char *plan_file; /* plan-mode state planFilePath (local://PLAN.md or the agent's local://<slug>-plan.md) */
-    bool plan_paused, plan_has_entered, plan_reentry;
+    bool plan_has_entered, plan_reentry;
     bool plan_review_ui;        /* `propose` opens a review (TUI) instead of approving automatically */
     char *plan_reference_path;  /* approved plan re-injected (plan-mode-reference.md) after history rewrites */
     bool plan_reference_sent;
@@ -156,9 +157,11 @@ struct app {
     int forced_step;
     bool think_force; /* externalThinking: the next request forces the `think` scratchpad (once per user turn) */
     void (*plan_mode_changed)(void *ud); /* plan mode left by an automatic approval (ACP mode update) */
-    /* ACP clients with form elicitation confirm a proposed plan (#requestAcpPlanApprovalChoice): true approves,
-     * false keeps planning (refine). NULL approves automatically. Uses plan_mode_changed_ud. */
+    /* ACP confirms a proposed plan with its client (#requestAcpPlanApprovalChoice): true approves, false keeps
+     * planning (refine; a client without form elicitation always refuses, plan_approval_no_form). NULL approves
+     * automatically. Uses plan_mode_changed_ud. */
     bool (*plan_approval_choice)(void *ud, const char *title, const char *content);
+    bool plan_approval_no_form;
     void *plan_mode_changed_ud;
     struct goal *goal; /* goal mode state (goal.c) */
     struct prewalk *prewalk; /* one-shot model handoff (prewalk.c); top-level sessions only */
@@ -320,15 +323,15 @@ void app_set_plan_mode(app_t *a, bool on);
 /* plan_file NULL: the reference path / local://PLAN.md; apply_model: drive the session from modelRoles.plan first
  * (#applyPlanModeModel: interactive entry), the mode_change then records the pre-plan model */
 void app_enter_plan_mode(app_t *a, const char *plan_file, bool apply_model);
-void app_exit_plan_mode(app_t *a, bool paused);
+void app_exit_plan_mode(app_t *a, bool approval); /* approval: the plan executes (the entered flag stays) */
 void app_plan_apply_model(app_t *a); /* switch to modelRoles.plan (interactive plan entry) */
 void app_set_plan_file(app_t *a, const char *plan_file);   /* promote a reviewed plan into plan-mode state */
 void app_set_plan_review_ui(app_t *a, bool on);
-/* restore plan mode from the session's last mode_change (resume / switch): 1 plan, 2 paused, 0 none */
+/* restore plan mode from the session's last mode_change (resume / switch): 1 plan, 0 none (plan_paused reads as none) */
 int app_plan_restore_from_session(app_t *a);
 void app_plan_record_approval(app_t *a, const char *path); /* mode_change none {approvedPlanFilePath} */
 void app_exit_plan_mode_silently(app_t *a);
-/* a `/new` boundary: plan mode (enabled or paused) ends unjournaled and the pre-plan model returns */
+/* a `/new` boundary: plan mode ends unjournaled and the pre-plan model returns */
 void app_plan_clear_transient(app_t *a);
 bool app_plan_should_start(app_t *a); /* plan.defaultOnStartup applies to this (fresh) session */
 void app_set_plan_reference(app_t *a, const char *path);
@@ -378,6 +381,9 @@ json_t *app_compaction_result(app_t *a);
 /* manual /compact with a mode (NULL, "soft", "remote", "snapcompact": compact-modes.ts) */
 int app_compact_mode(app_t *a, const char *mode, const char *instructions, char **err);
 int app_new_session(app_t *a);
+/* newSession({sessionDir, sessionId}): a fresh session in `session_dir` (NULL: the configured one) under `session_id`
+ * (NULL: a new id) */
+int app_new_session_in(app_t *a, const char *session_dir, const char *session_id);
 /* user `!cmd` / RPC bash: run, record a bashExecution message (session + context unless exclude); owned message
  * (plus BashResult counters) or NULL when the shell could not start */
 json_t *app_user_bash(app_t *a, const char *cmd, bool exclude);
@@ -397,7 +403,8 @@ void app_sync_queue_modes(app_t *a);
 void app_approval_record_requested(app_t *a, const char *call_id, const char *name, const char *mode, const char *why);
 void app_approval_record_resolved(app_t *a, const char *call_id, const char *name, bool approved, const char *why);
 int app_switch_session(app_t *a, const char *path, char **err);
-int app_fork_from(app_t *a, const char *entry_id, char **err); /* entry NULL: the whole branch; "": an empty fork */
+/* entry NULL: the whole branch; "": an empty fork. `trigger`: the new header's forkTrigger (session_fork) */
+int app_fork_from(app_t *a, const char *entry_id, const char *trigger, char **err);
 /* /btw branch: fork the session at `leaf_id` (which must still be the leaf of `session_id`) and append the side
  * question and its answer (branchFromBtw). 0, or -1 + *err (owned). */
 /* AgentSession.navigateTree: move the leaf to `target_id` in the same session file. A user request
@@ -462,12 +469,16 @@ int app_fresh_session(app_t *a);
  * commands and the system prompt to it (InteractiveMode.applyCwdChange). 0, or -1 with *err (owned); a failure
  * leaves the session where it was */
 int app_move(app_t *a, const char *dir, char **err);
+/* announceSessionMove: record the move (`session-move` custom message) for the model; the message (owned) to paint */
+json_t *app_announce_move(app_t *a, const char *from_cwd, const char *cwd);
 /* multi-root workspace edits applied to the live session (system prompt refreshed) */
 int app_add_workspace_dir(app_t *a, const char *dir, char **resolved, char **err); /* session_add_workspace_dir */
 int app_remove_workspace_dir(app_t *a, const char *dir, char **resolved);          /* session_remove_workspace_dir */
 /* formatWorkspaceDirectories: "Workspace directories:\n  <cwd> (working directory)\n  <extra>..." with an
  * optional leading note line (owned) */
 char *app_workspace_dirs_text(app_t *a, const char *note);
+/* workspaceDirectoryLines: "<cwd> (working directory)" then the extra directories, one per line after `indent` (owned) */
+char *app_workspace_dir_lines(app_t *a, const char *indent);
 /* resolveToCwd for a user-typed path (~, absolute, "/" = cwd) (owned) */
 char *app_resolve_user_path(app_t *a, const char *p);
 /* AgentSession.retry (turn-recovery.ts retry): with the agent idle, strip the failed/aborted last turn (and its
@@ -573,6 +584,8 @@ void app_apply_role_entry(app_t *a, const app_role_entry_t *e);
 /* setModelTemporary: session-only switch (model_change role "temporary" unless `role`), never persisted;
  * `level` an explicit thinking selector or NULL (keep / re-clamp). -1 + *err "No API key for p/id" */
 int app_set_model_temporary(app_t *a, const ai_model_t *m, const char *level, const char *role, char **err);
+/* adoptDefaultModel after a sign-in to `provider`: a session-only default when no model is selected (NULL otherwise) */
+const ai_model_t *app_adopt_default_model(app_t *a, const char *provider);
 /* a role's model (resolveModelRoleValue("@role") over its candidate pool) */
 const ai_model_t *app_role_model(const char *role, ai_effort_t *effort_out, bool *has_effort);
 /* first answer from `models` (skipping the session model), then the session model; owned or NULL */
@@ -589,6 +602,10 @@ void app_reload_context(app_t *a);
  * cwd, then rebuild the system prompt; call while no turn runs */
 void app_refresh_skills_and_commands(app_t *a);
 void app_fill_request_opts(app_t *a, ai_stream_opts_t *o);
+/* /sampling: a parameter's effective value ("temperature", "topP", "topK": the session override, else the setting;
+ * NAN = provider default), and setSamplingOverride (NAN clears it; journaled as a sampling_change entry) */
+double app_sampling_value(app_t *a, const char *key);
+void app_set_sampling_override(app_t *a, const char *key, double value);
 /* omitsDemotedReasoning(model): this session turned replayed foreign reasoning off after a refusal and `m`'s classifier
  * refuses reasoning replayed as text; sets o->omit_demoted_reasoning (a caller's own true is kept) */
 bool app_omits_demoted_reasoning(app_t *a, const struct ai_model *m);

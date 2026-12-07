@@ -428,7 +428,6 @@ void app_enter_plan_mode(app_t *a, const char *plan_file, bool apply_model) {
     free(a->plan_file);
     a->plan_file = p;
     a->plan_mode = true;
-    a->plan_paused = false;
     /* setPlanModeState(enabled): the reference tracks the plan being drafted */
     a->plan_reference_sent = false;
     free(a->plan_reference_path);
@@ -515,15 +514,17 @@ static void plan_restore_model(app_t *a) {
     if (has && autolv) app_set_thinking_auto(a);
 }
 
-void app_exit_plan_mode(app_t *a, bool paused) {
+/* #tearDownPlanMode: normal tools and model come back; `approval` (the plan is executing) keeps the entered flag and
+ * any deferred model restore to the caller. There is no paused state (omp 461a95d398): one exit ends plan mode. */
+void app_exit_plan_mode(app_t *a, bool approval) {
     if (!a->plan_mode) return;
     plan_restore_model(a);
     a->plan_mode = false;
-    a->plan_paused = paused;
+    if (!approval) a->plan_has_entered = false;
     a->env->propose_plan = NULL;
     /* the read-only rules stop applying: a stale copy in history would read as live (omp #20375) */
     drop_plan_context(a);
-    append_mode_change(a, paused ? "plan_paused" : "none", NULL);
+    append_mode_change(a, "none", NULL);
     app_rebuild_system_prompt(a);
 }
 
@@ -631,8 +632,9 @@ static char *propose_review(tool_env_t *env, const char *title, bool *is_error, 
     return xstrdup("Plan ready for review.");
 }
 
-/* hosts without a review surface (print, RPC, ACP clients without form elicitation): approve
- * automatically so plan mode never strands the agent (acp-agent.ts #handleAcpPlanProposal) */
+/* hosts without a review surface (print, RPC): approve automatically so plan mode never strands the agent. ACP asks
+ * its client through plan_approval_choice (acp-agent.ts #handleAcpPlanProposal); a client without form elicitation
+ * cannot approve, so the plan is refused and plan mode stays on (#11686). */
 static char *propose_auto(tool_env_t *env, const char *title, bool *is_error, json_t **details) {
     app_t *a = env->session;
     if (!a->plan_mode) {
@@ -645,12 +647,17 @@ static char *propose_auto(tool_env_t *env, const char *title, bool *is_error, js
         return err;
     }
     if (a->plan_approval_choice && !a->plan_approval_choice(a->plan_mode_changed_ud, rt, content)) {
-        /* refine: plan mode stays active and targets the plan just reviewed */
-        if (!str_eq(a->plan_file, path)) app_set_plan_file(a, path);
+        /* refine: plan mode stays active and targets the plan just reviewed; re-read the state, a Default switch
+         * during the approval wait cleared it */
+        if (a->plan_mode && !str_eq(a->plan_file, path)) app_set_plan_file(a, path);
         char *nerr = NULL;
         char *norm = app_plan_normalize_title(rt, &nerr);
-        char *r = xasprintf("Plan refinement requested. Update the plan file, then submit %s with `propose` again when ready.",
-                            norm ? norm : rt);
+        json_t *ctx = json_obj();
+        json_set_bool(ctx, "noForm", a->plan_approval_no_form);
+        json_set_bool(ctx, "stillPlanning", a->plan_mode);
+        json_set_str(ctx, "title", norm ? norm : rt);
+        char *r = prompt_render("coding-agent/prompts/system/acp-plan-not-approved.md", ctx);
+        json_free(ctx);
         *details = json_obj();
         json_set_str(*details, "planFilePath", path);
         json_set_str(*details, "title", rt);
@@ -840,7 +847,7 @@ int app_plan_restore_from_session(app_t *a) {
         const json_t *x = json_at(path, i);
         if (!str_eq(json_get_str(x, "type"), "mode_change")) continue;
         const char *m = json_get_str(x, "mode");
-        if (str_eq(m, "plan") || str_eq(m, "plan_paused")) break;
+        if (str_eq(m, "plan")) break;
         const char *ap = json_get_str(json_get(x, "data"), "approvedPlanFilePath");
         if (ap) {
             free(a->plan_reference_path);
@@ -852,15 +859,16 @@ int app_plan_restore_from_session(app_t *a) {
     json_arr_foreach(path, i, e) if (str_eq(json_get_str(e, "type"), "mode_change")) last = e;
     const char *mode = last ? json_get_str(last, "mode") : NULL;
     int r = 0;
-    if (str_eq(mode, "plan") || str_eq(mode, "plan_paused")) {
+    /* a recorded plan pause (plan_paused) already restored the normal tools and model: it reads as inactive */
+    if (str_eq(mode, "plan")) {
         if (!settings_bool("plan.enabled", true)) {
             json_t *n = json_obj();
             json_set_str(n, "type", "mode_change");
             json_set_str(n, "mode", "none");
             session_append_entry(a->session, n);
-        } else if (str_eq(mode, "plan") && a->opts.no_tools) { /* #enterPlanMode's --no-tools refusal (omp 8f6cd5955d) */
+        } else if (a->opts.no_tools) { /* #enterPlanMode's --no-tools refusal (omp 8f6cd5955d) */
             app_notice(a, "warning", "Plan mode is unavailable in a --no-tools session.");
-        } else if (str_eq(mode, "plan")) {
+        } else {
             const json_t *data = json_get(last, "data");
             const char *pf = json_get_str(data, "planFilePath");
             if (a->plan_mode) app_exit_plan_mode_silently(a);
@@ -882,15 +890,9 @@ int app_plan_restore_from_session(app_t *a) {
             }
             app_enter_plan_mode(a, pf, false);
             r = 1;
-        } else {
-            if (a->plan_mode) app_exit_plan_mode_silently(a);
-            a->plan_paused = true;
-            a->plan_has_entered = true;
-            r = 2;
         }
-    } else if (a->plan_mode || a->plan_paused) {
+    } else if (a->plan_mode) {
         app_exit_plan_mode_silently(a);
-        a->plan_paused = false;
         a->plan_has_entered = false;
     }
     json_free(path);
@@ -901,7 +903,7 @@ int app_plan_restore_from_session(app_t *a) {
  * mode_change, and the pre-plan model comes back (restorePlanModel: the new session records no model of its own
  * yet). Runs before the new session records its model, so the restore journals nothing in either session. */
 void app_plan_clear_transient(app_t *a) {
-    if (!a->plan_mode && !a->plan_paused) return;
+    if (!a->plan_mode) return;
     if (a->plan_prev_set && a->plan_prev_model) {
         const ai_model_t *prev_model = a->model;
         const char *prev_wire = app_wire_thinking(a);
@@ -926,7 +928,6 @@ void app_plan_clear_transient(app_t *a) {
 /* clear the live plan state without journaling (the session being left/entered already says so) */
 void app_exit_plan_mode_silently(app_t *a) {
     a->plan_mode = false;
-    a->plan_paused = false;
     a->env->propose_plan = NULL;
     drop_plan_context(a);
     app_rebuild_system_prompt(a);

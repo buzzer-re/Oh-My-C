@@ -1331,6 +1331,7 @@ static char *render_input(const char *text, int width) {
 }
 
 static const char *const COMPACTION_INPUT_HINT = "400k base \xc2\xb7 f400k fixed \xc2\xb7 80% \xc2\xb7 empty resets";
+static const char *const NAME_INPUT_HINT = "letters, digits, - and _"; /* accepted role/preset names */
 
 static char *render_name_strip(hub_t *h, int width) {
     char *label_text = h->name_purpose == N_COMPACTION ? xasprintf("%s limit:", h->strip_model->id)
@@ -1360,7 +1361,7 @@ static char *render_name_strip(hub_t *h, int width) {
             free(t);
             if (!hint) hint = S(TUI_TC_DIM, COMPACTION_INPUT_HINT);
         }
-    } else hint = S(TUI_TC_DIM, "(letters, digits, - and _)");
+    } else hint = h->name_error ? S(TUI_TC_ERROR, h->name_error) : S(TUI_TC_DIM, NAME_INPUT_HINT); /* nameNotice */
     char *line = xasprintf("%s %s %s", label, input, hint);
     char *r = tui_truncate_to_width(line, width, NULL);
     free(line);
@@ -2143,6 +2144,22 @@ static void activate_chip(hub_t *h) {
     free(role);
 }
 
+/* nameError: why `name` can't be a new role or preset (a role taken by a visible one), else NULL (owned) */
+static char *name_refusal(hub_t *h, const char *name) {
+    if (!*name) return xstrdup("Enter a name");
+    if (mp_valid_name(name)) {
+        if (h->name_purpose != N_ROLE) return NULL;
+        strvec_t vis = visible_roles(h);
+        bool taken = strvec_contains(&vis, name);
+        strvec_free(&vis);
+        return taken ? xasprintf("Role \"%s\" already exists", name) : NULL;
+    }
+    for (const char *p = name; *p; p++)
+        if (isspace((unsigned char)*p)) return xstrdup("No spaces: use - or _ between words");
+    if (!isalpha((unsigned char)name[0])) return xstrdup("Start with a letter");
+    return xasprintf("Use only %s", NAME_INPUT_HINT);
+}
+
 static void submit_name(hub_t *h) {
     char *v = str_trim(sb_cstr(&h->name_input));
     if (h->name_purpose == N_COMPACTION) {
@@ -2158,19 +2175,15 @@ static void submit_name(hub_t *h) {
             close_strip(h);
             refresh_after_mutation(h);
         }
-    } else if (mp_valid_name(v)) {
-        if (h->name_purpose == N_PRESET) {
+    } else {
+        free(h->name_error);
+        h->name_error = name_refusal(h, v); /* the prompt stays open, saying why */
+        if (!h->name_error) {
             close_strip(h);
-            save_preset(h, v);
-            refresh_after_mutation(h);
-        } else {
-            strvec_t vis = visible_roles(h);
-            bool exists = strvec_contains(&vis, v);
-            strvec_free(&vis);
-            if (!exists) {
-                close_strip(h);
-                start_assign(h, v);
-            }
+            if (h->name_purpose == N_PRESET) {
+                save_preset(h, v);
+                refresh_after_mutation(h);
+            } else start_assign(h, v);
         }
     }
     free(v);
@@ -2213,10 +2226,8 @@ static void name_key(hub_t *h, const tui_key_t *k) {
         h->name_input.s[i] = 0;
     } else
         return;
-    if (h->name_purpose == N_COMPACTION) {
-        free(h->name_error);
-        h->name_error = NULL;
-    }
+    free(h->name_error); /* an edit clears the last refusal */
+    h->name_error = NULL;
 }
 
 /* ---------- navigation ---------- */

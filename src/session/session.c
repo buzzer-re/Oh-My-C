@@ -164,6 +164,82 @@ session_t *session_create_file(const char *cwd, const char *file) {
     return s;
 }
 
+bool session_metadata_only(const session_t *s) {
+    static const char *const META[] = {"model_change", "thinking_level_change", "service_tier_change", "session_info"};
+    bool only = true;
+    session_lock(s);
+    const json_t *e;
+    json_arr_foreach(s->entries, i, e) {
+        const char *t = json_get_str(e, "type");
+        bool meta = false;
+        for (size_t k = 0; k < ARRAY_LEN(META) && !meta; k++) meta = str_eq(t, META[k]);
+        if (!meta) only = false;
+    }
+    session_unlock(s);
+    return only;
+}
+
+/* SESSION_ID_RE: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/ */
+bool session_id_valid(const char *id) {
+    if (!id || strlen(id) != 36) return false;
+    for (int i = 0; i < 36; i++) {
+        bool dash = i == 8 || i == 13 || i == 18 || i == 23;
+        if (dash ? id[i] != '-' : !((id[i] >= '0' && id[i] <= '9') || (id[i] >= 'a' && id[i] <= 'f'))) return false;
+    }
+    return true;
+}
+
+void session_set_id(session_t *s, const char *id) {
+    json_set_str(s->header, "id", id);
+    if (s->persist && s->file && !s->on_disk && s->dir) {
+        char *fts = file_safe_ts(json_get_str(s->header, "timestamp"));
+        free(s->file);
+        s->file = xasprintf("%s/%s_%s.jsonl", s->dir, fts, id);
+        free(fts);
+    }
+}
+
+/* a `*_<id>.jsonl` file in `dir` (owned path) or NULL */
+static char *session_file_in_dir(const char *dir, const char *id) {
+    dirlist_t dl;
+    if (!dir || fs_list_dir(dir, &dl) != 0) return NULL;
+    char *suffix = xasprintf("_%s.jsonl", id), *found = NULL;
+    for (size_t i = 0; i < dl.n && !found; i++)
+        if (!dl.v[i].is_dir && str_ends(dl.v[i].name, suffix)) found = path_join(dir, dl.v[i].name);
+    free(suffix);
+    dirlist_free(&dl);
+    return found;
+}
+
+char *session_file_by_id(const char *id, const char *dir, bool global) {
+    char *f = session_file_in_dir(dir, id);
+    if (f || !global) return f;
+    session_list_t l;
+    session_list_all(&l);
+    for (size_t i = 0; i < l.n && !f; i++)
+        if (str_eq(l.v[i].id, id)) f = xstrdup(l.v[i].path);
+    session_list_free(&l);
+    return f;
+}
+
+int session_explicit_id(const char *id, const char *dir, int resume, char **err) {
+    if (!session_id_valid(id)) {
+        char *q = json_quote(id);
+        *err = xasprintf("Session id %s is not a lowercase UUID.", q);
+        free(q);
+        return -1;
+    }
+    char *local = session_file_in_dir(dir, id), *any = local ? NULL : session_file_by_id(id, NULL, true);
+    int r;
+    if (local) r = resume != 0 ? 1 : -1;
+    else if (any) r = resume == 2 ? 1 : -1;
+    else r = session_lease_held(id) ? -1 : 0;
+    free(local);
+    free(any);
+    if (r < 0) *err = xasprintf("Session id %s is already in use.", id);
+    return r;
+}
+
 void session_free(session_t *s) {
     if (!s) return;
     if (s->lease_fd > 0) close(s->lease_fd - 1); /* releases the lease */
@@ -612,6 +688,34 @@ const char *session_append_before_leaf(session_t *s, json_t *entry) {
     free(id);
     session_unlock(s);
     return json_get_str(e, "id");
+}
+
+/* appendSamplingChange: a child of the leaf that records the leaf as its activeLeafId, so the leaf stays put */
+const char *session_append_sampling_change(session_t *s, json_t *sampling) {
+    json_t *entry = json_obj();
+    json_set_str(entry, "type", "sampling_change");
+    json_set(entry, "sampling", sampling);
+    session_lock(s);
+    char *id = new_entry_id(s);
+    json_t *e = build_entry(entry, id, s->leaf_id ? json_str(s->leaf_id) : NULL);
+    json_set(e, "activeLeafId", s->leaf_id ? json_str(s->leaf_id) : json_null());
+    json_push(s->entries, e);
+    hmap_put(&s->by_id, id, e);
+    free(id);
+    persist_entry(s, e);
+    session_unlock(s);
+    return json_get_str(e, "id");
+}
+
+json_t *session_sampling_overrides(const session_t *s) {
+    json_t *r = NULL;
+    session_lock(s);
+    for (size_t i = json_len(s->entries); i-- > 0 && !r;) {
+        const json_t *e = json_at(s->entries, i);
+        if (str_eq(json_get_str(e, "type"), "sampling_change")) r = json_is_obj(json_get(e, "sampling")) ? json_clone(json_get(e, "sampling")) : json_obj();
+    }
+    session_unlock(s);
+    return r;
 }
 
 static bool usage_window_boundary(const json_t *e) {
@@ -1393,9 +1497,96 @@ void session_context_free(session_context_t *c) {
     memset(c, 0, sizeof(*c));
 }
 
-session_t *session_fork(const session_t *s, const char *leaf_id, const char *session_dir) {
+bool session_fork_trigger_automatic(const char *trigger) {
+    return str_eq(trigger, "rewind") || str_eq(trigger, "edit") || str_eq(trigger, "retry");
+}
+
+/* position of `leaf_id` in the session's entries (-1: none) */
+static long entry_position(const session_t *s, const char *leaf_id) {
+    const json_t *e;
+    json_arr_foreach(leaf_id ? s->entries : NULL, i, e) if (str_eq(json_get_str(e, "id"), leaf_id)) return (long)i;
+    return -1;
+}
+
+/* #branchesPast: the session `header` branches off when `leaf_id` (at `target` in this file; NULL: none) lies in the
+ * prefix `header`'s session copied, else NULL. A copied prefix is written first, so an entry at or before a session's
+ * `forkedAt` in file order is its parent's turn; a `forkedAt` this file lacks lies past its prefix. */
+static const char *branches_past(const session_t *s, const json_t *header, const char *leaf_id, long target) {
+    const json_t *at = json_get(header, "forkedAt");
+    const char *branch_of = json_get_str(header, "branchOf");
+    if (!session_fork_trigger_automatic(json_get_str(header, "forkTrigger")) || !branch_of || !at) return NULL;
+    const char *forked_at = json_is_str(at) ? json_sv(at) : NULL;
+    long end = entry_position(s, forked_at);
+    bool copied = !leaf_id || (forked_at && (end < 0 || target <= end));
+    return copied ? branch_of : NULL;
+}
+
+/* #readSessionHeader: the header of session `id` in `dir` from its file's first 64 KiB: `<time>_<id>.jsonl`, then
+ * the files whose names carry no id (a resume by path kept writing them); NULL if absent (owned) */
+static json_t *header_in_dir(const char *dir, const char *id) {
+    dirlist_t dl;
+    if (!dir || fs_list_dir(dir, &dl) != 0) return NULL;
+    char *suffix = xasprintf("_%s.jsonl", id);
+    json_t *found = NULL;
+    for (int pass = 0; pass < 2 && !found; pass++)
+        for (size_t i = 0; i < dl.n && !found; i++) {
+            const char *nm = dl.v[i].name;
+            if (dl.v[i].is_dir || !str_ends(nm, ".jsonl") || (pass ? strchr(nm, '_') != NULL : !str_ends(nm, suffix)))
+                continue;
+            char *p = path_join(dir, nm);
+            size_t len = 0;
+            bool trunc = false;
+            char *data = fs_read_limit(p, 64 * 1024, &len, &trunc);
+            free(p);
+            strvec_t lines = data ? str_split_lines(data, len) : (strvec_t){0};
+            free(data);
+            for (size_t k = 0; k < lines.n && k < 8 && !found; k++) { /* the title slot, then the header */
+                json_t *j = *lines.v[k] ? json_parse_str(lines.v[k]) : NULL;
+                if (str_eq(json_get_str(j, "type"), "session") && str_eq(json_get_str(j, "id"), id)) found = j;
+                else json_free(j);
+            }
+            strvec_free(&lines);
+        }
+    free(suffix);
+    dirlist_free(&dl);
+    return found;
+}
+
+/* resolveBranchOrigin: where a rewind, edit or retry keeping the conversation through `leaf_id` (NULL: nothing)
+ * branches off: the nearest session up this one's `branchOf` chain whose own turns, not the prefix it copied, hold
+ * it. Each step up reads that session's header from the session directory; one that cannot be read ends the walk at
+ * its id. Owned. */
+static char *branch_origin(const session_t *s, const char *leaf_id) {
+    long target = entry_position(s, leaf_id);
+    char *id = xstrdup(session_id(s));
+    json_t *owned = NULL;
+    const json_t *header = s->header;
+    strvec_t seen = {0};
+    strvec_push(&seen, id);
+    for (;;) {
+        const char *up = header ? branches_past(s, header, leaf_id, target) : NULL;
+        if (!up || strvec_contains(&seen, up)) break;
+        free(id);
+        id = xstrdup(up);
+        strvec_push(&seen, id);
+        json_free(owned);
+        owned = s->persist ? header_in_dir(s->dir, id) : NULL;
+        header = owned;
+    }
+    json_free(owned);
+    strvec_free(&seen);
+    return id;
+}
+
+session_t *session_fork(const session_t *s, const char *leaf_id, const char *session_dir, const char *trigger) {
+    return session_fork_id(s, leaf_id, session_dir, NULL, trigger);
+}
+
+session_t *session_fork_id(const session_t *s, const char *leaf_id, const char *session_dir, const char *new_id,
+                           const char *trigger) {
     session_lock(s);
     session_t *n = session_create(session_cwd(s), session_dir ? session_dir : s->dir);
+    if (new_id) session_set_id(n, new_id);
     if (s->title) { /* the fork keeps the session name (createBranchedSession / fork) */
         n->title = xstrdup(s->title);
         n->title_source = xstrdup(s->title_source ? s->title_source : "auto");
@@ -1403,6 +1594,16 @@ session_t *session_fork(const session_t *s, const char *leaf_id, const char *ses
         json_set_str(n->header, "titleSource", n->title_source);
     }
     json_set_str(n->header, "parentSession", session_id(s));
+    /* what made the fork; a rewind, edit or retry also records the last entry it kept (null: none) and the session
+     * whose own turn that is, the one it branches off in the conversation (omp dbafb047bc) */
+    if (trigger) json_set_str(n->header, "forkTrigger", trigger);
+    if (session_fork_trigger_automatic(trigger)) {
+        const char *kept = leaf_id ? (*leaf_id ? leaf_id : NULL) : s->leaf_id;
+        json_set(n->header, "forkedAt", kept ? json_str(kept) : json_null());
+        char *origin = branch_origin(s, kept);
+        json_set_str(n->header, "branchOf", origin);
+        free(origin);
+    }
     /* the fork keeps the source's extra workspace roots (minus its own cwd) */
     strvec_t roots = session_additional_dirs(s);
     session_set_additional_dirs(n, &roots);
@@ -1756,6 +1957,36 @@ static void session_info_free(session_info_t *i) {
     free(i->cwd);
     free(i->title);
     free(i->first_message);
+    free(i->parent);
+    free(i->fork_trigger);
+    free(i->branch_of);
+}
+
+/* an ISO-8601 UTC timestamp (`2026-01-02T03:04:05.678Z`) in ms, 0 when unreadable */
+static int64_t iso_ms(const char *s) {
+    struct tm tm = {0};
+    int ms = 0;
+    if (!s || sscanf(s, "%d-%d-%dT%d:%d:%d.%d", &tm.tm_year, &tm.tm_mon, &tm.tm_mday, &tm.tm_hour, &tm.tm_min,
+                     &tm.tm_sec, &ms) < 6)
+        return 0;
+    tm.tm_year -= 1900;
+    tm.tm_mon -= 1;
+    time_t t = timegm(&tm);
+    return t == (time_t)-1 ? 0 : (int64_t)t * 1000 + ms;
+}
+
+/* the listing's facts from a session header: id, cwd, creation time and what it was forked from */
+static void info_from_header(session_info_t *info, const json_t *h) {
+    static const char *const TRIGGERS[] = {"rewind", "edit",     "retry",  "fork", "btw",
+                                           "tan",    "transfer", "collab", "task", "linked"};
+    info->id = xstrdup(json_get_str(h, "id"));
+    info->cwd = xstrdup(json_get_str(h, "cwd"));
+    info->created_ms = iso_ms(json_get_str(h, "timestamp"));
+    const char *p = json_get_str(h, "parentSession"), *t = json_get_str(h, "forkTrigger"), *b = json_get_str(h, "branchOf");
+    if (p && *p) info->parent = xstrdup(p);
+    for (size_t k = 0; t && k < ARRAY_LEN(TRIGGERS); k++)
+        if (!strcmp(t, TRIGGERS[k])) info->fork_trigger = xstrdup(t);
+    if (b) info->branch_of = xstrdup(b);
 }
 
 void session_list_free(session_list_t *l) {
@@ -1822,8 +2053,7 @@ static bool read_info(const char *path, session_info_t *info) {
             if (tt && *tt) info->title = xstrdup(tt);
         } else if (str_eq(t, "session") && !ok) { /* the first header wins, as in session_open */
             ok = true;
-            info->id = xstrdup(json_get_str(j, "id"));
-            info->cwd = xstrdup(json_get_str(j, "cwd"));
+            info_from_header(info, j);
             if (!info->title && json_get_str(j, "title")) info->title = xstrdup(json_get_str(j, "title"));
         } else if (str_eq(t, "custom_message") && !info->first_message) {
             /* a skill-started session previews by its `/skill:<name> [args]`, never the expanded SKILL.md (omp
@@ -1879,17 +2109,14 @@ static bool read_head_info(const char *path, session_info_t *info, bool *is_sess
         const char *title = json_get_str(j, "title");
         if (str_eq(type, "session")) {
             *is_session = true;
-            info->id = xstrdup(json_get_str(j, "id"));
-            info->cwd = xstrdup(json_get_str(j, "cwd"));
+            info_from_header(info, j);
         }
         if ((str_eq(type, "session") || str_eq(type, "title")) && title && *title && !info->title) info->title = xstrdup(title);
         json_free(j);
         line = nl + 1;
     }
     if (!*is_session || !info->title) {
-        free(info->id);
-        free(info->cwd);
-        free(info->title);
+        session_info_free(info);
         memset(info, 0, sizeof(*info));
         return false;
     }

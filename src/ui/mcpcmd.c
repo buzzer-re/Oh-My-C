@@ -1522,7 +1522,24 @@ static void *enable_worker(void *p) {
         goto out;
     }
     bool now = !(json_is_bool(json_get(cfg, "enabled")) && !json_get_bool(cfg, "enabled", true));
-    if (now == on) {
+    /* an earlier `/mcp enable` past `platforms` left a user allowlist entry that outranks `enabled: false`: a disable
+     * drops it first so it sticks, also for a config already stuck that way (omp 90cf7632cb) */
+    bool forced = false;
+    if (!on) {
+        char *up = mcp_config_path("user", j->cwd);
+        json_t *fl = mcp_config_force_enabled(up), *x;
+        json_arr_foreach(fl, i, x) forced = forced || str_eq(json_sv(x), j->name);
+        json_free(fl);
+        if (forced && mcp_config_set_force_enabled(up, j->name, false, &err) != 0) {
+            char *m = xasprintf("Failed to disable server: %s", err);
+            ERR(u, m);
+            free(m);
+            free(up);
+            goto out;
+        }
+        free(up);
+    }
+    if (now == on && !forced) {
         char *raw = xasprintf("Server \"%s\" is already %s.", j->name, on ? "enabled" : "disabled"), *s = S(TUI_TC_MUTED, raw);
         char *t = xasprintf("\n%s\n", s);
         MSG(u, t);

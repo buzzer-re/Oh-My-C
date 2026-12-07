@@ -248,6 +248,11 @@ check "glob missing"   $'Tool said: None of the 2 paths exist:\n- nope/*.ts\n- a
 check "plain answer"   "plain answer"                    "$B" --model mock/mock-1 -p "hi"
 check "continue"       "plain answer"                    "$B" --model mock/mock-1 -c -p "again"
 check "json mode"      '"type":"agent_end"'              "$B" --model mock/mock-1 --mode json -p "bash:echo j"
+# U+0085/U+2028/U+2029 in tool output are escaped, so line readers (Python splitlines) keep each event whole (omp a887bf01e9)
+check "json line breakers" "lines ok"  bash -c "'$B' --model mock/mock-1 --no-session --mode json -p \"bash:printf 'a\\\\342\\\\200\\\\250b\\\\342\\\\200\\\\251c'\" </dev/null | python3 -I -c 'import json,sys
+t = sys.stdin.read()
+ok = all(json.loads(l) is not None for l in t.splitlines() if l) and \"\\\\u2028b\\\\u2029c\" in t
+print(\"lines ok\" if ok else t[-400:])'"
 check "rpc mode"       '"status":"completed"'            bash -c "printf '%s\n' '{\"id\":\"1\",\"type\":\"prompt\",\"message\":\"bash:echo r\"}' | (cat; sleep 2) | '$B' --model mock/mock-1 --mode rpc"
 check "sessions list"  "msgs"                            "$B" sessions
 check "no-session"     "plain answer"                    "$B" --model mock/mock-1 --no-session -p "x"
@@ -517,6 +522,12 @@ printf -- '---\nname: demo\ndescription: Demo skill for tests, covering routing 
 printf 'Project rule: always test.\n' > AGENTS.md
 check "skill url"      "SKILL BODY LINE"  "$B" --model mock/mock-1 -p "read:skill://demo"
 check "unknown skill"  $'Unknown skill: nope\nAvailable: demo'  "$B" --model mock/mock-1 -p "read:skill://nope"
+# --skill <path> loads a skill outside discovery, also under --no-skills, replacing a discovered one of the same name (omp 8255f2bbac)
+mkdir -p "$T/xskill/extra" "$T/xskill/demo"
+printf -- '---\nname: extra\ndescription: Explicit skill\n---\nEXTRA BODY\n' > "$T/xskill/extra/SKILL.md"
+printf -- '---\nname: demo\ndescription: Replacement demo\n---\nREPLACED DEMO\n' > "$T/xskill/demo/SKILL.md"
+check "skill flag"     "EXTRA BODY"     "$B" --model mock/mock-1 --no-session --no-skills --skill "$T/xskill/extra/SKILL.md" -p "read:skill://extra"
+check "skill replaces" "REPLACED DEMO"  "$B" --model mock/mock-1 --no-session --skill "$T/xskill/demo" -p "read:skill://demo"
 # located internal URLs read under the URL's identity (omp read.ts LocatedRead): an immutable scheme mints no
 # ranged :raw keeps each line's terminator, per-range :raw lists, an extensionless SQLite file (omp 49018fe880)
 printf 'A\nB\nC\nD\n' > rawr.txt
@@ -1125,12 +1136,14 @@ rec = [e for e in es if e.get("type") == "custom" and e.get("customType", "").st
 d = rec[-1]["data"] if rec else {}
 print(" ".join(e["customType"][len("tool_approval_"):] for e in rec), "approved=%s" % d.get("approved"), d.get("reason"))' "${OMC_CODING_AGENT_DIR:-$HOME/.omc/agent}"
 check "acp yolo"       "tool_call_update completed acp-yolo"  python3 -I "$ROOT/tests/e2e/acp_client.py" "$B" "bash:echo acp-yolo" reject_once --yolo
+# the call's intent label rides _meta.intent beside a command title (omp 6dba3e097e)
+check "acp intent"     'tool_call execute $ echo acp-intent pending intent=Echoing a marker'  python3 -I "$ROOT/tests/e2e/acp_client.py" "$B" 'call:bash:{"command":"echo acp-intent","i":"Echoing a marker"}'
 check "acp forget"     "Remembered approvals forgotten; the next read or write asks again."  python3 -I "$ROOT/tests/e2e/acp_client.py" "$B" "/forget-approvals"
 # ACP parity (WP-16): `omc acp`, session lifecycle (load replay / resume / fork / close), configOptions, steering,
 # stop reasons, usage_update, and the fs / terminal / elicitation client bridges and client mcpServers
 timeout 120 python3 -I "$ROOT/tests/e2e/acp_session.py" "$B" "$ROOT/tests/e2e/mock_mcp.py" > "$T/acp_session.out" 2>&1 </dev/null
 for c in init configOptions bootstrap "fs read" "fs write" "fs write unpersisted" terminal usage_update "turn usage" "terminal signal" "steering idle" \
-         set_config_option refusal "fork close" "stub close" "load replay" resume elicitation "mcp servers" "mcp details"; do
+         set_config_option "plan no form" "empty session" refusal "provider failure" "fork close" "stub close" "load replay" resume elicitation "mcp servers" "mcp details"; do
     check "acp $c" "ok $c" cat "$T/acp_session.out"
 done
 # tool approval (WP-10): tools.approvalMode tiers, tools.approval policies, restricted folders, CLI flags
@@ -1164,7 +1177,7 @@ if python3 -c 'import pty' 2>/dev/null; then
     # plan mode journals the pre-plan model; a resumed plan session runs the plan model (the last model change) and
     # restores the pre-plan model when planning ends (omp 05aca3f69c, sdk.ts restoreSessionModel)
     mkdir -p "$T/planres/agent" && cp "$T/agent/models.yml" "$T/planres/agent/"
-    check "plan resume tui" $'composer ok\nplan on ok\nturn ok\njournal ok\nplan model ok\nresumed in plan ok\nresumed on plan model ok\nplan off ok\nrestored ok'  python3 -I "$ROOT/tests/e2e/plan_resume_tui.py" "$B" "$T/planres/agent"
+    check "plan resume tui" $'composer ok\nplan on ok\nturn ok\njournal ok\nplan model ok\nresumed in plan ok\nresumed on plan model ok\nplan off ok\nrestored ok\nplan exit journal ok'  python3 -I "$ROOT/tests/e2e/plan_resume_tui.py" "$B" "$T/planres/agent"
     # /settings: option-less string rows are text fields; Todo Backend offers Native (omp b0d3834d78)
     check "settings rows tui" $'text field ok\ntodo backend row ok\nnative choice ok'  python3 -I "$ROOT/tests/e2e/settings_rows_tui.py" "$B" "$T/setrows"
     # Models hub: Enter Enter on a just-assigned row keeps its role; moving the strip or the cursor re-arms it (omp bb6d78c023)

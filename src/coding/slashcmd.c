@@ -50,6 +50,7 @@ static void h_wt(const slash_parsed_t *, slash_rt_t *, slash_result_t *);
 static void h_add_dir(const slash_parsed_t *, slash_rt_t *, slash_result_t *);
 static void h_remove_dir(const slash_parsed_t *, slash_rt_t *, slash_result_t *);
 static void h_usage(const slash_parsed_t *, slash_rt_t *, slash_result_t *);
+static void h_sampling(const slash_parsed_t *, slash_rt_t *, slash_result_t *);
 
 /* upstream name -> supported subcommands ("*" all, NULL none), TUI handler present, text handler.
  * Subcommands left out are not implemented (their upstream behaviour would be advertised falsely). */
@@ -72,6 +73,7 @@ static const struct {
     {"prewalk", "*", false, h_prewalk},
     {"modelpreset", "*", true, h_modelpreset},
     {"effort", "*", true, h_effort},
+    {"sampling", "*", false, h_sampling},
     {"fast", "*", true, h_fast},
     {"ultrafast", "*", true, h_fast},
     {"slow", "*", true, h_slow},
@@ -84,7 +86,7 @@ static const struct {
     {"open", NULL, true, NULL},
     {"schedule", "*", true, NULL},
     {"todo", "*", true, NULL},
-    {"session", "info delete pin", true, NULL},
+    {"session", "info delete pin unpin", true, NULL},
     {"jobs", "full kill", true, NULL},
     {"agents", NULL, true, NULL},
     {"hub", NULL, true, NULL},
@@ -486,6 +488,13 @@ const ai_model_t *slash_resolve_session_model(const char *selector, char **level
     return m;
 }
 
+/* resolveModelSwitch (builtin-modes.ts, /model and /switch): the session selector. Upstream first splits a
+ * `:<speed>` suffix off (splitCliModelSpeed) and applies it after the switch (setModelSpeed); omc's speed
+ * helpers live with the service tiers (src/ai/service_tier.c) and plug in here. */
+const ai_model_t *slash_resolve_model_switch(const char *selector, char **level) {
+    return slash_resolve_session_model(selector, level);
+}
+
 static void out(slash_rt_t *rt, const char *text) {
     if (rt->output && text && *text) rt->output(rt->ud, text);
 }
@@ -516,7 +525,7 @@ static void h_slow(const slash_parsed_t *c, slash_rt_t *rt, slash_result_t *res)
     char *arg = lower_trim(c->args);
     char *m = modelctl_slow_command(rt->app, arg);
     if (m) out(rt, m);
-    else usage(rt, res, "Usage: /slow [on|off|status]");
+    else usage(rt, res, SPEED_USAGE("slow"));
     free(m);
     free(arg);
 }
@@ -528,20 +537,32 @@ static void h_extended_context(const slash_parsed_t *c, slash_rt_t *rt, slash_re
     free(m);
 }
 
+/* builtin-modes.ts model handle: `/model <selector>` resolves like /switch (resolveModelSwitch) and sets the model */
 static void h_model(const slash_parsed_t *c, slash_rt_t *rt, slash_result_t *res) {
     app_t *a = rt->app;
     if (*c->args) {
-        char *err = NULL;
-        if (app_set_model(a, c->args[0] == '^' ? c->args + 1 : c->args, &err) != 0) {
+        char *lv = NULL;
+        const ai_model_t *match = slash_resolve_model_switch(c->args, &lv);
+        if (!match) {
             char *m = xasprintf("Unknown model: %s. Use ACP `session/setModel` for picker-driven selection or list available models with /model.", c->args);
             usage(rt, res, m);
             free(m);
+            return;
+        }
+        char *err = NULL, *sel = xasprintf("%s/%s", match->provider, match->id);
+        if (app_set_model(a, sel, &err) != 0) {
+            char *m = xasprintf("Failed to set model: %s", err ? err : "unknown error");
+            usage(rt, res, m);
+            free(m);
         } else {
+            if (lv) app_set_thinking_level(a, lv);
             char *m = xasprintf("Model set to %s/%s.", a->model->provider, a->model->id);
             out(rt, m);
             free(m);
         }
+        free(sel);
         free(err);
+        free(lv);
         return;
     }
     char *m = a->model ? xasprintf("Current model: %s/%s", a->model->provider, a->model->id) : xstrdup("No model is currently selected.");
@@ -560,7 +581,7 @@ static void h_switch(const slash_parsed_t *c, slash_rt_t *rt, slash_result_t *re
         return;
     }
     char *lv = NULL;
-    const ai_model_t *m = slash_resolve_session_model(c->args, &lv);
+    const ai_model_t *m = slash_resolve_model_switch(c->args, &lv);
     if (!m) {
         char *u = xasprintf("Unknown model: %s", c->args);
         usage(rt, res, u);
@@ -580,6 +601,90 @@ static void h_switch(const slash_parsed_t *c, slash_rt_t *rt, slash_result_t *re
     }
     free(err);
     free(lv);
+}
+
+/* builtin-modes.ts DECIMAL: /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i */
+static bool decimal_text(const char *s) {
+    if (*s == '+' || *s == '-') s++;
+    size_t lead = strspn(s, "0123456789");
+    s += lead;
+    size_t frac = 0;
+    if (*s == '.') {
+        frac = strspn(s + 1, "0123456789");
+        s += 1 + frac;
+    }
+    if (!lead && !frac) return false;
+    if (*s == 'e' || *s == 'E') {
+        s++;
+        if (*s == '+' || *s == '-') s++;
+        size_t exp = strspn(s, "0123456789");
+        if (!exp) return false;
+        s += exp;
+    }
+    return !*s;
+}
+
+/* SAMPLING_PARAMETERS: the slash name, the session key, what it accepts */
+static const struct {
+    const char *name, *key, *description;
+} SAMPLING[] = {
+    {"temperature", "temperature", "a finite non-negative number"},
+    {"top_p", "topP", "a number from 0 to 1"},
+    {"top_k", "topK", "a non-negative integer"},
+};
+
+static bool sampling_accepts(size_t i, double v) {
+    if (i == 0) return isfinite(v) && v >= 0;
+    if (i == 1) return v >= 0 && v <= 1;
+    return isfinite(v) && v == floor(v) && fabs(v) <= 9007199254740991.0 && v >= 0; /* Number.isSafeInteger */
+}
+
+/* formatSamplingParameter: `<name>: <value ?? "provider default">` */
+static void sampling_line(sb_t *b, app_t *a, size_t i) {
+    double v = app_sampling_value(a, SAMPLING[i].key);
+    sb_appendf(b, "%s: ", SAMPLING[i].name);
+    if (isnan(v)) sb_append(b, "provider default");
+    else json_js_num_sb(b, v);
+}
+
+/* /sampling [temperature|top_p|top_k] [value|default]: show or set this session's sampling overrides */
+static void h_sampling(const slash_parsed_t *c, slash_rt_t *rt, slash_result_t *res) {
+    char *verb, *rest;
+    slash_subcommand(c->args, &verb, &rest);
+    sb_t b = SB_INIT;
+    if (!*verb) {
+        for (size_t i = 0; i < ARRAY_LEN(SAMPLING); i++) {
+            if (i) sb_append(&b, ", ");
+            sampling_line(&b, rt->app, i);
+        }
+        out(rt, sb_cstr(&b));
+        goto done;
+    }
+    size_t i = 0;
+    while (i < ARRAY_LEN(SAMPLING) && !str_eq(SAMPLING[i].name, verb)) i++;
+    if (i == ARRAY_LEN(SAMPLING)) {
+        usage(rt, res, "Usage: /sampling [temperature|top_p|top_k] [value|default]");
+        goto done;
+    }
+    if (*rest) {
+        if (!strcasecmp(rest, "default")) app_set_sampling_override(rt->app, SAMPLING[i].key, NAN);
+        else {
+            double v = decimal_text(rest) ? strtod(rest, NULL) : NAN;
+            if (isnan(v) || !sampling_accepts(i, v)) {
+                char *m = xasprintf("%s expects %s, or default.", SAMPLING[i].name, SAMPLING[i].description);
+                usage(rt, res, m);
+                free(m);
+                goto done;
+            }
+            app_set_sampling_override(rt->app, SAMPLING[i].key, v);
+        }
+    }
+    sampling_line(&b, rt->app, i);
+    out(rt, sb_cstr(&b));
+done:
+    sb_free(&b);
+    free(verb);
+    free(rest);
 }
 
 /* /prewalk [into] | restart [from] [into] | off */
@@ -829,9 +934,16 @@ static void h_usage(const slash_parsed_t *c, slash_rt_t *rt, slash_result_t *res
     free(rest);
 }
 
+/* /dirs: a report on hosts with a report surface (the TUI), the `Workspace directories:` listing elsewhere */
 static void h_dirs(const slash_parsed_t *c, slash_rt_t *rt, slash_result_t *res) {
     (void)c;
     (void)res;
+    if (rt->report) {
+        char *lines = app_workspace_dir_lines(rt->app, "");
+        rt->report(rt->ud, "Workspace Directories", lines);
+        free(lines);
+        return;
+    }
     char *m = app_workspace_dirs_text(rt->app, NULL);
     out(rt, m);
     free(m);
@@ -907,32 +1019,47 @@ static char *check_dir(const char *path) {
     return NULL;
 }
 
+/* withQueueDrainPaused(() => abort({reason: USER_INTERRUPT_LABEL})): a turn still running would keep issuing tool
+ * calls against the directory being left, so /move and /wt stop it first and wait for it to unwind */
+static void interrupt_turn(app_t *a) {
+    if (!agent_is_running(a->agent)) return;
+    app_abort_user(a);
+    for (int i = 0; i < 6000 && agent_is_running(a->agent); i++) sleep_ms(10);
+}
+
+/* announceSessionMove, unless the session already ran in `cwd` */
+static void announce_move(app_t *a, const char *from_cwd) {
+    if (str_eq(from_cwd, a->cwd)) return;
+    json_free(app_announce_move(a, from_cwd, a->cwd));
+}
+
 static void h_move(const slash_parsed_t *c, slash_rt_t *rt, slash_result_t *res) {
     app_t *a = rt->app;
-    if (agent_is_running(a->agent)) {
-        usage(rt, res, "Cannot move while streaming.");
-        return;
-    }
     if (!*c->args) {
         usage(rt, res, "Usage: /move <path>");
         return;
     }
+    char *from = xstrdup(a->cwd);
     char *path = app_resolve_user_path(a, c->args);
     char *bad = check_dir(path), *err = NULL;
     if (bad) usage(rt, res, bad);
-    else if (app_move(a, path, &err) != 0) usage(rt, res, err);
-    else outf(rt, res, false, "Moved to %s.", a->cwd);
+    else {
+        interrupt_turn(a);
+        if (app_move(a, path, &err) != 0) usage(rt, res, err);
+        else {
+            announce_move(a, from);
+            outf(rt, res, false, "Moved to %s.", a->cwd);
+        }
+    }
     free(bad);
     free(err);
     free(path);
+    free(from);
 }
 
 static void h_wt(const slash_parsed_t *c, slash_rt_t *rt, slash_result_t *res) {
     app_t *a = rt->app;
-    if (agent_is_running(a->agent)) {
-        usage(rt, res, "Cannot create a worktree while streaming.");
-        return;
-    }
+    interrupt_turn(a);
     char *branch = *c->args ? xstrdup(c->args) : session_wt_default_branch();
     char *source = xstrdup(a->cwd), *err = NULL;
     session_wt_t wt;
@@ -941,6 +1068,7 @@ static void h_wt(const slash_parsed_t *c, slash_rt_t *rt, slash_result_t *res) {
     } else if (app_move(a, wt.path, &err) != 0) {
         usage(rt, res, err);
     } else {
+        announce_move(a, source);
         char *cerr = NULL;
         int cleaned = session_wt_clean_source(source, &cerr);
         if (cleaned < 0) outf(rt, res, false, "Warning: Worktree created, but cleaning source checkout failed: %s", cerr);
@@ -1074,18 +1202,28 @@ void slash_execute_text(app_t *a, const char *text, slash_output_fn output, void
     slash_execute_text_ex(a, text, output, NULL, ud, res);
 }
 
-void slash_execute_text_ex(app_t *a, const char *text, slash_output_fn output, void (*agent_invoked)(void *ud), void *ud,
-                           slash_result_t *res) {
+static void execute(app_t *a, const char *text, slash_output_fn output, void (*agent_invoked)(void *ud),
+                    slash_report_fn report, void *ud, slash_result_t *res) {
     memset(res, 0, sizeof *res);
     slash_parsed_t p;
     if (!slash_parse(text, &p)) return;
     const slash_cmd_t *c = slash_lookup(p.name);
     if (c && c->handle) { /* ACP dispatch does not gate on allowArgs */
-        slash_rt_t rt = {a, output, ud, agent_invoked};
+        slash_rt_t rt = {a, output, ud, agent_invoked, report};
         res->kind = SLASH_CONSUMED;
         c->handle(&p, &rt, res);
     }
     slash_parsed_free(&p);
+}
+
+void slash_execute_text_ex(app_t *a, const char *text, slash_output_fn output, void (*agent_invoked)(void *ud), void *ud,
+                           slash_result_t *res) {
+    execute(a, text, output, agent_invoked, NULL, ud, res);
+}
+
+void slash_execute_text_report(app_t *a, const char *text, slash_output_fn output, slash_report_fn report, void *ud,
+                               slash_result_t *res) {
+    execute(a, text, output, NULL, report, ud, res);
 }
 
 bool slash_invokes_agent(app_t *a, const char *name) {

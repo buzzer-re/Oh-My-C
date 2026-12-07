@@ -17,7 +17,7 @@ static const char *const STRING_FLAGS[] = {
     "--cwd", "--config", "--add-dir", "--mode", "--fork", "--provider", "--model", "--smol", "--slow", "--goal",
     "--plan", "--preset", "--prepaint", "--plan-yolo-into", "--prewalk-into", "--spinner-interval", "--max-fps", "--motion", "--max-time", "--warn-cost", "--max-cost", "--api-key", "--system-prompt",
     "--system-prompt-template", "--append-system-prompt", "--session-dir", "--models", "--tools", "--thinking",
-    "--export", "--skills", "--skill", "--approval-mode", "--service-tier",
+    "--export", "--skills", "--skill", "--session-id", "--approval-mode", "--service-tier",
     "--max-turns", /* omc: stop after n turns */
     NULL};
 
@@ -166,6 +166,7 @@ static bool set_string(launch_args_t *r, const char *flag, const char *value) {
     else if (!strcmp(flag, "--config")) strvec_push(&r->config, value);
     else if (!strcmp(flag, "--add-dir")) strvec_push(&r->add_dir, value);
     else if (!strcmp(flag, "--skill")) strvec_push(&r->skill_paths, value); /* repeatable (LIST_FIELDS skillPaths) */
+    else if (!strcmp(flag, "--session-id")) r->session_id = value;
     else if (!strcmp(flag, "--mode")) {
         static const char *const MODES[] = {"text", "json", "rpc", "acp", "rpc-ui", NULL};
         if (in_list(MODES, value)) r->mode = value;
@@ -619,8 +620,14 @@ void launch_remember_argv(int argc, char **argv) {
 strvec_t launch_restart_argv(const char *resume_source) {
     /* ONE_SHOT_LAUNCH_FLAGS: the relaunch supplies its own session source */
     static const char *const ONE_SHOT[] = {"--resume", "-r", "--restore", "--session", "--continue", "-c", "--fork",
-                                           "--from-claude", "--from-codex", "--goal", NULL};
+                                           "--from-claude", "--from-codex", "--goal", "--session-id", NULL};
     strvec_t kept = {0};
+    /* buildResumeArgv: `--restore <file>` goes directly after the base command, kept launch flags following, so a
+     * trust rule can match `<base> --restore <path>` (omp cde6b85bda); it lets a turn the teardown cut off go on */
+    if (resume_source) {
+        strvec_push(&kept, "--restore");
+        strvec_push(&kept, resume_source);
+    }
     for (int i = 1; i < g_proc_argc; i++) {
         const char *arg = g_proc_argv[i];
         if (!strcmp(arg, "--")) break; /* the rest is literal prompt text */
@@ -635,10 +642,6 @@ strvec_t launch_restart_argv(const char *resume_source) {
         }
         strvec_push(&kept, arg);
         if (consumes) strvec_push(&kept, g_proc_argv[++i]);
-    }
-    if (resume_source) { /* --restore: a turn the teardown cut off goes on in the relaunched process */
-        strvec_push(&kept, "--restore");
-        strvec_push(&kept, resume_source);
     }
     return kept;
 }

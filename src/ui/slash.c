@@ -56,9 +56,14 @@ static char *live_description(void *ud, const char *name) {
     ui_t *u = ud;
     if (!u || !u->app) return NULL;
     app_t *a = u->app;
-    if (!strcmp(name, "model")) {
+    if (!strcmp(name, "model") || !strcmp(name, "switch")) { /* modelAutocompleteDescription */
         char *m = a->model ? xasprintf("Model: %s/%s", a->model->provider, a->model->id) : xstrdup("Model: none selected");
         return m;
+    }
+    if (!strcmp(name, "fast") || !strcmp(name, "ultrafast")) { /* speedToggle: speedTierEnabled */
+        bool ultra = name[0] == 'u', ultra_on = app_ultrafast_mode_enabled(a);
+        bool on = ultra ? ultra_on : !ultra_on && app_fast_mode_enabled(a);
+        return xasprintf("%s: %s", ultra ? "Ultrafast" : "Fast", on ? "on" : "off");
     }
     if (!strcmp(name, "plan")) {
         if (!settings_bool("plan.enabled", true)) return xstrdup("Plan: disabled in settings");
@@ -125,7 +130,6 @@ static char *live_description(void *ud, const char *name) {
         }
         return xstrdup(a->advisor_enabled ? "Advisor: configured, no model" : "Advisor: off");
     }
-    if (!strcmp(name, "slow")) return modelctl_slow_description(a);
     if (!strcmp(name, "schedule")) return ix_schedule_count() ? xasprintf("Scheduled: %zu", ix_schedule_count()) : NULL;
     if (!strcmp(name, "extended-context")) return modelctl_extended_context_description();
     if (!strcmp(name, "effort")) /* configuredThinkingLevel(): none for a model without a reasoning dial */
@@ -166,47 +170,33 @@ static char *sub_remainder(const slash_sub_t *sub, size_t typed) {
     return h;
 }
 
-/* buildModelSelectorCompletions (/switch): `@` lists configured role aliases (cycle order first), anything else the
- * session scope as `provider/id` ranked like the Alt+P picker; a typed `:level` suffix is kept and re-appended */
-static void model_selector_completions(const char *arg, tui_ac_result_t *out) {
+/* buildModelRoleCompletions (/model, /switch): an `@` argument lists the configured role aliases (cycle order first),
+ * keeping a typed `:suffix`; other arguments complete through the model mention palette (editor.c model argument) */
+static void model_role_completions(const char *arg, tui_ac_result_t *out) {
+    if (arg[0] != '@') return;
     const char *colon = strchr(arg, ':');
     const char *suffix = colon ? colon : "";
     char *query = colon ? xstrndup(arg, (size_t)(colon - arg)) : xstrdup(arg);
-    if (query[0] == '@') {
-        char *lower = lower_dup(query);
-        strvec_t roles = app_cycle_order(), known = mr_known_roles();
-        for (size_t i = 0; i < known.n; i++)
-            if (!strvec_contains(&roles, known.v[i])) strvec_push(&roles, known.v[i]);
-        for (size_t i = 0; i < roles.n; i++) {
-            const char *configured = mr_role_get(roles.v[i]);
-            if (!configured) continue;
-            char *alias = xasprintf("@%s", roles.v[i]), *la = lower_dup(alias);
-            if (strstr(la, lower)) {
-                char *val = xasprintf("%s%s ", alias, suffix);
-                tui_ac_result_add(out, val, alias, configured);
-                strvec_push(&out->ghosts, "");
-                free(val);
-            }
-            free(la);
-            free(alias);
-        }
-        strvec_free(&roles);
-        strvec_free(&known);
-        free(lower);
-    } else {
-        ui_model_browser_t *b = ui_session_model_browser();
-        ui_model_browser_done_adding(b);
-        if (*query) ui_model_browser_set_query(b, query);
-        for (size_t i = 0; i < b->visible.n; i++) {
-            if (b->visible.v[i] == UI_MB_SEPARATOR) continue;
-            const ui_model_item_t *it = &b->items.v[b->visible.v[i]];
-            char *val = xasprintf("%s%s ", it->selector, suffix);
-            tui_ac_result_add(out, val, it->selector, it->model->name ? it->model->name : it->model->id);
+    char *lower = lower_dup(query);
+    strvec_t roles = app_cycle_order(), known = mr_known_roles();
+    for (size_t i = 0; i < known.n; i++)
+        if (!strvec_contains(&roles, known.v[i])) strvec_push(&roles, known.v[i]);
+    for (size_t i = 0; i < roles.n; i++) {
+        const char *configured = mr_role_get(roles.v[i]);
+        if (!configured) continue;
+        char *alias = xasprintf("@%s", roles.v[i]), *la = lower_dup(alias);
+        if (strstr(la, lower)) {
+            char *val = xasprintf("%s%s ", alias, suffix);
+            tui_ac_result_add(out, val, alias, configured);
             strvec_push(&out->ghosts, "");
             free(val);
         }
-        ui_model_browser_free(b);
+        free(la);
+        free(alias);
     }
+    strvec_free(&roles);
+    strvec_free(&known);
+    free(lower);
     free(query);
 }
 
@@ -220,8 +210,8 @@ static int slash_args(void *ud, const char *name, const char *arg, tui_ac_result
     if (!c->allow_args) return blank ? -1 : 0;
     if (!strcmp(c->name, "mcp") && strchr(arg, ' ')) return ui_mcp_complete(u, arg, out); /* server names */
     if (strchr(arg, ' ')) return 0; /* past the subcommand */
-    if (!strcmp(c->name, "switch")) {
-        model_selector_completions(arg, out);
+    if (!strcmp(c->name, "switch") || !strcmp(c->name, "model")) {
+        model_role_completions(arg, out);
         return out->items.n ? 1 : 0;
     }
     char *low = lower_dup(arg);

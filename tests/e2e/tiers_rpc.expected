@@ -17,7 +17,8 @@ Check status with /session info.
 /fast off -> command_output: Fast mode disabled.
 /fast bogus -> command_output: Usage: /fast [on|off]
 Check status with /session info.
-/slow status -> command_output: Slow mode is off.
+/slow status -> command_output: Usage: /slow [on|off]
+Check status with /session info.
 /slow on -> command_output: Slow mode on: requests use the flex tier (lower cost, higher latency).
 /slow -> command_output: Slow mode off.
 /extended-context status -> command_output: Extended context is off.

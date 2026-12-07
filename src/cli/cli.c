@@ -712,6 +712,36 @@ static int launch_run(launch_args_t *A, bool force_acp) {
         template = load_template_file(A->system_prompt_template, &rc);
         if (!template) goto out;
     }
+    /* normalizeSessionIdArg: `--session-id <id>` naming a saved session opens it as `--resume <id>` (only in --session-dir
+     * when given, else this project's sessions, then every project's); an unused id starts a new session under it, as
+     * it always does with --fork and --no-session */
+    if (A->session_id) {
+        static const char HINT[] = "--session-id opens the session carrying a lowercase UUID, or starts one under it; "
+                                   "`--fork` and `--no-session` only start one.";
+        char *serr = NULL;
+        if (A->continue_recent || A->resume_set) {
+            serr = xstrdup("--session-id cannot be combined with --continue, --resume, or --restore");
+        } else {
+            char *dir = A->session_dir ? xstrdup(A->session_dir) : session_dir_for_cwd(cwd);
+            int how = A->fork || A->no_session ? 0 : A->session_dir ? 1 : 2;
+            int r = session_explicit_id(A->session_id, dir, how, &serr);
+            free(dir);
+            if (r == 1) {
+                A->resume = A->session_id;
+                A->resume_set = true;
+                A->session_id = NULL;
+            }
+        }
+        if (serr) {
+            cli_errf("Error: %s", serr);
+            char *h = cli_dim(HINT);
+            fprintf(stderr, "%s\n", h);
+            free(h);
+            free(serr);
+            rc = 1;
+            goto out;
+        }
+    }
     /* --resume without a value opens the session picker */
     bool picker = A->resume_set && !A->resume && !A->fork && !A->no_session;
     if (A->no_session && A->resume_set) {
@@ -728,7 +758,7 @@ static int launch_run(launch_args_t *A, bool force_acp) {
     }
     /* main.ts createSessionManager: `autoResume` behaves like --continue when no session was selected
      * (an explicit --goal or --session-dir starts fresh); a resumed session restores its model */
-    if (!A->fork && !A->no_session && !A->resume_set && !A->continue_recent && !A->session_dir && !A->goal &&
+    if (!A->fork && !A->no_session && !A->resume_set && !A->continue_recent && !A->session_dir && !A->session_id && !A->goal &&
         settings_bool("autoResume", false)) {
         session_list_t l;
         char *dir = session_dir_for_cwd(cwd);
@@ -964,6 +994,7 @@ static int launch_run(launch_args_t *A, bool force_acp) {
     o.thinking = A->thinking;
     o.scope_thinking = A->thinking ? NULL : scope_thinking;
     o.session_dir = A->session_dir;
+    o.session_id = A->session_id;
     o.resume = resume_path;
     o.fork = A->fork;
     o.continue_recent = A->continue_recent;

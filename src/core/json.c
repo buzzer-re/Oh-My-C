@@ -1003,6 +1003,39 @@ char *json_dump_js(const json_t *j) {
     return sb_detach(&b);
 }
 
+/* escapeJsonLineBreakers: NEL, LINE SEPARATOR and PARAGRAPH SEPARATOR stay raw in JSON.stringify, but line readers
+ * (Python's str.splitlines) split on them; in serialized JSON they only occur inside strings, where \uXXXX is the
+ * same value. Rewrites b from byte `from` on. */
+void json_escape_line_breakers_sb(sb_t *b, size_t from) {
+    size_t i = from;
+    for (; i + 1 < b->len; i++) {
+        unsigned char c = (unsigned char)b->s[i];
+        if ((c == 0xc2 && (unsigned char)b->s[i + 1] == 0x85) ||
+            (c == 0xe2 && i + 2 < b->len && (unsigned char)b->s[i + 1] == 0x80 &&
+             ((unsigned char)b->s[i + 2] == 0xa8 || (unsigned char)b->s[i + 2] == 0xa9)))
+            break;
+    }
+    if (i + 1 >= b->len) return;
+    sb_t o = SB_INIT;
+    sb_appendn(&o, b->s, i);
+    while (i < b->len) {
+        unsigned char c = (unsigned char)b->s[i];
+        if (c == 0xc2 && i + 1 < b->len && (unsigned char)b->s[i + 1] == 0x85) {
+            sb_append(&o, "\\u0085");
+            i += 2;
+        } else if (c == 0xe2 && i + 2 < b->len && (unsigned char)b->s[i + 1] == 0x80 &&
+                   ((unsigned char)b->s[i + 2] == 0xa8 || (unsigned char)b->s[i + 2] == 0xa9)) {
+            sb_append(&o, (unsigned char)b->s[i + 2] == 0xa8 ? "\\u2028" : "\\u2029");
+            i += 3;
+        } else {
+            sb_putc(&o, (char)c);
+            i++;
+        }
+    }
+    sb_free(b);
+    *b = o;
+}
+
 /* JSONC -> JSON: drop // and block comments outside strings, and trailing commas */
 char *json_strip_jsonc(const char *s, size_t n) {
     sb_t b = SB_INIT;

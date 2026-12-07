@@ -226,8 +226,8 @@ static void set_working_intent(ui_t *u, const char *id, const char *intent) {
     if (!u->async_wait) ui_working_set_message(u, intent);
 }
 
-/* #forgetToolIntent: on completion the row falls back to the newest still-running call (by start order), else the
- * default label (omp 1895b8f4b5) */
+/* #forgetToolIntent: on completion the row goes to the newest still-running call (by start order); with none left the
+ * finished call's intent stays until another intent replaces it (omp b93f6d0d64) */
 static void forget_tool_intent(ui_t *u, const char *id) {
     for (size_t i = 0; i < g_wi.n; i++)
         if (str_eq(g_wi.v[i].id, id)) {
@@ -239,7 +239,8 @@ static void forget_tool_intent(ui_t *u, const char *id) {
     const wintent_t *next = NULL;
     for (size_t i = 0; i < g_wi.n; i++)
         if (!next || g_wi.v[i].order > next->order) next = &g_wi.v[i];
-    char *nid = next ? xstrdup(next->id) : NULL, *nl = next ? xstrdup(next->label) : NULL;
+    if (!next) return;
+    char *nid = xstrdup(next->id), *nl = xstrdup(next->label);
     set_working_intent(u, nid, nl);
     free(nid), free(nl);
 }
@@ -419,6 +420,7 @@ static void ui_apply_event(void *ud) {
         ui_retry_restore_hidden(u);
         ui_signals_agent_end(e->msg); /* settled when the worker ends (worker_done) */
         ui_working_stop(u);
+        iq_turn_ended(u); /* the turn's "Stop current turn?" dialog closes with it */
         toolcard_run_end();
         /* a run that only waits on background jobs keeps its activity window (markActivityEnd runs at the settle) */
         u->async_hold = !u->view && app_pending_async_work(u->app) &&
@@ -426,11 +428,6 @@ static void ui_apply_event(void *ud) {
         if (!u->compact_pending && !u->async_hold) ui_chrome_turn(u, false); /* a /compact that interrupted the turn resumes it */
         break;
     case AGENT_EV_TURN_START:
-        /* #handleTurnStart: a fresh model request drops the previous turn's tool intent (omp 0a0757cb7d) */
-        if (g_wi_label && !u->async_wait) {
-            reset_tool_intents();
-            ui_working_set_message(u, NULL);
-        }
         /* a failed turn the run continues past (turn recovery: stream-stall continuation, a preserved tool turn, a
          * retry) stops pinning its error, as omp's agent.continue() agent_start does: it shows inline instead */
         if (u->pinned_error) {
@@ -660,6 +657,8 @@ typedef struct {
 static void start_hidden(ui_t *u, const char *text, const char *ctype);
 static bool g_closing; /* the session is closing (ix_shutdown) */
 
+static bool g_closing; /* ix_shutdown began */
+
 static void goal_continue_cb(void *ud) {
     ui_t *u = ud;
     char *c = u->goal_cont;
@@ -771,7 +770,7 @@ static void fork_now(ui_t *u) {
     /* the session id before the fork is the one the hint offers to return to */
     session_t *s = u->app->session;
     char *prev = s && s->persist && s->file && fs_exists(s->file) ? xstrdup(session_id(s)) : NULL;
-    if (app_fork_from(u->app, NULL, &err) != 0) add_notice(u, "error", "Fork failed (session not persisted or cancelled)");
+    if (app_fork_from(u->app, NULL, "fork", &err) != 0) add_notice(u, "error", "Fork failed (session not persisted or cancelled)");
     else {
         sched_reload(u);
         char *label = prev ? xasprintf("%s Session forked \xc2\xb7 return to original: omc --resume %s or /resume %s",
@@ -787,6 +786,7 @@ static void fork_now(ui_t *u) {
     free(prev);
     free(err);
 }
+static void move_settled(ui_t *u);
 
 static void plan_exec_resume(ui_t *u);
 static void wt_hook_turn_end(ui_t *u);
@@ -802,6 +802,7 @@ static void worker_done(void *ud) {
         g_fork_pending = false;
         fork_now(u);
     }
+    move_settled(u);
     tc_rewind_settled(u);
     iq_flush_deferred(u);
     plan_exec_resume(u);
@@ -814,6 +815,8 @@ static void worker_done(void *ud) {
     if (u->async_hold && !u->async_wait && !u->worker_running && !u->goal_cont) {
         ui_chrome_turn(u, false);
         u->async_hold = false;
+    } else if (!u->worker_running && !u->async_hold && !u->compact_pending) {
+        ui_chrome_turn(u, false); /* a run can settle before its agent_end lands, or without one (omp b7aefb42b2) */
     }
     ui_sync_retry_hint(u); /* #finishAgentEnd: a turn that died on a tool call offers F5 */
     bool retried = u->retry_announced;
@@ -1140,6 +1143,24 @@ static bool skill_chip_hook(void *ud, const char *text, const char *line, size_t
 
 static bool slash_args_cb(void *ud, const char *line_before, bool first_line) {
     return tui_ac_default_in_slash_args(ud, line_before, first_line);
+}
+
+/* prompt-actions.ts modelArgumentOf: the argument of a `modelArgument` command (/model, /switch) at the caret on the
+ * prompt's first line, unless it holds whitespace or is an `@` role alias (those keep the command's own completions) */
+static char *model_arg_cb(void *ud, const char *line_before, bool first_line) {
+    if (!first_line) return NULL;
+    while (isspace((unsigned char)*line_before)) line_before++;
+    if (*line_before != '/') return NULL;
+    const char *sp = strchr(line_before, ' ');
+    if (!sp) return NULL;
+    char *name = xstrndup(line_before + 1, (size_t)(sp - line_before - 1));
+    const slash_cmd_t *c = slash_lookup(name);
+    free(name);
+    if (!c || (!str_eq(c->name, "model") && !str_eq(c->name, "switch"))) return NULL;
+    const char *arg = sp + 1;
+    for (const char *p = arg; *p; p++)
+        if (isspace((unsigned char)*p)) return NULL;
+    return *arg == '@' ? NULL : xstrdup(arg);
 }
 
 bool ix_side_file_command(ui_t *u, const char *text) {
@@ -1733,8 +1754,8 @@ static void *plan_exec_main(void *p) {
     plan_exec_t *x = p;
     ui_t *u = x->u;
     app_t *a = u->app;
-    /* #exitPlanMode({silent: true}) */
-    app_exit_plan_mode(a, false);
+    /* #tearDownPlanMode({deferModelRestore}) on approval */
+    app_exit_plan_mode(a, true);
     if (!x->preserve) {
         /* handleClearCommand + copyLocalArtifacts + rewrite the plan into the new local root */
         char *old_local = a->env->local_dir ? xstrdup(a->env->local_dir) : NULL;
@@ -2177,16 +2198,15 @@ static bool plan_has_draft(app_t *a) {
     return any;
 }
 
-/* #exitPlanMode({paused: true, interruptActiveTurn: true}) */
+/* #exitPlanMode: one exit restores the normal tools and model without approving the draft (omp 461a95d398) */
 static void plan_exit_confirmed(void *ud, bool yes) {
     ui_t *u = ud;
     if (!yes || !u->app->plan_mode) return;
-    /* an open review must not outlive the plan mode it approves: a later pick would autosave and dispatch the plan
-     * while plan mode is paused (omp 660900d90e) */
+    /* an open review must not outlive the plan mode it approves (omp 660900d90e) */
     if (g_pr.open || g_pr.exec_pending) pr_finish(u, NULL);
     if (u->worker_running) app_abort_user(u->app); /* abort({reason: USER_INTERRUPT_LABEL}) */
-    app_exit_plan_mode(u->app, true);
-    add_notice(u, "info", "Plan mode paused.");
+    app_exit_plan_mode(u->app, false);
+    add_notice(u, "info", "Plan mode disabled.");
     tui_request_render(u->tui);
 }
 
@@ -2311,6 +2331,12 @@ static void goal_command(ui_t *u, const char *arg) {
 }
 
 static void tui_slash_output(void *ud, const char *text) { add_notice(ud, "info", text); }
+/* builtin-registry.ts showReport: ctx.showCommandReport with reportTextView(text.trim()) */
+static void tui_slash_report(void *ud, const char *title, const char *text) {
+    char *t = str_trim(text);
+    ui_show_report(ud, title, &tui_text_new(t, 0, 0)->base);
+    free(t);
+}
 
 /* command-controller.ts handleAdvisorStatusCommand (one advisor; no quota lines) */
 static void advisor_status_report(ui_t *u) {
@@ -2371,12 +2397,10 @@ static void advisor_status_report(ui_t *u) {
     sb_free(&b);
 }
 
-/* command-controller.ts handleExportCommand + export/html/args.ts parseExportArgs */
+/* command-controller.ts handleExportCommand + export/html/args.ts parseExportArgs: a quoted path may contain spaces
+ * (parseCommandArgs), backslashes stay literal */
 static void export_command(ui_t *u, const char *arg) {
-    strvec_t parts = {0};
-    char *argdup = xstrdup(arg), *save = NULL;
-    for (char *t = strtok_r(argdup, " \t\n", &save); t; t = strtok_r(NULL, " \t\n", &save)) strvec_push(&parts, t);
-    free(argdup);
+    strvec_t parts = commands_parse_args(arg);
     const char *out = NULL;
     size_t paths = 0;
     bool themes = false;
@@ -2459,10 +2483,37 @@ typedef struct {
     char *path;
 } move_ctx_t;
 
-static void move_present(ui_t *u, const char *path) {
-    char *m = xasprintf("Moved to %s", path);
-    ui_success_line(u, m, false);
-    free(m);
+/* the move notice for the model (announceSessionMove), painted like other displayed custom messages */
+static void announce_move(ui_t *u, const char *from_cwd) {
+    msgview_t *v = mv_new(MV_CUSTOM);
+    v->msg = app_announce_move(u->app, from_cwd, u->app->cwd);
+    add_view(u, v);
+}
+
+/* a /move or /wt that interrupted a running turn lands once the turn unwound (worker_done) */
+static char *g_move_pending;
+static struct {
+    bool on, keep;
+    char *branch;
+} g_wt_pending;
+
+/* #relocateSession after the confirmations: a running turn is interrupted first (its tool calls would keep running
+ * against the directory being left), then the session moves and the move is recorded */
+static void move_land(ui_t *u, const char *path) {
+    if (u->worker_running) {
+        free(g_move_pending);
+        g_move_pending = xstrdup(path);
+        app_abort_user(u->app);
+        return;
+    }
+    char *from = xstrdup(u->app->cwd);
+    if (relocate_session(u, path)) {
+        char *m = xasprintf("Moved to %s", path);
+        ui_success_line(u, m, false);
+        free(m);
+        announce_move(u, from);
+    }
+    free(from);
 }
 
 static void move_create_confirmed(void *ud, bool yes) {
@@ -2472,9 +2523,7 @@ static void move_create_confirmed(void *ud, bool yes) {
             char *m = xasprintf("Failed to create directory: %s", strerror(errno));
             add_notice(c->u, "error", m);
             free(m);
-        } else if (relocate_session(c->u, c->path)) {
-            move_present(c->u, c->path);
-        }
+        } else move_land(c->u, c->path);
     }
     free(c->path);
     free(c);
@@ -2510,7 +2559,7 @@ static void move_to(ui_t *u, const char *input) {
         free(msg);
         return;
     }
-    if (relocate_session(u, resolved)) move_present(u, resolved);
+    move_land(u, resolved);
     free(resolved);
 }
 
@@ -2531,10 +2580,6 @@ static void move_overlay_done(void *ud, const char *dir) {
 }
 
 static void move_command(ui_t *u, const char *arg) {
-    if (u->worker_running) {
-        add_notice(u, "warning", "Wait for the current response to finish or abort it before moving.");
-        return;
-    }
     char *t = str_trim(arg);
     if (*t) move_to(u, t);
     else if (!g_move_ov) { /* no argument: the path autocomplete overlay */
@@ -2656,6 +2701,7 @@ static void wt_run_cb(void *ud) {
     } else if (!relocate_session(u, wt.path)) {
         session_wt_free(&wt);
     } else {
+        announce_move(u, source);
         int cleaned = 0;
         char *cerr = NULL;
         if (wt.kept_changes) cleaned = session_wt_clean_source(source, &cerr);
@@ -2680,8 +2726,12 @@ static void wt_run_cb(void *ud) {
 
 /* handleWorktreeCommand: create on the next tick so the "Creating worktree on …" row paints first */
 static void wt_command(ui_t *u, const char *arg, bool keep) {
-    if (u->worker_running) {
-        add_notice(u, "warning", "Wait for the current response to finish or abort it before creating a worktree.");
+    if (u->worker_running) { /* interrupt the turn first; the worktree is created once it unwound */
+        free(g_wt_pending.branch);
+        g_wt_pending.on = true;
+        g_wt_pending.keep = keep;
+        g_wt_pending.branch = arg ? xstrdup(arg) : NULL;
+        app_abort_user(u->app);
         return;
     }
     char *t = arg ? str_trim(arg) : xstrdup("");
@@ -2695,6 +2745,24 @@ static void wt_command(ui_t *u, const char *arg, bool keep) {
     free(m);
     ui_working_start(u);
     tui_add_timer(u->tui, 30, false, wt_run_cb, c);
+}
+
+/* worker_done: a /move or /wt that interrupted the turn lands now, before queued input can start a turn in the
+ * directory being left (withQueueDrainPaused) */
+static void move_settled(ui_t *u) {
+    if (g_move_pending) {
+        char *p = g_move_pending;
+        g_move_pending = NULL;
+        move_land(u, p);
+        free(p);
+    }
+    if (g_wt_pending.on) {
+        char *b = g_wt_pending.branch;
+        g_wt_pending.on = false;
+        g_wt_pending.branch = NULL;
+        wt_command(u, b, g_wt_pending.keep);
+        free(b);
+    }
 }
 
 /* ---------- the foreign-config offer (modes/foreign-config-migration.ts offerForeignConfigMigration) ---------- */
@@ -3112,9 +3180,9 @@ static bool handle_command_inner(ui_t *u, const char *line) {
     slash_parsed_t parsed;
     const slash_cmd_t *sc = slash_match(line, &parsed);
     if (!sc) return false;
-    if (!sc->tui) { /* text-mode handler adapted to the TUI: output becomes status lines */
+    if (!sc->tui) { /* text-mode handler adapted to the TUI: output becomes status lines, reports a report panel */
         slash_result_t res;
-        slash_execute_text(u->app, line, tui_slash_output, u, &res);
+        slash_execute_text_report(u->app, line, tui_slash_output, tui_slash_report, u, &res);
         slash_result_free(&res);
         slash_parsed_free(&parsed);
         return true;
@@ -3142,13 +3210,14 @@ static bool handle_command_inner(ui_t *u, const char *line) {
     } else if (!strcmp(cmd, "login") || !strcmp(cmd, "logout")) {
         /* `/login <value>`: the pasted code of a waiting MCP OAuth flow */
         if (strcmp(cmd, "login") || !*arg || !ui_mcp_manual_input(u, arg)) ui_overlay_login(u, !strcmp(cmd, "logout"));
-    } else if (!strcmp(cmd, "model")) {
-        ui_overlay_model(u);
-    } else if (!strcmp(cmd, "switch")) { /* builtin-modes.ts switch handleTui */
-        if (!*arg) ui_overlay_model_picker(u);
-        else {
+    } else if (!strcmp(cmd, "model") || !strcmp(cmd, "switch")) {
+        /* builtin-modes.ts model / switch handleTui: a selector switches session-only (switchModelTui) */
+        if (!*arg) {
+            if (!strcmp(cmd, "model")) ui_overlay_model(u);
+            else ui_overlay_model_picker(u);
+        } else {
             char *lv = NULL;
-            const ai_model_t *m = slash_resolve_session_model(arg, &lv);
+            const ai_model_t *m = slash_resolve_model_switch(arg, &lv);
             if (!m) {
                 char *e = xasprintf("Unknown model: %s", arg);
                 add_notice(u, "error", e);
@@ -3188,7 +3257,7 @@ static bool handle_command_inner(ui_t *u, const char *line) {
                                          : modelctl_extended_context_command(arg);
         const char *use = !strcmp(cmd, "fast")        ? SPEED_USAGE("fast")
                           : !strcmp(cmd, "ultrafast") ? SPEED_USAGE("ultrafast")
-                          : !strcmp(cmd, "slow")      ? "Usage: /slow [on|off|status]"
+                          : !strcmp(cmd, "slow")      ? SPEED_USAGE("slow")
                                                       : "Usage: /extended-context [on|off|status]";
         add_notice(u, "info", m ? m : use);
         free(m);
@@ -3251,16 +3320,6 @@ static bool handle_command_inner(ui_t *u, const char *line) {
             if (plan_has_draft(a))
                 ui_hook_confirm(u, "Exit plan mode?", "This exits plan mode without approving a plan.", plan_exit_confirmed, u);
             else plan_exit_confirmed(u, true);
-        } else if (a->plan_paused && !*arg) {
-            a->plan_paused = false;
-            a->plan_has_entered = false;
-            if (a->session) {
-                json_t *e = json_obj();
-                json_set_str(e, "type", "mode_change");
-                json_set_str(e, "mode", "none");
-                session_append_entry(a->session, e);
-            }
-            add_notice(u, "info", "Plan mode disabled.");
         } else if (!settings_bool("plan.enabled", true)) {
             add_notice(u, "warning", "Plan mode is disabled. Enable it in settings (plan.enabled).");
         } else if (a->opts.no_tools) { /* plan mode ends by `propose`, which a --no-tools session does not register */
@@ -3581,11 +3640,36 @@ static char *bare_slash_command(ui_t *u, const char *raw, const char *armed, boo
 static char *g_armed_bare; /* bare word held for a confirming second Enter */
 static char *g_armed_bare_session;
 
-/* viewer-scoped commands a focused subagent view runs on its own session (FOCUSED_VIEW_COMMANDS); the rest need main */
-static bool focused_view_command(const char *name, const char *args) {
-    if (str_eq(name, "jobs")) return !*args || str_eq(args, "full");
-    if (str_eq(name, "usage")) return !*args || str_eq(args, "show");
-    return str_eq(name, "copy") || str_eq(name, "effort") || str_eq(name, "export");
+/* subagent-commands.ts SUBAGENT_COMMANDS: the commands a focused subagent view runs against the viewed session.
+ * `*tui` entries keep their TUI handler; the session reports and controls run their text handler bound to the
+ * subagent's session (omp fd8dbee0ed). Host-only, relocation, main-mode and mutating forms stay with main. */
+static bool subagent_command(const char *name, const char *args, bool *tui) {
+    char *verb, *rest;
+    slash_subcommand(args, &verb, &rest);
+    bool none = !*verb, bare = !*rest, ok;
+    bool on_off = none || ((str_eq(verb, "on") || str_eq(verb, "off")) && bare);
+    *tui = str_eq(name, "copy") || str_eq(name, "effort") || str_eq(name, "export") || str_eq(name, "jobs") ||
+           str_eq(name, "usage");
+    if (str_eq(name, "jobs")) ok = none || (str_eq(verb, "full") && bare);
+    else if (str_eq(name, "usage")) ok = none || (str_eq(verb, "show") && bare);
+    else if (*tui) ok = true;
+    else if (str_eq(name, "advisor"))
+        ok = none || str_eq(verb, "status") || str_eq(verb, "dump") || ((str_eq(verb, "on") || str_eq(verb, "off")) && bare);
+    else if (str_eq(name, "computer") || str_eq(name, "fast") || str_eq(name, "ultrafast")) ok = on_off;
+    else if (str_eq(name, "dump")) ok = none || ((str_eq(verb, "all") || str_eq(verb, "anon")) && bare);
+    else if (str_eq(name, "memory"))
+        ok = none || str_eq(verb, "view") || str_eq(verb, "stats") || str_eq(verb, "diagnose") || str_eq(verb, "queue");
+    else if (str_eq(name, "session")) ok = none || (str_eq(verb, "info") && bare);
+    else if (str_eq(name, "todo")) ok = none;
+    else {
+        static const char *const ANY[] = {"changelog", "context", "dirs", "extended-context", "rename", "sampling",
+                                          "share", "skillful", "slow", "stats", "tools", "trace", NULL};
+        ok = false;
+        for (size_t i = 0; ANY[i] && !ok; i++) ok = str_eq(name, ANY[i]);
+    }
+    free(verb);
+    free(rest);
+    return ok;
 }
 
 static void skilldesc_start_cb(void *ud) { skilldesc_start_compression(ud); }
@@ -3600,13 +3684,13 @@ static void focused_submit(ui_t *u, tui_editor_t *ed, const char *text) {
     }
     if (*t == '/' || *t == '!' || *t == '$') {
         slash_parsed_t p;
-        bool viewer = false;
+        bool viewer = false, tui = false;
         if (*t == '/' && slash_parse(t, &p)) {
             const slash_cmd_t *c = slash_lookup(p.name);
-            viewer = c && focused_view_command(c->name, p.args ? p.args : "");
+            viewer = c && subagent_command(c->name, p.args ? p.args : "", &tui);
             slash_parsed_free(&p);
         }
-        if (viewer) {
+        if (viewer && tui) {
             tui_editor_add_history(ed, t);
             app_t *main_app = u->app;
             u->app = u->view; /* the command acts on the viewed session */
@@ -3616,10 +3700,25 @@ static void focused_submit(ui_t *u, tui_editor_t *ed, const char *text) {
             tui_request_render(u->tui);
             return;
         }
+        if (viewer) { /* executeViewedBuiltinSlashCommand: the text handler bound to the viewed session */
+            slash_result_t res;
+            slash_execute_text_report(u->view, t, tui_slash_output, tui_slash_report, u, &res);
+            bool ran = res.kind != SLASH_NONE;
+            if (res.kind == SLASH_PROMPT && res.prompt) { /* a residual prompt steers the focused agent */
+                char *err = NULL;
+                if (!agents_prompt(u->focus_id, res.prompt, &err)) add_notice(u, "error", err ? err : "prompt failed");
+                free(err);
+            }
+            slash_result_free(&res);
+            if (ran) {
+                tui_editor_add_history(ed, t);
+                free(t);
+                tui_request_render(u->tui);
+                return;
+            }
+        }
         char *ll = ui_double_tap_hint("left");
-        char *m = xasprintf("Only /btw, /copy, /effort, /export, /jobs, /model, /switch, /usage run here; other commands run in the main "
-                            "session — press %s to return first",
-                            ll);
+        char *m = xasprintf("That command runs in the main session \xe2\x80\x94 press %s to return first", ll);
         add_notice(u, "info", m);
         free(m), free(ll);
         tui_editor_set_text(ed, text);
@@ -3750,15 +3849,74 @@ static void on_escape(ui_t *u) {
     free(text);
 }
 
+static void clear_confirmed(void *ud, bool yes) {
+    if (yes) clear_editor_draft(ud);
+}
+
+/* #gateClear (input.confirmClear): `double` hints on the first press and clears on a second inside 500 ms, `confirm`
+ * clears only on an explicit yes. A gated clear never arms the double-press exit; an empty draft keeps the plain
+ * clear-then-exit ladder. */
+static bool gate_clear(ui_t *u, int64_t now) {
+    static int64_t last_tap;
+    const char *mode = settings_str("input.confirmClear", "off");
+    if (!str_eq(mode, "double") && !str_eq(mode, "confirm")) return false;
+    char *text = tui_editor_get_text(u->editor), *t = str_trim(text ? text : "");
+    bool empty = !*t && !json_len(u->att_images);
+    free(t), free(text);
+    if (empty) return false;
+    if (str_eq(mode, "double")) {
+        if (now - last_tap < 500) {
+            last_tap = 0;
+            clear_editor_draft(u);
+        } else {
+            last_tap = now;
+            char *k = ui_editor_key("app.clear"), *m = xasprintf("Press %s again to clear the prompt", k);
+            add_notice(u, "info", m);
+            free(m), free(k);
+        }
+        return true;
+    }
+    ui_hook_confirm(u, "Clear the prompt?", "This discards the current draft.", clear_confirmed, u);
+    return true;
+}
+
 /* app.clear (handleCtrlC): clear the draft; a second press within 500 ms exits. Never aborts a turn. */
 static void on_ctrl_c(ui_t *u) {
     int64_t now = mono_ms();
     if (now - u->last_ctrl_c < 500) {
         ix_shutdown(u);
-    } else {
-        clear_editor_draft(u);
-        u->last_ctrl_c = now;
+        return;
     }
+    if (gate_clear(u, now)) return;
+    clear_editor_draft(u);
+    u->last_ctrl_c = now;
+}
+
+static void exit_confirmed(void *ud, bool yes) {
+    if (yes) ix_shutdown(ud);
+}
+
+/* #gateExit (input.confirmExit) for the exit chord on an empty editor: `double` quits on a second press inside 500 ms
+ * after a hint, `confirm` asks and any answer but yes keeps the session. Skipped once shutdown runs. */
+static bool gate_exit(ui_t *u) {
+    static int64_t last_tap;
+    if (g_closing) return false;
+    const char *mode = settings_str("input.confirmExit", "off");
+    if (str_eq(mode, "double")) {
+        int64_t now = mono_ms();
+        if (now - last_tap < 500) {
+            last_tap = 0;
+            return false;
+        }
+        last_tap = now;
+        char *k = ui_editor_key("app.exit"), *m = xasprintf("Press %s again to exit", k);
+        add_notice(u, "info", m);
+        free(m), free(k);
+        return true;
+    }
+    if (!str_eq(mode, "confirm")) return false;
+    ui_hook_confirm(u, "Exit omc?", "This ends the session and its running work.", exit_confirmed, u);
+    return true;
 }
 
 /* app.thinking.toggle (toggleThinkingBlockVisibility) */
@@ -4160,7 +4318,7 @@ static bool key_hook(tui_t *t, const tui_key_t *k, void *ud) {
         if (tui_keybindings_key_bound(tui_keybindings_global(), id, "tui.editor.deleteCharForward") &&
             !tui_editor_is_empty(u->editor))
             return false;
-        ix_shutdown(u);
+        if (!gate_exit(u)) ix_shutdown(u);
         return true;
     }
     if (tui_kb(k, "app.message.dequeue")) {
@@ -4428,6 +4586,7 @@ int run_interactive_mode(app_t *a, const char *initial) {
     tui_editor_set_token_hook(u.editor, skill_chip_hook, &u);
     mention_engine_t *mentions = ui_mentions_new(&u);
     tui_editor_set_mentions(u.editor, mentions, slash_args_cb, ac);
+    tui_editor_set_mention_model_arg(u.editor, model_arg_cb);
     mention_engine_warm(mentions);
     ui_keywords_attach(&u);
     ui_queue_shorthand_attach(&u);

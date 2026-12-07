@@ -206,9 +206,29 @@ static int wt_add(cparse_t *p) {
     bool repo = git_run(cwd, top, &pr) == 0 && pr.exit_code == 0;
     proc_result_free(&pr);
     if (!repo) {
-        fprintf(stderr, "fatal: not a git repository (or any of the parent directories): .git\n");
+        /* no work tree to clone from (a bare repository, a `.git` dir, or no repository): git runs the command as
+         * written and says why it cannot (omp 63be5586fd, f920e556b2) */
+        strvec_t argv = {0};
+        const char *head[] = {"git", "-C", cwd, "worktree", "add"};
+        for (size_t i = 0; i < ARRAY_LEN(head); i++) strvec_push(&argv, head[i]);
+        if (branch) strvec_push(&argv, "-b"), strvec_push(&argv, branch);
+        if (fbranch) strvec_push(&argv, "-B"), strvec_push(&argv, fbranch);
+        if (cp_bool(p, "detach")) strvec_push(&argv, "--detach");
+        if (quiet) strvec_push(&argv, "-q");
+        strvec_push(&argv, "--");
+        strvec_push(&argv, rel);
+        if (commit) strvec_push(&argv, commit);
+        vec_push(&argv, NULL);
+        proc_opts_t po = {.timeout_ms = 600000};
+        if (proc_run((const char *const *)argv.v, &po, &pr) != 0) rc = 1;
+        else rc = pr.exit_code;
+        if (pr.out && *pr.out) fputs(pr.out, stdout);
+        if (pr.err && *pr.err) fputs(pr.err, stderr);
+        proc_result_free(&pr);
+        argv.n--; /* the NULL terminator is no owned string */
+        strvec_free(&argv);
         free(cwd);
-        return 1;
+        return rc;
     }
     char *wpath = path_abs(rel, cwd);
     bool non_empty = fs_exists(wpath) && !is_dir(wpath);
