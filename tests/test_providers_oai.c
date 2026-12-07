@@ -583,6 +583,8 @@ static void test_completions_stream_errors(void) {
         {"data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: [DONE]\n\n", "stop", NULL},
         {"data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"id\":\"c1\",\"function\":{\"name\":\"f\",\"arguments\":{\"a\":1}}}]},\"finish_reason\":\"stop\"}]}\n\n",
          "toolUse", NULL},
+        /* omp c1312b18c5: Mistral's context-limit finish */
+        {"data: {\"choices\":[{\"delta\":{\"content\":\"long\"},\"finish_reason\":\"model_length\"}]}\n\n", "length", NULL},
     };
     for (size_t i = 0; i < ARRAY_LEN(cases); i++) {
         evlog_t l = {0};

@@ -1309,7 +1309,7 @@ static void map_finish(oaic_stream_t *s, const char *reason) {
     const char *stop = "error";
     char *err = NULL;
     if (!strcmp(low, "stop") || !strcmp(low, "end")) stop = "stop";
-    else if (!strcmp(low, "length") || !strcmp(low, "max_tokens")) stop = "length";
+    else if (!strcmp(low, "length") || !strcmp(low, "max_tokens") || !strcmp(low, "model_length")) stop = "length"; /* Mistral: context limit */
     else if (!strcmp(low, "tool_calls") || !strcmp(low, "function_call")) stop = "toolUse";
     else if (!strcmp(low, "content_filter")) err = xstrdup("Provider finish_reason: content_filter");
     else if (!strcmp(low, "network_error")) err = xstrdup("Provider finish_reason: network_error");
