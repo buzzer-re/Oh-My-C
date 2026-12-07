@@ -769,7 +769,7 @@ static void fork_now(ui_t *u) {
     /* the session id before the fork is the one the hint offers to return to */
     session_t *s = u->app->session;
     char *prev = s && s->persist && s->file && fs_exists(s->file) ? xstrdup(session_id(s)) : NULL;
-    if (app_fork_from(u->app, NULL, &err) != 0) add_notice(u, "error", "Fork failed (session not persisted or cancelled)");
+    if (app_fork_from(u->app, NULL, "fork", &err) != 0) add_notice(u, "error", "Fork failed (session not persisted or cancelled)");
     else {
         sched_reload(u);
         char *label = prev ? xasprintf("%s Session forked \xc2\xb7 return to original: omc --resume %s or /resume %s",

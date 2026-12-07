@@ -479,14 +479,14 @@ static void test_fork_baseline(void) {
                                "\"usage\":{\"cost\":{\"total\":0.5}},\"timestamp\":2}");
     json_t *t = json_parse_str("{\"role\":\"toolResult\",\"toolName\":\"task\",\"toolCallId\":\"c1\",\"content\":[],"
                                "\"details\":{\"usage\":{\"cost\":{\"total\":0.25}}},\"timestamp\":3}");
-    session_t *free_fork = session_fork(s, NULL, dir);
+    session_t *free_fork = session_fork(s, NULL, dir, "fork");
     session_set_fork_baseline(free_fork, 0);
     CHECK(!json_get(free_fork->header, "forkBaseline"));
     session_free(free_fork);
     session_append_message(s, u);
     session_append_message(s, a);
     session_append_message(s, t);
-    session_t *f = session_fork(s, NULL, dir);
+    session_t *f = session_fork(s, NULL, dir, "fork");
     session_set_fork_baseline(f, 0.1);
     const json_t *b = json_get_obj(f->header, "forkBaseline");
     CHECK(b && json_get_num(b, "own", -1) == 0.5 && json_get_num(b, "subagents", -1) == 0.25);

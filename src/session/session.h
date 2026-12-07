@@ -174,10 +174,15 @@ bool session_message_is_user(const json_t *m);
 json_t *session_compaction_payload(const json_t *compaction, bool *openai_history);
 void session_context_free(session_context_t *c);
 
-/* new branch file containing only root..leaf path (leaf NULL: the current leaf; "": an empty session) */
-session_t *session_fork(const session_t *s, const char *leaf_id, const char *session_dir);
+/* new branch file containing only root..leaf path (leaf NULL: the current leaf; "": an empty session). `trigger`
+ * (header forkTrigger; NULL: none recorded) says what made it: rewind, edit, retry (automatic: going back in the
+ * conversation, also recording forkedAt and branchOf), fork, btw, tan, transfer, collab, task, linked */
+session_t *session_fork(const session_t *s, const char *leaf_id, const char *session_dir, const char *trigger);
 /* the same under a caller-chosen id (--fork with --session-id); NULL new_id: a fresh one */
-session_t *session_fork_id(const session_t *s, const char *leaf_id, const char *session_dir, const char *new_id);
+session_t *session_fork_id(const session_t *s, const char *leaf_id, const char *session_dir, const char *new_id,
+                           const char *trigger);
+/* isAutomaticForkTrigger: a fork made by going back in a conversation (rewind, edit, retry) */
+bool session_fork_trigger_automatic(const char *trigger);
 /* the header's forkBaseline {own, subagents}: the spend the fork's copy already holds (plus `tree_cost`, the subagent
  * tree it carries); the status line's cost counts above it (omp 7ec130f963) */
 void session_set_fork_baseline(session_t *s, double tree_cost);
@@ -209,8 +214,11 @@ typedef struct {
     char *cwd;
     char *title;
     char *first_message;
+    char *parent;       /* header parentSession (the session it was forked from: an id or a path), NULL none */
+    char *fork_trigger; /* header forkTrigger when it names a known trigger, NULL none */
+    char *branch_of;    /* header branchOf: the session a rewind, edit or retry branches off */
     int64_t mtime_ms;
-    int64_t created_ms;
+    int64_t created_ms; /* header timestamp, 0 unknown */
     int message_count;
 } session_info_t;
 typedef VEC(session_info_t) session_list_t;

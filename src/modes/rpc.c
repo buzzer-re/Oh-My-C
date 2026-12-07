@@ -3390,13 +3390,13 @@ static void session_change(rpc_t *r, const json_t *cmd, const char *id, const ch
     } else if (!strcmp(type, "branch")) {
         char *text = ai_message_text(json_get(entry, "message"));
         const char *parent = json_get_str(entry, "parentId");
-        rc = parent ? app_fork_from(a, parent, &err) : app_new_session(a);
+        rc = parent ? app_fork_from(a, parent, "rewind", &err) : app_new_session(a);
         json_set_str(d, "text", text ? text : "");
         json_set_bool(d, "cancelled", false);
         free(text);
     } else if (!strcmp(type, "fork")) {
-        if (eid) rc = app_fork_from(a, eid, &err);
-        else rc = app_fork_from(a, a->session->leaf_id, &err);
+        if (eid) rc = app_fork_from(a, eid, "fork", &err);
+        else rc = app_fork_from(a, a->session->leaf_id, "fork", &err);
         json_set_bool(d, "cancelled", false);
     } else { /* open_session (findRpcOpenSessionTarget / openRpcSession) */
         if (!open_already) {

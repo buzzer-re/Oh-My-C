@@ -73,6 +73,12 @@ static char *excerpt(const char *text) {
     return t;
 }
 
+char *ct_excerpt(const json_t *content) {
+    char *t = record_text(content), *x = excerpt(t);
+    free(t);
+    return x;
+}
+
 ct_step_t *ct_step_new(const json_t *e) {
     ct_step_t *s = xcalloc(1, sizeof *s);
     s->id = xstrdup(json_get_str(e, "id") ? json_get_str(e, "id") : "");
@@ -249,6 +255,19 @@ void ct_session_paths(const json_t *entries, const char *leaf_id, ct_paths_t *ou
     free(current);
     vec_free(&leaves);
     walk_free(&w);
+}
+
+void ct_path_push(ct_paths_t *out, const char *key, const json_t *path) {
+    ct_path_t p = {0};
+    p.key = xstrdup(key);
+    const json_t *e;
+    json_arr_foreach(path, i, e) {
+        if (str_eq(json_get_str(e, "type"), "session") || !json_get_str(e, "id")) continue;
+        ct_step_t *s = ct_step_new(e);
+        vec_push(&out->pool, s);
+        vec_push(&p.steps, s);
+    }
+    vec_push(&out->v, p);
 }
 
 void ct_leaf_counts(const json_t *entries, const char *leaf_id, hmap_t *out) {
@@ -646,6 +665,8 @@ void ct_rows(const ct_node_t *tree, bool fold_ends, ct_rows_t *out) {
         const ct_node_t *nd = c.nodes.v[i];
         ct_row_t r = {0};
         r.split = nd->split;
+        r.node = nd;
+        r.parent = c.parent.v[i] == NONE ? NULL : c.nodes.v[c.parent.v[i]];
         r.at = dup0(nd->at);
         r.shape = shapes[i];
         memset(&shapes[i], 0, sizeof shapes[i]);

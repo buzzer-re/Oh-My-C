@@ -397,7 +397,8 @@ void app_record_python(app_t *a, const json_t *result);
 /* apply the steeringMode / followUpMode / interruptMode settings to the agent */
 void app_sync_queue_modes(app_t *a);
 int app_switch_session(app_t *a, const char *path, char **err);
-int app_fork_from(app_t *a, const char *entry_id, char **err); /* entry NULL: the whole branch; "": an empty fork */
+/* entry NULL: the whole branch; "": an empty fork. `trigger`: the new header's forkTrigger (session_fork) */
+int app_fork_from(app_t *a, const char *entry_id, const char *trigger, char **err);
 /* /btw branch: fork the session at `leaf_id` (which must still be the leaf of `session_id`) and append the side
  * question and its answer (branchFromBtw). 0, or -1 + *err (owned). */
 /* AgentSession.navigateTree: move the leaf to `target_id` in the same session file. A user request

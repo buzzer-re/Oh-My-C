@@ -22,6 +22,9 @@ typedef struct {
 ct_step_t *ct_step_new(const json_t *entry);
 void ct_step_free(ct_step_t *s);
 
+/* a record's text (a string, or its text blocks) as one line: escapes and controls dropped, trimmed, at most 240
+ * characters; NULL when empty (owned) */
+char *ct_excerpt(const json_t *content);
 /* conversation paths, root first, each under the key its leaf reports (an entry id, a session path) */
 typedef struct {
     char *key;
@@ -37,6 +40,9 @@ void ct_paths_free(ct_paths_t *p);
  * keyed by leaf entry id, the current branch first; bookkeeping-only subtrees (model_usage, custom, sampling_change)
  * end no branch. Appends to `out`, its steps into out->pool. */
 void ct_session_paths(const json_t *entries, const char *leaf_id, ct_paths_t *out);
+/* one path under `key` from a root-to-leaf array of entries (readSessionPaths: a session's current path, keyed by
+ * its file) */
+void ct_path_push(ct_paths_t *out, const char *key, const json_t *path);
 /* sessionLeafCounts: entry id -> branch ends at or under it (values (void *)(uintptr_t)count); `out` initialized */
 void ct_leaf_counts(const json_t *entries, const char *leaf_id, hmap_t *out);
 
@@ -83,6 +89,7 @@ typedef struct {
     strvec_t keys;
     ct_shape_t shape;
     char *label, *detail; /* detail NULL when empty */
+    const struct ct_node *node, *parent; /* borrowed from the tree: the row's node and its split (NULL: the root) */
 } ct_row_t;
 typedef VEC(ct_row_t) ct_rows_t;
 /* fold_ends: a branch ending on its split's own entry is the split's row (its keys), no row of its own */

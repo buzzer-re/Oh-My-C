@@ -2723,7 +2723,7 @@ app_t *app_create(const app_opts_t *o, char **err) {
             app_free(a);
             return NULL;
         }
-        a->session = session_fork_id(src, NULL, o->session_dir, o->session_id);
+        a->session = session_fork_id(src, NULL, o->session_dir, o->session_id, "fork");
         session_free(src);
     } else if (o->continue_recent) {
         a->session = session_continue_recent(a->cwd, o->session_dir);
@@ -4794,11 +4794,11 @@ int app_switch_session(app_t *a, const char *path, char **err) {
     return 0;
 }
 
-int app_fork_from(app_t *a, const char *entry_id, char **err) {
+int app_fork_from(app_t *a, const char *entry_id, const char *trigger, char **err) {
     /* a whole-session fork keeps this recovery state running under the fresh id (reanchorServedAttribution) */
     bool whole = !entry_id || str_eq(entry_id, a->session->leaf_id);
     bool omitted = a->demoted_omitted_for && str_eq(a->demoted_omitted_for, session_id(a->session));
-    session_t *ns = session_fork(a->session, entry_id, a->opts.session_dir);
+    session_t *ns = session_fork(a->session, entry_id, a->opts.session_dir, trigger);
     if (!ns) {
         *err = xstrdup("fork failed");
         return -1;
@@ -4836,14 +4836,14 @@ int app_rewind_branch(app_t *a, const char *entry_id, char **draft, bool *user_t
         *err = xstrdup("Cannot branch the session while the agent is running.");
         return -1;
     }
-    if (!is_user_request_entry(target)) return app_fork_from(a, entry_id, err);
+    if (!is_user_request_entry(target)) return app_fork_from(a, entry_id, "rewind", err);
     const char *t = json_get_str(target, "type");
     const json_t *m = str_eq(t, "message") ? json_get(target, "message") : target;
     char *text = content_text(json_get(m, "content"));
     const char *parent = json_get_str(target, "parentId");
     char *pid = parent ? xstrdup(parent) : NULL;
     /* the first prompt: a new empty session (newSession with the source as parent), keeping the title */
-    int rc = app_fork_from(a, pid ? pid : "", err);
+    int rc = app_fork_from(a, pid ? pid : "", "rewind", err);
     free(pid);
     if (rc != 0) {
         free(text);
@@ -4870,7 +4870,7 @@ int app_branch_from_btw(app_t *a, const char *question, const json_t *images, co
         return -1;
     }
     agent_clear_queues(a->agent);
-    session_t *ns = session_fork(a->session, leaf_id, a->opts.session_dir);
+    session_t *ns = session_fork(a->session, leaf_id, a->opts.session_dir, "btw");
     if (!ns) {
         *err = xstrdup("fork failed");
         return -1;
