@@ -305,12 +305,14 @@ static bool id_listed(const json_t *ids, const char *id) {
 }
 
 /* ToolCallLoopGuard.observe: consecutive identical calls, and consecutive turns whose every call named no tool
- * (`unresolved_tool_call`, omp 27ef250111: nothing ran, so varying the missing name or its arguments is no progress) */
-static void loop_guard_turn(app_t *a, const json_t *msg, const json_t *results, const json_t *unresolved) {
-    guards_t *g = a->guards;
+ * (`unresolved_tool_call`, omp 27ef250111: nothing ran, so varying the missing name or its arguments is no progress).
+ * Returns the turn's tool calls (owned) when a loop is detected (*count, *report: the call to report, *unres: an
+ * unresolved streak), else NULL. */
+static json_t *loop_observe(guards_t *g, const json_t *msg, const json_t *results, const json_t *unresolved, int *count,
+                            const json_t **report_out, bool *unres) {
     if (!settings_bool("model.toolCallLoopGuard.enabled", true)) {
         loop_reset(g);
-        return;
+        return NULL;
     }
     int64_t threshold = settings_int("model.toolCallLoopGuard.threshold", 5);
     if (threshold < 1) threshold = 1;
@@ -319,7 +321,7 @@ static void loop_guard_turn(app_t *a, const json_t *msg, const json_t *results, 
     if (!json_len(calls)) {
         loop_reset(g);
         json_free(calls);
-        return;
+        return NULL;
     }
     bool all_exempt = true, all_unresolved = unresolved != NULL;
     json_t *c;
@@ -335,7 +337,7 @@ static void loop_guard_turn(app_t *a, const json_t *msg, const json_t *results, 
         json_arr_foreach(calls, i, c) idle = idle && json_get_bool(find_result(results, json_get_str(c, "id")), "useless", false);
         if (!idle) loop_reset(g);
         json_free(calls);
-        return;
+        return NULL;
     } else {
         g->unresolved_count = 0;
     }
@@ -381,14 +383,37 @@ static void loop_guard_turn(app_t *a, const json_t *msg, const json_t *results, 
     bool unresolved_loop = g->unresolved_count >= threshold;
     if (!unresolved_loop && g->loop_count < threshold) {
         json_free(calls);
-        return;
+        return NULL;
     }
-    int count = unresolved_loop ? g->unresolved_count : g->loop_count;
+    *count = unresolved_loop ? g->unresolved_count : g->loop_count;
     const json_t *report = unresolved_loop ? json_at(calls, json_len(calls) - 1) : json_at(calls, 0);
     if (!unresolved_loop) json_arr_foreach(calls, i, c) if (!exempt_call(c)) {
         report = c;
         break;
     }
+    *report_out = report;
+    *unres = unresolved_loop;
+    return calls;
+}
+
+/* a standalone guard for a detached loop (the auto-learn capture): NULL, or the repeated tool's name (owned) */
+char *guards_loop_observe(guards_t *g, const json_t *msg, const json_t *results, const json_t *unresolved, int *count) {
+    const json_t *report;
+    bool unres;
+    json_t *calls = loop_observe(g, msg, results, unresolved, count, &report, &unres);
+    if (!calls) return NULL;
+    char *name = xstrdup(json_get_str(report, "name") ? json_get_str(report, "name") : "");
+    json_free(calls);
+    return name;
+}
+
+static void loop_guard_turn(app_t *a, const json_t *msg, const json_t *results, const json_t *unresolved) {
+    guards_t *g = a->guards;
+    int count = 0;
+    const json_t *report;
+    bool unresolved_loop;
+    json_t *calls = loop_observe(g, msg, results, unresolved, &count, &report, &unresolved_loop);
+    if (!calls) return;
     char *rtext = result_text(find_result(results, json_get_str(report, "id")));
     char *rsum = summarize_text(rtext, RESULT_SUMMARY_LIMIT);
     free(rtext);

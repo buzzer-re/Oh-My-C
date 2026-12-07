@@ -2,6 +2,7 @@
 #include "ai/ai_images.h"
 #include "img/imgpipe.h"
 #include <ctype.h>
+#include <limits.h>
 #include <math.h>
 #include <pthread.h>
 #include <strings.h>
@@ -69,8 +70,19 @@ bool ai_reaches_budgeted_host(const ai_model_t *m) {
     return model_compat_bool(m, "officialEndpoint", false);
 }
 
+static int g_fallback_image_budget = 5; /* -1: off */
+
+void ai_set_fallback_image_budget(const json_t *v) {
+    int b = 5;
+    if (json_is_str(v) && str_eq(json_sv(v), "off")) b = -1;
+    else if (json_is_num(v) && v->is_int && v->u.num.i >= 1 && v->u.num.i <= INT_MAX) b = (int)v->u.num.i;
+    __atomic_store_n(&g_fallback_image_budget, b, __ATOMIC_RELAXED);
+}
+
 int ai_image_count_budget(const ai_model_t *m) {
-    if (!m) return 5;
+    int fallback = __atomic_load_n(&g_fallback_image_budget, __ATOMIC_RELAXED);
+    if (fallback < 0) fallback = INT_MAX;
+    if (!m) return fallback;
     json_t *own = m->raw ? json_get(m->raw, "imageCountBudget") : NULL;
     if (json_is_num(own) && json_get_num(m->raw, "imageCountBudget", 0) >= 1) return (int)json_d2i(json_get_num(m->raw, "imageCountBudget", 0));
     const char *p = m->provider ? m->provider : "";
@@ -90,7 +102,7 @@ int ai_image_count_budget(const ai_model_t *m) {
     if (!strcmp(p, "xai") || !strcmp(p, "xai-oauth")) return 60;
     if (!strcmp(p, "umans")) return 10;
     if (!strcmp(p, "deepseek") && official) return 600;
-    return 5;
+    return fallback;
 }
 
 int64_t ai_inline_image_byte_budget(const ai_model_t *m) {

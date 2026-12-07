@@ -15,6 +15,7 @@
 
 #include <ctype.h>
 #include <pthread.h>
+#include <strings.h>
 
 typedef struct {
     char *to;
@@ -514,15 +515,63 @@ static char *gen_name(void) {
     return xasprintf("%s%s", adj[r[0] % ARRAY_LEN(adj)], noun[r[1] % ARRAY_LEN(noun)]);
 }
 
+/* sanitizeAgentId: trimmed, cut to A-Za-z0-9_- and 48 characters; a name that cleans to nothing gets a generated one */
 static char *clean_name(const char *n) {
+    char *t = str_trim(n ? n : "");
     sb_t b = SB_INIT;
-    for (const char *p = n ? n : ""; *p && b.len < 32; p++)
+    for (const char *p = t; *p; p++)
         if (isalnum((unsigned char)*p) || *p == '_' || *p == '-') sb_putc(&b, *p);
+    free(t);
+    if (b.len > 48) b.len = 48, b.s[48] = 0;
     if (!b.len) {
         sb_free(&b);
         return gen_name();
     }
     return sb_detach(&b);
+}
+
+/* the fixed entries of a session's artifacts folder (session/artifacts-dir-entries.ts RESERVED_AGENT_IDS) */
+static const char *const RESERVED_AGENT_IDS[] = {"local", "btw-history", "annotation-drafts", "blobs", "changes", "mcp", "url-search"};
+
+/* isWindowsReservedBasename: CON PRN AUX NUL COM0-9 LPT0-9, any letter case, also with an extension */
+static bool windows_reserved_basename(const char *n) {
+    size_t len = strcspn(n, ".");
+    if (len == 3) return !strncasecmp(n, "CON", 3) || !strncasecmp(n, "PRN", 3) || !strncasecmp(n, "AUX", 3) || !strncasecmp(n, "NUL", 3);
+    return len == 4 && (!strncasecmp(n, "COM", 3) || !strncasecmp(n, "LPT", 3)) && isdigit((unsigned char)n[3]);
+}
+
+/* AgentOutputManager's taken set, compared without regard to letter case: every id this process handed out under the
+ * same parent, `__advisor`, and the stems of `<id>.jsonl` / `<id>.md` already in the artifacts folder (a resumed
+ * session never reuses a prior subagent's name). An id without a parent prefix also avoids the folder's fixed entries
+ * and Windows device names. Under g_mu. */
+static bool id_taken_locked(const char *prefix, const char *cand, const dirlist_t *dl) {
+    if (str_ieq(cand, "__advisor")) return true;
+    if (!prefix) {
+        for (size_t i = 0; i < ARRAY_LEN(RESERVED_AGENT_IDS); i++)
+            if (str_ieq(cand, RESERVED_AGENT_IDS[i])) return true;
+        if (windows_reserved_basename(cand)) return true;
+        if (str_eq(cand, "all") || str_eq(cand, MAIN_AGENT_ID)) return true; /* agent:// addresses */
+    }
+    size_t pl = prefix ? strlen(prefix) : 0, cl = strlen(cand);
+    for (size_t i = 0; i < g_refs.n; i++) {
+        const char *id = g_refs.v[i]->id;
+        if (pl && (strncasecmp(id, prefix, pl) || id[pl] != '.')) continue;
+        const char *rest = pl ? id + pl + 1 : id;
+        if (strlen(rest) >= cl && !strncasecmp(rest, cand, cl) && (rest[cl] == 0 || rest[cl] == '.')) return true;
+    }
+    for (size_t i = 0; dl && i < dl->n; i++) {
+        const char *f = dl->v[i].name;
+        size_t fl = strlen(f);
+        size_t stem = str_ends(f, ".jsonl") ? fl - 6 : str_ends(f, ".md") ? fl - 3 : 0;
+        if (!stem) continue;
+        if (pl && (stem <= pl || strncasecmp(f, prefix, pl) || f[pl] != '.')) continue;
+        const char *rest = pl ? f + pl + 1 : f;
+        size_t rl = stem - (size_t)(rest - f);
+        size_t seg = strcspn(rest, ".");
+        if (seg > rl) seg = rl;
+        if (seg == cl && !strncasecmp(rest, cand, cl)) return true;
+    }
+    return false;
 }
 
 /* ---------- permits (task.maxConcurrency) ---------- */
@@ -685,6 +734,36 @@ static void settle_owned_jobs(app_t *child, volatile sig_atomic_t *cancel) {
     }
 }
 
+#define UNANSWERED_TOOL_RESULT "Subagent ended after a tool result without answering or yielding"
+
+/* SubagentRunMonitor.hasUnansweredToolResult: the run's latest tool result was never followed by a reply that answers
+ * (a completed assistant message with text and no further tool call). The run starts at its last prompt. */
+static bool unanswered_tool_result(const json_t *msgs) {
+    for (size_t i = json_len(msgs); i > 0; i--) {
+        const json_t *m = json_at(msgs, i - 1);
+        const char *role = json_get_str(m, "role");
+        if (str_eq(role, "toolResult")) return true;
+        if (str_eq(role, "user")) return false;
+        if (!str_eq(role, "assistant")) continue;
+        const char *stop = json_get_str(m, "stopReason");
+        if (str_eq(stop, "error") || str_eq(stop, "aborted")) continue;
+        bool work = false, text = false;
+        const json_t *b;
+        json_arr_foreach(json_get_arr(m, "content"), k, b) {
+            const char *t = json_get_str(b, "type");
+            if (str_eq(t, "toolCall")) work = true;
+            else if (str_eq(t, "text") && json_get_str(b, "text")) {
+                char *tt = str_trim(json_get_str(b, "text"));
+                text |= *tt != 0;
+                free(tt);
+            }
+        }
+        if (work) return false; /* calls that never got a result: not this case */
+        if (text) return false;
+    }
+    return false;
+}
+
 /* run one prompt on a child session; returns the last assistant text (owned). `executor`: a task spawn or IRC wake
  * run (lifecycle + progress are reported); a user chat turn from the hub (agents_prompt) is not. */
 static void deliver_step_report(aref_t *r, const char *report);
@@ -754,7 +833,9 @@ static char *run_turn_steps(aref_t *r, app_t *child, const char *prompt, volatil
     for (size_t next = 1; !refused && next < json_len(steps); next++) {
         /* delivered: a clean final message; a failed, aborted or refused step ends the chain with its result */
         const json_t *prev = last_assistant(child->agent->messages);
-        if (!str_eq(json_get_str(prev, "stopReason"), "stop") || (cancel && *cancel) || child->cost_refusal) break;
+        if (!str_eq(json_get_str(prev, "stopReason"), "stop") || unanswered_tool_result(child->agent->messages) ||
+            (cancel && *cancel) || child->cost_refusal)
+            break;
         char *report = prev ? ai_message_text(prev) : NULL;
         char *rt = report ? str_trim(report) : NULL;
         if (rt && *rt) deliver_step_report(r, report);
@@ -781,6 +862,8 @@ static char *run_turn_steps(aref_t *r, app_t *child, const char *prompt, volatil
     /* executor.ts: the cap refused a request mid-run (the loop stops before the model call without throwing): its
      * message is why the run produced no result */
     else if (child->cost_refusal && !*aborted) *error = xstrdup(child->cost_refusal);
+    /* executor.ts hasUnansweredToolResult: a turn that stopped after a tool result without answering fails */
+    else if (!*aborted && unanswered_tool_result(child->agent->messages)) *error = xstrdup(UNANSWERED_TOOL_RESULT);
     json_t *pp = NULL;
     lc = NULL;
     pthread_mutex_lock(&g_mu);
@@ -928,12 +1011,20 @@ static char *serving_model(const aref_t *r, const app_t *child, bool *fallback) 
     return m;
 }
 
+/* the depth of the session that spawned agent `id`: one per parent prefix (`Main` children have none) */
+static int spawner_depth(const char *id) {
+    int n = 0;
+    for (const char *p = id; p && *p; p++) n += *p == '.';
+    return n;
+}
+
+/* ircEnabled: the spawner's isSessionIrcEnabled */
 static char *follow_up_hint(const char *id, bool aborted) {
     json_t *c = json_obj();
     json_set_str(c, "agentId", id);
     json_set_bool(c, "aborted", aborted);
     json_set_bool(c, "isolated", false);
-    json_set_bool(c, "ircEnabled", true);
+    json_set_bool(c, "ircEnabled", agents_irc_enabled(spawner_depth(id)));
     json_set_bool(c, "resumable", aborted);
     json_set_bool(c, "transcriptAvailable", true);
     char *s = prompt_render("coding-agent/prompts/tools/task-follow-up.md", c);
@@ -965,12 +1056,20 @@ static void spawn_free(void *p) {
 /* a ref's registry status: the main session is `running` while its agent loop runs (syncSessionStatus) */
 static bool ref_live_running(const aref_t *r) { return r->is_main ? r->app && agent_is_running(r->app->agent) : r->running; }
 
-static char *peer_roster_prompt(aref_t *self, const char *agent_body, const char *context) {
+/* the subagent system prompt (executor.ts buildSubagentSessionOptions): `cwd` is where the child's file tools resolve
+ * relative paths; `irc` (peer messaging for the child) renders the Peers roster */
+static char *peer_roster_prompt(aref_t *self, const char *agent_body, const char *context, const char *cwd, bool irc) {
     json_t *c = json_obj();
     json_set_str(c, "agent", agent_body ? agent_body : "");
     if (context && *context) json_set_str(c, "context", context);
-    json_set_str(c, "ircSelfId", self->id);
+    if (cwd && *cwd) json_set_str(c, "cwd", cwd);
     json_set_bool(c, "structured", false);
+    if (!irc) {
+        char *s = prompt_render("coding-agent/prompts/system/subagent-system-prompt.md", c);
+        json_free(c);
+        return s;
+    }
+    json_set_str(c, "ircSelfId", self->id);
     json_t *peers = json_arr();
     /* collectIrcPeerRoster: live refs, running before idle, then newest activity first; at most 20 named */
     pthread_mutex_lock(&g_mu);
@@ -1036,7 +1135,16 @@ static app_t *make_child(spawn_t *sp, char **err) {
         sp->ref->model_override = mo;
         pthread_mutex_unlock(&g_mu);
     }
-    char *append = peer_roster_prompt(sp->ref, json_get_str(def, "body"), sp->context);
+    /* inbound steering works without messaging; outbound peer coordination needs `write` (executor.ts ircEnabled) */
+    bool irc = agents_irc_enabled(spawner_depth(sp->ref->id) + 1);
+    json_t *tl = json_get_arr(def, "tools");
+    if (irc && json_len(tl)) {
+        bool has_write = false;
+        json_t *t;
+        json_arr_foreach(tl, i, t) if (str_eq(json_sv(t), "write")) has_write = true;
+        irc = has_write;
+    }
+    char *append = peer_roster_prompt(sp->ref, json_get_str(def, "body"), sp->context, sp->env->cwd, irc);
     bool ro = agent_def_read_only(def);
     /* the transcript persists next to the parent's artifacts (omp `<artifactsDir>/<id>.jsonl`) */
     const char *adir = sp->parent && sp->parent->env ? artifacts_dir(sp->parent->env->artifacts) : NULL;
@@ -1187,12 +1295,20 @@ static aref_t *new_ref(tool_env_t *env, const spawn_spec_t *spec, char **err) {
     app_t *parent = env->session;
     const char *pid = parent ? agents_id_of(parent) : NULL;
     char *base = clean_name(spec->name);
+    const char *prefix = (!pid || !strcmp(pid, MAIN_AGENT_ID)) ? NULL : pid;
+    /* a nested agent's children are written beside it in the shared artifacts folder as `<parent>.<name>` */
+    const char *adir = env->artifacts ? artifacts_dir(env->artifacts) : NULL;
+    dirlist_t dl = {0};
+    bool listed = adir && fs_list_dir(adir, &dl) == 0;
     pthread_mutex_lock(&g_mu);
-    char *id = (!pid || !strcmp(pid, MAIN_AGENT_ID)) ? xstrdup(base) : xasprintf("%s.%s", pid, base);
-    for (int n = 2; find_locked(id) || str_eq(id, "all") || str_eq(id, MAIN_AGENT_ID); n++) {
-        free(id);
-        id = (!pid || !strcmp(pid, MAIN_AGENT_ID)) ? xasprintf("%s%d", base, n) : xasprintf("%s.%s%d", pid, base, n);
+    char *cand = xstrdup(base);
+    for (int n = 2; id_taken_locked(prefix, cand, listed ? &dl : NULL); n++) {
+        free(cand);
+        cand = xasprintf("%s-%d", base, n);
     }
+    char *id = prefix ? xasprintf("%s.%s", prefix, cand) : xstrdup(cand);
+    free(cand);
+    if (listed) dirlist_free(&dl);
     aref_t *r = xcalloc(1, sizeof *r);
     r->id = id;
     r->agent = xstrdup(spec->agent);
@@ -1697,10 +1813,18 @@ char *agents_model_control(tool_env_t *env, const char *named, const char *field
     return res;
 }
 
+/* irc/messaging.ts isIrcEnabled: subagents message unless task.peerMessaging is off; a top-level session while it can
+ * spawn peers (task.maxRecursionDepth) */
+bool agents_irc_enabled(int depth) {
+    if (depth > 0) return settings_bool("task.peerMessaging", true);
+    int64_t max = settings_int("task.maxRecursionDepth", 1);
+    return max < 0 || depth < max;
+}
+
 char *agents_send(tool_env_t *env, const char *to, const char *body, bool progress, bool *is_error) {
     *is_error = true;
     const char *self = env_id(env);
-    if (!self) return xstrdup("Peer messaging is unavailable in this session.");
+    if (!self || !agents_irc_enabled(env->subagent_depth)) return xstrdup("Peer messaging is unavailable in this session.");
     char *from = xstrdup(self);
     char *dest = str_trim(to ? to : "");
     char *trimmed = str_trim(body ? body : "");

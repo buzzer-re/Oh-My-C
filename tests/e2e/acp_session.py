@@ -155,6 +155,14 @@ fid = r["result"]["sessionId"]
 r2, _ = c.call("session/close", {"sessionId": fid})
 r3, _ = prompt(c, fid, "say:closed")
 check("fork close", fid != sid and r2["result"] == {} and r3["error"]["code"] == -32002, (r, r2, r3))
+# session/close drops a never-prompted session's file; a prompted one stays loadable (omp d63b6bce27, 16ecbee2f7)
+r, _ = c.call("session/new", {"cwd": WORK, "mcpServers": []})
+stub = r["result"]["sessionId"]
+l1, _ = c.call("session/list", {"cwd": WORK})
+c.call("session/close", {"sessionId": stub})
+l2, _ = c.call("session/list", {"cwd": WORK})
+listed = lambda l, i: any(s["sessionId"] == i for s in l["result"]["sessions"])
+check("stub close", listed(l1, stub) and not listed(l2, stub) and listed(l2, sid), (l1, l2))
 c.close()
 
 c = Client({})

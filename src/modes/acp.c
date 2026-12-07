@@ -1315,6 +1315,7 @@ static tool_gate_t gate_decide(asess_t *s, app_t *app, const json_t *call, const
     char *restricted = approval_restricted_reason(&c, settings_get("tools.restrictedFolders"), app->cwd);
     bool cacheable = restricted == NULL; /* a restricted call is approved per call */
     free(restricted);
+    char *why = NULL; /* the approval reason a journal record names */
     if (str_eq(name, "bash") || str_eq(name, "powershell")) {
         approval_ctx_t ctx;
         approval_ctx_from_settings(&ctx, app->opts.auto_approve, app->session ? session_id(app->session) : NULL, app->cwd);
@@ -1329,8 +1330,12 @@ static tool_gate_t gate_decide(asess_t *s, app_t *app, const json_t *call, const
         }
         bool allow = r.policy == APOL_ALLOW;
         cacheable = !r.override; /* a critical command or explicit pattern stays per-call */
+        if (!allow && r.reason && *r.reason) why = xstrdup(r.reason);
         approval_resolved_free(&r);
-        if (allow) return TOOL_ALLOW;
+        if (allow) {
+            free(why);
+            return TOOL_ALLOW;
+        }
     }
     char *title = NULL, *cache_key = NULL;
     strvec_t paths = {0};
@@ -1357,6 +1362,12 @@ static tool_gate_t gate_decide(asess_t *s, app_t *app, const json_t *call, const
         g = TOOL_BLOCK;
         goto out;
     }
+    /* #announceAcpApproval (omp d56747bbc8): the wait is journaled before the client's dialog opens, and resolved once
+     * on every exit below (approved, rejected, cancelled, unknown option) */
+    const char *call_id = json_get_str(call, "id") ? json_get_str(call, "id") : "";
+    approval_ctx_t actx;
+    approval_ctx_from_settings(&actx, app->opts.auto_approve, app->session ? session_id(app->session) : NULL, app->cwd);
+    app_approval_record_requested(app, call_id, name, approval_mode_name(actx.mode), why);
     json_t *p = json_obj();
     json_set_str(p, "sessionId", s->id);
     json_t *tc = json_obj();
@@ -1401,9 +1412,11 @@ static tool_gate_t gate_decide(asess_t *s, app_t *app, const json_t *call, const
             *client_approved = true;
         }
     }
+    app_approval_record_resolved(app, call_id, name, g == TOOL_ALLOW, g == TOOL_ALLOW ? NULL : *reason);
     json_free(r);
 out:
     free(title);
+    free(why);
     free(cache_key);
     strvec_free(&paths);
     return g;
@@ -3139,7 +3152,12 @@ static void handle(acp_t *a, json_t *msg) {
         bootstrap_updates(s);
     } else if (!strcmp(method, "session/close")) {
         asess_t *s = find_session(a, json_get_str(params, "sessionId"));
+        /* the client discarded this thread: a never-prompted stub goes with it; connection teardown keeps it, since
+         * clients restore their last open thread id on restart (omp d63b6bce27, 16ecbee2f7) */
+        char *file = s && app_session_file(s->app) ? xstrdup(app_session_file(s->app)) : NULL;
         if (s) close_record(a, s);
+        session_drop_if_metadata_only(file);
+        free(file);
         reply(id, NULL);
     } else if (!strcmp(method, "session/list")) {
         const char *cwd = json_get_str(params, "cwd");

@@ -1002,13 +1002,22 @@ check "acp api-key two providers" "--api-key requires exactly one enabled provid
 check "acp prompt"     "tool_call_update completed acp-ok"  python3 -I "$ROOT/tests/e2e/acp_client.py" "$B" "bash:echo acp-ok"
 check "acp reject"     "tool_call_update failed Tool call rejected by user (bash)"  python3 -I "$ROOT/tests/e2e/acp_client.py" "$B" "bash:echo no" reject_once
 check "acp permission" "permission echo acp-title"  python3 -I "$ROOT/tests/e2e/acp_client.py" "$B" "bash:echo acp-title"
+# the ACP permission wait is journaled: tool_approval_requested before the client's dialog, one resolved record (omp d56747bbc8)
+timeout 60 python3 -I "$ROOT/tests/e2e/acp_client.py" "$B" "bash:echo acp-journal" reject_once >/dev/null 2>&1 </dev/null
+check "acp approval journal" "requested resolved approved=False Tool call rejected by user (bash)" python3 -I -c '
+import glob, json, os, sys
+fs = [f for f in glob.glob(sys.argv[1] + "/sessions/**/*.jsonl", recursive=True) if "acp-journal" in open(f).read()]
+es = [json.loads(l) for l in open(max(fs, key=os.path.getmtime))]
+rec = [e for e in es if e.get("type") == "custom" and e.get("customType", "").startswith("tool_approval_")]
+d = rec[-1]["data"] if rec else {}
+print(" ".join(e["customType"][len("tool_approval_"):] for e in rec), "approved=%s" % d.get("approved"), d.get("reason"))' "${OMC_CODING_AGENT_DIR:-$HOME/.omc/agent}"
 check "acp yolo"       "tool_call_update completed acp-yolo"  python3 -I "$ROOT/tests/e2e/acp_client.py" "$B" "bash:echo acp-yolo" reject_once --yolo
 check "acp forget"     "Remembered approvals forgotten; the next read or write asks again."  python3 -I "$ROOT/tests/e2e/acp_client.py" "$B" "/forget-approvals"
 # ACP parity (WP-16): `omc acp`, session lifecycle (load replay / resume / fork / close), configOptions, steering,
 # stop reasons, usage_update, and the fs / terminal / elicitation client bridges and client mcpServers
 timeout 120 python3 -I "$ROOT/tests/e2e/acp_session.py" "$B" "$ROOT/tests/e2e/mock_mcp.py" > "$T/acp_session.out" 2>&1 </dev/null
 for c in init configOptions bootstrap "fs read" "fs write" "fs write unpersisted" terminal usage_update "turn usage" "terminal signal" "steering idle" \
-         set_config_option refusal "fork close" "load replay" resume elicitation "mcp servers" "mcp details"; do
+         set_config_option refusal "fork close" "stub close" "load replay" resume elicitation "mcp servers" "mcp details"; do
     check "acp $c" "ok $c" cat "$T/acp_session.out"
 done
 # tool approval (WP-10): tools.approvalMode tiers, tools.approval policies, restricted folders, CLI flags
@@ -1299,6 +1308,19 @@ r=[x for x in rs if x.get("tools") and "hello memory" in json.dumps(x["messages"
 s=r["messages"][0]["content"]; s=s if isinstance(s,str) else "".join(p.get("text","") for p in s)
 ok="Memory summary:\nMOCK SUMMARY from consolidation" in s and "Learned lessons" in s and "## Auto-Learn (experimental)" in s and "- memory://root: project-memory summary." in s
 print("ok" if ok else "missing memory block")' "$T/req.jsonl" | grep -q '^ok$' && echo "   ok  memory prompt block" || { echo "   FAIL memory prompt block"; fail=1; }
+# resumed sessions reuse the memory block their first request carried (omp b8bdf256a2, 52fc22b028): a lesson another
+# session adds later reaches a new session, not the resumed one's system prompt
+printf -- '- Late lesson from another session\n' >> "$MROOT/learned.md"
+timeout 60 "${MENV[@]}" "$B" --model mock/mock-1 -c -p "say:resumed memory" </dev/null >/dev/null 2>&1
+timeout 60 "${MENV[@]}" "$B" --model mock/mock-1 -p "say:fresh memory" </dev/null >/dev/null 2>&1
+check "memory snapshot resume" "resumed=False fresh=True recorded=True" python3 -I -c '
+import glob,json,sys
+rs=[json.loads(l) for l in open(sys.argv[1])]
+def sysp(w):
+    r=[x for x in rs if x.get("tools") and w in json.dumps(x["messages"][-1])][-1]
+    s=r["messages"][0]["content"]; return s if isinstance(s,str) else "".join(p.get("text","") for p in s)
+rec=any("\"customType\": \"memory-snapshot\"" in l.replace("\"customType\":\"", "\"customType\": \"") for f in glob.glob(sys.argv[2] + "/sessions/*/*.jsonl") for l in open(f))
+print("resumed=%s fresh=%s recorded=%s" % ("Late lesson" in sysp("say:resumed memory"), "Late lesson" in sysp("say:fresh memory"), rec))' "$T/req.jsonl" "$MA"
 # auto-continue capture: one tool call reaches minToolCalls; rpc mode keeps the session alive for the private turn
 printf '%s\n' '{"id":"1","type":"prompt","message":"bash:echo cap"}' | (cat; sleep 3) | "${MENV[@]}" "$B" --model mock/mock-1 --mode rpc >/dev/null 2>&1
 grep -q 'Automated capture turn' "$T/req.jsonl" && echo "   ok  autolearn capture turn" || { echo "   FAIL autolearn capture turn"; fail=1; }

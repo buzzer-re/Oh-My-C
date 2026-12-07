@@ -9,6 +9,7 @@
 #include "core/embed.h"
 #include "coding/plugins.h"
 #include "coding/memory.h"
+#include "coding/atimports.h"
 
 #include <unistd.h>
 
@@ -188,8 +189,11 @@ static bool dir_nonempty(const char *d) {
 static void add_file(discovery_t *d, const char *path, int depth) {
     for (size_t i = 0; i < d->files.n; i++)
         if (!strcmp(d->files.v[i].path, path)) return;
-    char *c = read_nonempty(path);
-    if (!c) return;
+    char *raw = read_nonempty(path);
+    if (!raw) return;
+    /* loadProjectContextFiles: `@path` includes expand against the file's own directory */
+    char *c = at_imports_expand(raw, path);
+    free(raw);
     ctx_file_t f = {xstrdup(path), c, depth};
     vec_push(&d->files, f);
 }
@@ -289,9 +293,11 @@ strvec_t discovery_standalone_dirs(const char *cwd) {
     for (;;) {
         bool at_boundary = !strcmp(cur, boundary);
         bool at_home = scan_to_home && !strcmp(cur, home);
-        /* a file whose directory name starts with "." is never standalone context */
+        /* a file whose directory name starts with "." is never standalone context, except at the project root (the
+         * repository root, or cwd without one: a repo cloned to ~/.dotfiles, omp 2ff9b5cda3) */
         const char *base = path_basename(cur);
-        if (!(at_home || (at_boundary && !include_boundary)) && base[0] != '.') strvec_push(&out, cur);
+        bool config_dir = base[0] == '.' && strcmp(cur, repo ? repo : wd) != 0;
+        if (!(at_home || (at_boundary && !include_boundary)) && !config_dir) strvec_push(&out, cur);
         if (at_boundary) break;
         char *parent = path_dirname(cur);
         bool top = !strcmp(parent, cur);
@@ -317,38 +323,81 @@ bool discovery_add_skill(discovery_t *d, const char *name, const char *descripti
     return true;
 }
 
+/* one skill directory `sd` (its SKILL.md; the folder name stands in for a missing `name`) */
+static void load_skill_dir(discovery_t *d, const char *sd, const char *folder, bool require_description) {
+    char *sf = path_join(sd, "SKILL.md");
+    char *text = read_nonempty(sf);
+    if (text) {
+        const char *body;
+        json_t *fm = frontmatter_parse(text, &body);
+        json_t *en = json_get(fm, "enabled");
+        const char *raw = json_get_str(fm, "name");
+        char *name = raw ? str_trim(raw) : xstrdup("");
+        if (!*name) {
+            free(name);
+            name = xstrdup(folder);
+        }
+        bool has_desc = json_get_str(fm, "description") && *json_get_str(fm, "description");
+        if (!(json_is_bool(en) && !en->u.b) && !(require_description && !has_desc) && !strchr(name, '/') && !strchr(name, '\\'))
+            discovery_add_skill(d, name, json_get_str(fm, "description"), sf, sd,
+                                json_get_bool(fm, "hide", false) || json_get_bool(fm, "disableModelInvocation", false) ||
+                                    json_get_bool(fm, "disable-model-invocation", false));
+        free(name);
+        json_free(fm);
+        free(text);
+    }
+    free(sf);
+}
+
 static void scan_skills_dir_opt(discovery_t *d, const char *dir, bool require_description) {
     dirlist_t dl;
     if (fs_list_dir(dir, &dl) != 0) return;
     for (size_t i = 0; i < dl.n; i++) {
         if (!dl.v[i].is_dir || dl.v[i].name[0] == '.') continue;
         char *sd = path_join(dir, dl.v[i].name);
-        char *sf = path_join(sd, "SKILL.md");
-        char *text = read_nonempty(sf);
-        if (text) {
-            const char *body;
-            json_t *fm = frontmatter_parse(text, &body);
-            json_t *en = json_get(fm, "enabled");
-            const char *raw = json_get_str(fm, "name");
-            char *name = raw ? str_trim(raw) : xstrdup("");
-            if (!*name) {
-                free(name);
-                name = xstrdup(dl.v[i].name);
-            }
-            bool has_desc = json_get_str(fm, "description") && *json_get_str(fm, "description");
-            if (!(json_is_bool(en) && !en->u.b) && !(require_description && !has_desc) && !strchr(name, '/') &&
-                !strchr(name, '\\'))
-                discovery_add_skill(d, name, json_get_str(fm, "description"), sf, sd,
-                                    json_get_bool(fm, "hide", false) || json_get_bool(fm, "disableModelInvocation", false) ||
-                                        json_get_bool(fm, "disable-model-invocation", false));
-            free(name);
-            json_free(fm);
-            free(text);
-        }
-        free(sf);
+        load_skill_dir(d, sd, dl.v[i].name, require_description);
         free(sd);
     }
     dirlist_free(&dl);
+}
+
+/* loadSkillPath + withExplicitSkills (`--skill <path>`, omp 91be0a8307): a skill directory holding SKILL.md, a SKILL.md
+ * file (its directory loads) or a skills root, loaded even under --no-skills; each replaces a discovered skill of the
+ * same name. A missing path, or a file not named SKILL.md, is a warning. */
+void discovery_add_explicit_skills(discovery_t *d, const strvec_t *paths) {
+    if (!paths || !paths->n) return;
+    discovery_t ex = {0};
+    for (size_t i = 0; i < paths->n; i++) {
+        char *p = path_abs(paths->v[i], NULL);
+        if (!fs_exists(p)) LOGW("Skill path does not exist: %s", p);
+        else if (!fs_is_dir(p) && strcmp(path_basename(p), "SKILL.md") != 0) LOGW("Skill file must be named SKILL.md: %s", p);
+        else {
+            char *dir = fs_is_dir(p) ? xstrdup(p) : path_dirname(p);
+            load_skill_dir(&ex, dir, path_basename(dir), true); /* includeSelf */
+            scan_skills_dir_opt(&ex, dir, true);
+            free(dir);
+        }
+        free(p);
+    }
+    for (size_t i = 0; i < ex.skills.n; i++) {
+        size_t w = 0;
+        for (size_t k = 0; k < d->skills.n; k++) {
+            skill_t *s = &d->skills.v[k];
+            if (strcmp(s->name, ex.skills.v[i].name) != 0) {
+                d->skills.v[w++] = *s;
+                continue;
+            }
+            free(s->name);
+            free(s->description);
+            free(s->path);
+            free(s->dir);
+            free(s->plugin_root);
+        }
+        d->skills.n = w;
+        vec_push(&d->skills, ex.skills.v[i]);
+    }
+    ex.skills.n = 0;
+    discovery_free(&ex);
 }
 
 static void scan_skills_dir(discovery_t *d, const char *dir) { scan_skills_dir_opt(d, dir, false); }
@@ -903,17 +952,28 @@ strvec_t internal_url_reference(void) {
 }
 
 
-static char *load_override(const char *cwd, const char *name) {
+/* `imports`: a file read here expands its `@path` imports (APPEND_SYSTEM.md, omp b11df904a7) */
+static char *load_override(const char *cwd, const char *name, bool imports) {
     const char *dirs[] = {".omc", ".omp"};
-    for (size_t i = 0; i < 2; i++) {
+    char *found = NULL, *c = NULL;
+    for (size_t i = 0; i < 2 && !c; i++) {
         char *p = path_join3(cwd, dirs[i], name);
-        char *c = read_nonempty(p);
-        free(p);
-        if (c) return c;
+        c = read_nonempty(p);
+        if (c) found = p;
+        else free(p);
     }
-    char *p = omc_agent_path(name);
-    char *c = read_nonempty(p);
-    free(p);
+    if (!c) {
+        char *p = omc_agent_path(name);
+        c = read_nonempty(p);
+        if (c) found = p;
+        else free(p);
+    }
+    if (c && imports) {
+        char *e = at_imports_expand(c, found);
+        free(c);
+        c = e;
+    }
+    free(found);
     return c;
 }
 
@@ -940,6 +1000,24 @@ static void filter_skills(discovery_t *d) {
             free(s->path);
             free(s->dir);
         }
+    }
+    d->skills.n = w;
+}
+
+/* filterSkillsByAllowlist: keep the skills whose name one of `allow`'s exact names or globs matches (Bun.Glob) */
+void discovery_keep_skills(discovery_t *d, const json_t *allow) {
+    size_t w = 0;
+    for (size_t i = 0; i < d->skills.n; i++) {
+        skill_t *s = &d->skills.v[i];
+        if (skill_name_matches(allow, s->name)) {
+            d->skills.v[w++] = *s;
+            continue;
+        }
+        free(s->name);
+        free(s->description);
+        free(s->path);
+        free(s->dir);
+        free(s->plugin_root);
     }
     d->skills.n = w;
 }
@@ -989,11 +1067,13 @@ static void discover_system_override(const char *cwd, char **text, char **templ,
         for (size_t k = 0; k < (level ? 1u : 2u); k++) {
             char *tp = level ? omc_agent_path("SYSTEM.md") : path_join3(cwd, dirs[k], "SYSTEM.md");
             char *t = read_nonempty(tp);
-            free(tp);
-            if (t) {
-                *text = t;
+            if (t) { /* discoverSystemPromptOverride: SYSTEM.md expands its `@path` imports */
+                *text = at_imports_expand(t, tp);
+                free(t);
+                free(tp);
                 return;
             }
+            free(tp);
         }
         for (size_t k = 0; k < (level ? 1u : 2u); k++) {
             char *tp = level ? omc_agent_path("SYSTEM_TEMPLATE.md") : path_join3(cwd, dirs[k], "SYSTEM_TEMPLATE.md");
@@ -1016,11 +1096,17 @@ char *discovery_system_template(const char *cwd) {
     return templ;
 }
 
-static char *maybe_file(const char *s) {
+/* resolvePromptInput: a file's contents (`imports`: with its `@path` imports expanded), else the literal text */
+static char *maybe_file(const char *s, bool imports) {
     if (!s) return NULL;
     char *p = path_expand_home(s);
     if (fs_is_file(p)) {
         char *c = fs_read(p, NULL);
+        if (c && imports) { /* literal text is never expanded */
+            char *e = at_imports_expand(c, p);
+            free(c);
+            c = e;
+        }
         free(p);
         return c;
     }
@@ -1154,7 +1240,7 @@ json_t *build_system_prompt(const sysprompt_opts_t *o) {
     sysprompt_url_host_t host = {
         .skill_uri_access = json_len(skills) > 0,
         .rule_count = json_len(rules),
-        .memory_local = str_eq(memory_backend(), "local"),
+        .memory_local = !o->no_memory && str_eq(memory_backend(), "local"),
         .out_replies = settings_configured("out.enabled") ? settings_bool("out.enabled", true) : o->tui_transcript,
         .settings_approval = o->tui_transcript,
         .subagent = o->subagent,
@@ -1191,7 +1277,7 @@ json_t *build_system_prompt(const sysprompt_opts_t *o) {
     json_set_bool(data, "subagent", o->subagent);
     /* personality: "none" (and every subagent: sdk.ts passes "none" for agentKind "sub") skips the file lookup */
     const char *pers = o->subagent ? "none" : settings_str("personality", "default");
-    char *pfile = pers && strcmp(pers, "none") != 0 ? load_override(o->cwd, "PERSONALITY.md") : NULL;
+    char *pfile = pers && strcmp(pers, "none") != 0 ? load_override(o->cwd, "PERSONALITY.md", false) : NULL;
     if (pfile) {
         json_set_str(data, "personality", pfile);
         free(pfile);
@@ -1206,8 +1292,8 @@ json_t *build_system_prompt(const sysprompt_opts_t *o) {
             free(pt);
         }
     }
-    char *append = maybe_file(o->append_prompt);
-    if (!append) append = load_override(o->cwd, "APPEND_SYSTEM.md");
+    char *append = maybe_file(o->append_prompt, true);
+    if (!append) append = load_override(o->cwd, "APPEND_SYSTEM.md", true);
     /* composeAppendPrompt: generated blocks (memory, auto-learn) then the user's append in its own section */
     if (o->generated_append && *o->generated_append) {
         char *ua = append ? str_trim(append) : NULL;
@@ -1227,7 +1313,7 @@ json_t *build_system_prompt(const sysprompt_opts_t *o) {
         free(ua);
     }
     json_set_str(data, "appendPrompt", append ? append : "");
-    char *custom = maybe_file(o->custom_prompt);
+    char *custom = maybe_file(o->custom_prompt, false);
     /* explicit prompt inputs win over discovered SYSTEM.md / SYSTEM_TEMPLATE.md (project level first; at one
      * level the literal SYSTEM.md wins over the template) */
     char *templ = o->custom_template && !custom ? xstrdup(o->custom_template) : NULL;

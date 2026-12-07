@@ -1031,30 +1031,40 @@ static bool anthropic_compact(app_t *a, const ai_model_t *m, const prep_t *p, co
     return ok;
 }
 
-/* OpenAI Responses /responses/compact (requestOpenAiRemoteCompaction) over the whole history */
+/* OpenAI Responses /responses/compact (requestOpenAiRemoteCompaction) over the whole history, built as a live turn
+ * builds it (buildLiveRemoteContext, omp c36aff7a90): the previous summary leads as the live context renders it (its
+ * replacement history rides in its payload), the request-time transform adds the date/cwd reminder, and the live
+ * system prompt is the instructions, so the request shares the main loop's cached prefix */
 static bool openai_compact(app_t *a, const ai_model_t *m, const prep_t *p, result_t *r, char **err) {
     json_t *msgs = json_arr();
     const json_t *x;
-    const json_t *prev_hist = NULL;
-    if (p->prev) {
+    if (p->prev && json_get_str(p->prev, "summary")) {
+        json_t *sm = summary_message(json_get_str(p->prev, "summary"), json_get_str(p->prev, "method"));
         const json_t *oa = json_get_obj(json_get_obj(p->prev, "preserveData"), "openaiRemoteCompaction");
-        if (oa && str_eq(json_get_str(oa, "provider"), m->provider)) prev_hist = json_get_arr(oa, "replacementHistory");
-        else if (json_get_str(p->prev, "summary") && settings_bool("compaction.remoteEnabled", true)) {
-            /* a local summary has no native payload: encode it as history */
-            json_push(msgs, summary_message(json_get_str(p->prev, "summary"), json_get_str(p->prev, "method")));
+        if (oa && str_eq(json_get_str(oa, "provider"), m->provider) && json_is_arr(json_get(oa, "replacementHistory"))) {
+            json_t *pl = json_obj();
+            json_set_str(pl, "type", "openaiResponsesHistory");
+            json_set_str(pl, "provider", m->provider);
+            json_set(pl, "items", json_clone(json_get(oa, "replacementHistory")));
+            json_set(sm, "providerPayload", pl);
         }
+        json_push(msgs, sm);
     }
     json_arr_foreach(p->summarize, i, x) json_push(msgs, json_clone(x));
     json_arr_foreach(p->prefix, i, x) json_push(msgs, json_clone(x));
     json_arr_foreach(p->recent, i, x) json_push(msgs, json_clone(x));
+    json_t *tx = a->agent->hooks.transform_context ? a->agent->hooks.transform_context(a->agent->hooks.ud, a->agent, msgs) : NULL;
+    if (tx) {
+        json_free(msgs);
+        msgs = tx;
+    }
     char *instr = live_system_prompt(a);
     if (!*instr) {
         free(instr);
         instr = load_prompt("summarization-system");
     }
     char *key = app_api_key_for(m);
-    json_t *out = ai_openai_remote_compact(m, key, msgs, prev_hist, instr, a->agent->session_id, cancel_ptr(a), err,
-                                           &r->status);
+    json_t *out = ai_openai_remote_compact(m, key, msgs, NULL, instr, a->agent->session_id, cancel_ptr(a), err, &r->status);
     free(key);
     free(instr);
     json_free(msgs);
@@ -1152,7 +1162,38 @@ static bool auth_failure(const result_t *r, const char *err) {
     return r->status == 401 || r->status == 403 || (err && (strstr(err, "credentials") || strstr(err, "No API key")));
 }
 
-/* #compactWithFallbackModel / the auto candidate loop: every candidate with credentials in order */
+/* runAutoCompaction's per-candidate retry (omp 1ac5127d05): a transient, usage-limit or retry-after failure of
+ * candidate `c` is retried under the provider retry settings (retry.enabled / maxRetries / baseDelayMs / maxDelayMs),
+ * after base·2^attempt (at least the provider's own hint). A failure whose input cannot fit, an auth failure or a
+ * timeout is not; neither is a native failure whose transport retried already (Anthropic Messages): the next method
+ * gets it at once (#21885). With another candidate a wait over 30 s moves on instead; the last waits within
+ * retry.maxDelayMs (0 = uncapped). True after the wait, false when the caller moves on. */
+static bool auto_retry_wait(app_t *a, const ai_model_t *c, const result_t *res, const char *err, int attempt, bool more) {
+    if (!settings_bool("retry.enabled", true) || attempt >= settings_int("retry.maxRetries", 10)) return false;
+    if (res->native_error && str_eq(c->api, "anthropic-messages")) return false;
+    uint32_t id = aie_classify_text(err, res->status, c->api, c->provider);
+    if (aie_is(id, AIE_AUTH_FAILED) || aie_is(id, AIE_TIMEOUT) || aie_is(id, AIE_CONTEXT_OVERFLOW)) return false;
+    int64_t hint = app_retry_after_ms(err);
+    if (hint < 0 && !aie_is(id, AIE_TRANSIENT) && !aie_is(id, AIE_USAGE_LIMIT)) return false;
+    double delay = (double)settings_int("retry.baseDelayMs", 500) * pow(2, attempt);
+    if (hint >= 0 && (double)hint > delay) delay = (double)hint;
+    int64_t max_delay = settings_int("retry.maxDelayMs", 5 * 60 * 1000);
+    double cap = more ? 30000.0 : max_delay > 0 ? (double)max_delay : INFINITY;
+    if (delay > cap) {
+        LOGW("Auto-compaction retry delay too long, advancing fallback delayMs=%.0f model=%s/%s", delay, c->provider, c->id);
+        return false;
+    }
+    LOGW("Auto-compaction failed, retrying attempt=%d delayMs=%.0f error=%s model=%s/%s", attempt + 1, delay, err ? err : "",
+         c->provider, c->id);
+    for (int64_t end = mono_ms() + (int64_t)delay; mono_ms() < end;) {
+        if (cancelled(a)) return false;
+        sleep_ms(50);
+    }
+    return !cancelled(a);
+}
+
+/* #compactWithFallbackModel / the auto candidate loop: every candidate with credentials in order. The auto loop
+ * (`any_error_falls_through`) retries each candidate as auto_retry_wait decides. */
 static bool compact_candidates(app_t *a, prep_t *p, const char *instructions, bool remote, bool any_error_falls_through,
                                result_t *r, char **err) {
     mr_pool_t cands = {0};
@@ -1173,7 +1214,15 @@ static bool compact_candidates(app_t *a, prep_t *p, const char *instructions, bo
         free(*err);
         *err = NULL;
         result_t tmp;
-        if (compact_with(a, c, p, instructions, remote, &tmp, err)) {
+        bool done;
+        for (int attempt = 0; !(done = compact_with(a, c, p, instructions, remote, &tmp, err)) && any_error_falls_through &&
+                              !cancelled(a) && auto_retry_wait(a, c, &tmp, *err, attempt, i + 1 < cands.n);
+             attempt++) {
+            result_free(&tmp);
+            free(*err);
+            *err = NULL;
+        }
+        if (done) {
             *r = tmp;
             ok = true;
             break;

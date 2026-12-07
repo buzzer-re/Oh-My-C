@@ -60,6 +60,38 @@ static json_t *parse_agent_def(const char *text, const char *fallback_name, bool
             free(t);
         }
     }
+    /* memory (parseBoolean): `false` cuts the subagent off from the memory bank */
+    json_t *mem = json_get(fm, "memory");
+    if (json_is_bool(mem)) json_set_bool(d, "memory", mem->u.b);
+    else if (json_is_str(mem)) {
+        char *t = str_trim(json_sv(mem));
+        char *l = str_lower(t);
+        if (str_eq(l, "true") || str_eq(l, "false")) json_set_bool(d, "memory", str_eq(l, "true"));
+        free(l);
+        free(t);
+    }
+    /* skills: only an absent or null field inherits the parent's skills; any other declaration (empty or malformed
+     * included) is an allowlist of names or globs (parseArrayOrCSV) */
+    json_t *sk = json_get(fm, "skills");
+    if (sk && !json_is_null(sk)) {
+        json_t *allow = json_arr(), *x;
+        if (json_is_arr(sk)) {
+            json_arr_foreach(sk, i, x) if (json_is_str(x)) {
+                char *t = str_trim(json_sv(x));
+                if (*t) json_push_str(allow, t);
+                free(t);
+            }
+        } else if (json_is_str(sk)) {
+            strvec_t parts = str_split(json_sv(sk), ",");
+            for (size_t i = 0; i < parts.n; i++) {
+                char *t = str_trim(parts.v[i]);
+                if (*t) json_push_str(allow, t);
+                free(t);
+            }
+            strvec_free(&parts);
+        }
+        json_set(d, "skills", allow);
+    }
     if (json_get_str(fm, "thinking-level")) json_set_str(d, "thinking", json_get_str(fm, "thinking-level"));
     char *b = bundled ? tpl_render(body, NULL) : xstrdup(body);
     json_set_str(d, "body", b);
@@ -170,8 +202,8 @@ static bool can_spawn_at_depth(int depth) {
     return max < 0 || depth < max;
 }
 
-/* irc/messaging.ts isIrcEnabled: subagents always message; the main session while it can spawn */
-static bool irc_enabled(const tool_env_t *env) { return env->subagent_depth > 0 || can_spawn_at_depth(env->subagent_depth); }
+/* irc/messaging.ts isSessionIrcEnabled */
+static bool irc_enabled(const tool_env_t *env) { return agents_irc_enabled(env->subagent_depth); }
 
 /* task/index.ts composeSpawnAdvisory: the specialization nudge (>= 2 generic task/sonic items) and, for spawns that
  * keep running after the call, the coordination suggestion (>= 2 live siblings). NULL when neither applies. */

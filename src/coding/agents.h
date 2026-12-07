@@ -51,6 +51,9 @@ char *agents_run_blocking(tool_env_t *env, const spawn_spec_t *spec, volatile si
 
 /* ---------- IRC ---------- */
 const char *agents_id_of_env(tool_env_t *env); /* registry id of the agent owning env (borrowed) or NULL */
+/* irc/messaging.ts isIrcEnabled for a session at task depth `depth`: subagents unless task.peerMessaging is off, a
+ * top-level session while it can spawn (task.maxRecursionDepth) */
+bool agents_irc_enabled(int depth);
 /* `write agent://<to>[?progress]` from the agent owning env: returns the receipt text (owned) and sets *is_error */
 char *agents_send(tool_env_t *env, const char *to, const char *body, bool progress, bool *is_error);
 /* A message the host's IRC bridge brings to session `a` from `from` (an address of the host's, never an id of this

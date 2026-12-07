@@ -295,7 +295,8 @@ written to a private dup of fd 1, and fd 1 itself is pointed at stderr so stray 
 
 **Methods.** `initialize` (records the client capabilities), `authenticate`, `session/new`, `session/load`
 (replays the history: user and assistant messages, thinking, tool calls with their results),
-`session/resume` (no replay), `session/fork`, `session/close`, `session/list` (cwd filter, 50-entry pages with
+`session/resume` (no replay), `session/fork`, `session/close` (a never-prompted session's file, holding only startup
+metadata, is deleted; closing the connection keeps it), `session/list` (cwd filter, 50-entry pages with
 `nextCursor`), `session/set_mode`, `session/set_config_option` (`mode`, `model`, `thinking`),
 `session/prompt`, `session/cancel`, and the extension methods `_session/steering` (inject into a running client
 turn, else `promptRequired`), `_omp/sessions/listAll`, `_omp/projects/list`, `_omp/chats/byCwd`, `_omp/usage` (`{reports}`, answered off the

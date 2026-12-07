@@ -105,7 +105,7 @@ static json_t *outcome(json_t *out, bool ok, const char *code) {
     return out;
 }
 
-json_t *usage_redeem_reset_credit(const json_t *target) {
+static json_t *redeem_reset_credit(const json_t *target) {
     const char *provider = json_get_str(target, "provider");
     json_t *out = json_obj();
     json_set_str(out, "provider", provider ? provider : "");
@@ -176,6 +176,25 @@ json_t *usage_redeem_reset_credit(const json_t *target) {
     if (json_get_bool(out, "ok", false)) usage_invalidate(provider);
     free(credit);
     json_free(cred);
+    return out;
+}
+
+/* logResetSpend (omp f298a7a9b2, ef971be6a5): every saved-reset spend attempt is logged at info, naming the account by
+ * credential id only; omc spends resets only on a user's `/usage reset` / `omc usage reset` (trigger "manual") */
+json_t *usage_redeem_reset_credit(const json_t *target) {
+    json_t *out = redeem_reset_credit(target);
+    json_t *rec = json_obj();
+    json_set_str(rec, "provider", json_get_str(target, "provider") ? json_get_str(target, "provider") : "");
+    if (json_get(target, "credentialId")) json_set_int(rec, "credentialId", json_get_int(target, "credentialId", 0));
+    const char *credit = json_get_str(out, "creditId") ? json_get_str(out, "creditId") : json_get_str(target, "creditId");
+    if (credit) json_set_str(rec, "creditId", credit);
+    json_set_str(rec, "trigger", "manual");
+    json_set_str(rec, "code", json_get_str(out, "code") ? json_get_str(out, "code") : "");
+    if (json_get(out, "cleared")) json_set(rec, "cleared", json_clone(json_get(out, "cleared")));
+    char *d = json_dump(rec, 0);
+    LOGI("reset spend %s", d);
+    free(d);
+    json_free(rec);
     return out;
 }
 

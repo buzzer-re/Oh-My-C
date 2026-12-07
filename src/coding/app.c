@@ -646,33 +646,51 @@ static bool classifier_cot_extraction(const ai_model_t *m) {
     return json_is_bool(cot) && cot->u.b;
 }
 
-/* refusedDemotedReasoning: the branch records a reasoning_extraction refusal of a request that replayed other models'
- * reasoning as text */
-static bool refused_demoted_reasoning(session_t *s) {
+/* demotedReasoningRefusals: `provider/id` of the models the branch records a reasoning_extraction refusal from, of a
+ * request that replayed other models' reasoning as text */
+static void demoted_reasoning_refusals(session_t *s, strvec_t *out) {
     json_t *path = session_current_path(s), *e;
-    bool hit = false;
     json_arr_foreach(path, i, e) {
-        if (hit || !str_eq(json_get_str(e, "type"), "custom") || !str_eq(json_get_str(e, "customType"), "provider_refusal")) continue;
+        if (!str_eq(json_get_str(e, "type"), "custom") || !str_eq(json_get_str(e, "customType"), "provider_refusal")) continue;
         const json_t *d = json_get_obj(e, "data");
-        hit = str_eq(json_get_str(d, "category"), "reasoning_extraction") && json_get_num(d, "demotedReasoningBlocks", 0) > 0;
+        if (!str_eq(json_get_str(d, "category"), "reasoning_extraction") || json_get_num(d, "demotedReasoningBlocks", 0) <= 0)
+            continue;
+        char *k = xasprintf("%s/%s", json_get_str(d, "provider") ? json_get_str(d, "provider") : "undefined",
+                            json_get_str(d, "model") ? json_get_str(d, "model") : "undefined");
+        if (!strvec_contains(out, k)) strvec_push_own(out, k);
+        else free(k);
     }
     json_free(path);
+}
+
+/* #omitsDemotedReasoningFor: the session turned it off, and `m`'s classifier refuses reasoning replayed as text, per
+ * the catalog or because it refused it (a Claude behind a gateway id the taxonomy does not know, omp b23952aaf3) */
+static bool omits_demoted_for(app_t *a, const ai_model_t *m, const char *sid) {
+    if (!a->demoted_omitted_for || !str_eq(a->demoted_omitted_for, sid)) return false;
+    if (classifier_cot_extraction(m)) return true;
+    char *k = xasprintf("%s/%s", m->provider, m->id);
+    bool hit = strvec_contains(&a->demoted_refused_models, k);
+    free(k);
     return hit;
 }
 
 bool app_omits_demoted_reasoning(app_t *a, const ai_model_t *m) {
-    if (!m || !a->session || !classifier_cot_extraction(m)) return false;
+    if (!m || !a->session) return false;
     const char *sid = session_id(a->session);
     /* a resumed session restores the choice its branch recorded, once, instead of paying for the refusal again */
     if (!str_eq(a->demoted_restored_for, sid)) {
         free(a->demoted_restored_for);
         a->demoted_restored_for = xstrdup(sid);
-        if (refused_demoted_reasoning(a->session)) {
+        strvec_t models = {0};
+        demoted_reasoning_refusals(a->session, &models);
+        if (models.n) {
             free(a->demoted_omitted_for);
             a->demoted_omitted_for = xstrdup(sid);
-        }
+            strvec_free(&a->demoted_refused_models);
+            a->demoted_refused_models = models;
+        } else strvec_free(&models);
     }
-    return a->demoted_omitted_for && str_eq(a->demoted_omitted_for, sid);
+    return omits_demoted_for(a, m, sid);
 }
 
 void app_omit_demoted_opts(app_t *a, const ai_model_t *m, ai_stream_opts_t *o) {
@@ -1336,6 +1354,8 @@ static int64_t retry_after_ms(const char *err) {
     return -1;
 }
 
+int64_t app_retry_after_ms(const char *err) { return retry_after_ms(err); }
+
 char *app_fallback_notice_text(const char *fields) {
     strvec_t f = {0};
     for (const char *s = fields; s;) {
@@ -1473,8 +1493,12 @@ static bool try_retry_fallback(app_t *a, agent_t *ag, const char *cur, const jso
             if (!cand) cand = catalog_find(c[i].provider, c[i].id);
             if (!cand || (cand == a->model && (!c[i].level || !strcmp(c[i].level, effort_name(a->thinking))))) continue;
             if (same_model_retry && signed_thinking_blocks(ag, failed, cand)) continue;
-            if (a->last_context_tokens > 0 && cand->context_window > 0 && a->last_context_tokens > cand->context_window)
+            if (a->last_context_tokens > 0 && cand->context_window > 0 && a->last_context_tokens > cand->context_window) {
+                char *fk = xasprintf("%s/%s", cand->provider, cand->id);
+                if (!strvec_contains(&a->fit_rejections, fk)) strvec_push_own(&a->fit_rejections, fk);
+                else free(fk);
                 continue;
+            }
             if (!mr_provider_available(cand->provider)) continue;
             apply_fallback(a, keys.v[k], cand, c[i].level, cur, "request-error", err); /* failedTurnFallbackCause */
             if (refusal_walk) a->fallback.pinned = true; /* pinFallback */
@@ -1653,6 +1677,16 @@ static void persist_refused_turn(app_t *a, const json_t *m) {
     session_append_message(a->session, m);
 }
 
+/* withFitSkipped (omp 1b0f25058e, 4304a62a39): a saga exit names the fallbacks the context guard skipped while handling
+ * this error, so the exit's own reason is not the only one shown. Owned. */
+static char *with_fit_skipped(app_t *a, const char *err) {
+    if (!a->fit_rejections.n) return xstrdup(err);
+    char *list = strvec_join(&a->fit_rejections, ", ");
+    char *r = xasprintf("%s\n\nFallback skipped for context fit: %s.", err, list);
+    free(list);
+    return r;
+}
+
 /* closeRetrySaga failure without superseded attempts (a refusal with no model left to walk to): auto_retry_end, or the
  * "retry-ended" notice ("<attempt>\x1f<final error>") */
 static void close_retry_saga_failed(app_t *a, const char *err) {
@@ -1725,6 +1759,7 @@ static int hook_should_retry(void *ud, agent_t *ag, const json_t *assistant, int
     /* a signed-content rejection replays identically: no retry, fallback, usage-limit marking or compaction */
     if (tr_signed_content_rejection(a->model ? a->model->api : json_get_str(assistant, "api"), assistant)) return false;
     const char *err = json_get_str(assistant, "errorMessage");
+    strvec_free(&a->fit_rejections); /* #contextFitRejections: per retry decision (omp 6ab4213127) */
     bool flagged = false; /* providers mark opaque overflow errors (Devin large-history invalid_argument) */
     json_t *fl;
     json_arr_foreach(json_get(assistant, "errorFlags"), fi, fl) flagged = flagged || str_eq(json_sv(fl), "contextOverflow");
@@ -1806,11 +1841,16 @@ static int hook_should_retry(void *ud, agent_t *ag, const json_t *assistant, int
     /* a reasoning_extraction refusal of a request that replayed other models' reasoning as text: resent once on this
      * model without that reasoning, which stays out for the rest of the session, before walking the chain. A refusal
      * of a request that carried none would only be refused again (omp 873763609a, 69f22a4733) */
+    /* The category itself proves the classifier, whatever the model id says (omp b23952aaf3). */
     if (retryable && !exhausted && classifier_refusal && str_eq(json_get_str(rsd, "category"), "reasoning_extraction") &&
-        json_get_int(assistant, "demotedReasoningBlocks", 0) > 0 && a->model && classifier_cot_extraction(a->model) &&
-        a->session && !str_eq(a->demoted_omitted_for, session_id(a->session))) {
+        json_get_int(assistant, "demotedReasoningBlocks", 0) > 0 && a->model && a->session &&
+        !omits_demoted_for(a, a->model, session_id(a->session))) {
+        if (!str_eq(a->demoted_omitted_for, session_id(a->session))) strvec_free(&a->demoted_refused_models);
         free(a->demoted_omitted_for);
         a->demoted_omitted_for = xstrdup(session_id(a->session));
+        char *k = xasprintf("%s/%s", a->model->provider, a->model->id);
+        if (!strvec_contains(&a->demoted_refused_models, k)) strvec_push_own(&a->demoted_refused_models, k);
+        else free(k);
         LOGI("Classifier refused other models' reasoning replayed as text; retrying without it (%s/%s, %lld blocks)",
              a->model->provider, a->model->id, (long long)json_get_int(assistant, "demotedReasoningBlocks", 0));
         immediate = true;
@@ -1877,8 +1917,10 @@ static int hook_should_retry(void *ud, agent_t *ag, const json_t *assistant, int
         /* closeRetrySaga failure: the final turn reads "Retry budget exhausted …", superseded attempts hide,
          * then "Retry failed after N attempts: <error>" (fields: attempts \x1f final turn error \x1f error) */
         a->retry_saga = 0;
+        char *fe = with_fit_skipped(a, err ? err : "Unknown error");
         notice(a, "retry-failed", "%d\x1fRetry budget exhausted after %d %s: %s\x1f%s", saga - 1, saga - 1,
-               saga - 1 == 1 ? "retry" : "retries", err ? err : "error", err ? err : "Unknown error");
+               saga - 1 == 1 ? "retry" : "retries", err ? err : "error", fe);
+        free(fe);
         strvec_free(&a->retry_notes);
         return false;
     }
@@ -1886,7 +1928,9 @@ static int hook_should_retry(void *ud, agent_t *ag, const json_t *assistant, int
         /* no model left to walk to: the refusal ends the turn; a saga an earlier attempt announced closes with it */
         if (a->retry_saga > 0) {
             persist_refused_turn(a, assistant); /* the saga's terminal turn */
-            close_retry_saga_failed(a, err);
+            char *fe = with_fit_skipped(a, err ? err : "Unknown error");
+            close_retry_saga_failed(a, fe);
+            free(fe);
         }
         return false;
     }
@@ -1897,10 +1941,13 @@ static int hook_should_retry(void *ud, agent_t *ag, const json_t *assistant, int
     if ((double)hint > delay) delay = (double)hint;
     int64_t maxd = settings_int("retry.maxDelayMs", 5 * 60 * 1000);
     if (billing_cap || (maxd > 0 && delay > (double)maxd)) {
+        char *fit = a->fit_rejections.n ? strvec_join(&a->fit_rejections, ", ") : NULL;
         char *fe = billing_cap ? xstrdup(err)
-                               : xasprintf("%s %.0fms wait, exceeds retry.maxDelayMs (%lldms). Original error: %s",
+                               : xasprintf("%s %.0fms wait, exceeds retry.maxDelayMs (%lldms).%s%s%s Original error: %s",
                                            hint >= 0 && delay == (double)hint ? "Provider requested" : "Retry requires",
-                                           ceil(delay), (long long)maxd, err ? err : "error");
+                                           ceil(delay), (long long)maxd, fit ? " Fallback skipped for context fit: " : "",
+                                           fit ? fit : "", fit ? "." : "", err ? err : "error");
+        free(fit);
         json_t *ev = json_obj();
         json_set_str(ev, "type", "auto_retry_end");
         json_set_bool(ev, "success", false);
@@ -2053,6 +2100,26 @@ static void approval_record_resolved(app_t *a, const char *call_id, const char *
     session_append_custom(a->session, "tool_approval_resolved", d);
 }
 
+void app_approval_record_resolved(app_t *a, const char *call_id, const char *name, bool approved, const char *why) {
+    approval_record_resolved(a, call_id, name, approved, why);
+}
+
+/* tool-approval-records.ts recordToolApprovalRequested: the wait is on disk before the prompt opens (the session file
+ * is created when no assistant message wrote it yet), so a process reading the file sees a session blocked on the user */
+void app_approval_record_requested(app_t *a, const char *call_id, const char *name, const char *mode, const char *why) {
+    if (!a->session) return;
+    json_t *rq = json_obj();
+    json_set_str(rq, "toolCallId", call_id);
+    json_set_str(rq, "toolName", name);
+    json_set_str(rq, "approvalMode", mode);
+    if (why && *why) json_set_str(rq, "reason", why);
+    char *at = iso8601_now();
+    json_set_str(rq, "requestedAt", at);
+    free(at);
+    session_ensure_on_disk(a->session);
+    session_append_custom(a->session, "tool_approval_requested", rq);
+}
+
 /* the extension wrapper's approval gate (extensibility/extensions/wrapper.ts execute): resolve against the
  * validated input, deny, or prompt through the UI (requestApproval) and remember what the answer covers */
 static tool_gate_t hook_approve_tool(void *ud, agent_t *ag, const json_t *call, const json_t *args, char **reason) {
@@ -2084,21 +2151,8 @@ static tool_gate_t hook_approve_tool(void *ud, agent_t *ag, const json_t *call, 
     bool cache_targets = grantable && targets.n > 0;
     bool scoped = !cache_targets && approval_session_scope(&r, name, &scope_subject, &scope_key);
     if (scoped && approval_session_has(sid, scope_key)) goto done;
-    /* tool-approval-records.ts: the wait is on disk before the prompt opens (the session file is created when no
-     * assistant message wrote it yet), so a process reading the file sees a session blocked on the user */
     const char *call_id = json_get_str(call, "id") ? json_get_str(call, "id") : "";
-    if (a->session) {
-        json_t *rq = json_obj();
-        json_set_str(rq, "toolCallId", call_id);
-        json_set_str(rq, "toolName", name);
-        json_set_str(rq, "approvalMode", approval_mode_name(ctx.mode));
-        if (r.reason && *r.reason) json_set_str(rq, "reason", r.reason);
-        char *at = iso8601_now();
-        json_set_str(rq, "requestedAt", at);
-        free(at);
-        session_ensure_on_disk(a->session);
-        session_append_custom(a->session, "tool_approval_requested", rq);
-    }
+    app_approval_record_requested(a, call_id, name, approval_mode_name(ctx.mode), r.reason);
     if (!a->env->ui.approve) {
         approval_record_resolved(a, call_id, name, false, "no interactive UI available");
         if (r.source == ASRC_RESTRICTION)
@@ -2284,8 +2338,7 @@ void app_rebuild_system_prompt(app_t *a) {
         json_free(live_mi);
     } else {
         routes = toolcmd_mcp_guidance(a->agent, &routed);
-        free(a->demoted_restored_for);
-    json_free(a->mcp_committed);
+        json_free(a->mcp_committed);
         a->mcp_committed = live_mi;
         free(a->mcp_routes_committed);
         a->mcp_routes_committed = routes ? xstrdup(routes) : NULL;
@@ -2313,6 +2366,7 @@ void app_rebuild_system_prompt(app_t *a) {
                            .model_key = a->model ? label : NULL,
                            .append_prompt = a->sys_append,
                            .subagent = a->opts.subagent,
+                           .no_memory = a->opts.no_memory,
                            .skill_desc = skilldesc_render,
                            .skill_desc_ud = a->skilldesc,
                            .tool_labels = labels,
@@ -2321,7 +2375,8 @@ void app_rebuild_system_prompt(app_t *a) {
                            .auto_qa = !a->opts.tools && !a->opts.no_tools && toolcmd_autoqa_enabled(),
                            .tool_refs = refs,
                            .delegation_bias = model_delegation_bias(a->model),
-                           .irc_enabled = !a->opts.tools && !a->opts.no_tools && agent_find_tool(a->agent, "task") != NULL,
+                           .irc_enabled = !a->opts.tools && !a->opts.no_tools && agent_find_tool(a->agent, "task") != NULL &&
+                                          agents_irc_enabled(a->env->subagent_depth),
                            .generated_append = sb_cstr(&gen),
                            .tui_transcript = a->opts.has_ui && !a->opts.subagent};
     json_t *blocks = build_system_prompt(&so);
@@ -2500,6 +2555,7 @@ void app_refresh_skills_and_commands(app_t *a) {
     if (!a->opts.no_skills) {
         discovery_t fresh = {0};
         discover_all(a->cwd, &fresh, true, false, true);
+        discovery_add_explicit_skills(&fresh, &a->skill_paths); /* a reload keeps the --skill ones */
         autolearn_adopt_skills(a, &fresh);
         discovery_free(&fresh);
         discovery_copy_skills(&a->prompt_skills, &a->disc);
@@ -2644,7 +2700,10 @@ app_t *app_create(const app_opts_t *o, char **err) {
     a->env->session_ident = app_tool_session_ident;
     a->evalhost = evalhost_new(a);
     a->env->eval_bridge = app_eval_bridge;
+    if (o->skill_paths)
+        for (size_t i = 0; i < o->skill_paths->n; i++) strvec_push(&a->skill_paths, o->skill_paths->v[i]);
     discover_all(a->cwd, &a->disc, o->no_context_files, o->no_skills, o->no_rules);
+    discovery_add_explicit_skills(&a->disc, &a->skill_paths); /* --skill loads under --no-skills too */
     if (!o->subagent) { /* discoverSlashCommands / discoverPromptTemplates (top-level sessions take user input) */
         commands_load(a->cwd, &a->file_cmds);
         prompt_templates_load(a->cwd, &a->prompt_tpls);
@@ -2846,6 +2905,7 @@ void app_free(app_t *a) {
     discovery_free(&a->disc);
     discovery_free(&a->prompt_skills);
     autolearn_free_skill_graveyard(a);
+    strvec_free(&a->skill_paths);
     json_free(a->side_usage);
     free(a->captured_prompt_digest);
     commands_free(&a->file_cmds);
@@ -2855,6 +2915,9 @@ void app_free(app_t *a) {
     free(a->sys_append);
     free(a->cost_refusal);
     free(a->demoted_omitted_for);
+    free(a->demoted_restored_for);
+    strvec_free(&a->demoted_refused_models);
+    strvec_free(&a->fit_rejections);
     free(a->fixed_dead_end_session);
     free(a->failed_remote_spec);
     free(a->plan_file);
@@ -3225,8 +3288,17 @@ char *app_job_results_text(app_t *a) {
 
 json_t *app_fold_job_results(app_t *a) {
     if (!a->env || !a->env->jobs) return NULL;
-    json_t *m = job_results_message(a);
-    if (!m) return NULL;
+    /* yieldQueue.takeIdle + irc.flushPending: notify matches, settled results and peer messages held for a turn */
+    char *t = app_job_results_text(a);
+    if (!t) return NULL;
+    json_t *m = msg_user_text(t);
+    free(t);
+    json_set_bool(m, "synthetic", true);
+    json_set_str(m, "customType", "async-result");
+    if (a->job_batch) {
+        json_set(m, "details", a->job_batch);
+        a->job_batch = NULL;
+    }
     if (a->session) { /* persisted like a delivered batch (on_agent_event's hidden custom_message entry) */
         char *txt = ai_message_text(m);
         json_t *e = json_obj();
@@ -3783,13 +3855,15 @@ static void strip_for_tool_replay(app_t *a, json_t *msgs, size_t start) {
     while (json_len(msgs) > start) json_free(json_arr_remove(msgs, json_len(msgs) - 1));
 }
 
-bool app_retry_prepare(app_t *a) {
+bool app_retry_prepare(app_t *a) { return app_retry_prepare_ex(a, true); }
+
+bool app_retry_prepare_ex(app_t *a, bool replay_tools) {
     if (agent_is_running(a->agent)) return false;
     pthread_mutex_lock(&a->agent->mu);
     json_t *msgs = a->agent->messages;
     ssize_t turn_end = tr_retryable_turn_end(msgs);
     if (turn_end >= 0) {
-        ssize_t replay = tr_tool_replay_start(msgs);
+        ssize_t replay = replay_tools ? tr_tool_replay_start(msgs) : -1;
         if (replay >= 0) {
             strip_for_tool_replay(a, msgs, (size_t)replay);
         } else {
@@ -3808,7 +3882,7 @@ bool app_retry_prepare(app_t *a) {
         pthread_mutex_lock(&a->agent->mu);
         msgs = a->agent->messages;
         /* the boundary is already gone from active context; an intact failed batch still at the tail replays */
-        ssize_t replay = tr_tool_replay_start(msgs);
+        ssize_t replay = replay_tools ? tr_tool_replay_start(msgs) : -1;
         if (replay >= 0) strip_for_tool_replay(a, msgs, (size_t)replay);
     }
     pthread_mutex_unlock(&a->agent->mu);
@@ -4717,7 +4791,8 @@ int app_new_session(app_t *a) {
 
 int app_switch_session(app_t *a, const char *path, char **err) {
     session_t *s = session_open(path, err);
-    if (!s) return -1;
+    if (!s) return -1; /* a failed switch keeps the current session and its lease */
+    session_hand_over_lease(a->session, s); /* a reload of this session keeps its lease without a gap */
     session_free(a->session);
     a->session = s;
     app_bind_artifacts(a, NULL);
@@ -4992,6 +5067,11 @@ app_t *app_subagent_new_at(app_t *parent, const char *agent_name, const char *mo
     o.auto_approve = parent->opts.auto_approve;
     o.subagent_depth = parent->env->subagent_depth + 1;
     o.no_context_files = false;
+    /* `memory: false` (executor.ts MEMORY_OFF_SETTINGS): memory.backend off and autolearn off for this child */
+    json_t *memv = json_get(def, "memory");
+    o.no_memory = json_is_bool(memv) && !memv->u.b;
+    /* `skills`: the allowlist the child's skill list is filtered by (absent: every skill) */
+    json_t *allow = json_is_arr(json_get(def, "skills")) ? json_clone(json_get(def, "skills")) : NULL;
     /* tier.subagent: inherit the parent's live per-family tiers (tracks /fast), or one tier for every family */
     ai_service_tiers_t parent_tiers, child_tiers;
     pthread_mutex_lock(&parent->tier_mu);
@@ -5007,7 +5087,16 @@ app_t *app_subagent_new_at(app_t *parent, const char *agent_name, const char *mo
     free(chosen);
     strvec_free(&tools);
     json_free(defs);
-    if (!child) return NULL;
+    if (!child) {
+        json_free(allow);
+        return NULL;
+    }
+    if (allow) { /* executor.ts subagentSkills: the child lists only what the agent's allowlist admits */
+        discovery_keep_skills(&child->disc, allow);
+        discovery_keep_skills(&child->prompt_skills, allow);
+        json_free(allow);
+        app_rebuild_system_prompt(child);
+    }
     postmortem_set_spawner(child, parent);
     costgate_attach_subagent(child);
     /* subagents share the parent's artifact id space and directory (omp adoptArtifactManager) */
@@ -5119,6 +5208,7 @@ static void app_apply_cwd(app_t *a, const char *cwd) {
     a->env->settings = settings_effective();
     discovery_free(&a->disc);
     discover_all(cwd, &a->disc, a->opts.no_context_files, a->opts.no_skills, a->opts.no_rules);
+    discovery_add_explicit_skills(&a->disc, &a->skill_paths);
     discovery_copy_skills(&a->prompt_skills, &a->disc);
     a->env->disc = &a->disc;
     ttsr_free(a->ttsr);

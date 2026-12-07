@@ -5,8 +5,8 @@
   resume  a session whose last turn died on a tool call (Esc twice on the form, then exit) shows the row again after
           `-c`, and F5 replays the call there too
   nothing F5 after a turn that settled reports "Nothing to retry" and sends nothing
-  restore a process killed during a bash call: `--restore <session>` closes the cut-off turn and replays the call
-          (AgentSession.restoreInterruptedTurn -> retry), so the model gets its real output, not "outcome unknown"
+  restore a process killed during a bash call: `--restore <session>` closes the cut-off turn without running the
+          started call again (omp 7bd3349bf4): the model gets "outcome unknown", not a second run's output
   reuse   a streamed read whose call id repeats a prior turn's bash call (the mock numbers ids per turn) keeps that
           bash card: only a call that starts without a streamed preview (a replay) evicts the prior turn's card
           (EventController #priorTurnToolComponents)
@@ -192,12 +192,12 @@ if not wait_for("Tool said:", 15):
 if requests() != n + 1:
     fail("restore requests", requests() - n)
 res = last_tool_results()
-if not res or "replayed-42" not in res[-1]:
+if not res or "replayed-42" in res[-1] or "its outcome is unknown" not in res[-1]:
     fail("restore replayed output", res)
 stop()
 
 # sigterm: the host's SIGTERM ends the process under the turn: the cut-off turn is labelled interrupted (not a user
-# stop), so --restore goes on with it (omp bbde84bf1c)
+# stop), so --restore goes on with it (omp bbde84bf1c), answering from the started call's recorded outcome (omp 7bd3349bf4)
 for f in glob.glob(os.path.join(agent, "sessions", "*", "*.jsonl")):
     os.remove(f)
 launch()
@@ -226,7 +226,7 @@ launch("--restore", sessions[0])
 if not wait_for("Tool said:", 15):
     fail("sigterm restore answer", plain()[-800:])
 res = last_tool_results()
-if not res or "after-term-43" not in res[-1]:
+if not res or "after-term-43" in res[-1] or "[aborted]" not in res[-1]:
     fail("sigterm restore output", res)
 stop()
 

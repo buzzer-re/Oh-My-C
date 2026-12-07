@@ -58,7 +58,9 @@ check "usage invalidate" 'Invalidated cached usage reports for provider "zai".' 
 check "usage reset list" $'Saved rate-limit resets:\n- codex.user@example.com [Codex \xc2\xb7 openai-codex/4]: 2 saved, 2 usable now, expires' "${USGENV[@]}" "$B" usage reset
 check "usage reset claude" $'- account [Claude \xc2\xb7 anthropic/1]: 0 saved, 0 usable now (not eligible)' "${USGENV[@]}" "$B" usage reset
 check "usage reset active" '`omc usage reset` runs outside a session, so no account is active.' "${USGENV[@]}" "$B" usage reset codex/active
-check "usage reset spend" $'Reset applied for codex.user@example.com (Codex) \xe2\x80\x94 your rate-limit window has been refreshed.' "${USGENV[@]}" "$B" usage reset codex/4
+check "usage reset spend" $'Reset applied for codex.user@example.com (Codex) \xe2\x80\x94 your rate-limit window has been refreshed.' "${USGENV[@]}" OMC_LOG="$T/usgspend.log" "$B" usage reset codex/4
+# every spend attempt is logged at info, the account named by credential id only (omp f298a7a9b2, ef971be6a5)
+check "usage reset spend log" '"credentialId":4,"creditId":' grep -o '"credentialId":4,"creditId":' "$T/usgspend.log"
 check "usage help"       "Saved reset to spend with \`reset\`: <provider>/<credential id> as \`omc usage reset\` lists it" "$B" usage --help
 # text-mode /usage over RPC (helpers/usage-report.ts) and ACP _omp/usage
 check "usage rpc"        $'Anthropic\\n  Models with usage data\\n    anthropic/claude' \

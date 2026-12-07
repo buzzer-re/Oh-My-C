@@ -53,6 +53,10 @@ void discovery_free_skills(discovery_t *d);
 void discovery_copy_skills(discovery_t *dst, const discovery_t *src);
 /* both lists hold the same skills by name and SKILL.md path (session-tools.ts #adoptNewSkills) */
 bool discovery_same_skills(const discovery_t *a, const discovery_t *b);
+/* keep only the skills an agent definition's `skills` allowlist (exact names or globs) admits */
+void discovery_keep_skills(discovery_t *d, const json_t *allow);
+/* `--skill <path>` skills (a skill dir, a SKILL.md, or a skills root), replacing discovered skills of the same name */
+void discovery_add_explicit_skills(discovery_t *d, const strvec_t *paths);
 /* add a skill unless one with the same name exists (first wins); copies all strings */
 bool discovery_add_skill(discovery_t *d, const char *name, const char *description, const char *path, const char *dir,
                          bool hide);
@@ -83,6 +87,7 @@ typedef struct {
     const char *model_key;            /* active "provider/id": selects the systemPromptTemplates file */
     const char *append_prompt;        /* --append-system-prompt */
     bool subagent;
+    bool no_memory; /* `memory: false` subagent: memory.backend off (no memory:// namespace) */
     /* optional: routing hint shown for a skill (compressed description catalog); owned result or NULL */
     char *(*skill_desc)(void *ud, const char *name, const char *description);
     void *skill_desc_ud;

@@ -72,9 +72,22 @@ static bool rel_within(const char *root, const char *path, const char **rel) {
     return true;
 }
 
+/* stripWindowsExtendedLengthPrefix (omp f8c3d4a151): `\\?\C:\x` is `C:\x` and `\\?\UNC\srv\share` is `\\srv\share`,
+ * so both spellings of a cwd share one bucket (Windows forbids `?` in the directory name). Owned. */
+static char *strip_extended_length_prefix(const char *p) {
+    bool ext = (p[0] == '\\' || p[0] == '/') && (p[1] == '\\' || p[1] == '/') && p[2] == '?' && (p[3] == '\\' || p[3] == '/');
+    if (!ext) return xstrdup(p);
+    if (!strncmp(p + 4, "UNC", 3) && (p[7] == '\\' || p[7] == '/')) return xasprintf("%c%c%s", p[0], p[1], p + 8);
+    return xstrdup(p + 4);
+}
+
 char *session_dir_for_cwd(const char *cwd) {
-    char *canon = path_real(cwd);
-    if (!canon) canon = path_abs(cwd, NULL);
+    char *plain = strip_extended_length_prefix(cwd);
+    char *real = path_real(plain);
+    if (!real) real = path_abs(plain, NULL);
+    free(plain);
+    char *canon = strip_extended_length_prefix(real);
+    free(real);
     const char *tmp = env_get("TMPDIR");
     char *tmp_canon = path_real(tmp ? tmp : "/tmp");
     char *home_canon = path_real(home_dir());
@@ -338,6 +351,43 @@ static void claim_lease(session_t *s) {
     }
 }
 
+/* isDraftOnlyMetadataEntry: startup-recorded selector state, not conversation */
+static bool metadata_only_entry(const json_t *e) {
+    const char *t = json_get_str(e, "type");
+    if (str_eq(t, "model_change") || str_eq(t, "thinking_level_change") || str_eq(t, "service_tier_change") ||
+        str_eq(t, "mode_change") || str_eq(t, "credential_pin"))
+        return true;
+    return str_eq(t, "custom") && str_eq(json_get_str(e, "customType"), "session_activation");
+}
+
+bool session_drop_if_metadata_only(const char *file) {
+    if (!file) return false;
+    char *text = fs_read(file, NULL);
+    if (!text) return false;
+    bool header = false, only_meta = true;
+    char *id = NULL;
+    for (char *line = text, *next; line && *line && only_meta; line = next) {
+        next = strchr(line, '\n');
+        if (next) *next++ = 0;
+        if (!*line) continue;
+        json_t *e = json_parse_str(line);
+        if (!e) only_meta = false; /* a malformed record keeps the file */
+        else if (str_eq(json_get_str(e, "type"), "title") && !header) {
+            const char *t = json_get_str(e, "title"); /* the title slot: a title the user gave keeps the file */
+            only_meta = !t || !*t;
+        } else if (!header) {
+            header = str_eq(json_get_str(e, "type"), "session");
+            only_meta = header;
+            if (header && json_get_str(e, "id")) id = xstrdup(json_get_str(e, "id"));
+        } else only_meta = metadata_only_entry(e);
+        json_free(e);
+    }
+    free(text);
+    bool drop = header && only_meta && !session_lease_held(id);
+    free(id);
+    return drop && unlink(file) == 0;
+}
+
 bool session_lease_held(const char *id) {
     if (!id) return false;
     char *p = lease_path(id, false);
@@ -348,6 +398,12 @@ bool session_lease_held(const char *id) {
     if (!held) flock(fd, LOCK_UN);
     close(fd);
     return held;
+}
+
+void session_hand_over_lease(session_t *from, session_t *to) {
+    if (!from || !to || from->lease_fd <= 0 || to->lease_fd > 0 || !str_eq(session_id(from), session_id(to))) return;
+    to->lease_fd = from->lease_fd;
+    from->lease_fd = 0;
 }
 
 static int write_full_locked(session_t *s) {
@@ -684,7 +740,7 @@ const char *session_append_branch_summary(session_t *s, const char *from_id, con
 const char *session_append_custom(session_t *s, const char *custom_type, json_t *data) {
     json_t *e = typed("custom");
     json_set_str(e, "customType", custom_type);
-    json_set(e, "data", data ? data : json_null());
+    if (data) json_set(e, "data", data); /* appendCustomEntry(type) without data writes no `data` */
     return session_append_entry(s, e);
 }
 

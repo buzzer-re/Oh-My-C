@@ -147,3 +147,78 @@ M=$(ac_mark)
 check "tool result sanitized" "read='[ctl.txt#B07C]\n1:alphabeta red gamma delta' thrown=\"Path 'no\x01such.txt' not found\"" python3 -I "$T/ac_req.py" "$T/req.jsonl" "$M" '
 tools=[text(m) for r in main for m in r["messages"] if m.get("role") == "tool"]
 print("read=%r thrown=%r" % (next(t for t in tools if "ctl.txt#" in t), next(t for t in tools if "not found" in t)))'
+# subagent definitions (omp 1eac58bdcd, 9c318a1ea9, ee43c81108, c0d6329a7c, bec1c82b44): `memory: false` drops the
+# memory bank (no memory:// namespace), a `skills` allowlist filters the listed skills, every child is told where its
+# relative paths resolve, ids are cleaned to [A-Za-z0-9_-] and a session-folder name (`local`) or Windows device name
+# (`con`) gets a numbered id; task.peerMessaging: false drops the child's peer roster
+SA="$T/acsub"; SAW="$T/acsubw"
+mkdir -p "$SA" "$SAW/.omc/agents" "$SAW/.omc/skills/keep-one" "$SAW/.omc/skills/drop-one"
+cp "$T/agent/models.yml" "$SA/models.yml"
+printf 'modelRoles:\n  default: mock/mock-1\nmemory:\n  backend: local\n' > "$SA/config.yml"
+printf -- '---\nname: nomem\ndescription: No memory agent\nmemory: false\nskills: [keep-*]\n---\nNo-memory role.\n' > "$SAW/.omc/agents/nomem.md"
+printf -- '---\nname: keep-one\ndescription: Kept skill\n---\nK\n' > "$SAW/.omc/skills/keep-one/SKILL.md"
+printf -- '---\nname: drop-one\ndescription: Dropped skill\n---\nD\n' > "$SAW/.omc/skills/drop-one/SKILL.md"
+M=$(ac_mark)
+(cd "$SAW" && timeout 60 env OMC_CODING_AGENT_DIR="$SA" "$B" --model mock/mock-1 --no-session -p \
+    'call:task:{"context":"c","tasks":[{"task":"say:sub-a","agent":"nomem","name":"local"},{"task":"say:sub-b","name":"my task"},{"task":"say:sub-c","name":"con"}]}' </dev/null >/dev/null 2>&1)
+printf 'modelRoles:\n  default: mock/mock-1\ntask:\n  peerMessaging: false\n' > "$SA/config.yml"
+(cd "$SAW" && timeout 60 env OMC_CODING_AGENT_DIR="$SA" "$B" --model mock/mock-1 --no-session -p 'call:task:{"context":"c","tasks":[{"task":"say:sub-d"}]}' </dev/null >/dev/null 2>&1)
+check "subagent definitions" "memory=True skills=True cwd=True ids=True peers=True" python3 -I "$T/ac_req.py" "$T/req.jsonl" "$M" '
+sysp=lambda r: "".join(text(m) for m in r["messages"] if m.get("role") == "system")
+sub=lambda w: [r for r in main if ("Complete assignment thoroughly:\n\n" + w) in text(r["messages"][-1])][0]
+a, b, d = sub("say:sub-a"), sub("say:sub-b"), sub("say:sub-d")
+mem = "memory://root" not in sysp(a) and "memory://root" in sysp(b)
+sk = "keep-one" in sysp(a) and "drop-one" not in sysp(a) and "drop-one" in sysp(b)
+cwd = "File tools resolve relative paths against `%s`" % sys.argv[1].replace("req.jsonl", "acsubw") in sysp(a)
+tools = " ".join(text(m) for r in main for m in r["messages"] if m.get("role") == "tool")
+ids = all(("`%s`" % i) in tools for i in ("local-2", "mytask", "con-2"))
+peers = "# Peers" in sysp(b) and "# Peers" not in sysp(d)
+print("memory=%s skills=%s cwd=%s ids=%s peers=%s" % (mem, sk, cwd, ids, peers))'
+# `@path` imports (omp 8500070700, b11df904a7) expand in context files and APPEND_SYSTEM.md (relative to the importing
+# file, not inside inline code), and a repository whose root is dot-named loads its AGENTS.md (omp 2ff9b5cda3)
+DR="$T/.dotrepo"; mkdir -p "$DR/.git" "$DR/.omc" "$DR/docs"
+printf 'Project rules.\n@docs/notes.md\nKeep `@nope.md` literal; mail me at a@b.c.\n' > "$DR/AGENTS.md"
+printf 'NOTE-BODY from @inner.md.\n' > "$DR/docs/notes.md"; printf 'INNER-BODY' > "$DR/docs/inner.md"
+printf 'Append: @../app.md\n' > "$DR/.omc/APPEND_SYSTEM.md"; printf 'APPEND-BODY' > "$DR/app.md"
+M=$(ac_mark)
+(cd "$DR" && timeout 60 "$B" --model mock/mock-1 --no-session -p 'say:imports' </dev/null >/dev/null 2>&1)
+check "context at-imports" "agents=True nested=True code=True append=True" python3 -I "$T/ac_req.py" "$T/req.jsonl" "$M" '
+s="".join(text(m) for r in main for m in r["messages"][:1])
+print("agents=%s nested=%s code=%s append=%s" % ("Project rules." in s and "NOTE-BODY from" in s, "INNER-BODY." in s,
+      "`@nope.md`" in s and "a@b.c" in s, "Append: APPEND-BODY" in s))'
+# a same-session reload (switch_session to its own file) and a failed switch keep the session's ownership lease
+# (omp 817aae606f, 634b47a997)
+check "reload keeps lease" "reload lease kept=True failed-switch kept=True released=True" timeout 90 python3 -I "$ROOT/tests/e2e/rpc_reload_lease.py" "$B" "$T/agent"
+# --skill <path> (omp 91be0a8307, 64e6e6160f): a skill directory outside discovery loads, also under --no-skills; a
+# SKILL.md file loads its directory; a file of another name is only warned about
+mkdir -p "$T/xskills/ext-one" "$T/xskills/ext-two"
+printf -- '---\nname: ext-one\ndescription: Explicit one\n---\nE1\n' > "$T/xskills/ext-one/SKILL.md"
+printf -- '---\nname: ext-two\ndescription: Explicit two\n---\nE2\n' > "$T/xskills/ext-two/SKILL.md"
+M=$(ac_mark)
+(cd "$ACW" && timeout 60 "$B" --model mock/mock-1 --no-session --no-skills --skill "$T/xskills/ext-one" \
+    --skill "$T/xskills/ext-two/SKILL.md" --skill "$T/xskills/ext-two/nope.md" -p 'say:explicit skills' </dev/null >/dev/null 2>&1)
+check "explicit skill paths" "one=True two=True" python3 -I "$T/ac_req.py" "$T/req.jsonl" "$M" '
+s="".join(text(m) for r in main for m in r["messages"][:1])
+print("one=%s two=%s" % ("ext-one" in s and "Explicit one" in s, "ext-two" in s))'
+# an RPC prompt without streamingBehavior waits out a run the agent started (a background delivery) and takes the next
+# turn; an abort while it waits drops it (omp 95575be824)
+check "rpc prompt waits out wake" $'parked completed True\ndropped aborted True' timeout 90 python3 -I "$ROOT/tests/e2e/rpc_park_prompt.py" "$B"
+# a retry saga that ends names the fallbacks the context guard skipped (omp 1b0f25058e, 6ab4213127, 4304a62a39): the
+# chain's only candidate is too small for the live context, so the delay cap ends the saga with both reasons
+mkdir -p "$T/fitskip" && sed 's/^\(      - id: mock-2\)$/      - id: mock-tiny\n        contextWindow: 10\n        maxTokens: 4\n\1/' "$T/agent/models.yml" > "$T/fitskip/models.yml"
+printf 'retry:\n  maxDelayMs: 1\n  fallbackChains:\n    mock/mock-flaky:\n      - mock/mock-tiny\n' > "$T/fitskip/config.yml"
+check "context-fit skip named" "Fallback skipped for context fit: mock/mock-tiny. Original error:" timeout 60 env OMC_CODING_AGENT_DIR="$T/fitskip" python3 -I -c '
+import json, subprocess, sys, time
+p = subprocess.Popen([sys.argv[1], "--model", "mock/mock-1", "--mode", "rpc", "--no-session"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+def send(o): p.stdin.write(json.dumps(o) + "\n"); p.stdin.flush()
+def until(pred):
+    for line in p.stdout:
+        f = json.loads(line)
+        if pred(f): return f
+send({"id": "1", "type": "prompt", "message": "say:warm"})
+until(lambda f: f.get("type") == "prompt_result")
+send({"id": "2", "type": "set_model", "provider": "mock", "modelId": "mock-flaky"})
+until(lambda f: f.get("type") == "response" and f.get("id") == "2")
+send({"id": "3", "type": "prompt", "message": "say:x"})
+print(until(lambda f: f.get("type") == "auto_retry_end").get("finalError"))
+p.kill()' "$B"

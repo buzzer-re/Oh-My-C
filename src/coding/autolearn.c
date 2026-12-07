@@ -4,6 +4,7 @@
 
 #include "coding/app.h"
 #include "coding/goal.h"
+#include "coding/guards.h"
 #include "coding/memory.h"
 #include "config/settings.h"
 #include "core/embed.h"
@@ -374,6 +375,7 @@ static void refresh_skills(app_t *a) {
     if (a->opts.no_skills) return;
     discovery_t fresh = {0};
     discover_all(a->cwd, &fresh, true, false, true);
+    discovery_add_explicit_skills(&fresh, &a->skill_paths); /* --skill paths survive reloads (omp 64e6e6160f) */
     adopt_skills(a, &fresh);
     discovery_free(&fresh);
 }
@@ -397,6 +399,7 @@ bool autolearn_rediscover_skills(tool_env_t *env) {
     a->next_unknown_skill_rediscovery = now + UNKNOWN_SKILL_REDISCOVERY_INTERVAL_MS;
     discovery_t fresh = {0};
     discover_all(a->cwd, &fresh, true, false, true);
+    discovery_add_explicit_skills(&fresh, &a->skill_paths);
     bool changed = !discovery_same_skills(&fresh, &a->disc);
     if (changed) adopt_skills(a, &fresh);
     discovery_free(&fresh);
@@ -656,7 +659,7 @@ static agent_tool_t *manage_skill_tool_new(tool_env_t *env) {
 }
 
 void autolearn_register_tools(app_t *a, agent_t *ag) {
-    if (!settings_bool("autolearn.enabled", false)) return;
+    if (!settings_bool("autolearn.enabled", false) || a->opts.no_memory) return; /* `memory: false` agents */
     const strvec_t *req = a->opts.tools;
     bool top = !a->opts.subagent;
     /* allowed: top-level, or an explicit tool list (tools/index.ts isToolAllowed) */
@@ -796,6 +799,43 @@ void autolearn_capture_tool_list(agent_t *ag, agent_tool_t *const *primary, size
         if (capture[k]) agent_add_tool(ag, capture[k]);
 }
 
+/* createAutoLearnCaptureRunner's turn-end bound: `autolearn.maxTurns` model requests, or a repeated tool call (the
+ * model.toolCallLoopGuard rules), stop the detached capture, with a notice saying why (omp 082b93960d) */
+typedef struct {
+    app_t *app;
+    agent_t *ag;
+    guards_t *guard;
+    int turns, max;
+    bool stopped;
+} capture_watch_t;
+
+static void capture_on_event(void *ud, const agent_event_t *ev) {
+    capture_watch_t *w = ud;
+    if (ev->type != AGENT_EV_TURN_END || w->stopped || !ev->message) return;
+    /* only a turn the loop goes on with (its tool calls ran) */
+    const char *stop = json_get_str(ev->message, "stopReason");
+    if (str_eq(stop, "aborted") || str_eq(stop, "error")) return;
+    bool calls = false;
+    const json_t *b;
+    json_arr_foreach(json_get_arr(ev->message, "content"), i, b) calls |= str_eq(json_get_str(b, "type"), "toolCall");
+    if (!calls) return;
+    if (++w->turns >= w->max) {
+        LOGW("Auto-learn capture reached its model-turn limit; stopping capture turns=%d", w->turns);
+        w->stopped = true;
+        agent_abort(w->ag);
+        app_notice(w->app, "info", "auto-learn: Auto-learn capture stopped after %d model requests (autolearn.maxTurns).", w->turns);
+        return;
+    }
+    int count = 0;
+    char *tool = guards_loop_observe(w->guard, ev->message, ev->tool_results, ev->unresolved_ids, &count);
+    if (!tool) return;
+    LOGW("Auto-learn capture tool-call loop detected; stopping capture toolName=%s count=%d", tool, count);
+    w->stopped = true;
+    agent_abort(w->ag);
+    app_notice(w->app, "info", "auto-learn: Auto-learn capture stopped: it repeated %s %d times.", tool, count);
+    free(tool);
+}
+
 static void *capture_thread(void *p) {
     autolearn_t *al = p;
     app_t *a = al->app;
@@ -845,7 +885,12 @@ static void *capture_thread(void *p) {
             bool stop = al->stop;
             pthread_mutex_unlock(&al->mu);
             if (!stop) {
+                /* autolearn.maxTurns is read live per capture */
+                capture_watch_t w = {.app = a, .ag = ag, .guard = guards_new(), .max = (int)settings_int("autolearn.maxTurns", 10)};
+                agent_subscribe(ag, capture_on_event, &w);
                 agent_prompt(ag, msgs);
+                agent_unsubscribe(ag, capture_on_event, &w);
+                guards_free(w.guard);
                 report_skill_mutations(a, ag);
             } else json_free(msgs);
             pthread_mutex_lock(&al->mu);

@@ -43,10 +43,12 @@ agent_end(messages added in this run)
   token). A `reasoning_extraction` refusal that stopped output already streaming is resampled at once on the same model,
   once per retry saga, before the fallback walk. Before that, a `reasoning_extraction` refusal of a request that
   replayed other models' reasoning as text (the Anthropic encoder counts the demoted blocks it sent into the refused
-  turn's in-memory `demotedReasoningBlocks`) is resent at once on the same model without that reasoning, if the
-  model's catalog policy has `classifierCotExtraction`. From then on the session (`app_t.demoted_omitted_for`, a
-  session id; a whole-session fork carries it to the new id) sets `omit_demoted_reasoning` on every request to such a
-  model: main turns, compaction and branch summaries, native compaction, handoff and ephemeral side turns. Any other
+  turn's in-memory `demotedReasoningBlocks`) is resent at once on the same model without that reasoning, whatever the
+  model id (the category proves the classifier). From then on the session (`app_t.demoted_omitted_for`, a session id;
+  a whole-session fork carries it to the new id) sets `omit_demoted_reasoning` on every request to a model whose
+  catalog policy has `classifierCotExtraction` or that refused it (`demoted_refused_models`, `provider/id`, restored
+  from the branch's `provider_refusal` entries on resume): main turns, compaction and branch summaries, native
+  compaction, handoff and ephemeral side turns. Any other
   refusal walks `retry.fallbackChains` (the refusal walk, turn-recovery.ts `#refusalWalkTried`): it never retries the
   refused model, visits each model (provider/id) at most once per retry saga, so chains naming each other stop, puts
   no cooldown on the refused selector and pins the fallback (no revert on cooldown expiry). With no candidate left the
@@ -65,7 +67,8 @@ agent_end(messages added in this run)
   interrupt_skipped, executed: false}` or `{__interrupted, ..., execution: started}`). Outside `interruptMode` "wait"
   the latch also raises the cooperative steering signal (`agent_tool_steering_signal`): an auto-backgroundable bash
   backgrounds itself (`Backgrounded early to handle an incoming message; …`); in "wait" mode foreground tools finish
-  undisturbed. Each tool's result message is emitted as soon as it and every earlier call have results.
+  undisturbed unless a peer IRC is queued (`interruptMode` is the user's steering preference only). Each tool's result
+  message is emitted as soon as it and every earlier call have results.
   **Follow-ups** (`agent_follow_up`) are delivered only when the run would otherwise stop. Modes expose these as RPC
   `steer` / `follow_up`, and the TUI queues them from the composer.
 - **Failed turns** (agent-loop.ts `createAbortedToolResult`): every tool call of a turn that ended in error or
@@ -308,7 +311,9 @@ assistant message, and then the whole session is written at once.
   (`--fork`, `/fork`, and the rewind selector's `/branch` / Esc Esc pick). Labels (`set_label`) annotate entries.
 - **Ownership lease**: the first write of a session takes an exclusive `flock` on
   `<agent dir>/run/session-owners/<id>` (omp's `sessionLeasePath`), held until the session is freed or the process
-  exits; `session_lease_held()` probes it.
+  exits; `session_lease_held()` probes it. A switch opens its target before it lets the current session go, so a
+  failed switch keeps the lease; a reload of the same session hands the open lease over (`session_hand_over_lease`)
+  with no gap another process could claim it in.
 - **Listing / resume**: `session_list` (one project) and `session_list_all`; `-c` continues the
   newest one for the cwd that no other running process writes (its lease is free), else starts a new one;
   `-r <id-prefix|path>` resumes. Export to Markdown/HTML lives here too.
@@ -495,12 +500,22 @@ Project discovery has three ancestor walks, each with omp's bound (`coding/disco
   `<dir>/.omp/agent` that is not the agent dir) is skipped.
 - `AGENTS.md`, `CLAUDE.md` and `contextFiles.extra` (helpers.ts `loadStandaloneContextFiles`): without a repo up to home
   (included) under it, else up to `/` (excluded); a repo nested below home continues to home (excluded); other repos
-  stop at their root; dot-named directories are skipped.
+  stop at their root; dot-named directories are skipped, except the project root itself (the repo root, or the cwd
+  without one), so a repo cloned to `~/.dotfiles` loads its own files.
+
+`@path` imports (`coding/atimports.c`, discovery/at-imports.ts) expand in context files, `SYSTEM.md`, `APPEND_SYSTEM.md`
+and a file given to `--append-system-prompt` (its literal text is left as is): an `@` at line start or after a space or
+tab whose token starts with `./~A-Za-z0-9_-` inlines that file, resolved against the importing file's directory (`~/`
+against home; `\ ` is a space; trailing punctuation is grammar). Fenced code and inline code spans stay as written;
+imports nest 5 hops, a cycle or an unreadable file leaves the token, and at most 256 files expand per document.
 
 **Skills** (`SKILL.md` with frontmatter). Sources: `.omc/skills`, `.omp/skills`,
 `<agent dir>/skills`, `.claude/skills` up the tree, `.agents/skills`, plugins installed through omc's
 registries (`coding/plugins.c`; Claude Code's own `~/.claude/plugins` registry is not read), `.codex/skills`,
-`.opencode/skills`, and auto-learn managed skills (lowest priority). The first name wins. Skill descriptions are compressed
+`.opencode/skills`, and auto-learn managed skills (lowest priority). The first name wins. `--skill <path>` (repeatable;
+also under `--no-skills`) adds a skill directory, a `SKILL.md` (its directory) or a skills root outside discovery; such a
+skill replaces a discovered one of the same name and survives every rediscovery (`/new`, skill writes, `skill://`
+misses); a missing path or a file not named `SKILL.md` is logged as a warning. Skill descriptions are compressed
 into short routing hints by `coding/skilldesc.c` (`skills.compressDescriptions`). A session renders
 a frozen snapshot from the cache `<agent dir>/skill-descriptions.json` and compresses missing ones in
 the background for later sessions: one plain-string user message per skill on the `smol` role (never the
@@ -608,7 +623,10 @@ what is being fixed. An `advise` call from a cancelled review records nothing (`
   from idle past sessions (`stage_one_*` prompts, leases, retries, watermarks). Phase 2 consolidates
   them into `MEMORY.md`, `memory_summary.md`, `skills/` and `rollout_summaries/` under the memory
   root, with secrets redacted. A per-session memory block is added to the system prompt append, and
-  `memory://root` exposes the files.
+  `memory://root` exposes the files. The block a session's first prompt build read is recorded on its branch as a
+  `memory-snapshot` custom entry `{root, summary, learned}` (again when the startup refresh changes it); later builds
+  of that session, a resumed process included, reuse the latest record for the same memory root instead of rereading
+  the files another session may have changed. `/memory clear` appends an empty record, so the next build rereads them.
 - omp keeps job state in SQLite. omc stores the same tables in `<agent dir>/memory-state.json`,
   with `flock` plus atomic rewrite per transaction (`memstore.h`).
 - **Auto-learn** (`autolearn.enabled`) adds the `learn` and `manage_skill` tools, isolated managed
@@ -616,7 +634,9 @@ what is being fixed. An `advise` call from a cancelled review records nothing (`
   guidance, and a post-stop private capture turn.
   The private capture turn advertises the main turn's tool list in its order, so it reuses that turn's prompt cache
   (it sends the main session id as the cache key and keeps its own provider session id); every tool but `learn` and
-  `manage_skill` is a copy that refuses the call without running anything.
+  `manage_skill` is a copy that refuses the call without running anything. A capture stops after `autolearn.maxTurns`
+  model requests that went on with tool calls (default 10, read per capture), or once it repeats a tool call by the
+  `model.toolCallLoopGuard` rules, with an `auto-learn:` info notice saying why.
 
 ## Prompt-cache warming (`coding/cachewarm.c`)
 
@@ -718,7 +738,9 @@ tools are exclusive and mountable as bash tool commands.
 - **Agent definitions** (`tools/task.c` `agent_defs_load`): the bundled `scout`, `reviewer`,
   `security-reviewer`, `task` and `sonic` (omp `task/agents.ts` order), then user agents
   from `<agent dir>/agents` and project agents from `.omc/agents`, `.omp/agents`, `.claude/agents`
-  (markdown with frontmatter: tools, model, ...).
+  (markdown with frontmatter: tools, model, ...). `memory: false` runs the child with the memory backend and
+  autolearn off (no memory instructions or `memory://` namespace, no `learn`/`manage_skill`); a `skills` list (names or
+  globs, array or CSV) filters the child's skills to the ones it admits (`skills: []` passes none, absent passes all).
 - **task.steps** (off by default): items carry `steps` instead of `task` (schema and description switch). The steps
   go out in at most 4 prompts (`subagent-step.md`, earlier prompts taking the extra steps); the first is the
   assignment, each later one is sent once the child delivered the previous one with a clean final message, whose text
@@ -731,8 +753,16 @@ tools are exclusive and mountable as bash tool commands.
   LSP and artifact store, run at most `task.maxRecursionDepth` deep (default 1 since omp 19.4: subagents spawn no subagents), and use the `task` model role
   or the definition's model. With `async.enabled` (the default), each spawn becomes a background
   job and the result is delivered automatically. Otherwise the call blocks.
+- **Agent ids** (output-manager.ts): a requested name is trimmed and cut to `A-Za-z0-9_-` (48 chars; nothing left: a
+  generated name), and is unique without regard to letter case against every id the process handed out and the
+  `<id>.jsonl`/`<id>.md` stems already in the artifacts folder; repeats get `-2`, `-3`, … A top-level id also avoids the
+  artifacts folder's fixed entries (`local`, `btw-history`, `annotation-drafts`, `blobs`, `changes`, `mcp`,
+  `url-search`), `__advisor` and Windows device names (`con` → `con-2`). Every child's system prompt names the
+  directory its relative paths resolve against.
 - **Peer messaging**: subagents stay alive and idle after their run. `write agent://<id>` (or
   `agent://all`, main agent only) sends a message, an idle agent wakes to answer, and `wait` collects replies.
+  `task.peerMessaging: false` stops subagents messaging (no peer roster in their prompt; `write agent://` fails with
+  "Peer messaging is unavailable in this session."); a top-level session messages while it can spawn.
   `agent://<id>?progress` is an interim note. Progress notes, and broadcast legs from a peer rather than the recipient's
   ancestor, ask nothing, so they queue as asides (`agent_aside`) for the next step boundary: they never end a `wait` or
   interrupt bash. A broadcast from the recipient's ancestor (the main agent, the only broadcaster) interrupts: it ends a
@@ -779,8 +809,12 @@ tools are exclusive and mountable as bash tool commands.
   `prompt_result` and its terminal `agent_end` emits `session_settled`; the TUI keeps the working row
   ("Waiting for background job <id>" / "Waiting for N background jobs: a, b, c +N") and the status-line
   activity window open, Esc ends the wait ("Stopped waiting · N background jobs still running (/jobs)")
-  and later results fold into context without starting a turn until a turn ends on its own. Job
-  wakes that land together deliver as one batch (100 ms coalescing).
+  and later results fold into context without starting a turn until a turn ends on its own. In the TUI, job
+  results, notify matches and peer messages that land within a second of each other start one turn (the 1 s idle
+  delivery window); a prompt submitted while they wait takes them along ahead of its message. RPC wakes at once.
+  An RPC `prompt` without `streamingBehavior` that lands while only a run the agent started streams (a background
+  delivery, a `resume`, a goal continuation) waits for it and takes the next turn (an `abort` meanwhile drops it
+  with `prompt_result {status: "aborted"}`); during a client prompt's run it still joins that run.
 - **Task result advisories** (task/index.ts `composeSpawnAdvisory`): a call that resolves ≥2 items to the
   generic `task`/`sonic` agents gets the `Tip:` specialization nudge (scout hint while scout is
   spawnable); a call with ≥2 async siblings gets the `Coordinate:` line (peer messaging on, spawn

@@ -160,17 +160,11 @@ static void bg_done(void *p) {
     u->bg_kind = 0;
     if (b->kind == BG_HANDOFF) ui_bg_compaction_stop(u); /* the live turn keeps its working row */
     else ui_working_stop(u);
-    if (b->kind == BG_COMPACT) {
-        if (b->rc != 0) {
-            const char *e = b->err ? b->err : "compaction failed";
-            if (!strcmp(e, "Compaction cancelled")) add_notice(u, "error", "Compaction cancelled");
-            else {
-                char *m = xasprintf("Compaction failed: %s", e);
-                add_notice(u, "error", m);
-                free(m);
-            }
-        }
-    } else if (b->rc != 0) { /* executeCompaction: a background run reports like any manual compaction */
+    /* ManualCompactionNoOpError (omp 858d055d2b): nothing to compact is a warning and counts as "ok" (the transcript is
+     * compact either way), so a plan approval goes on to its model switch and an interrupted turn resumes */
+    bool noop = b->err && (str_starts(b->err, "Nothing to compact") || !strcmp(b->err, "Already compacted"));
+    if (b->rc != 0 && noop) add_notice(u, "warning", b->err);
+    else if (b->rc != 0) { /* executeCompaction: a background run reports like any manual compaction */
         const char *e = b->err ? b->err : "Compaction failed";
         if (!strcmp(e, "Compaction cancelled")) add_notice(u, "error", "Compaction cancelled");
         else {
@@ -178,12 +172,10 @@ static void bg_done(void *p) {
             add_notice(u, "error", m);
             free(m);
         }
-    } else {
+    } else if (b->kind != BG_COMPACT) {
         ui_chat_rebuild(u); /* rebuildChatFromMessages: the summary landed behind the kept tail */
         status(u, "Compaction complete");
     }
-    /* a committed (or no-op) manual pass resumes the turn it interrupted (compaction.autoContinue) */
-    bool noop = b->err && (str_starts(b->err, "Nothing to compact") || !strcmp(b->err, "Already compacted"));
     if (b->kind == BG_COMPACT && u->after_compact) {
         void (*then)(ui_t *, bool, void *) = u->after_compact;
         void *ud = u->after_compact_ud;

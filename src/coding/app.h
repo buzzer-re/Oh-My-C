@@ -33,7 +33,9 @@ typedef struct {
     const strvec_t *tools;      /* --tools; NULL => defaults */
     bool no_tools;
     bool no_context_files, no_skills, no_rules;
+    const strvec_t *skill_paths; /* --skill: skill files / directories loaded besides discovery (copied) */
     bool subagent;
+    bool no_memory; /* agent frontmatter `memory: false`: no memory recall or instructions, memory tools or autolearn */
     const char *mcp_seed_scope; /* the spawner's view of the shared MCP manager (borrowed; NULL: the owner) */
     int subagent_depth;
     int max_turns;
@@ -66,6 +68,7 @@ struct app {
     discovery_t prompt_skills;
     int64_t next_unknown_skill_rediscovery; /* earliest ms a skill:// miss may rediscover again */
     struct skill_graveyard *skill_graveyard; /* replaced skill lists (autolearn.c) */
+    strvec_t skill_paths; /* --skill paths, re-added on every skill discovery (owned) */
     json_t *side_usage;                      /* pending model_usage records of side requests (under mu) */
     char *captured_prompt_digest;            /* recordPrimaryModelCall: the digest of the last primary request's prompt */
     bool power_held;                         /* this run holds a sleep-prevention reference (power.c) */
@@ -95,7 +98,9 @@ struct app {
      * leave other models' reasoning out (set by a reasoning_extraction refusal of a request that replayed some) */
     char *demoted_omitted_for;
     char *demoted_restored_for; /* the session whose branch was checked for a recorded refusal (omp 0feb36a40d) */
+    strvec_t demoted_refused_models; /* provider/id of models that refused it in that session (omp b23952aaf3) */
     int retry_saga; /* attempt of the last auto_retry_start (0: no retry saga open) */
+    strvec_t fit_rejections; /* fallbacks the context-fit guard skipped for the current retry decision (provider/id) */
     char *prompt_refusal; /* why the last APP_PROMPT_REFUSED prompt was refused (owned) */
     char *expand_error;   /* app_expand_input: the TemplateError that failed the last expansion, NULL if none (owned) */
     char *cost_refusal;   /* a subagent's cost-cap refusal of a mid-run model request (owned; costgate.c) */
@@ -243,6 +248,8 @@ struct app {
 /* app notices beyond info/warning/error: "retry_fallback_applied" (from\x1fto\x1frole\x1freason),
  * "retry_fallback_succeeded" (model\x1frole), "retry-recovered" (notes, one per line), "title" */
 char *app_fallback_notice_text(const char *fields); /* "Fallback: from -> to\nreason" (owned) */
+/* parseRetryAfterMsFromError: a retry-after hint in an error text ("retry-after-ms=N", "retry after 12s", ...) or -1 */
+int64_t app_retry_after_ms(const char *err);
 /* the turn-recovery transient-error classification (a retry may succeed) */
 /* hand a structured session event (owned) to app->session_event; true when a listener took it (the caller then
  * skips the plain-text notice the TUI renders for the same transition) */
@@ -390,6 +397,10 @@ json_t *app_user_python_run(app_t *a, const char *code, bool exclude, volatile s
 void app_record_python(app_t *a, const json_t *result);
 /* apply the steeringMode / followUpMode / interruptMode settings to the agent */
 void app_sync_queue_modes(app_t *a);
+/* the session journal of an approval wait (tool-approval-records.ts): tool_approval_requested before the prompt or
+ * client dialog opens, one tool_approval_resolved on every exit (approved, rejected, cancelled) */
+void app_approval_record_requested(app_t *a, const char *call_id, const char *name, const char *mode, const char *why);
+void app_approval_record_resolved(app_t *a, const char *call_id, const char *name, bool approved, const char *why);
 int app_switch_session(app_t *a, const char *path, char **err);
 int app_fork_from(app_t *a, const char *entry_id, char **err); /* entry NULL: the whole branch; "": an empty fork */
 /* /btw branch: fork the session at `leaf_id` (which must still be the leaf of `session_id`) and append the side
@@ -469,6 +480,9 @@ char *app_resolve_user_path(app_t *a, const char *p);
  * to the calling turn) so the continuation re-executes the calls; a restored session whose context already lost the
  * failed turn asks the display transcript. False when busy or nothing to retry. Resets the retry budget. */
 bool app_retry_prepare(app_t *a);
+/* app_retry_prepare with replayTools: false never strips a failed tool batch for re-execution (the model answers from
+ * where the transcript stops) */
+bool app_retry_prepare_ex(app_t *a, bool replay_tools);
 bool app_retry_available(app_t *a);           /* app_retry_prepare would retry (no changes made) */
 int app_retry(app_t *a, char **err);          /* app_retry_prepare + agent_continue (blocking); *err "Nothing to retry" */
 /* hasAbortedToolCallTail: idle, and the last turn died on a tool call (Esc during a tool, a stream failure after
@@ -485,8 +499,9 @@ char *app_shake_summary(const app_shake_result_t *r); /* formatShakeSummary (own
 char *app_generate_title(app_t *a);                 /* owned or NULL */
 bool app_set_advisor(app_t *a, bool on);           /* returns whether an advisor is now active */
 char *app_job_results_text(app_t *a); /* settled background jobs as the async-result notice (owned) or NULL */
-/* a user interrupt ended the wait on background jobs: settled results fold into context without a turn (the next
- * prompt sees them; omp #recordWithoutTurn). Returns a clone of the recorded message for the transcript, or NULL. */
+/* deliveries held for a turn of their own (settled results, notify matches, peer messages) fold into context without a
+ * turn (omp #recordWithoutTurn): a user interrupt ended the wait on background jobs, or a prompt starting takes them
+ * along (#foldIdleDeliveriesIntoPrompt). Returns a clone of the recorded message for the transcript, or NULL. */
 json_t *app_fold_job_results(app_t *a);
 /* hasPendingAsyncWork: a background job is running or a settled one is not yet delivered */
 bool app_pending_async_work(app_t *a);

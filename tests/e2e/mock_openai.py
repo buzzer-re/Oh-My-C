@@ -346,6 +346,7 @@ class H(BaseHTTPRequestHandler):
             chunks.append({**base, "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]})
         else:
             u = lu if lu.startswith("say:resumed after drop") else text_of(last)
+            if "has completed" in u and "SLOWWAKE" in u: time.sleep(3)  # a background result's wake turn, held
             if u.startswith("Complete assignment thoroughly:\n\n"):  # subagent turn: the assignment is the script
                 u = u[len("Complete assignment thoroughly:\n\n"):].strip()
             btw = u.startswith("<btw>") and "\nQuestion:\n" in u
