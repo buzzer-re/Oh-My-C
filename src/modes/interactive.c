@@ -2316,6 +2316,12 @@ static void goal_command(ui_t *u, const char *arg) {
 }
 
 static void tui_slash_output(void *ud, const char *text) { add_notice(ud, "info", text); }
+/* builtin-registry.ts showReport: ctx.showCommandReport with reportTextView(text.trim()) */
+static void tui_slash_report(void *ud, const char *title, const char *text) {
+    char *t = str_trim(text);
+    ui_show_report(ud, title, &tui_text_new(t, 0, 0)->base);
+    free(t);
+}
 
 /* command-controller.ts handleAdvisorStatusCommand (one advisor; no quota lines) */
 static void advisor_status_report(ui_t *u) {
@@ -3114,9 +3120,9 @@ static bool handle_command_inner(ui_t *u, const char *line) {
     slash_parsed_t parsed;
     const slash_cmd_t *sc = slash_match(line, &parsed);
     if (!sc) return false;
-    if (!sc->tui) { /* text-mode handler adapted to the TUI: output becomes status lines */
+    if (!sc->tui) { /* text-mode handler adapted to the TUI: output becomes status lines, reports a report panel */
         slash_result_t res;
-        slash_execute_text(u->app, line, tui_slash_output, u, &res);
+        slash_execute_text_report(u->app, line, tui_slash_output, tui_slash_report, u, &res);
         slash_result_free(&res);
         slash_parsed_free(&parsed);
         return true;

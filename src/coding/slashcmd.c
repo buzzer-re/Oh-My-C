@@ -934,9 +934,16 @@ static void h_usage(const slash_parsed_t *c, slash_rt_t *rt, slash_result_t *res
     free(rest);
 }
 
+/* /dirs: a report on hosts with a report surface (the TUI), the `Workspace directories:` listing elsewhere */
 static void h_dirs(const slash_parsed_t *c, slash_rt_t *rt, slash_result_t *res) {
     (void)c;
     (void)res;
+    if (rt->report) {
+        char *lines = app_workspace_dir_lines(rt->app, "");
+        rt->report(rt->ud, "Workspace Directories", lines);
+        free(lines);
+        return;
+    }
     char *m = app_workspace_dirs_text(rt->app, NULL);
     out(rt, m);
     free(m);
@@ -1179,18 +1186,28 @@ void slash_execute_text(app_t *a, const char *text, slash_output_fn output, void
     slash_execute_text_ex(a, text, output, NULL, ud, res);
 }
 
-void slash_execute_text_ex(app_t *a, const char *text, slash_output_fn output, void (*agent_invoked)(void *ud), void *ud,
-                           slash_result_t *res) {
+static void execute(app_t *a, const char *text, slash_output_fn output, void (*agent_invoked)(void *ud),
+                    slash_report_fn report, void *ud, slash_result_t *res) {
     memset(res, 0, sizeof *res);
     slash_parsed_t p;
     if (!slash_parse(text, &p)) return;
     const slash_cmd_t *c = slash_lookup(p.name);
     if (c && c->handle) { /* ACP dispatch does not gate on allowArgs */
-        slash_rt_t rt = {a, output, ud, agent_invoked};
+        slash_rt_t rt = {a, output, ud, agent_invoked, report};
         res->kind = SLASH_CONSUMED;
         c->handle(&p, &rt, res);
     }
     slash_parsed_free(&p);
+}
+
+void slash_execute_text_ex(app_t *a, const char *text, slash_output_fn output, void (*agent_invoked)(void *ud), void *ud,
+                           slash_result_t *res) {
+    execute(a, text, output, agent_invoked, NULL, ud, res);
+}
+
+void slash_execute_text_report(app_t *a, const char *text, slash_output_fn output, slash_report_fn report, void *ud,
+                               slash_result_t *res) {
+    execute(a, text, output, NULL, report, ud, res);
 }
 
 bool slash_invokes_agent(app_t *a, const char *name) {

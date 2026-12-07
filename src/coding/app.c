@@ -5120,14 +5120,21 @@ char *app_resolve_user_path(app_t *a, const char *p) {
     return path_abs(s, a->cwd);
 }
 
-char *app_workspace_dirs_text(app_t *a, const char *note) {
+/* workspaceDirectoryLines: the working directory first and marked, one per line, each after `indent` */
+char *app_workspace_dir_lines(app_t *a, const char *indent) {
     sb_t b = SB_INIT;
-    if (note) sb_appendf(&b, "%s\n", note);
-    sb_appendf(&b, "Workspace directories:\n  %s (working directory)", a->cwd);
+    sb_appendf(&b, "%s%s (working directory)", indent, a->cwd);
     strvec_t roots = session_additional_dirs(a->session);
-    for (size_t i = 0; i < roots.n; i++) sb_appendf(&b, "\n  %s", roots.v[i]);
+    for (size_t i = 0; i < roots.n; i++) sb_appendf(&b, "\n%s%s", indent, roots.v[i]);
     strvec_free(&roots);
     return sb_detach(&b);
+}
+
+char *app_workspace_dirs_text(app_t *a, const char *note) {
+    char *lines = app_workspace_dir_lines(a, "  ");
+    char *r = note ? xasprintf("%s\nWorkspace directories:\n%s", note, lines) : xasprintf("Workspace directories:\n%s", lines);
+    free(lines);
+    return r;
 }
 
 int app_add_workspace_dir(app_t *a, const char *dir, char **resolved, char **err) {

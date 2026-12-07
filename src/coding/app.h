@@ -468,6 +468,8 @@ int app_remove_workspace_dir(app_t *a, const char *dir, char **resolved);       
 /* formatWorkspaceDirectories: "Workspace directories:\n  <cwd> (working directory)\n  <extra>..." with an
  * optional leading note line (owned) */
 char *app_workspace_dirs_text(app_t *a, const char *note);
+/* workspaceDirectoryLines: "<cwd> (working directory)" then the extra directories, one per line after `indent` (owned) */
+char *app_workspace_dir_lines(app_t *a, const char *indent);
 /* resolveToCwd for a user-typed path (~, absolute, "/" = cwd) (owned) */
 char *app_resolve_user_path(app_t *a, const char *p);
 /* AgentSession.retry (turn-recovery.ts retry): with the agent idle, strip the failed/aborted last turn (and its
