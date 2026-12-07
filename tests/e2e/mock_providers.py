@@ -5,7 +5,7 @@ built. Every request is appended to $MOCK_LOG as {method, path, headers (lower-c
 
 Protocols (chosen by path suffix):
   .../chat/completions  OpenAI Chat Completions SSE      .../responses  OpenAI Responses SSE
-  .../messages          Anthropic Messages SSE           .../v1/systemone, .../decisions, .../ai/run/<model>  native judgments
+  .../messages          Anthropic Messages SSE           .../v1/systemone, .../decisions, .../ai/run/<model> (.../workers-ai/run/<model> unwrapped)  native judgments
 A user message "bash:<cmd>" gets a bash tool call (chat completions / anthropic), "read:<path>" a read call (anthropic), "call:<tool>:<json args>" any tool
 (chat completions), a tool result gets the final text.
 .../images/generations, .../images/edits, .../images: a one-image b64_json answer (HTTP 500 when the body mentions
@@ -200,7 +200,7 @@ class H(BaseHTTPRequestHandler):
                 else:
                     out.append({"type": t, "name": name, "score": 2, "probabilities": [{"value": 2, "probability": 1}], "confidence": 1})
             return self.reply(200, {"model": body.get("model"), "answers": out, "usage": {"input_tokens": 10, "output_tokens": 2}})
-        if path.endswith("/v1/systemone") or path.endswith("/decisions") or "/ai/run/" in path:
+        if path.endswith("/v1/systemone") or path.endswith("/decisions") or "/ai/run/" in path or "/workers-ai/run/" in path:
             answers = {}
             for qid, q in (body.get("questions") or {}).items():
                 t = q.get("type")
@@ -212,7 +212,9 @@ class H(BaseHTTPRequestHandler):
                 else:
                     answers[qid] = {"type": "score", "score": 2, "probabilities": {"2": 1}, "confidence": 1}
             res = {"model": body.get("model"), "answers": answers, "usage": {"input_tokens": 10, "output_tokens": 2}}
-            return self.reply(200, {"result": res, "success": True, "errors": []} if "/ai/run/" in path else res)
+            # a Workers AI proxy route (no account in the path) answers the unwrapped System One body
+            wrapped = "/ai/run/" in path and "/workers-ai/run/" not in path
+            return self.reply(200, {"result": res, "success": True, "errors": []} if wrapped else res)
         if path.endswith("/images/generations") or path.endswith("/images/edits") or path.endswith("/images"):
             # image generation (openai-images / openrouter-images): one 4x3 PNG, or an error for prompts asking for it
             if "fail" in json.dumps(body):

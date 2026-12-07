@@ -4,7 +4,8 @@
  *   openrouter-decisions  POST {baseUrl}/decisions         same body, images as image_url parts in state
  *   openai-decisions      POST {baseUrl}/decisions         openai-decisions.ts: questions as an array, translated both ways
  *   workers-ai-systemone  POST {baseUrl with account}/{model}  {state, model: last segment, questions[, images]},
- *                         answers inside Cloudflare's {result, success, errors} envelope
+ *                         answers inside Cloudflare's {result, success, errors} envelope (or unwrapped, from a proxy
+ *                         baseUrl without `<account>`)
  *   liquid-systemone      POST {baseUrl}/decisions/v1/systemone  {state, model, questions[, images: data URLs]}
  *   nace-systemone        POST {baseUrl}/v1/systemone      the liquid body, media data URLs in text described
  *   google-decisions      POST {baseUrl}/decisions         google-decisions.ts: `input`, positional `q<i>` questions,
@@ -356,7 +357,12 @@ json_t *ai_native_judge(const ai_model_t *m, const char *key, const json_t *stat
         free(gw);
         const char *a = acct ? acct : env_get("CLOUDFLARE_ACCOUNT_ID");
         char *at = a ? str_trim(a) : NULL;
-        if (!at || !*at) {
+        /* an account id is needed only for a baseUrl with the `<account>` placeholder; a proxy route without it takes
+         * the key as is (omp 6c37390c77, bd1b08be0a) */
+        if (!strstr(base, "<account>")) {
+            url = xasprintf("%s/%s", base, wire_model);
+            token = xstrdup(ok && tok ? tok : key);
+        } else if (!at || !*at) {
             *err = xstrdup("Cloudflare account ID is required: log in to Cloudflare Workers AI again or set CLOUDFLARE_ACCOUNT_ID");
         } else {
             sb_t b = SB_INIT;
@@ -577,7 +583,9 @@ json_t *ai_native_judge(const ai_model_t *m, const char *key, const json_t *stat
         if (resp) {
             if (str_eq(api, "openai-decisions") && json_get_arr(resp, "answers")) decisions_decode(resp);
             if (str_eq(api, "google-decisions") && json_get_obj(resp, "answers")) gdecisions_decode(resp, wire_q);
-            const json_t *res = str_eq(api, "workers-ai-systemone") ? json_get(resp, "result") : resp;
+            /* Cloudflare's {result, success, errors} envelope, or the unwrapped System One body a proxy returns */
+            const json_t *res = resp;
+            if (str_eq(api, "workers-ai-systemone") && json_get_obj(json_get_obj(resp, "result"), "answers")) res = json_get(resp, "result");
             const json_t *ans = json_get_obj(res, "answers");
             if (!json_is_obj(res) || !ans) {
                 *err = xasprintf("%s returned a malformed judgment response", label);
