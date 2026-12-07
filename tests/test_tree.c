@@ -731,6 +731,56 @@ static void test_tree_branches(void) {
     last_select = NULL;
 }
 
+/* the display column of `p` in `line`: its code points before it */
+static ssize_t cps_before(const char *line, const char *p) {
+    ssize_t n = 0;
+    for (const char *q = line; q < p; q++) n += ((unsigned char)*q & 0xc0) != 0x80;
+    return n;
+}
+
+/* a fork whose other branch holds only a bookkeeping entry the default filter hides reads as a linear chain: no
+ * connector, no extra indent (omp 2e1752cb6c); the all filter shows the fork again */
+static void test_tree_hidden_fork(void) {
+    session_t *s = session_in_memory("/tmp/wp8");
+    add(s, user("original"));
+    char a1[64];
+    snprintf(a1, sizeof a1, "%s", add(s, assistant("resp")));
+    session_append_model_change(s, "mock/mock-1", NULL);
+    session_branch(s, a1);
+    add(s, user("hi again"));
+    add(s, assistant("still here"));
+    add(s, user("more"));
+    ui_tree_cb_t cb = {on_select, on_cancel, on_label, NULL};
+    tui_component_t *c = ui_tree_selector_new(s->entries, s->leaf_id, 40, "default", &cb);
+    strvec_t out = {0};
+    plain(c, 120, &out);
+    ssize_t col = -1;
+    size_t seen = 0;
+    for (size_t i = 0; i < out.n; i++) {
+        const char *p = strstr(out.v[i], "user: original");
+        if (p) col = cps_before(out.v[i], p);
+    }
+    static const char *const NEEDLES[] = {"user: hi again", "assistant: still here", "user: more"};
+    for (size_t i = 0; i < out.n; i++)
+        for (size_t k = 0; k < ARRAY_LEN(NEEDLES); k++) {
+            const char *p = strstr(out.v[i], NEEDLES[k]);
+            if (!p) continue;
+            seen++;
+            CHECK(cps_before(out.v[i], p) == col);
+            CHECK(!strstr(out.v[i], "\xe2\x94\x9c") && !strstr(out.v[i], "\xe2\x94\x94"));
+        }
+    CHECK(col >= 0 && seen == 3);
+    key(c, "\x1b" "a"); /* Alt+A: all entries, the model change's branch shows */
+    strvec_free(&out);
+    plain(c, 120, &out);
+    bool fork = false;
+    for (size_t i = 0; i < out.n; i++) fork |= strstr(out.v[i], "\xe2\x94\x9c\xe2\x94\x80") && strstr(out.v[i], "user: hi again");
+    CHECK(fork);
+    strvec_free(&out);
+    tui_component_destroy(c);
+    session_free(s);
+}
+
 int main(void) {
     test_recent_entries();
     test_restorable_models();
@@ -748,6 +798,7 @@ int main(void) {
     test_branch_summary();
     test_tree_selector();
     test_tree_branches();
+    test_tree_hidden_fork();
     if (fails) fprintf(stderr, "%d failure(s)\n", fails);
     return fails ? 1 : 0;
 }

@@ -80,6 +80,7 @@ typedef struct tree_sel {
     ct_rows_t branches;
     size_t *branch_node;    /* branch row -> node */
     size_t *branch_row_of;  /* node -> the node of its branch's graph row (NONE: none) */
+    size_t total; /* the entries the unfiltered tree lays out */
     int max_rows;
     ui_input_t search;
     /* label editor */
@@ -683,32 +684,40 @@ static void build_model(tree_sel_t *t, const json_t *entries, const char *leaf_i
     t->leaf = node_of(t, leaf_id);
     for (size_t n = t->leaf, guard = 0; n != NONE && guard <= t->nodes.n; n = t->nodes.v[n].parent, guard++)
         t->nodes.v[n].active = true;
-    t->multiple_roots = t->roots.n > 1;
     order_active_first(t, t->roots.v, t->roots.n);
     for (size_t i = 0; i < t->nodes.n; i++) order_active_first(t, t->nodes.v[i].kids.v, t->nodes.v[i].kids.n);
 }
 
-/* TreeView projectTree: iterative depth-first rows with ancestor chains */
-static void project(tree_sel_t *t) {
+/* TreeView projectTree: iterative depth-first rows with ancestor chains. Only `live` subtrees (those holding a row
+ * the filter shows; NULL: all) count as branches, so a fork whose other branches the filter hides entirely reads as
+ * a linear chain (omp 2e1752cb6c). */
+static void project(tree_sel_t *t, const bool *live) {
     typedef struct {
         size_t node, parent;
         int depth, sib_index, sib_count;
         ssize_t chain;
     } pend_t;
     VEC(pend_t) stack = {0};
-    for (size_t i = t->roots.n; i-- > 0;) {
-        pend_t p = {t->roots.v[i], NONE, 0, (int)i, (int)t->roots.n, -1};
+    VEC(size_t) kids = {0};
+    t->rows.n = t->chains.n = 0;
+    for (size_t i = 0; i < t->nodes.n; i++) t->row_of[i] = NONE;
+    for (size_t i = 0; i < t->roots.n; i++)
+        if (!live || live[t->roots.v[i]]) vec_push(&kids, t->roots.v[i]);
+    t->multiple_roots = kids.n > 1;
+    for (size_t i = kids.n; i-- > 0;) {
+        pend_t p = {kids.v[i], NONE, 0, (int)i, (int)kids.n, -1};
         vec_push(&stack, p);
     }
-    t->row_of = xmalloc((t->nodes.n ? t->nodes.n : 1) * sizeof *t->row_of);
-    for (size_t i = 0; i < t->nodes.n; i++) t->row_of[i] = NONE;
     while (stack.n) {
         pend_t p = stack.v[--stack.n];
         if (t->row_of[p.node] != NONE) continue; /* cycle guard */
         trow_t r = {p.node, p.parent, p.depth, p.sib_index, p.sib_count, p.sib_index == p.sib_count - 1, p.chain};
         t->row_of[p.node] = t->rows.n;
         vec_push(&t->rows, r);
-        size_t nk = nkids(t, p.node);
+        kids.n = 0;
+        for (size_t i = 0; i < nkids(t, p.node); i++)
+            if (!live || live[kid(t, p.node, i)]) vec_push(&kids, kid(t, p.node, i));
+        size_t nk = kids.n;
         if (!nk) continue;
         int child_depth = nk > 1 || (t->multiple_roots && p.parent == NONE) ? p.depth + 1 : p.depth;
         ssize_t child_chain;
@@ -719,12 +728,12 @@ static void project(tree_sel_t *t) {
             child_chain = (ssize_t)t->chains.n - 1;
         }
         for (size_t i = nk; i-- > 0;) {
-            pend_t c = {kid(t, p.node, i), p.node, child_depth, (int)i, (int)nk, child_chain};
+            pend_t c = {kids.v[i], p.node, child_depth, (int)i, (int)nk, child_chain};
             vec_push(&stack, c);
         }
     }
+    vec_free(&kids);
     vec_free(&stack);
-    t->vis_of = xmalloc((t->nodes.n ? t->nodes.n : 1) * sizeof *t->vis_of);
 }
 
 static bool row_visible(tree_sel_t *t, size_t node, tui_fuzzy_query_t **tokens, size_t ntok) {
@@ -772,11 +781,8 @@ static size_t vis_node(const tree_sel_t *t, size_t i) {
 static size_t nearest_visible(tree_sel_t *t, size_t key) {
     if (!t->vis.n) return NONE;
     if (key == NONE) return vis_node(t, 0);
-    for (size_t c = key, guard = 0; c != NONE && guard <= t->nodes.n; guard++) {
+    for (size_t c = key, guard = 0; c != NONE && guard <= t->nodes.n; c = t->nodes.v[c].parent, guard++)
         if (t->vis_of[c] >= 0) return c;
-        size_t r = t->row_of[c];
-        c = r == NONE ? NONE : t->rows.v[r].parent_node;
-    }
     return vis_node(t, t->vis.n - 1);
 }
 
@@ -807,12 +813,23 @@ static void refilter(tree_sel_t *t) {
             t->vis_of[t->branch_node[b]] = (ssize_t)t->vis.n;
             vec_push(&t->vis, b);
         }
-    } else
+    } else { /* the rows that pass, laid out over the branches that still show anything */
+        size_t nn = t->nodes.n;
+        bool *shown = xcalloc(nn ? nn : 1, sizeof *shown), *live = xcalloc(nn ? nn : 1, sizeof *live);
+        for (size_t i = 0; i < nn; i++) {
+            if (!row_visible(t, i, toks.v, toks.n)) continue;
+            shown[i] = true;
+            for (size_t at = i, guard = 0; at != NONE && !live[at] && guard <= nn; at = t->nodes.v[at].parent, guard++)
+                live[at] = true;
+        }
+        project(t, live);
         for (size_t r = 0; r < t->rows.n; r++) {
-            if (!row_visible(t, t->rows.v[r].node, toks.v, toks.n)) continue;
+            if (!shown[t->rows.v[r].node]) continue;
             t->vis_of[t->rows.v[r].node] = (ssize_t)t->vis.n;
             vec_push(&t->vis, r);
         }
+        free(shown), free(live);
+    }
     for (size_t i = 0; i < toks.n; i++) tui_fuzzy_query_free(toks.v[i]);
     vec_free(&toks);
     free(q);
@@ -1107,7 +1124,7 @@ static char *branch_body(tree_sel_t *t, const ct_row_t *br, size_t node, bool se
 
 static void render_list(tree_sel_t *t, int width, strvec_t *out) {
     ensure(t);
-    size_t total = t->rows.n;
+    size_t total = t->total;
     if (!t->vis.n) {
         char *s;
         if (!total) {
@@ -1448,7 +1465,11 @@ tui_component_t *ui_tree_selector_new(const json_t *entries, const char *leaf_id
     t->max_rows = MAX(1, MIN(MAX(5, term_rows / 2), term_rows - 8));
     t->sel = t->anchor = NONE;
     build_model(t, entries, leaf_id);
-    project(t);
+    size_t nn = t->nodes.n ? t->nodes.n : 1;
+    t->row_of = xmalloc(nn * sizeof *t->row_of);
+    t->vis_of = xmalloc(nn * sizeof *t->vis_of);
+    project(t, NULL);
+    t->total = t->rows.n;
     build_branches(t, entries, leaf_id);
     t->entry_filter = initial == F_BRANCHES ? F_DEFAULT : initial;
     /* a session that never branched has no graph to show: it opens on the entry list */
