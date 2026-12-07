@@ -520,6 +520,34 @@ static char *nb_serialize(const char *original, const char *text, const char *di
         else strvec_push(&src, lines.v[i]);
     }
     if (ok && ctype) json_push(next, nb_cell(orig, norig, used, ctype, cidx, &src));
+    /* nbformat 4.5+ cells need an ID: a created cell gets a fresh UUID (simple form) no original cell holds, even after
+     * an unrelated cell was deleted in an earlier save; existing IDs and older formats stay as they are */
+    const json_t *fmt = json_get(nb, "nbformat"), *minor = json_get(nb, "nbformat_minor");
+    if (ok && json_is_num(fmt) && fmt->u.num.d == 4 && json_is_num(minor) && minor->u.num.d >= 5) {
+        strvec_t taken = {0};
+        const json_t *c;
+        json_arr_foreach(orig, k, c) {
+            const char *id = json_get_str(c, "id");
+            if (id) {
+                char *simple = str_replace(id, "-", "");
+                strvec_push_own(&taken, simple);
+            }
+        }
+        json_t *nc;
+        json_arr_foreach(next, k, nc) {
+            if (json_get(nc, "id")) continue;
+            char *id = NULL;
+            do {
+                free(id);
+                char *u = uuid_v4();
+                id = str_replace(u, "-", "");
+                free(u);
+            } while (strvec_contains(&taken, id));
+            strvec_push(&taken, id);
+            json_set(nc, "id", json_str_own(id));
+        }
+        strvec_free(&taken);
+    }
     char *out = NULL;
     if (ok) {
         json_set(nb, "cells", next);

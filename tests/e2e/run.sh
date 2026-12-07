@@ -285,6 +285,11 @@ check "edit unseen"    "This edit anchors to lines 20 of big.txt that [big.txt#$
 printf 'int f(void) {\n    return 1;\n}\n' > blk.c
 CTAG=$(timeout 30 "$B" --model mock/mock-1 -p "read:blk.c" </dev/null | grep -o 'blk.c#[0-9A-F]*' | head -1 | cut -d'#' -f2)
 check "edit block"     "PUT 1*: → resolved lines 1-3 (3 lines)"  "$B" --model mock/mock-1 -p "edit:[blk.c#$CTAG]\nPUT 1*:\n+int f(void) { return 2; }"
+# a cell added to an nbformat 4.5 notebook gets a fresh UUID id; existing ids stay (omp 225e5c6249, b0d8da6569)
+printf '{"cells":[{"id":"a","cell_type":"markdown","metadata":{"k":1e-23},"source":["hi"]}],"metadata":{},"nbformat":4,"nbformat_minor":5}' > nbid.ipynb
+NTAG=$(timeout 30 "$B" --model mock/mock-1 -p "edit:[nbid.ipynb#0000]\nPUT 2.=2:\n+hi" </dev/null | grep -o 'hashes to #[0-9A-F]*' | head -1 | cut -d'#' -f2)
+timeout 30 "$B" --model mock/mock-1 -p "edit:[nbid.ipynb#$NTAG]\nPUT >2:\n+# %% [markdown]\n+new" </dev/null >/dev/null 2>&1
+check "edit notebook id"  "a 32 1e-23"  python3 -I -c 'import json,re,sys; t=open(sys.argv[1]).read(); c=json.loads(t)["cells"]; print(c[0]["id"], len(c[1]["id"]) if re.fullmatch("[0-9a-f]{32}", c[1].get("id","")) else c, re.search(r"1e-23", t).group(0))' nbid.ipynb
 printf 'a\r\nb\r\n' > crlf.txt
 check "write crlf"     "Note: kept the replaced file's CRLF line endings."  "$B" --model mock/mock-1 -p 'call:write:{"path":"crlf.txt","content":"x\ny\n"}'
 # help:// docs take line selectors (omp c51e68b454, de21c0ac45)
