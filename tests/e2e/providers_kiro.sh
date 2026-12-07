@@ -110,7 +110,7 @@ social = [r for r in rows if r["path"] == "/social/refreshToken"]
 assert social and social[0]["body"] == {"refreshToken": "kiro-refresh"}, social
 assert any(r["headers"]["authorization"] == "Bearer kiro-access-2" for r in gen), "requests use the refreshed token"
 gptk = [r["body"] for r in gen if r["body"]["conversationState"]["currentMessage"]["userInputMessage"]["modelId"] == "gpt-k"]
-assert gptk[0]["additionalModelRequestFields"] == {"reasoning": {"mode": "standard", "effort": "low"}}, gptk[0]
+assert gptk[0]["additionalModelRequestFields"] == {"reasoning": {"effort": "low"}}, gptk[0]
 keyed = [r for r in gen if r["headers"]["authorization"] == "Bearer ksk_good"]
 assert keyed and keyed[0]["headers"]["tokentype"] == "API_KEY" and "profileArn" not in keyed[0]["body"], keyed
 models = [r for r in rows if r["path"].startswith("/mgmt-") and r["headers"]["x-amz-target"].endswith("ListAvailableModels")]
