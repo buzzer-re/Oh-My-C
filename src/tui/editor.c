@@ -771,9 +771,21 @@ static void paste_free(tui_editor_paste_t *p) {
     free(p->style);
 }
 
+/* a label names one attachment: an atom that left the draft (a sent or cleared draft) hands its label to the new one,
+ * so two atoms under one label never expand the stale one (omp d9ccc81e6a) */
+static void drop_label(tui_editor_t *ed, const char *label) {
+    size_t w = 0;
+    for (size_t i = 0; i < ed->pastes.n; i++) {
+        if (str_eq(ed->pastes.v[i].marker, label)) paste_free(&ed->pastes.v[i]);
+        else ed->pastes.v[w++] = ed->pastes.v[i];
+    }
+    ed->pastes.n = w;
+}
+
 void tui_editor_insert_atom(tui_editor_t *ed, const char *label, const char *expansion, const char *style) {
     ed->hist_index = -1;
     push_undo(ed, ACT_OTHER);
+    drop_label(ed, label);
     tui_editor_paste_t pp = {0, xstrdup(label), xstrdup(expansion), style ? xstrdup(style) : NULL};
     vec_push(&ed->pastes, pp);
     insert_raw(ed, label);
