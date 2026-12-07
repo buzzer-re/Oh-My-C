@@ -305,6 +305,24 @@ Points worth knowing per provider:
   way. Cursor Shell deadlines stop at the bash tool's 3600 s ceiling. GitLab Duo agent turns end with a `runMCPTool`
   action (a normal tool call answered on the same socket), and `pause_turn` stops are re-sampled by
   the loop up to 8 times.
+- **Claude Code 2.1.336 OAuth shape** (`provider_anthropic.c`, omp 40201ec6ad): `claude-cli/2.1.336`; the
+  `anthropic-beta` list in Claude Code's order (`claude-code`, `oauth`, interleaved thinking, context management,
+  prompt-caching scope, `per-turn-control` for per-message effort, tool changes, `tool-provenance`, thinking-token
+  count, system clear-at, `claude-code-side-query` on side queries, effort on thinking turns, structured outputs on
+  side queries, thinking binding controls, `resumption`, `extended-cache-ttl` with a 1-hour breakpoint,
+  `cache-diagnosis`, `cache-keepalive`, `fallback-credit`), then the request's own betas (`advanced-tool-use` with
+  deferred tools, `thinking-display-updates`). Each request carries Claude Code's attribution derived from the
+  conversation: `x-claude-1p-request-class`, `x-claude-code-prompt-id`, `x-claude-code-request-class`,
+  `x-claude-code-sandy-plover` (the tools called) and a fresh `x-client-request-id` after `x-app`; the billing header
+  adds `cc_prev_req`, `cc_prompt_id`, `cc_turn_origin`, `cc_prompt_index`, `cc_turn_index`; agent-loop requests to the
+  first-party API send `diagnostics: {previous_message_id}` (never to a custom `baseUrl`, omp 78dc634a20);
+  `metadata.user_id` keys are `device_id`, `account_uuid`, `session_id`. Thread fingerprints skip the billing block.
+  The usage probe sends only the OAuth beta. Replies paused by `max_tokens`, `server_timeout` or `pause_turn` with a
+  resumption token continue in the same message (the full body with the completed blocks as an assistant prefill;
+  replayed deltas dropped, block indexes and output tokens run on; a failed continuation keeps the paused reply; a
+  400 naming `resumption` turns it off for the endpoint). `providers.anthropic.cacheKeepalive` keeps a session's
+  1-hour cache warm (`anthropic_keepalive.c`: `POST /v1/messages/cache_touch` every 30 s while the session made a
+  request within the hour); `thinkingProgressUpdates` sends `thinking.display: "updates"` on models that write them.
 - **Server-side compaction** (driven by `coding/compaction.c`): `ai_openai_remote_compact()` posts the
   Responses `/responses/compact` request (`<base>/v1/responses/compact`, or `remoteCompaction.endpoint`)
   with the history encoded as Responses input; a user message whose `providerPayload` is
