@@ -3,7 +3,7 @@
 # overrides (as omp does), Codex (canonical ChatGPT origin only) through OMC_AUTH_URL_REWRITE. Expected strings
 # were checked against omp v18.14.2 driven against the same mock.
 USGPORT=$((PORT + 13))
-MOCK_LOG="$T/usage.jsonl" MOCK_COPILOT_CREDITS="$T/copilot-credits" python3 -I "$ROOT/tests/e2e/mock_usage.py" $USGPORT & USGPID=$!
+MOCK_LOG="$T/usage.jsonl" MOCK_COPILOT_CREDITS="$T/copilot-credits" MOCK_CLAUDE_429="$T/claude-429" python3 -I "$ROOT/tests/e2e/mock_usage.py" $USGPORT & USGPID=$!
 for _ in $(seq 50); do (exec 3<>/dev/tcp/127.0.0.1/$USGPORT) 2>/dev/null && break; sleep 0.1; done
 mkdir -p "$T/usgagent" "$T/usgwork"
 cat > "$T/usgagent/models.yml" <<YML
@@ -81,5 +81,15 @@ assert zai and zai[0]["headers"]["authorization"] == "zai-mock-key", zai[:1]
 consume = [r for r in rows if r["path"].endswith("/consume")]
 assert consume and consume[0]["body"]["credit_id"] == "rc_1" and consume[0]["body"]["account_id"] == "acct-codex-1", consume
 PY
+# a usage 429 holds every account of the endpoint for the server's Retry-After, shared through the cache (omp 3e33302e65)
+"${USGENV[@]}" "$B" usage invalidate -p anthropic >/dev/null 2>&1 </dev/null; touch "$T/claude-429"
+"${USGENV[@]}" timeout 30 "$B" usage -p anthropic >/dev/null 2>&1 </dev/null; rm -f "$T/claude-429"
+check "usage 429 hold"   "held 3600"  python3 -I -c 'import json, sys, time
+e = json.load(open(sys.argv[1])).get("usage-throttle:anthropic", {})
+left = (e.get("retryAfter", 0) / 1000 - time.time())
+print("held 3600" if 3500 < left <= 3600 else "left %r" % left)' "$T/usgagent/usage-cache.json"
+n=$(wc -l < "$T/usage.jsonl"); "${USGENV[@]}" timeout 30 "$B" usage -p anthropic >/dev/null 2>&1 </dev/null
+check "usage 429 held"   "0"  bash -c "tail -n +$((n + 1)) '$T/usage.jsonl' | grep -c '/api/oauth/usage'"
+"${USGENV[@]}" "$B" usage invalidate -p anthropic >/dev/null 2>&1 </dev/null
 popd >/dev/null
 kill $USGPID 2>/dev/null

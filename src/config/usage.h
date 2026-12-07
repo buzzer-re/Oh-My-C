@@ -26,6 +26,9 @@ typedef struct {
     const char *base_url; /* the provider's configured base URL, may be NULL */
     int64_t timeout_ms;
     const json_t *previous; /* last report cached for this credential, may be NULL */
+    /* out: an endpoint-wide usage 429 (omp 3e33302e65): set to the server's Retry-After instant (ms), or 1 without one;
+     * may be NULL */
+    int64_t *rate_limited;
 } usage_params_t;
 
 typedef struct {
