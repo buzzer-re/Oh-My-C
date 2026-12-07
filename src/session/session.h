@@ -199,6 +199,10 @@ typedef VEC(session_info_t) session_list_t;
 int session_list(const char *dir, session_list_t *out);   /* one project dir, sorted newest first */
 /* isSessionLeaseHeld: whether a running process (this one included) writes the session with this id */
 bool session_lease_held(const char *id);
+/* dropOnCloseIfEmpty (omp 16ecbee2f7): delete the session file `file` when, re-read from disk, it still holds only
+ * startup metadata (model / thinking / service-tier / mode changes, credential pins, session_activation) and no live
+ * process holds its lease; returns whether it was deleted */
+bool session_drop_if_metadata_only(const char *file);
 /* a switch that reloads the session `from` holds (same id): `to` takes over its ownership lease with no gap another
  * process could claim it in (SessionManager commitSessionClaim); a no-op for another session */
 void session_hand_over_lease(session_t *from, session_t *to);

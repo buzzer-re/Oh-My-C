@@ -3152,7 +3152,12 @@ static void handle(acp_t *a, json_t *msg) {
         bootstrap_updates(s);
     } else if (!strcmp(method, "session/close")) {
         asess_t *s = find_session(a, json_get_str(params, "sessionId"));
+        /* the client discarded this thread: a never-prompted stub goes with it; connection teardown keeps it, since
+         * clients restore their last open thread id on restart (omp d63b6bce27, 16ecbee2f7) */
+        char *file = s && app_session_file(s->app) ? xstrdup(app_session_file(s->app)) : NULL;
         if (s) close_record(a, s);
+        session_drop_if_metadata_only(file);
+        free(file);
         reply(id, NULL);
     } else if (!strcmp(method, "session/list")) {
         const char *cwd = json_get_str(params, "cwd");

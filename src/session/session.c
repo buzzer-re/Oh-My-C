@@ -351,6 +351,43 @@ static void claim_lease(session_t *s) {
     }
 }
 
+/* isDraftOnlyMetadataEntry: startup-recorded selector state, not conversation */
+static bool metadata_only_entry(const json_t *e) {
+    const char *t = json_get_str(e, "type");
+    if (str_eq(t, "model_change") || str_eq(t, "thinking_level_change") || str_eq(t, "service_tier_change") ||
+        str_eq(t, "mode_change") || str_eq(t, "credential_pin"))
+        return true;
+    return str_eq(t, "custom") && str_eq(json_get_str(e, "customType"), "session_activation");
+}
+
+bool session_drop_if_metadata_only(const char *file) {
+    if (!file) return false;
+    char *text = fs_read(file, NULL);
+    if (!text) return false;
+    bool header = false, only_meta = true;
+    char *id = NULL;
+    for (char *line = text, *next; line && *line && only_meta; line = next) {
+        next = strchr(line, '\n');
+        if (next) *next++ = 0;
+        if (!*line) continue;
+        json_t *e = json_parse_str(line);
+        if (!e) only_meta = false; /* a malformed record keeps the file */
+        else if (str_eq(json_get_str(e, "type"), "title") && !header) {
+            const char *t = json_get_str(e, "title"); /* the title slot: a title the user gave keeps the file */
+            only_meta = !t || !*t;
+        } else if (!header) {
+            header = str_eq(json_get_str(e, "type"), "session");
+            only_meta = header;
+            if (header && json_get_str(e, "id")) id = xstrdup(json_get_str(e, "id"));
+        } else only_meta = metadata_only_entry(e);
+        json_free(e);
+    }
+    free(text);
+    bool drop = header && only_meta && !session_lease_held(id);
+    free(id);
+    return drop && unlink(file) == 0;
+}
+
 bool session_lease_held(const char *id) {
     if (!id) return false;
     char *p = lease_path(id, false);
