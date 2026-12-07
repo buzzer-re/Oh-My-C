@@ -994,6 +994,17 @@ printf 'lsp:\n  enabled: true\n' > "$T/agent/config.yml"
 check "lsp venv"  "$PWD/venvp/.venv|$PWD/venvp/.venv/bin"  cat venvp/venv.out
 rm -f "$T/agent/config.yml"
 rm -rf venvp
+# a file outside the session cwd finds its root marker above it and gets its own project's server; no marker up to the
+# filesystem root names the missing marker (omp ece667e63c, 6f4dbf5fd2)
+mkdir -p extcwd extA/sub extB && : > extA/ext.mark && echo x > extA/sub/a.ext && echo x > extB/b.ext
+printf '#!/bin/sh\necho started >> "%s/ext.out"\nexec "%s/tests/e2e/bin-lsp/rust-analyzer"\n' "$PWD" "$ROOT" > extA/ext-lsp && chmod +x extA/ext-lsp
+printf '{"ext":{"command":"%s/extA/ext-lsp","fileTypes":[".ext"],"rootMarkers":["ext.mark"]}}\n' "$PWD" > extcwd/lsp.json
+printf 'lsp:\n  enabled: true\n' > "$T/agent/config.yml"
+check "lsp external project"  "Tool said: No symbols found"  bash -c 'cd extcwd && "$0" --model mock/mock-1 --no-session -p "$1"' "$B" "$(tc lsp '{"action":"symbols","file":"'"$PWD"'/extA/sub/a.ext"}')"
+check "lsp external started"  "started"  cat ext.out
+check "lsp external no marker"  "ext: no ext.mark in the file's directory or its parents"  bash -c 'cd extcwd && "$0" --model mock/mock-1 --no-session -p "$1"' "$B" "$(tc lsp '{"action":"symbols","file":"'"$PWD"'/extB/b.ext"}')"
+rm -f "$T/agent/config.yml"
+rm -rf extcwd extA extB ext.out
 # automatic session title (interactive only, like omp's autoTitle): fork side request returns a card title
 : > "$T/req.jsonl"
 check "print no title"  "0"  bash -c "env -u OMC_NO_TITLE '$B' --model mock/mock-1 -p 'bash:echo untitled' >/dev/null; grep -c '<title-request>' '$T/req.jsonl'"
