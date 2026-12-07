@@ -1493,8 +1493,12 @@ static bool try_retry_fallback(app_t *a, agent_t *ag, const char *cur, const jso
             if (!cand) cand = catalog_find(c[i].provider, c[i].id);
             if (!cand || (cand == a->model && (!c[i].level || !strcmp(c[i].level, effort_name(a->thinking))))) continue;
             if (same_model_retry && signed_thinking_blocks(ag, failed, cand)) continue;
-            if (a->last_context_tokens > 0 && cand->context_window > 0 && a->last_context_tokens > cand->context_window)
+            if (a->last_context_tokens > 0 && cand->context_window > 0 && a->last_context_tokens > cand->context_window) {
+                char *fk = xasprintf("%s/%s", cand->provider, cand->id);
+                if (!strvec_contains(&a->fit_rejections, fk)) strvec_push_own(&a->fit_rejections, fk);
+                else free(fk);
                 continue;
+            }
             if (!mr_provider_available(cand->provider)) continue;
             apply_fallback(a, keys.v[k], cand, c[i].level, cur, "request-error", err); /* failedTurnFallbackCause */
             if (refusal_walk) a->fallback.pinned = true; /* pinFallback */
@@ -1673,6 +1677,16 @@ static void persist_refused_turn(app_t *a, const json_t *m) {
     session_append_message(a->session, m);
 }
 
+/* withFitSkipped (omp 1b0f25058e, 4304a62a39): a saga exit names the fallbacks the context guard skipped while handling
+ * this error, so the exit's own reason is not the only one shown. Owned. */
+static char *with_fit_skipped(app_t *a, const char *err) {
+    if (!a->fit_rejections.n) return xstrdup(err);
+    char *list = strvec_join(&a->fit_rejections, ", ");
+    char *r = xasprintf("%s\n\nFallback skipped for context fit: %s.", err, list);
+    free(list);
+    return r;
+}
+
 /* closeRetrySaga failure without superseded attempts (a refusal with no model left to walk to): auto_retry_end, or the
  * "retry-ended" notice ("<attempt>\x1f<final error>") */
 static void close_retry_saga_failed(app_t *a, const char *err) {
@@ -1745,6 +1759,7 @@ static int hook_should_retry(void *ud, agent_t *ag, const json_t *assistant, int
     /* a signed-content rejection replays identically: no retry, fallback, usage-limit marking or compaction */
     if (tr_signed_content_rejection(a->model ? a->model->api : json_get_str(assistant, "api"), assistant)) return false;
     const char *err = json_get_str(assistant, "errorMessage");
+    strvec_free(&a->fit_rejections); /* #contextFitRejections: per retry decision (omp 6ab4213127) */
     bool flagged = false; /* providers mark opaque overflow errors (Devin large-history invalid_argument) */
     json_t *fl;
     json_arr_foreach(json_get(assistant, "errorFlags"), fi, fl) flagged = flagged || str_eq(json_sv(fl), "contextOverflow");
@@ -1902,8 +1917,10 @@ static int hook_should_retry(void *ud, agent_t *ag, const json_t *assistant, int
         /* closeRetrySaga failure: the final turn reads "Retry budget exhausted …", superseded attempts hide,
          * then "Retry failed after N attempts: <error>" (fields: attempts \x1f final turn error \x1f error) */
         a->retry_saga = 0;
+        char *fe = with_fit_skipped(a, err ? err : "Unknown error");
         notice(a, "retry-failed", "%d\x1fRetry budget exhausted after %d %s: %s\x1f%s", saga - 1, saga - 1,
-               saga - 1 == 1 ? "retry" : "retries", err ? err : "error", err ? err : "Unknown error");
+               saga - 1 == 1 ? "retry" : "retries", err ? err : "error", fe);
+        free(fe);
         strvec_free(&a->retry_notes);
         return false;
     }
@@ -1911,7 +1928,9 @@ static int hook_should_retry(void *ud, agent_t *ag, const json_t *assistant, int
         /* no model left to walk to: the refusal ends the turn; a saga an earlier attempt announced closes with it */
         if (a->retry_saga > 0) {
             persist_refused_turn(a, assistant); /* the saga's terminal turn */
-            close_retry_saga_failed(a, err);
+            char *fe = with_fit_skipped(a, err ? err : "Unknown error");
+            close_retry_saga_failed(a, fe);
+            free(fe);
         }
         return false;
     }
@@ -1922,10 +1941,13 @@ static int hook_should_retry(void *ud, agent_t *ag, const json_t *assistant, int
     if ((double)hint > delay) delay = (double)hint;
     int64_t maxd = settings_int("retry.maxDelayMs", 5 * 60 * 1000);
     if (billing_cap || (maxd > 0 && delay > (double)maxd)) {
+        char *fit = a->fit_rejections.n ? strvec_join(&a->fit_rejections, ", ") : NULL;
         char *fe = billing_cap ? xstrdup(err)
-                               : xasprintf("%s %.0fms wait, exceeds retry.maxDelayMs (%lldms). Original error: %s",
+                               : xasprintf("%s %.0fms wait, exceeds retry.maxDelayMs (%lldms).%s%s%s Original error: %s",
                                            hint >= 0 && delay == (double)hint ? "Provider requested" : "Retry requires",
-                                           ceil(delay), (long long)maxd, err ? err : "error");
+                                           ceil(delay), (long long)maxd, fit ? " Fallback skipped for context fit: " : "",
+                                           fit ? fit : "", fit ? "." : "", err ? err : "error");
+        free(fit);
         json_t *ev = json_obj();
         json_set_str(ev, "type", "auto_retry_end");
         json_set_bool(ev, "success", false);
@@ -2888,6 +2910,7 @@ void app_free(app_t *a) {
     free(a->cost_refusal);
     free(a->demoted_omitted_for);
     strvec_free(&a->demoted_refused_models);
+    strvec_free(&a->fit_rejections);
     free(a->fixed_dead_end_session);
     free(a->failed_remote_spec);
     free(a->plan_file);

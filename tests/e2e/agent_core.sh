@@ -203,3 +203,22 @@ print("one=%s two=%s" % ("ext-one" in s and "Explicit one" in s, "ext-two" in s)
 # an RPC prompt without streamingBehavior waits out a run the agent started (a background delivery) and takes the next
 # turn; an abort while it waits drops it (omp 95575be824)
 check "rpc prompt waits out wake" $'parked completed True\ndropped aborted True' python3 -I "$ROOT/tests/e2e/rpc_park_prompt.py" "$B"
+# a retry saga that ends names the fallbacks the context guard skipped (omp 1b0f25058e, 6ab4213127, 4304a62a39): the
+# chain's only candidate is too small for the live context, so the delay cap ends the saga with both reasons
+mkdir -p "$T/fitskip" && sed 's/^\(      - id: mock-2\)$/      - id: mock-tiny\n        contextWindow: 10\n        maxTokens: 4\n\1/' "$T/agent/models.yml" > "$T/fitskip/models.yml"
+printf 'retry:\n  maxDelayMs: 1\n  fallbackChains:\n    mock/mock-flaky:\n      - mock/mock-tiny\n' > "$T/fitskip/config.yml"
+check "context-fit skip named" "Fallback skipped for context fit: mock/mock-tiny. Original error:" env OMC_CODING_AGENT_DIR="$T/fitskip" python3 -I -c '
+import json, subprocess, sys, time
+p = subprocess.Popen([sys.argv[1], "--model", "mock/mock-1", "--mode", "rpc", "--no-session"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+def send(o): p.stdin.write(json.dumps(o) + "\n"); p.stdin.flush()
+def until(pred):
+    for line in p.stdout:
+        f = json.loads(line)
+        if pred(f): return f
+send({"id": "1", "type": "prompt", "message": "say:warm"})
+until(lambda f: f.get("type") == "prompt_result")
+send({"id": "2", "type": "set_model", "provider": "mock", "modelId": "mock-flaky"})
+until(lambda f: f.get("type") == "response" and f.get("id") == "2")
+send({"id": "3", "type": "prompt", "message": "say:x"})
+print(until(lambda f: f.get("type") == "auto_retry_end").get("finalError"))
+p.kill()' "$B"
