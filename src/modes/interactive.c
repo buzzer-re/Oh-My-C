@@ -3628,11 +3628,36 @@ static char *bare_slash_command(ui_t *u, const char *raw, const char *armed, boo
 static char *g_armed_bare; /* bare word held for a confirming second Enter */
 static char *g_armed_bare_session;
 
-/* viewer-scoped commands a focused subagent view runs on its own session (FOCUSED_VIEW_COMMANDS); the rest need main */
-static bool focused_view_command(const char *name, const char *args) {
-    if (str_eq(name, "jobs")) return !*args || str_eq(args, "full");
-    if (str_eq(name, "usage")) return !*args || str_eq(args, "show");
-    return str_eq(name, "copy") || str_eq(name, "effort") || str_eq(name, "export");
+/* subagent-commands.ts SUBAGENT_COMMANDS: the commands a focused subagent view runs against the viewed session.
+ * `*tui` entries keep their TUI handler; the session reports and controls run their text handler bound to the
+ * subagent's session (omp fd8dbee0ed). Host-only, relocation, main-mode and mutating forms stay with main. */
+static bool subagent_command(const char *name, const char *args, bool *tui) {
+    char *verb, *rest;
+    slash_subcommand(args, &verb, &rest);
+    bool none = !*verb, bare = !*rest, ok;
+    bool on_off = none || ((str_eq(verb, "on") || str_eq(verb, "off")) && bare);
+    *tui = str_eq(name, "copy") || str_eq(name, "effort") || str_eq(name, "export") || str_eq(name, "jobs") ||
+           str_eq(name, "usage");
+    if (str_eq(name, "jobs")) ok = none || (str_eq(verb, "full") && bare);
+    else if (str_eq(name, "usage")) ok = none || (str_eq(verb, "show") && bare);
+    else if (*tui) ok = true;
+    else if (str_eq(name, "advisor"))
+        ok = none || str_eq(verb, "status") || str_eq(verb, "dump") || ((str_eq(verb, "on") || str_eq(verb, "off")) && bare);
+    else if (str_eq(name, "computer") || str_eq(name, "fast") || str_eq(name, "ultrafast")) ok = on_off;
+    else if (str_eq(name, "dump")) ok = none || ((str_eq(verb, "all") || str_eq(verb, "anon")) && bare);
+    else if (str_eq(name, "memory"))
+        ok = none || str_eq(verb, "view") || str_eq(verb, "stats") || str_eq(verb, "diagnose") || str_eq(verb, "queue");
+    else if (str_eq(name, "session")) ok = none || (str_eq(verb, "info") && bare);
+    else if (str_eq(name, "todo")) ok = none;
+    else {
+        static const char *const ANY[] = {"changelog", "context", "dirs", "extended-context", "rename", "sampling",
+                                          "share", "skillful", "slow", "stats", "tools", "trace", NULL};
+        ok = false;
+        for (size_t i = 0; ANY[i] && !ok; i++) ok = str_eq(name, ANY[i]);
+    }
+    free(verb);
+    free(rest);
+    return ok;
 }
 
 static void skilldesc_start_cb(void *ud) { skilldesc_start_compression(ud); }
@@ -3647,13 +3672,13 @@ static void focused_submit(ui_t *u, tui_editor_t *ed, const char *text) {
     }
     if (*t == '/' || *t == '!' || *t == '$') {
         slash_parsed_t p;
-        bool viewer = false;
+        bool viewer = false, tui = false;
         if (*t == '/' && slash_parse(t, &p)) {
             const slash_cmd_t *c = slash_lookup(p.name);
-            viewer = c && focused_view_command(c->name, p.args ? p.args : "");
+            viewer = c && subagent_command(c->name, p.args ? p.args : "", &tui);
             slash_parsed_free(&p);
         }
-        if (viewer) {
+        if (viewer && tui) {
             tui_editor_add_history(ed, t);
             app_t *main_app = u->app;
             u->app = u->view; /* the command acts on the viewed session */
@@ -3663,10 +3688,25 @@ static void focused_submit(ui_t *u, tui_editor_t *ed, const char *text) {
             tui_request_render(u->tui);
             return;
         }
+        if (viewer) { /* executeViewedBuiltinSlashCommand: the text handler bound to the viewed session */
+            slash_result_t res;
+            slash_execute_text_report(u->view, t, tui_slash_output, tui_slash_report, u, &res);
+            bool ran = res.kind != SLASH_NONE;
+            if (res.kind == SLASH_PROMPT && res.prompt) { /* a residual prompt steers the focused agent */
+                char *err = NULL;
+                if (!agents_prompt(u->focus_id, res.prompt, &err)) add_notice(u, "error", err ? err : "prompt failed");
+                free(err);
+            }
+            slash_result_free(&res);
+            if (ran) {
+                tui_editor_add_history(ed, t);
+                free(t);
+                tui_request_render(u->tui);
+                return;
+            }
+        }
         char *ll = ui_double_tap_hint("left");
-        char *m = xasprintf("Only /btw, /copy, /effort, /export, /jobs, /model, /switch, /usage run here; other commands run in the main "
-                            "session — press %s to return first",
-                            ll);
+        char *m = xasprintf("That command runs in the main session \xe2\x80\x94 press %s to return first", ll);
         add_notice(u, "info", m);
         free(m), free(ll);
         tui_editor_set_text(ed, text);
