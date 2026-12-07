@@ -203,7 +203,7 @@ dim ghost text after an end-of-line cursor (`tui_editor_ghost`: the selected ite
 usage, else the command's inline hint); Enter on an argument completion applies it and submits only
 when the argument is already fully typed (`#selectedSlashArgumentIsAlreadyTyped`). The metadata comes
 from the shared registry (`src/coding/slashcmd.c`) through `src/ui/slash.c` (live descriptions such as
-`Fast: on`, `Slow mode: off`, `Extended context: off` replace the static text like omp's
+`Fast: on`, `Ultrafast: off`, `Extended context: off` replace the static text like omp's (`/slow` has none)
 `getTuiAutocompleteDescription`), followed by MCP prompt
 commands (`… (bundled)`), `skill:<name>` commands, file commands (✎, `<hint> - <description>` and the hint as
 ghost text while no argument is typed) and prompt templates. `skill:` commands collapse into one
