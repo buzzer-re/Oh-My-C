@@ -67,7 +67,8 @@ agent_end(messages added in this run)
   interrupt_skipped, executed: false}` or `{__interrupted, ..., execution: started}`). Outside `interruptMode` "wait"
   the latch also raises the cooperative steering signal (`agent_tool_steering_signal`): an auto-backgroundable bash
   backgrounds itself (`Backgrounded early to handle an incoming message; …`); in "wait" mode foreground tools finish
-  undisturbed. Each tool's result message is emitted as soon as it and every earlier call have results.
+  undisturbed unless a peer IRC is queued (`interruptMode` is the user's steering preference only). Each tool's result
+  message is emitted as soon as it and every earlier call have results.
   **Follow-ups** (`agent_follow_up`) are delivered only when the run would otherwise stop. Modes expose these as RPC
   `steer` / `follow_up`, and the TUI queues them from the composer.
 - **Failed turns** (agent-loop.ts `createAbortedToolResult`): every tool call of a turn that ended in error or

@@ -249,6 +249,22 @@ static void test_batch_interrupt(void) {
     CHECK(str_eq(agent_tool_interrupt_source(a), "irc"), "peer interrupt source: %s", agent_tool_interrupt_source(a));
     agent_free(a);
 
+    /* interruptMode "wait" holds back steering only: a peer IRC raises the cooperative signal, also after a steer
+     * already fixed the source (omp df36fba00b) */
+    a = agent_new();
+    a->interrupt_wait = true;
+    m = msg_user_text("parent says");
+    json_set_str(m, "attribution", "agent");
+    agent_steer(a, m);
+    CHECK(!agent_tool_steering_signal(a), "wait mode steer: no cooperative signal yet");
+    irc = msg_user_text("peer");
+    json_set_bool(irc, "synthetic", true);
+    json_set_str(irc, "customType", "irc");
+    agent_steer(a, irc);
+    CHECK(agent_tool_steering_signal(a), "wait mode: a queued peer IRC raises the cooperative signal");
+    CHECK(str_eq(agent_tool_interrupt_source(a), "agent"), "the steer keeps the source: %s", agent_tool_interrupt_source(a));
+    agent_free(a);
+
     tool_result_t r = {0};
     agent_skipped_tool_result(&r, "user", false);
     const char *t = json_get_str(json_at(r.content, 0), "text");

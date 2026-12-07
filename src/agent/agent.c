@@ -1120,9 +1120,17 @@ static const char *steering_source_locked(agent_t *a) {
     return irc ? "irc" : NULL;
 }
 
+static bool irc_queued_locked(agent_t *a) {
+    const json_t *m;
+    json_arr_foreach(a->steering, i, m) if (str_eq(json_get_str(m, "customType"), "irc")) return true;
+    return false;
+}
+
 /* agent-loop.ts checkSteering / checkAsideInterrupts (non-consuming peeks while a tool batch runs): the first queued
  * steering fixes the interrupt's source (a peer interrupt only when nothing triggered yet), and outside interruptMode
- * "wait" either raises the cooperative steering signal. Latched until the batch ends. Caller holds mu. */
+ * "wait" either raises the cooperative steering signal. interruptMode is the user's steering preference: a queued peer
+ * IRC raises it in "wait" mode too, also after a steer already triggered (omp df36fba00b). Latched until the batch
+ * ends. Caller holds mu. */
 static void check_steering_locked(agent_t *a) {
     if (a->cancel) return;
     const char *src = steering_source_locked(a);
@@ -1133,7 +1141,7 @@ static void check_steering_locked(agent_t *a) {
         a->batch_steered = true;
         a->batch_source = src;
     }
-    if (!a->interrupt_wait) a->batch_soft = true;
+    if (!a->interrupt_wait || irc_queued_locked(a)) a->batch_soft = true;
 }
 
 bool agent_tool_steering_signal(agent_t *a) {
