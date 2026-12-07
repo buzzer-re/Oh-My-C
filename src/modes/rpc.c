@@ -128,10 +128,25 @@ struct rpc {
 /* RpcOutputWriter's failure: stdout cannot take a frame any more (a closed or broken pipe). Later frames are dropped
  * and run_rpc_mode ends the session and exits 1, as omp's onFailure does (session.dispose, then process.exit(1)) */
 static volatile sig_atomic_t g_out_failed;
+/* stdin ended (close()): delivery waits for a reader that keeps accepting output, but a write that makes no progress
+ * for RPC_CLOSE_STALL_MS fails it (omp 7ee2143447, fbdf36d8fd). Until then a reader that stops draining only holds
+ * the writer back: omc writes through, so no spool grows (omp's 128 MiB spool cap has nothing to bound). */
+static volatile sig_atomic_t g_out_closing;
+#define RPC_CLOSE_STALL_MS 30000
 
 static void write_out(const char *s, size_t n) {
     while (n && !g_out_failed) {
-        ssize_t w = write(1, s, n);
+        if (g_out_closing) { /* wait for room with the deadline, then write no more than a free pipe buffer takes */
+            struct pollfd pfd = {.fd = 1, .events = POLLOUT};
+            int pr = poll(&pfd, 1, RPC_CLOSE_STALL_MS);
+            if (pr < 0 && errno == EINTR) continue;
+            if (pr == 0) {
+                g_out_failed = 1;
+                LOGE("RPC output delivery failed: Error: RPC output delivery made no progress for %dms", RPC_CLOSE_STALL_MS);
+                return;
+            }
+        }
+        ssize_t w = write(1, s, g_out_closing && n > 4096 ? 4096 : n);
         if (w < 0 && errno == EINTR) continue;
         if (w < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) { /* a non-blocking stdout: wait until it drains */
             struct pollfd pfd = {.fd = 1, .events = POLLOUT};
@@ -4504,7 +4519,7 @@ static void rpc_record(rpc_t *r, const sb_t *line) {
 int run_rpc_mode(app_t *a) {
     /* postmortem: a termination signal records each live session's exit and ends the process (no teardown runs) */
     postmortem_install(NULL, NULL, false);
-    g_out_failed = 0;
+    g_out_failed = g_out_closing = 0;
     rpc_t *r = rpc_attach(a, NULL, NULL);
     sb_t line = SB_INIT;
     char buf[65536];
@@ -4554,7 +4569,9 @@ int run_rpc_mode(app_t *a) {
         return 1; /* the caller frees the app (its MCP servers) and exits 1 */
     }
     if (line.len && !overflowed) rpc_record(r, &line); /* a last line without a newline */
-    /* stdin closed: pending dialogs fail, then an in-flight run finishes (scripted clients pipe commands then EOF) */
+    /* stdin closed: pending dialogs fail, then an in-flight run finishes (scripted clients pipe commands then EOF);
+     * its output reaches a reader that keeps draining, one that stopped fails delivery after the stall deadline */
+    g_out_closing = 1;
     rpc_close_input(r);
     pthread_mutex_lock(&r->mu);
     pthread_t th = r->th;
@@ -4566,5 +4583,5 @@ int run_rpc_mode(app_t *a) {
     pthread_mutex_unlock(&r->mu);
     rpc_detach(r);
     sb_free(&line);
-    return 0;
+    return g_out_failed ? 1 : 0;
 }
