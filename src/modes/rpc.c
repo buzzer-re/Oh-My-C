@@ -2362,12 +2362,16 @@ typedef struct rpc_btw_run {
     json_t *history;
     char *conversation_key;
     volatile sig_atomic_t cancel;
+    bool inject; /* the turn asks for a steering prompt in an `<inject>` block (rpc-btw.ts inject) */
 } rpc_btw_run_t;
 
-static void btw_emit_record(rpc_t *r, const json_t *record) {
+static void btw_emit_record(rpc_t *r, const json_t *record, bool inject) {
     json_t *f = json_obj();
     json_set_str(f, "type", "btw_record");
     json_set(f, "record", btw_wire_record(record));
+    char *prompt = inject ? btw_record_inject(record) : NULL; /* the completed turn's parsed `<inject>` prompt */
+    if (prompt) json_set_str(f, "inject", prompt);
+    free(prompt);
     emit(r, f);
     json_free(f);
 }
@@ -2387,7 +2391,7 @@ static void btw_finish_locked(rpc_t *r, rpc_btw_run_t *run, const char *status, 
     if (r->btw_running != run) return;
     r->btw_running = NULL;
     btw_set_status(run->record, status, answer, error);
-    btw_emit_record(r, run->record);
+    btw_emit_record(r, run->record, run->inject);
     char *err = NULL;
     if (btw_store_upsert(run->store, run->record, &err) != 0) {
         if (run->store == r->btw_store) {
@@ -2427,7 +2431,7 @@ static void *btw_thread(void *p) {
     rpc_t *r = run->r;
     char *reply = NULL, *err = NULL;
     json_t *assistant = NULL;
-    int rc = btw_run_turn(r->a, run->question, NULL, run->history, false, run->conversation_key, NULL, btw_delta, run,
+    int rc = btw_run_turn(r->a, run->question, NULL, run->history, run->inject, run->conversation_key, NULL, btw_delta, run,
                           &run->cancel, &reply, &assistant, &err);
     pthread_mutex_lock(&r->btw_mu);
     if (rc == 0) btw_finish_locked(r, run, "complete", reply, NULL);
@@ -2519,7 +2523,7 @@ static btw_store_t *btw_open_store_locked(rpc_t *r, bool fresh, char **err) {
 }
 
 /* ask(question, recordId?): checkpointed as running, then the turn starts after the response */
-static json_t *btw_ask(rpc_t *r, const char *question, const char *record_id, char **err) {
+static json_t *btw_ask(rpc_t *r, const char *question, const char *record_id, bool inject, char **err) {
     app_t *a = r->a;
     char *trimmed = str_trim(question ? question : "");
     json_t *out = NULL;
@@ -2568,13 +2572,14 @@ static json_t *btw_ask(rpc_t *r, const char *question, const char *record_id, ch
     }
     rpc_btw_run_t *run = xcalloc(1, sizeof *run);
     run->r = r;
+    run->inject = inject;
     run->record = b.record;
     run->history = b.history;
     run->conversation_key = b.conversation_key;
     run->store = store;
     run->question = xstrdup(trimmed);
     r->btw_running = run;
-    btw_emit_record(r, run->record);
+    btw_emit_record(r, run->record, false);
     out = btw_wire_record(run->record);
     if (r->btw_th_live) pthread_join(r->btw_th, NULL); /* the previous turn already finished */
     r->btw_th_live = false;
@@ -3998,7 +4003,8 @@ static void handle(rpc_t *r, json_t *cmd) {
     } else if (!strcmp(type, "btw")) {
         /* Side questions (/btw): answers stream as btw_delta / btw_record frames */
         char *err = NULL;
-        json_t *rec = btw_ask(r, json_get_str(cmd, "question"), json_get_str(cmd, "recordId"), &err);
+        json_t *rec = btw_ask(r, json_get_str(cmd, "question"), json_get_str(cmd, "recordId"), json_get_bool(cmd, "inject", false) &&
+                              json_is_bool(json_get(cmd, "inject")), &err);
         if (!rec) respond(r, id, type, false, NULL, err ? err : "btw failed");
         else {
             json_t *d = json_obj();
