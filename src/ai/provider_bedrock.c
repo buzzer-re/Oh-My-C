@@ -426,13 +426,26 @@ static json_t *convert_user(const json_t *msg, char **err) {
 static json_t *convert_assistant(const ai_model_t *m, const json_t *msg, char **err) {
     json_t *c = json_get(msg, "content");
     if (json_len(c) == 0) return NULL;
-    json_t *blocks = json_arr(), *blk;
+    /* a turn with both a readable summary and encrypted reasoning replays the native encrypted form only (sending both
+     * suppresses the model's answer) */
+    bool replay_redacted = false;
+    json_t *blk;
+    json_arr_foreach(c, j0, blk) {
+        const char *data = json_get_str(blk, "data");
+        if (str_eq(json_get_str(blk, "type"), "redactedThinking") && data && *data) replay_redacted = true;
+    }
+    json_t *blocks = json_arr();
     json_arr_foreach(c, j, blk) {
         const char *ty = json_get_str(blk, "type");
         if (str_eq(ty, "text")) {
             const char *t = json_get_str(blk, "text");
             if (blank(t)) continue;
             json_push(blocks, text_wire(t));
+        } else if (str_eq(ty, "redactedThinking")) {
+            json_t *rcw = json_obj(), *w = json_obj();
+            json_set_str(rcw, "redactedContent", json_get_str(blk, "data") ? json_get_str(blk, "data") : "");
+            json_set(w, "reasoningContent", rcw);
+            json_push(blocks, w);
         } else if (str_eq(ty, "toolCall")) {
             json_t *tu = json_obj();
             json_set(tu, "toolUseId", json_str_own(normalize_tool_id(json_get_str(blk, "id"))));
@@ -445,6 +458,7 @@ static json_t *convert_assistant(const ai_model_t *m, const json_t *msg, char **
         } else if (str_eq(ty, "thinking")) {
             const char *th = json_get_str(blk, "thinking");
             const char *sig = json_get_str(blk, "thinkingSignature");
+            if (replay_redacted && (json_get_bool(blk, "summary", false) || !sig || !*sig)) continue;
             if (blank(th) && (!sig || !*sig)) continue;
             if (sig && *sig) {
                 json_push(blocks, reasoning_wire(th, sig));
@@ -716,6 +730,9 @@ static json_t *additional_fields(const ai_model_t *m, const ai_stream_opts_t *o,
         /* OpenAI-schema models on Bedrock take reasoning.effort instead of the Anthropic budget block */
         json_t *f = json_obj(), *re = json_obj();
         json_set_str(re, "effort", mapped_effort(m, r->reasoning, false));
+        /* models with readable summaries (Amazon Ergo) take reasoning.summary, else return only encrypted reasoning;
+         * omitThinking suppresses it */
+        if (model_compat_bool(m, "supportsReasoningSummary", false) && !o->hide_thinking_summary) json_set_str(re, "summary", "auto");
         json_set(f, "reasoning", re);
         return f;
     }
@@ -960,7 +977,10 @@ void bedrock_stream_init(bedrock_stream_t *s, const ai_model_t *m, bool sentinel
 }
 
 void bedrock_stream_free(bedrock_stream_t *s) {
-    for (size_t i = 0; i < s->blocks.n; i++) sb_free(&s->blocks.v[i].sig);
+    for (size_t i = 0; i < s->blocks.n; i++) {
+        sb_free(&s->blocks.v[i].sig);
+        sb_free(&s->blocks.v[i].red);
+    }
     vec_free(&s->blocks);
     aws_es_free(&s->dec);
     free(s->error);
@@ -983,7 +1003,8 @@ static bedrock_block_t *find_block(bedrock_stream_t *s, int64_t wire) {
 
 static bedrock_block_t *add_block(bedrock_stream_t *s, int64_t wire, int kind) {
     if (s->blocks.n >= MAX_STREAM_BLOCKS) return NULL;
-    bedrock_block_t b = {.wire = wire, .ci = s->b.cur_index, .kind = kind, .closed = false, .sig = SB_INIT};
+    bedrock_block_t b = {.wire = wire, .ci = s->b.cur_index, .kind = kind, .closed = false, .sig = SB_INIT, .red = SB_INIT,
+                         .sib_ci = -1};
     vec_push(&s->blocks, b);
     return &vec_last(&s->blocks);
 }
@@ -1008,6 +1029,61 @@ static void on_block_start(bedrock_stream_t *s, const json_t *ev) {
     if (!id[0]) json_set_str(json_at(content_arr(s), (size_t)s->b.cur_index), "id", "");
     free(id);
     add_block(s, idx, 3);
+}
+
+/* a redactedThinking block appended to the content (no events: there is no text to render); its index */
+static int push_redacted(bedrock_stream_t *s) {
+    aib_start(&s->b);
+    json_t *rb = json_obj();
+    json_set_str(rb, "type", "redactedThinking");
+    json_set_str(rb, "data", "");
+    json_push(content_arr(s), rb);
+    return (int)json_len(content_arr(s)) - 1;
+}
+
+/* each streamed chunk is independently padded base64: decoded here, re-encoded once at the end so the bytes replay
+ * verbatim */
+static void add_redacted(sb_t *red, const char *chunk) {
+    size_t n = 0;
+    unsigned char *d = base64_decode(chunk, strlen(chunk), &n);
+    if (d) sb_appendn(red, (const char *)d, n);
+    free(d);
+}
+
+/* flushRedactedContent: the redacted block of `blk` (itself, or its sibling) gets the joined payload */
+static void flush_redacted(bedrock_stream_t *s, bedrock_block_t *blk) {
+    int ci = blk->kind == 4 ? blk->ci : blk->sib_ci;
+    if (!blk->red.len || ci < 0) return;
+    json_t *rb = json_at(content_arr(s), (size_t)ci);
+    if (!str_eq(json_get_str(rb, "type"), "redactedThinking")) return;
+    char *enc = base64_encode(blk->red.s, blk->red.len);
+    json_set(rb, "data", json_str_own(enc));
+    sb_truncate(&blk->red, 0);
+}
+
+/* a new thinking block streaming at the end of the content; Ergo's readable summaries are flagged `summary` */
+static void open_thinking(bedrock_stream_t *s, const json_t *rt) {
+    if (json_is_str(rt) && rt->u.str.len) {
+        aib_thinking_delta(&s->b, rt->u.str.s, rt->u.str.len);
+    } else {
+        /* open an empty thinking block (emits thinking_start, no delta) */
+        aib_start(&s->b);
+        aib_end_block(&s->b);
+        json_t *tb = json_obj();
+        json_set_str(tb, "type", "thinking");
+        json_set_str(tb, "thinking", "");
+        json_push(content_arr(s), tb);
+        s->b.cur_index = (int)json_len(content_arr(s)) - 1;
+        s->b.cur_kind = 2;
+        sb_clear(&s->b.buf);
+        if (s->b.cb) {
+            ai_event_t e = {.type = AI_EV_THINKING_START, .content_index = s->b.cur_index, .partial = s->b.msg};
+            s->b.cb(s->b.ud, &e);
+        }
+    }
+    json_t *tb = json_at(content_arr(s), (size_t)s->b.cur_index);
+    json_set_str(tb, "thinkingSignature", "");
+    if (model_compat_bool(s->model, "supportsReasoningSummary", false)) json_set_bool(tb, "summary", true);
 }
 
 static void on_block_delta(bedrock_stream_t *s, const json_t *ev) {
@@ -1040,29 +1116,38 @@ static void on_block_delta(bedrock_stream_t *s, const json_t *ev) {
     if (!rc) return;
     json_t *rt = json_get(rc, "text");
     const char *sig = json_get_str(rc, "signature");
+    const char *red = json_get_str(rc, "redactedContent");
+    if (red && *red) { /* Ergo's encrypted reasoning, preserved verbatim for same-model replay */
+        if (!blk) {
+            if (s->blocks.n >= MAX_STREAM_BLOCKS) return;
+            int ci = push_redacted(s);
+            blk = add_block(s, idx, 4);
+            if (!blk) return;
+            blk->ci = ci;
+        } else if (blk->kind == 2 && blk->sib_ci < 0) {
+            blk->sib_ci = push_redacted(s); /* both forms on one wire index: the encrypted one follows */
+        } else if (blk->kind != 2 && blk->kind != 4) {
+            return;
+        }
+        add_redacted(&blk->red, red);
+        return;
+    }
     if (!blk) {
         if (s->blocks.n >= MAX_STREAM_BLOCKS) return;
-        if (json_is_str(rt) && rt->u.str.len) {
-            aib_thinking_delta(&s->b, rt->u.str.s, rt->u.str.len);
-        } else {
-            /* open an empty thinking block (emits thinking_start, no delta) */
-            aib_start(&s->b);
-            aib_end_block(&s->b);
-            json_t *tb = json_obj();
-            json_set_str(tb, "type", "thinking");
-            json_set_str(tb, "thinking", "");
-            json_push(content_arr(s), tb);
-            s->b.cur_index = (int)json_len(content_arr(s)) - 1;
-            s->b.cur_kind = 2;
-            sb_clear(&s->b.buf);
-            if (s->b.cb) {
-                ai_event_t e = {.type = AI_EV_THINKING_START, .content_index = s->b.cur_index, .partial = s->b.msg};
-                s->b.cb(s->b.ud, &e);
-            }
-        }
-        json_set_str(json_at(content_arr(s), (size_t)s->b.cur_index), "thinkingSignature", "");
+        open_thinking(s, rt);
         blk = add_block(s, idx, 2);
         if (blk && sig && *sig) sb_append(&blk->sig, sig);
+        return;
+    }
+    if (blk->kind == 4) { /* a summary beside encrypted reasoning: its thinking sibling */
+        if (blk->sib_ci < 0) {
+            if (!(json_is_str(rt) && rt->u.str.len) && !(sig && *sig)) return;
+            open_thinking(s, rt);
+            blk->sib_ci = s->b.cur_index;
+        } else if (json_is_str(rt) && rt->u.str.len && s->b.cur_index == blk->sib_ci && !blk->closed) {
+            aib_thinking_delta(&s->b, rt->u.str.s, rt->u.str.len);
+        }
+        if (sig && *sig) sb_append(&blk->sig, sig);
         return;
     }
     if (blk->kind != 2) return;
@@ -1071,15 +1156,17 @@ static void on_block_delta(bedrock_stream_t *s, const json_t *ev) {
 }
 
 static void flush_signature(bedrock_stream_t *s, bedrock_block_t *blk) {
-    if (blk->kind == 2 && blk->ci >= 0 && blk->sig.len)
-        json_set(json_at(content_arr(s), (size_t)blk->ci), "thinkingSignature", json_strn(blk->sig.s, blk->sig.len));
+    int ci = blk->kind == 2 ? blk->ci : blk->kind == 4 ? blk->sib_ci : -1;
+    if (ci >= 0 && blk->sig.len)
+        json_set(json_at(content_arr(s), (size_t)ci), "thinkingSignature", json_strn(blk->sig.s, blk->sig.len));
 }
 
 static void on_block_stop(bedrock_stream_t *s, const json_t *ev) {
     bedrock_block_t *blk = find_block(s, json_get_int(ev, "contentBlockIndex", -1));
     if (!blk || blk->closed) return;
     flush_signature(s, blk);
-    if (is_current(s, blk)) aib_end_block(&s->b);
+    flush_redacted(s, blk);
+    if (is_current(s, blk) || (blk->kind == 4 && blk->sib_ci >= 0 && s->b.cur_index == blk->sib_ci)) aib_end_block(&s->b);
     blk->closed = true;
 }
 
@@ -1188,15 +1275,26 @@ int bedrock_stream_feed(void *ud, const char *data, size_t len) {
     return rc;
 }
 
+/* a partially streamed encrypted payload cannot replay as a complete reasoning block: a failed turn drops them */
+static void drop_redacted(bedrock_stream_t *s) {
+    aib_end_block(&s->b); /* the open block settles first: removing entries shifts indexes */
+    json_t *c = content_arr(s);
+    for (size_t i = json_len(c); i > 0; i--)
+        if (str_eq(json_get_str(json_at(c, i - 1), "type"), "redactedThinking")) json_free(json_arr_remove(c, i - 1));
+}
+
 json_t *bedrock_stream_finish(bedrock_stream_t *s, int rc, const char *err, bool cancelled) {
-    for (size_t i = 0; i < s->blocks.n; i++)
+    for (size_t i = 0; i < s->blocks.n; i++) {
         if (!s->blocks.v[i].closed) flush_signature(s, &s->blocks.v[i]);
+        flush_redacted(s, &s->blocks.v[i]);
+    }
     if (!cancelled && !s->error && rc == 0 && aws_es_finish(&s->dec) != 0)
         set_error(s, xstrdup(s->dec.error ? s->dec.error : "truncated message at end of stream"));
     if (s->input_transformations) {
         aib_set(&s->b, "inputTransformations", s->input_transformations);
         s->input_transformations = NULL;
     }
+    if (cancelled || rc == -2 || s->error || rc != 0 || !s->saw_message_stop) drop_redacted(s);
     if (cancelled || rc == -2) return aib_finish(&s->b, "aborted", err ? err : "Request was aborted");
     if (s->error) return aib_finish(&s->b, "error", s->error);
     if (rc != 0) return aib_finish(&s->b, "error", err ? err : "request failed");

@@ -1306,6 +1306,7 @@ static json_t *bedrock_compat(bool spec_reasoning, const json_t *user, const axe
     json_set_str(c, "promptCacheMode", "none");
     json_set_bool(c, "supportsServerCompaction", false);
     json_set_bool(c, "supportsLongPromptCacheRetention", false);
+    json_set_bool(c, "supportsReasoningSummary", false);
     json_set_int(c, "promptCacheMinimumTokens", 0);
     json_set_int(c, "promptCacheMaximumCheckpoints", 0);
     json_set_bool(c, "supportsForcedToolChoice", true);
