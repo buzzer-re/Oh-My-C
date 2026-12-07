@@ -202,7 +202,6 @@ task.agentAdvisor	wired	src/ui/agentshub.c reads json_get(settings_get("task"), 
 # ---------- new in omp v19.4.1-19.4.8 (base: annotated with the owning stream) ----------
 autolearn.maxTurns	inert	stream d (omp v19.4.8): not wired yet
 usage.refreshInterval	inert	stream a (omp v19.4.8): not wired yet
-eval.envPassthrough.*	inert	omc's Python kernel inherits the whole environment (no provider-key blocklist), so a passthrough list adds nothing
 live.sleepPrevention	oos	realtime voice audio
 mcp.allowedServers	inert	stream f (omp v19.4.8): not wired yet
 mcp.acpServers	inert	stream f (omp v19.4.8): not wired yet

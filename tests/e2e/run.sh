@@ -758,6 +758,11 @@ if command -v python3 >/dev/null; then
     check "eval sync await" "Tool said: 'hi\\n'"  "$B" --model mock/mock-1 -p 'call:eval:{"language":"py","code":"r = await sh(\"echo hi\")\nr"}'
     # a timeout that moves under the 1-3600 s range or tools.maxTimeout leads the result (omp eval.ts timeoutNotice)
     check "eval timeout clamp" $'Tool said: [timeout clamped: 5000s \u2192 3600s]\n\n42'  "$B" --model mock/mock-1 -p 'call:eval:{"language":"py","code":"6*7","timeout":5000}'
+    # a Python kernel sees an allowlisted environment plus eval.envPassthrough names/prefixes; provider keys never
+    # (omp eval/py/runtime.ts filterEnv, 2847f53b50)
+    printf 'eval:\n  envPassthrough:\n    names: [PASS_ME, OPENAI_API_KEY]\n    prefixes: [ATRIUM_]\n' > "$T/agent/config.yml"
+    check "eval env filter" "Tool said: None None y z PI1 True"  env OPENAI_API_KEY=sk-x OTHER_SECRET=s PASS_ME=y ATRIUM_A=z PI_FOO=PI1 "$B" --model mock/mock-1 --no-session -p 'call:eval:{"language":"py","code":"import os; print(os.environ.get(\"OPENAI_API_KEY\"), os.environ.get(\"OTHER_SECRET\"), os.environ.get(\"PASS_ME\"), os.environ.get(\"ATRIUM_A\"), os.environ.get(\"PI_FOO\"), \"PATH\" in os.environ)"}'
+    rm -f "$T/agent/config.yml"
     # sh(): a command run to completion on the eval session's shell; a failure raises ShellError (omp d013a0a269)
     check "eval sh"        "Tool said: 'hi\\n/tmp\\n' 3 'bad\\n'"  "$B" --model mock/mock-1 -p 'call:eval:{"language":"py","code":"x = sh(\"cd /tmp && echo hi; pwd\")\ntry:\n    sh(\"echo bad; exit 3\")\nexcept ShellError as e:\n    print(repr(x), e.exit_code, repr(e.output))"}'
     # the bridge (omp 3967d6bcc6, 6b4d6f3122): a FREEFORM tool takes its raw text (`tool.apply_patch(...)` is edit's

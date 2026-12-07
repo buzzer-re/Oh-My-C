@@ -29,6 +29,8 @@
 #include <time.h>
 #include <unistd.h>
 
+extern char **environ;
+
 #define INTERRUPT_ESCALATION_MS 5000
 #define STARTUP_TIMEOUT_MS 15000
 #define RAW_CAP (1u << 20)
@@ -586,6 +588,68 @@ static char *safe_spawn_cwd(const char *dir) {
     return xstrdup(home_dir());
 }
 
+/* filterEnv (omp eval/py/runtime.ts): a Python kernel sees only a safe allowlist of the environment, plus the names and
+ * prefixes `eval.envPassthrough.*` opts into; provider API keys are never passed. Pushes the names to unset. */
+static bool env_key_eq(const char *a, size_t al, const char *b) {
+#ifdef _WIN32
+    return strlen(b) == al && !strncasecmp(a, b, al);
+#else
+    return strlen(b) == al && !strncmp(a, b, al);
+#endif
+}
+
+static bool env_key_prefix(const char *a, size_t al, const char *p) {
+    size_t pl = strlen(p);
+#ifdef _WIN32
+    return pl <= al && !strncasecmp(a, p, pl);
+#else
+    return pl <= al && !strncmp(a, p, pl);
+#endif
+}
+
+static void kernel_env_unsets(strvec_t *out) {
+    static const char *const allow[] = {
+        "PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "LC_CTYPE", "LC_MESSAGES", "TERM", "TERM_PROGRAM",
+        "TERM_PROGRAM_VERSION", "TMPDIR", "TEMP", "TMP", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME",
+        "XDG_RUNTIME_DIR", "SSH_AUTH_SOCK", "SSH_AGENT_PID", "CONDA_PREFIX", "CONDA_DEFAULT_ENV", "VIRTUAL_ENV", "PROTO_HOME",
+        "PYTHONPATH", "LD_LIBRARY_PATH",
+        /* Windows */
+        "APPDATA", "COMPUTERNAME", "COMSPEC", "HOMEDRIVE", "HOMEPATH", "LOCALAPPDATA", "NUMBER_OF_PROCESSORS", "OS",
+        "PATHEXT", "PROCESSOR_ARCHITECTURE", "PROCESSOR_IDENTIFIER", "PROGRAMDATA", "PROGRAMFILES", "PROGRAMFILES(X86)",
+        "PROGRAMW6432", "SESSIONNAME", "SYSTEMDRIVE", "SYSTEMROOT", "USERDOMAIN", "USERDOMAIN_ROAMINGPROFILE", "USERPROFILE",
+        "USERNAME", "WINDIR", NULL};
+    static const char *const deny[] = {"OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GOOGLE_API_KEY", "GEMINI_API_KEY",
+                                       "OPENROUTER_API_KEY", "PERPLEXITY_API_KEY", "PERPLEXITY_COOKIES", "EXA_API_KEY",
+                                       "AZURE_OPENAI_API_KEY", "MISTRAL_API_KEY", NULL};
+    static const char *const prefixes[] = {"LC_", "XDG_", "PI_", NULL};
+    strvec_t names = {0}, pfx = {0};
+    json_t *x;
+    json_arr_foreach(settings_get("eval.envPassthrough.names"), i, x) {
+        char *t = json_is_str(x) ? str_trim(json_sv(x)) : NULL;
+        if (t && *t) strvec_push(&names, t);
+        free(t);
+    }
+    json_arr_foreach(settings_get("eval.envPassthrough.prefixes"), i, x) {
+        char *t = json_is_str(x) ? str_trim(json_sv(x)) : NULL;
+        if (t && *t) strvec_push(&pfx, t); /* blank prefixes are ignored */
+        free(t);
+    }
+    for (char **e = environ; e && *e; e++) {
+        const char *eq = strchr(*e, '=');
+        size_t kl = eq ? (size_t)(eq - *e) : strlen(*e);
+        if (!kl) continue;
+        bool keep = false, denied = false;
+        for (size_t i = 0; deny[i] && !denied; i++) denied = env_key_eq(*e, kl, deny[i]);
+        for (size_t i = 0; allow[i] && !keep && !denied; i++) keep = env_key_eq(*e, kl, allow[i]);
+        for (size_t i = 0; prefixes[i] && !keep && !denied; i++) keep = env_key_prefix(*e, kl, prefixes[i]);
+        for (size_t i = 0; i < names.n && !keep && !denied; i++) keep = env_key_eq(*e, kl, names.v[i]);
+        for (size_t i = 0; i < pfx.n && !keep && !denied; i++) keep = env_key_prefix(*e, kl, pfx.v[i]);
+        if (!keep) strvec_push_own(out, xstrndup(*e, kl));
+    }
+    strvec_free(&names);
+    strvec_free(&pfx);
+}
+
 static int kernel_start(eval_state_t *st, char **err) {
     if (st->k) return 0;
     if (!st->python) st->python = find_python();
@@ -604,12 +668,20 @@ static int kernel_start(eval_state_t *st, char **err) {
     char *local = env->local_dir ? xasprintf("OMC_EVAL_LOCAL_ROOT=%s", env->local_dir)
                                  : xasprintf("OMC_EVAL_LOCAL_ROOT=%s/.omc-local", env->cwd);
     const char *argv[] = {st->python, "-u", "-c", code, NULL};
-    const char *env_extra[] = {"PYTHONUNBUFFERED=1", "MPLBACKEND=Agg", "PYTHONIOENCODING=utf-8", "PYTHONUTF8=1", local, NULL};
+    strvec_t kenv = {0};
+    kernel_env_unsets(&kenv);
+    static const char *const fixed[] = {"PYTHONUNBUFFERED=1", "MPLBACKEND=Agg", "PYTHONIOENCODING=utf-8", "PYTHONUTF8=1"};
+    for (size_t i = 0; i < ARRAY_LEN(fixed); i++) strvec_push(&kenv, fixed[i]);
+    strvec_push(&kenv, local);
+    vec_push(&kenv, NULL);
+    const char *const *env_extra = (const char *const *)kenv.v;
     kernel_t *k = xcalloc(1, sizeof(*k));
     k->st = st;
     k->child.in_fd = k->child.out_fd = k->child.err_fd = -1;
     char *spawn_cwd = safe_spawn_cwd(env->cwd);
     int rc = child_spawn(argv, spawn_cwd, env_extra, true, &k->child);
+    kenv.n--; /* the NULL terminator */
+    strvec_free(&kenv);
     free(spawn_cwd);
     free(code);
     free(local);
