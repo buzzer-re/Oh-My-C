@@ -658,12 +658,17 @@ typedef struct {
 } job_t;
 
 static void start_hidden(ui_t *u, const char *text, const char *ctype);
+static bool g_closing; /* the session is closing (ix_shutdown) */
 
 static void goal_continue_cb(void *ud) {
     ui_t *u = ud;
     char *c = u->goal_cont;
     u->goal_cont = NULL;
     if (!c) return;
+    if (g_closing) { /* a goal continuation never fires into a closing session (omp 098ff524c3) */
+        free(c);
+        return;
+    }
     char *draft = tui_editor_get_text(u->editor);
     bool busy = u->worker_running || (draft && *draft) || u->picker_kind;
     free(draft);
@@ -2401,7 +2406,6 @@ typedef struct {
 } wt_exit_plan_t;
 static VEC(wt_exit_plan_t) g_wt_plan; /* removed after the terminal is handed back */
 static size_t g_wt_plan_next;
-static bool g_closing;
 static bool g_restart;
 static char *g_restart_resume;
 
@@ -2838,6 +2842,8 @@ static void ix_shutdown(ui_t *u) {
         return;
     }
     g_closing = true;
+    free(u->goal_cont); /* #teardown: cancelGoalContinuation */
+    u->goal_cont = NULL;
     /* #beginClose no longer shows a status: a fast close stays silent (omp fff5380c94) */
     if (str_eq(settings_str("worktree.onExit", "keep"), "keep") || !g_owned_wt.n) {
         tui_stop(u->tui, 0);
