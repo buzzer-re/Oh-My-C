@@ -452,8 +452,29 @@ static json_t *paused_message(const ai_model_t *model, ai_event_cb cb, void *ud)
     return m;
 }
 
+/* loop_guard.c; weak like catalog_provider_disabled_error, for the provider unit tests */
+extern json_t *ai_loop_guard_stream(const ai_model_t *m, const ai_context_t *ctx, const ai_stream_opts_t *o, ai_event_cb cb,
+                                    void *ud,
+                                    json_t *(*dispatch)(const ai_model_t *, const ai_context_t *, const ai_stream_opts_t *,
+                                                        ai_event_cb, void *)) __attribute__((weak));
+
+static json_t *stream_attempt(const ai_model_t *model, const ai_context_t *ctx, const ai_stream_opts_t *opts, ai_event_cb cb,
+                              void *ud);
+
+/* stream()/streamSimple(): one loop guard per request around the whole attempt (loop_guard.h) */
 json_t *ai_stream(const ai_model_t *model, const ai_context_t *ctx, const ai_stream_opts_t *opts, ai_event_cb cb,
                   void *ud) {
+    ai_stream_opts_t def;
+    if (!opts) {
+        ai_stream_opts_init(&def);
+        opts = &def;
+    }
+    return ai_loop_guard_stream ? ai_loop_guard_stream(model, ctx, opts, cb, ud, stream_attempt)
+                                : stream_attempt(model, ctx, opts, cb, ud);
+}
+
+static json_t *stream_attempt(const ai_model_t *model, const ai_context_t *ctx, const ai_stream_opts_t *opts, ai_event_cb cb,
+                              void *ud) {
     ai_stream_opts_t def;
     if (!opts) {
         ai_stream_opts_init(&def);

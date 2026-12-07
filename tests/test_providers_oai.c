@@ -1,5 +1,6 @@
 /* test_providers_oai.c - offline tests for the OpenAI-family providers (request building + stream decoding). */
 #include <time.h>
+#include "coding/turn_recovery.h"
 #include "ai/leaked_thinking.h"
 #include "ai/think_heal.h"
 #include "ai/provider_openai.h"
@@ -599,6 +600,28 @@ static void test_completions_stream_errors(void) {
         }
         if (i == 5) CHECK(json_get_int(json_get(block_of(msg, "toolCall", 0), "arguments"), "a", 0) == 1);
         json_free(msg);
+        evlog_free(&l);
+    }
+    /* omp detectRepetitionStop: a server-declared repetition stop (finish_reason or a stop_reason next to a clean finish,
+     * latched) drops the partial output and fails with the ThinkingLoop flag, which the loop guard continues */
+    static const char *const reps[][2] = {
+        {"data: {\"choices\":[{\"delta\":{\"content\":\"again again\"},\"finish_reason\":\"repetition\"}]}\n\n",
+         "Provider reported a repetition stop: finish_reason=repetition"},
+        {"data: {\"choices\":[{\"delta\":{\"content\":\"again\"},\"finish_reason\":\"stop\",\"stop_reason\":\"repetition_detected\"}]}\n\n"
+         "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+         "Provider reported a repetition stop: finish_reason=stop stop_reason=repetition_detected"},
+    };
+    for (size_t i = 0; i < ARRAY_LEN(reps); i++) {
+        evlog_t l = {0};
+        oaic_stream_t *rs = oaic_stream_new(&t.m, on_ev, &l);
+        int rc = feed_sse(oaic_stream_on_sse, rs, reps[i][0], 4096);
+        json_t *rm = oaic_stream_finish(rs, rc, NULL);
+        CHECK_STR(json_get_str(rm, "stopReason"), "error");
+        CHECK_STR(json_get_str(rm, "errorMessage"), reps[i][1]);
+        CHECK(json_len(json_get(rm, "content")) == 0);
+        CHECK(json_get_int(rm, "errorId", 0) == (AIE_CLASS | AIE_THINKING_LOOP));
+        CHECK(l.counts[AI_EV_ERROR] == 1);
+        json_free(rm);
         evlog_free(&l);
     }
     /* transport failure / abort */

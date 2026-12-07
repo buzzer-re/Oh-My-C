@@ -305,6 +305,18 @@ Points worth knowing per provider:
   way. Cursor Shell deadlines stop at the bash tool's 3600 s ceiling. GitLab Duo agent turns end with a `runMCPTool`
   action (a normal tool call answered on the same socket), and `pause_turn` stops are re-sampled by
   the loop up to 8 times.
+- **Loop guard** (`loop_guard.c`, omp `utils/thinking-loop.ts`): `ai_stream` runs every request under it at the
+  model line's catalog level (`thinking-loop-guard`: off for Claude, semantic for Gemini / DeepSeek / Grok, else exact
+  cycles; `model.loopGuard.enabled` / `checkAssistantContent` / `toolCallReminder` arrive as `ai_stream_opts_t.loop_guard_*`,
+  `PI_NO_THINKING_LOOP_GUARD=1` disables). A looping attempt is aborted where the repetition began and the turn continues
+  in one follow-up request with the same options: the context gains the progress before the loop as the model's reply
+  and the `thinking-loop-continuation` notice. Gemini reasoning that writes 64 planning headers without a tool call is
+  cut on the first attempt with all its reasoning kept and the `thinking-planning-continuation` notice; a provider's own
+  repetition stop (OpenAI-compatible `finish_reason`/`stop_reason` `repetition`, `repetition_detected`: an empty error
+  with the ThinkingLoop flag) continues with nothing carried over. The follow-up streams behind a second `start`, block
+  indexes shifted past the kept reasoning; its message leads with that reasoning, adds both requests' usage and is timed
+  from the first. A follow-up that loops too ends as the empty retryable `Thinking loop detected` error; the session
+  retry re-runs the turn unchanged.
 - **Claude Code 2.1.336 OAuth shape** (`provider_anthropic.c`, omp 40201ec6ad): `claude-cli/2.1.336`; the
   `anthropic-beta` list in Claude Code's order (`claude-code`, `oauth`, interleaved thinking, context management,
   prompt-caching scope, `per-turn-control` for per-message effort, tool changes, `tool-provenance`, thinking-token

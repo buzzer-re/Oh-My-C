@@ -1497,8 +1497,10 @@ check "auto thinking judge" $'2\nlow State:\n<request>say:medium sized change</r
 check "auto thinking level" "medium <system-reminder>"  python3 -I -c "$REQS" "$T/req.jsonl" $n
 n=$(mark); "$B" --model mock/mock-think --thinking auto --no-session -p 'say:please ultrathink' >/dev/null 2>&1 </dev/null
 check "ultrathink max level" "xhigh <system-notice>"  python3 -I -c "$REQS" "$T/req.jsonl" $n
-n=$(mark); "$B" --model mock/mock-1 --no-session -p 'think:abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij |never' >/dev/null 2>&1 </dev/null
-check "thinking loop redirect" 'reason="thinking_loop_detected"'  python3 -I -c "$REQS" "$T/req.jsonl" $n
+# a thinking loop is cut and the turn continues in one follow-up request carrying the continuation notice (omp 773d42adc4)
+n=$(mark); out=$(timeout 60 "$B" --model mock/mock-1 --no-session -p 'think:abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij |never' 2>&1 </dev/null)
+check "thinking loop continuation" 'reason="thinking_loop_detected"'  python3 -I -c "$REQS" "$T/req.jsonl" $n
+[[ "$out" == *"complied with rule"* ]] && echo "   ok  thinking loop continued answer" || { echo "   FAIL thinking loop continued answer: $out"; fail=1; }
 # internal URLs: out:// (on when configured), cfg:// view, conflict:// without a registered block
 printf 'out:\n  enabled: true\n' > "$T/agent/config.yml"
 n=$(mark); "$B" --model mock/mock-1 --no-session -p 'calls:[["write",{"path":"out://","content":"halfway there"}]]' >/dev/null 2>&1 </dev/null

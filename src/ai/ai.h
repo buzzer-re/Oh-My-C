@@ -303,6 +303,9 @@ typedef struct {
     int stateful_responses; /* the statefulResponses option: 0 unset, 1 true, -1 false */
     int prefer_websockets;  /* the preferWebsockets option: 0 unset, 1 true, -1 false */
     volatile sig_atomic_t *caller_cancel; /* set by the stream watchdog, which replaces cancel with its own flag */
+    /* loopGuard (model.loopGuard.*; loop_guard.h): -1 off, 0 unset (on), 1 on */
+    int loop_guard_enabled, loop_guard_check_text, loop_guard_tool_call_reminder;
+    bool loop_guard_exact_only; /* keep exact-cycle protection, skip the semantic heuristics */
 } ai_stream_opts_t;
 
 void ai_stream_opts_init(ai_stream_opts_t *o);

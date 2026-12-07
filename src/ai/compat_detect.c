@@ -1839,7 +1839,7 @@ static void build_model(json_t *model) {
         if (tk) json_set_str(model, "tokenizer", tk);
     }
     if (compat) {
-        /* omp's models do not report this axis and omc's loop guard (coding/thinkloop.c) keys on the model itself */
+        /* omp's models do not report this axis: the loop guard (ai/loop_guard.c) reads it through compat_catalog_policy */
         json_del(compat, "thinkingLoopGuard");
         json_set(model, "compat", compat);
     }

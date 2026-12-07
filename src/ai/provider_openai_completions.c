@@ -8,6 +8,7 @@
 #include "ai/provider_openai.h"
 #include "ai/think_heal.h"
 #include "ai/toolschema.h"
+#include "coding/turn_recovery.h"
 
 #include <ctype.h>
 #include <math.h>
@@ -1253,6 +1254,7 @@ struct oaic_stream {
     int batch[16]; /* unkeyed batch offset -> tcs index (+1) */
     char *stop;
     char *finish_err;
+    char *repetition; /* a server-declared repetition stop (latched): its finish_reason / stop_reason values */
     char *error;
     bool finished, done, saw_usage, has_response_id;
     /* StreamMarkupHealing over the visible content when compat.streamMarkupHealingPattern is set (only its
@@ -1516,12 +1518,18 @@ int oaic_stream_on_sse(void *ud, const char *event, const char *data, size_t len
         apply_usage_cc(s, json_get(choice, "usage"));
     const char *fr = json_get_str(choice, "finish_reason");
     const char *sr = json_get_str(choice, "stop_reason");
-    if (str_ieq(sr, "repetition") || str_ieq(sr, "repetition_detected")) {
-        free(s->stop);
-        s->stop = xstrdup("error");
-        free(s->finish_err);
-        s->finish_err = xasprintf("Provider stopped generation: %s%s%s", fr ? "finish_reason=" : "", fr ? fr : "",
-                                  sr ? " stop_reason=repetition" : "");
+    /* detectRepetitionStop: vLLM and other servers report a generation that degenerated into repetition as
+     * `finish_reason: "repetition"` and/or `stop_reason: "repetition_detected"` (alongside a clean finish, or none).
+     * It completes the response; latched, so a trailing frame without it cannot clear it. */
+    if (!s->repetition && (str_ieq(fr, "repetition") || str_ieq(fr, "repetition_detected") || str_ieq(sr, "repetition") ||
+                           str_ieq(sr, "repetition_detected"))) {
+        sb_t parts = SB_INIT;
+        if (fr && *fr) sb_appendf(&parts, "finish_reason=%s", fr);
+        if (sr && *sr) sb_appendf(&parts, "%sstop_reason=%s", parts.len ? " " : "", sr);
+        s->repetition = parts.len ? sb_detach(&parts) : xstrdup("repetition");
+        sb_free(&parts);
+    }
+    if (s->repetition) {
         s->finished = true;
     } else if (fr && *fr) {
         map_finish(s, fr);
@@ -1611,6 +1619,7 @@ static void free_stream(oaic_stream_t *s) {
     vec_free(&s->tcs);
     free(s->stop);
     free(s->finish_err);
+    free(s->repetition);
     free(s->error);
     if (s->heal) {
         think_heal_free(s->heal);
@@ -1676,6 +1685,7 @@ json_t *oaic_stream_finish(oaic_stream_t *s, int rc, const char *terr) {
     }
     const char *stop = s->stop ? s->stop : "stop";
     const char *err = NULL;
+    char *rep_err = NULL;
     if (rc == -2) {
         stop = "aborted";
         err = terr ? terr : "Request was aborted";
@@ -1688,6 +1698,12 @@ json_t *oaic_stream_finish(oaic_stream_t *s, int rc, const char *terr) {
     } else if (!s->finished && !s->done && aib_block_count(&s->b) > 0) {
         stop = "error";
         err = "OpenAI completions stream closed before a finish_reason was received";
+    } else if (s->repetition) {
+        /* the partial output is dropped, not committed or replayed: degenerate reasoning is replay garbage; the loop guard
+         * continues the turn (ThinkingLoop flag) */
+        stop = "error";
+        err = rep_err = xasprintf("Provider reported a repetition stop: %s", s->repetition);
+        aib_set(&s->b, "errorId", json_int(AIE_CLASS | AIE_THINKING_LOOP));
     } else if (str_eq(stop, "error")) {
         err = s->finish_err ? s->finish_err : "Provider returned an error stop reason";
     } else if (str_eq(stop, "length") && oai_cbool(s->m, NULL, "emptyLengthFinishIsContextError", false) &&
@@ -1696,6 +1712,11 @@ json_t *oaic_stream_finish(oaic_stream_t *s, int rc, const char *terr) {
         err = "Model returned no content: prompt filled the context window; raise Ollama num_ctx or shorten the prompt.";
     }
     json_t *msg = aib_finish(&s->b, stop, err);
+    if (rep_err) {
+        json_set(msg, "content", json_arr());
+        json_set(msg, "errorId", json_take(msg, "errorId")); /* after errorMessage, as omp's finalize writes it */
+        free(rep_err);
+    }
     free_stream(s);
     return msg;
 }
