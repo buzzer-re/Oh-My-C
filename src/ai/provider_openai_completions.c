@@ -1020,7 +1020,10 @@ static void encode_disabled(json_t *p, const char *mode) {
             k = json_obj();
             json_set(p, "chat_template_kwargs", k);
         }
-        json_set_bool(k, str_eq(mode, "qwen-template-false") ? "enable_thinking" : "thinking", false);
+        /* engine chat-template dialect (vLLM/SGLang): DeepSeek templates read `thinking`, Qwen-style ones
+         * `enable_thinking`; templates ignore kwargs they do not declare, so both ride together */
+        if (str_eq(mode, "chat-template-thinking-false")) json_set_bool(k, "thinking", false);
+        json_set_bool(k, "enable_thinking", false);
     } else if (str_eq(mode, "openrouter-enabled-false") || str_eq(mode, "cline-enabled-false")) {
         json_t *r = json_obj();
         json_set_bool(r, "enabled", false);
@@ -1086,7 +1089,8 @@ static void apply_reasoning_cc(json_t *p, const ai_model_t *m, const oai_policy_
         } else if (str_eq(mode, "chat-template-thinking-false")) {
             json_t *k = kwargs(p);
             json_set_bool(k, "thinking", true);
-            if (wire) json_set_str(k, "reasoning_effort", wire);
+            json_set_bool(k, "enable_thinking", true);
+            if (!pol->omit_effort && wire) json_set_str(k, "reasoning_effort", wire);
         } else if (str_eq(mode, "openrouter-enabled-false")) {
             if (wire) {
                 json_t *r = json_obj();
