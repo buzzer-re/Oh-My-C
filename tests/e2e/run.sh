@@ -83,6 +83,11 @@ printf 'tools:\n  approvalMode: always-ask\nbash:\n  allowCompoundCommands: true
 "$B" --model mock/mock-1 --no-session -p 'say:x' >/dev/null 2>&1 </dev/null
 check "bash guide on"  "guide nochain"  python3 -I -c "$BASHDESC" "$T/req.jsonl"
 rm -f "$T/agent/config.yml"
+# a positive tools.maxTimeout caps `timeout: 0` and is named in the schema (omp 1984760ff6, bb2d66db39)
+printf 'tools:\n  maxTimeout: 60\n' > "$T/agent/config.yml"
+check "bash max timeout" $'Tool said: ok\n\n\n[timeout clamped: 0s \u2192 60s]'  "$B" --model mock/mock-1 --no-session -p 'call:bash:{"command":"echo ok","timeout":0}'
+check "bash max schema" "configured tools.maxTimeout: 60s (effective ceiling 60s)"  python3 -I -c 'import json,sys; r=[json.loads(l) for l in open(sys.argv[1])]; print([t["function"]["parameters"]["properties"]["timeout"]["description"] for t in r[-1]["tools"] if t["function"]["name"]=="bash"][0])' "$T/req.jsonl"
+rm -f "$T/agent/config.yml"
 check "bash errexit off" 'Tool said: survived'  "$B" --model mock/mock-1 --no-session -p 'seq:[["bash",{"command":"set -e; echo x"}],["bash",{"command":"false; echo survived"}]]'
 # a stray `\` after `<<EOF &&` is dropped with a notice when the result parses (omp 362e328e68); `| \` whose repair
 # would not parse runs as written
@@ -904,7 +909,7 @@ check "detach on interrupt" $'deliver backgrounded=True\nrestore backgrounded=Tr
 check "async bash"     "[backgrounded as sleep"  bash -c "'$B' --model mock/mock-1 --mode json --wait-async -p 'call:bash:{\"command\":\"sleep 1; echo bgdone\",\"async\":true}' | grep -o '.backgrounded as sleep'"
 grep -q "Background job sleep (sleep 1; echo bgdone) has completed" "$T/req.jsonl" && echo "   ok  async delivered" || { echo "   FAIL async delivered"; fail=1; }
 # the start notice no longer echoes the command; the completion header names it on one line, middle elided past 400 chars
-check "async start plain" "[backgrounded as echo-one, killed at 300s total;" bash -c "'$B' --model mock/mock-1 --mode json -p 'call:bash:{\"command\":\"echo one; echo two\",\"async\":true}' | grep -o '.backgrounded as echo-one, killed at [0-9]*s total;'"
+check "async start plain" "[backgrounded as echo-one, deadline 300s total;" bash -c "'$B' --model mock/mock-1 --mode json -p 'call:bash:{\"command\":\"echo one; echo two\",\"async\":true}' | grep -o '.backgrounded as echo-one, deadline [0-9]*s total;'"
 check "async multi-line"  "async ok" bash -c "'$B' --model mock/mock-1 --wait-async -p 'call:bash:{\"command\":\"echo a\\necho b\",\"async\":true}' >/dev/null; grep -qF 'Background job echo-a (echo a\\\\necho b) has completed' '$T/req.jsonl' && echo async ok"
 long_cmd=": $(printf 'x%.0s' $(seq 500))"
 check "async long cmd"    "async ok" bash -c "'$B' --model mock/mock-1 --wait-async -p 'call:bash:{\"command\":\"$long_cmd\",\"async\":true}' >/dev/null; python3 -I -c 'import sys;d=open(sys.argv[1],encoding=\"utf-8\").read();x=\"x\"*198;sys.exit(0 if \": \"+x+\"\\\\u2026\"+\"x\"*200+\") has completed\" in d or \": \"+x+\"…\"+\"x\"*200+\") has completed\" in d else 1)' '$T/req.jsonl' && echo async ok"

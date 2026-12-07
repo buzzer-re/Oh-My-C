@@ -750,11 +750,12 @@ fail:
     return false;
 }
 
-#define BASH_TIMEOUT_DESC "timeout in seconds; 0 disables the command deadline; nonzero values are clamped to 1-3600"
+#define BASH_TIMEOUT_DESC                                                                                              \
+    "timeout in seconds; 0 disables the command deadline unless tools.maxTimeout caps it; nonzero values are clamped to 1-3600"
 
 /* formatBackgroundNotice: `reason` names why the call left the foreground before its threshold (`incoming message`) */
 char *tool_background_notice(const char *jid, double tsec, const char *reason) {
-    char *deadline = tsec > 0 ? xasprintf("killed at %.0fs total", tsec) : xstrdup("no deadline");
+    char *deadline = tsec > 0 ? xasprintf("deadline %.0fs total", tsec) : xstrdup("no deadline");
     char *r = xasprintf("[backgrounded as %s%s%s%s, %s; result arrives as follow-up; never poll]", jid, reason ? " (" : "",
                         reason ? reason : "", reason ? ")" : "", deadline);
     free(deadline);
@@ -1420,6 +1421,7 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
     double tsec = json_get_num(args, "timeout", 300);
     double req_tsec = json_get(args, "timeout") ? tsec : -1;
     int64_t max_to = settings_int("tools.maxTimeout", 0);
+    if (tsec == 0 && max_to > 0) tsec = (double)max_to; /* a positive tools.maxTimeout caps `0` too (omp #21164) */
     if (tsec > 0 && max_to > 0 && tsec > (double)max_to) tsec = (double)max_to;
     if (tsec > 0 && tsec < 1) tsec = 1;
     if (tsec > 3600) tsec = 3600;
@@ -1767,9 +1769,14 @@ char *bash_tool_description(bool has_eval, bool pty_ok) {
  * service fields with launch */
 json_t *bash_tool_schema(bool pty_ok) {
     bool async_on = settings_bool("async.enabled", true), launch = settings_bool("launch.enabled", true);
+    int64_t max_to = settings_int("tools.maxTimeout", 0);
     sb_t b = SB_INIT;
     sb_append(&b, "{\"type\":\"object\",\"properties\":{\"command\":{\"type\":\"string\"},"
-                  "\"timeout\":{\"type\":\"number\",\"description\":\"" BASH_TIMEOUT_DESC "\"}");
+                  "\"timeout\":{\"type\":\"number\",\"description\":\"" BASH_TIMEOUT_DESC);
+    if (max_to > 0) /* name the configured ceiling so the model asks for a timeout it can get (omp bb2d66db39) */
+        sb_appendf(&b, "; configured tools.maxTimeout: %llds (effective ceiling %llds)", (long long)max_to,
+                   (long long)(max_to > 3600 ? 3600 : max_to));
+    sb_append(&b, "\"}");
     if (launch || pty_ok) sb_append(&b, ",\"pty\":{\"type\":\"boolean\"}");
     if (async_on) sb_append(&b, ",\"async\":{\"type\":\"boolean\"}");
     if (async_on || launch) sb_append(&b, ",\"notify\":{\"type\":\"string\"}");
