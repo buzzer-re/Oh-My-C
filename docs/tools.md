@@ -357,12 +357,23 @@ call to it runs, every session sees.
   - Handshake era: `initialize` with protocol `2025-11-25`, `roots` capability, then `notifications/initialized`; the
     negotiated version rides on HTTP requests as `MCP-Protocol-Version`.
   - Modern (2026-07-28): no session; every request's `_meta` carries `io.modelcontextprotocol/protocolVersion`,
-    `clientCapabilities` (`roots`) and `clientInfo`; HTTP adds `MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name`
+    `clientCapabilities` and `clientInfo`; HTTP adds `MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name`
     (`name` of tools/call and prompts/get, `uri` of resources/read, Base64-wrapped when not plain ASCII) and never
     sends `Mcp-Session-Id`. Capabilities, instructions and serverInfo come from the discover answer. `tools/call`,
-    `prompts/get` and `resources/read` answered `input_required` are retried with `inputResponses` (roots only) and
-    the echoed `requestState`, up to 8 rounds. List changes arrive on one `subscriptions/listen` stream (stdio:
-    notifications tagged with its id; HTTP: the listen POST's SSE response on a thread of its own).
+    `prompts/get` and `resources/read` answered `input_required` are retried with `inputResponses` and the echoed
+    `requestState`, up to 8 rounds. List changes arrive on one `subscriptions/listen` stream (stdio: notifications
+    tagged with its id; HTTP: the listen POST's SSE response on a thread of its own).
+  - A request declares exactly the capabilities of the asks it can answer: `roots` always, and `elicitation.form` for
+    a tool call or an `mcp://` read whose session can show a form (the TUI, `--mode rpc-ui`, an ACP client with form
+    elicitation; never print/JSON mode, tool calls in plain RPC or subagents). An `elicitation/create` ask
+    (`src/mcp/elicit.c`, `src/coding/mcpelicit.c`) is decoded to form mode (unknown keys dropped; URL mode, a required
+    field it does not define or a repeated `oneOf` choice fail the call), drawn as an HTML form through the session's
+    `formDialog` (the message's inline Markdown as emphasis/code, choices as selects labelled by `oneOf` titles or
+    paired `enumNames`), and the submitted data typed back and checked against the schema: a breaking answer reopens
+    the form with the problem and the draft. Answers are `accept` with the content, or `cancel` when the form is closed,
+    times out or the user sends a message; an aborted call fails. omc has no Decline button (a declined ACP form reads
+    as `cancel`), and MCP prompt commands declare no elicitation (they expand on the TUI thread, which cannot block on
+    a form). A `-32021` refusal names the capabilities in its `data.requiredCapabilities`.
   - `roots/list` (and the roots input) answer the project directory as one `file://` root.
   - Not ported: result caching by `ttlMs`/`cacheScope` (each session lists afresh), resource subscriptions through
     `subscriptions/listen` (`resources/subscribe` is a handshake-era request), `Mcp-Param-*` headers from tool

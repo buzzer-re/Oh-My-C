@@ -2645,6 +2645,7 @@ app_t *app_create(const app_opts_t *o, char **err) {
     discovery_copy_skills(&a->prompt_skills, &a->disc);
     if (!o->subagent) a->env->rediscover_skills = autolearn_rediscover_skills; /* a subagent's list is fixed */
     a->ttsr = ttsr_new(&a->disc);
+    app_mcp_elicit_install();
     if (o->mcp) {
         a->mcp = o->mcp;
     } else if (!o->no_mcp && !o->no_tools && settings_bool("mcp.enabled", true)) {

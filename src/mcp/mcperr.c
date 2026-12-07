@@ -210,7 +210,20 @@ void mcp_fail_json_rpc(mcp_fail_t *f, const char *transport, const json_t *error
         cs = json_is_str(code) ? xstrdup(json_sv(code)) : xstrdup("undefined");
     }
     const char *msg = json_get_str(error, "message");
-    char *m = xasprintf("MCP error %s: %s", cs, msg ? msg : "undefined");
+    char *m;
+    if (json_is_num(code) && !strcmp(cs, "-32021")) {
+        /* missingCapabilityMessage: a MissingRequiredClientCapabilityError names the capabilities it requires */
+        const json_t *req = json_get_obj(json_get_obj(error, "data"), "requiredCapabilities");
+        sb_t l = SB_INIT;
+        const char *k;
+        json_t *v;
+        json_obj_foreach((json_t *)req, i, k, v) sb_appendf(&l, "%s\"%s\"", l.len ? ", " : "", k);
+        m = xasprintf("MCP error %s: the server needs the client capability %s, which this request did not declare", cs,
+                      l.len ? l.s : "it did not name");
+        sb_free(&l);
+    } else {
+        m = xasprintf("MCP error %s: %s", cs, msg ? msg : "undefined");
+    }
     mcp_fail_set(f, transport, "protocol", "json_rpc", false, m, json_get(error, "code") ? cs : NULL);
     free(m);
     free(cs);
@@ -314,7 +327,14 @@ static const char *next_step(const mcp_fail_t *f) {
         return !strcmp(f->transport, "stdio") ? "Inspect the MCP subprocess logs, restart the server, then retry."
                                              : "Check the MCP server logs and availability, then retry.";
     if (!strcmp(fl, "malformed_response")) return "Inspect the MCP server logs for an invalid JSON-RPC response.";
-    if (!strcmp(fl, "json_rpc")) return "Address the server-reported MCP error before retrying.";
+    if (!strcmp(fl, "json_rpc")) {
+        if (f->code && !strcmp(f->code, "-32021"))
+            return json_get(json_get_obj(f->rpc_data, "requiredCapabilities"), "elicitation")
+                       ? "The server asks questions, which a tool call can answer only where omp can show it a form: the "
+                         "TUI, --mode rpc-ui, or an ACP client with forms. Retrying here fails the same way."
+                       : "omp does not offer this capability, so retrying fails the same way.";
+        return "Address the server-reported MCP error before retrying.";
+    }
     if (!strcmp(fl, "http_status"))
         return f->retryable ? "Check the MCP server status, then retry." : "Check the MCP endpoint and authentication configuration.";
     if (!strcmp(fl, "closed")) return "Reconnect the MCP server, then retry.";

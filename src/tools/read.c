@@ -1931,7 +1931,8 @@ static int read_mcp(tool_env_t *env, tool_ctx_t *ctx, const char *path, tool_res
     char *text = NULL, *server = NULL, *err = NULL, *mime = NULL;
     unsigned char *bytes = NULL;
     size_t nbytes = 0;
-    if (mcp_read_resource_ex(mcp_default_manager(), uri, &text, &server, &bytes, &nbytes, &mime, &err) != 0) {
+    /* an MCP resource read may ask the user, as a tool call may */
+    if (mcp_read_resource_ex(mcp_default_manager(), uri, &text, &server, &bytes, &nbytes, &mime, ctx, &err) != 0) {
         tool_result_error(out, "%s", err ? err : "MCP resource read failed");
     } else if (bytes) {
         /* bytes take the file pipeline under the URL's identity: images and documents by their content and type,

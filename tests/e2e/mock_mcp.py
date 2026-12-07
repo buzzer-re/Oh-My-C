@@ -13,7 +13,9 @@ config (so a cached catalog can differ from the live one); $MOCK_MCP_EXTRA_SCHEM
 `--modern` speaks MCP 2026-07-28: it answers server/discover (initialize is unknown to it), requires the request _meta,
 asks for roots through an input_required round trip (`echo_text` with text "roots"), and acknowledges a
 subscriptions/listen stream, on which `echo_text` "notify" announces a new tool `late_tool`.
-echo_text "__client__" (legacy) / "client" (modern) answers the clientInfo the client declared.
+echo_text "__client__" (legacy) / "client" (modern) answers the clientInfo the client declared. Modern echo_text
+"elicit" asks the user a form-mode elicitation through an input_required round trip and answers what it got back; a
+request that does not declare form elicitation gets -32021 naming it.
 `--reject-modern` is a handshake-era server that answers server/discover with -32022 listing the revisions it speaks
 (`data.supported`, Datadog-style); `--reject-modern-bare` sends the same error with no list.
 `--strict` enforces the lifecycle like rmcp: a first request other than initialize makes it exit with an error on
@@ -76,6 +78,19 @@ def modern(msg):
         elif text == "roots":
             roots = params["inputResponses"]["r1"]["roots"]
             res = {"content": [{"type": "text", "text": "roots %s state=%s initialized=%s" % (roots[0]["uri"].startswith("file:///"), params.get("requestState"), initialized_seen[0])}]}
+        elif text == "elicit":
+            caps = (params.get("_meta") or {}).get("io.modelcontextprotocol/clientCapabilities") or {}
+            if "elicitation" not in caps:
+                send({"jsonrpc": "2.0", "id": mid, "error": {"code": -32021, "message": "Missing required client capability",
+                                                             "data": {"requiredCapabilities": {"elicitation": {"form": {}}}}}})
+                return True
+            if "inputResponses" not in params:
+                res = {"resultType": "input_required", "inputRequests": {"e1": {"method": "elicitation/create", "params": {
+                    "mode": "form", "message": "Pick **one** colour", "requestedSchema": {"type": "object", "properties": {
+                        "color": {"type": "string", "enum": ["red", "blue"], "enumNames": ["Red", "Blue"]},
+                        "count": {"type": "integer", "title": "Count", "minimum": 1}}, "required": ["color"]}}}}}
+            else:
+                res = {"content": [{"type": "text", "text": "elicited " + json.dumps(params["inputResponses"]["e1"], sort_keys=True)}]}
         elif text == "client":
             res = {"content": [{"type": "text", "text": "client " + json.dumps(client_info[0])}]}
         elif text == "notify":

@@ -38,6 +38,17 @@ typedef struct {
     void *ud;
 } mcp_callbacks_t;
 
+/* elicitHandler (mcp/elicitation.ts): a server's form-mode elicitation put to the user of the tool call `ctx`. `can`
+ * says whether the call's session can show the user a form: its tools/call then declares form elicitation, so a
+ * 2026-07-28 server may ask mid-call (and must not otherwise). `ask` answers one decoded request (elicit.h) with the
+ * owned MCPElicitResult ({action: "accept", content} or {action: "cancel"}), or NULL with *err (owned) when the call
+ * was aborted ("Aborted") or the host failed. Set once at startup; unset, no request declares elicitation. */
+typedef struct {
+    bool (*can)(tool_ctx_t *ctx);
+    json_t *(*ask)(tool_ctx_t *ctx, const char *server, const json_t *request, char **err);
+} mcp_elicit_hooks_t;
+void mcp_set_elicit_hooks(const mcp_elicit_hooks_t *h);
+
 mcp_manager_t *mcp_manager_new(void);
 void mcp_manager_free(mcp_manager_t *m);
 void mcp_set_callbacks(mcp_manager_t *m, const mcp_callbacks_t *cb);
@@ -168,9 +179,10 @@ mcp_manager_t *mcp_default_manager(void);
  * best-matching URI template). Returns 0 with owned *text (text parts joined by "\n---\n") and
  * *server, or -1 with an owned *err listing the available resources. */
 int mcp_read_resource(mcp_manager_t *m, const char *uri, char **text, char **server, char **err);
-/* the same; with `bytes` a lone binary part comes back decoded (*bytes owned, *mime owned, *text NULL) */
+/* the same; with `bytes` a lone binary part comes back decoded (*bytes owned, *mime owned, *text NULL); a read made
+ * for the tool call `ectx` (NULL: none) may put the server's form elicitations to its user (mcp_elicit_hooks_t) */
 int mcp_read_resource_ex(mcp_manager_t *m, const char *uri, char **text, char **server, unsigned char **bytes, size_t *nbytes,
-                         char **mime, char **err);
+                         char **mime, tool_ctx_t *ectx, char **err);
 
 /* prompt-args.ts mapPromptArguments over the tokens typed after a prompt command (owned object) */
 json_t *mcp_map_prompt_arguments(const json_t *declared, const strvec_t *tokens);

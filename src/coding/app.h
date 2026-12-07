@@ -590,5 +590,7 @@ void app_flush_warm_usage(app_t *a);
 void app_compaction_candidates(app_t *a, mr_pool_t *out);
 /* parse "pattern:effort" */
 const ai_model_t *app_resolve_model_pattern(const char *pattern, ai_effort_t *effort_out, bool *has_effort);
+/* MCP form elicitation through the session's form surface (mcpelicit.c); idempotent */
+void app_mcp_elicit_install(void);
 
 #endif
