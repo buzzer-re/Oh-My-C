@@ -636,7 +636,12 @@ void tc_render(const tc_call_t *c, int width, strvec_t *out) {
     }
     if (!strcmp(n, "read")) tc_read(c, width, out);
     else if (!strcmp(n, "write")) tc_write(c, width, out);
-    else if (!strcmp(n, "edit")) tc_edit(c, width, out);
+    else if (!strcmp(n, "edit")) {
+        /* a presenter that throws on wrong-typed args paints the generic card (omp a0db9466f9): edit's maps `edits` */
+        const json_t *ed = json_get(c->args, "edits");
+        if (ed && !json_is_null(ed) && !json_is_arr(ed)) tc_generic(c, width, out);
+        else tc_edit(c, width, out);
+    }
     else if (!strcmp(n, "grep") || !strcmp(n, "glob") || !strcmp(n, "find") || !strcmp(n, "ast_grep")) {
         /* frameless search looks take the standard terminal inset, like prose and the read row (omp d03e362b39,
          * dd7aaca546: tui.tight drops it) */
