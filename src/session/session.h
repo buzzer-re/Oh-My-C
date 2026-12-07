@@ -44,6 +44,15 @@ char *session_title_dup(const session_t *s);      /* owned copy of title, or NUL
 session_t *session_create(const char *cwd, const char *session_dir); /* lazy file creation */
 session_t *session_in_memory(const char *cwd);
 session_t *session_create_file(const char *cwd, const char *file); /* persisted at `file` (lazy, like session_create) */
+/* caller-chosen session ids (--session-id, RPC sessionId) */
+bool session_id_valid(const char *id);                 /* a lowercase UUID */
+void session_set_id(session_t *s, const char *id);     /* before the first write: the file name follows the id */
+/* findSessionFileById: a session file carrying `id` in `dir`, then (global) every project's; owned or NULL */
+char *session_file_by_id(const char *id, const char *dir, bool global);
+/* resolveExplicitSessionId: 1 resume (a saved session in `dir`, resume >= 1, or elsewhere, resume 2), 0 create; -1 with
+ * *err (owned) for a malformed id or one a saved session (outside the allowed scope) or a live process carries.
+ * resume: 0 never, 1 local, 2 global */
+int session_explicit_id(const char *id, const char *dir, int resume, char **err);
 session_t *session_open(const char *path, char **err);
 session_t *session_continue_recent(const char *cwd, const char *session_dir); /* NULL if none */
 void session_free(session_t *s);
@@ -165,6 +174,8 @@ void session_context_free(session_context_t *c);
 
 /* new branch file containing only root..leaf path (leaf NULL: the current leaf; "": an empty session) */
 session_t *session_fork(const session_t *s, const char *leaf_id, const char *session_dir);
+/* the same under a caller-chosen id (--fork with --session-id); NULL new_id: a fresh one */
+session_t *session_fork_id(const session_t *s, const char *leaf_id, const char *session_dir, const char *new_id);
 /* the header's forkBaseline {own, subagents}: the spend the fork's copy already holds (plus `tree_cost`, the subagent
  * tree it carries); the status line's cost counts above it (omp 7ec130f963) */
 void session_set_fork_baseline(session_t *s, double tree_cost);

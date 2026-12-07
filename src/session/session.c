@@ -151,6 +151,67 @@ session_t *session_create_file(const char *cwd, const char *file) {
     return s;
 }
 
+/* SESSION_ID_RE: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/ */
+bool session_id_valid(const char *id) {
+    if (!id || strlen(id) != 36) return false;
+    for (int i = 0; i < 36; i++) {
+        bool dash = i == 8 || i == 13 || i == 18 || i == 23;
+        if (dash ? id[i] != '-' : !((id[i] >= '0' && id[i] <= '9') || (id[i] >= 'a' && id[i] <= 'f'))) return false;
+    }
+    return true;
+}
+
+void session_set_id(session_t *s, const char *id) {
+    json_set_str(s->header, "id", id);
+    if (s->persist && s->file && !s->on_disk && s->dir) {
+        char *fts = file_safe_ts(json_get_str(s->header, "timestamp"));
+        free(s->file);
+        s->file = xasprintf("%s/%s_%s.jsonl", s->dir, fts, id);
+        free(fts);
+    }
+}
+
+/* a `*_<id>.jsonl` file in `dir` (owned path) or NULL */
+static char *session_file_in_dir(const char *dir, const char *id) {
+    dirlist_t dl;
+    if (!dir || fs_list_dir(dir, &dl) != 0) return NULL;
+    char *suffix = xasprintf("_%s.jsonl", id), *found = NULL;
+    for (size_t i = 0; i < dl.n && !found; i++)
+        if (!dl.v[i].is_dir && str_ends(dl.v[i].name, suffix)) found = path_join(dir, dl.v[i].name);
+    free(suffix);
+    dirlist_free(&dl);
+    return found;
+}
+
+char *session_file_by_id(const char *id, const char *dir, bool global) {
+    char *f = session_file_in_dir(dir, id);
+    if (f || !global) return f;
+    session_list_t l;
+    session_list_all(&l);
+    for (size_t i = 0; i < l.n && !f; i++)
+        if (str_eq(l.v[i].id, id)) f = xstrdup(l.v[i].path);
+    session_list_free(&l);
+    return f;
+}
+
+int session_explicit_id(const char *id, const char *dir, int resume, char **err) {
+    if (!session_id_valid(id)) {
+        char *q = json_quote(id);
+        *err = xasprintf("Session id %s is not a lowercase UUID.", q);
+        free(q);
+        return -1;
+    }
+    char *local = session_file_in_dir(dir, id), *any = local ? NULL : session_file_by_id(id, NULL, true);
+    int r;
+    if (local) r = resume != 0 ? 1 : -1;
+    else if (any) r = resume == 2 ? 1 : -1;
+    else r = session_lease_held(id) ? -1 : 0;
+    free(local);
+    free(any);
+    if (r < 0) *err = xasprintf("Session id %s is already in use.", id);
+    return r;
+}
+
 void session_free(session_t *s) {
     if (!s) return;
     if (s->lease_fd > 0) close(s->lease_fd - 1); /* releases the lease */
@@ -1366,8 +1427,13 @@ void session_context_free(session_context_t *c) {
 }
 
 session_t *session_fork(const session_t *s, const char *leaf_id, const char *session_dir) {
+    return session_fork_id(s, leaf_id, session_dir, NULL);
+}
+
+session_t *session_fork_id(const session_t *s, const char *leaf_id, const char *session_dir, const char *new_id) {
     session_lock(s);
     session_t *n = session_create(session_cwd(s), session_dir ? session_dir : s->dir);
+    if (new_id) session_set_id(n, new_id);
     if (s->title) { /* the fork keeps the session name (createBranchedSession / fork) */
         n->title = xstrdup(s->title);
         n->title_source = xstrdup(s->title_source ? s->title_source : "auto");

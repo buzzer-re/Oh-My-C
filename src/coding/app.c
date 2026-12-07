@@ -2697,6 +2697,7 @@ app_t *app_create(const app_opts_t *o, char **err) {
         a->session = session_create_file(a->cwd, o->session_file);
     } else if (o->no_session) {
         a->session = session_in_memory(a->cwd);
+        if (o->session_id) session_set_id(a->session, o->session_id);
     } else if (o->resume) {
         char *path = session_resolve(o->resume, a->cwd);
         if (!path) {
@@ -2722,13 +2723,14 @@ app_t *app_create(const app_opts_t *o, char **err) {
             app_free(a);
             return NULL;
         }
-        a->session = session_fork(src, NULL, o->session_dir);
+        a->session = session_fork_id(src, NULL, o->session_dir, o->session_id);
         session_free(src);
     } else if (o->continue_recent) {
         a->session = session_continue_recent(a->cwd, o->session_dir);
         if (!a->session) a->session = session_create(a->cwd, o->session_dir);
     } else {
         a->session = session_create(a->cwd, o->session_dir);
+        if (o->session_id) session_set_id(a->session, o->session_id);
     }
     if (!a->model) {
         session_context_t sc;
@@ -4706,9 +4708,13 @@ static void app_release_eval(app_t *a) {
         if (!strcmp(a->agent->all_tools.v[i]->name, "eval")) eval_release_session(a->agent->all_tools.v[i]);
 }
 
-int app_new_session(app_t *a) {
+int app_new_session(app_t *a) { return app_new_session_in(a, NULL, NULL); }
+
+int app_new_session_in(app_t *a, const char *session_dir, const char *new_id) {
     app_plan_clear_transient(a); /* the reconciler on a session switch: a fresh session has no plan mode */
-    session_t *ns = a->opts.no_session ? session_in_memory(a->cwd) : session_create(a->cwd, a->opts.session_dir);
+    session_t *ns = a->opts.no_session ? session_in_memory(a->cwd)
+                                       : session_create(a->cwd, session_dir ? session_dir : a->opts.session_dir);
+    if (new_id) session_set_id(ns, new_id);
     session_free(a->session);
     a->session = ns;
     app_bind_artifacts(a, NULL);

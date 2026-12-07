@@ -22,6 +22,7 @@ typedef struct {
                                  * neither --thinking nor the --model selector names one; seeds the session's thinking,
                                  * never the --model default role */
     const char *session_dir;
+    const char *session_id;     /* --session-id: a new, forked or in-memory session starts under this lowercase UUID */
     const char *resume;         /* --resume <id|path> */
     const char *fork;           /* --fork <id|path> */
     bool continue_recent;       /* -c */
@@ -378,6 +379,9 @@ json_t *app_compaction_result(app_t *a);
 /* manual /compact with a mode (NULL, "soft", "remote", "snapcompact": compact-modes.ts) */
 int app_compact_mode(app_t *a, const char *mode, const char *instructions, char **err);
 int app_new_session(app_t *a);
+/* newSession({sessionDir, sessionId}): a fresh session in `session_dir` (NULL: the configured one) under `session_id`
+ * (NULL: a new id) */
+int app_new_session_in(app_t *a, const char *session_dir, const char *session_id);
 /* user `!cmd` / RPC bash: run, record a bashExecution message (session + context unless exclude); owned message
  * (plus BashResult counters) or NULL when the shell could not start */
 json_t *app_user_bash(app_t *a, const char *cmd, bool exclude);

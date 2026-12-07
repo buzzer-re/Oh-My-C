@@ -620,7 +620,7 @@ void launch_remember_argv(int argc, char **argv) {
 strvec_t launch_restart_argv(const char *resume_source) {
     /* ONE_SHOT_LAUNCH_FLAGS: the relaunch supplies its own session source */
     static const char *const ONE_SHOT[] = {"--resume", "-r", "--restore", "--session", "--continue", "-c", "--fork",
-                                           "--from-claude", "--from-codex", "--goal", NULL};
+                                           "--from-claude", "--from-codex", "--goal", "--session-id", NULL};
     strvec_t kept = {0};
     for (int i = 1; i < g_proc_argc; i++) {
         const char *arg = g_proc_argv[i];

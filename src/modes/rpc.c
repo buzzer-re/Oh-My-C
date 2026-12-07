@@ -3248,14 +3248,65 @@ static void session_change(rpc_t *r, const json_t *cmd, const char *id, const ch
         respond(r, id, type, false, NULL, "open_session requires session persistence (omit --no-session)");
         return;
     }
-    /* the side question of the old session must not outlive it */
-    if (btw_close(r, &err) != 0) {
+    /* validation first (resolveRpcSessionPath / assertSessionIdAvailable / findRpcOpenSessionTarget): a refused change
+     * must not cancel the running side question or the run */
+    char *switch_path = NULL, *open_resume = NULL, *open_dir = NULL;
+    const char *new_id = NULL;
+    bool open_already = false;
+    if (!strcmp(type, "switch_session")) {
+        const char *path = json_get_str(cmd, "sessionPath"), *sid = json_get_str(cmd, "sessionId");
+        if (path && sid) err = xstrdup("Give sessionPath or sessionId, not both");
+        else if (path) switch_path = xstrdup(path);
+        else if (!sid) err = xstrdup("sessionPath or sessionId is required");
+        else if (!(switch_path = session_resolve(sid, a->cwd))) { /* as `--resume <id>` resolves it */
+            char *q = json_quote(sid);
+            err = xasprintf("Session %s not found", q);
+            free(q);
+        }
+    } else if (!strcmp(type, "new_session") && json_get_str(cmd, "sessionId")) {
+        new_id = json_get_str(cmd, "sessionId");
+        session_explicit_id(new_id, a->opts.no_session ? NULL : a->session->dir, 0, &err);
+    } else if (!strcmp(type, "open_session")) {
+        const char *dir = json_get_str(cmd, "sessionDir"), *sid = json_get_str(cmd, "sessionId");
+        open_dir = dir ? path_abs(dir, a->cwd) : NULL;
+        if (!sid) {
+            if (!open_dir) err = xstrdup("sessionDir or sessionId is required");
+            else {
+                session_list_t list = {0};
+                session_list(open_dir, &list);
+                for (size_t i = 0; i < list.n && !open_resume; i++)
+                    if (list.v[i].message_count > 0) open_resume = xstrdup(list.v[i].path);
+                session_list_free(&list);
+                char *cur_dir = path_dirname(a->session->file);
+                open_already = open_resume ? str_eq(open_resume, a->session->file)
+                                           : str_eq(cur_dir, open_dir) && json_len(a->agent->messages) == 0;
+                free(cur_dir);
+            }
+        } else if (!session_id_valid(sid)) {
+            char *q = json_quote(sid);
+            err = xasprintf("Session id %s is not a lowercase UUID.", q);
+            free(q);
+        } else if ((open_resume = session_file_by_id(sid, open_dir ? open_dir : a->session->dir, !open_dir))) {
+            open_already = str_eq(open_resume, a->session->file);
+        } else if (str_eq(session_id(a->session), sid)) {
+            open_already = true; /* a session started under this id has no file to find until its first write */
+        } else if (session_explicit_id(sid, open_dir ? open_dir : a->session->dir, 0, &err) == 0) {
+            new_id = sid;
+        }
+    }
+    if (err) {
         respond(r, id, type, false, NULL, err);
-        free(err);
+        free(err), free(switch_path), free(open_resume), free(open_dir);
         return;
     }
-    /* new/switch detach a live run: stop it first */
-    if (busy && strcmp(type, "branch") && strcmp(type, "fork")) {
+    /* the side question of the old session must not outlive it */
+    if (!open_already && btw_close(r, &err) != 0) {
+        respond(r, id, type, false, NULL, err);
+        free(err), free(switch_path), free(open_resume), free(open_dir);
+        return;
+    }
+    /* new/switch detach a live run: stop it first (reopening the open session changes nothing) */
+    if (busy && strcmp(type, "branch") && strcmp(type, "fork") && !open_already) {
         app_abort(a);
         for (int k = 0; k < 600; k++) {
             pthread_mutex_lock(&r->mu);
@@ -3268,11 +3319,10 @@ static void session_change(rpc_t *r, const json_t *cmd, const char *id, const ch
     int rc = 0;
     json_t *d = json_obj();
     if (!strcmp(type, "new_session")) {
-        rc = app_new_session(a);
+        rc = app_new_session_in(a, NULL, new_id);
         json_set_bool(d, "cancelled", rc != 0);
     } else if (!strcmp(type, "switch_session")) {
-        const char *path = json_get_str(cmd, "sessionPath");
-        rc = path ? app_switch_session(a, path, &err) : (err = xstrdup("sessionPath must be a string"), -1);
+        rc = app_switch_session(a, switch_path, &err);
         if (rc == 0 && model && model != a->model) app_use_model(a, model);
         json_set_bool(d, "cancelled", false);
     } else if (!strcmp(type, "branch")) {
@@ -3286,39 +3336,25 @@ static void session_change(rpc_t *r, const json_t *cmd, const char *id, const ch
         if (eid) rc = app_fork_from(a, eid, &err);
         else rc = app_fork_from(a, a->session->leaf_id, &err);
         json_set_bool(d, "cancelled", false);
-    } else { /* open_session: continue the newest non-empty session in sessionDir, or start one there */
-        const char *dir = json_get_str(cmd, "sessionDir");
-        char *abs = path_abs(dir ? dir : ".", a->cwd);
-        session_list_t list = {0};
-        session_list(abs, &list);
-        const char *latest = NULL;
-        for (size_t i = 0; i < list.n && !latest; i++)
-            if (list.v[i].message_count > 0) latest = list.v[i].path;
-        char *cur_dir = path_dirname(a->session->file);
-        bool already = latest ? str_eq(latest, a->session->file) : str_eq(cur_dir, abs) && json_len(a->agent->messages) == 0;
-        free(cur_dir);
-        bool resumed = false;
-        if (!already) {
-            if (latest) {
-                rc = app_switch_session(a, latest, &err);
-                resumed = rc == 0;
+    } else { /* open_session (findRpcOpenSessionTarget / openRpcSession) */
+        if (!open_already) {
+            if (open_resume) {
+                rc = app_switch_session(a, open_resume, &err);
             } else {
-                free(r->open_dir);
-                r->open_dir = xstrdup(abs);
-                const char *saved = a->opts.session_dir;
-                a->opts.session_dir = r->open_dir;
-                rc = app_new_session(a);
-                a->opts.session_dir = saved;
+                if (open_dir) {
+                    free(r->open_dir);
+                    r->open_dir = xstrdup(open_dir);
+                }
+                rc = app_new_session_in(a, open_dir ? r->open_dir : NULL, new_id);
             }
-        } else resumed = latest != NULL;
+        }
         if (rc == 0 && model && model != a->model) app_use_model(a, model);
-        session_list_free(&list);
-        free(abs);
         json_set_bool(d, "cancelled", false);
-        json_set_bool(d, "resumed", rc == 0 && resumed);
+        json_set_bool(d, "resumed", rc == 0 && open_resume != NULL);
         json_set_str(d, "sessionId", session_id(a->session));
         if (a->session->file) json_set_str(d, "sessionFile", a->session->file);
     }
+    free(switch_path), free(open_resume), free(open_dir);
     if (rc != 0) {
         json_free(d);
         respond(r, id, type, false, NULL, err ? err : "session change failed");
