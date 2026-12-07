@@ -42,6 +42,8 @@ typedef struct {
     bool no_skills;
     bool has_skills;
     strvec_t skills;
+    bool has_only_mcp; /* --only-mcp: ephemeral mcp.allowedServers */
+    strvec_t only_mcp;
     bool no_rules, no_context_files, no_title;
     /* motion flags: ephemeral setting overrides, outrank PI_SPINNER_INTERVAL / PI_MAX_FPS / PI_MOTION */
     int spinner_interval, max_fps;

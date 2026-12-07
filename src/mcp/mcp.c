@@ -182,7 +182,60 @@ static void add_servers_ex(json_t *out, json_t *disabled, json_t *forced, const 
     json_free(j);
 }
 
-json_t *mcp_discover_config(const char *cwd) {
+/* process.platform (mcp.h) */
+const char *mcp_node_platform(void) {
+#if defined(_WIN32)
+    return "win32";
+#elif defined(__APPLE__)
+    return "darwin";
+#elif defined(__ANDROID__)
+    return "android";
+#elif defined(__CYGWIN__)
+    return "cygwin";
+#elif defined(__linux__)
+    return "linux";
+#elif defined(__FreeBSD__)
+    return "freebsd";
+#elif defined(__OpenBSD__)
+    return "openbsd";
+#elif defined(__NetBSD__)
+    return "netbsd";
+#elif defined(__sun)
+    return "sunos";
+#elif defined(_AIX)
+    return "aix";
+#elif defined(__HAIKU__)
+    return "haiku";
+#else
+    return "linux";
+#endif
+}
+
+/* parseMcpPlatforms: an array of known process.platform values, else NULL (a typo such as "windows" must not hide the
+ * server everywhere, so the list is ignored and the server runs everywhere) */
+static json_t *mcp_platforms(json_t *v) {
+    static const char *const KNOWN[] = {"aix",     "android", "cygwin",  "darwin", "freebsd", "haiku",
+                                        "linux",   "netbsd",  "openbsd", "sunos",  "win32"};
+    if (!json_is_arr(v)) return NULL;
+    const json_t *x;
+    json_arr_foreach(v, i, x) {
+        bool ok = false;
+        for (size_t k = 0; json_is_str(x) && k < ARRAY_LEN(KNOWN); k++) ok = ok || !strcmp(json_sv(x), KNOWN[k]);
+        if (!ok) return NULL;
+    }
+    return v;
+}
+
+static bool listed_in(const json_t *arr, const char *name) {
+    const json_t *x;
+    json_arr_foreach(arr, i, x) if (json_is_str(x) && !strcmp(json_sv(x), name)) return true;
+    return false;
+}
+
+json_t *mcp_discover_config(const char *cwd) { return mcp_discover_config_ex(cwd, NULL, NULL); }
+
+json_t *mcp_discover_config_ex(const char *cwd, const json_t *allowed, json_t **drops) {
+    if (drops) *drops = json_obj();
     json_t *out = json_obj();
     json_t *disabled = json_arr(), *forced = json_arr();
     bool project = settings_bool("mcp.enableProjectConfig", true);
@@ -205,15 +258,43 @@ json_t *mcp_discover_config(const char *cwd) {
     free(up2);
     /* omp 55237d7e69: Claude Code's and Cursor's user-level MCP configs (~/.claude.json, ~/.cursor) are not read */
     json_t *x;
+    /* the session allow-list (mcp.allowedServers, --only-mcp): every other name is not part of this session at all */
+    if (!allowed) allowed = settings_get("mcp.allowedServers");
+    if (json_len(allowed))
+        for (size_t i = json_len(out); i > 0; i--)
+            if (!listed_in(allowed, out->u.obj.keys[i - 1])) json_del(out, out->u.obj.keys[i - 1]);
     json_arr_foreach(disabled, i, x) json_del(out, json_sv(x));
     json_t *sd = settings_get("mcp.disabledServers");
     json_arr_foreach(sd, i, x) if (json_is_str(x)) json_del(out, json_sv(x));
-    /* drop explicitly disabled (isMcpServerEnabled: the allowlist overrides only an entry's `enabled: false`) */
-    for (size_t i = json_len(out); i > 0; i--) {
-        json_t *c = out->u.obj.vals[i - 1];
-        bool listed = false;
-        json_arr_foreach(forced, q, x) listed = listed || str_eq(json_sv(x), out->u.obj.keys[i - 1]);
-        if (!listed && json_is_bool(json_get(c, "enabled")) && !json_get_bool(c, "enabled", true)) json_del(out, out->u.obj.keys[i - 1]);
+    /* drop explicitly disabled (isMcpServerEnabled: the allowlist overrides only an entry's `enabled: false`); a
+     * `platforms` list (OMP-specific: native and mcp.json files) that omits this OS suppresses the same way, and only
+     * an enable by name (the user enabledServers list) outranks it: the entry's own `enabled: true` describes the
+     * platforms it lists */
+    for (size_t i = 0; i < json_len(out);) {
+        json_t *c = out->u.obj.vals[i];
+        const char *name = out->u.obj.keys[i];
+        bool listed = listed_in(forced, name);
+        if (!listed && json_is_bool(json_get(c, "enabled")) && !json_get_bool(c, "enabled", true)) {
+            json_del(out, name);
+            continue;
+        }
+        json_t *pl = str_eq(json_get_str(c, "_provider"), "Claude Code") ? NULL : mcp_platforms(json_get(c, "platforms"));
+        if (listed || !pl || listed_in(pl, mcp_node_platform())) {
+            i++;
+            continue;
+        }
+        if (drops) {
+            sb_t r = SB_INIT;
+            json_t *p;
+            json_arr_foreach(pl, k, p) sb_appendf(&r, "%s%s", k ? ", " : "", json_sv(p));
+            json_t *d = json_obj();
+            json_set_str(d, "kind", "platform");
+            json_set(d, "reason", json_str_own(xasprintf("configured for %s, not %s", r.len ? r.s : "no platform", mcp_node_platform())));
+            json_set_str(d, "source", json_get_str(c, "_source"));
+            json_set(*drops, name, d);
+            sb_free(&r);
+        }
+        json_del(out, name);
     }
     json_free(disabled);
     json_free(forced);

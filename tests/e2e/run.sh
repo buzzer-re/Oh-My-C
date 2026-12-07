@@ -661,6 +661,18 @@ check "mcp structured"   $'x\n```json\n{\n  "k": 1,\n  "s": "v"\n}\n```'  python
 check "mcp error result" $'Error: bad\n\n[Resource: mem://r]\nrt'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
 "$B" --model mock/mock-1 -p 'call:mcp__mockmcp_echo_text:{"text":"struct:link"}' >/dev/null 2>&1 </dev/null
 check "mcp resource link" $'[Resource: file:///r.csv (text/csv)]\nReport\nMonthly totals\n\n[Resource: file:///n.txt]\nn.txt'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
+# `platforms` (omp 2847f53b50): a server for other operating systems does not start unless the user enabledServers
+# list names it; a list naming an unknown platform is ignored; --only-mcp / mcp.allowedServers scope a session
+mkdir -p "$T/mcpplat" && cp "$T/agent/models.yml" "$T/mcpplat/"
+printf '{"mcpServers":{"mockmcp":{"command":"python3","args":["-I","%s"],"platforms":["aix"]}}}' "$ROOT/tests/e2e/mock_mcp.py" > "$T/mcpplat/mcp.json"
+check "mcp other platform" 'Tool mcp__mockmcp_echo_text not found'  env OMC_CODING_AGENT_DIR="$T/mcpplat" "$B" --model mock/mock-1 --no-session -p 'call:mcp__mockmcp_echo_text:{"text":"plat"}'
+printf '{"mcpServers":{"mockmcp":{"command":"python3","args":["-I","%s"],"platforms":["aix"]}},"enabledServers":["mockmcp"]}' "$ROOT/tests/e2e/mock_mcp.py" > "$T/mcpplat/mcp.json"
+check "mcp platform forced" 'Tool said: mcp echo: plat'  env OMC_CODING_AGENT_DIR="$T/mcpplat" "$B" --model mock/mock-1 --no-session -p 'call:mcp__mockmcp_echo_text:{"text":"plat"}'
+printf '{"mcpServers":{"mockmcp":{"command":"python3","args":["-I","%s"],"platforms":["windows"]}}}' "$ROOT/tests/e2e/mock_mcp.py" > "$T/mcpplat/mcp.json"
+check "mcp platform typo" 'Tool said: mcp echo: plat'  env OMC_CODING_AGENT_DIR="$T/mcpplat" "$B" --model mock/mock-1 --no-session -p 'call:mcp__mockmcp_echo_text:{"text":"plat"}'
+check "mcp only-mcp other" 'Tool mcp__mockmcp_echo_text not found'  "$B" --model mock/mock-1 --no-session --only-mcp other -p 'call:mcp__mockmcp_echo_text:{"text":"only"}'
+check "mcp only-mcp named" 'Tool said: mcp echo: only'  "$B" --model mock/mock-1 --no-session --only-mcp ' other, mockmcp' -p 'call:mcp__mockmcp_echo_text:{"text":"only"}'
+check "mcp only-mcp help" '--only-mcp=<value>                Comma-separated MCP server names; load only these, skipping every other discovered server'  "$B" --help
 # a stdio server that exits before answering is reported with its exit status (omp b45330e867)
 mkdir -p "$T/mcpexit" && cp "$T/agent/models.yml" "$T/mcpexit/"
 printf '{"mcpServers":{"bad":{"command":"sh","args":["-c","read x; exit 3"]}}}' > "$T/mcpexit/mcp.json"

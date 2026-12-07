@@ -314,11 +314,17 @@ static int set_server_enabled(const char *cwd, const char *source, const char *n
     const char *cand[3] = {source, pp, up};
     bool updated = false;
     int rc = 0;
-    for (int i = 0; i < 3 && !updated && rc == 0; i++) {
+    bool stop = false;
+    for (int i = 0; i < 3 && !updated && !stop && rc == 0; i++) {
         if (!cand[i] || (i == 1 && str_eq(cand[i], source)) || (i == 2 && (str_eq(cand[i], source) || str_eq(cand[i], pp)))) continue;
         json_t *cfg = mcp_config_read(cand[i], NULL);
         json_t *hit = json_get_obj(json_get_obj(cfg, "mcpServers"), name);
-        if (hit) {
+        json_t *pl = json_get_arr(hit, "platforms"), *x;
+        bool here = false;
+        json_arr_foreach(pl, k, x) here = here || str_eq(json_sv(x), mcp_node_platform());
+        if (hit && on && pl && !here) {
+            stop = true; /* the entry's `enabled: true` does not outrank its `platforms`; the user allowlist below does */
+        } else if (hit) {
             json_t *c = json_clone(hit);
             json_set_bool(c, "enabled", on);
             rc = mcp_config_update(cand[i], name, c, err);

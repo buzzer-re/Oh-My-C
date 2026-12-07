@@ -1205,7 +1205,10 @@ static void *list_worker(void *p) {
         }
         json_free(names);
     }
-    if (!json_len(us) && !json_len(ps) && !json_len(discovered) && !json_len(disabled)) {
+    /* servers discovery left unconnected (getBuiltinDrops): `platforms` omitting this OS */
+    json_t *drops = NULL;
+    if (j->m) json_free(mcp_discover_config_ex(j->cwd, NULL, &drops));
+    if (!json_len(us) && !json_len(ps) && !json_len(discovered) && !json_len(disabled) && !json_len(drops)) {
         char *mu = S(TUI_TC_MUTED, "No MCP servers configured."), *a = accent("/mcp add");
         char *t = xasprintf("%s\n\nUse %s to add a server.", mu, a);
         post(u, P_REPORT, "MCP Servers", t);
@@ -1251,11 +1254,27 @@ static void *list_worker(void *p) {
             free(an), free(w);
         }
         if (any) sb_putc(&b, '\n');
+        if (json_len(drops)) {
+            char *a = accent("Other platforms"), *mu = S(TUI_TC_MUTED, " (/mcp enable <name> connects one anyway):");
+            sb_appendf(&b, "%s%s\n", a, mu);
+            free(a), free(mu);
+            const char *dn;
+            json_t *d;
+            json_obj_foreach(drops, i, dn, d) {
+                char *sp = tc_shorten_path(json_get_str(d, "source") ? json_get_str(d, "source") : "");
+                char *raw = xasprintf("%s (%s)", json_get_str(d, "reason"), sp), *dim = S(TUI_TC_DIM, raw);
+                char *an = accent(dn), *w = S(TUI_TC_WARNING, " ◌ skipped:");
+                sb_appendf(&b, "  %s%s %s\n", an, w, dim);
+                free(sp), free(raw), free(dim), free(an), free(w);
+            }
+            sb_putc(&b, '\n');
+        }
         post(u, P_REPORT, "Configured MCP Servers", sb_cstr(&b));
         sb_free(&b);
     }
     json_free(disabled);
     json_free(discovered);
+    json_free(drops);
 out:
     json_free(uc);
     json_free(pc);
@@ -1480,15 +1499,21 @@ static void *enable_worker(void *p) {
     const char *scope;
     json_t *cfg = NULL;
     bool disc;
-    if (mcp_find_server(j->name, j->cwd, j->m, project_enabled(), &path, &scope, &cfg, &disc) != 0) {
+    /* a server whose `platforms` omit this OS counts as disabled; the entry's own `enabled: true` does not outrank its
+     * `platforms`, only the user allowlist does */
+    json_t *drops = NULL;
+    if (j->m) json_free(mcp_discover_config_ex(j->cwd, NULL, &drops));
+    const json_t *dropped = json_get(drops, j->name);
+    bool found = mcp_find_server(j->name, j->cwd, j->m, project_enabled(), &path, &scope, &cfg, &disc) == 0;
+    if (!found || (on && dropped)) {
         /* a discovered server from a third-party config: the user denylist */
         char *up = mcp_config_path("user", j->cwd);
         json_t *dl = mcp_config_disabled(up), *x;
-        bool cur = false;
+        bool cur = dropped != NULL;
         json_arr_foreach(dl, i, x) cur = cur || str_eq(json_sv(x), j->name);
         json_free(dl);
         json_t *mc = j->m ? mcp_server_config(j->m, j->name) : NULL;
-        bool is_disc = mc && json_get_str(mc, "_source");
+        bool is_disc = (mc && json_get_str(mc, "_source")) || dropped;
         json_free(mc);
         if (!is_disc && !cur) {
             char *m = xasprintf("Server \"%s\" not found.", j->name);
@@ -1499,7 +1524,8 @@ static void *enable_worker(void *p) {
             char *t = xasprintf("\n%s\n", s);
             MSG(u, t);
             free(raw), free(s), free(t);
-        } else if (mcp_config_set_disabled(up, j->name, !on, &err) != 0) {
+        } else if (mcp_config_set_disabled(up, j->name, !on, &err) != 0 ||
+                   (dropped && mcp_config_set_force_enabled(up, j->name, true, &err) != 0)) {
             char *m = xasprintf("Failed to %s server: %s", on ? "enable" : "disable", err);
             ERR(u, m);
             free(m);
@@ -1521,8 +1547,25 @@ static void *enable_worker(void *p) {
         free(up);
         goto out;
     }
+    /* an earlier `/mcp enable` past `platforms` left an allowlist entry that outranks `enabled: false`: drop it first so
+     * the disable sticks */
+    bool forced = false;
+    if (!on) {
+        char *up = mcp_config_path("user", j->cwd);
+        json_t *fl = mcp_config_force_enabled(up), *x;
+        json_arr_foreach(fl, i, x) forced = forced || str_eq(json_sv(x), j->name);
+        json_free(fl);
+        if (forced && mcp_config_set_force_enabled(up, j->name, false, &err) != 0) {
+            char *m = xasprintf("Failed to disable server: %s", err);
+            ERR(u, m);
+            free(m);
+            free(up);
+            goto out;
+        }
+        free(up);
+    }
     bool now = !(json_is_bool(json_get(cfg, "enabled")) && !json_get_bool(cfg, "enabled", true));
-    if (now == on) {
+    if (now == on && !forced) {
         char *raw = xasprintf("Server \"%s\" is already %s.", j->name, on ? "enabled" : "disabled"), *s = S(TUI_TC_MUTED, raw);
         char *t = xasprintf("\n%s\n", s);
         MSG(u, t);
@@ -1559,6 +1602,7 @@ out:
     free(err);
     free(path);
     json_free(cfg);
+    json_free(drops);
     job_free(j);
     return NULL;
 }

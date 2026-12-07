@@ -707,6 +707,11 @@ static int launch_run(launch_args_t *A, bool force_acp) {
         for (size_t i = 0; i < A->skills.n; i++) json_push_str(arr, A->skills.v[i]);
         settings_set_runtime("skills.includeSkills", arr);
     }
+    if (A->has_only_mcp) { /* main.ts: cfgMcpAllowedServers.override for this run */
+        json_t *arr = json_arr();
+        for (size_t i = 0; i < A->only_mcp.n; i++) json_push_str(arr, A->only_mcp.v[i]);
+        settings_set_runtime("mcp.allowedServers", arr);
+    }
     if (A->system_prompt_template) {
         template = load_template_file(A->system_prompt_template, &rc);
         if (!template) goto out;

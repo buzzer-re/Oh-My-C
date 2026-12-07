@@ -408,6 +408,15 @@ call to it runs, every session sees.
   `/mcp enable` writes `enabled` on the first config holding the server (its source, project, user) and clears the
   denylist entry, force-enabling a server no config holds; `/mcp disable` clears the force entry and denylists a
   server no config holds.
+- `platforms` (OMP-specific: native `.omc`/`.omp` files, `mcp.json`/`.mcp.json`; Claude Code's configs ignore it): the
+  `process.platform` values a server runs on (`aix android cygwin darwin freebsd haiku linux netbsd openbsd sunos
+  win32`; a list naming anything else is ignored, so the server runs everywhere). On another OS the server is skipped
+  without starting and `/mcp list` shows it under **Other platforms** (`◌ skipped: configured for …, not <os>`). The
+  entry's own `enabled: true` does not outrank `platforms`; `/mcp enable <name>` does, through the user `enabledServers`
+  list, and `/mcp disable` takes that allowlist entry back off.
+- `mcp.allowedServers` (`--only-mcp a,b` for one run): while non-empty, only the discovered servers with these names
+  load; the other filters still apply to them. `mcp.acpServers`: ACP sessions load only the client's
+  `session/new.mcpServers`, plus the on-disk servers named here (a client server of the same name wins).
 - Manager (`mcp.c`): servers are refcounted and named by the tool bridges, so `/mcp reload`,
   `reconnect`, `enable`/`disable` replace connections without invalidating tools in flight. Per
   server it keeps the initialize capabilities and serverInfo, the tool / prompt / resource / template

@@ -13,9 +13,17 @@ typedef struct mcp_manager mcp_manager_t;
 /* Discover servers from config files (project first, then user). Owned object name -> config; every
  * entry from a file carries "_source" (its path) and "_provider" (the discovery provider's display name:
  * "OMP", "MCP Config", "Claude Code", "Cursor", "VS Code"). Project-level files are skipped when
- * mcp.enableProjectConfig is off; servers disabled in the user mcp.json (`disabledServers`, or
- * `enabled: false`) are dropped. */
+ * mcp.enableProjectConfig is off; while `mcp.allowedServers` (`--only-mcp`) is non-empty every other name is
+ * skipped; servers disabled in the user mcp.json (`disabledServers`, or `enabled: false`) are dropped, and so are
+ * servers whose `platforms` list (OMP and mcp.json files) omits this OS unless the user `enabledServers` list names
+ * them. */
 json_t *mcp_discover_config(const char *cwd);
+/* the same with an explicit allow-list (`allowed`: an array of names; NULL = mcp.allowedServers, empty = none);
+ * *drops (owned object, when given) gets each server its `platforms` kept from connecting:
+ * name -> {kind: "platform", reason, source} (MCPManager.getBuiltinDrops) */
+json_t *mcp_discover_config_ex(const char *cwd, const json_t *allowed, json_t **drops);
+/* process.platform of this build ("linux", "darwin", "win32", …): what an MCP entry's `platforms` names */
+const char *mcp_node_platform(void);
 
 /* connection lifecycle of a managed server (MCPManager.getConnectionStatus) */
 typedef enum { MCP_DISCONNECTED = 0, MCP_CONNECTING, MCP_CONNECTED } mcp_state_t;

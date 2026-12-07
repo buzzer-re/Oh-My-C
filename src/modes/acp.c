@@ -2132,13 +2132,26 @@ static json_t *mcp_config(const json_t *servers, char **err) {
     return cfg;
 }
 
-/* connect client-declared servers; NULL manager when none (failures are kept for the bootstrap chunks) */
-static int mcp_connect(const json_t *servers, mcp_manager_t **out, json_t **failed, char **err) {
+/* the session's MCP servers: the on-disk servers `mcp.acpServers` names (normal discovery resolves them, so
+ * `enabled: false`, disabledServers and mcp.enableProjectConfig still apply), then the client-declared ones, a host
+ * server of the same name winning; NULL manager when none (failures are kept for the bootstrap chunks) */
+static int mcp_connect(const json_t *servers, const char *cwd, mcp_manager_t **out, json_t **failed, char **err) {
     *out = NULL;
     *failed = json_arr();
-    if (!json_len(servers)) return 0;
     json_t *cfg = mcp_config(servers, err);
     if (!cfg) return -1;
+    json_t *acp_names = settings_get("mcp.acpServers");
+    if (json_len(acp_names)) {
+        json_t *disk = mcp_discover_config_ex(cwd, acp_names, NULL), *v;
+        const char *k;
+        json_obj_foreach(cfg, i, k, v) json_set(disk, k, json_clone(v));
+        json_free(cfg);
+        cfg = disk;
+    }
+    if (!json_len(cfg)) {
+        json_free(cfg);
+        return 0;
+    }
     mcp_manager_t *m = mcp_manager_new();
     mcp_connect_all(m, cfg, mcp_startup_timeout_ms());
     json_free(cfg);
@@ -2152,7 +2165,7 @@ static int mcp_connect(const json_t *servers, mcp_manager_t **out, json_t **fail
 static int reconfigure_mcp(asess_t *s, const json_t *servers, char **err) {
     mcp_manager_t *m = NULL;
     json_t *failed = NULL;
-    if (mcp_connect(servers, &m, &failed, err) != 0) {
+    if (mcp_connect(servers, s->app->cwd, &m, &failed, err) != 0) {
         json_free(failed);
         return -1;
     }
@@ -2188,7 +2201,7 @@ static int reconfigure_mcp(asess_t *s, const json_t *servers, char **err) {
 static asess_t *open_record(acp_t *a, const char *cwd, const char *resume, const char *fork, const json_t *servers, char **err) {
     mcp_manager_t *m = NULL;
     json_t *failed = NULL;
-    if (mcp_connect(servers, &m, &failed, err) != 0) {
+    if (mcp_connect(servers, cwd, &m, &failed, err) != 0) {
         json_free(failed);
         return NULL;
     }

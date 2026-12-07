@@ -18,7 +18,7 @@ static const char *const STRING_FLAGS[] = {
     "--cwd", "--config", "--add-dir", "--mode", "--fork", "--provider", "--model", "--smol", "--slow", "--goal",
     "--plan", "--preset", "--prepaint", "--plan-yolo-into", "--prewalk-into", "--spinner-interval", "--max-fps", "--motion", "--max-time", "--warn-cost", "--max-cost", "--api-key", "--system-prompt",
     "--system-prompt-template", "--append-system-prompt", "--session-dir", "--models", "--tools", "--thinking",
-    "--export", "--skills", "--approval-mode", "--service-tier",
+    "--export", "--skills", "--only-mcp", "--approval-mode", "--service-tier",
     "--max-turns", /* omc: stop after n turns */
     NULL};
 
@@ -281,6 +281,10 @@ static bool set_string(launch_args_t *r, const char *flag, const char *value) {
         strvec_free(&r->skills);
         r->skills = split_trim(value, false);
         r->has_skills = true;
+    } else if (!strcmp(flag, "--only-mcp")) {
+        strvec_free(&r->only_mcp);
+        r->only_mcp = split_trim(value, true);
+        r->has_only_mcp = true;
     } else if (!strcmp(flag, "--approval-mode")) {
         static const char *const MODES[] = {"always-ask", "always-ask-cached", "write", "yolo", NULL};
         if (in_list(MODES, value)) r->approval_mode = value;
@@ -470,6 +474,7 @@ void launch_args_free(launch_args_t *a) {
     strvec_free(&a->models);
     strvec_free(&a->tools);
     strvec_free(&a->skills);
+    strvec_free(&a->only_mcp);
     strvec_free(&a->messages);
     strvec_free(&a->file_args);
     strvec_free(&a->unrecognized);
