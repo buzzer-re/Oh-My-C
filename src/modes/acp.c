@@ -2059,6 +2059,7 @@ static json_t *acp_ask(void *ud, const json_t *questions) {
 /* #requestAcpPlanApprovalChoice: approve only on the explicit approve selection */
 static bool acp_plan_choice(void *ud, const char *title, const char *content) {
     asess_t *s = ud;
+    if (!caps_form(s->acp)) return false; /* no confirmation surface: silence never reads as approval (#11686) */
     strvec_t lines = str_split(content ? content : "", "\n");
     sb_t prev = SB_INIT;
     for (size_t i = 0; i < lines.n && i < 12; i++) {
@@ -2223,8 +2224,9 @@ static asess_t *open_record(acp_t *a, const char *cwd, const char *resume, const
     acp_mcp_callbacks(s);
     app->plan_mode_changed = acp_plan_mode_changed;
     app->plan_mode_changed_ud = s;
+    app->plan_approval_choice = acp_plan_choice;
+    app->plan_approval_no_form = !caps_form(a);
     if (caps_form(a)) {
-        app->plan_approval_choice = acp_plan_choice;
         app->env->ui.ask = acp_ask;
         app->env->ui.form = acp_form;
         app->env->ui.ud = s;

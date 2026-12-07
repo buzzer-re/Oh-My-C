@@ -157,6 +157,18 @@ r3, _ = prompt(c, fid, "say:closed")
 check("fork close", fid != sid and r2["result"] == {} and r3["error"]["code"] == -32002, (r, r2, r3))
 c.close()
 
+# a client without form elicitation cannot approve a plan: propose is refused and plan mode stays on (omp #11686)
+c = Client({})
+c.call("initialize", {"protocolVersion": 1, "clientCapabilities": {}})
+r, _ = c.call("session/new", {"cwd": WORK, "mcpServers": []})
+psid = r["result"]["sessionId"]
+c.call("session/set_mode", {"sessionId": psid, "modeId": "plan"})
+prompt(c, psid, "call:write:" + json.dumps({"path": "local://retry-plan.md", "content": "# Retry plan\n\n1. Add retry.\n"}))
+r, fr = prompt(c, psid, "bash:propose retry")
+check("plan no form", "Plan approval needs a client that can show a confirmation form, and this client cannot. Plan mode "
+      "stays on. Do not call propose again." in texts(fr) and not updates(fr, "current_mode_update"), texts(fr))
+c.close()
+
 c = Client({})
 c.call("initialize", {"protocolVersion": 1, "clientCapabilities": {}})
 r, fr = c.call("session/load", {"sessionId": sid, "cwd": WORK, "mcpServers": []})

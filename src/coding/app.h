@@ -151,9 +151,11 @@ struct app {
     int forced_step;
     bool think_force; /* externalThinking: the next request forces the `think` scratchpad (once per user turn) */
     void (*plan_mode_changed)(void *ud); /* plan mode left by an automatic approval (ACP mode update) */
-    /* ACP clients with form elicitation confirm a proposed plan (#requestAcpPlanApprovalChoice): true approves,
-     * false keeps planning (refine). NULL approves automatically. Uses plan_mode_changed_ud. */
+    /* ACP confirms a proposed plan with its client (#requestAcpPlanApprovalChoice): true approves, false keeps
+     * planning (refine; a client without form elicitation always refuses, plan_approval_no_form). NULL approves
+     * automatically. Uses plan_mode_changed_ud. */
     bool (*plan_approval_choice)(void *ud, const char *title, const char *content);
+    bool plan_approval_no_form;
     void *plan_mode_changed_ud;
     struct goal *goal; /* goal mode state (goal.c) */
     struct prewalk *prewalk; /* one-shot model handoff (prewalk.c); top-level sessions only */

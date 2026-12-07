@@ -631,8 +631,9 @@ static char *propose_review(tool_env_t *env, const char *title, bool *is_error, 
     return xstrdup("Plan ready for review.");
 }
 
-/* hosts without a review surface (print, RPC, ACP clients without form elicitation): approve
- * automatically so plan mode never strands the agent (acp-agent.ts #handleAcpPlanProposal) */
+/* hosts without a review surface (print, RPC): approve automatically so plan mode never strands the agent. ACP asks
+ * its client through plan_approval_choice (acp-agent.ts #handleAcpPlanProposal); a client without form elicitation
+ * cannot approve, so the plan is refused and plan mode stays on (#11686). */
 static char *propose_auto(tool_env_t *env, const char *title, bool *is_error, json_t **details) {
     app_t *a = env->session;
     if (!a->plan_mode) {
@@ -645,12 +646,17 @@ static char *propose_auto(tool_env_t *env, const char *title, bool *is_error, js
         return err;
     }
     if (a->plan_approval_choice && !a->plan_approval_choice(a->plan_mode_changed_ud, rt, content)) {
-        /* refine: plan mode stays active and targets the plan just reviewed */
-        if (!str_eq(a->plan_file, path)) app_set_plan_file(a, path);
+        /* refine: plan mode stays active and targets the plan just reviewed; re-read the state, a Default switch
+         * during the approval wait cleared it */
+        if (a->plan_mode && !str_eq(a->plan_file, path)) app_set_plan_file(a, path);
         char *nerr = NULL;
         char *norm = app_plan_normalize_title(rt, &nerr);
-        char *r = xasprintf("Plan refinement requested. Update the plan file, then submit %s with `propose` again when ready.",
-                            norm ? norm : rt);
+        json_t *ctx = json_obj();
+        json_set_bool(ctx, "noForm", a->plan_approval_no_form);
+        json_set_bool(ctx, "stillPlanning", a->plan_mode);
+        json_set_str(ctx, "title", norm ? norm : rt);
+        char *r = prompt_render("coding-agent/prompts/system/acp-plan-not-approved.md", ctx);
+        json_free(ctx);
         *details = json_obj();
         json_set_str(*details, "planFilePath", path);
         json_set_str(*details, "title", rt);
