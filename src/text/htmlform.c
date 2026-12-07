@@ -1228,6 +1228,66 @@ static bool all_th(const dvec_t *cells) {
     return true;
 }
 
+/* choiceGroupKey: `type\x1fname` of a radio or checkbox (owned), NULL for other controls */
+static char *choice_key(const dnode_t *control) {
+    if (strcmp(control->tag, "input")) return NULL;
+    const char *t = dn_attr(control, "type");
+    char *type = lower_dup(t ? t : "", strlen(t ? t : ""));
+    char *key = NULL;
+    if (!strcmp(type, "radio") || !strcmp(type, "checkbox")) {
+        const char *name = dn_attr(control, "name");
+        key = xasprintf("%s\x1f%s", type, name ? name : "");
+    }
+    free(type);
+    return key;
+}
+
+/* isField: hidden inputs, buttons and file pickers ask nothing */
+static bool is_field(const dnode_t *control) {
+    if (strcmp(control->tag, "input")) return true;
+    const char *t = dn_attr(control, "type");
+    char *type = lower_dup(t ? t : "", strlen(t ? t : ""));
+    bool r = strcmp(type, "hidden") != 0 && !in_list(type, IGNORED_INPUTS);
+    free(type);
+    return r;
+}
+
+/* the radio or checkbox group of `control` already has a field */
+static bool has_group(fb_t *b, const dnode_t *control) {
+    const char *t = dn_attr(control, "type"), *name = dn_attr(control, "name");
+    char *type = lower_dup(t ? t : "", strlen(t ? t : ""));
+    if (!name) name = "";
+    size_t klen = strlen(type) + 1 + strlen(name);
+    bool found = false;
+    for (size_t i = 0; i < b->groups.n && !found; i++)
+        found = b->groups.v[i].klen == klen && !memcmp(b->groups.v[i].key, type, strlen(type) + 1) &&
+                !memcmp(b->groups.v[i].key + strlen(type) + 1, name, strlen(name));
+    free(type);
+    return found;
+}
+
+typedef VEC(strvec_t) row_keys_t;
+
+/* a group listed by row: one option per row in at least two rows with text, in a table without merged cells */
+static bool row_option(const row_keys_t *row_keys, const bool *has_text, bool merged, const char *key) {
+    if (merged || !key || !*key) return false;
+    size_t with_text = 0;
+    for (size_t r = 0; r < row_keys->n; r++) {
+        size_t n = 0;
+        for (size_t k = 0; k < row_keys->v[r].n; k++) n += !strcmp(row_keys->v[r].v[k], key);
+        if (n > 1) return false;
+        if (n && has_text[r]) with_text++;
+    }
+    return with_text > 1;
+}
+
+/* joinSpans: append `part` to `dst`, separated by " · " */
+static void join_spans(hf_spans_t *dst, const hf_spans_t *part) {
+    if (!part->n) return;
+    if (dst->n) append_str(dst, " \xc2\xb7 ", HF_PLAIN);
+    for (size_t k = 0; k < part->n; k++) append_str(dst, part->v[k].text, part->v[k].style);
+}
+
 static void fb_table(fb_t *b, dnode_t *table) {
     fb_flush(b, false);
     dvec_t all = {0}, rows = {0};
@@ -1271,8 +1331,43 @@ static void fb_table(fb_t *b, dnode_t *table) {
         free(rows.v);
         return;
     }
-    /* a table of controls (a decision matrix): each row's text becomes a line and each unlabeled control borrows
-     * its column header as its label */
+    /* A table of controls. In a decision matrix (a group's options side by side in one row) each row's text becomes a
+     * line and each unlabeled control borrows its column header as its label. A group spread down a column, one option
+     * per row, is a list of options instead: a shared header cannot tell them apart, so each is labeled by its row's
+     * text (omp d568cea864, ad54d731df, b8ca7ee4fe, 56f9f72340). */
+    row_keys_t row_keys = {0}; /* per row: the choice group key of each field control ("" for other fields) */
+    bool merged = false, *has_text = xcalloc(rows.n ? rows.n : 1, sizeof(bool));
+    for (size_t r = 0; r < rows.n; r++) {
+        dvec_t cells = {0};
+        cells_of(rows.v[r], &cells);
+        strvec_t keys = {0};
+        for (size_t c = 0; c < cells.n; c++) {
+            /* a merged cell moves the cells after it out of their rows and columns: such a table keeps the matrix
+             * rules (a rowspan of 0 spans to the end of its section) */
+            for (int a = 0; a < 2; a++) {
+                const char *span = dn_attr(cells.v[c], a ? "colspan" : "rowspan");
+                char *endp = NULL;
+                long n = span ? strtol(span, &endp, 10) : 1;
+                if (span && endp != span && n != 1) merged = true;
+            }
+            dvec_t controls = {0};
+            dn_query_all(cells.v[c], pred_control, NULL, &controls);
+            if (!controls.n) {
+                hf_spans_t sp;
+                spans_of(cells.v[c], &sp);
+                has_text[r] |= sp.n > 0;
+                spans_free(&sp);
+            }
+            for (size_t k = 0; k < controls.n; k++) {
+                char *key = choice_key(controls.v[k]);
+                if (key) strvec_push_own(&keys, key);
+                else if (is_field(controls.v[k])) strvec_push(&keys, "");
+            }
+            free(controls.v);
+        }
+        vec_push(&row_keys, keys);
+        free(cells.v);
+    }
     VEC(hf_spans_t) header = {0};
     for (size_t r = 0; r < rows.n; r++) {
         dvec_t cells = {0};
@@ -1289,36 +1384,98 @@ static void fb_table(fb_t *b, dnode_t *table) {
             continue;
         }
         hf_spans_t text = {0};
+        strvec_t cell_texts = {0};
         for (size_t c = 0; c < cells.n; c++) {
             if (dn_query(cells.v[c], pred_control, NULL)) continue;
             hf_spans_t sp;
             spans_of(cells.v[c], &sp);
-            if (sp.n) {
-                if (text.n) append_str(&text, " \xc2\xb7 ", HF_PLAIN);
-                for (size_t k = 0; k < sp.n; k++) append_str(&text, sp.v[k].text, sp.v[k].style);
-            }
+            strvec_push_own(&cell_texts, hf_spans_text(&sp));
+            join_spans(&text, &sp);
             spans_free(&sp);
         }
-        if (text.n) {
-            hf_block_t blk = {.kind = HF_B_TEXT, .spans = text};
+        const strvec_t *keys = &row_keys.v[r];
+        /* a row that holds only row options adds no line of its own: its text joins their labels */
+        bool option_row = has_text[r] && keys->n > 0;
+        for (size_t k = 0; k < keys->n && option_row; k++) option_row = row_option(&row_keys, has_text, merged, keys->v[k]);
+        if (text.n && !option_row) {
+            hf_spans_t copy;
+            spans_clone(&copy, &text);
+            hf_block_t blk = {.kind = HF_B_TEXT, .spans = copy};
             push_block(b, blk);
-        } else free(text.v);
+        }
+        /* a column header captions a row option group where its first option shows, when several groups share that
+         * row, or when no text or legend before the table asks the question */
+        hf_section_t *sec = cur_section(b);
+        bool asked = (sec->blocks.n && sec->blocks.v[sec->blocks.n - 1].kind == HF_B_TEXT) || sec->title.n > 0;
+        strvec_t distinct = {0};
+        for (size_t k = 0; k < keys->n; k++)
+            if (row_option(&row_keys, has_text, merged, keys->v[k]) && !strvec_contains(&distinct, keys->v[k]))
+                strvec_push(&distinct, keys->v[k]);
+        bool captioned = distinct.n > 1 || !asked;
+        strvec_free(&distinct);
         for (size_t c = 0; c < cells.n; c++) {
             dvec_t controls = {0};
             dn_query_all(cells.v[c], pred_control, NULL, &controls);
             for (size_t k = 0; k < controls.n; k++) {
+                char *key = choice_key(controls.v[k]);
+                bool is_row_option = key && row_option(&row_keys, has_text, merged, key);
                 dnode_t *own = dn_closest(controls.v[k], "label");
-                hf_spans_t sp;
+                hf_spans_t sp, label = {0};
                 spans_of(own && dn_contains(cells.v[c], own) ? own : cells.v[c], &sp);
-                if (sp.n) fb_control(b, controls.v[k], &sp);
-                else if (c < header.n) fb_control(b, controls.v[k], &header.v[c]);
-                else fb_control(b, controls.v[k], NULL);
+                if (sp.n) spans_clone(&label, &sp);
+                else if (c < header.n) spans_clone(&label, &header.v[c]);
+                if (option_row) {
+                    /* the option's own label comes first, unless one of the row's cells already reads the same */
+                    hf_spans_t named;
+                    if (sp.n) spans_clone(&named, &sp);
+                    else detached_label(b, controls.v[k], &named);
+                    char *nt = hf_spans_text(&named);
+                    spans_free(&label);
+                    memset(&label, 0, sizeof label);
+                    if (!strvec_contains(&cell_texts, nt)) join_spans(&label, &named);
+                    join_spans(&label, &text);
+                    free(nt);
+                    spans_free(&named);
+                } else if (!sp.n && is_row_option) {
+                    /* a row option beside other controls takes its own label, else its row's text, which also shows
+                     * above it; a row without text (`Other: <input>`) lends it the text beside its other controls, else
+                     * it keeps the column header */
+                    hf_spans_t row_label = {0};
+                    detached_label(b, controls.v[k], &row_label);
+                    if (!row_label.n && text.n) spans_clone(&row_label, &text);
+                    else if (!row_label.n)
+                        for (size_t o = 0; o < cells.n; o++) {
+                            if (o == c) continue;
+                            hf_spans_t os;
+                            spans_of(cells.v[o], &os);
+                            join_spans(&row_label, &os);
+                            spans_free(&os);
+                        }
+                    if (row_label.n) {
+                        spans_free(&label);
+                        label = row_label;
+                    } else spans_free(&row_label);
+                }
+                if (captioned && is_row_option && !has_group(b, controls.v[k]) && c < header.n && header.v[c].n) {
+                    hf_spans_t cap;
+                    spans_clone(&cap, &header.v[c]);
+                    hf_block_t blk = {.kind = HF_B_TEXT, .spans = cap};
+                    push_block(b, blk);
+                }
+                fb_control(b, controls.v[k], label.n ? &label : NULL);
+                spans_free(&label);
                 spans_free(&sp);
+                free(key);
             }
             free(controls.v);
         }
+        spans_free(&text);
+        strvec_free(&cell_texts);
         free(cells.v);
     }
+    for (size_t r = 0; r < row_keys.n; r++) strvec_free(&row_keys.v[r]);
+    vec_free(&row_keys);
+    free(has_text);
     for (size_t k = 0; k < header.n; k++) spans_free(&header.v[k]);
     free(header.v);
     free(rows.v);

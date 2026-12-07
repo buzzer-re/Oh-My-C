@@ -538,6 +538,112 @@ static void test_dialog_stacked(void) {
     g_done = false;
 }
 
+/* option labels of field `i` ("|"-joined), owned */
+static char *opt_labels(const hf_form_t *f, size_t i) {
+    sb_t b = SB_INIT;
+    if (i < f->fields.n)
+        for (size_t k = 0; k < f->fields.v[i]->opts.n; k++) {
+            char *t = hf_spans_text(&f->fields.v[i]->opts.v[k].label);
+            sb_appendf(&b, "%s%s", k ? "|" : "", t);
+            free(t);
+        }
+    return sb_detach(&b);
+}
+
+/* the text blocks of every section ("|"-joined), owned */
+static char *text_blocks(const hf_form_t *f) {
+    sb_t b = SB_INIT;
+    for (size_t s = 0; s < f->sections.n; s++)
+        for (size_t k = 0; k < f->sections.v[s].blocks.n; k++)
+            if (f->sections.v[s].blocks.v[k].kind == HF_B_TEXT) {
+                char *t = hf_spans_text(&f->sections.v[s].blocks.v[k].spans);
+                sb_appendf(&b, "%s%s", b.len ? "|" : "", t);
+                free(t);
+            }
+    return sb_detach(&b);
+}
+
+/* one ask table case: labels of field 0, its question, the text blocks */
+static void table_case(const char *html, const char *labels, const char *question, const char *texts) {
+    hf_form_t *f = hf_parse(html);
+    char *l = opt_labels(f, 0), *t = text_blocks(f);
+    const char *q = f->fields.n ? f->fields.v[0]->question : "";
+    CHECK(!strcmp(l, labels), "labels %s (want %s)", l, labels);
+    CHECK(!question || !strcmp(q, question), "question %s (want %s)", q, question);
+    CHECK(!texts || !strcmp(t, texts), "texts %s (want %s)", t, texts);
+    free(l);
+    free(t);
+    hf_form_free(f);
+}
+
+/* a table listing a group one option per row labels each option by its row (omp d568cea864, ad54d731df, b8ca7ee4fe,
+ * 56f9f72340; html-form.test.ts "html form table options") */
+static void test_table_row_options(void) {
+    table_case("<form><p>Which approach?</p><table><tr><th>Pick</th><th>Approach</th><th>Cost</th></tr>"
+               "<tr><td><input type=\"radio\" name=\"approach\" value=\"rewrite\" checked></td><td>Rewrite the cache</td><td>2 days</td></tr>"
+               "<tr><td><input type=\"radio\" name=\"approach\" value=\"ttl\"></td><td>Patch the TTL</td><td>1 hour</td></tr>"
+               "</table></form>",
+               "Rewrite the cache \xc2\xb7 2 days|Patch the TTL \xc2\xb7 1 hour", "Which approach?", "Which approach?");
+    hf_form_t *f = hf_parse("<form><table><tr><th>Test</th><th>Fix</th><th>Skip</th></tr>"
+                            "<tr><td>session refresh</td><td><input type=\"checkbox\" name=\"fix\" value=\"t1\"></td><td><input type=\"checkbox\" name=\"skip\" value=\"t1\"></td></tr>"
+                            "<tr><td>login redirect</td><td><input type=\"checkbox\" name=\"fix\" value=\"t2\"></td><td><input type=\"checkbox\" name=\"skip\" value=\"t2\"></td></tr>"
+                            "</table></form>");
+    char *l0 = opt_labels(f, 0), *l1 = opt_labels(f, 1), *t = text_blocks(f);
+    CHECK(f->fields.n == 2 && !strcmp(l0, "session refresh|login redirect") && !strcmp(l1, "session refresh|login redirect") &&
+              !strcmp(f->fields.v[0]->question, "Fix") && !strcmp(f->fields.v[1]->question, "Skip") && !strcmp(t, "Fix|Skip"),
+          "column groups %s / %s / %s", l0, l1, t);
+    free(l0);
+    free(l1);
+    free(t);
+    hf_form_free(f);
+    table_case("<form><table><tr><td><label><input type=\"radio\" name=\"c\" value=\"a\"> A</label></td><td>Add a cache</td></tr>"
+               "<tr><td><input type=\"radio\" name=\"c\" value=\"b\" aria-label=\"B\"></td><td>Bump the TTL</td></tr></table></form>",
+               "A \xc2\xb7 Add a cache|B \xc2\xb7 Bump the TTL", NULL, "");
+    /* a row without text of its own keeps the matrix rules */
+    table_case("<form><table><tr><td>Which db?</td><td><label><input type=\"radio\" name=\"db\" value=\"pg\"> Postgres</label></td></tr>"
+               "<tr><td></td><td><label><input type=\"radio\" name=\"db\" value=\"my\"> MySQL</label></td></tr></table></form>",
+               "Postgres|MySQL", "Which db?", "Which db?");
+    /* merged cells keep the matrix rules */
+    table_case("<form><table><tr><th>Name</th><th>Cost</th><th>Pick</th></tr>"
+               "<tr><td colspan=2>Rewrite \xc2\xb7 2 days</td><td><input type=radio name=a value=r></td></tr>"
+               "<tr><td colspan=2>Patch \xc2\xb7 1 hour</td><td><input type=radio name=a value=p></td></tr></table></form>",
+               "Cost|Cost", NULL, "Rewrite \xc2\xb7 2 days|Patch \xc2\xb7 1 hour");
+    /* a row without a text cell lends its option the text beside its other control, else the column header */
+    table_case("<form><p>Which?</p><table><tr><th>Pick</th><th>Approach</th></tr>"
+               "<tr><td><input type=radio name=a value=r></td><td>Rewrite</td></tr>"
+               "<tr><td><input type=radio name=a value=p></td><td>Patch</td></tr>"
+               "<tr><td><input type=radio name=a value=o></td><td>Other: <input type=text name=other></td></tr></table></form>",
+               "Rewrite|Patch|Other:", "Which?", "Which?");
+    table_case("<form><p>Which?</p><table><tr><th>Pick</th><th>Approach</th></tr>"
+               "<tr><td><input type=radio name=a value=r></td><td>Rewrite</td></tr>"
+               "<tr><td><input type=radio name=a value=p></td><td>Patch</td></tr>"
+               "<tr><td><input type=radio name=a value=n></td></tr></table></form>",
+               "Rewrite|Patch|Pick", NULL, NULL);
+    /* hidden inputs and buttons add no field; without a question the header captions the group once */
+    table_case("<form><table><tr><th>Pick</th><th>Approach</th></tr>"
+               "<tr><td><input type=\"hidden\" name=\"row\" value=\"1\"><input type=\"radio\" name=\"approach\" value=\"rewrite\"></td><td>Rewrite the cache</td></tr>"
+               "<tr><td><input type=\"hidden\" name=\"row\" value=\"2\"><input type=\"radio\" name=\"approach\" value=\"ttl\"><input type=\"button\" value=\"Details\"></td><td>Patch the TTL</td></tr>"
+               "</table></form>",
+               "Rewrite the cache|Patch the TTL", "Pick", "Pick");
+    /* a group side by side in a row keeps the column headers */
+    table_case("<form><table><tr><th>Feature</th><th>Linux</th><th>Mac</th></tr>"
+               "<tr><td>sync</td><td><input type=\"checkbox\" name=\"on\" value=\"sync-linux\"></td><td><input type=\"checkbox\" name=\"on\" value=\"sync-mac\"></td></tr>"
+               "<tr><td>backup</td><td><input type=\"checkbox\" name=\"on\" value=\"backup-linux\"></td><td><input type=\"checkbox\" name=\"on\" value=\"backup-mac\"></td></tr>"
+               "</table></form>",
+               "Linux|Mac|Linux|Mac", NULL, "sync|backup");
+    /* a row option beside another control: its own label, else its row, which still shows as a line */
+    hf_form_t *g = hf_parse("<form><table><tr><th>Pick</th><th>Approach</th><th>Note</th></tr>"
+                            "<tr><td><input type=\"radio\" name=\"approach\" value=\"rewrite\"></td><td>Rewrite</td><td><input type=\"text\" name=\"note_rewrite\"></td></tr>"
+                            "<tr><td><input type=\"radio\" name=\"approach\" value=\"patch\" aria-label=\"Patch the TTL\"></td><td>Patch</td><td><input type=\"text\" name=\"note_patch\"></td></tr>"
+                            "<tr><td><label><input type=\"radio\" name=\"approach\" value=\"revert\"> Revert it</label></td><td>Revert</td><td><input type=\"text\" name=\"note_revert\"></td></tr>"
+                            "</table></form>");
+    char *gl = opt_labels(g, 0), *gt = text_blocks(g);
+    CHECK(!strcmp(gl, "Rewrite|Patch the TTL|Revert it") && !strcmp(gt, "Rewrite|Patch|Revert"), "beside control %s / %s", gl, gt);
+    free(gl);
+    free(gt);
+    hf_form_free(g);
+}
+
 int main(void) {
     const char *td = getenv("TMPDIR");
     char *tmpl = xasprintf("%s/omc-htmlform-XXXXXX", td && *td ? td : "/tmp");
@@ -555,6 +661,7 @@ int main(void) {
     test_dialog_sole();
     test_dialog_table_wrap();
     test_dialog_stacked();
+    test_table_row_options();
     printf("%d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }
