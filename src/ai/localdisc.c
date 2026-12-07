@@ -7,7 +7,7 @@
  *   lm-studio  LM_STUDIO_BASE_URL | http://127.0.0.1:1234/v1            GET /models + GET /api/v0/models
  * All are keyless and "optional" unless their env var names the endpoint (an optional provider that answered
  * nothing stays hidden). Probes run in parallel threads with omp's timeouts (250 ms list / 150 ms metadata on
- * loopback, 10 s for a remote host). Results are cached in <agent>/local-models.json for 24 h like omp's model
+ * loopback, 10 s for a remote host). Results are cached in <agent>/local-models.json for 2 h like omp's model
  * cache: the startup refresh ("online-if-uncached") reuses a fresh cache except for llama.cpp (always probed,
  * its lazily loaded instances change); catalog_discover_local(true) (F5) always probes. Only a server that
  * answered updates the cache. */
@@ -21,7 +21,7 @@
 
 #define DISC_DEFAULT_CTX 128000
 #define DISC_DEFAULT_MAX_TOKENS 32768
-#define DISC_CACHE_TTL_MS (24LL * 60 * 60 * 1000)
+#define DISC_CACHE_TTL_MS (2LL * 60 * 60 * 1000) /* the model manager's default TTL (omp c5449f346d) */
 #define DISC_REMOTE_TIMEOUT_MS 10000
 
 typedef enum { D_OLLAMA, D_LLAMACPP, D_LMSTUDIO } disc_kind_t;
@@ -480,6 +480,8 @@ static void probe_lmstudio(probe_t *p) {
         }
         /* mapWithBundledReference: limits the /models row reports, under the native metadata's context */
         if (!ctx) ctx = pos_int(json_get(it, "context_length"));
+        /* a gateway-shaped flat `context_window` (omp a86d73e69e), under the native metadata's context */
+        if (!ctx) ctx = pos_int(json_get(it, "context_window"));
         if (!ctx) ctx = DISC_DEFAULT_CTX;
         int64_t max_tokens = pos_int(json_get(it, "max_completion_tokens"));
         if (!max_tokens) max_tokens = MIN(ctx, (int64_t)DISC_DEFAULT_MAX_TOKENS);
