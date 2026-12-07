@@ -567,6 +567,10 @@ int main(void) {
             CHECK(aie_is(id, AIE_TIMEOUT) && aie_is(id, AIE_TRANSIENT) && aie_retriable(id));
         }
         CHECK(!aie_is(aie_classify_text("upstream stalled", 0, "anthropic-messages", NULL), AIE_TIMEOUT));
+        /* omp 8eeb445d0f / b446583a5c: EPROTO and TLS handshake failures are transient; Cursor's ALPN refusal is not */
+        CHECK(aie_is(aie_classify_text("write EPROTO 0080:error:0A000126", 0, "openai-responses", NULL), AIE_TRANSIENT));
+        CHECK(aie_is(aie_classify_text("TLS handshake failed", 0, "openai-responses", NULL), AIE_TRANSIENT));
+        CHECK(!aie_is(aie_classify_text("The TLS handshake did not negotiate h2 via ALPN", 0, "cursor-agent", NULL), AIE_TRANSIENT));
         CHECK(!aie_is(aie_classify_text("stream stallone", 0, "anthropic-messages", NULL), AIE_TIMEOUT));
         uint32_t denied = aie_classify_text("Anthropic stream stalled while waiting for the next event", 400, "anthropic-messages", NULL);
         CHECK(!aie_is(denied, AIE_TIMEOUT) && !aie_retriable(denied));

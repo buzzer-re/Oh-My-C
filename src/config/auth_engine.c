@@ -1519,7 +1519,8 @@ static pthread_once_t g_oauth_once = PTHREAD_ONCE_INIT;
 static void oauth_rx_compile(void) {
     static const char *const pats[] = {
         "invalid_grant|invalid_token|unauthorized_client|\\brevoked\\b|refresh[\\s_]?token.*expired",
-        "timeout|network|fetch failed|ECONN(?:REFUSED|RESET)|ETIMEDOUT|ETIMEOUT|ENOTFOUND|ENETUNREACH|EHOSTUNREACH|"
+        "timeout|network|fetch failed|EPROTO|tls handshake (?:failed|timed? ?out|error)|ECONN(?:REFUSED|RESET)|ETIMEDOUT|"
+        "ETIMEOUT|ENOTFOUND|ENETUNREACH|EHOSTUNREACH|"
         "FailedToOpenSocket|EAI_AGAIN|socket hang up|\\b(?:408|425|429|5\\d{2})\\b|rate.?limit|too many requests|temporar|"
         "unavailable|forbidden|permission_denied|cloudflare|captcha",
         "\\b401\\b"};
