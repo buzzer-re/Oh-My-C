@@ -107,11 +107,16 @@ static void pause_loop(ui_t *u) {
     sync_status(u);
 }
 
-bool lp_escape(ui_t *u) {
-    if (!g.st.enabled) return false;
-    /* Esc suspends the loop even mid-iteration: abort the live turn, then drop the captured prompt */
+/* Esc suspends the loop even mid-iteration: abort the live turn, then drop the captured prompt */
+static void stop_and_pause(ui_t *u) {
     if (u->worker_running) app_abort_user(u->app);
     pause_loop(u);
+}
+
+bool lp_escape(ui_t *u) {
+    if (!g.st.enabled) return false;
+    if (u->worker_running) iq_confirm_turn_stop(u, stop_and_pause); /* input.confirmInterrupt */
+    else pause_loop(u);
     return true;
 }
 

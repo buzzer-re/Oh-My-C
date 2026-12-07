@@ -10,6 +10,7 @@
  * Page Up/Down scroll the details; with a full prompt the expand key (`app.tools.expand`) swaps it in, wrapped. */
 #include "ui/ui.h"
 
+#include "config/settings.h"
 #include "tools/approval.h"
 #include "ui/signals.h"
 
@@ -45,6 +46,9 @@ typedef struct {
     bool remember_always;
     bool closed;
     int64_t armed_at;
+    /* tools.approvalKeys: strict: only a click, the approve keys and cancel answer; Enter does nothing, not even send
+     * a draft, and the arrows stay the draft's */
+    bool strict;
     int hold; /* the run shows `blocked` on this approval (ui_signals_hold_blocked); 0: released */
 } approval_view_t;
 
@@ -150,25 +154,29 @@ static char *footer_hint(approval_view_t *v, bool overflows, bool draft) {
     }
     char *keys = xasprintf("%s approve · %s deny%s", approve, cancel, expand ? expand : "");
     char *r;
-    if (draft) {
+    if (draft && !v->strict) {
         char *submit = ui_editor_key("tui.input.submit");
         r = xasprintf("%s deny and send · %s", submit, keys);
         free(submit);
     } else {
-        char *up = ui_editor_key("tui.select.up"), *down = ui_editor_key("tui.select.down"),
-             *confirm = ui_editor_key("tui.select.confirm");
         char *scroll = NULL;
-        if (overflows) {
+        if (overflows && !draft) {
             char *pu = ui_editor_key("tui.select.pageUp"), *pd = ui_editor_key("tui.select.pageDown");
             scroll = xasprintf(" · %s/%s scroll", pu, pd);
             free(pu);
             free(pd);
         }
-        r = xasprintf("%s/%s choose · %s select · %s%s · type to deny and steer", up, down, confirm, keys,
-                      scroll ? scroll : "");
-        free(up);
-        free(down);
-        free(confirm);
+        if (v->strict) { /* Enter and the arrows answer nothing: only the approve and deny keys are hinted */
+            r = xasprintf("%s%s", keys, scroll ? scroll : "");
+        } else {
+            char *up = ui_editor_key("tui.select.up"), *down = ui_editor_key("tui.select.down"),
+                 *confirm = ui_editor_key("tui.select.confirm");
+            r = xasprintf("%s/%s choose · %s select · %s%s · type to deny and steer", up, down, confirm, keys,
+                          scroll ? scroll : "");
+            free(up);
+            free(down);
+            free(confirm);
+        }
         free(scroll);
     }
     free(approve);
@@ -215,12 +223,12 @@ static void approval_render(tui_component_t *c, int width, strvec_t *out) {
         while ((int)body.n < rows) strvec_push(&body, "");
     }
     bool draft = drafting(v);
-    int shown = draft ? (int)v->choices.n - 1 : v->choice;
+    int shown = draft && !v->strict ? (int)v->choices.n - 1 : v->choice;
     strvec_push_own(out, ui_box_top(width, v->title));
     for (size_t i = 0; i < body.n; i++) strvec_push_own(out, ui_box_row(body.v[i], width));
     for (size_t i = 0; i < v->choices.n; i++) {
         const choice_t *ch = &v->choices.v[i];
-        const char *label = draft && ch->answer == ANS_DENY ? DENY_AND_SEND_LABEL : ch->label;
+        const char *label = draft && !v->strict && ch->answer == ANS_DENY ? DENY_AND_SEND_LABEL : ch->label;
         char *row;
         if ((int)i != shown) {
             char *t = xasprintf("  %s", label);
@@ -344,12 +352,14 @@ static bool approval_key(tui_component_t *c, const tui_key_t *k) {
         return true;
     }
     if (draft) {
-        edit_draft(v, k);
+        /* strict: Enter never sends the draft, which would deny this call */
+        if (!(v->strict && tui_kb(k, "tui.input.submit"))) edit_draft(v, k);
         return true;
     }
     int page = MAX(1, v->body_rows - 1);
-    if (tui_kb(k, "tui.select.up")) move_choice(v, -1);
-    else if (tui_kb(k, "tui.select.down")) move_choice(v, 1);
+    if (v->strict && (tui_kb(k, "tui.select.confirm") || tui_kb(k, "tui.input.submit"))) return true;
+    if (!v->strict && tui_kb(k, "tui.select.up")) move_choice(v, -1);
+    else if (!v->strict && tui_kb(k, "tui.select.down")) move_choice(v, 1);
     else if (tui_kb(k, "tui.select.pageUp")) {
         v->scroll = MAX(0, v->scroll - page);
         request(v);
@@ -434,6 +444,7 @@ static void show_request(void *ud) {
     for (size_t i = 0; i < v->choices.n; i++)
         if (v->choices.v[i].answer == ANS_ONCE) v->choice = (int)i;
     v->armed_at = mono_ms() + APPROVE_ARM_MS;
+    v->strict = str_eq(settings_str("tools.approvalKeys", "default"), "strict");
     g_view = v;
     ui_show_selector(u, &v->base, &v->base);
     v->hold = ui_signals_hold_blocked("permission", compact);

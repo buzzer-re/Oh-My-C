@@ -419,6 +419,7 @@ static void ui_apply_event(void *ud) {
         ui_retry_restore_hidden(u);
         ui_signals_agent_end(e->msg); /* settled when the worker ends (worker_done) */
         ui_working_stop(u);
+        iq_turn_ended(u); /* the turn's "Stop current turn?" dialog closes with it */
         toolcard_run_end();
         /* a run that only waits on background jobs keeps its activity window (markActivityEnd runs at the settle) */
         u->async_hold = !u->view && app_pending_async_work(u->app) &&
@@ -3754,15 +3755,74 @@ static void on_escape(ui_t *u) {
     free(text);
 }
 
+static void clear_confirmed(void *ud, bool yes) {
+    if (yes) clear_editor_draft(ud);
+}
+
+/* #gateClear (input.confirmClear): `double` hints on the first press and clears on a second inside 500 ms, `confirm`
+ * clears only on an explicit yes. A gated clear never arms the double-press exit; an empty draft keeps the plain
+ * clear-then-exit ladder. */
+static bool gate_clear(ui_t *u, int64_t now) {
+    static int64_t last_tap;
+    const char *mode = settings_str("input.confirmClear", "off");
+    if (!str_eq(mode, "double") && !str_eq(mode, "confirm")) return false;
+    char *text = tui_editor_get_text(u->editor), *t = str_trim(text ? text : "");
+    bool empty = !*t && !json_len(u->att_images);
+    free(t), free(text);
+    if (empty) return false;
+    if (str_eq(mode, "double")) {
+        if (now - last_tap < 500) {
+            last_tap = 0;
+            clear_editor_draft(u);
+        } else {
+            last_tap = now;
+            char *k = ui_editor_key("app.clear"), *m = xasprintf("Press %s again to clear the prompt", k);
+            add_notice(u, "info", m);
+            free(m), free(k);
+        }
+        return true;
+    }
+    ui_hook_confirm(u, "Clear the prompt?", "This discards the current draft.", clear_confirmed, u);
+    return true;
+}
+
 /* app.clear (handleCtrlC): clear the draft; a second press within 500 ms exits. Never aborts a turn. */
 static void on_ctrl_c(ui_t *u) {
     int64_t now = mono_ms();
     if (now - u->last_ctrl_c < 500) {
         ix_shutdown(u);
-    } else {
-        clear_editor_draft(u);
-        u->last_ctrl_c = now;
+        return;
     }
+    if (gate_clear(u, now)) return;
+    clear_editor_draft(u);
+    u->last_ctrl_c = now;
+}
+
+static void exit_confirmed(void *ud, bool yes) {
+    if (yes) ix_shutdown(ud);
+}
+
+/* #gateExit (input.confirmExit) for the exit chord on an empty editor: `double` quits on a second press inside 500 ms
+ * after a hint, `confirm` asks and any answer but yes keeps the session. Skipped once shutdown runs. */
+static bool gate_exit(ui_t *u) {
+    static int64_t last_tap;
+    if (g_closing) return false;
+    const char *mode = settings_str("input.confirmExit", "off");
+    if (str_eq(mode, "double")) {
+        int64_t now = mono_ms();
+        if (now - last_tap < 500) {
+            last_tap = 0;
+            return false;
+        }
+        last_tap = now;
+        char *k = ui_editor_key("app.exit"), *m = xasprintf("Press %s again to exit", k);
+        add_notice(u, "info", m);
+        free(m), free(k);
+        return true;
+    }
+    if (!str_eq(mode, "confirm")) return false;
+    ui_hook_confirm(u, "Exit omc?", "This ends the session and its running work.", exit_confirmed, u);
+    return true;
 }
 
 /* app.thinking.toggle (toggleThinkingBlockVisibility) */
@@ -4164,7 +4224,7 @@ static bool key_hook(tui_t *t, const tui_key_t *k, void *ud) {
         if (tui_keybindings_key_bound(tui_keybindings_global(), id, "tui.editor.deleteCharForward") &&
             !tui_editor_is_empty(u->editor))
             return false;
-        ix_shutdown(u);
+        if (!gate_exit(u)) ix_shutdown(u);
         return true;
     }
     if (tui_kb(k, "app.message.dequeue")) {

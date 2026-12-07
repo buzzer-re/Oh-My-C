@@ -21,7 +21,8 @@ memory.backend	partial	`local` works; `mnemopi`/`hindsight` are ⛔ and behave a
 compaction.methodOrder	partial	snapcompact entries are passed over (not implemented)
 autoResume	partial	src/cli/cli.c resumes like --continue; no "Auto resume skipped" fallback when the saved model cannot be restored
 power.sleepPrevention	partial	src/coding/power.c: systemd-inhibit / caffeinate; no desktop ScreenSaver inhibit
-topK	inert	request options have no top_k field yet (temperature/topP are sent)
+topP	wired	src/coding/app.c app_sampling_value: the /sampling session override, else this setting
+topK	inert	request options have no top_k field yet (temperature/topP are sent; /sampling top_k is journaled)
 extensions	oos	JS/TS extension module paths (JS runtime)
 images.blockImages	partial	read's ?q= image questions refuse under it; omp's convertToLlm image-to-text replacement is missing (also for text-only models)
 
@@ -211,10 +212,6 @@ mcp.allowedServers	inert	stream f (omp v19.4.8): not wired yet
 mcp.acpServers	inert	stream f (omp v19.4.8): not wired yet
 images.noAutoResize	inert	stream f (omp v19.4.8): replaces images.autoResize, not wired yet
 tui.titlePrefix	inert	stream c (omp v19.4.8): not wired yet
-input.confirmExit	inert	stream e (omp v19.4.8): not wired yet
-input.confirmClear	inert	stream e (omp v19.4.8): not wired yet
-input.confirmInterrupt	inert	stream e (omp v19.4.8): not wired yet
-input.continueShortcuts	inert	stream e (omp v19.4.8): not wired yet
 prewalk.escalateTimeoutMs	inert	stream d (omp v19.4.8): not wired yet
 thinkingProgressUpdates	inert	stream a (omp v19.4.8): not wired yet
 providers.anthropic.cacheKeepalive	inert	stream a (omp v19.4.8): not wired yet
@@ -222,7 +219,6 @@ providers.openaiExternalWebAccess	inert	stream a (omp v19.4.8): not wired yet
 ssh.multiplexing	inert	stream b (omp v19.4.8): not wired yet
 task.peerMessaging	inert	stream d (omp v19.4.8): not wired yet
 task.maxEffortByModel	inert	stream d (omp v19.4.8): not wired yet
-tools.approvalKeys	inert	stream b (omp v19.4.8): not wired yet
 toolInterceptor.*	inert	stream b (omp v19.4.8): not wired yet
 launch.ownerNotifications	inert	stream e (omp v19.4.8): not wired yet (or oos if omc has no launch services)
 exa.searchMode	inert	stream b (omp v19.4.8): not wired yet

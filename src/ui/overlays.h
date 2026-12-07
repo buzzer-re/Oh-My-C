@@ -385,8 +385,10 @@ void ui_plan_review_set_choice(ui_plan_review_t *p, size_t index, const char *me
 bool ui_plan_review_select(ui_plan_review_t *p, const char *label); /* commit like Enter; false if refused */
 
 /* showHookConfirm: `title` box with `message` and Yes / No in the composer's place; cb(yes) runs on the
- * UI thread after it closed (cancel = No) */
-void ui_hook_confirm(ui_t *u, const char *title, const char *message, void (*cb)(void *ud, bool yes), void *ud);
+ * UI thread after it closed (cancel = No). Returns the dialog for ui_hook_confirm_dismiss. */
+tui_component_t *ui_hook_confirm(ui_t *u, const char *title, const char *message, void (*cb)(void *ud, bool yes), void *ud);
+/* the dialog's `signal` aborted: it closes as No (no-op once it closed) */
+void ui_hook_confirm_dismiss(ui_t *u, tui_component_t *c);
 /* showHookSelector: `title` box with the options; cb(index) on the UI thread after it closed (-1 = cancelled) */
 void ui_hook_select(ui_t *u, const char *title, const char *const *options, size_t n, void (*cb)(void *ud, int index),
                     void *ud);

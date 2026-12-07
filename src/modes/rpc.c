@@ -2218,6 +2218,12 @@ static json_t *state_json(rpc_t *r) {
     json_set_str(s, "steeringMode", settings_str("steeringMode", "one-at-a-time"));
     json_set_str(s, "followUpMode", settings_str("followUpMode", "one-at-a-time"));
     json_set_str(s, "interruptMode", settings_str("interruptMode", "immediate"));
+    { /* cfgContinueShortcuts: the texts that, submitted alone, resume instead of prompting */
+        const json_t *cs = settings_get("input.continueShortcuts");
+        json_t *list = json_is_arr(cs) ? json_clone(cs) : json_arr();
+        if (!json_is_arr(cs)) json_push_str(list, "."), json_push_str(list, "c");
+        json_set(s, "continueShortcuts", list);
+    }
     if (a->session->file) json_set_str(s, "sessionFile", a->session->file);
     json_set_str(s, "sessionId", session_id(a->session));
     char *title = session_title_dup(a->session); /* the prompt thread may be renaming the session */

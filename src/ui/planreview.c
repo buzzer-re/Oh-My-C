@@ -2087,12 +2087,18 @@ void ui_hook_select(ui_t *u, const char *title, const char *const *options, size
     ui_show_selector(u, &h->base, &h->base);
 }
 
-void ui_hook_confirm(ui_t *u, const char *title, const char *message, void (*cb)(void *ud, bool yes), void *ud) {
+tui_component_t *ui_hook_confirm(ui_t *u, const char *title, const char *message, void (*cb)(void *ud, bool yes), void *ud) {
     static const char *const OPTS[] = {"Yes", "No"};
     hook_confirm_t *h = hc_new(u, title, message, OPTS, 2);
     h->yes_cb = cb;
     h->yes_ud = ud;
     ui_show_selector(u, &h->base, &h->base);
+    return &h->base;
+}
+
+void ui_hook_confirm_dismiss(ui_t *u, tui_component_t *c) {
+    if (!c || ui_selector_top(u) != c) return; /* closed meanwhile */
+    hc_finish((hook_confirm_t *)c, -1);
 }
 
 /* ---------- showHookEditor: HookEditorComponent (hook style) in the composer's place ---------- */
