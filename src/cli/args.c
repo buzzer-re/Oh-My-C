@@ -6,6 +6,7 @@
 #include "cli/args.h"
 #include "cli/cmd.h"
 #include "cli/cli_int.h"
+#include "core/fs.h"
 #include "core/json.h"
 
 #include <math.h>
@@ -614,29 +615,39 @@ void launch_remember_argv(int argc, char **argv) {
     g_proc_argv = argv;
 }
 
-strvec_t launch_restart_argv(const char *resume_source) {
+strvec_t launch_restart_argv(const char *resume_source, const char *cwd) {
     /* ONE_SHOT_LAUNCH_FLAGS: the relaunch supplies its own session source */
     static const char *const ONE_SHOT[] = {"--resume", "-r", "--restore", "--session", "--continue", "-c", "--fork",
                                            "--from-claude", "--from-codex", "--goal", NULL};
     strvec_t kept = {0};
+    /* `--restore <file>` directly after the command, so OSC 7577 trust rules matching `<base> --restore <pattern>` see
+     * it with the kept launch flags following (omp 9e49699778) */
+    if (resume_source) {
+        strvec_push(&kept, "--restore");
+        strvec_push(&kept, resume_source);
+    }
+    const char *dropped_cwd = NULL; /* the last value given to --cwd: re-supplied as the session's current cwd */
     for (int i = 1; i < g_proc_argc; i++) {
         const char *arg = g_proc_argv[i];
         if (!strcmp(arg, "--")) break; /* the rest is literal prompt text */
         if (arg[0] != '-') continue;   /* positional: prompt message, @file, or subcommand */
         bool consumes = flag_consumes_value(arg, i + 1 < g_proc_argc ? g_proc_argv[i + 1] : NULL);
-        char *flag = str_starts(arg, "--") ? xstrndup(arg, strcspn(arg, "=")) : xstrdup(arg);
-        bool drop = in_list(ONE_SHOT, flag);
+        const char *eq = str_starts(arg, "--") ? strchr(arg, '=') : NULL;
+        char *flag = eq ? xstrndup(arg, (size_t)(eq - arg)) : xstrdup(arg);
+        bool is_cwd = !strcmp(flag, "--cwd");
+        bool drop = is_cwd || in_list(ONE_SHOT, flag);
         free(flag);
         if (drop) {
-            if (consumes) i++;
+            const char *value = eq ? eq + 1 : consumes ? g_proc_argv[++i] : NULL;
+            if (is_cwd && value) dropped_cwd = value;
             continue;
         }
         strvec_push(&kept, arg);
         if (consumes) strvec_push(&kept, g_proc_argv[++i]);
     }
-    if (resume_source) { /* --restore: a turn the teardown cut off goes on in the relaunched process */
-        strvec_push(&kept, "--restore");
-        strvec_push(&kept, resume_source);
+    if (dropped_cwd && *dropped_cwd && cwd) { /* /move changed it: the relaunch opens where the session is now */
+        strvec_push(&kept, "--cwd");
+        strvec_push_own(&kept, path_abs(cwd, NULL));
     }
     return kept;
 }

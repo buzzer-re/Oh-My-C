@@ -2402,11 +2402,12 @@ static VEC(wt_exit_plan_t) g_wt_plan; /* removed after the terminal is handed ba
 static size_t g_wt_plan_next;
 static bool g_closing;
 static bool g_restart;
-static char *g_restart_resume;
+static char *g_restart_resume, *g_restart_cwd;
 
-bool interactive_restart_requested(char **resume) {
+bool interactive_restart_requested(char **resume, char **cwd) {
     *resume = g_restart_resume;
-    g_restart_resume = NULL;
+    *cwd = g_restart_cwd;
+    g_restart_resume = g_restart_cwd = NULL;
     bool r = g_restart;
     g_restart = false;
     return r;
@@ -2892,6 +2893,8 @@ static void restart_command(ui_t *u) {
     g_restart = true;
     free(g_restart_resume);
     g_restart_resume = a->session && a->session->file && a->session->on_disk ? xstrdup(a->session->file) : NULL;
+    free(g_restart_cwd);
+    g_restart_cwd = a->session ? xstrdup(session_cwd(a->session)) : get_cwd(); /* sessionManager.getCwd() (after /move) */
     tui_stop(u->tui, 0);
 }
 

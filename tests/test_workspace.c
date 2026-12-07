@@ -68,21 +68,39 @@ static void test_workspace_dirs(void) {
     session_free(s);
 }
 
+static void check_argv(strvec_t *k, const char *const *want, size_t n, const char *what) {
+    bool ok = k->n == n;
+    for (size_t i = 0; ok && i < k->n; i++) ok = str_eq(k->v[i], want[i]);
+    sb_t got = SB_INIT;
+    for (size_t i = 0; i < k->n; i++) sb_appendf(&got, "%s ", k->v[i]);
+    CHECK(ok, "%s: %s", what, sb_cstr(&got));
+    sb_free(&got);
+    strvec_free(k);
+}
+
 static void test_restart_argv(void) {
     char *argv[] = {"omc", "--model", "mock/m", "-c", "--resume=abc", "hello", "--goal", "g", "--add-dir", "d",
                     "--session", "s1", "--thinking=high", "--", "--model", "x"};
     launch_remember_argv((int)ARRAY_LEN(argv), argv);
-    strvec_t k = launch_restart_argv("/s/f.jsonl");
-    const char *want[] = {"--model", "mock/m", "--add-dir", "d", "--thinking=high", "--restore", "/s/f.jsonl"};
-    bool ok = k.n == ARRAY_LEN(want);
-    for (size_t i = 0; ok && i < k.n; i++) ok = str_eq(k.v[i], want[i]);
-    sb_t got = SB_INIT;
-    for (size_t i = 0; i < k.n; i++) sb_appendf(&got, "%s ", k.v[i]);
-    CHECK(ok, "restart argv: %s", sb_cstr(&got));
-    sb_free(&got);
-    strvec_free(&k);
-    k = launch_restart_argv(NULL);
+    /* --restore leads, so OSC 7577 trust rules match `<base> --restore <pattern>` (omp 9e49699778) */
+    strvec_t k = launch_restart_argv("/s/f.jsonl", "/w");
+    const char *want[] = {"--restore", "/s/f.jsonl", "--model", "mock/m", "--add-dir", "d", "--thinking=high"};
+    check_argv(&k, want, ARRAY_LEN(want), "restart argv");
+    k = launch_restart_argv(NULL, "/w");
     CHECK(k.n == 5, "no session on disk: no --resume (%zu)", k.n);
+    strvec_free(&k);
+    /* a launch --cwd is re-supplied as the session's current directory (omp 319183d631, ea58d9b9c9) */
+    char *cwd_argv[] = {"omc", "--cwd", "/old", "--model", "mock/m", "--cwd=/older"};
+    launch_remember_argv((int)ARRAY_LEN(cwd_argv), cwd_argv);
+    k = launch_restart_argv(NULL, "/moved/here");
+    char *moved = path_abs("/moved/here", NULL); /* path.resolve (a drive letter on Windows) */
+    const char *want_cwd[] = {"--model", "mock/m", "--cwd", moved};
+    check_argv(&k, want_cwd, ARRAY_LEN(want_cwd), "restart --cwd");
+    free(moved);
+    char *empty_cwd[] = {"omc", "--cwd="};
+    launch_remember_argv((int)ARRAY_LEN(empty_cwd), empty_cwd);
+    k = launch_restart_argv(NULL, "/moved/here");
+    CHECK(k.n == 0, "an empty --cwd is not re-supplied (%zu)", k.n);
     strvec_free(&k);
 }
 

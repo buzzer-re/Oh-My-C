@@ -47,8 +47,8 @@
 
 /* InteractiveMode.restart: replace this process with the launch argv rewritten by restartArgv (execv keeps the
  * PID and the terminal); prints the failure and returns when the exec fails */
-static void restart_exec(const char *resume) {
-    strvec_t args = launch_restart_argv(resume);
+static void restart_exec(const char *resume, const char *cwd) {
+    strvec_t args = launch_restart_argv(resume, cwd);
     char exe[4096];
     ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
     if (n <= 0) n = 0;
@@ -1125,9 +1125,10 @@ out2:
     rc = postmortem_done(rc); /* a signal's teardown is over: its recovery hints, exit 128 + the signal */
     strvec_free(&add_dirs);
     {
-        char *resume = NULL;
-        if (interactive_restart_requested(&resume)) restart_exec(resume); /* returns only when exec failed */
+        char *resume = NULL, *rcwd = NULL;
+        if (interactive_restart_requested(&resume, &rcwd)) restart_exec(resume, rcwd); /* returns only when exec failed */
         free(resume);
+        free(rcwd);
     }
     free(initial);
     strvec_free(&rest);
