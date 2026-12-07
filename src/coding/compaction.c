@@ -1162,7 +1162,38 @@ static bool auth_failure(const result_t *r, const char *err) {
     return r->status == 401 || r->status == 403 || (err && (strstr(err, "credentials") || strstr(err, "No API key")));
 }
 
-/* #compactWithFallbackModel / the auto candidate loop: every candidate with credentials in order */
+/* runAutoCompaction's per-candidate retry (omp 1ac5127d05): a transient, usage-limit or retry-after failure of
+ * candidate `c` is retried under the provider retry settings (retry.enabled / maxRetries / baseDelayMs / maxDelayMs),
+ * after base·2^attempt (at least the provider's own hint). A failure whose input cannot fit, an auth failure or a
+ * timeout is not; neither is a native failure whose transport retried already (Anthropic Messages): the next method
+ * gets it at once (#21885). With another candidate a wait over 30 s moves on instead; the last waits within
+ * retry.maxDelayMs (0 = uncapped). True after the wait, false when the caller moves on. */
+static bool auto_retry_wait(app_t *a, const ai_model_t *c, const result_t *res, const char *err, int attempt, bool more) {
+    if (!settings_bool("retry.enabled", true) || attempt >= settings_int("retry.maxRetries", 10)) return false;
+    if (res->native_error && str_eq(c->api, "anthropic-messages")) return false;
+    uint32_t id = aie_classify_text(err, res->status, c->api, c->provider);
+    if (aie_is(id, AIE_AUTH_FAILED) || aie_is(id, AIE_TIMEOUT) || aie_is(id, AIE_CONTEXT_OVERFLOW)) return false;
+    int64_t hint = app_retry_after_ms(err);
+    if (hint < 0 && !aie_is(id, AIE_TRANSIENT) && !aie_is(id, AIE_USAGE_LIMIT)) return false;
+    double delay = (double)settings_int("retry.baseDelayMs", 500) * pow(2, attempt);
+    if (hint >= 0 && (double)hint > delay) delay = (double)hint;
+    int64_t max_delay = settings_int("retry.maxDelayMs", 5 * 60 * 1000);
+    double cap = more ? 30000.0 : max_delay > 0 ? (double)max_delay : INFINITY;
+    if (delay > cap) {
+        LOGW("Auto-compaction retry delay too long, advancing fallback delayMs=%.0f model=%s/%s", delay, c->provider, c->id);
+        return false;
+    }
+    LOGW("Auto-compaction failed, retrying attempt=%d delayMs=%.0f error=%s model=%s/%s", attempt + 1, delay, err ? err : "",
+         c->provider, c->id);
+    for (int64_t end = mono_ms() + (int64_t)delay; mono_ms() < end;) {
+        if (cancelled(a)) return false;
+        sleep_ms(50);
+    }
+    return !cancelled(a);
+}
+
+/* #compactWithFallbackModel / the auto candidate loop: every candidate with credentials in order. The auto loop
+ * (`any_error_falls_through`) retries each candidate as auto_retry_wait decides. */
 static bool compact_candidates(app_t *a, prep_t *p, const char *instructions, bool remote, bool any_error_falls_through,
                                result_t *r, char **err) {
     mr_pool_t cands = {0};
@@ -1183,7 +1214,15 @@ static bool compact_candidates(app_t *a, prep_t *p, const char *instructions, bo
         free(*err);
         *err = NULL;
         result_t tmp;
-        if (compact_with(a, c, p, instructions, remote, &tmp, err)) {
+        bool done;
+        for (int attempt = 0; !(done = compact_with(a, c, p, instructions, remote, &tmp, err)) && any_error_falls_through &&
+                              !cancelled(a) && auto_retry_wait(a, c, &tmp, *err, attempt, i + 1 < cands.n);
+             attempt++) {
+            result_free(&tmp);
+            free(*err);
+            *err = NULL;
+        }
+        if (done) {
             *r = tmp;
             ok = true;
             break;

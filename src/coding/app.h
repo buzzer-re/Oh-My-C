@@ -244,6 +244,8 @@ struct app {
 /* app notices beyond info/warning/error: "retry_fallback_applied" (from\x1fto\x1frole\x1freason),
  * "retry_fallback_succeeded" (model\x1frole), "retry-recovered" (notes, one per line), "title" */
 char *app_fallback_notice_text(const char *fields); /* "Fallback: from -> to\nreason" (owned) */
+/* parseRetryAfterMsFromError: a retry-after hint in an error text ("retry-after-ms=N", "retry after 12s", ...) or -1 */
+int64_t app_retry_after_ms(const char *err);
 /* the turn-recovery transient-error classification (a retry may succeed) */
 /* hand a structured session event (owned) to app->session_event; true when a listener took it (the caller then
  * skips the plain-text notice the TUI renders for the same transition) */

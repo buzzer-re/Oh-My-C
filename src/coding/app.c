@@ -1336,6 +1336,8 @@ static int64_t retry_after_ms(const char *err) {
     return -1;
 }
 
+int64_t app_retry_after_ms(const char *err) { return retry_after_ms(err); }
+
 char *app_fallback_notice_text(const char *fields) {
     strvec_t f = {0};
     for (const char *s = fields; s;) {
