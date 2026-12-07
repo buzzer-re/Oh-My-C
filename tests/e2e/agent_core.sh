@@ -200,3 +200,6 @@ M=$(ac_mark)
 check "explicit skill paths" "one=True two=True" python3 -I "$T/ac_req.py" "$T/req.jsonl" "$M" '
 s="".join(text(m) for r in main for m in r["messages"][:1])
 print("one=%s two=%s" % ("ext-one" in s and "Explicit one" in s, "ext-two" in s))'
+# an RPC prompt without streamingBehavior waits out a run the agent started (a background delivery) and takes the next
+# turn; an abort while it waits drops it (omp 95575be824)
+check "rpc prompt waits out wake" $'parked completed True\ndropped aborted True' python3 -I "$ROOT/tests/e2e/rpc_park_prompt.py" "$B"

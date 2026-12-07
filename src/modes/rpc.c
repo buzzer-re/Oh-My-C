@@ -73,6 +73,8 @@ struct rpc {
     unsigned agent_ends;
     json_t *skill_msg;  /* the prompt invokes a skill (dispatchRpcSkillPrompt): its built custom message */
     bool resume;        /* the run is a `resume` (AgentSession.resume): no prompt ticket */
+    bool agent_run;     /* the run is one the agent started (a background delivery, a resume, a continuation) */
+    json_t *parked;     /* a client prompt waiting out an agent-started run: {id, text, images, skill} */
     pthread_mutex_t mu;
     /* /btw (rpc-btw.ts) */
     pthread_mutex_t btw_mu;
@@ -1694,6 +1696,23 @@ static void rpc_slash_agent(void *ud) {
     respond(r, r->prompt_id, "prompt", true, d, NULL);
 }
 
+/* an abort drops a prompt still waiting out an agent-started run: its prompt_result reports the drop */
+static void drop_parked(rpc_t *r) {
+    pthread_mutex_lock(&r->mu);
+    json_t *p = r->parked;
+    r->parked = NULL;
+    pthread_mutex_unlock(&r->mu);
+    if (!p) return;
+    json_t *res = json_obj();
+    json_set_str(res, "type", "prompt_result");
+    if (json_get_str(p, "id")) json_set_str(res, "id", json_get_str(p, "id"));
+    json_set_bool(res, "agentInvoked", true);
+    json_set_str(res, "status", "aborted");
+    emit(r, res);
+    json_free(res);
+    json_free(p);
+}
+
 static void *prompt_thread(void *p) {
     rpc_t *r = p;
 again:;
@@ -1821,6 +1840,11 @@ again:;
     bool wake_run = str_eq(r->hidden, "async-result") || r->resume;
     r->resume = false;
     for (;;) {
+        /* a client prompt waiting out this agent-started run takes the next turn (omp 95575be824) */
+        pthread_mutex_lock(&r->mu);
+        bool parked = r->parked != NULL;
+        pthread_mutex_unlock(&r->mu);
+        if (parked) break;
         json_t *run = json_arr();
         pthread_mutex_lock(&r->a->agent->mu);
         for (size_t i = before; i < json_len(r->a->agent->messages); i++) json_push(run, json_clone(json_at(r->a->agent->messages, i)));
@@ -1837,6 +1861,9 @@ again:;
         before = json_len(r->a->agent->messages);
         prev_type = ctype;
         set_settling(r, false); /* a continuation turn: prompts queue into it again */
+        pthread_mutex_lock(&r->mu);
+        r->agent_run = true;
+        pthread_mutex_unlock(&r->mu);
         app_prompt_hidden(r->a, cont, ctype);
         set_settling(r, true);
         free(cont);
@@ -1876,11 +1903,30 @@ again:;
     r->text = NULL;
     free(r->prompt_id);
     r->prompt_id = NULL;
+    if (r->parked) { /* #waitOutAgentStartedRuns: the parked prompt runs next, ahead of late deliveries */
+        json_t *pk = r->parked;
+        r->parked = NULL;
+        r->text = xstrdup(json_get_str(pk, "text"));
+        r->prompt_id = json_get_str(pk, "id") ? xstrdup(json_get_str(pk, "id")) : NULL;
+        r->images = json_take(pk, "images");
+        r->skill_msg = json_take(pk, "skill");
+        json_free(pk);
+        r->hidden = NULL;
+        r->agent_run = false;
+        slash_parsed_t sp = {0};
+        const slash_cmd_t *sc = !r->skill_msg && slash_parse(r->text, &sp) ? slash_lookup(sp.name) : NULL;
+        if (sp.name) slash_parsed_free(&sp);
+        r->slash = sc && sc->handle;
+        r->slash_reply = false; /* acknowledged when it parked */
+        pthread_mutex_unlock(&r->mu);
+        goto again;
+    }
     /* a job may have settled between the run's last check and now: deliver it in this same thread */
     char *late = jobs_undelivered(r->a->env->jobs) || jobs_has_notices(r->a->env->jobs) ? app_job_results_text(r->a) : NULL;
     if (late) {
         r->text = late;
         r->hidden = "async-result";
+        r->agent_run = true;
         r->images = NULL;
         pthread_mutex_unlock(&r->mu);
         goto again;
@@ -1909,6 +1955,7 @@ static void rpc_wake(void *ud) {
     r->running = true;
     r->settling = false;
     r->hidden = "async-result";
+    r->agent_run = true;
     r->text = t;
     r->prompt_id = NULL;
     r->images = NULL;
@@ -3428,6 +3475,7 @@ static void handle(rpc_t *r, json_t *cmd) {
     } else if (!strcmp(type, "prompt") || !strcmp(type, "abort_and_prompt")) {
         const char *msg = json_get_str(cmd, "message");
         if (!strcmp(type, "abort_and_prompt")) {
+            drop_parked(r);
             app_abort(a);
             for (int k = 0; k < 600; k++) { /* wait for the run to unwind (max ~60s) */
                 pthread_mutex_lock(&r->mu);
@@ -3461,6 +3509,21 @@ static void handle(rpc_t *r, json_t *cmd) {
             usleep(10 * 1000);
             pthread_mutex_lock(&r->mu);
         }
+        /* #waitOutAgentStartedRuns (omp 95575be824): a prompt without streamingBehavior that lands while only a run
+         * the agent started streams (a background delivery, a resume, a continuation) waits for it and takes the next
+         * turn; one more prompt meanwhile, or one during a client prompt's run, still joins the live run */
+        if (r->running && r->agent_run && !r->parked && !json_get_str(cmd, "streamingBehavior")) {
+            json_t *p = json_obj();
+            if (id) json_set_str(p, "id", id);
+            json_set_str(p, "text", msg ? msg : "");
+            json_t *imgs = json_get_arr(cmd, "images");
+            if (imgs && !skill_msg) json_set(p, "images", json_clone(imgs));
+            if (skill_msg) json_set(p, "skill", skill_msg);
+            r->parked = p;
+            pthread_mutex_unlock(&r->mu);
+            respond(r, id, type, true, NULL, NULL);
+            return;
+        }
         if (r->running) {
             pthread_mutex_unlock(&r->mu);
             const char *behav = json_get_str(cmd, "streamingBehavior");
@@ -3488,6 +3551,7 @@ static void handle(rpc_t *r, json_t *cmd) {
         r->running = true;
         r->settling = false;
         r->hidden = NULL;
+        r->agent_run = false;
         r->text = xstrdup(msg ? msg : "");
         r->prompt_id = id ? xstrdup(id) : NULL;
         json_t *imgs = json_get_arr(cmd, "images");
@@ -3563,6 +3627,7 @@ static void handle(rpc_t *r, json_t *cmd) {
         r->settling = false;
         r->hidden = NULL;
         r->resume = true;
+        r->agent_run = true;
         r->text = xstrdup("");
         r->prompt_id = NULL;
         r->images = NULL;
@@ -3584,6 +3649,7 @@ static void handle(rpc_t *r, json_t *cmd) {
         else agent_follow_up(a->agent, m);
         respond(r, id, type, true, NULL, NULL);
     } else if (!strcmp(type, "abort")) {
+        drop_parked(r);
         abort_start(r, id, "abort", NULL, rpc_abort_user); /* session.abort({reason: USER_INTERRUPT_LABEL}) */
     } else if (!strcmp(type, "goal")) {
         const char *op = json_get_str(cmd, "op");
@@ -4388,6 +4454,7 @@ void rpc_detach(rpc_t *r) {
     strvec_free(&r->open_ids);
     vec_free(&r->dialogs);
     json_free(r->waiting);
+    json_free(r->parked);
     free(r->open_dir);
     pthread_mutex_destroy(&r->out_mu);
     pthread_mutex_destroy(&r->ui_mu);
