@@ -151,6 +151,7 @@ static void write_out(const char *s, size_t n) {
 static char *dump_js(const json_t *j, size_t *len) {
     sb_t b = SB_INIT;
     json_dump_js_sb(&b, j);
+    json_escape_line_breakers_sb(&b, 0); /* stringifyJsonLine */
     if (len) *len = b.len;
     return sb_detach(&b);
 }

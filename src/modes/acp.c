@@ -104,6 +104,7 @@ static int g_proto_fd = 1; /* the JSON-RPC transport; fd 1 is rerouted to stderr
 static void wire_send(json_t *o) {
     sb_t b = SB_INIT;
     json_dump_js_sb(&b, o);
+    json_escape_line_breakers_sb(&b, 0); /* the ndjson writer escapes line breakers (utils acp/stream.ts) */
     sb_putc(&b, '\n');
     pthread_mutex_lock(&g_wire);
     size_t off = 0;

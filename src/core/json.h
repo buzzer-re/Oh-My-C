@@ -107,6 +107,8 @@ char *json_quote(const char *s);
  * U+2028/2029 raw, duplicate keys collapsed like JSON.parse) */
 char *json_dump_js(const json_t *j);
 void json_dump_js_sb(sb_t *b, const json_t *j);
+/* escapeJsonLineBreakers on b from byte `from`: U+0085/U+2028/U+2029 as \u escapes (JSON-lines output) */
+void json_escape_line_breakers_sb(sb_t *b, size_t from);
 void json_js_quote_sb(sb_t *b, const char *s, size_t len); /* JSON.stringify(string) */
 void json_js_num_sb(sb_t *b, double d);                    /* String(number) for finite values */
 

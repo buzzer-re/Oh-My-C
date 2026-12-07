@@ -228,6 +228,11 @@ check "glob missing"   $'Tool said: None of the 2 paths exist:\n- nope/*.ts\n- a
 check "plain answer"   "plain answer"                    "$B" --model mock/mock-1 -p "hi"
 check "continue"       "plain answer"                    "$B" --model mock/mock-1 -c -p "again"
 check "json mode"      '"type":"agent_end"'              "$B" --model mock/mock-1 --mode json -p "bash:echo j"
+# U+0085/U+2028/U+2029 in tool output are escaped, so line readers (Python splitlines) keep each event whole (omp a887bf01e9)
+check "json line breakers" "lines ok"  bash -c "'$B' --model mock/mock-1 --no-session --mode json -p \"bash:printf 'a\\\\342\\\\200\\\\250b\\\\342\\\\200\\\\251c'\" </dev/null | python3 -I -c 'import json,sys
+t = sys.stdin.read()
+ok = all(json.loads(l) is not None for l in t.splitlines() if l) and \"\\\\u2028b\\\\u2029c\" in t
+print(\"lines ok\" if ok else t[-400:])'"
 check "rpc mode"       '"status":"completed"'            bash -c "printf '%s\n' '{\"id\":\"1\",\"type\":\"prompt\",\"message\":\"bash:echo r\"}' | (cat; sleep 2) | '$B' --model mock/mock-1 --mode rpc"
 check "sessions list"  "msgs"                            "$B" sessions
 check "no-session"     "plain answer"                    "$B" --model mock/mock-1 --no-session -p "x"

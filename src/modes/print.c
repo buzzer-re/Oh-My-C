@@ -16,6 +16,7 @@ static pthread_mutex_t g_out = PTHREAD_MUTEX_INITIALIZER;
 void out_json_line(const json_t *j) {
     sb_t b = SB_INIT;
     json_dump_sb(&b, j, 0);
+    json_escape_line_breakers_sb(&b, 0); /* stringifyJsonLine */
     sb_putc(&b, '\n');
     pthread_mutex_lock(&g_out);
     fwrite(b.s, 1, b.len, stdout);
