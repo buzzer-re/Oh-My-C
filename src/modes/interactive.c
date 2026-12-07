@@ -1022,6 +1022,7 @@ static void start_prompt_with(ui_t *u, const char *text, json_t *attachments) {
     if (!mcp) {
         msgview_t *v = mv_new(MV_USER);
         v->text = xstrdup(text);
+        v->images = ui_user_images(attachments);
         add_view(u, v);
         strvec_push(&u->optimistic, text); /* its message_start is already drawn */
     }

@@ -386,7 +386,9 @@ Ports of omp's input-controller image paste flow and `prompt/{composer-attachmen
   status row and the editor gap.
 - On submit, unreferenced attachments are dropped and markers renumbered (`compactImageMarkers`); each image
   with a file behind it sends the hidden `image-attachment` notice (`prompts/system/image-attachment.md`) as a
-  developer turn before the user message. User bubbles show `[Image #N, ...]` markers as chips.
+  developer turn before the user message. User bubbles show `[Image #N, ...]` markers as chips, and the
+  attached images under the bubble where the terminal draws images (Kitty, iTerm2, SIXEL; `terminal.showImages`
+  hides them).
 - Errors follow omp: `Image not found at <path>` (with the SSH hint), `Pasted path is not a supported image`,
   `Image file too large: ...`, `Failed to read pasted image path`, `Clipboard is empty`.
 

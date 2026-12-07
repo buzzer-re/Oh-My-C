@@ -46,6 +46,7 @@ typedef struct {
     int64_t cache_miss; /* assistant: prompt tokens reprocessed after a cache invalidation (0 = no marker) */
     int fence_stable;   /* streaming assistant: rows of its render that an open fence's finished lines settle (-1 none) */
     json_t *tool_images; /* assistant: {toolCallId: [image blocks]} of its grouped reads (setToolResultImages) */
+    json_t *images;      /* user: the prompt's attached image blocks, drawn under the bubble (NULL when none) */
     /* tool */
     char *tool_name, *tool_id;
     json_t *args;
@@ -269,6 +270,9 @@ void ui_toggle_tool_activity(ui_t *u);                  /* app.tools.toggleVisib
 bool ui_inline_images(void); /* terminal.showImages and an image protocol: images draw as graphics */
 /* one inline image's rows at `width` (Image component with resolveImageOptions; text fallback in toolOutput) */
 void ui_image_rows(const char *b64, const char *mime, const char *key, int width, strvec_t *out);
+/* a sent prompt's attached images for its MV_USER view: the image blocks of a message's `content`, or the `image`s of
+ * composer attachments ([{image, path?}]); NULL when there are none */
+json_t *ui_user_images(const json_t *content_or_attachments);
 /* a grouped read's result images: shown by the assistant message that issued the call */
 void ui_read_images(ui_t *u, const char *tool_call_id, const json_t *content);
 void ui_set_tool_activity(ui_t *u, int mode);
