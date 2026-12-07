@@ -656,11 +656,17 @@ typedef struct {
 
 static void start_hidden(ui_t *u, const char *text, const char *ctype);
 
+static bool g_closing; /* ix_shutdown began */
+
 static void goal_continue_cb(void *ud) {
     ui_t *u = ud;
     char *c = u->goal_cont;
     u->goal_cont = NULL;
     if (!c) return;
+    if (g_closing) { /* teardown: no hidden continuation turn into a closing session (omp 8b54aea189) */
+        free(c);
+        return;
+    }
     char *draft = tui_editor_get_text(u->editor);
     bool busy = u->worker_running || (draft && *draft) || u->picker_kind;
     free(draft);
@@ -2422,7 +2428,6 @@ typedef struct {
 } wt_exit_plan_t;
 static VEC(wt_exit_plan_t) g_wt_plan; /* removed after the terminal is handed back */
 static size_t g_wt_plan_next;
-static bool g_closing;
 static bool g_restart;
 static char *g_restart_resume;
 
