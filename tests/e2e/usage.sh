@@ -3,7 +3,7 @@
 # overrides (as omp does), Codex (canonical ChatGPT origin only) through OMC_AUTH_URL_REWRITE. Expected strings
 # were checked against omp v18.14.2 driven against the same mock.
 USGPORT=$((PORT + 13))
-MOCK_LOG="$T/usage.jsonl" MOCK_COPILOT_CREDITS="$T/copilot-credits" python3 -I "$ROOT/tests/e2e/mock_usage.py" $USGPORT & USGPID=$!
+MOCK_LOG="$T/usage.jsonl" MOCK_COPILOT_CREDITS="$T/copilot-credits" MOCK_CLAUDE_429="$T/claude-429" python3 -I "$ROOT/tests/e2e/mock_usage.py" $USGPORT & USGPID=$!
 for _ in $(seq 50); do (exec 3<>/dev/tcp/127.0.0.1/$USGPORT) 2>/dev/null && break; sleep 0.1; done
 mkdir -p "$T/usgagent" "$T/usgwork"
 cat > "$T/usgagent/models.yml" <<YML
@@ -67,13 +67,18 @@ check "usage rpc"        $'Anthropic\\n  Models with usage data\\n    anthropic/
     bash -c "printf '%s\n' '{\"id\":\"u\",\"type\":\"prompt\",\"message\":\"/usage\"}' | (cat; sleep 3) | ${USGENV[*]} '$B' --model anthropic/claude-sonnet-4-5 --mode rpc"
 check "usage acp"        '"provider":"anthropic","fetchedAt"' \
     bash -c "printf '%s\n' '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":1}}' '{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"_omp/usage\",\"params\":{}}' | (cat; sleep 3) | ${USGENV[*]} '$B' acp"
-# probe shapes: Claude OAuth headers (usage betas, claude-cli UA), Codex account header, Z.AI raw Authorization
+# usage.refreshInterval off: a requested /usage drops cached reports and reaches the endpoint (omp requestUsageReports)
+printf 'usage:\n  refreshInterval: "off"\n' > "$T/usgagent/config.yml"
+n=$(wc -l < "$T/usage.jsonl")
+check "usage refresh off" "1"  bash -c "printf '%s\n' '{\"id\":\"u\",\"type\":\"prompt\",\"message\":\"/usage\"}' | (cat; sleep 3) | ${USGENV[*]} '$B' --model anthropic/claude-sonnet-4-5 --mode rpc >/dev/null 2>&1; tail -n +$((n + 1)) '$T/usage.jsonl' | grep -c '\"/api/oauth/usage\"'"
+rm -f "$T/usgagent/config.yml"
+# probe shapes: Claude OAuth headers (only the OAuth beta since omp 40201ec6ad, claude-cli UA), Codex account header, Z.AI raw Authorization
 python3 -I - "$T/usage.jsonl" <<'PY' && echo "   ok  usage request shape" || { echo "   FAIL usage request shape"; fail=1; }
 import json, sys
 rows = [json.loads(l) for l in open(sys.argv[1])]
 claude = [r for r in rows if r["path"] == "/api/oauth/usage"]
 assert claude and claude[0]["headers"]["authorization"] == "Bearer sk-ant-oat01-mock", claude[:1]
-assert claude[0]["headers"]["anthropic-beta"].startswith("claude-code-20250219,oauth-2025-04-20,"), claude[0]["headers"]
+assert claude[0]["headers"]["anthropic-beta"] == "oauth-2025-04-20", claude[0]["headers"]
 assert claude[0]["headers"]["user-agent"].startswith("claude-cli/"), claude[0]["headers"]
 assert any(r["path"] == "/api/oauth/usage?cedar_ember=1&skip_spend=1" for r in rows)
 codex = [r for r in rows if r["path"] == "/backend-api/wham/usage"]
@@ -83,5 +88,15 @@ assert zai and zai[0]["headers"]["authorization"] == "zai-mock-key", zai[:1]
 consume = [r for r in rows if r["path"].endswith("/consume")]
 assert consume and consume[0]["body"]["credit_id"] == "rc_1" and consume[0]["body"]["account_id"] == "acct-codex-1", consume
 PY
+# a usage 429 holds every account of the endpoint for the server's Retry-After, shared through the cache (omp 3e33302e65)
+"${USGENV[@]}" "$B" usage invalidate -p anthropic >/dev/null 2>&1 </dev/null; touch "$T/claude-429"
+"${USGENV[@]}" timeout 30 "$B" usage -p anthropic >/dev/null 2>&1 </dev/null; rm -f "$T/claude-429"
+check "usage 429 hold"   "held 3600"  python3 -I -c 'import json, sys, time
+e = json.load(open(sys.argv[1])).get("usage-throttle:anthropic", {})
+left = (e.get("retryAfter", 0) / 1000 - time.time())
+print("held 3600" if 3500 < left <= 3600 else "left %r" % left)' "$T/usgagent/usage-cache.json"
+n=$(wc -l < "$T/usage.jsonl"); "${USGENV[@]}" timeout 30 "$B" usage -p anthropic >/dev/null 2>&1 </dev/null
+check "usage 429 held"   "0"  bash -c "tail -n +$((n + 1)) '$T/usage.jsonl' | grep -c '/api/oauth/usage'"
+"${USGENV[@]}" "$B" usage invalidate -p anthropic >/dev/null 2>&1 </dev/null
 popd >/dev/null
 kill $USGPID 2>/dev/null

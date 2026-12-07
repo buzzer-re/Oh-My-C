@@ -133,8 +133,19 @@ static json_t *descriptor(const char *provider) {
 
 json_t *auth_oauth_providers(void) { return catalog_auth_providers(); }
 
+/* isLoginListed: a built-in login whose `listed-from` instant is still ahead stays out of the pickers unless a login
+ * for it is stored; `/login <id>` still reaches it */
 bool auth_login_listed(const json_t *d) {
-    return json_get_obj(d, "login") && !catalog_provider_pause_reason(json_get_str(d, "id"));
+    const char *id = json_get_str(d, "id");
+    if (!json_get_obj(d, "login") || catalog_provider_pause_reason(id)) return false;
+    int64_t from = catalog_provider_listed_from(id);
+    if (from < 0 || from <= now_ms()) return true;
+    const char *store = json_get_str(d, "storeAs");
+    pthread_mutex_lock(&g_mu);
+    load();
+    bool held = json_get_obj(g_store, store ? store : id) != NULL;
+    pthread_mutex_unlock(&g_mu);
+    return held;
 }
 
 char *auth_login_name(const json_t *d) {
@@ -560,8 +571,40 @@ int auth_oauth_code_flow(const actx_t *c, const json_t *login, json_t **cred_out
     if (listen_any && !json_get_bool(cb, "manualOnly", false)) {
         int bound = port;
         lfd = listen_port(port, &bound);
+        /* #startOnRegisteredFallbackPort (omp f18aaee53d): a second port the provider also registered for this client
+         * (Codex 1457) is tried first, its redirect URI moved there; not when the port came from the environment */
+        int fb = (int)json_get_int(cb, "fallbackPort", 0);
+        bool registered = false;
+        if (lfd < 0 && fb > 0 && fb != port && env_port < 0) {
+            char *moved = NULL;
+            if (!redirect) moved = xstrdup("");
+            else if (str_starts(redirect, "http://")) {
+                /* the configured URI with its port swapped */
+                const char *h = redirect + 7, *e = h + strcspn(h, "/?#");
+                const char *colon = memchr(h, ':', (size_t)(e - h));
+                const char *hend = colon ? colon : e;
+                moved = xasprintf("http://%.*s:%d%s", (int)(hend - h), h, fb, e);
+            }
+            int fl = moved ? listen_port(fb, &bound) : -1;
+            if (fl >= 0) {
+                lfd = fl;
+                registered = true;
+                if (*moved) {
+                    free(redirect);
+                    redirect = moved;
+                    moved = NULL;
+                }
+            }
+            free(moved);
+        }
         if (lfd < 0 && json_get_bool(cb, "portFallback", false) && !redirect) lfd = listen_port(0, &bound);
         if (lfd >= 0) port = bound;
+        if (registered) {
+            char *m = xasprintf("Preferred port %d unavailable, using registered port %d", preferred, port);
+            actx_progress(c, m);
+            free(m);
+            preferred = port; /* reported above */
+        }
     }
     if (!redirect)
         redirect = xasprintf("http://%s:%d%s", json_get_str(cb, "hostname") ? json_get_str(cb, "hostname") : "localhost",

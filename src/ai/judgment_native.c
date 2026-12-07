@@ -4,7 +4,8 @@
  *   openrouter-decisions  POST {baseUrl}/decisions         same body, images as image_url parts in state
  *   openai-decisions      POST {baseUrl}/decisions         openai-decisions.ts: questions as an array, translated both ways
  *   workers-ai-systemone  POST {baseUrl with account}/{model}  {state, model: last segment, questions[, images]},
- *                         answers inside Cloudflare's {result, success, errors} envelope
+ *                         answers inside Cloudflare's {result, success, errors} envelope (or unwrapped, from a proxy
+ *                         baseUrl without `<account>`)
  *   liquid-systemone      POST {baseUrl}/decisions/v1/systemone  {state, model, questions[, images: data URLs]}
  *   nace-systemone        POST {baseUrl}/v1/systemone      the liquid body, media data URLs in text described
  *   google-decisions      POST {baseUrl}/decisions         google-decisions.ts: `input`, positional `q<i>` questions,
@@ -198,6 +199,33 @@ static char *data_url(const json_t *img) {
                      json_get_str(img, "data") ? json_get_str(img, "data") : "");
 }
 
+/* bifrostGatewayRoute (omp 461b73d3b0 / 154c464187): "<provider>/<model>" a Bifrost gateway reports serving the request
+ * with in place of `sent` (routing headers that echo `sent`, a different model), else NULL. Owned. */
+static char *bifrost_route(const http_headers_t *h, const char *sent) {
+    const char *rq_model = http_headers_get(h, "x-bifrost-routing-info-requested-model");
+    const char *prov = http_headers_get(h, "x-bifrost-routing-info-provider");
+    const char *model = http_headers_get(h, "x-bifrost-routing-info-model");
+    if (!rq_model || !*rq_model || !prov || !*prov || !model || !*model || !strcmp(model, rq_model)) return NULL;
+    const char *rq_prov = http_headers_get(h, "x-bifrost-routing-info-requested-provider");
+    char *echo = rq_prov && *rq_prov ? xasprintf("%s/%s", rq_prov, rq_model) : xstrdup(rq_model);
+    bool same = str_eq(echo, sent);
+    free(echo);
+    return same ? xasprintf("%s/%s", prov, model) : NULL;
+}
+
+/* servedCatalogModel: the priced catalog model behind a route: the gateway-qualified id under the requested model's
+ * provider, then under `bifrost`, then the plain upstream `<provider>/<model>`; NULL when none is priced */
+static const ai_model_t *served_catalog_model(const ai_model_t *requested, const char *route) {
+    const char *slash = strchr(route, '/');
+    char *up_prov = slash ? xstrndup(route, (size_t)(slash - route)) : NULL;
+    const ai_model_t *cands[3] = {catalog_find(requested->provider, route), catalog_find("bifrost", route),
+                                  up_prov ? catalog_find(up_prov, slash + 1) : NULL};
+    free(up_prov);
+    for (int i = 0; i < 3; i++)
+        if (cands[i] && (cands[i]->cost_input > 0 || cands[i]->cost_output > 0)) return cands[i];
+    return NULL;
+}
+
 static double usage_num(const json_t *u, const char *k, double def) {
     json_t *v = json_get(u, k);
     return json_is_num(v) ? (v->is_int ? (double)v->u.num.i : v->u.num.d) : def;
@@ -342,7 +370,7 @@ json_t *ai_native_judge(const ai_model_t *m, const char *key, const json_t *stat
         return NULL;
     }
     /* target + body */
-    char *url = NULL, *token = NULL;
+    char *url = NULL, *token = NULL, *route = NULL; /* route: a Bifrost-reported served model */
     json_t *body = json_obj();
     http_headers_t h = {0};
     if (json_is_obj(m->headers)) {
@@ -356,7 +384,12 @@ json_t *ai_native_judge(const ai_model_t *m, const char *key, const json_t *stat
         free(gw);
         const char *a = acct ? acct : env_get("CLOUDFLARE_ACCOUNT_ID");
         char *at = a ? str_trim(a) : NULL;
-        if (!at || !*at) {
+        /* an account id is needed only for a baseUrl with the `<account>` placeholder; a proxy route without it takes
+         * the key as is (omp 6c37390c77, bd1b08be0a) */
+        if (!strstr(base, "<account>")) {
+            url = xasprintf("%s/%s", base, wire_model);
+            token = xstrdup(ok && tok ? tok : key);
+        } else if (!at || !*at) {
             *err = xstrdup("Cloudflare account ID is required: log in to Cloudflare Workers AI again or set CLOUDFLARE_ACCOUNT_ID");
         } else {
             sb_t b = SB_INIT;
@@ -562,6 +595,8 @@ json_t *ai_native_judge(const ai_model_t *m, const char *key, const json_t *stat
             } else if (r.status >= 200 && r.status < 300) {
                 resp = json_parse_str(r.body ? r.body : "");
                 if (!resp) *err = xasprintf("%s returned a malformed judgment response", label);
+                free(route);
+                route = bifrost_route(&r.headers, wire_model);
             } else {
                 /* isGatewayCredentialsExhausted: a gateway's 502 upstream_credentials_exhausted (every upstream key
                  * for the provider and model failed) cannot succeed until the gateway's keys change */
@@ -577,7 +612,9 @@ json_t *ai_native_judge(const ai_model_t *m, const char *key, const json_t *stat
         if (resp) {
             if (str_eq(api, "openai-decisions") && json_get_arr(resp, "answers")) decisions_decode(resp);
             if (str_eq(api, "google-decisions") && json_get_obj(resp, "answers")) gdecisions_decode(resp, wire_q);
-            const json_t *res = str_eq(api, "workers-ai-systemone") ? json_get(resp, "result") : resp;
+            /* Cloudflare's {result, success, errors} envelope, or the unwrapped System One body a proxy returns */
+            const json_t *res = resp;
+            if (str_eq(api, "workers-ai-systemone") && json_get_obj(json_get_obj(resp, "result"), "answers")) res = json_get(resp, "result");
             const json_t *ans = json_get_obj(res, "answers");
             if (!json_is_obj(res) || !ans) {
                 *err = xasprintf("%s returned a malformed judgment response", label);
@@ -608,7 +645,9 @@ json_t *ai_native_judge(const ai_model_t *m, const char *key, const json_t *stat
                     const json_t *usage = json_get_obj(res, "usage");
                     double in = usage_num(usage, "input_tokens", 0);
                     double c = usage_num(usage, "cost", -1);
-                    if (cost) *cost += c >= 0 ? c : in * m->cost_input / 1e6;
+                    /* an unbilled answer a gateway served with another model is priced at that model's rates */
+                    const ai_model_t *served = route ? served_catalog_model(m, route) : NULL;
+                    if (cost) *cost += c >= 0 ? c : in * (served ? served : m)->cost_input / 1e6;
                     if (tokens) {
                         tokens[0] = (int64_t)in;
                         tokens[1] = (int64_t)usage_num(usage, "output_tokens", 0);
@@ -625,6 +664,7 @@ json_t *ai_native_judge(const ai_model_t *m, const char *key, const json_t *stat
     http_headers_free(&h);
     json_free(body);
     json_free(wire_q);
+    free(route);
     free(url);
     free(token);
     free(label);

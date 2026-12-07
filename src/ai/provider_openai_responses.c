@@ -375,15 +375,19 @@ bool oair_encrypted_reasoning_floor(const json_t *msg) {
 }
 
 /* isOpenAIResponsesRefusedEncryptedReasoningError: the server refused a replayed `encrypted_content` blob it no
- * longer honors (another key or credential, expired, unverifiable); resending the same history fails the same way */
+ * longer honors (another key, credential, account or provider, expired, unverifiable); resending the same history fails the same way */
 bool oair_refused_encrypted_reasoning(const char *msg) {
     if (!msg) return false;
     if (strstr(msg, "invalid_encrypted_content")) return true;
-    static const char *const why[] = {"was not issued to this caller", "has expired", "could not be verified"};
+    /* Bedrock behind a gateway: "encrypted reasoning was created for a different account or provider" (omp bda28933a5) */
+    static const char *const why[] = {"was not issued to this caller", "has expired", "could not be verified",
+                                      "was created for a different account or provider"};
     for (const char *p = msg; (p = str_istr(p, "encrypted")); p++) {
         const char *q = p + 9;
-        if ((*q != ' ' && *q != '_') || strncasecmp(q + 1, "content", 7) != 0) continue;
-        q += 8;
+        if (*q != ' ' && *q != '_') continue;
+        if (!strncasecmp(q + 1, "content", 7)) q += 8;
+        else if (!strncasecmp(q + 1, "reasoning", 9)) q += 10;
+        else continue;
         if (isalnum((unsigned char)*q) || *q == '_') continue;
         const char *eol = strchr(q, '\n');
         size_t span = eol ? (size_t)(eol - q) : strlen(q);
@@ -889,8 +893,9 @@ static void apply_sampling(json_t *p, const ai_model_t *m, const ai_stream_opts_
     int64_t cap = oai_output_tokens(m, o, model_compat_bool(m, "clampOutputToModelMax", false));
     if (cap > 0) json_set_int(p, "max_output_tokens", cap);
     if (model_compat_bool(m, "supportsSamplingParams", true)) {
-        if (!isnan(o->temperature)) json_set_num(p, "temperature", o->temperature);
-        if (!isnan(o->top_p)) json_set_num(p, "top_p", o->top_p);
+        if (!isnan(o->temperature) && ai_sampling_allowed(m, "temperature")) json_set_num(p, "temperature", o->temperature);
+        if (!isnan(o->top_p) && ai_sampling_allowed(m, "top_p")) json_set_num(p, "top_p", o->top_p);
+        if (o->top_k > 0 && ai_sampling_allowed(m, "top_k")) json_set_int(p, "top_k", o->top_k);
     }
     if (oai_send_service_tier(m, o->service_tier)) json_set_str(p, "service_tier", o->service_tier);
 }
@@ -1478,6 +1483,26 @@ static void finalize_pending_calls(oair_stream_t *s) {
 
 static int64_t jint(const json_t *o, const char *k, int64_t def) { return json_is_num(json_get(o, k)) ? json_get_int(o, k, def) : def; }
 
+/* responsesCacheWriteTokens: the scalar input_tokens_details.cache_write_tokens, else the sum of the numeric TTL buckets
+ * (ttl_30m_tokens, ttl_12h_tokens) of cache_write_tokens_details, nested or top-level (Codex reports writes only
+ * there); -1 when neither reports any (omp c41cbf78df, c421ddc031, ce66d11365) */
+static int64_t ttl_sum(const json_t *t) {
+    int64_t sum = 0;
+    if (json_is_num(json_get(t, "ttl_30m_tokens"))) sum += json_get_int(t, "ttl_30m_tokens", 0);
+    if (json_is_num(json_get(t, "ttl_12h_tokens"))) sum += json_get_int(t, "ttl_12h_tokens", 0);
+    return sum;
+}
+
+static bool has_ttl(const json_t *t) { return json_is_num(json_get(t, "ttl_30m_tokens")) || json_is_num(json_get(t, "ttl_12h_tokens")); }
+
+static int64_t cache_write_tokens(const json_t *u, const json_t *d) {
+    if (json_is_num(json_get(d, "cache_write_tokens"))) return json_get_int(d, "cache_write_tokens", 0);
+    const json_t *t = json_get_obj(d, "cache_write_tokens_details");
+    if (!has_ttl(t)) t = json_get_obj(u, "cache_write_tokens_details");
+    int64_t sum = ttl_sum(t);
+    return sum > 0 ? sum : -1;
+}
+
 static void apply_usage(oair_stream_t *s, const json_t *u) {
     if (!json_is_obj(u)) return;
     json_t *d = json_get_obj(u, "input_tokens_details"), *od = json_get_obj(u, "output_tokens_details");
@@ -1485,7 +1510,7 @@ static void apply_usage(oair_stream_t *s, const json_t *u) {
     if (cached < 0) cached = jint(u, "prompt_cache_hit_tokens", 0);
     int64_t hit = jint(u, "prompt_cache_hit_tokens", -1), miss = jint(u, "prompt_cache_miss_tokens", -1);
     oai_usage_accounting(&s->b, jint(u, "input_tokens", 0), jint(u, "output_tokens", 0), cached,
-                         jint(od, "reasoning_tokens", 0), jint(d, "cache_write_tokens", -1), miss, hit >= 0 && miss >= 0);
+                         jint(od, "reasoning_tokens", 0), cache_write_tokens(u, d), miss, hit >= 0 && miss >= 0);
 }
 
 static void set_stop(oair_stream_t *s, const char *stop) {
@@ -2140,7 +2165,7 @@ json_t *ai_openai_remote_compact(const ai_model_t *m, const char *api_key, const
                 aib_init(&b, m, NULL, NULL);
                 oai_usage_accounting(&b, json_get_int(u, "input_tokens", 0), json_get_int(u, "output_tokens", 0),
                                      jint(idt, "cached_tokens", 0), jint(odt, "reasoning_tokens", 0),
-                                     jint(idt, "cache_write_tokens", -1), -1, false);
+                                     cache_write_tokens(u, idt), -1, false);
                 json_t *um = aib_finish(&b, "stop", NULL);
                 aib_free(&b);
                 json_set(um, "content", json_arr());

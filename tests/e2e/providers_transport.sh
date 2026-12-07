@@ -86,6 +86,12 @@ check "workers login"   "Logged in to Cloudflare Workers AI"  bash -c "printf 'w
 printf 'modelRoles:\n  judge: cloudflare-workers-ai/@cf/cloudflare/clef\n' > "$T/pagent/config.yml"
 check "workers judge"   "verdict {'type': 'bool', 'bool': 0.9}"  "${XENV[@]}" OMC_PROVIDER_URL_REWRITE="https://api.cloudflare.com=$XB/cfapi,https://api.kilo.ai=$XB/kilo" "$B" --model "kilo/~anthropic/claude-sonnet-latest" --no-session -p "$JQ"
 check "workers wire"    "/cfapi/client/v4/accounts/acct7/ai/run/@cf/cloudflare/clef Bearer wa-tok clef"  "${XL[@]}" /cfapi/ 'x["path"], h.get("authorization"), b.get("model")'
+# a proxy baseUrl without `<account>` needs no account id and may answer unwrapped (omp 6c37390c77, bd1b08be0a)
+mkdir -p "$T/wproxy"
+printf 'providers:\n  cloudflare-workers-ai:\n    baseUrl: %s/wproxy/workers-ai/run\n    apiKey: wp-key\n  mock:\n    baseUrl: %s/wpm\n    apiKey: wpm-key\n    api: openai-completions\n    models:\n      - id: c\n        name: C\n' "$XB" "$XB" > "$T/wproxy/models.yml"
+printf 'modelRoles:\n  judge: cloudflare-workers-ai/@cf/cloudflare/clef\n' > "$T/wproxy/config.yml"
+check "workers proxy"   "verdict {'type': 'bool', 'bool': 0.9}"  "${XENV[@]}" OMC_CODING_AGENT_DIR="$T/wproxy" "$B" --model mock/c --no-session -p "$JQ"
+check "workers proxy wire" "/wproxy/workers-ai/run/@cf/cloudflare/clef Bearer wp-key"  "${XL[@]}" /wproxy/ 'x["path"], h.get("authorization")'
 # Liquid AI d1 (decisions/v1/systemone), Nace Drex (v1/systemone, media data URLs in text described) and Gemini
 # Decisions (positional q<i> questions, x-goog-api-key) (omp 88201f3057, bd06875649, d2fee621ea, 1bd5c0c2b6)
 printf 'modelRoles:\n  judge: liquid/d1.1\n' > "$T/pagent/config.yml"

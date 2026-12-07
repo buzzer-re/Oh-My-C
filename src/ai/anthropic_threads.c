@@ -195,7 +195,13 @@ static json_t *fingerprint_of(const json_t *p, const char *beta_header) {
     json_t *f = json_obj();
     for (size_t i = 0; i < ARRAY_LEN(keys); i++) {
         json_t *v = json_get(p, keys[i]);
-        if (v) json_set(f, keys[i], json_clone(v));
+        if (!v) continue;
+        json_t *c = json_clone(v);
+        /* fixedSystem: Claude Code's billing block changes every request (cch, cc_prev_req, prompt and turn ids); the
+         * API reads it apart from the thread's fixed system */
+        if (!strcmp(keys[i], "system") && json_is_arr(c) && str_starts(json_get_str(json_at(c, 0), "text"), "x-anthropic-billing-header:"))
+            json_free(json_arr_remove(c, 0));
+        json_set(f, keys[i], c);
     }
     json_set_bool(f, "fallbacks", json_len(json_get(p, "fallbacks")) > 0);
     json_set(f, "betas", json_str_own(betas_key(beta_header)));

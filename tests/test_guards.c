@@ -6,8 +6,9 @@
 #include "coding/autothink.h"
 #include "coding/guards.h"
 #include "coding/keywords.h"
-#include "coding/thinkloop.h"
+#include "ai/loop_guard.h"
 #include "coding/title.h"
+#include "coding/turn_recovery.h"
 #include "tools/web.h"
 
 #include <stdio.h>
@@ -273,8 +274,164 @@ static void loop_guard_structured(void) {
     sb_free(&items);
 }
 
+/* ---------- the request loop guard (omp 773d42adc4 / eb3b61c1ba / c718766939: thinking-loop.test.ts) ---------- */
+
+typedef struct {
+    int attempts;
+    const char *script[3];          /* per attempt: "loop", "repeat-stop", "headers" or "answer" */
+    json_t *seen[3];                /* each attempt's context messages (clones) */
+    bool cancelled[3];              /* the attempt saw its abort flag once cut */
+} fake_t;
+static fake_t g_fake;
+
+#define LOOP_UNIT "I will now check the parser file again. "
+#define PROGRESS "The config loader reads `settings.yml` first and falls back to defaults."
+
+static json_t *fake_dispatch(const ai_model_t *m, const ai_context_t *ctx, const ai_stream_opts_t *o, ai_event_cb cb, void *ud) {
+    int k = g_fake.attempts++;
+    g_fake.seen[k] = json_clone(ctx->messages);
+    const char *sc = g_fake.script[k];
+    ai_builder_t b;
+    aib_init(&b, m, cb, ud);
+    aib_start(&b);
+    aib_usage(&b, 100, 5, 0, 0);
+    if (str_eq(sc, "loop")) {
+        aib_thinking_delta(&b, PROGRESS "\n\n", strlen(PROGRESS) + 2);
+        for (int i = 0; i < 40 && !*o->cancel; i++) aib_thinking_delta(&b, LOOP_UNIT, strlen(LOOP_UNIT));
+        g_fake.cancelled[k] = *o->cancel;
+        if (*o->cancel) {
+            json_t *r = aib_finish(&b, "aborted", "Request was aborted");
+            aib_free(&b);
+            return r;
+        }
+    } else if (str_eq(sc, "headers")) {
+        for (int i = 0; i < 80 && !*o->cancel; i++) {
+            char *t = xasprintf("**Planning step %d**\nI consider option %d for the renderer.\n", i, i);
+            aib_thinking_delta(&b, t, strlen(t));
+            free(t);
+        }
+        g_fake.cancelled[k] = *o->cancel;
+    } else if (str_eq(sc, "repeat-stop")) {
+        aib_text_delta(&b, "partial", 7);
+        aib_set(&b, "errorId", json_int(AIE_CLASS | AIE_THINKING_LOOP));
+        json_t *r = aib_finish(&b, "error", "Provider reported a repetition stop: finish_reason=repetition");
+        aib_free(&b);
+        return r;
+    } else {
+        aib_text_delta(&b, "Done: answered.", 15);
+    }
+    json_t *r = aib_finish(&b, "stop", NULL);
+    aib_free(&b);
+    return r;
+}
+
+typedef struct {
+    int starts, text_starts, text_start_index, errors;
+    char *last_content; /* the last partial's content types, e.g. "thinking,text" */
+} seen_events_t;
+
+static void record_event(void *ud, const ai_event_t *ev) {
+    seen_events_t *e = ud;
+    if (ev->type == AI_EV_START) e->starts++;
+    if (ev->type == AI_EV_ERROR) e->errors++;
+    if (ev->type == AI_EV_TEXT_START) {
+        e->text_starts++;
+        e->text_start_index = ev->content_index;
+    }
+    if (ev->partial) {
+        sb_t t = SB_INIT;
+        const json_t *b;
+        json_arr_foreach(json_get_arr(ev->partial, "content"), i, b) sb_appendf(&t, "%s%s", i ? "," : "", json_get_str(b, "type"));
+        free(e->last_content);
+        e->last_content = sb_detach(&t);
+    }
+}
+
+static json_t *guarded(const char *provider, const char *api, const char *id, const char *s0, const char *s1, seen_events_t *ev) {
+    for (int i = 0; i < 3; i++) json_free(g_fake.seen[i]);
+    memset(&g_fake, 0, sizeof g_fake);
+    g_fake.script[0] = s0;
+    g_fake.script[1] = s1;
+    ai_model_t m = {.id = id, .name = id, .api = api, .provider = provider};
+    json_t *msgs = json_parse_str("[{\"role\":\"user\",\"content\":\"fix it\",\"timestamp\":1}]");
+    ai_context_t ctx = {.messages = msgs};
+    ai_stream_opts_t o;
+    ai_stream_opts_init(&o);
+    volatile sig_atomic_t caller = 0;
+    o.cancel = &caller;
+    memset(ev, 0, sizeof *ev);
+    json_t *r = ai_loop_guard_stream(&m, &ctx, &o, record_event, ev, fake_dispatch);
+    json_free(msgs);
+    return r;
+}
+
+static void request_loop_guard(void) {
+    seen_events_t ev;
+    /* a looping attempt is cut where the repetition began and continued once: the follow-up's context is the original
+     * plus the progress as the model's reply and the continuation notice; its message leads with the kept reasoning and
+     * bills both requests */
+    json_t *r = guarded("openai", "openai-completions", "gpt-4o", "loop", "answer", &ev);
+    CHECK(g_fake.attempts == 2 && g_fake.cancelled[0]);
+    json_t *seen = g_fake.seen[1];
+    CHECK(json_len(seen) == 3);
+    CHECK(str_eq(json_get_str(json_at(seen, 1), "role"), "assistant"));
+    CHECK(str_eq(json_get_str(json_at(json_get_arr(json_at(seen, 1), "content"), 0), "text"), PROGRESS));
+    const char *notice = json_get_str(json_at(seen, 2), "content");
+    CHECK(notice && strstr(notice, "<system-interrupt reason=\"thinking_loop_detected\">") &&
+          strstr(notice, "Everything before the repetition is above."));
+    CHECK(str_eq(json_get_str(json_at(seen, 2), "attribution"), "agent"));
+    CHECK(str_eq(json_get_str(r, "stopReason"), "stop"));
+    json_t *content = json_get_arr(r, "content");
+    CHECK(json_len(content) == 2);
+    CHECK(str_eq(json_get_str(json_at(content, 0), "thinking"), PROGRESS));
+    CHECK(str_eq(json_get_str(json_at(content, 1), "text"), "Done: answered."));
+    CHECK(json_get_int(json_get(r, "usage"), "output", 0) == 10 && json_get_int(json_get(r, "usage"), "input", 0) == 200);
+    /* the follow-up streams behind a restart start, its blocks shifted past the kept reasoning */
+    CHECK(ev.starts == 2 && ev.text_starts == 1 && ev.text_start_index == 1);
+    CHECK(str_eq(ev.last_content, "thinking,text"));
+    free(ev.last_content);
+    json_free(r);
+
+    /* a follow-up that loops too ends as the empty retryable loop error */
+    r = guarded("openai", "openai-completions", "gpt-4o", "loop", "loop", &ev);
+    CHECK(g_fake.attempts == 2);
+    CHECK(str_eq(json_get_str(r, "stopReason"), "error") && json_len(json_get_arr(r, "content")) == 0);
+    CHECK(str_starts(json_get_str(r, "errorMessage"), "Thinking loop detected: the model repeated near-identical content (repeated an exact"));
+    CHECK(json_get_int(r, "errorId", 0) & AIE_THINKING_LOOP);
+    CHECK(ev.errors == 1);
+    free(ev.last_content);
+    json_free(r);
+
+    /* a repetition stop the provider reports continues with nothing carried over */
+    r = guarded("openai", "openai-completions", "gpt-4o", "repeat-stop", "answer", &ev);
+    CHECK(g_fake.attempts == 2 && json_len(g_fake.seen[1]) == 2);
+    notice = json_get_str(json_at(g_fake.seen[1], 1), "content");
+    CHECK(notice && !strstr(notice, "Everything before"));
+    CHECK(str_eq(json_get_str(r, "stopReason"), "stop") && json_len(json_get_arr(r, "content")) == 1);
+    free(ev.last_content);
+    json_free(r);
+
+    /* Gemini planning headers: all the reasoning is kept and the notice asks for a tool call */
+    r = guarded("google", "google-generative-ai", "gemini-2.5-pro", "headers", "answer", &ev);
+    CHECK(g_fake.attempts == 2 && g_fake.cancelled[0]);
+    notice = json_get_str(json_at(g_fake.seen[1], 2), "content");
+    CHECK(notice && strstr(notice, "reason=\"reasoning_without_tool_calls\"") && strstr(notice, "after 64 consecutive planning headers"));
+    const char *kept = json_get_str(json_at(json_get_arr(json_at(g_fake.seen[1], 1), "content"), 0), "text");
+    CHECK(kept && str_starts(kept, "**Planning step 0**") && strstr(kept, "**Planning step 63**") && !strstr(kept, "step 64"));
+    free(ev.last_content);
+    json_free(r);
+
+    /* Claude is never guarded */
+    r = guarded("anthropic", "anthropic-messages", "claude-sonnet-4-5", "loop", "answer", &ev);
+    CHECK(g_fake.attempts == 1 && !g_fake.cancelled[0]);
+    free(ev.last_content);
+    json_free(r);
+    for (int i = 0; i < 3; i++) json_free(g_fake.seen[i]);
+}
+
 int main(void) {
     explicit_nulls();
+    request_loop_guard();
     title_replies();
     loop_guard_structured();
     /* standalone prose keyword */

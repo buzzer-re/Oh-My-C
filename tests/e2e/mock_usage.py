@@ -3,7 +3,8 @@
 Routes by path suffix, so any prefix works: omc reaches it through OMC_AUTH_URL_REWRITE (real origin -> a prefix
 here), omp through models.yml provider baseUrl overrides. Every request is appended to $MOCK_LOG as
 {method, path, headers (lower-cased), body}. Reset times are relative to the request time (+N hours and 30 s), so
-countdowns render stable. MOCK_USAGE_EMPTY=1 answers every quota endpoint with 500."""
+countdowns render stable. MOCK_USAGE_EMPTY=1 answers every quota endpoint with 500. While the file $MOCK_CLAUDE_429
+exists, Claude's /api/oauth/usage answers 429 with Retry-After: 3600."""
 import datetime, json, os, sys, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -129,6 +130,15 @@ class H(BaseHTTPRequestHandler):
             return self.reply(404, {"error": "not found: " + self.path})
         if os.environ.get("MOCK_USAGE_EMPTY") == "1":
             return self.reply(500, {"error": "unavailable"})
+        if self.path.split("?")[0].endswith("/api/oauth/usage") and os.path.exists(os.environ.get("MOCK_CLAUDE_429", "/nonexistent")):
+            b = b'{"error":{"type":"rate_limit_error","message":"Rate limited"}}'
+            self.send_response(429)
+            self.send_header("Retry-After", "3600")
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(b)))
+            self.end_headers()
+            self.wfile.write(b)
+            return
         return self.reply(200, fn())
 
     def do_POST(self):

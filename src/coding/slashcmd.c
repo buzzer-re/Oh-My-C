@@ -784,7 +784,7 @@ char *slash_usage_reset_text(app_t *a, const char *arg) {
 }
 
 char *slash_usage_report_text(app_t *a) {
-    json_t *reports = usage_fetch_reports(NULL);
+    json_t *reports = usage_request_reports();
     char *r;
     if (json_len(reports) > 0) {
         const char *prov = a && a->model ? a->model->provider : NULL;

@@ -66,8 +66,8 @@ enum {
     P_OVERFLOW_CODE, /* CONTEXT_OVERFLOW_CODE_PATTERN, read off the message's `(type=… code=…)` suffix */
     P_STATUS0, /* STATUS_MESSAGE_PATTERNS (5) */
     P_STATUS4 = P_STATUS0 + 4,
-    P_PAYLOAD0, /* PAYLOAD_REJECTION_PATTERNS (5) */
-    P_PAYLOAD4 = P_PAYLOAD0 + 4,
+    P_PAYLOAD0, /* PAYLOAD_REJECTION_PATTERNS (6) */
+    P_PAYLOAD_LAST = P_PAYLOAD0 + 5,
     P_OVERFLOW0, /* CONTEXT_OVERFLOW_EVIDENCE_PATTERNS (26) */
     P_OVERFLOW_LAST = P_OVERFLOW0 + 25,
     P_COUNT
@@ -105,9 +105,10 @@ static const struct {
      "connection|fetch failed|upstream.?connect|upstream.?request.?failed|reset before headers|socket hang up|timed? out|"
      "timeout|terminated|retry delay|stream stall|no error details in response|HTTP2(?:StreamReset|RefusedStream|"
      "EnhanceYourCalm)|nghttp2_(?:internal_error|refused_stream)|stream closed with error code nghttp2_(?:internal_error|"
-     "refused_stream)|\\bE(?:TIMEOUT|TIMEDOUT|NOTFOUND|NETUNREACH|HOSTUNREACH|AI_AGAIN|CONNABORTED|CONNREFUSED|CONNRESET|PIPE)\\b|"
+     "refused_stream)|\\bE(?:PROTO|TIMEOUT|TIMEDOUT|NOTFOUND|NETUNREACH|HOSTUNREACH|AI_AGAIN|CONNABORTED|CONNREFUSED|CONNRESET|PIPE)\\b|"
      "\\bUND_ERR_(?:BODY_TIMEOUT|CLOSED|CONNECT_TIMEOUT|HEADERS_TIMEOUT|SOCKET)\\b|\\bFailedToOpenSocket\\b|no internet connection|"
-     "couldn.?t reach|couldn.?t connect to|tls certificate verification failed|malformed.?function.?call"},
+     "couldn.?t reach|couldn.?t connect to|tls certificate verification failed|tls handshake (?:failed|timed? ?out|error)|"
+     "malformed.?function.?call"},
     /* omc's own connection-level wording (net/http.c) for the failures Bun reports as ConnectionRefused,
      * FailedToOpenSocket, ETIMEOUT, ENOTFOUND, ... (all transient through networkFailureMessage) */
     {P_OMC_TRANSPORT, RX_ICASE,
@@ -174,6 +175,8 @@ static const struct {
     {P_PAYLOAD0 + 2, RX_ICASE, "request_too_large"},
     {P_PAYLOAD0 + 3, RX_ICASE, "(?:payload|entity) too large"},
     {P_PAYLOAD0 + 4, RX_ICASE, "request exceeds the maximum (?:size|number of bytes)"},
+    /* Vertex AI's 30 MB request cap, also relayed by gateways routing there (omp 083190ae65) */
+    {P_PAYLOAD0 + 5, RX_ICASE, "\\bmessage size \\(\\d+ bytes\\) exceeds [\\d.]+\\s*MB limit"},
     {P_OVERFLOW_CODE, 0,
      "(?:^|[\\s(])(?:type|code)=(?:context_length_exceeded|context_window_exceeded|model_context_window_exceeded)(?:[\\s)]|$)"},
     {P_OVERFLOW0 + 0, RX_ICASE, "prompt is too long"},
@@ -259,7 +262,7 @@ static bool token_overflow_evidence(const char *s) {
 
 static bool payload_rejection_text(const char *s) {
     bool any = false;
-    for (int i = P_PAYLOAD0; i <= P_PAYLOAD4 && !any; i++) any = m(i, s);
+    for (int i = P_PAYLOAD0; i <= P_PAYLOAD_LAST && !any; i++) any = m(i, s);
     return any && !token_overflow_evidence(s);
 }
 
@@ -295,6 +298,10 @@ static size_t word_at(const char *s, size_t i, const char *w) {
  * words and "(no body)" removed, no run of three letters or digits is left */
 static bool opaque_status_body(const char *s) {
     static const char *const frame[] = {"429", "402", "http", "https", "status", "error", "code", "response", "message"};
+    /* the `<provider> request failed:` prefix a blank failure's description carries (omp 210b5c67e7) */
+    const char *pf = s;
+    while (*pf && !isspace((unsigned char)*pf)) pf++;
+    if (pf > s && str_starts(pf, " request failed:")) s = pf + strlen(" request failed:");
     sb_t c = SB_INIT;
     for (size_t i = 0; s[i];) {
         size_t skip = 0;

@@ -10,7 +10,6 @@
 #include "coding/guards.h"
 #include "coding/prewalk.h"
 #include "coding/keywords.h"
-#include "coding/thinkloop.h"
 #include "coding/title.h"
 #include "tools/outsink.h"
 #include "coding/branchsum.h"
@@ -384,7 +383,6 @@ static void log_provider_turn_error(const json_t *msg) {
 static void on_agent_event(void *ud, const agent_event_t *ev) {
     app_t *a = ud;
     if (ev->type == AGENT_EV_AGENT_START) strvec_free(&a->retry_notes);
-    if (ev->type == AGENT_EV_AGENT_START) a->gemini_reminder_spent = false;
     /* #recordToolExecutionStart: the start marker precedes the tool's result on the branch */
     if (ev->type == AGENT_EV_TOOL_START) app_record_tool_start(a, ev->tool_call_id, ev->tool_name, ev->args, ev->intent);
     /* settleAutoThinkingLevel: a run no classification resolved (IRC wakes, resumed, agent-originated and synthetic
@@ -470,10 +468,6 @@ static void on_agent_event(void *ud, const agent_event_t *ev) {
     if (ev->type == AGENT_EV_TURN_END) ttsr_turn_end(a->ttsr);
     if (ev->type == AGENT_EV_TURN_START || ev->type == AGENT_EV_MESSAGE_START) {
         if (ev->type == AGENT_EV_TURN_START || str_eq(json_get_str(ev->message, "role"), "assistant")) ttsr_reset(a->ttsr);
-        if (ev->type == AGENT_EV_MESSAGE_START && str_eq(json_get_str(ev->message, "role"), "assistant")) {
-            thinkloop_reset(a->thinkloop, a->model);
-            if (a->gemini_reminder_spent) thinkloop_disarm_headers(a->thinkloop);
-        }
     }
     if (ev->type == AGENT_EV_TURN_END && a->pending_rewind && a->checkpoint_index > 0) {
         /* cut the context back to the checkpoint and retain only the report */
@@ -621,10 +615,17 @@ static void fill_request_opts(app_t *a, ai_stream_opts_t *o) {
     for (size_t i = 0; i < ARRAY_LEN(TB); i++) json_set_int(budgets, TB[i].key, settings_int(TB[i].path, TB[i].def));
     o->thinking_budgets = budgets;
     /* cfgSampling: a negative sampling setting means the provider default */
-    double temp = settings_num("temperature", -1), top_p = settings_num("topP", -1);
+    double temp = settings_num("temperature", -1), top_p = settings_num("topP", -1), top_k = settings_num("topK", -1);
     if (temp >= 0) o->temperature = temp;
     if (top_p >= 0) o->top_p = top_p;
+    if (top_k >= 1) o->top_k = (int64_t)top_k;
     o->text_verbosity = settings_str("textVerbosity", "low");
+    o->hide_thinking_summary = settings_bool("omitThinking", false);
+    o->thinking_progress_updates = settings_bool("thinkingProgressUpdates", false);
+    o->anthropic_cache_keepalive = settings_bool("providers.anthropic.cacheKeepalive", false);
+    o->loop_guard_enabled = settings_bool("model.loopGuard.enabled", true) ? 1 : -1;
+    o->loop_guard_check_text = settings_bool("model.loopGuard.checkAssistantContent", true) ? 1 : -1;
+    o->loop_guard_tool_call_reminder = settings_bool("model.loopGuard.toolCallReminder", true) ? 1 : -1;
     app_tier_request_opts(a, o);
     o->slow_hooks = &a->slow_hooks;
     o->first_event_timeout_ms = timeout_seconds_ms(settings_num("providers.streamFirstEventTimeoutSeconds", -1));
@@ -1133,51 +1134,11 @@ static bool is_overflow(const json_t *assistant) {
 
 /* AIError.retriable over an error text (RPC prompt_result error.retryable) */
 static int hook_stream(void *ud, agent_t *ag, const ai_event_t *ev) {
+    (void)ag;
     app_t *a = ud;
-    if (ev->type != AI_EV_DONE && ttsr_on_event(a->ttsr, ev)) {
-        a->ttsr_interrupting = true;
-        return AGENT_STREAM_INTERRUPT;
-    }
-    if (ev->type == AI_EV_TOOLCALL_START) a->gemini_reminder_spent = false;
-    switch (thinkloop_on_event(a->thinkloop, ev)) {
-    case THINKLOOP_LOOP:
-        free(ag->stream_error);
-        ag->stream_error = xstrdup(thinkloop_error(a->thinkloop));
-        return AGENT_STREAM_ERROR;
-    case THINKLOOP_GEMINI_HEADERS: /* interrupt; should_retry(-1) discards the turn and reminds the model */
-        a->gemini_interrupt = thinkloop_header_count(a->thinkloop);
-        a->gemini_reminder_spent = true;
-        a->ttsr_interrupting = true;
-        return AGENT_STREAM_INTERRUPT;
-    default: return AGENT_STREAM_CONTINUE;
-    }
-}
-
-/* hidden agent-attributed custom message: live context (developer) + persisted custom_message entry */
-static void append_custom_notice(app_t *a, agent_t *ag, const char *type, const char *content, json_t *details) {
-    json_t *m = msg_developer_text(content);
-    json_set_str(m, "attribution", "agent");
-    json_set_str(m, "customType", type);
-    json_set_bool(m, "display", false);
-    agent_append_message(ag, m);
-    if (a->session) {
-        json_t *e = json_obj();
-        json_set_str(e, "type", "custom_message");
-        json_set_str(e, "customType", type);
-        json_set_str(e, "content", content);
-        json_set_bool(e, "display", false);
-        if (details) json_set(e, "details", details);
-        json_set_str(e, "attribution", "agent");
-        session_append_entry(a->session, e);
-    } else json_free(details);
-}
-
-/* a thinking/response loop retried into identical context loops again: the retry carries the redirect */
-static void maybe_thinking_loop_redirect(app_t *a, agent_t *ag, const char *err) {
-    if (!str_starts(err ? err : "", "Thinking loop detected") || !settings_bool("model.loopGuard.enabled", true)) return;
-    char *t = prompt_load("coding-agent/prompts/system/thinking-loop-redirect.md");
-    append_custom_notice(a, ag, "thinking-loop-redirect", t ? t : "", NULL);
-    free(t);
+    if (!ttsr_on_event(a->ttsr, ev)) return AGENT_STREAM_CONTINUE;
+    a->ttsr_interrupting = true;
+    return AGENT_STREAM_INTERRUPT;
 }
 
 static bool cmd_mutates(const char *cmd) {
@@ -1703,21 +1664,6 @@ static void close_retry_saga_failed(app_t *a, const char *err) {
 
 static int hook_should_retry(void *ud, agent_t *ag, const json_t *assistant, int attempt, json_t **append) {
     app_t *a = ud;
-    if (attempt < 0 && a->gemini_interrupt > 0) { /* LoopGuards #interruptGeminiHeaderRunaway */
-        int n = a->gemini_interrupt;
-        a->gemini_interrupt = 0;
-        a->ttsr_interrupting = false;
-        notice(a, "warning", "Interrupted %d planning headers with no tool call; reminded the model to issue one.", n);
-        json_t *ctx = json_obj();
-        json_set_int(ctx, "count", n);
-        char *txt = prompt_render("coding-agent/prompts/system/gemini-tool-call-reminder.md", ctx);
-        json_free(ctx);
-        json_t *det = json_obj();
-        json_set_int(det, "headers", n);
-        append_custom_notice(a, ag, "gemini-tool-call-reminder", txt ? txt : "", det);
-        free(txt);
-        return true;
-    }
     if (attempt < 0) {
         json_t *names = NULL;
         char *inj = ttsr_take_interrupt(a->ttsr, &names);
@@ -1902,7 +1848,6 @@ static int hook_should_retry(void *ud, agent_t *ag, const json_t *assistant, int
     }
     free(walk_key);
     if (switched) {
-        maybe_thinking_loop_redirect(a, ag, err);
         if (exhausted) { /* a fallback model gets a fresh retry budget once the old one is spent */
             a->retry_offset = attempt;
             saga = 1;
@@ -1962,7 +1907,6 @@ static int hook_should_retry(void *ud, agent_t *ag, const json_t *assistant, int
     int64_t usage_reset_deadline = now_ms() + (int64_t)ceil(delay);
     announce_retry(a, assistant, saga, max, delay, err);
     persist_refused_turn(a, assistant); /* #recordPendingRetryError */
-    maybe_thinking_loop_redirect(a, ag, err);
     strvec_push(&a->retry_notes, usage_limit ? "rate-limited; waited; retried" : "error; retried");
     /* ordinary backoff keeps its monotonic duration; a quota reset elapses while the machine sleeps too */
     int64_t until = time_add_ms(mono_ms(), ceil(delay));
@@ -2612,12 +2556,31 @@ app_t *app_create(const app_opts_t *o, char **err) {
     /* model */
     ai_effort_t eff = EFFORT_OFF;
     bool has_eff = false;
+    /* main.ts splitCliModelSpeed: `--model opus:fast` runs the model's family at that speed (a literal id wins) */
+    ai_model_speed_t speed = AI_SPEED_NONE;
+    char *model_sel = NULL;
     if (o->model) {
-        char *pat = o->provider && !strchr(o->model, '/') ? xasprintf("%s/%s", o->provider, o->model) : xstrdup(o->model);
+        if (o->subagent) model_sel = xstrdup(o->model);
+        else {
+            size_t nm = catalog_count();
+            const ai_model_t **all = xcalloc(nm + 1, sizeof *all);
+            for (size_t i = 0; i < nm; i++) all[i] = catalog_at(i);
+            model_sel = ai_split_cli_model_speed(o->model, all, nm, &speed);
+            free(all);
+        }
+        char *pat = o->provider && !strchr(model_sel, '/') ? xasprintf("%s/%s", o->provider, model_sel) : xstrdup(model_sel);
         a->model = app_resolve_model_pattern(pat, &eff, &has_eff);
         free(pat);
         if (!a->model) {
             *err = xasprintf("Unknown model: %s (see `omc models`)", o->model);
+            free(model_sel);
+            app_free(a);
+            return NULL;
+        }
+        char *speed_err = speed ? ai_model_speed_error(a->model, speed) : NULL;
+        if (speed_err) {
+            *err = speed_err;
+            free(model_sel);
             app_free(a);
             return NULL;
         }
@@ -2665,10 +2628,10 @@ app_t *app_create(const app_opts_t *o, char **err) {
     /* resolveCliModel configuredRole: `--model pi/<role>` / `@<role>` / a bare configured role name */
     char *cli_role = NULL;
     if (o->model && a->model && !o->subagent && !o->provider) {
-        cli_role = mr_explicit_role(o->model);
+        cli_role = mr_explicit_role(model_sel);
         if (!cli_role) {
             char *base = NULL;
-            mr_split_level(o->model, -1, true, &base);
+            mr_split_level(model_sel, -1, true, &base);
             if (base && !strchr(base, '/') && mr_role_get(base)) cli_role = xstrdup(base);
             free(base);
         }
@@ -2679,8 +2642,8 @@ app_t *app_create(const app_opts_t *o, char **err) {
         settings_set_runtime_quiet("modelRoles.default", json_str_own(val));
         free(key);
     }
+    free(model_sel);
     a->guards = guards_new();
-    a->thinkloop = thinkloop_new();
     /* environment & discovery */
     a->env = tool_env_new(a->cwd);
     a->env->jobs = jobs_new();
@@ -2828,12 +2791,24 @@ app_t *app_create(const app_opts_t *o, char **err) {
     if (resumed && a->model && o->model && !o->subagent && a->session->persist) record_initial_model_change(a, cli_role);
     /* sdk.ts initial service tiers: a resolver (subagent tier.subagent) or --service-tier overrides the session's /
      * configured map and is persisted */
-    bool persist_tiers = o->service_tier || o->service_tiers;
+    bool persist_tiers = o->service_tier || o->service_tiers || speed;
     if (o->service_tiers) app_restore_service_tiers(a, o->service_tiers);
     if (o->service_tier) {
         ai_service_tiers_t t = a->tiers;
         t.openai = ai_service_tier_intern(o->service_tier);
         app_restore_service_tiers(a, &t);
+    }
+    if (speed && a->model) { /* sdk.ts options.modelSpeed: the startup model's family tier, `std` clearing it */
+        const char *family = ai_service_tier_family(a->model), *tier = ai_model_speed_tier(speed);
+        if (family && ai_realizes_service_tier_setting(tier, a->model)) {
+            ai_service_tiers_t t = a->tiers;
+            const char **slot = str_eq(family, "openai") ? &t.openai : str_eq(family, "anthropic") ? &t.anthropic : &t.google;
+            *slot = tier ? ai_service_tier_intern(tier) : NULL;
+            app_restore_service_tiers(a, &t);
+        } else {
+            LOGW("Startup model cannot run the requested speed; keeping its configured tier: %s/%s %s", a->model->provider,
+                 a->model->id, ai_model_speed_name(speed));
+        }
     }
     if (resumed && persist_tiers) app_append_service_tier_entry(a);
     if (!o->subagent) app_goal_restore(a);
@@ -2939,7 +2914,6 @@ void app_free(app_t *a) {
     advisor_free(a->advisor);
     goal_free(a->goal);
     guards_free(a->guards);
-    thinkloop_free(a->thinkloop);
     title_free(a);
     skilldesc_clear_session_provider(a);
     skilldesc_free(a->skilldesc);

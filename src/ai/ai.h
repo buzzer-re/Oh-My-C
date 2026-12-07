@@ -68,11 +68,14 @@ const ai_model_t *catalog_find(const char *provider, const char *id); /* provide
 /* resolve user pattern "provider/id", "id", fuzzy substring; optional ":effort" suffix handled by caller */
 const ai_model_t *catalog_resolve(const char *pattern);
 const char *catalog_provider_default_model(const char *provider);
+const char *catalog_bundled_host(const char *provider); /* bundled base URL host (before models.yml), or NULL */
 json_t *catalog_provider_info(const char *provider);   /* borrowed: {id, envVars, defaultModel, ...} */
 json_t *catalog_auth_providers(void);                  /* borrowed array of OAuth login descriptors */
 /* auth rule `disabled "<reason>"` (providerPauseReason): the provider offers no login and nothing may call it;
  * stored logins stay on disk. The reason is borrowed; the error ("<provider> is turned off: <reason>") owned. */
 const char *catalog_provider_pause_reason(const char *provider);
+const char *catalog_provider_disabled_reason(const char *provider);
+int64_t catalog_provider_listed_from(const char *provider);
 char *catalog_provider_disabled_error(const char *provider);
 /* setUnpausedProviders: paused ids (a json string array) that ignore their `disabled` rule; replaces the list */
 void catalog_set_unpaused_providers(const json_t *ids);
@@ -110,6 +113,9 @@ int catalog_discover_local(bool force);
  * F5, catalog_rediscover; never under OMC_NO_LOCAL_DISCOVERY). catalog_discovery_stale(): the last one is older than
  * the built-in discovery cache TTL (2 h; OMC_DISCOVERY_TTL_MS overrides it for tests); false before any. */
 void catalog_note_online_refresh(void);
+/* the untyped custom providers whose serving engine may be fingerprinted (endpointTypeProbeBaseUrl): owned
+ * [{provider, baseUrl, headers?}] */
+json_t *catalog_endpoint_probe_targets(void);
 bool catalog_discovery_stale(void);
 /* refreshIfStale's discovery pass (the quick picker past the TTL): "online-if-uncached" over the implicit local servers
  * (fresh cache rows replay, llama.cpp is probed) and the Kiro roster (its own 2 h cache), keeping retry-fallback
@@ -158,6 +164,18 @@ bool ai_should_send_service_tier_for(const char *tier, const char *provider, con
 bool ai_realizes_priority_tier(const char *tier, const ai_model_t *m); /* realizesPriorityServiceTier */
 const char *ai_resolve_model_service_tier(const ai_service_tiers_t *tiers, const ai_model_t *m);
 const char *ai_service_tier_intern(const char *tier); /* static copy of a known tier name, else NULL */
+/* model speeds: a `:<speed>` selector suffix (`--model opus:fast`) sets the model family's tier (coding-agent
+ * config/service-tier.ts ModelSpeed, MODEL_SPEED_TIERS, parseModelSpeed, supportedModelSpeeds, modelSpeedError,
+ * realizesServiceTierSetting; model-selector.ts splitSpeedSuffix; model-resolver.ts splitCliModelSpeed) */
+typedef enum { AI_SPEED_NONE = 0, AI_SPEED_FAST, AI_SPEED_ULTRAFAST, AI_SPEED_SLOW, AI_SPEED_STD } ai_model_speed_t;
+const char *ai_model_speed_name(ai_model_speed_t s); /* "fast" ... "std"; NULL for none */
+const char *ai_model_speed_tier(ai_model_speed_t s); /* priority / ultrafast / flex; NULL for std (clears the tier) */
+ai_model_speed_t ai_parse_model_speed(const char *value, size_t n); /* exact or unambiguous 2+ char abbreviation */
+bool ai_realizes_service_tier_setting(const char *tier, const ai_model_t *m); /* tier NULL = none */
+int ai_supported_model_speeds(const ai_model_t *m, ai_model_speed_t out[4]);
+char *ai_model_speed_error(const ai_model_t *m, ai_model_speed_t s); /* owned "<provider>/<id> cannot run at the "<speed>" speed." or NULL */
+char *ai_split_speed_suffix(const char *pattern, ai_model_speed_t *speed); /* owned base */
+char *ai_split_cli_model_speed(const char *selector, const ai_model_t *const *models, size_t n, ai_model_speed_t *speed);
 bool ai_fireworks_fast_model_id(const char *id);
 
 /* ---------- context windows (catalog.c; model-registry.ts #applyContextWindowPolicies) ----------
@@ -168,6 +186,9 @@ void catalog_apply_context_policy(bool extended, bool (*opt_in)(const ai_model_t
 /* the model's standard/extended windows; false when it has a single window */
 bool catalog_context_tiers(const ai_model_t *m, int64_t *standard, int64_t *extended);
 
+/* the sampling knob ("temperature", "top_p", "top_k") may reach the model's route (omp resolveSamplingParameters:
+ * compat.samplingParameters, the standard temperature/top_p on the OpenAI-family APIs without one, else any) */
+bool ai_sampling_allowed(const ai_model_t *m, const char *name);
 json_t *model_compat_get(const ai_model_t *m, const char *key); /* override, else api default (borrowed) */
 bool model_compat_bool(const ai_model_t *m, const char *key, bool def);
 const char *model_compat_str(const ai_model_t *m, const char *key);
@@ -222,6 +243,7 @@ typedef struct {
     int64_t max_tokens;          /* 0 => model default policy */
     double temperature;          /* NAN => unset */
     double top_p;                /* NAN => unset */
+    int64_t top_k;               /* <= 0 => unset (topK, /sampling top_k) */
     ai_effort_t reasoning;       /* EFFORT_OFF => no thinking */
     bool disable_reasoning;
     /* forceReasoningOff (external-thinking scratchpad): implies disable_reasoning; the Responses APIs send
@@ -231,6 +253,8 @@ typedef struct {
      * reasoning_extraction refusal); a refused request reports demotedReasoningBlocks when it carried some */
     bool omit_demoted_reasoning;
     bool hide_thinking_summary;
+    bool thinking_progress_updates; /* thinkingProgressUpdates: Claude's progress notes instead of thinking summaries */
+    bool anthropic_cache_keepalive; /* providers.anthropic.cacheKeepalive: keep a subscription's 1-hour cache warm */
     /* prompt-cache pre-warm (Anthropic Messages only): the request is built as usual, then sent non-streaming with
      * max_tokens 0; the result has empty content, stopReason "length" and the request's usage. Budget thinking, a
      * forced tool_choice and structured output end in an error without sending. Callers gate it on the catalog's
@@ -292,6 +316,9 @@ typedef struct {
     int stateful_responses; /* the statefulResponses option: 0 unset, 1 true, -1 false */
     int prefer_websockets;  /* the preferWebsockets option: 0 unset, 1 true, -1 false */
     volatile sig_atomic_t *caller_cancel; /* set by the stream watchdog, which replaces cancel with its own flag */
+    /* loopGuard (model.loopGuard.*; loop_guard.h): -1 off, 0 unset (on), 1 on */
+    int loop_guard_enabled, loop_guard_check_text, loop_guard_tool_call_reminder;
+    bool loop_guard_exact_only; /* keep exact-cycle protection, skip the semantic heuristics */
 } ai_stream_opts_t;
 
 void ai_stream_opts_init(ai_stream_opts_t *o);

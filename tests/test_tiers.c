@@ -1,6 +1,7 @@
 /* test_tiers.c - WP-14 provider knobs: service-tier families and wire gating (pi-ai types.ts), catalog
  * context-window tiers, cache-warmer timing/tier/replay rules, Anthropic slow-mode headers and lane state machine,
  * the per-family tier map's session JSON. */
+#include "ai/ai_images.h"
 #include "ai/ai.h"
 #include "ai/anthropic_slow.h"
 #include "coding/cachewarm.h"
@@ -47,8 +48,8 @@ static void test_catalog_new_providers(void) {
         const char *want;
     } cases[] = {
         {"modular", "MiniMaxAI/MiniMax-M3.1-Flash", EFFORT_HIGH, "{\"reasoning\":{\"effort\":\"high\"}}"},
-        {"modular", "minimax/minimax-m3", EFFORT_HIGH, "{\"reasoning\":{\"enabled\":true}}"},
-        {"modular", "minimax/minimax-m3", EFFORT_OFF, "{\"reasoning\":{\"enabled\":false}}"},
+        {"modular", "deepseek/deepseek-v4.1-flash-1017", EFFORT_HIGH, "{\"reasoning\":{\"effort\":\"high\"}}"},
+        {"modular", "deepseek/deepseek-v4.1-flash-1017", EFFORT_OFF, "{\"reasoning\":{\"enabled\":false}}"},
         {"modular", "google/gemma-4-31b-it", EFFORT_HIGH, "{\"reasoning\":{\"enabled\":true}}"},
         {"modular", "google/gemma-4-31b-it", EFFORT_OFF, "{\"reasoning\":{\"enabled\":false}}"},
         {"scaleway", "glm-5.3", EFFORT_HIGH, "{\"reasoning_effort\":\"high\"}"},
@@ -63,6 +64,8 @@ static void test_catalog_new_providers(void) {
         free(got);
     }
     CHECK(str_eq(json_get_str(catalog_provider_info("modular"), "defaultModel"), "google/gemma-4-31b-it"));
+    /* omp 44fee63412: Modular's retired ids left the bundle */
+    CHECK(!catalog_find("modular", "minimax/minimax-m3") && !catalog_find("modular", "deepseek/deepseek-v4.1-flash"));
     CHECK(str_eq(json_get_str(catalog_provider_info("scaleway"), "defaultModel"), "glm-5.3"));
     setenv("SCW_API_KEY", "legacy-key", 1); /* the legacy env name still resolves */
     char *key = ai_env_api_key("scaleway");
@@ -269,8 +272,66 @@ static void test_tier_json(void) {
     CHECK(modelctl_tiers_empty(&u));
 }
 
+/* omp 083190ae65: OpenRouter's Muse rows budget inline images (24 MB) and the body (30 MB) on openrouter.ai only */
+static void test_muse_budgets(void) {
+    ai_model_t m = {.id = "meta/muse-spark-1.3", .provider = "openrouter", .api = "openai-completions",
+                    .base_url = "https://openrouter.ai/api/v1"};
+    CHECK(ai_reaches_budgeted_host(&m));
+    CHECK(ai_inline_image_byte_budget(&m) == 24000000);
+    CHECK(ai_request_body_byte_limit(&m) == 30000000);
+    m.base_url = "https://gateway.example.com/v1";
+    CHECK(!ai_reaches_budgeted_host(&m) && ai_request_body_byte_limit(&m) == -1);
+    m.base_url = "https://openrouter.ai/api/v1";
+    m.id = "openai/gpt-5.2";
+    CHECK(ai_request_body_byte_limit(&m) == -1);
+}
+
+/* omp splitSpeedSuffix / splitCliModelSpeed / parseModelSpeed / supportedModelSpeeds / modelSpeedError */
+static void test_model_speeds(void) {
+    ai_model_speed_t sp;
+    char *b = ai_split_speed_suffix("opus:fast", &sp);
+    CHECK(sp == AI_SPEED_FAST && !strcmp(b, "opus"));
+    free(b);
+    b = ai_split_speed_suffix("opus:high:fast", &sp);
+    CHECK(sp == AI_SPEED_FAST && !strcmp(b, "opus:high"));
+    free(b);
+    b = ai_split_speed_suffix("opus:fast:high", &sp);
+    CHECK(sp == AI_SPEED_FAST && !strcmp(b, "opus:high"));
+    free(b);
+    b = ai_split_speed_suffix("opus:ul", &sp); /* an unambiguous abbreviation */
+    CHECK(sp == AI_SPEED_ULTRAFAST && !strcmp(b, "opus"));
+    free(b);
+    b = ai_split_speed_suffix("opus:s", &sp); /* one character never abbreviates */
+    CHECK(sp == AI_SPEED_NONE && !strcmp(b, "opus:s"));
+    free(b);
+    b = ai_split_speed_suffix("opus:fast:bogus", &sp);
+    CHECK(sp == AI_SPEED_NONE && !strcmp(b, "opus:fast:bogus"));
+    free(b);
+    b = ai_split_speed_suffix(":fast", &sp);
+    CHECK(sp == AI_SPEED_NONE);
+    free(b);
+    const ai_model_t *gpt = catalog_find("openai", "gpt-5.2"), *opus = catalog_find("anthropic", "claude-opus-4-6");
+    CHECK(gpt && opus);
+    if (!gpt || !opus) return;
+    const ai_model_t *models[] = {gpt};
+    char *sel = xasprintf("openai/%s", gpt->id);
+    b = ai_split_cli_model_speed(sel, models, 1, &sp); /* no speed */
+    CHECK(sp == AI_SPEED_NONE && !strcmp(b, sel));
+    free(b);
+    free(sel);
+    ai_model_speed_t ok[4];
+    int n = ai_supported_model_speeds(gpt, ok);
+    CHECK(n == 4 && ok[0] == AI_SPEED_FAST && ok[3] == AI_SPEED_STD);
+    char *e = ai_model_speed_error(opus, AI_SPEED_SLOW);
+    CHECK(e && !strcmp(e, "anthropic/claude-opus-4-6 cannot run at the \"slow\" speed."));
+    free(e);
+    CHECK(!ai_model_speed_error(gpt, AI_SPEED_SLOW));
+}
+
 int main(void) {
     catalog_init();
+    test_model_speeds();
+    test_muse_budgets();
     test_families();
     test_catalog_new_providers();
     test_context_windows();

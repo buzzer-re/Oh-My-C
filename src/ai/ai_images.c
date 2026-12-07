@@ -58,8 +58,46 @@ static bool host_is(const char *url, const char *host) {
     return !strncasecmp(s, host, n) && (s[n] == '\0' || s[n] == '/' || s[n] == ':');
 }
 
+/* compat_detect.c / catalog.c; weak so the provider unit tests link without the catalog */
+extern const json_t *compat_catalog_policy(const char *provider, const char *api, const char *id, const char *key)
+    __attribute__((weak));
+extern const char *catalog_bundled_host(const char *provider) __attribute__((weak));
+
+static const json_t *policy(const ai_model_t *m, const char *key) {
+    return compat_catalog_policy ? compat_catalog_policy(m->provider, m->api, m->id, key) : NULL;
+}
+
+/* a positive integer catalog policy value, else -1 */
+static int64_t policy_int(const ai_model_t *m, const char *key) {
+    const json_t *v = policy(m, key);
+    if (!json_is_num(v)) return -1;
+    int64_t n = v->is_int ? v->u.num.i : (int64_t)v->u.num.d;
+    return n > 0 ? n : -1;
+}
+
+/* isCatalogEndpointUrl: HTTPS to the provider's own endpoint, the host of its bundled base URL or an `endpoint-hosts`
+ * host */
+static bool catalog_endpoint_url(const ai_model_t *m, const char *url) {
+    if (!url || strncasecmp(url, "https://", 8)) return false;
+    const char *h = url + 8;
+    size_t n = strcspn(h, "/:?#");
+    const char *bundled = catalog_bundled_host ? catalog_bundled_host(m->provider) : NULL;
+    if (bundled && strlen(bundled) == n && !strncasecmp(h, bundled, n)) return true;
+    const json_t *x;
+    json_arr_foreach(policy(m, "endpointHosts"), i, x) {
+        const char *eh = json_sv(x);
+        if (eh && strlen(eh) == n && !strncasecmp(h, eh, n)) return true;
+    }
+    return false;
+}
+
 bool ai_reaches_budgeted_host(const ai_model_t *m) {
     if (!m) return false;
+    /* catalog-endpoint-budgets: an unset baseUrl or the provider's own catalog endpoint (omp 083190ae65: OpenRouter's
+     * Muse rows) */
+    const json_t *ceb = policy(m, "catalogEndpointBudgets");
+    if (json_is_bool(ceb) && ceb->u.b && !str_eq(m->provider, "deepseek"))
+        return !m->base_url || !*m->base_url || catalog_endpoint_url(m, m->base_url);
     if (str_eq(m->provider, "deepseek")) /* catalog-endpoint-budgets: unset baseUrl or the catalog host */
         return !m->base_url || !*m->base_url || host_is(m->base_url, "api.deepseek.com");
     if (str_eq(m->provider, "anthropic") && str_eq(m->api, "anthropic-messages")) {
@@ -111,14 +149,14 @@ int64_t ai_inline_image_byte_budget(const ai_model_t *m) {
     if (str_eq(m->provider, "openai-codex")) return 24000000;
     if (str_eq(m->provider, "deepseek")) return 41943040;
     if (str_eq(m->provider, "factory-droid")) return 3500000;
-    return -1;
+    return policy_int(m, "inlineImageByteBudget");
 }
 
 int64_t ai_request_body_byte_limit(const ai_model_t *m) {
     if (!m || !ai_reaches_budgeted_host(m)) return -1;
     if (str_eq(m->provider, "anthropic") && str_eq(m->api, "anthropic-messages")) return 128000000;
     if (str_eq(m->provider, "factory-droid")) return 4500000;
-    return -1;
+    return policy_int(m, "requestBodyByteLimit");
 }
 
 /* ---------- helpers ---------- */

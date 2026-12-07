@@ -26,6 +26,9 @@ typedef struct {
     const char *base_url; /* the provider's configured base URL, may be NULL */
     int64_t timeout_ms;
     const json_t *previous; /* last report cached for this credential, may be NULL */
+    /* out: an endpoint-wide usage 429 (omp 3e33302e65): set to the server's Retry-After instant (ms), or 1 without one;
+     * may be NULL */
+    int64_t *rate_limited;
 } usage_params_t;
 
 typedef struct {
@@ -53,6 +56,13 @@ const usage_provider_t *usage_provider_at(size_t i); /* DEFAULT_USAGE_PROVIDERS 
 json_t *usage_fetch_reports(const char *provider);
 /* drop cached reports (all providers when NULL); the next fetch probes upstream */
 void usage_invalidate(const char *provider);
+/* requestUsageReports (usage.refreshInterval, omp v19.4.8): reports a user asked for (`/usage`, `_omp/usage`); with
+ * the setting `off` (no background polls) cached reports are dropped first so the read reaches the endpoints */
+json_t *usage_request_reports(void);
+/* invalidateAfterReset (omp bba269f272, d539a7edfd): a confirmed saved-reset spend expires the provider's reports and
+ * lifts its failure cool-downs and 429 hold; the spent account's last-good report keeps only what the reset did not
+ * restore (no reset inventory, none of the `cleared` limit ids), or is dropped when `cleared` is NULL */
+void usage_invalidate_after_reset(const char *provider, const json_t *cleared);
 /* newest snapshot from usage_fetch_reports without a network call (owned clone), NULL before the first fetch */
 json_t *usage_cached_reports(void);
 /* usageCacheIdentity of a UsageCredential (owned) */

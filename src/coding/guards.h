@@ -5,7 +5,7 @@
  *     todo.reminders, todo.remindersMax)
  *   - empty / unexpected stop recovery (session/turn-recovery.ts handleEmptyAssistantStop /
  *     handleUnexpectedAssistantStop, session/unexpected-stop-classifier.ts; features.unexpectedStopDetection)
- * The stream-level thinking-loop guard lives in coding/thinkloop.c. */
+ * The stream loop guard lives in ai/loop_guard.c. */
 #ifndef OMC_GUARDS_H
 #define OMC_GUARDS_H
 

@@ -1,6 +1,7 @@
 /* catalog.c - bundled model catalog (assets/models.json.z) + provider metadata + custom models. */
 #include "ai.h"
 #include "ai/ai_images.h"
+#include "ai/endpoint_type.h"
 #include "ai/compat_detect.h"
 #include "ai/thinkprobe.h"
 #include "core/embed.h"
@@ -16,6 +17,7 @@
 
 static VEC(ai_model_t *) g_models;
 static hmap_t g_index; /* "provider/id" -> ai_model_t* */
+static hmap_t g_bundled_hosts; /* provider -> host of its bundled base URL (owned strings), before models.yml */
 static json_t *g_providers; /* {providers:{id:{...}}, auth:[...]} */
 static json_t *g_defaults;  /* per-api compat defaults */
 static pthread_once_t g_once = PTHREAD_ONCE_INIT;
@@ -182,17 +184,64 @@ static void normalize_input(json_t *model, const char *path, const char *owner, 
     }
 }
 
+/* coerceToVocabulary: a string value outside its vocabulary becomes its closest value, or is dropped when nothing is
+ * close, with a warning either way; non-string values stay */
+static void coerce_to_vocabulary(json_t *rec, const char *key, const char *owner, const char *const *allowed, size_t n,
+                                 const char *(*closest)(const char *), const char *path, strvec_t *warns) {
+    const char *v = json_get_str(rec, key);
+    if (!v) return;
+    for (size_t i = 0; i < n; i++)
+        if (!strcmp(allowed[i], v)) return;
+    const char *mapped = closest(v);
+    if (mapped) {
+        strvec_push_own(warns, xasprintf("%s: %s: %s \"%s\" is not a known value — using \"%s\"", path, owner, key, v, mapped));
+        json_set_str(rec, key, mapped);
+        return;
+    }
+    sb_t list = SB_INIT;
+    for (size_t i = 0; i < n; i++) sb_appendf(&list, "%s%s", i ? ", " : "", allowed[i]);
+    strvec_push_own(warns, xasprintf("%s: %s: %s \"%s\" is not supported (allowed: %s) — ignoring", path, owner, key, v, list.s ? list.s : ""));
+    sb_free(&list);
+    json_del(rec, key);
+}
+
+static const char *closest_disable_mode(const char *v) { return et_closest_value(v, ET_DISABLE_MODES, ET_DISABLE_MODES_N, NULL); }
+
+/* normalizeCompat: `reasoningDisableMode` in a compat block and its `whenThinking` override */
+static void normalize_compat(json_t *compat, const char *owner, const char *path, strvec_t *warns) {
+    if (!json_is_obj(compat)) return;
+    char *o = xasprintf("%s compat", owner);
+    coerce_to_vocabulary(compat, "reasoningDisableMode", o, ET_DISABLE_MODES, ET_DISABLE_MODES_N, closest_disable_mode, path, warns);
+    free(o);
+    json_t *wt = json_get_obj(compat, "whenThinking");
+    if (wt) {
+        o = xasprintf("%s compat.whenThinking", owner);
+        coerce_to_vocabulary(wt, "reasoningDisableMode", o, ET_DISABLE_MODES, ET_DISABLE_MODES_N, closest_disable_mode, path, warns);
+        free(o);
+    }
+}
+
 static void normalize_models_config(json_t *cfg, const char *path, strvec_t *warns) {
     json_t *provs = json_get_obj(cfg, "providers"), *pv;
+    const char *types[64];
+    size_t ntypes = 0;
+    const char *tk;
+    json_t *tv;
+    json_obj_foreach(compat_rules_get("endpointTypes"), t, tk, tv) if (ntypes < ARRAY_LEN(types)) types[ntypes++] = tk;
     const char *pid;
     json_obj_foreach(provs, i, pid, pv) {
         if (!json_is_obj(pv)) continue;
+        char *powner = xasprintf("provider \"%s\"", pid);
+        coerce_to_vocabulary(pv, "type", powner, types, ntypes, et_closest_type, path, warns);
+        normalize_compat(json_get(pv, "compat"), powner, path, warns);
+        free(powner);
         json_t *models = json_get(pv, "models"), *m;
         json_arr_foreach(models, k, m) {
             if (!json_is_obj(m)) continue;
             const char *id = json_get_str(m, "id") ? json_get_str(m, "id") : "<unnamed>";
             char *owner = xasprintf("provider \"%s\", model \"%s\"", pid, id);
             normalize_input(m, path, owner, warns);
+            normalize_compat(json_get(m, "compat"), owner, path, warns);
             free(owner);
         }
         json_t *ovr = json_get_obj(pv, "modelOverrides"), *ov;
@@ -201,6 +250,7 @@ static void normalize_models_config(json_t *cfg, const char *path, strvec_t *war
             if (!json_is_obj(ov)) continue;
             char *owner = xasprintf("provider \"%s\", model override \"%s\"", pid, mid);
             normalize_input(ov, path, owner, warns);
+            normalize_compat(json_get(ov, "compat"), owner, path, warns);
             free(owner);
         }
     }
@@ -371,9 +421,22 @@ void catalog_mark_gone(const ai_model_t *m) {
     pthread_rwlock_unlock(&g_lock);
 }
 
+/* endpoint-type probe targets of the applied models config: [{provider, baseUrl, headers?}] (#configEndpointProbes) */
+static pthread_mutex_t g_probe_mu = PTHREAD_MUTEX_INITIALIZER;
+static json_t *g_probe_targets;
+
+json_t *catalog_endpoint_probe_targets(void) {
+    catalog_init();
+    pthread_mutex_lock(&g_probe_mu);
+    json_t *r = g_probe_targets ? json_clone(g_probe_targets) : json_arr();
+    pthread_mutex_unlock(&g_probe_mu);
+    return r;
+}
+
 static void apply_custom(json_t *cfg) {
     ai_set_fallback_image_budget(json_get(cfg, "fallbackImageCountBudget")); /* a reload without it restores 5 */
     strvec_t keys = {0};
+    json_t *targets = json_arr();
     /* provider info is read without the lock (catalog_provider_info): the reload edits a private copy of the map and
      * publishes it when it differs; the map it replaces stays allocated, since a reader may hold it or its strings */
     json_t *pmap_live = json_get_obj(g_providers, "providers");
@@ -385,6 +448,19 @@ static void apply_custom(json_t *cfg) {
         const char *base = json_get_str(pv, "baseUrl");
         const char *api = json_get_str(pv, "api");
         json_t *headers = json_get_obj(pv, "headers");
+        /* resolveProviderEndpointType: the engine or gateway whose catalog rules the provider's models resolve; a cached
+         * fingerprint of an untyped custom endpoint is the last fallback */
+        char *probe_base = et_probe_base_url(pid, pv);
+        json_t *detection = probe_base ? et_read_detection(pid, probe_base) : NULL;
+        const char *ptype = et_resolve(pid, pv, json_get_str(detection, "type"));
+        if (probe_base) {
+            json_t *t = json_obj();
+            json_set_str(t, "provider", pid);
+            json_set_str(t, "baseUrl", probe_base);
+            if (headers) json_set(t, "headers", json_clone(headers));
+            json_push(targets, t);
+        }
+        free(probe_base);
         /* #loadBuiltInModels: a provider override rebuilds its bundled rows under the new URL and compat */
         json_t *pover = provider_compat(pv);
         if (base || pover) {
@@ -415,6 +491,7 @@ static void apply_custom(json_t *cfg) {
         json_arr_foreach(models, k3, mm) {
             json_t *o = json_clone(mm);
             if (!json_get_str(o, "provider")) json_set_str(o, "provider", pid);
+            if (ptype) json_set_str(o, "providerType", ptype);
             if (!json_get_str(o, "api")) json_set_str(o, "api", api ? api : "openai-completions");
             if (!json_get_str(o, "baseUrl") && base) json_set_str(o, "baseUrl", base);
             if (headers && !json_get(o, "headers")) json_set(o, "headers", json_clone(headers));
@@ -463,6 +540,7 @@ static void apply_custom(json_t *cfg) {
         const char *key = json_get_str(pv, "apiKey");
         if (info && key && !str_eq(json_get_str(info, "configApiKey"), key)) json_set_str(info, "configApiKey", key);
         if (info && headers) json_set(info, "headers", json_clone(headers));
+        json_free(detection);
     }
     if (pmap_live && json_equal(pmap, pmap_live)) json_free(pmap);
     else (void)json_swap(g_providers, "providers", pmap); /* the replaced map is retired, never freed */
@@ -475,6 +553,10 @@ static void apply_custom(json_t *cfg) {
     }
     strvec_free(&g_yml_keys);
     g_yml_keys = keys;
+    pthread_mutex_lock(&g_probe_mu);
+    json_free(g_probe_targets);
+    g_probe_targets = targets;
+    pthread_mutex_unlock(&g_probe_mu);
 }
 
 static bool refresh(bool force) {
@@ -516,6 +598,15 @@ static void do_init(void) {
         }
         json_free(cat);
         g_bundled = g_models.n;
+        hmap_init(&g_bundled_hosts);
+        for (size_t i = 0; i < g_bundled; i++) {
+            const ai_model_t *m = g_models.v[i];
+            if (!m->provider || !m->base_url || hmap_has(&g_bundled_hosts, m->provider)) continue;
+            const char *h = strstr(m->base_url, "://");
+            h = h ? h + 3 : m->base_url;
+            size_t n = strcspn(h, "/:?#");
+            if (n) hmap_put(&g_bundled_hosts, m->provider, xstrndup(h, n));
+        }
     } else {
         LOGE("bundled model catalog missing or corrupt");
     }
@@ -708,17 +799,33 @@ static bool unpaused(const char *provider) {
     return r;
 }
 
-/* providerPauseReason: why the auth rules turn `provider` off (`disabled "<reason>"`), else NULL. Listing it in
- * `auth.unpausedProviders` takes the id back (the end user's choice); omc has no extension-registered logins that
- * could. Borrowed. */
+static const json_t *auth_descriptor(const char *provider) {
+    json_t *d;
+    json_arr_foreach(catalog_auth_providers(), i, d) if (str_eq(json_get_str(d, "id"), provider)) return d;
+    return NULL;
+}
+
+/* providerDisabledReason (compat/auth.ts): why the auth rules turn `provider` off (`disabled "<reason>"`); a
+ * `from=` instant (`disabledFrom`, Unix ms) still ahead of now leaves it on. Borrowed. */
+const char *catalog_provider_disabled_reason(const char *provider) {
+    const json_t *d = provider ? auth_descriptor(provider) : NULL;
+    const char *r = json_get_str(d, "disabled");
+    if (!r || !*r) return NULL;
+    if (json_get_num(d, "disabledFrom", -1) > (double)now_ms()) return NULL;
+    return r;
+}
+
+/* providerListedFrom: when login pickers start offering `provider` (`listed-from "<instant>"`, Unix ms), else -1 */
+int64_t catalog_provider_listed_from(const char *provider) {
+    return (int64_t)json_get_num(provider ? auth_descriptor(provider) : NULL, "listedFrom", -1);
+}
+
+/* providerPauseReason: the disabled reason, unless `auth.unpausedProviders` lists the id (the end user's choice);
+ * omc has no extension-registered logins that could take it back. A scheduled pause takes effect in running
+ * sessions too: every read checks the clock. Borrowed. */
 const char *catalog_provider_pause_reason(const char *provider) {
     if (!provider || unpaused(provider)) return NULL;
-    json_t *d;
-    json_arr_foreach(catalog_auth_providers(), i, d) if (str_eq(json_get_str(d, "id"), provider)) {
-        const char *r = json_get_str(d, "disabled");
-        return r && *r ? r : NULL;
-    }
-    return NULL;
+    return catalog_provider_disabled_reason(provider);
 }
 
 const char *catalog_provider_login_warning(const char *provider) {
@@ -748,6 +855,12 @@ bool catalog_provider_keyless(const char *provider) {
 const char *catalog_model_kind(const ai_model_t *m) {
     const char *k = m ? json_get_str(m->raw, "kind") : NULL;
     return k && *k ? k : "chat";
+}
+
+/* bundledHost: the host of the provider's bundled base URL (every provider bundles one origin), NULL without rows */
+const char *catalog_bundled_host(const char *provider) {
+    catalog_init();
+    return provider ? hmap_get(&g_bundled_hosts, provider) : NULL;
 }
 
 const char *catalog_provider_default_model(const char *provider) {
@@ -856,8 +969,22 @@ static bool provider_has_credentials(const char *p) {
     return ok;
 }
 
+/* hasVertexUrlTemplate / vertexUrlTemplateValues (omp c28434de2a): a Vertex partner row carries its address as a
+ * `{project}` / `{location}` template only GOOGLE_CLOUD_PROJECT|GCP_PROJECT|GCLOUD_PROJECT with
+ * GOOGLE_VERTEX_LOCATION|GOOGLE_CLOUD_LOCATION|VERTEX_LOCATION fill; with either unset no request can address it */
+static bool unaddressable(const ai_model_t *m) {
+    const char *u = m->base_url;
+    if (!u || str_eq(m->api, "google-vertex")) return false;
+    if (!strstr(u, "{project}") && !strstr(u, "{location}") && !strstr(u, "%7Bproject%7D") && !strstr(u, "%7Blocation%7D"))
+        return false;
+    bool project = !str_empty(env_get("GOOGLE_CLOUD_PROJECT")) || !str_empty(env_get("GCP_PROJECT")) || !str_empty(env_get("GCLOUD_PROJECT"));
+    bool location = !str_empty(env_get("GOOGLE_VERTEX_LOCATION")) || !str_empty(env_get("GOOGLE_CLOUD_LOCATION")) ||
+                    !str_empty(env_get("VERTEX_LOCATION"));
+    return !(project && location);
+}
+
 bool catalog_model_available(const ai_model_t *m) {
-    return m && !json_get_bool(m->raw, "gone", false) && provider_has_credentials(m->provider);
+    return m && !json_get_bool(m->raw, "gone", false) && !unaddressable(m) && provider_has_credentials(m->provider);
 }
 
 /* Port of catalog compat delegation (rules.json cascade: classes/openai.kdl): openai-class revision 5.6.0 is

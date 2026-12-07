@@ -38,9 +38,14 @@ bool bedrock_is_prefix_binding_error(const char *msg);
 typedef struct {
     int64_t wire;  /* contentBlockIndex */
     int ci;        /* content array index */
-    int kind;      /* 1 text, 2 thinking, 3 toolCall */
+    int kind;      /* 1 text, 2 thinking, 3 toolCall, 4 redactedThinking */
     bool closed;
     sb_t sig;      /* accumulated reasoning signature */
+    /* Amazon Ergo (omp ea1c2b8372 / 02409227b2): encrypted `redactedContent` bytes (decoded; of this block, or of its
+     * redacted sibling when this is the thinking summary) and the sibling a wire index carrying both reasoning forms
+     * gets at the end of the content (-1 none) */
+    sb_t red;
+    int sib_ci;
 } bedrock_block_t;
 
 typedef struct {

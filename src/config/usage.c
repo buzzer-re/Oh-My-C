@@ -7,6 +7,7 @@
 
 #include "ai/ai.h"
 #include "config/auth.h"
+#include "config/settings.h"
 #include "core/fs.h"
 #include "session/trace.h"
 #include "tools/outsink.h"
@@ -86,6 +87,7 @@ typedef struct {
     json_t *previous;
     json_t *report; /* result */
     bool rejected;
+    int64_t rate_limited; /* the probe met an endpoint-wide 429 (usage_params_t.rate_limited) */
 } ureq_t;
 
 /* usageCacheIdentity */
@@ -219,7 +221,8 @@ static void collect(const char *filter, ureq_vec_t *out) {
         if (filter && strcasecmp(filter, p)) continue;
         const usage_provider_t *impl = usage_provider_for(p);
         if (!impl) continue;
-        json_t *entry = auth_get_credential(p);
+        /* the key requests send (omp 16bdb026c0): a runtime --api-key outranks the stored login row */
+        json_t *entry = auth_has_runtime_key(p) ? NULL : auth_get_credential(p);
         json_t *cred = NULL;
         if (entry) {
             cred = usage_credential(entry);
@@ -327,10 +330,36 @@ static centry_t *cache_find(const char *key) {
     return NULL;
 }
 
+/* throttleKey (omp 3e33302e65): the endpoint-wide usage 429 hold of a provider, shared across accounts and processes
+ * through the cache file (omc's report keys carry no base URL, so one hold per provider) */
+static char *throttle_key(const char *provider) { return xasprintf("usage-throttle:%s", provider); }
+
+static bool throttled(const char *provider, int64_t now) {
+    char *k = throttle_key(provider);
+    centry_t *c = cache_find(k);
+    free(k);
+    return c && c->retry_after > now;
+}
+
+/* #recordRateLimit: hold every account for the provider's failure backoff, or the server's Retry-After when longer */
+static void record_rate_limit(const ureq_t *r, int64_t now) {
+    char *k = throttle_key(r->provider);
+    centry_t *c = cache_find(k);
+    if (!c) {
+        vec_push(&g_cache, ((centry_t){.key = xstrdup(k), .provider = xstrdup(r->provider)}));
+        c = &g_cache.v[g_cache.n - 1];
+    }
+    free(k);
+    int64_t until = now + (r->impl->failure_backoff_ms ? r->impl->failure_backoff_ms : USAGE_FAILURE_BACKOFF_MS);
+    if (r->rate_limited > until) until = r->rate_limited;
+    if (c->retry_after > until) until = c->retry_after;
+    c->retry_after = until;
+}
+
 static void *probe_thread(void *arg) {
     ureq_t *r = arg;
     usage_params_t pp = {.provider = r->provider, .cred = r->cred, .base_url = r->base_url,
-                         .timeout_ms = USAGE_REQUEST_TIMEOUT_MS, .previous = r->previous};
+                         .timeout_ms = USAGE_REQUEST_TIMEOUT_MS, .previous = r->previous, .rate_limited = &r->rate_limited};
     r->report = r->impl->fetch(&pp, &r->rejected);
     /* attribute the report to the credential's organization */
     const char *org = json_get_str(r->cred, "orgId");
@@ -362,8 +391,8 @@ json_t *usage_fetch_reports(const char *provider) {
             reqs.v[i].report = json_clone(c->report);
             continue;
         }
-        if (c && c->retry_after > now) { /* failure cool-down: serve last good */
-            reqs.v[i].report = c->report ? json_clone(c->report) : NULL;
+        if ((c && c->retry_after > now) || throttled(reqs.v[i].provider, now)) { /* cool-down: serve last good */
+            reqs.v[i].report = c && c->report ? json_clone(c->report) : NULL;
             continue;
         }
         reqs.v[i].previous = c && c->report ? json_clone(c->report) : NULL;
@@ -380,6 +409,7 @@ json_t *usage_fetch_reports(const char *provider) {
     if (th_idx.n) cache_load();
     for (size_t k = 0; k < th_idx.n; k++) {
         ureq_t *r = &reqs.v[th_idx.v[k]];
+        if (r->rate_limited) record_rate_limit(r, now);
         centry_t *c = cache_find(r->key);
         if (!c) {
             vec_push(&g_cache, ((centry_t){.key = xstrdup(r->key), .provider = xstrdup(r->provider)}));
@@ -420,6 +450,56 @@ json_t *usage_fetch_reports(const char *provider) {
     vec_free(&th);
     vec_free(&th_idx);
     return out;
+}
+
+/* withoutSpentReset: the report minus its reset inventory and the restored limits; NULL without the restored ids */
+static json_t *without_spent_reset(const json_t *report, const json_t *cleared) {
+    if (!json_is_arr(cleared)) return NULL;
+    json_t *r = json_clone(report);
+    json_del(r, "resetCredits");
+    json_t *keep = json_arr(), *l;
+    json_arr_foreach(json_get_arr(r, "limits"), i, l) {
+        bool gone = false;
+        const json_t *c;
+        json_arr_foreach(cleared, j, c) gone = gone || str_eq(json_sv(c), json_get_str(l, "id"));
+        if (!gone) json_push(keep, json_clone(l));
+    }
+    json_set(r, "limits", keep);
+    return r;
+}
+
+void usage_invalidate_after_reset(const char *provider, const json_t *cleared) {
+    pthread_mutex_lock(&g_mu);
+    cache_load();
+    char *hold = throttle_key(provider);
+    for (size_t i = 0; i < g_cache.n;) {
+        centry_t *c = &g_cache.v[i];
+        if (strcasecmp(c->provider, provider)) {
+            i++;
+            continue;
+        }
+        if (!strcmp(c->key, hold)) {
+            free(c->key);
+            free(c->provider);
+            json_free(c->report);
+            g_cache.v[i] = g_cache.v[--g_cache.n];
+            continue;
+        }
+        json_t *r = c->report ? without_spent_reset(c->report, cleared) : NULL;
+        json_free(c->report);
+        c->report = r;
+        c->expires_at = 0;
+        c->retry_after = 0;
+        i++;
+    }
+    free(hold);
+    cache_save();
+    pthread_mutex_unlock(&g_mu);
+}
+
+json_t *usage_request_reports(void) {
+    if (str_eq(settings_str("usage.refreshInterval", "5m"), "off")) usage_invalidate(NULL);
+    return usage_fetch_reports(NULL);
 }
 
 void usage_invalidate(const char *provider) {

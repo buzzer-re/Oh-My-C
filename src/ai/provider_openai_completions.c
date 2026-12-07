@@ -8,6 +8,7 @@
 #include "ai/provider_openai.h"
 #include "ai/think_heal.h"
 #include "ai/toolschema.h"
+#include "coding/turn_recovery.h"
 
 #include <ctype.h>
 #include <math.h>
@@ -256,7 +257,7 @@ char *oai_prompt_cache_key(const ai_stream_opts_t *o, size_t max_len, const char
     return r;
 }
 
-/* omp openai-shared: the host's worker-affinity header (`x-grok-conv-id`, Morph's `x-session-id`) mirrors the normalized
+/* omp openai-shared: the host's worker-affinity header (xAI `x-grok-conv-id`, any name models.yml sets) mirrors the normalized
  * prompt-cache key (`promptCacheKey`, else the session id; none when cache retention is off) */
 void oai_apply_prompt_cache_session_header(http_headers_t *h, const ai_model_t *m, const ai_stream_opts_t *o) {
     const char *hdr = oai_cstr(m, NULL, "promptCacheSessionHeader", NULL);
@@ -455,12 +456,18 @@ static bool has_key(const json_t *o, const char *k) { return json_get(o, k) != N
 /* signatureReasoningField: the reasoning field a thinking block's text arrived in, from its bare marker or its
  * reasoning_details envelope ({"reasoningDetails": [...], "field"?}); other signatures pass through. buf holds a parsed
  * field. */
+/* a chat-completions reasoning replay envelope: `reasoningDetails` entries and/or Copilot's `reasoningOpaque` */
+static bool replay_envelope(const json_t *env) {
+    const json_t *op = json_get(env, "reasoningOpaque");
+    return json_is_obj(env) && (json_is_arr(json_get(env, "reasoningDetails")) || (json_is_str(op) && op->u.str.len));
+}
+
 static const char *sig_field(const char *sig, char buf[32]) {
     if (!sig || sig[0] != '{') return sig;
     json_t *env = json_parse_str(sig);
-    const char *f = json_is_arr(json_get(env, "reasoningDetails")) ? json_get_str(env, "field") : NULL;
+    const char *f = replay_envelope(env) ? json_get_str(env, "field") : NULL;
     const char *r = sig;
-    if (json_is_arr(json_get(env, "reasoningDetails"))) {
+    if (replay_envelope(env)) {
         r = NULL;
         if (oai_is_reasoning_field(f)) {
             snprintf(buf, 32, "%s", f);
@@ -491,6 +498,7 @@ static void convert_assistant(json_t *out, const json_t *msg, const ai_model_t *
     const char *synth_fallback = oai_cstr(m, over, "syntheticReasoningContentFallback", "");
     bool same_model = str_eq(json_get_str(msg, "provider"), m->provider) && str_eq(json_get_str(msg, "api"), m->api) &&
                       str_eq(json_get_str(msg, "model"), m->id);
+    bool id_rewritten = false;
 
     json_t *am = json_obj();
     json_set_str(am, "role", "assistant");
@@ -584,6 +592,7 @@ static void convert_assistant(json_t *out, const json_t *msg, const ai_model_t *
             char seed[96];
             snprintf(seed, sizeof(seed), "%zu:%d:%.60s", msg_index, k++, name ? name : "");
             char *id = ensure_tool_id(idn, raw, same_model, seed);
+            if (!str_eq(id, raw)) id_rewritten = true;
             if (raw && !hmap_has(&idn->remap, raw)) hmap_put(&idn->remap, raw, xstrdup(id));
             json_t *tc = json_obj();
             json_set(tc, "id", json_str_own(id));
@@ -615,6 +624,37 @@ static void convert_assistant(json_t *out, const json_t *msg, const ai_model_t *
             if (msig) break;
         }
         json_set(am, "__per_call_details", details);
+    }
+    /* getReasoningOpaqueReplay: the latest opaque state with the whole turn's `reasoning_text` summary, only to the model
+     * that issued it, never from a failed turn, and not when the call ids were rewritten (the state belongs to them) */
+    if (oai_cbool(m, over, "reasoningOpaqueReplay", false) && !id_rewritten && same_model &&
+        !str_eq(json_get_str(msg, "stopReason"), "error") && !str_eq(json_get_str(msg, "stopReason"), "aborted")) {
+        char *opaque = NULL;
+        sb_t summary = SB_INIT;
+        json_arr_foreach(content, j, blk) {
+            if (!str_eq(json_get_str(blk, "type"), "thinking")) continue;
+            const char *sig = json_get_str(blk, "thinkingSignature");
+            json_t *env = sig && sig[0] == '{' ? json_parse_str(sig) : NULL;
+            if (!replay_envelope(env)) {
+                json_free(env);
+                env = NULL;
+            }
+            const char *op = json_get_str(env, "reasoningOpaque");
+            if (op && *op) {
+                free(opaque);
+                opaque = xstrdup(op);
+            }
+            if (str_eq(sig, "reasoning_text") || str_eq(json_get_str(env, "field"), "reasoning_text"))
+                sb_append(&summary, json_get_str(blk, "thinking") ? json_get_str(blk, "thinking") : "");
+            json_free(env);
+        }
+        if (opaque) {
+            json_set_str(am, "reasoning_opaque", opaque);
+            if (summary.len) json_set(am, "reasoning_text", json_strn(summary.s, summary.len));
+            has_rf = true;
+        }
+        free(opaque);
+        sb_free(&summary);
     }
     /* replay reasoning_details exactly as received; once the envelope is gone (a pass rewrote the turn, or it predates
      * it), the encrypted entries kept on unchanged tool calls still replay. A request that drops the model's own thinking
@@ -1020,7 +1060,10 @@ static void encode_disabled(json_t *p, const char *mode) {
             k = json_obj();
             json_set(p, "chat_template_kwargs", k);
         }
-        json_set_bool(k, str_eq(mode, "qwen-template-false") ? "enable_thinking" : "thinking", false);
+        /* engine chat-template dialect (vLLM/SGLang): DeepSeek templates read `thinking`, Qwen-style ones
+         * `enable_thinking`; templates ignore kwargs they do not declare, so both ride together */
+        if (str_eq(mode, "chat-template-thinking-false")) json_set_bool(k, "thinking", false);
+        json_set_bool(k, "enable_thinking", false);
     } else if (str_eq(mode, "openrouter-enabled-false") || str_eq(mode, "cline-enabled-false")) {
         json_t *r = json_obj();
         json_set_bool(r, "enabled", false);
@@ -1086,7 +1129,8 @@ static void apply_reasoning_cc(json_t *p, const ai_model_t *m, const oai_policy_
         } else if (str_eq(mode, "chat-template-thinking-false")) {
             json_t *k = kwargs(p);
             json_set_bool(k, "thinking", true);
-            if (wire) json_set_str(k, "reasoning_effort", wire);
+            json_set_bool(k, "enable_thinking", true);
+            if (!pol->omit_effort && wire) json_set_str(k, "reasoning_effort", wire);
         } else if (str_eq(mode, "openrouter-enabled-false")) {
             if (wire) {
                 json_t *r = json_obj();
@@ -1125,8 +1169,10 @@ json_t *oaic_build_request(const ai_model_t *m, const ai_context_t *ctx, const a
     }
     if (oai_cbool(m, iov, "supportsStore", false)) json_set_bool(p, "store", false);
     if (oai_cbool(m, iov, "supportsSamplingParams", true)) {
-        if (!isnan(o->temperature)) json_set_num(p, "temperature", o->temperature);
-        if (!isnan(o->top_p)) json_set_num(p, "top_p", o->top_p);
+        /* resolveOpenAISamplingParameters: the route's knobs (top_k only where advertised, omp 246aaec28e) */
+        if (!isnan(o->temperature) && ai_sampling_allowed(m, "temperature")) json_set_num(p, "temperature", o->temperature);
+        if (!isnan(o->top_p) && ai_sampling_allowed(m, "top_p")) json_set_num(p, "top_p", o->top_p);
+        if (o->top_k > 0 && ai_sampling_allowed(m, "top_k")) json_set_int(p, "top_k", o->top_k);
     }
     if (json_len(o->stop_sequences) > 0 && oai_cbool(m, iov, "supportsPenaltyAndStopParams", true)) {
         if (json_len(o->stop_sequences) == 1) {
@@ -1247,6 +1293,7 @@ struct oaic_stream {
     int batch[16]; /* unkeyed batch offset -> tcs index (+1) */
     char *stop;
     char *finish_err;
+    char *repetition; /* a server-declared repetition stop (latched): its finish_reason / stop_reason values */
     char *error;
     bool finished, done, saw_usage, has_response_id;
     /* StreamMarkupHealing over the visible content when compat.streamMarkupHealingPattern is set (only its
@@ -1260,13 +1307,27 @@ struct oaic_stream {
     const char *mirrored_field;
     json_t *received_details;
     char *msg_sig_field, *msg_sig; /* a message-level Gemini signature waiting for the turn's first tool call */
+    /* reasoningOpaqueReplay (GitHub Copilot, omp c901ebe54f / 482af2ba1a): the latest non-empty `reasoning_opaque` */
+    bool opaque_replay;
+    char *reasoning_opaque;
+    /* Copilot AI credits (omp c2a5976c46): the `copilot_usage` frame of the finishing (or a trailing usage-only) chunk */
+    bool reports_aiu;
+    json_t *copilot_aiu;
 };
+
+/* a finished reply of a reports-aiu row waits for its billing frame; a failed one never does */
+static bool awaiting_copilot_usage(const oaic_stream_t *s) {
+    return s->reports_aiu && s->finished && !s->copilot_aiu && !s->error && !s->repetition && !str_eq(s->stop, "error") &&
+           !str_eq(s->stop, "aborted");
+}
 
 oaic_stream_t *oaic_stream_new(const ai_model_t *m, ai_event_cb cb, void *ud) {
     oaic_stream_t *s = xcalloc(1, sizeof(*s));
     s->m = m;
     aib_init(&s->b, m, cb, ud);
     s->b.defer_toolcall_end = true;
+    s->opaque_replay = oai_cbool(m, NULL, "reasoningOpaqueReplay", false);
+    s->reports_aiu = ai_reports_aiu(m);
     if (json_is_str(model_compat_get(m, "streamMarkupHealingPattern"))) {
         s->heal = xmalloc(sizeof(*s->heal));
         think_heal_init(s->heal);
@@ -1303,7 +1364,7 @@ static void map_finish(oaic_stream_t *s, const char *reason) {
     const char *stop = "error";
     char *err = NULL;
     if (!strcmp(low, "stop") || !strcmp(low, "end")) stop = "stop";
-    else if (!strcmp(low, "length") || !strcmp(low, "max_tokens")) stop = "length";
+    else if (!strcmp(low, "length") || !strcmp(low, "max_tokens") || !strcmp(low, "model_length")) stop = "length"; /* Mistral: context limit */
     else if (!strcmp(low, "tool_calls") || !strcmp(low, "function_call")) stop = "toolUse";
     else if (!strcmp(low, "content_filter")) err = xstrdup("Provider finish_reason: content_filter");
     else if (!strcmp(low, "network_error")) err = xstrdup("Provider finish_reason: network_error");
@@ -1479,6 +1540,11 @@ int oaic_stream_on_sse(void *ud, const char *event, const char *data, size_t len
     }
     json_t *err = json_get(j, "error");
     const char *flat = json_get_str(j, "message");
+    if ((json_is_obj(err) || json_is_str(err) || (flat && !json_get(j, "choices"))) && awaiting_copilot_usage(s)) {
+        /* a late error chunk ends the billing wait of a reply that already finished (then unknown spend) */
+        json_free(j);
+        return OAI_STREAM_STOP;
+    }
     if (json_is_obj(err) || json_is_str(err) || (flat && !json_get(j, "choices"))) {
         const char *msg = json_is_obj(err) ? json_get_str(err, "message") : json_is_str(err) ? json_sv(err) : flat;
         json_t *code = json_is_obj(err) ? json_get(err, "code") : NULL;
@@ -1501,8 +1567,19 @@ int oaic_stream_on_sse(void *ud, const char *event, const char *data, size_t len
     }
     if (json_is_obj(json_get(j, "usage"))) apply_usage_cc(s, json_get(j, "usage"));
     json_t *choice = json_at(json_get_arr(j, "choices"), 0);
+    /* Copilot's per-request AI-credit charge rides the chunk that finishes the reply or the trailing usage-only one;
+     * Gemini repeats an all-zero placeholder on earlier chunks, so it is read only once the reply is complete */
+    if (json_is_obj(json_get(j, "copilot_usage")) &&
+        (s->finished || !json_is_obj(choice) || json_get_str(choice, "finish_reason"))) {
+        json_t *usage = json_get_obj(s->b.msg, "usage");
+        ai_copilot_usage_frame(usage, j);
+        if (json_get_obj(usage, "aiu")) {
+            json_free(s->copilot_aiu);
+            s->copilot_aiu = json_clone(json_get_obj(usage, "aiu"));
+        }
+    }
     if (!json_is_obj(choice)) {
-        int rc = s->finished && s->saw_usage ? OAI_STREAM_STOP : 0;
+        int rc = s->finished && s->saw_usage && !awaiting_copilot_usage(s) ? OAI_STREAM_STOP : 0;
         json_free(j);
         return rc;
     }
@@ -1510,12 +1587,18 @@ int oaic_stream_on_sse(void *ud, const char *event, const char *data, size_t len
         apply_usage_cc(s, json_get(choice, "usage"));
     const char *fr = json_get_str(choice, "finish_reason");
     const char *sr = json_get_str(choice, "stop_reason");
-    if (str_ieq(sr, "repetition") || str_ieq(sr, "repetition_detected")) {
-        free(s->stop);
-        s->stop = xstrdup("error");
-        free(s->finish_err);
-        s->finish_err = xasprintf("Provider stopped generation: %s%s%s", fr ? "finish_reason=" : "", fr ? fr : "",
-                                  sr ? " stop_reason=repetition" : "");
+    /* detectRepetitionStop: vLLM and other servers report a generation that degenerated into repetition as
+     * `finish_reason: "repetition"` and/or `stop_reason: "repetition_detected"` (alongside a clean finish, or none).
+     * It completes the response; latched, so a trailing frame without it cannot clear it. */
+    if (!s->repetition && (str_ieq(fr, "repetition") || str_ieq(fr, "repetition_detected") || str_ieq(sr, "repetition") ||
+                           str_ieq(sr, "repetition_detected"))) {
+        sb_t parts = SB_INIT;
+        if (fr && *fr) sb_appendf(&parts, "finish_reason=%s", fr);
+        if (sr && *sr) sb_appendf(&parts, "%sstop_reason=%s", parts.len ? " " : "", sr);
+        s->repetition = parts.len ? sb_detach(&parts) : xstrdup("repetition");
+        sb_free(&parts);
+    }
+    if (s->repetition) {
         s->finished = true;
     } else if (fr && *fr) {
         map_finish(s, fr);
@@ -1523,12 +1606,23 @@ int oaic_stream_on_sse(void *ud, const char *event, const char *data, size_t len
     }
     json_t *delta = json_get_obj(choice, "delta");
     if (delta) {
+        /* several aliases may mirror one reasoning text; with opaque replay `reasoning_text` comes first so a mirrored
+         * alias does not erase the replay summary's source marker */
         static const char *const fields[] = {"reasoning_content", "reasoning", "reasoning_text"};
+        static const char *const opaque_fields[] = {"reasoning_text", "reasoning_content", "reasoning"};
+        const char *const *order = s->opaque_replay ? opaque_fields : fields;
         const char *found = NULL;
         json_t *fv = NULL;
         for (int i = 0; i < 3 && !found; i++) {
-            json_t *v = json_get(delta, fields[i]);
-            if (json_is_str(v) && v->u.str.len) found = fields[i], fv = v;
+            json_t *v = json_get(delta, order[i]);
+            if (json_is_str(v) && v->u.str.len) found = order[i], fv = v;
+        }
+        if (s->opaque_replay) { /* interleaved reasoning sends a new state per tool call; empty never clears it */
+            json_t *op = json_get(delta, "reasoning_opaque");
+            if (json_is_str(op) && op->u.str.len) {
+                free(s->reasoning_opaque);
+                s->reasoning_opaque = xstrndup(op->u.str.s, op->u.str.len);
+            }
         }
         sb_t details_text = SB_INIT;
         json_t *det0;
@@ -1605,12 +1699,15 @@ static void free_stream(oaic_stream_t *s) {
     vec_free(&s->tcs);
     free(s->stop);
     free(s->finish_err);
+    free(s->repetition);
     free(s->error);
     if (s->heal) {
         think_heal_free(s->heal);
         free(s->heal);
     }
     json_free(s->received_details);
+    free(s->reasoning_opaque);
+    json_free(s->copilot_aiu);
     free(s->msg_sig_field);
     free(s->msg_sig);
     aib_free(&s->b);
@@ -1629,13 +1726,20 @@ static bool has_visible(const json_t *content) {
 }
 
 json_t *oaic_stream_finish(oaic_stream_t *s, int rc, const char *terr) {
+    /* a read failure while only the billing frame is outstanding ends the wait instead of failing a complete reply */
+    if (rc != 0 && rc != OAI_STREAM_STOP && rc != -2 && awaiting_copilot_usage(s)) rc = 0;
     /* held-back healer fragments flush once the stream completed (a thrown stream error skips this upstream) */
     if (s->heal && (rc == 0 || rc == OAI_STREAM_STOP) && !s->error) think_heal_flush(s->heal, heal_emit, s);
     aib_end_block(&s->b);
     /* keep the received reasoning_details on the first thinking block whose signature only names its text's source
      * field, so replay sends them back verbatim; with no such block an empty thinking block holds them only when the turn
      * has other content (an encrypted-only turn stays empty so the empty-stop retry still runs) */
-    if (json_len(s->received_details) > 0) {
+    /* turn-scoped opaque state from an errored or aborted turn is never persisted */
+    bool failed_turn = rc == -2 || (rc != 0 && rc != OAI_STREAM_STOP) || s->error || s->repetition || str_eq(s->stop, "error") ||
+                       str_eq(s->stop, "aborted");
+    const char *persist_opaque = failed_turn ? NULL : s->reasoning_opaque;
+    if (json_len(s->received_details) > 0 || persist_opaque) {
+        bool details = json_len(s->received_details) > 0;
         json_t *holder = NULL, *blk;
         json_arr_foreach(s_content(s), hi, blk) {
             if (holder || !str_eq(json_get_str(blk, "type"), "thinking")) continue;
@@ -1643,7 +1747,9 @@ json_t *oaic_stream_finish(oaic_stream_t *s, int rc, const char *terr) {
             if (!sig || oai_is_reasoning_field(sig)) holder = blk;
         }
         json_t *env = json_obj();
-        json_set(env, "reasoningDetails", s->received_details);
+        if (persist_opaque) json_set_str(env, "reasoningOpaque", persist_opaque);
+        if (details) json_set(env, "reasoningDetails", s->received_details);
+        else json_free(s->received_details);
         s->received_details = NULL;
         const char *hs = holder ? json_get_str(holder, "thinkingSignature") : NULL;
         const char *field = oai_is_reasoning_field(hs) ? hs : s->mirrored_field;
@@ -1651,7 +1757,7 @@ json_t *oaic_stream_finish(oaic_stream_t *s, int rc, const char *terr) {
         char *sig = json_dump_js(env);
         json_free(env);
         if (holder) json_set_str(holder, "thinkingSignature", sig);
-        else if (json_len(s_content(s)) > 0) {
+        else if (details ? json_len(s_content(s)) > 0 : has_visible(s_content(s))) {
             json_t *tb = json_obj();
             json_set_str(tb, "type", "thinking");
             json_set_str(tb, "thinking", "");
@@ -1670,6 +1776,7 @@ json_t *oaic_stream_finish(oaic_stream_t *s, int rc, const char *terr) {
     }
     const char *stop = s->stop ? s->stop : "stop";
     const char *err = NULL;
+    char *rep_err = NULL;
     if (rc == -2) {
         stop = "aborted";
         err = terr ? terr : "Request was aborted";
@@ -1682,6 +1789,12 @@ json_t *oaic_stream_finish(oaic_stream_t *s, int rc, const char *terr) {
     } else if (!s->finished && !s->done && aib_block_count(&s->b) > 0) {
         stop = "error";
         err = "OpenAI completions stream closed before a finish_reason was received";
+    } else if (s->repetition) {
+        /* the partial output is dropped, not committed or replayed: degenerate reasoning is replay garbage; the loop guard
+         * continues the turn (ThinkingLoop flag) */
+        stop = "error";
+        err = rep_err = xasprintf("Provider reported a repetition stop: %s", s->repetition);
+        aib_set(&s->b, "errorId", json_int(AIE_CLASS | AIE_THINKING_LOOP));
     } else if (str_eq(stop, "error")) {
         err = s->finish_err ? s->finish_err : "Provider returned an error stop reason";
     } else if (str_eq(stop, "length") && oai_cbool(s->m, NULL, "emptyLengthFinishIsContextError", false) &&
@@ -1689,7 +1802,15 @@ json_t *oaic_stream_finish(oaic_stream_t *s, int rc, const char *terr) {
         stop = "error";
         err = "Model returned no content: prompt filled the context window; raise Ollama num_ctx or shorten the prompt.";
     }
+    if (s->copilot_aiu && !json_get(json_get_obj(s->b.msg, "usage"), "aiu")) /* a later usage payload replaced it */
+        json_set(json_get_obj(s->b.msg, "usage"), "aiu", json_clone(s->copilot_aiu));
     json_t *msg = aib_finish(&s->b, stop, err);
+    if (!str_eq(stop, "error") && !str_eq(stop, "aborted")) ai_copilot_mark_missing(s->m, msg);
+    if (rep_err) {
+        json_set(msg, "content", json_arr());
+        json_set(msg, "errorId", json_take(msg, "errorId")); /* after errorMessage, as omp's finalize writes it */
+        free(rep_err);
+    }
     free_stream(s);
     return msg;
 }

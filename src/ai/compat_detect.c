@@ -48,6 +48,24 @@ static const json_t *rules(void) {
     return g_rules;
 }
 
+const json_t *compat_rules_get(const char *key) { return json_get(rules(), key); }
+
+bool compat_provider_entry(const char *provider) {
+    const json_t *ids = json_get_arr(rules(), "providerIds");
+    if (!provider || !ids) return false;
+    size_t lo = 0, hi = json_len(ids); /* sorted */
+    while (lo < hi) {
+        size_t mid = (lo + hi) / 2;
+        int c = strcmp(json_sv(json_at(ids, mid)), provider);
+        if (!c) return true;
+        if (c < 0) lo = mid + 1;
+        else hi = mid;
+    }
+    return false;
+}
+
+bool compat_endpoint_type(const char *id) { return id && json_get(json_get_obj(rules(), "endpointTypes"), id) != NULL; }
+
 static bool arr_has(const json_t *arr, const char *s) {
     json_t *it;
     json_arr_foreach(arr, i, it) if (str_eq(json_sv(it), s)) return true;
@@ -744,7 +762,7 @@ static const host_t HOSTS[] = {
     {"together", {"together"}, NULL, {"api.together.xyz"}},
     {"fireworks", {0}, NULL, {"fireworks.ai"}},
     {"groq", {"groq"}, NULL, {"api.groq.com"}},
-    {"minimax", {"minimax", "minimax-code", "minimax-code-cn"}, NULL, {"api.minimax.io", "api.minimaxi.com"}},
+    {"minimax", {"minimax", "minimax-cn", "minimax-code", "minimax-code-cn"}, NULL, {"api.minimax.io", "api.minimaxi.com", "api.minimax.cn"}},
     {"qwenPortal", {"qwen-portal"}, NULL, {"portal.qwen.ai"}},
     {"nvidia", {"nvidia"}, NULL, {"integrate.api.nvidia.com"}},
     {"venice", {"venice"}, NULL, {"api.venice.ai"}},
@@ -753,8 +771,6 @@ static const host_t HOSTS[] = {
     {"opencode", {"opencode-go", "opencode-zen"}, NULL, {"opencode.ai"}},
     {"zenmux", {"zenmux"}, NULL, {"zenmux.ai"}},
     {"chutes", {0}, NULL, {"chutes.ai"}},
-    /* Morph: reached only through custom providers, so the URL is its sole identity */
-    {"morph", {0}, NULL, {"api.morphllm.com"}},
 };
 
 static const host_t *host_get(const char *name) {
@@ -858,6 +874,14 @@ static void overlay_effort_map(json_t *c, const axes_t *ax, const json_t *user) 
     json_set(c, "reasoningEffortMap", m);
 }
 
+/* STANDARD_SAMPLING_PARAMETERS: the standard OpenAI API's knobs, without compatible-server extensions */
+static json_t *standard_sampling(void) {
+    json_t *a = json_arr();
+    json_push_str(a, "temperature");
+    json_push_str(a, "top_p");
+    return a;
+}
+
 /* ---------- openai-completions / openrouter chat record (resolve.ts) ---------- */
 
 /* the record's keys that exist without a value in the detected baseline */
@@ -865,7 +889,7 @@ static const char *const CHAT_DECLARED[] = {
     "trustExplicitThinkingOnly", "kimiApiFormat", "thinkingKeep", "mistralReasoningContentParts",
     "syntheticReasoningContentFallback", "cacheControlFormat", "promptCacheBreakpointTtl", "openRouterRouting",
     "vercelGatewayRouting", "extraBody", "toolSchemaFlavor", "streamFirstEventTimeoutMs", "streamIdleTimeoutMs",
-    "stripThinkingHistory", "officialEndpoint", "streamMarkupHealingPattern", "promptCacheSessionHeader", "thinkingLoopGuard"};
+    "stripThinkingHistory", "officialEndpoint", "streamMarkupHealingPattern", "promptCacheSessionHeader", "sessionHeader", "thinkingLoopGuard"};
 
 static json_t *chat_compat(const char *provider, const char *backend, const char *url, const model_identity_t *idn,
                            bool spec_reasoning, const json_t *user, const axes_t *ax) {
@@ -928,6 +952,7 @@ static json_t *chat_compat(const char *provider, const char *backend, const char
     json_set_bool(c, "supportsReasoningEffort", !grok && !xiaomi_mimo && (!(is_zai || is_zhipu) || zai_effort));
     json_set_bool(c, "supportsReasoningParams", true);
     json_set_bool(c, "supportsSamplingParams", true);
+    json_set(c, "samplingParameters", standard_sampling());
     json_set_bool(c, "supportsPenaltyAndStopParams", !(grok && reasoning));
     json_set(c, "reasoningEffortMap", json_obj());
     json_set_bool(c, "supportsUsageInStreaming", !cerebras_host);
@@ -980,8 +1005,6 @@ static json_t *chat_compat(const char *provider, const char *backend, const char
     json_set_bool(c, "reasoningDeltasMayBeCumulative", false);
     json_set_bool(c, "emptyLengthFinishIsContextError", false);
     json_set_bool(c, "usesOpenAIToolCallIdLimit", false);
-    if (URL("xai")) json_set_str(c, "promptCacheSessionHeader", "x-grok-conv-id");
-    else if (URL("morph")) json_set_str(c, "promptCacheSessionHeader", "x-session-id");
     json_set_bool(c, "dropThinkingWhenReasoningEffort", false);
     json_set_bool(c, "nativeKimiK3Reasoning", false);
     json_set_bool(c, "zaiReasoningEffortDialect", false);
@@ -1048,7 +1071,7 @@ static json_t *chat_compat(const char *provider, const char *backend, const char
 static const char *const RESPONSES_DECLARED[] = {
     "trustExplicitThinkingOnly", "promptCacheBreakpointTtl", "statefulResponses", "thinkingLoopGuard",
     "syntheticReasoningContentFallback", "openRouterRouting", "vercelGatewayRouting", "toolSchemaFlavor", "officialEndpoint",
-    "cacheControlFormat", "streamMarkupHealingPattern", "promptCacheSessionHeader", "streamFirstEventTimeoutMs",
+    "cacheControlFormat", "streamMarkupHealingPattern", "promptCacheSessionHeader", "sessionHeader", "streamFirstEventTimeoutMs",
     "streamIdleTimeoutMs"};
 
 static bool official_codex(const char *url) {
@@ -1094,6 +1117,7 @@ static json_t *responses_compat(const char *provider, const char *backend, const
     json_set(c, "reasoningEffortMap", json_obj());
     json_set_bool(c, "supportsReasoningParams", true);
     json_set_bool(c, "supportsSamplingParams", true);
+    json_set(c, "samplingParameters", standard_sampling());
     json_set_bool(c, "supportsPenaltyAndStopParams", !xai);
     json_set_str(c, "thinkingFormat", fmt);
     json_set_str(c, "reasoningDisableMode", disable_mode_for(fmt));
@@ -1140,8 +1164,6 @@ static json_t *responses_compat(const char *provider, const char *backend, const
     json_set_bool(c, "reasoningDeltasMayBeCumulative", false);
     json_set_bool(c, "emptyLengthFinishIsContextError", false);
     json_set_bool(c, "usesOpenAIToolCallIdLimit", false);
-    if (URL("xai")) json_set_str(c, "promptCacheSessionHeader", "x-grok-conv-id");
-    else if (URL("morph")) json_set_str(c, "promptCacheSessionHeader", "x-session-id");
     if (local_serving) {
         json_set_int(c, "streamFirstEventTimeoutMs", 0);
         json_set_int(c, "streamIdleTimeoutMs", 300000);
@@ -1225,7 +1247,7 @@ static bool anthropic_signing_proxy(const char *url) {
 
 static const char *const ANTHROPIC_DECLARED[] = {"bedrockMessagesApi", "maxImageDimension", "maxImagePayloadBytes", "thinkingLoopGuard",
                                                  "stripThinkingHistory", "fastMode", "additiveSessionHeader", "disabledThinking",
-                                                 "streamIdleTimeoutMs"};
+                                                 "streamIdleTimeoutMs", "supportsNoneToolChoice"};
 
 static json_t *anthropic_compat(const char *provider, const char *url, const model_identity_t *idn, bool spec_reasoning,
                                 const json_t *user, const axes_t *ax) {
@@ -1255,6 +1277,7 @@ static json_t *anthropic_compat(const char *provider, const char *url, const mod
     json_set_bool(c, "supportsTurnScopedSystem", false);
     json_set_bool(c, "supportsMidConversationToolChanges", false);
     json_set_bool(c, "supportsPerMessageEffort", false);
+    json_set_bool(c, "supportsThinkingDisplayUpdates", false);
     json_set_bool(c, "supportsThinkingBindingControls", false);
     json_set_bool(c, "supportsBetweenToolsThinking", false);
     json_set_bool(c, "supportsForcedToolChoice", !requires_thinking && !is_fam(idn, "fable") && !is_fam(idn, "mythos"));
@@ -1270,6 +1293,10 @@ static json_t *anthropic_compat(const char *provider, const char *url, const mod
     if (idle) json_set(c, "streamIdleTimeoutMs", json_clone(idle));
     apply_wire(c, ax->wire, "anthropic-messages");
     apply_overrides(c, user, ANTHROPIC_DECLARED, ARRAY_LEN(ANTHROPIC_DECLARED));
+    /* a signing endpoint declared in models.yml refuses unsigned thinking like a detected one, unless the same block
+     * sets the replay explicitly (omp 4847dee432) */
+    if (json_get_bool(user, "signingEndpoint", false) && !json_get(user, "replayUnsignedThinking"))
+        json_set_bool(c, "replayUnsignedThinking", false);
     return c;
 }
 
@@ -1279,6 +1306,7 @@ static json_t *bedrock_compat(bool spec_reasoning, const json_t *user, const axe
     json_set_str(c, "promptCacheMode", "none");
     json_set_bool(c, "supportsServerCompaction", false);
     json_set_bool(c, "supportsLongPromptCacheRetention", false);
+    json_set_bool(c, "supportsReasoningSummary", false);
     json_set_int(c, "promptCacheMinimumTokens", 0);
     json_set_int(c, "promptCacheMaximumCheckpoints", 0);
     json_set_bool(c, "supportsForcedToolChoice", true);
@@ -1290,10 +1318,11 @@ static json_t *bedrock_compat(bool spec_reasoning, const json_t *user, const axe
 }
 
 static json_t *ollama_compat(const json_t *user, const axes_t *ax) {
+    static const char *const declared[] = {"supportsSamplingParams"};
     json_t *c = json_obj();
     json_set_bool(c, "stripThinkingHistory", false);
     apply_wire(c, ax->wire, "ollama-chat");
-    apply_overrides(c, user, NULL, 0);
+    apply_overrides(c, user, declared, ARRAY_LEN(declared));
     return c;
 }
 
@@ -1309,7 +1338,8 @@ static json_t *devin_compat(const json_t *user, const axes_t *ax) {
 
 static json_t *google_compat(const char *api, const json_t *user, const axes_t *ax) {
     /* unset keys a KDL rule or a models.yml `compat` block may set */
-    static const char *const declared[] = {"maxImageDimension", "maxImagePayloadBytes", "base64SkipThoughtSignature"};
+    static const char *const declared[] = {"maxImageDimension", "maxImagePayloadBytes", "base64SkipThoughtSignature",
+                                           "supportsSamplingParams", "samplingParameters"};
     static const char *const flags[] = {"supportsFunctionPartId", "requiresSkipThoughtSignature",
                                         "requiresSkipThoughtSignatureOnFirstFunctionCall", "multimodalFunctionResponse",
                                         "stripImageInput"};
@@ -1368,7 +1398,11 @@ static json_t *fallback_efforts(const char *api, const json_t *compat) {
     if (str_eq(api, "anthropic-messages")) n = 5;
     else if (str_eq(api, "bedrock-converse-stream")) n = 4;
     else if ((str_eq(api, "openai-completions") || str_eq(api, "openrouter")) && json_get(compat, "thinkingFormat"))
-        n = str_eq(json_get_str(compat, "thinkingFormat"), "openai") && json_get_bool(compat, "supportsReasoningEffort", false) ? 5 : 4;
+        /* both dialects pass the effort through unvalidated (top-level field or template kwarg) */
+        n = (str_eq(json_get_str(compat, "thinkingFormat"), "openai") || str_eq(json_get_str(compat, "thinkingFormat"), "chat-template")) &&
+                    json_get_bool(compat, "supportsReasoningEffort", false)
+                ? 5
+                : 4;
     else if (str_eq(api, "openai-responses") || str_eq(api, "openai-codex-responses") || str_eq(api, "azure-openai-responses"))
         n = 5;
     json_t *a = json_arr();
@@ -1705,6 +1739,21 @@ static char *clean_model_name(const char *name) {
     return t;
 }
 
+/* hasUnverifiedThinkingDialect: nothing establishes the chat-completions host's reasoning dialect: no endpoint type,
+ * catalog entry or endpoint-type rules for the provider id, known host, or rule- or config-set thinkingFormat /
+ * reasoningDisableMode. Loopback servers count: an unnamed local engine is as unknown as a remote one. */
+static bool unverified_dialect(const char *api, const char *provider, bool typed, const char *url, const json_t *user,
+                               const axes_t *ax) {
+    if (!str_eq(api, "openai-completions") || typed) return false;
+    if (compat_provider_entry(provider) || compat_endpoint_type(provider)) return false;
+    const json_t *sources[] = {user, json_get_obj(user, "whenThinking"), ax->wire};
+    for (size_t i = 0; i < ARRAY_LEN(sources); i++)
+        if (json_get(sources[i], "thinkingFormat") || json_get(sources[i], "reasoningDisableMode")) return false;
+    for (size_t i = 0; i < ARRAY_LEN(HOSTS); i++)
+        if (model_on(provider, url ? url : "", HOSTS[i].name)) return false;
+    return true;
+}
+
 /* ---------- buildModel ---------- */
 
 static void build_model(json_t *model) {
@@ -1763,6 +1812,11 @@ static void build_model(json_t *model) {
 
     json_t *thinking = resolve_thinking(api ? api : "", provider, url, id, json_get_str(model, "kind"), &idn, &ax, compat,
                                         json_get_obj(model, "thinking"), spec_reasoning);
+    if (thinking) { /* markThinkingDialect: derived afresh, a value carried in by explicit spec thinking is never trusted */
+        if (unverified_dialect(api, provider, json_get_str(model, "providerType") != NULL, url, user, &ax))
+            json_set_bool(thinking, "dialectUnverified", true);
+        else json_del(thinking, "dialectUnverified");
+    }
     if (thinking) json_set(model, "thinking", thinking);
     else json_del(model, "thinking");
     json_set_bool(model, "reasoning", reasoning || thinking != NULL);
@@ -1786,7 +1840,7 @@ static void build_model(json_t *model) {
         if (tk) json_set_str(model, "tokenizer", tk);
     }
     if (compat) {
-        /* omp's models do not report this axis and omc's loop guard (coding/thinkloop.c) keys on the model itself */
+        /* omp's models do not report this axis: the loop guard (ai/loop_guard.c) reads it through compat_catalog_policy */
         json_del(compat, "thinkingLoopGuard");
         json_set(model, "compat", compat);
     }
@@ -1886,8 +1940,11 @@ void compat_finalize_custom(json_t *o, const json_t *reference) {
     /* reasoning ?? reference?.reasoning: left unset, nothing says whether the model reasons (the thinking probe decides) */
     if (!json_is_bool(json_get(o, "reasoning")) && json_is_bool(json_get(reference, "reasoning")))
         json_set_bool(o, "reasoning", json_get_bool(reference, "reasoning", false));
-    /* inheritReferenceThinking: wire routing is provider-specific, so only a same-provider reference */
-    if (!json_get_obj(o, "thinking") && json_get_obj(reference, "thinking") && str_eq(json_get_str(reference, "provider"), provider))
+    /* inheritReferenceThinking: wire routing is provider-specific, so only a same-provider reference (the endpoint type
+     * stands in for the provider) */
+    const char *host = json_get_str(o, "providerType") ? json_get_str(o, "providerType") : provider;
+    bool same_host = str_eq(json_get_str(reference, "provider"), host);
+    if (!json_get_obj(o, "thinking") && json_get_obj(reference, "thinking") && same_host)
         json_set(o, "thinking", json_clone(json_get(reference, "thinking")));
     if (!ex_ctx) json_set_int(o, "contextWindow", json_get_int(reference, "contextWindow", 128000));
     if (!ex_max) json_set_int(o, "maxTokens", json_get_int(reference, "maxTokens", 16384));
@@ -1895,7 +1952,16 @@ void compat_finalize_custom(json_t *o, const json_t *reference) {
         json_set(o, "omitMaxOutputTokens", json_clone(json_get(reference, "omitMaxOutputTokens")));
     const json_t *rc = json_get_obj(reference, "compatConfig");
     if (rc) {
-        json_t *m = compat_merge(rc, json_get_obj(o, "compat"));
+        /* referenceCompatForProvider: whether `reasoning_effort` is sent and its wire values are host contracts, so
+         * only a same-provider reference lends them, as with its thinking */
+        json_t *lent = json_clone(rc);
+        if (!same_host) {
+            json_del(lent, "supportsReasoningEffort");
+            json_del(lent, "omitReasoningEffort");
+            json_del(lent, "reasoningEffortMap");
+        }
+        json_t *m = compat_merge(lent, json_get_obj(o, "compat"));
+        json_free(lent);
         json_set(o, "compat", m);
     }
     build_model(o);

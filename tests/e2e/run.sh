@@ -581,8 +581,8 @@ for f in glob.glob(sys.argv[1]+"/**/*.jsonl", recursive=True):
 printf 'retry:\n  maxRetries: 1\n  baseDelayMs: 10\n' > "$T/agent/config.yml"
 s0=$(date +%s%N); out=$(timeout 40 "$B" --model mock/mock-1 --no-session -p "fail:503:try again later" </dev/null 2>&1); s1=$(date +%s%N)
 (( (s1 - s0) / 1000000 < 30000 )) && [[ "$out" == *"Retrying (1/1): 503 try again later"* ]] && echo "   ok  503 retry backoff" || { echo "   FAIL 503 retry backoff ($(( (s1 - s0) / 1000000 )) ms): $out"; fail=1; }
-# OpenCode Zen's free-tier refusal explains itself and points at /model (omp 6f0910dd9a)
-check "zen free tier" $'OpenCode Zen only serves its free models to the OpenCode app, so omp cannot use this one; your key still works for paid Zen models. Pick another model with /model, or run this one in OpenCode.\n403 OpenCode\'s free tier can only be used from within OpenCode' \
+# OpenCode Console's (formerly Zen) free-tier refusal explains itself and points at /model (omp 6f0910dd9a, 53041387c8)
+check "zen free tier" $'OpenCode Console only serves its free models to the OpenCode app, so omp cannot use this one; your key still works for paid Console models. Pick another model with /model, or run this one in OpenCode.\n403 OpenCode\'s free tier can only be used from within OpenCode' \
     "$B" --model mock/mock-1 --no-session -p "fail:403:OpenCode's free tier can only be used from within OpenCode"
 # a rejected request: omp's error text, the dump line and file with its credentials redacted, no `omc:` prefix
 printf 'retry:\n  enabled: false\n' > "$T/agent/config.yml"
@@ -675,6 +675,8 @@ rm -f "$T/agent/mcp.json"
 printf '{"mcpServers":{"mockmcp":{"command":"python3","args":["-I","%s","--full","--blobs"]}}}' "$ROOT/tests/e2e/mock_mcp.py" > "$T/agent/mcp.json"
 check "mcp blob image" 'read `mcp://mem://blob/logo.png?q=<question>`'  "$B" --model mock/mock-1 --no-session -p "read:mcp://mem://blob/logo.png"
 check "mcp blob binary" "Tool said: [Cannot read binary file 'mcp://mem://blob/data' (6B); not valid UTF-8 text. Use ':raw' to read bytes verbatim.]"  "$B" --model mock/mock-1 --no-session -p "read:mcp://mem://blob/data"
+# a bare mcp:// lists every connected server's resources and templates (omp 7b1236c60a)
+check "mcp bare list" $'Tool said: MCP resources (read one with mcp://<uri>; fill a template\'s {placeholders} first):\n  mem://notes (mockmcp)'  "$B" --model mock/mock-1 --no-session -p "read:mcp://"
 rm -f "$T/agent/mcp.json"
 # MCP OAuth: discovery -> dynamic registration -> PKCE code (curl plays the browser) -> bearer token
 OPORT=$((PORT + 1)); python3 -I "$ROOT/tests/e2e/mock_mcp_oauth.py" $OPORT & OPID=$!
@@ -1234,6 +1236,14 @@ check "cursor end err"  "Connect error resource_exhausted: Error"  "${CENV[@]}" 
 check "cursor retry"    "recovered"             "${CENV[@]}" "$B" --model "$CM" --no-session -p "flaky"
 check "cursor 401"      "Cursor RunSSE failed with HTTP 401"  env HOME="$T" CURSOR_ACCESS_TOKEN=wrong "$B" --model "$CM" --no-session -p "hi"
 check "cursor effort"   "plain cursor answer"   "${CENV[@]}" "$B" --model cursor/gpt-5.4 --thinking high --no-session -p "hi"
+# omitThinking: Cursor's thinking streams as empty deltas and the block stays empty (omp c97e3834dc)
+[ -f "$T/agent/config.yml" ] && cp "$T/agent/config.yml" "$T/agent/config.yml.bak"
+printf 'omitThinking: true\n' >> "$T/agent/config.yml"
+check "cursor omit thinking" "thinking blocks: ['']"  bash -c "${CENV[*]} timeout 30 '$B' --model '$CM' --no-session --mode json -p hi </dev/null 2>/dev/null | python3 -I -c 'import json,sys
+ev=[json.loads(l) for l in sys.stdin if l.startswith(\"{\")]
+m=[e[\"message\"] for e in ev if e.get(\"type\")==\"message_end\" and e[\"message\"].get(\"role\")==\"assistant\"][-1]
+print(\"thinking blocks:\", [b[\"thinking\"] for b in m[\"content\"] if b[\"type\"]==\"thinking\"])'"
+if [ -f "$T/agent/config.yml.bak" ]; then mv "$T/agent/config.yml.bak" "$T/agent/config.yml"; else rm -f "$T/agent/config.yml"; fi
 check "cursor json"     '"toolName":"bash"'     "${CENV[@]}" "$B" --model "$CM" --no-session --mode json -p "bash:echo j"
 check "cursor 24h cap"  '"timeout":3600'       "${CENV[@]}" "$B" --model "$CM" --no-session --mode json -p "bash24h:echo j"
 grep -q '"requestedModel": "gpt-5.4", "maxMode": false, "parameters": \[{"id": "context", "value": "272k"}, {"id": "reasoning", "value": "high"}, {"id": "fast", "value": "false"}\]' "$T/cursor.jsonl" \
@@ -1514,13 +1524,26 @@ check "scope level outside"  "mock-think high"  python3 -I -c "$LASTEFF" "$T/req
 printf 'modelRoles:\n  default: mock/mock-think\n' > "$T/scopelv/config.yml"
 OMC_CODING_AGENT_DIR="$T/scopelv" timeout 30 "$B" --models mock/mock-1:low,mock/mock-think:medium --no-session -p 'say:hi' >/dev/null 2>&1 </dev/null
 check "scope level remembered"  "mock-think medium"  python3 -I -c "$LASTEFF" "$T/req.jsonl"
+# mock-think's dialect is unverified (loopback, no thinkingFormat): a first run settles its probes in the cache
+"$B" --model mock/mock-think --thinking auto --no-session -p 'say:medium sized change' >/dev/null 2>&1 </dev/null
 n=$(mark); "$B" --model mock/mock-think --thinking auto --no-session -p 'say:medium sized change' >/dev/null 2>&1 </dev/null
 check "auto thinking judge" $'2\nlow State:\n<request>say:medium sized change</request>'  python3 -I -c "$REQS" "$T/req.jsonl" $n all
 check "auto thinking level" "medium <system-reminder>"  python3 -I -c "$REQS" "$T/req.jsonl" $n
 n=$(mark); "$B" --model mock/mock-think --thinking auto --no-session -p 'say:please ultrathink' >/dev/null 2>&1 </dev/null
 check "ultrathink max level" "xhigh <system-notice>"  python3 -I -c "$REQS" "$T/req.jsonl" $n
-n=$(mark); "$B" --model mock/mock-1 --no-session -p 'think:abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij |never' >/dev/null 2>&1 </dev/null
-check "thinking loop redirect" 'reason="thinking_loop_detected"'  python3 -I -c "$REQS" "$T/req.jsonl" $n
+# each thinking block keeps how long it took (omp 9f5f6fbfb5)
+timeout 30 "$B" --model mock/mock-1 -p 'think:pondering the duration|thought timed' >/dev/null 2>&1 </dev/null
+check "thinking duration persisted" "int"  python3 -I -c 'import glob, json, os, sys
+f = max(glob.glob(sys.argv[1] + "/sessions/*/*.jsonl"), key=os.path.getmtime)
+b = [c for l in open(f) for e in [json.loads(l)] if e.get("type") == "message" for c in (e["message"].get("content") or []) if isinstance(c, dict) and c.get("type") == "thinking"]
+print(type(b[-1].get("duration")).__name__ if b else "none")' "$T/agent"
+# the agent:// listing advertises messaging when the session can message peers (omp 00b6a639ce `messaging`)
+timeout 30 "$B" --model mock/mock-1 --no-session -p 'say:x' >/dev/null 2>&1 </dev/null
+check "agent url messaging" "write = message"  python3 -I -c 'import json,sys; r=[json.loads(l) for l in open(sys.argv[1])][-1]; print(json.dumps(r["messages"][0]))' "$T/req.jsonl"
+# a thinking loop is cut and the turn continues in one follow-up request carrying the continuation notice (omp 773d42adc4)
+n=$(mark); out=$(timeout 60 "$B" --model mock/mock-1 --no-session -p 'think:abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij |never' 2>&1 </dev/null)
+check "thinking loop continuation" 'reason="thinking_loop_detected"'  python3 -I -c "$REQS" "$T/req.jsonl" $n
+[[ "$out" == *"complied with rule"* ]] && echo "   ok  thinking loop continued answer" || { echo "   FAIL thinking loop continued answer: $out"; fail=1; }
 # internal URLs: out:// (on when configured), cfg:// view, conflict:// without a registered block
 printf 'out:\n  enabled: true\n' > "$T/agent/config.yml"
 n=$(mark); "$B" --model mock/mock-1 --no-session -p 'calls:[["write",{"path":"out://","content":"halfway there"}]]' >/dev/null 2>&1 </dev/null

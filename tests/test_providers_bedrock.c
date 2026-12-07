@@ -869,6 +869,70 @@ static void test_stream_full(void) {
     json_free(m.raw);
 }
 
+/* omp ea1c2b8372 / 52810e00f5 / 518fd3b017 / 02409227b2: Amazon Ergo asks for reasoning.summary, keeps its encrypted
+ * redactedContent (both forms on one wire index: the encrypted one follows the summary) and replays only that */
+#define ERGO                                                                                                       \
+    "{\"id\":\"us.amazon.ergo-1.0\",\"reasoning\":true,\"maxTokens\":64000,"                                     \
+    "\"thinking\":{\"mode\":\"effort\",\"efforts\":[\"low\",\"medium\",\"high\",\"xhigh\",\"max\"]},"               \
+    "\"compat\":{\"promptCacheMode\":\"none\",\"promptCacheMaximumCheckpoints\":0,\"supportsReasoningSummary\":true}}"
+static void test_ergo_reasoning(void) {
+    ai_model_t m = mk_model(ERGO);
+    ai_stream_opts_t o;
+    ai_stream_opts_init(&o);
+    o.reasoning = EFFORT_HIGH;
+    json_t *b = build(&m, "[{\"role\":\"user\",\"content\":\"hi\"}]", NULL, &o, NULL);
+    CHECK_STR(P(b, "additionalModelRequestFields.reasoning.summary"), "auto");
+    json_free(b);
+    o.hide_thinking_summary = true;
+    b = build(&m, "[{\"role\":\"user\",\"content\":\"hi\"}]", NULL, &o, NULL);
+    CHECK(json_path(b, "additionalModelRequestFields.reasoning.summary") == NULL);
+    json_free(b);
+    sb_clear(&g_events);
+    bedrock_stream_t s;
+    bedrock_stream_init(&s, &m, false, rec_cb, NULL);
+    feed_event(&s, "messageStart", "{\"role\":\"assistant\"}");
+    feed_event(&s, "contentBlockDelta", "{\"contentBlockIndex\":0,\"delta\":{\"reasoningContent\":{\"text\":\"Summary.\"}}}");
+    feed_event(&s, "contentBlockDelta", "{\"contentBlockIndex\":0,\"delta\":{\"reasoningContent\":{\"redactedContent\":\"QUI=\"}}}");
+    feed_event(&s, "contentBlockDelta", "{\"contentBlockIndex\":0,\"delta\":{\"reasoningContent\":{\"redactedContent\":\"Qw==\"}}}");
+    feed_event(&s, "contentBlockStop", "{\"contentBlockIndex\":0}");
+    feed_event(&s, "contentBlockDelta", "{\"contentBlockIndex\":1,\"delta\":{\"text\":\"Answer\"}}");
+    feed_event(&s, "contentBlockStop", "{\"contentBlockIndex\":1}");
+    feed_event(&s, "messageStop", "{\"stopReason\":\"end_turn\"}");
+    json_t *msg = bedrock_stream_finish(&s, 0, NULL, false);
+    bedrock_stream_free(&s);
+    CHECK_STR(sb_cstr(&g_events), "start thinking_start:0 thinking_delta:0(Summary.) thinking_end:0 text_start:2 "
+                                  "text_delta:2(Answer) text_end:2 done ");
+    CHECK_STR(P(msg, "content.0.type"), "thinking");
+    CHECK(json_get_bool(json_at(json_get(msg, "content"), 0), "summary", false));
+    CHECK_STR(P(msg, "content.1.type"), "redactedThinking");
+    CHECK_STR(P(msg, "content.1.data"), "QUJD"); /* independently padded chunks joined as one blob */
+    CHECK_STR(P(msg, "content.2.text"), "Answer");
+    /* replay: the encrypted form only, never also the summary */
+    json_t *hist = json_arr();
+    json_push(hist, J("{\"role\":\"user\",\"content\":\"hi\"}"));
+    json_set_str(msg, "provider", "amazon-bedrock");
+    json_push(hist, msg);
+    json_push(hist, J("{\"role\":\"user\",\"content\":\"more\"}"));
+    char *hs = json_dump(hist, 0);
+    o.hide_thinking_summary = false;
+    b = build(&m, hs, NULL, &o, NULL);
+    CHECK_INT(json_len(json_path(b, "messages.1.content")), 2);
+    CHECK_STR(P(b, "messages.1.content.0.reasoningContent.redactedContent"), "QUJD");
+    CHECK_STR(P(b, "messages.1.content.1.text"), "Answer");
+    json_free(b);
+    free(hs);
+    json_free(hist);
+    /* an interrupted stream drops its partial encrypted payload */
+    bedrock_stream_init(&s, &m, false, NULL, NULL);
+    feed_event(&s, "messageStart", "{\"role\":\"assistant\"}");
+    feed_event(&s, "contentBlockDelta", "{\"contentBlockIndex\":0,\"delta\":{\"reasoningContent\":{\"redactedContent\":\"QUI=\"}}}");
+    msg = bedrock_stream_finish(&s, -1, "connection reset", false);
+    bedrock_stream_free(&s);
+    CHECK_INT(json_len(json_get(msg, "content")), 0);
+    json_free(msg);
+    json_free(m.raw);
+}
+
 static void test_stream_errors(void) {
     ai_model_t m = mk_model(SONNET45);
     bedrock_stream_t s;
@@ -1093,6 +1157,7 @@ int main(void) {
     test_request_other_models();
     test_region_and_url();
     test_stream_full();
+    test_ergo_reasoning();
     test_stream_errors();
     test_aws_config_helpers();
     sb_free(&g_events);

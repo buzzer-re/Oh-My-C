@@ -38,6 +38,12 @@ slim = {
     "discovery": {k: rules["taxonomy"]["discovery"][k] for k in ("billingVariantSuffixes", "trailingMarkers", "referenceOnlyTrailingMarkers")},
     "referenceIsolatedProviders": rules["behavior"]["referenceIsolatedProviders"],
     "wireRecords": records,
+    # endpoint types (providers/<id>.kdl `endpoint-type`): ids a custom provider names with models.yml `type`, their
+    # aliases and GET-only detection fingerprints; providerIds: catalog provider entries (providerEntry)
+    "endpointTypes": rules["endpointTypes"],
+    "endpointTypeAliases": rules["endpointTypeAliases"],
+    "endpointTypeDetection": rules["endpointTypeDetection"],
+    "providerIds": sorted(rules["providers"]),
 }
 s = json.dumps(slim, separators=(",", ":"), ensure_ascii=False)
 open(out, "wb").write(zlib.compress(s.encode(), 9))

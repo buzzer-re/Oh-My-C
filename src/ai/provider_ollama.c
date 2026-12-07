@@ -181,8 +181,12 @@ json_t *ollama_build_request(const ai_model_t *m, const ai_context_t *ctx, const
         if (str_eq(m->provider, "ollama-cloud") && cap > 65536) cap = 65536;
         json_set_int(opts, "num_predict", cap);
     }
-    if (!isnan(o->temperature)) json_set_num(opts, "temperature", o->temperature);
-    if (!isnan(o->top_p)) json_set_num(opts, "top_p", o->top_p);
+    const json_t *sp = model_compat_get(m, "supportsSamplingParams");
+    if (!(json_is_bool(sp) && !sp->u.b)) {
+        if (!isnan(o->temperature)) json_set_num(opts, "temperature", o->temperature);
+        if (!isnan(o->top_p)) json_set_num(opts, "top_p", o->top_p);
+        if (o->top_k > 0) json_set_int(opts, "top_k", o->top_k);
+    }
     if (json_len(opts)) json_set(p, "options", opts);
     else json_free(opts);
     json_set_bool(p, "stream", true);

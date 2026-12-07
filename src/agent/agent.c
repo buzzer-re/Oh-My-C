@@ -686,7 +686,6 @@ void agent_free(agent_t *a) {
     json_free(a->asides);
     free(a->api_key);
     free(a->session_id);
-    free(a->stream_error);
     pthread_mutex_destroy(&a->mu);
     pthread_mutex_destroy(&a->ev_mu);
     free(a);
@@ -1390,13 +1389,6 @@ static json_t *stream_assistant(agent_t *a, int *ttsr_abort, json_t **cursor_res
     strvec_free(&s.completed);
     if (a->hooks.finalize_error && str_eq(json_get_str(msg, "stopReason"), "error")) a->hooks.finalize_error(a->hooks.ud, a, msg);
     if (!s.started) emit_message(a, AGENT_EV_MESSAGE_START, msg);
-    if (!s.abort_requested && a->hooks.on_stream_delta) { /* the finished stream (loop guard flush) */
-        const char *st = json_get_str(msg, "stopReason");
-        if (!str_eq(st, "error") && !str_eq(st, "aborted")) {
-            ai_event_t done = {.type = AI_EV_DONE, .content_index = -1, .partial = msg, .reason = st};
-            s.abort_requested = a->hooks.on_stream_delta(a->hooks.ud, a, &done) == AGENT_STREAM_ERROR ? AGENT_STREAM_ERROR : 0;
-        }
-    }
     *ttsr_abort = s.abort_requested;
     *cursor_results = s.cursor_results;
     json_free(ctx_msgs);
@@ -2023,14 +2015,6 @@ static void run_loop(agent_t *a, json_t *new_messages, bool poll_steering) {
         json_t *cursor_results = NULL;
         json_t *assistant = stream_assistant(a, &ttsr, &cursor_results);
         model_perf_record_message(assistant); /* per-model t/s + TTFT (omp recordModelPerf at message_end) */
-        if (ttsr == AGENT_STREAM_ERROR) {
-            /* the stream guard cut the response off: an empty, retryable error turn (thinking-loop guard) */
-            json_set(assistant, "content", json_arr());
-            json_set_str(assistant, "stopReason", "error");
-            json_set_str(assistant, "errorMessage", a->stream_error ? a->stream_error : "Stream aborted by guard");
-            a->cancel = 0;
-            ttsr = 0;
-        }
         if (!ttsr && a->hooks.transform_assistant) a->hooks.transform_assistant(a->hooks.ud, a, assistant);
         const char *stop = json_get_str(assistant, "stopReason");
         bool failed = stop && (strcmp(stop, "error") == 0 || strcmp(stop, "aborted") == 0);

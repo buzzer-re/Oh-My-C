@@ -1,5 +1,6 @@
 /* test_providers_oai.c - offline tests for the OpenAI-family providers (request building + stream decoding). */
 #include <time.h>
+#include "coding/turn_recovery.h"
 #include "ai/leaked_thinking.h"
 #include "ai/think_heal.h"
 #include "ai/provider_openai.h"
@@ -348,6 +349,91 @@ static void test_completions_dialects(void) {
 
 /* reasoning_details (omp 5759bdacc9, 4a064201a9, 67ccb2ca07, 25c2fb8211, e1cffa057e): Bifrost streams Gemini thinking
  * only as reasoning.text entries; a plain field arriving after them is a mirror; the entries replay verbatim */
+/* omp c901ebe54f / 482af2ba1a: GitHub Copilot's `reasoning_opaque` (reasoning-opaque-replay) is kept with the turn and
+ * replayed with the `reasoning_text` summary to the model that issued it; not when its call ids were rewritten */
+static void test_reasoning_opaque(void) {
+    tmodel_t t;
+    model_init(&t, "{\"id\":\"gemini-3.5-pro\",\"api\":\"openai-completions\",\"provider\":\"github-copilot\",\"reasoning\":true,"
+                   "\"compat\":{\"reasoningOpaqueReplay\":true}}");
+    const char *sse =
+        "data: {\"id\":\"c\",\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"Plan.\",\"reasoning_text\":\"Plan.\"}}]}\n\n"
+        "data: {\"id\":\"c\",\"choices\":[{\"index\":0,\"delta\":{\"reasoning_opaque\":\"OPQ1\"}}]}\n\n"
+        "data: {\"id\":\"c\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"function\":{\"name\":\"read\",\"arguments\":\"{}\"}}]}}]}\n\n"
+        "data: {\"id\":\"c\",\"choices\":[{\"index\":0,\"delta\":{\"reasoning_opaque\":\"OPQ2\"},\"finish_reason\":\"tool_calls\"}]}\n\n"
+        "data: {\"id\":\"c\",\"choices\":[{\"index\":0,\"delta\":{\"reasoning_opaque\":\"\"}}]}\n\n"
+        "data: [DONE]\n\n";
+    oaic_stream_t *st = oaic_stream_new(&t.m, NULL, NULL);
+    int rc = feed_sse(oaic_stream_on_sse, st, sse, 4096);
+    json_t *msg = oaic_stream_finish(st, rc, NULL);
+    json_t *th = block_of(msg, "thinking", 0);
+    CHECK_STR(json_get_str(th, "thinking"), "Plan.");
+    CHECK_STR(json_get_str(th, "thinkingSignature"), "{\"reasoningOpaque\":\"OPQ2\",\"field\":\"reasoning_text\"}");
+    json_t *msgs = json_arr();
+    json_push(msgs, J("{\"role\":\"user\",\"content\":\"hi\"}"));
+    json_push(msgs, msg);
+    json_push(msgs, J("{\"role\":\"toolResult\",\"toolCallId\":\"call_1\",\"toolName\":\"read\",\"content\":[{\"type\":\"text\",\"text\":\"ok\"}],\"isError\":false}"));
+    ai_context_t ctx = {.messages = msgs};
+    ai_stream_opts_t o;
+    ai_stream_opts_init(&o);
+    json_t *p = oaic_build_request(&t.m, &ctx, &o);
+    json_t *am = json_at(json_get(p, "messages"), 1);
+    CHECK_STR(json_get_str(am, "reasoning_opaque"), "OPQ2");
+    CHECK_STR(json_get_str(am, "reasoning_text"), "Plan.");
+    json_free(p);
+    /* another model never receives the state */
+    json_set_str(msg, "model", "gpt-5.2");
+    p = oaic_build_request(&t.m, &ctx, &o);
+    CHECK(!json_get(json_at(json_get(p, "messages"), 1), "reasoning_opaque"));
+    json_free(p);
+    json_free(msgs);
+    /* an errored turn persists no opaque state */
+    st = oaic_stream_new(&t.m, NULL, NULL);
+    rc = feed_sse(oaic_stream_on_sse, st,
+                  "data: {\"id\":\"c\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"x\",\"reasoning_opaque\":\"OPQ\"}}]}\n\n"
+                  "data: {\"error\":{\"message\":\"boom\",\"code\":500}}\n\n",
+                  4096);
+    msg = oaic_stream_finish(st, rc, NULL);
+    CHECK(!block_of(msg, "thinking", 0));
+    json_free(msg);
+    json_free(t.raw);
+}
+
+/* omp c2a5976c46: the Copilot AI-credit frame on Chat Completions, read once the reply finished (Gemini's all-zero
+ * placeholder on earlier chunks is not), from the finishing or a trailing usage-only chunk; a reports-aiu reply without
+ * one is unknown spend, and a late error chunk while only the frame is outstanding does not fail the reply */
+static void test_copilot_aiu_chat(void) {
+    tmodel_t t;
+    model_init(&t, "{\"id\":\"gemini-3.1-pro-preview\",\"api\":\"openai-completions\",\"provider\":\"github-copilot\",\"compat\":{}}");
+    const bool reports = ai_reports_aiu(&t.m);
+    oaic_stream_t *st = oaic_stream_new(&t.m, NULL, NULL);
+    int rc = feed_sse(oaic_stream_on_sse, st,
+                      "data: {\"id\":\"c\",\"copilot_usage\":{\"total_nano_aiu\":0},\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"}}]}\n\n"
+                      "data: {\"id\":\"c\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n"
+                      "data: {\"id\":\"c\",\"choices\":[],\"usage\":{\"prompt_tokens\":5,\"completion_tokens\":1},"
+                      "\"copilot_usage\":{\"total_nano_aiu\":1500}}\n\n"
+                      "data: [DONE]\n\n",
+                      4096);
+    json_t *msg = oaic_stream_finish(st, rc, NULL);
+    CHECK(json_get_num(json_get_obj(json_get_obj(msg, "usage"), "aiu"), "nano", -1) == 1500);
+    CHECK_STR(json_get_str(msg, "stopReason"), "stop");
+    json_free(msg);
+    st = oaic_stream_new(&t.m, NULL, NULL);
+    rc = feed_sse(oaic_stream_on_sse, st,
+                  "data: {\"id\":\"c\",\"copilot_usage\":{\"total_nano_aiu\":0},\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"}}]}\n\n"
+                  "data: {\"id\":\"c\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":5,\"completion_tokens\":1}}\n\n"
+                  "data: {\"error\":{\"message\":\"late\",\"code\":500}}\n\n",
+                  4096);
+    msg = oaic_stream_finish(st, rc, NULL);
+    CHECK(!json_get(json_get_obj(msg, "usage"), "aiu"));
+    if (reports) {
+        CHECK_STR(json_get_str(msg, "stopReason"), "stop");
+        CHECK(json_get_bool(json_get_obj(msg, "usage"), "aiuMissing", false));
+    }
+    json_free(msg);
+    json_free(t.raw);
+    CHECK(reports);
+}
+
 static void test_reasoning_details(void) {
     tmodel_t t;
     model_init(&t, "{\"id\":\"gemini-3.5-flash\",\"api\":\"openai-completions\",\"provider\":\"bifrost\",\"reasoning\":true,\"compat\":{}}");
@@ -566,6 +652,33 @@ static void test_completions_stream(void) {
     json_free(t.raw);
 }
 
+/* omp c41cbf78df / c421ddc031 / ce66d11365: Responses cache writes come from input_tokens_details.cache_write_tokens,
+ * else the numeric TTL buckets of cache_write_tokens_details (nested or top-level) */
+static int64_t responses_cache_write(const char *usage) {
+    tmodel_t t;
+    model_init(&t, "{\"id\":\"gpt-5.2\",\"api\":\"openai-responses\",\"provider\":\"openai\",\"compat\":{}}");
+    oair_stream_t *st = oair_stream_new(&t.m, NULL, NULL);
+    char *sse = xasprintf("data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"usage\":%s}}\n\n", usage);
+    int rc = feed_sse(oair_stream_on_sse, st, sse, 4096);
+    json_t *msg = oair_stream_finish(st, rc, NULL);
+    int64_t w = json_get_int(json_get(msg, "usage"), "cacheWrite", -1);
+    json_free(msg);
+    free(sse);
+    json_free(t.raw);
+    return w;
+}
+
+static void test_responses_cache_write_ttl(void) {
+    CHECK(responses_cache_write("{\"input_tokens\":5000,\"output_tokens\":10,\"input_tokens_details\":{\"cached_tokens\":0},"
+                                "\"cache_write_tokens_details\":{\"ttl_30m_tokens\":1000,\"ttl_12h_tokens\":200}}") == 1200);
+    CHECK(responses_cache_write("{\"input_tokens\":5000,\"output_tokens\":10,\"input_tokens_details\":{\"cached_tokens\":0,"
+                                "\"cache_write_tokens_details\":{\"ttl_30m_tokens\":700}}}") == 700);
+    CHECK(responses_cache_write("{\"input_tokens\":5000,\"output_tokens\":10,\"input_tokens_details\":{\"cached_tokens\":0,"
+                                "\"cache_write_tokens\":300},\"cache_write_tokens_details\":{\"ttl_30m_tokens\":1000}}") == 300);
+    CHECK(responses_cache_write("{\"input_tokens\":5000,\"output_tokens\":10,\"input_tokens_details\":{\"cached_tokens\":0},"
+                                "\"cache_write_tokens_details\":{\"ttl_30m_tokens\":\"1000\",\"ttl_12h_tokens\":50}}") == 50);
+}
+
 static void test_completions_stream_errors(void) {
     tmodel_t t;
     model_init(&t, "{\"id\":\"m1\",\"api\":\"openai-completions\",\"provider\":\"test\",\"compat\":{}}");
@@ -583,6 +696,8 @@ static void test_completions_stream_errors(void) {
         {"data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: [DONE]\n\n", "stop", NULL},
         {"data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"id\":\"c1\",\"function\":{\"name\":\"f\",\"arguments\":{\"a\":1}}}]},\"finish_reason\":\"stop\"}]}\n\n",
          "toolUse", NULL},
+        /* omp c1312b18c5: Mistral's context-limit finish */
+        {"data: {\"choices\":[{\"delta\":{\"content\":\"long\"},\"finish_reason\":\"model_length\"}]}\n\n", "length", NULL},
     };
     for (size_t i = 0; i < ARRAY_LEN(cases); i++) {
         evlog_t l = {0};
@@ -597,6 +712,28 @@ static void test_completions_stream_errors(void) {
         }
         if (i == 5) CHECK(json_get_int(json_get(block_of(msg, "toolCall", 0), "arguments"), "a", 0) == 1);
         json_free(msg);
+        evlog_free(&l);
+    }
+    /* omp detectRepetitionStop: a server-declared repetition stop (finish_reason or a stop_reason next to a clean finish,
+     * latched) drops the partial output and fails with the ThinkingLoop flag, which the loop guard continues */
+    static const char *const reps[][2] = {
+        {"data: {\"choices\":[{\"delta\":{\"content\":\"again again\"},\"finish_reason\":\"repetition\"}]}\n\n",
+         "Provider reported a repetition stop: finish_reason=repetition"},
+        {"data: {\"choices\":[{\"delta\":{\"content\":\"again\"},\"finish_reason\":\"stop\",\"stop_reason\":\"repetition_detected\"}]}\n\n"
+         "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+         "Provider reported a repetition stop: finish_reason=stop stop_reason=repetition_detected"},
+    };
+    for (size_t i = 0; i < ARRAY_LEN(reps); i++) {
+        evlog_t l = {0};
+        oaic_stream_t *rs = oaic_stream_new(&t.m, on_ev, &l);
+        int rc = feed_sse(oaic_stream_on_sse, rs, reps[i][0], 4096);
+        json_t *rm = oaic_stream_finish(rs, rc, NULL);
+        CHECK_STR(json_get_str(rm, "stopReason"), "error");
+        CHECK_STR(json_get_str(rm, "errorMessage"), reps[i][1]);
+        CHECK(json_len(json_get(rm, "content")) == 0);
+        CHECK(json_get_int(rm, "errorId", 0) == (AIE_CLASS | AIE_THINKING_LOOP));
+        CHECK(l.counts[AI_EV_ERROR] == 1);
+        json_free(rm);
         evlog_free(&l);
     }
     /* transport failure / abort */
@@ -1224,6 +1361,7 @@ static void test_responses_stream(void) {
         CHECK(oair_refused_encrypted_reasoning("gateway: Encrypted content could not be verified"));
         CHECK(!oair_refused_encrypted_reasoning("encrypted content\nwas not issued to this caller"));
         CHECK(!oair_refused_encrypted_reasoning("400 bad request"));
+        CHECK(oair_refused_encrypted_reasoning("400 Encrypted reasoning was created for a different account or provider"));
     }
     json_free(msg);
 
@@ -1899,10 +2037,11 @@ static void test_tool_strict_flags(void) {
 
 /* ---------- transport retry helpers (fetch-retry.ts, retry-after.ts, retryable.ts) ---------- */
 
-/* omp bd075c82b9: the host's affinity header mirrors the normalized prompt-cache key, none when retention is off */
+/* omp bd075c82b9 / 85cda980cc: the host's affinity header (any name) mirrors the normalized prompt-cache key, none
+ * when retention is off */
 static void test_prompt_cache_session_header(void) {
     tmodel_t t;
-    model_init(&t, "{\"id\":\"m\",\"api\":\"openai-completions\",\"provider\":\"morph\","
+    model_init(&t, "{\"id\":\"m\",\"api\":\"openai-completions\",\"provider\":\"fal\","
                    "\"compat\":{\"promptCacheSessionHeader\":\"x-session-id\"}}");
     ai_stream_opts_t o = {.session_id = "sess-1"};
     http_headers_t h = {0};
@@ -1923,6 +2062,29 @@ static void test_prompt_cache_session_header(void) {
     CHECK(!http_headers_get(&h, "x-session-id"));
     http_headers_free(&h);
     json_free(t.raw);
+}
+
+/* omp 246aaec28e: OpenAI-compatible requests omit top_k unless the route advertises it (compat.samplingParameters) */
+static void test_sampling_parameters(void) {
+    json_t *msgs = J("[{\"role\":\"user\",\"content\":\"hi\"}]");
+    ai_context_t ctx = {.messages = msgs};
+    ai_stream_opts_t o;
+    ai_stream_opts_init(&o);
+    o.temperature = 0.5;
+    o.top_k = 40;
+    tmodel_t t;
+    model_init(&t, "{\"id\":\"m\",\"api\":\"openai-completions\",\"provider\":\"gw\"}");
+    json_t *p = oaic_build_request(&t.m, &ctx, &o);
+    CHECK(json_get(p, "temperature") && !json_get(p, "top_k"));
+    json_free(p);
+    json_free(t.raw);
+    model_init(&t, "{\"id\":\"m\",\"api\":\"openai-completions\",\"provider\":\"gw\","
+                   "\"compat\":{\"samplingParameters\":[\"top_k\"]}}");
+    p = oaic_build_request(&t.m, &ctx, &o);
+    CHECK(!json_get(p, "temperature") && json_get_int(p, "top_k", 0) == 40);
+    json_free(p);
+    json_free(t.raw);
+    json_free(msgs);
 }
 
 static void test_retry_hints(void) {
@@ -2350,6 +2512,7 @@ int main(void) {
     test_codex_routing_order();
     test_codex_client_version();
     test_prompt_cache_session_header();
+    test_sampling_parameters();
     test_retry_hints();
     test_replay_safe();
     test_completions_request();
@@ -2361,9 +2524,12 @@ int main(void) {
     test_completions_dialects();
     test_completions_stream();
     test_reasoning_details();
+    test_copilot_aiu_chat();
+    test_reasoning_opaque();
     test_gemini_thought_signatures();
     test_split_tool_calls();
     test_completions_stream_errors();
+    test_responses_cache_write_ttl();
     test_responses_request();
     test_tool_name_prefix();
     test_cut_tool_calls_replay();

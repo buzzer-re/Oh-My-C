@@ -1923,9 +1923,18 @@ static int read_mcp(tool_env_t *env, tool_ctx_t *ctx, const char *path, tool_res
     char *uri = str_trim(rest);
     size_t ul = strlen(uri);
     if (ul && uri[ul - 1] == '/' && !strchr(uri, '/')[1]) uri[ul - 1] = 0; /* host-only form: drop bare "/" */
-    if (!*uri) {
-        tool_result_error(out, "mcp:// URL requires a resource URI: mcp://<resource-uri>");
+    if (!*uri) { /* bare mcp:// lists the catalog */
         free(uri);
+        mcp_manager_t *mm = mcp_default_manager();
+        if (!mm) {
+            tool_result_error(out, "No MCP manager available. MCP servers may not be configured.");
+            return 0;
+        }
+        char *list = mcp_resource_catalog(mm);
+        char *t = xasprintf("MCP resources (read one with mcp://<uri>; fill a template's {placeholders} first):\n%s", list);
+        tool_result_text(out, t);
+        free(t);
+        free(list);
         return 0;
     }
     char *text = NULL, *server = NULL, *err = NULL, *mime = NULL;

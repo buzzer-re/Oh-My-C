@@ -3,6 +3,7 @@
  * expected values are omp v18.14.2's get_available_models output for the same models.yml entries). */
 #include "ai/ai.h"
 #include "ai/compat_detect.h"
+#include "ai/endpoint_type.h"
 #include "ai/provider_openai.h"
 #include "ai/thinkprobe.h"
 #include "ai/ai_images.h"
@@ -53,20 +54,27 @@ static void test_custom_policy(void) {
     {
         json_t *mm = resolved("custom-meta", "https://api.example.com/v1", "{\"id\":\"muse-ember-1.0\",\"reasoning\":true}");
         check_json(json_get(mm, "identity"), "{\"class\":\"meta\",\"family\":\"muse-ember\",\"revision\":\"1.0.0\"}", "muse ember identity");
-        check_json(json_get(mm, "thinking"), "{\"mode\":\"effort\",\"efforts\":[\"minimal\",\"low\",\"medium\",\"high\",\"xhigh\",\"max\"]}",
+        check_json(json_get(mm, "thinking"),
+                   "{\"mode\":\"effort\",\"efforts\":[\"minimal\",\"low\",\"medium\",\"high\",\"xhigh\",\"max\"],\"dialectUnverified\":true}",
                    "muse ember ladder");
         json_free(mm);
     }
-    /* omp bd075c82b9 / 827739e906: Morph pins a conversation to one worker by `x-session-id`, on both OpenAI wires */
+    /* omp 85cda980cc: session headers are no longer inferred from the base URL (Morph, a custom provider on api.x.ai);
+     * models.yml compat names any header, and an xAI endpoint type keeps x-grok-conv-id from its provider rules */
     {
         json_t *mm = resolved("morph", "https://api.morphllm.com/v1", "{\"id\":\"morph-v3-large\"}");
-        CHECK(str_eq(json_get_str(json_get(mm, "compat"), "promptCacheSessionHeader"), "x-session-id"));
-        json_free(mm);
-        mm = resolved("morph", "https://api.morphllm.com/v1", "{\"id\":\"morph-v3-large\",\"api\":\"openai-responses\"}");
-        CHECK(str_eq(json_get_str(json_get(mm, "compat"), "promptCacheSessionHeader"), "x-session-id"));
-        json_free(mm);
-        mm = resolved("other", "https://api.example.com/v1", "{\"id\":\"morph-v3-large\"}");
         CHECK(!json_get_str(json_get(mm, "compat"), "promptCacheSessionHeader"));
+        json_free(mm);
+        mm = resolved("grok-proxy", "https://api.x.ai/v1", "{\"id\":\"grok-4.3\"}");
+        CHECK(!json_get_str(json_get(mm, "compat"), "promptCacheSessionHeader"));
+        json_free(mm);
+        mm = resolved("fal", "https://fal.run/v1", "{\"id\":\"m\",\"api\":\"openai-responses\",\"compat\":"
+                                                 "{\"promptCacheSessionHeader\":\"x-fal-runner-hint\",\"sessionHeader\":\"x-conv\"}}");
+        CHECK(str_eq(json_get_str(json_get(mm, "compat"), "promptCacheSessionHeader"), "x-fal-runner-hint"));
+        CHECK(str_eq(json_get_str(json_get(mm, "compat"), "sessionHeader"), "x-conv"));
+        json_free(mm);
+        mm = resolved("xai", "https://api.x.ai/v1", "{\"id\":\"grok-4.3\"}");
+        CHECK(str_eq(json_get_str(json_get(mm, "compat"), "promptCacheSessionHeader"), "x-grok-conv-id"));
         json_free(mm);
     }
     /* the user's local Qwen: loopback, legacy thinking range */
@@ -74,7 +82,7 @@ static void test_custom_policy(void) {
                          "{\"id\":\"qwen3.6-27b\",\"reasoning\":true,\"input\":[\"text\",\"image\"],"
                          "\"thinking\":{\"mode\":\"effort\",\"minLevel\":\"low\",\"maxLevel\":\"high\"}}");
     json_t *c = json_get(m, "compat");
-    check_json(json_get(m, "thinking"), "{\"mode\":\"effort\",\"efforts\":[\"low\",\"medium\",\"high\"]}", "qwen thinking");
+    check_json(json_get(m, "thinking"), "{\"mode\":\"effort\",\"efforts\":[\"low\",\"medium\",\"high\"],\"dialectUnverified\":true}", "qwen thinking");
     check_json(json_get(m, "identity"), "{\"class\":\"qwen\",\"revision\":\"3.6.0\"}", "qwen identity");
     CHECK(!json_get_bool(c, "supportsStore", true) && str_eq(json_get_str(c, "thinkingFormat"), "qwen"));
     CHECK(str_eq(json_get_str(c, "reasoningDisableMode"), "qwen-enable-thinking-false"));
@@ -87,13 +95,13 @@ static void test_custom_policy(void) {
     c = json_get(m, "compat");
     CHECK(str_eq(json_get_str(c, "thinkingFormat"), "qwen") && !json_get_bool(c, "qwenPreserveThinking", true));
     CHECK(!json_get(c, "toolSchemaFlavor") && !json_get(c, "streamIdleTimeoutMs"));
-    check_json(json_get(m, "thinking"), "{\"mode\":\"effort\",\"efforts\":[\"minimal\",\"low\",\"medium\",\"high\"]}", "remote qwen thinking");
+    check_json(json_get(m, "thinking"), "{\"mode\":\"effort\",\"efforts\":[\"minimal\",\"low\",\"medium\",\"high\"],\"dialectUnverified\":true}", "remote qwen thinking");
     json_free(m);
     /* an unclassified reasoning model on the LAN: OpenAI dialect, ladder up to xhigh */
     m = resolved("lan", "http://192.168.1.20:8080/v1", "{\"id\":\"my-model\",\"reasoning\":true}");
     c = json_get(m, "compat");
     CHECK(json_get_bool(c, "supportsStore", false) && str_eq(json_get_str(c, "reasoningDisableMode"), "lowest-effort"));
-    check_json(json_get(m, "thinking"), "{\"mode\":\"effort\",\"efforts\":[\"minimal\",\"low\",\"medium\",\"high\",\"xhigh\"]}", "unknown thinking");
+    check_json(json_get(m, "thinking"), "{\"mode\":\"effort\",\"efforts\":[\"minimal\",\"low\",\"medium\",\"high\",\"xhigh\"],\"dialectUnverified\":true}", "unknown thinking");
     json_free(m);
     /* models.yml compat overrides win; the disable mode follows the overridden dialect */
     m = resolved("splash", "http://localhost:9/v1", "{\"id\":\"qwen3.6-27b\",\"reasoning\":true,\"compat\":{"
@@ -116,14 +124,14 @@ static void test_custom_policy(void) {
                "lm-studio qwen 3.8 thinking");
     json_free(m);
     m = resolved("vllm", "http://10.0.0.5:8000/v1", "{\"id\":\"Qwen/Qwen3.6-27B\",\"reasoning\":true}");
-    CHECK(str_eq(json_get_str(json_get(m, "compat"), "reasoningDisableMode"), "qwen-template-false"));
+    CHECK(str_eq(json_get_str(json_get(m, "compat"), "reasoningDisableMode"), "chat-template-thinking-false"));
     json_free(m);
     /* lineage contracts: DeepSeek reasoning content, Kimi, gpt-oss ladder, distilled Qwen, non-reasoning models */
     m = resolved("splash", "http://127.0.0.1:9/v1", "{\"id\":\"deepseek-v3.2\",\"reasoning\":true}");
     c = json_get(m, "compat");
     CHECK(json_get_bool(c, "requiresReasoningContentForAllAssistantTurns", false) && json_get_bool(c, "stripImageInput", false));
     CHECK(str_eq(json_get_str(c, "streamMarkupHealingPattern"), "dsml") && json_get_bool(c, "disableReasoningOnToolChoice", false));
-    check_json(json_get(m, "thinking"), "{\"mode\":\"effort\",\"efforts\":[\"high\",\"max\"]}", "deepseek thinking");
+    check_json(json_get(m, "thinking"), "{\"mode\":\"effort\",\"efforts\":[\"high\",\"max\"],\"dialectUnverified\":true}", "deepseek thinking");
     check_json(json_get(m, "identity"), "{\"class\":\"deepseek\",\"family\":\"v3\",\"revision\":\"3.2.0\"}", "deepseek identity");
     json_free(m);
     m = resolved("splash", "http://127.0.0.1:9/v1", "{\"id\":\"kimi-k2.6\",\"reasoning\":true}");
@@ -140,7 +148,7 @@ static void test_custom_policy(void) {
     CHECK(json_get(json_get_obj(m, "compat"), "neutralizeDeepseekSpecialTokens"));
     json_free(m);
     m = resolved("splash", "http://127.0.0.1:9/v1", "{\"id\":\"gpt-oss-120b\",\"reasoning\":true}");
-    check_json(json_get(m, "thinking"), "{\"mode\":\"effort\",\"efforts\":[\"low\",\"medium\",\"high\"]}", "gpt-oss thinking");
+    check_json(json_get(m, "thinking"), "{\"mode\":\"effort\",\"efforts\":[\"low\",\"medium\",\"high\"],\"dialectUnverified\":true}", "gpt-oss thinking");
     check_json(json_get(m, "identity"), "{\"class\":\"gpt-oss\",\"family\":\"120b\"}", "gpt-oss identity");
     json_free(m);
     m = resolved("splash", "http://127.0.0.1:9/v1", "{\"id\":\"deepseek-r1-distill-qwen-32b\",\"reasoning\":true}");
@@ -185,7 +193,7 @@ static void test_custom_policy(void) {
     CHECK(json_get_num(json_get_obj(m, "cost"), "output", 0) == 2 && json_len(json_get_arr(m, "input")) == 2);
     CHECK(json_get_bool(json_get(m, "compat"), "supportsDeveloperRole", false));
     /* thinking comes along only from a same-provider reference */
-    check_json(json_get(m, "thinking"), "{\"mode\":\"effort\",\"efforts\":[\"minimal\",\"low\",\"medium\",\"high\"]}", "reference thinking");
+    check_json(json_get(m, "thinking"), "{\"mode\":\"effort\",\"efforts\":[\"minimal\",\"low\",\"medium\",\"high\"],\"dialectUnverified\":true}", "reference thinking");
     json_free(m);
     /* no reference: omp's defaults */
     m = json_parse_str("{\"id\":\"plain\",\"provider\":\"splash\",\"api\":\"openai-completions\",\"baseUrl\":\"https://x.example.com/v1\",\"name\":\"Acme: Plain (latest)\"}");
@@ -195,7 +203,7 @@ static void test_custom_policy(void) {
     /* nothing says whether it reasons: a provisional ladder the thinking probe verifies (omp 3f8862bf9e) */
     CHECK(json_get_bool(m, "reasoning", false));
     check_json(json_get(m, "thinking"),
-               "{\"mode\":\"effort\",\"efforts\":[\"minimal\",\"low\",\"medium\",\"high\",\"xhigh\",\"max\"],\"unverified\":true}",
+               "{\"mode\":\"effort\",\"efforts\":[\"minimal\",\"low\",\"medium\",\"high\",\"xhigh\",\"max\"],\"unverified\":true,\"dialectUnverified\":true}",
                "provisional thinking");
     json_free(m);
     /* an explicit `reasoning: false` stays non-reasoning */
@@ -345,7 +353,18 @@ static void test_paused_provider_stream(void) {
     CHECK(catalog_provider_pause_reason("google-antigravity") == NULL);
     CHECK(catalog_provider_login_warning("google-antigravity") == NULL);
     json_t *d;
-    json_arr_foreach(catalog_auth_providers(), i, d) CHECK(!json_get_str(d, "disabled"));
+    /* omp 4be05b88a9: a pause may be scheduled (`disabled ... from=`); it takes effect at its instant */
+    json_arr_foreach(catalog_auth_providers(), i, d) {
+        if (!json_get_str(d, "disabled")) continue;
+        CHECK(json_get(d, "disabledFrom") != NULL);
+        bool due = json_get_num(d, "disabledFrom", 0) <= (double)now_ms();
+        const char *id = json_get_str(d, "id");
+        CHECK(due == (catalog_provider_disabled_reason(id) != NULL) && due == (catalog_provider_pause_reason(id) != NULL));
+    }
+    d = NULL;
+    json_arr_foreach(catalog_auth_providers(), i, d) if (str_eq(json_get_str(d, "id"), "yolo-auto")) break;
+    CHECK(d && str_eq(json_get_str(d, "disabled"), "Yolo-Auto shut down on 2026-12-18.") &&
+          json_get_num(d, "disabledFrom", 0) == 1797552000000.0);
     CHECK(str_starts(catalog_provider_login_warning("antigravity-cli"), "Google explicitly supports ACP-compatible editors"));
 }
 
@@ -376,6 +395,84 @@ static void test_catalog_policy(void) {
 }
 
 /* thinking-capability.ts: cache key, validation, freshness and the overlay on a provisional ladder (omp 3f8862bf9e) */
+/* omp 6160f427fd: endpoint types (closest-value.ts, provider-endpoint-type.ts, endpoint-detection.ts) */
+static void test_endpoint_types(void) {
+    static const char *const vocab[] = {"omit", "lowest-effort", "none-effort"};
+    CHECK(str_eq(et_closest_value("none", vocab, 3, NULL), "none-effort"));
+    CHECK(str_eq(et_closest_value("Lowest_Effort", vocab, 3, NULL), "lowest-effort"));
+    CHECK(!et_closest_value("xy", vocab, 3, NULL));
+    CHECK(str_eq(et_type_of_name("acme-sglang"), "sglang") && str_eq(et_type_of_name("aphrodite-prod"), "vllm"));
+    CHECK(!et_type_of_name("vllm-sglang") && !et_type_of_name("my-llm"));
+    CHECK(str_eq(et_closest_type("vLLM"), "vllm") && str_eq(et_closest_type("llama_cpp"), "llama.cpp"));
+    json_t *pv = json_parse_str("{\"baseUrl\":\"http://10.0.0.5:8000/v1\",\"api\":\"openai-completions\"}");
+    CHECK(str_eq(et_resolve("gpu-box-sglang", pv, NULL), "sglang") && str_eq(et_resolve("gpu", pv, "vllm"), "vllm"));
+    CHECK(!et_resolve("ollama-cloud", pv, NULL)); /* catalog providers keep their own rules */
+    char *u = et_probe_base_url("gpu", pv);
+    CHECK(str_eq(u, "http://10.0.0.5:8000/v1"));
+    free(u);
+    CHECK(!et_probe_base_url("gpu-vllm", pv) && !et_probe_base_url("openai", pv));
+    json_free(pv);
+    pv = json_parse_str("{\"baseUrl\":\"http://h/v1\",\"discovery\":{\"type\":\"litellm\"}}");
+    CHECK(str_eq(et_resolve("gw", pv, NULL), "litellm"));
+    json_free(pv);
+    u = et_root_url("http://h:8000/v1/?x=1");
+    CHECK(str_eq(u, "http://h:8000"));
+    free(u);
+    u = et_models_url("http://h:8000/v1/");
+    CHECK(str_eq(u, "http://h:8000/v1/models"));
+    free(u);
+    /* the card owner identifies vLLM; a server header outranks a card owner; two types at one level are ambiguous */
+    json_t *obs = json_parse_str("{\"models\":{\"status\":200,\"headers\":{},\"body\":\"{\\\"data\\\":[{\\\"id\\\":\\\"m\\\",\\\"owned_by\\\":\\\"vllm\\\"}]}\"},\"root\":{}}");
+    json_t *d = et_detect(obs);
+    CHECK(str_eq(json_get_str(d, "type"), "vllm") && str_eq(json_get_str(d, "evidence"), "owned-by=\"vllm\""));
+    json_free(d);
+    json_set(json_get(json_get(obs, "models"), "headers"), "server", json_str("llama.cpp"));
+    d = et_detect(obs);
+    CHECK(str_eq(json_get_str(d, "type"), "llama.cpp"));
+    json_free(d);
+    json_free(obs);
+    obs = json_parse_str("{\"models\":{\"status\":200,\"headers\":{},\"body\":\"{\\\"data\\\":[{\\\"id\\\":\\\"m\\\"}]}\"},"
+                         "\"root\":{\"/\":{\"status\":200,\"headers\":{},\"body\":\"Ollama is running\"}}}");
+    d = et_detect(obs);
+    CHECK(str_eq(json_get_str(d, "type"), "ollama") && str_eq(json_get_str(d, "evidence"), "get=\"/\" text-prefix=\"Ollama is running\""));
+    json_free(d);
+    d = et_conclude("http://h/v1", obs, 5); /* undetected rounds conclude only when every planned GET answered */
+    CHECK(d && json_get(d, "type"));
+    json_free(d);
+    json_free(obs);
+    obs = json_parse_str("{\"models\":{\"status\":200,\"headers\":{},\"body\":\"{}\"},\"root\":{}}");
+    CHECK(!et_conclude("http://h/v1", obs, 5));
+    json_free(obs);
+    /* the cache: 7 days with a type, 1 day without; a type the rules do not declare is stale */
+    json_t *det = json_parse_str("{\"checkedAt\":0,\"type\":\"sglang\",\"evidence\":\"owned-by=\\\"sglang\\\"\"}");
+    json_set_int(det, "checkedAt", now_ms() - 3LL * 86400000);
+    et_write_detection("gpu", "http://u:p@h:8000/v1/?k=1", det);
+    json_t *got = et_read_detection("gpu", "http://h:8000/v1");
+    CHECK(got && str_eq(json_get_str(got, "type"), "sglang"));
+    json_free(got);
+    json_del(det, "type");
+    json_del(det, "evidence");
+    et_write_detection("gpu", "http://h:8000/v1", det);
+    CHECK(!et_read_detection("gpu", "http://h:8000/v1"));
+    json_free(det);
+    /* a typed provider's models resolve that engine's rules */
+    json_t *m = json_parse_str("{\"id\":\"Qwen/Qwen3.6-27B\",\"provider\":\"gpu\",\"providerType\":\"sglang\",\"api\":\"openai-completions\","
+                               "\"baseUrl\":\"http://10.0.0.5:8000/v1\",\"reasoning\":true}");
+    compat_resolve_model(m);
+    CHECK(str_eq(json_get_str(json_get(m, "compat"), "thinkingFormat"), "chat-template"));
+    CHECK(!json_get(json_get(m, "thinking"), "dialectUnverified"));
+    json_free(m);
+}
+
+/* {"enable": <text>} (owned) */
+static json_t *enable_cap(const char *text) {
+    json_t *c = json_obj();
+    json_set(c, "enable", json_parse_str(text));
+    return c;
+}
+
+static void tp_write_free(const json_t *row, const json_t *c) { json_free(tp_write(row, c)); }
+
 static void test_thinking_capability(void) {
     char *e = tp_endpoint("http://user:pw@Example.COM:80/v1/?key=1#frag");
     CHECK(str_eq(e, "http://example.com/v1"));
@@ -391,7 +488,14 @@ static void test_thinking_capability(void) {
     const char *good = "{\"checkedAt\":1,\"format\":\"openai\",\"efforts\":[\"low\",\"high\"],\"observed\":false,"
                        "\"attempts\":[{\"format\":\"openai\",\"effort\":\"low\",\"accepted\":true,\"observed\":false},"
                        "{\"format\":\"none\",\"accepted\":true,\"observed\":false}]}";
-    json_t *c = json_parse_str(good);
+    json_t *c = enable_cap(good);
+    CHECK(tp_capability_valid(c));
+    json_free(c);
+    c = json_parse_str(good); /* the halves are the capability now (omp 6160f427fd) */
+    CHECK(!tp_capability_valid(c));
+    json_free(c);
+    c = json_parse_str("{\"disable\":{\"checkedAt\":1,\"mode\":\"none-effort\",\"partial\":true,"
+                       "\"attempts\":[{\"mode\":\"none-effort\",\"accepted\":true,\"observed\":false}]}}");
     CHECK(tp_capability_valid(c));
     json_free(c);
     const char *bad[] = {
@@ -402,28 +506,45 @@ static void test_thinking_capability(void) {
         "{\"checkedAt\":1,\"format\":\"bogus\",\"efforts\":[],\"observed\":false,\"attempts\":[]}",
         ("{\"checkedAt\":1,\"format\":\"none\",\"efforts\":[],\"observed\":false,"
          "\"attempts\":[{\"format\":\"none\",\"accepted\":false,\"observed\":true}]}"), /* observed without acceptance */
+        "{\"checkedAt\":1,\"format\":\"none\",\"efforts\":[],\"observed\":false,\"attempts\":[],\"partial\":1}",
     };
     for (size_t i = 0; i < ARRAY_LEN(bad); i++) {
-        c = json_parse_str(bad[i]);
+        c = enable_cap(bad[i]);
         if (tp_capability_valid(c)) fprintf(stderr, "FAIL capability %zu accepted\n", i), fails++;
         json_free(c);
     }
+    c = json_parse_str("{\"disable\":{\"checkedAt\":1,\"mode\":\"bogus\",\"attempts\":[]}}");
+    CHECK(!tp_capability_valid(c));
+    json_free(c);
 
     /* the overlay: exact learned ladder and controls, the row's limits kept */
     json_t *row = json_parse_str("{\"id\":\"probe-x\",\"provider\":\"probe\",\"api\":\"openai-completions\","
                                  "\"baseUrl\":\"http://u:p@127.0.0.1:7/v1?k=1\",\"contextWindow\":4321,\"maxTokens\":99}");
     compat_finalize_custom(row, NULL);
-    CHECK(tp_unverified(row));
-    c = json_parse_str(good);
+    CHECK(tp_unverified(row) && tp_dialect_unverified(row));
+    c = enable_cap(good);
     json_t *l = tp_apply_raw(row, c);
-    CHECK(l && json_get_bool(l, "reasoning", false) && !tp_unverified(l));
-    check_json(json_get(l, "thinking"), "{\"mode\":\"effort\",\"efforts\":[\"low\",\"high\"],\"effortMap\":{\"low\":\"low\",\"high\":\"high\"}}",
+    CHECK(l && json_get_bool(l, "reasoning", false) && !tp_unverified(l) && tp_dialect_unverified(l));
+    check_json(json_get(l, "thinking"),
+               "{\"mode\":\"effort\",\"efforts\":[\"low\",\"high\"],\"effortMap\":{\"low\":\"low\",\"high\":\"high\"},\"dialectUnverified\":true}",
                "learned thinking");
     CHECK(str_eq(json_get_str(json_get(l, "compat"), "thinkingFormat"), "openai"));
+    CHECK(str_eq(json_get_str(json_get(l, "compat"), "reasoningDisableMode"), "omit")); /* no learned off switch */
     CHECK(json_get_int(l, "contextWindow", 0) == 4321 && json_get_int(l, "maxTokens", 0) == 99);
+    /* a learned off switch on the now-known ladder becomes its reasoningDisableMode; "none" keeps the resolved one */
+    json_t *both = json_parse_str("{\"disable\":{\"checkedAt\":1,\"mode\":\"chat-template-thinking-false\",\"attempts\":[]}}");
+    json_t *l2 = tp_apply_raw(l, both);
+    CHECK(l2 && str_eq(json_get_str(json_get(l2, "compat"), "reasoningDisableMode"), "chat-template-thinking-false"));
+    CHECK(l2 && json_len(json_get_arr(json_get(l2, "thinking"), "efforts")) == 2 && tp_dialect_unverified(l2));
+    json_free(l2);
+    json_free(both);
+    both = json_parse_str("{\"disable\":{\"checkedAt\":1,\"mode\":\"none\",\"attempts\":[]}}");
+    CHECK(!tp_apply_raw(l, both));
+    CHECK(!tp_apply_raw(row, both)); /* an unverified ladder only changes with learned enable controls */
+    json_free(both);
     json_free(l);
     json_free(c);
-    c = json_parse_str("{\"checkedAt\":1,\"format\":\"none\",\"efforts\":[],\"observed\":false,\"attempts\":[]}");
+    c = enable_cap("{\"checkedAt\":1,\"format\":\"none\",\"efforts\":[],\"observed\":false,\"attempts\":[]}");
     l = tp_apply_raw(row, c);
     CHECK(l && !json_get_bool(l, "reasoning", true) && !json_get(l, "thinking"));
     CHECK(l && !json_get_bool(json_get(l, "compat"), "supportsReasoningParams", true) &&
@@ -431,20 +552,33 @@ static void test_thinking_capability(void) {
     json_free(l);
     json_free(c);
     /* a toggle format without an accepted effort: on/off only */
-    c = json_parse_str("{\"checkedAt\":1,\"format\":\"zai\",\"efforts\":[\"high\"],\"observed\":true,"
-                       "\"attempts\":[{\"format\":\"zai\",\"accepted\":true,\"observed\":true}]}");
+    c = enable_cap("{\"checkedAt\":1,\"format\":\"zai\",\"efforts\":[\"high\"],\"observed\":true,"
+                   "\"attempts\":[{\"format\":\"zai\",\"accepted\":true,\"observed\":true}]}");
     l = tp_apply_raw(row, c);
     json_t *lc = json_get(l, "compat");
     CHECK(str_eq(json_get_str(lc, "reasoningDisableMode"), "zai-thinking-disabled") && json_get_bool(lc, "omitReasoningEffort", false) &&
           !json_get_bool(lc, "supportsReasoningEffort", true) && !json_get_bool(lc, "zaiReasoningEffortDialect", true));
     json_free(l);
     json_free(c);
+    /* a known ladder on an unverified dialect keeps its tiers and wire values, narrowed to the accepted tiers */
+    json_t *known = json_parse_str("{\"id\":\"known-x\",\"provider\":\"probe\",\"api\":\"openai-completions\",\"reasoning\":true,"
+                                   "\"thinking\":{\"mode\":\"effort\",\"efforts\":[\"low\",\"medium\",\"high\"]},"
+                                   "\"baseUrl\":\"http://127.0.0.1:7/v1\"}");
+    compat_finalize_custom(known, NULL);
+    CHECK(!tp_unverified(known) && tp_dialect_unverified(known));
+    c = enable_cap(good);
+    l = tp_apply_raw(known, c);
+    check_json(json_get(l, "thinking"), "{\"mode\":\"effort\",\"efforts\":[\"low\",\"high\"],\"dialectUnverified\":true}", "accepted ladder");
+    CHECK(!json_get(json_get(l, "compatConfig"), "reasoningEffortMap") && !json_get(json_get(l, "compatConfig"), "reasoningDisableMode"));
+    json_free(l);
+    json_free(c);
+    json_free(known);
 
-    /* the cache: the credential-free endpoint keys it, positive verdicts live 30 days, `none` one day */
+    /* the cache: the credential-free endpoint keys it, positive verdicts live 30 days, `none` one day, partial 30 min */
     char *now = xasprintf("{\"checkedAt\":%lld,\"format\":\"openai\",\"efforts\":[\"low\",\"high\"],\"observed\":false,\"attempts\":[]}",
                           (long long)now_ms());
-    c = json_parse_str(now);
-    tp_write(row, c);
+    c = enable_cap(now);
+    tp_write_free(row, c);
     json_t *plain = json_clone(row);
     json_set_str(plain, "baseUrl", "http://127.0.0.1:7/v1/");
     json_t *got = tp_read(plain);
@@ -453,34 +587,87 @@ static void test_thinking_capability(void) {
     l = tp_learned_row(plain);
     CHECK(l && json_len(json_get_arr(json_get(l, "thinking"), "efforts")) == 2);
     json_free(l);
+    /* a disable half merges into the stored row; partial evidence never replaces a fresh complete half */
+    json_t *dis = json_parse_str("{\"disable\":{\"checkedAt\":0,\"mode\":\"none-effort\",\"attempts\":[]}}");
+    json_set_int(json_get(dis, "disable"), "checkedAt", now_ms());
+    json_t *merged = tp_write(row, dis);
+    CHECK(json_get(merged, "enable") && str_eq(json_get_str(json_get(merged, "disable"), "mode"), "none-effort"));
+    json_free(merged);
+    json_t *part = json_parse_str("{\"disable\":{\"checkedAt\":0,\"mode\":\"none\",\"attempts\":[],\"partial\":true}}");
+    json_set_int(json_get(part, "disable"), "checkedAt", now_ms());
+    merged = tp_write(row, part);
+    CHECK(str_eq(json_get_str(json_get(merged, "disable"), "mode"), "none-effort"));
+    json_free(merged);
+    json_free(part);
+    json_free(dis);
     json_set_str(plain, "requestModelId", "other-wire");
     CHECK(!tp_read(plain));
     json_free(c);
     free(now);
+    /* a legacy row (the enable shape alone) still loads as `enable` */
+    json_t *legacy_row = json_clone(row);
+    json_set_str(legacy_row, "id", "legacy-x");
+    now = xasprintf("{\"checkedAt\":%lld,\"format\":\"openai\",\"efforts\":[\"low\"],\"observed\":false,\"attempts\":[]}", (long long)now_ms());
+    c = enable_cap(now);
+    tp_write_free(legacy_row, c);
+    json_free(c);
+    char *cpath = omc_agent_path("thinking-capability.json");
+    char *text = fs_read(cpath, NULL);
+    json_t *file = json_parse_str(text), *r;
+    json_arr_foreach(json_get_arr(file, "rows"), i, r) if (str_eq(json_get_str(r, "wire_model_id"), "legacy-x")) json_set_str(r, "capability", now);
+    char *out = json_dump(file, 0);
+    fs_write_atomic(cpath, out, strlen(out), 0644);
+    free(out);
+    free(text);
+    free(cpath);
+    json_free(file);
+    got = tp_read(legacy_row);
+    CHECK(got && str_eq(json_get_str(json_get(got, "enable"), "format"), "openai"));
+    json_free(got);
+    json_free(legacy_row);
+    free(now);
     now = xasprintf("{\"checkedAt\":%lld,\"format\":\"openai\",\"efforts\":[\"low\"],\"observed\":false,\"attempts\":[]}",
                     (long long)(now_ms() - 31LL * 86400000));
-    c = json_parse_str(now);
-    tp_write(row, c);
-    CHECK(!tp_read(row)); /* stale */
+    c = enable_cap(now);
+    json_t *stale = json_clone(row);
+    json_set_str(stale, "id", "stale-x");
+    tp_write_free(stale, c);
+    CHECK(!tp_read(stale)); /* stale */
     json_free(c);
     free(now);
     now = xasprintf("{\"checkedAt\":%lld,\"format\":\"none\",\"efforts\":[],\"observed\":false,\"attempts\":[]}",
                     (long long)(now_ms() - 2LL * 86400000));
-    c = json_parse_str(now);
-    tp_write(row, c);
-    CHECK(!tp_read(row)); /* `none` expires after a day */
+    c = enable_cap(now);
+    json_set_str(stale, "id", "none-x");
+    tp_write_free(stale, c);
+    CHECK(!tp_read(stale)); /* `none` expires after a day */
+    json_free(c);
+    free(now);
+    now = xasprintf("{\"checkedAt\":%lld,\"format\":\"openai\",\"efforts\":[\"low\"],\"observed\":false,\"attempts\":[],\"partial\":true}",
+                    (long long)(now_ms() - 3600000));
+    c = enable_cap(now);
+    json_set_str(stale, "id", "partial-x");
+    tp_write_free(stale, c);
+    CHECK(!tp_read(stale)); /* partial evidence expires after 30 minutes */
     json_free(c);
     free(now);
     now = xasprintf("{\"checkedAt\":%lld,\"format\":\"none\",\"efforts\":[],\"observed\":false,\"attempts\":[]}",
                     (long long)(now_ms() - 3600000));
-    c = json_parse_str(now);
-    tp_write(row, c);
-    got = tp_read(row);
-    CHECK(got && str_eq(json_get_str(got, "format"), "none"));
+    c = enable_cap(now);
+    json_set_str(stale, "id", "none-y");
+    tp_write_free(stale, c);
+    got = tp_read(stale);
+    CHECK(got && str_eq(json_get_str(json_get(got, "enable"), "format"), "none"));
     json_free(got);
     json_free(c);
     free(now);
-    /* a discovered row registers with its learned capability (#finalizeModels) */
+    json_free(stale);
+    /* a discovered row registers with its learned capability (#finalizeModels): here, plain requests only */
+    now = xasprintf("{\"checkedAt\":%lld,\"format\":\"none\",\"efforts\":[],\"observed\":false,\"attempts\":[]}", (long long)now_ms());
+    c = enable_cap(now);
+    tp_write_free(row, c);
+    json_free(c);
+    free(now);
     json_t *disc = json_parse_str("{\"id\":\"probe-x\",\"provider\":\"probe\",\"api\":\"openai-completions\",\"baseUrl\":\"http://127.0.0.1:7/v1\","
                                   "\"input\":[\"text\"],\"cost\":{\"input\":0,\"output\":0,\"cacheRead\":0,\"cacheWrite\":0},"
                                   "\"contextWindow\":8000,\"maxTokens\":800}");
@@ -656,7 +843,7 @@ int main(void) {
     /* model_perf: tps over total duration, ttft only when 0 < ttft < duration */
     double tps, ttft, n;
     CHECK(!model_perf_get("anthropic/claude-opus-4-8", &tps, &ttft, &n));
-    check_cell("anthropic", "claude-opus-4-8", true, "~84t/s"); /* the bundled output speed (omp 19e696e080) */
+    check_cell("anthropic", "claude-opus-4-8", true, "~83t/s"); /* the bundled output speed (omp 19e696e080) */
     check_cell("anthropic", "claude-sonnet-4-5", true, "");      /* no bundled speed */
     model_perf_record("anthropic/claude-opus-4-8", 500, 4000, 800);
     model_perf_record("anthropic/claude-opus-4-8", 100, 1000, 5000); /* bogus ttft ignored */
@@ -712,6 +899,7 @@ int main(void) {
 
     test_custom_policy();
     test_thinking_capability();
+    test_endpoint_types();
 
     fs_rm_rf(dir);
     if (fails) return 1;

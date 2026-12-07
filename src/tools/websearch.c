@@ -585,6 +585,8 @@ static json_t *s_openai(const ws_params_t *p, ws_err_t *e) {
     json_set_str(body, "input", p->query);
     json_t *tools = json_arr(), *tool = json_obj();
     json_set_str(tool, "type", "web_search");
+    /* providers.openaiExternalWebAccess off: only OpenAI's cached index (sent only when off, live access is the default) */
+    if (!settings_bool("providers.openaiExternalWebAccess", true)) json_set_bool(tool, "external_web_access", false);
     json_push(tools, tool);
     json_set(body, "tools", tools);
     json_t *ntc = model_compat_get(m, "supportsNamedToolChoice");

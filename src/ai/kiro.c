@@ -1027,7 +1027,6 @@ static json_t *request_fields(const ai_model_t *m, const ai_stream_opts_t *o) {
         }
         if (str_eq(mode, "effort")) {
             json_t *r = json_obj();
-            json_set_str(r, "mode", "standard");
             json_set_str(r, "effort", "none");
             json_set(f, "reasoning", r);
             return f;
@@ -1059,8 +1058,9 @@ static json_t *request_fields(const ai_model_t *m, const ai_stream_opts_t *o) {
     }
     if (str_eq(mode, "effort")) {
         const char *w = json_get_str(map, effort_name(e));
+        /* only `effort`: schemas listing `reasoning.mode` default it to `standard`, the others forbid extra properties
+         * (omp 61a8579252) */
         json_t *f = json_obj(), *r = json_obj();
-        json_set_str(r, "mode", "standard");
         json_set_str(r, "effort", w ? w : effort_name(e));
         json_set(f, "reasoning", r);
         return f;

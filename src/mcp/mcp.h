@@ -161,6 +161,9 @@ mcp_manager_t *mcp_default_manager(void);
  * *server, or -1 with an owned *err listing the available resources. */
 int mcp_read_resource(mcp_manager_t *m, const char *uri, char **text, char **server, char **err);
 /* the same; with `bytes` a lone binary part comes back decoded (*bytes owned, *mime owned, *text NULL) */
+/* bare `mcp://` (omp 7b1236c60a): every connected server's resources and URI templates, one `  <uri> (<server>)` /
+ * `  <template> (<server>, template)` line each, "  (none)" without any; waits for pending connects. Owned. */
+char *mcp_resource_catalog(mcp_manager_t *m);
 int mcp_read_resource_ex(mcp_manager_t *m, const char *uri, char **text, char **server, unsigned char **bytes, size_t *nbytes,
                          char **mime, char **err);
 

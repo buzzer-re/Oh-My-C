@@ -903,6 +903,7 @@ strvec_t internal_url_docs(const sysprompt_url_host_t *h) {
     { /* agent-protocol.ts: a subagent's `agent://all` is refused, so it goes unadvertised */
         json_t *c = json_obj();
         json_set_bool(c, "subagent", h->subagent);
+        json_set_bool(c, "messaging", h->messaging); /* off: no `write = message`, no peer guidance (omp 00b6a639ce) */
         /* task.crossInstance (agent://peers, agent://<pid>) runs over omp's per-user daemon, which omc doesn't have */
         json_set_bool(c, "crossInstanceAgents", false);
         char *doc = prompt_render("coding-agent/prompts/internal-urls/agent.md", c);
@@ -1244,6 +1245,7 @@ json_t *build_system_prompt(const sysprompt_opts_t *o) {
         .out_replies = settings_configured("out.enabled") ? settings_bool("out.enabled", true) : o->tui_transcript,
         .settings_approval = o->tui_transcript,
         .subagent = o->subagent,
+        .messaging = o->irc_enabled,
     };
     strvec_t docs = internal_url_docs(&host);
     for (size_t i = 0; i < docs.n; i++) json_push_str(urls, docs.v[i]);

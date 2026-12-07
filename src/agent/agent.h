@@ -137,7 +137,7 @@ typedef void (*agent_listener_fn)(void *ud, const agent_event_t *ev);
 
 /* ---------- hooks ---------- */
 typedef enum { TOOL_ALLOW, TOOL_BLOCK } tool_gate_t;
-enum { AGENT_STREAM_CONTINUE = 0, AGENT_STREAM_INTERRUPT = 1, AGENT_STREAM_ERROR = 2 };
+enum { AGENT_STREAM_CONTINUE = 0, AGENT_STREAM_INTERRUPT = 1 };
 typedef struct {
     /* Called before executing a tool call. Return TOOL_BLOCK and set *reason (owned) to refuse. */
     tool_gate_t (*before_tool)(void *ud, agent_t *a, const json_t *tool_call, char **reason);
@@ -158,9 +158,8 @@ typedef struct {
     /* the request about to be streamed (model, final provider context and options), e.g. to arm the prompt-cache
      * warmer; borrowed for the call */
     void (*on_request)(void *ud, agent_t *a, const ai_model_t *model, const ai_context_t *ctx, const ai_stream_opts_t *opts);
-    /* Inspect stream events (deltas, block starts, thinking ends, and AI_EV_DONE once the stream finished).
-     * Return AGENT_STREAM_INTERRUPT to abort the stream and run should_retry(-1) (TTSR, Gemini header runaway), or
-     * AGENT_STREAM_ERROR to end the turn as an empty retryable error carrying agent->stream_error (loop guard). */
+    /* Inspect stream events (deltas, block starts and ends). Return AGENT_STREAM_INTERRUPT to abort the stream and run
+     * should_retry(-1) (TTSR). */
     int (*on_stream_delta)(void *ud, agent_t *a, const ai_event_t *ev);
     /* After an assistant message ends with an error (attempt >= 0) or a deliberate stream interrupt (attempt -1):
      * AGENT_RETRY_NONE ends the run, AGENT_RETRY_REPLAY drops the failed turn and requests again,
@@ -229,7 +228,6 @@ struct agent {
     int64_t tool_timeout_ms;
     void *app;                 /* application pointer passed to tools */
     pthread_mutex_t ev_mu;     /* serializes event delivery from tool threads */
-    char *stream_error;        /* errorMessage for an AGENT_STREAM_ERROR abort (owned, set by the hook) */
     int pause_parked;          /* waits of this loop parked at the pause gate (guarded by the gate's lock) */
 };
 

@@ -28,7 +28,8 @@ import json, sys
 try: rows = json.load(open(sys.argv[1] + "/thinking-capability.json"))["rows"]
 except OSError: rows = []
 for r in rows:
-    c = json.loads(r["capability"]); c.pop("checkedAt")
+    c = json.loads(r["capability"])
+    for half in c.values(): half.pop("checkedAt")
     print(r["provider_id"], r["api"], r["endpoint"].rsplit(":", 1)[0], r["wire_model_id"], json.dumps(c, separators=(",", ":")))
 print("rows=%d" % len(rows))
 PY
@@ -37,7 +38,7 @@ tp_case() { # name [config.yml line] [mock env...]: a throwaway agent dir and mo
     local d="$TP_DIR/$name" port=$((PORT + 300 + RANDOM % 200))
     mkdir -p "$d/agent"
     sed -e "s#127.0.0.1:$PORT/v1#127.0.0.1:$port/v1#" "$T/agent/models.yml" > "$d/agent/models.yml"
-    printf 'modelRoles:\n  default: mock/mock-1\n%s\n' "$cfg" > "$d/agent/config.yml"
+    printf 'modelRoles:\n  default: %s\n%s\n' "${TP_MODEL:-mock/mock-1}" "$cfg" > "$d/agent/config.yml"
     env "$@" MOCK_LOG="$d/req.jsonl" python3 -I "$ROOT/tests/e2e/mock_openai.py" $port >/dev/null 2>&1 & local mp=$!
     for _ in $(seq 50); do (exec 3<>/dev/tcp/127.0.0.1/$port) 2>/dev/null && break; sleep 0.1; done
     for n in 1 2; do
@@ -57,26 +58,28 @@ EFF6='{"max_completion_tokens": 1024, "reasoning_effort": "high"}
 tp_case plain ""
 check "probe batch"    $'probes=7\n'"$EFF6"$'\nmain={"reasoning_effort": "high"}' cat "$TP_DIR/plain.1"
 check "probe answer"   "probe run 1" cat "$TP_DIR/plain/out.1"
-check "probe cache"    'mock openai-completions http://127.0.0.1 mock-1 {"format":"openai","efforts":["minimal","low","medium","high","xhigh","max"],"observed":false,"attempts":[{"format":"openai","effort":"high","accepted":true,"observed":false},{"format":"openai","effort":"minimal","accepted":true,"observed":false},{"format":"openai","effort":"low","accepted":true,"observed":false},{"format":"openai","effort":"medium","accepted":true,"observed":false},{"format":"openai","effort":"xhigh","accepted":true,"observed":false},{"format":"openai","effort":"max","accepted":true,"observed":false},{"format":"none","accepted":true,"observed":false}]}
+check "probe cache"    'mock openai-completions http://127.0.0.1 mock-1 {"enable":{"format":"openai","efforts":["minimal","low","medium","high","xhigh","max"],"observed":false,"attempts":[{"format":"none","accepted":true,"observed":false},{"format":"openai","effort":"high","accepted":true,"observed":false},{"format":"openai","effort":"minimal","accepted":true,"observed":false},{"format":"openai","effort":"low","accepted":true,"observed":false},{"format":"openai","effort":"medium","accepted":true,"observed":false},{"format":"openai","effort":"xhigh","accepted":true,"observed":false},{"format":"openai","effort":"max","accepted":true,"observed":false}]}}
 rows=1' cat "$TP_DIR/plain.cache"
 check "probe reuse"    $'probes=0\nmain={"reasoning_effort": "high"}' cat "$TP_DIR/plain.2"
 # a server that rejects every reasoning control: the alternate formats, then the `none` verdict, no effort on the wire
 tp_case reject "" MOCK_REJECT_REASONING=1
+# the chat-template dialect sends `thinking` and `enable_thinking` together (omp 6160f427fd)
 check "probe formats"  'probes=22
-{"chat_template_kwargs": {"enable_thinking": true}, "max_completion_tokens": 1024}
-{"chat_template_kwargs": {"reasoning_effort": "high", "thinking": true}, "max_completion_tokens": 1024}' cat "$TP_DIR/reject.1"
+{"chat_template_kwargs": {"enable_thinking": true, "reasoning_effort": "high", "thinking": true}, "max_completion_tokens": 1024}' cat "$TP_DIR/reject.1"
+check "probe formats1" '{"chat_template_kwargs": {"enable_thinking": true, "reasoning_effort": "xhigh", "thinking": true}, "max_completion_tokens": 1024}
+{"chat_template_kwargs": {"enable_thinking": true}, "max_completion_tokens": 1024}' cat "$TP_DIR/reject.1"
 check "probe formats2" '{"enable_thinking": true, "max_completion_tokens": 1024}
 {"max_completion_tokens": 1024, "reasoning": {"effort": "high"}}' cat "$TP_DIR/reject.1"
 check "probe formats3" $'{"max_completion_tokens": 1024, "thinking": {"type": "enabled"}}\n{"max_completion_tokens": 1024}\nmain={}' cat "$TP_DIR/reject.1"
-check "probe none"     'mock-1 {"format":"none","efforts":[],"observed":false,"attempts":[{"format":"openai","effort":"high","accepted":false' cat "$TP_DIR/reject.cache"
+check "probe none"     'mock-1 {"enable":{"format":"none","efforts":[],"observed":false,"attempts":[{"format":"none","accepted":true,"observed":false},{"format":"openai","effort":"high","accepted":false' cat "$TP_DIR/reject.cache"
 check "probe none reuse" $'probes=0\nmain={}' cat "$TP_DIR/reject.2"
 # reasoning seen in a probe's answer
 tp_case think "" MOCK_PROBE_THINK=1
-check "probe observed" '"efforts":["minimal","low","medium","high","xhigh","max"],"observed":true,"attempts":[{"format":"openai","effort":"high","accepted":true,"observed":true}' cat "$TP_DIR/think.cache"
+check "probe observed" '"efforts":["minimal","low","medium","high","xhigh","max"],"observed":true,"attempts":[{"format":"none","accepted":true,"observed":false},{"format":"openai","effort":"high","accepted":true,"observed":true}' cat "$TP_DIR/think.cache"
 # some tiers rejected: the requested level is probed first and the request clamps onto the learned ladder
 tp_case partial "defaultThinkingLevel: max" MOCK_REJECT_REASONING=max,minimal
 check "probe clamp"    'main={"reasoning_effort": "xhigh"}' cat "$TP_DIR/partial.1"
-check "probe ladder"   '{"format":"openai","efforts":["low","medium","high","xhigh"],"observed":false,"attempts":[{"format":"openai","effort":"max","accepted":false' cat "$TP_DIR/partial.cache"
+check "probe ladder"   '{"enable":{"format":"openai","efforts":["low","medium","high","xhigh"],"observed":false,"attempts":[{"format":"none","accepted":true,"observed":false},{"format":"openai","effort":"max","accepted":false' cat "$TP_DIR/partial.cache"
 check "probe ladder reuse" $'probes=0\nmain={"reasoning_effort": "xhigh"}' cat "$TP_DIR/partial.2"
 # transient failures are inconclusive: nothing cached, the requested level still sent, probed again next time
 tp_case fail "" MOCK_PROBE_STATUS=503
@@ -86,3 +89,9 @@ check "probe retried"  'probes=7' cat "$TP_DIR/fail.2"
 # thinking off: no probe, nothing on the wire
 tp_case off "defaultThinkingLevel: off"
 check "probe off"      $'probes=0\nmain={}' cat "$TP_DIR/off.1"
+# a known ladder on a host whose dialect nothing establishes (thinking.dialectUnverified, omp 6160f427fd): only its own
+# tiers are probed, its catalog dialect first; the verdict keeps its ladder and wire values
+TP_MODEL=mock/mock-think tp_case known "defaultThinkingLevel: high"
+check "probe known ladder" $'probes=5\n{"max_completion_tokens": 1024, "reasoning_effort": "high"}\n{"max_completion_tokens": 1024, "reasoning_effort": "low"}\n{"max_completion_tokens": 1024, "reasoning_effort": "medium"}\n{"max_completion_tokens": 1024, "reasoning_effort": "xhigh"}\n{"max_completion_tokens": 1024}\nmain={"reasoning_effort": "high"}' cat "$TP_DIR/known.1"
+check "probe known cache" 'mock-think {"enable":{"format":"openai","efforts":["low","medium","high","xhigh"],"observed":false,"attempts":[{"format":"none","accepted":true,"observed":false},{"format":"openai","effort":"high","accepted":true' cat "$TP_DIR/known.cache"
+check "probe known reuse" $'probes=0\nmain={"reasoning_effort": "high"}' cat "$TP_DIR/known.2"

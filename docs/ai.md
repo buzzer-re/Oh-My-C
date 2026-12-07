@@ -81,6 +81,11 @@ followed by its result, text and thinking on the first call and without the turn
   beta). A request carries the session's per-family map (`opts.service_tiers`); `ai_stream()` picks
   the entry for the request's model (Fireworks: `providers.fireworksTier`). The google-generative-ai
   budget-thinking path does not forward `serviceTier`, like omp.
+- Model speeds (`service_tier.c`, omp `config/service-tier.ts` / `model-selector.ts`): a `:<speed>` selector suffix
+  (`fast` priority, `ultrafast`, `slow` flex, `std` clears; unambiguous 2+ character abbreviations), last or right
+  before a thinking suffix (`opus:high:fast`). `ai_split_cli_model_speed()` keeps a literal model id whole;
+  `ai_supported_model_speeds()` / `ai_model_speed_error()` refuse a speed the model cannot realize. `--model` applies
+  it to the startup model's family tier and persists it with the session's tiers.
 
 ### Model selection and roles
 
@@ -105,9 +110,9 @@ token budgets for budget-style APIs (overridable with the `thinkingBudgets` sett
 ## API registry and dispatch
 
 `ai_providers_init()` (`providers.c`) registers one stream function per wire API
-(`ai_register_api`). `ai_stream()` refuses a paused provider, then sends a model with a provisional thinking ladder
-through its probed capability (`thinkprobe.c`, below; without a requested effort it goes out as non-reasoning, the
-ladder stripped). `ai_stream_dispatch()` (omp `streamSimpleDispatch`) then:
+(`ai_register_api`). `ai_stream()` refuses a paused provider, then sends a model with a provisional thinking ladder or
+an unverified host dialect through its probed capability (`thinkprobe.c`, below; a provisional ladder without a
+requested effort goes out as non-reasoning, the ladder stripped). `ai_stream_dispatch()` (omp `streamSimpleDispatch`) then:
 
 1. runs `ai_transport_prepare()` (`provider_transport.c`), the provider-owned shaping step that
    turns structured credentials into the bearer, base URL and headers (see below);
@@ -146,39 +151,79 @@ azure-openai-responses, anthropic-messages or the Google APIs gets a provisional
 explicit `thinking.efforts` list is authoritative). It follows the session's thinking level like any ladder, offers
 `auto`, and the auto classifier and `chillax` apply to it.
 
-The first request with a thinking level (`tp_stream`, from `ai_stream`) first learns the capability:
+A chat-completions model whose host dialect nothing establishes (no endpoint type, catalog provider entry or
+endpoint-type rules for the provider id, known host, or rule- or config-set `thinkingFormat` / `reasoningDisableMode`;
+loopback hosts included) also carries `thinking.dialectUnverified` (omp 6160f427fd, `markThinkingDialect`, derived afresh
+on every build).
+
+The first request with a thinking level (`tp_stream`, from `ai_stream`) on an unverified ladder or dialect first learns
+the on controls:
 
 - **Probes**: the prompt `prompts/ai/prompts/thinking-probe.md` ("What is 17 times 23? Answer with only the
   number.") as a lone user message, no tools, 1024 output tokens, 45 s (first-event, idle and total), one HTTP
   attempt (`max_http_attempts` 1, `single_http_attempt`: no transport retry, identity fallback or failure-hook
   replay; a second payload aborts the probe), no prompt cache, no stateful Responses, no websocket, empty answers
-  accepted. Batch one is the API's first format at every effort, the requested one first, plus one reasoning-off
-  control (openai-completions: `reasoning_effort` × 6 + a plain request = 7 parallel requests); later batches run only
-  when nothing was accepted (openai-completions: `openrouter` `reasoning.effort` × 6, `zai` `thinking`, `qwen`
-  `enable_thinking`, `qwen-chat-template`, `chat-template` × 6 = 15; anthropic adaptive then budget; Google level then
-  budget; Responses has one). HTTP 400/422 rejects a tier; any other failure (auth, quota, 5xx, timeout) is
-  inconclusive for that attempt's format only (omp 537c08fe41). A format whose own ladder finished with an acceptance
-  is saved with the efforts it accepted; an accepted format whose ladder did not finish serves the turn without being
-  saved; with nothing accepted and a ladder unfinished, the turn uses the first format not refused, minus the
-  efforts its probes refused, and the next request probes again. Observed reasoning is `reasoningTokens` > 0 or a
-  non-empty thinking block. With nothing accepted but the control the verdict is `none`.
+  accepted. Batch one is the API's first format at every tier of the ladder (an unverified ladder tries all six; a
+  known ladder only its own), the requested one first, plus one plain control without any thinking field
+  (openai-completions: `reasoning_effort` × 6 + a plain request = 7 parallel requests; a known ladder starts with its
+  own resolved dialect); later batches run only when nothing was accepted (openai-completions: `openrouter`
+  `reasoning.effort` × 6, `zai` `thinking`, `qwen` `enable_thinking`, `qwen-chat-template`, `chat-template` × 6 = 15;
+  toggles send `high` when the ladder has it; anthropic adaptive then budget; Google level then budget; Responses has
+  one). HTTP 400/422 rejects a tier; 500/501 rejects a format only beside a served plain control when the format was
+  never accepted (a relay that crashes on unknown fields, omp 60ecb2bfba / fb84d6c689); any other failure (auth, quota,
+  502-504, timeout) is inconclusive for that attempt's format only (omp 537c08fe41). The first accepted format in
+  preference order is saved with the efforts it accepted, marked `partial` when its own ladder or a preferred format
+  ahead of it did not finish (omp e2730cc6d9); with nothing accepted and a ladder unfinished, the turn uses the first
+  format not refused, minus the efforts its probes refused, and the next request probes again. Observed reasoning is
+  `reasoningTokens` > 0 or a non-empty thinking block. With nothing accepted but the control the verdict is `none`.
+- **Off switch**: a thinking-off request (`disable_reasoning`) on a reasoning chat-completions model with an
+  unverified dialect sends every off encoding at once (the resolved one first, then `reasoning_effort: "none"`,
+  `chat_template_kwargs` `thinking`/`enable_thinking` false, top-level `enable_thinking: false`, `reasoning.enabled:
+  false`; 128 output tokens); the first in that order accepted without observed reasoning is cached as the off switch
+  (`"none"` when none worked). `force_reasoning_off` (the external-thinking scratchpad) never probes and only applies
+  what earlier requests learned.
 - **Cache**: `<agent dir>/thinking-capability.json`, `{"rows":[{provider_id, api, endpoint, wire_model_id,
   capability}]}`, mirroring omp's `thinking_capability` table in `models.db` (omc has no SQLite); `capability` is the
-  same JSON text (`checkedAt` ms, `format`, `efforts`, `observed`, `attempts`). The endpoint is the base URL without
-  userinfo, query, fragment or trailing slashes. Positive verdicts live 30 days, `none` 1 day; rows are validated on
-  read (omp `isCapability`). Written atomically under `thinking-capability.json.lock`.
-- **Flights**: concurrent requests for the same provider/api/base URL/wire id share one probe run (a detached
-  worker); a caller that cancels leaves it, and the last one to leave aborts it.
-- **Apply** (`tp_apply_raw`, omp `applyThinkingCapability`): the row is rebuilt from its authored compat with
-  `reasoning: format != none || observed`, the learned ladder (`effortMap` identity; Google budgets for
-  `google-budget`) and the format's compat overrides (`thinkingFormat`, `reasoningDisableMode`, `supportsReasoning*`,
-  toggle-only `omitReasoningEffort`; `none`: no reasoning params, `trustExplicitThinkingOnly`; Anthropic adaptive /
-  `disabledThinking: omit`); limits, prices and kind stay. The request then clamps its level onto the learned ladder
-  (omp `clampThinkingLevelForModel`). A run that saved nothing sends the request with the format chosen above, so the
-  requested level still goes out and no refused dialect is repeated.
-- **Next start**: the catalog applies a fresh cached capability to every provisional row it loads (custom models,
-  `catalog_register`; omp `#finalizeModels`), so the picker shows the learned ladder and no probe runs. Probes and the
-  learned overlay never touch the session, its transcript or the TUI (omp logs only at debug level).
+  same JSON text, `{enable?: {checkedAt, format, efforts, observed, attempts, partial?}, disable?: {checkedAt, mode,
+  attempts, partial?}}` (a row in the older enable-only shape loads as `enable`). The endpoint is the base URL without
+  userinfo, query, fragment or trailing slashes. Each half expires on its own: 30 days, 1 day when it settled on
+  `none`, 30 minutes when partial; a write merges the given half into the stored row and partial evidence never
+  replaces a fresh complete half. Rows are validated on read (omp `isCapability`). Written atomically under
+  `thinking-capability.json.lock`.
+- **Flights**: concurrent requests for the same direction and provider/api/base URL/wire id share one probe run (a
+  detached worker); a caller that cancels leaves it, and the last one to leave aborts it.
+- **Apply** (`tp_apply_raw`, omp `applyThinkingCapability`): an unverified ladder is rebuilt from its authored compat
+  with `reasoning: format != none || observed`, the learned ladder (`effortMap` identity; Google budgets for
+  `google-budget`) and the format's compat overrides (`thinkingFormat`, `reasoningDisableMode` (`omit` for a learned
+  plain `openai`), `supportsReasoning*`, toggle-only `omitReasoningEffort`; `none`: no reasoning params,
+  `trustExplicitThinkingOnly`; Anthropic adaptive / `disabledThinking: omit`). A known ladder keeps its tiers and wire
+  values, narrowed to the accepted tiers, and takes the learned dialect's off switch only when the dialect changed; a
+  learned off switch becomes `reasoningDisableMode` (`"none"` keeps the resolved one). The result keeps
+  `dialectUnverified`, so a direction not yet learned can still be probed; limits, prices and kind stay. The request
+  then clamps its level onto the learned ladder (omp `clampThinkingLevelForModel`).
+- **Next start**: the catalog applies the fresh, complete cached halves to every unverified row it loads (custom
+  models, `catalog_register`; omp `#finalizeModels`; partial halves stay request-time only), so the picker shows the
+  learned ladder and no probe runs. Probes and the learned overlay never touch the session, its transcript or the TUI
+  (omp logs only at debug level).
+
+### Endpoint types (`endpoint_type.c`)
+
+Port of omp's `provider-endpoint-type.ts`, `closest-value.ts`, `endpoint-type-probe.ts` and catalog
+`compat/endpoint-detection.ts` (omp 6160f427fd). A models.yml provider's `type` names the serving engine or gateway
+behind it (the `endpoint-type` ids of the provider rules: vllm, sglang, tensorrt-llm, dynamo, lmdeploy, mlx-lm,
+mistral.rs, tabbyapi, koboldcpp, localai, xinference, llama.cpp, lm-studio, ollama, litellm, openrouter); otherwise a
+`discovery.type` naming one, or a provider name that is, starts with (`X-…`) or ends with (`…-X`) a type or alias
+(`aphrodite` → vllm), implies it, else the cached fingerprint of the endpoint. Its models carry it as `providerType`, so
+that engine's rules resolve under any provider name, and a bundled reference lends thinking and the effort wire contract
+(`supportsReasoningEffort`, `omitReasoningEffort`, `reasoningEffortMap`) only when it belongs to that host (omp
+448d6414c7). An unknown `type` or `reasoningDisableMode` maps to its closest value (alias, spelling, unique
+abbreviation, unique value within two edits) with a warning, else is dropped with one. The startup discovery pass
+fingerprints an untyped custom provider serving chat completions over http(s) with GETs only (`{base}/models`, then
+every root route a `detect` rule reads when the listing is not decisive; 3 s each; the provider's headers and key), the
+strongest matching rule level winning (server identity over card `owned_by` over card shape); the outcome is cached in
+`<agent dir>/endpoint-types.json` (omp keeps it in models.db) for 7 days with a type, 1 day without, and a new type
+reloads the models config. The data (`endpointTypes`, `endpointTypeAliases`, `endpointTypeDetection`, the catalog
+provider ids) rides in `assets/compat_rules.json.z`.
 
 ### Leaked reasoning markup (`leaked_thinking.c`, `think_heal.c`)
 
@@ -265,6 +310,36 @@ Points worth knowing per provider:
   way. Cursor Shell deadlines stop at the bash tool's 3600 s ceiling. GitLab Duo agent turns end with a `runMCPTool`
   action (a normal tool call answered on the same socket), and `pause_turn` stops are re-sampled by
   the loop up to 8 times.
+- **Loop guard** (`loop_guard.c`, omp `utils/thinking-loop.ts`): `ai_stream` runs every request under it at the
+  model line's catalog level (`thinking-loop-guard`: off for Claude, semantic for Gemini / DeepSeek / Grok, else exact
+  cycles; `model.loopGuard.enabled` / `checkAssistantContent` / `toolCallReminder` arrive as `ai_stream_opts_t.loop_guard_*`,
+  `PI_NO_THINKING_LOOP_GUARD=1` disables). A looping attempt is aborted where the repetition began and the turn continues
+  in one follow-up request with the same options: the context gains the progress before the loop as the model's reply
+  and the `thinking-loop-continuation` notice. Gemini reasoning that writes 64 planning headers without a tool call is
+  cut on the first attempt with all its reasoning kept and the `thinking-planning-continuation` notice; a provider's own
+  repetition stop (OpenAI-compatible `finish_reason`/`stop_reason` `repetition`, `repetition_detected`: an empty error
+  with the ThinkingLoop flag) continues with nothing carried over. The follow-up streams behind a second `start`, block
+  indexes shifted past the kept reasoning; its message leads with that reasoning, adds both requests' usage and is timed
+  from the first. A follow-up that loops too ends as the empty retryable `Thinking loop detected` error; the session
+  retry re-runs the turn unchanged.
+- **Claude Code 2.1.336 OAuth shape** (`provider_anthropic.c`, omp 40201ec6ad): `claude-cli/2.1.336`; the
+  `anthropic-beta` list in Claude Code's order (`claude-code`, `oauth`, interleaved thinking, context management,
+  prompt-caching scope, `per-turn-control` for per-message effort, tool changes, `tool-provenance`, thinking-token
+  count, system clear-at, `claude-code-side-query` on side queries, effort on thinking turns, structured outputs on
+  side queries, thinking binding controls, `resumption`, `extended-cache-ttl` with a 1-hour breakpoint,
+  `cache-diagnosis`, `cache-keepalive`, `fallback-credit`), then the request's own betas (`advanced-tool-use` with
+  deferred tools, `thinking-display-updates`). Each request carries Claude Code's attribution derived from the
+  conversation: `x-claude-1p-request-class`, `x-claude-code-prompt-id`, `x-claude-code-request-class`,
+  `x-claude-code-sandy-plover` (the tools called) and a fresh `x-client-request-id` after `x-app`; the billing header
+  adds `cc_prev_req`, `cc_prompt_id`, `cc_turn_origin`, `cc_prompt_index`, `cc_turn_index`; agent-loop requests to the
+  first-party API send `diagnostics: {previous_message_id}` (never to a custom `baseUrl`, omp 78dc634a20);
+  `metadata.user_id` keys are `device_id`, `account_uuid`, `session_id`. Thread fingerprints skip the billing block.
+  The usage probe sends only the OAuth beta. Replies paused by `max_tokens`, `server_timeout` or `pause_turn` with a
+  resumption token continue in the same message (the full body with the completed blocks as an assistant prefill;
+  replayed deltas dropped, block indexes and output tokens run on; a failed continuation keeps the paused reply; a
+  400 naming `resumption` turns it off for the endpoint). `providers.anthropic.cacheKeepalive` keeps a session's
+  1-hour cache warm (`anthropic_keepalive.c`: `POST /v1/messages/cache_touch` every 30 s while the session made a
+  request within the hour); `thinkingProgressUpdates` sends `thinking.display: "updates"` on models that write them.
 - **Server-side compaction** (driven by `coding/compaction.c`): `ai_openai_remote_compact()` posts the
   Responses `/responses/compact` request (`<base>/v1/responses/compact`, or `remoteCompaction.endpoint`)
   with the history encoded as Responses input; a user message whose `providerPayload` is

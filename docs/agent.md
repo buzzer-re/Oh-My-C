@@ -151,10 +151,10 @@ in `app.c`:
 |---|---|
 | `transform_context` | date/cwd `<system-reminder>` injection (below) |
 | `prepare_request` | resolve the API key per request (OAuth refresh), cache retention (`providers.cacheRetention` / `PI_CACHE_RETENTION`), thinking budgets, temperature, text verbosity, OpenAI service tier |
-| `on_stream_delta` | TTSR matching and the stream loop guard (`thinkloop.c`): sees deltas, block starts, thinking ends and a final `AI_EV_DONE`; `AGENT_STREAM_INTERRUPT` aborts the stream and runs `should_retry(-1)` (TTSR, Gemini header runaway), `AGENT_STREAM_ERROR` ends the turn as an empty retryable error carrying `agent->stream_error` (thinking loop) |
+| `on_stream_delta` | TTSR matching: sees deltas and block starts/ends; `AGENT_STREAM_INTERRUPT` aborts the stream and runs `should_retry(-1)` |
 | `before_tool` | plan-mode gating (read-only working tree) |
 | `after_tool` | central output post-processing and artifact spill (`tool_postprocess_result`, [tools.md](tools.md)), TTSR tool reminders |
-| `should_retry` | TTSR injection and the Gemini tool-call reminder (`attempt == -1`), overflow → compaction, turn recovery and transient error backoff ([ai.md](ai.md#retries-and-fallback)); returns `AGENT_RETRY_NONE`, `_REPLAY` (drop the failed turn), `_PRESERVE` (keep it with its synthetic tool results, spends a retry attempt) or `_CONTINUE` (keep it and add `*append`, the stream-stall reminder); a retried `Thinking loop detected` turn gets the `thinking-loop-redirect` notice |
+| `should_retry` | TTSR injection (`attempt == -1`), overflow → compaction, turn recovery and transient error backoff ([ai.md](ai.md#retries-and-fallback)); returns `AGENT_RETRY_NONE`, `_REPLAY` (drop the failed turn), `_PRESERVE` (keep it with its synthetic tool results, spends a retry attempt) or `_CONTINUE` (keep it and add `*append`, the stream-stall reminder); a retried `Thinking loop detected` turn re-runs unchanged (the request loop guard, [ai.md](ai.md), already continued once) |
 
 omp's user-facing extension system (TypeScript hooks, custom tools and commands under
 `extensibility/`) is not ported. Host programs add tools through the RPC `set_host_tools` command or
@@ -234,13 +234,13 @@ continuations print mode suppresses).
   text stops with `judge/unexpected-stop.json`), and the stop-time todo reminder (`todo.reminders`, `remindersMax`,
   skipped when the reply waits for the user, while async jobs run, in plan mode and in print mode; surfaced as the
   TUI's todo-reminder notice card and RPC `todo_reminder`).
-- **Stream loop guard** (`coding/thinkloop.c`; omp `ai/utils/thinking-loop.ts`, `stream-guards.ts`). Exact suffix cycles
-  for every guarded model, plus near-duplicate and low-information paragraph heuristics for Gemini/DeepSeek/Grok;
+- **Stream loop guard** (`ai/loop_guard.c`, inside every `ai_stream` request; see [ai.md](ai.md)). Exact suffix
+  cycles for every guarded model, plus near-duplicate and low-information paragraph heuristics for Gemini/DeepSeek/Grok;
   the heuristics skip structured answer content (segments that are mostly pipe-led markdown table rows or JSON
   key/value fields, including fragments the 700-character chunker cut from them), so long tables and same-shape JSON
-  records do not read as a loop. Claude is never guarded. A hit ends the turn as a retryable `Thinking loop detected` error, and the retry carries
-  `thinking-loop-redirect`. A Gemini stream with 64 planning headers and no tool call is interrupted and re-sampled
-  with `gemini-tool-call-reminder`.
+  records do not read as a loop. Claude is never guarded. A hit is cut where the repetition began and continued once in
+  a follow-up request; a second hit ends the turn as a retryable `Thinking loop detected` error that the session retry
+  re-runs unchanged.
 
 ## Sessions (`src/session/session.c`)
 

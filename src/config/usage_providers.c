@@ -136,10 +136,8 @@ static json_t *scope_new(const char *provider) {
 
 #define CLAUDE_API_BASE "https://api.anthropic.com"
 #define CLAUDE_OAUTH_BASE CLAUDE_API_BASE "/api/oauth"
-#define CLAUDE_USAGE_BETAS                                                                                              \
-    "claude-code-20250219,oauth-2025-04-20,interleaved-thinking-2025-05-14,redact-thinking-2026-02-12,context-"         \
-    "management-2025-06-27,prompt-caching-scope-2026-01-05,advanced-tool-use-2025-11-20,effort-2025-11-24,extended-"   \
-    "cache-ttl-2025-04-11"
+/* Claude Code 2.1.336 sends `/api/oauth/usage` only the OAuth beta (CLAUDE_OAUTH_BETA) */
+#define CLAUDE_USAGE_BETAS "oauth-2025-04-20"
 
 /* normalizeClaudeApiBaseUrl */
 static char *claude_api_base(const char *base) {
@@ -417,13 +415,23 @@ static json_t *claude_fetch_payload(const char *url, const http_headers_t *h, co
         }
         if (r.status < 200 || r.status >= 300) {
             int s = r.status;
-            http_resp_free(&r);
             if (s == 404 || s == 405 || s == 410 || s == 501) {
+                http_resp_free(&r);
                 *absent = true;
                 json_free(last);
                 return NULL;
             }
             if (s == 401 || s == 403) *rejected = true;
+            if (s == 429 && p->rate_limited) { /* the usage endpoint limits per source IP: every account backs off */
+                http_headers_t only = {0};
+                const char *ra = http_headers_get(&r.headers, "retry-after");
+                if (ra) http_headers_set(&only, "retry-after", ra);
+                int64_t ms = ai_retry_after_from_headers(&only);
+                http_headers_free(&only);
+                int64_t until = ms > 0 ? now_ms() + ms : 1;
+                if (until > *p->rate_limited) *p->rate_limited = until;
+            }
+            http_resp_free(&r);
             bool retry = s == 408 || s == 500 || s == 502 || s == 503 || s == 504 || s == 529;
             if (!retry || attempt >= 2) break;
             sleep_ms(500LL << attempt);

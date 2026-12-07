@@ -315,7 +315,7 @@ static void test_transform(void) {
     o.reasoning = EFFORT_LOW;
     r = build(gpt, msgs, NULL, NULL, &o, &err, &ov);
     s = json_dump(json_get(r, "additionalModelRequestFields"), 0);
-    CHECK_STR(s, "{\"reasoning\":{\"mode\":\"standard\",\"effort\":\"low\"}}");
+    CHECK_STR(s, "{\"reasoning\":{\"effort\":\"low\"}}");
     free(s);
     json_free(r);
     for (int k = 0; k < 2; k++) {
@@ -328,7 +328,7 @@ static void test_transform(void) {
         json_free(r);
         r = build(gpt, msgs, NULL, NULL, &o, &err, &ov);
         s = json_dump(json_get(r, "additionalModelRequestFields"), 0);
-        CHECK_STR(s, "{\"reasoning\":{\"mode\":\"standard\",\"effort\":\"none\"}}");
+        CHECK_STR(s, "{\"reasoning\":{\"effort\":\"none\"}}");
         free(s);
         json_free(r);
     }

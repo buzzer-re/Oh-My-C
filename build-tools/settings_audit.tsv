@@ -21,7 +21,6 @@ memory.backend	partial	`local` works; `mnemopi`/`hindsight` are ⛔ and behave a
 compaction.methodOrder	partial	snapcompact entries are passed over (not implemented)
 autoResume	partial	src/cli/cli.c resumes like --continue; no "Auto resume skipped" fallback when the saved model cannot be restored
 power.sleepPrevention	partial	src/coding/power.c: systemd-inhibit / caffeinate; no desktop ScreenSaver inhibit
-topK	inert	request options have no top_k field yet (temperature/topP are sent)
 extensions	oos	JS/TS extension module paths (JS runtime)
 images.blockImages	partial	read's ?q= image questions refuse under it; omp's convertToLlm image-to-text replacement is missing (also for text-only models)
 
@@ -86,7 +85,6 @@ marketplace.autoUpdate	inert	no plugin marketplace update check
 session.worktreeScope	inert	resume picker does not merge sibling worktrees
 
 # ---------- inert: Model / providers ----------
-omitThinking	inert	no hideThinkingSummary request option
 inlineToolDescriptors	inert	tool descriptors always in the tool schemas
 includeWorkspaceTree	inert	no workspace tree in the system prompt
 minP	inert	request options have no min_p field
@@ -200,7 +198,7 @@ task.agentPrewalk	wired	src/ui/agentshub.c reads json_get(settings_get("task"), 
 task.agentAdvisor	wired	src/ui/agentshub.c reads json_get(settings_get("task"), "agentAdvisor") (OVR_KEYS)
 
 # ---------- new in omp v19.4.1-19.4.8 (base: annotated with the owning stream) ----------
-usage.refreshInterval	inert	stream a (omp v19.4.8): not wired yet
+
 eval.envPassthrough.*	inert	stream b (omp v19.4.8): Python kernel env passthrough not wired yet
 live.sleepPrevention	oos	realtime voice audio
 lsp.projectConfig	inert	stream b (omp v19.4.8): not wired yet
@@ -215,9 +213,6 @@ input.confirmClear	inert	stream e (omp v19.4.8): not wired yet
 input.confirmInterrupt	inert	stream e (omp v19.4.8): not wired yet
 input.continueShortcuts	inert	stream e (omp v19.4.8): not wired yet
 prewalk.escalateTimeoutMs	inert	no automatic prewalk escalation judge (prewalk.auto)
-thinkingProgressUpdates	inert	stream a (omp v19.4.8): not wired yet
-providers.anthropic.cacheKeepalive	inert	stream a (omp v19.4.8): not wired yet
-providers.openaiExternalWebAccess	inert	stream a (omp v19.4.8): not wired yet
 ssh.multiplexing	inert	stream b (omp v19.4.8): not wired yet
 task.maxEffortByModel	inert	no per-spawn effort hint or per-call model, so no task effort ceiling (task.maxEffort is inert too)
 tools.approvalKeys	inert	stream b (omp v19.4.8): not wired yet

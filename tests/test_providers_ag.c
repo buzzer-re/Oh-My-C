@@ -372,6 +372,10 @@ static void test_anthropic_request_oauth(void) {
     char *want = xasprintf("x-anthropic-billing-header: cc_version=%s.", anthropic_claude_code_version());
     CHECK(b0 && str_starts(b0, want));
     CHECK(b0 && strstr(b0, "cc_entrypoint=cli; cch=00000;"));
+    /* omp 40201ec6ad: Claude Code 2.1.336's attribution: prompt id, origin and position in the billing header */
+    CHECK(b0 && strstr(b0, "; cc_prompt_id=") && strstr(b0, " cc_turn_origin=human; cc_prompt_index=1; cc_turn_index=1;"));
+    CHECK(b0 && !strstr(b0, "cc_prev_req="));
+    CHECK(json_path(p, "diagnostics") && json_is_null(json_path(p, "diagnostics.previous_message_id")));
     free(want);
     CHECK_STR(P(p, "system.1.text"), "You are Claude Code, Anthropic's official CLI for Claude.");
     /* OAuth defaults to 1h retention; head breakpoint moves to the last stable block before the volatile suffix */
@@ -398,8 +402,15 @@ static void test_anthropic_request_oauth(void) {
     const char *ua = http_headers_get(&h, "User-Agent");
     CHECK(ua && str_starts(ua, "claude-cli/"));
     const char *beta = http_headers_get(&h, "anthropic-beta");
-    CHECK(beta && str_starts(beta, "claude-code-20250219,oauth-2025-04-20,"));
-    CHECK(beta && strstr(beta, "fallback-credit-2026-06-01"));
+    CHECK(beta && str_starts(beta, "claude-code-20250219,oauth-2025-04-20,interleaved-thinking-2025-05-14,context-management-2025-06-27,"
+                                   "prompt-caching-scope-2026-01-05,tool-provenance-2026-10-26,thinking-token-count-2026-05-13,"
+                                   "extended-cache-ttl-2025-04-11,cache-diagnosis-2026-04-07,fallback-credit-2026-06-01"));
+    CHECK_STR(http_headers_get(&h, "x-claude-1p-request-class"), "main");
+    CHECK_STR(http_headers_get(&h, "x-claude-code-request-class"), "main");
+    CHECK_STR(http_headers_get(&h, "x-claude-code-sandy-plover"), "[]");
+    const char *pid = http_headers_get(&h, "x-claude-code-prompt-id");
+    CHECK(pid && strlen(pid) == 36 && pid[14] == '4' && strstr(b0 ? b0 : "", pid));
+    CHECK(http_headers_get(&h, "x-client-request-id") != NULL);
     http_headers_free(&h);
     char *url = anthropic_request_url(&m, true);
     CHECK_STR(url, "https://api.anthropic.com/v1/messages?beta=true");
@@ -1396,6 +1407,64 @@ static json_t *anthropic_against(const canned_t *resp, int n, int *served) {
     return r;
 }
 
+/* omp 40201ec6ad: an agent-loop OAuth reply the first-party API pauses with a resumption token continues in the same
+ * message: the cut block re-opens, replayed deltas are dropped, output tokens add up */
+static void test_anthropic_resumption(void) {
+    static const char HEAD[] = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nrequest-id: req_mock";
+    static const char PAUSED[] =
+        "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_a\",\"usage\":{\"input_tokens\":5,\"output_tokens\":0}}}\n\n"
+        "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n"
+        "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Hello\"}}\n\n"
+        "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0,\"incomplete\":true}\n\n"
+        "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"server_timeout\",\"stop_details\":"
+        "{\"resumption\":{\"type\":\"available\",\"token\":\"tok1\"}}},\"usage\":{\"output_tokens\":7}}\n\n"
+        "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n";
+    static const char CONT[] =
+        "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_b\",\"usage\":{\"input_tokens\":5,\"output_tokens\":0}}}\n\n"
+        "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n"
+        "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"replayed\":true,\"delta\":{\"type\":\"text_delta\",\"text\":\"Hello\"}}\n\n"
+        "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\" world\"}}\n\n"
+        "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n"
+        "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":3}}\n\n"
+        "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n";
+    int lfd = socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_in sa = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+    socklen_t sl = sizeof sa;
+    CHECK(bind(lfd, (struct sockaddr *)&sa, sizeof sa) == 0 && listen(lfd, 4) == 0);
+    getsockname(lfd, (struct sockaddr *)&sa, &sl);
+    canned_t resp[] = {{HEAD, PAUSED}, {HEAD, CONT}};
+    canned_srv_t c = {.lfd = lfd, .resp = resp, .n = 2};
+    pthread_t th;
+    pthread_create(&th, NULL, canned_server, &c);
+    char *rw = xasprintf("https://api.anthropic.com=http://127.0.0.1:%d", ntohs(sa.sin_port));
+    setenv("OMC_PROVIDER_URL_REWRITE", rw, 1);
+    json_t *raw = J("{\"id\":\"claude-sonnet-4-5\",\"api\":\"anthropic-messages\",\"provider\":\"anthropic\","
+                    "\"baseUrl\":\"https://api.anthropic.com\",\"reasoning\":false,\"input\":[\"text\"],\"maxTokens\":64000}");
+    ai_model_t m = mk_model(raw);
+    json_t *msgs = J("[{\"role\":\"user\",\"content\":\"hi\",\"timestamp\":1}]");
+    json_t *tools = J(CTX_TOOLS);
+    ai_context_t ctx = {.messages = msgs, .tools = tools};
+    ai_stream_opts_t o;
+    ai_stream_opts_init(&o);
+    o.api_key = "sk-ant-oat01-test";
+    json_t *r = provider_anthropic_stream(&m, &ctx, &o, NULL, NULL);
+    unsetenv("OMC_PROVIDER_URL_REWRITE");
+    shutdown(lfd, SHUT_RDWR);
+    close(lfd);
+    pthread_join(th, NULL);
+    CHECK_INT(c.served, 2);
+    CHECK_STR(P(r, "stopReason"), "stop");
+    CHECK_STR(P(r, "content.0.text"), "Hello world");
+    CHECK(json_len(json_get(r, "content")) == 1);
+    CHECK_INT(json_get_int(json_get(r, "usage"), "output", 0), 10);
+    CHECK_STR(P(r, "responseId"), "msg_b");
+    json_free(r);
+    json_free(tools);
+    json_free(msgs);
+    json_free(raw);
+    free(rw);
+}
+
 /* omp 832ef9d8e5/f9d2917f32: the streamed response's `request-id` stays on the turn, a refusal included (between timestamp
  * and responseId, where omp's message holds it); a turn whose request got no successful response has none, also when
  * an earlier, retried attempt had one */
@@ -1485,6 +1554,43 @@ static void test_anthropic_empty_request(void) {
     json_free(raw);
 }
 
+/* omp d395e4b185 / 4847dee432: another model's leading `<think>` text reaches a Claude target as demoted reasoning, and
+ * Claude's unsigned reasoning from a non-Anthropic wire is dropped (narration stays as text) */
+static void test_claude_foreign_reasoning(void) {
+    ai_model_t claude = {.id = "claude-sonnet-4-6", .provider = "anthropic", .api = "anthropic-messages", .input_image = true};
+    json_t *msgs = json_parse_str(
+        "[{\"role\":\"user\",\"content\":\"q\"},"
+        "{\"role\":\"assistant\",\"provider\":\"openai-codex\",\"api\":\"openai-codex-responses\",\"model\":\"gpt-6.2\",\"stopReason\":\"stop\","
+        "\"content\":[{\"type\":\"text\",\"text\":\"<think>plan it</think>The answer.\"}]},"
+        "{\"role\":\"user\",\"content\":\"q2\"},"
+        "{\"role\":\"assistant\",\"provider\":\"cursor\",\"api\":\"cursor-agent\",\"model\":\"claude-opus-4-8\",\"stopReason\":\"stop\","
+        "\"content\":[{\"type\":\"thinking\",\"thinking\":\"hidden trace\"},{\"type\":\"thinking\",\"thinking\":\"Told you\",\"narration\":true},"
+        "{\"type\":\"text\",\"text\":\"ok\"}]},"
+        "{\"role\":\"user\",\"content\":\"q3\"},"
+        "{\"role\":\"assistant\",\"provider\":\"openai-codex\",\"api\":\"openai-codex-responses\",\"model\":\"gpt-6.2\",\"stopReason\":\"stop\","
+        "\"content\":[{\"type\":\"text\",\"text\":\"Quote: <think>x</think> stays\"}]}]");
+    json_t *out = ai_transform_messages(msgs, &claude);
+    json_t *a1 = json_get(json_at(out, 1), "content");
+    CHECK(json_len(a1) == 2);
+    CHECK_STR(json_get_str(json_at(a1, 0), "text"), "plan it");
+    CHECK(json_get_bool(json_at(a1, 0), AI_DEMOTED_THINKING_KEY, false));
+    CHECK_STR(json_get_str(json_at(a1, 1), "text"), "The answer.");
+    json_t *a2 = json_get(json_at(out, 3), "content");
+    CHECK(json_len(a2) == 2);
+    CHECK_STR(json_get_str(json_at(a2, 0), "text"), "Told you");
+    CHECK(!json_get_bool(json_at(a2, 0), AI_DEMOTED_THINKING_KEY, false));
+    json_t *a3 = json_get(json_at(out, 5), "content");
+    CHECK(json_len(a3) == 1 && str_eq(json_get_str(json_at(a3, 0), "text"), "Quote: <think>x</think> stays"));
+    json_free(out);
+    /* a non-Claude target keeps demoting Claude's cross-wire reasoning */
+    ai_model_t gpt = {.id = "gpt-6.2", .provider = "openai", .api = "openai-responses", .input_image = true};
+    out = ai_transform_messages(msgs, &gpt);
+    a2 = json_get(json_at(out, 3), "content");
+    CHECK(json_len(a2) == 3 && json_get_bool(json_at(a2, 0), AI_DEMOTED_THINKING_KEY, false));
+    json_free(out);
+    json_free(msgs);
+}
+
 int main(void) {
     /* isolate the OAuth install-id file */
     const char *tmp = getenv("TMPDIR");
@@ -1498,8 +1604,10 @@ int main(void) {
     test_connection_lost_message();
     test_http_upload_progress();
     test_anthropic_omit_demoted();
+    test_claude_foreign_reasoning();
     test_anthropic_empty_request();
     test_anthropic_request_id();
+    test_anthropic_resumption();
     test_anthropic_compaction_gate();
     test_anthropic_request_apikey();
     test_anthropic_request_adaptive();
