@@ -331,15 +331,23 @@ static void emit_link(const char *text, size_t tn, const char *url, size_t un, c
     }
     istyle_t ls = {0};
     emit_style(b, &lc, &ls);
+    size_t label_at = b->len;
     if (depth < 3) render_inline(text, tn, &lc, b, depth + 1);
     else sb_appendn(b, text, tn);
+    /* a label with nothing visible to click (empty, whitespace, an alt-less image) keeps the suffix even with link
+     * URLs hidden, or the link would vanish (omp 8a721272e9) */
+    bool unlabeled = tui_visible_width_n(b->s ? b->s + label_at : "", b->len - label_at) == 0;
+    for (size_t i = 0; i < tn && !unlabeled; i++)
+        if (!isspace((unsigned char)text[i])) break;
+        else if (i + 1 == tn) unlabeled = true;
+    if (!tn) unlabeled = true;
     if (hl) sb_append(b, TUI_LINK_CLOSE);
     sb_append(b, TUI_RESET);
     sb_append(b, c->base);
     sb_append(b, outer);
     bool same = un == 0 || (tn == un && !memcmp(text, url, un));
     if (un > 7 && !strncmp(url, "mailto:", 7) && tn == un - 7 && !memcmp(text, url + 7, tn)) same = true;
-    if (!same && (g_link_urls || !c->o->hyperlinks)) {
+    if (!same && (g_link_urls || !c->o->hyperlinks || unlabeled)) {
         sb_putc(b, ' ');
         if (hl) {
             sb_append(b, "\x1b]8;;");

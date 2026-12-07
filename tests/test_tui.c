@@ -2300,6 +2300,12 @@ static void test_markdown_look(void) {
     CHECK(!strstr(p, "(https://x.dev/d)"));
     free(p);
     strvec_free(&out);
+    /* a link with nothing visible to click keeps its URL (omp 8a721272e9) */
+    tui_md_render("see [ ](https://x.dev/e) and ![](https://x.dev/i.png)", 80, &o, &out);
+    p = tui_strip_ansi(out.n ? out.v[0] : "");
+    CHECK(strstr(p, "(https://x.dev/e)") != NULL);
+    free(p);
+    strvec_free(&out);
     o.hyperlinks = false; /* without OSC 8 the label alone would lose the target */
     tui_md_render("see [docs](https://x.dev/d)", 80, &o, &out);
     p = tui_strip_ansi(out.n ? out.v[0] : "");
