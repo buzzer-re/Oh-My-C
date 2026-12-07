@@ -32,6 +32,14 @@ check "tier entry"         '{"serviceTier": {"openai": "priority", "google": "fl
 check "service-tier flag"  "plain provider answer"  "${KENV[@]}" "$B" --model openai/gpt-5.2 --service-tier flex --no-session -p hi
 check "service-tier wire"  "flex"  "${KL[@]}" /v1/responses 'b.get("service_tier")' '"tools"'
 check "service-tier bad"   'Error: Invalid --service-tier value: "fastest". Expected one of: none, auto, default, flex, scale, priority, ultrafast.'  "${KENV[@]}" "$B" --service-tier fastest -p hi
+# `--model <selector>:<speed>` sets the family tier (fast priority, slow flex, std none), before or after a thinking
+# suffix; a speed the model cannot run is refused (omp splitCliModelSpeed / modelSpeedError, eca5412f32)
+check "model speed slow"   "plain provider answer"  "${KENV[@]}" "$B" --model openai/gpt-5.2:sl:high --no-session -p hi
+check "model speed wire"   "flex"  "${KL[@]}" /v1/responses 'b.get("service_tier")' '"tools"'
+kcfg 'tier:\n  openai: priority\n'
+check "model speed std"    "plain provider answer"  "${KENV[@]}" "$B" --model openai/gpt-5.2:std --no-session -p hi
+check "model speed std wire" "None"  "${KL[@]}" /v1/responses 'b.get("service_tier")' '"tools"'
+check "model speed refused" 'anthropic/claude-opus-4-6 cannot run at the "slow" speed.'  "${KENV[@]}" "$B" --model anthropic/claude-opus-4-6:slow --no-session -p hi
 kcfg 'tier:\n  anthropic: priority\n'
 check "tier anthropic"     "plain provider answer"  "${KENV[@]}" "$B" --model anthropic/claude-opus-4-6 --no-session -p hi
 check "tier anthropic wire" "fast True"  "${KL[@]}" /v1/messages 'b.get("speed"), "fast-mode-2026-02-01" in h.get("anthropic-beta", "")' '"tools"'

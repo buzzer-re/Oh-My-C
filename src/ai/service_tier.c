@@ -131,3 +131,116 @@ bool ai_fireworks_fast_model_id(const char *id) {
     size_t n = strlen(id);
     return n >= 5 && !strcmp(id + n - 5, "-fast");
 }
+
+/* ---------- model speeds (coding-agent config/service-tier.ts, model-selector.ts, model-resolver.ts) ---------- */
+
+static const char *const SPEED_NAMES[] = {NULL, "fast", "ultrafast", "slow", "std"};
+
+const char *ai_model_speed_name(ai_model_speed_t s) { return s > AI_SPEED_NONE && s <= AI_SPEED_STD ? SPEED_NAMES[s] : NULL; }
+
+/* MODEL_SPEED_TIERS: fast -> priority, ultrafast -> ultrafast, slow -> flex, std -> none (NULL) */
+const char *ai_model_speed_tier(ai_model_speed_t s) {
+    switch (s) {
+    case AI_SPEED_FAST: return "priority";
+    case AI_SPEED_ULTRAFAST: return "ultrafast";
+    case AI_SPEED_SLOW: return "flex";
+    default: return NULL;
+    }
+}
+
+/* parseModelSpeed: an exact speed, or an unambiguous abbreviation of two or more characters */
+ai_model_speed_t ai_parse_model_speed(const char *value, size_t n) {
+    ai_model_speed_t hit = AI_SPEED_NONE;
+    int matches = 0;
+    for (int s = AI_SPEED_FAST; s <= AI_SPEED_STD; s++) {
+        const char *name = SPEED_NAMES[s];
+        if (strlen(name) == n && !strncmp(name, value, n)) return (ai_model_speed_t)s;
+        if (n >= 2 && n < strlen(name) && !strncmp(name, value, n)) {
+            hit = (ai_model_speed_t)s;
+            matches++;
+        }
+    }
+    return matches == 1 ? hit : AI_SPEED_NONE;
+}
+
+/* realizesServiceTierSetting: setting `m`'s family tier to `tier` (NULL = none) changes what it sends */
+bool ai_realizes_service_tier_setting(const char *tier, const ai_model_t *m) {
+    const char *family = ai_service_tier_family(m);
+    if (!family) return false;
+    if (!tier) return true;
+    if (!ai_service_tier_for_family(family, tier)) return false;
+    return str_eq(tier, "priority") ? ai_realizes_priority_tier(tier, m) : ai_should_send_service_tier(tier, m);
+}
+
+/* supportedModelSpeeds, in suffix-completion order (fast, ultrafast, slow, std) */
+int ai_supported_model_speeds(const ai_model_t *m, ai_model_speed_t out[4]) {
+    int n = 0;
+    for (int s = AI_SPEED_FAST; s <= AI_SPEED_STD; s++)
+        if (ai_realizes_service_tier_setting(ai_model_speed_tier((ai_model_speed_t)s), m)) out[n++] = (ai_model_speed_t)s;
+    return n;
+}
+
+char *ai_model_speed_error(const ai_model_t *m, ai_model_speed_t s) {
+    ai_model_speed_t ok[4];
+    int n = ai_supported_model_speeds(m, ok);
+    for (int i = 0; i < n; i++)
+        if (ok[i] == s) return NULL;
+    return xasprintf("%s/%s cannot run at the \"%s\" speed.", m->provider, m->id, ai_model_speed_name(s));
+}
+
+/* parseThinkingSuffix(value, MAX_THINKING_SUFFIX_OPTIONS): a thinking level selector or `auto` */
+static bool thinking_suffix(const char *v, size_t n) {
+    static const char *const L[] = {"inherit", "off", "minimal", "low", "medium", "high", "xhigh", "max", "auto"};
+    for (size_t i = 0; i < ARRAY_LEN(L); i++)
+        if (strlen(L[i]) == n && !strncmp(L[i], v, n)) return true;
+    return false;
+}
+
+static const char *last_colon_before(const char *s, size_t end) {
+    while (end-- > 0)
+        if (s[end] == ':') return s + end;
+    return NULL;
+}
+
+/* splitSpeedSuffix: a `:<speed>` suffix last or right before a thinking suffix (`opus:fast`, `opus:high:fast`,
+ * `opus:fast:high`; the last two keep base `opus:high`). Owned base; *speed AI_SPEED_NONE when there is none. */
+char *ai_split_speed_suffix(const char *pattern, ai_model_speed_t *speed) {
+    *speed = AI_SPEED_NONE;
+    size_t n = strlen(pattern);
+    const char *last = last_colon_before(pattern, n);
+    if (!last || last == pattern) return xstrdup(pattern);
+    const char *tail = last + 1;
+    ai_model_speed_t s = ai_parse_model_speed(tail, strlen(tail));
+    if (s) {
+        *speed = s;
+        return xstrndup(pattern, (size_t)(last - pattern));
+    }
+    const char *prev = last_colon_before(pattern, (size_t)(last - pattern));
+    if (!prev || prev == pattern || !thinking_suffix(tail, strlen(tail))) return xstrdup(pattern);
+    s = ai_parse_model_speed(prev + 1, (size_t)(last - prev - 1));
+    if (!s) return xstrdup(pattern);
+    *speed = s;
+    return xasprintf("%.*s:%s", (int)(prev - pattern), pattern, tail);
+}
+
+/* splitCliModelSpeed: as splitSpeedSuffix unless the whole selector is the id or `provider/id` of one of the `n`
+ * models (a literal id wins over a speed as it does over a thinking level) */
+char *ai_split_cli_model_speed(const char *selector, const ai_model_t *const *models, size_t n, ai_model_speed_t *speed) {
+    char *base = ai_split_speed_suffix(selector, speed);
+    if (!*speed) return base;
+    for (size_t i = 0; i < n; i++) {
+        const ai_model_t *m = models[i];
+        if (!m || !m->id) continue;
+        bool literal = !strcasecmp(m->id, selector);
+        if (!literal && m->provider) {
+            size_t pl = strlen(m->provider);
+            literal = !strncasecmp(selector, m->provider, pl) && selector[pl] == '/' && !strcasecmp(selector + pl + 1, m->id);
+        }
+        if (literal) {
+            free(base);
+            *speed = AI_SPEED_NONE;
+            return xstrdup(selector);
+        }
+    }
+    return base;
+}

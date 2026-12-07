@@ -2500,12 +2500,31 @@ app_t *app_create(const app_opts_t *o, char **err) {
     /* model */
     ai_effort_t eff = EFFORT_OFF;
     bool has_eff = false;
+    /* main.ts splitCliModelSpeed: `--model opus:fast` runs the model's family at that speed (a literal id wins) */
+    ai_model_speed_t speed = AI_SPEED_NONE;
+    char *model_sel = NULL;
     if (o->model) {
-        char *pat = o->provider && !strchr(o->model, '/') ? xasprintf("%s/%s", o->provider, o->model) : xstrdup(o->model);
+        if (o->subagent) model_sel = xstrdup(o->model);
+        else {
+            size_t nm = catalog_count();
+            const ai_model_t **all = xcalloc(nm + 1, sizeof *all);
+            for (size_t i = 0; i < nm; i++) all[i] = catalog_at(i);
+            model_sel = ai_split_cli_model_speed(o->model, all, nm, &speed);
+            free(all);
+        }
+        char *pat = o->provider && !strchr(model_sel, '/') ? xasprintf("%s/%s", o->provider, model_sel) : xstrdup(model_sel);
         a->model = app_resolve_model_pattern(pat, &eff, &has_eff);
         free(pat);
         if (!a->model) {
             *err = xasprintf("Unknown model: %s (see `omc models`)", o->model);
+            free(model_sel);
+            app_free(a);
+            return NULL;
+        }
+        char *speed_err = speed ? ai_model_speed_error(a->model, speed) : NULL;
+        if (speed_err) {
+            *err = speed_err;
+            free(model_sel);
             app_free(a);
             return NULL;
         }
@@ -2553,10 +2572,10 @@ app_t *app_create(const app_opts_t *o, char **err) {
     /* resolveCliModel configuredRole: `--model pi/<role>` / `@<role>` / a bare configured role name */
     char *cli_role = NULL;
     if (o->model && a->model && !o->subagent && !o->provider) {
-        cli_role = mr_explicit_role(o->model);
+        cli_role = mr_explicit_role(model_sel);
         if (!cli_role) {
             char *base = NULL;
-            mr_split_level(o->model, -1, true, &base);
+            mr_split_level(model_sel, -1, true, &base);
             if (base && !strchr(base, '/') && mr_role_get(base)) cli_role = xstrdup(base);
             free(base);
         }
@@ -2567,6 +2586,7 @@ app_t *app_create(const app_opts_t *o, char **err) {
         settings_set_runtime_quiet("modelRoles.default", json_str_own(val));
         free(key);
     }
+    free(model_sel);
     a->guards = guards_new();
     /* environment & discovery */
     a->env = tool_env_new(a->cwd);
@@ -2712,12 +2732,24 @@ app_t *app_create(const app_opts_t *o, char **err) {
     if (resumed && a->model && o->model && !o->subagent && a->session->persist) record_initial_model_change(a, cli_role);
     /* sdk.ts initial service tiers: a resolver (subagent tier.subagent) or --service-tier overrides the session's /
      * configured map and is persisted */
-    bool persist_tiers = o->service_tier || o->service_tiers;
+    bool persist_tiers = o->service_tier || o->service_tiers || speed;
     if (o->service_tiers) app_restore_service_tiers(a, o->service_tiers);
     if (o->service_tier) {
         ai_service_tiers_t t = a->tiers;
         t.openai = ai_service_tier_intern(o->service_tier);
         app_restore_service_tiers(a, &t);
+    }
+    if (speed && a->model) { /* sdk.ts options.modelSpeed: the startup model's family tier, `std` clearing it */
+        const char *family = ai_service_tier_family(a->model), *tier = ai_model_speed_tier(speed);
+        if (family && ai_realizes_service_tier_setting(tier, a->model)) {
+            ai_service_tiers_t t = a->tiers;
+            const char **slot = str_eq(family, "openai") ? &t.openai : str_eq(family, "anthropic") ? &t.anthropic : &t.google;
+            *slot = tier ? ai_service_tier_intern(tier) : NULL;
+            app_restore_service_tiers(a, &t);
+        } else {
+            LOGW("Startup model cannot run the requested speed; keeping its configured tier: %s/%s %s", a->model->provider,
+                 a->model->id, ai_model_speed_name(speed));
+        }
     }
     if (resumed && persist_tiers) app_append_service_tier_entry(a);
     if (!o->subagent) app_goal_restore(a);

@@ -81,6 +81,11 @@ followed by its result, text and thinking on the first call and without the turn
   beta). A request carries the session's per-family map (`opts.service_tiers`); `ai_stream()` picks
   the entry for the request's model (Fireworks: `providers.fireworksTier`). The google-generative-ai
   budget-thinking path does not forward `serviceTier`, like omp.
+- Model speeds (`service_tier.c`, omp `config/service-tier.ts` / `model-selector.ts`): a `:<speed>` selector suffix
+  (`fast` priority, `ultrafast`, `slow` flex, `std` clears; unambiguous 2+ character abbreviations), last or right
+  before a thinking suffix (`opus:high:fast`). `ai_split_cli_model_speed()` keeps a literal model id whole;
+  `ai_supported_model_speeds()` / `ai_model_speed_error()` refuse a speed the model cannot realize. `--model` applies
+  it to the startup model's family tier and persists it with the session's tiers.
 
 ### Model selection and roles
 

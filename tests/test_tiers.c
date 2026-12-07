@@ -271,8 +271,51 @@ static void test_tier_json(void) {
     CHECK(modelctl_tiers_empty(&u));
 }
 
+/* omp splitSpeedSuffix / splitCliModelSpeed / parseModelSpeed / supportedModelSpeeds / modelSpeedError */
+static void test_model_speeds(void) {
+    ai_model_speed_t sp;
+    char *b = ai_split_speed_suffix("opus:fast", &sp);
+    CHECK(sp == AI_SPEED_FAST && !strcmp(b, "opus"));
+    free(b);
+    b = ai_split_speed_suffix("opus:high:fast", &sp);
+    CHECK(sp == AI_SPEED_FAST && !strcmp(b, "opus:high"));
+    free(b);
+    b = ai_split_speed_suffix("opus:fast:high", &sp);
+    CHECK(sp == AI_SPEED_FAST && !strcmp(b, "opus:high"));
+    free(b);
+    b = ai_split_speed_suffix("opus:ul", &sp); /* an unambiguous abbreviation */
+    CHECK(sp == AI_SPEED_ULTRAFAST && !strcmp(b, "opus"));
+    free(b);
+    b = ai_split_speed_suffix("opus:s", &sp); /* one character never abbreviates */
+    CHECK(sp == AI_SPEED_NONE && !strcmp(b, "opus:s"));
+    free(b);
+    b = ai_split_speed_suffix("opus:fast:bogus", &sp);
+    CHECK(sp == AI_SPEED_NONE && !strcmp(b, "opus:fast:bogus"));
+    free(b);
+    b = ai_split_speed_suffix(":fast", &sp);
+    CHECK(sp == AI_SPEED_NONE);
+    free(b);
+    const ai_model_t *gpt = catalog_find("openai", "gpt-5.2"), *opus = catalog_find("anthropic", "claude-opus-4-6");
+    CHECK(gpt && opus);
+    if (!gpt || !opus) return;
+    const ai_model_t *models[] = {gpt};
+    char *sel = xasprintf("openai/%s", gpt->id);
+    b = ai_split_cli_model_speed(sel, models, 1, &sp); /* no speed */
+    CHECK(sp == AI_SPEED_NONE && !strcmp(b, sel));
+    free(b);
+    free(sel);
+    ai_model_speed_t ok[4];
+    int n = ai_supported_model_speeds(gpt, ok);
+    CHECK(n == 4 && ok[0] == AI_SPEED_FAST && ok[3] == AI_SPEED_STD);
+    char *e = ai_model_speed_error(opus, AI_SPEED_SLOW);
+    CHECK(e && !strcmp(e, "anthropic/claude-opus-4-6 cannot run at the \"slow\" speed."));
+    free(e);
+    CHECK(!ai_model_speed_error(gpt, AI_SPEED_SLOW));
+}
+
 int main(void) {
     catalog_init();
+    test_model_speeds();
     test_families();
     test_catalog_new_providers();
     test_context_windows();

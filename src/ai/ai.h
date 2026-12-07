@@ -163,6 +163,18 @@ bool ai_should_send_service_tier_for(const char *tier, const char *provider, con
 bool ai_realizes_priority_tier(const char *tier, const ai_model_t *m); /* realizesPriorityServiceTier */
 const char *ai_resolve_model_service_tier(const ai_service_tiers_t *tiers, const ai_model_t *m);
 const char *ai_service_tier_intern(const char *tier); /* static copy of a known tier name, else NULL */
+/* model speeds: a `:<speed>` selector suffix (`--model opus:fast`) sets the model family's tier (coding-agent
+ * config/service-tier.ts ModelSpeed, MODEL_SPEED_TIERS, parseModelSpeed, supportedModelSpeeds, modelSpeedError,
+ * realizesServiceTierSetting; model-selector.ts splitSpeedSuffix; model-resolver.ts splitCliModelSpeed) */
+typedef enum { AI_SPEED_NONE = 0, AI_SPEED_FAST, AI_SPEED_ULTRAFAST, AI_SPEED_SLOW, AI_SPEED_STD } ai_model_speed_t;
+const char *ai_model_speed_name(ai_model_speed_t s); /* "fast" ... "std"; NULL for none */
+const char *ai_model_speed_tier(ai_model_speed_t s); /* priority / ultrafast / flex; NULL for std (clears the tier) */
+ai_model_speed_t ai_parse_model_speed(const char *value, size_t n); /* exact or unambiguous 2+ char abbreviation */
+bool ai_realizes_service_tier_setting(const char *tier, const ai_model_t *m); /* tier NULL = none */
+int ai_supported_model_speeds(const ai_model_t *m, ai_model_speed_t out[4]);
+char *ai_model_speed_error(const ai_model_t *m, ai_model_speed_t s); /* owned "<provider>/<id> cannot run at the "<speed>" speed." or NULL */
+char *ai_split_speed_suffix(const char *pattern, ai_model_speed_t *speed); /* owned base */
+char *ai_split_cli_model_speed(const char *selector, const ai_model_t *const *models, size_t n, ai_model_speed_t *speed);
 bool ai_fireworks_fast_model_id(const char *id);
 
 /* ---------- context windows (catalog.c; model-registry.ts #applyContextWindowPolicies) ----------
