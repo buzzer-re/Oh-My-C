@@ -222,6 +222,10 @@ bool tui_fullscreen_scroll(tui_t *t, int kind, int n);
 /* A full render that replays the transcript (a compaction) and keeps a dock that had reached the screen bottom there,
  * blank rows above it while the frame is shorter than the screen (omp replayHistory({preserveDock: true})). */
 void tui_request_replay_keep_dock(tui_t *t);
+/* A dock panel the user is done with closed (omp Shell.dismissDock, replayHistory({ifHeld: true})): when the next
+ * inline frame would hold its rows blank over a dock at the screen bottom, that frame replays the transcript instead and
+ * the dock moves up against it. Not inside a multiplexer. */
+void tui_release_dock(tui_t *t);
 /* Enter/leave the alternate screen for a fullscreen page (omp: fullscreen overlays borrow it). The
  * normal screen's frame is parked and resumes untouched on exit (the terminal restores that screen);
  * a full render requested meanwhile is applied to the normal screen when the page closes. */

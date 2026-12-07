@@ -187,6 +187,7 @@ struct tui {
     void *before_stop_ud;
     bool at_bottom;   /* a frame of this display at this size reached the screen's last row */
     bool keep_dock;   /* the pending full render is a replay that keeps a bottom dock (omp preserveDock) */
+    bool release_dock; /* a dismissed dock panel: the next inline frame replays rather than hold blank rows */
     bool have_frame;
     /* fullscreen pages on the alternate screen (tui_alt_screen): the normal screen's renderer state is
      * parked meanwhile and restored on exit, so leaving repaints nothing (the terminal restores it) */
@@ -1562,7 +1563,11 @@ static void do_render(tui_t *t) {
      * (omp c1b4efa086, f70a1973ef) */
     bool size_same = width == t->prev_width && height == t->prev_height;
     if (!t->alt && !borrowed && t->dock >= 0 && t->dock <= (int)lines.n) t->dock_rows = (int)lines.n - t->dock;
+    /* a dock panel was dismissed (tui_release_dock): decided by the first inline frame */
+    bool release = !t->alt && !borrowed && t->release_dock;
+    if (release) t->release_dock = false;
     if (!t->alt && !borrowed && t->have_frame && !t->overlays.n) {
+        if (release && t->full_pending) t->keep_dock = false; /* a replay this frame already owes releases the dock */
         /* rows the screen holds of this frame from its commit point: after a replay (cleared screen) all of them */
         int live = -1;
         if (t->full_pending && (!size_same || t->keep_dock)) live = (int)lines.n; /* a resize rebuild / dock replay */
@@ -1571,11 +1576,18 @@ static void do_render(tui_t *t) {
         /* once the viewport reached the screen bottom it keeps its height there when its content shrinks: blank rows
          * between the transcript and the dock, never rows pulled back out of scrollback (omp's pinned viewport) */
         if (live >= 0 && t->at_bottom && t->dock >= 0 && t->dock <= (int)lines.n && live < height) {
-            size_t add = (size_t)(height - live), at = (size_t)t->dock, old_n = lines.n;
-            for (size_t i = 0; i < add; i++) vec_push(&lines, (char *)NULL);
-            memmove(lines.v + at + add, lines.v + at, (old_n - at) * sizeof *lines.v);
-            for (size_t i = 0; i < add; i++) lines.v[at + i] = xstrdup("");
-            if (t->hold != INT_MAX && (size_t)t->hold >= at) t->hold += (int)add;
+            if (release && !t->full_pending) {
+                /* rows a dismissed panel vacated would stay blank until something grows into them: the frame replays
+                 * history instead, moving the dock up against the transcript (omp 2e2cb6c3c8) */
+                t->full_pending = true;
+                t->at_bottom = false;
+            } else {
+                size_t add = (size_t)(height - live), at = (size_t)t->dock, old_n = lines.n;
+                for (size_t i = 0; i < add; i++) vec_push(&lines, (char *)NULL);
+                memmove(lines.v + at + add, lines.v + at, (old_n - at) * sizeof *lines.v);
+                for (size_t i = 0; i < add; i++) lines.v[at + i] = xstrdup("");
+                if (t->hold != INT_MAX && (size_t)t->hold >= at) t->hold += (int)add;
+            }
         }
     }
     t->keep_dock = false;
@@ -1798,6 +1810,16 @@ void tui_request_replay_keep_dock(tui_t *t) {
     t->keep_dock = true;
     pthread_mutex_unlock(&t->mu);
     tui_request_full_render(t);
+}
+
+void tui_release_dock(tui_t *t) {
+    /* a multiplexer's history survives the clear, so a replay there would duplicate it */
+    if (!tui_inside_multiplexer()) {
+        pthread_mutex_lock(&t->mu);
+        t->release_dock = true;
+        pthread_mutex_unlock(&t->mu);
+    }
+    tui_request_render(t);
 }
 
 void tui_request_full_render(tui_t *t) {

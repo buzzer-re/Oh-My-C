@@ -11,6 +11,7 @@
 #include "tui/latex.h"
 #include "tui/markdown.h"
 #include "tui/motion.h"
+#include "tui/notify.h"
 #include "tui/render.h"
 #include "tui/term.h"
 #include "tui/theme.h"
@@ -1534,6 +1535,52 @@ static void test_renderer_keep_dock(void) {
     strvec_free(&v.scrollback);
 }
 
+/* a dismissed dock panel (tui_release_dock): the frame that would hold its rows blank over a dock at the bottom replays
+ * instead, the dock moving up against the transcript, also when that frame already owes a dock-keeping replay; inside a
+ * multiplexer the dock stays held (omp 2e2cb6c3c8, 729203c56b) */
+static void test_renderer_release_dock(void) {
+    int pfd[2];
+    CHECK(pipe(pfd) == 0);
+    fcntl(pfd[0], F_SETFL, O_NONBLOCK);
+    tui_term_t *tm = tui_term_new(-1, pfd[1]);
+    tui_term_set_size(tm, VT_COLS, VT_ROWS);
+    tui_t *t = tui_new(tm);
+    vt_t v;
+    vt_init(&v);
+    for (int i = 0; i < 6; i++) {
+        char buf[32];
+        snprintf(buf, sizeof buf, "row %d", i);
+        tui_container_add(tui_root(t), &tui_text_new(buf, 0, 0)->base);
+    }
+    tui_component_t *mark = xcalloc(1, sizeof *mark);
+    tui_component_init(mark, &DOCKMARK_VT);
+    tui_container_add(tui_root(t), mark);
+    tui_text_t *panel = tui_text_new("panel 0\npanel 1\npanel 2", 0, 0);
+    tui_container_add(tui_root(t), &panel->base);
+    tui_container_add(tui_root(t), &tui_text_new("dock", 0, 0)->base);
+    bool mux = tui_inside_multiplexer();
+    for (int pass = 0; pass < 2; pass++) {
+        panel->base.hidden = false;
+        vt_render(&v, t, pfd[0]);
+        vt_render(&v, t, pfd[0]);
+        char *last = vt_row(v.screen[VT_ROWS - 1]);
+        CHECK(str_eq(last, "dock"));
+        free(last);
+        panel->base.hidden = true;
+        if (pass == 1) tui_request_replay_keep_dock(t); /* a replay already owed (a compaction) */
+        tui_release_dock(t);
+        vt_render(&v, t, pfd[0]);
+        char *r6 = vt_row(v.screen[6]);
+        last = vt_row(v.screen[VT_ROWS - 1]);
+        CHECK(mux ? str_eq(last, "dock") : str_eq(r6, "dock") && str_eq(last, ""));
+        free(r6), free(last);
+    }
+    tui_free(t);
+    free(drain_fd(pfd[0]));
+    close(pfd[0]);
+    strvec_free(&v.scrollback);
+}
+
 /* tui.screen: fullscreen: the alternate screen, the dock on the bottom rows, the transcript in a window over them with a
  * scrollbar; PgUp scrolls a page (the window less one row), the end follows the tail again */
 static void test_renderer_fullscreen(void) {
@@ -2882,6 +2929,7 @@ int main(void) {
     test_renderer();
     test_renderer_viewport();
     test_renderer_keep_dock();
+    test_renderer_release_dock();
     test_renderer_fullscreen();
     test_resize_scrollback();
     test_loop();

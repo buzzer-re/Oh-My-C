@@ -473,9 +473,13 @@ static void clear_completed(btw_ctl_t *c) {
     c->last_images = c->last_assistant = NULL;
 }
 
+/* #hideInline: a panel on screen is dismissed (Shell.dismissDock: its rows don't stay blank over a dock held at the
+ * bottom, omp 2e2cb6c3c8, 729203c56b); a hidden one just stays empty */
 static void hide_inline(btw_ctl_t *c) {
+    bool was_visible = c->visible;
     c->visible = false;
-    tui_request_render(c->u->tui);
+    if (was_visible) tui_release_dock(c->u->tui);
+    else tui_request_render(c->u->tui);
 }
 
 /* #persist: checkpoint the request's record; failures are reported and remembered for flush */

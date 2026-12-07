@@ -190,7 +190,7 @@ void ui_show_sheet(ui_t *u, tui_component_t *c) {
     tui_request_render(u->tui);
 }
 
-bool ui_report_dismiss(ui_t *u) {
+static bool drop_docked(ui_t *u) {
     if (!R.docked) return false;
     report_t *r = R.docked;
     R.docked = NULL;
@@ -199,8 +199,15 @@ bool ui_report_dismiss(ui_t *u) {
     return true;
 }
 
+/* dismissCommandReport: Shell.dismissDock, so the report's rows don't stay blank over a dock held at the bottom */
+bool ui_report_dismiss(ui_t *u) {
+    if (!drop_docked(u)) return false;
+    tui_release_dock(u->tui);
+    return true;
+}
+
 void ui_report_clear(ui_t *u) {
-    ui_report_dismiss(u);
+    drop_docked(u);
     ui_close_sheet(u);
 }
 
