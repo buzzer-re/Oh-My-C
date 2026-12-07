@@ -165,7 +165,7 @@ if len(sessions) != 1:
     fail("jobs session", sessions)
 n = len(requests())
 launch("--restore", sessions[0])
-want = ("Previous OMC process exited before background job bg_1 delivered its final result; its outcome is unknown. "
+want = ("Previous OMC process exited before background job echo delivered its final result; its outcome is unknown. "
         "Its subprocess may still be running or may have partially completed — verify before rerunning.")
 end = time.time() + 30
 seen = False

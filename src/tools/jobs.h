@@ -24,7 +24,7 @@ void jobs_free(jobs_t *j); /* cancels and joins running jobs, stops owned sessio
 /* fn runs on the job's thread right after a (visible) job settles */
 void jobs_set_notify(jobs_t *j, void (*fn)(void *ud), void *ud);
 
-/* explicit `async: true` bash job (fresh shell); returns owned job id (bg_N) */
+/* explicit `async: true` bash job (fresh shell); returns owned job id (a command slug: `cargo-build`, `sleep`) */
 char *job_command_identity(const char *command);    /* commandIdentity (owned) */
 char *job_escape_harness_tags(const char *text);    /* escapeHarnessTags (owned) */
 struct toolcmd_run;
@@ -38,14 +38,14 @@ char *jobs_start_bash(jobs_t *j, const char *cmd, const char *cwd, int64_t timeo
 void jobs_queue_notice(jobs_t *j, json_t *entry);
 bool jobs_has_notices(jobs_t *j);
 json_t *jobs_take_notices(jobs_t *j);
-/* generic job of `type` ("task", "service", ...). id_hint NULL => bg_N; a taken id gets a -N suffix.
+/* generic job of `type` ("task", "service", ...). id_hint NULL => a slug of the label; a taken id gets a -N suffix.
  * agent_id: subagent behind a task job (NULL otherwise). hidden: never listed (service watchers).
  * ud_free (may be NULL) releases ud after the job is reaped. Returns the owned job id. */
 char *jobs_start(jobs_t *j, const char *type, const char *id_hint, const char *label, const char *agent_id, bool hidden,
                  job_fn fn, void *ud, void (*ud_free)(void *));
 
 /* publishFailed: an already-failed job of `type` (no thread, no running slot) delivered like any settled job; id_hint
- * keeps a known id (a `bg_<n>` one moves the automatic sequence past it). Returns the owned job id. */
+ * keeps a known id (automatic slugs never reuse it). Returns the owned job id. */
 char *jobs_publish_failed(jobs_t *j, const char *type, const char *id_hint, const char *label, const char *error_text);
 
 /* the job's settlement is not delivered to the agent (still listed by proc://) */
@@ -78,7 +78,7 @@ char *jobs_start_bash_fg(jobs_t *j, const char *cmd, const char *cwd, int64_t ti
 bool jobs_fg_wait(jobs_t *j, const char *id, int64_t ms, volatile sig_atomic_t *cancel);
 /* take a finished attached job's raw result (removes the job); *notice (owned, may be NULL) explains a temporary shell */
 bool jobs_fg_take(jobs_t *j, const char *id, proc_result_t *out, char **notice);
-/* detach a running attached job into a regular background job; returns its owned bg_N id (NULL if the job already
+/* detach a running attached job into a regular background job; returns its owned slug id (NULL if the job already
  * finished — then take it). Output forwarding stops before this returns. */
 char *jobs_fg_detach(jobs_t *j, const char *id);
 

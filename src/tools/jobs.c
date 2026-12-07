@@ -3,6 +3,7 @@
  * delivered to the agent as a follow-up (or collected by the `wait` tool). */
 #define _GNU_SOURCE
 #include "jobs.h"
+#include "jobid.h"
 #include "toolcmd.h"
 #include "notify.h"
 #include "jobtext.h"
@@ -348,7 +349,8 @@ struct jobs {
     pthread_mutex_t mu;
     pthread_cond_t cv;
     VEC(bgjob_t *) v;
-    uint64_t next, next_fg;
+    uint64_t next_fg;
+    strvec_t used; /* ids already exposed on background or settled jobs: auto slugs never recycle these */
     void (*notify)(void *ud);
     void *notify_ud;
     strvec_t services;
@@ -451,6 +453,7 @@ void jobs_free(jobs_t *j) {
     for (size_t i = 0; i < j->v.n; i++) job_free(j->v.v[i]);
     vec_free(&j->v);
     strvec_free(&j->services);
+    strvec_free(&j->used);
     pthread_mutex_destroy(&j->mu);
     pthread_cond_destroy(&j->cv);
     free(j);
@@ -509,28 +512,30 @@ static bgjob_t *job_new(jobs_t *j, const char *type, const char *label) {
     return x;
 }
 
-/* caller holds mu */
-static char *assign_id(jobs_t *j, const char *hint) {
-    if (!hint) {
-        char *id = NULL;
-        do {
-            free(id);
-            id = xasprintf("bg_%llu", (unsigned long long)++j->next);
-        } while (id_taken(j, id));
-        return id;
+/* the command a bash job runs as written, without the session's shellCommandPrefix line (borrowed) */
+static const char *own_command(const char *cmd) {
+    const char *prefix = settings_str("shellCommandPrefix", "");
+    size_t pl = prefix ? strlen(prefix) : 0;
+    return pl && !strncmp(cmd, prefix, pl) && cmd[pl] == '\n' ? cmd + pl + 1 : cmd;
+}
+
+/* #resolveJobId: a caller's id (with -2, -3 on collision), else a slug from the job's command or label that no job of
+ * the session has held; caller holds mu */
+static char *assign_id(jobs_t *j, const char *hint, const bgjob_t *x) {
+    char *base = NULL;
+    bool preferred = hint && *hint;
+    if (preferred) base = xstrdup(hint);
+    else base = job_slug_for(x->type, x->label, x->bash ? own_command(x->bash->cmd) : NULL);
+    char *id = NULL;
+    if (!id_taken(j, base) && (preferred || !strvec_contains(&j->used, base))) id = xstrdup(base);
+    for (int n = 2; !id; n++) {
+        char *c = xasprintf("%s-%d", base, n);
+        if (!id_taken(j, c) && (preferred || !strvec_contains(&j->used, c))) id = c;
+        else free(c);
     }
-    if (!id_taken(j, hint)) {
-        /* #claimJobId: a claimed `bg_<n>` moves the automatic sequence past it, so a later job never repeats the id */
-        char *end = NULL;
-        unsigned long long seq = !strncmp(hint, "bg_", 3) && isdigit((unsigned char)hint[3]) ? strtoull(hint + 3, &end, 10) : 0;
-        if (end && !*end && seq > j->next) j->next = seq;
-        return xstrdup(hint);
-    }
-    for (int n = 2;; n++) {
-        char *id = xasprintf("%s-%d", hint, n);
-        if (!id_taken(j, id)) return id;
-        free(id);
-    }
+    free(base);
+    strvec_push(&j->used, id);
+    return id;
 }
 
 static void spawn(jobs_t *j, bgjob_t *x) {
@@ -555,7 +560,7 @@ char *jobs_start(jobs_t *j, const char *type, const char *id_hint, const char *l
     x->hidden = hidden;
     if (agent_id) x->agent_id = xstrdup(agent_id);
     pthread_mutex_lock(&j->mu);
-    x->id = assign_id(j, id_hint);
+    x->id = assign_id(j, id_hint, x);
     char *id = xstrdup(x->id);
     spawn(j, x);
     pthread_mutex_unlock(&j->mu);
@@ -572,7 +577,7 @@ char *jobs_publish_failed(jobs_t *j, const char *type, const char *id_hint, cons
     x->ended = x->started;
     x->done = true;
     pthread_mutex_lock(&j->mu);
-    x->id = assign_id(j, id_hint);
+    x->id = assign_id(j, id_hint, x);
     char *id = xstrdup(x->id);
     vec_push(&j->v, x);
     void (*fn)(void *) = j->notify;
@@ -693,12 +698,9 @@ static char *bash_body(bgjob_t *x, void *ud, bool *failed) {
 
 static bgjob_t *bash_job_new(jobs_t *j, const char *cmd, const char *cwd, int64_t timeout_ms, const char *label, const char *intent) {
     bgjob_t *x = job_new(j, "bash", label ? label : cmd);
-    if (!label) { /* formatAsyncJobLabel(command): the command as written, without the session's shellCommandPrefix line */
-        const char *prefix = settings_str("shellCommandPrefix", "");
-        size_t pl = prefix ? strlen(prefix) : 0;
-        const char *own = pl && !strncmp(cmd, prefix, pl) && cmd[pl] == '\n' ? cmd + pl + 1 : cmd;
+    if (!label) { /* formatAsyncJobLabel(command) */
         free(x->label);
-        x->label = job_format_label(own);
+        x->label = job_format_label(own_command(cmd));
     }
     x->intent = job_clean_intent(intent);
     x->timeout_sec = timeout_ms / 1000;
@@ -784,7 +786,7 @@ char *jobs_start_bash(jobs_t *j, const char *cmd, const char *cwd, int64_t timeo
         x->bash->notifier = notifier_new(notify, true, job_notify_emit, x);
     }
     pthread_mutex_lock(&j->mu);
-    x->id = assign_id(j, NULL);
+    x->id = assign_id(j, NULL, x);
     char *id = xstrdup(x->id);
     spawn(j, x);
     pthread_mutex_unlock(&j->mu);
@@ -950,7 +952,7 @@ char *jobs_fg_detach(jobs_t *j, const char *id) {
     }
     /* before the free: assign_id compares against every job's id, and a freed x->id could be handed straight back as
      * the candidate, which then always looks taken (an endless loop holding j->mu, freezing the UI) */
-    char *new_id = assign_id(j, NULL);
+    char *new_id = assign_id(j, NULL, x);
     free(x->id);
     x->id = new_id;
     x->attached = false;

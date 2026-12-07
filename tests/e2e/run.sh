@@ -93,7 +93,7 @@ check "heredoc cont kept" "Tool said: hi"  echo "$HC_OUT"
 # bash `notify` (omp ab21189ab7): matching output of a background job arrives as an async-notify follow-up and ends a
 # blocked wait; a bad regex fails the call; cd targets the shell expands stay in the command (omp 25ba9cbe22)
 NOTIFYQ='import json,sys; r=[json.loads(l) for l in open(sys.argv[1])]; print("\n".join((m["content"] if isinstance(m["content"],str) else "".join(b.get("text","") for b in m["content"])) for m in r[-1]["messages"] if m["role"] in ("user","tool")))'
-check "bash notify"    $'Wait interrupted by message.\n<system-notice>\nBackground job bg_1 (echo start; echo ERROR one; sleep 2) is still running. Its output matched /ERROR/:\nERROR one\n</system-notice>'  bash -c "'$B' --model mock/mock-1 --no-session -p 'seq:[[\"bash\",{\"command\":\"echo start; echo ERROR one; sleep 2\",\"notify\":\"ERROR\"}],[\"wait\",{}]]' >/dev/null 2>&1 </dev/null; python3 -I -c '$NOTIFYQ' '$T/req.jsonl'"
+check "bash notify"    $'Wait interrupted by message.\n<system-notice>\nBackground job echo-start (echo start; echo ERROR one; sleep 2) is still running. Its output matched /ERROR/:\nERROR one\n</system-notice>'  bash -c "'$B' --model mock/mock-1 --no-session -p 'seq:[[\"bash\",{\"command\":\"echo start; echo ERROR one; sleep 2\",\"notify\":\"ERROR\"}],[\"wait\",{}]]' >/dev/null 2>&1 </dev/null; python3 -I -c '$NOTIFYQ' '$T/req.jsonl'"
 # a service whose ready.port another process already listens on is refused before it starts (omp 04833e5623)
 BUSYP=$((PORT + 23))
 python3 -I -c 'import socket,sys,time; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1); s.bind(("127.0.0.1",int(sys.argv[1]))); s.listen(); time.sleep(15)' $BUSYP & BUSYPID=$!
@@ -901,11 +901,11 @@ check "detach on interrupt" $'deliver backgrounded=True\nrestore backgrounded=Tr
 # async jobs: background bash delivered as a follow-up (print mode waits for it with --wait-async: async.printWake);
 # wait with nothing running returns at once
 : > "$T/req.jsonl"
-check "async bash"     "[backgrounded as bg_1"  bash -c "'$B' --model mock/mock-1 --mode json --wait-async -p 'call:bash:{\"command\":\"sleep 1; echo bgdone\",\"async\":true}' | grep -o '.backgrounded as bg_1'"
-grep -q "Background job bg_1 (sleep 1; echo bgdone) has completed" "$T/req.jsonl" && echo "   ok  async delivered" || { echo "   FAIL async delivered"; fail=1; }
+check "async bash"     "[backgrounded as sleep"  bash -c "'$B' --model mock/mock-1 --mode json --wait-async -p 'call:bash:{\"command\":\"sleep 1; echo bgdone\",\"async\":true}' | grep -o '.backgrounded as sleep'"
+grep -q "Background job sleep (sleep 1; echo bgdone) has completed" "$T/req.jsonl" && echo "   ok  async delivered" || { echo "   FAIL async delivered"; fail=1; }
 # the start notice no longer echoes the command; the completion header names it on one line, middle elided past 400 chars
-check "async start plain" "[backgrounded as bg_1, killed at 300s total;" bash -c "'$B' --model mock/mock-1 --mode json -p 'call:bash:{\"command\":\"echo one; echo two\",\"async\":true}' | grep -o '.backgrounded as bg_1, killed at [0-9]*s total;'"
-check "async multi-line"  "async ok" bash -c "'$B' --model mock/mock-1 --wait-async -p 'call:bash:{\"command\":\"echo a\\necho b\",\"async\":true}' >/dev/null; grep -qF 'Background job bg_1 (echo a\\\\necho b) has completed' '$T/req.jsonl' && echo async ok"
+check "async start plain" "[backgrounded as echo-one, killed at 300s total;" bash -c "'$B' --model mock/mock-1 --mode json -p 'call:bash:{\"command\":\"echo one; echo two\",\"async\":true}' | grep -o '.backgrounded as echo-one, killed at [0-9]*s total;'"
+check "async multi-line"  "async ok" bash -c "'$B' --model mock/mock-1 --wait-async -p 'call:bash:{\"command\":\"echo a\\necho b\",\"async\":true}' >/dev/null; grep -qF 'Background job echo-a (echo a\\\\necho b) has completed' '$T/req.jsonl' && echo async ok"
 long_cmd=": $(printf 'x%.0s' $(seq 500))"
 check "async long cmd"    "async ok" bash -c "'$B' --model mock/mock-1 --wait-async -p 'call:bash:{\"command\":\"$long_cmd\",\"async\":true}' >/dev/null; python3 -I -c 'import sys;d=open(sys.argv[1],encoding=\"utf-8\").read();x=\"x\"*198;sys.exit(0 if \": \"+x+\"\\\\u2026\"+\"x\"*200+\") has completed\" in d or \": \"+x+\"…\"+\"x\"*200+\") has completed\" in d else 1)' '$T/req.jsonl' && echo async ok"
 check "wait nothing"   "Nothing to wait for"  "$B" --model mock/mock-1 -p 'call:wait:{}'
