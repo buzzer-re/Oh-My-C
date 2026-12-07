@@ -708,6 +708,12 @@ static int launch_run(launch_args_t *A, bool force_acp) {
         for (size_t i = 0; i < A->skills.n; i++) json_push_str(arr, A->skills.v[i]);
         settings_set_runtime("skills.includeSkills", arr);
     }
+    if (A->skill_paths.n) { /* --skill: explicit skill paths, resolved against the launch cwd (loadSkillPath) */
+        strvec_t abs = {0};
+        for (size_t i = 0; i < A->skill_paths.n; i++) strvec_push_own(&abs, path_abs(A->skill_paths.v[i], cwd));
+        discovery_set_skill_paths(&abs);
+        strvec_free(&abs);
+    }
     if (A->system_prompt_template) {
         template = load_template_file(A->system_prompt_template, &rc);
         if (!template) goto out;

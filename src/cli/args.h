@@ -30,6 +30,7 @@ typedef struct {
     const char *mode;       /* text|json|rpc|acp|rpc-ui or NULL */
     bool no_session;
     const char *session_dir;
+    const char *session_id; /* --session-id <uuid> */
     const char *fork;
     bool has_models;
     strvec_t models;
@@ -42,6 +43,7 @@ typedef struct {
     bool no_skills;
     bool has_skills;
     strvec_t skills;
+    strvec_t skill_paths;   /* --skill <path> (repeatable) */
     bool no_rules, no_context_files, no_title;
     /* motion flags: ephemeral setting overrides, outrank PI_SPINNER_INTERVAL / PI_MAX_FPS / PI_MOTION */
     int spinner_interval, max_fps;

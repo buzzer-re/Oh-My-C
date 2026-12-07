@@ -46,6 +46,9 @@ typedef struct {
 } discovery_t;
 
 void discover_all(const char *cwd, discovery_t *out, bool no_context, bool no_skills, bool no_rules);
+/* --skill <path> (absolute paths): skill dirs, SKILL.md files or skills roots every later discover_all loads on top of
+ * discovery (also under --no-skills), replacing discovered skills of the same name */
+void discovery_set_skill_paths(const strvec_t *paths);
 void discovery_free(discovery_t *d);
 const skill_t *discovery_find_skill(const discovery_t *d, const char *name);
 void discovery_free_skills(discovery_t *d);

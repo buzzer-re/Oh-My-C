@@ -317,38 +317,78 @@ bool discovery_add_skill(discovery_t *d, const char *name, const char *descripti
     return true;
 }
 
+/* the skill a directory holds in its SKILL.md (named by frontmatter, else the directory) */
+static void load_skill_at(discovery_t *d, const char *sd, const char *dirname, bool require_description) {
+    char *sf = path_join(sd, "SKILL.md");
+    char *text = read_nonempty(sf);
+    if (text) {
+        const char *body;
+        json_t *fm = frontmatter_parse(text, &body);
+        json_t *en = json_get(fm, "enabled");
+        const char *raw = json_get_str(fm, "name");
+        char *name = raw ? str_trim(raw) : xstrdup("");
+        if (!*name) {
+            free(name);
+            name = xstrdup(dirname);
+        }
+        bool has_desc = json_get_str(fm, "description") && *json_get_str(fm, "description");
+        if (!(json_is_bool(en) && !en->u.b) && !(require_description && !has_desc) && !strchr(name, '/') &&
+            !strchr(name, '\\'))
+            discovery_add_skill(d, name, json_get_str(fm, "description"), sf, sd,
+                                json_get_bool(fm, "hide", false) || json_get_bool(fm, "disableModelInvocation", false) ||
+                                    json_get_bool(fm, "disable-model-invocation", false));
+        free(name);
+        json_free(fm);
+        free(text);
+    }
+    free(sf);
+}
+
 static void scan_skills_dir_opt(discovery_t *d, const char *dir, bool require_description) {
     dirlist_t dl;
     if (fs_list_dir(dir, &dl) != 0) return;
     for (size_t i = 0; i < dl.n; i++) {
         if (!dl.v[i].is_dir || dl.v[i].name[0] == '.') continue;
         char *sd = path_join(dir, dl.v[i].name);
-        char *sf = path_join(sd, "SKILL.md");
-        char *text = read_nonempty(sf);
-        if (text) {
-            const char *body;
-            json_t *fm = frontmatter_parse(text, &body);
-            json_t *en = json_get(fm, "enabled");
-            const char *raw = json_get_str(fm, "name");
-            char *name = raw ? str_trim(raw) : xstrdup("");
-            if (!*name) {
-                free(name);
-                name = xstrdup(dl.v[i].name);
-            }
-            bool has_desc = json_get_str(fm, "description") && *json_get_str(fm, "description");
-            if (!(json_is_bool(en) && !en->u.b) && !(require_description && !has_desc) && !strchr(name, '/') &&
-                !strchr(name, '\\'))
-                discovery_add_skill(d, name, json_get_str(fm, "description"), sf, sd,
-                                    json_get_bool(fm, "hide", false) || json_get_bool(fm, "disableModelInvocation", false) ||
-                                        json_get_bool(fm, "disable-model-invocation", false));
-            free(name);
-            json_free(fm);
-            free(text);
-        }
-        free(sf);
+        load_skill_at(d, sd, dl.v[i].name, require_description);
         free(sd);
     }
     dirlist_free(&dl);
+}
+
+/* --skill <path> (absolute): loaded on top of discovery, also under --no-skills */
+static strvec_t g_skill_paths;
+
+void discovery_set_skill_paths(const strvec_t *paths) {
+    strvec_free(&g_skill_paths);
+    for (size_t i = 0; paths && i < paths->n; i++) strvec_push(&g_skill_paths, paths->v[i]);
+}
+
+/* loadSkillPath + withExplicitSkills: a skill directory, its SKILL.md, or a skills root; the explicit skills replace
+ * discovered ones of the same name and follow them */
+static void add_explicit_skills(discovery_t *d) {
+    discovery_t ex = {0};
+    for (size_t i = 0; i < g_skill_paths.n; i++) {
+        const char *p = g_skill_paths.v[i];
+        bool dir = fs_is_dir(p);
+        if (!dir && (!fs_is_file(p) || strcmp(path_basename(p), "SKILL.md"))) continue; /* missing, or not a SKILL.md */
+        char *root = dir ? xstrdup(p) : path_dirname(p);
+        load_skill_at(&ex, root, path_basename(root), true); /* includeSelf */
+        scan_skills_dir_opt(&ex, root, true);
+        free(root);
+    }
+    for (size_t i = 0; i < ex.skills.n; i++) {
+        for (size_t k = 0; k < d->skills.n; k++) {
+            if (strcmp(d->skills.v[k].name, ex.skills.v[i].name)) continue;
+            skill_t *s = &d->skills.v[k];
+            free(s->name), free(s->description), free(s->path), free(s->dir), free(s->plugin_root);
+            memmove(s, s + 1, (d->skills.n - k - 1) * sizeof *s);
+            d->skills.n--;
+            break;
+        }
+    }
+    for (size_t i = 0; i < ex.skills.n; i++) vec_push(&d->skills, ex.skills.v[i]);
+    vec_free(&ex.skills);
 }
 
 static void scan_skills_dir(discovery_t *d, const char *dir) { scan_skills_dir_opt(d, dir, false); }
@@ -740,6 +780,7 @@ void discover_all(const char *cwd, discovery_t *d, bool no_context, bool no_skil
         }
         if (d->skills.n > 1) xqsort(d->skills.v, d->skills.n, sizeof(skill_t), cmp_skill);
     }
+    if (g_skill_paths.n) add_explicit_skills(d);
     free(native);
     strvec_free(&native_walk);
     strvec_free(&project_walk);

@@ -476,6 +476,12 @@ printf -- '---\nname: demo\ndescription: Demo skill for tests, covering routing 
 printf 'Project rule: always test.\n' > AGENTS.md
 check "skill url"      "SKILL BODY LINE"  "$B" --model mock/mock-1 -p "read:skill://demo"
 check "unknown skill"  $'Unknown skill: nope\nAvailable: demo'  "$B" --model mock/mock-1 -p "read:skill://nope"
+# --skill <path> loads a skill outside discovery, also under --no-skills, replacing a discovered one of the same name (omp 8255f2bbac)
+mkdir -p "$T/xskill/extra" "$T/xskill/demo"
+printf -- '---\nname: extra\ndescription: Explicit skill\n---\nEXTRA BODY\n' > "$T/xskill/extra/SKILL.md"
+printf -- '---\nname: demo\ndescription: Replacement demo\n---\nREPLACED DEMO\n' > "$T/xskill/demo/SKILL.md"
+check "skill flag"     "EXTRA BODY"     "$B" --model mock/mock-1 --no-session --no-skills --skill "$T/xskill/extra/SKILL.md" -p "read:skill://extra"
+check "skill replaces" "REPLACED DEMO"  "$B" --model mock/mock-1 --no-session --skill "$T/xskill/demo" -p "read:skill://demo"
 # located internal URLs read under the URL's identity (omp read.ts LocatedRead): an immutable scheme mints no
 # ranged :raw keeps each line's terminator, per-range :raw lists, an extensionless SQLite file (omp 49018fe880)
 printf 'A\nB\nC\nD\n' > rawr.txt
