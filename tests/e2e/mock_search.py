@@ -83,6 +83,17 @@ class H(BaseHTTPRequestHandler):
         m = re.search(r"FAIL(\d{3})", q)
         if m and not path.endswith("/config"):
             return self.send(int(m.group(1)), json.dumps({"error": {"message": "mock failure " + m.group(1), "type": "mock_error"}}))
+        if path.startswith("/exa/"):  # Exa API: highlights in lite mode, summaries in full mode
+            results = [{"url": "https://example.com/exa%d" % i, "title": "Exa Source %d" % i, "highlights": ["exa highlight %d" % i]}
+                       for i in range(1, 5)]
+            if body.get("type") == "auto":
+                for r in results:
+                    r.pop("highlights")
+                    r["summary"] = " summary of %s " % r["title"]
+            return self.send(200, json.dumps({"requestId": "exa-req", "results": results}))
+        if path.startswith("/parallel/v1/"):  # Parallel GA Search API
+            return self.send(200, json.dumps({"search_id": "s1", "results": [
+                {"url": "https://example.com/parallel", "title": "Parallel Source", "excerpts": ["parallel excerpt"]}]}))
         if method == "HEAD":
             return self.send(302, "", headers={"Location": "https://example.com/resolved"})
         if path == "/npm/@openai/codex/latest":  # the Codex client version refresh (omp f54745ac23)

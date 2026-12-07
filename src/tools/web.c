@@ -805,24 +805,24 @@ int ws_search_parallel(const char *q, int limit, const char *recency, sresults_t
     json_t *b = json_obj(), *queries = json_arr();
     const char *url;
     if (key && *key) {
-        url = "https://api.parallel.ai/v1beta/search";
+        url = "https://api.parallel.ai/v1/search"; /* the GA Search API (omp 715caa0be7) */
         http_headers_add(&h, "Accept", "application/json");
         http_headers_add(&h, "x-api-key", key);
-        http_headers_add(&h, "parallel-beta", "search-extract-2025-10-10");
         json_set_str(b, "objective", q);
         json_push_str(queries, q);
         json_set(b, "search_queries", queries);
         json_set_str(b, "mode", "fast");
-        json_t *ex = json_obj();
-        json_set_int(ex, "max_chars_per_result", 10000);
-        json_set(b, "excerpts", ex);
+        /* GA caps excerpts across all results; the beta cap was 10k chars per result, kept for the default 10 results
+         * (omp 84c7a40c7a) */
+        json_set_int(b, "max_chars_total", 10 * 10000);
         if (after) {
-            json_t *sp = json_obj();
+            json_t *sp = json_obj(), *adv = json_obj();
             json_set_str(sp, "after_date", after);
-            json_set(b, "source_policy", sp);
+            json_set(adv, "source_policy", sp);
+            json_set(b, "advanced_settings", adv);
         }
     } else {
-        url = "https://search.parallel.ai/mcp";
+        url = "https://mcp.parallel.ai/mcp";
         http_headers_add(&h, "Accept", "application/json, text/event-stream");
         char *mq = after ? xasprintf("%s after:%s", q, after) : xstrdup(q);
         json_t *args = json_obj();
@@ -974,19 +974,42 @@ static void exa_wait_slot(void) {
     pthread_mutex_unlock(&mu);
 }
 
-int ws_search_exa(const char *q, int limit, const char *recency, sresults_t *out, char **err) {
+/* `text.slice(0, n)` in UTF-16 units (owned) */
+static char *slice_utf16(const char *s, size_t n) {
+    size_t len = strlen(s), i = 0, units = 0;
+    while (i < len) {
+        uint32_t cp;
+        int k = utf8_decode(s + i, len - i, &cp);
+        size_t u = cp >= 0x10000 ? 2 : 1;
+        if (units + u > n) break;
+        units += u;
+        i += (size_t)k;
+    }
+    return xstrndup(s, i);
+}
+
+#define EXA_SNIPPET_CHARS 500
+#define EXA_ANSWER_SUMMARIES 3
+
+/* Exa API (omp providers/exa.ts): `exa.searchMode` lite sends type "lite" with highlights capped per result; full sends
+ * "auto" with per-result summaries (billed per page) and synthesizes an answer from up to 3 of them */
+int ws_search_exa(const char *q, int limit, bool full, sresults_t *out, char **answer, char **err) {
     const char *key = env_get("EXA_API_KEY");
     if (!key) return -2;
-    UNUSED(recency);
     exa_wait_slot();
-    json_t *b = json_obj();
+    json_t *b = json_obj(), *contents = json_obj();
     json_set_str(b, "query", q);
     json_set_int(b, "numResults", limit);
-    json_t *contents = json_obj();
-    json_set_bool(contents, "text", false);
-    json_t *hl = json_obj();
-    json_set_int(hl, "numSentences", 3);
-    json_set(contents, "highlights", hl);
+    json_set_str(b, "type", full ? "auto" : "lite");
+    if (full) {
+        json_t *sum = json_obj();
+        json_set_str(sum, "query", q);
+        json_set(contents, "summary", sum);
+    } else {
+        json_t *hl = json_obj();
+        json_set_int(hl, "maxCharacters", EXA_SNIPPET_CHARS);
+        json_set(contents, "highlights", hl);
+    }
     json_set(b, "contents", contents);
     char *body = json_dump(b, 0);
     json_free(b);
@@ -1003,17 +1026,36 @@ int ws_search_exa(const char *q, int limit, const char *recency, sresults_t *out
     }
     json_t *j = json_parse_str(r.body);
     json_t *arr = json_get_arr(j, "results"), *it;
+    sb_t ans = SB_INIT;
+    int parts = 0;
     json_arr_foreach(arr, i, it) {
-        json_t *hls = json_get_arr(it, "highlights");
+        const char *url = json_get_str(it, "url");
+        if (!url || !*url) continue;
         sb_t s = SB_INIT;
         json_t *x;
-        json_arr_foreach(hls, k, x) {
-            if (s.len) sb_putc(&s, ' ');
+        json_arr_foreach(json_get_arr(it, "highlights"), k, x) {
+            if (k) sb_putc(&s, ' ');
             sb_append(&s, json_sv(x));
         }
-        sres_add(out, json_get_str(it, "title"), json_get_str(it, "url"), sb_cstr(&s));
+        const char *summary = json_get_str(it, "summary"), *text = json_get_str(it, "text");
+        const char *snip = s.len ? sb_cstr(&s) : summary && *summary ? summary : text ? text : "";
+        char *cut = slice_utf16(snip, EXA_SNIPPET_CHARS);
+        const char *title = json_get_str(it, "title");
+        sres_add(out, title ? title : url, url, cut);
+        free(cut);
         sb_free(&s);
+        /* synthesizeAnswer: `**title**: summary` of the first results that carry a summary */
+        char *st = summary ? str_trim(summary) : NULL;
+        if (st && *st && parts < EXA_ANSWER_SUMMARIES) {
+            char *tt = title ? str_trim(title) : NULL;
+            sb_appendf(&ans, "%s**%s**: %s", parts ? "\n\n" : "", tt && *tt ? tt : url, st);
+            parts++;
+            free(tt);
+        }
+        free(st);
     }
+    *answer = parts ? sb_detach(&ans) : NULL;
+    sb_free(&ans);
     json_free(j);
     http_resp_free(&r);
     return 0;

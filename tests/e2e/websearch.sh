@@ -8,9 +8,9 @@ for _ in $(seq 50); do (exec 3<>/dev/tcp/127.0.0.1/$WSPORT) 2>/dev/null && break
 WSM=http://127.0.0.1:$WSPORT
 mkdir -p "$T/wsagent" "$T/wswork"
 WSENV=(env -u ANTHROPIC_API_KEY -u ANTHROPIC_OAUTH_TOKEN -u OPENAI_API_KEY -u GEMINI_API_KEY -u XAI_API_KEY -u ZAI_API_KEY
-       -u PERPLEXITY_API_KEY -u KIMI_API_KEY -u KIMI_CODE_GLOBAL_API_KEY -u COPILOT_GITHUB_TOKEN -u GH_TOKEN -u GITHUB_TOKEN -u KEENABLE_API_KEY -u SOFYA_API_KEY -u EXA_API_KEY -u BRAVE_API_KEY -u TAVILY_API_KEY
+       -u PERPLEXITY_API_KEY -u KIMI_API_KEY -u KIMI_CODE_GLOBAL_API_KEY -u COPILOT_GITHUB_TOKEN -u GH_TOKEN -u GITHUB_TOKEN -u KEENABLE_API_KEY -u SOFYA_API_KEY -u EXA_API_KEY -u PARALLEL_API_KEY -u BRAVE_API_KEY -u TAVILY_API_KEY
        HOME="$T" OMC_CODING_AGENT_DIR="$T/wsagent" NO_COLOR=1 SEARXNG_ENDPOINT="$WSM/searx"
-       OMC_PROVIDER_URL_REWRITE="https://api.anthropic.com=$WSM/anthropic,https://api.openai.com=$WSM/openai,https://chatgpt.com=$WSM/chatgpt,https://generativelanguage.googleapis.com=$WSM/google,https://api.x.ai=$WSM/xai,https://api.perplexity.ai=$WSM/pplx,https://api.kimi.com=$WSM/kimi,https://api.kimi.ai=$WSM/kimiglobal,https://api.githubcopilot.com=$WSM/copilot,https://api.keenable.ai=$WSM/keenable,https://sofya.co=$WSM/sofya,https://api.z.ai=$WSM/zai,https://search.parallel.ai=$WSM/parallel,https://html.duckduckgo.com=$WSM/ddg,https://registry.npmjs.org=$WSM/npm")
+       OMC_PROVIDER_URL_REWRITE="https://api.anthropic.com=$WSM/anthropic,https://api.openai.com=$WSM/openai,https://chatgpt.com=$WSM/chatgpt,https://generativelanguage.googleapis.com=$WSM/google,https://api.x.ai=$WSM/xai,https://api.perplexity.ai=$WSM/pplx,https://api.kimi.com=$WSM/kimi,https://api.kimi.ai=$WSM/kimiglobal,https://api.githubcopilot.com=$WSM/copilot,https://api.keenable.ai=$WSM/keenable,https://sofya.co=$WSM/sofya,https://api.z.ai=$WSM/zai,https://mcp.parallel.ai=$WSM/parallel,https://api.parallel.ai=$WSM/parallel,https://api.exa.ai=$WSM/exa,https://html.duckduckgo.com=$WSM/ddg,https://registry.npmjs.org=$WSM/npm")
 ws_search() { # selector query [env...] -> rendered output of `omc search`
     local sel=$1 q=$2; shift 2
     (cd "$T/wswork" && timeout 30 "${WSENV[@]}" "$@" "$B" search ${sel:+--model "$sel"} "$q" 2>&1 | sed 's/\x1b\[[0-9;]*m//g')
@@ -38,6 +38,27 @@ out=$(ws_search openai/gpt-5.2 "openai query" OPENAI_API_KEY=sk-fake)
 req=$(ws_last)
 [[ "$out" == *"Responses answer about openai query"* && "$req" == *'"tool_choice": {"type": "web_search"}'* && "$req" == *'"include": ["web_search_call.action.sources"]'* ]] \
     && echo "   ok  web search: openai responses" || { echo "   FAIL web search openai: $out / $req"; fail=1; }
+# providers.openaiExternalWebAccess: false searches only OpenAI's cached index (omp 83e0669c99)
+printf 'providers:\n  openaiExternalWebAccess: false\n' > "$T/wsagent/config.yml"
+ws_search openai/gpt-5.2 "openai index" OPENAI_API_KEY=sk-fake >/dev/null
+rm -f "$T/wsagent/config.yml"
+[[ "$(ws_last)" == *'"tools": [{"type": "web_search", "external_web_access": false}]'* ]] \
+    && echo "   ok  web search: openai index only" || { echo "   FAIL web search openai index only: $(ws_last)"; fail=1; }
+# Exa: lite search with highlights by default; exa.searchMode: full sends summaries and synthesizes an answer (omp
+# 60c5657e3f, abfde91eb0)
+out=$(ws_search web/exa "exa query" EXA_API_KEY=exa-fake)
+[[ "$out" == *"exa highlight 1"* && "$out" != *"summary of"* && "$(ws_last)" == $'/exa/search\n{"query": "exa query", "numResults": 10, "type": "lite", "contents": {"highlights": {"maxCharacters": 500}}}' ]] \
+    && echo "   ok  web search: exa lite" || { echo "   FAIL web search exa lite: $out / $(ws_last)"; fail=1; }
+printf 'exa:\n  searchMode: full\n' > "$T/wsagent/config.yml"
+out=$(ws_search web/exa "exa full" EXA_API_KEY=exa-fake)
+rm -f "$T/wsagent/config.yml"
+[[ "$out" == *"Exa Source 1: summary of Exa Source 1"*"Exa Source 3: summary of Exa Source 3"* && "$out" != *"Exa Source 4: summary"* && "$(ws_last)" == *'"type": "auto", "contents": {"summary": {"query": "exa full"}}'* ]] \
+    && echo "   ok  web search: exa full" || { echo "   FAIL web search exa full: $out / $(ws_last)"; fail=1; }
+# Parallel's GA Search API: /v1/search, no beta header, one excerpt budget across results (omp 715caa0be7, 84c7a40c7a)
+out=$(ws_search web/parallel "par query" PARALLEL_API_KEY=par-fake)
+par_req=$(tail -1 "$T/websearch.jsonl" | python3 -c "import json,sys; r=json.load(sys.stdin); print(r['path'], json.dumps(r['body'], sort_keys=True), r['headers'].get('parallel-beta'))")
+[[ "$out" == *"Parallel Source"* && "$par_req" == '/parallel/v1/search {"max_chars_total": 100000, "mode": "fast", "objective": "par query", "search_queries": ["par query"]} None' ]] \
+    && echo "   ok  web search: parallel GA" || { echo "   FAIL web search parallel GA: $out / $par_req"; fail=1; }
 out=$(ws_search google/gemini-2.5-pro "gemini query" GEMINI_API_KEY=g-fake)
 [[ "$out" == *"Gemini answer about gemini query"* && "$(ws_last)" == *':streamGenerateContent?alt=sse'*'"googleSearch": {}'* ]] \
     && echo "   ok  web search: gemini grounding" || { echo "   FAIL web search gemini: $out"; fail=1; }
