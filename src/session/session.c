@@ -558,6 +558,34 @@ const char *session_append_before_leaf(session_t *s, json_t *entry) {
     return json_get_str(e, "id");
 }
 
+/* appendSamplingChange: a child of the leaf that records the leaf as its activeLeafId, so the leaf stays put */
+const char *session_append_sampling_change(session_t *s, json_t *sampling) {
+    json_t *entry = json_obj();
+    json_set_str(entry, "type", "sampling_change");
+    json_set(entry, "sampling", sampling);
+    session_lock(s);
+    char *id = new_entry_id(s);
+    json_t *e = build_entry(entry, id, s->leaf_id ? json_str(s->leaf_id) : NULL);
+    json_set(e, "activeLeafId", s->leaf_id ? json_str(s->leaf_id) : json_null());
+    json_push(s->entries, e);
+    hmap_put(&s->by_id, id, e);
+    free(id);
+    persist_entry(s, e);
+    session_unlock(s);
+    return json_get_str(e, "id");
+}
+
+json_t *session_sampling_overrides(const session_t *s) {
+    json_t *r = NULL;
+    session_lock(s);
+    for (size_t i = json_len(s->entries); i-- > 0 && !r;) {
+        const json_t *e = json_at(s->entries, i);
+        if (str_eq(json_get_str(e, "type"), "sampling_change")) r = json_is_obj(json_get(e, "sampling")) ? json_clone(json_get(e, "sampling")) : json_obj();
+    }
+    session_unlock(s);
+    return r;
+}
+
 static bool usage_window_boundary(const json_t *e) {
     const char *t = json_get_str(e, "type");
     return str_eq(t, "message") || str_eq(t, "custom_message") || str_eq(t, "branch_summary") || str_eq(t, "compaction") ||

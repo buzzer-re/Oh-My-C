@@ -277,6 +277,9 @@ static char *session_info_text(ui_t *u) {
     sb_append(s, "\n");
     head(s, "Modes");
     kv(s, "Fast tier:", modelctl_fast_tier_label(a));
+    char *slow = modelctl_slow_mode_label(a);
+    kv(s, "Slow mode:", slow);
+    free(slow);
     sb_append(s, "\n");
     head(s, "Provider");
     const ai_model_t *mdl = a->model;
@@ -419,7 +422,19 @@ static void session_delete(ui_t *u) {
                     session_delete_confirmed, u);
 }
 
-/* ---------- /session pin (handleSessionPinCommand; omc stores one credential per provider) ---------- */
+/* ---------- /session pin|unpin (sessionPinReply / sessionUnpinReply; omc stores one credential per provider) ---------- */
+
+/* the provider's display name (getOAuthProviders().name ?? id), owned */
+static char *pin_provider_name(const char *provider) {
+    char *pname = NULL;
+    json_t *d;
+    json_arr_foreach(auth_oauth_providers(), i, d) if (!pname && str_eq(json_get_str(d, "id"), provider)) pname = auth_login_name(d);
+    return pname ? pname : xstrdup(provider);
+}
+
+static char *pin_key(app_t *a) {
+    return xasprintf("%s\n%s", a->model->provider, a->session ? session_id(a->session) : "");
+}
 
 static void session_pin(ui_t *u, const char *arg) {
     app_t *a = u->app;
@@ -432,10 +447,7 @@ static void session_pin(ui_t *u, const char *arg) {
         return;
     }
     const char *provider = a->model->provider;
-    char *pname = NULL;
-    json_t *d;
-    json_arr_foreach(auth_oauth_providers(), i, d) if (!pname && str_eq(json_get_str(d, "id"), provider)) pname = auth_login_name(d);
-    if (!pname) pname = xstrdup(provider);
+    char *pname = pin_provider_name(provider);
     json_t *list = auth_list();
     const json_t *stored = stored_credential(provider, list);
     if (!stored || !str_eq(json_get_str(stored, "type"), "oauth")) {
@@ -461,11 +473,46 @@ static void session_pin(ui_t *u, const char *arg) {
         free(ll);
         char *raw = str_trim(arg);
         m = hit ? xasprintf("Pinned %s to this session for %s.", label, pname) : xasprintf("No %s account matches \"%s\".", pname, raw);
+        if (hit) {
+            free(u->oauth_pin);
+            u->oauth_pin = pin_key(a);
+        }
         free(raw);
     }
     add_notice(u, "info", m);
     free(m), free(sel), free(label), free(pname);
     json_free(list);
+}
+
+static void session_unpin(ui_t *u) {
+    app_t *a = u->app;
+    if (u->worker_running) {
+        add_notice(u, "info", "Cannot unpin an account while the session is streaming.");
+        return;
+    }
+    if (!a->model) {
+        add_notice(u, "info", "Select a model before unpinning a provider account.");
+        return;
+    }
+    char *pname = pin_provider_name(a->model->provider);
+    char *key = pin_key(a);
+    char *m;
+    if (!u->oauth_pin || !str_eq(u->oauth_pin, key)) {
+        m = xasprintf("No %s account is pinned to this session.", pname);
+    } else {
+        free(u->oauth_pin);
+        u->oauth_pin = NULL;
+        /* the pinned account is the active one: omc's single stored credential */
+        json_t *list = auth_list();
+        const json_t *stored = stored_credential(a->model->provider, list);
+        const char *email = stored && str_eq(json_get_str(stored, "type"), "oauth") ? json_get_str(stored, "email") : NULL;
+        m = stored && str_eq(json_get_str(stored, "type"), "oauth")
+                ? xasprintf("Unpinned %s; %s account selection is automatic again.", email && *email ? email : "OAuth credential #1", pname)
+                : xasprintf("Unpinned the %s account; selection is automatic again.", pname);
+        json_free(list);
+    }
+    add_notice(u, "info", m);
+    free(m), free(key), free(pname);
 }
 
 static void split_verb(const char *arg, char **verb, char **rest) {
@@ -481,8 +528,9 @@ void ui_session_command(ui_t *u, const char *arg) {
     split_verb(arg, &verb, &rest);
     if (!strcmp(verb, "delete") && !*rest) session_delete(u);
     else if (!strcmp(verb, "pin")) session_pin(u, rest);
+    else if (!strcmp(verb, "unpin") && !*rest) session_unpin(u);
     else if (!*verb || (!strcmp(verb, "info") && !*rest)) session_info(u);
-    else add_notice(u, "info", "Usage: /session [info|delete|pin [account]]");
+    else add_notice(u, "info", "Usage: /session [info|delete|pin [account]|unpin]");
     free(verb), free(rest);
 }
 

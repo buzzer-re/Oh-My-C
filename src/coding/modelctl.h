@@ -47,9 +47,10 @@ int64_t app_anthropic_wrap_up_key(app_t *a); /* wrap-up window to steer the mode
 /* /fast (ultrafast false) or /ultrafast: toggle, `on` or `off` (and `/fast ultra`) */
 char *modelctl_speed_command(app_t *a, bool ultrafast, const char *arg);
 const char *modelctl_fast_tier_label(app_t *a); /* /session info "Fast tier": Ultrafast, Fast (priority), off */
+char *modelctl_slow_mode_label(app_t *a);       /* /session info "Slow mode": off, flex tier, the Anthropic window (owned) */
+/* /slow: toggle, `on` or `off` */
 char *modelctl_slow_command(app_t *a, const char *arg);
 char *modelctl_extended_context_command(const char *args);
-char *modelctl_slow_description(app_t *a);
 char *modelctl_extended_context_description(void);
 
 /* RPC set_fast_mode / set_slow_mode / set_cache_warming: *handled false for other commands; on failure *err

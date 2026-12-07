@@ -144,7 +144,7 @@
  {
   "name": "loop",
   "icon": "loop",
-  "description": "Toggle loop mode. While enabled, the next prompt you send re-submits after every yield. Bound it with a count/duration, or gate it with `--until '<cmd>'` / `--while '<cmd>'` — the command's exit status decides whether the next iteration runs. {key:escape} suspends the ongoing loop; /loop again to disable.",
+  "description": "Toggle loop mode. While enabled, the next prompt you send re-submits after every yield. Bound it with a count/duration, or gate it with `--until '<cmd>'` / `--while '<cmd>'` — the command's exit status decides whether the next iteration runs. {key:escape} suspends the ongoing loop. While a loop runs, typed messages steer it once; /loop <prompt> replaces its prompt and a bare /loop disables it.",
   "inlineHint": "[count|duration] [--while|--until '<cmd>'] [prompt]",
   "allowArgs": true,
   "handleTui": true
@@ -165,13 +165,15 @@
   "icon": "model",
   "description": "Switch model for this session",
   "acpDescription": "Show current model selection",
+  "inlineHint": "[model]",
+  "allowArgs": true,
   "handle": true,
   "handleTui": true
  },
  {
   "name": "switch",
   "icon": "swap",
-  "description": "Switch model for this session (same as {key:alt+p}); accepts fuzzy ids, provider/id, @role, :level",
+  "description": "Switch model for this session (same as {key:alt+p}); accepts fuzzy ids, provider/id, @role, :level, :speed",
   "acpDescription": "Switch model for this session only",
   "inlineHint": "[model]",
   "acpInputHint": "[model]",
@@ -199,23 +201,7 @@
   "name": "slow",
   "icon": "fast",
   "description": "Toggle slow mode: flex tier on OpenAI/Google; on Anthropic, continue at low priority after the Claude session limit",
-  "acpDescription": "Toggle slow mode",
-  "acpInputHint": "[on|off|status]",
   "allowArgs": true,
-  "subcommands": [
-   {
-    "name": "on",
-    "description": "Flex tier, or Anthropic low priority at the session limit (auto)"
-   },
-   {
-    "name": "off",
-    "description": "Standard service; stop Anthropic low priority"
-   },
-   {
-    "name": "status",
-    "description": "Show slow mode status"
-   }
-  ],
   "handle": true,
   "handleTui": true
  },
@@ -334,6 +320,32 @@
   ],
   "handle": true,
   "handleTui": true
+ },
+ {
+  "name": "sampling",
+  "icon": "gauge",
+  "description": "Show or set sampling overrides for this session (provider support varies)",
+  "inlineHint": "[parameter] [value|default]",
+  "allowArgs": true,
+  "subcommandOptional": true,
+  "subcommands": [
+   {
+    "name": "temperature",
+    "description": "a finite non-negative number",
+    "usage": "[value|default]"
+   },
+   {
+    "name": "top_p",
+    "description": "a number from 0 to 1",
+    "usage": "[value|default]"
+   },
+   {
+    "name": "top_k",
+    "description": "a non-negative integer",
+    "usage": "[value|default]"
+   }
+  ],
+  "handle": true
  },
  {
   "name": "effort",
@@ -530,6 +542,28 @@
   "handleTui": true
  },
  {
+  "name": "secrets",
+  "icon": "lock",
+  "description": "Manage saved and session secrets (list, add, rm)",
+  "allowArgs": true,
+  "subcommandOptional": true,
+  "subcommands": [
+   {
+    "name": "list",
+    "description": "List saved and session-only secrets"
+   },
+   {
+    "name": "add",
+    "description": "Save a secret using hidden input"
+   },
+   {
+    "name": "rm",
+    "description": "Remove a saved secret"
+   }
+  ],
+  "handleTui": true
+ },
+ {
   "name": "schedule",
   "icon": "history",
   "description": "Send a prompt later: after a duration, at a time, or when the rate limit resets",
@@ -616,7 +650,7 @@
   "icon": "session",
   "description": "Session management commands",
   "acpDescription": "Show or configure the current session",
-  "acpInputHint": "[info|delete|pin [account]]",
+  "acpInputHint": "[info|delete|pin [account]|unpin]",
   "allowArgs": true,
   "subcommands": [
    {
@@ -631,6 +665,10 @@
     "name": "pin",
     "description": "Pin a stored OAuth account to the current provider for this session",
     "usage": "[account]"
+   },
+   {
+    "name": "unpin",
+    "description": "Unpin the current provider's account so it is selected automatically again"
    }
   ],
   "handle": true,
@@ -1182,6 +1220,9 @@
  },
  {
   "name": "move",
+  "aliases": [
+   "cd"
+  ],
   "icon": "folderMove",
   "description": "Move the current session to a different directory",
   "acpDescription": "Move the current session to a different directory",

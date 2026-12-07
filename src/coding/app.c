@@ -600,6 +600,32 @@ static int64_t timeout_seconds_ms(double v) {
     return MAX((int64_t)1, (int64_t)(v * 1000));
 }
 
+/* session.agent[key] for a sampling parameter ("temperature", "topP", "topK"): the session's /sampling override,
+ * else the setting (negative: provider default); NAN for the provider default */
+double app_sampling_value(app_t *a, const char *key) {
+    json_t *ov = a->session ? session_sampling_overrides(a->session) : NULL;
+    bool set = json_is_num(json_get(ov, key));
+    double r = set ? json_get_num(ov, key, 0) : settings_num(key, -1);
+    json_free(ov);
+    return set || r >= 0 ? r : NAN;
+}
+
+/* setSamplingOverride: set (finite `value`) or clear (NAN) one sampling override for this session only */
+void app_set_sampling_override(app_t *a, const char *key, double value) {
+    if (!a->session) return;
+    json_t *ov = session_sampling_overrides(a->session);
+    if (!ov) ov = json_obj();
+    bool cur = json_is_num(json_get(ov, key));
+    if (isnan(value) ? !cur : (cur && json_get_num(ov, key, 0) == value)) {
+        json_free(ov);
+        return;
+    }
+    if (isnan(value)) json_del(ov, key);
+    else json_set_num(ov, key, value);
+    session_append_sampling_change(a->session, ov);
+    session_ensure_on_disk(a->session);
+}
+
 /* per-request options shared by the main loop and side requests (prepareSimpleStreamOptions) */
 static void fill_request_opts(app_t *a, ai_stream_opts_t *o) {
     /* omp resolveCacheRetention: explicit setting, else PI_CACHE_RETENTION (long|short|none), else "short" */
@@ -620,10 +646,11 @@ static void fill_request_opts(app_t *a, ai_stream_opts_t *o) {
     budgets = json_obj();
     for (size_t i = 0; i < ARRAY_LEN(TB); i++) json_set_int(budgets, TB[i].key, settings_int(TB[i].path, TB[i].def));
     o->thinking_budgets = budgets;
-    /* cfgSampling: a negative sampling setting means the provider default */
-    double temp = settings_num("temperature", -1), top_p = settings_num("topP", -1);
-    if (temp >= 0) o->temperature = temp;
-    if (top_p >= 0) o->top_p = top_p;
+    /* #applySamplingOverrides: the session's /sampling override, else cfgSampling (negative = provider default);
+     * topK has no request field here: the wire's top_k rule reads app_sampling_value(a, "topK") */
+    double temp = app_sampling_value(a, "temperature"), top_p = app_sampling_value(a, "topP");
+    if (!isnan(temp)) o->temperature = temp;
+    if (!isnan(top_p)) o->top_p = top_p;
     o->text_verbosity = settings_str("textVerbosity", "low");
     app_tier_request_opts(a, o);
     o->slow_hooks = &a->slow_hooks;

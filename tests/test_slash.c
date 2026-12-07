@@ -50,7 +50,14 @@ static void test_registry(void) {
     CHECK(str_eq(slash_lookup("resume")->inline_hint, "[session id]"));
     slash_parsed_t p;
     CHECK(!slash_match("/new now", &p));     /* no allowArgs: goes to the model */
-    CHECK(!slash_match("/model gpt", &p));   /* omp's /model takes no arguments */
+    CHECK(slash_match("/model gpt", &p) == slash_lookup("model")); /* omp 19.4.2: /model [model] */
+    CHECK(str_eq(p.args, "gpt"));
+    slash_parsed_free(&p);
+    CHECK(slash_match("/cd ../other", &p) == slash_lookup("move")); /* /cd aliases /move */
+    slash_parsed_free(&p);
+    CHECK(slash_lookup("slow")->nsubs == 0); /* /slow toggles bare; status moved to /session info */
+    const slash_cmd_t *ses = slash_lookup("session");
+    CHECK(ses->nsubs == 4 && str_eq(ses->subs[3].name, "unpin") && str_eq(ses->acp_input_hint, "[info|delete|pin [account]|unpin]"));
     CHECK(slash_match("/models", &p) == slash_lookup("model"));
     slash_parsed_free(&p);
     CHECK(slash_match("/handoff focus on tests", &p) == slash_lookup("handoff"));

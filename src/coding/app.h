@@ -579,6 +579,10 @@ void app_reload_context(app_t *a);
  * cwd, then rebuild the system prompt; call while no turn runs */
 void app_refresh_skills_and_commands(app_t *a);
 void app_fill_request_opts(app_t *a, ai_stream_opts_t *o);
+/* /sampling: a parameter's effective value ("temperature", "topP", "topK": the session override, else the setting;
+ * NAN = provider default), and setSamplingOverride (NAN clears it; journaled as a sampling_change entry) */
+double app_sampling_value(app_t *a, const char *key);
+void app_set_sampling_override(app_t *a, const char *key, double value);
 /* omitsDemotedReasoning(model): this session turned replayed foreign reasoning off after a refusal and `m`'s classifier
  * refuses reasoning replayed as text; sets o->omit_demoted_reasoning (a caller's own true is kept) */
 bool app_omits_demoted_reasoning(app_t *a, const struct ai_model *m);

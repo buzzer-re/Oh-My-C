@@ -66,6 +66,11 @@ const char *session_append_usage(session_t *s, json_t *entry, const char *owner_
 /* append `entry` (owned) just before the leaf while the session is still in memory (the leaf is the newest entry and
  * nothing is on disk yet): the leaf is reparented under it, so it reads as written first; else an ordinary append */
 const char *session_append_before_leaf(session_t *s, json_t *entry);
+/* appendSamplingChange: journal the session's sampling overrides `{temperature?, topP?, topK?}` (owned) as a
+ * `sampling_change` child of the leaf that keeps the leaf where it is (activeLeafId) */
+const char *session_append_sampling_change(session_t *s, json_t *sampling);
+/* getSamplingOverrides: the newest sampling_change snapshot on any branch (owned clone), NULL when none */
+json_t *session_sampling_overrides(const session_t *s);
 /* forEachActiveModelUsage: the `usage` of every model_usage entry on the active branch since the latest compaction's
  * kept window (or the latest /clear), oldest first (owned array of clones) */
 json_t *session_active_usages(session_t *s);

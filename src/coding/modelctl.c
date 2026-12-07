@@ -475,24 +475,27 @@ const char *modelctl_fast_tier_label(app_t *a) {
     return app_ultrafast_mode_enabled(a) ? "Ultrafast" : app_fast_mode_enabled(a) ? "Fast (priority)" : "off";
 }
 
+/* helpers/session-modes.ts describeSlowMode: the "Slow mode" row of /session info (owned) */
+char *modelctl_slow_mode_label(app_t *a) {
+    if (!app_slow_mode_enabled(a)) return xstrdup("off");
+    if (!a->model || !str_eq(a->model->provider, "anthropic")) return xstrdup("flex tier");
+    char *label = app_anthropic_slow_label(a);
+    return label ? label : xstrdup("low priority at the Claude session limit");
+}
+
 #define SLOW_UNSUPPORTED                                                                                               \
     "The current model has no slow mode: /slow uses the flex tier on OpenAI/Google models and low priority on "        \
     "Anthropic subscriptions."
 
+/* runSlowCommand: `/slow [on|off]`, bare toggles (toggleTarget); `arg` is lowercased */
 char *modelctl_slow_command(app_t *a, const char *arg) {
-    if (*arg && !str_eq(arg, "toggle") && !str_eq(arg, "on") && !str_eq(arg, "off") && !str_eq(arg, "status")) return NULL;
+    bool enable;
+    if (!*arg) enable = !app_slow_mode_enabled(a);
+    else if (str_eq(arg, "on")) enable = true;
+    else if (str_eq(arg, "off")) enable = false;
+    else return NULL;
     bool anthropic = a->model && str_eq(a->model->provider, "anthropic");
-    if (str_eq(arg, "status")) {
-        char *label = anthropic ? app_anthropic_slow_label(a) : NULL;
-        char *r;
-        if (!app_slow_mode_enabled(a)) r = label ? xasprintf("Slow mode is off (%s).", label) : xstrdup("Slow mode is off.");
-        else if (!anthropic) r = xstrdup("Slow mode is on (flex tier).");
-        else r = label ? xasprintf("Slow mode is on (%s).", label) : xstrdup("Slow mode is on (low priority at the Claude session limit).");
-        free(label);
-        return r;
-    }
-    bool enabled = str_eq(arg, "on") || (!str_eq(arg, "off") && !app_slow_mode_enabled(a));
-    if (!app_set_slow_mode(a, enabled)) return xstrdup(SLOW_UNSUPPORTED);
+    if (!app_set_slow_mode(a, enable)) return xstrdup(SLOW_UNSUPPORTED);
     if (!app_slow_mode_enabled(a))
         return xstrdup(anthropic ? "Slow mode off: at your Claude usage limit, requests may get a short wrap-up allowance, then "
                                    "wait for the limit to reset."
@@ -512,8 +515,6 @@ char *modelctl_slow_command(app_t *a, const char *arg) {
     return xstrdup("Slow mode on: when your Claude subscription hits its session limit and Anthropic offers low priority, "
                    "requests switch to it after any wrap-up allowance.");
 }
-
-char *modelctl_slow_description(app_t *a) { return xstrdup(app_slow_mode_enabled(a) ? "Slow mode: on" : "Slow mode: off"); }
 
 /* ---------- extended context ---------- */
 

@@ -88,6 +88,8 @@ void slash_result_free(slash_result_t *res);
 /* resolveSessionModelSelector (/switch, /prewalk): fuzzy ids, provider/id, @role, `:level`; the explicit level
  * selector in *level (owned or NULL) */
 const ai_model_t *slash_resolve_session_model(const char *selector, char **level);
+/* resolveModelSwitch: /model <selector> and /switch <selector> (the session selector; see slashcmd.c) */
+const ai_model_t *slash_resolve_model_switch(const char *selector, char **level);
 /* whether running builtin `name` now starts an agent turn (/retry after a failed turn): RPC's agentInvoked */
 bool slash_invokes_agent(app_t *a, const char *name);
 

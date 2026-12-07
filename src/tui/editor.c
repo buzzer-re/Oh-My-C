@@ -1082,28 +1082,50 @@ static int mention_index(const mention_snap_t *s, const char *value) {
     return -1;
 }
 
-/* query the engine for the token before the caret: false when there is none (or it is a slash-command argument).
- * `keep` refreshes the open palette in place (same prefix: the highlighted row and its override stay). */
+/* asModelArgument: present a `^` model snapshot as the completion of a slash command's model argument */
+static void mention_as_model_argument(mention_snap_t *s, const char *argument) {
+    free(s->view.prefix);
+    s->view.prefix = xstrdup(argument);
+    s->view.nscopes = 0;
+    s->view.scope = MCAT_NONE;
+    s->bare = true;
+}
+
+/* query the engine for the token before the caret: false when there is none (or it is a slash-command argument
+ * other than a model selector, which is queried as a `^` mention). `keep` refreshes the open palette in place
+ * (same prefix: the highlighted row and its override stay). */
 static bool mention_try(tui_editor_t *ed, bool keep) {
     if (!ed->mentions) return false;
     char *before = xstrndup(cur_line(ed), ed->cc);
     bool first = lines_above_blank(ed);
-    mention_query_t *pq = mention_engine_parse(ed->mentions, before, MCAT_NONE);
-    bool token = pq != NULL;
-    mention_query_free(pq);
-    if (!token || (ed->mention_slash_args && ed->mention_slash_args(ed->mention_ud, before, first))) {
+    char *model_arg = ed->mention_model_arg ? ed->mention_model_arg(ed->mention_ud, before, first) : NULL;
+    if (model_arg) { /* modelArgumentMention: `opus` -> `^opus` */
         free(before);
-        return false;
+        before = model_arg[0] == '^' ? xstrdup(model_arg) : xasprintf("^%s", model_arg);
+    } else {
+        mention_query_t *pq = mention_engine_parse(ed->mentions, before, MCAT_NONE);
+        bool token = pq != NULL;
+        mention_query_free(pq);
+        if (!token || (ed->mention_slash_args && ed->mention_slash_args(ed->mention_ud, before, first))) {
+            free(before);
+            return false;
+        }
     }
-    long at = tui_ac_at_prefix_start(before);
+    long at = model_arg ? -1 : tui_ac_at_prefix_start(before);
     bool pinned = at >= 0 && at == ed->mfiles_at;
     if (!pinned) ed->mfiles_at = -1;
     mention_snap_t sync, fin;
     if (!mention_engine_query(ed->mentions, before, pinned ? MCAT_FILES : MCAT_NONE, &sync, &fin)) {
         free(before);
+        free(model_arg);
         return false;
     }
     free(before);
+    if (model_arg) {
+        mention_as_model_argument(&sync, model_arg);
+        mention_as_model_argument(&fin, model_arg);
+        free(model_arg);
+    }
     char *value = NULL, *effort = NULL;
     bool chosen = false;
     if (keep && ed->msnap && !strcmp(ed->msnap->view.prefix, fin.view.prefix)) {
@@ -1188,8 +1210,9 @@ static void mention_accept(tui_editor_t *ed) {
     if (!s || ed->msel < 0 || (size_t)ed->msel >= s->items.n) return;
     mention_item_t *it = mention_item_ref(s->items.v[ed->msel]);
     char *text = mention_completion_text(it, ed->meffort);
+    if (s->bare && text[0] == '^') memmove(text, text + 1, strlen(text)); /* the bare selector, not a `^` token */
     char *before = xstrndup(cur_line(ed), ed->cc);
-    mention_query_t *live = mention_engine_parse(ed->mentions, before, MCAT_NONE);
+    mention_query_t *live = s->bare ? NULL : mention_engine_parse(ed->mentions, before, MCAT_NONE);
     size_t pl = strlen(live ? live->prefix : s->view.prefix);
     mention_query_free(live);
     free(before);
@@ -1266,6 +1289,10 @@ void tui_editor_set_mentions(tui_editor_t *ed, struct mention_engine *engine,
     ed->mention_slash_args = in_slash_args;
     ed->mention_ud = ud;
     ed->mfiles_at = -1;
+}
+
+void tui_editor_set_mention_model_arg(tui_editor_t *ed, char *(*model_arg)(void *ud, const char *line_before, bool first_line)) {
+    ed->mention_model_arg = model_arg;
 }
 
 void tui_editor_mention_refresh(tui_editor_t *ed) {

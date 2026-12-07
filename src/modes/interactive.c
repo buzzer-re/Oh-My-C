@@ -1128,6 +1128,24 @@ static bool slash_args_cb(void *ud, const char *line_before, bool first_line) {
     return tui_ac_default_in_slash_args(ud, line_before, first_line);
 }
 
+/* prompt-actions.ts modelArgumentOf: the argument of a `modelArgument` command (/model, /switch) at the caret on the
+ * prompt's first line, unless it holds whitespace or is an `@` role alias (those keep the command's own completions) */
+static char *model_arg_cb(void *ud, const char *line_before, bool first_line) {
+    if (!first_line) return NULL;
+    while (isspace((unsigned char)*line_before)) line_before++;
+    if (*line_before != '/') return NULL;
+    const char *sp = strchr(line_before, ' ');
+    if (!sp) return NULL;
+    char *name = xstrndup(line_before + 1, (size_t)(sp - line_before - 1));
+    const slash_cmd_t *c = slash_lookup(name);
+    free(name);
+    if (!c || (!str_eq(c->name, "model") && !str_eq(c->name, "switch"))) return NULL;
+    const char *arg = sp + 1;
+    for (const char *p = arg; *p; p++)
+        if (isspace((unsigned char)*p)) return NULL;
+    return *arg == '@' ? NULL : xstrdup(arg);
+}
+
 bool ix_side_file_command(ui_t *u, const char *text) {
     char *name, *args;
     if (!commands_parse_invocation(text, &name, &args)) return false;
@@ -3127,13 +3145,14 @@ static bool handle_command_inner(ui_t *u, const char *line) {
     } else if (!strcmp(cmd, "login") || !strcmp(cmd, "logout")) {
         /* `/login <value>`: the pasted code of a waiting MCP OAuth flow */
         if (strcmp(cmd, "login") || !*arg || !ui_mcp_manual_input(u, arg)) ui_overlay_login(u, !strcmp(cmd, "logout"));
-    } else if (!strcmp(cmd, "model")) {
-        ui_overlay_model(u);
-    } else if (!strcmp(cmd, "switch")) { /* builtin-modes.ts switch handleTui */
-        if (!*arg) ui_overlay_model_picker(u);
-        else {
+    } else if (!strcmp(cmd, "model") || !strcmp(cmd, "switch")) {
+        /* builtin-modes.ts model / switch handleTui: a selector switches session-only (switchModelTui) */
+        if (!*arg) {
+            if (!strcmp(cmd, "model")) ui_overlay_model(u);
+            else ui_overlay_model_picker(u);
+        } else {
             char *lv = NULL;
-            const ai_model_t *m = slash_resolve_session_model(arg, &lv);
+            const ai_model_t *m = slash_resolve_model_switch(arg, &lv);
             if (!m) {
                 char *e = xasprintf("Unknown model: %s", arg);
                 add_notice(u, "error", e);
@@ -3173,7 +3192,7 @@ static bool handle_command_inner(ui_t *u, const char *line) {
                                          : modelctl_extended_context_command(arg);
         const char *use = !strcmp(cmd, "fast")        ? SPEED_USAGE("fast")
                           : !strcmp(cmd, "ultrafast") ? SPEED_USAGE("ultrafast")
-                          : !strcmp(cmd, "slow")      ? "Usage: /slow [on|off|status]"
+                          : !strcmp(cmd, "slow")      ? SPEED_USAGE("slow")
                                                       : "Usage: /extended-context [on|off|status]";
         add_notice(u, "info", m ? m : use);
         free(m);
@@ -4411,6 +4430,7 @@ int run_interactive_mode(app_t *a, const char *initial) {
     tui_editor_set_token_hook(u.editor, skill_chip_hook, &u);
     mention_engine_t *mentions = ui_mentions_new(&u);
     tui_editor_set_mentions(u.editor, mentions, slash_args_cb, ac);
+    tui_editor_set_mention_model_arg(u.editor, model_arg_cb);
     mention_engine_warm(mentions);
     ui_keywords_attach(&u);
     ui_queue_shorthand_attach(&u);
