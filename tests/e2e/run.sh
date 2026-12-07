@@ -771,6 +771,15 @@ check "find one file, long line"  'Tool said: find cannot judge the whole explic
 check "find one file, too big"  'Tool said: find cannot judge the whole explicit file: exceeds the 320.0KB read limit'  bash -c "yes 'int parse_token(void);' | head -c 400000 > fnd3.c; '$B' --model mock/mock-1 -p 'call:find:{\"query\":\"x\",\"grep_keywords\":[\"x\"],\"path\":\"fnd3.c\"}' </dev/null; rm -f fnd3.c"
 check "find empty"     '`query` must be a non-empty description'  "$B" --model mock/mock-1 -p 'call:find:{"query":"  ","grep_keywords":[]}'
 rm -f "$T/agent/config.yml"
+# toolInterceptor (omp 82e74d45c8): a pattern rule blocks at once, a question rule asks the judge (the mock answers
+# YES when the state says yes), a rule whose suggestedTool is not active never fires; the default rules cover eval
+printf 'toolInterceptor:\n  enabled: true\n  rules:\n    - tools: bash\n      pattern: "rm -rf"\n      message: Use trash instead.\n      suggestedTool: bash\n    - tools: [ba*]\n      question: Does this command delete files?\n      message: Asked the judge.\n' > "$T/agent/config.yml"
+check "interceptor pattern"  $'Tool said: Tool "bash" is blocked by tool policy.\nReason: Use trash instead. (Suggested tool: `bash`)'  "$B" --model mock/mock-1 -p 'call:bash:{"command":"echo rm -rf x"}'
+check "interceptor judge"  $'Tool said: Tool "bash" is blocked by tool policy.\nReason: Asked the judge.'  "$B" --model mock/mock-1 -p 'call:bash:{"command":"echo yes"}'
+check "interceptor pass"  'Tool said: fine'  "$B" --model mock/mock-1 -p 'call:bash:{"command":"echo fine"}'
+printf 'toolInterceptor:\n  enabled: true\n' > "$T/agent/config.yml"
+check "interceptor default"  $'Tool said: Tool "eval" is blocked by tool policy.\nReason: Do not use `eval` to run standalone shell commands; use the `bash` tool directly.'  "$B" --model mock/mock-1 -p 'call:eval:{"language":"py","code":"print(sh(\"echo yes\"))"}'
+rm -f "$T/agent/config.yml"
 check "ast_edit stage" "(proposed) 1 replacement" "$B" --model mock/mock-1 -p 'call:ast_edit:{"ops":[{"pat":"console.log($$$X)","out":"log($$$X)"}],"paths":["s.ts"]}'
 # debug tool (DAP) against a scripted mock adapter
 printf 'debug:\n  adapters:\n    mockdap:\n      command: python3\n      args: ["-I", "%s"]\n      fileTypes: [".mock"]\n' "$ROOT/tests/e2e/mock_dap.py" > "$T/agent/config.yml"

@@ -5,6 +5,7 @@
 #include "settings.h"
 #include "ai/ai.h"
 
+#include "core/embed.h"
 #include "core/fs.h"
 
 #include <pthread.h>
@@ -194,8 +195,37 @@ static json_t *env_layer(void) {
 
 /* ---------- layered array merges and path-scoped rule lists (omp settings.ts #deepMerge, resolvePathScopedArray) ---------- */
 
-/* array settings declaring `merge: "prepend"` and `pathScoped: {valuesKey: "patterns", itemType: "object"}` */
-static bool prepend_setting(const char *path) { return str_eq(path, "bash.patterns") || str_eq(path, "bashInterceptor.patterns"); }
+/* array settings declaring `merge: "prepend"` and `pathScoped: {valuesKey, itemType: "object"}` */
+static const struct {
+    const char *path, *values_key;
+} SCOPED_LISTS[] = {
+    {"bash.patterns", "patterns"}, {"bashInterceptor.patterns", "patterns"}, {"toolInterceptor.rules", "rules"}};
+
+bool settings_prepend_list(const char *path) {
+    for (size_t i = 0; i < ARRAY_LEN(SCOPED_LISTS); i++)
+        if (str_eq(path, SCOPED_LISTS[i].path)) return true;
+    return false;
+}
+#define prepend_setting settings_prepend_list
+
+/* DEFAULT_TOOL_INTERCEPTOR_RULES: one rule per entry of prompts/judge/tool-interceptor.json (owned) */
+json_t *settings_tool_interceptor_default_rules(void) {
+    json_t *out = json_arr();
+    const char *raw = embed_get("prompts/coding-agent/prompts/judge/tool-interceptor.json", NULL);
+    json_t *file = raw ? json_parse_str(raw) : NULL;
+    for (size_t i = 0; json_is_obj(file) && i < file->u.obj.n; i++) {
+        const json_t *spec = file->u.obj.vals[i];
+        json_t *r = json_obj();
+        if (json_get(spec, "tools")) json_set(r, "tools", json_clone(json_get(spec, "tools")));
+        if (json_get(spec, "suggestedTool")) json_set(r, "suggestedTool", json_clone(json_get(spec, "suggestedTool")));
+        if (json_get(spec, "pattern")) json_set(r, "pattern", json_clone(json_get(spec, "pattern")));
+        if (json_get(spec, "instructions")) json_set(r, "question", json_clone(json_get(spec, "instructions")));
+        if (json_get(spec, "message")) json_set(r, "message", json_clone(json_get(spec, "message")));
+        json_push(out, r);
+    }
+    json_free(file);
+    return out;
+}
 
 typedef enum { MERGE_REPLACE, MERGE_COMBINE, MERGE_LAYER } merge_mode_t;
 
@@ -208,12 +238,20 @@ static void path_scope_prefixes(const json_t *entry, strvec_t *out) {
     }
 }
 
-/* scopedListDefault: a non-empty list of only scoped entries keeps the setting's default (omc registers no
- * default rules for these lists, so it is the empty list either way); any unscoped entry replaces it */
+/* scopedListDefault: a non-empty list of only scoped entries keeps the setting's default (the built-in interceptor
+ * rules; the bash lists have none); any unscoped entry replaces it */
 static json_t *scoped_list_default(const char *path, const json_t *list) {
-    (void)path;
-    (void)list;
-    return json_arr();
+    if (!str_eq(path, "toolInterceptor.rules") || !json_len(list)) return json_arr();
+    const json_t *e;
+    json_arr_foreach(list, i, e) {
+        if (!json_is_obj(e)) continue;
+        strvec_t pre = {0};
+        path_scope_prefixes(e, &pre);
+        bool unscoped = pre.n == 0;
+        strvec_free(&pre);
+        if (unscoped) return json_arr();
+    }
+    return settings_tool_interceptor_default_rules();
 }
 
 /* #deepMerge: `src` over `dst` in place. `mode` decides how a prepend array combines with the lower value: replace
@@ -242,6 +280,7 @@ static void layer_merge(json_t *dst, const json_t *src, const char *prefix, merg
             } else if (mode == MERGE_LAYER && json_is_null(dv)) {
                 const json_t *def = defaults ? json_path((json_t *)defaults, sp) : NULL;
                 if (json_is_arr(def)) base = json_clone(def);
+                else if (defaults && str_eq(sp, "toolInterceptor.rules")) base = settings_tool_interceptor_default_rules();
             }
             json_t *out = json_clone(sv), *x;
             json_arr_foreach(base, j, x) json_push(out, json_clone(x));
@@ -265,8 +304,9 @@ static bool path_matches_prefix(const char *cwd, const char *prefix, const char 
 }
 
 /* resolvePathScopedObjects: unscoped entries pass through; a scoped entry whose prefix covers `cwd` contributes its
- * other fields as an inline rule, then its nested `values` / `items` / `patterns` entries resolved the same way */
-static void resolve_scoped_objects(const json_t *entries, const char *cwd, const char *proc_cwd, json_t *out, int depth) {
+ * other fields as an inline rule, then its nested `values` / `items` / <values_key> entries resolved the same way */
+static void resolve_scoped_objects(const json_t *entries, const char *values_key, const char *cwd, const char *proc_cwd,
+                                   json_t *out, int depth) {
     if (depth > 32) return;
     json_t *e;
     json_arr_foreach(entries, i, e) {
@@ -282,7 +322,7 @@ static void resolve_scoped_objects(const json_t *entries, const char *cwd, const
         for (size_t k = 0; k < pre.n && !in; k++) in = path_matches_prefix(cwd, pre.v[k], proc_cwd);
         strvec_free(&pre);
         if (!in) continue;
-        static const char *const drop[] = {"path", "paths", "pathPrefix", "pathPrefixes", "values", "items", "patterns"};
+        const char *const drop[] = {"path", "paths", "pathPrefix", "pathPrefixes", "values", "items", values_key};
         json_t *inl = json_obj();
         for (size_t k = 0; k < e->u.obj.n; k++) {
             bool skip = false;
@@ -291,25 +331,25 @@ static void resolve_scoped_objects(const json_t *entries, const char *cwd, const
         }
         if (json_len(inl) > 0) json_push(out, inl);
         else json_free(inl);
-        static const char *const nested[] = {"values", "items", "patterns"};
+        const char *const nested[] = {"values", "items", values_key};
         for (size_t d = 0; d < ARRAY_LEN(nested); d++)
-            if (json_is_arr(json_get(e, nested[d]))) resolve_scoped_objects(json_get(e, nested[d]), cwd, proc_cwd, out, depth + 1);
+            if (json_is_arr(json_get(e, nested[d])))
+                resolve_scoped_objects(json_get(e, nested[d]), values_key, cwd, proc_cwd, out, depth + 1);
     }
 }
 
 /* the merged view's path-scoped rule lists resolved for `cwd` (configuredValue) */
 static void resolve_path_scoped(json_t *view, const char *cwd) {
-    static const char *const keys[] = {"bash.patterns", "bashInterceptor.patterns"};
     char *proc_cwd = get_cwd();
-    for (size_t i = 0; i < ARRAY_LEN(keys); i++) {
-        json_t *v = json_path(view, keys[i]);
+    for (size_t i = 0; i < ARRAY_LEN(SCOPED_LISTS); i++) {
+        json_t *v = json_path(view, SCOPED_LISTS[i].path);
         if (!json_is_arr(v)) continue;
         json_t *out = json_arr();
-        resolve_scoped_objects(v, cwd ? cwd : proc_cwd, proc_cwd, out, 0);
-        json_t *d = scoped_list_default(keys[i], v), *x;
+        resolve_scoped_objects(v, SCOPED_LISTS[i].values_key, cwd ? cwd : proc_cwd, proc_cwd, out, 0);
+        json_t *d = scoped_list_default(SCOPED_LISTS[i].path, v), *x;
         json_arr_foreach(d, j, x) json_push(out, json_clone(x));
         json_free(d);
-        set_path(view, keys[i], out);
+        set_path(view, SCOPED_LISTS[i].path, out);
     }
     free(proc_cwd);
 }

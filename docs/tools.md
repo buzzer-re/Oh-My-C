@@ -225,6 +225,19 @@ the client with `session/request_permission` (`Allow once` / `Always allow` / `R
 locations); "always" answers persist per session and cache key; a client approval also satisfies the
 inner gate. Rejections read `Tool call rejected by user (<t>)` (or `(preference)`).
 
+**Tool interceptor** (`tools/interceptor.c`, omp `tools/tool-interceptor.ts`; `toolInterceptor.enabled`, default
+off): after the deny check and before any prompt, `toolInterceptor.rules` (default: one rule per entry of
+`prompts/judge/tool-interceptor.json`, which steers `eval` away from wrapping read/write/shell/glob work) can block
+a call. A rule targets `tools` (names or `*` globs; the policy key counts too), optionally only `whenPolicy:
+prompt|allow` and only while its `suggestedTool` is active. A `pattern` alone (a JS regex with `flags`) blocks on a
+match against eval's code, bash's command, or the primary string arguments and the arguments as JSON; a `question`
+asks the judge role in one batched request (a `pattern` then only prefilters) and blocks at `threshold` (0.7). The
+first blocking rule in order wins; question rules fail open (no judge, an error, or `judgment.attemptTimeoutMs`).
+A block reads `Tool "<t>" is blocked by tool policy.\nReason: <message>` (` (Suggested tool: \`<t>\`)` when the
+message does not name it). The list is path-scoped (`path`/`paths`/`pathPrefix`/`pathPrefixes` with nested
+`rules`) and higher layers prepend; a list of only scoped entries keeps the defaults. Under ACP it runs before the
+client is asked. Not ported: the `validateRaw` errors for malformed rules (they never fire).
+
 Not ported: `bash.allowCompoundCommands` (per-segment `&&` chains), provider safety checks (computer use), extension `tool_approval_*` events,
 the Cursor bridge's own approval path, RPC `extension_ui_request` prompts (RPC has no UI: prompts fail
 like print mode; WP-15).

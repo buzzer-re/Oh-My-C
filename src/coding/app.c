@@ -23,6 +23,7 @@
 #include "coding/xdnotice.h"
 #include "coding/imagegen.h"
 #include "tools/approval.h"
+#include "tools/interceptor.h"
 #include "tools/artifacts.h"
 #include "tools/jobs.h"
 #include "tools/notify.h"
@@ -2053,6 +2054,33 @@ static void approval_record_resolved(app_t *a, const char *call_id, const char *
     session_append_custom(a->session, "tool_approval_resolved", d);
 }
 
+/* toolInterceptor: true with *reason (owned) when a rule blocks the call (a deny from tool policy) or the run's abort
+ * ended the judge request */
+static bool app_intercept(app_t *a, agent_t *ag, const char *name, const json_t *args, const approval_resolved_t *r,
+                          const char *policy, char **reason) {
+    strvec_t aliases = {0}, avail = {0};
+    if (r->policy_key && *r->policy_key) strvec_push(&aliases, r->policy_key);
+    pthread_mutex_lock(&ag->mu);
+    for (size_t i = 0; i < ag->tools.n; i++) strvec_push(&avail, ag->tools.v[i]->name);
+    pthread_mutex_unlock(&ag->mu);
+    tool_interceptor_call_t ic = {.tool = name, .aliases = &aliases, .policy = policy, .args = args, .available = &avail,
+                                  .cancel = &ag->cancel};
+    bool aborted = false;
+    char *why = tool_interceptor_check(a->env, &ic, &aborted);
+    strvec_free(&aliases);
+    strvec_free(&avail);
+    if (aborted) {
+        *reason = xstrdup("Tool execution was aborted");
+        return true;
+    }
+    if (!why) return false;
+    approval_resolved_t deny = {.policy = APOL_DENY, .tier = r->tier, .override = true, .source = ASRC_TOOL,
+                                .reason = *why ? why : NULL, .policy_key = r->policy_key};
+    *reason = approval_deny_error(&deny, name);
+    free(why);
+    return true;
+}
+
 /* the extension wrapper's approval gate (extensibility/extensions/wrapper.ts execute): resolve against the
  * validated input, deny, or prompt through the UI (requestApproval) and remember what the answer covers */
 static tool_gate_t hook_approve_tool(void *ud, agent_t *ag, const json_t *call, const json_t *args, char **reason) {
@@ -2060,8 +2088,6 @@ static tool_gate_t hook_approve_tool(void *ud, agent_t *ag, const json_t *call, 
     const char *name = json_get_str(call, "name");
     if (!name) return TOOL_ALLOW;
     bool client_approved = false;
-    if (a->permission_gate && a->permission_gate(a->permission_gate_ud, a, call, args, &client_approved, reason) == TOOL_BLOCK)
-        return TOOL_BLOCK;
     const char *sid = a->session ? session_id(a->session) : NULL;
     approval_ctx_t ctx;
     approval_ctx_from_settings(&ctx, a->opts.auto_approve, sid, a->cwd);
@@ -2071,19 +2097,38 @@ static tool_gate_t hook_approve_tool(void *ud, agent_t *ag, const json_t *call, 
     tool_gate_t gate = TOOL_ALLOW;
     char *scope_subject = NULL, *scope_key = NULL;
     strvec_t targets = {0};
+    bool intercept = settings_bool("toolInterceptor.enabled", false);
+    /* an ACP client is asked only after the interceptor let the call through (session-tools.ts) */
+    if (intercept && a->permission_gate) {
+        intercept = false;
+        if (app_intercept(a, ag, name, args, &r, "prompt", reason)) {
+            gate = TOOL_BLOCK;
+            goto done;
+        }
+    }
+    if (a->permission_gate && a->permission_gate(a->permission_gate_ud, a, call, args, &client_approved, reason) == TOOL_BLOCK) {
+        gate = TOOL_BLOCK;
+        goto done;
+    }
     if (r.policy == APOL_DENY) {
         *reason = approval_deny_error(&r, name);
         gate = TOOL_BLOCK;
         goto done;
     }
-    if (r.policy != APOL_PROMPT || client_approved) goto done;
+    bool asks = r.policy == APOL_PROMPT && !client_approved;
     /* only a prompt always-ask-cached itself raised can be remembered by target; otherwise a prompt the mode
      * raised can be approved for the rest of the session */
-    bool grantable = ctx.use_grants && r.source == ASRC_MODE;
+    bool grantable = asks && ctx.use_grants && r.source == ASRC_MODE;
     if (grantable) approval_cache_targets(&c, &targets);
     bool cache_targets = grantable && targets.n > 0;
-    bool scoped = !cache_targets && approval_session_scope(&r, name, &scope_subject, &scope_key);
-    if (scoped && approval_session_has(sid, scope_key)) goto done;
+    bool scoped = asks && !cache_targets && approval_session_scope(&r, name, &scope_subject, &scope_key);
+    bool session_approved = scoped && approval_session_has(sid, scope_key);
+    /* toolInterceptor (wrapper.ts): after the deny check, before any prompt; its whenPolicy sees whether one opens */
+    if (intercept && !client_approved && app_intercept(a, ag, name, args, &r, asks && !session_approved ? "prompt" : "allow", reason)) {
+        gate = TOOL_BLOCK;
+        goto done;
+    }
+    if (!asks || session_approved) goto done;
     /* tool-approval-records.ts: the wait is on disk before the prompt opens (the session file is created when no
      * assistant message wrote it yet), so a process reading the file sees a session blocked on the user */
     const char *call_id = json_get_str(call, "id") ? json_get_str(call, "id") : "";
