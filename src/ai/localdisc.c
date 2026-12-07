@@ -321,9 +321,9 @@ static void probe_ollama(probe_t *p) {
     bool answered = false;
     json_t *tags = fetch_json_d(url, NULL, p->api_key, probe_timeout(p->base, 250), &answered, &p->detail);
     free(url);
-    if (!tags) {
-        if (!answered) p->error = xstrdup("unreachable");
-        else p->error = xstrdup("bad response");
+    if (!tags || !json_is_arr(json_get(tags, "models"))) { /* requireLocalRoster: a models array */
+        p->error = xstrdup(!answered ? "unreachable" : "bad response");
+        json_free(tags);
         return;
     }
     p->models = json_arr();
@@ -395,8 +395,10 @@ static bool probe_llamacpp_at(probe_t *p, const char *base) {
     json_t *props = list ? fetch_json(purl, NULL, p->api_key, probe_timeout(base, 150), NULL) : NULL;
     free(url);
     free(purl);
-    if (!list) {
+    if (!list || !json_is_arr(json_get(list, "data"))) { /* requireLocalRoster: a data array */
         if (answered && !p->error) p->error = xstrdup("bad response");
+        json_free(list);
+        json_free(props);
         return answered;
     }
     int64_t srv_ctx = pos_int(json_get(json_get_obj(props, "default_generation_settings"), "n_ctx"));
@@ -435,14 +437,33 @@ static bool probe_llamacpp_at(probe_t *p, const char *base) {
         json_push(p->models, new_model(id, id, p->api, p->provider, v1, -1, image, ctx, max_tokens));
     }
     free(v1);
+    /* requireLocalRoster: rows that name no model are not a roster (omp 82f9e778ed) */
+    bool no_ids = json_len(json_get_arr(list, "data")) > 0 && json_len(p->models) == 0;
     json_free(list);
     json_free(props);
+    if (no_ids) {
+        json_free(p->models);
+        p->models = NULL;
+        if (!p->error) p->error = xstrdup("bad response");
+    }
     return true;
 }
 
+/* both default ports are candidates (another app can own the first): the fallback is tried whenever the primary
+ * yields no roster, and when neither does a real failure beats a connect error (omp 82f9e778ed) */
 static void probe_llamacpp(probe_t *p) {
-    if (probe_llamacpp_at(p, p->base) || p->models) return;
-    if (p->fallback) probe_llamacpp_at(p, p->fallback);
+    bool answered = probe_llamacpp_at(p, p->base);
+    if (!p->models && p->fallback) {
+        char *err = p->error, *detail = p->detail;
+        p->error = p->detail = NULL;
+        bool fb_answered = probe_llamacpp_at(p, p->fallback);
+        if (p->models || (!answered && fb_answered)) {
+            free(err), free(detail);
+        } else {
+            free(p->error), free(p->detail);
+            p->error = err, p->detail = detail;
+        }
+    }
     if (!p->models && !p->error) p->error = xstrdup("unreachable");
 }
 
@@ -453,8 +474,9 @@ static void probe_lmstudio(probe_t *p) {
     bool answered = false;
     json_t *list = fetch_json_d(url, NULL, p->api_key, probe_timeout(p->base, 250), &answered, &p->detail);
     free(url);
-    if (!list) {
+    if (!list || !json_is_arr(json_get(list, "data"))) { /* requireLocalRoster: a data array */
         p->error = xstrdup(answered ? "bad response" : "unreachable");
+        json_free(list);
         return;
     }
     char *native = str_ends(p->base, "/v1") ? xstrndup(p->base, strlen(p->base) - 3) : xstrdup(p->base);
