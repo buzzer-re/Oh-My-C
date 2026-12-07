@@ -814,6 +814,8 @@ static void worker_done(void *ud) {
     if (u->async_hold && !u->async_wait && !u->worker_running && !u->goal_cont) {
         ui_chrome_turn(u, false);
         u->async_hold = false;
+    } else if (!u->worker_running && !u->async_hold && !u->compact_pending) {
+        ui_chrome_turn(u, false); /* a run can settle before its agent_end lands, or without one (omp b7aefb42b2) */
     }
     ui_sync_retry_hint(u); /* #finishAgentEnd: a turn that died on a tool call offers F5 */
     bool retried = u->retry_announced;
