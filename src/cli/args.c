@@ -622,6 +622,12 @@ strvec_t launch_restart_argv(const char *resume_source) {
     static const char *const ONE_SHOT[] = {"--resume", "-r", "--restore", "--session", "--continue", "-c", "--fork",
                                            "--from-claude", "--from-codex", "--goal", "--session-id", NULL};
     strvec_t kept = {0};
+    /* buildResumeArgv: `--restore <file>` goes directly after the base command, kept launch flags following, so a
+     * trust rule can match `<base> --restore <path>` (omp cde6b85bda); it lets a turn the teardown cut off go on */
+    if (resume_source) {
+        strvec_push(&kept, "--restore");
+        strvec_push(&kept, resume_source);
+    }
     for (int i = 1; i < g_proc_argc; i++) {
         const char *arg = g_proc_argv[i];
         if (!strcmp(arg, "--")) break; /* the rest is literal prompt text */
@@ -636,10 +642,6 @@ strvec_t launch_restart_argv(const char *resume_source) {
         }
         strvec_push(&kept, arg);
         if (consumes) strvec_push(&kept, g_proc_argv[++i]);
-    }
-    if (resume_source) { /* --restore: a turn the teardown cut off goes on in the relaunched process */
-        strvec_push(&kept, "--restore");
-        strvec_push(&kept, resume_source);
     }
     return kept;
 }
