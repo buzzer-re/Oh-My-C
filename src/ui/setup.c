@@ -13,6 +13,7 @@
 #include "config/settings.h"
 #include "core/fs.h"
 #include "tui/fuzzy.h"
+#include "tui/motion.h"
 
 #include <math.h>
 #include <ctype.h>
@@ -61,6 +62,9 @@ struct wizard {
     void (*done)(void *ud);
     void *done_ud;
     bool no_mark; /* runProviderSetupWizard: markComplete false (setupVersion untouched) */
+    /* splash, dissolve and outro play (tui.motion full); reduced or no motion opens on the first scene and ends right
+     * after the last (omp 1984760ff6, #18066) */
+    bool animate;
 };
 
 static wizard_t *g_wizard;
@@ -138,7 +142,7 @@ static void large_logo(strvec_t *rows) {
 
 static char *skip_hint(void) {
     char *k = ui_key_hint("enter");
-    char *r = xasprintf("press %s to skip", k);
+    char *r = *k ? xasprintf("press %s to skip", k) : xstrdup("to skip"); /* a blanked Enter (omp 6e040cec4f) */
     free(k);
     return r;
 }
@@ -457,6 +461,10 @@ static void sync_timer(wizard_t *w) {
 static void begin_outro(wizard_t *w) {
     if (w->phase == PH_DONE) return;
     unmount_scene(w);
+    if (!w->animate) {
+        complete(w);
+        return;
+    }
     w->phase = PH_OUTRO;
     w->phase_start = mono_ms();
     sync_timer(w);
@@ -537,8 +545,6 @@ static void invalidate_ui(wizard_t *w) {
 /* scene: sign in (scenes/sign-in.ts, v18.14.2: provider panel, then a login dialog)        */
 /* ======================================================================================= */
 
-#define DIALOG_HEAD_ROWS 3
-
 typedef struct {
     scene_t s;
     ui_oauth_sel_t *sel;
@@ -565,16 +571,7 @@ static void signin_render(scene_t *s, int width, int max_lines, strvec_t *out) {
         si->login = NULL;
     }
     if (si->login) {
-        strvec_t lines = {0};
-        ui_login_render(si->login, width, &lines);
-        if ((int)lines.n <= max_lines) {
-            for (size_t i = 0; i < lines.n; i++) strvec_push(out, lines.v[i]);
-        } else {
-            int head = max_lines >= DIALOG_HEAD_ROWS * 2 ? DIALOG_HEAD_ROWS : 0;
-            for (int i = 0; i < head; i++) strvec_push(out, lines.v[i]);
-            for (size_t i = lines.n - (size_t)(max_lines - head); i < lines.n; i++) strvec_push(out, lines.v[i]);
-        }
-        strvec_free(&lines);
+        ui_login_render(si->login, width, max_lines, out); /* the dialog fits itself to the budget */
         return;
     }
     strvec_t intro = {0}, status = {0};
@@ -1409,12 +1406,18 @@ static void setup_start(ui_t *u, bool providers_only, void (*done)(void *ud), vo
     for (size_t i = 0; i < ARRAY_LEN(SCENES); i++)
         if (providers_only ? str_eq(SCENES[i].id, "providers") : SCENES[i].min_version > stored)
             w->scenes[w->nscenes++] = &SCENES[i];
+    w->animate = tui_motion_effects_enabled();
     w->phase = w->nscenes ? PH_SPLASH : PH_OUTRO;
     w->phase_start = mono_ms();
     g_wizard = w;
     tui_alt_screen(u->tui, true);
     tui_overlay_opts_t o = {TUI_ANCHOR_TOP, 0, 0, 0, 0};
     tui_overlay_show(u->tui, &w->base, &o);
+    if (!w->animate) {
+        if (w->nscenes) mount_scene(w, PH_SCENE); /* without the splash the keys go to the first scene at once */
+        else complete(w);
+        return;
+    }
     sync_timer(w);
 }
 

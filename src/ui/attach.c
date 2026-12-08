@@ -834,10 +834,25 @@ static void card_rows(sb_t rows[6], int x, const char *sgr, const char *title, c
     }
 }
 
+/* computeEditorMaxHeight + #syncEditorMaxHeight: the prompt's [6, 18] row band on roomy terminals, shrunk on small ones
+ * to leave 4 rows of chrome, never below a bordered editor's 3 rows; the attachment band's rows come out of the budget
+ * first (omp de9e13bc8c), and the composer's two border rows out of the result */
+static void sync_editor_max_height(ui_t *u, int band_rows) {
+    int rows = tui_term(u->tui)->rows;
+    if (rows <= 0) rows = 24;
+    int budget = MAX(0, rows - MAX(0, band_rows));
+    int comfortable = MAX(6, MIN(18, budget - 12));
+    int lines = MAX(3, MIN(comfortable, budget - 4));
+    u->editor->max_height = MAX(1, lines - 2);
+}
+
 static void band_render(tui_component_t *c, int width, strvec_t *out) {
     ui_t *u = c->user;
     tui_editor_t *ed = u->editor;
-    if (!pending_count(u) && !ed->texts.n) return;
+    if (!pending_count(u) && !ed->texts.n) {
+        sync_editor_max_height(u, 0);
+        return;
+    }
     char *text = tui_editor_get_text(ed);
     sb_t rows[6] = {SB_INIT, SB_INIT, SB_INIT, SB_INIT, SB_INIT, SB_INIT};
     int x = 0, cards = 0;
@@ -902,6 +917,7 @@ static void band_render(tui_component_t *c, int width, strvec_t *out) {
         free(sgr), free(caption);
     }
     free(text);
+    sync_editor_max_height(u, cards ? 6 : 0); /* CHIP_BAND_ROWS: the band renders before the editor */
     for (int r = 0; r < 6; r++) {
         if (cards) strvec_push(out, sb_cstr(&rows[r]));
         sb_free(&rows[r]);

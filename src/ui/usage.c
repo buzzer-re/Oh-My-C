@@ -1520,7 +1520,8 @@ static void dash_close(dash_t *d) {
     g_dash = NULL;
     tui_overlay_hide(u->tui, &d->base);
     tui_alt_screen(u->tui, false);
-    tui_set_focus(u->tui, &u->editor->base);
+    /* a prompt that asked for the keys while the page was open has them now */
+    if (!tui_focus(u->tui) || tui_focus(u->tui) == &u->editor->base) ui_focus_editor_area(u);
     tui_component_destroy(&d->base);
     tui_request_render(u->tui);
 }
@@ -1710,6 +1711,7 @@ static void show_dashboard(ui_t *u, json_t *reports) {
     tui_alt_screen(u->tui, true);
     tui_overlay_opts_t o = {TUI_ANCHOR_TOP, 0, 0, 0, 0};
     tui_overlay_show(u->tui, &d->base, &o);
+    tui_overlay_block_under(u->tui, &d->base); /* blockUnderlyingFocus (omp 61384081d3) */
     tui_set_focus(u->tui, &d->base);
 }
 

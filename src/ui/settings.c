@@ -1485,16 +1485,33 @@ static bool sub_key(settings_view_t *v, const tui_key_t *k) {
 
 /* ---------- selector render / input ---------- */
 
+/* the non-blank labels joined by `sep` (a key a theme blanks draws nothing and keeps no separator) */
+static char *join_keys(const char *sep, const char *a, const char *b) {
+    if (!*a) return xstrdup(b);
+    if (!*b) return xstrdup(a);
+    return xasprintf("%s%s%s", a, sep, b);
+}
+
 static char *footer_hint(settings_view_t *v) {
-    /* prefs.ts footerHint: keycaps in the active symbol preset (keyCapsFor, omp eae2c335be) */
+    /* prefs.ts footerHint: keycaps in the active symbol preset (keyCapsFor, omp eae2c335be); blank keys drop out with
+     * their separator, and a phrase whose keys are all blank drops out whole (omp 7c5092fd18, 9d9f4c46c9) */
     char *conf = ui_editor_key("tui.select.confirm"), *canc = ui_editor_key("tui.select.cancel");
     char *tab = ui_key_hint("tab"), *l = ui_key_hint("left"), *r = ui_key_hint("right");
-    char *sw = xasprintf("%s/%s to switch tabs", l, r), *out;
+    char *lr = join_keys("/", l, r);
+    char *sw = xasprintf("%s to switch tabs", lr), *out;
+    free(lr);
     if (v->searching) out = xasprintf("%s to change \xc2\xb7 %s to jump tabs \xc2\xb7 %s to exit search", conf, tab, canc);
     else if (v->tab >= NTABS) out = xasprintf("%s to switch tabs \xc2\xb7 %s to close", tab, canc);
     else if (v->list.section_focus) {
         char *u = ui_editor_key("tui.select.up"), *d = ui_editor_key("tui.select.down");
-        out = xasprintf("%s/%s to jump sections \xc2\xb7 %s/%s to settings \xc2\xb7 %s \xc2\xb7 %s to close", u, d, tab, conf, sw, canc);
+        char *jump = join_keys("/", u, d), *set = join_keys("/", tab, conf);
+        sb_t b = SB_INIT;
+        if (*jump) sb_appendf(&b, "%s to jump sections \xc2\xb7 ", jump);
+        if (*set) sb_appendf(&b, "%s to settings \xc2\xb7 ", set);
+        sb_appendf(&b, "%s \xc2\xb7 %s to close", sw, canc);
+        out = sb_detach(&b);
+        free(jump);
+        free(set);
         free(u);
         free(d);
     } else {
@@ -1502,8 +1519,9 @@ static char *footer_hint(settings_view_t *v) {
         bool jump = list_sections(&v->list, s) >= 2;
         free(s);
         char *nav = jump ? xasprintf("%s to jump sections \xc2\xb7 %s", tab, sw) : xasprintf("%s to switch tabs", tab);
-        char *sp = ui_key_hint("space");
-        out = xasprintf("%s/%s to change \xc2\xb7 %s \xc2\xb7 Type to search \xc2\xb7 %s to close", conf, sp, nav, canc);
+        char *sp = ui_key_hint("space"), *change = join_keys("/", conf, sp);
+        out = xasprintf("%s to change \xc2\xb7 %s \xc2\xb7 Type to search \xc2\xb7 %s to close", change, nav, canc);
+        free(change);
         free(sp);
         free(nav);
     }
@@ -1618,7 +1636,8 @@ static void settings_close(settings_view_t *v) {
     ui_t *u = v->u;
     tui_overlay_hide(u->tui, &v->base);
     tui_alt_screen(u->tui, false);
-    tui_set_focus(u->tui, &u->editor->base);
+    /* a prompt that asked for the keys while the page was open has them now */
+    if (!tui_focus(u->tui) || tui_focus(u->tui) == &u->editor->base) ui_focus_editor_area(u);
     ui_chrome_setup(u);
     tui_component_destroy(&v->base);
 }
@@ -1759,8 +1778,10 @@ static const tui_component_vt SETTINGS_VT = {"settings-selector", settings_rende
 static void apply_change(settings_view_t *v, const char *path) {
     ui_t *u = v->u;
     if (!strcmp(path, "theme.dark") || !strcmp(path, "theme.light") || !strcmp(path, "symbolPreset") ||
-        !strcmp(path, "colorBlindMode") || !strcmp(path, "statusLine.contextIcon"))
+        !strcmp(path, "colorBlindMode") || !strcmp(path, "statusLine.contextIcon")) {
         ui_apply_appearance();
+        ui_warn_theme_load(u);
+    }
     if (!strcmp(path, "defaultThinkingLevel")) {
         app_set_thinking_level(u->app, get_str(path, "high"));
     }
@@ -1814,6 +1835,7 @@ void ui_overlay_settings(ui_t *u) {
     tui_alt_screen(u->tui, true);
     tui_overlay_opts_t o = {TUI_ANCHOR_TOP, 0, 0, 0, 0};
     tui_overlay_show(u->tui, &v->base, &o);
+    tui_overlay_block_under(u->tui, &v->base); /* blockUnderlyingFocus (omp 61384081d3) */
     tui_set_focus(u->tui, &v->base);
 }
 

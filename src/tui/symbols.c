@@ -22,6 +22,8 @@ static const char *g_context_icon;
  * surfaces keep the bare glyphs. */
 static bool g_vs16_wide, g_bare_fits = true; /* until the interactive mode resolves its terminal: bare glyphs */
 static json_t *g_formed;          /* key -> emoji form of the active preset's glyph (built on demand) */
+/* a theme's symbols.overrides (ThemeSymbols): keys of the preset table drawn as written, "" included; NULL: none */
+static json_t *g_overrides;
 static VEC(json_t *) g_retired;   /* superseded caches: a caller may still hold one of their strings */
 static pthread_mutex_t g_form_mu = PTHREAD_MUTEX_INITIALIZER;
 
@@ -129,6 +131,13 @@ static char *emoji_form(const char *key, const char *glyph) {
 
 const char *tui_sym(const char *key) {
     pthread_once(&g_once, load);
+    if (g_overrides) {
+        /* a theme's override is drawn as written (a blank one draws nothing); `status.done` aliases `status.success`
+         * unless a theme overrides it */
+        const char *o = json_get_str(g_overrides, key);
+        if (!o && str_eq(key, "status.done") && json_get_str(g_active, key)) o = json_get_str(g_overrides, "status.success");
+        if (o) return o;
+    }
     if (g_context_icon && str_eq(g_preset, "nerd") && str_eq(key, "icon.context")) return g_context_icon;
     const char *v = json_get_str(g_active, key);
     if (!v) return "";
@@ -149,6 +158,27 @@ const char *tui_sym_in(const char *preset, const char *key) {
     pthread_once(&g_once, load);
     const char *v = json_get_str(json_get(json_get(g_table, "presets"), preset ? preset : ""), key);
     return v ? v : "";
+}
+
+bool tui_sym_known(const char *key) {
+    pthread_once(&g_once, load);
+    return json_get_str(g_active, key) != NULL;
+}
+
+void tui_sym_set_overrides(const json_t *overrides) {
+    pthread_once(&g_once, load);
+    json_t *o = NULL;
+    const char *k;
+    json_t *v;
+    json_obj_foreach(overrides, i, k, v) {
+        if (!json_is_str(v) || !json_get_str(g_active, k)) continue; /* "Invalid symbol key in override" */
+        if (!o) o = json_obj();
+        json_set_str(o, k, json_sv(v));
+    }
+    pthread_mutex_lock(&g_form_mu);
+    if (g_overrides) vec_push(&g_retired, g_overrides); /* a caller may still hold one of its strings */
+    g_overrides = o;
+    pthread_mutex_unlock(&g_form_mu);
 }
 
 size_t tui_sym_spinner(const char *type, const char *const **frames) {

@@ -231,7 +231,8 @@ static void pause_close(pause_t *p) {
     tui_remove_timer(u->tui, p->timer);
     tui_overlay_hide(u->tui, &p->base);
     tui_alt_screen(u->tui, false);
-    tui_set_focus(u->tui, &u->editor->base);
+    /* a prompt that asked for the keys while the page was open has them now */
+    if (!tui_focus(u->tui) || tui_focus(u->tui) == &u->editor->base) ui_focus_editor_area(u);
     int64_t held = agent_pause_gate_resume();
     tui_component_destroy(&p->base);
     if (held >= 0) {
@@ -275,6 +276,7 @@ void ui_pause_run(ui_t *u) {
     tui_alt_screen(u->tui, true);
     tui_overlay_opts_t o = {TUI_ANCHOR_TOP, 0, 0, 0, 0};
     tui_overlay_show(u->tui, &p->base, &o);
+    tui_overlay_block_under(u->tui, &p->base); /* blockUnderlyingFocus (omp 61384081d3) */
     p->timer = tui_add_timer(u->tui, PAUSE_TICK_MS, true, pause_tick, p);
     tui_request_render(u->tui);
 }

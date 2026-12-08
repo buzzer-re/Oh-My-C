@@ -67,6 +67,7 @@ typedef struct {
     char *spinner[TUI_MAX_SPINNER_FRAMES];
     int nspinner;
     bool spinner_custom; /* symbols.spinnerFrames override: wins over the preset's frames (omp getSpinnerFrames) */
+    json_t *sym_overrides; /* symbols.overrides (owned copy, NULL when none): applied by tui_theme_set */
     char ansi_fg[16][24]; /* foreground SGR per terminal.ansi slot; omitted slots use the terminal's palette */
     int64_t ansi_rgb[16]; /* getAnsiHex: 0xRRGGBB per terminal.ansi slot the theme declares, -1 where it leaves it */
     int64_t surface_rgb;  /* surfaceHex: terminal.background, else -1 (statusLineBg) */
@@ -106,6 +107,12 @@ const char *tui_ansi_fg_seq(const tui_theme_t *th, int ansi_slot); /* Theme.ansi
 /* Simple attribute wrappers (owned results). */
 char *tui_bold(const char *text);
 char *tui_italic(const char *text);
+/* SGR 3 support (omp italicsDefault): false under screen* terminfo, where `em` emits nothing */
+bool tui_italics(void);
+bool tui_italics_detect(void);
+void tui_set_italics(bool on);
+const char *tui_em_on(void);  /* "\x1b[3m" or "" */
+const char *tui_em_off(void); /* "\x1b[23m" or "" */
 char *tui_underline(const char *text);
 char *tui_dim(const char *text);
 char *tui_inverse(const char *text);

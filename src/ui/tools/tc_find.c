@@ -108,10 +108,15 @@ void tc_find(const tc_call_t *c, int width, strvec_t *out) {
         if (!c->has_result) {
             const json_t *kw = json_get_arr(c->args, "grep_keywords");
             if (json_len(kw)) {
+                /* model args reach the preview unchecked: keywords show only as an array of strings (omp c15e1f7d45) */
                 strvec_t k = {0};
+                bool all = true;
                 json_t *e;
-                json_arr_foreach(kw, i, e) if (json_is_str(e)) strvec_push(&k, json_sv(e));
-                strvec_push_own(&meta, strvec_join(&k, " "));
+                json_arr_foreach(kw, i, e) {
+                    if (json_is_str(e)) strvec_push(&k, json_sv(e));
+                    else all = false;
+                }
+                if (all) strvec_push_own(&meta, strvec_join(&k, " "));
                 strvec_free(&k);
             }
             if (json_get_str(c->args, "path") && *json_get_str(c->args, "path"))

@@ -581,11 +581,13 @@ static void remove_line(tui_editor_t *ed, size_t idx) {
 
 static void snapshot_free(tui_editor_snapshot_t *s) { strvec_free(&s->lines); }
 
-static void push_undo(tui_editor_t *ed, int action) {
-    if (action == ACT_TYPE && ed->last_action == ACT_TYPE) return;
-    ed->last_action = action;
-    tui_editor_snapshot_t s = {{0}, ed->cl, ed->cc};
+static tui_editor_snapshot_t snapshot_now(const tui_editor_t *ed, size_t cl, size_t cc) {
+    tui_editor_snapshot_t s = {{0}, cl, cc};
     for (size_t i = 0; i < ed->lines.n; i++) strvec_push(&s.lines, ed->lines.v[i]);
+    return s;
+}
+
+static void undo_push_raw(tui_editor_t *ed, tui_editor_snapshot_t s) {
     if (ed->undo.n >= UNDO_MAX) {
         snapshot_free(&ed->undo.v[0]);
         memmove(ed->undo.v, ed->undo.v + 1, (ed->undo.n - 1) * sizeof(s));
@@ -594,16 +596,43 @@ static void push_undo(tui_editor_t *ed, int action) {
     vec_push(&ed->undo, s);
 }
 
-void tui_editor_undo(tui_editor_t *ed) {
-    if (!ed->undo.n) return;
-    tui_editor_snapshot_t s = vec_pop(&ed->undo);
+static void redo_clear(tui_editor_t *ed) {
+    for (size_t i = 0; i < ed->redo.n; i++) snapshot_free(&ed->redo.v[i]);
+    ed->redo.n = 0;
+}
+
+static void push_undo(tui_editor_t *ed, int action) {
+    if (action == ACT_TYPE && ed->last_action == ACT_TYPE) return;
+    ed->last_action = action;
+    redo_clear(ed); /* a new edit drops the redo history */
+    undo_push_raw(ed, snapshot_now(ed, ed->cl, ed->cc));
+}
+
+static void restore_snapshot(tui_editor_t *ed, tui_editor_snapshot_t s) {
     strvec_free(&ed->lines);
     ed->lines = s.lines;
+    if (!ed->lines.n) strvec_push(&ed->lines, "");
     ed->cl = MIN(s.cl, ed->lines.n - 1);
     ed->cc = MIN(s.cc, strlen(cur_line(ed)));
     ed->last_action = ACT_NONE;
     ed->preferred_col = -1;
     notify_change(ed);
+}
+
+/* UndoHistory.undo: the current state goes on the redo stack, its caret where the undone change began */
+void tui_editor_undo(tui_editor_t *ed) {
+    if (!ed->undo.n) return;
+    tui_editor_snapshot_t s = vec_pop(&ed->undo);
+    vec_push(&ed->redo, snapshot_now(ed, s.cl, s.cc));
+    restore_snapshot(ed, s);
+}
+
+/* UndoHistory.redo: the state before the redo goes back on the undo stack (the redo history kept) */
+void tui_editor_redo(tui_editor_t *ed) {
+    if (!ed->redo.n) return;
+    tui_editor_snapshot_t s = vec_pop(&ed->redo);
+    undo_push_raw(ed, snapshot_now(ed, s.cl, s.cc));
+    restore_snapshot(ed, s);
 }
 
 static void mention_close(tui_editor_t *ed) {
@@ -742,9 +771,21 @@ static void paste_free(tui_editor_paste_t *p) {
     free(p->style);
 }
 
+/* a label names one attachment: an atom that left the draft (a sent or cleared draft) hands its label to the new one,
+ * so two atoms under one label never expand the stale one (omp d9ccc81e6a) */
+static void drop_label(tui_editor_t *ed, const char *label) {
+    size_t w = 0;
+    for (size_t i = 0; i < ed->pastes.n; i++) {
+        if (str_eq(ed->pastes.v[i].marker, label)) paste_free(&ed->pastes.v[i]);
+        else ed->pastes.v[w++] = ed->pastes.v[i];
+    }
+    ed->pastes.n = w;
+}
+
 void tui_editor_insert_atom(tui_editor_t *ed, const char *label, const char *expansion, const char *style) {
     ed->hist_index = -1;
     push_undo(ed, ACT_OTHER);
+    drop_label(ed, label);
     tui_editor_paste_t pp = {0, xstrdup(label), xstrdup(expansion), style ? xstrdup(style) : NULL};
     vec_push(&ed->pastes, pp);
     insert_raw(ed, label);
@@ -1788,6 +1829,10 @@ bool tui_editor_handle_key(tui_editor_t *ed, const tui_key_t *k) {
         tui_editor_undo(ed);
         close_ac(ed);
         return true;
+    } else if (ed->redo_key && tui_kb(k, "tui.editor.redo")) {
+        tui_editor_redo(ed);
+        close_ac(ed);
+        return true;
     } else if (tui_kb(k, "tui.input.submit")) {
         do_submit(ed);
         return true;
@@ -2317,6 +2362,8 @@ static void editor_destroy(tui_component_t *c) {
     strvec_free(&ed->lines);
     for (size_t i = 0; i < ed->undo.n; i++) snapshot_free(&ed->undo.v[i]);
     vec_free(&ed->undo);
+    redo_clear(ed);
+    vec_free(&ed->redo);
     strvec_free(&ed->kills);
     strvec_free(&ed->history);
     free(ed->hist_draft);
@@ -2456,6 +2503,7 @@ void tui_editor_clear(tui_editor_t *ed) {
     texts_clear(ed);
     for (size_t i = 0; i < ed->undo.n; i++) snapshot_free(&ed->undo.v[i]);
     ed->undo.n = 0;
+    redo_clear(ed);
     ed->last_action = ACT_NONE;
     close_ac(ed);
     notify_change(ed);

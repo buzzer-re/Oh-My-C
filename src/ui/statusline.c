@@ -194,44 +194,56 @@ char *ui_key_hint(const char *key) {
         if (parts.n) parts.n--, free(parts.v[parts.n]);
         strvec_push(&parts, "+");
     }
-    sb_t b = SB_INIT;
-    if (!parts.n) return sb_detach(&b);
-    char *base = parts.v[parts.n - 1];
-    for (int m = 0; m < 4; m++) {
-        bool has = false;
-        for (size_t i = 0; i + 1 < parts.n; i++)
-            if (str_eq(parts.v[i], MODS[m][0])) has = true;
-        if (!has) continue;
-        const char *label = hint_sym(MODS[m][mac ? 2 : 1]);
-        bool letter = false;
-        for (const char *c = label; *c; c++)
-            if (isalnum((unsigned char)*c)) letter = true;
-        sb_append(&b, label);
-        sb_append(&b, letter ? "+" : hint_sym("key.joiner"));
+    if (!parts.n) {
+        strvec_free(&parts);
+        return xstrdup("");
     }
+    /* the base key first: a key a theme blanks (symbols.overrides "") draws its chord as nothing, so its modifiers
+     * never dangle without it (omp 6e040cec4f) */
+    char *base = parts.v[parts.n - 1];
+    sb_t lab = SB_INIT;
     char *lower = str_lower(base);
     bool done = false;
     for (int m = 0; m < 4 && !done; m++)
-        if (str_eq(lower, MODS[m][0])) sb_append(&b, hint_sym(MODS[m][mac ? 2 : 1])), done = true;
+        if (str_eq(lower, MODS[m][0])) sb_append(&lab, hint_sym(MODS[m][mac ? 2 : 1])), done = true;
     for (size_t i = 0; i < ARRAY_LEN(KEYS) && !done; i++)
-        if (str_eq(lower, KEYS[i][0])) sb_append(&b, hint_sym(KEYS[i][1])), done = true;
+        if (str_eq(lower, KEYS[i][0])) sb_append(&lab, hint_sym(KEYS[i][1])), done = true;
     for (size_t i = 0; i < ARRAY_LEN(WORDS) && !done; i++)
-        if (str_eq(lower, WORDS[i][0])) sb_append(&b, WORDS[i][1]), done = true;
+        if (str_eq(lower, WORDS[i][0])) sb_append(&lab, WORDS[i][1]), done = true;
     if (!done) {
         if (strlen(base) == 1) {
-            sb_putc(&b, parts.n == 1 ? base[0] : (char)toupper((unsigned char)base[0]));
+            sb_putc(&lab, parts.n == 1 ? base[0] : (char)toupper((unsigned char)base[0]));
         } else {
-            sb_putc(&b, (char)toupper((unsigned char)base[0]));
-            sb_append(&b, base + 1);
+            sb_putc(&lab, (char)toupper((unsigned char)base[0]));
+            sb_append(&lab, base + 1);
         }
     }
     free(lower);
+    sb_t b = SB_INIT;
+    if (lab.len) {
+        for (int m = 0; m < 4; m++) {
+            bool has = false;
+            for (size_t i = 0; i + 1 < parts.n; i++)
+                if (str_ieq(parts.v[i], MODS[m][0])) has = true;
+            if (!has) continue;
+            const char *label = hint_sym(MODS[m][mac ? 2 : 1]);
+            if (!*label) continue; /* a blanked modifier keeps no joiner (omp 7bcde47caf) */
+            bool letter = false;
+            for (const char *c = label; *c; c++)
+                if (isalnum((unsigned char)*c)) letter = true;
+            sb_append(&b, label);
+            sb_append(&b, letter ? "+" : hint_sym("key.joiner"));
+        }
+        sb_append(&b, sb_cstr(&lab));
+    }
+    sb_free(&lab);
     strvec_free(&parts);
     return sb_detach(&b);
 }
 
 char *ui_double_tap_hint(const char *key) {
     char *l = ui_key_hint(key);
+    if (!*l) return l; /* a blanked key draws nothing */
     bool letter = false;
     for (const char *c = l; *c; c++)
         if (isalnum((unsigned char)*c)) letter = true;
@@ -296,8 +308,8 @@ static char *composer_hint(void *ud) {
     if (running && !u->focus_id && hint_uses("agents") < 3) { /* the ←← gesture opens the agent hub */
         char *key = ui_double_tap_hint("left");
         char *k = fgw(TUI_TC_ACCENT, key);
-        char *r = xasprintf("%s %s\x1b[3mto see %zu running %s\x1b[23m\x1b[39m", k, tui_fg_seq(TH(), TUI_TC_DIM), running,
-                            running == 1 ? "agent" : "agents");
+        char *r = xasprintf("%s %s%sto see %zu running %s%s\x1b[39m", k, tui_fg_seq(TH(), TUI_TC_DIM), tui_em_on(), running,
+                            running == 1 ? "agent" : "agents", tui_em_off());
         free(k);
         free(key);
         return r;
@@ -306,7 +318,8 @@ static char *composer_hint(void *ud) {
     if (json_len(ui_view_app(u)->agent->messages) > 0) return NULL;
     char *key = ui_key_hint("shift+tab");
     char *k = fgw(TUI_TC_ACCENT, key);
-    char *r = xasprintf("%s %s\x1b[3mto change thinking effort\x1b[23m\x1b[39m", k, tui_fg_seq(TH(), TUI_TC_DIM));
+    char *r = xasprintf("%s %s%sto change thinking effort%s\x1b[39m", k, tui_fg_seq(TH(), TUI_TC_DIM), tui_em_on(),
+                        tui_em_off());
     free(k);
     free(key);
     return r;
@@ -334,11 +347,11 @@ static void preset_def(const char *name, sl_settings_t *s) {
          "{\"model\":{\"showThinkingLevel\":false},\"git\":{\"showBranch\":true,\"showStaged\":true,\"showUnstaged\":true,"
          "\"showUntracked\":false}}"},
         {"full", "pi vim hostname model mode path git pr subagents",
-         "session_name cache_hit token_in token_out token_rate cache_read cache cost context_pct time_spent time", "powerline",
+         "session_name cache_hit token_in token_out token_rate cache_read cache usage cost context_pct time_spent time", "powerline",
          "{\"model\":{\"showThinkingLevel\":true},\"path\":{\"abbreviate\":true,\"maxLength\":50},\"git\":{\"showBranch\":true,"
          "\"showStaged\":true,\"showUnstaged\":true,\"showUntracked\":true},\"time\":{\"format\":\"24h\",\"showSeconds\":false}}"},
         {"nerd", "pi vim hostname model mode path git pr session subagents",
-         "session_name token_in token_out cache_read cache_write token_rate cache cost context_pct context_total time_spent time",
+         "session_name token_in token_out cache_read cache_write token_rate cache usage cost context_pct context_total time_spent time",
          "powerline",
          "{\"model\":{\"showThinkingLevel\":true},\"path\":{\"abbreviate\":true,\"maxLength\":60},\"git\":{\"showBranch\":true,"
          "\"showStaged\":true,\"showUnstaged\":true,\"showUntracked\":true},\"time\":{\"format\":\"24h\",\"showSeconds\":true}}"},
@@ -636,6 +649,7 @@ typedef struct {
     uint32_t accent_rgb;  /* when accent */
     double pct;           /* context percent, <0 unknown */
     int64_t window, ctx_tokens;
+    int compactions; /* compactions on the active branch (the window's ` ×N` mark) */
     bool auto_compact;
     int64_t now;
     int path_max; /* override of path.maxLength (-1 = option) */
@@ -1116,6 +1130,11 @@ static char *render_segment(const char *id, const segctx_t *c) {
         char *n = fmt_number((double)c->window);
         char *w = with_icon(sym("icon.context"), n);
         char *r = fgw(TUI_TC_STATUS_LINE_CONTEXT, w);
+        if (c->compactions > 0) { /* `1M ×2`, the mark dim (omp 6f9e20382b) */
+            char *m = xasprintf(" \xc3\x97%d", c->compactions), *dm = fgw(TUI_TC_DIM, m), *rr = xasprintf("%s%s", r, dm);
+            free(m), free(dm), free(r);
+            r = rr;
+        }
         free(n), free(w);
         return r;
     }
@@ -1391,6 +1410,38 @@ int64_t ui_context_used(app_t *a) {
     return used < 0 ? estimate_context(a) + (-used - 1) : used;
 }
 
+/* SessionEntryIndex.compactionCount (omp e6c1c986b6): compactions on the active branch, memoized per leaf and entry
+ * count so a frame does not walk the branch again */
+static int compaction_count(app_t *a) {
+    static const session_t *memo_s;
+    static char *memo_leaf;
+    static size_t memo_n;
+    static int memo_count;
+    session_t *s = a->session;
+    if (!s) return 0;
+    session_lock(s);
+    size_t n = json_len(s->entries);
+    if (memo_s == s && memo_n == n && str_eq(memo_leaf, s->leaf_id)) {
+        session_unlock(s);
+        return memo_count;
+    }
+    int count = 0;
+    const char *cur = s->leaf_id;
+    for (size_t steps = 0; cur && steps <= n; steps++) {
+        const json_t *e = session_get(s, cur);
+        if (!e) break;
+        if (str_eq(json_get_str(e, "type"), "compaction")) count++;
+        cur = json_get_str(e, "parentId");
+    }
+    memo_s = s;
+    memo_n = n;
+    free(memo_leaf);
+    memo_leaf = s->leaf_id ? xstrdup(s->leaf_id) : NULL;
+    memo_count = count;
+    session_unlock(s);
+    return count;
+}
+
 static void fill_context(segctx_t *c) {
     app_t *a = c->a;
     c->window = a->model ? a->model->context_window : 0;
@@ -1399,6 +1450,20 @@ static void fill_context(segctx_t *c) {
     c->ctx_tokens = used;
     c->pct = c->window > 0 ? (double)used / (double)c->window * 100 : -1;
     c->auto_compact = settings_bool("compaction.enabled", true);
+    c->compactions = compaction_count(a);
+}
+
+/* compactionMark: ` ×2` after the context window once the active branch was compacted twice; "" before the first */
+static char *compaction_mark(const segctx_t *c) {
+    return c->compactions > 0 ? xasprintf(" \xc3\x97%d", c->compactions) : xstrdup("");
+}
+
+/* the gauge's window label: `1M`, `1M ×2` once compacted twice */
+static char *window_label(const segctx_t *c) {
+    char *n = fmt_number((double)c->window), *m = compaction_mark(c);
+    char *r = xasprintf("%s%s", n, m);
+    free(n), free(m);
+    return r;
 }
 
 /* auto-compaction trigger and speculation start, percent of the window (-1 = none) */
@@ -1443,15 +1508,15 @@ static char *fmt_embedded_pct(double p) {
     return p > 0 && p < 1 ? xasprintf("%.1f%%", p) : xasprintf("%.0f%%", floor(p + 0.5));
 }
 
-static int embedded_min_width(double pct, int64_t window) {
+static int embedded_min_width(const segctx_t *c) {
     int w = 0;
-    if (pct >= 0) {
-        char *s = fmt_embedded_pct(pct);
+    if (c->pct >= 0) {
+        char *s = fmt_embedded_pct(c->pct);
         w = (int)strlen(s) + 2;
         free(s);
     }
-    char *n = fmt_number((double)window);
-    w += (int)strlen(n) + 2;
+    char *n = window_label(c);
+    w += tui_visible_width(n) + 2;
     free(n);
     return w;
 }
@@ -1478,15 +1543,15 @@ static char *gauge_fill(int gap, const segctx_t *c, bool embed) {
     char *plabel = xstrdup(""), *wlabel = xstrdup("");
     int pstart = -1, wstart = -1, scale = gap;
     bool overflow = pct > 100;
-    if (embed && gap >= embedded_min_width(pct, c->window)) {
+    if (embed && gap >= embedded_min_width(c)) {
         free(plabel), free(wlabel);
         plabel = pct < 0 ? xstrdup("") : fmt_embedded_pct(overflow ? pct : clamped);
-        wlabel = fmt_number((double)c->window);
+        wlabel = window_label(c);
         if (overflow) {
             pstart = gap - (int)strlen(plabel);
-            wstart = pstart - 1 - (int)strlen(wlabel);
+            wstart = pstart - 1 - tui_visible_width(wlabel);
         } else {
-            wstart = gap - (int)strlen(wlabel) - 1;
+            wstart = gap - tui_visible_width(wlabel) - 1;
         }
         scale = wstart;
     }
@@ -1503,7 +1568,7 @@ static char *gauge_fill(int gap, const segctx_t *c, bool embed) {
             if (spec_i == thr_i) spec_i = -1;
         }
     }
-    int plen = (int)strlen(plabel), wlen = (int)strlen(wlabel);
+    int plen = (int)strlen(plabel), wlen = tui_visible_width(wlabel);
     if (plen && pstart < 0) {
         int maxs = scale - plen - 1, pref = MIN(maxs, MAX(1, ucount));
         for (int d = 0; d <= maxs; d++) {
@@ -1556,7 +1621,7 @@ static char *gauge_fill(int gap, const segctx_t *c, bool embed) {
             if (!inw && wstart > i && wstart < e) e = wstart;
             if (inw) {
                 color = thr_col;
-                text = xstrndup(wlabel + (i - wstart), (size_t)(e - i));
+                text = tui_slice_cols(wlabel, i - wstart, e - i); /* cells: the ` ×N` mark is multibyte */
             } else {
                 color = i < ucount ? used : unused;
                 text = repeat(H, e - i);
@@ -1584,9 +1649,30 @@ typedef struct {
     const char *cap_l, *cap_r;     /* endCaps.left / endCaps.right; NULL = none */
 } sepdef_t;
 
+/* sym(key).trim() into a static slot */
+static const char *trimmed_sym(char *dst, size_t cap, const char *key) {
+    char *t = str_trim(sym(key));
+    snprintf(dst, cap, "%s", t);
+    free(t);
+    return dst;
+}
+
 static sepdef_t get_sep(const char *style, bool plain) {
-    static char slash[8], pipe_[8];
-    if (plain) return (sepdef_t){"\xc2\xb7", "\xc2\xb7", NULL, NULL};
+    static char slash[8], pipe_[8], dot[16], block[16], al[16], ar[16];
+    if (plain) {
+        /* plainSeparator (omp 1984760ff6, #19084): a plain bar and the rule chip join with the plain glyph of the
+         * configured separator; the powerline styles need a filled bar, so they keep the theme's dot; `none` joins
+         * with the spaces alone */
+        if (str_eq(style, "slash")) return (sepdef_t){trimmed_sym(slash, sizeof slash, "sep.slash"), slash, NULL, NULL};
+        if (str_eq(style, "pipe")) return (sepdef_t){trimmed_sym(pipe_, sizeof pipe_, "sep.pipe"), pipe_, NULL, NULL};
+        if (str_eq(style, "block")) return (sepdef_t){trimmed_sym(block, sizeof block, "sep.block"), block, NULL, NULL};
+        if (str_eq(style, "none")) return (sepdef_t){"", "", NULL, NULL};
+        if (str_eq(style, "ascii"))
+            return (sepdef_t){trimmed_sym(al, sizeof al, "sep.asciiLeft"), trimmed_sym(ar, sizeof ar, "sep.asciiRight"), NULL, NULL};
+        trimmed_sym(dot, sizeof dot, "sep.dot");
+        if (!*dot) snprintf(dot, sizeof dot, "\xc2\xb7");
+        return (sepdef_t){dot, dot, NULL, NULL};
+    }
     if (str_eq(style, "powerline")) return (sepdef_t){sym("sep.powerlineLeft"), sym("sep.powerlineRight"), sym("sep.powerlineRight"), sym("sep.powerlineLeft")};
     if (str_eq(style, "slash") || str_eq(style, "pipe")) {
         char *t = str_trim(sym(str_eq(style, "slash") ? "sep.slash" : "sep.pipe"));
@@ -1750,7 +1836,7 @@ static char *render_status(ui_t *u, int width, layout_t layout) {
     const char *band_cap = layout == L_BAND && caps ? sym("sep.powerlineCapLeft") : "";
     int bcap = *band_cap ? tui_visible_width(band_cap) : 0;
     int lwidth = group_width(lw, nl, lcap + bcap, lsw), rwidth = group_width(rw, nr, rcap, rsw);
-    int emb_w = embed ? embedded_min_width(c.pct, c.window) : 0;
+    int emb_w = embed ? embedded_min_width(&c) : 0;
 #define MINGAP() (!emb_w ? ((nl > 0 && nr > 0) ? 1 : 0) : (nl + nr == 1 && lwidth + rwidth + emb_w > W) ? 1 : emb_w)
 #define TOTAL() (lwidth + rwidth + MINGAP())
     if (W > 0) {

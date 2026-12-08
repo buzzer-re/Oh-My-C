@@ -263,11 +263,11 @@ int ui_oauth_sel_key(ui_oauth_sel_t *s, const tui_key_t *k, const char **picked)
 /* login dialog + worker                                                                     */
 /* ======================================================================================= */
 
-typedef enum { DI_TEXT, DI_INPUT } ditem_kind_t;
+typedef enum { DI_TEXT, DI_INPUT, DI_URL } ditem_kind_t;
 
 typedef struct {
     ditem_kind_t kind;
-    char *text; /* styled text (wrapped at render); "" = Spacer(1) */
+    char *text; /* styled text (wrapped at render); "" = Spacer(1); DI_URL: the bare link */
 } ditem_t;
 
 struct ui_login {
@@ -397,12 +397,10 @@ static void show_auth(ui_login_t *l, const char *url, const char *instructions, 
     l->items.n = 0;
     l->input_idx = -1; /* the cleared container no longer mounts the field */
     dspacer(l);
-    char *acc = xasprintf("\x1b]8;;%s\x07%s\x1b]8;;\x07", url, url);
-    dpush(l, DI_TEXT, S(TUI_TC_ACCENT, acc));
-    free(acc);
+    dpush(l, DI_URL, xstrdup(url));
     /* the click happens in the terminal: Cmd on a Mac terminal, even with omc on another machine (omp: its platform) */
     char *k = ui_key_hint_terminal(ui_terminal_is_mac() ? "super" : "ctrl");
-    char *hint = xasprintf("\x1b]8;;%s\x07%s+click to open\x1b]8;;\x07", url, k);
+    char *hint = xasprintf("\x1b]8;;%s\x07%s+click to open sign-in page\x1b]8;;\x07", url, k);
     dpush(l, DI_TEXT, S(TUI_TC_DIM, hint));
     free(hint);
     free(k);
@@ -610,10 +608,14 @@ void ui_login_free(ui_login_t *l) {
 
 bool ui_login_active(const ui_login_t *l) { return l && !l->closed; }
 
-/* OverlayPanel("Login to <name>") */
-void ui_login_render(ui_login_t *l, int width, strvec_t *out) {
-    int inner = MAX(1, width - 4);
-    strvec_t body = {0};
+/* OverlayPanel("Login to <name>"): the transcript in a titled box, the sign-in link under it spanning the full width
+ * with nothing around it so a terminal selection copies only the URL (omp 17b9ac2c32). `max` < 0: no row budget;
+ * otherwise the prompt through its input is kept ahead of progress and links, and a link never shows in part. */
+void ui_login_render(ui_login_t *l, int width, int max, strvec_t *out) {
+    if (width < 6 || max == 0) return;
+    int inner = width - 4;
+    strvec_t body = {0}, links = {0};
+    size_t section_start = 0, prompt_start = 0, field_end = 0;
     pthread_mutex_lock(&l->mu);
     for (size_t i = 0; i < l->items.n; i++) {
         ditem_t *d = &l->items.v[i];
@@ -630,18 +632,44 @@ void ui_login_render(ui_login_t *l, int width, strvec_t *out) {
             if (l->input_open) sb_append(&in, TUI_CURSOR_MARKER); /* focused field: hardware cursor */
             strvec_push_own(&body, tui_truncate_to_width(sb_cstr(&in), inner, NULL));
             sb_free(&in);
+            prompt_start = section_start;
+            field_end = body.n;
+        } else if (d->kind == DI_URL) {
+            strvec_t rows = {0};
+            tui_wrap_text_with_ansi(d->text, width, &rows);
+            for (size_t r = 0; r < rows.n; r++) {
+                char *ln = xasprintf("\x1b]8;;%s\x07%s\x1b]8;;\x07", d->text, rows.v[r]);
+                strvec_push_own(&links, S(TUI_TC_ACCENT, ln));
+                free(ln);
+            }
+            strvec_free(&rows);
         } else if (!*d->text) {
             strvec_push(&body, "");
+            section_start = body.n;
         } else {
             ui_push_text(&body, d->text, inner);
         }
     }
     pthread_mutex_unlock(&l->mu);
-    char *title = xasprintf("Login to %s", l->name);
-    strvec_push_own(out, ui_box_top(width, title));
-    free(title);
-    for (size_t i = 0; i < body.n; i++) strvec_push_own(out, ui_box_row(body.v[i], width));
-    strvec_push_own(out, ui_box_bottom(width));
+    size_t from = 0, to = body.n;
+    int borders = 2;
+    if (max > 0 && (int)(body.n + links.n) + borders > max) {
+        int required = field_end ? (int)(field_end - prompt_start) : MIN(1, (int)body.n);
+        borders = MIN(borders, MAX(0, max - required));
+        if (required + borders + (int)links.n > max) strvec_free(&links);
+        int room = max - borders - (int)links.n;
+        to = field_end ? MAX(field_end, MIN(body.n, prompt_start + (size_t)MAX(0, room))) : body.n;
+        from = (int)to > room ? to - (size_t)MAX(0, room) : 0;
+    }
+    if (borders == 2) {
+        char *title = xasprintf("Login to %s", l->name);
+        strvec_push_own(out, ui_box_top(width, title));
+        free(title);
+    }
+    for (size_t i = from; i < to; i++) strvec_push_own(out, ui_box_row(body.v[i], width));
+    if (borders >= 1) strvec_push_own(out, ui_box_bottom(width));
+    for (size_t i = 0; i < links.n; i++) strvec_push(out, links.v[i]);
+    strvec_free(&links);
     strvec_free(&body);
 }
 
@@ -700,7 +728,7 @@ typedef struct {
 
 static void login_view_render(tui_component_t *c, int width, strvec_t *out) {
     login_view_t *v = (login_view_t *)c;
-    if (v->login) ui_login_render(v->login, width, out);
+    if (v->login) ui_login_render(v->login, width, -1, out);
     else ui_oauth_sel_render(v->sel, width, out);
 }
 

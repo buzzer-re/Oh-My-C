@@ -3,6 +3,7 @@
 #include "tui/color.h"
 #include "core/embed.h"
 #include "core/fs.h"
+#include "tui/symbols.h"
 
 static const char *SLOT_NAMES[TUI_TC__COUNT] = {
 #define TUI_TC_NAME(id, name) name,
@@ -19,7 +20,7 @@ int tui_theme_slot_from_name(const char *name) {
 }
 
 static bool slot_optional(int i) {
-    return i == TUI_TC_THINKING_MAX || i == TUI_TC_ASSISTANT_MESSAGE_TEXT || i == TUI_TC_LINK ||
+    return i == TUI_TC_THINKING_MAX || i == TUI_TC_ASSISTANT_MESSAGE_TEXT || i == TUI_TC_LINK || i == TUI_TC_BTW_MODE ||
            (i >= TUI_TC_SUBAGENT1 && i <= TUI_TC_SUBAGENT6);
 }
 
@@ -92,6 +93,11 @@ tui_color_mode_t tui_detect_color_mode(void) {
                  strstr(term, "alacritty") || strstr(term, "foot")))
         return TUI_COLOR_TRUECOLOR;
     if (env_get("WT_SESSION")) return TUI_COLOR_TRUECOLOR;
+#ifdef _WIN32
+    /* omp 8d8fbbc47f: every local Windows console draws 24-bit color (conhost since 1703, Windows Terminal, which
+     * omits WT_SESSION when it adopts a console started from Win+R); SSH keeps the env-derived depth */
+    if (!env_get("SSH_CONNECTION") && !env_get("SSH_TTY") && !env_get("SSH_CLIENT")) return TUI_COLOR_TRUECOLOR;
+#endif
     return TUI_COLOR_256;
 }
 
@@ -246,6 +252,7 @@ static void resolve_ansi_palette(tui_theme_t *t, const json_t *terminal, const j
 void tui_theme_free(tui_theme_t *t) {
     if (!t) return;
     free(t->name);
+    json_free(t->sym_overrides);
     for (int i = 0; i < t->nspinner; i++) free(t->spinner[i]);
     free(t);
 }
@@ -287,6 +294,11 @@ tui_theme_t *tui_theme_from_json(const json_t *j, tui_color_mode_t mode, char **
         return NULL;
     }
     /* optional fallbacks */
+    if (!json_get(colors, "btwMode")) { /* omp bbeb8f328b: btwMode falls back to accent */
+        memcpy(t->fg[TUI_TC_BTW_MODE], t->fg[TUI_TC_ACCENT], sizeof t->fg[0]);
+        memcpy(t->bg[TUI_TC_BTW_MODE], t->bg[TUI_TC_ACCENT], sizeof t->bg[0]);
+        t->rgb[TUI_TC_BTW_MODE] = t->rgb[TUI_TC_ACCENT];
+    }
     if (!json_get(colors, "thinkingMax")) {
         memcpy(t->fg[TUI_TC_THINKING_MAX], t->fg[TUI_TC_THINKING_XHIGH], sizeof t->fg[0]);
         memcpy(t->bg[TUI_TC_THINKING_MAX], t->bg[TUI_TC_THINKING_XHIGH], sizeof t->bg[0]);
@@ -313,6 +325,8 @@ tui_theme_t *tui_theme_from_json(const json_t *j, tui_color_mode_t mode, char **
         }
     }
     t->spinner_custom = t->nspinner > 0;
+    const json_t *ov = sym ? json_get(sym, "overrides") : NULL;
+    if (json_is_obj(ov)) t->sym_overrides = json_clone(ov);
     if (!t->nspinner)
         for (size_t i = 0; i < ARRAY_LEN(DEFAULT_SPINNER); i++) t->spinner[t->nspinner++] = xstrdup(DEFAULT_SPINNER[i]);
     return t;
@@ -357,7 +371,7 @@ tui_theme_t *tui_theme_load(const char *name, tui_color_mode_t mode, char **err)
     size_t len;
     char *data = fs_read_limit(path, 1 << 20, &len, NULL);
     if (!data) {
-        if (err) *err = xasprintf("theme not found: %s", path);
+        if (err) *err = xasprintf("Theme not found: %s", name); /* loader.ts loadThemeJson */
         free(path);
         return NULL;
     }
@@ -365,7 +379,7 @@ tui_theme_t *tui_theme_load(const char *name, tui_color_mode_t mode, char **err)
     json_t *j = json_parse(data, len, &perr);
     free(data);
     if (!j) {
-        if (err) *err = xasprintf("%s: %s", path, perr ? perr : "invalid JSON");
+        if (err) *err = xasprintf("Failed to parse theme %s: %s", name, perr ? perr : "invalid JSON");
         free(perr);
         free(path);
         return NULL;
@@ -392,6 +406,7 @@ void tui_theme_set(tui_theme_t *t) {
     if (g_theme && g_theme != t) tui_theme_free(g_theme);
     g_theme = t;
     g_theme_loaded = true;
+    tui_sym_set_overrides(t ? t->sym_overrides : NULL); /* ThemeSymbols: the theme's glyph overrides */
 }
 
 bool tui_theme_loaded(void) { return g_theme_loaded; }
@@ -449,11 +464,34 @@ char *tui_bgs(const tui_theme_t *th, tui_tc_t slot, const char *text) {
     return sb_detach(&b);
 }
 
+/* italicsDefault (omp 3aa0569c83): `screen`/`screen-*` terminfo maps smso to SGR 3 with no sitm, so GNU screen and
+ * tmux/byobu panes on a screen* TERM draw SGR 3 as reverse video; the theme's `em` then emits nothing */
+static bool screen_term(const char *t) {
+    char *l = str_lower(t ? t : "");
+    bool r = str_starts(l, "screen") && (l[6] == 0 || l[6] == '-' || l[6] == '.');
+    free(l);
+    return r;
+}
+bool tui_italics_detect(void) {
+    if (screen_term(env_get("TERM"))) return false;
+    const char *bt = env_get("BYOBU_TERM");
+    if (bt && *bt && screen_term(bt) && (env_get("TMUX") || env_get("STY"))) return false;
+    return true;
+}
+static int g_italics = -1;
+bool tui_italics(void) {
+    if (g_italics < 0) g_italics = tui_italics_detect();
+    return g_italics;
+}
+void tui_set_italics(bool on) { g_italics = on; }
+const char *tui_em_on(void) { return tui_italics() ? "\x1b[3m" : ""; }
+const char *tui_em_off(void) { return tui_italics() ? "\x1b[23m" : ""; }
+
 static char *wrap_attr(const char *on, const char *text, const char *off) {
     return xasprintf("%s%s%s", on, text ? text : "", off);
 }
 char *tui_bold(const char *text) { return wrap_attr("\x1b[1m", text, "\x1b[22m"); }
-char *tui_italic(const char *text) { return wrap_attr("\x1b[3m", text, "\x1b[23m"); }
+char *tui_italic(const char *text) { return wrap_attr(tui_em_on(), text, tui_em_off()); }
 char *tui_underline(const char *text) { return wrap_attr("\x1b[4m", text, "\x1b[24m"); }
 char *tui_dim(const char *text) { return wrap_attr("\x1b[2m", text, "\x1b[22m"); }
 char *tui_inverse(const char *text) { return wrap_attr("\x1b[7m", text, "\x1b[27m"); }

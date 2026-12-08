@@ -1038,6 +1038,7 @@ static void start_prompt_with(ui_t *u, const char *text, json_t *attachments) {
     if (!mcp) {
         msgview_t *v = mv_new(MV_USER);
         v->text = xstrdup(text);
+        v->images = ui_user_images(attachments);
         add_view(u, v);
         strvec_push(&u->optimistic, text); /* its message_start is already drawn */
     }
@@ -4577,6 +4578,7 @@ int run_interactive_mode(app_t *a, const char *initial) {
     u.loader->base.hidden = true;
     tui_container_add(root, ui_status_row_new(&u, &u.loader->base));
     u.editor = tui_editor_new();
+    u.editor->redo_key = true; /* tui.editor.redo is the prompt's (omp 0684e54895) */
     u.editor->faint_fn = editor_faint; /* the composer under an ask holding the keys draws faint */
     u.editor->up_from_top = editor_up_from_top;
     u.editor->ask_hook_ud = &u;
@@ -4664,6 +4666,7 @@ int run_interactive_mode(app_t *a, const char *initial) {
     if (g_start && g_start->restore) tui_post(u.tui, restore_cb, &u);
     /* main.ts notifs, in its order: the model registry's config warnings (models.yml findings, then discovery failures),
      * then the model scope */
+    ui_warn_theme_load(&u); /* the startup theme failed and dark stands in (omp bbeb8f328b) */
     if (g_start && g_start->warning) add_notice(&u, "warning", g_start->warning); /* notifyResumeCwdFallback */
     if (a->resume_warning) add_notice(&u, "warning", a->resume_warning); /* describePendingToolCalls */
     for (size_t i = 0; i < models_warns.n; i++) add_notice(&u, "warning", models_warns.v[i]);

@@ -4,6 +4,7 @@
 #define OMC_TUI_SYMBOLS_H
 
 #include "core/core.h"
+#include "core/json.h"
 
 /* glyph for an upstream symbol key ("boxRound.topLeft", "status.success", "sep.powerline", ...) in the
  * active preset; "" for unknown keys. Returned strings live for the process. */
@@ -15,6 +16,11 @@ bool tui_sym_set_preset(const char *preset);
 /* the glyph for `key` in the named preset, whatever the active one ("" when unknown) */
 const char *tui_sym_in(const char *preset, const char *key);
 const char *tui_sym_preset(void);
+/* a theme's symbols.overrides object: each key of the preset table it names is drawn as written ("" blanks it);
+ * unknown keys are ignored. NULL clears them. The object is copied. */
+void tui_sym_set_overrides(const json_t *overrides);
+/* whether `key` is a symbol key (in the preset table) */
+bool tui_sym_known(const char *key);
 /* omc extension, statusLine.contextIcon: with the Nerd Font preset, icon.context is the OS logo. "auto" (the
  * running OS: Linux penguin, Apple, Windows), "linux", "macos" or "windows" (omp's glyph); anything else keeps the
  * preset's glyph. The Unicode and ASCII presets are never changed. */

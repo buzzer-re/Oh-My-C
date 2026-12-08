@@ -202,8 +202,6 @@ task.agentAdvisor	wired	src/ui/agentshub.c reads json_get(settings_get("task"), 
 # ---------- new in omp v19.4.1-19.4.8 (base: annotated with the owning stream) ----------
 
 live.sleepPrevention	oos	realtime voice audio
-
-tui.titlePrefix	inert	stream c (omp v19.4.8): not wired yet
 prewalk.escalateTimeoutMs	inert	no automatic prewalk escalation judge (prewalk.auto)
 task.maxEffortByModel	inert	no per-spawn effort hint or per-call model, so no task effort ceiling (task.maxEffort is inert too)
 toolInterceptor.rules	partial	src/tools/interceptor.c: omp's validateRaw errors for malformed rules are not reported; such entries never fire

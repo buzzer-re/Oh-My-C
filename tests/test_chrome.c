@@ -11,6 +11,8 @@
 #include "core/fs.h"
 #include "session/session.h"
 #include "tui/color.h"
+#include "tui/symbols.h"
+#include "tui/termcaps.h"
 #include "ui/ui.h"
 
 #include <unistd.h>
@@ -290,6 +292,30 @@ static void test_pieces(void) {
     k = ui_double_tap_hint("left");
     CHECK(str_eq(k, "\xe2\x86\x90\xe2\x86\x90"), "double tap: %s", k);
     free(k);
+    /* a theme's symbols.overrides reach key hints; a blanked key draws nothing and keeps no joiner (omp e37f7d55fe,
+     * 6ab7619c87, 7bcde47caf, 6e040cec4f) */
+    {
+        json_t *ov = json_parse_str("{\"key.esc\":\"ESC!\",\"key.left\":\"\",\"key.shift\":\"\",\"nope\":\"x\"}");
+        tui_sym_set_overrides(ov);
+        json_free(ov);
+        k = ui_key_hint("escape");
+        CHECK(str_eq(k, "ESC!"), "overridden esc: %s", k);
+        free(k);
+        k = ui_key_hint("alt+left");
+        CHECK(str_eq(k, ""), "blanked base key: %s", k);
+        free(k);
+        k = ui_double_tap_hint("left");
+        CHECK(str_eq(k, ""), "blanked double tap: %s", k);
+        free(k);
+        k = ui_key_hint("shift+tab");
+        CHECK(str_eq(k, "\xe2\x87\xa5"), "blanked modifier: %s", k);
+        free(k);
+        CHECK(str_eq(tui_sym("nope"), ""), "unknown override key ignored");
+        tui_sym_set_overrides(NULL);
+        k = ui_key_hint("escape");
+        CHECK(!str_eq(k, "ESC!"), "overrides cleared: %s", k);
+        free(k);
+    }
     /* session accent: same hue as omp for the same title on titanium */
     uint32_t acc = tui_session_accent("\xf0\x9f\xa7\xaa PARK: Fix flaky park tests", tui_theme());
     CHECK(acc == 0xff9400, "accent %06x", acc);
@@ -525,6 +551,32 @@ static void test_fence_settles(ui_t *u) {
     v->streaming = false;
 }
 
+/* a sent prompt's attached images draw under the bubble where the terminal draws images; without an image protocol the
+ * bubble stays alone (omp ef7537bba6) */
+static void test_user_images(void) {
+#define PNG "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+    json_t *att = json_parse_str("[{\"image\":{\"type\":\"image\",\"mimeType\":\"image/png\",\"data\":\"" PNG "\"}}]");
+    msgview_t *v = mv_new(MV_USER);
+    v->text = xstrdup("look [Image #1, 1x1]");
+    v->images = ui_user_images(att);
+    json_free(att);
+    CHECK(v->images && json_len(v->images) == 1 && str_eq(json_get_str(json_at(v->images, 0), "data"), PNG), "images");
+    tui_set_image_protocol(TUI_IMG_NONE);
+    strvec_t plain = {0}, shown = {0};
+    tui_component_render(&v->base, 80, &plain);
+    tui_set_image_protocol(TUI_IMG_ITERM2);
+    tui_component_invalidate(&v->base);
+    tui_component_render(&v->base, 80, &shown);
+    bool image = false;
+    for (size_t i = plain.n; i < shown.n; i++) image |= strstr(shown.v[i], "\x1b]1337;File=") != NULL;
+    CHECK(shown.n > plain.n + 1 && !*shown.v[plain.n] && image, "image rows %zu after %zu", shown.n, plain.n);
+    tui_set_image_protocol(TUI_IMG_NONE);
+    strvec_free(&plain);
+    strvec_free(&shown);
+    tui_component_destroy(&v->base);
+#undef PNG
+}
+
 int main(void) {
     char *dir = fs_mktempdir("omc-chrome");
     setenv("OMC_CODING_AGENT_DIR", dir, 1);
@@ -551,6 +603,7 @@ int main(void) {
     test_recovered_note(u);
     test_todo_hud(u);
     test_fence_settles(u);
+    test_user_images();
     fs_rm_rf(dir);
     free(dir);
     if (failures) {

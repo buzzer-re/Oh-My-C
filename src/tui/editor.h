@@ -136,7 +136,9 @@ struct tui_editor {
     size_t cl, cc;  /* cursor line / byte column */
     int preferred_col;
     VEC(tui_editor_snapshot_t) undo;
+    VEC(tui_editor_snapshot_t) redo; /* UndoHistory's redo stack: undone states; a new edit drops it */
     int last_action;
+    bool redo_key; /* tui.editor.redo applies (the prompt composer: Composer's own binding, not other fields) */
     strvec_t kills;   /* kill ring (kill-ring.ts), most recent last, at most 60 entries */
     int kill_state;   /* previous key's kill/yank chaining: 0 none, 1 kill, 2 yank */
     int jump_mode;    /* character jump awaiting its target: 0 none, 1 forward, -1 backward */
@@ -278,6 +280,7 @@ void tui_editor_move_to_line_end(tui_editor_t *ed);
 bool tui_editor_is_empty(const tui_editor_t *ed);
 void tui_editor_clear(tui_editor_t *ed);
 void tui_editor_undo(tui_editor_t *ed);
+void tui_editor_redo(tui_editor_t *ed); /* tui.editor.redo (omp 0684e54895) */
 void tui_editor_add_history(tui_editor_t *ed, const char *text);
 /* Push a non-blank draft onto the in-memory up/down history (Editor.rememberDraft). */
 void tui_editor_remember_draft(tui_editor_t *ed);

@@ -15,6 +15,7 @@ static volatile sig_atomic_t g_loop_active;
 static volatile sig_atomic_t g_restore_needed;
 static volatile sig_atomic_t g_kitty_pushed;
 static volatile sig_atomic_t g_mok;
+static volatile sig_atomic_t g_alt_scroll; /* DEC 1007 owned (reported reset, set while the alternate screen is up) */
 #ifdef _WIN32
 static volatile sig_atomic_t g_w32im; /* win32-input-mode requested (CSI ? 9001 h) */
 #endif
@@ -49,6 +50,7 @@ static void emergency_restore(void) {
         static const char base[] = "\x1b[?2026l\x1b[?2004l\x1b[?1004l\x1b[0m\x1b[?25h\r\n";
         if (g_kitty_pushed) write_all_raw(g_restore_fd, "\x1b[<u", 4);
         if (g_mok) write_all_raw(g_restore_fd, "\x1b[>4;0m", 7);
+        if (g_alt_scroll) write_all_raw(g_restore_fd, "\x1b[?1007l", 8);
 #ifdef _WIN32
         if (g_w32im) write_all_raw(g_restore_fd, "\x1b[?9001l", 8);
 #endif
@@ -193,6 +195,9 @@ void tui_term_start(tui_term_t *t) {
         g_atexit_registered = true;
     }
     tui_term_bracketed_paste(t, true);
+    /* DEC 1007 (alternate scroll: wheel → arrow keys on the alternate screen): reported reset means ours to set while
+     * a full-screen page without mouse reporting is up (omp 4c0007d573, 00212a772e) */
+    if (t->is_tty) tui_term_puts(t, "\x1b[?1007$p");
     if (t->is_tty && !env_truthy("OMC_TUI_NO_KITTY")) {
         /* query kitty keyboard support, then DA1 as a sentinel */
         tui_term_puts(t, "\x1b[?u\x1b[c");
@@ -203,6 +208,12 @@ void tui_term_start(tui_term_t *t) {
     tui_term_flush(t);
 }
 
+const char *tui_term_alt_scroll_switch(tui_term_t *t, bool alternate) {
+    t->alt_up = alternate;
+    if (!t->alt_scroll) return "";
+    return alternate ? "\x1b[?1007h" : "\x1b[?1007l";
+}
+
 void tui_term_set_mouse_capture(tui_term_t *t, bool on) { tui_term_set_mouse_mode(t, on ? 2 : 0); }
 
 void tui_term_set_mouse_mode(tui_term_t *t, int mode) {
@@ -210,6 +221,8 @@ void tui_term_set_mouse_mode(tui_term_t *t, int mode) {
     if (t->mouse_capture == on && (!on || t->mouse_drag == drag)) return;
     bool live = t->started && t->is_tty;
     if (live && t->mouse_capture) tui_term_puts(t, mouse_off_seq(t));
+    /* iTerm2 resets alternate scroll on each OSC 133;A mark: re-assert it when mouse reporting turns off there */
+    if (live && !on && t->alt_scroll && t->alt_up) tui_term_puts(t, "\x1b[?1007h");
     t->mouse_capture = on;
     t->mouse_drag = drag;
     if (!live) return;
@@ -235,6 +248,11 @@ void tui_term_stop(tui_term_t *t) {
     tui_term_bracketed_paste(t, false);
     if (t->focus_events) tui_term_focus_events(t, false);
     if (t->mouse_capture && t->is_tty) tui_term_puts(t, mouse_off_seq(t));
+    if (t->alt_scroll) {
+        tui_term_puts(t, "\x1b[?1007l");
+        t->alt_scroll = t->alt_up = false;
+        g_alt_scroll = 0;
+    }
     extern bool g_inband;
     if (g_inband) {
         tui_term_puts(t, "\x1b[?2048l");
@@ -274,6 +292,18 @@ void tui_term_set_size(tui_term_t *t, int cols, int rows) {
 bool tui_term_handle_response(tui_term_t *t, const char *seq, size_t n) {
     if (n < 4 || seq[0] != '\x1b' || seq[1] != '[' || seq[2] != '?') return false;
     char fin = seq[n - 1];
+    if (fin == 'y' && n == 11 && !memcmp(seq, "\x1b[?1007;", 8) && seq[9] == '$') { /* DECRPM for DEC 1007 */
+        int st = seq[8] - '0'; /* 2: reset but settable (iTerm2's default) */
+        if (st == 2 && t->started && !t->alt_scroll) {
+            t->alt_scroll = true;
+            g_alt_scroll = 1;
+            if (t->alt_up) {
+                tui_term_puts(t, "\x1b[?1007h");
+                tui_term_flush(t);
+            }
+        }
+        return true;
+    }
     if (fin == 'u') {
         int reported = atoi(seq + 3);
         if (!t->started || t->kitty_active) return true;
@@ -329,17 +359,32 @@ void tui_term_printf(tui_term_t *t, const char *fmt, ...) {
 
 #ifdef _WIN32
 /* terminal.ts chunkForConPTY: ConPTY ties viewport tracking to each WriteFile, and a write past ~32 KiB leaves the host's
- * viewport parked where it started. Writes stay within 16 KiB, cut after the last line terminator in range (a `\n`, or
- * a `\r` that does not open a `\r\n`, so rows and escape sequences stay whole), else at a UTF-8 boundary. */
+ * viewport parked where it started. Writes stay within 16 KiB, cut at the last point a write may end (mayEndBefore, omp
+ * 2386e63b58: past a line terminator, past a string terminator `ESC \`, or before a CSI, a tmux passthrough's doubled
+ * ESCs not counting), so another program writing to the console never lands inside a row or a sequence; a window
+ * without such a point is cut at a UTF-8 boundary. */
 #define CONPTY_WRITE_CHUNK (16 * 1024)
+
+/* the ESC at `at` is a real one, not the second of a pair a tmux passthrough doubles */
+static bool real_esc(const char *s, size_t at) {
+    size_t run = 0;
+    while (run < at && s[at - 1 - run] == '\x1b') run++;
+    return run % 2 == 0;
+}
+
+static bool may_end_before(const char *s, size_t n, size_t at) {
+    char prev = s[at - 1];
+    if (prev == '\n') return true;
+    if (prev == '\r') return at >= n || s[at] != '\n';
+    if (prev == '\\') return at >= 2 && s[at - 2] == '\x1b' && real_esc(s, at - 2);
+    return at + 1 < n && s[at] == '\x1b' && s[at + 1] == '[' && real_esc(s, at);
+}
 
 static size_t conpty_chunk(const char *s, size_t n) {
     if (n <= CONPTY_WRITE_CHUNK) return n;
     size_t cut = 0;
-    for (size_t i = 0; i < CONPTY_WRITE_CHUNK; i++) {
-        if (s[i] == '\n') cut = i + 1;
-        else if (s[i] == '\r' && s[i + 1] != '\n') cut = i + 1;
-    }
+    for (size_t i = 1; i <= CONPTY_WRITE_CHUNK; i++)
+        if (may_end_before(s, n, i)) cut = i;
     if (cut) return cut;
     cut = CONPTY_WRITE_CHUNK;
     while (cut > 0 && ((unsigned char)s[cut] & 0xC0) == 0x80) cut--;

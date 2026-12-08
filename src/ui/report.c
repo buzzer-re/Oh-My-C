@@ -174,7 +174,8 @@ void ui_close_sheet(ui_t *u) {
     R.sheet = NULL;
     tui_overlay_hide(u->tui, s);
     tui_alt_screen(u->tui, false);
-    tui_set_focus(u->tui, &u->editor->base);
+    /* a prompt that asked for the keys while the page was open has them now */
+    if (!tui_focus(u->tui) || tui_focus(u->tui) == &u->editor->base) ui_focus_editor_area(u);
     tui_request_render(u->tui);
     tui_component_destroy(s);
 }
@@ -185,10 +186,11 @@ void ui_show_sheet(ui_t *u, tui_component_t *c) {
     tui_alt_screen(u->tui, true);
     tui_overlay_opts_t o = {TUI_ANCHOR_TOP, 0, 0, 0, 0};
     tui_overlay_show(u->tui, c, &o);
+    tui_overlay_block_under(u->tui, c); /* blockUnderlyingFocus (omp 61384081d3) */
     tui_request_render(u->tui);
 }
 
-bool ui_report_dismiss(ui_t *u) {
+static bool drop_docked(ui_t *u) {
     if (!R.docked) return false;
     report_t *r = R.docked;
     R.docked = NULL;
@@ -197,8 +199,15 @@ bool ui_report_dismiss(ui_t *u) {
     return true;
 }
 
+/* dismissCommandReport: Shell.dismissDock, so the report's rows don't stay blank over a dock held at the bottom */
+bool ui_report_dismiss(ui_t *u) {
+    if (!drop_docked(u)) return false;
+    tui_release_dock(u->tui);
+    return true;
+}
+
 void ui_report_clear(ui_t *u) {
-    ui_report_dismiss(u);
+    drop_docked(u);
     ui_close_sheet(u);
 }
 

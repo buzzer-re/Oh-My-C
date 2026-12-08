@@ -6,6 +6,7 @@
 #include "img/img.h"
 #include "tui/termcaps.h"
 #include "ui/ui.h"
+#include "tui/theme.h"
 
 #include <ctype.h>
 #include <math.h>
@@ -181,6 +182,38 @@ static void test_images(void) {
     strvec_free(&rows);
 }
 
+/* omp 3aa0569c83 italicsDefault: screen* terminfo draws SGR 3 as reverse video */
+static void test_italics(void) {
+    unsetenv("TMUX");
+    unsetenv("STY");
+    unsetenv("BYOBU_TERM");
+    setenv("TERM", "xterm-256color", 1);
+    CHECK(tui_italics_detect());
+    setenv("TERM", "screen-256color", 1);
+    CHECK(!tui_italics_detect());
+    setenv("TERM", "screen", 1);
+    CHECK(!tui_italics_detect());
+    setenv("TERM", "screenx", 1);
+    CHECK(tui_italics_detect());
+    setenv("TERM", "tmux-256color", 1);
+    CHECK(tui_italics_detect());
+    setenv("BYOBU_TERM", "screen-256color", 1);
+    CHECK(tui_italics_detect()); /* BYOBU_TERM counts only inside tmux/screen */
+    setenv("TMUX", "/tmp/x,1,0", 1);
+    CHECK(!tui_italics_detect());
+    unsetenv("TMUX");
+    unsetenv("BYOBU_TERM");
+    unsetenv("TERM");
+    tui_set_italics(false);
+    char *s = tui_italic("x");
+    CHECK(!strcmp(s, "x"));
+    free(s);
+    tui_set_italics(true);
+    s = tui_italic("x");
+    CHECK(!strcmp(s, "\x1b[3mx\x1b[23m"));
+    free(s);
+}
+
 static void test_protocols(void) {
     clear_env();
     CHECK(tui_resolve_image_protocol("kitty", true) == TUI_IMG_KITTY);
@@ -188,6 +221,12 @@ static void test_protocols(void) {
     CHECK(tui_hyperlinks_detect("rex")); /* omp 5d7135364c: Rex renders OSC 8 links */
     CHECK(tui_resolve_image_protocol("ghostty", false) == TUI_IMG_KITTY);
     CHECK(tui_resolve_image_protocol("iterm2", true) == TUI_IMG_ITERM2);
+#ifdef _WIN32
+    CHECK(tui_resolve_image_protocol("warp", true) == TUI_IMG_NONE);
+#else
+    if (!getenv("WSL_DISTRO_NAME") && !getenv("WSL_INTEROP")) /* omp 8db89d5b52: Warp draws iTerm2 images */
+        CHECK(tui_resolve_image_protocol("warp", true) == TUI_IMG_ITERM2);
+#endif
     CHECK(tui_resolve_image_protocol("vscode", true) == TUI_IMG_NONE);
     CHECK(tui_resolve_image_protocol("base", true) == TUI_IMG_NONE);
     setenv("TERM", "xterm-ghostty", 1);
@@ -370,6 +409,7 @@ static void test_tokrate(void) {
 int main(void) {
     test_images();
     test_protocols();
+    test_italics();
     test_hyperlinks();
     test_cache_marker();
     test_tokrate();

@@ -313,6 +313,33 @@ int main(void) {
     /* the captures ran in tmux: no U+FE0F forms, one-cell status slots use their text fallbacks (✓ ▲ ■ ▣) */
     tui_sym_set_emoji(false, false);
 
+    { /* word diffs keep each side's exact text and tab indent; whitespace is no change; past the budget no marks
+       * (omp 6d1f6ddfa6, 7f42c36046, 51a7643cca) */
+        strvec_t out = {0};
+        tc_render_diff("-1|\tif (ready)\n+1|\tif (ready && staged)", NULL, &out);
+        char *r0 = out.n > 0 ? tui_strip_ansi(out.v[0]) : xstrdup(""), *r1 = out.n > 1 ? tui_strip_ansi(out.v[1]) : xstrdup("");
+        CHECK(out.n == 2 && str_eq(r0, "  -1\xe2\x94\x82 \xe2\x86\x92 if (ready)") && str_eq(r1, "   +\xe2\x94\x82 \xe2\x86\x92 if (ready && staged)"),
+              "tab indent kept in word diff: [%s] [%s]", r0, r1);
+        CHECK(out.n == 2 && strstr(out.v[1], "\x1b[7m&& staged\x1b[27m"), "changed words marked");
+        free(r0), free(r1);
+        strvec_free(&out);
+        tc_render_diff("-1|let x = 1;\n+1|let  x = 2;", NULL, &out);
+        CHECK(out.n == 2 && strstr(out.v[0], "\x1b[7m1\x1b[27m") && strstr(out.v[1], "\x1b[7m2\x1b[27m") &&
+                  !strstr(out.v[1], "\x1b[7m \x1b[27m") && !strstr(out.v[1], "\x1b[7m  "),
+              "whitespace shifts are no change");
+        strvec_free(&out);
+        sb_t a = SB_INIT, b = SB_INIT;
+        sb_append(&a, "-1|");
+        sb_append(&b, "+1|");
+        for (int i = 0; i < 256; i++) sb_append(&a, "\xe5\xb1\xb1"), sb_append(&b, "\xe5\xb7\x9d"); /* 山 / 川 */
+        sb_putc(&a, '\n');
+        sb_append(&a, sb_cstr(&b));
+        tc_render_diff(sb_cstr(&a), NULL, &out);
+        CHECK(out.n == 2 && !strstr(out.v[0], "\x1b[7m") && !strstr(out.v[1], "\x1b[7m"), "divergent rows stay unmarked");
+        strvec_free(&out);
+        sb_free(&a);
+        sb_free(&b);
+    }
     { /* answerless web search: no Answer section, each source shows its cleaned excerpt (omp e42b1f9e89) */
         json_t *a = J("{\"query\":\"q\"}");
         json_t *r = J("{\"content\":[{\"type\":\"text\",\"text\":\"1. A\\n2. B\"}],\"details\":{\"response\":{"

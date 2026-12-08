@@ -7,6 +7,7 @@
 
 #include "tui/ansi.h"
 #include "tui/latex_symbols.h"
+#include "tui/theme.h"
 
 #include <ctype.h>
 #include <math.h>
@@ -1080,7 +1081,7 @@ static void transition(sb_t *b, const frame_t *from, const frame_t *to) {
         if (from->bold) sb_append(b, "\x1b[22m");
         if (to->bold) sb_append(&opens, "\x1b[1m");
     }
-    if (from->italic != to->italic) {
+    if (from->italic != to->italic && tui_italics()) { /* omp 788f32fd71: \emph, \textit gated on SGR 3 support */
         if (from->italic) sb_append(b, "\x1b[23m");
         if (to->italic) sb_append(&opens, "\x1b[3m");
     }

@@ -107,9 +107,38 @@ void ui_set_color_blind(bool on) { g_color_blind = on; }
 
 static bool terminal_is_light(void) { return str_eq(tui_detect_theme_name(), "light"); }
 
+/* ThemeController.loadError: the theme that failed to load and that `dark` stands in for; cleared by the next
+ * successful load (omp bbeb8f328b) */
+static char *g_load_err_name, *g_load_err;
+
 void ui_theme_auto(void) {
     const char *name = terminal_is_light() ? settings_str("theme.light", "light") : settings_str("theme.dark", "titanium");
-    if (!ui_theme_preview(name, NULL)) ui_theme_preview(terminal_is_light() ? "light" : "titanium", NULL);
+    char *e = NULL;
+    free(g_load_err_name);
+    free(g_load_err);
+    g_load_err_name = g_load_err = NULL;
+    if (ui_theme_preview(name, &e)) return;
+    g_load_err_name = xstrdup(name);
+    g_load_err = e ? e : xstrdup("unknown error");
+    ui_theme_preview("dark", NULL); /* FALLBACK_THEME */
+}
+
+char *ui_theme_load_warning(void) {
+    if (!g_load_err_name) return NULL;
+    return xasprintf("Theme \"%s\" could not load; using \"dark\". %s", g_load_err_name, g_load_err);
+}
+
+/* #warnThemeLoadError: warn once per failure (a repeated fallback does not warn again) */
+void ui_warn_theme_load(ui_t *u) {
+    static char *warned;
+    char *msg = ui_theme_load_warning();
+    if (str_eq(msg, warned) || (!msg && !warned)) {
+        free(msg);
+        return;
+    }
+    free(warned);
+    warned = msg;
+    if (msg) add_notice(u, "warning", msg);
 }
 
 void ui_apply_appearance(void) {

@@ -1,5 +1,6 @@
 /* test_tui.c - unit tests for src/tui */
 #include "core/core.h"
+#include "core/embed.h"
 #include "core/fs.h"
 #include "core/json.h"
 #include "tui/ansi.h"
@@ -10,6 +11,7 @@
 #include "tui/latex.h"
 #include "tui/markdown.h"
 #include "tui/motion.h"
+#include "tui/notify.h"
 #include "tui/render.h"
 #include "tui/term.h"
 #include "tui/theme.h"
@@ -170,6 +172,12 @@ static void test_keys(void) {
     CHECK(k[1].kind == TUI_KEY_PASTE);
     CHECK_STR(k[1].text, "hello\r\nworld");
     CHECK(k[2].codepoint == 'y');
+    for (size_t i = 0; i < n; i++) tui_key_free(&k[i]);
+    /* tmux extended-keys re-encodes a paste's control bytes as Ctrl+<letter> keys (omp c11f6b5029) */
+    p = "\x1b[200~a\x1b[106;5ub\x1b[27;5;109~c\x1b[27;5u\x1b[49;5u\x1b[201~";
+    n = tui_keys_decode_all(p, strlen(p), k, 8);
+    CHECK(n == 1 && k[0].kind == TUI_KEY_PASTE);
+    CHECK_STR(k[0].text, "a\nb\rc\x1b[27;5u\x1b[49;5u");
     for (size_t i = 0; i < n; i++) tui_key_free(&k[i]);
 
     /* focus + responses */
@@ -405,6 +413,18 @@ static void test_theme(void) {
     CHECK(th == NULL && err && strstr(err, "missing required colors"));
     free(err);
     json_free(j);
+    /* a theme without btwMode takes accent (omp bbeb8f328b) */
+    size_t dn = 0;
+    const char *dd = embed_get("assets/tui/themes/dark.json", &dn);
+    j = dd ? json_parse(dd, dn, NULL) : NULL;
+    CHECK(j != NULL);
+    if (j) {
+        json_del((json_t *)json_get(j, "colors"), "btwMode");
+        th = tui_theme_from_json(j, TUI_COLOR_TRUECOLOR, NULL);
+        CHECK(th && !strcmp(th->fg[TUI_TC_BTW_MODE], th->fg[TUI_TC_ACCENT]));
+        tui_theme_free(th);
+        json_free(j);
+    }
 }
 
 /* ---------- markdown ---------- */
@@ -1515,6 +1535,52 @@ static void test_renderer_keep_dock(void) {
     strvec_free(&v.scrollback);
 }
 
+/* a dismissed dock panel (tui_release_dock): the frame that would hold its rows blank over a dock at the bottom replays
+ * instead, the dock moving up against the transcript, also when that frame already owes a dock-keeping replay; inside a
+ * multiplexer the dock stays held (omp 2e2cb6c3c8, 729203c56b) */
+static void test_renderer_release_dock(void) {
+    int pfd[2];
+    CHECK(pipe(pfd) == 0);
+    fcntl(pfd[0], F_SETFL, O_NONBLOCK);
+    tui_term_t *tm = tui_term_new(-1, pfd[1]);
+    tui_term_set_size(tm, VT_COLS, VT_ROWS);
+    tui_t *t = tui_new(tm);
+    vt_t v;
+    vt_init(&v);
+    for (int i = 0; i < 6; i++) {
+        char buf[32];
+        snprintf(buf, sizeof buf, "row %d", i);
+        tui_container_add(tui_root(t), &tui_text_new(buf, 0, 0)->base);
+    }
+    tui_component_t *mark = xcalloc(1, sizeof *mark);
+    tui_component_init(mark, &DOCKMARK_VT);
+    tui_container_add(tui_root(t), mark);
+    tui_text_t *panel = tui_text_new("panel 0\npanel 1\npanel 2", 0, 0);
+    tui_container_add(tui_root(t), &panel->base);
+    tui_container_add(tui_root(t), &tui_text_new("dock", 0, 0)->base);
+    bool mux = tui_inside_multiplexer();
+    for (int pass = 0; pass < 2; pass++) {
+        panel->base.hidden = false;
+        vt_render(&v, t, pfd[0]);
+        vt_render(&v, t, pfd[0]);
+        char *last = vt_row(v.screen[VT_ROWS - 1]);
+        CHECK(str_eq(last, "dock"));
+        free(last);
+        panel->base.hidden = true;
+        if (pass == 1) tui_request_replay_keep_dock(t); /* a replay already owed (a compaction) */
+        tui_release_dock(t);
+        vt_render(&v, t, pfd[0]);
+        char *r6 = vt_row(v.screen[6]);
+        last = vt_row(v.screen[VT_ROWS - 1]);
+        CHECK(mux ? str_eq(last, "dock") : str_eq(r6, "dock") && str_eq(last, ""));
+        free(r6), free(last);
+    }
+    tui_free(t);
+    free(drain_fd(pfd[0]));
+    close(pfd[0]);
+    strvec_free(&v.scrollback);
+}
+
 /* tui.screen: fullscreen: the alternate screen, the dock on the bottom rows, the transcript in a window over them with a
  * scrollbar; PgUp scrolls a page (the window less one row), the end follows the tail again */
 static void test_renderer_fullscreen(void) {
@@ -2085,6 +2151,18 @@ static void test_wp6_editor(void) {
     check_text(ed, "hello ");
     feed(ed, "\x1f");
     check_text(ed, "hello");
+    /* redo (Ctrl+^, the prompt only) brings undone edits back; a new edit drops the redo history (omp 0684e54895) */
+    feed(ed, "\x1e");
+    check_text(ed, "hello"); /* other fields keep no redo key */
+    ed->redo_key = true;
+    feed(ed, "\x1e");
+    check_text(ed, "hello ");
+    feed(ed, "\x1e");
+    check_text(ed, "hello bar");
+    feed(ed, "\x1f");
+    feed(ed, "!");
+    feed(ed, "\x1e");
+    check_text(ed, "hello !");
     tui_component_destroy(&ed->base);
 
     /* # prompt actions: ranked list, accept runs the action; undo removes the transient token first */
@@ -2279,6 +2357,12 @@ static void test_markdown_look(void) {
     tui_md_render("see [docs](https://x.dev/d)", 80, &o, &out);
     char *p = tui_strip_ansi(out.n ? out.v[0] : "");
     CHECK(!strstr(p, "(https://x.dev/d)"));
+    free(p);
+    strvec_free(&out);
+    /* a link with nothing visible to click keeps its URL (omp 8a721272e9) */
+    tui_md_render("see [ ](https://x.dev/e) and ![](https://x.dev/i.png)", 80, &o, &out);
+    p = tui_strip_ansi(out.n ? out.v[0] : "");
+    CHECK(strstr(p, "(https://x.dev/e)") != NULL);
     free(p);
     strvec_free(&out);
     o.hyperlinks = false; /* without OSC 8 the label alone would lose the target */
@@ -2782,7 +2866,41 @@ static void test_latex(void) {
     CHECK(block_eq("\\textsl{\\sqrt[n]{x}}", true, true, W("\xe2\x81\xbf \xe2\x94\x8c\xe2\x94\x80\xe2\x94\x80", " \xe2\x95\xb2\xe2\x94\x82 x")));
 }
 
+/* omp 4c0007d573 / 00212a772e: DEC 1007 reported reset is ours, set only while the alternate screen is up */
+static void test_alternate_scroll(void) {
+    int pfd[2];
+    CHECK(pipe(pfd) == 0);
+    fcntl(pfd[0], F_SETFL, O_NONBLOCK);
+    tui_term_t *tm = tui_term_new(-1, pfd[1]);
+    tm->started = true;
+    CHECK(str_eq(tui_term_alt_scroll_switch(tm, true), "")); /* not owned yet */
+    CHECK(tui_term_handle_response(tm, "\x1b[?1007;2$y", 11));
+    CHECK(tm->alt_scroll);
+    tui_term_flush(tm);
+    char buf[256];
+    ssize_t n = read(pfd[0], buf, sizeof buf - 1);
+    buf[n > 0 ? n : 0] = 0;
+    CHECK(str_eq(buf, "\x1b[?1007h")); /* the alternate screen was up when the reply came */
+    tm->mouse_capture = true;
+    tm->is_tty = true; /* the mouse modes are written only to a live terminal */
+    tui_term_set_mouse_mode(tm, 0); /* mouse reporting off on the alternate screen re-asserts it */
+    tm->is_tty = false;
+    tui_term_flush(tm);
+    n = read(pfd[0], buf, sizeof buf - 1);
+    buf[n > 0 ? n : 0] = 0;
+    CHECK(strstr(buf, "\x1b[?1007h") != NULL);
+    CHECK(str_eq(tui_term_alt_scroll_switch(tm, false), "\x1b[?1007l"));
+    tm->alt_scroll = false;
+    CHECK(tui_term_handle_response(tm, "\x1b[?1007;1$y", 11)); /* the user's own setting is never touched */
+    CHECK(!tm->alt_scroll);
+    tm->started = false;
+    tui_term_free(tm);
+    close(pfd[0]);
+    close(pfd[1]);
+}
+
 int main(void) {
+    test_alternate_scroll();
     test_emoji_forms();
     test_latex();
     test_markdown_look();
@@ -2811,6 +2929,7 @@ int main(void) {
     test_renderer();
     test_renderer_viewport();
     test_renderer_keep_dock();
+    test_renderer_release_dock();
     test_renderer_fullscreen();
     test_resize_scrollback();
     test_loop();

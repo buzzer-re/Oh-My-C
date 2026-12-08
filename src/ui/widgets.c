@@ -56,8 +56,10 @@ char *ui_editor_keys(const char *action) {
     sb_t b = SB_INIT;
     for (size_t i = 0; keys && i < keys->n; i++) {
         char *h = ui_key_hint(keys->v[i]);
-        if (i) sb_putc(&b, '/');
-        sb_append(&b, h);
+        if (*h) { /* formatKeys: a blanked key leaves no stray slash (omp 7bcde47caf) */
+            if (b.len) sb_putc(&b, '/');
+            sb_append(&b, h);
+        }
         free(h);
     }
     return sb_detach(&b);

@@ -96,7 +96,7 @@ static void emit_style(sb_t *b, const md_ctx_t *c, const istyle_t *s) {
     if (role && !c->run_forced) sb_append(b, tui_ansi_fg_seq(c->th, TUI_ANSI_MAGENTA));
     sb_append(b, role ? c->deflt_exempt : c->deflt);
     if (s->bold) sb_append(b, "\x1b[1m");
-    if (s->italic) sb_append(b, "\x1b[3m");
+    if (s->italic) sb_append(b, tui_em_on());
     if (s->strike) sb_append(b, "\x1b[9m");
 }
 
@@ -319,7 +319,7 @@ static void emit_link(const char *text, size_t tn, const char *url, size_t un, c
     char outer[64];
     snprintf(outer, sizeof outer, "%s%s%s%s",
              g_colorful && (st->bold || st->italic) && !c->run_forced ? tui_ansi_fg_seq(c->th, TUI_ANSI_MAGENTA) : "",
-             st->bold ? "\x1b[1m" : "", st->italic ? "\x1b[3m" : "", st->strike ? "\x1b[9m" : "");
+             st->bold ? "\x1b[1m" : "", st->italic ? tui_em_on() : "", st->strike ? "\x1b[9m" : "");
     md_ctx_t lc;
     ctx_extend(&lc, c, outer, tui_fg_seq(c->th, TUI_TC_MD_LINK), "\x1b[4m");
     ctx_exempt(&lc);
@@ -331,15 +331,23 @@ static void emit_link(const char *text, size_t tn, const char *url, size_t un, c
     }
     istyle_t ls = {0};
     emit_style(b, &lc, &ls);
+    size_t label_at = b->len;
     if (depth < 3) render_inline(text, tn, &lc, b, depth + 1);
     else sb_appendn(b, text, tn);
+    /* a label with nothing visible to click (empty, whitespace, an alt-less image) keeps the suffix even with link
+     * URLs hidden, or the link would vanish (omp 8a721272e9) */
+    bool unlabeled = tui_visible_width_n(b->s ? b->s + label_at : "", b->len - label_at) == 0;
+    for (size_t i = 0; i < tn && !unlabeled; i++)
+        if (!isspace((unsigned char)text[i])) break;
+        else if (i + 1 == tn) unlabeled = true;
+    if (!tn) unlabeled = true;
     if (hl) sb_append(b, TUI_LINK_CLOSE);
     sb_append(b, TUI_RESET);
     sb_append(b, c->base);
     sb_append(b, outer);
     bool same = un == 0 || (tn == un && !memcmp(text, url, un));
     if (un > 7 && !strncmp(url, "mailto:", 7) && tn == un - 7 && !memcmp(text, url + 7, tn)) same = true;
-    if (!same && (g_link_urls || !c->o->hyperlinks)) {
+    if (!same && (g_link_urls || !c->o->hyperlinks || unlabeled)) {
         sb_putc(b, ' ');
         if (hl) {
             sb_append(b, "\x1b]8;;");
@@ -807,7 +815,7 @@ static void emit_code(sb_t *b, const md_ctx_t *c, const istyle_t *st, const char
     sb_append(b, TUI_RESET);
     sb_append(b, c->base);
     if (st->bold) sb_append(b, "\x1b[1m");
-    if (st->italic) sb_append(b, "\x1b[3m");
+    if (st->italic) sb_append(b, tui_em_on());
     if (st->strike) sb_append(b, "\x1b[9m");
     sb_append(b, code_seq(c));
     sb_appendn(b, text, n);
@@ -2156,7 +2164,7 @@ static char *hr_str(int width, const char *src, const md_ctx_t *c) {
  * the quote border; literal code rows pass through unbordered */
 /* the quote style: quote color and italic in place of the default prose style */
 static void quote_ctx(md_ctx_t *qc, const md_ctx_t *c) {
-    ctx_extend(qc, c, tui_fg_seq(c->th, TUI_TC_MD_QUOTE), "\x1b[3m", "");
+    ctx_extend(qc, c, tui_fg_seq(c->th, TUI_TC_MD_QUOTE), tui_em_on(), "");
     qc->deflt[0] = 0;
     qc->deflt_exempt[0] = 0;
     qc->run_forced = false;
@@ -2886,10 +2894,10 @@ static void init_ctx(md_ctx_t *c, const tui_md_opts_t *o) {
     else if (o->text_slot >= 0 && strcmp(tui_fg_seq(c->th, (tui_tc_t)o->text_slot), "\x1b[39m") != 0)
         sb_append(&d, tui_fg_seq(c->th, (tui_tc_t)o->text_slot)); /* an empty theme color styles nothing: role colors stay */
     bool colored = d.len > 0;
-    if (o->italic) sb_append(&d, "\x1b[3m");
+    if (o->italic) sb_append(&d, tui_em_on());
     snprintf(c->deflt, sizeof c->deflt, "%s", sb_cstr(&d));
     sb_free(&d);
-    if (o->prose_fg) snprintf(c->deflt_exempt, sizeof c->deflt_exempt, "%s", o->italic ? "\x1b[3m" : "");
+    if (o->prose_fg) snprintf(c->deflt_exempt, sizeof c->deflt_exempt, "%s", o->italic ? tui_em_on() : "");
     else memcpy(c->deflt_exempt, c->deflt, sizeof c->deflt);
     c->run_forced = colored && !o->prose_fg;
 }

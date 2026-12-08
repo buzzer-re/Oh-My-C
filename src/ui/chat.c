@@ -15,12 +15,14 @@
 #include "ui/tools/tc.h"
 #include "tools/outsink.h"
 #include "ui/usage.h"
+#include "img/imgpipe.h"
 #include "config/usage.h"
 #include "coding/turn_recovery.h"
 
 #include "config/settings.h"
 
 #include <ctype.h>
+#include <inttypes.h>
 #include <math.h>
 #include <time.h>
 
@@ -305,6 +307,18 @@ static void render_user(msgview_t *v, int width, strvec_t *o) {
         }
     }
     free(shown);
+    /* attached images under the bubble, one under another, where the terminal draws images; terminal.showImages hides
+     * them and a terminal without images keeps the bubble alone (omp ef7537bba6) */
+    if (v->images && ui_inline_images()) {
+        const json_t *img;
+        json_arr_foreach(v->images, k, img) {
+            const char *data = json_get_str(img, "data");
+            char *key = xasprintf("user:%016" PRIx64, img_hash(data, strlen(data))); /* by content: views rebuild */
+            strvec_push(o, "");
+            ui_image_rows(data, json_get_str(img, "mimeType"), key, width, o);
+            free(key);
+        }
+    }
 }
 
 /* ---------- user-invoked skill (chat/skill-message.ts SkillMessageComponent) ---------- */
@@ -795,6 +809,18 @@ void ui_image_rows(const char *b64, const char *mime, const char *key, int width
     char sgr[48];
     snprintf(sgr, sizeof sgr, "%s", tui_fg_seq(TH(), TUI_TC_TOOL_OUTPUT));
     tui_image_render(b64, mime, key, NULL, width, &io, sgr, out);
+}
+
+json_t *ui_user_images(const json_t *list) {
+    json_t *imgs = NULL;
+    const json_t *e;
+    json_arr_foreach(list, i, e) {
+        const json_t *img = json_get(e, "image") ? json_get(e, "image") : e;
+        if (!str_eq(json_get_str(img, "type"), "image") || !json_get_str(img, "data")) continue;
+        if (!imgs) imgs = json_arr();
+        json_push(imgs, json_clone(img));
+    }
+    return imgs;
 }
 
 void ui_read_images(ui_t *u, const char *id, const json_t *content) {
@@ -1484,6 +1510,7 @@ static void mv_destroy(tui_component_t *c) {
     reveal_stop(v);
     json_free(v->msg);
     json_free(v->tool_images);
+    json_free(v->images);
     free(v->text);
     free(v->retry_note);
     free(v->tool_name);
@@ -2408,7 +2435,8 @@ void ui_bg_compaction_stop(ui_t *u) {
 /* ---------------------------------------------------------------------- */
 
 
-/* omp buildAsyncResultBlock: one `✔ Background job completed [type] id (duration)` row per delivered job */
+/* omp buildAsyncResultBlock: one `✔ Background job completed|failed|cancelled [type] id (duration)` row per delivered
+ * job, toned by the job's status (omp e89b6625fd; a job an older session wrote without a status reads as completed) */
 void ui_async_result(ui_t *u, const json_t *m) {
     if (!str_eq(json_get_str(m, "customType"), "async-result")) return;
     const json_t *jobs = json_get_arr(json_get_obj(m, "details"), "jobs");
@@ -2416,9 +2444,12 @@ void ui_async_result(ui_t *u, const json_t *m) {
     sb_t b = SB_INIT;
     json_t *j;
     json_arr_foreach(jobs, i, j) {
-        char *head = xasprintf("%s Background job completed", tui_sym("status.success"));
+        const char *status = json_get_str(j, "status");
+        bool failed = str_eq(status, "failed"), cancelled = str_eq(status, "cancelled");
+        char *head = xasprintf("%s Background job %s", tui_sym(failed ? "status.error" : cancelled ? "status.warning" : "status.success"),
+                               failed ? "failed" : cancelled ? "cancelled" : "completed");
         char *type = xasprintf("[%s]", json_get_str(j, "type") ? json_get_str(j, "type") : "job");
-        char *h = fg(TUI_TC_SUCCESS, head), *t = fg(TUI_TC_DIM, type);
+        char *h = fg(failed ? TUI_TC_ERROR : cancelled ? TUI_TC_WARNING : TUI_TC_SUCCESS, head), *t = fg(TUI_TC_DIM, type);
         char *id = fg(TUI_TC_ACCENT, json_get_str(j, "jobId") ? json_get_str(j, "jobId") : "unknown");
         if (b.len) sb_putc(&b, '\n');
         sb_appendf(&b, "%s %s %s", h, t, id);
@@ -2506,6 +2537,7 @@ static void replay_message(ui_t *u, const json_t *m, hmap_t *pending) {
         if (text && *text) {
             msgview_t *v = mv_new(MV_USER);
             v->text = text;
+            v->images = ui_user_images(json_get_arr(m, "content"));
             if (json_get_bool(m, "synthetic", false)) { /* hidden prompts: goal/advisor continuations, rules */
                 tui_component_destroy(&v->base);
                 ui_async_result(u, m);

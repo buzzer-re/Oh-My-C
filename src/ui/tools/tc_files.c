@@ -722,25 +722,81 @@ static void tokenize(const char *s, strvec_t *out) {
     }
 }
 
-/* renderIntraLineDiff via token LCS; inverse on changed tokens (leading whitespace of the first change kept plain) */
+/* diffWords treats whitespace as equal for matching: two tokens match when equal or both whitespace */
+static bool tok_eq(const char *a, const char *b) {
+    if (!strcmp(a, b)) return true;
+    return isspace((unsigned char)a[0]) && isspace((unsigned char)b[0]);
+}
+
+/* withinWordBudget (omp 6d1f6ddfa6, 7f42c36046): an estimate of the changed tokens outside the identical ends; ASCII
+ * word runs count once, other non-space code points one each. Past 128 the replacement is left unmarked. */
+#define WORD_EDIT_BUDGET 128
+static bool within_word_budget(const char *a, const char *b) {
+    size_t la = strlen(a), lb = strlen(b);
+    if (la + lb <= WORD_EDIT_BUDGET) return true;
+    size_t end = MIN(la, lb), start = 0, suffix = 0;
+    while (start < end && a[start] == b[start]) start++;
+    while (suffix < end - start && a[la - 1 - suffix] == b[lb - 1 - suffix]) suffix++;
+    if (la + lb - 2 * (start + suffix) <= WORD_EDIT_BUDGET) return true;
+    int left = WORD_EDIT_BUDGET;
+    const char *sides[2] = {a, b};
+    size_t lens[2] = {la, lb};
+    for (int s = 0; s < 2; s++) {
+        const char *p = sides[s] + start, *e = sides[s] + lens[s] - suffix;
+        while (p < e) {
+            unsigned char c = (unsigned char)*p;
+            if (isalnum(c) || c == '_') {
+                while (p < e && (isalnum((unsigned char)*p) || *p == '_')) p++;
+            } else if (isspace(c)) {
+                p++;
+                continue;
+            } else {
+                uint32_t cp;
+                int k = utf8_decode(p, (size_t)(e - p), &cp);
+                p += k > 0 ? k : 1;
+            }
+            if (--left < 0) return false;
+        }
+    }
+    return true;
+}
+
+/* changedWordRuns via token LCS: inverse on changed tokens (each side's first change keeps its leading whitespace
+ * plain). Each side keeps its exact text; whitespace never counts as a change (diffWords). Identical sides and
+ * replacements past the word budget stay unmarked. */
 static void intra_line(const char *old_s, const char *new_s, char **rem, char **add) {
+    if (!strcmp(old_s, new_s) || !within_word_budget(old_s, new_s)) {
+        *rem = xstrdup(old_s);
+        *add = xstrdup(new_s);
+        return;
+    }
     strvec_t a = {0}, b = {0};
     tokenize(old_s, &a);
     tokenize(new_s, &b);
-    size_t n = a.n, m = b.n;
+    /* identical ends stay out of the LCS table */
+    size_t pre = 0;
+    while (pre < a.n && pre < b.n && tok_eq(a.v[pre], b.v[pre])) pre++;
+    size_t suf = 0;
+    while (suf < a.n - pre && suf < b.n - pre && tok_eq(a.v[a.n - 1 - suf], b.v[b.n - 1 - suf])) suf++;
+    size_t n = a.n - pre - suf, m = b.n - pre - suf;
     if (n * m > 250000) {
-        *rem = tui_inverse(old_s);
-        *add = tui_inverse(new_s);
+        *rem = xstrdup(old_s);
+        *add = xstrdup(new_s);
         strvec_free(&a);
         strvec_free(&b);
         return;
     }
+    char **av = a.v + pre, **bv = b.v + pre;
     int *L = xcalloc((n + 1) * (m + 1), sizeof(int));
 #define LL(i, j) L[(i) * (m + 1) + (j)]
     for (size_t i = n; i-- > 0;)
         for (size_t j = m; j-- > 0;)
-            LL(i, j) = !strcmp(a.v[i], b.v[j]) ? LL(i + 1, j + 1) + 1 : MAX(LL(i + 1, j), LL(i, j + 1));
+            LL(i, j) = tok_eq(av[i], bv[j]) ? LL(i + 1, j + 1) + 1 : MAX(LL(i + 1, j), LL(i, j + 1));
     sb_t rb = SB_INIT, ab = SB_INIT;
+    for (size_t k = 0; k < pre; k++) {
+        sb_append(&rb, a.v[k]);
+        sb_append(&ab, b.v[k]);
+    }
     bool first_r = true, first_a = true;
     size_t i = 0, j = 0;
     /* group consecutive removed/added tokens into parts like jsdiff */
@@ -779,21 +835,23 @@ static void intra_line(const char *old_s, const char *new_s, char **rem, char **
         }                                                                     \
     } while (0)
     while (i < n || j < m) {
-        if (i < n && j < m && !strcmp(a.v[i], b.v[j])) {
+        if (i < n && j < m && tok_eq(av[i], bv[j])) {
             FLUSH_PARTS();
-            sb_append(&rb, a.v[i]);
-            sb_append(&ab, b.v[j]);
+            sb_append(&rb, av[i]);
+            sb_append(&ab, bv[j]);
             i++;
             j++;
         } else if (j < m && (i == n || LL(i, j + 1) >= LL(i + 1, j))) {
-            sb_append(&pa, b.v[j++]);
+            sb_append(&pa, bv[j++]);
         } else {
-            sb_append(&pr, a.v[i++]);
+            sb_append(&pr, av[i++]);
         }
     }
     FLUSH_PARTS();
 #undef FLUSH_PARTS
 #undef LL
+    for (size_t k = a.n - suf; k < a.n; k++) sb_append(&rb, a.v[k]);
+    for (size_t k = b.n - suf; k < b.n; k++) sb_append(&ab, b.v[k]);
     free(L);
     sb_free(&pr);
     sb_free(&pa);
@@ -881,7 +939,8 @@ void tc_render_diff(const char *diff, const char *path, strvec_t *out) {
             while (i < lines.n && okv.v[i] && pl.v[i].prefix == '+') i++;
             size_t ae = i;
             if (re - rs == 1 && ae - as == 1) {
-                char *ro = tc_replace_tabs(pl.v[rs].content), *ao = tc_replace_tabs(pl.v[as].content);
+                /* runs on each side's own text, tabs included, so the indent shows as written (omp 7f42c36046) */
+                const char *ro = pl.v[rs].content, *ao = pl.v[as].content;
                 char *rl, *al;
                 intra_line(ro, ao, &rl, &al);
                 char *rv = visualize_indent(rl), *av = visualize_indent(al);
@@ -917,8 +976,6 @@ void tc_render_diff(const char *diff, const char *path, strvec_t *out) {
                 free(av);
                 free(rl);
                 free(al);
-                free(ro);
-                free(ao);
             } else {
                 for (size_t k = rs; k < ae; k++) {
                     char *v = visualize_indent(pl.v[k].content);

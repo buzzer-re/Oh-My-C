@@ -28,6 +28,7 @@
 #include "img/img.h"
 #include "net/http.h"
 #include "text/htmlform.h"
+#include "tools/outsink.h"
 #include "tui/ansi.h"
 #include "tui/termcaps.h"
 #include "ui/tools/tc.h"
@@ -1044,12 +1045,15 @@ static bool paste_into(fd_t *v, const char *text) {
             if (*p == '\r') p++;
         } else sb_putc(&b, *p);
     }
-    const char *flat = sb_cstr(&b);
+    /* controls (escapes included) other than tab and newline would reach the terminal as-is (omp c11f6b5029) */
+    size_t fl = 0;
+    char *flat = out_sanitize(sb_cstr(&b), b.len, &fl);
     if (ed) tui_editor_insert_text(ed, flat);
     else {
         tui_key_t pk = {.kind = TUI_KEY_PASTE, .text = (char *)flat};
         ui_input_key(in, &pk);
     }
+    free(flat);
     sb_free(&b);
     return true;
 }
@@ -1567,42 +1571,72 @@ static void field_runs(fd_t *v, hf_field_t *f, int width, int focused_stop, int 
     else strvec_free(&err_lines);
 }
 
-/* table.ts shrinkEvenly: the widest columns shrink first, level by level, down to their minimums */
-static int shrink_evenly(int *w, const int *mins, size_t n, int overflow) {
-    while (overflow > 0) {
-        int top = -1;
-        for (size_t c = 0; c < n; c++)
-            if (w[c] > mins[c] && w[c] > top) top = w[c];
-        if (top < 0) break;
-        int level = INT_MIN;
-        size_t nwide = 0;
-        for (size_t c = 0; c < n; c++) {
-            if (w[c] <= mins[c]) continue;
-            if (w[c] < top) level = MAX(level, w[c]);
-            else {
-                nwide++;
-                level = MAX(level, mins[c]);
+/* table.ts fitColumns: columns shrink to `available` cells proportional to their longest word, then grow toward their
+ * natural width */
+static void fit_columns(const int *natural, const int *words, size_t count, int available, int *out) {
+    int *min = xcalloc(count + 1, sizeof *min);
+    long min_total = 0;
+    for (size_t i = 0; i < count; i++) min_total += (min[i] = words[i]);
+    if (min_total > available) {
+        int spare = available - (int)count;
+        for (size_t i = 0; i < count; i++) min[i] = 1;
+        if (spare > 0) {
+            long weight = 0, given = 0;
+            for (size_t i = 0; i < count; i++) weight += MAX(0, words[i] - 1);
+            for (size_t i = 0; i < count; i++) {
+                int grow = weight > 0 ? (int)floor((double)MAX(0, words[i] - 1) / (double)weight * spare) : 0;
+                min[i] += grow;
+                given += grow;
             }
+            for (size_t i = 0; given < spare && i < count; i++, given++) min[i]++;
         }
-        int step = MIN(top - level, (int)((overflow + (int)nwide - 1) / (int)nwide));
-        for (size_t c = n; c-- > 0 && overflow > 0;) { /* widest.reverse() */
-            if (w[c] <= mins[c] || w[c] != top) continue;
-            int cut = MIN(step, overflow);
-            w[c] -= cut;
-            overflow -= cut;
-        }
+        min_total = 0;
+        for (size_t i = 0; i < count; i++) min_total += min[i];
     }
-    return overflow;
+    long potential = 0;
+    for (size_t i = 0; i < count; i++) potential += MAX(0, natural[i] - min[i]);
+    long extra = MAX(0, available - min_total), sum = 0;
+    for (size_t i = 0; i < count; i++) {
+        out[i] = min[i] + (potential > 0 ? (int)floor((double)MAX(0, natural[i] - min[i]) / (double)potential * extra) : 0);
+        sum += out[i];
+    }
+    long remaining = available - sum;
+    while (remaining > 0) {
+        bool grew = false;
+        for (size_t i = 0; i < count && remaining > 0; i++)
+            if (out[i] < natural[i]) {
+                out[i]++;
+                remaining--;
+                grew = true;
+            }
+        if (!grew) break;
+    }
+    free(min);
 }
 
-/* table rows over as many lines as their tallest cell: cells word-wrap within their fitted width and keep <br>
- * breaks (renderTableRowLines, omp e701ef8cbe) */
+/* table.ts longestWord: the widest whitespace-separated word, capped at 30 cells */
+static int longest_word(const char *s) {
+    int best = 0;
+    for (const char *p = s; *p;) {
+        while (*p && isspace((unsigned char)*p)) p++;
+        const char *e = p;
+        while (*e && !isspace((unsigned char)*e)) e++;
+        if (e > p) best = MAX(best, tui_visible_width_n(p, (size_t)(e - p)));
+        p = e;
+    }
+    return MIN(best, 30);
+}
+
+/* the table block (omp 1984760ff6, #21176): columns take their widest line when the table fits, else shrink toward
+ * their longest word as markdown tables do; each cell wraps in its column (keeping <br> breaks), a row is as tall as
+ * its tallest cell, columns sit two cells apart and the last one is not padded */
 static void table_lines(const hf_block_t *blk, int width, strvec_t *out) {
     size_t count = 0;
     for (size_t r = 0; r < blk->rows.n; r++) count = MAX(count, blk->rows.v[r].n);
     VEC(char **) cells = {0};
-    int *w = xcalloc(count + 1, sizeof *w), *mins = xcalloc(count + 1, sizeof *mins);
-    for (size_t c = 0; c < count; c++) w[c] = 1;
+    int *natural = xcalloc(count + 1, sizeof *natural), *words = xcalloc(count + 1, sizeof *words),
+        *w = xcalloc(count + 1, sizeof *w);
+    for (size_t c = 0; c < count; c++) words[c] = 1;
     for (size_t r = 0; r < blk->rows.n; r++) {
         char **row = xcalloc(count + 1, sizeof *row);
         for (size_t c = 0; c < count; c++) {
@@ -1612,22 +1646,19 @@ static void table_lines(const hf_block_t *blk, int width, strvec_t *out) {
                 free(t);
             } else row[c] = xstrdup("");
             strvec_t ls = str_split(row[c], "\n");
-            for (size_t k = 0; k < ls.n; k++) w[c] = MAX(w[c], tui_visible_width(ls.v[k]));
+            for (size_t k = 0; k < ls.n; k++) natural[c] = MAX(natural[c], tui_visible_width(ls.v[k]));
             strvec_free(&ls);
+            words[c] = MAX(words[c], longest_word(row[c]));
         }
         vec_push(&cells, row);
     }
-    /* fitWidths: every column wraps, minWidth 4 */
-    int gap = 2, total = 0;
-    for (size_t c = 0; c < count; c++) {
-        total += w[c];
-        mins[c] = MIN(w[c], 4);
-    }
-    shrink_evenly(w, mins, count, total + (count ? (int)(count - 1) * gap : 0) - width);
+    int gap = 2, available = width - gap * (int)(count ? count - 1 : 0), total = 0;
+    for (size_t c = 0; c < count; c++) total += natural[c];
+    if (total <= available) memcpy(w, natural, count * sizeof *w);
+    else fit_columns(natural, words, count, available, w);
     sb_t rule = SB_INIT;
     sb_repeat(&rule, "\xe2\x94\x80", width);
     for (size_t r = 0; r < cells.n; r++) {
-        if (r > 0 && r == blk->header_rows) strvec_push_own(out, fg(TUI_TC_DIM, sb_cstr(&rule)));
         bool head = r < blk->header_rows;
         strvec_t *stacks = xcalloc(count + 1, sizeof *stacks);
         size_t height = 1;
@@ -1641,6 +1672,7 @@ static void table_lines(const hf_block_t *blk, int width, strvec_t *out) {
                 strvec_free(&wrapped);
             }
             if (!hard.n) strvec_push(&stacks[c], "");
+            while (stacks[c].n > 1 && !*stacks[c].v[stacks[c].n - 1]) free(stacks[c].v[--stacks[c].n]);
             strvec_free(&hard);
             height = MAX(height, stacks[c].n);
         }
@@ -1648,17 +1680,20 @@ static void table_lines(const hf_block_t *blk, int width, strvec_t *out) {
             sb_t line = SB_INIT;
             for (size_t c = 0; c < count; c++) {
                 const char *t = l < stacks[c].n ? stacks[c].v[l] : "";
-                char *fit = tui_visible_width(t) > w[c] ? trunc_to(t, w[c]) : xstrdup(t);
-                char *padded = xasprintf("%s%*s", fit, MAX(0, w[c] - tui_visible_width(fit)), "");
-                char *styled = head ? fg_bold(TUI_TC_TEXT, padded) : fg(TUI_TC_MUTED, padded);
-                if (c) sb_append(&line, "  ");
+                char *fit = tui_visible_width(t) > MAX(1, w[c]) ? trunc_to(t, MAX(1, w[c])) : xstrdup(t);
+                char *styled = head ? fg_bold(TUI_TC_TEXT, fit) : fg(TUI_TC_MUTED, fit);
                 sb_append(&line, styled);
+                if (c + 1 < count) sb_appendf(&line, "%*s", MAX(0, w[c] - tui_visible_width(fit)) + gap, "");
                 free(styled);
-                free(padded);
                 free(fit);
             }
-            strvec_push_own(out, sb_detach(&line));
+            char *clipped = tui_visible_width(sb_cstr(&line)) > width ? tui_truncate_to_width(sb_cstr(&line), width, "") : NULL;
+            if (clipped) {
+                strvec_push_own(out, clipped);
+                sb_free(&line);
+            } else strvec_push_own(out, sb_detach(&line));
         }
+        if (blk->header_rows && r == blk->header_rows - 1) strvec_push_own(out, fg(TUI_TC_DIM, sb_cstr(&rule)));
         for (size_t c = 0; c < count; c++) strvec_free(&stacks[c]);
         free(stacks);
         for (size_t c = 0; c < count; c++) free(cells.v[r][c]);
@@ -1667,7 +1702,8 @@ static void table_lines(const hf_block_t *blk, int width, strvec_t *out) {
     sb_free(&rule);
     free(cells.v);
     free(w);
-    free(mins);
+    free(natural);
+    free(words);
 }
 
 /* #contextRows: rows of a non-field block: its wrapped lines, list items or table rows, or a picture (*picture set
@@ -2787,13 +2823,10 @@ static struct {
     tui_component_t *ask; /* the ask waiting for answers (not owned by the slot) */
 } g_slot;
 
-/* AskContainer: the ask, a blank row parting it from the working row under it */
+/* the dock's ask slot: the ask alone; the working row under it brings its own blank row (omp #mountAsk) */
 static void slot_render(tui_component_t *c, int width, strvec_t *out) {
     UNUSED(c);
-    if (!g_slot.ask) return;
-    size_t before = out->n;
-    tui_component_render(g_slot.ask, width, out);
-    if (out->n > before) strvec_push(out, "");
+    if (g_slot.ask) tui_component_render(g_slot.ask, width, out);
 }
 
 static void slot_invalidate(tui_component_t *c) {
@@ -2889,6 +2922,7 @@ static void ask_unmount(ui_t *u, tui_component_t *ask) {
     if (g_slot.ask == ask) g_slot.ask = NULL;
     ui_status_set_awaiting_answer(u, g_slot.ask != NULL);
     if (had_keys || !ui_selector_open(u)) focus_composer(u);
+    tui_focus_forget(u->tui, ask);
     tui_component_destroy(ask);
     tui_request_render(u->tui);
 }

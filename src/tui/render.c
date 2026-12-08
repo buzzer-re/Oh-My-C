@@ -187,6 +187,7 @@ struct tui {
     void *before_stop_ud;
     bool at_bottom;   /* a frame of this display at this size reached the screen's last row */
     bool keep_dock;   /* the pending full render is a replay that keeps a bottom dock (omp preserveDock) */
+    bool release_dock; /* a dismissed dock panel: the next inline frame replays rather than hold blank rows */
     bool have_frame;
     /* fullscreen pages on the alternate screen (tui_alt_screen): the normal screen's renderer state is
      * parked meanwhile and restored on exit, so leaving repaints nothing (the terminal restores it) */
@@ -425,6 +426,11 @@ void tui_overlay_hide(tui_t *t, tui_component_t *c) {
 }
 
 bool tui_overlay_visible(const tui_t *t) { return t->overlays.n > 0; }
+
+void tui_focus_forget(tui_t *t, tui_component_t *c) {
+    for (size_t i = 0; i < t->overlays.n; i++)
+        if (t->overlays.v[i].prev_focus == c) t->overlays.v[i].prev_focus = NULL;
+}
 
 static char *composite_line(const char *base, const char *ol, int col, int ow, int width) {
     sb_t b = SB_INIT;
@@ -853,6 +859,13 @@ static bool resize_repaints_in_place(void) {
      * resize -> ?1049h/l -> SIGWINCH (omp 6c4ac09bd7) */
     if (tui_inside_herdr()) return true;
     if (tui_inside_multiplexer()) return false;
+#ifndef _WIN32
+    /* a Herdr desktop (herdr-core) pane sets HC_TERMINAL_ID: the core keeps the history and an ED3 replay erases it,
+     * so it repaints in place outside a multiplexer (Orca is an outer app, not one) and outside native Windows ConPTY
+     * (omp 8451265d2f, 675bc8c981, 67374e2a85; under WSL the core's own Linux pty owns the grid) */
+    const char *hc = env_get("HC_TERMINAL_ID");
+    if (hc && *hc) return true;
+#endif
     return str_ieq(env_get("TERM_PROGRAM"), "warpterminal");
 }
 
@@ -872,15 +885,18 @@ static int reflowed_rows(const strvec_t *w, int start, int end, int width) {
     return rows;
 }
 
-/* keyboard enhancement around the borrowed buffer (omp #keyboardEnhancementEnter / #altScreenExit) */
-static char *alt_enter_seq(const tui_term_t *tm) {
-    if (tm->kitty_active) return xasprintf("\x1b[?1049h\x1b[>%du", tm->kitty_flags);
-    return xstrdup(tm->modify_other_keys ? "\x1b[?1049h\x1b[>4;2m" : "\x1b[?1049h");
+/* keyboard enhancement and alternate scroll around the borrowed buffer (omp #keyboardEnhancementEnter /
+ * #altScreenExit, switchScreen: DEC 1007 is set only while the alternate screen is up) */
+static char *alt_enter_seq(tui_term_t *tm) {
+    const char *scroll = tui_term_alt_scroll_switch(tm, true);
+    if (tm->kitty_active) return xasprintf("\x1b[?1049h\x1b[>%du%s", tm->kitty_flags, scroll);
+    return xasprintf("\x1b[?1049h%s%s", tm->modify_other_keys ? "\x1b[>4;2m" : "", scroll);
 }
 
-static char *alt_exit_seq(const tui_term_t *tm) {
-    if (tm->kitty_active) return xasprintf("\x1b[<u\x1b[?1049l\x1b[=%d;1u", tm->kitty_flags);
-    return xstrdup("\x1b[?1049l");
+static char *alt_exit_seq(tui_term_t *tm) {
+    const char *scroll = tui_term_alt_scroll_switch(tm, false);
+    if (tm->kitty_active) return xasprintf("\x1b[<u%s\x1b[?1049l\x1b[=%d;1u", scroll, tm->kitty_flags);
+    return xasprintf("%s\x1b[?1049l", scroll);
 }
 
 static void latch_full(tui_t *t) {
@@ -1547,7 +1563,11 @@ static void do_render(tui_t *t) {
      * (omp c1b4efa086, f70a1973ef) */
     bool size_same = width == t->prev_width && height == t->prev_height;
     if (!t->alt && !borrowed && t->dock >= 0 && t->dock <= (int)lines.n) t->dock_rows = (int)lines.n - t->dock;
+    /* a dock panel was dismissed (tui_release_dock): decided by the first inline frame */
+    bool release = !t->alt && !borrowed && t->release_dock;
+    if (release) t->release_dock = false;
     if (!t->alt && !borrowed && t->have_frame && !t->overlays.n) {
+        if (release && t->full_pending) t->keep_dock = false; /* a replay this frame already owes releases the dock */
         /* rows the screen holds of this frame from its commit point: after a replay (cleared screen) all of them */
         int live = -1;
         if (t->full_pending && (!size_same || t->keep_dock)) live = (int)lines.n; /* a resize rebuild / dock replay */
@@ -1556,11 +1576,18 @@ static void do_render(tui_t *t) {
         /* once the viewport reached the screen bottom it keeps its height there when its content shrinks: blank rows
          * between the transcript and the dock, never rows pulled back out of scrollback (omp's pinned viewport) */
         if (live >= 0 && t->at_bottom && t->dock >= 0 && t->dock <= (int)lines.n && live < height) {
-            size_t add = (size_t)(height - live), at = (size_t)t->dock, old_n = lines.n;
-            for (size_t i = 0; i < add; i++) vec_push(&lines, (char *)NULL);
-            memmove(lines.v + at + add, lines.v + at, (old_n - at) * sizeof *lines.v);
-            for (size_t i = 0; i < add; i++) lines.v[at + i] = xstrdup("");
-            if (t->hold != INT_MAX && (size_t)t->hold >= at) t->hold += (int)add;
+            if (release && !t->full_pending) {
+                /* rows a dismissed panel vacated would stay blank until something grows into them: the frame replays
+                 * history instead, moving the dock up against the transcript (omp 2e2cb6c3c8) */
+                t->full_pending = true;
+                t->at_bottom = false;
+            } else {
+                size_t add = (size_t)(height - live), at = (size_t)t->dock, old_n = lines.n;
+                for (size_t i = 0; i < add; i++) vec_push(&lines, (char *)NULL);
+                memmove(lines.v + at + add, lines.v + at, (old_n - at) * sizeof *lines.v);
+                for (size_t i = 0; i < add; i++) lines.v[at + i] = xstrdup("");
+                if (t->hold != INT_MAX && (size_t)t->hold >= at) t->hold += (int)add;
+            }
         }
     }
     t->keep_dock = false;
@@ -1700,7 +1727,7 @@ void tui_alt_screen(tui_t *t, bool on) {
         } else if (t->fs.entered) {
             tui_term_puts(t->term, "\x1b[H\x1b[2J"); /* fullscreen already holds the alternate screen */
         } else {
-            tui_term_puts(t->term, "\x1b[?1049h\x1b[H\x1b[2J");
+            tui_term_printf(t->term, "\x1b[?1049h%s\x1b[H\x1b[2J", tui_term_alt_scroll_switch(t->term, true));
         }
         t->normal.prev = t->prev;
         memset(&t->prev, 0, sizeof t->prev);
@@ -1717,7 +1744,7 @@ void tui_alt_screen(tui_t *t, bool on) {
         t->alt_full = false;
     } else {
         if (t->fs.entered) t->fs.repaint = true; /* the page leaves the fullscreen frame to repaint */
-        else tui_term_puts(t->term, "\x1b[?1049l");
+        else tui_term_printf(t->term, "%s\x1b[?1049l", tui_term_alt_scroll_switch(t->term, false));
         strvec_free(&t->prev);
         t->prev = t->normal.prev;
         memset(&t->normal.prev, 0, sizeof t->normal.prev);
@@ -1783,6 +1810,16 @@ void tui_request_replay_keep_dock(tui_t *t) {
     t->keep_dock = true;
     pthread_mutex_unlock(&t->mu);
     tui_request_full_render(t);
+}
+
+void tui_release_dock(tui_t *t) {
+    /* a multiplexer's history survives the clear, so a replay there would duplicate it */
+    if (!tui_inside_multiplexer()) {
+        pthread_mutex_lock(&t->mu);
+        t->release_dock = true;
+        pthread_mutex_unlock(&t->mu);
+    }
+    tui_request_render(t);
 }
 
 void tui_request_full_render(tui_t *t) {

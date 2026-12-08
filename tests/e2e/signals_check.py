@@ -33,6 +33,9 @@ want = {
     "error": ["\x1b[22;2t", T("π >"), T("π *"), R("state=working:app=omc"), T("π * work"),
               T("π > work"), R("state=error:app=omc:msg=400 bad things (type=invalid_request_error) raw-http-request=<dump>"), "\x1b]9;omc: Stopped with error\x1b\\",
               R("state=clear"), T(""), "\x1b[23;2t"],
+    # tui.titlePrefix (omp 1eac58bdcd): its control characters dropped, the marker leads every composed title
+    "prefix": ["\x1b[22;2t", T("🔵 π >"), T("🔵 π *"), R("state=working:app=omc"), T("🔵 π * work"),
+               T("🔵 π > work"), R("state=done:app=omc"), "\x07", R("state=clear"), T(""), "\x1b[23;2t"],
 }[kind]
 # the error message carries the rejected request's dump line (event-controller passes errorMessage whole): its path varies
 def unpath(s):

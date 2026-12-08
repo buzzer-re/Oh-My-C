@@ -368,12 +368,6 @@ typedef struct {
     bool marked;
 } grep_ctx_t;
 
-static bool grep_is_match(const tc_grouped_t *g, size_t i, void *ud) {
-    const grep_ctx_t *x = ud;
-    if (x->marked) return tc_grouped_is_match(g->lines.v[i]);
-    return g->rows[i].kind == TC_GROW_CONTENT && *g->lines.v[i];
-}
-
 static char *grep_style(tc_grouped_t *g, size_t i, void *ud) {
     UNUSED(ud);
     if (g->rows[i].kind == TC_GROW_FILE) return tc_grouped_file_row(&g->rows[i]);
@@ -390,6 +384,78 @@ static bool grouped_has_header(const char *text) {
         if (p) p++;
     }
     return false;
+}
+
+/* paintGrep's fit (omp 71766ba49a, cba8c9d3d7, 0dcb003ebc): whole groups (a file row and its source rows; collapsed
+ * with marks, its matches only) while they fit with room for the summary. Only the first group of an expanded preview
+ * may be cut, and then it starts two rows above its first match when that match lies past the cut. The summary counts
+ * the matches not shown, else (expanded, groups left) the source lines not shown; file rows are not source lines. */
+#define GREP_MATCH_LEAD_ROWS 2
+static void grep_fit(const tc_grouped_t *g, const grep_ctx_t *x, bool expanded, int budget, int64_t total, tc_ggroup_t **shown,
+                     size_t *nshown, char **summary) {
+    tc_ggroup_t *sv = xcalloc(g->ngroups + 1, sizeof *sv);
+    *shown = sv;
+    *nshown = 0;
+    *summary = NULL;
+    int64_t used = 0, shown_matches = 0, shown_lines = 0, all_lines = 0;
+    /* parseGrepOutput drops a group with no source rows */
+    size_t *idx = xcalloc(g->ngroups + 1, sizeof *idx), ng = 0;
+    for (size_t k = 0; k < g->ngroups; k++) {
+        const tc_ggroup_t *gr = &g->groups[k];
+        int64_t nl = (int64_t)gr->n - (gr->n && g->rows[gr->v[0]].kind == TC_GROW_FILE ? 1 : 0);
+        if (nl <= 0) continue;
+        all_lines += nl;
+        idx[ng++] = k;
+    }
+    size_t i = 0;
+    for (; i < ng; i++) {
+        const tc_ggroup_t *gr = &g->groups[idx[i]];
+        bool has_path = g->rows[gr->v[0]].kind == TC_GROW_FILE;
+        const size_t *lines = gr->v + (has_path ? 1 : 0);
+        size_t nlines = gr->n - (has_path ? 1 : 0);
+        int64_t matches = 0;
+        long first_match = -1;
+        for (size_t j = 0; j < nlines; j++) {
+            bool m = tc_grouped_is_match(g->lines.v[lines[j]]);
+            if (m && first_match < 0) first_match = (long)j;
+            if (m) matches++;
+        }
+        if (!x->marked) matches = (int64_t)nlines;
+        bool compact = !expanded && x->marked;
+        int64_t count = compact ? matches : (int64_t)nlines;
+        bool more = i + 1 < ng || shown_matches + matches < total;
+        int64_t room = budget - used - (has_path ? 1 : 0);
+        int64_t take = count, start = 0;
+        if (count + (more ? 1 : 0) > room) {
+            if (!expanded || *nshown || room <= 1) break;
+            take = room - 1;
+            /* long leading context must not crowd the first match out of the preview */
+            if (first_match >= take) {
+                int64_t lead = MIN(GREP_MATCH_LEAD_ROWS, take - 1);
+                start = MAX(0, MIN(first_match - lead, count - take));
+            }
+        }
+        size_t *v = xcalloc(gr->n + 1, sizeof *v);
+        size_t n = 0;
+        if (has_path) v[n++] = gr->v[0];
+        int64_t took = 0;
+        for (size_t j = (size_t)start; j < nlines && took < take; j++) {
+            bool m = tc_grouped_is_match(g->lines.v[lines[j]]);
+            if (compact && !m) continue;
+            v[n++] = lines[j];
+            took++;
+            if (!x->marked || m) shown_matches++;
+        }
+        shown_lines += took;
+        sv[*nshown].v = v;
+        sv[*nshown].n = n;
+        (*nshown)++;
+        used += (int64_t)n;
+        if (take < count) break;
+    }
+    if (shown_matches < total) *summary = tc_more_items(total - shown_matches, "match");
+    else if (expanded && i < ng) *summary = tc_more_items(all_lines - shown_lines, "line");
+    free(idx);
 }
 
 /* the pattern syntax-colored with the bundled regex grammar (also incomplete, still-streaming patterns); NULL when
@@ -556,21 +622,11 @@ void tc_grep(const tc_call_t *c, int width, strvec_t *out) {
     tc_grouped_parse(&g, text, json_get_str(d, "searchPath"), NULL);
     grep_ctx_t x = {false};
     for (size_t i = 0; i < g.lines.n; i++) x.marked |= tc_grouped_is_match(g.lines.v[i]);
-    /* collapsed previews drop context rows, keeping each file row and its matches */
-    tc_ggroup_t *compact = xcalloc(g.ngroups + 1, sizeof *compact);
-    for (size_t i = 0; i < g.ngroups; i++) {
-        compact[i].v = xcalloc(g.groups[i].n + 1, sizeof(size_t));
-        for (size_t k = 0; k < g.groups[i].n; k++) {
-            size_t li = g.groups[i].v[k];
-            if (!x.marked || g.rows[li].kind == TC_GROW_FILE || grep_is_match(&g, li, &x)) compact[i].v[compact[i].n++] = li;
-        }
-    }
     int extra = (missing_note ? 1 : 0) + (binary_note ? 1 : 0);
     tc_ggroup_t *shown;
     size_t nshown;
     char *summary;
-    tc_grouped_fit(&g, c->expanded ? g.groups : compact, g.ngroups, MAX((c->expanded ? 24 : 6) - extra, 0), grep_is_match, &x, "match",
-                   matches, 0, &shown, &nshown, &summary);
+    grep_fit(&g, &x, c->expanded, MAX((c->expanded ? 24 : 6) - extra, 0), matches, &shown, &nshown, &summary);
     strvec_t rows = {0};
     tc_grouped_tree(&g, shown, nshown, summary, grep_style, NULL, &rows);
     if (missing_note) strvec_push(&rows, missing_note);
@@ -578,9 +634,8 @@ void tc_grep(const tc_call_t *c, int width, strvec_t *out) {
     tc_fit_headered(header, &rows, width, out);
     strvec_free(&rows);
     free(summary);
+    for (size_t i = 0; i < nshown; i++) free(shown[i].v);
     free(shown);
-    for (size_t i = 0; i < g.ngroups; i++) free(compact[i].v);
-    free(compact);
     tc_grouped_free(&g);
     free(header);
     free(ic);

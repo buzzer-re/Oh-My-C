@@ -221,8 +221,11 @@ void tc_ast_edit(const tc_call_t *c, int width, strvec_t *out) {
     size_t nops = json_len(ops);
     /* rewriteLabel: the single rewrite's pattern preview, or `N rewrites` for several */
     char *pv = nops == 1 ? pattern_preview(json_get_str(json_at(ops, 0), "pat")) : nops > 1 ? xasprintf("%zu rewrites", nops) : NULL;
+    /* pathsOf: args replay as the model sent them, and a non-array `paths` (a JSON-encoded string) holds none
+     * (omp 92544bd30d) */
+    const json_t *sargs = json_is_arr(json_get(c->args, "paths")) ? c->args : NULL;
     if (!c->has_result) {
-        char *subj = scoped(pv ? pv : "?", c->args, NULL);
+        char *subj = scoped(pv ? pv : "?", sargs, NULL);
         tc_status_line_t sl = {.icon = TC_ST_PENDING, .spinner = -1, .title = "AST Edit", .title_slot = -1, .description = subj};
         char *h = tc_status_line(&sl);
         tc_push_wrapped(out, h, width);
@@ -231,7 +234,7 @@ void tc_ast_edit(const tc_call_t *c, int width, strvec_t *out) {
         free(pv);
         return;
     }
-    char *subject = scoped(pv, c->args, d);
+    char *subject = scoped(pv, sargs, d);
     free(pv);
     if (c->is_error) {
         tc_status_line_t sl = {.icon = TC_ST_ERROR, .spinner = -1, .title = "AST Edit", .title_slot = -1, .description = subject};

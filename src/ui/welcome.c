@@ -271,11 +271,11 @@ void ui_welcome_tip_lines(const char *tip, int width, double phase, strvec_t *ou
         if (i == 0 && str_starts(line, label)) {
             char *lab = fg(TUI_TC_CUSTOM_MESSAGE_LABEL, label);
             char *rest = fg(TUI_TC_MUTED, line + 5);
-            styled = xasprintf("\x1b[3m%s%s\x1b[23m", lab, rest);
+            styled = xasprintf("%s%s%s%s", tui_em_on(), lab, rest, tui_em_off());
             free(lab), free(rest);
         } else {
             char *rest = fg(TUI_TC_MUTED, line);
-            styled = xasprintf("\x1b[3m%s\x1b[23m", rest);
+            styled = xasprintf("%s%s%s", tui_em_on(), rest, tui_em_off());
             free(rest);
         }
         strvec_push_own(out, styled);
