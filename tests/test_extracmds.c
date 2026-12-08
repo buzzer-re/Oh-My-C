@@ -5,7 +5,6 @@
  * env sanitizing, the artifact cache), the startup release notes (resolveStartupChangelogForDisplay,
  * formatStartupChangelogSummary), /record + `omc play` (row normalization, redaction, the paint encoder,
  * recording parse), TTSR rule frontmatter as /omfg writes it (condition and scope lists, question rules). */
-#include "coding/skilldesc.h"
 #include "coding/changelog.h"
 #include "coding/debugtools.h"
 #include "coding/record.h"
@@ -164,24 +163,19 @@ static void test_pause(void) {
     free(d);
 }
 
-/* tar header field helpers over a decompressed archive */
-/* skill-descriptions.ts validCompression: the 160 characters bound the prompt, the 12-word target stays advisory */
-static void test_skilldesc_valid(void) {
-    char *v = skilldesc_valid("  one two three four five six seven eight nine ten eleven twelve thirteen fourteen  ");
-    CHECK(v && str_eq(v, "one two three four five six seven eight nine ten eleven twelve thirteen fourteen"));
+/* renderSkillDescriptions (omp 5ad9e0ab89): the authored description, whitespace (JS \s) collapsed, never cut */
+static void test_skill_description(void) {
+    char *v = discovery_skill_description("  Deploy\tthe service\n\nto staging\xc2\xa0or production, including canary checks, rollback "
+                                          "steps and the on-call notification flow. Use when asked to ship.  ");
+    CHECK(str_eq(v, "Deploy the service to staging or production, including canary checks, rollback steps and the on-call "
+                    "notification flow. Use when asked to ship."));
     free(v);
-    CHECK(!skilldesc_valid("two\nlines"));
-    CHECK(!skilldesc_valid("   "));
-    char long_line[162];
-    memset(long_line, 'x', 161);
-    long_line[161] = 0;
-    CHECK(!skilldesc_valid(long_line));
-    long_line[160] = 0;
-    v = skilldesc_valid(long_line);
-    CHECK(v != NULL);
+    v = discovery_skill_description(" \n ");
+    CHECK(str_eq(v, ""));
     free(v);
 }
 
+/* tar header field helpers over a decompressed archive */
 static unsigned tar_sum(const unsigned char *h) {
     unsigned s = 0;
     for (int i = 0; i < 512; i++) s += (i >= 148 && i < 156) ? ' ' : h[i];
@@ -256,12 +250,34 @@ static void test_debug(void) {
     CHECK(rep && files.n == 5 && str_eq(files.v[0], "system.json") && str_eq(files.v[1], "env.json") &&
           str_eq(files.v[2], "config.json") && str_eq(files.v[3], "session.jsonl") && str_eq(files.v[4], "artifacts/1.md"));
     CHECK(rep && strstr(rep, "/omp-report-") && strstr(rep, "Z.tar.gz"));
-    /* the artifact cache: subdirectories of the sessions dir */
+    /* the artifact cache (omp c2233ca156 .. d9979eb2f1): only saved tool outputs in session folders are counted and
+     * removed; transcripts, other files, advisor folders and folders beside no transcript stay */
+    char *sd = path_join(base, "sessions"), *proj = path_join(sd, "--w--"), *sf = path_join(proj, "2026_x");
+    static const char *const files_in[] = {"local/1.log", "local/2.log.tmp-0123abcd-0123-4567-89ab-0123456789ab",
+                                           "local/notes.txt", "3.bash.log", "sub.jsonl", "sub/4.read.log",
+                                           "sub/local/5.log", "__advisor.jsonl", "__advisor/7.x.log", "other/8.x.log"};
+    for (size_t i = 0; i < ARRAY_LEN(files_in); i++) {
+        char *p = path_join(sf, files_in[i]), *d = path_dirname(p);
+        fs_mkdir_p(d, 0755);
+        fs_write(p, "x", 1);
+        free(p), free(d);
+    }
+    char *transcript = xasprintf("%s.jsonl", sf);
+    fs_write(transcript, "{}\n", 3);
     debug_cache_stats_t st;
-    debug_artifact_cache_stats(base, &st);
-    CHECK(st.count == 1 && st.total_size == 1 && st.oldest_ms > 0);
-    CHECK(debug_clear_artifact_cache(base, 30) == 0); /* fresh: nothing older than 30 days */
-    CHECK(debug_clear_artifact_cache(base, -1) == 1);
+    debug_artifact_cache_stats(sd, &st);
+    CHECK(st.count == 5 && st.total_size == 5 && st.oldest_ms > 0);
+    CHECK(debug_clear_artifact_cache(sd, 30) == 0); /* fresh: nothing unused for 30 days */
+    CHECK(debug_clear_artifact_cache(sd, -1) == 5);
+    char *kept[] = {path_join(sf, "local/notes.txt"), path_join(sf, "sub.jsonl"), path_join(sf, "__advisor/7.x.log"),
+                    path_join(sf, "other/8.x.log"), xstrdup(transcript)};
+    for (size_t i = 0; i < ARRAY_LEN(kept); i++) {
+        CHECK(fs_exists(kept[i]));
+        free(kept[i]);
+    }
+    char *gone = path_join(sf, "sub"); /* emptied directories are pruned up to the session folder */
+    CHECK(!fs_exists(gone) && fs_exists(sf));
+    free(gone), free(transcript), free(sf), free(proj), free(sd);
     free(rep), free(sess), free(adir), free(af), free(out), free(err);
     strvec_free(&files);
     json_free(cfg);
@@ -519,7 +535,7 @@ static void test_schedule(void) {
 }
 
 int main(void) {
-    test_skilldesc_valid();
+    test_skill_description();
     test_schedule();
     setenv("OMC_CODING_AGENT_DIR", "/nonexistent-omc-wp28b-agent", 1); /* discovery never reads the real agent dir */
     test_views();

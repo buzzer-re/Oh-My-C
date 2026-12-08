@@ -447,48 +447,213 @@ char *debug_report_bundle(const char *reports_dir, const char *session_file, con
     return out;
 }
 
-/* ---------- artifact cache ---------- */
+/* ---------- artifact cache (report-bundle.ts getArtifactCacheStats / clearArtifactCache) ---------- */
 
-void debug_artifact_cache_stats(const char *sessions_dir, debug_cache_stats_t *out) {
-    memset(out, 0, sizeof *out);
+/* a directory holding saved tool outputs, and those outputs */
+typedef struct {
+    char *dir;
+    strvec_t spills;
+    bool changed; /* the clear removed one of them */
+} spill_dir_t;
+
+/* one session's folder `<sessions>/<project>/<session>/` (also the prune boundary), its last use and its spill dirs */
+typedef struct {
+    char *path;
+    int64_t last_used_ms;
+    VEC(spill_dir_t) dirs;
+} spill_group_t;
+typedef VEC(spill_group_t) spill_groups_t;
+
+static int64_t stat_mtime_ms(const char *p) {
+    struct stat st;
+    return stat(p, &st) == 0 ? (int64_t)st.st_mtime * 1000 : -1;
+}
+
+static bool regular_entry(const dirent_info_t *e) { return !e->is_dir && !e->is_link; }
+static bool dir_entry(const dirent_info_t *e) { return e->is_dir && !e->is_link; }
+
+static size_t digit_run(const char *s) {
+    size_t n = 0;
+    while (isdigit((unsigned char)s[n])) n++;
+    return n;
+}
+
+/* LEGACY_SPILL_NAME `^(\d+)\..*\.log$`: ArtifactManager's old `<id>.<tool>.log` at a spill root */
+static bool legacy_spill_name(const char *s) {
+    size_t n = digit_run(s);
+    return n && s[n] == '.' && strlen(s + n + 1) >= 4 && str_ends(s + n + 1, ".log");
+}
+
+/* spillIdOfFileName `^(\d+)\.log$`: a `local://` root's `<N>.log` */
+static bool local_spill_name(const char *s) {
+    size_t n = digit_run(s);
+    return n && !strcmp(s + n, ".log");
+}
+
+static bool is_uuid(const char *p) {
+    for (int i = 0; i < 36; i++) {
+        bool dash = i == 8 || i == 13 || i == 18 || i == 23;
+        if (dash ? p[i] != '-' : !isxdigit((unsigned char)p[i])) return false;
+    }
+    return true;
+}
+
+/* the name without SPILL_LEFTOVER_SUFFIX `(?:\.tmp-<uuid>|\.\d+\.<uuid>\.bak)$` (write leftovers of a spill), owned */
+static char *strip_spill_leftover(const char *s) {
+    size_t len = strlen(s);
+    if (len >= 41 && !strncmp(s + len - 41, ".tmp-", 5) && is_uuid(s + len - 36)) return xstrndup(s, len - 41);
+    if (len >= 43 && str_ends(s, ".bak") && is_uuid(s + len - 40) && s[len - 41] == '.') {
+        size_t k = len - 41;
+        while (k > 0 && isdigit((unsigned char)s[k - 1])) k--;
+        if (k < len - 41 && k > 0 && s[k - 1] == '.') return xstrndup(s, k - 1);
+    }
+    return xstrdup(s);
+}
+
+/* isSubSessionTranscriptName (default scope): a `.jsonl` name holding no `.bak` that is no advisor transcript */
+static bool sub_session_transcript_name(const char *name) {
+    if (!str_ends(name, ".jsonl") || strstr(name, ".bak")) return false;
+    return strcmp(name, "__advisor.jsonl") && !str_starts(name, "__advisor.");
+}
+
+/* sessionSpillDirs: the session folder is a spill root, and so is each child directory beside a regular transcript
+ * subagent discovery reads; only a child named exactly `local` is a local:// root, and no child named `local` in any
+ * case is a spill root. Regular `.jsonl` files directly in a spill root raise the session's last use. Spill roots hold
+ * legacy `<id>.<tool>.log` spills, local roots `<N>.log`, each with its write leftovers. Symlinks are never followed. */
+static void walk_spill_dirs(const char *dir, spill_group_t *g, bool is_root, bool is_local) {
+    struct stat st;
+    if (lstat(dir, &st) != 0 || !S_ISDIR(st.st_mode)) return;
     dirlist_t l;
-    if (fs_list_dir(sessions_dir, &l) != 0) return;
+    if (fs_list_dir(dir, &l) != 0) return;
+    strvec_t stems = {0};
+    for (size_t i = 0; is_root && i < l.n; i++) {
+        const dirent_info_t *e = &l.v[i];
+        if (!regular_entry(e) || !str_ends(e->name, ".jsonl")) continue;
+        if (sub_session_transcript_name(e->name)) strvec_push_own(&stems, xstrndup(e->name, strlen(e->name) - 6));
+        if (e->mtime_ms > g->last_used_ms) g->last_used_ms = e->mtime_ms;
+    }
+    spill_dir_t sd = {.dir = NULL};
     for (size_t i = 0; i < l.n; i++) {
-        if (!l.v[i].is_dir || l.v[i].is_link) continue;
-        char *p = path_join(sessions_dir, l.v[i].name);
-        struct stat st;
-        dirlist_t sub;
-        if (stat(p, &st) == 0 && fs_list_dir(p, &sub) == 0) {
-            for (size_t k = 0; k < sub.n; k++) {
-                char *f = path_join(p, sub.v[k].name);
-                struct stat fs;
-                if (stat(f, &fs) == 0 && S_ISREG(fs.st_mode)) {
-                    out->count++;
-                    out->total_size += fs.st_size;
-                }
-                free(f);
+        const dirent_info_t *e = &l.v[i];
+        char *p = path_join(dir, e->name);
+        if (is_root && dir_entry(e)) {
+            bool local = !strcmp(e->name, "local");
+            bool root = strcasecmp(e->name, "local") && strvec_contains(&stems, e->name);
+            if (local || root) walk_spill_dirs(p, g, root, local);
+        } else if (regular_entry(e)) {
+            char *base = strip_spill_leftover(e->name);
+            if ((is_root && legacy_spill_name(base)) || (is_local && local_spill_name(base))) {
+                strvec_push_own(&sd.spills, p);
+                p = NULL;
             }
-            dirlist_free(&sub);
-            int64_t mt = (int64_t)st.st_mtime * 1000;
-            if (!out->oldest_ms || mt < out->oldest_ms) out->oldest_ms = mt;
+            free(base);
         }
         free(p);
     }
+    if (sd.spills.n) {
+        sd.dir = xstrdup(dir);
+        vec_push(&g->dirs, sd);
+    }
+    strvec_free(&stems);
     dirlist_free(&l);
+}
+
+/* collectSpillGroups: every `<sessions>/<project>/<session>/` folder (dot-entries and symlinks skipped), dated by the
+ * newer of its own and its transcript's (`<session>.jsonl`) mtime, then walked whole. Reads no transcript header and
+ * nothing outside the sessions folder. */
+static void collect_spill_groups(const char *sessions_dir, spill_groups_t *out) {
+    memset(out, 0, sizeof *out);
+    dirlist_t projects;
+    if (fs_list_dir(sessions_dir, &projects) != 0) return;
+    for (size_t i = 0; i < projects.n; i++) {
+        if (!dir_entry(&projects.v[i]) || projects.v[i].name[0] == '.') continue;
+        char *pdir = path_join(sessions_dir, projects.v[i].name);
+        dirlist_t sessions;
+        if (fs_list_dir(pdir, &sessions) == 0) {
+            for (size_t k = 0; k < sessions.n; k++) {
+                if (!dir_entry(&sessions.v[k]) || sessions.v[k].name[0] == '.') continue;
+                spill_group_t g = {.path = path_join(pdir, sessions.v[k].name)};
+                g.last_used_ms = stat_mtime_ms(g.path);
+                if (g.last_used_ms < 0) {
+                    free(g.path);
+                    continue;
+                }
+                char *transcript = xasprintf("%s.jsonl", g.path);
+                int64_t t = stat_mtime_ms(transcript);
+                free(transcript);
+                if (t > g.last_used_ms) g.last_used_ms = t;
+                walk_spill_dirs(g.path, &g, true, false);
+                vec_push(out, g);
+            }
+            dirlist_free(&sessions);
+        }
+        free(pdir);
+    }
+    dirlist_free(&projects);
+}
+
+static void spill_groups_free(spill_groups_t *gs) {
+    for (size_t i = 0; i < gs->n; i++) {
+        spill_group_t *g = &gs->v[i];
+        for (size_t k = 0; k < g->dirs.n; k++) {
+            free(g->dirs.v[k].dir);
+            strvec_free(&g->dirs.v[k].spills);
+        }
+        vec_free(&g->dirs);
+        free(g->path);
+    }
+    vec_free(gs);
+}
+
+void debug_artifact_cache_stats(const char *sessions_dir, debug_cache_stats_t *out) {
+    memset(out, 0, sizeof *out);
+    spill_groups_t gs;
+    collect_spill_groups(sessions_dir, &gs);
+    for (size_t i = 0; i < gs.n; i++) {
+        int before = out->count;
+        for (size_t k = 0; k < gs.v[i].dirs.n; k++) {
+            const strvec_t *sp = &gs.v[i].dirs.v[k].spills;
+            for (size_t j = 0; j < sp->n; j++) {
+                struct stat st;
+                if (lstat(sp->v[j], &st) != 0 || !S_ISREG(st.st_mode)) continue; /* removed meanwhile */
+                out->count++;
+                out->total_size += st.st_size;
+            }
+        }
+        if (out->count > before && (!out->oldest_ms || gs.v[i].last_used_ms < out->oldest_ms)) out->oldest_ms = gs.v[i].last_used_ms;
+    }
+    spill_groups_free(&gs);
+}
+
+/* pruneEmptySpillDirs: `dir`, then each parent it leaves empty, up to and including the session folder */
+static void prune_empty_spill_dirs(const char *dir, const char *boundary) {
+    char *d = xstrdup(dir);
+    while (rmdir(d) == 0 && strcmp(d, boundary)) {
+        char *up = path_dirname(d);
+        free(d);
+        d = up;
+    }
+    free(d);
 }
 
 int debug_clear_artifact_cache(const char *sessions_dir, int days_old) {
     int removed = 0;
-    time_t cutoff = time(NULL) - (time_t)days_old * 86400;
-    dirlist_t l;
-    if (fs_list_dir(sessions_dir, &l) != 0) return 0;
-    for (size_t i = 0; i < l.n; i++) {
-        if (!l.v[i].is_dir || l.v[i].is_link) continue;
-        char *p = path_join(sessions_dir, l.v[i].name);
-        struct stat st;
-        if (stat(p, &st) == 0 && st.st_mtime < cutoff && fs_rm_rf(p) == 0) removed++;
-        free(p);
+    int64_t cutoff = now_ms() - (int64_t)days_old * 86400000;
+    spill_groups_t gs;
+    collect_spill_groups(sessions_dir, &gs);
+    for (size_t i = 0; i < gs.n; i++) {
+        spill_group_t *g = &gs.v[i];
+        if (g->last_used_ms >= cutoff) continue;
+        for (size_t k = 0; k < g->dirs.n; k++) {
+            const strvec_t *sp = &g->dirs.v[k].spills;
+            int before = removed;
+            for (size_t j = 0; j < sp->n; j++)
+                if (unlink(sp->v[j]) == 0) removed++;
+            g->dirs.v[k].changed = removed > before;
+        }
+        for (size_t k = 0; k < g->dirs.n; k++)
+            if (g->dirs.v[k].changed) prune_empty_spill_dirs(g->dirs.v[k].dir, g->path);
     }
-    dirlist_free(&l);
+    spill_groups_free(&gs);
     return removed;
 }

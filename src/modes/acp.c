@@ -5,7 +5,6 @@
 #define _GNU_SOURCE /* memmem, strcasestr, vasprintf: glibc before 2.38 declares them only with it */
 #include "tools/jobtext.h"
 #include "coding/postmortem.h"
-#include "coding/skilldesc.h"
 #include "coding/slashcmd.h"
 #include "coding/turn_recovery.h"
 #include "coding/xdnotice.h"
@@ -2166,13 +2165,34 @@ static json_t *mcp_config(const json_t *servers, char **err) {
     return cfg;
 }
 
-/* connect client-declared servers; NULL manager when none (failures are kept for the bootstrap chunks) */
-static int mcp_connect(const json_t *servers, mcp_manager_t **out, json_t **failed, char **err) {
+/* the session's MCP servers: the on-disk servers `mcp.acpServers` names (normal discovery resolves them, so
+ * `enabled: false`, disabledServers and mcp.enableProjectConfig still apply), then the client-declared ones, a host
+ * server of the same name winning; NULL manager when none (failures are kept for the bootstrap chunks) */
+static int mcp_connect(const json_t *servers, const char *cwd, mcp_manager_t **out, json_t **failed, char **err) {
     *out = NULL;
     *failed = json_arr();
-    if (!json_len(servers)) return 0;
     json_t *cfg = mcp_config(servers, err);
     if (!cfg) return -1;
+    /* the session's own allow-list (mcp.allowedServers, --only-mcp) still bounds them (omp e5b92959b5) */
+    json_t *allowed = settings_get("mcp.allowedServers"), *names = json_arr(), *x, *y;
+    json_arr_foreach(settings_get("mcp.acpServers"), i, x) {
+        if (!json_is_str(x)) continue;
+        bool ok = !json_len(allowed);
+        json_arr_foreach(allowed, k, y) ok = ok || str_eq(json_sv(y), json_sv(x));
+        if (ok) json_push_str(names, json_sv(x));
+    }
+    if (json_len(names)) {
+        json_t *disk = mcp_discover_config_ex(cwd, names, NULL), *v;
+        const char *k;
+        json_obj_foreach(cfg, i, k, v) json_set(disk, k, json_clone(v));
+        json_free(cfg);
+        cfg = disk;
+    }
+    json_free(names);
+    if (!json_len(cfg)) {
+        json_free(cfg);
+        return 0;
+    }
     mcp_manager_t *m = mcp_manager_new();
     mcp_connect_all(m, cfg, mcp_startup_timeout_ms());
     json_free(cfg);
@@ -2186,7 +2206,7 @@ static int mcp_connect(const json_t *servers, mcp_manager_t **out, json_t **fail
 static int reconfigure_mcp(asess_t *s, const json_t *servers, char **err) {
     mcp_manager_t *m = NULL;
     json_t *failed = NULL;
-    if (mcp_connect(servers, &m, &failed, err) != 0) {
+    if (mcp_connect(servers, s->app->cwd, &m, &failed, err) != 0) {
         json_free(failed);
         return -1;
     }
@@ -2222,7 +2242,7 @@ static int reconfigure_mcp(asess_t *s, const json_t *servers, char **err) {
 static asess_t *open_record(acp_t *a, const char *cwd, const char *resume, const char *fork, const json_t *servers, char **err) {
     mcp_manager_t *m = NULL;
     json_t *failed = NULL;
-    if (mcp_connect(servers, &m, &failed, err) != 0) {
+    if (mcp_connect(servers, cwd, &m, &failed, err) != 0) {
         json_free(failed);
         return NULL;
     }
@@ -2236,7 +2256,6 @@ static asess_t *open_record(acp_t *a, const char *cwd, const char *resume, const
     o.mcp = m;
     o.interactive_prompts = caps_form(a);
     app_t *app = app_create(&o, err);
-    if (app) skilldesc_start_compression(app->skilldesc);
     if (!app) {
         if (m) mcp_manager_free(m);
         json_free(failed);
@@ -2951,7 +2970,7 @@ static void handle_steering(acp_t *a, const json_t *id, const json_t *params) {
         char *x = app_expand_templates(s->app, text);
         json_t *content = json_arr(), *img;
         json_push(content, text_block(x));
-        json_t *norm = ai_normalize_images(images, s->app->model);
+        json_t *norm = ai_normalize_images(images, s->app->model, !settings_bool("images.noAutoResize", false));
         json_arr_foreach(norm, i, img) json_push(content, json_clone(img));
         json_free(norm);
         free(x);

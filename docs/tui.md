@@ -374,7 +374,7 @@ Ports of omp's input-controller image paste flow and `prompt/{composer-attachmen
   screenshot names) attaches each image instead of inserting the text. An empty bracketed paste and `ctrl+v`
   (`app.clipboard.pasteImage`) read an image from the clipboard (`wl-paste` / `xclip` / `osascript`), falling
   back to the clipboard text; clipboard images are saved as `local://pasted-image-<hash>.<ext>`.
-- Each attachment is normalized for the model (`images.autoResize`) and the buffer gets an atomic chip
+- Each attachment is normalized for the model (unless `images.noAutoResize`) and the buffer gets an atomic chip
   `📷 #N` (bold, identity color from omp's six-color palette) that expands to `[Image #N, WxH]` on submit.
   Referenced attachments draw as 14x6 rounded cards (`📷 #N` title, centered icon, `WxH` caption) between the
   status row and the editor gap.

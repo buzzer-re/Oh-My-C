@@ -242,7 +242,7 @@ void gh_forge_file_result(tool_env_t *env, const char *path, const char *b64, co
             img_loaded_t l;
             char *lerr = NULL;
             const ai_model_t *model = active_model(env);
-            if (img_load_input(bytes, n, im.mime, src, "Read image attachment", settings_bool("images.autoResize", true),
+            if (img_load_input(bytes, n, im.mime, src, "Read image attachment", !settings_bool("images.noAutoResize", false),
                                ai_model_lacks_webp(model) ? 1 : 0, &l, &lerr) < 0) {
                 tool_result_error(out, "%s", lerr);
             } else {

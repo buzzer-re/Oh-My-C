@@ -2,7 +2,6 @@
 #include "coding/extracmds.h"
 
 #include "coding/changelog.h"
-#include "coding/skilldesc.h"
 #include "coding/slashcmd.h"
 #include "config/settings.h"
 #include "prompt/template.h"
@@ -113,8 +112,8 @@ static void apply_skillful(app_t *a, bool enabled) {
         if (s->hide) continue;
         json_t *e = json_obj();
         json_set_str(e, "name", s->name);
-        char *d = skilldesc_render(a->skilldesc, s->name, s->description);
-        json_set_str(e, "description", d ? d : s->description ? s->description : "");
+        char *d = discovery_skill_description(s->description);
+        json_set_str(e, "description", d);
         free(d);
         json_push(list, e);
     }

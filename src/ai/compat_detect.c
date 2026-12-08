@@ -1952,8 +1952,8 @@ void compat_finalize_custom(json_t *o, const json_t *reference) {
         json_set(o, "omitMaxOutputTokens", json_clone(json_get(reference, "omitMaxOutputTokens")));
     const json_t *rc = json_get_obj(reference, "compatConfig");
     if (rc) {
-        /* referenceCompatForProvider: whether `reasoning_effort` is sent and its wire values are host contracts, so
-         * only a same-provider reference lends them, as with its thinking */
+        /* referenceCompatForProvider: whether reasoning_effort is sent, and each tier's wire value, are host contracts,
+         * so only a same-provider reference lends them, as with its thinking (omp e5b9f24100) */
         json_t *lent = json_clone(rc);
         if (!same_host) {
             json_del(lent, "supportsReasoningEffort");

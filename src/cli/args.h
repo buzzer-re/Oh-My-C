@@ -44,6 +44,8 @@ typedef struct {
     bool has_skills;
     strvec_t skills;
     strvec_t skill_paths; /* --skill <path>, repeatable */
+    bool has_only_mcp; /* --only-mcp: ephemeral mcp.allowedServers */
+    strvec_t only_mcp;
     bool no_rules, no_context_files, no_title;
     /* motion flags: ephemeral setting overrides, outrank PI_SPINNER_INTERVAL / PI_MAX_FPS / PI_MOTION */
     int spinner_interval, max_fps;
@@ -75,10 +77,11 @@ void launch_report_usage_error(const char *msg);
  * (owned message, printed as `error: <msg>` with exit 1). */
 bool resolve_cli_argv(int argc, char **argv, strvec_t *out, char **err);
 
-/* /restart: the process argv (kept by omc_main) rewritten by restartArgv: one-shot session selectors and
- * positionals dropped, `--restore <resume_source>` appended when given, so a turn the teardown cut off goes on (owned,
- * without the program name) */
+/* /restart (program-resume.ts buildResumeArgv over flag-tables.ts restartArgv): `--restore <resume_source>` first
+ * when given (so a turn the teardown cut off goes on), then the process argv (kept by omc_main) with one-shot session
+ * selectors, positionals and `--cwd` dropped, then `--cwd <cwd>` (resolved) when a non-empty `--cwd` was dropped
+ * (owned, without the program name) */
 void launch_remember_argv(int argc, char **argv);
-strvec_t launch_restart_argv(const char *resume_source);
+strvec_t launch_restart_argv(const char *resume_source, const char *cwd);
 
 #endif

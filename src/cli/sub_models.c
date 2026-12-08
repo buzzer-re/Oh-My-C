@@ -162,9 +162,12 @@ int cmd_models(cparse_t *p) {
         }
     }
     cli_init_runtime(cp_strs(p, "config"));
-    if (!strcmp(action, "refresh") && !json && isatty(2)) fprintf(stderr, "Refreshing models from all providers…\n");
-    catalog_discover_local(!strcmp(action, "refresh"));
-    kiro_discover(!strcmp(action, "refresh"));
+    bool refresh = !strcmp(action, "refresh");
+    if (refresh && !json && isatty(2)) fprintf(stderr, "Refreshing models from all providers…\n");
+    /* listing is metadata-only: never run `!command` API keys; only an explicit refresh may mint them (omp d2135f0649) */
+    if (!refresh) ai_set_command_values_enabled(false);
+    catalog_discover_local(refresh);
+    kiro_discover(refresh);
     VEC(const ai_model_t *) avail = {0}, filtered = {0};
     for (size_t i = 0; i < catalog_count(); i++) {
         const ai_model_t *m = catalog_at(i);

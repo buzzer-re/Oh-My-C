@@ -77,6 +77,10 @@ const char *catalog_provider_pause_reason(const char *provider);
 const char *catalog_provider_disabled_reason(const char *provider);
 int64_t catalog_provider_listed_from(const char *provider);
 char *catalog_provider_disabled_error(const char *provider);
+/* setCommandConfigValuesEnabled: whether `!command` API keys (models.yml, auth.json) may run in this process; a
+ * disabled command value resolves to nothing. `omc models` listing turns it off (only `refresh` runs them). */
+void ai_set_command_values_enabled(bool on);
+bool ai_command_values_enabled(void);
 /* setUnpausedProviders: paused ids (a json string array) that ignore their `disabled` rule; replaces the list */
 void catalog_set_unpaused_providers(const json_t *ids);
 /* auth rule `login-warning "<text>"` (providerLoginWarning): the account risk a new login must accept first. Borrowed */

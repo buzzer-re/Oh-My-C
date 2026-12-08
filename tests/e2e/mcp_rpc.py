@@ -110,6 +110,21 @@ ucfg = json.load(open(mcp_json))
 if ucfg.get("disabledServers") != ["ghost"] or "enabledServers" in ucfg:
     fail("user mcp.json lists: " + json.dumps(ucfg))
 print("ok mcp override lists")
+# setMcpServerEnabled (omp 2847f53b50): an entry's `enabled: true` does not outrank its `platforms`; enabling one for
+# another OS goes through the user allowlist, and disabling it takes that entry back off
+slash("/mcp add plat --scope project -- echo plat", 'Added MCP server "plat" (project).')
+pcfg_path = os.path.join(proj, ".omc", "mcp.json")
+pcfg = json.load(open(pcfg_path))
+pcfg["mcpServers"]["plat"]["platforms"] = ["aix"]
+json.dump(pcfg, open(pcfg_path, "w"))
+slash("/mcp enable plat", 'Server "plat" enabled (project config).')
+if json.load(open(mcp_json)).get("enabledServers") != ["plat"] or "enabled" in json.load(open(pcfg_path))["mcpServers"]["plat"]:
+    fail("platform enable: " + json.dumps(json.load(open(mcp_json))) + " " + json.dumps(json.load(open(pcfg_path))))
+slash("/mcp disable plat", 'Server "plat" disabled (project config).')
+if "enabledServers" in json.load(open(mcp_json)):
+    fail("platform disable kept the allowlist: " + json.dumps(json.load(open(mcp_json))))
+slash("/mcp remove plat --scope project", 'Removed server "plat" from project config.')
+print("ok mcp platforms enable")
 # a disabled project entry shadows the same-named user entry (readMcpConfigEntries)
 slash("/mcp add mockmcp -- echo shadow", 'Added MCP server "mockmcp" (project).')
 slash("/mcp disable mockmcp", 'Server "mockmcp" disabled (project config).')

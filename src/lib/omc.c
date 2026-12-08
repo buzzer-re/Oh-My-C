@@ -2,7 +2,6 @@
 #include "../../include/omc.h"
 
 #include "ai/ai.h"
-#include "coding/skilldesc.h"
 #include "coding/app.h"
 #include "config/auth.h"
 #include "config/settings.h"
@@ -145,7 +144,6 @@ omc_session_t *omc_session_new(const omc_options_t *o, omc_event_fn on_event, vo
         else free(err);
         return NULL;
     }
-    skilldesc_start_compression(app->skilldesc);
     if (opt.plan_mode) app_set_plan_mode(app, true);
     s->app = app;
     s->on_event = on_event;

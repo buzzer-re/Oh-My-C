@@ -13,7 +13,6 @@
 #include "coding/modelctl.h"
 #include "prompt/template.h"
 #include "coding/costgate.h"
-#include "coding/skilldesc.h"
 #include "coding/goal.h"
 #include "coding/migrate.h"
 #include "config/auth.h"
@@ -48,8 +47,8 @@
 
 /* InteractiveMode.restart: replace this process with the launch argv rewritten by restartArgv (execv keeps the
  * PID and the terminal); prints the failure and returns when the exec fails */
-static void restart_exec(const char *resume) {
-    strvec_t args = launch_restart_argv(resume);
+static void restart_exec(const char *resume, const char *cwd) {
+    strvec_t args = launch_restart_argv(resume, cwd);
     char exe[4096];
     ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
     if (n <= 0) n = 0;
@@ -351,7 +350,7 @@ static char *resolve_file_arg(const char *arg) {
 
 /* processFileArguments; exits 1 on a missing file like omp */
 static int process_file_args(const strvec_t *files, sb_t *text, json_t **images) {
-    bool auto_resize = settings_bool("images.autoResize", true);
+    bool auto_resize = !settings_bool("images.noAutoResize", false);
     for (size_t i = 0; i < files->n; i++) {
         char *abs = resolve_file_arg(files->v[i]);
         struct stat st;
@@ -708,6 +707,11 @@ static int launch_run(launch_args_t *A, bool force_acp) {
         for (size_t i = 0; i < A->skills.n; i++) json_push_str(arr, A->skills.v[i]);
         settings_set_runtime("skills.includeSkills", arr);
     }
+    if (A->has_only_mcp) { /* main.ts: cfgMcpAllowedServers.override for this run */
+        json_t *arr = json_arr();
+        for (size_t i = 0; i < A->only_mcp.n; i++) json_push_str(arr, A->only_mcp.v[i]);
+        settings_set_runtime("mcp.allowedServers", arr);
+    }
     if (A->system_prompt_template) {
         template = load_template_file(A->system_prompt_template, &rc);
         if (!template) goto out;
@@ -1055,8 +1059,6 @@ static int launch_run(launch_args_t *A, bool force_acp) {
         goto out2;
     }
     costgate_attach(app);
-    /* held until the cost gate exists; the interactive TUI starts it after its first frame instead */
-    if (!interactive) skilldesc_start_compression(app->skilldesc);
     if (A->plan_yolo_into && !A->plan_yolo) {
         fprintf(stderr, "omc: --plan-yolo-into requires --plan-yolo\n");
         rc = 1;
@@ -1160,9 +1162,10 @@ out2:
     rc = postmortem_done(rc); /* a signal's teardown is over: its recovery hints, exit 128 + the signal */
     strvec_free(&add_dirs);
     {
-        char *resume = NULL;
-        if (interactive_restart_requested(&resume)) restart_exec(resume); /* returns only when exec failed */
+        char *resume = NULL, *rcwd = NULL;
+        if (interactive_restart_requested(&resume, &rcwd)) restart_exec(resume, rcwd); /* returns only when exec failed */
         free(resume);
+        free(rcwd);
     }
     free(initial);
     strvec_free(&rest);

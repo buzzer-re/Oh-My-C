@@ -7,6 +7,9 @@
 #include <pthread.h>
 #include <strings.h>
 
+/* the provider boundary reads images.noAutoResize like omp's sdk transform; weak so the image tests link without config */
+extern bool settings_bool(const char *path, bool def) __attribute__((weak));
+
 /* ---------- model policy ---------- */
 
 static const char *raw_str(const ai_model_t *m, const char *key) { return m && m->raw ? json_get_str(m->raw, key) : NULL; }
@@ -213,12 +216,14 @@ typedef struct {
 static norm_t g_norm[NORM_SLOTS];
 static pthread_mutex_t g_norm_mu = PTHREAD_MUTEX_INITIALIZER;
 
-/* resizeImage on a base64 block; returns 0 with owned data and mime, -1 when it throws */
-static int resize_block(const char *b64, const char *mime, int exclude, char **data, char **out_mime) {
+/* resizeImage on a base64 block; returns 0 with owned data and mime, -1 when it throws. `uncapped` is omp's
+ * webpConversionResize with autoResize off: no size or byte caps and no lift floor, so the image keeps its size. */
+static int resize_block(const char *b64, const char *mime, int exclude, bool uncapped, char **data, char **out_mime) {
     size_t n = 0;
     unsigned char *bytes = base64_decode(b64, strlen(b64), &n);
     if (!bytes) return -1;
     img_resize_opts_t o = {.exclude_webp = exclude};
+    if (uncapped) o.max_w = o.max_h = INT_MAX, o.max_bytes = SIZE_MAX, o.min_dim = -1;
     img_resized_t r;
     char *err = NULL;
     int rc = img_resize_image(bytes, n, mime, &o, &r, &err);
@@ -232,13 +237,14 @@ static int resize_block(const char *b64, const char *mime, int exclude, char **d
     return rc;
 }
 
-/* memoized STB normalization (WebP -> PNG/JPEG); -1 when undecodable or still WebP */
-static int stb_normalize(const char *b64, const char *mime, char **data, char **out_mime) {
+/* memoized STB normalization (WebP -> PNG/JPEG), keyed by the caps too; -1 when undecodable or still WebP */
+static int stb_normalize(const char *b64, const char *mime, bool uncapped, char **data, char **out_mime) {
     size_t len = strlen(b64);
     uint64_t h = img_hash(b64, len);
+    int key = uncapped ? 2 : 1;
     norm_t *s = &g_norm[h % NORM_SLOTS];
     pthread_mutex_lock(&g_norm_mu);
-    if (s->used && s->hash == h && s->len == len && s->excl == 1) {
+    if (s->used && s->hash == h && s->len == len && s->excl == key) {
         int rc = s->data ? 0 : -1;
         if (s->data) *data = xstrdup(s->data), *out_mime = xstrdup(s->mime);
         pthread_mutex_unlock(&g_norm_mu);
@@ -246,7 +252,7 @@ static int stb_normalize(const char *b64, const char *mime, char **data, char **
     }
     pthread_mutex_unlock(&g_norm_mu);
     char *d = NULL, *mm = NULL;
-    int rc = resize_block(b64, mime, 1, &d, &mm);
+    int rc = resize_block(b64, mime, 1, uncapped, &d, &mm);
     if (rc == 0 && str_ieq(mm, "image/webp")) rc = -1;
     if (rc != 0) {
         free(d), free(mm);
@@ -254,7 +260,7 @@ static int stb_normalize(const char *b64, const char *mime, char **data, char **
     }
     pthread_mutex_lock(&g_norm_mu);
     free(s->data), free(s->mime);
-    s->used = true, s->hash = h, s->len = len, s->excl = 1;
+    s->used = true, s->hash = h, s->len = len, s->excl = key;
     s->data = d ? xstrdup(d) : NULL;
     s->mime = mm ? xstrdup(mm) : NULL;
     pthread_mutex_unlock(&g_norm_mu);
@@ -262,12 +268,16 @@ static int stb_normalize(const char *b64, const char *mime, char **data, char **
     return rc;
 }
 
-static json_t *normalized_block(const json_t *img, const ai_model_t *m) {
+/* auto_resize off (images.noAutoResize): images keep their size, except WebP a model cannot decode, which is
+ * re-encoded uncapped */
+static json_t *normalized_block(const json_t *img, const ai_model_t *m, bool auto_resize) {
     const char *b64 = json_get_str(img, "data"), *mime = json_get_str(img, "mimeType");
     if (!b64) return json_clone(img);
     bool stb = ai_model_lacks_webp(m);
+    bool webp = stb && is_webp_block(img);
+    if (!webp && !auto_resize) return json_clone(img);
     char *d = NULL, *mm = NULL;
-    int rc = stb && is_webp_block(img) ? stb_normalize(b64, mime, &d, &mm) : resize_block(b64, mime, stb ? 1 : 0, &d, &mm);
+    int rc = webp ? stb_normalize(b64, mime, !auto_resize, &d, &mm) : resize_block(b64, mime, stb ? 1 : 0, false, &d, &mm);
     json_t *o = json_clone(img);
     if (rc == 0) {
         json_set(o, "data", json_str_own(d));
@@ -276,17 +286,12 @@ static json_t *normalized_block(const json_t *img, const ai_model_t *m) {
     return o;
 }
 
-json_t *ai_normalize_images(const json_t *images, const ai_model_t *m) {
+json_t *ai_normalize_images(const json_t *images, const ai_model_t *m, bool auto_resize) {
     if (!json_is_arr(images) || !json_len(images)) return NULL;
     json_t *out = json_arr();
     json_t *img;
-    json_arr_foreach(images, i, img) json_push(out, is_image(img) ? normalized_block(img, m) : json_clone(img));
+    json_arr_foreach(images, i, img) json_push(out, is_image(img) ? normalized_block(img, m, auto_resize) : json_clone(img));
     return out;
-}
-
-void ai_normalize_message_images(json_t *message, const ai_model_t *m) {
-    json_t *c = json_get_arr(message, "content"), *b;
-    json_arr_foreach(c, i, b) if (is_image(b)) replace_at(c, i, normalized_block(b, m));
 }
 
 /* ---------- provider-boundary chain ---------- */
@@ -353,9 +358,11 @@ static bool clamp_count(json_t *messages, const ai_model_t *m) {
     return changed;
 }
 
-/* normalizeModelContextMessages: STB-backed models never receive WebP */
+/* normalizeModelContextMessages: STB-backed models never receive WebP; with images.noAutoResize on the
+ * re-encoded WebP keeps its size, as admission does */
 static bool stb_rewrite(json_t *messages, const ai_model_t *m) {
     if (!ai_model_lacks_webp(m)) return false;
+    bool uncapped = settings_bool && settings_bool("images.noAutoResize", false);
     bool changed = false;
     json_t *msg, *b;
     json_arr_foreach(messages, i, msg) {
@@ -363,7 +370,7 @@ static bool stb_rewrite(json_t *messages, const ai_model_t *m) {
         json_arr_foreach(c, k, b) {
             if (!is_image(b) || !is_webp_block(b) || !json_get_str(b, "data")) continue;
             char *d = NULL, *mm = NULL;
-            if (stb_normalize(json_get_str(b, "data"), json_get_str(b, "mimeType"), &d, &mm) == 0) {
+            if (stb_normalize(json_get_str(b, "data"), json_get_str(b, "mimeType"), uncapped, &d, &mm) == 0) {
                 json_set(b, "data", json_str_own(d));
                 json_set(b, "mimeType", json_str_own(mm));
             } else {

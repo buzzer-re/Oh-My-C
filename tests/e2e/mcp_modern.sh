@@ -13,6 +13,11 @@ printf '{"mcpServers":{"legacy":{"command":"python3","args":["-I","%s"]}}}' "$RO
 check "mcp legacy client" 'Tool said: client {"name": "omp-coding-agent", "version": "1.0.0"}'  env OMC_CODING_AGENT_DIR="$T/mcpleg" "$B" --model mock/mock-1 --no-session -p 'call:mcp__legacy_echo_text:{"text":"__client__"}'
 check "mcp modern roots" "Tool said: roots True state=st-1 initialized=False"  "${MMENV[@]}" "$B" --model mock/mock-1 --no-session -p 'call:mcp__modern_echo_text:{"text":"roots"}'
 check "mcp modern instructions" "Modern MCP server instructions."  python3 -I -c 'import json,sys; r=[json.loads(l) for l in open(sys.argv[1])]; print(json.dumps(r[-1]["messages"][0]))' "$T/req.jsonl"
+# form elicitation (omp 1be4162aaf..5777e664e9): print mode cannot show a form, so its tool calls declare none and a
+# server that needs one refuses with -32021, which names the capability (omp 1c317b30c4); rpc-ui answers through its form
+"${MMENV[@]}" "$B" --model mock/mock-1 --no-session -p 'call:mcp__modern_echo_text:{"text":"elicit"}' </dev/null >/dev/null 2>&1
+check "mcp elicit undeclared" 'the server needs the client capability \"elicitation\", which this request did not declare'  python3 -I -c 'import json,sys; r=[json.loads(l) for l in open(sys.argv[1])]; print(json.dumps(r[-1]["messages"][-1]))' "$T/req.jsonl"
+check "mcp elicit rpc-ui" "ok mcp elicit"  "${MMENV[@]}" timeout 60 python3 -I "$ROOT/tests/e2e/mcp_elicit_rpc.py" "$B"
 timeout 60 "${MMENV[@]}" python3 -I "$ROOT/tests/e2e/rpc_seq.py" "$B" --arg --model --arg mock/mock-1 --arg --no-session \
     'call:mcp__modern_echo_text:{"text":"notify"}' 'call:mcp__modern_late_tool:{}' </dev/null >/dev/null 2>&1
 check "mcp modern listen" "modern echo: "  python3 -I -c "$LASTMSG" "$T/req.jsonl"

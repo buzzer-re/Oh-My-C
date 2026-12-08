@@ -192,6 +192,28 @@ static void test_custom_policy(void) {
     CHECK(json_get_int(m, "contextWindow", 0) == 777 && json_get_int(m, "maxTokens", 0) == 9 && json_get_bool(m, "reasoning", false));
     CHECK(json_get_num(json_get_obj(m, "cost"), "output", 0) == 2 && json_len(json_get_arr(m, "input")) == 2);
     CHECK(json_get_bool(json_get(m, "compat"), "supportsDeveloperRole", false));
+    json_free(m);
+    /* only a same-provider reference lends its effort pins (omp e5b9f24100) */
+    {
+        compat_ref_index_t *ex = compat_ref_index_new();
+        json_t *er = json_parse_str("{\"id\":\"vendor/qwen9.8-7b\",\"provider\":\"bundled\",\"compatConfig\":{\"supportsDeveloperRole\":true,"
+                                    "\"supportsReasoningEffort\":false,\"reasoningEffortMap\":{\"high\":\"max\"}}}");
+        compat_ref_index_add(ex, er);
+        compat_ref_index_finish(ex);
+        for (int same = 0; same < 2; same++) {
+            json_t *e = json_parse_str(same ? "{\"id\":\"qwen9.8-7b\",\"provider\":\"bundled\",\"api\":\"openai-completions\",\"baseUrl\":\"https://gw.example.com/v1\"}"
+                                            : "{\"id\":\"qwen9.8-7b\",\"provider\":\"gw\",\"api\":\"openai-completions\",\"baseUrl\":\"https://gw.example.com/v1\"}");
+            compat_finalize_custom(e, compat_ref_lookup(ex, "qwen9.8-7b"));
+            const json_t *ec = json_get(e, "compat");
+            CHECK(json_get_bool(ec, "supportsDeveloperRole", false));
+            const char *mapped = json_get_str(json_get_obj(ec, "reasoningEffortMap"), "high");
+            CHECK(same ? !json_get_bool(ec, "supportsReasoningEffort", true) && str_eq(mapped, "max")
+                       : json_get_bool(ec, "supportsReasoningEffort", false) && !mapped);
+            json_free(e);
+        }
+    }
+    m = json_parse_str("{\"id\":\"qwen9.9-1b\",\"provider\":\"splash\",\"api\":\"openai-completions\",\"baseUrl\":\"http://127.0.0.1:9/v1\",\"maxTokens\":9}");
+    compat_finalize_custom(m, compat_ref_lookup(rx, "qwen9.9-1b"));
     /* thinking comes along only from a same-provider reference */
     check_json(json_get(m, "thinking"), "{\"mode\":\"effort\",\"efforts\":[\"minimal\",\"low\",\"medium\",\"high\"],\"dialectUnverified\":true}", "reference thinking");
     json_free(m);

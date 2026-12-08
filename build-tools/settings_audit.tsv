@@ -202,15 +202,13 @@ task.agentAdvisor	wired	src/ui/agentshub.c reads json_get(settings_get("task"), 
 # ---------- new in omp v19.4.1-19.4.8 (base: annotated with the owning stream) ----------
 
 live.sleepPrevention	oos	realtime voice audio
-mcp.allowedServers	inert	stream f (omp v19.4.8): not wired yet
-mcp.acpServers	inert	stream f (omp v19.4.8): not wired yet
-images.noAutoResize	inert	stream f (omp v19.4.8): replaces images.autoResize, not wired yet
+
 tui.titlePrefix	inert	stream c (omp v19.4.8): not wired yet
 prewalk.escalateTimeoutMs	inert	no automatic prewalk escalation judge (prewalk.auto)
 task.maxEffortByModel	inert	no per-spawn effort hint or per-call model, so no task effort ceiling (task.maxEffort is inert too)
 toolInterceptor.rules	partial	src/tools/interceptor.c: omp's validateRaw errors for malformed rules are not reported; such entries never fire
 launch.ownerNotifications	inert	stream e (omp v19.4.8): not wired yet (or oos if omc has no launch services)
-images.autoResize	omc-only	removed in omp v19.4.8 (images.noAutoResize); stream f migrates the reader
+
 # ---------- omc-only keys (read by omc, absent from omp's registry; parity says omp has no such switch) ----------
 startup.quietWarnings	omc-only	/quiet: startup warnings and status lines off, banner stays (omp's startup.quiet also drops the banner)
 compaction.strategy	omc-only	legacy omp key; omp migrates it into compaction.methodOrder at load and deletes it
@@ -226,7 +224,6 @@ lsp.servers	omc-only	no omp setting (omp reads servers from LSP config files)
 debug.adapters	omc-only	no omp setting
 mcp.enabled	omc-only	no omp setting (omp's switch is --no-mcp)
 mcp.disabledServers	omc-only	omp keeps disabledServers in its MCP config files, not settings
-skills.compressDescriptions	omc-only	no omp equivalent
 disassembler.backend	inert	no disassembler tool (dsm) (added in omp v18.19-18.22)
 disassembler.maxOpen	inert	no disassembler tool (dsm) (added in omp v18.19-18.22)
 disassembler.idleCloseSec	inert	no disassembler tool (dsm) (added in omp v18.19-18.22)

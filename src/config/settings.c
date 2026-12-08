@@ -55,9 +55,14 @@ extern json_t *yaml_parse_file_json(const char *path, char **err) __attribute__(
 extern char *yaml_dump(const json_t *j) __attribute__((weak));
 extern char *yaml_reconcile(const char *source, const json_t *target) __attribute__((weak));
 
-/* #migrateRawSettings: display.hideToolActivity (boolean) -> display.toolActivity (detailed | concise | hidden): true hid
+/* #migrateRawSettings: images.autoResize became the opt-out images.noAutoResize; an old value is dropped, not carried
+ * over (full-size images are an explicit opt-in under the new key).
+ * display.hideToolActivity (boolean) -> display.toolActivity (detailed | concise | hidden): true hid
  * tool calls, false drew full cards. Nested values win over quoted-dotted ones; an explicit new mode wins over both. */
 static void migrate_raw(json_t *raw) {
+    json_t *images = json_get(raw, "images");
+    if (json_is_obj(images)) json_del(images, "autoResize");
+    json_del(raw, "images.autoResize");
     json_t *display = json_get(raw, "display");
     if (!json_is_obj(display)) display = NULL;
     const json_t *nested = display ? json_get(display, "hideToolActivity") : NULL;

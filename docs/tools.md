@@ -374,12 +374,23 @@ call to it runs, every session sees.
   - Handshake era: `initialize` with protocol `2025-11-25`, `roots` capability, then `notifications/initialized`; the
     negotiated version rides on HTTP requests as `MCP-Protocol-Version`.
   - Modern (2026-07-28): no session; every request's `_meta` carries `io.modelcontextprotocol/protocolVersion`,
-    `clientCapabilities` (`roots`) and `clientInfo`; HTTP adds `MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name`
+    `clientCapabilities` and `clientInfo`; HTTP adds `MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name`
     (`name` of tools/call and prompts/get, `uri` of resources/read, Base64-wrapped when not plain ASCII) and never
     sends `Mcp-Session-Id`. Capabilities, instructions and serverInfo come from the discover answer. `tools/call`,
-    `prompts/get` and `resources/read` answered `input_required` are retried with `inputResponses` (roots only) and
-    the echoed `requestState`, up to 8 rounds. List changes arrive on one `subscriptions/listen` stream (stdio:
-    notifications tagged with its id; HTTP: the listen POST's SSE response on a thread of its own).
+    `prompts/get` and `resources/read` answered `input_required` are retried with `inputResponses` and the echoed
+    `requestState`, up to 8 rounds. List changes arrive on one `subscriptions/listen` stream (stdio: notifications
+    tagged with its id; HTTP: the listen POST's SSE response on a thread of its own).
+  - A request declares exactly the capabilities of the asks it can answer: `roots` always, and `elicitation.form` for
+    a tool call or an `mcp://` read whose session can show a form (the TUI, `--mode rpc-ui`, an ACP client with form
+    elicitation; never print/JSON mode, tool calls in plain RPC or subagents). An `elicitation/create` ask
+    (`src/mcp/elicit.c`, `src/coding/mcpelicit.c`) is decoded to form mode (unknown keys dropped; URL mode, a required
+    field it does not define or a repeated `oneOf` choice fail the call), drawn as an HTML form through the session's
+    `formDialog` (the message's inline Markdown as emphasis/code, choices as selects labelled by `oneOf` titles or
+    paired `enumNames`), and the submitted data typed back and checked against the schema: a breaking answer reopens
+    the form with the problem and the draft. Answers are `accept` with the content, or `cancel` when the form is closed,
+    times out or the user sends a message; an aborted call fails. omc has no Decline button (a declined ACP form reads
+    as `cancel`), and MCP prompt commands declare no elicitation (they expand on the TUI thread, which cannot block on
+    a form). A `-32021` refusal names the capabilities in its `data.requiredCapabilities`.
   - `roots/list` (and the roots input) answer the project directory as one `file://` root.
   - Not ported: result caching by `ttlMs`/`cacheScope` (each session lists afresh), resource subscriptions through
     `subscriptions/listen` (`resources/subscribe` is a handshake-era request), `Mcp-Param-*` headers from tool
@@ -425,6 +436,15 @@ call to it runs, every session sees.
   `/mcp enable` writes `enabled` on the first config holding the server (its source, project, user) and clears the
   denylist entry, force-enabling a server no config holds; `/mcp disable` clears the force entry and denylists a
   server no config holds.
+- `platforms` (OMP-specific: native `.omc`/`.omp` files, `mcp.json`/`.mcp.json`; Claude Code's configs ignore it): the
+  `process.platform` values a server runs on (`aix android cygwin darwin freebsd haiku linux netbsd openbsd sunos
+  win32`; a list naming anything else is ignored, so the server runs everywhere). On another OS the server is skipped
+  without starting and `/mcp list` shows it under **Other platforms** (`◌ skipped: configured for …, not <os>`). The
+  entry's own `enabled: true` does not outrank `platforms`; `/mcp enable <name>` does, through the user `enabledServers`
+  list, and `/mcp disable` takes that allowlist entry back off.
+- `mcp.allowedServers` (`--only-mcp a,b` for one run): while non-empty, only the discovered servers with these names
+  load; the other filters still apply to them. `mcp.acpServers`: ACP sessions load only the client's
+  `session/new.mcpServers`, plus the on-disk servers named here (a client server of the same name wins).
 - Manager (`mcp.c`): servers are refcounted and named by the tool bridges, so `/mcp reload`,
   `reconnect`, `enable`/`disable` replace connections without invalidating tools in flight. Per
   server it keeps the initialize capabilities and serverInfo, the tool / prompt / resource / template
@@ -510,7 +530,7 @@ reader thread handles events. The e2e suite runs it against a scripted adapter
 Images are recognized by magic bytes (PNG, JPEG, GIF, WebP), never by extension (a `.png` holding text reads
 as text). Files over 20 MB fail with `Image file too large: <size> exceeds 20.0MB limit.`; an image that does not
 decode fails with `<path> is not a decodable <mime> image: Image: decode failed`. Otherwise the image is
-normalized for the model when `images.autoResize` is on (default) and the result is the text note
+normalized for the model unless `images.noAutoResize` is on (default off) and the result is the text note
 `Read image file [<mime>]`, ` (displayed as <mime>)` when re-encoded, and on a size change
 `[Image: original WxH, displayed at wxh. Multiply coordinates by S to map to original image.]`, followed by the
 image block. Models without image input get `Image metadata:` (MIME, bytes, dimensions, channels, alpha)

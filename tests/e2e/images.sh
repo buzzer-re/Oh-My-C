@@ -67,9 +67,9 @@ print("%dx%d %s" % (im.size[0], im.size[1], "ok" if len(raw) <= 500 * 1024 else 
 icheck "img undecodable"   "broken.png is not a decodable image/png image: Image: decode failed"  "${IENV[@]}" "$B" --model mock/vision-1 --no-session -p "read:broken.png"
 icheck "img magic only"    "1:plain text in a .png"  "${IENV[@]}" "$B" --model mock/vision-1 --no-session -p "read:fake.png"
 icheck "img text model"    "Image metadata:"  env OMC_CODING_AGENT_DIR="$T/agent" OMC_NO_TITLE=1 "$B" --model mock/mock-1 --no-session -p "read:$T/iwork/shot.png"
-# images.autoResize off: the read result carries the raw 2600x1500 noise PNG (> 10 MB base64); the Anthropic
+# images.noAutoResize on: the read result carries the raw 2600x1500 noise PNG (> 10 MB base64); the Anthropic
 # provider clamps it under 90% of the 10 MiB per-image cap before the request leaves (prepareAnthropicImageContext)
-printf 'images:\n  autoResize: false\n' > "$T/iagent/config.yml"
+printf 'images:\n  noAutoResize: true\n' > "$T/iagent/config.yml"
 icheck "img anthropic"     "Tool said: Read image file [image/png]"  "${IENV[@]}" "$B" --model mockant/claude-mock --no-session -p "read:noise.png"
 picheck "img anthropic cap" "clamped ok" python3 -I -c '
 import json, sys, base64, io

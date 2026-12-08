@@ -42,7 +42,6 @@
 #include <sys/wait.h>
 #include "ui/modelbrowser.h"
 #include "ui/tools/tc.h"
-#include "coding/skilldesc.h"
 #include "coding/title.h"
 #include "coding/agents.h"
 #include "coding/modelpreset.h"
@@ -2440,11 +2439,12 @@ typedef struct {
 static VEC(wt_exit_plan_t) g_wt_plan; /* removed after the terminal is handed back */
 static size_t g_wt_plan_next;
 static bool g_restart;
-static char *g_restart_resume;
+static char *g_restart_resume, *g_restart_cwd;
 
-bool interactive_restart_requested(char **resume) {
+bool interactive_restart_requested(char **resume, char **cwd) {
     *resume = g_restart_resume;
-    g_restart_resume = NULL;
+    *cwd = g_restart_cwd;
+    g_restart_resume = g_restart_cwd = NULL;
     bool r = g_restart;
     g_restart = false;
     return r;
@@ -2976,6 +2976,8 @@ static void restart_command(ui_t *u) {
     g_restart = true;
     free(g_restart_resume);
     g_restart_resume = a->session && a->session->file && a->session->on_disk ? xstrdup(a->session->file) : NULL;
+    free(g_restart_cwd);
+    g_restart_cwd = a->session ? xstrdup(session_cwd(a->session)) : get_cwd(); /* sessionManager.getCwd() (after /move) */
     tui_stop(u->tui, 0);
 }
 
@@ -3679,7 +3681,6 @@ static bool subagent_command(const char *name, const char *args, bool *tui) {
     return ok;
 }
 
-static void skilldesc_start_cb(void *ud) { skilldesc_start_compression(ud); }
 
 /* #submitToFocusedSession: the editor is a plain chat box for the focused subagent */
 static void focused_submit(ui_t *u, tui_editor_t *ed, const char *text) {
@@ -4681,8 +4682,6 @@ int run_interactive_mode(app_t *a, const char *initial) {
         if (u.welcome) ui_welcome_play_intro(u.welcome, u.tui);
         if (init_job) tui_post(u.tui, initial_prompt_cb, init_job);
     }
-    /* startDeferredStartupWork: resolving the compression model composes the catalog, so it runs off the first frame */
-    tui_add_timer(u.tui, 1, false, skilldesc_start_cb, a->skilldesc);
     int code = tui_run(u.tui);
     updatectl_shutdown(); /* nothing more may be posted to the TUI freed below */
     wt_hooks_shutdown();

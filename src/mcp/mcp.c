@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include "mcp.h"
 #include "mcperr.h"
+#include "elicit.h"
 
 #include "ai/toolschema.h"
 #include "config/settings.h"
@@ -182,7 +183,60 @@ static void add_servers_ex(json_t *out, json_t *disabled, json_t *forced, const 
     json_free(j);
 }
 
-json_t *mcp_discover_config(const char *cwd) {
+/* process.platform (mcp.h) */
+const char *mcp_node_platform(void) {
+#if defined(_WIN32)
+    return "win32";
+#elif defined(__APPLE__)
+    return "darwin";
+#elif defined(__ANDROID__)
+    return "android";
+#elif defined(__CYGWIN__)
+    return "cygwin";
+#elif defined(__linux__)
+    return "linux";
+#elif defined(__FreeBSD__)
+    return "freebsd";
+#elif defined(__OpenBSD__)
+    return "openbsd";
+#elif defined(__NetBSD__)
+    return "netbsd";
+#elif defined(__sun)
+    return "sunos";
+#elif defined(_AIX)
+    return "aix";
+#elif defined(__HAIKU__)
+    return "haiku";
+#else
+    return "linux";
+#endif
+}
+
+/* parseMcpPlatforms: an array of known process.platform values, else NULL (a typo such as "windows" must not hide the
+ * server everywhere, so the list is ignored and the server runs everywhere) */
+static json_t *mcp_platforms(json_t *v) {
+    static const char *const KNOWN[] = {"aix",     "android", "cygwin",  "darwin", "freebsd", "haiku",
+                                        "linux",   "netbsd",  "openbsd", "sunos",  "win32"};
+    if (!json_is_arr(v)) return NULL;
+    const json_t *x;
+    json_arr_foreach(v, i, x) {
+        bool ok = false;
+        for (size_t k = 0; json_is_str(x) && k < ARRAY_LEN(KNOWN); k++) ok = ok || !strcmp(json_sv(x), KNOWN[k]);
+        if (!ok) return NULL;
+    }
+    return v;
+}
+
+static bool listed_in(const json_t *arr, const char *name) {
+    const json_t *x;
+    json_arr_foreach(arr, i, x) if (json_is_str(x) && !strcmp(json_sv(x), name)) return true;
+    return false;
+}
+
+json_t *mcp_discover_config(const char *cwd) { return mcp_discover_config_ex(cwd, NULL, NULL); }
+
+json_t *mcp_discover_config_ex(const char *cwd, const json_t *allowed, json_t **drops) {
+    if (drops) *drops = json_obj();
     json_t *out = json_obj();
     json_t *disabled = json_arr(), *forced = json_arr();
     bool project = settings_bool("mcp.enableProjectConfig", true);
@@ -205,15 +259,43 @@ json_t *mcp_discover_config(const char *cwd) {
     free(up2);
     /* omp 55237d7e69: Claude Code's and Cursor's user-level MCP configs (~/.claude.json, ~/.cursor) are not read */
     json_t *x;
+    /* the session allow-list (mcp.allowedServers, --only-mcp): every other name is not part of this session at all */
+    if (!allowed) allowed = settings_get("mcp.allowedServers");
+    if (json_len(allowed))
+        for (size_t i = json_len(out); i > 0; i--)
+            if (!listed_in(allowed, out->u.obj.keys[i - 1])) json_del(out, out->u.obj.keys[i - 1]);
     json_arr_foreach(disabled, i, x) json_del(out, json_sv(x));
     json_t *sd = settings_get("mcp.disabledServers");
     json_arr_foreach(sd, i, x) if (json_is_str(x)) json_del(out, json_sv(x));
-    /* drop explicitly disabled (isMcpServerEnabled: the allowlist overrides only an entry's `enabled: false`) */
-    for (size_t i = json_len(out); i > 0; i--) {
-        json_t *c = out->u.obj.vals[i - 1];
-        bool listed = false;
-        json_arr_foreach(forced, q, x) listed = listed || str_eq(json_sv(x), out->u.obj.keys[i - 1]);
-        if (!listed && json_is_bool(json_get(c, "enabled")) && !json_get_bool(c, "enabled", true)) json_del(out, out->u.obj.keys[i - 1]);
+    /* drop explicitly disabled (isMcpServerEnabled: the allowlist overrides only an entry's `enabled: false`); a
+     * `platforms` list (OMP-specific: native and mcp.json files) that omits this OS suppresses the same way, and only
+     * an enable by name (the user enabledServers list) outranks it: the entry's own `enabled: true` describes the
+     * platforms it lists */
+    for (size_t i = 0; i < json_len(out);) {
+        json_t *c = out->u.obj.vals[i];
+        const char *name = out->u.obj.keys[i];
+        bool listed = listed_in(forced, name);
+        if (!listed && json_is_bool(json_get(c, "enabled")) && !json_get_bool(c, "enabled", true)) {
+            json_del(out, name);
+            continue;
+        }
+        json_t *pl = str_eq(json_get_str(c, "_provider"), "Claude Code") ? NULL : mcp_platforms(json_get(c, "platforms"));
+        if (listed || !pl || listed_in(pl, mcp_node_platform())) {
+            i++;
+            continue;
+        }
+        if (drops) {
+            sb_t r = SB_INIT;
+            json_t *p;
+            json_arr_foreach(pl, k, p) sb_appendf(&r, "%s%s", k ? ", " : "", json_sv(p));
+            json_t *d = json_obj();
+            json_set_str(d, "kind", "platform");
+            json_set(d, "reason", json_str_own(xasprintf("configured for %s, not %s", r.len ? r.s : "no platform", mcp_node_platform())));
+            json_set_str(d, "source", json_get_str(c, "_source"));
+            json_set(*drops, name, d);
+            sb_free(&r);
+        }
+        json_del(out, name);
     }
     json_free(disabled);
     json_free(forced);
@@ -445,31 +527,36 @@ static json_t *mcp_client_info(void) {
     return ci;
 }
 
-/* requestMeta: the _meta every 2026-07-28 request carries (revision, capabilities, identity) */
-static json_t *request_meta(void) {
+/* requestMeta: the _meta every 2026-07-28 request carries (revision, capabilities, identity); a request declares
+ * exactly the capabilities of the asks it can answer: roots always, form elicitation only where a form can be shown
+ * (MCP_ASK_CAPABILITIES) */
+static json_t *request_meta(bool elicit) {
     json_t *m = json_obj();
     json_set_str(m, "io.modelcontextprotocol/protocolVersion", MCP_PROTOCOL_VERSION);
-    json_set(m, "io.modelcontextprotocol/clientCapabilities", json_parse_str("{\"roots\":{}}"));
+    json_set(m, "io.modelcontextprotocol/clientCapabilities",
+             json_parse_str(elicit ? "{\"roots\":{},\"elicitation\":{\"form\":{}}}" : "{\"roots\":{}}"));
     json_t *ci = mcp_client_info();
     json_set(m, "io.modelcontextprotocol/clientInfo", ci);
     return m;
 }
 
 /* withRequestMeta: the required request metadata merged over any caller _meta (a progress token) */
-static json_t *with_request_meta(json_t *params) {
+static json_t *with_request_meta_caps(json_t *params, bool elicit) {
     if (!params) params = json_obj();
     json_t *meta = json_get_obj(params, "_meta");
     if (!meta) {
         meta = json_obj();
         json_set(params, "_meta", meta);
     }
-    json_t *rm = request_meta();
+    json_t *rm = request_meta(elicit);
     const char *k;
     json_t *v;
     json_obj_foreach(rm, i, k, v) json_set(meta, k, json_clone(v));
     json_free(rm);
     return params;
 }
+
+static json_t *with_request_meta(json_t *params) { return with_request_meta_caps(params, false); }
 
 /* projectRoots: the session's project directory as the one root */
 static json_t *project_roots(void) {
@@ -621,27 +708,33 @@ json_t *mcp_request(mcp_server_t *s, const char *method, json_t *params, int64_t
 /* a request bounded by timeout_ms, restarted by progress for its token but never past max_total_ms (MCPRequestDeadline);
  * progress adds _meta.progressToken (the request id) */
 static json_t *mcp_request_dl(mcp_server_t *s, const char *method, json_t *params, int64_t timeout_ms, int64_t max_total_ms,
-                              bool progress, char **err, mcp_fail_t *fail);
+                              bool progress, tool_ctx_t *ectx, char **err, mcp_fail_t *fail);
 
 static json_t *mcp_request_ex(mcp_server_t *s, const char *method, json_t *params, int64_t timeout_ms, char **err,
                               mcp_fail_t *fail) {
-    return mcp_request_dl(s, method, params, timeout_ms, timeout_ms, false, err, fail);
+    return mcp_request_dl(s, method, params, timeout_ms, timeout_ms, false, NULL, err, fail);
 }
 
 static json_t *mcp_request_once(mcp_server_t *s, const char *method, json_t *params, int64_t timeout_ms, int64_t max_total_ms,
-                                bool progress, char **err, mcp_fail_t *fail);
+                                bool progress, bool elicit, char **err, mcp_fail_t *fail);
+
+static mcp_elicit_hooks_t g_elicit;
+
+void mcp_set_elicit_hooks(const mcp_elicit_hooks_t *h) { g_elicit = *h; }
 
 /* requestWithInput: a 2026-07-28 server may answer tools/call, prompts/get and resources/read with input_required;
- * roots are the only input supplied, and each retry is the original request plus this round's answers */
+ * roots are always supplied, and form elicitations when the request is a tool call `ectx` whose session can show the
+ * user a form; each retry is the original request plus this round's answers, asks answered one after another */
 static json_t *mcp_request_dl(mcp_server_t *s, const char *method, json_t *params, int64_t timeout_ms, int64_t max_total_ms,
-                              bool progress, char **err, mcp_fail_t *fail) {
+                              bool progress, tool_ctx_t *ectx, char **err, mcp_fail_t *fail) {
     bool mrtr = s->modern && (!strcmp(method, "tools/call") || !strcmp(method, "prompts/get") || !strcmp(method, "resources/read"));
-    if (!mrtr) return mcp_request_once(s, method, params, timeout_ms, max_total_ms, progress, err, fail);
+    if (!mrtr) return mcp_request_once(s, method, params, timeout_ms, max_total_ms, progress, false, err, fail);
+    bool elicit = ectx && g_elicit.can && g_elicit.ask && g_elicit.can(ectx);
     json_t *orig = params ? params : json_obj();
     for (int round = 0; round < MCP_MAX_ROUND_TRIPS; round++) {
         json_t *attempt = json_clone(orig);
         if (round > 0 && fail) mcp_fail_free(fail);
-        json_t *r = mcp_request_once(s, method, attempt, timeout_ms, max_total_ms, progress, err, fail);
+        json_t *r = mcp_request_once(s, method, attempt, timeout_ms, max_total_ms, progress, elicit, err, fail);
         if (!r) {
             json_free(orig);
             return NULL;
@@ -674,15 +767,23 @@ static json_t *mcp_request_dl(mcp_server_t *s, const char *method, json_t *param
             json_t *ask;
             json_obj_foreach((json_t *)asks, i, k, ask) {
                 const char *asked = json_get_str(ask, "method");
-                if (!str_eq(asked, "roots/list")) {
+                json_t *a = NULL;
+                if (str_eq(asked, "roots/list")) {
+                    a = json_obj();
+                    json_set(a, "roots", project_roots());
+                } else if (elicit && str_eq(asked, "elicitation/create")) {
+                    json_t *req = mcp_elicit_decode(s->name, method, json_get(ask, "params"), err);
+                    if (req) a = g_elicit.ask(ectx, s->name, req, err);
+                    json_free(req);
+                } else {
                     *err = xasprintf("MCP server \"%s\" asked for unsupported input \"%s\" on %s", s->name, asked ? asked : "undefined", method);
+                }
+                if (!a) {
                     json_free(answers);
                     json_free(r);
                     json_free(orig);
                     return NULL;
                 }
-                json_t *a = json_obj();
-                json_set(a, "roots", project_roots());
                 json_set(answers, k, a);
             }
             json_set(orig, "inputResponses", answers);
@@ -695,7 +796,7 @@ static json_t *mcp_request_dl(mcp_server_t *s, const char *method, json_t *param
 }
 
 static json_t *mcp_request_once(mcp_server_t *s, const char *method, json_t *params, int64_t timeout_ms, int64_t max_total_ms,
-                                bool progress, char **err, mcp_fail_t *fail) {
+                                bool progress, bool elicit, char **err, mcp_fail_t *fail) {
     *err = NULL;
     pending_t *p = xcalloc(1, sizeof(*p));
     pthread_mutex_lock(&s->mu);
@@ -706,7 +807,7 @@ static json_t *mcp_request_once(mcp_server_t *s, const char *method, json_t *par
     json_set_str(msg, "jsonrpc", "2.0");
     json_set_int(msg, "id", p->id);
     json_set_str(msg, "method", method);
-    if (s->modern) params = with_request_meta(params);
+    if (s->modern) params = with_request_meta_caps(params, elicit);
     if (progress) { /* withProgressToken */
         if (!params) params = json_obj();
         json_t *meta = json_get_obj(params, "_meta");
@@ -2465,7 +2566,7 @@ static int mcp_tool_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *a
     mcp_fail_t fail = {0};
     int64_t call_timeout, call_cap;
     mcp_tool_call_deadline(s->cfg, json_get(p, "arguments"), &call_timeout, &call_cap);
-    json_t *res = mcp_request_dl(s, "tools/call", json_clone(p), call_timeout, call_cap, true, &err, &fail);
+    json_t *res = mcp_request_dl(s, "tools/call", json_clone(p), call_timeout, call_cap, true, ctx, &err, &fail);
     settle_tool_call(s, b, ctx);
     if (!res && !(cancel && *cancel) && mcp_fail_reconnectable(&fail)) {
         /* isRetriableConnectionError: a stale connection gets one reconnect and replay */
@@ -2481,7 +2582,7 @@ static int mcp_tool_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *a
             pthread_mutex_lock(&s->mu);
             s->inflight_calls++;
             pthread_mutex_unlock(&s->mu);
-            res = mcp_request_dl(s, "tools/call", json_clone(p), call_timeout, call_cap, true, &err, &fail);
+            res = mcp_request_dl(s, "tools/call", json_clone(p), call_timeout, call_cap, true, ctx, &err, &fail);
             settle_tool_call(s, b, ctx);
         }
     }
@@ -2534,6 +2635,19 @@ static int mcp_tool_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *a
             char *line = txt && *txt ? xasprintf("[Resource: %s]\n%s", uri, txt) : xasprintf("[Resource: %s]", uri);
             MCP_APPEND(line);
             free(line);
+        } else if (str_eq(t, "resource_link")) {
+            /* the MIME type in the header, then the title (or name) and description: they tell the model whether the
+             * link is worth reading */
+            const char *uri = json_get_str(c, "uri") ? json_get_str(c, "uri") : "";
+            const char *mime = json_get_str(c, "mimeType"), *desc = json_get_str(c, "description");
+            const char *title = json_is_str(json_get(c, "title")) ? json_get_str(c, "title") : json_get_str(c, "name");
+            sb_t l = SB_INIT;
+            if (mime && *mime) sb_appendf(&l, "[Resource: %s (%s)]", uri, mime);
+            else sb_appendf(&l, "[Resource: %s]", uri);
+            if (title && *title) sb_appendf(&l, "\n%s", title);
+            if (desc && *desc) sb_appendf(&l, "\n%s", desc);
+            MCP_APPEND(l.s);
+            sb_free(&l);
         }
     }
     MCP_FLUSH();
@@ -2942,11 +3056,11 @@ char *mcp_resource_catalog(mcp_manager_t *m) {
 }
 
 int mcp_read_resource(mcp_manager_t *m, const char *uri, char **text, char **server, char **err) {
-    return mcp_read_resource_ex(m, uri, text, server, NULL, NULL, NULL, err);
+    return mcp_read_resource_ex(m, uri, text, server, NULL, NULL, NULL, NULL, err);
 }
 
 int mcp_read_resource_ex(mcp_manager_t *m, const char *uri, char **text, char **server, unsigned char **bytes, size_t *nbytes,
-                         char **mime, char **err) {
+                         char **mime, tool_ctx_t *ectx, char **err) {
     if (bytes) *bytes = NULL;
     *text = NULL;
     *server = NULL;
@@ -3003,7 +3117,7 @@ int mcp_read_resource_ex(mcp_manager_t *m, const char *uri, char **text, char **
     json_t *p = json_obj();
     json_set_str(p, "uri", uri);
     char *rerr = NULL;
-    json_t *res = mcp_request(target, "resources/read", p, target->timeout_ms, &rerr);
+    json_t *res = mcp_request_dl(target, "resources/read", p, target->timeout_ms, target->timeout_ms, false, ectx, &rerr, NULL);
     if (!res) {
         *err = xasprintf("MCP resource read error: %s", rerr ? rerr : "request failed");
         free(rerr);

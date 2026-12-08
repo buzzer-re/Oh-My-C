@@ -28,7 +28,7 @@ static const struct {
     {"system", "View: system info", "Show environment details"},
     {"terminal", "View: terminal state", "Subprotocols, geometry, scrollback strategy"},
     {"transcript", "Export: TUI transcript", "Write visible TUI conversation to a temp txt"},
-    {"clear-cache", "Clear: artifact cache", "Remove old session artifacts"},
+    {"clear-cache", "Clear: artifact cache", "Remove saved tool outputs from sessions unused for 30 days"},
 };
 
 /* ---------- transcript blocks: TranscriptBlock of DynamicBorder / Text(text, 1, 0) rows ---------- */
@@ -275,7 +275,8 @@ static void clear_cache_cb(void *ud, bool yes) {
     int removed = debug_clear_artifact_cache(dir, 30);
     free(dir);
     block_t *b = block_new();
-    char *m = xasprintf("- Cleared %d artifact directories", removed);
+    char *m = xasprintf("- Removed %d saved tool outputs from sessions unused for 30 days; transcripts and other session files stay",
+                        removed);
     block_text(b, TUI_TC_SUCCESS, m);
     free(m);
     present(u, b);
@@ -298,7 +299,9 @@ static void clear_cache(ui_t *u) {
         localtime_r(&t, &tm);
         snprintf(oldest, sizeof oldest, "%d/%d/%d", tm.tm_mon + 1, tm.tm_mday, tm.tm_year + 1900);
     }
-    char *msg = xasprintf("Found %d artifact files (%s)\nOldest: %s\n\nRemove artifacts older than 30 days?", st.count, size, oldest);
+    char *msg = xasprintf("Found %d saved tool outputs (%s)\nOldest session use: %s\n\nRemove saved tool outputs from sessions "
+                          "unused for 30 days? Transcripts and other session files stay.",
+                          st.count, size, oldest);
     ui_hook_confirm(u, "Clear Artifact Cache", msg, clear_cache_cb, u);
     free(msg);
     free(size);

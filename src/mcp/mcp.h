@@ -13,9 +13,17 @@ typedef struct mcp_manager mcp_manager_t;
 /* Discover servers from config files (project first, then user). Owned object name -> config; every
  * entry from a file carries "_source" (its path) and "_provider" (the discovery provider's display name:
  * "OMP", "MCP Config", "Claude Code", "Cursor", "VS Code"). Project-level files are skipped when
- * mcp.enableProjectConfig is off; servers disabled in the user mcp.json (`disabledServers`, or
- * `enabled: false`) are dropped. */
+ * mcp.enableProjectConfig is off; while `mcp.allowedServers` (`--only-mcp`) is non-empty every other name is
+ * skipped; servers disabled in the user mcp.json (`disabledServers`, or `enabled: false`) are dropped, and so are
+ * servers whose `platforms` list (OMP and mcp.json files) omits this OS unless the user `enabledServers` list names
+ * them. */
 json_t *mcp_discover_config(const char *cwd);
+/* the same with an explicit allow-list (`allowed`: an array of names; NULL = mcp.allowedServers, empty = none);
+ * *drops (owned object, when given) gets each server its `platforms` kept from connecting:
+ * name -> {kind: "platform", reason, source} (MCPManager.getBuiltinDrops) */
+json_t *mcp_discover_config_ex(const char *cwd, const json_t *allowed, json_t **drops);
+/* process.platform of this build ("linux", "darwin", "win32", …): what an MCP entry's `platforms` names */
+const char *mcp_node_platform(void);
 
 /* connection lifecycle of a managed server (MCPManager.getConnectionStatus) */
 typedef enum { MCP_DISCONNECTED = 0, MCP_CONNECTING, MCP_CONNECTED } mcp_state_t;
@@ -29,6 +37,17 @@ typedef struct {
     void (*connected)(void *ud, const char *server); /* a server finished connecting after its caller stopped waiting */
     void *ud;
 } mcp_callbacks_t;
+
+/* elicitHandler (mcp/elicitation.ts): a server's form-mode elicitation put to the user of the tool call `ctx`. `can`
+ * says whether the call's session can show the user a form: its tools/call then declares form elicitation, so a
+ * 2026-07-28 server may ask mid-call (and must not otherwise). `ask` answers one decoded request (elicit.h) with the
+ * owned MCPElicitResult ({action: "accept", content} or {action: "cancel"}), or NULL with *err (owned) when the call
+ * was aborted ("Aborted") or the host failed. Set once at startup; unset, no request declares elicitation. */
+typedef struct {
+    bool (*can)(tool_ctx_t *ctx);
+    json_t *(*ask)(tool_ctx_t *ctx, const char *server, const json_t *request, char **err);
+} mcp_elicit_hooks_t;
+void mcp_set_elicit_hooks(const mcp_elicit_hooks_t *h);
 
 mcp_manager_t *mcp_manager_new(void);
 void mcp_manager_free(mcp_manager_t *m);
@@ -160,12 +179,13 @@ mcp_manager_t *mcp_default_manager(void);
  * best-matching URI template). Returns 0 with owned *text (text parts joined by "\n---\n") and
  * *server, or -1 with an owned *err listing the available resources. */
 int mcp_read_resource(mcp_manager_t *m, const char *uri, char **text, char **server, char **err);
-/* the same; with `bytes` a lone binary part comes back decoded (*bytes owned, *mime owned, *text NULL) */
 /* bare `mcp://` (omp 7b1236c60a): every connected server's resources and URI templates, one `  <uri> (<server>)` /
  * `  <template> (<server>, template)` line each, "  (none)" without any; waits for pending connects. Owned. */
 char *mcp_resource_catalog(mcp_manager_t *m);
+/* mcp_read_resource with `bytes`: a lone binary part comes back decoded (*bytes owned, *mime owned, *text NULL); a read
+ * made for the tool call `ectx` (NULL: none) may put the server's form elicitations to its user (mcp_elicit_hooks_t) */
 int mcp_read_resource_ex(mcp_manager_t *m, const char *uri, char **text, char **server, unsigned char **bytes, size_t *nbytes,
-                         char **mime, char **err);
+                         char **mime, tool_ctx_t *ectx, char **err);
 
 /* prompt-args.ts mapPromptArguments over the tokens typed after a prompt command (owned object) */
 json_t *mcp_map_prompt_arguments(const json_t *declared, const strvec_t *tokens);

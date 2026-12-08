@@ -352,8 +352,8 @@ char *auth_get_api_key(const char *provider) {
         if (str_eq(type, "api_key")) {
             const char *k = json_get_str(e, "key");
             if (k) {
-                /* "!cmd" runs a command, env var names resolve */
-                if (k[0] == '!') r = proc_shell_capture(k + 1, NULL, 15000);
+                /* "!cmd" runs a command (unless command values are off for this process), env var names resolve */
+                if (k[0] == '!') r = ai_command_values_enabled() ? proc_shell_capture(k + 1, NULL, 15000) : NULL;
                 else if (env_get(k)) r = xstrdup(env_get(k));
                 else r = xstrdup(k);
             }

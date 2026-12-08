@@ -8,6 +8,8 @@
 #include "mcp/mcperr.h"
 #include "tools/tools.h"
 #include "ui/mcpint.h"
+#include "mcp/elicit.h"
+#include "text/htmlform.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -429,8 +431,206 @@ static void test_auth_link(void) {
     strvec_free(&plain);
 }
 
+/* the options of a form's field `name` as "value=label|..." (owned) */
+static char *form_options(const char *html, const char *name) {
+    hf_form_t *f = hf_parse(html);
+    sb_t b = SB_INIT;
+    for (size_t i = 0; i < f->fields.n; i++) {
+        if (strcmp(f->fields.v[i]->name, name)) continue;
+        for (size_t k = 0; k < f->fields.v[i]->opts.n; k++) {
+            char *l = hf_spans_text(&f->fields.v[i]->opts.v[k].label);
+            sb_appendf(&b, "%s%s=%s", k ? "|" : "", f->fields.v[i]->opts.v[k].value, l);
+            free(l);
+        }
+    }
+    hf_form_free(f);
+    return b.s ? sb_detach(&b) : xstrdup("");
+}
+
+static json_t *elicit_req(const char *schema_json) {
+    char *err = NULL;
+    json_t *p = json_parse_str(schema_json);
+    json_t *r = mcp_elicit_decode("srv", "tools/call", p, &err);
+    if (err) fprintf(stderr, "decode: %s\n", err);
+    free(err);
+    json_free(p);
+    return r;
+}
+
+/* elicitation forms answered as a host would: the form's defaults with the answers typed over them */
+static void test_elicitation(void) {
+    json_t *req = elicit_req(
+        "{\"message\":\"Deploy?\",\"requestedSchema\":{\"type\":\"object\",\"properties\":{"
+        "\"name\":{\"type\":\"string\"},\"replicas\":{\"type\":\"integer\",\"minimum\":1},\"ratio\":{\"type\":\"number\"},"
+        "\"notify\":{\"type\":\"boolean\"},\"env\":{\"type\":\"string\",\"oneOf\":[{\"const\":\"stg\"},{\"const\":\"prod\",\"title\":\"Production\"}]},"
+        "\"regions\":{\"type\":\"array\",\"items\":{\"enum\":[\"us\",\"eu\",\"ap\"]}},\"nickname\":{\"type\":\"string\"}},"
+        "\"required\":[\"name\",\"env\"]},\"extra\":1}");
+    CHECK(req && !json_get(req, "extra"));
+    char *html = mcp_elicit_form_html("srv", req, NULL, NULL);
+    char *o = form_options(html, "env");
+    /* a required choice opens on an empty "no answer yet" option: submitting untouched never picks for the user */
+    CHECK(str_eq(o, "=\xe2\x80\x94|stg=stg|prod=Production"));
+    free(o);
+    hf_form_t *f = hf_parse(html);
+    json_t *data = hf_default_data(f);
+    hf_form_free(f);
+    json_set_str(data, "name", "v2");
+    json_set_str(data, "replicas", "3");
+    json_set_str(data, "ratio", "0.5");
+    json_set_str(data, "notify", "true");
+    json_set_str(data, "env", "prod");
+    json_set(data, "regions", json_parse_str("[\"us\",\"ap\"]"));
+    json_t *content = mcp_elicit_content(req, data);
+    char *cj = json_dump(content, 0);
+    CHECK(str_eq(cj, "{\"name\":\"v2\",\"replicas\":3,\"ratio\":0.5,\"notify\":true,\"env\":\"prod\",\"regions\":[\"us\",\"ap\"]}"));
+    char *pr = mcp_elicit_problem(req, content);
+    CHECK(!pr);
+    free(pr);
+    free(cj);
+    json_free(content);
+    json_free(data);
+    free(html);
+    json_free(req);
+
+    /* a legacy enum's choices wear the enumNames paired with its values; names that do not line up are not labels */
+    req = elicit_req("{\"message\":\"m\",\"requestedSchema\":{\"type\":\"object\",\"properties\":{"
+                     "\"env\":{\"type\":\"string\",\"enum\":[\"stg\",\"prod\"],\"enumNames\":[\"Staging\",\"Production\"]},"
+                     "\"regions\":{\"type\":\"array\",\"items\":{\"type\":\"string\",\"enum\":[\"us\",\"eu\"],\"enumNames\":[\"United States\",\"Europe\"]}},"
+                     "\"backup\":{\"type\":\"string\",\"enum\":[\"none\",\"hourly\"],\"enumNames\":[\"Off\"]}}}}");
+    CHECK(req && json_get(json_path(req, "requestedSchema.properties.env"), "enumNames"));
+    html = mcp_elicit_form_html("srv", req, NULL, NULL);
+    o = form_options(html, "env");
+    CHECK(str_eq(o, "=\xe2\x80\x94|stg=Staging|prod=Production"));
+    free(o);
+    o = form_options(html, "regions");
+    CHECK(str_eq(o, "us=United States|eu=Europe"));
+    free(o);
+    o = form_options(html, "backup");
+    CHECK(str_eq(o, "=\xe2\x80\x94|none=none|hourly=hourly"));
+    free(o);
+    free(html);
+    json_free(req);
+
+    /* the server's Markdown message is drawn as the form's emphasis, not its symbols */
+    req = elicit_req("{\"message\":\"Read **\\\"Quarterly report\\\"** from `bob_corp`? <b>Confirm</b>\\nThis approves one call.\","
+                     "\"requestedSchema\":{\"type\":\"object\",\"properties\":{\"approve\":{\"type\":\"boolean\"}}}}");
+    html = mcp_elicit_form_html("srv", req, NULL, NULL);
+    CHECK(strstr(html, "<p>Read <strong>&quot;Quarterly report&quot;</strong> from <code>bob_corp</code>? &lt;b&gt;Confirm&lt;/b&gt;"
+                       "<br>This approves one call.</p>") != NULL);
+    CHECK(!strstr(html, "**"));
+    free(html);
+    json_free(req);
+    char *md = mcp_elicit_markdown("Read mail from bob@corp.com? Tom &amp; Jerry wrote it. See [docs](https://x.dev) or <https://y.dev>.");
+    CHECK(str_eq(md, "Read mail from bob@corp.com? Tom &amp; Jerry wrote it. See docs (https://x.dev) or https://y.dev."));
+    free(md);
+    md = mcp_elicit_markdown("*a **b** c* and _snake_case_ ~~gone~~ \\*lit\\*");
+    CHECK(str_eq(md, "<em>a <strong>b</strong> c</em> and <em>snake_case</em> gone *lit*"));
+    free(md);
+
+    /* answers that break the schema reopen the form stating the problem, the draft kept: a cleared field stays cleared */
+    req = elicit_req("{\"message\":\"m\",\"requestedSchema\":{\"type\":\"object\",\"properties\":{"
+                     "\"x\":{\"type\":\"string\",\"format\":\"date\",\"title\":\"X\"},\"note\":{\"type\":\"string\",\"default\":\"routine\"}},"
+                     "\"required\":[\"x\"]}}");
+    data = json_parse_str("{\"x\":\"2026-02-31\"}");
+    content = mcp_elicit_content(req, data);
+    pr = mcp_elicit_problem(req, content);
+    CHECK(pr && str_starts(pr, "X: "));
+    html = mcp_elicit_form_html("srv", req, data, pr);
+    CHECK(strstr(html, "Please fix:</strong> X: ") != NULL);
+    f = hf_parse(html);
+    json_t *def = hf_default_data(f);
+    CHECK(str_eq(json_get_str(def, "note"), "") && str_eq(json_get_str(def, "x"), "2026-02-31"));
+    json_free(def);
+    hf_form_free(f);
+    free(html);
+    free(pr);
+    json_free(content);
+    json_free(data);
+    data = json_parse_str("{\"x\":\"2024-02-29\"}");
+    content = mcp_elicit_content(req, data);
+    pr = mcp_elicit_problem(req, content);
+    CHECK(!pr && !json_get(content, "note"));
+    free(pr);
+    json_free(content);
+    json_free(data);
+    data = json_obj();
+    content = mcp_elicit_content(req, data);
+    pr = mcp_elicit_problem(req, content);
+    CHECK(str_eq(pr, "X: Required"));
+    free(pr);
+    json_free(content);
+    json_free(data);
+    json_free(req);
+    static const char *const CASES[][3] = {
+        {"{\"type\":\"string\",\"format\":\"date-time\"}", "\"2026-02-10\"", "\"2026-02-10T09:30:00.5+02:00\""},
+        {"{\"type\":\"number\"}", "\"abc\"", "\"2\""},
+        {"{\"type\":\"array\",\"minItems\":2,\"items\":{\"enum\":[\"us\",\"eu\"]}}", "[\"us\"]", "[\"us\",\"eu\"]"},
+    };
+    for (size_t i = 0; i < ARRAY_LEN(CASES); i++) {
+        char *s = xasprintf("{\"message\":\"m\",\"requestedSchema\":{\"type\":\"object\",\"properties\":{\"x\":%s},\"required\":[\"x\"]}}", CASES[i][0]);
+        req = elicit_req(s);
+        free(s);
+        for (int good = 0; good < 2; good++) {
+            json_t *d = json_obj();
+            json_set(d, "x", json_parse_str(CASES[i][1 + good]));
+            content = mcp_elicit_content(req, d);
+            pr = mcp_elicit_problem(req, content);
+            CHECK(good ? !pr : pr && str_starts(pr, "x: must be"));
+            free(pr);
+            json_free(content);
+            json_free(d);
+        }
+        json_free(req);
+    }
+    /* a required list may take an empty selection */
+    req = elicit_req("{\"message\":\"m\",\"requestedSchema\":{\"type\":\"object\",\"properties\":{\"regions\":{\"type\":\"array\","
+                     "\"items\":{\"enum\":[\"us\",\"eu\"]}}},\"required\":[\"regions\"]}}");
+    data = json_obj();
+    content = mcp_elicit_content(req, data);
+    cj = json_dump(content, 0);
+    CHECK(str_eq(cj, "{\"regions\":[]}"));
+    free(cj);
+    json_free(content);
+    json_free(data);
+    html = mcp_elicit_form_html("srv", req, NULL, NULL);
+    f = hf_parse(html);
+    CHECK(f->fields.n == 1 && !f->fields.v[0]->required);
+    hf_form_free(f);
+    free(html);
+    json_free(req);
+    /* malformed asks: URL mode, a required field never defined, a repeated choice, items without choices */
+    static const char *const BAD[][2] = {
+        {"{\"mode\":\"url\",\"message\":\"m\",\"requestedSchema\":{\"type\":\"object\",\"properties\":{}}}", "mode must be \"form\""},
+        {"{\"message\":\"m\",\"requestedSchema\":{\"type\":\"object\",\"properties\":{},\"required\":[\"y\"]}}",
+         "it requires \"y\", a field it does not define"},
+        {"{\"message\":\"m\",\"requestedSchema\":{\"type\":\"object\",\"properties\":{\"c\":{\"type\":\"string\",\"oneOf\":[{\"const\":\"a\"},{\"const\":\"a\"}]}}}}",
+         "its field \"c\" repeats a choice"},
+        {"{\"message\":\"m\",\"requestedSchema\":{\"type\":\"object\",\"properties\":{\"c\":{\"type\":\"array\",\"items\":{}}}}}",
+         "requestedSchema.properties.c.items must be a list of choices"},
+    };
+    for (size_t i = 0; i < ARRAY_LEN(BAD); i++) {
+        char *err = NULL;
+        json_t *p = json_parse_str(BAD[i][0]);
+        json_t *r = mcp_elicit_decode("srv", "tools/call", p, &err);
+        CHECK(!r && err && str_starts(err, "MCP server \"srv\" sent a malformed elicitation on tools/call: ") && strstr(err, BAD[i][1]));
+        free(err);
+        json_free(p);
+    }
+    /* a -32021 refusal names the capability it requires */
+    mcp_fail_t fl = {0};
+    json_t *e = json_parse_str("{\"code\":-32021,\"message\":\"x\",\"data\":{\"requiredCapabilities\":{\"elicitation\":{}}}}");
+    mcp_fail_json_rpc(&fl, "stdio", e);
+    char *msg = mcp_format_tool_failure(&fl, "s", "t");
+    CHECK(strstr(msg, "message: MCP error -32021: the server needs the client capability \"elicitation\", which this request did not declare\n"));
+    CHECK(strstr(msg, "next: The server asks questions, which a tool call can answer only where omp can show it a form"));
+    free(msg);
+    mcp_fail_free(&fl);
+    json_free(e);
+}
+
 int main(void) {
     test_auth_link();
+    test_elicitation();
     test_failure_diagnostics();
     test_tool_call_deadlines();
     char tmpl[] = "/tmp/omc-test-mcp-XXXXXX";

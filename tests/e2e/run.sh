@@ -155,7 +155,9 @@ GLP="$ROOT/tests/e2e/bin-glab:$PATH"
 check "mr listing"     $'Tool said: # Merge Request Diff: gitlab.example.com/grp/sub/proj!7 (2 files)\n\n1. src/app.c  +1 -0  [modified]\n   mr://gitlab.example.com/grp/sub/proj/7/diff/1' env PATH="$GLP" "$B" --model mock/mock-1 -p "read:mr://7/diff"
 check "mr slice"       $'Tool said: diff --git a/docs/old.md b/docs/new.md\nsimilarity index 90%' env PATH="$GLP" "$B" --model mock/mock-1 -p "read:mr://gitlab.example.com/grp/sub/proj/7/diff/2"
 check "mr range"       "mr://gitlab.example.com/grp/sub/proj/7/diff/5 is out of range; MR has 2 files." env PATH="$GLP" "$B" --model mock/mock-1 -p "read:mr://7/diff/5"
-check "mr auth"        'GitLab CLI is not authenticated. Run `glab auth login`.' env PATH="$GLP" "$B" --model mock/mock-1 -p "read:mr://9/diff"
+check "mr auth"        'GitLab CLI is not authenticated for gitlab.example.com. Run `glab auth login --hostname gitlab.example.com`.' env PATH="$GLP" "$B" --model mock/mock-1 -p "read:mr://9/diff"
+# an expired or revoked glab OAuth grant gets the same host-specific login guidance (omp f3fa62f334)
+check "mr oauth grant" 'GitLab CLI is not authenticated for gitlab.example.com. Run `glab auth login --hostname gitlab.example.com`.' env PATH="$GLP" "$B" --model mock/mock-1 -p "read:mr://10/diff"
 check "mr overview"    $'Tool said: # Merge Request !7: Add init\n\nState: opened\nBranch: feature/x \u2192 main' env PATH="$GLP" "$B" --model mock/mock-1 -p "read:mr://7"
 check "mr list"        $'# Merge Requests in gitlab.example.com/grp/sub/proj (opened, up to 30)\n\n- [opened] !7  feature/x \u2192 main  Alice (@alice)  2026-11-02T09:00:00Z\n    Add init  labels: feature, p2\n    mr://gitlab.example.com/grp/sub/proj/7' env PATH="$GLP" "$B" --model mock/mock-1 -p "read:mr://"
 check "mr invalid"     "Invalid mr:// URL. Expected mr://, mr://<iid>, mr://<iid>/diff, mr://<host>/<group>/<project>, or" env PATH="$GLP" "$B" --model mock/mock-1 -p "read:mr://bad"
@@ -164,7 +166,6 @@ check "attachment none" "Available attachment URIs: none. Use one of the listed 
 mkdir -p "$T/agent-img" && sed 's/^\(      - id: mock-1\)$/\1\n        input: [text, image]/' "$T/agent/models.yml" > "$T/agent-img/models.yml"
 python3 -c 'import base64,sys; open(sys.argv[1],"wb").write(base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAQAAAADCAIAAAA7ljmRAAAAEElEQVR4nGP4z8AARww4OQD1MQv1NXv7ggAAAABJRU5ErkJggg=="))' "$T/work/red.png"
 env OMC_CODING_AGENT_DIR="$T/agent-img" "$B" --model mock/mock-1 -p "attach:read:attachment://1" @red.png >/dev/null 2>&1 </dev/null
-# (the last request carrying a tool result: a background skill-description compression may be logged after it)
 check "attachment read" "Read image file [image/"  python3 -I -c 'import json,sys; r=[x for x in map(json.loads, open(sys.argv[1])) if any(m.get("role") == "tool" for m in x.get("messages", []))][-1]; print([m["content"] for m in r["messages"] if m.get("role") == "tool"][-1])' "$T/req.jsonl"
 check "attachment list" "Available attachment URIs: attachment://1."  env OMC_CODING_AGENT_DIR="$T/agent-img" "$B" --model mock/mock-1 -p "attach:read:attachment://3" @red.png
 # read `<image>?q=` (omp utils/image-question.ts): a vision model answers about the image; mock-2 reads images here
@@ -517,7 +518,7 @@ check "task string not array" '`tasks` must be an array of task items, not a JSO
 check "bash no notice" "xafter-kill"  python3 -I -c "$LASTMSG; import re; sys.exit(1) if re.search('Killed|Segmentation', c) else None" "$T/req.jsonl"
 # skills + internal URLs + context files
 mkdir -p "$T/agent/skills/demo"
-# (a description past the 100-char preview budget: a shorter one is used verbatim, never compressed (omp d36f905ad4))
+# (a description past 100 characters: rendered whole, never cut or model-condensed (omp 5ad9e0ab89))
 printf -- '---\nname: demo\ndescription: Demo skill for tests, covering routing hints, previews, compression of long descriptions and the skill URL reads\n---\nSKILL BODY LINE\n' > "$T/agent/skills/demo/SKILL.md"
 printf 'Project rule: always test.\n' > AGENTS.md
 check "skill url"      "SKILL BODY LINE"  "$B" --model mock/mock-1 -p "read:skill://demo"
@@ -554,13 +555,8 @@ printf -- '---\ndescription: Lint rule\n---\nRULE BODY\nrule line 2\n' > "$T/age
 "$B" --model mock/mock-1 --no-session -p "read:rule://e2e-lint" >/dev/null 2>&1 </dev/null
 check "rule resource"  $'RULE BODY\nrule line 2'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
 rm -rf "$T/agent/rules"
-grep -q "Demo skill for tests" "$T/req.jsonl" && echo "   ok  skill in system prompt" || { echo "   FAIL skill in system prompt"; fail=1; }
-# skill hints are compressed on the smol role chain (omp never falls back to the session model)
-printf 'modelRoles:\n  smol: mock/mock-1\n' > "$T/agent/config.yml"
-"$B" --model mock/mock-1 -p "warm hints" >/dev/null 2>&1 </dev/null
-sleep 1; "$B" --model mock/mock-1 -p "hi again" >/dev/null 2>&1 </dev/null
-tail -1 "$T/req.jsonl" | grep -q "Use for demo skill test routing" && echo "   ok  skill hint compressed" || { echo "   FAIL skill hint compressed"; fail=1; }
-rm -f "$T/agent/config.yml"
+grep -q "Demo skill for tests, covering routing hints, previews, compression of long descriptions and the skill URL reads" "$T/req.jsonl" \
+    && echo "   ok  skill in system prompt" || { echo "   FAIL skill in system prompt"; fail=1; }
 # a prompt on a provider with no usable credential walks retry.fallbackChains (no request reaches its host)
 mkdir -p "$T/nocred"
 cat > "$T/nocred/models.yml" <<YML
@@ -722,6 +718,20 @@ check "mcp list dedup"   'no json'  python3 -I -c 'import json,sys; r=[x for x i
 check "mcp structured"   $'x\n```json\n{\n  "k": 1,\n  "s": "v"\n}\n```'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
 "$B" --model mock/mock-1 -p 'call:mcp__mockmcp_echo_text:{"text":"struct:err"}' >/dev/null 2>&1 </dev/null
 check "mcp error result" $'Error: bad\n\n[Resource: mem://r]\nrt'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
+"$B" --model mock/mock-1 -p 'call:mcp__mockmcp_echo_text:{"text":"struct:link"}' >/dev/null 2>&1 </dev/null
+check "mcp resource link" $'[Resource: file:///r.csv (text/csv)]\nReport\nMonthly totals\n\n[Resource: file:///n.txt]\nn.txt'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
+# `platforms` (omp 2847f53b50): a server for other operating systems does not start unless the user enabledServers
+# list names it; a list naming an unknown platform is ignored; --only-mcp / mcp.allowedServers scope a session
+mkdir -p "$T/mcpplat" && cp "$T/agent/models.yml" "$T/mcpplat/"
+printf '{"mcpServers":{"mockmcp":{"command":"python3","args":["-I","%s"],"platforms":["aix"]}}}' "$ROOT/tests/e2e/mock_mcp.py" > "$T/mcpplat/mcp.json"
+check "mcp other platform" 'Tool mcp__mockmcp_echo_text not found'  env OMC_CODING_AGENT_DIR="$T/mcpplat" "$B" --model mock/mock-1 --no-session -p 'call:mcp__mockmcp_echo_text:{"text":"plat"}'
+printf '{"mcpServers":{"mockmcp":{"command":"python3","args":["-I","%s"],"platforms":["aix"]}},"enabledServers":["mockmcp"]}' "$ROOT/tests/e2e/mock_mcp.py" > "$T/mcpplat/mcp.json"
+check "mcp platform forced" 'Tool said: mcp echo: plat'  env OMC_CODING_AGENT_DIR="$T/mcpplat" "$B" --model mock/mock-1 --no-session -p 'call:mcp__mockmcp_echo_text:{"text":"plat"}'
+printf '{"mcpServers":{"mockmcp":{"command":"python3","args":["-I","%s"],"platforms":["windows"]}}}' "$ROOT/tests/e2e/mock_mcp.py" > "$T/mcpplat/mcp.json"
+check "mcp platform typo" 'Tool said: mcp echo: plat'  env OMC_CODING_AGENT_DIR="$T/mcpplat" "$B" --model mock/mock-1 --no-session -p 'call:mcp__mockmcp_echo_text:{"text":"plat"}'
+check "mcp only-mcp other" 'Tool mcp__mockmcp_echo_text not found'  "$B" --model mock/mock-1 --no-session --only-mcp other -p 'call:mcp__mockmcp_echo_text:{"text":"only"}'
+check "mcp only-mcp named" 'Tool said: mcp echo: only'  "$B" --model mock/mock-1 --no-session --only-mcp ' other, mockmcp' -p 'call:mcp__mockmcp_echo_text:{"text":"only"}'
+check "mcp only-mcp help" '--only-mcp=<value>                Comma-separated MCP server names; load only these, skipping every other discovered server'  "$B" --help
 # a stdio server that exits before answering is reported with its exit status (omp b45330e867)
 mkdir -p "$T/mcpexit" && cp "$T/agent/models.yml" "$T/mcpexit/"
 printf '{"mcpServers":{"bad":{"command":"sh","args":["-c","read x; exit 3"]}}}' > "$T/mcpexit/mcp.json"
@@ -1143,7 +1153,7 @@ check "acp forget"     "Remembered approvals forgotten; the next read or write a
 # stop reasons, usage_update, and the fs / terminal / elicitation client bridges and client mcpServers
 timeout 120 python3 -I "$ROOT/tests/e2e/acp_session.py" "$B" "$ROOT/tests/e2e/mock_mcp.py" > "$T/acp_session.out" 2>&1 </dev/null
 for c in init configOptions bootstrap "fs read" "fs write" "fs write unpersisted" terminal usage_update "turn usage" "terminal signal" "steering idle" \
-         set_config_option "plan no form" "empty session" refusal "provider failure" "fork close" "stub close" "load replay" resume elicitation "mcp servers" "mcp details"; do
+         set_config_option "plan no form" "empty session" refusal "provider failure" "fork close" "stub close" "load replay" resume elicitation "mcp servers" "mcp details" "mcp acp servers"; do
     check "acp $c" "ok $c" cat "$T/acp_session.out"
 done
 # tool approval (WP-10): tools.approvalMode tiers, tools.approval policies, restricted folders, CLI flags
@@ -1151,12 +1161,12 @@ check "approval no ui" 'Tool "bash" requires approval but no interactive UI avai
 # the wait is recorded in the session file (tool_approval_requested / _resolved custom entries, omp 2ecc358ae5)
 mkdir -p "$T/apagent" && cp "$T/agent/models.yml" "$T/apagent/"
 OMC_CODING_AGENT_DIR="$T/apagent" timeout 30 "$B" --model mock/mock-1 --approval-mode always-ask -p "bash:echo x" </dev/null >/dev/null 2>&1
-check "approval records" "requested=bash/always-ask resolved=False/no interactive UI available same=True"  python3 -I -c '
+check "approval records" "requested=bash/always-ask resolved=False/no interactive UI available by=local same=True"  python3 -I -c '
 import json,glob,sys
 es=[json.loads(l) for f in glob.glob(sys.argv[1]+"/sessions/*/*.jsonl") for l in open(f) if l.strip()]
 c=lambda t:[e["data"] for e in es if e.get("type")=="custom" and e.get("customType")==t]
 q,r=c("tool_approval_requested"),c("tool_approval_resolved")
-print("requested=%s/%s resolved=%s/%s same=%s" % (q[0]["toolName"], q[0]["approvalMode"], r[0]["approved"], r[0].get("reason"), q[0]["toolCallId"]==r[0]["toolCallId"] and "requestedAt" in q[0]))' "$T/apagent"
+print("requested=%s/%s resolved=%s/%s by=%s same=%s" % (q[0]["toolName"], q[0]["approvalMode"], r[0]["approved"], r[0].get("reason"), r[0].get("by"), q[0]["toolCallId"]==r[0]["toolCallId"] and "requestedAt" in q[0]))' "$T/apagent"
 check "approval write" "Successfully wrote 3 bytes to ap.txt"  "$B" --model mock/mock-1 --no-session --approval-mode=write -p "write:ap.txt:abc"
 check "approval yolo"  "Tool said: yolo-ok"  "$B" --model mock/mock-1 --no-session --approval-mode always-ask --yolo -p "bash:echo yolo-ok"
 check "approval flag"  'Invalid --approval-mode value: "nope". Expected one of: always-ask, always-ask-cached, write, yolo.'  "$B" --approval-mode nope -p x
@@ -1222,7 +1232,6 @@ check "rpc non-utf8"   '"command":"parse","success":false,"error":"Failed to par
 # custom commands (WP-9): file commands, prompt templates, /skill:, MCP prompts over RPC, ACP and print mode
 check "rpc commands"   "ok empty MCP prompt consumed"  python3 -I "$ROOT/tests/e2e/commands_rpc.py" "$B" "$T/req.jsonl" "$ROOT/tests/e2e/mock_mcp.py"
 # MCP and SSH management (WP-18): /mcp and /ssh over RPC (text mode) and in the TUI (wizard, test, cancel)
-check "skill cost cap" "skill cost ok"  python3 -I "$ROOT/tests/e2e/skill_cost_rpc.py" "$B" "$T/req.jsonl" "$T/skill_cost" "$T/agent/models.yml"
 check "mcp tool scope" "mcp scope ok"  python3 -I "$ROOT/tests/e2e/mcp_scope_rpc.py" "$B" "$T/req.jsonl" "$ROOT/tests/e2e/mock_mcp.py" "$T/mcp_scope"
 check "rpc mcp/ssh"    "ok mcp rpc done"  python3 -I "$ROOT/tests/e2e/mcp_rpc.py" "$B" "$ROOT/tests/e2e/mock_mcp.py"
 # abort during a tool: the aborted boundary turn; /retry re-executes the failed batch (resumedToolCallIds)
@@ -1600,9 +1609,15 @@ check "discover ollama"    "ollama qwen3:8b ctx=40960 reasoning"  printf '%s\n' 
 check "discover llama.cpp" "llama.cpp gemma-local.gguf ctx=16384"  printf '%s\n' "$DOUT"
 check "discover lm-studio" "lm-studio qwen2.5-vl-7b ctx=12000 reasoning vision"  printf '%s\n' "$DOUT"
 check "discover reported limits" "lm-studio reported-limits ctx=54321"  printf '%s\n' "$DOUT"
+check "discover flat window" "lm-studio flat-window ctx=1000000"  printf '%s\n' "$DOUT"
 check "discovery cache"    '"baseUrl": "http://127.0.0.1:'"$DPORT"'/lms/v1"'  python3 -I -m json.tool "$T/dagent/local-models.json"
 kill $DPID 2>/dev/null
 check "cached when down"   "│ llava:7b"  "${DENV[@]}" "$B" models
+# listing never runs a `!command` API key; only `models refresh` may (omp d2135f0649)
+printf '{"lm-studio":{"type":"api_key","key":"!touch %s"}}' "$T/dagent/cmd-ran" > "$T/dagent/auth.json"
+check "models no command"  "not run"  bash -c "${DENV[*]} '$B' models >/dev/null 2>&1 </dev/null; [ -e '$T/dagent/cmd-ran' ] && echo ran || echo 'not run'"
+check "refresh runs command" "ran"  bash -c "${DENV[*]} '$B' models refresh >/dev/null 2>&1 </dev/null; [ -e '$T/dagent/cmd-ran' ] && echo ran || echo 'not run'"
+rm -f "$T/dagent/auth.json"
 # an env var that redirects a built-in local provider to a dead endpoint: omp's header config warning
 if python3 -c 'import pty' 2>/dev/null; then
     check "discover warning" "localdisc warn tui ok"  python3 -I "$ROOT/tests/e2e/localdisc_warn_tui.py" "$B" "$T/ldwarn" "$((PORT + 43))"

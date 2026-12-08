@@ -6,6 +6,7 @@
 #include "cli/args.h"
 #include "cli/cmd.h"
 #include "cli/cli_int.h"
+#include "core/fs.h"
 #include "core/json.h"
 
 #include <math.h>
@@ -17,7 +18,7 @@ static const char *const STRING_FLAGS[] = {
     "--cwd", "--config", "--add-dir", "--mode", "--fork", "--provider", "--model", "--smol", "--slow", "--goal",
     "--plan", "--preset", "--prepaint", "--plan-yolo-into", "--prewalk-into", "--spinner-interval", "--max-fps", "--motion", "--max-time", "--warn-cost", "--max-cost", "--api-key", "--system-prompt",
     "--system-prompt-template", "--append-system-prompt", "--session-dir", "--models", "--tools", "--thinking",
-    "--export", "--skills", "--skill", "--session-id", "--approval-mode", "--service-tier",
+    "--export", "--skills", "--skill", "--session-id", "--only-mcp", "--approval-mode", "--service-tier",
     "--max-turns", /* omc: stop after n turns */
     NULL};
 
@@ -282,6 +283,10 @@ static bool set_string(launch_args_t *r, const char *flag, const char *value) {
         strvec_free(&r->skills);
         r->skills = split_trim(value, false);
         r->has_skills = true;
+    } else if (!strcmp(flag, "--only-mcp")) {
+        strvec_free(&r->only_mcp);
+        r->only_mcp = split_trim(value, true);
+        r->has_only_mcp = true;
     } else if (!strcmp(flag, "--approval-mode")) {
         static const char *const MODES[] = {"always-ask", "always-ask-cached", "write", "yolo", NULL};
         if (in_list(MODES, value)) r->approval_mode = value;
@@ -472,6 +477,7 @@ void launch_args_free(launch_args_t *a) {
     strvec_free(&a->tools);
     strvec_free(&a->skills);
     strvec_free(&a->skill_paths);
+    strvec_free(&a->only_mcp);
     strvec_free(&a->messages);
     strvec_free(&a->file_args);
     strvec_free(&a->unrecognized);
@@ -617,7 +623,7 @@ void launch_remember_argv(int argc, char **argv) {
     g_proc_argv = argv;
 }
 
-strvec_t launch_restart_argv(const char *resume_source) {
+strvec_t launch_restart_argv(const char *resume_source, const char *cwd) {
     /* ONE_SHOT_LAUNCH_FLAGS: the relaunch supplies its own session source */
     static const char *const ONE_SHOT[] = {"--resume", "-r", "--restore", "--session", "--continue", "-c", "--fork",
                                            "--from-claude", "--from-codex", "--goal", "--session-id", NULL};
@@ -628,20 +634,28 @@ strvec_t launch_restart_argv(const char *resume_source) {
         strvec_push(&kept, "--restore");
         strvec_push(&kept, resume_source);
     }
+    const char *dropped_cwd = NULL; /* the last value given to --cwd: re-supplied as the session's current cwd */
     for (int i = 1; i < g_proc_argc; i++) {
         const char *arg = g_proc_argv[i];
         if (!strcmp(arg, "--")) break; /* the rest is literal prompt text */
         if (arg[0] != '-') continue;   /* positional: prompt message, @file, or subcommand */
         bool consumes = flag_consumes_value(arg, i + 1 < g_proc_argc ? g_proc_argv[i + 1] : NULL);
-        char *flag = str_starts(arg, "--") ? xstrndup(arg, strcspn(arg, "=")) : xstrdup(arg);
-        bool drop = in_list(ONE_SHOT, flag);
+        const char *eq = str_starts(arg, "--") ? strchr(arg, '=') : NULL;
+        char *flag = eq ? xstrndup(arg, (size_t)(eq - arg)) : xstrdup(arg);
+        bool is_cwd = !strcmp(flag, "--cwd");
+        bool drop = is_cwd || in_list(ONE_SHOT, flag);
         free(flag);
         if (drop) {
-            if (consumes) i++;
+            const char *value = eq ? eq + 1 : consumes ? g_proc_argv[++i] : NULL;
+            if (is_cwd && value) dropped_cwd = value;
             continue;
         }
         strvec_push(&kept, arg);
         if (consumes) strvec_push(&kept, g_proc_argv[++i]);
+    }
+    if (dropped_cwd && *dropped_cwd && cwd) { /* /move changed it: the relaunch opens where the session is now */
+        strvec_push(&kept, "--cwd");
+        strvec_push_own(&kept, path_abs(cwd, NULL));
     }
     return kept;
 }

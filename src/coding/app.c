@@ -14,7 +14,6 @@
 #include "tools/outsink.h"
 #include "coding/branchsum.h"
 #include "coding/compaction.h"
-#include "coding/skilldesc.h"
 #include "coding/advisor.h"
 #include "coding/evalhost.h"
 #include "coding/autolearn.h"
@@ -2066,6 +2065,7 @@ static void approval_record_resolved(app_t *a, const char *call_id, const char *
     json_set_str(d, "toolName", name);
     json_set_bool(d, "approved", approved);
     if (why) json_set_str(d, "reason", why);
+    json_set_str(d, "by", "local"); /* omc has no extension that could answer (`extension`) */
     char *at = iso8601_now();
     json_set_str(d, "resolvedAt", at);
     free(at);
@@ -2395,8 +2395,6 @@ void app_rebuild_system_prompt(app_t *a) {
                            .append_prompt = a->sys_append,
                            .subagent = a->opts.subagent,
                            .no_memory = a->opts.no_memory,
-                           .skill_desc = skilldesc_render,
-                           .skill_desc_ud = a->skilldesc,
                            .tool_labels = labels,
                            .mounted_commands = mounted,
                            .tool_command_docs = tc_docs,
@@ -2596,12 +2594,6 @@ void app_refresh_skills_and_commands(app_t *a) {
 }
 
 
-/* AgentSession getSessionProvider: the active model's provider */
-static const char *session_provider(void *ud) {
-    app_t *a = ud;
-    return a && a->model ? a->model->provider : NULL;
-}
-
 static bool app_env_plan_mode(tool_env_t *env) { return env && env->session && ((app_t *)env->session)->plan_mode; }
 
 app_t *app_create(const app_opts_t *o, char **err) {
@@ -2759,6 +2751,7 @@ app_t *app_create(const app_opts_t *o, char **err) {
     discovery_copy_skills(&a->prompt_skills, &a->disc);
     if (!o->subagent) a->env->rediscover_skills = autolearn_rediscover_skills; /* a subagent's list is fixed */
     a->ttsr = ttsr_new(&a->disc);
+    app_mcp_elicit_install();
     if (o->mcp) {
         a->mcp = o->mcp;
     } else if (!o->no_mcp && !o->no_tools && settings_bool("mcp.enabled", true)) {
@@ -2847,9 +2840,6 @@ app_t *app_create(const app_opts_t *o, char **err) {
     }
     if (!o->subagent) app_bind_artifacts(a, NULL);
     app_bind_local(a);
-    a->skilldesc = skilldesc_new();
-    if (o->subagent) skilldesc_start_compression(a->skilldesc); /* the tree's cost gate already exists */
-    else skilldesc_set_session_provider(session_provider, a);  /* getSessionProvider (offline compressions) */
     a->memory = memory_rt_new();
     if (!o->subagent) a->autolearn = autolearn_new(a);
     if (a->auto_thinking) { /* keep auto pending until the first turn while exposing a valid wire effort */
@@ -3001,8 +2991,6 @@ void app_free(app_t *a) {
     goal_free(a->goal);
     guards_free(a->guards);
     title_free(a);
-    skilldesc_clear_session_provider(a);
-    skilldesc_free(a->skilldesc);
     json_free(a->forced_choice);
     dcr_free(a->dcr);
     dcr_free(a->dcr_side);
@@ -4360,7 +4348,7 @@ void app_steer_attachments(app_t *a, const char *text, json_t *attachments) {
     json_free(attachments);
     json_t *content = json_arr();
     json_push(content, text_block(text));
-    json_t *norm = ai_normalize_images(images, a->model), *img;
+    json_t *norm = ai_normalize_images(images, a->model, !settings_bool("images.noAutoResize", false)), *img;
     json_arr_foreach(norm, i, img) json_push(content, json_clone(img));
     json_free(norm);
     json_free(images);
@@ -4383,7 +4371,7 @@ int app_prompt_ex(app_t *a, const char *text, json_t *images, json_t *notices) {
     json_push(content, text_block(text));
     add_mentions(a, text, content);
     /* normalizeModelContextImages: every attached image is resized / re-encoded for the active model */
-    json_t *norm = ai_normalize_images(images, a->model), *img;
+    json_t *norm = ai_normalize_images(images, a->model, !settings_bool("images.noAutoResize", false)), *img;
     json_arr_foreach(norm, i, img) json_push(content, json_clone(img));
     json_free(norm);
     json_free(images);
@@ -4547,7 +4535,7 @@ json_t *app_skill_message_ctx(app_t *a, const char *text, const char *context, j
     }
     json_t *content = json_arr();
     json_push(content, text_block(message));
-    json_t *norm = ai_normalize_images(images, a->model), *img;
+    json_t *norm = ai_normalize_images(images, a->model, !settings_bool("images.noAutoResize", false)), *img;
     json_arr_foreach(norm, i, img) json_push(content, json_clone(img));
     json_free(norm);
     json_free(images);

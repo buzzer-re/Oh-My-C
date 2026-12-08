@@ -65,7 +65,7 @@ omc uses plain pthreads. There is no event loop library and no green threads.
 | tool threads | `execute_tools()` in `agent.c` | Every tool call of one assistant message runs in its own thread; a call waits on the earlier ones it depends on (`tool_ctx_wait_earlier`). |
 | job threads | `tools/jobs.c` | Async/auto-backgrounded bash, subagent `task` jobs, service watchers. Results are delivered as follow-ups. |
 | reader threads | MCP stdio/SSE, LSP, DAP, eval kernel, Cursor reader/writer | Each owns the read side of one pipe or socket. |
-| background helpers | title (`title.c`), skill-description compression (`skilldesc.c`), advisor review (`advisor.c`), memory pipeline (`memory.c`), auto-learn capture (`autolearn.c`), eval completions/judge batches (`evalhost.c`), login workers (`ui/login.c`), git status (`ui/statusline.c`) | Each shuts down (cancel + join) in the owner's free function. |
+| background helpers | title (`title.c`), advisor review (`advisor.c`), memory pipeline (`memory.c`), auto-learn capture (`autolearn.c`), eval completions/judge batches (`evalhost.c`), login workers (`ui/login.c`), git status (`ui/statusline.c`) | Each shuts down (cancel + join) in the owner's free function. |
 | worker pools | `text/walker.c`, `text/search.c` | Parallel directory walk and search with deterministic ordering. |
 
 Cancellation is cooperative. Long operations poll a `volatile sig_atomic_t *cancel` flag
@@ -137,7 +137,7 @@ not implemented yet (see [status.md](status.md), Embedding).
 - Agent dir `~/.omc/agent/` (override `OMC_CODING_AGENT_DIR`, or omp's `PI_CODING_AGENT_DIR`):
   `config.yml`, `models.yml`, `auth.json`, `mcp.json`, `lsp.json`, `AGENTS.md`, `SYSTEM.md`,
   `APPEND_SYSTEM.md`, `skills/`, `rules/`, `agents/`, `themes/`, `prompts/` (overrides for embedded
-  prompts), `sessions/`, `managed-skills/`, `memory-state.json`, `skill-descriptions.json`.
+  prompts), `sessions/`, `managed-skills/`, `memory-state.json`.
 - Project dirs: `.omc/` and omp's `.omp/` are both read, plus other tools' context files and MCP
   configs (Claude, Cursor, VS Code, Gemini, Copilot, ...). Details are in [agent.md](agent.md) and
   [tools.md](tools.md).
@@ -207,7 +207,6 @@ usually because Bun, npm packages or Rust crates provide it in omp.
 | `coding/memory.c`, `memstore.c` | `memory-backend/*`, `memories/*` (SQLite tables kept in a JSON file) |
 | `coding/autolearn.c` | `autolearn/*`, `tools/{learn,manage-skill}.ts` |
 | `coding/title.c` | `utils/title-card.ts`, `tiny/text.ts`, the session title flow |
-| `coding/skilldesc.c` | `extensibility/skill-descriptions.ts` |
 | `coding/agents.c` | `registry/agent-registry.ts`, `irc/*`, `task/*` spawn paths |
 | `coding/evalhost.c`, `judgment.c` | `eval/*-bridge.ts`, `ai/src/judgment/text.ts` |
 | `session/session.c` | `session/session-manager.ts`, `session-title-slot.ts`, `session-context.ts` |

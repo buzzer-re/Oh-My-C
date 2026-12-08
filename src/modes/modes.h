@@ -41,8 +41,8 @@ int run_interactive_mode_ex(app_t *a, const interactive_start_t *st);
  * last-changelog-version marker; the TUI shows them under the welcome banner. Not for --continue / --resume. */
 void interactive_startup_changelog(void);
 /* /restart closed the TUI: true once, with *resume = the session file to resume (owned, NULL when the session
- * never reached disk) */
-bool interactive_restart_requested(char **resume);
+ * never reached disk) and *cwd = the session's working directory (owned) */
+bool interactive_restart_requested(char **resume, char **cwd);
 int run_acp_mode(const app_opts_t *base); /* one app per ACP session */
 
 /* shared: thread-safe line writer to stdout */

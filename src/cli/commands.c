@@ -70,6 +70,8 @@ const cflag_t LAUNCH_FLAGS[] = {
     {.name = "skills", .kind = CF_STR, .ch = 0, .desc = "Comma-separated glob patterns to filter skills (e.g., git-*,docker)"},
     {.name = "skill", .kind = CF_STR, .ch = 0, .desc = "Load a skill file or directory outside discovery (repeatable; loads under --no-skills)",
      .options = NOOPT, .multiple = true},
+    {.name = "only-mcp", .kind = CF_STR, .ch = 0,
+     .desc = "Comma-separated MCP server names; load only these, skipping every other discovered server"},
     {.name = "no-rules", .kind = CF_BOOL, .ch = 0, .desc = "Disable rules discovery and loading"},
     {.name = "no-context-files", .kind = CF_BOOL, .ch = 0, .desc = "Disable context files (AGENTS.md, CLAUDE.md, ...)"},
     {.name = "export", .kind = CF_STR, .ch = 0, .desc = "Export session file to HTML and exit"},

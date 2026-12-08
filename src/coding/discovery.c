@@ -1115,6 +1115,37 @@ static char *maybe_file(const char *s, bool imports) {
     return xstrdup(s);
 }
 
+/* bytes of the JS `\s` character at p (ASCII whitespace, NBSP, U+1680, U+2000-U+200A, U+2028/9, U+202F, U+205F, U+3000,
+ * U+FEFF), 0 when it is none */
+static size_t js_space_len(const char *p) {
+    const unsigned char *u = (const unsigned char *)p;
+    if (*u == ' ' || (*u >= '\t' && *u <= '\r')) return 1;
+    if (u[0] == 0xC2 && u[1] == 0xA0) return 2;
+    if (u[0] == 0xE1 && u[1] == 0x9A && u[2] == 0x80) return 3;
+    if (u[0] == 0xE2 && u[1] == 0x80 && ((u[2] >= 0x80 && u[2] <= 0x8A) || u[2] == 0xA8 || u[2] == 0xA9 || u[2] == 0xAF)) return 3;
+    if (u[0] == 0xE2 && u[1] == 0x81 && u[2] == 0x9F) return 3;
+    if (u[0] == 0xE3 && u[1] == 0x80 && u[2] == 0x80) return 3;
+    if (u[0] == 0xEF && u[1] == 0xBB && u[2] == 0xBF) return 3;
+    return 0;
+}
+
+char *discovery_skill_description(const char *description) {
+    sb_t b = SB_INIT;
+    bool gap = false;
+    for (const char *p = description ? description : ""; *p;) {
+        size_t n = js_space_len(p);
+        if (n) {
+            gap = b.len > 0;
+            p += n;
+            continue;
+        }
+        if (gap) sb_putc(&b, ' ');
+        gap = false;
+        sb_putc(&b, *p++);
+    }
+    return sb_detach(&b);
+}
+
 json_t *build_system_prompt(const sysprompt_opts_t *o) {
     json_t *data = json_obj();
     json_t *tools = json_arr();
@@ -1217,9 +1248,9 @@ json_t *build_system_prompt(const sysprompt_opts_t *o) {
         if (o->disc->skills.v[i].hide) continue;
         json_t *s = json_obj();
         json_set_str(s, "name", o->disc->skills.v[i].name);
-        char *hint = o->skill_desc ? o->skill_desc(o->skill_desc_ud, o->disc->skills.v[i].name, o->disc->skills.v[i].description) : NULL;
-        json_set_str(s, "description", hint ? hint : o->disc->skills.v[i].description);
-        free(hint);
+        char *desc = discovery_skill_description(o->disc->skills.v[i].description);
+        json_set_str(s, "description", desc);
+        free(desc);
         json_push(skills, s);
     }
     for (size_t i = 0; o->disc && i < o->disc->rules.n; i++) {
