@@ -3,8 +3,9 @@
 # `reasoning: true`, image input and a thinking minLevel..maxLevel range, also the smol role; a git project with
 # AGENTS.md and two skills). The mock serves one request at a time (MOCK_SLOT_SECS) and makes a request that would
 # think (no `enable_thinking: false`) slower (MOCK_THINK_SECS). Pins what omp v18.14.2 sends: the detected Qwen
-# compat (enable_thinking / preserve_thinking, no store, no reasoning_effort), no side request ahead of the main one
-# (skill descriptions render whole since omp 5ad9e0ab89: nothing is compressed), and the first request's size (omc
+# compat (enable_thinking / preserve_thinking, no store, no reasoning_effort), the request order (skill descriptions
+# render whole since omp 5ad9e0ab89, so nothing is compressed; the two side requests ahead of the main one are the
+# thinking-dialect probes, which omp 19.4.8 sends the same way), and the first request's size (omc
 # must never send more than omp: FR_OMP_BYTES is omp's size for this exact setup, measured with
 # first_request_check.py size; omp 19.4.0 on Linux arm64).
 FRPORT=$((PORT + 31))
@@ -39,7 +40,7 @@ for _ in $(seq 50); do (exec 3<>/dev/tcp/127.0.0.1/$FRPORT) 2>/dev/null && break
 FRC=(python3 -I "$ROOT/tests/e2e/first_request_check.py" "$T/fr.jsonl" "$T/fr-time.jsonl" "$T/frwork")
 check "first request run"       "hello there"  bash -c "cd '$T/frwork' && HOME='$T/frhome' OMC_CODING_AGENT_DIR='$T/fragent' '$B' -p 'say:hello there'"
 check "first request params"    '{"chat_template_kwargs": {"preserve_thinking": true}, "enable_thinking": true, "max_completion_tokens": 32768, "model": "qwen3.6-27b", "preserve_thinking": true, "stream": true, "stream_options": {"include_usage": true}}'  "${FRC[@]}" params
-check "first request order"     "main; 0 side"  "${FRC[@]}" order
+check "first request order"     "main; 2 side"  "${FRC[@]}" order
 check "first request queue"     "main queued <= 0.5s"  "${FRC[@]}" queue
 check "first request size"      "within omp"  bash -c "\"\$@\" size | python3 -I -c 'import sys; s = sys.stdin.read(); n = int(s.split()[2]); print(\"within omp\" if s.startswith(\"11 tools\") and n <= $FR_OMP_BYTES else s)'" _ "${FRC[@]}"
 kill $FRPID 2>/dev/null
