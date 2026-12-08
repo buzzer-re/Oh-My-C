@@ -98,7 +98,9 @@ static void test_todo_ops(void) {
     json_t *bad = json_obj();
     json_set_str(bad, "task", "missing");
     json_t *n3 = todo_apply_op(n2, "rm", bad, &errs);
-    CHECK(errs.n == 1 && !strcmp(errs.v[0], "Task \"missing\" not found"), "rm error: %s", errs.n ? errs.v[0] : "");
+    CHECK(errs.n == 2 && !strcmp(errs.v[0], "Task \"missing\" not found") &&
+              !strcmp(errs.v[1], "`task` must be a task's exact text. Open tasks: \"three\""),
+          "rm error: %s", errs.n ? errs.v[errs.n - 1] : "");
     json_free(n3), json_free(n2), json_free(n1), json_free(p), json_free(args), json_free(phase), json_free(bad);
     strvec_free(&errs);
 }

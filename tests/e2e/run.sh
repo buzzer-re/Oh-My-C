@@ -404,7 +404,10 @@ check "args coerced"   $'  - case: case must be boolean (was a number)\n\nReceiv
 "$B" --model mock/mock-1 --no-session -p 'call:todo:{"op":"bogus"}' >/dev/null 2>&1 </dev/null
 check "todo bad op"    'Invalid todo arguments: op must be "init", "start", "done", "rm", "drop", "append" or "view" (was "bogus")'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
 "$B" --model mock/mock-1 --no-session -p 'seq:[["todo",{"op":"init","items":["a"]}],["todo",{"op":"start","task":"nope"}]]' >/dev/null 2>&1 </dev/null
-check "todo errors"    $'Errors: Task "nope" not found\nRemaining items (1):'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
+check "todo errors"    $'Errors: Task "nope" not found; `task` must be a task\'s exact text. Open tasks: "a"\nRemaining items (1):'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
+# an index miss names the label format and quotes at most 5 open tasks (omp 2847f53b50, todo.test.ts)
+"$B" --model mock/mock-1 --no-session -p 'seq:[["todo",{"op":"init","items":["a1","a2","a3","a4","a5","a6","a7"]}],["todo",{"op":"done","task":"a1"}],["todo",{"op":"done","task":"1"}]]' >/dev/null 2>&1 </dev/null
+check "todo index miss"  'Task "1" not found; Tasks are referenced by their exact text, not by index or ID (task-1). Open tasks: "a2", "a3", "a4", "a5", "a6" (+1 more; use view)'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
 # an empty init phase name is `Tasks`; append without a phase joins the active task's phase (omp 60441bea29, 694e9e2079)
 "$B" --model mock/mock-1 --no-session -p 'seq:[["todo",{"op":"init","list":[{"phase":"A","items":["a"]},{"phase":"","items":["b"]}]}],["todo",{"op":"append","items":["c"]}]]' >/dev/null 2>&1 </dev/null
 check "todo append"    $'  - a [in_progress] (A)\n  - c [pending] (A)\n  - b [pending] (Tasks)'  python3 -I -c "$LASTMSG" "$T/req.jsonl"

@@ -40,37 +40,63 @@ static json_t *find_phase(json_t *phases, const char *name) {
     return NULL;
 }
 
-static bool task_id_like(const char *s) {
-    if (strncmp(s, "task-", 5) || !s[5]) return false;
-    for (const char *p = s + 5; *p; p++)
-        if (*p < '0' || *p > '9') return false;
+/* taskNotFoundHint: one hint per failed lookup batch, saying `task` takes exact task text (never an index or ID) and
+ * quoting the first open labels so the model can retry without a `view` round trip (omp 2847f53b50, #20822) */
+#define NOT_FOUND_LABEL_LIMIT 5
+
+static bool index_or_id(const char *s) { /* ^(?:task-)?\d+$ */
+    if (!strncmp(s, "task-", 5)) s += 5;
+    if (!*s) return false;
+    for (; *s; s++)
+        if (*s < '0' || *s > '9') return false;
     return true;
 }
 
-static size_t total_tasks(json_t *phases) {
-    size_t n = 0;
-    json_t *p;
-    json_arr_foreach(phases, i, p) n += json_len(json_get(p, "tasks"));
-    return n;
+static char *not_found_hint(json_t *phases, const strvec_t *missing) {
+    size_t total = 0, open = 0;
+    sb_t shown = SB_INIT;
+    json_t *p, *t;
+    json_arr_foreach(phases, i, p) json_arr_foreach(json_get(p, "tasks"), k, t) {
+        total++;
+        const char *st = json_get_str(t, "status");
+        if (!str_eq(st, "pending") && !str_eq(st, "in_progress")) continue;
+        if (open++ < NOT_FOUND_LABEL_LIMIT) {
+            char *q = json_quote(json_get_str(t, "content") ? json_get_str(t, "content") : "");
+            sb_appendf(&shown, "%s%s", shown.len ? ", " : "", q);
+            free(q);
+        }
+    }
+    if (!total) {
+        sb_free(&shown);
+        return xstrdup("The todo list is empty — was it replaced or not yet created?");
+    }
+    bool by_index = false;
+    for (size_t i = 0; i < missing->n; i++) by_index |= index_or_id(missing->v[i]);
+    const char *lead = by_index ? "Tasks are referenced by their exact text, not by index or ID (task-1)."
+                                : "`task` must be a task's exact text.";
+    char *r;
+    if (!open) r = xasprintf("%s No open tasks remain; use view to list all tasks.", lead);
+    else if (open > NOT_FOUND_LABEL_LIMIT)
+        r = xasprintf("%s Open tasks: %s (+%zu more; use view)", lead, sb_cstr(&shown), open - NOT_FOUND_LABEL_LIMIT);
+    else r = xasprintf("%s Open tasks: %s", lead, sb_cstr(&shown));
+    sb_free(&shown);
+    return r;
 }
 
-/* resolveTaskOrError */
-static json_t *resolve_task(json_t *phases, const char *content, strvec_t *errs, json_t **phase_out) {
-    if (!content || !*content) {
-        strvec_push(errs, "Missing task content");
-        return NULL;
-    }
+/* one lookup of resolveTasksOrError: records "Task … not found" and the content in *missing */
+static json_t *resolve_task(json_t *phases, const char *content, strvec_t *errs, json_t **phase_out, strvec_t *missing) {
     json_t *t = find_task(phases, content, phase_out);
     if (!t) {
-        if (task_id_like(content))
-            strvec_push_own(errs, xasprintf("Task \"%s\" not found. Tasks are referenced by content, not by IDs — pass the "
-                                            "task's full text from the previous result.",
-                                            content));
-        else
-            strvec_push_own(errs, xasprintf("Task \"%s\" not found%s", content,
-                                            total_tasks(phases) ? "" : " (todo list is empty — was it replaced or not yet created?)"));
+        strvec_push_own(errs, xasprintf("Task \"%s\" not found", content));
+        strvec_push(missing, content);
     }
     return t;
+}
+
+/* the batch's closing hint (resolveTasksOrError) */
+static void finish_lookups(json_t *phases, strvec_t *missing, strvec_t *errs) {
+    if (missing->n) strvec_push_own(errs, not_found_hint(phases, missing));
+    strvec_free(missing);
 }
 
 /* resolvePhaseOrError */
@@ -99,10 +125,12 @@ static void task_targets(json_t *phases, const json_t *args, const char *op, con
     strvec_t contents = {0};
     named_task_contents(phases, args, &contents);
     if (contents.n) {
+        strvec_t missing = {0};
         for (size_t i = 0; i < contents.n; i++) {
-            json_t *t = resolve_task(phases, contents.v[i], errs, NULL);
+            json_t *t = resolve_task(phases, contents.v[i], errs, NULL, &missing);
             if (t) vec_push(out, t);
         }
+        finish_lookups(phases, &missing, errs);
         strvec_free(&contents);
         return;
     }
@@ -288,9 +316,10 @@ static void remove_tasks(json_t *phases, const json_t *args, strvec_t *errs) {
     strvec_t contents = {0};
     named_task_contents(phases, args, &contents);
     if (contents.n) {
+        strvec_t missing = {0};
         for (size_t c = 0; c < contents.n; c++) {
             json_t *owner = NULL;
-            json_t *t = resolve_task(phases, contents.v[c], errs, &owner);
+            json_t *t = resolve_task(phases, contents.v[c], errs, &owner, &missing);
             if (!t) continue;
             json_t *tasks = json_get(owner, "tasks");
             for (size_t k = 0; k < json_len(tasks); k++)
@@ -299,6 +328,7 @@ static void remove_tasks(json_t *phases, const json_t *args, strvec_t *errs) {
                     break;
                 }
         }
+        finish_lookups(phases, &missing, errs);
         strvec_free(&contents);
         return;
     }
@@ -323,7 +353,12 @@ static json_t *apply_entry(json_t *phases, const char *op, const json_t *args, s
         todo_task_targets(phases, task_arg, &contents);
         json_t *t = NULL;
         if (contents.n > 1) strvec_push(errs, "start takes a single task: only one task can be in progress");
-        else t = resolve_task(phases, contents.n ? contents.v[0] : NULL, errs, NULL);
+        else if (!contents.n || !*contents.v[0]) strvec_push(errs, "Missing task content");
+        else {
+            strvec_t missing = {0};
+            t = resolve_task(phases, contents.v[0], errs, NULL, &missing);
+            finish_lookups(phases, &missing, errs);
+        }
         strvec_free(&contents);
         if (t) {
             json_t *p, *x;
@@ -725,7 +760,7 @@ agent_tool_t *tool_todo_new(tool_env_t *env) {
         "\"object\",\"properties\":{\"phase\":{\"type\":\"string\"},\"items\":{\"type\":\"array\",\"items\":{\"type\":"
         "\"string\"},\"minItems\":1}},\"required\":[\"phase\",\"items\"],\"additionalProperties\":false},"
         "\"description\":\"phases for init\"},\"task\":{\"anyOf\":[{\"type\":\"string\"},{\"type\":\"array\",\"items\":"
-        "{\"type\":\"string\"}}],\"description\":\"verbatim task content; array targets several (not start)\"},"
+        "{\"type\":\"string\"}}],\"description\":\"exact task text, never an index or ID; array targets several (not start)\"},"
         "\"phase\":{\"type\":\"string\"},\"items\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},"
         "\"description\":\"tasks for flat init or append\"}},\"required\":[\"op\"],\"additionalProperties\":false}");
     agent_tool_t *t = agent_tool_new("todo", "Todo", desc, s, todo_execute);

@@ -1,6 +1,6 @@
 # omc implementation status
 
-Status of the port against upstream oh-my-pi (reference: omp v19.4.0, see [UPDATE.md](../UPDATE.md) for the pinned upstream commit). ✅ ported and tested · 🟡 partial · ❌ not yet.
+Status of the port against upstream oh-my-pi (reference: omp v19.4.8, see [UPDATE.md](../UPDATE.md) for the pinned upstream commit). ✅ ported and tested · 🟡 partial · ❌ not yet.
 This file is the single source of truth for what is implemented; it is updated with every change.
 [gaps.md](gaps.md) audits omp's full user-facing surface against omc and lists the missing pieces as prioritized work packages. Keep both in sync when a gap closes.
 
@@ -60,6 +60,101 @@ session. The Windows script checks both against `tests/e2e/mock_release.py` (upd
 **Not yet:** the Windows console title from run state, Windows toast notifications, PowerShell profile aliases, MSVC
 linking (documented, not checked here); the full Linux e2e suite is not run on Windows (it assumes POSIX tools), the
 Windows script covers the platform paths.
+
+## omp v19.4.8 update (2026-12-07)
+
+Ported from v19.4.0 to v19.4.8, covering v19.4.1 through v19.4.8 (1,878 non-merge upstream commits; 1,031 skipped by
+triage as changelog-only, upstream tests and CI, Rust natives and the Rust shell engine, the browser and computer use,
+JS eval, mnemopi/hindsight, stats, collab, robomp, the SDK clients, benchmarks and Tern-only UI). Seven streams:
+providers, tools, TUI rendering, agent core/sessions, modes/CLI/slash commands, config/MCP, and the sloppy edit engine.
+Embedded data refreshed to v19.4.8: prompts, catalog (6,423 models; charm-hyper and factory-droid rows kept), compat
+rules, providers, symbols, settings tables, slash commands, export viewer (hosted 19.4.8 build), changelog.
+
+Not ported this pass (each with its reason in the stream notes): named secrets and RichText atoms (omc has no secret
+obfuscation; `secrets.enabled` stays inert), Bash/eval file-change tracking (Rust natives), credential pools and the
+auth broker, snapcompact, `/tan`, the `yield` tool, frecency and SQLite stores, `/marketplace`, the frontier chart,
+OSC 133 prompt marks, bat's highlighting grammars, native cluster widths for Indic conjuncts (the composer no longer
+breaks on them, widths follow omc's measure), `^model` mention speeds, the TypeScript SDK v2 dual-era MCP probe and the
+handshake-era Streamable HTTP notification listener.
+
+**Providers and models:**
+
+- Claude Code 2.1.336 OAuth wire (betas, attribution headers, billing fields, diagnostics only first-party), resumable
+  pauses continued in the same message, `providers.anthropic.cacheKeepalive`, `thinkingProgressUpdates`; Copilot
+  `reasoning_opaque` replay and AI credits on Chat Completions; Bedrock Amazon Ergo reasoning; Kiro GPT
+  `reasoning.effort`; Cursor `omitThinking`; thinking blocks keep their `duration`.
+- Custom providers: models.yml `type` (serving engine / gateway) with endpoint detection by GET probes
+  (`<agent>/endpoint-types.json`), thinking-dialect probes with enable/disable halves (`thinking.dialectUnverified`;
+  omp sends the same two probes ahead of a local Qwen's first request), `top_k` only where advertised, custom models
+  take effort pins only from a same-provider reference, models.yml `fallbackImageCountBudget`.
+- Loop guard: a looping turn is cut and continued inside the request (`src/ai/loop_guard.c`), Gemini planning headers
+  get the planning notice, provider repetition stops continue; the session redirect notice is gone.
+- Speed suffixes: `--model`, `/model` and `/switch` take `:fast|ultrafast|slow|std` (refused when the model cannot run
+  it).
+- Usage: Claude usage 429 holds every account (Retry-After), spent resets keep unrestored limits,
+  `usage.refreshInterval`, a runtime `--api-key` probed over a stored login.
+
+**Tools:**
+
+- A message's tool calls run in parallel; each waits only on the earlier calls it depends on (read/write/exec effects,
+  omp f972b51d69). An overlapping bash runs in a copy of the session shell.
+- Background job ids are command slugs (`cargo-build`, `-2` on collision, never reused in a session); the background
+  notice names the deadline; `tools.maxTimeout` caps `timeout: 0`; a `propose` waiting on the user pauses its bash
+  deadline.
+- `toolInterceptor.enabled` / `rules` (regex and judge questions) gate tool calls before approval.
+- Sloppy edits follow omp 19.4.8's engine: `*** Insert Before|After Block:`, continued block selectors, quoted Replace
+  Block bodies, `*** Cut` above its lines, per-file parse failures in multi-file payloads (all 170 upstream fixture
+  cases pass). Hashline malformed headers, CRLF patches, fuzzy replace-all, notebook cell ids, `conflict://` checks.
+- Read: spill files keep full-width lines and share one budget across ranges; raw reads past EOF explain the miss;
+  bare `mcp://` lists every server's resources.
+- LSP: files outside the cwd use their own project's servers (PATH binaries only); servers start with the project's
+  Python venv; `rename_file` moves a symlink as the link; `lsp.projectConfig`, `lsp.localBinaries`,
+  `lsp.workspaceDiagnostics` (user config only).
+- web_search: Exa lite/full (`exa.searchMode`), Parallel's GA endpoints, OpenAI index-only search
+  (`providers.openaiExternalWebAccess`). GitHub tool `pr_update`, `file_read` ranges, `search_code` lines.
+- Python eval kernels start with omp's filtered environment (provider API keys no longer reach the kernel) plus
+  `eval.envPassthrough.*`. `ssh.multiplexing`. `launch.ownerNotifications: false` starts services unowned.
+
+**TUI:**
+
+- Terminal identity ranks TERM_PROGRAM over leaked emulator markers (Zed, Warp → iTerm2 images, Rex → OSC 9); italics
+  off under `screen*` terminfo; local Windows consoles truecolor; Herdr panes repaint resizes in place; DEC 1007
+  alternate scroll only while the alternate screen is up; tmux-re-encoded control bytes decoded in pastes; ConPTY
+  writes end between escape sequences.
+- Themes: `symbols.overrides` key glyphs reach key hints, optional `btwMode`, a theme that fails to load warns once.
+- Cards: word diffs keep exact text and tab indents; grep previews fit whole groups; wrong-typed tool args fall back
+  to the generic card; failed/cancelled background jobs read as such; ask form tables label one-option-per-row groups.
+- Composer: redo (`tui.editor.redo`, Ctrl+^); sent prompts' images draw under the bubble on image terminals; a reused
+  chip label names the new attachment only.
+- Status line: compaction count `×N` beside the context window; `usage` in the full/nerd presets;
+  `statusLine.separator` plain glyphs; `tui.titlePrefix`.
+- Fullscreen pages keep the keys while a prompt opens behind them; a dismissed `/btw` or report panel leaves no blank
+  rows; the login link draws under the dialog at full width.
+
+**Modes, CLI, slash commands:**
+
+- `/tree` Branches tab (Alt+B `app.tree.graph`), `/rewind` fork columns count their branches, `/resume` folds automatic
+  forks into one row per family (Alt+E unfolds), shows fork reasons, Home/End, the model column; session headers record
+  `forkTrigger`, `forkedAt`, `branchOf`.
+- `/cd`, `/slow` toggle (status in `/session info`), `/session unpin`, `/model` with the model palette, `/sampling`
+  (session-saved overrides), `/dirs` report, `/export` quoted paths, `/loop` steering, `/fast` state in autocomplete.
+- `--skill <path>`, `--session-id`, `--only-mcp`; `input.confirmExit` / `confirmClear` / `confirmInterrupt`,
+  `input.continueShortcuts`, `tools.approvalKeys`.
+- RPC/ACP: per-prompt results (`cost_cap`), `session_settled`, `btw` inject, U+2028/U+2029 escaped in JSON lines,
+  plan approval without form support, `_meta.intent`, unprompted ACP sessions hidden and dropped on close.
+
+**Agent core, sessions, config, MCP:**
+
+- Subagent definitions: `memory: false`, `skills` allowlist, `task.peerMessaging`; agent ids cleaned and case-folded.
+- `@path` imports in context files, SYSTEM.md and APPEND_SYSTEM.md; resumed sessions reuse their memory snapshot;
+  `autolearn.maxTurns`; skill descriptions render whole (routing-hint compression removed upstream).
+- Auto-compaction retries a failing candidate under `retry.*`; OpenAI remote compaction sends the live context.
+- `--restore` no longer re-runs an interrupted tool call; `/restart` keeps the working directory.
+- MCP form elicitation, `platforms`, `mcp.allowedServers`, `mcp.acpServers`; `images.noAutoResize` replaces
+  `images.autoResize`; `omc models` never runs `!command` keys.
+
+**Fixed in omc itself:** a `conflict://*` bulk write whose ids span several files crashed omc 19.4.0 (a use-after-free
+in `src/tools/conflict.c`; e2e "conflict://* two files").
 
 ## omp v19.4.0 update (2026-12-02)
 
