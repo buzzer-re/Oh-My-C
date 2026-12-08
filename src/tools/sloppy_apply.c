@@ -1,7 +1,7 @@
 /* sloppy_apply.c - "sloppy" edit mode, matching and application: pattern parsing, candidate location (raw, normalized,
  * fuzzy, punctuation ladders), echo and selection recoveries, Block selectors, rewrite planning, overlap
  * reconciliation and sequencing, and the per-section apply that rejects failing operations alone.
- * Port of omp crates/edit/src/modes/sloppy/apply.rs (v19.4.0). Block selectors resolve the syntax block with a
+ * Port of omp crates/edit/src/modes/sloppy/apply.rs (v19.4.8). Block selectors resolve the syntax block with a
  * bracket/indentation scanner instead of upstream's tree-sitter (omp_ast::block::standalone_block_at). */
 #include "sloppy_int.h"
 
@@ -1237,31 +1237,101 @@ static closest_t closest_fragment(const char *content, const char *pattern) {
     return best;
 }
 
-/* the first literal token: raw text and normalized */
-static const ptok_t *first_literal(const ppat_t *p) {
-    for (size_t i = 0; i < p->tokens.n; i++)
-        if (!p->tokens.v[i].gap) return &p->tokens.v[i];
-    return NULL;
+/* a fragment as a failure shows it: a fragment keeps the newline joining it to a `…`; never show it */
+static char *shown_fragment(const char *text) {
+    size_t a = 0, b = strlen(text);
+    while (a < b && (text[a] == '\n' || text[a] == '\r')) a++;
+    while (b > a && (text[b - 1] == '\n' || text[b - 1] == '\r')) b--;
+    char *t = xstrndup(text + a, b - a);
+    char *r = display_fragment(t);
+    free(t);
+    return r;
 }
 
 static serr_t no_match_error(hay_t *h, const ppat_t *p, const sop_t *op, size_t number, const char *path) {
     const char *content = h->content;
     const ntext_t *n = sl_hay_norm(h);
-    const ptok_t *fl = first_literal(p);
-    const char *literal = fl ? fl->text : op->pattern_text, *needle = fl ? fl->norm : op->pattern_text;
-    occs_t occ = exact_occurrences(n->text, n->n, needle);
-    char *frag = display_fragment(literal);
-    char *reason = xasprintf("Failed fragment: %s %s.", frag, occ.n ? "could not align" : "has 0 occurrences");
+    /* the pattern's literal fragments: raw text and normalized */
+    size_t nl = 0;
+    bool block_gap = false;
+    for (size_t i = 0; i < p->tokens.n; i++) {
+        nl += !p->tokens.v[i].gap;
+        block_gap |= p->tokens.v[i].gap && p->tokens.v[i].has_block;
+    }
+    const char **texts = xcalloc(nl ? nl : 1, sizeof *texts), **needles = xcalloc(nl ? nl : 1, sizeof *needles);
+    for (size_t i = 0, k = 0; i < p->tokens.n; i++)
+        if (!p->tokens.v[i].gap) {
+            texts[k] = p->tokens.v[i].text;
+            needles[k++] = p->tokens.v[i].norm;
+        }
+    if (!nl) {
+        texts[0] = needles[0] = op->pattern_text;
+        nl = 1;
+    }
+    occs_t *found = xcalloc(nl, sizeof *found);
+    size_t missing_at = SIZE_MAX;
+    for (size_t i = 0; i < nl; i++) {
+        found[i] = exact_occurrences(n->text, n->n, needles[i]);
+        if (!found[i].n && missing_at == SIZE_MAX) missing_at = i;
+    }
+    /* name the fragment that fails: the first one the file lacks, else the first one that never follows the fragment
+     * before it, else the last one, which the matcher would not take as the span's end */
+    size_t index, last = nl - 1;
+    char *failed;
+    if (missing_at != SIZE_MAX) {
+        index = missing_at;
+        failed = xstrdup("has 0 occurrences");
+    } else {
+        size_t floor = 0, stuck = SIZE_MAX;
+        for (size_t i = 0; i < nl && stuck == SIZE_MAX; i++) {
+            size_t k = 0;
+            while (k < found[i].n && found[i].v[k].start < floor) k++;
+            if (k < found[i].n) floor = found[i].v[k].end;
+            else stuck = i;
+        }
+        if (stuck != SIZE_MAX) {
+            index = stuck;
+            char *s = shown_fragment(texts[stuck - 1]);
+            failed = xasprintf("never follows %s", s);
+            free(s);
+        } else if (nl == 1) {
+            index = 0;
+            failed = xstrdup("could not align");
+        } else if (block_gap) {
+            index = last;
+            char *s = shown_fragment(texts[0]);
+            char *repeats = found[last].n == 1
+                                ? xstrdup("")
+                                : xasprintf(", and its %zu occurrences leave the range's end open", found[last].n);
+            failed = xasprintf("could not align: after %s, it is never the whole line closing the block that line "
+                               "opens%s",
+                               s, repeats);
+            free(repeats);
+            free(s);
+        } else {
+            index = last;
+            failed = xstrdup("could not align: every fragment occurs in order, but not as one span this Find describes "
+                             "(a … inside a line never crosses lines)");
+        }
+    }
+    const char *literal = texts[index], *needle = needles[index];
+    const occs_t *occ = found[index].n ? &found[0] : &found[index];
+    char *frag = shown_fragment(literal);
+    char *reason = xasprintf("Failed fragment: %s %s.", frag, failed);
     free(frag);
+    free(failed);
     char *first = op->all ? xasprintf("Operation %zu (all) found 0 matches in %s. %s", number, path, reason)
                           : xasprintf("Operation %zu did not match %s. %s", number, path, reason);
     free(reason);
     if (h->quick) {
-        vec_free(&occ);
+        for (size_t i = 0; i < nl; i++) vec_free(&found[i]);
+        free(found);
+        free(texts);
+        free(needles);
         return sl_err(SL_K_MATCH, first);
     }
     closest_t closest = closest_fragment(content, needle);
-    size_t offset = occ.n ? src_start(n, occ.v[0].start, 0) : closest.offset;
+    size_t offset = occ->n ? src_start(n, occ->v[0].start, 0) : closest.offset;
     char *missing = xstrdup("");
     if (sl_has_marker_lines(op->source_pattern_text)) {
         strvec_t lines = sl_missing_unmarked_lines(content, op->source_pattern_text);
@@ -1282,7 +1352,7 @@ static serr_t no_match_error(hay_t *h, const ppat_t *p, const sop_t *op, size_t 
         strvec_free(&lines);
     }
     char *correction;
-    if (!occ.n && closest.score < 0.35 && *closest.text) {
+    if (!occ->n && closest.score < 0.35 && *closest.text) {
         /* replacen(literal, closest, 1) */
         const char *hit = strstr(op->pattern_text, literal);
         char *corrected = hit ? xasprintf("%.*s%s%s", (int)(hit - op->pattern_text), op->pattern_text, closest.text,
@@ -1308,7 +1378,10 @@ static serr_t no_match_error(hay_t *h, const ppat_t *p, const sop_t *op, size_t 
     free(missing);
     free(first);
     free(closest.text);
-    vec_free(&occ);
+    for (size_t i = 0; i < nl; i++) vec_free(&found[i]);
+    free(found);
+    free(texts);
+    free(needles);
     return sl_err(SL_K_MATCH, msg);
 }
 
@@ -1393,14 +1466,25 @@ bool sl_locate(hay_t *h, const ppat_t *p, const sop_t *op, size_t number, const 
     bool marker_op = sl_has_marker_lines(op->source_pattern_text);
     bool has_block = false;
     for (size_t i = 0; i < p->tokens.n; i++) has_block |= p->tokens.v[i].gap && p->tokens.v[i].has_block;
-    /* a three-line range names its closing line: never an unrestricted gap after the closing-line checks reject all */
-    bool short_block = false;
+    /* A three-line range names its closing line. Never turn it back into an unrestricted gap after the closing-line
+     * checks reject every match, unless that line is distinctive text the file holds once: then no nested or continued
+     * closer can stand in for it, wherever in its line the Find quoted it. A bare `}` never qualifies, even when
+     * `} else {` is its only occurrence. */
+    bool short_block = false, unique_closer = false;
     if (has_block && !marker_op && !p->pairs.n && p->tokens.n == 3 && !p->tokens.v[0].gap && p->tokens.v[1].gap &&
         !p->tokens.v[2].gap && !p->edge_lead && !p->edge_trail) {
         char *a = sl_trim(p->tokens.v[0].text), *b = sl_trim(p->tokens.v[2].text);
         short_block = !strchr(a, '\n') && !strchr(b, '\n');
         free(a);
         free(b);
+    }
+    if (short_block) {
+        const char *closer = p->tokens.v[2].norm;
+        if (strlen(closer) >= 8 && visible_identifier(closer)) {
+            occs_t occ = exact_occurrences(n->text, n->n, closer);
+            unique_closer = occ.n == 1;
+            vec_free(&occ);
+        }
     }
     cands_t result = {0};
     bool overflow = false;
@@ -1470,7 +1554,7 @@ bool sl_locate(hay_t *h, const ppat_t *p, const sop_t *op, size_t number, const 
             }
         }
         if (overflow) TOO_BROAD();
-        if (short_block || result.n) break;
+        if ((short_block && !unique_closer) || result.n) break;
     }
 #undef TOO_BROAD
     if (nexcl && result.n > 1) {
@@ -2477,7 +2561,7 @@ static bool markdown_block(const char *c, size_t ls, size_t *end) {
 static size_t brace_block(const char *c, size_t ls, bool hashc, bool rust, bool *indent_mode) {
     size_t len = strlen(c), p = ls + strspn(c + ls, " \t");
     long depth = 0;
-    bool opened = false;
+    bool opened = false, chained = false;
     size_t cand = SIZE_MAX, lines = 0;
     *indent_mode = false;
     while (p <= len) {
@@ -2575,11 +2659,13 @@ static size_t brace_block(const char *c, size_t ls, bool hashc, bool rust, bool 
             continue;
         }
         if (ch == '(' || ch == '[' || ch == '{') {
+            /* a call or member chain right after the close continues the statement: `it.each([...])("name", f);` */
+            if (!depth && cand != SIZE_MAX) chained = p == cand || c[cand] == '.' || c[cand] == '?';
             depth++;
             opened = true;
         } else if (ch == ')' || ch == ']' || ch == '}') {
             if (--depth < 0) return SIZE_MAX;
-            if (!depth && opened && cand == SIZE_MAX) cand = p + 1;
+            if (!depth && opened && (cand == SIZE_MAX || chained)) cand = p + 1;
         }
         p++;
     }
@@ -2624,13 +2710,52 @@ int sl_standalone_block_at(const char *content, const char *path, size_t line, s
     return 1;
 }
 
-static bool locate_block(const char *content, const char *path, const sop_t *op, size_t number, cand_t *out, serr_t *err) {
-    char *prefix = sl_trim(op->pattern_text);
-    char *q = json_quote(prefix);
+/* rows of `content` a block selector opens on: its first line prefixes the row's text, and each line after it is the
+ * trimmed text of the next row in turn (the last one may be a prefix) */
+sizes_t sl_opener_rows(const char *content, const char *selector) {
+    strvec_t wanted = sl_lines(selector);
+    for (size_t i = 0; i < wanted.n; i++) {
+        char *t = sl_trim(wanted.v[i]);
+        free(wanted.v[i]);
+        wanted.v[i] = t;
+    }
+    const char *prefix = wanted.n ? wanted.v[0] : "";
+    size_t continued = wanted.n ? wanted.n - 1 : 0;
     strvec_t lines = sl_lines(content);
     sizes_t rows = {0};
-    for (size_t i = 0; i < lines.n; i++)
-        if (str_starts(sl_trim_start(lines.v[i]), prefix)) vec_push(&rows, i);
+    for (size_t row = 0; row < lines.n; row++) {
+        if (!str_starts(sl_trim_start(lines.v[row]), prefix)) continue;
+        bool all = true;
+        for (size_t k = 0; k < continued && all; k++) {
+            if (row + 1 + k >= lines.n) {
+                all = false;
+                break;
+            }
+            char *line = sl_trim(lines.v[row + 1 + k]);
+            const char *want = wanted.v[1 + k];
+            all = !strcmp(line, want) || (k + 1 == continued && str_starts(line, want));
+            free(line);
+        }
+        if (all) vec_push(&rows, row);
+    }
+    strvec_free(&lines);
+    strvec_free(&wanted);
+    return rows;
+}
+
+/* A Block opener is literal, case-sensitive and line-local. It never takes the whitespace/fuzzy Find ladder: a near miss
+ * could move an entire member. */
+static bool locate_block(const char *content, const char *path, const sop_t *op, size_t number, cand_t *out, serr_t *err) {
+    if (lang_of(path) == LANG_NONE) {
+        *err = sl_errf(SL_K_MATCH,
+                       "Operation %zu: block operations need a syntax grammar, and %s has none. Use *** Find with the "
+                       "block's first line, …, and its last line.",
+                       number, path);
+        return false;
+    }
+    char *prefix = sl_trim(op->pattern_text);
+    char *q = json_quote(prefix);
+    sizes_t rows = sl_opener_rows(content, op->pattern_text);
     bool ok = false;
     span_t spans[2];
     if (!rows.n) {
@@ -2686,7 +2811,6 @@ static bool locate_block(const char *content, const char *path, const sop_t *op,
     ok = true;
 out:
     vec_free(&rows);
-    strvec_free(&lines);
     free(q);
     free(prefix);
     return ok;
@@ -3050,6 +3174,7 @@ typedef struct {
     char **deletions; /* per operation number (1-based), owned or NULL */
     size_t last_match;
     srejs_t rejected;
+    onotes_t applied; /* operations the file already shows applied, with the line saying so */
 } plan_t;
 
 static void plan_free(plan_t *p, size_t nops) {
@@ -3060,6 +3185,7 @@ static void plan_free(plan_t *p, size_t nops) {
         for (size_t i = 0; i <= nops; i++) free(p->deletions[i]);
     free(p->deletions);
     sl_rejs_free(&p->rejected);
+    onotes_free(&p->applied);
 }
 
 typedef struct {
@@ -3379,6 +3505,35 @@ static bool plan_operation(hay_t *h, pctx_t *x, size_t index, const sop_t *op, c
     return ok;
 }
 
+/* Why the file already shows `op`'s edit: its Find is gone and its Replace occurs once, the way a re-sent edit that
+ * landed before leaves it. NULL when the Replace is too short or generic to tell, or merely part of a stale Find. */
+static char *already_applied(hay_t *h, const sop_t *op, size_t number, const char *path) {
+    if (op->rw.kind != RW_EXPLICIT || op->block || op->all || op->desired_state ||
+        sl_has_marker_lines(op->source_pattern_text))
+        return NULL;
+    static const char *const markers[] = {SL_GAP, SL_SEL_OPEN, SL_SEL_DIV, SL_SEL_CLOSE};
+    for (size_t i = 0; i < ARRAY_LEN(markers); i++)
+        if (strstr(op->rw.text, markers[i]) || strstr(op->pattern_text, markers[i])) return NULL;
+    const ntext_t *n = sl_hay_norm(h);
+    char *replacement = sl_norm(op->rw.text), *find = sl_norm(op->pattern_text);
+    char *r = NULL;
+    if (strlen(replacement) >= 12 && visible_identifier(replacement) && !strstr(find, replacement)) {
+        occs_t stale = exact_occurrences(n->text, n->n, find);
+        if (!stale.n) {
+            occs_t only = exact_occurrences(n->text, n->n, replacement);
+            if (only.n == 1)
+                r = xasprintf("Operation %zu is already applied: its *** Find text is not in %s, and its *** Replace "
+                              "text is, at line %zu. Nothing changed for it.",
+                              number, path, line_number_at(h->content, src_start(n, only.v[0].start, 0)));
+            vec_free(&only);
+        }
+        vec_free(&stale);
+    }
+    free(replacement);
+    free(find);
+    return r;
+}
+
 /* locate the operations at `indices` against `content` and plan their edits; an ambiguous operation is retried once
  * after the others, excluding the spans they claimed; a failing operation is rejected alone */
 static void plan_operations(const char *content, pctx_t *x, const sizes_t *indices, plan_t *plan) {
@@ -3408,6 +3563,13 @@ static void plan_operations(const char *content, pctx_t *x, const sizes_t *indic
                 retried[index] = true;
                 vec_push(&queue, index);
                 sl_err_free(&e);
+                continue;
+            }
+            char *applied = already_applied(&h, &x->ops->v[index], number, x->path);
+            if (applied) {
+                sl_err_free(&e);
+                onote_t a = {number, applied};
+                vec_push(&plan->applied, a);
                 continue;
             }
             srej_t r = {number, e};
@@ -3530,18 +3692,27 @@ static void rej_put(serr_t *slots, bool *has, size_t number, serr_t e) {
 }
 
 sloppy_outcome_t sloppy_apply(const char *content, const char *body, const char *path, void *store, const char *canonical,
-                              strvec_t *notes_out, char **out_text, char **err_out, const char **err_kind) {
+                              bool section, strvec_t *notes_out, char **out_text, char **err_out, const char **err_kind) {
     *out_text = NULL;
     *err_out = NULL;
     psection_t ps;
     serr_t perr = {0};
     if (!sl_parse_section(body, content, path, false, &ps, &perr)) {
+        /* one file of a multi-file payload: a section that does not parse is rejected like a file whose every
+         * operation failed, so the payload's other files still apply */
+        if (section) {
+            *err_out = perr.msg;
+            *err_kind = perr.kind;
+            return SLOPPY_UNCHANGED;
+        }
         serr_t e = sl_remessage(perr, xasprintf(SL_PARSE_FAILURE_NOTICE "\n%s", perr.msg));
         *err_out = e.msg;
         *err_kind = e.kind;
         return SLOPPY_FAILED;
     }
     size_t nops = ps.ops.n;
+    /* operations the file already shows applied: notes beside other edits, the failure when nothing else changes */
+    char **already = xcalloc(nops + 2, sizeof(char *));
     noop_t noop = {store, canonical, body, false, 0, false};
     char **removed = xcalloc(nops + 1, sizeof(char *));
     pctx_t x = {path, &noop, &ps.ops, removed};
@@ -3583,6 +3754,12 @@ sloppy_outcome_t sloppy_apply(const char *content, const char *body, const char 
             }
             rej_put(rej, has, number, e);
         }
+        for (size_t i = 0; i < plan.applied.n; i++) {
+            size_t number = plan.applied.v[i].op;
+            free(already[number]);
+            already[number] = plan.applied.v[i].note;
+            plan.applied.v[i].note = NULL;
+        }
         if (!have_last) {
             last_match = plan.last_match;
             have_last = true;
@@ -3623,10 +3800,14 @@ sloppy_outcome_t sloppy_apply(const char *content, const char *body, const char 
         plan_free(&plan, nops);
     }
     sloppy_outcome_t oc;
+    bool unchanged = !strcmp(text, content);
+    if (unchanged)
+        for (size_t n = 1; n <= nops; n++)
+            if (already[n]) rej_put(rej, has, n, sl_err(SL_K_NOCHANGE, xstrdup(already[n])));
     VEC(serr_t) failures = {0};
     for (size_t n = 1; n <= nops; n++)
         if (has[n]) vec_push(&failures, rej[n]);
-    if (!strcmp(text, content)) {
+    if (unchanged) {
         serr_t e;
         if (!join_failures(failures.v, failures.n, &e))
             e = no_op_error(path, &noop, 0, content, have_last ? last_match : 0, -1, NULL);
@@ -3670,6 +3851,15 @@ sloppy_outcome_t sloppy_apply(const char *content, const char *body, const char 
         for (size_t i = 0; i < notes.n; i++) strvec_push(notes_out, notes.v[i].note);
         for (size_t n = 1; n <= nops; n++)
             if (deletions[n]) strvec_push(notes_out, deletions[n]);
+        for (size_t n = 1; n <= nops; n++) {
+            if (!already[n]) continue;
+            const char *word = strstr(already[n], "Operation");
+            if (word)
+                strvec_push_own(notes_out, xasprintf("Note: %.*soperation%s", (int)(word - already[n]), already[n],
+                                                     word + strlen("Operation")));
+            else
+                strvec_push_own(notes_out, xasprintf("Note: %s", already[n]));
+        }
         *out_text = text;
         oc = SLOPPY_CHANGED;
     }
@@ -3683,6 +3873,8 @@ sloppy_outcome_t sloppy_apply(const char *content, const char *body, const char 
     onotes_free(&notes);
     for (size_t n = 0; n <= nops; n++) free(deletions[n]);
     free(deletions);
+    for (size_t n = 0; n <= nops + 1; n++) free(already[n]);
+    free(already);
     vec_free(&pending);
     for (size_t i = 0; i < nops; i++) free(removed[i]);
     free(removed);

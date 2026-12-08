@@ -460,7 +460,7 @@ static void test_sloppy_recovery(void) {
     sloppy_sections_free(&secs);
 }
 
-/* ---- omp crates/edit/tests/sloppy_parse.rs, sloppy.rs, sloppy_range_safety.rs (v19.4.0) ---- */
+/* ---- omp crates/edit/tests/sloppy_parse.rs, sloppy.rs, sloppy_range_safety.rs (v19.4.8) ---- */
 
 /* parse_operations: one section's operations, strict (the first rejected operation fails it) */
 static bool sl_ops(const char *input, const char *content, const char *path, sops_t *ops, char **err) {
@@ -746,15 +746,65 @@ static void test_sloppy_upstream(void) {
         free(err);
         free(in);
     }
+    /* a_rejected_cut_does_not_leave_an_earlier_cut_available_to_paste (omp bcbdf90c9f) */
+    static const char *const rejected_cuts[] = {
+        "*** Cut Block: function second()\nnot a selector continuation",
+        "*** Find\n*** Cut",
+        "*** Find all\nfunction second() {}\n*** Cut",
+    };
+    for (size_t i = 0; i < ARRAY_LEN(rejected_cuts); i++) {
+        char *in = xasprintf("*** Edit File: a.ts\n*** Cut Block: function first()\n*** Find\nconst mark = 1;\n*** "
+                             "Replace\nconst mark = 2;\n%s\n*** Paste After Block: function last()\n",
+                             rejected_cuts[i]);
+        srun_t r = sl_run("a.ts", "function first() {}\nfunction second() {}\nfunction last() {}\nconst mark = 1;\n", NULL,
+                          NULL, in);
+        CHECK(!r.is_error &&
+                  str_eq(r.a, "function first() {}\nfunction second() {}\nfunction last() {}\nconst mark = 2;\n") &&
+                  strstr(r.text, "nothing is cut"),
+              "%s: %s / %s", rejected_cuts[i], r.text, r.a);
+        srun_free(&r);
+        free(in);
+    }
+    /* block_insertions_and_continued_selectors_render_copy_ready_payloads (omp 2fac175c4d) */
+    {
+        const char *docs = "/**\n * Keep.\n */\nfunction keep() {}\n/**\n * Drop.\n */\nfunction drop() {}\n";
+        CHECK(sl_ops("*** Edit File: a.ts\n*** Insert After Block: function keep() {}\nnext();\n*** Delete Block: /**\n * "
+                     "Drop.\n",
+                     docs, "a.ts", &ops, &err) &&
+                  ops.n == 2 && ops.v[0].block && ops.v[0].rw.kind == RW_INSERT && str_eq(ops.v[0].rw.text, "next();\n") &&
+                  ops.v[0].rw.at == AT_AFTER && ops.v[1].block && str_eq(ops.v[1].pattern_text, "/**\n * Drop.") &&
+                  explicit_text_is(&ops.v[1], ""),
+              "insert block ops: %s", err ? err : "");
+        if (ops.n == 2) {
+            sb_t rendered = SB_INIT;
+            for (size_t i = 0; i < ops.n; i++) {
+                char *p = sl_operation_payload(&ops.v[i], "a.ts", false, NULL);
+                sb_append(&rendered, p);
+                free(p);
+            }
+            sops_t again;
+            char *e2 = NULL;
+            CHECK(sl_ops(sb_cstr(&rendered), docs, "a.ts", &again, &e2) && again.n == 2 && again.v[0].block &&
+                      again.v[0].rw.kind == RW_INSERT && str_eq(again.v[0].rw.text, "next();\n") &&
+                      again.v[0].rw.at == AT_AFTER && str_eq(again.v[1].pattern_text, "/**\n * Drop.") &&
+                      explicit_text_is(&again.v[1], ""),
+                  "insert block payloads: %s / %s", sb_cstr(&rendered), e2 ? e2 : "");
+            sl_ops_free(&again);
+            free(e2);
+            sb_free(&rendered);
+        }
+        sl_ops_free(&ops);
+        free(err);
+    }
     /* a_structural_header_requires_a_supported_action_and_one_literal_selector */
     static const char *const structural[][2] = {
         {"*** Block\nfunction first", "standalone *** Block"},
         {"*** Block\nfirst\n*** Replace\nnew", "standalone *** Block"},
         {"*** Delete Block:  \t", "nonblank opening-line prefix"},
         {"*** Replace Block first\nnew", "colon"},
-        {"*** Insert Before Block: first\nnew", "for insertion use *** Find"},
         {"*** Insert Block: first\nnew", "for insertion use *** Find"},
         {"*** Replace Block: first\nnew\n*** Insert After\nnew", "already names its action"},
+        {"*** Replace Block: first\n*** Replace\nnew\n*** Replace\nnewer", "already names its action"},
     };
     for (size_t i = 0; i < ARRAY_LEN(structural); i++) {
         char *in = xasprintf("*** Edit File: a.ts\n%s", structural[i][0]);
@@ -984,7 +1034,7 @@ static void test_sloppy_upstream(void) {
             strvec_t notes = {0};
             char *out = NULL, *e = NULL;
             const char *kind = NULL;
-            sloppy_outcome_t oc = sloppy_apply(noop_content, noop_input, "noop.ts", store, "/tmp/noop.ts", &notes, &out, &e, &kind);
+            sloppy_outcome_t oc = sloppy_apply(noop_content, noop_input, "noop.ts", store, "/tmp/noop.ts", false, &notes, &out, &e, &kind);
             CHECK(oc == SLOPPY_UNCHANGED, "no-op must change nothing");
             if (attempt < 3)
                 CHECK(e && strstr(e, "Operation 1 makes no change to noop.ts.") && strstr(e, "Operation 2 makes no change to noop.ts."),
@@ -1040,7 +1090,7 @@ static void test_sloppy_upstream(void) {
         CHECK(!r.is_error && str_eq(r.a, "# Title\n\nintro\n\n## Other\n\nmore\n"), "markdown block: %s / %s", r.text, r.a);
         srun_free(&r);
         r = sl_run("a.txt", "if (a) {\n  b();\n}\n", NULL, NULL, "*** Edit File: a.txt\n*** Delete Block: if (a)\n");
-        CHECK(r.is_error && strstr(r.text, "a.txt:1 does not open a standalone multiline syntax block"), "no language: %s",
+        CHECK(r.is_error && strstr(r.text, "block operations need a syntax grammar, and a.txt has none"), "no language: %s",
               r.text);
         srun_free(&r);
     }

@@ -1,7 +1,7 @@
 /* sloppy.c - "sloppy" edit mode, payload side: `*** Edit File:` sections of `*** Find` / `*** Replace` / `*** Insert
  * Before|After` / `*** Cut` / `*** Paste Before|After` operations and `*** <Action> Block: <opener>` selectors,
  * compiled to the internal «/» op stream and parsed into operations with every parse-time recovery.
- * Port of omp crates/edit/src/modes/sloppy/parse.rs + update_patch.rs (v19.4.0); the matcher and applier are in
+ * Port of omp crates/edit/src/modes/sloppy/parse.rs + update_patch.rs (v19.4.8); the matcher and applier are in
  * sloppy_apply.c. */
 #include "sloppy_int.h"
 
@@ -20,6 +20,15 @@
 /* a Block selector is one literal row on its opener; Replace, like Insert, carries a JSON body */
 #define IR_BLOCK "\x01" "BLOCK "
 #define IR_BLOCK_REPLACE "\x01" "LITERAL REPLACE "
+/* leads a block selector that continues past its opening line: the rest is the JSON-encoded selector, one row per line
+ * the file must show from the opener on */
+#define IR_BLOCK_ROWS "\x01"
+/* leads the IR of a section compiled from `*** Find` headers: its «/» rows are the compiler's own, so the legacy bracket
+ * recoveries, which read hand-typed rows, never reinterpret them */
+#define IR_HEADERS "\x01" "HEADERS"
+/* closes a REWRITE whose Find and Replace differ only in their trailing blank lines: `BLANKS <find> <replace>` counts
+ * them, so the edit keeps them */
+#define IR_BLANKS "\x01" "BLANKS "
 /* body-less actions closing a `*** Find` */
 #define IR_CUT "\x01" "CUT"
 #define IR_PASTE_AFTER "\x01" "PASTE AFTER"
@@ -353,7 +362,7 @@ static char *json_string(const char *s) {
 
 enum { HD_NONE, HD_EDIT, HD_FIND, HD_ACTION, HD_BLOCK, HD_INVALID };
 enum { ACT_REPLACE, ACT_INSERT, ACT_CUT, ACT_PASTE };
-enum { BA_CUT, BA_PASTE, BA_DELETE, BA_REPLACE };
+enum { BA_CUT, BA_PASTE, BA_DELETE, BA_REPLACE, BA_INSERT };
 
 typedef struct {
     int kind;
@@ -376,6 +385,7 @@ static const char *ba_header(int ba, place_t at) {
     case BA_CUT: return "*** Cut Block";
     case BA_PASTE: return at == AT_BEFORE ? "*** Paste Before Block" : "*** Paste After Block";
     case BA_DELETE: return "*** Delete Block";
+    case BA_INSERT: return at == AT_BEFORE ? "*** Insert Before Block" : "*** Insert After Block";
     default: return "*** Replace Block";
     }
 }
@@ -398,7 +408,13 @@ static const char *act_header(int act, place_t at) {
     "Block: <opening-line prefix>."
 #define BLOCK_ALL_ERROR "Invalid block edit: a block selects one unique opener; drop all."
 #define INSERT_BLOCK_ERROR                                                                                             \
-    "Invalid block edit: for insertion use *** Find followed by *** Insert Before or *** Insert After."
+    "Invalid block edit: for insertion use *** Find followed by *** Insert Before or *** Insert After, or *** Insert " \
+    "Before Block: <opening-line prefix>."
+/* note for a `*** Replace Block` whose body quoted the old text before a `*** Replace`; the parser reads that text as a
+ * `*** Find` */
+#define QUOTED_BLOCK_BODY                                                                                              \
+    "Matched the text between *** Replace Block and *** Replace as a *** Find. A *** Replace Block body is the new "   \
+    "block alone; quote old text only under *** Find."
 #define CONFLICTING_OPERATORS_LEAD "*** Find is followed by both"
 #define MISSING_ACTION                                                                                                 \
     "Incomplete edit has *** Find but no *** Replace or other action. Send one complete pair: *** Find with current "  \
@@ -544,9 +560,11 @@ static bool parse_header(const char *line, hdr_t *h) {
         const char *p = header_placement(tail, &at);
         if (p) {
             act = ACT_INSERT;
+            ba = BA_INSERT;
             tail = p;
+        } else {
+            block_err = INSERT_BLOCK_ERROR;
         }
-        block_err = INSERT_BLOCK_ERROR;
     }
     const char *g = header_gap(tail);
     const char *btail = g ? header_word(g, "Block") : NULL;
@@ -606,9 +624,15 @@ static bool header_edit_path(const char *line) {
     return r;
 }
 
-/* Insert action or Replace Block: a body kept literal */
+/* Insert action, Replace Block or Insert Block: a body kept literal */
 static bool header_literal_body(const hdr_t *h) {
-    return (h->kind == HD_ACTION && h->act == ACT_INSERT) || (h->kind == HD_BLOCK && h->ba == BA_REPLACE);
+    return (h->kind == HD_ACTION && h->act == ACT_INSERT) ||
+           (h->kind == HD_BLOCK && (h->ba == BA_REPLACE || h->ba == BA_INSERT));
+}
+
+/* a body under a block action that takes none */
+static serr_t block_body_error(int ba, place_t at) {
+    return PERRF("Invalid block edit: %s takes no body. Start the next operation with a new header.", ba_header(ba, at));
 }
 
 static serr_t conflicting_operators(const char *staged, const char *incoming) {
@@ -800,6 +824,7 @@ static strvec_t clean_envelope(strvec_t lines) {
 typedef struct {
     char *path;
     strvec_t ir, warnings;
+    bool headers; /* a `*** Find` header authored an operation of this section */
 } csec_t;
 typedef VEC(csec_t) csecs_t;
 
@@ -810,6 +835,12 @@ static void csecs_free(csecs_t *v) {
         strvec_free(&v->v[i].warnings);
     }
     vec_free(v);
+}
+
+/* the section's IR appended to *out, led by IR_HEADERS when headers authored it */
+static void csec_into_ir(const csec_t *s, strvec_t *out) {
+    if (s->headers && s->ir.n) strvec_push(out, IR_HEADERS);
+    for (size_t i = 0; i < s->ir.n; i++) strvec_push(out, s->ir.v[i]);
 }
 
 /* how a payload ends, which decides what a final `*** Find` without an action or a final empty `*** Replace Block:`
@@ -876,32 +907,66 @@ static bool finish_find(strvec_t *lines, bool streaming) {
     return streaming;
 }
 
-static strvec_t *section_ir(csecs_t *secs) {
+/* the section being compiled; a pathless one before any `*** Edit File:` */
+static csec_t *current_section(csecs_t *secs) {
     if (!secs->n) {
-        csec_t s = {xstrdup(""), {0}, {0}};
+        csec_t s = {xstrdup(""), {0}, {0}, false};
         vec_push(secs, s);
     }
-    return &secs->v[secs->n - 1].ir;
+    return &secs->v[secs->n - 1];
+}
+
+static strvec_t *section_ir(csecs_t *secs) { return &current_section(secs)->ir; }
+
+/* blank lines ending v[0..n] */
+static size_t trailing_blank_count(char *const *v, size_t n) {
+    size_t k = 0;
+    while (k < n && sl_blank(v[n - 1 - k])) k++;
+    return k;
+}
+
+static bool strvec_same(const strvec_t *a, const strvec_t *b) {
+    if (a->n != b->n) return false;
+    for (size_t i = 0; i < a->n; i++)
+        if (strcmp(a->v[i], b->v[i]) != 0) return false;
+    return true;
+}
+
+/* internal op-stream line inserting the literal lines[0..n] at `at` */
+static char *insert_ir(place_t at, char *const *lines, size_t n) {
+    char *text = join_range(lines, 0, n, "\n");
+    if (n) {
+        char *t2 = xasprintf("%s\n", text);
+        free(text);
+        text = t2;
+    }
+    char *enc = json_quote(text);
+    char *r = xasprintf("%s%s", at == AT_BEFORE ? IR_BEFORE : IR_AFTER, enc);
+    free(enc);
+    free(text);
+    return r;
 }
 
 static const char *paste_line(place_t at) { return at == AT_BEFORE ? IR_PASTE_BEFORE : IR_PASTE_AFTER; }
 
-/* compile one block operation into the current section's IR. An empty Replace Block body that was closed deletes the
- * block; unclosed, it may be truncated output: a streaming preview skips it and a final payload fails. */
+/* Compile one block operation into the current section's IR. An empty Replace Block body that was closed deletes the
+ * block; unclosed, it may be truncated output: a streaming preview skips it and a final payload fails. An Insert Block
+ * body is the text to insert. The body of a body-less action (Delete, Cut, Paste) continues its selector: the lines the
+ * file shows under the opening line, which the parser checks against the file. */
 static bool compile_block(csecs_t *secs, int ba, place_t at, const char *selector, char *const *body, size_t nbody,
                           tail_t end, serr_t *err) {
-    if (ba != BA_REPLACE)
-        for (size_t i = 0; i < nbody; i++)
-            if (!sl_blank(body[i])) {
-                *err = PERRF("Invalid block edit: %s takes no body. Start the next operation with a new header.",
-                             ba_header(ba, at));
-                return false;
-            }
     char *instruction;
     switch (ba) {
     case BA_DELETE: instruction = xstrdup(IR_BLOCK_REPLACE "\"\""); break;
     case BA_CUT: instruction = xstrdup(IR_CUT); break;
     case BA_PASTE: instruction = xstrdup(paste_line(at)); break;
+    case BA_INSERT: {
+        bool blank = true;
+        for (size_t i = 0; i < nbody && blank; i++) blank = sl_blank(body[i]);
+        if (end == TAIL_STREAMING && blank) return true;
+        instruction = insert_ir(at, body, nbody);
+        break;
+    }
     default: {
         char *text = join_range(body, 0, nbody, "\n");
         if (!*text) {
@@ -921,10 +986,35 @@ static bool compile_block(csecs_t *secs, int ba, place_t at, const char *selecto
         free(text);
     }
     }
+    /* a body-less action's body continues its selector; the parser holds it to the file */
+    size_t rs = 0, re = 0;
+    if (ba == BA_DELETE || ba == BA_CUT || ba == BA_PASTE) {
+        re = nbody;
+        while (rs < re && sl_blank(body[rs])) rs++;
+        while (re > rs && sl_blank(body[re - 1])) re--;
+    }
+    char *row;
+    if (rs < re) {
+        char *rows = join_range(body, rs, re, "\n");
+        char *full = xasprintf("%s\n%s", selector, rows);
+        char *enc = json_quote(full);
+        row = xasprintf(IR_BLOCK IR_BLOCK_ROWS "%s", enc);
+        free(enc);
+        free(full);
+        free(rows);
+    } else {
+        row = xasprintf(IR_BLOCK "%s", selector);
+    }
     strvec_t *ir = section_ir(secs);
-    strvec_push_own(ir, xasprintf(IR_BLOCK "%s", selector));
+    strvec_push_own(ir, row);
     strvec_push_own(ir, instruction);
     return true;
+}
+
+/* the block selector an IR_BLOCK row carries (after its prefix), rows joined by \n; owned, NULL when undecodable */
+static char *block_selector(const char *encoded) {
+    if (str_starts(encoded, IR_BLOCK_ROWS)) return json_string(encoded + strlen(IR_BLOCK_ROWS));
+    return xstrdup(encoded);
 }
 
 typedef struct {
@@ -935,6 +1025,7 @@ typedef struct {
 } putbuf_t;
 
 static void flush_compiled(csecs_t *secs, bool all, strvec_t *find_lines, putbuf_t *put) {
+    size_t find_blanks = trailing_blank_count(find_lines->v, find_lines->n);
     strvec_t find = trim_blank(find_lines);
     strvec_clear(find_lines);
     bool empty = !find.n;
@@ -945,16 +1036,7 @@ static void flush_compiled(csecs_t *secs, bool all, strvec_t *find_lines, putbuf
     strvec_push(ir, all ? SL_OPEN "*" : SL_OPEN);
     if (put->active && put->act == ACT_INSERT) {
         for (size_t i = 0; i < find.n; i++) strvec_push(ir, find.v[i]);
-        char *text = strvec_join(&put->lines, "\n");
-        if (put->lines.n) {
-            char *t2 = xasprintf("%s\n", text);
-            free(text);
-            text = t2;
-        }
-        char *enc = json_quote(text);
-        strvec_push_own(ir, xasprintf("%s%s", put->at == AT_BEFORE ? IR_BEFORE : IR_AFTER, enc));
-        free(enc);
-        free(text);
+        strvec_push_own(ir, insert_ir(put->at, put->lines.v, put->lines.n));
         goto done;
     }
     if (put->active && (put->act == ACT_CUT || put->act == ACT_PASTE)) {
@@ -964,7 +1046,11 @@ static void flush_compiled(csecs_t *secs, bool all, strvec_t *find_lines, putbuf
     }
     {
         strvec_t p = {0};
-        if (put->active) p = trim_blank(&put->lines);
+        size_t put_blanks = 0;
+        if (put->active) {
+            p = trim_blank(&put->lines);
+            put_blanks = trailing_blank_count(put->lines.v, put->lines.n);
+        }
         if (!find.n) {
             for (size_t i = 0; i < p.n; i++) strvec_push(ir, p.v[i]);
         } else {
@@ -972,6 +1058,10 @@ static void flush_compiled(csecs_t *secs, bool all, strvec_t *find_lines, putbuf
             if (put->active) {
                 strvec_push(ir, SL_PUT);
                 for (size_t i = 0; i < p.n; i++) strvec_push(ir, p.v[i]);
+                /* Find and Replace that differ only in their trailing blank lines change those lines; trimmed alike
+                 * they would restate each other */
+                if (strvec_same(&p, &find) && put_blanks != find_blanks)
+                    strvec_push_own(ir, xasprintf(IR_BLANKS "%zu %zu", find_blanks, put_blanks));
             }
         }
         strvec_free(&p);
@@ -1001,11 +1091,14 @@ static bool ignore_stray_find(csecs_t *secs) {
 
 /* compile payload lines into per-file internal op streams */
 static bool compile_sections(const strvec_t *lines, tail_t tail, bool recovered, csecs_t *secs, serr_t *err) {
-    enum { ST_IDLE, ST_LEGACY, ST_FIND, ST_PUT, ST_BLOCK } state = ST_IDLE;
+    /* ST_CUT: the lines under a `*** Cut` that had no `*** Find`, the text it cuts */
+    enum { ST_IDLE, ST_LEGACY, ST_FIND, ST_PUT, ST_CUT, ST_BLOCK } state = ST_IDLE;
     int b_ba = 0;
     place_t b_at = AT_BEFORE;
     char *b_sel = NULL;
     size_t b_start = 0;
+    /* a `*** Replace` under a body-less `*** Replace Block` restated its action; another one is an error */
+    bool b_restated = false;
     /* `all` holds for the file section (`*** Edit File: path all`), `find_all` for the operation (`*** Find all`) */
     bool all = false, find_all = false;
     strvec_t find_lines = {0};
@@ -1023,7 +1116,8 @@ static bool compile_sections(const strvec_t *lines, tail_t tail, bool recovered,
             switch (state) {
             case ST_PUT: strvec_push(&put.lines, line); break;
             case ST_FIND:
-            case ST_LEGACY: strvec_push(&find_lines, line); break;
+            case ST_LEGACY:
+            case ST_CUT: strvec_push(&find_lines, line); break;
             case ST_IDLE:
                 if (!sl_blank(line)) {
                     if (recovered) {
@@ -1039,8 +1133,36 @@ static bool compile_sections(const strvec_t *lines, tail_t tail, bool recovered,
             }
             continue;
         }
+        if (state == ST_CUT) {
+            put.active = true;
+            put.act = ACT_CUT;
+            strvec_clear(&put.lines);
+            flush_compiled(secs, all || find_all, &find_lines, &put);
+            state = ST_IDLE;
+            find_all = false;
+        }
         if (state == ST_BLOCK) {
-            if (!compile_block(secs, b_ba, b_at, b_sel, lines->v + b_start, index - b_start, TAIL_CLOSED, err)) {
+            size_t nbody = index - b_start;
+            bool replace = !b_restated && b_ba == BA_REPLACE && h.kind == HD_ACTION && h.act == ACT_REPLACE;
+            bool blank_body = true;
+            for (size_t k = b_start; k < index && blank_body; k++) blank_body = sl_blank(lines->v[k]);
+            if (replace && blank_body) {
+                /* `*** Replace` restates the block's action; the replacement follows it */
+                b_start = index + 1;
+                b_restated = true;
+                hdr_free(&h);
+                continue;
+            }
+            if (replace) {
+                /* the rows before `*** Replace` quote the old text from the opening line on, so header and rows are a
+                 * `*** Find` of that text */
+                csec_t *s = current_section(secs);
+                s->headers = true;
+                strvec_push(&s->warnings, QUOTED_BLOCK_BODY);
+                strvec_push(&find_lines, b_sel);
+                for (size_t k = b_start; k < index; k++) strvec_push(&find_lines, lines->v[k]);
+                state = ST_FIND;
+            } else if (!compile_block(secs, b_ba, b_at, b_sel, lines->v + b_start, nbody, TAIL_CLOSED, err)) {
                 ok = false;
             } else if (h.kind == HD_ACTION) {
                 *err = PERRF("Invalid block edit: %s already names its action. Start a new selector before %s.",
@@ -1071,7 +1193,7 @@ static bool compile_sections(const strvec_t *lines, tail_t tail, bool recovered,
         case HD_EDIT:
             state = ST_IDLE;
             if (h.path) {
-                csec_t s = {h.path, {0}, {0}};
+                csec_t s = {h.path, {0}, {0}, false};
                 h.path = NULL;
                 vec_push(secs, s);
             }
@@ -1081,6 +1203,7 @@ static bool compile_sections(const strvec_t *lines, tail_t tail, bool recovered,
             continue;
         case HD_FIND:
             finds++;
+            current_section(secs)->headers = true;
             state = ST_FIND;
             find_all = h.all;
             hdr_free(&h);
@@ -1098,6 +1221,7 @@ static bool compile_sections(const strvec_t *lines, tail_t tail, bool recovered,
             b_sel = h.sel;
             h.sel = NULL;
             b_start = index + 1;
+            b_restated = false;
             find_all = false;
             hdr_free(&h);
             continue;
@@ -1110,14 +1234,49 @@ static bool compile_sections(const strvec_t *lines, tail_t tail, bool recovered,
         }
         if (!ok) break;
         /* HD_ACTION */
-        if (put.active) {
-            *err = conflicting_operators(act_header(put.act, put.at), act_header(h.act, h.at));
-            ok = false;
-            break;
+        const char *next_row = NULL;
+        bool rest_blank = true; /* the rest of the payload is blank or end markers */
+        for (size_t k = index + 1; k < lines->n && rest_blank; k++) {
+            if (sl_blank(lines->v[k])) continue;
+            if (!next_row) next_row = lines->v[k];
+            rest_blank = is_envelope_end_trim(lines->v[k]);
         }
-        bool blank_find = true;
-        for (size_t k = 0; k < find_lines.n && blank_find; k++) blank_find = sl_blank(find_lines.v[k]);
-        if (recovered && (state != ST_FIND || blank_find)) {
+        bool find_blank = true;
+        for (size_t k = 0; k < find_lines.n && find_blank; k++) find_blank = sl_blank(find_lines.v[k]);
+        if (h.act == ACT_CUT && next_row && header_kind(next_row) == HD_NONE &&
+            (state == ST_IDLE || state == ST_PUT || (state == ST_FIND && find_blank))) {
+            /* `*** Cut` above the lines it cuts reads as `*** Find`, those lines, and `*** Cut`; it closes the
+             * operation before it */
+            flush_compiled(secs, all || find_all, &find_lines, &put);
+            current_section(secs)->headers = true;
+            state = ST_CUT;
+            continue;
+        }
+        if (put.active) {
+            bool complete = false;
+            for (size_t k = 0; k < put.lines.n && !complete; k++) complete = !sl_blank(put.lines.v[k]);
+            if (put.act == ACT_INSERT && h.act == ACT_INSERT && put.at != h.at) {
+                /* `*** Insert Before` and `*** Insert After` under one `*** Find` wrap it: two insertions at the same
+                 * anchor */
+                strvec_t anchor = strvec_slice(find_lines.v, 0, find_lines.n);
+                flush_compiled(secs, all || find_all, &find_lines, &put);
+                strvec_free(&find_lines);
+                find_lines = anchor;
+                state = ST_FIND;
+            } else if ((h.act == ACT_REPLACE || h.act == ACT_INSERT) && complete && rest_blank) {
+                /* a bare action header ending the payload after a complete operation adds nothing to it */
+                strvec_push_own(&current_section(secs)->warnings,
+                                xasprintf("Ignored the %s ending the payload: it had no text, and the operation before "
+                                          "it already had its action.",
+                                          act_header(h.act, h.at)));
+                break;
+            } else {
+                *err = conflicting_operators(act_header(put.act, put.at), act_header(h.act, h.at));
+                ok = false;
+                break;
+            }
+        }
+        if (recovered && (state != ST_FIND || find_blank)) {
             *err = perr("An edit action needs its own nonempty *** Find selector.");
             ok = false;
             break;
@@ -1137,6 +1296,11 @@ static bool compile_sections(const strvec_t *lines, tail_t tail, bool recovered,
     }
     if (ok) {
         bool streaming = tail == TAIL_STREAMING;
+        if (state == ST_CUT) {
+            put.active = true;
+            put.act = ACT_CUT;
+            strvec_clear(&put.lines);
+        }
         if (state == ST_BLOCK) {
             ok = compile_block(secs, b_ba, b_at, b_sel, lines->v + b_start, lines->n - b_start, tail, err);
         } else {
@@ -1345,29 +1509,37 @@ static bool all_sections(const char *input, bool streaming, sloppy_sections_t *o
     bool ok = compile_sections(&lines, tail_of(input, streaming), recovered, &secs, err);
     strvec_free(&lines);
     if (!ok) return false;
+    csecs_t merged = {0};
     for (size_t i = 0; i < secs.n; i++) {
         csec_t *s = &secs.v[i];
         if (!*s->path) continue;
         size_t k = 0;
-        while (k < out->n && strcmp(out->v[k].path, s->path) != 0) k++;
-        if (k == out->n) {
-            sloppy_section_t sec;
-            memset(&sec, 0, sizeof sec);
-            sec.path = xstrdup(s->path);
-            sec.body = NULL;
-            vec_push(out, sec);
+        while (k < merged.n && strcmp(merged.v[k].path, s->path) != 0) k++;
+        if (k == merged.n) {
+            csec_t m = {xstrdup(s->path), {0}, {0}, false};
+            vec_push(&merged, m);
         }
-        sloppy_section_t *d = &out->v[k];
-        for (size_t j = 0; j < s->ir.n; j++) {
-            char *b = d->body ? xasprintf("%s\n%s", d->body, s->ir.v[j]) : xstrdup(s->ir.v[j]);
-            free(d->body);
-            d->body = b;
-        }
-        for (size_t j = 0; j < s->warnings.n; j++) strvec_push(&d->warnings, s->warnings.v[j]);
+        csec_t *m = &merged.v[k];
+        for (size_t j = 0; j < s->ir.n; j++) strvec_push(&m->ir, s->ir.v[j]);
+        for (size_t j = 0; j < s->warnings.n; j++) strvec_push(&m->warnings, s->warnings.v[j]);
+        m->headers |= s->headers;
     }
-    for (size_t i = 0; i < out->n; i++)
-        if (!out->v[i].body) out->v[i].body = xstrdup("");
     csecs_free(&secs);
+    for (size_t i = 0; i < merged.n; i++) {
+        csec_t *m = &merged.v[i];
+        strvec_t ir = {0};
+        csec_into_ir(m, &ir);
+        sloppy_section_t sec;
+        memset(&sec, 0, sizeof sec);
+        sec.path = m->path;
+        sec.body = strvec_join(&ir, "\n");
+        sec.warnings = m->warnings;
+        m->path = NULL;
+        memset(&m->warnings, 0, sizeof m->warnings);
+        strvec_free(&ir);
+        vec_push(out, sec);
+    }
+    csecs_free(&merged);
     return true;
 }
 
@@ -1645,8 +1817,8 @@ void sloppy_inline_regions(const char *text, sloppy_regions_t *out) {
                 continue;
             }
             /* keep stray body rows on a structural action: the pipeline must report them rather than applying a
-             * truncated deletion or move */
-            collecting_body = !(h.kind == HD_EDIT || (h.kind == HD_ACTION && (h.act == ACT_CUT || h.act == ACT_PASTE)));
+             * truncated deletion or move. The lines under a `*** Cut` are the text it cuts. */
+            collecting_body = !(h.kind == HD_EDIT || (h.kind == HD_ACTION && h.act == ACT_PASTE));
             hdr_free(&h);
             last = scan++;
         }
@@ -1842,8 +2014,7 @@ static bool normalize_section(const char *input, bool streaming, char **out, ser
             return false;
         }
         strvec_clear(&lines);
-        for (size_t i = 0; i < secs.n; i++)
-            for (size_t j = 0; j < secs.v[i].ir.n; j++) strvec_push(&lines, secs.v[i].ir.v[j]);
+        for (size_t i = 0; i < secs.n; i++) csec_into_ir(&secs.v[i], &lines);
         csecs_free(&secs);
     } else {
         strvec_t split = {0};
@@ -3129,18 +3300,31 @@ static char *ir_to_payload(char *const *lines, size_t n, const char *path) {
         const char *enc;
         char *text = NULL;
         int op;
+        if (!strcmp(line, IR_HEADERS)) continue;
         if (str_starts(line, IR_BLOCK)) {
-            const char *selector = line + strlen(IR_BLOCK);
+            char *selector = block_selector(line + strlen(IR_BLOCK));
+            if (!selector) continue;
             const char *instruction = i + 1 < n ? lines[++i] : "";
-            text = str_starts(instruction, IR_BLOCK_REPLACE) ? json_string(instruction + strlen(IR_BLOCK_REPLACE)) : NULL;
-            if (text) {
+            if (insert_line(instruction, &at, &enc) && (text = json_string(enc))) {
+                size_t tl = strlen(text);
+                if (tl && text[tl - 1] == '\n') text[tl - 1] = '\0';
+                render_block(&out, path, selector, BA_INSERT, at, text);
+                free(text);
+            } else if ((text = str_starts(instruction, IR_BLOCK_REPLACE)
+                                   ? json_string(instruction + strlen(IR_BLOCK_REPLACE))
+                                   : NULL)) {
                 render_block(&out, path, selector, *text ? BA_REPLACE : BA_DELETE, AT_BEFORE, text);
                 free(text);
             } else {
                 int a = bodyless_action(instruction, &at);
-                if (a < 0) continue;
-                render_block(&out, path, selector, a == ACT_CUT ? BA_CUT : BA_PASTE, at, "");
+                if (a >= 0) {
+                    render_block(&out, path, selector, a == ACT_CUT ? BA_CUT : BA_PASTE, at, "");
+                    in_find = false;
+                }
+                free(selector);
+                continue;
             }
+            free(selector);
             in_find = false;
         } else if ((op = parse_opener(line))) {
             char *o = sl_find_opener(path, op == OPENER_ALL);
@@ -3211,14 +3395,23 @@ char *sl_operation_payload(const sop_t *op, const char *path, bool all, const ch
     if (op->block) {
         int ba;
         const char *text = "";
+        char *own = NULL;
         switch (op->rw.kind) {
         case RW_CUT: ba = BA_CUT; break;
         case RW_PASTE: ba = BA_PASTE; break;
+        case RW_INSERT: {
+            ba = BA_INSERT;
+            size_t tl = strlen(op->rw.text);
+            own = xstrndup(op->rw.text, tl && op->rw.text[tl - 1] == '\n' ? tl - 1 : tl);
+            text = own;
+            break;
+        }
         default:
             ba = *op->rw.text ? BA_REPLACE : BA_DELETE;
             text = op->rw.text;
         }
         render_block(&out, path, pattern, ba, op->rw.at, text);
+        free(own);
         free(pattern);
         return sb_detach(&out);
     }
@@ -3663,14 +3856,56 @@ typedef struct {
     bool all;
     strvec_t *pending_msgs;
     sizes_t *pending_idx;
+    /* the trailing blank lines of the REWRITE being collected and its MATCH */
+    bool have_blanks;
+    size_t find_blanks, rewrite_blanks;
 } collect_ctx_t;
 
+/* Re-attach the trailing blank lines the header compiler trimmed from the operation just pushed, when they are its
+ * whole edit: it restates its Find otherwise, and the file shows that Find, whole lines from a line start, followed by
+ * those blank lines. */
+static void keep_trailing_blanks(sops_t *ops, size_t find_blanks, size_t rewrite_blanks, const char *content) {
+    if (!ops->n) return;
+    sop_t *op = &ops->v[ops->n - 1];
+    if (op->rw.kind != RW_EXPLICIT || op->all || strcmp(op->rw.text, op->pattern_text) != 0 ||
+        strcmp(op->pattern_text, op->source_pattern_text) != 0)
+        return;
+    sb_t padded = SB_INIT;
+    sb_append(&padded, op->pattern_text);
+    for (size_t i = 0; i < find_blanks; i++) sb_putc(&padded, '\n');
+    size_t pl = padded.len;
+    bool whole = false;
+    for (const char *at = pl ? strstr(content, sb_cstr(&padded)) : NULL; at && !whole;
+         at = strstr(at + pl, sb_cstr(&padded))) {
+        size_t off = (size_t)(at - content), head = off;
+        while (head > 0 && content[head - 1] != '\n') head--;
+        const char *after = at + pl;
+        whole = sl_blankn(content + head, off - head) && (find_blanks > 0 || !*after || *after == '\n');
+    }
+    if (whole) {
+        sb_t text = SB_INIT;
+        sb_append(&text, op->rw.text);
+        for (size_t i = 0; i < rewrite_blanks; i++) sb_putc(&text, '\n');
+        free(op->rw.text);
+        op->rw.text = sb_detach(&text);
+        free(op->source_pattern_text);
+        op->source_pattern_text = xstrdup(sb_cstr(&padded));
+        free(op->pattern_text);
+        op->pattern_text = sb_detach(&padded);
+    } else {
+        sb_free(&padded);
+    }
+}
+
 static void settle_operation(collected_t *c, collect_ctx_t *x, size_t end_index) {
+    bool blanks = x->have_blanks;
+    x->have_blanks = false;
     if (!col_settle_begin(c)) return;
     size_t before = c->ops.n;
     serr_t e = {0};
     bool ok = finish_operation(x->lines, end_index, x->path, &x->pattern->lines, &x->rewrite->lines, x->reference,
                                x->all, &c->ops, &e);
+    if (ok && blanks) keep_trailing_blanks(&c->ops, x->find_blanks, x->rewrite_blanks, x->content);
     col_settle_end(c, before, ok, e);
 }
 
@@ -3708,6 +3943,17 @@ static bool collect_section(const char *input, const char *content, const char *
     if (!normalize_section(input, streaming, &payload, err)) return false;
     strvec_t lines = sl_split(payload);
     free(payload);
+    bool headers = false;
+    size_t kept = 0;
+    for (size_t i = 0; i < lines.n; i++) {
+        if (!strcmp(lines.v[i], IR_HEADERS)) {
+            headers = true;
+            free(lines.v[i]);
+        } else {
+            lines.v[kept++] = lines.v[i];
+        }
+    }
+    lines.n = kept;
     /* text before the first opener is a Find that lost its header only if it already reads as one */
     size_t head = 0;
     while (head < lines.n && !parse_opener(lines.v[head])) head++;
@@ -3729,7 +3975,7 @@ static bool collect_section(const char *input, const char *content, const char *
         literal_ir = str_starts(lines.v[i], IR_BLOCK) || str_starts(lines.v[i], IR_EMBEDDED) ||
                      insert_line(lines.v[i], &at, &enc);
     }
-    if (!literal_ir) {
+    if (!headers && !literal_ir) {
         strvec_t r;
         if (recover_alternating_separators(&lines, content, &r)) {
             strvec_free(&lines);
@@ -3748,17 +3994,35 @@ static bool collect_section(const char *input, const char *content, const char *
     /* the planner uses the cut's index to resolve its original selector */
     bool have_cut = false, cut_structural = false;
     size_t cut_number = 0;
-    const char *block = NULL;
+    char *block = NULL, *selector = NULL;
     /* text outside any operation: (first input line, its text, line count) */
     size_t stray_line = 0, stray_count = 0;
     char *stray_text = NULL;
-    collect_ctx_t x = {&lines, content, path, &pattern, &rewrite, NULL, false, &pending_msgs, &pending_idx};
+    collect_ctx_t x = {&lines, content, path, &pattern, &rewrite, NULL, false, &pending_msgs, &pending_idx, false, 0, 0};
     bool ok = true;
 
     for (size_t index = 0; index < lines.n && ok; index++) {
         const char *line = lines.v[index];
-        const char *selector = block;
-        block = str_starts(line, IR_BLOCK) ? line + strlen(IR_BLOCK) : NULL;
+        free(selector);
+        selector = block;
+        block = NULL;
+        if (str_starts(line, IR_BLOCK) && !(block = block_selector(line + strlen(IR_BLOCK)))) {
+            *err = perr("Invalid block selector: expected a JSON string");
+            ok = false;
+            break;
+        }
+        if (str_starts(line, IR_BLANKS)) {
+            if (state == S_RW) {
+                const char *f = line + strlen(IR_BLANKS);
+                char *fe = NULL, *re = NULL;
+                unsigned long long fb = isdigit((unsigned char)*f) ? strtoull(f, &fe, 10) : 0;
+                unsigned long long rb = fe && *fe == ' ' && isdigit((unsigned char)fe[1]) ? strtoull(fe + 1, &re, 10) : 0;
+                x.have_blanks = re && !*re;
+                x.find_blanks = (size_t)fb;
+                x.rewrite_blanks = (size_t)rb;
+            }
+            continue;
+        }
         int opener = parse_opener(line);
         char *trimmed = sl_trim(line);
         bool has_reference = register_reference(trimmed) != NULL;
@@ -3776,6 +4040,12 @@ static bool collect_section(const char *input, const char *content, const char *
         if (act >= 0) {
             const char *header = act_header(act, at);
             if (state == S_RW) settle_operation(col, &x, index); /* only the action lacks its own *** Find */
+            /* every new cut supersedes the previous one, even when its selector is rejected: a later paste must not move
+             * the old block */
+            if (act == ACT_CUT && have_cut) {
+                have_cut = false;
+                col_revoke(col, cut_number, unpasted_cut(cut_number, cut_structural));
+            }
             if (state != S_PAT || (!selector && !pattern.has_content)) {
                 size_t number = col->ops.n + 1;
                 col_clear_poison(col);
@@ -3783,6 +4053,20 @@ static bool collect_section(const char *input, const char *content, const char *
                 state = S_OUT;
                 free(trimmed);
                 continue;
+            }
+            /* a selector that continues past its opening line holds only where the file shows those lines under it;
+             * otherwise they were a body */
+            if (selector && strchr(selector, '\n')) {
+                sizes_t rows = sl_opener_rows(content, selector);
+                bool none = !rows.n;
+                vec_free(&rows);
+                if (none) {
+                    int ba = act == ACT_CUT ? BA_CUT : act == ACT_PASTE ? BA_PASTE : act == ACT_INSERT ? BA_INSERT : BA_DELETE;
+                    col_reject(col, block_body_error(ba, at));
+                    state = S_OUT;
+                    free(trimmed);
+                    continue;
+                }
             }
             size_t number = col->ops.n + 1;
             srw_t rw;
@@ -3794,15 +4078,9 @@ static bool collect_section(const char *input, const char *content, const char *
                     *err = PERRF("Invalid %s body: %s", header, "expected a JSON string");
                     ok = false;
                 } else if (act == ACT_INSERT) {
-                    if (selector) {
-                        *err = perr("Invalid internal block instruction.");
-                        ok = false;
-                        free(text);
-                    } else {
-                        rw.kind = RW_INSERT;
-                        rw.text = text;
-                        rw.at = at;
-                    }
+                    rw.kind = RW_INSERT;
+                    rw.text = text;
+                    rw.at = at;
                 } else if (selector) {
                     rw.kind = RW_EXPLICIT;
                     rw.text = text;
@@ -3815,10 +4093,6 @@ static bool collect_section(const char *input, const char *content, const char *
                 col_reject(col, PERRF("Operation %zu: %s moves one block; drop all.", number, header));
                 have = false;
             } else if (act == ACT_CUT) {
-                if (have_cut) col_revoke(col, cut_number, unpasted_cut(cut_number, cut_structural));
-                have_cut = true;
-                cut_number = number;
-                cut_structural = selector != NULL;
                 rw.kind = RW_CUT;
             } else if (have_cut) {
                 have_cut = false;
@@ -3850,6 +4124,11 @@ static bool collect_section(const char *input, const char *content, const char *
             bool lok = literal_operation(source, rw, x.all, selector != NULL, number, &op, &e);
             free(source);
             settle_op(col, lok, op, e);
+            if (act == ACT_CUT && col->ops.n && col->ops.v[col->ops.n - 1].rw.kind == RW_CUT) {
+                have_cut = true;
+                cut_number = number;
+                cut_structural = selector != NULL;
+            }
             continue;
         }
         if (selector) {
@@ -4054,6 +4333,8 @@ static bool collect_section(const char *input, const char *content, const char *
         }
     }
     free(stray_text);
+    free(selector);
+    free(block);
     free(reference);
     strvec_free(&pattern.lines);
     strvec_free(&rewrite.lines);
