@@ -11,7 +11,9 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/omc-e2e.XXXXXX")
 # its .claude/.agents skills and commands. Product behaviour is unchanged; only the harness bounds the walk.
 mkdir "$T/.git"
 export TMPDIR="$T"
-PORT=$((20000 + RANDOM % 20000))
+# mocks listen on PORT and PORT + offsets up to 499 (thinking_probe.sh): the whole span stays below Linux's ephemeral
+# range (32768+), where the suite's own client connections would hold a mock's port ("Address already in use")
+PORT=$((20000 + RANDOM % 12000))
 mkdir -p "$T/agent" "$T/work"
 cat > "$T/agent/models.yml" <<YML
 providers:
@@ -671,7 +673,7 @@ n=$(grep -c "ZEROALLOW" "$T/req.jsonl")
 (( n == 1 )) && [[ "$out" == *"(x-ratelimit-limit-req-minute: 0 — this plan grants no allowance for the model; switch models or upgrade the plan)"* ]] \
     && echo "   ok  zero allowance fails fast" || { echo "   FAIL zero allowance fails fast: $n requests: $out"; fail=1; }
 # without a header hint the delay comes from the body text ("Please retry in 100ms"): 5 x 100 ms between 6 requests
-TR_PORT=$((20000 + RANDOM % 20000)); [[ $TR_PORT == "$PORT" ]] && TR_PORT=$((TR_PORT + 1))
+TR_PORT=$((PORT + 600)) # past every PORT + offset mock, still below 32768
 mkdir -p "$T/agent-tr"
 sed "s#127.0.0.1:$PORT/#127.0.0.1:$TR_PORT/#" "$T/agent/models.yml" > "$T/agent-tr/models.yml"
 printf 'retry:\n  enabled: false\n' > "$T/agent-tr/config.yml"
