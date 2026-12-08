@@ -750,8 +750,10 @@ static char *watch_body(bgjob_t *job, void *ud, bool *failed) {
     }
 }
 
+/* the owner's exit/notify event stream (a watcher job). launch.ownerNotifications off (openOwner): services start
+ * unowned, so no session gets their events (status and logs stay in proc://), unless a `notify` regex needs an owner */
 static void start_watch(jobs_t *owner, const char *project, const char *name, int64_t started, const char *notify) {
-    if (!owner) return;
+    if (!owner || (!notify && !settings_bool("launch.ownerNotifications", true))) return;
     watch_t *w = xcalloc(1, sizeof *w);
     w->project = xstrdup(project);
     w->name = xstrdup(name);

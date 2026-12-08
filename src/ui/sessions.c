@@ -1221,10 +1221,12 @@ static void sess_list_lines(sess_view_t *v, int width, int budget, strvec_t *out
         char age[16];
         ui_picker_age(s->mtime_ms, age, sizeof age);
         char *bytes = format_bytes(size), *meta = xasprintf("%s  %s", age, bytes);
-        /* the model joins the trailing metadata when it fits, truncating on its own so it never costs the age or size
-         * their place on the row */
+        /* the model joins the trailing metadata only with what the title can spare beyond a readable minimum
+         * (MIN_TITLE_BESIDE_MODEL: 24 columns, omp f48f83a7b7); it truncates on its own. 3 = the space before the trail
+         * and the model's separator */
         bool fits = tui_visible_width(meta) + gutter + 8 <= rw;
-        int model_room = rw - gutter - 8 - tui_visible_width(meta) - (sm->model ? 2 : 0);
+        int model_room = rw - gutter - tui_visible_width(pin) - tui_visible_width(sb_cstr(&badges)) - 24 -
+                         tui_visible_width(meta) - 3;
         if (fits && sm->model && model_room > 3) {
             char *mt = tui_truncate_to_width(sm->model, model_room, "\xe2\x80\xa6"), *with = xasprintf("%s  %s", meta, mt);
             free(mt);
