@@ -323,10 +323,17 @@ build/examples/irc_bridge$(EXE): tests/e2e/irc_bridge.c $(LIB_STATIC)
 # home's .claude/.agents dirs when TMPDIR lies under it; removed after a passing run
 TEST_TMP = tmp=$$(mktemp -d "$${TMPDIR:-/tmp}"/omc-test.XXXXXX); tmp=$$(cd "$$tmp" && pwd -P); mkdir "$$tmp/.git"; \
 	export TMPDIR="$$tmp";
+# each unit test binary; a failure names its exit status or the signal that killed it and shows the tail of its output
+# (a test that crashes prints nothing of its own)
+RUN_UNIT = for t in $(UNIT_TESTS); do echo "== $$t"; rc=0; ./$(O)/tests/$$t >"$$tmp/$$t.out" || rc=$$?; \
+	if [ $$rc -ne 0 ]; then \
+	    if [ $$rc -gt 128 ]; then why="killed by SIG$$(kill -l $$((rc - 128)) 2>/dev/null || echo $$((rc - 128)))"; else why="exit $$rc"; fi; \
+	    echo "   FAIL ($$t: $$why)"; tail -n 40 "$$tmp/$$t.out" | sed 's/^/   | /'; exit 1; \
+	fi; echo "   ok"; done;
 test: $(addprefix $(O)/tests/,$(UNIT_TESTS)) build/examples/embed build/examples/main_twice build/examples/irc_bridge $(BIN)
 	@set -e; home=$$(mktemp -d "$(CURDIR)/$(O)/test-home.XXXXXX"); $(TEST_TMP) \
 	export HOME="$$home" OMC_CODING_AGENT_DIR="$$home/.omc/agent" PI_CODING_AGENT_DIR="$$home/.omp/agent" OMC_PLATFORM=linux OMC_NO_UPDATE_CHECK=1 OMC_TEMPLATE_STRICT=1; \
-	for t in $(UNIT_TESTS); do echo "== $$t"; ./$(O)/tests/$$t >/dev/null || { echo "   FAIL ($$t)"; exit 1; }; echo "   ok"; done; \
+	$(RUN_UNIT) \
 	OMC_BIN=$(CURDIR)/$(O)/omc ./tests/e2e/run.sh; \
 	rm -rf "$$tmp"
 
@@ -334,7 +341,7 @@ test: $(addprefix $(O)/tests/,$(UNIT_TESTS)) build/examples/embed build/examples
 test-unit: $(addprefix $(O)/tests/,$(UNIT_TESTS))
 	@set -e; home=$$(mktemp -d "$(CURDIR)/$(O)/test-home.XXXXXX"); $(TEST_TMP) \
 	export HOME="$$home" OMC_CODING_AGENT_DIR="$$home/.omc/agent" PI_CODING_AGENT_DIR="$$home/.omp/agent" OMC_PLATFORM=linux OMC_NO_UPDATE_CHECK=1 OMC_TEMPLATE_STRICT=1; \
-	for t in $(UNIT_TESTS); do echo "== $$t"; ./$(O)/tests/$$t >/dev/null || { echo "   FAIL ($$t)"; exit 1; }; echo "   ok"; done; \
+	$(RUN_UNIT) \
 	rm -rf "$$tmp"
 
 # ---- libFuzzer harnesses (opt-in, clang only): `make fuzz` -> build/fuzz/fuzz_<name>; tests/fuzz/run.sh runs them ----
