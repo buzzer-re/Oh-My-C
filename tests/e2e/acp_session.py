@@ -167,7 +167,7 @@ l1, _ = c.call("session/list", {"cwd": WORK})
 c.call("session/close", {"sessionId": stub})
 l2, _ = c.call("session/list", {"cwd": WORK})
 listed = lambda l, i: any(s["sessionId"] == i for s in l["result"]["sessions"])
-check("stub close", listed(l1, stub) and not listed(l2, stub) and listed(l2, sid), (l1, l2))
+check("stub close", not listed(l1, stub) and not listed(l2, stub) and listed(l2, sid), (l1, l2))  # hidden while unprompted (omp #22033)
 c.close()
 
 # a client without form elicitation cannot approve a plan: propose is refused and plan mode stays on (omp #11686)

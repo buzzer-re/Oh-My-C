@@ -22,6 +22,7 @@ compaction.methodOrder	partial	snapcompact entries are passed over (not implemen
 autoResume	partial	src/cli/cli.c resumes like --continue; no "Auto resume skipped" fallback when the saved model cannot be restored
 power.sleepPrevention	partial	src/coding/power.c: systemd-inhibit / caffeinate; no desktop ScreenSaver inhibit
 topP	wired	src/coding/app.c app_sampling_value: the /sampling session override, else this setting
+topK	wired	src/coding/app.c app_sampling_value: the /sampling session override, else this setting (sent as top_k where the route takes it)
 extensions	oos	JS/TS extension module paths (JS runtime)
 images.blockImages	partial	read's ?q= image questions refuse under it; omp's convertToLlm image-to-text replacement is missing (also for text-only models)
 
