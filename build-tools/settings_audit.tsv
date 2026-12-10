@@ -217,7 +217,6 @@ compaction.idleMethodOrder	inert	added in omp 19.4.10: stream d wires unified co
 compaction.spotlightTargetTokens	inert	added in omp 19.4.10: spotlight compaction needs the omp-hosted Spotlight service
 relocateForeignReasoning	inert	added in omp 19.4.9: stream a wires it
 task.pendingJobs	inert	added in omp 19.4.9: stream d wires it
-task.maxIdleAgents	inert	added in omp 19.4.10: stream d wires it
 task.agentCacheRetentionOverrides	inert	added in omp 19.4.10: stream d wires it
 task.agentMcp	inert	added in omp 19.4.9: stream d wires it
 compaction.strategy	omc-only	legacy omp key; omp migrates it into compaction.methodOrder at load and deletes it

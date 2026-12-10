@@ -1180,6 +1180,43 @@ typedef struct {
 } irc_flags_t;
 static void deliver(const char *from, const char *to, const char *body, irc_flags_t fl, const char **outcome, char **err);
 
+/* AgentLifecycleManager#enforceIdleCap (task.maxIdleAgents, omp 3308f53110): past the cap, the finished subagents idle
+ * longest are parked at once (session released, transcript kept; a message or the hub revives them). Running agents,
+ * a session a view holds, one with queued input, running jobs or live children of its own neither count nor park. */
+static void enforce_idle_cap(void) {
+    int64_t cap = settings_int("task.maxIdleAgents", 16);
+    if (cap <= 0) return;
+    VEC(aref_t *) idle = {0};
+    VEC(app_t *) kill = {0};
+    pthread_mutex_lock(&g_mu);
+    for (size_t i = 0; i < g_refs.n; i++) {
+        aref_t *r = g_refs.v[i];
+        if (r->is_main || !r->owned || !r->app || r->running || r->gone || r->killed || r->pins) continue;
+        if (agent_is_running(r->app->agent) || agent_steering_count(r->app->agent) > 0) continue;
+        if (r->app->env && r->app->env->jobs && jobs_running(r->app->env->jobs) > 0) continue;
+        bool parent = false;
+        for (size_t k = 0; k < g_refs.n && !parent; k++) parent = g_refs.v[k]->spawner == r->app && g_refs.v[k]->app;
+        if (!parent) vec_push(&idle, r);
+    }
+    for (size_t i = 1; i < idle.n; i++) /* longest idle first */
+        for (size_t j = i; j > 0 && idle.v[j - 1]->last_activity > idle.v[j]->last_activity; j--) {
+            aref_t *t = idle.v[j];
+            idle.v[j] = idle.v[j - 1];
+            idle.v[j - 1] = t;
+        }
+    for (size_t i = 0; i + (size_t)cap < idle.n; i++) {
+        aref_t *r = idle.v[i];
+        if (!r->transcript) r->transcript = json_clone(r->app->agent->messages);
+        vec_push(&kill, r->app);
+        r->app = NULL;
+    }
+    pthread_mutex_unlock(&g_mu);
+    for (size_t i = 0; i < kill.n; i++) app_free(kill.v[i]);
+    if (kill.n) notify_change();
+    vec_free(&idle);
+    vec_free(&kill);
+}
+
 static char *task_body_run(bgjob_t *job, void *ud, bool *failed) {
     spawn_t *sp = ud;
     aref_t *r = sp->ref;
@@ -1288,6 +1325,7 @@ static char *task_body(bgjob_t *job, void *ud, bool *failed) {
         free(t);
         task_card_release(card);
     }
+    enforce_idle_cap();
     return res;
 }
 
@@ -1476,6 +1514,7 @@ static char *wake_body(bgjob_t *job, void *ud, bool *failed) {
     }
     free(text);
     free(error);
+    enforce_idle_cap();
     return res;
 }
 
@@ -1559,6 +1598,15 @@ static void deliver(const char *from, const char *to, const char *body, irc_flag
      * 353a54c32c) */
     bool quiet = fl.progress || (fl.broadcast && !from_ancestor_locked(from, to));
     aref_t *r = find_locked(to);
+    if (r && !r->app && !r->gone && !r->killed && r->spawner) {
+        /* a parked agent (released past task.maxIdleAgents) is revived when messaged */
+        pthread_mutex_unlock(&g_mu);
+        char *rerr = NULL;
+        agents_revive(to, &rerr);
+        free(rerr);
+        pthread_mutex_lock(&g_mu);
+        r = find_locked(to);
+    }
     if (!r || !r->app || r->gone || r->killed) {
         bool known = r != NULL;
         pthread_mutex_unlock(&g_mu);
@@ -2552,6 +2600,7 @@ static char *chat_body(bgjob_t *job, void *ud, bool *failed) {
     publish_output(c->ref, text, false, !aborted && !error);
     free(text);
     free(error);
+    enforce_idle_cap();
     return xstrdup("");
 }
 
