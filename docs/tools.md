@@ -166,10 +166,20 @@ reads that file through the filesystem pipeline (`read_path()`) under the URL's 
 `{resolvedPath?, contentType, totalLines, rowPrefixes, displayContent, meta.source}`). In the TUI, every read that
 renders full (an internal URL, a Markdown resource) is omp's `readToolRenderer` card (`tc_files.c` `read_full_card`):
 a Markdown cell or a code cell numbered from `displayContent`, an Output section with `⟦Resolved path: …⟧` and the
-truncation warning, and a framed `✘ Read <url>` card for an error. Not ported: tree-sitter block context (omp shows
-`…` plus the enclosing block's closing line around a partial window), the `history://` read frame (omp names the
-subagent's session file in a hashline header and numbers the lines; omc subagents keep no session file, so the transcript
-comes plain), `omp://` as an alias of `omc://`, and the routed `proc://` / `cfg://` read cards.
+truncation warning, and a framed `✘ Read <url>` card for an error.
+
+Block context (omp `buildLineEntriesWithBlockContext`): a numbered page (hashline or `readLineNumbers`, not `:raw`, not
+plain rows) of a file up to 4 MiB or of an in-memory source that shows less than the whole text also shows the hidden
+line opening or closing each `()`/`[]`/`{}` pair it cuts, with a `…` row across every gap; those rows count as seen for
+hashline edits. omc has no tree-sitter, so the boundaries come from omp's lexical bracket fallback (shared with edit
+diffs' enclosing-bracket rows, `block_context_mark` in `diff.c`): indentation blocks (Python bodies, YAML) and syntax
+nodes whose first and last lines belong to different bracket pairs (an `if` with an `else` arm) get no boundary rows
+where omp's tree-sitter adds them.
+A multi-range read of a larger file joins its range blocks with a blank-line-framed `…`.
+
+Not ported: the `history://` read frame (omp names the subagent's session file in a hashline header and numbers the
+lines; omc subagents keep no session file, so the transcript comes plain), `omp://` as an alias of `omc://`, and the
+routed `proc://` / `cfg://` read cards.
 
 ## Tool approval
 

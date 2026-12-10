@@ -35,6 +35,9 @@ char *file_tag(const char *text, size_t len); /* 4-hex tag of normalized text (o
 /* record a snapshot (copies content), returns tag (borrowed from the store) */
 const char *edit_store_record(edit_store_t *s, const char *abs_path, const char *content, int64_t seen_lo,
                               int64_t seen_hi);
+/* edit_store_record with several seen spans (one hash of the content) */
+const char *edit_store_record_spans(edit_store_t *s, const char *abs_path, const char *content, const line_span_t *spans,
+                                    size_t n);
 snapshot_t *edit_store_find(edit_store_t *s, const char *abs_path, const char *tag); /* borrowed */
 
 /* ---------- todo state ---------- */
