@@ -90,4 +90,18 @@ for _ in range(10):
 check("todo backend row", "❯ Todo Backend" in out, out)
 out = press("\r", 1.0)
 check("native choice", "Native" in out and "Keep the todo list in the session only" in out, out)
+# typed text filters an open menu: a search line heads the matches, "No matches" when none (omp a5e952ef55)
+press("\x1b", 0.8)
+press("\x7f" * 12, 0.8)
+press("dark theme", 1.0)
+for _ in range(10):
+    out = press("\x1b[A", 0.3)
+    if "❯ Dark Theme" in out:
+        break
+press("\r", 1.0)
+out = press("zzqx", 1.0)
+check("menu no matches", "No matches" in out, out)
+press("\x7f" * 4, 0.8)
+out = press("titanium", 1.0)
+check("menu filter", "titanium" in out and "No matches" not in out, out)
 finish(0)
