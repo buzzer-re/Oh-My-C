@@ -115,8 +115,9 @@ bool jobs_fg_take(jobs_t *j, const char *id, proc_result_t *out, char **notice, 
 char *jobs_fg_detach(jobs_t *j, const char *id, bool window_spent);
 
 /* transferJobs (task.pendingJobs: handoff): move `from`'s running background bash jobs that run in a process of their
- * own to `to`, which then receives their results and notify matches; [{id, label, deadlineAt?}] of the moved jobs (owned,
- * ids as `to` lists them) */
+ * own (shell children included: their processes are spared from `from`'s session teardown until they end) to `to`,
+ * which then receives their results and notify matches; [{id, label, deadlineAt?, observeOnly?}] of the moved jobs
+ * (owned, ids as `to` lists them) */
 json_t *jobs_handoff_bash(jobs_t *from, jobs_t *to);
 
 /* ---------- queries ---------- */

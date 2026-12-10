@@ -665,7 +665,7 @@ static int child_status_locked(shell_t *s, int64_t pid) {
 
 int shell_child_status(int64_t shell_pid, int64_t pid) {
     if (shell_pid <= 0 || pid <= 0) return -2;
-    int r = -2;
+    int r = -3; /* no live shell runs as that process any more */
     /* the registry lock keeps the shell from being freed under the query */
     pthread_mutex_lock(&g_reg_mu);
     for (size_t i = 0; i < g_reg.n; i++)

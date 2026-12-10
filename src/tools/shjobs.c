@@ -245,16 +245,18 @@ static char *child_body(bgjob_t *job, void *ud, bool *failed) {
     }
     int status = -2;
     if (!cancelled && !timed_out && c->shell_pid) {
-        /* bash has its status; it hands it over once no command holds the shell */
+        /* bash has its status; it hands it over once no command holds the shell. A shell closed with its session (a
+         * job handed to the spawner outlives it) took the status along: omp's exit kind `lost` */
         while ((status = shell_child_status(c->shell_pid, c->pid)) == -1 && !*cancel) sleep_ms(200);
     }
     char *text;
     if (timed_out) text = tool_timeout_notice(c->deadline_at - c->launched_at);
     else if (cancelled) text = xstrdup("cancelled");
+    else if (status == -3) text = xstrdup("lost: the shell ended");
     else if (status > 128 && sig_name(status - 128)) text = xasprintf("killed by %s", sig_name(status - 128));
     else if (status >= 0) text = xasprintf("exit %d", status);
     else text = xstrdup("ended; exit status unknown (not a child of the session shell)");
-    *failed = timed_out || cancelled || status > 0;
+    *failed = timed_out || cancelled || status > 0 || status == -3;
     job_set_terminal(job, terminal_tail(job, c));
     return text;
 }

@@ -32,13 +32,24 @@ void leftovers_free(leftovers_t *l) {
     vec_free(l);
 }
 
-/* adopted services' pids: never killed with a shell's group */
+/* pids kept out of shell teardowns and leftover reaping: adopted services, jobs handed to another agent (a list: a pid
+ * spared twice stays spared until both let go) */
 static pthread_mutex_t g_spare_mu = PTHREAD_MUTEX_INITIALIZER;
 static VEC(int64_t) g_spare;
 
 void ptab_spare(int64_t pid) {
     pthread_mutex_lock(&g_spare_mu);
     vec_push(&g_spare, pid);
+    pthread_mutex_unlock(&g_spare_mu);
+}
+
+void ptab_unspare(int64_t pid) {
+    pthread_mutex_lock(&g_spare_mu);
+    for (size_t i = 0; i < g_spare.n; i++)
+        if (g_spare.v[i] == pid) {
+            g_spare.v[i] = g_spare.v[--g_spare.n];
+            break;
+        }
     pthread_mutex_unlock(&g_spare_mu);
 }
 
@@ -428,20 +439,22 @@ size_t ptab_kill_family(const int64_t *pids, size_t n, bool spare_hangup_ignorin
     return killed;
 }
 
+/* `p` or an ancestor of it in group `pgid` was spared (with `hangup`, also: ignores SIGHUP); caller holds g_spare_mu */
+static bool spared_locked(const ptab_t *t, const ptab_proc_t *p, int64_t pgid, bool hangup) {
+    for (size_t k = 0; p && p->pgid == pgid && k <= t->n; k++) {
+        if ((hangup && p->ignores_hangup) || in_list(g_spare.v, g_spare.n, p->pid)) return true;
+        p = p->ppid == p->pid ? NULL : ptab_find(t, p->ppid);
+    }
+    return false;
+}
+
 bool ptab_kill_group_sparing_nohup(int64_t pgid) {
     ptab_t t;
     if (pgid <= 0 || ptab_list(NULL, &t) != 0) return false;
     pthread_mutex_lock(&g_spare_mu);
     for (size_t i = 0; i < t.n; i++) {
         const ptab_proc_t *p = &t.v[i];
-        if (p->pgid != pgid) continue;
-        bool spared = false;
-        const ptab_proc_t *q = p;
-        for (size_t k = 0; q && q->pgid == pgid && k <= t.n && !spared; k++) {
-            spared = q->ignores_hangup || in_list(g_spare.v, g_spare.n, q->pid);
-            q = q->ppid == q->pid ? NULL : ptab_find(&t, q->ppid);
-        }
-        if (!spared) kill((pid_t)p->pid, SIGKILL);
+        if (p->pgid == pgid && !spared_locked(&t, p, pgid, true)) kill((pid_t)p->pid, SIGKILL);
     }
     pthread_mutex_unlock(&g_spare_mu);
     ptab_free(&t);
@@ -454,7 +467,7 @@ bool ptab_kill_group_started_since(int64_t pgid, int64_t since) {
     pthread_mutex_lock(&g_spare_mu);
     for (size_t i = 0; i < t.n; i++) {
         const ptab_proc_t *p = &t.v[i];
-        if (p->pgid != pgid || in_list(g_spare.v, g_spare.n, p->pid)) continue;
+        if (p->pgid != pgid || spared_locked(&t, p, pgid, false)) continue;
         if (p->pid == pgid || (since > 0 && p->started >= since - BUSY_SLACK_MS)) kill((pid_t)p->pid, SIGKILL);
     }
     pthread_mutex_unlock(&g_spare_mu);
@@ -550,10 +563,11 @@ int leftover_list(const char *session_id, const int64_t *held, size_t nheld, con
         const ptab_proc_t *p = &t.v[i];
         detached[i] = member[i] && p->tagged && p->env_value && str_eq(p->env_value, own_tag) && p->sid == p->pid && p->ppid != me;
     }
-    /* the root above an excluded pid owns it: killing that root's family would take it down */
+    /* the root above an excluded or spared pid owns it: killing that root's family would take it down */
     bool *excluded_root = xcalloc(t.n + 1, sizeof(bool));
     for (size_t i = 0; i < t.n; i++) {
-        if (!member[i] || !(running[i] || detached[i] || in_list(excluded, nexcluded, t.v[i].pid))) continue;
+        if (!member[i] || !(running[i] || detached[i] || in_list(excluded, nexcluded, t.v[i].pid) || ptab_is_spared(t.v[i].pid)))
+            continue;
         size_t top = i;
         for (size_t k = 0; k <= t.n; k++) {
             const ptab_proc_t *parent = t.v[top].ppid == t.v[top].pid ? NULL : ptab_find(&t, t.v[top].ppid);

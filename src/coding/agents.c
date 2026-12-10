@@ -718,9 +718,10 @@ static json_t *progress_new_locked(const aref_t *r, const char *task, const char
  * run's answer is the last turn after every result; a turn that ends stopped (abort) or the caller's cancel ends
  * the wait (teardown reaps the jobs).
  * task.pendingJobs (omp b21bae3d38): `block` answers every turn end (bar a failed one) with a reminder while a job
- * runs; `handoff` (default) passes the run's background bash jobs in a process of their own to its spawner, named in
- * the result, so the run returns now; jobs that cannot outlive the session (one in its persistent shell, a child
- * agent) still hold it, and a run without a spawner to take them waits as before. */
+ * runs; `handoff` (default) passes the run's background bash jobs in a process of their own, and the processes its bash
+ * calls left running (shell children), to its spawner, named in the result, so the run returns now; those processes
+ * outlive the session's teardown. Jobs that cannot outlive the session (one in its persistent shell, a child agent)
+ * still hold it, and a run without a spawner to take them waits as before. */
 static void settle_owned_jobs(aref_t *r, app_t *child, volatile sig_atomic_t *cancel) {
     jobs_t *jobs = child->env ? child->env->jobs : NULL;
     if (!jobs) return;
@@ -1046,12 +1047,13 @@ static char *render_summary_ex(const char *id, const char *agent, const char *st
     if (error) json_set_str(c, "error", error);
     if (aborted) json_set_str(c, "abortReason", "Cancelled");
     json_set_bool(c, "resumable", aborted);
-    if (json_len(handed)) { /* result-summary.ts handedOffJobs: deadlines as ISO timestamps */
+    if (json_len(handed)) { /* result-summary.ts handedOffJobs: labels escaped, deadlines as ISO timestamps */
         json_t *hj = json_arr(), *x;
         json_arr_foreach(handed, i, x) {
             json_t *o = json_obj();
             json_set_str(o, "id", json_get_str(x, "id"));
-            json_set_str(o, "label", json_get_str(x, "label"));
+            json_set(o, "label", json_str_own(job_escape_harness_tags(json_get_str(x, "label") ? json_get_str(x, "label") : "")));
+            json_set_bool(o, "observeOnly", json_get_bool(x, "observeOnly", false));
             if (json_get(x, "deadlineAt")) json_set(o, "deadline", json_str_own(iso8601_from_ms(json_get_int(x, "deadlineAt", 0))));
             json_push(hj, o);
         }

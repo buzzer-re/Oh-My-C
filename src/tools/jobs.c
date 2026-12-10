@@ -5,6 +5,7 @@
 #include "jobs.h"
 #include "jobid.h"
 #include "toolcmd.h"
+#include "leftover.h"
 #include "notify.h"
 #include "jobtext.h"
 #include "tools.h"
@@ -356,6 +357,7 @@ struct job {
     bool observe;          /* holdsRun false: running, it keeps no run open (print mode, a turn's end) */
     bool quiet_eligible;   /* a success within QUIET_SUCCESS_MS is not delivered (it stays in proc://) */
     bool fg_spent;         /* foregroundWindowSpent: the first `wait` on it takes the long window */
+    bool spared;           /* handed off: its process is kept out of the giving session's teardown (ptab_spare) */
     int64_t deadline_at;   /* epoch ms the job is stopped at, 0 none */
     int64_t pid;           /* the process a shell child job watches (its tree leaves leftover scans) */
     int64_t tail_seen;     /* the last stream-0 line an elapsed `wait` showed (TailCursorStore, one reader) */
@@ -535,6 +537,10 @@ static void *job_thread(void *p) {
     x->cancelled = x->cancel != 0;
     x->ended = now_ms();
     x->done = true;
+    if (x->spared) { /* its process is over (or no longer watched): teardowns may treat the pid as anyone's again */
+        ptab_unspare(x->pid);
+        x->spared = false;
+    }
     /* a quick unattended success stays in proc:// without a delivery; a cancelled shell child still reports how it
      * ended (job-manager.ts) */
     if (x->quiet_eligible && !failed && !x->cancelled && x->ended - x->started <= QUIET_SUCCESS_MS) x->quiet = true;
@@ -1754,9 +1760,9 @@ json_t *jobs_handoff_bash(jobs_t *from, jobs_t *to) {
     bool any = false;
     for (size_t i = 0; i < from->v.n;) {
         bgjob_t *x = from->v.v[i];
-        /* a background bash command in a process of its own: one running inside the session's persistent shell ends
-         * with that shell, so it stays and holds the run */
-        bool own_process = x->bash && (!x->bash->shell || x->bash->temp_shell);
+        /* a background bash command in a process of its own, or a process a bash command left running (a shell child):
+         * one running inside the session's persistent shell ends with that shell, so it stays and holds the run */
+        bool own_process = x->shell_child || (x->bash && (!x->bash->shell || x->bash->temp_shell));
         if (!own_process || x->done || x->attached || x->killed || x->hidden || !x->id) {
             i++;
             continue;
@@ -1771,13 +1777,21 @@ json_t *jobs_handoff_bash(jobs_t *from, jobs_t *to) {
             strvec_push(&to->used, x->id);
         }
         x->quiet = false;
+        x->quiet_eligible = false; /* the spawner asked for it: a quick success is still delivered */
+        /* the giving session's end (its shell's teardown, its leftover reaping) leaves the process to the new owner */
+        if (x->shell_child && x->pid > 0 && !x->spared) {
+            ptab_spare(x->pid);
+            x->spared = true;
+        }
         __atomic_store_n(&x->owner, to, __ATOMIC_RELEASE);
         vec_push(&to->v, x);
         any = true;
         json_t *h = json_obj();
         json_set_str(h, "id", x->id);
         json_set_str(h, "label", x->label ? x->label : "");
-        if (x->timeout_sec > 0) json_set_int(h, "deadlineAt", x->started + x->timeout_sec * 1000);
+        if (x->deadline_at) json_set_int(h, "deadlineAt", x->deadline_at);
+        else if (x->timeout_sec > 0) json_set_int(h, "deadlineAt", x->started + x->timeout_sec * 1000);
+        if (x->observe) json_set_bool(h, "observeOnly", true);
         json_push(moved, h);
     }
     if (any) pthread_cond_broadcast(&from->cv);

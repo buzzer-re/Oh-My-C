@@ -44,7 +44,7 @@ int ptab_list_prefix(const char *env_prefix, ptab_t *out);
 int ptab_list_since(const char *env_entry, int64_t since, ptab_t *out);
 /* `pid` runs (not a zombie) and, with `started` (ptab clock, 0 any), is the process that started then */
 bool ptab_alive(int64_t pid, int64_t started);
-/* whether ptab_spare named `pid` (an adopted service) */
+/* whether ptab_spare named `pid` (an adopted service, a handed-off job) */
 bool ptab_is_spared(int64_t pid);
 void ptab_free(ptab_t *t);
 /* now on the clock of ptab_proc_t.started (ms) */
@@ -55,14 +55,17 @@ char *ptab_output_file(int64_t pid);
  * members that ignore SIGHUP and everything under them survive. Returns the number signalled. */
 size_t ptab_kill_family(const int64_t *pids, size_t n, bool spare_hangup_ignoring);
 /* SIGKILL the members of process group `pgid` except those that ignore SIGHUP, the ones ptab_spare named, and what
- * descends from them (a shell torn down at session end: `nohup` jobs and adopted services are never killed); false when
- * the table cannot be read */
+ * descends from them (a shell torn down at session end: `nohup` jobs, adopted services and handed-off jobs are never
+ * killed); false when the table cannot be read */
 bool ptab_kill_group_sparing_nohup(int64_t pgid);
 /* SIGKILL process `pgid` (a shell leading its group) and the members of its group that started at or after `since`
- * (its running command's; 0: none), never the ones ptab_spare named; false when the table cannot be read */
+ * (its running command's; 0: none), never the ones ptab_spare named or what descends from them; false when the table
+ * cannot be read */
 bool ptab_kill_group_started_since(int64_t pgid, int64_t since);
-/* keep `pid` (an adopted service) out of shell teardowns (process-wide) */
+/* keep `pid` (an adopted service, a job handed to another agent) out of shell teardowns and leftover lists
+ * (process-wide) until as many ptab_unspare calls let it go */
 void ptab_spare(int64_t pid);
+void ptab_unspare(int64_t pid);
 /* SIGTERM `pid` and its descendants (its process group is not signalled); the number signalled */
 size_t ptab_term_tree(int64_t pid);
 
@@ -84,7 +87,8 @@ typedef struct {
 
 /* Leftover roots of the processes tagged with `session_id` plus the descendants of `held` (the session's persistent
  * shells), minus omc's shells themselves (`shells`), what a busy shell's running command started, and the roots holding
- * one of `excluded` (service processes) in their tree. 0, or -1 when the process table is unavailable. */
+ * one of `excluded` (service processes) or a ptab_spare'd pid in their tree. 0, or -1 when the process table is
+ * unavailable. */
 int leftover_list(const char *session_id, const int64_t *held, size_t nheld, const leftover_shell_t *shells, size_t nshells,
                   const int64_t *excluded, size_t nexcluded, leftovers_t *out);
 void leftovers_free(leftovers_t *l);

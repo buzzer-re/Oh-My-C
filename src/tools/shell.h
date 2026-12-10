@@ -44,8 +44,8 @@ bool tools_interactive_lifecycle(void);
 void tools_set_timed_promotion(bool on);
 bool tools_timed_promotion(void);
 /* exit status of `pid`, an ended background child of the live session shell whose bash process is `shell_pid` (bash's
- * `wait <pid>`): 0-255; -1 while another command holds that shell (ask again later); -2 when no such shell runs or it
- * does not know the pid (not its child, or reaped by a command's own `wait`) */
+ * `wait <pid>`): 0-255; -1 while another command holds that shell (ask again later); -2 when it does not know the pid
+ * (not its child, or reaped by a command's own `wait`); -3 when that shell is gone (closed with its session) */
 int shell_child_status(int64_t shell_pid, int64_t pid);
 /* hand `fd` (a command's output pipe a background job still holds) to the shared reader that drops what it writes */
 void shell_drain_fd(int fd);
