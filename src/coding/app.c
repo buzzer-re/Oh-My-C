@@ -2393,6 +2393,7 @@ void app_rebuild_system_prompt(app_t *a) {
                            .model_key = a->model ? label : NULL,
                            .append_prompt = a->sys_append,
                            .subagent = a->opts.subagent,
+                           .print_mode = a->opts.print_mode,
                            .no_memory = a->opts.no_memory,
                            .tool_labels = labels,
                            .mounted_commands = mounted,

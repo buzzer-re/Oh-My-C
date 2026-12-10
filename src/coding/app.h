@@ -54,6 +54,7 @@ typedef struct {
                                  * gets its parent's); NULL => workspace.additionalDirectories */
     int prewalk;                /* --prewalk / --prewalk-into (1), --no-prewalk (-1), else prewalk.enabled (0) */
     const char *prewalk_into;   /* --prewalk-into */
+    bool print_mode;            /* `-p` / `--mode json`: the reply is read as plain text (sdk.ts printMode) */
 } app_opts_t;
 
 typedef struct app app_t;

@@ -1050,6 +1050,7 @@ static int launch_run(launch_args_t *A, bool force_acp) {
     bool json = str_eq(A->mode, "json");
     bool print = !interactive && !rpc;
     char *err = NULL;
+    o.print_mode = print; /* sdk.ts printMode: no LaTeX/color line or personality in the system prompt */
     o.allow_no_model = interactive && isatty(1); /* omp opens the TUI and lets you /login */
     app = app_create(&o, &err);
     if (!app) {

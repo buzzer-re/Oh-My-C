@@ -63,6 +63,10 @@ check "bash tool"      "Tool said: hello-e2e"            "$B" --model mock/mock-
 check "write tool"     "Successfully wrote 14 bytes to a/b.txt" "$B" --model mock/mock-1 -p "write:a/b.txt:written by omc"
 check "file content"   "written by omc"                  cat a/b.txt
 check "read hashline"  "1:written by omc"                "$B" --model mock/mock-1 -p "read:a/b.txt"
+# a print run's reply is read as plain text: no LaTeX/color line, no personality in the system prompt (omp e96464cc33)
+check "print prompt"   "latex=False personality=False"  python3 -I -c 'import json,sys
+r=[json.loads(l) for l in open(sys.argv[1])]; s=json.dumps(r[-1]["messages"][0])
+print("latex=%s personality=%s" % ("Final chat MAY use LaTeX" in s, "Evidence-first terse engineer" in s))' "$T/req.jsonl"
 # intent field: injected (required) into tool schemas, stripped before execution
 check "intent schema"  '"i": {"type": "string", "description": "concise intent"}'  bash -c "python3 -c 'import json,sys; r=[json.loads(l) for l in open(sys.argv[1])]; t=[x for x in r if x.get(\"tools\")][-1][\"tools\"][0][\"function\"][\"parameters\"]; print(json.dumps(t[\"properties\"][\"i\"]) if \"i\" in t[\"required\"] else \"no i\")' '$T/req.jsonl' | sed 's/^/\"i\": /'"
 # unset tools.intentTracing follows the host: off in print mode (omp 96078472c4)
