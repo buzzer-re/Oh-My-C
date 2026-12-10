@@ -1,10 +1,10 @@
 /*
  * termlaunch.h - run a command in a new multiplexer pane or window (port of omp subprocess/terminal-launch.ts and
- * terminal-launch/{providers,request,shared,validate,tmux,zellij,herdr,orca}.ts), for `/fork pane|window|tab`.
+ * terminal-launch/{providers,request,shared,validate,tmux,zellij,herdr,cmux,orca}.ts), for `/fork pane|window|tab`.
  *
  * Providers, in omp's order: Herdr (its TUI through `herdr`, the desktop app through `hc`), tmux, screen (no launch
- * command), Zellij, CMUX (omp drives its CLI; not ported to omc), wmux (none), Orca. Only provider-default requests
- * are built (no target, direction, focus, name or label: omp's extension API sets those, omc has none).
+ * command), Zellij, CMUX, wmux (none), Orca. Only provider-default requests are built (no target, direction, focus,
+ * name or label: omp's extension API sets those, omc has none). A provider CLI gets 15 s (omc runs it on the UI thread).
  */
 #ifndef OMC_CODING_TERMLAUNCH_H
 #define OMC_CODING_TERMLAUNCH_H

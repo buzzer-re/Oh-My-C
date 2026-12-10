@@ -150,7 +150,7 @@ if not t.wait("plain answer", 20):
     fail(t, "startup 2", t.text()[-500:])
 t.pump(1.0)
 t.command("/fork tab", "No terminal multiplexer was detected. Supported window launch providers: Herdr, tmux, Zellij, "
-          "Orca.", "no multiplexer")
+          "CMUX, Orca.", "no multiplexer")
 t.close()
 shutil.rmtree(scratch, ignore_errors=True)
 print("fork pane ok")

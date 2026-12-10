@@ -30,8 +30,10 @@ static const provider_t PROVIDERS[] = {
     {.id = "tmux", .display = "tmux", .pane = {.label = "pane"}, .window = {.label = "window"}},
     {.id = "screen", .display = "screen", .reason = "screen has no supported native launch command."},
     {.id = "zellij", .display = "Zellij", .pane = {.label = "pane"}, .window = {.label = "tab"}},
-    /* omp drives the CMUX CLI (`cmux --json new-split` / `workspace create`); not ported */
-    {.id = "cmux", .display = "CMUX", .reason = "CMUX launch is not implemented by omc."},
+    {.id = "cmux",
+     .display = "CMUX",
+     .pane = {.label = "pane", .posix = true, .cwd_shell_input = true},
+     .window = {.label = "workspace", .posix = true}},
     {.id = "wmux", .display = "wmux", .reason = "wmux launch is not implemented by this API."},
     {.id = "orca",
      .display = "Orca",
@@ -852,6 +854,66 @@ static bool launch_orca(ctx_t *c, tl_result_t *res) {
     return ok;
 }
 
+/* ---------- CMUX (terminal-launch/cmux.ts) ---------- */
+
+/* cmuxId: a non-blank string or a finite number under the first key present */
+static char *cmux_id(const json_t *payload, const char *k1, const char *k2) {
+    const char *keys[] = {k1, k2};
+    for (size_t i = 0; i < 2; i++) {
+        const json_t *v = json_get(payload, keys[i]);
+        if (json_is_str(v) && !blank(json_sv(v))) return xstrdup(json_sv(v));
+        if (json_is_num(v) && isfinite(v->u.num.d)) {
+            sb_t b = SB_INIT;
+            json_js_num_sb(&b, v->u.num.d);
+            return sb_detach(&b);
+        }
+    }
+    return NULL;
+}
+
+static bool launch_cmux(ctx_t *c, tl_result_t *res) {
+    const tl_request_t *r = c->r;
+    const char *workspace = env_get("CMUX_WORKSPACE_ID"), *surface = env_get("CMUX_SURFACE_ID");
+    if (workspace && !*workspace) workspace = NULL; /* omp tests them for truthiness: an empty one is absent */
+    if (surface && !*surface) surface = NULL;
+    if (!workspace && !surface) return fail(c, "CMUX launch requires a CMUX context or explicit target ID.");
+    bool pane = r->placement == TL_PANE;
+    const char *op = pane ? "new-split" : "workspace create";
+    strvec_t argv;
+    char *shell;
+    if (pane) { /* the provider default: the ambient workspace and surface, split to the right */
+        argv = argv_of("cmux", "--json", "new-split", "right", NULL);
+        if (workspace) {
+            strvec_push(&argv, "--workspace");
+            strvec_push(&argv, workspace);
+        }
+        if (surface) {
+            strvec_push(&argv, "--surface");
+            strvec_push(&argv, surface);
+        }
+        shell = tl_quote_posix_argv_ascii_safe(r->command, r->cwd);
+    } else {
+        argv = argv_of("cmux", "--json", "workspace", "create", "--cwd", r->cwd, NULL);
+        shell = tl_quote_posix_argv_ascii_safe(r->command, NULL);
+    }
+    strvec_push(&argv, "--command");
+    strvec_push_own(&argv, shell);
+    json_t *out = run_json(c, op, &argv);
+    strvec_free(&argv);
+    if (!out) return false;
+    /* cmuxPayload: an unsuccessful envelope as is, else its `data` object when it has one */
+    const json_t *payload = out, *data = json_get(out, "data");
+    const json_t *okv = json_get(out, "ok");
+    bool refused = json_is_bool(okv) && !okv->u.b;
+    if (!refused && json_is_obj(data)) payload = data;
+    okv = json_get(payload, "ok");
+    bool ok = !(json_is_bool(okv) && !okv->u.b);
+    if (!ok) fail(c, "CMUX %s returned an unsuccessful response.", op);
+    else res->id = cmux_id(payload, pane ? "pane_id" : "workspace_id", pane ? "pane_ref" : "workspace_ref");
+    json_free(out);
+    return ok;
+}
+
 /* ---------- launch (terminal-launch.ts) ---------- */
 
 tl_status_t tl_launch(const tl_request_t *r, tl_result_t *res, char **err) {
@@ -862,6 +924,7 @@ tl_status_t tl_launch(const tl_request_t *r, tl_result_t *res, char **err) {
     bool ok = !strcmp(r->multiplexer, "tmux")     ? launch_tmux(&c, res)
               : !strcmp(r->multiplexer, "zellij") ? launch_zellij(&c, res)
               : !strcmp(r->multiplexer, "herdr")  ? launch_herdr(&c, res)
+              : !strcmp(r->multiplexer, "cmux")   ? launch_cmux(&c, res)
                                                   : launch_orca(&c, res);
     if (ok) return TL_OK;
     tl_result_free(res);

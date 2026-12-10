@@ -158,8 +158,11 @@ session's cwd (restartArgv minus omp's FORK_LAUNCH_OVERRIDES; omc has no profile
 re-supplies `--config` overlays as flags since it reads no `PI_CONFIG_FILES`). Providers: tmux (`split-window -h` /
 `new-window`), Zellij (`action new-pane --direction right` / `new-tab`, 0.44.0+), Herdr (TUI: `herdr pane split` /
 `tab create` + `pane run`; desktop: `hc run` + `hc send`, both typing `/bin/sh <self-deleting script>`; not on
-Windows), Orca (`terminal split` / `create --command=<POSIX shell text>`, after a POSIX-grammar confirm). screen, wmux
-and CMUX get omp's "does not support terminal launches" error (omp drives CMUX; omc does not); Tern is not detected.
+Windows), CMUX (`cmux --json new-split right` in the ambient workspace and surface / `workspace create --cwd`, after a
+POSIX-grammar confirm), Orca (`terminal split` / `create --command=<POSIX shell text>`, after a POSIX-grammar confirm).
+screen and wmux get omp's "does not support terminal launches" error; Tern is not detected. A provider CLI that has not
+returned after 15 s is killed and reported as one that did not exit successfully (omp awaits it off its UI loop; omc
+runs it on the UI thread).
 
 Subagent visibility (WP-22, `src/ui/agenthub.c`): the status line counts running subagents (`👥 N`) and
 other running jobs (`⚙ N`), the empty composer hints `←← to see N running agents`, and a "Subagents · N

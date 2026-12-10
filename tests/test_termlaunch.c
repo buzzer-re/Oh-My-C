@@ -109,13 +109,13 @@ static void test_detect_and_placement(void) {
     CHECK(!tl_detect_multiplexer());
     tl_placement_info_t info;
     char *e = tl_placement(NULL, TL_PANE, &info);
-    CHECK(str_is(e, "No terminal multiplexer was detected. Supported pane launch providers: Herdr, tmux, Zellij, Orca."));
+    CHECK(str_is(e, "No terminal multiplexer was detected. Supported pane launch providers: Herdr, tmux, Zellij, CMUX, Orca."));
     free(e);
     setenv("TERM", "screen-256color", 1);
     CHECK(str_is(tl_detect_multiplexer(), "screen"));
     e = tl_placement(tl_detect_multiplexer(), TL_WINDOW, &info);
     CHECK(str_is(e, "screen does not support terminal launches: screen has no supported native launch command. "
-                    "Supported window launch providers: Herdr, tmux, Zellij, Orca."));
+                    "Supported window launch providers: Herdr, tmux, Zellij, CMUX, Orca."));
     free(e);
     setenv("TMUX", "/tmp/tmux-1/default,1,0", 1);
     CHECK(str_is(tl_detect_multiplexer(), "tmux"));
@@ -132,8 +132,12 @@ static void test_detect_and_placement(void) {
     CHECK(str_is(tl_detect_multiplexer(), "herdr") && !tui_classify_multiplexer());
     clear_env();
     setenv("CMUX_SURFACE_ID", "s", 1);
+    CHECK(!tl_placement(tl_detect_multiplexer(), TL_WINDOW, &info) && str_is(info.display_name, "CMUX") &&
+          str_is(info.placement_label, "workspace") && info.posix_grammar);
+    setenv("WMUX", "1", 1);
+    unsetenv("CMUX_SURFACE_ID");
     e = tl_placement(tl_detect_multiplexer(), TL_PANE, &info);
-    CHECK(e && str_starts(e, "CMUX does not support terminal launches: "));
+    CHECK(e && str_starts(e, "wmux does not support terminal launches: ") && strstr(e, "CMUX"));
     free(e);
     CHECK(!tl_placement("zellij", TL_WINDOW, &info) && str_is(info.display_name, "Zellij") &&
           str_is(info.placement_label, "tab") && !info.posix_grammar);
@@ -358,6 +362,42 @@ static void test_herdr(void) {
 }
 #endif
 
+/* terminal-launch/cmux.ts: the ambient workspace and surface; the JSON envelope's `data` holds the ids */
+static void test_cmux(void) {
+    clear_env();
+    setenv("CMUX_WORKSPACE_ID", "ws1", 1);
+    setenv("CMUX_SURFACE_ID", "sf2", 1);
+    tl_result_t res;
+    char *err = NULL;
+    const char *cmd = "'env' '-u' 'XDG_DATA_HOME' 'OMC_CODING_AGENT_DIR=/a d' '/usr/bin/omc' '--fork' '/s/x;'";
+    SCRIPT({0, "{\"ok\":true,\"data\":{\"pane_ref\":\"p:7\"}}"});
+    CHECK(launch(TL_PANE, &res, &err) == TL_OK && str_is(res.id, "p:7"));
+    char *want = xasprintf("cmux | --json | new-split | right | --workspace | ws1 | --surface | sf2 | --command | cd '/w#1' && %s", cmd);
+    CHECK(str_is(call(0), want));
+    free(want);
+    tl_result_free(&res);
+
+    SCRIPT({0, "{\"workspace_id\":42}"});
+    CHECK(launch(TL_WINDOW, &res, &err) == TL_OK && str_is(res.id, "42"));
+    want = xasprintf("cmux | --json | workspace | create | --cwd | /w#1 | --command | %s", cmd);
+    CHECK(str_is(call(0), want));
+    free(want);
+    tl_result_free(&res);
+
+    SCRIPT({0, "{\"ok\":false,\"error\":\"no surface\"}"});
+    CHECK(launch(TL_PANE, &res, &err) == TL_ERR_LAUNCH && str_is(err, "CMUX new-split returned an unsuccessful response."));
+    free(err);
+    err = NULL;
+
+    setenv("CMUX_WORKSPACE_ID", "", 1);
+    unsetenv("CMUX_SURFACE_ID");
+    setenv("CMUX_REMOTE_TRANSPORT", "ssh", 1); /* detected, but no context to launch into */
+    SCRIPT({0, "{}"});
+    CHECK(launch(TL_WINDOW, &res, &err) == TL_ERR_LAUNCH &&
+          str_is(err, "CMUX launch requires a CMUX context or explicit target ID.") && !call(0));
+    free(err);
+}
+
 static void test_orca(void) {
     clear_env();
     setenv("ORCA_PANE_KEY", "tab1:leaf2", 1);
@@ -438,6 +478,7 @@ int main(void) {
     test_herdr();
 #endif
     test_orca();
+    test_cmux();
     test_fork_argv();
     tl_set_cli(NULL, NULL);
     fs_rm_rf(home);
