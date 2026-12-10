@@ -2232,6 +2232,17 @@ static tool_effect_t hook_tool_effect(void *ud, agent_t *ag, agent_tool_t *tool,
     return e;
 }
 
+/* getServerInstructions of the session's (possibly server-scoped) MCP view */
+static json_t *scoped_mcp_instructions(app_t *a) {
+    json_t *all = a->mcp ? mcp_instructions_map(a->mcp) : json_obj();
+    if (!a->agent || !a->agent->mcp_servers) return all;
+    json_t *out = json_obj(), *v;
+    const char *k;
+    json_obj_foreach(all, i, k, v) if (mcp_server_granted(a->agent->mcp_servers, k)) json_set(out, k, json_clone(v));
+    json_free(all);
+    return out;
+}
+
 static void install_agent(app_t *a) {
     agent_t *ag = agent_new();
     a->agent = ag;
@@ -2270,6 +2281,10 @@ static void install_agent(app_t *a) {
     bool restricted = a->opts.no_tools;
     ag->restrict_tools = restricted;
     if (!restricted || a->opts.tools) tools_register_builtin(ag, a->env, a->opts.tools);
+    /* agent `mcp:` / task.agentMcp (server-scope.ts): only the granted servers' tools, instructions and resources */
+    if (a->opts.mcp_servers) ag->mcp_servers = json_clone(a->opts.mcp_servers);
+    a->opts.mcp_servers = NULL; /* borrowed from the spawn: the agent owns its copy */
+    a->env->mcp_servers = ag->mcp_servers;
     if (a->mcp && a->opts.subagent) { /* subagents share the parent's connections, each with its own view */
         free(ag->mcp_scope);
         ag->mcp_scope = xstrdup(ag->session_id);
@@ -2368,7 +2383,7 @@ void app_rebuild_system_prompt(app_t *a) {
      * then the connected servers' instructions */
     strvec_t routed = {0};
     char *routes;
-    json_t *live_mi = a->mcp ? mcp_instructions_map(a->mcp) : json_obj();
+    json_t *live_mi = scoped_mcp_instructions(a);
     if (a->mcp_hold && a->mcp_committed) {
         /* the committed base keeps the MCP state it rendered */
         routes = a->mcp_routes_committed ? xstrdup(a->mcp_routes_committed) : NULL;
@@ -2414,7 +2429,8 @@ void app_rebuild_system_prompt(app_t *a) {
                            .irc_enabled = !a->opts.tools && !a->opts.no_tools && agent_find_tool(a->agent, "task") != NULL &&
                                           agents_irc_enabled(a->env->subagent_depth),
                            .generated_append = sb_cstr(&gen),
-                           .tui_transcript = a->opts.has_ui && !a->opts.subagent};
+                           .tui_transcript = a->opts.has_ui && !a->opts.subagent,
+                           .no_mcp_servers = a->agent->mcp_servers && !json_len(a->agent->mcp_servers)};
     json_t *blocks = build_system_prompt(&so);
     strvec_free(&roots);
     sb_free(&gen);
@@ -2466,7 +2482,7 @@ json_t *app_take_mcp_instructions_notice(app_t *a) {
         json_arr_foreach(json_get(d, "removed"), k, e) if (json_is_str(e)) json_del(known, json_sv(e));
     }
     pthread_mutex_unlock(&a->agent->mu);
-    json_t *live = a->mcp ? mcp_instructions_map(a->mcp) : json_obj();
+    json_t *live = scoped_mcp_instructions(a);
     json_t *announced = json_arr(), *removed = json_arr();
     const char *k;
     json_t *v;
@@ -5155,7 +5171,31 @@ app_t *app_subagent_new_at(app_t *parent, const char *agent_name, const char *mo
     strvec_free(&pats);
     o.model = chosen ? chosen : label;
     o.append_system_prompt = append_prompt ? append_prompt : json_get_str(def, "body");
-    o.mcp = parent->mcp;
+    /* task.agentMcp replaces the frontmatter `mcp:` declaration (agents without an entry keep theirs); a child never
+     * sees a server its spawner could not (intersectMCPServers). No server left: no MCP at all (enableMCP). */
+    const char *an = agent_name ? agent_name : "task";
+    json_t *mcp_overrides = settings_get("task.agentMcp");
+    json_t *declared = json_is_obj(mcp_overrides) && json_get(mcp_overrides, an) ? agent_mcp_parse(json_get(mcp_overrides, an))
+                       : json_get(def, "mcp")                                    ? json_clone(json_get(def, "mcp"))
+                                                                                  : NULL;
+    if (json_len(declared) && parent->mcp) { /* only the declared names are looked up */
+        json_t *x;
+        json_arr_foreach(declared, i, x) if (!mcp_has_server(parent->mcp, json_sv(x)))
+            LOGW("Agent mcp declaration names unknown MCP servers: agent=%s server=%s", an, json_sv(x));
+    }
+    const json_t *inherited = parent->agent->mcp_servers;
+    json_t *mcp_scope = declared;
+    if (inherited) {
+        mcp_scope = json_arr();
+        const json_t *from = declared ? declared : inherited, *x;
+        json_arr_foreach(from, i, x) {
+            if (mcp_server_granted(inherited, json_sv(x))) json_push_str(mcp_scope, json_sv(x));
+        }
+        json_free(declared);
+    }
+    o.no_mcp = mcp_scope && !json_len(mcp_scope); /* never connects servers of its own either */
+    o.mcp = o.no_mcp ? NULL : parent->mcp;
+    o.mcp_servers = mcp_scope;
     o.mcp_seed_scope = parent->agent->mcp_scope;
     o.lsp = parent->lsp;
     strvec_t tools = {0};
@@ -5188,6 +5228,7 @@ app_t *app_subagent_new_at(app_t *parent, const char *agent_name, const char *mo
     free(chosen);
     strvec_free(&tools);
     json_free(defs);
+    json_free(mcp_scope);
     if (!child) {
         json_free(allow);
         return NULL;

@@ -720,6 +720,9 @@ printf '{"mcpServers":{"mockmcp":{"command":"python3","args":["-I","%s"],"timeou
 check "mcp call timeout" 'failure: timeout\nretryable: no\nmessage: Request timeout after 1000ms\nnext: Raise this server'"'"'s `timeout` (ms) in its MCP config or set OMP_MCP_TIMEOUT_MS; the request outcome is unknown.' \
     "$B" --model mock/mock-1 --mode json -p 'call:mcp__mockmcp_echo_text:{"text":"__slow__"}'
 printf '{"mcpServers":{"mockmcp":{"command":"python3","args":["-I","%s"]}}}' "$ROOT/tests/e2e/mock_mcp.py" > "$T/agent/mcp.json"
+# agent `mcp:` frontmatter and task.agentMcp scope a subagent's MCP servers (omp 1541f0deef, f2a53d5794)
+check "agent mcp scope" $'override-none: main True | sub False False\noverride-list: main True | sub True True\noverride-other: main True | sub False True\nfrontmatter-none: main True | sub False False\nfrontmatter-override: main True | sub True True' \
+    python3 -I "$ROOT/tests/e2e/agent_mcp.py" "$B" "$T/amcp" "$T/agent/models.yml" "$ROOT/tests/e2e/mock_mcp.py" "$T/req.jsonl"
 # MCP results as omp's buildResult renders them: structured content as a fenced JSON block unless a text block
 # carries it (an SDK {result: [...]} wrapper matching item by item: omp 3e2ba2dd2c), "Error: " lead, [Resource: uri]
 check "mcp wrapped list" 'Tool said: a'  "$B" --model mock/mock-1 -p 'call:mcp__mockmcp_echo_text:{"text":"struct:list"}'

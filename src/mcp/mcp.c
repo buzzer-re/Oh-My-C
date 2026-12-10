@@ -2727,6 +2727,13 @@ void mcp_open_tool_scope(mcp_manager_t *m, const char *scope, const char *seed) 
     snap_free(&v);
 }
 
+bool mcp_server_granted(const json_t *allowed, const char *name) {
+    if (!allowed) return true;
+    const json_t *x;
+    json_arr_foreach(allowed, i, x) if (str_eq(json_sv(x), name)) return true;
+    return false;
+}
+
 int mcp_register_tools(mcp_manager_t *m, agent_t *a) {
     int count = 0;
     VEC(agent_tool_t *) out = {0};
@@ -2734,6 +2741,7 @@ int mcp_register_tools(mcp_manager_t *m, agent_t *a) {
     snapshot(m, &v);
     for (size_t i = 0; i < v.n; i++) {
         mcp_server_t *s = v.v[i];
+        if (!mcp_server_granted(a->mcp_servers, s->name)) continue; /* ServerScopedMCPManager.getTools */
         /* MCPTool for a connected server; DeferredMCPTool (the same bridge: the executor waits for the connection)
          * from the cached catalog while it is not */
         bool live = ready(s);
@@ -3032,7 +3040,7 @@ mcp_manager_t *mcp_default_manager(void) {
     return m;
 }
 
-char *mcp_resource_catalog(mcp_manager_t *m) {
+char *mcp_resource_catalog(mcp_manager_t *m, const json_t *allowed) {
     sb_t b = SB_INIT;
     if (m) {
         mcp_wait_startup(m, 0); /* pending connects settle first */
@@ -3040,7 +3048,7 @@ char *mcp_resource_catalog(mcp_manager_t *m) {
         snapshot(m, &v);
         for (size_t i = 0; i < v.n; i++) {
             mcp_server_t *s = v.v[i];
-            if (!ready(s)) continue;
+            if (!ready(s) || !mcp_server_granted(allowed, s->name)) continue;
             json_t *res = list_all(s, "resources/list", "resources", NULL), *x;
             json_arr_foreach(res, k, x) if (json_get_str(x, "uri")) sb_appendf(&b, "%s  %s (%s)", b.len ? "\n" : "", json_get_str(x, "uri"), s->name);
             json_free(res);
@@ -3056,11 +3064,11 @@ char *mcp_resource_catalog(mcp_manager_t *m) {
 }
 
 int mcp_read_resource(mcp_manager_t *m, const char *uri, char **text, char **server, char **err) {
-    return mcp_read_resource_ex(m, uri, text, server, NULL, NULL, NULL, NULL, err);
+    return mcp_read_resource_ex(m, uri, text, server, NULL, NULL, NULL, NULL, NULL, err);
 }
 
 int mcp_read_resource_ex(mcp_manager_t *m, const char *uri, char **text, char **server, unsigned char **bytes, size_t *nbytes,
-                         char **mime, tool_ctx_t *ectx, char **err) {
+                         char **mime, tool_ctx_t *ectx, const json_t *allowed, char **err) {
     if (bytes) *bytes = NULL;
     *text = NULL;
     *server = NULL;
@@ -3077,7 +3085,7 @@ int mcp_read_resource_ex(mcp_manager_t *m, const char *uri, char **text, char **
     snapshot(m, &v);
     for (size_t i = 0; i < v.n; i++) {
         mcp_server_t *s = v.v[i];
-        if (!ready(s)) continue;
+        if (!ready(s) || !mcp_server_granted(allowed, s->name)) continue;
         json_t *res = list_all(s, "resources/list", "resources", NULL), *x;
         json_arr_foreach(res, k, x) {
             const char *u = json_get_str(x, "uri");

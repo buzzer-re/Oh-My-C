@@ -252,6 +252,7 @@ struct agent {
     volatile sig_atomic_t in_batch;          /* a tool batch is running (execute_tools) */
     volatile sig_atomic_t silent_abort_next; /* abort the next model request as an internal transition */
     char *mcp_scope;                         /* this session's view of a shared MCP manager (NULL: the owner) */
+    json_t *mcp_servers; /* MCP servers this session sees (agent `mcp:` / task.agentMcp; owned array); NULL: every server */
     volatile sig_atomic_t mcp_tools_dirty;   /* an MCP call granted this session tools: re-register at the next boundary */
     volatile sig_atomic_t deliver_queued;    /* an empty Enter forced the queue into the continuation (see below) */
     volatile sig_atomic_t abort_user;        /* the abort carries USER_INTERRUPT_LABEL (agent_abort_user) */

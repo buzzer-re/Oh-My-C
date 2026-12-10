@@ -101,6 +101,7 @@ typedef struct {
     bool irc_enabled;                 /* `write agent://<id>` peer messaging available */
     const char *generated_append;     /* memory + auto-learn blocks composed ahead of the user append */
     bool tui_transcript;              /* top-level interactive TUI session: out:// replies and cfg:// writes reach the user */
+    bool no_mcp_servers;              /* the agent is limited to no MCP server (`mcp: none`): mcp:// goes unadvertised */
     const strvec_t *additional_roots; /* multi-root workspace: extra roots beyond cwd (<workspace-roots>, their context files) */
 } sysprompt_opts_t;
 
@@ -118,6 +119,7 @@ typedef struct {
     bool settings_approval; /* omp settingsApproval: `cfg://` writes can be approved (top-level TUI session) */
     bool subagent;         /* omp SchemeHost.subagent: `agent://all` broadcasts are refused, so they go unadvertised */
     bool messaging;        /* omp SchemeHost.agentMessaging: `write agent://<id>` peer messaging is available */
+    bool mcp_uri_access;   /* omp SchemeHost.mcpUriAccess: false for an agent limited to no MCP server */
 } sysprompt_url_host_t;
 
 /* "- " lines for the "# Internal URLs" section in omp registration order (owned) */

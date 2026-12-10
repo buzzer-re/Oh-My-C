@@ -928,7 +928,7 @@ strvec_t internal_url_docs(const sysprompt_url_host_t *h) {
     if (glab) push_url_doc(&out, "mr", NULL, NULL);
     free(glab);
     push_url_doc(&out, "git", NULL, NULL);
-    push_url_doc(&out, "mcp", NULL, NULL);
+    if (h->mcp_uri_access) push_url_doc(&out, "mcp", NULL, NULL);
     push_url_doc(&out, "omp", "omp://", "omc://");
     return out;
 }
@@ -1277,6 +1277,7 @@ json_t *build_system_prompt(const sysprompt_opts_t *o) {
         .settings_approval = o->tui_transcript,
         .subagent = o->subagent,
         .messaging = o->irc_enabled,
+        .mcp_uri_access = !o->no_mcp_servers,
     };
     strvec_t docs = internal_url_docs(&host);
     for (size_t i = 0; i < docs.n; i++) json_push_str(urls, docs.v[i]);

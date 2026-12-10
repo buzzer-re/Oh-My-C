@@ -750,6 +750,12 @@ tools are `exclusive` and mountable as bash tool commands.
   (markdown with frontmatter: tools, model, ...). `memory: false` runs the child with the memory backend and
   autolearn off (no memory instructions or `memory://` namespace, no `learn`/`manage_skill`); a `skills` list (names or
   globs, array or CSV) filters the child's skills to the ones it admits (`skills: []` passes none, absent passes all).
+  `mcp:` (or a `task.agentMcp` entry, which replaces it) names the MCP servers the child and its own subagents see:
+  absent, `*` or `true` every server, `none`, `false`, an empty or malformed value none; other servers' tools,
+  instructions and `mcp://` resources are hidden, and with none the `mcp://` listing goes too.
+  `task.agentCacheRetentionOverrides` sets one agent's `providers.cacheRetention` (not its children's).
+  `task.maxIdleAgents` (default 16) caps the finished subagents kept live: past it the longest idle release their
+  session (status `parked`) and a message revives them.
 - **task.steps** (off by default): items carry `steps` instead of `task` (schema and description switch). The steps
   go out in at most 4 prompts (`subagent-step.md`, earlier prompts taking the extra steps); the first is the
   assignment, each later one is sent once the child delivered the previous one with a clean final message, whose text

@@ -12,6 +12,35 @@
 
 /* ---------- agent definitions ---------- */
 
+json_t *agent_mcp_parse(const json_t *raw) {
+    if (!raw) return NULL;
+    char *kw = json_is_str(raw) ? str_trim(json_sv(raw)) : NULL;
+    char *low = kw ? str_lower(kw) : NULL;
+    bool all = (json_is_bool(raw) && raw->u.b) || str_eq(low, "true") || str_eq(kw, "*");
+    bool none = (json_is_bool(raw) && !raw->u.b) || str_eq(low, "false") || str_eq(kw, "none");
+    free(low);
+    free(kw);
+    if (all) return NULL;
+    json_t *out = json_arr(), *x;
+    if (none) return out;
+    if (json_is_arr(raw)) {
+        json_arr_foreach(raw, i, x) if (json_is_str(x)) {
+            char *t = str_trim(json_sv(x));
+            if (*t) json_push_str(out, t);
+            free(t);
+        }
+    } else if (json_is_str(raw)) {
+        strvec_t parts = str_split(json_sv(raw), ",");
+        for (size_t i = 0; i < parts.n; i++) {
+            char *t = str_trim(parts.v[i]);
+            if (*t) json_push_str(out, t);
+            free(t);
+        }
+        strvec_free(&parts);
+    }
+    return out;
+}
+
 /* bundled agents are templates (agents.ts buildAgentContent: prompt.render); user and project agent files are used
  * as written (discovery.ts) */
 static json_t *parse_agent_def(const char *text, const char *fallback_name, bool bundled) {
@@ -93,6 +122,9 @@ static json_t *parse_agent_def(const char *text, const char *fallback_name, bool
         json_set(d, "skills", allow);
     }
     if (json_get_str(fm, "thinking-level")) json_set_str(d, "thinking", json_get_str(fm, "thinking-level"));
+    /* mcp: the servers the agent's sessions see (absent: every server) */
+    json_t *mcp = agent_mcp_parse(json_get(fm, "mcp"));
+    if (mcp) json_set(d, "mcp", mcp);
     char *b = bundled ? tpl_render(body, NULL) : xstrdup(body);
     json_set_str(d, "body", b);
     free(b);

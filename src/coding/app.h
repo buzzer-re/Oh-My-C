@@ -38,6 +38,7 @@ typedef struct {
     bool subagent;
     bool no_memory; /* agent frontmatter `memory: false`: no memory recall or instructions, memory tools or autolearn */
     const char *mcp_seed_scope; /* the spawner's view of the shared MCP manager (borrowed; NULL: the owner) */
+    const json_t *mcp_servers;  /* servers the subagent may see (borrowed array; NULL: every server) */
     int subagent_depth;
     int max_turns;
     struct mcp_manager *mcp; /* borrowed shared MCP connections (subagents); NULL => discover */

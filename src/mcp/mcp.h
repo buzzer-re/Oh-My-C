@@ -96,6 +96,8 @@ void mcp_set_tool_cache(mcp_manager_t *m, bool on);
 
 /* Register bridged tools (mcp__<server>_<tool>) of connected servers on the agent, plus the cached (deferred)
  * tools of servers that are not connected. Returns count. */
+/* ServerScopedMCPManager: `allowed` (an array of server names; NULL: every server) grants `name` */
+bool mcp_server_granted(const json_t *allowed, const char *name);
 int mcp_register_tools(mcp_manager_t *m, agent_t *a);
 /* MCPManager.openToolScope: the view of the session `scope` names. One opened for the first time starts from `seed`'s
  * (NULL: the owner's), so a child sees what its spawner saw; reopening keeps what it was granted. A tool a server adds
@@ -181,11 +183,12 @@ mcp_manager_t *mcp_default_manager(void);
 int mcp_read_resource(mcp_manager_t *m, const char *uri, char **text, char **server, char **err);
 /* bare `mcp://` (omp 7b1236c60a): every connected server's resources and URI templates, one `  <uri> (<server>)` /
  * `  <template> (<server>, template)` line each, "  (none)" without any; waits for pending connects. Owned. */
-char *mcp_resource_catalog(mcp_manager_t *m);
+char *mcp_resource_catalog(mcp_manager_t *m, const json_t *allowed);
 /* mcp_read_resource with `bytes`: a lone binary part comes back decoded (*bytes owned, *mime owned, *text NULL); a read
- * made for the tool call `ectx` (NULL: none) may put the server's form elicitations to its user (mcp_elicit_hooks_t) */
+ * made for the tool call `ectx` (NULL: none) may put the server's form elicitations to its user (mcp_elicit_hooks_t).
+ * `allowed` (the catalog too): the caller's server scope (mcp_server_granted; NULL: every server) */
 int mcp_read_resource_ex(mcp_manager_t *m, const char *uri, char **text, char **server, unsigned char **bytes, size_t *nbytes,
-                         char **mime, tool_ctx_t *ectx, char **err);
+                         char **mime, tool_ctx_t *ectx, const json_t *allowed, char **err);
 
 /* prompt-args.ts mapPromptArguments over the tokens typed after a prompt command (owned object) */
 json_t *mcp_map_prompt_arguments(const json_t *declared, const strvec_t *tokens);
