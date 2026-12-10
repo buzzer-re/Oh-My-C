@@ -801,6 +801,8 @@ const char *settings_global_path(void) {
     return g_global_path;
 }
 
+const strvec_t *settings_overlay_paths(void) { return &g_overlay_paths; }
+
 const char *settings_project_dir(void) {
     ensure();
     return g_project_dir;

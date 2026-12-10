@@ -1325,6 +1325,9 @@ if python3 -c 'import pty' 2>/dev/null; then
     check "tui fs stall"  "fs stall ok"  python3 -I "$ROOT/tests/e2e/fs_stall_tui.py" "$B" "$T/fs_stall"
     # quit lines (omp shutdown / postmortem): a silent close, Resume this session with; SIGTERM's recovery hints
     check "tui quit"  "quit tui ok"  python3 -I "$ROOT/tests/e2e/quit_tui.py" "$B" "$T/quit_tui"
+    # /fork pane|window|tab (omp #handleForkTerminalCommand): a fake tmux records `split-window … -- env … omc … --fork
+    # <file>`, the session keeps running, the recorded command opens the fork; errors without a multiplexer
+    check "tui fork pane"  "fork pane ok"  python3 -I "$ROOT/tests/e2e/fork_pane_tui.py" "$B" "$T/fork_pane"
 fi
 # exit diagnostics (omp exit-diagnostics.ts, postmortem.ts): tool_execution_start markers, session_exit on a normal end,
 # SIGTERM (exit 143, recovery hints, pending tool calls, interrupted turn) and SIGINT
