@@ -403,6 +403,12 @@ static int gen_openai(const ai_model_t *m, const char *key, const char *prompt, 
         if (!gpt) json_set_str(gen, "response_format", "b64_json");
         if (size) json_set_str(gen, "size", size);
     }
+    /* provider-specific body params (e.g. `watermark: false` for SenseNova) ride the same `compat.extraBody` knob chat
+     * transports honor (omp d820e9f73b) */
+    const json_t *extra = model_compat_get(m, "extraBody");
+    const char *ek;
+    json_t *ev;
+    json_obj_foreach(extra, ei, ek, ev) json_set(gen, ek, json_clone(ev));
     size_t ninputs = json_len(inputs);
     if (xai && ninputs > XAI_MAX_EDIT_IMAGES) {
         *err = xasprintf("%s image edits accept up to %d reference images; got %zu", m->provider, XAI_MAX_EDIT_IMAGES, ninputs);
@@ -446,13 +452,22 @@ static int gen_openai(const ai_model_t *m, const char *key, const char *prompt, 
             snprintf(boundary, sizeof boundary, "----omcformdata%s", sf);
             free(sf);
             sb_t b = SB_INIT;
-#define FIELD(n_, v_) sb_appendf(&b, "--%s\r\nContent-Disposition: form-data; name=\"%s\"\r\n\r\n%s\r\n", boundary, n_, v_)
-            FIELD("model", wire_id(m));
-            FIELD("prompt", prompt);
-            FIELD("n", "1");
-            if (!gpt) FIELD("response_format", "b64_json");
-            if (size) FIELD("size", size);
-#undef FIELD
+            json_t *fields = json_obj();
+            json_set_str(fields, "model", wire_id(m));
+            json_set_str(fields, "prompt", prompt);
+            json_set_str(fields, "n", "1");
+            if (!gpt) json_set_str(fields, "response_format", "b64_json");
+            if (size) json_set_str(fields, "size", size);
+            /* multipart carries scalars only; nested values stay on the JSON routes */
+            json_obj_foreach(extra, ei, ek, ev) {
+                if (json_is_str(ev)) json_set_str(fields, ek, json_sv(ev));
+                else if (json_is_num(ev) || json_is_bool(ev)) json_set(fields, ek, json_str_own(json_dump_js(ev)));
+            }
+            json_t *fv;
+            const char *fk;
+            json_obj_foreach(fields, fi, fk, fv)
+                sb_appendf(&b, "--%s\r\nContent-Disposition: form-data; name=\"%s\"\r\n\r\n%s\r\n", boundary, fk, json_sv(fv));
+            json_free(fields);
             /* a repeated scalar `image` is rejected as duplicate_parameter: several inputs use `image[]` */
             const char *field = json_len(inputs) == 1 ? "image" : "image[]";
             json_arr_foreach(inputs, i, img) {
