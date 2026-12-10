@@ -917,6 +917,39 @@ static void write_all(int fd, const char *s) {
 static volatile sig_atomic_t g_winch;
 static void on_winch(int sig) { g_winch = 1; }
 
+/* playRecording's postmortem cleanup (omp 40e9611a4f, 2ffde46e90): a signal that ends playback still closes an open
+ * synchronized update, restores the terminal (attributes, cursor row, autowrap, cursor) and leaves raw mode */
+static char g_play_end[96];
+static volatile size_t g_play_end_n;
+static struct termios g_play_saved;
+static volatile sig_atomic_t g_play_raw;
+
+static void play_end_arm(int height) {
+    int n = snprintf(g_play_end, sizeof g_play_end, "\x1b[?2026l\x1b[0m\x1b[%d;1H\n\x1b[?7h\x1b[?25h", height);
+    g_play_end_n = n > 0 && (size_t)n < sizeof g_play_end ? (size_t)n : 0;
+}
+
+static void on_play_signal(int sig) {
+    size_t n = g_play_end_n, off = 0;
+    while (off < n) { /* EIO / EBADF from a gone terminal are ignored */
+        ssize_t k = write(STDOUT_FILENO, g_play_end + off, n - off);
+        if (k <= 0) break;
+        off += (size_t)k;
+    }
+    if (g_play_raw) tcsetattr(STDIN_FILENO, TCSANOW, &g_play_saved);
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+
+static const int PLAY_SIGNALS[] = {SIGTERM, SIGINT,
+#ifdef SIGHUP
+                                   SIGHUP,
+#endif
+#ifdef SIGQUIT
+                                   SIGQUIT,
+#endif
+};
+
 /* PlaybackControl.wait: let `ms` of unpaused time pass; false once the viewer quits */
 static bool control_wait(double ms, bool *paused, painter_t *p) {
     double remaining = ms;
@@ -927,6 +960,7 @@ static bool control_wait(double ms, bool *paused, painter_t *p) {
             sb_append(&p->out, "\x1b[0m\x1b[2J");
             painted_clear(p);
             painter_flush(p, STDOUT_FILENO);
+            play_end_arm(p->height);
         }
         if (!*paused && remaining <= 0) return true;
         struct pollfd pfd = {.fd = STDIN_FILENO, .events = POLLIN};
@@ -960,10 +994,16 @@ int record_play(const json_t *recording, double speed, int64_t idle_limit_ms) {
         t.c_cc[VMIN] = 0;
         t.c_cc[VTIME] = 0;
         tcsetattr(STDIN_FILENO, TCSANOW, &t);
+        g_play_saved = saved;
+        g_play_raw = 1;
     }
     struct sigaction sa = {0}, old;
     sa.sa_handler = on_winch;
     sigaction(SIGWINCH, &sa, &old);
+    play_end_arm(p.height);
+    struct sigaction fatal = {0}, fatal_old[ARRAY_LEN(PLAY_SIGNALS)];
+    fatal.sa_handler = on_play_signal;
+    for (size_t i = 0; i < ARRAY_LEN(PLAY_SIGNALS); i++) sigaction(PLAY_SIGNALS[i], &fatal, &fatal_old[i]);
     sb_t begin = SB_INIT;
     sb_append(&begin, "\x1b[?25l\x1b[?7l");
     for (int i = 0; i < p.height - 1; i++) sb_putc(&begin, '\n');
@@ -988,7 +1028,10 @@ int record_play(const json_t *recording, double speed, int64_t idle_limit_ms) {
     write_all(STDOUT_FILENO, end);
     free(end);
     sigaction(SIGWINCH, &old, NULL);
+    for (size_t i = 0; i < ARRAY_LEN(PLAY_SIGNALS); i++) sigaction(PLAY_SIGNALS[i], &fatal_old[i], NULL);
+    g_play_end_n = 0;
     if (raw) tcsetattr(STDIN_FILENO, TCSANOW, &saved);
+    g_play_raw = 0;
     painted_clear(&p);
     vec_free(&p.painted);
     strvec_free(&p.screen.history);
