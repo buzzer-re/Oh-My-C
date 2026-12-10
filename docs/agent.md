@@ -840,6 +840,8 @@ tools are `exclusive` and mountable as bash tool commands.
   capacity left). Before returning, the call reports `Spawned agent `<id>`...` / `Spawned N agents...`;
   afterwards its card frames carry omp's texts (`Running background task <id>...`, `Running agent
   <id>...`, `Background task <id> complete.` / `failed.`), forwarded to RPC as `tool_execution_update`.
+- **Print runs** (`-p`, `--mode json`; sdk.ts `printMode`) render the system prompt without the LaTeX/color line
+  (`interactiveChrome` off) and without the personality block; the TUI, RPC and ACP keep both.
 - **Subagent sessions** carry no personality block (sdk.ts passes `personality: "none"` for subagents),
   no `todo` tool (parent-owned bookkeeping); they always get the shared `lsp` tool, while `task.enableLsp` (off)
   only turns on LSP formatting/diagnostics after their edits and writes; the peer roster lists

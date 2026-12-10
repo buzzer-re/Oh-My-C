@@ -1200,7 +1200,35 @@ char *tool_args_validate(const json_t *schema, json_t **args, char **received) {
         free(m);
         sb_free(&ip);
     }
+    /* a missing or unknown root argument usually means the model used another name for it: list every parameter so one
+     * retry can fix them all (omp 65ff010d85) */
+    bool name_issue = false;
+    for (size_t i = 0; i < is.n && !name_issue; i++) name_issue = is.v[i].missing && json_len(is.v[i].path) == 1;
+    const json_t *props = json_get_obj(schema, "properties");
+    if (!name_issue && json_is_obj(norm) && json_is_bool(json_get(schema, "additionalProperties")) &&
+        !json_get_bool(schema, "additionalProperties", true)) {
+        const char *k;
+        json_t *x;
+        json_obj_foreach(norm, i, k, x) if (!json_get(props, k)) name_issue = true;
+    }
     issues_free(&is);
+    if (name_issue && json_len(props) > 0) {
+        /* formatToolParameters: required names marked; the rest optional only when no composed root keyword can
+         * require them */
+        static const char *const composing[] = {"allOf", "anyOf", "oneOf", "not", "if", "dependentRequired",
+                                                "dependentSchemas", "dependencies", "$ref"};
+        bool composed = false;
+        for (size_t i = 0; i < ARRAY_LEN(composing); i++) composed |= json_get(schema, composing[i]) != NULL;
+        sb_append(&b, "\n\nExpected parameters: ");
+        const char *k;
+        json_t *x;
+        json_obj_foreach(props, i, k, x) {
+            if (i) sb_append(&b, ", ");
+            sb_append(&b, k);
+            if (is_required(schema, k)) sb_append(&b, " (required)");
+            else if (!composed) sb_append(&b, " (optional)");
+        }
+    }
     if (received) {
         json_t *shown;
         if (changed) {

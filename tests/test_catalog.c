@@ -414,6 +414,15 @@ static void test_catalog_policy(void) {
     CHECK(compat_catalog_policy("openai", "openai-completions", "gpt-5.5", "supportsWebsockets") == NULL);
     CHECK(compat_catalog_policy("openai-codex", "openai-codex-responses", "gpt-5.5", "supportsWebsockets") == NULL);
     CHECK(catalog_find("factory-droid", "muse-spark-1.3") && catalog_find("factory-droid", "gemini-4-argon"));
+    /* Muse Ember 1.1 text loops: semantic loop guard on every host's 1.1 line, never 1.0 (omp f6866939e2) */
+    static const char *const ember[][3] = {{"opencode-go", "muse-ember-1.1-free", "semantic"}, {"meta", "muse-ember-1.1", "semantic"},
+                                           {"openrouter", "meta/muse-ember-1.1:free", "semantic"}, {"meta", "muse-ember-1.0", NULL},
+                                           {"opencode-go", "subq-savant-1.4-free", NULL}};
+    for (size_t i = 0; i < sizeof ember / sizeof *ember; i++) {
+        const ai_model_t *em = catalog_find(ember[i][0], ember[i][1]);
+        const char *lg = em ? json_sv(compat_catalog_policy(em->provider, em->api, em->id, "thinkingLoopGuard")) : "missing";
+        CHECK(ember[i][2] ? str_eq(lg, ember[i][2]) : lg == NULL);
+    }
 }
 
 /* thinking-capability.ts: cache key, validation, freshness and the overlay on a provisional ladder (omp 3f8862bf9e) */
@@ -582,6 +591,22 @@ static void test_thinking_capability(void) {
           !json_get_bool(lc, "supportsReasoningEffort", true) && !json_get_bool(lc, "zaiReasoningEffortDialect", true));
     json_free(l);
     json_free(c);
+    /* omp 43b1ab8bc3: GLM 4.7+ on a Z.ai / Zhipu host resolves zaiPreservedThinking, older GLM and other hosts do not */
+    {
+        static const char *const rows[][3] = {{"glm-5", "https://api.z.ai/api/paas/v4", "1"},
+                                              {"glm-4.7", "https://open.bigmodel.cn/api/paas/v4", "1"},
+                                              {"glm-4.6", "https://api.z.ai/api/paas/v4", "0"},
+                                              {"glm-5", "http://127.0.0.1:7/v1", "0"}};
+        for (size_t i = 0; i < ARRAY_LEN(rows); i++) {
+            char *rj = xasprintf("{\"id\":\"%s\",\"provider\":\"custom-glm\",\"api\":\"openai-completions\",\"reasoning\":true,"
+                                 "\"baseUrl\":\"%s\"}", rows[i][0], rows[i][1]);
+            json_t *r = json_parse_str(rj);
+            compat_finalize_custom(r, NULL);
+            CHECK(json_get_bool(json_get(r, "compat"), "zaiPreservedThinking", false) == (rows[i][2][0] == '1'));
+            json_free(r);
+            free(rj);
+        }
+    }
     /* a known ladder on an unverified dialect keeps its tiers and wire values, narrowed to the accepted tiers */
     json_t *known = json_parse_str("{\"id\":\"known-x\",\"provider\":\"probe\",\"api\":\"openai-completions\",\"reasoning\":true,"
                                    "\"thinking\":{\"mode\":\"effort\",\"efforts\":[\"low\",\"medium\",\"high\"]},"

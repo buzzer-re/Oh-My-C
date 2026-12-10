@@ -70,3 +70,43 @@ grep -q '"path": "/v1beta1/publishers/google/models/gemini-3.1-pro-preview:strea
 # no port fails the login before anything opens (omp 1d7fadbc2d)
 check "oauth callback port env" "PI_ANTHROPIC_OAUTH_CALLBACK_PORT must be a port number between 0 and 65535, got: 70000" \
     env HOME="$T" OMC_CODING_AGENT_DIR="$T/vxkey" PI_ANTHROPIC_OAUTH_CALLBACK_PORT=70000 BROWSER=true "$B" login anthropic
+# Google AI Ultra (google-interactions): stateless step history on interactions:createPerUserQuota with the plan's
+# bearer; a signed thought replays ahead of the call it signs; the plan's own refusal copy; Ultra web_search grounding
+# with google_search (omp 28d999a1b0, ac4d15ae2c). mock_google.py from run.sh is still up.
+mkdir -p "$T/ultra" && printf 'providers:\n  google-ai-ultra:\n    baseUrl: http://127.0.0.1:%s/v1beta\n' "$GPORT" > "$T/ultra/models.yml"
+printf '{"google-ai-ultra":{"type":"oauth","access":"ultra-tok","refresh":"r","expires":4102444800000}}' > "$T/ultra/auth.json"
+UL=(env HOME="$T" OMC_CODING_AGENT_DIR="$T/ultra")
+check "ultra chat" "plain ultra answer"  "${UL[@]}" "$B" --model google-ai-ultra/gemini-4-neon --no-session -p "hi"
+check "ultra tool turn" "Tool said: ultra-tool"  "${UL[@]}" "$B" --model google-ai-ultra/gemini-4-neon --no-session -p "bash:echo ultra-tool"
+python3 -I - "$T/google.jsonl" <<'PY' && echo "   ok  ultra step history" || { echo "   FAIL ultra step history"; fail=1; }
+import json, sys
+reqs = [r for r in map(json.loads, open(sys.argv[1])) if r["path"] == "/v1beta/interactions:createPerUserQuota"]
+r = reqs[-1]; b = r["body"]
+assert r["auth"] == "Bearer ultra-tok" and b["store"] is False and b["stream"] is True and b["model"] == "gemini-4-neon", r
+assert b["generation_config"].get("thinking_summaries") == "auto" and "max_output_tokens" not in b["generation_config"], b
+kinds = [s["type"] for s in b["input"]]
+i = kinds.index("thought")
+assert kinds[i:i + 3] == ["thought", "function_call", "function_result"], kinds
+call, res = b["input"][i + 1], b["input"][i + 2]
+assert b["input"][i]["signature"] == "c2ln" and "signature" not in call and call["arguments"] == {"command": "echo ultra-tool"}, b["input"]
+assert res["call_id"] == call["id"] == "call-u1" and res["name"] == "bash" and "ultra-tool" in res["result"], res
+PY
+n0=$(grep -c createPerUserQuota "$T/google.jsonl")
+check "ultra allowance copy" "You've reached your monthly Google AI Ultra allowance in third-party apps; it resets in 1h. Every Gemini model on the plan shares it" \
+    "${UL[@]}" "$B" --model google-ai-ultra/gemini-4-neon --no-session -p "quota:allowance"
+n1=$(grep -c createPerUserQuota "$T/google.jsonl")
+(( n1 - n0 == 1 )) && echo "   ok  ultra allowance not retried" || { echo "   FAIL ultra allowance retried: $((n1 - n0)) requests"; fail=1; }
+check "ultra scope copy" "Your Google AI Ultra plan is off for this Google account" \
+    "${UL[@]}" "$B" --model google-ai-ultra/gemini-4-neon --no-session -p "quota:scope"
+[[ -f "$T/ultra/google-ai-ultra-reconsent.json" ]] && echo "   ok  ultra scope re-consent" || { echo "   FAIL ultra scope re-consent"; fail=1; }
+out=$(cd "$T" && timeout 30 "${UL[@]}" NO_COLOR=1 "$B" search --model google-ai-ultra/gemini-3.5-flash-lite "ultra query" </dev/null 2>&1)
+req=$(tail -1 "$T/google.jsonl" | python3 -c "import json,sys; b=json.load(sys.stdin)['body']; print(b['tools'], 'temperature' in json.dumps(b), b['input'][0]['content'][0]['text'])")
+[[ "$out" == *"Ultra grounded answer"* && "$out" == *"ultra.example"* && "$req" == "[{'type': 'google_search'}] False ultra query" ]] \
+    && echo "   ok  ultra web search grounding" || { echo "   FAIL ultra web search: $out / $req"; fail=1; }
+# plan usage (usage/google-ai-ultra.ts): one getUsagePerUserQuota per plan model, failed answers dropped, a spent
+# allowance arrives without remainingPercentage
+out=$(timeout 30 "${UL[@]}" "$B" usage -p google-ai-ultra --json </dev/null 2>&1)
+lim=$(python3 -c 'import json,sys; r=json.loads(sys.argv[1])["reports"][0]
+print([(l["id"], l["label"], l["scope"]["modelId"], l["window"]["id"], l["amount"]["used"], l["status"]) for l in r["limits"]])' "$out" 2>&1)
+[[ "$lim" == "[('gemini-3.5-flash-lite:requests', 'Flash Lite (requests)', 'gemini-3.5-flash-lite', 'allowance', 100, 'exhausted'), ('gemini-4-neon:tokens', 'Neon', 'gemini-4-neon', 'allowance', 37.5, 'ok')]" ]] \
+    && echo "   ok  ultra usage" || { echo "   FAIL ultra usage: $lim"; fail=1; }

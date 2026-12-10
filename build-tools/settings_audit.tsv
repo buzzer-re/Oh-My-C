@@ -215,7 +215,6 @@ composer.predictionTimeoutMs	partial	the prediction deadline (predictctl.c); a t
 dev.perfSampling	inert	added in omp 19.4.10: no CPU sampler or /perf (out of scope)
 compaction.idleMethodOrder	inert	no idle compaction (the idle and cold-resume ladder it orders)
 compaction.spotlightTargetTokens	inert	added in omp 19.4.10: spotlight compaction needs the omp-hosted Spotlight service
-relocateForeignReasoning	inert	added in omp 19.4.9: stream a wires it
 compaction.strategy	omc-only	legacy omp key; omp migrates it into compaction.methodOrder at load and deletes it
 collapseChangelog	omc-only	legacy omp key; omp migrates it into startup.changelogMode at load and deletes it
 compaction.remoteEnabled	omc-only	legacy omp key; omp migrates it into compaction.methodOrder at load and deletes it

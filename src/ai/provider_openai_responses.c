@@ -337,15 +337,25 @@ static void convert_tool_result(json_t *out, const json_t *tr, const ai_model_t 
     }
     json_t *o = json_obj();
     json_set_str(o, "type", "function_call_output");
+    /* compat wrapToolResultJson (OpenRouter Gemini): `{"output":…}` / `{"error":…}` */
+    bool wrap = model_compat_bool(m, "wrapToolResultJson", false), is_err = json_get_bool(tr, "isError", false);
     json_set(o, "call_id", json_str_own(call));
     if (has_img && images_ok) {
         json_t *arr = json_arr();
         json_arr_foreach(content, j, b) {
             const char *t = json_get_str(b, "type");
             if (str_eq(t, "image")) json_push(arr, input_image(m, b));
-            else if (str_eq(t, "text")) json_push(arr, input_text(json_get_str(b, "text") ? json_get_str(b, "text") : ""));
+            else if (str_eq(t, "text")) {
+                const char *bt = json_get_str(b, "text") ? json_get_str(b, "text") : "";
+                char *w = wrap ? ai_wrap_tool_result_json(bt, is_err) : NULL;
+                json_push(arr, input_text(w ? w : bt));
+                free(w);
+            }
         }
         json_set(o, "output", arr);
+        free(text);
+    } else if (wrap) {
+        json_set(o, "output", json_str_own(ai_wrap_tool_result_json(text, is_err)));
         free(text);
     } else {
         json_set(o, "output", json_str_own(text));
@@ -416,7 +426,7 @@ static json_t *convert_input(const ai_model_t *m, const ai_context_t *ctx, int v
     bool preserve_ids = variant == V_AZURE;
     bool strict_pairing = variant == V_AZURE || model_compat_bool(m, "strictResponsesPairing", false);
     strvec_t known = {0};
-    json_t *msgs = ai_transform_messages(ctx->messages, m);
+    json_t *msgs = ai_transform_ctx(ctx, m);
     json_t *msg;
     /* turns before this index replay no encrypted reasoning: the server refused it once, and the turn that recovered
      * (it carries the floor marker) was requested without it; later turns' blobs were issued after the refusal */

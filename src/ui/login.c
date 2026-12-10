@@ -736,17 +736,40 @@ typedef struct {
     ui_t *u;
     char *msg;
     const char *level;
-    char *reopen; /* reopen the Models hub on this provider */
+    char *follow_ups; /* styled loginFollowUps rows (warning runs set apart by a blank row), or NULL */
+    char *reopen;     /* reopen the Models hub on this provider */
 } login_close_t;
 
 static void login_view_close_cb(void *ud) {
     login_close_t *c = ud;
     ui_close_selector(c->u); /* destroys the view (and frees the login) */
     if (c->msg) add_notice(c->u, c->level, c->msg);
+    if (c->follow_ups) add_styled_notice(c->u, c->follow_ups);
     if (c->reopen) ui_overlay_model_provider(c->u, c->reopen);
     free(c->reopen);
+    free(c->follow_ups);
     free(c->msg);
     free(c);
+}
+
+/* outcomeLinesView over loginFollowUps: a run of `warning` lines forms its own paragraph */
+static char *login_follow_up_rows(const char *provider) {
+    char *cmd = xasprintf("/login %s", provider);
+    json_t *fu = auth_login_follow_ups(provider, cmd), *f;
+    free(cmd);
+    sb_t b = SB_INIT;
+    bool prev_warn = false; /* the success line before them is not a warning */
+    json_arr_foreach(fu, i, f) {
+        bool warn = str_eq(json_get_str(f, "tone"), "warning");
+        if (i > 0) sb_putc(&b, '\n');
+        if (warn != prev_warn) sb_putc(&b, '\n');
+        char *t = S(warn ? TUI_TC_WARNING : TUI_TC_DIM, json_get_str(f, "text"));
+        sb_append(&b, t);
+        free(t);
+        prev_warn = warn;
+    }
+    json_free(fu);
+    return b.len ? sb_detach(&b) : (sb_free(&b), NULL);
 }
 
 static void login_view_done(void *ud, int outcome, const char *name, const char *err) {
@@ -756,7 +779,9 @@ static void login_view_done(void *ud, int outcome, const char *name, const char 
     const char *level = "info";
     if (outcome == UI_LOGIN_SUCCESS) {
         char *path = omc_agent_path("auth.json");
-        msg = xasprintf("Logged in to %s. Credentials saved to %s", name, path);
+        const char *provider = v->login ? v->login->provider : NULL;
+        const char *cn = catalog_provider_auth_text(provider, "connectedName"); /* connectedProviderName */
+        msg = xasprintf("Logged in to %s. Credentials saved to %s", cn ? cn : name, path);
         free(path);
     } else if (outcome == UI_LOGIN_ERROR) {
         msg = xasprintf("Login failed: %s", err ? err : "unknown error");
@@ -769,6 +794,7 @@ static void login_view_done(void *ud, int outcome, const char *name, const char 
     c->u = u;
     c->msg = msg;
     c->level = level;
+    if (outcome == UI_LOGIN_SUCCESS && v->login) c->follow_ups = login_follow_up_rows(v->login->provider);
     if (outcome == UI_LOGIN_SUCCESS && v->reopen_hub) c->reopen = xstrdup(v->reopen_hub);
     tui_post(u->tui, login_view_close_cb, c);
 }

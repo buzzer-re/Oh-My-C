@@ -2,8 +2,10 @@
  * RFC 8628 device flows (pending / slow_down / expiry / denial, headers hook, OIDC-discovered token endpoint,
  * userinfo, JWT claims, after-exchange hooks), the custom hooks (GitHub Copilot incl. enterprise domains,
  * Cursor, Codex device, Kilo, Alibaba Token Plan, Cloudflare), api-key validation (accepted, rejected, optional,
- * trustForbidden, headers hook) and refresh of stored OAuth credentials. Runs from the repository root. */
+ * trustForbidden, headers hook), refresh of stored OAuth credentials (incl. Google AI Ultra's DPoP-bound refresh and
+ * its revoking sign-out) and the DPoP proof itself. Runs from the repository root. */
 #include "ai/ai.h"
+#include "ai/dpop.h"
 #include "config/auth.h"
 #include "config/settings.h"
 #include "core/fs.h"
@@ -12,6 +14,13 @@
 #include <signal.h>
 #include <sys/wait.h>
 #include <unistd.h>
+
+#ifndef _WIN32
+#include <openssl/core_names.h>
+#include <openssl/ecdsa.h>
+#include <openssl/evp.h>
+#include <openssl/param_build.h>
+#endif
 
 static int failures;
 
@@ -149,6 +158,95 @@ static int count_req(const json_t *log, const char *prefix) {
     return n;
 }
 
+static json_t *b64url_json(const char *s, size_t n) {
+    size_t len;
+    unsigned char *d = base64_decode(s, n, &len);
+    json_t *j = d ? json_parse((const char *)d, len, NULL) : NULL;
+    free(d);
+    return j;
+}
+
+#ifndef _WIN32
+/* the proof's ES256 signature verifies under the public key its header carries */
+static bool es256_verifies(const char *jwt) {
+    const char *a = strchr(jwt, '.'), *b = a ? strchr(a + 1, '.') : NULL;
+    if (!b) return false;
+    json_t *hdr = b64url_json(jwt, (size_t)(a - jwt));
+    const json_t *jwk = json_get_obj(hdr, "jwk");
+    size_t xl = 0, yl = 0, sl = 0;
+    const char *xs = json_get_str(jwk, "x"), *ys = json_get_str(jwk, "y");
+    unsigned char *x = xs ? base64_decode(xs, strlen(xs), &xl) : NULL, *y = ys ? base64_decode(ys, strlen(ys), &yl) : NULL;
+    unsigned char *sig = base64_decode(b + 1, strlen(b + 1), &sl);
+    bool ok = false;
+    if (x && y && xl == 32 && yl == 32 && sl == 64) {
+        unsigned char pub[65] = {0x04};
+        memcpy(pub + 1, x, 32);
+        memcpy(pub + 33, y, 32);
+        OSSL_PARAM_BLD *bld = OSSL_PARAM_BLD_new();
+        OSSL_PARAM_BLD_push_utf8_string(bld, OSSL_PKEY_PARAM_GROUP_NAME, "prime256v1", 0);
+        OSSL_PARAM_BLD_push_octet_string(bld, OSSL_PKEY_PARAM_PUB_KEY, pub, sizeof pub);
+        OSSL_PARAM *params = OSSL_PARAM_BLD_to_param(bld);
+        EVP_PKEY_CTX *pc = EVP_PKEY_CTX_new_from_name(NULL, "EC", NULL);
+        EVP_PKEY *pkey = NULL;
+        if (pc && EVP_PKEY_fromdata_init(pc) == 1) EVP_PKEY_fromdata(pc, &pkey, EVP_PKEY_PUBLIC_KEY, params);
+        ECDSA_SIG *es = ECDSA_SIG_new();
+        ECDSA_SIG_set0(es, BN_bin2bn(sig, 32, NULL), BN_bin2bn(sig + 32, 32, NULL));
+        unsigned char *der = NULL;
+        int dl = i2d_ECDSA_SIG(es, &der);
+        EVP_MD_CTX *md = EVP_MD_CTX_new();
+        ok = pkey && dl > 0 && EVP_DigestVerifyInit(md, NULL, EVP_sha256(), NULL, pkey) == 1 &&
+             EVP_DigestVerify(md, der, (size_t)dl, (const unsigned char *)jwt, (size_t)(b - jwt)) == 1;
+        EVP_MD_CTX_free(md);
+        OPENSSL_free(der);
+        ECDSA_SIG_free(es);
+        EVP_PKEY_free(pkey);
+        EVP_PKEY_CTX_free(pc);
+        OSSL_PARAM_free(params);
+        OSSL_PARAM_BLD_free(bld);
+    }
+    free(x);
+    free(y);
+    free(sig);
+    json_free(hdr);
+    return ok;
+}
+#endif
+
+/* DPoP proofs (RFC 9449): the dpop+jwt header carries the public JWK only; the payload names the request */
+static void test_dpop_proof(void) {
+    json_t *key = dpop_generate_key();
+    CHECK(dpop_valid_key(key) && str_eq(json_get_str(key, "crv"), "P-256") && json_get_str(key, "d"), "dpop key");
+    char *proof = dpop_sign_proof(key, "POST", "https://oauth2.googleapis.com/token", "jti-1", "n-1", 1700000000);
+    const char *a = proof ? strchr(proof, '.') : NULL, *b = a ? strchr(a + 1, '.') : NULL;
+    CHECK(b != NULL, "dpop proof shape: %s", proof ? proof : "(null)");
+    if (b) {
+        json_t *hdr = b64url_json(proof, (size_t)(a - proof)), *pl = b64url_json(a + 1, (size_t)(b - a - 1));
+        const json_t *jwk = json_get_obj(hdr, "jwk");
+        CHECK(str_eq(json_get_str(hdr, "typ"), "dpop+jwt") && str_eq(json_get_str(hdr, "alg"), "ES256") &&
+                  str_eq(json_get_str(jwk, "x"), json_get_str(key, "x")) && !json_get(jwk, "d"),
+              "dpop header");
+        CHECK(str_eq(json_get_str(pl, "jti"), "jti-1") && str_eq(json_get_str(pl, "htm"), "POST") &&
+                  str_eq(json_get_str(pl, "htu"), "https://oauth2.googleapis.com/token") && json_get_int(pl, "iat", 0) == 1700000000 &&
+                  str_eq(json_get_str(pl, "nonce"), "n-1"),
+              "dpop payload");
+#ifndef _WIN32
+        CHECK(es256_verifies(proof), "dpop signature verifies");
+        char *forged = xstrdup(proof);
+        forged[a - proof + 2] = forged[a - proof + 2] == 'A' ? 'B' : 'A';
+        CHECK(!es256_verifies(forged), "a changed payload fails");
+        free(forged);
+#endif
+        json_free(hdr);
+        json_free(pl);
+    }
+    free(proof);
+    json_t *pub = json_clone(key);
+    json_del(pub, "d");
+    CHECK(!dpop_valid_key(pub), "a public JWK is no signing key");
+    json_free(pub);
+    json_free(key);
+}
+
 int main(void) {
     char tmpl[] = "/tmp/omc-auth-test.XXXXXX";
     char *dir = mkdtemp(tmpl);
@@ -208,7 +306,8 @@ int main(void) {
                            "https://api.factory.ai=@B/factory,https://api.z.ai=@B/zaiapi,https://api.code.umans.ai=@B/umans,"
                            "https://api.commandcode.ai=@B/cmdcode,https://api.inference.wandb.ai=@B/coreweave,"
                            "https://token-plan.ap-southeast-1.maas.aliyuncs.com=@B/tp,https://console.mistral.ai=@B/mistral,"
-                           "https://eu.api.otari.ai=@B/otarieu,https://api.otari.ai=@B/otari,https://platform.claude.com=@B/antplat",
+                           "https://eu.api.otari.ai=@B/otarieu,https://api.otari.ai=@B/otari,https://platform.claude.com=@B/antplat,"
+                           "https://oauth2.googleapis.com=@B/gtok",
                            "@B", base);
     setenv("OMC_AUTH_URL_REWRITE", rw, 1);
     auth_init();
@@ -776,6 +875,70 @@ int main(void) {
         free(err);
         s_free(&sf);
     }
+
+    /* ---- Google AI Ultra: the DPoP-bound refresh (server nonce retry) and the revoking sign-out ---- */
+    {
+        json_t *row = json_obj();
+        json_set_str(row, "type", "oauth");
+        json_set_str(row, "access", "gu-a1");
+        json_set_str(row, "refresh", "gu-r1");
+        json_set_int(row, "expires", 1000);
+        json_set(row, "dpopKey", dpop_generate_key());
+        peer_write("google-ai-ultra", row);
+        json_free(row);
+        auth_reload();
+        char *k = auth_get_api_key("google-ai-ultra");
+        CHECK(str_eq(k, "gu-a2"), "ultra refresh: %s", k ? k : "(none)");
+        free(k);
+        json_t *c = stored("google-ai-ultra");
+        CHECK(str_eq(json_get_str(c, "dpopNonce"), "gn-1") && str_eq(json_get_str(c, "refresh"), "gu-r1") &&
+                  dpop_valid_key(json_get(c, "dpopKey")) && json_get_int(c, "expires", 0) > now_ms() + 3000000,
+              "ultra refresh stores the nonce and keeps the key");
+        json_free(c);
+        json_t *log = mock_log(port);
+        CHECK(count_req(log, "/gtok/token") == 2, "ultra refresh retried once with the server nonce");
+        json_free(log);
+        CHECK(auth_logout("google-ai-ultra") == 0, "ultra sign-out");
+        log = mock_log(port);
+        const json_t *rv = last_req(log, "/gtok/revoke");
+        CHECK(rv && str_eq(json_get_str(json_get_obj(rv, "form"), "token"), "gu-r1"), "ultra sign-out revokes the grant");
+        json_free(log);
+        c = stored("google-ai-ultra");
+        CHECK(c == NULL, "ultra sign-out removes the credential");
+        json_free(c);
+    }
+    /* ---- loginFollowUps: a grant without the plan scope leaves the plan off, else the terms notice; then manage-url ---- */
+    {
+        json_t *row = json_obj();
+        json_set_str(row, "type", "oauth");
+        json_set_str(row, "access", "gu-a1");
+        json_set_str(row, "refresh", "gu-r1");
+        json_set_int(row, "expires", now_ms() + 3600000);
+        json_set_str(row, "scope", "openid email");
+        peer_write("google-ai-ultra", row);
+        auth_reload();
+        json_t *fu = auth_login_follow_ups("google-ai-ultra", "/login google-ai-ultra");
+        CHECK(json_len(fu) == 2 && str_eq(json_get_str(json_at(fu, 0), "tone"), "warning") &&
+                  str_eq(json_get_str(json_at(fu, 0), "text"),
+                         "Google AI Ultra plan is off: the sign-in did not grant it. Run /login google-ai-ultra to turn it on.") &&
+                  str_eq(json_get_str(json_at(fu, 1), "tone"), "dim") &&
+                  str_eq(json_get_str(json_at(fu, 1), "text"), "Manage omc's access: https://myaccount.google.com/connections"),
+              "ultra follow-ups without the plan scope");
+        json_free(fu);
+        json_set_str(row, "scope", "openid https://www.googleapis.com/auth/generative-language.peruserquota email");
+        peer_write("google-ai-ultra", row);
+        auth_reload();
+        fu = auth_login_follow_ups("google-ai-ultra", "/login google-ai-ultra");
+        CHECK(json_len(fu) == 2 && str_starts(json_get_str(json_at(fu, 0), "text"), "Google AI Ultra requests follow the Gemini API Unpaid Services Terms"),
+              "ultra follow-ups with the plan scope show the terms notice");
+        json_free(fu);
+        fu = auth_login_follow_ups("anthropic", "/login anthropic");
+        CHECK(json_len(fu) == 0, "no follow-ups without notice rules");
+        json_free(fu);
+        json_free(row);
+        auth_logout("google-ai-ultra");
+    }
+    test_dpop_proof();
 
     if (mock > 0) {
         kill(mock, SIGTERM);

@@ -210,6 +210,8 @@ static void reread_context_for_switch(app_t *a, const ai_model_t *prev) {
 
 void app_model_state_changed(app_t *a, const ai_model_t *prev_model, const char *prev_thinking) {
     reread_context_for_switch(a, prev_model);
+    /* the TUI's model_changed (showActiveModelNotice); RPC and ACP read the structured event below */
+    if (prev_model != a->model && a->notice) a->notice(a->notice_ud, "model_changed", "");
     if (!a->session_event) return;
     if (prev_model != a->model) {
         json_t *e = json_obj();
@@ -656,6 +658,8 @@ static void fill_request_opts(app_t *a, ai_stream_opts_t *o) {
     o->text_verbosity = settings_str("textVerbosity", "low");
     o->hide_thinking_summary = settings_bool("omitThinking", false);
     o->thinking_progress_updates = settings_bool("thinkingProgressUpdates", false);
+    /* settings-stream-fn.ts: relocateForeignReasoning rides every request as relocateDemotedReasoning */
+    o->relocate_demoted_reasoning = settings_bool("relocateForeignReasoning", false);
     o->anthropic_cache_keepalive = settings_bool("providers.anthropic.cacheKeepalive", false);
     o->loop_guard_enabled = settings_bool("model.loopGuard.enabled", true) ? 1 : -1;
     o->loop_guard_check_text = settings_bool("model.loopGuard.checkAssistantContent", true) ? 1 : -1;
@@ -1151,8 +1155,8 @@ static json_t *hook_transform_inner(void *ud, agent_t *ag, const json_t *message
     return r;
 }
 
-/* isContextOverflow's text arm: a 429/402 status (field, raw-status id, or the text's own "429") vetoes it, since
- * "tokens" wording on a rate-limit status is a throughput cap (Bedrock: "429 Too many tokens, please wait…") */
+/* isContextOverflow's text arm (isOverflowText): the status comes from the field, a raw-status id, or the text's own
+ * code, as in classifyText */
 static bool is_overflow(const json_t *assistant) {
     const char *err = json_get_str(assistant, "errorMessage");
     if (!err) return false;
@@ -1160,10 +1164,7 @@ static bool is_overflow(const json_t *assistant) {
     int64_t id = json_get_int(assistant, "errorId", 0);
     if (!st && id && !(id & AIE_CLASS)) st = (int)id;
     if (!st) st = aie_status_from_text(err);
-    if (st == 429 || st == 402) return false;
-    return (str_istr(err, "prompt is too long") || str_istr(err, "context length") || str_istr(err, "maximum context") ||
-                   str_istr(err, "context_length_exceeded") || str_istr(err, "too many tokens") ||
-                   str_istr(err, "exceeds the context window") || str_istr(err, "input is too long"));
+    return aie_overflow_text(err, st);
 }
 
 /* AIError.retriable over an error text (RPC prompt_result error.retryable) */
@@ -2419,6 +2420,7 @@ void app_rebuild_system_prompt(app_t *a) {
                            .model_key = a->model ? label : NULL,
                            .append_prompt = a->sys_append,
                            .subagent = a->opts.subagent,
+                           .print_mode = a->opts.print_mode,
                            .no_memory = a->opts.no_memory,
                            .tool_labels = labels,
                            .mounted_commands = mounted,

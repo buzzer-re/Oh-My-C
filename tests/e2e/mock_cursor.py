@@ -306,6 +306,7 @@ class Handler(BaseHTTPRequestHandler):
              "clientType": self.headers.get("x-cursor-client-type"),
              "streaming": self.headers.get("x-cursor-streaming"),
              "originalRequestId": self.headers.get("x-original-request-id"),
+             "allowedTools": self.headers.get("x-cursor-agent-allowed-tools"),
              "contentType": self.headers.get("content-type")})
         try:
             self.script(user_text.rsplit("\n", 1)[-1], state, recv, rid)
@@ -326,7 +327,9 @@ class Handler(BaseHTTPRequestHandler):
             rc = parse(get(parse(get(ctx, 1)), 1))
             tools = [get(parse(t), 1, b"").decode() for t in rc.get(7, [])]
             rules = len(rc.get(2, []))
-            log({"requestContext": {"tools": tools, "rules": rules}})
+            last = get(parse(rc[2][-1]), 2, b"").decode() if rc.get(2) else ""
+            log({"requestContext": {"tools": tools, "rules": rules,
+                                    "dynamicRule": last.startswith("Tools in the `pi-agent` dynamic namespace")}})
             out(kv(5, 3, msg((1, b"\x01\x02blob"), (2, b"blob-data"))))  # setBlobArgs
             recv(3)
             out(kv(6, 2, msg((1, b"\x01\x02blob"))))  # getBlobArgs

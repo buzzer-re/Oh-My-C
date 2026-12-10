@@ -838,6 +838,23 @@ const char *catalog_provider_login_warning(const char *provider) {
     return NULL;
 }
 
+/* compat/auth.ts providerConnectedName / providerActiveNotice / providerLoginNotice / providerManageUrl /
+ * providerRequiredScope: one string field of the provider's auth rule (`connected-name`, `active-notice`, ...). Borrowed */
+const char *catalog_provider_auth_text(const char *provider, const char *field) {
+    const char *v = json_get_str(provider ? auth_descriptor(provider) : NULL, field);
+    return v && *v ? v : NULL;
+}
+
+/* providerAccessOff: a login whose grant (`scope`, space-separated; NULL = unknown) lacks the `required-scope` */
+bool catalog_provider_access_off(const char *provider, const char *scope) {
+    const char *req = catalog_provider_auth_text(provider, "requiredScope");
+    if (!req || !scope) return false;
+    size_t n = strlen(req);
+    for (const char *p = strstr(scope, req); p; p = strstr(p + 1, req))
+        if ((p == scope || p[-1] == ' ') && (p[n] == 0 || p[n] == ' ')) return false;
+    return true;
+}
+
 char *catalog_provider_disabled_error(const char *provider) {
     const char *r = catalog_provider_pause_reason(provider);
     return r ? xasprintf("%s is turned off: %s", provider, r) : NULL;

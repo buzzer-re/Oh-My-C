@@ -798,7 +798,7 @@ json_t *oaic_convert_messages(const ai_model_t *m, const ai_context_t *ctx, cons
     }
     json_free(sys);
 
-    json_t *msgs = ai_transform_messages(ctx->messages, m);
+    json_t *msgs = ai_transform_ctx(ctx, m);
     const char *last_role = NULL;
     size_t n = json_len(msgs);
     for (size_t i = 0; i < n; i++) {
@@ -888,7 +888,11 @@ json_t *oaic_convert_messages(const ai_model_t *m, const ai_context_t *ctx, cons
                 }
                 json_t *o = json_obj();
                 json_set_str(o, "role", "tool");
-                json_set_str(o, "content", body);
+                /* compat wrapToolResultJson (OpenRouter Gemini): `{"output":…}` / `{"error":…}`, which its tool output
+                 * parser reads whole instead of scraping fragments */
+                if (json_truthy(oai_cget(m, over, "wrapToolResultJson")))
+                    json_set(o, "content", json_str_own(ai_wrap_tool_result_json(body, json_get_bool(tm, "isError", false))));
+                else json_set_str(o, "content", body);
                 json_set(o, "tool_call_id", json_str_own(id));
                 if (tool_name && json_get_str(tm, "toolName")) json_set_str(o, "name", json_get_str(tm, "toolName"));
                 json_push(out, o);
@@ -1114,6 +1118,10 @@ static void apply_reasoning_cc(json_t *p, const ai_model_t *m, const oai_policy_
                 return;
             }
             if (keep) json_set_str(t, "keep", keep);
+            /* Z.ai keeps earlier assistant reasoning in context (GLM 4.7+, omp 43b1ab8bc3) */
+            if (str_eq(oai_cstr(m, pol->over, "thinkingFormat", NULL), "zai") &&
+                oai_cbool(m, pol->over, "zaiPreservedThinking", false))
+                json_set_bool(t, "clear_thinking", false);
             json_set(p, "thinking", t);
             if (oai_cbool(m, pol->over, "supportsReasoningEffort", true) && wire) json_set_str(p, "reasoning_effort", wire);
         } else if (str_eq(mode, "qwen-enable-thinking-false")) {

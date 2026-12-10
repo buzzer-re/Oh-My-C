@@ -1626,7 +1626,7 @@ static void prompt_result_settled(rpc_t *r, json_t *res, bool settled) {
 
 static void notice_rpc(void *ud, const char *level, const char *text) {
     rpc_t *r = ud;
-    if (!strcmp(level, "retry-recovered")) return;
+    if (!strcmp(level, "retry-recovered") || !strcmp(level, "model_changed")) return; /* session_event_rpc sends it */
     if (!strcmp(level, "todo-reminder")) { /* {type:"todo_reminder", todos, attempt, maxAttempts} */
         json_t *j = json_parse(text, strlen(text), NULL);
         if (!json_is_obj(j)) {

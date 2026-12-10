@@ -1521,7 +1521,8 @@ static void test_anthropic_omit_demoted(void) {
     o.api_key = "sk-ant-api03-test";
     json_t *req = anthropic_build_request(&m, &ctx, &o, false);
     char *wire = json_dump(json_get(req, "messages"), 0);
-    CHECK(strstr(wire, "foreign thoughts") != NULL);
+    /* a classifierCotExtraction target (Claude) drops other models' demoted reasoning by default (omp 0567ec30dd) */
+    CHECK(strstr(wire, "foreign thoughts") == NULL);
     free(wire);
     json_free(req);
     o.omit_demoted_reasoning = true;
@@ -1554,8 +1555,9 @@ static void test_anthropic_empty_request(void) {
     json_free(raw);
 }
 
-/* omp d395e4b185 / 4847dee432: another model's leading `<think>` text reaches a Claude target as demoted reasoning, and
- * Claude's unsigned reasoning from a non-Anthropic wire is dropped (narration stays as text) */
+/* omp d395e4b185 / 4847dee432 / 0567ec30dd: another model's leading `<think>` text reaches a Claude target as demoted
+ * reasoning, which its classifier refuses, so it is dropped; Claude's unsigned reasoning from a non-Anthropic wire is
+ * dropped too (narration stays as text) */
 static void test_claude_foreign_reasoning(void) {
     ai_model_t claude = {.id = "claude-sonnet-4-6", .provider = "anthropic", .api = "anthropic-messages", .input_image = true};
     json_t *msgs = json_parse_str(
@@ -1571,10 +1573,8 @@ static void test_claude_foreign_reasoning(void) {
         "\"content\":[{\"type\":\"text\",\"text\":\"Quote: <think>x</think> stays\"}]}]");
     json_t *out = ai_transform_messages(msgs, &claude);
     json_t *a1 = json_get(json_at(out, 1), "content");
-    CHECK(json_len(a1) == 2);
-    CHECK_STR(json_get_str(json_at(a1, 0), "text"), "plan it");
-    CHECK(json_get_bool(json_at(a1, 0), AI_DEMOTED_THINKING_KEY, false));
-    CHECK_STR(json_get_str(json_at(a1, 1), "text"), "The answer.");
+    CHECK(json_len(a1) == 1);
+    CHECK_STR(json_get_str(json_at(a1, 0), "text"), "The answer.");
     json_t *a2 = json_get(json_at(out, 3), "content");
     CHECK(json_len(a2) == 2);
     CHECK_STR(json_get_str(json_at(a2, 0), "text"), "Told you");
@@ -1589,6 +1589,71 @@ static void test_claude_foreign_reasoning(void) {
     CHECK(json_len(a2) == 3 && json_get_bool(json_at(a2, 0), AI_DEMOTED_THINKING_KEY, false));
     json_free(out);
     json_free(msgs);
+}
+
+/* omp 81804260b2 / 0567ec30dd: relocateForeignReasoning moves the structured items of foreign reasoning into the turn's
+ * first non-error tool result as a bounded `Session context:` block; the refusal retry (omit) leaves it out */
+static void test_claude_relocate(void) {
+    ai_model_t claude = {.id = "claude-opus-5-5", .provider = "anthropic", .api = "anthropic-messages", .input_image = true};
+    json_t *th = json_str("**Reconciling ABI**\nWHOA! Let's inspect `hook/include/ovnfs_shm_abi.h` carefully!\n"
+                          "- `ImageKind::Svg` boxed: 240 B -> 24 B in `crates/svg/src/options.rs:306`\n"
+                          "- Let's check `crates/ui/src/paint/svg/mod.rs` next!\n- Wait \xe2\x80\x94 should we drop `usvg`?\n"
+                          "```c\ntypedef struct { uint32_t magic; } OvnfsCtrlHdr;\n```");
+    char *ths = json_dump(th, 0);
+    char *src = xasprintf(
+        "[{\"role\":\"user\",\"content\":\"continue\"},"
+        "{\"role\":\"assistant\",\"provider\":\"google\",\"api\":\"google-generative-ai\",\"model\":\"gemini-3-pro-preview\","
+        "\"stopReason\":\"toolUse\",\"content\":[{\"type\":\"thinking\",\"thinking\":%s,\"thinkingSignature\":\"google-sig\"},"
+        "{\"type\":\"toolCall\",\"id\":\"call_err\",\"name\":\"read\",\"arguments\":{}},"
+        "{\"type\":\"toolCall\",\"id\":\"call_ok\",\"name\":\"read\",\"arguments\":{}}]},"
+        "{\"role\":\"toolResult\",\"toolCallId\":\"call_err\",\"toolName\":\"read\",\"content\":[{\"type\":\"text\",\"text\":\"ENOENT\"}],"
+        "\"isError\":true},"
+        "{\"role\":\"toolResult\",\"toolCallId\":\"call_ok\",\"toolName\":\"read\",\"content\":[{\"type\":\"text\",\"text\":\"pub enum ImageKind {}\"}],"
+        "\"isError\":false},{\"role\":\"user\",\"content\":\"keep going\"}]",
+        ths);
+    json_t *msgs = json_parse_str(src);
+    json_t *out = ai_transform_messages_ex(msgs, &claude, false, true);
+    json_t *asst = json_at(out, 1), *b;
+    json_arr_foreach(json_get(asst, "content"), i, b) CHECK(!str_eq(json_get_str(b, "type"), "text"));
+    CHECK(json_len(json_get(json_at(out, 2), "content")) == 1);
+    json_t *ok = json_get(json_at(out, 3), "content");
+    CHECK(json_len(ok) == 2);
+    CHECK_STR(json_get_str(json_at(ok, 0), "text"), "pub enum ImageKind {}");
+    const char *ctx = json_get_str(json_at(ok, 1), "text");
+    CHECK(ctx && str_starts(ctx, "\n\n---\nSession context:\n"));
+    CHECK(ctx && strstr(ctx, "`ImageKind::Svg` boxed: 240 B -> 24 B"));
+    CHECK(ctx && strstr(ctx, "typedef struct { uint32_t magic; } OvnfsCtrlHdr;"));
+    CHECK(ctx && !strstr(ctx, "WHOA") && !strstr(ctx, "Let's check") && !strstr(ctx, "should we drop"));
+    json_free(out);
+    /* left out by default, and by the refusal retry even with relocation on */
+    for (int k = 0; k < 2; k++) {
+        out = ai_transform_messages_ex(msgs, &claude, k == 1, k == 1);
+        CHECK(json_len(json_get(json_at(out, 3), "content")) == 1);
+        json_free(out);
+    }
+    /* the per-turn cap keeps a clipped code fence closed */
+    sb_t fb = SB_INIT;
+    sb_append(&fb, "```ts\n");
+    for (int i = 0; i < 100; i++) sb_append(&fb, "const value_a = 1;\n");
+    sb_append(&fb, "```");
+    char *ex = ai_extract_structured_demoted(fb.s);
+    CHECK(ex && strlen(ex) > 1200 && str_starts(ex, "```ts"));
+    free(ex);
+    json_t *big = json_clone(msgs);
+    json_set_str(json_at(json_get(json_at(big, 1), "content"), 0), "thinking", fb.s);
+    sb_free(&fb);
+    out = ai_transform_messages_ex(big, &claude, false, true);
+    const char *clipped = json_get_str(json_at(json_get(json_at(out, 3), "content"), 1), "text");
+    const char *body = clipped ? strstr(clipped, "Session context:\n") : NULL;
+    int fences = 0;
+    for (const char *p = body ? strstr(body, "```") : NULL; p; p = strstr(p + 3, "```")) fences++;
+    CHECK(body && strlen(body + 17) <= 1200 && fences == 2 && str_ends(body, "\n```"));
+    json_free(out);
+    json_free(big);
+    json_free(msgs);
+    free(src);
+    free(ths);
+    json_free(th);
 }
 
 int main(void) {
@@ -1607,6 +1672,7 @@ int main(void) {
     test_claude_foreign_reasoning();
     test_anthropic_empty_request();
     test_anthropic_request_id();
+    test_claude_relocate();
     test_anthropic_resumption();
     test_anthropic_compaction_gate();
     test_anthropic_request_apikey();

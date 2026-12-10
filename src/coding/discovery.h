@@ -90,6 +90,7 @@ typedef struct {
     const char *model_key;            /* active "provider/id": selects the systemPromptTemplates file */
     const char *append_prompt;        /* --append-system-prompt */
     bool subagent;
+    bool print_mode; /* a print run: no interactiveChrome (LaTeX/color line), no personality (omp e96464cc33) */
     bool no_memory; /* `memory: false` subagent: memory.backend off (no memory:// namespace) */
     /* tool presentation (all optional) */
     const json_t *tool_labels;        /* object: tool name -> label for the Tool Inventory */

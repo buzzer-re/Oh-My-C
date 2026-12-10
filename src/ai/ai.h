@@ -85,6 +85,11 @@ bool ai_command_values_enabled(void);
 void catalog_set_unpaused_providers(const json_t *ids);
 /* auth rule `login-warning "<text>"` (providerLoginWarning): the account risk a new login must accept first. Borrowed */
 const char *catalog_provider_login_warning(const char *provider);
+/* one string field of the provider's auth rule: "connectedName", "activeNotice", "loginNotice", "manageUrl",
+ * "requiredScope" (compat/auth.ts provider* readers). Borrowed, NULL when absent */
+const char *catalog_provider_auth_text(const char *provider, const char *field);
+/* providerAccessOff: a login granting `scope` (NULL = unknown, never off) lacks the rule's `required-scope` */
+bool catalog_provider_access_off(const char *provider, const char *scope);
 const ai_model_t *catalog_register(json_t *model_obj); /* takes ownership; for custom/discovered models */
 /* a standalone model over `raw` (owned; never indexed) that keeps `base`'s context policy and per-api defaults (none for a
  * `rebuilt` row with a complete compat record); catalog_model_free releases both */
@@ -256,6 +261,10 @@ typedef struct {
     /* omitDemotedReasoning (Anthropic Messages): leave out other models' reasoning that would replay as text (after a
      * reasoning_extraction refusal); a refused request reports demotedReasoningBlocks when it carried some */
     bool omit_demoted_reasoning;
+    /* relocateDemotedReasoning (setting relocateForeignReasoning): on a classifierCotExtraction target (Claude), move
+     * the structured items of other models' demoted reasoning into the turn's tool result instead of dropping it;
+     * omit_demoted_reasoning wins */
+    bool relocate_demoted_reasoning;
     bool hide_thinking_summary;
     bool thinking_progress_updates; /* thinkingProgressUpdates: Claude's progress notes instead of thinking summaries */
     bool anthropic_cache_keepalive; /* providers.anthropic.cacheKeepalive: keep a subscription's 1-hour cache warm */
@@ -332,6 +341,8 @@ typedef struct {
     json_t *messages;      /* array of messages (borrowed) */
     json_t *tools;         /* array of {name, description, parameters} (borrowed, may be NULL) */
     bool drop_encrypted_reasoning; /* Responses: replay no earlier turn's encrypted reasoning (a refused replay's retry) */
+    /* the request's omit/relocate_demoted_reasoning options (ai_stream copies them here for the message transform) */
+    bool omit_demoted_reasoning, relocate_demoted_reasoning;
 } ai_context_t;
 
 /* ---------- events ---------- */
@@ -412,6 +423,8 @@ void aib_init(ai_builder_t *b, const ai_model_t *m, ai_event_cb cb, void *ud);
 void aib_start(ai_builder_t *b);                           /* emits "start" once */
 void aib_text_delta(ai_builder_t *b, const char *s, size_t n);   /* opens a text block if needed */
 void aib_thinking_delta(ai_builder_t *b, const char *s, size_t n);
+/* starts a new (empty) text or thinking block, closing the open one: a step-structured stream's block boundary */
+void aib_open_block(ai_builder_t *b, bool thinking);
 void aib_set_thinking_signature(ai_builder_t *b, const char *sig); /* on current or last thinking block */
 void aib_set_text_signature(ai_builder_t *b, const char *sig);
 void aib_redacted_thinking(ai_builder_t *b, const char *data);
@@ -470,6 +483,8 @@ int64_t ai_extract_retry_hint(const http_headers_t *h, const char *body);
 bool ai_zero_allowance_text(const char *msg);
 /* a LiteLLM spent-budget rejection ("Budget Exceeded", "Budget has been exceeded!"): an account usage limit */
 bool ai_budget_exceeded_text(const char *msg);
+/* a daily or monthly quota cap worded as a rate limit (rate-limit.ts QUOTA_CAP_PATTERN): quota exhaustion */
+bool ai_quota_cap_text(const char *msg);
 /* getZeroRateLimitHeader: the first x-ratelimit-limit-* header reporting 0 (borrowed name), or NULL */
 const char *ai_zero_rate_limit_header(const http_headers_t *h);
 /* getRetryAfterMsFromHeaders: the longest of retry-after-ms / retry-after / x-ratelimit-reset(-ms); -1 none */
@@ -545,6 +560,13 @@ void ai_apply_inference_headers(http_headers_t *h, const ai_model_t *m, const ch
 /* text plus the retry-after hint and dump line the transport appended to its error err: for a provider whose own wording
  * wraps the failed response. Owned. */
 char *ai_rewrap_http_error(const char *text, const char *err);
+/* pi-utils formatDuration: "850ms", "12.5s", "4m30s", "2h5m", "3d4h". Owned. */
+char *ai_format_duration(int64_t ms);
+/* isHtmlErrorBody: an HTTP error body that is an HTML document (by content type or leading markup) */
+bool ai_html_error_body(const char *body, const char *content_type);
+/* summarizeHtmlErrorBody: one line from an HTML error page (its <title>, else its text without script/style/svg
+ * boilerplate, at most 200 chars, else "HTTP <status> HTML error page"); NULL when the body is no HTML. Owned. */
+char *ai_summarize_html_error(const char *body, int status, const char *content_type);
 /* the reason phrase of an HTTP status, "" when unknown */
 const char *ai_http_status_text(int status);
 /* stripRawHttpRequestDiagnostics: the error without its trailing local dump lines (hosts relaying it must not leak paths). Owned. */
@@ -557,7 +579,22 @@ void ai_apply_headers(http_headers_t *h, const ai_model_t *m, const ai_stream_op
 /* kDemotedThinking: marks a text block ai_transform_messages synthesized from another model's thinking (encoders build
  * their own wire blocks, so the key never reaches a provider or the session) */
 #define AI_DEMOTED_THINKING_KEY "__demotedThinking"
+#define AI_DEMOTED_SOURCE_KEY "__demotedSource" /* demotedThinkingSource: the reasoning text before rendering */
 json_t *ai_transform_messages(const json_t *messages, const ai_model_t *target);
+/* ai_transform_messages for a request: on a classifierCotExtraction target, demoted foreign reasoning is dropped from
+ * assistant turns, or with `relocate` (and not `omit`) its structured items move into the turn's tool result */
+json_t *ai_transform_messages_ex(const json_t *messages, const ai_model_t *target, bool omit, bool relocate);
+/* ai_transform_messages_ex with the context's demotion options */
+static inline json_t *ai_transform_ctx(const ai_context_t *ctx, const ai_model_t *target) {
+    return ai_transform_messages_ex(ctx ? ctx->messages : NULL, target, ctx && ctx->omit_demoted_reasoning,
+                                    ctx && ctx->relocate_demoted_reasoning);
+}
+/* demotion.c: stripDemotedThinking over transformed messages (consumed; returns the result, owned) */
+json_t *ai_strip_demoted_thinking(json_t *messages, bool relocate);
+/* extractStructuredDemotedThinking: fenced code blocks and anchored technical list items of a reasoning text. Owned. */
+char *ai_extract_structured_demoted(const char *text);
+/* wrapToolResultAsJson: tool result text as `{"output":…}` / `{"error":…}` (compat wrapToolResultJson). Owned. */
+char *ai_wrap_tool_result_json(const char *text, bool is_error);
 /* OpenAI Responses remote compaction (agent compaction/openai.ts requestOpenAiRemoteCompaction): POST
  * <base>/responses/compact {model, input, instructions, prompt_cache_key?} with `messages` (LLM messages) encoded as
  * Responses input after `previous` (a prior replacementHistory, borrowed, may be NULL). Owned
@@ -577,6 +614,8 @@ json_t *provider_anthropic_stream(const ai_model_t *, const ai_context_t *, cons
 json_t *provider_openai_completions_stream(const ai_model_t *, const ai_context_t *, const ai_stream_opts_t *, ai_event_cb, void *);
 json_t *provider_openai_responses_stream(const ai_model_t *, const ai_context_t *, const ai_stream_opts_t *, ai_event_cb, void *);
 json_t *provider_google_stream(const ai_model_t *, const ai_context_t *, const ai_stream_opts_t *, ai_event_cb, void *);
+json_t *provider_google_interactions_stream(const ai_model_t *, const ai_context_t *, const ai_stream_opts_t *, ai_event_cb,
+                                            void *);
 json_t *provider_ollama_stream(const ai_model_t *, const ai_context_t *, const ai_stream_opts_t *, ai_event_cb, void *);
 json_t *provider_bedrock_stream(const ai_model_t *, const ai_context_t *, const ai_stream_opts_t *, ai_event_cb, void *);
 json_t *provider_devin_stream(const ai_model_t *, const ai_context_t *, const ai_stream_opts_t *, ai_event_cb, void *);

@@ -322,6 +322,12 @@ class H(BaseHTTPRequestHandler):
             i = next(i for i, t in enumerate(body["tools"]) if t.get("strict"))
             return self.reply(400, {"type": "error", "error": {"type": "invalid_request_error",
                                     "message": "tools.%d.custom.strict: Extra inputs are not permitted" % i}})
+        betas = [b.strip() for b in (self.headers.get("anthropic-beta") or "").split(",") if b.strip()]
+        if path.endswith("/messages") and "nobeta" in path and [b for b in betas if b != "oauth-2025-04-20"]:
+            # a credential that refuses optional betas names them (rejectedAnthropicBetas)
+            named = ", ".join("`%s`" % b for b in betas)
+            return self.reply(400, {"type": "error", "error": {"type": "invalid_request_error",
+                                    "message": "Unexpected value(s) %s for the `anthropic-beta` header. Please consult our documentation." % named}})
         if path.endswith("/messages") and body.get("stream") is False and body.get("max_tokens") == 0:
             # a prompt-cache pre-warm: usage only, no content (MOCK_PREWARM_400 refuses it like a gateway would)
             if os.environ.get("MOCK_PREWARM_400"):

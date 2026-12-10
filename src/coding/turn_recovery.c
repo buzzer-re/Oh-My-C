@@ -50,6 +50,7 @@ enum {
     P_STREAM_DROP,
     P_OVERFLOW_NO_BODY,
     P_GENERIC_LIMIT,
+    P_READ_BODY_FAILED, /* REQUEST_BODY_READ_FAILURE_PATTERN */
     P_DASHSCOPE_DOC, /* isBillingCapUsageLimit (rate-limit.ts) */
     P_DASHSCOPE_MSG,
     P_INFLIGHT_RESERVATION, /* OpenRouter 402: credits reserved by the account's own running requests */
@@ -64,8 +65,8 @@ enum {
     P_CREDITS_REQUIRED,
     P_INSUFFICIENT_QUOTA,
     P_OVERFLOW_CODE, /* CONTEXT_OVERFLOW_CODE_PATTERN, read off the message's `(type=… code=…)` suffix */
-    P_STATUS0, /* STATUS_MESSAGE_PATTERNS (5) */
-    P_STATUS4 = P_STATUS0 + 4,
+    P_STATUS0, /* STATUS_MESSAGE_PATTERNS (6) */
+    P_STATUS_LAST = P_STATUS0 + 5,
     P_PAYLOAD0, /* PAYLOAD_REJECTION_PATTERNS (6) */
     P_PAYLOAD_LAST = P_PAYLOAD0 + 5,
     P_OVERFLOW0, /* CONTEXT_OVERFLOW_EVIDENCE_PATTERNS (26) */
@@ -99,8 +100,9 @@ static const struct {
     {P_TRANSIENT_TRANSPORT, RX_ICASE,
      "\\b(?:no[_ -]?capacity|(?:high|peak)[ _-]?demand|(?:at|over|insufficient)[ _-]?capacity|capacity[ _-]?(?:exceeded|"
      "exhausted)|peak[ _-]?load)\\b|overloaded|provider.?returned.?error|rate.?limit|too many requests|"
-     "auth-gateway\\s+5\\d{2}(?:[:\\s]|$)|\\b(?:429|500|502|503|504)\\b|service.?unavailable|temporar(?:y|ily)[ _-]?"
+     "auth-gateway\\s+5\\d{2}(?:[:\\s]|$)|\\b(?:429|500|502|503|504|520|521|522|523|524)\\b|service.?unavailable|temporar(?:y|ily)[ _-]?"
      "unavailable|server.?error|internal.?error|retry your request|network.?error|connection.?error|connection.?refused|"
+     "connection.?reset|"
      "unable.?to.?connect\\.\\s*is the computer able to access the url\\?|other side closed|use of closed network "
      "connection|fetch failed|upstream.?connect|upstream.?request.?failed|reset before headers|socket hang up|timed? out|"
      "timeout|terminated|retry delay|stream stall|no error details in response|HTTP2(?:StreamReset|RefusedStream|"
@@ -149,6 +151,9 @@ static const struct {
      "disconnected before secure tls connection"},
     {P_OVERFLOW_NO_BODY, RX_ICASE, "\\b4(00|13)\\s*(status code)?\\s*\\(no body\\)"},
     {P_GENERIC_LIMIT, RX_ICASE, "exceeds the limit of \\d+"},
+    /* a gateway's generic 400 for a request body over its byte cap, with no token count (#22302): overflow, not a
+     * payload rejection, since the cap can fire below the occupancy ceiling payload arbitration uses */
+    {P_READ_BODY_FAILED, RX_ICASE, "\\bread body failed\\b"},
     {P_DASHSCOPE_DOC, RX_ICASE, "error-code[^()\\s]*#token-limit"},
     {P_DASHSCOPE_MSG, RX_ICASE, "\\byou exceeded your current quota, please check your plan and billing details\\b"},
     {P_INFLIGHT_RESERVATION, RX_ICASE, "\\bin-flight requests\\b"},
@@ -168,8 +173,9 @@ static const struct {
     {P_STATUS0 + 0, RX_ICASE, "\\bstatus(?:_code)?[:=]\\s*(\\d{3})\\b"},
     {P_STATUS0 + 1, RX_ICASE, "\\bstatus\\s+(\\d{3})\\b"},
     {P_STATUS0 + 2, RX_ICASE, "\\bHTTP\\s+(\\d{3})\\b"},
-    {P_STATUS0 + 3, RX_ICASE, "\\b(?:error|failed)\\s*[:=]?\\s*(\\d{3})\\b"},
-    {P_STATUS0 + 4, 0, "(?:^|\\s)(\\d{3})\\s+(?:[A-Z][a-z]+(?:\\s+[A-Z][a-z]+)*)"},
+    {P_STATUS0 + 3, RX_ICASE, "\\bAPI error\\s*\\((\\d{3})\\)"},
+    {P_STATUS0 + 4, RX_ICASE, "\\b(?:error|failed)\\s*[:=]?\\s*(\\d{3})\\b"},
+    {P_STATUS0 + 5, 0, "(?:^|\\s)(\\d{3})\\s+(?:[A-Z][a-z]+(?:\\s+[A-Z][a-z]+)*)"},
     {P_PAYLOAD0 + 0, RX_ICASE, "\\b413\\s*(?:status code\\s*)?\\(no body\\)"},
     {P_PAYLOAD0 + 1, RX_ICASE, "\\b413\\b[^.\\n]{0,120}\\b(?:request|payload|entity|body)\\b[^.\\n]{0,60}\\b(?:exceed|too large|limit)"},
     {P_PAYLOAD0 + 2, RX_ICASE, "request_too_large"},
@@ -243,7 +249,7 @@ bool aie_socket_close_text(const char *err) {
 int aie_status_from_text(const char *err) {
     if (!err) return 0;
     pthread_once(&g_once, compile_all);
-    for (int i = P_STATUS0; i <= P_STATUS4; i++) {
+    for (int i = P_STATUS0; i <= P_STATUS_LAST; i++) {
         rx_match_t mm;
         if (!g_rx[i] || !rx_search(g_rx[i], err, strlen(err), 0, &mm) || mm.ngroups < 2 || mm.groups[1].start < 0) continue;
         int code = atoi(err + mm.groups[1].start);
@@ -268,6 +274,15 @@ static bool payload_rejection_text(const char *s) {
 
 static bool overflow_text(const char *s) {
     return token_overflow_evidence(s) || m(P_GENERIC_LIMIT, s) || m(P_OVERFLOW_NO_BODY, s);
+}
+
+/* isOverflowText: overflow evidence under its HTTP status. A 429/402 is a throughput or quota decision, never window
+ * excess, even when worded like one (Bedrock: "429 Too many tokens, please wait…"): overflow would skip retry and the
+ * fallback chain for a compaction that cannot clear a rate cap. */
+bool aie_overflow_text(const char *text, int status) {
+    if (!text) return false;
+    if (status == 400 && m(P_READ_BODY_FAILED, text)) return true;
+    return overflow_text(text) && status != 429 && status != 402;
 }
 
 static bool envelope_truncation_text(const char *s) { return m(P_ENVELOPE, s) && m(P_ENVELOPE_TRUNC, s); }
@@ -377,10 +392,8 @@ static uint32_t create(uint32_t kinds) { return kinds | AIE_CLASS; }
 static uint32_t classify_text(const char *msg, int err_status, bool prior_overflow, const char *api, const char *provider) {
     uint32_t kinds = 0;
     if (msg && *msg) {
-        /* a 429/402 is a throughput or quota decision, never window excess, even when worded like one (Bedrock:
-         * "429 Too many tokens, please wait…"): overflow would skip retry and the fallback chain */
         int st_clean = err_status ? err_status : aie_status_from_text(msg);
-        if (overflow_text(msg) && st_clean != 429 && st_clean != 402) kinds |= AIE_CONTEXT_OVERFLOW;
+        if (aie_overflow_text(msg, st_clean)) kinds |= AIE_CONTEXT_OVERFLOW;
         if (payload_rejection_text(msg)) kinds |= AIE_PAYLOAD_REJECTED;
         if (m(P_MALFORMED, msg)) kinds |= AIE_MALFORMED_FUNCTION_CALL;
         if (m(P_PROVIDER_FINISH, msg)) kinds |= AIE_PROVIDER_FINISH_ERROR;

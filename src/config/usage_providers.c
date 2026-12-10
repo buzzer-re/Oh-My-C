@@ -1960,6 +1960,106 @@ static json_t *copilot_fetch(const usage_params_t *p, bool *rejected) {
 const usage_provider_t usage_provider_copilot = {"github-copilot", copilot_supports, copilot_fetch, 0};
 
 /* ============================================================================================
+ * Google AI Ultra plan (usage/google-ai-ultra.ts): `GET <origin>/v1alpha/models/{model}:getUsagePerUserQuota` per
+ * bundled plan model; every model draws from one monthly allowance, each answer stays scoped to its model
+ * ============================================================================================ */
+
+#define ULTRA_PROVIDER "google-ai-ultra"
+
+static bool ultra_supports(const usage_params_t *p) {
+    return str_eq(p->provider, ULTRA_PROVIDER) && str_eq(json_get_str(p->cred, "type"), "oauth") && cstr(p->cred, "accessToken");
+}
+
+/* new URL(baseUrl).origin: scheme://host[:port] */
+static char *url_origin(const char *url) {
+    const char *s = strstr(url, "://");
+    if (!s) return xstrdup("https://generativelanguage.googleapis.com");
+    s += 3;
+    size_t n = strcspn(s, "/?#");
+    return xasprintf("%.*s%.*s", (int)(s - url), url, (int)n, s);
+}
+
+/* quotaLimit for one quotaItems[] entry */
+static json_t *ultra_limit(const char *id, const char *model_name, const json_t *item, const char *account) {
+    const char *t = json_get_str(item, "type");
+    char *type = t && *t ? str_lower(t) : NULL;
+    /* proto3 JSON omits zero values: a spent allowance arrives without remainingPercentage */
+    const json_t *rp = json_get(item, "remainingPercentage");
+    double remaining = json_is_num(rp) && isfinite(rp->u.num.d) ? rp->u.num.d : 0;
+    json_t *amount = percent_amount(100 - remaining);
+    double uf = json_get_num(amount, "usedFraction", 0);
+    /* every plan model is a Gemini: its name past the version tells them apart (`Gemini 3.5 Flash-Lite`: `Flash Lite`) */
+    const char *nm = model_name ? model_name : id;
+    if (!strncmp(nm, "Gemini ", 7)) {
+        const char *v = nm + 7;
+        while (*v && (isdigit((unsigned char)*v) || *v == '.')) v++;
+        if (v > nm + 7 && *v == ' ') nm = v + 1;
+    }
+    char *name = xstrdup(nm);
+    for (char *c = name; *c; c++)
+        if (*c == '-') *c = ' ';
+    char *lid = type ? xasprintf("%s:%s", id, type) : xstrdup(id);
+    char *label = type && strcmp(type, "tokens") ? xasprintf("%s (%s)", name, type) : xstrdup(name);
+    json_t *scope = scope_new(ULTRA_PROVIDER);
+    if (account) json_set_str(scope, "accountId", account);
+    json_set_str(scope, "modelId", id);
+    json_set_str(scope, "windowId", "allowance");
+    json_t *win = window_new("allowance", "Allowance");
+    double reset;
+    if (iso_ms(json_get_str(item, "resetTime"), &reset)) json_set_num(win, "resetsAt", reset);
+    json_t *l = limit_new(lid, label, scope, win, amount, status_of(true, uf));
+    free(lid), free(label), free(name), free(type);
+    return l;
+}
+
+static json_t *ultra_fetch(const usage_params_t *p, bool *rejected) {
+    (void)rejected; /* a failed answer only drops that model's limits */
+    const char *token = cstr(p->cred, "accessToken");
+    if (!token) return NULL;
+    const char *account = cstr(p->cred, "accountId"), *email = cstr(p->cred, "email");
+    char *origin = p->base_url && *p->base_url ? url_origin(p->base_url) : xstrdup("https://generativelanguage.googleapis.com");
+    http_headers_t h = {0};
+    http_headers_set(&h, "Accept", "application/json");
+    char *auth = xasprintf("Bearer %s", token);
+    http_headers_set(&h, "Authorization", auth);
+    free(auth);
+    http_headers_set(&h, "User-Agent", OMP_USER_AGENT);
+    json_t *report = report_new(p->provider, 0), *limits = json_get_arr(report, "limits");
+    for (size_t i = 0; i < catalog_count(); i++) {
+        const ai_model_t *m = catalog_at(i);
+        if (!str_eq(m->provider, ULTRA_PROVIDER)) continue;
+        const char *id = json_get_str(m->raw, "requestModelId") ? json_get_str(m->raw, "requestModelId") : m->id;
+        char *url = xasprintf("%s/v1alpha/models/%s:getUsagePerUserQuota", origin, id);
+        http_resp_t r;
+        int rc = uhttp("GET", url, &h, NULL, p, &r);
+        if (rc == 0 && r.status >= 200 && r.status < 300) {
+            json_t *body = resp_json(&r);
+            const json_t *it;
+            json_arr_foreach(json_get_arr(body, "quotaItems"), j, it) {
+                if (json_is_obj(it)) json_push(limits, ultra_limit(id, m->name, it, account));
+            }
+            json_free(body);
+        } else LOGW("Google AI Ultra usage fetch failed: model=%s status=%d", id, rc == 0 ? r.status : 0);
+        http_resp_free(&r);
+        free(url);
+    }
+    http_headers_free(&h);
+    free(origin);
+    if (json_len(limits) == 0) {
+        json_free(report);
+        return NULL;
+    }
+    json_set_int(report, "fetchedAt", now_ms());
+    json_t *md = json_obj();
+    if (account) json_set_str(md, "accountId", account);
+    if (email) json_set_str(md, "email", email);
+    json_set(report, "metadata", md);
+    return report;
+}
+
+const usage_provider_t usage_provider_google_ai_ultra = {ULTRA_PROVIDER, ultra_supports, ultra_fetch, 0};
+
+/* ============================================================================================
  * Z.AI (usage/zai.ts)
  * ============================================================================================ */
 

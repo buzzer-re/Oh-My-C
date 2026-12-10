@@ -48,6 +48,33 @@ static void explicit_nulls(void) {
     json_free(schema);
 }
 
+/* omp 65ff010d85: a missing root argument lists the tool's parameters, required ones marked */
+static void expected_parameters(void) {
+    json_t *schema = json_parse_str("{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"limit\":{\"type\":\"number\"}},"
+                                    "\"required\":[\"path\"]}");
+    json_t *args = json_parse_str("{\"file\":\"a.txt\"}");
+    char *err = tool_args_validate(schema, &args, NULL);
+    CHECK(err && strstr(err, "\n\nExpected parameters: path (required), limit (optional)") && str_ends(err, "(optional)"));
+    free(err);
+    json_free(args);
+    /* a type error alone gets no list */
+    args = json_parse_str("{\"path\":\"a\",\"limit\":\"many\"}");
+    err = tool_args_validate(schema, &args, NULL);
+    CHECK(err && !strstr(err, "Expected parameters"));
+    free(err);
+    json_free(args);
+    json_free(schema);
+    /* a composed root keyword can require more: the rest carry no label */
+    schema = json_parse_str("{\"type\":\"object\",\"properties\":{\"a\":{\"type\":\"string\"},\"b\":{\"type\":\"string\"}},"
+                            "\"required\":[\"a\"],\"dependentRequired\":{\"a\":[\"b\"]}}");
+    args = json_parse_str("{}");
+    err = tool_args_validate(schema, &args, NULL);
+    CHECK(err && strstr(err, "Expected parameters: a (required), b") && str_ends(err, ", b"));
+    free(err);
+    json_free(args);
+    json_free(schema);
+}
+
 /* generateTitleOnlineWithModels on one reply (omp 15d38fb094, d4ab5de6cb): a closed empty marker or the `none` sentinel
  * declines (no fallback model is asked); an empty or cut-off reply moves on to the next model */
 static int judge(const char *reply, const char *want) {
@@ -431,6 +458,7 @@ static void request_loop_guard(void) {
 
 int main(void) {
     explicit_nulls();
+    expected_parameters();
     request_loop_guard();
     title_replies();
     loop_guard_structured();

@@ -346,10 +346,12 @@ static const char *const DEF_SLOW[] = {
     "moonshotai/kimi-k3", "k3", "zai/glm-5.4", "glm-5.4", "zai/glm-5.3", "glm-5.3", "anthropic/claude-opus-5-5",
     "claude-opus-5-5", "opus-5-5", "anthropic/claude-opus-5", "claude-opus-5", "opus-5", "gpt-5.5", "claude-opus-4-8",
     "claude-opus-4.8", "opus-4-8", "opus-4.8", NULL};
+/* Nano Banana 3 is the Gemini image default (omp ac4d15ae2c); subscription logins last, so no API-key provider's turn
+ * moves (omc has no Antigravity CLI transport: that row never resolves) */
 static const char *const DEF_IMAGE[] = {
     "openai/gpt-image-2", "openai-codex/gpt-image-2", "xai/grok-imagine-image",
-    "xai-oauth/grok-imagine-image", "openrouter/google/gemini-3-pro-image", "google/gemini-3-pro-image",
-    "deepinfra/black-forest-labs/FLUX-2-pro", "factory-droid/gpt-image-2.6-sunburst",
+    "xai-oauth/grok-imagine-image", "openrouter/google/gemini-nano-banana-3", "google/gemini-nano-banana-3",
+    "deepinfra/black-forest-labs/FLUX-2-pro", "antigravity-cli/gemini-nano-banana-3", "factory-droid/gpt-image-2.6-sunburst",
     "factory-droid/gpt-image-2.6-flare", "factory-droid/gpt-image-2.5-sunburst", "factory-droid/gpt-image-2.5-flare",
     "factory-droid/gemini-3-pro-image-preview", NULL};
 static const char *const DEF_WEB[] = {"web/parallel", "web/hosted", "web/exa", "web/firecrawl", "web/searxng",
@@ -2102,6 +2104,8 @@ const char *mr_rate_limit_reason(const char *msg) {
     else if (strstr(l, "concurrent") || strstr(l, "concurrency")) r = "CONCURRENT_LIMIT";
     else if (strstr(l, "capacity") || strstr(l, "overloaded") || strstr(l, "529") || strstr(l, "503"))
         r = "MODEL_CAPACITY_EXHAUSTED";
+    else if (ai_quota_cap_text(msg)) /* QUOTA_CAP_PATTERN: a daily or monthly cap, not a per-minute throttle */
+        r = "QUOTA_EXHAUSTED";
     else if (strstr(l, "per minute") || strstr(l, "rate limit") || strstr(l, "too many requests"))
         r = "RATE_LIMIT_EXCEEDED";
     else if (strstr(l, "exhausted") || strstr(l, "quota") || strstr(l, "usage limit") || strstr(l, "out of credits") ||

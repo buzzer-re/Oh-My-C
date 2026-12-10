@@ -228,6 +228,7 @@ void ui_mentions_free(struct mention_engine *e);
 const struct mention_chip_host *ui_mention_chip_host(void);
 
 void add_activity_warning(ui_t *u, const char *text); /* a warning hidden with tool activity (display.toolActivity) */
+void add_styled_notice(ui_t *u, const char *styled); /* a pre-styled transcript line (rows split on newlines) */
 void ui_open_in_browser(const char *url_or_path); /* openPath: xdg-open/open, detached; OMC_NO_BROWSER skips */
 /* chrome/segment-track.ts renderSegmentTrack (modelhub.c); owned */
 char *ui_segment_track(const char *const *labels, size_t n, int active);

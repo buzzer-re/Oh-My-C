@@ -123,6 +123,12 @@ printf 'modelRoles:\n  image: xai/grok-imagine-image\ngenerate_image:\n  enabled
 IGC='call:bash:{"command":"generate_image --subject \"a red cube.\" --aspect-ratio 3:2"}'
 check "image gen"       "Tool said: Provider: xai"  env OMC_CODING_AGENT_DIR="$T/igagent" XK=x TMPDIR="$T" "$B" --model mock/mock-1 --no-session -p "$IGC"
 check "image gen wire"  "/img/v1/images/generations grok-imagine-image a red cube. 3:2 1k b64_json"  "${XL[@]}" /img/ 'x["path"], b.get("model"), b.get("prompt"), b.get("aspect_ratio"), b.get("resolution"), b.get("response_format")'
+# openai-images merges compat.extraBody into the body (SenseNova's watermark: false, omp d820e9f73b)
+mkdir -p "$T/igagent5" && cp "$T/agent/models.yml" "$T/igagent5/"
+printf '  sen:\n    baseUrl: %s/sen/v1\n    apiKey: XK\n    api: openai-images\n    models:\n      - id: sen-img\n        compat:\n          extraBody:\n            watermark: false\n' "$XB" >> "$T/igagent5/models.yml"
+printf 'modelRoles:\n  image: sen/sen-img\ngenerate_image:\n  enabled: true\n' > "$T/igagent5/config.yml"
+check "image gen extraBody" "Tool said: Provider: sen"  env OMC_CODING_AGENT_DIR="$T/igagent5" XK=x TMPDIR="$T" "$B" --model mock/mock-1 --no-session -p "$IGC"
+check "image gen extraBody wire" "/sen/v1/images/generations sen-img False"  "${XL[@]}" /sen/ 'x["path"], b.get("model"), b.get("watermark")'
 # an exhausted chain names each provider failure, whitespace collapsed and its period dropped (omp a874c10430, f597096732)
 mkdir -p "$T/igagent3" && cp "$T/agent/models.yml" "$T/igagent3/" && cp "$T/igagent/config.yml" "$T/igagent3/"
 printf '  xai:\n    baseUrl: %s/img/v1\n    apiKey: XK\n' "$XB" >> "$T/igagent3/models.yml"

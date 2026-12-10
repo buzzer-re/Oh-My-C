@@ -57,6 +57,9 @@ bool aie_retriable(uint32_t id);
 bool tr_signed_content_rejection(const char *api, const json_t *msg);
 /* AIError.status over a message text (STATUS_MESSAGE_PATTERNS), 0 when none */
 int aie_status_from_text(const char *err);
+/* AIError isOverflowText: overflow evidence in an error text under its HTTP status (0: none); the one predicate for
+ * classification and persisted messages (isContextOverflow's text arm) */
+bool aie_overflow_text(const char *text, int status);
 /* pi-utils isUnexpectedSocketCloseMessage */
 bool aie_socket_close_text(const char *err);
 /* AIError.isCodexSteerRejection */

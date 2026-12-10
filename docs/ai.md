@@ -20,7 +20,12 @@ models without image input, and drops errored or aborted assistant turns
 `__demotedThinking` key (omp `kDemotedThinking`; encoders build their own wire blocks, so it never leaves the
 process): the Anthropic encoder counts those blocks, a refused request reports the count as
 `demotedReasoningBlocks`, and `ai_stream_opts_t.omit_demoted_reasoning` leaves them out (see agent.md, classifier
-refusals). Two compat flags reshape the end result: `splitToolCalls` (Llama 3 rows: vLLM's chat templates take one
+refusals). On a target whose catalog policy has `classifierCotExtraction` (Claude), demoted foreign reasoning is
+taken out of assistant turns (`src/ai/demotion.c`, omp `stripDemotedThinking`): dropped, or with
+`relocateForeignReasoning` (`relocate_demoted_reasoning`, off by default) its fenced code blocks and technical list
+items move into the turn's first non-error tool result as a `Session context:` block (1,200 chars per turn, 4,000
+in all, newest turns first). `wrapToolResultJson` (OpenRouter Gemini) sends tool output as `{"output":…}` /
+`{"error":…}`. Two compat flags reshape the end result: `splitToolCalls` (Llama 3 rows: vLLM's chat templates take one
 tool call per assistant message) replays each call of a multi-call turn as its own assistant message directly
 followed by its result, text and thinking on the first call and without the turn's native Responses items; then
 `foldUserAfterToolResult` folds user text that follows a tool result into that result.
@@ -286,6 +291,7 @@ back as an assistant message with `stopReason: "error"` and `errorMessage`.
 | `openai-completions`, `openrouter` | `provider_openai_completions.c` | `openai-completions.ts`, `openai-shared.ts` | SSE; per-model compat flags, reasoning formats |
 | `openai-responses`, `azure-openai-responses`, `openai-codex-responses` | `provider_openai_responses.c` | `openai-responses.ts`, `azure-openai-responses.ts`, `openai-codex-responses.ts` | SSE; Azure api-version and deployment map, Codex ChatGPT backend (JWT account header, `store:false`, the session under `session-id` only, and the client `version` from `codex_version.c`: `PI_AI_CODEX_CLIENT_VERSION`, else the newer of the 0.169.0 pin and `<agent dir>/codex-client-version.json`, which a background fetch of npm's `@openai/codex` latest refreshes every 6 h; the system prompt rides as a leading `model.base_instructions` developer item with id `msg_<uuidv5(uuidv5(OID, prompt_cache_key), text)>` instead of top-level `instructions`, on `/responses/compact` too) |
 | `google-generative-ai`, `google-vertex` | `provider_google.c` (+ `google_schema.c`, `google_auth.c`) | `google.ts`, `google-vertex.ts`, `google-shared.ts`, `google-auth.ts` | SSE `streamGenerateContent`; Vertex via API key or Application Default Credentials |
+| `google-interactions` | `provider_google_interactions.c` (+ `dpop.c`, `config/auth_google_ultra.c`) | `google-interactions.ts`, `registry/oauth/google-ai-ultra.ts`, `dpop.ts` | SSE `interactions:createPerUserQuota` (Google AI Ultra sign-in): stateless step history with `store:false`, signed `thought` steps replayed ahead of what they sign, the plan's own refusal copy; the refresh token is DPoP-bound (ES256 device key) |
 | `ollama-chat` | `provider_ollama.c` | `ollama.ts` | NDJSON `POST /api/chat` |
 | `bedrock-converse-stream` | `provider_bedrock.c` (+ `aws.c`) | `amazon-bedrock.ts`, `aws-*.ts` | AWS event-stream; SigV4 or bearer key |
 | `cursor-agent` | `provider_cursor.c` (+ `cursor_proto.c`, `pb.c`) | `cursor.ts`, `connect-frame.ts`, `cursor-proto.ts` | Connect + protobuf over HTTP/1.1 RunSSE + BidiAppend |
@@ -468,6 +474,15 @@ login first prompts `⚠ <name>: use at your own risk` + the text + `Type "yes" 
 starts only on an explicit `yes` (any other answer or a cancel is "Login cancelled" and stores nothing). Login lists
 (`/login`, `omc login`, RPC `get_login_providers`, the login dialog title) name it `<name> (at your own risk)`
 (`auth_login_name`).
+
+The rule's account texts (`catalog_provider_auth_text`, compat/auth.ts `provider*` readers; at v19.4.10 only
+`google-ai-ultra` declares them all): `connected-name` names the provider on the login success line (`omc login`,
+`/login`); `auth_login_follow_ups` (loginFollowUps) prints under it `<connected name> is off: the sign-in did not grant
+it. Run <login command> to turn it on.` when the stored grant's `scope` lacks the rule's `required-scope`
+(`catalog_provider_access_off`), else the `login-notice` (both warning-toned, set apart from the routine lines), then
+`Manage omc's access: <manage-url>` (dim). `active-notice` is a dim transcript line `<text> · <model name>` the TUI
+shows once per model per session, when the session switches to one of the provider's models or a turn starts on one
+(showActiveModelNotice; `app_model_state_changed` sends the TUI a `model_changed` notice).
 
 **Login engines** port omp's declarative registry (`ai/src/registry/engine/*`, `registry/oauth/*`,
 `registry/hooks/*`):

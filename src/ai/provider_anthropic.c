@@ -1645,8 +1645,35 @@ static json_t *convert_content_blocks(const json_t *content, bool supports_image
     return blocks;
 }
 
-static json_t *build_tool_result(const ai_model_t *m, const json_t *msg, json_t *hoisted) {
-    json_t *content = convert_content_blocks(json_get(msg, "content"), m->input_image);
+/* encodeAnthropicMessages' demotion bookkeeping: `omit` leaves other models' reasoning that would replay as text out,
+ * `demoted` counts the blocks replayed that way */
+typedef struct {
+    bool omit;
+    int demoted;
+} demote_enc_t;
+
+static bool demoted_part(const json_t *p) {
+    return str_eq(json_get_str(p, "type"), "text") && json_get_bool(p, AI_DEMOTED_THINKING_KEY, false);
+}
+
+/* buildToolResultBlock: relocated foreign reasoning (demoted context blocks) is counted for the refusal report, or left
+ * out under omitDemotedReasoning */
+static json_t *build_tool_result(const ai_model_t *m, const json_t *msg, json_t *hoisted, demote_enc_t *enc) {
+    const json_t *src = json_get(msg, "content");
+    json_t *filtered = NULL, *part;
+    bool any = false;
+    json_arr_foreach(src, i, part) any |= demoted_part(part);
+    if (any && enc) {
+        if (enc->omit) {
+            filtered = json_arr();
+            json_arr_foreach(src, i, part) if (!demoted_part(part)) json_push(filtered, json_clone(part));
+            src = filtered;
+        } else {
+            json_arr_foreach(src, i, part) if (demoted_part(part) && !str_blank(json_get_str(part, "text"))) enc->demoted++;
+        }
+    }
+    json_t *content = convert_content_blocks(src, m->input_image);
+    json_free(filtered);
     bool is_err = json_get_bool(msg, "isError", false);
     if (is_err && json_is_arr(content)) {
         json_t *texts = json_arr(), *b;
@@ -1698,13 +1725,6 @@ static json_t *thinking_wire(const char *thinking, const char *sig) {
     json_set_str(b, "signature", sig ? sig : "");
     return b;
 }
-
-/* encodeAnthropicMessages' demotion bookkeeping: `omit` leaves other models' reasoning that would replay as text out,
- * `demoted` counts the blocks replayed that way */
-typedef struct {
-    bool omit;
-    int demoted;
-} demote_enc_t;
 
 /* transformMessages' latest abandoned turn: the newest assistant message, which neither failed nor stopped for its tool
  * calls but holds some (they never ran) */
@@ -1939,10 +1959,10 @@ static json_t *convert_messages(const ai_model_t *m, const json_t *msgs, bool oa
             json_push(params, wire_msg("assistant", blocks));
         } else if (str_eq(role, "toolResult")) {
             json_t *results = json_arr(), *hoisted = json_arr();
-            json_push(results, build_tool_result(m, msg, hoisted));
+            json_push(results, build_tool_result(m, msg, hoisted, enc));
             while (i + 1 < n && str_eq(json_get_str(json_at(msgs, i + 1), "role"), "toolResult")) {
                 i++;
-                json_push(results, build_tool_result(m, json_at(msgs, i), hoisted));
+                json_push(results, build_tool_result(m, json_at(msgs, i), hoisted, enc));
             }
             if (json_len(hoisted) > 0) {
                 json_push(results, text_block("Attached image(s) from the tool result(s) above:"));
@@ -2170,7 +2190,7 @@ static json_t *build_request(const ai_model_t *m, const ai_context_t *ctx, const
         json_set(context_mgmt, "edits", edits);
     }
 
-    json_t *transformed = ai_transform_messages(ctx->messages, m);
+    json_t *transformed = ai_transform_ctx(ctx, m);
     ai_anthropic_prepare_images(transformed, m); /* Claude's image contract: 8000 px, 10 MB base64 */
     demote_enc_t enc = {.omit = o->omit_demoted_reasoning};
     json_t *msgs = convert_messages(m, transformed, oauth, thinking_on, compaction_ok, comp_req != NULL, &enc);
@@ -3377,6 +3397,71 @@ static void resumption_refuse(const char *base_url) {
     pthread_mutex_unlock(&g_resume_mu);
 }
 
+/* `anthropic-beta` values an endpoint refused for a credential (rejectedBetas, omp b4b4356141): withheld from every
+ * later request with that base URL and key; omp keeps them in the provider session state */
+static strvec_t g_refused_betas; /* "<base>\x01<key>\x01<beta>", under g_resume_mu */
+
+static char *beta_entry(const ai_model_t *m, const char *key, const char *beta) {
+    char *base = resolve_base_url(m);
+    char *e = xasprintf("%s\x01%s\x01%s", base, key ? key : "", beta);
+    free(base);
+    return e;
+}
+
+static bool beta_refused(const ai_model_t *m, const char *key, const char *beta) {
+    char *e = beta_entry(m, key, beta);
+    pthread_mutex_lock(&g_resume_mu);
+    bool r = strvec_contains(&g_refused_betas, e);
+    pthread_mutex_unlock(&g_resume_mu);
+    free(e);
+    return r;
+}
+
+/* stripHeaderBetas over the refused set */
+static void strip_refused_betas(const ai_model_t *m, const char *key, http_headers_t *h) {
+    const char *v = http_headers_get(h, "anthropic-beta");
+    if (!v || !g_refused_betas.n) return;
+    sb_t kept = SB_INIT;
+    char *copy = xstrdup(v), *save = NULL;
+    for (char *t = strtok_r(copy, ",", &save); t; t = strtok_r(NULL, ",", &save)) {
+        char *b = str_trim(t);
+        if (*b && !beta_refused(m, key, b)) sb_appendf(&kept, "%s%s", kept.len ? "," : "", b);
+        free(b);
+    }
+    free(copy);
+    if (kept.len) http_headers_set(h, "anthropic-beta", kept.s);
+    else http_headers_del(h, "anthropic-beta");
+    sb_free(&kept);
+}
+
+/* rejectedAnthropicBetas: the values a 400 names in "Unexpected value(s) `a`, `b` for the `anthropic-beta` header"
+ * (never oauth-2025-04-20, which an OAuth credential needs); the ones not refused yet are latched. Their count. */
+static int refuse_betas(const ai_model_t *m, const char *key, int status, const char *text) {
+    if (status != 400 || !text) return 0;
+    const char *at = str_istr(text, "Unexpected value(s) ");
+    const char *end = at ? str_istr(at, " for the `anthropic-beta` header") : NULL;
+    if (!end) return 0;
+    at += strlen("Unexpected value(s) ");
+    int added = 0;
+    for (const char *p = memchr(at, '`', (size_t)(end - at)); p && p < end;) {
+        const char *q = memchr(p + 1, '`', (size_t)(end - p - 1));
+        if (!q) break;
+        char *beta = xstrndup(p + 1, (size_t)(q - p - 1));
+        if (*beta && strcmp(beta, BETA_OAUTH) && !beta_refused(m, key, beta)) {
+            char *e = beta_entry(m, key, beta);
+            pthread_mutex_lock(&g_resume_mu);
+            strvec_push(&g_refused_betas, e);
+            pthread_mutex_unlock(&g_resume_mu);
+            free(e);
+            LOGW("anthropic: endpoint rejected anthropic-beta %s, retrying without it", beta);
+            added++;
+        }
+        free(beta);
+        p = q + 1 < end ? memchr(q + 1, '`', (size_t)(end - q - 1)) : NULL;
+    }
+    return added;
+}
+
 /* the continuation loop: while the reply is paused with a token, resend the full body with the completed blocks as an
  * assistant prefill and the token. A failed continuation leaves the reply paused (the held frames go out); a caller
  * abort ends the turn. Returns the final transport rc; *err follows the last request. */
@@ -3585,6 +3670,7 @@ static json_t *anthropic_stream_once(const ai_model_t *m, const ai_context_t *ct
             const json_t *pm, *last = NULL;
             json_arr_foreach(json_get(params, "messages"), pi, pm) if (!str_eq(json_get_str(pm, "role"), "system")) last = pm;
             if (cc_agent_request(ctx, rro.thinking_enabled) && is_official_url(rbase) && !resumption_refused(rbase) &&
+                !beta_refused(m, key, BETA_RESUMPTION) &&
                 !str_eq(json_get_str(last, "role"), "assistant")) {
                 json_t *rz = json_obj();
                 json_set_str(rz, "type", "enabled");
@@ -3593,8 +3679,11 @@ static json_t *anthropic_stream_once(const ai_model_t *m, const ai_context_t *ct
             }
             free(rbase);
         }
+        /* `diagnostics` rides with its beta */
+        if (beta_refused(m, key, BETA_CACHE_DIAGNOSIS)) json_del(params, "diagnostics");
         http_headers_t h = {0};
         anthropic_build_headers(m, &lo, ctx, params, key, oauth, &h);
+        strip_refused_betas(m, key, &h);
         hk.fast_wanted = json_get_str(params, "speed") != NULL;
         char *base_now = resolve_base_url(m);
         anth_ro_t kro;
@@ -3624,6 +3713,8 @@ static json_t *anthropic_stream_once(const ai_model_t *m, const ai_context_t *ct
             http_headers_set(&h, "anthropic-beta", merged);
             free(merged);
         }
+        /* per-request betas follow body fields; a refused one stays withheld regardless */
+        strip_refused_betas(m, key, &h);
         char *body = anthropic_serialize_body(wire ? wire : params);
         json_free(wire);
         json_free(params);
@@ -3671,6 +3762,9 @@ static json_t *anthropic_stream_once(const ai_model_t *m, const ai_context_t *ct
             retry = true;
             version_retried = true;
         }
+        if (!retry && rc == -1 && !s.saw_start &&
+            (refuse_betas(m, key, status, err) > 0 || refuse_betas(m, key, status, ex.err_body) > 0))
+            retry = true;
         if (!retry && opted_resumption && rc == -1 && !s.saw_start && resumption_rejection(status, err, ex.err_body)) {
             LOGW("anthropic: endpoint rejected reply resumption, retrying without it");
             char *rbase = resolve_base_url(m);

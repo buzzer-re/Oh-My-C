@@ -1309,8 +1309,11 @@ json_t *build_system_prompt(const sysprompt_opts_t *o) {
     /* encourageEdits (default on): a critical rule makes file edits go through `edit` */
     json_set_bool(data, "encourageEdits", settings_bool("encourageEdits", true));
     json_set_bool(data, "subagent", o->subagent);
-    /* personality: "none" (and every subagent: sdk.ts passes "none" for agentKind "sub") skips the file lookup */
-    const char *pers = o->subagent ? "none" : settings_str("personality", "default");
+    /* interactiveChrome: a reader sees the reply rendered (TUI, RPC/ACP); a print run's reply is read as plain text */
+    json_set_bool(data, "interactiveChrome", !o->print_mode);
+    /* personality: "none" (and every subagent: sdk.ts passes "none" for agentKind "sub", and for a print run) skips
+     * the file lookup */
+    const char *pers = o->subagent || o->print_mode ? "none" : settings_str("personality", "default");
     char *pfile = pers && strcmp(pers, "none") != 0 ? load_override(o->cwd, "PERSONALITY.md", false) : NULL;
     if (pfile) {
         json_set_str(data, "personality", pfile);
