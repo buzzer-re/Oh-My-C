@@ -198,6 +198,7 @@ agent_tool_t *tool_edit_new(tool_env_t *env) {
     free(rel);
     agent_tool_t *t = agent_tool_new("edit", "Edit", desc, edit_schema(mode), edit_execute);
     t->strict = TOOL_STRICT;
+    t->effect = TOOL_EFFECT_WRITE; /* a write for later calls of its batch, whatever its tier (local:// needs none) */
     t->touched_files = tools_write_touched;
     t->examples = edit_examples(mode);
     free(desc);

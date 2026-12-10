@@ -406,6 +406,8 @@ check "read raw line numbers" '"lineNumbers":[5,6,7,8,9]'  bash -c '"$0" --model
 check "spill eof"      'Line 40000 is beyond end of file (30000 lines total). Use local://0.log:1 to read from the start, or local://0.log:30000 to read the last line.'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
 "$B" --model mock/mock-1 --session-dir "$T/sink" -c -p "read:local://99.log" >/dev/null 2>&1 </dev/null
 check "spill miss"     "Path 'local://99.log' not found"  python3 -I -c "$LASTMSG" "$T/req.jsonl"
+# a local:// write (no approval tier) is still a write for later calls of its message (omp eefe1ff73d)
+check "local write order" $'1:ordered-body'  "$B" --model mock/mock-1 --no-session -p 'seq:[[["write",{"path":"local://ord.md","content":"ordered-body\n"}],["read",{"path":"local://ord.md"}]]]'
 # a model-written N.log is never clobbered: the next spill id skips it
 "$B" --model mock/mock-1 --session-dir "$T/sink" -c -p 'seq:[["write",{"path":"local://1.log","content":"mine\n"}],["bash",{"command":"seq 1 30000"}]]' >/dev/null 2>&1 </dev/null
 check "spill skips"    "Read local://2.log for full output]"  python3 -I -c "$LASTMSG" "$T/req.jsonl"

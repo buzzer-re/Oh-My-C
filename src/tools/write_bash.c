@@ -612,6 +612,7 @@ agent_tool_t *tool_write_new(tool_env_t *env) {
                            "\"string\"}},\"required\":[\"path\",\"content\"],\"additionalProperties\":false}");
     agent_tool_t *t = agent_tool_new("write", "Write", desc, s, write_execute);
     t->strict = TOOL_STRICT;
+    t->effect = TOOL_EFFECT_WRITE; /* a write for later calls of its batch, whatever its tier (local:// needs none, omp eefe1ff73d) */
     t->touched_files = tools_write_touched;
     free(desc);
     t->ud = env;

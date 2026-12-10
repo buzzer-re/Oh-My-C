@@ -565,7 +565,8 @@ static int reject_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *arg
 }
 
 static int propose_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args, tool_result_t *out) {
-    UNUSED(ctx);
+    /* the plan is what this turn produced: every earlier call of the message, its plan write included, lands first */
+    if (!tools_wait_every(ctx)) return 0;
     tool_env_t *env = self->ud;
     if (!env || !env->propose_plan || !(env->plan_mode_active && env->plan_mode_active(env))) {
         tool_result_error(out, "No plan is awaiting approval \xe2\x80\x94 `propose` only accepts a plan title while plan mode is active.");
