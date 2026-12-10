@@ -1164,7 +1164,7 @@ check "acp forget"     "Remembered approvals forgotten; the next read or write a
 timeout 120 python3 -I "$ROOT/tests/e2e/acp_session.py" "$B" "$ROOT/tests/e2e/mock_mcp.py" > "$T/acp_session.out" 2>&1 </dev/null
 for c in init configOptions bootstrap "fs read" "fs write" "fs write unpersisted" terminal usage_update "turn usage" "terminal signal" "steering idle" \
          set_config_option "plan no form" "empty session" refusal "provider failure" "fork close" "stub close" "load replay" resume elicitation "mcp servers" "mcp details" "mcp acp servers" \
-         "plan role model" "cancel tool update"; do
+         "plan role model" "cancel tool update" "plain replay"; do
     check "acp $c" "ok $c" cat "$T/acp_session.out"
 done
 # tool approval (WP-10): tools.approvalMode tiers, tools.approval policies, restricted folders, CLI flags

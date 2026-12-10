@@ -194,9 +194,18 @@ c.call("session/close", {"sessionId": esid})
 check("empty session", esid not in listed and psid in listed and len(stub) == 1 and not os.path.exists(stub[0]), (listed, stub))
 c.close()
 
+# a prompt saved as plain-string content replays as its text (omp 6a9d549749, a14bd2cfe2)
+import glob as _glob
+sfile = [f for f in _glob.glob(os.path.join(os.environ["OMC_CODING_AGENT_DIR"], "sessions", "*", "*.jsonl")) if sid in f][0]
+last = json.loads(open(sfile).read().splitlines()[-1])
+with open(sfile, "a") as f:
+    f.write(json.dumps({"type": "message", "id": "plain001", "parentId": last["id"], "timestamp": last.get("timestamp"),
+                        "message": {"role": "user", "content": "a plain saved prompt", "timestamp": 0}}) + "\n")
 c = Client({})
 c.call("initialize", {"protocolVersion": 1, "clientCapabilities": {}})
 r, fr = c.call("session/load", {"sessionId": sid, "cwd": WORK, "mcpServers": []})
+check("plain replay", any(u.get("content", {}).get("text") == "a plain saved prompt" for u in updates(fr, "user_message_chunk")),
+      updates(fr, "user_message_chunk")[-1:])
 kinds = [u["sessionUpdate"] for u in updates(fr)]
 check("load replay", "user_message_chunk" in kinds and "tool_call" in kinds and "tool_call_update" in kinds
       and "configOptions" in r["result"], kinds)

@@ -2680,9 +2680,16 @@ out:
 
 /* ---------- history replay (#replaySessionHistory) ---------- */
 
-/* #extractReplayContent: text and image blocks of an array content */
+/* #extractReplayContent: text and image blocks of an array content; user, developer and custom messages may store
+ * their body as a plain string */
 static json_t *replay_content(const json_t *content) {
     json_t *out = json_arr(), *it;
+    if (json_is_str(content) && *json_sv(content)) {
+        json_t *b = json_obj();
+        json_set_str(b, "type", "text");
+        json_set_str(b, "text", json_sv(content));
+        json_push(out, b);
+    }
     json_arr_foreach(json_is_arr(content) ? content : NULL, i, it) {
         const char *type = json_get_str(it, "type");
         if (str_eq(type, "text") && str_prop(it, "text")) {
