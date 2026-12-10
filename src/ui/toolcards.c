@@ -510,6 +510,9 @@ void render_tool(msgview_t *v, int width, strvec_t *out) {
     }
     tc_call_t c;
     fill_call(&c, v->tool_name, v->args, result, v->done, json_get_bool(st, "partial", !v->done), v->done && v->is_error);
+    /* tool-block.ts renderContext.frozen (omp 9869b815cb): a settled task card that no longer receives job frames is a
+     * snapshot; its live rows stop their clocks */
+    if (str_eq(v->tool_name, "task")) c.frozen = v->done && !json_get_bool(st, "parked", false);
     if (!v->done) {
         int64_t start = json_get_int(st, "startMs", 0);
         if (start) {
