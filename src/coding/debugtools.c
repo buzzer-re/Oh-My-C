@@ -17,6 +17,25 @@
 
 extern char **environ;
 
+/* omp's JS-runtime tools (performance, work, remote-debugger), its log and raw-SSE viewers (omc keeps no process logs
+ * or SSE capture) and the terminal-protocol probe are left out */
+const debug_tool_t DEBUG_TOOLS[] = {
+    {"open-artifacts", "Open: artifact folder", "Open session artifacts in file manager"},
+    {"dump", "Report: dump session", "Create report bundle immediately"},
+    {"memory", "Report: memory issue", "Memory statistics + bundle"},
+    {"system", "View: system info", "Show environment details"},
+    {"terminal", "View: terminal state", "Subprotocols, geometry, scrollback strategy"},
+    {"transcript", "Export: TUI transcript", "Write visible TUI conversation to a temp txt"},
+    {"clear-cache", "Clear: artifact cache", "Remove saved tool outputs from sessions unused for 30 days"},
+};
+const size_t DEBUG_TOOLS_N = ARRAY_LEN(DEBUG_TOOLS);
+
+bool debug_is_tool(const char *id) {
+    for (size_t i = 0; i < DEBUG_TOOLS_N; i++)
+        if (str_eq(DEBUG_TOOLS[i].id, id)) return true;
+    return false;
+}
+
 /* ---------- system info (system-info.ts) ---------- */
 
 /* Darwin kernel major -> macOS marketing name */

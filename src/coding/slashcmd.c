@@ -2,6 +2,7 @@
 #include "coding/slashcmd.h"
 
 #include "coding/advisor.h"
+#include "coding/debugtools.h"
 #include "coding/memory.h"
 #include "coding/modelctl.h"
 #include "coding/modelpreset.h"
@@ -217,6 +218,12 @@ static void registry_init(void) {
             for (size_t j = 0; j < c->nsubs; j++)
                 if (str_eq(c->subs[j].name, "minimal") && (!c->subs[j].description || !*c->subs[j].description))
                     c->subs[j].description = "Very brief reasoning (~1k tokens)";
+        /* /debug's subcommands are DEBUG_TOOLS (the extractor can't evaluate the map) */
+        if (!strcmp(c->name, "debug") && !c->nsubs) {
+            free(c->subs);
+            c->subs = xcalloc(DEBUG_TOOLS_N + 1, sizeof *c->subs);
+            for (size_t j = 0; j < DEBUG_TOOLS_N; j++) c->subs[c->nsubs++] = (slash_sub_t){DEBUG_TOOLS[j].id, DEBUG_TOOLS[j].detail, NULL};
+        }
         /* /resume: omc has no foreign-session (@claude/@codex) import */
         if (!strcmp(c->name, "resume")) c->inline_hint = "[session id]";
         if (!strcmp(c->name, "restart")) c->description = "Restart omc with the same launch flags, resuming this session";

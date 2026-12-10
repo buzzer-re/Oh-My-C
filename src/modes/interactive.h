@@ -107,6 +107,8 @@ void updatectl_shutdown(void);
 
 /* debugctl.c (/debug, Shift+Ctrl+D: debug/index.ts DebugSelectorComponent) */
 void dc_debug_open(ui_t *u);
+/* `/debug <tool>` (runDebugTool): runs DEBUG_TOOLS entry `id`, or warns on an unknown one */
+void dc_debug_run(ui_t *u, const char *id);
 /* formatTerminalState over omc's renderer state (owned; exposed for tests) */
 char *ui_debug_terminal_state(int cols, int rows, bool sync_output);
 
