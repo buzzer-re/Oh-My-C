@@ -256,6 +256,12 @@ static void registry_init(void) {
     xi->tui = true;
     xi->subs = xcalloc(1, sizeof *xi->subs);
     vec_push(&g_reg, xi);
+    slash_cmd_t *sf = xcalloc(1, sizeof *sf);
+    sf->name = "switch-folder";
+    sf->description = "Pick a session from any folder and open it here; /resume here lists it too, its old folder keeps it";
+    sf->tui = true;
+    sf->subs = xcalloc(1, sizeof *sf->subs);
+    vec_push(&g_reg, sf);
     slash_cmd_t *m = xcalloc(1, sizeof *m);
     m->name = "migrate";
     m->description = "Copy your omp configuration into omc";

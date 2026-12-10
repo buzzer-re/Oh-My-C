@@ -1557,11 +1557,12 @@ void ix_start_queued_run(ui_t *u) {
 /* rebuild the transcript view from the session */
 static void reload_chat(ui_t *u) { ui_chat_rebuild(u); }
 
-/* resume another session file (session selector) */
-void ui_resume_session(ui_t *u, const char *path) {
+/* the transcript rebuild draws the `session-folder` note app_switch_session may add (app_note_folder) */
+static bool resume_at(ui_t *u, const char *path) {
     ui_btw_dispose(u);
     char *err = NULL;
-    if (app_switch_session(u->app, path, &err) != 0) add_notice(u, "error", err);
+    bool ok = app_switch_session(u->app, path, &err) == 0;
+    if (!ok) add_notice(u, "error", err);
     else {
         toolcard_frames_reset();
         reload_chat(u);
@@ -1572,6 +1573,30 @@ void ui_resume_session(ui_t *u, const char *path) {
     }
     free(err);
     tui_request_render(u->tui);
+    return ok;
+}
+
+/* resume another session file (session selector) */
+void ui_resume_session(ui_t *u, const char *path) { resume_at(u, path); }
+
+/* /switch-folder's pick (omc-only): list the session in this folder too (a link; it stays in its own) and open it here */
+void ui_switch_folder_pick(ui_t *u, const char *path) {
+    char *from = session_recorded_cwd(path), *here = app_session_dir_here(u->app), *err = NULL;
+    if (session_link_here(path, here, NULL, &err) != 0) {
+        char *m = xasprintf("Could not link the session to this folder: %s", err ? err : "unknown error");
+        add_notice(u, "error", m);
+        free(m);
+    } else if (resume_at(u, path)) {
+        char *shown = from ? path_display(from, NULL) : NULL;
+        char *m = shown ? xasprintf("Session linked to this folder: /resume here lists it, and %s keeps it too.", shown)
+                        : xstrdup("Session linked to this folder: /resume here lists it.");
+        add_notice(u, "info", m);
+        free(m);
+        free(shown);
+    }
+    free(err);
+    free(here);
+    free(from);
 }
 
 
@@ -3889,6 +3914,9 @@ static bool handle_command_inner(ui_t *u, const char *line) {
             } else ui_resume_session(u, path);
             free(path);
         }
+    } else if (!strcmp(cmd, "switch-folder")) { /* omc-only */
+        if (u->worker_running) add_notice(u, "warning", "Wait for the current turn to finish before switching sessions.");
+        else ui_overlay_session_switch(u);
     } else if (!strcmp(cmd, "compact")) { /* builtin-lifecycle.ts compact handleTui + handleCompactCommand */
         const char *mode;
         char *focus, *err = NULL;

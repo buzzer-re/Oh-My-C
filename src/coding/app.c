@@ -2903,6 +2903,7 @@ app_t *app_create(const app_opts_t *o, char **err) {
     }
     if (resumed) app_recover_exited_turn(a);
     if (resumed) load_session_into_agent(a);
+    if (resumed && !o->subagent) app_note_folder(a);
     /* sdk.ts recordInitialModelChange: an explicit model (or role) on a resumed session is recorded as the default
      * entry, then its role's own entry so retry chain lookup prefers that role's chain while resume still restores
      * this model as the default */
@@ -5007,6 +5008,7 @@ int app_switch_session(app_t *a, const char *path, char **err) {
     free(a->agent->session_id);
     a->agent->session_id = xstrdup(session_id(s));
     load_session_into_agent(a);
+    app_note_folder(a);
     a->title_done = s->title != NULL;
     costgate_reseed(a);
     app_reset_tool_state(a);
@@ -5457,6 +5459,35 @@ out:
     return rc;
 }
 
+/* a displayed custom message of `type` with `body` and details {fromCwd, cwd}: the transcript entry, the context
+ * message and the painted message (owned) */
+static json_t *announce_folder(app_t *a, const char *type, const char *body, const char *from_cwd, const char *cwd) {
+    json_t *det = json_obj();
+    json_set_str(det, "fromCwd", from_cwd);
+    json_set_str(det, "cwd", cwd);
+    if (a->session) {
+        json_t *e = json_obj();
+        json_set_str(e, "type", "custom_message");
+        json_set_str(e, "customType", type);
+        json_set_str(e, "content", body);
+        json_set_bool(e, "display", true);
+        json_set(e, "details", json_clone(det));
+        session_append_entry(a->session, e);
+    }
+    json_t *m = msg_user_text(body);
+    json_set_str(m, "customType", type);
+    json_set_bool(m, "display", true);
+    json_set(m, "details", json_clone(det));
+    agent_append_message(a->agent, m);
+    json_t *shown = json_obj();
+    json_set_str(shown, "role", "custom");
+    json_set_str(shown, "customType", type);
+    json_set_str(shown, "content", body);
+    json_set_bool(shown, "display", true);
+    json_set(shown, "details", det);
+    return shown;
+}
+
 /* session-move-notice.ts announceSessionMove: a displayed `session-move` custom message (prompts/session/move.md)
  * so the model reads where the session now lives; the transcript entry and the context message. Returns the message
  * (owned) for a host that paints it. */
@@ -5466,26 +5497,57 @@ json_t *app_announce_move(app_t *a, const char *from_cwd, const char *cwd) {
     json_set_str(det, "cwd", cwd);
     char *raw = prompt_render("coding-agent/prompts/session/move.md", det), *body = str_trim(raw ? raw : "");
     free(raw);
-    if (a->session) {
-        json_t *e = json_obj();
-        json_set_str(e, "type", "custom_message");
-        json_set_str(e, "customType", "session-move");
-        json_set_str(e, "content", body);
-        json_set_bool(e, "display", true);
-        json_set(e, "details", json_clone(det));
-        session_append_entry(a->session, e);
-    }
-    json_t *m = msg_user_text(body);
-    json_set_str(m, "customType", "session-move");
-    json_set_bool(m, "display", true);
-    json_set(m, "details", json_clone(det));
-    agent_append_message(a->agent, m);
-    json_t *shown = json_obj();
-    json_set_str(shown, "role", "custom");
-    json_set_str(shown, "customType", "session-move");
-    json_set_str(shown, "content", body);
-    json_set_bool(shown, "display", true);
-    json_set(shown, "details", det);
+    json_free(det);
+    json_t *shown = announce_folder(a, "session-move", body, from_cwd, cwd);
     free(body);
     return shown;
+}
+
+/* omc-only (/switch-folder): the session is listed in several folders and now runs in `cwd`, while the files of
+ * `from_cwd` stay where they are, so earlier paths are not remapped as a move's are */
+json_t *app_announce_switch_folder(app_t *a, const char *from_cwd, const char *cwd) {
+    char *body = xasprintf("This session now works in `%s`; it last worked in `%s`. That folder still exists and keeps "
+                           "its own files: paths from earlier turns under `%s` refer to it, not to `%s`. Check files "
+                           "under `%s` before relying on what earlier turns found.",
+                           cwd, from_cwd, from_cwd, cwd, cwd);
+    json_t *shown = announce_folder(a, "session-folder", body, from_cwd, cwd);
+    free(body);
+    return shown;
+}
+
+/* details.cwd of the newest `session-move` / `session-folder` message on the current branch (owned), NULL none */
+static char *last_folder_cwd(app_t *a) {
+    json_t *path = session_current_path(a->session), *e;
+    char *cwd = NULL;
+    for (size_t i = json_len(path); i-- > 0 && !cwd;) {
+        e = json_at(path, i);
+        const char *t = json_get_str(e, "customType");
+        if (str_eq(json_get_str(e, "type"), "custom_message") && (str_eq(t, "session-move") || str_eq(t, "session-folder"))) {
+            const char *c = json_get_str(json_get_obj(e, "details"), "cwd");
+            if (c) cwd = xstrdup(c);
+        }
+    }
+    json_free(path);
+    return cwd;
+}
+
+/* the folder's session dir the /resume picker lists (always the cwd's, as ui/sessions.c sess_load) */
+char *app_session_dir_here(app_t *a) { return session_dir_for_cwd(a->cwd); }
+
+bool app_note_folder(app_t *a) {
+    if (!a->session || !a->session->persist) return false;
+    char *prev = last_folder_cwd(a);
+    if (!prev) { /* no folder notice yet: a session this folder lists through a link last worked where it was made */
+        char *here = app_session_dir_here(a);
+        if (session_linked_in(here, session_id(a->session))) prev = xstrdup(session_cwd(a->session));
+        free(here);
+    }
+    char *p = prev ? path_abs(prev, NULL) : NULL, *c = path_abs(a->cwd, NULL);
+    json_t *shown = p && strcmp(p, c) != 0 ? app_announce_switch_folder(a, p, c) : NULL;
+    bool noted = shown != NULL;
+    json_free(shown); /* hosts paint it from the session's entries */
+    free(prev);
+    free(p);
+    free(c);
+    return noted;
 }

@@ -492,6 +492,15 @@ int app_fresh_session(app_t *a);
 int app_move(app_t *a, const char *dir, char **err);
 /* announceSessionMove: record the move (`session-move` custom message) for the model; the message (owned) to paint */
 json_t *app_announce_move(app_t *a, const char *from_cwd, const char *cwd);
+/* /switch-folder (omc-only): a displayed `session-folder` custom message telling the model the session now runs in
+ * `cwd` while `from_cwd` keeps its own files; same shape and return as app_announce_move */
+json_t *app_announce_switch_folder(app_t *a, const char *from_cwd, const char *cwd);
+/* /switch-folder (omc-only): after a session opens, tell the model when it last worked in another folder than a->cwd
+ * (its newest `session-move` / `session-folder` message, else its own cwd when this folder lists it through a link).
+ * Called on resume (app_switch_session) and on a resumed start. Returns whether a notice was added. */
+bool app_note_folder(app_t *a);
+/* the session dir the /resume picker lists for this folder (the cwd's), owned */
+char *app_session_dir_here(app_t *a);
 /* multi-root workspace edits applied to the live session (system prompt refreshed) */
 int app_add_workspace_dir(app_t *a, const char *dir, char **resolved, char **err); /* session_add_workspace_dir */
 int app_remove_workspace_dir(app_t *a, const char *dir, char **resolved);          /* session_remove_workspace_dir */

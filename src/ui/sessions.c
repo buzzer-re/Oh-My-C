@@ -59,6 +59,8 @@ typedef struct {
     size_t sel;
     char *query;
     bool all_projects;
+    bool switch_mode; /* /switch-folder: all projects, minus this folder's own sessions; Enter links and opens */
+    char *here_dir;   /* switch mode: this folder's session dir */
     strvec_t pins; /* pinned session ids */
     int mode;      /* 0 list, 1 delete confirmation, 2 rename */
     int choice;    /* delete dialog: 0 Yes, 1 No */
@@ -759,6 +761,28 @@ static void sess_refilter(sess_view_t *v) {
 static void sess_set_rows(sess_view_t *v, session_list_t list, smeta_t *meta) {
     meta_free(v->meta, v->all.n);
     session_list_free(&v->all);
+    if (v->switch_mode) { /* the open session and this folder's own sessions have nothing to switch */
+        const char *cur = v->u->app->session ? v->u->app->session->file : NULL;
+        size_t w = 0;
+        for (size_t i = 0; i < list.n; i++) {
+            char *d = path_dirname(list.v[i].path);
+            bool drop = str_eq(list.v[i].path, cur) || str_eq(d, v->here_dir);
+            free(d);
+            if (drop) {
+                meta_clear(&meta[i]);
+                continue;
+            }
+            if (w != i) {
+                session_info_t t = list.v[w];
+                list.v[w] = list.v[i];
+                list.v[i] = t;
+                meta[w] = meta[i];
+                memset(&meta[i], 0, sizeof meta[i]);
+            }
+            w++;
+        }
+        while (list.n > w) session_list_remove(&list, list.n - 1);
+    }
     v->all = list;
     v->meta = meta;
 }
@@ -1089,8 +1113,11 @@ static void srow_make(const sess_view_t *v, size_t i, srow_t *r) {
         free(l);
         r->heading_detail = family_passage(v, si, v->fam_count[root] - 1);
     }
-    if (!v->all_projects) return;
-    char *raw = s->cwd && *s->cwd ? xstrdup(s->cwd) : path_dirname(s->path ? s->path : ""), *folder = path_display(raw, NULL);
+    if (!v->all_projects && !s->link) return;
+    char *raw = s->cwd && *s->cwd ? xstrdup(s->cwd) : path_dirname(s->path ? s->path : ""), *shown = path_display(raw, NULL);
+    /* a session this folder lists through /switch-folder names the folder it lives in */
+    char *folder = s->link && !v->all_projects ? xasprintf("linked from %s", shown) : xstrdup(shown);
+    free(shown);
     free(raw);
     if (r->detail) {
         char *d = xasprintf("%s \xc2\xb7 %s", folder, r->detail);
@@ -1375,7 +1402,7 @@ static void delete_dialog_lines(sess_view_t *v, int width, strvec_t *out) {
     char *h = xasprintf("%s/%s navigate  %s select  %s cancel", ud, dd, e, esc);
     strvec_push_own(&body, S(TUI_TC_DIM, h));
     strvec_push(&body, "");
-    strvec_push_own(out, ui_box_top(width, "Delete session?"));
+    strvec_push_own(out, ui_box_top(width, s->link ? "Remove session from this folder?" : "Delete session?"));
     for (size_t i = 0; i < body.n; i++) strvec_push_own(out, ui_box_row(body.v[i], width));
     strvec_push_own(out, ui_box_bottom(width));
     strvec_free(&body);
@@ -1413,7 +1440,8 @@ static void sess_render(tui_component_t *c, int width, strvec_t *out) {
     sess_view_t *v = (sess_view_t *)c;
     int rows = MAX(8, tui_term(v->u->tui)->rows);
     int inner = MAX(1, width - 4);
-    char *title = xasprintf("Resume Session (%s)", v->all_projects ? "all projects" : "current folder");
+    char *title = v->switch_mode ? xstrdup("Switch Session Folder (all projects)")
+                                 : xasprintf("Resume Session (%s)", v->all_projects ? "all projects" : "current folder");
     strvec_t lines = {0};
     strvec_push_own(&lines, ui_box_top(width, title));
     free(title);
@@ -1447,8 +1475,10 @@ static void sess_render(tui_component_t *c, int width, strvec_t *out) {
     char *fk = root != FNONE ? ui_editor_key("app.session.family") : xstrdup("");
     char *fam = *fk ? xasprintf(" \xc2\xb7 %s %s", fk, strvec_contains(&v->open, v->all.v[root].path) ? "fold forks" : "show forks")
                     : xstrdup("");
-    char *hint = xasprintf("[%s%s rename \xc2\xb7 %s %s%s \xc2\xb7 %s select \xc2\xb7 %s %s \xc2\xb7 %s cancel]", del, f2, pk,
-                           unpin ? "unpin" : "pin", fam, e, tab, v->all_projects ? "current folder" : "all projects", esc);
+    char *scope = v->switch_mode ? xstrdup("") : xasprintf(" \xc2\xb7 %s %s", tab, v->all_projects ? "current folder" : "all projects");
+    char *hint = xasprintf("[%s%s rename \xc2\xb7 %s %s%s \xc2\xb7 %s %s%s \xc2\xb7 %s cancel]", del, f2, pk,
+                           unpin ? "unpin" : "pin", fam, e, v->switch_mode ? "switch here" : "select", scope, esc);
+    free(scope);
     free(dk);
     free(del);
     free(f2);
@@ -1480,18 +1510,19 @@ static void sess_close(sess_view_t *v) {
 
 static void delete_selected(sess_view_t *v) {
     const session_info_t *s = &v->all.v[v->vis.v[v->sel]];
-    char *path = xstrdup(s->path);
+    char *path = xstrdup(s->path), *link = s->link ? xstrdup(s->link) : NULL;
     ui_t *u = v->u;
     const char *cur = u->app->session ? u->app->session->file : NULL;
-    if (cur && !strcmp(cur, path)) { /* #detachActiveSessionBeforeDeletion: move to a fresh session */
+    /* a linked row's delete removes only this folder's link: the session stays in its own folder */
+    if (!link && cur && !strcmp(cur, path)) { /* #detachActiveSessionBeforeDeletion: move to a fresh session */
         app_new_session(u->app);
         tui_container_clear(u->chat);
     }
-    if (unlink(path) != 0 && errno != ENOENT) {
+    if (unlink(link ? link : path) != 0 && errno != ENOENT) {
         free(v->error);
-        v->error = xasprintf("Failed to delete session: %s", strerror(errno));
+        v->error = xasprintf(link ? "Failed to remove the link: %s" : "Failed to delete session: %s", strerror(errno));
     } else {
-        if (str_ends(path, ".jsonl")) {
+        if (!link && str_ends(path, ".jsonl")) {
             char *art = xstrndup(path, strlen(path) - 6);
             fs_rm_rf(art);
             free(art);
@@ -1506,6 +1537,7 @@ static void delete_selected(sess_view_t *v) {
         if (v->vis.n) v->sel = MIN(keep, v->vis.n - 1);
     }
     free(path);
+    free(link);
 }
 
 static void rename_selected(sess_view_t *v) {
@@ -1673,16 +1705,18 @@ static bool sess_key(tui_component_t *c, const tui_key_t *k) {
     /* the query keeps Ctrl+A / Ctrl+E for its caret; Home and End move through the results */
     else if (tui_key_matches(k, "home")) v->sel = 0;
     else if (tui_key_matches(k, "end")) v->sel = n ? n - 1 : 0;
-    else if (tui_key_matches(k, "tab")) {
+    else if (tui_key_matches(k, "tab") && !v->switch_mode) {
         v->all_projects = !v->all_projects;
         sess_load(v);
     } else if (tui_key_matches(k, "enter")) {
         if (!n) return true;
         char *path = xstrdup(v->all.v[v->vis.v[v->sel]].path);
         ui_t *u = v->u;
+        bool sw = v->switch_mode;
         sess_close(v);
         ix_startup_picker_closed(u, true);
-        ui_resume_session(u, path);
+        if (sw) ui_switch_folder_pick(u, path);
+        else ui_resume_session(u, path);
         free(path);
         return true;
     } else {
@@ -1710,6 +1744,7 @@ static void sess_destroy(tui_component_t *c) {
     sess_view_t *v = (sess_view_t *)c;
     if (g_sess_view == v) g_sess_view = NULL;
     strvec_free(&v->deleted);
+    free(v->here_dir);
     json_free(v->renamed);
     meta_free(v->meta, v->all.n);
     session_list_free(&v->all);
@@ -1732,10 +1767,17 @@ static void sess_destroy(tui_component_t *c) {
 
 static const tui_component_vt SESS_VT = {"session-selector", sess_render, sess_key, NULL, sess_destroy};
 
-void ui_overlay_session(ui_t *u) {
+static void sess_open(ui_t *u, bool switch_mode) {
     sess_view_t *v = xcalloc(1, sizeof *v);
     tui_component_init(&v->base, &SESS_VT);
     v->u = u;
+    v->switch_mode = switch_mode;
+    v->all_projects = switch_mode;
+    if (switch_mode) {
+        char *d = session_dir_for_cwd(u->app->cwd);
+        v->here_dir = path_abs(d, NULL);
+        free(d);
+    }
     pins_load(v);
     g_sess_view = v;
     sess_load(v);
@@ -1744,3 +1786,9 @@ void ui_overlay_session(ui_t *u) {
     tui_overlay_show(u->tui, &v->base, &o);
     tui_overlay_block_under(u->tui, &v->base); /* blockUnderlyingFocus (omp 61384081d3) */
 }
+
+void ui_overlay_session(ui_t *u) { sess_open(u, false); }
+
+/* /switch-folder (omc-only): the picker over every project's sessions; Enter links the pick into this folder and opens
+ * it (ui_switch_folder_pick in interactive.c) */
+void ui_overlay_session_switch(ui_t *u) { sess_open(u, true); }

@@ -1309,6 +1309,7 @@ if python3 -c 'import pty' 2>/dev/null; then
     check "tui mentions"  "mentions tui ok"  python3 -I "$ROOT/tests/e2e/mentions_tui.py" "$B" "$T/mentions"
     check "tui resume"   "resume tui ok" python3 -I "$ROOT/tests/e2e/resume_tui.py" "$B" "$T/req.jsonl" "$T/resume"
     check "tui transcript" "transcript tui ok" python3 -I "$ROOT/tests/e2e/transcript_tui.py" "$B" "$T/req.jsonl" "$T/transcript"
+    check "tui switch folder" "switch folder tui ok" python3 -I "$ROOT/tests/e2e/switch_folder_tui.py" "$B" "$T/req.jsonl" "$T/switch_folder"
     check "tui btw inject"  "btw inject tui ok"  python3 -I "$ROOT/tests/e2e/btw_inject_tui.py" "$B" "$T/req.jsonl" "$T/btw_inject"
     check "tui rewind branch" "rewind tui ok"  python3 -I "$ROOT/tests/e2e/rewind_tui.py" "$B" "$T/rewind"
     check "tui predictions"  "predict tui ok"  python3 -I "$ROOT/tests/e2e/predict_tui.py" "$B" "$T/req.jsonl" "$T/predict"

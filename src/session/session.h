@@ -226,9 +226,16 @@ typedef struct {
     int64_t mtime_ms;
     int64_t created_ms; /* header timestamp, 0 unknown */
     int message_count;
+    char *link;         /* listed through this folder's link (/switch-folder): the link file; NULL for its own session */
 } session_info_t;
 typedef VEC(session_info_t) session_list_t;
-int session_list(const char *dir, session_list_t *out);   /* one project dir, sorted newest first */
+int session_list(const char *dir, session_list_t *out);   /* one project dir with its linked sessions, newest first */
+/* /switch-folder (omc-only): list the session file `target` in the project session dir `dir` too, by a link file there
+ * (`<id>.link.json`); the session stays where it is. 0 (an existing link is refreshed), or -1 with *err (owned).
+ * *link_out (optional) gets the link's path (owned). */
+int session_link_here(const char *target, const char *dir, char **link_out, char **err);
+/* whether the project session dir `dir` lists the session `id` through a link */
+bool session_linked_in(const char *dir, const char *id);
 /* isSessionLeaseHeld: whether a running process (this one included) writes the session with this id */
 bool session_lease_held(const char *id);
 /* dropOnCloseIfEmpty (omp 16ecbee2f7): delete the session file `file` when, re-read from disk, it still holds only

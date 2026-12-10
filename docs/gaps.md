@@ -132,7 +132,7 @@ implements (commands and subcommands). TUI handlers: `handle_command()` in `src/
 text-mode handlers (RPC `prompt`, ACP `session/prompt`, TUI fallback) in slashcmd.c; autocomplete in
 `src/ui/slash.c`. An unknown `/word`, or args to a command without allowArgs, go to the model.
 
-omc-only commands (not in omp): `/migrate`, `/quiet`, `/export-transcript`, `/import-transcript`.
+omc-only commands (not in omp): `/migrate`, `/quiet`, `/export-transcript`, `/import-transcript`, `/switch-folder`.
 
 | Command (aliases) | Upstream | omc | Status | Notes |
 |---|---|---|---|---|

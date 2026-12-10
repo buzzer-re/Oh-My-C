@@ -2015,6 +2015,7 @@ static void session_info_free(session_info_t *i) {
     free(i->parent);
     free(i->fork_trigger);
     free(i->branch_of);
+    free(i->link);
 }
 
 /* an ISO-8601 UTC timestamp (`2026-01-02T03:04:05.678Z`) in ms, 0 when unreadable */
@@ -2185,37 +2186,132 @@ static int cmp_info(const void *a, const void *b) {
     return x < y ? 1 : x > y ? -1 : 0;
 }
 
-int session_list(const char *dir, session_list_t *out) {
-    memset(out, 0, sizeof(*out));
-    dirlist_t dl;
-    if (fs_list_dir(dir, &dl) != 0) return -1;
-    for (size_t i = 0; i < dl.n; i++) {
-        if (dl.v[i].is_dir || !str_ends(dl.v[i].name, ".jsonl")) continue;
-        char *p = path_join(dir, dl.v[i].name);
-        session_info_t info;
-        if (read_info(p, &info)) vec_push(out, info);
-        free(p);
+/* ---------- folder links (/switch-folder, omc-only) ----------
+ * `<id>.link.json` in a project's session dir lists a session that lives in another project's dir: that folder's
+ * listing (/resume, --continue, resume by id) shows it, opening the original file, so both folders hold one session.
+ * The all-projects listing skips links, so each session shows once there. */
+#define LINK_SUFFIX ".link.json"
+
+/* the session file a link names (owned), re-found by its id when the file moved (/move) and the link rewritten; a
+ * link whose session is gone is removed. NULL then. */
+static char *link_resolve(const char *link_file) {
+    char *text = fs_read(link_file, NULL);
+    json_t *j = text ? json_parse_str(text) : NULL;
+    free(text);
+    const char *target = json_get_str(j, "target"), *id = json_get_str(j, "id");
+    char *found = NULL;
+    if (str_eq(json_get_str(j, "type"), "omc-session-link") && target && fs_is_file(target)) found = xstrdup(target);
+    else if (str_eq(json_get_str(j, "type"), "omc-session-link") && id && session_id_valid(id)) {
+        found = session_file_by_id(id, NULL, true);
+        if (found) {
+            json_set_str(j, "target", found);
+            char *fixed = json_dump(j, 2);
+            fs_write_atomic(link_file, fixed, strlen(fixed), 0600);
+            free(fixed);
+        } else {
+            unlink(link_file);
+        }
     }
-    dirlist_free(&dl);
-    if (out->n > 1) xqsort(out->v, out->n, sizeof(session_info_t), cmp_info);
-    return 0;
+    json_free(j);
+    return found;
 }
 
-int session_list_titled(const char *dir, session_list_t *out) {
-    memset(out, 0, sizeof(*out));
+static void list_dir(const char *dir, session_list_t *out, bool titled, bool links) {
     dirlist_t dl;
-    if (fs_list_dir(dir, &dl) != 0) return -1;
+    if (fs_list_dir(dir, &dl) != 0) return;
     for (size_t i = 0; i < dl.n; i++) {
         if (dl.v[i].is_dir || !str_ends(dl.v[i].name, ".jsonl")) continue;
         char *p = path_join(dir, dl.v[i].name);
         session_info_t info;
         bool is_session;
-        if (read_head_info(p, &info, &is_session)) vec_push(out, info);
+        if (titled ? read_head_info(p, &info, &is_session) : read_info(p, &info)) vec_push(out, info);
         free(p);
+    }
+    for (size_t i = 0; links && i < dl.n; i++) {
+        if (dl.v[i].is_dir || !str_ends(dl.v[i].name, LINK_SUFFIX)) continue;
+        char *lf = path_join(dir, dl.v[i].name), *target = link_resolve(lf);
+        bool dup = false;
+        for (size_t k = 0; target && k < out->n && !dup; k++) dup = str_eq(out->v[k].path, target);
+        session_info_t info;
+        bool is_session;
+        if (target && !dup && (titled ? read_head_info(target, &info, &is_session) : read_info(target, &info))) {
+            info.link = lf;
+            lf = NULL;
+            vec_push(out, info);
+        }
+        free(target);
+        free(lf);
     }
     dirlist_free(&dl);
     if (out->n > 1) xqsort(out->v, out->n, sizeof(session_info_t), cmp_info);
+}
+
+int session_list(const char *dir, session_list_t *out) {
+    memset(out, 0, sizeof(*out));
+    if (!fs_is_dir(dir)) return -1;
+    list_dir(dir, out, false, true);
     return 0;
+}
+
+int session_list_titled(const char *dir, session_list_t *out) {
+    memset(out, 0, sizeof(*out));
+    if (!fs_is_dir(dir)) return -1;
+    list_dir(dir, out, true, true);
+    return 0;
+}
+
+bool session_linked_in(const char *dir, const char *id) {
+    if (!dir || !id || !session_id_valid(id)) return false;
+    char *name = xasprintf("%s" LINK_SUFFIX, id), *lf = path_join(dir, name);
+    bool linked = fs_is_file(lf);
+    free(lf);
+    free(name);
+    return linked;
+}
+
+int session_link_here(const char *target, const char *dir, char **link_out, char **err) {
+    *err = NULL;
+    if (link_out) *link_out = NULL;
+    session_info_t info;
+    char *abs = path_abs(target, NULL), *tdir = path_dirname(abs), *ndir = path_abs(dir, NULL);
+    int rc = -1;
+    if (!read_info(abs, &info)) {
+        *err = xasprintf("%s is not a session file", abs);
+        goto out;
+    }
+    if (str_eq(tdir, ndir)) *err = xstrdup("This session already belongs to this folder.");
+    else if (!info.id || !session_id_valid(info.id)) *err = xasprintf("%s has no valid session id", abs);
+    else {
+        char *name = xasprintf("%s" LINK_SUFFIX, info.id), *lf = path_join(ndir, name);
+        json_t *j = json_obj();
+        json_set_str(j, "type", "omc-session-link");
+        json_set_int(j, "version", 1);
+        json_set_str(j, "id", info.id);
+        json_set_str(j, "target", abs);
+        if (info.cwd) json_set_str(j, "fromCwd", info.cwd);
+        json_set(j, "linkedAt", json_str_own(iso8601_now()));
+        char *text = json_dump(j, 2);
+        fs_mkdir_p(ndir, 0700);
+        int w = fs_write_atomic(lf, text, strlen(text), 0600);
+        if (w != 0) *err = xasprintf("cannot write %s: %s", lf, strerror(-w));
+        else {
+            rc = 0;
+            if (link_out) {
+                *link_out = lf;
+                lf = NULL;
+            }
+        }
+        free(text);
+        json_free(j);
+        free(lf);
+        free(name);
+    }
+    session_info_free(&info);
+out:
+    free(abs);
+    free(tdir);
+    free(ndir);
+    return rc;
 }
 
 int session_list_all_titled(session_list_t *out) {
@@ -2226,11 +2322,10 @@ int session_list_all_titled(session_list_t *out) {
         for (size_t i = 0; i < dl.n; i++) {
             if (!dl.v[i].is_dir) continue;
             char *d = path_join(root, dl.v[i].name);
-            session_list_t sub;
-            if (session_list_titled(d, &sub) == 0) {
-                for (size_t k = 0; k < sub.n; k++) vec_push(out, sub.v[k]);
-                vec_free(&sub);
-            }
+            session_list_t sub = {0};
+            list_dir(d, &sub, true, false);
+            for (size_t k = 0; k < sub.n; k++) vec_push(out, sub.v[k]);
+            vec_free(&sub);
             free(d);
         }
         dirlist_free(&dl);
@@ -2294,11 +2389,10 @@ int session_list_all(session_list_t *out) {
         for (size_t i = 0; i < dl.n; i++) {
             if (!dl.v[i].is_dir) continue;
             char *d = path_join(root, dl.v[i].name);
-            session_list_t sub;
-            if (session_list(d, &sub) == 0) {
-                for (size_t k = 0; k < sub.n; k++) vec_push(out, sub.v[k]);
-                vec_free(&sub);
-            }
+            session_list_t sub = {0};
+            list_dir(d, &sub, false, false);
+            for (size_t k = 0; k < sub.n; k++) vec_push(out, sub.v[k]);
+            vec_free(&sub);
             free(d);
         }
         dirlist_free(&dl);

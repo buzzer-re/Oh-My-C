@@ -249,6 +249,10 @@ void ui_switch_session_model(ui_t *u, const struct ai_model *m, const char *leve
 void ui_overlay_model_provider(ui_t *u, const char *provider); /* … with that provider's entry preselected */
 void ui_overlay_session(ui_t *u);
 void ui_resume_session(ui_t *u, const char *path); /* interactive.c: switch session + reload transcript */
+/* /switch-folder (omc-only): the session picker over every project, minus this folder's own sessions and the open one;
+ * the pick goes to ui_switch_folder_pick (interactive.c), which links it into this folder and opens it here */
+void ui_overlay_session_switch(ui_t *u);
+void ui_switch_folder_pick(ui_t *u, const char *path);
 /* interactive.c: the session picker closed; when it was opened by `omc --resume` (no value) and nothing was
  * chosen, the TUI quits like omp's standalone startup picker. True when it handled the close. */
 bool ix_startup_picker_closed(ui_t *u, bool resumed);

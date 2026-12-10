@@ -84,6 +84,8 @@ If you want to migrate your `omp` setup, just run `/migrate` inside `omc` and it
 To carry a conversation to another machine, run `/export-transcript` and then `/import-transcript <file>` on the other
 machine: the session resumes there with its folder paths pointed at the new machine.
 
+`/switch-folder` picks a session from any folder and opens it in the current one; `/resume` then lists it in both.
+
 ## Embedding
 
 The library is an optional build, so you only get it if you ask for it.
