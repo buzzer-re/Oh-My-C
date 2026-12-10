@@ -50,6 +50,11 @@ static json_t *g_project_resolved, *g_native_roles;
 static char *g_global_path;
 static char *g_project_dir;
 static char *g_cwd;
+/* the `--config` overlays in order (#readConfigOverlays: absolute path and migrated settings, NULL when unreadable);
+ * one that names the main config reads the live global layer instead (#mergeConfigOverlays, omp b449ff0e82) */
+static strvec_t g_overlay_paths;
+static VEC(json_t *) g_overlay_srcs;
+static bool g_overlay_writable;
 
 extern json_t *yaml_parse_file_json(const char *path, char **err) __attribute__((weak));
 extern char *yaml_dump(const json_t *j) __attribute__((weak));
@@ -494,6 +499,28 @@ static void load_project(const char *cwd) {
     free(c);
 }
 
+/* #mergeConfigOverlays: the overlays merged in order, the live global layer at every position naming the main config,
+ * so a /settings or /model write shows at once instead of the file's text from startup */
+static void merge_overlays(void) {
+    json_free(g_overlay);
+    g_overlay = json_obj();
+    g_overlay_writable = false;
+    char *main_path = g_global_path ? path_abs(g_global_path, NULL) : NULL;
+    for (size_t i = 0; i < g_overlay_srcs.n; i++) {
+        bool writable = main_path && str_eq(g_overlay_paths.v[i], main_path);
+        if (writable) g_overlay_writable = true;
+        const json_t *src = writable ? g_global : g_overlay_srcs.v[i];
+        if (src) layer_merge(g_overlay, src, "", MERGE_COMBINE, NULL);
+    }
+    free(main_path);
+}
+
+/* a global-layer write: #refreshWritableConfigOverlay, then the merged view */
+static void rebuild_global(void) {
+    if (g_overlay_writable) merge_overlays();
+    rebuild();
+}
+
 void settings_init(const char *cwd, const strvec_t *overlay_files) {
     pthread_mutex_lock(&g_mu);
     if (!g_defaults) g_defaults = json_parse_str(DEFAULTS_JSON);
@@ -517,19 +544,20 @@ void settings_init(const char *cwd, const strvec_t *overlay_files) {
         g_global_path = omc_agent_path("config.yml");
     }
     load_project(cwd);
-    json_free(g_overlay);
-    g_overlay = json_obj();
+    for (size_t i = 0; i < g_overlay_srcs.n; i++) json_free(g_overlay_srcs.v[i]);
+    g_overlay_srcs.n = 0;
+    strvec_free(&g_overlay_paths);
     if (overlay_files) {
         for (size_t i = 0; i < overlay_files->n; i++) {
             json_t *j = load_file(overlay_files->v[i]);
-            if (j) {
-                layer_merge(g_overlay, j, "", MERGE_COMBINE, NULL); /* #readConfigOverlays */
-                json_free(j);
-            } else {
-                fprintf(stderr, "omc: warning: cannot load config %s\n", overlay_files->v[i]);
-            }
+            if (!j) fprintf(stderr, "omc: warning: cannot load config %s\n", overlay_files->v[i]);
+            char *abs = path_abs(overlay_files->v[i], NULL);
+            strvec_push(&g_overlay_paths, abs);
+            free(abs);
+            vec_push(&g_overlay_srcs, j);
         }
     }
+    merge_overlays();
     if (!g_runtime) g_runtime = json_obj();
     rebuild();
     pthread_mutex_unlock(&g_mu);
@@ -740,7 +768,7 @@ int settings_set_global(const char *path, json_t *val) {
         return 0;
     }
     set_path(g_global, path, val);
-    rebuild();
+    rebuild_global();
     int rc = save_global();
     pthread_mutex_unlock(&g_mu);
     notify_change();
@@ -751,7 +779,7 @@ int settings_unset_global(const char *path) {
     ensure();
     pthread_mutex_lock(&g_mu);
     del_path(g_global, path);
-    rebuild();
+    rebuild_global();
     int rc = save_global();
     pthread_mutex_unlock(&g_mu);
     notify_change();
@@ -817,7 +845,7 @@ int settings_set_global_entry(const char *parent, const char *key, json_t *val) 
         }
         json_del(o, key);
     }
-    rebuild();
+    rebuild_global();
     int rc = save_global();
     pthread_mutex_unlock(&g_mu);
     return rc;
