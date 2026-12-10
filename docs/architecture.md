@@ -117,7 +117,7 @@ Some state is shared by all of them:
 
 | Process-wide | Where |
 |---|---|
-| Settings (defaults < global `config.yml` < project `.omc/`/`.omp/` `config.yml` < `--config` overlays < runtime overrides; `disabledProviders: [native]` from any layer drops the project files except their `config.yml` `modelRoles`; a save edits a hand-written `config.yml` in place, keeping its comments and formatting, `text/yaml_edit.c`, omp yaml-reconcile.ts) | `config/settings.c` |
+| Settings (defaults < global `config.yml` < project `.omc/`/`.omp/` `config.yml` < `--config` overlays < runtime overrides; a `--config` overlay naming the global `config.yml` reads the live global layer, so `/settings` writes show at once; `disabledProviders: [native]` from any layer drops the project files except their `config.yml` `modelRoles`; a save edits a hand-written `config.yml` in place, keeping its comments and formatting, `text/yaml_edit.c`, omp yaml-reconcile.ts) | `config/settings.c` |
 | Credentials (`auth.json`, runtime `--api-key`, OAuth refresh) | `config/auth.c` |
 | Model catalog + custom `models.yml` providers, API registry | `ai/catalog.c`, `ai/ai_common.c` |
 | Token caches: AWS credential chain, Google ADC, GitLab direct-access, Copilot identity | `ai/aws.c`, `ai/google_auth.c`, `ai/provider_gitlab_duo.c`, `ai/provider_transport.c` |

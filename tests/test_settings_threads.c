@@ -79,6 +79,30 @@ int main(void) {
     for (int i = 0; i < 3; i++) pthread_join(r[i], NULL);
     CHECK(writes > 10);
 
+    /* the main config listed as a --config overlay: global writes show at once, clearing too, and a later overlay
+     * still wins (omp b449ff0e82) */
+    settings_unset_runtime("modelRoles.default");
+    char *main_cfg = path_join(agent, "config.yml"), *later = path_join(root, "later.yml");
+    const char *main_text = "task:\n  maxConcurrency: 4\n", *later_text = "startup:\n  quiet: true\n";
+    fs_write_atomic(main_cfg, main_text, strlen(main_text), 0600);
+    fs_write_atomic(later, later_text, strlen(later_text), 0600);
+    strvec_t ov = {0};
+    strvec_push(&ov, main_cfg);
+    strvec_push(&ov, later);
+    settings_init(cwd, &ov);
+    CHECK(settings_int("task.maxConcurrency", 0) == 4);
+    settings_set_global("task.maxConcurrency", json_num(8));
+    CHECK(settings_int("task.maxConcurrency", 0) == 8);
+    settings_unset_global("task.maxConcurrency");
+    CHECK(settings_int("task.maxConcurrency", 0) == 32);
+    settings_set_global_entry("task", "maxConcurrency", json_num(6));
+    CHECK(settings_int("task.maxConcurrency", 0) == 6);
+    settings_set_global("startup.quiet", json_bool(false));
+    CHECK(settings_bool("startup.quiet", false));
+    strvec_free(&ov);
+    free(main_cfg);
+    free(later);
+
     fs_rm_rf(root);
     free(agent);
     free(cwd);

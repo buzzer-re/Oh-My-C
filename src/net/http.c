@@ -770,6 +770,9 @@ static const char *sock_errno_code(int e) {
     case ETIMEDOUT: return "ETIMEDOUT";
     case ENETUNREACH: return "ENETUNREACH";
     case EHOSTUNREACH: return "EHOSTUNREACH";
+#ifdef EPROTO
+    case EPROTO: return "EPROTO"; /* a transient errno code too (omp c0cfe3f7b2) */
+#endif
     default: return NULL;
     }
 }

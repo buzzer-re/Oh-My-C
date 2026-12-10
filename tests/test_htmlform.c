@@ -74,6 +74,20 @@ static void test_parse(void) {
     }
     hf_form_free(f);
 
+    /* camel-case SVG element names keep (or regain) their case so the picture still draws (omp d56f2ebaa4) */
+    f = hf_parse("<form><svg><defs><lineargradient id=\"g\"><stop offset=\"0\"/></linearGradient><CLIPPATH id=\"c\">"
+                 "<rect/></clippath></defs><rect fill=\"url(#g)\"/></svg></form>");
+    {
+        const char *mk = NULL;
+        for (size_t si = 0; si < f->sections.n && !mk; si++)
+            for (size_t bi = 0; bi < f->sections.v[si].blocks.n && !mk; bi++)
+                if (f->sections.v[si].blocks.v[bi].kind == HF_B_SVG) mk = f->sections.v[si].blocks.v[bi].markup;
+        CHECK(mk && !strcmp(mk, "<svg><defs><linearGradient id=\"g\"><stop offset=\"0\"/></linearGradient><clipPath "
+                                "id=\"c\"><rect/></clipPath></defs><rect fill=\"url(#g)\"/></svg>"),
+              "svg markup %s", mk ? mk : "(none)");
+    }
+    hf_form_free(f);
+
     { /* <mark> keeps its own span style (omp 3c06c24c12) */
         hf_form_t *m = hf_parse("<form><p>see <mark>this</mark> word</p><input name=x></form>");
         bool found = false;

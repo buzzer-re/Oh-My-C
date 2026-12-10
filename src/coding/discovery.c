@@ -1306,8 +1306,6 @@ json_t *build_system_prompt(const sysprompt_opts_t *o) {
     json_arr_foreach(dis, di, dv) if (str_eq(json_sv(dv), "scout")) scout = false;
     json_set_bool(data, "scoutAvailable", scout);
     json_set_bool(data, "renderMermaid", false);
-    /* encourageEdits (default on): a critical rule makes file edits go through `edit` */
-    json_set_bool(data, "encourageEdits", settings_bool("encourageEdits", true));
     json_set_bool(data, "subagent", o->subagent);
     /* interactiveChrome: a reader sees the reply rendered (TUI, RPC/ACP); a print run's reply is read as plain text */
     json_set_bool(data, "interactiveChrome", !o->print_mode);
