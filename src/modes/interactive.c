@@ -4791,6 +4791,7 @@ int run_interactive_mode(app_t *a, const char *initial) {
     u.loader = tui_loader_new(u.tui, "Working…");
     u.loader->base.hidden = true;
     tui_container_add(root, ui_status_row_new(&u, &u.loader->base));
+    tui_container_add(root, ui_job_lines_new(&u)); /* omp dock slot "jobs": one line per background job */
     u.editor = tui_editor_new();
     u.editor->redo_key = true; /* tui.editor.redo is the prompt's (omp 0684e54895) */
     u.editor->faint_fn = editor_faint; /* the composer under an ask holding the keys draws faint */

@@ -147,6 +147,10 @@ int64_t *jobs_shell_child_pids(jobs_t *j, size_t *n);
 /* [{id,type,label,status,durationMs,startedAt,endedAt?,agentId?,quiet?,deadlineAt?,outputModified?,hasOutputs?}] of
  * listed jobs (owned) */
 json_t *jobs_snapshot(jobs_t *j);
+/* the job lines' source (omp ui/dock/jobs.tsx jobLines): the live listed background jobs that run no agent and are not
+ * in the foreground, registration order: [{id, name (the call's intent label, else the job label), tail (its newest
+ * output line, raw; "" before it prints), start (epoch ms), holds (the run stays open for it)}] (owned) */
+json_t *jobs_lines(jobs_t *j);
 /* one listed job: snapshot fields + result/output; NULL if unknown (owned) */
 json_t *jobs_get(jobs_t *j, const char *id);
 /* proc://<id>/streams: n < 0 lists the job's streams, else reads stream n; owned text or NULL + *err */

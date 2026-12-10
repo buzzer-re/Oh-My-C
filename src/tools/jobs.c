@@ -1330,6 +1330,52 @@ static json_t *job_json(const bgjob_t *x, bool full) {
     return o;
 }
 
+/* lastLine (dock/jobs.tsx): the last non-blank line of `text` as a terminal would leave it (after its last carriage
+ * return), owned */
+static char *last_line(const char *text, size_t n) {
+    size_t end = n;
+    while (end > 0) {
+        size_t start = end;
+        while (start > 0 && text[start - 1] != '\n') start--;
+        size_t e = end;
+        while (e > start && isspace((unsigned char)text[e - 1])) e--;
+        if (e > start) {
+            size_t s = start;
+            for (size_t k = start; k < e; k++)
+                if (text[k] == '\r') s = k + 1;
+            return xstrndup(text + s, e - s);
+        }
+        end = start ? start - 1 : 0;
+    }
+    return xstrdup("");
+}
+
+json_t *jobs_lines(jobs_t *j) {
+    json_t *arr = json_arr();
+    if (!j) return arr;
+    prune(j);
+    /* the tail is the job's reported progress (AsyncJob.progressText): a bash call's own job prints into it; a process a
+     * command left running (a shell child) reports none */
+    pthread_mutex_lock(&j->mu);
+    for (size_t i = 0; i < j->v.n; i++) {
+        bgjob_t *x = j->v.v[i];
+        if (x->done || x->hidden || x->attached || x->agent_id) continue;
+        json_t *row = json_obj();
+        json_set_str(row, "id", x->id);
+        char *name = x->intent && *x->intent ? tool_intent_label(x->intent) : xstrdup(x->label ? x->label : x->id);
+        json_set_str(row, "name", name);
+        free(name);
+        char *tail = last_line(x->output.s ? x->output.s : "", x->output.len);
+        json_set_str(row, "tail", tail);
+        free(tail);
+        json_set_int(row, "start", x->started);
+        json_set_bool(row, "holds", !x->observe);
+        json_push(arr, row);
+    }
+    pthread_mutex_unlock(&j->mu);
+    return arr;
+}
+
 json_t *jobs_snapshot(jobs_t *j) {
     json_t *arr = json_arr();
     if (!j) return arr;

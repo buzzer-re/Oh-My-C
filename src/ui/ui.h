@@ -123,6 +123,7 @@ struct ui {
     /* chrome (welcome.c / statusline.c) */
     tui_component_t *welcome;
     bool status_row_occupied; /* the working/idle-title row rendered lines this frame */
+    bool job_lines_shown;     /* the job lines under the working row drew this frame */
     bool retry_hint;          /* the idle "F5 to retry" row is mounted in the status row (ui_sync_retry_hint) */
     json_t *att_images; /* pending composer image attachments [{image, path?, w?, h?}] (attach.c) */
     struct btw_ctl *btw;      /* /btw controller (btw.c), created on first use */
@@ -349,6 +350,7 @@ tui_component_t *ui_status_row_new(ui_t *u, tui_component_t *loader); /* loader,
  * free, unmount it when stale. Runs at turn end and after every transcript replay; a loader replaces it. */
 void ui_sync_retry_hint(ui_t *u);
 tui_component_t *ui_editor_gap_new(ui_t *u); /* blank row above the editor (collapses under band) */
+tui_component_t *ui_job_lines_new(ui_t *u); /* the main session's background jobs under the working row */
 char *ui_title_trailer(ui_t *u);            /* band: dim italic session title for the working row */
 const char *ui_composer_shape(void);        /* composer.shape setting (default band) */
 char *ui_status_render(ui_t *u, int width, const char *layout); /* box|band|plain-full|plain-left|plain-right */
