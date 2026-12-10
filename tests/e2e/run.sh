@@ -1180,7 +1180,8 @@ check "acp retry"      "acp retry ok"  python3 -I "$ROOT/tests/e2e/acp_retry.py"
 # stop reasons, usage_update, and the fs / terminal / elicitation client bridges and client mcpServers
 timeout 120 python3 -I "$ROOT/tests/e2e/acp_session.py" "$B" "$ROOT/tests/e2e/mock_mcp.py" > "$T/acp_session.out" 2>&1 </dev/null
 for c in init configOptions bootstrap "fs read" "fs write" "fs write unpersisted" terminal usage_update "turn usage" "terminal signal" "steering idle" \
-         set_config_option "plan no form" "empty session" refusal "provider failure" "fork close" "stub close" "load replay" resume elicitation "mcp servers" "mcp details" "mcp acp servers"; do
+         set_config_option "plan no form" "empty session" refusal "provider failure" "fork close" "stub close" "load replay" resume elicitation "mcp servers" "mcp details" "mcp acp servers" \
+         "plan role model" "cancel tool update" "plain replay"; do
     check "acp $c" "ok $c" cat "$T/acp_session.out"
 done
 # tool approval (WP-10): tools.approvalMode tiers, tools.approval policies, restricted folders, CLI flags
@@ -1205,8 +1206,12 @@ rm -f "$T/agent/config.yml"
 if python3 -c 'import pty' 2>/dev/null; then
     check "approval dialog"  "approval ok kinds=permission"  python3 -I "$ROOT/tests/e2e/approval_tui.py" "$B" "bash:echo dialog-ok" '\x11' "Tool said: dialog-ok" --approval-mode always-ask
     check "approval deny key" "approval ok"  python3 -I "$ROOT/tests/e2e/approval_tui.py" "$B" "bash:echo nope" '\x1b' "Tool call denied by user: bash" --approval-mode always-ask
+    # a draft open: select up/down reach the choices and Enter takes the navigated one; an arrow before the draft does
+    # not count, so Enter denies and steers (omp 43af7cede4, 1025282423)
+    check "approval draft nav" "approval ok"  python3 -I "$ROOT/tests/e2e/approval_tui.py" "$B" "bash:echo draft-ok" 'x\x1b[B\x1b[A\r' "Tool said: draft-ok" --approval-mode always-ask
+    check "approval draft latch" "approval ok"  python3 -I "$ROOT/tests/e2e/approval_tui.py" "$B" "bash:echo nope" '\x1b[Ax\r' "Tool call denied by user: bash" --approval-mode always-ask
     # WP-22: badge / hint / HUD, Agent Hub (Alt+A, /hub, ←←), kill/revive, transcript viewer chat, session focus
-    check "agent hub tui" $'hud ok\nhub ok\nactivity ok\nfilter ok\nagents ok\nkill ok\nrevive ok\ntree ok\nclose ok\nslash hub ok\nviewer ok\nchat ok\nviewer close ok\nhub close ok\nleft left ok\nfocus ok\nunfocus ok'  python3 -I "$ROOT/tests/e2e/agenthub_tui.py" "$B"
+    check "agent hub tui" $'hud ok\nhub ok\nactivity ok\nfilter ok\nagents ok\nkill ok\nrevive ok\ntree ok\nclose ok\nslash hub ok\nviewer ok\nchat ok\nviewer close ok\nhub close ok\nleft left ok\nfocus ok\nunfocus ok\nspawn again ok\nhub again ok\nfocus running ok\nreturned ok'  python3 -I "$ROOT/tests/e2e/agenthub_tui.py" "$B"
     # WP-22b: "Waiting for background job …" row, Esc stops waiting, /agents hub (strips, enable/disable -> config.yml)
     check "agents tui" $'waiting ok\ndelivered ok\nwaiting again ok\nstop waiting ok\nfolded ok\nagents ok\nstrip ok\nmodel strip ok\nback ok\ntoggle ok\nconfig True\nenable ok\nclose ok'  python3 -I "$ROOT/tests/e2e/agents_tui.py" "$B" "$T/agent"
     # Alt+P model picker: Tab provider scopes, ←/→ thinking slider, the pick applies the slider's level (omp 94a10c5b22)
@@ -1216,7 +1221,9 @@ if python3 -c 'import pty' 2>/dev/null; then
     mkdir -p "$T/planres/agent" && cp "$T/agent/models.yml" "$T/planres/agent/"
     check "plan resume tui" $'composer ok\nplan on ok\nturn ok\njournal ok\nplan model ok\nresumed in plan ok\nresumed on plan model ok\nplan off ok\nrestored ok\nplan exit journal ok'  python3 -I "$ROOT/tests/e2e/plan_resume_tui.py" "$B" "$T/planres/agent"
     # /settings: option-less string rows are text fields; Todo Backend offers Native (omp b0d3834d78)
-    check "settings rows tui" $'text field ok\ntodo backend row ok\nnative choice ok'  python3 -I "$ROOT/tests/e2e/settings_rows_tui.py" "$B" "$T/setrows"
+    check "settings rows tui" $'text field ok\ntodo backend row ok\nnative choice ok\nmenu no matches ok\nmenu filter ok'  python3 -I "$ROOT/tests/e2e/settings_rows_tui.py" "$B" "$T/setrows"
+    # /modelpreset opens on the active preset and filters as you type (omp 0c0f19b591)
+    check "modelpreset tui" $'opens on active ok\nfilters ok\nswitches ok'  python3 -I "$ROOT/tests/e2e/modelpreset_tui.py" "$B" "$T/mptui"
     # Models hub: Enter Enter on a just-assigned row keeps its role; moving the strip or the cursor re-arms it (omp bb6d78c023)
     check "model hub repeat" $'search ok\nrole strip ok\nassigned ok\nchip reads assigned ok\nrepeat keeps role ok\nstrip move re-arms ok\nassigned again ok\ncursor move re-arms ok\nassigned before close ok\nesc esc closes ok\neditor after close ok'  python3 -I "$ROOT/tests/e2e/model_hub_repeat_tui.py" "$B" "$T/mhub"
     # WP-29: inline images per protocol, cache-miss marker, Ctrl+Shift+O tool activity, tui.mouse capture
@@ -1276,6 +1283,7 @@ if python3 -c 'import pty' 2>/dev/null; then
     check "tui btw inject"  "btw inject tui ok"  python3 -I "$ROOT/tests/e2e/btw_inject_tui.py" "$B" "$T/req.jsonl" "$T/btw_inject"
     check "tui rewind branch" "rewind tui ok"  python3 -I "$ROOT/tests/e2e/rewind_tui.py" "$B" "$T/rewind"
     check "tui predictions"  "predict tui ok"  python3 -I "$ROOT/tests/e2e/predict_tui.py" "$B" "$T/req.jsonl" "$T/predict"
+    check "tui prediction timeout"  "predict timeout ok"  python3 -I "$ROOT/tests/e2e/predict_tui.py" "$B" "$T/req.jsonl" "$T/predict" timeout
     # the ask tool's HTML form (omp 18.18 html-form/dialog.ts): submit, validation, Other, inactivity timeout, cancel
     mkdir -p "$T/ask_form" && check "tui ask form" "ask form tui ok"  python3 -I "$ROOT/tests/e2e/ask_form_tui.py" "$B" "$T/req.jsonl" "$T/ask_form"
     # manual retry (omp TurnRecovery.retry, syncRetryHintRow): the idle "F5 to retry" row, tool replay, -c, nothing to retry

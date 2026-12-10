@@ -121,3 +121,9 @@ check "completions usage" "Usage: omc completions <bash|zsh|fish>"  "$B" complet
 check "complete models"   $'mock/mock-1\tmock'   "$B" __complete models -- mock/mock-1
 check "worktree none"     "No agent-managed worktrees found under"  env OMC_WORKTREE_DIR="$T/wt" "$B" worktree
 check "setup needs comp"  "error: setup --check/--json requires a COMPONENT (python)"  "$B" setup --check
+# omc render-system (omp 72c608d70e): the system prompt a fresh session here sends, or its tool prompts
+printf 'RENDERED {{cwd}}\n' > "$T/rs-template.md"
+check "render-system"     "You are omc"          "$B" render-system --no-project
+check "render-system tpl" "RENDERED "            "$B" render-system --system-prompt-template "$T/rs-template.md"
+check "render-system tool" $'# Tool: read\n\nUse `read`'  "$B" render-system --tool read
+check "render-system bad" "Error: no active tool named nope (active: read, "  "$B" render-system --tool nope

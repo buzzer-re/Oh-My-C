@@ -1,5 +1,6 @@
 #include "agent.h"
 #include "ai/ai_images.h"
+#include "ai/toolschema.h"
 
 #include <errno.h>
 #include <math.h>
@@ -375,6 +376,25 @@ static char *render_tool_examples(const agent_tool_t *t, const char *intent_fiel
         sb_free(&head);
     }
     sb_append(&b, "\n</examples>");
+    return sb_detach(&b);
+}
+
+/* `omp render-system --tool-prompts` (render-system-cli.ts toolPrompts over context-usage toolSchemaFragments with
+ * displayIndent 2): a `# Tool: <name>` heading over the description, the wire parameter schema (indented JSON) and the
+ * rendered examples, a blank line apart */
+char *agent_tool_prompt(const agent_tool_t *t) {
+    sb_t b = SB_INIT;
+    sb_appendf(&b, "# Tool: %s", t->name);
+    if (t->description) sb_appendf(&b, "\n\n%s", t->description);
+    json_t *schema = t->parameters ? ts_wire_schema(t->parameters) : NULL;
+    if (!schema) schema = json_obj();
+    char *js = json_dump(schema, 2);
+    sb_appendf(&b, "\n\n%s", js);
+    free(js);
+    json_free(schema);
+    char *ex = render_tool_examples(t, NULL);
+    if (ex) sb_appendf(&b, "\n\n%s", ex);
+    free(ex);
     return sb_detach(&b);
 }
 

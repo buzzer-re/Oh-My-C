@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Esc Esc / /branch rewinds by branching into a new session file (omp c1ae78e924): two prompts under a pty, /branch,
-Up and Enter on the last prompt; the old session file stays unchanged, a new one holds only the first turn, the draft is the
-picked prompt and the notice says "Rewound 1 turn in a new session". A pick while a turn runs stops it first. Also: a failed todo call shows omp's "Todo update failed" warning.
-The rewound session's header records the rewind (forkTrigger, forkedAt, branchOf; omp dbafb047bc) and /resume folds the
-three sessions into one family row that Alt+E unfolds into its conversation tree and folds back.
+"""Esc Esc / /branch rewinds in place (omp cdd6f0de72): two prompts under a pty, /branch, Up and Enter on the last
+prompt; the session file stays the only one and keeps both turns, the draft is the picked prompt, the notice says
+"Rewound 1 turn", and Enter sends the draft again as a sibling branch of the old turn. A pick while a turn runs stops it
+first. Also: a failed todo call shows omp's "Todo update failed" warning, and /resume folds automatic (rewind) forks
+into one family row that Alt+E unfolds into its conversation tree and folds back.
 usage: rewind_tui.py <omc> <scratch dir>   prints "rewind tui ok" or the first failing step"""
 import glob, json, os, re, pty, select, signal, struct, fcntl, sys, termios, time
 NOPRED = os.path.join(os.path.dirname(os.path.abspath(__file__)), "no-predictions.yml")  # composer.predictions off
@@ -110,31 +110,27 @@ try:
     os.write(fd, b"\x1b[A")  # from the preselected last reply up to its prompt
     pump(0.5)
     os.write(fd, b"\r")
-    if not wait_out("Rewound 1 turn in a new session", 10, mark):
+    if not wait_out("Rewound 1 turn", 10, mark):
         fail("notice", out[mark:][-600:])
     pump(0.5)
+    # the move stays in this session file, which keeps both turns
     after = sessions()
-    if after.get(src) != src_entries:
-        fail("source unchanged", prompts(after.get(src, [])))
-    new = [f for f in after if f != src]
-    if len(new) != 1 or prompts(after[new[0]]) != ["say:FIRST-REPLY"]:
-        fail("new session", {f: prompts(e) for f, e in after.items()})
-    src_id = next(e for e in src_entries if e.get("type") == "session")["id"]
-    head = next(e for e in after[new[0]] if e.get("type") == "session")
-    kept = [e["id"] for e in after[new[0]] if e.get("type") != "session" and e.get("id")]
-    if (head.get("parentSession"), head.get("forkTrigger"), head.get("branchOf"), head.get("forkedAt")) != (
-            src_id, "rewind", src_id, kept[-1] if kept else None):
-        fail("rewind header", head)
-    # the draft holds the picked prompt: Enter sends it again in the new session
+    if list(after) != [src] or prompts(after[src]) != ["say:FIRST-REPLY", "say:SECOND-REPLY"]:
+        fail("same session", {f: prompts(e) for f, e in after.items()})
+    first_prompt = [e for e in src_entries if e.get("type") == "message" and e["message"].get("role") == "user"]
+    second_parent = first_prompt[1]["parentId"]
+    # the draft holds the picked prompt: Enter sends it again as a sibling branch of the old turn
     mark = len(out)
     os.write(fd, b"\r")
+    want = ["say:FIRST-REPLY", "say:SECOND-REPLY", "say:SECOND-REPLY"]
     end = time.time() + 15
-    while time.time() < end and prompts(sessions().get(new[0], [])) != ["say:FIRST-REPLY", "say:SECOND-REPLY"]:
+    while time.time() < end and prompts(sessions().get(src, [])) != want:
         pump(0.2)
-    if prompts(sessions().get(new[0], [])) != ["say:FIRST-REPLY", "say:SECOND-REPLY"]:
-        fail("draft resent", prompts(sessions().get(new[0], [])))
+    users = [e for e in sessions().get(src, []) if e.get("type") == "message" and e["message"].get("role") == "user"]
+    if [prompts([e])[0] for e in users] != want or users[2]["parentId"] != second_parent:
+        fail("draft resent", prompts(sessions().get(src, [])))
     pump(1.0)
-    # a pick while a turn runs stops it first, then branches
+    # a pick while a turn runs stops it first, then rewinds
     mark = len(out)
     send("slow:4:LATE-REPLY")
     pump(1.2)
@@ -143,8 +139,10 @@ try:
     os.write(fd, b"\x1b[A")
     pump(0.5)
     os.write(fd, b"\r")
-    if not wait_out("in a new session", 15, mark):
+    if not wait_out("Rewound 1 turn", 15, mark):
         fail("busy rewind", out[mark:][-600:])
+    if len(sessions()) != 1:
+        fail("busy rewind in place", list(sessions()))
     # a failed todo call warns under the card (event-controller "Todo update failed")
     pump(1.0)
     os.write(fd, b"\x03")  # the rewind left the picked prompt in the draft: clear it
@@ -153,9 +151,28 @@ try:
     send('call:todo:{"ops":[{"list":[]}]}')
     if not wait_out("Warning: Todo update failed: ", 15, mark):
         fail("todo warning", out[mark:][-600:])
-    # /resume folds the rewound sessions into one family; Alt+E unfolds it under its heading and folds it back
+    # /resume folds forked sessions into one family; Alt+E unfolds it under its heading and folds it back
     os.write(fd, b"\x03")
     pump(0.5)
+    # rewinds no longer make forks: two automatic (rewind) forks off the first reply, as an older omc or RPC `branch`
+    # left them, make the family
+    cur = sessions()[src]
+    head = next(e for e in cur if e.get("type") == "session")
+    reply = next(e for e in cur if e.get("type") == "message" and e["message"].get("role") == "assistant")
+    for n, prompt in enumerate(("say:BRANCH-A", "say:BRANCH-B")):
+        fid = "0193e4f0-0000-7000-8000-00000000000%d" % n
+        byid = {e.get("id"): e for e in cur}
+        path, at = [], reply["id"]
+        while at:
+            path.append(byid[at])
+            at = byid[at].get("parentId")
+        h = dict(head, id=fid, parentSession=head["id"], forkTrigger="rewind", branchOf=head["id"], forkedAt=reply["id"])
+        ts = reply.get("timestamp")
+        u = {"type": "message", "id": "b%07d" % n, "parentId": reply["id"], "timestamp": ts,
+             "message": {"role": "user", "content": [{"type": "text", "text": prompt}], "timestamp": 0}}
+        with open(os.path.join(os.path.dirname(src), "2026-01-01T00-00-0%dZ_%s.jsonl" % (n, fid)), "w") as f:
+            for e in [h] + path[::-1] + [u]:
+                f.write(json.dumps(e) + "\n")
     mark = len(out)
     send("/resume")
     if not wait_out("3 branches \u00b7 latest just now", 10, mark) or not wait_out("show forks", 5, mark):
@@ -165,9 +182,10 @@ try:
     if not wait_out("fold forks", 10, mark):
         fail("unfold", out[mark:])
     pump(0.5)
-    # the tree under the heading (kept from the folded row's place): its splits hollow, the branches by their prompts
+    # the tree under the heading (kept from the folded row's place): the split after the first reply, the branches by
+    # their prompts
     screen = ANSI.sub(b"", bytes(out[mark:])).decode("utf-8", "replace")
-    if "\u25cb\u2500\u256e after \u201csay:FIRST-REPLY\u201d" not in screen or "slow:4:LATE-REPLY \u2442 rewind" not in screen:
+    if "after \u201csay:FIRST-REPLY\u201d" not in screen or "say:BRANCH-B \u2442 rewind" not in screen:
         fail("family tree", out[mark:])
     mark = len(out)
     os.write(fd, b"\x1be")

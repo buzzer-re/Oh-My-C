@@ -159,7 +159,10 @@ bool xc_command(ui_t *u, const char *cmd, const char *name, const char *arg) {
     else if (str_eq(cmd, "skillful")) skillful_command(u, arg);
     else if (str_eq(cmd, "setup")) setup_command(u, name, arg);
     else if (str_eq(cmd, "pause")) ui_pause_run(u); /* builtin-control.ts pause: runPauseScreen */
-    else if (str_eq(cmd, "debug")) dc_debug_open(u); /* builtin-lifecycle.ts debug: showDebugSelector */
+    else if (str_eq(cmd, "debug")) { /* builtin-lifecycle.ts debug: `/debug <tool>` runs it, bare /debug opens the menu */
+        if (arg && *arg) dc_debug_run(u, arg);
+        else dc_debug_open(u);
+    }
     else if (str_eq(cmd, "record")) xc_toggle_recording(u); /* builtin-control.ts record: toggleRecording */
     else return false;
     return true;

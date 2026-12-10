@@ -2111,7 +2111,7 @@ static json_t *context_usage_json(app_t *a) {
 
 /* SessionStats (session-stats.ts getSessionStats) */
 static json_t *session_stats_json(app_t *a) {
-    int64_t user = 0, asst = 0, tres = 0, tcalls = 0, in = 0, out = 0, rs = 0, cr = 0, cw = 0, tot = 0, prem = 0;
+    int64_t user = 0, asst = 0, tres = 0, tcalls = 0, in = 0, out = 0, rs = 0, cr = 0, cw = 0, tot = 0, prem = 0, missing = 0;
     double cost = 0;
     json_t *m, *b;
     pthread_mutex_lock(&a->agent->mu);
@@ -2137,6 +2137,7 @@ static json_t *session_stats_json(app_t *a) {
         tot += json_get_int(u, "totalTokens", 0);
         prem += json_get_int(u, "premiumRequests", 0);
         cost += json_get_num(json_get(u, "cost"), "total", 0);
+        if (json_get_bool(u, "tokensMissing", false)) missing++;
     }
     pthread_mutex_unlock(&a->agent->mu);
     /* forEachActiveModelUsage: off-transcript requests on the active branch */
@@ -2150,6 +2151,7 @@ static json_t *session_stats_json(app_t *a) {
         tot += json_get_int(m, "totalTokens", 0);
         prem += json_get_int(m, "premiumRequests", 0);
         cost += json_get_num(json_get(m, "cost"), "total", 0);
+        if (json_get_bool(m, "tokensMissing", false)) missing++;
     }
     json_free(active);
     json_t *o = json_obj();
@@ -2170,6 +2172,8 @@ static json_t *session_stats_json(app_t *a) {
     json_set(o, "tokens", t);
     json_set_num(o, "cost", cost);
     json_set_int(o, "premiumRequests", prem);
+    /* calls whose provider reported no token counts: `tokens` and `cost` undercount them */
+    if (missing) json_set_int(o, "tokensMissingCalls", missing);
     json_t *cu = context_usage_json(a);
     if (cu) json_set(o, "contextUsage", cu);
     return o;
@@ -3444,8 +3448,11 @@ static void session_change(rpc_t *r, const json_t *cmd, const char *id, const ch
         json_set_bool(d, "cancelled", false);
         free(text);
     } else if (!strcmp(type, "fork")) {
-        if (eid) rc = app_fork_from(a, eid, "fork", &err);
-        else rc = app_fork_from(a, a->session->leaf_id, "fork", &err);
+        if (eid) { /* an entry fork keeps its tool-call batch's recorded results (#resolveCutLeaf) */
+            char *cut = app_resolve_cut_leaf(a->session, eid);
+            rc = app_fork_from(a, cut, "fork", &err);
+            free(cut);
+        } else rc = app_fork_from(a, a->session->leaf_id, "fork", &err);
         json_set_bool(d, "cancelled", false);
     } else { /* open_session (findRpcOpenSessionTarget / openRpcSession) */
         if (!open_already) {

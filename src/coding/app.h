@@ -337,6 +337,11 @@ void app_set_plan_mode(app_t *a, bool on);
 void app_enter_plan_mode(app_t *a, const char *plan_file, bool apply_model);
 void app_exit_plan_mode(app_t *a, bool approval); /* approval: the plan executes (the entered flag stays) */
 void app_plan_apply_model(app_t *a); /* switch to modelRoles.plan (interactive plan entry) */
+/* ACP: change the mode without touching the model; app_plan_sync_model then switches to the plan role on entry or
+ * restores the pre-plan model after an exit (acp-agent.ts #syncPlanModel / #applyPlanModel) */
+void app_set_plan_mode_keep_model(app_t *a, bool on);
+void app_plan_sync_model(app_t *a);
+bool app_plan_model_tracked(const app_t *a); /* a plan role is configured or a pre-plan model waits to come back */
 void app_set_plan_file(app_t *a, const char *plan_file);   /* promote a reviewed plan into plan-mode state */
 void app_set_plan_review_ui(app_t *a, bool on);
 /* restore plan mode from the session's last mode_change (resume / switch): 1 plan, 0 none (plan_paused reads as none) */
@@ -419,9 +424,10 @@ int app_switch_session(app_t *a, const char *path, char **err);
 int app_fork_from(app_t *a, const char *entry_id, const char *trigger, char **err);
 /* /btw branch: fork the session at `leaf_id` (which must still be the leaf of `session_id`) and append the side
  * question and its answer (branchFromBtw). 0, or -1 + *err (owned). */
-/* AgentSession.navigateTree: move the leaf to `target_id` in the same session file. A user request
- * rewinds past itself (leaf = its parent, its text in *editor_text); other custom messages likewise;
- * any other entry becomes the leaf. With `summarize`, the abandoned branch (old leaf back to the common
+/* AgentSession.navigateTree: move the leaf to `target_id` in the same session file, the path it leaves staying as a
+ * branch (the move behind Esc Esc, /branch, /rewind and /tree). A user request rewinds past itself (leaf = its parent,
+ * its text in *editor_text, set only then); any other entry stays on the branch, landing through the recorded results
+ * of its tool-call batch (app_resolve_cut_leaf). With `summarize`, the abandoned branch (old leaf back to the common
  * ancestor) is summarized by the current model (branch-summary prompt, or `custom_instructions`) and a
  * branch_summary entry is recorded at the new position. Blocking (run off the UI thread when summarizing).
  * Returns 0 ok, 1 aborted (app_abort_branch_summary), -1 error (*err owned). */
@@ -433,6 +439,9 @@ typedef struct {
 int app_navigate_tree(app_t *a, const char *target_id, bool summarize, const char *custom_instructions,
                       app_nav_result_t *out, char **err);
 void app_abort_branch_summary(app_t *a);
+/* #resolveCutLeaf: `entry_id`, extended through the recorded tool results of the assistant tool-call batch it sits
+ * in, so a cut never ends on calls the session answered (owned) */
+char *app_resolve_cut_leaf(const session_t *s, const char *entry_id);
 int app_branch_from_btw(app_t *a, const char *question, const json_t *images, const json_t *assistant,
                         const char *leaf_id, const char *session_id, char **err);
 void app_abort(app_t *a);
@@ -471,8 +480,6 @@ bool app_ephemeral_max_tokens_preserves_request(app_t *a);
 json_t *app_ephemeral_turn(app_t *a, const app_ephemeral_t *e, char **reply, char **err);
 char *app_dedupe_ephemeral_reply(const char *text, size_t max_bytes); /* owned */
 int app_branch_to(app_t *a, const char *entry_id);  /* move the session leaf and reload context */
-/* rewind by branching into a new session file (user request: before it, draft = its text; else through it) */
-int app_rewind_branch(app_t *a, const char *entry_id, char **draft, bool *user_target, char **err);
 int app_clear_context(app_t *a);                    /* reset boundary: empty context, same session */
 /* AgentSession.freshSession: rotate the provider session id and drop provider stream state; -1 while streaming,
  * else the number of provider states pruned */

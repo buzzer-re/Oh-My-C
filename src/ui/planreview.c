@@ -10,6 +10,7 @@
  * regions (toc / body / actions) cycle with Tab / Shift+Tab. */
 #include "ui/overlays.h"
 #include "ui/ui.h"
+#include "tui/fuzzy.h"
 #include "config/settings.h"
 
 #include <ctype.h>
@@ -2002,13 +2003,31 @@ typedef struct {
     ui_t *u;
     char *title, *message;
     strvec_t opts;
-    int sel;
+    int sel; /* position in `vis` */
+    /* searchable: typing filters the options (fuzzy over the labels); `vis` the shown option indices, best first */
+    bool searchable;
+    ui_input_t query;
+    VEC(int) vis;
     bool done;
     void (*cb)(void *ud, int index); /* -1 = cancelled */
     void *ud;
     void (*yes_cb)(void *ud, bool yes); /* ui_hook_confirm */
     void *yes_ud;
 } hook_confirm_t;
+
+static void hc_refilter(hook_confirm_t *h) {
+    h->vis.n = 0;
+    char *q = str_trim(ui_input_value(&h->query));
+    if (!*q) {
+        for (size_t i = 0; i < h->opts.n; i++) vec_push(&h->vis, (int)i);
+    } else {
+        size_t *idx = xmalloc((h->opts.n ? h->opts.n : 1) * sizeof *idx);
+        size_t m = tui_fuzzy_rank(q, (const char *const *)h->opts.v, h->opts.n, idx);
+        for (size_t i = 0; i < m; i++) vec_push(&h->vis, (int)idx[i]);
+        free(idx);
+    }
+    free(q);
+}
 
 static void hc_render(tui_component_t *c, int width, strvec_t *out) {
     hook_confirm_t *h = (hook_confirm_t *)c;
@@ -2022,9 +2041,10 @@ static void hc_render(tui_component_t *c, int width, strvec_t *out) {
     for (size_t i = 0; i < ml.n; i++) strvec_push_own(out, ui_box_row(ml.v[i], width));
     strvec_free(&ml);
     strvec_push_own(out, ui_box_row("", width));
-    for (int i = 0; i < (int)h->opts.n; i++) {
+    for (int i = 0; i < (int)h->vis.n; i++) {
+        const char *opt = h->opts.v[h->vis.v[i]];
         if (i == h->sel) {
-            char *l = xasprintf("%s %s", tui_sym("nav.cursor"), h->opts.v[i]);
+            char *l = xasprintf("%s %s", tui_sym("nav.cursor"), opt);
             char *a = tui_fgs(NULL, TUI_TC_ACCENT, l);
             char *line = xasprintf(" %s", a);
             char *pad = tui_pad_to_width(line, inner);
@@ -2032,10 +2052,29 @@ static void hc_render(tui_component_t *c, int width, strvec_t *out) {
             strvec_push_own(out, ui_box_row(bg, width));
             free(bg), free(pad), free(line), free(a), free(l);
         } else {
-            char *line = xasprintf("   %s", h->opts.v[i]);
+            char *line = xasprintf("   %s", opt);
             strvec_push_own(out, ui_box_row(line, width));
             free(line);
         }
+    }
+    /* the search line once a query filters (hook.ts listRows) */
+    if (!h->vis.n) {
+        char *none = tui_dim("  No matching options"), *line = xasprintf(" %s", none);
+        strvec_push_own(out, ui_box_row(line, width));
+        free(none), free(line);
+    }
+    const char *qt = ui_input_value(&h->query);
+    if (*qt) {
+        char *trim = str_trim(qt);
+        int shown = h->vis.n ? h->sel + 1 : 0;
+        char *total = *trim && h->vis.n != h->opts.n ? xasprintf("%d/%zu of %zu", shown, h->vis.n, h->opts.n)
+                                                     : xasprintf("%d/%zu", shown, h->vis.n);
+        char *lab = *trim ? xasprintf("  (%s)  Search: ", total) : xasprintf("  (%s)  Type to search", total);
+        char *dl = tui_dim(lab);
+        char *field = *trim ? ui_input_render(&h->query, "", tui_visible_width(qt) + 1, false) : xstrdup("");
+        char *line = xasprintf(" %s%s", dl, field);
+        strvec_push_own(out, ui_box_row(line, width));
+        free(trim), free(total), free(lab), free(dl), free(field), free(line);
     }
     strvec_push_own(out, ui_box_row("", width));
     char *ud = xasprintf("%s/%s", tui_sym("key.up"), tui_sym("key.down"));
@@ -2078,12 +2117,25 @@ static void hc_finish(hook_confirm_t *h, int index) {
 
 static bool hc_key(tui_component_t *c, const tui_key_t *k) {
     hook_confirm_t *h = (hook_confirm_t *)c;
-    int n = (int)h->opts.n;
+    int n = (int)h->vis.n;
     if (h->done) return true;
     if (tui_kb(k, "tui.select.cancel")) hc_finish(h, -1);
     else if (tui_kb(k, "tui.select.up")) h->sel = MAX(0, h->sel - 1);
-    else if (tui_kb(k, "tui.select.down")) h->sel = MIN(n - 1, h->sel + 1);
-    else if (tui_kb(k, "tui.select.confirm") || tui_key_matches(k, "enter")) hc_finish(h, h->sel);
+    else if (tui_kb(k, "tui.select.down")) h->sel = MAX(0, MIN(n - 1, h->sel + 1));
+    else if (tui_kb(k, "tui.select.confirm") || tui_key_matches(k, "enter")) {
+        if (h->sel < n) hc_finish(h, h->vis.v[h->sel]);
+    } else if (h->searchable) {
+        /* editSearchLine: an empty query ignores backspace and does not start with whitespace */
+        const char *txt = tui_key_text(k), *q = ui_input_value(&h->query);
+        bool blank = txt && *txt && strspn(txt, " \t") == strlen(txt);
+        bool skip = !*q && (tui_kb(k, "tui.editor.deleteCharBackward") || blank);
+        char *before = xstrdup(q);
+        if (!skip && ui_input_key(&h->query, k) && strcmp(before, ui_input_value(&h->query))) {
+            hc_refilter(h);
+            h->sel = 0;
+        }
+        free(before);
+    }
     tui_component_request_render(c);
     return true;
 }
@@ -2093,6 +2145,8 @@ static void hc_destroy(tui_component_t *c) {
     free(h->title);
     free(h->message);
     strvec_free(&h->opts);
+    ui_input_free(&h->query);
+    vec_free(&h->vis);
     free(h);
 }
 
@@ -2105,14 +2159,22 @@ static hook_confirm_t *hc_new(ui_t *u, const char *title, const char *message, c
     h->title = xstrdup(title);
     h->message = message ? xstrdup(message) : NULL;
     for (size_t i = 0; i < n; i++) strvec_push(&h->opts, options[i]);
+    hc_refilter(h);
     return h;
 }
 
 void ui_hook_select(ui_t *u, const char *title, const char *const *options, size_t n, void (*cb)(void *ud, int index),
                     void *ud) {
+    ui_hook_select_at(u, title, options, n, 0, false, cb, ud);
+}
+
+void ui_hook_select_at(ui_t *u, const char *title, const char *const *options, size_t n, int initial, bool searchable,
+                       void (*cb)(void *ud, int index), void *ud) {
     hook_confirm_t *h = hc_new(u, title, NULL, options, n);
     h->cb = cb;
     h->ud = ud;
+    h->sel = initial >= 0 && (size_t)initial < n ? initial : 0;
+    h->searchable = searchable;
     ui_show_selector(u, &h->base, &h->base);
 }
 

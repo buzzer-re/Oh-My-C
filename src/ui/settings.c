@@ -868,6 +868,7 @@ typedef struct settings_view {
     /* submenu */
     int sub;
     const sdef_t *sub_def;
+    sinput_t mfilter; /* an open choice menu's typed filter (MenuEditing.filter) */
     tui_select_list_t *sel;
     sopt_t *sub_opts;
     size_t sub_nopt;
@@ -1285,7 +1286,10 @@ static void open_sub(settings_view_t *v, const sitem_t *it) {
         v->sub = SUB_SELECT;
         sub_opts_for(v, d);
         v->sel = tui_select_list_new((int)MIN(MAX(v->sub_nopt, 1), 10));
-        v->sel->layout.search = TUI_SELECT_SEARCH_OVERFLOW;
+        /* typed text filters the menu through settings_key (menu_filter_key), drawn as a search line above it */
+        v->sel->layout.search = TUI_SELECT_SEARCH_NEVER;
+        v->sel->layout.no_match_text = "No matches";
+        input_set(&v->mfilter, "");
         for (size_t i = 0; i < v->sub_nopt; i++)
             tui_select_list_add(v->sel, v->sub_opts[i].value, v->sub_opts[i].label, v->sub_opts[i].description);
         tui_select_list_select_value(v->sel, it->value);
@@ -1349,6 +1353,14 @@ static void render_field(settings_view_t *v, int width, strvec_t *out) {
     if (v->sub == SUB_TEXT) {
         strvec_push_own(out, input_render(&v->input, "> ", width));
     } else {
+        /* an open menu's filter: the search icon, then the text around its caret, heading the narrowed options */
+        if (v->sub == SUB_SELECT && v->mfilter.text.len) {
+            char *icon = S(TUI_TC_ACCENT, tui_sym("icon.search")), *prefix = xasprintf(" %s ", icon);
+            char *field = input_render(&v->mfilter, "", MAX(4, width - tui_visible_width(prefix)));
+            char *strong = tui_bold(field), *line = xasprintf("%s%s", prefix, strong);
+            strvec_push_own(out, tui_truncate_to_width(line, width, NULL));
+            free(icon), free(prefix), free(field), free(strong), free(line);
+        }
         tui_component_render(&v->sel->base, width, out);
     }
     strvec_push(out, "");
@@ -1384,6 +1396,31 @@ static void render_field(settings_view_t *v, int width, strvec_t *out) {
         strvec_push(out, "");
         ui_composer_preview(v->u, it ? it->value : "band", width, out);
     }
+}
+
+/* #menuFilterKey: typed text and line edits narrow an open choice menu (fuzzy, over label, value and description); the
+ * highlight stays on its option while it matches, else moves to the best match and previews it. List keys and Esc are
+ * the list's. An empty filter ignores backspace and does not start with whitespace (editSearchLine). */
+static bool menu_filter_key(settings_view_t *v, const tui_key_t *k) {
+    const char *txt = tui_key_text(k);
+    if (tui_kb(k, "tui.select.cancel") || !v->sub_nopt) return false;
+    if (!(txt && *txt) && (tui_kb(k, "tui.select.up") || tui_kb(k, "tui.select.down") || tui_kb(k, "tui.select.pageUp") ||
+                           tui_kb(k, "tui.select.pageDown") || tui_kb(k, "tui.select.confirm") || tui_key_matches(k, "ctrl+j")))
+        return false;
+    sinput_t *f = &v->mfilter;
+    if (!f->text.len && (tui_kb(k, "tui.editor.deleteCharBackward") || (txt && *txt && blank_str(txt)))) return false;
+    char *before = xstrdup(sb_cstr(&f->text));
+    size_t cur = f->cur;
+    bool edited = input_key(f, k), changed = strcmp(before, sb_cstr(&f->text)) || cur != f->cur;
+    free(before);
+    if (!edited || !changed) return false;
+    const tui_select_item_t *it = tui_select_list_selected(v->sel);
+    char *was = it ? xstrdup(it->value) : NULL;
+    tui_select_list_set_filter(v->sel, sb_cstr(&f->text));
+    it = tui_select_list_selected(v->sel);
+    if (it && !str_eq(was, it->value)) sel_preview(v->sel, it, v);
+    free(was);
+    return true;
 }
 
 static bool sub_key(settings_view_t *v, const tui_key_t *k) {
@@ -1479,6 +1516,7 @@ static bool sub_key(settings_view_t *v, const tui_key_t *k) {
             if (!strcmp(d->opts[i].value, it->value)) v->multi_cursor = i;
         return true;
     }
+    if (menu_filter_key(v, k)) return true;
     tui_component_handle_key(&v->sel->base, k);
     return true;
 }
@@ -1768,6 +1806,7 @@ static void settings_destroy(tui_component_t *c) {
     vec_free(&v->list.items);
     clear_search_tabs(v);
     sb_free(&v->search.text);
+    sb_free(&v->mfilter.text);
     sb_free(&v->input.text);
     free(v);
 }

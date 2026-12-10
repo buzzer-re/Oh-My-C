@@ -9,6 +9,16 @@
 #include "core/core.h"
 #include "core/json.h"
 
+/* DEBUG_TOOLS (debug/menu.ts): the `/debug` menu's entries and its subcommands, the tools omc implements, upstream
+ * order. `/debug <id>` runs one directly. */
+typedef struct {
+    const char *id, *label, *detail;
+} debug_tool_t;
+extern const debug_tool_t DEBUG_TOOLS[];
+extern const size_t DEBUG_TOOLS_N;
+/* isDebugTool */
+bool debug_is_tool(const char *id);
+
 /* collectSystemInfo: {os, arch, cpu, memory:{total, free}, versions:{app}, cwd, shell, terminal?} (owned) */
 json_t *debug_system_info(const char *cwd);
 /* formatSystemInfo (owned) */

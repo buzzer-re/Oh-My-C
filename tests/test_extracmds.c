@@ -184,7 +184,11 @@ static unsigned tar_sum(const unsigned char *h) {
 
 static void test_debug(void) {
     const slash_cmd_t *c = slash_lookup("debug");
-    CHECK(c && c->tui && !c->handle && !c->allow_args && str_eq(c->icon, "bug") && str_eq(c->description, "Open debug tools selector"));
+    CHECK(c && c->tui && !c->handle && c->allow_args && str_eq(c->icon, "bug") && str_eq(c->description, "Open debug tools selector"));
+    /* `/debug <tool>`: the subcommands are the menu's tools (DEBUG_TOOLS) */
+    CHECK(c && c->nsubs == DEBUG_TOOLS_N && str_eq(c->subs[0].name, "open-artifacts") &&
+          str_eq(c->subs[0].description, "Open session artifacts in file manager"));
+    CHECK(debug_is_tool("clear-cache") && !debug_is_tool("bogus"));
     /* system info: omp's rows minus the Bun/Node versions */
     json_t *info = debug_system_info("/work");
     char *t = debug_format_system_info(info);

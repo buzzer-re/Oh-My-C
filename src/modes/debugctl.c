@@ -19,18 +19,6 @@
 #include <sys/stat.h>
 #include <time.h>
 
-static const struct {
-    const char *value, *label, *desc;
-} ITEMS[] = {
-    {"open-artifacts", "Open: artifact folder", "Open session artifacts in file manager"},
-    {"dump", "Report: dump session", "Create report bundle immediately"},
-    {"memory", "Report: memory issue", "Memory statistics + bundle"},
-    {"system", "View: system info", "Show environment details"},
-    {"terminal", "View: terminal state", "Subprotocols, geometry, scrollback strategy"},
-    {"transcript", "Export: TUI transcript", "Write visible TUI conversation to a temp txt"},
-    {"clear-cache", "Clear: artifact cache", "Remove saved tool outputs from sessions unused for 30 days"},
-};
-
 /* ---------- transcript blocks: TranscriptBlock of DynamicBorder / Text(text, 1, 0) rows ---------- */
 
 typedef struct {
@@ -336,10 +324,21 @@ void dc_debug_open(ui_t *u) {
     ui_panel_t *p = ui_panel_new("Debug Tools");
     tui_container_add(&p->c, &tui_spacer_new(1)->base);
     tui_select_list_t *l = tui_select_list_new(7);
-    for (size_t i = 0; i < ARRAY_LEN(ITEMS); i++) tui_select_list_add(l, ITEMS[i].value, ITEMS[i].label, ITEMS[i].desc);
+    for (size_t i = 0; i < DEBUG_TOOLS_N; i++) tui_select_list_add(l, DEBUG_TOOLS[i].id, DEBUG_TOOLS[i].label, DEBUG_TOOLS[i].detail);
     l->on_select = on_pick;
     l->on_cancel = on_cancel;
     l->ud = u;
     tui_container_add(&p->c, &l->base);
     ui_show_selector(u, &p->c.base, &l->base);
+}
+
+/* runDebugTool: `/debug <tool>` without the menu */
+void dc_debug_run(ui_t *u, const char *id) {
+    if (!debug_is_tool(id)) {
+        char *m = xasprintf("Unknown debug tool \"%s\"; /debug lists them", id);
+        add_notice(u, "warning", m);
+        free(m);
+        return;
+    }
+    dispatch(u, id);
 }

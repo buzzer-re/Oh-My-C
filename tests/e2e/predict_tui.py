@@ -117,6 +117,23 @@ def wait_requests(cond, timeout=15):
     return False
 
 
+# ---- `timeout` mode: composer.predictionTimeoutMs; a prediction slower than it (the mock answers SLOWPREDICT after
+# 3 s) never shows (omp f936836563)
+if sys.argv[4:] == ["timeout"]:
+    launch("composer:\n  predictionTimeoutMs: 1000\n")
+    start = len(requests())
+    mark = len(out)
+    command("say:slow reply predict=Late~guess SLOWPREDICT")
+    if not wait_out("slow reply", 15, mark):
+        fail("slow reply", out[mark:][-800:])
+    if not wait_requests(lambda: len(predictions(start)) == 1):
+        fail("slow prediction request", [last_user(r)[:60] for r in requests()[start:]])
+    if wait_out("Late guess", 4, mark):
+        fail("prediction timeout", out[mark:][-800:])
+    stop()
+    print("predict timeout ok")
+    sys.exit(0)
+
 # ---- one prediction: ghost text, Tab inserts it, Enter sends it
 launch("")
 start = len(requests())

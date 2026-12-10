@@ -54,7 +54,10 @@ Commands (`src/cli/commands.c`; parsed by `src/cli/cmd.c`, a port of pi-utils `C
 node:util `parseArgs` strict mode, with its `error: … / USAGE / Run \`omc <cmd> --help\`` reports):
 `acp`, `agents unpack`, `auth export|import`, `completions bash|zsh|fish` (+ hidden `__complete`),
 `config list|get|set|reset|path` (`--json`, `--scope global|project`), `grep`, `login [provider]`,
-`models [ls|find|refresh|<provider>]` (`--json`, `--kind`), `read`, `search` (`q`, `web-search`), `setup
+`models [ls|find|refresh|<provider>]` (`--json`, `--kind`), `read`, `render-system` (the system prompt a fresh session
+here sends, built like a launch in memory with MCP discovery settled: `-p` print mode's, `--model`,
+`--system-prompt-template`, `--no-project`/`--no-skills`/`--no-rules`; `--tool-prompts` / `--tool <name>` print tool
+prompts instead), `search` (`q`, `web-search`), `setup
 [python]` (no component: the first-run wizard), `ssh add|remove|list`, `token <provider>`, `update [-c|--check] [-f|--force]` (omc's GitHub releases; see
 [release.md](release.md#updating-omc-update)), `worktree
 list|clear|add` (`wt`), `migrate`. Hidden omc extras: `mcp list|login|logout`, `export <session> [out]`,

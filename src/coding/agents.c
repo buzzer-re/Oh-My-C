@@ -72,6 +72,7 @@ typedef struct aref {
     json_t *model_override; /* progress.modelOverride: the spawn's model patterns (agent definition or request) */
     int pins;              /* a UI view holds `app` (session focus): never freed underneath it */
     json_t *handed_off;    /* bash jobs the current run passed to its spawner (task.pendingJobs: handoff), or NULL */
+    int64_t accepted_at;   /* lifecycle.acceptedAt: the last executor run handed its result over (ms; 0 = never) */
 } aref_t;
 
 /* ---------- task cards ---------- */
@@ -937,6 +938,7 @@ static char *run_turn_steps(aref_t *r, app_t *child, const char *prompt, volatil
             lc = lifecycle_payload_locked(r, st);
         }
         r->lifecycle_open = false;
+        if (!*aborted && !r->killed && !*error) r->accepted_at = now; /* markResultAccepted */
     }
     r->running = false;
     r->executor_run = false;
@@ -2586,6 +2588,14 @@ json_t *agents_get(const char *id) {
     json_t *o = r && listed_locked(r) ? ref_json_locked(r) : NULL;
     pthread_mutex_unlock(&g_mu);
     return o;
+}
+
+int64_t agents_accepted_at(const char *id) {
+    pthread_mutex_lock(&g_mu);
+    aref_t *r = id ? find_locked(id) : NULL;
+    int64_t at = r ? r->accepted_at : 0;
+    pthread_mutex_unlock(&g_mu);
+    return at;
 }
 
 void agents_counts(size_t *running, size_t *inspectable) {

@@ -5,8 +5,9 @@
  * across sessions), Approve, an optional "approve for this session", and Deny — and a key-hint footer. The arrows
  * move between the choices and Enter takes the highlighted one; `app.approval.approve` (Ctrl+Enter / Ctrl+Q)
  * approves this call outright and Esc denies. Enter and the approve chord only arm APPROVE_ARM_MS after mount.
- * The composer stays mounted beneath the dialog and takes every other key: while it holds a draft the arrows and
- * Enter edit and send it, and a message sent that way (queued as steering) denies the call and is delivered first.
+ * The composer stays mounted beneath the dialog and takes every other key: while it holds a draft Enter sends it, and
+ * a message sent that way (queued as steering) denies the call and is delivered first; the arrows still move the
+ * highlight, and Enter on a navigated choice other than Deny takes it instead.
  * Page Up/Down scroll the details; with a full prompt the expand key (`app.tools.expand`) swaps it in, wrapped. */
 #include "ui/ui.h"
 
@@ -49,6 +50,9 @@ typedef struct {
     /* tools.approvalKeys: strict: only a click, the approve keys and cancel answer; Enter does nothing, not even send
      * a draft, and the arrows stay the draft's */
     bool strict;
+    /* an arrow moved the highlight while a draft is open: Enter confirms the highlighted choice instead of the
+     * forced deny-and-send; a fresh draft starts unnavigated (was_drafting: the draft flag last seen) */
+    bool navigated, was_drafting;
     int hold; /* the run shows `blocked` on this approval (ui_signals_hold_blocked); 0: released */
 } approval_view_t;
 
@@ -125,7 +129,12 @@ static void build_choices(approval_view_t *v) {
     vec_push(&v->choices, ((choice_t){xstrdup("Deny"), ANS_DENY}));
 }
 
-static bool drafting(const approval_view_t *v) { return !tui_editor_is_empty(v->u->editor) || json_len(v->u->att_images) > 0; }
+static bool drafting(approval_view_t *v) {
+    bool d = !tui_editor_is_empty(v->u->editor) || json_len(v->u->att_images) > 0;
+    if (d && !v->was_drafting) v->navigated = false; /* only a draft's start resets navigation, not its edits */
+    v->was_drafting = d;
+    return d;
+}
 
 /* the approve keys (appApproveKeys: the bindings, else Ctrl+Enter / Ctrl+Q) formatted, slash-joined */
 static char *approve_keys_hint(void) {
@@ -223,7 +232,7 @@ static void approval_render(tui_component_t *c, int width, strvec_t *out) {
         while ((int)body.n < rows) strvec_push(&body, "");
     }
     bool draft = drafting(v);
-    int shown = draft && !v->strict ? (int)v->choices.n - 1 : v->choice;
+    int shown = draft && !v->strict && !v->navigated ? (int)v->choices.n - 1 : v->choice;
     strvec_push_own(out, ui_box_top(width, v->title));
     for (size_t i = 0; i < body.n; i++) strvec_push_own(out, ui_box_row(body.v[i], width));
     for (size_t i = 0; i < v->choices.n; i++) {
@@ -302,6 +311,11 @@ static void take(approval_view_t *v, int answer) {
 
 static bool armed(const approval_view_t *v) { return mono_ms() >= v->armed_at; }
 
+/* choose: the remember toggle and Deny answer at once, approvals only once armed */
+static void choose(approval_view_t *v, int answer) {
+    if (answer == ANS_REMEMBER || answer == ANS_DENY || armed(v)) take(v, answer);
+}
+
 /* a key for the composer: a message it queues as steering denies the call and is delivered first */
 static bool edit_draft(approval_view_t *v, const tui_key_t *k) {
     agent_t *ag = v->u->app->agent;
@@ -323,6 +337,7 @@ static bool edit_draft(approval_view_t *v, const tui_key_t *k) {
 static void move_choice(approval_view_t *v, int delta) {
     int n = (int)v->choices.n;
     v->choice = ((v->choice + delta) % n + n) % n;
+    v->navigated = true;
     request(v);
 }
 
@@ -352,8 +367,24 @@ static bool approval_key(tui_component_t *c, const tui_key_t *k) {
         return true;
     }
     if (draft) {
+        /* select up/down still reach the choices: a draft must not trap the highlight on Deny (strict keeps the
+         * arrows as the draft's) */
+        if (!v->strict) {
+            int step = tui_kb(k, "tui.select.up") ? -1 : tui_kb(k, "tui.select.down") ? 1 : 0;
+            if (step) {
+                move_choice(v, step);
+                return true;
+            }
+        }
+        bool submit = tui_kb(k, "tui.input.submit");
+        /* a navigated highlight off Deny confirms that choice; on Deny, Enter steers with the draft */
+        int answer = v->choices.v[v->navigated ? v->choice : (int)v->choices.n - 1].answer;
+        if (submit && !v->strict && answer != ANS_DENY) {
+            choose(v, answer);
+            return true;
+        }
         /* strict: Enter never sends the draft, which would deny this call */
-        if (!(v->strict && tui_kb(k, "tui.input.submit"))) edit_draft(v, k);
+        if (!(v->strict && submit)) edit_draft(v, k);
         return true;
     }
     int page = MAX(1, v->body_rows - 1);

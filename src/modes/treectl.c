@@ -1,53 +1,95 @@
 /* treectl.c - /tree and rewind controllers (port of omp SelectorController.showTreeSelector,
- * showUserMessageSelector and #rewindFromTranscript, as shipped in omp 18.14.2).
+ * showUserMessageSelector and #rewindTo, omp 19.4.10).
  *
- * /tree opens the session tree selector in the composer's place. Picking an entry navigates the tree in
- * the same session file (app_navigate_tree); with branchSummary.enabled a "Summarize branch?" prompt
- * offers No summary / Summarize / Summarize with custom prompt first (Shift+Enter skips it and
- * summarizes). Summaries run off the UI thread behind a "Summarizing branch... (Esc to cancel)" row;
- * typed input queues meanwhile, Esc aborts and reopens the tree. Shift+L labels are appended as label
- * entries. The rewind selector (/branch, /rewind, doubleEscapeAction) is a fullscreen page on the
- * alternate screen; picking an item rewinds there (a user prompt returns to the editor). */
+ * Esc Esc (doubleEscapeAction), /branch (/rewind) and /tree run one in-place move over app_navigate_tree; the pickers
+ * differ only in how they draw the history. /tree opens the session tree selector in the composer's place; the rewind
+ * selector is a fullscreen page on the alternate screen. A pick stops running work first (the move follows once the
+ * turn settled), then, with branchSummary.enabled, a "Summarize branch?" prompt offers No summary / Summarize /
+ * Summarize with custom prompt (Shift+Enter in /tree skips it and summarizes; Esc reopens the picker). Summaries run
+ * off the UI thread behind a "Summarizing branch... (Esc to cancel)" row; typed input queues meanwhile, Esc aborts and
+ * reopens the picker. The path the leaf leaves stays in the session file as a branch; a picked user request rewinds
+ * past itself and its draft replaces the editor text, any other pick is kept. Shift+L labels are appended as label
+ * entries. omp's Undo is a native toast button (the terminal line has none), and its turn hold-menu Edit / Retry and
+ * the `ask` re-answer are not in omc. */
 #include "modes/interactive.h"
 
 #include "config/settings.h"
 
 #include <pthread.h>
 
+typedef enum { PICK_TREE, PICK_REWIND } picker_t;
+
 static struct {
     ui_t *u;
-    char *pending_id;   /* tree pick waiting for the posted close */
+    char *pending_id;   /* a pick waiting for the posted close */
     bool pending_sum;
-    char *target;       /* navigation target while the summary prompt / editor is open */
+    char *target;       /* the move's target while the summary prompt / editor is open or the summary runs */
+    picker_t from;      /* the picker the move came from: Esc in the summary prompt, or an aborted summary, reopens it */
+    bool summarize;     /* Shift+Enter in /tree: summarize without asking */
+    bool on_branch;     /* the target sits on the current branch (else the move only navigates) */
+    size_t dropped;     /* user requests the move rewinds past */
     bool running;       /* summary thread */
     pthread_t th;
-    bool summarize;
     char *custom;
     int rc;
     app_nav_result_t res;
     char *err;
     tui_component_t *rewind;
-    char *rewind_after; /* a rewind picked while a turn ran: branch once it settled */
+    char *rewind_after; /* a pick made while a turn ran: the move follows once it settled */
 } g;
 
 static void navigate(ui_t *u, bool summarize, const char *custom);
 static void summary_prompt(ui_t *u);
 
-/* ---------- navigation ---------- */
+static bool user_request(const json_t *e) {
+    const json_t *m = json_get(e, "message");
+    const char *t = json_get_str(e, "type");
+    return (str_eq(t, "message") && (str_eq(json_get_str(m, "role"), "user") ||
+                                     (str_eq(json_get_str(m, "role"), "custom") && str_eq(json_get_str(m, "attribution"), "user")))) ||
+           (str_eq(t, "custom_message") && str_eq(json_get_str(e, "attribution"), "user") &&
+            (str_eq(json_get_str(e, "customType"), "skill-prompt") || str_eq(json_get_str(e, "customType"), "collab-prompt")));
+}
+
+static void rewind_close(ui_t *u) {
+    if (!g.rewind) return;
+    tui_component_t *c = g.rewind;
+    g.rewind = NULL;
+    tui_overlay_hide(u->tui, c);
+    tui_alt_screen(u->tui, false);
+    tui_set_focus(u->tui, &u->editor->base);
+    tui_component_destroy(c);
+    tui_request_render(u->tui);
+}
+
+/* `done`: the fullscreen picker closes once the transcript is rebuilt, or before a prompt or summary needs the screen
+ * (the tree picker closed at the pick) */
+static void picker_done(ui_t *u) { rewind_close(u); }
+
+static void reopen(ui_t *u) {
+    if (g.from == PICK_TREE) tc_tree_open(u);
+    else tc_rewind_open(u);
+}
+
+/* ---------- the move (#rewindTo) ---------- */
 
 static void finish_nav(ui_t *u, int rc, app_nav_result_t *res, char *err) {
     if (rc == 1) {
+        picker_done(u);
         add_notice(u, "info", "Branch summarization cancelled");
-        tc_tree_open(u);
+        reopen(u);
     } else if (rc < 0) {
+        picker_done(u);
         add_notice(u, "error", err ? err : "Navigation failed");
     } else {
         ui_chat_rebuild(u);
-        char *cur = tui_editor_get_text(u->editor);
-        char *trim = str_trim(cur ? cur : "");
-        if (res->editor_text && !*trim) tui_editor_set_text(u->editor, res->editor_text);
-        free(cur), free(trim);
-        add_notice(u, "info", "Navigated to selected point");
+        /* a user request's draft replaces the editor text */
+        if (res->editor_text) tui_editor_set_text(u->editor, res->editor_text);
+        picker_done(u);
+        char *m = !g.on_branch  ? xstrdup("Navigated to selected point")
+                  : g.dropped ? xasprintf("Rewound %zu turn%s", g.dropped, g.dropped == 1 ? "" : "s")
+                              : xstrdup("Rewound to selected point");
+        add_notice(u, "info", m);
+        free(m);
     }
     free(res->editor_text);
     res->editor_text = NULL;
@@ -88,6 +130,8 @@ static void navigate(ui_t *u, bool summarize, const char *custom) {
         finish_nav(u, rc, &res, err);
         return;
     }
+    /* the summary runs under the composer, where the interrupt key aborts it */
+    picker_done(u);
     g.summarize = true;
     free(g.custom);
     g.custom = custom ? xstrdup(custom) : NULL;
@@ -112,10 +156,10 @@ static void custom_done(void *ud, const char *text) { navigate((ui_t *)ud, true,
 
 static void summary_choice(void *ud, int index) {
     ui_t *u = ud;
-    if (index < 0) { /* Esc: back to the tree */
+    if (index < 0) { /* Esc: back to the picker */
         free(g.target);
         g.target = NULL;
-        tc_tree_open(u);
+        reopen(u);
     } else if (index == 2) ui_hook_editor(u, "Custom summarization instructions", custom_done, u);
     else navigate(u, index == 1, NULL);
 }
@@ -125,6 +169,76 @@ static void summary_prompt(ui_t *u) {
     ui_hook_select(u, "Summarize branch?", OPTS, 3, summary_choice, u);
 }
 
+/* the work is idle: move to `id` (owned) */
+static void rewind_go(ui_t *u, char *id) {
+    session_t *s = u->app->session;
+    const json_t *e = s ? session_get(s, id) : NULL;
+    if (!e) {
+        picker_done(u);
+        free(id);
+        return;
+    }
+    bool user = user_request(e);
+    const json_t *m = json_get(e, "message");
+    bool ask = str_eq(json_get_str(e, "type"), "message") && str_eq(json_get_str(m, "role"), "toolResult") &&
+               str_eq(json_get_str(m, "toolName"), "ask");
+    if (str_eq(id, s->leaf_id) && !user && !ask) {
+        picker_done(u);
+        add_notice(u, "info", "Already at this point");
+        free(id);
+        return;
+    }
+    /* turns dropped: user requests from the pick (a user target) or after it, on the current branch */
+    g.on_branch = false;
+    g.dropped = 0;
+    json_t *branch = session_path_to(s, s->leaf_id), *x;
+    json_arr_foreach(branch, i, x) {
+        bool here = str_eq(json_get_str(x, "id"), id);
+        if (here) g.on_branch = true;
+        if (g.on_branch && (!here || user) && user_request(x)) g.dropped++;
+    }
+    json_free(branch);
+    free(g.target);
+    g.target = id;
+    if (!g.summarize && settings_bool("branchSummary.enabled", false)) {
+        picker_done(u);
+        summary_prompt(u);
+    } else navigate(u, g.summarize, NULL);
+}
+
+/* a pick from either picker: running work stops first, the move follows once the turn settled */
+static void rewind_to(ui_t *u, char *id, picker_t from, bool summarize) {
+    g.from = from;
+    g.summarize = summarize;
+    if (u->worker_running) {
+        free(g.rewind_after);
+        g.rewind_after = id;
+        app_abort(u->app);
+        return;
+    }
+    rewind_go(u, id);
+}
+
+void tc_rewind_settled(ui_t *u) {
+    char *id = g.rewind_after;
+    g.rewind_after = NULL;
+    if (!id) return;
+    /* abortForRewind: input the abort put back on the queues is dropped, with the queued compaction, pending goal
+     * continuation and `.`/`c` resume */
+    agent_clear_queues(u->app->agent);
+    free(u->yield_compaction);
+    u->yield_compaction = NULL;
+    free(u->compact_pending);
+    u->compact_pending = NULL;
+    json_free(u->compaction_queue);
+    u->compaction_queue = NULL;
+    free(u->goal_cont);
+    u->goal_cont = NULL;
+    u->resume_pending = false;
+    ui_queue_refresh(u);
+    rewind_go(u, id);
+}
+
 /* ---------- /tree ---------- */
 
 static void tree_picked(void *p) {
@@ -132,23 +246,8 @@ static void tree_picked(void *p) {
     char *id = g.pending_id;
     g.pending_id = NULL;
     if (!id) return;
-    session_t *s = u->app->session;
     ui_close_selector(u);
-    if (str_eq(id, s->leaf_id)) {
-        const json_t *e = session_get(s, id);
-        const json_t *m = json_get(e, "message");
-        bool ask = str_eq(json_get_str(e, "type"), "message") && str_eq(json_get_str(m, "role"), "toolResult") &&
-                   str_eq(json_get_str(m, "toolName"), "ask");
-        if (!ask) {
-            free(id);
-            add_notice(u, "info", "Already at this point");
-            return;
-        }
-    }
-    free(g.target);
-    g.target = id;
-    if (!g.pending_sum && settings_bool("branchSummary.enabled", false)) summary_prompt(u);
-    else navigate(u, g.pending_sum, NULL);
+    rewind_to(u, id, PICK_TREE, g.pending_sum);
 }
 
 static void tree_select(void *ud, const char *entry_id, bool summarize) {
@@ -178,7 +277,7 @@ void tc_tree_open(ui_t *u) {
         add_notice(u, "info", "No entries in session");
         return;
     }
-    if (u->worker_running || g.running) {
+    if (g.running || g.rewind_after) {
         add_notice(u, "warning", "Cannot switch branches while the agent is running.");
         return;
     }
@@ -190,106 +289,11 @@ void tc_tree_open(ui_t *u) {
 
 /* ---------- rewind ---------- */
 
-static void rewind_close(ui_t *u) {
-    if (!g.rewind) return;
-    tui_component_t *c = g.rewind;
-    g.rewind = NULL;
-    tui_overlay_hide(u->tui, c);
-    tui_alt_screen(u->tui, false);
-    tui_set_focus(u->tui, &u->editor->base);
-    tui_component_destroy(c);
-    tui_request_render(u->tui);
-}
-
-static bool user_request(const json_t *e) {
-    const json_t *m = json_get(e, "message");
-    const char *t = json_get_str(e, "type");
-    return (str_eq(t, "message") && (str_eq(json_get_str(m, "role"), "user") ||
-                                     (str_eq(json_get_str(m, "role"), "custom") && str_eq(json_get_str(m, "attribution"), "user")))) ||
-           (str_eq(t, "custom_message") && str_eq(json_get_str(e, "attribution"), "user") &&
-            (str_eq(json_get_str(e, "customType"), "skill-prompt") || str_eq(json_get_str(e, "customType"), "collab-prompt")));
-}
-
-/* #rewindFromTranscript (omp c1ae78e924): the pick branches into a new session file; the one it leaves stays on disk
- * unchanged. A user request branches before itself and its text replaces the draft. */
-static void rewind_branch(ui_t *u, char *id) {
-    session_t *s = u->app->session;
-    const json_t *e = session_get(s, id);
-    bool user = e && user_request(e);
-    if (!e) {
-        rewind_close(u);
-    } else if (str_eq(id, s->leaf_id) && !user) {
-        rewind_close(u);
-        add_notice(u, "info", "Already at this point");
-    } else {
-        /* turns dropped: user requests from the pick (a user target) or after it */
-        size_t dropped = 0;
-        json_t *branch = session_path_to(s, s->leaf_id), *x;
-        bool past = false;
-        json_arr_foreach(branch, i, x) {
-            bool here = str_eq(json_get_str(x, "id"), id);
-            if (here && !user) {
-                past = true;
-                continue;
-            }
-            past |= here;
-            if (past && user_request(x)) dropped++;
-        }
-        json_free(branch);
-        ui_btw_dispose(u); /* prepareSessionSwitch */
-        char *draft = NULL, *err = NULL;
-        bool user_target = false;
-        if (app_rewind_branch(u->app, id, &draft, &user_target, &err) != 0) {
-            rewind_close(u);
-            add_notice(u, "error", err ? err : "Rewind failed");
-        } else {
-            ui_chat_rebuild(u);
-            if (user_target) tui_editor_set_text(u->editor, draft ? draft : "");
-            rewind_close(u);
-            char *m = dropped ? xasprintf("Rewound %zu turn%s in a new session", dropped, dropped == 1 ? "" : "s")
-                              : xstrdup("Rewound to selected point in a new session");
-            add_notice(u, "info", m);
-            free(m);
-        }
-        free(draft);
-        free(err);
-    }
-    free(id);
-}
-
 static void rewind_picked(void *p) {
     ui_t *u = p;
     char *id = g.pending_id;
     g.pending_id = NULL;
-    if (!id) return;
-    /* work still running in the abandoned conversation stops first; the branch follows once the turn settled */
-    if (u->worker_running) {
-        free(g.rewind_after);
-        g.rewind_after = id;
-        app_abort(u->app);
-        return;
-    }
-    rewind_branch(u, id);
-}
-
-void tc_rewind_settled(ui_t *u) {
-    char *id = g.rewind_after;
-    g.rewind_after = NULL;
-    if (!id) return;
-    /* abortForRewind: input the abort put back on the queues is dropped, with the queued compaction, pending goal
-     * continuation and `.`/`c` resume */
-    agent_clear_queues(u->app->agent);
-    free(u->yield_compaction);
-    u->yield_compaction = NULL;
-    free(u->compact_pending);
-    u->compact_pending = NULL;
-    json_free(u->compaction_queue);
-    u->compaction_queue = NULL;
-    free(u->goal_cont);
-    u->goal_cont = NULL;
-    u->resume_pending = false;
-    ui_queue_refresh(u);
-    rewind_branch(u, id);
+    if (id) rewind_to(u, id, PICK_REWIND, false);
 }
 
 static void rewind_select(void *ud, const char *entry_id) {

@@ -253,6 +253,17 @@ static void reset_tool_intents(void) {
     g_wi_call = g_wi_label = NULL;
 }
 
+/* #releaseIntentAfterReply (omp 0819b8eb07): a reply without tool calls ends the work the last intent named, so the row
+ * falls back to `Working…` for whatever follows instead of implying that work still runs */
+static void release_intent_after_reply(ui_t *u, const json_t *msg) {
+    const char *stop = json_get_str(msg, "stopReason");
+    if (str_eq(stop, "aborted") || str_eq(stop, "error") || !g_wi_label || g_wi.n) return;
+    const json_t *b;
+    json_arr_foreach(json_get_arr(msg, "content"), i, b) if (str_eq(json_get_str(b, "type"), "toolCall")) return;
+    reset_tool_intents();
+    if (!u->async_wait) ui_working_set_message(u, NULL);
+}
+
 static void ui_apply_partial(void *ud) {
     ui_t *u = ud;
     pthread_mutex_lock(&u->mu);
@@ -313,6 +324,7 @@ static void ui_apply_event(void *ud) {
         if (str_eq(json_get_str(e->msg, "role"), "user")) ui_async_result(u, e->msg);
         if (str_eq(json_get_str(e->msg, "role"), "assistant")) {
             ui_apply_partial(u);
+            release_intent_after_reply(u, e->msg);
             if (!u->cur_assistant) {
                 u->cur_assistant = mv_new(MV_ASSISTANT);
                 add_view(u, u->cur_assistant);
@@ -418,7 +430,7 @@ static void ui_apply_event(void *ud) {
     case AGENT_EV_AGENT_END:
         ui_statusline_vcs_settle(u); /* the run yielded: pay a VCS read owed as too soon */
         ui_retry_restore_hidden(u);
-        ui_signals_agent_end(e->msg); /* settled when the worker ends (worker_done) */
+        /* the run status follows main's run (main_run_listener), not the viewed session's */
         ui_working_stop(u);
         iq_turn_ended(u); /* the turn's "Stop current turn?" dialog closes with it */
         toolcard_run_end();
@@ -447,7 +459,6 @@ static void ui_apply_event(void *ud) {
         strvec_free(&g_wi_done);
         u->synthetic_cards.n = 0;
         toolcard_break_group(u);
-        ui_signals_agent_start();
         ui_chrome_turn(u, true);
         ui_agent_start(u);
         break;
@@ -463,6 +474,30 @@ static char *result_display(const char *tool, const tool_result_t *r) {
         if (d && *d) return xstrdup(d);
     }
     return r ? tool_result_joined_text(r) : xstrdup("");
+}
+
+/* event-controller.ts #dispatchMainEvent (omp 955aaf7e29): the program's run status (terminal title state, OSC 7501)
+ * follows the main session's run, whichever session the view shows, on a subscription that survives focus changes */
+typedef struct {
+    bool start;
+    json_t *messages; /* agent_end's run messages (owned) */
+} main_run_ev_t;
+
+static void main_run_apply(void *p) {
+    main_run_ev_t *e = p;
+    if (e->start) ui_signals_agent_start();
+    else ui_signals_agent_end(e->messages); /* settled when the worker ends (worker_done) */
+    json_free(e->messages);
+    free(e);
+}
+
+static void main_run_listener(void *ud, const agent_event_t *ev) {
+    ui_t *u = ud;
+    if (ev->type != AGENT_EV_AGENT_START && ev->type != AGENT_EV_AGENT_END) return;
+    main_run_ev_t *e = xcalloc(1, sizeof *e);
+    e->start = ev->type == AGENT_EV_AGENT_START;
+    if (!e->start && ev->messages) e->messages = json_clone(ev->messages);
+    tui_post(u->tui, main_run_apply, e);
 }
 
 static void ui_listener(void *ud, const agent_event_t *ev) {
@@ -659,6 +694,15 @@ static bool g_closing; /* the session is closing (ix_shutdown) */
 
 static bool g_closing; /* ix_shutdown began */
 
+/* #composerHasDraft: automatic submissions clear the composer, so they hold while it has a draft. Image chips show in
+ * the text; an attachment whose marker was deleted does not count. */
+bool ix_composer_has_draft(ui_t *u) {
+    char *t = tui_editor_get_text(u->editor), *trim = str_trim(t ? t : "");
+    bool draft = *trim;
+    free(t), free(trim);
+    return draft;
+}
+
 static void goal_continue_cb(void *ud) {
     ui_t *u = ud;
     char *c = u->goal_cont;
@@ -668,9 +712,7 @@ static void goal_continue_cb(void *ud) {
         free(c);
         return;
     }
-    char *draft = tui_editor_get_text(u->editor);
-    bool busy = u->worker_running || (draft && *draft) || u->picker_kind;
-    free(draft);
+    bool busy = u->worker_running || ix_composer_has_draft(u) || u->picker_kind;
     if (!busy) start_hidden(u, c, u->cont_type ? u->cont_type : "goal-continuation");
     else if (u->async_hold && !u->worker_running) {
         ui_chrome_turn(u, false);
@@ -3249,7 +3291,14 @@ static void modelpreset_tui(ui_t *u, const char *arg) {
     preset_pick_t *pp = xcalloc(1, sizeof *pp);
     pp->u = u;
     pp->names = names;
-    ui_hook_select(u, "Switch to model preset", (const char *const *)pp->names.v, pp->names.n, modelpreset_picked, pp);
+    /* opens on the preset in use; typing filters, as in the other pickers */
+    char *active = mp_active();
+    int initial = 0;
+    for (size_t i = 0; active && i < pp->names.n; i++)
+        if (str_eq(pp->names.v[i], active)) initial = (int)i;
+    free(active);
+    ui_hook_select_at(u, "Switch to model preset", (const char *const *)pp->names.v, pp->names.n, initial, true,
+                      modelpreset_picked, pp);
 }
 
 static bool handle_command_inner(ui_t *u, const char *line);
@@ -4709,6 +4758,7 @@ int run_interactive_mode(app_t *a, const char *initial) {
         free(m);
     }
     agent_subscribe(a->agent, ui_listener, &u);
+    agent_subscribe(a->agent, main_run_listener, &u);
     ui_agents_init(&u);
     a->notice = ui_notice;
     a->notice_ud = &u;
@@ -4815,6 +4865,7 @@ int run_interactive_mode(app_t *a, const char *initial) {
     iq_shutdown(&u);
     ui_agents_shutdown(&u);
     agent_unsubscribe(u.app->agent, ui_listener, &u);
+    agent_unsubscribe(u.app->agent, main_run_listener, &u);
     a->notice = NULL;
     a->wake = NULL;
     a->env->ui.ask = NULL;

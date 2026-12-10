@@ -570,6 +570,59 @@ static const ai_model_t *resolve_scoped(const char *pattern, const mr_pool_t *po
 
 static bool g_force_setup; /* runRootCommand(..., { forceSetupWizard: true }) */
 
+/* `omc render-system` (render-system-cli.ts): the launch builds the session as a fresh one in the current directory
+ * would be (in memory), lets MCP discovery settle so its tools and instructions are in the prompt, prints the system
+ * prompt blocks (or the tool prompts) a blank line apart, and exits; nothing is persisted or sent to a model */
+static struct {
+    bool on;
+    bool tool_prompts;   /* --tool-prompts or --tool: tool prompts instead of the system prompt */
+    const strvec_t *tools; /* --tool names (NULL/empty: every active tool) */
+} g_render;
+
+static int render_system_print(app_t *app) {
+    if (app->mcp) { /* startPendingMCPDiscovery */
+        mcp_wait_startup(app->mcp, mcp_timeout_ms());
+        mcp_sync_tools(app->mcp, app->agent);
+        tools_finalize(app->agent, app->opts.tools);
+        app_rebuild_system_prompt(app);
+    }
+    agent_t *ag = app->agent;
+    sb_t out = SB_INIT;
+    if (g_render.tool_prompts) {
+        const strvec_t *want = g_render.tools;
+        strvec_t unknown = {0}, active = {0};
+        for (size_t i = 0; i < ag->tools.n; i++)
+            if (!ag->tools.v[i]->hidden) strvec_push(&active, ag->tools.v[i]->name);
+        for (size_t i = 0; want && i < want->n; i++)
+            if (!strvec_contains(&active, want->v[i])) strvec_push(&unknown, want->v[i]);
+        if (unknown.n) {
+            char *u = strvec_join(&unknown, ", "), *a = strvec_join(&active, ", ");
+            char *msg = xasprintf("Error: no active tool named %s", u), *red = cli_red(msg);
+            fprintf(stderr, "%s (active: %s)\n", red, a);
+            free(u), free(a), free(msg), free(red);
+            strvec_free(&unknown);
+            strvec_free(&active);
+            return 1;
+        }
+        for (size_t i = 0; i < ag->tools.n; i++) {
+            const agent_tool_t *t = ag->tools.v[i];
+            if (t->hidden || (want && want->n && !strvec_contains(want, t->name))) continue;
+            char *block = agent_tool_prompt(t);
+            sb_appendf(&out, "%s%s", out.len ? "\n\n" : "", block);
+            free(block);
+        }
+        strvec_free(&active);
+    } else {
+        const json_t *b;
+        json_arr_foreach(ag->system_prompt, i, b) sb_appendf(&out, "%s%s", i ? "\n\n" : "", json_sv(b) ? json_sv(b) : "");
+    }
+    sb_putc(&out, '\n');
+    fwrite(sb_cstr(&out), 1, out.len, stdout);
+    fflush(stdout);
+    sb_free(&out);
+    return 0;
+}
+
 static int launch_run(launch_args_t *A, bool force_acp) {
     if (force_acp) A->mode = "acp";
     if (A->version) {
@@ -600,10 +653,11 @@ static int launch_run(launch_args_t *A, bool force_acp) {
         return 1;
     }
     bool protocol = rpc || str_eq(A->mode, "acp");
-    char *piped = protocol ? NULL : read_piped_input();
+    char *piped = protocol || g_render.on ? NULL : read_piped_input();
     bool stdin_tty = isatty(0);
     bool auto_print = (piped || !stdin_tty) && !A->print && !A->mode;
     bool interactive = !A->print && !auto_print && !A->mode;
+    if (g_render.on) interactive = !A->print, auto_print = false; /* render-system: the TUI's prompt unless -p */
     agent_set_interactive_host(interactive); /* main.ts setInteractiveHost */
     int rc = 0;
     char *cwd = NULL;
@@ -1050,7 +1104,7 @@ static int launch_run(launch_args_t *A, bool force_acp) {
     bool json = str_eq(A->mode, "json");
     bool print = !interactive && !rpc;
     char *err = NULL;
-    o.allow_no_model = interactive && isatty(1); /* omp opens the TUI and lets you /login */
+    o.allow_no_model = (interactive && isatty(1)) || g_render.on; /* omp opens the TUI and lets you /login */
     app = app_create(&o, &err);
     if (!app) {
         fprintf(stderr, "omc: %s\n", err ? err : "failed to start");
@@ -1059,6 +1113,10 @@ static int launch_run(launch_args_t *A, bool force_acp) {
         goto out2;
     }
     costgate_attach(app);
+    if (g_render.on) {
+        rc = render_system_print(app);
+        goto out2;
+    }
     if (A->plan_yolo_into && !A->plan_yolo) {
         fprintf(stderr, "omc: --plan-yolo-into requires --plan-yolo\n");
         rc = 1;
@@ -1191,6 +1249,26 @@ int cmd_launch_setup(void) {
     launch_args_t A;
     launch_parse_args(0, NULL, &A);
     int rc = launch_run(&A, false);
+    launch_args_free(&A);
+    return rc;
+}
+
+int cmd_render_system(cparse_t *p) {
+    launch_args_t A;
+    launch_parse_args(0, NULL, &A);
+    A.print = cp_bool(p, "print");
+    A.model = cp_str(p, "model");
+    A.system_prompt_template = cp_str(p, "system-prompt-template");
+    A.no_context_files = cp_bool(p, "no-project");
+    A.no_skills = cp_bool(p, "no-skills");
+    A.no_rules = cp_bool(p, "no-rules");
+    A.no_session = true; /* SessionManager.inMemory */
+    const strvec_t *tools = cp_strs(p, "tool");
+    g_render.on = true;
+    g_render.tool_prompts = cp_bool(p, "tool-prompts") || (tools && tools->n);
+    g_render.tools = tools;
+    int rc = launch_run(&A, false);
+    g_render.on = false;
     launch_args_free(&A);
     return rc;
 }

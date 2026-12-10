@@ -852,9 +852,28 @@ static void reload_servers(ui_t *u, mcp_manager_t *m, const char *cwd) {
     json_free(errs);
 }
 
-/* #waitForServerConnectionWithAnimation */
-static mcp_state_t wait_animated(ui_t *u, mcp_manager_t *m, const char *name, bool suppress) {
+/* sanitizeMcpStatusText: one line (line breaks as a space, control characters dropped, tabs expanded), trimmed, the
+ * home directory as `~`, cut to `max` columns; empty reads "(unnamed)". Owned. */
+static char *mcp_status_text(const char *value, int max) {
+    sb_t b = SB_INIT;
+    bool in_break = false; /* [\r\n]+ -> one space */
+    for (const char *p = value ? value : ""; *p; p++) {
+        bool brk = *p == '\r' || *p == '\n';
+        if (!brk) sb_putc(&b, *p);
+        else if (!in_break) sb_putc(&b, ' ');
+        in_break = brk;
+    }
+    char *clean = tc_sanitize_line(sb_cstr(&b)), *trim = str_trim(clean), *short_ = tc_shorten_embedded_paths(trim);
+    char *r = tui_truncate_to_width(*short_ ? short_ : "(unnamed)", max, NULL);
+    sb_free(&b);
+    free(clean), free(trim), free(short_);
+    return r;
+}
+
+/* #waitForServerConnectionWithAnimation: the block names the server sanitized (TRUNCATE_LENGTHS.SHORT) */
+static mcp_state_t wait_animated(ui_t *u, mcp_manager_t *m, const char *server, bool suppress) {
     if (!m) return MCP_DISCONNECTED;
+    char *name = mcp_status_text(server, 40);
     blk_t *b = blk_new(false, NULL);
     b->name = xstrdup(name);
     b->refs = 2; /* post + worker */
@@ -864,8 +883,8 @@ static mcp_state_t wait_animated(ui_t *u, mcp_manager_t *m, const char *name, bo
     x->blk = b;
     tui_post(u->tui, post_cb, x);
     int64_t deadline = mono_ms() + 10000;
-    while (mcp_server_state(m, name) == MCP_CONNECTING && mono_ms() < deadline) sleep_ms(50);
-    mcp_state_t st = mcp_server_state(m, name);
+    while (mcp_server_state(m, server) == MCP_CONNECTING && mono_ms() < deadline) sleep_ms(50);
+    mcp_state_t st = mcp_server_state(m, server);
     if (st == MCP_CONNECTED) post(u, P_SYNC, NULL, NULL);
     char *raw, *t;
     if (st == MCP_CONNECTED) {
@@ -884,6 +903,7 @@ static mcp_state_t wait_animated(ui_t *u, mcp_manager_t *m, const char *name, bo
     blk_post_text(u, b, t);
     free(raw);
     free(t);
+    free(name);
     return st;
 }
 

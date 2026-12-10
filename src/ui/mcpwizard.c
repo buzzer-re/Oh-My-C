@@ -670,6 +670,7 @@ typedef struct {
     char *err;
     int health_rc;
     char *health_err;
+    int attempt; /* the wizard's attempt when the flow started: a step back meanwhile drops the result */
 } oauth_job_t;
 
 static void health_spin(void *ud) {
@@ -681,7 +682,7 @@ static void health_spin(void *ud) {
 static void oauth_signed_in_ui(void *p) {
     oauth_job_t *j = p;
     wiz_t *w = j->w;
-    if (!w->closed) {
+    if (!w->closed && j->attempt == w->attempt) {
         w->o_done = true;
         async_step(w, PH_AUTH, "Checking the server", TUI_TC_SUCCESS);
         body_push(w, TUI_TC_MUTED, "Running connection health check...");
@@ -697,7 +698,7 @@ static void oauth_done_ui(void *p) {
     oauth_job_t *j = p;
     wiz_t *w = j->w;
     w->oauth_running = false;
-    if (!w->closed) {
+    if (!w->closed && j->attempt == w->attempt) {
         if (j->rc == 0) {
             if (w->spin_timer) tui_remove_timer(w->u->tui, w->spin_timer);
             w->spin_timer = 0;
@@ -784,6 +785,7 @@ static void launch_oauth(wiz_t *w) {
     request(w);
     oauth_job_t *j = xcalloc(1, sizeof *j);
     j->w = w;
+    j->attempt = ++w->attempt;
     j->url = xstrdup(w->url ? w->url : "");
     j->www = w->www ? xstrdup(w->www) : NULL;
     j->cfg = build_config(w, false, false);

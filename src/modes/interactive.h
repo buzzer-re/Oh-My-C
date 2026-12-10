@@ -19,6 +19,7 @@ void ix_history_add(ui_t *u, const char *text);       /* editor + persisted prom
 /* #runSideFileCommand: a `side: true` file command answers as a /btw side question; false otherwise */
 bool ix_side_file_command(ui_t *u, const char *text);
 bool ix_is_skill_command(ui_t *u, const char *text);  /* isKnownSkillCommand */
+bool ix_composer_has_draft(ui_t *u);                  /* #composerHasDraft: trimmed text (image chips included) */
 /* #invokeSkillCommand: build the skill-prompt message and run it (or queue it as a steer / follow-up while
  * streaming); a skill that fails to load reports "Failed to load skill: ..." and restores the draft */
 void ix_invoke_skill(ui_t *u, const char *text, json_t *attachments, bool follow_up);
@@ -60,7 +61,7 @@ void iq_hold(ui_t *u, bool on);
 /* treectl.c (SelectorController.showTreeSelector / showUserMessageSelector) */
 void tc_tree_open(ui_t *u);   /* /tree: session tree selector, optional branch summary */
 void tc_rewind_open(ui_t *u); /* /branch, /rewind, doubleEscapeAction: fullscreen rewind selector */
-void tc_rewind_settled(ui_t *u); /* the turn a rewind pick aborted settled: branch now */
+void tc_rewind_settled(ui_t *u); /* the turn a rewind or tree pick aborted settled: move now */
 bool tc_escape(ui_t *u);      /* app.interrupt while a branch summary runs: abort it */
 void tc_shutdown(ui_t *u);    /* join a running branch summary */
 
@@ -107,6 +108,8 @@ void updatectl_shutdown(void);
 
 /* debugctl.c (/debug, Shift+Ctrl+D: debug/index.ts DebugSelectorComponent) */
 void dc_debug_open(ui_t *u);
+/* `/debug <tool>` (runDebugTool): runs DEBUG_TOOLS entry `id`, or warns on an unknown one */
+void dc_debug_run(ui_t *u, const char *id);
 /* formatTerminalState over omc's renderer state (owned; exposed for tests) */
 char *ui_debug_terminal_state(int cols, int rows, bool sync_output);
 

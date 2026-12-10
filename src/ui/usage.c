@@ -903,7 +903,7 @@ char *ui_usage_detail(const json_t *reports, double now, int width, const char *
             if (!ok && !wa && !ex) icon = all_used ? S(TUI_TC_DIM, tui_sym("status.info")) : S(TUI_TC_DIM, tui_sym("status.pending"));
             else icon = status_icon(ok ? (wa || ex ? "warning" : "ok") : wa ? "warning" : "exhausted");
             char *ws;
-            if (!strcasecmp(g->window_label, "quota window") || str_istr(g->label, g->window_label)) ws = xstrdup("");
+            if (!usage_window_shown(g->label, g->window_label)) ws = xstrdup("");
             else {
                 char *t = xasprintf("(%s)", g->window_label);
                 ws = S(TUI_TC_DIM, t);

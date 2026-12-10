@@ -516,9 +516,9 @@ static void plan_restore_model(app_t *a) {
 
 /* #tearDownPlanMode: normal tools and model come back; `approval` (the plan is executing) keeps the entered flag and
  * any deferred model restore to the caller. There is no paused state (omp 461a95d398): one exit ends plan mode. */
-void app_exit_plan_mode(app_t *a, bool approval) {
+static void exit_plan(app_t *a, bool approval, bool restore) {
     if (!a->plan_mode) return;
-    plan_restore_model(a);
+    if (restore) plan_restore_model(a);
     a->plan_mode = false;
     if (!approval) a->plan_has_entered = false;
     a->env->propose_plan = NULL;
@@ -526,6 +526,27 @@ void app_exit_plan_mode(app_t *a, bool approval) {
     drop_plan_context(a);
     append_mode_change(a, "none", NULL);
     app_rebuild_system_prompt(a);
+}
+
+void app_exit_plan_mode(app_t *a, bool approval) { exit_plan(a, approval, true); }
+
+/* ACP's #applyModeChange: the mode changes now, the model follows through app_plan_sync_model */
+void app_set_plan_mode_keep_model(app_t *a, bool on) {
+    if (on) app_enter_plan_mode(a, NULL, false);
+    else exit_plan(a, false, false);
+}
+
+bool app_plan_model_tracked(const app_t *a) {
+    const char *role = settings_str("modelRoles.plan", NULL);
+    return a->plan_prev_set || (role && *role);
+}
+
+/* acp-agent.ts #applyPlanModel: plan mode drives the session from the `plan` role, leaving it brings back the
+ * pre-plan model and thinking level */
+void app_plan_sync_model(app_t *a) {
+    if (a->plan_mode) {
+        if (!a->plan_prev_set) app_plan_apply_model(a);
+    } else plan_restore_model(a);
 }
 
 void app_set_plan_mode(app_t *a, bool on) {

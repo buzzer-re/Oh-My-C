@@ -74,6 +74,9 @@ class Client:
         elif method == "elicitation/create":
             self.elicited = p
             props = p["requestedSchema"]["properties"]
+            if "value" in props:  # the plan approval form: approve
+                self.send({"id": rid, "result": {"action": "accept", "content": {"value": props["value"]["enum"][0]}}})
+                return
             if getattr(self, "fail_elicit", False):  # the client fails the request: a tool error, not a user cancel
                 self.send({"id": rid, "error": {"code": -32603, "message": "schema not renderable"}})
                 return
@@ -191,9 +194,18 @@ c.call("session/close", {"sessionId": esid})
 check("empty session", esid not in listed and psid in listed and len(stub) == 1 and not os.path.exists(stub[0]), (listed, stub))
 c.close()
 
+# a prompt saved as plain-string content replays as its text (omp 6a9d549749, a14bd2cfe2)
+import glob as _glob
+sfile = [f for f in _glob.glob(os.path.join(os.environ["OMC_CODING_AGENT_DIR"], "sessions", "*", "*.jsonl")) if sid in f][0]
+last = json.loads(open(sfile).read().splitlines()[-1])
+with open(sfile, "a") as f:
+    f.write(json.dumps({"type": "message", "id": "plain001", "parentId": last["id"], "timestamp": last.get("timestamp"),
+                        "message": {"role": "user", "content": "a plain saved prompt", "timestamp": 0}}) + "\n")
 c = Client({})
 c.call("initialize", {"protocolVersion": 1, "clientCapabilities": {}})
 r, fr = c.call("session/load", {"sessionId": sid, "cwd": WORK, "mcpServers": []})
+check("plain replay", any(u.get("content", {}).get("text") == "a plain saved prompt" for u in updates(fr, "user_message_chunk")),
+      updates(fr, "user_message_chunk")[-1:])
 kinds = [u["sessionUpdate"] for u in updates(fr)]
 check("load replay", "user_message_chunk" in kinds and "tool_call" in kinds and "tool_call_update" in kinds
       and "configOptions" in r["result"], kinds)
@@ -253,3 +265,55 @@ try:
 finally:
     os.remove(disk_cfg)
     os.remove(acp_yml)
+
+# plan mode switches to the plan role's model and the previous one returns on exit; an approval inside the turn
+# restores it once the turn ends (omp 7bbd0376aa)
+plan_yml = os.path.join(WORK, "acp-plan.yml")
+open(plan_yml, "w").write("modelRoles:\n  plan: mock/mock-2\n")
+try:
+    c = Client({}, ["--config", plan_yml])
+    c.call("initialize", {"protocolVersion": 1, "clientCapabilities": {"elicitation": {"form": {}}}})
+    r, _ = c.call("session/new", {"cwd": WORK, "mcpServers": []})
+    psid = r["result"]["sessionId"]
+    model = lambda r: next(o["currentValue"] for o in r["result"]["configOptions"] if o["id"] == "model")
+    mode = lambda v: c.call("session/set_config_option", {"sessionId": psid, "configId": "mode", "value": v})[0]
+    seen = [model(r), model(mode("plan")), model(mode("default")), model(mode("plan"))]
+    prompt(c, psid, "call:write:" + json.dumps({"path": "local://role-plan.md", "content": "# Role plan\n\n1. Go.\n"}))
+    r, fr = prompt(c, psid, "bash:propose role")
+    ups = [u["configOptions"] for u in updates(fr, "config_option_update")]
+    last = next(o["currentValue"] for o in ups[-1] if o["id"] == "model") if ups else None
+    seen.append(last)
+    c.close()
+    check("plan role model", seen == ["mock/mock-1", "mock/mock-2", "mock/mock-1", "mock/mock-2", "mock/mock-1"]
+          and "Plan approved" in texts(fr), (seen, texts(fr)))
+finally:
+    os.remove(plan_yml)
+
+# session/cancel settles the running tool call's card with a terminal `failed` update (omp 124df0f85a)
+c = Client({})
+c.call("initialize", {"protocolVersion": 1, "clientCapabilities": {}})
+r, _ = c.call("session/new", {"cwd": WORK, "mcpServers": []})
+csid = r["result"]["sessionId"]
+c.next_id += 1
+prid = c.next_id
+c.send({"id": prid, "method": "session/prompt", "params": {"sessionId": csid, "prompt": [{"type": "text", "text": "bash:sleep 20"}]}})
+frames, call_id, cancelled, resp = [], None, False, None
+while resp is None:
+    m = c.read(30)
+    if m is None:
+        break
+    frames.append(m)
+    if "method" in m and "id" in m:
+        c.answer(m)
+    elif m.get("id") == prid:
+        resp = m
+    u = (m.get("params") or {}).get("update") or {}
+    if u.get("sessionUpdate") == "tool_call" and not cancelled:
+        call_id = u["toolCallId"]
+        cancelled = True
+        c.send({"method": "session/cancel", "params": {"sessionId": csid}})
+ends = [u for u in updates(frames, "tool_call_update") if u.get("toolCallId") == call_id and u.get("status") in ("completed", "failed")]
+c.close()
+check("cancel tool update", call_id and resp and resp["result"]["stopReason"] == "cancelled" and
+      [u["status"] for u in ends] == ["failed"] and frames.index(next(f for f in frames if f.get("id") == prid)) >
+      max(i for i, f in enumerate(frames) if ((f.get("params") or {}).get("update") or {}).get("status") == "failed"), (call_id, resp, ends))
