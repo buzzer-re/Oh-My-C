@@ -31,6 +31,7 @@
 #include "coding/leftovers.h"
 #include "coding/postmortem.h"
 #include "coding/restore.h"
+#include "coding/reqtrace.h"
 #include "agents.h"
 
 #include "config/auth.h"
@@ -408,6 +409,7 @@ static void on_agent_event(void *ud, const agent_event_t *ev) {
         power_acquire();
         a->power_held = true;
     }
+    if (ev->type == AGENT_EV_AGENT_END && a->requests) reqmon_release(a->requests);
     if (ev->type == AGENT_EV_AGENT_END && !a->opts.subagent && a->power_held) {
         power_release();
         a->power_held = false;
@@ -432,6 +434,7 @@ static void on_agent_event(void *ud, const agent_event_t *ev) {
         cachewarm_on_response(a->warmer, ev->message);
         /* completedAt: local completion time stamped by the session at message_end (persisted with the message) */
         if (ev->message) json_set_int((json_t *)ev->message, "completedAt", now_ms());
+        if (ev->message && a->requests) reqmon_finish(a->requests, (json_t *)ev->message);
         app_settle_service_tier(a, ev->message);
         const char *stop = json_get_str(ev->message, "stopReason");
         if (!str_eq(stop, "error") && !str_eq(stop, "aborted")) {
@@ -1012,6 +1015,8 @@ static void hook_prepare(void *ud, agent_t *ag, ai_stream_opts_t *o) {
     app_omit_demoted_opts(a, ag->model, o); /* sdk.ts streamFn: omitDemotedReasoning */
     if (!o->metadata && ag->model) o->metadata = (json_t *)app_session_metadata(a, ag->model->provider);
     app_note_provider_state(a);
+    /* the session traces each main-loop request (RequestMonitor.begin) for the connection line and /debug request */
+    if (ag == a->agent && a->requests) o->observer = reqtrace_observer(reqmon_begin(a->requests, ag->model));
 }
 
 /* omp messages.ts wrapSteeringForModel: every steered user message reaches the model inside the
@@ -2259,6 +2264,7 @@ static void install_agent(app_t *a) {
     app_sync_queue_modes(a);
     ag->max_turns = a->opts.max_turns;
     ag->hooks.prepare_request = hook_prepare;
+    if (!a->requests) a->requests = reqmon_new();
     ag->hooks.on_request = hook_on_request;
     ag->hooks.should_retry = hook_should_retry;
     ag->hooks.transform_context = hook_transform;
@@ -2982,6 +2988,8 @@ void app_free(app_t *a) {
     }
     agents_release_children(a);
     agent_free(a->agent); /* the eval tool's bridge workers finish here */
+    reqmon_free(a->requests);
+    a->requests = NULL;
     evalhost_free(a->evalhost);
     session_free(a->session);
     tool_env_free(a->env);

@@ -119,6 +119,13 @@ bool agents_prompt(const char *id, const char *text, char **err);
 struct app *agents_pin(const char *id);
 void agents_unpin(struct app *a);
 char *agents_parent_of(const char *id); /* owned parent id or NULL */
+/* liveAgents for `/debug request`: every registered agent with a live session (Main first, then subagents at any
+ * depth, registration order): its id, display name, kind ("main" | "sub"), status, session (compared only) and its
+ * latest provider request (`last`: a reference the callee releases, NULL before the first). Called without locks. */
+struct reqtrace;
+typedef void (*agents_request_fn)(void *ud, const char *id, const char *display, const char *kind, const char *status,
+                                  const struct app *a, struct reqtrace *last);
+void agents_each_request(agents_request_fn fn, void *ud);
 /* getAsyncJobTree for /jobs: {rootId, running:[job], recent:[job] (newest `recent_limit` settled), agents:[{id,
  * parentId?}]}; jobs are jobs_snapshot rows, those of a subagent's own manager carry its `ownerId`. Owned. */
 json_t *agents_job_tree(struct app *root, size_t recent_limit);

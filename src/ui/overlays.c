@@ -280,7 +280,7 @@ char *ui_hotkeys_markdown(void) {
     HA("app.thinking.toggle", "Toggle thinking block visibility");
     HA("app.editor.external", "Edit message in external editor");
     HA("app.local.open", "Open a local:// file in external editor");
-    HA("app.retry", "Retry last failed assistant turn");
+    HA("app.retry", "Retry last failed turn, or abort and retry the request in flight");
     HA("app.clipboard.pasteImage", "Paste image or text from clipboard");
     {
         const strvec_t *ptt = tui_keybindings_get(kb, "app.stt.pushToTalk");

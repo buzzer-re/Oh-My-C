@@ -48,6 +48,8 @@ typedef struct {
     json_t *tool_images; /* assistant: {toolCallId: [image blocks]} of its grouped reads (setToolResultImages) */
     json_t *images;      /* user: the prompt's attached image blocks, drawn under the bubble (NULL when none) */
     char *caption;       /* usage row: its step's caption (display.stepSummaries), NULL until it lands */
+    struct reqtrace *trace; /* assistant: the provider request a pending or streaming reply follows (connection line) */
+    bool req_shown;         /* assistant: the connection line drew in the last render */
     /* tool */
     char *tool_name, *tool_id;
     json_t *args;
@@ -122,6 +124,7 @@ struct ui {
     /* chrome (welcome.c / statusline.c) */
     tui_component_t *welcome;
     bool status_row_occupied; /* the working/idle-title row rendered lines this frame */
+    bool job_lines_shown;     /* the job lines under the working row drew this frame */
     bool retry_hint;          /* the idle "F5 to retry" row is mounted in the status row (ui_sync_retry_hint) */
     json_t *att_images; /* pending composer image attachments [{image, path?, w?, h?}] (attach.c) */
     struct btw_ctl *btw;      /* /btw controller (btw.c), created on first use */
@@ -245,6 +248,12 @@ void ui_retry_ended(ui_t *u, int attempts, const char *final_error);
 void ui_retry_restore_hidden(ui_t *u);
 void ui_assistant_streamed(ui_t *u, msgview_t *v); /* message_update applied: drive the smooth reveal */
 void ui_assistant_end(ui_t *u, msgview_t *v);      /* message_end: pin a provider error in the banner */
+/* the connection line (request-line.tsx): a viewed-session request went out (mount its pending reply, which the
+ * reply's first event adopts); after a rebuild, the request in flight gets its pending reply back; message_end ends
+ * the reply's following of its request */
+void ui_request_present(ui_t *u, struct reqtrace *t);
+void ui_request_restore(ui_t *u);
+void ui_request_settled(msgview_t *v);
 void ui_tool_started(ui_t *u, const char *tool_call_id); /* tool card added: post-tool text follows */
 void ui_agent_start(ui_t *u);                 /* agent_start: unpin/clear the banner, start the working row */
 void ui_error_banner_show(ui_t *u, const char *message);
@@ -328,6 +337,8 @@ bool toolcard_tracked(const msgview_t *v); /* some registry above still borrows 
 void toolcard_preview(ui_t *u, const char *id, const char *name, const json_t *args);
 /* omp setArgsComplete at message_end: the assistant message's tool-call arguments are final */
 void toolcard_args_complete(ui_t *u, const json_t *msg);
+/* the ask panel mounted: a started ask card's streamed draft gives way to it */
+void toolcard_ask_shown(void);
 /* a new assistant message starts streaming: forget the previous message's previews */
 void toolcard_stream_begin(void);
 /* a provider replay restarted the streaming message: drop previews of tool calls it no longer holds */
@@ -342,6 +353,7 @@ tui_component_t *ui_status_row_new(ui_t *u, tui_component_t *loader); /* loader,
  * free, unmount it when stale. Runs at turn end and after every transcript replay; a loader replaces it. */
 void ui_sync_retry_hint(ui_t *u);
 tui_component_t *ui_editor_gap_new(ui_t *u); /* blank row above the editor (collapses under band) */
+tui_component_t *ui_job_lines_new(ui_t *u); /* the main session's background jobs under the working row */
 char *ui_title_trailer(ui_t *u);            /* band: dim italic session title for the working row */
 const char *ui_composer_shape(void);        /* composer.shape setting (default band) */
 char *ui_status_render(ui_t *u, int width, const char *layout); /* box|band|plain-full|plain-left|plain-right */

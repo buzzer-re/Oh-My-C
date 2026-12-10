@@ -1,5 +1,5 @@
 /* tc_core.c - rendering primitives shared by the tool cards (port of omp packages/tui/src/render:
- * output-block.ts, status-line.ts, tree-list.ts, output-pane.ts, render-utils.ts, tools/json-tree.ts). */
+ * output-block.ts, status-line.ts, tree-list.ts, output-pane.ts, render-utils.ts; term/painters/json.ts). */
 #include "ui/tools/tc.h"
 
 #include <ctype.h>
@@ -828,7 +828,7 @@ char *tc_text_of(const json_t *content) {
 
 void tc_push_wrapped(strvec_t *out, const char *s, int width) { tui_wrap_text_with_ansi(s, MAX(1, width), out); }
 
-/* ---------- JSON args / tree (tools/json-tree.ts) ---------- */
+/* ---------- JSON args (formatArgsInline) ---------- */
 
 static bool is_meta_key(const char *k) { return !strcmp(k, "i") || !strcmp(k, "__partialJson"); }
 
@@ -896,19 +896,26 @@ char *tc_json_inline(const json_t *args, int max_width) {
     return sb_detach(&res);
 }
 
-/* renderJsonTreeLines (tools/json-tree.ts) with hooked roots: `└ • key: value` root rows, nested rows branching
- * from under the root label; containers whose one-line form fits 60 chars render inline (`key: [1, 2]`),
- * larger ones as `key {N}` / `key [N]` with children (a `…` child past max_depth); multi-line strings
- * hang under their key. Stops at max_lines rows (*truncated set). */
+/* ---------- JSON trees (packages/tui/src/term/painters/json.ts jsonLines / jsonRows, omp 49a85ef0f8) ----------
+ * The root's entries are bullets (`└ • key: value`, then `  • key: value`); a scalar root is one hooked row. A container
+ * whose one-line form fits 60 characters stays on its entry's row; a larger one within `open` levels opens a subtree of
+ * `├─`/`└─` rows under its `key [n]`/`key {n}` row, deeper it folds to a preview (`(30) [{…}, {…}, …]`,
+ * `{name: "batch", args: {…}}`). A multi-line string continues under its opening quote. Past 10 items an array's
+ * scalars pack ten to a row (five when wider than 6 cells, numbers right-aligned) and booleans strip as ■/□ in groups
+ * of 10; a level of more than 50 rows lists at most 10 index ranges of a power of ten instead, each previewed. */
 
-typedef struct {
-    int max_depth, max_lines, max_scalar;
-    int rows, max_rows;
-    strvec_t *out;
-    size_t start;
-    bool truncated, full;
-    int rendered; /* body lines rendered (multi-line string budget) */
-} jt_ctx_t;
+#define JS_INLINE 60        /* characters a container's one-line form may take to stay on its entry's row */
+#define JS_PREVIEW 100      /* characters of a folded container's or a range's preview before `…` */
+#define JS_NESTED 20        /* characters a container nested in a preview may take before it reads `{…}` */
+#define JS_PREVIEW_STRING 40 /* cells of a string kept in a preview */
+#define JS_LIST 10          /* items an array lists one per row before its scalars pack or strip */
+#define JS_SPLIT 50         /* rows a level lists before it groups them into index ranges */
+#define JS_FAN 10           /* index ranges a level groups into, at most */
+#define JS_STRIP 50         /* booleans per strip row */
+#define JS_GROUP 10         /* booleans per group of a strip row */
+#define JS_NARROW 6         /* widest scalar, in cells, that packs ten to a row */
+#define JS_WIDE 14          /* widest scalar that packs (five to a row) */
+#define JS_PLAIN (-1)       /* a run without a color */
 
 static bool bare_key(const char *k) {
     if (!*k) return false;
@@ -926,29 +933,6 @@ static size_t u16len(const char *s) {
     return n;
 }
 
-/* inlineJson: styled one-line form, NULL when it exceeds 60 chars */
-typedef struct {
-    sb_t b;
-    size_t len;
-    int last_slot;
-    bool over;
-} jinl_t;
-
-static void jinl_push(jinl_t *j, const char *text, tui_tc_t slot) {
-    if (j->over) return;
-    j->len += u16len(text);
-    if (j->len > 60) {
-        j->over = true;
-        return;
-    }
-    if (j->last_slot != (int)slot) {
-        if (j->last_slot >= 0) sb_append(&j->b, "\x1b[39m");
-        sb_append(&j->b, tui_fg_seq(NULL, slot));
-        j->last_slot = (int)slot;
-    }
-    sb_append(&j->b, text);
-}
-
 static char *jt_quote(const char *s) {
     json_t *t = json_str(s);
     char *r = json_dump(t, 0);
@@ -956,231 +940,519 @@ static char *jt_quote(const char *s) {
     return r;
 }
 
-static void jinl_walk(jinl_t *j, const json_t *v) {
-    if (j->over) return;
+static bool js_container(const json_t *v) { return json_is_arr(v) || json_is_obj(v); }
+
+/* scalar: a scalar as JSON text and its color */
+static char *js_scalar(const json_t *v, int *slot) {
+    if (json_is_str(v)) {
+        *slot = TUI_TC_SYNTAX_STRING;
+        return jt_quote(json_sv(v));
+    }
+    if (json_is_num(v)) {
+        *slot = TUI_TC_SYNTAX_NUMBER;
+        return js_number(v);
+    }
+    *slot = TUI_TC_SYNTAX_KEYWORD;
+    return json_is_bool(v) ? xstrdup(v->u.b ? "true" : "false") : xstrdup("null");
+}
+
+/* inlineKey: bare when ASCII word characters, `$` or `-`, else quoted */
+static char *js_inline_key(const char *k) { return bare_key(k) ? xstrdup(k) : jt_quote(k); }
+
+/* a row's text runs: [text, color] */
+typedef struct {
+    sb_t text;
+    int slot;
+} jrun_t;
+typedef VEC(jrun_t) jruns_t;
+
+static void jruns_add(jruns_t *r, const char *text, int slot) {
+    jrun_t x = {SB_INIT, slot};
+    sb_append(&x.text, text);
+    vec_push(r, x);
+}
+
+/* `src`'s runs moved after `dst`'s, unmerged */
+static void jruns_cat(jruns_t *dst, jruns_t *src) {
+    for (size_t i = 0; i < src->n; i++) vec_push(dst, src->v[i]);
+    vec_free(src);
+}
+
+static void jruns_free(jruns_t *r) {
+    for (size_t i = 0; i < r->n; i++) sb_free(&r->v[i].text);
+    vec_free(r);
+}
+
+/* Line: a one-line form being built, runs merged by color within a `max`-character budget */
+typedef struct {
+    jruns_t runs;
+    size_t len, max;
+} jline_t;
+
+static void jl_push(jline_t *l, const char *text, int slot) {
+    if (!*text) return;
+    l->len += u16len(text);
+    if (l->runs.n && l->runs.v[l->runs.n - 1].slot == slot) sb_append(&l->runs.v[l->runs.n - 1].text, text);
+    else jruns_add(&l->runs, text, slot);
+}
+
+static void jl_pushf(jline_t *l, int slot, const char *fmt, ...) PRINTF_LIKE(3, 4);
+static void jl_pushf(jline_t *l, int slot, const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    char *t = xvasprintf(fmt, ap);
+    va_end(ap);
+    jl_push(l, t, slot);
+    free(t);
+}
+
+static void jl_spaces(jline_t *l, int n) {
+    if (n <= 0) return;
+    char *s = xasprintf("%*s", n, "");
+    jl_push(l, s, JS_PLAIN);
+    free(s);
+}
+
+/* whole: `v` appended whole; false once the line passes its budget (the line is then spoilt) */
+static bool jl_whole(jline_t *l, const json_t *v) {
     if (json_is_arr(v)) {
-        jinl_push(j, "[", TUI_TC_MUTED);
-        for (size_t i = 0; i < json_len(v) && !j->over; i++) {
-            if (i) jinl_push(j, ", ", TUI_TC_MUTED);
-            jinl_walk(j, json_at(v, i));
+        jl_push(l, "[", TUI_TC_MUTED);
+        for (size_t i = 0; i < json_len(v); i++) {
+            if (i) jl_push(l, ", ", TUI_TC_MUTED);
+            if (!jl_whole(l, json_at(v, i))) return false;
         }
-        jinl_push(j, "]", TUI_TC_MUTED);
+        jl_push(l, "]", TUI_TC_MUTED);
     } else if (json_is_obj(v)) {
-        jinl_push(j, "{", TUI_TC_MUTED);
-        for (size_t i = 0; i < json_len(v) && !j->over; i++) {
-            const char *k = v->u.obj.keys[i];
-            char *q = bare_key(k) ? xstrdup(k) : jt_quote(k);
-            char *t = xasprintf("%s%s: ", i ? ", " : "", q);
-            jinl_push(j, t, TUI_TC_MUTED);
-            free(t);
-            free(q);
-            jinl_walk(j, v->u.obj.vals[i]);
+        jl_push(l, "{", TUI_TC_MUTED);
+        for (size_t i = 0; i < json_len(v); i++) {
+            char *k = js_inline_key(v->u.obj.keys[i]);
+            jl_pushf(l, TUI_TC_MUTED, "%s%s: ", i ? ", " : "", k);
+            free(k);
+            if (!jl_whole(l, v->u.obj.vals[i])) return false;
         }
-        jinl_push(j, "}", TUI_TC_MUTED);
-    } else if (json_is_str(v)) {
-        char *q = jt_quote(json_sv(v));
-        jinl_push(j, q, TUI_TC_SYNTAX_STRING);
-        free(q);
+        jl_push(l, "}", TUI_TC_MUTED);
     } else {
-        char *s = !v || json_is_null(v) ? xstrdup("null") : js_number(v);
-        jinl_push(j, s, json_is_num(v) ? TUI_TC_SYNTAX_NUMBER : TUI_TC_SYNTAX_KEYWORD);
-        free(s);
-    }
-}
-
-static char *inline_json(const json_t *v) {
-    if (!json_is_arr(v) && !json_is_obj(v)) return NULL;
-    jinl_t j = {.b = SB_INIT, .last_slot = -1};
-    jinl_walk(&j, v);
-    if (j.over) {
-        sb_free(&j.b);
-        return NULL;
-    }
-    if (j.last_slot >= 0) sb_append(&j.b, "\x1b[39m");
-    return sb_detach(&j.b);
-}
-
-/* one row: body lines for a node */
-static void jt_body(jt_ctx_t *c, const json_t *v, const char *key, tui_tc_t kc, bool placeholder, strvec_t *body) {
-    if (placeholder) {
-        strvec_push_own(body, tc_fg(TUI_TC_DIM, "\xe2\x80\xa6"));
-        return;
-    }
-    char *inl = inline_json(v);
-    const char *dk = key ? key : json_is_arr(v) ? "array" : json_is_obj(v) ? "object" : "value";
-    char *label = tc_fg(key ? kc : TUI_TC_MUTED, dk);
-    if (inl) {
-        strvec_push_own(body, xasprintf("%s: %s", label, inl));
-    } else if (json_is_arr(v)) {
-        char n[32];
-        snprintf(n, sizeof n, "[%zu]", json_len(v));
-        char *d = tc_fg(TUI_TC_DIM, n);
-        strvec_push_own(body, xasprintf("%s %s", label, d));
-        free(d);
-    } else if (json_is_obj(v)) {
-        char n[32];
-        snprintf(n, sizeof n, "{%zu}", json_len(v));
-        char *d = tc_fg(TUI_TC_DIM, n);
-        strvec_push_own(body, xasprintf("%s %s", label, d));
-        free(d);
-    } else if (json_is_str(v) && strchr(json_sv(v), '\n')) {
-        strvec_t src = str_split(json_sv(v), "\n");
-        int avail = MAX(1, c->max_lines - c->rendered);
-        size_t shown = MIN(src.n, (size_t)MAX(1, avail - 1));
-        char *head = xasprintf("%s: ", label);
-        char *hp = tui_strip_ansi(head);
-        int iw = tui_visible_width(hp) + 1;
-        free(hp);
-        for (size_t i = 0; i < shown; i++) {
-            char *t = tui_truncate_to_width(src.v[i], c->max_scalar, NULL);
-            char *q = i == 0 ? xasprintf("\"%s", t) : xstrdup(t);
-            char *s = tc_fg(TUI_TC_SYNTAX_STRING, q);
-            strvec_push_own(body, i == 0 ? xasprintf("%s%s", head, s) : xasprintf("%*s%s", iw, "", s));
-            free(s);
-            free(q);
-            free(t);
-        }
-        if (src.n > shown) {
-            c->truncated = true;
-            char *m = xasprintf("\xe2\x80\xa6(%zu more lines)\"", src.n - shown);
-            char *d = tc_fg(TUI_TC_DIM, m);
-            strvec_push_own(body, xasprintf("%*s%s", iw, "", d));
-            free(d);
-            free(m);
-        } else {
-            char *q = tc_fg(TUI_TC_SYNTAX_STRING, "\"");
-            char *last = body->v[body->n - 1];
-            body->v[body->n - 1] = xasprintf("%s%s", last, q);
-            free(last);
-            free(q);
-        }
-        free(head);
-        strvec_free(&src);
-    } else {
-        char *s = format_scalar(v, c->max_scalar);
-        tui_tc_t slot = json_is_str(v) ? TUI_TC_SYNTAX_STRING : json_is_num(v) ? TUI_TC_SYNTAX_NUMBER : TUI_TC_SYNTAX_KEYWORD;
-        char *st = tc_fg(slot, s);
-        strvec_push_own(body, xasprintf("%s: %s", label, st));
-        free(st);
-        free(s);
-    }
-    c->rendered += (int)body->n;
-    free(label);
-    free(inl);
-}
-
-/* ancestors: isLast flags of ancestors below the root level (index 0 = root's child level) */
-static void jt_emit(jt_ctx_t *c, const json_t *v, const char *key, tui_tc_t kc, bool placeholder, int depth, bool *anc,
-                    int nanc, bool is_last, int sib_index) {
-    if (c->rows >= c->max_rows || c->full) {
-        c->truncated = true;
-        return;
-    }
-    c->rows++;
-    const char *hook = tc_sym("tree.hook"), *bullet = tc_sym("format.bullet");
-    int hw = tui_visible_width(hook), bw = tui_visible_width(bullet);
-    char *gutter = xasprintf("%*s %*s ", hw, "", bw, "");
-    char *first, *cont;
-    if (nanc < 0) { /* a root row */
-        char *lead = sib_index == 0 ? tc_fg(TUI_TC_DIM, hook) : xasprintf("%*s", hw, "");
-        char *bd = tc_fg(TUI_TC_DIM, bullet);
-        first = xasprintf("%s %s ", lead, bd);
-        cont = xstrdup(gutter);
-        free(bd);
-        free(lead);
-    } else {
-        sb_t a = SB_INIT;
-        for (int i = 0; i < nanc; i++) sb_append(&a, anc[i] ? "   " : "\xe2\x94\x82  ");
-        char *conn = tc_fg(TUI_TC_DIM, tc_sym(is_last ? "tree.last" : "tree.branch"));
-        first = xasprintf("%s%s%s ", gutter, sb_cstr(&a), conn);
-        cont = xasprintf("%s%s%s", gutter, sb_cstr(&a), is_last ? "   " : "\xe2\x94\x82  ");
-        free(conn);
-        sb_free(&a);
-    }
-    strvec_t body = {0};
-    jt_body(c, v, key, kc, placeholder, &body);
-    for (size_t i = 0; i < body.n; i++) {
-        if ((int)(c->out->n - c->start) >= c->max_lines) {
-            c->truncated = true;
-            c->full = true;
-            break;
-        }
-        char *t = tc_replace_tabs(body.v[i]);
-        strvec_push_own(c->out, xasprintf("%s%s", i ? cont : first, t));
+        int slot;
+        char *t = js_scalar(v, &slot);
+        jl_push(l, t, slot);
         free(t);
     }
-    if ((int)(c->out->n - c->start) >= c->max_lines) c->full = true;
-    strvec_free(&body);
-    free(first);
-    free(cont);
-    free(gutter);
-    /* inline, scalar and placeholder rows have no children */
-    if (placeholder || !(json_is_arr(v) || json_is_obj(v))) return;
-    char *x = inline_json(v);
-    bool inl = x != NULL;
-    free(x);
-    if (inl) return;
-    size_t n = json_len(v);
-    if (!n) return;
-    bool *nanc_v = xcalloc((size_t)(nanc < 0 ? 0 : nanc) + 1, sizeof(bool));
-    int child_nanc = nanc < 0 ? 0 : nanc + 1;
-    if (nanc > 0) memcpy(nanc_v, anc, (size_t)nanc * sizeof(bool));
-    if (nanc >= 0) nanc_v[nanc] = is_last;
-    if (depth >= c->max_depth) {
-        jt_emit(c, NULL, NULL, TUI_TC_DIM, true, depth + 1, nanc_v, child_nanc, true, 0);
-    } else {
-        int w = 1;
-        if (json_is_arr(v)) {
-            char b[24];
-            w = snprintf(b, sizeof b, "%zu", n - 1);
-        }
-        for (size_t i = 0; i < n; i++) {
-            char kb[32];
-            const char *ck;
-            const json_t *cv;
-            tui_tc_t kcol;
-            if (json_is_arr(v)) {
-                snprintf(kb, sizeof kb, "%*zu", w, i);
-                ck = kb;
-                cv = json_at(v, i);
-                kcol = TUI_TC_DIM;
-            } else {
-                ck = v->u.obj.keys[i];
-                cv = v->u.obj.vals[i];
-                kcol = TUI_TC_MUTED;
-            }
-            jt_emit(c, cv, ck, kcol, false, depth + 1, nanc_v, child_nanc, i + 1 == n, (int)i);
-        }
-    }
-    free(nanc_v);
+    return l->len <= l->max;
 }
 
-void tc_json_tree(const json_t *v, int max_depth, int max_lines, int max_scalar, bool hide_meta, strvec_t *out, bool *truncated) {
-    jt_ctx_t c = {.max_depth = MAX(0, max_depth), .max_lines = MAX(0, max_lines), .max_scalar = MAX(0, max_scalar),
-                  .max_rows = MAX(0, max_lines) + 1, .out = out, .start = out->n};
-    if (json_is_arr(v) || json_is_obj(v)) {
-        size_t n = json_len(v);
-        VEC(size_t) idx = {0};
-        for (size_t i = 0; i < n; i++)
-            if (!(json_is_obj(v) && hide_meta && is_meta_key(v->u.obj.keys[i]))) vec_push(&idx, i);
-        int w = 1;
-        if (json_is_arr(v) && n) {
-            char b[24];
-            w = snprintf(b, sizeof b, "%zu", n - 1);
-        }
-        for (size_t k = 0; k < idx.n; k++) {
-            size_t i = idx.v[k];
-            char kb[32];
-            if (json_is_arr(v)) {
-                snprintf(kb, sizeof kb, "%*zu", w, i);
-                jt_emit(&c, json_at(v, i), kb, TUI_TC_DIM, false, 1, NULL, -1, k + 1 == idx.n, (int)k);
-            } else {
-                jt_emit(&c, v->u.obj.vals[i], v->u.obj.keys[i], TUI_TC_MUTED, false, 1, NULL, -1, k + 1 == idx.n, (int)k);
-            }
-        }
-        vec_free(&idx);
+/* more: before a preview's entry `i`: its separator, or `…` and false once past the budget */
+static bool jl_more(jline_t *l, size_t i) {
+    if (i > 0) jl_push(l, ", ", TUI_TC_MUTED);
+    if (l->len <= l->max) return true;
+    jl_push(l, "\xe2\x80\xa6", TUI_TC_MUTED);
+    return false;
+}
+
+/* nested: a value nested in a preview: whole when short, `{…}`/`[…]` for a longer container, a long string cut */
+static void jl_nested(jline_t *l, const json_t *v) {
+    if (js_container(v)) {
+        jline_t in = {.max = JS_NESTED};
+        if (jl_whole(&in, v))
+            for (size_t i = 0; i < in.runs.n; i++) jl_push(l, sb_cstr(&in.runs.v[i].text), in.runs.v[i].slot);
+        else jl_push(l, json_is_arr(v) ? "[\xe2\x80\xa6]" : "{\xe2\x80\xa6}", TUI_TC_MUTED);
+        jruns_free(&in.runs);
+    } else if (json_is_str(v)) {
+        char *t = tui_truncate_to_width(json_sv(v), JS_PREVIEW_STRING, NULL), *q = jt_quote(t);
+        jl_push(l, q, TUI_TC_SYNTAX_STRING);
+        free(t), free(q);
     } else {
-        jt_emit(&c, v, NULL, TUI_TC_MUTED, false, 0, NULL, -1, true, 0);
+        int slot;
+        char *t = js_scalar(v, &slot);
+        jl_push(l, t, slot);
+        free(t);
     }
-    if (truncated) *truncated = c.truncated;
+}
+
+/* list: `items[lo..hi]` as a preview's list, `[a, b, …]` */
+static void jl_list(jline_t *l, const json_t *items, size_t lo, size_t hi) {
+    jl_push(l, "[", TUI_TC_MUTED);
+    for (size_t i = lo; i < hi; i++) {
+        if (!jl_more(l, i - lo)) break;
+        jl_nested(l, json_at(items, i));
+    }
+    jl_push(l, "]", TUI_TC_MUTED);
+}
+
+static bool js_true(const json_t *v) { return json_is_bool(v) && v->u.b; }
+
+/* bools: the counts of the booleans `items[lo..hi]`, then the runs of the rarer value (`34 true, 35 false · true at
+ * 0‥12 14‥27 29`), ` …` once the summary passes the preview budget */
+static void jl_bools(jline_t *l, const json_t *items, size_t lo, size_t hi) {
+    size_t start = l->len, trues = 0;
+    for (size_t i = lo; i < hi; i++) trues += js_true(json_at(items, i));
+    size_t falses = hi - lo - trues;
+    if (trues) {
+        jl_pushf(l, TUI_TC_DIM, "%zu ", trues);
+        jl_push(l, "true", TUI_TC_SYNTAX_KEYWORD);
+    }
+    if (trues && falses) jl_push(l, ", ", TUI_TC_MUTED);
+    if (falses) {
+        jl_pushf(l, TUI_TC_DIM, "%zu ", falses);
+        jl_push(l, "false", TUI_TC_SYNTAX_KEYWORD);
+    }
+    if (!trues || !falses) return;
+    bool rare = trues <= falses;
+    jl_push(l, " \xc2\xb7 ", TUI_TC_MUTED);
+    jl_push(l, rare ? "true" : "false", TUI_TC_SYNTAX_KEYWORD);
+    jl_push(l, " at", TUI_TC_DIM);
+    for (size_t i = lo; i < hi;) {
+        if (js_true(json_at(items, i)) != rare) {
+            i++;
+            continue;
+        }
+        size_t end = i + 1;
+        while (end < hi && js_true(json_at(items, end)) == rare) end++;
+        if (l->len - start > JS_PREVIEW) {
+            jl_push(l, " \xe2\x80\xa6", TUI_TC_MUTED);
+            return;
+        }
+        if (end - i > 1) jl_pushf(l, TUI_TC_DIM, " %zu\xe2\x80\xa5%zu", i, end - 1);
+        else jl_pushf(l, TUI_TC_DIM, " %zu", i);
+        i = end;
+    }
+}
+
+/* whether `items` draw as a strip: more than 10, all booleans */
+static bool js_strips(const json_t *items) {
+    if (json_len(items) <= JS_LIST) return false;
+    for (size_t i = 0; i < json_len(items); i++)
+        if (!json_is_bool(json_at(items, i))) return false;
+    return true;
+}
+
+/* preview: a folded container's preview; arrays lead with their length, a strip's continuing with its counts */
+static void jl_preview(jline_t *l, const json_t *v) {
+    if (json_is_arr(v)) {
+        jl_pushf(l, TUI_TC_DIM, "(%zu) ", json_len(v));
+        if (js_strips(v)) jl_bools(l, v, 0, json_len(v));
+        else jl_list(l, v, 0, json_len(v));
+        return;
+    }
+    jl_push(l, "{", TUI_TC_MUTED);
+    for (size_t i = 0; i < json_len(v); i++) {
+        if (!jl_more(l, i)) break;
+        char *k = js_inline_key(v->u.obj.keys[i]);
+        jl_pushf(l, TUI_TC_MUTED, "%s: ", k);
+        free(k);
+        jl_nested(l, v->u.obj.vals[i]);
+    }
+    jl_push(l, "}", TUI_TC_MUTED);
+}
+
+/* a packed scalar: its text, color and width in cells */
+typedef struct {
+    char *text;
+    int slot, width;
+} jcell_t;
+
+/* how an array's items lay out in rows: one per row, packed scalars, or a strip of booleans */
+typedef struct {
+    enum { JL_ITEMS, JL_PACKED, JL_STRIP } kind;
+    VEC(jcell_t) cells;
+    int width, per;
+} jlayout_t;
+
+static void jlayout_free(jlayout_t *o) {
+    for (size_t i = 0; i < o->cells.n; i++) free(o->cells.v[i].text);
+    vec_free(&o->cells);
+}
+
+/* cells: `cells[lo..hi]`, numbers right-aligned and the rest left-aligned to `width` */
+static void jl_cells(jline_t *l, const jlayout_t *o, size_t lo, size_t hi) {
+    for (size_t i = lo; i < hi; i++) {
+        const jcell_t *c = &o->cells.v[i];
+        int pad = o->width - c->width;
+        if (i > lo) jl_push(l, " ", JS_PLAIN);
+        if (c->slot == TUI_TC_SYNTAX_NUMBER) {
+            jl_spaces(l, pad);
+            jl_push(l, c->text, c->slot);
+        } else {
+            jl_push(l, c->text, c->slot);
+            if (i < hi - 1) jl_spaces(l, pad);
+        }
+    }
+}
+
+/* strip: `■` per `true` and `□` per `false` of `items[lo..hi]`, in groups of 10 */
+static void jl_strip(jline_t *l, const json_t *items, size_t lo, size_t hi) {
+    for (size_t i = lo; i < hi; i++) {
+        if (i > lo && (i - lo) % JS_GROUP == 0) jl_push(l, " ", JS_PLAIN);
+        if (js_true(json_at(items, i))) jl_push(l, "\xe2\x96\xa0", TUI_TC_SYNTAX_KEYWORD);
+        else jl_push(l, "\xe2\x96\xa1", TUI_TC_DIM);
+    }
+}
+
+/* layoutOf: one per row up to 10, a strip of booleans, or packed scalars up to 14 cells */
+static void js_layout_of(const json_t *items, jlayout_t *o) {
+    memset(o, 0, sizeof *o);
+    if (json_len(items) <= JS_LIST) return;
+    if (js_strips(items)) {
+        o->kind = JL_STRIP;
+        return;
+    }
+    int widest = 0;
+    for (size_t i = 0; i < json_len(items); i++) {
+        const json_t *it = json_at(items, i);
+        if (js_container(it) || (json_is_str(it) && strchr(json_sv(it), '\n'))) goto items;
+        jcell_t c;
+        c.text = js_scalar(it, &c.slot);
+        c.width = tui_visible_width(c.text);
+        vec_push(&o->cells, c);
+        if (c.width > JS_WIDE) goto items;
+        widest = MAX(widest, c.width);
+    }
+    o->kind = JL_PACKED;
+    o->width = widest;
+    o->per = widest <= JS_NARROW ? 10 : 5;
+    return;
+items:
+    jlayout_free(o);
+    o->kind = JL_ITEMS;
+}
+
+/* a tree entry: its row, the raw lines of a multi-line string continued under it, the entries of an open container */
+typedef struct jentry jentry_t;
+typedef VEC(jentry_t *) jentries_t;
+struct jentry {
+    jruns_t runs;
+    strvec_t text; /* a multi-line string's lines (the first already on the row) */
+    int indent;    /* cells past the gutter the string's later lines start */
+    bool has_text, has_kids;
+    jentries_t kids;
+};
+
+static void jentries_free(jentries_t *es);
+
+static void jentry_free(jentry_t *e) {
+    jruns_free(&e->runs);
+    strvec_free(&e->text);
+    jentries_free(&e->kids);
+    free(e);
+}
+
+static void jentries_free(jentries_t *es) {
+    for (size_t i = 0; i < es->n; i++) jentry_free(es->v[i]);
+    vec_free(es);
+}
+
+typedef struct {
+    int open, scalar;
+} jbounds_t;
+
+/* textLine: one line of a multi-line string as a row shows it: tabs expanded, `\r` dropped, cut to `max` cells */
+static char *js_text_line(const char *line, int max) {
+    size_t n = strlen(line);
+    char *raw = xstrndup(line, n && line[n - 1] == '\r' ? n - 1 : n), *t = tc_replace_tabs(raw),
+         *r = tui_truncate_to_width(t, max, NULL);
+    free(raw), free(t);
+    return r;
+}
+
+static jentries_t js_entries(const json_t *v, int level, const jbounds_t *b, bool hide_meta);
+
+/* entry: `key: value` with a container whole or (past `open` levels) previewed, `key [n]` above the entries of a
+ * container that opens, or a multi-line string's first line */
+static jentry_t *js_entry(const char *key, int key_slot, const json_t *item, int level, const jbounds_t *b) {
+    jentry_t *e = xcalloc(1, sizeof *e);
+    jruns_add(&e->runs, key, key_slot);
+    if (js_container(item)) {
+        jline_t whole = {.max = JS_INLINE};
+        if (jl_whole(&whole, item)) {
+            jruns_add(&e->runs, ": ", JS_PLAIN);
+            jruns_cat(&e->runs, &whole.runs);
+            return e;
+        }
+        jruns_free(&whole.runs);
+        if (level < b->open) {
+            e->kids = js_entries(item, level + 1, b, false);
+            e->has_kids = true;
+            char *size = json_is_arr(item) ? xasprintf("[%zu]", json_len(item)) : xasprintf("{%zu}", e->kids.n);
+            jruns_add(&e->runs, " ", JS_PLAIN);
+            jruns_add(&e->runs, size, TUI_TC_DIM);
+            free(size);
+            return e;
+        }
+        jline_t preview = {.max = JS_PREVIEW};
+        jl_preview(&preview, item);
+        jruns_add(&e->runs, ": ", JS_PLAIN);
+        jruns_cat(&e->runs, &preview.runs);
+        return e;
+    }
+    jruns_add(&e->runs, ": ", JS_PLAIN);
+    if (json_is_str(item) && strchr(json_sv(item), '\n')) {
+        e->text = str_split(json_sv(item), "\n");
+        e->has_text = true;
+        e->indent = tui_visible_width(key) + 3;
+        char *first = js_text_line(e->text.v[0], b->scalar), *q = xasprintf("\"%s", first);
+        jruns_add(&e->runs, q, TUI_TC_SYNTAX_STRING);
+        free(first), free(q);
+        return e;
+    }
+    int slot;
+    char *t = js_scalar(item, &slot), *cut = tui_truncate_to_width(t, b->scalar, NULL);
+    jruns_add(&e->runs, cut, slot);
+    free(t), free(cut);
+    return e;
+}
+
+static int js_digits(size_t n) { return snprintf(NULL, 0, "%zu", n); }
+
+/* bucket: the smallest power of ten that splits `n` items into at most 10 ranges */
+static size_t js_bucket(size_t n) {
+    size_t size = 1;
+    while ((n + size - 1) / size > JS_FAN) size *= 10;
+    return size;
+}
+
+/* ranges: at most 10 index ranges over an array, a power of ten of items each, previewed */
+static void js_ranges(const json_t *items, const jlayout_t *o, jentries_t *out) {
+    size_t n = json_len(items), size = js_bucket(n);
+    int from = js_digits((n - 1) / size * size), to = js_digits(n - 1);
+    for (size_t start = 0; start < n; start += size) {
+        size_t end = MIN(start + size, n);
+        jline_t preview = {.max = JS_PREVIEW};
+        if (o->kind == JL_STRIP) jl_bools(&preview, items, start, end);
+        else jl_list(&preview, items, start, end);
+        jentry_t *e = xcalloc(1, sizeof *e);
+        char *label = xasprintf("%*zu\xe2\x80\xa5%-*zu  ", from, start, to, end - 1);
+        jruns_add(&e->runs, label, TUI_TC_DIM);
+        free(label);
+        jruns_cat(&e->runs, &preview.runs);
+        vec_push(out, e);
+    }
+}
+
+/* arrayEntries: an array's entries as its layout rows them, or index ranges once past 50 rows */
+static void js_array_entries(const json_t *items, int level, const jbounds_t *b, jentries_t *out) {
+    size_t n = json_len(items);
+    jlayout_t o;
+    js_layout_of(items, &o);
+    size_t unit = o.kind == JL_PACKED ? (size_t)o.per : o.kind == JL_STRIP ? JS_STRIP : 1;
+    int digits = js_digits(n ? n - 1 : 0);
+    if ((n + unit - 1) / unit > JS_SPLIT) js_ranges(items, &o, out);
+    else
+        for (size_t start = 0; start < n; start += unit) {
+            char *index = xasprintf("%*zu", digits, start);
+            if (o.kind == JL_ITEMS) vec_push(out, js_entry(index, TUI_TC_DIM, json_at(items, start), level, b));
+            else {
+                size_t end = MIN(start + unit, n);
+                jline_t line = {.max = SIZE_MAX};
+                jl_pushf(&line, TUI_TC_DIM, "%s  ", index);
+                if (o.kind == JL_PACKED) jl_cells(&line, &o, start, end);
+                else jl_strip(&line, items, start, end);
+                jentry_t *e = xcalloc(1, sizeof *e);
+                e->runs = line.runs;
+                vec_push(out, e);
+            }
+            free(index);
+        }
+    jlayout_free(&o);
+}
+
+/* entries: a container's entries at `level` (0: the root's), the root's meta keys left out when `hide_meta` */
+static jentries_t js_entries(const json_t *v, int level, const jbounds_t *b, bool hide_meta) {
+    jentries_t out = {0};
+    if (json_is_arr(v)) js_array_entries(v, level, b, &out);
+    else
+        for (size_t i = 0; i < json_len(v); i++)
+            if (!(hide_meta && is_meta_key(v->u.obj.keys[i])))
+                vec_push(&out, js_entry(v->u.obj.keys[i], TUI_TC_MUTED, v->u.obj.vals[i], level, b));
+    return out;
+}
+
+static void js_row(strvec_t *out, const char *lead, const jruns_t *runs) {
+    sb_t row = SB_INIT;
+    sb_append(&row, lead);
+    for (size_t i = 0; i < runs->n; i++) {
+        if (runs->v[i].slot == JS_PLAIN) sb_append(&row, sb_cstr(&runs->v[i].text));
+        else tc_fg_sb(&row, (tui_tc_t)runs->v[i].slot, sb_cstr(&runs->v[i].text));
+    }
+    strvec_push_own(out, sb_detach(&row));
+}
+
+typedef struct {
+    strvec_t *out;
+    size_t start;
+    int max, scalar;
+    bool cut;
+    char *branch, *last, *rail, *gap;
+} jdraw_t;
+
+/* draw: `e`'s rows after `lead`, what continues it after `below` */
+static void js_draw(jdraw_t *d, const jentry_t *e, const char *lead, const char *below) {
+    if ((int)(d->out->n - d->start) >= d->max) {
+        d->cut = true;
+        return;
+    }
+    js_row(d->out, lead, &e->runs);
+    if (e->has_text) {
+        int rest = (int)e->text.n - 1, shown = MIN(rest, MAX(0, d->max - (int)(d->out->n - d->start) - 1));
+        char *pad = xasprintf("%s%*s", below, e->indent, "");
+        for (int i = 1; i <= shown; i++) {
+            char *t = js_text_line(e->text.v[i], d->scalar), *s = tc_fg(TUI_TC_SYNTAX_STRING, t);
+            strvec_push_own(d->out, xasprintf("%s%s", pad, s));
+            free(t), free(s);
+        }
+        if (shown < rest) {
+            d->cut = true;
+            char *m = xasprintf("\xe2\x80\xa6(%d more lines)\"", rest - shown), *s = tc_fg(TUI_TC_DIM, m);
+            strvec_push_own(d->out, xasprintf("%s%s", pad, s));
+            free(m), free(s);
+        } else {
+            char *q = tc_fg(TUI_TC_SYNTAX_STRING, "\""), *row = d->out->v[d->out->n - 1];
+            d->out->v[d->out->n - 1] = xasprintf("%s%s", row, q);
+            free(row), free(q);
+        }
+        free(pad);
+    }
+    for (size_t i = 0; e->has_kids && i < e->kids.n; i++) {
+        bool last = i + 1 == e->kids.n;
+        char *kl = xasprintf("%s%s", below, last ? d->last : d->branch), *kb = xasprintf("%s%s", below, last ? d->gap : d->rail);
+        js_draw(d, e->kids.v[i], kl, kb);
+        free(kl), free(kb);
+    }
+}
+
+void tc_json_rows(const json_t *v, const tc_json_limits_t *lim, bool hide_meta, strvec_t *out, bool *cut) {
+    jbounds_t b = {.open = lim->open, .scalar = lim->scalar};
+    const char *hook = tc_sym("tree.hook"), *bullet = tc_sym("format.bullet");
+    char *hd = tc_fg(TUI_TC_DIM, hook), *bd = tc_fg(TUI_TC_DIM, bullet);
+    char *g_hook = xasprintf("%s ", hd), *g_hook_pad = xasprintf("%*s", tui_visible_width(hook) + 1, ""),
+         *g_bullet = xasprintf("%s ", bd), *g_bullet_pad = xasprintf("%*s", tui_visible_width(bullet) + 1, "");
+    free(hd), free(bd);
+    bool was_cut = false;
+    if (!js_container(v)) {
+        int slot;
+        char *t = js_scalar(v, &slot), *s = tui_truncate_to_width(t, b.scalar, NULL), *c = tc_fg((tui_tc_t)slot, s);
+        strvec_push_own(out, xasprintf("%s%s", g_hook, c));
+        free(t), free(s), free(c);
+    } else {
+        char *br = tc_styled_sym("tree.branch", TUI_TC_DIM), *la = tc_styled_sym("tree.last", TUI_TC_DIM);
+        jdraw_t d = {.out = out, .start = out->n, .max = lim->rows, .scalar = b.scalar, .branch = xasprintf("%s ", br),
+                     .last = xasprintf("%s ", la), .rail = xasprintf("%s  ", tc_sym("tree.vertical")), .gap = xstrdup("   ")};
+        free(br), free(la);
+        jentries_t top = js_entries(v, 0, &b, hide_meta);
+        if (!top.n && !hide_meta) {
+            char *c = tc_fg(TUI_TC_MUTED, json_is_arr(v) ? "[]" : "{}");
+            strvec_push_own(out, xasprintf("%s%s", g_hook, c));
+            free(c);
+        }
+        char *below = xasprintf("%s%s", g_hook_pad, g_bullet_pad);
+        for (size_t i = 0; i < top.n; i++) {
+            char *lead = xasprintf("%s%s", i ? g_hook_pad : g_hook, g_bullet);
+            js_draw(&d, top.v[i], lead, below);
+            free(lead);
+        }
+        free(below);
+        jentries_free(&top);
+        was_cut = d.cut;
+        free(d.branch), free(d.last), free(d.rail), free(d.gap);
+    }
+    free(g_hook), free(g_hook_pad), free(g_bullet), free(g_bullet_pad);
+    if (cut) *cut = was_cut;
 }

@@ -150,17 +150,7 @@ static char *fg_bold(tui_tc_t slot, const char *s) {
 }
 
 /* sanitize: tabs expanded, control bytes (escape sequences, \r) dropped, \n kept */
-static char *sanitize(const char *s) {
-    char *t = tui_replace_tabs(s ? s : "");
-    sb_t b = SB_INIT;
-    for (const char *p = t; *p; p++) {
-        unsigned char c = (unsigned char)*p;
-        if ((c < 0x20 && c != '\n') || c == 0x7f) continue;
-        sb_putc(&b, *p);
-    }
-    free(t);
-    return sb_detach(&b);
-}
+#define sanitize tc_form_sanitize
 
 /* sanitize + whitespace runs to one space */
 static char *sanitize_line(const char *s) {
@@ -198,18 +188,7 @@ static char *pad(int n) {
     return sb_detach(&b);
 }
 
-/* truncateToWidth (Ellipsis.Unicode): the native truncation resets before the ellipsis only when it copied SGR codes,
- * so a plain string's ellipsis keeps the color it is wrapped in */
-static char *trunc_with(const char *s, int w, const char *ellipsis) {
-    char *r = tui_truncate_to_width(s, MAX(0, w), ellipsis);
-    if (s && !strchr(s, '\x1b')) {
-        char *at = strstr(r, TUI_RESET);
-        if (at) memmove(at, at + strlen(TUI_RESET), strlen(at + strlen(TUI_RESET)) + 1);
-    }
-    return r;
-}
-
-static char *trunc_to(const char *s, int w) { return trunc_with(s, w, NULL); }
+static char *trunc_to(const char *s, int w) { return tc_form_trunc(s, w, NULL); }
 
 /* the base style a span run takes: `slot` color, optionally bold */
 typedef struct {
@@ -1571,141 +1550,6 @@ static void field_runs(fd_t *v, hf_field_t *f, int width, int focused_stop, int 
     else strvec_free(&err_lines);
 }
 
-/* table.ts fitColumns: columns shrink to `available` cells proportional to their longest word, then grow toward their
- * natural width */
-static void fit_columns(const int *natural, const int *words, size_t count, int available, int *out) {
-    int *min = xcalloc(count + 1, sizeof *min);
-    long min_total = 0;
-    for (size_t i = 0; i < count; i++) min_total += (min[i] = words[i]);
-    if (min_total > available) {
-        int spare = available - (int)count;
-        for (size_t i = 0; i < count; i++) min[i] = 1;
-        if (spare > 0) {
-            long weight = 0, given = 0;
-            for (size_t i = 0; i < count; i++) weight += MAX(0, words[i] - 1);
-            for (size_t i = 0; i < count; i++) {
-                int grow = weight > 0 ? (int)floor((double)MAX(0, words[i] - 1) / (double)weight * spare) : 0;
-                min[i] += grow;
-                given += grow;
-            }
-            for (size_t i = 0; given < spare && i < count; i++, given++) min[i]++;
-        }
-        min_total = 0;
-        for (size_t i = 0; i < count; i++) min_total += min[i];
-    }
-    long potential = 0;
-    for (size_t i = 0; i < count; i++) potential += MAX(0, natural[i] - min[i]);
-    long extra = MAX(0, available - min_total), sum = 0;
-    for (size_t i = 0; i < count; i++) {
-        out[i] = min[i] + (potential > 0 ? (int)floor((double)MAX(0, natural[i] - min[i]) / (double)potential * extra) : 0);
-        sum += out[i];
-    }
-    long remaining = available - sum;
-    while (remaining > 0) {
-        bool grew = false;
-        for (size_t i = 0; i < count && remaining > 0; i++)
-            if (out[i] < natural[i]) {
-                out[i]++;
-                remaining--;
-                grew = true;
-            }
-        if (!grew) break;
-    }
-    free(min);
-}
-
-/* table.ts longestWord: the widest whitespace-separated word, capped at 30 cells */
-static int longest_word(const char *s) {
-    int best = 0;
-    for (const char *p = s; *p;) {
-        while (*p && isspace((unsigned char)*p)) p++;
-        const char *e = p;
-        while (*e && !isspace((unsigned char)*e)) e++;
-        if (e > p) best = MAX(best, tui_visible_width_n(p, (size_t)(e - p)));
-        p = e;
-    }
-    return MIN(best, 30);
-}
-
-/* the table block (omp 1984760ff6, #21176): columns take their widest line when the table fits, else shrink toward
- * their longest word as markdown tables do; each cell wraps in its column (keeping <br> breaks), a row is as tall as
- * its tallest cell, columns sit two cells apart and the last one is not padded */
-static void table_lines(const hf_block_t *blk, int width, strvec_t *out) {
-    size_t count = 0;
-    for (size_t r = 0; r < blk->rows.n; r++) count = MAX(count, blk->rows.v[r].n);
-    VEC(char **) cells = {0};
-    int *natural = xcalloc(count + 1, sizeof *natural), *words = xcalloc(count + 1, sizeof *words),
-        *w = xcalloc(count + 1, sizeof *w);
-    for (size_t c = 0; c < count; c++) words[c] = 1;
-    for (size_t r = 0; r < blk->rows.n; r++) {
-        char **row = xcalloc(count + 1, sizeof *row);
-        for (size_t c = 0; c < count; c++) {
-            if (c < blk->rows.v[r].n) {
-                char *t = hf_spans_text(&blk->rows.v[r].v[c]);
-                row[c] = sanitize(t);
-                free(t);
-            } else row[c] = xstrdup("");
-            strvec_t ls = str_split(row[c], "\n");
-            for (size_t k = 0; k < ls.n; k++) natural[c] = MAX(natural[c], tui_visible_width(ls.v[k]));
-            strvec_free(&ls);
-            words[c] = MAX(words[c], longest_word(row[c]));
-        }
-        vec_push(&cells, row);
-    }
-    int gap = 2, available = width - gap * (int)(count ? count - 1 : 0), total = 0;
-    for (size_t c = 0; c < count; c++) total += natural[c];
-    if (total <= available) memcpy(w, natural, count * sizeof *w);
-    else fit_columns(natural, words, count, available, w);
-    sb_t rule = SB_INIT;
-    sb_repeat(&rule, "\xe2\x94\x80", width);
-    for (size_t r = 0; r < cells.n; r++) {
-        bool head = r < blk->header_rows;
-        strvec_t *stacks = xcalloc(count + 1, sizeof *stacks);
-        size_t height = 1;
-        for (size_t c = 0; c < count; c++) {
-            strvec_t hard = str_split(cells.v[r][c], "\n");
-            for (size_t k = 0; k < hard.n; k++) {
-                strvec_t wrapped = {0};
-                tui_wrap_text_with_ansi(hard.v[k], MAX(1, w[c]), &wrapped);
-                if (!wrapped.n) strvec_push(&stacks[c], "");
-                for (size_t q = 0; q < wrapped.n; q++) strvec_push(&stacks[c], wrapped.v[q]);
-                strvec_free(&wrapped);
-            }
-            if (!hard.n) strvec_push(&stacks[c], "");
-            while (stacks[c].n > 1 && !*stacks[c].v[stacks[c].n - 1]) free(stacks[c].v[--stacks[c].n]);
-            strvec_free(&hard);
-            height = MAX(height, stacks[c].n);
-        }
-        for (size_t l = 0; l < height; l++) {
-            sb_t line = SB_INIT;
-            for (size_t c = 0; c < count; c++) {
-                const char *t = l < stacks[c].n ? stacks[c].v[l] : "";
-                char *fit = tui_visible_width(t) > MAX(1, w[c]) ? trunc_to(t, MAX(1, w[c])) : xstrdup(t);
-                char *styled = head ? fg_bold(TUI_TC_TEXT, fit) : fg(TUI_TC_MUTED, fit);
-                sb_append(&line, styled);
-                if (c + 1 < count) sb_appendf(&line, "%*s", MAX(0, w[c] - tui_visible_width(fit)) + gap, "");
-                free(styled);
-                free(fit);
-            }
-            char *clipped = tui_visible_width(sb_cstr(&line)) > width ? tui_truncate_to_width(sb_cstr(&line), width, "") : NULL;
-            if (clipped) {
-                strvec_push_own(out, clipped);
-                sb_free(&line);
-            } else strvec_push_own(out, sb_detach(&line));
-        }
-        if (blk->header_rows && r == blk->header_rows - 1) strvec_push_own(out, fg(TUI_TC_DIM, sb_cstr(&rule)));
-        for (size_t c = 0; c < count; c++) strvec_free(&stacks[c]);
-        free(stacks);
-        for (size_t c = 0; c < count; c++) free(cells.v[r][c]);
-        free(cells.v[r]);
-    }
-    sb_free(&rule);
-    free(cells.v);
-    free(w);
-    free(natural);
-    free(words);
-}
-
 /* #contextRows: rows of a non-field block: its wrapped lines, list items or table rows, or a picture (*picture set
  * when the rows are a drawn picture) */
 static void context_rows(fd_t *v, const hf_block_t *blk, int width, strvec_t *out, bool *picture) {
@@ -1753,7 +1597,7 @@ static void context_rows(fd_t *v, const hf_block_t *blk, int width, strvec_t *ou
         break;
     }
     case HF_B_TABLE:
-        table_lines(blk, width, out);
+        tc_form_table(blk, width, out);
         break;
     case HF_B_FIELD:
         break;

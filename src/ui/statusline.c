@@ -13,6 +13,8 @@
 #include "coding/agents.h"
 #include "coding/modelctl.h"
 #include "tools/jobs.h"
+#include "tools/outsink.h"
+#include "ui/tools/tc.h"
 #include "config/settings.h"
 #include "core/proc.h"
 #include "tui/color.h"
@@ -1021,9 +1023,14 @@ static char *render_segment(const char *id, const segctx_t *c) {
             }
         }
         int maxl = c->path_max >= 0 ? c->path_max : (int)json_get_int(json_get(c->set->opts, "path"), "maxLength", 40);
-        /* clampPathLength counts UTF-16 units; paths are near-always BMP */
-        size_t ulen = utf8_strlen(pwd);
-        if ((int)ulen > maxl) {
+        /* path.truncate: `start` (default) keeps the tail (clampStart, UTF-16 units; paths are near-always BMP), `end`
+         * keeps the head, cut in terminal cells (truncateToWidth) */
+        if (str_eq(json_get_str(json_get(c->set->opts, "path"), "truncate"), "end")) {
+            char *n = tui_truncate_to_width(pwd, MAX(0, maxl), NULL);
+            free(pwd);
+            pwd = n;
+        } else if ((int)utf8_strlen(pwd) > maxl) {
+            size_t ulen = utf8_strlen(pwd);
             size_t keep = (size_t)MAX(0, maxl - 1), skip = ulen - keep;
             const char *p = pwd;
             while (skip && *p) {
@@ -2289,9 +2296,176 @@ tui_component_t *ui_status_row_new(ui_t *u, tui_component_t *loader) {
     return &r->base;
 }
 
+/* ---------- job lines (omp ui/dock/jobs.tsx, styles/dock/jobs.ts; 89db7098c3, 14d0aa74c4) ----------
+ * The main session's live background jobs, one line each under the working row: one cell in, a dim tree branch while
+ * the working row stands above, the running mark in accent, the name, its dim `▸ tail`, the clock dim at the right
+ * edge; two lines, then a dim `+N more`. With nothing drawn above, a blank row leads. */
+
+#define JOB_LINES_SHOWN 2
+#define JOB_TAIL_MIN 8 /* MIN_TAIL */
+#define JOB_CLOCK_GAP 2
+
+typedef struct {
+    tui_component_t base;
+    ui_t *u;
+    int timer;
+} joblines_t;
+
+/* rowText: one line of job text, sanitised, flattened and cut to `width` */
+static char *job_row_text(const char *value, int width) {
+    char *t = tui_replace_tabs(value ? value : "");
+    char *s = out_sanitize(t, strlen(t), NULL);
+    free(t);
+    char *sh = tc_shorten_embedded_paths(s);
+    free(s);
+    sb_t f = SB_INIT; /* flattenLine */
+    bool sp = false;
+    for (const char *p = sh; *p; p++) {
+        if (isspace((unsigned char)*p)) {
+            if (f.len && !sp) sb_putc(&f, ' ');
+            sp = true;
+        } else {
+            sb_putc(&f, *p);
+            sp = false;
+        }
+    }
+    while (f.len && f.s[f.len - 1] == ' ') f.s[--f.len] = 0;
+    free(sh);
+    char *r = tui_truncate_to_width(sb_cstr(&f), width, NULL);
+    sb_free(&f);
+    return r;
+}
+
+/* jobRow */
+static char *job_row(const json_t *line, const char *lead, int width, int64_t now) {
+    char *mark = fgw(TUI_TC_ACCENT, sym("status.running"));
+    char *dur = ai_format_duration(MAX((int64_t)0, now - json_get_int(line, "start", now)));
+    char *clock = fgw(TUI_TC_DIM, dur);
+    free(dur);
+    int room = MAX(0, width - tui_visible_width(clock) - JOB_CLOCK_GAP);
+    char *name = job_row_text(json_get_str(line, "name"), 60);
+    char *head = xasprintf("%s%s %s", lead, mark, name);
+    char *words = tui_truncate_to_width(head, room, NULL);
+    free(head), free(name), free(mark);
+    char *tail = job_row_text(json_get_str(line, "tail"), 110);
+    int tail_room = room - tui_visible_width(words) - 3; /* the tail's arrow and the spaces around it */
+    if (*tail && tail_room >= JOB_TAIL_MIN) {
+        char *cut = tui_truncate_to_width(tail, tail_room, NULL);
+        char *t = xasprintf("%s %s", sym("nav.expand"), cut);
+        char *d = fgw(TUI_TC_DIM, t);
+        char *w = xasprintf("%s %s", words, d);
+        free(words), free(cut), free(t), free(d);
+        words = w;
+    }
+    free(tail);
+    int gap = width - tui_visible_width(words) - tui_visible_width(clock);
+    char *row;
+    if (gap >= JOB_CLOCK_GAP) {
+        sb_t b = SB_INIT;
+        sb_append(&b, words);
+        tui_sb_spaces(&b, gap);
+        sb_append(&b, clock);
+        row = sb_detach(&b);
+    } else row = xstrdup(words);
+    free(words), free(clock);
+    return row;
+}
+
+static void joblines_tick(void *ud) { tui_request_render(((joblines_t *)ud)->u->tui); }
+
+/* jobLinesLayout: over JOB_LINES_SHOWN the jobs the turn waits on win, then the newest; what shows keeps its order */
+static int job_keep_cmp(const void *a, const void *b) {
+    const json_t *x = *(const json_t *const *)a, *y = *(const json_t *const *)b;
+    int hx = json_get_bool(x, "holds", false), hy = json_get_bool(y, "holds", false);
+    if (hx != hy) return hy - hx;
+    int64_t sx = json_get_int(x, "start", 0), sy = json_get_int(y, "start", 0);
+    return sx < sy ? 1 : sx > sy ? -1 : 0;
+}
+
+static void joblines_render(tui_component_t *c, int width, strvec_t *out) {
+    joblines_t *j = (joblines_t *)c;
+    ui_t *u = j->u;
+    /* the main session's jobs hang under its own working row, not under another agent's chat */
+    json_t *lines = !u->view && u->app && u->app->env ? jobs_lines(u->app->env->jobs) : json_arr();
+    size_t n = json_len(lines);
+    u->job_lines_shown = n > 0;
+    if (!n) {
+        json_free(lines);
+        if (j->timer) tui_remove_timer(u->tui, j->timer);
+        j->timer = 0;
+        return;
+    }
+    if (!j->timer && u->tui) j->timer = tui_add_clock_timer(u->tui, NULL, joblines_tick, j);
+    /* oldest first (stable) */
+    const json_t **ord = xcalloc(n, sizeof *ord);
+    for (size_t i = 0; i < n; i++) ord[i] = json_at(lines, i);
+    for (size_t i = 1; i < n; i++)
+        for (size_t k = i; k > 0 && json_get_int(ord[k - 1], "start", 0) > json_get_int(ord[k], "start", 0); k--) {
+            const json_t *t = ord[k];
+            ord[k] = ord[k - 1];
+            ord[k - 1] = t;
+        }
+    size_t shown_n = n, more = 0;
+    bool *keep = xcalloc(n, sizeof *keep);
+    if (n <= JOB_LINES_SHOWN) {
+        for (size_t i = 0; i < n; i++) keep[i] = true;
+    } else {
+        const json_t **rank = xcalloc(n, sizeof *rank);
+        memcpy(rank, ord, n * sizeof *rank);
+        qsort(rank, n, sizeof *rank, job_keep_cmp);
+        for (size_t i = 0; i < n; i++)
+            for (size_t k = 0; k < JOB_LINES_SHOWN; k++)
+                if (ord[i] == rank[k]) keep[i] = true;
+        free(rank);
+        shown_n = JOB_LINES_SHOWN;
+        more = n - JOB_LINES_SHOWN;
+    }
+    bool working = u->loader && !u->loader->base.hidden;
+    bool other = !working && u->status_row_occupied;
+    int pad_x = tui_padding_x(1);
+    int content = MAX(0, width - 2 * pad_x - 1);
+    size_t row_count = shown_n + (more ? 1 : 0), row = 0;
+    int64_t now = now_ms();
+    if (!working && !other) strvec_push(out, "");
+    for (size_t i = 0; i < n; i++) {
+        if (!keep[i]) continue;
+        char *lead = working ? fgw(TUI_TC_DIM, sym(row == row_count - 1 ? "tree.last" : "tree.branch")) : xstrdup("");
+        char *lead_sp = working ? xasprintf("%s ", lead) : xstrdup("");
+        char *r = job_row(ord[i], lead_sp, content, now);
+        strvec_push_own(out, xasprintf("%*s%s", pad_x + 1, "", r));
+        free(lead), free(lead_sp), free(r);
+        row++;
+    }
+    if (more) {
+        char *lead = working ? fgw(TUI_TC_DIM, sym("tree.last")) : xstrdup("");
+        char *cnt = xasprintf("+%zu more", more), *d = fgw(TUI_TC_DIM, cnt);
+        char *l = xasprintf("%s%s%s", lead, working ? " " : "", d), *t = tui_truncate_to_width(l, content, NULL);
+        strvec_push_own(out, xasprintf("%*s%s", pad_x + 1, "", t));
+        free(lead), free(cnt), free(d), free(l), free(t);
+    }
+    free(keep);
+    free(ord);
+    json_free(lines);
+}
+
+static void joblines_destroy(tui_component_t *c) {
+    joblines_t *j = (joblines_t *)c;
+    if (j->timer && j->u->tui) tui_remove_timer(j->u->tui, j->timer);
+    free(j);
+}
+
+static const tui_component_vt JOBLINES_VT = {"job-lines", joblines_render, NULL, NULL, joblines_destroy};
+
+tui_component_t *ui_job_lines_new(ui_t *u) {
+    joblines_t *j = xcalloc(1, sizeof *j);
+    tui_component_init(&j->base, &JOBLINES_VT);
+    j->u = u;
+    return &j->base;
+}
+
 static void gap_render(tui_component_t *c, int width, strvec_t *out) {
     ui_t *u = c->user;
-    if (str_eq(composer_shape(), "band") && u->status_row_occupied) return;
+    if (str_eq(composer_shape(), "band") && (u->status_row_occupied || u->job_lines_shown)) return;
     strvec_push(out, "");
 }
 

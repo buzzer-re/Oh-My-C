@@ -14,6 +14,9 @@
 #include "tui/termcaps.h"
 
 static msgview_t *g_read_group; /* the read group a run of reads accretes into (omp #lastReadGroup) */
+/* the started ask call whose streamed draft stays until its panel mounts: omp mounts the panel in the turn that
+ * starts the call, so the draft and the panel swap in one frame */
+static msgview_t *g_ask_draft;
 static VEC(msgview_t *) g_live; /* running cards that repaint on a timer */
 static int g_timer;
 static hmap_t g_bg;       /* tool call id -> card that may receive background job frames (task) */
@@ -102,8 +105,10 @@ static bool view_attached(msgview_t *v) {
     return false;
 }
 
-/* Tools whose arguments stream a growing file body or diff into the card (omp streamsBody) */
-static bool streams_body(const char *name) { return str_eq(name, "edit") || str_eq(name, "apply_patch") || str_eq(name, "write"); }
+/* Tools whose arguments stream a growing file body, diff or form into the card (omp streamsBody) */
+static bool streams_body(const char *name) {
+    return str_eq(name, "edit") || str_eq(name, "apply_patch") || str_eq(name, "write") || str_eq(name, "ask");
+}
 
 /* omp isStreamingArgs: the arguments of a body-streaming card are still arriving */
 static bool stream_spinning(msgview_t *v) {
@@ -257,6 +262,7 @@ msgview_t *toolcard_start(ui_t *u, const char *id, const char *name, json_t *arg
             json_set_int(state_of(pv), "startMs", mono_ms());
             pv->dirty = true;
             if (tc_wants_tick(name) || toolcard_concise(pv)) live_add(pv);
+            if (str_eq(name, "ask")) g_ask_draft = pv;
             if (str_eq(name, "task") && !g_replaying) hmap_put(&g_bg, id, pv);
             return pv;
         }
@@ -510,10 +516,13 @@ void render_tool(msgview_t *v, int width, strvec_t *out) {
     }
     tc_call_t c;
     fill_call(&c, v->tool_name, v->args, result, v->done, json_get_bool(st, "partial", !v->done), v->done && v->is_error);
+    /* tool-block.ts renderContext.frozen (omp 9869b815cb): a settled task card that no longer receives job frames is a
+     * snapshot; its live rows stop their clocks */
+    if (str_eq(v->tool_name, "task")) c.frozen = v->done && !json_get_bool(st, "parked", false);
     if (!v->done) {
         int64_t start = json_get_int(st, "startMs", 0);
         if (start) {
-            c.exec_started = true;
+            c.exec_started = v != g_ask_draft;
             c.elapsed_ms = mono_ms() - start;
         }
         /* only the generic fallback consumes the spinner frame while running (omp animatedPartialResult) */
@@ -652,6 +661,7 @@ void toolcard_forget(msgview_t *v) {
             break;
         }
     if (g_read_group == v) g_read_group = NULL;
+    if (g_ask_draft == v) g_ask_draft = NULL;
     forget_in(&g_preview, v);
     forget_in(&g_bg, v);
     forget_in(&g_run_cards, v);
@@ -683,4 +693,9 @@ bool toolcard_tracked(const msgview_t *v) {
 void toolcard_frames_reset(void) {
     json_free(g_frames);
     g_frames = NULL;
+}
+
+void toolcard_ask_shown(void) {
+    if (g_ask_draft) g_ask_draft->dirty = true;
+    g_ask_draft = NULL;
 }

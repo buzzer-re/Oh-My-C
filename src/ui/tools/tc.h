@@ -11,6 +11,7 @@
 
 #include "core/core.h"
 #include "core/json.h"
+#include "text/htmlform.h"
 #include "tui/theme.h"
 
 typedef struct {
@@ -168,7 +169,15 @@ char *tc_error_detail(const char *msg);                      /* "  msg" in error
 char *tc_empty_message(const char *msg);                     /* "⚠ msg" */
 char *tc_text_of(const json_t *content);                     /* first text block ("" none) */
 char *tc_json_inline(const json_t *args, int budget);         /* formatArgsInline */
-void tc_json_tree(const json_t *v, int max_depth, int max_lines, int max_scalar, bool hide_meta, strvec_t *out, bool *truncated);
+/* JsonLimits: levels of too-wide containers that open below the root's entries, rows at most, cells of a scalar */
+typedef struct {
+    int open, rows, scalar;
+} tc_json_limits_t;
+#define TC_COLLAPSED_JSON ((tc_json_limits_t){.open = 1, .rows = 6, .scalar = 60}) /* a collapsed tool's JSON body */
+#define TC_EXPANDED_JSON ((tc_json_limits_t){.open = 5, .rows = 200, .scalar = 2000}) /* expanded, and a tool's args */
+/* jsonRows: `v`'s tree rows (uncut to any width); the root's `i`/`__partialJson` keys left out when `hide_meta`;
+ * *cut set when the row limit cut it */
+void tc_json_rows(const json_t *v, const tc_json_limits_t *lim, bool hide_meta, strvec_t *out, bool *cut);
 void tc_push_wrapped(strvec_t *out, const char *s, int width);
 
 /* per-tool renderers (internal) */
@@ -251,6 +260,10 @@ char *tc_format_number(double n);                           /* formatNumber: 1.2
 char *tc_italic(const char *s);
 /* wrapPrefixedLine: `prefix` + wrapped content, continuation rows behind `cont` */
 void tc_wrap_prefixed(const char *prefix, const char *cont, const char *content, int width, strvec_t *out);
+/* html-form blocks shared by the ask card and the ask panel (tc_ask.c) */
+char *tc_form_sanitize(const char *s);                       /* tabs expanded, control bytes dropped, \n kept */
+char *tc_form_trunc(const char *s, int w, const char *ellipsis); /* truncateToWidth; a plain string's ellipsis unreset */
+void tc_form_table(const hf_block_t *blk, int width, strvec_t *out); /* a table block's rows */
 
 /* web helpers (tc_web.c) */
 char *tc_url_domain(const char *url);                        /* hostname without www. */

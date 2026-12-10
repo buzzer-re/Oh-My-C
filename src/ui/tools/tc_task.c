@@ -160,7 +160,7 @@ static char *agent_row(const json_t *p, int width, int spinner, bool frozen, boo
     UNUSED(spinner);
     char *lead = xasprintf("%s ", icon);
     char *sbadge = NULL;
-    if (json_get(p, "retryState") && str_eq(status, "running")) {
+    if (json_get(p, "retryState") && str_eq(status, "running") && !(live && frozen)) {
         char *b = badge("retrying", TUI_TC_WARNING);
         sbadge = xasprintf(" %s", b);
         free(b);
@@ -334,8 +334,9 @@ static void agent_progress(const json_t *p, bool expanded, int width, int spinne
                 free(pv);
             }
             free(ilabel);
+            /* a frozen card keeps its agent's last activity; only the ticking elapsed clock stops (omp b2cb220842) */
             int64_t st = json_get_int(p, "currentToolStartMs", 0);
-            if (cur && st && now_ms - st > 5000) {
+            if (cur && st && !frozen && now_ms - st > 5000) {
                 char *du = tc_format_duration(now_ms - st);
                 char *w = tc_fg(TUI_TC_WARNING, du);
                 sb_appendf(&l, "%s%s", tc_sym("sep.dot"), w);

@@ -127,7 +127,7 @@ send("\x1b", 0.5)
 # /debug: selector, then View: system info (fourth row)
 mark = len(out)
 send("/debug\r", 0.8)
-if not wait_out("Debug Tools", 5, mark) or not wait_out("Clear: artifact cache", 2, mark):
+if not wait_out("Debug Tools", 5, mark) or not wait_out("View: live provider requests", 2, mark):
     fail("debug selector", out[-500:])
 send("\x1b[B", 0.2)
 send("\x1b[B", 0.2)

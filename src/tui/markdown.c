@@ -84,10 +84,12 @@ void tui_md_opts_default(tui_md_opts_t *o) {
 
 typedef struct {
     bool bold, italic, strike;
+    const tui_sgr_t *pre; /* SGR the source pre-painted (an ANSI escape in the text), NULL or plain when none */
 } istyle_t;
 
 /* A text run: outer wrapper styles (heading/link/quote), then the component's default prose style, then the
- * run's own emphasis. Upstream applies the default style per text run, inside the wrappers. */
+ * run's own emphasis. Upstream applies the default style per text run, inside the wrappers. A pre-painted input style
+ * goes back over it (omp 0b26253e32 restoreStyle): a style that closed must not drop a skill chip's colors. */
 static void emit_style(sb_t *b, const md_ctx_t *c, const istyle_t *s) {
     sb_append(b, TUI_RESET);
     sb_append(b, c->base);
@@ -98,6 +100,43 @@ static void emit_style(sb_t *b, const md_ctx_t *c, const istyle_t *s) {
     if (s->bold) sb_append(b, "\x1b[1m");
     if (s->italic) sb_append(b, tui_em_on());
     if (s->strike) sb_append(b, "\x1b[9m");
+    if (s->pre && tui_sgr_active(s->pre)) {
+        tui_sgr_t p = *s->pre;
+        p.link[0] = 0; /* an open hyperlink survives the SGR reset */
+        tui_sgr_emit(&p, b);
+    }
+}
+
+/* escapeLength (pi-utils ansi-escape.ts): the complete escape sequence at s[at] (CSI, OSC/APC/SOS/PM ended by BEL or
+ * ST, DCS with doubled ESCs, two/three-byte escapes), else 0. Escapes are terminal control, not Markdown. */
+static bool esc_intermediate(unsigned char ch) { return ch >= 0x20 && ch <= 0x2f; }
+
+static size_t md_esc_len(const char *s, size_t n, size_t at) {
+    if (at >= n || s[at] != '\x1b' || at + 1 >= n) return 0;
+    unsigned char kind = (unsigned char)s[at + 1];
+    if (kind == '[') {
+        size_t i = at + 2;
+        while (i < n && (unsigned char)s[i] >= 0x30 && (unsigned char)s[i] <= 0x3f) i++;
+        while (i < n && esc_intermediate((unsigned char)s[i])) i++;
+        return i < n && (unsigned char)s[i] >= 0x40 && (unsigned char)s[i] <= 0x7e ? i + 1 - at : 0;
+    }
+    if (kind == ']' || kind == '_' || kind == 'X' || kind == '^' || kind == 'P') {
+        bool bel = kind != 'P'; /* DCS (tmux passthrough) doubles the ESCs it wraps */
+        for (size_t i = at + 2; i < n; i++) {
+            if (bel && s[i] == '\a') return i + 1 - at;
+            if (s[i] != '\x1b') continue;
+            if (i + 1 < n && s[i + 1] == '\\') return i + 2 - at;
+            if (!bel && i + 1 < n && s[i + 1] == '\x1b') {
+                i++;
+                continue;
+            }
+            return 0;
+        }
+        return 0;
+    }
+    size_t i = at + 1;
+    while (i < n && esc_intermediate((unsigned char)s[i])) i++;
+    return i < n && (unsigned char)s[i] >= 0x30 && (unsigned char)s[i] <= 0x7e ? i + 1 - at : 0;
 }
 
 static bool is_punct(char c) { return c && ispunct((unsigned char)c); }
@@ -105,6 +144,11 @@ static bool is_punct(char c) { return c && ispunct((unsigned char)c); }
 /* Is there a closing run of `ch` with length >= need after position i? */
 static bool has_closer(const char *s, size_t i, size_t n, char ch, size_t need) {
     for (size_t j = i; j < n; j++) {
+        size_t esc = md_esc_len(s, n, j); /* a closer inside an escape (an OSC 8 target) is neither */
+        if (esc) {
+            j += esc - 1;
+            continue;
+        }
         if (s[j] == '\\') {
             j++;
             continue;
@@ -944,7 +988,13 @@ static void md_spans_build(md_spans_t *sp, const char *s, size_t n, html_scan_t 
     for (size_t at = 0; at < n;) {
         char ch = s[at];
         size_t end = at + 1;
-        if (ch == '\\') {
+        if (ch == '\x1b') { /* an escape sequence (a pre-painted OSC 8 target) holds no Markdown */
+            size_t len = md_esc_len(s, n, at);
+            if (len) {
+                end = at + len;
+                vec_push(&sp->v, ((md_span_t){at, end}));
+            }
+        } else if (ch == '\\') {
             if (at + 1 < n && is_punct(s[at + 1])) end = at + 2;
         } else if (ch == '`') {
             size_t r = 0;
@@ -984,7 +1034,7 @@ static void md_spans_build(md_spans_t *sp, const char *s, size_t n, html_scan_t 
             }
         }
         at = end;
-        while (at < n && !strchr("\\`<[]", s[at])) at++;
+        while (at < n && !strchr("\x1b\\`<[]", s[at])) at++;
     }
 }
 
@@ -1076,6 +1126,9 @@ static void inline_line_break(sb_t *b) {
 
 static void render_inline(const char *s, size_t n, const md_ctx_t *c, sb_t *b, int depth) {
     istyle_t st = {0};
+    tui_sgr_t pre; /* the source's own SGR state (omp 962054a8bf SgrState) */
+    tui_sgr_reset(&pre);
+    st.pre = &pre;
     scan_cache_t sc;
     em_index_t ed[2][2] = {{{0}}};
     md_spans_t spans = {0};
@@ -1110,6 +1163,19 @@ static void render_inline(const char *s, size_t n, const md_ctx_t *c, sb_t *b, i
             if (i == top.at) i += (size_t)top.width;
             line_start = false; /* a line break inside the span trims only inside it */
             continue;
+        }
+        if (ch == '\x1b') { /* an escape sequence is terminal control, written as is (omp-ansi-escape) */
+            size_t len = md_esc_len(s, n, i);
+            if (len) {
+                bool was = tui_sgr_active(&pre);
+                sb_appendn(b, s + i, len);
+                tui_sgr_feed(&pre, s + i, len);
+                /* a pre-painted style that ended gives the text back its own style */
+                if (was && !tui_sgr_active(&pre)) emit_style(b, c, &st);
+                i += len;
+                plain_end = SIZE_MAX; /* the text after it starts a new text step */
+                continue; /* a pending line start still trims the text after it */
+            }
         }
         bool at_line_start = line_start;
         if (line_start) { /* the next text's /^\s+/ */
@@ -1317,7 +1383,7 @@ static void render_inline(const char *s, size_t n, const md_ctx_t *c, sb_t *b, i
             size_t j = ts;
             if (!spans.built) md_spans_build(&spans, s, n, &hx);
             for (; j < n && j - ts < 2000; j++) {
-                if (s[j] == '\\') {
+                if (s[j] == '\\' && j + 1 < n && is_punct(s[j + 1])) { /* only escaped punctuation (omp 0b26253e32) */
                     j++;
                     continue;
                 }

@@ -1281,7 +1281,13 @@ static int sse_dispatch(sse_parser_t *p) {
 
 static int sse_line(sse_parser_t *p, const char *line, size_t len) {
     if (len == 0) return sse_dispatch(p);
-    if (line[0] == ':') return 0;
+    if (line[0] == ':') {
+        if (p->on_comment) {
+            size_t skip = len > 1 && line[1] == ' ' ? 2 : 1;
+            p->on_comment(p->ud, line + skip, len - skip);
+        }
+        return 0;
+    }
     const char *colon = memchr(line, ':', len);
     size_t fl = colon ? (size_t)(colon - line) : len;
     const char *val = colon ? colon + 1 : line + len;

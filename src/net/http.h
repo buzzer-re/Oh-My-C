@@ -100,6 +100,9 @@ typedef struct {
     bool has_data;
     sse_event_cb cb;
     void *ud;
+    /* a comment line (`: keep-alive`): its text after the colon and one space; never dispatched as an event. Set
+     * after sse_init; NULL ignores comments */
+    void (*on_comment)(void *ud, const char *text, size_t len);
 } sse_parser_t;
 
 void sse_init(sse_parser_t *p, sse_event_cb cb, void *ud);

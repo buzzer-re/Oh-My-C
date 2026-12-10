@@ -16,6 +16,8 @@
 #include "ui/tools/tc.h"
 #include "tools/readsel.h"
 
+#include <limits.h>
+
 static int failures;
 
 #define CHECK(cond, ...)                                                       \
@@ -283,6 +285,22 @@ static json_t *J(const char *s) {
     return j;
 }
 
+/* jsonRows' rows of `src` without escapes, "\n"-joined; *cut set when the row limit cut them */
+static char *json_plain(const char *src, tc_json_limits_t lim, bool hide_meta, bool *cut) {
+    json_t *v = J(src);
+    strvec_t rows = {0};
+    tc_json_rows(v, &lim, hide_meta, &rows, cut);
+    sb_t b = SB_INIT;
+    for (size_t i = 0; i < rows.n; i++) {
+        char *p = tui_strip_ansi(rows.v[i]);
+        sb_appendf(&b, "%s%s", i ? "\n" : "", p);
+        free(p);
+    }
+    strvec_free(&rows);
+    json_free(v);
+    return sb_detach(&b);
+}
+
 static const char *lsp_label(const char *tool) { return !strcmp(tool, "lsp") ? "LSP" : NULL; }
 
 static tc_call_t call(const char *name, const json_t *args, const json_t *result, bool is_error) {
@@ -535,7 +553,7 @@ int main(void) {
     /* replayed transcripts (tests/tui/specs) against omp captures (omp 19.4.0) */
     static const char *const SPECS[] = {"ws", "goal", "find", "ast", "ask", "debug", "task", "wait", "lsp1", "lsp2", "cells", "github", "ghwatch", "located"};
     for (size_t i = 0; i < ARRAY_LEN(SPECS); i++) run_spec(SPECS[i]);
-    /* omp 093f499464: the pending ask call paints no transcript card (the ask panel over the composer owns the
+    /* omp 093f499464: the started ask call paints no transcript card (the ask panel over the composer owns the
      * questions while they wait); the result card draws each field's question over its answer. The spec_ask capture
      * predates HTML forms (recapture pending), so check the shapes here. */
     {
@@ -545,9 +563,10 @@ int main(void) {
         CHECK(spec != NULL, "ask spec");
         const json_t *e = json_at(spec, 1);
         tc_call_t c = call("ask", json_get(e, "args"), NULL, false);
+        c.exec_started = c.args_complete = true;
         strvec_t out = {0};
         tc_render(&c, 80, &out);
-        CHECK(out.n == 0, "ask pending call paints nothing");
+        CHECK(out.n == 0, "ask started call paints nothing");
         strvec_free(&out);
         json_t *r = json_obj(), *content = json_arr(), *blk = json_obj();
         json_set_str(blk, "type", "text");
@@ -587,6 +606,99 @@ int main(void) {
         strvec_free(&out);
         json_free(r);
         json_free(spec);
+    }
+    /* omp bd542d4521: an ask call whose html still streams draws the draft form in a pending frame, the html cut before
+     * an unfinished tag and a trailing partial entity */
+    {
+        json_t *a = J("{\"html\":\"<form><p>Tom &amp; Jerry &am\"}");
+        tc_call_t c = call("ask", a, NULL, false);
+        strvec_t out = {0};
+        tc_render(&c, 60, &out);
+        CHECK(has_row(&out, "Ask") && has_row(&out, "Tom & Jerry") && !has_row(&out, "&am"), "ask draft cuts a partial entity");
+        strvec_free(&out);
+        json_free(a);
+        a = J("{\"html\":\"<form><fieldset><legend>Pick</legend><label><input type=\\\"radio\\\" name=\\\"a\\\" value=\\\"x\\\" "
+              "checked> X</label><label><input type=\\\"ra\"}");
+        c = call("ask", a, NULL, false);
+        tc_render(&c, 60, &out);
+        CHECK(has_row(&out, "Pick") && has_row(&out, "\xe2\x97\x89 X") && !has_row(&out, "type="), "ask draft cuts a partial tag");
+        strvec_free(&out);
+        json_free(a);
+    }
+    /* omp 49a85ef0f8 (generic-painters.test.tsx): one renderer for JSON bodies; wide containers open `open` levels,
+     * deeper ones preview; long arrays strip, pack and split into index ranges; multi-line strings continue under
+     * their quote */
+    {
+        const tc_json_limits_t none = {.open = 0, .rows = INT_MAX, .scalar = INT_MAX}, open1 = {.open = 1, .rows = INT_MAX, .scalar = INT_MAX};
+        bool cut = false;
+        char *s = json_plain("{\"libraries\":[{\"id\":\"/facebook/react\",\"stars\":230000},{\"id\":\"/vercel/next.js\",\"stars\":130000}],"
+                             "\"ok\":true}",
+                             open1, false, &cut);
+        CHECK(str_eq(s, "\xe2\x94\x94 \xe2\x80\xa2 libraries [2]\n"
+                        "    \xe2\x94\x9c\xe2\x94\x80 0: {id: \"/facebook/react\", stars: 230000}\n"
+                        "    \xe2\x94\x94\xe2\x94\x80 1: {id: \"/vercel/next.js\", stars: 130000}\n"
+                        "  \xe2\x80\xa2 ok: true") && !cut,
+              "json opens one level: %s", s);
+        free(s);
+        sb_t flags = SB_INIT, nums = SB_INIT, ids = SB_INIT;
+        static const int RUNS[][2] = {{0, 13}, {14, 28}, {29, 30}, {36, 37}, {49, 51}, {56, 59}};
+        for (int i = 0; i < 69; i++) {
+            bool on = false;
+            for (size_t r = 0; r < ARRAY_LEN(RUNS); r++) on |= i >= RUNS[r][0] && i < RUNS[r][1];
+            sb_appendf(&flags, "%s%s", i ? "," : "[", on ? "true" : "false");
+        }
+        sb_append(&flags, "]");
+        for (int i = 0; i < 23; i++) sb_appendf(&nums, "%s%d", i ? "," : "[", i * 7);
+        sb_append(&nums, "]");
+        for (int i = 0; i < 345; i++) sb_appendf(&ids, "%s{\"id\":%d}", i ? "," : "[", i);
+        sb_append(&ids, "]");
+        s = json_plain(sb_cstr(&flags), none, false, NULL);
+        CHECK(str_eq(s, "\xe2\x94\x94 \xe2\x80\xa2  0  "
+                        "\xe2\x96\xa0\xe2\x96\xa0\xe2\x96\xa0\xe2\x96\xa0\xe2\x96\xa0\xe2\x96\xa0\xe2\x96\xa0\xe2\x96\xa0\xe2\x96\xa0\xe2\x96\xa0 "
+                        "\xe2\x96\xa0\xe2\x96\xa0\xe2\x96\xa0\xe2\x96\xa1\xe2\x96\xa0\xe2\x96\xa0\xe2\x96\xa0\xe2\x96\xa0\xe2\x96\xa0\xe2\x96\xa0 "
+                        "\xe2\x96\xa0\xe2\x96\xa0\xe2\x96\xa0\xe2\x96\xa0\xe2\x96\xa0\xe2\x96\xa0\xe2\x96\xa0\xe2\x96\xa0\xe2\x96\xa1\xe2\x96\xa0 "
+                        "\xe2\x96\xa1\xe2\x96\xa1\xe2\x96\xa1\xe2\x96\xa1\xe2\x96\xa1\xe2\x96\xa1\xe2\x96\xa0\xe2\x96\xa1\xe2\x96\xa1\xe2\x96\xa1 "
+                        "\xe2\x96\xa1\xe2\x96\xa1\xe2\x96\xa1\xe2\x96\xa1\xe2\x96\xa1\xe2\x96\xa1\xe2\x96\xa1\xe2\x96\xa1\xe2\x96\xa1\xe2\x96\xa0\n"
+                        "  \xe2\x80\xa2 50  "
+                        "\xe2\x96\xa0\xe2\x96\xa1\xe2\x96\xa1\xe2\x96\xa1\xe2\x96\xa1\xe2\x96\xa1\xe2\x96\xa0\xe2\x96\xa0\xe2\x96\xa0\xe2\x96\xa1 "
+                        "\xe2\x96\xa1\xe2\x96\xa1\xe2\x96\xa1\xe2\x96\xa1\xe2\x96\xa1\xe2\x96\xa1\xe2\x96\xa1\xe2\x96\xa1\xe2\x96\xa1"),
+              "json boolean strip: %s", s);
+        free(s);
+        char *used = xasprintf("{\"used\":%s}", sb_cstr(&flags));
+        s = json_plain(used, none, false, NULL);
+        CHECK(str_eq(s, "\xe2\x94\x94 \xe2\x80\xa2 used: (69) 34 true, 35 false \xc2\xb7 true at 0\xe2\x80\xa5" "12 14\xe2\x80\xa5" "27 29 36 "
+                        "49\xe2\x80\xa5" "50 56\xe2\x80\xa5" "58"),
+              "json boolean counts: %s", s);
+        free(s);
+        free(used);
+        s = json_plain(sb_cstr(&nums), none, false, NULL);
+        CHECK(str_eq(s, "\xe2\x94\x94 \xe2\x80\xa2  0    0   7  14  21  28  35  42  49  56  63\n"
+                        "  \xe2\x80\xa2 10   70  77  84  91  98 105 112 119 126 133\n"
+                        "  \xe2\x80\xa2 20  140 147 154"),
+              "json packed numbers: %s", s);
+        free(s);
+        s = json_plain(sb_cstr(&ids), open1, false, NULL);
+        CHECK(str_starts(s, "\xe2\x94\x94 \xe2\x80\xa2   0\xe2\x80\xa5" "99   [{id: 0}, {id: 1}, ") &&
+                  strstr(s, "\n  \xe2\x80\xa2 300\xe2\x80\xa5" "344  [{id: 300}, {id: 301}, "),
+              "json index ranges: %s", s);
+        size_t nrows = 1;
+        for (const char *p = s; *p; p++) nrows += *p == '\n';
+        CHECK(nrows == 4, "json index ranges: %zu rows", nrows);
+        free(s);
+        sb_free(&flags), sb_free(&nums), sb_free(&ids);
+        s = json_plain("{\"span\":{\"name\":\"highlight_batch\",\"args\":{\"stream\":0,\"start\":0,\"lines\":70,\"tag\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"},"
+                       "\"ts\":62.5},\"i\":\"hidden\"}",
+                       none, true, NULL);
+        CHECK(str_eq(s, "\xe2\x94\x94 \xe2\x80\xa2 span: {name: \"highlight_batch\", args: {\xe2\x80\xa6}, ts: 62.5}"), "json preview: %s", s);
+        free(s);
+        s = json_plain("{\"code\":\"a = 1\\nb = 2\\nc = 3\",\"ok\":true}", none, false, NULL);
+        CHECK(str_eq(s, "\xe2\x94\x94 \xe2\x80\xa2 code: \"a = 1\n           b = 2\n           c = 3\"\n  \xe2\x80\xa2 ok: true"),
+              "json multi-line string: %s", s);
+        free(s);
+        s = json_plain("{\"code\":\"1\\n2\\n3\\n4\",\"ok\":true}", (tc_json_limits_t){.open = 0, .rows = 3, .scalar = INT_MAX}, false, &cut);
+        CHECK(str_eq(s, "\xe2\x94\x94 \xe2\x80\xa2 code: \"1\n           2\n           \xe2\x80\xa6(2 more lines)\"") && cut,
+              "json rows cut: %s", s);
+        free(s);
     }
     /* omp a1e7a928: `!` runs keep the loader, then `exit N` / `cancelled`, in the frame's bottom border */
     {

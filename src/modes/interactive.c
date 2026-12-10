@@ -19,6 +19,7 @@
 #include "mcp/mcp.h"
 #include "tools/jobs.h"
 #include "prompt/template.h"
+#include "coding/reqtrace.h"
 #include <unistd.h>
 
 #include "config/auth.h"
@@ -333,6 +334,7 @@ static void ui_apply_event(void *ud) {
             json_free(u->cur_assistant->msg);
             u->cur_assistant->msg = e->msg;
             e->msg = NULL;
+            ui_request_settled(u->cur_assistant);
             ui_assistant_end(u, u->cur_assistant);
             toolcard_note_message(u, u->cur_assistant->msg, true);
             toolcard_args_complete(u, u->cur_assistant->msg);
@@ -564,10 +566,39 @@ static void ui_listener(void *ud, const agent_event_t *ev) {
 
 static void post_notice(void *x);
 
+/* watchRequests: each request of the viewed session mounts its reply view as it is sent, so the connection line can
+ * show before the provider answers. Queued work can outlive a focus change: only the viewed session's requests mount. */
+typedef struct {
+    app_t *app; /* compared, never read */
+    reqtrace_t *t;
+} req_begin_t;
+
+static void request_begin_apply(void *p) {
+    req_begin_t *e = p;
+    if (g_ui && ui_view_app(g_ui) == e->app) {
+        ui_request_present(g_ui, e->t);
+        tui_request_render(g_ui->tui);
+    }
+    reqtrace_unref(e->t);
+    free(e);
+}
+
+static void request_begin(void *ud, reqtrace_t *t) {
+    if (!g_ui || !g_ui->tui) return;
+    req_begin_t *e = xcalloc(1, sizeof *e);
+    e->app = ud;
+    e->t = reqtrace_ref(t);
+    tui_post(g_ui->tui, request_begin_apply, e);
+}
+
 void ix_view_subscribe(ui_t *u, app_t *a, bool on) {
     if (!a || !a->agent) return;
     if (on) agent_subscribe(a->agent, ui_listener, u);
     else agent_unsubscribe(a->agent, ui_listener, u);
+    if (a->requests) {
+        if (on) reqmon_subscribe(a->requests, request_begin, a);
+        else reqmon_unsubscribe(a->requests, request_begin, a);
+    }
 }
 
 /* interactive-mode.ts showModelCycleTrack: spacer + the cycleOrder segment track, cleared after 4 s */
@@ -1440,6 +1471,7 @@ static void form_done(void *ud, json_t *data, json_t *notes, bool timed_out) {
 static void form_start(void *ud) {
     ui_t *u = ud;
     ui_form_dialog_show(u, u->form_html, u->form_timeout, u->app->env->cwd, form_done, u);
+    toolcard_ask_shown();
 }
 
 /* the dialog's signal aborted while the form waited (the run aborted, or a message the user sent instead): close it
@@ -4202,9 +4234,25 @@ static void register_prompt_actions(ui_t *u, tui_ac_default_t *ac) {
     u->editor->action_ud = u;
 }
 
+/* restartRequest: fail the viewed session's provider request in flight as a stream stall, so the session's automatic
+ * retry sends it again (F5 mid-request) */
+static void restart_request(ui_t *u, reqtrace_t *live) {
+    if (!live) add_notice(u, "info", "No request in flight");
+    else if (reqtrace_restart(live)) add_notice(u, "info", "Aborting the request to retry it");
+    else add_notice(u, "info", "The request is already being aborted");
+}
+
 /* app.retry (handleRetry) and the TUI's /retry: retry the failed last turn, else "Nothing to retry". The composer
  * text is an unsent draft, not the request retry resends. */
 static void retry_key(ui_t *u) {
+    /* mid-request there is no failed turn yet: F5 abandons the request in flight instead */
+    app_t *view = ui_view_app(u);
+    reqtrace_t *live = view->requests ? reqmon_live(view->requests) : NULL;
+    if (live) {
+        restart_request(u, live);
+        reqtrace_unref(live);
+        return;
+    }
     if (u->worker_running || !app_retry_prepare(u->app)) {
         add_notice(u, "info", "Nothing to retry");
         return;
@@ -4748,6 +4796,7 @@ int run_interactive_mode(app_t *a, const char *initial) {
     u.loader = tui_loader_new(u.tui, "Working…");
     u.loader->base.hidden = true;
     tui_container_add(root, ui_status_row_new(&u, &u.loader->base));
+    tui_container_add(root, ui_job_lines_new(&u)); /* omp dock slot "jobs": one line per background job */
     u.editor = tui_editor_new();
     u.editor->redo_key = true; /* tui.editor.redo is the prompt's (omp 0684e54895) */
     u.editor->faint_fn = editor_faint; /* the composer under an ask holding the keys draws faint */
@@ -4792,7 +4841,7 @@ int run_interactive_mode(app_t *a, const char *initial) {
         add_notice(&u, "info", m);
         free(m);
     }
-    agent_subscribe(a->agent, ui_listener, &u);
+    ix_view_subscribe(&u, a, true);
     agent_subscribe(a->agent, main_run_listener, &u);
     ui_agents_init(&u);
     a->notice = ui_notice;
@@ -4899,7 +4948,7 @@ int run_interactive_mode(app_t *a, const char *initial) {
     lp_shutdown(&u);
     iq_shutdown(&u);
     ui_agents_shutdown(&u);
-    agent_unsubscribe(u.app->agent, ui_listener, &u);
+    ix_view_subscribe(&u, u.app, false);
     agent_unsubscribe(u.app->agent, main_run_listener, &u);
     a->notice = NULL;
     a->wake = NULL;

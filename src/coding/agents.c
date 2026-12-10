@@ -12,6 +12,7 @@
 #include "tools/tools.h"
 #include "coding/jobcaption.h"
 #include "coding/transcript_view.h"
+#include "coding/reqtrace.h"
 
 #include <ctype.h>
 #include <pthread.h>
@@ -2582,6 +2583,32 @@ json_t *agents_list(void) {
         if (listed_locked(g_refs.v[i])) json_push(arr, ref_json_locked(g_refs.v[i]));
     pthread_mutex_unlock(&g_mu);
     return arr;
+}
+
+void agents_each_request(agents_request_fn fn, void *ud) {
+    typedef struct {
+        char *id, *display;
+        const char *kind, *status;
+        const app_t *app;
+        reqtrace_t *last;
+    } live_t;
+    VEC(live_t) live = {0};
+    pthread_mutex_lock(&g_mu);
+    for (size_t i = 0; i < g_refs.n; i++) {
+        aref_t *r = g_refs.v[i];
+        if (!r->app || r->gone) continue;
+        /* the interactive main session's ref reads running for the session's life */
+        const char *status = r->is_main ? "running" : ref_status_locked(r);
+        vec_push(&live, ((live_t){xstrdup(r->id), xstrdup(r->agent ? r->agent : r->id), r->is_main ? "main" : "sub",
+                                  status, r->app, r->app->requests ? reqmon_last(r->app->requests) : NULL}));
+    }
+    pthread_mutex_unlock(&g_mu);
+    for (size_t i = 0; i < live.n; i++) {
+        fn(ud, live.v[i].id, live.v[i].display, live.v[i].kind, live.v[i].status, live.v[i].app, live.v[i].last);
+        free(live.v[i].id);
+        free(live.v[i].display);
+    }
+    vec_free(&live);
 }
 
 json_t *agents_get(const char *id) {
