@@ -1397,6 +1397,8 @@ static const shake_cfg_t RESCUE_SHAKE = {0, 0, 400, true, NULL};
 
 typedef struct {
     bool tool;      /* whole tool result, else a block region */
+    bool thinking;  /* every thinking block of an assistant turn, dropped whole without a placeholder */
+    int blocks;     /* thinking: blocks removed with it */
     json_t *entry;  /* borrowed session entry */
     int block;      /* content index, -1 for string content */
     size_t start, end;
@@ -1607,6 +1609,49 @@ static int64_t entry_tokens(const json_t *e) {
     return 0;
 }
 
+/* stripThinking */
+static json_t *strip_thinking(const json_t *content) {
+    json_t *kept = json_arr(), *b;
+    json_arr_foreach(json_is_arr(content) ? content : NULL, i, b) {
+        const char *t = json_get_str(b, "type");
+        if (!str_eq(t, "thinking") && !str_eq(t, "redactedThinking")) json_push(kept, json_clone(b));
+    }
+    return kept;
+}
+
+/* pushThinkingRegion: an older turn's reasoning, elided whole (signed reasoning cannot be rewritten in place) and saved
+ * to the artifact; the tokens are what the next request stops sending (#thinkingSavings: omc replays no provider-native
+ * history, so every dropped block counts) */
+static void push_thinking(json_t *e, json_t *m, regions_t *out) {
+    sb_t texts = SB_INIT;
+    int blocks = 0;
+    const json_t *b;
+    json_arr_foreach(json_get_arr(m, "content"), i, b) {
+        const char *t = json_get_str(b, "type");
+        const char *tx = NULL;
+        if (str_eq(t, "thinking")) tx = json_get_str(b, "thinking");
+        else if (str_eq(t, "redactedThinking")) tx = "[redacted thinking]";
+        else continue;
+        blocks++;
+        if (tx && *tx) sb_appendf(&texts, "%s%s", texts.len ? "\n\n" : "", tx);
+    }
+    if (!blocks) {
+        sb_free(&texts);
+        return;
+    }
+    json_t *stripped = json_clone(m);
+    json_set(stripped, "content", strip_thinking(json_get(m, "content")));
+    int64_t saved = MAX(0, cmp_message_tokens(m) - cmp_message_tokens(stripped));
+    json_free(stripped);
+    if (saved <= 0) {
+        sb_free(&texts);
+        return;
+    }
+    region_t r = {.thinking = true, .blocks = blocks, .entry = e, .tokens = saved, .label = "thinking"};
+    r.text = sb_detach(&texts);
+    vec_push(out, r);
+}
+
 /* collectShakeRegions */
 static void collect_regions(json_t **ents, size_t n, const shake_cfg_t *cfg, regions_t *out) {
     int64_t *after = xcalloc(n ? n : 1, sizeof *after), acc = 0;
@@ -1656,6 +1701,8 @@ static void collect_regions(json_t **ents, size_t n, const shake_cfg_t *cfg, reg
         if (str_eq(t, "message")) {
             const char *role = json_get_str(m, "role");
             if (str_eq(role, "assistant")) {
+                /* reasoning leads its turn, so its region precedes the turn's text regions (omp 276b053c4c) */
+                push_thinking(e, m, out);
                 const json_t *b;
                 json_arr_foreach(json_get_arr(m, "content"), k, b) if (str_eq(json_get_str(b, "type"), "text") && json_get_str(b, "text")) {
                     region_t base = {.entry = e, .block = (int)k, .label = "assistant"};
@@ -1669,7 +1716,7 @@ static void collect_regions(json_t **ents, size_t n, const shake_cfg_t *cfg, reg
     }
     free(after);
     int64_t savings = 0;
-    for (size_t i = 0; i < out->n; i++) savings += MAX(0, out->v[i].tokens - PLACEHOLDER_TOKEN_ESTIMATE);
+    for (size_t i = 0; i < out->n; i++) savings += out->v[i].thinking ? out->v[i].tokens : MAX(0, out->v[i].tokens - PLACEHOLDER_TOKEN_ESTIMATE);
     if (savings < cfg->min_savings) {
         regions_free(out);
         memset(out, 0, sizeof *out);
@@ -1737,10 +1784,11 @@ static int shake_elide_locked(app_t *a, const shake_cfg_t *cfg_in, bool require_
     char **ph = xcalloc(regions.n, sizeof *ph);
     int64_t orig = 0, repl = 0;
     for (size_t i = 0; i < regions.n; i++) {
-        ph[i] = placeholder(&regions.v[i], i, artifact);
+        ph[i] = regions.v[i].thinking ? xstrdup("") : placeholder(&regions.v[i], i, artifact); /* thinking leaves none */
         orig += regions.v[i].tokens;
         repl += text_tokens(ph[i]);
         if (regions.v[i].tool) res->tool_results_dropped++;
+        else if (regions.v[i].thinking) res->thinking_dropped += regions.v[i].blocks;
         else res->blocks_dropped++;
     }
     xqsort(order.v, order.n, sizeof *order.v, cmp_region_start);
@@ -1748,6 +1796,7 @@ static int shake_elide_locked(app_t *a, const shake_cfg_t *cfg_in, bool require_
         region_t *r = order.v[k];
         const char *p = ph[r - regions.v];
         json_t *m = json_get(r->entry, "message");
+        if (r->thinking) continue; /* after the index-addressed regions below */
         if (r->tool) {
             json_t *kept = json_arr(), *b;
             bool replaced = false;
@@ -1773,6 +1822,11 @@ static int shake_elide_locked(app_t *a, const shake_cfg_t *cfg_in, bool require_
         free(nt);
         if (owner == m && str_eq(json_get_str(m, "role"), "assistant"))
             json_set_int(m, "elidedOutputTokens", json_get_int(m, "elidedOutputTokens", 0) + MAX(0, r->tokens - text_tokens(p)));
+    }
+    for (size_t i = 0; i < regions.n; i++) {
+        if (!regions.v[i].thinking) continue;
+        json_t *m = json_get(regions.v[i].entry, "message");
+        json_set(m, "content", strip_thinking(json_get(m, "content")));
     }
     for (size_t i = 0; i < regions.n; i++) free(ph[i]);
     free(ph);
@@ -1858,6 +1912,8 @@ char *app_shake_summary(const app_shake_result_t *r) {
     sb_t b = SB_INIT;
     if (r->tool_results_dropped > 0) sb_appendf(&b, "%d tool result%s", r->tool_results_dropped, r->tool_results_dropped == 1 ? "" : "s");
     if (r->blocks_dropped > 0) sb_appendf(&b, "%s%d block%s", b.len ? " + " : "", r->blocks_dropped, r->blocks_dropped == 1 ? "" : "s");
+    if (r->thinking_dropped > 0)
+        sb_appendf(&b, "%s%d thinking block%s", b.len ? " + " : "", r->thinking_dropped, r->thinking_dropped == 1 ? "" : "s");
     if (!b.len) {
         sb_free(&b);
         return xstrdup("Nothing to shake.");
@@ -2559,7 +2615,7 @@ static bool rescue_dead_end(app_t *a, bool skip_elide, int kind, int *flags) {
         memset(&r, 0, sizeof r);
         r.mode = "elide";
         if (shake_elide(a, &RESCUE_SHAKE, false, false, &r) > 0) {
-            elided = r.tool_results_dropped + r.blocks_dropped;
+            elided = r.tool_results_dropped + r.blocks_dropped + r.thinking_dropped; /* countShakenItems */
             elided_tokens = r.tokens_freed;
             artifact = a->env && a->env->artifacts && artifacts_dir(a->env->artifacts);
             *flags |= CMP_REWRITTEN;
@@ -2985,7 +3041,7 @@ static int auto_shake(app_t *a, cmp_reason_t reason, bool will_retry, int64_t tr
         emit_end(a, "shake", "aborted", NULL, false, NULL);
         return 0;
     }
-    bool reclaimed = r.tool_results_dropped + r.blocks_dropped > 0;
+    bool reclaimed = r.tool_results_dropped + r.blocks_dropped + r.thinking_dropped > 0;
     bool still_over = false;
     const ai_model_t *m = a->model;
     if (m && m->context_window > 0) {
