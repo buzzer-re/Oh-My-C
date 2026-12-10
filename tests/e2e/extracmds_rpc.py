@@ -76,7 +76,7 @@ for name in ("setup", "providers", "ratchet", "omfg", "debug", "pause", "record"
 print("ok advertised")
 
 checks = [
-    ("/changelog last 1", "## [19.4.10]"),
+    ("/changelog last 1", "## [19.4.11]"),
     ("/changelog foo", "Usage: /changelog [full|last [N]]"),
     ("/skillful status", "Skill listing: on (session override; default from the skillful setting)."),
     ("/skillful off", "Skill listing disabled for this session."),

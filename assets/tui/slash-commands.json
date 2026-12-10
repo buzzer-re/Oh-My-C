@@ -1092,7 +1092,7 @@
   "name": "resume",
   "icon": "history",
   "description": "Resume a different session",
-  "inlineHint": "[session id|@claude|@codex]",
+  "inlineHint": "[session id|@claude|@codex|@agy]",
   "allowArgs": true,
   "handleTui": true
  },
