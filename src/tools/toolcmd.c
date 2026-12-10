@@ -11,6 +11,7 @@
 #include "img/img.h"
 #include "prompt/template.h"
 #include "tools.h"
+#include "shell.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -1087,11 +1088,15 @@ static bool server_ensure(void) {
     return true;
 }
 
+/* canManageServices: only an interactive host adopts or manages processes through `o2ctl services`, while services can
+ * launch (omp c1bd7059c0); omc serves no `o2ctl mcp` */
+bool toolcmd_o2ctl_available(void) { return settings_bool("launch.enabled", true) && tools_interactive_lifecycle(); }
+
 toolcmd_run_t *toolcmd_run_begin(tool_ctx_t *ctx, tool_env_t *env) {
     agent_t *a = ctx ? ctx->agent : NULL;
     if (!a) return NULL;
-    /* plus `o2ctl` while services can launch (omp db0979e973); a mounted tool of that name keeps it */
-    bool o2ctl = settings_bool("launch.enabled", true);
+    /* plus `o2ctl` while services can be managed (omp db0979e973); a mounted tool of that name keeps it */
+    bool o2ctl = toolcmd_o2ctl_available();
     if (o2ctl) {
         strvec_t names = {0};
         toolcmd_names(a, &names);

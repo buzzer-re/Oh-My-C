@@ -121,6 +121,8 @@ typedef struct toolcmd_run toolcmd_run_t;
 /* a run of one bash call: NULL when the session runs no tool commands. The run outlives the call while the shell
  * still runs (an auto-backgrounded command); toolcmd_run_end releases it. */
 toolcmd_run_t *toolcmd_run_begin(tool_ctx_t *ctx, struct tool_env *env);
+/* canManageServices: the run serves `o2ctl services` (launch.enabled in an interactive session) */
+bool toolcmd_o2ctl_available(void);
 /* shell text defining the run's command functions (owned; "" without a run) */
 char *toolcmd_run_preamble(toolcmd_run_t *r);
 /* the dispatches so far, in invocation order (owned array; empty when none) */

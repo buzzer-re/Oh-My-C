@@ -444,8 +444,7 @@ static bool builtin_allowed(tool_env_t *env, const char *name) {
         mr_chain_free(&chain);
         return native;
     }
-    if (!strcmp(name, "wait"))
-        return env->jobs && (setting_on("async.enabled", true) || setting_on("launch.enabled", true));
+    if (!strcmp(name, "wait")) return env->jobs != NULL;
     if (!strcmp(name, "task"))
         return env->subagent_depth < (int)settings_int("task.maxRecursionDepth", 1) ||
                settings_int("task.maxRecursionDepth", 1) < 0;

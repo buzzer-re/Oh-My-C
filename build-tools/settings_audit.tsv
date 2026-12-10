@@ -207,16 +207,13 @@ toolInterceptor.rules	partial	src/tools/interceptor.c: omp's validateRaw errors 
 
 # ---------- omc-only keys (read by omc, absent from omp's registry; parity says omp has no such switch) ----------
 startup.quietWarnings	omc-only	/quiet: startup warnings and status lines off, banner stays (omp's startup.quiet also drops the banner)
-async.enabled	omc-only	removed upstream in omp 19.4.10 (bash `async` dropped); stream b removes omc's reader
-bash.autoBackground.*	omc-only	removed upstream in omp 19.4.10 (bash and eval share a 60 s foreground window); stream b removes omc's readers
-bash.reapBackground	omc-only	removed upstream in omp 19.4.10 (interactive sessions always stop unregistered children); stream b removes omc's reader
 encourageEdits	omc-only	removed upstream in omp 19.4.9 (the edit instruction is unconditional); stream b removes omc's reader
 composer.predictionTimeoutMs	inert	added in omp 19.4.10: stream e wires the prediction deadline
 dev.perfSampling	inert	added in omp 19.4.10: no CPU sampler or /perf (out of scope)
 compaction.idleMethodOrder	inert	added in omp 19.4.10: stream d wires unified compaction methods
 compaction.spotlightTargetTokens	inert	added in omp 19.4.10: spotlight compaction needs the omp-hosted Spotlight service
 relocateForeignReasoning	inert	added in omp 19.4.9: stream a wires it
-task.pendingJobs	inert	added in omp 19.4.9: stream d wires it
+task.pendingJobs	partial	added in omp 19.4.9: `block` makes a subagent's shell jobs strict (finite deadlines, stream b); stream d wires the handoff / block finish
 task.maxIdleAgents	inert	added in omp 19.4.10: stream d wires it
 task.agentCacheRetentionOverrides	inert	added in omp 19.4.10: stream d wires it
 task.agentMcp	inert	added in omp 19.4.9: stream d wires it

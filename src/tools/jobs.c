@@ -1,6 +1,6 @@
-/* jobs.c - async background jobs (port of omp's AsyncJobManager subset): `bash` with async:true or a foreground
- * command that outlives the auto-background threshold, subagent task jobs and service watchers. Results are
- * delivered to the agent as a follow-up (or collected by the `wait` tool). */
+/* jobs.c - background jobs (port of omp's AsyncJobManager subset): a foreground bash command that outlives the
+ * foreground window, the shell children a command leaves running (shjobs.c), subagent task jobs and service watchers.
+ * Results are delivered to the agent as a follow-up (or collected by the `wait` tool). */
 #define _GNU_SOURCE
 #include "jobs.h"
 #include "jobid.h"
@@ -10,8 +10,12 @@
 #include "tools.h"
 #include "artifacts.h"
 #include "outsink.h"
+#include "jobout.h"
 
 #include "config/settings.h"
+#include "config/usage.h"
+#include "tui/ansi.h"
+#include "shjobs.h"
 #include "core/fs.h"
 #include "shell.h"
 
@@ -28,6 +32,7 @@
 #define RETENTION_MS (5 * 60 * 1000)
 #define LIVE_OUTPUT_CAP (64 * 1024)
 #define STREAM_CAP (1u << 20)
+#define QUIET_SUCCESS_MS 1000 /* a quiet-eligible job that succeeds this fast is not delivered */
 
 /* ---------- pipe stream taps ---------- */
 
@@ -322,6 +327,8 @@ typedef struct {
     notifier_t *notifier;       /* `notify` matches reported while it runs (NULL: none) */
     char *notify_pattern;
     strvec_t session_env; /* the run's session identity ("K=V"; tool_session_env) */
+    struct shjobs_launch *children; /* how the run's shell children become jobs (owned; NULL: they don't) */
+    json_t *published;              /* the jobs they became (shjobs_publish rows) */
 } bashx_t;
 
 struct job {
@@ -343,6 +350,18 @@ struct job {
     void *ud;
     void (*ud_free)(void *);
     bashx_t *bash;
+    ljournal_t *journal;   /* stream 0: the job's own stdout+stderr (AsyncJob.outputs; a reference) */
+    char *out_file;        /* a regular file the job's output is redirected into (a shell child's `> log`) */
+    bool shell_child;      /* origin "shellChild": a process a bash command left running (shjobs.c) */
+    bool observe;          /* holdsRun false: running, it keeps no run open (print mode, a turn's end) */
+    bool quiet_eligible;   /* a success within QUIET_SUCCESS_MS is not delivered (it stays in proc://) */
+    bool fg_spent;         /* foregroundWindowSpent: the first `wait` on it takes the long window */
+    int64_t deadline_at;   /* epoch ms the job is stopped at, 0 none */
+    int64_t pid;           /* the process a shell child job watches (its tree leaves leftover scans) */
+    int64_t tail_seen;     /* the last stream-0 line an elapsed `wait` showed (TailCursorStore, one reader) */
+    int64_t tail_seen_file; /* the same for the redirected file */
+    char *terminal;        /* a settled shell child's unseen last lines and where to read the rest */
+    char *command;         /* a shell child's command (bash jobs keep theirs in `bash`) */
 };
 
 struct jobs {
@@ -377,6 +396,8 @@ static void bashx_free(bashx_t *b) {
     notifier_free(b->notifier);
     free(b->notify_pattern);
     strvec_free(&b->session_env);
+    shjobs_launch_free(b->children);
+    json_free(b->published);
     free(b->cmd);
     free(b->cwd);
     proc_result_free(&b->res);
@@ -411,6 +432,10 @@ static void job_free(bgjob_t *x) {
     free(x->agent_id);
     free(x->result);
     sb_free(&x->output);
+    lj_unref(x->journal);
+    free(x->out_file);
+    free(x->terminal);
+    free(x->command);
     free(x);
 }
 
@@ -462,6 +487,27 @@ void jobs_free(jobs_t *j) {
 const char *job_id(const bgjob_t *job) { return job->id; }
 volatile sig_atomic_t *job_cancel_flag(bgjob_t *job) { return &job->cancel; }
 
+bool job_killed(bgjob_t *job) {
+    pthread_mutex_lock(&job->owner->mu);
+    bool k = job->killed;
+    pthread_mutex_unlock(&job->owner->mu);
+    return k;
+}
+
+void job_set_terminal(bgjob_t *job, char *text) {
+    pthread_mutex_lock(&job->owner->mu);
+    free(job->terminal);
+    job->terminal = text;
+    pthread_mutex_unlock(&job->owner->mu);
+}
+
+int64_t job_tail_seen(bgjob_t *job) {
+    pthread_mutex_lock(&job->owner->mu);
+    int64_t n = job->tail_seen;
+    pthread_mutex_unlock(&job->owner->mu);
+    return n;
+}
+
 void job_set_output(bgjob_t *job, const char *text) {
     pthread_mutex_lock(&job->owner->mu);
     sb_clear(&job->output);
@@ -480,7 +526,10 @@ static void *job_thread(void *p) {
     x->cancelled = x->cancel != 0;
     x->ended = now_ms();
     x->done = true;
-    if (x->quiet || x->killed) {
+    /* a quick unattended success stays in proc:// without a delivery; a cancelled shell child still reports how it
+     * ended (job-manager.ts) */
+    if (x->quiet_eligible && !failed && !x->cancelled && x->ended - x->started <= QUIET_SUCCESS_MS) x->quiet = true;
+    if (x->quiet || (x->killed && !x->shell_child)) {
         x->delivered = true;
         x->delivered_at = x->ended;
     }
@@ -525,7 +574,7 @@ static char *assign_id(jobs_t *j, const char *hint, const bgjob_t *x) {
     char *base = NULL;
     bool preferred = hint && *hint;
     if (preferred) base = xstrdup(hint);
-    else base = job_slug_for(x->type, x->label, x->bash ? own_command(x->bash->cmd) : NULL);
+    else base = job_slug_for(x->type, x->label, x->bash ? own_command(x->bash->cmd) : x->command);
     char *id = NULL;
     if (!id_taken(j, base) && (preferred || !strvec_contains(&j->used, base))) id = xstrdup(base);
     for (int n = 2; !id; n++) {
@@ -548,6 +597,34 @@ static void spawn(jobs_t *j, bgjob_t *x) {
         x->ended = now_ms();
         x->result = xstrdup("Failed to start background job\n");
     }
+}
+
+char *jobs_start_spec(jobs_t *j, const job_spec_t *s) {
+    prune(j);
+    bgjob_t *x = job_new(j, s->type, s->label);
+    if (s->command) {
+        x->command = xstrdup(s->command);
+        free(x->label);
+        x->label = job_format_label(s->command);
+    }
+    x->intent = job_clean_intent(s->intent);
+    x->fn = s->fn;
+    x->ud = s->ud;
+    x->ud_free = s->ud_free;
+    x->journal = lj_ref(s->journal);
+    if (s->out_file) x->out_file = xstrdup(s->out_file);
+    x->shell_child = s->shell_child;
+    x->observe = s->observe;
+    x->quiet_eligible = s->quiet_eligible;
+    x->deadline_at = s->deadline_at;
+    x->pid = s->pid;
+    if (s->started > 0) x->started = s->started;
+    pthread_mutex_lock(&j->mu);
+    x->id = assign_id(j, NULL, x);
+    char *id = xstrdup(x->id);
+    spawn(j, x);
+    pthread_mutex_unlock(&j->mu);
+    return id;
 }
 
 char *jobs_start(jobs_t *j, const char *type, const char *id_hint, const char *label, const char *agent_id, bool hidden,
@@ -599,12 +676,15 @@ static void bash_out(void *ud, int stream, const char *data, size_t len) {
         memmove(x->output.s, x->output.s + x->output.len - keep, keep);
         sb_truncate(&x->output, keep);
     }
+    bool promoted = !x->attached;
     pthread_mutex_unlock(&x->owner->mu);
+    lj_push(x->journal, data, len);
     bashx_t *b = x->bash;
     pthread_mutex_lock(&b->fwd_mu);
     if (b->fwd) b->fwd(b->fwd_ud, stream, data, len);
     pthread_mutex_unlock(&b->fwd_mu);
-    if (b->notifier && !x->cancel) notifier_feed(b->notifier, data, len);
+    /* `notify` reports once the command is backgrounded; before that its output reaches the call itself */
+    if (b->notifier && promoted && !x->cancel) notifier_feed(b->notifier, data, len);
 }
 
 /* settled job text: omp's completed-result text plus its meta notice (#extractTextResult), captured
@@ -673,8 +753,13 @@ static char *bash_body(bgjob_t *x, void *ud, bool *failed) {
     free(exports);
     free(tcpre);
     o.shell_preamble = pre;
+    int late_fd = -1;
+    char *job_table = NULL;
+    o.late_fd = &late_fd;
+    o.job_table = &job_table;
     int rc = -2;
     int64_t t0 = mono_ms();
+    if (b->children) shjobs_launch_begin(b->children);
     if (b->shell) rc = shell_run_try(b->shell, cmd, b->cwd, &o, &b->res);
     if (rc == -2) {
         b->temp_shell = b->shell != NULL;
@@ -682,6 +767,11 @@ static char *bash_body(bgjob_t *x, void *ud, bool *failed) {
     }
     b->wall_ms = mono_ms() - t0;
     b->rc = rc;
+    /* what the command left running becomes jobs of their own (their late output is theirs) */
+    if (b->children && rc == 0)
+        b->published = shjobs_publish(x->owner, b->children, b->shell && !b->temp_shell ? shell_pid(b->shell) : 0, late_fd, job_table);
+    else shell_drain_fd(late_fd);
+    free(job_table);
     free(pre);
     free(envv);
     /* the result reports the last output: pending matches are dropped (OutputNotifier.stop) */
@@ -693,8 +783,17 @@ static char *bash_body(bgjob_t *x, void *ud, bool *failed) {
     }
     free(rewritten);
     if (b->streams) streams_finish(b->streams);
+    lj_end(x->journal);
     *failed = rc != 0 || b->res.exit_code != 0 || b->res.timed_out || b->res.cancelled;
-    return format_bash_result(x);
+    char *text = format_bash_result(x);
+    if (json_len(b->published)) { /* a promoted run's result names them as a foreground one does */
+        char *n = shjobs_notice(b->published, tools_interactive_lifecycle());
+        char *t = xasprintf("%s\n\n%s", text, n);
+        free(n);
+        free(text);
+        text = t;
+    }
+    return text;
 }
 
 static bgjob_t *bash_job_new(jobs_t *j, const char *cmd, const char *cwd, int64_t timeout_ms, const char *label, const char *intent) {
@@ -776,33 +875,20 @@ json_t *jobs_take_notices(jobs_t *j) {
     return out;
 }
 
-char *jobs_start_bash(jobs_t *j, const char *cmd, const char *cwd, int64_t timeout_ms, const char *label, const char *intent,
-                      struct toolcmd_run *run, const char *notify, const strvec_t *session_env) {
+char *jobs_start_bash_fg(jobs_t *j, const job_fg_spec_t *s) {
     prune(j);
-    bgjob_t *x = bash_job_new(j, cmd, cwd, timeout_ms, label, intent);
-    x->bash->tc_run = run;
-    for (size_t i = 0; session_env && i < session_env->n; i++) strvec_push(&x->bash->session_env, session_env->v[i]);
-    if (notify) { /* a job has a deadline: its allowance refills */
-        x->bash->notify_pattern = xstrdup(notify);
-        x->bash->notifier = notifier_new(notify, true, job_notify_emit, x);
+    bgjob_t *x = bash_job_new(j, s->cmd, s->cwd, s->timeout_ms, NULL, s->intent);
+    x->bash->tc_run = s->run;
+    for (size_t i = 0; s->session_env && i < s->session_env->n; i++) strvec_push(&x->bash->session_env, s->session_env->v[i]);
+    x->bash->shell = s->shell;
+    x->bash->fwd = s->cb;
+    x->bash->fwd_ud = s->cb_ud;
+    x->bash->children = s->children;
+    if (s->notify) { /* a job with a deadline gets its allowance back over time */
+        x->bash->notify_pattern = xstrdup(s->notify);
+        x->bash->notifier = notifier_new(s->notify, s->timeout_ms > 0, job_notify_emit, x);
     }
-    pthread_mutex_lock(&j->mu);
-    x->id = assign_id(j, NULL, x);
-    char *id = xstrdup(x->id);
-    spawn(j, x);
-    pthread_mutex_unlock(&j->mu);
-    return id;
-}
-
-char *jobs_start_bash_fg(jobs_t *j, const char *cmd, const char *cwd, int64_t timeout_ms, const char *intent, struct shell *shell,
-                         proc_output_cb cb, void *cb_ud, struct toolcmd_run *run, const strvec_t *session_env) {
-    prune(j);
-    bgjob_t *x = bash_job_new(j, cmd, cwd, timeout_ms, NULL, intent);
-    x->bash->tc_run = run;
-    for (size_t i = 0; session_env && i < session_env->n; i++) strvec_push(&x->bash->session_env, session_env->v[i]);
-    x->bash->shell = shell;
-    x->bash->fwd = cb;
-    x->bash->fwd_ud = cb_ud;
+    x->journal = lj_new();
     x->attached = true;
     pthread_mutex_lock(&j->mu);
     x->id = xasprintf("fg_%llu", (unsigned long long)++j->next_fg);
@@ -915,9 +1001,10 @@ bool jobs_fg_wait(jobs_t *j, const char *id, int64_t ms, volatile sig_atomic_t *
     }
 }
 
-bool jobs_fg_take(jobs_t *j, const char *id, proc_result_t *out, char **notice) {
+bool jobs_fg_take(jobs_t *j, const char *id, proc_result_t *out, char **notice, json_t **children) {
     memset(out, 0, sizeof *out);
     if (notice) *notice = NULL;
+    if (children) *children = NULL;
     pthread_mutex_lock(&j->mu);
     bgjob_t *x = find_locked(j, id);
     if (!x || !x->done || !x->bash) {
@@ -940,11 +1027,15 @@ bool jobs_fg_take(jobs_t *j, const char *id, proc_result_t *out, char **notice) 
     memset(&x->bash->res, 0, sizeof x->bash->res);
     if (notice && x->bash->temp_shell)
         *notice = xstrdup("[shell busy; state not kept]");
+    if (children) {
+        *children = x->bash->published;
+        x->bash->published = NULL;
+    }
     job_free(x);
     return true;
 }
 
-char *jobs_fg_detach(jobs_t *j, const char *id) {
+char *jobs_fg_detach(jobs_t *j, const char *id, bool window_spent) {
     pthread_mutex_lock(&j->mu);
     bgjob_t *x = find_locked(j, id);
     if (!x || x->done) {
@@ -957,6 +1048,7 @@ char *jobs_fg_detach(jobs_t *j, const char *id) {
     free(x->id);
     x->id = new_id;
     x->attached = false;
+    x->fg_spent = window_spent;
     char *nid = xstrdup(x->id);
     bashx_t *b = x->bash;
     pthread_mutex_unlock(&j->mu);
@@ -1017,6 +1109,64 @@ size_t jobs_running_all(jobs_t *j) {
     return n;
 }
 
+size_t jobs_running_held(jobs_t *j) {
+    if (!j) return 0;
+    pthread_mutex_lock(&j->mu);
+    size_t n = 0;
+    for (size_t i = 0; i < j->v.n; i++) {
+        const bgjob_t *x = j->v.v[i];
+        n += !x->done && !x->attached && !x->observe && !str_eq(x->type, "service");
+    }
+    pthread_mutex_unlock(&j->mu);
+    return n;
+}
+
+bool jobs_watch_running(jobs_t *j) {
+    if (!j) return false;
+    bool credit = false;
+    pthread_mutex_lock(&j->mu);
+    for (size_t i = 0; i < j->v.n; i++) {
+        bgjob_t *x = j->v.v[i];
+        if (x->done || x->attached) continue;
+        x->quiet_eligible = false;
+        if (x->fg_spent) credit = true;
+        x->fg_spent = false;
+    }
+    pthread_mutex_unlock(&j->mu);
+    return credit;
+}
+
+void jobs_terminate_shell_children(jobs_t *j, int64_t max_ms) {
+    if (!j) return;
+    int64_t deadline = mono_ms() + max_ms;
+    pthread_mutex_lock(&j->mu);
+    for (size_t i = 0; i < j->v.n; i++) {
+        bgjob_t *x = j->v.v[i];
+        if (x->shell_child && !x->done) {
+            x->cancel = 1;
+            x->killed = true;
+        }
+    }
+    for (;;) {
+        bool running = false;
+        for (size_t i = 0; i < j->v.n && !running; i++) running = j->v.v[i]->shell_child && !j->v.v[i]->done;
+        if (!running || mono_ms() >= deadline) break;
+        cond_wait_ms(j, MIN(100, MAX(1, deadline - mono_ms())));
+    }
+    pthread_mutex_unlock(&j->mu);
+}
+
+int64_t *jobs_shell_child_pids(jobs_t *j, size_t *n) {
+    *n = 0;
+    if (!j) return NULL;
+    pthread_mutex_lock(&j->mu);
+    int64_t *v = xcalloc(j->v.n + 1, sizeof *v);
+    for (size_t i = 0; i < j->v.n; i++)
+        if (j->v.v[i]->shell_child && !j->v.v[i]->done && j->v.v[i]->pid > 0) v[(*n)++] = j->v.v[i]->pid;
+    pthread_mutex_unlock(&j->mu);
+    return v;
+}
+
 static size_t count_ready(jobs_t *j) {
     size_t n = 0;
     for (size_t i = 0; i < j->v.n; i++) n += j->v.v[i]->done && !j->v.v[i]->delivered && !j->v.v[i]->attached;
@@ -1047,14 +1197,14 @@ json_t *jobs_take_finished(jobs_t *j) {
         json_set_str(o, "jobId", x->id);
         json_set_str(o, "label", x->label);
         /* a bash job is named by its whole command: its label truncates the tail, so parallel jobs could read alike */
-        const char *job_cmd = x->bash ? x->bash->cmd : NULL;
+        const char *job_cmd = x->bash ? x->bash->cmd : x->command;
         const char *cmd_prefix = job_cmd ? settings_str("shellCommandPrefix", "") : NULL;
         size_t cpl = cmd_prefix ? strlen(cmd_prefix) : 0;
         if (cpl && !strncmp(job_cmd, cmd_prefix, cpl) && job_cmd[cpl] == '\n') job_cmd += cpl + 1;
         char *ident = job_cmd ? job_command_identity(job_cmd) : NULL;
         char *hl = job_escape_harness_tags(ident ? ident : x->label);
         if (*hl) json_set_str(o, "headerLabel", hl);
-        json_set_bool(o, "namedByCommand", x->bash != NULL);
+        json_set_bool(o, "namedByCommand", job_cmd != NULL);
         free(hl);
         free(ident);
         json_set_str(o, "type", x->type);
@@ -1062,6 +1212,11 @@ json_t *jobs_take_finished(jobs_t *j) {
         char *res = job_escape_harness_tags(x->result ? x->result : "");
         json_set_str(o, "result", res);
         free(res);
+        if (x->terminal) {
+            char *t = job_escape_harness_tags(x->terminal);
+            json_set_str(o, "terminal", t);
+            free(t);
+        }
         json_set_bool(o, "failed", x->failed);
         json_set_str(o, "status", job_status(x));
         json_set_int(o, "durationMs", x->ended - x->started);
@@ -1130,6 +1285,20 @@ static json_t *job_json(const bgjob_t *x, bool full) {
     if (x->done) json_set_int(o, "endedAt", x->ended);
     if (x->agent_id) json_set_str(o, "agentId", x->agent_id);
     if (x->bash && x->bash->cmd) json_set_str(o, "command", x->bash->cmd);
+    else if (x->command) json_set_str(o, "command", x->command);
+    if (x->deadline_at) json_set_int(o, "deadlineAt", x->deadline_at);
+    if (x->shell_child) {
+        json_set_str(o, "origin", "shellChild");
+        if (x->pid > 0) json_set_int(o, "pid", x->pid);
+    }
+    if (x->journal || x->out_file) {
+        jobout_info_t ji = {0}, fi = {0};
+        lj_info(x->journal, &ji);
+        if (x->out_file) jobout_file_info(x->out_file, &fi);
+        int64_t mod = MAX(ji.bytes ? ji.modified : 0, fi.bytes ? fi.modified : 0);
+        if (mod) json_set_int(o, "outputModified", mod);
+        json_set_bool(o, "hasOutputs", true);
+    }
     if (x->intent) json_set_str(o, "intent", x->intent);
     if (x->caption && settings_bool("async.widgets", true)) { /* written while widgets are off it stays hidden */
         pthread_mutex_lock(&x->caption->mu);
@@ -1139,8 +1308,16 @@ static json_t *job_json(const bgjob_t *x, bool full) {
     if (full) {
         if (x->done) json_set_str(o, "result", x->result ? x->result : "");
         if (!x->done && x->output.len) json_set_str(o, "output", sb_cstr((sb_t *)&x->output));
+        else if (!x->done && x->journal) { /* a shell child's own output so far */
+            strvec_t lines = {0};
+            lj_read(x->journal, 1, 200, true, &lines);
+            char *t = strvec_join(&lines, "\n");
+            if (*t) json_set_str(o, "output", t);
+            free(t);
+            strvec_free(&lines);
+        }
         json_set_bool(o, "delivered", x->delivered);
-        if (x->bash && x->bash->streams) json_set_bool(o, "streams", true);
+        if ((x->bash && x->bash->streams) || x->journal || x->out_file) json_set_bool(o, "streams", true);
     }
     return o;
 }
@@ -1254,6 +1431,113 @@ static char *decode_stream(const char *s, size_t len) {
     return r;
 }
 
+/* jobOutputSources: stream 0 is the job's own stdout+stderr, then the file a shell child's output goes to, then the
+ * pipes between a command's `|` stages */
+#define STREAM_PAGE_LINES 2000
+#define STREAM_PAGE_BYTES (50 * 1024)
+
+static void outputs_row(sb_t *b, const char *id, int n, const char *kind, bool open, int64_t lines, int64_t bytes,
+                        const char *label) {
+    char *sz = out_format_bytes(bytes);
+    sb_appendf(b, "%sproc://%s/streams/%d %s %s %lld lines, %s \xe2\x80\x94 %s", b->len ? "\n" : "", id, n, kind,
+               open ? "open" : "closed", (long long)lines, sz, label);
+    free(sz);
+}
+
+static char *outputs_listing(const bgjob_t *x) {
+    sb_t b = SB_INIT;
+    int n = 0;
+    if (x->journal) {
+        jobout_info_t i;
+        lj_info(x->journal, &i);
+        outputs_row(&b, x->id, n++, "output", i.open, i.lines, i.bytes, "output");
+    }
+    if (x->out_file) {
+        jobout_info_t i;
+        jobout_file_info(x->out_file, &i);
+        outputs_row(&b, x->id, n++, "file", !x->done, i.lines, i.bytes, x->out_file);
+    }
+    streams_t *s = x->bash ? x->bash->streams : NULL;
+    if (s) {
+        pthread_mutex_lock(&s->mu);
+        for (size_t k = 0; k < s->v.n; k++) {
+            pstream_t *ps = &s->v.v[k];
+            char *pr = one_line(ps->producer, 80), *co = one_line(ps->consumer, 80), *label = xasprintf("%s \xe2\x86\x92 %s", pr, co);
+            outputs_row(&b, x->id, n++, "pipe", !x->done, out_count_nl(ps->buf.s ? ps->buf.s : "", ps->buf.len), (int64_t)ps->total, label);
+            free(pr);
+            free(co);
+            free(label);
+        }
+        pthread_mutex_unlock(&s->mu);
+    }
+    if (!b.len) sb_appendf(&b, "%s has no output streams.", x->id);
+    return sb_detach(&b);
+}
+
+/* streamPage: the retained complete lines of a stream, then what is no longer kept or where to continue */
+static char *outputs_page(const bgjob_t *x, int n, char **err) {
+    int file_id = x->journal ? 1 : 0, pipe_base = file_id + (x->out_file ? 1 : 0);
+    const char *file = NULL;
+    ljournal_t *lj = NULL;
+    if (x->journal && n == 0) lj = x->journal;
+    else if (x->out_file && n == file_id) file = x->out_file;
+    if (!lj && !file) {
+        streams_t *s = x->bash ? x->bash->streams : NULL;
+        int idx = pipe_base;
+        size_t k = (size_t)(n - idx);
+        if (!s || n < idx || k >= s->v.n) {
+            *err = xasprintf("Stream not found: proc://%s/streams/%d. List them with proc://%s/streams.", x->id, n, x->id);
+            return NULL;
+        }
+        pthread_mutex_lock(&s->mu);
+        pstream_t *ps = &s->v.v[k];
+        char *txt = decode_stream(ps->buf.s ? ps->buf.s : "", ps->buf.len);
+        if (ps->start > 0) {
+            char *sz = fmt_size(ps->start), *t = xasprintf("[first %s no longer kept]\n%s", sz, txt);
+            free(sz);
+            free(txt);
+            txt = t;
+        }
+        pthread_mutex_unlock(&s->mu);
+        return txt;
+    }
+    jobout_info_t i;
+    strvec_t lines = {0};
+    if (lj) {
+        lj_info(lj, &i);
+        lj_read(lj, 1, STREAM_PAGE_LINES + 1, false, &lines);
+    } else {
+        jobout_file_info(file, &i);
+        jobout_file_read(file, 1, STREAM_PAGE_LINES + 1, false, &lines);
+    }
+    char *uri = xasprintf("proc://%s/streams/%d", x->id, n);
+    sb_t b = SB_INIT, notes = SB_INIT;
+    if (i.binary) sb_appendf(&notes, "Binary output omitted: %s", uri);
+    size_t shown = 0, bytes = 0;
+    for (; !i.binary && shown < lines.n && shown < STREAM_PAGE_LINES; shown++) {
+        size_t l = strlen(lines.v[shown]) + (shown > 0);
+        if (bytes + l > STREAM_PAGE_BYTES && shown) break;
+        bytes += l;
+        sb_appendf(&b, "%s%s", shown ? "\n" : "", lines.v[shown]);
+    }
+    if (shown == 1 && !*lines.v[0]) sb_putc(&b, '\n'); /* a lone empty complete line is data, not an empty stream */
+    if (i.first_kept > 1) {
+        char *t = xasprintf("lines 1\xe2\x80\x93%lld are no longer kept%s%s", (long long)(i.first_kept - 1), notes.len ? "\n" : "", sb_cstr(&notes));
+        sb_clear(&notes);
+        sb_append(&notes, t);
+        free(t);
+    }
+    if (!i.binary && shown < lines.n)
+        sb_appendf(&notes, "%sContinue at %s:%lld- (%lld complete lines).", notes.len ? "\n" : "", uri,
+                   (long long)(i.first_kept + (int64_t)shown), (long long)i.lines);
+    if (!b.len && !notes.len) sb_appendf(&notes, "No complete lines in the requested range (%lld complete lines).", (long long)i.lines);
+    if (notes.len) sb_appendf(&b, "%s%s", b.len ? "\n" : "", sb_cstr(&notes));
+    sb_free(&notes);
+    strvec_free(&lines);
+    free(uri);
+    return sb_detach(&b);
+}
+
 char *jobs_streams(jobs_t *j, const char *id, int n, char **err) {
     *err = NULL;
     pthread_mutex_lock(&j->mu);
@@ -1263,46 +1547,12 @@ char *jobs_streams(jobs_t *j, const char *id, int n, char **err) {
         *err = xasprintf("Background job not found: %s", id);
         return NULL;
     }
-    streams_t *s = x->bash ? x->bash->streams : NULL;
-    if (!x->bash) {
-        pthread_mutex_unlock(&j->mu);
-        *err = xasprintf("proc://%s has no pipe streams: only bash jobs record them.", id);
-        return NULL;
-    }
-    bool running = !x->done;
     char *r = NULL;
-    if (n < 0) {
-        sb_t b = SB_INIT;
-        if (s) {
-            pthread_mutex_lock(&s->mu);
-            for (size_t i = 0; i < s->v.n; i++) {
-                pstream_t *ps = &s->v.v[i];
-                char *pr = one_line(ps->producer, 80), *co = one_line(ps->consumer, 80), *sz = fmt_size(ps->total);
-                sb_appendf(&b, "%sproc://%s/streams/%zu %s %s — %s → %s", b.len ? "\n" : "", id, i, running ? "open" : "closed", sz, pr, co);
-                free(pr);
-                free(co);
-                free(sz);
-            }
-            pthread_mutex_unlock(&s->mu);
-        }
-        if (!b.len) sb_appendf(&b, "%s has not piped anything yet.", id);
-        r = sb_detach(&b);
-    } else if (!s || (size_t)n >= s->v.n) {
-        *err = xasprintf("Stream not found: proc://%s/streams/%d. List them with proc://%s/streams.", id, n, id);
-    } else {
-        pthread_mutex_lock(&s->mu);
-        pstream_t *ps = &s->v.v[n];
-        char *txt = decode_stream(ps->buf.s ? ps->buf.s : "", ps->buf.len);
-        if (ps->start > 0) {
-            char *sz = fmt_size(ps->start);
-            r = xasprintf("[first %s no longer kept]\n%s", sz, txt);
-            free(sz);
-            free(txt);
-        } else {
-            r = txt;
-        }
-        pthread_mutex_unlock(&s->mu);
-    }
+    if (!x->journal && !x->out_file && !(x->bash && x->bash->streams))
+        *err = xasprintf("proc://%s has no streams: only bash jobs record their `|` stages and redirected files. Read proc://%s "
+                         "for its output.",
+                         id, id);
+    else r = n < 0 ? outputs_listing(x) : outputs_page(x, n, err);
     pthread_mutex_unlock(&j->mu);
     return r;
 }
@@ -1320,6 +1570,131 @@ void jobs_set_quiet(jobs_t *j, const char *id) {
     pthread_mutex_unlock(&j->mu);
 }
 
+/* ---------- elapsed `wait` tails (async/wait-output.ts) ---------- */
+
+#define TAIL_LINES_PER_JOB 11
+#define TAIL_COLUMNS 240
+
+static void xml_text(sb_t *b, const char *s, bool attr) {
+    for (; *s; s++) {
+        if (*s == '&') sb_append(b, "&amp;");
+        else if (*s == '<') sb_append(b, "&lt;");
+        else if (*s == '>') sb_append(b, "&gt;");
+        else if (attr && *s == '"') sb_append(b, "&quot;");
+        else sb_putc(b, *s);
+    }
+}
+
+void jobs_elapsed_tail(jobs_t *j, const char *id, size_t *lines_left, size_t *bytes_left, char **block, char **quiet,
+                       char **also, int64_t *last_output) {
+    *block = *quiet = *also = NULL;
+    *last_output = 0;
+    pthread_mutex_lock(&j->mu);
+    bgjob_t *x = find_locked(j, id);
+    if (!x || x->done || (!x->journal && !x->out_file)) {
+        pthread_mutex_unlock(&j->mu);
+        return;
+    }
+    /* the sources with what this reader consumed of each: the job's own output, then a redirected file */
+    jobout_info_t info[2] = {{0}, {0}};
+    bool has[2] = {x->journal != NULL, x->out_file != NULL};
+    int64_t after[2] = {x->tail_seen, x->tail_seen_file};
+    if (has[0]) lj_info(x->journal, &info[0]);
+    if (has[1] && !jobout_file_info(x->out_file, &info[1])) has[1] = false;
+    int primary = -1;
+    bool had = false, partial = false;
+    sb_t others = SB_INIT;
+    for (int k = 0; k < 2; k++) {
+        if (!has[k]) continue;
+        const jobout_info_t *i = &info[k];
+        if (i->bytes > 0 || i->partial) {
+            had = true;
+            if (i->modified) *last_output = MAX(*last_output, i->modified);
+        }
+        partial = partial || (i->partial && !i->binary);
+        bool eligible = !i->binary && i->lines > after[k] && i->first_kept <= i->lines;
+        if (primary < 0 && eligible) primary = k;
+        else if (i->binary) sb_appendf(&others, "%sproc://%s/streams/%d (binary output omitted)", others.len ? ", " : "", x->id, k && has[0] ? 1 : 0);
+        else if (i->lines > after[k])
+            sb_appendf(&others, "%sproc://%s/streams/%d (+%lld lines)", others.len ? ", " : "", x->id, k && has[0] ? 1 : 0,
+                       (long long)(i->lines - after[k]));
+    }
+    if (others.len) *also = xasprintf("also new: %s", sb_cstr(&others));
+    sb_free(&others);
+    char *age = *last_output ? usage_fmt_duration((double)MAX(0, now_ms() - *last_output)) : NULL;
+    if (primary < 0) {
+        bool binary = (has[0] && info[0].binary) || (has[1] && info[1].binary);
+        if (partial) *quiet = xasprintf("partial line pending%s%s%s", age ? "; last output " : "", age ? age : "", age ? " ago" : "");
+        else if (binary) {
+            *quiet = xasprintf("binary output omitted; read proc://%s/streams/%d", x->id, has[0] && info[0].binary ? 0 : has[0] ? 1 : 0);
+            free(*also);
+            *also = NULL;
+        } else if (had)
+            *quiet = xasprintf("no new complete lines%s%s%s", age ? "; last output " : "", age ? age : "", age ? " ago" : "");
+        else *quiet = xstrdup("no output since launch");
+        free(age);
+        pthread_mutex_unlock(&j->mu);
+        return;
+    }
+    free(age);
+    int sid = primary == 1 && has[0] ? 1 : 0;
+    char *uri = xasprintf("proc://%s/streams/%d", x->id, sid);
+    const jobout_info_t *i = &info[primary];
+    int64_t max = MIN((int64_t)TAIL_LINES_PER_JOB, MIN((int64_t)*lines_left, i->lines - after[primary]));
+    if (max <= 0 || *bytes_left == 0) {
+        *quiet = xasprintf("tail budget exhausted; read %s", uri);
+        free(uri);
+        pthread_mutex_unlock(&j->mu);
+        return;
+    }
+    strvec_t page = {0};
+    int64_t from = primary == 0 ? lj_read(x->journal, after[0] + 1, max, true, &page)
+                                : jobout_file_read(x->out_file, after[1] + 1, max, true, &page);
+    if (!page.n) {
+        *quiet = xasprintf("new lines no longer available; read %s", uri);
+        free(uri);
+        strvec_free(&page);
+        pthread_mutex_unlock(&j->mu);
+        return;
+    }
+    /* the newest lines that fit the byte budget */
+    size_t first = page.n;
+    strvec_t shown = {0};
+    while (first > 0) {
+        char *cut = tui_truncate_to_width(page.v[first - 1], TAIL_COLUMNS, "\xe2\x80\xa6");
+        sb_t e = SB_INIT;
+        xml_text(&e, cut, false);
+        free(cut);
+        size_t bytes = e.len + (shown.n > 0);
+        if (bytes > *bytes_left) {
+            sb_free(&e);
+            break;
+        }
+        *bytes_left -= bytes;
+        strvec_push_own(&shown, sb_detach(&e));
+        first--;
+    }
+    if (!shown.n) {
+        *quiet = xasprintf("tail budget exhausted; read %s", uri);
+    } else {
+        *lines_left -= shown.n;
+        sb_t b = SB_INIT;
+        sb_append(&b, "<tail src=\"");
+        xml_text(&b, uri, true);
+        sb_appendf(&b, "\" offset=%lld>\n", (long long)(from + (int64_t)first));
+        for (size_t k = shown.n; k > 0; k--) sb_appendf(&b, "%s\n", shown.v[k - 1]);
+        sb_append(&b, "</tail>");
+        *block = sb_detach(&b);
+        int64_t end = from + (int64_t)page.n - 1;
+        if (primary == 0) x->tail_seen = MAX(x->tail_seen, end);
+        else x->tail_seen_file = MAX(x->tail_seen_file, end);
+    }
+    strvec_free(&shown);
+    strvec_free(&page);
+    free(uri);
+    pthread_mutex_unlock(&j->mu);
+}
+
 /* ---------- services ownership ---------- */
 
 void jobs_own_service(jobs_t *j, const char *name) {
@@ -1333,6 +1708,16 @@ bool jobs_owns_service(jobs_t *j, const char *name) {
     bool r = strvec_contains(&j->services, name);
     pthread_mutex_unlock(&j->mu);
     return r;
+}
+
+char *jobs_owned_service_list(jobs_t *j) {
+    sb_t b = SB_INIT;
+    if (j) {
+        pthread_mutex_lock(&j->mu);
+        for (size_t i = 0; i < j->services.n; i++) sb_appendf(&b, "%s`proc://%s`", b.len ? ", " : "", j->services.v[i]);
+        pthread_mutex_unlock(&j->mu);
+    }
+    return b.len ? sb_detach(&b) : (sb_free(&b), xstrdup(""));
 }
 
 void jobs_service_stopping(jobs_t *j, const char *name) {

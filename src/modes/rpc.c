@@ -1578,7 +1578,7 @@ static void stretch_close(rpc_t *r) {
 static bool session_idle(rpc_t *r) {
     app_t *a = r->a;
     bool queued = json_len(a->agent->steering) || json_len(a->agent->follow_up);
-    return !agent_is_running(a->agent) && !queued && !jobs_running(a->env->jobs) && !jobs_undelivered(a->env->jobs);
+    return !agent_is_running(a->agent) && !queued && !jobs_running_held(a->env->jobs) && !jobs_undelivered(a->env->jobs);
 }
 static bool session_settled(rpc_t *r);
 

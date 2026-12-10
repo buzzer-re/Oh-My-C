@@ -467,8 +467,6 @@ static char *load_template_file(const char *path, int *rc) {
 }
 
 /* exitWithoutTerminal */
-/* bash.reapBackground, read when a session shell is torn down (shell_set_reap_query) */
-static bool reap_background_on(void) { return settings_bool("bash.reapBackground", true); }
 
 static int exit_without_terminal(void) {
     cli_err_line("Error: interactive mode requires a terminal, but stdin is not a TTY.");
@@ -653,10 +651,10 @@ static int launch_run(launch_args_t *A, bool force_acp) {
     /* main.ts (omp 5bc2903877): print, RPC and ACP hosts serve a caller that outlives the session, so the services a
      * run starts persist past this process's exit */
     if (!interactive) settings_set_runtime("launch.persist", json_bool(true));
-    /* every non-interactive run (print, JSON, RPC, ACP) leaves `cmd &` servers running past its exit, as `nohup cmd &`
-     * is: no leftover reminder, no session-end reaping (omp db0979e973, 4570465aa4) */
-    if (!interactive) settings_set_runtime("bash.reapBackground", json_bool(false));
-    shell_set_reap_query(reap_background_on);
+    /* main.ts backgroundLifecycle: an interactive session stops its unregistered shell children (`&`, `nohup`,
+     * `disown`) at session end; every other run (print, JSON, RPC, ACP) leaves them running past its exit, with no
+     * leftover reminder (omp c1bd7059c0) */
+    tools_set_interactive_lifecycle(interactive);
     if (A->motion) settings_set_runtime("tui.motion", json_str(A->motion));
     if (A->has_warn_cost) settings_set_runtime("session.warnCost", json_num(A->warn_cost));
     if (A->has_max_cost) settings_set_runtime("session.maxCost", json_num(A->max_cost));
@@ -689,9 +687,9 @@ static int launch_run(launch_args_t *A, bool force_acp) {
     if (A->hide_thinking) settings_set_runtime("hideThinkingBlock", json_bool(true));
     if (A->advisor) settings_set_runtime("advisor.enabled", json_bool(true));
     if (A->wait_async) settings_set_runtime("async.printWake", json_bool(true)); /* only print mode reads it */
-    /* without print wake a promoted job's follow-up never arrives: long calls stay in the foreground (omp b03254abac) */
-    if (!interactive && !protocol && !settings_bool("async.printWake", true))
-        settings_set_runtime("bash.autoBackground.enabled", json_bool(false));
+    /* sdk.ts timedPromotion: without print wake a promoted job's follow-up never arrives, so long calls stay in the
+     * foreground (omp b03254abac, c1bd7059c0) */
+    if (!interactive && !protocol && !settings_bool("async.printWake", true)) tools_set_timed_promotion(false);
     if (A->external_thinking) settings_set_runtime("externalThinking", json_bool(true)); /* ephemeral */
     if (A->no_lsp) settings_set_runtime("lsp.enabled", json_bool(false));
     /* omp 8b9b1ad22f: runtime overrides, never persisted */

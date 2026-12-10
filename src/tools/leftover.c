@@ -42,6 +42,14 @@ void ptab_spare(int64_t pid) {
     pthread_mutex_unlock(&g_spare_mu);
 }
 
+bool ptab_is_spared(int64_t pid) {
+    pthread_mutex_lock(&g_spare_mu);
+    bool r = false;
+    for (size_t i = 0; i < g_spare.n && !r; i++) r = g_spare.v[i] == pid;
+    pthread_mutex_unlock(&g_spare_mu);
+    return r;
+}
+
 static bool in_list(const int64_t *v, size_t n, int64_t x);
 
 /* a process a busy shell's running command started counts as that command's from this long before the command began:
@@ -124,7 +132,7 @@ static bool linux_has_env(int64_t pid, const char *entry, bool prefix, char **va
     return hit;
 }
 
-static int ptab_list_ex(const char *env_entry, bool prefix, ptab_t *out) {
+static int ptab_list_ex(const char *env_entry, bool prefix, int64_t since, ptab_t *out) {
     memset(out, 0, sizeof *out);
     DIR *d = opendir("/proc");
     if (!d) return -1;
@@ -165,6 +173,7 @@ static int ptab_list_ex(const char *env_entry, bool prefix, ptab_t *out) {
         free(st);
         if (state == 'Z' || state == 'X' || field != 22) continue;
         ptab_proc_t p = {.pid = pid, .ppid = ppid, .pgid = pgrp, .sid = sess, .started = (int64_t)(start * 1000 / (unsigned long long)hz)};
+        if (since && p.started < since) continue;
         size_t cl;
         char *cmd = read_proc_file(pid, "cmdline", 64u << 10, &cl);
         if (cmd && cl) {
@@ -195,6 +204,30 @@ char *ptab_output_file(int64_t pid) {
         if (buf[0] == '/' && stat(link, &st) == 0 && S_ISREG(st.st_mode)) return xstrdup(buf);
     }
     return NULL;
+}
+
+bool ptab_alive(int64_t pid, int64_t started) {
+    size_t n;
+    char *st = read_proc_file(pid, "stat", 4096, &n);
+    if (!st) return false;
+    char *rp = strrchr(st, ')');
+    char state = 0;
+    unsigned long long start = 0;
+    int field = 3;
+    char *save = NULL;
+    for (char *tok = rp && rp[1] == ' ' ? strtok_r(rp + 2, " ", &save) : NULL; tok; tok = strtok_r(NULL, " ", &save), field++) {
+        if (field == 3) state = tok[0];
+        else if (field == 22) {
+            start = strtoull(tok, NULL, 10);
+            break;
+        }
+    }
+    free(st);
+    long hz = sysconf(_SC_CLK_TCK);
+    if (hz <= 0) hz = 100;
+    int64_t ms = (int64_t)(start * 1000 / (unsigned long long)hz);
+    /* a recycled pid starts later; the clock ticks are coarser than the scan's ms */
+    return field == 22 && state != 'Z' && state != 'X' && (!started || llabs(ms - started) <= 1000 / hz + 1);
 }
 
 #elif defined(__APPLE__)
@@ -247,7 +280,7 @@ static void mac_args(int64_t pid, const char *env_entry, bool prefix, char **com
     free(buf);
 }
 
-static int ptab_list_ex(const char *env_entry, bool prefix, ptab_t *out) {
+static int ptab_list_ex(const char *env_entry, bool prefix, int64_t since, ptab_t *out) {
     memset(out, 0, sizeof *out);
     int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0};
     size_t len = 0;
@@ -268,6 +301,7 @@ static int ptab_list_ex(const char *env_entry, bool prefix, ptab_t *out) {
                          .pgid = e->kp_eproc.e_pgid,
                          .sid = getsid(e->kp_proc.p_pid) > 0 ? getsid(e->kp_proc.p_pid) : 0,
                          .started = (int64_t)e->kp_proc.p_starttime.tv_sec * 1000 + e->kp_proc.p_starttime.tv_usec / 1000};
+        if (since && p.started < since) continue;
         p.ignores_hangup = (e->kp_proc.p_sigignore & sigmask(SIGHUP)) != 0;
         char *cmd = NULL;
         bool tagged = false;
@@ -286,15 +320,31 @@ char *ptab_output_file(int64_t pid) {
     return NULL;
 }
 
+bool ptab_alive(int64_t pid, int64_t started) {
+    struct kinfo_proc kp;
+    size_t len = sizeof kp;
+    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, (int)pid};
+    if (sysctl(mib, 4, &kp, &len, NULL, 0) != 0 || len == 0) return false;
+    int64_t ms = (int64_t)kp.kp_proc.p_starttime.tv_sec * 1000 + kp.kp_proc.p_starttime.tv_usec / 1000;
+    return kp.kp_proc.p_stat != SZOMB && (!started || llabs(ms - started) <= 1);
+}
+
 #else /* no readable process environment (Windows): scans find nothing */
 
 int64_t ptab_now_ms(void) { return now_ms(); }
 
-static int ptab_list_ex(const char *env_entry, bool prefix, ptab_t *out) {
+static int ptab_list_ex(const char *env_entry, bool prefix, int64_t since, ptab_t *out) {
     UNUSED(env_entry);
     UNUSED(prefix);
+    UNUSED(since);
     memset(out, 0, sizeof *out);
     return -1;
+}
+
+bool ptab_alive(int64_t pid, int64_t started) {
+    UNUSED(pid);
+    UNUSED(started);
+    return false;
 }
 
 char *ptab_output_file(int64_t pid) {
@@ -304,9 +354,11 @@ char *ptab_output_file(int64_t pid) {
 
 #endif
 
-int ptab_list(const char *env_entry, ptab_t *out) { return ptab_list_ex(env_entry, false, out); }
+int ptab_list(const char *env_entry, ptab_t *out) { return ptab_list_ex(env_entry, false, 0, out); }
 
-int ptab_list_prefix(const char *env_prefix, ptab_t *out) { return ptab_list_ex(env_prefix, true, out); }
+int ptab_list_prefix(const char *env_prefix, ptab_t *out) { return ptab_list_ex(env_prefix, true, 0, out); }
+
+int ptab_list_since(const char *env_entry, int64_t since, ptab_t *out) { return ptab_list_ex(env_entry, false, since, out); }
 
 static ptab_proc_t *ptab_find(const ptab_t *t, int64_t pid) {
     size_t lo = 0, hi = t->n;
@@ -534,9 +586,8 @@ int leftover_list(const char *session_id, const int64_t *held, size_t nheld, con
 
 size_t leftover_kill(const leftovers_t *l) {
     VEC(int64_t) pids = {0};
-    for (size_t i = 0; i < l->n; i++)
-        if (!l->v[i].nohup) vec_push(&pids, l->v[i].pid);
-    size_t n = pids.n ? ptab_kill_family(pids.v, pids.n, true) : 0;
+    for (size_t i = 0; i < l->n; i++) vec_push(&pids, l->v[i].pid);
+    size_t n = pids.n ? ptab_kill_family(pids.v, pids.n, false) : 0;
     vec_free(&pids);
     return n;
 }

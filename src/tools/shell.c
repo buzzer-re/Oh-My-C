@@ -57,14 +57,11 @@ leftover_shell_t *shell_live_list(size_t *n) {
     return v;
 }
 
-static bool (*g_reap_query)(void);
-
-void shell_set_reap_query(bool (*reap)(void)) { g_reap_query = reap; }
-
-/* the teardown of a shell's group: every member but `nohup` jobs, or (reaping off) only what the running command
- * started; false when the process table cannot be read */
+/* the teardown of a shell's group: every member but `nohup` jobs and adopted services in an interactive session (its
+ * leftover reaping already stopped the `nohup` ones it owns), only what the running command started under an external
+ * host, whose shell children outlive the session; false when the process table cannot be read */
 static bool kill_shell_group(int64_t pid, int64_t busy_since) {
-    if (g_reap_query && !g_reap_query()) return ptab_kill_group_started_since(pid, busy_since);
+    if (!tools_interactive_lifecycle()) return ptab_kill_group_started_since(pid, busy_since);
     return ptab_kill_group_sparing_nohup(pid);
 }
 
@@ -126,6 +123,21 @@ static void drain_add(int fd) {
     pthread_mutex_unlock(&g_drain_mu);
 }
 #endif
+
+void shell_drain_fd(int fd) {
+    if (fd < 0) return;
+#ifdef _WIN32
+    close(fd);
+#else
+    drain_add(fd);
+#endif
+}
+
+static bool g_interactive_lifecycle, g_no_timed_promotion;
+void tools_set_interactive_lifecycle(bool interactive) { g_interactive_lifecycle = interactive; }
+bool tools_interactive_lifecycle(void) { return g_interactive_lifecycle; }
+void tools_set_timed_promotion(bool on) { g_no_timed_promotion = !on; }
+bool tools_timed_promotion(void) { return !g_no_timed_promotion; }
 
 static void stop(shell_t *s) {
     if (!s->started) return;
@@ -457,10 +469,15 @@ static int run_locked(shell_t *s, const char *cmd, const char *cwd, const proc_o
     const char *pre = o && o->shell_preamble ? o->shell_preamble : "";
     /* each command starts with `set -e` off; the status line also says whether it left a `cd` or `set -e` behind
      * (`__OMC_DONE_<rc>_<c?><e?>`), which the next command resets (omp cc3a18faa4) */
-    char *script = xasprintf("\\set +e\n%s\\cd -- %s 2>/dev/null\n__omc_d0=$PWD\n{ %s\\. %s; __omc_rc=$?; %s} </dev/null >%s 2>&1; "
+    /* the shell's job table as the command left it: the text its `&` jobs were written as (shjobs.c names them so) */
+    char *jobsf = s->is_bash && o && o->job_table ? xasprintf("%s/jobs", s->dir) : NULL, *qjobs = jobsf ? sh_quote(jobsf) : NULL;
+    char *jobs_line = qjobs ? xasprintf("\\builtin jobs -l >%s 2>/dev/null; ", qjobs) : xstrdup("");
+    free(qjobs);
+    char *script = xasprintf("\\set +e\n%s\\cd -- %s 2>/dev/null\n__omc_d0=$PWD\n{ %s\\. %s; __omc_rc=$?; %s} </dev/null >%s 2>&1; %s"
                              "__omc_x=; \\[ \"$PWD\" = \"$__omc_d0\" ] || __omc_x=c; case $- in *e*) __omc_x=${__omc_x}e;; esac; "
                              "\\command printf '__OMC_DONE_%%d_%%s\\n' \"$__omc_rc\" \"$__omc_x\"; \\unset __omc_rc __omc_d0 __omc_x\n",
-                             snap ? snap : "", qcwd, pre, qscript, exit_trap, qfifo);
+                             snap ? snap : "", qcwd, pre, qscript, exit_trap, qfifo, jobs_line);
+    free(jobs_line);
     free(snap);
     bool snap_seen = !s->is_bash;
     free(qcwd);
@@ -470,6 +487,7 @@ static int run_locked(shell_t *s, const char *cmd, const char *cwd, const proc_o
     if (write_all(s->child.in_fd, script, strlen(script)) != 0) {
         __atomic_store_n(&s->busy_since, 0, __ATOMIC_RELEASE);
         free(script);
+        free(jobsf);
         close(ofd);
         unlink(fifo);
         free(fifo);
@@ -562,15 +580,24 @@ static int run_locked(shell_t *s, const char *cmd, const char *cwd, const proc_o
         stop(s);
         if (!res->timed_out && !res->cancelled && res->exit_code == 0) res->exit_code = -1;
     }
-    /* a job still holding the pipe keeps running; whatever it writes from here on is nobody's output */
+    /* a job still holding the pipe keeps running; whatever it writes from here on is its own output (the caller takes
+     * the pipe) or nobody's */
+    if (o && o->late_fd) *o->late_fd = -1;
 #ifdef _WIN32
     close(ofd); /* a file: nothing blocks a job writing on, and the name goes below */
 #else
-    if (done && !ofd_eof) drain_add(ofd);
+    if (done && !ofd_eof && o && o->late_fd) *o->late_fd = ofd;
+    else if (done && !ofd_eof) drain_add(ofd);
     else close(ofd);
 #endif
     unlink(fifo);
     free(fifo);
+    if (o && o->job_table) {
+        size_t jl = 0;
+        *o->job_table = jobsf && done ? fs_read(jobsf, &jl) : NULL;
+    }
+    if (jobsf) unlink(jobsf);
+    free(jobsf);
     if (out.len > cap) {
         memmove(out.s, out.s + out.len - cap, cap);
         sb_truncate(&out, cap);
@@ -581,6 +608,73 @@ static int run_locked(shell_t *s, const char *cmd, const char *cwd, const proc_o
     __atomic_store_n(&s->busy_since, 0, __ATOMIC_RELEASE);
     pthread_mutex_unlock(&s->mu);
     return 0;
+}
+
+/* bash keeps the status of a background child it reaped (its job table, then the remembered background pids): `wait
+ * <pid>` hands it over at once. A pid the shell does not know makes `wait` say so on stderr (where a job notice of a
+ * killed job can land too). */
+static int child_status_locked(shell_t *s, int64_t pid) {
+#ifdef _WIN32
+    UNUSED(s);
+    UNUSED(pid);
+    return -2;
+#else
+    if (pthread_mutex_trylock(&s->mu) != 0) return -1;
+    if (!s->started || !s->is_bash || !s->dir) {
+        pthread_mutex_unlock(&s->mu);
+        return -2;
+    }
+    char *errf = xasprintf("%s/w", s->dir), *q = sh_quote(errf);
+    char *line = xasprintf("\\builtin wait %lld 2>%s; __omc_s=$?; __omc_e=$(<%s); "
+                           "case $__omc_e in *'not a child'*) __omc_s=x;; esac; "
+                           "\\command printf '__OMC_WAIT_%%s\\n' \"$__omc_s\"; \\unset __omc_s __omc_e\n",
+                           (long long)pid, q, q);
+    free(q);
+    int status = -2;
+    if (write_all(s->child.in_fd, line, strlen(line)) == 0) {
+        sb_t ctl = SB_INIT;
+        int64_t deadline = mono_ms() + 5000;
+        bool got = false;
+        while (!got && mono_ms() < deadline) {
+            struct pollfd pf = {s->child.out_fd, POLLIN, 0};
+            if (poll(&pf, 1, 100) <= 0) continue;
+            char buf[512];
+            ssize_t c = read(s->child.out_fd, buf, sizeof buf);
+            if (c <= 0) {
+                if (c < 0 && (errno == EAGAIN || errno == EINTR)) continue;
+                break;
+            }
+            sb_appendn(&ctl, buf, (size_t)c);
+            char *hit = memmem(ctl.s, ctl.len, "__OMC_WAIT_", 11);
+            char *end = hit ? memchr(hit, '\n', ctl.len - (size_t)(hit - ctl.s)) : NULL;
+            if (end) {
+                got = true;
+                if (isdigit((unsigned char)hit[11])) status = (int)strtol(hit + 11, NULL, 10);
+            }
+        }
+        sb_free(&ctl);
+        if (!got) stop(s); /* a shell stuck in that `wait` serves nobody: a fresh one starts next time */
+    }
+    unlink(errf);
+    free(errf);
+    free(line);
+    pthread_mutex_unlock(&s->mu);
+    return status;
+#endif
+}
+
+int shell_child_status(int64_t shell_pid, int64_t pid) {
+    if (shell_pid <= 0 || pid <= 0) return -2;
+    int r = -2;
+    /* the registry lock keeps the shell from being freed under the query */
+    pthread_mutex_lock(&g_reg_mu);
+    for (size_t i = 0; i < g_reg.n; i++)
+        if (__atomic_load_n(&g_reg.v[i]->pid, __ATOMIC_ACQUIRE) == shell_pid) {
+            r = child_status_locked(g_reg.v[i], pid);
+            break;
+        }
+    pthread_mutex_unlock(&g_reg_mu);
+    return r;
 }
 
 /* ---------- fork of a busy session shell ---------- */

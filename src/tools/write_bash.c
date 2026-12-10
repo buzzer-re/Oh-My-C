@@ -14,6 +14,7 @@
 #include "core/fs.h"
 #include "core/proc.h"
 #include "shell.h"
+#include "shjobs.h"
 #include "artifacts.h"
 #include "outsink.h"
 #include "approval.h"
@@ -1244,32 +1245,38 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
      * those arguments */
     bool ps = str_eq(self->name, "powershell");
     bool launch = settings_bool("launch.enabled", true);
-    bool async_on = settings_bool("async.enabled", true);
     const char *name = blank_null(json_get_str(args, "name"));
-    /* `notify` reports output while the command runs: a service does that as it is, anything else starts in the
-     * background as `async` does */
+    /* `notify` reports matching output lines once the command is backgrounded, or while a named service runs; it does
+     * not background a call (omp c1bd7059c0) */
     const char *notify = blank_null(json_get_str(args, "notify"));
-    bool async_req = json_get_bool(args, "async", false) || (notify && !name);
-    if (ps) name = notify = NULL, async_req = false;
+    if (ps) name = notify = NULL;
     strvec_t notices = {0};
+    /* validateShellJobTimeout: unnamed work in a strict scope needs a deadline */
+    bool strict = !ps && shjobs_strict_scope(env->subagent_depth);
+    if (!name && json_is_num(json_get(args, "timeout"))) {
+        char *refusal = shjobs_timeout_refusal(strict, json_get_num(args, "timeout", 0), settings_int("tools.maxTimeout", 0));
+        if (refusal) {
+            tool_result_error(out, "%s", refusal);
+            free(refusal);
+            return 0;
+        }
+    }
     if (name) {
         if (!launch) {
             tool_result_error(out, "Service launch is disabled in this session.");
             return 0;
         }
-        /* without a readiness condition nothing marks this as a service but `name`, while async/timeout ask for a
-         * finite command: refuse rather than guess (normalizeReady: a condition needs log or port) */
+        /* without a readiness condition nothing marks this as a service but `name`, while a timeout asks for a finite
+         * command: refuse rather than guess (normalizeReady: a condition needs log or port) */
         const json_t *rj = json_get(args, "ready");
         bool ready_cond = json_is_obj(rj) && (blank_null(json_get_str(rj, "log")) || json_get_num(rj, "port", 0) != 0);
-        bool raw_async = json_get_bool(args, "async", false);
-        if (!ready_cond && (raw_async || json_get(args, "timeout"))) {
-            tool_result_error(out, "`name` starts a long-lived service, which takes no async or timeout. Omit `name` for a finite "
-                                   "command (async jobs included), or drop async/timeout to start a service.");
+        if (!ready_cond && json_get(args, "timeout")) {
+            tool_result_error(out, "`name` starts a long-lived service, which takes no command timeout. Omit `name` for a finite "
+                                   "command, or drop timeout to start a service.");
             strvec_free(&notices);
             return 0;
         }
         if (json_get(args, "timeout")) strvec_push(&notices, "[timeout ignored: use ready.timeout]");
-        if (raw_async) strvec_push(&notices, "[async ignored: services start async]");
         /* host and timeout configure a readiness condition without naming one */
         if (!ready_cond && json_is_obj(rj) && (blank_null(json_get_str(rj, "host")) || json_is_num(json_get(rj, "timeout"))))
             strvec_push(&notices, "[ready ignored: needs log or port]");
@@ -1277,11 +1284,6 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
         const json_t *rj = json_get(args, "ready");
         if (json_is_obj(rj) && (blank_null(json_get_str(rj, "log")) || json_get_num(rj, "port", 0) != 0))
             strvec_push(&notices, "[ready ignored: needs name]");
-        if (async_req && !async_on) {
-            tool_result_error(out, "Async bash execution is disabled. Enable async.enabled to use async mode.");
-            strvec_free(&notices);
-            return 0;
-        }
     }
     if (notify && !env->jobs) {
         tool_result_error(out, "notify is unavailable in this session.");
@@ -1299,7 +1301,6 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
             return 0;
         }
     }
-
     /* models trained on Codex call the apply_patch tool as a shell command; omc ships no such program, so a patch given
      * that way goes to the tool (through its own approval) */
     if (!ps && !name && ctx && ctx->agent && str_eq(env->edit_mode, "apply_patch")) {
@@ -1352,6 +1353,8 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
     strvec_t senv = {0}; /* BashTool #sessionEnv */
     if (!ps) tool_session_env(env, ctx ? ctx->tool_call_id : NULL, &senv);
     toolcmd_run_t *tc_run = NULL;
+    shjobs_launch_t *launch_jobs = NULL; /* the run's shell children become jobs (ShellJobLaunch) */
+    json_t *published = NULL;
     bool auto_bg_run = false;
     json_t *tc_records = NULL;
     /* bash takes no `cwd` (omp 558861fbe5): commands start in the session directory, a leading `cd <dir> && …` runs
@@ -1436,15 +1439,9 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
         strvec_push_own(&notices, sb_detach(&cb));
     }
     bool pty = json_get_bool(args, "pty", false);
-    if (async_req && env->jobs) {
-        toolcmd_run_t *jrun = (tc_names.n || launch) && !pty ? toolcmd_run_begin(ctx, env) : NULL;
-        if (jrun) toolcmd_run_detach(jrun);
-        char *jid = jobs_start_bash(env->jobs, full, cwd, timeout_ms, NULL, ctx ? ctx->intent : NULL, jrun, notify, &senv);
-        /* tells the model which output reaches it before the command ends */
-        if (notify) strvec_push_own(&notices, xasprintf("[/%s/ matches arrive as follow-ups]", notify));
-        background_result(out, jid, NULL, &notices, tsec, NULL);
-        free(jid);
-        goto done;
+    if (!ps && env->jobs) {
+        launch_jobs = shjobs_launch_new(cwd, ctx ? ctx->intent : NULL, req_tsec, timeout_ms, notify, strict);
+        strvec_push(&senv, shjobs_launch_env(launch_jobs));
     }
 
     /* `cmd > out://`: replies reach the user only from a foreground run */
@@ -1528,10 +1525,10 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
         pthread_mutex_unlock(&env->mu);
     }
     int64_t cap = MIN(100, settings_int("async.maxJobs", 100));
-    bool auto_bg = !ps && !pty && env->jobs && async_on && settings_bool("bash.autoBackground.enabled", true) &&
-                   (int64_t)jobs_running(env->jobs) < cap;
+    /* at the running-job cap the command runs in the direct foreground instead of failing every call */
+    bool auto_bg = !ps && !pty && env->jobs && (int64_t)jobs_running(env->jobs) < cap;
     /* the run also serves `o2ctl` while services can launch (omp db0979e973) */
-    if ((tc_names.n || launch) && !pty && !ps) tc_run = toolcmd_run_begin(ctx, env);
+    if ((tc_names.n || toolcmd_o2ctl_available()) && !pty && !ps) tc_run = toolcmd_run_begin(ctx, env);
     if (tc_run) {
         bs.tc_run = tc_run;
         toolcmd_run_on_change(tc_run, bash_on_tool_command, &bs);
@@ -1540,14 +1537,26 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
     int64_t t0 = mono_ms();
     proc_result_t r;
     if (auto_bg) {
-        int64_t thr = settings_int("bash.autoBackground.thresholdMs", 60000);
-        int64_t wait_ms = thr <= 0 ? 0 : timeout_ms ? MAX(0, MIN(thr, timeout_ms - 1000)) : thr;
+        /* bash and eval share one foreground window (FOREGROUND_WINDOW_MS), bounded by the deadline less a second; with
+         * timed promotion off (print mode without print wake) only steering or an approval backgrounds it */
+        int64_t wait_ms = !tools_timed_promotion() ? -1 : timeout_ms ? MAX(0, MIN(FOREGROUND_WINDOW_MS, timeout_ms - 1000)) : FOREGROUND_WINDOW_MS;
         toolcmd_run_ref(tc_run); /* the job ends the run with its shell; this call still reads its records */
-        char *fid = jobs_start_bash_fg(env->jobs, full, cwd, timeout_ms, ctx ? ctx->intent : NULL, persistent ? env->shell : NULL,
-                                       bash_on_output, &bs, tc_run, &senv);
+        job_fg_spec_t fs = {.cmd = full,
+                            .cwd = cwd,
+                            .intent = ctx ? ctx->intent : NULL,
+                            .timeout_ms = timeout_ms,
+                            .shell = persistent ? env->shell : NULL,
+                            .cb = bash_on_output,
+                            .cb_ud = &bs,
+                            .run = tc_run,
+                            .session_env = &senv,
+                            .notify = notify,
+                            .children = launch_jobs};
+        launch_jobs = NULL; /* the job's now */
+        char *fid = jobs_start_bash_fg(env->jobs, &fs);
         bool fin = false, steered = false;
         char *aborted_text = NULL; /* raceJobSettlement "aborted": the job's latest text when the caller cancelled */
-        int64_t deadline = mono_ms() + wait_ms;
+        int64_t deadline = wait_ms < 0 ? INT64_MAX : mono_ms() + wait_ms;
         const volatile int *verdict = toolcmd_run_verdict_waits(tc_run);
         for (;;) {
             /* a tool command waiting on the user's verdict holds the wait, steering included; a fresh threshold window
@@ -1560,7 +1569,7 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
                 break;
             }
             if (ctx && ctx->cancel && *ctx->cancel && !aborted_text) aborted_text = out_sink_preview(bs.sink);
-            fin = jobs_fg_wait(env->jobs, fid, MIN(100, MAX(0, deadline - mono_ms())), ctx ? ctx->cancel : NULL);
+            fin = jobs_fg_wait(env->jobs, fid, deadline == INT64_MAX ? 100 : MIN(100, MAX(0, deadline - mono_ms())), ctx ? ctx->cancel : NULL);
             if (fin) break;
             if (ctx && ctx->cancel && *ctx->cancel) continue; /* the wait propagated the cancel; let it finish */
             if (mono_ms() >= deadline) break;
@@ -1570,7 +1579,7 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
              * the live output without the executor's `[cancelled]` notice; the job is cancelled */
             char *notice = NULL;
             proc_result_t dropped;
-            if (jobs_fg_take(env->jobs, fid, &dropped, &notice)) proc_result_free(&dropped);
+            if (jobs_fg_take(env->jobs, fid, &dropped, &notice, NULL)) proc_result_free(&dropped);
             free(notice);
             tool_result_textf(out, "%s", *aborted_text ? aborted_text : "[aborted]");
             out->is_error = true;
@@ -1581,10 +1590,11 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
             goto done;
         }
         if (!fin) {
-            char *jid = jobs_fg_detach(env->jobs, fid);
+            char *jid = jobs_fg_detach(env->jobs, fid, !steered);
             if (jid) {
                 toolcmd_run_detach(tc_run);
                 char *pv = out_sink_preview(bs.sink);
+                if (notify) strvec_push_own(&notices, xasprintf("[/%s/ matches arrive as follow-ups]", notify));
                 background_result(out, jid, pv, &notices, tsec, steered ? "incoming message" : NULL);
                 free(pv);
                 free(jid);
@@ -1596,7 +1606,7 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
             jobs_fg_wait(env->jobs, fid, 60000, NULL); /* finished right at the threshold */
         }
         char *notice = NULL;
-        if (!jobs_fg_take(env->jobs, fid, &r, &notice)) {
+        if (!jobs_fg_take(env->jobs, fid, &r, &notice, &published)) {
             tool_result_error(out, "Failed to run command");
             free(fid);
             out_sink_free(bs.sink);
@@ -1608,6 +1618,8 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
         free(fid);
     } else {
         const char **envv = tool_bash_env_with(&senv);
+        int late_fd = -1;
+        char *job_table = NULL;
         proc_opts_t o = {.cwd = cwd,
                          .env_extra = envv,
                          .timeout_ms = timeout_ms,
@@ -1619,7 +1631,9 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
                          .paused = toolcmd_run_verdict_waits(tc_run),
                          .on_output = bash_on_output,
                          .ud = &bs,
-                         .powershell = ps};
+                         .powershell = ps,
+                         .late_fd = &late_fd,
+                         .job_table = &job_table};
         char *tcpre = tc_run ? toolcmd_run_preamble(tc_run) : NULL;
         char *exports = tool_env_exports(&senv);
         char *pre = xasprintf("%s%s", exports, tcpre ? tcpre : "");
@@ -1628,6 +1642,7 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
         o.shell_preamble = pre;
         int rc;
         bool forked = false;
+        if (launch_jobs) shjobs_launch_begin(launch_jobs);
         if (!pty && persistent) {
             rc = shell_run_try(env->shell, full, cwd, &o, &r);
             /* another call of the batch holds the session shell: this one runs in a copy of it */
@@ -1636,11 +1651,17 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
             rc = shell_exec_once(full, &o, &r);
         }
         if (rc != 0 && !r.spawn_errno) r.spawn_errno = errno ? errno : EIO;
+        /* what the command left running becomes jobs of their own */
+        if (launch_jobs && rc == 0)
+            published = shjobs_publish(env->jobs, launch_jobs, !pty && persistent && !forked ? shell_pid(env->shell) : 0, late_fd, job_table);
+        else shell_drain_fd(late_fd);
+        free(job_table);
         free(pre);
         free(envv);
         bash_reset_notice(&r, env->cwd, &notices);
         if (forked) strvec_push(&notices, "[shell busy; state not kept]");
     }
+    if (json_len(published)) strvec_push_own(&notices, shjobs_notice(published, tools_interactive_lifecycle()));
     int64_t dur = mono_ms() - t0;
     if (tc_run) {
         toolcmd_run_on_change(tc_run, NULL, NULL); /* bs goes away with this call */
@@ -1648,6 +1669,10 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
     }
     json_t *imgs = tc_run ? toolcmd_run_images(tc_run) : NULL;
     bash_finish(env, out, &r, &bs, tsec, req_tsec, timeout_ms, cwd, dur, &notices, imgs);
+    if (json_len(published) && out->details) {
+        json_set(out->details, "backgroundJobs", published);
+        published = NULL;
+    }
     if (json_len(imgs)) { /* the commands' images follow the output text (bash.ts: [text, ...result.images]) */
         json_t *im;
         if (!out->content) out->content = json_arr();
@@ -1665,6 +1690,8 @@ done:
         tc_records = NULL;
     }
     json_free(tc_records);
+    json_free(published);
+    shjobs_launch_free(launch_jobs);
     if (tc_run) {
         toolcmd_run_on_change(tc_run, NULL, NULL);
         /* the auto-background job owns the run (its shell may still call); a direct run is over */
@@ -1720,23 +1747,22 @@ static bool pty_available(const tool_env_t *env) {
     return env && (env->ui.form || env->ui.select) && !(np && !strcmp(np, "1"));
 }
 
-char *bash_tool_description(bool has_eval, bool pty_ok) {
+char *bash_tool_description(bool has_eval, bool pty_ok, bool strict) {
     json_t *ctx = json_obj();
     json_set_bool(ctx, "hasEval", has_eval);
-    json_set_bool(ctx, "asyncEnabled", settings_bool("async.enabled", true));
     int64_t max_to = settings_int("tools.maxTimeout", 0);
     json_set_int(ctx, "defaultTimeoutSec", max_to > 0 && max_to < 300 ? max_to : 300);
-    json_set_bool(ctx, "autoBackgroundEnabled", settings_bool("bash.autoBackground.enabled", true));
-    int64_t thr = settings_int("bash.autoBackground.thresholdMs", 60000);
-    char *secs = thr % 1000 ? xasprintf("%g", (double)thr / 1000.0) : xasprintf("%lld", (long long)(thr / 1000));
-    json_set_str(ctx, "autoBackgroundSeconds", secs);
-    free(secs);
+    json_set_bool(ctx, "strictJobScope", strict);
+    json_set_bool(ctx, "timedPromotion", tools_timed_promotion());
+    json_set_int(ctx, "autoBackgroundSeconds", FOREGROUND_WINDOW_MS / 1000);
     /* the bash.patterns guidance shows when an allow rule can spare a prompt (omp b1e010c4fa, e72cb9df38, 8fb21c5b3e);
      * omc approves no `&&` chain clause by clause (bash.allowCompoundCommands is not implemented), so the compound
      * exception is never offered */
     json_set_bool(ctx, "approvalPatternsActive", approval_can_allow_avoid_prompt("bash", TIER_EXEC) && approval_bash_has_allow_rule());
     json_set_bool(ctx, "allowCompoundCommands", false);
     json_set_bool(ctx, "hasLaunch", settings_bool("launch.enabled", true));
+    /* canManageServices: only an interactive host adopts or manages processes through `o2ctl services` */
+    json_set_bool(ctx, "canManageServices", toolcmd_o2ctl_available());
     json_set_bool(ctx, "hasPty", pty_ok || settings_bool("launch.enabled", true));
     /* omp lists its embedded shell's in-process builtins (shellBuiltins); omc runs the system's real bash, which has
      * none, so the line is dropped rather than advertising them */
@@ -1768,13 +1794,20 @@ char *bash_tool_description(bool has_eval, bool pty_ok) {
         free(r);
         r = v;
     }
+#ifdef _WIN32
+    /* no process table to find a command's background children in (shjobs.h): they get no job ids here */
+    {
+        char *v = str_replace(r, " Each surviving shell job gets a `proc://` ID; `nohup`/`disown` do not hide it.", "");
+        free(r);
+        r = v;
+    }
+#endif
     return r;
 }
 
-/* bashSchema*: pty only with an interactive UI or launch (a service keeps it), `notify` with async or launch, the
- * service fields with launch */
+/* bashSchema*: pty only with an interactive UI or launch (a service keeps it), the service fields with launch */
 json_t *bash_tool_schema(bool pty_ok) {
-    bool async_on = settings_bool("async.enabled", true), launch = settings_bool("launch.enabled", true);
+    bool launch = settings_bool("launch.enabled", true);
     int64_t max_to = settings_int("tools.maxTimeout", 0);
     sb_t b = SB_INIT;
     sb_append(&b, "{\"type\":\"object\",\"properties\":{\"command\":{\"type\":\"string\"},"
@@ -1784,12 +1817,11 @@ json_t *bash_tool_schema(bool pty_ok) {
                    (long long)(max_to > 3600 ? 3600 : max_to));
     sb_append(&b, "\"}");
     if (launch || pty_ok) sb_append(&b, ",\"pty\":{\"type\":\"boolean\"}");
-    if (async_on) sb_append(&b, ",\"async\":{\"type\":\"boolean\"}");
-    if (async_on || launch) sb_append(&b, ",\"notify\":{\"type\":\"string\"}");
+    sb_append(&b, ",\"notify\":{\"type\":\"string\"}");
     if (launch)
         sb_append(&b, ",\"name\":{\"type\":\"string\",\"pattern\":\"^(?:\\\\s*|[A-Za-z0-9][A-Za-z0-9._-]{0,47})$\","
-                      "\"description\":\"starts a long-lived supervised service under this name; omit for finite commands, async "
-                      "jobs included. 1-48 of [A-Za-z0-9._-]\"},"
+                      "\"description\":\"starts a long-lived supervised service under this name; omit for finite commands. "
+                      "1-48 of [A-Za-z0-9._-]\"},"
                       "\"ready\":{\"type\":\"object\",\"properties\":{"
                       "\"log\":{\"type\":\"string\",\"description\":\"regex an output line matches once the service is ready\"},"
                       "\"port\":{\"type\":\"number\",\"description\":\"TCP port the service accepts connections on once ready\"},"
@@ -1831,7 +1863,7 @@ agent_tool_t *tool_powershell_new(tool_env_t *env) {
 }
 
 agent_tool_t *tool_bash_new(tool_env_t *env) {
-    char *desc = bash_tool_description(python_available(), pty_available(env));
+    char *desc = bash_tool_description(python_available(), pty_available(env), shjobs_strict_scope(env->subagent_depth));
 #ifdef _WIN32
     /* both shells on Windows: bash first, PowerShell for what only it does */
     if (!proc_shell_is_powershell()) {
@@ -1850,21 +1882,25 @@ agent_tool_t *tool_bash_new(tool_env_t *env) {
 /* ---------- wait (background jobs, services, peer replies) ---------- */
 
 char *jobs_render_results(const json_t *jobs) {
-    json_t *c = json_obj();
-    json_set(c, "jobs", json_clone(jobs));
+    json_t *c = json_obj(), *rows = json_clone(jobs), *x;
+    /* a settled shell job's unseen last lines follow its result (async-job-delivery.ts unseenTerminalOutput) */
+    json_arr_foreach(rows, i, x) {
+        const char *t = json_get_str(x, "terminal");
+        if (!t) continue;
+        json_set(x, "result", json_str_own(xasprintf("%s\n%s", json_get_str(x, "result") ? json_get_str(x, "result") : "", t)));
+    }
+    json_set(c, "jobs", rows);
     json_set_bool(c, "multiple", json_len(jobs) > 1);
     char *s = prompt_render("coding-agent/prompts/tools/async-result.md", c);
     json_free(c);
     return s;
 }
 
-/* Windows a blocking wait gives its first wake before it returns with nothing new. The first idle wait hands the agent its
- * turn back early while work warms up; a back-to-back idle wait means it has nothing else to do, so it takes the top
- * window, and keeps taking it while the waits stay back-to-back. The top-level interactive session skips the floor on
- * job waits: an early return there can only end its turn. A job or service wait's top window stays inside the shortest
- * (5-minute) prompt-cache lifetime; a reply wait's stretches to the session's known cache lifetime (agentWaitTopMs). */
-static const int64_t WAIT_LADDER_MS[] = {5000, 240000};
-#define WAIT_LADDER_RUNGS 2
+/* The windows a blocking wait returns after with nothing new. The first idle wait hands the agent its turn back early
+ * (WAIT_SHORT_MS) while work warms up; a back-to-back idle wait means it has nothing else to do, so it takes the long
+ * window, and keeps taking it while the waits stay back-to-back. The top-level interactive session's job waits and a job
+ * that spent its foreground window start long. The long window stretches to the session's known cache lifetime. */
+#define WAIT_SHORT_MS 5000
 #define WAIT_TOP_MS 240000
 #define WAIT_AGENT_CACHE_MARGIN_MS 60000    /* how long before its cache entry expires a reply wait's top window returns */
 #define WAIT_AGENT_TOP_MAX_MS (30 * 60000) /* longest top window of a reply wait, whatever the cache lifetime */
@@ -1888,8 +1924,11 @@ static void describe_delivery(sb_t *b, const json_t *job, const strvec_t *settle
 }
 
 /* buildJobResult("wait"): the settled jobs, each led by what it was for, then what still runs. `settled_at_entry`: the
- * ids already settled when the call started; `started_at`: its epoch ms. */
-static char *job_result_text(jobs_t *jobs, const json_t *done, const strvec_t *settled_at_entry, int64_t started_at) {
+ * ids already settled when the call started; `started_at`: its epoch ms. `tails`: an elapsed wait, whose running bash
+ * jobs show their new complete output lines (*has_new when one did). */
+static char *job_result_text(jobs_t *jobs, const json_t *done, const strvec_t *settled_at_entry, int64_t started_at, bool tails,
+                             bool *has_new) {
+    if (has_new) *has_new = false;
     sb_t b = SB_INIT;
     const json_t *x;
     if (json_len(done)) sb_appendf(&b, "## Completed (%zu)\n\n", json_len(done));
@@ -1909,6 +1948,7 @@ static char *job_result_text(jobs_t *jobs, const json_t *done, const strvec_t *s
             if (json_get_bool(x, "failed", false)) sb_appendf(&b, "Error: %s\n", res);
             else sb_appendf(&b, "```\n%s\n```\n", res);
         }
+        if (json_get_str(x, "terminal")) sb_appendf(&b, "%s\n", json_get_str(x, "terminal"));
         sb_putc(&b, '\n');
     }
     json_t *snap = jobs ? jobs_snapshot(jobs) : json_arr();
@@ -1916,11 +1956,43 @@ static char *job_result_text(jobs_t *jobs, const json_t *done, const strvec_t *s
     json_arr_foreach(snap, i, x) if (str_eq(json_get_str(x, "status"), "running") && !json_get_bool(x, "quiet", false)) running++;
     if (running) {
         sb_appendf(&b, "## Still Running (%zu)\n\n", running);
+        /* TAIL_LIMITS: an elapsed wait's new output lines, per job and in all */
+        size_t lines_left = 110, bytes_left = 32 * 1024;
+        int64_t now = now_ms();
         json_arr_foreach(snap, i, x) {
             if (!str_eq(json_get_str(x, "status"), "running") || json_get_bool(x, "quiet", false)) continue;
-            const char *intent = json_get_str(x, "intent");
-            sb_appendf(&b, "- `%s` [%s] \xE2\x80\x94 %s%s%s\n", json_get_str(x, "id"), json_get_str(x, "type"), intent ? intent : "",
+            const char *intent = json_get_str(x, "intent"), *id = json_get_str(x, "id");
+            sb_appendf(&b, "- `%s` [%s] \xE2\x80\x94 %s%s%s", id, json_get_str(x, "type"), intent ? intent : "",
                        intent ? " \xE2\x80\x94 " : "", json_get_str(x, "label") ? json_get_str(x, "label") : "");
+            char *block = NULL, *quiet = NULL, *also = NULL;
+            if (str_eq(json_get_str(x, "type"), "bash")) {
+                /* a terminal result beats an elapsed snapshot: no uncommitted tails beside it */
+                int64_t last = 0;
+                if (tails && !json_len(done)) jobs_elapsed_tail(jobs, id, &lines_left, &bytes_left, &block, &quiet, &also, &last);
+                int64_t mod = last ? last : json_get_int(x, "outputModified", 0), at = json_get_int(x, "deadlineAt", 0);
+                char *up = usage_fmt_duration((double)json_get_int(x, "durationMs", 0));
+                char *dl = at ? usage_fmt_duration((double)MAX(0, at - now)) : NULL;
+                sb_appendf(&b, " \xE2\x80\x94 up %s; %s%s", up, dl ? "deadline in " : "no deadline", dl ? dl : "");
+                free(up);
+                free(dl);
+                if (!quiet) {
+                    if (mod) {
+                        char *ago = usage_fmt_duration((double)MAX(0, now - mod));
+                        sb_appendf(&b, "; last output %s ago", ago);
+                        free(ago);
+                    } else if (!block) {
+                        sb_append(&b, json_get_bool(x, "hasOutputs", false) ? "; last output time unavailable" : "; no output since launch");
+                    }
+                }
+                if (block && has_new) *has_new = true;
+            }
+            sb_putc(&b, '\n');
+            if (block) sb_appendf(&b, "%s\n", block);
+            if (quiet) sb_appendf(&b, "%s\n", quiet);
+            if (also) sb_appendf(&b, "%s\n", also);
+            free(block);
+            free(quiet);
+            free(also);
         }
     }
     json_free(snap);
@@ -1995,22 +2067,27 @@ static json_t *wait_job_rows(jobs_t *jobs, const json_t *done) {
     return rows;
 }
 
-/* elapsedReport: the window an elapsed wait spent, then what to do once nothing else is left (a bare still-running
- * snapshot reads as an empty result, and agents then start `sleep` jobs to block for longer). Every result and message
- * starts the next turn of the top-level interactive session (endTurn), so it is told to end its turn; any other caller,
- * to wait again right away with no other tool call, which takes the top rung. */
-static char *elapsed_report(const char *what, int64_t span_ms, int64_t top_ms, bool end_turn) {
-    char *span = usage_fmt_duration((double)span_ms);
-    char *r;
-    if (end_turn) {
-        r = xasprintf("%s within %s. Nothing else left? End your turn: results and messages start your next one.", what, span);
-    } else {
-        char *top = usage_fmt_duration((double)top_ms);
-        r = xasprintf("%s within %s. Nothing else left? Call `wait` again right away: it then blocks up to %s.", what, span, top);
-        free(top);
-    }
-    free(span);
-    return r;
+/* elapsedReport (wait-elapsed.md): the window an elapsed wait spent, then what to do once nothing else is left (a bare
+ * still-running snapshot reads as an empty result, and agents then start `sleep` jobs to block for longer). A short
+ * first window asks for independent work first; the top-level interactive session (endTurn), whose every result and
+ * message starts its next turn, is told to end its turn unless only observe-only jobs run under an external host
+ * (watchedOnly); any other caller, to wait again, which blocks up to the top window. */
+typedef enum { SPAN_SHORT, SPAN_LONG, SPAN_FIXED } span_kind_t;
+
+static char *elapsed_report(const char *what, int64_t span_ms, int64_t top_ms, span_kind_t kind, bool end_turn, bool watched_only) {
+    json_t *c = json_obj();
+    json_set_str(c, "what", what);
+    json_set(c, "duration", json_str_own(usage_fmt_duration((double)span_ms)));
+    json_set_str(c, "blocking", "");
+    json_set_bool(c, "short", kind == SPAN_SHORT);
+    json_set_bool(c, "endTurn", end_turn);
+    json_set_bool(c, "watchedOnly", watched_only);
+    json_set(c, "top", json_str_own(usage_fmt_duration((double)top_ms)));
+    char *r = prompt_render("coding-agent/prompts/tools/wait-elapsed.md", c);
+    json_free(c);
+    char *t = str_trim(r);
+    free(r);
+    return t;
 }
 
 /* waitTopMs (omp c0c8f04560): a blocking wait's top window: the cache lifetime of the caller's latest request less a
@@ -2021,19 +2098,22 @@ static int64_t agent_wait_top_ms(tool_env_t *env) {
     return MIN(MAX(ttl - WAIT_AGENT_CACHE_MARGIN_MS, (int64_t)WAIT_TOP_MS), (int64_t)WAIT_AGENT_TOP_MAX_MS);
 }
 
-/* #elapsed: a window ran out with nothing new. Extend the idle streak and, once the streak holds a second wait, append
- * the reminder (one idle wait is patience; a second back-to-back is a loop). */
-static void wait_elapsed(tool_env_t *env, tool_result_t *out, int64_t window_ms, bool streak, int64_t streak_ms) {
+/* #elapsed: a window ran out with nothing new. Extend the idle streak and append the independent-work reminder to a
+ * long wait that followed another one and showed nothing new; a subagent keeps waiting while its assignment is blocked
+ * (wait-idle-fork.md). */
+static void wait_elapsed(tool_env_t *env, tool_result_t *out, int64_t window_ms, span_kind_t kind, bool streak, int64_t streak_ms) {
     int64_t waited = streak_ms + window_ms;
     env->wait_idle = true;
     env->wait_idle_ended = mono_ms();
     env->wait_idle_waited_ms = waited;
-    if (!streak) return;
+    if (kind != SPAN_LONG || !streak || !out->useless) return;
     char *span = usage_fmt_duration((double)waited);
     json_t *c = json_obj();
     json_set_str(c, "waited", span);
     json_set_bool(c, "endTurn", out_tui_transcript(env)); /* the next step matches the elapsed report (omp 0d059c330b) */
-    char *notice = prompt_render("coding-agent/prompts/tools/wait-idle.md", c);
+    char *notice = prompt_render(env->subagent_depth > 0 ? "coding-agent/prompts/tools/wait-idle-fork.md"
+                                                         : "coding-agent/prompts/tools/wait-idle.md",
+                                 c);
     tool_result_text(out, notice);
     free(notice);
     json_free(c);
@@ -2115,7 +2195,7 @@ static int wait_run(agent_tool_t *self, tool_ctx_t *ctx, tool_env_t *env, tool_r
     /* an accepted completion whose delivery has not reached the transcript yet is exactly what this wait is for */
     if (jobs && jobs_undelivered(jobs)) {
         json_t *done = jobs_take_finished(jobs);
-        char *txt = job_result_text(jobs, done, settled_at_entry, call_started);
+        char *txt = job_result_text(jobs, done, settled_at_entry, call_started, false, NULL);
         tool_result_text(out, txt);
         free(txt);
         json_set(out->details, "jobs", wait_job_rows(jobs, done));
@@ -2140,13 +2220,17 @@ static int wait_run(agent_tool_t *self, tool_ctx_t *ctx, tool_env_t *env, tool_r
     int64_t streak_ms = streak ? idle_waited : 0;
     bool reply_wait = !running && !service_running;
     /* #idleSpan: a job or service wait follows wait.idleTimeout (one fixed window, or none: only news ends it); a reply
-     * wait always takes the ladder. On the ladder, the top window serves a back-to-back wait and the interactive
-     * session's job waits, stretched to the prompt-cache lifetime for job and reply waits alike (omp c0c8f04560) */
+     * wait always takes the ladder. On the ladder a first wait gets the short window and returns early while work warms
+     * up; the long one serves a back-to-back wait, the interactive session's job waits and a job that spent its
+     * foreground window, stretched to the prompt-cache lifetime (omp c0c8f04560, c1bd7059c0). Watched jobs' quick
+     * successes are delivered after all. */
+    bool credit = running && jobs_watch_running(jobs);
     int64_t idle_to = reply_wait ? -1 : wait_idle_timeout();
     bool no_window = idle_to == 0;
-    bool top = streak || (out_tui_transcript(env) && running > 0);
+    bool top = streak || (out_tui_transcript(env) && running > 0) || credit;
+    span_kind_t kind = idle_to > 0 ? SPAN_FIXED : top ? SPAN_LONG : SPAN_SHORT;
     int64_t top_ms = idle_to > 0 ? idle_to : agent_wait_top_ms(env);
-    int64_t span_ms = idle_to > 0 ? idle_to : top ? top_ms : WAIT_LADDER_MS[0];
+    int64_t span_ms = idle_to > 0 ? idle_to : top ? top_ms : WAIT_SHORT_MS;
     /* a wait only these subagents' results can end blocks the caller on them; a bash job or service is another way out */
     strvec_t watched = {0};
     if (running && !service_running) {
@@ -2237,9 +2321,14 @@ static int wait_run(agent_tool_t *self, tool_ctx_t *ctx, tool_env_t *env, tool_r
         tool_result_error(out, "Operation aborted");
     } else if (running || (jobs && jobs_undelivered(jobs))) {
         json_t *done = jobs_take_finished(jobs);
-        char *txt = job_result_text(jobs, done, settled_at_entry, call_started);
-        if (wake == WAKE_TIMEOUT) { /* the timeout line joins the report's text block */
-            char *rep = elapsed_report("No job finished", span_ms, top_ms, out_tui_transcript(env));
+        bool has_new = false;
+        char *txt = job_result_text(jobs, done, settled_at_entry, call_started, wake == WAKE_TIMEOUT, &has_new);
+        /* a wait where everything is still running carries no new information once a later wait exists, unless it
+         * showed new output lines */
+        out->useless = !json_len(done) && wake != WAKE_SERVICE && !has_new;
+        if (wake == WAKE_TIMEOUT && (out->useless || has_new)) { /* the timeout line joins the report's text block */
+            bool watched_only = !tools_interactive_lifecycle() && running && !jobs_running_held(jobs);
+            char *rep = elapsed_report("No job finished", span_ms, top_ms, kind, out_tui_transcript(env), watched_only);
             char *joined = xasprintf("%s\n\n%s", *txt ? txt : "No background jobs.", rep);
             free(rep);
             free(txt);
@@ -2248,18 +2337,22 @@ static int wait_run(agent_tool_t *self, tool_ctx_t *ctx, tool_env_t *env, tool_r
         tool_result_text(out, *txt ? txt : "No background jobs.");
         free(txt);
         json_set(out->details, "jobs", wait_job_rows(jobs, done));
-        /* a wait where everything is still running carries no new information once a later wait exists */
-        out->useless = !json_len(done) && wake != WAKE_SERVICE;
-        if (wake == WAKE_TIMEOUT) wait_elapsed(env, out, span_ms, streak, streak_ms);
+        if (has_new) json_set_bool(out->details, "hasNewOutput", true);
+        if (wake == WAKE_TIMEOUT) wait_elapsed(env, out, span_ms, kind, streak, streak_ms);
         json_free(done);
     } else if (wake == WAKE_TIMEOUT) {
-        char *rep = elapsed_report(reply_wait ? "No reply" : "No service finished", span_ms, top_ms, out_tui_transcript(env));
+        char *rep = elapsed_report(reply_wait ? "No reply" : "No service finished", span_ms, top_ms, kind, out_tui_transcript(env),
+                                   !reply_wait && !tools_interactive_lifecycle());
         if (reply_wait) tool_result_text(out, rep);
-        else tool_result_textf(out, "%s Read proc:// for status.", rep);
+        else {
+            char *names = jobs_owned_service_list(jobs);
+            tool_result_textf(out, "%s Read %s for status and logs.", rep, *names ? names : "proc://");
+            free(names);
+        }
         free(rep);
         out->useless = true; /* a wait that ran out with nothing to report is an idle poll */
         json_set(out->details, "jobs", json_arr());
-        wait_elapsed(env, out, span_ms, streak, streak_ms);
+        wait_elapsed(env, out, span_ms, kind, streak, streak_ms);
     } else {
         if (wake == WAKE_UNANSWERABLE) {
             char *why = no_reply_text(&no_reply);
@@ -2279,6 +2372,7 @@ agent_tool_t *tool_wait_new(tool_env_t *env) {
     int64_t idle_to = wait_idle_timeout();
     json_set_bool(dctx, "endTurn", out_tui_transcript(env)); /* the top-level interactive session ends its turn instead */
     json_set_bool(dctx, "subagent", env->subagent_depth > 0);
+    json_set_bool(dctx, "externalHost", !tools_interactive_lifecycle());
     /* one wording per wait.idleTimeout mode (omp 71a3ccb70f), rendered when the tool is built */
     json_set_bool(dctx, "ladder", idle_to < 0);
     json_set_bool(dctx, "untilNews", idle_to == 0);
