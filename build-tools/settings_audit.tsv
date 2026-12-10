@@ -210,7 +210,6 @@ startup.quietWarnings	omc-only	/quiet: startup warnings and status lines off, ba
 async.enabled	omc-only	removed upstream in omp 19.4.10 (bash `async` dropped); stream b removes omc's reader
 bash.autoBackground.*	omc-only	removed upstream in omp 19.4.10 (bash and eval share a 60 s foreground window); stream b removes omc's readers
 bash.reapBackground	omc-only	removed upstream in omp 19.4.10 (interactive sessions always stop unregistered children); stream b removes omc's reader
-encourageEdits	omc-only	removed upstream in omp 19.4.9 (the edit instruction is unconditional); stream b removes omc's reader
 composer.predictionTimeoutMs	inert	added in omp 19.4.10: stream e wires the prediction deadline
 dev.perfSampling	inert	added in omp 19.4.10: no CPU sampler or /perf (out of scope)
 compaction.idleMethodOrder	inert	added in omp 19.4.10: stream d wires unified compaction methods

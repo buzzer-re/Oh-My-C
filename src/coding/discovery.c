@@ -1305,8 +1305,6 @@ json_t *build_system_prompt(const sysprompt_opts_t *o) {
     json_arr_foreach(dis, di, dv) if (str_eq(json_sv(dv), "scout")) scout = false;
     json_set_bool(data, "scoutAvailable", scout);
     json_set_bool(data, "renderMermaid", false);
-    /* encourageEdits (default on): a critical rule makes file edits go through `edit` */
-    json_set_bool(data, "encourageEdits", settings_bool("encourageEdits", true));
     json_set_bool(data, "subagent", o->subagent);
     /* personality: "none" (and every subagent: sdk.ts passes "none" for agentKind "sub") skips the file lookup */
     const char *pers = o->subagent ? "none" : settings_str("personality", "default");
