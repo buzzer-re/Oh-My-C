@@ -1189,6 +1189,10 @@ rm -f "$T/agent/config.yml"
 if python3 -c 'import pty' 2>/dev/null; then
     check "approval dialog"  "approval ok kinds=permission"  python3 -I "$ROOT/tests/e2e/approval_tui.py" "$B" "bash:echo dialog-ok" '\x11' "Tool said: dialog-ok" --approval-mode always-ask
     check "approval deny key" "approval ok"  python3 -I "$ROOT/tests/e2e/approval_tui.py" "$B" "bash:echo nope" '\x1b' "Tool call denied by user: bash" --approval-mode always-ask
+    # a draft open: select up/down reach the choices and Enter takes the navigated one; an arrow before the draft does
+    # not count, so Enter denies and steers (omp 43af7cede4, 1025282423)
+    check "approval draft nav" "approval ok"  python3 -I "$ROOT/tests/e2e/approval_tui.py" "$B" "bash:echo draft-ok" 'x\x1b[B\x1b[A\r' "Tool said: draft-ok" --approval-mode always-ask
+    check "approval draft latch" "approval ok"  python3 -I "$ROOT/tests/e2e/approval_tui.py" "$B" "bash:echo nope" '\x1b[Ax\r' "Tool call denied by user: bash" --approval-mode always-ask
     # WP-22: badge / hint / HUD, Agent Hub (Alt+A, /hub, ←←), kill/revive, transcript viewer chat, session focus
     check "agent hub tui" $'hud ok\nhub ok\nactivity ok\nfilter ok\nagents ok\nkill ok\nrevive ok\ntree ok\nclose ok\nslash hub ok\nviewer ok\nchat ok\nviewer close ok\nhub close ok\nleft left ok\nfocus ok\nunfocus ok\nspawn again ok\nhub again ok\nfocus running ok\nreturned ok'  python3 -I "$ROOT/tests/e2e/agenthub_tui.py" "$B"
     # WP-22b: "Waiting for background job …" row, Esc stops waiting, /agents hub (strips, enable/disable -> config.yml)
