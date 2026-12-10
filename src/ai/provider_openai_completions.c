@@ -1118,6 +1118,10 @@ static void apply_reasoning_cc(json_t *p, const ai_model_t *m, const oai_policy_
                 return;
             }
             if (keep) json_set_str(t, "keep", keep);
+            /* Z.ai keeps earlier assistant reasoning in context (GLM 4.7+, omp 43b1ab8bc3) */
+            if (str_eq(oai_cstr(m, pol->over, "thinkingFormat", NULL), "zai") &&
+                oai_cbool(m, pol->over, "zaiPreservedThinking", false))
+                json_set_bool(t, "clear_thinking", false);
             json_set(p, "thinking", t);
             if (oai_cbool(m, pol->over, "supportsReasoningEffort", true) && wire) json_set_str(p, "reasoning_effort", wire);
         } else if (str_eq(mode, "qwen-enable-thinking-false")) {

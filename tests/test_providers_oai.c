@@ -324,6 +324,17 @@ static void test_completions_dialects(void) {
     p = oaic_build_request(&zai.m, &ctx, &o);
     CHECK_STR(json_get_str(json_get_obj(p, "thinking"), "type"), "enabled");
     CHECK(json_get(p, "reasoning_effort") == NULL);
+    CHECK(json_get(json_get_obj(p, "thinking"), "clear_thinking") == NULL);
+    json_free(p);
+    json_free(zai.raw);
+    /* omp 43b1ab8bc3: zaiPreservedThinking keeps GLM 4.7+ reasoning in context on Z.ai hosts */
+    model_init(&zai, "{\"id\":\"glm-5\",\"api\":\"openai-completions\",\"provider\":\"zai\",\"reasoning\":true,"
+                     "\"compat\":{\"thinkingFormat\":\"zai\",\"reasoningDisableMode\":\"zai-thinking-disabled\",\"supportsReasoningEffort\":false,"
+                     "\"zaiPreservedThinking\":true}}");
+    o.reasoning = EFFORT_HIGH;
+    p = oaic_build_request(&zai.m, &ctx, &o);
+    CHECK(json_is_bool(json_get(json_get_obj(p, "thinking"), "clear_thinking")) &&
+          !json_get_bool(json_get_obj(p, "thinking"), "clear_thinking", true));
     json_free(p);
     o.reasoning = EFFORT_OFF; /* not requested -> implicit disable */
     p = oaic_build_request(&zai.m, &ctx, &o);

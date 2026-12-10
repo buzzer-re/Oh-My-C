@@ -582,6 +582,22 @@ static void test_thinking_capability(void) {
           !json_get_bool(lc, "supportsReasoningEffort", true) && !json_get_bool(lc, "zaiReasoningEffortDialect", true));
     json_free(l);
     json_free(c);
+    /* omp 43b1ab8bc3: GLM 4.7+ on a Z.ai / Zhipu host resolves zaiPreservedThinking, older GLM and other hosts do not */
+    {
+        static const char *const rows[][3] = {{"glm-5", "https://api.z.ai/api/paas/v4", "1"},
+                                              {"glm-4.7", "https://open.bigmodel.cn/api/paas/v4", "1"},
+                                              {"glm-4.6", "https://api.z.ai/api/paas/v4", "0"},
+                                              {"glm-5", "http://127.0.0.1:7/v1", "0"}};
+        for (size_t i = 0; i < ARRAY_LEN(rows); i++) {
+            char *rj = xasprintf("{\"id\":\"%s\",\"provider\":\"custom-glm\",\"api\":\"openai-completions\",\"reasoning\":true,"
+                                 "\"baseUrl\":\"%s\"}", rows[i][0], rows[i][1]);
+            json_t *r = json_parse_str(rj);
+            compat_finalize_custom(r, NULL);
+            CHECK(json_get_bool(json_get(r, "compat"), "zaiPreservedThinking", false) == (rows[i][2][0] == '1'));
+            json_free(r);
+            free(rj);
+        }
+    }
     /* a known ladder on an unverified dialect keeps its tiers and wire values, narrowed to the accepted tiers */
     json_t *known = json_parse_str("{\"id\":\"known-x\",\"provider\":\"probe\",\"api\":\"openai-completions\",\"reasoning\":true,"
                                    "\"thinking\":{\"mode\":\"effort\",\"efforts\":[\"low\",\"medium\",\"high\"]},"
