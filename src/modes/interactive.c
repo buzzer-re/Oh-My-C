@@ -49,6 +49,7 @@
 #include "coding/modelctl.h"
 #include "session/export_html.h"
 #include "session/dump.h"
+#include "session/transcript.h"
 #include "coding/advisor.h"
 #include "ui/signals.h"
 #include "ui/usage.h"
@@ -2430,6 +2431,88 @@ static void export_command(ui_t *u, const char *arg) {
     strvec_free(&parts);
 }
 
+/* omc-only: the whole session (every branch, artifacts, local:// files) as one portable JSONL file */
+static void export_transcript_command(ui_t *u, const char *arg) {
+    strvec_t parts = commands_parse_args(arg);
+    if (parts.n > 1) {
+        add_notice(u, "error", "Usage: /export-transcript [path]");
+        strvec_free(&parts);
+        return;
+    }
+    app_t *a = u->app;
+    char *name = xasprintf("omc-transcript-%s.jsonl", session_short_id(session_id(a->session)));
+    char *out = parts.n ? path_abs(parts.v[0], a->cwd) : path_join(a->cwd, name);
+    if (parts.n && fs_is_dir(out)) {
+        char *in = path_join(out, name);
+        free(out);
+        out = in;
+    }
+    transcript_stats_t st;
+    char *err = NULL;
+    if (transcript_export(a->session, out, &st, &err) != 0) {
+        char *m = xasprintf("Failed to export transcript: %s", err);
+        add_notice(u, "error", m);
+        free(m);
+    } else {
+        char *m = xasprintf("Transcript exported to: %s (%zu entries, %zu files). Resume it elsewhere with "
+                            "/import-transcript <path>.",
+                            out, st.entries, st.files);
+        add_notice(u, "info", m);
+        free(m);
+    }
+    free(err);
+    free(out);
+    free(name);
+    strvec_free(&parts);
+}
+
+/* omc-only: write the transcript as a new session of this cwd (folders rewritten) and resume it */
+static void import_transcript_command(ui_t *u, const char *arg) {
+    static const char *const USAGE = "Usage: /import-transcript <path> [--map OLD=NEW]...";
+    if (u->worker_running) {
+        add_notice(u, "warning", "Wait for the current turn to finish before importing a transcript.");
+        return;
+    }
+    strvec_t parts = commands_parse_args(arg), maps = {0};
+    const char *in = NULL;
+    bool bad = false;
+    for (size_t i = 0; i < parts.n && !bad; i++) {
+        if (str_eq(parts.v[i], "--map") && i + 1 < parts.n) strvec_push(&maps, parts.v[++i]);
+        else if (str_starts(parts.v[i], "--map=")) strvec_push(&maps, parts.v[i] + 6);
+        else if (!in && !str_starts(parts.v[i], "--")) in = parts.v[i];
+        else bad = true;
+    }
+    if (bad || !in) add_notice(u, "error", USAGE);
+    else {
+        app_t *a = u->app;
+        char *path = path_abs(in, a->cwd), *err = NULL;
+        transcript_stats_t st;
+        char *file = transcript_import(path, a->cwd, a->opts.session_dir, &maps, &st, &err);
+        if (!file) {
+            char *m = xasprintf("Failed to import transcript: %s", err);
+            add_notice(u, "error", m);
+            free(m);
+        } else {
+            ui_resume_session(u, file);
+            char *m = xasprintf("Imported %zu entries and %zu files; folder references now point to %s.", st.entries,
+                                st.files, a->cwd);
+            add_notice(u, "info", m);
+            free(m);
+            if (st.dropped_dirs) {
+                m = xasprintf("%zu additional workspace folder%s not found here and dropped (/add-dir adds one).",
+                              st.dropped_dirs, st.dropped_dirs == 1 ? "" : "s");
+                add_notice(u, "warning", m);
+                free(m);
+            }
+        }
+        free(file);
+        free(err);
+        free(path);
+    }
+    strvec_free(&maps);
+    strvec_free(&parts);
+}
+
 /* ---------- workspace and session lifecycle: /fresh, /move, /wt, /restart, /local (WP-21) ---------- */
 
 static VEC(session_wt_t) g_owned_wt; /* worktrees this launch created (onStart or /wt), for worktree.onExit */
@@ -3536,6 +3619,10 @@ static bool handle_command_inner(ui_t *u, const char *line) {
         ui_session_command(u, arg);
     } else if (!strcmp(cmd, "export")) {
         export_command(u, arg);
+    } else if (!strcmp(cmd, "export-transcript")) {
+        export_transcript_command(u, arg);
+    } else if (!strcmp(cmd, "import-transcript")) {
+        import_transcript_command(u, arg);
     } else if (!strcmp(cmd, "copy")) {
         cc_copy_command(u, arg);
     } else if (!strcmp(cmd, "open")) {

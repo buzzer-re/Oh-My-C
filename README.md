@@ -81,6 +81,9 @@ under `~/.omc/agent/sessions/`.
 
 If you want to migrate your `omp` setup, just run `/migrate` inside `omc` and it will copy your existing configuration.
 
+To carry a conversation to another machine, run `/export-transcript` and then `/import-transcript <file>` on the other
+machine: the session resumes there with its folder paths pointed at the new machine.
+
 ## Embedding
 
 The library is an optional build, so you only get it if you ask for it.
