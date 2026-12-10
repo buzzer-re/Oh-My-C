@@ -591,13 +591,6 @@ static bool hud_member(const json_t *ref) {
     return str_eq(json_get_str(ref, "status"), "running") && (str_eq(ps, "running") || str_eq(ps, "pending"));
 }
 
-static char *format_task_id(const char *id) {
-    char *s = one_line(id);
-    char *r = str_replace(s, ".", ">");
-    free(s);
-    return r;
-}
-
 static char *hud_preview(const json_t *p, int width) {
     if (!str_eq(json_get_str(p, "status"), "running")) return NULL;
     const char *cur = json_get_str(p, "currentTool");
@@ -645,8 +638,182 @@ static char *hud_preview(const json_t *p, int width) {
     return r;
 }
 
-/* renderSubagentHudLines */
-static void hud_lines(ui_t *u, int columns, strvec_t *out) {
+/* headLine: `⟳ Id ⟦type⟧: description` (or the id and a muted assignment preview); `label` is the agent's own id
+ * segment, nesting is drawn by the tree */
+static char *hud_head(const json_t *ref, int row_w, const char *label) {
+    const json_t *p = json_get_obj(ref, "progress");
+    char *dot = S(TUI_TC_ACCENT, sym("status.running"));
+    char *did = tui_truncate_to_width(label, MAX(0, row_w - tui_visible_width(dot) - 1), NULL);
+    sb_t line = SB_INIT;
+    sb_appendf(&line, "%s ", dot);
+    free(dot);
+    put(&line, bold_fg(TUI_TC_ACCENT, did));
+    const char *agent = json_get_str(ref, "agent");
+    if (agent && !str_eq(agent, "task")) {
+        char *br = xasprintf("%s%s%s", sym("format.bracketLeft"), agent, sym("format.bracketRight"));
+        char *bd = S(TUI_TC_DIM, br), *bt = xasprintf(" %s", bd);
+        char *fit = tui_truncate_to_width(bt, MAX(0, row_w - tui_visible_width(line.s)), NULL);
+        sb_append(&line, fit);
+        free(br), free(bd), free(bt), free(fit);
+    }
+    free(did);
+    const char *desc = json_get_str(p, "description");
+    if (desc && *desc) {
+        int budget = MAX(0, row_w - tui_visible_width(line.s) - 2);
+        if (budget > 0) {
+            char *f = one_line(desc), *t = trunc_w(f, budget);
+            put(&line, S(TUI_TC_ACCENT, ":"));
+            sb_putc(&line, ' ');
+            put(&line, S(TUI_TC_ACCENT, t));
+            free(f), free(t);
+        }
+    } else {
+        const char *pv = json_get_str(p, "assignment");
+        if (!pv) pv = json_get_str(p, "task");
+        char *trim = pv ? str_trim(pv) : NULL;
+        if (trim && *trim && !str_eq(trim, json_get_str(ref, "id"))) {
+            /* line breaks shown as ↵ */
+            sb_t f = SB_INIT;
+            for (const char *c = trim; *c; c++) {
+                if (*c == '\r' || *c == '\n') {
+                    while (f.len && f.s[f.len - 1] == ' ') f.s[--f.len] = 0;
+                    while (c[1] == '\r' || c[1] == '\n' || c[1] == ' ' || c[1] == '\t') c++;
+                    sb_append(&f, " ↵ ");
+                } else sb_putc(&f, *c == '\t' ? ' ' : *c);
+            }
+            int budget = MAX(0, row_w - tui_visible_width(line.s) - 1);
+            if (budget > 0) {
+                char *t = trunc_w(f.s ? f.s : "", budget);
+                sb_putc(&line, ' ');
+                put(&line, S(TUI_TC_MUTED, t));
+                free(t);
+            }
+            sb_free(&f);
+        }
+        free(trim);
+    }
+    char *head = tui_truncate_to_width(line.s, row_w, "");
+    sb_free(&line);
+    return head;
+}
+
+/* buildSubagentForest: a first-seen ordered forest of the listed agents by their dotted ids; a missing parent (one that
+ * already finished) stays an inert placeholder */
+typedef VEC(int) hud_ints_t;
+typedef struct {
+    char *label;
+    int entry; /* index into the listed agents, -1 for a placeholder */
+    hud_ints_t children;
+} hud_node_t;
+typedef VEC(hud_node_t) hud_forest_t;
+
+static void hud_forest_build(const json_t *running, hud_forest_t *f, hud_ints_t *roots) {
+    hmap_t by_id;
+    hmap_init(&by_id);
+    for (size_t e = 0; e < json_len(running); e++) {
+        const char *id = json_get_str(json_at(running, e), "id");
+        if (!id) continue;
+        int parent = -1;
+        size_t seg = 0;
+        for (;;) {
+            const char *sep = strchr(id + seg, '.');
+            size_t end = sep ? (size_t)(sep - id) : strlen(id);
+            char *prefix = xstrndup(id, end);
+            intptr_t got = (intptr_t)hmap_get(&by_id, prefix);
+            int node;
+            if (got) {
+                node = (int)got - 1;
+                free(prefix);
+            } else {
+                char *raw = xstrndup(id + seg, end - seg);
+                hud_node_t n = {.label = one_line(raw), .entry = -1};
+                free(raw);
+                vec_push(f, n);
+                node = (int)f->n - 1;
+                hmap_put(&by_id, prefix, (void *)(intptr_t)(node + 1));
+                free(prefix);
+                if (parent >= 0) vec_push(&f->v[parent].children, node);
+                else vec_push(roots, node);
+            }
+            parent = node;
+            if (!sep) break;
+            seg = end + 1;
+        }
+        if (parent >= 0) f->v[parent].entry = (int)e;
+    }
+    hmap_free(&by_id, NULL);
+}
+
+/* limitSubagentForest: keep a preorder prefix counting only listed agents, not their missing ancestors */
+static void hud_forest_limit(hud_forest_t *f, int *nodes, size_t *n, size_t limit, size_t *items) {
+    size_t visible = 0;
+    for (size_t i = 0; i < *n; i++) {
+        if (*items >= limit) break;
+        hud_node_t *b = &f->v[nodes[i]];
+        if (b->entry >= 0) (*items)++;
+        hud_forest_limit(f, b->children.v, &b->children.n, limit, items);
+        if (b->entry >= 0 || b->children.n) nodes[visible++] = nodes[i];
+    }
+    *n = visible;
+}
+
+typedef struct {
+    const json_t *running;
+    hud_forest_t *f;
+    int content;
+    bool preview;
+    strvec_t *out, *ids;
+} hud_walk_t;
+
+static void hud_push(hud_walk_t *w, char *row, const char *id) {
+    strvec_push_own(w->out, xasprintf(" %s", row)); /* terminalPaddingX */
+    free(row);
+    if (w->ids) strvec_push(w->ids, id ? id : "");
+}
+
+static void hud_walk(hud_walk_t *w, const int *nodes, size_t n, const char *guides) {
+    char *vertical = S(TUI_TC_DIM, sym("tree.vertical"));
+    for (size_t i = 0; i < n; i++) {
+        hud_node_t *b = &w->f->v[nodes[i]];
+        bool last = i + 1 == n;
+        char *br = S(TUI_TC_DIM, sym(last ? "tree.last" : "tree.branch"));
+        char *lead = xasprintf(" %s%s ", guides, br);
+        free(br);
+        char *next = last ? xasprintf("%s%*s", guides, tui_visible_width(vertical) + 2, "") : xasprintf("%s%s  ", guides, vertical);
+        int lead_w = tui_visible_width(lead);
+        if (b->entry >= 0) {
+            const json_t *ref = json_at(w->running, (size_t)b->entry);
+            const char *id = json_get_str(ref, "id");
+            char *head = hud_head(ref, MAX(0, w->content - lead_w), b->label);
+            char *row = xasprintf("%s%s", lead, head);
+            hud_push(w, tui_truncate_to_width(row, w->content, ""), id);
+            free(row), free(head);
+            if (w->preview) {
+                char *call_lead = xasprintf(" %s%s%s", next, b->children.n ? vertical : "", b->children.n ? " " : "");
+                char *pv = hud_preview(json_get_obj(ref, "progress"), MAX(0, w->content - tui_visible_width(call_lead)));
+                if (pv) {
+                    char *r2 = xasprintf("%s%s", call_lead, pv);
+                    hud_push(w, tui_truncate_to_width(r2, w->content, ""), id);
+                    free(r2), free(pv);
+                }
+                free(call_lead);
+            }
+        } else {
+            char *mark = S(TUI_TC_DIM, sym("status.pending"));
+            char *label = tui_truncate_to_width(b->label, MAX(0, w->content - lead_w - tui_visible_width(mark) - 1), "");
+            char *dl = S(TUI_TC_DIM, label);
+            char *row = xasprintf("%s%s %s", lead, mark, dl);
+            hud_push(w, tui_truncate_to_width(row, w->content, ""), NULL);
+            free(mark), free(label), free(dl), free(row);
+        }
+        if (b->children.n) hud_walk(w, b->children.v, b->children.n, next);
+        free(lead), free(next);
+    }
+    free(vertical);
+}
+
+/* renderSubagentHudLines (the dock as a tree, omp ce7b67f1b4 / 504a9ebd33); `ids` (may be NULL) gets each row's agent */
+static void hud_lines(ui_t *u, int columns, strvec_t *out, strvec_t *ids) {
     const char *mode = settings_str("display.pinnedAgents", "collapsed");
     if (str_eq(mode, "off")) return;
     json_t *all = agents_list(), *running = json_arr(), *r;
@@ -661,8 +828,8 @@ static void hud_lines(ui_t *u, int columns, strvec_t *out) {
     bool live_preview = settings_bool("display.subagentLivePreview", false);
     int content = MAX(0, columns - 2);
     size_t items = expanded || n <= 3 ? n : 3;
-    const char *outer = " ";
     strvec_push(out, "");
+    if (ids) strvec_push(ids, "");
     char *title = bold_fg(TUI_TC_ACCENT, "Subagents");
     char *cnt = xasprintf("%s%zu running", sym("sep.dot"), n), *dc = S(TUI_TC_DIM, cnt);
     char *tt = xasprintf("%s%s", title, dc), *tt2 = trunc_w(tt, content);
@@ -681,88 +848,27 @@ static void hud_lines(ui_t *u, int columns, strvec_t *out) {
     } else {
         strvec_push_own(out, xasprintf(" %s", tt2));
     }
+    if (ids) strvec_push(ids, "");
     free(tt2), free(hint), free(key);
-    char *dot = S(TUI_TC_ACCENT, sym("status.running"));
-    for (size_t i = 0; i < items; i++) {
-        const json_t *ref = json_at(running, i);
-        const json_t *p = json_get_obj(ref, "progress");
-        bool last = i + 1 == items;
-        char *branch = S(TUI_TC_DIM, sym(last ? "tree.last" : "tree.branch"));
-        char *prefix = xasprintf("%s ", branch);
-        free(branch);
-        int prefix_w = tui_visible_width(prefix);
-        int row_w = MAX(0, content - 1 - prefix_w);
-        char *fid = format_task_id(json_get_str(ref, "id"));
-        char *did = tui_truncate_to_width(fid, MAX(0, row_w - tui_visible_width(dot) - 1), NULL);
-        free(fid);
-        sb_t line = SB_INIT;
-        sb_appendf(&line, "%s ", dot);
-        put(&line, bold_fg(TUI_TC_ACCENT, did));
-        const char *agent = json_get_str(ref, "agent");
-        if (agent && !str_eq(agent, "task")) {
-            char *br = xasprintf("%s%s%s", sym("format.bracketLeft"), agent, sym("format.bracketRight"));
-            char *bd = S(TUI_TC_DIM, br), *bt = xasprintf(" %s", bd);
-            char *fit = tui_truncate_to_width(bt, MAX(0, row_w - tui_visible_width(line.s)), NULL);
-            sb_append(&line, fit);
-            free(br), free(bd), free(bt), free(fit);
-        }
-        free(did);
-        const char *desc = json_get_str(p, "description");
-        if (desc && *desc) {
-            int budget = MAX(0, row_w - tui_visible_width(line.s) - 2);
-            if (budget > 0) {
-                char *f = one_line(desc), *t = trunc_w(f, budget);
-                put(&line, S(TUI_TC_ACCENT, ":"));
-                sb_putc(&line, ' ');
-                put(&line, S(TUI_TC_ACCENT, t));
-                free(f), free(t);
-            }
-        } else {
-            const char *pv = json_get_str(p, "assignment");
-            if (!pv) pv = json_get_str(p, "task");
-            char *trim = pv ? str_trim(pv) : NULL;
-            if (trim && *trim && !str_eq(trim, json_get_str(ref, "id"))) {
-                /* line breaks shown as ↵ */
-                sb_t f = SB_INIT;
-                for (const char *c = trim; *c; c++) {
-                    if (*c == '\r' || *c == '\n') {
-                        while (f.len && f.s[f.len - 1] == ' ') f.s[--f.len] = 0;
-                        while (c[1] == '\r' || c[1] == '\n' || c[1] == ' ' || c[1] == '\t') c++;
-                        sb_append(&f, " ↵ ");
-                    } else sb_putc(&f, *c == '\t' ? ' ' : *c);
-                }
-                int budget = MAX(0, row_w - tui_visible_width(line.s) - 1);
-                if (budget > 0) {
-                    char *t = trunc_w(f.s ? f.s : "", budget);
-                    sb_putc(&line, ' ');
-                    put(&line, S(TUI_TC_MUTED, t));
-                    free(t);
-                }
-                sb_free(&f);
-            }
-            free(trim);
-        }
-        char *head = tui_truncate_to_width(line.s, row_w, "");
-        sb_free(&line);
-        char *row = xasprintf("%s%s%s", outer, prefix, head);
-        char *fitrow = tui_truncate_to_width(row, content, "");
-        strvec_push_own(out, xasprintf(" %s", fitrow));
-        free(row), free(fitrow), free(head);
-        char *pv = live_preview ? hud_preview(p, row_w) : NULL;
-        if (pv) {
-            char *cont = S(TUI_TC_DIM, last ? "   " : "│  ");
-            char *r2 = xasprintf("%s%s%s", outer, cont, pv), *f2 = tui_truncate_to_width(r2, content, "");
-            strvec_push_own(out, xasprintf(" %s", f2));
-            free(cont), free(r2), free(f2), free(pv);
-        }
-        free(prefix);
+    hud_forest_t f = {0};
+    hud_ints_t roots = {0};
+    hud_forest_build(running, &f, &roots);
+    size_t counted = 0;
+    hud_forest_limit(&f, roots.v, &roots.n, items, &counted);
+    hud_walk_t w = {.running = running, .f = &f, .content = content, .preview = live_preview, .out = out, .ids = ids};
+    hud_walk(&w, roots.v, roots.n, "");
+    for (size_t i = 0; i < f.n; i++) {
+        free(f.v[i].label);
+        vec_free(&f.v[i].children);
     }
-    free(dot);
+    vec_free(&f);
+    vec_free(&roots);
     if (!expanded && n > 3) {
         char *t = xasprintf("… %zu more — expand", n - items), *d = S(TUI_TC_DIM, t);
-        char *row = xasprintf("%s%s", outer, d), *f = tui_truncate_to_width(row, content, "");
-        strvec_push_own(out, xasprintf(" %s", f));
-        free(t), free(d), free(row), free(f);
+        char *row = xasprintf(" %s", d), *fr = tui_truncate_to_width(row, content, "");
+        strvec_push_own(out, xasprintf(" %s", fr));
+        if (ids) strvec_push(ids, "");
+        free(t), free(d), free(row), free(fr);
     }
     json_free(running);
     UNUSED(u);
@@ -775,25 +881,9 @@ static strvec_t g_hud_ids;
 static void hud_render(tui_component_t *c, int width, strvec_t *out) {
     hud_t *h = (hud_t *)c;
     size_t base = out->n;
-    hud_lines(h->u, width, out);
     g_hud_base = base;
     strvec_free(&g_hud_ids);
-    json_t *all = agents_list(), *running = json_arr(), *r;
-    json_arr_foreach(all, i, r) if (hud_member(r)) json_push(running, json_clone(r));
-    json_free(all);
-    /* rows: blank, title, then one row per listed agent (+ its live-preview row) */
-    bool preview = settings_bool("display.subagentLivePreview", false);
-    size_t ai = 0;
-    for (size_t i = base; i < out->n; i++) {
-        size_t k = i - base;
-        const char *id = NULL;
-        if (k >= 2 && ai < json_len(running)) {
-            id = json_get_str(json_at(running, ai), "id");
-            if (!preview || (k - 2) % 2 == 1) ai++;
-        }
-        strvec_push(&g_hud_ids, id ? id : "");
-    }
-    json_free(running);
+    hud_lines(h->u, width, out, &g_hud_ids);
     const char *hover = h->u->hover_id;
     if (!hover) return;
     for (size_t i = base; i < out->n; i++) { /* #paintHoverBand: selectedBg over the hovered agent's rows */
