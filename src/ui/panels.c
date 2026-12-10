@@ -237,7 +237,7 @@ static const tui_component_vt SINFO_VT = {"session-info", sinfo_render, sinfo_ke
 static char *session_info_text(ui_t *u) {
     app_t *a = u->app;
     json_t *st = app_stats(a);
-    int64_t tool_calls = 0, total_msgs = 0, in = 0, out = 0, cr = 0, cw = 0, total_tok = 0;
+    int64_t tool_calls = 0, total_msgs = 0, in = 0, out = 0, cr = 0, cw = 0, total_tok = 0, tokens_missing = 0;
     pthread_mutex_lock(&a->agent->mu);
     json_t *m, *b;
     total_msgs = (int64_t)json_len(a->agent->messages);
@@ -265,6 +265,7 @@ static char *session_info_text(ui_t *u) {
         cr += json_get_int(m, "cacheRead", 0);
         cw += json_get_int(m, "cacheWrite", 0);
         total_tok += json_get_int(m, "totalTokens", 0);
+        if (json_get_bool(m, "tokensMissing", false)) tokens_missing++; /* the provider reported no token counts */
     }
     json_free(usages);
     sb_t b2 = SB_INIT;
@@ -325,6 +326,7 @@ static char *session_info_text(ui_t *u) {
     if (cr > 0) kv_int(s, "Cache Read:", cr);
     if (cw > 0) kv_int(s, "Cache Write:", cw);
     kv_int(s, "Total:", total_tok);
+    if (tokens_missing) kv_int(s, "Calls without token counts:", tokens_missing);
     {
         cache_status_t cs;
         if (cachewarm_status(a, now_ms(), ui_context_used(a), &cs)) {
