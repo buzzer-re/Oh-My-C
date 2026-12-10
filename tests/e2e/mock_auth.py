@@ -130,6 +130,7 @@ class H(BaseHTTPRequestHandler):
 
     def handle_req(self, body):
         path, e = self.record(body)
+        self.extra = []  # per-response headers: a kept-alive connection's next request starts without them
         f, j, q = e["form"], e["json"] or {}, e["query"]
         if path == "/_log":
             return self.send(200, LOG)
@@ -221,6 +222,24 @@ class H(BaseHTTPRequestHandler):
             if j.get("refresh_token") != "cur-r1" or j.get("client_id") != "KbZUR41cY7W6zRSdpSUJ7I7mLYBKOCmB":
                 return self.send(401, {"error": "bad refresh"})
             return self.send(200, {"access_token": jwt({"sub": "github|42", "exp": int(time.time()) + 7200, "n": 2})})
+        # ---- Google AI Ultra: DPoP-bound refresh (a first proof without the server nonce gets use_dpop_nonce) ----
+        if path == "/gtok/token":
+            dec = lambda s: json.loads(base64.urlsafe_b64decode(s + "=" * (-len(s) % 4)))
+            parts = self.headers.get("DPoP", "").split(".")
+            hdr, claims = (dec(parts[0]), dec(parts[1])) if len(parts) == 3 else ({}, {})
+            jwk = hdr.get("jwk", {})
+            if hdr.get("typ") != "dpop+jwt" or hdr.get("alg") != "ES256" or "d" in jwk or jwk.get("crv") != "P-256" \
+                    or claims.get("htm") != "POST" or claims.get("htu") != "https://oauth2.googleapis.com/token" \
+                    or not claims.get("jti") or len(base64.urlsafe_b64decode(parts[2] + "==")) != 64:
+                return self.send(400, {"error": "invalid_dpop_proof"})
+            if claims.get("nonce") != "gn-1":
+                self.extra = [("DPoP-Nonce", "gn-1")]
+                return self.send(400, {"error": "use_dpop_nonce", "error_description": "Authorization server requires nonce in DPoP proof"})
+            if f.get("grant_type") != "refresh_token" or f.get("refresh_token") != "gu-r1" or not f.get("client_id", "").startswith("194450317564-"):
+                return self.send(400, {"error": "invalid_grant", "error_description": "Token has been expired or revoked."})
+            return self.send(200, {"access_token": "gu-a2", "expires_in": 3599, "scope": "openid https://www.googleapis.com/auth/generative-language.peruserquota"})
+        if path == "/gtok/revoke":
+            return self.send(200, {}) if f.get("token") == "gu-r1" else self.send(400, {"error": "invalid_token"})
 
         # ---- OpenAI Codex device flow + token endpoint ----
         if path == "/oai/api/accounts/deviceauth/usercode":

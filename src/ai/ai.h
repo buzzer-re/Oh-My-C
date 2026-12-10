@@ -418,6 +418,8 @@ void aib_init(ai_builder_t *b, const ai_model_t *m, ai_event_cb cb, void *ud);
 void aib_start(ai_builder_t *b);                           /* emits "start" once */
 void aib_text_delta(ai_builder_t *b, const char *s, size_t n);   /* opens a text block if needed */
 void aib_thinking_delta(ai_builder_t *b, const char *s, size_t n);
+/* starts a new (empty) text or thinking block, closing the open one: a step-structured stream's block boundary */
+void aib_open_block(ai_builder_t *b, bool thinking);
 void aib_set_thinking_signature(ai_builder_t *b, const char *sig); /* on current or last thinking block */
 void aib_set_text_signature(ai_builder_t *b, const char *sig);
 void aib_redacted_thinking(ai_builder_t *b, const char *data);
@@ -476,10 +478,10 @@ int64_t ai_extract_retry_hint(const http_headers_t *h, const char *body);
 bool ai_zero_allowance_text(const char *msg);
 /* a LiteLLM spent-budget rejection ("Budget Exceeded", "Budget has been exceeded!"): an account usage limit */
 bool ai_budget_exceeded_text(const char *msg);
-/* getZeroRateLimitHeader: the first x-ratelimit-limit-* header reporting 0 (borrowed name), or NULL */
-const char *ai_zero_rate_limit_header(const http_headers_t *h);
 /* a daily or monthly quota cap worded as a rate limit (rate-limit.ts QUOTA_CAP_PATTERN): quota exhaustion */
 bool ai_quota_cap_text(const char *msg);
+/* getZeroRateLimitHeader: the first x-ratelimit-limit-* header reporting 0 (borrowed name), or NULL */
+const char *ai_zero_rate_limit_header(const http_headers_t *h);
 /* getRetryAfterMsFromHeaders: the longest of retry-after-ms / retry-after / x-ratelimit-reset(-ms); -1 none */
 int64_t ai_retry_after_from_headers(const http_headers_t *h);
 /* isProviderRetryableError over a finished error message (+ HTTP status, 0 = unknown) */
@@ -553,6 +555,8 @@ void ai_apply_inference_headers(http_headers_t *h, const ai_model_t *m, const ch
 /* text plus the retry-after hint and dump line the transport appended to its error err: for a provider whose own wording
  * wraps the failed response. Owned. */
 char *ai_rewrap_http_error(const char *text, const char *err);
+/* pi-utils formatDuration: "850ms", "12.5s", "4m30s", "2h5m", "3d4h". Owned. */
+char *ai_format_duration(int64_t ms);
 /* isHtmlErrorBody: an HTTP error body that is an HTML document (by content type or leading markup) */
 bool ai_html_error_body(const char *body, const char *content_type);
 /* summarizeHtmlErrorBody: one line from an HTML error page (its <title>, else its text without script/style/svg
@@ -605,6 +609,8 @@ json_t *provider_anthropic_stream(const ai_model_t *, const ai_context_t *, cons
 json_t *provider_openai_completions_stream(const ai_model_t *, const ai_context_t *, const ai_stream_opts_t *, ai_event_cb, void *);
 json_t *provider_openai_responses_stream(const ai_model_t *, const ai_context_t *, const ai_stream_opts_t *, ai_event_cb, void *);
 json_t *provider_google_stream(const ai_model_t *, const ai_context_t *, const ai_stream_opts_t *, ai_event_cb, void *);
+json_t *provider_google_interactions_stream(const ai_model_t *, const ai_context_t *, const ai_stream_opts_t *, ai_event_cb,
+                                            void *);
 json_t *provider_ollama_stream(const ai_model_t *, const ai_context_t *, const ai_stream_opts_t *, ai_event_cb, void *);
 json_t *provider_bedrock_stream(const ai_model_t *, const ai_context_t *, const ai_stream_opts_t *, ai_event_cb, void *);
 json_t *provider_devin_stream(const ai_model_t *, const ai_context_t *, const ai_stream_opts_t *, ai_event_cb, void *);

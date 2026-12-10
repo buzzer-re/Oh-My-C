@@ -262,6 +262,12 @@ static json_t *open_block(ai_builder_t *b, int kind) {
     return blk;
 }
 
+void aib_open_block(ai_builder_t *b, bool thinking) {
+    aib_start(b);
+    aib_end_block(b);
+    open_block(b, thinking ? 2 : 1);
+}
+
 void aib_text_delta(ai_builder_t *b, const char *s, size_t n) {
     if (!n) return;
     first_token(b);
@@ -1590,7 +1596,7 @@ char *ai_network_failure_message(const char *http_error, const char *url) {
 }
 
 /* pi-utils formatDuration */
-static char *format_duration(int64_t ms) {
+char *ai_format_duration(int64_t ms) {
     const int64_t SEC = 1000, MIN_ = 60 * SEC, HOUR = 60 * MIN_, DAY = 24 * HOUR;
     if (ms <= 0) return xstrdup("0ms");
     if (ms < SEC) return xasprintf("%lldms", (long long)ms);
@@ -1619,7 +1625,7 @@ static char *format_bytes(size_t b) {
 }
 
 char *ai_connection_lost_message(const http_resp_t *resp) {
-    char *dur = format_duration(resp->elapsed_ms), *size = format_bytes(resp->body_bytes);
+    char *dur = ai_format_duration(resp->elapsed_ms), *size = format_bytes(resp->body_bytes);
     char *code = resp->lost_code ? xasprintf(" (%s)", resp->lost_code) : xstrdup("");
     char *msg;
     if (resp->body_bytes == 0) msg = xasprintf("connection lost after %s, before any response%s", dur, code);

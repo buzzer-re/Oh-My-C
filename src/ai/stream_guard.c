@@ -43,11 +43,12 @@ typedef struct {
     const char *first_msg, *idle_msg;
     bool openai_env;     /* OpenAI-family env precedence (PI_OPENAI_STREAM_*) */
     bool none;           /* no shared watchdog (provider-owned idle handling, local tool bridges) */
+    int64_t default_ms;  /* the provider's fallback for both budgets (0 = DEFAULT_STREAM_TIMEOUT_MS) */
 } limits_t;
 
 static limits_t limits_for(const char *api) {
     limits_t l = {"Provider stream timed out while waiting for the first event",
-                  "Provider stream stalled while waiting for the next event", false, false};
+                  "Provider stream stalled while waiting for the next event", false, false, 0};
     if (str_eq(api, "anthropic-messages")) {
         l.first_msg = "Anthropic stream timed out while waiting for the first event";
         l.idle_msg = "Anthropic stream stalled while waiting for the next event";
@@ -75,6 +76,10 @@ static limits_t limits_for(const char *api) {
         l.openai_env = true;
     } else if (str_eq(api, "cursor-agent") || str_starts(api ? api : "", "gitlab-duo")) {
         l.none = true;
+    } else if (str_eq(api, "google-interactions")) {
+        /* GOOGLE_INTERACTIONS_STREAM_LIMITS: a signature-only thought step can be the only event for minutes, but a
+         * stream held open on keep-alive comments alone fails as a retryable stall after 5 silent minutes */
+        l.default_ms = 300000;
     }
     return l;
 }
@@ -82,7 +87,7 @@ static limits_t limits_for(const char *api) {
 /* resolved budgets (0 = disabled) */
 static void resolve_budgets(const ai_model_t *m, const ai_stream_opts_t *o, const limits_t *l, int64_t *first, int64_t *idle) {
     int64_t compat_idle = compat_ms(m, "streamIdleTimeoutMs");
-    int64_t idle_fb = compat_idle > 0 ? compat_idle : DEFAULT_STREAM_TIMEOUT_MS;
+    int64_t idle_fb = compat_idle > 0 ? compat_idle : l->default_ms > 0 ? l->default_ms : DEFAULT_STREAM_TIMEOUT_MS;
     if (o->idle_timeout_ms >= 0) *idle = o->idle_timeout_ms;
     else if (l->openai_env) {
         const char *v = getenv("PI_OPENAI_STREAM_IDLE_TIMEOUT_MS") ? "PI_OPENAI_STREAM_IDLE_TIMEOUT_MS" : "PI_STREAM_IDLE_TIMEOUT_MS";
@@ -96,7 +101,7 @@ static void resolve_budgets(const ai_model_t *m, const ai_stream_opts_t *o, cons
         return;
     }
     int64_t compat_first = compat_ms(m, "streamFirstEventTimeoutMs");
-    int64_t first_fb = compat_first > 0 ? compat_first : DEFAULT_STREAM_TIMEOUT_MS;
+    int64_t first_fb = compat_first > 0 ? compat_first : l->default_ms > 0 ? l->default_ms : DEFAULT_STREAM_TIMEOUT_MS;
     if (l->openai_env) { /* getOpenAIStreamFirstEventTimeoutMs */
         bool set;
         int64_t v = env_timeout("PI_OPENAI_STREAM_FIRST_EVENT_TIMEOUT_MS", first_fb, &set);

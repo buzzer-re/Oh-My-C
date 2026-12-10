@@ -15,6 +15,7 @@
 
 #include "ai/provider_openai.h"
 #include "ai/provider_anthropic.h"
+#include "ai/provider_google.h"
 #include "config/auth.h"
 #include "config/model_resolver.h"
 #include "config/settings.h"
@@ -1248,11 +1249,14 @@ static void gemini_generation_config(json_t *req, const ws_params_t *p) {
     json_set(req, "generationConfig", gc);
 }
 
-/* fetchWithRetry(maxAttempts 4, 1 s * 2^n, 5 min cap) */
-static int gemini_post(const char *url, const http_headers_t *h, const char *body, const ws_params_t *p, http_resp_t *r) {
+/* fetchWithRetry(maxAttempts 4, 1 s * 2^n, 5 min cap); on the plan (`interactions`), a 429 for a spent allowance or a
+ * zero quota is not retried (isRetryableInteractionResponse) */
+static int gemini_post(const char *url, const http_headers_t *h, const char *body, const ws_params_t *p, http_resp_t *r,
+                       bool interactions) {
     for (int attempt = 0;; attempt++) {
         int rc = ws_http("POST", url, h, body, p, r);
         bool retry_status = rc == 0 && (r->status >= 500 || r->status == 408 || r->status == 429);
+        if (retry_status && interactions && !google_interactions_retryable(r->status, &r->headers, r->body)) retry_status = false;
         if (cancelled(p) || attempt >= 3 || (rc == 0 && !retry_status)) return rc;
         int64_t hint = rc == 0 ? ai_extract_retry_hint(&r->headers, r->body) : -1;
         if (hint > 5 * 60 * 1000) return rc;
@@ -1342,6 +1346,130 @@ static json_t *gemini_parse(const char *body, const char *fallback_model) {
     return res;
 }
 
+/* parseInteractionsSearchStream: `model_output` text is the answer, `google_search_call` arguments the issued queries,
+ * `url_citation` annotations both the sources and the cited spans (offsets are UTF-8 bytes in their step's text) */
+static json_t *gemini_interactions_parse(const char *body, const char *fallback_model, ws_err_t *e) {
+    json_t *texts = json_obj(); /* step index -> text, in first-seen order */
+    json_t *anns = json_arr();  /* [{step, annotation}] */
+    json_t *queries = json_arr(), *usage = NULL;
+    char *model = xstrdup(fallback_model);
+    bool completed = false, failed = false;
+    for (const char *p = body ? body : ""; *p && !failed;) {
+        const char *nl = strchr(p, '\n');
+        size_t n = nl ? (size_t)(nl - p) : strlen(p);
+        if (n > 5 && !strncmp(p, "data:", 5)) {
+            char *js = xstrndup(p + 5, n - 5);
+            char *t = str_trim(js);
+            json_t *ev = *t ? json_parse_str(t) : NULL;
+            free(t);
+            free(js);
+            const char *type = json_get_str(ev, "event_type");
+            if (str_eq(type, "error")) {
+                json_t *er = json_get_obj(ev, "error"), *code = json_get(er, "code");
+                const char *msg = json_get_str(er, "message");
+                char *c = json_is_str(code) ? xasprintf(" (%s)", json_sv(code))
+                          : json_is_num(code) ? xasprintf(" (%lld)", (long long)jnum(code))
+                                              : xstrdup("");
+                fail_typed(e, "gemini", json_is_num(code) ? (int)jnum(code) : 502,
+                           xasprintf("Gemini stream error%s: %s", c, msg ? msg : "unknown error"));
+                free(c);
+                failed = true;
+            } else if (str_eq(type, "interaction.completed")) {
+                completed = true;
+                json_t *in = json_get_obj(ev, "interaction"), *wire = json_get_obj(in, "usage");
+                const char *mv = json_get_str(in, "model");
+                if (mv && *mv) free(model), model = xstrdup(mv);
+                if (wire) {
+                    json_free(usage);
+                    usage = json_obj();
+                    json_set_int(usage, "inputTokens", json_get_int(wire, "total_input_tokens", 0));
+                    json_set_int(usage, "outputTokens", json_get_int(wire, "total_output_tokens", 0));
+                    json_set_int(usage, "totalTokens", json_get_int(wire, "total_tokens", 0));
+                    json_t *tc;
+                    json_arr_foreach(json_get_arr(wire, "grounding_tool_count"), i, tc) {
+                        if (!str_eq(json_get_str(tc, "type"), "google_search")) continue;
+                        if (json_is_num(json_get(tc, "count"))) json_set_int(usage, "searchRequests", json_get_int(tc, "count", 0));
+                        break;
+                    }
+                }
+            } else if (str_eq(type, "step.delta") && json_get_obj(ev, "delta")) {
+                json_t *d = json_get_obj(ev, "delta");
+                char key[32];
+                snprintf(key, sizeof key, "%lld", (long long)json_get_int(ev, "index", 0));
+                const char *dt = json_get_str(d, "type");
+                const char *tx = json_get_str(d, "text");
+                if (str_eq(dt, "text") && tx && *tx) {
+                    const char *prev = json_get_str(texts, key);
+                    json_set(texts, key, json_str_own(xasprintf("%s%s", prev ? prev : "", tx)));
+                } else if (str_eq(dt, "google_search_call")) {
+                    json_t *q;
+                    json_arr_foreach(json_get_arr(json_get_obj(d, "arguments"), "queries"), i, q) {
+                        if (json_is_str(q) && !json_arr_has_str(queries, json_sv(q))) json_push_str(queries, json_sv(q));
+                    }
+                } else if (str_eq(dt, "text_annotation_delta")) {
+                    json_t *a;
+                    json_arr_foreach(json_get_arr(d, "annotations"), i, a) {
+                        json_t *rec = json_obj();
+                        json_set_str(rec, "step", key);
+                        json_set(rec, "annotation", json_clone(a));
+                        json_push(anns, rec);
+                    }
+                }
+            }
+            json_free(ev);
+        }
+        if (!nl) break;
+        p = nl + 1;
+    }
+    json_t *res = NULL;
+    if (!failed && !completed) fail_typed(e, "gemini", 502, xstrdup("Gemini stream ended before the interaction completed"));
+    else if (!failed) {
+        res = resp_new("gemini");
+        json_t *srcs = json_get(res, "sources"), *cits = json_arr(), *rec;
+        json_arr_foreach(anns, i, rec) {
+            json_t *a = json_get_obj(rec, "annotation");
+            const char *url = json_get_str(a, "url"), *title = json_get_str(a, "title");
+            if (!str_eq(json_get_str(a, "type"), "url_citation") || !url || !*url) continue;
+            if (!title || !*title) title = url;
+            if (!find_by_url(srcs, url)) {
+                json_t *s = json_obj();
+                json_set_str(s, "title", title);
+                json_set_str(s, "url", url);
+                json_push(srcs, s);
+            }
+            json_t *c = json_obj();
+            json_set_str(c, "url", url);
+            json_set_str(c, "title", title);
+            json_t *si = json_get(a, "start_index"), *ei = json_get(a, "end_index");
+            if (json_is_num(si) && json_is_num(ei)) {
+                const char *txt = json_get_str(texts, json_get_str(rec, "step"));
+                size_t len = txt ? strlen(txt) : 0;
+                double s0 = jnum(si), e0 = jnum(ei);
+                size_t s = s0 <= 0 ? 0 : MIN((size_t)s0, len), en = e0 <= 0 ? 0 : MIN((size_t)e0, len);
+                if (en > s) json_set(c, "citedText", json_strn(txt + s, en - s));
+            }
+            json_push(cits, c);
+        }
+        sb_t answer = SB_INIT;
+        const char *k;
+        json_t *v;
+        json_obj_foreach(texts, i, k, v) sb_append(&answer, json_sv(v));
+        json_set_str(res, "answer", sb_cstr(&answer));
+        sb_free(&answer);
+        if (json_len(cits)) json_set(res, "citations", cits);
+        else json_free(cits);
+        if (json_len(queries)) json_set(res, "searchQueries", json_clone(queries));
+        if (usage) json_set(res, "usage", usage), usage = NULL;
+        json_set_str(res, "model", model);
+    }
+    json_free(texts);
+    json_free(anns);
+    json_free(queries);
+    json_free(usage);
+    free(model);
+    return res;
+}
+
 static bool grounding_redirect(const char *url) {
     return url && (str_starts(url, "https://vertexaisearch.cloud.google.com/") || str_starts(url, "http://vertexaisearch.cloud.google.com/")) &&
            strstr(url, "/grounding-api-redirect");
@@ -1394,7 +1522,8 @@ static json_t *s_gemini(const ws_params_t *p, ws_err_t *e) {
     http_resp_t r;
     int rc;
     char *secret = NULL;
-    const char *kind_label;
+    const char *kind_label = NULL;
+    bool interactions = false;
     if (str_eq(m->api, "google-generative-ai")) {
         kind_label = "Gemini Developer API error";
         char *base = xstrdup(m->base_url ? m->base_url : "");
@@ -1458,7 +1587,70 @@ static json_t *s_gemini(const ws_params_t *p, ws_err_t *e) {
         free(bt);
         char *payload = json_dump(body, 0);
         json_free(body);
-        rc = gemini_post(url, &h, payload, p, &r);
+        rc = gemini_post(url, &h, payload, p, &r, false);
+        free(url);
+        free(payload);
+        http_headers_free(&h);
+    } else if (str_eq(m->api, "google-interactions")) {
+        /* the Google AI Ultra plan: `interactions:createPerUserQuota` with the google_search tool, billed to the
+         * plan's monthly allowance */
+        interactions = true;
+        secret = auth_get_api_key(m->provider);
+        if (!key_kind(m->provider)) {
+            free(secret);
+            fail_plain(e, xasprintf("No Gemini credentials found for selected provider \"%s\".", m->provider));
+            return NULL;
+        }
+        if (!secret || !*secret) {
+            free(secret);
+            fail_typed(e, "gemini", 401, xstrdup("Selected Gemini credential is empty"));
+            return NULL;
+        }
+        char *bt = str_trim(m->base_url && *m->base_url ? m->base_url : GOOGLE_INTERACTIONS_BASE_URL);
+        size_t bl = strlen(bt);
+        while (bl && bt[bl - 1] == '/') bt[--bl] = 0;
+        if (!*bt) {
+            free(bt);
+            bt = xstrdup(GOOGLE_INTERACTIONS_BASE_URL);
+        }
+        json_t *body = json_obj(), *tools = json_arr(), *gs = json_obj(), *gc = json_obj(), *input = json_arr(),
+               *step = json_obj(), *content = json_arr(), *tx = json_obj();
+        json_set_str(body, "model", model_id);
+        json_set_bool(body, "store", false);
+        json_set_bool(body, "stream", true);
+        if (p->system_prompt && *p->system_prompt) json_set_str(body, "system_instruction", p->system_prompt);
+        json_set_str(gs, "type", "google_search");
+        json_push(tools, gs);
+        json_set(body, "tools", tools);
+        /* generation_config has no sampling temperature and rejects unknown fields: a requested temperature is not sent */
+        ai_effort_t eff;
+        if (m->reasoning && p->level && effort_parse(p->level, &eff) == 0 && eff != EFFORT_OFF) {
+            ai_effort_t c = model_clamp_effort(m, eff);
+            if (c != EFFORT_OFF) json_set_str(gc, "thinking_level", effort_name(c));
+        }
+        if (!isnan(p->max_tokens)) json_set_num(gc, "max_output_tokens", p->max_tokens);
+        json_set(body, "generation_config", gc);
+        json_set_str(tx, "type", "text");
+        json_set_str(tx, "text", p->query);
+        json_push(content, tx);
+        json_set_str(step, "type", "user_input");
+        json_set(step, "content", content);
+        json_push(input, step);
+        json_set(body, "input", input);
+        http_headers_t h = {0};
+        ai_apply_headers(&h, m, NULL);
+        /* Google attributes plan traffic by the client's own User-Agent; no header override may replace it */
+        http_headers_set(&h, "User-Agent", OMC_NAME "/" OMC_VERSION);
+        char *a = xasprintf("Bearer %s", secret);
+        http_headers_set(&h, "Authorization", a);
+        free(a);
+        http_headers_set(&h, "Content-Type", "application/json");
+        http_headers_set(&h, "Accept", "text/event-stream");
+        char *url = xasprintf("%s" GOOGLE_INTERACTIONS_PATH, bt);
+        free(bt);
+        char *payload = json_dump(body, 0);
+        json_free(body);
+        rc = gemini_post(url, &h, payload, p, &r, true);
         free(url);
         free(payload);
         http_headers_free(&h);
@@ -1474,16 +1666,21 @@ static json_t *s_gemini(const ws_params_t *p, ws_err_t *e) {
         return NULL;
     }
     if (r.status < 200 || r.status >= 300) {
-        char *text = r.body && *secret ? str_replace(r.body, secret, "[redacted]") : xstrdup(r.body ? r.body : "");
-        if (!classify_http(e, "gemini", r.status, text))
-            fail_typed(e, "gemini", r.status, xasprintf("%s (%d): %s", kind_label, r.status, text));
-        free(text);
+        if (interactions) {
+            fail_typed(e, "gemini", r.status, google_interactions_refusal(model_id, r.status, r.body, &r.headers));
+        } else {
+            char *text = r.body && *secret ? str_replace(r.body, secret, "[redacted]") : xstrdup(r.body ? r.body : "");
+            if (!classify_http(e, "gemini", r.status, text))
+                fail_typed(e, "gemini", r.status, xasprintf("%s (%d): %s", kind_label, r.status, text));
+            free(text);
+        }
         free(secret);
         http_resp_free(&r);
         return NULL;
     }
     free(secret);
-    json_t *res = gemini_finalize(gemini_parse(r.body, model_id), p, e);
+    json_t *parsed = interactions ? gemini_interactions_parse(r.body, model_id, e) : gemini_parse(r.body, model_id);
+    json_t *res = parsed ? gemini_finalize(parsed, p, e) : NULL;
     http_resp_free(&r);
     if (!res) return NULL;
     double n = want_results(p);
@@ -1492,7 +1689,7 @@ static json_t *s_gemini(const ws_params_t *p, ws_err_t *e) {
 }
 
 static bool has_gemini(const ai_model_t *m) {
-    if (str_eq(m->api, "google-generative-ai")) return key_kind(m->provider) != NULL;
+    if (str_eq(m->api, "google-generative-ai") || str_eq(m->api, "google-interactions")) return key_kind(m->provider) != NULL;
     return false;
 }
 

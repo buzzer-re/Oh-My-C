@@ -83,6 +83,13 @@ int auth_validate_models(const char *label, const char *key, const char *url, co
 int auth_oauth_code_flow(const actx_t *c, const json_t *login, json_t **cred, char **err);
 /* auth_custom.c: Windsurf's code exchange (the flow's `exchangeHook`) */
 char *auth_windsurf_exchange(const actx_t *c, const char *code, const char *verifier, char **err);
+/* auth_google_ultra.c: Sign in with Google (AI Ultra): the login hook (an oauth-code descriptor whose `exchangeHook`
+ * is auth_google_ultra_exchange), the DPoP-signed refresh, the revoking sign-out, and the re-consent request */
+int auth_google_ultra_login(const actx_t *c, json_t **cred, char **err);
+int auth_google_ultra_exchange(const actx_t *c, const char *code, const char *verifier, const char *redirect,
+                               const char *nonce, json_t **cred_out, char **err);
+int auth_google_ultra_refresh(const json_t *stored, json_t **out, char **err);
+int auth_google_ultra_sign_out(const json_t *stored, char **err);
 
 /* auth_custom.c */
 int auth_custom_hook_login(const actx_t *c, const char *hook, alogin_t *out, char **err);

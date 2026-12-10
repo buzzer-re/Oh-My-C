@@ -94,7 +94,19 @@ int auth_set_api_key(const char *provider, const char *key) {
     return rc;
 }
 
+static json_t *descriptor(const char *provider);
+
 int auth_logout(const char *provider) {
+    /* the rule's sign-out hook ends the grant at the provider first (Google AI Ultra revokes it everywhere); the stored
+     * credential goes even when that fails */
+    json_t *sign_out = json_get_obj(descriptor(provider), "signOut");
+    json_t *stored = str_eq(json_get_str(sign_out, "hook"), "google-ai-ultra") ? auth_get_credential_raw(provider) : NULL;
+    if (stored && str_eq(json_get_str(stored, "type"), "oauth")) {
+        char *err = NULL;
+        if (auth_google_ultra_sign_out(stored, &err) != 0) LOGW("%s", err ? err : "sign-out failed");
+        free(err);
+    }
+    json_free(stored);
     pthread_mutex_lock(&g_mu);
     load();
     json_del(g_store, provider);
@@ -167,7 +179,7 @@ static int64_t normalized_expiry(const json_t *d, const json_t *e);
  * `refresh window-ms` says otherwise (Anthropic: 5 minutes, as Claude Code renews) */
 static int64_t refresh_skew_ms(const json_t *d) {
     const json_t *rf = json_get_obj(d, "refresh");
-    json_t *w = str_eq(json_get_str(rf, "kind"), "request") ? json_get(rf, "windowMs") : NULL;
+    json_t *w = rf && !str_eq(json_get_str(rf, "kind"), "none") ? json_get(rf, "windowMs") : NULL;
     return json_is_num(w) ? (int64_t)w->u.num.d : 60000;
 }
 
@@ -460,6 +472,13 @@ bool auth_has_usable_credential(const char *provider) {
 
 /* ---------- oauth-code flow (registry/engine/oauth-code.ts + oauth/callback-server.ts) ---------- */
 
+/* randomToken: 32 random bytes, base64url */
+static char *rand_token(void) {
+    unsigned char b[32];
+    rand_bytes(b, sizeof b);
+    return base64url_encode(b, sizeof b);
+}
+
 static char *pkce_challenge(const char *verifier) {
     unsigned char dig[SHA256_DIGEST_LENGTH];
     SHA256((const unsigned char *)verifier, strlen(verifier), dig);
@@ -558,7 +577,8 @@ int auth_oauth_code_flow(const actx_t *c, const json_t *login, json_t **cred_out
     strip_trailing_slashes(authb);
     const json_t *cb = json_get_obj(login, "callback");
     int port = (int)json_get_int(cb, "port", 0);
-    bool listen_any = port != 0;
+    /* `ephemeral`: an OS-assigned port (OAuthCallbackFlow preferredPort 0) */
+    bool listen_any = port != 0 || json_get_bool(cb, "ephemeral", false);
     if (env_port >= 0) port = env_port, listen_any = true;
     int preferred = port;
     char *redirect = json_get(cb, "redirectUri") ? auth_resolve_value(json_get(cb, "redirectUri"), c, err) : NULL;
@@ -620,7 +640,11 @@ int auth_oauth_code_flow(const actx_t *c, const json_t *login, json_t **cred_out
     char *verifier = base64url_encode(vb, sizeof vb);
     char *challenge = pkce_challenge(verifier);
     const char *smode = json_get_str(login, "state");
-    char *state = str_eq(smode, "none") ? xstrdup("") : str_eq(smode, "uuid") ? uuid_v4() : rand_hex(16);
+    /* `token`: 32 random bytes, base64url (a flow's generateState override) */
+    char *state = str_eq(smode, "none")    ? xstrdup("")
+                  : str_eq(smode, "uuid")  ? uuid_v4()
+                  : str_eq(smode, "token") ? rand_token()
+                                           : rand_hex(16);
     json_t *scopes = json_get_arr(login, "scopes"), *s;
     const char *sep = json_get_str(login, "scopeSeparator");
     sb_t sc = SB_INIT;
@@ -631,6 +655,9 @@ int auth_oauth_code_flow(const actx_t *c, const json_t *login, json_t **cred_out
     json_set_str(vars, "redirect_uri", redirect);
     if (*scope_s) json_set_str(vars, "scope", scope_s);
     json_set_str(vars, "state", state);
+    /* an OpenID sign-in nonce the ID token must echo */
+    char *nonce = json_get_bool(login, "nonce", false) ? rand_token() : NULL;
+    if (nonce) json_set_str(vars, "nonce", nonce);
     if (pkce) json_set_str(vars, "code_challenge", challenge);
     if (base) json_set_str(vars, "base", base);
     if (authb) json_set_str(vars, "auth", authb);
@@ -691,9 +718,10 @@ int auth_oauth_code_flow(const actx_t *c, const json_t *login, json_t **cred_out
                      : lfd >= 0 ? "Waiting for browser authentication..."
                                 : "Waiting for pasted authorization code...");
     char *code = NULL, *got_state = NULL;
-    int64_t deadline = mono_ms() + 300000;
+    int64_t deadline = mono_ms() + (json_get_int(cb, "timeoutMs", 0) > 0 ? json_get_int(cb, "timeoutMs", 0) : 300000);
+    bool denied = false; /* the provider's consent screen was canceled (`error=access_denied` on the callback) */
     sb_t typed = SB_INIT;
-    while (!code && mono_ms() < deadline) {
+    while (!code && !denied && mono_ms() < deadline) {
         if (actx_aborted(c)) break;
         if (hooks && hooks->poll_code) {
             char *pasted = hooks->poll_code(hooks->ud);
@@ -749,6 +777,9 @@ int auth_oauth_code_flow(const actx_t *c, const json_t *login, json_t **cred_out
                     *sp = 0;
                     code = query_param(q + 1, "code");
                     got_state = query_param(q + 1, "state");
+                    char *oerr = code ? NULL : query_param(q + 1, "error");
+                    denied = str_eq(oerr, "access_denied") && str_eq(json_get_str(login, "exchangeHook"), "google-ai-ultra");
+                    free(oerr);
                 }
             }
             const char *html = code ? "<html><body><h3>omc: login complete. You can close this tab.</h3></body></html>"
@@ -766,7 +797,12 @@ int auth_oauth_code_flow(const actx_t *c, const json_t *login, json_t **cred_out
     int rc = -1;
     const json_t *pk_rule = json_get_obj(login, "pasteKey");
     if (!code) {
-        *err = xstrdup(actx_aborted(c) ? "Login cancelled" : "login timed out or was cancelled");
+        *err = xstrdup(denied ? "Google sign-in was canceled"
+                       : actx_aborted(c) ? "Login cancelled"
+                                         : "login timed out or was cancelled");
+    } else if (str_eq(json_get_str(login, "exchangeHook"), "google-ai-ultra")) {
+        if (got_state && *state && strcmp(got_state, state) != 0) *err = xstrdup("OAuth state mismatch; aborting");
+        else rc = auth_google_ultra_exchange(c, code, verifier, redirect, nonce ? nonce : "", cred_out, err);
     } else if (pk_rule && json_get_str(pk_rule, "prefix") && str_starts(code, json_get_str(pk_rule, "prefix"))) {
         /* a pasted API key (e.g. OpenRouter sk-or-...) is validated and kept as-is */
         int st = 0;
@@ -838,6 +874,7 @@ int auth_oauth_code_flow(const actx_t *c, const json_t *login, json_t **cred_out
     free(verifier);
     free(challenge);
     free(state);
+    free(nonce);
     sb_free(&sc);
     sb_free(&u);
     return rc;

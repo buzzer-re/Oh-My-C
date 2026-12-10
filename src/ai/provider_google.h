@@ -64,4 +64,22 @@ void google_sse_free(google_sse_t *s);
 
 const char *google_map_finish_reason(const char *reason);
 
+/* ---------- google-interactions (provider_google_interactions.c) ---------- */
+/* the wire request: {model, store:false, stream:true, system_instruction?, tools?, generation_config, input}. Owned. */
+json_t *google_interactions_build_request(const ai_model_t *m, const ai_context_t *ctx, const ai_stream_opts_t *o);
+/* convertInteractionSteps: the full ordered step history (user_input/thought/model_output/function_call/
+ * function_result). Owned. */
+json_t *google_interactions_steps(const ai_model_t *m, const ai_context_t *ctx);
+/* requestGoogleAiUltraReconsent: the next Google AI Ultra sign-in forces Google's consent screen (email, may be NULL,
+ * becomes its login hint); written to <agentDir>/google-ai-ultra-reconsent.json */
+void google_ultra_request_reconsent(const char *email);
+/* interactionRefusal: the error text for a refused per-user quota request (the plan's own copy for a spent allowance,
+ * a zero quota, plan eligibility, a declined scope, unsupported regions); a grant missing the plan scope also requests
+ * re-consent. Shared by the chat transport and Gemini web search. Owned. */
+char *google_interactions_refusal(const char *model_id, int status, const char *body, const http_headers_t *h);
+/* isRetryableInteractionResponse: every retryable status except a 429 for a spent allowance or a zero quota */
+bool google_interactions_retryable(int status, const http_headers_t *h, const char *body);
+#define GOOGLE_INTERACTIONS_BASE_URL "https://generativelanguage.googleapis.com/v1beta"
+#define GOOGLE_INTERACTIONS_PATH "/interactions:createPerUserQuota"
+
 #endif
