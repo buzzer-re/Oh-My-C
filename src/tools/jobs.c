@@ -744,7 +744,7 @@ static char *bash_body(bgjob_t *x, void *ud, bool *failed) {
                      .merge_stderr = true,
                      .new_session = true,
                      .cancel = &x->cancel,
-                     .paused = toolcmd_run_verdict_waits(b->tc_run),
+                     .paused = toolcmd_run_paused(b->tc_run),
                      .on_output = bash_out,
                      .ud = x};
     char *tcpre = b->tc_run ? toolcmd_run_preamble(b->tc_run) : NULL;

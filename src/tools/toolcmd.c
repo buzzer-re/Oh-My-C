@@ -981,6 +981,8 @@ struct toolcmd_run {
     void *on_change_ud;
     int change_calls; /* on_change calls in flight (detach waits them out: their ud dies with the bash call) */
     volatile int verdict_waits; /* dispatches waiting on the user's verdict (toolcmd_run_verdict_waits) */
+    volatile int pause_waits;   /* dispatches waiting on the user: verdicts and approval dialogs (toolcmd_run_paused) */
+    volatile sig_atomic_t settled; /* the shell run is over: open approvals close (toolCommandSignal's end) */
     pthread_cond_t change_done;
     pthread_mutex_t mu;
 };
@@ -1006,6 +1008,8 @@ static void run_unref(toolcmd_run_t *r) {
 }
 
 const volatile int *toolcmd_run_verdict_waits(toolcmd_run_t *r) { return r ? &r->verdict_waits : NULL; }
+
+const volatile int *toolcmd_run_paused(toolcmd_run_t *r) { return r ? &r->pause_waits : NULL; }
 
 void toolcmd_run_ref(toolcmd_run_t *r) {
     if (!r) return;
@@ -1201,6 +1205,7 @@ void toolcmd_run_detach(toolcmd_run_t *r) {
 
 void toolcmd_run_end(toolcmd_run_t *r) {
     if (!r) return;
+    r->settled = 1; /* toolCommandSignal's end: approvals still open close as refusals */
     pthread_mutex_lock(&g_mu);
     for (size_t i = 0; i < g_runs.n; i++)
         if (g_runs.v[i] == r) {
@@ -1413,9 +1418,13 @@ static void dispatch_call(void *ud, json_t *args, toolcli_result_t *res) {
         json_set_str(call, "id", d->invocation_id);
         json_set_str(call, "name", t->name);
         json_set(call, "arguments", json_clone(validated));
-        blocked = a->hooks.approve_tool(a->hooks.ud, a, call, validated, &reason) == TOOL_BLOCK;
+        /* awaitingApproval: the run's deadline pauses while the user decides; the dialog closes once the run ends */
+        __atomic_add_fetch(&r->pause_waits, 1, __ATOMIC_SEQ_CST);
+        blocked = a->hooks.approve_tool(a->hooks.ud, a, call, validated, &r->settled, &reason) == TOOL_BLOCK;
+        __atomic_sub_fetch(&r->pause_waits, 1, __ATOMIC_SEQ_CST);
         json_free(call);
     }
+    if (!blocked && r->settled) blocked = true; /* a late answer runs nothing */
     if (blocked) {
         tool_result_error(&out, "%s", reason ? reason : "Tool call was blocked");
     } else {
@@ -1430,9 +1439,9 @@ static void dispatch_call(void *ud, json_t *args, toolcli_result_t *res) {
         /* `propose` waits on the user's verdict (omp awaitingVerdict): the bash run's deadline and its foreground wait
          * hold until it returns */
         bool verdict = str_eq(t->name, "propose");
-        if (verdict) __atomic_add_fetch(&r->verdict_waits, 1, __ATOMIC_SEQ_CST);
+        if (verdict) __atomic_add_fetch(&r->verdict_waits, 1, __ATOMIC_SEQ_CST), __atomic_add_fetch(&r->pause_waits, 1, __ATOMIC_SEQ_CST);
         t->execute(t, &d->ctx, validated, &out);
-        if (verdict) __atomic_sub_fetch(&r->verdict_waits, 1, __ATOMIC_SEQ_CST);
+        if (verdict) __atomic_sub_fetch(&r->verdict_waits, 1, __ATOMIC_SEQ_CST), __atomic_sub_fetch(&r->pause_waits, 1, __ATOMIC_SEQ_CST);
         if (!out.content) out.content = json_arr();
         json_set_int(d->dispatch, "exitCode", out.is_error ? 1 : 0);
         if (out.details) json_set(d->dispatch, "inner", json_clone(out.details));

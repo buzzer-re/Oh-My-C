@@ -140,9 +140,13 @@ void toolcmd_run_unref(toolcmd_run_t *r);
 /* the bash call returned (its ctx is gone); dispatches keep running with the run's own state */
 void toolcmd_run_detach(toolcmd_run_t *r);
 /* awaitingVerdict: nonzero while one of the run's tool commands waits on the user's verdict (`propose`); a bash run's
- * deadline and auto-background wait hold meanwhile. NULL without a run. */
+ * auto-background wait holds meanwhile. NULL without a run. */
 const volatile int *toolcmd_run_verdict_waits(toolcmd_run_t *r);
-/* the shell run is over: unregister and release */
+/* nonzero while a tool command waits on the user (a verdict or an approval dialog, omp awaitingApproval): the run's
+ * deadline pauses, since the user's time is not the run's. NULL without a run. */
+const volatile int *toolcmd_run_paused(toolcmd_run_t *r);
+/* the shell run is over: approvals its tool commands left open close, a late answer runs nothing (omp df191c0cbd);
+ * unregister and release */
 void toolcmd_run_end(toolcmd_run_t *r);
 
 /* `omc __tool-command <socket> <run> <name> [args...]`: the helper the command functions exec. Returns the exit code. */

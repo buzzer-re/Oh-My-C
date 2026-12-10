@@ -174,8 +174,10 @@ typedef struct {
     /* Called before executing a tool call. Return TOOL_BLOCK and set *reason (owned) to refuse. */
     tool_gate_t (*before_tool)(void *ud, agent_t *a, const json_t *tool_call, char **reason);
     /* Called once the arguments validated, right before the tool runs (omp's approval gate inside the wrapped
-     * `execute`): `args` are the normalized arguments. Return TOOL_BLOCK and set *reason (owned) to refuse. */
-    tool_gate_t (*approve_tool)(void *ud, agent_t *a, const json_t *tool_call, const json_t *args, char **reason);
+     * `execute`): `args` are the normalized arguments. Return TOOL_BLOCK and set *reason (owned) to refuse. A prompt
+     * closes as a refusal once `*cancel` is set (NULL: the agent's abort flag). */
+    tool_gate_t (*approve_tool)(void *ud, agent_t *a, const json_t *tool_call, const json_t *args, volatile sig_atomic_t *cancel,
+                                char **reason);
     /* Called after a tool finished; may modify the result. */
     void (*after_tool)(void *ud, agent_t *a, const json_t *tool_call, tool_result_t *res);
     /* Transform the message list right before an LLM call (compaction, injections). Return owned array or NULL. */

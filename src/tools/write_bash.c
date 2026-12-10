@@ -1324,7 +1324,7 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
                     json_set_str(call, "id", ctx->tool_call_id ? ctx->tool_call_id : "");
                     json_set_str(call, "name", "edit");
                     json_set(call, "arguments", json_clone(ea));
-                    blocked = a->hooks.approve_tool(a->hooks.ud, a, call, ea, &reason) == TOOL_BLOCK;
+                    blocked = a->hooks.approve_tool(a->hooks.ud, a, call, ea, NULL, &reason) == TOOL_BLOCK;
                     json_free(call);
                 }
                 if (blocked) {
@@ -1630,7 +1630,7 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
                          .new_session = true,
                          .use_pty = pty,
                          .cancel = ctx->cancel,
-                         .paused = toolcmd_run_verdict_waits(tc_run),
+                         .paused = toolcmd_run_paused(tc_run),
                          .on_output = bash_on_output,
                          .ud = &bs,
                          .powershell = ps,

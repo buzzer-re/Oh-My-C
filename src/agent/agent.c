@@ -1691,7 +1691,7 @@ static void run_tool(tool_job_t *j) {
                 free(recv);
                 free(verr);
             } else if (a->hooks.approve_tool &&
-                       a->hooks.approve_tool(a->hooks.ud, a, j->call, j->args, &reason) == TOOL_BLOCK) {
+                       a->hooks.approve_tool(a->hooks.ud, a, j->call, j->args, NULL, &reason) == TOOL_BLOCK) {
                 free(recv);
                 tool_result_error(&j->res, "%s", reason ? reason : "Tool call was blocked");
             } else {
