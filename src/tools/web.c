@@ -459,8 +459,28 @@ const char *web_bot_wall(int status, const char *content_type, const char *cf_mi
 
 /* ---------- read URL ---------- */
 
-static const char *BROWSER_UA =
-    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0 Safari/537.36";
+/* agent_ladder / chromeUserAgent (omp cf0d307819, b3e9aa96b0): Chrome's stable major now, counted in four-week
+ * releases from Chrome 131 (2024-11-12): edges such as Akamai refuse a Chrome major a few releases old */
+static int chrome_major(void) {
+    const int64_t chrome_131_ms = 1731369600000LL, release_ms = 28LL * 86400000LL;
+    int64_t now = now_ms();
+    return 131 + (now > chrome_131_ms ? (int)((now - chrome_131_ms) / release_ms) : 0);
+}
+
+static char *chrome_ua(const char *platform) {
+    return xasprintf("Mozilla/5.0 (%s) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/%d.0.0.0 Safari/537.36", platform, chrome_major());
+}
+
+/* the reader's user agents, tried in turn while the site refuses the previous one */
+#define UA_RUNGS 3
+static char *ladder_agent(int rung) {
+    if (rung == 0) return xstrdup("curl/8.0");
+    if (rung == 1) return xstrdup("Mozilla/5.0 (compatible; TextBot/1.0)");
+    return chrome_ua("Windows NT 10.0; Win64; x64");
+}
+
+/* wall.rs BLOCKED_STATUSES: the refusals that rotate the agent */
+static bool refusal_status(int status) { return status == 403 || status == 429 || status == 503 || status == 999; }
 
 /* parse_refresh: the target of a `Refresh` header or meta refresh value (`5; url=/next`) against `base`, with its delay;
  * NULL without a target (a bare delay only reloads) */
@@ -558,6 +578,50 @@ static bool same_page(const char *a, const char *b) {
     return la == lb && !strncmp(a, b, la);
 }
 
+/* one page fetch as `agent`: cookies carry across redirects, and a `Refresh` header (or, rendered, a meta refresh) of
+ * at most 10 s to another http(s) page is followed, up to 5 hops (omp 791261a9b9's reader) */
+static int fetch_page(const char *url, const char *agent, bool raw, volatile sig_atomic_t *cancel, http_resp_t *r) {
+    http_headers_t h = {0};
+    http_headers_add(&h, "User-Agent", agent);
+    http_headers_add(&h, "Accept", "text/html,application/xhtml+xml,application/json;q=0.9,text/plain;q=0.8,*/*;q=0.5");
+    http_headers_add(&h, "Accept-Language", "en-US,en;q=0.9");
+    /* an agent claiming a browser engine sends the navigation headers a browser sends */
+    if (strstr(agent, "AppleWebKit/") || strstr(agent, "Gecko/")) {
+        http_headers_add(&h, "Sec-Fetch-Dest", "document");
+        http_headers_add(&h, "Sec-Fetch-Mode", "navigate");
+        http_headers_add(&h, "Sec-Fetch-Site", "none");
+        http_headers_add(&h, "Sec-Fetch-User", "?1");
+        http_headers_add(&h, "Upgrade-Insecure-Requests", "1");
+    }
+    http_req_t req = {.method = "GET", .url = url, .headers = &h, .timeout_ms = 30000, .max_redirects = 10,
+                      .max_body = 20u << 20, .cancel = cancel, .cookies = true};
+    int rc = http_request(&req, r);
+    char *hop_url = NULL;
+    for (int hops = 0; rc == 0 && r->status < 400 && hops < MAX_REFRESH_HOPS; hops++) {
+        const char *page = r->final_url ? r->final_url : url;
+        const char *hv = http_headers_get(&r->headers, "Refresh");
+        const char *rct = http_headers_get(&r->headers, "Content-Type");
+        char *meta = NULL;
+        if (!hv && !raw && rct && str_istr(rct, "html") && r->body && str_istr(r->body, "refresh")) meta = meta_refresh(r->body, r->body_len);
+        long delay = 0;
+        char *target = hv ? parse_refresh(hv, page, &delay) : meta ? parse_refresh(meta, page, &delay) : NULL;
+        free(meta);
+        if (!target || delay > MAX_REFRESH_DELAY_SECS || !(str_starts(target, "http://") || str_starts(target, "https://")) ||
+            same_page(target, page)) {
+            free(target);
+            break;
+        }
+        free(hop_url);
+        hop_url = target;
+        http_resp_free(r);
+        req.url = hop_url;
+        rc = http_request(&req, r);
+    }
+    free(hop_url);
+    http_headers_free(&h);
+    return rc;
+}
+
 int web_read_url(tool_env_t *env, const char *url_in, volatile sig_atomic_t *cancel, tool_result_t *out) {
     UNUSED(env);
     /* selector after the last '/' segment: https://x/y:raw or :10-20 */
@@ -579,39 +643,20 @@ int web_read_url(tool_env_t *env, const char *url_in, volatile sig_atomic_t *can
         } else break;
         *colon = 0;
     }
-    http_headers_t h = {0};
-    http_headers_add(&h, "User-Agent", BROWSER_UA);
-    http_headers_add(&h, "Accept", "text/html,application/xhtml+xml,application/json;q=0.9,text/plain;q=0.8,*/*;q=0.5");
-    http_headers_add(&h, "Accept-Language", "en-US,en;q=0.9");
-    /* cookies carry across redirects, and a `Refresh` header (or, rendered, a meta refresh) of at most 10 s to another
-     * http(s) page is followed, up to 5 hops (omp 791261a9b9's reader) */
-    http_req_t req = {.method = "GET", .url = url, .headers = &h, .timeout_ms = 30000, .max_redirects = 10,
-                      .max_body = 20u << 20, .cancel = cancel, .cookies = true};
+    /* the user agent ladder (omp cf0d307819): a refusal or a bot wall rotates to the next agent; the last answer stands */
     http_resp_t r;
-    int rc = http_request(&req, &r);
-    char *hop_url = NULL;
-    for (int hops = 0; rc == 0 && r.status < 400 && hops < MAX_REFRESH_HOPS; hops++) {
-        const char *page = r.final_url ? r.final_url : url;
-        const char *hv = http_headers_get(&r.headers, "Refresh");
+    int rc = 0;
+    for (int rung = 0; rung < UA_RUNGS; rung++) {
+        if (rung) http_resp_free(&r);
+        char *agent = ladder_agent(rung);
+        rc = fetch_page(url, agent, raw, cancel, &r);
+        free(agent);
+        if (rc != 0) break;
         const char *rct = http_headers_get(&r.headers, "Content-Type");
-        char *meta = NULL;
-        if (!hv && !raw && rct && str_istr(rct, "html") && r.body && str_istr(r.body, "refresh")) meta = meta_refresh(r.body, r.body_len);
-        long delay = 0;
-        char *target = hv ? parse_refresh(hv, page, &delay) : meta ? parse_refresh(meta, page, &delay) : NULL;
-        free(meta);
-        if (!target || delay > MAX_REFRESH_DELAY_SECS || !(str_starts(target, "http://") || str_starts(target, "https://")) ||
-            same_page(target, page)) {
-            free(target);
+        if (!refusal_status(r.status) &&
+            !web_bot_wall(r.status, rct ? rct : "", http_headers_get(&r.headers, "cf-mitigated"), r.body, r.body_len))
             break;
-        }
-        free(hop_url);
-        hop_url = target;
-        http_resp_free(&r);
-        req.url = hop_url;
-        rc = http_request(&req, &r);
     }
-    free(hop_url);
-    http_headers_free(&h);
     if (rc != 0) {
         tool_result_error(out, "Failed to fetch %s: %s", url, r.error ? r.error : "unknown error");
         http_resp_free(&r);
@@ -1083,7 +1128,9 @@ int ws_search_ddg(const char *q, int limit, const char *recency, sresults_t *out
     char *url = xasprintf("https://html.duckduckgo.com/html/?q=%s%s", eq, df);
     free(eq);
     http_headers_t h = {0};
-    http_headers_add(&h, "User-Agent", BROWSER_UA);
+    char *ua = chrome_ua("Macintosh; Intel Mac OS X 10_15_7");
+    http_headers_add(&h, "User-Agent", ua);
+    free(ua);
     http_headers_add(&h, "Accept", "text/html");
     http_resp_t r;
     int rc = ws_get(url, &h, ws_timeout_ms(), &r);
