@@ -2346,6 +2346,46 @@ static void test_agent_colors(void) {
     tui_theme_free(ti);
 }
 
+/* escape sequences in the source are terminal control, not Markdown (omp 962054a8bf, 0b26253e32, 16749997cd): a
+ * pre-painted OSC 8 target stays opaque to autolinks and delimiters, a pre-painted color outlives nested styles */
+static void test_markdown_escapes(void) {
+    tui_md_opts_t o;
+    tui_md_opts_default(&o);
+    o.hyperlinks = true;
+    strvec_t out = {0};
+    const char *target = "file:///home/user@host.example/.omp/agent/skills/typescript/SKILL.md";
+    char *src = xasprintf("see \x1b]8;;%s\x07\xe2\x9d\xaf typescript\x1b]8;;\x07 for example", target);
+    tui_md_render(src, 80, &o, &out);
+    char *p = tui_strip_ansi(out.n ? out.v[0] : "");
+    CHECK(out.n == 1 && !strcmp(p, "see \xe2\x9d\xaf typescript for example"));
+    CHECK(out.n && !strstr(out.v[0], "mailto:") && strstr(out.v[0], target));
+    free(p), free(src);
+    strvec_free(&out);
+    tui_md_render("*before \x1b]8;;file:///home/user/my_skills/a*b/c[1]/SKILL.md\x07" "chip\x1b]8;;\x07 after*", 80, &o, &out);
+    p = tui_strip_ansi(out.n ? out.v[0] : "");
+    CHECK(out.n == 1 && !strcmp(p, "before chip after"));
+    free(p);
+    strvec_free(&out);
+    tui_md_render("~~gone \x1b]8;;file:///x~~y\x07" "chip\x1b]8;;\x07 too~~ kept", 80, &o, &out);
+    p = tui_strip_ansi(out.n ? out.v[0] : "");
+    CHECK(out.n == 1 && !strcmp(p, "gone chip too kept"));
+    CHECK(out.n && strstr(out.v[0], "\x1b[9m"));
+    free(p);
+    strvec_free(&out);
+    /* a pre-painted color goes back over the prose style after an emphasis closes, and leaves with its reset */
+    tui_md_render("\x1b[38;2;255;0;0mred **bold** red\x1b[39m plain", 80, &o, &out);
+    const char *row = out.n ? out.v[0] : "";
+    const char *after_bold = strstr(row, "bold");
+    CHECK(after_bold && strstr(after_bold, "38;2;255;0;0m red"));
+    strvec_free(&out);
+    tui_md_render("one<br>\x1b[38;2;255;0;0m   a\\_b\x1b[39m two", 80, &o, &out);
+    strvec_t plain = {0};
+    for (size_t i = 0; i < out.n; i++) strvec_push_own(&plain, tui_strip_ansi(out.v[i]));
+    CHECK(plain.n == 2 && !strcmp(plain.v[0], "one") && !strcmp(plain.v[1], "a_b two"));
+    strvec_free(&plain);
+    strvec_free(&out);
+}
+
 /* MarkdownLook.linkUrls (tui.showLinkUrl): off drops ` (href)` only where OSC 8 links the label (omp ce32dc5f17);
  * codeFrame (tui.codeFrame): dashed hairlines with the language, capped at 80 cells (omp #20913, f3e4fa984f) */
 static void test_markdown_look(void) {
@@ -2904,6 +2944,7 @@ int main(void) {
     test_emoji_forms();
     test_latex();
     test_markdown_look();
+    test_markdown_escapes();
     test_popup_window();
     test_ime_safe_box();
     test_agent_colors();
