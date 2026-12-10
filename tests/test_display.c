@@ -429,6 +429,7 @@ static double aspect_of(const char *settings_json, const char *profile) {
     return a;
 }
 
+#ifndef _WIN32 /* the WSL lookup runs off Windows only */
 static json_t *g_fake_fs; /* {path: {text, mtime}} */
 static strvec_t g_fake_reads;
 static char *fake_read(const char *path, size_t *n) {
@@ -459,6 +460,7 @@ static void fake_file(const char *path, const char *text, double mtime) {
     json_set_num(e, "mtime", mtime);
     json_set(g_fake_fs, path, e);
 }
+#endif
 
 #define GUID "{61C54BBD-C2C6-5271-96E7-009A87FF44BF}"
 #define GUID_LC "{61c54bbd-c2c6-5271-96e7-009a87ff44bf}"
