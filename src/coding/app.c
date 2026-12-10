@@ -649,6 +649,8 @@ static void fill_request_opts(app_t *a, ai_stream_opts_t *o) {
     o->text_verbosity = settings_str("textVerbosity", "low");
     o->hide_thinking_summary = settings_bool("omitThinking", false);
     o->thinking_progress_updates = settings_bool("thinkingProgressUpdates", false);
+    /* settings-stream-fn.ts: relocateForeignReasoning rides every request as relocateDemotedReasoning */
+    o->relocate_demoted_reasoning = settings_bool("relocateForeignReasoning", false);
     o->anthropic_cache_keepalive = settings_bool("providers.anthropic.cacheKeepalive", false);
     o->loop_guard_enabled = settings_bool("model.loopGuard.enabled", true) ? 1 : -1;
     o->loop_guard_check_text = settings_bool("model.loopGuard.checkAssistantContent", true) ? 1 : -1;

@@ -256,6 +256,10 @@ typedef struct {
     /* omitDemotedReasoning (Anthropic Messages): leave out other models' reasoning that would replay as text (after a
      * reasoning_extraction refusal); a refused request reports demotedReasoningBlocks when it carried some */
     bool omit_demoted_reasoning;
+    /* relocateDemotedReasoning (setting relocateForeignReasoning): on a classifierCotExtraction target (Claude), move
+     * the structured items of other models' demoted reasoning into the turn's tool result instead of dropping it;
+     * omit_demoted_reasoning wins */
+    bool relocate_demoted_reasoning;
     bool hide_thinking_summary;
     bool thinking_progress_updates; /* thinkingProgressUpdates: Claude's progress notes instead of thinking summaries */
     bool anthropic_cache_keepalive; /* providers.anthropic.cacheKeepalive: keep a subscription's 1-hour cache warm */
@@ -332,6 +336,8 @@ typedef struct {
     json_t *messages;      /* array of messages (borrowed) */
     json_t *tools;         /* array of {name, description, parameters} (borrowed, may be NULL) */
     bool drop_encrypted_reasoning; /* Responses: replay no earlier turn's encrypted reasoning (a refused replay's retry) */
+    /* the request's omit/relocate_demoted_reasoning options (ai_stream copies them here for the message transform) */
+    bool omit_demoted_reasoning, relocate_demoted_reasoning;
 } ai_context_t;
 
 /* ---------- events ---------- */
@@ -562,7 +568,22 @@ void ai_apply_headers(http_headers_t *h, const ai_model_t *m, const ai_stream_op
 /* kDemotedThinking: marks a text block ai_transform_messages synthesized from another model's thinking (encoders build
  * their own wire blocks, so the key never reaches a provider or the session) */
 #define AI_DEMOTED_THINKING_KEY "__demotedThinking"
+#define AI_DEMOTED_SOURCE_KEY "__demotedSource" /* demotedThinkingSource: the reasoning text before rendering */
 json_t *ai_transform_messages(const json_t *messages, const ai_model_t *target);
+/* ai_transform_messages for a request: on a classifierCotExtraction target, demoted foreign reasoning is dropped from
+ * assistant turns, or with `relocate` (and not `omit`) its structured items move into the turn's tool result */
+json_t *ai_transform_messages_ex(const json_t *messages, const ai_model_t *target, bool omit, bool relocate);
+/* ai_transform_messages_ex with the context's demotion options */
+static inline json_t *ai_transform_ctx(const ai_context_t *ctx, const ai_model_t *target) {
+    return ai_transform_messages_ex(ctx ? ctx->messages : NULL, target, ctx && ctx->omit_demoted_reasoning,
+                                    ctx && ctx->relocate_demoted_reasoning);
+}
+/* demotion.c: stripDemotedThinking over transformed messages (consumed; returns the result, owned) */
+json_t *ai_strip_demoted_thinking(json_t *messages, bool relocate);
+/* extractStructuredDemotedThinking: fenced code blocks and anchored technical list items of a reasoning text. Owned. */
+char *ai_extract_structured_demoted(const char *text);
+/* wrapToolResultAsJson: tool result text as `{"output":…}` / `{"error":…}` (compat wrapToolResultJson). Owned. */
+char *ai_wrap_tool_result_json(const char *text, bool is_error);
 /* OpenAI Responses remote compaction (agent compaction/openai.ts requestOpenAiRemoteCompaction): POST
  * <base>/responses/compact {model, input, instructions, prompt_cache_key?} with `messages` (LLM messages) encoded as
  * Responses input after `previous` (a prior replacementHistory, borrowed, may be NULL). Owned

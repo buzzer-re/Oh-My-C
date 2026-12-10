@@ -577,6 +577,14 @@ static json_t *stream_attempt(const ai_model_t *model, const ai_context_t *ctx, 
             opts = &sampled;
         }
     }
+    /* the encoders' message transform reads the request's demoted-reasoning options off the context */
+    ai_context_t demote_ctx;
+    if (ctx && (opts->omit_demoted_reasoning || opts->relocate_demoted_reasoning)) {
+        demote_ctx = *ctx;
+        demote_ctx.omit_demoted_reasoning = opts->omit_demoted_reasoning;
+        demote_ctx.relocate_demoted_reasoning = opts->relocate_demoted_reasoning;
+        ctx = &demote_ctx;
+    }
     /* assertProviderEnabled: a provider the auth rules turn off is never called (nor probed), even with a key passed in */
     json_t *paused = paused_message(model, cb, ud);
     if (paused) return paused;
@@ -989,6 +997,14 @@ static char *html_clean_fragment(const char *s, size_t n) {
     }
     sb_free(&d);
     return sb_detach(&o);
+}
+
+char *ai_wrap_tool_result_json(const char *text, bool is_error) {
+    json_t *o = json_obj();
+    json_set_str(o, is_error ? "error" : "output", text ? text : "");
+    char *s = json_dump_js(o);
+    json_free(o);
+    return s;
 }
 
 char *ai_summarize_html_error(const char *body, int status, const char *content_type) {
@@ -2006,6 +2022,7 @@ static json_t *demoted_text_block(const ai_model_t *target, const char *th) {
     json_set_str(tb, "type", "text");
     json_set_str(tb, "text", txt);
     json_set_bool(tb, AI_DEMOTED_THINKING_KEY, true); /* kDemotedThinking: never on the wire */
+    json_set_str(tb, AI_DEMOTED_SOURCE_KEY, th);
     free(txt);
     return tb;
 }
@@ -2086,8 +2103,18 @@ static json_t *split_inband_thinking(const char *text, const ai_model_t *target)
 }
 
 json_t *ai_transform_messages(const json_t *messages, const ai_model_t *target) {
-    /* Claude reads another model's reasoning only as demoted text, which the omitDemotedReasoning retry can leave out */
-    bool splits_inband = target && anthropic_class("", target->id);
+    return ai_transform_messages_ex(messages, target, false, false);
+}
+
+json_t *ai_transform_messages_ex(const json_t *messages, const ai_model_t *target, bool omit, bool relocate) {
+    /* targets with a CoT-extraction classifier (catalog classifierCotExtraction) take foreign reasoning out of assistant
+     * prose: dropped, or with `relocate` moved into bounded structured tool_result context; reasoning another model
+     * wrote inline as `<think>` text is marked the same way */
+    const json_t *cot = target && compat_catalog_policy
+                            ? compat_catalog_policy(target->provider, target->api, target->id, "classifierCotExtraction")
+                            : NULL;
+    bool strips_foreign = json_is_bool(cot) && cot->u.b;
+    bool splits_inband = target && (strips_foreign || anthropic_class("", target->id));
     bool claude_target = target && anthropic_class(target->provider, target->id);
     json_t *out = json_arr();
     json_t *msg;
@@ -2278,6 +2305,7 @@ json_t *ai_transform_messages(const json_t *messages, const ai_model_t *target) 
     }
     strvec_free(&pending_ids);
     strvec_free(&pending_names);
+    if (strips_foreign) out = ai_strip_demoted_thinking(out, relocate && !omit);
     json_t *split = target ? json_get(target->compat, "splitToolCalls") : NULL;
     if (!split && target) split = json_get(target->compat_defaults, "splitToolCalls");
     if (json_is_bool(split) && split->u.b) out = split_tool_calls(out);

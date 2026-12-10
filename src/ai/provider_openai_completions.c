@@ -798,7 +798,7 @@ json_t *oaic_convert_messages(const ai_model_t *m, const ai_context_t *ctx, cons
     }
     json_free(sys);
 
-    json_t *msgs = ai_transform_messages(ctx->messages, m);
+    json_t *msgs = ai_transform_ctx(ctx, m);
     const char *last_role = NULL;
     size_t n = json_len(msgs);
     for (size_t i = 0; i < n; i++) {
@@ -888,7 +888,11 @@ json_t *oaic_convert_messages(const ai_model_t *m, const ai_context_t *ctx, cons
                 }
                 json_t *o = json_obj();
                 json_set_str(o, "role", "tool");
-                json_set_str(o, "content", body);
+                /* compat wrapToolResultJson (OpenRouter Gemini): `{"output":…}` / `{"error":…}`, which its tool output
+                 * parser reads whole instead of scraping fragments */
+                if (json_truthy(oai_cget(m, over, "wrapToolResultJson")))
+                    json_set(o, "content", json_str_own(ai_wrap_tool_result_json(body, json_get_bool(tm, "isError", false))));
+                else json_set_str(o, "content", body);
                 json_set(o, "tool_call_id", json_str_own(id));
                 if (tool_name && json_get_str(tm, "toolName")) json_set_str(o, "name", json_get_str(tm, "toolName"));
                 json_push(out, o);

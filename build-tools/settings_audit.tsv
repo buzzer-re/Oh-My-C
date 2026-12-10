@@ -215,7 +215,6 @@ composer.predictionTimeoutMs	inert	added in omp 19.4.10: stream e wires the pred
 dev.perfSampling	inert	added in omp 19.4.10: no CPU sampler or /perf (out of scope)
 compaction.idleMethodOrder	inert	added in omp 19.4.10: stream d wires unified compaction methods
 compaction.spotlightTargetTokens	inert	added in omp 19.4.10: spotlight compaction needs the omp-hosted Spotlight service
-relocateForeignReasoning	inert	added in omp 19.4.9: stream a wires it
 task.pendingJobs	inert	added in omp 19.4.9: stream d wires it
 task.maxIdleAgents	inert	added in omp 19.4.10: stream d wires it
 task.agentCacheRetentionOverrides	inert	added in omp 19.4.10: stream d wires it

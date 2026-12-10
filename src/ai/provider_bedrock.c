@@ -480,10 +480,12 @@ static json_t *convert_assistant(const ai_model_t *m, const json_t *msg, char **
     return wire_msg("assistant", blocks);
 }
 
-static json_t *convert_messages(const ai_model_t *m, const json_t *messages, cache_policy_t *cp, char **err) {
+static json_t *convert_messages(const ai_model_t *m, const ai_context_t *ctx, cache_policy_t *cp, char **err) {
     json_t *result = json_arr();
+    const json_t *messages = ctx ? ctx->messages : NULL;
     json_t *empty = messages ? NULL : json_arr();
-    json_t *tm = ai_transform_messages(messages ? messages : empty, m);
+    json_t *tm = ai_transform_messages_ex(messages ? messages : empty, m, ctx && ctx->omit_demoted_reasoning,
+                                          ctx && ctx->relocate_demoted_reasoning);
     json_free(empty);
     size_t n = json_len(tm);
     for (size_t i = 0; i < n && !*err; i++) {
@@ -825,7 +827,7 @@ void bedrock_build_request(const ai_model_t *m, const ai_context_t *ctx, const a
     resolve_options(m, o, &r);
     cache_policy_t cp = prompt_cache_policy(m, cache_retention(o));
     char *err = NULL;
-    json_t *msgs = convert_messages(m, ctx ? ctx->messages : NULL, &cp, &err);
+    json_t *msgs = convert_messages(m, ctx, &cp, &err);
     if (err) {
         json_free(msgs);
         out->error = err;

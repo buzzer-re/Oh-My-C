@@ -868,6 +868,43 @@ static void test_split_tool_calls(void) {
     json_free(t.raw);
 }
 
+/* omp 81804260b2: compat wrapToolResultJson (OpenRouter Gemini) sends tool output as `{"output":…}` / `{"error":…}` */
+static void test_wrap_tool_result_json(void) {
+    static const char HIST[] =
+        "[{\"role\":\"user\",\"content\":\"go\",\"timestamp\":1},"
+        "{\"role\":\"assistant\",\"api\":\"openai-completions\",\"provider\":\"openrouter\",\"model\":\"google/gemini-3.1-pro\","
+        "\"stopReason\":\"toolUse\",\"timestamp\":1,\"content\":["
+        "{\"type\":\"toolCall\",\"id\":\"call_1\",\"name\":\"read\",\"arguments\":{\"path\":\"a\"}},"
+        "{\"type\":\"toolCall\",\"id\":\"call_2\",\"name\":\"read\",\"arguments\":{\"path\":\"b\"}}]},"
+        "{\"role\":\"toolResult\",\"toolCallId\":\"call_1\",\"toolName\":\"read\",\"content\":[{\"type\":\"text\",\"text\":\"note {x} \\\"q\\\"\"}],"
+        "\"isError\":false,\"timestamp\":2},"
+        "{\"role\":\"toolResult\",\"toolCallId\":\"call_2\",\"toolName\":\"read\",\"content\":[{\"type\":\"text\",\"text\":\"ENOENT\"}],"
+        "\"isError\":true,\"timestamp\":2}]";
+    tmodel_t t;
+    model_init(&t, "{\"id\":\"google/gemini-3.1-pro\",\"api\":\"openai-completions\",\"provider\":\"openrouter\","
+                   "\"compat\":{\"wrapToolResultJson\":true}}");
+    json_t *msgs = J(HIST);
+    ai_context_t ctx = {.messages = msgs};
+    ai_stream_opts_t o;
+    ai_stream_opts_init(&o);
+    json_t *p = oaic_build_request(&t.m, &ctx, &o), *m;
+    sb_t got = SB_INIT;
+    json_arr_foreach(json_get(p, "messages"), i, m) if (str_eq(json_get_str(m, "role"), "tool")) sb_appendf(&got, "%s|", json_get_str(m, "content"));
+    CHECK_STR(sb_cstr(&got), "{\"output\":\"note {x} \\\"q\\\"\"}|{\"error\":\"ENOENT\"}|");
+    sb_free(&got);
+    json_free(p);
+    json_free(t.raw);
+    model_init(&t, "{\"id\":\"google/gemini-3.1-pro\",\"api\":\"openai-responses\",\"provider\":\"openrouter\","
+                   "\"compat\":{\"wrapToolResultJson\":true}}");
+    json_t *in = oair_convert_input(&t.m, &ctx, 0), *it;
+    json_arr_foreach(in, i, it) if (str_eq(json_get_str(it, "type"), "function_call_output")) sb_appendf(&got, "%s|", json_get_str(it, "output"));
+    CHECK_STR(sb_cstr(&got), "{\"output\":\"note {x} \\\"q\\\"\"}|{\"error\":\"ENOENT\"}|");
+    sb_free(&got);
+    json_free(in);
+    json_free(t.raw);
+    json_free(msgs);
+}
+
 /* compat.toolNamePrefix (Muse Code): declared tools, rebuilt calls and a forced choice use the wire name, a name the
  * prefix would push past the limit stays bare, and returned calls map back to the declared tool */
 static void test_tool_name_prefix(void) {
@@ -2561,6 +2598,7 @@ int main(void) {
     test_reasoning_opaque();
     test_gemini_thought_signatures();
     test_split_tool_calls();
+    test_wrap_tool_result_json();
     test_completions_stream_errors();
     test_responses_cache_write_ttl();
     test_responses_request();
