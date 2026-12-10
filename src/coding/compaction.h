@@ -52,6 +52,9 @@ int cmp_bridge_start(app_t *a, volatile sig_atomic_t *stop);
 /* resolveCompactionMethodOrder of compaction.methodOrder (owned strings); `a` (may be NULL) drops `remote` while a retry
  * fallback stands in for a primary that cannot replay its provider-native compaction */
 strvec_t cmp_method_order(const app_t *a);
+/* ManualCompactionNoOpError: a manual pass that changed nothing ("Nothing to compact…", "Already compacted",
+ * "Nothing to shake") is a warning and counts as done */
+bool cmp_noop_error(const char *err);
 /* canUseRemoteCompaction for omc's transports (OpenAI Responses V1, Anthropic compaction beta) */
 bool cmp_remote_supported(const ai_model_t *m);
 /* SessionMaintenance.contextFitsModel: the stored context (minus `excluded`) fits m's window less its reserve */

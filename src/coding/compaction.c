@@ -29,7 +29,10 @@
 #define SUPERSEDE_SUFFIX_TOKEN_LIMIT 8000
 #define PRUNE_IDLE_FLUSH_MS (90LL * 60000)
 
-static const char *const DEFAULT_METHODS[] = {"remote", "snapcompact", "handoff", "shake", "soft"};
+/* compaction/registry.ts COMPACTION_METHOD_DEFS order (DEFAULT_COMPACTION_METHOD_ORDER). omc runs remote, handoff, shake
+ * and soft; snapcompact and smolscan are not implemented and spotlight needs the omp-hosted service (never available,
+ * as for an omp session without Stencil access), so the ladders pass over those three. */
+static const char *const DEFAULT_METHODS[] = {"remote", "snapcompact", "handoff", "spotlight", "shake", "smolscan", "soft"};
 /* set while a bridge speculation is prepared: the history before the pending tool call is what it summarizes */
 static __thread bool tl_bridge;
 /* a claimed bridge speculation the next cmp_auto pass commits (owned until consumed) */
@@ -96,15 +99,16 @@ strvec_t cmp_method_order(const app_t *a) {
     return out;
 }
 
-/* compact-modes.ts overrides */
+bool cmp_noop_error(const char *err) {
+    return err && (str_starts(err, "Nothing to compact") || str_eq(err, "Already compacted") || str_eq(err, "Nothing to shake"));
+}
+
+/* registry.ts manualOverrides of `/compact <mode>` */
 static strvec_t mode_methods(const app_t *a, const char *mode) {
     strvec_t v = {0};
-    if (str_eq(mode, "soft")) strvec_push(&v, "soft");
-    else if (str_eq(mode, "remote")) {
-        strvec_push(&v, "remote");
-        strvec_push(&v, "soft");
-    } else if (str_eq(mode, "snapcompact")) strvec_push(&v, "snapcompact");
-    else return cmp_method_order(a);
+    if (!mode || !is_method(mode)) return cmp_method_order(a);
+    strvec_push(&v, mode);
+    if (str_eq(mode, "remote")) strvec_push(&v, "soft");
     return v;
 }
 
@@ -2340,7 +2344,7 @@ static int manual(app_t *a, const char *mode, const char *instructions, char **e
     bool explicit_snap = str_eq(mode, "snapcompact");
     /* a manual pass always compacts: soft summarization runs on any model, so it ends a configured order that omits
      * it; `/compact <mode>` keeps its pinned chain */
-    bool pinned = str_eq(mode, "soft") || str_eq(mode, "remote") || explicit_snap;
+    bool pinned = mode && is_method(mode);
     if (!pinned && !strvec_contains(&methods, "soft")) strvec_push(&methods, "soft");
     /* one handoff request by the active model instead of a summary of history the switch target cannot hold, even
      * outside methodOrder */
@@ -2413,6 +2417,33 @@ static int manual(app_t *a, const char *mode, const char *instructions, char **e
             if (!model->input_image)
                 *err = xasprintf("snapcompact needs a vision-capable model (%s is text-only). Run /compact %s instead.", model->id, fallback);
             else *err = xasprintf("snapcompact is not implemented in omc. Run /compact %s instead.", fallback);
+            break;
+        } else if (str_eq(m, "shake")) {
+            /* runsManually: only `/compact shake`; a progressive elide pass in place, no summary entry */
+            if (!str_eq(mode, "shake")) continue;
+            app_shake_result_t sr;
+            memset(&sr, 0, sizeof sr);
+            sr.mode = "elide";
+            shake_elide(a, &AGGRESSIVE_SHAKE, false, false, &sr);
+            if (cancelled(a)) {
+                *err = xstrdup("Compaction cancelled");
+                break;
+            }
+            if (sr.tool_results_dropped + sr.blocks_dropped + sr.thinking_dropped == 0 || sr.tokens_freed == 0) {
+                *err = xstrdup("Nothing to shake"); /* ManualCompactionNoOpError */
+                break;
+            }
+            rc = 0;
+            break;
+        } else if (str_eq(m, "spotlight")) {
+            /* omc has no Spotlight client: only an explicit request reports it, the way omp reports a session the
+             * service does not serve */
+            if (!str_eq(mode, "spotlight")) continue;
+            *err = xstrdup("spotlight compaction requires Stencil auth and Spotlight access (unavailable). Run /compact shake instead.");
+            break;
+        } else if (str_eq(m, "smolscan")) {
+            if (!str_eq(mode, "smolscan")) continue;
+            *err = xstrdup("smolscan is not implemented in omc. Run /compact soft instead.");
             break;
         } else if (!str_eq(m, "soft")) continue;
         bool remote = str_eq(m, "remote");
@@ -2655,6 +2686,7 @@ static const char *spec_method(app_t *a, bool skip_remote) {
             if (m && m->input_image) break; /* local: nothing to speculate */
             continue;
         }
+        if (str_eq(c, "spotlight")) continue; /* never available in omc (no Stencil access) */
         if (str_eq(c, "handoff") || str_eq(c, "soft")) out = str_eq(c, "handoff") ? "handoff" : "soft";
         break;
     }
@@ -2919,7 +2951,8 @@ static bool spec_defer(app_t *a, int64_t ctx) {
 
 static bool method_usable(const char *m, cmp_reason_t reason, const ai_model_t *model) {
     if (str_eq(m, "remote")) return remote_usable(model);
-    if (str_eq(m, "snapcompact")) return false; /* not implemented in omc */
+    /* snapcompact and smolscan are not implemented in omc; spotlight needs Stencil access omc never has */
+    if (str_eq(m, "snapcompact") || str_eq(m, "smolscan") || str_eq(m, "spotlight")) return false;
     if (str_eq(m, "handoff")) return reason != CMP_OVERFLOW;
     return true;
 }

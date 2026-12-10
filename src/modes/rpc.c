@@ -2771,7 +2771,7 @@ static void handoff_main(rpc_t *r, const json_t *cmd) {
     int rc = app_handoff_background(a, json_get_str(cmd, "customInstructions"), rpc_idle_commit, r, &err);
     json_t *en = json_obj();
     json_set_str(en, "type", "manual_compaction_end");
-    bool skipped = rc != 0 && err && (!strcmp(err, "Already compacted") || !strncmp(err, "Nothing to compact", 18));
+    bool skipped = rc != 0 && cmp_noop_error(err);
     if (rc == 0) json_set(en, "result", app_compaction_result(a));
     json_set_bool(en, "aborted", rc != 0 && !skipped && err && !strcmp(err, "Compaction cancelled"));
     if (skipped) json_set_bool(en, "skipped", true);
@@ -4367,7 +4367,7 @@ static void handle(rpc_t *r, json_t *cmd) {
         pthread_mutex_unlock(&r->mu);
         json_t *en = json_obj();
         json_set_str(en, "type", "manual_compaction_end");
-        bool skipped = rc != 0 && err && (!strcmp(err, "Already compacted") || !strncmp(err, "Nothing to compact", 18));
+        bool skipped = rc != 0 && cmp_noop_error(err);
         if (rc == 0) json_set(en, "result", app_compaction_result(a));
         json_set_bool(en, "aborted", rc != 0 && !skipped && a->agent->cancel);
         if (skipped) json_set_bool(en, "skipped", true);

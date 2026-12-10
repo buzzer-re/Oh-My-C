@@ -159,6 +159,7 @@ typedef struct {
     ui_t *u;
     int kind;
     bool resume; /* the compaction interrupted a live turn: resume it afterwards */
+    bool in_place; /* `/compact shake`: the branch was rewritten in place, no compaction entry redraws it */
     char *instructions;
     int rc;
     char *err;
@@ -173,7 +174,7 @@ static void bg_done(void *p) {
     else ui_working_stop(u);
     /* ManualCompactionNoOpError (omp 858d055d2b): nothing to compact is a warning and counts as "ok" (the transcript is
      * compact either way), so a plan approval goes on to its model switch and an interrupted turn resumes */
-    bool noop = b->err && (str_starts(b->err, "Nothing to compact") || !strcmp(b->err, "Already compacted"));
+    bool noop = cmp_noop_error(b->err);
     if (b->rc != 0 && noop) add_notice(u, "warning", b->err);
     else if (b->rc != 0) { /* executeCompaction: a background run reports like any manual compaction */
         const char *e = b->err ? b->err : "Compaction failed";
@@ -183,9 +184,9 @@ static void bg_done(void *p) {
             add_notice(u, "error", m);
             free(m);
         }
-    } else if (b->kind != BG_COMPACT) {
+    } else if (b->kind != BG_COMPACT || b->in_place) {
         ui_chat_rebuild(u); /* rebuildChatFromMessages: the summary landed behind the kept tail */
-        status(u, "Compaction complete");
+        if (b->kind != BG_COMPACT) status(u, "Compaction complete");
     }
     if (b->kind == BG_COMPACT && u->after_compact) {
         void (*then)(ui_t *, bool, void *) = u->after_compact;
@@ -228,13 +229,16 @@ static void *bg_main(void *p) {
     bg_t *b = p;
     app_t *a = b->u->app;
     if (b->kind == BG_COMPACT) {
-        /* `/compact [soft|remote|snapcompact] [focus]` (already validated by the slash handler) */
+        /* `/compact [mode] [focus]` (already validated by the slash handler) */
         const char *mode = NULL;
         char *focus = NULL, *perr = NULL;
         if (!slash_parse_compact_args(b->instructions, &mode, &focus, &perr)) {
             b->err = perr;
             b->rc = -1;
-        } else b->rc = app_compact_mode(a, mode, focus, &b->err);
+        } else {
+            b->in_place = str_eq(mode, "shake");
+            b->rc = app_compact_mode(a, mode, focus, &b->err);
+        }
         free(focus);
     } else {
         /* compact(focus, {mode: "handoff"}): applies at a turn boundary or, through the UI thread, once idle */

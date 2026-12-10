@@ -18,7 +18,7 @@ thinkingBudgets.*	wired	src/coding/app.c passes settings_get("thinkingBudgets") 
 github.cache.enabled	partial	omc keeps no issue/PR view cache: the switch only picks the freshness note
 read.summarize.enabled	partial	omc's summarizer is a line/indent heuristic, not omp's AST summarizer
 memory.backend	partial	`local` works; `mnemopi`/`hindsight` are ⛔ and behave as off
-compaction.methodOrder	partial	snapcompact entries are passed over (not implemented)
+compaction.methodOrder	partial	snapcompact and smolscan are not implemented and spotlight (omp-hosted) is never available: the ladders pass over them
 autoResume	partial	src/cli/cli.c resumes like --continue; no "Auto resume skipped" fallback when the saved model cannot be restored
 power.sleepPrevention	partial	src/coding/power.c: systemd-inhibit / caffeinate; no desktop ScreenSaver inhibit
 topP	wired	src/coding/app.c app_sampling_value: the /sampling session override, else this setting
