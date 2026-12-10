@@ -2380,8 +2380,11 @@ agent_tool_t *tool_wait_new(tool_env_t *env) {
     json_set_bool(dctx, "ladder", idle_to < 0);
     json_set_bool(dctx, "untilNews", idle_to == 0);
     json_set(dctx, "longest", json_str_own(usage_fmt_duration((double)(idle_to > 0 ? idle_to : WAIT_TOP_MS))));
-    char *desc = tool_prompt("wait", dctx);
+    char *full = tool_prompt("wait", dctx);
     json_free(dctx);
+    /* `pidwait -p PID` is a builtin of omp's embedded shell; the system's pidwait (procps) has no `-p` and macOS none */
+    char *desc = str_replace(full, "Need a specific external PID to exit? Run `pidwait -p PID` once with a finite timeout. ", "");
+    free(full);
     json_t *s = json_parse_str("{\"type\":\"object\",\"properties\":{},\"additionalProperties\":false}");
     agent_tool_t *t = agent_tool_new("wait", "Wait", desc, s, wait_execute);
     t->strict = TOOL_STRICT;
