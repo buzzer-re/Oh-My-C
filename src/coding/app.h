@@ -324,6 +324,11 @@ void app_set_plan_mode(app_t *a, bool on);
 void app_enter_plan_mode(app_t *a, const char *plan_file, bool apply_model);
 void app_exit_plan_mode(app_t *a, bool approval); /* approval: the plan executes (the entered flag stays) */
 void app_plan_apply_model(app_t *a); /* switch to modelRoles.plan (interactive plan entry) */
+/* ACP: change the mode without touching the model; app_plan_sync_model then switches to the plan role on entry or
+ * restores the pre-plan model after an exit (acp-agent.ts #syncPlanModel / #applyPlanModel) */
+void app_set_plan_mode_keep_model(app_t *a, bool on);
+void app_plan_sync_model(app_t *a);
+bool app_plan_model_tracked(const app_t *a); /* a plan role is configured or a pre-plan model waits to come back */
 void app_set_plan_file(app_t *a, const char *plan_file);   /* promote a reviewed plan into plan-mode state */
 void app_set_plan_review_ui(app_t *a, bool on);
 /* restore plan mode from the session's last mode_change (resume / switch): 1 plan, 0 none (plan_paused reads as none) */

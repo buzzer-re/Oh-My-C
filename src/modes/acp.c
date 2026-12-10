@@ -74,6 +74,7 @@ struct asess {
     tool_bridge_t bridge;
     bool lifetime_ready;     /* lifetimeUpdatesReady: the bootstrap guard or a client prompt proved the session is known */
     json_t *pending_compaction; /* compaction notifications captured before delivery opened; they cannot be rebuilt */
+    bool plan_model_pending; /* planModelSync: a mode switch's model change waits for the running turn to end */
     bool closed;
 };
 
@@ -2115,9 +2116,36 @@ static bool acp_plan_choice(void *ud, const char *title, const char *content) {
     return ok;
 }
 
-/* plan approved (`propose`): current_mode_update + config_option_update */
+/* #syncPlanModel: the plan role's model follows the mode. A switch made while a prompt runs or waits (approval runs
+ * inside the turn) waits for the turn to end, and the next prompt waits behind it: drain_plan_model on the turn thread
+ * reconciles the latest mode, never a stale switch. */
+static void sync_plan_model(asess_t *s) {
+    pthread_mutex_lock(&s->mu);
+    bool track = s->plan_model_pending || app_plan_model_tracked(s->app);
+    bool busy = track && s->turns.n > 0;
+    if (busy) s->plan_model_pending = true;
+    pthread_mutex_unlock(&s->mu);
+    if (track && !busy) app_plan_sync_model(s->app);
+}
+
+/* the turn thread, before a prompt runs and after it ends: apply a deferred switch, then tell the client */
+static void drain_plan_model(asess_t *s) {
+    for (;;) {
+        pthread_mutex_lock(&s->mu);
+        bool due = s->plan_model_pending && !s->closed;
+        s->plan_model_pending = false;
+        pthread_mutex_unlock(&s->mu);
+        if (!due) return;
+        app_plan_sync_model(s->app);
+        push_config_update(s);
+    }
+}
+
+/* plan approved (`propose`): the session leaves plan mode (the model comes back once the turn ends),
+ * current_mode_update + config_option_update */
 static void acp_plan_mode_changed(void *ud) {
     asess_t *s = ud;
+    sync_plan_model(s);
     push_mode_update(s);
     push_config_update(s);
 }
@@ -2514,6 +2542,7 @@ static void *turn_main(void *ud) {
     asess_t *s = t->s;
     app_t *a = s->app;
     if (t->has_prev) pthread_join(t->prev, NULL);
+    drain_plan_model(s);
     pthread_mutex_lock(&s->mu);
     bool cancelled = t->cancel_requested || s->closed;
     if (!cancelled) {
@@ -2597,6 +2626,7 @@ static void *turn_main(void *ud) {
     free(cfg_before);
     free(text);
 out:
+    drain_plan_model(s);
     pthread_mutex_lock(&s->mu);
     if (s->turn == t) {
         s->turn = NULL;
@@ -2608,7 +2638,14 @@ out:
             s->turns.n--;
             break;
         }
+    /* a switch made after the drain: the next queued prompt applies it, else this thread does */
+    bool late = s->plan_model_pending && !s->turns.n && !s->closed;
+    if (late) s->plan_model_pending = false;
     pthread_mutex_unlock(&s->mu);
+    if (late) {
+        app_plan_sync_model(a);
+        push_config_update(s);
+    }
     turn_free(t);
     return NULL;
 }
@@ -3273,7 +3310,9 @@ static void handle(acp_t *a, json_t *msg) {
             bool plan_ok = plan_mode_available(s->app);
             if (!str_eq(v, "default") && !(str_eq(v, "plan") && plan_ok))
                 return reply_internalf(id, "Unsupported ACP mode: %s", v ? v : "undefined");
-            app_set_plan_mode(s->app, str_eq(v, "plan"));
+            bool was = s->app->plan_mode, plan = str_eq(v, "plan");
+            app_set_plan_mode_keep_model(s->app, plan);
+            if (!plan || !was) sync_plan_model(s); /* #applyModeChange */
             push_mode_update(s);
             push_config_update(s);
         } else if (str_eq(cid, "model") || str_eq(cid, "thinking")) {

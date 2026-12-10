@@ -74,6 +74,9 @@ class Client:
         elif method == "elicitation/create":
             self.elicited = p
             props = p["requestedSchema"]["properties"]
+            if "value" in props:  # the plan approval form: approve
+                self.send({"id": rid, "result": {"action": "accept", "content": {"value": props["value"]["enum"][0]}}})
+                return
             if getattr(self, "fail_elicit", False):  # the client fails the request: a tool error, not a user cancel
                 self.send({"id": rid, "error": {"code": -32603, "message": "schema not renderable"}})
                 return
@@ -253,3 +256,26 @@ try:
 finally:
     os.remove(disk_cfg)
     os.remove(acp_yml)
+
+# plan mode switches to the plan role's model and the previous one returns on exit; an approval inside the turn
+# restores it once the turn ends (omp 7bbd0376aa)
+plan_yml = os.path.join(WORK, "acp-plan.yml")
+open(plan_yml, "w").write("modelRoles:\n  plan: mock/mock-2\n")
+try:
+    c = Client({}, ["--config", plan_yml])
+    c.call("initialize", {"protocolVersion": 1, "clientCapabilities": {"elicitation": {"form": {}}}})
+    r, _ = c.call("session/new", {"cwd": WORK, "mcpServers": []})
+    psid = r["result"]["sessionId"]
+    model = lambda r: next(o["currentValue"] for o in r["result"]["configOptions"] if o["id"] == "model")
+    mode = lambda v: c.call("session/set_config_option", {"sessionId": psid, "configId": "mode", "value": v})[0]
+    seen = [model(r), model(mode("plan")), model(mode("default")), model(mode("plan"))]
+    prompt(c, psid, "call:write:" + json.dumps({"path": "local://role-plan.md", "content": "# Role plan\n\n1. Go.\n"}))
+    r, fr = prompt(c, psid, "bash:propose role")
+    ups = [u["configOptions"] for u in updates(fr, "config_option_update")]
+    last = next(o["currentValue"] for o in ups[-1] if o["id"] == "model") if ups else None
+    seen.append(last)
+    c.close()
+    check("plan role model", seen == ["mock/mock-1", "mock/mock-2", "mock/mock-1", "mock/mock-2", "mock/mock-1"]
+          and "Plan approved" in texts(fr), (seen, texts(fr)))
+finally:
+    os.remove(plan_yml)
