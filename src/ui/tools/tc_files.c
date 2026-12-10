@@ -64,6 +64,96 @@ static const char *read_query_start(const char *p) {
     return NULL;
 }
 
+/* displayInt: an integer sent as a number or a numeric string */
+static bool display_int(const json_t *v, long long *out) {
+    if (json_is_num(v)) {
+        if (!v->is_int) return false;
+        *out = (long long)v->u.num.i;
+        return true;
+    }
+    const char *s = json_sv(v);
+    if (!s) return false;
+    char *e;
+    while (isspace((unsigned char)*s)) s++;
+    if (!isdigit((unsigned char)s[*s == '-'])) return false;
+    *out = strtoll(s, &e, 10);
+    while (isspace((unsigned char)*e)) e++;
+    return !*e;
+}
+
+static const json_t *first_present(const json_t *o, const char *const *keys, size_t n) {
+    for (size_t i = 0; i < n; i++) {
+        const json_t *v = json_get(o, keys[i]);
+        if (!json_is_null(v)) return v;
+    }
+    return NULL;
+}
+
+/* `:start` with `-end` (none: open) */
+static char *span_suffix(long long start, bool has_end, long long end) {
+    return has_end ? xasprintf(":%lld-%lld", start, end) : xasprintf(":%lld-", start);
+}
+
+/* legacyRange: the `:start-end` the foreign range arguments read translates names ("" without them, or when the
+ * path's selector already holds a range) */
+static char *legacy_range(const json_t *args, const char *sel) {
+    if (sel) {
+        strvec_t toks = str_split(sel, ":");
+        bool ranged = false;
+        for (size_t i = 0; i < toks.n && !ranged; i++) {
+            const char *t = toks.v[i];
+            ranged = isdigit((unsigned char)t[t[0] == 'L' || t[0] == '-']);
+        }
+        strvec_free(&toks);
+        if (ranged) return xstrdup("");
+    }
+    static const char *const tuple_keys[] = {"view_range", "viewRange", "line_range", "lineRange", "range", "lines"};
+    const json_t *rr = first_present(args, tuple_keys, ARRAY_LEN(tuple_keys));
+    long long s, e, l;
+    if (json_is_str(rr)) {
+        char *t = str_trim(json_sv(rr));
+        if (*t) {
+            char *r = xasprintf(":%s", t + (*t == ':'));
+            free(t);
+            return r;
+        }
+        free(t);
+    }
+    if (json_is_arr(rr) && json_len(rr) >= 1 && display_int(json_at(rr, 0), &s) && s > 0) {
+        bool he = json_len(rr) >= 2 ? display_int(json_at(rr, 1), &e) : (e = s, true);
+        return span_suffix(s, he && e > 0, e);
+    }
+    if (json_is_obj(rr)) {
+        static const char *const sk[] = {"start", "start_line", "startLine", "from", "offset"};
+        static const char *const ek[] = {"end", "end_line", "endLine", "to"};
+        bool hs = display_int(first_present(rr, sk, ARRAY_LEN(sk)), &s);
+        bool he = display_int(first_present(rr, ek, ARRAY_LEN(ek)), &e);
+        bool hl = !he && display_int(json_get(rr, "limit"), &l);
+        if (hs || he || hl) {
+            if (!hs) s = 1;
+            if (he) return span_suffix(s, e != -1, e);
+            return span_suffix(s, hl && l > 0, s + l - 1);
+        }
+    }
+    static const char *const sk[] = {"start_line", "startLine", "from"};
+    static const char *const ek[] = {"end_line", "endLine", "to"};
+    bool hs = display_int(first_present(args, sk, ARRAY_LEN(sk)), &s);
+    bool he = display_int(first_present(args, ek, ARRAY_LEN(ek)), &e);
+    if (hs || he) {
+        if (!hs) s = 1;
+        if (he) return span_suffix(s, e != -1, e);
+        bool hl = display_int(json_get(args, "limit"), &l);
+        return span_suffix(s, hl && l > 0, s + l - 1);
+    }
+    long long o;
+    bool ho = display_int(json_get(args, "offset"), &o);
+    bool hl = display_int(json_get(args, "limit"), &l);
+    if (!ho && !hl) return xstrdup("");
+    if (ho && o < 0 && !hl) return xasprintf(":%lld", o);
+    if (!ho) o = 1;
+    return hl && l > 0 ? xasprintf(":%lld-%lld", o, o + l - 1) : xasprintf(":%lld", o);
+}
+
 /* readPath: the single head and the tree rows paint a read's path alike: dim directory, the name in the file color
  * (a URL whole), muted selectors, then the notes (omp 3f9cb363cf) */
 static char *read_path_display(const tc_call_t *c) {
@@ -101,6 +191,9 @@ static char *read_path_display(const tc_call_t *c) {
         free(s);
     }
     free(query);
+    char *legacy = legacy_range(c->args, sel);
+    if (*legacy) tc_fg_sb(&b, TUI_TC_MUTED, legacy);
+    free(legacy);
     if (sr && json_get_str(sr, "from")) {
         char *f = tc_shorten_path(json_get_str(sr, "from"));
         char *t = xasprintf(" (corrected from %s)", f);

@@ -316,6 +316,10 @@ timeout 30 "$B" --model mock/mock-1 -p "edit:[nbid.ipynb#$NTAG]\nPUT >2:\n+# %% 
 check "edit notebook id"  "a 32 1e-23"  python3 -I -c 'import json,re,sys; t=open(sys.argv[1]).read(); c=json.loads(t)["cells"]; print(c[0]["id"], len(c[1]["id"]) if re.fullmatch("[0-9a-f]{32}", c[1].get("id","")) else c, re.search(r"1e-23", t).group(0))' nbid.ipynb
 printf 'a\r\nb\r\n' > crlf.txt
 check "write crlf"     "Note: kept the replaced file's CRLF line endings."  "$B" --model mock/mock-1 -p 'call:write:{"path":"crlf.txt","content":"x\ny\n"}'
+# foreign read range arguments become inline selectors, or are refused naming the selector (omp b0c37c2531)
+seq 1 40 | sed 's/^/line /' > ranged.txt
+check "read range args"   "line 20 line 21"  bash -c "'$B' --model mock/mock-1 --no-session -p 'call:read:{\"path\":\"ranged.txt:raw\",\"offset\":20,\"limit\":2}' </dev/null | tr '\n' ' '"
+check "read range refusal" "read takes no \`limit\` argument. Put the line range in path instead: ranged.txt:raw:A-B"  "$B" --model mock/mock-1 --no-session -p 'call:read:{"path":"ranged.txt:raw","limit":"all"}'
 # help:// docs take line selectors (omp c51e68b454, de21c0ac45)
 check "help doc range"  "more lines in resource. Use :6- to continue]"  "$B" --model mock/mock-1 --no-session -p 'call:read:{"path":"help://read/sources:1-2"}'
 # git:// and session:// internal URLs (omp 82fa4b5298)
