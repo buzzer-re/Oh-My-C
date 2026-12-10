@@ -415,14 +415,15 @@ static bool layer_in(const char *owner, const char *const *above, size_t n) {
     return false;
 }
 
-/* keepsGlobalListEntries (omp f869369d81): a project or `--config` overlay list of a `merge: "prepend"` setting
- * (bash.patterns, bashInterceptor.patterns, toolInterceptor.rules) adds its entries in front of the global ones instead of replacing them,
- * unless it is empty: the global list then still takes effect */
+/* keepsGlobalListEntries (omp f869369d81, 0cd1160e2e): a project or `--config` overlay list of a `merge: "prepend"`
+ * or `"append"` setting adds its entries in front of / after the global ones instead of replacing them, unless it is
+ * empty: the global list then still takes effect */
 static bool keeps_global_list_entries(const setting_t *s, const char *owner, const json_t *eff, const json_t *global) {
     if (strcmp(owner, "project") != 0 && strcmp(owner, "overlay") != 0) return false;
-    if (!settings_prepend_list(s->id)) return false;
+    int merge = settings_list_merge(s->id);
+    if (!merge) return false;
     if (!json_is_arr(eff) || !json_is_arr(global) || json_len(eff) <= json_len(global)) return false;
-    size_t off = json_len(eff) - json_len(global);
+    size_t off = merge == SETTINGS_MERGE_PREPEND ? json_len(eff) - json_len(global) : 0;
     json_t *x;
     json_arr_foreach(global, i, x) if (!values_equal(json_at(eff, off + i), x)) return false;
     return true;

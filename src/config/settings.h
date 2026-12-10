@@ -10,8 +10,14 @@ void settings_init(const char *cwd, const strvec_t *overlay_files);
 /* Settings.reloadForCwd: re-read only the project layer for `cwd` (session moved to another directory) */
 void settings_reload_for_cwd(const char *cwd);
 json_t *settings_get(const char *path);              /* borrowed effective value or NULL */
-/* a `merge: "prepend"` path-scoped list (bash.patterns, bashInterceptor.patterns, toolInterceptor.rules) */
-bool settings_prepend_list(const char *path);
+/* a list setting's layer merge (`merge:` in omp's registry): a non-empty project or `--config` list goes in front of
+ * (prepend: the path-scoped bash.patterns, bashInterceptor.patterns, toolInterceptor.rules) or after (append:
+ * disabledExtensions, enabledExtensions) the lower layers' list instead of replacing it */
+enum { SETTINGS_MERGE_NONE = 0, SETTINGS_MERGE_PREPEND, SETTINGS_MERGE_APPEND };
+int settings_list_merge(const char *path);
+/* cfgDisabledExtensions: `id` (`slash-command:<name>`, `skill:<name>`, ...) is in disabledExtensions and not in
+ * enabledExtensions, both merged across layers */
+bool settings_extension_disabled(const char *id);
 /* DEFAULT_TOOL_INTERCEPTOR_RULES, the default of toolInterceptor.rules (owned) */
 json_t *settings_tool_interceptor_default_rules(void);
 const char *settings_str(const char *path, const char *def);

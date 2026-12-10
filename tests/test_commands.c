@@ -177,6 +177,39 @@ static void test_discovery(const char *root) {
     free(agent);
 }
 
+/* disabledExtensions appends across layers, enabledExtensions (also appended) re-enables ids, and an empty project list
+ * replaces the global one (omp 0cd1160e2e, e4173acf22) */
+static void test_extension_lists(const char *root) {
+    char *proj = path_join(root, "extproj"), *agent = path_join(root, "home/.omc/agent");
+    put(agent, "config.yml", "disabledExtensions:\n  - slash-command:one\n  - slash-command:two\n  - skill:demo\n");
+    put(proj, ".omc/config.yml", "disabledExtensions:\n  - slash-command:three\nenabledExtensions:\n  - slash-command:two\n");
+    put(proj, ".omc/commands/one.md", "One\n");
+    put(proj, ".omc/commands/two.md", "Two\n");
+    put(proj, ".omc/commands/three.md", "Three\n");
+    settings_init(proj, NULL);
+    CHECK(json_len(settings_get("disabledExtensions")) == 4);
+    CHECK(str_eq(json_sv(json_at(settings_get("disabledExtensions"), 3)), "slash-command:three")); /* appended */
+    CHECK(settings_extension_disabled("slash-command:one") && settings_extension_disabled("slash-command:three"));
+    CHECK(!settings_extension_disabled("slash-command:two") && settings_extension_disabled("skill:demo"));
+    file_cmds_t c;
+    commands_load(proj, &c);
+    CHECK(!commands_find(&c, "one") && commands_find(&c, "two") && !commands_find(&c, "three"));
+    commands_free(&c);
+    /* an empty project list replaces the global one */
+    put(proj, ".omc/config.yml", "disabledExtensions: []\n");
+    settings_init(proj, NULL);
+    CHECK(json_len(settings_get("disabledExtensions")) == 0 && !settings_extension_disabled("slash-command:one"));
+    commands_load(proj, &c);
+    CHECK(commands_find(&c, "one") && commands_find(&c, "three"));
+    commands_free(&c);
+    char *gcfg = path_join(agent, "config.yml");
+    unlink(gcfg);
+    free(gcfg);
+    settings_init(root, NULL);
+    free(proj);
+    free(agent);
+}
+
 static void test_skill_message(const char *root) {
     char *dir = path_join(root, "skills/demo");
     put(dir, "SKILL.md", "---\nname: demo\ndescription: d\n---\n\n# Demo\n\nRun it.\n\n");
@@ -309,6 +342,7 @@ int main(void) {
     test_discovery(root);
     test_discovery_walks(root);
     test_skill_message(root);
+    test_extension_lists(root);
     fs_rm_rf(root);
     free(agent);
     free(home);
