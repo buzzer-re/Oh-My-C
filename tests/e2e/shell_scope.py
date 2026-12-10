@@ -45,7 +45,7 @@ res = ["".join(p.get("text", "") for p in m["content"]) if not isinstance(m["con
 want = ["(no output, exit code 0)", "visible\n",
         "(no output)\n\n[exit code 2]", "1\n",
         "set\nFIRED\n", "later\n",
-        "started\n", None,
+        None, None,
         bash_parse_error("echo \"abc"),
         bash_parse_error("if"),
         "bash: line 1: foo: command not found\n\n\n[exit code 127]",
@@ -57,6 +57,9 @@ want = ["(no output, exit code 0)", "visible\n",
 check("all ran", len(res) == len(want), res)
 for i, (c, r, w) in enumerate(zip(cmds, res, want)):
     if w is not None: check(c, r == w, r)
+# a job left running gets an id and its late output goes to its streams, not to a later call (omp c1bd7059c0)
+if len(res) > 6:
+    check("background job notice", res[6].startswith("started\n\n\nBackground jobs from this command:\n- `proc://sleep`"), res[6])
 if len(res) > 7:
     check("late output dropped, job alive", res[7].startswith("after\nlatemark\n") and "late\n" not in res[7], res[7])
 check("exec file", open(os.path.join(work, "out.txt")).read() == "hidden\n")

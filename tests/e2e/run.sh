@@ -98,9 +98,10 @@ HC_OUT=$(timeout 30 "$B" --model mock/mock-1 --no-session -p 'call:bash:{"comman
 [[ $HC_OUT == *"dropped stray"* ]] && HC_OUT="unexpected notice"
 check "heredoc cont kept" "Tool said: hi"  echo "$HC_OUT"
 # bash `notify` (omp ab21189ab7): matching output of a background job arrives as an async-notify follow-up and ends a
-# blocked wait; a bad regex fails the call; cd targets the shell expands stay in the command (omp 25ba9cbe22)
+# blocked wait; a bad regex fails the call; cd targets the shell expands stay in the command (omp 25ba9cbe22). notify
+# no longer backgrounds a call: a 2 s deadline promotes it after 1 s, before the match (omp c1bd7059c0)
 NOTIFYQ='import json,sys; r=[json.loads(l) for l in open(sys.argv[1])]; print("\n".join((m["content"] if isinstance(m["content"],str) else "".join(b.get("text","") for b in m["content"])) for m in r[-1]["messages"] if m["role"] in ("user","tool")))'
-check "bash notify"    $'Wait interrupted by message.\n<system-notice>\nBackground job echo-start (echo start; echo ERROR one; sleep 2) is still running. Its output matched /ERROR/:\nERROR one\n</system-notice>'  bash -c "'$B' --model mock/mock-1 --no-session -p 'seq:[[\"bash\",{\"command\":\"echo start; echo ERROR one; sleep 2\",\"notify\":\"ERROR\"}],[\"wait\",{}]]' >/dev/null 2>&1 </dev/null; python3 -I -c '$NOTIFYQ' '$T/req.jsonl'"
+check "bash notify"    $'Wait interrupted by message.\n<system-notice>\nBackground job echo-start (echo start; sleep 1.5; echo ERROR one; sleep 1) is still running. Its output matched /ERROR/:\nERROR one\n</system-notice>'  bash -c "'$B' --model mock/mock-1 --no-session -p 'seq:[[\"bash\",{\"command\":\"echo start; sleep 1.5; echo ERROR one; sleep 1\",\"notify\":\"ERROR\",\"timeout\":2}],[\"wait\",{}]]' >/dev/null 2>&1 </dev/null; python3 -I -c '$NOTIFYQ' '$T/req.jsonl'"
 # a service whose ready.port another process already listens on is refused before it starts (omp 04833e5623)
 BUSYP=$((PORT + 23))
 python3 -I -c 'import socket,sys,time; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1); s.bind(("127.0.0.1",int(sys.argv[1]))); s.listen(); time.sleep(15)' $BUSYP & BUSYPID=$!
