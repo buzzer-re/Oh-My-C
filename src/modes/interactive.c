@@ -253,6 +253,17 @@ static void reset_tool_intents(void) {
     g_wi_call = g_wi_label = NULL;
 }
 
+/* #releaseIntentAfterReply (omp 0819b8eb07): a reply without tool calls ends the work the last intent named, so the row
+ * falls back to `Working…` for whatever follows instead of implying that work still runs */
+static void release_intent_after_reply(ui_t *u, const json_t *msg) {
+    const char *stop = json_get_str(msg, "stopReason");
+    if (str_eq(stop, "aborted") || str_eq(stop, "error") || !g_wi_label || g_wi.n) return;
+    const json_t *b;
+    json_arr_foreach(json_get_arr(msg, "content"), i, b) if (str_eq(json_get_str(b, "type"), "toolCall")) return;
+    reset_tool_intents();
+    if (!u->async_wait) ui_working_set_message(u, NULL);
+}
+
 static void ui_apply_partial(void *ud) {
     ui_t *u = ud;
     pthread_mutex_lock(&u->mu);
@@ -313,6 +324,7 @@ static void ui_apply_event(void *ud) {
         if (str_eq(json_get_str(e->msg, "role"), "user")) ui_async_result(u, e->msg);
         if (str_eq(json_get_str(e->msg, "role"), "assistant")) {
             ui_apply_partial(u);
+            release_intent_after_reply(u, e->msg);
             if (!u->cur_assistant) {
                 u->cur_assistant = mv_new(MV_ASSISTANT);
                 add_view(u, u->cur_assistant);
