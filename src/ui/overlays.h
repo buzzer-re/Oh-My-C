@@ -392,6 +392,10 @@ void ui_hook_confirm_dismiss(ui_t *u, tui_component_t *c);
 /* showHookSelector: `title` box with the options; cb(index) on the UI thread after it closed (-1 = cancelled) */
 void ui_hook_select(ui_t *u, const char *title, const char *const *options, size_t n, void (*cb)(void *ud, int index),
                     void *ud);
+/* … opening on option `initial`; `searchable`: typing filters the options (fuzzy) under a "(n/m)  Search:" line, the
+ * cb index still the option's place in `options` */
+void ui_hook_select_at(ui_t *u, const char *title, const char *const *options, size_t n, int initial, bool searchable,
+                       void (*cb)(void *ud, int index), void *ud);
 /* showHookEditor (hook style): multi-line editor, Ctrl+Q/Ctrl+Enter submits, Esc cancels; cb(text or NULL) */
 void ui_hook_editor(ui_t *u, const char *title, void (*cb)(void *ud, const char *text), void *ud);
 tui_editor_t *ui_hook_editor_of(tui_component_t *c); /* its editor when c is a hook editor, else NULL */

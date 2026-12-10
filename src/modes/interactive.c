@@ -3256,7 +3256,14 @@ static void modelpreset_tui(ui_t *u, const char *arg) {
     preset_pick_t *pp = xcalloc(1, sizeof *pp);
     pp->u = u;
     pp->names = names;
-    ui_hook_select(u, "Switch to model preset", (const char *const *)pp->names.v, pp->names.n, modelpreset_picked, pp);
+    /* opens on the preset in use; typing filters, as in the other pickers */
+    char *active = mp_active();
+    int initial = 0;
+    for (size_t i = 0; active && i < pp->names.n; i++)
+        if (str_eq(pp->names.v[i], active)) initial = (int)i;
+    free(active);
+    ui_hook_select_at(u, "Switch to model preset", (const char *const *)pp->names.v, pp->names.n, initial, true,
+                      modelpreset_picked, pp);
 }
 
 static bool handle_command_inner(ui_t *u, const char *line);
