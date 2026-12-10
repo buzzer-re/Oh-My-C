@@ -19,6 +19,7 @@ void ix_history_add(ui_t *u, const char *text);       /* editor + persisted prom
 /* #runSideFileCommand: a `side: true` file command answers as a /btw side question; false otherwise */
 bool ix_side_file_command(ui_t *u, const char *text);
 bool ix_is_skill_command(ui_t *u, const char *text);  /* isKnownSkillCommand */
+bool ix_composer_has_draft(ui_t *u);                  /* #composerHasDraft: trimmed text (image chips included) */
 /* #invokeSkillCommand: build the skill-prompt message and run it (or queue it as a steer / follow-up while
  * streaming); a skill that fails to load reports "Failed to load skill: ..." and restores the draft */
 void ix_invoke_skill(ui_t *u, const char *text, json_t *attachments, bool follow_up);

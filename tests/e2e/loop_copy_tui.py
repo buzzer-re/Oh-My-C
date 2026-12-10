@@ -163,6 +163,20 @@ def loop_part():
     send("/loop 0\r")
     if not wait_out("Loop count must be a positive integer.", 5, mark):
         fail("loop usage error", out[-500:])
+    # a draft in the composer holds the next iteration until it is cleared (omp 80900e20b9)
+    n = len(requests())
+    mark = len(out)
+    send("/loop 1 slow:1:held\r", 0.4)
+    send("draft-text", 0.3)
+    pump(4.0)
+    if prompts_since(n, "slow:1:held") != 1:
+        fail("draft holds loop", prompts_since(n, "slow:1:held"))
+    send("\x7f" * len("draft-text"), 0.3)
+    if not wait_out("Loop limit reached. Loop mode disabled.", 15, mark):
+        fail("draft cleared loop", out[-500:])
+    if prompts_since(n, "slow:1:held") != 2:
+        fail("draft cleared iteration", prompts_since(n, "slow:1:held"))
+
 
 def copy_part():
     mark = len(out)

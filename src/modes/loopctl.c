@@ -163,7 +163,7 @@ static void submit_when_ready(ui_t *u, const char *prompt) {
         disable(u, "Loop time limit reached. Loop mode disabled.");
         return;
     }
-    if (!idle(u)) {
+    if (!idle(u) || ix_composer_has_draft(u)) { /* #isLoopIterationBlocked: the submission would replace the draft */
         defer(u, STEP_SUBMIT, NULL, prompt);
         return;
     }
@@ -181,7 +181,7 @@ static void after_compact(ui_t *u, bool ok, void *ud) {
 
 /* the rest of #loopIteration once the condition passed */
 static void iteration_body(ui_t *u, const char *action, const char *prompt) {
-    if (!idle(u)) {
+    if (!idle(u) || ix_composer_has_draft(u)) { /* the gate awaited a child process: a turn or a draft may have started */
         defer(u, STEP_ITERATION, action, prompt);
         return;
     }
@@ -258,6 +258,11 @@ static void iteration(ui_t *u, const char *action, const char *prompt) {
     /* an exhausted budget ends the loop before the condition runs one last time for nothing */
     if (loop_limit_exhausted(&g.st.limit, mono_ms())) {
         disable(u, "Loop limit reached. Loop mode disabled.");
+        return;
+    }
+    /* a draft holds the iteration (before the condition runs and the budget is consumed) but never outlives the budget */
+    if (ix_composer_has_draft(u)) {
+        defer(u, STEP_ITERATION, action, prompt);
         return;
     }
     if (!g.st.has_cond) {

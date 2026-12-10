@@ -659,6 +659,15 @@ static bool g_closing; /* the session is closing (ix_shutdown) */
 
 static bool g_closing; /* ix_shutdown began */
 
+/* #composerHasDraft: automatic submissions clear the composer, so they hold while it has a draft. Image chips show in
+ * the text; an attachment whose marker was deleted does not count. */
+bool ix_composer_has_draft(ui_t *u) {
+    char *t = tui_editor_get_text(u->editor), *trim = str_trim(t ? t : "");
+    bool draft = *trim;
+    free(t), free(trim);
+    return draft;
+}
+
 static void goal_continue_cb(void *ud) {
     ui_t *u = ud;
     char *c = u->goal_cont;
@@ -668,9 +677,7 @@ static void goal_continue_cb(void *ud) {
         free(c);
         return;
     }
-    char *draft = tui_editor_get_text(u->editor);
-    bool busy = u->worker_running || (draft && *draft) || u->picker_kind;
-    free(draft);
+    bool busy = u->worker_running || ix_composer_has_draft(u) || u->picker_kind;
     if (!busy) start_hidden(u, c, u->cont_type ? u->cont_type : "goal-continuation");
     else if (u->async_hold && !u->worker_running) {
         ui_chrome_turn(u, false);
