@@ -1264,6 +1264,7 @@ if python3 -c 'import pty' 2>/dev/null; then
     check "tui btw inject"  "btw inject tui ok"  python3 -I "$ROOT/tests/e2e/btw_inject_tui.py" "$B" "$T/req.jsonl" "$T/btw_inject"
     check "tui rewind branch" "rewind tui ok"  python3 -I "$ROOT/tests/e2e/rewind_tui.py" "$B" "$T/rewind"
     check "tui predictions"  "predict tui ok"  python3 -I "$ROOT/tests/e2e/predict_tui.py" "$B" "$T/req.jsonl" "$T/predict"
+    check "tui prediction timeout"  "predict timeout ok"  python3 -I "$ROOT/tests/e2e/predict_tui.py" "$B" "$T/req.jsonl" "$T/predict" timeout
     # the ask tool's HTML form (omp 18.18 html-form/dialog.ts): submit, validation, Other, inactivity timeout, cancel
     mkdir -p "$T/ask_form" && check "tui ask form" "ask form tui ok"  python3 -I "$ROOT/tests/e2e/ask_form_tui.py" "$B" "$T/req.jsonl" "$T/ask_form"
     # manual retry (omp TurnRecovery.retry, syncRetryHintRow): the idle "F5 to retry" row, tool replay, -c, nothing to retry

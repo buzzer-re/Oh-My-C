@@ -13,12 +13,16 @@
 #include "prompt/template.h"
 
 #include <ctype.h>
+#include <limits.h>
 
 #define SKIP_REPLY "NO_PREDICTION"
 #define MAX_PREDICTION_LENGTH 500 /* UTF-16 code units, as JS `length` */
 #define MAX_PREDICTION_CHOICES 4
 #define PREDICTION_MAX_TOKENS 4096
-#define PREDICTION_DEADLINE_MS 15000
+/* composer.predictionTimeoutMs: how long a prediction may take before it is no longer worth paying for or showing,
+ * read live at each request; below this (or not a number) the default applies */
+#define PREDICTION_TIMEOUT_MIN_MS 1000
+#define PREDICTION_TIMEOUT_DEFAULT_MS 15000
 #define USAGE_PURPOSE "composer-prediction"
 
 /* predictionAnchor: the last message that reaches the model. omp keys on the message object, which a compaction's
@@ -36,7 +40,7 @@ typedef struct job {
     pthread_t th;
     volatile sig_atomic_t cancel;
     bool alternatives;
-    bool deadline;      /* the 15 s deadline aborted it */
+    bool deadline;      /* the composer.predictionTimeoutMs deadline aborted it */
     int timer;          /* deadline timer id */
     char *reply, *err;
     json_t *assistant;
@@ -362,7 +366,9 @@ void pred_request(ui_t *u) {
     }
     P.job = j;
     vec_push(&P.running, j);
-    j->timer = tui_add_timer(u->tui, PREDICTION_DEADLINE_MS, false, deadline_cb, j);
+    int64_t timeout = settings_int("composer.predictionTimeoutMs", PREDICTION_TIMEOUT_DEFAULT_MS);
+    if (timeout < PREDICTION_TIMEOUT_MIN_MS || timeout > INT_MAX) timeout = PREDICTION_TIMEOUT_DEFAULT_MS;
+    j->timer = tui_add_timer(u->tui, (int)timeout, false, deadline_cb, j);
 }
 
 /* restore (omp a64df6ce64, 7f59ffe5dc): on resume, an already-journaled reply on the active branch comes back as the
