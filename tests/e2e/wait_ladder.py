@@ -58,7 +58,7 @@ if part == "ladder":
             res.extend("".join(p.get("text", "") for p in m["content"]) if not isinstance(m["content"], str) else m["content"]
                        for m in msgs[len(res):])
     # an elapsed wait names the window it spent and what to do once nothing else is left (omp 545b727cdd)
-    check("first wait", len(res) >= 3 and res[1].startswith("## Still Running (1)\n\n- `sleep` [bash] \u2014 sleep 9 \u2014 up ")
+    check("first wait", len(res) >= 3 and res[1].startswith("## Still Running (1)\n\n- `sleep-2` [bash] \u2014 sleep 9 \u2014 up ")
           and res[1].endswith("; no deadline\nno output since launch\n\nNo job finished within 5.0s. Do independent work first. "
                               "Nothing else left? Call `wait` again now; it then blocks up to 4m."), res)
     check("second wait top window", len(res) >= 3 and "## Completed (1)" in res[2] and "<system-notice>" not in res[2] and t > 8, (t, res))

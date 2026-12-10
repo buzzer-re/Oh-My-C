@@ -1022,7 +1022,7 @@ check "detach on interrupt" $'deliver backgrounded=True\nrestore backgrounded=Tr
 # with nothing running returns at once
 : > "$T/req.jsonl"
 check "async bash"     "[backgrounded as sleep"  bash -c "'$B' --model mock/mock-1 --mode json --wait-async -p 'call:bash:{\"command\":\"sleep 1.5; echo bgdone\",\"timeout\":2}' | grep -o '.backgrounded as sleep'"
-grep -q "Background job sleep (sleep 1.5; echo bgdone) has completed" "$T/req.jsonl" && echo "   ok  async delivered" || { echo "   FAIL async delivered"; fail=1; }
+grep -q "Background job sleep-1 (sleep 1.5; echo bgdone) has completed" "$T/req.jsonl" && echo "   ok  async delivered" || { echo "   FAIL async delivered"; fail=1; }
 # the start notice no longer echoes the command; the completion header names it on one line, middle elided past 400 chars
 check "async start plain" "[backgrounded as echo-one, deadline 1s total;" bash -c "'$B' --model mock/mock-1 --mode json -p 'call:bash:{\"command\":\"echo one; echo two\",\"timeout\":1}' | grep -o '.backgrounded as echo-one, deadline [0-9]*s total;'"
 check "async multi-line"  "async ok" bash -c "'$B' --model mock/mock-1 --wait-async -p 'call:bash:{\"command\":\"echo a\\necho b\",\"timeout\":1}' >/dev/null; grep -qF 'Background job echo-a (echo a\\\\necho b) has completed' '$T/req.jsonl' && echo async ok"

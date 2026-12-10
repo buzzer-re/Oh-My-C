@@ -370,7 +370,6 @@ struct jobs {
     pthread_mutex_t mu;
     pthread_cond_t cv;
     VEC(bgjob_t *) v;
-    uint64_t next_fg;
     strvec_t used; /* ids already exposed on background or settled jobs: auto slugs never recycle these */
     void (*notify)(void *ud);
     void *notify_ud;
@@ -583,22 +582,25 @@ static const char *own_command(const char *cmd) {
     return pl && !strncmp(cmd, prefix, pl) && cmd[pl] == '\n' ? cmd + pl + 1 : cmd;
 }
 
-/* #resolveJobId: a caller's id (with -2, -3 on collision), else a slug from the job's command or label that no job of
- * the session has held; caller holds mu */
-static char *assign_id(jobs_t *j, const char *hint, const bgjob_t *x) {
+/* #claimJobId / #resolveJobId: a caller's id (with -2, -3 on collision), else a slug from the job's command or label
+ * that no job of the session has held. A one-word slug (`test`, `sleep`) reads as a prose word where a reply mentions
+ * it, so it is always numbered from 1 (`test-1`); a two-word one (`bun-test`) is used as is. `reserve` records the id
+ * as held: a foreground call's id is not, until it is promoted (jobs_fg_detach). Caller holds mu. */
+static char *assign_id(jobs_t *j, const char *hint, const bgjob_t *x, bool reserve) {
     char *base = NULL;
     bool preferred = hint && *hint;
     if (preferred) base = xstrdup(hint);
     else base = job_slug_for(x->type, x->label, x->bash ? own_command(x->bash->cmd) : x->command);
+    bool one_word = !preferred && !strchr(base, '-');
     char *id = NULL;
-    if (!id_taken(j, base) && (preferred || !strvec_contains(&j->used, base))) id = xstrdup(base);
-    for (int n = 2; !id; n++) {
+    if (!one_word && !id_taken(j, base) && (preferred || !strvec_contains(&j->used, base))) id = xstrdup(base);
+    for (int n = one_word ? 1 : 2; !id; n++) {
         char *c = xasprintf("%s-%d", base, n);
         if (!id_taken(j, c) && (preferred || !strvec_contains(&j->used, c))) id = c;
         else free(c);
     }
     free(base);
-    strvec_push(&j->used, id);
+    if (reserve) strvec_push(&j->used, id);
     return id;
 }
 
@@ -635,7 +637,7 @@ char *jobs_start_spec(jobs_t *j, const job_spec_t *s) {
     x->pid = s->pid;
     if (s->started > 0) x->started = s->started;
     pthread_mutex_lock(&j->mu);
-    x->id = assign_id(j, NULL, x);
+    x->id = assign_id(j, NULL, x, true);
     char *id = xstrdup(x->id);
     spawn(j, x);
     pthread_mutex_unlock(&j->mu);
@@ -652,7 +654,7 @@ char *jobs_start(jobs_t *j, const char *type, const char *id_hint, const char *l
     x->hidden = hidden;
     if (agent_id) x->agent_id = xstrdup(agent_id);
     pthread_mutex_lock(&j->mu);
-    x->id = assign_id(j, id_hint, x);
+    x->id = assign_id(j, id_hint, x, true);
     char *id = xstrdup(x->id);
     spawn(j, x);
     pthread_mutex_unlock(&j->mu);
@@ -669,7 +671,7 @@ char *jobs_publish_failed(jobs_t *j, const char *type, const char *id_hint, cons
     x->ended = x->started;
     x->done = true;
     pthread_mutex_lock(&j->mu);
-    x->id = assign_id(j, id_hint, x);
+    x->id = assign_id(j, id_hint, x, true);
     char *id = xstrdup(x->id);
     vec_push(&j->v, x);
     void (*fn)(void *) = j->notify;
@@ -905,7 +907,7 @@ char *jobs_start_bash_fg(jobs_t *j, const job_fg_spec_t *s) {
     x->journal = lj_new();
     x->attached = true;
     pthread_mutex_lock(&j->mu);
-    x->id = xasprintf("fg_%llu", (unsigned long long)++j->next_fg);
+    x->id = assign_id(j, NULL, x, false); /* its readable id is held while it runs, reserved only once promoted */
     char *id = xstrdup(x->id);
     spawn(j, x);
     pthread_mutex_unlock(&j->mu);
@@ -1056,11 +1058,8 @@ char *jobs_fg_detach(jobs_t *j, const char *id, bool window_spent) {
         pthread_mutex_unlock(&j->mu);
         return NULL;
     }
-    /* before the free: assign_id compares against every job's id, and a freed x->id could be handed straight back as
-     * the candidate, which then always looks taken (an endless loop holding j->mu, freezing the UI) */
-    char *new_id = assign_id(j, NULL, x);
-    free(x->id);
-    x->id = new_id;
+    /* promotion keeps the id the call held and reserves it (backgroundJob: #usedAutoIds.add) */
+    if (!strvec_contains(&j->used, x->id)) strvec_push(&j->used, x->id);
     x->attached = false;
     x->fg_spent = window_spent;
     char *nid = xstrdup(x->id);
@@ -1816,7 +1815,7 @@ json_t *jobs_handoff_bash(jobs_t *from, jobs_t *to) {
         memmove(from->v.v + i, from->v.v + i + 1, (from->v.n - i - 1) * sizeof(*from->v.v));
         from->v.n--;
         if (id_taken(to, x->id)) { /* ids are per manager: a clash takes the next free suffix */
-            char *id = assign_id(to, x->id, x);
+            char *id = assign_id(to, x->id, x, true);
             free(x->id);
             x->id = id;
         } else if (!strvec_contains(&to->used, x->id)) {

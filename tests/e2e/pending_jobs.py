@@ -51,8 +51,8 @@ def parent_tools(reqs):
 
 reqs = run("")
 tools = parent_tools(reqs)
-print("handoff", any("<handed-off-jobs>" in t and "\n- `sleep`: ( sleep 2; echo HANDED ); observe-only; no deadline\n" in t for t in tools),
+print("handoff", any("<handed-off-jobs>" in t and "\n- `sleep-2`: ( sleep 2; echo HANDED ); observe-only; no deadline\n" in t for t in tools),
       len(tools) > 2 and "HANDED" in tools[2])
 reqs = run("task:\n  pendingJobs: block\n")
-print("block", any("You cannot finish while 1 background job you own is still running: sleep (( sleep 2; echo HANDED ))." in json.dumps(r.get("messages", []))
+print("block", any("You cannot finish while 1 background job you own is still running: sleep-2 (( sleep 2; echo HANDED ))." in json.dumps(r.get("messages", []))
                    for r in reqs))

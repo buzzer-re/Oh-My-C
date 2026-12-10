@@ -26,23 +26,23 @@ timeout 30 "$B" --model mock/mock-1 --no-session -p 'call:bash:{"command":"sleep
 check "leftover print keeps" "0 alive"  echo "$(grep -c 'unregistered background process' "$T/req.jsonl") $(lo_alive "$(cat lo.pid)")"
 check "leftover tag owner" "tag ok"  bash -c 'grep -Eq "^tag=[1-9][0-9]*$" lo.tag && echo tag ok'
 check "print no o2ctl" "1"  grep -c 'no-2-o2ctl' "$T/req.jsonl"
-check "shell job notice" '- `proc://sleep` — sleep 79 (pid N); no deadline; output: `proc://sleep/streams`\nNeed an outcome? Use `wait`; NEVER poll by name. Quick unattended successes stay available in `proc://`.\nThese jobs do not keep your final answer open.'  bash -c "python3 -I -c 'import json,re,sys; r=[json.loads(l) for l in open(sys.argv[1])][-1]; t=[m for m in r[\"messages\"] if m.get(\"role\")==\"tool\"][-1][\"content\"]; t=t if isinstance(t,str) else \"\".join(b.get(\"text\",\"\") for b in t); print(re.sub(r\"pid [0-9]+\", \"pid N\", t).replace(chr(10), \"\\\\n\"))' '$T/req.jsonl'"
+check "shell job notice" '- `proc://sleep-2` — sleep 79 (pid N); no deadline; output: `proc://sleep-2/streams`\nNeed an outcome? Use `wait`; NEVER poll by name. Quick unattended successes stay available in `proc://`.\nThese jobs do not keep your final answer open.'  bash -c "python3 -I -c 'import json,re,sys; r=[json.loads(l) for l in open(sys.argv[1])][-1]; t=[m for m in r[\"messages\"] if m.get(\"role\")==\"tool\"][-1][\"content\"]; t=t if isinstance(t,str) else \"\".join(b.get(\"text\",\"\") for b in t); print(re.sub(r\"pid [0-9]+\", \"pid N\", t).replace(chr(10), \"\\\\n\"))' '$T/req.jsonl'"
 kill "$(cat lo.pid)" 2>/dev/null
 rm -f lo.pid lo.tag
 # shell background jobs end to end: `&` children get job ids, a `wait` reports how each ended with its last output
 # lines (an elapsed wait shows the new complete lines as a tail), proc://<id>/streams lists and pages their output
 : > "$T/req.jsonl"
-timeout 60 "$B" --model mock/mock-1 --no-session -p 'calls:[["bash",{"command":"(for i in 1 2 3; do sleep 0.4; echo line$i; done; exit 3) & sleep 9 > sj.log 2>&1 & echo fg-done"}],["wait",{}],["read",{"path":"proc://sleep/streams"}],["read",{"path":"proc://sh/streams/0"}],["write",{"path":"proc://sleep/kill","content":""}],["wait",{}]]' </dev/null >/dev/null 2>&1
+timeout 60 "$B" --model mock/mock-1 --no-session -p 'calls:[["bash",{"command":"(for i in 1 2 3; do sleep 0.4; echo line$i; done; exit 3) & sleep 9 > sj.log 2>&1 & echo fg-done"}],["wait",{}],["read",{"path":"proc://sleep-1/streams"}],["read",{"path":"proc://sh-2/streams/0"}],["write",{"path":"proc://sleep-1/kill","content":""}],["wait",{}]]' </dev/null >/dev/null 2>&1
 SJ=$(python3 -I -c 'import json,re,sys
 r=[json.loads(l) for l in open(sys.argv[1])][-1]
 for m in r["messages"]:
     if m.get("role")=="tool":
         t=m["content"]; t=t if isinstance(t,str) else "".join(b.get("text","") for b in t)
         print(re.sub(r"up [0-9.]+m?s", "up T", re.sub(r"pid [0-9]+", "pid N", t)).replace(sys.argv[2], "W")); print("--")' "$T/req.jsonl" "$PWD")
-check "shell jobs notice" $'fg-done\n\n\nBackground jobs from this command:\n- `proc://sh` — ( for i in 1 2 3; do sleep 0.4; echo line$i; done; exit 3 ) (pid N); no deadline; output: `proc://sh/streams`\n- `proc://sleep` — sleep 9 > sj.log 2>&1 (pid N); no deadline; output: `proc://sleep/streams`'  echo "$SJ"
-check "shell jobs wait" $'### sh [bash] — failed\nLabel: ( for i in 1 2 3; do sleep 0.4; echo line$i; done; exit 3 )\nDelivery: delivered by this wait — it finished while you were waiting.\nError: exit 3\nline1\nline2\nline3\nOutput: proc://sh/streams/0\n\n## Still Running (1)\n\n- `sleep` [bash] — sleep 9 > sj.log 2>&1 — up T; no deadline; last output time unavailable'  echo "$SJ"
-check "shell jobs streams" $'proc://sleep/streams/0 file open 0 lines, 0B — W/sj.log\n--\nline1\nline2\nline3\n--'  echo "$SJ"
-check "shell jobs kill" $'### sleep [bash] — cancelled\nLabel: sleep 9 > sj.log 2>&1'  echo "$SJ"
+check "shell jobs notice" $'fg-done\n\n\nBackground jobs from this command:\n- `proc://sh-2` — ( for i in 1 2 3; do sleep 0.4; echo line$i; done; exit 3 ) (pid N); no deadline; output: `proc://sh-2/streams`\n- `proc://sleep-1` — sleep 9 > sj.log 2>&1 (pid N); no deadline; output: `proc://sleep-1/streams`'  echo "$SJ"
+check "shell jobs wait" $'### sh-2 [bash] — failed\nLabel: ( for i in 1 2 3; do sleep 0.4; echo line$i; done; exit 3 )\nDelivery: delivered by this wait — it finished while you were waiting.\nError: exit 3\nline1\nline2\nline3\nOutput: proc://sh-2/streams/0\n\n## Still Running (1)\n\n- `sleep-1` [bash] — sleep 9 > sj.log 2>&1 — up T; no deadline; last output time unavailable'  echo "$SJ"
+check "shell jobs streams" $'proc://sleep-1/streams/0 file open 0 lines, 0B — W/sj.log\n--\nline1\nline2\nline3\n--'  echo "$SJ"
+check "shell jobs kill" $'### sleep-1 [bash] — cancelled\nLabel: sleep 9 > sj.log 2>&1'  echo "$SJ"
 rm -f sj.log
 # an elapsed wait shows a running job's new complete lines as a tail, once each
 : > "$T/req.jsonl"
@@ -51,7 +51,7 @@ check "shell jobs tail" 'tail ok'  python3 -I -c 'import json,re,sys
 r=[json.loads(l) for l in open(sys.argv[1])][-1]
 t=[m["content"] if isinstance(m["content"],str) else "".join(b.get("text","") for b in m["content"]) for m in r["messages"] if m.get("role")=="tool"]
 w1, w2 = t[1], t[2]
-ok = "deadline in" in t[0] and re.search(r"<tail src=\"proc://sleep/streams/0\" offset=1>\ntick1\n(tick\d\n)+</tail>", w1) and "No job finished within 5.0s. Do independent work first." in w1
+ok = "deadline in" in t[0] and re.search(r"<tail src=\"proc://sleep-2/streams/0\" offset=1>\ntick1\n(tick\d\n)+</tail>", w1) and "No job finished within 5.0s. Do independent work first." in w1
 seen = re.findall(r"tick\d", w1)
 ok = ok and "exit 0" in w2 and not any(s + "\n" in w2 for s in seen) and "tick7" in w2
 print("tail ok" if ok else t)' "$T/req.jsonl"

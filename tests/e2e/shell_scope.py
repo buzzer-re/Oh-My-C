@@ -59,7 +59,7 @@ for i, (c, r, w) in enumerate(zip(cmds, res, want)):
     if w is not None: check(c, r == w, r)
 # a job left running gets an id and its late output goes to its streams, not to a later call (omp c1bd7059c0)
 if len(res) > 6:
-    check("background job notice", res[6].startswith("started\n\n\nBackground jobs from this command:\n- `proc://sleep`"), res[6])
+    check("background job notice", res[6].startswith("started\n\n\nBackground jobs from this command:\n- `proc://sleep-2`"), res[6])
 if len(res) > 7:
     check("late output dropped, job alive", res[7].startswith("after\nlatemark\n") and "late\n" not in res[7], res[7])
 check("exec file", open(os.path.join(work, "out.txt")).read() == "hidden\n")
