@@ -478,6 +478,8 @@ bool ai_zero_allowance_text(const char *msg);
 bool ai_budget_exceeded_text(const char *msg);
 /* getZeroRateLimitHeader: the first x-ratelimit-limit-* header reporting 0 (borrowed name), or NULL */
 const char *ai_zero_rate_limit_header(const http_headers_t *h);
+/* a daily or monthly quota cap worded as a rate limit (rate-limit.ts QUOTA_CAP_PATTERN): quota exhaustion */
+bool ai_quota_cap_text(const char *msg);
 /* getRetryAfterMsFromHeaders: the longest of retry-after-ms / retry-after / x-ratelimit-reset(-ms); -1 none */
 int64_t ai_retry_after_from_headers(const http_headers_t *h);
 /* isProviderRetryableError over a finished error message (+ HTTP status, 0 = unknown) */

@@ -2104,6 +2104,8 @@ const char *mr_rate_limit_reason(const char *msg) {
     else if (strstr(l, "concurrent") || strstr(l, "concurrency")) r = "CONCURRENT_LIMIT";
     else if (strstr(l, "capacity") || strstr(l, "overloaded") || strstr(l, "529") || strstr(l, "503"))
         r = "MODEL_CAPACITY_EXHAUSTED";
+    else if (ai_quota_cap_text(msg)) /* QUOTA_CAP_PATTERN: a daily or monthly cap, not a per-minute throttle */
+        r = "QUOTA_EXHAUSTED";
     else if (strstr(l, "per minute") || strstr(l, "rate limit") || strstr(l, "too many requests"))
         r = "RATE_LIMIT_EXCEEDED";
     else if (strstr(l, "exhausted") || strstr(l, "quota") || strstr(l, "usage limit") || strstr(l, "out of credits") ||

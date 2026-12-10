@@ -680,9 +680,42 @@ bool ai_budget_exceeded_text(const char *msg) {
     return false;
 }
 
+/* rate-limit.ts QUOTA_CAP_PATTERN: daily and monthly caps worded as a rate limit ("Rate limit exceeded for model …
+ * (tokens per month)", "You've reached your monthly Google AI Ultra allowance …", "You've reached today's … limit"):
+ * the window reopens only at its reset, so it is quota exhaustion, never a per-minute throttle */
+static bool word_at_ci(const char *s, const char *p, const char *w) {
+    size_t n = strlen(w);
+    return !strncasecmp(p, w, n) && (p == s || !word_ch(p[-1])) && !word_ch(p[n]);
+}
+
+bool ai_quota_cap_text(const char *msg) {
+    if (!msg) return false;
+    static const char *const what[] = {"tokens", "requests", "usage", "allowance"};
+    static const char *const span[] = {"day", "month"};
+    for (const char *p = str_istr(msg, " per "); p; p = str_istr(p + 1, " per ")) {
+        bool unit = false, period = false;
+        for (size_t i = 0; i < ARRAY_LEN(what) && !unit; i++) {
+            size_t n = strlen(what[i]);
+            unit = (size_t)(p - msg) >= n && word_at_ci(msg, p - n, what[i]);
+        }
+        for (size_t i = 0; i < ARRAY_LEN(span) && !period; i++) period = word_at_ci(msg, p + 5, span[i]);
+        if (unit && period) return true;
+    }
+    static const char *const reached[] = {"reached today's", "reached your monthly"};
+    for (size_t r = 0; r < ARRAY_LEN(reached); r++)
+        for (const char *p = str_istr(msg, reached[r]); p; p = str_istr(p + 1, reached[r])) {
+            if (!word_at_ci(msg, p, "reached")) continue;
+            const char *q = p + strlen(reached[r]);
+            for (size_t k = 0; k <= 80 && q[k] && q[k] != '\n'; k++)
+                if (word_at_ci(msg, q + k, "limit") || word_at_ci(msg, q + k, "allowance")) return true;
+        }
+    return false;
+}
+
 bool ai_usage_limit_text(const char *msg, int status) {
     if (ai_zero_allowance_text(msg)) return true;
     if (ai_budget_exceeded_text(msg)) return true;
+    if (ai_quota_cap_text(msg)) return true;
     static const char *const pats[] = {
         "usage limit",       "usage_limit",        "limit_reached",         "quota exceeded",    "quota reached",
         "quota_exceeded",    "insufficient_quota", "insufficient quota",    "resource exhausted", "resource_exhausted",

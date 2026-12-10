@@ -396,6 +396,13 @@ int main(void) {
     CHECK(aie_overflow_text("400 read body failed", 400));
     CHECK(!aie_overflow_text("429 Too many tokens, please wait", 429));
     CHECK(aie_overflow_text("prompt is too long: 210000 tokens > 200000", 0));
+    /* omp 28d999a1b0 QUOTA_CAP_PATTERN: daily and monthly caps are quota exhaustion, not a per-minute throttle */
+    CHECK(ai_quota_cap_text("Rate limit exceeded for model gemini-4-neon (tokens per month)"));
+    CHECK(ai_quota_cap_text("You've reached your monthly Google AI Ultra allowance in third-party apps"));
+    CHECK(ai_quota_cap_text("You've reached today's request limit for gemini"));
+    CHECK(!ai_quota_cap_text("Rate limit exceeded: 60 requests per minute"));
+    CHECK(str_eq(mr_rate_limit_reason("429 Rate limit exceeded for model x (requests per day)"), "QUOTA_EXHAUSTED"));
+    CHECK(ai_usage_limit_text("429 Rate limit exceeded for model x (requests per day)", 429));
     {
         char *s = ai_summarize_html_error("<!DOCTYPE html><html><head><title>example.com | 524: A timeout &amp; more</title>"
                                           "</head><body>x</body></html>", 524, NULL);
