@@ -82,8 +82,11 @@ static char *file_link(const char *path) { return xasprintf("\x1b]8;;file://%s\x
 
 /* ---------- handlers ---------- */
 
+/* the session the tools read: the focused subagent while one is viewed, else main (omp 69909496ea) */
+static app_t *viewed_app(ui_t *u) { return u->focus_id && u->view ? u->view : u->app; }
+
 static void open_artifacts(ui_t *u) {
-    const char *sf = app_session_file(u->app);
+    const char *sf = app_session_file(viewed_app(u));
     if (!sf) {
         add_notice(u, "warning", "No active session file.");
         return;
@@ -103,7 +106,7 @@ static void open_artifacts(ui_t *u) {
 
 /* #getResolvedSettings */
 static json_t *resolved_settings(ui_t *u) {
-    app_t *a = u->app;
+    app_t *a = viewed_app(u);
     json_t *o = json_obj();
     if (a->model) json_set_str(o, "model", a->model->id);
     /* session.thinkingLevel: the effective level; undefined (left out) for a model without reasoning */
@@ -118,7 +121,8 @@ static void report(ui_t *u, bool memory) {
     json_t *settings = resolved_settings(u), *mem = memory ? debug_memory_stats() : NULL;
     strvec_t files = {0};
     char *err = NULL;
-    char *path = debug_report_bundle(NULL, app_session_file(u->app), u->app->cwd, settings, mem, &files, &err);
+    app_t *a = viewed_app(u);
+    char *path = debug_report_bundle(NULL, app_session_file(a), a->cwd, settings, mem, &files, &err);
     if (!path) {
         char *m = xasprintf("Failed to create report: %s", err ? err : "unknown error");
         add_notice(u, "error", m);
@@ -152,7 +156,7 @@ static void bordered(ui_t *u, const char *text) {
 }
 
 static void system_info(ui_t *u) {
-    json_t *info = debug_system_info(u->app->cwd);
+    json_t *info = debug_system_info(viewed_app(u)->cwd);
     char *t = debug_format_system_info(info);
     bordered(u, t);
     free(t);
