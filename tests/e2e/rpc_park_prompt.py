@@ -37,7 +37,7 @@ def wait(pred, what, after=-1, timeout=25):
 
 def wake_run(pid):
     """a prompt whose background job's delivery starts a slow wake run; returns that run's agent_start index"""
-    send({"id": pid, "type": "prompt", "message": 'call:bash:{"command":"sleep 0.3; echo SLOWWAKE","async":true}'})
+    send({"id": pid, "type": "prompt", "message": 'call:bash:{"command":"sleep 0.3; echo SLOWWAKE","timeout":1}'})
     i = wait(lambda f: f.get("type") == "prompt_result" and f.get("id") == pid, pid + " result")
     i = wait(lambda f: f.get("type") == "agent_start", pid + " wake", after=i)
     time.sleep(0.5)

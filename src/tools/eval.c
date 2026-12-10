@@ -1057,8 +1057,9 @@ static bool names_have(const json_t *names, const char *n) {
 }
 
 /* template context (tools/eval.ts evalTemplateContext): Python only (no JS runtime); `spawns` (agent()/workpool()),
- * `evalTools` (@tool / tool(fn)), `autoBackgroundEnabled` and the browser/archive preludes stay off because omc's
- * kernel does not offer them, so the description never advertises a helper that is missing. */
+ * `evalTools` (@tool / tool(fn)), `timedPromotion` (omc's cells never move to the background) and the browser/archive
+ * preludes stay off because omc's kernel does not offer them, so the description never advertises a helper that is
+ * missing. */
 static json_t *template_ctx(const json_t *tool_names) {
     json_t *ctx = json_obj();
     json_set_bool(ctx, "py", true);
@@ -1067,7 +1068,7 @@ static json_t *template_ctx(const json_t *tool_names) {
     json_set_bool(ctx, "spawns", false);
     json_set_bool(ctx, "eagerDelegation", false); /* only read under `spawns` (off) */
     json_set_bool(ctx, "waitTool", tool_names ? names_have(tool_names, "wait") : true);
-    json_set_bool(ctx, "autoBackgroundEnabled", false);
+    json_set_bool(ctx, "timedPromotion", false);
     json_set_bool(ctx, "autoProvision", true);
     /* the deadline an omitted `timeout` resolves to under tools.maxTimeout, and whether a larger one is possible */
     double max_timeout = settings_num("tools.maxTimeout", 0);

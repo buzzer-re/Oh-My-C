@@ -29,6 +29,12 @@ typedef struct {
     /* shell_run / shell_exec_once only: the command is a PowerShell script, run in its own PowerShell process (the
      * Windows `powershell` tool); implied when proc_shell_is_powershell() */
     bool powershell;
+    /* shell_run only: where a command's output pipe goes once a background job it started still holds it (the late
+     * output of `cmd &`); the caller owns the fd, which it reads or hands to shell_drain_fd. NULL (or no holder left):
+     * the shell drains and drops it. -1 is stored when nothing holds it. */
+    int *late_fd;
+    /* shell_run only (bash): the shell's `jobs -l` as the command left it (owned text, NULL when unread) */
+    char **job_table;
 } proc_opts_t;
 
 typedef struct {

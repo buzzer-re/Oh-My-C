@@ -37,15 +37,16 @@ def tool_messages():
 
 
 # proc:// and wait
-script = [["bash", {"i": "Watch the\n  nightly build", "command": "sleep 1; echo built", "async": True}],
+# a 2 s deadline leaves a 1 s foreground window: the command becomes a job
+script = [["bash", {"i": "Watch the\n  nightly build", "command": "sleep 1.5; echo built", "timeout": 2}],
           ["read", {"path": "proc://"}],
           ["wait", {}]]
 subprocess.run([omc, "--config", NOPRED, "--model", "mock/mock-1", "--no-session", "-p", "calls:" + json.dumps(script)], cwd=work, env=env, stdin=subprocess.DEVNULL,
                capture_output=True, timeout=60)
 msgs = tool_messages()
-check("proc listing leads with intent", len(msgs) > 1 and " — Watch the nightly build — sleep 1; echo built" in msgs[1], msgs)
+check("proc listing leads with intent", len(msgs) > 1 and " — Watch the nightly build — sleep 1.5; echo built" in msgs[1], msgs)
 wtext = msgs[2] if len(msgs) > 2 else ""
-check("wait intent", "## Completed (1)\n\n### sleep [bash] — completed\nIntent: Watch the nightly build\nLabel: sleep 1; echo built\nDelivery: delivered by this wait — it finished while you were waiting.\n```\nbuilt" in wtext, wtext)
+check("wait intent", "## Completed (1)\n\n### sleep [bash] — completed\nIntent: Watch the nightly build\nLabel: sleep 1.5; echo built\nDelivery: delivered by this wait — it finished while you were waiting.\n```\nbuilt" in wtext, wtext)
 
 # /jobs and /jobs full under a pty
 with open(os.path.join(agent, "config.yml"), "w") as f:
@@ -96,6 +97,16 @@ def captions(model="mock-1"):
 last = [None]
 
 
+def logged(text, seconds=20):
+    """a request carried `text` (a tool result the transcript renders as a card)"""
+    end = time.time() + seconds
+    while time.time() < end:
+        if text in open(reqlog).read():
+            return True
+        pump(0.2)
+    return False
+
+
 def send(line):
     os.write(fd, line.encode())
     pump(0.3)
@@ -106,13 +117,20 @@ try:
     pump(1.5)
     before = captions()
     long_cmd = "for i in 1 2 3; do sleep 30; done"
-    call = "call:bash:" + json.dumps({"i": "Wait for the indexer", "command": long_cmd, "async": True})
+    # a message queued while a command runs moves it to the background at once (it keeps its 300 s deadline)
+    call = "call:bash:" + json.dumps({"i": "Wait for the indexer", "command": long_cmd})
     send(call)
-    check("job started", wait_for("Tool said"), bytes(buf)[-400:])
-    call = "call:bash:" + json.dumps({"command": "sleep 30", "async": True})
+    pump(1.0)
+    send("go on")
+    check("job started", logged("[backgrounded as sh"), bytes(buf)[-400:])
+    pump(1.5)
+    call = "call:bash:" + json.dumps({"command": "sleep 30"})
     del buf[:]
     send(call)
-    check("job 2 started", wait_for("Tool said"), bytes(buf)[-400:])
+    pump(1.0)
+    send("go on")
+    check("job 2 started", logged("[backgrounded as sleep"), bytes(buf)[-400:])
+    pump(1.5)
     del buf[:]
     send("/jobs")
     check("/jobs intent", wait_for("Wait for the indexer"), bytes(buf)[-800:])

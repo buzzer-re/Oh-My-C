@@ -18,7 +18,7 @@ static const char *const UNSUPPORTED[] = {
     "minItems", "maxItems", "uniqueItems", "contains", "minContains", "maxContains", "additionalItems", "minLength",
     "maxLength", "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf", "pattern", "format",
     "contentEncoding", "contentMediaType", "contentSchema", "dependencies", "dependentSchemas", "dependentRequired",
-    "x-mcp-header", "deprecated", "readOnly", "writeOnly", "$comment", "definitions"};
+    "x-mcp-header", "x-omp-path", "deprecated", "readOnly", "writeOnly", "$comment", "definitions"};
 static const char *const LIFTABLE[] = {"pattern", "format", "minLength", "maxLength", "minimum", "maximum",
                                        "exclusiveMinimum", "exclusiveMaximum", "multipleOf", "minItems", "maxItems",
                                        "uniqueItems", "minProperties", "maxProperties", "default", "examples"};

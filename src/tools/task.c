@@ -304,7 +304,8 @@ static void append_advisory(tool_result_t *out, char *advisory) {
     free(advisory);
 }
 
-static bool async_on(const tool_env_t *env) { return env->jobs && settings_bool("async.enabled", true); }
+/* spawns run as background jobs wherever the session has a job manager (omp c1bd7059c0 dropped async.enabled) */
+static bool async_on(const tool_env_t *env) { return env->jobs != NULL; }
 
 /* structured-subagent.ts normalizeModelSelector: a present but blank `model` ("", whitespace, []) is "use the
  * agent's routing", not a selector */
@@ -813,7 +814,7 @@ static int task_execute_repaired(agent_tool_t *self, tool_ctx_t *ctx, const json
         return 0;
     }
 
-    /* async disabled: each spawn runs to completion inline */
+    /* no job manager (a standalone host): each spawn runs to completion inline */
     json_free(defs);
     sb_t b = SB_INIT;
     bool any_err = false;
@@ -866,7 +867,6 @@ agent_tool_t *tool_task_new(tool_env_t *env) {
     json_set_bool(ctx, "spawningDisabled", false);
     json_set_str(ctx, "defaultAgent", "task");
     json_set_bool(ctx, "batchEnabled", batch);
-    json_set_bool(ctx, "asyncEnabled", async);
     json_set_bool(ctx, "ircEnabled", irc);
     /* eval-defined `tools` are not implemented: the conditional stays off (never advertised) */
     json_set_bool(ctx, "evalToolsEnabled", false);

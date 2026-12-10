@@ -7,7 +7,9 @@ usage: mock_pages.py <port>
   /header       200 with `Refresh: 0; url=/final`
   /loop         meta refresh to itself (not followed)
   /final        "final page"
+  /picky        403 unless the agent is a current-major Chrome sending navigation headers; then the agents tried
 """
+import re
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -15,6 +17,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
+
+    agents = []
 
     def send(self, status, body, ctype="text/html", extra=()):
         data = body.encode()
@@ -41,6 +45,14 @@ class H(BaseHTTPRequestHandler):
             self.send(200, '<html><head><meta http-equiv="Refresh" content="0;URL=/loop"></head><body>looping</body></html>')
         elif p == "/final":
             self.send(200, "<html><body><p>final page</p></body></html>")
+        elif p == "/picky":
+            ua = self.headers.get("User-Agent") or ""
+            H.agents.append(ua.split(" ")[0] if not ua.startswith("Mozilla/5.0 (c") else "TextBot")
+            m = re.search(r"Chrome/(\d+)\.0\.0\.0", ua)
+            if not m or int(m.group(1)) < 150 or self.headers.get("Sec-Fetch-Mode") != "navigate":
+                self.send(403, "denied", "text/plain")
+            else:
+                self.send(200, "<html><body><p>agents %s</p></body></html>" % ",".join(H.agents))
         else:
             self.send(404, "nope", "text/plain")
 

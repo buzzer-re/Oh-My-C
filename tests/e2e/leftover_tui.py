@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
-"""Leftover bash processes in an interactive session (omp db0979e973, 4570465aa4: only interactive runs remind and reap).
-The main agent gets the reminder when it yields, each root once with its kind; at session end (Ctrl+D) the `&` root is
-SIGKILLed with its tree, the `nohup` one survives.
+"""Leftover bash processes in an interactive session (omp db0979e973, c1bd7059c0: only interactive runs remind and reap).
+What a bash call leaves running becomes a shell job; a job's subshell that ends leaves `sleep 77 &` and `nohup sleep 78 &`
+behind, which no job tracks. Its completion wakes the agent, which gets the reminder when it yields, each root once with
+its kind; at session end (Ctrl+D) both are SIGKILLed with their trees, `nohup` included.
 usage: leftover_tui.py <omc> <scratch dir> <request log>
 Prints the reminder (pids and ages masked) and then "reaped=<&> <nohup>" with each "alive" or "gone"."""
 import json, os, pty, re, select, sys, time
 
 omc, scratch, reqlog = sys.argv[1:4]
 NOPRED = os.path.join(os.path.dirname(os.path.abspath(__file__)), "no-predictions.yml")  # composer.predictions off
-CMD = ("sleep 77 & nohup sleep 78 >/dev/null 2>&1 & for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do "
-       "ps -o comm= -p $! | grep -q sleep && break; sleep 0.1; done; echo started")
+CMD = ("(sleep 2; sleep 77 & nohup sleep 78 >/dev/null 2>&1 & for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do "
+       "ps -o comm= -p $! | grep -q sleep && break; sleep 0.1; done) & echo started")
 
 
 def reminders():
@@ -22,7 +23,7 @@ def reminders():
         for m in r.get("messages") or []:
             c = m.get("content")
             c = c if isinstance(c, str) else "".join(b.get("text", "") for b in c or [] if isinstance(b, dict))
-            if "Your bash calls left" in c and c not in out:
+            if "unregistered background process" in c and c not in out:
                 out.append(c)
     return out
 

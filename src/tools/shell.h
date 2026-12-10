@@ -33,10 +33,21 @@ leftover_shell_t *shell_live_list(size_t *n);
 /* a process exit that skips the teardown (postmortem's RPC / ACP signal exit): every live session shell goes like
  * shell_free sends it (its process group, `nohup` jobs spared) */
 void shell_kill_all(void);
-/* whether a shell's teardown also kills the `&` jobs earlier commands left in its process group (bash.reapBackground).
- * Off (bash.reapBackground off, forced in every non-interactive run: omp 4570465aa4), a teardown kills the shell and
- * what its running command started only, so `cmd &` servers outlive the session as `nohup cmd &` ones do. NULL (the
- * default): always. */
-void shell_set_reap_query(bool (*reap)(void));
+/* ToolSession.backgroundLifecycle, process-wide: interactive (the TUI) stops the session's unregistered shell children at
+ * session end, `nohup` and `disown` ones included, and its shell teardown kills the `&` jobs left in the shell's process
+ * group; an external host (print, JSON, RPC, ACP; the default) leaves them running past its exit, and a teardown kills
+ * the shell and what its running command started only (omp c1bd7059c0). */
+void tools_set_interactive_lifecycle(bool interactive);
+bool tools_interactive_lifecycle(void);
+/* ToolSession.timedPromotion: a foreground bash command still running after the foreground window becomes a job (on by
+ * default; off in print mode without print wake, where its result would never arrive) */
+void tools_set_timed_promotion(bool on);
+bool tools_timed_promotion(void);
+/* exit status of `pid`, an ended background child of the live session shell whose bash process is `shell_pid` (bash's
+ * `wait <pid>`): 0-255; -1 while another command holds that shell (ask again later); -2 when no such shell runs or it
+ * does not know the pid (not its child, or reaped by a command's own `wait`) */
+int shell_child_status(int64_t shell_pid, int64_t pid);
+/* hand `fd` (a command's output pipe a background job still holds) to the shared reader that drops what it writes */
+void shell_drain_fd(int fd);
 
 #endif

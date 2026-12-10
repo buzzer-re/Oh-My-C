@@ -604,6 +604,27 @@ int main(void) {
 #undef IS
     }
 
+    /* reader Markdown: code language and blank lines, gutters, formulas, table header (omp 0bfefe3664, 5e91ed5d9c) */
+    {
+#define MD(s) html_to_markdown(s, strlen(s), "https://x.test/", NULL)
+        m = MD("<pre><code class=\"language-rust\">\nfn a() {}\n\n\n    let b = 1;\n</code></pre>");
+        CHECK(m && !strcmp(m, "```rust\nfn a() {}\n\n\n    let b = 1;\n```\n\n"));
+        free(m);
+        m = MD("<table><tr><td class=\"blob-num\">1</td><td><pre>x = 1</pre></td></tr></table>");
+        CHECK(m && !strstr(m, "1 |") && strstr(m, "x = 1"));
+        free(m);
+        m = MD("<p>Let <span class=\"katex\"><span class=\"katex-mathml\"><math><semantics><mi>wrong</mi>"
+               "<annotation encoding=\"application/x-tex\">x_i &lt; y</annotation></semantics></math></span>"
+               "<span class=\"katex-html\" aria-hidden=\"true\">duplicate</span></span> hold.</p>"
+               "<div class=\"MathJax_Display\">dup</div><script type=\"math/tex; mode=display\">\\sqrt{x}</script>");
+        CHECK(m && !strcmp(m, "Let $x_i < y$ hold.\n\n$$\n\\sqrt{x}\n$$\n\n"));
+        free(m);
+        m = MD("<table><tr><th>a</th><th>b</th></tr><tr><td>1</td><td>2</td></tr></table>");
+        CHECK(m && !strcmp(m, "| a | b |\n| --- | --- |\n| 1 | 2 |\n\n"));
+        free(m);
+#undef MD
+    }
+
     if (fails) fprintf(stderr, "%d failure(s)\n", fails);
     else printf("ok\n");
     return fails ? 1 : 0;

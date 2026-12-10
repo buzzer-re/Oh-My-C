@@ -336,6 +336,8 @@ static void split_text(const char *s, size_t len, text_lines_t *t) {
 
 /* per-call column cap state (tools.outputMaxColumns, in UTF-16 units like omp's truncateLine) */
 static __thread int64_t g_col_max, g_col_first, g_col_last, g_col_first_bytes;
+/* formatSingleLine: hashline rows are `N:text`, plain line-number rows (readLineNumbers) `N|text` */
+static __thread char g_row_sep = ':';
 
 /* byte length of the first `max` UTF-16 units of text, or -1 when it fits */
 static int64_t utf16_cut(const char *text, int64_t max) {
@@ -353,7 +355,7 @@ static int64_t utf16_cut(const char *text, int64_t max) {
 }
 
 static void emit_line(sb_t *out, int64_t no, const char *text, bool numbered) {
-    if (numbered) sb_appendf(out, "%lld:", (long long)no);
+    if (numbered) sb_appendf(out, "%lld%c", (long long)no, g_row_sep);
     int64_t cut = g_col_max > 0 ? utf16_cut(text, g_col_max) : -1;
     if (cut >= 0) {
         sb_appendn(out, text, (size_t)cut);
@@ -542,7 +544,7 @@ static void first_line_page(sb_t *b, json_t *details, const char *line, int64_t 
     else if (keep == 0)
         sb_appendf(b, "[Line %lld is %s, exceeds %s limit. Unable to display a valid UTF-8 snippet.]\n", (long long)line_no, fb, mb);
     else {
-        if (numbered) sb_appendf(b, "%lld:", (long long)line_no);
+        if (numbered) sb_appendf(b, "%lld%c", (long long)line_no, g_row_sep);
         sb_appendn(b, line, (size_t)keep);
         sb_putc(b, '\n');
     }
@@ -618,6 +620,7 @@ static int read_text(tool_env_t *env, const char *abs, const char *display, cons
                     str_eq(env->edit_mode, "hashline");
     bool numbered = hashline || (!sel->raw && sel->no_anchor && str_eq(env->edit_mode, "hashline")) ||
                     (!sel->raw && settings_bool("readLineNumbers", false));
+    g_row_sep = hashline || (sel->no_anchor && str_eq(env->edit_mode, "hashline")) ? ':' : '|';
     const char *ent = sel->entity ? sel->entity : "file";
     sb_t b = SB_INIT;
     json_t *details = json_obj();
@@ -919,7 +922,7 @@ static int read_text(tool_env_t *env, const char *abs, const char *display, cons
         bool sep_needed = false;
         for (size_t i = 0; i < rs.n && !cut; i++) {
             if (rs.v[i].end < rs.v[i].start) continue;
-            if (sep_needed && numbered) sb_append(&body, "…\n");
+            if (sep_needed && !sel->raw) sb_append(&body, "…\n"); /* formatLineEntriesWithMode: plain rows too */
             sep_needed = true;
             for (int64_t ln = rs.v[i].start; ln <= rs.v[i].end; ln++) {
                 if (capped && bytes > READ_MAX_BYTES) {
@@ -2655,14 +2658,378 @@ static void append_repeat_read_hint(tool_env_t *env, const char *path, tool_resu
     free(notice);
 }
 
+/* ---------- foreign range arguments (omp read.ts translateReadRangeArguments, b0c37c2531) ---------- */
+
+/* the range and display arguments other harnesses' read tools take */
+static const char *const RANGE_ARG_KEYS[] = {"offset", "limit",      "start_line", "end_line",  "startLine",
+                                             "endLine", "from",      "to",         "lines",     "line_range",
+                                             "lineRange", "view_range", "viewRange", "range",    "raw"};
+
+/* intArgument: a finite integer sent as a number or a numeric string */
+static bool int_arg(const json_t *v, int64_t *out) {
+    if (json_is_num(v)) {
+        if (!v->is_int) return false;
+        *out = v->u.num.i;
+        return true;
+    }
+    const char *s = json_sv(v);
+    if (!s) return false;
+    while (isspace((unsigned char)*s)) s++;
+    const char *d = s + (*s == '-');
+    if (!isdigit((unsigned char)*d)) return false;
+    char *e;
+    long long n = strtoll(s, &e, 10);
+    while (isspace((unsigned char)*e)) e++;
+    if (*e) return false;
+    *out = n;
+    return true;
+}
+
+static bool pos_int_arg(const json_t *v, int64_t *out) { return int_arg(v, out) && *out > 0; }
+
+/* boundsToSelector: `start`/`end` where `end: -1` (or null/omitted) runs to EOF; NULL for non-positive or reversed */
+static char *bounds_sel(const json_t *start, const json_t *end) {
+    bool hs = !json_is_null(start), he = !json_is_null(end);
+    if (!hs && !he) return NULL;
+    int64_t s = 1, e = 0;
+    if (hs && !pos_int_arg(start, &s)) return NULL;
+    if (he) {
+        if (!int_arg(end, &e) || e == 0 || e < -1) return NULL;
+        if (e == -1) e = 0;
+    }
+    if (e && e < s) return NULL;
+    return e ? xasprintf("%lld-%lld", (long long)s, (long long)e) : xasprintf("%lld-", (long long)s);
+}
+
+/* offsetLimitToSelector: `A-B`, `A-`, or `-N` (a negative offset without a limit reads a tail) */
+static char *offset_limit_sel(const json_t *offset, const json_t *limit) {
+    bool ho = !json_is_null(offset), hl = !json_is_null(limit);
+    if (!ho && !hl) return NULL;
+    int64_t o = 1, l = 0;
+    if (ho && (!int_arg(offset, &o) || o == 0)) return NULL;
+    if (hl && !pos_int_arg(limit, &l)) return NULL;
+    if (o < 0) return hl ? NULL : xasprintf("%lld", (long long)o);
+    return hl ? xasprintf("%lld-%lld", (long long)o, (long long)(o + l - 1)) : xasprintf("%lld-", (long long)o);
+}
+
+/* a line selector's ranges in canonical form (`a-b` / `a-` / `-N`, comma-joined) so equivalent spellings compare
+ * equal; NULL when `s` is no line or tail selector */
+static char *canonical_sel(const char *s) {
+    selector_t t;
+    memset(&t, 0, sizeof t);
+    bool bare = false;
+    char *r = NULL;
+    if (s && *s && parse_sel_token(s, &t, &bare) && !t.raw && !t.img && !t.conflicts && t.ranges.n) {
+        sb_t b = SB_INIT;
+        for (size_t i = 0; i < t.ranges.n; i++) {
+            const lrange_t *x = &t.ranges.v[i];
+            if (i) sb_putc(&b, ',');
+            if (x->start < 0) sb_appendf(&b, "%lld", (long long)x->start);
+            else if (x->end) sb_appendf(&b, "%lld-%lld", (long long)x->start, (long long)x->end);
+            else sb_appendf(&b, "%lld-", (long long)x->start);
+        }
+        r = sb_detach(&b);
+    }
+    vec_free(&t.ranges);
+    return r;
+}
+
+/* rangeValueToSelector: `"20-24"`, `"L20-L24"`, `"20..24"`, `"20+5"`, `"-20"`, `"5-10,20-30"`, `[a, b]`, `{start, end}` */
+static char *range_value_sel(const json_t *v) {
+    if (json_is_str(v)) {
+        char *t = str_trim(json_sv(v));
+        const char *s = *t == ':' ? t + 1 : t;
+        sb_t b = SB_INIT; /* whitespace around separators dropped: `20 - 24`, `1-5, 10-15` */
+        for (const char *p = s; *p; p++) {
+            if (isspace((unsigned char)*p)) {
+                const char *q = p;
+                while (isspace((unsigned char)*q)) q++;
+                bool sep_after = *q == ',' || *q == '-' || *q == '+' || (q[0] == '.' && q[1] == '.');
+                char prev = b.len ? b.s[b.len - 1] : 0;
+                bool sep_before = prev == ',' || prev == '-' || prev == '+' || (prev == '.' && b.len > 1 && b.s[b.len - 2] == '.');
+                if (!sep_after && !sep_before) sb_appendn(&b, p, (size_t)(q - p));
+                p = q - 1;
+                continue;
+            }
+            sb_putc(&b, *p);
+        }
+        free(t);
+        char *compact = sb_detach(&b);
+        char *canon = canonical_sel(compact);
+        if (!canon) {
+            free(compact);
+            return NULL;
+        }
+        free(canon);
+        return compact;
+    }
+    if (json_is_arr(v)) {
+        if (json_len(v) == 1) return bounds_sel(json_at(v, 0), json_at(v, 0));
+        if (json_len(v) == 2) return bounds_sel(json_at(v, 0), json_at(v, 1));
+        return NULL;
+    }
+    if (json_is_obj(v)) {
+        static const char *const starts[] = {"start", "start_line", "startLine", "from", "offset"};
+        static const char *const ends[] = {"end", "end_line", "endLine", "to"};
+        const json_t *s = NULL, *e = NULL;
+        for (size_t i = 0; i < ARRAY_LEN(starts) && json_is_null(s); i++) s = json_get(v, starts[i]);
+        for (size_t i = 0; i < ARRAY_LEN(ends) && json_is_null(e); i++) e = json_get(v, ends[i]);
+        const json_t *limit = json_get(v, "limit");
+        if (!json_is_null(s) || !json_is_null(e)) {
+            if (!json_is_null(limit) && json_is_null(e)) return offset_limit_sel(s, limit);
+            return bounds_sel(s, e);
+        }
+        if (!json_is_null(limit)) return offset_limit_sel(NULL, limit);
+    }
+    return NULL;
+}
+
+/* splitTopLevelSemicolons' count: `;` parts outside quotes and bracket nesting (a jq filter keeps its own `;`) */
+static size_t top_level_parts(const char *s) {
+    size_t parts = 0;
+    int depth = 0;
+    bool quoted = false, content = false;
+    for (const char *p = s;; p++) {
+        if (!*p || (*p == ';' && !quoted && !depth)) {
+            if (content) parts++;
+            content = false;
+            if (!*p) break;
+            continue;
+        }
+        if (!isspace((unsigned char)*p)) content = true;
+        if (quoted) {
+            if (*p == '\\' && p[1]) p++;
+            else if (*p == '"') quoted = false;
+        } else if (*p == '"') quoted = true;
+        else if (strchr("([{", *p)) depth++;
+        else if (strchr(")]}", *p) && depth > 0) depth--;
+    }
+    return parts;
+}
+
+/* mergeParsedSelector: an existing selector (`sel`, NULL: none) with the translated range and/or raw; the merged
+ * selector ("" for none), NULL on conflict or a selector that takes no range (`:conflicts`, `:img`) */
+static char *merge_selector(const char *sel, const char *range, bool want_raw) {
+    bool raw = false;
+    char *existing = NULL;
+    if (sel) {
+        strvec_t toks = str_split(sel, ":");
+        bool ok = true;
+        for (size_t i = 0; i < toks.n && ok; i++) {
+            if (!strcasecmp(toks.v[i], "raw")) raw = true;
+            else if (!existing && (existing = canonical_sel(toks.v[i])) != NULL) continue;
+            else ok = false;
+        }
+        strvec_free(&toks);
+        if (!ok) {
+            free(existing);
+            return NULL;
+        }
+    }
+    if (!existing) {
+        if ((raw || want_raw) && range) return xasprintf("raw:%s", range);
+        if (raw || want_raw) return xstrdup("raw");
+        return xstrdup(range ? range : "");
+    }
+    if (range) {
+        char *c = canonical_sel(range);
+        bool same = c && !strcmp(c, existing);
+        free(c);
+        if (!same) {
+            free(existing);
+            return NULL;
+        }
+    }
+    char *r = raw || want_raw ? xasprintf("raw:%s", existing) : xstrdup(existing);
+    free(existing);
+    return r;
+}
+
+/* attachSelectorToReadPath: the path with the range and/or `:raw` attached, URL structure kept; NULL when the path
+ * carries a conflicting or incompatible selector, names a scheme without line selectors, or is a `;` list */
+static char *attach_selector(tool_env_t *env, const char *path, const char *range, bool want_raw) {
+    if (strchr(path, ';') && top_level_parts(path) > 1) return NULL;
+    char *base = NULL, *sel = NULL;
+    bool web = !strncasecmp(path, "http://", 7) || !strncasecmp(path, "https://", 8) || !strncasecmp(path, "www.", 4);
+    const char *auth = strstr(path, "://");
+    auth = auth ? auth + 3 : path;
+    if (web || str_starts(path, "ssh://")) {
+        /* selectors follow the last `/` segment: a bare `https://host:port` gains the `/` its port needs */
+        char *p = xstrdup(path);
+        if (!strchr(p + (auth - path), '/') && !(web && strlen(p) > 4 && !strcasecmp(p + strlen(p) - 4, ":raw"))) {
+            char *q = xasprintf("%s/", p);
+            free(p);
+            p = q;
+        }
+        char *slash = strrchr(p, '/');
+        char *colon = slash ? strchr(slash, ':') : NULL;
+        if (colon) {
+            sel = xstrdup(colon + 1);
+            *colon = 0;
+        }
+        base = p;
+    } else if (strstr(path, "://")) {
+        if (!accepts_line_selector(path)) return NULL;
+        read_split_path_sel(path, &base, &sel);
+    } else {
+        char *abs = tool_resolve_path(env, path);
+        bool literal = fs_exists(abs);
+        free(abs);
+        if (literal) base = xstrdup(path);
+        else read_split_path_sel(path, &base, &sel);
+    }
+    char *merged = merge_selector(sel, range, want_raw);
+    char *r = merged ? xasprintf("%s%s%s", base, *merged ? ":" : "", merged) : NULL;
+    free(merged);
+    free(base);
+    free(sel);
+    return r;
+}
+
+/* buildRangeRefusalError: the arguments named, and the inline selector to use (keeping a `:raw`) */
+static void range_refusal(tool_env_t *env, const json_t *args, const char *path, const char *fallback, tool_result_t *out) {
+    sb_t names = SB_INIT;
+    for (size_t i = 0; i < ARRAY_LEN(RANGE_ARG_KEYS); i++)
+        if (!json_is_null(json_get(args, RANGE_ARG_KEYS[i]))) sb_appendf(&names, "%s`%s`", names.len ? ", " : "", RANGE_ARG_KEYS[i]);
+    char *base = NULL, *sel = NULL;
+    char *abs = tool_resolve_path(env, path);
+    bool literal = !strstr(path, "://") && fs_exists(abs);
+    free(abs);
+    if (literal) base = xstrdup(path);
+    else read_split_path_sel(path, &base, &sel);
+    bool raw = false;
+    if (sel) {
+        strvec_t toks = str_split(sel, ":");
+        for (size_t i = 0; i < toks.n; i++)
+            if (!strcasecmp(toks.v[i], "raw")) raw = true;
+        strvec_free(&toks);
+    }
+    tool_result_error(out, "read takes no %s argument. Put the line range in path instead: %s%s:%s", sb_cstr(&names), base,
+                      raw ? ":raw" : "", fallback ? fallback : "A-B");
+    sb_free(&names);
+    free(base);
+    free(sel);
+}
+
+/* translateReadRangeArguments: the path with foreign range and `raw` arguments attached as inline selectors (owned);
+ * NULL with `out` set to the refusal when one is malformed, styles disagree, or the path's selector conflicts */
+static char *translate_range_args(tool_env_t *env, const json_t *args, const char *path, tool_result_t *out) {
+    bool any = false, any_range = false;
+    for (size_t i = 0; i < ARRAY_LEN(RANGE_ARG_KEYS); i++)
+        if (!json_is_null(json_get(args, RANGE_ARG_KEYS[i]))) {
+            any = true;
+            if (strcmp(RANGE_ARG_KEYS[i], "raw")) any_range = true;
+        }
+    if (!any) return xstrdup(path);
+    const json_t *raw = json_get(args, "raw");
+    bool want_raw = false;
+    if (!json_is_null(raw)) {
+        char *t = json_is_str(raw) ? str_trim(json_sv(raw)) : NULL;
+        if (json_is_bool(raw)) want_raw = raw->u.b;
+        else if (t && (!strcasecmp(t, "true") || !strcasecmp(t, "false"))) want_raw = !strcasecmp(t, "true");
+        else {
+            free(t);
+            tool_result_error(out, "read takes no `raw` argument. Put `:raw` in path instead: %s:raw", path);
+            return NULL;
+        }
+        free(t);
+    }
+    strvec_t extracted = {0};
+    bool invalid = false;
+    static const char *const tuple_keys[] = {"view_range", "viewRange", "line_range", "lineRange", "range", "lines"};
+    for (size_t i = 0; i < ARRAY_LEN(tuple_keys); i++) {
+        const json_t *v = json_get(args, tuple_keys[i]);
+        if (json_is_null(v)) continue;
+        char *s = range_value_sel(v);
+        if (s) strvec_push_own(&extracted, s);
+        else invalid = true;
+    }
+    const json_t *sl = json_get(args, "start_line"), *sL = json_get(args, "startLine"), *fr = json_get(args, "from");
+    const json_t *el = json_get(args, "end_line"), *eL = json_get(args, "endLine"), *to = json_get(args, "to");
+    const json_t *offset = json_get(args, "offset"), *limit = json_get(args, "limit");
+    const json_t *start = !json_is_null(sl) ? sl : !json_is_null(sL) ? sL : fr;
+    const json_t *end = !json_is_null(el) ? el : !json_is_null(eL) ? eL : to;
+    bool has_start_end = !json_is_null(start) || !json_is_null(end);
+    /* `start_line` beside `limit` (no `end_line`) reads that many lines */
+    bool start_with_limit = !json_is_null(start) && json_is_null(end) && json_is_null(offset) && !json_is_null(limit);
+    if (has_start_end) {
+        /* aliases of one bound must agree */
+        const json_t *sc[] = {sl, sL, fr}, *ec[] = {el, eL, to};
+        int64_t sv = 0, ev = 0;
+        bool seen_s = false, seen_e = false;
+        for (size_t i = 0; i < 3 && !invalid; i++) {
+            int64_t n;
+            if (!json_is_null(sc[i])) {
+                if (!pos_int_arg(sc[i], &n) || (seen_s && n != sv)) invalid = true;
+                sv = n;
+                seen_s = true;
+            }
+            if (!invalid && !json_is_null(ec[i])) {
+                if (!int_arg(ec[i], &n) || (seen_e && n != ev)) invalid = true;
+                ev = n;
+                seen_e = true;
+            }
+        }
+        if (!invalid) {
+            char *s = start_with_limit ? offset_limit_sel(start, limit) : bounds_sel(start, end);
+            if (s) strvec_push_own(&extracted, s);
+            else invalid = true;
+        }
+    }
+    if (!start_with_limit && (!json_is_null(offset) || !json_is_null(limit))) {
+        char *s = offset_limit_sel(offset, limit);
+        if (s) strvec_push_own(&extracted, s);
+        else invalid = true;
+    }
+    /* equivalent spellings sent together agree */
+    const char *range = NULL;
+    if (!invalid && extracted.n) {
+        char *first = canonical_sel(extracted.v[0]);
+        bool same = first != NULL;
+        for (size_t i = 1; i < extracted.n && same; i++) {
+            char *c = canonical_sel(extracted.v[i]);
+            same = c && !strcmp(c, first);
+            free(c);
+        }
+        free(first);
+        if (same) range = extracted.v[0];
+    }
+    char *r = NULL;
+    if (any_range && !range) {
+        range_refusal(env, args, path, extracted.n ? extracted.v[0] : NULL, out);
+    } else if (!range && !want_raw) {
+        r = xstrdup(path); /* only `raw: false`: nothing to attach */
+    } else if (!(r = attach_selector(env, path, range, want_raw))) {
+        range_refusal(env, args, path, range, out);
+    }
+    strvec_free(&extracted);
+    return r;
+}
+
 static int read_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args, tool_result_t *out) {
     const char *path = json_get_str(args, "path");
+    /* range arguments other harnesses' read tools take become inline selectors */
+    json_t *translated = NULL;
+    if (path) {
+        char *eff = translate_range_args(self->ud, args, path, out);
+        if (!eff) return 0;
+        if (strcmp(eff, path)) {
+            translated = json_clone(args);
+            json_set_str(translated, "path", eff);
+            args = translated;
+            path = json_get_str(args, "path");
+        }
+        free(eff);
+    }
     /* beside an earlier call that may change files (a `bash` before this read in the same message), wait for it so the
      * read returns the file as it left it; a single web fetch reads nothing an earlier call could change */
     bool web = path && !strchr(path, ';') && (!strncasecmp(path, "http://", 7) || !strncasecmp(path, "https://", 8));
-    if (!web && !tools_wait_touched(ctx, self, TOOL_EFFECT_READ, args)) return 0;
-    int rc = read_execute_inner(self, ctx, args, out);
-    if (path) append_repeat_read_hint(self->ud, path, out);
+    int rc = 0;
+    if (web || tools_wait_touched(ctx, self, TOOL_EFFECT_READ, args)) {
+        rc = read_execute_inner(self, ctx, args, out);
+        if (path) append_repeat_read_hint(self->ud, path, out);
+    }
+    json_free(translated);
     return rc;
 }
 

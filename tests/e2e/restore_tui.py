@@ -154,7 +154,7 @@ for f in glob.glob(os.path.join(agent, "sessions", "*", "*.jsonl")):
 launch()
 if not wait_for("mock-1", 10):
     fail("jobs startup", plain()[-600:])
-script = [["bash", {"command": "echo $$ > job.pid; exec sleep 20", "async": True}],
+script = [["bash", {"command": "echo $$ > job.pid; exec sleep 20", "timeout": 1}],  # 1 s deadline: a job at once
           ["bash", {"command": "sleep 2; echo replayed-$((40+4))"}]]
 send("calls:" + json.dumps(script))
 send(ENTER)

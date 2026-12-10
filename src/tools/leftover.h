@@ -39,6 +39,13 @@ typedef VEC(ptab_proc_t) ptab_t;
 int ptab_list(const char *env_entry, ptab_t *out);
 /* the same with an entry starting "K=<prefix>" (listProcessesWithEnvPrefix): the value lands in env_value */
 int ptab_list_prefix(const char *env_prefix, ptab_t *out);
+/* ptab_list of the processes started at or after `since` (ptab clock) only: the others are skipped before their
+ * environment, command line and signal mask are read (the scan after each bash command) */
+int ptab_list_since(const char *env_entry, int64_t since, ptab_t *out);
+/* `pid` runs (not a zombie) and, with `started` (ptab clock, 0 any), is the process that started then */
+bool ptab_alive(int64_t pid, int64_t started);
+/* whether ptab_spare named `pid` (an adopted service) */
+bool ptab_is_spared(int64_t pid);
 void ptab_free(ptab_t *t);
 /* now on the clock of ptab_proc_t.started (ms) */
 int64_t ptab_now_ms(void);
@@ -81,8 +88,8 @@ typedef struct {
 int leftover_list(const char *session_id, const int64_t *held, size_t nheld, const leftover_shell_t *shells, size_t nshells,
                   const int64_t *excluded, size_t nexcluded, leftovers_t *out);
 void leftovers_free(leftovers_t *l);
-/* SIGKILLs the families of the `&` leftovers; `nohup` ones and everything under them survive. Returns the number of
- * processes signalled. */
+/* SIGKILLs the leftovers' families, `nohup` ones included (killLeftoverProcesses at an interactive session's end).
+ * Returns the number of processes signalled. */
 size_t leftover_kill(const leftovers_t *l);
 
 #endif

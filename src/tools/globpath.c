@@ -21,6 +21,10 @@ char *glob_search_path(const json_t *args) {
         else free(t);
     }
     strvec_free(&ps);
+    if (!pats.n) { /* blank pattern: the path alone (omp 41a8470214) */
+        strvec_free(&pats);
+        return xstrdup(base ? base : "");
+    }
     if (base) {
         strvec_t bs = str_split(base, ";");
         for (size_t i = 0; i < bs.n; i++) {

@@ -102,9 +102,10 @@ HC_OUT=$(timeout 30 "$B" --model mock/mock-1 --no-session -p 'call:bash:{"comman
 [[ $HC_OUT == *"dropped stray"* ]] && HC_OUT="unexpected notice"
 check "heredoc cont kept" "Tool said: hi"  echo "$HC_OUT"
 # bash `notify` (omp ab21189ab7): matching output of a background job arrives as an async-notify follow-up and ends a
-# blocked wait; a bad regex fails the call; cd targets the shell expands stay in the command (omp 25ba9cbe22)
+# blocked wait; a bad regex fails the call; cd targets the shell expands stay in the command (omp 25ba9cbe22). notify
+# no longer backgrounds a call: a 2 s deadline promotes it after 1 s, before the match (omp c1bd7059c0)
 NOTIFYQ='import json,sys; r=[json.loads(l) for l in open(sys.argv[1])]; print("\n".join((m["content"] if isinstance(m["content"],str) else "".join(b.get("text","") for b in m["content"])) for m in r[-1]["messages"] if m["role"] in ("user","tool")))'
-check "bash notify"    $'Wait interrupted by message.\n<system-notice>\nBackground job echo-start (echo start; echo ERROR one; sleep 2) is still running. Its output matched /ERROR/:\nERROR one\n</system-notice>'  bash -c "'$B' --model mock/mock-1 --no-session -p 'seq:[[\"bash\",{\"command\":\"echo start; echo ERROR one; sleep 2\",\"notify\":\"ERROR\"}],[\"wait\",{}]]' >/dev/null 2>&1 </dev/null; python3 -I -c '$NOTIFYQ' '$T/req.jsonl'"
+check "bash notify"    $'Wait interrupted by message.\n<system-notice>\nBackground job echo-start (echo start; sleep 1.5; echo ERROR one; sleep 1) is still running. Its output matched /ERROR/:\nERROR one\n</system-notice>'  bash -c "'$B' --model mock/mock-1 --no-session -p 'seq:[[\"bash\",{\"command\":\"echo start; sleep 1.5; echo ERROR one; sleep 1\",\"notify\":\"ERROR\",\"timeout\":2}],[\"wait\",{}]]' >/dev/null 2>&1 </dev/null; python3 -I -c '$NOTIFYQ' '$T/req.jsonl'"
 # a service whose ready.port another process already listens on is refused before it starts (omp 04833e5623)
 BUSYP=$((PORT + 23))
 python3 -I -c 'import socket,sys,time; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1); s.bind(("127.0.0.1",int(sys.argv[1]))); s.listen(); time.sleep(15)' $BUSYP & BUSYPID=$!
@@ -231,6 +232,17 @@ for l in sys.stdin:
     e=json.loads(l)
     if e.get(\"type\")==\"tool_execution_end\": print(\"\\n\".join(c.get(\"text\",\"\") for c in e[\"result\"][\"content\"]))'"
 check "edit same checkout" "no note"  bash -c "cd '$T/wtr' && '$B' --model mock/mock-1 --no-session --mode json -p 'call:edit:{\"path\":\"f.txt\",\"old_string\":\"one\",\"new_string\":\"two\"}' </dev/null | grep -q 'Edited worktree' && echo note || echo no note"
+# plain-display ranged reads join their ranges with a `…` row and add no off-window block lines (omp b9cb7b16eb);
+# readLineNumbers rows outside hashline mode are `N|text` (formatSingleLine)
+printf 'function outer() {\n  const a = 1;\n  const b = 2;\n  const c = 3;\n  return a;\n}\n' > blk.js
+check "read plain ranges" $'const a = 1;\n…\n  return a;\n}'  "$B" --model mock/mock-1 --no-session -p 'read:blk.js:2-2,5-6'
+printf 'edit:\n  mode: replace\nreadLineNumbers: true\n' > "$T/agent/config.yml"
+check "read numbered rows" $'Tool said: 2|  const a = 1;\n…\n5|  return a;'  "$B" --model mock/mock-1 --no-session -p 'read:blk.js:2-2,5-5'
+rm -f blk.js
+# a blank glob pattern keeps the search path (omp 41a8470214)
+mkdir -p gblank && touch gblank/q.txt
+check "glob blank pattern" $'Tool said: # gblank/\nq.txt'  "$B" --model mock/mock-1 --no-session -p 'call:glob:{"path":"gblank","pattern":" ; "}'
+rm -rf gblank
 rm -f "$T/agent/config.yml"
 # URL reads keep cookies across redirects and follow refresh redirects (omp 791261a9b9's reader)
 PPORT=$((PORT + 7)); python3 -I "$ROOT/tests/e2e/mock_pages.py" $PPORT & PPID_=$!
@@ -239,6 +251,7 @@ check "url cookies"    "cookie ok"   "$B" --model mock/mock-1 --no-session -p "r
 check "url meta refresh" "final page" "$B" --model mock/mock-1 --no-session -p "read:http://127.0.0.1:$PPORT/meta"
 check "url refresh header" "final page" "$B" --model mock/mock-1 --no-session -p "read:http://127.0.0.1:$PPORT/header"
 check "url refresh loop" "looping"   "$B" --model mock/mock-1 --no-session -p "read:http://127.0.0.1:$PPORT/loop"
+check "url agent ladder" "agents curl/8.0,TextBot,Mozilla/5.0" "$B" --model mock/mock-1 --no-session -p "read:http://127.0.0.1:$PPORT/picky"
 kill $PPID_ 2>/dev/null
 # a limit above 200 is clamped, and the clamp rides on the result-limit notice once the cap is reached (omp 55133239fe,
 # 1439af228e); filesystem-root scopes are refused, a bare `/` stays the workspace (omp de3ae67ff8)
@@ -319,6 +332,10 @@ timeout 30 "$B" --model mock/mock-1 -p "edit:[nbid.ipynb#$NTAG]\nPUT >2:\n+# %% 
 check "edit notebook id"  "a 32 1e-23"  python3 -I -c 'import json,re,sys; t=open(sys.argv[1]).read(); c=json.loads(t)["cells"]; print(c[0]["id"], len(c[1]["id"]) if re.fullmatch("[0-9a-f]{32}", c[1].get("id","")) else c, re.search(r"1e-23", t).group(0))' nbid.ipynb
 printf 'a\r\nb\r\n' > crlf.txt
 check "write crlf"     "Note: kept the replaced file's CRLF line endings."  "$B" --model mock/mock-1 -p 'call:write:{"path":"crlf.txt","content":"x\ny\n"}'
+# foreign read range arguments become inline selectors, or are refused naming the selector (omp b0c37c2531)
+seq 1 40 | sed 's/^/line /' > ranged.txt
+check "read range args"   "line 20 line 21"  bash -c "'$B' --model mock/mock-1 --no-session -p 'call:read:{\"path\":\"ranged.txt:raw\",\"offset\":20,\"limit\":2}' </dev/null | tr '\n' ' '"
+check "read range refusal" "read takes no \`limit\` argument. Put the line range in path instead: ranged.txt:raw:A-B"  "$B" --model mock/mock-1 --no-session -p 'call:read:{"path":"ranged.txt:raw","limit":"all"}'
 # help:// docs take line selectors (omp c51e68b454, de21c0ac45)
 check "help doc range"  "more lines in resource. Use :6- to continue]"  "$B" --model mock/mock-1 --no-session -p 'call:read:{"path":"help://read/sources:1-2"}'
 # git:// and session:// internal URLs (omp 82fa4b5298)
@@ -394,6 +411,8 @@ check "read raw line numbers" '"lineNumbers":[5,6,7,8,9]'  bash -c '"$0" --model
 check "spill eof"      'Line 40000 is beyond end of file (30000 lines total). Use local://0.log:1 to read from the start, or local://0.log:30000 to read the last line.'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
 "$B" --model mock/mock-1 --session-dir "$T/sink" -c -p "read:local://99.log" >/dev/null 2>&1 </dev/null
 check "spill miss"     "Path 'local://99.log' not found"  python3 -I -c "$LASTMSG" "$T/req.jsonl"
+# a local:// write (no approval tier) is still a write for later calls of its message (omp eefe1ff73d)
+check "local write order" $'1:ordered-body'  "$B" --model mock/mock-1 --no-session -p 'seq:[[["write",{"path":"local://ord.md","content":"ordered-body\n"}],["read",{"path":"local://ord.md"}]]]'
 # a model-written N.log is never clobbered: the next spill id skips it
 "$B" --model mock/mock-1 --session-dir "$T/sink" -c -p 'seq:[["write",{"path":"local://1.log","content":"mine\n"}],["bash",{"command":"seq 1 30000"}]]' >/dev/null 2>&1 </dev/null
 check "spill skips"    "Read local://2.log for full output]"  python3 -I -c "$LASTMSG" "$T/req.jsonl"
@@ -507,8 +526,9 @@ for m in r["messages"]:
 open(sys.argv[2],"w").write("\n=====\n".join(out))' "$T/req.jsonl" "$T/hist.out"
 check "history view complete" $'Detail: user full, assistant full, thinking omit, call normal, result omit\n#1 · '  cat "$T/hist.out"
 check "history view lookups" $'call read ×4: a.txt, b.txt, src/{x/c.txt, d.txt} · ✓81\ncall grep: `alpha` · ✓21\ncall bash: echo hi · ✓3\ncall bash: false · ✗26\nassistant: Tool said: (no output)'  cat "$T/hist.out"
-check "history view brief" $'Detail: user brief, assistant brief, thinking brief, call brief, result brief\n'  cat "$T/hist.out"
-check "history view budget" $'Detail: user full, assistant full, thinking full, call full, result full · 16 records dropped from the middle to fit 500 chars\n[… 16 records dropped, turn 1]'  cat "$T/hist.out"
+# a global detail level and a budget leave thinking out; only a per-kind request quotes it (omp 2eafa38324)
+check "history view brief" $'Detail: user brief, assistant brief, thinking omit, call brief, result brief\n'  cat "$T/hist.out"
+check "history view budget" $'Detail: user full, assistant full, thinking omit, call full, result full · 16 records dropped from the middle to fit 500 chars\n[… 16 records dropped, turn 1]'  cat "$T/hist.out"
 check "history view turns" '# Sub (idle): no turn selected of 1 turn.'  cat "$T/hist.out"
 check "history view bad detail" 'history:// detail takes auto, omit, brief, normal, full, or kind:level pairs like user:full,call:brief; got "bogus"'  cat "$T/hist.out"
 # task.file is gone; a task item takes `task` or `steps` (omp 02e8cb9939)
@@ -605,12 +625,12 @@ cat >> "$T/nocred/models.yml" <<YML
 YML
 out=$("${NOCRED[@]}" "$B" -p "hello" --model noauth/mock-1 2>&1 </dev/null); nrc=$?
 [[ $nrc == 0 && "$out" != *"No API key"* ]] && echo "   ok  auth none is keyless" || { echo "   FAIL auth none is keyless: $nrc $out"; fail=1; }
-# a foreground command past the auto-background threshold: detaching it used to loop forever holding the jobs lock
-printf 'bash:\n  autoBackground:\n    enabled: true\n    thresholdMs: 300\n' > "$T/agent/config.yml"
-check "bash auto-background" "plain answer"  "$B" --model mock/mock-1 --no-session --wait-async -p "bash:sleep 2; echo finished"
+# a foreground command past the foreground window (here 1 s: the deadline less a second) becomes a job: detaching it
+# used to loop forever holding the jobs lock
+check "bash auto-background" "plain answer"  "$B" --model mock/mock-1 --no-session --wait-async -p 'call:bash:{"command":"sleep 1.5; echo finished","timeout":2}'
 # async.printWake off: print mode cannot deliver a job's result, so the call stays in the foreground (omp b03254abac)
-printf 'async:\n  printWake: false\nbash:\n  autoBackground:\n    enabled: true\n    thresholdMs: 300\n' > "$T/agent/config.yml"
-check "print foreground"   "Tool said: finished-fg"  "$B" --model mock/mock-1 --no-session -p "bash:sleep 1; echo finished-fg"
+printf 'async:\n  printWake: false\n' > "$T/agent/config.yml"
+check "print foreground"   "Tool said: finished-fg"  "$B" --model mock/mock-1 --no-session -p 'call:bash:{"command":"sleep 1.5; echo finished-fg","timeout":2}'
 rm -f "$T/agent/config.yml"
 # an overflow known only from the error text while the context fits walks the fallback chain (omp 44a52fe4f5)
 mkdir -p "$T/prefill" && sed 's/^\(      - id: mock-2\)$/      - id: mock-prefill\n        contextWindow: 100000\n        maxTokens: 4096\n\1/' "$T/agent/models.yml" > "$T/prefill/models.yml"
@@ -937,10 +957,9 @@ check "branch summary request" 'request "<conversation>\n\n\nAssistant: plain an
 # plan mode without a review surface: `propose` auto-approves (ACP-without-elicitation semantics)
 check "plan propose"   'Tool said: Plan approved at local://retry-plan.md. Plan mode exited; proceed with the implementation.' python3 -I "$ROOT/tests/e2e/plan_rpc.py" "$B" --plan-mode
 check "plan propose dispatch" '"toolCommands": [{"args": {"title": "retry"}, "exitCode": 0, "inner": {"planExists": true, "planFilePath": "local://retry-plan.md", "title": "retry"}, "mode": "execute", "tier": "read", "tool": "propose"}]' python3 -I "$ROOT/tests/e2e/plan_rpc.py" "$B" --plan-mode
-# a `propose` waiting on the user's verdict holds bash auto-background and pauses the deadline (omp 5eaae4803a, 83922ad416)
-printf 'bash:\n  autoBackground:\n    thresholdMs: 1000\n' > "$T/agent/config.yml"
+# a `propose` waiting on the user's verdict holds bash's foreground window and pauses the deadline (omp 5eaae4803a,
+# 83922ad416); the call's 2 s deadline leaves a 1 s window
 check "acp propose wait" "propose wait ok"  python3 -I "$ROOT/tests/e2e/acp_propose_wait.py" "$B"
-rm -f "$T/agent/config.yml"
 # the plan mode rules ride as a hidden per-prompt developer message (`plan-mode-context`), never in the system prompt,
 # never persisted, and leave live history once plan mode ends (omp c228352c6e)
 : > "$T/req.jsonl"; python3 -I "$ROOT/tests/e2e/plan_rpc.py" "$B" --plan-mode >/dev/null 2>&1 </dev/null
@@ -998,24 +1017,23 @@ check "steer batch"    $'immediate: bash=backgrounded write=ok file=yes skipped=
 # interrupting with queued input backgrounds a running bash instead of cancelling it, in either interruptMode (omp
 # 79ed8f2d32, d514f0660c); with nothing queued the abort still cancels
 check "detach on interrupt" $'deliver backgrounded=True\nrestore backgrounded=True\nplain backgrounded=False' python3 -I "$ROOT/tests/e2e/detach_rpc.py" "$B"
-# async jobs: background bash delivered as a follow-up (print mode waits for it with --wait-async: async.printWake);
-# wait with nothing running returns at once
+# background jobs: a bash command promoted past its foreground window (the deadline less a second, so a 1 s deadline
+# backgrounds it at once) is delivered as a follow-up (print mode waits for it with --wait-async: async.printWake); wait
+# with nothing running returns at once
 : > "$T/req.jsonl"
-check "async bash"     "[backgrounded as sleep"  bash -c "'$B' --model mock/mock-1 --mode json --wait-async -p 'call:bash:{\"command\":\"sleep 1; echo bgdone\",\"async\":true}' | grep -o '.backgrounded as sleep'"
-grep -q "Background job sleep (sleep 1; echo bgdone) has completed" "$T/req.jsonl" && echo "   ok  async delivered" || { echo "   FAIL async delivered"; fail=1; }
+check "async bash"     "[backgrounded as sleep"  bash -c "'$B' --model mock/mock-1 --mode json --wait-async -p 'call:bash:{\"command\":\"sleep 1.5; echo bgdone\",\"timeout\":2}' | grep -o '.backgrounded as sleep'"
+grep -q "Background job sleep (sleep 1.5; echo bgdone) has completed" "$T/req.jsonl" && echo "   ok  async delivered" || { echo "   FAIL async delivered"; fail=1; }
 # the start notice no longer echoes the command; the completion header names it on one line, middle elided past 400 chars
-check "async start plain" "[backgrounded as echo-one, deadline 300s total;" bash -c "'$B' --model mock/mock-1 --mode json -p 'call:bash:{\"command\":\"echo one; echo two\",\"async\":true}' | grep -o '.backgrounded as echo-one, deadline [0-9]*s total;'"
-check "async multi-line"  "async ok" bash -c "'$B' --model mock/mock-1 --wait-async -p 'call:bash:{\"command\":\"echo a\\necho b\",\"async\":true}' >/dev/null; grep -qF 'Background job echo-a (echo a\\\\necho b) has completed' '$T/req.jsonl' && echo async ok"
+check "async start plain" "[backgrounded as echo-one, deadline 1s total;" bash -c "'$B' --model mock/mock-1 --mode json -p 'call:bash:{\"command\":\"echo one; echo two\",\"timeout\":1}' | grep -o '.backgrounded as echo-one, deadline [0-9]*s total;'"
+check "async multi-line"  "async ok" bash -c "'$B' --model mock/mock-1 --wait-async -p 'call:bash:{\"command\":\"echo a\\necho b\",\"timeout\":1}' >/dev/null; grep -qF 'Background job echo-a (echo a\\\\necho b) has completed' '$T/req.jsonl' && echo async ok"
 long_cmd=": $(printf 'x%.0s' $(seq 500))"
-check "async long cmd"    "async ok" bash -c "'$B' --model mock/mock-1 --wait-async -p 'call:bash:{\"command\":\"$long_cmd\",\"async\":true}' >/dev/null; python3 -I -c 'import sys;d=open(sys.argv[1],encoding=\"utf-8\").read();x=\"x\"*198;sys.exit(0 if \": \"+x+\"\\\\u2026\"+\"x\"*200+\") has completed\" in d or \": \"+x+\"…\"+\"x\"*200+\") has completed\" in d else 1)' '$T/req.jsonl' && echo async ok"
+check "async long cmd"    "async ok" bash -c "'$B' --model mock/mock-1 --wait-async -p 'call:bash:{\"command\":\"$long_cmd\",\"timeout\":1}' >/dev/null; python3 -I -c 'import sys;d=open(sys.argv[1],encoding=\"utf-8\").read();x=\"x\"*198;sys.exit(0 if \": \"+x+\"\\\\u2026\"+\"x\"*200+\") has completed\" in d or \": \"+x+\"…\"+\"x\"*200+\") has completed\" in d else 1)' '$T/req.jsonl' && echo async ok"
 check "wait nothing"   "Nothing to wait for"  "$B" --model mock/mock-1 -p 'call:wait:{}'
 check "edit none" "edit none ok"  python3 -I "$ROOT/tests/e2e/edit_none.py" "$B" "$T/req.jsonl" "$T/agent/models.yml" "$T/en"
 check "shell scope" "shell scope ok"  python3 -I "$ROOT/tests/e2e/shell_scope.py" "$B" "$T/req.jsonl" "$T/agent/models.yml" "$T/ss"
 # a call overlapping a backgrounded one runs in a copy of the busy session shell: it sees the session's variables and
-# functions, and what it sets stays in the copy (omp 1e2fbfd2e2)
-printf 'bash:\n  autoBackground:\n    thresholdMs: 500\n' > "$T/agent/config.yml"
-( for m in 'bash:export FORKV=bar; forkf() { echo fn-$FORKV; }' 'bash:sleep 4; echo slow' 'bash:echo got-$FORKV; forkf; FORKB=1' 'bash:echo forkb=[$FORKB]'; do python3 -c 'import json,sys; print(json.dumps({"id":"x","type":"prompt","message":sys.argv[1]}))' "$m"; sleep 2.5; done ) | timeout 60 "$B" --model mock/mock-1 --mode rpc >/dev/null 2>&1
-rm -f "$T/agent/config.yml"
+# functions, and what it sets stays in the copy (omp 1e2fbfd2e2); the sleep's 3 s deadline leaves a 2 s window
+( for m in 'bash:export FORKV=bar; forkf() { echo fn-$FORKV; }' 'call:bash:{"command":"sleep 4; echo slow","timeout":3}' 'bash:echo got-$FORKV; forkf; FORKB=1' 'bash:echo forkb=[$FORKB]'; do python3 -c 'import json,sys; print(json.dumps({"id":"x","type":"prompt","message":sys.argv[1]}))' "$m"; sleep 2.5; done ) | timeout 60 "$B" --model mock/mock-1 --mode rpc >/dev/null 2>&1
 check "bash fork"      "got-bar|fn-bar|||[shell busy; state not kept]##forkb=[]"  python3 -I -c 'import json,sys; r=[json.loads(l) for l in open(sys.argv[1])]; m=[x for x in r[-1]["messages"] if x.get("role")=="tool"]; t=[x["content"] if isinstance(x["content"],str) else "".join(b.get("text","") for b in x["content"]) for x in m]; print("##".join(t[2:4]).replace("\n","|"))' "$T/req.jsonl"
 # wait: idle ladder and its nudge; settle window, progress notes vs direct messages, no broadcast from a subagent
 check "wait ladder" "wait ok"  python3 -I "$ROOT/tests/e2e/wait_ladder.py" "$B" "$T/req.jsonl" "$T/agent/models.yml" "$T/wl1" ladder
@@ -1214,6 +1232,11 @@ if python3 -c 'import pty' 2>/dev/null; then
     # not count, so Enter denies and steers (omp 43af7cede4, 1025282423)
     check "approval draft nav" "approval ok"  python3 -I "$ROOT/tests/e2e/approval_tui.py" "$B" "bash:echo draft-ok" 'x\x1b[B\x1b[A\r' "Tool said: draft-ok" --approval-mode always-ask
     check "approval draft latch" "approval ok"  python3 -I "$ROOT/tests/e2e/approval_tui.py" "$B" "bash:echo nope" '\x1b[Ax\r' "Tool call denied by user: bash" --approval-mode always-ask
+    # a tool command's approval dialog pauses its bash run's deadline (omp df191c0cbd): answered after 4 s, the 3 s
+    # run (a job after its 2 s window) still finishes
+    printf 'tools:\n  approval:\n    debug: prompt\n' > "$T/agent/config.yml"
+    check "approval pauses deadline" "paused ok"  bash -c 'APPROVAL_DELAY=4 python3 -I "$0" "$1" "$2" "\x11" "plain answer" >/dev/null 2>&1 </dev/null; grep -q "using the result below.\\\\nafter-approval" "$3" && echo paused ok' "$ROOT/tests/e2e/approval_tui.py" "$B" 'call:bash:{"command":"debug sessions >/dev/null && echo after-approval","timeout":3}' "$T/req.jsonl"
+    rm -f "$T/agent/config.yml"
     # WP-22: badge / hint / HUD, Agent Hub (Alt+A, /hub, ←←), kill/revive, transcript viewer chat, session focus
     check "agent hub tui" $'hud ok\nhub ok\nactivity ok\nfilter ok\nagents ok\nkill ok\nrevive ok\ntree ok\nclose ok\nslash hub ok\nviewer ok\nchat ok\nviewer close ok\nhub close ok\nleft left ok\nfocus ok\nunfocus ok\nspawn again ok\nhub again ok\nfocus running ok\nreturned ok'  python3 -I "$ROOT/tests/e2e/agenthub_tui.py" "$B"
     # WP-22b: "Waiting for background job …" row, Esc stops waiting, /agents hub (strips, enable/disable -> config.yml)

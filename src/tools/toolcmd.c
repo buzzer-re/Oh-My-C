@@ -11,6 +11,7 @@
 #include "img/img.h"
 #include "prompt/template.h"
 #include "tools.h"
+#include "shell.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -564,7 +565,8 @@ static int reject_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *arg
 }
 
 static int propose_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args, tool_result_t *out) {
-    UNUSED(ctx);
+    /* the plan is what this turn produced: every earlier call of the message, its plan write included, lands first */
+    if (!tools_wait_every(ctx)) return 0;
     tool_env_t *env = self->ud;
     if (!env || !env->propose_plan || !(env->plan_mode_active && env->plan_mode_active(env))) {
         tool_result_error(out, "No plan is awaiting approval \xe2\x80\x94 `propose` only accepts a plan title while plan mode is active.");
@@ -980,6 +982,8 @@ struct toolcmd_run {
     void *on_change_ud;
     int change_calls; /* on_change calls in flight (detach waits them out: their ud dies with the bash call) */
     volatile int verdict_waits; /* dispatches waiting on the user's verdict (toolcmd_run_verdict_waits) */
+    volatile int pause_waits;   /* dispatches waiting on the user: verdicts and approval dialogs (toolcmd_run_paused) */
+    volatile sig_atomic_t settled; /* the shell run is over: open approvals close (toolCommandSignal's end) */
     pthread_cond_t change_done;
     pthread_mutex_t mu;
 };
@@ -1005,6 +1009,8 @@ static void run_unref(toolcmd_run_t *r) {
 }
 
 const volatile int *toolcmd_run_verdict_waits(toolcmd_run_t *r) { return r ? &r->verdict_waits : NULL; }
+
+const volatile int *toolcmd_run_paused(toolcmd_run_t *r) { return r ? &r->pause_waits : NULL; }
 
 void toolcmd_run_ref(toolcmd_run_t *r) {
     if (!r) return;
@@ -1087,11 +1093,15 @@ static bool server_ensure(void) {
     return true;
 }
 
+/* canManageServices: only an interactive host adopts or manages processes through `o2ctl services`, while services can
+ * launch (omp c1bd7059c0); omc serves no `o2ctl mcp` */
+bool toolcmd_o2ctl_available(void) { return settings_bool("launch.enabled", true) && tools_interactive_lifecycle(); }
+
 toolcmd_run_t *toolcmd_run_begin(tool_ctx_t *ctx, tool_env_t *env) {
     agent_t *a = ctx ? ctx->agent : NULL;
     if (!a) return NULL;
-    /* plus `o2ctl` while services can launch (omp db0979e973); a mounted tool of that name keeps it */
-    bool o2ctl = settings_bool("launch.enabled", true);
+    /* plus `o2ctl` while services can be managed (omp db0979e973); a mounted tool of that name keeps it */
+    bool o2ctl = toolcmd_o2ctl_available();
     if (o2ctl) {
         strvec_t names = {0};
         toolcmd_names(a, &names);
@@ -1196,6 +1206,7 @@ void toolcmd_run_detach(toolcmd_run_t *r) {
 
 void toolcmd_run_end(toolcmd_run_t *r) {
     if (!r) return;
+    r->settled = 1; /* toolCommandSignal's end: approvals still open close as refusals */
     pthread_mutex_lock(&g_mu);
     for (size_t i = 0; i < g_runs.n; i++)
         if (g_runs.v[i] == r) {
@@ -1244,7 +1255,8 @@ static bool cwd_relative_value(const char *v) {
 }
 
 /* cwdRelativePathArgument: the first path argument resolving against the session cwd: a relative value, or a declared
- * path parameter left out (tools default it to the cwd); owned key, *value NULL for an omitted one */
+ * path parameter left out (tools default it to the cwd); a property marked `"x-omp-path": false` is not a local path.
+ * Owned key, *value NULL for an omitted one */
 static char *cwd_relative_path_argument(const json_t *args, const json_t *schema, const char **value) {
     strvec_t keys = {0};
     const char *k;
@@ -1256,6 +1268,8 @@ static char *cwd_relative_path_argument(const json_t *args, const json_t *schema
     *value = NULL;
     for (size_t i = 0; i < keys.n && !hit; i++) {
         if (!path_argument(keys.v[i])) continue;
+        const json_t *mark = json_get(json_get(json_get_obj(schema, "properties"), keys.v[i]), "x-omp-path");
+        if (json_is_bool(mark) && !mark->u.b) continue;
         const json_t *val = json_get(args, keys.v[i]);
         if (!val) {
             hit = xstrdup(keys.v[i]);
@@ -1338,10 +1352,22 @@ static void dispatch_call(void *ud, json_t *args, toolcli_result_t *res) {
     dispatch_t *d = ud;
     toolcmd_run_t *r = d->run;
     agent_tool_t *t = d->tool;
-    /* tools resolve relative paths against the session cwd, not the shell's after a `cd` (omp 9b5ae70e0f) */
+    /* tools resolve relative paths against the session cwd, not the shell's after a `cd` (omp 9b5ae70e0f); a parameter
+     * marked `"x-omp-path": "cwd"` receives the shell's directory when omitted (applyShellCwd, omp 80c75a4be8) */
     const char *session_cwd = r->env ? r->env->cwd : NULL;
     const char *pval = NULL;
-    char *pkey = cwd_relative_path_argument(args, t->parameters, &pval);
+    char *pkey = NULL;
+    if (!d->shell_cwd || !session_cwd || strcmp(d->shell_cwd, session_cwd)) {
+        const char *ck = NULL, *k;
+        json_t *pv;
+        json_obj_foreach(json_get_obj(t->parameters, "properties"), i, k, pv) if (!ck && str_eq(json_get_str(pv, "x-omp-path"), "cwd")) ck = k;
+        const json_t *cv = ck ? json_get(args, ck) : NULL;
+        if (ck && !cv) {
+            if (shell_cwd_differs(d->shell_cwd, session_cwd)) json_set_str(args, ck, d->shell_cwd);
+        } else if (!(cv && json_is_str(cv) && path_is_absolute(json_sv(cv)))) {
+            pkey = cwd_relative_path_argument(args, t->parameters, &pval);
+        }
+    }
     if (pkey && shell_cwd_differs(d->shell_cwd, session_cwd)) {
         char *what = pval ? xasprintf("--%s %s", pkey, pval) : xasprintf("--%s (omitted)", pkey);
         res->out = xstrdup("");
@@ -1408,9 +1434,13 @@ static void dispatch_call(void *ud, json_t *args, toolcli_result_t *res) {
         json_set_str(call, "id", d->invocation_id);
         json_set_str(call, "name", t->name);
         json_set(call, "arguments", json_clone(validated));
-        blocked = a->hooks.approve_tool(a->hooks.ud, a, call, validated, &reason) == TOOL_BLOCK;
+        /* awaitingApproval: the run's deadline pauses while the user decides; the dialog closes once the run ends */
+        __atomic_add_fetch(&r->pause_waits, 1, __ATOMIC_SEQ_CST);
+        blocked = a->hooks.approve_tool(a->hooks.ud, a, call, validated, &r->settled, &reason) == TOOL_BLOCK;
+        __atomic_sub_fetch(&r->pause_waits, 1, __ATOMIC_SEQ_CST);
         json_free(call);
     }
+    if (!blocked && r->settled) blocked = true; /* a late answer runs nothing */
     if (blocked) {
         tool_result_error(&out, "%s", reason ? reason : "Tool call was blocked");
     } else {
@@ -1425,9 +1455,9 @@ static void dispatch_call(void *ud, json_t *args, toolcli_result_t *res) {
         /* `propose` waits on the user's verdict (omp awaitingVerdict): the bash run's deadline and its foreground wait
          * hold until it returns */
         bool verdict = str_eq(t->name, "propose");
-        if (verdict) __atomic_add_fetch(&r->verdict_waits, 1, __ATOMIC_SEQ_CST);
+        if (verdict) __atomic_add_fetch(&r->verdict_waits, 1, __ATOMIC_SEQ_CST), __atomic_add_fetch(&r->pause_waits, 1, __ATOMIC_SEQ_CST);
         t->execute(t, &d->ctx, validated, &out);
-        if (verdict) __atomic_sub_fetch(&r->verdict_waits, 1, __ATOMIC_SEQ_CST);
+        if (verdict) __atomic_sub_fetch(&r->verdict_waits, 1, __ATOMIC_SEQ_CST), __atomic_sub_fetch(&r->pause_waits, 1, __ATOMIC_SEQ_CST);
         if (!out.content) out.content = json_arr();
         json_set_int(d->dispatch, "exitCode", out.is_error ? 1 : 0);
         if (out.details) json_set(d->dispatch, "inner", json_clone(out.details));
@@ -1465,7 +1495,7 @@ static void handle_request(toolcmd_run_t *r, const char *name, const strvec_t *a
     pthread_mutex_lock(&r->mu);
     unsigned index = r->invocations++;
     pthread_mutex_unlock(&r->mu);
-    bool help_only = argv->n == 1 && (str_eq(argv->v[0], "-h") || str_eq(argv->v[0], "--help"));
+    bool help_only = toolcli_requests_help(argv);
     agent_t *a = r->agent;
     agent_tool_t *tool = NULL;
     if (toolcmd_transport_active(a)) tool = special_tool(a, name);

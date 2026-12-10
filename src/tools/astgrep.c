@@ -950,6 +950,7 @@ agent_tool_t *tool_ast_edit_new(tool_env_t *env) {
         "\"}},\"required\":[\"ops\",\"paths\"],\"additionalProperties\":false}");
     agent_tool_t *t = agent_tool_new("ast_edit", "AST Edit", desc, s, astedit_execute);
     t->strict = TOOL_STRICT;
+    t->effect = TOOL_EFFECT_WRITE; /* a write for later calls of its batch, whatever its tier (local:// needs none) */
     t->examples = schema_lit(
         "[{\"caption\":\"Rename a call site across TypeScript files\",\"call\":{\"ops\":[{\"pat\":\"oldAp"
         "i($$$ARGS)\",\"out\":\"newApi($$$ARGS)\"}],\"paths\":[\"src/**/*.ts\"]}},{\"caption\":\"Delete m"

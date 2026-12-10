@@ -405,7 +405,7 @@ int main(void) {
         approval_prompt_build(&c, "target not yet approved", NULL, true, &p);
         CHECK(p.ngrants == 2 && p.grants[0].folder && !strcmp(p.grants[1].label, "Approve File"));
         CHECK(strstr(p.full, "Folder: ") && strstr(p.full, " — 2 entries (0 folders, 2 files)\n  - a.md\n  - b.md"));
-        CHECK(str_starts(p.compact, "Allow tool: read\nReason: target not yet approved\nFolder: "));
+        CHECK(str_starts(p.compact, "Allow tool: read\nReason: target not yet approved\nPath: docs/a.md\nFolder: "));
         strvec_t labels = {0};
         approval_choice_labels(&p, &labels);
         CHECK(labels.n == 6 && !strcmp(labels.v[4], "Approve Once") && !strcmp(labels.v[5], "Deny"));
@@ -460,6 +460,23 @@ int main(void) {
     CHECK(details_is("eval", "{\"language\":\"py\",\"code\":\"print(1)\"}", "Language: python|Code:\nprint(1)"));
     CHECK(details_is("mcp__s__t", "{\"q\":\"a\\nb\"}", "Arguments:\n{\n  \"q\": \"\n    a\n    b\n  \"\n}"));
     CHECK(details_is("mcp__s__t", "{}", ""));
+    /* every prompt names its target (omp caf960ad76, a417263895): searches show the pattern or query and the roots, the
+     * cwd when none are; read its path; web_search its query; a tool without rows its arguments */
+    CHECK(details_is("grep", "{\"pattern\":\"foo\",\"path\":\"src\"}", "Pattern: foo|Path: src"));
+    CHECK(details_is("grep", "{\"pattern\":\"foo\",\"paths\":[\"a\",\"b \"]}", "Pattern: foo|Path: a; b"));
+    CHECK(details_is("ast_grep", "{\"path\":\"src\"}", "Pattern: (missing)|Path: src"));
+    {
+        char *f = details("find", "{\"query\":\"where tokens refresh\"}");
+        CHECK(str_starts(f, "Query: where tokens refresh|Path: ") && str_ends(f, "/work"));
+        free(f);
+    }
+    CHECK(details_is("glob", "{\"pattern\":\"src/**/*.c\"}", "Path: src/**/*.c"));
+    CHECK(details_is("read", "{\"path\":\"a.txt:5-9\"}", "Path: a.txt:5-9"));
+    CHECK(details_is("read", "{}", "Path: (missing)"));
+    CHECK(details_is("web_search", "{\"query\":\"omp news\"}", "Query: omp news"));
+    CHECK(details_is("todo", "{\"op\":\"view\"}", "Arguments:\n{\n  \"op\": \"view\"\n}"));
+    CHECK(details_is("task", "{\"context\":\"c\",\"tasks\":[{\"task\":\"do x\",\"name\":\"N\"},{\"agent\":\"scout\",\"task\":\"y\",\"model\":\"m\"}]}",
+                     "Context:\nc|Batch agents: task ×1, scout ×1|Name: N|Agent: task|Task:\ndo x|Task 2 model: m|+1 more task"));
     free(g_env->edit_mode);
     g_env->edit_mode = xstrdup("apply_patch");
     CHECK(details_is("edit", "{\"input\":\"*** Begin Patch\\n*** Update File: a.txt\\n*** Move to: b.txt\\n@@\\n-x\\n+y\\n*** End Patch\"}",

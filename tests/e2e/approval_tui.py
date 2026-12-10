@@ -4,7 +4,8 @@
 usage: approval_tui.py <omc> <prompt> <key> <expect> [extra omc args...]
 Starts `omc --model mock/mock-1 --no-session <extra args> <prompt>`, waits for the "Allow tool:" dialog, sends <key>
 (escapes decoded, e.g. '\\x11' for Ctrl+Q, '\\x1b' for Esc) once the dialog armed, then waits for
-<expect> in the screen text. Prints "approval ok" plus the run-status kind it saw, or what it got instead."""
+<expect> in the screen text. Prints "approval ok" plus the run-status kind it saw, or what it got instead.
+APPROVAL_DELAY (seconds, default 0.8) is how long the user takes to answer."""
 import os
 import pty
 import re
@@ -48,7 +49,7 @@ try:
     if not pump(lambda s: "Allow tool:" in s, 20):
         print("no dialog:", ANSI.sub("", raw.decode("utf-8", "replace"))[-600:])
         sys.exit(1)
-    time.sleep(0.8)  # Enter and the approve chord arm 500 ms after mount
+    time.sleep(float(os.environ.get("APPROVAL_DELAY", "0.8")))  # Enter and the approve chord arm 500 ms after mount
     os.write(fd, key.encode())
     ok = pump(lambda s: expect in s.split("Allow tool:")[-1], 20)
     text = ANSI.sub("", raw.decode("utf-8", "replace"))

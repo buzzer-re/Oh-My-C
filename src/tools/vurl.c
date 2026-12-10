@@ -1,6 +1,7 @@
 /* vurl.c - proc://, agent:// and history:// for the read/write tools (see vurl.h). */
 #include "vurl.h"
 
+#include "ai/compat_detect.h"
 #include "coding/agents.h"
 #include "config/settings.h"
 #include "jobs.h"
@@ -389,7 +390,14 @@ int vurl_read(tool_env_t *env, const char *path, tool_result_t *out) {
     char *u = split_sel(path, &lo, &hi);
     char *err = NULL, *txt = NULL;
     if (str_starts(u, "agent://")) txt = agents_read_output(u + strlen("agent://"), &err);
-    else txt = agents_history(u + strlen("history://"), &err);
+    else {
+        /* readerIncludesThinking: the reading model's classifier must accept reasoning quoted as text */
+        char *sid = NULL;
+        const ai_model_t *m = env && env->active_model ? env->active_model(env, &sid) : NULL;
+        free(sid);
+        const json_t *cot = m ? compat_catalog_policy(m->provider, m->api, m->id, "classifierCotExtraction") : NULL;
+        txt = agents_history(u + strlen("history://"), json_is_bool(cot) && cot->u.b, &err);
+    }
     if (txt) emit_text(out, txt, lo, hi);
     else tool_result_error(out, "%s", err ? err : "not found");
     free(txt);

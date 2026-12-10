@@ -847,12 +847,16 @@ tools are `exclusive` and mountable as bash tool commands.
   only turns on LSP formatting/diagnostics after their edits and writes; the peer roster lists
   `main` / agent-type display names with kind `main` / `sub`, running before idle, and the progress gist
   as activity. `agent://`, `history://` and `proc://` are always listed in the internal-URL docs.
-- **Jobs** (`tools/jobs.c`, port of `async/` AsyncJobManager): async bash (`async: true`), bash
-  auto-backgrounded after `bash.autoBackground.*` thresholds, task jobs, and service watchers.
-  Settled results go to the owning agent as an `async-result` follow-up, or wake an idle session
-  through `app_t.wake`. The `wait` tool and `/jobs` inspect them. Print mode keeps running while the run's
-  background jobs are active (`async.printWake`, on by default; `--wait-async` forces it) until no job or result is
+- **Jobs** (`tools/jobs.c`, port of `async/` AsyncJobManager): bash commands promoted past the 60 s foreground window
+  (`FOREGROUND_WINDOW_MS`, bounded by the deadline less a second), the shell children a command leaves running
+  (`cmd &`, `nohup`, `disown`, `(cmd &)`: `tools/shjobs.c`, found from the process side after each command, with exit
+  status, output streams and targeted cancel), task jobs, and service watchers. Shell children without a finite
+  `timeout` are observe-only: they keep no run open. Settled results go to the owning agent as an `async-result`
+  follow-up, or wake an idle session through `app_t.wake`. The `wait` tool (whose elapsed returns show new output
+  lines as `<tail src=… offset=N>` blocks) and `/jobs` inspect them. Print mode keeps running while the run's
+  run-holding jobs are active (`async.printWake`, on by default; `--wait-async` forces it) until no job or result is
   pending (each result wakes another turn; `--max-time` ends the wait with an error). With it off, the teardown cancels
-  the jobs and long bash calls are not auto-backgrounded.
+  the jobs and long bash calls stay in the foreground. Interactive sessions kill unregistered leftovers (`nohup`
+  included) at session end; other hosts leave them running.
 - **Services** (`tools/services.c`, port of `launch/`): named long-lived processes under a detached
   supervisor with log/port readiness checks, controlled through `proc://`.

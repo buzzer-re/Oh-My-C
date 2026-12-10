@@ -210,6 +210,20 @@ int main(void) {
     CHECK(parses_to("{\"type\":\"object\",\"properties\":{\"i\":{\"type\":\"string\",\"description\":\"Short present-participle "
                     "intent for this call.\"},\"text\":{\"type\":\"string\"}},\"required\":[\"i\",\"text\"]}",
                     (const char *const[]){"hello", NULL}, NULL, "{\"text\":\"hello\"}"));
+    /* a space-separated true/false is a boolean flag's value (omp 80c75a4be8) */
+    CHECK(parses_to(SCHEMA, (const char *const[]){"safe", "--settings.enabled", "false", "--settings.label", "x", NULL}, NULL,
+                    "{\"mode\":\"safe\",\"settings\":{\"enabled\":false,\"label\":\"x\"}}"));
+    /* a record (an object without named properties) is a JSON object flag (omp 27bc1b77e8) */
+    {
+        const char *rec = "{\"type\":\"object\",\"properties\":{\"tags\":{\"type\":\"object\",\"properties\":{},"
+                          "\"additionalProperties\":{\"type\":\"string\"}}}}";
+        CHECK(parses_to(rec, (const char *const[]){"--tags", "{\"team\":\"ops\"}", NULL}, NULL, "{\"tags\":{\"team\":\"ops\"}}"));
+        json_t *sc = json_parse_str(rec);
+        char *h = toolcli_render_help("x", "d", sc);
+        CHECK(strstr(h, "--tags <JSON_OBJECT>") != NULL);
+        free(h);
+        json_free(sc);
+    }
 
     /* help */
     json_t *hs = json_parse_str("{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\",\"description\":\"Text to "
@@ -241,9 +255,15 @@ int main(void) {
     run((const char *const[]){"--bogus", NULL}, &r);
     CHECK(r.exit_code == 2 && !strcmp(r.err, "fixture: unknown flag `--bogus`\nfixture: run `fixture --help`\n"));
     toolcli_result_free(&r);
+    /* help alongside arguments; after `--` it is a literal (omp 80c75a4be8) */
     run((const char *const[]){"hello", "--help", NULL}, &r);
-    CHECK(r.exit_code == 2 && !strcmp(r.err, "fixture: --help cannot be combined with invocation arguments\n"));
+    CHECK(r.exit_code == 0 && r.help && str_starts(r.out, "fixture"));
     toolcli_result_free(&r);
+    run((const char *const[]){"--", "--help", NULL}, &r);
+    CHECK(r.exit_code == 0 && !r.help && g_called && str_eq(json_get_str(g_called, "text"), "--help"));
+    toolcli_result_free(&r);
+    json_free(g_called);
+    g_called = NULL;
 
     /* command names and lines */
     CHECK(toolcmd_name_ok("lsp") && toolcmd_name_ok("mcp__srv__tool") && toolcmd_name_ok("a.b-c"));
@@ -289,6 +309,7 @@ int main(void) {
         {"cd packages/coding-agent && RUST_LOG=debug cargo test", "cargo-test"},
         {"set -euo pipefail\nexport FOO=1\npytest -q", "pytest"},
         {"nohup env FOO=1 timeout -s TERM 30s make test", "make-test"},
+        {"setsid -f make test", "make-test"},
         {"bash -lc \"cd /tmp && npm run lint\"", "npm-lint"},
         {"sleep 2 && echo slow-finished", "sleep"},
         {"sleep 30s", "sleep"},

@@ -2456,7 +2456,7 @@ char *agents_read_output(const char *id_and_path, char **err) {
 
 static const char *ref_status_locked(const aref_t *r);
 
-char *agents_history(const char *id, char **err) {
+char *agents_history(const char *id, bool reader_drops_thinking, char **err) {
     *err = NULL;
     char *res = NULL;
     pthread_mutex_lock(&g_mu);
@@ -2484,7 +2484,7 @@ char *agents_history(const char *id, char **err) {
         } else {
             char *title = xasprintf("# %s (%s)", r->id, ref_status_locked(r));
             tv_opts_t o;
-            if (tv_history_options(q ? q + 1 : NULL, title, &o, err)) res = tv_render_messages(ref_messages(r), &o);
+            if (tv_history_options(q ? q + 1 : NULL, title, reader_drops_thinking, &o, err)) res = tv_render_messages(ref_messages(r), &o);
             free(title);
         }
         free(name);

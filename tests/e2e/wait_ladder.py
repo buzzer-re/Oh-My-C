@@ -50,7 +50,7 @@ def tool_results(rs):
 if part == "ladder":
     # a first idle wait returns after 5 s; the back-to-back one takes the top window (4m), so it lasts until the job
     # settles, even when it shares its turn with another call (omp 3312e428d0)
-    t = run([["bash", {"command": "sleep 9", "async": True}], ["wait", {}], [["wait", {}], ["bash", {"command": "true"}]]])
+    t = run([["bash", {"command": "sleep 9 &"}], ["wait", {}], [["wait", {}], ["bash", {"command": "true"}]]])
     res = []
     for r in requests():  # each wait as first sent, before a later pruning pass could elide it
         msgs = [m for m in r.get("messages", []) if m.get("role") == "tool"]
@@ -58,8 +58,9 @@ if part == "ladder":
             res.extend("".join(p.get("text", "") for p in m["content"]) if not isinstance(m["content"], str) else m["content"]
                        for m in msgs[len(res):])
     # an elapsed wait names the window it spent and what to do once nothing else is left (omp 545b727cdd)
-    check("first wait", len(res) >= 3 and res[1] == "## Still Running (1)\n\n- `sleep` [bash] \u2014 sleep 9\n\n"
-          "No job finished within 5.0s. Nothing else left? Call `wait` again right away: it then blocks up to 4m.", res)
+    check("first wait", len(res) >= 3 and res[1].startswith("## Still Running (1)\n\n- `sleep` [bash] \u2014 sleep 9 \u2014 up ")
+          and res[1].endswith("; no deadline\nno output since launch\n\nNo job finished within 5.0s. Do independent work first. "
+                              "Nothing else left? Call `wait` again now; it then blocks up to 4m."), res)
     check("second wait top window", len(res) >= 3 and "## Completed (1)" in res[2] and "<system-notice>" not in res[2] and t > 8, (t, res))
 elif part == "idle":
     # wait.idleTimeout (omp 71a3ccb70f): a duration is the one window of every job wait, `none` blocks until the job
@@ -69,25 +70,25 @@ elif part == "idle":
         return next(t["function"]["description"] for t in r["tools"] if t["function"]["name"] == "wait")
     cfg = os.path.join(agent, "config.yml")
     open(cfg, "w").write("wait:\n  idleTimeout: 2s\nasync:\n  printWake: false\n")
-    run([["bash", {"command": "sleep 6", "async": True}], ["wait", {}], ["wait", {}]])
+    run([["bash", {"command": "sleep 6 &"}], ["wait", {}], ["wait", {}]])
     res = tool_results(requests())
-    check("fixed window", len(res) >= 3 and res[1].endswith("No job finished within 2.0s. Nothing else left? Call `wait` again right "
-          "away: it then blocks up to 2.0s.") and res[2].count("within 2.0s") == 1, res)
+    check("fixed window", len(res) >= 3 and res[1].endswith("No job finished within 2.0s. Still need the result? Call `wait` again; "
+          "it blocks up to 2.0s.") and res[2].count("within 2.0s") == 1, res)
     check("fixed description", "it then blocks up to 2.0s on your jobs/services." in desc(), desc())
     open(cfg, "w").write("wait:\n  idleTimeout: none\n")
-    t = run([["bash", {"command": "sleep 7", "async": True}], ["wait", {}]])
+    t = run([["bash", {"command": "sleep 7 &"}], ["wait", {}]])
     res = tool_results(requests())
     check("until news", len(res) >= 2 and "## Completed (1)" in res[1] and t > 6, (t, res))
     check("until news description", "A wait on your own jobs/services returns only once one finishes or a message arrives." in desc(), desc())
     os.unlink(cfg)
 elif part == "lone":
     # a back-to-back wait alone in its turn takes the top rung at once: it lasts until the job settles
-    t = run([["bash", {"command": "sleep 14", "async": True}], ["wait", {}], ["wait", {}]])
+    t = run([["bash", {"command": "sleep 14 &"}], ["wait", {}], ["wait", {}]])
     res = tool_results(requests())
     check("lone wait top rung", len(res) >= 3 and "## Completed (1)" in res[2] and t > 12, (t, res))
 else:
-    # jobs finishing 1 s apart share one result
-    run([["bash", {"command": "sleep 0.5; echo a", "async": True}], ["bash", {"command": "sleep 1.5; echo b", "async": True}], ["wait", {}]])
+    # shell jobs finishing 1 s apart share one result (each runs past a quick success, which stays quiet)
+    run([["bash", {"command": "(sleep 1.2; echo a) &"}], ["bash", {"command": "(sleep 2.2; echo b) &"}], ["wait", {}]])
     res = tool_results(requests())
     check("settle window", len(res) >= 3 and "## Completed (2)" in res[2] and "Still Running" not in res[2], res)
     # a subagent cannot broadcast

@@ -2132,7 +2132,9 @@ static bool app_intercept(app_t *a, agent_t *ag, const char *name, const json_t 
 
 /* the extension wrapper's approval gate (extensibility/extensions/wrapper.ts execute): resolve against the
  * validated input, deny, or prompt through the UI (requestApproval) and remember what the answer covers */
-static tool_gate_t hook_approve_tool(void *ud, agent_t *ag, const json_t *call, const json_t *args, char **reason) {
+static tool_gate_t hook_approve_tool(void *ud, agent_t *ag, const json_t *call, const json_t *args, volatile sig_atomic_t *cancel,
+                                     char **reason) {
+    if (!cancel) cancel = &ag->cancel;
     app_t *a = ud;
     const char *name = json_get_str(call, "name");
     if (!name) return TOOL_ALLOW;
@@ -2200,7 +2202,7 @@ static tool_gate_t hook_approve_tool(void *ud, agent_t *ag, const json_t *call, 
     int grant = 0;
     bool always = false;
     agents_user_wait(a->env, true);
-    int answer = a->env->ui.approve(a->env->ui.ud, json_get_str(call, "id"), name, status, &p, &grant, &always, &ag->cancel);
+    int answer = a->env->ui.approve(a->env->ui.ud, json_get_str(call, "id"), name, status, &p, &grant, &always, cancel);
     agents_user_wait(a->env, false);
     free(status);
     if (answer == APPROVE_SESSION && scoped) approval_session_grant(sid, scope_key);
@@ -2212,7 +2214,7 @@ static tool_gate_t hook_approve_tool(void *ud, agent_t *ag, const json_t *call, 
     }
     /* an abort (Esc, a session switch) closes the prompt as a refusal too */
     approval_record_resolved(a, call_id, name, gate == TOOL_ALLOW,
-                             gate == TOOL_ALLOW ? NULL : ag->cancel ? "approval aborted" : "denied by user");
+                             gate == TOOL_ALLOW ? NULL : *cancel ? "approval aborted" : "denied by user");
     approval_prompt_free(&p);
 done:
     strvec_free(&targets);
@@ -3420,20 +3422,21 @@ json_t *app_fold_job_results(app_t *a) {
     return view;
 }
 
+/* wakeSources: running jobs that hold the run (an observe-only shell child does not) or results not delivered yet */
 bool app_pending_async_work(app_t *a) {
-    return a && a->env && a->env->jobs && (jobs_running(a->env->jobs) > 0 || jobs_undelivered(a->env->jobs) > 0);
+    return a && a->env && a->env->jobs && (jobs_running_held(a->env->jobs) > 0 || jobs_undelivered(a->env->jobs) > 0);
 }
 
 char *app_after_run(app_t *a, const json_t *run_messages, const char *prev_type, const char *mode, const char **custom_type) {
     *custom_type = NULL;
     /* print-mode.ts: `async.printWake` (on by default since omp 8eaa22fd6c) / `--wait-async` keeps it alive while they run, each result waking the session for another turn, with no time
      * limit but --max-time's (reaching it ends the wait: print mode reports it and fails) */
-    if (!strcmp(mode, "print") && settings_bool("async.printWake", true) && jobs_running(a->env->jobs) &&
+    if (!strcmp(mode, "print") && settings_bool("async.printWake", true) && jobs_running_held(a->env->jobs) &&
         !str_eq(json_get_str(last_assistant(a->agent->messages), "stopReason"), "aborted")) {
         int64_t dl = app_deadline(a);
         while ((dl <= 0 || now_ms() < dl) && !agents_has_pending(a) &&
-               !jobs_wait_any(a->env->jobs, NULL, dl > 0 ? MIN(500, MAX(1, dl - now_ms())) : 500) && jobs_running(a->env->jobs)) {}
-        if (dl > 0 && now_ms() >= dl && jobs_running(a->env->jobs) && !jobs_undelivered(a->env->jobs) && !agents_has_pending(a)) {
+               !jobs_wait_any(a->env->jobs, NULL, dl > 0 ? MIN(500, MAX(1, dl - now_ms())) : 500) && jobs_running_held(a->env->jobs)) {}
+        if (dl > 0 && now_ms() >= dl && jobs_running_held(a->env->jobs) && !jobs_undelivered(a->env->jobs) && !agents_has_pending(a)) {
             a->print_wait_expired = true;
             return NULL;
         }
