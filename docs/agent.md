@@ -756,6 +756,10 @@ tools are `exclusive` and mountable as bash tool commands.
   `task.agentCacheRetentionOverrides` sets one agent's `providers.cacheRetention` (not its children's).
   `task.maxIdleAgents` (default 16) caps the finished subagents kept live: past it the longest idle release their
   session (status `parked`) and a message revives them.
+  `task.pendingJobs`: `handoff` (default) passes a finishing subagent's running background bash jobs (those in a
+  process of their own) to its spawner's job manager and names them in the task result (`<handed-off-jobs>`); jobs
+  inside its persistent shell or child agents still hold the run. `block` answers every turn end with
+  `subagent-jobs-block.md` while a job runs.
 - **task.steps** (off by default): items carry `steps` instead of `task` (schema and description switch). The steps
   go out in at most 4 prompts (`subagent-step.md`, earlier prompts taking the extra steps); the first is the
   assignment, each later one is sent once the child delivered the previous one with a clean final message, whose text

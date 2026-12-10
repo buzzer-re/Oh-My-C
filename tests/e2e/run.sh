@@ -967,6 +967,8 @@ check "rpc idle cap"   "idle cap ok"  python3 -I "$ROOT/tests/e2e/rpc_idle_cap.p
 mkdir -p "$T/agent-cr" && cp "$T/agent/models.yml" "$T/agent-cr/" && printf 'task:\n  agentCacheRetentionOverrides:\n    task: forever\n' > "$T/agent-cr/config.yml"
 OMC_CODING_AGENT_DIR="$T/agent-cr" timeout 60 "$B" --model mock/mock-1 --no-session -p 'call:task:{"context":"ctx","tasks":[{"task":"say:child"}]}' </dev/null >/dev/null 2>&1
 check "cache retention override" "Invalid cache retention for task.agentCacheRetentionOverrides.task: forever. Expected one of: auto, short, long, none."  tail -1 "$T/req.jsonl"
+# task.pendingJobs: handoff passes a finished subagent's background bash job to its parent; block reminds (omp b21bae3d38)
+check "pending jobs"   $'handoff True True\nblock True'  python3 -I "$ROOT/tests/e2e/pending_jobs.py" "$B" "$T/agent-pj" "$T/agent/models.yml" "$T/req.jsonl"
 # WP-22b: parent waits on background subagents (awaitingAsyncWork, deferred session_settled), nested settle, advisories, <id>.md
 check "rpc async wait" $'advisories True True\nfirst end False True\nprompt_result False\ndelivery True custom True agent background job delivery completed\nlast end True True\nwake prompt_results 0\nnested waited True\noutput md True True\nsubagent request True True True True'  python3 -I "$ROOT/tests/e2e/rpc_async_wait.py" "$B" "$T/req.jsonl"
 # RPC wire parity (omp modes/rpc): framing v1/v2, messageId + delta, session events, response shapes, async bash,

@@ -4640,6 +4640,19 @@ int app_prompt_hidden(app_t *a, const char *text, const char *custom_type) {
     return rc;
 }
 
+int app_prompt_notice(app_t *a, const char *text) {
+    if (!credential_preflight(a)) return APP_PROMPT_REFUSED;
+    json_t *msgs = json_arr();
+    json_t *m = msg_user_text(text);
+    json_set_bool(m, "synthetic", true);
+    json_set_str(m, "attribution", "agent");
+    json_push(msgs, m);
+    guards_reset_cycle(a);
+    int rc = run_guarded(a, msgs);
+    if (rc == 0) maybe_auto_compact(a);
+    return rc;
+}
+
 /* isCutOffAssistant: an assistant turn cut off before any text or tool call; no provider replays it */
 static bool is_cut_off_assistant(const json_t *m) {
     if (!str_eq(json_get_str(m, "role"), "assistant")) return false;

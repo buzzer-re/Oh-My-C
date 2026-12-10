@@ -71,6 +71,7 @@ typedef struct aref {
     bool read_only;        /* its definition is read-only (hub "Read-only · 0 LoC") */
     json_t *model_override; /* progress.modelOverride: the spawn's model patterns (agent definition or request) */
     int pins;              /* a UI view holds `app` (session focus): never freed underneath it */
+    json_t *handed_off;    /* bash jobs the current run passed to its spawner (task.pendingJobs: handoff), or NULL */
 } aref_t;
 
 /* ---------- task cards ---------- */
@@ -428,6 +429,7 @@ __attribute__((unused)) static void ref_free(aref_t *r) {
     free(r->session_file);
     free(r->output_path);
     json_free(r->model_override);
+    json_free(r->handed_off);
     free(r->id);
     free(r->agent);
     free(r->parent_id);
@@ -713,14 +715,63 @@ static json_t *progress_new_locked(const aref_t *r, const char *task, const char
 /* task/executor.ts quiescence barrier: a subagent's run completes only after the background jobs it owns settle.
  * Each settled batch is folded into the run as an async-result follow-up turn (the session's own delivery), so the
  * run's answer is the last turn after every result; a turn that ends stopped (abort) or the caller's cancel ends
- * the wait (teardown reaps the jobs). */
-static void settle_owned_jobs(app_t *child, volatile sig_atomic_t *cancel) {
+ * the wait (teardown reaps the jobs).
+ * task.pendingJobs (omp b21bae3d38): `block` answers every turn end (bar a failed one) with a reminder while a job
+ * runs; `handoff` (default) passes the run's background bash jobs in a process of their own to its spawner, named in
+ * the result, so the run returns now; jobs that cannot outlive the session (one in its persistent shell, a child
+ * agent) still hold it, and a run without a spawner to take them waits as before. */
+static void settle_owned_jobs(aref_t *r, app_t *child, volatile sig_atomic_t *cancel) {
     jobs_t *jobs = child->env ? child->env->jobs : NULL;
     if (!jobs) return;
+    bool block = str_eq(settings_str("task.pendingJobs", "handoff"), "block");
     for (;;) {
         if (cancel && *cancel) return;
         const char *stop = json_get_str(last_assistant(child->agent->messages), "stopReason");
         if (str_eq(stop, "aborted")) return;
+        if (block && !str_eq(stop, "error") && jobs_running(jobs) > 0) {
+            json_t *snap = jobs_snapshot(jobs), *j;
+            sb_t list = SB_INIT;
+            size_t n = 0;
+            json_arr_foreach(snap, i, j) {
+                if (!str_eq(json_get_str(j, "status"), "running")) continue;
+                const char *label = json_get_str(j, "label");
+                sb_appendf(&list, "%s%s", n++ ? ", " : "", json_get_str(j, "id"));
+                if (label && *label) sb_appendf(&list, " (%s)", label);
+            }
+            json_free(snap);
+            json_t *c = json_obj();
+            json_set_int(c, "count", (int64_t)n);
+            json_set_bool(c, "multiple", n > 1);
+            json_set_str(c, "jobs", sb_cstr(&list));
+            json_set_bool(c, "structured", false);
+            json_set_bool(c, "yielded", false);
+            json_set_bool(c, "workPool", false);
+            sb_free(&list);
+            char *t = prompt_render("coding-agent/prompts/system/subagent-jobs-block.md", c);
+            json_free(c);
+            if (n && t) {
+                int rc = app_prompt_notice(child, t);
+                free(t);
+                if (rc == APP_PROMPT_REFUSED) return;
+                continue;
+            }
+            free(t);
+        }
+        if (!block) {
+            pthread_mutex_lock(&g_mu);
+            app_t *spawner = r->spawner;
+            pthread_mutex_unlock(&g_mu);
+            if (spawner && spawner->env && spawner->env->jobs) {
+                json_t *moved = jobs_handoff_bash(jobs, spawner->env->jobs), *x;
+                if (json_len(moved)) {
+                    pthread_mutex_lock(&g_mu);
+                    if (!r->handed_off) r->handed_off = json_arr();
+                    json_arr_foreach(moved, i, x) json_push(r->handed_off, json_clone(x));
+                    pthread_mutex_unlock(&g_mu);
+                }
+                json_free(moved);
+            }
+        }
         if (jobs_undelivered(jobs) > 0 || jobs_has_notices(jobs)) {
             char *t = app_job_results_text(child);
             if (t) {
@@ -809,6 +860,8 @@ static char *run_turn_steps(aref_t *r, app_t *child, const char *prompt, volatil
         if (has_observers()) lc = lifecycle_payload_locked(r, "started");
     }
     owed_clear(r);
+    json_free(r->handed_off); /* each run names the jobs it handed off */
+    r->handed_off = NULL;
     strvec_free(&r->sent_run);
     pthread_mutex_unlock(&g_mu);
     if (lc) emit_obs("lifecycle", lc);
@@ -827,9 +880,9 @@ static char *run_turn_steps(aref_t *r, app_t *child, const char *prompt, volatil
         session_append_custom(child->session, "task-steps", d);
     }
     bool refused = app_prompt(child, prompt, NULL) == APP_PROMPT_REFUSED;
-    settle_owned_jobs(child, cancel);
+    settle_owned_jobs(r, child, cancel);
     /* a focused view's empty Enter forced the queue into the continuation */
-    while (agent_take_forced_delivery(child->agent) && agent_run_queued(child->agent) == 0) settle_owned_jobs(child, cancel);
+    while (agent_take_forced_delivery(child->agent) && agent_run_queued(child->agent) == 0) settle_owned_jobs(r, child, cancel);
     for (size_t next = 1; !refused && next < json_len(steps); next++) {
         /* delivered: a clean final message; a failed, aborted or refused step ends the chain with its result */
         const json_t *prev = last_assistant(child->agent->messages);
@@ -847,8 +900,8 @@ static char *run_turn_steps(aref_t *r, app_t *child, const char *prompt, volatil
             session_append_custom(child->session, "task-steps", d);
         }
         refused = app_prompt(child, json_sv(json_at(steps, next)), NULL) == APP_PROMPT_REFUSED;
-        settle_owned_jobs(child, cancel);
-        while (agent_take_forced_delivery(child->agent) && agent_run_queued(child->agent) == 0) settle_owned_jobs(child, cancel);
+        settle_owned_jobs(r, child, cancel);
+        while (agent_take_forced_delivery(child->agent) && agent_run_queued(child->agent) == 0) settle_owned_jobs(r, child, cancel);
     }
     agent_unsubscribe(child->agent, on_child_event, r);
     __atomic_store_n(&w.done, 1, __ATOMIC_RELEASE);
@@ -950,7 +1003,7 @@ static char *fmt_duration(int64_t ms) {
 /* the model that served the run (`model`, `fallback` when a retry fallback took over from the configured one: omp
  * 2f908adfab) */
 static char *render_summary_ex(const char *id, const char *agent, const char *status, int64_t dur_ms, const char *output,
-                               const char *error, bool aborted, const char *model, bool fallback) {
+                               const char *error, bool aborted, const char *model, bool fallback, const json_t *handed) {
     json_t *c = json_obj();
     json_set_str(c, "id", id);
     json_set_str(c, "agentName", agent);
@@ -991,6 +1044,17 @@ static char *render_summary_ex(const char *id, const char *agent, const char *st
     if (error) json_set_str(c, "error", error);
     if (aborted) json_set_str(c, "abortReason", "Cancelled");
     json_set_bool(c, "resumable", aborted);
+    if (json_len(handed)) { /* result-summary.ts handedOffJobs: deadlines as ISO timestamps */
+        json_t *hj = json_arr(), *x;
+        json_arr_foreach(handed, i, x) {
+            json_t *o = json_obj();
+            json_set_str(o, "id", json_get_str(x, "id"));
+            json_set_str(o, "label", json_get_str(x, "label"));
+            if (json_get(x, "deadlineAt")) json_set(o, "deadline", json_str_own(iso8601_from_ms(json_get_int(x, "deadlineAt", 0))));
+            json_push(hj, o);
+        }
+        json_set(c, "handedOffJobs", hj);
+    }
     char *s = prompt_render("coding-agent/prompts/tools/task-summary.md", c);
     json_free(c);
     free(out);
@@ -1001,7 +1065,7 @@ static char *render_summary_ex(const char *id, const char *agent, const char *st
 
 static char *render_summary(const char *id, const char *agent, const char *status, int64_t dur_ms, const char *output,
                             const char *error, bool aborted) {
-    return render_summary_ex(id, agent, status, dur_ms, output, error, aborted, NULL, false);
+    return render_summary_ex(id, agent, status, dur_ms, output, error, aborted, NULL, false, NULL);
 }
 
 /* the serving model of a finished run: the child's current model, a fallback when it is not the one the run began on */
@@ -1064,6 +1128,8 @@ static char *peer_roster_prompt(aref_t *self, const char *agent_body, const char
     if (context && *context) json_set_str(c, "context", context);
     if (cwd && *cwd) json_set_str(c, "cwd", cwd);
     json_set_bool(c, "structured", false);
+    /* task.pendingJobs as the run applies it: a subagent always has a spawner to hand jobs to */
+    json_set_str(c, "pendingJobs", str_eq(settings_str("task.pendingJobs", "handoff"), "block") ? "block" : "handoff");
     if (!irc) {
         char *s = prompt_render("coding-agent/prompts/system/subagent-system-prompt.md", c);
         json_free(c);
@@ -1331,7 +1397,11 @@ static char *task_body_run(bgjob_t *job, void *ud, bool *failed) {
     *failed = aborted || error;
     bool fb = false;
     char *served = serving_model(r, child, &fb);
-    char *sum = render_summary_ex(r->id, sp->agent, status, mono_ms() - t0, text, error, aborted, served, fb);
+    pthread_mutex_lock(&g_mu);
+    json_t *handed = r->handed_off ? json_clone(r->handed_off) : NULL;
+    pthread_mutex_unlock(&g_mu);
+    char *sum = render_summary_ex(r->id, sp->agent, status, mono_ms() - t0, text, error, aborted, served, fb, handed);
+    json_free(handed);
     free(served);
     char *hint = follow_up_hint(r->id, aborted);
     char *res = xasprintf("%s\n\n%s", sum, hint);
@@ -1527,8 +1597,12 @@ static char *wake_body(bgjob_t *job, void *ud, bool *failed) {
     if (w->to_spawner) {
         bool fb = false;
         char *served = serving_model(w->ref, w->child, &fb);
+        pthread_mutex_lock(&g_mu);
+        json_t *handed = w->ref->handed_off ? json_clone(w->ref->handed_off) : NULL;
+        pthread_mutex_unlock(&g_mu);
         char *sum = render_summary_ex(w->ref->id, w->ref->agent, aborted ? "aborted" : error ? "failed" : "completed",
-                                      mono_ms() - t0, text, error, aborted, served, fb);
+                                      mono_ms() - t0, text, error, aborted, served, fb, handed);
+        json_free(handed);
         free(served);
         char *hint = follow_up_hint(w->ref->id, aborted);
         res = xasprintf("%s\n\n%s", sum, hint);

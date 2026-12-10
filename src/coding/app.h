@@ -319,6 +319,8 @@ json_t *app_skill_message_ctx(app_t *a, const char *text, const char *context, j
 int app_prompt_skill(app_t *a, json_t *msg);
 /* run a hidden prompt (not shown in transcripts), e.g. goal continuations; custom_type tags the session entry */
 int app_prompt_hidden(app_t *a, const char *text, const char *custom_type);
+/* a synthetic agent-attributed user notice turn (dispatchPrompt(text, {attribution: "agent", synthetic: true})) */
+int app_prompt_notice(app_t *a, const char *text);
 int app_resume(app_t *a, char **err); /* the `.`/`c` continue shortcut; -1 + *err "Nothing to resume" */
 bool app_has_unanswered_prompt(app_t *a); /* the history ends in a prompt the model has not answered (omp unansweredPrompt) */
 int app_set_model(app_t *a, const char *pattern, char **err);
