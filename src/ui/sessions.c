@@ -574,6 +574,47 @@ static void fam_fold(sess_view_t *v) {
     g_fold_view = v;
     for (size_t i = 0; i < n; i++)
         if (f.kids[i].n > 1) xqsort(f.kids[i].v, f.kids[i].n, sizeof *f.kids[i].v, cmp_created);
+    /* oldest first, but the fork the line goes on along leads (omp 8cca4056af, see ct_layout): the one leading to the
+     * current session, else the largest (the newest of equals), so abandoned forks, not the line past them, take side
+     * lanes */
+    {
+        size_t *size = xcalloc(n ? n : 1, sizeof *size); /* sessions at and under each (a fork cycle counts once) */
+        VEC(size_t) stack = {0}, order = {0};
+        for (size_t i = 0; i < n; i++) {
+            if (parent[i] != FNONE || size[i]) continue;
+            vec_push(&stack, i);
+            while (stack.n) {
+                size_t x = stack.v[--stack.n];
+                if (size[x]) continue;
+                size[x] = 1;
+                vec_push(&order, x);
+                for (size_t c = 0; c < f.kids[x].n; c++) vec_push(&stack, f.kids[x].v[c]);
+            }
+        }
+        for (size_t o = order.n; o-- > 0;)
+            for (size_t c = 0; c < f.kids[order.v[o]].n; c++) size[order.v[o]] += size[f.kids[order.v[o]].v[c]];
+        bool *on_current = xcalloc(n ? n : 1, sizeof *on_current);
+        size_t cur = f.current ? index_of(&f.by_path, f.current) : FNONE;
+        for (size_t at = cur, guard = 0; at != FNONE && !on_current[at] && guard <= n; at = parent[at], guard++) on_current[at] = true;
+        for (size_t i = 0; i < n; i++) {
+            size_t *fk = f.kids[i].v, nk = f.kids[i].n, main = FNONE;
+            if (nk < 2) continue;
+            for (size_t k = 0; k < nk && main == FNONE; k++)
+                if (on_current[fk[k]]) main = k;
+            if (main == FNONE) {
+                main = 0;
+                for (size_t k = 1; k < nk; k++)
+                    if (size[fk[k]] >= size[fk[main]]) main = k;
+            }
+            size_t m = fk[main];
+            memmove(fk + 1, fk, main * sizeof *fk);
+            fk[0] = m;
+        }
+        free(on_current);
+        free(size);
+        vec_free(&stack);
+        vec_free(&order);
+    }
     for (size_t k = 0; k < v->vis.n; k++) {
         size_t s = v->vis.v[k];
         if (f.placed[s]) continue;
@@ -1137,6 +1178,22 @@ static void sess_list_lines(sess_view_t *v, int width, int budget, strvec_t *out
     int gutter = 2;
     const char *cur_path = v->u->app->session ? v->u->app->session->file : NULL;
     strvec_t rows = {0};
+    /* an unfolded family wider than half the row shows the lanes around the selected row's node, those off either side
+     * behind a `…` column (omp 8cca4056af) */
+    int lanes = 0, focus = 0;
+    for (size_t i = start; i < end; i++) {
+        srow_t *r = AT(i);
+        if (r->shape) lanes = MAX(lanes, MAX(r->shape->ncells, r->shape->nbelow));
+        for (size_t k = 0; r->leaf && k < r->leaf->splits.n; k++)
+            lanes = MAX(lanes, MAX(r->leaf->splits.v[k].shape.ncells, r->leaf->splits.v[k].shape.nbelow));
+    }
+    if (lanes > 0 && AT(sel)->shape)
+        for (int k = 0; k < AT(sel)->shape->ncells; k++)
+            if (AT(sel)->shape->cells[k] == CT_NODE) {
+                focus = k;
+                break;
+            }
+    ct_window_t lanes_window = ct_term_lane_window(lanes, focus, rw - gutter - 4 - MAX(24, rw / 2));
     for (size_t i = start; i < end; i++) {
         const session_info_t *s = &v->all.v[v->vis.v[i]];
         srow_t *r = AT(i);
@@ -1158,12 +1215,12 @@ static void sess_list_lines(sess_view_t *v, int width, int budget, strvec_t *out
         for (size_t k = 0; r->leaf && k < r->leaf->splits.n && ng < ARRAY_LEN(groups); k++) {
             const fsplit_t *sp = &r->leaf->splits.v[k];
             size_t before = context.n;
-            char *guide = ct_graph_row(sp->shape.cells, sp->shape.ncells, false, true);
+            char *guide = ct_graph_row(sp->shape.cells, sp->shape.ncells, false, true, &lanes_window);
             char *lab = tui_truncate_to_width(sp->label, rw - 4 - tui_visible_width(guide), "\xe2\x80\xa6");
             strvec_push_own(&context, xasprintf("    %s%s", guide, lab));
             free(guide), free(lab);
             if (details && sp->detail) {
-                char *below = ct_lane_guide(&sp->shape);
+                char *below = ct_lane_guide(&sp->shape, &lanes_window);
                 char *d = tui_truncate_to_width(sp->detail, rw - 4 - tui_visible_width(below), "\xe2\x80\xa6"), *dd = S(TUI_TC_DIM, d);
                 strvec_push_own(&context, xasprintf("    %s%s", below, dd));
                 free(below), free(d), free(dd);
@@ -1178,8 +1235,8 @@ static void sess_list_lines(sess_view_t *v, int width, int budget, strvec_t *out
         /* a family's tree sits indented under its heading */
         const char *indent = r->shape ? "  " : "";
         bool current = cur_path && s->path && !strcmp(cur_path, s->path);
-        char *guide = r->shape ? ct_graph_row(r->shape->cells, r->shape->ncells, current, false) : xstrdup("");
-        char *detail_guide = r->shape ? ct_lane_guide(r->shape) : xstrdup("");
+        char *guide = r->shape ? ct_graph_row(r->shape->cells, r->shape->ncells, current, false, &lanes_window) : xstrdup("");
+        char *detail_guide = r->shape ? ct_lane_guide(r->shape, &lanes_window) : xstrdup("");
         char *cursym = xasprintf("%s ", tui_sym("nav.cursor"));
         char *lead0 = i == sel ? S(TUI_TC_ACCENT, cursym) : xstrdup("  "), *lead = xasprintf("%s%s", lead0, indent);
         free(cursym), free(lead0);

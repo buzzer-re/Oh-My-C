@@ -4,6 +4,7 @@
 #include "tui/theme.h"
 #include "ui/overlays.h"
 #include "ui/ui.h"
+#include "ui/convtree.h"
 
 #include <pthread.h>
 #include <stdlib.h>
@@ -717,14 +718,16 @@ static void test_tree_branches(void) {
     for (size_t i = 0; i < out.n; i++) sb_appendf(&all, "%s\n", out.v[i]);
     const char *txt = sb_cstr(&all);
     CHECK(strstr(txt, "│   \xe2\x97\x8b\xe2\x94\x80\xe2\x95\xae after \xe2\x80\x9cSet up the project skeleton\xe2\x80\x9d   "));
-    CHECK(strstr(txt, "│ \xe2\x80\xba \xe2\x80\xa2 \xe2\x94\x82 Actually, write a Makefile instead \xc2\xb7 And add a test target "
+    /* the side branch above, its lane closing before the line goes on at the split's lane (omp 8cca4056af, checked
+     * side by side against omp 19.4.11) */
+    CHECK(strstr(txt, "│   \xe2\x94\x82 \xe2\x80\xa2 Now add a build script \xc2\xb7 \xe2\x86\x92 Added build.sh with a placeholder build step.   "));
+    CHECK(strstr(txt, "│ \xe2\x80\xba \xe2\x80\xa2 Actually, write a Makefile instead \xc2\xb7 And add a test target "
                       "\xe2\x86\x92 Added a test target that runs the unit tests.   "));
-    CHECK(strstr(txt, "│     \xe2\x80\xa2 Now add a build script \xc2\xb7 \xe2\x86\x92 Added build.sh with a placeholder build step.   "));
     CHECK(strstr(txt, "│ [branches]"));
-    key(c, "\x1b[B");  /* down: the other branch's end */
+    key(c, "\x1b[A");  /* up: the other branch's end */
     key(c, "\r");
     CHECK(last_select && str_eq(last_select, ids[9]) && !last_summarize);
-    key(c, "\x1b[A\x1b[A"); /* up twice: the split */
+    key(c, "\x1b[A"); /* up again: the split */
     key(c, "\r");
     CHECK(last_select && str_eq(last_select, ids[5]));
     key(c, "\x1b" "b"); /* Alt+B: the entry list, the split's entry keeping the selection */
@@ -794,7 +797,48 @@ static void test_tree_hidden_fork(void) {
     session_free(s);
 }
 
+/* layoutForkTree (omp 8cca4056af): a fork's later branches come first and close their lanes before the first goes on
+ * at the fork's lane and depth; wide graphs show the lanes around the focus behind `…` columns */
+static size_t fan_kids(void *ud, size_t node, const size_t **kids) {
+    static const size_t ROOT[] = {1, 2, 3}, MAIN[] = {4};
+    UNUSED(ud);
+    *kids = node == 0 ? ROOT : MAIN;
+    return node == 0 ? 3 : node == 1 ? 1 : 0;
+}
+
+static void test_fork_layout(void) {
+    ct_shape_t shapes[5];
+    ct_order_t order = {0};
+    ct_layout(5, 0, fan_kids, NULL, &order, shapes);
+    CHECK(order.n == 5 && order.v[0] == 0 && order.v[1] == 2 && order.v[2] == 3 && order.v[3] == 1 && order.v[4] == 4);
+    CHECK(shapes[1].depth == 0 && shapes[4].depth == 0 && shapes[2].depth == 1 && shapes[3].depth == 1);
+    CHECK(shapes[4].ncells == 1 && shapes[4].cells[0] == CT_NODE); /* the line went on in lane 0, the side lanes closed */
+    for (int i = 0; i < 5; i++) ct_shape_free(&shapes[i]);
+    vec_free(&order);
+
+    ct_window_t w = ct_lane_window(10, 9, 4);
+    CHECK(w.start == 6 && w.end == 10);
+    w = ct_lane_window(10, 0, 4);
+    CHECK(w.start == 0 && w.end == 4);
+    w = ct_lane_window(10, 5, 4);
+    CHECK(w.start == 4 && w.end == 8);
+    w = ct_term_lane_window(3, 0, 6);
+    CHECK(w.start == 0 && w.end == 3);
+    w = ct_term_lane_window(5, 2, 8); /* (8 - 4) / 2 = 2 lanes beside the `…` columns */
+    CHECK(w.start == 2 && w.end == 4);
+    const ct_cell_t cells[] = {CT_RAIL, CT_BLANK, CT_NODE, CT_BLANK, CT_RAIL};
+    char *row = ct_graph_row(cells, 5, false, false, &w), *p = tui_strip_ansi(row);
+    CHECK(str_eq(p, "\xe2\x80\xa6 \xe2\x80\xa2   \xe2\x80\xa6 ")); /* lanes 0-1 behind `…`, 2-3 drawn, 4 behind `…` */
+    free(row), free(p);
+    const ct_cell_t idle[] = {CT_BLANK, CT_BLANK, CT_NODE};
+    w = (ct_window_t){2, 3, 3};
+    row = ct_graph_row(idle, 3, false, false, &w), p = tui_strip_ansi(row);
+    CHECK(str_eq(p, "  \xe2\x80\xa2 ")); /* nothing drawn off the left: no `…` */
+    free(row), free(p);
+}
+
 int main(void) {
+    test_fork_layout();
     test_extended_length_cwd();
     test_recent_entries();
     test_restorable_models();

@@ -1208,13 +1208,29 @@ static void render_list(tree_sel_t *t, int width, strvec_t *out) {
         ts = maxoff ? (int)lround((double)MIN(start, maxoff) / maxoff * (lines - size)) : 0;
         te = ts + size;
     }
+    /* Branches rows keep the same content budget: past it, the graph shows the lanes around the selected row's node,
+     * those off either side behind a `…` column */
+    ct_window_t lanes_window = {0, 0, 0};
+    if (t->filter == F_BRANCHES) {
+        int lanes = 0, focus = 0;
+        for (int i = start; i < end; i++) lanes = MAX(lanes, t->branches.v[t->vis.v[i]].shape.ncells);
+        if (si < n) {
+            const ct_shape_t *s = &t->branches.v[t->vis.v[si]].shape;
+            for (int k = 0; k < s->ncells; k++)
+                if (s->cells[k] == CT_NODE) {
+                    focus = k;
+                    break;
+                }
+        }
+        lanes_window = ct_term_lane_window(lanes, focus, cw - 2 - MAX(24, width / 2));
+    }
     for (int i = start; i < end; i++) {
         size_t node = vis_node(t, (size_t)i);
         bool selected = node == t->sel;
         char *g, *body;
         if (t->filter == F_BRANCHES) { /* its lanes of the conversation's graph in place of the guides */
             const ct_row_t *br = &t->branches.v[t->vis.v[i]];
-            g = ct_graph_row(br->shape.cells, br->shape.ncells, t->nodes.v[node].active, br->split);
+            g = ct_graph_row(br->shape.cells, br->shape.ncells, t->nodes.v[node].active, br->split, &lanes_window);
             body = branch_body(t, br, node, selected);
         } else {
             const trow_t *row = &t->rows.v[t->vis.v[i]];
