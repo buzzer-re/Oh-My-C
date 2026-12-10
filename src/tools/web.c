@@ -59,6 +59,12 @@ static size_t decode_entity(const char *s, size_t n, sb_t *out) {
 typedef struct {
     sb_t out;
     int pre;          /* inside <pre> */
+    size_t pre_start; /* output offset just past the open fence (its language goes before the newline ending there) */
+    bool pre_lang;    /* the open fence names its language */
+    char skip_el[32]; /* an element left out with its content: gutters, aria-hidden decorations, visual math copies */
+    int skip_el_depth;
+    int table_row;    /* rows closed in the current table (the first gets the header separator) */
+    int row_cells;
     int skip;         /* inside script/style/etc */
     int list_depth;
     int ol_counter[16];
@@ -108,17 +114,134 @@ static char *attr_val(const char *tag, size_t n, const char *name) {
 
 static bool tag_is(const char *name, const char *t) { return strcasecmp(name, t) == 0; }
 
+/* a whitespace-separated token of `cls` equal to `tok` (ASCII case-insensitive) */
+static bool class_has(const char *cls, const char *tok) {
+    size_t tl = strlen(tok);
+    for (const char *p = cls; *p;) {
+        while (isspace((unsigned char)*p)) p++;
+        const char *e = p;
+        while (*e && !isspace((unsigned char)*e)) e++;
+        if ((size_t)(e - p) == tl && !strncasecmp(p, tok, tl)) return true;
+        p = e;
+    }
+    return false;
+}
+
+/* is_gutter (omp 0bfefe3664): a line-number gutter of a code listing, by a class token naming one or ending in
+ * `-name`/`_name` */
+static bool is_gutter(const char *cls) {
+    static const char *const names[] = {"line-number", "linenumber", "line-numbers-wrapper", "line-numbers-rows", "lineno",
+                                        "linenos",     "blob-num",   "linenumbers",          "rouge-gutter"};
+    for (const char *p = cls; *p;) {
+        while (isspace((unsigned char)*p)) p++;
+        const char *e = p;
+        while (*e && !isspace((unsigned char)*e)) e++;
+        size_t tl = (size_t)(e - p);
+        for (size_t i = 0; i < ARRAY_LEN(names); i++) {
+            size_t nl = strlen(names[i]);
+            if (tl < nl || strncasecmp(e - nl, names[i], nl)) continue;
+            if (tl == nl || e[-(ptrdiff_t)nl - 1] == '-' || e[-(ptrdiff_t)nl - 1] == '_') return true;
+        }
+        p = e;
+    }
+    return false;
+}
+
+static bool is_lang(const char *s, size_t n) {
+    if (!n || n > 32) return false;
+    for (size_t i = 0; i < n; i++)
+        if (!isalnum((unsigned char)s[i]) && !strchr("+#-._", s[i])) return false;
+    return true;
+}
+
+/* code_lang: the language a `pre`/`code` names: `language-x`, `lang-x`, `highlight-source-x`, `highlight-x` classes,
+ * then the `data-language`, `data-lang` and `syntax` attributes (owned, NULL without one) */
+static char *code_lang(const char *tag, size_t n) {
+    static const char *const prefixes[] = {"language-", "lang-", "highlight-source-", "highlight-"};
+    char *cls = attr_val(tag, n, "class");
+    char *lang = NULL;
+    for (const char *p = cls ? cls : ""; *p && !lang;) {
+        while (isspace((unsigned char)*p)) p++;
+        const char *e = p;
+        while (*e && !isspace((unsigned char)*e)) e++;
+        for (size_t i = 0; i < ARRAY_LEN(prefixes) && !lang; i++) {
+            size_t pl = strlen(prefixes[i]);
+            if ((size_t)(e - p) > pl && !strncmp(p, prefixes[i], pl) && is_lang(p + pl, (size_t)(e - p) - pl))
+                lang = xstrndup(p + pl, (size_t)(e - p) - pl);
+        }
+        p = e;
+    }
+    free(cls);
+    static const char *const attrs[] = {"data-language", "data-lang", "syntax"};
+    for (size_t i = 0; i < ARRAY_LEN(attrs) && !lang; i++) {
+        char *v = attr_val(tag, n, attrs[i]);
+        char *t = v ? str_trim(v) : NULL;
+        free(v);
+        if (t && is_lang(t, strlen(t))) lang = t;
+        else free(t);
+    }
+    return lang;
+}
+
+static bool is_void(const char *name) {
+    static const char *const v[] = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"};
+    for (size_t i = 0; i < ARRAY_LEN(v); i++)
+        if (!strcmp(name, v[i])) return true;
+    return false;
+}
+
+/* an element left out with everything in it: line-number gutters, aria-hidden decorations (KaTeX's visual copy among
+ * them) and MathJax 2's rendered copies of the formula its source script keeps */
+static bool skipped_element(const char *tag, size_t n) {
+    char *hidden = attr_val(tag, n, "aria-hidden");
+    char *ht = hidden ? str_trim(hidden) : NULL;
+    bool skip = ht && !strcasecmp(ht, "true");
+    free(hidden);
+    free(ht);
+    if (skip) return true;
+    char *cls = attr_val(tag, n, "class");
+    if (cls)
+        skip = is_gutter(cls) || class_has(cls, "katex-html") || class_has(cls, "MathJax") ||
+               class_has(cls, "MathJax_Display") || class_has(cls, "MathJax_Preview");
+    free(cls);
+    return skip;
+}
+
+/* a formula as Markdown TeX: `$…$` inline, a display equation a `$$` block of its own (lines kept) */
+static void emit_formula(h2m_t *h, const char *tex, bool display) {
+    char *t = str_trim(tex);
+    if (*t) {
+        if (display) {
+            ensure_blank(h);
+            sb_appendf(&h->out, "$$\n%s\n$$\n\n", t);
+        } else {
+            sb_putc(&h->out, '$');
+            for (const char *p = t; *p; p++) sb_putc(&h->out, *p == '\n' ? ' ' : *p);
+            sb_putc(&h->out, '$');
+        }
+    }
+    free(t);
+}
+
 static void handle_tag(h2m_t *h, const char *tag, size_t n) {
     bool closing = n && tag[0] == '/';
     const char *p = tag + (closing ? 1 : 0);
-    char name[16];
+    char name[32];
     size_t k = 0;
-    while (k < sizeof name - 1 && p + k < tag + n && (isalnum((unsigned char)p[k]))) {
+    while (k < sizeof name - 1 && p + k < tag + n && (isalnum((unsigned char)p[k]) || p[k] == '-')) {
         name[k] = (char)tolower((unsigned char)p[k]);
         k++;
     }
     name[k] = 0;
     if (!k) return;
+    bool self_closing = n && tag[n - 1] == '/';
+    if (h->skip_el_depth) {
+        if (!strcmp(name, h->skip_el)) {
+            if (closing) h->skip_el_depth--;
+            else if (!self_closing) h->skip_el_depth++;
+        }
+        return;
+    }
     static const char *skip_tags[] = {"script", "style", "noscript", "svg", "template", "iframe", "head"};
     for (size_t i = 0; i < ARRAY_LEN(skip_tags); i++) {
         if (tag_is(name, skip_tags[i])) {
@@ -137,6 +260,11 @@ static void handle_tag(h2m_t *h, const char *tag, size_t n) {
         return;
     }
     if (h->skip) return;
+    if (!closing && !self_closing && !is_void(name) && skipped_element(tag, n)) {
+        snprintf(h->skip_el, sizeof h->skip_el, "%s", name);
+        h->skip_el_depth = 1;
+        return;
+    }
     if (name[0] == 'h' && name[1] >= '1' && name[1] <= '6' && !name[2]) {
         ensure_blank(h);
         if (!closing) {
@@ -150,6 +278,7 @@ static void handle_tag(h2m_t *h, const char *tag, size_t n) {
         tag_is(name, "main") || tag_is(name, "figure")) {
         ensure_blank(h);
         if (!closing && tag_is(name, "blockquote")) sb_append(&h->out, "> ");
+        if (!closing && tag_is(name, "table")) h->table_row = 0;
         return;
     }
     if (tag_is(name, "br")) {
@@ -163,11 +292,20 @@ static void handle_tag(h2m_t *h, const char *tag, size_t n) {
     }
     if (tag_is(name, "tr")) {
         ensure_nl(h);
-        if (!closing) sb_append(&h->out, "| ");
+        if (!closing) {
+            sb_append(&h->out, "| ");
+            h->row_cells = 0;
+        } else if (h->table_row++ == 0 && h->row_cells) {
+            /* the first row heads the table: Markdown's separator row makes the rows a table */
+            sb_putc(&h->out, '|');
+            for (int c = 0; c < h->row_cells; c++) sb_append(&h->out, " --- |");
+            sb_putc(&h->out, '\n');
+        }
         return;
     }
     if (tag_is(name, "td") || tag_is(name, "th")) {
         if (closing) sb_append(&h->out, " | ");
+        else h->row_cells++;
         return;
     }
     if (tag_is(name, "ul") || tag_is(name, "ol")) {
@@ -197,13 +335,28 @@ static void handle_tag(h2m_t *h, const char *tag, size_t n) {
             sb_append(&h->out, "```\n\n");
         } else {
             ensure_blank(h);
-            sb_append(&h->out, "```\n");
+            char *lang = code_lang(tag, n);
+            sb_appendf(&h->out, "```%s\n", lang ? lang : "");
+            h->pre_lang = lang != NULL;
+            h->pre_start = h->out.len;
+            free(lang);
             h->pre++;
         }
         return;
     }
     if (tag_is(name, "code")) {
         if (!h->pre) sb_putc(&h->out, '`');
+        else if (!closing && !h->pre_lang && h->out.len == h->pre_start) {
+            /* the fence takes the language its code element names */
+            char *lang = code_lang(tag, n);
+            if (lang) {
+                sb_truncate(&h->out, h->pre_start - 1);
+                sb_appendf(&h->out, "%s\n", lang);
+                h->pre_start = h->out.len;
+                h->pre_lang = true;
+                free(lang);
+            }
+        }
         return;
     }
     if (tag_is(name, "strong") || tag_is(name, "b")) {
@@ -242,6 +395,71 @@ static void handle_tag(h2m_t *h, const char *tag, size_t n) {
     }
 }
 
+/* the first case-insensitive `needle` in [s, end) */
+static const char *ci_find(const char *s, const char *end, const char *needle) {
+    size_t nl = strlen(needle);
+    for (; s + nl <= end; s++)
+        if (!strncasecmp(s, needle, nl)) return s;
+    return NULL;
+}
+
+/* math.rs `source` (omp 0bfefe3664): a formula's TeX from a MathJax source script (`type="math/tex"`) or a `<math>`
+ * element's TeX annotation or `alttext`, written as Markdown TeX in place of the visual rendering; returns the offset
+ * past the element, 0 when `html + i` starts no formula with a source */
+static size_t math_source(h2m_t *h, const char *html, size_t len, size_t i) {
+    const char *s = html + i, *end = html + len;
+    bool script = (size_t)(end - s) > 8 && !strncasecmp(s, "<script", 7) && isspace((unsigned char)s[7]);
+    bool math = (size_t)(end - s) > 6 && !strncasecmp(s, "<math", 5) && (isspace((unsigned char)s[5]) || s[5] == '>');
+    if (!script && !math) return 0;
+    const char *gt = memchr(s, '>', (size_t)(end - s));
+    if (!gt) return 0;
+    size_t tn = (size_t)(gt - s - 1);
+    const char *close = ci_find(gt + 1, end, script ? "</script" : "</math");
+    const char *close_end = close ? memchr(close, '>', (size_t)(end - close)) : NULL;
+    if (!close_end) return 0;
+    char *tex = NULL;
+    bool display = false;
+    if (script) {
+        char *type = attr_val(s + 1, tn, "type");
+        char *t = type ? str_trim(type) : NULL;
+        free(type);
+        if (t && !strncasecmp(t, "math/tex", 8) && (!t[8] || t[8] == ';' || isspace((unsigned char)t[8]))) {
+            display = str_istr(t + 8, "mode=display") != NULL;
+            tex = xstrndup(gt + 1, (size_t)(close - gt - 1));
+        }
+        free(t);
+    } else {
+        char *disp = attr_val(s + 1, tn, "display");
+        display = disp && !strcasecmp(disp, "block");
+        free(disp);
+        for (const char *a = gt + 1; !tex && (a = ci_find(a, close, "<annotation")) != NULL; a++) {
+            const char *agt = memchr(a, '>', (size_t)(close - a));
+            if (!agt) break;
+            char *enc = attr_val(a + 1, (size_t)(agt - a - 1), "encoding");
+            char *et = enc ? str_trim(enc) : NULL;
+            free(enc);
+            if (et && (!strcasecmp(et, "application/x-tex") || !strcasecmp(et, "application/x-latex") || !strcasecmp(et, "text/latex"))) {
+                const char *aend = ci_find(agt + 1, close, "</annotation");
+                if (aend) {
+                    sb_t t = SB_INIT;
+                    for (const char *q = agt + 1; q < aend;) {
+                        if (*q == '&') q += decode_entity(q, (size_t)(aend - q), &t);
+                        else sb_putc(&t, *q++);
+                    }
+                    tex = sb_detach(&t);
+                }
+            }
+            free(et);
+        }
+        if (!tex) tex = attr_val(s + 1, tn, "alttext");
+    }
+    if (!tex) return 0;
+    emit_formula(h, tex, display);
+    free(tex);
+    return (size_t)(close_end - html) + 1;
+}
+
+
 char *html_to_markdown(const char *html, size_t len, const char *base_url, char **title_out) {
     h2m_t h = {0};
     h.base = base_url;
@@ -249,6 +467,11 @@ char *html_to_markdown(const char *html, size_t len, const char *base_url, char 
     while (i < len) {
         char c = html[i];
         if (c == '<') {
+            size_t past = !h.skip && !h.skip_el_depth && !h.in_title && !h.pre ? math_source(&h, html, len, i) : 0;
+            if (past) {
+                i = past;
+                continue;
+            }
             if (i + 3 < len && strncmp(html + i, "<!--", 4) == 0) {
                 const char *e = memmem(html + i + 4, len - i - 4, "-->", 3);
                 i = e ? (size_t)(e - html) + 3 : len;
@@ -268,12 +491,17 @@ char *html_to_markdown(const char *html, size_t len, const char *base_url, char 
             }
             continue;
         }
-        if (h.skip) {
+        if (h.skip || h.skip_el_depth) {
             i++;
             continue;
         }
         if (c == '&') {
             i += decode_entity(html + i, len - i, &h.out);
+            continue;
+        }
+        /* HTML drops the newline that opens a `pre` */
+        if (h.pre && h.out.len == h.pre_start && (c == '\n' || (c == '\r' && i + 1 < len && html[i + 1] == '\n'))) {
+            i += c == '\r' ? 2 : 1;
             continue;
         }
         if (!h.pre && isspace((unsigned char)c)) {
@@ -285,15 +513,17 @@ char *html_to_markdown(const char *html, size_t len, const char *base_url, char 
         i++;
     }
     free(h.href);
-    /* collapse 3+ newlines and trim lines */
+    /* collapse 3+ newlines and trim lines; preformatted blocks keep their blank lines (omp 5e91ed5d9c) */
     strvec_t lines = str_split(sb_cstr(&h.out), "\n");
     sb_t r = SB_INIT;
     int blanks = 0;
+    bool fence = false;
     for (size_t k = 0; k < lines.n; k++) {
         char *t = lines.v[k];
         size_t l = strlen(t);
         while (l && (t[l - 1] == ' ' || t[l - 1] == '\t')) t[--l] = 0;
-        if (!l) {
+        if (str_starts(t, "```")) fence = !fence;
+        if (!l && !fence) {
             if (++blanks > 1 || !r.len) continue;
         } else {
             blanks = 0;
