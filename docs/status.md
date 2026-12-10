@@ -1,6 +1,6 @@
 # omc implementation status
 
-Status of the port against upstream oh-my-pi (reference: omp v19.4.8, see [UPDATE.md](../UPDATE.md) for the pinned upstream commit). ✅ ported and tested · 🟡 partial · ❌ not yet.
+Status of the port against upstream oh-my-pi (reference: omp v19.4.11, see [UPDATE.md](../UPDATE.md) for the pinned upstream commit). ✅ ported and tested · 🟡 partial · ❌ not yet.
 This file is the single source of truth for what is implemented; it is updated with every change.
 [gaps.md](gaps.md) audits omp's full user-facing surface against omc and lists the missing pieces as prioritized work packages. Keep both in sync when a gap closes.
 
@@ -60,6 +60,90 @@ session. The Windows script checks both against `tests/e2e/mock_release.py` (upd
 **Not yet:** the Windows console title from run state, Windows toast notifications, PowerShell profile aliases, MSVC
 linking (documented, not checked here); the full Linux e2e suite is not run on Windows (it assumes POSIX tools), the
 Windows script covers the platform paths.
+
+## omp v19.4.11 update (2026-12-10)
+
+Ported from v19.4.8 to v19.4.11, covering v19.4.9, v19.4.10 and v19.4.11 (504 non-merge upstream commits; 215 skipped
+by triage as changelog-only, upstream tests and CI, Rust natives and the Rust shell engine, the browser, JS eval,
+spotlight, the omp daemon, collab, the auth broker, perf sampling, auto-graph charts, benchmarks and Tern-only UI).
+Nine streams: providers, tools, TUI rendering, agent core/sessions, modes/CLI/slash commands, config, the 19.4.11
+commits, read block context, and the multiplexer fork. Embedded data refreshed to v19.4.11: prompts, catalog
+(google-ai-ultra; charm-hyper and factory-droid rows kept), compat rules, providers, settings tables, slash commands,
+changelog, export viewer (hosted 19.4.11 build, the same viewer file as 19.4.8).
+
+Not ported this pass (each with its reason in the stream notes): V2 streamed remote compaction, idle and cold-resume
+compaction (`compaction.idleMethodOrder` inert), spotlight and smolscan compaction, progressive shake stages, in-band
+tool-argument spill healing, Antigravity CLI, lent credential sources, named secrets ("Not a secret", `/secrets rm`),
+ask swipe-deck card notes, Bash/eval file-change tracking and the Work Tape program breakdown, warm Python, `/perf`,
+auto-graph charts, `omp spot` / `omp render-system --spot`, `omp mv --virtual`, Claude and agy session import,
+extension job and agent APIs, the Undo toast and turn hold-menu of the in-place rewind, `/annotate`.
+
+**Shell and tools:**
+
+- Shell background jobs (omp 19.4.10): `cmd &`, `nohup`, `disown`, `(cmd &)` and `setsid` from the bash tool get job ids
+  that `wait`, `proc://` and the jobs list see; bash `async` and `async.enabled`, `bash.autoBackground.*`,
+  `eval.autoBackground.*`, `bash.reapBackground` removed; bash and eval share a 60 s foreground window, past which a
+  command becomes a job. Built on the real bash (jobs found from the process side), not omp's shell engine; Windows
+  publishes no shell jobs.
+- `task.pendingJobs` (handoff by default): a finishing subagent's running shell jobs move to its spawner, survive its
+  session end and are named in `<handed-off-jobs>`; `block` keeps the subagent until they end. A job whose shell ended
+  before it reports `lost: the shell ended`.
+- read: foreign range arguments (`offset`/`limit`, `start_line`/`end_line`, `view_range`, `lines`, `raw`, …) become
+  path selectors; numbered pages show the open/close lines of blocks they cut (lexical bracket scanner shared with edit
+  diffs; tree-sitter-only boundaries such as Python indentation blocks are not shown); plain ranged reads keep the `…`
+  row; `readLineNumbers` rows are `N|text`. history:// leaves thinking out unless asked per kind. glob keeps its path
+  with a blank pattern; `local://` writes order later calls of the same message.
+- Approval prompts name their target; tool-command approvals pause the bash deadline and close with the run. Mounted
+  commands take `--help` beside arguments, spaced booleans, record flags and `x-omp-path`.
+
+**Providers and models:**
+
+- HTML error pages summarized; 520-524, MALFORMED_RESPONSE and connection resets retried; gateway `read body failed`
+  is context overflow; anthropic-beta values a 400 names are withheld; Z.ai GLM 4.7+ keeps reasoning; foreign reasoning
+  dropped for Claude targets (`relocateForeignReasoning` relocates it into tool results); openai-images honors
+  `compat.extraBody`; Cursor tool scoping; missing-argument errors list expected parameters; Muse Ember 1.1 semantic
+  loop guard.
+- Google AI Ultra plan: sign-in with DPoP-bound OAuth (ES256 proofs over OpenSSL), the Interactions transport with a
+  5-minute stall watchdog, Ultra `web_search` grounding, plan usage in `omc usage` / `/usage`, the login and plan
+  notices; Nano Banana 3 as the image default.
+- Print runs drop the LaTeX/color line and the personality from the system prompt.
+
+**Agent core, sessions and subagents:**
+
+- `compaction.methodOrder` takes the unified method set; `/compact` accepts `remote|handoff|shake|soft` (the hint lists
+  only what omc runs); `/compact shake` elides in place; shake drops older turns' thinking into the spill.
+- `task.maxIdleAgents` (finished subagents parked and restored when messaged), `task.agentCacheRetentionOverrides`,
+  `task.agentMcp` and agent `mcp:` frontmatter.
+- A session file deleted while open is written again; a retry cancel ends the saga and its in-flight request; model
+  fallback after quota retries; forking at notice rows; ACP forwards retry notifications; prewalk nudges deferred and
+  capped.
+
+**TUI:**
+
+- Connection line on pending replies: phases, provider retry countdowns, SSE keep-alives as pings, the orbit spinner,
+  20 s delay, hidden on recovery, restored on focus; settled replies keep notes on retries, long silences and slow
+  first tokens; F5 mid-request aborts and retries; `/debug request`.
+- Background job lines under the working row; the subagent dock as a tree; frozen task cards stop their clocks.
+- The `ask` form streams into the transcript as a draft while the model writes it (no SVG rasters, no decks).
+- Tool JSON bodies use omp's JSON painter layout. `statusLine.segmentOptions.path.truncate: end`. /tree key help wraps.
+- Step captions (`display.stepSummaries`, omp 19.4.11): a tool-calling step's `› caption` above its usage row from one
+  `tiny`-role side request, journaled and redrawn on resume (main session only).
+- `/tree` and `/resume` graphs close side branches before the line goes on, and window wide graphs (omp 19.4.11).
+- Windows Terminal SIXEL: the displayed cell is read from WT's settings.json, natively and under WSL (omp 19.4.11).
+
+**Modes, commands and config:**
+
+- Rewind (Esc Esc, `/branch`, `/rewind`) and `/tree` move within the session and keep the old path as a branch; a pick
+  stops running work and offers the branch summary. Not ported: Undo, the turn hold-menu, re-answering past `ask` forms.
+- `/debug <tool>`; `/settings` menus and `/modelpreset` filter as you type, `/modelpreset` opens on the active preset;
+  `/loop` waits while the composer has a draft; `composer.predictionTimeoutMs`; `omc render-system`; per-model
+  allowance meters; ACP plan-mode model, `session/cancel` tool updates, plain-text replay for every role.
+- `/fork pane|window|tab` opens the fork in a new tmux, Zellij, Herdr (TUI and desktop), CMUX or Orca pane or tab, after
+  saving the session (omp subprocess/terminal-launch); since omc 19.4.8 the argument was offered but ignored. Tern is
+  not detected; the child argv has no `--prompt-cache-key` or profile (omc lacks both); a provider CLI gets 15 s.
+- Extension enable lists: `disabledExtensions` appends across layers, `enabledExtensions` re-enables (file commands and
+  skills). `encourageEdits` removed (the python edit rule is unconditional). A `--config` overlay naming the global
+  config.yml reads the live layer. Ask-form SVGs keep camel-case element names.
 
 ## omp v19.4.8 update (2026-12-07)
 
@@ -552,7 +636,7 @@ export viewer (`/export` byte-identical to omp 18.22.0).
 **Ported:**
 - Providers: `auth.unpausedProviders` (operator layers only; `/settings` Unpaused Providers) turns paused providers back on (Google Antigravity is paused again); Gemini 4 Hydrogen long decodes resume across 65,536-token segments (`CONTINUATION` + `continuationToken`) on the Gemini API, Vertex (now `v1beta1`) and Cloud Code Assist, with summed usage and `contextTokens` from the last segment, and its `xhigh` thinking level; Cloud Code Assist signature-only thought parts sign thinking of their own; Bedrock fails streams that end before `messageStop`, honors a regional baseUrl region and validates event-stream preludes before buffering; Xiaomi Token Plan keys redirect only the standard host, per regional provider; retry hints read "Resets in 71h48m47s", `quotaResetDelay` and `quotaResetTimeStamp`; a 429 with a zero `x-ratelimit-limit-*` allowance fails at once naming the header; a refused replay of encrypted reasoning retries once without earlier blobs; concurrent `claude_code_version_too_old` rejections all retry; Devin CLI 3000.12.57 and the temperature floor; Cursor keeps the prompt as the run message; judgment APIs liquid-systemone, nace-systemone and google-decisions; a gateway 502 `upstream_credentials_exhausted` is not retried; the Sofya web search engine (`SOFYA_API_KEY`).
 - Thinking-capability probes (omp 3f8862bf9e): models.yml / discovered chat models without `reasoning` get a provisional ladder; the first request with a thinking level runs omp's parallel probes (7 on openai-completions, 15 more when none is accepted), caches the verdict in `<agent dir>/thinking-capability.json` (omp: models.db `thinking_capability`; 30 days, 1 day for `none`) and applies it, also on the next start. Request bodies, verdicts, clamping and cache reuse identical to omp 18.22.0 on openai-completions (tests/e2e/thinking_probe.sh); the Anthropic/Google/Responses probe formats are ported from source, unverified.
-- Prompts: system prompt with `encourageEdits` (default on), the internal-URL reference inlined when `read` is off, `xd://read/sources` and `xd://read/urls` topics, bare xd:// catalog names; wait's lone back-to-back call takes the 4m top rung and the elapsed line tells the TUI session to end its turn; task's job lifecycle rides the first spawn result; non-interrupting TTSR prose rules use the prose notice; a handoff document needs a `## Goal` heading (anywhere in it); prompt-history search keeps a term's punctuated parts together.
+- Prompts: system prompt (the python edit rule unconditional since omp 19.4.9, `encourageEdits` removed), the internal-URL reference inlined when `read` is off, `xd://read/sources` and `xd://read/urls` topics, bare xd:// catalog names; wait's lone back-to-back call takes the 4m top rung and the elapsed line tells the TUI session to end its turn; task's job lifecycle rides the first spawn result; non-interrupting TTSR prose rules use the prose notice; a handoff document needs a `## Goal` heading (anywhere in it); prompt-history search keeps a term's punctuated parts together.
 - Tools: grep keeps 10 matches per file across several files and 50 in one, shows match lines only by default (`grep.contextBefore/After` 0/0), numbers every line of a cross-line match, sanitizes rows, searches a named file as text and names binary files that also match (`Binary files also match …`, `No matches in text files`); grep/glob split a `;` list mixing an internal URL with local paths. conflict:// keeps a UTF-8 BOM and only typed edge lines count as boundary echoes. bash.patterns `allow` rules accept leading `NAME=value` assignments named by the rule's `env` or `bash.allowedEnvVars`, and a prompt rule's reason beats "Critical pattern detected"; trailing-dot private hosts prompt under always-ask-cached. `write` requires `content`. todo done/drop/rm take several tasks and the blocked status is gone. `xd://apply_patch` reaches `edit`; xd:// docs take line selectors. find.hitThreshold / find.verifyModel and unranked literal keyword fallback rows. GitHub run_watch job steps. Python eval cells are `<cell-N>`; `wait(<number>)` is refused. /new and session switches reset snapshots, conflict ids, repeat-read counts and the diagnostics ledger. `read` of file-backed internal URLs (skill://, artifact://, memory://, agent://, local://) follows omp's LocatedRead: no hashline anchors for immutable schemes, `[Skill file: …]` provenance, backing-file / raw-blocked notices; rule:// reads the body without frontmatter; colon-dash ranges.
 - TUI and modes: GFM task-list items render `[ ] ` / `[x] `; the ask form takes per-option notes (`n` / Alt+N), field contexts in field-by-field prompts and RPC select frames, ACP `<name>__other`; run status `blocked` comes from open dialogs; plan review shows Refine plan only with feedback and Save keeps the review open; the model picker has Tab / Shift+Tab provider scopes and a ←/→ thinking slider; /resume uses locale dates and `app.session.delete`; /fork during a run aborts first; generic aborts read "Operation aborted"; `--help` lists built-in tools; bare `--restore` keeps a named session; ACP usage cost includes subagents; internal URL reads render omp's full read card.
 - Found by the side-by-side pass and fixed: project discovery uses omp's three walk bounds (`.claude/skills` and `.agent(s)/` up to the repo root, else home, else `/`, home skipped; native `.omc`/`.omp` dirs stop below home, `$TMPDIR`, `/tmp` and `/var/tmp` and skip inactive user layouts; context files use omp's boundary rules); Python builtin types and exceptions and the JS/TS grammars color like omp's (goldens `hlpyts.ansi`, `hlts.ansi`); RPC `get_state` dumpTools carries tool `examples` and `get_session_stats` counts only user-role messages; MCP tool results carry omp's details (`rawContent`, `mcpMeta`, `provider`/`providerName`, ACP client servers as `acp` / "ACP Client"); `/new` and RPC `new_session` end plan mode (enabled or paused) and restore the pre-plan model; replayed `goal` calls use the goal card while goal mode is off.

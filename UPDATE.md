@@ -7,13 +7,13 @@ commit omc currently matches and how to bring later upstream changes over.
 
 | | |
 |---|---|
-| **Upstream commit** | `72d16a4da381d0a95df762298decd38a9cb060c1` |
-| **Tag / version** | `v19.4.8` (`omp --version` → `omp/19.4.8`) |
-| **Upstream date** | 2026-12-07 |
-| **Pinned on** | 2026-12-07 |
+| **Upstream commit** | `466650e50829dfbc461ec28540dc2394d9cabe0f` |
+| **Tag / version** | `v19.4.11` (`omp --version` → `omp/19.4.11`) |
+| **Upstream date** | 2026-12-10 |
+| **Pinned on** | 2026-12-10 |
 
 Everything model-facing (prompts, tool schemas/descriptions, system prompt, output formatting), the TUI
-(verified side by side against `omp/18.17.0`; the v18.18, v18.22, v19.1, v19.1.1, v19.2.1, v19.4.0 and v19.4.8 changes were then checked side by side against `omp/18.18.7`, `omp/18.22.0`, `omp/19.1.0`, `omp/19.1.1`, `omp/19.2.1`, `omp/19.4.0` and `omp/19.4.8`, see docs/status.md's update section) and the embedded data (catalog, themes,
+(verified side by side against `omp/18.17.0`; the v18.18, v18.22, v19.1, v19.1.1, v19.2.1, v19.4.0, v19.4.8 and v19.4.11 changes were then checked side by side against `omp/18.18.7`, `omp/18.22.0`, `omp/19.1.0`, `omp/19.1.1`, `omp/19.2.1`, `omp/19.4.0`, `omp/19.4.8` and `omp/19.4.11`, see docs/status.md's update section) and the embedded data (catalog, themes,
 symbols, settings table, slash commands, tips) corresponds to this commit. Update this table — and the
 matching line in [AGENTS.md](AGENTS.md) — every time an update pass is finished.
 
@@ -25,7 +25,7 @@ matching line in [AGENTS.md](AGENTS.md) — every time an update pass is finishe
    UP=/path/to/scratch/omp
    git clone https://github.com/can1357/oh-my-pi.git "$UP"
    cd "$UP"
-   PIN=72d16a4da381d0a95df762298decd38a9cb060c1   # from the table above
+   PIN=466650e50829dfbc461ec28540dc2394d9cabe0f   # from the table above
    git fetch --tags origin
    TARGET=origin/main                               # or the newest release tag: git tag --sort=-v:refname | head -1
    git log --oneline --no-merges "$PIN..$TARGET" | wc -l
