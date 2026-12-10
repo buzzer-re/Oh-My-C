@@ -215,8 +215,9 @@ function Invoke-PrintChecks {
     Test-Contains "bash pipes and tools" "Tool said: 3" ($m + @("--no-session", "-p", "bash:printf 'a\nb\nc\n' | wc -l"))
     Test-Contains "bash cwd" "Tool said: $(($script:Work -replace '\\', '/').Substring(2))" ($m + @("--no-session", "-p", 'bash:pwd -W | cut -c3-'))
     if ((Test-Wanted "bash notify job") -and $env:MOCK_LOG) {
-        # a background job's matching output reaches the model as a notice that ends the wait (checked in the request)
-        $null = Invoke-Program $Omc ($m + @("--no-session", "-p", 'seq:[["bash",{"command":"echo start; echo ERROR one; sleep 2","notify":"ERROR"}],["wait",{}]]')) 90
+        # a background job's matching output reaches the model as a notice that ends the wait (checked in the request);
+        # notify no longer backgrounds a call: a 2 s deadline promotes it after 1 s, before the match (omp c1bd7059c0)
+        $null = Invoke-Program $Omc ($m + @("--no-session", "-p", 'seq:[["bash",{"command":"echo start; sleep 1.5; echo ERROR one; sleep 1","notify":"ERROR","timeout":2}],["wait",{}]]')) 90
         $last = (Get-Content -LiteralPath $env:MOCK_LOG -Encoding UTF8 | Select-Object -Last 1)
         if ($last -and $last.Contains("Background job echo-start") -and $last.Contains("ERROR one")) { Add-Result "bash notify job" "PASS" }
         else { Add-Result "bash notify job" "FAIL" "the last request carries no background-job notice" }

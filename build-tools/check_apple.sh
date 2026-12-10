@@ -59,5 +59,16 @@ for f in $(grep -rlwE 'memmem|strcasestr|vasprintf|asprintf|memrchr|pipe2|execvp
         rc=1
     fi
 done
+# Apple clang warns (-Wstring-concatenation) on adjacent string literals inside an array initializer, which gcc never
+# flags; macOS CI builds with zero warnings, so parenthesize such a split literal. Needs any clang on the host.
+CLANG=$(command -v clang 2>/dev/null || ls /usr/bin/clang-[0-9]* 2>/dev/null | grep -E 'clang-[0-9]+$' | sort -V | tail -1)
+if [ -n "$CLANG" ]; then
+    for f in $(git ls-files 'src/*.c' 'tests/*.c' 2>/dev/null | grep -v '^src/plat/win/'); do
+        "$CLANG" -fsyntax-only -std=gnu11 -D_GNU_SOURCE -Isrc -Iinclude -Wno-everything -Wstring-concatenation "$f" 2>&1 |
+            grep -q 'suspicious concatenation' && { echo "== $f: adjacent string literals in an array initializer (Apple clang -Wstring-concatenation); parenthesize them"; rc=1; }
+    done
+else
+    echo "check_apple: no clang here, -Wstring-concatenation not checked"
+fi
 [ $rc = 0 ] && echo "check_apple: macOS branches OK"
 exit $rc

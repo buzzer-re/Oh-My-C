@@ -41,8 +41,8 @@ static const char *const PATTERNS[R_COUNT] = {
     /* Google's allowance copy, monthly or the older daily one */
     [R_ALLOWANCE_TEXT] = "\\breached (?:your monthly|today's)\\b[^\\n]*?\\b(?:allowance|limit)\\b",
     /* the sanitized fallback "Rate limit exceeded for model X (limit: 0 tokens per month)"; group 1 the stated limit */
-    [R_SANITIZED_QUOTA] = "\\brate limit exceeded(?: for model \\S+)? \\((?:limit: (\\d+) )?(?:tokens|requests|usage|allowance) "
-                          "per (?:month|day)\\)",
+    [R_SANITIZED_QUOTA] = ("\\brate limit exceeded(?: for model \\S+)? \\((?:limit: (\\d+) )?(?:tokens|requests|usage|allowance) "
+                           "per (?:month|day)\\)"),
     [R_ALLOWANCE_QUOTA_ID] = "Month|Per30Days|Week|PerDay",
     [R_UPGRADE_TIER] = "\\bupgrade your tier\\b",
     [R_RETRY_IN] = "\\bretry in\\b",
