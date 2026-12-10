@@ -1069,7 +1069,7 @@ static bool all_digits(const char *s, bool sign) {
     return true;
 }
 
-bool tv_history_options(const char *query, const char *title, tv_opts_t *o, char **err) {
+bool tv_history_options(const char *query, const char *title, bool reader_drops_thinking, tv_opts_t *o, char **err) {
     *err = NULL;
     memset(o, 0, sizeof *o);
     o->title = title;
@@ -1078,22 +1078,21 @@ bool tv_history_options(const char *query, const char *title, tv_opts_t *o, char
     char *budget = query ? query_get(query, "budget") : NULL;
     char *turns = query ? query_get(query, "turns") : NULL;
     bool ok = true;
-    if (budget) {
-        double v = all_digits(budget, false) ? strtod(budget, NULL) : NAN;
-        if (!(v >= MIN_BUDGET)) {
-            *err = xasprintf("history:// budget must be a whole number of characters, at least %d; got \"%s\"", MIN_BUDGET, budget);
-            ok = false;
-        } else o->budget = v;
-    }
-    /* bare: user and assistant text whole, calls one line each, thinking and results left out */
+    /* bare: user and assistant text whole, calls one line each, thinking and results left out; with a budget the
+     * visible kinds compact to fit, still without thinking or results (omp 2eafa38324) */
     static const int COMPLETE[TV_KINDS] = {TV_FULL, TV_FULL, TV_OMIT, TV_NORMAL, TV_OMIT};
-    for (int k = 0; k < TV_KINDS; k++) o->detail[k] = budget ? TV_AUTO : COMPLETE[k];
-    if (ok && detail) {
+    static const int COMPACT[TV_KINDS] = {TV_AUTO, TV_AUTO, TV_OMIT, TV_AUTO, TV_OMIT};
+    const int *defaults = budget ? COMPACT : COMPLETE;
+    for (int k = 0; k < TV_KINDS; k++) o->detail[k] = defaults[k];
+    /* the detail is parsed before the budget: its error wins */
+    if (detail) {
         int all = parse_level(detail);
-        if (all >= -1)
+        if (all == TV_AUTO) {
+            for (int k = 0; k < TV_KINDS; k++) o->detail[k] = COMPACT[k];
+        } else if (all >= 0) { /* a global level sets the visible kinds; thinking needs a per-kind request */
             for (int k = 0; k < TV_KINDS; k++) o->detail[k] = all;
-        else {
-            for (int k = 0; k < TV_KINDS; k++) o->detail[k] = TV_AUTO;
+            o->detail[2] = TV_OMIT;
+        } else {
             strvec_t pairs = str_split(detail, ",");
             for (size_t i = 0; i < pairs.n && ok; i++) {
                 char *colon = strchr(pairs.v[i], ':');
@@ -1113,11 +1112,20 @@ bool tv_history_options(const char *query, const char *title, tv_opts_t *o, char
                                      "user:full,call:brief; got \"%s\"",
                                      detail);
                     ok = false;
-                } else if (level >= 0)
+                } else
                     o->detail[kind] = level;
             }
             strvec_free(&pairs);
         }
+    }
+    /* a reader whose classifier refuses reasoning never gets thinking quoted */
+    if (reader_drops_thinking) o->detail[2] = TV_OMIT;
+    if (ok && budget) {
+        double v = all_digits(budget, false) ? strtod(budget, NULL) : NAN;
+        if (!(v >= MIN_BUDGET)) {
+            *err = xasprintf("history:// budget must be a whole number of characters, at least %d; got \"%s\"", MIN_BUDGET, budget);
+            ok = false;
+        } else o->budget = v;
     }
     if (ok && turns) {
         char *comma = strchr(turns, ',');

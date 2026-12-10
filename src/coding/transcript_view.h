@@ -27,8 +27,9 @@ typedef struct {
 char *tv_render_messages(const json_t *messages, const tv_opts_t *o);
 
 /* historyViewOptions: the options of a history://<id> URL's query (`detail`, `budget`, `turns`; NULL or "" when
- * none). Returns false with *err (owned) on a malformed parameter. */
-bool tv_history_options(const char *query, const char *title, tv_opts_t *o, char **err);
+ * none); `reader_drops_thinking` (the reading model's classifier refuses reasoning) omits thinking even when asked.
+ * Returns false with *err (owned) on a malformed parameter. */
+bool tv_history_options(const char *query, const char *title, bool reader_drops_thinking, tv_opts_t *o, char **err);
 
 /* the same for a session://<id> URL (sessionViewOptions: session:// error texts) */
 bool tv_session_options(const char *query, const char *title, tv_opts_t *o, char **err);
