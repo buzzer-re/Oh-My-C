@@ -120,6 +120,21 @@ class H(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def do_GET(self):
+        # Google AI Ultra usage (usage/google-ai-ultra.ts): one answer per plan model; flash-lite's spent allowance
+        # omits remainingPercentage (proto3 zero), carbon and hydrogen fail (their limits are dropped)
+        path, auth = self.path, self.headers.get("Authorization", "")
+        if not path.endswith(":getUsagePerUserQuota"):
+            return self.send(404, '{"error":{"code":404,"message":"not found"}}')
+        if auth != "Bearer ultra-tok":
+            return self.send(401, '{"error":{"code":401,"status":"UNAUTHENTICATED"}}')
+        model = path.rsplit("/", 1)[-1].split(":")[0]
+        if model == "gemini-4-neon":
+            return self.send(200, '{"quotaItems":[{"type":"TOKENS","resetTime":"2099-01-01T00:00:00Z","remainingPercentage":62.5}]}')
+        if model == "gemini-3.5-flash-lite":
+            return self.send(200, '{"quotaItems":[{"type":"REQUESTS","resetTime":"2099-01-01T00:00:00Z"}]}')
+        return self.send(503, '{"error":{"code":503,"status":"UNAVAILABLE"}}')
+
     def do_POST(self):
         raw = self.rfile.read(int(self.headers.get("Content-Length", 0)))
         path = self.path
