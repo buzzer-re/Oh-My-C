@@ -108,4 +108,13 @@ printf 'composer:\n  predictions: false\n' > "$T/rfstrict/config.yml"
 out=$(timeout 60 env OMC_CODING_AGENT_DIR="$T/rfstrict" "$B" --model mocka/mock-a --no-session -p "strict check" </dev/null 2>&1)
 st=$(python3 -I -c 'import json,sys; print(",".join(str(any(t.get("strict") for t in r["body"]["tools"])) for r in map(json.loads, open(sys.argv[1])) if r["body"].get("tools")))' "$T/rfprov.jsonl")
 [[ "$out" == *"plain provider answer"* && "$st" == "True,False" ]] && echo "   ok  strict tools refused" || { echo "   FAIL strict tools refused: $st $out"; fail=1; }
+# a 400 naming unexpected anthropic-beta values: the request is resent without them (never oauth-2025-04-20), and later
+# requests with that credential withhold them (omp b4b4356141)
+mkdir -p "$T/rfbeta"
+sed "s|baseUrl: http://127.0.0.1:$RFPORT|baseUrl: http://127.0.0.1:$RFPORT/nobeta|" "$T/rfwalk/models.yml" > "$T/rfbeta/models.yml"
+printf 'composer:\n  predictions: false\n' > "$T/rfbeta/config.yml"
+: > "$T/rfprov.jsonl"
+out=$(timeout 60 env OMC_CODING_AGENT_DIR="$T/rfbeta" "$B" --model mocka/mock-a --no-session -p "beta check" </dev/null 2>&1)
+bt=$(python3 -I -c 'import json,sys; r=[r for r in map(json.loads, open(sys.argv[1])) if r["body"].get("tools")]; print(r[-1]["headers"].get("anthropic-beta"))' "$T/rfprov.jsonl")
+[[ "$out" == *"plain provider answer"* && "$bt" == "oauth-2025-04-20" ]] && echo "   ok  refused betas withheld" || { echo "   FAIL refused betas withheld: $bt $out"; fail=1; }
 kill $RFPID 2>/dev/null
