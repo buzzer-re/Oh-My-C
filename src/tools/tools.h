@@ -132,6 +132,8 @@ typedef struct tool_env {
     bool ask_ui;               /* the protocol client answers `ask`: `--mode rpc-ui`, or an ACP client with form elicitation */
     tool_bridge_t *bridge;     /* client bridge (ACP; borrowed, NULL = local I/O) */
     bool find_enabled;         /* `find` is part of this session (set by tools_register_builtin) */
+    bool prewalk_owns_todo;    /* prewalk claims `todo` whatever todo.enabled says (ToolSession.prewalkOwnsTodo) */
+    const json_t *mcp_servers; /* the session's MCP server scope (agent mcp_servers, borrowed); NULL: every server */
     const char *delegation_bias; /* model delegation bias ("eager"/"balanced"/"restrained"/"gated"; static) */
     void *session;             /* app session (for task tool) */
     bool (*plan_mode_active)(struct tool_env *env); /* plan mode is on (the ask timeout is off); NULL: never */
@@ -219,6 +221,9 @@ void tools_register_builtin(agent_t *a, tool_env_t *env, const strvec_t *enabled
 const char *const *tools_default_names(void); /* canonical built-in order (NULL-terminated) */
 /* order tools canonically and mount discoverable ones as bash tool commands (call after all tools are added) */
 void tools_finalize(agent_t *a, const strvec_t *requested);
+/* reconcileBuiltinTools for one settings-gated built-in: register or drop `name` as builtin_allowed now says (and the
+ * explicit `enabled` list allows); true when the tool set changed (then tools_finalize and rebuild the prompt) */
+bool tools_sync_builtin(agent_t *a, tool_env_t *env, const char *name, const strvec_t *enabled);
 bool tools_scout_available(void);                     /* `scout` not in task.disabledAgents */
 bool tools_eager_delegation(const tool_env_t *env);   /* model delegation bias is "eager" */
 
@@ -287,6 +292,9 @@ json_t *eval_default_doc_topics(void);      /* help://eval/<topic> without an ev
 json_t *agent_defs_load(const char *cwd);
 /* task/read-only-policy.ts: a definition whose declared tools are a non-empty subset of the read tier */
 bool agent_def_read_only(const json_t *def);
+/* parseAgentMcp (frontmatter `mcp:` / a task.agentMcp entry; `raw` NULL = absent): NULL for every server (absent, `*`,
+ * true), else an owned array of server names: [] for `none` / false / YAML-null / anything malformed */
+json_t *agent_mcp_parse(const json_t *raw);
 
 /* GitHub pr:// and issue:// resources (github.c): rendered markdown (*content, owned) or -1 with *err (owned) */
 int github_resolve(tool_env_t *env, const char *url, char **content, bool *markdown, char **err);

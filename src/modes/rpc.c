@@ -2771,7 +2771,7 @@ static void handoff_main(rpc_t *r, const json_t *cmd) {
     int rc = app_handoff_background(a, json_get_str(cmd, "customInstructions"), rpc_idle_commit, r, &err);
     json_t *en = json_obj();
     json_set_str(en, "type", "manual_compaction_end");
-    bool skipped = rc != 0 && err && (!strcmp(err, "Already compacted") || !strncmp(err, "Nothing to compact", 18));
+    bool skipped = rc != 0 && cmp_noop_error(err);
     if (rc == 0) json_set(en, "result", app_compaction_result(a));
     json_set_bool(en, "aborted", rc != 0 && !skipped && err && !strcmp(err, "Compaction cancelled"));
     if (skipped) json_set_bool(en, "skipped", true);
@@ -3347,7 +3347,9 @@ static void session_change(rpc_t *r, const json_t *cmd, const char *id, const ch
         respond(r, id, type, false, NULL, "Invalid entry ID for branching");
         return;
     }
-    if (!strcmp(type, "fork") && eid && !str_eq(json_get_str(entry, "type"), "message")) {
+    /* isTranscriptEntry: a notice row (custom_message) forks like a message (omp 1b3505864a) */
+    const char *etype = json_get_str(entry, "type");
+    if (!strcmp(type, "fork") && eid && !str_eq(etype, "message") && !str_eq(etype, "custom_message")) {
         char *m = xasprintf("Invalid entry ID for forking: %s", eid);
         respond(r, id, type, false, NULL, m);
         free(m);
@@ -4244,7 +4246,8 @@ static void handle(rpc_t *r, json_t *cmd) {
                              json_bool(json_get_bool(cmd, "enabled", true)));
         respond(r, id, type, true, NULL, NULL);
     } else if (!strcmp(type, "abort_retry") || !strcmp(type, "abort_bash") || !strcmp(type, "abort_branch_summary")) {
-        if (!strcmp(type, "abort_retry")) app_abort(a);
+        /* abortRetry: a no-op without an open retry; with one (waiting, or its request in flight) one cancel ends both */
+        if (!strcmp(type, "abort_retry") && a->retry_saga > 0) app_abort(a);
         if (!strcmp(type, "abort_bash")) r->bash_cancel = 1;
         if (!strcmp(type, "abort_branch_summary")) app_abort_branch_summary(a);
         respond(r, id, type, true, NULL, NULL);
@@ -4367,7 +4370,7 @@ static void handle(rpc_t *r, json_t *cmd) {
         pthread_mutex_unlock(&r->mu);
         json_t *en = json_obj();
         json_set_str(en, "type", "manual_compaction_end");
-        bool skipped = rc != 0 && err && (!strcmp(err, "Already compacted") || !strncmp(err, "Nothing to compact", 18));
+        bool skipped = rc != 0 && cmp_noop_error(err);
         if (rc == 0) json_set(en, "result", app_compaction_result(a));
         json_set_bool(en, "aborted", rc != 0 && !skipped && a->agent->cancel);
         if (skipped) json_set_bool(en, "skipped", true);

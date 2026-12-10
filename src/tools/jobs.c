@@ -462,19 +462,28 @@ void jobs_free(jobs_t *j) {
 const char *job_id(const bgjob_t *job) { return job->id; }
 volatile sig_atomic_t *job_cancel_flag(bgjob_t *job) { return &job->cancel; }
 
+/* lock the manager a job belongs to now: jobs_handoff_bash moves running jobs to another one */
+static jobs_t *lock_owner(bgjob_t *x) {
+    for (;;) {
+        jobs_t *o = __atomic_load_n(&x->owner, __ATOMIC_ACQUIRE);
+        pthread_mutex_lock(&o->mu);
+        if (__atomic_load_n(&x->owner, __ATOMIC_ACQUIRE) == o) return o;
+        pthread_mutex_unlock(&o->mu);
+    }
+}
+
 void job_set_output(bgjob_t *job, const char *text) {
-    pthread_mutex_lock(&job->owner->mu);
+    jobs_t *o = lock_owner(job);
     sb_clear(&job->output);
     sb_append(&job->output, text ? text : "");
-    pthread_mutex_unlock(&job->owner->mu);
+    pthread_mutex_unlock(&o->mu);
 }
 
 static void *job_thread(void *p) {
     bgjob_t *x = p;
     bool failed = false;
     char *res = x->fn(x, x->ud, &failed);
-    jobs_t *j = x->owner;
-    pthread_mutex_lock(&j->mu);
+    jobs_t *j = lock_owner(x);
     x->result = res ? res : xstrdup("");
     x->failed = failed;
     x->cancelled = x->cancel != 0;
@@ -592,14 +601,14 @@ char *jobs_publish_failed(jobs_t *j, const char *type, const char *id_hint, cons
 
 static void bash_out(void *ud, int stream, const char *data, size_t len) {
     bgjob_t *x = ud;
-    pthread_mutex_lock(&x->owner->mu);
+    jobs_t *o = lock_owner(x);
     sb_appendn(&x->output, data, len);
     if (x->output.len > 2 * LIVE_OUTPUT_CAP) {
         size_t keep = LIVE_OUTPUT_CAP;
         memmove(x->output.s, x->output.s + x->output.len - keep, keep);
         sb_truncate(&x->output, keep);
     }
-    pthread_mutex_unlock(&x->owner->mu);
+    pthread_mutex_unlock(&o->mu);
     bashx_t *b = x->bash;
     pthread_mutex_lock(&b->fwd_mu);
     if (b->fwd) b->fwd(b->fwd_ud, stream, data, len);
@@ -717,9 +726,8 @@ static bgjob_t *bash_job_new(jobs_t *j, const char *cmd, const char *cwd, int64_
 /* openAsyncNotify's channel: one batch of a job's matches queued for the session that started it */
 static void job_notify_emit(void *ud, json_t *lines, int64_t omitted, bool stopped) {
     bgjob_t *x = ud;
-    jobs_t *j = x->owner;
     json_t *e = json_obj();
-    pthread_mutex_lock(&j->mu);
+    jobs_t *j = lock_owner(x);
     json_set_str(e, "id", x->id ? x->id : "");
     json_set_str(e, "type", "bash");
     json_set_str(e, "command", x->bash->cmd);
@@ -1348,4 +1356,47 @@ void jobs_service_stopping(jobs_t *j, const char *name) {
 strvec_t *jobs_services_locked(jobs_t *j, pthread_mutex_t **mu) {
     *mu = &j->mu;
     return &j->services;
+}
+
+/* ---------- subagent job handoff (task.pendingJobs) ---------- */
+
+json_t *jobs_handoff_bash(jobs_t *from, jobs_t *to) {
+    json_t *moved = json_arr();
+    if (!from || !to || from == to) return moved;
+    jobs_t *first = from < to ? from : to, *second = from < to ? to : from;
+    pthread_mutex_lock(&first->mu);
+    pthread_mutex_lock(&second->mu);
+    bool any = false;
+    for (size_t i = 0; i < from->v.n;) {
+        bgjob_t *x = from->v.v[i];
+        /* a background bash command in a process of its own: one running inside the session's persistent shell ends
+         * with that shell, so it stays and holds the run */
+        bool own_process = x->bash && (!x->bash->shell || x->bash->temp_shell);
+        if (!own_process || x->done || x->attached || x->killed || x->hidden || !x->id) {
+            i++;
+            continue;
+        }
+        memmove(from->v.v + i, from->v.v + i + 1, (from->v.n - i - 1) * sizeof(*from->v.v));
+        from->v.n--;
+        if (id_taken(to, x->id)) { /* ids are per manager: a clash takes the next free suffix */
+            char *id = assign_id(to, x->id, x);
+            free(x->id);
+            x->id = id;
+        } else if (!strvec_contains(&to->used, x->id)) {
+            strvec_push(&to->used, x->id);
+        }
+        x->quiet = false;
+        __atomic_store_n(&x->owner, to, __ATOMIC_RELEASE);
+        vec_push(&to->v, x);
+        any = true;
+        json_t *h = json_obj();
+        json_set_str(h, "id", x->id);
+        json_set_str(h, "label", x->label ? x->label : "");
+        if (x->timeout_sec > 0) json_set_int(h, "deadlineAt", x->started + x->timeout_sec * 1000);
+        json_push(moved, h);
+    }
+    if (any) pthread_cond_broadcast(&from->cv);
+    pthread_mutex_unlock(&second->mu);
+    pthread_mutex_unlock(&first->mu);
+    return moved;
 }

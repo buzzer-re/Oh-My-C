@@ -169,10 +169,15 @@ void app_notice(app_t *a, const char *level, const char *fmt, ...) {
 /* ---------- structured session events (AgentSessionEvent) ---------- */
 
 bool app_emit(app_t *a, json_t *ev) {
+    if (a && a->event_observer) a->event_observer(a->event_observer_ud, ev);
     bool taken = a && a->session_event;
     if (taken) a->session_event(a->session_event_ud, ev);
     json_free(ev);
     return taken;
+}
+
+const char *app_cache_retention_setting(const app_t *a) {
+    return a && a->cache_retention_setting ? a->cache_retention_setting : settings_str("providers.cacheRetention", "auto");
 }
 
 const char *app_wire_thinking(app_t *a) {
@@ -364,14 +369,16 @@ static json_t *provider_refusal_data(const json_t *m) {
 }
 static void record_reply_prompt(app_t *a, const json_t *reply);
 
-/* messages.ts logProviderTurnError: a turn ending in a provider error leaves one warn-level line with the fields that make
- * recurring provider failures diagnosable from the log alone (omp #6177), including the provider request id Anthropic
- * support asks for (omp 832ef9d8e5) */
-static void log_provider_turn_error(const json_t *msg) {
-    if (!str_eq(json_get_str(msg, "stopReason"), "error")) return;
+/* messages.ts logTurnError: a turn ending in an error leaves one warn-level line, labeled provider or agent-loop, with
+ * the fields that make recurring provider failures diagnosable from the log alone (omp #6177), including the provider
+ * request id Anthropic support asks for (omp 832ef9d8e5); internal errors were logged with their cause already */
+static void log_turn_error(const json_t *msg) {
+    if (!str_eq(json_get_str(msg, "stopReason"), "error") || json_get_bool(msg, "errorInternal", false)) return;
     sb_t b = SB_INIT;
     const char *provider = json_get_str(msg, "provider"), *model = json_get_str(msg, "model");
-    sb_appendf(&b, "agent turn ended with provider error: provider=%s model=%s", provider ? provider : "", model ? model : "");
+    sb_appendf(&b, "%s: provider=%s model=%s",
+               json_get_bool(msg, "errorFromAgentLoop", false) ? "agent loop stopped the turn with an error" : "agent turn ended with provider error",
+               provider ? provider : "", model ? model : "");
     if (json_get(msg, "errorStatus")) sb_appendf(&b, " errorStatus=%lld", (long long)json_get_int(msg, "errorStatus", 0));
     if (json_get(msg, "errorId")) sb_appendf(&b, " errorId=%lld", (long long)json_get_int(msg, "errorId", 0));
     if (json_get_str(msg, "requestId")) sb_appendf(&b, " requestId=%s", json_get_str(msg, "requestId"));
@@ -419,7 +426,7 @@ static void on_agent_event(void *ud, const agent_event_t *ev) {
         apply_chillax(a, tx);
     }
     if (ev->type == AGENT_EV_MESSAGE_END && str_eq(json_get_str(ev->message, "role"), "assistant")) {
-        log_provider_turn_error(ev->message);
+        log_turn_error(ev->message);
         cachewarm_on_response(a->warmer, ev->message);
         /* completedAt: local completion time stamped by the session at message_end (persisted with the message) */
         if (ev->message) json_set_int((json_t *)ev->message, "completedAt", now_ms());
@@ -623,7 +630,7 @@ void app_set_sampling_override(app_t *a, const char *key, double value) {
 /* per-request options shared by the main loop and side requests (prepareSimpleStreamOptions) */
 static void fill_request_opts(app_t *a, ai_stream_opts_t *o) {
     /* omp resolveCacheRetention: explicit setting, else PI_CACHE_RETENTION (long|short|none), else "short" */
-    const char *cr = settings_str("providers.cacheRetention", "auto");
+    const char *cr = app_cache_retention_setting(a);
     if (!cr || !*cr || str_eq(cr, "auto")) {
         const char *env = env_get("PI_CACHE_RETENTION");
         cr = env && (str_eq(env, "long") || str_eq(env, "short") || str_eq(env, "none")) ? env : "short";
@@ -1937,10 +1944,13 @@ static int hook_should_retry(void *ud, agent_t *ag, const json_t *assistant, int
     strvec_push(&a->retry_notes, usage_limit ? "rate-limited; waited; retried" : "error; retried");
     /* ordinary backoff keeps its monotonic duration; a quota reset elapses while the machine sleeps too */
     int64_t until = time_add_ms(mono_ms(), ceil(delay));
+    a->retry_waiting = 1; /* Esc cancels a retry still waiting to send without the stop-turn confirmation */
     while (usage_limit ? now_ms() < usage_reset_deadline : mono_ms() < until) {
-        if (ag->cancel) return false;
+        if (ag->cancel) break;
         sleep_ms(50);
     }
+    a->retry_waiting = 0;
+    if (ag->cancel) return false; /* run_guarded ends the saga (#endCancelledRetry) */
     return again;
 }
 
@@ -2222,6 +2232,17 @@ static tool_effect_t hook_tool_effect(void *ud, agent_t *ag, agent_tool_t *tool,
     return e;
 }
 
+/* getServerInstructions of the session's (possibly server-scoped) MCP view */
+static json_t *scoped_mcp_instructions(app_t *a) {
+    json_t *all = a->mcp ? mcp_instructions_map(a->mcp) : json_obj();
+    if (!a->agent || !a->agent->mcp_servers) return all;
+    json_t *out = json_obj(), *v;
+    const char *k;
+    json_obj_foreach(all, i, k, v) if (mcp_server_granted(a->agent->mcp_servers, k)) json_set(out, k, json_clone(v));
+    json_free(all);
+    return out;
+}
+
 static void install_agent(app_t *a) {
     agent_t *ag = agent_new();
     a->agent = ag;
@@ -2260,6 +2281,10 @@ static void install_agent(app_t *a) {
     bool restricted = a->opts.no_tools;
     ag->restrict_tools = restricted;
     if (!restricted || a->opts.tools) tools_register_builtin(ag, a->env, a->opts.tools);
+    /* agent `mcp:` / task.agentMcp (server-scope.ts): only the granted servers' tools, instructions and resources */
+    if (a->opts.mcp_servers) ag->mcp_servers = json_clone(a->opts.mcp_servers);
+    a->opts.mcp_servers = NULL; /* borrowed from the spawn: the agent owns its copy */
+    a->env->mcp_servers = ag->mcp_servers;
     if (a->mcp && a->opts.subagent) { /* subagents share the parent's connections, each with its own view */
         free(ag->mcp_scope);
         ag->mcp_scope = xstrdup(ag->session_id);
@@ -2358,7 +2383,7 @@ void app_rebuild_system_prompt(app_t *a) {
      * then the connected servers' instructions */
     strvec_t routed = {0};
     char *routes;
-    json_t *live_mi = a->mcp ? mcp_instructions_map(a->mcp) : json_obj();
+    json_t *live_mi = scoped_mcp_instructions(a);
     if (a->mcp_hold && a->mcp_committed) {
         /* the committed base keeps the MCP state it rendered */
         routes = a->mcp_routes_committed ? xstrdup(a->mcp_routes_committed) : NULL;
@@ -2404,7 +2429,8 @@ void app_rebuild_system_prompt(app_t *a) {
                            .irc_enabled = !a->opts.tools && !a->opts.no_tools && agent_find_tool(a->agent, "task") != NULL &&
                                           agents_irc_enabled(a->env->subagent_depth),
                            .generated_append = sb_cstr(&gen),
-                           .tui_transcript = a->opts.has_ui && !a->opts.subagent};
+                           .tui_transcript = a->opts.has_ui && !a->opts.subagent,
+                           .no_mcp_servers = a->agent->mcp_servers && !json_len(a->agent->mcp_servers)};
     json_t *blocks = build_system_prompt(&so);
     strvec_free(&roots);
     sb_free(&gen);
@@ -2456,7 +2482,7 @@ json_t *app_take_mcp_instructions_notice(app_t *a) {
         json_arr_foreach(json_get(d, "removed"), k, e) if (json_is_str(e)) json_del(known, json_sv(e));
     }
     pthread_mutex_unlock(&a->agent->mu);
-    json_t *live = a->mcp ? mcp_instructions_map(a->mcp) : json_obj();
+    json_t *live = scoped_mcp_instructions(a);
     json_t *announced = json_arr(), *removed = json_arr();
     const char *k;
     json_t *v;
@@ -2929,7 +2955,7 @@ void app_free(app_t *a) {
         a->warmer = NULL;
     }
     agents_unregister(a);
-    cmp_free(a); /* join a background speculative compaction */
+    cmp_cancel_speculation(a); /* join a background speculative compaction */
     autolearn_free(a->autolearn); /* abort a private capture before the session it reads goes away */
     a->autolearn = NULL;
     prewalk_close(a);
@@ -2965,6 +2991,7 @@ void app_free(app_t *a) {
     free(a->sys_custom);
     free(a->sys_append);
     free(a->cost_refusal);
+    free(a->cache_retention_setting);
     free(a->demoted_omitted_for);
     free(a->demoted_restored_for);
     strvec_free(&a->demoted_refused_models);
@@ -3654,6 +3681,7 @@ json_t *app_ephemeral_turn(app_t *a, const app_ephemeral_t *e, char **reply, cha
 
 int app_branch_to(app_t *a, const char *entry_id) {
     if (!a->session || agent_is_running(a->agent)) return -1;
+    cmp_cancel_speculation(a); /* a background summary of the abandoned branch is stale */
     if (entry_id) session_branch(a->session, entry_id);
     else session_reset_leaf(a->session);
     load_session_into_agent(a);
@@ -3769,6 +3797,7 @@ int app_navigate_tree(app_t *a, const char *target_id, bool summarize, const cha
         *err = xstrdup("Cannot switch branches while the agent is running.");
         return -1;
     }
+    cmp_cancel_speculation(a);
     json_t *target = session_get(a->session, target_id);
     if (!target) {
         *err = xasprintf("Entry %s not found", target_id);
@@ -3853,6 +3882,7 @@ int app_navigate_tree(app_t *a, const char *target_id, bool summarize, const cha
 
 int app_clear_context(app_t *a) {
     if (agent_is_running(a->agent)) return -1;
+    cmp_cancel_speculation(a);
     if (a->session) session_append_reset_boundary(a->session);
     agent_replace_messages(a->agent, json_arr());
     a->last_context_tokens = 0;
@@ -4190,6 +4220,9 @@ static int run_guarded_inner(app_t *a, json_t *msgs);
 static int run_guarded(app_t *a, json_t *msgs) {
     a->stall_continues = 0; /* TurnRecovery.resetForNewPrompt */
     int rc = run_guarded_inner(a, msgs);
+    /* #endCancelledRetry / finishAbortedRetry: a cancel during the wait or with the retried request in flight ends the
+     * open saga, so the retry indicator clears and no later success reports a stale attempt count (omp fbce40a8bf) */
+    if (a->agent->cancel && a->retry_saga > 0) close_retry_saga_failed(a, "Retry cancelled");
     cachewarm_settled(a->warmer);
     app_flush_warm_usage(a);
     return rc;
@@ -4607,6 +4640,19 @@ int app_prompt_hidden(app_t *a, const char *text, const char *custom_type) {
     return rc;
 }
 
+int app_prompt_notice(app_t *a, const char *text) {
+    if (!credential_preflight(a)) return APP_PROMPT_REFUSED;
+    json_t *msgs = json_arr();
+    json_t *m = msg_user_text(text);
+    json_set_bool(m, "synthetic", true);
+    json_set_str(m, "attribution", "agent");
+    json_push(msgs, m);
+    guards_reset_cycle(a);
+    int rc = run_guarded(a, msgs);
+    if (rc == 0) maybe_auto_compact(a);
+    return rc;
+}
+
 /* isCutOffAssistant: an assistant turn cut off before any text or tool call; no provider replays it */
 static bool is_cut_off_assistant(const json_t *m) {
     if (!str_eq(json_get_str(m, "role"), "assistant")) return false;
@@ -4833,6 +4879,7 @@ int app_new_session(app_t *a) { return app_new_session_in(a, NULL, NULL); }
 
 int app_new_session_in(app_t *a, const char *session_dir, const char *new_id) {
     app_plan_clear_transient(a); /* the reconciler on a session switch: a fresh session has no plan mode */
+    cmp_cancel_speculation(a);
     session_t *ns = a->opts.no_session ? session_in_memory(a->cwd)
                                        : session_create(a->cwd, session_dir ? session_dir : a->opts.session_dir);
     if (new_id) session_set_id(ns, new_id);
@@ -4872,6 +4919,7 @@ int app_new_session_in(app_t *a, const char *session_dir, const char *new_id) {
 int app_switch_session(app_t *a, const char *path, char **err) {
     session_t *s = session_open(path, err);
     if (!s) return -1; /* a failed switch keeps the current session and its lease */
+    cmp_cancel_speculation(a);
     session_hand_over_lease(a->session, s); /* a reload of this session keeps its lease without a gap */
     session_free(a->session);
     a->session = s;
@@ -4892,6 +4940,7 @@ int app_fork_from(app_t *a, const char *entry_id, const char *trigger, char **er
     /* a whole-session fork keeps this recovery state running under the fresh id (reanchorServedAttribution) */
     bool whole = !entry_id || str_eq(entry_id, a->session->leaf_id);
     bool omitted = a->demoted_omitted_for && str_eq(a->demoted_omitted_for, session_id(a->session));
+    cmp_cancel_speculation(a);
     session_t *ns = session_fork(a->session, entry_id, a->opts.session_dir, trigger);
     if (!ns) {
         *err = xstrdup("fork failed");
@@ -4963,6 +5012,7 @@ int app_branch_from_btw(app_t *a, const char *question, const json_t *images, co
         *err = xstrdup("Cannot branch /btw while the agent is running");
         return -1;
     }
+    cmp_cancel_speculation(a);
     agent_clear_queues(a->agent);
     session_t *ns = session_fork(a->session, leaf_id, a->opts.session_dir, "btw");
     if (!ns) {
@@ -5134,7 +5184,31 @@ app_t *app_subagent_new_at(app_t *parent, const char *agent_name, const char *mo
     strvec_free(&pats);
     o.model = chosen ? chosen : label;
     o.append_system_prompt = append_prompt ? append_prompt : json_get_str(def, "body");
-    o.mcp = parent->mcp;
+    /* task.agentMcp replaces the frontmatter `mcp:` declaration (agents without an entry keep theirs); a child never
+     * sees a server its spawner could not (intersectMCPServers). No server left: no MCP at all (enableMCP). */
+    const char *an = agent_name ? agent_name : "task";
+    json_t *mcp_overrides = settings_get("task.agentMcp");
+    json_t *declared = json_is_obj(mcp_overrides) && json_get(mcp_overrides, an) ? agent_mcp_parse(json_get(mcp_overrides, an))
+                       : json_get(def, "mcp")                                    ? json_clone(json_get(def, "mcp"))
+                                                                                  : NULL;
+    if (json_len(declared) && parent->mcp) { /* only the declared names are looked up */
+        json_t *x;
+        json_arr_foreach(declared, i, x) if (!mcp_has_server(parent->mcp, json_sv(x)))
+            LOGW("Agent mcp declaration names unknown MCP servers: agent=%s server=%s", an, json_sv(x));
+    }
+    const json_t *inherited = parent->agent->mcp_servers;
+    json_t *mcp_scope = declared;
+    if (inherited) {
+        mcp_scope = json_arr();
+        const json_t *from = declared ? declared : inherited, *x;
+        json_arr_foreach(from, i, x) {
+            if (mcp_server_granted(inherited, json_sv(x))) json_push_str(mcp_scope, json_sv(x));
+        }
+        json_free(declared);
+    }
+    o.no_mcp = mcp_scope && !json_len(mcp_scope); /* never connects servers of its own either */
+    o.mcp = o.no_mcp ? NULL : parent->mcp;
+    o.mcp_servers = mcp_scope;
     o.mcp_seed_scope = parent->agent->mcp_scope;
     o.lsp = parent->lsp;
     strvec_t tools = {0};
@@ -5167,6 +5241,7 @@ app_t *app_subagent_new_at(app_t *parent, const char *agent_name, const char *mo
     free(chosen);
     strvec_free(&tools);
     json_free(defs);
+    json_free(mcp_scope);
     if (!child) {
         json_free(allow);
         return NULL;
@@ -5233,6 +5308,7 @@ char *app_run_subagent(tool_env_t *env, const char *agent_name, const char *assi
 
 int app_fresh_session(app_t *a) {
     if (agent_is_running(a->agent)) return -1;
+    cmp_cancel_speculation(a);
     pthread_mutex_lock(&a->mu);
     int n = (int)a->provider_states.n;
     strvec_free(&a->provider_states);

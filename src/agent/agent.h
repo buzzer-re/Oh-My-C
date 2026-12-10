@@ -248,10 +248,12 @@ struct agent {
      * `batch_source` is the first interrupt's origin ("user", "agent", "system", "unknown" or "irc"; NULL: none yet) */
     const char *batch_source;
     bool batch_steered, batch_soft;
+    bool batch_detach; /* omp detachSignal: a detaching interrupt asked the running tools to keep going */
     volatile sig_atomic_t cancel;
     volatile sig_atomic_t in_batch;          /* a tool batch is running (execute_tools) */
     volatile sig_atomic_t silent_abort_next; /* abort the next model request as an internal transition */
     char *mcp_scope;                         /* this session's view of a shared MCP manager (NULL: the owner) */
+    json_t *mcp_servers; /* MCP servers this session sees (agent `mcp:` / task.agentMcp; owned array); NULL: every server */
     volatile sig_atomic_t mcp_tools_dirty;   /* an MCP call granted this session tools: re-register at the next boundary */
     volatile sig_atomic_t deliver_queued;    /* an empty Enter forced the queue into the continuation (see below) */
     volatile sig_atomic_t abort_user;        /* the abort carries USER_INTERRUPT_LABEL (agent_abort_user) */
@@ -315,6 +317,9 @@ void agent_steer(agent_t *a, json_t *msg);      /* owned */
  * interruptMode is not "wait": backgroundable work may step aside); agent_tool_interrupted is an interruptible tool's
  * wake (queued steering or a peer interrupt, in either interruptMode). */
 bool agent_tool_steering_signal(agent_t *a);
+/* omp ctx.toolCall.detachSignal: raised by a detaching interrupt just before its hard abort; a tool that can background
+ * its work reads it to decide, not which of the two signals it saw first */
+bool agent_tool_detach_signal(agent_t *a);
 bool agent_tool_interrupted(agent_t *a);
 const char *agent_tool_interrupt_source(agent_t *a); /* the latched interrupt's origin, NULL: none (static string) */
 /* agent-loop.ts createSkippedToolResult into `r` (replaced): source words the reason; `started`: it was running */

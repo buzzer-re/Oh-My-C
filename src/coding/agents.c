@@ -71,6 +71,7 @@ typedef struct aref {
     bool read_only;        /* its definition is read-only (hub "Read-only · 0 LoC") */
     json_t *model_override; /* progress.modelOverride: the spawn's model patterns (agent definition or request) */
     int pins;              /* a UI view holds `app` (session focus): never freed underneath it */
+    json_t *handed_off;    /* bash jobs the current run passed to its spawner (task.pendingJobs: handoff), or NULL */
 } aref_t;
 
 /* ---------- task cards ---------- */
@@ -428,6 +429,7 @@ __attribute__((unused)) static void ref_free(aref_t *r) {
     free(r->session_file);
     free(r->output_path);
     json_free(r->model_override);
+    json_free(r->handed_off);
     free(r->id);
     free(r->agent);
     free(r->parent_id);
@@ -713,14 +715,63 @@ static json_t *progress_new_locked(const aref_t *r, const char *task, const char
 /* task/executor.ts quiescence barrier: a subagent's run completes only after the background jobs it owns settle.
  * Each settled batch is folded into the run as an async-result follow-up turn (the session's own delivery), so the
  * run's answer is the last turn after every result; a turn that ends stopped (abort) or the caller's cancel ends
- * the wait (teardown reaps the jobs). */
-static void settle_owned_jobs(app_t *child, volatile sig_atomic_t *cancel) {
+ * the wait (teardown reaps the jobs).
+ * task.pendingJobs (omp b21bae3d38): `block` answers every turn end (bar a failed one) with a reminder while a job
+ * runs; `handoff` (default) passes the run's background bash jobs in a process of their own to its spawner, named in
+ * the result, so the run returns now; jobs that cannot outlive the session (one in its persistent shell, a child
+ * agent) still hold it, and a run without a spawner to take them waits as before. */
+static void settle_owned_jobs(aref_t *r, app_t *child, volatile sig_atomic_t *cancel) {
     jobs_t *jobs = child->env ? child->env->jobs : NULL;
     if (!jobs) return;
+    bool block = str_eq(settings_str("task.pendingJobs", "handoff"), "block");
     for (;;) {
         if (cancel && *cancel) return;
         const char *stop = json_get_str(last_assistant(child->agent->messages), "stopReason");
         if (str_eq(stop, "aborted")) return;
+        if (block && !str_eq(stop, "error") && jobs_running(jobs) > 0) {
+            json_t *snap = jobs_snapshot(jobs), *j;
+            sb_t list = SB_INIT;
+            size_t n = 0;
+            json_arr_foreach(snap, i, j) {
+                if (!str_eq(json_get_str(j, "status"), "running")) continue;
+                const char *label = json_get_str(j, "label");
+                sb_appendf(&list, "%s%s", n++ ? ", " : "", json_get_str(j, "id"));
+                if (label && *label) sb_appendf(&list, " (%s)", label);
+            }
+            json_free(snap);
+            json_t *c = json_obj();
+            json_set_int(c, "count", (int64_t)n);
+            json_set_bool(c, "multiple", n > 1);
+            json_set_str(c, "jobs", sb_cstr(&list));
+            json_set_bool(c, "structured", false);
+            json_set_bool(c, "yielded", false);
+            json_set_bool(c, "workPool", false);
+            sb_free(&list);
+            char *t = prompt_render("coding-agent/prompts/system/subagent-jobs-block.md", c);
+            json_free(c);
+            if (n && t) {
+                int rc = app_prompt_notice(child, t);
+                free(t);
+                if (rc == APP_PROMPT_REFUSED) return;
+                continue;
+            }
+            free(t);
+        }
+        if (!block) {
+            pthread_mutex_lock(&g_mu);
+            app_t *spawner = r->spawner;
+            pthread_mutex_unlock(&g_mu);
+            if (spawner && spawner->env && spawner->env->jobs) {
+                json_t *moved = jobs_handoff_bash(jobs, spawner->env->jobs), *x;
+                if (json_len(moved)) {
+                    pthread_mutex_lock(&g_mu);
+                    if (!r->handed_off) r->handed_off = json_arr();
+                    json_arr_foreach(moved, i, x) json_push(r->handed_off, json_clone(x));
+                    pthread_mutex_unlock(&g_mu);
+                }
+                json_free(moved);
+            }
+        }
         if (jobs_undelivered(jobs) > 0 || jobs_has_notices(jobs)) {
             char *t = app_job_results_text(child);
             if (t) {
@@ -809,6 +860,8 @@ static char *run_turn_steps(aref_t *r, app_t *child, const char *prompt, volatil
         if (has_observers()) lc = lifecycle_payload_locked(r, "started");
     }
     owed_clear(r);
+    json_free(r->handed_off); /* each run names the jobs it handed off */
+    r->handed_off = NULL;
     strvec_free(&r->sent_run);
     pthread_mutex_unlock(&g_mu);
     if (lc) emit_obs("lifecycle", lc);
@@ -827,9 +880,9 @@ static char *run_turn_steps(aref_t *r, app_t *child, const char *prompt, volatil
         session_append_custom(child->session, "task-steps", d);
     }
     bool refused = app_prompt(child, prompt, NULL) == APP_PROMPT_REFUSED;
-    settle_owned_jobs(child, cancel);
+    settle_owned_jobs(r, child, cancel);
     /* a focused view's empty Enter forced the queue into the continuation */
-    while (agent_take_forced_delivery(child->agent) && agent_run_queued(child->agent) == 0) settle_owned_jobs(child, cancel);
+    while (agent_take_forced_delivery(child->agent) && agent_run_queued(child->agent) == 0) settle_owned_jobs(r, child, cancel);
     for (size_t next = 1; !refused && next < json_len(steps); next++) {
         /* delivered: a clean final message; a failed, aborted or refused step ends the chain with its result */
         const json_t *prev = last_assistant(child->agent->messages);
@@ -847,8 +900,8 @@ static char *run_turn_steps(aref_t *r, app_t *child, const char *prompt, volatil
             session_append_custom(child->session, "task-steps", d);
         }
         refused = app_prompt(child, json_sv(json_at(steps, next)), NULL) == APP_PROMPT_REFUSED;
-        settle_owned_jobs(child, cancel);
-        while (agent_take_forced_delivery(child->agent) && agent_run_queued(child->agent) == 0) settle_owned_jobs(child, cancel);
+        settle_owned_jobs(r, child, cancel);
+        while (agent_take_forced_delivery(child->agent) && agent_run_queued(child->agent) == 0) settle_owned_jobs(r, child, cancel);
     }
     agent_unsubscribe(child->agent, on_child_event, r);
     __atomic_store_n(&w.done, 1, __ATOMIC_RELEASE);
@@ -950,7 +1003,7 @@ static char *fmt_duration(int64_t ms) {
 /* the model that served the run (`model`, `fallback` when a retry fallback took over from the configured one: omp
  * 2f908adfab) */
 static char *render_summary_ex(const char *id, const char *agent, const char *status, int64_t dur_ms, const char *output,
-                               const char *error, bool aborted, const char *model, bool fallback) {
+                               const char *error, bool aborted, const char *model, bool fallback, const json_t *handed) {
     json_t *c = json_obj();
     json_set_str(c, "id", id);
     json_set_str(c, "agentName", agent);
@@ -991,6 +1044,17 @@ static char *render_summary_ex(const char *id, const char *agent, const char *st
     if (error) json_set_str(c, "error", error);
     if (aborted) json_set_str(c, "abortReason", "Cancelled");
     json_set_bool(c, "resumable", aborted);
+    if (json_len(handed)) { /* result-summary.ts handedOffJobs: deadlines as ISO timestamps */
+        json_t *hj = json_arr(), *x;
+        json_arr_foreach(handed, i, x) {
+            json_t *o = json_obj();
+            json_set_str(o, "id", json_get_str(x, "id"));
+            json_set_str(o, "label", json_get_str(x, "label"));
+            if (json_get(x, "deadlineAt")) json_set(o, "deadline", json_str_own(iso8601_from_ms(json_get_int(x, "deadlineAt", 0))));
+            json_push(hj, o);
+        }
+        json_set(c, "handedOffJobs", hj);
+    }
     char *s = prompt_render("coding-agent/prompts/tools/task-summary.md", c);
     json_free(c);
     free(out);
@@ -1001,7 +1065,7 @@ static char *render_summary_ex(const char *id, const char *agent, const char *st
 
 static char *render_summary(const char *id, const char *agent, const char *status, int64_t dur_ms, const char *output,
                             const char *error, bool aborted) {
-    return render_summary_ex(id, agent, status, dur_ms, output, error, aborted, NULL, false);
+    return render_summary_ex(id, agent, status, dur_ms, output, error, aborted, NULL, false, NULL);
 }
 
 /* the serving model of a finished run: the child's current model, a fallback when it is not the one the run began on */
@@ -1064,6 +1128,8 @@ static char *peer_roster_prompt(aref_t *self, const char *agent_body, const char
     if (context && *context) json_set_str(c, "context", context);
     if (cwd && *cwd) json_set_str(c, "cwd", cwd);
     json_set_bool(c, "structured", false);
+    /* task.pendingJobs as the run applies it: a subagent always has a spawner to hand jobs to */
+    json_set_str(c, "pendingJobs", str_eq(settings_str("task.pendingJobs", "handoff"), "block") ? "block" : "handoff");
     if (!irc) {
         char *s = prompt_render("coding-agent/prompts/system/subagent-system-prompt.md", c);
         json_free(c);
@@ -1113,6 +1179,36 @@ static char *peer_roster_prompt(aref_t *self, const char *agent_body, const char
     return s;
 }
 
+/* validateAgentCacheRetentionOverrides and the exact-name entry of task.agentCacheRetentionOverrides (omp a6d59f7a2d):
+ * *out the agent's value (owned) or NULL; a malformed map or value fails the spawn with omp's message. A `null` entry
+ * clears one a lower config layer set. */
+static bool cache_retention_override(const char *agent, char **out, char **err) {
+    static const char *const VALUES[] = {"auto", "short", "long", "none"};
+    *out = NULL;
+    json_t *map = settings_get("task.agentCacheRetentionOverrides"), *v;
+    if (!map || json_is_null(map)) return true;
+    if (!json_is_obj(map)) {
+        *err = xasprintf("Invalid task.agentCacheRetentionOverrides: expected a map of agent name to cache retention, got %s.",
+                         json_is_arr(map) ? "an array" : json_is_str(map) ? "a string" : json_is_num(map) ? "a number" : "a boolean");
+        return false;
+    }
+    const char *k;
+    json_obj_foreach(map, i, k, v) {
+        if (json_is_null(v)) continue;
+        bool ok = false;
+        for (size_t j = 0; j < ARRAY_LEN(VALUES) && !ok; j++) ok = json_is_str(v) && str_eq(json_sv(v), VALUES[j]);
+        if (!ok) {
+            char *s = json_is_str(v) ? xstrdup(json_sv(v)) : json_dump(v, 0);
+            *err = xasprintf("Invalid cache retention for task.agentCacheRetentionOverrides.%s: %s. Expected one of: auto, short, long, none.", k, s);
+            free(s);
+            return false;
+        }
+    }
+    const char *mine = json_get_str(map, agent);
+    if (mine) *out = xstrdup(mine);
+    return true;
+}
+
 /* builds the child session (on the job thread); NULL + *err on failure */
 static app_t *make_child(spawn_t *sp, char **err) {
     json_t *defs = agent_defs_load(sp->env->cwd);
@@ -1149,7 +1245,12 @@ static app_t *make_child(spawn_t *sp, char **err) {
     /* the transcript persists next to the parent's artifacts (omp `<artifactsDir>/<id>.jsonl`) */
     const char *adir = sp->parent && sp->parent->env ? artifacts_dir(sp->parent->env->artifacts) : NULL;
     char *sfile = adir ? xasprintf("%s/%s.jsonl", adir, sp->ref->id) : NULL;
-    app_t *child = app_subagent_new_at(sp->parent, sp->agent, model, append, sfile, err);
+    char *retention = NULL;
+    app_t *child = cache_retention_override(sp->agent, &retention, err)
+                       ? app_subagent_new_at(sp->parent, sp->agent, model, append, sfile, err)
+                       : NULL;
+    if (child) child->cache_retention_setting = retention;
+    else free(retention);
     pthread_mutex_lock(&g_mu);
     free(sp->ref->session_file);
     sp->ref->session_file = child ? sfile : NULL;
@@ -1180,6 +1281,62 @@ typedef struct {
 } irc_flags_t;
 static void deliver(const char *from, const char *to, const char *body, irc_flags_t fl, const char **outcome, char **err);
 
+/* AgentLifecycleManager#enforceIdleCap (task.maxIdleAgents, omp 3308f53110): past the cap, the finished subagents idle
+ * longest are parked at once (session released, transcript kept; a message or the hub revives them). Running agents,
+ * a session a view holds, one with queued input, running jobs or live children of its own neither count nor park. */
+static void enforce_idle_cap(void) {
+    int64_t cap = settings_int("task.maxIdleAgents", 16);
+    if (cap <= 0) return;
+    VEC(aref_t *) idle = {0};
+    VEC(app_t *) kill = {0};
+    pthread_mutex_lock(&g_mu);
+    for (size_t i = 0; i < g_refs.n; i++) {
+        aref_t *r = g_refs.v[i];
+        if (r->is_main || !r->owned || !r->app || r->running || r->gone || r->killed || r->pins) continue;
+        if (agent_is_running(r->app->agent) || agent_steering_count(r->app->agent) > 0) continue;
+        if (r->app->env && r->app->env->jobs && jobs_running(r->app->env->jobs) > 0) continue;
+        bool parent = false;
+        for (size_t k = 0; k < g_refs.n && !parent; k++) parent = g_refs.v[k]->spawner == r->app && g_refs.v[k]->app;
+        if (!parent) vec_push(&idle, r);
+    }
+    for (size_t i = 1; i < idle.n; i++) /* longest idle first */
+        for (size_t j = i; j > 0 && idle.v[j - 1]->last_activity > idle.v[j]->last_activity; j--) {
+            aref_t *t = idle.v[j];
+            idle.v[j] = idle.v[j - 1];
+            idle.v[j - 1] = t;
+        }
+    for (size_t i = 0; i + (size_t)cap < idle.n; i++) {
+        aref_t *r = idle.v[i];
+        if (!r->transcript) r->transcript = json_clone(r->app->agent->messages);
+        vec_push(&kill, r->app);
+        r->app = NULL;
+    }
+    pthread_mutex_unlock(&g_mu);
+    for (size_t i = 0; i < kill.n; i++) app_free(kill.v[i]);
+    if (kill.n) notify_change();
+    vec_free(&idle);
+    vec_free(&kill);
+}
+
+/* a task run that never reached its first turn (aborted waiting for a permit, or its session failed to start) settles
+ * its pending progress row and stops counting as running (omp 72eaa5c790) */
+static void settle_unstarted(aref_t *r, bool aborted) {
+    json_t *pp = NULL;
+    pthread_mutex_lock(&g_mu);
+    r->running = false;
+    r->aborted = aborted;
+    r->last_activity = now_ms();
+    if (r->progress) {
+        json_set_str(r->progress, "status", aborted ? "aborted" : "failed");
+        progress_touch_locked(r);
+        if (has_observers()) pp = progress_payload_locked(r);
+    }
+    pthread_cond_broadcast(&g_cv);
+    pthread_mutex_unlock(&g_mu);
+    if (pp) emit_obs("progress", pp);
+    notify_change();
+}
+
 static char *task_body_run(bgjob_t *job, void *ud, bool *failed) {
     spawn_t *sp = ud;
     aref_t *r = sp->ref;
@@ -1188,9 +1345,7 @@ static char *task_body_run(bgjob_t *job, void *ud, bool *failed) {
     job_set_output(job, "queued");
     if (!permit_acquire(cancel)) {
         *failed = true;
-        pthread_mutex_lock(&g_mu);
-        r->aborted = true;
-        pthread_mutex_unlock(&g_mu);
+        settle_unstarted(r, true);
         return xasprintf("%s was aborted before it started.", r->id);
     }
     job_set_output(job, "starting");
@@ -1210,6 +1365,7 @@ static char *task_body_run(bgjob_t *job, void *ud, bool *failed) {
     if (!child) {
         permit_release();
         *failed = true;
+        settle_unstarted(r, false);
         char *s = render_summary(r->id, sp->agent, "failed", mono_ms() - t0, "", err ? err : "failed to start", false);
         free(err);
         return s;
@@ -1259,7 +1415,11 @@ static char *task_body_run(bgjob_t *job, void *ud, bool *failed) {
     *failed = aborted || error;
     bool fb = false;
     char *served = serving_model(r, child, &fb);
-    char *sum = render_summary_ex(r->id, sp->agent, status, mono_ms() - t0, text, error, aborted, served, fb);
+    pthread_mutex_lock(&g_mu);
+    json_t *handed = r->handed_off ? json_clone(r->handed_off) : NULL;
+    pthread_mutex_unlock(&g_mu);
+    char *sum = render_summary_ex(r->id, sp->agent, status, mono_ms() - t0, text, error, aborted, served, fb, handed);
+    json_free(handed);
     free(served);
     char *hint = follow_up_hint(r->id, aborted);
     char *res = xasprintf("%s\n\n%s", sum, hint);
@@ -1288,6 +1448,7 @@ static char *task_body(bgjob_t *job, void *ud, bool *failed) {
         free(t);
         task_card_release(card);
     }
+    enforce_idle_cap();
     return res;
 }
 
@@ -1454,8 +1615,12 @@ static char *wake_body(bgjob_t *job, void *ud, bool *failed) {
     if (w->to_spawner) {
         bool fb = false;
         char *served = serving_model(w->ref, w->child, &fb);
+        pthread_mutex_lock(&g_mu);
+        json_t *handed = w->ref->handed_off ? json_clone(w->ref->handed_off) : NULL;
+        pthread_mutex_unlock(&g_mu);
         char *sum = render_summary_ex(w->ref->id, w->ref->agent, aborted ? "aborted" : error ? "failed" : "completed",
-                                      mono_ms() - t0, text, error, aborted, served, fb);
+                                      mono_ms() - t0, text, error, aborted, served, fb, handed);
+        json_free(handed);
         free(served);
         char *hint = follow_up_hint(w->ref->id, aborted);
         res = xasprintf("%s\n\n%s", sum, hint);
@@ -1476,6 +1641,7 @@ static char *wake_body(bgjob_t *job, void *ud, bool *failed) {
     }
     free(text);
     free(error);
+    enforce_idle_cap();
     return res;
 }
 
@@ -1559,6 +1725,15 @@ static void deliver(const char *from, const char *to, const char *body, irc_flag
      * 353a54c32c) */
     bool quiet = fl.progress || (fl.broadcast && !from_ancestor_locked(from, to));
     aref_t *r = find_locked(to);
+    if (r && !r->app && !r->gone && !r->killed && r->spawner) {
+        /* a parked agent (released past task.maxIdleAgents) is revived when messaged */
+        pthread_mutex_unlock(&g_mu);
+        char *rerr = NULL;
+        agents_revive(to, &rerr);
+        free(rerr);
+        pthread_mutex_lock(&g_mu);
+        r = find_locked(to);
+    }
     if (!r || !r->app || r->gone || r->killed) {
         bool known = r != NULL;
         pthread_mutex_unlock(&g_mu);
@@ -2505,7 +2680,10 @@ bool agents_revive(const char *id, char **err) {
         free(agent), free(append), free(model), json_free(msgs);
         return false;
     }
-    app_t *child = app_subagent_new(spawner, agent, model, append, err);
+    char *retention = NULL; /* the entry covers its cold revive too */
+    app_t *child = cache_retention_override(agent, &retention, err) ? app_subagent_new(spawner, agent, model, append, err) : NULL;
+    if (child) child->cache_retention_setting = retention;
+    else free(retention);
     if (child && msgs) {
         json_t *m;
         json_arr_foreach(msgs, i, m) agent_append_message(child->agent, json_clone(m));
@@ -2552,6 +2730,7 @@ static char *chat_body(bgjob_t *job, void *ud, bool *failed) {
     publish_output(c->ref, text, false, !aborted && !error);
     free(text);
     free(error);
+    enforce_idle_cap();
     return xstrdup("");
 }
 

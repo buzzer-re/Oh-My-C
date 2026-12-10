@@ -3745,8 +3745,8 @@ static bool subagent_command(const char *name, const char *args, bool *tui) {
     slash_subcommand(args, &verb, &rest);
     bool none = !*verb, bare = !*rest, ok;
     bool on_off = none || ((str_eq(verb, "on") || str_eq(verb, "off")) && bare);
-    *tui = str_eq(name, "copy") || str_eq(name, "effort") || str_eq(name, "export") || str_eq(name, "jobs") ||
-           str_eq(name, "usage");
+    *tui = str_eq(name, "copy") || str_eq(name, "debug") || str_eq(name, "effort") || str_eq(name, "export") ||
+           str_eq(name, "jobs") || str_eq(name, "usage");
     if (str_eq(name, "jobs")) ok = none || (str_eq(verb, "full") && bare);
     else if (str_eq(name, "usage")) ok = none || (str_eq(verb, "show") && bare);
     else if (*tui) ok = true;

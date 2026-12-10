@@ -466,6 +466,37 @@ static void test_session_write_failure(void) {
     json_free(a);
 }
 
+/* omp 7cd5be0411 / b71cb7f414: a journal deleted while open is republished whole on the next append; a session whose
+ * directory was removed stays removed */
+static void test_session_file_deleted(void) {
+    char tmpl[] = "/tmp/omc-tree-XXXXXX";
+    char *dir = mkdtemp(tmpl);
+    CHECK(dir != NULL);
+    if (!dir) return;
+    char *sub = path_join(dir, "sessions");
+    session_t *s = session_create("/tmp", sub);
+    json_t *u = json_parse_str("{\"role\":\"user\",\"content\":\"one\",\"timestamp\":1}");
+    json_t *a = json_parse_str("{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"two\"}],\"timestamp\":2}");
+    session_append_message(s, u);
+    session_append_message(s, a); /* materializes the file */
+    CHECK(s->on_disk && unlink(s->file) == 0);
+    session_append_message(s, u); /* the entry that finds it missing republishes all three */
+    char *err = NULL;
+    session_t *r = session_open(s->file, &err);
+    CHECK(r && json_len(r->entries) == 3);
+    session_free(r);
+    free(err);
+    err = NULL;
+    CHECK(unlink(s->file) == 0 && rmdir(sub) == 0);
+    session_append_message(s, a); /* removed with its directory: nothing comes back */
+    CHECK(!fs_exists(s->file) && !fs_exists(sub));
+    session_free(s);
+    free(sub);
+    rmdir(dir);
+    json_free(u);
+    json_free(a);
+}
+
 /* SessionManager.fork's forkBaseline (omp 7ec130f963, test/session/session-manager-fork.test.ts): the spend the copy
  * holds, own calls apart from completed task results; nothing for a free session */
 static void test_fork_baseline(void) {
@@ -797,6 +828,7 @@ int main(void) {
     test_fork_baseline();
     test_tree_position();
     test_session_write_failure();
+    test_session_file_deleted();
     test_session_concurrent_reads();
     test_usage_entries();
     test_picker_first_pass();

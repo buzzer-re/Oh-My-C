@@ -347,6 +347,41 @@ static char *title_slot_line(const char *title, const char *source) {
     return line;
 }
 
+/* the by-name identity of the journal's directory; birth time (0 where unknown) tells a recreated directory that reuses
+ * the inode number from the one appends started in */
+static bool dir_identity(const char *file, uint64_t *dev, uint64_t *ino, int64_t *btime_ns) {
+    char *dir = path_dirname(file);
+    bool ok;
+    *btime_ns = 0;
+#if defined(__linux__) && defined(STATX_BTIME)
+    struct statx sx;
+    ok = statx(AT_FDCWD, dir, 0, STATX_INO | STATX_BTIME, &sx) == 0;
+    if (ok) {
+        *dev = ((uint64_t)sx.stx_dev_major << 32) | sx.stx_dev_minor;
+        *ino = sx.stx_ino;
+        if (sx.stx_mask & STATX_BTIME) *btime_ns = (int64_t)sx.stx_btime.tv_sec * 1000000000 + sx.stx_btime.tv_nsec;
+    }
+#else
+    struct stat st;
+    ok = stat(dir, &st) == 0;
+    if (ok) {
+        *dev = (uint64_t)st.st_dev;
+        *ino = (uint64_t)st.st_ino;
+#if defined(__APPLE__)
+        *btime_ns = (int64_t)st.st_birthtimespec.tv_sec * 1000000000 + st.st_birthtimespec.tv_nsec;
+#elif defined(_WIN32)
+        *btime_ns = (int64_t)st.st_ctime * 1000000000; /* creation time on Windows */
+#endif
+    }
+#endif
+    free(dir);
+    return ok;
+}
+
+static void note_dir_identity(session_t *s) {
+    s->dir_known = s->file && dir_identity(s->file, &s->dir_dev, &s->dir_ino, &s->dir_btime_ns);
+}
+
 static int write_full_locked(session_t *s);
 
 /* #noteDiskFailure: log every failure, report the first one of an episode; the next persist rewrites everything */
@@ -503,6 +538,7 @@ static int write_full_locked(session_t *s) {
     sb_free(&b);
     if (rc == 0) {
         s->on_disk = true;
+        if (!s->dir_known) note_dir_identity(s);
         s->rewrite_required = false;
         s->disk_failed = false; /* #clearDiskError: a later failure is reported again */
     } else {
@@ -519,6 +555,23 @@ int session_rewrite(session_t *s) {
 int session_ensure_on_disk(session_t *s) {
     if (!s->persist || s->on_disk) return 0;
     return write_full(s);
+}
+
+/* FileSessionStorageWriter#reopenIfReplaced for omc's open-per-append writer: true when the append may go ahead. A
+ * journal deleted from the directory appends started in is republished whole at once, so the entry that found it
+ * missing is durable even if the session ends next; a directory that is gone or was recreated was removed with the
+ * session (a delete takes its artifacts directory, subagent journals included), and stays removed. */
+static bool journal_present(session_t *s) {
+    if (!s->dir_known) note_dir_identity(s);
+    struct stat st;
+    if (stat(s->file, &st) == 0 || errno != ENOENT) return true;
+    uint64_t dev, ino;
+    int64_t btime;
+    if (dir_identity(s->file, &dev, &ino, &btime) && dev == s->dir_dev && ino == s->dir_ino && btime == s->dir_btime_ns) {
+        LOGW("Session file was deleted while open; rewriting it: %s", s->file);
+        write_full(s);
+    }
+    return false;
 }
 
 static void persist_entry(session_t *s, const json_t *e) {
@@ -539,6 +592,7 @@ static void persist_entry(session_t *s, const json_t *e) {
         write_full(s);
         return;
     }
+    if (!journal_present(s)) return;
     claim_lease(s);
     json_t *pe = session_blobs_externalize(e);
     char *line = json_dump(pe, 0);
@@ -1829,6 +1883,7 @@ static int move_locked(session_t *s, const char *new_cwd, char **err) {
         free(s->dir);
         s->dir = next_dir;
         next_dir = NULL;
+        s->dir_known = false; /* the journal lives in another directory now */
     }
     json_set_str(s->header, "cwd", cwd);
     /* re-filter the extra roots: the new cwd may have been one of them */

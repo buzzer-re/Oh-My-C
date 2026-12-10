@@ -44,9 +44,11 @@ static void test_registry(void) {
     for (size_t i = 0; i < a->nsubs; i++) configure |= str_eq(a->subs[i].name, "configure");
     CHECK(a->nsubs >= 3 && !configure);
     const slash_cmd_t *c = slash_lookup("compact");
-    CHECK(c->nsubs == 2 && str_eq(c->subs[0].name, "soft") && str_eq(c->subs[0].usage, "[focus]") &&
-          str_eq(c->subs[1].name, "handoff"));
-    CHECK(str_eq(c->acp_input_hint, "[soft|handoff] [focus]"));
+    /* registry order; omc offers the methods it runs (no snapcompact, spotlight or smolscan) */
+    CHECK(c->nsubs == 4 && str_eq(c->subs[0].name, "remote") && str_eq(c->subs[0].usage, "[focus]") &&
+          str_eq(c->subs[1].name, "handoff") && str_eq(c->subs[2].name, "shake") && !c->subs[2].usage &&
+          str_eq(c->subs[3].name, "soft"));
+    CHECK(str_eq(c->acp_input_hint, "[remote|handoff|shake|soft] [focus]"));
     CHECK(str_eq(slash_lookup("resume")->inline_hint, "[session id]"));
     slash_parsed_t p;
     CHECK(!slash_match("/new now", &p));     /* no allowArgs: goes to the model */
@@ -77,9 +79,14 @@ static void test_args(void) {
     free(focus);
     CHECK(slash_parse_compact_args("snapcompact", &mode, &focus, &err) && str_eq(mode, "snapcompact") && !focus);
     CHECK(!slash_parse_compact_args("snapcompact x", &mode, &focus, &err));
-    CHECK(str_eq(err, "/compact snapcompact does not take focus instructions (it archives history without an LLM summary)."));
+    CHECK(str_eq(err, "/compact snapcompact does not take focus instructions."));
     free(err);
     err = NULL;
+    CHECK(!slash_parse_compact_args("shake x", &mode, &focus, &err) && str_eq(err, "/compact shake does not take focus instructions."));
+    free(err);
+    err = NULL;
+    CHECK(slash_parse_compact_args("Spotlight what next", &mode, &focus, &err) && str_eq(mode, "spotlight") && str_eq(focus, "what next"));
+    free(focus);
     CHECK(str_eq(slash_parse_shake_mode("", &err), "elide"));
     CHECK(str_eq(slash_parse_shake_mode(" IMAGES ", &err), "images"));
     CHECK(!slash_parse_shake_mode("bogus", &err) && str_eq(err, "Unknown /shake mode \"bogus\". Use elide, images, or thinking."));

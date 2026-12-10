@@ -38,6 +38,7 @@ typedef struct {
     bool subagent;
     bool no_memory; /* agent frontmatter `memory: false`: no memory recall or instructions, memory tools or autolearn */
     const char *mcp_seed_scope; /* the spawner's view of the shared MCP manager (borrowed; NULL: the owner) */
+    const json_t *mcp_servers;  /* servers the subagent may see (borrowed array; NULL: every server) */
     int subagent_depth;
     int max_turns;
     struct mcp_manager *mcp; /* borrowed shared MCP connections (subagents); NULL => discover */
@@ -101,10 +102,14 @@ struct app {
     char *demoted_restored_for; /* the session whose branch was checked for a recorded refusal (omp 0feb36a40d) */
     strvec_t demoted_refused_models; /* provider/id of models that refused it in that session (omp b23952aaf3) */
     int retry_saga; /* attempt of the last auto_retry_start (0: no retry saga open) */
+    volatile sig_atomic_t retry_waiting; /* a retry is waiting out its delay (not in flight): Esc cancels it unasked */
     strvec_t fit_rejections; /* fallbacks the context-fit guard skipped for the current retry decision (provider/id) */
     char *prompt_refusal; /* why the last APP_PROMPT_REFUSED prompt was refused (owned) */
     char *expand_error;   /* app_expand_input: the TemplateError that failed the last expansion, NULL if none (owned) */
     char *cost_refusal;   /* a subagent's cost-cap refusal of a mid-run model request (owned; costgate.c) */
+    /* the subagent's task.agentCacheRetentionOverrides entry (auto|short|long|none; owned), standing in for
+     * providers.cacheRetention in its requests, cache warming and revive; NULL: the setting. Never inherited. */
+    char *cache_retention_setting;
     int stall_continues; /* committed-text stream-stall continuations this prompt (turn_recovery.h) */
     bool text_buffered;  /* streamed text is not committed to an output sink yet (subagents, print-mode text):
                           * omp setTextOutputCommitted(false), a failed turn's partial text is replay-safe */
@@ -198,6 +203,10 @@ struct app {
      * Called from any thread with a borrowed event. */
     void (*session_event)(void *ud, const json_t *ev);
     void *session_event_ud;
+    /* sees every app_emit event before session_event, without taking it (fallback notices still fire); ACP forwards
+     * auto_retry_* through it. Called from any thread with a borrowed event. */
+    void (*event_observer)(void *ud, const json_t *ev);
+    void *event_observer_ud;
     json_t *queue_snapshot; /* last queue_update {steering, followUp} sent (coalescing) */
     /* `auto` thinking (autothink.c): per-turn classification; `thinking` holds the provisional/resolved effort */
     bool auto_thinking;
@@ -253,6 +262,8 @@ int64_t app_retry_after_ms(const char *err);
 bool app_emit(app_t *a, json_t *ev);
 /* thinkingLevel as omp reports it: NULL (undefined) without a reasoning model, else the clamped effort name */
 const char *app_wire_thinking(app_t *a);
+/* providers.cacheRetention as this session reads it: a subagent's task.agentCacheRetentionOverrides entry first */
+const char *app_cache_retention_setting(const app_t *a);
 /* model_changed / thinking_level_changed after a model mutation (prev_thinking = app_wire_thinking before) */
 void app_model_state_changed(app_t *a, const struct ai_model *prev_model, const char *prev_thinking);
 /* select an exact catalog model like an explicit /model pick (session entry, thinking re-clamp, events) */
@@ -308,6 +319,8 @@ json_t *app_skill_message_ctx(app_t *a, const char *text, const char *context, j
 int app_prompt_skill(app_t *a, json_t *msg);
 /* run a hidden prompt (not shown in transcripts), e.g. goal continuations; custom_type tags the session entry */
 int app_prompt_hidden(app_t *a, const char *text, const char *custom_type);
+/* a synthetic agent-attributed user notice turn (dispatchPrompt(text, {attribution: "agent", synthetic: true})) */
+int app_prompt_notice(app_t *a, const char *text);
 int app_resume(app_t *a, char **err); /* the `.`/`c` continue shortcut; -1 + *err "Nothing to resume" */
 bool app_has_unanswered_prompt(app_t *a); /* the history ends in a prompt the model has not answered (omp unansweredPrompt) */
 int app_set_model(app_t *a, const char *pattern, char **err);

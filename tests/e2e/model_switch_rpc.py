@@ -126,9 +126,10 @@ models = [r.get("model") for r in reqs if r.get("messages")]
 # a file-free coordination write (agent://) before the first file edit does not hand off (omp 605b460c7a)
 if not models or models[0] != "mock-1" or len(models) < 4 or models[2] != "mock-1" or models[-1] != "mock-2":
     fail("prewalk handoff: request models %s" % models)
-body = json.dumps(reqs[0])
-if "STOP: In NEXT reply, before further exploration, write complete plan." not in body:
-    fail("plan nudge not sent with the first request")
+# the plan nudge follows the first completed turn, never the task's first request (omp 90fcad0469)
+NUDGE = "STOP: In NEXT reply, before further exploration, write complete plan."
+if NUDGE in json.dumps(reqs[0]) or NUDGE not in json.dumps(reqs[1]):
+    fail("plan nudge not sent with the second request")
 if "Before task complete, verify:" not in json.dumps(reqs[-1]):
     fail("checklist not steered after the handoff")
 print("ok prewalk handoff", models)

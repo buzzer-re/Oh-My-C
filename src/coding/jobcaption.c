@@ -165,8 +165,11 @@ static void start_request(job_caption_t *c, const char *command, const char *int
     pthread_attr_destroy(&attr);
 }
 
+/* only a UI renders captions: unset, async.widgets lets headless sessions (print, RPC, ACP) send no caption requests;
+ * an explicit value decides everywhere (omp b5b019546e) */
 void job_captions_request(app_t *a) {
-    if (!a || !a->env || !a->env->jobs || !settings_bool("async.widgets", true)) return;
+    if (!a || !a->env || !a->env->jobs) return;
+    if (settings_configured("async.widgets") ? !settings_bool("async.widgets", true) : !a->opts.has_ui) return;
     if (!costgate_admits()) return;
     pthread_mutex_lock(&g_provider_mu);
     free(g_provider);

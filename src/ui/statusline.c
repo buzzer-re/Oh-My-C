@@ -1468,11 +1468,11 @@ static char *window_label(const segctx_t *c) {
 
 /* auto-compaction trigger and speculation start, percent of the window (-1 = none) */
 /* resolveSpeculationMethod: the first available method of compaction.methodOrder; local methods (snapcompact
- * on a model that takes images, shake) are instant, so nothing is speculated */
+ * on a model that takes images, shake, smolscan) are instant, so nothing is speculated; spotlight is never available */
 static bool speculates(const ai_model_t *m) {
-    static const char *const def[] = {"remote", "snapcompact", "handoff", "shake", "soft"};
+    static const char *const def[] = {"remote", "snapcompact", "handoff", "spotlight", "shake", "smolscan", "soft"};
     json_t *order = settings_get("compaction.methodOrder");
-    size_t n = json_is_arr(order) ? json_len(order) : 5;
+    size_t n = json_is_arr(order) ? json_len(order) : ARRAY_LEN(def);
     for (size_t i = 0; i < n; i++) {
         const char *c = json_is_arr(order) ? json_sv(json_at(order, i)) : def[i];
         if (!c) continue;
@@ -1484,7 +1484,7 @@ static bool speculates(const ai_model_t *m) {
             if (native || !str_empty(settings_str("compaction.remoteEndpoint", ""))) return true;
         } else if (!strcmp(c, "snapcompact")) {
             if (m && m->input_image && !model_compat_bool(m, "stripImageInput", false)) return false;
-        } else if (!strcmp(c, "shake")) {
+        } else if (!strcmp(c, "shake") || !strcmp(c, "smolscan")) {
             return false;
         } else if (!strcmp(c, "handoff") || !strcmp(c, "soft")) {
             return true;

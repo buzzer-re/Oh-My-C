@@ -1554,8 +1554,10 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
              * starts once it returns. A zero wait backgrounds before anything can hold the run. */
             bool held = wait_ms > 0 && verdict && *verdict;
             if (held) deadline = mono_ms() + wait_ms;
-            /* raceJobSettlement: a steering signal already up (or raised mid-wait) backgrounds the command at once */
-            if (!held && !(ctx && ctx->cancel && *ctx->cancel) && steer_signal(ctx)) {
+            /* raceJobSettlement: a steering signal already up (or raised mid-wait) backgrounds the command at once. A
+             * detaching interrupt lands with its hard abort: the request decides, not which signal won (omp 342a3a6009) */
+            bool cancel = ctx && ctx->cancel && *ctx->cancel;
+            if (!held && (cancel ? ctx && agent_tool_detach_signal(ctx->agent) : steer_signal(ctx))) {
                 steered = true;
                 break;
             }

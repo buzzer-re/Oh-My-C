@@ -1957,6 +1957,12 @@ static int read_mcp(tool_env_t *env, tool_ctx_t *ctx, const char *path, tool_res
     char *uri = str_trim(rest);
     size_t ul = strlen(uri);
     if (ul && uri[ul - 1] == '/' && !strchr(uri, '/')[1]) uri[ul - 1] = 0; /* host-only form: drop bare "/" */
+    /* McpProtocolHandler.resolve: an agent limited to no MCP server reads none (agent `mcp: none`) */
+    if (env->mcp_servers && !json_len(env->mcp_servers)) {
+        free(uri);
+        tool_result_error(out, "This agent has no MCP servers (`mcp: none`).");
+        return 0;
+    }
     if (!*uri) { /* bare mcp:// lists the catalog */
         free(uri);
         mcp_manager_t *mm = mcp_default_manager();
@@ -1964,7 +1970,7 @@ static int read_mcp(tool_env_t *env, tool_ctx_t *ctx, const char *path, tool_res
             tool_result_error(out, "No MCP manager available. MCP servers may not be configured.");
             return 0;
         }
-        char *list = mcp_resource_catalog(mm);
+        char *list = mcp_resource_catalog(mm, env->mcp_servers);
         char *t = xasprintf("MCP resources (read one with mcp://<uri>; fill a template's {placeholders} first):\n%s", list);
         tool_result_text(out, t);
         free(t);
@@ -1975,7 +1981,7 @@ static int read_mcp(tool_env_t *env, tool_ctx_t *ctx, const char *path, tool_res
     unsigned char *bytes = NULL;
     size_t nbytes = 0;
     /* an MCP resource read may ask the user, as a tool call may */
-    if (mcp_read_resource_ex(mcp_default_manager(), uri, &text, &server, &bytes, &nbytes, &mime, ctx, &err) != 0) {
+    if (mcp_read_resource_ex(mcp_default_manager(), uri, &text, &server, &bytes, &nbytes, &mime, ctx, env->mcp_servers, &err) != 0) {
         tool_result_error(out, "%s", err ? err : "MCP resource read failed");
     } else if (bytes) {
         /* bytes take the file pipeline under the URL's identity: images and documents by their content and type,

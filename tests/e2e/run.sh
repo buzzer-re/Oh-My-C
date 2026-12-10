@@ -720,6 +720,9 @@ printf '{"mcpServers":{"mockmcp":{"command":"python3","args":["-I","%s"],"timeou
 check "mcp call timeout" 'failure: timeout\nretryable: no\nmessage: Request timeout after 1000ms\nnext: Raise this server'"'"'s `timeout` (ms) in its MCP config or set OMP_MCP_TIMEOUT_MS; the request outcome is unknown.' \
     "$B" --model mock/mock-1 --mode json -p 'call:mcp__mockmcp_echo_text:{"text":"__slow__"}'
 printf '{"mcpServers":{"mockmcp":{"command":"python3","args":["-I","%s"]}}}' "$ROOT/tests/e2e/mock_mcp.py" > "$T/agent/mcp.json"
+# agent `mcp:` frontmatter and task.agentMcp scope a subagent's MCP servers (omp 1541f0deef, f2a53d5794)
+check "agent mcp scope" $'override-none: main True | sub False False\noverride-list: main True | sub True True\noverride-other: main True | sub False True\nfrontmatter-none: main True | sub False False\nfrontmatter-override: main True | sub True True' \
+    python3 -I "$ROOT/tests/e2e/agent_mcp.py" "$B" "$T/amcp" "$T/agent/models.yml" "$ROOT/tests/e2e/mock_mcp.py" "$T/req.jsonl"
 # MCP results as omp's buildResult renders them: structured content as a fenced JSON block unless a text block
 # carries it (an SDK {result: [...]} wrapper matching item by item: omp 3e2ba2dd2c), "Error: " lead, [Resource: uri]
 check "mcp wrapped list" 'Tool said: a'  "$B" --model mock/mock-1 -p 'call:mcp__mockmcp_echo_text:{"text":"struct:list"}'
@@ -958,6 +961,18 @@ check "plan yolo model" 'Model "nope/none" not found' "$B" --model mock/mock-1 -
 check "rpc btw"        "btw ok"                   python3 -I "$ROOT/tests/e2e/rpc_btw.py" "$B"
 # WP-22: RPC subagent frames / commands, persisted subagent transcripts
 check "rpc subagents"  $'level {\'level\': \'events\'}\nstarted task True 0 True\nlisted 1 True running task\nsteer True\nprogress True True slow:2:first answer\nevent True True\ncompleted True\nafter 0\ntranscript 0 True False user True True True\ntail True 0\nreset True 0\ncancel {\'cancelled\': True}\naborted True\ncancel again {\'cancelled\': False}\nlevel off {\'level\': \'off\'}' python3 -I "$ROOT/tests/e2e/rpc_subagents.py" "$B"
+# task.maxIdleAgents parks the longest-idle finished subagents past the cap; a message revives them (omp 3308f53110)
+check "rpc idle cap"   "idle cap ok"  python3 -I "$ROOT/tests/e2e/rpc_idle_cap.py" "$B" "$T/agent-ic"
+# task.agentCacheRetentionOverrides is validated at spawn with omp's message (omp a6d59f7a2d)
+mkdir -p "$T/agent-cr" && cp "$T/agent/models.yml" "$T/agent-cr/" && printf 'task:\n  agentCacheRetentionOverrides:\n    task: forever\n' > "$T/agent-cr/config.yml"
+OMC_CODING_AGENT_DIR="$T/agent-cr" timeout 60 "$B" --model mock/mock-1 --no-session -p 'call:task:{"context":"ctx","tasks":[{"task":"say:child"}]}' </dev/null >/dev/null 2>&1
+check "cache retention override" "Invalid cache retention for task.agentCacheRetentionOverrides.task: forever. Expected one of: auto, short, long, none."  tail -1 "$T/req.jsonl"
+# a task cancelled while it waits for a task.maxConcurrency permit settles and stops counting as running (omp 72eaa5c790)
+check "task unstarted settle" "stale running False"  python3 -I "$ROOT/tests/e2e/task_unstarted.py" "$B" "$T/agent-tu" "$T/agent/models.yml"
+# /shake elide drops an older turn's thinking whole and saves it to the artifact; the protected tail keeps its own (omp 276b053c4c)
+check "shake thinking" $'Shook 1 thinking block (~1500 tokens freed).\nold False True\ntail True\nartifact True'  python3 -I "$ROOT/tests/e2e/shake_thinking.py" "$B" "$T/shk"
+# task.pendingJobs: handoff passes a finished subagent's background bash job to its parent; block reminds (omp b21bae3d38)
+check "pending jobs"   $'handoff True True\nblock True'  python3 -I "$ROOT/tests/e2e/pending_jobs.py" "$B" "$T/agent-pj" "$T/agent/models.yml" "$T/req.jsonl"
 # WP-22b: parent waits on background subagents (awaitingAsyncWork, deferred session_settled), nested settle, advisories, <id>.md
 check "rpc async wait" $'advisories True True\nfirst end False True\nprompt_result False\ndelivery True custom True agent background job delivery completed\nlast end True True\nwake prompt_results 0\nnested waited True\noutput md True True\nsubagent request True True True True'  python3 -I "$ROOT/tests/e2e/rpc_async_wait.py" "$B" "$T/req.jsonl"
 # RPC wire parity (omp modes/rpc): framing v1/v2, messageId + delta, session events, response shapes, async bash,
@@ -1159,6 +1174,8 @@ check "acp yolo"       "tool_call_update completed acp-yolo"  python3 -I "$ROOT/
 # the call's intent label rides _meta.intent beside a command title (omp 6dba3e097e)
 check "acp intent"     'tool_call execute $ echo acp-intent pending intent=Echoing a marker'  python3 -I "$ROOT/tests/e2e/acp_client.py" "$B" 'call:bash:{"command":"echo acp-intent","i":"Echoing a marker"}'
 check "acp forget"     "Remembered approvals forgotten; the next read or write asks again."  python3 -I "$ROOT/tests/e2e/acp_client.py" "$B" "/forget-approvals"
+# automatic retries reach ACP clients as _omp/retry/start / _omp/retry/end (omp 2530993d44)
+check "acp retry"      "acp retry ok"  python3 -I "$ROOT/tests/e2e/acp_retry.py" "$B" "$T/agent-ar"
 # ACP parity (WP-16): `omc acp`, session lifecycle (load replay / resume / fork / close), configOptions, steering,
 # stop reasons, usage_update, and the fs / terminal / elicitation client bridges and client mcpServers
 timeout 120 python3 -I "$ROOT/tests/e2e/acp_session.py" "$B" "$ROOT/tests/e2e/mock_mcp.py" > "$T/acp_session.out" 2>&1 </dev/null
@@ -1237,6 +1254,8 @@ check "preset scope" "preset scope ok"  env OMC_CODING_AGENT_DIR="$T/agent-ps" p
 check "thinking carry" "thinking carry ok"  python3 -I "$ROOT/tests/e2e/thinking_carry_rpc.py" "$B" "$T/agent-tc" "$PORT"
 # /handoff runs as a background compaction: applied at the next turn boundary, the turn goes on (omp 9ed87e0c21)
 check "handoff background" "handoff bg ok"  python3 -I "$ROOT/tests/e2e/handoff_bg_rpc.py" "$B" "$T/agent-hb" "$T/req.jsonl"
+# abort_retry ends a retry saga with "Retry cancelled" and the run; with no retry open it is a no-op (omp fbce40a8bf)
+check "retry cancel"   "retry cancel ok"  python3 -I "$ROOT/tests/e2e/retry_cancel_rpc.py" "$B" "$T/agent-rc"
 # RPC stdin records: one that is not UTF-8 is refused as a parse error and dropped (omp e07ee033a9)
 check "rpc non-utf8"   '"command":"parse","success":false,"error":"Failed to parse command: line is not valid UTF-8"'  bash -c "printf '\\xff\\xfe\\n' | timeout 20 '$B' --model mock/mock-1 --no-session --mode rpc 2>&1"
 # custom commands (WP-9): file commands, prompt templates, /skill:, MCP prompts over RPC, ACP and print mode

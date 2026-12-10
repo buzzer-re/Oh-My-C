@@ -675,6 +675,7 @@ agent_t *agent_new(void) {
 void agent_free(agent_t *a) {
     if (!a) return;
     free(a->mcp_scope);
+    json_free(a->mcp_servers);
     for (size_t i = 0; i < a->all_tools.n; i++) agent_tool_free(a->all_tools.v[i]);
     vec_free(&a->all_tools);
     vec_free(&a->tools);
@@ -832,7 +833,7 @@ void agent_abort_silently(agent_t *a) {
 void agent_detach_tools(agent_t *a) {
     if (!a || !a->in_batch || a->cancel) return;
     pthread_mutex_lock(&a->mu);
-    a->batch_soft = true;
+    a->batch_soft = a->batch_detach = true;
     if (!a->batch_source) a->batch_source = "user";
     pthread_mutex_unlock(&a->mu);
     /* the tools poll the signal; give them the head start JS listeners get from a synchronous dispatch */
@@ -1152,6 +1153,14 @@ bool agent_tool_steering_signal(agent_t *a) {
     return r;
 }
 
+bool agent_tool_detach_signal(agent_t *a) {
+    if (!a) return false;
+    pthread_mutex_lock(&a->mu);
+    bool r = a->batch_detach;
+    pthread_mutex_unlock(&a->mu);
+    return r;
+}
+
 const char *agent_tool_interrupt_source(agent_t *a) {
     if (!a) return NULL;
     pthread_mutex_lock(&a->mu);
@@ -1173,7 +1182,7 @@ bool agent_tool_interrupted(agent_t *a) {
 static void batch_interrupt_reset(agent_t *a) {
     pthread_mutex_lock(&a->mu);
     a->batch_source = NULL;
-    a->batch_steered = a->batch_soft = false;
+    a->batch_steered = a->batch_soft = a->batch_detach = false;
     pthread_mutex_unlock(&a->mu);
 }
 

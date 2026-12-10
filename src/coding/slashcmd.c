@@ -105,7 +105,7 @@ static const struct {
     {"fresh", NULL, true, h_fresh},
     {"clear", NULL, true, NULL},
     {"delete", NULL, true, NULL},
-    {"compact", "soft handoff", true, h_compact},
+    {"compact", "remote handoff shake soft", true, h_compact},
     {"shake", "*", true, h_shake},
     {"handoff", NULL, true, h_handoff},
     {"resume", NULL, true, NULL},
@@ -344,8 +344,10 @@ void slash_subcommand(const char *args, char **verb, char **rest) {
     free(t);
 }
 
+/* compaction/registry.ts parseCompactArgs over COMPACT_MODES (every method parses; what omc cannot run reports itself
+ * in coding/compaction.c) */
 bool slash_parse_compact_args(const char *args, const char **mode, char **instructions, char **err) {
-    static const char *const MODES[] = {"soft", "remote", "snapcompact", "handoff"};
+    static const char *const MODES[] = {"remote", "snapcompact", "handoff", "spotlight", "shake", "smolscan", "soft"};
     *mode = NULL;
     *instructions = NULL;
     *err = NULL;
@@ -367,8 +369,8 @@ bool slash_parse_compact_args(const char *args, const char **mode, char **instru
     }
     char *focus = trim_dup(t + n);
     free(t);
-    if (!strcmp(*mode, "snapcompact") && *focus) {
-        *err = xstrdup("/compact snapcompact does not take focus instructions (it archives history without an LLM summary).");
+    if ((!strcmp(*mode, "snapcompact") || !strcmp(*mode, "shake")) && *focus) { /* rejectsFocus */
+        *err = xasprintf("/compact %s does not take focus instructions.", *mode);
         free(focus);
         *mode = NULL;
         return false;
