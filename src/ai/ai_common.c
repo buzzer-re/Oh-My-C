@@ -1265,18 +1265,23 @@ static char *with_request_dump(char *msg, int status, const char *url, const htt
     return r;
 }
 
+/* every dump line goes, also when later context (a retry fallback explanation) follows them (omp 2530993d44) */
 char *ai_strip_request_dump_lines(const char *msg) {
     if (!msg) return NULL;
-    char *r = xstrdup(msg);
-    for (;;) {
-        char *nl = strrchr(r, '\n');
-        char *last = nl ? nl + 1 : r;
-        if (!str_starts(last, "raw-http-request=") && !str_starts(last, "raw-http-request-save-failed=")) break;
-        *last = 0;
+    sb_t b = SB_INIT;
+    bool first = true;
+    for (const char *p = msg;;) {
+        const char *nl = strchr(p, '\n');
+        size_t n = nl ? (size_t)(nl - p) : strlen(p);
+        if (!str_starts(p, "raw-http-request=") && !str_starts(p, "raw-http-request-save-failed=")) {
+            if (!first) sb_putc(&b, '\n');
+            sb_appendn(&b, p, n);
+            first = false;
+        }
         if (!nl) break;
-        *nl = 0;
+        p = nl + 1;
     }
-    return r;
+    return sb_detach(&b);
 }
 
 typedef struct {
