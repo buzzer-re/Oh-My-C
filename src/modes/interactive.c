@@ -437,6 +437,7 @@ static void ui_apply_event(void *ud) {
             ui_error_banner_clear(u);
         }
         break;
+    case AGENT_EV_TURN_END: ui_step_caption_turn_end(u, e->msg, e->args); break;
     case AGENT_EV_AGENT_START:
         ui_statusline_vcs_mark(); /* edits made while idle */
         pred_cancel(u);
@@ -495,9 +496,11 @@ static void ui_listener(void *ud, const agent_event_t *ev) {
     }
     if (ev->type == AGENT_EV_TURN_END) ui_statusline_vcs_mark(); /* what the turn's tools did (thread-safe) */
     bool user_start = ev->type == AGENT_EV_MESSAGE_START && agent_msg_user_authored(ev->message);
-    if (!user_start && ev->type != AGENT_EV_MESSAGE_END && ev->type != AGENT_EV_TOOL_START && ev->type != AGENT_EV_TOOL_UPDATE &&
-        ev->type != AGENT_EV_TOOL_END && ev->type != AGENT_EV_AGENT_END && ev->type != AGENT_EV_AGENT_START &&
-        ev->type != AGENT_EV_TURN_START)
+    /* a turn_end reaches the UI only to caption its step (display.stepSummaries) */
+    bool caption_end = ev->type == AGENT_EV_TURN_END && json_len(ev->tool_results) && settings_bool("display.stepSummaries", false);
+    if (!user_start && !caption_end && ev->type != AGENT_EV_MESSAGE_END && ev->type != AGENT_EV_TOOL_START &&
+        ev->type != AGENT_EV_TOOL_UPDATE && ev->type != AGENT_EV_TOOL_END && ev->type != AGENT_EV_AGENT_END &&
+        ev->type != AGENT_EV_AGENT_START && ev->type != AGENT_EV_TURN_START)
         return;
     uiev_t *e = xcalloc(1, sizeof(*e));
     e->u = u;
@@ -507,6 +510,7 @@ static void ui_listener(void *ud, const agent_event_t *ev) {
     if (ev->tool_call_id) e->id = xstrdup(ev->tool_call_id);
     if (ev->tool_name) e->name = xstrdup(ev->tool_name);
     if (ev->args) e->args = json_clone(ev->args);
+    if (caption_end) e->args = json_clone(ev->tool_results);
     /* the card renders the call as the model wrote it: the intent the loop stripped before execution comes back as
      * `i` (omp's renderers read args[INTENT_FIELD], e.g. the bash card's intent header) */
     if (ev->type == AGENT_EV_TOOL_START && ev->intent && json_is_obj(e->args) && !json_get(e->args, "i"))

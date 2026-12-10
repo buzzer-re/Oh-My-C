@@ -13,8 +13,12 @@ char *job_clean_intent(const char *intent);
 /* needsJobCaption: a command longer than a glance or using shell control flow. Redirections like `2>&1` and quoted
  * text are not control flow; a double-quoted span that substitutes still is. */
 bool job_caption_needed(const char *command);
-/* normalizeJobCaption: the first non-empty line of a reply as plain text with home paths shortened, unquoted, without
- * list markers or a final period, at most 200 characters (owned); NULL when none */
+/* normalizeCaption (utils/caption.ts, shared by job captions and step captions): the first non-empty line of a model
+ * reply as plain text with home paths shortened, without list markers, a `Summary:` or `Caption:` label, wrapping
+ * quotes or a final period (an ellipsis stays), at most `max_chars` UTF-16 units with an ellipsis (owned); NULL when
+ * nothing is left */
+char *caption_normalize(const char *reply, size_t max_chars);
+/* normalizeJobCaption: caption_normalize at 200 characters */
 char *job_caption_normalize(const char *reply);
 /* toolIntentLabel: the activity label before the first colon followed by whitespace or the end (`[Brief label]:
  * detail` -> `[Brief label]`), the whole intent when none or when the label is blank (owned) */

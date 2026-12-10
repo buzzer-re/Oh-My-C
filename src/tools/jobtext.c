@@ -137,19 +137,41 @@ bool job_caption_needed(const char *command) {
 
 #define MAX_CAPTION_CHARS 200
 
-static bool quote_at(const char *p, size_t *k) {
-    if (*p == '"' || *p == '\'' || *p == '`') {
-        *k = 1;
-        return true;
+/* ["'`“”‘’] at p: its byte length, else 0 */
+static size_t quote_at(const char *p) {
+    if (*p == '"' || *p == '\'' || *p == '`') return 1;
+    if (!strncmp(p, "\xE2\x80\x9C", 3) || !strncmp(p, "\xE2\x80\x9D", 3) || !strncmp(p, "\xE2\x80\x98", 3) ||
+        !strncmp(p, "\xE2\x80\x99", 3))
+        return 3;
+    return 0;
+}
+
+/* the quote ending at body[0..n), its byte length, else 0 */
+static size_t quote_before(const char *body, size_t n) {
+    if (n && (body[n - 1] == '"' || body[n - 1] == '\'' || body[n - 1] == '`')) return 1;
+    if (n >= 3 && quote_at(body + n - 3) == 3) return 3;
+    return 0;
+}
+
+/* FINAL_PERIOD_RE (\s*(?<!\.)\.?\s*$): trailing whitespace and a lone final period; the last dot of an ellipsis
+ * stays (in place) */
+static void strip_final_period(char *s) {
+    size_t n = strlen(s);
+    while (n && isspace((unsigned char)s[n - 1])) n--;
+    if (n && s[n - 1] == '.' && (n < 2 || s[n - 2] != '.')) {
+        n--;
+        while (n && isspace((unsigned char)s[n - 1])) n--;
     }
-    if (!strncmp(p, "\xE2\x80\x9C", 3) || !strncmp(p, "\xE2\x80\x9D", 3)) { /* “ ” */
-        *k = 3;
-        return true;
-    }
+    s[n] = 0;
+}
+
+static bool marker_char(const char *p, size_t *k) {
+    if (*p == '-' || *p == '*' || *p == '>' || *p == '#') return *k = 1, true;
+    if (!strncmp(p, "\xE2\x80\xA2", 3)) return *k = 3, true; /* • */
     return false;
 }
 
-char *job_caption_normalize(const char *reply) {
+char *caption_normalize(const char *reply, size_t max_chars) {
     if (!reply) return NULL;
     /* the first non-empty line */
     const char *p = reply;
@@ -171,39 +193,55 @@ char *job_caption_normalize(const char *reply) {
     char *san = out_sanitize(line, strlen(line), &sn);
     free(line);
     const char *c = san;
-    /* ^(?:[-*•]\s+|caption:\s*)/i */
-    size_t mk = (*c == '-' || *c == '*') ? 1 : !strncmp(c, "\xE2\x80\xA2", 3) ? 3 : 0;
-    if (mk && isspace((unsigned char)c[mk])) {
-        c += mk;
-        while (isspace((unsigned char)*c)) c++;
-    } else if (!strncasecmp(c, "caption:", 8)) {
-        c += 8;
-        while (isspace((unsigned char)*c)) c++;
-    }
-    size_t k;
-    while (quote_at(c, &k)) c += k;
-    char *body = xstrdup(c);
+    /* ^(?:[-*•>#]+(?:\s+|$))+ */
     for (;;) {
-        size_t bl = strlen(body);
-        if (bl && (body[bl - 1] == '"' || body[bl - 1] == '\'' || body[bl - 1] == '`')) body[bl - 1] = 0;
-        else if (bl >= 3 && (!strcmp(body + bl - 3, "\xE2\x80\x9C") || !strcmp(body + bl - 3, "\xE2\x80\x9D"))) body[bl - 3] = 0;
-        else break;
+        const char *q = c;
+        size_t k;
+        while (marker_char(q, &k)) q += k;
+        if (q == c) break;
+        if (!*q) c = q;
+        else if (isspace((unsigned char)*q)) {
+            while (isspace((unsigned char)*q)) q++;
+            c = q;
+            continue;
+        }
+        break;
     }
-    collapse_ws(body);
-    size_t bl = strlen(body);
-    if (bl && body[bl - 1] == '.') body[bl - 1] = 0;
-    collapse_ws(body);
+    /* ^(?:summary|caption)\s*:\s* (case-insensitive) */
+    size_t lab = !strncasecmp(c, "summary", 7) ? 7 : !strncasecmp(c, "caption", 7) ? 7 : 0;
+    if (lab) {
+        const char *q = c + lab;
+        while (isspace((unsigned char)*q)) q++;
+        if (*q == ':') {
+            q++;
+            while (isspace((unsigned char)*q)) q++;
+            c = q;
+        }
+    }
+    char *body = xstrdup(c);
     free(san);
+    /* the final period goes on both sides of the quote pass (`"Done".` and `"Done."`); an ellipsis stays */
+    strip_final_period(body);
+    size_t k, lead = 0;
+    while ((k = quote_at(body + lead))) lead += k;
+    memmove(body, body + lead, strlen(body + lead) + 1);
+    size_t bl = strlen(body);
+    while ((k = quote_before(body, bl))) bl -= k;
+    body[bl] = 0;
+    strip_final_period(body);
+    collapse_ws(body);
     if (!*body) {
         free(body);
         return NULL;
     }
     char *sh = job_shorten_home(body);
     free(body);
-    char *r = job_truncate(sh, MAX_CAPTION_CHARS);
+    char *r = job_truncate(sh, max_chars);
     free(sh);
     return r;
 }
+
+char *job_caption_normalize(const char *reply) { return caption_normalize(reply, MAX_CAPTION_CHARS); }
 
 char *tool_intent_label(const char *intent) {
     if (!intent) return xstrdup("");

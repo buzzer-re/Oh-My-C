@@ -791,13 +791,18 @@ static json_t *completion_record(const char *prompt, const json_t *msg) {
     return r;
 }
 
-static void note_side_usage(app_t *a, const char *purpose, const json_t *msg, const app_usage_owner_t *owner,
+static void note_side_usage(app_t *a, const char *purpose, const char *role, const json_t *msg, const app_usage_owner_t *owner,
                             json_t *completion);
 
 void app_note_side_usage_ex(app_t *a, const char *purpose, const json_t *msg, const app_usage_owner_t *owner,
                             bool completion, const char *prompt) {
+    app_journal_completion(a, purpose, NULL, msg, owner, completion, prompt);
+}
+
+void app_journal_completion(app_t *a, const char *purpose, const char *role, const json_t *msg, const app_usage_owner_t *owner,
+                            bool completion, const char *prompt) {
     if (!a || !msg || !json_get(msg, "usage")) return;
-    note_side_usage(a, purpose, msg, owner, completion ? completion_record(prompt, msg) : NULL);
+    note_side_usage(a, purpose, role, msg, owner, completion ? completion_record(prompt, msg) : NULL);
 }
 
 void app_note_offered_usage(app_t *a, const char *purpose, const json_t *msg, const app_usage_owner_t *owner,
@@ -808,14 +813,15 @@ void app_note_offered_usage(app_t *a, const char *purpose, const json_t *msg, co
         json_set_bool(c, "offered", offered_reply != NULL);
         if (offered_reply && utf8_strlen(offered_reply) <= COMPLETION_TEXT_MAX_CHARS) json_set_str(c, "reply", offered_reply);
     }
-    note_side_usage(a, purpose, msg, owner, c);
+    note_side_usage(a, purpose, NULL, msg, owner, c);
 }
 
-static void note_side_usage(app_t *a, const char *purpose, const json_t *msg, const app_usage_owner_t *owner,
+static void note_side_usage(app_t *a, const char *purpose, const char *role, const json_t *msg, const app_usage_owner_t *owner,
                             json_t *completion) {
     json_t *e = json_obj();
     json_set_str(e, "type", "model_usage");
     json_set_str(e, "purpose", purpose);
+    if (role) json_set_str(e, "role", role);
     json_set_str(e, "api", json_get_str(msg, "api") ? json_get_str(msg, "api") : "");
     json_set_str(e, "provider", json_get_str(msg, "provider") ? json_get_str(msg, "provider") : "");
     json_set_str(e, "model", json_get_str(msg, "model") ? json_get_str(msg, "model") : "");

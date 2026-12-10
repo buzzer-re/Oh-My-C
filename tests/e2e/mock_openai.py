@@ -22,6 +22,8 @@ Display commands (used by tests/tui/compare.sh to exercise transcript views):
   - model "mock-prefill"      every request fails with a 400 worded as a context overflow (text-only overflow)
   - a compaction summary (tool-less) or handoff-document request whose messages mention SLOWSUMMARY answers after 4 s
   - a handoff-document request answers "## Goal\nplain answer" (plain "plain answer" when the transcript mentions BADHANDOFF)
+  - a step caption request (system "You caption one step of a coding agent's work", display.stepSummaries) answers
+    "- **Listed** the files in `src/`.\nExtra" (shown as "Listed the files in src/")
 Eval helper side requests (omc eval completion()/judge()):
   - image question (system "Image-analysis assistant." from read's `?q=`) -> "vision says: <question> (<n> image <data
     URL prefix>) model=<id>"; a question with SLOWVISION answers after 3 s, EMPTYVISION answers with no text
@@ -289,6 +291,8 @@ class H(BaseHTTPRequestHandler):
             side = ("magic", magic_turn(msgs))  # magic edit apply model (edit/magic-apply-system.md)
         elif last.get("role") == "user" and sysc.startswith("You explain one background shell command"):  # job caption request
             side = ("say", '- "Waits about 2 min, printing a tick every 3s."\nExtra')
+        elif last.get("role") == "user" and sysc.startswith("You caption one step of a coding agent's work"):  # step caption
+            side = ("say", "- **Listed** the files in `src/`.\nExtra")
         elif last.get("role") == "user" and sysc.startswith("Image-analysis assistant."):  # read `<image>?q=` question
             imgs = [p.get("image_url", {}).get("url", "")[:22] for p in (last.get("content") or []) if isinstance(p, dict) and p.get("type") == "image_url"]
             q = lu_all

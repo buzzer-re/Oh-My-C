@@ -599,16 +599,98 @@ static size_t line_count(const char *t) {
     return n;
 }
 
-static char *tool_call_line(const char *name, const json_t *args, const json_t *result) {
+/* Per-tool budget for expanded tool input/output (formatSessionHistoryMarkdown expandToolIO) */
+#define EXPANDED_TOOL_IO_MAX_BYTES (8 * 1024)
+#define EXPANDED_TOOL_IO_MAX_LINES 80
+#define EXPANDED_ASK_FIELD_MAX_BYTES (2 * 1024)
+#define EXPANDED_ASK_FIELD_MAX_LINES 20
+
+static size_t longest_backticks(const char *t) {
+    size_t best = 0, run = 0;
+    for (; *t; t++) {
+        run = *t == '`' ? run + 1 : 0;
+        if (run > best) best = run;
+    }
+    return best;
+}
+
+/* fencedText: a fence that outlasts the longest backtick run inside the text */
+static char *fenced_text(const char *text, const char *lang) {
+    size_t n = MAX(3, longest_backticks(text) + 1);
+    char *fence = xmalloc(n + 1);
+    memset(fence, '`', n);
+    fence[n] = 0;
+    char *r = xasprintf("%s%s\n%s\n%s", fence, lang, text, fence);
+    free(fence);
+    return r;
+}
+
+/* boundedFencedToolContext: the excerpt middle-truncated to the expanded budget and fenced; *truncated when this cap
+ * shortened it. A pathological backtick run makes it indented code instead. */
+static char *bounded_fenced(const char *text, const char *lang, int64_t max_lines, bool *truncated) {
+    size_t longest = longest_backticks(text), len = strlen(text);
+    out_trunc_t tr;
+    if (longest * 2 > EXPANDED_TOOL_IO_MAX_BYTES / 2) {
+        static const char MARKER[] = "[\xe2\x80\xa6" "content elided\xe2\x80\xa6]";
+        out_truncate_middle(text, len, EXPANDED_TOOL_IO_MAX_BYTES - (int64_t)strlen(MARKER) - 2, max_lines, -1, -1, &tr);
+        char *bounded = tr.truncated ? xasprintf("%s\n%s", MARKER, tr.content) : xstrdup(tr.content);
+        *truncated = tr.truncated;
+        out_trunc_free(&tr);
+        sb_t b = SB_INIT; /* .replace(/^/gm, "    ") */
+        sb_append(&b, "    ");
+        for (const char *p = bounded; *p; p++) {
+            sb_putc(&b, *p);
+            if (*p == '\n' || (*p == '\r' && p[1] != '\n')) sb_append(&b, "    ");
+        }
+        free(bounded);
+        return sb_detach(&b);
+    }
+    int64_t fence_bytes = (int64_t)MAX(3, longest + 1) * 2 + (int64_t)strlen(lang) + 2;
+    out_truncate_middle(text, len, MAX(1, EXPANDED_TOOL_IO_MAX_BYTES - fence_bytes), max_lines, -1, -1, &tr);
+    *truncated = tr.truncated;
+    char *r = fenced_text(tr.content, lang);
+    out_trunc_free(&tr);
+    return r;
+}
+
+/* expandedAskDetails: the questions an orphaned `ask` result answered, as bounded JSON; NULL when none */
+static char *expanded_ask_details(const json_t *result) {
+    const json_t *answers = json_get(json_get_obj(result, "details"), "answers"), *it;
+    json_t *qs = json_arr();
+    json_arr_foreach((json_t *)answers, i, it) {
+        const char *q = json_get_str(it, "question");
+        if (!q) continue;
+        out_trunc_t tr;
+        out_truncate_middle(q, strlen(q), EXPANDED_ASK_FIELD_MAX_BYTES, EXPANDED_ASK_FIELD_MAX_LINES, -1, -1, &tr);
+        json_push_str(qs, tr.content);
+        out_trunc_free(&tr);
+    }
+    if (!json_len(qs)) {
+        json_free(qs);
+        return NULL;
+    }
+    json_t *v = json_obj();
+    json_set(v, "questions", qs);
+    char *j = json_dump(v, 2);
+    json_free(v);
+    out_trunc_t tr;
+    out_truncate_middle(j, strlen(j), EXPANDED_TOOL_IO_MAX_BYTES, EXPANDED_TOOL_IO_MAX_LINES, -1, -1, &tr);
+    free(j);
+    char *r = xstrdup(tr.content);
+    out_trunc_free(&tr);
+    return r;
+}
+
+static char *tool_call_line(const char *name, const json_t *args, const json_t *result, const dump_hist_opts_t *opts) {
     char *pa = primary_arg_text(name, args);
     char *pl = one_line(pa, 120);
     char *head = xasprintf("\xe2\x86\x92 %s(%s)", name ? name : "", pl);
     free(pa);
     free(pl);
     char *r;
+    char *text = result ? content_text(json_get(result, "content"), "[image]") : NULL;
     if (!result) r = xasprintf("%s \xe2\x87\x92 pending", head);
     else {
-        char *text = content_text(json_get(result, "content"), "[image]");
         size_t lines = line_count(text);
         char *count = xasprintf("%zu %s", lines, lines == 1 ? "line" : "lines");
         if (json_get_bool(result, "isError", false)) {
@@ -620,9 +702,63 @@ static char *tool_call_line(const char *name, const json_t *args, const json_t *
             free(first);
         } else r = xasprintf("%s \xe2\x87\x92 ok \xc2\xb7 %s", head, count);
         free(count);
-        free(text);
     }
     free(head);
+    if (opts && opts->expand_tool_io) {
+        strvec_t sections = {0};
+        bool cut;
+        if (str_eq(name, "ask")) {
+            const char *html = json_get_str(args, "html");
+            if (html) {
+                char *f = bounded_fenced(html, "html", EXPANDED_TOOL_IO_MAX_LINES, &cut);
+                strvec_push_own(&sections, xasprintf("Ask input:\n%s", f));
+                free(f);
+            } else {
+                /* an orphaned result (its call not in view) still names the questions it answered */
+                char *q = result ? expanded_ask_details(result) : NULL;
+                if (q) {
+                    char *f = bounded_fenced(q, "json", EXPANDED_TOOL_IO_MAX_LINES, &cut);
+                    strvec_push_own(&sections, xasprintf("Ask input:\n%s", f));
+                    free(f);
+                    free(q);
+                }
+            }
+        }
+        char *tt = text ? trim_all(text) : NULL;
+        if (tt && *tt) {
+            char *f = bounded_fenced(text, "text", EXPANDED_TOOL_IO_MAX_LINES, &cut);
+            const json_t *meta = json_get_obj(json_get_obj(result, "details"), "meta");
+            bool tool_cut = meta && json_get(meta, "truncation"); /* meta.truncation !== undefined */
+            const char *label = tool_cut ? (cut ? "Tool result (shortened here; the tool itself truncated its output):"
+                                                : "Tool result (the tool itself truncated its output):")
+                                : cut ? "Tool result (shortened here; the omitted lines were part of the result the agent received):"
+                                      : "Tool result:";
+            strvec_push_own(&sections, xasprintf("%s\n%s", label, f));
+            free(f);
+        }
+        free(tt);
+        if (sections.n) {
+            char *j = strvec_join(&sections, "\n");
+            char *x = xasprintf("%s\n%s", r, j);
+            free(j);
+            free(r);
+            r = x;
+        }
+        strvec_free(&sections);
+    }
+    free(text);
+    if (opts && opts->include_tool_intent) { /* formatToolCallIntentPreview */
+        const char *intent = json_get_str(args, INTENT_FIELD);
+        char *it = intent ? trim_all(intent) : NULL;
+        if (it && *it) {
+            char *p = one_line(intent, 80);
+            char *x = xasprintf("// %s\n%s", p, r);
+            free(p);
+            free(r);
+            r = x;
+        }
+        free(it);
+    }
     return r;
 }
 
@@ -729,7 +865,9 @@ static char *custom_one_liner(const json_t *msg) {
     return r;
 }
 
-char *dump_history_markdown(const json_t *messages) {
+char *dump_history_markdown(const json_t *messages) { return dump_history_markdown_ex(messages, NULL); }
+
+char *dump_history_markdown_ex(const json_t *messages, const dump_hist_opts_t *opts) {
     strvec_t l = {0};
     hmap_t results, consumed;
     hmap_init(&results);
@@ -763,7 +901,7 @@ char *dump_history_markdown(const json_t *messages) {
                     const char *id = json_get_str(b, "id");
                     const json_t *res = id ? hmap_get(&results, id) : NULL;
                     if (res) hmap_put(&consumed, id, (void *)1);
-                    push_own(&body, tool_call_line(json_get_str(b, "name"), json_get(b, "arguments"), res));
+                    push_own(&body, tool_call_line(json_get_str(b, "name"), json_get(b, "arguments"), res, opts));
                 }
             }
             if (body.n) {
@@ -775,7 +913,7 @@ char *dump_history_markdown(const json_t *messages) {
             strvec_free(&body);
         } else if (str_eq(role, "toolResult")) {
             if (json_get_str(m, "toolCallId") && hmap_has(&consumed, json_get_str(m, "toolCallId"))) continue;
-            push_own(&l, tool_call_line(json_get_str(m, "toolName"), NULL, m));
+            push_own(&l, tool_call_line(json_get_str(m, "toolName"), NULL, m, opts));
             push(&l, "");
         } else if (str_eq(role, "bashExecution") || str_eq(role, "pythonExecution")) {
             if (json_get_bool(m, "excludeFromContext", false)) continue;

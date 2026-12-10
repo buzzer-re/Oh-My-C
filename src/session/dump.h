@@ -23,8 +23,14 @@ char *dump_format_text(const json_t *messages, const json_t *system_prompt, cons
                        agent_tool_t *const *tools, size_t ntools);
 /* formatSubagentDumpText for a persisted subagent (no live state) (owned) */
 char *dump_format_subagent_text(const char *key, const json_t *messages, const char *model, const char *thinking_level, bool aborted);
+/* formatSessionHistoryMarkdown options (`/advisor dump` uses none) */
+typedef struct {
+    bool include_tool_intent; /* the call's `i` intent as a `// …` line above it */
+    bool expand_tool_io;      /* bounded tool-result text (and an `ask` form's input) below each call */
+} dump_hist_opts_t;
 /* formatSessionHistoryMarkdown with default options (`/advisor dump`) (owned, ends in "\n") */
 char *dump_history_markdown(const json_t *messages);
+char *dump_history_markdown_ex(const json_t *messages, const dump_hist_opts_t *opts);
 /* renderToolInventory (`## functions` namespace block) (owned, "" for no tools) */
 char *dump_tool_inventory(agent_tool_t *const *tools, size_t ntools);
 /* formatDuration (pi-utils) (owned) */
