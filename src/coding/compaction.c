@@ -3589,7 +3589,7 @@ static void cmp_mid_turn_locked(app_t *a, const json_t *assistant) {
 
 /* ---------- locked entry points ---------- */
 
-void cmp_free(app_t *a) {
+void cmp_cancel_speculation(app_t *a) {
     spec_lock();
     spec_cancel(a);
     spec_unlock();

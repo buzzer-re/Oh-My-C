@@ -2929,7 +2929,7 @@ void app_free(app_t *a) {
         a->warmer = NULL;
     }
     agents_unregister(a);
-    cmp_free(a); /* join a background speculative compaction */
+    cmp_cancel_speculation(a); /* join a background speculative compaction */
     autolearn_free(a->autolearn); /* abort a private capture before the session it reads goes away */
     a->autolearn = NULL;
     prewalk_close(a);
@@ -3654,6 +3654,7 @@ json_t *app_ephemeral_turn(app_t *a, const app_ephemeral_t *e, char **reply, cha
 
 int app_branch_to(app_t *a, const char *entry_id) {
     if (!a->session || agent_is_running(a->agent)) return -1;
+    cmp_cancel_speculation(a); /* a background summary of the abandoned branch is stale */
     if (entry_id) session_branch(a->session, entry_id);
     else session_reset_leaf(a->session);
     load_session_into_agent(a);
@@ -3769,6 +3770,7 @@ int app_navigate_tree(app_t *a, const char *target_id, bool summarize, const cha
         *err = xstrdup("Cannot switch branches while the agent is running.");
         return -1;
     }
+    cmp_cancel_speculation(a);
     json_t *target = session_get(a->session, target_id);
     if (!target) {
         *err = xasprintf("Entry %s not found", target_id);
@@ -3853,6 +3855,7 @@ int app_navigate_tree(app_t *a, const char *target_id, bool summarize, const cha
 
 int app_clear_context(app_t *a) {
     if (agent_is_running(a->agent)) return -1;
+    cmp_cancel_speculation(a);
     if (a->session) session_append_reset_boundary(a->session);
     agent_replace_messages(a->agent, json_arr());
     a->last_context_tokens = 0;
@@ -4833,6 +4836,7 @@ int app_new_session(app_t *a) { return app_new_session_in(a, NULL, NULL); }
 
 int app_new_session_in(app_t *a, const char *session_dir, const char *new_id) {
     app_plan_clear_transient(a); /* the reconciler on a session switch: a fresh session has no plan mode */
+    cmp_cancel_speculation(a);
     session_t *ns = a->opts.no_session ? session_in_memory(a->cwd)
                                        : session_create(a->cwd, session_dir ? session_dir : a->opts.session_dir);
     if (new_id) session_set_id(ns, new_id);
@@ -4872,6 +4876,7 @@ int app_new_session_in(app_t *a, const char *session_dir, const char *new_id) {
 int app_switch_session(app_t *a, const char *path, char **err) {
     session_t *s = session_open(path, err);
     if (!s) return -1; /* a failed switch keeps the current session and its lease */
+    cmp_cancel_speculation(a);
     session_hand_over_lease(a->session, s); /* a reload of this session keeps its lease without a gap */
     session_free(a->session);
     a->session = s;
@@ -4892,6 +4897,7 @@ int app_fork_from(app_t *a, const char *entry_id, const char *trigger, char **er
     /* a whole-session fork keeps this recovery state running under the fresh id (reanchorServedAttribution) */
     bool whole = !entry_id || str_eq(entry_id, a->session->leaf_id);
     bool omitted = a->demoted_omitted_for && str_eq(a->demoted_omitted_for, session_id(a->session));
+    cmp_cancel_speculation(a);
     session_t *ns = session_fork(a->session, entry_id, a->opts.session_dir, trigger);
     if (!ns) {
         *err = xstrdup("fork failed");
@@ -4963,6 +4969,7 @@ int app_branch_from_btw(app_t *a, const char *question, const json_t *images, co
         *err = xstrdup("Cannot branch /btw while the agent is running");
         return -1;
     }
+    cmp_cancel_speculation(a);
     agent_clear_queues(a->agent);
     session_t *ns = session_fork(a->session, leaf_id, a->opts.session_dir, "btw");
     if (!ns) {
@@ -5233,6 +5240,7 @@ char *app_run_subagent(tool_env_t *env, const char *agent_name, const char *assi
 
 int app_fresh_session(app_t *a) {
     if (agent_is_running(a->agent)) return -1;
+    cmp_cancel_speculation(a);
     pthread_mutex_lock(&a->mu);
     int n = (int)a->provider_states.n;
     strvec_free(&a->provider_states);
