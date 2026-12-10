@@ -1558,7 +1558,9 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
         char *aborted_text = NULL; /* raceJobSettlement "aborted": the job's latest text when the caller cancelled */
         int64_t deadline = wait_ms < 0 ? INT64_MAX : mono_ms() + wait_ms;
         const volatile int *verdict = toolcmd_run_verdict_waits(tc_run);
-        for (;;) {
+        /* a zero window (a deadline within a second) backgrounds the command at once ("immediate") */
+        bool immediate = wait_ms == 0;
+        for (; !immediate;) {
             /* a tool command waiting on the user's verdict holds the wait, steering included; a fresh threshold window
              * starts once it returns. A zero wait backgrounds before anything can hold the run. */
             bool held = wait_ms > 0 && verdict && *verdict;
@@ -1590,7 +1592,7 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
             goto done;
         }
         if (!fin) {
-            char *jid = jobs_fg_detach(env->jobs, fid, !steered);
+            char *jid = jobs_fg_detach(env->jobs, fid, !steered && !immediate);
             if (jid) {
                 toolcmd_run_detach(tc_run);
                 char *pv = out_sink_preview(bs.sink);

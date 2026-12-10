@@ -333,12 +333,25 @@ json_t *shjobs_publish(struct jobs *j, shjobs_launch_t *l, int64_t shell_pid, in
         return rows;
     }
     int64_t me = (int64_t)getpid();
-    size_t nshells = 0;
+    size_t nshells = 0, nknown = 0;
     leftover_shell_t *shells = shell_live_list(&nshells);
-    bool *in = xcalloc(t.n + 1, sizeof *in);
+    /* processes a job already watches (the window's slack can reach back to an earlier run's): theirs, not this run's */
+    int64_t *known = jobs_shell_child_pids(j, &nknown);
+    bool *in = xcalloc(t.n + 1, sizeof *in), *owned = xcalloc(t.n + 1, sizeof *owned);
+    for (size_t i = 0; i < t.n; i++)
+        for (const ptab_proc_t *q = &t.v[i]; q; q = find(&t, q->ppid)) {
+            bool hit = false;
+            for (size_t k = 0; k < nknown && !hit; k++) hit = known[k] == q->pid;
+            if (hit) {
+                owned[i] = true;
+                break;
+            }
+            if (q->pid == q->ppid) break;
+        }
+    free(known);
     for (size_t i = 0; i < t.n; i++) {
         const ptab_proc_t *p = &t.v[i];
-        if (p->pid == me || p->pid == shell_pid || ptab_is_spared(p->pid)) continue;
+        if (owned[i] || p->pid == me || p->pid == shell_pid || ptab_is_spared(p->pid)) continue;
         bool omc_shell = false;
         for (size_t k = 0; k < nshells && !omc_shell; k++) omc_shell = shells[k].pid == p->pid;
         if (omc_shell) continue;
@@ -350,10 +363,11 @@ json_t *shjobs_publish(struct jobs *j, shjobs_launch_t *l, int64_t shell_pid, in
         for (ptab_proc_t *q = find(&t, t.v[i].ppid); q && q->pid != shell_pid && q->pid != me && !ptab_is_spared(q->pid);
              q = find(&t, q->ppid)) {
             size_t qi = (size_t)(q - t.v);
-            if (in[qi]) break;
+            if (in[qi] || owned[qi]) break;
             in[qi] = true;
         }
     }
+    free(owned);
     free(shells);
     int64_t deadline = deadline_for(l);
     bool holds = l->interactive && (l->strict || l->kind == TIMEOUT_FINITE);
