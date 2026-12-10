@@ -336,6 +336,8 @@ static void split_text(const char *s, size_t len, text_lines_t *t) {
 
 /* per-call column cap state (tools.outputMaxColumns, in UTF-16 units like omp's truncateLine) */
 static __thread int64_t g_col_max, g_col_first, g_col_last, g_col_first_bytes;
+/* formatSingleLine: hashline rows are `N:text`, plain line-number rows (readLineNumbers) `N|text` */
+static __thread char g_row_sep = ':';
 
 /* byte length of the first `max` UTF-16 units of text, or -1 when it fits */
 static int64_t utf16_cut(const char *text, int64_t max) {
@@ -353,7 +355,7 @@ static int64_t utf16_cut(const char *text, int64_t max) {
 }
 
 static void emit_line(sb_t *out, int64_t no, const char *text, bool numbered) {
-    if (numbered) sb_appendf(out, "%lld:", (long long)no);
+    if (numbered) sb_appendf(out, "%lld%c", (long long)no, g_row_sep);
     int64_t cut = g_col_max > 0 ? utf16_cut(text, g_col_max) : -1;
     if (cut >= 0) {
         sb_appendn(out, text, (size_t)cut);
@@ -542,7 +544,7 @@ static void first_line_page(sb_t *b, json_t *details, const char *line, int64_t 
     else if (keep == 0)
         sb_appendf(b, "[Line %lld is %s, exceeds %s limit. Unable to display a valid UTF-8 snippet.]\n", (long long)line_no, fb, mb);
     else {
-        if (numbered) sb_appendf(b, "%lld:", (long long)line_no);
+        if (numbered) sb_appendf(b, "%lld%c", (long long)line_no, g_row_sep);
         sb_appendn(b, line, (size_t)keep);
         sb_putc(b, '\n');
     }
@@ -618,6 +620,7 @@ static int read_text(tool_env_t *env, const char *abs, const char *display, cons
                     str_eq(env->edit_mode, "hashline");
     bool numbered = hashline || (!sel->raw && sel->no_anchor && str_eq(env->edit_mode, "hashline")) ||
                     (!sel->raw && settings_bool("readLineNumbers", false));
+    g_row_sep = hashline || (sel->no_anchor && str_eq(env->edit_mode, "hashline")) ? ':' : '|';
     const char *ent = sel->entity ? sel->entity : "file";
     sb_t b = SB_INIT;
     json_t *details = json_obj();
@@ -919,7 +922,7 @@ static int read_text(tool_env_t *env, const char *abs, const char *display, cons
         bool sep_needed = false;
         for (size_t i = 0; i < rs.n && !cut; i++) {
             if (rs.v[i].end < rs.v[i].start) continue;
-            if (sep_needed && numbered) sb_append(&body, "…\n");
+            if (sep_needed && !sel->raw) sb_append(&body, "…\n"); /* formatLineEntriesWithMode: plain rows too */
             sep_needed = true;
             for (int64_t ln = rs.v[i].start; ln <= rs.v[i].end; ln++) {
                 if (capped && bytes > READ_MAX_BYTES) {

@@ -227,6 +227,17 @@ for l in sys.stdin:
     e=json.loads(l)
     if e.get(\"type\")==\"tool_execution_end\": print(\"\\n\".join(c.get(\"text\",\"\") for c in e[\"result\"][\"content\"]))'"
 check "edit same checkout" "no note"  bash -c "cd '$T/wtr' && '$B' --model mock/mock-1 --no-session --mode json -p 'call:edit:{\"path\":\"f.txt\",\"old_string\":\"one\",\"new_string\":\"two\"}' </dev/null | grep -q 'Edited worktree' && echo note || echo no note"
+# plain-display ranged reads join their ranges with a `…` row and add no off-window block lines (omp b9cb7b16eb);
+# readLineNumbers rows outside hashline mode are `N|text` (formatSingleLine)
+printf 'function outer() {\n  const a = 1;\n  const b = 2;\n  const c = 3;\n  return a;\n}\n' > blk.js
+check "read plain ranges" $'const a = 1;\n…\n  return a;\n}'  "$B" --model mock/mock-1 --no-session -p 'read:blk.js:2-2,5-6'
+printf 'edit:\n  mode: replace\nreadLineNumbers: true\n' > "$T/agent/config.yml"
+check "read numbered rows" $'Tool said: 2|  const a = 1;\n…\n5|  return a;'  "$B" --model mock/mock-1 --no-session -p 'read:blk.js:2-2,5-5'
+rm -f blk.js
+# a blank glob pattern keeps the search path (omp 41a8470214)
+mkdir -p gblank && touch gblank/q.txt
+check "glob blank pattern" $'Tool said: # gblank/\nq.txt'  "$B" --model mock/mock-1 --no-session -p 'call:glob:{"path":"gblank","pattern":" ; "}'
+rm -rf gblank
 rm -f "$T/agent/config.yml"
 # URL reads keep cookies across redirects and follow refresh redirects (omp 791261a9b9's reader)
 PPORT=$((PORT + 7)); python3 -I "$ROOT/tests/e2e/mock_pages.py" $PPORT & PPID_=$!

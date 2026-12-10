@@ -790,7 +790,7 @@ static int conflict_read(tool_env_t *env, const char *path, tool_result_t *out) 
             }
         }
         for (int64_t i = from; i <= to; i++) {
-            if (numbered) sb_appendf(&body, "%lld:", (long long)(start + i - 1));
+            if (numbered) sb_appendf(&body, "%lld%c", (long long)(start + i - 1), hashline ? ':' : '|');
             sb_append(&body, lines.v[i - 1]);
             if (i < to) sb_putc(&body, '\n');
         }
