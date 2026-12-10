@@ -47,6 +47,8 @@ typedef struct {
     int fence_stable;   /* streaming assistant: rows of its render that an open fence's finished lines settle (-1 none) */
     json_t *tool_images; /* assistant: {toolCallId: [image blocks]} of its grouped reads (setToolResultImages) */
     json_t *images;      /* user: the prompt's attached image blocks, drawn under the bubble (NULL when none) */
+    struct reqtrace *trace; /* assistant: the provider request a pending or streaming reply follows (connection line) */
+    bool req_shown;         /* assistant: the connection line drew in the last render */
     /* tool */
     char *tool_name, *tool_id;
     json_t *args;
@@ -244,6 +246,12 @@ void ui_retry_ended(ui_t *u, int attempts, const char *final_error);
 void ui_retry_restore_hidden(ui_t *u);
 void ui_assistant_streamed(ui_t *u, msgview_t *v); /* message_update applied: drive the smooth reveal */
 void ui_assistant_end(ui_t *u, msgview_t *v);      /* message_end: pin a provider error in the banner */
+/* the connection line (request-line.tsx): a viewed-session request went out (mount its pending reply, which the
+ * reply's first event adopts); after a rebuild, the request in flight gets its pending reply back; message_end ends
+ * the reply's following of its request */
+void ui_request_present(ui_t *u, struct reqtrace *t);
+void ui_request_restore(ui_t *u);
+void ui_request_settled(msgview_t *v);
 void ui_tool_started(ui_t *u, const char *tool_call_id); /* tool card added: post-tool text follows */
 void ui_agent_start(ui_t *u);                 /* agent_start: unpin/clear the banner, start the working row */
 void ui_error_banner_show(ui_t *u, const char *message);

@@ -2,6 +2,7 @@
  * placeholders, iTerm2, SIXEL encoder round trip), image fit and fallback text, the tui.hyperlinks policy,
  * the image-protocol resolution and terminal replies, the cache-miss marker and the generation-rate meter.
  * Expected escape shapes are omp v18.14.2's (captured under `script` with PI_FORCE_IMAGE_PROTOCOL). */
+#include "coding/reqtrace.h"
 #include "coding/tokrate.h"
 #include "img/img.h"
 #include "tui/termcaps.h"
@@ -406,6 +407,82 @@ static void test_tokrate(void) {
     tokrate_destroy(&m);
 }
 
+/* the connection line (request-line.tsx) over a trace fed through its request observer */
+static char *line_text(reqtrace_t *t, bool content, int64_t now) {
+    rt_row_t head = {0};
+    if (!reqtrace_line(t, content, now, &head, NULL)) return NULL;
+    char *s = rt_row_text(&head);
+    rt_row_free(&head);
+    return s;
+}
+
+static void test_request_line(void) {
+    ai_model_t m = {.id = "mock-1", .provider = "mock", .base_url = "http://127.0.0.1:9/v1"};
+    reqmon_t *mon = reqmon_new();
+    reqtrace_t *t = reqtrace_ref(reqmon_begin(mon, &m));
+    const ai_observer_t *o = reqtrace_observer(t);
+    int64_t t0 = now_ms();
+    char *s = line_text(t, false, t0 + 19000);
+    CHECK(s == NULL); /* LINE_DELAY_MS */
+    CHECK(eq_free(line_text(t, false, t0 + 25500), "mock \xc2\xb7 mock-1 \xc2\xb7 waiting for a response 25s"));
+    http_headers_t h = {0};
+    http_headers_add(&h, "Request-Id", "req_1");
+    http_headers_add(&h, "Set-Cookie", "x=1");
+    o->on_response(o->ud, 200, &h, false);
+    http_headers_free(&h);
+    s = line_text(t, false, now_ms() + 21000);
+    CHECK(s && strstr(s, "mock \xc2\xb7 mock-1 \xc2\xb7 200 \xc2\xb7 waiting for the first event 2"));
+    free(s);
+    o->on_frame(o->ud, NULL, 10, NULL);
+    s = line_text(t, true, t0 + 21000); /* content alone does not hide a silent stream */
+    CHECK(s && strstr(s, "no data 2"));
+    free(s);
+    sleep_ms(5);
+    o->on_frame(o->ud, NULL, 0, "keep-alive");
+    int64_t fr = now_ms();
+    s = line_text(t, true, fr + 31000);
+    CHECK(s && strstr(s, "no data 3") && strstr(s, " \xc2\xb7 ping 3"));
+    free(s);
+    ai_provider_retry_t r = {.at = t0 + 25000, .attempt = 3, .max_attempts = 11, .status = 529, .reason = "Overloaded", .delay_ms = 18000};
+    o->on_retry(o->ud, &r);
+    CHECK(eq_free(line_text(t, true, t0 + 25000), "mock \xc2\xb7 mock-1 \xc2\xb7 529 \xc2\xb7 retry 3/10 in 18s"));
+    /* the next attempt starts clean */
+    CHECK(eq_free(line_text(t, false, t0 + 45000), "mock \xc2\xb7 mock-1 \xc2\xb7 attempt 2 \xc2\xb7 waiting for a response 2s"));
+    CHECK(reqtrace_restart(t));
+    CHECK(!reqtrace_restart(t));
+    CHECK(eq_free(line_text(t, false, t0 + 45000), "mock \xc2\xb7 mock-1 \xc2\xb7 aborting to retry\xe2\x80\xa6"));
+    rt_rows_t rows = {0};
+    reqtrace_report_rows(t, t0 + 45000, &rows);
+    bool host = false, rid = false, cookie = false, retry = false;
+    for (size_t i = 0; i < rows.n; i++) {
+        char *x = rt_row_text(&rows.v[i]);
+        host |= !strcmp(x, "127.0.0.1:9 \xc2\xb7 attempt 2");
+        rid |= !strcmp(x, "  request-id: req_1");
+        cookie |= strstr(x, "set-cookie") != NULL;
+        retry |= !strcmp(x, "retry 3/10 \xc2\xb7 529 Overloaded \xc2\xb7 waited 18.0s");
+        free(x);
+    }
+    rt_rows_free(&rows);
+    CHECK(host && !rid && !cookie && retry); /* the retry dropped the attempt's response (and its headers) */
+    /* message_end stamps the retries on the reply; its settled note names them */
+    json_t *msg = json_obj();
+    reqmon_finish(mon, msg);
+    CHECK(reqtrace_ended(t));
+    CHECK(line_text(t, false, t0 + 90000) == NULL);
+    CHECK(json_len(json_get(msg, "providerRetries")) == 1);
+    CHECK(eq_free(reqtrace_note(msg), "1 provider retry (529)"));
+    json_set_int(msg, "ttft", 65000);
+    json_set_int(msg, "longestSilenceMs", 61000);
+    CHECK(eq_free(reqtrace_note(msg), "1 provider retry (529) \xc2\xb7 first token after 1m5s \xc2\xb7 stream silent 1m1s"));
+    json_free(msg);
+    msg = json_obj();
+    json_set_int(msg, "ttft", 59000);
+    CHECK(reqtrace_note(msg) == NULL);
+    json_free(msg);
+    reqtrace_unref(t);
+    reqmon_free(mon);
+}
+
 int main(void) {
     test_images();
     test_protocols();
@@ -414,6 +491,7 @@ int main(void) {
     test_cache_marker();
     test_tokrate();
     test_tokrate_hidden_phase();
+    test_request_line();
     if (fails) fprintf(stderr, "%d failure(s)\n", fails);
     return fails ? 1 : 0;
 }

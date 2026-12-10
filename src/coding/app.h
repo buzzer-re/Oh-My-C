@@ -63,6 +63,7 @@ typedef void (*app_notice_fn)(void *ud, const char *level, const char *text);
 
 struct app {
     agent_t *agent;
+    struct reqmon *requests; /* the main loop's provider request in flight (reqtrace.h RequestMonitor) */
     session_t *session;
     tool_env_t *env;
     discovery_t disc;

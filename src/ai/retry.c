@@ -930,11 +930,14 @@ json_t *ai_replay_safe_stream_hook(ai_attempt_fn once, void *self, const ai_stre
             empty_retries < MAX_EMPTY_COMPLETION_RETRIES) {
             delay = (int64_t)REPLAY_BASE_DELAY_MS << empty_retries;
             empty_retries++;
+            if (!cancelled) ai_notify_retry(o, empty_retries, MAX_EMPTY_COMPLETION_RETRIES + 1, 0, "empty completion", delay);
         } else if (max_error_retries > 0 && !r.committed && str_eq(stop, "error") && errmsg &&
                    error_retries < max_error_retries && !exhausted &&
                    ai_provider_retryable_error(errmsg, (int)json_get_int(msg, "errorStatus", 0))) {
             delay = (int64_t)REPLAY_BASE_DELAY_MS << error_retries;
             error_retries++;
+            if (!cancelled)
+                ai_notify_retry(o, error_retries, max_error_retries + 1, (int)json_get_int(msg, "errorStatus", 0), errmsg, delay);
         }
         if (delay >= 0 && !cancelled) {
             if (wait_ms_cancellable(o, delay)) {

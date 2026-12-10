@@ -246,6 +246,32 @@ typedef struct {
     void *ud;
 } ai_cursor_exec_t;
 
+/* ---------- request telemetry (omp StreamOptions onResponse / onSseEvent / onProviderRetry / stallSignal) ----------
+ * A ProviderRetry: a request attempt the provider (or its transport) retried on its own, reported as the wait before
+ * the next attempt begins. */
+typedef struct {
+    int64_t at;        /* epoch ms the wait began */
+    int attempt;       /* 1-based number of the attempt that failed */
+    int max_attempts;  /* attempts made before the failure surfaces; 0 when unbounded */
+    int status;        /* HTTP status of the failed attempt; 0 when it got no response */
+    const char *reason; /* first line of the failure (at most 200 characters), NULL when none (borrowed for the call) */
+    int64_t delay_ms;  /* wait before the next attempt */
+} ai_provider_retry_t;
+
+/* Observers of one request, called on the streaming thread; any may be NULL. `stall`, once set, fails the current
+ * attempt like the idle watchdog ("Provider stream stalled while waiting for the next event"), so the session's
+ * automatic retry resends it. */
+typedef struct {
+    /* response headers of every attempt (`websocket`: a WebSocket handshake) */
+    void (*on_response)(void *ud, int status, const http_headers_t *h, bool websocket);
+    /* one raw frame: an SSE event (`event` NULL for a stream without event names) with `data_len` bytes of data, or a
+     * keep-alive comment (`comment`: its text, `event` NULL, no data) */
+    void (*on_frame)(void *ud, const char *event, size_t data_len, const char *comment);
+    void (*on_retry)(void *ud, const ai_provider_retry_t *r);
+    void *ud;
+    volatile sig_atomic_t *stall;
+} ai_observer_t;
+
 /* ---------- stream options & context ---------- */
 typedef struct {
     const char *api_key;
@@ -332,9 +358,13 @@ typedef struct {
     /* loopGuard (model.loopGuard.*; loop_guard.h): -1 off, 0 unset (on), 1 on */
     int loop_guard_enabled, loop_guard_check_text, loop_guard_tool_call_reminder;
     bool loop_guard_exact_only; /* keep exact-cycle protection, skip the semantic heuristics */
+    const ai_observer_t *observer; /* request telemetry (borrowed, may be NULL) */
 } ai_stream_opts_t;
 
 void ai_stream_opts_init(ai_stream_opts_t *o);
+/* notifyProviderRetry: report a retry to o->observer, stamped now; the reason keeps its first line, at most 200 chars */
+void ai_notify_retry(const ai_stream_opts_t *o, int attempt, int max_attempts, int status, const char *reason,
+                     int64_t delay_ms);
 
 typedef struct {
     json_t *system_prompt; /* array of strings (borrowed, may be NULL) */

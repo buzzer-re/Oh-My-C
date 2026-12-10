@@ -118,6 +118,8 @@ static void resolve_budgets(const ai_model_t *m, const ai_stream_opts_t *o, cons
     *first = env_timeout("PI_STREAM_FIRST_EVENT_TIMEOUT_MS", fb, NULL);
 }
 
+#define STALL_MSG "Provider stream stalled while waiting for the next event"
+
 /* ---------- watchdog ---------- */
 
 typedef struct {
@@ -129,8 +131,9 @@ typedef struct {
     int64_t first_ms, idle_ms;
     int64_t started, last;
     bool progressed;
-    int fired; /* 1 first-event, 2 idle */
+    int fired; /* 1 first-event, 2 idle, 3 a caller-declared stall */
     const char *msg, *first_msg, *idle_msg;
+    volatile sig_atomic_t *stall; /* opts->observer->stall (StreamOptions.stallSignal) */
     bool done;
     pthread_mutex_t mu;
     pthread_cond_t cv;
@@ -178,10 +181,12 @@ static void *watch_main(void *arg) {
         if (w->caller_cancel && *w->caller_cancel) w->local_cancel = 1;
         if (w->fired || w->local_cancel) continue;
         int64_t now = mono_ms();
-        if (!w->progressed && w->first_ms > 0 && now - w->started >= w->first_ms) w->fired = 1;
+        if (w->stall && *w->stall) w->fired = 3;
+        else if (!w->progressed && w->first_ms > 0 && now - w->started >= w->first_ms) w->fired = 1;
         else if (w->progressed && w->idle_ms > 0 && now - w->last >= w->idle_ms) w->fired = 2;
         if (w->fired) {
-            w->msg = w->fired == 1 ? w->first_msg : w->idle_msg;
+            /* a declared stall fails like an idle timeout (register-builtins STREAM_IDLE_TIMEOUT_ERROR) */
+            w->msg = w->fired == 1 ? w->first_msg : w->fired == 2 ? w->idle_msg : STALL_MSG;
             w->local_cancel = 1;
         }
     }
@@ -303,12 +308,13 @@ json_t *ai_stream_guarded(ai_stream_fn fn, const ai_model_t *m, const ai_context
     /* the byte-level HTTP read timeout must never undercut the watchdog */
     if (!l.none) o->first_event_timeout_ms = first;
     if (!l.none) o->idle_timeout_ms = idle;
+    volatile sig_atomic_t *stall = o->observer ? o->observer->stall : NULL;
     json_t *r;
-    if (first <= 0 && idle <= 0) {
+    if (first <= 0 && idle <= 0 && !stall) {
         r = fn(m, ctx, o, cb, ud);
     } else {
         watch_t w = {.cb = cb, .ud = ud, .model = m, .caller_cancel = o->cancel, .first_ms = first, .idle_ms = idle,
-                     .first_msg = l.first_msg, .idle_msg = l.idle_msg};
+                     .first_msg = l.first_msg, .idle_msg = l.idle_msg, .stall = stall};
         w.started = w.last = mono_ms();
         pthread_mutex_init(&w.mu, NULL);
         pthread_cond_init(&w.cv, NULL);
@@ -324,12 +330,13 @@ json_t *ai_stream_guarded(ai_stream_fn fn, const ai_model_t *m, const ai_context
         w.done = true;
         pthread_cond_signal(&w.cv);
         int fired = w.fired;
+        const char *fired_msg = w.msg;
         pthread_mutex_unlock(&w.mu);
         if (threaded) pthread_join(th, NULL);
         pthread_cond_destroy(&w.cv);
         pthread_mutex_destroy(&w.mu);
         if (fired && !(o->cancel && *o->cancel)) {
-            json_t *e = stalled_message(m, r, fired == 1 ? l.first_msg : l.idle_msg);
+            json_t *e = stalled_message(m, r, fired_msg);
             json_free(r);
             r = e;
         }

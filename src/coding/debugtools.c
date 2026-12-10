@@ -25,6 +25,7 @@ const debug_tool_t DEBUG_TOOLS[] = {
     {"memory", "Report: memory issue", "Memory statistics + bundle"},
     {"system", "View: system info", "Show environment details"},
     {"terminal", "View: terminal state", "Subprotocols, geometry, scrollback strategy"},
+    {"request", "View: live provider requests", "Every agent's current request: phase, timing, retries and headers"},
     {"transcript", "Export: TUI transcript", "Write visible TUI conversation to a temp txt"},
     {"clear-cache", "Clear: artifact cache", "Remove saved tool outputs from sessions unused for 30 days"},
 };

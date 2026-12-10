@@ -2,13 +2,15 @@
  * CommandController.handleDebugTranscriptCommand and pi-tui apps/debug/terminal-info.ts, v18.14.2).
  *
  * The "Debug Tools" selector replaces the composer. omc offers the tools it implements: open the artifact
- * folder, report bundles (dump / memory), system info, terminal state, the TUI transcript export and the
- * artifact-cache cleanup. omp's JS-runtime tools (CPU profile, work-scheduling flamegraph, JavaScriptCore
- * remote debugger), its log viewer and raw-SSE viewer (omc keeps no process logs or SSE capture) and the
+ * folder, report bundles (dump / memory), system info, terminal state, the live provider requests, the TUI transcript
+ * export and the artifact-cache cleanup. omp's JS-runtime tools (CPU profile, work-scheduling flamegraph,
+ * JavaScriptCore remote debugger), its log viewer and raw-SSE viewer (omc keeps no process logs or SSE capture) and the
  * terminal-protocol probe are not offered. */
 #include "modes/interactive.h"
 
 #include "coding/debugtools.h"
+#include "coding/agents.h"
+#include "coding/reqtrace.h"
 #include "config/settings.h"
 #include "tui/ansi.h"
 #include "tui/notify.h"
@@ -299,12 +301,93 @@ static void clear_cache(ui_t *u) {
     free(size);
 }
 
+/* ---------- `/debug request` (debug/index.tsx AgentRequests): every live agent's latest request, refreshed each second */
+
+typedef struct {
+    tui_component_t base;
+    ui_t *u;
+    int timer;
+} requests_t;
+
+typedef struct {
+    strvec_t *rows;
+    const app_t *viewed;
+    int width;
+    size_t index;
+} requests_walk_t;
+
+static void requests_push(requests_walk_t *w, const char *styled) {
+    strvec_t wr = {0};
+    tui_wrap_text_with_ansi(styled, MAX(1, w->width), &wr);
+    for (size_t i = 0; i < wr.n; i++) strvec_push(w->rows, wr.v[i]);
+    strvec_free(&wr);
+}
+
+static void requests_agent(void *ud, const char *id, const char *display, const char *kind, const char *status, const app_t *a,
+                           reqtrace_t *last) {
+    requests_walk_t *w = ud;
+    if (w->index++ > 0) strvec_push(w->rows, "");
+    /* agentHeading: its id, kind and status, and whether the transcript shows it */
+    char *name = str_eq(display, id) ? xstrdup(id) : xasprintf("%s (%s)", id, display);
+    char *tail = xasprintf(" \xc2\xb7 %s \xc2\xb7 %s%s", kind, status, a == w->viewed ? " \xc2\xb7 viewing" : "");
+    char *h1 = fg(TUI_TC_ACCENT, name), *h2 = fg(TUI_TC_DIM, tail);
+    char *head = xasprintf("%s%s", h1, h2);
+    requests_push(w, head);
+    free(head), free(h1), free(h2), free(name), free(tail);
+    if (!last) {
+        char *none = fg(TUI_TC_MUTED, "No request yet: the next one it sends shows here.");
+        requests_push(w, none);
+        free(none);
+        return;
+    }
+    rt_rows_t rows = {0};
+    reqtrace_report_rows(last, now_ms(), &rows);
+    for (size_t i = 0; i < rows.n; i++) {
+        sb_t b = SB_INIT;
+        for (size_t k = 0; k < rows.v[i].n; k++) {
+            const rt_span_t *s = &rows.v[i].v[k];
+            char *c = fg(s->s == RT_DIM ? TUI_TC_DIM : s->s == RT_WARNING ? TUI_TC_WARNING : s->s == RT_ACCENT ? TUI_TC_ACCENT : TUI_TC_MUTED, s->t);
+            sb_append(&b, c);
+            free(c);
+        }
+        requests_push(w, sb_cstr(&b));
+        sb_free(&b);
+    }
+    rt_rows_free(&rows);
+    reqtrace_unref(last);
+}
+
+static void requests_render(tui_component_t *c, int width, strvec_t *out) {
+    requests_t *r = (requests_t *)c;
+    requests_walk_t w = {.rows = out, .viewed = viewed_app(r->u), .width = width};
+    agents_each_request(requests_agent, &w);
+}
+
+static void requests_tick(void *ud) { tui_request_render(((requests_t *)ud)->u->tui); }
+
+static void requests_destroy(tui_component_t *c) {
+    requests_t *r = (requests_t *)c;
+    if (r->timer) tui_remove_timer(r->u->tui, r->timer);
+    free(r);
+}
+
+static const tui_component_vt REQUESTS_VT = {"debug-requests", requests_render, NULL, NULL, requests_destroy};
+
+static void view_requests(ui_t *u) {
+    requests_t *r = xcalloc(1, sizeof *r);
+    tui_component_init(&r->base, &REQUESTS_VT);
+    r->u = u;
+    r->timer = tui_add_timer(u->tui, 1000, true, requests_tick, r); /* REQUESTS_TICK_MS */
+    ui_show_report(u, "Live provider requests", &r->base);
+}
+
 static void dispatch(ui_t *u, const char *value) {
     if (str_eq(value, "open-artifacts")) open_artifacts(u);
     else if (str_eq(value, "dump")) report(u, false);
     else if (str_eq(value, "memory")) report(u, true);
     else if (str_eq(value, "system")) system_info(u);
     else if (str_eq(value, "terminal")) terminal_state(u);
+    else if (str_eq(value, "request")) view_requests(u);
     else if (str_eq(value, "transcript")) transcript(u);
     else if (str_eq(value, "clear-cache")) clear_cache(u);
 }

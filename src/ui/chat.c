@@ -18,6 +18,7 @@
 #include "img/imgpipe.h"
 #include "config/usage.h"
 #include "coding/turn_recovery.h"
+#include "coding/reqtrace.h"
 
 #include "config/settings.h"
 
@@ -1057,12 +1058,165 @@ char *ui_cache_miss_divider(int64_t tokens, int width) {
     return line;
 }
 
+/* the divider line (divider.ts dividerLine): a short dim rule and the glyph + label; a label that leaves no room for
+ * the rule is cut at the width (`truncate`, the default) or runs on */
+static char *divider_line(const char *glyph_key, const char *label, int width, bool truncate) {
+    const char *glyph = glyph_key ? tui_sym(glyph_key) : NULL;
+    char *text = glyph && *glyph ? xasprintf("%s %s", glyph, label) : xstrdup(label);
+    width = MAX(1, width);
+    int rule_w = MIN(10, width - tui_visible_width(text) - 1);
+    char *painted = fg(TUI_TC_MUTED, text);
+    free(text);
+    if (rule_w < 1) {
+        if (!truncate) return painted;
+        char *cut = tui_truncate_to_width(painted, width, NULL);
+        free(painted);
+        return cut;
+    }
+    sb_t r = SB_INIT;
+    sb_repeat(&r, tui_sym("tree.horizontal"), rule_w);
+    char *rule = fg(TUI_TC_DIM, sb_cstr(&r));
+    sb_free(&r);
+    char *line = xasprintf("%s %s", rule, painted);
+    free(rule);
+    free(painted);
+    return line;
+}
+
+/* ---------- the connection line (request-line.tsx RequestLine, assistant.ts omp.assistant.request) ---------- */
+
+/* `orbit` in the terminal: an arc travelling around the cell */
+static const char *const ORBIT_FRAMES[] = {"\xe2\x97\x9c", "\xe2\x97\xa0", "\xe2\x97\x9d",
+                                           "\xe2\x97\x9e", "\xe2\x97\xa1", "\xe2\x97\x9f"};
+
+static tui_tc_t tone_slot(rt_tone_t s) {
+    switch (s) {
+    case RT_DIM: return TUI_TC_DIM;
+    case RT_WARNING: return TUI_TC_WARNING;
+    case RT_ACCENT: return TUI_TC_ACCENT;
+    default: return TUI_TC_MUTED;
+    }
+}
+
+/* a row's spans, each in its theme color (owned) */
+static char *paint_rt_row(const rt_row_t *r) {
+    sb_t b = SB_INIT;
+    for (size_t i = 0; i < r->n; i++) {
+        char *c = fg(tone_slot(r->v[i].s), r->v[i].t);
+        sb_append(&b, c);
+        free(c);
+    }
+    return sb_detach(&b);
+}
+
+/* showsContent: the reply already shows text, thinking or a tool call */
+static bool reply_shows_content(const json_t *msg) {
+    const json_t *b;
+    json_arr_foreach(json_get_arr(msg, "content"), i, b) {
+        const char *t = json_get_str(b, "type");
+        if (str_eq(t, "toolCall")) return true;
+        if (str_eq(t, "text") && canonical_nonempty(json_get_str(b, "text"))) return true;
+        if (str_eq(t, "thinking") && canonical_nonempty(json_get_str(b, "thinking"))) return true;
+    }
+    return false;
+}
+
+static void request_line_rows(msgview_t *v, int width, strvec_t *o) {
+    v->req_shown = false;
+    if (!v->trace || !v->streaming) return;
+    rt_row_t head = {0};
+    rt_rows_t details = {0};
+    bool expanded = g_ui && g_ui->expand_tools; /* the transcript-wide expand */
+    if (reqtrace_line(v->trace, reply_shows_content(v->msg), now_ms(), &head, expanded ? &details : NULL)) {
+        v->req_shown = true;
+        if (o->n) strvec_push(o, "");
+        char *frame = fg(TUI_TC_ACCENT, ORBIT_FRAMES[tui_shared_spinner_frame((int)ARRAY_LEN(ORBIT_FRAMES))]);
+        char *text = paint_rt_row(&head);
+        char *line = xasprintf("%s %s", frame, text);
+        text_rows(o, line, width);
+        free(line);
+        free(text);
+        free(frame);
+        for (size_t i = 0; i < details.n; i++) {
+            char *d = paint_rt_row(&details.v[i]);
+            text_rows(o, d, width);
+            free(d);
+        }
+    }
+    rt_row_free(&head);
+    rt_rows_free(&details);
+}
+
+static int g_req_timer;
+
+/* the line re-reads its request on its own clock: each spinner frame while shown, and as it appears or leaves */
+static void request_tick(void *ud) {
+    ui_t *u = ud;
+    msgview_t *v = u->cur_assistant;
+    if (!v || !v->trace || !v->streaming || reqtrace_ended(v->trace)) {
+        tui_remove_timer(u->tui, g_req_timer);
+        g_req_timer = 0;
+        if (v && v->req_shown) {
+            v->dirty = true;
+            tui_request_render(u->tui);
+        }
+        return;
+    }
+    bool shown = reqtrace_line(v->trace, reply_shows_content(v->msg), now_ms(), NULL, NULL);
+    if (shown || shown != v->req_shown) {
+        v->dirty = true;
+        tui_request_render(u->tui);
+    }
+}
+
+void ui_request_present(ui_t *u, reqtrace_t *t) {
+    if (!t || reqtrace_ended(t)) return;
+    msgview_t *v = u->cur_assistant;
+    if (!v) { /* #presentPendingReply: the reply's view mounts as the request goes out */
+        v = mv_new(MV_ASSISTANT);
+        v->msg = json_obj();
+        json_set_str(v->msg, "role", "assistant");
+        json_set(v->msg, "content", json_arr());
+        v->streaming = true;
+        add_view(u, v);
+        u->cur_assistant = v;
+        toolcard_stream_begin();
+    }
+    reqtrace_unref(v->trace);
+    v->trace = reqtrace_ref(t);
+    if (!g_req_timer && u->tui)
+        g_req_timer = tui_spinner_animated() ? tui_add_clock_timer(u->tui, NULL, request_tick, u)
+                                             : tui_add_timer(u->tui, 1000, true, request_tick, u);
+}
+
+void ui_request_restore(ui_t *u) {
+    app_t *a = ui_view_app(u);
+    reqtrace_t *t = a && a->requests ? reqmon_live(a->requests) : NULL;
+    if (t) ui_request_present(u, t);
+    reqtrace_unref(t);
+}
+
+void ui_request_settled(msgview_t *v) {
+    reqtrace_unref(v->trace);
+    v->trace = NULL;
+    v->dirty = true;
+}
+
 static void render_assistant(msgview_t *v, int width, strvec_t *o) {
     render_assistant_body(v, width, o);
+    request_line_rows(v, width, o);
     if (v->cache_miss > 0 && !v->streaming) { /* the marker slot trails the message's rows */
         strvec_push(o, "");
         strvec_push_own(o, ui_cache_miss_divider(v->cache_miss, width));
         strvec_push(o, "");
+    }
+    /* RequestNote: a settled reply whose request retried, went silent or answered slowly keeps a note among its markers */
+    char *note = v->streaming ? NULL : reqtrace_note(v->msg);
+    if (note) {
+        strvec_push(o, "");
+        strvec_push_own(o, divider_line("status.warning", note, width, true));
+        strvec_push(o, "");
+        free(note);
     }
 }
 
@@ -1508,6 +1662,7 @@ static void mv_destroy(tui_component_t *c) {
     msgview_t *v = (msgview_t *)c;
     toolcard_forget(v);
     reveal_stop(v);
+    reqtrace_unref(v->trace);
     json_free(v->msg);
     json_free(v->tool_images);
     json_free(v->images);
@@ -2859,5 +3014,8 @@ void ui_chat_rebuild(ui_t *u) {
     }
     ui_sync_retry_hint(u); /* renderInitialMessages: resume, /tree, session switch */
     toolcard_prior_reset(u);
+    /* restorePendingReply (omp 1be7c87ee6): providers hold a reply's first event until its first content, so a request
+     * that is waiting or stalled has no message to restore, only its trace */
+    ui_request_restore(u);
     tui_request_full_render(u->tui);
 }

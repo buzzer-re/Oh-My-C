@@ -60,6 +60,34 @@ void ai_stream_opts_init(ai_stream_opts_t *o) {
     o->idle_timeout_ms = -1;
 }
 
+void ai_notify_retry(const ai_stream_opts_t *o, int attempt, int max_attempts, int status, const char *reason,
+                     int64_t delay_ms) {
+    const ai_observer_t *obs = o ? o->observer : NULL;
+    if (!obs || !obs->on_retry) return;
+    char *line = NULL;
+    if (reason) { /* MAX_RETRY_REASON_CHARS: the first line, trimmed, at most 200 characters */
+        const char *nl = strchr(reason, '\n');
+        char *first = xstrndup(reason, nl ? (size_t)(nl - reason) : strlen(reason));
+        line = str_trim(first);
+        free(first);
+        size_t cps = 0, i = 0;
+        while (line[i] && cps < 200) {
+            i++;
+            while ((line[i] & 0xC0) == 0x80) i++;
+            cps++;
+        }
+        line[i] = 0;
+        if (!*line) {
+            free(line);
+            line = NULL;
+        }
+    }
+    ai_provider_retry_t r = {.at = now_ms(), .attempt = attempt, .max_attempts = max_attempts, .status = status,
+                             .reason = line, .delay_ms = delay_ms};
+    obs->on_retry(obs->ud, &r);
+    free(line);
+}
+
 /* ---------- model compat accessors ---------- */
 
 json_t *model_compat_get(const ai_model_t *m, const char *key) {
@@ -1455,6 +1483,7 @@ typedef struct {
     int abort_rc;
     http_headers_t hdrs; /* headers of a failed (non-2xx) attempt: retry hints */
     ai_post_ex_t *ex;
+    const ai_observer_t *obs; /* opts->observer */
 } sse_ctx_t;
 
 static int on_hdr(void *ud, int status, const http_headers_t *h) {
@@ -1462,6 +1491,7 @@ static int on_hdr(void *ud, int status, const http_headers_t *h) {
     c->status = status;
     c->ok = status >= 200 && status < 300;
     if (c->ex && c->ex->on_headers) c->ex->on_headers(c->ex->hook_ud, status, h);
+    if (c->obs && c->obs->on_response) c->obs->on_response(c->obs->ud, status, h, false);
     if (!c->ok && h)
         for (size_t i = 0; i < h->n; i++) http_headers_add(&c->hdrs, h->v[i].name, h->v[i].value);
     return 0;
@@ -1475,6 +1505,7 @@ static int on_body(void *ud, const char *data, size_t len) {
     }
     c->got_data = true;
     if (c->raw_cb) {
+        if (c->obs && c->obs->on_frame) c->obs->on_frame(c->obs->ud, NULL, len, NULL);
         int rc = c->raw_cb(c->ud, data, len);
         if (rc) c->abort_rc = rc;
         return rc;
@@ -1482,6 +1513,21 @@ static int on_body(void *ud, const char *data, size_t len) {
     int rc = sse_feed(&c->sse, data, len);
     if (rc) c->abort_rc = rc;
     return rc;
+}
+
+/* one dispatched SSE event: the observer sees it first (a stream without event names reads "message" here, which
+ * omp's frames carry as a null event) */
+static int on_sse_event(void *ud, const char *event, const char *data, size_t len) {
+    sse_ctx_t *c = ud;
+    if (c->obs && c->obs->on_frame) c->obs->on_frame(c->obs->ud, str_eq(event, "message") ? NULL : event, len, NULL);
+    return c->sse_cb(c->ud, event, data, len);
+}
+
+static void on_sse_comment(void *ud, const char *text, size_t len) {
+    sse_ctx_t *c = ud;
+    char *t = xstrndup(text, len);
+    c->obs->on_frame(c->obs->ud, NULL, 0, t);
+    free(t);
 }
 
 static bool copilot_model_not_supported(const char *body) {
@@ -1681,7 +1727,11 @@ static int stream_post_url(const char *url, http_headers_t *headers, const char 
         c.raw_cb = raw_cb;
         c.ud = ud;
         c.ex = ex;
-        if (sse_cb) sse_init(&c.sse, (sse_event_cb)sse_cb, ud);
+        c.obs = opts ? opts->observer : NULL;
+        if (sse_cb) {
+            sse_init(&c.sse, on_sse_event, &c);
+            if (c.obs && c.obs->on_frame) c.sse.on_comment = on_sse_comment;
+        }
         http_req_t req = {.method = "POST",
                           .url = url,
                           .headers = headers,
@@ -1835,6 +1885,9 @@ static int stream_post_url(const char *url, http_headers_t *headers, const char 
             return -1;
         }
         LOGW("transient provider error (attempt %d): %s; retrying in %lldms", attempt + 1, msg, (long long)delay);
+        /* the anthropic.ts loop reports its failure text, fetchWithRetry a network error's message or the statusText */
+        const char *why = policy == AI_RETRY_ANTHROPIC || !http_fail ? msg : ai_http_status_text(c.status);
+        ai_notify_retry(opts, attempt + 1, max_retries + 1, http_fail ? c.status : 0, why && *why ? why : NULL, delay);
         free(msg);
         int64_t until = mono_ms() + delay;
         while (mono_ms() < until) {
