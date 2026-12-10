@@ -1021,9 +1021,14 @@ static char *render_segment(const char *id, const segctx_t *c) {
             }
         }
         int maxl = c->path_max >= 0 ? c->path_max : (int)json_get_int(json_get(c->set->opts, "path"), "maxLength", 40);
-        /* clampPathLength counts UTF-16 units; paths are near-always BMP */
-        size_t ulen = utf8_strlen(pwd);
-        if ((int)ulen > maxl) {
+        /* path.truncate: `start` (default) keeps the tail (clampStart, UTF-16 units; paths are near-always BMP), `end`
+         * keeps the head, cut in terminal cells (truncateToWidth) */
+        if (str_eq(json_get_str(json_get(c->set->opts, "path"), "truncate"), "end")) {
+            char *n = tui_truncate_to_width(pwd, MAX(0, maxl), NULL);
+            free(pwd);
+            pwd = n;
+        } else if ((int)utf8_strlen(pwd) > maxl) {
+            size_t ulen = utf8_strlen(pwd);
             size_t keep = (size_t)MAX(0, maxl - 1), skip = ulen - keep;
             const char *p = pwd;
             while (skip && *p) {
