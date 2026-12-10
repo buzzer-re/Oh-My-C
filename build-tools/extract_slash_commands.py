@@ -139,8 +139,21 @@ def parse_subcommands(body):
 
 
 def compact_modes(root):
-    src = open(os.path.join(root, "../session/compact-modes.ts"), encoding="utf-8").read()
     out = []
+    registry = os.path.join(root, "../session/compaction/registry.ts")
+    if os.path.exists(registry):  # omp >= 19.4.10: COMPACT_MODES maps COMPACTION_METHOD_DEFS (value, modeDescription)
+        src = open(registry, encoding="utf-8").read()
+        defs = src[src.index("COMPACTION_METHOD_DEFS"):src.index("] as const;")]
+        for m in re.finditer(r'\t\{\n(.*?)\n\t\},', defs, re.S):
+            body = m.group(1)
+            name = re.search(r'value: "([^"]+)"', body).group(1)
+            desc = re.search(r'modeDescription:\s*' + STR, body).group(1)
+            sub = {"name": name, "description": js_string(desc)}
+            if "rejectsFocus: true" not in body:
+                sub["usage"] = "[focus]"
+            out.append(sub)
+        return out
+    src = open(os.path.join(root, "../session/compact-modes.ts"), encoding="utf-8").read()
     for m in re.finditer(r'\t\{\n\t\tname: "([^"]+)",\n\t\tdescription: ' + STR + r',\n(.*?)\n\t\},', src, re.S):
         sub = {"name": m.group(1), "description": js_string(m.group(2))}
         if "rejectsFocus: true" not in m.group(3):

@@ -558,7 +558,8 @@
    },
    {
     "name": "rm",
-    "description": "Remove a saved secret"
+    "description": "Remove a saved secret, or a session-only one by its number",
+    "usage": "<name>|#<n>"
    }
   ],
   "handleTui": true
@@ -726,6 +727,15 @@
   "handleTui": true
  },
  {
+  "name": "perf",
+  "icon": "gauge",
+  "description": "Show the CPU sampling report: top CPU eaters and worst stalls",
+  "inlineHint": "[days]",
+  "allowArgs": true,
+  "handle": true,
+  "handleTui": true
+ },
+ {
   "name": "changelog",
   "icon": "news",
   "description": "Show changelog entries",
@@ -814,7 +824,7 @@
    "rewind"
   ],
   "icon": "branch",
-  "description": "Rewind to a previous message in a new session, keeping this one unchanged",
+  "description": "Rewind to a previous message, keeping the old path as a branch",
   "handleTui": true
  },
  {
@@ -1009,13 +1019,8 @@
   "allowArgs": true,
   "subcommands": [
    {
-    "name": "soft",
-    "description": "Summarize locally with the active model (skip server compaction)",
-    "usage": "[focus]"
-   },
-   {
     "name": "remote",
-    "description": "Summarize via OpenAI-compatible server compaction, then fall back to a local summary",
+    "description": "Summarize via OpenAI-compatible or Anthropic server compaction, then fall back to a local summary",
     "usage": "[focus]"
    },
    {
@@ -1025,6 +1030,25 @@
    {
     "name": "handoff",
     "description": "Generate a handoff summary in the background and compact in place",
+    "usage": "[focus]"
+   },
+   {
+    "name": "spotlight",
+    "description": "Rank context against a followup query with Spotlight and progressively trim to budget",
+    "usage": "[focus]"
+   },
+   {
+    "name": "shake",
+    "description": "Progressively compact and elide heavy tool results, arguments, and blocks in place (no LLM call)"
+   },
+   {
+    "name": "smolscan",
+    "description": "Use @smol to extract and mark key turns verbatim tailored to a followup query",
+    "usage": "[focus]"
+   },
+   {
+    "name": "soft",
+    "description": "Summarize locally with the active model (skip server compaction)",
     "usage": "[focus]"
    }
   ],
@@ -1131,6 +1155,7 @@
   "name": "debug",
   "icon": "bug",
   "description": "Open debug tools selector",
+  "allowArgs": true,
   "handleTui": true
  },
  {
