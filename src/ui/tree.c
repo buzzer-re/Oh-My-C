@@ -2,8 +2,9 @@
  * over components/tree-view.ts TreeView, as shipped in omp 18.14.2).
  *
  * A "Session Tree" panel in the composer's place: key help, the "Search:" input, a divider, then the
- * session's entries as a tree. Real branch points draw ├─ / └─ connectors with │ gutters, linear chains
- * keep their branch head's depth, the current branch is listed first, entries on the active path carry
+ * session's entries as a tree. Real branch points draw ├─ / └─ connectors with │ gutters; at each fork its side
+ * branches come first, nested one level, and the line that went on (the current branch, else the largest) last at
+ * the fork's depth (omp 8cca4056af); entries on the active path carry
  * an accent bullet and labels a warning `[label]` badge. The list is a selection-centred window of
  * max(5, rows/2) rows (capped at rows - 8) with a scrollbar column when it overflows.
  *
@@ -38,38 +39,30 @@ typedef struct {
     size_t parent; /* NONE for roots */
     VEC(size_t) kids;
     bool active; /* the current leaf or one of its ancestors */
+    size_t size; /* entries at and under it */
     char *search; /* lazily built search text (owned) */
     char *search_label; /* label the search text was built with */
 } tnode_t;
 
 typedef struct {
-    size_t key;
-    int depth;
-    bool is_last;
-    int sib_count;
-    ssize_t parent; /* chain index */
-} tanc_t;
-
-typedef struct {
     size_t node;
     size_t parent_node; /* NONE for roots */
     int depth;
-    int sib_index, sib_count;
-    bool is_last;
-    ssize_t chain; /* ancestor chain (tanc_t index), -1 = none */
+    int siblings;  /* branches of the fork a side branch's head leaves; 1 on a line going on at its fork's depth */
+    bool last;     /* the last branch of its fork */
+    size_t guides; /* offset of the row's `depth` guide flags in the pool: a `│` runs at that level */
 } trow_t;
 
 typedef struct tree_sel {
     tui_component_t base;
     VEC(tnode_t) nodes;
-    VEC(size_t) roots; /* ordered: the branch containing the leaf first */
+    VEC(size_t) roots; /* ordered: the branch the line goes on along first */
     hmap_t by_id;      /* id -> node index + 1 */
     json_t *tool_calls; /* toolCallId -> {name, arguments} */
     size_t leaf;       /* NONE when no leaf */
-    bool multiple_roots;
     /* projection */
     VEC(trow_t) rows;
-    VEC(tanc_t) chains;
+    VEC(bool) guide_pool;
     size_t *row_of; /* node -> row index */
     VEC(size_t) vis; /* visible row indices */
     ssize_t *vis_of; /* node -> visible index, -1 hidden */
@@ -628,16 +621,45 @@ static size_t node_of(const tree_sel_t *t, const char *id) {
 static size_t nkids(const tree_sel_t *t, size_t n) { return n == NONE ? t->roots.n : t->nodes.v[n].kids.n; }
 static size_t kid(const tree_sel_t *t, size_t n, size_t i) { return n == NONE ? t->roots.v[i] : t->nodes.v[n].kids.v[i]; }
 
-/* children with the branch containing the active leaf first (stable) */
-static void order_active_first(tree_sel_t *t, size_t *v, size_t n) {
-    size_t *tmp = xmalloc((n ? n : 1) * sizeof *tmp);
-    size_t k = 0;
-    for (size_t i = 0; i < n; i++)
-        if (t->nodes.v[v[i]].active) tmp[k++] = v[i];
-    for (size_t i = 0; i < n; i++)
-        if (!t->nodes.v[v[i]].active) tmp[k++] = v[i];
-    if (n) memcpy(v, tmp, n * sizeof *v);
-    free(tmp);
+/* continuingFirst (omp 8cca4056af): `v` (in entry order) with the branch the line goes on along first: the one holding
+ * the current leaf, else the largest (the newest of equals), so an abandoned stub, not the line that went on past it,
+ * is what nests as a side branch; the rest keep their order */
+static void order_continuing_first(tree_sel_t *t, size_t *v, size_t n) {
+    if (n < 2) return;
+    size_t main = NONE;
+    for (size_t i = 0; i < n && main == NONE; i++)
+        if (t->nodes.v[v[i]].active) main = i;
+    if (main == NONE) {
+        main = 0;
+        for (size_t i = 1; i < n; i++)
+            if (t->nodes.v[v[i]].size >= t->nodes.v[v[main]].size) main = i;
+    }
+    size_t m = v[main];
+    memmove(v + 1, v, main * sizeof *v);
+    v[0] = m;
+}
+
+/* entries at and under each node (parents are visited before their children) */
+static void compute_sizes(tree_sel_t *t) {
+    size_t n = t->nodes.n;
+    bool *seen = xcalloc(n ? n : 1, sizeof *seen);
+    VEC(size_t) order = {0}, stack = {0};
+    for (size_t i = 0; i < t->roots.n; i++) vec_push(&stack, t->roots.v[i]);
+    while (stack.n) {
+        size_t x = stack.v[--stack.n];
+        if (seen[x]) continue;
+        seen[x] = true;
+        vec_push(&order, x);
+        for (size_t k = 0; k < t->nodes.v[x].kids.n; k++) vec_push(&stack, t->nodes.v[x].kids.v[k]);
+    }
+    for (size_t i = 0; i < n; i++) t->nodes.v[i].size = 1;
+    for (size_t k = order.n; k-- > 0;) {
+        tnode_t *nd = &t->nodes.v[order.v[k]];
+        for (size_t c = 0; c < nd->kids.n; c++) nd->size += t->nodes.v[nd->kids.v[c]].size;
+    }
+    vec_free(&order);
+    vec_free(&stack);
+    free(seen);
 }
 
 static void build_model(tree_sel_t *t, const json_t *entries, const char *leaf_id) {
@@ -684,52 +706,84 @@ static void build_model(tree_sel_t *t, const json_t *entries, const char *leaf_i
     t->leaf = node_of(t, leaf_id);
     for (size_t n = t->leaf, guard = 0; n != NONE && guard <= t->nodes.n; n = t->nodes.v[n].parent, guard++)
         t->nodes.v[n].active = true;
-    order_active_first(t, t->roots.v, t->roots.n);
-    for (size_t i = 0; i < t->nodes.n; i++) order_active_first(t, t->nodes.v[i].kids.v, t->nodes.v[i].kids.n);
+    compute_sizes(t);
+    order_continuing_first(t, t->roots.v, t->roots.n);
+    for (size_t i = 0; i < t->nodes.n; i++) order_continuing_first(t, t->nodes.v[i].kids.v, t->nodes.v[i].kids.n);
 }
 
-/* TreeView projectTree: iterative depth-first rows with ancestor chains. Only `live` subtrees (those holding a row
+/* the pool offset of a copy of the `len` guide flags at `from` (NONE: none) with `extra` appended (-1: nothing) and
+ * level `set` (-1: none) set to `value` */
+static size_t guides_derive(tree_sel_t *t, size_t from, int len, int set, bool value, int extra) {
+    size_t at = t->guide_pool.n;
+    for (int i = 0; i < len; i++) vec_push(&t->guide_pool, t->guide_pool.v[from + (size_t)i]);
+    if (extra >= 0) vec_push(&t->guide_pool, extra != 0);
+    if (set >= 0) t->guide_pool.v[at + (size_t)set] = value;
+    return at;
+}
+
+/* Rows in pre-order, laid out as the Branches graph lays out lanes (omp 8cca4056af): at a fork the first branch (the
+ * one holding the current leaf, else the largest) goes on at the fork's depth, the others nest one level deeper and
+ * come first, each closing (`└─`) before the line they left goes on. Depth and guides so grow with side branches
+ * nested in side branches, never with the number of forks along one line. Only `live` subtrees (those holding a row
  * the filter shows; NULL: all) count as branches, so a fork whose other branches the filter hides entirely reads as
  * a linear chain (omp 2e1752cb6c). */
 static void project(tree_sel_t *t, const bool *live) {
     typedef struct {
         size_t node, parent;
-        int depth, sib_index, sib_count;
-        ssize_t chain;
+        int depth, siblings;
+        bool last;
+        size_t guides;
     } pend_t;
     VEC(pend_t) stack = {0};
     VEC(size_t) kids = {0};
-    t->rows.n = t->chains.n = 0;
+    t->rows.n = t->guide_pool.n = 0;
     for (size_t i = 0; i < t->nodes.n; i++) t->row_of[i] = NONE;
+    /* roots never go on from one another: the current leaf's comes first, the rest in order */
     for (size_t i = 0; i < t->roots.n; i++)
         if (!live || live[t->roots.v[i]]) vec_push(&kids, t->roots.v[i]);
-    t->multiple_roots = kids.n > 1;
-    for (size_t i = kids.n; i-- > 0;) {
-        pend_t p = {kids.v[i], NONE, 0, (int)i, (int)kids.n, -1};
-        vec_push(&stack, p);
-    }
+    for (size_t i = 1; i < kids.n; i++)
+        for (size_t k = i; k > 0 && kids.v[k] < kids.v[k - 1]; k--) {
+            size_t x = kids.v[k];
+            kids.v[k] = kids.v[k - 1], kids.v[k - 1] = x;
+        }
+    for (size_t i = 0; i < kids.n; i++)
+        if (t->nodes.v[kids.v[i]].active) {
+            size_t x = kids.v[i];
+            memmove(kids.v + 1, kids.v, i * sizeof *kids.v);
+            kids.v[0] = x;
+            break;
+        }
+    bool multiple_roots = kids.n > 1;
+    for (size_t i = kids.n; i-- > 0;) vec_push(&stack, ((pend_t){kids.v[i], NONE, 0, (int)kids.n, i == kids.n - 1, 0}));
     while (stack.n) {
         pend_t p = stack.v[--stack.n];
         if (t->row_of[p.node] != NONE) continue; /* cycle guard */
-        trow_t r = {p.node, p.parent, p.depth, p.sib_index, p.sib_count, p.sib_index == p.sib_count - 1, p.chain};
         t->row_of[p.node] = t->rows.n;
-        vec_push(&t->rows, r);
+        vec_push(&t->rows, ((trow_t){p.node, p.parent, p.depth, p.siblings, p.last, p.guides}));
+        /* a branch head keeps its fork's guide running down its own branch while siblings follow it */
+        size_t below = p.siblings > 1 && p.depth > 0 ? guides_derive(t, p.guides, p.depth, p.depth - 1, !p.last, -1) : p.guides;
+        /* the live children in entry order, the one the line goes on along first */
         kids.n = 0;
         for (size_t i = 0; i < nkids(t, p.node); i++)
             if (!live || live[kid(t, p.node, i)]) vec_push(&kids, kid(t, p.node, i));
+        for (size_t i = 1; i < kids.n; i++)
+            for (size_t k = i; k > 0 && kids.v[k] < kids.v[k - 1]; k--) {
+                size_t x = kids.v[k];
+                kids.v[k] = kids.v[k - 1], kids.v[k - 1] = x;
+            }
+        order_continuing_first(t, kids.v, kids.n);
         size_t nk = kids.n;
         if (!nk) continue;
-        int child_depth = nk > 1 || (t->multiple_roots && p.parent == NONE) ? p.depth + 1 : p.depth;
-        ssize_t child_chain;
-        if (child_depth == p.depth && p.sib_count == 1) child_chain = p.chain;
-        else {
-            tanc_t a = {p.node, p.depth, r.is_last, p.sib_count, p.chain};
-            vec_push(&t->chains, a);
-            child_chain = (ssize_t)t->chains.n - 1;
+        if (multiple_roots && p.parent == NONE) { /* several roots: each one's entries hang under it */
+            size_t g = guides_derive(t, below, p.depth, -1, false, 0);
+            for (size_t i = nk; i-- > 0;) vec_push(&stack, ((pend_t){kids.v[i], p.node, p.depth + 1, (int)nk, i == nk - 1, g}));
+            continue;
         }
-        for (size_t i = nk; i-- > 0;) {
-            pend_t c = {kids.v[i], p.node, child_depth, (int)i, (int)nk, child_chain};
-            vec_push(&stack, c);
+        /* the line goes on at this depth once its side branches are drawn: pushed first, it pops last */
+        vec_push(&stack, ((pend_t){kids.v[0], p.node, p.depth, 1, true, below}));
+        if (nk > 1) {
+            size_t g = guides_derive(t, below, p.depth, -1, false, 0);
+            for (size_t i = nk; i-- > 1;) vec_push(&stack, ((pend_t){kids.v[i], p.node, p.depth + 1, (int)nk, i == nk - 1, g}));
         }
     }
     vec_free(&kids);
@@ -998,52 +1052,34 @@ static void push_muted(strvec_t *out, const char *text, int width) {
     free(m);
 }
 
-/* renderPrefix: connectors only at real branch points, gutters for ancestors with siblings below, a
- * leading … when older levels scrolled off (one shared horizontal offset for the window) */
+/* guide (styles/pickers/tree.ts): `│` under each fork still open above the row, `├─`/`└─` at a branch head's own
+ * level; older levels scroll off behind a leading `…` (one shared horizontal offset for the window) */
 static char *gutter(tree_sel_t *t, const trow_t *row, int width, int window_deepest) {
     int reserve = MAX(24, width / 2);
     int max_levels = MAX(1, (width - reserve - 4) / 3);
     int window_offset = MAX(0, window_deepest - max_levels);
-    int indent = row->depth;
-    bool conn = row->parent_node != NONE && row->sib_count > 1;
-    int scroll = MIN(window_offset, indent);
-    int rendered = indent - scroll;
-    int conn_level = conn ? rendered - 1 : -1;
-    const tanc_t **by_level = xcalloc((size_t)MAX(1, rendered), sizeof *by_level);
-    for (ssize_t c = row->chain; c >= 0; c = t->chains.v[c].parent) {
-        const tanc_t *a = &t->chains.v[c];
-        if (a->sib_count <= 1) continue;
-        if (t->multiple_roots && t->nodes.v[a->key].parent == NONE) continue;
-        int level = a->depth - 1 - scroll;
-        /* ancestors are walked innermost first; the outermost (first in upstream order) wins a level */
-        if (level >= 0 && level < rendered) by_level[level] = a;
+    bool branch = row->siblings > 1;
+    sb_t full = SB_INIT;
+    for (int level = 0; level < row->depth; level++) {
+        if (t->guide_pool.v[row->guides + (size_t)level]) sb_appendf(&full, "%s  ", tui_sym("tree.vertical"));
+        else if (branch && level == row->depth - 1) sb_appendf(&full, "%s ", tui_sym(row->last ? "tree.last" : "tree.branch"));
+        else sb_append(&full, "   ");
+    }
+    /* prefix.slice(hidden), then `…` in place of its first cell */
+    int hidden = MIN(window_offset, row->depth) * 3;
+    const char *p = sb_cstr(&full);
+    for (int k = 0; k < hidden && *p; k++) {
+        p++;
+        while (((unsigned char)*p & 0xc0) == 0x80) p++;
     }
     sb_t b = SB_INIT;
-    const char *cs = conn ? (row->is_last ? tui_sym("tree.last") : tui_sym("tree.branch")) : "";
-    /* connector glyphs as code points */
-    char cg[3][8] = {{0}};
-    {
-        const char *p = cs;
-        for (int k = 0; k < 3 && *p; k++) {
-            size_t l = 1;
-            while (p[l] && ((unsigned char)p[l] & 0xc0) == 0x80) l++;
-            memcpy(cg[k], p, MIN(l, sizeof cg[k] - 1));
-            p += l;
-        }
+    if (hidden > 0 && *p) {
+        p++;
+        while (((unsigned char)*p & 0xc0) == 0x80) p++;
+        sb_append(&b, "\xe2\x80\xa6");
     }
-    for (int i = 0; i < rendered * 3; i++) {
-        int level = i / 3, pos = i % 3;
-        const tanc_t *g = by_level[level];
-        if (i == 0 && scroll > 0) {
-            sb_append(&b, "\xe2\x80\xa6");
-            continue;
-        }
-        if (g) sb_append(&b, pos == 0 && !g->is_last ? tui_sym("tree.vertical") : " ");
-        else if (conn && level == conn_level)
-            sb_append(&b, pos == 0 ? (*cg[0] ? cg[0] : " ") : pos == 1 ? (*cg[1] ? cg[1] : tui_sym("tree.horizontal")) : (*cg[2] ? cg[2] : " "));
-        else sb_putc(&b, ' ');
-    }
-    free(by_level);
+    sb_append(&b, p);
+    sb_free(&full);
     char *r = S(TUI_TC_DIM, sb_cstr(&b));
     sb_free(&b);
     return r;
@@ -1366,7 +1402,7 @@ static void tree_destroy(tui_component_t *c) {
     vec_free(&t->nodes);
     vec_free(&t->roots);
     vec_free(&t->rows);
-    vec_free(&t->chains);
+    vec_free(&t->guide_pool);
     vec_free(&t->vis);
     free(t->row_of);
     free(t->vis_of);

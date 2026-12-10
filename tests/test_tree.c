@@ -205,7 +205,8 @@ static void test_tree_selector(void) {
     tui_component_t *c = ui_tree_selector_new(s->entries, ids[14], 40, "default", &cb);
     strvec_t out = {0};
     plain(c, 120, &out);
-    /* omp 18.14.2 at 120x40 (tests/tui/specs/tree.json) */
+    /* omp 18.14.2 at 120x40 (tests/tui/specs/tree.json); the fork's side branch first, the line on at its depth
+     * (omp 19.4.11 8cca4056af, checked side by side) */
     static const char *const WANT[] = {
         "╭─ Session Tree ───────────────────────────────────────────────────────────────────────────────────────────────────────╮",
         "│                                                                                                                      │",
@@ -217,13 +218,13 @@ static void test_tree_selector(void) {
         "│   • assistant: I'll start by looking at the layout.                                                                  │",
         "│   • [read: README.md]                                                                                                │",
         "│   • assistant: The README describes a demo project. I will add a src directory next.                                 │",
-        "│   ├─ • user: Actually, write a Makefile instead                                                                      │",
-        "│   │  • [makefile-path] assistant: Sure, a Makefile is a better fit for this project.                                 │",
-        "│   │  • user: And add a test target                                                                                   │",
-        "│ › │  • assistant: Added a test target that runs the unit tests.                                                      │",
         "│   └─ user: Now add a build script                                                                                    │",
         "│      [bash: echo build > build.sh]                                                                                   │",
         "│      assistant: Added build.sh with a placeholder build step.                                                        │",
+        "│   • user: Actually, write a Makefile instead                                                                         │",
+        "│   • [makefile-path] assistant: Sure, a Makefile is a better fit for this project.                                    │",
+        "│   • user: And add a test target                                                                                      │",
+        "│ › • assistant: Added a test target that runs the unit tests.                                                         │",
         "│                                                                                                                      │",
         "╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯",
     };
@@ -239,7 +240,7 @@ static void test_tree_selector(void) {
     plain(c, 120, &out);
     CHECK(strstr(out.v[out.n - 3], "[user]"));
     bool sel_user = false;
-    for (size_t i = 0; i < out.n; i++) sel_user |= strstr(out.v[i], "› │  • user: And add a test target") != NULL;
+    for (size_t i = 0; i < out.n; i++) sel_user |= strstr(out.v[i], "› • user: And add a test target") != NULL;
     CHECK(sel_user);
     strvec_free(&out);
     key(c, "\x1b" "d"); /* alt+d -> default */
@@ -259,7 +260,7 @@ static void test_tree_selector(void) {
     CHECK(str_eq(out.v[3], "│ Search:                                                                                                              │"));
     strvec_free(&out);
     /* Shift+L edits the selected entry's label */
-    key(c, "\x1b[H\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B"); /* home, 6 x down: "user: And add a test target" */
+    key(c, "\x1b[H\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B"); /* home, 9 x down: "user: And add a test target" */
     key(c, "L");
     plain(c, 120, &out);
     CHECK(strstr(out.v[6], "Label (empty to remove):"));
@@ -783,7 +784,10 @@ static void test_tree_hidden_fork(void) {
     strvec_free(&out);
     plain(c, 120, &out);
     bool fork = false;
-    for (size_t i = 0; i < out.n; i++) fork |= strstr(out.v[i], "\xe2\x94\x9c\xe2\x94\x80") && strstr(out.v[i], "user: hi again");
+    /* the model change's branch closes (`└─`) before the line goes on at the fork's depth */
+    for (size_t i = 0; i < out.n; i++) fork |= strstr(out.v[i], "\xe2\x94\x94\xe2\x94\x80") != NULL;
+    for (size_t i = 0; i < out.n; i++)
+        if (strstr(out.v[i], "user: hi again")) CHECK(!strstr(out.v[i], "\xe2\x94\x9c") && !strstr(out.v[i], "\xe2\x94\x94"));
     CHECK(fork);
     strvec_free(&out);
     tui_component_destroy(c);
