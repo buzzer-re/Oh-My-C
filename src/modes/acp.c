@@ -68,6 +68,7 @@ struct asess {
     char *live_id;           /* liveMessageId */
     bool live, text_emitted, thought_emitted;
     json_t *tool_args;       /* toolCallId -> args (toolArgsById) */
+    json_t *open_tools;      /* toolCallId -> true: a tool_call went out without its completed/failed update */
     json_t *held;            /* toolCallId -> tool_call notification waiting for the permission gate */
     char *last_error;        /* latest error notice of the running turn */
     char *cfg_sent;          /* configOptions the client last saw (config_option_update / a response) */
@@ -1068,7 +1069,9 @@ static void clear_live(asess_t *s) {
 
 static void flush_held_locked(asess_t *s, const char *id) {
     json_t *h = id ? json_take(s->held, id) : NULL;
-    if (h) notify_update(s->id, h);
+    if (!h) return;
+    json_set_bool(s->open_tools, id, true);
+    notify_update(s->id, h);
 }
 
 static void flush_held(asess_t *s, const char *id) {
@@ -1175,7 +1178,9 @@ static void acp_listener(void *ud, const agent_event_t *ev) {
         json_set_str(u, "toolCallId", ev->tool_call_id ? ev->tool_call_id : "");
         /* toolUpdateStatus: a settled background job frame settles the call */
         const char *st = json_get_str(json_get_obj(json_get_obj(partial, "details"), "async"), "state");
-        json_set_str(u, "status", str_eq(st, "completed") ? "completed" : str_eq(st, "failed") || str_eq(st, "cancelled") ? "failed" : "in_progress");
+        const char *status = str_eq(st, "completed") ? "completed" : str_eq(st, "failed") || str_eq(st, "cancelled") ? "failed" : "in_progress";
+        json_set_str(u, "status", status);
+        if (ev->tool_call_id && !str_eq(status, "in_progress")) json_del(s->open_tools, ev->tool_call_id);
         json_set(u, "rawOutput", partial);
         if (json_len(content)) json_set(u, "content", content);
         else json_free(content);
@@ -1187,6 +1192,7 @@ static void acp_listener(void *ud, const agent_event_t *ev) {
     }
     case AGENT_EV_TOOL_END: {
         flush_held_locked(s, ev->tool_call_id);
+        if (ev->tool_call_id) json_del(s->open_tools, ev->tool_call_id);
         json_t *args = ev->tool_call_id ? json_take(s->tool_args, ev->tool_call_id) : NULL;
         json_t *result = raw_output(ev->result);
         tool_end_updates(s->id, ev->tool_call_id, ev->tool_name, args ? args : ev->args, result, ev->is_error, cwd);
@@ -2298,6 +2304,7 @@ static asess_t *open_record(acp_t *a, const char *cwd, const char *resume, const
     s->mcp_chunks = failed;
     s->decisions = json_obj();
     s->tool_args = json_obj();
+    s->open_tools = json_obj();
     s->held = json_obj();
     s->id = xstrdup(session_id(app->session));
     acp_mcp_callbacks(s);
@@ -2383,11 +2390,18 @@ static json_t *stop_result(const char *reason, const turn_t *t) {
  * (the implicit cancel of a new prompt), NULL cancels every accepted turn (session/cancel, close). The turns are
  * marked under the lock (their threads free them) and answered after it. */
 static void cancel_turns(asess_t *s, const turn_t *only) {
-    json_t *ids = json_arr(), *results = json_arr();
+    json_t *ids = json_arr(), *results = json_arr(), *open = NULL;
     pthread_mutex_lock(&s->mu);
     for (size_t i = 0; i < s->turns.n; i++) {
         turn_t *t = s->turns.v[i];
         if (only && t != only) continue;
+        /* the running turn's open tool calls get a terminal `failed` update, so client cards settle */
+        if (t == s->turn && !t->cancel_requested) {
+            open = s->open_tools;
+            s->open_tools = json_obj();
+            json_free(s->tool_args);
+            s->tool_args = json_obj();
+        }
         t->cancel_requested = true;
         if (t->settled) continue;
         t->settled = true;
@@ -2395,6 +2409,17 @@ static void cancel_turns(asess_t *s, const turn_t *only) {
         json_push(results, stop_result("cancelled", t));
     }
     pthread_mutex_unlock(&s->mu);
+    const char *k;
+    const json_t *v;
+    json_obj_foreach(open, i, k, v) {
+        UNUSED(v);
+        json_t *u = json_obj();
+        json_set_str(u, "sessionUpdate", "tool_call_update");
+        json_set_str(u, "toolCallId", k);
+        json_set_str(u, "status", "failed");
+        notify_update(s->id, u);
+    }
+    json_free(open);
     for (size_t i = 0; i < json_len(ids); i++) reply(json_at(ids, i), json_clone(json_at(results, i)));
     json_free(ids);
     json_free(results);
@@ -2631,6 +2656,9 @@ out:
     if (s->turn == t) {
         s->turn = NULL;
         clear_live(s);
+        /* #finishPrompt: the prompt's open tool calls are forgotten */
+        json_free(s->open_tools);
+        s->open_tools = json_obj();
     }
     for (size_t i = 0; i < s->turns.n; i++)
         if (s->turns.v[i] == t) {
@@ -2907,6 +2935,7 @@ static void close_record(acp_t *a, asess_t *s) {
     if (s->mcp) mcp_manager_free(s->mcp);
     json_free(s->decisions);
     json_free(s->tool_args);
+    json_free(s->open_tools);
     json_free(s->held);
     json_free(s->mcp_chunks);
     free(s->live_id);

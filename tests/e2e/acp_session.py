@@ -279,3 +279,32 @@ try:
           and "Plan approved" in texts(fr), (seen, texts(fr)))
 finally:
     os.remove(plan_yml)
+
+# session/cancel settles the running tool call's card with a terminal `failed` update (omp 124df0f85a)
+c = Client({})
+c.call("initialize", {"protocolVersion": 1, "clientCapabilities": {}})
+r, _ = c.call("session/new", {"cwd": WORK, "mcpServers": []})
+csid = r["result"]["sessionId"]
+c.next_id += 1
+prid = c.next_id
+c.send({"id": prid, "method": "session/prompt", "params": {"sessionId": csid, "prompt": [{"type": "text", "text": "bash:sleep 20"}]}})
+frames, call_id, cancelled, resp = [], None, False, None
+while resp is None:
+    m = c.read(30)
+    if m is None:
+        break
+    frames.append(m)
+    if "method" in m and "id" in m:
+        c.answer(m)
+    elif m.get("id") == prid:
+        resp = m
+    u = (m.get("params") or {}).get("update") or {}
+    if u.get("sessionUpdate") == "tool_call" and not cancelled:
+        call_id = u["toolCallId"]
+        cancelled = True
+        c.send({"method": "session/cancel", "params": {"sessionId": csid}})
+ends = [u for u in updates(frames, "tool_call_update") if u.get("toolCallId") == call_id and u.get("status") in ("completed", "failed")]
+c.close()
+check("cancel tool update", call_id and resp and resp["result"]["stopReason"] == "cancelled" and
+      [u["status"] for u in ends] == ["failed"] and frames.index(next(f for f in frames if f.get("id") == prid)) >
+      max(i for i, f in enumerate(frames) if ((f.get("params") or {}).get("update") or {}).get("status") == "failed"), (call_id, resp, ends))
