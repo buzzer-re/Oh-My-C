@@ -623,18 +623,13 @@ void launch_remember_argv(int argc, char **argv) {
     g_proc_argv = argv;
 }
 
-strvec_t launch_restart_argv(const char *resume_source, const char *cwd) {
+/* restartArgv(argv, drop): the launch flags kept for a relaunch of this session; one-shot session selectors, the
+ * flags in `drop` (re-supplied by the caller) and positionals go. *dropped_cwd: the last value given to a dropped
+ * --cwd. */
+static void restart_kept(strvec_t *kept, const char *const *drop, const char **dropped_cwd) {
     /* ONE_SHOT_LAUNCH_FLAGS: the relaunch supplies its own session source */
     static const char *const ONE_SHOT[] = {"--resume", "-r", "--restore", "--session", "--continue", "-c", "--fork",
                                            "--from-claude", "--from-codex", "--goal", "--session-id", NULL};
-    strvec_t kept = {0};
-    /* buildResumeArgv: `--restore <file>` goes directly after the base command, kept launch flags following, so a
-     * trust rule can match `<base> --restore <path>` (omp cde6b85bda); it lets a turn the teardown cut off go on */
-    if (resume_source) {
-        strvec_push(&kept, "--restore");
-        strvec_push(&kept, resume_source);
-    }
-    const char *dropped_cwd = NULL; /* the last value given to --cwd: re-supplied as the session's current cwd */
     for (int i = 1; i < g_proc_argc; i++) {
         const char *arg = g_proc_argv[i];
         if (!strcmp(arg, "--")) break; /* the rest is literal prompt text */
@@ -643,19 +638,51 @@ strvec_t launch_restart_argv(const char *resume_source, const char *cwd) {
         const char *eq = str_starts(arg, "--") ? strchr(arg, '=') : NULL;
         char *flag = eq ? xstrndup(arg, (size_t)(eq - arg)) : xstrdup(arg);
         bool is_cwd = !strcmp(flag, "--cwd");
-        bool drop = is_cwd || in_list(ONE_SHOT, flag);
+        bool dropped = in_list(drop, flag) || in_list(ONE_SHOT, flag);
         free(flag);
-        if (drop) {
+        if (dropped) {
             const char *value = eq ? eq + 1 : consumes ? g_proc_argv[++i] : NULL;
-            if (is_cwd && value) dropped_cwd = value;
+            if (is_cwd && value && dropped_cwd) *dropped_cwd = value;
             continue;
         }
-        strvec_push(&kept, arg);
-        if (consumes) strvec_push(&kept, g_proc_argv[++i]);
+        strvec_push(kept, arg);
+        if (consumes) strvec_push(kept, g_proc_argv[++i]);
     }
+}
+
+strvec_t launch_restart_argv(const char *resume_source, const char *cwd) {
+    static const char *const DROP[] = {"--cwd", NULL};
+    strvec_t kept = {0};
+    /* buildResumeArgv: `--restore <file>` goes directly after the base command, kept launch flags following, so a
+     * trust rule can match `<base> --restore <path>` (omp cde6b85bda); it lets a turn the teardown cut off go on */
+    if (resume_source) {
+        strvec_push(&kept, "--restore");
+        strvec_push(&kept, resume_source);
+    }
+    const char *dropped_cwd = NULL; /* the last value given to --cwd: re-supplied as the session's current cwd */
+    restart_kept(&kept, DROP, &dropped_cwd);
     if (dropped_cwd && *dropped_cwd && cwd) { /* /move changed it: the relaunch opens where the session is now */
         strvec_push(&kept, "--cwd");
         strvec_push_own(&kept, path_abs(cwd, NULL));
     }
     return kept;
+}
+
+strvec_t launch_fork_argv(void) {
+    /* FORK_LAUNCH_OVERRIDES: flags the fork child re-supplies from the parent's live state, or that would re-point it
+     * at a stale scope (the child gets the effective overlays and runs in the session cwd) */
+    static const char *const DROP[] = {"--config", "--cwd", "--model", "--profile", "--prompt-cache-key", "--provider",
+                                       "--thinking", NULL};
+    strvec_t kept = {0};
+    restart_kept(&kept, DROP, NULL);
+    return kept;
+}
+
+bool launch_argv_has_api_key(const strvec_t *argv) {
+    for (size_t i = 0; i < argv->n; i++) {
+        const char *arg = argv->v[i];
+        if (!strcmp(arg, "--api-key") || str_starts(arg, "--api-key=")) return true;
+        if (flag_consumes_value(arg, i + 1 < argv->n ? argv->v[i + 1] : NULL)) i++;
+    }
+    return false;
 }

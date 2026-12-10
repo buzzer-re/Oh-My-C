@@ -83,5 +83,11 @@ bool resolve_cli_argv(int argc, char **argv, strvec_t *out, char **err);
  * (owned, without the program name) */
 void launch_remember_argv(int argc, char **argv);
 strvec_t launch_restart_argv(const char *resume_source, const char *cwd);
+/* /fork pane|window: restartArgv(argv, FORK_LAUNCH_OVERRIDES), the process argv without one-shot session selectors,
+ * positionals, --config, --cwd, --model, --profile, --prompt-cache-key, --provider and --thinking (owned, without the
+ * program name) */
+strvec_t launch_fork_argv(void);
+/* hasForkApiKeyOverride: `argv` carries --api-key (a flag, not a value another flag consumes) */
+bool launch_argv_has_api_key(const strvec_t *argv);
 
 #endif
