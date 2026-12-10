@@ -1397,6 +1397,12 @@ grep -q '"clientVersion": "cli-2026.09.02-c22c1a3", "clientType": "cli", "stream
     && echo "   ok  cursor client headers" || { echo "   FAIL cursor client headers"; fail=1; }
 # the built-in bash rides along with the pi-agent tools: staged previews resolve through its commands (omp de21c0ac45)
 grep -q '"requestContext": {"tools": \[[^]]*"bash"' "$T/cursor.jsonl" && echo "   ok  cursor request context" || { echo "   FAIL cursor request context"; fail=1; }
+# pi-agent dynamic tools get their signature rule, and direct mode scopes Cursor's native tools to the granted ones
+# (omp d719ad4444, f65fd09117)
+grep -q '"dynamicRule": true' "$T/cursor.jsonl" && echo "   ok  cursor dynamic tools rule" || { echo "   FAIL cursor dynamic tools rule"; fail=1; }
+check "cursor allowed tools" "shell=True mcp=True res=True" python3 -I -c 'import json,sys
+r=[json.loads(l) for l in open(sys.argv[1])]; a=[x["allowedTools"] for x in r if x.get("allowedTools") is not None][-1].split(",")
+print("shell=%s mcp=%s res=%s" % ("shell_tool_call" in a, "mcp_tool_call" in a, "read_mcp_resource_tool_call" in a))' "$T/cursor.jsonl"
 grep -q '"originalRequestId": "[0-9a-f-]\{36\}"' "$T/cursor.jsonl" && echo "   ok  cursor retry original id" || { echo "   FAIL cursor retry original id"; fail=1; }
 # Cursor login hook (deep-control browser login polled with the PKCE verifier) and token refresh, against the mock
 CAUTH=(env HOME="$T" OMC_TEST_CURSOR_API="http://127.0.0.1:$CPORT" OMC_NO_BROWSER=1)

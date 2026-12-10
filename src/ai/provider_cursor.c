@@ -19,8 +19,11 @@
 #include "ai.h"
 #include "cursor_proto.h"
 #include "core/fs.h"
+#include "prompt/template.h"
 #include "tools/diff.h"
+#include "tools/schema_ts.h"
 
+#include <ctype.h>
 #include <errno.h>
 #include <math.h>
 #include <openssl/sha.h>
@@ -856,8 +859,19 @@ typedef struct {
 } astep_t;
 typedef VEC(astep_t) astep_vec_t;
 
+static bool native_tool(const char *n);
+
+/* isCursorDynamicReplayTool (direct mode): a granted tool Cursor does not drive natively is a `pi-agent` dynamic tool,
+ * called through CallDynamicTool */
+static bool dynamic_tool(const json_t *tools, const char *name) {
+    const json_t *t;
+    if (!name || native_tool(name)) return false;
+    json_arr_foreach(tools, i, t) if (str_eq(json_get_str(t, "name"), name)) return true;
+    return false;
+}
+
 /* buildCursorAssistantSteps: split one assistant message into model rounds */
-static void assistant_steps(const json_t *msg, const ai_model_t *target, astep_vec_t *steps) {
+static void assistant_steps(const json_t *msg, const ai_model_t *target, const json_t *tools, astep_vec_t *steps) {
     bool replay = can_replay_thinking(msg, target);
     strvec_t issued = {0};
     astep_t st = {json_arr(), {0}};
@@ -896,9 +910,20 @@ static void assistant_steps(const json_t *msg, const ai_model_t *target, astep_v
             char *nid = normalize_tool_call_id(jstr(it, "id"));
             json_set_str(p, "toolCallId", nid);
             free(nid);
-            json_set_str(p, "toolName", jstr(it, "name"));
             json_t *args = json_get_obj(it, "arguments");
-            json_set(p, "args", args ? normalize_mcp_arguments(args) : json_obj());
+            json_t *nargs = args ? normalize_mcp_arguments(args) : json_obj();
+            /* Cursor exposes pi-agent tools behind GetDynamicTools / CallDynamicTool: replay them in its shape */
+            if (dynamic_tool(tools, jstr(it, "name"))) {
+                json_set_str(p, "toolName", "CallDynamicTool");
+                json_t *dyn = json_obj();
+                json_set_str(dyn, "namespace", "pi-agent");
+                json_set_str(dyn, "toolName", jstr(it, "name"));
+                json_set(dyn, "arguments", nargs);
+                json_set(p, "args", dyn);
+            } else {
+                json_set_str(p, "toolName", jstr(it, "name"));
+                json_set(p, "args", nargs);
+            }
             json_push(st.content, p);
             strvec_push(&st.call_ids, jstr(it, "id"));
         }
@@ -939,11 +964,11 @@ static void push_json_blob(conv_t *c, json_t *entries, json_t *obj /* owned */) 
     json_free(obj);
 }
 
-static void push_tool_result_blob(conv_t *c, json_t *entries, const json_t *tr, strvec_t *emitted) {
+static void push_tool_result_blob(conv_t *c, json_t *entries, const json_t *tr, strvec_t *emitted, const json_t *tools) {
     char *nid = normalize_tool_call_id(jstr(tr, "toolCallId"));
     json_t *item = json_obj();
     json_set_str(item, "type", "tool-result");
-    json_set_str(item, "toolName", jstr(tr, "toolName"));
+    json_set_str(item, "toolName", dynamic_tool(tools, jstr(tr, "toolName")) ? "CallDynamicTool" : jstr(tr, "toolName"));
     json_set_str(item, "toolCallId", nid);
     json_set(item, "result", json_str_own(tool_result_text(tr)));
     if (tr_is_error(tr)) json_set_bool(item, "isError", true);
@@ -960,7 +985,7 @@ static void push_tool_result_blob(conv_t *c, json_t *entries, const json_t *tr, 
 
 /* buildRootPromptMessagesJson */
 static json_t *build_root_prompt(conv_t *c, const json_t *messages, const json_t *system_ids, long active_idx,
-                                 const ai_model_t *target) {
+                                 const ai_model_t *target, const json_t *tools) {
     size_t end = active_idx >= 0 ? (size_t)active_idx : json_len(messages);
     json_t *entries = json_clone(system_ids);
     strvec_t emitted = {0};
@@ -979,7 +1004,7 @@ static json_t *build_root_prompt(conv_t *c, const json_t *messages, const json_t
             push_json_blob(c, entries, o);
         } else if (strcmp(role, "assistant") == 0) {
             astep_vec_t steps = {0};
-            assistant_steps(m, target, &steps);
+            assistant_steps(m, target, tools, &steps);
             /* drop empty steps */
             size_t kept = 0;
             for (size_t s = 0; s < steps.n; s++) {
@@ -1003,7 +1028,7 @@ static json_t *build_root_prompt(conv_t *c, const json_t *messages, const json_t
                         const char *id = jstr(later, "toolCallId");
                         if (!strvec_contains(&steps.v[s].call_ids, id) || strvec_contains(&emitted, id)) continue;
                         json_t *r = find_result(messages, end, id);
-                        if (r) push_tool_result_blob(c, entries, r, &emitted);
+                        if (r) push_tool_result_blob(c, entries, r, &emitted, tools);
                     }
                 }
                 strvec_free(&steps.v[s].call_ids);
@@ -1027,7 +1052,7 @@ static json_t *build_root_prompt(conv_t *c, const json_t *messages, const json_t
                 json_t *later = json_at(messages, j);
                 if (str_eq(json_get_str(later, "toolCallId"), id)) res = later;
             }
-            push_tool_result_blob(c, entries, res, &emitted);
+            push_tool_result_blob(c, entries, res, &emitted, tools);
         }
     }
     strvec_free(&emitted);
@@ -1229,12 +1254,67 @@ static json_t *build_mcp_tool_defs(const json_t *tools) {
     return out;
 }
 
-static json_t *build_rules(const json_t *sys) {
+/* buildCursorDynamicToolsRule: the compact parameter-only (Harmony) signatures of the pi-agent dynamic tools, so the
+ * model need not guess their arguments or call GetDynamicTools first; NULL when none is advertised. Owned. */
+static char *dynamic_tools_rule(const json_t *tools) {
+    json_t *entries = json_arr(), *t;
+    bool any = false;
+    json_arr_foreach(tools, i, t) any |= !native_tool(jstr(t, "name"));
+    if (any) {
+        json_t *bash_tool = NULL;
+        json_arr_foreach(tools, i, t) {
+            if (str_eq(jstr(t, "name"), "bash")) bash_tool = t;
+            if (native_tool(jstr(t, "name"))) continue;
+            json_push(entries, json_clone(t));
+        }
+        if (bash_tool) json_push(entries, json_clone(bash_tool)); /* selectAdvertisedMcpTools re-adds bash */
+    }
+    if (!json_len(entries)) {
+        json_free(entries);
+        return NULL;
+    }
+    json_t *rows = json_arr();
+    json_arr_foreach(entries, i, t) {
+        const json_t *schema = json_get_obj(t, "parameters");
+        json_t *fallback = schema ? NULL : json_parse_str("{\"type\":\"object\",\"properties\":{},\"required\":[]}");
+        char *ts = json_schema_to_ts_style(schema ? schema : fallback, true);
+        json_free(fallback);
+        sb_t sig = SB_INIT; /* .replace(/\s+/g, " ").trim() */
+        for (const char *p = ts; *p;) {
+            if (isspace((unsigned char)*p)) {
+                while (isspace((unsigned char)*p)) p++;
+                if (sig.len && *p) sb_putc(&sig, ' ');
+            } else {
+                sb_putc(&sig, *p++);
+            }
+        }
+        free(ts);
+        json_t *row = json_obj();
+        json_set_str(row, "name", jstr(t, "name"));
+        json_set(row, "signature", json_str_own(sb_detach(&sig)));
+        json_push(rows, row);
+    }
+    json_free(entries);
+    json_t *data = jobj1("tools", rows);
+    char *rendered = prompt_render("ai/providers/cursor-dynamic-tools-rule.md", data);
+    json_free(data);
+    char *r = rendered ? str_trim(rendered) : NULL;
+    free(rendered);
+    return r;
+}
+
+/* buildCursorRequestContextRules: the system prompts, then the dynamic tools rule */
+static json_t *build_rules(const json_t *sys, const char *extra) {
     json_t *prompts = norm_system_prompts(sys), *p;
+    if (extra && *extra) json_push_str(prompts, extra);
     json_t *rules = json_arr();
+    size_t idx = 0;
     json_arr_foreach(prompts, i, p) {
+        const char *pc = json_sv(p);
+        while (pc && isspace((unsigned char)*pc)) pc++;
+        if (!pc || !*pc) continue;
         json_t *r = json_obj();
-        char *path = xasprintf("/omp/system-prompt/%zu.mdc", i);
+        char *path = xasprintf("/omp/system-prompt/%zu.mdc", idx++);
         json_set_str(r, "fullPath", path);
         free(path);
         json_set(r, "content", json_clone(p));
@@ -1341,9 +1421,12 @@ static void build_request(const ai_model_t *m, const ai_context_t *ctx, const ai
             return;
         }
         json_t *turns = build_turns(c, messages, hist_end, m);
-        json_t *root = build_root_prompt(c, messages, system_ids, hist_end, m);
-        if (json_len(root) > json_len(system_ids) && json_len(sys)) {
-            json_t *prompts = norm_system_prompts(ctx->system_prompt);
+        json_t *root = build_root_prompt(c, messages, system_ids, hist_end, m, ctx->tools);
+        json_t *prompts = norm_system_prompts(ctx->system_prompt);
+        char *dyn_rule = dynamic_tools_rule(ctx->tools);
+        if (dyn_rule) json_push_str(prompts, dyn_rule);
+        free(dyn_rule);
+        if (json_len(root) > json_len(system_ids) && json_len(prompts)) {
             strvec_t parts = {0};
             json_t *p;
             json_arr_foreach(prompts, i, p) strvec_push(&parts, json_sv(p));
@@ -1357,8 +1440,8 @@ static void build_request(const ai_model_t *m, const ai_context_t *ctx, const ai
             free(rules);
             free(joined);
             strvec_free(&parts);
-            json_free(prompts);
         }
+        json_free(prompts);
         json_t *cached = conv_get_state(c);
         bool matching = false;
         if (cached) {
@@ -1377,6 +1460,10 @@ static void build_request(const ai_model_t *m, const ai_context_t *ctx, const ai
         if (!matching) json_free(cached);
         json_set(state, "rootPromptMessagesJson", root);
         json_set(state, "turns", turns);
+        /* history-derived fields go: stale pre-compaction token counts or summaries must not poison the rebuilt turn */
+        static const char *const derived[] = {"pendingToolCalls", "tokenDetails", "summary", "summaryArchive",
+                                              "summaryArchives", "selfSummaryCount"};
+        for (size_t k = 0; k < ARRAY_LEN(derived); k++) json_del(state, derived[k]);
     }
     conv_set_state(c, state);
 
@@ -1741,8 +1828,51 @@ static void add_caller_headers(http_headers_t *h, const json_t *src) {
     }
 }
 
+/* buildCursorAllowedToolsHeader (direct mode): Cursor's native tools limited to those the session granted and omp
+ * bridges, plus the MCP channel when pi-agent tools ride it; NULL when the caller gave no tool list. Owned. */
+static char *allowed_tools_header(const json_t *tools, const json_t *mcp_defs) {
+    if (!json_is_arr(tools)) return NULL;
+    if (!json_len(tools)) return xstrdup("");
+    static const struct {
+        const char *tool, *native;
+    } BRIDGED[] = {
+        {"bash", "shell_tool_call,pi_bash_tool_call"},
+        {"read", "read_tool_call,ls_tool_call,pi_read_tool_call,pi_ls_tool_call,fetch_tool_call,web_fetch_tool_call"},
+        {"write", "edit_tool_call,delete_tool_call,pi_write_tool_call"},
+        {"delete", "delete_tool_call"},
+        {"ls", "ls_tool_call,pi_ls_tool_call"},
+        {"grep", "grep_tool_call,pi_grep_tool_call"},
+        {"todo", "update_todos_tool_call,read_todos_tool_call"},
+        {"edit", "edit_tool_call,delete_tool_call,pi_edit_tool_call"},
+        {"glob", "pi_find_tool_call"},
+        {"lsp", "read_lints_tool_call"},
+        {"web_fetch", "fetch_tool_call,web_fetch_tool_call"},
+    };
+    strvec_t allowed = {0};
+    const json_t *t;
+    json_arr_foreach(tools, i, t) {
+        for (size_t k = 0; k < ARRAY_LEN(BRIDGED); k++) {
+            if (!str_eq(jstr(t, "name"), BRIDGED[k].tool)) continue;
+            char *names = xstrdup(BRIDGED[k].native), *save = NULL;
+            for (char *n = strtok_r(names, ",", &save); n; n = strtok_r(NULL, ",", &save))
+                if (!strvec_contains(&allowed, n)) strvec_push(&allowed, n);
+            free(names);
+        }
+    }
+    if (json_len(mcp_defs)) {
+        if (!strvec_contains(&allowed, "mcp_tool_call")) strvec_push(&allowed, "mcp_tool_call");
+        if (!strvec_contains(&allowed, "get_mcp_tools_tool_call")) strvec_push(&allowed, "get_mcp_tools_tool_call");
+    }
+    /* the exec handlers answer MCP resource listing and reads */
+    strvec_push(&allowed, "list_mcp_resources_tool_call");
+    strvec_push(&allowed, "read_mcp_resource_tool_call");
+    char *r = strvec_join(&allowed, ",");
+    strvec_free(&allowed);
+    return r;
+}
+
 static run_t *run_start(const ai_model_t *m, const ai_stream_opts_t *o, conv_t *conv, const char *request_id,
-                        const char *original_request_id, const json_t *client_msg) {
+                        const char *original_request_id, const json_t *client_msg, const char *allowed_tools) {
     run_t *r = xcalloc(1, sizeof(*r));
     pthread_mutex_init(&r->mu, NULL);
     pthread_cond_init(&r->cv, NULL);
@@ -1766,6 +1896,7 @@ static run_t *run_start(const ai_model_t *m, const ai_stream_opts_t *o, conv_t *
         http_headers_set(h, "connect-protocol-version", "1");
         http_headers_set(h, "x-request-id", request_id);
         if (original_request_id) http_headers_set(h, "x-original-request-id", original_request_id);
+        if (!pass && allowed_tools) http_headers_set(h, "x-cursor-agent-allowed-tools", allowed_tools);
         http_headers_set(h, "x-cursor-streaming", "true");
     }
     /* the run request is the first append (seqno 0) */
@@ -1844,6 +1975,7 @@ typedef struct {
     char *cwd;
     json_t *req_tools; /* McpToolDefinition[] */
     json_t *req_rules; /* CursorRule[] */
+    char *allowed_tools; /* x-cursor-agent-allowed-tools, NULL without a tool list */
     run_t *run;
     /* turn accounting */
     int64_t progress_version;
@@ -3392,9 +3524,10 @@ static void handle_exec(cs_t *s, const json_t *exec) {
         json_t *targs = with_path(jstr(a, "path"));
         json_set_str(targs, "content", content_s);
         if (!owned) synthesize_call(s, id, "write", json_clone(targs), true);
-        /* materializeEdit: the file as it was, for the edit card's diff (a missing file diffs from empty) */
+        /* materializeEdit: the file as it was, for the edit card's diff (a missing file diffs from empty); an internal
+         * URL (`scheme://…`) has no host path to read or diff */
         char *before = NULL, *abs = NULL;
-        if (owned) {
+        if (owned && !strstr(jstr(a, "path"), "://")) {
             const char *wp = jstr(a, "path");
             abs = path_is_abs(wp) ? xstrdup(wp) : xasprintf("%s/%s", s->cwd ? s->cwd : ".", wp);
             size_t n = 0;
@@ -4163,6 +4296,7 @@ static void cs_free(cs_t *s) {
     free(s->cwd);
     json_free(s->req_tools);
     json_free(s->req_rules);
+    free(s->allowed_tools);
     json_free(s->latest_checkpoint);
     free(s->exec_span);
     json_free(s->exec_waiting);
@@ -4229,7 +4363,10 @@ static json_t *cursor_stream(const ai_model_t *m, const ai_context_t *ctx, const
     conv_t *conv = conv_acquire(conversation_id, &known);
     if (rotated_fresh) conv_set_state(conv, NULL);
     s.req_tools = build_mcp_tool_defs(ctx->tools);
-    s.req_rules = build_rules(ctx->system_prompt);
+    char *dyn_rule = dynamic_tools_rule(ctx->tools);
+    s.req_rules = build_rules(ctx->system_prompt, dyn_rule);
+    free(dyn_rule);
+    s.allowed_tools = allowed_tools_header(ctx->tools, s.req_tools);
 
     ev(&s, AI_EV_START, -1, NULL, 0, NULL, NULL);
 
@@ -4252,7 +4389,7 @@ static json_t *cursor_stream(const ai_model_t *m, const ai_context_t *ctx, const
         if (o->on_payload) o->on_payload(o->payload_ud, br.client_msg);
         char *request_id = uuid_v4();
         if (!original_request_id) original_request_id = xstrdup(request_id);
-        run_t *r = run_start(m, o, conv, request_id, attempt ? original_request_id : NULL, br.client_msg);
+        run_t *r = run_start(m, o, conv, request_id, attempt ? original_request_id : NULL, br.client_msg, s.allowed_tools);
         s.run = r;
         s.saw_turn_ended = false;
         s.step_completed_latest = false;
