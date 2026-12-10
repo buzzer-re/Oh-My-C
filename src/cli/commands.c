@@ -199,6 +199,22 @@ static const char *const READ_EXAMPLES[] = {"omc read src/foo.ts", "omc read src
                                             "omc read https://example.com", "omc read omp://",
                                             "omc read path/to/archive.zip:dir/file.ts", NULL};
 
+static const cflag_t RENDER_SYSTEM_FLAGS[] = {
+    {.name = "print", .kind = CF_BOOL, .ch = 'p', .desc = "Render what print mode (`omc -p`) sends: no TUI rendering notes, no personality"},
+    {.name = "model", .kind = CF_STR, .desc = "Model the session starts on, as `--model` takes it (default: the launch default)"},
+    {.name = "system-prompt-template", .kind = CF_STR, .desc = "Template file to render in place of the bundled prompt"},
+    {.name = "no-project", .kind = CF_BOOL,
+     .desc = "Leave out project context: context files (AGENTS.md, CLAUDE.md, …) and the nested-directory list"},
+    {.name = "no-skills", .kind = CF_BOOL, .desc = "Leave out the skills listing"},
+    {.name = "no-rules", .kind = CF_BOOL, .desc = "Leave out rules"},
+    {.name = "tool-prompts", .kind = CF_BOOL, .desc = "Print every active tool's prompt (description, parameter schema, examples) instead"},
+    {.name = "tool", .kind = CF_STR, .desc = "Print only this tool's prompt instead (repeatable)", .multiple = true},
+    {0}};
+static const char *const RENDER_SYSTEM_EXAMPLES[] = {"omc render-system", "omc render-system --no-project --no-skills",
+                                                     "omc render-system --system-prompt-template ./variant.md",
+                                                     "omc render-system --tool-prompts", "omc render-system --tool bash",
+                                                     "omc render-system -p --model sonnet", NULL};
+
 static const char *const RECENCY[] = {"day", "week", "month", "year", NULL};
 static const carg_t SEARCH_ARGS[] = {{.name = "query", .desc = "Search query text", .required = false, .multiple = true}, {0}};
 static const cflag_t SEARCH_FLAGS[] = {{.name = "model", .kind = CF_STR, .ch = 0, .desc = "Catalog model selector"},
@@ -388,6 +404,11 @@ static const cli_cmd_t COMMANDS[] = {
      .hidden = false, .flags = PLAY_FLAGS, .args = PLAY_ARGS, .examples = PLAY_EXAMPLES, .run = cmd_play},
     {.name = "read", .desc = "Show what the read tool will return for a path, URL, or internal URI", .aliases = NULL, .hidden = false, .flags = NULL, .args = READ_ARGS,
      .examples = READ_EXAMPLES, .run = cmd_read},
+    {.name = "render-system",
+     .desc = "Print the system prompt a fresh session in the current directory sends: settings, skills, rules, context files "
+             "and MCP tools included",
+     .aliases = NULL, .hidden = false, .flags = RENDER_SYSTEM_FLAGS, .args = NULL, .examples = RENDER_SYSTEM_EXAMPLES,
+     .run = cmd_render_system},
     {.name = "ssh", .desc = "Manage SSH host configurations", .aliases = NULL, .hidden = false, .flags = SSH_FLAGS, .args = SSH_ARGS, .examples = NULL, .run = cmd_ssh},
     {.name = "update", .desc = "Check for and install updates", .aliases = NULL, .hidden = false, .flags = UPDATE_FLAGS,
      .args = NULL, .examples = UPDATE_EXAMPLES, .run = cmd_update},

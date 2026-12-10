@@ -117,6 +117,9 @@ void agent_tool_free(agent_tool_t *t);
 json_t *agent_tool_wire(const agent_tool_t *t); /* {name, description, parameters}; injects `i` when intent tracing is on */
 /* examples as JSDoc `@example` lines (ai dialect renderToolExamplesJsdoc; /dump tool inventory); owned or NULL */
 char *agent_tool_examples_jsdoc(const agent_tool_t *t);
+/* render-system's tool prompt: `# Tool: <name>`, the description, the wire parameter schema as indented JSON and the
+ * rendered examples, a blank line apart (owned) */
+char *agent_tool_prompt(const agent_tool_t *t);
 /* sanitizeText for tool-result text (coerceToolResult): owned copy, *out_len its length. Process-wide; unset (unit tests
  * of the bare loop), results keep their text. The coding layer installs tools/outsink.c's out_sanitize. */
 typedef char *(*agent_text_sanitizer_fn)(const char *s, size_t len, size_t *out_len);
