@@ -728,7 +728,13 @@ bool ai_provider_retryable_error(const char *message, int status) {
         "socket disconnected before secure tls connection", "stream event order", "before message_start",
         "connection reset", "connection closed", "aborted"};
     if (any_istr(msg, transient, ARRAY_LEN(transient))) return true;
-    static const char *const codes[] = {"429", "500", "502", "503", "504"};
+    /* MALFORMED_RESPONSE_FINISH_PATTERN: Gemini's MALFORMED_RESPONSE finish is a backend fault */
+    for (const char *p = str_istr(msg, "finish reason:"); p; p = str_istr(p + 1, "finish reason:")) {
+        const char *q = p + strlen("finish reason:");
+        while (isspace((unsigned char)*q)) q++;
+        if (!strncasecmp(q, "MALFORMED_RESPONSE", 18) && !word_ch(q[18])) return true;
+    }
+    static const char *const codes[] = {"429", "500", "502", "503", "504", "520", "521", "522", "523", "524"};
     for (size_t i = 0; i < ARRAY_LEN(codes); i++)
         for (const char *p = strstr(msg, codes[i]); p; p = strstr(p + 1, codes[i]))
             if ((p == msg || !word_ch(p[-1])) && !word_ch(p[3])) return true;

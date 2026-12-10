@@ -1144,8 +1144,8 @@ static json_t *hook_transform_inner(void *ud, agent_t *ag, const json_t *message
     return r;
 }
 
-/* isContextOverflow's text arm: a 429/402 status (field, raw-status id, or the text's own "429") vetoes it, since
- * "tokens" wording on a rate-limit status is a throughput cap (Bedrock: "429 Too many tokens, please wait…") */
+/* isContextOverflow's text arm (isOverflowText): the status comes from the field, a raw-status id, or the text's own
+ * code, as in classifyText */
 static bool is_overflow(const json_t *assistant) {
     const char *err = json_get_str(assistant, "errorMessage");
     if (!err) return false;
@@ -1153,10 +1153,7 @@ static bool is_overflow(const json_t *assistant) {
     int64_t id = json_get_int(assistant, "errorId", 0);
     if (!st && id && !(id & AIE_CLASS)) st = (int)id;
     if (!st) st = aie_status_from_text(err);
-    if (st == 429 || st == 402) return false;
-    return (str_istr(err, "prompt is too long") || str_istr(err, "context length") || str_istr(err, "maximum context") ||
-                   str_istr(err, "context_length_exceeded") || str_istr(err, "too many tokens") ||
-                   str_istr(err, "exceeds the context window") || str_istr(err, "input is too long"));
+    return aie_overflow_text(err, st);
 }
 
 /* AIError.retriable over an error text (RPC prompt_result error.retryable) */

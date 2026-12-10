@@ -882,13 +882,32 @@ json_t *google_sse_finish(google_sse_t *s, int rc, const char *err) {
  * entry point
  * ====================================================================== */
 
-/* google.ts: `error.message` when the body is an error object, else the body. Owned. */
-static char *google_error_text(int status, const char *err, const char *body) {
+/* extractGoogleErrorMessage: `error.message` when the body is an error object (on a 429/402 with the error's status and
+ * details after it, so billing and per-minute quotas stay apart), an HTML page's summary, else the body. Owned. */
+static char *google_error_text(int status, const char *err, const char *body, const char *content_type) {
     char *b = NULL;
-    json_t *j = body ? json_parse_str(body) : NULL;
-    const char *m = json_get_str(json_get_obj(j, "error"), "message");
-    if (m && *m) b = xstrdup(m);
-    else if (body) {
+    json_t *j = body && *body ? json_parse_str(body) : NULL;
+    const json_t *eo = json_get_obj(j, "error");
+    const char *m = json_get_str(eo, "message");
+    if (m && *m) {
+        const json_t *st = json_get(eo, "status"), *det = json_get(eo, "details");
+        if ((status == 429 || status == 402) && (st || det)) {
+            json_t *inner = json_obj();
+            if (st) json_set(inner, "status", json_clone(st));
+            if (det) json_set(inner, "details", json_clone(det));
+            json_t *residue = json_obj();
+            json_set(residue, "error", inner);
+            char *rs = json_dump(residue, 0);
+            b = xasprintf("%s %s", m, rs);
+            free(rs);
+            json_free(residue);
+        } else {
+            b = xstrdup(m);
+        }
+    } else if (body && !j) {
+        b = ai_summarize_html_error(body, status, content_type);
+    }
+    if (!b && body) {
         const char *s = body;
         while (isspace((unsigned char)*s)) s++;
         b = xstrdup(s);
@@ -901,6 +920,117 @@ static char *google_error_text(int status, const char *err, const char *body) {
     free(text);
     free(b);
     return r;
+}
+
+#define GOOGLE_PROVIDER_ERROR_RETRIES 1
+
+typedef struct {
+    const ai_model_t *m;
+    const ai_stream_opts_t *o;
+    const char *url, *fallback_url, *body;
+    http_headers_t *h;
+    /* the latest rejected request: its content type, and whether it vetoes the outer replay (a 429, which RetryInfo
+     * and account rotation own, or `x-should-retry: false`) */
+    char content_type[128];
+    bool skip_replay;
+} google_attempt_t;
+
+static void google_on_headers(void *ud, int status, const http_headers_t *h) {
+    google_attempt_t *at = ud;
+    at->skip_replay = false; /* the verdict describes the latest request only (a regional 404 must not veto the fallback) */
+    at->content_type[0] = 0;
+    if (status < 400) return;
+    const char *ct = http_headers_get(h, "content-type");
+    if (ct) snprintf(at->content_type, sizeof at->content_type, "%s", ct);
+    at->skip_replay = status == 429 || ai_should_retry_verdict(h) == 0;
+}
+
+/* streamGoogleGenAIOnce */
+static json_t *google_stream_once(void *self, ai_event_cb cb, void *ud) {
+    google_attempt_t *at = self;
+    const ai_model_t *m = at->m;
+    const ai_stream_opts_t *o = at->o;
+    google_sse_t s;
+    google_sse_init(&s, m, cb, ud);
+    json_t *result = NULL;
+    for (int attempt = 0;; attempt++) {
+        int status = 0;
+        char *err = NULL;
+        ai_post_ex_t ex = {.on_headers = google_on_headers, .hook_ud = at};
+        const char *used_url = at->url;
+        at->skip_replay = false;
+        int rc = ai_sse_post_ex(at->url, at->h, at->body, o, google_sse_event, &s, &status, &err, &ex);
+        if (rc == -1 && status == 404 && at->fallback_url && !s.b.started) {
+            free(err);
+            err = NULL;
+            free(ex.err_body);
+            ex.err_body = NULL;
+            used_url = at->fallback_url;
+            at->skip_replay = false;
+            rc = ai_sse_post_ex(at->fallback_url, at->h, at->body, o, google_sse_event, &s, &status, &err, &ex);
+        }
+        /* followGoogleContinuations: a segment that ended in CONTINUATION resumes with its token (top-level
+         * `continuationToken`) into the same message; a resume retries transient failures, since a failed one
+         * would discard every segment already streamed */
+        for (char *tok; (rc == 0 || rc == 1) && !s.error && (tok = google_cont_take(&s.cont));) {
+            json_t *pj = json_parse_str(at->body);
+            json_set_str(pj, "continuationToken", tok);
+            free(tok);
+            char *cbody = json_dump(pj, 0);
+            json_free(pj);
+            ai_stream_opts_t co = *o;
+            co.max_retries = GOOGLE_CONTINUATION_MAX_ATTEMPTS - 1;
+            free(err);
+            err = NULL;
+            free(ex.err_body);
+            ex = (ai_post_ex_t){.on_headers = google_on_headers, .hook_ud = at};
+            at->skip_replay = false;
+            rc = ai_sse_post_ex(used_url, at->h, cbody, &co, google_sse_event, &s, &status, &err, &ex);
+            free(cbody);
+        }
+        if (rc == -1 && status >= 400) {
+            char *e2 = google_error_text(status, err, ex.err_body, at->content_type[0] ? at->content_type : NULL);
+            free(err);
+            err = e2;
+        }
+        free(ex.err_body);
+        if (rc == -1 && status >= 400 && at->skip_replay) ai_mark_transport_exhausted();
+        if (google_sse_empty_stop(&s, rc)) {
+            if (attempt >= MAX_EMPTY_STREAM_RETRIES) {
+                free(s.error);
+                s.error = xasprintf("Google API returned an empty response (finishReason STOP with no content) after %d attempts",
+                                    MAX_EMPTY_STREAM_RETRIES + 1);
+                ai_mark_transport_exhausted();
+                result = google_sse_finish(&s, rc, err);
+                free(err);
+                break;
+            }
+            free(err);
+            int64_t until = mono_ms() + ((int64_t)EMPTY_STREAM_BASE_DELAY_MS << attempt);
+            bool cancelled = false;
+            while (mono_ms() < until) {
+                if (o->cancel && *o->cancel) {
+                    cancelled = true;
+                    break;
+                }
+                sleep_ms(20);
+            }
+            if (cancelled) {
+                result = google_sse_finish(&s, -2, NULL);
+                break;
+            }
+            /* restart with a clean message; "start" was already emitted */
+            google_sse_free(&s);
+            google_sse_init(&s, m, cb, ud);
+            s.b.started = true;
+            continue;
+        }
+        result = google_sse_finish(&s, rc, err);
+        free(err);
+        break;
+    }
+    google_sse_free(&s);
+    return result;
 }
 
 json_t *provider_google_stream(const ai_model_t *m, const ai_context_t *ctx, const ai_stream_opts_t *o, ai_event_cb cb,
@@ -998,81 +1128,9 @@ json_t *provider_google_stream(const ai_model_t *m, const ai_context_t *ctx, con
     char *body = json_dump(params, 0);
     json_free(params);
 
-    google_sse_t s;
-    google_sse_init(&s, m, cb, ud);
-    json_t *result = NULL;
-    for (int attempt = 0;; attempt++) {
-        int status = 0;
-        char *err = NULL;
-        ai_post_ex_t ex = {0};
-        const char *used_url = url;
-        int rc = ai_sse_post_ex(url, &h, body, o, google_sse_event, &s, &status, &err, &ex);
-        if (rc == -1 && status == 404 && fallback_url && !s.b.started) {
-            free(err);
-            err = NULL;
-            free(ex.err_body);
-            ex.err_body = NULL;
-            used_url = fallback_url;
-            rc = ai_sse_post_ex(fallback_url, &h, body, o, google_sse_event, &s, &status, &err, &ex);
-        }
-        /* followGoogleContinuations: a segment that ended in CONTINUATION resumes with its token (top-level
-         * `continuationToken`) into the same message; a resume retries transient failures, since a failed one
-         * would discard every segment already streamed */
-        for (char *tok; (rc == 0 || rc == 1) && !s.error && (tok = google_cont_take(&s.cont));) {
-            json_t *pj = json_parse_str(body);
-            json_set_str(pj, "continuationToken", tok);
-            free(tok);
-            char *cbody = json_dump(pj, 0);
-            json_free(pj);
-            ai_stream_opts_t co = *o;
-            co.max_retries = GOOGLE_CONTINUATION_MAX_ATTEMPTS - 1;
-            free(err);
-            err = NULL;
-            free(ex.err_body);
-            ex = (ai_post_ex_t){0};
-            rc = ai_sse_post_ex(used_url, &h, cbody, &co, google_sse_event, &s, &status, &err, &ex);
-            free(cbody);
-        }
-        if (rc == -1 && status >= 400) {
-            char *e2 = google_error_text(status, err, ex.err_body);
-            free(err);
-            err = e2;
-        }
-        free(ex.err_body);
-        if (google_sse_empty_stop(&s, rc)) {
-            if (attempt >= MAX_EMPTY_STREAM_RETRIES) {
-                free(s.error);
-                s.error = xasprintf("Google API returned an empty response (finishReason STOP with no content) after %d attempts",
-                                    MAX_EMPTY_STREAM_RETRIES + 1);
-                result = google_sse_finish(&s, rc, err);
-                free(err);
-                break;
-            }
-            free(err);
-            int64_t until = mono_ms() + ((int64_t)EMPTY_STREAM_BASE_DELAY_MS << attempt);
-            bool cancelled = false;
-            while (mono_ms() < until) {
-                if (o->cancel && *o->cancel) {
-                    cancelled = true;
-                    break;
-                }
-                sleep_ms(20);
-            }
-            if (cancelled) {
-                result = google_sse_finish(&s, -2, NULL);
-                break;
-            }
-            /* restart with a clean message; "start" was already emitted */
-            google_sse_free(&s);
-            google_sse_init(&s, m, cb, ud);
-            s.b.started = true;
-            continue;
-        }
-        result = google_sse_finish(&s, rc, err);
-        free(err);
-        break;
-    }
-    google_sse_free(&s);
+    google_attempt_t at = {.m = m, .o = o, .url = url, .fallback_url = fallback_url, .h = &h, .body = body};
+    /* streamGoogleGenAI: one replay-safe provider-error retry around the single-fetch attempt */
+    json_t *result = ai_replay_safe_stream(google_stream_once, &at, o, cb, ud, false, GOOGLE_PROVIDER_ERROR_RETRIES);
     free(body);
     free(url);
     free(fallback_url);

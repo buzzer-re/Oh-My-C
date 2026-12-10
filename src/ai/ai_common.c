@@ -913,6 +913,129 @@ static char *trimmed_copy(const char *s) {
     return xstrndup(s, n);
 }
 
+/* ---------- HTML error pages (error/html-body.ts) ---------- */
+
+static bool html_word_ch(char c) { return isalnum((unsigned char)c) || c == '_'; }
+
+/* `name` at p, case-insensitive, followed by a word boundary (\b) */
+static bool html_name_at(const char *p, const char *name) {
+    size_t n = strlen(name);
+    return !strncasecmp(p, name, n) && !html_word_ch(p[n]);
+}
+
+bool ai_html_error_body(const char *body, const char *content_type) {
+    if (content_type && strcasestr(content_type, "text/html")) return true;
+    if (!body) return false;
+    while (isspace((unsigned char)*body)) body++;
+    if (!strncasecmp(body, "<html", 5) && !html_word_ch(body[5])) return true;
+    if (strncasecmp(body, "<!doctype", 9) || !isspace((unsigned char)body[9])) return false;
+    const char *p = body + 9;
+    while (isspace((unsigned char)*p)) p++;
+    return html_name_at(p, "html");
+}
+
+/* cleanHtmlFragment: tags to spaces, the common entities decoded (one pass), whitespace runs collapsed, trimmed, and cut
+ * at 200 UTF-16 units */
+static char *html_clean_fragment(const char *s, size_t n) {
+    static const char *const ent[][2] = {{"&amp;", "&"},   {"&lt;", "<"},   {"&gt;", ">"},    {"&quot;", "\""},
+                                         {"&#39;", "'"},   {"&#x27;", "'"}, {"&apos;", "'"},  {"&nbsp;", " "}};
+    sb_t t = SB_INIT;
+    for (size_t i = 0; i < n;) {
+        if (s[i] == '<') {
+            const char *gt = memchr(s + i, '>', n - i);
+            if (gt) {
+                sb_putc(&t, ' ');
+                i = (size_t)(gt - s) + 1;
+                continue;
+            }
+        }
+        sb_putc(&t, s[i++]);
+    }
+    sb_t d = SB_INIT;
+    for (size_t i = 0; i < t.len;) {
+        size_t k = 0;
+        if (t.s[i] == '&')
+            for (; k < ARRAY_LEN(ent); k++)
+                if (!strncasecmp(t.s + i, ent[k][0], strlen(ent[k][0]))) break;
+        if (t.s[i] == '&' && k < ARRAY_LEN(ent)) {
+            sb_append(&d, ent[k][1]);
+            i += strlen(ent[k][0]);
+        } else {
+            sb_putc(&d, t.s[i++]);
+        }
+    }
+    sb_free(&t);
+    sb_t o = SB_INIT;
+    size_t units = 0;
+    bool space = false;
+    for (size_t i = 0; i < d.len;) {
+        if (isspace((unsigned char)d.s[i])) {
+            space = true;
+            i++;
+            continue;
+        }
+        if (space && o.len) {
+            if (++units > 200) break;
+            sb_putc(&o, ' ');
+        }
+        space = false;
+        unsigned char c = (unsigned char)d.s[i];
+        size_t len = c < 0x80 ? 1 : c >= 0xf0 ? 4 : c >= 0xe0 ? 3 : c >= 0xc0 ? 2 : 1;
+        if (i + len > d.len) len = d.len - i;
+        units += len == 4 ? 2 : 1;
+        if (units > 200) break;
+        sb_appendn(&o, d.s + i, len);
+        i += len;
+    }
+    sb_free(&d);
+    return sb_detach(&o);
+}
+
+char *ai_summarize_html_error(const char *body, int status, const char *content_type) {
+    if (!ai_html_error_body(body, content_type)) return NULL;
+    if (!body) body = "";
+    /* <title\b[^>]*>([\s\S]*?)</title> */
+    for (const char *p = strcasestr(body, "<title"); p; p = strcasestr(p + 1, "<title")) {
+        if (html_word_ch(p[6])) continue;
+        const char *gt = strchr(p + 6, '>');
+        const char *end = gt ? strcasestr(gt + 1, "</title>") : NULL;
+        if (!end) break;
+        char *title = html_clean_fragment(gt + 1, (size_t)(end - gt - 1));
+        if (*title) return title;
+        free(title);
+        break;
+    }
+    /* script/style/noscript/svg blocks dropped; an unterminated one (body cut by the capture cap) runs to the end */
+    static const char *const noise[] = {"script", "style", "noscript", "svg"};
+    sb_t b = SB_INIT;
+    for (const char *p = body; *p;) {
+        size_t k = ARRAY_LEN(noise);
+        const char *gt = NULL;
+        if (*p == '<')
+            for (k = 0; k < ARRAY_LEN(noise); k++)
+                if (html_name_at(p + 1, noise[k]) && (gt = strchr(p + 1, '>'))) break;
+        if (k == ARRAY_LEN(noise)) {
+            sb_putc(&b, *p++);
+            continue;
+        }
+        size_t nl = strlen(noise[k]);
+        const char *q = gt + 1, *stop = NULL;
+        for (const char *c = strstr(q, "</"); c && !stop; c = strstr(c + 1, "</")) {
+            if (strncasecmp(c + 2, noise[k], nl)) continue;
+            const char *r = c + 2 + nl;
+            while (isspace((unsigned char)*r)) r++;
+            if (*r == '>') stop = r + 1;
+        }
+        sb_putc(&b, ' ');
+        p = stop ? stop : p + strlen(p);
+    }
+    char *stripped = html_clean_fragment(b.s ? b.s : "", b.len);
+    sb_free(&b);
+    if (*stripped) return stripped;
+    free(stripped);
+    return status ? xasprintf("HTTP %d HTML error page", status) : xstrdup("HTML error page");
+}
+
 /* getStringProperty: a string that is not blank */
 static const char *nonblank_prop(const json_t *o, const char *k) {
     const char *v = json_get_str(o, k);
@@ -924,13 +1047,19 @@ static const char *nonblank_prop(const json_t *o, const char *k) {
 
 /* createOpenAIHttpError's message merged with the captured body: `<status> <detail>` carrying the core message once,
  * plus the ` (type=… param=… code=…)` suffix of the payload (numbered by what is present, as formatCapturedHttpErrorParts) */
-static char *openai_error_text(int status, const char *raw, const char *notice) {
+static char *openai_error_text(int status, const char *raw, const char *notice, const char *content_type) {
     char *body = trimmed_copy(raw);
     if (!*body) {
         free(body);
         return xasprintf("%d status code (no body)%s%s", status, notice ? " " : "", notice ? notice : "");
     }
     json_t *j = json_parse_str(body);
+    /* captureOpenAIHttpError: a body that is no JSON but an HTML page is reduced to its summary */
+    char *html = j ? NULL : ai_summarize_html_error(raw, status, content_type);
+    if (html) {
+        free(body);
+        body = html;
+    }
     const json_t *obj = json_is_obj(j) ? j : NULL;
     const json_t *eo = json_get_obj(obj, "error");
     const char *es = json_get_str(obj, "error");
@@ -1016,9 +1145,17 @@ static char *captured_error_text(const char *raw) {
 }
 
 /* AnthropicApiError.fromResponse: the body as it came, cut at 64 KiB */
-static char *anthropic_error_text(int status, const char *raw) {
+static char *anthropic_error_text(int status, const char *raw, const char *content_type) {
     char *body = trimmed_copy(raw);
     char *r;
+    json_t *j = *body ? json_parse_str(body) : NULL;
+    /* a body that is no JSON but an HTML page is reduced to its summary */
+    char *html = *body && !j ? ai_summarize_html_error(body, status, content_type) : NULL;
+    json_free(j);
+    if (html) {
+        free(body);
+        body = html;
+    }
     if (!*body) r = xasprintf("%d status code (no body)", status);
     else if (strlen(body) > 64 * 1024) r = xasprintf("%d %.*s\n[Response body truncated after 64 KiB]", status, 64 * 1024, body);
     else r = xasprintf("%d %s", status, body);
@@ -1132,16 +1269,16 @@ static char *codex_error_text(int status, const char *raw, const http_headers_t 
 
 static char *http_error_text(int policy, int status, const char *url, const http_headers_t *h, const char *body) {
     switch (policy) {
-    case AI_RETRY_ANTHROPIC: return anthropic_error_text(status, body);
+    case AI_RETRY_ANTHROPIC: return anthropic_error_text(status, body, http_headers_get(h, "content-type"));
     case AI_RETRY_OPENAI: {
         if (g_req_model && str_eq(g_req_model->api, "azure-openai-responses")) return azure_error_text(status, body);
         /* captureOpenAIHttpError: headers do not reach persisted turns, so a zero x-ratelimit-limit-* allowance rides
          * in the text for the retry/rotation classifiers and the user (formatZeroAllowanceNotice) */
         const char *zero = status == 429 ? ai_zero_rate_limit_header(h) : NULL;
-        if (!zero) return openai_error_text(status, body, NULL);
+        if (!zero) return openai_error_text(status, body, NULL, http_headers_get(h, "content-type"));
         char *lname = str_lower(zero);
         char *notice = xasprintf("(%s: 0 \xe2\x80\x94 this plan grants no allowance for the model; switch models or upgrade the plan)", lname);
-        char *t = openai_error_text(status, body, notice);
+        char *t = openai_error_text(status, body, notice, http_headers_get(h, "content-type"));
         free(notice);
         free(lname);
         return t;

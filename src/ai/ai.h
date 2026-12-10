@@ -545,6 +545,11 @@ void ai_apply_inference_headers(http_headers_t *h, const ai_model_t *m, const ch
 /* text plus the retry-after hint and dump line the transport appended to its error err: for a provider whose own wording
  * wraps the failed response. Owned. */
 char *ai_rewrap_http_error(const char *text, const char *err);
+/* isHtmlErrorBody: an HTTP error body that is an HTML document (by content type or leading markup) */
+bool ai_html_error_body(const char *body, const char *content_type);
+/* summarizeHtmlErrorBody: one line from an HTML error page (its <title>, else its text without script/style/svg
+ * boilerplate, at most 200 chars, else "HTTP <status> HTML error page"); NULL when the body is no HTML. Owned. */
+char *ai_summarize_html_error(const char *body, int status, const char *content_type);
 /* the reason phrase of an HTTP status, "" when unknown */
 const char *ai_http_status_text(int status);
 /* stripRawHttpRequestDiagnostics: the error without its trailing local dump lines (hosts relaying it must not leak paths). Owned. */

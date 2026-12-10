@@ -383,6 +383,33 @@ int main(void) {
     CHECK(aie_status_from_text("Request failed with status 502") == 502);
     CHECK(aie_status_from_text("HTTP 404 page") == 404);
     CHECK(aie_status_from_text("no status here") == 0);
+    /* omp eeab1c4017: Cloudflare 520-524 and connection resets are transient; `API error (NNN)` carries the status */
+    CHECK(retriable("Google API error (524): A timeout occurred"));
+    CHECK(aie_status_from_text("Google API error (524): A timeout occurred") == 524);
+    CHECK(retriable("upstream connection reset by peer"));
+    CHECK(ai_provider_retryable_error("Google API error (522): Connection timed out", 0));
+    CHECK(ai_provider_retryable_error("Google API error (520): origin", 0));
+    CHECK(ai_provider_retryable_error("Generation failed with finish reason:  MALFORMED_RESPONSE", 0));
+    /* omp 002ea62d73: a gateway's 400 "read body failed" is overflow, under 400 only; one predicate for both arms */
+    CHECK(aie_is(aie_classify_text("400 read body failed: http: request body too large", 400, NULL, NULL), AIE_CONTEXT_OVERFLOW));
+    CHECK(!aie_is(aie_classify_text("500 read body failed", 500, NULL, NULL), AIE_CONTEXT_OVERFLOW));
+    CHECK(aie_overflow_text("400 read body failed", 400));
+    CHECK(!aie_overflow_text("429 Too many tokens, please wait", 429));
+    CHECK(aie_overflow_text("prompt is too long: 210000 tokens > 200000", 0));
+    {
+        char *s = ai_summarize_html_error("<!DOCTYPE html><html><head><title>example.com | 524: A timeout &amp; more</title>"
+                                          "</head><body>x</body></html>", 524, NULL);
+        CHECK(s && !strcmp(s, "example.com | 524: A timeout & more"));
+        free(s);
+        s = ai_summarize_html_error("<html><body><script>var a = 1;</script><h1>Bad\n  gateway</h1><style>p{}", 502, NULL);
+        CHECK(s && !strcmp(s, "Bad gateway"));
+        free(s);
+        s = ai_summarize_html_error("<div><script>cut off by the body cap", 502, "text/html; charset=utf-8");
+        CHECK(s && !strcmp(s, "HTTP 502 HTML error page"));
+        free(s);
+        CHECK(ai_summarize_html_error("{\"error\":\"x\"}", 500, "application/json") == NULL);
+        CHECK(ai_summarize_html_error("plain text <html>", 500, NULL) == NULL);
+    }
     CHECK(aie_is(aie_classify_text("prompt is too long: 210000 tokens > 200000", 400, NULL, NULL), AIE_CONTEXT_OVERFLOW));
     /* a 429/402 worded like an overflow is a throughput cap (Bedrock), not window excess */
     static const char BEDROCK_429[] = "429 Too many tokens, please wait before trying again. (type=rate_limit_error param=rate_limit_exceeded)";
