@@ -9,6 +9,7 @@
 #include "tools/hashline.h"
 #include "tools/magic.h"
 #include "tools/patch.h"
+#include "tools/jobtext.h"
 #include "tools/toolcmd.h"
 #include "tui/ansi.h"
 
@@ -1457,6 +1458,92 @@ static void push_tr(strvec_t *out, const char *label, const char *v) {
     free(t);
 }
 
+/* searchApprovalDetails: what a search looks for (when the tool takes a pattern or query), then the roots it searches
+ * as given, the cwd when none are, so the prompt names what an approval covers (omp caf960ad76) */
+static void search_details(const approval_call_t *c, const strvec_t *roots, const char *label, const json_t *value, strvec_t *out) {
+    if (label) push_tr(out, label, json_is_str(value) ? json_sv(value) : "(missing)");
+    strvec_t given = {0};
+    for (size_t i = 0; i < roots->n; i++) {
+        char *t = str_trim(roots->v[i]);
+        if (*t) strvec_push_own(&given, t);
+        else free(t);
+    }
+    char *where = given.n ? strvec_join(&given, "; ") : job_shorten_home(c->env && c->env->cwd ? c->env->cwd : "");
+    push_tr(out, "Path: ", where);
+    free(where);
+    strvec_free(&given);
+}
+
+static bool str_blank(const char *s) {
+    while (s && isspace((unsigned char)*s)) s++;
+    return !s || !*s;
+}
+
+static void push_steps(const json_t *steps, strvec_t *out) {
+    json_t *s;
+    json_arr_foreach(steps, i, s) {
+        if (!json_is_str(s)) continue;
+        char *label = xasprintf("Step %zu:\n", i + 1);
+        push_tr(out, label, json_sv(s));
+        free(label);
+    }
+}
+
+/* the task tool's rows (task/index.ts formatApprovalDetails): the spawn, or a batch's agents and its first item */
+static void task_details(const json_t *args, strvec_t *out) {
+    const char *agent = json_get_str(args, "agent"), *name = json_get_str(args, "name"), *model = json_get_str(args, "model");
+    if (agent) push_tr(out, "Agent: ", agent);
+    if (name && !str_blank(name)) push_tr(out, "Name: ", name);
+    if (model) push_tr(out, "Model: ", model);
+    if (json_get_str(args, "task")) push_tr(out, "Task:\n", json_get_str(args, "task"));
+    push_steps(json_get(args, "steps"), out);
+    const char *ctx = json_get_str(args, "context");
+    if (ctx && !str_blank(ctx)) push_tr(out, "Context:\n", ctx);
+    const json_t *tasks = json_get_arr(args, "tasks");
+    if (!json_len(tasks)) return;
+    /* each item's agent, else the default one */
+    strvec_t agents = {0};
+    VEC(size_t) counts = {0};
+    json_t *it;
+    json_arr_foreach(tasks, i, it) {
+        const char *a = json_get_str(it, "agent");
+        char *eff = a && !str_blank(a) ? str_trim(a) : xstrdup("task");
+        size_t k = 0;
+        while (k < agents.n && !str_eq(agents.v[k], eff)) k++;
+        if (k == agents.n) {
+            strvec_push(&agents, eff);
+            vec_push(&counts, 0);
+        }
+        counts.v[k]++;
+        free(eff);
+    }
+    sb_t sum = SB_INIT;
+    for (size_t k = 0; k < agents.n; k++) sb_appendf(&sum, "%s%s \xc3\x97%zu", k ? ", " : "", agents.v[k], counts.v[k]);
+    push_tr(out, "Batch agents: ", sb_cstr(&sum));
+    sb_free(&sum);
+    strvec_free(&agents);
+    vec_free(&counts);
+    const json_t *first = json_at(tasks, 0);
+    if (json_is_obj(first)) {
+        const char *fn = json_get_str(first, "name"), *fa = json_get_str(first, "agent");
+        if (fn && !str_blank(fn)) push_tr(out, "Name: ", fn);
+        char *eff = fa && !str_blank(fa) ? str_trim(fa) : xstrdup("task");
+        push_tr(out, "Agent: ", eff);
+        free(eff);
+        if (json_get_str(first, "task")) push_tr(out, "Task:\n", json_get_str(first, "task"));
+        push_steps(json_get(first, "steps"), out);
+    }
+    json_arr_foreach(tasks, i, it) {
+        const char *m = json_get_str(it, "model");
+        if (!m) continue;
+        char *label = xasprintf("Task %zu model: ", i + 1);
+        push_tr(out, label, m);
+        free(label);
+    }
+    size_t n = json_len(tasks);
+    if (n > 1) strvec_push_own(out, xasprintf("+%zu more task%s", n - 1, n == 2 ? "" : "s"));
+}
+
 static void details_raw(const approval_call_t *c, strvec_t *out) {
     const char *t = c->tool ? c->tool : "";
     const json_t *args = c->args;
@@ -1516,7 +1603,36 @@ static void details_raw(const approval_call_t *c, strvec_t *out) {
         const char *a = json_get_str(args, "action"), *f = json_get_str(args, "file");
         strvec_push_own(out, xasprintf("Action: %s", a ? a : "(missing)"));
         if (f && *f) push_tr(out, "File: ", f);
-    } else if (str_starts(t, "mcp__")) {
+    } else if (!strcmp(t, "read")) {
+        const char *p = json_get_str(args, "path");
+        push_tr(out, "Path: ", p && *p ? p : "(missing)");
+    } else if (!strcmp(t, "grep") || !strcmp(t, "ast_grep") || !strcmp(t, "find")) {
+        strvec_t roots = {0};
+        if (!strcmp(t, "find")) {
+            if (json_is_str(json_get(args, "path"))) strvec_push(&roots, json_get_str(args, "path"));
+        } else {
+            path_list(json_get(args, "path") ? json_get(args, "path") : json_get(args, "paths"), &roots);
+        }
+        search_details(c, &roots, !strcmp(t, "find") ? "Query: " : "Pattern: ",
+                       json_get(args, !strcmp(t, "find") ? "query" : !strcmp(t, "grep") ? "pattern" : "pat"), out);
+        strvec_free(&roots);
+    } else if (!strcmp(t, "glob")) {
+        strvec_t roots = {0};
+        char *sp = glob_search_path(args);
+        if (sp) {
+            json_t *v = json_str_own(sp);
+            path_list(v, &roots);
+            json_free(v);
+        }
+        search_details(c, &roots, NULL, NULL, out);
+        strvec_free(&roots);
+    } else if (!strcmp(t, "task")) {
+        task_details(args, out);
+    } else if (!strcmp(t, "web_search")) {
+        const char *q = json_get_str(args, "query");
+        push_tr(out, "Query: ", q ? q : "(missing)");
+    } else {
+        /* a tool without its own rows shows its arguments: no prompt asks without naming what it allows */
         approval_format_arguments(args, false, out);
     }
 }
@@ -2053,7 +2169,12 @@ char *approval_format_prompt(const approval_call_t *c, const char *reason) {
     return r;
 }
 
-/* approvalSummary: each detail's first line joined by ` · `, `…` when any has more lines */
+/* APPROVAL_SUMMARY_PAYLOAD_CHARS: characters of a collapsed argument payload the compact prompt keeps before `…` */
+#define APPROVAL_SUMMARY_PAYLOAD_CHARS 160
+
+/* approvalSummary: each detail's first line joined by ` · `, `…` when any has more lines; an argument payload
+ * (`Arguments:` then `{`/`[`) is collapsed onto the row instead, so the compact prompt still shows its values (omp
+ * a417263895) */
 static char *approval_summary(const strvec_t *details) {
     if (!details->n) return NULL;
     bool omitted = false;
@@ -2064,14 +2185,38 @@ static char *approval_summary(const strvec_t *details) {
         size_t hl = strlen(head);
         while (hl && isspace((unsigned char)head[hl - 1])) head[--hl] = 0;
         bool label_only = hl && head[hl - 1] == ':' && lines.n > 1;
-        size_t shown = lines.n > 3 ? 3 : lines.n;
-        if (shown > (label_only ? 2u : 1u)) omitted = true;
-        if (label_only) {
-            char *t = str_trim(lines.v[1]);
-            strvec_push_own(&heads, xasprintf("%s %s", head, t));
-            free(t);
+        char *body = label_only ? str_trim(lines.v[1]) : NULL;
+        if (body && (str_eq(body, "{") || str_eq(body, "["))) {
+            sb_t p = SB_INIT;
+            for (size_t k = 1; k < lines.n; k++) {
+                char *t = str_trim(lines.v[k]);
+                sb_appendf(&p, "%s%s", k > 1 ? " " : "", t);
+                free(t);
+            }
+            /* the first APPROVAL_SUMMARY_PAYLOAD_CHARS code points, trailing blanks dropped */
+            const char *s = sb_cstr(&p);
+            size_t at = 0, chars = 0;
+            while (at < p.len && chars < APPROVAL_SUMMARY_PAYLOAD_CHARS) {
+                uint32_t cp;
+                at += (size_t)utf8_decode(s + at, p.len - at, &cp);
+                chars++;
+            }
+            if (at < p.len) {
+                omitted = true;
+                while (at && isspace((unsigned char)s[at - 1])) at--;
+            }
+            strvec_push_own(&heads, xasprintf("%s %.*s", head, (int)at, s));
+            sb_free(&p);
+            free(body);
+            free(head);
+        } else if (label_only) {
+            size_t shown = lines.n > 3 ? 3 : lines.n;
+            if (shown > 2u) omitted = true;
+            strvec_push_own(&heads, xasprintf("%s %s", head, body));
+            free(body);
             free(head);
         } else {
+            if (lines.n > 1) omitted = true;
             strvec_push_own(&heads, head);
         }
         strvec_free(&lines);
