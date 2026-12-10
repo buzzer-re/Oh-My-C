@@ -98,6 +98,9 @@ bool usage_used_fraction(const json_t *limit, double *out);
 const char *usage_status_for(bool has, double fraction);
 /* formatLimitTitle: label plus " (tier)" unless the label names the tier (owned) */
 char *usage_limit_title(const json_t *limit);
+/* shownWindowLabel: whether a limit titled `label` shows its window label `win` (not when the label names it, nor
+ * when it names no period: "Quota window", Google AI Ultra's "Allowance") */
+bool usage_window_shown(const char *label, const char *win);
 /* collapseSharedUsageReports (owned deep copy) */
 json_t *usage_collapse_shared(const json_t *reports);
 /* summarizeUsageResetCredits: false when the report has no reset block */

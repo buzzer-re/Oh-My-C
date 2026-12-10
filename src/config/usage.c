@@ -1108,10 +1108,12 @@ char *usage_codex_label(const json_t *r, const json_t *peers, const char *base, 
     return sb_detach(&b);
 }
 
+bool usage_window_shown(const char *label, const char *win) {
+    return win && *win && strcasecmp(win, "quota window") && strcasecmp(win, "allowance") && !str_istr(label ? label : "", win);
+}
+
 static char *window_suffix(const char *label, const char *win) {
-    if (!win) return xstrdup("");
-    if (!strcasecmp(win, "quota window") || str_istr(label, win)) return xstrdup("");
-    return xasprintf(" \xe2\x80\x94 %s", win);
+    return usage_window_shown(label, win) ? xasprintf(" \xe2\x80\x94 %s", win) : xstrdup("");
 }
 
 static char *amount_text(const json_t *limit) {

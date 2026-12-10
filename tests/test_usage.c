@@ -28,6 +28,12 @@ static void eqs(char *got, const char *want, const char *what) {
 
 static void test_formatters(void) {
     eqs(usage_fmt_duration(0), "0ms", "duration 0");
+    /* shownWindowLabel (omp c8e1540739): no period named ("Quota window", "Allowance") or the label already names it */
+    CHECK(usage_window_shown("Claude Max", "5 Hour"), "a period shows");
+    CHECK(!usage_window_shown("Flash Lite", "Allowance"), "allowance names no period");
+    CHECK(!usage_window_shown("Requests", "Quota window"), "quota window names no period");
+    CHECK(!usage_window_shown("Weekly limit", "weekly"), "the label names the window");
+    CHECK(!usage_window_shown("Requests", NULL), "no window");
     eqs(usage_fmt_duration(999), "999ms", "duration ms");
     eqs(usage_fmt_duration(59960), "1m", "duration tenths rounding");
     eqs(usage_fmt_duration(6500), "6.5s", "duration s");

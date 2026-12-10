@@ -234,7 +234,7 @@ static char *limit_title(const json_t *l) {
     char *label = usage_limit_title(l);
     const json_t *w = json_get_obj(l, "window");
     const char *win = json_get_str(w, "label") ? json_get_str(w, "label") : json_get_str(json_get_obj(l, "scope"), "windowId");
-    if (!win || !strcasecmp(win, "quota window") || str_istr(label, win)) return label;
+    if (!usage_window_shown(label, win)) return label;
     char *r = xasprintf("%s (%s)", label, win);
     free(label);
     return r;
@@ -425,8 +425,14 @@ typedef struct {
     VEC(double) fr;
 } wstat_t;
 
+/* meterForLimit: a pool a window holds on its own. Google AI Ultra answers its allowance once per model, each model id
+ * its own meter */
 static char *meter_for(const json_t *r, const json_t *l) {
     const char *prov = json_get_str(r, "provider");
+    if (str_eq(prov, "google-ai-ultra")) {
+        const char *mid = json_get_str(json_get_obj(l, "scope"), "modelId");
+        return mid ? xstrdup(mid) : NULL;
+    }
     if (!str_eq(prov, "anthropic") && !str_eq(prov, "openai-codex")) return NULL;
     const char *tier = json_get_str(json_get_obj(l, "scope"), "tier");
     if (tier) {
@@ -506,8 +512,20 @@ static char *capacity_line(const json_t *reports, json_t *json_out) {
             for (size_t k = 0; k < st.v[s].fr.n; k++) used += st.v[s].fr.v[k];
             double acc = (double)st.v[s].fr.n, rem = MAX(0.0, acc - used);
             if (s) sb_append(&b, " \xc2\xb7 ");
-            sb_append(&b, st.v[s].window);
-            if (st.v[s].meter) sb_appendf(&b, " (%c%s)", toupper((unsigned char)st.v[s].meter[0]), st.v[s].meter + 1);
+            /* a model's own allowance goes by its rows' title, other meters by window and meter */
+            const json_t *model = NULL, *mr, *ml;
+            json_arr_foreach(st.v[s].meter ? reports : NULL, mi, mr) json_arr_foreach(json_get_arr(mr, "limits"), mj, ml) {
+                const json_t *sc = json_get_obj(ml, "scope");
+                if (!model && !json_get_str(sc, "tier") && str_eq(json_get_str(sc, "modelId"), st.v[s].meter)) model = ml;
+            }
+            if (model) {
+                char *t = limit_title(model);
+                sb_append(&b, t);
+                free(t);
+            } else {
+                sb_append(&b, st.v[s].window);
+                if (st.v[s].meter) sb_appendf(&b, " (%c%s)", toupper((unsigned char)st.v[s].meter[0]), st.v[s].meter + 1);
+            }
             sb_appendf(&b, " \xe2\x86\x92 %.2f/%zu %s used (%.2f\xc3\x97 quota left)", used, st.v[s].fr.n, st.v[s].fr.n == 1 ? "account" : "accounts", rem);
             if (json_out) {
                 json_t *o = json_obj();
@@ -735,7 +753,7 @@ static const char *history_status(bool has, double f, const char *status) {
 
 static char *history_title(const json_t *e) {
     const char *label = json_get_str(e, "label") ? json_get_str(e, "label") : "", *w = json_get_str(e, "windowLabel");
-    if (!w || !strcasecmp(w, "quota window") || str_istr(label, w)) return xstrdup(label);
+    if (!usage_window_shown(label, w)) return xstrdup(label);
     return xasprintf("%s (%s)", label, w);
 }
 
