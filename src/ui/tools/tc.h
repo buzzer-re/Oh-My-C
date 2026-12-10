@@ -169,7 +169,15 @@ char *tc_error_detail(const char *msg);                      /* "  msg" in error
 char *tc_empty_message(const char *msg);                     /* "⚠ msg" */
 char *tc_text_of(const json_t *content);                     /* first text block ("" none) */
 char *tc_json_inline(const json_t *args, int budget);         /* formatArgsInline */
-void tc_json_tree(const json_t *v, int max_depth, int max_lines, int max_scalar, bool hide_meta, strvec_t *out, bool *truncated);
+/* JsonLimits: levels of too-wide containers that open below the root's entries, rows at most, cells of a scalar */
+typedef struct {
+    int open, rows, scalar;
+} tc_json_limits_t;
+#define TC_COLLAPSED_JSON ((tc_json_limits_t){.open = 1, .rows = 6, .scalar = 60}) /* a collapsed tool's JSON body */
+#define TC_EXPANDED_JSON ((tc_json_limits_t){.open = 5, .rows = 200, .scalar = 2000}) /* expanded, and a tool's args */
+/* jsonRows: `v`'s tree rows (uncut to any width); the root's `i`/`__partialJson` keys left out when `hide_meta`;
+ * *cut set when the row limit cut it */
+void tc_json_rows(const json_t *v, const tc_json_limits_t *lim, bool hide_meta, strvec_t *out, bool *cut);
 void tc_push_wrapped(strvec_t *out, const char *s, int width);
 
 /* per-tool renderers (internal) */
