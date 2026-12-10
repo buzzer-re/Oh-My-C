@@ -132,6 +132,7 @@ typedef struct tool_env {
     bool ask_ui;               /* the protocol client answers `ask`: `--mode rpc-ui`, or an ACP client with form elicitation */
     tool_bridge_t *bridge;     /* client bridge (ACP; borrowed, NULL = local I/O) */
     bool find_enabled;         /* `find` is part of this session (set by tools_register_builtin) */
+    bool prewalk_owns_todo;    /* prewalk claims `todo` whatever todo.enabled says (ToolSession.prewalkOwnsTodo) */
     const char *delegation_bias; /* model delegation bias ("eager"/"balanced"/"restrained"/"gated"; static) */
     void *session;             /* app session (for task tool) */
     bool (*plan_mode_active)(struct tool_env *env); /* plan mode is on (the ask timeout is off); NULL: never */
@@ -219,6 +220,9 @@ void tools_register_builtin(agent_t *a, tool_env_t *env, const strvec_t *enabled
 const char *const *tools_default_names(void); /* canonical built-in order (NULL-terminated) */
 /* order tools canonically and mount discoverable ones as bash tool commands (call after all tools are added) */
 void tools_finalize(agent_t *a, const strvec_t *requested);
+/* reconcileBuiltinTools for one settings-gated built-in: register or drop `name` as builtin_allowed now says (and the
+ * explicit `enabled` list allows); true when the tool set changed (then tools_finalize and rebuild the prompt) */
+bool tools_sync_builtin(agent_t *a, tool_env_t *env, const char *name, const strvec_t *enabled);
 bool tools_scout_available(void);                     /* `scout` not in task.disabledAgents */
 bool tools_eager_delegation(const tool_env_t *env);   /* model delegation bias is "eager" */
 

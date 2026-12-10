@@ -14,12 +14,18 @@
 #define PLAN_TYPE "prewalk-plan"
 #define CONTINUE_TYPE "prewalk-continue"
 #define CHECKLIST_TYPE "prewalk-checklist"
+/* only the first continue nudge is free; later ones need a successful todo turn (omp 47f78fee44) */
+#define MAX_CONTINUE_NUDGES 2
 
 struct prewalk {
     pthread_mutex_t mu;
     const ai_model_t *target; /* armed target, NULL when disarmed */
     char *level;              /* its explicit thinking selector, NULL = keep */
     bool plan_injected, continue_pending, todo_seen;
+    int continue_nudges; /* continue nudges sent for the armed prewalk */
+    /* prewalk claims `todo` whatever todo.enabled says (ownsTodo): a startup arm or the first plan nudge claims it,
+     * /new releases it (omp 90fcad0469) */
+    bool owns_todo;
     /* the completed handoff (PrewalkHandoff), kept to return to the planning model on /new */
     const ai_model_t *h_source, *h_target;
     char *h_source_level, *h_target_level;
@@ -100,6 +106,7 @@ static void clear_state(prewalk_t *p) {
     free(p->level);
     p->level = NULL;
     p->plan_injected = p->continue_pending = p->todo_seen = false;
+    p->continue_nudges = 0;
 }
 
 /* #scrubPlanNudge: drop the plan nudge from the live context and pending queue (and a pending continuation) */
@@ -141,24 +148,30 @@ static void set_level(app_t *a, const char *level) {
     else if (level && strcmp(level, "inherit")) app_set_thinking_level(a, level);
 }
 
-/* #armPending: arm and return the plan nudge for the caller to deliver (NULL for a no-op target) */
-static json_t *arm_pending(app_t *a, const ai_model_t *target, const char *level) {
+/* reconcileBuiltinTools: `todo` follows todo.enabled or the claim; an exact --tools list without it stays without it */
+static bool todo_active(app_t *a);
+static void sync_todo(app_t *a) {
+    a->env->prewalk_owns_todo = a->prewalk->owns_todo;
+    if (a->opts.no_tools && !a->opts.tools) return;
+    if (!tools_sync_builtin(a->agent, a->env, "todo", a->opts.tools)) return;
+    tools_finalize(a->agent, a->opts.tools);
+    app_rebuild_system_prompt(a);
+}
+
+/* #armPending: false for a no-op target. Its plan nudge follows the first completed turn, as at startup, so the planner
+ * investigates before it is told to stop and plan (omp 90fcad0469). */
+static bool arm_pending(app_t *a, const ai_model_t *target, const char *level) {
     prewalk_t *p = a->prewalk;
     if (is_noop(a, target, level)) {
         disarm_noop(a, target);
-        return NULL;
+        return false;
     }
     p->target = target;
     free(p->level);
     p->level = level ? xstrdup(level) : NULL;
-    p->plan_injected = p->continue_pending = true;
-    p->todo_seen = false;
     app_notice(a, "info", "Prewalk: armed for %s/%s \xe2\x80\x94 will switch at the first edit/write once the todo list exists.",
                target->provider, target->id);
-    char *t = prompt_load("coding-agent/prompts/system/prewalk-plan.md");
-    json_t *m = custom_msg(PLAN_TYPE, t);
-    free(t);
-    return m;
+    return true;
 }
 
 bool prewalk_arm(app_t *a, const ai_model_t *target, const char *level) {
@@ -171,9 +184,7 @@ bool prewalk_arm(app_t *a, const ai_model_t *target, const char *level) {
                    p->target->id);
         ok = p->target == target && ((!p->level && !level) || (p->level && level && !strcmp(p->level, level)));
     } else {
-        json_t *m = arm_pending(a, target, level);
-        ok = m != NULL;
-        if (m) agent_steer(a->agent, m);
+        ok = arm_pending(a, target, level);
     }
     pthread_mutex_unlock(&p->mu);
     return ok;
@@ -261,13 +272,24 @@ void prewalk_on_turn_end(app_t *a, const agent_event_t *ev) {
         goto out;
     }
     const json_t *r;
+    bool todo_succeeded = false;
     json_arr_foreach(ev->tool_results, i, r) if (str_eq(json_get_str(r, "toolName"), "todo") && !json_get_bool(r, "isError", false))
-        p->todo_seen = true;
+        todo_succeeded = true;
+    if (todo_succeeded) p->todo_seen = true;
     bool has_results = json_len(ev->tool_results) > 0;
-    if (p->plan_injected && has_results) p->continue_pending = true;
-    else if (p->continue_pending) {
+    if (p->plan_injected && has_results) {
+        /* the plan -> todo -> prose -> write flow: read-only turns cannot re-arm the continuation forever */
+        if (p->continue_nudges == 0 || (todo_succeeded && p->continue_nudges < MAX_CONTINUE_NUDGES)) p->continue_pending = true;
+    } else if (p->continue_pending) {
         p->continue_pending = false;
+        p->continue_nudges++;
         steer_prompt(a, CONTINUE_TYPE, "prewalk-continue");
+    }
+    if (!p->plan_injected) {
+        /* the plan nudge below asks for a todo list, so its turn brings `todo` in; a tool set that still lacks it (an
+         * exact --tools list) leaves the gate open */
+        p->owns_todo = true;
+        if (!todo_active(a)) sync_todo(a);
     }
     bool gate = p->todo_seen || !todo_active(a);
     const json_t *action = NULL;
@@ -369,6 +391,9 @@ void prewalk_startup(app_t *a, int cli, const char *into, bool restoring) {
     char *lv = NULL;
     const ai_model_t *m = default_target(a, into, &lv);
     if (!m) return;
+    /* a spent startup arm still owns the list its target works through */
+    p->owns_todo = true;
+    sync_todo(a);
     /* like startup in omp: the guidance goes in at the first completed turn, not into an empty transcript; a
      * revived session already on the target its recorded handoff switched to has spent the prewalk */
     pthread_mutex_lock(&p->mu);
@@ -404,20 +429,26 @@ void prewalk_new_session(app_t *a) {
             set_level(a, src_level);
     }
     free(src_level);
-    if (!enabled) return;
-    char *lv = NULL;
-    const ai_model_t *m = default_target(a, NULL, &lv);
-    if (m) {
-        pthread_mutex_lock(&p->mu);
-        if (is_noop(a, m, lv)) disarm_noop(a, m);
-        else {
-            p->target = m;
-            p->level = lv;
-            lv = NULL;
+    if (enabled) {
+        char *lv = NULL;
+        const ai_model_t *m = default_target(a, NULL, &lv);
+        if (m) {
+            pthread_mutex_lock(&p->mu);
+            if (is_noop(a, m, lv)) disarm_noop(a, m);
+            else {
+                p->target = m;
+                p->level = lv;
+                lv = NULL;
+            }
+            pthread_mutex_unlock(&p->mu);
         }
-        pthread_mutex_unlock(&p->mu);
+        free(lv);
     }
-    free(lv);
+    /* a re-armed session keeps the claim; otherwise `todo` follows todo.enabled again */
+    if (p->owns_todo && !p->target) {
+        p->owns_todo = false;
+        sync_todo(a);
+    }
 }
 
 /* ---------- /prewalk (builtin-modes.ts) ---------- */

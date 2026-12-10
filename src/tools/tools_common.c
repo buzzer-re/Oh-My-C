@@ -425,7 +425,7 @@ static bool builtin_allowed(tool_env_t *env, const char *name) {
     bool no_edit = str_eq(tool_edit_mode_setting(), "none");
     if (!strcmp(name, "edit")) return !no_edit;
     if (!strcmp(name, "bash") || !strcmp(name, "powershell")) return no_edit || setting_on("bash.enabled", true);
-    if (!strcmp(name, "todo")) return setting_on("todo.enabled", true);
+    if (!strcmp(name, "todo")) return setting_on("todo.enabled", true) || env->prewalk_owns_todo;
     if (!strcmp(name, "glob")) return setting_on("glob.enabled", true);
     if (!strcmp(name, "grep")) return setting_on("grep.enabled", true);
     if (!strcmp(name, "ast_grep")) return setting_on("astGrep.enabled", false);
@@ -496,6 +496,27 @@ void tools_register_builtin(agent_t *a, tool_env_t *env, const strvec_t *enabled
             agent_add_tool(a, t);
         }
     }
+}
+
+bool tools_sync_builtin(agent_t *a, tool_env_t *env, const char *name, const strvec_t *enabled) {
+    size_t ci = ARRAY_LEN(CTORS);
+    for (size_t i = 0; i < ARRAY_LEN(CTORS); i++)
+        if (str_eq(CTORS[i].name, name)) ci = i;
+    if (ci == ARRAY_LEN(CTORS)) return false;
+    bool want = (!enabled || strvec_contains(enabled, name)) && builtin_allowed(env, name), has = false;
+    pthread_mutex_lock(&a->mu);
+    for (size_t i = 0; i < a->all_tools.n && !has; i++) has = str_eq(a->all_tools.v[i]->name, name);
+    pthread_mutex_unlock(&a->mu);
+    if (want == has) return false;
+    if (!want) {
+        agent_remove_tool(a, name);
+        return true;
+    }
+    agent_tool_t *t = CTORS[ci].ctor(env);
+    if (!t) return false;
+    t->discoverable = in_list(DISCOVERABLE, t->name);
+    agent_add_tool(a, t);
+    return true;
 }
 
 /* upstream tool `label` / `summary` (catalog line for tool commands) */
