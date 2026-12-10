@@ -865,7 +865,7 @@ int main(void) {
     /* model_perf: tps over total duration, ttft only when 0 < ttft < duration */
     double tps, ttft, n;
     CHECK(!model_perf_get("anthropic/claude-opus-4-8", &tps, &ttft, &n));
-    check_cell("anthropic", "claude-opus-4-8", true, "~83t/s"); /* the bundled output speed (omp 19e696e080) */
+    check_cell("anthropic", "claude-opus-4-8", true, "~82t/s"); /* the bundled output speed (omp 19e696e080; v19.4.10 catalog) */
     check_cell("anthropic", "claude-sonnet-4-5", true, "");      /* no bundled speed */
     model_perf_record("anthropic/claude-opus-4-8", 500, 4000, 800);
     model_perf_record("anthropic/claude-opus-4-8", 100, 1000, 5000); /* bogus ttft ignored */
