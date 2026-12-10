@@ -414,6 +414,15 @@ static void test_catalog_policy(void) {
     CHECK(compat_catalog_policy("openai", "openai-completions", "gpt-5.5", "supportsWebsockets") == NULL);
     CHECK(compat_catalog_policy("openai-codex", "openai-codex-responses", "gpt-5.5", "supportsWebsockets") == NULL);
     CHECK(catalog_find("factory-droid", "muse-spark-1.3") && catalog_find("factory-droid", "gemini-4-argon"));
+    /* Muse Ember 1.1 text loops: semantic loop guard on every host's 1.1 line, never 1.0 (omp f6866939e2) */
+    static const char *const ember[][3] = {{"opencode-go", "muse-ember-1.1-free", "semantic"}, {"meta", "muse-ember-1.1", "semantic"},
+                                           {"openrouter", "meta/muse-ember-1.1:free", "semantic"}, {"meta", "muse-ember-1.0", NULL},
+                                           {"opencode-go", "subq-savant-1.4-free", NULL}};
+    for (size_t i = 0; i < sizeof ember / sizeof *ember; i++) {
+        const ai_model_t *em = catalog_find(ember[i][0], ember[i][1]);
+        const char *lg = em ? json_sv(compat_catalog_policy(em->provider, em->api, em->id, "thinkingLoopGuard")) : "missing";
+        CHECK(ember[i][2] ? str_eq(lg, ember[i][2]) : lg == NULL);
+    }
 }
 
 /* thinking-capability.ts: cache key, validation, freshness and the overlay on a provisional ladder (omp 3f8862bf9e) */
