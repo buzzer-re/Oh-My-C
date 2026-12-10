@@ -1122,7 +1122,7 @@ static char *branch_body(tree_sel_t *t, const ct_row_t *br, size_t node, bool se
     return sb_detach(&b);
 }
 
-static void render_list(tree_sel_t *t, int width, strvec_t *out) {
+static void render_list(tree_sel_t *t, int width, int max_rows, strvec_t *out) {
     ensure(t);
     size_t total = t->total;
     if (!t->vis.n) {
@@ -1157,12 +1157,12 @@ static void render_list(tree_sel_t *t, int width, strvec_t *out) {
         return;
     }
     /* centred window over the visible rows */
-    int n = (int)t->vis.n, h = MIN(t->max_rows, n);
+    int n = (int)t->vis.n, h = MIN(max_rows, n);
     int si = (int)MAX(0, sel_index(t));
-    int start = MAX(0, MIN(si - t->max_rows / 2, n - h)), end = MIN(n, start + h);
+    int start = MAX(0, MIN(si - max_rows / 2, n - h)), end = MIN(n, start + h);
     int deepest = 0;
     for (int i = start; i < end && t->filter != F_BRANCHES; i++) deepest = MAX(deepest, t->rows.v[t->vis.v[i]].depth);
-    bool bar = t->max_rows < n;
+    bool bar = max_rows < n;
     int cw = bar ? MAX(0, width - 1) : width;
     int ts = 0, te = 0;
     if (bar) {
@@ -1248,8 +1248,13 @@ static void tree_render(tui_component_t *c, int width, strvec_t *out) {
     int inner = MAX(1, width - 4);
     strvec_t body = {0};
     strvec_push(&body, "");
+    /* the key help wraps across rows (omp 6fec252ea1); the rows past its first come out of the list */
     char *help = help_text(), *hm = S(TUI_TC_MUTED, help);
-    strvec_push_own(&body, tui_truncate_to_width(hm, inner, NULL));
+    strvec_t help_rows = {0};
+    tui_wrap_text_with_ansi(hm, inner, &help_rows);
+    for (size_t i = 0; i < help_rows.n; i++) strvec_push(&body, help_rows.v[i]);
+    int list_rows = MAX(1, t->max_rows - (int)(help_rows.n > 1 ? help_rows.n - 1 : 0));
+    strvec_free(&help_rows);
     free(help), free(hm);
     char *prompt = S(TUI_TC_MUTED, "Search:"), *pr = xasprintf("%s ", prompt);
     strvec_push_own(&body, ui_input_render(&t->search, pr, inner, t->base.focused && !t->labeling));
@@ -1264,7 +1269,7 @@ static void tree_render(tui_component_t *c, int width, strvec_t *out) {
         char *h = xasprintf("%s: save  %s: cancel", en, esc), *d = S(TUI_TC_DIM, h);
         strvec_push_own(&body, tui_truncate_to_width(d, inner, NULL));
         free(en), free(esc), free(h), free(d);
-    } else render_list(t, inner, &body);
+    } else render_list(t, inner, list_rows, &body);
     strvec_push(&body, "");
     strvec_push_own(out, ui_box_top(width, "Session Tree"));
     for (size_t i = 0; i < body.n; i++) {

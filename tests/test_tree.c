@@ -238,11 +238,12 @@ static void test_tree_selector(void) {
     tui_component_t *c = ui_tree_selector_new(s->entries, ids[14], 40, "default", &cb);
     strvec_t out = {0};
     plain(c, 120, &out);
-    /* omp 18.14.2 at 120x40 (tests/tui/specs/tree.json) */
+    /* omp 18.14.2 at 120x40 (tests/tui/specs/tree.json); the key help wraps (omp 19.4.10 6fec252ea1) */
     static const char *const WANT[] = {
         "╭─ Session Tree ───────────────────────────────────────────────────────────────────────────────────────────────────────╮",
         "│                                                                                                                      │",
-        "│ ⏎: switch. Alt+↑/Alt+↓: previous/next turn. PgUp/PgDn (←/→): page. Home/End: first/last item. ⇧⏎: summarize & switc… │",
+        "│ ⏎: switch. Alt+↑/Alt+↓: previous/next turn. PgUp/PgDn (←/→): page. Home/End: first/last item. ⇧⏎: summarize &        │",
+        "│ switch. ⇧L: label. Alt+B: graph/entries. Ctrl+O: filter. Alt+D/Alt+T/Alt+U/Alt+L/Alt+A: filter. Type to search       │",
         "│ Search:                                                                                                              │",
         "├──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤",
         "│                                                                                                                      │",
@@ -279,9 +280,9 @@ static void test_tree_selector(void) {
     /* search narrows; Esc clears the search before closing */
     key(c, "build");
     plain(c, 120, &out);
-    CHECK(strstr(out.v[3], "Search: build"));
+    CHECK(strstr(out.v[4], "Search: build"));
     size_t rows = 0;
-    for (size_t i = 6; i + 2 < out.n; i++) rows += out.v[i][0] && strstr(out.v[i], "build") != NULL;
+    for (size_t i = 7; i + 2 < out.n; i++) rows += out.v[i][0] && strstr(out.v[i], "build") != NULL;
     CHECK(rows == 2); /* the bash result has no searchable text (its call args are not indexed) */
     if (rows != 2 || getenv("TREE_DEBUG"))
         for (size_t i = 0; i < out.n; i++) fprintf(stderr, "%s\n", out.v[i]);
@@ -289,13 +290,13 @@ static void test_tree_selector(void) {
     key(c, "\x1b");
     CHECK(!cancelled);
     plain(c, 120, &out);
-    CHECK(str_eq(out.v[3], "│ Search:                                                                                                              │"));
+    CHECK(str_eq(out.v[4], "│ Search:                                                                                                              │"));
     strvec_free(&out);
     /* Shift+L edits the selected entry's label */
     key(c, "\x1b[H\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B"); /* home, 6 x down: "user: And add a test target" */
     key(c, "L");
     plain(c, 120, &out);
-    CHECK(strstr(out.v[6], "Label (empty to remove):"));
+    CHECK(strstr(out.v[7], "Label (empty to remove):"));
     strvec_free(&out);
     key(c, "tests\r");
     CHECK(str_eq(last_label_id, ids[13]) && str_eq(last_label, "tests"));
@@ -320,9 +321,9 @@ static void test_tree_selector(void) {
     session_append_model_change(e, "mock/mock-1", NULL);
     c = ui_tree_selector_new(e->entries, e->leaf_id, 40, "default", &cb);
     plain(c, 120, &out);
-    CHECK(strstr(out.v[6], "1 entries hidden by the current filter [default]"));
-    CHECK(strstr(out.v[7], "Press Alt+A to show all, Alt+D for default"));
-    CHECK(strstr(out.v[8], "(0/1)"));
+    CHECK(strstr(out.v[7], "1 entries hidden by the current filter [default]"));
+    CHECK(strstr(out.v[8], "Press Alt+A to show all, Alt+D for default"));
+    CHECK(strstr(out.v[9], "(0/1)"));
     strvec_free(&out);
     tui_component_destroy(c);
     session_free(e);
