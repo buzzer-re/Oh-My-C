@@ -336,6 +336,8 @@ bool toolcard_tracked(const msgview_t *v); /* some registry above still borrows 
 void toolcard_preview(ui_t *u, const char *id, const char *name, const json_t *args);
 /* omp setArgsComplete at message_end: the assistant message's tool-call arguments are final */
 void toolcard_args_complete(ui_t *u, const json_t *msg);
+/* the ask panel mounted: a started ask card's streamed draft gives way to it */
+void toolcard_ask_shown(void);
 /* a new assistant message starts streaming: forget the previous message's previews */
 void toolcard_stream_begin(void);
 /* a provider replay restarted the streaming message: drop previews of tool calls it no longer holds */

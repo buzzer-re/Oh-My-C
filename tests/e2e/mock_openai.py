@@ -18,6 +18,7 @@ Display commands (used by tests/tui/compare.sh to exercise transcript views):
   - "calls:[[tool, args, text?], ...]" sequential tool calls (an optional text streams before its call), then
     "script done"
   - "batch:[[tool, args], ...]" all the tool calls in one assistant message, then the usual "Tool said:" answer
+  - "askhold:<at>:<secs>:<html>" an ask call whose arguments stall <secs> once <at> characters of them streamed
   - model "mock-flaky"        every request fails with HTTP 429 (retry fallback chains)
   - model "mock-prefill"      every request fails with a 400 worded as a context overflow (text-only overflow)
   - a compaction summary (tool-less) or handoff-document request whose messages mention SLOWSUMMARY answers after 4 s
@@ -377,6 +378,7 @@ class H(BaseHTTPRequestHandler):
                 kind, rest = ("call", 'advise:{"note":"Check the empty-input edge case","severity":"concern"}') if "ADVISE_ME" in u else ("say", "silent")
             elif "<advisory" in u:
                 kind, rest = "say", "acknowledged advisory"
+            hold = None
             if kind == "bash": name, args = "bash", {"command": rest}
             elif kind == "write":
                 p, _, t = rest.partition(":"); name, args = "write", {"path": p, "content": t}
@@ -427,6 +429,9 @@ class H(BaseHTTPRequestHandler):
                     chunks.append({**base, "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]})
             elif kind == "edit": name, args = "edit", {"input": rest.replace("\\n", "\n")}
             elif kind == "todo": name, args = "todo", {"op": "init", "items": rest.split(",")}
+            elif kind == "askhold":  # askhold:<at>:<secs>:<html>: the ask call's arguments stall <secs> past char <at>
+                at, secs, html = rest.split(":", 2)
+                name, args, hold = "ask", {"html": html.replace("\\n", "\n")}, (int(at), float(secs))
             else:
                 # a handoff document must open with its Goal heading (omp 421281302f); "BADHANDOFF" in the transcript
                 # makes it a malformed one
@@ -439,11 +444,14 @@ class H(BaseHTTPRequestHandler):
                 chunks.append({**base, "choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0, "id": "call_1", "type": "function", "function": {"name": name, "arguments": ""}}]}}]})
                 for i in range(0, len(a), 7):
                     chunks.append({**base, "choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0, "function": {"arguments": a[i:i+7]}}]}}]})
+                    if hold and i < hold[0] <= i + 7: chunks.append(hold[1])
                 chunks.append({**base, "choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]})
         chunks.append({**base, "choices": [], "usage": {"prompt_tokens": 100, "completion_tokens": 20, "total_tokens": 120}})
         def w(b):
             self.wfile.write(b"%x\r\n" % len(b) + b + b"\r\n")
         for c in chunks:
+            if isinstance(c, float):
+                self.wfile.flush(); time.sleep(c); continue
             w(b"data: " + json.dumps(c).encode() + b"\n\n")
             if pace: self.wfile.flush(); time.sleep(pace)
         w(b"data: [DONE]\n\n")

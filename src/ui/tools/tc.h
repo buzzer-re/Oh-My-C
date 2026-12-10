@@ -11,6 +11,7 @@
 
 #include "core/core.h"
 #include "core/json.h"
+#include "text/htmlform.h"
 #include "tui/theme.h"
 
 typedef struct {
@@ -251,6 +252,10 @@ char *tc_format_number(double n);                           /* formatNumber: 1.2
 char *tc_italic(const char *s);
 /* wrapPrefixedLine: `prefix` + wrapped content, continuation rows behind `cont` */
 void tc_wrap_prefixed(const char *prefix, const char *cont, const char *content, int width, strvec_t *out);
+/* html-form blocks shared by the ask card and the ask panel (tc_ask.c) */
+char *tc_form_sanitize(const char *s);                       /* tabs expanded, control bytes dropped, \n kept */
+char *tc_form_trunc(const char *s, int w, const char *ellipsis); /* truncateToWidth; a plain string's ellipsis unreset */
+void tc_form_table(const hf_block_t *blk, int width, strvec_t *out); /* a table block's rows */
 
 /* web helpers (tc_web.c) */
 char *tc_url_domain(const char *url);                        /* hostname without www. */

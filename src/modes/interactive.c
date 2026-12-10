@@ -1467,6 +1467,7 @@ static void form_done(void *ud, json_t *data, json_t *notes, bool timed_out) {
 static void form_start(void *ud) {
     ui_t *u = ud;
     ui_form_dialog_show(u, u->form_html, u->form_timeout, u->app->env->cwd, form_done, u);
+    toolcard_ask_shown();
 }
 
 /* the dialog's signal aborted while the form waited (the run aborted, or a message the user sent instead): close it

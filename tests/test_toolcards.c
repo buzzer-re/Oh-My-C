@@ -535,7 +535,7 @@ int main(void) {
     /* replayed transcripts (tests/tui/specs) against omp captures (omp 19.4.0) */
     static const char *const SPECS[] = {"ws", "goal", "find", "ast", "ask", "debug", "task", "wait", "lsp1", "lsp2", "cells", "github", "ghwatch", "located"};
     for (size_t i = 0; i < ARRAY_LEN(SPECS); i++) run_spec(SPECS[i]);
-    /* omp 093f499464: the pending ask call paints no transcript card (the ask panel over the composer owns the
+    /* omp 093f499464: the started ask call paints no transcript card (the ask panel over the composer owns the
      * questions while they wait); the result card draws each field's question over its answer. The spec_ask capture
      * predates HTML forms (recapture pending), so check the shapes here. */
     {
@@ -545,9 +545,10 @@ int main(void) {
         CHECK(spec != NULL, "ask spec");
         const json_t *e = json_at(spec, 1);
         tc_call_t c = call("ask", json_get(e, "args"), NULL, false);
+        c.exec_started = c.args_complete = true;
         strvec_t out = {0};
         tc_render(&c, 80, &out);
-        CHECK(out.n == 0, "ask pending call paints nothing");
+        CHECK(out.n == 0, "ask started call paints nothing");
         strvec_free(&out);
         json_t *r = json_obj(), *content = json_arr(), *blk = json_obj();
         json_set_str(blk, "type", "text");
@@ -587,6 +588,24 @@ int main(void) {
         strvec_free(&out);
         json_free(r);
         json_free(spec);
+    }
+    /* omp bd542d4521: an ask call whose html still streams draws the draft form in a pending frame, the html cut before
+     * an unfinished tag and a trailing partial entity */
+    {
+        json_t *a = J("{\"html\":\"<form><p>Tom &amp; Jerry &am\"}");
+        tc_call_t c = call("ask", a, NULL, false);
+        strvec_t out = {0};
+        tc_render(&c, 60, &out);
+        CHECK(has_row(&out, "Ask") && has_row(&out, "Tom & Jerry") && !has_row(&out, "&am"), "ask draft cuts a partial entity");
+        strvec_free(&out);
+        json_free(a);
+        a = J("{\"html\":\"<form><fieldset><legend>Pick</legend><label><input type=\\\"radio\\\" name=\\\"a\\\" value=\\\"x\\\" "
+              "checked> X</label><label><input type=\\\"ra\"}");
+        c = call("ask", a, NULL, false);
+        tc_render(&c, 60, &out);
+        CHECK(has_row(&out, "Pick") && has_row(&out, "\xe2\x97\x89 X") && !has_row(&out, "type="), "ask draft cuts a partial tag");
+        strvec_free(&out);
+        json_free(a);
     }
     /* omp a1e7a928: `!` runs keep the loader, then `exit N` / `cancelled`, in the frame's bottom border */
     {
