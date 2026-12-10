@@ -126,11 +126,24 @@ int cmd_login(cparse_t *p) {
         free(c);
         free(y);
     } else {
-        char *s = who && str_eq(type, "oauth") ? xasprintf("\nLogged in to %s as %s", name, who) : xasprintf("\nLogged in to %s", name);
+        /* connectedProviderName(info.id, info.name): a linked account reads as the provider's `connected-name` */
+        const char *cn = catalog_provider_auth_text(provider, "connectedName");
+        const char *shown = cn ? cn : name;
+        char *s = who && str_eq(type, "oauth") ? xasprintf("\nLogged in to %s as %s", shown, who) : xasprintf("\nLogged in to %s", shown);
         char *g = cli_green(s);
         printf("%s\n", g);
         free(g);
         free(s);
+        char *cmd = xasprintf("`%s login %s`", CLI_BIN, provider);
+        json_t *fu = auth_login_follow_ups(provider, cmd), *f;
+        json_arr_foreach(fu, i, f) {
+            bool warn = str_eq(json_get_str(f, "tone"), "warning");
+            char *t = warn ? cli_yellow(json_get_str(f, "text")) : cli_dim(json_get_str(f, "text"));
+            printf(warn ? "\n%s\n\n" : "%s\n", t);
+            free(t);
+        }
+        json_free(fu);
+        free(cmd);
         char *path = omc_agent_path("auth.json");
         char *m = xasprintf("Credentials saved to %s", path), *dm = cli_dim(m);
         printf("%s\n", dm);

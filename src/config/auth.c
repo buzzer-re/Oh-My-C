@@ -171,6 +171,35 @@ const char *auth_store_id(const char *provider) {
     return s ? s : provider;
 }
 
+/* oauth-terminal.ts loginFollowUps: why the provider is off when the stored grant lacks its `required-scope`, else its
+ * `login-notice` (both warning-toned), then its `manage-url` (dim). Owned [{tone, text}]. */
+json_t *auth_login_follow_ups(const char *provider, const char *login_command) {
+    json_t *out = json_arr();
+    json_t *cred = auth_get_credential_raw(auth_store_id(provider));
+    const char *notice = catalog_provider_auth_text(provider, "loginNotice");
+    const char *url = catalog_provider_auth_text(provider, "manageUrl");
+    const char *named = catalog_provider_auth_text(provider, "connectedName");
+    char *text = NULL;
+    if (str_eq(json_get_str(cred, "type"), "oauth") && catalog_provider_access_off(provider, json_get_str(cred, "scope")))
+        text = xasprintf("%s is off: the sign-in did not grant it. Run %s to turn it on.", named ? named : provider,
+                         login_command);
+    else if (notice) text = xstrdup(notice);
+    if (text) {
+        json_t *l = json_obj();
+        json_set_str(l, "tone", "warning");
+        json_set(l, "text", json_str_own(text));
+        json_push(out, l);
+    }
+    if (url) {
+        json_t *l = json_obj();
+        json_set_str(l, "tone", "dim");
+        json_set(l, "text", json_str_own(xasprintf("Manage " OMC_NAME "'s access: %s", url)));
+        json_push(out, l);
+    }
+    json_free(cred);
+    return out;
+}
+
 /* ---------- refresh ---------- */
 
 static int64_t normalized_expiry(const json_t *d, const json_t *e);

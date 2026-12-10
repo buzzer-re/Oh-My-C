@@ -1937,6 +1937,14 @@ void add_activity_warning(ui_t *u, const char *text) {
     add_view(u, v);
 }
 
+/* a pre-styled transcript line (StatusBlock / outcome rows): `styled` carries its own colors, newlines split rows */
+void add_styled_notice(ui_t *u, const char *styled) {
+    msgview_t *v = mv_new(MV_NOTICE);
+    v->level = "styled";
+    v->text = xstrdup(styled);
+    add_view(u, v);
+}
+
 /* ---------------------------------------------------------------------- */
 /* pinned error banner                                                     */
 /* ---------------------------------------------------------------------- */

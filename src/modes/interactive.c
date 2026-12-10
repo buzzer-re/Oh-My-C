@@ -298,6 +298,7 @@ static void ui_apply_partial(void *ud) {
 }
 
 static void async_wait_end(ui_t *u);
+static void active_model_notice(ui_t *u);
 
 static void ui_apply_event(void *ud) {
     uiev_t *e = ud;
@@ -450,6 +451,7 @@ static void ui_apply_event(void *ud) {
         ui_signals_agent_start();
         ui_chrome_turn(u, true);
         ui_agent_start(u);
+        active_model_notice(u); /* a session that started on a plan model has had no switch to announce it */
         break;
     default: break;
     }
@@ -560,8 +562,37 @@ static void ui_notice(void *ud, const char *level, const char *text) {
     tui_post(u->tui, post_notice, e);
 }
 
+/* ui-helpers.ts showActiveModelNotice: the line a provider declares for its models (`active-notice`, "Using your
+ * Google AI Ultra plan · Gemini 4 Neon"), once per model the session switches to or first runs */
+static char *g_active_notice_key;
+
+static void active_model_notice(ui_t *u) {
+    app_t *a = u->app;
+    const ai_model_t *m = a ? a->model : NULL;
+    const char *notice = m ? catalog_provider_auth_text(m->provider, "activeNotice") : NULL;
+    char *key = notice ? xasprintf("%s\n%s/%s", a->session ? session_id(a->session) : "", m->provider, m->id) : NULL;
+    if (str_eq(key, g_active_notice_key) || (!key && !g_active_notice_key)) {
+        free(key);
+        return;
+    }
+    free(g_active_notice_key);
+    g_active_notice_key = key;
+    if (!key) return;
+    char *text = xasprintf("%s \xc2\xb7 %s", notice, m->name ? m->name : m->id);
+    char *styled = tui_fgs(NULL, TUI_TC_DIM, text);
+    add_styled_notice(u, styled);
+    free(styled);
+    free(text);
+}
+
 static void post_notice(void *x) {
     uiev_t *e = x;
+    if (!strcmp(e->name, "model_changed")) {
+        active_model_notice(e->u);
+        tui_request_render(e->u->tui);
+        uiev_free(e);
+        return;
+    }
     if (!strcmp(e->name, "retry-recovered")) {
         ui_retry_recovered(e->u, e->out);
         tui_request_render(e->u->tui);

@@ -205,6 +205,8 @@ static void reread_context_for_switch(app_t *a, const ai_model_t *prev) {
 
 void app_model_state_changed(app_t *a, const ai_model_t *prev_model, const char *prev_thinking) {
     reread_context_for_switch(a, prev_model);
+    /* the TUI's model_changed (showActiveModelNotice); RPC and ACP read the structured event below */
+    if (prev_model != a->model && a->notice) a->notice(a->notice_ud, "model_changed", "");
     if (!a->session_event) return;
     if (prev_model != a->model) {
         json_t *e = json_obj();

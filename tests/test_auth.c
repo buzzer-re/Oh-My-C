@@ -907,6 +907,37 @@ int main(void) {
         CHECK(c == NULL, "ultra sign-out removes the credential");
         json_free(c);
     }
+    /* ---- loginFollowUps: a grant without the plan scope leaves the plan off, else the terms notice; then manage-url ---- */
+    {
+        json_t *row = json_obj();
+        json_set_str(row, "type", "oauth");
+        json_set_str(row, "access", "gu-a1");
+        json_set_str(row, "refresh", "gu-r1");
+        json_set_int(row, "expires", now_ms() + 3600000);
+        json_set_str(row, "scope", "openid email");
+        peer_write("google-ai-ultra", row);
+        auth_reload();
+        json_t *fu = auth_login_follow_ups("google-ai-ultra", "/login google-ai-ultra");
+        CHECK(json_len(fu) == 2 && str_eq(json_get_str(json_at(fu, 0), "tone"), "warning") &&
+                  str_eq(json_get_str(json_at(fu, 0), "text"),
+                         "Google AI Ultra plan is off: the sign-in did not grant it. Run /login google-ai-ultra to turn it on.") &&
+                  str_eq(json_get_str(json_at(fu, 1), "tone"), "dim") &&
+                  str_eq(json_get_str(json_at(fu, 1), "text"), "Manage omc's access: https://myaccount.google.com/connections"),
+              "ultra follow-ups without the plan scope");
+        json_free(fu);
+        json_set_str(row, "scope", "openid https://www.googleapis.com/auth/generative-language.peruserquota email");
+        peer_write("google-ai-ultra", row);
+        auth_reload();
+        fu = auth_login_follow_ups("google-ai-ultra", "/login google-ai-ultra");
+        CHECK(json_len(fu) == 2 && str_starts(json_get_str(json_at(fu, 0), "text"), "Google AI Ultra requests follow the Gemini API Unpaid Services Terms"),
+              "ultra follow-ups with the plan scope show the terms notice");
+        json_free(fu);
+        fu = auth_login_follow_ups("anthropic", "/login anthropic");
+        CHECK(json_len(fu) == 0, "no follow-ups without notice rules");
+        json_free(fu);
+        json_free(row);
+        auth_logout("google-ai-ultra");
+    }
     test_dpop_proof();
 
     if (mock > 0) {

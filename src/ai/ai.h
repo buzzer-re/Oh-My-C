@@ -85,6 +85,11 @@ bool ai_command_values_enabled(void);
 void catalog_set_unpaused_providers(const json_t *ids);
 /* auth rule `login-warning "<text>"` (providerLoginWarning): the account risk a new login must accept first. Borrowed */
 const char *catalog_provider_login_warning(const char *provider);
+/* one string field of the provider's auth rule: "connectedName", "activeNotice", "loginNotice", "manageUrl",
+ * "requiredScope" (compat/auth.ts provider* readers). Borrowed, NULL when absent */
+const char *catalog_provider_auth_text(const char *provider, const char *field);
+/* providerAccessOff: a login granting `scope` (NULL = unknown, never off) lacks the rule's `required-scope` */
+bool catalog_provider_access_off(const char *provider, const char *scope);
 const ai_model_t *catalog_register(json_t *model_obj); /* takes ownership; for custom/discovered models */
 /* a standalone model over `raw` (owned; never indexed) that keeps `base`'s context policy and per-api defaults (none for a
  * `rebuilt` row with a complete compat record); catalog_model_free releases both */

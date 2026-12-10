@@ -74,5 +74,8 @@ bool auth_login_listed(const json_t *descriptor);
 char *auth_login_name(const json_t *descriptor);
 /* provider id a login stores its credential under (descriptor `storeAs`, e.g. openai-codex-device -> openai-codex) */
 const char *auth_store_id(const char *provider);
+/* loginFollowUps: the lines a successful login prints under its success line, [{tone: "warning"|"dim", text}] (owned);
+ * `login_command` is how the caller's surface signs in again (`omc login <id>`, `/login <id>`) */
+json_t *auth_login_follow_ups(const char *provider, const char *login_command);
 
 #endif
