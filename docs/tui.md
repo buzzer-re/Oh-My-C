@@ -469,8 +469,14 @@ Ports of omp's terminal-capabilities.ts image/hyperlink policy, kitty-graphics.t
   iTerm2 for iTerm2, none for VS Code/Alacritty; `PI_FORCE_IMAGE_PROTOCOL` overrides; Kitty is dropped inside tmux
   without `allow-passthrough`, under Paseo and Herdr. A DA1 reply with attribute 4 or an XTSMGRAPHICS geometry upgrades
   an unknown terminal to SIXEL (not inside tmux). Cell size comes from CSI 16 t, DEC 2048 in-band resize reports or iTerm2
-  `ReportCellSize` (default 9x18); a change re-renders every image.
-- **Image rows (`tui_image_render`):** fit into `width-2` columns and `tui.maxInlineImageColumns/Rows` (100 / 20, at most 60%
+  `ReportCellSize` (default 9x18); a change re-renders every image. In a local Windows Terminal (`WT_SESSION`, no SSH or
+  multiplexer: terminal id `windowsTerminal`) the displayed cell shape is read from WT's settings.json (`tui/wtcell.c`:
+  the `WT_PROFILE_ID` profile over `profiles.defaults`, `font.cellWidth` / `font.cellHeight`; native `%LOCALAPPDATA%`, or
+  under WSL the Windows account's LocalAppData via the drive mount, the interop PATH or the account named like the Linux
+  user) at startup and 250 ms after a resize burst: images lay out in that cell while SIXEL rasters stay in the reported
+  10x20 one, and `/debug` terminal state shows `(shown as WxH)`.
+- **Image rows (`tui_image_render`):** fit (fitImage: columns round down and the image shrinks to them uniformly) into
+  `width-2` columns and `tui.maxInlineImageColumns/Rows` (100 / 20, at most 60%
   of the screen). Kitty transmits each image id once (`a=t`, 4096-byte chunks) through a queue the renderer writes before
   the frame; terminals with Unicode placeholders get a text grid of U+10EEEE cells, others `rows-1` reserved rows and a last
   row `ESC 7 CUU a=p ESC 8`. iTerm2 and SIXEL use the same reserved-row shape. Image rows skip width fitting and are

@@ -16,6 +16,7 @@
 #include "tools/outsink.h"
 
 #include <ctype.h>
+#include <math.h>
 #include <sys/stat.h>
 #include <time.h>
 
@@ -203,7 +204,15 @@ char *ui_debug_terminal_state(int cols, int rows, bool sync_output) {
     sb_append(&b, "Terminal State\n\xe2\x94\x81\xe2\x94\x81\xe2\x94\x81\xe2\x94\x81\xe2\x94\x81\xe2\x94\x81\xe2\x94\x81"
                   "\xe2\x94\x81\xe2\x94\x81\xe2\x94\x81\xe2\x94\x81\xe2\x94\x81\xe2\x94\x81\xe2\x94\x81\n");
     sb_appendf(&b, "Detected:     %s\n", id);
-    sb_appendf(&b, "Geometry:     %dx%d cells \xc2\xb7 cell %dx%dpx\n", cols, rows, cw, ch);
+    sb_appendf(&b, "Geometry:     %dx%d cells \xc2\xb7 cell %dx%dpx", cols, rows, cw, ch);
+    if (tui_cell_aspect() > 0) { /* the cell images are laid out in, width to one decimal */
+        double lw, lh;
+        tui_layout_cell(&lw, &lh);
+        double w = round(lw * 10) / 10;
+        if (w == floor(w)) sb_appendf(&b, " (shown as %.0fx%d)", w, ch);
+        else sb_appendf(&b, " (shown as %.1fx%d)", w, ch);
+    }
+    sb_putc(&b, '\n');
     if (mux) sb_appendf(&b, "Multiplexer:  %s\n", mux);
     else sb_append(&b, "Multiplexer:  none\n");
     sb_append(&b, "\nSubprotocols\n");
