@@ -2390,6 +2390,9 @@ bool ui_focus_agent(ui_t *u, const char *id, char **err) {
     u->view = child;
     free(u->focus_id);
     u->focus_id = xstrdup(id);
+    json_t *ref = agents_get(id);
+    u->focus_handed_at = str_eq(json_get_str(ref, "status"), "running") ? 0 : agents_accepted_at(id);
+    json_free(ref);
     ix_view_subscribe(u, child, true);
     set_working(u, child);
     ui_chat_rebuild(u);
@@ -2436,6 +2439,32 @@ void ui_left_tap(ui_t *u) {
 /* ======================================================================================================== */
 /* ---------- registry changes -> badge, HUD, hub, focus ---------- */
 
+/* #ended: how a registry change ends the focused agent (`ref` NULL: gone): parked, aborted, or `done` once a run
+ * handed its result over (a run that hands nothing over, a reply to what the user sent from the view, keeps it) */
+static const char *focus_ended(ui_t *u, const json_t *ref) {
+    if (!ref) return "gone";
+    const char *st = json_get_str(ref, "status");
+    if (str_eq(st, "parked") || str_eq(st, "aborted")) return st;
+    int64_t at = agents_accepted_at(u->focus_id);
+    if (str_eq(st, "idle") && at && at != u->focus_handed_at) return "done";
+    return NULL;
+}
+
+/* #leave: the ended agent's parent while that is live (running or idle), else the main session. omp's
+ * "Agent <id> is <state>; returned to <where>" status lands before the rebuilt transcript settles, as in ui_unfocus. */
+static void focus_leave(ui_t *u, const json_t *ref) {
+    const char *pid = ref ? json_get_str(ref, "parentId") : NULL;
+    json_t *parent = pid && !str_eq(pid, "Main") ? agents_get(pid) : NULL;
+    const char *pst = json_get_str(parent, "status");
+    if (parent && (str_eq(pst, "running") || str_eq(pst, "idle"))) {
+        char *err = NULL;
+        ui_focus_agent(u, pid, &err);
+        free(err); /* not viewable after all: main below */
+    }
+    json_free(parent);
+    if (u->focus_id && (!pid || !str_eq(u->focus_id, pid))) ui_unfocus(u, NULL);
+}
+
 static void agents_sync(void *ud) {
     ui_t *u = ud;
     pthread_mutex_lock(&u->mu);
@@ -2443,13 +2472,7 @@ static void agents_sync(void *ud) {
     pthread_mutex_unlock(&u->mu);
     if (u->focus_id) {
         json_t *ref = agents_get(u->focus_id);
-        const char *st = ref ? json_get_str(ref, "status") : NULL;
-        if (!ref || str_eq(st, "parked") || str_eq(st, "aborted")) {
-            char *id = xstrdup(u->focus_id);
-            char *m = xasprintf("Agent %s is %s; returned to main session", id, ref ? st : "gone");
-            ui_unfocus(u, m);
-            free(m), free(id);
-        }
+        if (focus_ended(u, ref)) focus_leave(u, ref);
         json_free(ref);
     }
     if (u->hub) refresh_rows(u->hub);

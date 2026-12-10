@@ -146,6 +146,7 @@ struct ui {
     /* session focus (agenthub.c, SessionFocusController): the view shows a subagent's live session */
     app_t *view;                    /* pinned subagent session the transcript/status line show; NULL = main */
     char *focus_id;                 /* its registry id */
+    int64_t focus_handed_at;        /* #handedOverAt: a handover already on record when the view focused it */
     struct agent_hub *hub;          /* open Agent Hub overlay (agenthub.c) */
     tui_component_t *subagent_hud;  /* "Subagents · N running" block above the editor */
     int64_t last_left_tap;          /* ←← double-tap detector (LEFT_DOUBLE_TAP_*) */

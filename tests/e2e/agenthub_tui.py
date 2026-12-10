@@ -81,6 +81,13 @@ try:
     step("left left", ["\x1b[D", "\x1b[D"], "Agent Hub", gap=0.15)
     step("focus", ["\r"], "Complete assignment thoroughly")
     step("unfocus", ["\x1b"], "Background job completed", timeout=20)
+    # a viewed agent that hands its result over returns the view to its parent, here Main (omp c3db2d93eb)
+    time.sleep(0.5)
+    gamma = "call:task:" + json.dumps({"context": "ctx", "tasks": [{"task": "slow:5:gamma done"}]})
+    step("spawn again", [gamma, "\r"], "1 running", timeout=20)
+    step("hub again", ["\x1ba"], "Agent Hub", "1 running")
+    step("focus running", ["\r"], "slow:5:gamma done")
+    step("returned", [], "Background job completed", timeout=25)
 finally:
     try:
         os.write(fd, b"\x04")

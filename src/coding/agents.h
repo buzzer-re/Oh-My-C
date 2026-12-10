@@ -103,6 +103,8 @@ bool agents_cancel(const char *id); /* proc://<id>/kill for an agent */
  * Owned. */
 json_t *agents_list(void);
 json_t *agents_get(const char *id);                     /* one listed ref (owned) or NULL */
+/* lifecycle.acceptedAt: when the agent's last executor run handed its result over (ms), 0 = never */
+int64_t agents_accepted_at(const char *id);
 void agents_counts(size_t *running, size_t *inspectable); /* running subagents / listed subagents */
 json_t *agents_messages(const char *id);                /* transcript messages (owned clone) or NULL */
 /* `x`: abort a running turn and release the agent as an `aborted` tombstone; false + *err (owned) when unknown */
