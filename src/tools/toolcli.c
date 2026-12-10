@@ -324,7 +324,7 @@ static void collect_leaves(const json_t *schema, bool parent_required, strvec_t 
         if (!json_is_obj(child)) continue;
         bool required_here = parent_required && req_has(schema, name);
         strvec_push(path, name);
-        if (json_get_obj(child, "properties")) {
+        if (json_len(json_get_obj(child, "properties"))) { /* hasNamedProperties: a record is a JSON-object leaf */
             collect_leaves(child, required_here, path, out, depth + 1);
         } else {
             leaf_t *l = xcalloc(1, sizeof *l);
@@ -468,7 +468,7 @@ static void object_fields_help(sb_t *b, const json_t *schema, const char *prefix
         const json_t *r;
         json_arr_foreach(req, k, r) freq |= json_is_str(r) && !strcmp(json_sv(r), name);
         freq = freq && required;
-        if (json_get_obj(field, "properties")) {
+        if (json_len(json_get_obj(field, "properties"))) {
             object_fields_help(b, field, fp, freq, depth + 1);
             free(fp);
             continue;
@@ -940,7 +940,11 @@ json_t *toolcli_parse_args(const json_t *schema, const strvec_t *argv, const too
                 usage_err(&e, "invalid value for `%s`; expected a flag without a value", a);
                 break;
             }
-            json_t *v = inl ? coerce(l, inl, a, &e) : json_bool(!negative);
+            /* a space-separated `true`/`false` is the flag's value (omp 80c75a4be8) */
+            const char *val = inl;
+            if (!val && !negative && i + 1 < argv->n && (str_eq(argv->v[i + 1], "true") || str_eq(argv->v[i + 1], "false")))
+                val = argv->v[++i];
+            json_t *v = val ? coerce(l, val, a, &e) : json_bool(!negative);
             if (v) insert_value(overrides, &l->path, v, false);
             continue;
         }
@@ -1001,16 +1005,19 @@ static void err_result(toolcli_result_t *r, const char *name, const char *msg, i
     r->exit_code = code;
 }
 
+/* requestsToolHelp: `-h`/`--help` before the end-of-options marker, alongside any other arguments */
+bool toolcli_requests_help(const strvec_t *argv) {
+    for (size_t i = 0; i < argv->n; i++) {
+        if (str_eq(argv->v[i], "--")) return false;
+        if (str_eq(argv->v[i], "-h") || str_eq(argv->v[i], "--help")) return true;
+    }
+    return false;
+}
+
 void toolcli_run(const char *name, const strvec_t *argv, const toolcli_opts_t *o, const toolcli_host_t *host,
                  toolcli_result_t *res) {
     memset(res, 0, sizeof *res);
-    bool help = false;
-    for (size_t i = 0; i < argv->n; i++) help |= str_eq(argv->v[i], "-h") || str_eq(argv->v[i], "--help");
-    if (help) {
-        if (argv->n != 1) {
-            err_result(res, name, "--help cannot be combined with invocation arguments", 2);
-            return;
-        }
+    if (toolcli_requests_help(argv)) {
         res->out = toolcli_render_help(name, host->description, host->schema);
         res->err = xstrdup("");
         res->exit_code = 0;

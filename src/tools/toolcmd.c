@@ -1254,7 +1254,8 @@ static bool cwd_relative_value(const char *v) {
 }
 
 /* cwdRelativePathArgument: the first path argument resolving against the session cwd: a relative value, or a declared
- * path parameter left out (tools default it to the cwd); owned key, *value NULL for an omitted one */
+ * path parameter left out (tools default it to the cwd); a property marked `"x-omp-path": false` is not a local path.
+ * Owned key, *value NULL for an omitted one */
 static char *cwd_relative_path_argument(const json_t *args, const json_t *schema, const char **value) {
     strvec_t keys = {0};
     const char *k;
@@ -1266,6 +1267,8 @@ static char *cwd_relative_path_argument(const json_t *args, const json_t *schema
     *value = NULL;
     for (size_t i = 0; i < keys.n && !hit; i++) {
         if (!path_argument(keys.v[i])) continue;
+        const json_t *mark = json_get(json_get(json_get_obj(schema, "properties"), keys.v[i]), "x-omp-path");
+        if (json_is_bool(mark) && !mark->u.b) continue;
         const json_t *val = json_get(args, keys.v[i]);
         if (!val) {
             hit = xstrdup(keys.v[i]);
@@ -1348,10 +1351,22 @@ static void dispatch_call(void *ud, json_t *args, toolcli_result_t *res) {
     dispatch_t *d = ud;
     toolcmd_run_t *r = d->run;
     agent_tool_t *t = d->tool;
-    /* tools resolve relative paths against the session cwd, not the shell's after a `cd` (omp 9b5ae70e0f) */
+    /* tools resolve relative paths against the session cwd, not the shell's after a `cd` (omp 9b5ae70e0f); a parameter
+     * marked `"x-omp-path": "cwd"` receives the shell's directory when omitted (applyShellCwd, omp 80c75a4be8) */
     const char *session_cwd = r->env ? r->env->cwd : NULL;
     const char *pval = NULL;
-    char *pkey = cwd_relative_path_argument(args, t->parameters, &pval);
+    char *pkey = NULL;
+    if (!d->shell_cwd || !session_cwd || strcmp(d->shell_cwd, session_cwd)) {
+        const char *ck = NULL, *k;
+        json_t *pv;
+        json_obj_foreach(json_get_obj(t->parameters, "properties"), i, k, pv) if (!ck && str_eq(json_get_str(pv, "x-omp-path"), "cwd")) ck = k;
+        const json_t *cv = ck ? json_get(args, ck) : NULL;
+        if (ck && !cv) {
+            if (shell_cwd_differs(d->shell_cwd, session_cwd)) json_set_str(args, ck, d->shell_cwd);
+        } else if (!(cv && json_is_str(cv) && path_is_absolute(json_sv(cv)))) {
+            pkey = cwd_relative_path_argument(args, t->parameters, &pval);
+        }
+    }
     if (pkey && shell_cwd_differs(d->shell_cwd, session_cwd)) {
         char *what = pval ? xasprintf("--%s %s", pkey, pval) : xasprintf("--%s (omitted)", pkey);
         res->out = xstrdup("");
@@ -1479,7 +1494,7 @@ static void handle_request(toolcmd_run_t *r, const char *name, const strvec_t *a
     pthread_mutex_lock(&r->mu);
     unsigned index = r->invocations++;
     pthread_mutex_unlock(&r->mu);
-    bool help_only = argv->n == 1 && (str_eq(argv->v[0], "-h") || str_eq(argv->v[0], "--help"));
+    bool help_only = toolcli_requests_help(argv);
     agent_t *a = r->agent;
     agent_tool_t *tool = NULL;
     if (toolcmd_transport_active(a)) tool = special_tool(a, name);

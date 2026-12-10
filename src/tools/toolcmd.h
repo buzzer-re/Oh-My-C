@@ -51,6 +51,8 @@ json_t *toolcli_normalize_schema(const json_t *schema);
 char *toolcli_render_help(const char *name, const char *description, const json_t *schema);
 /* parseToolArgs: owned args object, or NULL with *err (owned usage message) */
 json_t *toolcli_parse_args(const json_t *schema, const strvec_t *argv, const toolcli_opts_t *o, char **err);
+/* requestsToolHelp: `-h`/`--help` before the end-of-options marker */
+bool toolcli_requests_help(const strvec_t *argv);
 /* runToolCli: help, usage errors (exit 2) or host->call */
 void toolcli_run(const char *name, const strvec_t *argv, const toolcli_opts_t *o, const toolcli_host_t *host,
                  toolcli_result_t *res);
