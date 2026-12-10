@@ -309,6 +309,7 @@ int main(void) {
         {"cd packages/coding-agent && RUST_LOG=debug cargo test", "cargo-test"},
         {"set -euo pipefail\nexport FOO=1\npytest -q", "pytest"},
         {"nohup env FOO=1 timeout -s TERM 30s make test", "make-test"},
+        {"setsid -f make test", "make-test"},
         {"bash -lc \"cd /tmp && npm run lint\"", "npm-lint"},
         {"sleep 2 && echo slow-finished", "sleep"},
         {"sleep 30s", "sleep"},

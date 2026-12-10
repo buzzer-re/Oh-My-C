@@ -298,7 +298,7 @@ static void unwrap_command(const stoks_t *t, int depth, stoks_t *out) {
         } else if (!strcmp(name, "sudo")) {
             i++;
             skip_flags(t, &i, SUDO_VALUE_FLAGS);
-        } else if (!strcmp(name, "nohup") || !strcmp(name, "time") || !strcmp(name, "command") || !strcmp(name, "exec") ||
+        } else if (!strcmp(name, "nohup") || !strcmp(name, "setsid") || !strcmp(name, "time") || !strcmp(name, "command") || !strcmp(name, "exec") ||
                    !strcmp(name, "unbuffer") || !strcmp(name, "caffeinate")) {
             i++;
             skip_flags(t, &i, NULL);

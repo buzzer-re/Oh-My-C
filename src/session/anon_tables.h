@@ -438,7 +438,7 @@ static const char *const ANON_SHELL_COMMANDS[] = {
 };
 
 static const char *const ANON_COMMAND_PREFIXES[] = {
-    "sudo", "env", "time", "timeout", "nohup", "xargs", "do", "then", "else",
+    "sudo", "env", "time", "timeout", "nohup", "setsid", "xargs", "do", "then", "else",
     NULL,
 };
 
