@@ -152,7 +152,7 @@ static void set_level(app_t *a, const char *level) {
 static bool todo_active(app_t *a);
 static void sync_todo(app_t *a) {
     a->env->prewalk_owns_todo = a->prewalk->owns_todo;
-    if (a->opts.no_tools && !a->opts.tools) return;
+    if (a->opts.no_tools) return; /* a restricted tool list stays as built */
     if (!tools_sync_builtin(a->agent, a->env, "todo", a->opts.tools)) return;
     tools_finalize(a->agent, a->opts.tools);
     app_rebuild_system_prompt(a);
