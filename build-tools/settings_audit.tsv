@@ -213,7 +213,7 @@ bash.reapBackground	omc-only	removed upstream in omp 19.4.10 (interactive sessio
 encourageEdits	omc-only	removed upstream in omp 19.4.9 (the edit instruction is unconditional); stream b removes omc's reader
 composer.predictionTimeoutMs	inert	added in omp 19.4.10: stream e wires the prediction deadline
 dev.perfSampling	inert	added in omp 19.4.10: no CPU sampler or /perf (out of scope)
-compaction.idleMethodOrder	inert	added in omp 19.4.10: stream d wires unified compaction methods
+compaction.idleMethodOrder	inert	no idle compaction (the idle and cold-resume ladder it orders)
 compaction.spotlightTargetTokens	inert	added in omp 19.4.10: spotlight compaction needs the omp-hosted Spotlight service
 relocateForeignReasoning	inert	added in omp 19.4.9: stream a wires it
 compaction.strategy	omc-only	legacy omp key; omp migrates it into compaction.methodOrder at load and deletes it
