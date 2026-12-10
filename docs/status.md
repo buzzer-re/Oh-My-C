@@ -85,7 +85,8 @@ moving to the background after the 60 s foreground window (omc's cells stay in t
   that `wait`, `proc://` and the jobs list see; bash `async` and `async.enabled`, `bash.autoBackground.*`,
   `eval.autoBackground.*`, `bash.reapBackground` removed; a bash command still running after the 60 s foreground
   window becomes a job. Built on the real bash (jobs found from the process side), not omp's shell engine; Windows
-  publishes no shell jobs.
+  publishes no shell jobs. A shell job ends when its process does, even though bash hands over the exit status only
+  once the shell is idle, so its duration and the 1 s quick-success rule (no completion notice) match omp's.
 - `task.pendingJobs` (handoff by default): a finishing subagent's running shell jobs move to its spawner, survive its
   session end and are named in `<handed-off-jobs>`; `block` keeps the subagent until they end. A job whose shell ended
   before it reports `lost: the shell ended`.

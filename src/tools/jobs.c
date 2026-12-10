@@ -339,6 +339,7 @@ struct job {
     bool caption_asked;     /* the caption was decided: requested, or found unneeded */
     job_caption_t *caption;
     int64_t started, ended, delivered_at;
+    int64_t exited_at;     /* when the work itself ended (a shell child's process), 0: when fn returns */
     char *result;
     sb_t output;
     bool done, delivered, failed, hidden, attached, cancelled, quiet;
@@ -512,6 +513,12 @@ void job_set_terminal(bgjob_t *job, char *text) {
     pthread_mutex_unlock(&o->mu);
 }
 
+void job_set_exited(bgjob_t *job, int64_t at) {
+    jobs_t *o = lock_owner(job);
+    job->exited_at = at;
+    pthread_mutex_unlock(&o->mu);
+}
+
 int64_t job_tail_seen(bgjob_t *job) {
     jobs_t *o = lock_owner(job);
     int64_t n = job->tail_seen;
@@ -534,7 +541,7 @@ static void *job_thread(void *p) {
     x->result = res ? res : xstrdup("");
     x->failed = failed;
     x->cancelled = x->cancel != 0;
-    x->ended = now_ms();
+    x->ended = x->exited_at ? x->exited_at : now_ms();
     x->done = true;
     if (x->spared) { /* its process is over (or no longer watched): teardowns may treat the pid as anyone's again */
         ptab_unspare(x->pid);

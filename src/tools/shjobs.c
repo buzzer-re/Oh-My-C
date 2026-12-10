@@ -245,8 +245,11 @@ static char *child_body(bgjob_t *job, void *ud, bool *failed) {
     }
     int status = -2;
     if (!cancelled && !timed_out && c->shell_pid) {
-        /* bash has its status; it hands it over once no command holds the shell. A shell closed with its session (a
-         * job handed to the spawner outlives it) took the status along: omp's exit kind `lost` */
+        /* the process ended now; bash hands its status over only once no command holds the shell, which can be long
+         * after (the job's end and quiet-success window follow the process, as omp's own shell reports it at once).
+         * A shell closed with its session (a job handed to the spawner outlives it) took the status along: omp's
+         * exit kind `lost` */
+        job_set_exited(job, now_ms());
         while ((status = shell_child_status(c->shell_pid, c->pid)) == -1 && !*cancel) sleep_ms(200);
     }
     char *text;
