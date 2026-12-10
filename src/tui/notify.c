@@ -133,6 +133,10 @@ static const char *detect(bool query_tmux) {
         if (env_get("VSCODE_PID")) return "vscode";
         if (env_get("ALACRITTY_WINDOW_ID")) return "alacritty";
     }
+    /* isWindowsTerminal: a local session (SSH and multiplexers inherit WT_SESSION) */
+    if (env_get("WT_SESSION") && !env_get("SSH_CONNECTION") && !env_get("SSH_TTY") && !env_get("SSH_CLIENT") && !any_multiplexer() &&
+        (!env_get("TERM_PROGRAM") || str_eq(env_get("TERM_PROGRAM"), "Windows_Terminal")))
+        return "windowsTerminal";
     if (str_ieq(env_get("LC_TERMINAL"), "iTerm2") && !tui_inside_multiplexer()) return "iterm2";
     if (query_tmux && tui_inside_tmux()) {
         strvec_t names = query_tmux_client_names();

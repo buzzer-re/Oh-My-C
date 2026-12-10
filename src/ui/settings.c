@@ -229,6 +229,7 @@ static bool condition_ok(const char *c) {
     if (!strcmp(c, "autoThinkingActive")) return str_eq(get_str("defaultThinkingLevel", "high"), "auto");
     if (!strcmp(c, "usageAwareFallbackEnabled")) return get_bool("retry.usageAwareFallback", false);
     if (!strcmp(c, "planModeEnabled")) return get_bool("plan.enabled", true);
+    if (!strcmp(c, "tokenUsageShown")) return get_bool("display.showTokenUsage", false);
     if (!strcmp(c, "planAutosaveEnabled")) return get_bool("plan.enabled", true) && get_bool("plan.autosave", false);
     /* these editors write the global layer: hidden while a project layer supplies the list, so it is never promoted */
     if (!strcmp(c, "contextFilesExtraNotProject")) return !str_eq(settings_provenance("contextFiles.extra"), "project");
@@ -1855,9 +1856,11 @@ static void apply_change(settings_view_t *v, const char *path) {
         tui_md_set_code_frame(get_bool("tui.codeFrame", false));
         ui_chat_rebuild(u);
     }
-    /* usage rows, cache-miss markers and the compacted-history collapse are baked in at build time */
+    /* usage rows (and their step captions), cache-miss markers and the compacted-history collapse are baked in at build
+     * time */
     if (!strcmp(path, "display.cacheMissMarker") || !strcmp(path, "display.collapseCompacted") ||
-        !strcmp(path, "display.showTokenUsage") || !strcmp(path, "display.showTurnTime"))
+        !strcmp(path, "display.showTokenUsage") || !strcmp(path, "display.showTurnTime") ||
+        !strcmp(path, "display.stepSummaries"))
         ui_chat_rebuild(u);
     if (!strcmp(path, "autolearn.enabled") || !strcmp(path, "memory.backend")) autolearn_reconcile(u->app);
     ui_chrome_setup(u);

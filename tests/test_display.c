@@ -5,6 +5,7 @@
 #include "coding/tokrate.h"
 #include "img/img.h"
 #include "tui/termcaps.h"
+#include "tui/wtcell.h"
 #include "ui/ui.h"
 #include "tui/theme.h"
 
@@ -83,14 +84,26 @@ static bool sixel_decode(const char *s, sixel_img_t *o) {
 
 static void test_images(void) {
     clear_env();
-    /* calculateImageFit: 48x24 px into 98 columns x 20 rows */
-    int c, r;
-    tui_image_fit(48, 24, 98, 20, 9, 18, &c, &r);
-    CHECK(c == 80 && r == 20);
-    tui_image_fit(48, 24, 98, 20, 16, 32, &c, &r);
-    CHECK(c == 80 && r == 20);
-    tui_image_fit(48, 24, 0, 0, 9, 18, &c, &r);
-    CHECK(c == 6 && r == 2);
+    /* fitImage: 48x24 px into 98 columns x 20 rows */
+    tui_image_box_t b = tui_image_fit(48, 24, 98, 20, 9, 18, 9, 18);
+    CHECK(b.cols == 80 && b.rows == 20);
+    b = tui_image_fit(48, 24, 98, 20, 16, 32, 16, 32);
+    CHECK(b.cols == 80 && b.rows == 20);
+    b = tui_image_fit(48, 24, 0, 0, 9, 18, 9, 18);
+    CHECK(b.cols == 6 && b.rows == 2 && b.w_px == 48 && b.h_px == 24);
+    /* the width shrinks to whole columns and the height with it (omp 19.4.11 encoders.test.ts) */
+    b = tui_image_fit(95, 200, 80, 5, 10, 20, 10, 20);
+    CHECK(b.cols == 4 && b.rows == 5 && b.w_px == 40 && b.h_px == 84);
+    /* laid out in displayed 16x20 cells, rasters in the 10x20 cells the terminal stretches to them */
+    b = tui_image_fit(160, 160, 0, 0, 16, 20, 10, 20);
+    CHECK(b.cols == 10 && b.rows == 8 && b.w_px == 100 && b.h_px == 160);
+    b = tui_image_fit(100, 100, 10, 8, 16, 20, 10, 20);
+    CHECK(b.cols == 10 && b.rows == 8 && b.w_px == 100 && b.h_px == 160);
+    b = tui_image_fit(100, 100, 20, 5, 16, 20, 10, 20);
+    CHECK(b.cols == 6 && b.rows == 5 && b.w_px == 60 && b.h_px == 96);
+    /* an exact fit keeps its cells */
+    b = tui_image_fit(90, 36, 0, 0, 9, 18, 9, 18);
+    CHECK(b.cols == 10 && b.rows == 2);
     CHECK(eq_free(tui_image_fallback("image/png", 48, 24, NULL), "[Image: [image/png] 48x24]"));
     CHECK(eq_free(tui_image_fallback("image/jpeg", 0, 0, "a.jpg"), "[Image: a.jpg [image/jpeg]]"));
     tui_image_opts_t o = tui_image_default_opts(40, 100, 20);
@@ -406,6 +419,156 @@ static void test_tokrate(void) {
     tokrate_destroy(&m);
 }
 
+/* ---- Windows Terminal's displayed cell (omp 19.4.11 windows-terminal.test.ts) ---- */
+static bool near(double a, double b) { return fabs(a - b) < 1e-6; }
+
+static double aspect_of(const char *settings_json, const char *profile) {
+    json_t *s = json_parse_str(settings_json);
+    double a = tui_wt_cell_aspect_from_settings(s, profile);
+    json_free(s);
+    return a;
+}
+
+#ifndef _WIN32 /* the WSL lookup runs off Windows only */
+static json_t *g_fake_fs; /* {path: {text, mtime}} */
+static strvec_t g_fake_reads;
+static char *fake_read(const char *path, size_t *n) {
+    strvec_push(&g_fake_reads, path);
+    const char *t = json_get_str(json_get_obj(g_fake_fs, path), "text");
+    if (!t) return NULL;
+    *n = strlen(t);
+    return xstrdup(t);
+}
+static int fake_list(const char *dir, strvec_t *names) {
+    size_t dl = strlen(dir);
+    const char *k;
+    json_t *v;
+    json_obj_foreach(g_fake_fs, i, k, v) {
+        if (strncmp(k, dir, dl) || k[dl] != '/') continue;
+        char *name = xstrndup(k + dl + 1, strcspn(k + dl + 1, "/"));
+        if (!strvec_contains(names, name)) strvec_push(names, name);
+        free(name);
+    }
+    return names->n ? 0 : -1;
+}
+static int64_t fake_mtime(const char *path) { return (int64_t)json_get_num(json_get_obj(g_fake_fs, path), "mtime", 0); }
+static const tui_wt_io_t FAKE_IO = {fake_read, fake_list, fake_mtime};
+
+static void fake_file(const char *path, const char *text, double mtime) {
+    json_t *e = json_obj();
+    json_set_str(e, "text", text);
+    json_set_num(e, "mtime", mtime);
+    json_set(g_fake_fs, path, e);
+}
+#endif
+
+#define GUID "{61C54BBD-C2C6-5271-96E7-009A87FF44BF}"
+#define GUID_LC "{61c54bbd-c2c6-5271-96e7-009a87ff44bf}"
+
+static void test_wt_cell(void) {
+    char *saved_path = getenv("PATH") ? xstrdup(getenv("PATH")) : NULL, *saved_user = getenv("USER") ? xstrdup(getenv("USER")) : NULL;
+    CHECK(near(aspect_of("{\"profiles\":{\"defaults\":{\"font\":{\"face\":\"X\",\"size\":8,\"cellWidth\":\"0.66\",\"cellHeight\":\"0.8\"}},"
+                         "\"list\":[]}}", NULL), 0.825));
+    CHECK(near(aspect_of("{\"profiles\":{\"defaults\":{\"font\":{\"cellWidth\":\"0.66\",\"cellHeight\":\"0.8\"}},\"list\":[{\"guid\":\"" GUID
+                         "\",\"font\":{\"cellWidth\":\"0.5\",\"cellHeight\":\"1\"}}]}}", GUID_LC), 0.5));
+    CHECK(near(aspect_of("{\"defaultProfile\":\"Ubuntu\",\"profiles\":{\"list\":[{\"name\":\"Ubuntu\",\"font\":{\"cellWidth\":\"1\",\"cellHeight\":\"1\"}}]}}", NULL), 1));
+    CHECK(near(aspect_of("{\"profiles\":{\"defaults\":{\"font\":{\"cellWidth\":\"8px\",\"cellHeight\":\"12pt\"}}}}", NULL), 0.5));
+    CHECK(near(aspect_of("{\"profiles\":{\"defaults\":{\"font\":{\"cellWidth\":\"50%\",\"cellHeight\":\"1ch\"}}}}", NULL), 0.5 / 0.6));
+    CHECK(near(aspect_of("{\"profiles\":{\"defaults\":{\"font\":{\"cellWidth\":\"3em\",\"cellHeight\":\"1\"}}}}", NULL), 0.6));
+    CHECK(aspect_of("{\"profiles\":{\"defaults\":{\"font\":{\"size\":10}}}}", NULL) == 0);
+    CHECK(aspect_of("{\"profiles\":{\"defaults\":{\"font\":{\"cellWidth\":\"-1\",\"cellHeight\":\"0\"}}}}", NULL) == 0);
+    CHECK(near(aspect_of("{\"profiles\":{\"defaults\":{\"font\":{\"cellWidth\":\"6px\"}},\"list\":[{\"guid\":\"" GUID "\",\"fontSize\":9}]}}", GUID),
+               6 / 14.4));
+    CHECK(near(aspect_of("{\"profiles\":[{\"guid\":\"" GUID "\",\"font\":{\"cellWidth\":\"6px\"}}]}", GUID), 6 / 19.2));
+    CHECK(near(aspect_of("{\"profiles\":{\"defaults\":{\"font\":{\"size\":12,\"cellHeight\":\"1\"}},\"list\":[{\"guid\":\"" GUID
+                         "\",\"fontSize\":9,\"font\":{\"cellWidth\":\"8px\"}}]}}", GUID), 0.5));
+    CHECK(near(aspect_of("{\"profiles\":{\"defaults\":{\"font\":{\"cellWidth\":\"0.66 \",\"cellHeight\":\" 1\"}}}}", NULL), 0.6));
+
+#ifndef _WIN32
+    /* WSL: the settings file naming the running profile wins over a newer one; JSON5 with comments, unquoted keys */
+    setenv("WSL_DISTRO_NAME", "Ubuntu", 1);
+    setenv("WT_PROFILE_ID", GUID, 1);
+    unsetenv("LOCALAPPDATA");
+    setenv("PATH", "/usr/bin", 1);
+    setenv("USER", "adam", 1);
+    g_fake_fs = json_obj();
+    fake_file("/proc/mounts", "C:\\134 /win/c 9p rw,noatime,dirsync,aname=drvfs;path=C:\\134;uid=1000;gid=1000 0 0\n", 0);
+    fake_file("/win/c/Users/adam/AppData/Local/Packages/Microsoft.WindowsTerminal_8wekyb3d8bbwe/LocalState/settings.json",
+              "// comment\n{ profiles: { defaults: {}, list: [{ guid: \"" GUID_LC "\", font: { cellWidth: \"0.66\", cellHeight: \"0.8\", size: 8 } },] } }",
+              1);
+    fake_file("/win/c/Users/adam/AppData/Local/Packages/Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe/LocalState/settings.json",
+              "{\"profiles\":{\"defaults\":{\"font\":{\"cellWidth\":\"1\",\"cellHeight\":\"1\"}},\"list\":[{\"guid\":\"{other}\"}]}}", 2);
+    CHECK(near(tui_wt_cell_aspect_io(&FAKE_IO), 0.825));
+    json_free(g_fake_fs);
+    /* a Windows LOCALAPPDATA goes through its drive mount (no /proc/mounts entry: /mnt/<drive>) */
+    g_fake_fs = json_obj();
+    fake_file("/mnt/d/Local/Microsoft/Windows Terminal/settings.json", "{\"profiles\":{\"defaults\":{\"font\":{\"cellHeight\":\"0.6\"}}}}", 1);
+    setenv("LOCALAPPDATA", "D:\\Local", 1);
+    CHECK(near(tui_wt_cell_aspect_io(&FAKE_IO), 1));
+    unsetenv("LOCALAPPDATA");
+    json_free(g_fake_fs);
+    /* the account named like the Linux user wins over a newer one; else the only account with settings (Public and
+     * Default never read); several: none */
+    g_fake_fs = json_obj();
+    fake_file("/mnt/c/Users/Adam/AppData/Local/Packages/Microsoft.WindowsTerminal_8wekyb3d8bbwe/LocalState/settings.json",
+              "{\"profiles\":{\"defaults\":{\"font\":{\"cellWidth\":\"1\",\"cellHeight\":\"1\"}},\"list\":[{\"guid\":\"" GUID "\"}]}}", 1);
+    fake_file("/mnt/c/Users/other/AppData/Local/Packages/Microsoft.WindowsTerminal_8wekyb3d8bbwe/LocalState/settings.json",
+              "{\"profiles\":{\"defaults\":{\"font\":{\"cellWidth\":\"0.5\",\"cellHeight\":\"1\"}},\"list\":[{\"guid\":\"" GUID "\"}]}}", 2);
+    CHECK(near(tui_wt_cell_aspect_io(&FAKE_IO), 1));
+    /* WSL's interop PATH names the Windows account when the Linux name differs */
+    setenv("USER", "agradzki", 1);
+    setenv("PATH", "/usr/bin:/mnt/c/WINDOWS/system32:/mnt/c/Users/Adam/AppData/Local/Microsoft/WindowsApps", 1);
+    CHECK(near(tui_wt_cell_aspect_io(&FAKE_IO), 1));
+    setenv("PATH", "/usr/bin", 1);
+    CHECK(tui_wt_cell_aspect_io(&FAKE_IO) == 0); /* two guessed accounts with settings */
+    json_free(g_fake_fs);
+    g_fake_fs = json_obj();
+    fake_file("/mnt/c/Users/AdamW/AppData/Local/Microsoft/Windows Terminal/settings.json",
+              "{\"profiles\":{\"defaults\":{\"font\":{\"cellWidth\":\"0.5\",\"cellHeight\":\"1\"}}}}", 1);
+    fake_file("/mnt/c/Users/Public/AppData/Local/Microsoft/Windows Terminal/settings.json",
+              "{\"profiles\":{\"defaults\":{\"font\":{\"cellWidth\":\"1\",\"cellHeight\":\"1\"}}}}", 2);
+    fake_file("/mnt/c/Users/Default/AppData/Local/Microsoft/Windows Terminal/settings.json",
+              "{\"profiles\":{\"defaults\":{\"font\":{\"cellWidth\":\"1\",\"cellHeight\":\"1\"}}}}", 3);
+    strvec_free(&g_fake_reads);
+    CHECK(near(tui_wt_cell_aspect_io(&FAKE_IO), 0.5));
+    for (size_t i = 0; i < g_fake_reads.n; i++) CHECK(!strstr(g_fake_reads.v[i], "/Users/Public/") && !strstr(g_fake_reads.v[i], "/Users/Default/"));
+    strvec_free(&g_fake_reads);
+    json_free(g_fake_fs);
+    /* malformed settings are skipped; nothing readable: none */
+    g_fake_fs = json_obj();
+    setenv("LOCALAPPDATA", "/mnt/c/Users/adam/AppData/Local", 1);
+    fake_file("/mnt/c/Users/adam/AppData/Local/Packages/Microsoft.WindowsTerminal_8wekyb3d8bbwe/LocalState/settings.json", "{ profiles: ", 2);
+    fake_file("/mnt/c/Users/adam/AppData/Local/Microsoft/Windows Terminal/settings.json",
+              "{\"profiles\":{\"defaults\":{\"font\":{\"cellWidth\":\"0.5\",\"cellHeight\":\"1\"}}}}", 1);
+    CHECK(near(tui_wt_cell_aspect_io(&FAKE_IO), 0.5));
+    json_free(g_fake_fs);
+    g_fake_fs = json_obj();
+    CHECK(tui_wt_cell_aspect_io(&FAKE_IO) == 0);
+    json_free(g_fake_fs);
+    g_fake_fs = NULL;
+    /* outside WSL (and Windows) nothing is read */
+    unsetenv("WSL_DISTRO_NAME");
+    CHECK(tui_wt_cell_aspect_io(&FAKE_IO) == 0);
+    unsetenv("LOCALAPPDATA");
+    unsetenv("WT_PROFILE_ID");
+    if (saved_user) setenv("USER", saved_user, 1);
+    if (saved_path) setenv("PATH", saved_path, 1);
+#endif
+    free(saved_path);
+    free(saved_user);
+
+    /* layoutCell: the reported 10x20 cell shown 0.8 wide as tall lays a square out in 10x8 cells, encoded 100x160 */
+    tui_set_cell_dims(10, 20);
+    CHECK(tui_set_cell_aspect(0.8) && !tui_set_cell_aspect(0.8));
+    double lw, lh;
+    tui_layout_cell(&lw, &lh);
+    CHECK(near(lw, 16) && near(lh, 20));
+    tui_image_box_t b = tui_image_fit(160, 160, 0, 0, lw, lh, 10, 20);
+    CHECK(b.cols == 10 && b.rows == 8 && b.w_px == 100 && b.h_px == 160);
+    tui_set_cell_aspect(0);
+    tui_set_cell_dims(9, 18);
+}
+
 int main(void) {
     test_images();
     test_protocols();
@@ -414,6 +577,7 @@ int main(void) {
     test_cache_marker();
     test_tokrate();
     test_tokrate_hidden_phase();
+    test_wt_cell();
     if (fails) fprintf(stderr, "%d failure(s)\n", fails);
     return fails ? 1 : 0;
 }

@@ -4,12 +4,14 @@
 #include "ai/ai.h"
 #include "coding/costgate.h"
 #include "coding/memory.h"
+#include "coding/sidereq.h"
 #include "config/model_resolver.h"
 #include "config/settings.h"
 #include "prompt/template.h"
 #include "tools/jobs.h"
 #include "tools/jobtext.h"
 
+#include <math.h>
 #include <pthread.h>
 #include <stdatomic.h>
 
@@ -33,7 +35,8 @@ typedef struct {
 static pthread_mutex_t g_provider_mu = PTHREAD_MUTEX_INITIALIZER;
 static char *g_provider; /* the requesting session's active provider */
 
-static void record_usage(const json_t *r) {
+static void record_usage(void *ud, const json_t *r) {
+    UNUSED(ud);
     if (!r || !json_get(r, "usage")) return;
     const char *stop = json_get_str(r, "stopReason");
     json_t *row = json_obj();
@@ -71,58 +74,31 @@ static void *caption_thread(void *p) {
         char *system = prompt_load_or("coding-agent/prompts/system/job-caption-system.md", "");
         json_free(tc);
         free(cmd);
-        json_t *sys = json_arr(), *msgs = json_arr();
-        json_push_str(sys, system);
-        json_push(msgs, msg_user_text(user ? user : ""));
-        ai_context_t ctx = {.system_prompt = sys, .messages = msgs};
-        /* completeWidgetRequest (omp 5e3fbe9ec9): the `widget` role chain (resolveRoleChain over roleCandidatePool:
-         * the role, retry.fallbackChains.widget, then the smol defaults), each candidate with a credential in turn
-         * until one does not error */
-        mr_chain_t chain = {0};
-        if (!settings_bool("models.offline", false)) mr_role_chain("widget", NULL, &chain);
-        else if (rq->provider) { /* offline: the session provider's catalog only, and none without one */
-            mr_pool_t role = {0}, pool = {0};
-            mr_pool_role(&role, "widget");
-            for (size_t i = 0; i < role.n; i++)
-                if (str_eq(role.v[i]->provider, rq->provider)) mr_pool_push(&pool, role.v[i]);
-            mr_role_chain("widget", &pool, &chain);
-            mr_pool_free(&role);
-            mr_pool_free(&pool);
+        /* completeSideRequest over the `widget` role chain (resolveRoleChain over roleCandidatePool: the role,
+         * retry.fallbackChains.widget, then the smol defaults), each candidate with a credential in turn until one
+         * does not error */
+        side_request_t sr = {.role = "widget",
+                             .system_prompt = system,
+                             .prompt = user ? user : "",
+                             .max_tokens = MAX_CAPTION_TOKENS,
+                             .temperature = NAN,
+                             .oneshot_kind = "job_caption",
+                             .session_provider = rq->provider,
+                             .cancel = &rq->caption->cancel,
+                             .on_usage = record_usage};
+        char *err = NULL;
+        json_t *r = side_request_complete(&sr, &err);
+        if (r && !rq->caption->cancel) {
+            /* normalized here, so any reply is as safe to render as the model's */
+            char *text = ai_message_text(r), *caption = job_caption_normalize(text);
+            pthread_mutex_lock(&rq->caption->mu);
+            free(rq->caption->text);
+            rq->caption->text = caption;
+            pthread_mutex_unlock(&rq->caption->mu);
+            free(text);
         }
-        for (size_t i = 0; i < chain.n && !rq->caption->cancel; i++) {
-            const ai_model_t *m = chain.v[i].model;
-            char *key = app_api_key_for(m);
-            if (!key) continue;
-            ai_stream_opts_t o;
-            ai_stream_opts_init(&o);
-            o.api_key = key;
-            o.disable_reasoning = true;
-            o.max_tokens = MAX_CAPTION_TOKENS;
-            o.cancel = &rq->caption->cancel;
-            json_t *r = ai_complete(m, &ctx, &o);
-            free(key);
-            record_usage(r);
-            const char *stop = json_get_str(r, "stopReason");
-            if (str_eq(stop, "aborted") || rq->caption->cancel) {
-                json_free(r);
-                break;
-            }
-            if (r && !str_eq(stop, "error")) {
-                /* normalized here, so any reply is as safe to render as the model's */
-                char *text = ai_message_text(r), *caption = job_caption_normalize(text);
-                pthread_mutex_lock(&rq->caption->mu);
-                free(rq->caption->text);
-                rq->caption->text = caption;
-                pthread_mutex_unlock(&rq->caption->mu);
-                free(text);
-                json_free(r);
-                break;
-            }
-            json_free(r);
-        }
-        mr_chain_free(&chain);
-        json_free(sys);
-        json_free(msgs);
+        json_free(r);
+        free(err);
         free(user);
         free(system);
     }

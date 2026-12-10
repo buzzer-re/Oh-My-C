@@ -101,7 +101,9 @@ extensibility/slash-commands.ts and config/prompt-templates.ts):
   plugins (`<plugin>:<name>`), `.agent[s]/commands` (walk up to the repo root, then `~/`), OpenCode
   (`.opencode/commands`), and the bundled `/init`. Other agents' user-level commands are not read (omp 55237d7e69). Frontmatter: `description` (else the first body line, 60 characters), `argument-hint`
   / `argumentHint`, `side: true`; OpenCode honours `name` (and, like omp, take the description from
-  the body). `disabledProviders` and `disabledExtensions: [slash-command:<name>]` apply. The body renders as a
+  the body). `disabledProviders` and `disabledExtensions: [slash-command:<name>]` apply (`skill:<name>` hides a
+  skill); a non-empty project or `--config` `disabledExtensions` adds to the global list, an empty one replaces it,
+  and `enabledExtensions` (merged the same way) re-enables ids a list disables (omp 19.4.11). The body renders as a
   lenient template (renderArgTemplate) with `args` (a list), `ARGUMENTS` and `arguments`; `$1`…, `$@`, `$ARGUMENTS`
   and `$@[start:len]` in its text become values, so argument text is never parsed as template syntax. Arguments are
   appended after a blank line when the body names none of these. A body that does not compile (old Handlebars

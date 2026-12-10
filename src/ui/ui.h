@@ -47,6 +47,7 @@ typedef struct {
     int fence_stable;   /* streaming assistant: rows of its render that an open fence's finished lines settle (-1 none) */
     json_t *tool_images; /* assistant: {toolCallId: [image blocks]} of its grouped reads (setToolResultImages) */
     json_t *images;      /* user: the prompt's attached image blocks, drawn under the bubble (NULL when none) */
+    char *caption;       /* usage row: its step's caption (display.stepSummaries), NULL until it lands */
     /* tool */
     char *tool_name, *tool_id;
     json_t *args;

@@ -27,5 +27,8 @@ char *ui_usage_row(const json_t *usage, double duration_ms, double ttft_ms, doub
  * after an assistant message_end (no-op unless display.showTokenUsage and the request was billed) */
 void ui_usage_turn_start(double ts);
 void ui_usage_row_live(ui_t *u, const json_t *msg);
+/* chat.c: a turn_end of the viewed session: with display.stepSummaries, the step's live usage row asks the `tiny`
+ * role's model for its caption (`› …` above the metrics) once the step called tools */
+void ui_step_caption_turn_end(ui_t *u, const json_t *msg, const json_t *tool_results);
 
 #endif

@@ -228,6 +228,20 @@ void tui_set_cell_dims(int w, int h) {
     if (w > 0 && h > 0) g_cell_w = w, g_cell_h = h;
 }
 
+static double g_cell_aspect; /* the displayed cell's width/height when it differs from the reported cell, 0: none */
+double tui_cell_aspect(void) { return g_cell_aspect; }
+bool tui_set_cell_aspect(double aspect) {
+    if (!(aspect > 0) || !isfinite(aspect)) aspect = 0;
+    if (aspect == g_cell_aspect) return false;
+    g_cell_aspect = aspect;
+    return true;
+}
+
+void tui_layout_cell(double *w, double *h) {
+    *h = g_cell_h;
+    *w = g_cell_aspect > 0 ? g_cell_h * g_cell_aspect : g_cell_w;
+}
+
 static bool g_bg_light;
 bool g_inband;      /* DEC 2048 in-band resize reports enabled (they carry the cell pixel size) */
 static sb_t g_pending; /* bytes written before the next frame: one-time Kitty transmits, mode switches */
@@ -704,18 +718,31 @@ char *tui_sixel_encode(const uint8_t *data, size_t n, int w, int h, uint32_t bg)
 
 /* ---------- layout helpers ---------- */
 
-void tui_image_fit(int iw, int ih, int max_cols, int max_rows, int cw, int ch, int *cols, int *rows) {
-    iw = MAX(iw, 1), ih = MAX(ih, 1), cw = MAX(cw, 1), ch = MAX(ch, 1);
+tui_image_box_t tui_image_fit(int iw, int ih, int max_cols, int max_rows, double lw, double lh, double rw, double rh) {
+    double w = MAX(iw, 1), h = MAX(ih, 1);
+    lw = lw > 0 ? lw : 1, lh = lh > 0 ? lh : 1, rw = rw > 0 ? rw : lw, rh = rh > 0 ? rh : lh;
+    double sx = rw / lw, sy = rh / lh;
+    tui_image_box_t b;
     if (max_cols <= 0 && max_rows <= 0) {
-        *cols = MAX(1, (iw + cw - 1) / cw);
-        *rows = MAX(1, (ih + ch - 1) / ch);
-        return;
+        b.cols = MAX(1, (int)ceil(w / lw - 1e-9));
+        b.rows = MAX(1, (int)ceil(h / lh - 1e-9));
+        b.w_px = MAX(1, (int)lround(w * sx));
+        b.h_px = MAX(1, (int)lround(h * sy));
+        return b;
     }
-    double mw = max_cols > 0 ? (double)max_cols * cw : INFINITY, mh = max_rows > 0 ? (double)max_rows * ch : INFINITY;
-    double scale = fmin(mw / iw, mh / ih);
-    int c = MAX(1, (int)floor(iw * scale / cw)), r = MAX(1, (int)ceil(ih * scale / ch - 1e-9));
-    *cols = max_cols > 0 ? MIN(c, max_cols) : c;
-    *rows = max_rows > 0 ? MIN(r, max_rows) : r;
+    double scale = fmin(max_cols > 0 ? max_cols * lw / w : INFINITY, max_rows > 0 ? max_rows * lh / h : INFINITY);
+    double fw = w * scale, fh = h * scale;
+    int cols = MAX(1, (int)floor(fw / lw + 1e-9));
+    if (max_cols > 0) cols = MIN(cols, max_cols);
+    /* shrink uniformly so the width fits the whole columns (never squeeze one axis) */
+    double shrink = fmin(1, cols * lw / fw), sw = fw * shrink, sh = fh * shrink;
+    int rows = MAX(1, (int)ceil(sh / lh - 1e-9));
+    if (max_rows > 0) rows = MIN(rows, max_rows);
+    b.cols = cols;
+    b.rows = rows;
+    b.w_px = MAX(1, (int)fmin(lround(sw * sx), cols * rw));
+    b.h_px = MAX(1, (int)fmin(lround(sh * sy), rows * rh));
+    return b;
 }
 
 char *tui_image_fallback(const char *mime, int w, int h, const char *filename) {
@@ -861,9 +888,14 @@ void tui_image_render(const char *b64, const char *mime, const char *key, const 
     int cap = o ? o->max_cols : 0;
     int max_w = MAX(1, width - 2);
     if (cap > 0) max_w = MIN(max_w, cap);
-    int cw, ch, cols, rows;
+    /* laid out in the displayed cell; SIXEL rasters encoded in the protocol's cell, so the terminal's stretch of each
+     * protocol cell into its displayed cell restores the aspect (Windows Terminal) */
+    int cw, ch;
+    double lw, lh;
     tui_cell_dims(&cw, &ch);
-    tui_image_fit(iw, ih, max_w, o ? o->max_rows : 0, cw, ch, &cols, &rows);
+    tui_layout_cell(&lw, &lh);
+    tui_image_box_t box = tui_image_fit(iw, ih, max_w, o ? o->max_rows : 0, lw, lh, cw, ch);
+    int cols = box.cols, rows = box.rows;
     char *seq = NULL;
     if (p == TUI_IMG_KITTY) {
         maps_init();
@@ -913,7 +945,7 @@ void tui_image_render(const char *b64, const char *mime, const char *key, const 
     } else if (p == TUI_IMG_ITERM2) {
         seq = tui_iterm2_encode(b64, cols, rows, true);
     } else {
-        int hpx = rows * ch, wpx = cols * cw;
+        int hpx = box.h_px, wpx = box.w_px;
         if (hpx < 6) rows = (6 + ch - 1) / ch;
         char *ck = xasprintf("%s|%d|%d|%u", key ? key : "", wpx, hpx, tui_terminal_background());
         maps_init();

@@ -99,7 +99,7 @@ static void add_cmd(file_cmds_t *out, const char *name, const char *raw, const c
     for (size_t i = 0; i < out->n; i++)
         if (!strcmp(out->v[i].name, name)) return; /* capability dedupe: first (highest priority) wins */
     char *dis = xasprintf("slash-command:%s", name);
-    bool disabled = list_setting_has("disabledExtensions", dis);
+    bool disabled = settings_extension_disabled(dis);
     free(dis);
     if (disabled) return;
     char *body;

@@ -562,6 +562,9 @@ void app_usage_owner_free(app_usage_owner_t *o);
  * record ({prompt?, reply}) */
 void app_note_side_usage_ex(app_t *a, const char *purpose, const json_t *msg, const app_usage_owner_t *owner,
                             bool completion, const char *prompt);
+/* journalCompletion: app_note_side_usage_ex with the model role the request resolved through (`role`, NULL: none) */
+void app_journal_completion(app_t *a, const char *purpose, const char *role, const json_t *msg, const app_usage_owner_t *owner,
+                            bool completion, const char *prompt);
 /* the composer prediction's record: the completion carries `offered` and, when offered, the offered text as `reply` */
 void app_note_offered_usage(app_t *a, const char *purpose, const json_t *msg, const app_usage_owner_t *owner,
                             const char *offered_reply);

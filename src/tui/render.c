@@ -4,6 +4,7 @@
 #include "tui/motion.h"
 #include "tui/notify.h"
 #include "tui/termcaps.h"
+#include "tui/wtcell.h"
 
 #include <errno.h>
 #include <limits.h>
@@ -205,6 +206,8 @@ struct tui {
         int pull;                                  /* sum of the burst's height grows */
     } burst;
     int settle_timer;           /* the quiet-window timer, 0: none */
+    bool wt_cell;               /* a local Windows Terminal: its settings give the displayed cell aspect */
+    int wt_cell_timer;          /* the re-read after a resize burst, 0: none */
     bool resize_alt;            /* the burst borrowed the alternate screen; its frames paint there */
     bool resize_inplace;        /* an in-place burst: normal paints wait for the settle */
     bool resize_alt_exit_fused; /* pending_alt_exit is the borrow's own exit, fused into the latched rebuild */
@@ -1127,7 +1130,23 @@ static void begin_resize_alt(tui_t *t) {
     tui_request_render(t);
 }
 
+/* Windows Terminal applies font and cell size settings live, which resizes the grid: its settings are re-read once a
+ * burst of resizes settles (WT_CELL_REREAD_MS) */
+#define WT_CELL_REREAD_MS 250
+
+static void wt_cell_reread(void *ud) {
+    tui_t *t = ud;
+    t->wt_cell_timer = 0;
+    if (!t->started || !tui_set_cell_aspect(tui_wt_cell_aspect())) return;
+    tui_component_invalidate(&t->root->base); /* images lay out again in the new cell */
+    tui_request_full_render(t);
+}
+
 void tui_handle_resize(tui_t *t) {
+    if (t->wt_cell && t->started) {
+        if (t->wt_cell_timer) tui_remove_timer(t, t->wt_cell_timer);
+        t->wt_cell_timer = tui_add_timer(t, WT_CELL_REREAD_MS, false, wt_cell_reread, t);
+    }
     tui_component_invalidate(&t->root->base);
     if (t->fs.on && !t->alt) { /* the alternate screen repaints whole at the new size */
         t->fs.repaint = true;
@@ -2035,6 +2054,9 @@ void tui_start(tui_t *t) {
         tui_term_puts(t->term, pr);
         tui_term_flush(t->term);
         free(pr);
+        /* read with the probes: the first frame (a resumed transcript's images included) lays images out with it */
+        t->wt_cell = str_eq(tui_terminal_id(), "windowsTerminal");
+        if (t->wt_cell) tui_set_cell_aspect(tui_wt_cell_aspect());
     }
     t->started = true;
     tui_request_render(t);

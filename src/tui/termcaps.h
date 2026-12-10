@@ -44,6 +44,13 @@ void tui_cell_dims(int *w_px, int *h_px);                /* default 9x18 until t
 void tui_set_cell_dims(int w_px, int h_px);
 uint32_t tui_terminal_background(void);                  /* 0xRRGGBB for SIXEL alpha compositing */
 void tui_set_terminal_background_light(bool light);
+/* TerminalCapabilities.cellAspect: width/height of a text cell as the terminal displays it, when that differs from the
+ * reported cell's shape (Windows Terminal reports SIXEL's 10x20 virtual cell and stretches it into the font's cell);
+ * 0: images display at the reported cell's own shape. Setting returns whether it changed. */
+double tui_cell_aspect(void);
+bool tui_set_cell_aspect(double aspect);
+/* layoutCell: the cell images are laid out in, the reported cell reshaped to the displayed aspect (height kept) */
+void tui_layout_cell(double *w_px, double *h_px);
 
 /* Terminal replies the image layer consumes: CSI 6;h;w t (cell size), DA1 (SIXEL attribute 4),
  * XTSMGRAPHICS (CSI ? 2 ; status ; geometry S), iTerm2 ReportCellSize. Returns true when consumed;
@@ -66,8 +73,15 @@ char *tui_iterm2_encode(const char *b64, int width_cells, int height_cells, bool
 char *tui_sixel_encode(const uint8_t *data, size_t n, int w_px, int h_px, uint32_t background_rgb);
 char *tui_sixel_ensure_raster_width(char *seq); /* ensureSixelRasterWidth (takes ownership) */
 
-/* calculateImageFit */
-void tui_image_fit(int img_w, int img_h, int max_cols, int max_rows, int cell_w, int cell_h, int *cols, int *rows);
+/* fitImage: the cell box of a w x h px image under optional caps (<= 0: none), columns and rows laid out in the layout
+ * cell (lw x lh), the pixel size in the raster (protocol) cell's pixels (rw x rh), aspect kept as displayed. Without
+ * caps the image keeps its displayed size (rounded up to whole cells); with caps it scales to the largest size that
+ * fits, columns rounding down (the image shrinks to them) and rows up. */
+typedef struct {
+    int cols, rows;
+    int w_px, h_px;
+} tui_image_box_t;
+tui_image_box_t tui_image_fit(int img_w, int img_h, int max_cols, int max_rows, double lw, double lh, double rw, double rh);
 /* imageFallback: `[Image: name [mime] WxH]` (w/h <= 0: no dimensions) */
 char *tui_image_fallback(const char *mime, int w, int h, const char *filename);
 /* the line carries an image marker (isImageLine) */

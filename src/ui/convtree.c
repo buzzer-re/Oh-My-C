@@ -292,6 +292,7 @@ typedef struct {
 typedef struct {
     VEC(tn_t) v;
     hmap_t idx;
+    hmap_t first; /* the step ids of the first path */
 } tree_t;
 
 static size_t tn_index(const tree_t *t, const char *id) {
@@ -350,8 +351,38 @@ static ct_node_t *leaf_at(const tree_t *t, size_t id, const char *first, const c
     return n;
 }
 
-/* the branches leaving `id`, splits later in the same turn folded in, and a leaf for the paths ending at it */
+/* rows under and at `n`: its splits and leaves */
+static size_t node_size(const ct_node_t *n) {
+    if (!n->split) return 1;
+    size_t s = 1;
+    for (size_t i = 0; i < n->kids.n; i++) s += node_size(n->kids.v[i]);
+    return s;
+}
+
+static void parting(const tree_t *t, size_t id, ct_node_t *into);
+
+/* The branches leaving `id`, splits later in the same turn folded in, and a leaf for paths ending at it. The first
+ * path's branch stays first where it passes; elsewhere the largest branch (the newest of equals) goes first, so the
+ * line that went on, not an abandoned stub beside it, is the one a lane layout continues (omp 8cca4056af). */
 static void branches(const tree_t *t, size_t id, ct_node_t *into) {
+    ct_node_t tmp = {0};
+    parting(t, id, &tmp);
+    const tn_t *nd = &t->v.v[id];
+    size_t n = tmp.kids.n, main = 0;
+    if (n >= 2 && !(nd->kids.n && hmap_has(&t->first, t->v.v[nd->kids.v[0]].s->id))) {
+        size_t best = node_size(tmp.kids.v[0]);
+        for (size_t at = 1; at < n; at++) {
+            size_t s = node_size(tmp.kids.v[at]);
+            if (s >= best) main = at, best = s;
+        }
+    }
+    if (main) vec_push(&into->kids, tmp.kids.v[main]);
+    for (size_t i = 0; i < n; i++)
+        if (!main || i != main) vec_push(&into->kids, tmp.kids.v[i]);
+    vec_free(&tmp.kids);
+}
+
+static void parting(const tree_t *t, size_t id, ct_node_t *into) {
     const tn_t *nd = &t->v.v[id];
     for (size_t i = 0; i < nd->kids.n; i++) {
         follow_t b = follow(t, nd->kids.v[i]);
@@ -391,6 +422,9 @@ static ct_node_t *top(const tree_t *t, size_t root) {
 ct_node_t *ct_build(const ct_paths_t *paths) {
     tree_t t = {0};
     hmap_init(&t.idx);
+    hmap_init(&t.first);
+    if (paths->v.n)
+        for (size_t si = 0; si < paths->v.v[0].steps.n; si++) hmap_put(&t.first, paths->v.v[0].steps.v[si]->id, (void *)1);
     VEC(size_t) roots = {0};
     strvec_t empty = {0};
     for (size_t pi = 0; pi < paths->v.n; pi++) {
@@ -443,6 +477,7 @@ ct_node_t *ct_build(const ct_paths_t *paths) {
     }
     vec_free(&t.v);
     hmap_free(&t.idx, NULL);
+    hmap_free(&t.first, NULL);
     return r;
 }
 
@@ -538,7 +573,10 @@ static void lay_walk(lay_t *l, size_t node, int depth) {
     s->below = xmalloc((l->lanes.n ? l->lanes.n : 1) * sizeof *s->below);
     for (size_t i = 0; i < l->lanes.n; i++) s->below[i] = l->lanes.v[i] != NONE;
     vec_free(&opened);
-    for (size_t i = 0; i < forks.n; i++) lay_walk(l, forks.v[i], depth + 1);
+    /* the later forks' subtrees come before the first's, as `git log --graph` draws them: a side branch closes its
+     * lane before the line it left goes on at its depth (omp 8cca4056af) */
+    for (size_t i = 1; i < forks.n; i++) lay_walk(l, forks.v[i], depth + 1);
+    if (forks.n) lay_walk(l, forks.v[0], depth);
     vec_free(&forks);
 }
 
@@ -722,13 +760,41 @@ static void put(sb_t *b, tui_tc_t tc, const char *s) {
     free(c);
 }
 
-char *ct_graph_row(const ct_cell_t *cells, int n, bool current, bool split) {
+ct_window_t ct_lane_window(int lanes, int focus, int shown) {
+    if (lanes <= shown) return (ct_window_t){0, lanes, lanes};
+    int width = MAX(1, shown);
+    int start = MAX(0, MIN(lanes - width, focus - (width - 1) / 2));
+    return (ct_window_t){start, start + width, lanes};
+}
+
+ct_window_t ct_term_lane_window(int lanes, int focus, int room) {
+    /* floor((room - 4) / 2), rounding toward -inf like Math.floor */
+    int fit = room - 4 >= 0 ? (room - 4) / 2 : -((4 - room + 1) / 2);
+    return ct_lane_window(lanes, focus, lanes * 2 <= room ? lanes : fit);
+}
+
+/* the `…` column of lanes a window leaves off: lit where the row draws anything there */
+static void elided(sb_t *b, const bool *drawn, int n, int from, int to) {
+    for (int lane = from; lane < MIN(to, n); lane++)
+        if (drawn[lane]) {
+            put(b, TUI_TC_DIM, "\xe2\x80\xa6");
+            sb_putc(b, ' ');
+            return;
+        }
+    sb_append(b, "  ");
+}
+
+char *ct_graph_row(const ct_cell_t *cells, int n, bool current, bool split, const ct_window_t *w) {
     const char *horizontal = tui_sym("boxRound.horizontal");
     int node = -1;
     for (int i = 0; i < n && node < 0; i++)
         if (cells[i] == CT_NODE) node = i;
     sb_t b = SB_INIT;
-    for (int lane = 0; lane < n; lane++) {
+    int first = w ? w->start : 0, last = MIN(n, w ? w->end : n);
+    bool *drawn = xmalloc((size_t)(n ? n : 1) * sizeof *drawn);
+    for (int i = 0; i < n; i++) drawn[i] = cells[i] != CT_BLANK;
+    if (first > 0) elided(&b, drawn, n, 0, first);
+    for (int lane = first; lane < last; lane++) {
         ct_cell_t c = cells[lane];
         /* the branch-out right of the node takes the color of the next lane it opens */
         int opens = lane + 1;
@@ -751,16 +817,22 @@ char *ct_graph_row(const ct_cell_t *cells, int n, bool current, bool split) {
         if (lane >= node && opens < n) put(&b, span, horizontal);
         else sb_putc(&b, ' ');
     }
+    if (w && n > w->end) elided(&b, drawn, n, w->end, n);
+    free(drawn);
     return sb_detach(&b);
 }
 
-char *ct_lane_guide(const ct_shape_t *s) {
+char *ct_lane_guide(const ct_shape_t *s, const ct_window_t *w) {
     sb_t b = SB_INIT;
-    for (int lane = 0; lane < MAX(s->ncells, s->nbelow); lane++) {
+    int width = MAX(s->ncells, s->nbelow);
+    int first = w ? w->start : 0, last = MIN(width, w ? w->end : width);
+    if (first > 0) elided(&b, s->below, s->nbelow, 0, first);
+    for (int lane = first; lane < last; lane++) {
         if (lane < s->nbelow && s->below[lane]) {
             put(&b, lane_tone(lane), tui_sym("boxRound.vertical"));
             sb_putc(&b, ' ');
         } else sb_append(&b, "  ");
     }
+    if (w && width > w->end) elided(&b, s->below, s->nbelow, w->end, width);
     return sb_detach(&b);
 }

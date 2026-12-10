@@ -979,27 +979,38 @@ static char *load_override(const char *cwd, const char *name, bool imports) {
 }
 
 /* skills.ts loadSkills: `skills.ignoredSkills` drops matching authored skills, `skills.includeSkills` (the
- * `--skills` flag) keeps only matching ones; managed skills are exempt (Bun.Glob name matching) */
+ * `--skills` flag) keeps only matching ones, a `skill:<name>` entry of the effective disabledExtensions (minus
+ * enabledExtensions) hides that skill; managed skills are exempt (Bun.Glob name matching) */
 static bool skill_name_matches(const json_t *patterns, const char *name) {
     json_t *p;
     json_arr_foreach(patterns, i, p) if (json_is_str(p) && glob_match(json_sv(p), name, 0)) return true;
     return false;
 }
 
+static bool skill_disabled(const char *name) {
+    char *id = xasprintf("skill:%s", name);
+    bool r = settings_extension_disabled(id);
+    free(id);
+    return r;
+}
+
 static void filter_skills(discovery_t *d) {
     json_t *inc = settings_get("skills.includeSkills"), *ign = settings_get("skills.ignoredSkills");
-    if (!json_len(inc) && !json_len(ign)) return;
+    bool any_disabled = json_len(settings_get("disabledExtensions")) > 0;
+    if (!json_len(inc) && !json_len(ign) && !any_disabled) return;
     size_t w = 0;
     for (size_t i = 0; i < d->skills.n; i++) {
         skill_t *s = &d->skills.v[i];
         bool keep = s->managed || ((!json_len(ign) || !skill_name_matches(ign, s->name)) &&
-                                   (!json_len(inc) || skill_name_matches(inc, s->name)));
+                                   (!json_len(inc) || skill_name_matches(inc, s->name)) &&
+                                   (!any_disabled || !skill_disabled(s->name)));
         if (keep) d->skills.v[w++] = *s;
         else {
             free(s->name);
             free(s->description);
             free(s->path);
             free(s->dir);
+            free(s->plugin_root);
         }
     }
     d->skills.n = w;

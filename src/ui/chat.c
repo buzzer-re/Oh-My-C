@@ -18,6 +18,7 @@
 #include "img/imgpipe.h"
 #include "config/usage.h"
 #include "coding/turn_recovery.h"
+#include "coding/stepsummary.h"
 
 #include "config/settings.h"
 
@@ -59,6 +60,54 @@ static void text_rows(strvec_t *out, const char *styled, int width) {
     tui_wrap_text_with_ansi(styled, MAX(1, width - 2 * pad), &w);
     for (size_t i = 0; i < w.n; i++) strvec_push_own(out, xasprintf("%*s%s", pad, "", w.v[i]));
     strvec_free(&w);
+}
+
+/* step captions (display.stepSummaries): the newest live usage row and its step's timestamp (#stepCaption), and the
+ * captions a rebuild reads from the session ({step timestamp: caption}) */
+static msgview_t *g_step_row;
+static double g_step_row_ts;
+static json_t *g_step_summaries;
+static void step_caption_forget(msgview_t *v);
+
+/* sanitizeStatusText: escapes stripped, controls/newlines/tabs -> space, space runs collapsed, trimmed */
+static char *sanitize_status_text(const char *s) {
+    char *plain = tui_strip_ansi(s ? s : "");
+    sb_t b = SB_INIT;
+    bool sp = false;
+    for (const unsigned char *c = (const unsigned char *)plain; *c; c++) {
+        if (*c == ' ' || *c < 0x20 || *c == 0x7f) {
+            sp = b.len > 0;
+            continue;
+        }
+        if (sp) sb_putc(&b, ' ');
+        sp = false;
+        sb_putc(&b, (char)*c);
+    }
+    free(plain);
+    return sb_detach(&b);
+}
+
+/* the usage row's caption line (omp.usage.step): `› caption`, accent marker and muted italics, one row whatever the
+ * pane width (the caption cut to STEP_CAPTION_MAX_WIDTH cells, then the row to the pane, each with an ellipsis) */
+static void step_caption_row(strvec_t *o, const char *caption, int width) {
+    char *clean = sanitize_status_text(caption);
+    char *cut = tui_truncate_to_width(clean, STEP_CAPTION_MAX_WIDTH, "\xe2\x80\xa6");
+    free(clean);
+    if (!*cut) {
+        free(cut);
+        return;
+    }
+    int pad = tui_padding_x(1);
+    char *marker = fg(TUI_TC_ACCENT, "\xe2\x80\xba "), *em = tui_italic(cut), *muted = fg(TUI_TC_MUTED, em);
+    char *row = xasprintf("%s%s", marker, muted);
+    char *fit = tui_truncate_to_width(row, MAX(1, width - 2 * pad), "\xe2\x80\xa6");
+    strvec_push_own(o, xasprintf("%*s%s", pad, "", fit));
+    free(fit);
+    free(row);
+    free(muted);
+    free(em);
+    free(marker);
+    free(cut);
 }
 
 /* pi-utils formatNumber */
@@ -1069,6 +1118,7 @@ static void render_assistant(msgview_t *v, int width, strvec_t *o) {
 static void render_notice(msgview_t *v, int width, strvec_t *o) {
     char *styled;
     if (str_eq(v->level, "styled")) { /* pre-styled TranscriptStatusBlock rows */
+        if (v->caption) step_caption_row(o, v->caption, width);
         strvec_t rows = str_split(v->text, "\n");
         for (size_t i = 0; i < rows.n; i++) text_rows(o, rows.v[i], width);
         strvec_free(&rows);
@@ -1507,6 +1557,8 @@ static void mv_invalidate(tui_component_t *c) { ((msgview_t *)c)->dirty = true; 
 static void mv_destroy(tui_component_t *c) {
     msgview_t *v = (msgview_t *)c;
     toolcard_forget(v);
+    if (v->kind == MV_NOTICE) step_caption_forget(v);
+    free(v->caption);
     reveal_stop(v);
     json_free(v->msg);
     json_free(v->tool_images);
@@ -2496,6 +2548,8 @@ static bool usage_billed(const json_t *us) {
            json_get_num(us, "cacheWrite", 0) > 0 || json_get_num(us, "premiumRequests", 0) > 0;
 }
 
+static bool read_usage_grouped(const json_t *msg);
+
 static msgview_t *usage_row_view(const json_t *msg, double turn_start) {
     const json_t *us = json_get_obj(msg, "usage");
     double turn = 0;
@@ -2508,13 +2562,115 @@ static msgview_t *usage_row_view(const json_t *msg, double turn_start) {
     v->level = "styled";
     v->text = fg(TUI_TC_DIM, row);
     free(row);
+    if (g_step_summaries && !read_usage_grouped(msg)) { /* a rebuilt standalone row: the caption saved for its step */
+        char *k = step_summary_key(json_get_num(msg, "timestamp", 0));
+        const char *c = json_get_str(g_step_summaries, k);
+        if (c) v->caption = xstrdup(c);
+        free(k);
+    }
     return v;
+}
+
+/* groupedReadUsageCallIds: every call of the message is a read that collapses into a read group, with nothing shown
+ * after a call: omp folds the message's usage into that group, so the step has no row of its own to caption */
+static bool read_usage_grouped(const json_t *msg) {
+    bool saw_call = false;
+    const json_t *b;
+    json_arr_foreach(json_get_arr(msg, "content"), i, b) {
+        const char *t = json_get_str(b, "type");
+        if (str_eq(t, "toolCall")) {
+            if (!str_eq(json_get_str(b, "name"), "read") || !tc_read_groupable(json_get(b, "arguments"))) return false;
+            saw_call = true;
+            continue;
+        }
+        if (!saw_call) continue;
+        const char *text = str_eq(t, "text") ? json_get_str(b, "text") : str_eq(t, "thinking") ? json_get_str(b, "thinking") : NULL;
+        if (str_eq(t, "image")) return false;
+        if (text) {
+            for (const char *p = text; *p; p++)
+                if (!isspace((unsigned char)*p)) return false;
+        }
+    }
+    return saw_call;
 }
 
 /* live message_end of an assistant message: the metric strip below the turn */
 void ui_usage_row_live(ui_t *u, const json_t *msg) {
     if (!settings_bool("display.showTokenUsage", false) || !usage_billed(json_get_obj(msg, "usage"))) return;
-    add_view(u, usage_row_view(msg, g_turn_started));
+    msgview_t *v = usage_row_view(msg, g_turn_started);
+    add_view(u, v);
+    if (read_usage_grouped(msg)) return; /* a step of reads stays uncaptioned */
+    g_step_row = v; /* #stepCaption: taken at turn_end */
+    g_step_row_ts = json_get_num(msg, "timestamp", 0);
+}
+
+/* ---------- step captions (display.stepSummaries; event-controller #captionStep) ---------- */
+
+typedef struct {
+    uint64_t id;
+    msgview_t *view; /* NULL once the row is gone */
+} caption_wait_t;
+static VEC(caption_wait_t) g_caption_waits; /* rows whose caption request is in flight (UI thread) */
+static uint64_t g_caption_seq;
+
+typedef struct {
+    ui_t *u;
+    uint64_t id;
+    char *caption;
+} caption_done_t;
+
+static void step_caption_forget(msgview_t *v) {
+    if (v == g_step_row) g_step_row = NULL;
+    for (size_t i = 0; i < g_caption_waits.n; i++)
+        if (g_caption_waits.v[i].view == v) g_caption_waits.v[i].view = NULL;
+}
+
+/* the caption landed (UI thread): it sits above the unchanged metrics of its row, when the row is still shown */
+static void caption_apply(void *ud) {
+    caption_done_t *d = ud;
+    for (size_t i = 0; i < g_caption_waits.n; i++) {
+        if (g_caption_waits.v[i].id != d->id) continue;
+        msgview_t *v = g_caption_waits.v[i].view;
+        if (v && d->caption) {
+            free(v->caption);
+            v->caption = d->caption;
+            d->caption = NULL;
+            v->dirty = true;
+            tui_request_render(d->u->tui);
+        }
+        g_caption_waits.v[i] = g_caption_waits.v[--g_caption_waits.n];
+        break;
+    }
+    free(d->caption);
+    free(d);
+}
+
+static void caption_done(void *ud, char *caption) {
+    caption_done_t *d = ud;
+    d->caption = caption;
+    tui_post(d->u->tui, caption_apply, d);
+}
+
+/* the step that just ended gets its caption on its standalone usage row (fire-and-forget: the caption shows whenever
+ * the reply arrives; the reply is saved on the session as a model_usage entry attached to the step) */
+void ui_step_caption_turn_end(ui_t *u, const json_t *msg, const json_t *tool_results) {
+    if (!str_eq(json_get_str(msg, "role"), "assistant")) return;
+    msgview_t *row = g_step_row;
+    g_step_row = NULL;
+    if (!row || g_step_row_ts != json_get_num(msg, "timestamp", -1)) return;
+    if (!settings_bool("display.stepSummaries", false)) return;
+    /* a step that called no tool is the run's answer, which the transcript already shows */
+    if (!json_len(tool_results)) return;
+    const char *stop = json_get_str(msg, "stopReason");
+    if (str_eq(stop, "aborted") || str_eq(stop, "error")) return;
+    /* only the main session's steps: a focused subagent's session can end while its request is in flight */
+    app_t *owner = ui_view_app(u);
+    if (owner != u->app || !owner->agent || owner->agent->cancel) return;
+    caption_done_t *d = xcalloc(1, sizeof *d);
+    d->u = u;
+    d->id = ++g_caption_seq;
+    vec_push(&g_caption_waits, ((caption_wait_t){.id = d->id, .view = row}));
+    step_summary_request(owner, msg, tool_results, caption_done, d);
 }
 
 static void flush_pending_usage(ui_t *u) {
@@ -2766,6 +2922,14 @@ void ui_chat_rebuild(ui_t *u) {
     json_free(g_last_usage);
     g_last_usage = NULL;
     rt_reset();
+    g_step_row = NULL;
+    /* captions come from the `step-summary` usage entries of the selected branch's steps; one saved for a step a
+     * rewind left off the branch stays hidden */
+    if (path && settings_bool("display.stepSummaries", false)) {
+        session_lock(s);
+        g_step_summaries = step_summaries_from_usage(path, s->entries);
+        session_unlock(s);
+    }
     if (path && json_len(path) && !settings_bool("display.collapseCompacted", true)) {
         replay_full_history(u, path, &pending);
     } else if (path && json_len(path)) {
@@ -2835,6 +2999,8 @@ void ui_chat_rebuild(ui_t *u) {
         g_last_usage = NULL;
     }
     json_free(path);
+    json_free(g_step_summaries);
+    g_step_summaries = NULL;
     hmap_free(&pending, NULL);
     toolcard_set_replaying(false);
     if (!u->view) ui_recap_replay(u);

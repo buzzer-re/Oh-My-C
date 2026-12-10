@@ -213,12 +213,26 @@ static const struct {
 } SCOPED_LISTS[] = {
     {"bash.patterns", "patterns"}, {"bashInterceptor.patterns", "patterns"}, {"toolInterceptor.rules", "rules"}};
 
-bool settings_prepend_list(const char *path) {
+/* array settings declaring `merge: "append"`: disabledExtensions and enabledExtensions (omp 0cd1160e2e) */
+static const char *const APPEND_LISTS[] = {"disabledExtensions", "enabledExtensions"};
+
+int settings_list_merge(const char *path) {
     for (size_t i = 0; i < ARRAY_LEN(SCOPED_LISTS); i++)
-        if (str_eq(path, SCOPED_LISTS[i].path)) return true;
-    return false;
+        if (str_eq(path, SCOPED_LISTS[i].path)) return SETTINGS_MERGE_PREPEND;
+    for (size_t i = 0; i < ARRAY_LEN(APPEND_LISTS); i++)
+        if (str_eq(path, APPEND_LISTS[i])) return SETTINGS_MERGE_APPEND;
+    return SETTINGS_MERGE_NONE;
 }
-#define prepend_setting settings_prepend_list
+
+bool settings_extension_disabled(const char *id) {
+    /* cfgDisabledExtensions: disabledExtensions minus enabledExtensions */
+    const json_t *dis = settings_get("disabledExtensions"), *en = settings_get("enabledExtensions"), *x;
+    bool listed = false;
+    json_arr_foreach((json_t *)dis, i, x) listed |= json_is_str(x) && str_eq(json_sv(x), id);
+    if (!listed) return false;
+    json_arr_foreach((json_t *)en, i, x) if (json_is_str(x) && str_eq(json_sv(x), id)) return false;
+    return true;
+}
 
 /* DEFAULT_TOOL_INTERCEPTOR_RULES: one rule per entry of prompts/judge/tool-interceptor.json (owned) */
 json_t *settings_tool_interceptor_default_rules(void) {
@@ -266,9 +280,10 @@ static json_t *scoped_list_default(const char *path, const json_t *list) {
     return settings_tool_interceptor_default_rules();
 }
 
-/* #deepMerge: `src` over `dst` in place. `mode` decides how a prepend array combines with the lower value: replace
- * (the higher array wins), combine (prepend onto the lower array as found), layer (as combine, and a lower layer
- * leaving it unset or null contributes the default from `defaults`). An empty higher array still replaces. */
+/* #deepMerge: `src` over `dst` in place. `mode` decides how a prepend or append array combines with the lower value:
+ * replace (the higher array wins), combine (prepend onto / append to the lower array as found), layer (as combine, and
+ * a lower layer leaving it unset or null contributes the default from `defaults`). An empty higher array still
+ * replaces. */
 static void layer_merge(json_t *dst, const json_t *src, const char *prefix, merge_mode_t mode, const json_t *defaults) {
     if (!json_is_obj(dst) || !json_is_obj(src)) return;
     for (size_t i = 0; i < src->u.obj.n; i++) {
@@ -282,7 +297,7 @@ static void layer_merge(json_t *dst, const json_t *src, const char *prefix, merg
                 dv = json_get(dst, k);
             }
             layer_merge(dv, sv, sp, mode, defaults);
-        } else if (mode != MERGE_REPLACE && json_is_arr(sv) && prepend_setting(sp) && json_len(sv) > 0) {
+        } else if (mode != MERGE_REPLACE && json_is_arr(sv) && settings_list_merge(sp) && json_len(sv) > 0) {
             json_t *base = NULL;
             if (json_is_arr(dv)) {
                 base = json_clone(dv);
@@ -294,8 +309,15 @@ static void layer_merge(json_t *dst, const json_t *src, const char *prefix, merg
                 if (json_is_arr(def)) base = json_clone(def);
                 else if (defaults && str_eq(sp, "toolInterceptor.rules")) base = settings_tool_interceptor_default_rules();
             }
-            json_t *out = json_clone(sv), *x;
-            json_arr_foreach(base, j, x) json_push(out, json_clone(x));
+            json_t *out, *x;
+            if (settings_list_merge(sp) == SETTINGS_MERGE_APPEND) {
+                out = base ? base : json_arr();
+                base = NULL;
+                json_arr_foreach(sv, j, x) json_push(out, json_clone(x));
+            } else {
+                out = json_clone(sv);
+                json_arr_foreach(base, j, x) json_push(out, json_clone(x));
+            }
             json_free(base);
             json_set(dst, k, out);
         } else {

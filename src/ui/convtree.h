@@ -101,9 +101,18 @@ void ct_leaf_text(const ct_node_t *leaf, const ct_node_t *const *siblings, size_
                   char **detail);
 void ct_split_text(const ct_node_t *split, char **label, char **detail);
 
-/* fork-graph.ts graphRow: two cells a lane, the node in its lane (hollow for a split, strong when current) (owned) */
-char *ct_graph_row(const ct_cell_t *cells, int n, bool current, bool split);
-/* laneGuide: the lanes running on under a row (owned) */
-char *ct_lane_guide(const ct_shape_t *s);
+/* laneWindow: the lanes of a graph shown at once, start to end (exclusive), of `lanes` in all */
+typedef struct {
+    int start, end, lanes;
+} ct_window_t;
+/* at most `shown` of `lanes` lanes, centered on the `focus` lane (the selected row's) where it can be */
+ct_window_t ct_lane_window(int lanes, int focus, int shown);
+/* termLaneWindow: the lanes that fit `room` cells, all when they fit, else as many as fit beside the `…` columns */
+ct_window_t ct_term_lane_window(int lanes, int focus, int room);
+/* fork-graph.ts graphRow: two cells a lane, the node in its lane (hollow for a split, strong when current); a window
+ * (NULL: all) draws only its lanes, those off either side as one `…` column each (owned) */
+char *ct_graph_row(const ct_cell_t *cells, int n, bool current, bool split, const ct_window_t *w);
+/* laneGuide: the lanes running on under a row, in `w` (NULL: all) (owned) */
+char *ct_lane_guide(const ct_shape_t *s, const ct_window_t *w);
 
 #endif
