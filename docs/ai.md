@@ -475,6 +475,15 @@ starts only on an explicit `yes` (any other answer or a cancel is "Login cancell
 (`/login`, `omc login`, RPC `get_login_providers`, the login dialog title) name it `<name> (at your own risk)`
 (`auth_login_name`).
 
+The rule's account texts (`catalog_provider_auth_text`, compat/auth.ts `provider*` readers; at v19.4.10 only
+`google-ai-ultra` declares them all): `connected-name` names the provider on the login success line (`omc login`,
+`/login`); `auth_login_follow_ups` (loginFollowUps) prints under it `<connected name> is off: the sign-in did not grant
+it. Run <login command> to turn it on.` when the stored grant's `scope` lacks the rule's `required-scope`
+(`catalog_provider_access_off`), else the `login-notice` (both warning-toned, set apart from the routine lines), then
+`Manage omc's access: <manage-url>` (dim). `active-notice` is a dim transcript line `<text> · <model name>` the TUI
+shows once per model per session, when the session switches to one of the provider's models or a turn starts on one
+(showActiveModelNotice; `app_model_state_changed` sends the TUI a `model_changed` notice).
+
 **Login engines** port omp's declarative registry (`ai/src/registry/engine/*`, `registry/oauth/*`,
 `registry/hooks/*`):
 
