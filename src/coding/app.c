@@ -1937,10 +1937,13 @@ static int hook_should_retry(void *ud, agent_t *ag, const json_t *assistant, int
     strvec_push(&a->retry_notes, usage_limit ? "rate-limited; waited; retried" : "error; retried");
     /* ordinary backoff keeps its monotonic duration; a quota reset elapses while the machine sleeps too */
     int64_t until = time_add_ms(mono_ms(), ceil(delay));
+    a->retry_waiting = 1; /* Esc cancels a retry still waiting to send without the stop-turn confirmation */
     while (usage_limit ? now_ms() < usage_reset_deadline : mono_ms() < until) {
-        if (ag->cancel) return false;
+        if (ag->cancel) break;
         sleep_ms(50);
     }
+    a->retry_waiting = 0;
+    if (ag->cancel) return false; /* run_guarded ends the saga (#endCancelledRetry) */
     return again;
 }
 
@@ -4193,6 +4196,9 @@ static int run_guarded_inner(app_t *a, json_t *msgs);
 static int run_guarded(app_t *a, json_t *msgs) {
     a->stall_continues = 0; /* TurnRecovery.resetForNewPrompt */
     int rc = run_guarded_inner(a, msgs);
+    /* #endCancelledRetry / finishAbortedRetry: a cancel during the wait or with the retried request in flight ends the
+     * open saga, so the retry indicator clears and no later success reports a stale attempt count (omp fbce40a8bf) */
+    if (a->agent->cancel && a->retry_saga > 0) close_retry_saga_failed(a, "Retry cancelled");
     cachewarm_settled(a->warmer);
     app_flush_warm_usage(a);
     return rc;

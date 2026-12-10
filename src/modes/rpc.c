@@ -4244,7 +4244,8 @@ static void handle(rpc_t *r, json_t *cmd) {
                              json_bool(json_get_bool(cmd, "enabled", true)));
         respond(r, id, type, true, NULL, NULL);
     } else if (!strcmp(type, "abort_retry") || !strcmp(type, "abort_bash") || !strcmp(type, "abort_branch_summary")) {
-        if (!strcmp(type, "abort_retry")) app_abort(a);
+        /* abortRetry: a no-op without an open retry; with one (waiting, or its request in flight) one cancel ends both */
+        if (!strcmp(type, "abort_retry") && a->retry_saga > 0) app_abort(a);
         if (!strcmp(type, "abort_bash")) r->bash_cancel = 1;
         if (!strcmp(type, "abort_branch_summary")) app_abort_branch_summary(a);
         respond(r, id, type, true, NULL, NULL);

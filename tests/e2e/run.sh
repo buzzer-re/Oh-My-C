@@ -1237,6 +1237,8 @@ check "preset scope" "preset scope ok"  env OMC_CODING_AGENT_DIR="$T/agent-ps" p
 check "thinking carry" "thinking carry ok"  python3 -I "$ROOT/tests/e2e/thinking_carry_rpc.py" "$B" "$T/agent-tc" "$PORT"
 # /handoff runs as a background compaction: applied at the next turn boundary, the turn goes on (omp 9ed87e0c21)
 check "handoff background" "handoff bg ok"  python3 -I "$ROOT/tests/e2e/handoff_bg_rpc.py" "$B" "$T/agent-hb" "$T/req.jsonl"
+# abort_retry ends a retry saga with "Retry cancelled" and the run; with no retry open it is a no-op (omp fbce40a8bf)
+check "retry cancel"   "retry cancel ok"  python3 -I "$ROOT/tests/e2e/retry_cancel_rpc.py" "$B" "$T/agent-rc"
 # RPC stdin records: one that is not UTF-8 is refused as a parse error and dropped (omp e07ee033a9)
 check "rpc non-utf8"   '"command":"parse","success":false,"error":"Failed to parse command: line is not valid UTF-8"'  bash -c "printf '\\xff\\xfe\\n' | timeout 20 '$B' --model mock/mock-1 --no-session --mode rpc 2>&1"
 # custom commands (WP-9): file commands, prompt templates, /skill:, MCP prompts over RPC, ACP and print mode

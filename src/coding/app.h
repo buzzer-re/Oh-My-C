@@ -101,6 +101,7 @@ struct app {
     char *demoted_restored_for; /* the session whose branch was checked for a recorded refusal (omp 0feb36a40d) */
     strvec_t demoted_refused_models; /* provider/id of models that refused it in that session (omp b23952aaf3) */
     int retry_saga; /* attempt of the last auto_retry_start (0: no retry saga open) */
+    volatile sig_atomic_t retry_waiting; /* a retry is waiting out its delay (not in flight): Esc cancels it unasked */
     strvec_t fit_rejections; /* fallbacks the context-fit guard skipped for the current retry decision (provider/id) */
     char *prompt_refusal; /* why the last APP_PROMPT_REFUSED prompt was refused (owned) */
     char *expand_error;   /* app_expand_input: the TemplateError that failed the last expansion, NULL if none (owned) */

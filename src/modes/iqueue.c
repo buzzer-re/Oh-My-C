@@ -813,7 +813,9 @@ bool iq_escape(ui_t *u) {
     }
     if (lp_escape(u)) return true; /* loop mode: Esc suspends the loop (and aborts the live turn) */
     if (u->worker_running) {
-        iq_confirm_turn_stop(u, stop_turn);
+        /* a retry still waiting to send cancels at once; one whose request runs is the turn, so it asks first */
+        if (u->app->retry_waiting) stop_turn(u);
+        else iq_confirm_turn_stop(u, stop_turn);
         return true;
     }
     if (u->bash) {
