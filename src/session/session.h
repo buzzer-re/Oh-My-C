@@ -27,6 +27,12 @@ typedef struct {
     char *last_persist_error; /* the latest failure's text (owned) */
     pthread_mutex_t *mu; /* recursive; see "Threads" below */
     int lease_fd;        /* the session's ownership lease this process holds: fd + 1; -1 another process held it */
+    /* the journal directory's identity when appends started (device, inode, birth time): a journal missing from that
+     * same directory was deleted alone and is republished; a removed or recreated directory stays removed (omp
+     * SessionFileMissingError) */
+    bool dir_known;
+    uint64_t dir_dev, dir_ino;
+    int64_t dir_btime_ns;
 } session_t;
 
 /* Threads: one thread writes a session at a time (its prompt worker, or the UI thread while no run is going) and may
