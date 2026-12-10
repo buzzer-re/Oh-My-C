@@ -1159,6 +1159,8 @@ check "acp yolo"       "tool_call_update completed acp-yolo"  python3 -I "$ROOT/
 # the call's intent label rides _meta.intent beside a command title (omp 6dba3e097e)
 check "acp intent"     'tool_call execute $ echo acp-intent pending intent=Echoing a marker'  python3 -I "$ROOT/tests/e2e/acp_client.py" "$B" 'call:bash:{"command":"echo acp-intent","i":"Echoing a marker"}'
 check "acp forget"     "Remembered approvals forgotten; the next read or write asks again."  python3 -I "$ROOT/tests/e2e/acp_client.py" "$B" "/forget-approvals"
+# automatic retries reach ACP clients as _omp/retry/start / _omp/retry/end (omp 2530993d44)
+check "acp retry"      "acp retry ok"  python3 -I "$ROOT/tests/e2e/acp_retry.py" "$B" "$T/agent-ar"
 # ACP parity (WP-16): `omc acp`, session lifecycle (load replay / resume / fork / close), configOptions, steering,
 # stop reasons, usage_update, and the fs / terminal / elicitation client bridges and client mcpServers
 timeout 120 python3 -I "$ROOT/tests/e2e/acp_session.py" "$B" "$ROOT/tests/e2e/mock_mcp.py" > "$T/acp_session.out" 2>&1 </dev/null

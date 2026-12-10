@@ -73,7 +73,7 @@ struct asess {
     char *cfg_sent;          /* configOptions the client last saw (config_option_update / a response) */
     tool_bridge_t bridge;
     bool lifetime_ready;     /* lifetimeUpdatesReady: the bootstrap guard or a client prompt proved the session is known */
-    json_t *pending_compaction; /* compaction notifications captured before delivery opened; they cannot be rebuilt */
+    json_t *pending_lifetime; /* compaction/retry notifications captured before delivery opened; they cannot be rebuilt */
     bool closed;
 };
 
@@ -1199,9 +1199,24 @@ static void acp_listener(void *ud, const agent_event_t *ev) {
     pthread_mutex_unlock(&s->mu);
 }
 
-/* app notices: todo reminders become plan updates; error notices explain a failed prompt */
-/* #handleLifetimeEvent: automatic maintenance as JSON-RPC extension notifications, for the session's lifetime: maintenance
- * outside a prompt and an end after a cancellation still reach the client. Only the listed fields are sent. */
+/* #handleLifetimeEvent: automatic maintenance and retries as JSON-RPC extension notifications, for the session's lifetime:
+ * maintenance outside a prompt and an end after a cancellation still reach the client; buffered until delivery opens.
+ * Only the listed fields are sent. */
+static void deliver_lifetime(asess_t *s, const char *method, json_t *params) {
+    json_t *o = frame();
+    json_set_str(o, "method", method);
+    json_set(o, "params", params);
+    pthread_mutex_lock(&s->mu);
+    if (s->lifetime_ready) {
+        pthread_mutex_unlock(&s->mu);
+        wire_send(o);
+        return;
+    }
+    if (!s->pending_lifetime) s->pending_lifetime = json_arr();
+    json_push(s->pending_lifetime, o);
+    pthread_mutex_unlock(&s->mu);
+}
+
 static void forward_compaction(asess_t *s, bool start, const char *text) {
     json_t *ev = json_parse(text, strlen(text), NULL);
     json_t *p = json_obj();
@@ -1218,31 +1233,40 @@ static void forward_compaction(asess_t *s, bool start, const char *text) {
         if (tb) json_set(p, "tokensBefore", json_clone(tb));
     }
     json_free(ev);
-    json_t *o = frame();
-    json_set_str(o, "method", start ? "_omp/compaction/start" : "_omp/compaction/end");
-    json_set(o, "params", p);
-    pthread_mutex_lock(&s->mu);
-    if (s->lifetime_ready) {
-        pthread_mutex_unlock(&s->mu);
-        wire_send(o);
-        return;
-    }
-    if (!s->pending_compaction) s->pending_compaction = json_arr();
-    json_push(s->pending_compaction, o);
-    pthread_mutex_unlock(&s->mu);
+    deliver_lifetime(s, start ? "_omp/compaction/start" : "_omp/compaction/end", p);
+}
+
+/* auto_retry_start / auto_retry_end as `_omp/retry/start` / `_omp/retry/end` (omp 2530993d44); error texts without
+ * local HTTP request diagnostics */
+static void acp_event_observer(void *ud, const json_t *ev) {
+    asess_t *s = ud;
+    const char *type = json_get_str(ev, "type");
+    bool start = str_eq(type, "auto_retry_start");
+    if (!start && !str_eq(type, "auto_retry_end")) return;
+    json_t *p = json_obj();
+    json_set_str(p, "sessionId", s->id);
+    if (json_get(ev, "attempt")) json_set(p, "attempt", json_clone(json_get(ev, "attempt")));
+    const char *err = json_get_str(ev, start ? "errorMessage" : "finalError");
+    if (start) {
+        if (json_get(ev, "maxAttempts")) json_set(p, "maxAttempts", json_clone(json_get(ev, "maxAttempts")));
+        if (json_get(ev, "delayMs")) json_set(p, "delayMs", json_clone(json_get(ev, "delayMs")));
+    } else json_set_bool(p, "success", json_get_bool(ev, "success", false));
+    if (err) json_set(p, start ? "errorMessage" : "finalError", json_str_own(ai_strip_request_dump_lines(err)));
+    deliver_lifetime(s, start ? "_omp/retry/start" : "_omp/retry/end", p);
 }
 
 /* #activateLifetimeUpdates */
 static void activate_lifetime_updates(asess_t *s) {
     pthread_mutex_lock(&s->mu);
-    json_t *pending = s->pending_compaction;
-    s->pending_compaction = NULL;
+    json_t *pending = s->pending_lifetime;
+    s->pending_lifetime = NULL;
     s->lifetime_ready = true;
     pthread_mutex_unlock(&s->mu);
     for (size_t i = 0; i < json_len(pending); i++) wire_send(json_clone(json_at(pending, i)));
     json_free(pending);
 }
 
+/* app notices: todo reminders become plan updates; error notices explain a failed prompt */
 static void acp_notice(void *ud, const char *level, const char *text) {
     asess_t *s = ud;
     if (str_eq(level, "todo-reminder")) {
@@ -1265,6 +1289,16 @@ static void acp_notice(void *ud, const char *level, const char *text) {
         pthread_mutex_unlock(&s->mu);
     } else if (str_eq(level, "auto_compaction_start") || str_eq(level, "auto_compaction_end")) {
         forward_compaction(s, !strcmp(level, "auto_compaction_start"), text);
+    } else if (str_eq(level, "retry-failed")) { /* closeRetrySaga failure on a spent budget ("<n>\x1f<turn>\x1f<error>") */
+        const char *f1 = strchr(text, '\x1f'), *f2 = f1 ? strchr(f1 + 1, '\x1f') : NULL;
+        if (!f2) return;
+        json_t *ev = json_obj();
+        json_set_str(ev, "type", "auto_retry_end");
+        json_set_bool(ev, "success", false);
+        json_set_int(ev, "attempt", atoi(text));
+        json_set_str(ev, "finalError", f2 + 1);
+        acp_event_observer(s, ev);
+        json_free(ev);
     }
 }
 
@@ -2284,6 +2318,8 @@ static asess_t *open_record(acp_t *a, const char *cwd, const char *resume, const
     }
     app->notice = acp_notice;
     app->notice_ud = s;
+    app->event_observer = acp_event_observer;
+    app->event_observer_ud = s;
     s->bridge.ud = s;
     if (caps_bool(a, "fs.readTextFile")) s->bridge.read_text = bridge_read;
     if (caps_bool(a, "fs.writeTextFile")) s->bridge.write_text = bridge_write;

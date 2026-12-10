@@ -169,6 +169,7 @@ void app_notice(app_t *a, const char *level, const char *fmt, ...) {
 /* ---------- structured session events (AgentSessionEvent) ---------- */
 
 bool app_emit(app_t *a, json_t *ev) {
+    if (a && a->event_observer) a->event_observer(a->event_observer_ud, ev);
     bool taken = a && a->session_event;
     if (taken) a->session_event(a->session_event_ud, ev);
     json_free(ev);

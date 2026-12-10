@@ -199,6 +199,10 @@ struct app {
      * Called from any thread with a borrowed event. */
     void (*session_event)(void *ud, const json_t *ev);
     void *session_event_ud;
+    /* sees every app_emit event before session_event, without taking it (fallback notices still fire); ACP forwards
+     * auto_retry_* through it. Called from any thread with a borrowed event. */
+    void (*event_observer)(void *ud, const json_t *ev);
+    void *event_observer_ud;
     json_t *queue_snapshot; /* last queue_update {steering, followUp} sent (coalescing) */
     /* `auto` thinking (autothink.c): per-turn classification; `thinking` holds the provisional/resolved effort */
     bool auto_thinking;
