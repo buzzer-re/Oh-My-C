@@ -960,6 +960,10 @@ check "rpc btw"        "btw ok"                   python3 -I "$ROOT/tests/e2e/rp
 check "rpc subagents"  $'level {\'level\': \'events\'}\nstarted task True 0 True\nlisted 1 True running task\nsteer True\nprogress True True slow:2:first answer\nevent True True\ncompleted True\nafter 0\ntranscript 0 True False user True True True\ntail True 0\nreset True 0\ncancel {\'cancelled\': True}\naborted True\ncancel again {\'cancelled\': False}\nlevel off {\'level\': \'off\'}' python3 -I "$ROOT/tests/e2e/rpc_subagents.py" "$B"
 # task.maxIdleAgents parks the longest-idle finished subagents past the cap; a message revives them (omp 3308f53110)
 check "rpc idle cap"   "idle cap ok"  python3 -I "$ROOT/tests/e2e/rpc_idle_cap.py" "$B" "$T/agent-ic"
+# task.agentCacheRetentionOverrides is validated at spawn with omp's message (omp a6d59f7a2d)
+mkdir -p "$T/agent-cr" && cp "$T/agent/models.yml" "$T/agent-cr/" && printf 'task:\n  agentCacheRetentionOverrides:\n    task: forever\n' > "$T/agent-cr/config.yml"
+OMC_CODING_AGENT_DIR="$T/agent-cr" timeout 60 "$B" --model mock/mock-1 --no-session -p 'call:task:{"context":"ctx","tasks":[{"task":"say:child"}]}' </dev/null >/dev/null 2>&1
+check "cache retention override" "Invalid cache retention for task.agentCacheRetentionOverrides.task: forever. Expected one of: auto, short, long, none."  tail -1 "$T/req.jsonl"
 # WP-22b: parent waits on background subagents (awaitingAsyncWork, deferred session_settled), nested settle, advisories, <id>.md
 check "rpc async wait" $'advisories True True\nfirst end False True\nprompt_result False\ndelivery True custom True agent background job delivery completed\nlast end True True\nwake prompt_results 0\nnested waited True\noutput md True True\nsubagent request True True True True'  python3 -I "$ROOT/tests/e2e/rpc_async_wait.py" "$B" "$T/req.jsonl"
 # RPC wire parity (omp modes/rpc): framing v1/v2, messageId + delta, session events, response shapes, async bash,

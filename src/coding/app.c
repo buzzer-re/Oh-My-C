@@ -176,6 +176,10 @@ bool app_emit(app_t *a, json_t *ev) {
     return taken;
 }
 
+const char *app_cache_retention_setting(const app_t *a) {
+    return a && a->cache_retention_setting ? a->cache_retention_setting : settings_str("providers.cacheRetention", "auto");
+}
+
 const char *app_wire_thinking(app_t *a) {
     if (!a->model || !a->model->reasoning) return NULL;
     return effort_name(model_clamp_effort(a->model, a->thinking));
@@ -626,7 +630,7 @@ void app_set_sampling_override(app_t *a, const char *key, double value) {
 /* per-request options shared by the main loop and side requests (prepareSimpleStreamOptions) */
 static void fill_request_opts(app_t *a, ai_stream_opts_t *o) {
     /* omp resolveCacheRetention: explicit setting, else PI_CACHE_RETENTION (long|short|none), else "short" */
-    const char *cr = settings_str("providers.cacheRetention", "auto");
+    const char *cr = app_cache_retention_setting(a);
     if (!cr || !*cr || str_eq(cr, "auto")) {
         const char *env = env_get("PI_CACHE_RETENTION");
         cr = env && (str_eq(env, "long") || str_eq(env, "short") || str_eq(env, "none")) ? env : "short";
@@ -2971,6 +2975,7 @@ void app_free(app_t *a) {
     free(a->sys_custom);
     free(a->sys_append);
     free(a->cost_refusal);
+    free(a->cache_retention_setting);
     free(a->demoted_omitted_for);
     free(a->demoted_restored_for);
     strvec_free(&a->demoted_refused_models);

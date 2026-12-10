@@ -106,6 +106,9 @@ struct app {
     char *prompt_refusal; /* why the last APP_PROMPT_REFUSED prompt was refused (owned) */
     char *expand_error;   /* app_expand_input: the TemplateError that failed the last expansion, NULL if none (owned) */
     char *cost_refusal;   /* a subagent's cost-cap refusal of a mid-run model request (owned; costgate.c) */
+    /* the subagent's task.agentCacheRetentionOverrides entry (auto|short|long|none; owned), standing in for
+     * providers.cacheRetention in its requests, cache warming and revive; NULL: the setting. Never inherited. */
+    char *cache_retention_setting;
     int stall_continues; /* committed-text stream-stall continuations this prompt (turn_recovery.h) */
     bool text_buffered;  /* streamed text is not committed to an output sink yet (subagents, print-mode text):
                           * omp setTextOutputCommitted(false), a failed turn's partial text is replay-safe */
@@ -258,6 +261,8 @@ int64_t app_retry_after_ms(const char *err);
 bool app_emit(app_t *a, json_t *ev);
 /* thinkingLevel as omp reports it: NULL (undefined) without a reasoning model, else the clamped effort name */
 const char *app_wire_thinking(app_t *a);
+/* providers.cacheRetention as this session reads it: a subagent's task.agentCacheRetentionOverrides entry first */
+const char *app_cache_retention_setting(const app_t *a);
 /* model_changed / thinking_level_changed after a model mutation (prev_thinking = app_wire_thinking before) */
 void app_model_state_changed(app_t *a, const struct ai_model *prev_model, const char *prev_thinking);
 /* select an exact catalog model like an explicit /model pick (session entry, thinking re-clamp, events) */

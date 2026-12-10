@@ -1113,6 +1113,36 @@ static char *peer_roster_prompt(aref_t *self, const char *agent_body, const char
     return s;
 }
 
+/* validateAgentCacheRetentionOverrides and the exact-name entry of task.agentCacheRetentionOverrides (omp a6d59f7a2d):
+ * *out the agent's value (owned) or NULL; a malformed map or value fails the spawn with omp's message. A `null` entry
+ * clears one a lower config layer set. */
+static bool cache_retention_override(const char *agent, char **out, char **err) {
+    static const char *const VALUES[] = {"auto", "short", "long", "none"};
+    *out = NULL;
+    json_t *map = settings_get("task.agentCacheRetentionOverrides"), *v;
+    if (!map || json_is_null(map)) return true;
+    if (!json_is_obj(map)) {
+        *err = xasprintf("Invalid task.agentCacheRetentionOverrides: expected a map of agent name to cache retention, got %s.",
+                         json_is_arr(map) ? "an array" : json_is_str(map) ? "a string" : json_is_num(map) ? "a number" : "a boolean");
+        return false;
+    }
+    const char *k;
+    json_obj_foreach(map, i, k, v) {
+        if (json_is_null(v)) continue;
+        bool ok = false;
+        for (size_t j = 0; j < ARRAY_LEN(VALUES) && !ok; j++) ok = json_is_str(v) && str_eq(json_sv(v), VALUES[j]);
+        if (!ok) {
+            char *s = json_is_str(v) ? xstrdup(json_sv(v)) : json_dump(v, 0);
+            *err = xasprintf("Invalid cache retention for task.agentCacheRetentionOverrides.%s: %s. Expected one of: auto, short, long, none.", k, s);
+            free(s);
+            return false;
+        }
+    }
+    const char *mine = json_get_str(map, agent);
+    if (mine) *out = xstrdup(mine);
+    return true;
+}
+
 /* builds the child session (on the job thread); NULL + *err on failure */
 static app_t *make_child(spawn_t *sp, char **err) {
     json_t *defs = agent_defs_load(sp->env->cwd);
@@ -1149,7 +1179,12 @@ static app_t *make_child(spawn_t *sp, char **err) {
     /* the transcript persists next to the parent's artifacts (omp `<artifactsDir>/<id>.jsonl`) */
     const char *adir = sp->parent && sp->parent->env ? artifacts_dir(sp->parent->env->artifacts) : NULL;
     char *sfile = adir ? xasprintf("%s/%s.jsonl", adir, sp->ref->id) : NULL;
-    app_t *child = app_subagent_new_at(sp->parent, sp->agent, model, append, sfile, err);
+    char *retention = NULL;
+    app_t *child = cache_retention_override(sp->agent, &retention, err)
+                       ? app_subagent_new_at(sp->parent, sp->agent, model, append, sfile, err)
+                       : NULL;
+    if (child) child->cache_retention_setting = retention;
+    else free(retention);
     pthread_mutex_lock(&g_mu);
     free(sp->ref->session_file);
     sp->ref->session_file = child ? sfile : NULL;
@@ -2553,7 +2588,10 @@ bool agents_revive(const char *id, char **err) {
         free(agent), free(append), free(model), json_free(msgs);
         return false;
     }
-    app_t *child = app_subagent_new(spawner, agent, model, append, err);
+    char *retention = NULL; /* the entry covers its cold revive too */
+    app_t *child = cache_retention_override(agent, &retention, err) ? app_subagent_new(spawner, agent, model, append, err) : NULL;
+    if (child) child->cache_retention_setting = retention;
+    else free(retention);
     if (child && msgs) {
         json_t *m;
         json_arr_foreach(msgs, i, m) agent_append_message(child->agent, json_clone(m));

@@ -215,7 +215,7 @@ static uint64_t live_shape(app_t *a) {
     for (size_t i = 0; i < ag->tools.n; i++) h = fnv(h, ag->tools.v[i]->name);
     pthread_mutex_unlock(&ag->mu);
     h = fnv(h, effort_name(a->thinking));
-    h = fnv(h, settings_str("providers.cacheRetention", "auto"));
+    h = fnv(h, app_cache_retention_setting(a));
     return h;
 }
 
@@ -546,7 +546,7 @@ void cachewarm_start(cache_warmer_t *w, const ai_model_t *m, const ai_context_t 
         pe.model_key = xasprintf("%s/%s", m->provider, m->id);
         pe.model_name = xstrdup(m->name ? m->name : m->id);
         pe.thinking = xstrdup(effort_name(w->a->thinking));
-        pe.retention = xstrdup(settings_str("providers.cacheRetention", "auto"));
+        pe.retention = xstrdup(app_cache_retention_setting(w->a));
         pe.tools = tools_fingerprint(ag);
         pe.system = system_fingerprint(ag);
         pthread_mutex_lock(&ag->mu);
@@ -1191,7 +1191,7 @@ bool cachewarm_status(app_t *a, int64_t now, int64_t next_tokens, cache_status_t
     const ai_model_t *cur = a->model;
     char *cur_key = cur ? xasprintf("%s/%s", cur->provider, cur->id) : xstrdup("");
     uint64_t cur_tools = tools_fingerprint(ag), cur_system = system_fingerprint(ag);
-    const char *cur_thinking = effort_name(a->thinking), *cur_retention = settings_str("providers.cacheRetention", "auto");
+    const char *cur_thinking = effort_name(a->thinking), *cur_retention = app_cache_retention_setting(a);
     const char *sid = a->session ? session_id(a->session) : NULL;
     bool live = false;
     const ai_model_t *model = NULL;
