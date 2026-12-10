@@ -3757,6 +3757,64 @@ static int branch_summary(app_t *a, const json_t *entries, const char *custom, c
     return rc;
 }
 
+/* #resolveCutLeaf: the last entry a cut at `entry_id` keeps (a fork, or a tree move onto a non-user entry): the entry,
+ * extended through the recorded tool results answering the assistant tool-call batch it sits in, so a cut never ends
+ * on tool calls whose results exist in the session. A lone bookkeeping entry between results is stepped over; any
+ * message or fork in the tree ends the batch. Owned. */
+char *app_resolve_cut_leaf(const session_t *s, const char *entry_id) {
+    json_t *path = session_path_to(s, entry_id), *answered = json_obj();
+    const json_t *batch = NULL;
+    for (size_t i = json_len(path); i-- > 0;) {
+        const json_t *e = json_at(path, i);
+        if (!str_eq(json_get_str(e, "type"), "message")) continue;
+        const json_t *m = json_get(e, "message");
+        const char *role = json_get_str(m, "role");
+        if (str_eq(role, "toolResult")) {
+            if (json_get_str(m, "toolCallId")) json_set_bool(answered, json_get_str(m, "toolCallId"), true);
+            continue;
+        }
+        if (str_eq(role, "assistant")) batch = m;
+        break;
+    }
+    json_t *pending = json_obj();
+    const json_t *blk;
+    json_arr_foreach(json_get_arr(batch, "content"), i, blk) {
+        const char *id = json_get_str(blk, "id");
+        if (str_eq(json_get_str(blk, "type"), "toolCall") && id && !json_get(answered, id)) json_set_bool(pending, id, true);
+    }
+    char *leaf = xstrdup(entry_id), *cursor = xstrdup(entry_id);
+    while (json_len(pending)) {
+        json_t *kids = session_children(s, cursor);
+        const json_t *hit = NULL;
+        for (size_t i = json_len(kids); i-- > 0 && !hit;) {
+            const json_t *k = json_at(kids, i), *m = json_get(k, "message");
+            if (str_eq(json_get_str(k, "type"), "message") && str_eq(json_get_str(m, "role"), "toolResult") &&
+                json_get_str(m, "toolCallId") && json_get(pending, json_get_str(m, "toolCallId")))
+                hit = k;
+        }
+        const json_t *next = hit;
+        if (hit) {
+            json_del(pending, json_get_str(json_get(hit, "message"), "toolCallId"));
+            free(leaf);
+            leaf = xstrdup(json_get_str(hit, "id"));
+        } else if (json_len(kids) == 1 && !str_eq(json_get_str(json_at(kids, 0), "type"), "message")) {
+            next = json_at(kids, 0);
+        }
+        if (!next) {
+            json_free(kids);
+            break;
+        }
+        free(cursor);
+        cursor = xstrdup(json_get_str(next, "id"));
+        json_free(kids);
+    }
+    free(cursor);
+    json_free(pending);
+    json_free(answered);
+    json_free(path);
+    return leaf;
+}
+
 int app_navigate_tree(app_t *a, const char *target_id, bool summarize, const char *custom, app_nav_result_t *out,
                       char **err) {
     memset(out, 0, sizeof *out);
@@ -3774,21 +3832,24 @@ int app_navigate_tree(app_t *a, const char *target_id, bool summarize, const cha
         *err = xasprintf("Entry %s not found", target_id);
         return -1;
     }
-    bool user_target = str_eq(json_get_str(target, "type"), "message") &&
-                       str_eq(json_get_str(json_get(target, "message"), "role"), "user");
+    /* a user request always rewinds past itself, even as the leaf; any other pick lands through its batch's results */
+    bool user_target = is_user_request_entry(target);
+    char *landing = user_target ? xstrdup(target_id) : app_resolve_cut_leaf(a->session, target_id);
     char *old_leaf = a->session->leaf_id ? xstrdup(a->session->leaf_id) : NULL;
-    if (str_eq(target_id, old_leaf) && !user_target) {
+    if (str_eq(landing, old_leaf) && !user_target) {
         free(old_leaf);
+        free(landing);
         return 0;
     }
     if (summarize && !a->model) {
         free(old_leaf);
+        free(landing);
         *err = xstrdup("No model available for summarization");
         return -1;
     }
     char *summary = NULL;
     json_t *details = NULL;
-    json_t *entries = branchsum_collect(a->session, old_leaf, target_id, NULL);
+    json_t *entries = branchsum_collect(a->session, old_leaf, landing, NULL);
     if (summarize && json_len(entries)) {
         g_branch_summary_cancel = 0;
         int rc = branch_summary(a, entries, custom, &summary, &details, err);
@@ -3796,23 +3857,22 @@ int app_navigate_tree(app_t *a, const char *target_id, bool summarize, const cha
         if (rc != 0) {
             json_free(entries);
             free(old_leaf);
+            free(landing);
             return rc;
         }
     }
     json_free(entries);
     free(old_leaf);
-    /* the new leaf: a user request (or another non-skill custom message) rewinds past itself */
-    const char *new_leaf;
-    const char *ttype = json_get_str(target, "type");
-    if (is_user_request_entry(target)) {
-        new_leaf = json_get_str(target, "parentId");
-        const json_t *m = str_eq(ttype, "message") ? json_get(target, "message") : target;
+    /* the new leaf: a user request rewinds past itself, its draft going back to the editor; anything else (assistant
+     * and tool messages, notices, an injected skill prompt) stays on the branch */
+    char *leaf;
+    if (user_target) {
+        const char *parent = json_get_str(target, "parentId");
+        leaf = parent ? xstrdup(parent) : NULL;
+        const json_t *m = str_eq(json_get_str(target, "type"), "message") ? json_get(target, "message") : target;
         out->editor_text = content_text(json_get(m, "content"));
-    } else if (str_eq(ttype, "custom_message") && !str_eq(json_get_str(target, "customType"), "skill-prompt")) {
-        new_leaf = json_get_str(target, "parentId");
-        out->editor_text = content_text(json_get(target, "content"));
-    } else new_leaf = target_id;
-    char *leaf = new_leaf ? xstrdup(new_leaf) : NULL;
+        free(landing);
+    } else leaf = landing;
     if (leaf) session_branch(a->session, leaf);
     else session_reset_leaf(a->session);
     if (summary) {
@@ -4910,41 +4970,6 @@ int app_fork_from(app_t *a, const char *entry_id, const char *trigger, char **er
     free(old_dir);
     load_session_into_agent(a);
     app_release_eval(a);
-    return 0;
-}
-
-/* the rewind selector's pick (selector-controller #rewindFromTranscript, omp c1ae78e924): the session moves onto a new
- * file holding the conversation up to the pick and the file it leaves stays unchanged. A user request branches before
- * itself (AgentSession.branch: its text comes back as the draft, *user_target set); any other entry branches through
- * itself (AgentSession.fork). */
-int app_rewind_branch(app_t *a, const char *entry_id, char **draft, bool *user_target, char **err) {
-    *draft = NULL;
-    *user_target = false;
-    *err = NULL;
-    const json_t *target = a->session ? session_get(a->session, entry_id) : NULL;
-    if (!target) {
-        *err = xasprintf("Entry %s not found", entry_id ? entry_id : "");
-        return -1;
-    }
-    if (agent_is_running(a->agent)) {
-        *err = xstrdup("Cannot branch the session while the agent is running.");
-        return -1;
-    }
-    if (!is_user_request_entry(target)) return app_fork_from(a, entry_id, "rewind", err);
-    const char *t = json_get_str(target, "type");
-    const json_t *m = str_eq(t, "message") ? json_get(target, "message") : target;
-    char *text = content_text(json_get(m, "content"));
-    const char *parent = json_get_str(target, "parentId");
-    char *pid = parent ? xstrdup(parent) : NULL;
-    /* the first prompt: a new empty session (newSession with the source as parent), keeping the title */
-    int rc = app_fork_from(a, pid ? pid : "", "rewind", err);
-    free(pid);
-    if (rc != 0) {
-        free(text);
-        return rc;
-    }
-    *draft = text;
-    *user_target = true;
     return 0;
 }
 

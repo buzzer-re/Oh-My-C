@@ -3442,8 +3442,11 @@ static void session_change(rpc_t *r, const json_t *cmd, const char *id, const ch
         json_set_bool(d, "cancelled", false);
         free(text);
     } else if (!strcmp(type, "fork")) {
-        if (eid) rc = app_fork_from(a, eid, "fork", &err);
-        else rc = app_fork_from(a, a->session->leaf_id, "fork", &err);
+        if (eid) { /* an entry fork keeps its tool-call batch's recorded results (#resolveCutLeaf) */
+            char *cut = app_resolve_cut_leaf(a->session, eid);
+            rc = app_fork_from(a, cut, "fork", &err);
+            free(cut);
+        } else rc = app_fork_from(a, a->session->leaf_id, "fork", &err);
         json_set_bool(d, "cancelled", false);
     } else { /* open_session (findRpcOpenSessionTarget / openRpcSession) */
         if (!open_already) {

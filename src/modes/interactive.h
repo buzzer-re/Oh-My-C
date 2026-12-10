@@ -60,7 +60,7 @@ void iq_hold(ui_t *u, bool on);
 /* treectl.c (SelectorController.showTreeSelector / showUserMessageSelector) */
 void tc_tree_open(ui_t *u);   /* /tree: session tree selector, optional branch summary */
 void tc_rewind_open(ui_t *u); /* /branch, /rewind, doubleEscapeAction: fullscreen rewind selector */
-void tc_rewind_settled(ui_t *u); /* the turn a rewind pick aborted settled: branch now */
+void tc_rewind_settled(ui_t *u); /* the turn a rewind or tree pick aborted settled: move now */
 bool tc_escape(ui_t *u);      /* app.interrupt while a branch summary runs: abort it */
 void tc_shutdown(ui_t *u);    /* join a running branch summary */
 

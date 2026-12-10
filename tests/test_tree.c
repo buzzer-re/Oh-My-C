@@ -95,6 +95,39 @@ static session_t *seeded(char ids[16][64]) {
     return s;
 }
 
+/* #resolveCutLeaf (omp cdd6f0de72): a tree move or fork onto a non-user entry lands through the recorded results of
+ * the tool-call batch it sits in, stepping over a lone bookkeeping entry between them */
+static void test_cut_leaf(void) {
+    session_t *s = session_in_memory("/tmp/cutleaf");
+    char u1[64], call[64], ra[64], rb[64], done[64];
+    snprintf(u1, 64, "%s", add(s, user("Read both files")));
+    json_t *m = tool_call("call_a", "read", "{\"path\":\"a\"}");
+    json_t *b = json_obj();
+    json_set_str(b, "type", "toolCall");
+    json_set_str(b, "id", "call_b");
+    json_set_str(b, "name", "read");
+    json_set(b, "arguments", json_parse_str("{\"path\":\"b\"}"));
+    json_push(json_get(m, "content"), b);
+    snprintf(call, 64, "%s", add(s, m));
+    snprintf(ra, 64, "%s", add(s, tool_result("call_a", "read", "A", false)));
+    session_append_custom(s, "bookkeeping", json_obj());
+    snprintf(rb, 64, "%s", add(s, tool_result("call_b", "read", "B", false)));
+    snprintf(done, 64, "%s", add(s, assistant("Both read.")));
+    char *l = app_resolve_cut_leaf(s, call);
+    CHECK(str_eq(l, rb));
+    free(l);
+    l = app_resolve_cut_leaf(s, ra);
+    CHECK(str_eq(l, rb));
+    free(l);
+    l = app_resolve_cut_leaf(s, done);
+    CHECK(str_eq(l, done));
+    free(l);
+    l = app_resolve_cut_leaf(s, u1);
+    CHECK(str_eq(l, u1));
+    free(l);
+    session_free(s);
+}
+
 static void test_branch_summary(void) {
     char ids[16][64];
     session_t *s = seeded(ids);
@@ -792,6 +825,7 @@ static void test_tree_hidden_fork(void) {
 
 int main(void) {
     test_extended_length_cwd();
+    test_cut_leaf();
     test_recent_entries();
     test_restorable_models();
     test_fork_baseline();
