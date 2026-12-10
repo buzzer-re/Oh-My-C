@@ -10,6 +10,7 @@
 #include <errno.h>
 #include <math.h>
 #include <stdarg.h>
+#include <unistd.h>
 
 /* ---------- providers (terminal-launch/providers.ts, the capability entries of each backend) ---------- */
 
