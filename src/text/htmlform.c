@@ -1481,6 +1481,33 @@ static void fb_table(fb_t *b, dnode_t *table) {
     free(rows.v);
 }
 
+/* the HTML spec's "adjust SVG tag names" (pi-utils parser.ts SVG_TAG_NAMES, omp d56f2ebaa4): upstream serializes the
+ * parsed svg, whose tokenizer lowercased every name, so these come back camel-cased; the markup here is the source
+ * span, so its open and close tags get the same casing in place (same length) and the picture keeps its gradients,
+ * clip paths and filters */
+static void svg_adjust_tag_names(char *m) {
+    static const char *const names[] = {
+        "altGlyph",       "altGlyphDef",        "altGlyphItem",        "animateColor",   "animateMotion",
+        "animateTransform", "clipPath",         "feBlend",             "feColorMatrix",  "feComponentTransfer",
+        "feComposite",    "feConvolveMatrix",   "feDiffuseLighting",   "feDisplacementMap", "feDistantLight",
+        "feDropShadow",   "feFlood",            "feFuncA",             "feFuncB",        "feFuncG",
+        "feFuncR",        "feGaussianBlur",     "feImage",             "feMerge",        "feMergeNode",
+        "feMorphology",   "feOffset",           "fePointLight",        "feSpecularLighting", "feSpotLight",
+        "feTile",         "feTurbulence",       "foreignObject",       "glyphRef",       "linearGradient",
+        "radialGradient", "textPath"};
+    for (char *p = strchr(m, '<'); p; p = strchr(p + 1, '<')) {
+        char *name = p + 1 + (p[1] == '/');
+        size_t n = 0;
+        while (isalnum((unsigned char)name[n])) n++;
+        if (n < 6) continue; /* feTile */
+        for (size_t i = 0; i < ARRAY_LEN(names); i++)
+            if (strlen(names[i]) == n && !strncasecmp(name, names[i], n)) {
+                memcpy(name, names[i], n);
+                break;
+            }
+    }
+}
+
 /* the svg's accessible name: its aria-label, else its <title> */
 static char *svg_title(const dnode_t *svg) {
     const char *label = dn_attr(svg, "aria-label");
@@ -1562,6 +1589,7 @@ static void fb_walk(fb_t *b, const dnode_t *node, int style) {
         size_t end = node->src_end > node->src_start ? node->src_end : node->src_start;
         hf_block_t blk = {.kind = HF_B_SVG, .markup = xstrndup(b->src + node->src_start, end - node->src_start),
                           .alt = svg_title(node)};
+        svg_adjust_tag_names(blk.markup);
         push_block(b, blk);
         return;
     }
