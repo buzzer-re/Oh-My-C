@@ -154,7 +154,9 @@ handshake-era Streamable HTTP notification listener.
   `images.autoResize`; `omc models` never runs `!command` keys.
 
 **Fixed in omc itself:** a `conflict://*` bulk write whose ids span several files crashed omc 19.4.0 (a use-after-free
-in `src/tools/conflict.c`; e2e "conflict://* two files").
+in `src/tools/conflict.c`; e2e "conflict://* two files"). Endpoint-type probes of untyped custom providers ran before
+the first frame, one after another, so a silent endpoint delayed every start by 3 s per probe; they now run in the
+background, all at once, as omp's do (an explicit refresh still waits for them).
 
 ## omp v19.4.0 update (2026-12-02)
 

@@ -218,8 +218,10 @@ that engine's rules resolve under any provider name, and a bundled reference len
 (`supportsReasoningEffort`, `omitReasoningEffort`, `reasoningEffortMap`) only when it belongs to that host (omp
 448d6414c7). An unknown `type` or `reasoningDisableMode` maps to its closest value (alias, spelling, unique
 abbreviation, unique value within two edits) with a warning, else is dropped with one. The startup discovery pass
-fingerprints an untyped custom provider serving chat completions over http(s) with GETs only (`{base}/models`, then
-every root route a `detect` rule reads when the listing is not decisive; 3 s each; the provider's headers and key), the
+fingerprints every untyped custom provider serving chat completions over http(s) at once, in the background (omp's
+refreshInBackgroundAfterStartup: a host that never answers does not delay startup; an explicit refresh such as F5 or
+`omc models --refresh` waits), with GETs only (`{base}/models`, then every root route a `detect` rule reads when the
+listing is not decisive; 3 s each; the provider's headers and key), the
 strongest matching rule level winning (server identity over card `owned_by` over card shape); the outcome is cached in
 `<agent dir>/endpoint-types.json` (omp keeps it in models.db) for 7 days with a type, 1 day without, and a new type
 reloads the models config. The data (`endpointTypes`, `endpointTypeAliases`, `endpointTypeDetection`, the catalog

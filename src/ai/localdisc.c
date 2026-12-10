@@ -599,33 +599,95 @@ static bool discovery_off(void) {
     return on < 0 ? env_truthy("OMC_NO_LOCAL_DISCOVERY") : !on;
 }
 
-/* #runEndpointProbes: fingerprint every untyped custom provider without a fresh cached detection (GETs only, with
- * discovery's request auth); a newly detected type re-types its models (a static reload) */
+/* #probeEndpointType: one target with discovery's request auth; the outcome is cached (a transport failure is not, so
+ * it is tried again on the next pass). Sets `retyped` when a type was detected. */
+typedef struct {
+    char *provider, *base;
+    json_t *headers;
+    bool retyped;
+} ep_job_t;
+
+static void *probe_endpoint_main(void *arg) {
+    ep_job_t *j = arg;
+    char *key = probe_key(j->provider);
+    json_t *d = et_probe(j->base, j->headers, key);
+    free(key);
+    if (!d) {
+        LOGD("provider endpoint type probe failed: provider=%s", j->provider);
+        return NULL;
+    }
+    et_write_detection(j->provider, j->base, d);
+    if (json_get_str(d, "type")) {
+        LOGD("detected provider endpoint type: provider=%s type=%s evidence=%s", j->provider, json_get_str(d, "type"),
+             json_get_str(d, "evidence"));
+        j->retyped = true;
+    }
+    json_free(d);
+    return NULL;
+}
+
+/* #runEndpointProbes: fingerprint every untyped custom provider without a fresh cached detection (GETs only), all at
+ * once; a newly detected type re-types its models (a static reload) */
 static void probe_endpoint_types(void) {
     json_t *targets = catalog_endpoint_probe_targets(), *t;
-    bool retype = false;
+    VEC(ep_job_t *) jobs = {0};
     json_arr_foreach(targets, i, t) {
         const char *provider = json_get_str(t, "provider"), *base = json_get_str(t, "baseUrl");
-        if (provider_disabled(provider)) continue;
+        if (!provider || !base || provider_disabled(provider)) continue;
         json_t *cached = et_read_detection(provider, base);
         if (cached) {
             json_free(cached);
             continue;
         }
-        char *key = probe_key(provider);
-        json_t *d = et_probe(base, json_get_obj(t, "headers"), key);
-        free(key);
-        if (!d) continue;
-        et_write_detection(provider, base, d);
-        if (json_get_str(d, "type")) {
-            LOGD("detected provider endpoint type: provider=%s type=%s evidence=%s", provider, json_get_str(d, "type"),
-                 json_get_str(d, "evidence"));
-            retype = true;
-        }
-        json_free(d);
+        ep_job_t *j = xcalloc(1, sizeof *j);
+        j->provider = xstrdup(provider);
+        j->base = xstrdup(base);
+        j->headers = json_clone(json_get_obj(t, "headers"));
+        vec_push(&jobs, j);
     }
     json_free(targets);
+    pthread_t *th = xcalloc(jobs.n ? jobs.n : 1, sizeof *th);
+    bool *started = xcalloc(jobs.n ? jobs.n : 1, sizeof *started);
+    for (size_t i = 0; i < jobs.n; i++) started[i] = pthread_create(&th[i], NULL, probe_endpoint_main, jobs.v[i]) == 0;
+    bool retype = false;
+    for (size_t i = 0; i < jobs.n; i++) {
+        if (started[i]) pthread_join(th[i], NULL);
+        else probe_endpoint_main(jobs.v[i]);
+        retype |= jobs.v[i]->retyped;
+        free(jobs.v[i]->provider);
+        free(jobs.v[i]->base);
+        json_free(jobs.v[i]->headers);
+        free(jobs.v[i]);
+    }
+    free(th);
+    free(started);
+    vec_free(&jobs);
     if (retype) catalog_reload_models_file();
+}
+
+/* refreshInBackgroundAfterStartup: the implicit startup pass fingerprints endpoints off the startup path, one pass at a
+ * time (#endpointProbePass); a host that never answers costs nothing but its own thread (omp runs these in the
+ * background too). An explicit refresh (F5, `omc models --refresh`) waits for them. */
+static bool g_ep_running;
+
+static void *probe_endpoint_bg(void *arg) {
+    (void)arg;
+    probe_endpoint_types();
+    pthread_mutex_lock(&g_mu);
+    g_ep_running = false;
+    pthread_mutex_unlock(&g_mu);
+    return NULL;
+}
+
+static void probe_endpoint_types_async(void) {
+    pthread_mutex_lock(&g_mu);
+    bool busy = g_ep_running;
+    g_ep_running = true;
+    pthread_mutex_unlock(&g_mu);
+    if (busy) return;
+    pthread_t th;
+    if (pthread_create(&th, NULL, probe_endpoint_bg, NULL) == 0) pthread_detach(th);
+    else probe_endpoint_bg(NULL);
 }
 
 /* `only`: probe just that provider (a login), leaving the others' models and cache rows alone */
@@ -711,7 +773,10 @@ static int discover(bool force, const char *only) {
     }
     if (dirty) cache_save(cache);
     json_free(cache);
-    if (!only) probe_endpoint_types();
+    if (!only) {
+        if (force) probe_endpoint_types();
+        else probe_endpoint_types_async();
+    }
     return total;
 }
 
