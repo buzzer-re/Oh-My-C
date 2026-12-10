@@ -1318,6 +1318,25 @@ static void enforce_idle_cap(void) {
     vec_free(&kill);
 }
 
+/* a task run that never reached its first turn (aborted waiting for a permit, or its session failed to start) settles
+ * its pending progress row and stops counting as running (omp 72eaa5c790) */
+static void settle_unstarted(aref_t *r, bool aborted) {
+    json_t *pp = NULL;
+    pthread_mutex_lock(&g_mu);
+    r->running = false;
+    r->aborted = aborted;
+    r->last_activity = now_ms();
+    if (r->progress) {
+        json_set_str(r->progress, "status", aborted ? "aborted" : "failed");
+        progress_touch_locked(r);
+        if (has_observers()) pp = progress_payload_locked(r);
+    }
+    pthread_cond_broadcast(&g_cv);
+    pthread_mutex_unlock(&g_mu);
+    if (pp) emit_obs("progress", pp);
+    notify_change();
+}
+
 static char *task_body_run(bgjob_t *job, void *ud, bool *failed) {
     spawn_t *sp = ud;
     aref_t *r = sp->ref;
@@ -1326,9 +1345,7 @@ static char *task_body_run(bgjob_t *job, void *ud, bool *failed) {
     job_set_output(job, "queued");
     if (!permit_acquire(cancel)) {
         *failed = true;
-        pthread_mutex_lock(&g_mu);
-        r->aborted = true;
-        pthread_mutex_unlock(&g_mu);
+        settle_unstarted(r, true);
         return xasprintf("%s was aborted before it started.", r->id);
     }
     job_set_output(job, "starting");
@@ -1348,6 +1365,7 @@ static char *task_body_run(bgjob_t *job, void *ud, bool *failed) {
     if (!child) {
         permit_release();
         *failed = true;
+        settle_unstarted(r, false);
         char *s = render_summary(r->id, sp->agent, "failed", mono_ms() - t0, "", err ? err : "failed to start", false);
         free(err);
         return s;
