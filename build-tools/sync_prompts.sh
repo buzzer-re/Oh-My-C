@@ -4,12 +4,19 @@
 # Layout: prompts/<package>/<path> mirrors packages/<package>/src/<path>; prompts/crates/pi-edit/<name>.md
 # mirrors the file of that name under crates/edit/ (named crates/pi-edit/ before omp v19). Without --apply it only
 # reports what differs.
+# LOCAL lists the prompts omc changes on purpose (docs/status.md, "omc-only"): a sync never overwrites them; when
+# upstream changes one, it is reported for a hand merge of the upstream change into omc's version.
 set -eu
 U=${1:?usage: sync_prompts.sh <omp checkout> [--apply]}
 APPLY=${2:-}
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
 changed=0
+LOCAL=(
+    prompts/crates/pi-edit/hashline.md # the seen-lines rule spelled out (every model kept anchoring across grep gaps)
+    prompts/coding-agent/prompts/tools/eval.md # `asyncio.run(…)` fails: omc's kernel has no worker thread for it
+)
+is_local() { local l; for l in "${LOCAL[@]}"; do [ "$l" = "$1" ] && return 0; done; return 1; }
 # existing prompts: changed or removed upstream
 while IFS= read -r f; do
     rel=${f#prompts/}
@@ -19,6 +26,9 @@ while IFS= read -r f; do
     esac
     if [ -z "${up:-}" ] || [ ! -f "$up" ]; then echo "removed upstream: $f"; changed=1; continue; fi
     if ! cmp -s "$up" "$f"; then
+        if is_local "$f"; then
+            echo "local edit, merge any upstream change by hand: $f"; changed=1; continue
+        fi
         echo "changed: $f"; changed=1
         [ "$APPLY" = --apply ] && cp "$up" "$f"
     fi

@@ -76,14 +76,15 @@ compaction (`compaction.idleMethodOrder` inert), spotlight and smolscan compacti
 tool-argument spill healing, Antigravity CLI, lent credential sources, named secrets ("Not a secret", `/secrets rm`),
 ask swipe-deck card notes, Bash/eval file-change tracking and the Work Tape program breakdown, warm Python, `/perf`,
 auto-graph charts, `omp spot` / `omp render-system --spot`, `omp mv --virtual`, Claude and agy session import,
-extension job and agent APIs, the Undo toast and turn hold-menu of the in-place rewind, `/annotate`.
+extension job and agent APIs, the Undo toast and turn hold-menu of the in-place rewind, `/annotate`, long eval cells
+moving to the background after the 60 s foreground window (omc's cells stay in the foreground until their deadline).
 
 **Shell and tools:**
 
 - Shell background jobs (omp 19.4.10): `cmd &`, `nohup`, `disown`, `(cmd &)` and `setsid` from the bash tool get job ids
   that `wait`, `proc://` and the jobs list see; bash `async` and `async.enabled`, `bash.autoBackground.*`,
-  `eval.autoBackground.*`, `bash.reapBackground` removed; bash and eval share a 60 s foreground window, past which a
-  command becomes a job. Built on the real bash (jobs found from the process side), not omp's shell engine; Windows
+  `eval.autoBackground.*`, `bash.reapBackground` removed; a bash command still running after the 60 s foreground
+  window becomes a job. Built on the real bash (jobs found from the process side), not omp's shell engine; Windows
   publishes no shell jobs.
 - `task.pendingJobs` (handoff by default): a finishing subagent's running shell jobs move to its spawner, survive its
   session end and are named in `<handed-off-jobs>`; `block` keeps the subagent until they end. A job whose shell ended
@@ -857,7 +858,8 @@ Development is paused while the user tests omc day to day. Work resumes from use
 | `/quiet [on\|off\|status]` (omc-only, not in omp; `src/modes/interactive.c`, `src/ui/mcpcmd.c`, `tests/e2e/quiet_tui.py`) | ✅ | Saves `startup.quietWarnings` to config.yml. When omc opens, it hides the MCP connection and failure lines, startup `xd://` mount notices and `retry.fallbackChains` warnings, and keeps the welcome banner (omp's `startup.quiet` still hides the banner too). Its menu icon is a muted bell (`src/ui/slash.c`, outside the generated `symbols.json`). `/mcp list` still shows failed servers; warnings from CLI arguments or an unreadable config.yml still print to stderr |
 | `/export-transcript [path]` and `/import-transcript <path> [--map OLD=NEW]` (omc-only, not in omp; `src/session/transcript.c`, `src/modes/interactive.c`, `tests/test_transcript.c`, `tests/e2e/transcript_tui.py`) | ✅ | Export writes the whole session (every branch, images inline, its artifact and `local://` files) to one JSONL file, `omc-transcript-<short id>.jsonl` in the cwd by default. Import on another machine writes it as a new session of the current cwd and resumes it. The source's artifact and session dirs, agent dir, cwd and home, plus each `--map OLD=NEW`, are rewritten to this machine's wherever they begin a path in a message, tool call or carried text file. Thinking blocks, signatures, encrypted reasoning and images stay byte-identical so the provider still accepts the replay. Extra workspace folders that don't exist here are dropped with a warning. Paths inside thinking text keep the old machine's folders |
 | `set_host_tools` optional `exclusive: true` (omc-only, not in omp; `src/modes/rpc.c`, `tests/e2e/host_exclusive_rpc.py`) | ✅ | The tool runs alone and in message order, so a host can rely on the order of dependent calls from one assistant message. Without it, host tools run in parallel as in omp, and their `host_tool_call` order depends on thread timing |
-| Auto-background of a foreground bash command (`bash.autoBackground`, 60 s by default; `src/tools/jobs.c`) | ✅ | `jobs_fg_detach` used to free the job id before picking a new one, which could loop forever holding the jobs lock and freeze the TUI at 100% CPU. Fixed, with an e2e check |
+| Clearer hashline seen-lines rule (omc-only wording; `prompts/crates/pi-edit/hashline.md`, kept by `build-tools/sync_prompts.sh`'s `LOCAL` list) | ✅ | omp's one-line "Touch displayed changed lines only; … UNSEEN. Re-read first." is spelled out: every line a range or block covers and every gap anchor must have been shown in full under the tag; lines between grep hits, folded rows and lines outside a ranged read are named as unseen, with the read-then-edit recovery. Models of every family kept anchoring ranges across grep gaps with the terse rule. The edit engine and its errors are unchanged |
+| Promotion of a foreground bash command to a job after the 60 s window (`src/tools/jobs.c`) | ✅ | The call holds its readable job id while it runs (`sleep-1`; one-word slugs are always numbered) and keeps it when promoted, as omp's `#claimJobId` / `backgroundJob` do. An earlier promotion that picked a new id after freeing the old one could loop forever holding the jobs lock; promotion no longer picks an id |
 
 ## Embedding
 | Feature | Status | Notes |

@@ -67,7 +67,7 @@ matching line in [AGENTS.md](AGENTS.md) — every time an update pass is finishe
 
    | Data | Command |
    |---|---|
-   | Prompt templates (`prompts/`) | `build-tools/sync_prompts.sh "$UP"` (report) then `build-tools/sync_prompts.sh "$UP" --apply` |
+   | Prompt templates (`prompts/`) | `build-tools/sync_prompts.sh "$UP"` (report) then `build-tools/sync_prompts.sh "$UP" --apply`. Prompts in its `LOCAL` list are omc's own edits and never overwritten: for each one reported, apply the upstream change (`git -C "$UP" diff $PIN $TARGET -- <file>`) by hand |
    | Model catalog (`assets/models.json.z`) | `python3 build-tools/decode_catalog_v1.py "$UP/packages/catalog/src/models.json" out.json`, then `python3 build-tools/slim_catalog.py out.json assets/models.json.z` (upstream only discovers `charm-hyper` and `factory-droid` online: keep or update their rows) |
    | Glyph presets (`assets/tui/symbols.json`) | `python3 build-tools/extract_symbols.py "$UP/packages/tui/src/theme/data/symbols.json" assets/tui/symbols.json` (omp before 19.2: `theme/symbols.ts`) |
    | Themes (`assets/tui/themes/`) | `cp "$UP"/packages/tui/src/theme/data/{dark,light}.json assets/tui/themes/` (the other themes come from `packages/tui/src/theme/data/defaults.json`; before 19.2 both lived in `theme/`) |
