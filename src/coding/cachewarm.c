@@ -494,7 +494,10 @@ static decision_t evaluate(cache_warmer_t *w, run_t *r, int64_t decision_at, con
 static void schedule_locked(cache_warmer_t *w) {
     run_t *r = &w->run;
     int64_t now = wall_ms();
-    r->next_warm_at = now + r->delay_ms;
+    /* anchored to when the entry was written, not to when the schedule is armed: expiry counts from the write, so
+     * rescheduling from now (after a tier change at the response) could push the refresh past the safety margin
+     * (omp cbb495c4b8) */
+    r->next_warm_at = run_touched_at(w, r) + r->delay_ms;
     if (r->idle) {
         const char *reason = idle_stop_reason(r);
         if (reason) {

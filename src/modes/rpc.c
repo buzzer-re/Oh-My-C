@@ -3347,7 +3347,9 @@ static void session_change(rpc_t *r, const json_t *cmd, const char *id, const ch
         respond(r, id, type, false, NULL, "Invalid entry ID for branching");
         return;
     }
-    if (!strcmp(type, "fork") && eid && !str_eq(json_get_str(entry, "type"), "message")) {
+    /* isTranscriptEntry: a notice row (custom_message) forks like a message (omp 1b3505864a) */
+    const char *etype = json_get_str(entry, "type");
+    if (!strcmp(type, "fork") && eid && !str_eq(etype, "message") && !str_eq(etype, "custom_message")) {
         char *m = xasprintf("Invalid entry ID for forking: %s", eid);
         respond(r, id, type, false, NULL, m);
         free(m);
