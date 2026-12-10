@@ -150,6 +150,17 @@ goes on with it exactly as after a crash; omp also revives the subagents it cut 
 in place of the directive, else the continuation starts once the turn unwinds. `/local [name]` and Alt+G (`app.local.open`) open a `local://` file in $VISUAL/$EDITOR,
 with a picker when no name is given.
 
+`/fork` forks in place; `/fork pane|window|tab` (`src/coding/termlaunch.c`, omp `subprocess/terminal-launch*`) opens
+the fork in the multiplexer omc runs in and leaves this session running: the session file is written first, then the
+multiplexer CLI runs `env [-u …] OMC_CODING_AGENT_DIR=… OMC_CONFIG_DIR=… [PI_CODING_AGENT_SESSION_DIR, XDG_*] <omc>
+<kept launch flags> [--config <abs>…] --model <provider/id> [--thinking <level>] --fork <session file>` in the
+session's cwd (restartArgv minus omp's FORK_LAUNCH_OVERRIDES; omc has no profiles and no `--prompt-cache-key`, and
+re-supplies `--config` overlays as flags since it reads no `PI_CONFIG_FILES`). Providers: tmux (`split-window -h` /
+`new-window`), Zellij (`action new-pane --direction right` / `new-tab`, 0.44.0+), Herdr (TUI: `herdr pane split` /
+`tab create` + `pane run`; desktop: `hc run` + `hc send`, both typing `/bin/sh <self-deleting script>`; not on
+Windows), Orca (`terminal split` / `create --command=<POSIX shell text>`, after a POSIX-grammar confirm). screen, wmux
+and CMUX get omp's "does not support terminal launches" error (omp drives CMUX; omc does not); Tern is not detected.
+
 Subagent visibility (WP-22, `src/ui/agenthub.c`): the status line counts running subagents (`👥 N`) and
 other running jobs (`⚙ N`), the empty composer hints `←← to see N running agents`, and a "Subagents · N
 running" block lists the running ones above the working row. Alt+A / Ctrl+S, `/hub` (Activity tab) and ←← on

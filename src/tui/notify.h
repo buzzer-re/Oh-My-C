@@ -36,6 +36,12 @@ const char *tui_terminal_id_detect(bool query_tmux);
 tui_notify_proto_t tui_terminal_notify_protocol(const char *terminal_id);
 /* a multiplexer owns the screen grid (isInsideTerminalMultiplexer) */
 bool tui_inside_multiplexer(void);
+/* classifyMultiplexer (driver/mux/detect.ts): "herdr", "tmux", "screen", "zellij", "cmux", "wmux" or "orca" from the
+ * process environment (session markers innermost first, then a tmux/screen TERM, then Orca), NULL for a direct
+ * terminal. Static string. */
+const char *tui_classify_multiplexer(void);
+/* hasMultiplexerSession: the environment carries a session marker of `id` (TERM never counts) */
+bool tui_multiplexer_session(const char *id);
 bool tui_inside_tmux(void);
 bool tui_inside_herdr(void); /* a Herdr pane (HERDR_ENV / HERDR_*_ID) */
 

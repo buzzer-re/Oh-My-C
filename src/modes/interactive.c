@@ -22,6 +22,9 @@
 #include "coding/reqtrace.h"
 #include <unistd.h>
 
+#include "cli/args.h"
+#include "coding/selfupdate.h"
+#include "coding/termlaunch.h"
 #include "config/auth.h"
 #include "config/keybindings.h"
 #include "config/settings.h"
@@ -893,6 +896,169 @@ static void fork_now(ui_t *u) {
     }
     free(prev);
     free(err);
+}
+
+/* /fork pane|window|tab (CommandController #handleForkTerminalCommand): `omc --fork <session file>` in a new pane or
+ * window of the multiplexer this runs in; this session keeps running here */
+typedef struct {
+    ui_t *u;
+    tl_placement_t placement;
+    tl_placement_info_t info;
+    strvec_t child_args;
+} fork_term_t;
+
+static void fork_term_free(fork_term_t *f) {
+    strvec_free(&f->child_args);
+    free(f);
+}
+
+static void fork_term_error(fork_term_t *f, const char *msg) {
+    add_notice(f->u, "error", msg);
+    fork_term_free(f);
+}
+
+/* forkScopeEnvCommand: an `env` prefix pinning each scope variable for the child, since multiplexer servers keep
+ * stale environment snapshots: set ones are assigned, absent ones unset with `-u` (before the assignments) */
+static void fork_scope_env(strvec_t *cmd, const char *const (*scope)[2], size_t n) {
+    strvec_push(cmd, "env");
+    for (size_t i = 0; i < n; i++)
+        if (!scope[i][1] || !*scope[i][1]) {
+            strvec_push(cmd, "-u");
+            strvec_push(cmd, scope[i][0]);
+        }
+    for (size_t i = 0; i < n; i++)
+        if (scope[i][1] && *scope[i][1]) strvec_push_own(cmd, xasprintf("%s=%s", scope[i][0], scope[i][1]));
+}
+
+static void fork_term_launch(fork_term_t *f) {
+    ui_t *u = f->u;
+    app_t *a = u->app;
+    session_t *s = a->session;
+    /* #saveForFork: the file the child reads as it starts, otherwise created only by the first reply */
+    if (s && session_ensure_on_disk(s) != 0) {
+        LOGE("Failed to flush the session before opening a terminal fork: %s", s->file);
+        fork_term_error(f, "Cannot open a fork in another terminal: failed to save the current session.");
+        return;
+    }
+    if (!s || !s->persist || !s->on_disk || !s->file) {
+        fork_term_error(f, "Cannot open a fork in another terminal: the current session is no longer persisted.");
+        return;
+    }
+    char *source = path_abs(s->file, NULL);
+    if (access(source, F_OK) != 0) {
+        free(source);
+        fork_term_error(f, "Cannot open a fork in another terminal: the persisted session transcript is unavailable.");
+        return;
+    }
+    strvec_t cmd = {0};
+    /* only non-secret scope variables, under omc's names; the `--config` overlays go on the command line */
+    const char *const scope[][2] = {
+        {"OMC_CODING_AGENT_DIR", omc_agent_dir()},
+        {"OMC_CONFIG_DIR", omc_config_dir()},
+        {"PI_CODING_AGENT_SESSION_DIR", env_get("PI_CODING_AGENT_SESSION_DIR")},
+        {"XDG_DATA_HOME", env_get("XDG_DATA_HOME")},
+        {"XDG_STATE_HOME", env_get("XDG_STATE_HOME")},
+        {"XDG_CACHE_HOME", env_get("XDG_CACHE_HOME")},
+    };
+    fork_scope_env(&cmd, scope, sizeof scope / sizeof *scope);
+    char *exe = su_self_exe(); /* resolveCliEntryCmd: this binary */
+    strvec_push_own(&cmd, exe ? exe : xstrdup(CLI_BIN));
+    for (size_t i = 0; i < f->child_args.n; i++) strvec_push(&cmd, f->child_args.v[i]);
+    const strvec_t *overlays = settings_overlay_paths();
+    for (size_t i = 0; i < overlays->n; i++) {
+        strvec_push(&cmd, "--config");
+        strvec_push(&cmd, overlays->v[i]);
+    }
+    if (a->model) {
+        strvec_push(&cmd, "--model");
+        strvec_push_own(&cmd, xasprintf("%s/%s", a->model->provider, a->model->id));
+    }
+    const char *thinking = a->auto_thinking ? "auto" : app_wire_thinking(a); /* configuredThinkingLevel() */
+    if (thinking) {
+        strvec_push(&cmd, "--thinking");
+        strvec_push(&cmd, thinking);
+    }
+    strvec_push(&cmd, "--fork");
+    strvec_push_own(&cmd, source);
+    const char *cwd = session_cwd(s) ? session_cwd(s) : a->cwd;
+    tl_request_t req = {.multiplexer = f->info.multiplexer, .placement = f->placement, .command = &cmd, .cwd = cwd,
+                        .posix_grammar = f->info.posix_grammar};
+    char *err = tl_validate(&req); /* createDefaultTerminalLaunchRequest */
+    if (err) add_notice(u, "error", err);
+    else {
+        tl_result_t res;
+        tl_status_t st = tl_launch(&req, &res, &err);
+        char *m;
+        if (st == TL_OK && res.warning)
+            m = xasprintf("Opened a fork in %s, but %s This session continues here.", f->info.display_name, res.warning);
+        else if (st == TL_OK)
+            m = xasprintf("Opened a fork in %s (%s); this session continues here.", f->info.display_name,
+                          f->info.placement_label);
+        else if (st == TL_ERR_LAUNCH) m = xasprintf("Could not open a fork in %s: %s", f->info.display_name, err);
+        else {
+            LOGE("Failed to open a terminal fork (%s): %s", f->info.multiplexer, err ? err : "");
+            m = xasprintf("Could not open a fork in %s. See logs for details.", f->info.display_name);
+        }
+        add_notice(u, st != TL_OK ? "error" : res.warning ? "warning" : "info", m);
+        free(m);
+        tl_result_free(&res);
+    }
+    free(err);
+    strvec_free(&cmd);
+    fork_term_free(f);
+}
+
+static void fork_term_posix_confirmed(void *ud, bool yes) {
+    fork_term_t *f = ud;
+    if (yes) fork_term_launch(f);
+    else {
+        add_notice(f->u, "warning", "Fork cancelled: POSIX shell compatibility was not confirmed for the destination.");
+        fork_term_free(f);
+    }
+}
+
+static void fork_term_continue(fork_term_t *f) {
+    session_t *s = f->u->app->session;
+    if (!s || !s->persist || !s->file) {
+        fork_term_error(f, "Cannot open a fork in another terminal: the current session has not been persisted yet.");
+        return;
+    }
+    f->child_args = launch_fork_argv();
+    if (launch_argv_has_api_key(&f->child_args)) {
+        fork_term_error(f, "Cannot open a fork in another terminal when --api-key was supplied at startup; the key cannot "
+                           "be forwarded without exposing it in the multiplexer command. Configure provider credentials in "
+                           "the auth store and retry.");
+        return;
+    }
+    if (f->info.posix_grammar)
+        ui_hook_confirm(f->u, "Confirm destination shell compatibility",
+                        "This fork command uses POSIX shell syntax. Continue only if the destination's configured "
+                        "interactive shell accepts POSIX syntax; this cannot be inferred from the current terminal.",
+                        fork_term_posix_confirmed, f);
+    else fork_term_launch(f);
+}
+
+static void fork_term_streaming_confirmed(void *ud, bool yes) {
+    if (yes) fork_term_continue(ud);
+    else fork_term_free(ud);
+}
+
+static void fork_terminal(ui_t *u, tl_placement_t placement) {
+    fork_term_t *f = xcalloc(1, sizeof *f);
+    f->u = u;
+    f->placement = placement;
+    char *err = tl_placement(tl_detect_multiplexer(), placement, &f->info);
+    if (err) {
+        fork_term_error(f, err);
+        free(err);
+        return;
+    }
+    if (u->worker_running)
+        ui_hook_confirm(u, "Fork while a response is running?",
+                        "The child may not include the partial response. Continue opening a fork? The current session "
+                        "will keep running here.",
+                        fork_term_streaming_confirmed, f);
+    else fork_term_continue(f);
 }
 static void move_settled(ui_t *u);
 
@@ -3748,11 +3914,18 @@ static bool handle_command_inner(ui_t *u, const char *line) {
         if (prompt) iq_submit_mode(u, prompt, NULL, true); /* the first iteration runs through the normal submit flow */
         free(prompt);
     } else if (!strcmp(cmd, "fork")) {
-        /* a running turn would finish on the new file and leave the original cut mid-turn: abort it, then fork */
-        if (u->worker_running) {
-            g_fork_pending = true;
-            app_abort(a);
-        } else fork_now(u);
+        char *t = str_trim(arg ? arg : ""), *how = str_lower(t);
+        free(t);
+        if (!*how) {
+            /* a running turn would finish on the new file and leave the original cut mid-turn: abort it, then fork */
+            if (u->worker_running) {
+                g_fork_pending = true;
+                app_abort(a);
+            } else fork_now(u);
+        } else if (!strcmp(how, "pane")) fork_terminal(u, TL_PANE);
+        else if (!strcmp(how, "window") || !strcmp(how, "tab")) fork_terminal(u, TL_WINDOW);
+        else add_notice(u, "error", "Usage: /fork [pane|window|tab]");
+        free(how);
     } else if (xc_command(u, cmd, parsed.name, arg)) { /* modes/extractl.c */
     } else {
         handled = false;

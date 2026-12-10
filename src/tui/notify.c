@@ -25,16 +25,42 @@ bool tui_inside_tmux(void) { return env_get("TMUX") != NULL; }
 static bool screen_inside(void) { return env_get("STY") != NULL; }
 static bool zellij_inside(void) { return env_get("ZELLIJ") != NULL; }
 static bool wmux_inside(void) { return str_eq(env_get("WMUX"), "1") || env_get("WMUX_SURFACE_ID"); }
+static bool blank(const char *s) {
+    for (; s && *s; s++)
+        if (!isspace((unsigned char)*s)) return false;
+    return true;
+}
+/* Orca terminals expose paired, nonempty pane/worktree ids */
+static bool orca_inside(void) { return !blank(env_get("ORCA_PANE_KEY")) && !blank(env_get("ORCA_WORKTREE_ID")); }
 
-/* classifyTerminalMultiplexerModule(...)?.ownsScreenGrid: every session-tier multiplexer owns the grid (Orca, the
- * only outer app, does not), then a tmux/screen TERM prefix */
-bool tui_inside_multiplexer(void) {
-    if (herdr_inside() || tui_inside_tmux() || screen_inside() || zellij_inside() || cmux_inside() || wmux_inside())
-        return true;
+bool tui_multiplexer_session(const char *id) {
+    if (str_eq(id, "herdr")) return herdr_inside();
+    if (str_eq(id, "tmux")) return tui_inside_tmux();
+    if (str_eq(id, "screen")) return screen_inside();
+    if (str_eq(id, "zellij")) return zellij_inside();
+    if (str_eq(id, "cmux")) return cmux_inside();
+    if (str_eq(id, "wmux")) return wmux_inside();
+    if (str_eq(id, "orca")) return orca_inside();
+    return false;
+}
+
+/* classifyMultiplexer: session markers in precedence order (innermost layer first), then a tmux/screen TERM, then Orca,
+ * the only outer application */
+const char *tui_classify_multiplexer(void) {
+    static const char *const PRECEDENCE[] = {"herdr", "tmux", "screen", "zellij", "cmux", "wmux"};
+    for (size_t i = 0; i < sizeof PRECEDENCE / sizeof *PRECEDENCE; i++)
+        if (tui_multiplexer_session(PRECEDENCE[i])) return PRECEDENCE[i];
     char *term = str_lower(env_get("TERM") ? env_get("TERM") : "");
-    bool r = str_starts(term, "tmux") || str_starts(term, "screen");
+    const char *family = str_starts(term, "tmux") ? "tmux" : str_starts(term, "screen") ? "screen" : NULL;
     free(term);
-    return r;
+    if (family) return family;
+    return orca_inside() ? "orca" : NULL;
+}
+
+/* insideMultiplexer: the classified multiplexer owns the screen grid; Orca keeps the direct-terminal path */
+bool tui_inside_multiplexer(void) {
+    const char *id = tui_classify_multiplexer();
+    return id && !str_eq(id, "orca");
 }
 
 char *tui_wrap_tmux_passthrough(const char *payload) {

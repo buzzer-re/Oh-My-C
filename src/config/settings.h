@@ -34,6 +34,8 @@ int settings_unset_global(const char *path);
 json_t *settings_effective(void);  /* borrowed merged tree */
 json_t *settings_global(void);     /* borrowed global layer */
 const char *settings_global_path(void);
+/* getConfigFiles' overlays: the `--config` files in order, absolute (borrowed) */
+const strvec_t *settings_overlay_paths(void);
 const char *settings_project_dir(void); /* <cwd>/.omc or <cwd>/.omp if present, else NULL */
 /* set/delete (val NULL) one key of the object at a dotted parent path (keys may contain dots/slashes) in the
  * global layer, persisted to config.yml; takes ownership of val */
