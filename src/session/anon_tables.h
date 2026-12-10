@@ -31,6 +31,7 @@ static const char *const ANON_FIELD_RULES[][2] = {
     {"errorId", "num"},
     {"requestBodyReadTimeoutFullReplay", "num"},
     {"errorFromAgentLoop", "num"},
+    {"errorInternal", "num"},
     {"duration", "num"},
     {"ttft", "num"},
     {"dt", "num"},
