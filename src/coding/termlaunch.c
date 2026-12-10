@@ -180,16 +180,23 @@ char *tl_validate(const tl_request_t *r) {
 
 /* ---------- running provider CLIs (terminal-launch/shared.ts) ---------- */
 
+/* omp awaits the CLI off its UI loop; omc runs it on the UI thread, so a CLI that never returns is killed here and
+ * reported as one that did not exit successfully instead of freezing the TUI */
+#define CLI_TIMEOUT_MS 15000
+
 static int default_cli(const strvec_t *argv, const char *cwd, char **out, void *ud) {
     (void)ud;
     const char **av = xmalloc((argv->n + 1) * sizeof *av);
     for (size_t i = 0; i < argv->n; i++) av[i] = argv->v[i];
     av[argv->n] = NULL;
-    proc_opts_t o = {.cwd = cwd};
+    proc_opts_t o = {.cwd = cwd, .timeout_ms = CLI_TIMEOUT_MS};
     proc_result_t res = {0};
     int rc = proc_run(av, &o, &res);
     free(av);
-    int status = rc != 0 || res.spawn_errno ? -2 : res.term_signal || res.exit_code < 0 ? -1 : res.exit_code;
+    int status = res.timed_out                            ? -1
+                 : rc != 0 || res.spawn_errno             ? -2
+                 : res.term_signal || res.exit_code < 0 ? -1
+                                                         : res.exit_code;
     *out = res.out;
     res.out = NULL;
     proc_result_free(&res);
