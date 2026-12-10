@@ -1,4 +1,5 @@
 /* read tool: files (line selectors, hashline anchors), directories, images, URLs, archives, SQLite, PDF, notebooks. */
+#include "diff.h"
 #include "tools.h"
 #include "toolcmd.h"
 #include "vurl.h"
@@ -335,7 +336,7 @@ static void split_text(const char *s, size_t len, text_lines_t *t) {
 }
 
 /* per-call column cap state (tools.outputMaxColumns, in UTF-16 units like omp's truncateLine) */
-static __thread int64_t g_col_max, g_col_first, g_col_last, g_col_first_bytes;
+static __thread int64_t g_col_max, g_col_first, g_col_last, g_col_first_bytes, g_col_cut;
 /* formatSingleLine: hashline rows are `N:text`, plain line-number rows (readLineNumbers) `N|text` */
 static __thread char g_row_sep = ':';
 
@@ -365,6 +366,7 @@ static void emit_line(sb_t *out, int64_t no, const char *text, bool numbered) {
             g_col_first_bytes = (int64_t)strlen(text);
         }
         g_col_last = no;
+        g_col_cut = g_col_max; /* a context line of a spill read is cut within the setting, its window is not */
     } else {
         sb_append(out, text);
     }
@@ -610,6 +612,78 @@ static void display_content(json_t *details, const strvec_t *lines, int64_t firs
     sb_free(&dc);
 }
 
+/* rendered rows of a line-entry display: a source line number, 0 for a `…` gap */
+typedef VEC(int64_t) rowvec_t;
+typedef VEC(line_span_t) spanvec_t;
+
+/* details.displayContent of line entries (lineEntriesToPlainText; a gap's line number is null) */
+static void display_content_rows(json_t *details, const strvec_t *lines, const rowvec_t *rows) {
+    sb_t dc = SB_INIT;
+    json_t *o = json_obj(), *nums = json_arr();
+    int64_t first = 0;
+    for (size_t i = 0; i < rows->n; i++) {
+        int64_t ln = rows->v[i];
+        sb_appendf(&dc, "%s%s", i ? "\n" : "", ln ? lines->v[ln - 1] : "…");
+        json_push(nums, ln ? json_int(ln) : json_null());
+        if (!first) first = ln;
+    }
+    json_set_str(o, "text", sb_cstr(&dc));
+    json_set_int(o, "startLine", first);
+    json_set(o, "lineNumbers", nums);
+    json_set(details, "displayContent", o);
+    sb_free(&dc);
+}
+
+/* buildLineEntriesWithBlockContext: the shown `spans` (sorted, disjoint) plus, with `block`, the off-window lines that
+ * open or close a block one of them cuts, in source order with a `…` row across each gap; `*nctx` gets the number of
+ * context lines. omc has no tree-sitter, so the boundaries are omp's lexical bracket fallback. Returns the line kinds
+ * (owned; 1 shown, 2 block context), NULL when no span was shown. */
+static unsigned char *line_entries(const strvec_t *lines, const spanvec_t *spans, bool block, rowvec_t *rows, size_t *nctx) {
+    size_t n = lines->n;
+    *nctx = 0;
+    if (!spans->n || !n) return NULL;
+    unsigned char *kind = xcalloc(2 * n, 1), *ctx = kind + n;
+    for (size_t i = 0; i < spans->n; i++)
+        for (int64_t ln = spans->v[i].lo; ln <= spans->v[i].hi; ln++) kind[ln - 1] = 1;
+    if (block && (*nctx = block_context_mark(lines->v, n, kind, ctx)))
+        for (size_t i = 0; i < n; i++)
+            if (ctx[i]) kind[i] = 2;
+    int64_t prev = 0;
+    for (size_t i = 0; i < n; i++) {
+        if (!kind[i]) continue;
+        if (prev && (int64_t)i > prev) vec_push(rows, 0);
+        vec_push(rows, (int64_t)i + 1);
+        prev = (int64_t)i + 1;
+    }
+    return kind;
+}
+
+/* formatLineEntriesWithMode: a context line is cut within `ctx_cols` (contextMaxColumns), a shown one as displayed */
+static void emit_rows(sb_t *body, const strvec_t *lines, const rowvec_t *rows, const unsigned char *kind, bool numbered,
+                      int64_t ctx_cols) {
+    for (size_t i = 0; i < rows->n; i++) {
+        int64_t ln = rows->v[i];
+        if (!ln) {
+            sb_append(body, "…\n");
+            continue;
+        }
+        int64_t keep = g_col_max;
+        if (kind[ln - 1] == 2) g_col_max = ctx_cols;
+        emit_line(body, ln, lines->v[ln - 1], numbered);
+        g_col_max = keep;
+    }
+}
+
+/* the lines a numbered display showed, context rows included (recordFullySeenRows reads every numbered row) */
+static void rows_spans(const rowvec_t *rows, spanvec_t *out) {
+    for (size_t i = 0; i < rows->n; i++) {
+        int64_t ln = rows->v[i];
+        if (!ln) continue;
+        if (out->n && out->v[out->n - 1].hi + 1 == ln) out->v[out->n - 1].hi = ln;
+        else vec_push(out, ((line_span_t){ln, ln}));
+    }
+}
+
 static int read_text(tool_env_t *env, const char *abs, const char *display, const char *data, size_t len,
                      selector_t *sel, tool_result_t *out) {
     text_lines_t t;
@@ -629,7 +703,7 @@ static int read_text(tool_env_t *env, const char *abs, const char *display, cons
      * share one byte budget (omp 50e131e326) */
     bool spill = sel->loc && artifacts_parse_spill_url(sel->loc->url) >= 0;
     g_col_max = sel->raw || sel->resource || spill ? 0 : settings_int("tools.outputMaxColumns", 768); /* buildInMemoryTextResult keeps lines whole */
-    g_col_first = g_col_last = g_col_first_bytes = 0;
+    g_col_first = g_col_last = g_col_first_bytes = g_col_cut = 0;
     /* numbered pages charge a cut line its capped width, so the budget bounds what is shown */
     int64_t display_columns = g_col_max > 0 ? g_col_max : 0;
     /* no line fits the budget: in-memory documents keep their capped single-line page */
@@ -643,6 +717,12 @@ static int read_text(tool_env_t *env, const char *abs, const char *display, cons
     int64_t seen_lo = -1, seen_hi = -1;
     bool whole = false, eof_only = false;
     int64_t dc_first = 0, dc_last = -1; /* in-memory builder: the source lines shown (details.displayContent) */
+    rowvec_t dc_rows = {0};             /* ... or the line entries shown, when a page renders them */
+    /* omp keeps the whole text of a file up to SNAPSHOT_MAX_BYTES (and of an in-memory source): a non-raw page of it
+     * renders as line entries; plain rows could not tell an off-window block boundary from the selection */
+    bool entries_path = !sel->raw && (sel->resource || len <= READ_SNAPSHOT_MAX_BYTES), block_ctx = entries_path && numbered;
+    /* blockContextLineText cuts a context line within contextMaxColumns; an in-memory source keeps it whole */
+    int64_t ctx_cols = block_ctx && !sel->resource ? settings_int("tools.outputMaxColumns", 768) : 0;
 
     summary_lang_t slang = summary_lang(abs);
     bool want_summary = !sel->ranges.n && !sel->raw && !sel->immutable && slang != SUM_NONE && total >= settings_int("read.summarize.minTotalLines", 100) && len <= (2u << 20) &&
@@ -742,10 +822,24 @@ static int read_text(tool_env_t *env, const char *abs, const char *display, cons
             sb_free(&body);
             goto rendered;
         }
-        for (i = 1; i <= got; i++) emit_line(&body, i, t.lines.v[i - 1], numbered);
-        int64_t last = i - 1;
+        line_span_t page = {1, got};
+        size_t nctx = 0;
+        unsigned char *kind = block_ctx && got < total ? line_entries(&t.lines, &(spanvec_t){&page, 1, 1}, true, &dc_rows, &nctx) : NULL;
+        if (kind) emit_rows(&body, &t.lines, &dc_rows, kind, numbered, ctx_cols);
+        else
+            for (i = 1; i <= got; i++) emit_line(&body, i, t.lines.v[i - 1], numbered);
+        free(kind);
+        int64_t last = got;
         if (hashline) {
-            const char *tag = edit_store_record(&env->store, abs, data, last >= total ? 0 : 1, last);
+            const char *tag;
+            if (dc_rows.n) { /* the page's block context rows count as seen */
+                spanvec_t seen = {0};
+                rows_spans(&dc_rows, &seen);
+                tag = edit_store_record_spans(&env->store, abs, data, seen.v, seen.n);
+                vec_free(&seen);
+            } else {
+                tag = edit_store_record(&env->store, abs, data, last >= total ? 0 : 1, last);
+            }
             format_hashline_header(&b, display, tag);
         }
         if (sel->raw && last >= total && !t.trailing_nl && body.len && body.s[body.len - 1] == '\n')
@@ -920,9 +1014,12 @@ static int read_text(tool_env_t *env, const char *abs, const char *display, cons
         sb_free(&beyond);
         bool capped = !paged && sel->ranges.n <= 1; /* a single tail or in-memory range keeps omc's flat head budget */
         bool sep_needed = false;
+        spanvec_t shown = {0};
+        int64_t cut0[4] = {g_col_first, g_col_last, g_col_first_bytes, g_col_cut};
         for (size_t i = 0; i < rs.n && !cut; i++) {
             if (rs.v[i].end < rs.v[i].start) continue;
-            if (sep_needed && !sel->raw) sb_append(&body, "…\n"); /* formatLineEntriesWithMode: plain rows too */
+            /* formatLineEntriesWithMode: plain rows too; a file past the snapshot cap joins its range blocks instead */
+            if (sep_needed && !sel->raw) sb_append(&body, entries_path ? "…\n" : "\n…\n\n");
             sep_needed = true;
             for (int64_t ln = rs.v[i].start; ln <= rs.v[i].end; ln++) {
                 if (capped && bytes > READ_MAX_BYTES) {
@@ -932,17 +1029,37 @@ static int read_text(tool_env_t *env, const char *abs, const char *display, cons
                 size_t before = body.len;
                 emit_line(&body, ln, t.lines.v[ln - 1], numbered);
                 bytes += body.len - before;
+                if (ln == rs.v[i].start) vec_push(&shown, ((line_span_t){ln, ln}));
+                else shown.v[shown.n - 1].hi = ln;
                 last_shown = ln;
             }
         }
+        if (entries_path) {
+            size_t nctx = 0;
+            unsigned char *kind = line_entries(&t.lines, &shown, block_ctx, &dc_rows, &nctx);
+            if (nctx) { /* re-render with the block context rows, logging the column cuts afresh in source order */
+                g_col_first = cut0[0], g_col_last = cut0[1], g_col_first_bytes = cut0[2], g_col_cut = cut0[3];
+                sb_truncate(&body, 0);
+                emit_rows(&body, &t.lines, &dc_rows, kind, numbered, ctx_cols);
+            }
+            free(kind);
+        }
+        vec_free(&shown);
         /* a raw range keeps its last line's terminator: every line has one but an unterminated final line (omp 49018fe880) */
         if (sel->raw && body.len && body.s[body.len - 1] == '\n' && last_shown == total && !t.trailing_nl)
             sb_truncate(&body, body.len - 1);
         if (hashline && rs.n) {
             const char *tag = NULL;
-            for (size_t i = 0; i < rs.n; i++) {
-                int64_t hi = (i + 1 == rs.n) ? last_shown : rs.v[i].end;
-                tag = edit_store_record(&env->store, abs, data, rs.v[i].start, hi);
+            if (dc_rows.n) { /* every numbered row counts as seen, block context rows too (recordFullySeenRows) */
+                spanvec_t seen = {0};
+                rows_spans(&dc_rows, &seen);
+                tag = edit_store_record_spans(&env->store, abs, data, seen.v, seen.n);
+                vec_free(&seen);
+            } else {
+                for (size_t i = 0; i < rs.n; i++) {
+                    int64_t hi = (i + 1 == rs.n) ? last_shown : rs.v[i].end;
+                    tag = edit_store_record(&env->store, abs, data, rs.v[i].start, hi);
+                }
             }
             format_hashline_header(&b, display, tag);
         }
@@ -989,7 +1106,7 @@ rendered:
     if (g_col_first) {
         json_t *meta = json_get_obj(details, "meta");
         json_t *m = meta ? json_clone(meta) : NULL;
-        out_meta_column_truncated(&m, g_col_max, "chars", NULL, 0, g_col_first, g_col_last, base);
+        out_meta_column_truncated(&m, g_col_cut, "chars", NULL, 0, g_col_first, g_col_last, base);
         /* a `:raw:N-N` read gets the budget of a one-line raw page; a cut line past it comes back byte-capped */
         int64_t raw_line_budget = sel->loc && sel->loc->unspilled_pages ? (int64_t)READ_MAX_BYTES
                                                                        : MIN((int64_t)READ_MAX_BYTES, (int64_t)tool_spill_threshold());
@@ -1027,7 +1144,8 @@ rendered:
         json_set_int(details, "totalLines", total);
         if (!eof_only) { /* the beyond-EOF notice returns before these */
             json_set_bool(details, "rowPrefixes", numbered);
-            display_content(details, &t.lines, dc_first, dc_last, sel->raw && b.len && b.s[b.len - 1] == '\n');
+            if (dc_rows.n) display_content_rows(details, &t.lines, &dc_rows);
+            else display_content(details, &t.lines, dc_first, dc_last, sel->raw && b.len && b.s[b.len - 1] == '\n');
         }
         if (meta && json_len(meta)) json_set(details, "meta", meta);
         else json_free(meta);
@@ -1039,7 +1157,8 @@ rendered:
         json_set_int(details, "totalLines", total);
         if (sel->loc) { /* the file pipeline's page details (read_located orders them) */
             json_set_bool(details, "rowPrefixes", hashline || numbered);
-            display_content(details, &t.lines, dc_first, dc_last, sel->raw && b.len && b.s[b.len - 1] == '\n');
+            if (dc_rows.n) display_content_rows(details, &t.lines, &dc_rows);
+            else display_content(details, &t.lines, dc_first, dc_last, sel->raw && b.len && b.s[b.len - 1] == '\n');
             json_set_int(details, "fileSize", (int64_t)len);
             if (sel->raw) json_set_bool(details, "raw", true);
         }
@@ -1048,6 +1167,7 @@ rendered:
     out->details = details;
     sb_free(&b);
     strvec_free(&t.lines);
+    vec_free(&dc_rows);
     return 0;
 }
 

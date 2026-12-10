@@ -496,26 +496,23 @@ static bool u32_in(const uint32_t *v, size_t n, uint32_t x) {
     return false;
 }
 
-typedef struct {
-    int opener;
-    uint32_t line;
-    const char *text;
-    bool visible;
-} sent_t;
-
-/* lexical enclosing-bracket context (upstream prefers tree-sitter boundaries, unavailable here) */
-static void lexical_context(char *const *lines, size_t n, const uint32_t *vis, size_t nvis, ctxlines_t *out) {
-    size_t distinct = 0;
-    for (size_t i = 0; i < nvis; i++)
-        if (!u32_in(vis, i, vis[i])) distinct++;
-    if (!distinct || (n && distinct >= n)) return;
+/* block-context.ts lexicalBracketContext (upstream prefers tree-sitter boundaries, unavailable here): pairs ()[]{} while
+ * skipping strings and line/block comments, and marks the line of the other end when exactly one end of a pair is
+ * visible. A line `#` comment starts only after leading blanks. */
+size_t block_context_mark(char *const *lines, size_t n, const unsigned char *vis, unsigned char *ctx) {
+    size_t nvis = 0;
+    for (size_t i = 0; i < n; i++) nvis += vis[i] != 0;
+    if (!nvis || nvis >= n) return 0;
+    typedef struct {
+        int opener;
+        size_t line; /* 0-based */
+    } sent_t;
     VEC(sent_t) st = {0};
     enum { M_CODE, M_SINGLE, M_DOUBLE, M_TEMPLATE, M_BLOCK } mode = M_CODE;
     bool esc = false;
+    size_t marked = 0;
     for (size_t li = 0; li < n; li++) {
         const char *line = lines[li];
-        uint32_t ln = (uint32_t)li + 1;
-        bool lv = u32_in(vis, nvis, ln);
         size_t len = strlen(line);
         for (size_t i = 0; i < len; i++) {
             char c = line[i], nx = i + 1 < len ? line[i + 1] : 0;
@@ -556,7 +553,7 @@ static void lexical_context(char *const *lines, size_t n, const uint32_t *vis, s
                 continue;
             }
             if (c == '(' || c == '[' || c == '{') {
-                sent_t e = {c, ln, line, lv};
+                sent_t e = {c, li};
                 vec_push(&st, e);
                 continue;
             }
@@ -565,10 +562,14 @@ static void lexical_context(char *const *lines, size_t n, const uint32_t *vis, s
             size_t mi = st.n;
             while (mi > 0 && st.v[mi - 1].opener != op) mi--;
             if (!mi) continue;
-            sent_t m = st.v[mi - 1];
+            size_t ol = st.v[mi - 1].line;
             st.n = mi - 1;
-            if (lv && !m.visible) ctx_put(out, m.line, m.text, true);
-            if (m.visible && !lv) ctx_put(out, ln, line, true);
+            /* the other end of a pair with one visible end; a visible line is never context */
+            size_t other = vis[li] && !vis[ol] ? ol : vis[ol] && !vis[li] ? li : n;
+            if (other < n && !ctx[other]) {
+                ctx[other] = 1;
+                marked++;
+            }
         }
         if (mode == M_SINGLE || mode == M_DOUBLE) {
             mode = M_CODE;
@@ -576,15 +577,21 @@ static void lexical_context(char *const *lines, size_t n, const uint32_t *vis, s
         }
     }
     vec_free(&st);
-    for (size_t i = 0; i < out->n;) {
-        if (u32_in(vis, nvis, out->v[i].line)) {
-            free(out->v[i].text);
-            memmove(out->v + i, out->v + i + 1, (out->n - i - 1) * sizeof(ctxline_t));
-            out->n--;
-        } else {
-            i++;
-        }
-    }
+    return marked;
+}
+
+static void lexical_context(char *const *lines, size_t n, const uint32_t *vis, size_t nvis, ctxlines_t *out) {
+    size_t distinct = 0;
+    for (size_t i = 0; i < nvis; i++)
+        if (!u32_in(vis, i, vis[i])) distinct++;
+    if (!distinct || (n && distinct >= n)) return;
+    unsigned char *v = xcalloc(2 * n + 1, 1), *ctx = v + n;
+    for (size_t i = 0; i < nvis; i++)
+        if (vis[i] >= 1 && vis[i] <= n) v[vis[i] - 1] = 1;
+    if (block_context_mark(lines, n, v, ctx))
+        for (size_t i = 0; i < n; i++)
+            if (ctx[i]) ctx_put(out, (uint32_t)i + 1, lines[i], true);
+    free(v);
 }
 
 static size_t adjusted_insert_index(const strvec_t *rows, size_t index) {

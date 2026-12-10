@@ -3668,35 +3668,37 @@ char *file_tag(const char *text, size_t len) {
 
 #define MAX_SNAPSHOTS 256
 
-const char *edit_store_record(edit_store_t *s, const char *abs_path, const char *content, int64_t lo, int64_t hi) {
-    /* the snapshot store hashes and keeps the BOM-stripped text, what `Bun.file(path).text()` returns (read.ts
-     * deriveBufferedFileText strippedText); the patcher reads the live file the same way */
-    if (str_starts(content, "\xEF\xBB\xBF")) content += 3;
-    char *tag = file_tag(content, strlen(content));
-    pthread_mutex_lock(&s->mu);
-    snapshot_t *sn = NULL;
+/* the snapshot of `content` at `abs_path`, made the most recent (created when new); caller holds s->mu. The store
+ * hashes and keeps the BOM-stripped text, what `Bun.file(path).text()` returns (read.ts deriveBufferedFileText
+ * strippedText); the patcher reads the live file the same way. */
+static snapshot_t *snap_upsert(edit_store_t *s, const char *abs_path, const char *content, const char *tag) {
     for (size_t i = 0; i < s->snaps.n; i++) {
         snapshot_t *x = s->snaps.v[i];
         if (strcmp(x->path, abs_path) == 0 && strcmp(x->tag, tag) == 0) {
-            sn = x;
             /* move to end (most recent) */
             memmove(s->snaps.v + i, s->snaps.v + i + 1, (s->snaps.n - i - 1) * sizeof(void *));
-            s->snaps.v[s->snaps.n - 1] = sn;
-            break;
+            s->snaps.v[s->snaps.n - 1] = x;
+            return x;
         }
     }
-    if (!sn) {
-        sn = xcalloc(1, sizeof(*sn));
-        sn->path = xstrdup(abs_path);
-        sn->tag = xstrdup(tag);
-        sn->content = xstrdup(content);
-        if (s->snaps.n >= MAX_SNAPSHOTS) {
-            snap_free(s->snaps.v[0]);
-            memmove(s->snaps.v, s->snaps.v + 1, (s->snaps.n - 1) * sizeof(void *));
-            s->snaps.n--;
-        }
-        vec_push(&s->snaps, sn);
+    snapshot_t *sn = xcalloc(1, sizeof(*sn));
+    sn->path = xstrdup(abs_path);
+    sn->tag = xstrdup(tag);
+    sn->content = xstrdup(content);
+    if (s->snaps.n >= MAX_SNAPSHOTS) {
+        snap_free(s->snaps.v[0]);
+        memmove(s->snaps.v, s->snaps.v + 1, (s->snaps.n - 1) * sizeof(void *));
+        s->snaps.n--;
     }
+    vec_push(&s->snaps, sn);
+    return sn;
+}
+
+const char *edit_store_record(edit_store_t *s, const char *abs_path, const char *content, int64_t lo, int64_t hi) {
+    if (str_starts(content, "\xEF\xBB\xBF")) content += 3;
+    char *tag = file_tag(content, strlen(content));
+    pthread_mutex_lock(&s->mu);
+    snapshot_t *sn = snap_upsert(s, abs_path, content, tag);
     if (lo > 0 && hi >= lo) {
         line_span_t r = {lo, hi};
         vec_push(&sn->seen, r);
@@ -3706,6 +3708,19 @@ const char *edit_store_record(edit_store_t *s, const char *abs_path, const char 
         line_span_t r = {1, INT64_MAX};
         vec_push(&sn->seen, r);
     }
+    pthread_mutex_unlock(&s->mu);
+    free(tag);
+    return sn->tag;
+}
+
+const char *edit_store_record_spans(edit_store_t *s, const char *abs_path, const char *content, const line_span_t *spans,
+                                    size_t n) {
+    if (str_starts(content, "\xEF\xBB\xBF")) content += 3;
+    char *tag = file_tag(content, strlen(content));
+    pthread_mutex_lock(&s->mu);
+    snapshot_t *sn = snap_upsert(s, abs_path, content, tag);
+    for (size_t i = 0; i < n; i++)
+        if (spans[i].lo > 0 && spans[i].hi >= spans[i].lo) vec_push(&sn->seen, spans[i]);
     pthread_mutex_unlock(&s->mu);
     free(tag);
     return sn->tag;
