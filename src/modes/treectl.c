@@ -26,8 +26,6 @@ static struct {
     char *target;       /* the move's target while the summary prompt / editor is open or the summary runs */
     picker_t from;      /* the picker the move came from: Esc in the summary prompt, or an aborted summary, reopens it */
     bool summarize;     /* Shift+Enter in /tree: summarize without asking */
-    bool on_branch;     /* the target sits on the current branch (else the move only navigates) */
-    size_t dropped;     /* user requests the move rewinds past */
     bool running;       /* summary thread */
     pthread_t th;
     char *custom;
@@ -73,9 +71,8 @@ static void reopen(ui_t *u) {
 /* ---------- the move (#rewindTo) ---------- */
 
 static void finish_nav(ui_t *u, int rc, app_nav_result_t *res, char *err) {
-    if (rc == 1) {
+    if (rc == 1) { /* the summary was aborted: back to the picker */
         picker_done(u);
-        add_notice(u, "info", "Branch summarization cancelled");
         reopen(u);
     } else if (rc < 0) {
         picker_done(u);
@@ -84,12 +81,7 @@ static void finish_nav(ui_t *u, int rc, app_nav_result_t *res, char *err) {
         ui_chat_rebuild(u);
         /* a user request's draft replaces the editor text */
         if (res->editor_text) tui_editor_set_text(u->editor, res->editor_text);
-        picker_done(u);
-        char *m = !g.on_branch  ? xstrdup("Navigated to selected point")
-                  : g.dropped ? xasprintf("Rewound %zu turn%s", g.dropped, g.dropped == 1 ? "" : "s")
-                              : xstrdup("Rewound to selected point");
-        add_notice(u, "info", m);
-        free(m);
+        picker_done(u); /* the rebuilt transcript is the feedback: no status (the path left stays a branch in /tree) */
     }
     free(res->editor_text);
     res->editor_text = NULL;
@@ -188,16 +180,6 @@ static void rewind_go(ui_t *u, char *id) {
         free(id);
         return;
     }
-    /* turns dropped: user requests from the pick (a user target) or after it, on the current branch */
-    g.on_branch = false;
-    g.dropped = 0;
-    json_t *branch = session_path_to(s, s->leaf_id), *x;
-    json_arr_foreach(branch, i, x) {
-        bool here = str_eq(json_get_str(x, "id"), id);
-        if (here) g.on_branch = true;
-        if (g.on_branch && (!here || user) && user_request(x)) g.dropped++;
-    }
-    json_free(branch);
     free(g.target);
     g.target = id;
     if (!g.summarize && settings_bool("branchSummary.enabled", false)) {

@@ -270,10 +270,7 @@ static char *sessions_dir(void) { return omc_agent_path("sessions"); }
 
 static void clear_cache_cb(void *ud, bool yes) {
     ui_t *u = ud;
-    if (!yes) {
-        add_notice(u, "info", "Cache clear cancelled.");
-        return;
-    }
+    if (!yes) return;
     char *dir = sessions_dir();
     int removed = debug_clear_artifact_cache(dir, 30);
     free(dir);

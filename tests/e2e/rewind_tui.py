@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Esc Esc / /branch rewinds in place (omp cdd6f0de72): two prompts under a pty, /branch, Up and Enter on the last
-prompt; the session file stays the only one and keeps both turns, the draft is the picked prompt, the notice says
-"Rewound 1 turn", and Enter sends the draft again as a sibling branch of the old turn. A pick while a turn runs stops it
+prompt; the session file stays the only one and keeps both turns, the draft is the picked prompt (no status: omp
+fe49390e2d dropped the "Rewound N turns" toast), and Enter sends the draft again as a sibling branch of the old turn. A pick while a turn runs stops it
 first. Also: a failed todo call shows omp's "Todo update failed" warning, and /resume folds automatic (rewind) forks
 into one family row that Alt+E unfolds into its conversation tree and folds back.
 usage: rewind_tui.py <omc> <scratch dir>   prints "rewind tui ok" or the first failing step"""
@@ -110,8 +110,8 @@ try:
     os.write(fd, b"\x1b[A")  # from the preselected last reply up to its prompt
     pump(0.5)
     os.write(fd, b"\r")
-    if not wait_out("Rewound 1 turn", 10, mark):
-        fail("notice", out[mark:][-600:])
+    if not wait_out("say:SECOND-REPLY", 10, mark):  # the picked prompt is back in the draft
+        fail("draft", out[mark:][-600:])
     pump(0.5)
     # the move stays in this session file, which keeps both turns
     after = sessions()
@@ -138,8 +138,9 @@ try:
     pump(1.5)
     os.write(fd, b"\x1b[A")
     pump(0.5)
+    picked = len(out)
     os.write(fd, b"\r")
-    if not wait_out("Rewound 1 turn", 15, mark):
+    if not wait_out("REPLY", 15, picked):  # the turn stopped and the picked prompt is back in the draft
         fail("busy rewind", out[mark:][-600:])
     if len(sessions()) != 1:
         fail("busy rewind in place", list(sessions()))

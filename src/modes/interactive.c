@@ -717,14 +717,7 @@ static void post_notice(void *x) {
         uiev_free(e);
         return;
     }
-    if (!strcmp(e->name, "retry_fallback_succeeded")) {
-        /* text: "<selector>\x1f<role>" */
-        char *sep = strchr(e->out, '\x1f');
-        if (sep) *sep = 0;
-        char *m = xasprintf("Fallback succeeded on %s", e->out);
-        add_notice(e->u, "info", m);
-        free(m);
-        tui_request_render(e->u->tui);
+    if (!strcmp(e->name, "retry_fallback_succeeded")) { /* the model switch already shows; no status */
         uiev_free(e);
         return;
     }
@@ -1338,14 +1331,17 @@ static void start_prompt_with(ui_t *u, const char *text, json_t *attachments) {
     }
 }
 
-/* #runNewSessionFlow: reset the transcript and present `✔ New session started` */
+/* #runNewSessionFlow: reset the transcript (a new session presents no line of its own) */
+static void ui_transcript_reset(ui_t *u) {
+    tui_container_clear(u->chat);
+    ui_report_clear(u);
+    tui_request_full_render(u->tui);
+}
+
 /* `✔ <label>` in accent (Text padded 1,1), as #runNewSessionFlow / handleResetContextCommand present
  * it; `clear` resets the transcript first */
 static void ui_success_line(ui_t *u, const char *label, bool clear) {
-    if (clear) {
-        tui_container_clear(u->chat);
-        ui_report_clear(u);
-    }
+    if (clear) ui_transcript_reset(u);
     char *l = xasprintf("%s %s", tui_sym("status.success"), label);
     char *t = tui_fgs(NULL, TUI_TC_ACCENT, l);
     tui_container_add(u->chat, &tui_text_new(t, 1, 1)->base);
@@ -1355,8 +1351,6 @@ static void ui_success_line(ui_t *u, const char *label, bool clear) {
 }
 
 static void ui_session_banner(ui_t *u, const char *label) { ui_success_line(u, label, true); }
-
-static void ui_new_session_banner(ui_t *u) { ui_session_banner(u, "New session started"); }
 
 /* #reconcileModeFromSession: re-enter plan mode recorded in the session (#enterPlanMode's status) */
 static void ui_plan_restore(ui_t *u) {
@@ -1945,7 +1939,6 @@ static void pr_cb_external(void *ud) {
     else if (r) {
         fs_write_atomic(abs, r, strlen(r), 0644);
         if (g_pr.ov) ui_plan_review_set_plan(g_pr.ov, r);
-        plan_status(u, "Plan updated in external editor.");
     }
     free(r);
     free(cur);
@@ -2026,7 +2019,7 @@ typedef struct {
 
 static void post_status(ui_t *u, const char *text) { ui_notice(u, "info", text); }
 
-static void plan_exec_clear_chat(void *ud) { ui_new_session_banner(ud); }
+static void plan_exec_clear_chat(void *ud) { ui_transcript_reset(ud); }
 
 static void plan_exec_hide(void *ud) {
     ui_t *u = ud;
@@ -2101,13 +2094,7 @@ static void *plan_exec_main(void *p) {
     }
     free(saved);
     free(aerr);
-    if (x->has_exec) { /* #applyPlanExecutionModel */
-        app_apply_role_model(a, &x->exec_copy);
-        char *m = xasprintf("Continuing with %s: %s", x->exec_copy.role,
-                            x->exec_copy.model->name && *x->exec_copy.model->name ? x->exec_copy.model->name : x->exec_copy.model->id);
-        post_status(u, m);
-        free(m);
-    }
+    if (x->has_exec) app_apply_role_model(a, &x->exec_copy); /* #applyPlanExecutionModel */
     /* seed an auto name from the plan title when the session has none */
     char *seeded = app_plan_humanize_title(x->title);
     /* unless automatic titling is off (`--no-title` / PI_NO_TITLE) */
@@ -3906,7 +3893,7 @@ static bool handle_command_inner(ui_t *u, const char *line) {
         ui_btw_dispose(u);
         app_new_session(a);
         sched_reload(u);
-        ui_session_banner(u, "New session started");
+        ui_transcript_reset(u);
         ui_sync_retry_hint(u); /* clearTransientSessionUi */
     } else if (!strcmp(cmd, "resume")) {
         if (!*arg) ui_overlay_session(u);
@@ -4467,8 +4454,7 @@ static void register_prompt_actions(ui_t *u, tui_ac_default_t *ac) {
  * retry sends it again (F5 mid-request) */
 static void restart_request(ui_t *u, reqtrace_t *live) {
     if (!live) add_notice(u, "info", "No request in flight");
-    else if (reqtrace_restart(live)) add_notice(u, "info", "Aborting the request to retry it");
-    else add_notice(u, "info", "The request is already being aborted");
+    else if (!reqtrace_restart(live)) add_notice(u, "info", "The request is already being aborted");
 }
 
 /* app.retry (handleRetry) and the TUI's /retry: retry the failed last turn, else "Nothing to retry". The composer

@@ -576,10 +576,15 @@ void iq_queue_command(ui_t *u, const char *text) {
     }
     for (; i < msgs.n; i++) agent_follow_up(u->app->agent, msg_user_text(msgs.v[i]));
     ui_queue_refresh(u);
-    if (now) m = msgs.n == 1 ? xstrdup("Sent queued message") : xasprintf("Sent first message; queued %zu for later yields", msgs.n - 1);
-    else m = msgs.n == 1 ? xstrdup("Queued message for when the agent yields") : xasprintf("Queued %zu messages for when the agent yields", msgs.n);
-    status(u, m);
-    free(m);
+    /* a message sent right away shows in the transcript; only the ones left waiting need a status */
+    size_t waiting = now ? msgs.n - 1 : msgs.n;
+    if (waiting) {
+        m = now           ? xasprintf("Sent first message; queued %zu for later yields", waiting)
+            : waiting == 1 ? xstrdup("Queued message for when the agent yields")
+                           : xasprintf("Queued %zu messages for when the agent yields", waiting);
+        status(u, m);
+        free(m);
+    }
     strvec_free(&msgs);
 }
 
