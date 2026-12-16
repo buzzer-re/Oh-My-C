@@ -7,6 +7,7 @@
 #include "core/fs.h"
 #include "tui/ansi.h"
 #include "tui/symbols.h"
+#include "tui/theme.h"
 #include "ui/usage.h"
 
 static int failures;
@@ -171,6 +172,26 @@ static void test_report_text(void) {
     free(d);
     json_free(reports);
     free(js);
+    /* the Google AI Ultra allowance: the account on its own row, its bar with `N% used (M% remaining)`, red in the last
+     * 5%, then each model's share; a missing report reads as temporarily unavailable (omp 7d68550689) */
+    char *uj = xasprintf("[{\"provider\":\"google-ai-ultra\",\"fetchedAt\":%lld,\"limits\":[{\"id\":\"ultra:monthly\","
+                         "\"label\":\"Monthly allowance\",\"scope\":{\"provider\":\"google-ai-ultra\",\"windowId\":\"monthly\"},"
+                         "\"window\":{\"id\":\"monthly\",\"label\":\"Monthly\",\"resetsAt\":%lld},\"amount\":{\"usedFraction\":0.962,"
+                         "\"remainingFraction\":0.038,\"unit\":\"percent\"},\"status\":\"warning\",\"modelUsages\":["
+                         "{\"modelId\":\"gemini-3-pro\",\"usedPercentage\":70.5},{\"modelId\":\"gemini-3-flash\",\"usedPercentage\":29.5}]}],"
+                         "\"metadata\":{\"email\":\"u@example.com\"}}]",
+                         (long long)now - 17000, (long long)now + 3 * 3600000LL);
+    json_t *ur = json_parse_str(uj);
+    json_t *unav = json_parse_str("[{\"provider\":\"google-ai-ultra\",\"label\":\"other@example.com\"}]");
+    d = ui_usage_detail(ur, (double)now, 116, NULL, NULL, NULL, unav);
+    plain = tui_strip_ansi(d);
+    CHECK(strstr(plain, "96.2% used (3.8% remaining)") && strstr(plain, "  Share of usage by model:\n    gemini-3-pro: 70.5%\n"
+                                                                       "    gemini-3-flash: 29.5%") &&
+              strstr(plain, "other@example.com \xe2\x80\x94 Usage temporarily unavailable") && strstr(plain, "u@example.com"),
+          "ultra detail:\n%s", plain);
+    CHECK(strstr(d, tui_fg_seq(NULL, TUI_TC_ERROR)) != NULL, "critical allowance reads red");
+    free(plain), free(d), free(uj);
+    json_free(ur), json_free(unav);
     json_t *st = json_parse_str("{\"input\":10,\"output\":5,\"cacheRead\":0,\"cacheWrite\":0,\"totalTokens\":15,\"premiumRequests\":0,\"cost\":0.001}");
     eqs(usage_session_text(st),
         "Usage\nInput tokens: 10\nOutput tokens: 5\nCache read tokens: 0\nCache write tokens: 0\nTotal tokens: 15\nPremium requests: 0\nCost: $0.001000",

@@ -525,6 +525,76 @@ static char *account_label(const json_t *limit, const json_t *r, const json_t *p
     return b;
 }
 
+#define ULTRA "google-ai-ultra"
+
+/* isCriticalAllowance: the final 5% of the Google AI Ultra allowance reads red without marking the account exhausted */
+static bool allowance_critical(const json_t *l) {
+    double f;
+    return str_eq(json_get_str(json_get_obj(l, "scope"), "provider"), ULTRA) && usage_used_fraction(l, &f) && f >= 0.95;
+}
+
+/* formatAllowance: `42.5% used (57.5% remaining)`, in tenths of a percent */
+static char *format_allowance(const json_t *l) {
+    double f;
+    if (!usage_used_fraction(l, &f)) return NULL;
+    long used = lround(f * 1000), left = 1000 - used;
+    char u[24], r[24];
+    if (used % 10) snprintf(u, sizeof u, "%ld.%ld", used / 10, labs(used % 10));
+    else snprintf(u, sizeof u, "%ld", used / 10);
+    if (left % 10) snprintf(r, sizeof r, "%ld.%ld", left / 10, labs(left % 10));
+    else snprintf(r, sizeof r, "%ld", left / 10);
+    return xasprintf("%s%% used (%s%% remaining)", u, r);
+}
+
+static char *usage_bar(const json_t *l, int width);
+static char *reset_range(const json_t *const *lims, size_t n, double now);
+
+/* the Google AI Ultra group (omp 7d68550689): one pooled monthly allowance per account, each on its own rows: the
+ * account (● and accent when active), its bar and `N% used (M% remaining)`, the reset, then each model's share of
+ * the usage so far (formatModelShares) */
+static void ultra_rows(strvec_t *lines, const json_t *const *limits, const json_t *const *reports, size_t n,
+                       const json_t *const *pr, size_t npr, const json_t *peers, const json_t *active, int width, double now) {
+    for (size_t q = 0; q < n; q++) {
+        const json_t *l = limits[q], *rr = reports[q];
+        size_t ri = 0;
+        for (size_t z = 0; z < npr; z++)
+            if (pr[z] == rr) ri = z;
+        char *lab = account_label(l, json_at(peers, ri), peers, q), *ol = one(lab);
+        bool act = usage_limit_matches_active(rr, l, active);
+        char *acct = act ? xasprintf("\xe2\x97\x8f %s", ol) : xstrdup(ol), *at = tui_truncate_to_width(acct, MAX(0, width - 2), NULL);
+        char *ac = act ? S(TUI_TC_ACCENT, at) : xstrdup(at);
+        strvec_push_own(lines, xasprintf("  %s", ac));
+        free(lab), free(ol), free(acct), free(at), free(ac);
+        char *allow = format_allowance(l);
+        if (allow) {
+            int w = MIN(BAR_WIDTH_MAX, width - 3 - tui_visible_width(allow));
+            bool stacked = w < COLUMN_WIDTH_MIN;
+            int bw = stacked ? MAX(1, MIN(BAR_WIDTH_MAX, width - 2)) : w;
+            char *bar = usage_bar(l, bw), *ca = S(allowance_critical(l) ? TUI_TC_ERROR : status_slot(limit_status(l)), allow);
+            if (stacked) {
+                strvec_push_own(lines, xasprintf("  %s", bar));
+                strvec_push_own(lines, xasprintf("  %s", ca));
+            } else strvec_push_own(lines, xasprintf("  %s %s", bar, ca));
+            free(bar), free(ca), free(allow);
+        }
+        char *rs = reset_range(&l, 1, now);
+        if (rs) {
+            char *d = S(TUI_TC_DIM, rs);
+            strvec_push_own(lines, xasprintf("  %s", d));
+            free(d), free(rs);
+        }
+        const json_t *shares = json_get_arr(l, "modelUsages"), *sh;
+        if (json_len(shares)) strvec_push(lines, "  Share of usage by model:");
+        json_arr_foreach(shares, k, sh) {
+            char *o = one(json_get_str(sh, "modelId")), *name = tui_truncate_to_width(o, 60, NULL);
+            char *line = xasprintf("  %s: %.10g%%", name, json_get_num(sh, "usedPercentage", 0));
+            char *t = tui_truncate_to_width(line, MAX(0, width - 2), NULL);
+            strvec_push_own(lines, xasprintf("  %s", t));
+            free(o), free(name), free(line), free(t);
+        }
+    }
+}
+
 static char *usage_bar(const json_t *l, int width) {
     const json_t *a = json_get_obj(l, "amount");
     if (json_is_num(json_get(a, "used")) && usage_used_only_amount(l)) {
@@ -557,7 +627,7 @@ static char *usage_bar(const json_t *l, int width) {
     for (int i = 0; i < full; i++) sb_append(&lead, "\xe2\x96\x88");
     sb_append(&lead, partial);
     for (int i = 0; i < MAX(0, width - full - (*partial ? 1 : 0)); i++) sb_append(&empty, "\xe2\x96\x91");
-    char *a1 = S(status_slot(limit_status(l)), sb_cstr(&lead)), *a2 = S(TUI_TC_DIM, sb_cstr(&empty));
+    char *a1 = S(allowance_critical(l) ? TUI_TC_ERROR : status_slot(limit_status(l)), sb_cstr(&lead)), *a2 = S(TUI_TC_DIM, sb_cstr(&empty));
     char *r = xasprintf("%s%s", a1, a2);
     free(a1), free(a2);
     sb_free(&lead), sb_free(&empty);
@@ -782,7 +852,8 @@ char *ui_usage_detail(const json_t *reports, double now, int width, const char *
         json_arr_foreach(unavailable, i, ua) {
             if (!str_eq(json_get_str(ua, "provider"), prov)) continue;
             char *lab = one(json_get_str(ua, "label"));
-            const char *st = " \xe2\x80\x94 usage unavailable";
+            /* usageUnavailable: Ultra's missing data is no claim that the allowance is full or spent */
+            const char *st = str_eq(prov, ULTRA) ? " \xe2\x80\x94 Usage temporarily unavailable" : " \xe2\x80\x94 usage unavailable";
             char *bl = tui_truncate_to_width(lab, MAX(0, width - 2 - tui_visible_width(st)), NULL);
             char *full = xasprintf("%s%s", bl, st), *tt = tui_truncate_to_width(full, width - 2, NULL), *d = S(TUI_TC_DIM, tt), *l2 = xasprintf("  %s", d);
             strvec_push(&lines, l2);
@@ -913,6 +984,11 @@ char *ui_usage_detail(const json_t *reports, double now, int width, const char *
             char *bl = tui_bold(g->label), *hl = xasprintf("%s %s %s", icon, bl, ws), *hlt = str_trim(hl);
             strvec_push(&lines, hlt);
             free(icon), free(ws), free(bl), free(hl), free(hlt);
+            if (str_eq(prov, ULTRA)) {
+                ultra_rows(&lines, (const json_t *const *)g->limits.v, (const json_t *const *)g->reports.v, n,
+                           (const json_t *const *)pr.v, pr.n, peers, active, width, now);
+                continue;
+            }
             /* account header row */
             int max_suffix = 0;
             char **plabels = xcalloc(n, sizeof *plabels), **suffix = xcalloc(n, sizeof *suffix);
