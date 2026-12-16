@@ -1407,9 +1407,8 @@ static json_t *anthropic_against(const canned_t *resp, int n, int *served) {
     return r;
 }
 
-/* omp 40201ec6ad: an agent-loop OAuth reply the first-party API pauses with a resumption token continues in the same
- * message: the cut block re-opens, replayed deltas are dropped, output tokens add up */
-static void test_anthropic_resumption(void) {
+/* omp 0685716f82: a reply the first-party API pauses keeps its partial output; no continuation request goes out */
+static void test_anthropic_paused_kept(void) {
     static const char HEAD[] = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nrequest-id: req_mock";
     static const char PAUSED[] =
         "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_a\",\"usage\":{\"input_tokens\":5,\"output_tokens\":0}}}\n\n"
@@ -1419,23 +1418,16 @@ static void test_anthropic_resumption(void) {
         "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"server_timeout\",\"stop_details\":"
         "{\"resumption\":{\"type\":\"available\",\"token\":\"tok1\"}}},\"usage\":{\"output_tokens\":7}}\n\n"
         "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n";
-    static const char CONT[] =
-        "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_b\",\"usage\":{\"input_tokens\":5,\"output_tokens\":0}}}\n\n"
-        "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n"
-        "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"replayed\":true,\"delta\":{\"type\":\"text_delta\",\"text\":\"Hello\"}}\n\n"
-        "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\" world\"}}\n\n"
-        "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n"
-        "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":3}}\n\n"
-        "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n";
     int lfd = socket(AF_INET, SOCK_STREAM, 0);
     struct sockaddr_in sa = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
     socklen_t sl = sizeof sa;
     CHECK(bind(lfd, (struct sockaddr *)&sa, sizeof sa) == 0 && listen(lfd, 4) == 0);
     getsockname(lfd, (struct sockaddr *)&sa, &sl);
-    canned_t resp[] = {{HEAD, PAUSED}, {HEAD, CONT}};
+    canned_t resp[] = {{HEAD, PAUSED}, {HEAD, PAUSED}};
     canned_srv_t c = {.lfd = lfd, .resp = resp, .n = 2};
     pthread_t th;
     pthread_create(&th, NULL, canned_server, &c);
+    /* an agent-loop OAuth request to the first-party API, which used to opt into resumption */
     char *rw = xasprintf("https://api.anthropic.com=http://127.0.0.1:%d", ntohs(sa.sin_port));
     setenv("OMC_PROVIDER_URL_REWRITE", rw, 1);
     json_t *raw = J("{\"id\":\"claude-sonnet-4-5\",\"api\":\"anthropic-messages\",\"provider\":\"anthropic\","
@@ -1452,12 +1444,10 @@ static void test_anthropic_resumption(void) {
     shutdown(lfd, SHUT_RDWR);
     close(lfd);
     pthread_join(th, NULL);
-    CHECK_INT(c.served, 2);
-    CHECK_STR(P(r, "stopReason"), "stop");
-    CHECK_STR(P(r, "content.0.text"), "Hello world");
-    CHECK(json_len(json_get(r, "content")) == 1);
-    CHECK_INT(json_get_int(json_get(r, "usage"), "output", 0), 10);
-    CHECK_STR(P(r, "responseId"), "msg_b");
+    CHECK_INT(c.served, 1);
+    CHECK_STR(P(r, "stopReason"), "length");
+    CHECK_STR(P(r, "content.0.text"), "Hello");
+    CHECK_INT(json_get_int(json_get(r, "usage"), "output", 0), 7);
     json_free(r);
     json_free(tools);
     json_free(msgs);
@@ -1634,7 +1624,7 @@ int main(void) {
     test_anthropic_empty_request();
     test_anthropic_request_id();
     test_claude_drops_demoted();
-    test_anthropic_resumption();
+    test_anthropic_paused_kept();
     test_anthropic_compaction_gate();
     test_anthropic_request_apikey();
     test_anthropic_request_adaptive();

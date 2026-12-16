@@ -345,10 +345,9 @@ Points worth knowing per provider:
   adds `cc_prev_req`, `cc_prompt_id`, `cc_turn_origin`, `cc_prompt_index`, `cc_turn_index`; agent-loop requests to the
   first-party API send `diagnostics: {previous_message_id}` (never to a custom `baseUrl`, omp 78dc634a20);
   `metadata.user_id` keys are `device_id`, `account_uuid`, `session_id`. Thread fingerprints skip the billing block.
-  The usage probe sends only the OAuth beta. Replies paused by `max_tokens`, `server_timeout` or `pause_turn` with a
-  resumption token continue in the same message (the full body with the completed blocks as an assistant prefill;
-  replayed deltas dropped, block indexes and output tokens run on; a failed continuation keeps the paused reply; a
-  400 naming `resumption` turns it off for the endpoint). `providers.anthropic.cacheKeepalive` (on by default since omp 19.7) keeps a session's
+  The usage probe sends only the OAuth beta. A paused reply keeps its partial output: `pause_turn` ends the turn,
+  `max_tokens` and `server_timeout` return it truncated, and no continuation request goes out (omp 19.7 removed reply
+  resumption). `providers.anthropic.cacheKeepalive` (on by default since omp 19.7) keeps a session's
   1-hour cache warm (`anthropic_keepalive.c`: `POST /v1/messages/cache_touch` every 30 s while the session made a
   request within the hour); `thinkingProgressUpdates` sends `thinking.display: "updates"` on models that write them.
 - **Server-side compaction** (driven by `coding/compaction.c`): `ai_openai_remote_compact()` posts the
