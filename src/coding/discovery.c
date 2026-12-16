@@ -1316,6 +1316,8 @@ json_t *build_system_prompt(const sysprompt_opts_t *o) {
     json_arr_foreach(dis, di, dv) if (str_eq(json_sv(dv), "scout")) scout = false;
     json_set_bool(data, "scoutAvailable", scout);
     json_set_bool(data, "renderMermaid", false);
+    /* renderBlocks (omp 486054d7bc): the TUI transcript draws `:::` rich blocks, file:line chips and diff fences */
+    json_set_bool(data, "renderBlocks", o->tui_transcript);
     json_set_bool(data, "subagent", o->subagent);
     /* interactiveChrome: a reader sees the reply rendered (TUI, RPC/ACP); a print run's reply is read as plain text */
     json_set_bool(data, "interactiveChrome", !o->print_mode);

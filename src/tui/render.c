@@ -187,6 +187,9 @@ struct tui {
     void (*before_stop)(void *ud); /* settles the last frame before the terminal is handed back */
     void *before_stop_ud;
     bool at_bottom;   /* a frame of this display at this size reached the screen's last row */
+    int dock_span;    /* rows the bottom-reached viewport spans from its commit point (omp pin.rows; INT_MAX: the screen) */
+    bool (*dock_held)(void *ud); /* whether a bottom dock keeps its rows when content shrinks (omp holdDock; NULL: yes) */
+    void *dock_held_ud;
     bool keep_dock;   /* the pending full render is a replay that keeps a bottom dock (omp preserveDock) */
     bool release_dock; /* a dismissed dock panel: the next inline frame replays rather than hold blank rows */
     bool have_frame;
@@ -278,6 +281,7 @@ tui_t *tui_new(tui_term_t *term) {
     t->root->base.tui = t;
     t->hold = INT_MAX;
     t->dock = -1;
+    t->dock_span = INT_MAX;
     t->resize_top = -1;
     t->resize_mode = tui_resize_scrollback_parse(getenv("PI_TUI_RESIZE_SCROLLBACK"), TUI_RESIZE_PRESERVE);
     t->min_interval = -1; /* the tui.maxFps ceiling */
@@ -695,7 +699,10 @@ static void finish_frame(tui_t *t, strvec_t *lines, const cursor_pos_t *cp, int 
     t->prev_height = height;
     t->have_frame = true;
     t->render_count++;
-    if (!t->alt && t->prev.n > 0 && (int)t->prev.n - t->viewport_top >= height) t->at_bottom = true;
+    if (!t->alt && t->prev.n > 0 && (int)t->prev.n - t->viewport_top >= height) {
+        t->at_bottom = true;
+        t->dock_span = INT_MAX;
+    }
     if (!t->alt) { /* a normal-screen frame commits the geometry: the burst is over */
         memset(&t->burst, 0, sizeof t->burst);
         t->replay_w = t->replay_h = 0;
@@ -1585,6 +1592,7 @@ static void do_render(tui_t *t) {
     /* a dock panel was dismissed (tui_release_dock): decided by the first inline frame */
     bool release = !t->alt && !borrowed && t->release_dock;
     if (release) t->release_dock = false;
+    bool keep_top = false; /* a risen dock: the viewport keeps its top, the rows below it go blank */
     if (!t->alt && !borrowed && t->have_frame && !t->overlays.n) {
         if (release && t->full_pending) t->keep_dock = false; /* a replay this frame already owes releases the dock */
         /* rows the screen holds of this frame from its commit point: after a replay (cleared screen) all of them */
@@ -1593,20 +1601,27 @@ static void do_render(tui_t *t) {
         else if (t->full_pending) t->at_bottom = false; /* a display reset: a fresh viewport */
         else if (size_same) live = (int)lines.n - MAX(0, t->committed);
         /* once the viewport reached the screen bottom it keeps its height there when its content shrinks: blank rows
-         * between the transcript and the dock, never rows pulled back out of scrollback (omp's pinned viewport) */
-        if (live >= 0 && t->at_bottom && t->dock >= 0 && t->dock <= (int)lines.n && live < height) {
-            if (release && !t->full_pending) {
+         * between the transcript and the dock, never rows pulled back out of scrollback (omp's pinned viewport). A dock
+         * the app stops holding (tui_set_dock_hold) rises under the content instead; once held again it keeps the rows
+         * it spans then (omp d9940e8351) */
+        if (live >= 0 && t->at_bottom && t->dock >= 0 && t->dock <= (int)lines.n) {
+            int target = t->full_pending ? height : MIN(height, t->dock_span);
+            if (live < target && !t->full_pending && t->dock_held && !t->dock_held(t->dock_held_ud)) {
+                target = live; /* not held: no padding */
+            } else if (live < target && release && !t->full_pending) {
                 /* rows a dismissed panel vacated would stay blank until something grows into them: the frame replays
                  * history instead, moving the dock up against the transcript (omp 2e2cb6c3c8) */
                 t->full_pending = true;
                 t->at_bottom = false;
-            } else {
-                size_t add = (size_t)(height - live), at = (size_t)t->dock, old_n = lines.n;
+            } else if (live < target) {
+                size_t add = (size_t)(target - live), at = (size_t)t->dock, old_n = lines.n;
                 for (size_t i = 0; i < add; i++) vec_push(&lines, (char *)NULL);
                 memmove(lines.v + at + add, lines.v + at, (old_n - at) * sizeof *lines.v);
                 for (size_t i = 0; i < add; i++) lines.v[at + i] = xstrdup("");
                 if (t->hold != INT_MAX && (size_t)t->hold >= at) t->hold += (int)add;
             }
+            t->dock_span = MAX(live, target);
+            keep_top = t->at_bottom && t->dock_span < height;
         }
     }
     t->keep_dock = false;
@@ -1672,7 +1687,7 @@ static void do_render(tui_t *t) {
      * ends above the screen bottom (a collapse, an autocomplete list or picker closing under a scrolled
      * frame) is pulled back down so the frame's tail sits on the last row, as omp's viewport does. */
     int base = vt + k;
-    if (nn > 0 && base > 0 && nn - base < height) base = MAX(0, nn - height);
+    if (nn > 0 && base > 0 && nn - base < height && !keep_top) base = MAX(0, nn - height);
     if (base < c) c = base; /* rows pulled back on screen are live again */
     /* screen top s1 and commit point c1: rows above s1 leave the screen; only rows above the hold
      * may enter scrollback, held ones in between stay hidden until they settle (omp: unfinalized
@@ -1794,6 +1809,8 @@ void tui_hold_history(tui_t *t, size_t row) {
 
 int tui_history_hold(const tui_t *t) { return t ? t->hold : INT_MAX; }
 
+int tui_committed_rows(const tui_t *t) { return t && !t->alt ? t->committed : 0; }
+
 int tui_screen_rows_above_dock(const tui_t *t) {
     if (!t || t->alt) return 0;
     int h = t->term ? t->term->rows : 0;
@@ -1822,6 +1839,11 @@ void tui_mark_prompt(tui_t *t, size_t row) {
 
 void tui_mark_dock(tui_t *t, size_t row) {
     if (t && t->dock < 0) t->dock = (int)row;
+}
+
+void tui_set_dock_hold(tui_t *t, bool (*held)(void *ud), void *ud) {
+    t->dock_held = held;
+    t->dock_held_ud = ud;
 }
 
 void tui_request_replay_keep_dock(tui_t *t) {

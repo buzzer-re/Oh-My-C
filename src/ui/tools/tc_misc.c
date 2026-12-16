@@ -289,35 +289,49 @@ void tc_todo(const tc_call_t *c, int width, strvec_t *out) {
 
 /* ---------- generic fallback (default-renderer.ts formatDefaultToolExecution) ---------- */
 
-void tc_generic(const tc_call_t *c, int width, strvec_t *out) {
-    int cw = MAX(1, width - 2);
+/* the generic card's rows at content width `cw`: the title (a pre-rendered `glyph` when given), the args summary under a
+ * `└─` (on the title's one, cut row when `inline_args`, collapsed), an Args tree expanded, the output (`(no output)` only
+ * when `no_output_note`) */
+static void generic_rows(const tc_call_t *c, int cw, const char *glyph, bool inline_args, bool no_output_note, strvec_t *body) {
     tc_status_t icon = c->partial ? (c->spinner >= 0 ? TC_ST_RUNNING : TC_ST_PENDING) : c->is_error ? TC_ST_ERROR : TC_ST_SUCCESS;
-    tc_status_line_t sl = {.icon = icon, .spinner = c->spinner, .title = c->label ? c->label : c->name, .title_slot = -1};
-    strvec_t body = {0};
-    strvec_push_own(&body, tc_status_line(&sl));
+    tc_status_line_t sl = {.icon = icon, .icon_override = glyph, .spinner = c->spinner, .title = c->label ? c->label : c->name,
+                           .title_slot = -1};
+    char *head = tc_status_line(&sl);
     bool has_args = json_is_obj(c->args) && json_len(c->args) > 0;
-    if (!c->expanded && has_args) {
+    if (inline_args && !c->expanded && has_args) {
+        char *pv = tc_json_inline(c->args, MAX(20, cw - tui_visible_width(head) - 1));
+        if (*pv) {
+            char *b = tc_fg(TUI_TC_DIM, pv), *row = xasprintf("%s %s", head, b);
+            free(head);
+            head = tui_truncate_to_width(row, cw, NULL);
+            free(row);
+            free(b);
+        }
+        free(pv);
+    }
+    strvec_push_own(body, head);
+    if (!inline_args && !c->expanded && has_args) {
         int budget = MAX(20, cw - tui_visible_width(tc_sym("tree.last")) - 2);
         char *pv = tc_json_inline(c->args, budget);
         if (*pv) {
             char *a = tc_fg(TUI_TC_DIM, tc_sym("tree.last"));
             char *b = tc_fg(TUI_TC_DIM, pv);
-            strvec_push_own(&body, xasprintf(" %s %s", a, b));
+            strvec_push_own(body, xasprintf(" %s %s", a, b));
             free(b);
             free(a);
         }
         free(pv);
     }
     if (c->expanded && c->args) {
-        strvec_push(&body, "");
-        strvec_push_own(&body, tc_fg(TUI_TC_DIM, "Args"));
+        strvec_push(body, "");
+        strvec_push_own(body, tc_fg(TUI_TC_DIM, "Args"));
         bool tr = false;
         strvec_t at = {0}; /* tree rows are cut to the width (omp fa91f73125) */
         tc_json_rows(c->args, &TC_EXPANDED_JSON, true, &at, &tr);
-        for (size_t i = 0; i < at.n; i++) strvec_push_own(&body, tui_truncate_to_width(at.v[i], cw, NULL));
+        for (size_t i = 0; i < at.n; i++) strvec_push_own(body, tui_truncate_to_width(at.v[i], cw, NULL));
         strvec_free(&at);
-        if (tr) strvec_push_own(&body, tc_fg(TUI_TC_DIM, "\xe2\x80\xa6"));
-        strvec_push(&body, "");
+        if (tr) strvec_push_own(body, tc_fg(TUI_TC_DIM, "\xe2\x80\xa6"));
+        strvec_push(body, "");
     }
     if (c->has_result) {
         char *raw = tc_text_of(c->content);
@@ -344,7 +358,7 @@ void tc_generic(const tc_call_t *c, int width, strvec_t *out) {
         }
         char *txt = tc_trim_end(raw);
         if (!*txt) {
-            strvec_push_own(&body, tc_fg(TUI_TC_DIM, "(no output)"));
+            if (no_output_note) strvec_push_own(body, tc_fg(TUI_TC_DIM, "(no output)"));
         } else {
             bool json_done = false;
             if ((txt[0] == '{' || txt[0] == '[') && strlen(txt) <= 64 * 1024) {
@@ -354,8 +368,8 @@ void tc_generic(const tc_call_t *c, int width, strvec_t *out) {
                     bool tr = false;
                     tc_json_rows(j, c->expanded ? &TC_EXPANDED_JSON : &TC_COLLAPSED_JSON, false, &tl, &tr);
                     if (tl.n && !(c->expanded && tr)) {
-                        for (size_t i = 0; i < tl.n; i++) strvec_push(&body, tl.v[i]);
-                        if (!c->expanded) strvec_push_own(&body, tc_expand_hint());
+                        for (size_t i = 0; i < tl.n; i++) strvec_push(body, tl.v[i]);
+                        if (!c->expanded) strvec_push_own(body, tc_expand_hint());
                         json_done = true;
                     }
                     strvec_free(&tl);
@@ -374,7 +388,7 @@ void tc_generic(const tc_call_t *c, int width, strvec_t *out) {
                 }
                 tc_pane_t pane = {.lines = &styled, .expanded = c->expanded, .collapsed_max = 4, .style_plain = true,
                                   .hint_when_uncapped = true};
-                tc_output_pane(&pane, &body);
+                tc_output_pane(&pane, body);
                 strvec_free(&styled);
                 strvec_free(&lines);
             }
@@ -382,6 +396,15 @@ void tc_generic(const tc_call_t *c, int width, strvec_t *out) {
         free(txt);
         free(raw);
     }
+}
+
+void tc_generic(const tc_call_t *c, int width, strvec_t *out) {
+    if (c->nested_glyph) { /* inside the shell frame the card is bare: no tint or pad; collapsed, one row */
+        generic_rows(c, MAX(1, width), c->nested_glyph, true, false, out);
+        return;
+    }
+    strvec_t body = {0};
+    generic_rows(c, MAX(1, width - 2), NULL, false, true, &body);
     tc_tinted_box(&body, width, c->partial ? TUI_TC_TOOL_PENDING_BG : c->is_error ? TUI_TC_TOOL_ERROR_BG : TUI_TC_TOOL_SUCCESS_BG, out);
     strvec_free(&body);
 }

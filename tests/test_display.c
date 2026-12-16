@@ -587,14 +587,14 @@ static void test_request_line(void) {
     int64_t t0 = now_ms();
     char *s = line_text(t, false, t0 + 19000);
     CHECK(s == NULL); /* LINE_DELAY_MS */
-    CHECK(eq_free(line_text(t, false, t0 + 25500), "mock \xc2\xb7 mock-1 \xc2\xb7 waiting for a response 25s"));
+    CHECK(eq_free(line_text(t, false, t0 + 25500), "waiting for a response 25s"));
     http_headers_t h = {0};
     http_headers_add(&h, "Request-Id", "req_1");
     http_headers_add(&h, "Set-Cookie", "x=1");
     o->on_response(o->ud, 200, &h, false);
     http_headers_free(&h);
     s = line_text(t, false, now_ms() + 21000);
-    CHECK(s && strstr(s, "mock \xc2\xb7 mock-1 \xc2\xb7 200 \xc2\xb7 waiting for the first event 2"));
+    CHECK(s && strstr(s, "200 \xc2\xb7 waiting for the first event 2"));
     free(s);
     o->on_frame(o->ud, NULL, 10, NULL);
     s = line_text(t, true, t0 + 21000); /* content alone does not hide a silent stream */
@@ -608,18 +608,18 @@ static void test_request_line(void) {
     free(s);
     ai_provider_retry_t r = {.at = t0 + 25000, .attempt = 3, .max_attempts = 11, .status = 529, .reason = "Overloaded", .delay_ms = 18000};
     o->on_retry(o->ud, &r);
-    CHECK(eq_free(line_text(t, true, t0 + 25000), "mock \xc2\xb7 mock-1 \xc2\xb7 529 \xc2\xb7 retry 3/10 in 18s"));
+    CHECK(eq_free(line_text(t, true, t0 + 25000), "529 \xc2\xb7 retry 3/10 in 18s"));
     /* the next attempt starts clean */
-    CHECK(eq_free(line_text(t, false, t0 + 45000), "mock \xc2\xb7 mock-1 \xc2\xb7 attempt 2 \xc2\xb7 waiting for a response 2s"));
+    CHECK(eq_free(line_text(t, false, t0 + 45000), "attempt 2 \xc2\xb7 waiting for a response 2s"));
     CHECK(reqtrace_restart(t));
     CHECK(!reqtrace_restart(t));
-    CHECK(eq_free(line_text(t, false, t0 + 45000), "mock \xc2\xb7 mock-1 \xc2\xb7 aborting to retry\xe2\x80\xa6"));
+    CHECK(eq_free(line_text(t, false, t0 + 45000), "aborting to retry\xe2\x80\xa6"));
     rt_rows_t rows = {0};
     reqtrace_report_rows(t, t0 + 45000, &rows);
     bool host = false, rid = false, cookie = false, retry = false;
     for (size_t i = 0; i < rows.n; i++) {
         char *x = rt_row_text(&rows.v[i]);
-        host |= !strcmp(x, "127.0.0.1:9 \xc2\xb7 attempt 2");
+        host |= !strcmp(x, "mock \xc2\xb7 mock-1 \xc2\xb7 127.0.0.1:9 \xc2\xb7 attempt 2"); /* provider and model lead the details (omp b7b95a5d88) */
         rid |= !strcmp(x, "  request-id: req_1");
         cookie |= strstr(x, "set-cookie") != NULL;
         retry |= !strcmp(x, "retry 3/10 \xc2\xb7 529 Overloaded \xc2\xb7 waited 18.0s");

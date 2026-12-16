@@ -183,6 +183,8 @@ void tui_render_now(tui_t *t);
 void tui_hold_history(tui_t *t, size_t row);
 /* the lowest row a component held in the frame being rendered (INT_MAX: none; for tests) */
 int tui_history_hold(const tui_t *t);
+/* frame rows [0, n) of the last paint that are in native scrollback (immutable history; 0 on the alternate screen) */
+int tui_committed_rows(const tui_t *t);
 /* Called while rendering: frame rows from `row` on (absolute) are the dock under the transcript (composer chrome). */
 void tui_mark_dock(tui_t *t, size_t row);
 /* screen rows above the last frame's dock: what a live transcript block can show (0: unknown) */
@@ -219,6 +221,9 @@ bool tui_fullscreen_search_key(tui_t *t, const tui_key_t *k);
 /* Called while rendering: a user prompt's block starts at frame row `row` (fullscreen prompt navigation). */
 void tui_mark_prompt(tui_t *t, size_t row);
 bool tui_fullscreen_scroll(tui_t *t, int kind, int n);
+/* omp holdDock: while `held` returns false, an inline dock at the screen bottom rises under content that shrank (the
+ * viewport keeps its top, the rows below go blank) instead of holding its rows over blank rows; NULL: always held */
+void tui_set_dock_hold(tui_t *t, bool (*held)(void *ud), void *ud);
 /* A full render that replays the transcript (a compaction) and keeps a dock that had reached the screen bottom there,
  * blank rows above it while the frame is shorter than the screen (omp replayHistory({preserveDock: true})). */
 void tui_request_replay_keep_dock(tui_t *t);

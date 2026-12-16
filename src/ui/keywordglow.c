@@ -166,6 +166,9 @@ static void frame_cb(void *ud) {
 
 static char *row_hook(void *ud, tui_editor_t *ed, const char *row) {
     ui_t *u = ud;
+    /* a shell draft's text is code: no keyword glow (composer.tsx decorations) */
+    int mode = ed->lines.n ? ui_draft_mode(ed->lines.v[0], NULL, NULL, NULL) : UI_DRAFT_NONE;
+    if (mode == UI_DRAFT_BASH || mode == UI_DRAFT_PYTHON) return NULL;
     /* with decorative motion off the keyword keeps its static highlight; the pending frame chain ends here */
     bool animated = ed->base.focused && settings_bool("magicKeywords.enabled", true) && tui_motion_effects_enabled();
     double phase = animated ? (double)(now_ms() % SHIMMER_PERIOD_MS) / SHIMMER_PERIOD_MS : 0;

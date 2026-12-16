@@ -786,6 +786,8 @@ static char *model_label(const segctx_t *c) {
     return clean;
 }
 
+static char *draft_segment(ui_t *u);
+
 static char *render_segment(const char *id, const segctx_t *c) {
     const app_t *a = c->a;
     if (str_eq(id, "pi")) {
@@ -796,6 +798,8 @@ static char *render_segment(const char *id, const segctx_t *c) {
             free(t);
             return r;
         }
+        char *draft = draft_segment(c->u); /* the draft's mode takes the brand's (and the spinner's) place */
+        if (draft) return draft;
         int64_t el = turn_elapsed();
         bool vis = strvec_contains(&c->set->left, "pi") || strvec_contains(&c->set->right, "pi");
         uint32_t rgb = brand_rgb(c, el >= 0, vis);
@@ -825,7 +829,7 @@ static char *render_segment(const char *id, const segctx_t *c) {
         bool compact = settings_bool("statusLine.compactThinkingLevel", true) && *td;
         char *icon, *wi;
         if (compact && a->auto_thinking && a->auto_resolved >= 0) {
-            /* the auto glyph's lead, then the resolved level's glyph lead (else `high `) before the name */
+            /* the auto glyph's lead, then the resolved level's glyph lead (else `high`) before the name */
             const char *ap = sym("thinking.autoPending");
             const char *lv = effort_name((ai_effort_t)a->auto_resolved);
             char key[48];
@@ -834,7 +838,8 @@ static char *render_segment(const char *id, const segctx_t *c) {
             const char *g = sym(key);
             size_t al = strcspn(ap, " "), gl = strcspn(g, " ");
             icon = NULL;
-            wi = *g ? xasprintf("%.*s%.*s %s", (int)al, ap, (int)gl, g, name) : xasprintf("%.*s%s %s", (int)al, ap, lv, name);
+            /* the auto marker keeps its separator beside the level icon: two cell-filling glyphs would touch (omp 28d37faef2) */
+            wi = *g ? xasprintf("%.*s %.*s %s", (int)al, ap, (int)gl, g, name) : xasprintf("%.*s %s %s", (int)al, ap, lv, name);
         } else {
             if (compact) {
                 char *sp = strchr(td, ' ');
@@ -1762,6 +1767,10 @@ static char *render_status(ui_t *u, int width, layout_t layout) {
     const char *fgt = tui_fg_seq(TH(), TUI_TC_TEXT), *sepc = tui_fg_seq(TH(), TUI_TC_STATUS_LINE_SEP);
 
     strvec_t left = {0}, right = {0}, lids = {0}, rids = {0};
+    if (layout != L_PLAIN_RIGHT && !strvec_contains(&set.left, "pi") && !strvec_contains(&set.right, "pi")) {
+        char *draft = draft_segment(u); /* without the brand the draft's mode leads the bar */
+        if (draft) strvec_push_own(&left, draft), strvec_push(&lids, "draft");
+    }
     if (layout != L_PLAIN_RIGHT)
         for (size_t i = 0; i < set.left.n; i++) {
             if (layout == L_BAND && str_eq(set.left.v[i], "session_name")) continue;
@@ -2464,17 +2473,88 @@ tui_component_t *ui_editor_gap_new(ui_t *u) {
 
 /* ---------- composer wiring ---------- */
 
+int ui_draft_mode(const char *text, bool *excluded, size_t *sigil_at, size_t *sigil_len) {
+    const char *p = text ? text : "";
+    while (*p == ' ' || *p == '\t') p++;
+    size_t py = p[0] == '$' ? (p[1] == '$' ? 2 : 1) : 0; /* `$ ` / `$$ `: the sigil counts once whitespace follows */
+    if (py && !(p[py] == ' ' || p[py] == '\t' || p[py] == '\n' || p[py] == '\r')) py = 0;
+    int mode = UI_DRAFT_NONE;
+    size_t len = 0;
+    if (*p == '!') mode = UI_DRAFT_BASH, len = p[1] == '!' ? 2 : 1;
+    else if (py) mode = UI_DRAFT_PYTHON, len = py;
+    else if (*p == '?' && p[1] != '?') mode = UI_DRAFT_BTW, len = 1; /* the /btw shortcut: one leading `?` */
+    if (excluded) *excluded = len == 2;
+    if (sigil_at) *sigil_at = (size_t)(p - (text ? text : ""));
+    if (sigil_len) *sigil_len = len;
+    return mode;
+}
+
+static const tui_tc_t DRAFT_COLOR[] = {TUI_TC_TEXT, TUI_TC_BASH_MODE, TUI_TC_PYTHON_MODE, TUI_TC_BTW_MODE};
+
+/* draftModeView: the draft's mode in its color, in the brand's place: a shell's language icon (dimmed for a `!!` or `$$`
+ * run kept from the model), `btw` (omp fb8717af7a); NULL without one */
+static char *draft_segment(ui_t *u) {
+    if (!u || !u->editor) return NULL;
+    char *txt = tui_editor_get_text(u->editor);
+    bool excluded = false;
+    int mode = ui_draft_mode(txt, &excluded, NULL, NULL);
+    free(txt);
+    if (mode == UI_DRAFT_NONE) return NULL;
+    if (mode == UI_DRAFT_BTW) return fgw(TUI_TC_BTW_MODE, "btw");
+    char *g = fgw(DRAFT_COLOR[mode], sym(mode == UI_DRAFT_PYTHON ? "lang.python" : "lang.shell"));
+    if (!excluded) return g;
+    char *r = xasprintf("\x1b[2m%s\x1b[22m", g);
+    free(g);
+    return r;
+}
+
+char *ui_draft_sigil_deco(tui_editor_t *ed, size_t line, size_t seg_start, const char *row) {
+    if (line != 0 || seg_start != 0 || !ed->lines.n) return NULL;
+    size_t at = 0, len = 0;
+    bool excluded = false;
+    int mode = ui_draft_mode(ed->lines.v[0], &excluded, &at, &len);
+    if (mode == UI_DRAFT_NONE) return NULL;
+    sb_t b = SB_INIT;
+    size_t pos = 0;
+    const char *p = row;
+    bool painted = false;
+    while (*p) {
+        if (*p == '\x1b') { /* escapes (the caret marker, styles) hold no draft text */
+            size_t e = tui_esc_len(p, strlen(p));
+            if (!e) e = 1;
+            sb_appendn(&b, p, e);
+            p += e;
+            continue;
+        }
+        if (!painted && pos == at) {
+            size_t k = 0;
+            while (k < len && p[k] && p[k] != '\x1b') k++;
+            if (k < len) break; /* the caret splits the sigil: leave the row as it is */
+            /* a `!!` / `$$` run kept from the model dims its sigil */
+            sb_appendf(&b, "%s%s", excluded ? "\x1b[2m" : "", tui_fg_seq(TH(), DRAFT_COLOR[mode]));
+            sb_appendn(&b, p, len);
+            sb_appendf(&b, "%s%s", excluded ? "\x1b[22m" : "", tui_fg_seq(TH(), TUI_TC_TEXT));
+            p += len;
+            pos += len;
+            painted = true;
+            continue;
+        }
+        sb_putc(&b, *p++);
+        pos++;
+    }
+    if (!painted) {
+        sb_free(&b);
+        return NULL;
+    }
+    return sb_detach(&b);
+}
+
 static char *chrome_border(void *ud, const char *s) {
     ui_t *u = ud;
     char *txt = tui_editor_get_text(u->editor);
-    const char *p = txt;
-    while (*p == ' ' || *p == '\t') p++;
+    int mode = ui_draft_mode(txt, NULL, NULL, NULL);
     char *r;
-    size_t py = p[0] == '$' ? (p[1] == '$' ? 2 : 1) : 0; /* `$ ` / `$$ `: the sigil counts once whitespace follows */
-    if (py && !(p[py] == ' ' || p[py] == '\t' || p[py] == '\n' || p[py] == '\r')) py = 0;
-    if (*p == '!') r = fgw(TUI_TC_BASH_MODE, s);
-    else if (py) r = fgw(TUI_TC_PYTHON_MODE, s);
-    else if (*p == '?' && p[1] != '?') r = fgw(TUI_TC_BTW_MODE, s); /* the /btw shortcut: one leading `?` */
+    if (mode != UI_DRAFT_NONE) r = fgw(DRAFT_COLOR[mode], s);
     else {
         const char *title = ui_session_title(u);
         if (title && *title && settings_bool("statusLine.sessionAccent", true)) r = fg_rgb(tui_session_accent(title, TH()), s);

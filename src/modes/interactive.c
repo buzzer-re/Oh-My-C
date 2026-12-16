@@ -440,6 +440,7 @@ static void ui_apply_event(void *ud) {
         ui_working_stop(u);
         iq_turn_ended(u); /* the turn's "Stop current turn?" dialog closes with it */
         toolcard_run_end();
+        toolcard_wait_resolve(u); /* nothing else lands this run: the open wait card is final history */
         /* a run that only waits on background jobs keeps its activity window (markActivityEnd runs at the settle) */
         u->async_hold = !u->view && app_pending_async_work(u->app) &&
                         !str_eq(json_get_str(last_assistant(u->app->agent->messages), "stopReason"), "aborted");
@@ -2871,6 +2872,7 @@ typedef struct {
 
 /* the move notice for the model (announceSessionMove), painted like other displayed custom messages */
 static void announce_move(ui_t *u, const char *from_cwd) {
+    toolcard_wait_close(u);
     msgview_t *v = mv_new(MV_CUSTOM);
     v->msg = app_announce_move(u->app, from_cwd, u->app->cwd);
     add_view(u, v);
@@ -4797,6 +4799,11 @@ static void signals_init_cb(void *ud) { ui_signals_init(ud); }
 
 static bool editor_faint(void *ud) { return ui_ask_holds_keys(ud); }
 static bool editor_up_from_top(void *ud) { return ui_ask_focus(ud); } /* ↑ on the first line: to the ask above */
+/* omp dock.held: the dock keeps its rows only while a working row shows; idle, it rises under the transcript */
+static bool dock_held(void *ud) {
+    ui_t *u = ud;
+    return !u->loader->base.hidden || ui_working_busy(u);
+}
 
 /* launch startup inputs (run_interactive_mode_ex) */
 static const interactive_start_t *g_start;
@@ -4994,10 +5001,12 @@ int run_interactive_mode(app_t *a, const char *initial) {
     tui_container_add(root, ui_bg_compaction_hud_new(&u)); /* omp progressHudContainer: above the working row */
     /* the ask waiting for answers, over the working row and the composer, a blank row under it */
     tui_container_add(root, ui_ask_slot_new(&u));
+    size_t band_at = tui_container_count(root); /* the attachment band goes here once the editor exists */
     u.working = ui_working_new(&u);
     tui_container_add(root, u.working);
     u.loader = tui_loader_new(u.tui, "Working…");
     u.loader->base.hidden = true;
+    tui_set_dock_hold(u.tui, dock_held, &u);
     tui_container_add(root, ui_status_row_new(&u, &u.loader->base));
     tui_container_add(root, ui_job_lines_new(&u)); /* omp dock slot "jobs": one line per background job */
     u.editor = tui_editor_new();
@@ -5005,7 +5014,8 @@ int run_interactive_mode(app_t *a, const char *initial) {
     u.editor->faint_fn = editor_faint; /* the composer under an ask holding the keys draws faint */
     u.editor->up_from_top = editor_up_from_top;
     u.editor->ask_hook_ud = &u;
-    tui_container_add(root, ui_attach_band_new(&u)); /* attachment chips, between the status row and the gap */
+    /* attachment chips above the status row, so the working row stays put as cards come and go (omp d9940e8351) */
+    tui_container_insert(root, band_at, ui_attach_band_new(&u));
     tui_container_add(root, ui_editor_gap_new(&u));
     tui_editor_set_on_submit(u.editor, on_submit, &u);
     ui_chrome_setup(&u);

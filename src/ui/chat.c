@@ -126,6 +126,7 @@ static bool plain_blank(const char *s) {
     return true;
 }
 
+static const tui_component_vt MV_VT;
 static int mv_unsettled_from(tui_component_t *c, const strvec_t *rows, size_t a, size_t b);
 static bool mv_compact(tui_component_t *c);
 static bool mv_is_prompt(tui_component_t *c);
@@ -182,6 +183,7 @@ static void transcript_render(tui_component_t *cp, int width, strvec_t *out) {
              * never retire into history) */
             int unsettled = mv_unsettled_from(ch, &rows, a, b);
             if (unsettled >= 0) tui_hold_history(cp->tui, out->n + (size_t)unsettled);
+            if (ch->vt == &MV_VT) ((msgview_t *)ch)->frame_row = (int)out->n;
             for (size_t k = a; k < b; k++) {
                 strvec_push_own(out, rows.v[k]);
                 rows.v[k] = NULL;
@@ -512,7 +514,16 @@ static void render_skill(msgview_t *v, int width, strvec_t *o) {
         char *body = str_trim(display + ll);
         if (*body) {
             strvec_push(&rows, "");
+            size_t from = rows.n;
             skill_markdown(body, cw, sgr, &rows);
+            /* magic keywords glow in the draft, as in a sent bubble (omp 46c53993c0) */
+            for (size_t i = from; i < rows.n; i++) {
+                char *g = ui_keywords_paint(rows.v[i], sgr, 0, sgr);
+                if (g) {
+                    free(rows.v[i]);
+                    rows.v[i] = g;
+                }
+            }
         }
         free(body);
     }
@@ -1166,7 +1177,9 @@ static void request_line_rows(msgview_t *v, int width, strvec_t *o) {
     if (reqtrace_line(v->trace, reply_shows_content(v->msg), now_ms(), &head, expanded ? &details : NULL)) {
         v->req_shown = true;
         if (o->n) strvec_push(o, "");
-        char *frame = fg(TUI_TC_ACCENT, ORBIT_FRAMES[tui_shared_spinner_frame((int)ARRAY_LEN(ORBIT_FRAMES))]);
+        /* the spinner takes the phase's warning tone (omp b7b95a5d88) */
+        bool warn = head.n && head.v[0].s == RT_WARNING;
+        char *frame = fg(warn ? TUI_TC_WARNING : TUI_TC_ACCENT, ORBIT_FRAMES[tui_shared_spinner_frame((int)ARRAY_LEN(ORBIT_FRAMES))]);
         char *text = paint_rt_row(&head);
         char *line = xasprintf("%s %s", frame, text);
         text_rows(o, line, width);
@@ -1754,6 +1767,7 @@ msgview_t *mv_new(mv_kind_t k) {
     v->dirty = true;
     v->activity = k == MV_TOOL || k == MV_TTSR || k == MV_TODO;
     v->fence_stable = -1;
+    v->frame_row = -1;
     return v;
 }
 
@@ -2639,10 +2653,65 @@ void ui_bg_compaction_stop(ui_t *u) {
 
 /* omp buildAsyncResultBlock: one `✔ Background job completed|failed|cancelled [type] id (duration)` row per delivered
  * job, toned by the job's status (omp e89b6625fd; a job an older session wrote without a status reads as completed) */
+/* asyncNotifyRows: output running background jobs or services were asked to report, a head per source over its first
+ * lines (detail rows at StatusRow indent 3: two cells past the notice's padding) */
+void ui_async_notify(ui_t *u, const json_t *m) {
+    sb_t b = SB_INIT;
+    const json_t *r;
+    json_arr_foreach(json_get_arr(json_get_obj(m, "details"), "reports"), i, r) {
+        const json_t *lines = json_get_arr(r, "lines");
+        size_t nl = json_len(lines), total = nl + (size_t)json_get_int(r, "omitted", 0);
+        char *head = xasprintf("%s %s", tui_sym("status.info"),
+                               str_eq(json_get_str(r, "type"), "service") ? "Supervised process output" : "Background job output");
+        char *cnt = tc_format_count("line", (int64_t)total), *tally = xasprintf("(%s)", cnt);
+        char *h = fg(TUI_TC_ACCENT, head), *id = fg(TUI_TC_ACCENT, json_get_str(r, "id") ? json_get_str(r, "id") : "");
+        char *t = fg(TUI_TC_DIM, tally);
+        if (b.len) sb_putc(&b, '\n');
+        sb_appendf(&b, "%s %s %s", h, id, t);
+        size_t shown = MIN(nl, (size_t)10); /* PREVIEW_LIMITS.OUTPUT_EXPANDED */
+        for (size_t k = 0; k < shown; k++) {
+            char *line = tc_replace_tabs(json_sv(json_at(lines, k)) ? json_sv(json_at(lines, k)) : "");
+            char *cut = tui_truncate_to_width(line, 110, NULL); /* TRUNCATE_LENGTHS.LINE */
+            char *d = fg(TUI_TC_DIM, cut);
+            sb_appendf(&b, "\n  %s", d);
+            free(d), free(cut), free(line);
+        }
+        if (total > shown) {
+            char *more = xasprintf("\xe2\x80\xa6 %zu more", total - shown), *d = fg(TUI_TC_DIM, more);
+            sb_appendf(&b, "\n  %s", d);
+            free(d), free(more);
+        }
+        if (json_get_bool(r, "stopped", false)) {
+            char *w = fg(TUI_TC_WARNING, "Matched too often: notify is off for it");
+            sb_appendf(&b, "\n  %s", w);
+            free(w);
+        }
+        free(t), free(id), free(h), free(tally), free(cnt), free(head);
+    }
+    if (!b.len) {
+        sb_free(&b);
+        return;
+    }
+    msgview_t *v = mv_new(MV_NOTICE);
+    v->level = "styled";
+    v->text = sb_detach(&b);
+    v->activity = true; /* ActivityRows wrap their rows in a ToolActivity */
+    add_view(u, v);
+}
+
 void ui_async_result(ui_t *u, const json_t *m) {
+    if (str_eq(json_get_str(m, "customType"), "async-notify")) {
+        /* the job output that woke the open wait card joins it; else its own block, which closes the card */
+        if (!toolcard_wait_join(u, m)) {
+            toolcard_wait_close(u);
+            ui_async_notify(u, m);
+        }
+        return;
+    }
     if (!str_eq(json_get_str(m, "customType"), "async-result")) return;
     const json_t *jobs = json_get_arr(json_get_obj(m, "details"), "jobs");
     if (!json_len(jobs)) return;
+    toolcard_wait_close(u);
     sb_t b = SB_INIT;
     json_t *j;
     json_arr_foreach(jobs, i, j) {
@@ -2818,6 +2887,7 @@ void ui_step_caption_turn_end(ui_t *u, const json_t *msg, const json_t *tool_res
 static void flush_pending_usage(ui_t *u) {
     if (!g_pending_usage) return;
     msgview_t *v = usage_row_view(g_pending_usage, json_get_num(g_pending_usage, "_turnStartedAt", 0));
+    toolcard_wait_resolve(u); /* a usage row closes the displacement window: the poll above it stays, sealed */
     tui_container_add(u->chat, &v->base);
     json_free(g_pending_usage);
     g_pending_usage = NULL;
@@ -2849,6 +2919,7 @@ static void replay_message(ui_t *u, const json_t *m, hmap_t *pending) {
                 ui_async_result(u, m);
                 return;
             }
+            toolcard_wait_resolve(u); /* a user prompt closes the displacement window */
             v->synthetic = str_eq(json_get_str(m, "attribution"), "agent");
             tui_container_add(u->chat, &v->base);
         } else free(text);
@@ -2925,7 +2996,12 @@ static void replay_message(ui_t *u, const json_t *m, hmap_t *pending) {
         v->is_error = json_get_bool(m, "cancelled", false) || json_get_int(m, "exitCode", 0) != 0;
         tui_container_add(u->chat, &v->base);
     } else if (str_eq(role, "custom") || str_eq(role, "hookMessage")) {
+        if (str_eq(json_get_str(m, "customType"), "async-notify")) {
+            ui_async_result(u, m);
+            return;
+        }
         if (!json_get_bool(m, "display", false)) return;
+        toolcard_wait_close(u);
         msgview_t *v = mv_new(MV_CUSTOM);
         v->msg = json_clone(m);
         tui_container_add(u->chat, &v->base);
@@ -2942,8 +3018,13 @@ static void replay_entry(ui_t *u, const json_t *e, hmap_t *pending) {
             ui_async_result(u, e);
             return;
         }
+        if (str_eq(json_get_str(e, "customType"), "async-notify")) {
+            ui_async_result(u, e);
+            return;
+        }
         bool skill = str_eq(json_get_str(e, "customType"), "skill-prompt");
         if (skill) toolcard_break_group(u);
+        toolcard_wait_close(u);
         msgview_t *v = mv_new(skill ? MV_SKILL : MV_CUSTOM);
         v->msg = json_clone(e);
         json_set_str(v->msg, "role", "custom");
@@ -2993,7 +3074,7 @@ void ui_chat_replay_into(ui_t *u, tui_container_t *dest, const json_t *entries, 
     tui_container_t *live = u->chat;
     hmap_t tools = u->tools;
     msgview_t *cur = u->cur_assistant, *pinned = u->pinned_error;
-    msgview_t *group = toolcard_group_swap(NULL);
+    msgview_t *group = toolcard_group_swap(NULL), *open_wait = toolcard_wait_swap(NULL);
     u->chat = dest;
     hmap_init(&u->tools);
     u->cur_assistant = NULL;
@@ -3011,6 +3092,7 @@ void ui_chat_replay_into(ui_t *u, tui_container_t *dest, const json_t *entries, 
         ends[i] = dest->children.n;
     }
     flush_pending_usage(u);
+    toolcard_wait_resolve(u);
     rt_reset();
     g_rt = live_rt;
     json_free(g_last_usage);
@@ -3023,6 +3105,7 @@ void ui_chat_replay_into(ui_t *u, tui_container_t *dest, const json_t *entries, 
     u->pinned_error = pinned;
     u->chat = live;
     toolcard_group_swap(group);
+    toolcard_wait_swap(open_wait);
 }
 
 const char *ui_session_title(ui_t *u) {
@@ -3134,6 +3217,7 @@ void ui_chat_rebuild(ui_t *u) {
         json_free(msgs);
     }
     flush_pending_usage(u);
+    toolcard_wait_resolve(u); /* a trailing waiting poll is final history on rebuild */
     /* a compaction (or model / plan-mode switch) after the last assistant turn rewrote the prompt prefix: the next
      * live turn's miss is expected (omp 5649620e0e nextCacheMissExplained) */
     if (g_rt.pending_reset) {

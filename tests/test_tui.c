@@ -448,6 +448,88 @@ static bool has_line(const strvec_t *v, const char *s) {
     return false;
 }
 
+/* rich blocks, file/commit chips, inline tags and diff fences (omp d5eb2d004b, 75629de0be, 53f784a570, e9a0959e33,
+ * d0a5f6dbd6; packages/tui/test/markdown/directives.test.ts); layouts checked side by side with omp 19.7.0 */
+static bool rows_are(const strvec_t *v, const char *const *want) {
+    size_t n = 0;
+    while (want[n]) n++;
+    bool ok = v->n == n;
+    for (size_t i = 0; ok && i < n; i++) {
+        size_t l = strlen(v->v[i]);
+        while (l && v->v[i][l - 1] == ' ') l--;
+        ok = strlen(want[i]) == l && !strncmp(v->v[i], want[i], l);
+    }
+    if (!ok)
+        for (size_t i = 0; i < v->n; i++) fprintf(stderr, "  |%s|\n", v->v[i]);
+    return ok;
+}
+
+#define CHECK_ROWS(md, width, ...)                                                    \
+    do {                                                                              \
+        strvec_t r_ = md_plain(md, width);                                            \
+        CHECK(rows_are(&r_, (const char *const[]){__VA_ARGS__, NULL}));                \
+        strvec_free(&r_);                                                             \
+    } while (0)
+
+static void test_rich_blocks(void) {
+    tui_theme_set(tui_theme_builtin("dark", TUI_COLOR_TRUECOLOR));
+    /* callouts: the kind's icon and label (or the title), a bar on every row; aliases; a closer inside fenced code */
+    CHECK_ROWS(":::info\nbody\n:::", 40, "\xe2\x94\x83 \xe2\x93\x98 Note", "\xe2\x94\x83 body");
+    CHECK_ROWS(":::warning [Watch out]\n```\n:::\n```\n:::\nafter", 40, "\xe2\x94\x83 \xe2\x9a\xa0 Watch out",
+               "\xe2\x94\x83 ```", "\xe2\x94\x83   :::", "\xe2\x94\x83 ```", "", "after");
+    /* an opener interrupts a paragraph; an unknown name stays prose */
+    CHECK_ROWS("para\n:::tip\nx\n:::\n:::nope\ny", 40, "para", "", "\xe2\x94\x83 \xf0\x9f\x92\xa1 Tip", "\xe2\x94\x83 x",
+               "", ":::nope", "y");
+    /* a GitHub alert and an HTML fold */
+    CHECK_ROWS("> [!CAUTION] Stop\n> now", 40, "\xe2\x94\x83 \xf0\x9f\x9b\x91 Stop", "\xe2\x94\x83 now");
+    CHECK_ROWS("<details><summary>More</summary>\ninside\n</details>", 40, "\xe2\x96\xbe More", "  inside");
+    /* tabs flatten under chips; untitled tabs are numbered; consecutive members form an implicit group */
+    CHECK_ROWS(":::tab A\none\n:::\n\n:::tab\ntwo\n:::", 40, " A", "one", "", " Tab 2", "two");
+    /* columns sit side by side when each gets 30 cells, else stack */
+    CHECK_ROWS(":::columns\n:::column\nleft\n:::\n:::column\nright\n:::\n:::", 70,
+               "left                                right");
+    CHECK_ROWS(":::columns\n:::column\nleft\n:::\n:::column\nright\n:::\n:::", 40, "left", "", "right");
+    /* cards: rounded boxes at the group's natural width, the title in the top border */
+    CHECK_ROWS(":::cards\n:::card T\nbody\n:::\n:::", 40, "\xe2\x95\xad\xe2\x94\x80 T \xe2\x94\x80\xe2\x94\x80"
+               "\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80"
+               "\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x95\xae",
+               "\xe2\x94\x82 body             \xe2\x94\x82",
+               "\xe2\x95\xb0\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80"
+               "\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80"
+               "\xe2\x94\x80\xe2\x95\xaf");
+    /* steps: status glyphs from markers and task boxes, numbered through the block, a connector under wrapped rows */
+    CHECK_ROWS(":::steps\n- [x] one two three\n- \xe2\x9c\x97 bad\n- todo\n:::", 14, "\xe2\x9c\x93 1. one two",
+               "\xe2\x94\x82    three", "\xe2\x9c\x97 2. bad", "\xe2\x97\x8b 3. todo");
+    /* stats: before → after with the rounded change, the label after ` · ` */
+    CHECK_ROWS(":::stats\n- 10ms -> 15ms \xc2\xb7 p50\n- 7 \xc2\xb7 runs\n:::", 60,
+               "10ms \xe2\x86\x92 15ms (+50%) p50 \xe2\x94\x82 7 runs");
+    /* trees: branches, a directory's children under a rail */
+    CHECK_ROWS(":::tree\n- src/\n  - a.c\n- b.c\n:::", 40, "\xe2\x94\x9c\xe2\x94\x80\xe2\x94\x80 src/",
+               "\xe2\x94\x82   \xe2\x94\x94\xe2\x94\x80\xe2\x94\x80 a.c", "\xe2\x94\x94\xe2\x94\x80\xe2\x94\x80 b.c");
+    /* file:line chips (code spans, bare locations, line lists); a link label, extensionless names and URLs stay text */
+    CHECK_ROWS("`disk.rs:108,234` src/a.c:3 [`x.ts:1`](http://h) Makefile:2 localhost:80", 80,
+               "\xf0\x9f\xa6\x80\xc2\xa0" "disk.rs:108,234 \xe2\x92\xb8\xc2\xa0src/a.c:3 x.ts:1 (http://h) Makefile:2 localhost:80");
+    CHECK_ROWS("see `notes.zzz:7`", 40, "see \xf0\x9f\x93\x84\xc2\xa0notes.zzz:7");
+    /* commit chips: lowercase hex with a digit and a letter, 7-40 long */
+    CHECK_ROWS("`3f8bb10` `deadbeef` `1234567` `3F8BB10`", 60, "\xe2\x97\x8b\xc2\xa0" "3f8bb10 deadbeef 1234567 3F8BB10");
+    /* [INFERENCE] pills, except as a link label or with a reference definition of its name */
+    CHECK_ROWS("a [INFERENCE] b [inference](http://x)", 60, "a  inference  b inference (http://x)");
+    CHECK_ROWS("[inference]: http://x\n\na [INFERENCE] b", 60, "a [INFERENCE] b");
+    /* diff fences: the changed file names the fence, lines keep their text */
+    CHECK_ROWS("```diff\n--- a/x.c\n+++ b/x.c\n@@ -1 +1 @@\n-a\n+b\n```", 40, "```diff x.c", "  --- a/x.c",
+               "  +++ b/x.c", "  @@ -1 +1 @@", "  -a", "  +b", "```");
+    /* H3 and deeper draw no # marks */
+    CHECK_ROWS("### Three\n\n###### Six", 40, "Three", "", "Six");
+    /* a no-break space glues a chip's glyph to its label when wrapping (omp 3c97fcef22) */
+    strvec_t w = {0};
+    tui_wrap_text_with_ansi("see \xf0\x9f\x93\x84\xc2\xa0src/a.ts:1", 14, &w);
+    CHECK(w.n == 2 && !strcmp(w.v[1], "\xf0\x9f\x93\x84\xc2\xa0src/a.ts:1"));
+    strvec_free(&w);
+    tui_wrap_text_with_ansi("see \xf0\x9f\x93\x84\xc2\xa0" "abcdefghij", 8, &w);
+    CHECK(w.n == 3 && !strcmp(w.v[1], "\xf0\x9f\x93\x84\xc2\xa0" "abcde") && !strcmp(w.v[2], "fghij"));
+    strvec_free(&w);
+}
+
 /* omp's lexer underlines one line: `a\nb\n---` is paragraph `a` then heading `b` (a skill file's frontmatter) */
 static void test_setext_one_line(void) {
     strvec_t p = md_plain("name: sk1\ndescription: A skill\n---\nbody", 60);
@@ -503,7 +585,7 @@ static void test_markdown(void) {
                        "\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x90"));
     CHECK(has_line(&p, "\xe2\x94\x82 Name \xe2\x94\x82 Value \xe2\x94\x82"));
     CHECK(has_line(&p, "\xe2\x94\x82 a    \xe2\x94\x82     1 \xe2\x94\x82"));
-    CHECK(has_line(&p, "### Sub"));
+    CHECK(has_line(&p, "Sub")); /* H3 and deeper draw no `#` marks (omp d5eb2d004b) */
     /* title followed by blank line */
     CHECK(p.n >= 2 && !strcmp(p.v[0], "Title") && !strcmp(p.v[1], ""));
     strvec_free(&p);
@@ -715,7 +797,8 @@ static void test_markdown_html(void) {
         {"x **<ol><li>a</li></ol>** <li>b</li> *<ul><li>c<ul><li>d</li></ul></li></ul>* e ~~f<br>~~ g\n\nA <input\nvalue=\"q\"> B <a title=\"x> C <p class=\"a>b\">D</p> <BR>E<P>F</P> G<Br/>H\n\nI &#0; J &#99999999; L &#65 M &AMP; N &#x4a;&#X4B;\n\n<!-- multi\nline -->\nafter comment\n\n<!-->\nz",
          (const char *[]){"x 1. a", "\xe2\x80\xa2" " b " "\xe2\x80\xa2" " c", "  " "\xe2\x80\xa2" " d e f", " g", "", "A <input", "value=\"q\"> B <a title=\"x> C <p class=\"a>b\">D", "E", "F", " G", "H", "", "I &#0; J &#99999999; L &#65 M & N JK", "", "after comment", "", "<!-->", "", "z", NULL}},
         {"<details>\n<summary>More</summary>\n\nhidden <b>x</b>\n</details>\n\n<p>open para\n\nstill html</p>\nnext",
-         (const char *[]){"<details>", "<summary>More</summary>", "", "hidden <b>x</b>", "</details>", "", "open para", "", "still html", "", "next", NULL}},
+         /* omp d5eb2d004b: a <details> block is a fold (always open), its summary in bold */
+         (const char *[]){"\xe2\x96\xbe More", "  hidden <b>x</b>", "", "open para", "", "still html", "", "next", NULL}},
         {"<pre>\n  keep  <code>c</code>\n</pre>\n\n<table><tr><td>1</td></tr></table>\n\nok <user@example.com> <http://a.b/c> <x-y z=\"1\">w</x-y>",
          (const char *[]){"<pre>", "  keep  <code>c</code>", "</pre>", "", "<table><tr><td>1</td></tr></table>", "", "ok user@example.com http://a.b/c <x-y z=\"1\">w</x-y>", NULL}},
     };
@@ -1575,6 +1658,67 @@ static void test_renderer_release_dock(void) {
         CHECK(mux ? str_eq(last, "dock") : str_eq(r6, "dock") && str_eq(last, ""));
         free(r6), free(last);
     }
+    tui_free(t);
+    free(drain_fd(pfd[0]));
+    close(pfd[0]);
+    strvec_free(&v.scrollback);
+}
+
+static bool g_dock_held = true;
+static bool dock_held_fn(void *ud) { return g_dock_held; }
+
+/* a dock the app stops holding (tui_set_dock_hold) rises under the transcript, the rows it left blank below it; growing
+ * back takes those rows first, the transcript does not scroll (omp d9940e8351) */
+static void test_renderer_hold_dock(void) {
+    int pfd[2];
+    CHECK(pipe(pfd) == 0);
+    fcntl(pfd[0], F_SETFL, O_NONBLOCK);
+    tui_term_t *tm = tui_term_new(-1, pfd[1]);
+    tui_term_set_size(tm, VT_COLS, VT_ROWS);
+    tui_t *t = tui_new(tm);
+    tui_set_dock_hold(t, dock_held_fn, NULL);
+    vt_t v;
+    vt_init(&v);
+    for (int i = 0; i < 12; i++) {
+        char buf[32];
+        snprintf(buf, sizeof buf, "a%d", i);
+        tui_container_add(tui_root(t), &tui_text_new(buf, 0, 0)->base);
+    }
+    tui_component_t *mark = xcalloc(1, sizeof *mark);
+    tui_component_init(mark, &DOCKMARK_VT);
+    tui_container_add(tui_root(t), mark);
+    tui_text_t *panel = tui_text_new("p0\np1\np2", 0, 0);
+    tui_container_add(tui_root(t), &panel->base);
+    tui_container_add(tui_root(t), &tui_text_new("dock", 0, 0)->base);
+    g_dock_held = true;
+    vt_render(&v, t, pfd[0]);
+    char *r = vt_row(v.screen[VT_ROWS - 4]);
+    CHECK(str_eq(r, "p0"));
+    free(r);
+    panel->base.hidden = true; /* held (a turn runs): the panel's rows stay blank over the dock */
+    vt_render(&v, t, pfd[0]);
+    char *a = vt_row(v.screen[VT_ROWS - 5]), *gap = vt_row(v.screen[VT_ROWS - 4]), *last = vt_row(v.screen[VT_ROWS - 1]);
+    CHECK(str_eq(a, "a11") && str_eq(gap, "") && str_eq(last, "dock"));
+    free(a), free(gap), free(last);
+    g_dock_held = false; /* released: the dock rises under the transcript */
+    tui_request_render(t);
+    vt_render(&v, t, pfd[0]);
+    size_t sb = v.scrollback.n;
+    a = vt_row(v.screen[VT_ROWS - 5]), gap = vt_row(v.screen[VT_ROWS - 4]), last = vt_row(v.screen[VT_ROWS - 1]);
+    CHECK(str_eq(a, "a11") && str_eq(gap, "dock") && str_eq(last, ""));
+    free(a), free(gap), free(last);
+    tui_text_set(panel, "p0\np1"); /* growing back takes those rows first */
+    panel->base.hidden = false;
+    vt_render(&v, t, pfd[0]);
+    a = vt_row(v.screen[VT_ROWS - 5]), gap = vt_row(v.screen[VT_ROWS - 2]), last = vt_row(v.screen[VT_ROWS - 1]);
+    CHECK(str_eq(a, "a11") && str_eq(gap, "dock") && str_eq(last, "") && v.scrollback.n == sb);
+    free(a), free(gap), free(last);
+    g_dock_held = true; /* held again: the dock keeps the rows it spans now */
+    panel->base.hidden = true;
+    vt_render(&v, t, pfd[0]);
+    gap = vt_row(v.screen[VT_ROWS - 2]);
+    CHECK(str_eq(gap, "dock"));
+    free(gap);
     tui_free(t);
     free(drain_fd(pfd[0]));
     close(pfd[0]);
@@ -2854,6 +2998,22 @@ static void test_latex(void) {
         const char *sup = "${}^{14}$C";
         CHECK(tui_math_span_at(sup, strlen(sup), 0, 0, strlen(sup), &mb, &ml, &me) && ml == 7 && !strncmp(sup + mb, "{}^{14}", 7));
     }
+    { /* mathSpanAt: words side by side are prose about the delimiter, not TeX */
+        static const char *const cases[][2] = {
+            {"only with $$ ig, and unlike streaming, only on $$ closure", NULL},
+            {"so $it is$ ok", NULL},
+            {"$$ \\text{so on} $$", " \\text{so on} "},
+            {"$x and y$", "x and y"},
+            {"$$ab + cd$$", "ab + cd"},
+        };
+        for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {
+            const char *s = cases[i][0];
+            size_t n = strlen(s), at = (size_t)(strchr(s, '$') - s), b, bl, e;
+            bool ok = tui_math_span_at(s, n, at, 0, n, &b, &bl, &e);
+            CHECK(ok == (cases[i][1] != NULL));
+            if (ok && cases[i][1]) CHECK(bl == strlen(cases[i][1]) && !memcmp(s + b, cases[i][1], bl));
+        }
+    }
     /* latexToBlock */
     CHECK(block_eq("\\frac{1}{2}", false, false, W(" 1 ", "\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80", " 2 ")));
     CHECK(block_eq("x = \\frac{a+b}{c}", false, false, W("     a+b ", "x = \xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80", "      c  ")));
@@ -2970,6 +3130,7 @@ int main(void) {
     test_markdown();
     test_setext_one_line();
     test_markdown_html();
+    test_rich_blocks();
     test_golden();
     test_editor();
     test_select();
@@ -2978,6 +3139,7 @@ int main(void) {
     test_renderer_viewport();
     test_renderer_keep_dock();
     test_renderer_release_dock();
+    test_renderer_hold_dock();
     test_renderer_fullscreen();
     test_resize_scrollback();
     test_loop();

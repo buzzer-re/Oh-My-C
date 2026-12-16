@@ -117,8 +117,8 @@ typedef struct fd {
     bool peek;
     struct {
         bool valid;
-        int focus, offset, rows, head;
-    } view;                  /* the last body render: the focus it showed, its offset, height and head row */
+        int focus, offset, rows, head, tail;
+    } view;                  /* the last body render: the focus it showed, its offset, height, the open question's rows */
     char *height_key;
     int height_rows;
     hf_field_t *open;        /* dropdown showing its options */
@@ -855,6 +855,19 @@ static void advance(fd_t *v) {
     else move_field(v, 1);
 }
 
+/* #page: PgUp/PgDn scroll the open question's rows the body cuts off a page (the body less a row) at a time, the body
+ * keeping that offset until a key brings focus back; false once nothing more of it is hidden that way (omp 615e5f4828,
+ * aa7dbea3ad) */
+static bool page_question(fd_t *v, int delta) {
+    if (!v->view.valid || v->view.focus != v->focus) return false;
+    int lo = v->view.head, hi = MAX(lo, v->view.tail - v->view.rows);
+    int shown = MAX(lo, MIN(v->scroll, hi)), next = MAX(lo, MIN(shown + delta * MAX(1, v->view.rows - 1), hi));
+    if (next == shown) return false;
+    v->peek = true;
+    v->scroll = next;
+    return true;
+}
+
 /* #jumpQuestion: open the previous or next question group at its first field's answer; past the last, Submit */
 static void jump_question(fd_t *v, int delta) {
     int target = group_of_stop(v, v->focus) + delta;
@@ -1080,6 +1093,13 @@ static bool fd_key(tui_component_t *c, const tui_key_t *k) {
         request(v);
         return true;
     }
+    if (tui_kb(k, "tui.select.pageDown") || tui_kb(k, "tui.select.pageUp")) {
+        /* page through the open question, then open the neighbouring one (none there: the scroll stays) */
+        int d = tui_kb(k, "tui.select.pageDown") ? 1 : -1;
+        if (!page_question(v, d)) jump_question(v, d);
+        request(v);
+        return true;
+    }
     bool confirm = is_confirm(k), up = tui_kb(k, "tui.select.up"), down = tui_kb(k, "tui.select.down");
     if (v->peek && !up) {
         /* focus sits below the rows shown: the keys that would act on it bring it back instead of acting unseen */
@@ -1088,11 +1108,6 @@ static bool fd_key(tui_component_t *c, const tui_key_t *k) {
             request(v);
             return true;
         }
-    }
-    if (tui_kb(k, "tui.select.pageDown") || tui_kb(k, "tui.select.pageUp")) {
-        jump_question(v, tui_kb(k, "tui.select.pageDown") ? 1 : -1);
-        request(v);
-        return true;
     }
     stop_t *s = &v->stops.v[v->focus];
     if (tui_key_matches(k, "tab") && s->kind == STOP_SUBMIT) {
@@ -1864,6 +1879,7 @@ typedef struct {
     strvec_t lines;
     int focus_start, focus_end; /* rows [start, end) of the focused stop */
     int head;                   /* first row of the open question: 0 for the first, Submit's row on Submit */
+    int tail;                   /* the row after the open question */
     bool has_dropdown;
     int dd_top, dd_row;         /* the open dropdown's field's first row and its value row */
     int note_row;               /* last row of the option whose note is open (-1: none) */
@@ -1996,6 +2012,7 @@ static void build_layout(fd_t *v, int width, int focus, int highlight, layout_t 
         int before = (int)L->lines.n;
         emit_parts(v, L, &grp->parts, focus, highlight, width);
         L->head = g == 0 || before == 0 ? 0 : before + 1; /* the first group's head is the intro's too */
+        L->tail = (int)L->lines.n;
     }
     char *sub;
     if (highlight == (int)v->stops.n - 1) {
@@ -2018,6 +2035,7 @@ static void build_layout(fd_t *v, int width, int focus, int highlight, layout_t 
         L->focus_start = submit_row;
         L->focus_end = submit_row + 1;
         L->head = submit_row;
+        L->tail = submit_row + 1;
     }
     free(sub);
     free(pending);
@@ -2265,6 +2283,7 @@ static void render_body(fd_t *v, const layout_t *L, int rows, int width, strvec_
     v->view.offset = offset;
     v->view.rows = rows;
     v->view.head = L->head;
+    v->view.tail = L->tail;
     strvec_t shown = {0};
     for (int i = offset; i < offset + rows; i++) strvec_push(&shown, i < nlines ? L->lines.v[i] : "");
     for (size_t pi = 0; pi < L->pictures.n; pi++) {

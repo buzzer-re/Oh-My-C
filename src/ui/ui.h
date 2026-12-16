@@ -55,6 +55,7 @@ typedef struct {
     json_t *args;
     char *output;
     bool done, is_error;
+    int frame_row;      /* the last frame's row of its first drawn row (-1: not drawn) */
     /* cache */
     int cache_w;
     strvec_t cache;
@@ -276,6 +277,12 @@ bool ui_working_busy(ui_t *u); /* a retry countdown or compaction row replaces t
 char *ui_keywords_paint(const char *row, const char *reset_to, double phase, const char *only_fg);
 /* the composer's row decoration: the gradient, animated while the prompt is focused and motion allows */
 void ui_keywords_attach(ui_t *u);
+/* the draft's mode from its leading sigil (composer draftMode): `!` bash, `$ ` python, `?` btw; `!!` / `$$` keep the run
+ * from the model (*excluded); *sigil_at / *sigil_len locate the sigil (any may be NULL) */
+enum { UI_DRAFT_NONE, UI_DRAFT_BASH, UI_DRAFT_PYTHON, UI_DRAFT_BTW };
+int ui_draft_mode(const char *text, bool *excluded, size_t *sigil_at, size_t *sigil_len);
+/* the draft's sigil in its mode's color on the composer's first row (omp d31d06cda7); NULL when nothing changes */
+char *ui_draft_sigil_deco(tui_editor_t *ed, size_t line, size_t seg_start, const char *row);
 void ui_chat_rebuild(ui_t *u); /* replay the transcript from the session tree (resume, branch, reload) */
 /* detectCacheInvalidation(prev usage, current usage): reprocessed prompt tokens, 0 = no invalidation */
 int64_t ui_detect_cache_invalidation(const json_t *prev, const json_t *cur);
@@ -312,6 +319,14 @@ void toolcard_result(ui_t *u, msgview_t *v, const char *id, json_t *result, bool
 void toolcard_break_group(ui_t *u);
 /* the read group later reads still join (omp: a ReadToolGroup is unfinalized until the run breaks) */
 bool toolcard_group_open(const msgview_t *v);
+/* wait runs (omp displaceable.ts): seal the open wait card (a prompt, the run's end); close it when something visible
+ * landed below it; join the async-notify message that woke it (false: draw the message) */
+void toolcard_wait_resolve(ui_t *u);
+msgview_t *toolcard_wait_swap(msgview_t *v); /* replay into another container: park the live open card */
+void toolcard_wait_close(ui_t *u);
+bool toolcard_wait_join(ui_t *u, const json_t *msg);
+/* an async-notify message the open wait card did not take: its own block (asyncNotifyRows) */
+void ui_async_notify(ui_t *u, const json_t *m);
 /* streamed/final assistant message: a new visible text/thinking block ends the read group */
 void toolcard_note_message(ui_t *u, const json_t *msg, bool final);
 /* transcript rebuild: cards for an assistant message's toolCall blocks, results from toolResult messages */

@@ -131,7 +131,7 @@ static void diag_item(const diag_t *d, bool expanded, strvec_t *item) {
         cut = e - 1;
     }
     char *file = xstrndup(loc, cut);
-    char *icon = tc_fg(TUI_TC_MUTED, tc_lang_icon(tc_lang_from_path(file)));
+    char *icon = tc_fg(TUI_TC_MUTED, tc_lang_icon(tui_lang_from_path(file)));
     char *path = tc_styled_path(file);
     char *pos = tc_fg(TUI_TC_MUTED, loc + cut);
     char *tag0 = xasprintf("[%s]", d->severity);
@@ -266,7 +266,7 @@ static void locations_body(const locfiles_t *files, bool expanded, int width, bo
     for (size_t i = 0; i < shown; i++) {
         const locfile_t *f = &files->v[i];
         size_t nl = expanded ? f->locs.n : MIN(f->locs.n, (size_t)COLLAPSED_LOCATIONS);
-        const char *lang = tc_lang_from_path(f->path);
+        const char *lang = tui_lang_from_path(f->path);
         char *p = tc_styled_path(f->path);
         char *cnt0 = xasprintf("(%zu)", f->locs.n);
         char *cnt = tc_fg(TUI_TC_DIM, cnt0);

@@ -12,6 +12,7 @@
 #include "core/core.h"
 #include "core/json.h"
 #include "text/htmlform.h"
+#include "tui/lang.h"
 #include "tui/theme.h"
 
 typedef struct {
@@ -36,6 +37,9 @@ typedef struct {
     bool args_complete;   /* arguments are final (omp argsComplete); false while a write/edit body streams */
     bool frozen;          /* renderContext.frozen: a live Task row is a dimmed snapshot, not in flight */
     bool unregistered;    /* the session has no such tool (hasBuiltInTool false): the generic card draws it */
+    const json_t *run;    /* wait: the run the card stands for ({waits, earlierMs, reports}), NULL for a lone wait */
+    /* a tool command inside a bash frame: the generic card draws bare (defaultCardRows, `inline`) with this glyph */
+    const char *nested_glyph;
 } tc_call_t;
 
 /* Render one tool call (any tool; falls back to the generic card). Appends lines to `out`. */
@@ -131,7 +135,6 @@ char *tc_clean_text(const char *s);              /* cleanText: escapes and contr
 char *tc_styled_path(const char *path);                       /* formatStyledPath: dim directory + FILE_NAME_COLOR name */
 bool tc_is_url_like(const char *path);                        /* isUrlLikePath: `scheme://` */
 char *tc_rel_path(const char *p, const char *cwd);            /* cwd-relative when inside, else shortened */
-const char *tc_lang_from_path(const char *p);                 /* highlight language id or NULL */
 const char *tc_lang_icon(const char *lang);
 void tc_highlight(const char *code, const char *lang, strvec_t *out); /* plain lines when lang unknown */
 char *tc_pluralize(const char *label, int64_t n);

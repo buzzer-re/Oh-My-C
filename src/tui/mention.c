@@ -809,9 +809,12 @@ static void sb_fg(sb_t *b, const char *color, const char *text) {
     free(s);
 }
 
-/* paintMentionScopes: `<glyph> Label` cells, the active one on the selection background */
-static char *paint_scopes(const mention_view_t *v, int width, const char *indent) {
-    int room = width - tui_visible_width(indent);
+/* paintMentionScopes: the scope strip set into a muted rule so it reads as a header (omp 406466678d): two rule cells,
+ * `<glyph> Label` cells (the active one on the selection background), then the rule to the edge; overflow drops the
+ * labels, then the last cells, keeping at least one closing rule cell */
+static char *paint_scopes(const mention_view_t *v, int width) {
+    const int lead = 2;
+    int room = width - lead - 1;
     char *cells[MCAT_N] = {0};
     size_t n = v->nscopes;
     for (int form = 0; form < 2; form++) {
@@ -841,11 +844,25 @@ static char *paint_scopes(const mention_view_t *v, int width, const char *indent
         free(cells[--n]);
         cells[n] = NULL;
     }
-    sb_t b = SB_INIT;
-    sb_append(&b, indent);
-    for (size_t i = 0; i < n; i++) sb_append(&b, cells[i]), free(cells[i]);
+    const char *h = tui_sym("boxRound.horizontal");
+    if (!h || !*h) h = "\xe2\x94\x80";
+    sb_t b = SB_INIT, rule = SB_INIT;
+    sb_repeat(&rule, h, lead);
+    char *head = fg("borderMuted", sb_cstr(&rule));
+    sb_append(&b, head);
+    free(head);
+    int strip = 0;
+    for (size_t i = 0; i < n; i++) strip += tui_visible_width(cells[i]), sb_append(&b, cells[i]), free(cells[i]);
     for (size_t i = n; i < v->nscopes; i++) free(cells[i]);
-    return sb_detach(&b);
+    sb_clear(&rule);
+    sb_repeat(&rule, h, MAX(1, width - lead - strip));
+    char *tail = fg("borderMuted", sb_cstr(&rule));
+    sb_append(&b, tail);
+    free(tail);
+    sb_free(&rule);
+    char *r = tui_truncate_to_width(sb_cstr(&b), width, "");
+    sb_free(&b);
+    return r;
 }
 
 /* mentionTags: badges its detail does not already say, then chips */
@@ -919,7 +936,7 @@ void mention_paint(const mention_snap_t *s, int selected, const char *effort, bo
     int mw = tui_visible_width(marker);
     char *blank = spaces(mw);
     bool strip = v->nscopes > 0;
-    if (strip) strvec_push_own(out, paint_scopes(v, width, blank + 1));
+    if (strip) strvec_push_own(out, paint_scopes(v, width));
     if (!s->items.n) {
         if (strip && !(v->loading)) {
             char *d = fg("dim", "No matching mentions");
@@ -933,7 +950,9 @@ void mention_paint(const mention_snap_t *s, int selected, const char *effort, bo
     const mention_item_t *sel_it = selected >= 0 && (size_t)selected < s->items.n ? s->items.v[selected] : NULL;
     bool show_level = level && sel_it && sel_it->effort_selector && sel_it->efforts.n;
     int budget = MAX(3, max_lines - (strip ? 1 : 0) - (show_level ? 1 : 0));
-    int content = MAX(16, MIN(width - 1, 108));
+    /* the full width, as the slash popup takes; an overflowing list keeps the last column for its scrollbar
+     * (omp e31058a3fe) */
+    int content = MAX(16, width - ((int)v->order.n > budget ? 1 : 0));
     /* aligned column widths over every item */
     int wglyph = 1, wlabel = 0, wdetail = 0, wtags = 0, wmeta = 0, wright = 0;
     size_t n = s->items.n;
@@ -961,10 +980,12 @@ void mention_paint(const mention_snap_t *s, int selected, const char *effort, bo
     int facts_total = (fmeta ? 2 + fmeta : 0) + (fright ? 2 + fright : 0);
     int tags_col = wtags > 0 ? MIN(18, wtags) : 0;
     int tags_total = tags_col ? 2 + tags_col : 0;
-    int avail = MAX(10, content - prefix_w - facts_total - tags_total);
+    int avail = MAX(10, content - 1 - prefix_w - facts_total - tags_total); /* one cell of end margin */
     int label_col = MIN(30, MAX(10, MIN(wlabel, avail * 55 / 100)));
     int rem = avail - label_col - 2;
-    int detail_col = wdetail > 0 && rem >= 8 ? MIN(48, MIN(wdetail, rem)) : 0;
+    /* the detail column (else the label cell) takes the slack, so tags and facts end at the right edge */
+    int detail_col = wdetail > 0 && rem >= 8 ? rem : 0;
+    int label_span = detail_col > 0 ? label_col : avail;
     VEC(painted_t) painted = {0};
     for (size_t r = 0; r < v->order.n; r++) {
         const mention_row_t *row = &v->order.v[r];
@@ -1005,7 +1026,7 @@ void mention_paint(const mention_snap_t *s, int selected, const char *effort, bo
         sb_t cell = SB_INIT;
         sb_append(&cell, ls);
         if (right_cols) {
-            char *p = spaces(MAX(0, label_col - tui_visible_width(ls)));
+            char *p = spaces(MAX(0, label_span - tui_visible_width(ls)));
             sb_append(&cell, p);
             free(p);
         }

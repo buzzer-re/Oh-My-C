@@ -459,6 +459,42 @@ static char *tool_command_label(const tc_call_t *c, const char *name) {
     return san;
 }
 
+/* opIcon: the theme icon name of an op or a session tool called by name (eval-status.ts OP_ICONS) */
+static const char *op_icon(const char *op) {
+    static const char *const ICONS[][2] = {
+        {"read", "icon.file"},        {"write", "tool.write"},      {"writefile", "tool.write"},  {"env", "cmd.gear"},
+        {"grep", "icon.search"},      {"glob", "icon.search"},      {"find", "icon.search"},      {"ast_grep", "icon.search"},
+        {"run", "tool.bash"},         {"bash", "tool.bash"},        {"todo", "tool.todo"},        {"tool_define", "icon.extensionTool"},
+        {"log", "cmd.prompt"},        {"phase", "icon.pin"},        {"output", "icon.output"},    {"pip", "icon.package"},
+        {"cd", "icon.folder"},        {"pwd", "icon.folder"},       {"ls", "icon.folder"},        {"time", "icon.time"},
+        {"timeit", "icon.time"},      {"reset", "cmd.restart"},     {"workpool", "icon.agents"},  {"mcp_progress", "icon.extensionMcp"},
+        {"commit", "icon.git"},       {"dsm", "cmd.stethoscope"},   {"browser", "cmd.globe"},     {"computer", "cmd.computer"},
+        {"archive", "cmd.history"},   {"ratchet", "cmd.shield"},    {"edit", "tool.edit"},        {"apply_patch", "tool.edit"},
+        {"ast_edit", "tool.edit"},    {"ask", "tool.ask"},          {"task", "tool.task"},        {"web_search", "tool.webSearch"},
+        {"lsp", "tool.lsp"},          {"debug", "tool.debug"},      {"github", "tool.gh"},        {"gitlab", "tool.gl"},
+        {"wait", "tool.job"},         {"goal", "tool.goal"},        {"resolve", "tool.resolve"},  {"recall", "tool.memory"},
+        {"reflect", "tool.memory"},   {"retain", "tool.memory"},    {"eval", "tool.eval"}};
+    for (size_t i = 0; i < ARRAY_LEN(ICONS); i++)
+        if (str_eq(op, ICONS[i][0])) return ICONS[i][1];
+    /* "mcp", which ThemeSymbols.icon resolves through commandIcons to icon.extensionMcp */
+    return !strncmp(op, "mcp__", 5) ? "icon.extensionMcp" : "icon.extensionTool";
+}
+
+/* toolIcon: the preset's glyph of icon `name` (ThemeSymbols.icon: the key, `icon.<name>`, `cmd.<name>`), the extension
+ * tool icon when it has none */
+static const char *tool_icon(const char *name) {
+    char k1[64], k2[64];
+    snprintf(k1, sizeof k1, "icon.%s", name);
+    snprintf(k2, sizeof k2, "cmd.%s", name);
+    const char *g = tui_sym_known(name) ? tc_sym(name) : tui_sym_known(k1) ? tc_sym(k1) : tui_sym_known(k2) ? tc_sym(k2) : "";
+    return *g ? g : tc_sym("icon.extensionTool");
+}
+
+/* commandGlyph: the command's tool icon, muted as eval's call rows draw it, or the error glyph when it failed */
+static char *command_glyph(const char *tool, bool failed) {
+    return failed ? tc_status_icon(TC_ST_ERROR, -1) : tc_fg(TUI_TC_MUTED, tool_icon(op_icon(tool)));
+}
+
 /* renderToolCommandDispatch: an executed command draws through the wrapped tool's renderer (its parsed arguments as
  * the call, its details as the result); `--help` is a one-line card; no arguments get the generic card. Only the last
  * record of a live run is still running. */
@@ -468,14 +504,15 @@ static void tool_command_card(const tc_call_t *c, const json_t *dispatch, const 
     if (!tool) return;
     char *label = tool_command_label(c, tool);
     bool is_error = json_get_int(dispatch, "exitCode", 0) != 0;
+    char *glyph = command_glyph(tool, is_error);
     if (str_eq(json_get_str(dispatch, "mode"), "help")) {
         char *desc = tc_fg(TUI_TC_DIM, "--help");
-        tc_status_line_t sl = {.icon = is_error ? TC_ST_ERROR : TC_ST_SUCCESS, .spinner = -1, .title = label,
-                               .title_slot = -1, .description = desc};
+        tc_status_line_t sl = {.icon_override = glyph, .spinner = -1, .title = label, .title_slot = -1, .description = desc};
         char *line = tc_status_line(&sl);
         strvec_push_own(out, tui_truncate_to_width(line, width, "\xe2\x80\xa6"));
         free(line);
         free(desc);
+        free(glyph);
         free(label);
         return;
     }
@@ -492,10 +529,13 @@ static void tool_command_card(const tc_call_t *c, const json_t *dispatch, const 
                     .details = json_get(dispatch, "inner"), .has_result = true, .partial = running, .is_error = is_error,
                     .expanded = c->expanded, .spinner = running ? c->spinner : -1, .elapsed_ms = -1, .exec_started = true,
                     .cwd = c->cwd, .term_rows = c->term_rows, .now_ms = c->now_ms, .label_of = c->label_of,
-                    .args_complete = true, .unregistered = !args};
+                    .args_complete = true, .nested_glyph = glyph,
+                    /* an unmounted MCP name has no presenter: the generic card draws it */
+                    .unregistered = !args || (!strncmp(tool, "mcp__", 5) && !(c->label_of && c->label_of(tool)))};
     if (!args || !tc_propose_nested(&in, width, out)) tc_render(&in, width, out);
     json_free(empty);
     json_free(content);
+    free(glyph);
     free(label);
 }
 
@@ -604,12 +644,17 @@ void tc_bash(const tc_call_t *c, int width, strvec_t *out) {
     const json_t *dp;
     json_arr_foreach(dispatches, di, dp) tool_command_card(c, dp, sole ? display : NULL, partial && di == ndisp - 1, cw, &cards);
 
-    tc_section_t secs[3];
+    /* the output section: tool commands the run invoked lead what it printed, a blank row between them (omp 18a893ec37) */
+    if (cards.n && olines.n) strvec_push(&cards, "");
+    for (size_t i = 0; i < olines.n; i++) {
+        strvec_push_own(&cards, olines.v[i]);
+        olines.v[i] = NULL;
+    }
+    tc_section_t secs[2];
     size_t nsec = 0;
     secs[nsec++] = (tc_section_t){.lines = cmd};
-    if (ndisp) secs[nsec++] = (tc_section_t){.lines = cards};
     char *label = tc_fg(TUI_TC_TOOL_TITLE, "Output");
-    if (!(sole && olines.n == 0)) secs[nsec++] = (tc_section_t){.label = label, .lines = olines};
+    if (!((sole || has_output) && cards.n == 0)) secs[nsec++] = (tc_section_t){.label = label, .lines = cards};
     /* bash.ts: shell cards keep the neutral segmented look, the phase colours status and border, never a background wash */
     tc_block_t blk = {.header = header,
                       .no_bg = true,

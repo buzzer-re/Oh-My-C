@@ -304,7 +304,7 @@ static phase_t request_phase(const reqtrace_t *t, int64_t now) {
     return p;
 }
 
-/* headRow: who, and the phase */
+/* headRow: the phase (provider and model moved to the first detail row, omp b7b95a5d88), in its tone (phaseTone) */
 static void head_row(const reqtrace_t *t, const phase_t *p, rt_row_t *row) {
     char *text = NULL, *a = NULL, *b = NULL;
     rt_tone_t tone = RT_MUTED;
@@ -352,7 +352,6 @@ static void head_row(const reqtrace_t *t, const phase_t *p, rt_row_t *row) {
     }
     free(a);
     free(b);
-    span(row, RT_DIM, xasprintf("%s \xc2\xb7 %s \xc2\xb7 ", t->provider, t->model));
     span(row, tone, text);
 }
 
@@ -389,10 +388,12 @@ static char *join_dot(strvec_t *parts) {
     return s;
 }
 
-/* detailRows: endpoint, request id, timeline, event rate, counters, retries */
+/* detailRows: provider, model and endpoint, request id, timeline, event rate, counters, retries */
 static void detail_rows(const reqtrace_t *t, int64_t now, rt_rows_t *rows) {
     strvec_t ep = {0};
-    strvec_push(&ep, t->host ? t->host : t->provider);
+    strvec_push(&ep, t->provider);
+    strvec_push(&ep, t->model);
+    if (t->host) strvec_push(&ep, t->host);
     if (t->has_response) strvec_push(&ep, t->websocket ? "WebSocket" : "HTTP");
     join_push(&ep, xasprintf("attempt %zu", t->retries.n + 1));
     one_span_row(rows, RT_MUTED, join_dot(&ep));

@@ -410,7 +410,7 @@ static bool read_full_card(const tc_call_t *c, int width, strvec_t *out) {
         strvec_t hl = {0};
         /* languageFromPath(splitTarget(raw).path): an internal URL keeps its `:sel` inside the path, so
          * `skill://x/run.py:2-3` has no language (the extension reads `py:2-3`) */
-        tc_highlight(sb_cstr(&vis), tc_lang_from_path(path), &hl);
+        tc_highlight(sb_cstr(&vis), tui_lang_from_path(path), &hl);
         const json_t *nums = json_get_arr(dc, "lineNumbers");
         int64_t start = dc ? json_get_int(dc, "startLine", 0) : 0;
         int64_t maxv = 0;
@@ -593,7 +593,7 @@ void tc_write(const tc_call_t *c, int width, strvec_t *out) {
     if (!raw) raw = "";
     const char *content = json_get_str(c->args, "content");
     char *fp = tc_shorten_path(raw);
-    const char *lang = *raw ? tc_lang_from_path(raw) : NULL;
+    const char *lang = *raw ? tui_lang_from_path(raw) : NULL;
     char *icon = tc_fg(TUI_TC_MUTED, tc_lang_icon(lang ? lang : (*raw ? "text" : NULL)));
     char *path = *fp ? tc_fg(TUI_TC_ACCENT, fp) : tc_fg(TUI_TC_TOOL_OUTPUT, "\xe2\x80\xa6");
     int cw = tc_block_content_width(width, -1, -1);
@@ -983,7 +983,7 @@ void tc_render_diff(const char *diff, const char *path, strvec_t *out) {
         vec_push(&okv, ok);
     }
     /* context highlighting by language */
-    const char *lang = path ? tc_lang_from_path(path) : NULL;
+    const char *lang = path ? tui_lang_from_path(path) : NULL;
     char **ctx_hl = xcalloc(lines.n + 1, sizeof(char *));
     if (lang && strcmp(lang, "text")) {
         size_t i = 0;
@@ -1184,7 +1184,7 @@ static char *edit_display_path(const char *p, const char *cwd) {
 
 static char *edit_header(int width, const char *cwd, const char *title, tc_status_t icon, const char *icon_override,
                          const char *raw_path, const char *rename, const char *suffix) {
-    const char *lang = tc_lang_from_path(raw_path);
+    const char *lang = tui_lang_from_path(raw_path);
     char *ic = tc_fg(TUI_TC_MUTED, tc_lang_icon(lang ? lang : "text"));
     char *res = NULL;
     /* build; on overflow rebuild with the path middle-truncated to fit (renderEditHeader, headPath) */
