@@ -156,7 +156,9 @@ check("refusal", r["result"]["stopReason"] == "refusal" and "content_filter bloc
 # a terminal provider failure rejects the prompt with a structured error (omp b6c5b030b1)
 r, fr = prompt(c, sid, "fail:400:bad request body")
 e = r.get("error") or {}
-check("provider failure", e.get("code") == -32603 and e.get("message") == "Internal error: Provider request failed" and
+# ... carrying the provider's message after the label (omp fb11c6184b)
+check("provider failure", e.get("code") == -32603 and str(e.get("message")).startswith("Internal error: Provider request failed: ")
+      and "bad request body" in e["message"] and
       e.get("data", {}).get("provider") == "mock" and e["data"].get("model") == "mock-1" and e["data"].get("httpStatus") == 400, r)
 r, _ = c.call("session/fork", {"sessionId": sid, "cwd": WORK, "mcpServers": []})
 fid = r["result"]["sessionId"]

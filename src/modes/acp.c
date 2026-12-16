@@ -2530,8 +2530,8 @@ static const char *stop_reason(const json_t *last, bool cancel_requested) {
     return "end_turn";
 }
 
-/* RequestError.internalError({provider, model, httpStatus}, "Provider request failed"), or "Agent run failed" for an
- * error the harness threw itself (errorInternal) */
+/* RequestError.internalError({provider, model, httpStatus}, "Provider request failed: <message>"), or "Agent run failed"
+ * for an error the harness threw itself (errorInternal) */
 static void settle_provider_failure(turn_t *t, const json_t *last) {
     asess_t *s = t->s;
     pthread_mutex_lock(&s->mu);
@@ -2543,8 +2543,14 @@ static void settle_provider_failure(turn_t *t, const json_t *last) {
     if (json_get_str(last, "provider")) json_set_str(d, "provider", json_get_str(last, "provider"));
     if (json_get_str(last, "model")) json_set_str(d, "model", json_get_str(last, "model"));
     if (json_get(last, "errorStatus")) json_set(d, "httpStatus", json_clone(json_get(last, "errorStatus")));
-    reply_error(t->req_id, -32603,
-                json_get_bool(last, "errorInternal", false) ? "Internal error: Agent run failed" : "Internal error: Provider request failed", d);
+    /* the provider's message after the label, its local request dump lines stripped (omp fb11c6184b) */
+    const char *failure = json_get_bool(last, "errorInternal", false) ? "Agent run failed" : "Provider request failed";
+    const char *em = json_get_str(last, "errorMessage");
+    char *clean = em && *em ? ai_strip_request_dump_lines(em) : NULL;
+    char *msg = clean ? xasprintf("Internal error: %s: %s", failure, clean) : xasprintf("Internal error: %s", failure);
+    reply_error(t->req_id, -32603, msg, d);
+    free(msg);
+    free(clean);
 }
 
 /* #convertPromptBlocks */
