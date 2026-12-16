@@ -150,8 +150,11 @@ requested effort goes out as non-reasoning, the ladder stripped). `ai_stream_dis
   Cursor and GitLab Duo have none. The byte-level HTTP read timeout is widened so it never fires first.
 - **In-flight caps** (`providers.maxInFlightRequests`, `{provider: n}`): each process runs at most `n` requests to
   the provider; the rest wait in arrival order and start the moment a slot frees (a waiter with a higher limit passes
-  one with a lower; a cancelled waiter ends aborted). omp shares the cap across processes only through its daemon's
-  slot broker, which omc does not have.
+  one with a lower; a cancelled waiter ends aborted). An auth rule's `max-in-flight` plan cap (CoralBricks
+  Subscription: one request at a time) applies without an entry, and an entry may lower it but never raise it
+  (`ai_in_flight_limit`); side requests that avoid capped providers count plan caps too. omp shares the cap across
+  processes, and keeps one lane per credential for plan caps, only through its daemon's slot broker, which omc does
+  not have, so omc's plan cap is per process and per provider.
 
 `ai_complete()` is the non-streaming wrapper used for one-shot side requests: titles, compaction
 summaries, judges, the advisor and memory extraction.
@@ -505,7 +508,7 @@ shows once per model per session, when the session switches to one of the provid
 |---|---|---|
 | `oauth-code` | `auth.c` + `auth_engine.c` | authorize URL with upstream param order/encoding, PKCE, state, local callback server with port fallback, paste-code, after-exchange hooks (Google project provisioning, Codex profile, Anthropic identity, Z.ai key minting) |
 | `device-code` | `auth_engine.c` | RFC 8628 with interval / `slow_down` / expiry / denial, templated endpoints, OIDC discovery (xAI), JWT-claim fields |
-| `api-key` | `auth_engine.c` | prompt, normalization, optional validation probes (chat completions / anthropic messages / models endpoint) |
+| `api-key` | `auth_engine.c` | prompt, normalization, optional validation probes (chat completions / anthropic messages / models endpoint; a models-endpoint probe naming a `model` rejects a key whose roster lacks it as not entitled to the login, 403) |
 | custom hooks | `auth_custom.c` | GitHub Copilot, Cursor, Devin CLI seat key (`devin-cli`), Windsurf Enterprise (`devin-windsurf`), Codex device, Alibaba coding/token plan, Xiaomi, Perplexity, Cloudflare AI Gateway / Workers AI, Snowflake, Kilo, Mistral Vibe browser sign-in (mints a plain API key) |
 | `kiro-login` / `kiro-refresh` | `auth_kiro.c` | Kiro: IAM Identity Center (Start URL + OIDC region, AWS SSO-OIDC device grant, then the profile picker over the partition's regions, GovCloud included), Builder ID, Google/GitHub (Kiro's social device flow; the poll's profile ARN, else a listed profile, else the CLI's default), `ksk_` API key (pinned to `KIRO_API_REGION` or the one bootstrap region that accepts it, stored as the codec JSON). Each login mints a random `accountId`. Refresh: the OIDC token endpoint for device logins, the Kiro auth service (which may move the profile) for social ones; unrecoverable failures say "run /login kiro again" (omp also disables the row) |
 

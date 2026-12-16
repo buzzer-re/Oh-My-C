@@ -1386,8 +1386,18 @@ int auth_validate_anthropic(const char *label, const char *key, const char *base
     return rc;
 }
 
-int auth_validate_models(const char *label, const char *key, const char *url, const http_headers_t *extra, const actx_t *c,
-                         int *status, char **err) {
+/* modelsResponseListsModel */
+static bool models_list_model(const char *body, const char *model) {
+    json_t *j = json_parse_str(body ? body : "");
+    const json_t *data = json_get_arr(j, "data"), *row;
+    bool listed = false;
+    json_arr_foreach(data, i, row) if (str_eq(json_get_str(row, "id"), model)) listed = true;
+    json_free(j);
+    return listed;
+}
+
+int auth_validate_models(const char *label, const char *key, const char *url, const http_headers_t *extra,
+                         const char *required_model, const actx_t *c, int *status, char **err) {
     http_headers_t h = {0};
     if (extra)
         for (size_t i = 0; i < extra->n; i++) http_headers_set(&h, extra->v[i].name, extra->v[i].value);
@@ -1399,6 +1409,14 @@ int auth_validate_models(const char *label, const char *key, const char *url, co
     http_headers_free(&h);
     if (rc != 0) rc = transport_failed(label, c, &r, status, err);
     else if (r.status < 200 || r.status >= 300) rc = validation_failed(label, &r, status, err, NULL, NULL);
+    else if (required_model && !models_list_model(r.body, required_model)) {
+        /* an unparseable roster cannot prove entitlement either */
+        if (status) *status = 403;
+        *err = xasprintf("%s API key validation failed: models endpoint does not list required model \"%s\"; the key is not "
+                         "entitled to this login",
+                         label, required_model);
+        rc = -1;
+    }
     http_resp_free(&r);
     return rc;
 }
@@ -1431,7 +1449,7 @@ static int run_validation(const json_t *v, const char *label, const char *key, c
             if (status) *status = 0;
             rc = -1;
         }
-        if (!rc) rc = auth_validate_models(lab, key, url, &h, c, status, err);
+        if (!rc) rc = auth_validate_models(lab, key, url, &h, json_get_str(v, "model"), c, status, err);
         http_headers_free(&h);
         free(url);
         return rc;

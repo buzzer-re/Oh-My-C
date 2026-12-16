@@ -9,6 +9,7 @@
 #include "core/proc.h"
 
 #include <ctype.h>
+#include <math.h>
 #include <pthread.h>
 #include <strings.h>
 #include <sys/stat.h>
@@ -818,6 +819,13 @@ const char *catalog_provider_disabled_reason(const char *provider) {
 /* providerListedFrom: when login pickers start offering `provider` (`listed-from "<instant>"`, Unix ms), else -1 */
 int64_t catalog_provider_listed_from(const char *provider) {
     return (int64_t)json_get_num(provider ? auth_descriptor(provider) : NULL, "listedFrom", -1);
+}
+
+/* authPolicyFor(provider).maxInFlight: the plan's concurrent-request ceiling (`max-in-flight`, CoralBricks
+ * Subscription's 1), else 0 */
+int64_t catalog_provider_max_in_flight(const char *provider) {
+    double v = json_get_num(provider ? auth_descriptor(provider) : NULL, "maxInFlight", 0);
+    return isfinite(v) && v > 0 ? MAX((int64_t)1, (int64_t)floor(v)) : 0;
 }
 
 /* providerPauseReason: the disabled reason, unless `auth.unpausedProviders` lists the id (the end user's choice);

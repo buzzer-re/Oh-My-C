@@ -79,6 +79,7 @@ json_t *catalog_auth_providers(void);                  /* borrowed array of OAut
 const char *catalog_provider_pause_reason(const char *provider);
 const char *catalog_provider_disabled_reason(const char *provider);
 int64_t catalog_provider_listed_from(const char *provider);
+int64_t catalog_provider_max_in_flight(const char *provider); /* the auth rule's plan cap (`max-in-flight`), else 0 */
 char *catalog_provider_disabled_error(const char *provider);
 /* setCommandConfigValuesEnabled: whether `!command` API keys (models.yml, auth.json) may run in this process; a
  * disabled command value resolves to nothing. `omc models` listing turns it off (only `refresh` runs them). */
@@ -423,6 +424,9 @@ json_t *ai_stream_guarded(ai_stream_fn fn, const ai_model_t *m, const ai_context
                           void *ud);
 /* process default for providers.maxInFlightRequests (borrowed; NULL clears) */
 void ai_set_max_in_flight(const json_t *limits);
+/* resolveProviderInFlightLimit: `limits`' entry for provider (providers.maxInFlightRequests) capped by the auth rule's
+ * plan ceiling (catalog_provider_max_in_flight), the plan's alone without an entry; 0 = unlimited */
+int64_t ai_in_flight_limit(const char *provider, const json_t *limits);
 /* Non-streaming convenience: returns the final message. */
 /* append `feature` to the message's disabledFeatures (once): what the turn ran without ("priority", "service-tier") */
 void ai_message_disable_feature(json_t *msg, const char *feature);

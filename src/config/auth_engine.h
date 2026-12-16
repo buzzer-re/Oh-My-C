@@ -76,8 +76,10 @@ int auth_validate_chat(const char *label, const char *key, const char *base_url,
                        int *status, char **err);
 int auth_validate_anthropic(const char *label, const char *key, const char *base_url, const char *model,
                             const actx_t *c, int *status, char **err);
+/* validateApiKeyAgainstModelsEndpoint: GET url with the key as bearer; with required_model the roster (`data[].id`)
+ * must list it, so a valid key for another plan is rejected (403, "the key is not entitled to this login") */
 int auth_validate_models(const char *label, const char *key, const char *url, const http_headers_t *extra,
-                         const actx_t *c, int *status, char **err);
+                         const char *required_model, const actx_t *c, int *status, char **err);
 
 /* auth.c: the oauth-code callback flow for a descriptor's `login` object (also used by custom hooks) */
 int auth_oauth_code_flow(const actx_t *c, const json_t *login, json_t **cred, char **err);

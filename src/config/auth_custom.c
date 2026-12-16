@@ -671,7 +671,7 @@ static int alibaba_coding_plan(const actx_t *c, alogin_t *out, char **err) {
         int st = 0;
         if (str_eq(choice, "3")) {
             char *mu = xasprintf("%s/models", base);
-            rc = auth_validate_models("Alibaba Coding Plan", key, mu, NULL, c, &st, err);
+            rc = auth_validate_models("Alibaba Coding Plan", key, mu, NULL, NULL, c, &st, err);
             free(mu);
         } else {
             rc = auth_validate_chat("Alibaba Coding Plan", key, base, "qwen3.5-plus", NULL, 1, false, c, &st, err);
@@ -734,7 +734,7 @@ static int alibaba_token_plan(const actx_t *c, alogin_t *out, char **err) {
     actx_progress(c, "Validating API key...");
     char *mu = xasprintf("%s/models", base);
     int st = 0;
-    rc = auth_validate_models("QwenCloud Token Plan", key, mu, NULL, c, &st, err);
+    rc = auth_validate_models("QwenCloud Token Plan", key, mu, NULL, NULL, c, &st, err);
     free(mu);
     if (rc != 0) goto out;
     rc = -1;
@@ -845,7 +845,7 @@ static int otari_login(const actx_t *c, alogin_t *out, char **err) {
         actx_progress(c, "Validating API key...");
         char *mu = xasprintf("%s/models", base);
         int st = 0;
-        rc = auth_validate_models("Otari", key, mu, NULL, c, &st, err);
+        rc = auth_validate_models("Otari", key, mu, NULL, NULL, c, &st, err);
         free(mu);
     }
     if (rc == 0) {

@@ -834,7 +834,7 @@ int auth_oauth_code_flow(const actx_t *c, const json_t *login, json_t **cred_out
     } else if (pk_rule && json_get_str(pk_rule, "prefix") && str_starts(code, json_get_str(pk_rule, "prefix"))) {
         /* a pasted API key (e.g. OpenRouter sk-or-...) is validated and kept as-is */
         int st = 0;
-        if (auth_validate_models(c->label, code, json_get_str(pk_rule, "validateUrl"), NULL, c, &st, err) == 0) {
+        if (auth_validate_models(c->label, code, json_get_str(pk_rule, "validateUrl"), NULL, NULL, c, &st, err) == 0) {
             json_t *cr = json_obj();
             json_set_str(cr, "type", "oauth");
             json_set_str(cr, "access", code);
