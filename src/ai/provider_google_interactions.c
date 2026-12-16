@@ -633,6 +633,7 @@ typedef struct {
     const ai_model_t *m;
     VEC(istep_t) open;
     char *completed_status; /* owned: interaction.status once interaction.completed arrived */
+    char *completed_errors; /* owned: the final interaction.errors as "message (code); ...", reported with a failed status */
     char *error;            /* owned: an in-band `error` event */
 } ifold_t;
 
@@ -810,6 +811,22 @@ static int ifold_event(void *ud, const char *event, const char *data, size_t len
         const char *st = json_get_str(in, "status");
         free(f->completed_status);
         f->completed_status = xstrdup(st ? st : "unknown");
+        free(f->completed_errors);
+        f->completed_errors = NULL;
+        const json_t *errs = json_get_arr(in, "errors"), *e;
+        if (json_len(errs)) {
+            sb_t b = SB_INIT;
+            json_arr_foreach(errs, i, e) {
+                char *msg = str_trim(json_get_str(e, "message"));
+                const json_t *code = json_get(e, "code");
+                if (i) sb_append(&b, "; ");
+                sb_append(&b, !str_empty(msg) ? msg : "unknown error");
+                if (json_is_str(code)) sb_appendf(&b, " (%s)", json_sv(code));
+                else if (json_is_num(code)) sb_appendf(&b, " (%.15g)", code->u.num.d);
+                free(msg);
+            }
+            f->completed_errors = sb_detach(&b);
+        }
         const json_t *u = json_get_obj(in, "usage");
         if (u) apply_usage(f, u);
     } else if (str_eq(type, "error")) {
@@ -833,6 +850,7 @@ static int ifold_event(void *ud, const char *event, const char *data, size_t len
 static void ifold_free(ifold_t *f) {
     vec_free(&f->open);
     free(f->completed_status);
+    free(f->completed_errors);
     free(f->error);
     aib_free(&f->b);
 }
@@ -918,7 +936,10 @@ static json_t *interactions_once(void *self, ai_event_cb cb, void *ud) {
         if (reason) {
             result = aib_finish(&f.b, reason, NULL);
         } else {
-            char *e = xasprintf("Gemini interaction ended with status %s", st);
+            /* interactionStatusError: the interaction's own errors (e.g. malformed_tool_call) let the shared classifiers
+             * tell a retryable failure from a terminal one */
+            char *e = f.completed_errors ? xasprintf("Gemini interaction ended with status %s: %s", st, f.completed_errors)
+                                         : xasprintf("Gemini interaction ended with status %s", st);
             result = aib_finish(&f.b, "error", e);
             free(e);
         }

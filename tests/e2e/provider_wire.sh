@@ -103,6 +103,8 @@ call, res = b["input"][i + 1], b["input"][i + 2]
 assert b["input"][i]["signature"] == "c2ln" and "signature" not in call and call["arguments"] == {"command": "echo ultra-tool"}, b["input"]
 assert res["call_id"] == call["id"] == "call-u1" and res["name"] == "bash" and "ultra-tool" in res["result"], res
 PY
+check "ultra failed status errors" "Gemini interaction ended with status failed: Output blocked (blocked); unknown error (13)" \
+    "${UL[@]}" "$B" --model google-ai-ultra/gemini-4-neon --no-session -p "status:failed"
 n0=$(grep -c createPerUserQuota "$T/google.jsonl")
 check "ultra allowance copy" "You've reached your monthly Google AI Ultra allowance in third-party apps; it resets in 1h. Every Gemini model on the plan shares it" \
     "${UL[@]}" "$B" --model google-ai-ultra/gemini-4-neon --no-session -p "quota:allowance"

@@ -89,6 +89,11 @@ def interaction_events(req):
     if text == "quota:scope":
         return 403, {"error": {"code": 403, "status": "PERMISSION_DENIED", "message": "Request had insufficient authentication scopes.",
                                "details": [{"@type": "type.googleapis.com/google.rpc.ErrorInfo", "reason": "ACCESS_TOKEN_SCOPE_INSUFFICIENT"}]}}
+    if text == "status:failed":
+        return 200, [
+            {"event_type": "interaction.created", "interaction": {"status": "in_progress"}},
+            {"event_type": "interaction.completed", "interaction": {"status": "failed", "errors": [
+                {"message": " Output blocked ", "code": "blocked"}, {"code": 13}]}}]
     if text.startswith("bash:"):
         return 200, [
             {"event_type": "step.start", "index": 0, "step": {"type": "thought", "signature": "c2ln"}},

@@ -119,7 +119,7 @@ static const struct {
     {P_AUTH, RX_ICASE,
      "\\b(?:401|403|unauthorized|forbidden|authentication|auth[_ ]?unavailable|no auth available|(?:invalid|no)[_ ]?api[_ ]"
      "?key)\\b"},
-    {P_MALFORMED, RX_ICASE, "\\b(?:malformed[_. ]?(?:function[_. ]?call|response)|unexpected[_. ]?tool[_. ]?call)\\b"},
+    {P_MALFORMED, RX_ICASE, "\\b(?:malformed[_. ]?(?:(?:function|tool)[_. ]?call|response)|unexpected[_. ]?tool[_. ]?call)\\b"},
     {P_PROVIDER_FINISH, RX_ICASE, "\\bProvider (?:returned error finish_reason|finish_reason:\\s*error)\\b"},
     {P_EMPTY_RESPONSE, RX_ICASE, "\\bthought-only response without final output\\b"},
     /* Gemini's MALFORMED_RESPONSE finish is a backend fault: the same request can succeed. Kept narrow so other
