@@ -849,7 +849,7 @@ static char *render_segment(const char *id, const segctx_t *c) {
         bool compact = settings_bool("statusLine.compactThinkingLevel", true) && *td;
         char *icon, *wi;
         if (compact && a->auto_thinking && a->auto_resolved >= 0) {
-            /* the auto glyph's lead, then the resolved level's glyph lead (else `high `) before the name */
+            /* the auto glyph's lead, then the resolved level's glyph lead (else `high`) before the name */
             const char *ap = sym("thinking.autoPending");
             const char *lv = effort_name((ai_effort_t)a->auto_resolved);
             char key[48];
@@ -858,7 +858,8 @@ static char *render_segment(const char *id, const segctx_t *c) {
             const char *g = sym(key);
             size_t al = strcspn(ap, " "), gl = strcspn(g, " ");
             icon = NULL;
-            wi = *g ? xasprintf("%.*s%.*s %s", (int)al, ap, (int)gl, g, name) : xasprintf("%.*s%s %s", (int)al, ap, lv, name);
+            /* the auto marker keeps its separator beside the level icon: two cell-filling glyphs would touch (omp 28d37faef2) */
+            wi = *g ? xasprintf("%.*s %.*s %s", (int)al, ap, (int)gl, g, name) : xasprintf("%.*s %s %s", (int)al, ap, lv, name);
         } else {
             if (compact) {
                 char *sp = strchr(td, ' ');
