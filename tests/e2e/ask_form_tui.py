@@ -7,6 +7,7 @@ Scenarios, each a fresh `omc --model mock/mock-1 --no-session call:ask:{html}`:
   invalid  a required field left empty is flagged ("1 flagged" and its error) once Submit holds the highlight, and Enter
            still submits it empty (omp b9330f5da9)
   other    typing into a radio group's Other answer replaces the pick
+  note     n notes an unchosen option over two lines (Shift+Enter); it is sent marked (not chosen)
   timeout  ask.timeout 2: the countdown title, then the defaults are submitted as a timeout
   cancel   Esc hands the keys to the composer (its hint says typing skips the questions), a second Esc interrupts the
            turn and so cancels the ask
@@ -130,6 +131,9 @@ run("invalid", REQUIRED, [TAB, ("1 flagged",), ("Required",), ENTER],
     expect_tool='User answers:\n{\n  "who": ""\n}')
 run("other", FORM, [DOWN, DOWN, "teal", TAB, TAB, ENTER],
     expect_tool='User answers:\n{\n  "color": "teal",\n  "n": 2\n}')
+# a note on an option left unchosen is sent too, marked (not chosen); Shift+Enter starts a new line (omp 3739fd078b)
+run("note", FORM, [DOWN, "n", ("new line",), "first", "\x1b[13;2u", "second", ENTER, TAB, TAB, ENTER],
+    expect_tool="Option notes:\n- Pick a color: Blue [color] (not chosen) \u2014 first")
 agent = os.environ.get("OMC_CODING_AGENT_DIR", "")
 tagent = os.path.join(scratch, "agent-timeout")
 os.makedirs(tagent, exist_ok=True)

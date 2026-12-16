@@ -117,8 +117,8 @@ typedef struct fd {
     bool peek;
     struct {
         bool valid;
-        int focus, offset, rows, head;
-    } view;                  /* the last body render: the focus it showed, its offset, height and head row */
+        int focus, offset, rows, head, end;
+    } view; /* the last body render: the focus it showed, its offset, height, and the open question's rows [head, end) */
     char *height_key;
     int height_rows;
     hf_field_t *open;        /* dropdown showing its options */
@@ -649,8 +649,7 @@ static void finish(fd_t *v, json_t *data, json_t *notes, bool timed_out) {
 
 /* ---------- option notes ---------- */
 
-/* optionNotes: saved notes on selected options ({name, question, option, value, text}); unselected drafts stay
- * private to the dialog */
+/* notes(): saved notes on options, chosen or not, in option order ({name, question, option, value | unchosen, text}) */
 static json_t *option_notes(fd_t *v) {
     json_t *arr = json_arr();
     for (size_t i = 0; i < v->form->fields.n; i++) {
@@ -661,7 +660,7 @@ static json_t *option_notes(fd_t *v) {
         for (size_t k = 0; k < f->opts.n; k++) {
             const char *saved = v->notes[fi][k];
             char *text = saved ? str_trim(saved) : NULL;
-            if (!text || !*text || f->opts.v[k].disabled || !v->checked[fi][k]) {
+            if (!text || !*text || f->opts.v[k].disabled) {
                 free(text);
                 continue;
             }
@@ -671,7 +670,8 @@ static json_t *option_notes(fd_t *v) {
             char *ot = option_text(&f->opts.v[k]);
             json_set_str(n, "option", *ot ? ot : f->opts.v[k].value);
             free(ot);
-            json_set_str(n, "value", f->opts.v[k].value);
+            if (v->checked[fi][k]) json_set_str(n, "value", f->opts.v[k].value);
+            else json_set_bool(n, "unchosen", true); /* a remark on an option left unchosen: `(not chosen)` */
             json_set_str(n, "text", text);
             free(text);
             json_push(arr, n);
@@ -705,21 +705,23 @@ static bool matches_note_key(const tui_key_t *k, bool dropdown) {
     return hit;
 }
 
-/* the marker after a noted option: a submitted note, or a draft on an unchosen option (NULL: none; owned) */
+/* the marker after a noted option, chosen (success) or not (dim) (NULL: none; owned) */
 static char *note_tag(fd_t *v, const hf_field_t *f, int option, int *width) {
     char **n = v->notes[fidx(f)];
     if (width) *width = 0;
     if (!n || option < 0 || !n[option]) return NULL;
     bool chosen = v->checked[fidx(f)][option];
-    const char *text = chosen ? "  \xe2\x9c\x8e note" : "  \xe2\x9c\x8e draft";
+    const char *text = "  \xe2\x9c\x8e note";
     if (width) *width = tui_visible_width(text);
     return fg(chosen ? TUI_TC_SUCCESS : TUI_TC_DIM, text);
 }
 
-/* the open note's key hints; a note on an unchosen option is kept but not submitted */
+/* noteEditHint: the open note's key hints (a note takes line breaks) */
 static char *note_hint(fd_t *v) {
-    bool chosen = v->checked[fidx(v->note_field)][v->note_option];
-    return xasprintf("enter save \xc2\xb7 blank removes \xc2\xb7 esc keep%s", chosen ? "" : " \xc2\xb7 sent only if chosen");
+    char *nl = ui_editor_key("tui.input.newLine");
+    char *r = xasprintf("enter save \xc2\xb7 %s new line \xc2\xb7 blank removes \xc2\xb7 esc keep", nl);
+    free(nl);
+    return r;
 }
 
 static void close_note(fd_t *v) {
@@ -866,6 +868,24 @@ static void jump_question(fd_t *v, int delta) {
         }
 }
 
+/* #page: PgUp/PgDn page through the open question's rows the body hides, the body less a row at a time, from the offset
+ * on screen; with nothing more hidden that way they open the neighbouring question. Paging (or PgUp with no question
+ * above) keeps the scroll instead of following focus */
+static void page(fd_t *v, int delta) {
+    if (v->view.valid) {
+        int step = MAX(1, v->view.rows - 1), offset = v->view.offset;
+        int top = v->view.head, bottom = MAX(top, v->view.end - v->view.rows);
+        if (delta < 0 ? offset > top : offset < bottom) {
+            v->scroll = delta < 0 ? MAX(top, offset - step) : MIN(bottom, offset + step);
+            v->peek = true;
+            return;
+        }
+    }
+    int before = v->focus;
+    jump_question(v, delta);
+    if (v->focus == before) v->peek = true;
+}
+
 /* send the answers as entered, rule breaks included: they are flagged, never blocking (omp b9330f5da9) */
 static void submit(fd_t *v) {
     stop_countdown(v);
@@ -1001,14 +1021,14 @@ static void release_keys(fd_t *v) {
 }
 
 /* #pasteInto: `text` into the box taking keys (the open note, the focused text field, the focused Other answer); only a
- * textarea keeps line breaks. False when no box takes it. */
+ * textarea and a note keep line breaks (a note keeps a lone carriage return as pasted). False when no box takes it. */
 static bool paste_into(fd_t *v, const char *text) {
     if (v->hidden || !text) return false;
     const stop_t *s = v->focus >= 0 && v->focus < (int)v->stops.n ? &v->stops.v[v->focus] : NULL;
     tui_editor_t *ed = NULL;
     ui_input_t *in = NULL;
-    bool keep_lines = false;
-    if (v->note_ed) ed = v->note_ed;
+    bool keep_lines = false, note = false;
+    if (v->note_ed) ed = v->note_ed, note = true;
     else if (s && s->kind == STOP_TEXT) {
         if (s->field->multiline) ed = v->editors[fidx(s->field)], keep_lines = true;
         else in = &v->inputs[fidx(s->field)];
@@ -1016,7 +1036,10 @@ static bool paste_into(fd_t *v, const char *text) {
     if (!ed && !in) return false;
     sb_t b = SB_INIT;
     for (const char *p = text; *p; p++) {
-        if (keep_lines && *p == '\r') { /* /\r\n?/ -> \n */
+        if (note) { /* /\r\n/ -> \n */
+            if (*p == '\r' && p[1] == '\n') p++;
+            sb_putc(&b, *p);
+        } else if (keep_lines && *p == '\r') { /* /\r\n?/ -> \n */
             sb_putc(&b, '\n');
             if (p[1] == '\n') p++;
         } else if (!keep_lines && (*p == '\n' || (*p == '\r' && p[1] == '\n'))) { /* /\r?\n/ -> space */
@@ -1090,7 +1113,7 @@ static bool fd_key(tui_component_t *c, const tui_key_t *k) {
         }
     }
     if (tui_kb(k, "tui.select.pageDown") || tui_kb(k, "tui.select.pageUp")) {
-        jump_question(v, tui_kb(k, "tui.select.pageDown") ? 1 : -1);
+        page(v, tui_kb(k, "tui.select.pageDown") ? 1 : -1);
         request(v);
         return true;
     }
@@ -1677,13 +1700,15 @@ static void fold_summary(fd_t *v, const hf_field_t *f, summary_t *out) {
         vec_push(&out->pills, p);
         free(typed);
     }
+    /* one note: the first checked option's, else the first one written */
     char **notes = v->notes[fidx(f)];
-    for (size_t k = 0; notes && k < f->opts.n && !out->note; k++) {
-        if (!checked[k] || !notes[k]) continue;
-        char *t = str_trim(notes[k]);
-        if (*t) out->note = one_space(t, false);
-        free(t);
-    }
+    for (int pass = 0; pass < 2 && !out->note; pass++)
+        for (size_t k = 0; notes && k < f->opts.n && !out->note; k++) {
+            if ((pass == 0 && !checked[k]) || !notes[k]) continue;
+            char *t = str_trim(notes[k]);
+            if (*t) out->note = one_space(t, false);
+            free(t);
+        }
 }
 
 /* noteText: the note after a summary, dim (owned; "" without one) */
@@ -1864,6 +1889,7 @@ typedef struct {
     strvec_t lines;
     int focus_start, focus_end; /* rows [start, end) of the focused stop */
     int head;                   /* first row of the open question: 0 for the first, Submit's row on Submit */
+    int end;                    /* the row after the open question */
     bool has_dropdown;
     int dd_top, dd_row;         /* the open dropdown's field's first row and its value row */
     int note_row;               /* last row of the option whose note is open (-1: none) */
@@ -1996,6 +2022,7 @@ static void build_layout(fd_t *v, int width, int focus, int highlight, layout_t 
         int before = (int)L->lines.n;
         emit_parts(v, L, &grp->parts, focus, highlight, width);
         L->head = g == 0 || before == 0 ? 0 : before + 1; /* the first group's head is the intro's too */
+        L->end = (int)L->lines.n;
     }
     char *sub;
     if (highlight == (int)v->stops.n - 1) {
@@ -2018,6 +2045,7 @@ static void build_layout(fd_t *v, int width, int focus, int highlight, layout_t 
         L->focus_start = submit_row;
         L->focus_end = submit_row + 1;
         L->head = submit_row;
+        L->end = submit_row + 1;
     }
     free(sub);
     free(pending);
@@ -2265,6 +2293,7 @@ static void render_body(fd_t *v, const layout_t *L, int rows, int width, strvec_
     v->view.offset = offset;
     v->view.rows = rows;
     v->view.head = L->head;
+    v->view.end = L->end;
     strvec_t shown = {0};
     for (int i = offset; i < offset + rows; i++) strvec_push(&shown, i < nlines ? L->lines.v[i] : "");
     for (size_t pi = 0; pi < L->pictures.n; pi++) {
