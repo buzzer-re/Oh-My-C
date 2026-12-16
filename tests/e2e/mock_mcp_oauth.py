@@ -75,6 +75,8 @@ class H(BaseHTTPRequestHandler):
             if f.get("grant_type") == "refresh_token" and f.get("refresh_token") == "ref-1" and f.get("scope") == "mcp.read offline_access":
                 tokens["tok-2"] = True
                 return self.send(200, {"access_token": "tok-2", "expires_in": 3600, "token_type": "Bearer"})
+            if f.get("grant_type") == "refresh_token" and f.get("refresh_token") == "ref-dead":  # a revoked grant
+                return self.send(400, {"error": "invalid_grant", "error_description": "refresh token revoked"})
             return self.send(400, {"error": "unsupported_grant_type"})
         if u.path == "/dd/mcp":
             msg = json.loads(data)

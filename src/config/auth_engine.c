@@ -358,6 +358,7 @@ json_t *auth_map_credentials(const json_t *map, const json_t *body, const char *
         return NULL;
     }
     int64_t expires;
+    int inferred = -1; /* `recordInferred`: whether the lifetime is the fallback guess (the response named none) */
     json_t *ex = json_get_obj(map, "expires");
     const char *mode = ex ? json_get_str(ex, "mode") : "never";
     int64_t skew = json_get_int(ex, "skewMs", 0);
@@ -369,6 +370,7 @@ json_t *auth_map_credentials(const json_t *map, const json_t *body, const char *
     } else {
         const char *path = json_get_str(ex, "path") ? json_get_str(ex, "path") : "expires_in";
         json_t *secs = json_path(body, path);
+        if (json_get_bool(ex, "recordInferred", false)) inferred = !json_is_num(secs);
         if (json_is_num(secs)) {
             json_t *from = json_get_str(ex, "fromPath") ? json_path(body, json_get_str(ex, "fromPath")) : NULL;
             int64_t base = json_is_num(from) ? (int64_t)(from->u.num.d * 1000) : now_ms();
@@ -389,6 +391,7 @@ json_t *auth_map_credentials(const json_t *map, const json_t *body, const char *
     json_set_str(c, "refresh", refresh ? refresh : json_get_str(prev, "refresh") ? json_get_str(prev, "refresh") : "");
     free(refresh);
     json_set_int(c, "expires", expires);
+    if (inferred >= 0) json_set_bool(c, "expiresInferred", inferred);
     for (size_t i = 0; i < ARRAY_LEN(OPTIONAL_FIELDS); i++) {
         char *s = read_field(json_get(map, OPTIONAL_FIELDS[i]), body, claims);
         if (s) json_set_str(c, OPTIONAL_FIELDS[i], s);

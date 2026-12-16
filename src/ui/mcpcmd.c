@@ -468,12 +468,37 @@ static void deferred_mount_notice(ui_t *u) {
     strvec_free(&servers);
 }
 
+/* formatMCPLoginWarning for every connected server whose stored login was skipped: each reason shows once per server
+ * until it connects with credentials, under quiet startup too (it needs the user's action) */
+static json_t *g_login_shown; /* server -> the reason last shown */
+
+static void login_warnings(ui_t *u) {
+    if (!u->app->mcp) return;
+    if (!g_login_shown) g_login_shown = json_obj();
+    json_t *names = mcp_connected_names(u->app->mcp), *n;
+    json_arr_foreach(names, i, n) {
+        const char *nm = json_sv(n);
+        char *w = mcp_login_warning(u->app->mcp, nm);
+        if (!w) {
+            json_del(g_login_shown, nm);
+        } else if (!str_eq(json_get_str(g_login_shown, nm), w)) {
+            json_set_str(g_login_shown, nm, w);
+            char *m = xasprintf("MCP %s connected without credentials: %s (/mcp reauth %s)", nm, w, nm);
+            add_notice(u, "warning", m);
+            free(m);
+        }
+        free(w);
+    }
+    json_free(names);
+}
+
 static void late_connect_ui(void *ud) {
     ui_t *u = ud;
     bool busy = u->worker_running || agent_is_running(u->app->agent);
     if (g_startup_phase && busy) g_status_deferred = true; /* shown by sync_tools once the turn settles */
     sync_tools(u);
     if (g_startup_phase && !busy) connection_status(u);
+    login_warnings(u);
     if (!g_install_done) {
         g_install_done = true;
         deferred_mount_notice(u);
@@ -487,6 +512,8 @@ void ui_mcp_install(ui_t *u) {
     /* per run, not per process: omc_main can run again (libomc), and timers belonged to the previous TUI */
     g_startup_phase = true;
     g_install_done = g_status_deferred = false;
+    json_free(g_login_shown);
+    g_login_shown = NULL;
     g_sync_timer = g_res_timer = 0;
     tc_mcp_markdown = settings_bool("mcp.renderMarkdownResults", true);
     install_callbacks(u);

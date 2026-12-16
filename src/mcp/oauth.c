@@ -17,11 +17,40 @@
 
 char *mcp_oauth_key(const char *url) { return xasprintf("mcp:%s", url ? url : ""); }
 
-char *mcp_oauth_token(const char *url) {
+char *mcp_oauth_bearer(const char *url, bool poll, char **unusable) {
+    *unusable = NULL;
+    /* the store holds what this process last read: a login another process saved since shows after a reread */
+    if (poll) auth_reload();
     char *key = mcp_oauth_key(url);
-    char *t = auth_has_credentials(key) ? auth_get_api_key(key) : NULL;
+    json_t *row = auth_get_credential_raw(key);
+    char *tok = NULL;
+    if (row && str_eq(json_get_str(row, "type"), "oauth")) {
+        /* only a lifetime the token endpoint named is authoritative: a guessed or unrecorded one keeps the token sent */
+        int64_t exp = json_get_int(row, "expires", 0);
+        const char *rt = json_get_str(row, "refresh");
+        const char *token_url = json_get_str(json_get_obj(json_get_obj(json_get_obj(row, "descriptor"), "refresh"), "token"), "url");
+        const json_t *inferred = json_get(row, "expiresInferred");
+        const char *missing = !rt || !*rt ? "holds no refresh token to renew it"
+                              : !token_url ? "cannot be refreshed: no token endpoint is known for it"
+                                           : NULL;
+        if (missing && exp <= now_ms() && json_is_bool(inferred) && !json_truthy(inferred)) {
+            char *at = iso8601_from_ms(exp);
+            *unusable = xasprintf("MCP OAuth login expired at %s and %s; log in again", at, missing);
+            free(at);
+        } else {
+            tok = auth_get_api_key(key); /* refreshes when due; a refusal leaves the refused row */
+            json_free(row);
+            row = auth_get_credential_raw(key);
+        }
+    }
+    if (row && str_eq(json_get_str(row, "type"), AUTH_REFUSED_TYPE)) {
+        free(tok);
+        tok = NULL;
+        *unusable = xstrdup("MCP OAuth login was refused by its authorization server on refresh and has been cleared; log in again");
+    }
+    json_free(row);
     free(key);
-    return t;
+    return tok;
 }
 
 bool mcp_oauth_has_credential(const char *url) {
@@ -325,9 +354,11 @@ json_t *mcp_oauth_descriptor(const char *server_url, const json_t *server_cfg, c
     json_set(login, "token", tok);
     /* the credential keeps the scope the grant holds: the token response's (RFC 6749 §5.1), else the authorize
      * request's; a refresh sends it again (Entra v2 refuses a scope-less refresh, AADSTS90009) and a refresh
-     * response's scope replaces it (omp c653ae09be, 164dd7153c) */
+     * response's scope replaces it (omp c653ae09be, 164dd7153c). A response without `expires_in` gets a one-hour
+     * guess, recorded as `expiresInferred` (oauth-flow.ts) */
     json_t *cmap = json_parse_str("{\"access\":{\"path\":\"access_token\"},\"refresh\":{\"path\":\"refresh_token\"},"
-                                  "\"expires\":{\"path\":\"expires_in\",\"mode\":\"seconds\",\"skewMs\":60000},"
+                                  "\"expires\":{\"path\":\"expires_in\",\"mode\":\"seconds\",\"skewMs\":60000,"
+                                  "\"fallbackMs\":3600000,\"recordInferred\":true},"
                                   "\"scope\":{\"path\":\"scope\"}}");
     json_t *rmap = json_clone(cmap);
     sb_t requested = SB_INIT;

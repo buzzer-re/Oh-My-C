@@ -122,6 +122,7 @@ json_t *auth_list(void) {
     const char *k;
     json_t *v;
     json_obj_foreach(g_store, i, k, v) {
+        if (str_eq(json_get_str(v, "type"), AUTH_REFUSED_TYPE)) continue;
         json_t *e = json_obj();
         json_set_str(e, "provider", k);
         json_set_str(e, "type", json_get_str(v, "type"));
@@ -320,7 +321,14 @@ static int refresh_oauth(const char *provider, json_t *entry, char **err) {
     json_free(disk);
     int rc = 0;
     const json_t *d = row_descriptor(provider, entry);
-    if (refresh_due(d, entry) && !held_back(provider, d, entry)) {
+    /* a runtime-descriptor login (MCP OAuth) without a refresh token has nothing to exchange (refreshManagedMcp-
+     * OAuthCredential throws before any request) */
+    bool runtime = json_get_obj(entry, "descriptor") != NULL;
+    const char *rt = json_get_str(entry, "refresh");
+    if (runtime && (!rt || !*rt)) {
+        *err = xstrdup("no refresh token");
+        rc = -1;
+    } else if (refresh_due(d, entry) && !held_back(provider, d, entry)) {
         json_t *fresh = NULL;
         bool definitive = false;
         rc = auth_refresh_credential_ex(provider, d, entry, &fresh, &definitive, err);
@@ -334,6 +342,15 @@ static int refresh_oauth(const char *provider, json_t *entry, char **err) {
             else if (json_is_num(now_re) && json_get_num(fresh, "refreshExpires", 0) > json_get_num(entry, "refreshExpires", 0))
                 json_set(c, "refreshExpires", json_clone(was));
             json_free(fresh);
+            json_set(g_store, provider, c);
+            save_row(provider, c);
+            held_clear(provider);
+        } else if (definitive && runtime) {
+            /* an MCP login its authorization server refused on refresh is cleared, and the refusal stays recorded
+             * (for every process sharing auth.json) until a new login replaces the row (omp 2d154512cc, a84e70c233) */
+            json_t *c = json_obj();
+            json_set_str(c, "type", AUTH_REFUSED_TYPE);
+            json_set_int(c, "refusedAt", now_ms());
             json_set(g_store, provider, c);
             save_row(provider, c);
             held_clear(provider);
@@ -464,7 +481,8 @@ bool auth_has_credentials(const char *provider) {
     if (paused(provider)) return false;
     pthread_mutex_lock(&g_mu);
     load();
-    bool ok = hmap_get(&g_runtime, provider) || json_get_obj(g_store, provider);
+    json_t *row = json_get_obj(g_store, provider);
+    bool ok = hmap_get(&g_runtime, provider) || (row && !str_eq(json_get_str(row, "type"), AUTH_REFUSED_TYPE));
     pthread_mutex_unlock(&g_mu);
     if (ok) return true;
     char *k = ai_env_api_key(provider);
