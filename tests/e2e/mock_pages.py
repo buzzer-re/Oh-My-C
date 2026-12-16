@@ -6,6 +6,8 @@ usage: mock_pages.py <port>
   /meta         HTML whose meta refresh points at /final
   /header       200 with `Refresh: 0; url=/final`
   /loop         meta refresh to itself (not followed)
+  /delayed-away a download page whose meta refresh moves to another host after 3 s (not followed)
+  /delayed-here a meta refresh to /final on this host after 3 s (followed)
   /final        "final page"
   /picky        403 unless the agent is a current-major Chrome sending navigation headers; then the agents tried
 """
@@ -43,6 +45,12 @@ class H(BaseHTTPRequestHandler):
             self.send(200, "<html><body>old</body></html>", extra=[("Refresh", "0; url=/final")])
         elif p == "/loop":
             self.send(200, '<html><head><meta http-equiv="Refresh" content="0;URL=/loop"></head><body>looping</body></html>')
+        elif p == "/delayed-away":
+            port = self.server.server_address[1]
+            self.send(200, '<html><head><meta http-equiv="refresh" content="3; url=http://localhost:%d/final"></head>'
+                      '<body><p>download page</p></body></html>' % port)
+        elif p == "/delayed-here":
+            self.send(200, '<html><head><meta http-equiv="refresh" content="3; url=/final"></head><body>wait</body></html>')
         elif p == "/final":
             self.send(200, "<html><body><p>final page</p></body></html>")
         elif p == "/picky":
