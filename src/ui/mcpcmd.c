@@ -259,7 +259,7 @@ static void sync_tools(ui_t *u) {
     }
     mcp_sync_tools(a->mcp, a->agent);
     tools_finalize(a->agent, a->opts.tools);
-    app_mcp_surface_changed(a);
+    app_rebuild_system_prompt(a);
     char *xn;
     xdnotice_sync(a, &xn);
     if (xn) { /* emitted while the refresh runs, ahead of the command's own result */

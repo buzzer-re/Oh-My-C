@@ -165,6 +165,16 @@ static json_t *header_for_export(const json_t *h) {
     return c;
 }
 
+/* entriesForExport: a `committed-head` entry holds a full system prompt (workspace rules, context files, injected memory)
+ * for resuming its transcript, not for a viewer; the entry stays, data cleared, so the tree keeps its parent links */
+static void entries_for_export(json_t *entries) {
+    json_t *e;
+    json_arr_foreach(entries, i, e) {
+        if (str_eq(json_get_str(e, "type"), "custom") && str_eq(json_get_str(e, "customType"), "committed-head"))
+            obj_del(e, "data");
+    }
+}
+
 /* session-entries.ts resolveSessionLeafId */
 static const char *entry_leaf(const json_t *e) {
     json_t *a = json_get(e, "activeLeafId");
@@ -247,6 +257,7 @@ static void collect_dir(const char *dir, const char *parent_key, json_t *out, in
                 json_set(sub, "parent", parent_key ? json_str(parent_key) : json_null());
                 json_set(sub, "header", header ? header_for_export(header) : json_null());
                 json_t *leaf = resolve_leaf_id(entries);
+                entries_for_export(entries);
                 json_set(sub, "entries", entries);
                 json_set(sub, "leafId", leaf);
                 char *tomb = xasprintf("%s.tombstone", tname);
@@ -721,6 +732,7 @@ int export_html_from_file(const char *session_file, const char *output_path, cha
     json_t *d = json_obj();
     json_set(d, "header", header_for_export(header));
     json_t *leaf = resolve_leaf_id(entries);
+    entries_for_export(entries);
     json_set(d, "entries", entries);
     json_set(d, "leafId", leaf);
     json_t *subs = export_collect_sub_sessions(session_file);
@@ -743,7 +755,9 @@ static json_t *session_data(const session_t *s) {
     json_t *d = json_obj();
     json_set(d, "header", header_for_export(header));
     json_free(header);
-    json_set(d, "entries", json_clone(s->entries));
+    json_t *entries = json_clone(s->entries);
+    entries_for_export(entries);
+    json_set(d, "entries", entries);
     json_set(d, "leafId", s->leaf_id ? json_str(s->leaf_id) : json_null());
     return d;
 }

@@ -67,14 +67,13 @@ struct app {
     session_t *session;
     tool_env_t *env;
     discovery_t disc;
-    /* the skills the system prompt lists: only a full refresh (startup, cwd change) moves it, so a skill written or
-     * rediscovered mid-session keeps the prompt byte-stable and reaches the model as a skill notice (autolearn.c) */
+    /* the skills the committed head lists: only a fold moves it, so a skill written or rediscovered while the head is
+     * held reaches the model as a skill notice (autolearn.c) */
     discovery_t prompt_skills;
     int64_t next_unknown_skill_rediscovery; /* earliest ms a skill:// miss may rediscover again */
     struct skill_graveyard *skill_graveyard; /* replaced skill lists (autolearn.c) */
     strvec_t skill_paths; /* --skill paths, re-added on every skill discovery (owned) */
     json_t *side_usage;                      /* pending model_usage records of side requests (under mu) */
-    char *captured_prompt_digest;            /* recordPrimaryModelCall: the digest of the last primary request's prompt */
     bool power_held;                         /* this run holds a sleep-prevention reference (power.c) */
     char *fixed_dead_end_session;            /* session the fixed-context compaction dead end was announced for */
     file_cmds_t file_cmds;     /* `commands/<name>.md` slash commands + bundled /init (commands.c) */
@@ -239,13 +238,12 @@ struct app {
      * process shutdown cut off (a running subagent) records a process exit; `spawner` is the app that created this
      * subagent (borrowed, cleared when that app goes; postmortem.c's live list) */
     bool exit_recorded, exit_cutoff;
-    /* the MCP server instructions and mounted-route guidance the base system prompt renders (omp PromptSurface
-     * mcpInstructions / mcpRoutes): once the conversation started an MCP-only change leaves them (omp 48736259d8) */
+    /* the MCP server instructions and mounted-route guidance the committed head renders (omp PromptSurface
+     * mcpInstructions / mcpRoutes); a held change rides the mcp-instructions notice */
     json_t *mcp_committed;
     char *mcp_routes_committed;
     strvec_t mcp_routed_committed;
-    char *prompt_tool_sig; /* the top-level tools the base prompt was built for */
-    bool mcp_hold;         /* this rebuild keeps the committed MCP state */
+    struct heads *heads; /* committed request heads per model (head.c) */
     const ai_model_t *compact_reader; /* a compact-first switch's target (the reader of the manual pass), else NULL */
     struct app *spawner;
     bool print_wait_expired; /* print mode's async.printWake wait reached --max-time with jobs still running */
@@ -384,11 +382,20 @@ typedef struct {
 size_t app_role_model_cycle(app_t *a, app_role_model_t **out, int *current);
 void app_role_model_cycle_free(app_role_model_t *v, size_t n);
 void app_apply_role_model(app_t *a, const app_role_model_t *e);
+/* live prompt inputs or tools changed (proposeHeadRefresh / #applyActiveToolsByName): the committed head folds now
+ * when allowed, else the change is held for a warm cache and rides notices (head.c) */
 void app_rebuild_system_prompt(app_t *a);
-/* MCP tools were synced (a server connected, reconnected or went away): before the first message the prompt is
- * rebuilt with the live servers; afterwards an MCP-only change leaves the base prompt byte-stable and reaches the model
- * through the mcp-instructions notice (omp 48736259d8) */
-void app_mcp_surface_changed(app_t *a);
+/* the base system prompt rendered over live state, with the notice baselines it declares (head.c folds it) */
+typedef struct {
+    json_t *blocks;         /* system prompt blocks */
+    json_t *mcp;            /* MCP server instructions shown */
+    char *routes;           /* mounted MCP route guidance shown */
+    strvec_t routed;
+    bool catalog_delivered; /* block 0 carries the tool-command catalog */
+} app_render_t;
+void app_render_base(app_t *a, app_render_t *r);
+void app_render_commit(app_t *a, const app_render_t *r);
+void app_render_free(app_render_t *r);
 /* takeMcpInstructionsNotice: the hidden notice of server instructions the model has not seen (added, changed or
  * withdrawn since the base prompt and the notices still in context), or NULL; owned message */
 json_t *app_take_mcp_instructions_notice(app_t *a);

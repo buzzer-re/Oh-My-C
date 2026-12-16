@@ -234,18 +234,13 @@ static bool run_current(cache_warmer_t *w, run_t *r) {
 }
 
 /* the specs as the wire carries them: a refreshed MCP tool keeps its name */
+/* the tool specs the next request sends (the committed head, else the live tools) */
 static uint64_t tools_fingerprint(agent_t *ag) {
-    uint64_t h = 1469598103934665603ULL;
-    pthread_mutex_lock(&ag->mu);
-    for (size_t i = 0; i < ag->tools.n; i++) {
-        agent_tool_t *t = ag->tools.v[i];
-        h = fnv(h, t->name);
-        h = fnv(h, t->description);
-        char *sc = t->parameters ? json_dump(t->parameters, 0) : NULL;
-        h = fnv(h, sc);
-        free(sc);
-    }
-    pthread_mutex_unlock(&ag->mu);
+    json_t *tools = agent_request_tools(ag);
+    char *d = json_dump(tools, 0);
+    uint64_t h = fnv(1469598103934665603ULL, d);
+    free(d);
+    json_free(tools);
     return h;
 }
 
@@ -1124,6 +1119,8 @@ static bool prompt_cache_persistent(const ai_model_t *m) {
     return str_eq(m->provider, "openai-codex") && (!m->base_url || strstr(m->base_url, "chatgpt.com"));
 }
 
+bool cachewarm_persistent(const ai_model_t *m) { return m && prompt_cache_persistent(m); }
+
 void cache_status_free(cache_status_t *st) {
     free(st->reason_from), free(st->reason_to), free(st->warming_reason);
     memset(st, 0, sizeof *st);
@@ -1342,4 +1339,73 @@ bool cachewarm_status(app_t *a, int64_t now, int64_t next_tokens, cache_status_t
     out->cached_tokens = prompt_tokens;
     out->next_tokens = next_tokens;
     return true;
+}
+
+/* #promptCacheWarmFor: `m`'s newest cached reply on the branch (or the warmer's live entry for it) is within the cache
+ * lifetime, with no history rewrite after it; a persistent cache stays warm */
+bool cachewarm_prefix_warm(app_t *a, const ai_model_t *m, int64_t now) {
+    if (!m || !a->session) return false;
+    bool have = false, compacted = false, missed = false;
+    int64_t ts = 0, warmed = 0;
+    const char *otier = NULL;
+    session_lock(a->session);
+    json_t *path = a->session->leaf_id ? session_path_to(a->session, a->session->leaf_id) : NULL, *e;
+    session_unlock(a->session);
+    json_arr_foreach(path, i, e) {
+        const char *t = json_get_str(e, "type");
+        if (str_eq(t, "compaction")) {
+            if (have) compacted = true;
+        } else if (str_eq(t, "reset_boundary")) {
+            have = false;
+        } else if (str_eq(t, "model_usage")) {
+            const json_t *cr = json_get_obj(e, "cacheRefresh");
+            if (!cr || !have || !str_eq(json_get_str(e, "provider"), m->provider) || !str_eq(json_get_str(e, "model"), m->id)) continue;
+            bool cached = json_get_bool(cr, "hit", false) || json_get_int(json_get_obj(e, "usage"), "cacheWrite", 0) > 0;
+            warmed = cached ? json_get_int(cr, "sentAt", 0) : 0;
+            missed = !cached;
+        } else if (str_eq(t, "message")) {
+            const json_t *msg = json_get_obj(e, "message");
+            if (!str_eq(json_get_str(msg, "role"), "assistant") || str_eq(json_get_str(msg, "stopReason"), "error")) continue;
+            const json_t *u = json_get_obj(msg, "usage");
+            if (json_get_int(u, "cacheRead", 0) + json_get_int(u, "cacheWrite", 0) <= 0) continue;
+            const char *mid = json_get_str(msg, "model");
+            json_t *b;
+            json_arr_foreach(json_get_arr(msg, "content"), k, b) {
+                if (str_eq(json_get_str(b, "type"), "fallback") && json_get_str(json_get_obj(b, "from"), "model"))
+                    mid = json_get_str(json_get_obj(b, "from"), "model");
+            }
+            if (!str_eq(json_get_str(msg, "provider"), m->provider) || !str_eq(mid, m->id)) continue;
+            have = true;
+            ts = json_get_int(msg, "timestamp", 0);
+            otier = observed_tier(u);
+            warmed = 0;
+            missed = compacted = false;
+        }
+    }
+    if (!have || compacted || missed) {
+        json_free(path);
+        return false;
+    }
+    if (prompt_cache_persistent(m)) {
+        json_free(path);
+        return true;
+    }
+    bool oauth = str_eq(m->api, "anthropic-messages") && anthropic_model_is_oauth(m, NULL);
+    const char *tier = otier ? otier : cachewarm_tier(m, NULL, oauth);
+    json_free(path); /* otier points at a static string */
+    int64_t secs = tier ? ttl_seconds(m, tier) : -1;
+    if (secs < 0) return false;
+    int64_t expires = MAX(ts, warmed) + secs * 1000;
+    /* the warmer's live keepalive can outlast what the branch records */
+    cache_warmer_t *w = a->warmer;
+    if (w) {
+        pthread_mutex_lock(&w->mu);
+        if (w->entry.active && w->entry.model && str_eq(w->arm_session, session_id(a->session)) &&
+            str_eq(w->entry.model->provider, m->provider) && str_eq(w->entry.model->id, m->id)) {
+            int64_t es = ttl_seconds(w->entry.model, w->entry.tier);
+            if (es >= 0) expires = MAX(expires, w->entry.touched_at + es * 1000);
+        }
+        pthread_mutex_unlock(&w->mu);
+    }
+    return now < expires;
 }

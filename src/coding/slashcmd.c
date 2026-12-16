@@ -3,6 +3,7 @@
 
 #include "coding/advisor.h"
 #include "coding/debugtools.h"
+#include "coding/head.h"
 #include "coding/memory.h"
 #include "coding/modelctl.h"
 #include "coding/modelpreset.h"
@@ -32,6 +33,7 @@ static void h_modelpreset(const slash_parsed_t *, slash_rt_t *, slash_result_t *
 static void h_prewalk(const slash_parsed_t *, slash_rt_t *, slash_result_t *);
 static void h_advisor(const slash_parsed_t *, slash_rt_t *, slash_result_t *);
 static void h_compact(const slash_parsed_t *, slash_rt_t *, slash_result_t *);
+static void h_refresh(const slash_parsed_t *, slash_rt_t *, slash_result_t *);
 static void h_shake(const slash_parsed_t *, slash_rt_t *, slash_result_t *);
 static void h_handoff(const slash_parsed_t *, slash_rt_t *, slash_result_t *);
 static void h_retry(const slash_parsed_t *, slash_rt_t *, slash_result_t *);
@@ -107,6 +109,7 @@ static const struct {
     {"clear", NULL, true, NULL},
     {"delete", NULL, true, NULL},
     {"compact", "remote handoff shake soft", true, h_compact},
+    {"refresh", NULL, true, h_refresh},
     {"shake", "*", true, h_shake},
     {"handoff", NULL, true, h_handoff},
     {"resume", NULL, true, NULL},
@@ -847,6 +850,13 @@ static void compact_text(slash_rt_t *rt, slash_result_t *res, const char *mode, 
     }
     free(err);
     free(focus);
+}
+
+/* builtin-lifecycle.ts /refresh: session.foldHead() */
+static void h_refresh(const slash_parsed_t *c, slash_rt_t *rt, slash_result_t *res) {
+    (void)c, (void)res;
+    out(rt, head_refresh(rt->app) ? "Applied the held context changes. The next request rewrites the cached prompt (one cache break)."
+                                  : "Nothing to apply; the model already has the current context.");
 }
 
 static void h_shake(const slash_parsed_t *c, slash_rt_t *rt, slash_result_t *res) {

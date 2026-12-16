@@ -58,6 +58,12 @@ typedef struct {
 bool cachewarm_status(app_t *a, int64_t now, int64_t next_tokens, cache_status_t *out);
 void cache_status_free(cache_status_t *st);
 
+/* the head-fold policy's cache facts (agent-session.ts #promptCacheWarmFor / #promptCachePersistentFor): whether the
+ * branch's newest cached reply of `m` (or the warmer's live entry for it) is still within its lifetime, with no
+ * compaction or missed refresh after it; whether `m` keeps its prompt cache without a lifetime */
+bool cachewarm_prefix_warm(app_t *a, const ai_model_t *m, int64_t now);
+bool cachewarm_persistent(const ai_model_t *m);
+
 /* /session's Prompt Cache rows: label, value, tone ("w": warning) triples (promptCacheDetails; src/ui/statusline.c) */
 void ui_prompt_cache_details(const cache_status_t *st, int64_t now, strvec_t *out);
 

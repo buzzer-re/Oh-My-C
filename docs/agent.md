@@ -289,9 +289,8 @@ assistant message, and then the whole session is written at once.
   `title-fork` (owned by the prompt it forked from), the title model `title`. `/session` and RPC
   `get_session_stats` add the usage of `model_usage` entries on the active branch since the latest compaction's kept
   window or `/clear` (omp `forEachActiveModelUsage`), and `/session` counts a `task` result's subagent usage.
-- **`system-prompt-digest`** custom entry (omp `recordReplyPrompt`): before a primary reply with output joins the
-  branch, the digest of the prompt it was produced under (the request's system prompt blocks chained through Zig's
-  wyhash, seeded with the block count, as hex), unless it is already the branch's newest record.
+- **`committed-head`** custom entry: the request head a primary request first sent (see Committed request heads); omp
+  19.7 dropped the `system-prompt-digest` record it replaces.
 - **Exit diagnostics** (`coding/restore.c`, omp `session/exit-diagnostics.ts`): every `tool_execution_start` event
   appends a `tool_execution_start` custom entry before the tool runs (`{toolCallId, toolName, startedAt, args?, intent?}`,
   `args` only the `command` / `path` arguments, each cut at 200 UTF-16 units plus `…`), so the result follows it on the
@@ -461,8 +460,46 @@ missing value is nothing); `--system-prompt-template` or a discovered `SYSTEM_TE
 fails the launch (`error: Invalid system prompt template: TemplateError: …`), a `systemPromptTemplates` file that
 fails to render is logged and the bundled prompt is used.
 
-`app_rebuild_system_prompt()` re-renders it when tools, plan mode or memory change. The prompt is
-byte-stable across turns: the volatile date and cwd ride on user messages instead (below).
+`app_rebuild_system_prompt()` proposes a re-render when tools, MCP servers, skills, memory, settings or workspace roots
+change; whether it reaches the model now is the committed head's decision (below). The prompt is byte-stable across
+turns: the volatile date and cwd ride on user messages instead (below).
+
+### Committed request heads (`src/coding/head.c`)
+
+Every request is an extension of the last, except at a sanctioned fold (omp b71f0e1662; `session-tools.ts`
+`#commitHead`, `agent-session.ts` `headFoldAllowed`). Each model has a committed head: the base system prompt and the
+pinned tool specs (`agent_t.wire_tools`, omp `WireTools`) its requests send, keyed by provider, model id and upstream
+pin (`agent_model_key`, omp `wireModelKey`). Calls always execute against the live tools; only the wire moves at a fold.
+
+- **Fold or hold.** A live change renders a candidate over live state (`app_render_base`) and folds it when allowed:
+  the head was never sent, the model's prompt cache is persistent, cold (`cachewarm_prefix_warm`: the branch's newest
+  cached reply of that model, or the warmer's live entry, is past its lifetime, or a compaction or missed refresh
+  followed it) and no dispatched request is writing it, or a forced event happened since the head was folded.
+  `context.applyToolChangesImmediately` also folds a change of the declared tools. Otherwise the change is held:
+  the hidden `tool-roster-notice` (tools enabled, withdrawn, with changed parameters, or restored, each told once),
+  the `mcp-instructions-notice`, the tool-command mount notice and the `skill-notice` tell the model, with the next
+  user prompt and at the next tool-loop boundary. Reverting a change clears what it held. The notice baselines
+  (skills, MCP instructions and routes, mounted commands) follow only what a fold declared (`app_render_commit`).
+- **Reconcile** (`head_before_call`, the agent's `before_request` hook): before each model call held drift folds once
+  allowed (a cache that went cold during a pause), an unsent head re-pins the live tools for free, and a model change
+  takes that model's own head: one still warm from earlier in this process (or persisted on the branch) is reused
+  unchanged, so a round trip back reads its cache.
+- **Forced events** (`head_force`): compaction, shake, tool-output pruning (`app_reload_context`), `/memory clear`,
+  plan mode changes and `/refresh`. `/refresh` (`head_refresh`, omp `foldHead`) rereads context files, rules and skills
+  from disk and folds when the live head differs ("Applied the held context changes. The next request rewrites the
+  cached prompt (one cache break)."), else answers "Nothing to apply; the model already has the current context.".
+- **Persistence.** The first request that sends a fold writes a `committed-head` custom entry
+  (`{version, modelKey, systemPrompt, wire: {modelKey, tools, standby: [], intentTracing, pruned: false},
+  parameterHashes}`; parameter hashes are `Bun.hash(JSON.stringify(schema))` in base 36, so omp reads them), placed
+  before the prompt's user message as omp's queued write lands. A transcript change (resume, `/new`, a switch,
+  branch or tree move, `/clear`) restarts the heads: the branch's newest head for the current model (searched back to a
+  `/clear` boundary) stays committed while its cache may be warm; one another version rendered counts as folded before
+  the restart, so it folds at its next use. HTML exports keep the entry with its data cleared (`entriesForExport`).
+- Side requests that share the conversation prefix (compaction summaries, handoff, ephemeral turns) send the
+  committed tool head too.
+- Not ported: provider tool carries (Anthropic tool controls, OpenAI Responses `additional_tools`, standby tools),
+  extension prompt rewrites, security-setting and account-failover folds (omc has neither the security scan,
+  secret obfuscation nor retry account rotation), and a fork inheriting its parent's prompt-cache key.
 
 ### Prompt templates (`src/prompt/template.c`)
 
@@ -536,9 +573,9 @@ misses); a missing path or a file not named `SKILL.md` is logged as a warning. T
 skill's description as authored, whitespace collapsed to one line, never cut or model-condensed, so its trigger words
 reach the model (omp 5ad9e0ab89 removed the routing-hint compression); the `/skillful` notice lists them the same way.
 
-The system prompt lists a snapshot of the skills taken at startup (and on a cwd change). A skill that `learn` or
-`manage_skill` writes or deletes mid-session reloads the registry only, so `skill://` and `/skill:` find it at once
-while the prompt stays byte-identical for the provider cache. A `skill://` name no loaded skill owns rediscovers the
+The system prompt lists the skills its committed head declared. A skill that `learn` or `manage_skill` writes or
+deletes mid-session reloads the registry only, so `skill://` and `/skill:` find it at once while the prompt keeps its
+list until the next fold. A `skill://` name no loaded skill owns rediscovers the
 main session's skills (at most once every 2 seconds; a subagent's list is fixed). The model learns of what changed
 through a hidden `skill-notice` message (`prompts/system/skill-notice.md`) that rides with the next user prompt:
 skills added, skills whose description changed, and skills removed, compared with the prompt's list plus the notices

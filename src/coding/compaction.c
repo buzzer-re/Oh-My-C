@@ -162,13 +162,13 @@ static int64_t nonmessage_tokens(app_t *a) {
     char *sys = json_dump(a->agent->system_prompt, 0);
     int64_t n = text_tokens(sys);
     free(sys);
-    for (size_t i = 0; i < a->agent->tools.n; i++) {
-        json_t *w = agent_tool_wire(a->agent->tools.v[i]);
+    json_t *tools = agent_request_tools(a->agent), *w;
+    json_arr_foreach(tools, i, w) {
         char *d = json_dump(w, 0);
         n += text_tokens(d);
         free(d);
-        json_free(w);
     }
+    json_free(tools);
     pthread_mutex_unlock(&a->agent->mu);
     return n;
 }
@@ -946,8 +946,7 @@ static bool anthropic_compact(app_t *a, const ai_model_t *m, const prep_t *p, co
     /* the live system prompt and tools, so the summarized prefix matches what the turns sent */
     pthread_mutex_lock(&a->agent->mu);
     json_t *sys = json_clone(a->agent->system_prompt);
-    json_t *tools = json_arr();
-    for (size_t i = 0; i < a->agent->tools.n; i++) json_push(tools, agent_tool_wire(a->agent->tools.v[i]));
+    json_t *tools = agent_request_tools(a->agent); /* the committed head the turns sent */
     pthread_mutex_unlock(&a->agent->mu);
     /* transform the whole history as the live turn does, then cut it. Date/cwd reminder controls are the only messages
      * the transform inserts: count past them, and leave out any at the cut, so the kept turns follow the summarized
@@ -1966,8 +1965,7 @@ static bool handoff_build(app_t *a, const char *focus, handoff_req_t *h, char **
         while (pi >= 0 && json_len(msgs) > (size_t)pi) json_free(json_arr_remove(msgs, json_len(msgs) - 1));
     }
     h->sys = json_clone(a->agent->system_prompt);
-    h->tools = json_arr();
-    for (size_t i = 0; i < a->agent->tools.n; i++) json_push(h->tools, agent_tool_wire(a->agent->tools.v[i]));
+    h->tools = agent_request_tools(a->agent);
     h->main_sid = a->agent->session_id ? xstrdup(a->agent->session_id) : NULL;
     pthread_mutex_unlock(&a->agent->mu);
     json_push(msgs, user_text(prompt ? prompt : "", "agent"));

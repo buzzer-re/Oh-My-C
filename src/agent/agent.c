@@ -702,6 +702,8 @@ void agent_free(agent_t *a) {
     vec_free(&a->listeners);
     json_free(a->messages);
     json_free(a->system_prompt);
+    json_free(a->wire_tools);
+    free(a->wire_key);
     json_free(a->steering);
     json_free(a->follow_up);
     json_free(a->asides);
@@ -728,6 +730,66 @@ void agent_set_system_prompt_parts(agent_t *a, json_t *parts) {
     pthread_mutex_lock(&a->mu);
     json_free(a->system_prompt);
     a->system_prompt = parts ? parts : json_arr();
+    pthread_mutex_unlock(&a->mu);
+}
+
+/* getUpstreamPin's singleRoutingOnly: the one upstream an aggregator routing pins */
+static const char *single_routing_only(const json_t *routing) {
+    const json_t *only = json_get_arr(routing, "only");
+    if (json_len(only) != 1 || !json_is_str(json_at(only, 0)) || !*json_sv(json_at(only, 0))) return NULL;
+    return json_sv(json_at(only, 0));
+}
+
+char *agent_model_key(const ai_model_t *m, size_t *len) {
+    const char *pin = NULL;
+    if (m->compat && json_get(m->compat, "vercelGatewayRouting"))
+        pin = single_routing_only(json_get(m->compat, "vercelGatewayRouting"));
+    else if (m->compat && json_get(m->compat, "openRouterRouting"))
+        pin = single_routing_only(json_get(m->compat, "openRouterRouting"));
+    sb_t b = SB_INIT;
+    sb_append(&b, m->provider ? m->provider : "");
+    sb_putc(&b, 0);
+    sb_append(&b, m->id ? m->id : "");
+    sb_putc(&b, 0);
+    if (pin) sb_append(&b, pin);
+    *len = b.len;
+    return sb_detach(&b);
+}
+
+json_t *agent_live_wire_tools(agent_t *a) {
+    json_t *tools = json_arr();
+    pthread_mutex_lock(&a->mu);
+    for (size_t i = 0; i < a->tools.n; i++) json_push(tools, agent_tool_wire(a->tools.v[i]));
+    pthread_mutex_unlock(&a->mu);
+    return tools;
+}
+
+json_t *agent_request_tools(agent_t *a) {
+    pthread_mutex_lock(&a->mu);
+    json_t *r = NULL;
+    if (a->wire_tools && a->model) {
+        size_t n;
+        char *key = agent_model_key(a->model, &n);
+        if (n == a->wire_key_len && !memcmp(key, a->wire_key, n)) r = json_clone(a->wire_tools);
+        free(key);
+    }
+    if (!r) r = agent_live_wire_tools(a);
+    pthread_mutex_unlock(&a->mu);
+    return r;
+}
+
+void agent_set_wire_tools(agent_t *a, json_t *tools, const char *key, size_t key_len) {
+    pthread_mutex_lock(&a->mu);
+    json_free(a->wire_tools);
+    free(a->wire_key);
+    a->wire_tools = tools;
+    a->wire_key = NULL;
+    if (tools) {
+        a->wire_key = xmalloc(key_len + 1);
+        memcpy(a->wire_key, key, key_len);
+        a->wire_key[key_len] = 0;
+    }
+    a->wire_key_len = tools ? key_len : 0;
     pthread_mutex_unlock(&a->mu);
 }
 
@@ -1353,6 +1415,7 @@ static void on_ai_event(void *ud, const ai_event_t *ev) {
 
 static json_t *stream_assistant(agent_t *a, int *ttsr_abort, json_t **cursor_results) {
     json_t *ctx_msgs = NULL;
+    if (a->hooks.before_request) a->hooks.before_request(a->hooks.ud, a);
     pthread_mutex_lock(&a->mu);
     json_t *snapshot = json_clone(a->messages);
     pthread_mutex_unlock(&a->mu);
@@ -1363,9 +1426,8 @@ static json_t *stream_assistant(agent_t *a, int *ttsr_abort, json_t **cursor_res
             snapshot = t;
         }
     }
-    json_t *tools = json_arr();
     pthread_mutex_lock(&a->mu);
-    for (size_t i = 0; i < a->tools.n; i++) json_push(tools, agent_tool_wire(a->tools.v[i]));
+    json_t *tools = agent_request_tools(a); /* the committed tool head, not the live getters */
     json_t *sys = json_clone(a->system_prompt);
     pthread_mutex_unlock(&a->mu);
     /* provider-boundary image policy (omp transformProviderContext): count/byte budgets, STB WebP rewrite,

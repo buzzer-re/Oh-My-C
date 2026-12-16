@@ -54,6 +54,7 @@
 #include "ai/kiro.h"
 #include "ai/provider_anthropic.h"
 #include "ai/ai_images.h"
+#include "coding/head.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -370,7 +371,6 @@ static json_t *provider_refusal_data(const json_t *m) {
         if (json_get(m, tail[i]) && !json_is_null(json_get(m, tail[i]))) json_set(d, tail[i], json_clone(json_get(m, tail[i])));
     return d;
 }
-static void record_reply_prompt(app_t *a, const json_t *reply);
 
 /* messages.ts logTurnError: a turn ending in an error leaves one warn-level line, labeled provider or agent-loop, with
  * the fields that make recurring provider failures diagnosable from the log alone (omp #6177), including the provider
@@ -410,6 +410,7 @@ static void on_agent_event(void *ud, const agent_event_t *ev) {
         a->power_held = true;
     }
     if (ev->type == AGENT_EV_AGENT_END && a->requests) reqmon_release(a->requests);
+    if (ev->type == AGENT_EV_AGENT_END) head_run_ended(a);
     if (ev->type == AGENT_EV_AGENT_END && !a->opts.subagent && a->power_held) {
         power_release();
         a->power_held = false;
@@ -567,11 +568,11 @@ static void on_agent_event(void *ud, const agent_event_t *ev) {
             } else session_append_custom_message(a->session, ctype, txt, false);
             free(txt);
         } else if (role && a->session) {
-            if (str_eq(role, "assistant")) record_reply_prompt(a, ev->message);
             session_append_message(a->session, ev->message);
         }
         report_persist_error(a);
         if (str_eq(role, "assistant")) {
+            head_reply_settled(a);
             json_t *u = json_get(ev->message, "usage");
             costgate_add(a, json_get_num(json_get(u, "cost"), "total", 0));
             __atomic_add_fetch(&a->output_tokens, json_get_int(u, "output", 0), __ATOMIC_SEQ_CST);
@@ -899,52 +900,17 @@ void app_flush_warm_usage(app_t *a) {
     json_free(u);
 }
 
-/* systemPromptDigest: the blocks chained through wyhash, seeded with their count */
-static char *prompt_digest(const json_t *blocks) {
-    uint64_t h = (uint64_t)json_len(blocks);
-    const json_t *b;
-    json_arr_foreach((json_t *)blocks, i, b) {
-        const char *s = json_sv(b) ? json_sv(b) : "";
-        h = hash_wyhash(h, s, strlen(s));
-    }
-    return xasprintf("%llx", (unsigned long long)h);
-}
-
 static void hook_on_request(void *ud, agent_t *ag, const ai_model_t *m, const ai_context_t *ctx, const ai_stream_opts_t *o) {
     UNUSED(ag);
     app_t *a = ud;
     cachewarm_start(a->warmer, m, ctx, o); /* every main-loop request owns the warmer */
-    /* recordPrimaryModelCall: the prompt this primary call is sent with */
-    free(a->captured_prompt_digest);
-    a->captured_prompt_digest = ctx && ctx->system_prompt ? prompt_digest(ctx->system_prompt) : NULL;
+    head_dispatched(a, m);                 /* past the gates: the captured head goes out */
 }
 
-/* recordReplyPrompt: before a primary reply carrying output joins the branch, the digest of the prompt it was produced
- * under, unless it is already the branch's newest record (system-prompt-digest custom entry) */
-static void record_reply_prompt(app_t *a, const json_t *reply) {
-    char *digest = a->captured_prompt_digest;
-    a->captured_prompt_digest = NULL;
-    if (!digest || !a->session) {
-        free(digest);
-        return;
-    }
-    bool output = false;
-    const json_t *blk;
-    json_arr_foreach(json_get_arr(reply, "content"), i, blk) {
-        if (!str_eq(json_get_str(blk, "type"), "text") || (json_get_str(blk, "text") && *json_get_str(blk, "text"))) output = true;
-    }
-    if (output) {
-        json_t *path = session_path_to(a->session, a->session->leaf_id);
-        const char *recorded = NULL;
-        for (size_t i = json_len(path); i-- > 0 && !recorded;) {
-            const json_t *e = json_at(path, i);
-            if (str_eq(json_get_str(e, "type"), "custom") && str_eq(json_get_str(e, "customType"), "system-prompt-digest"))
-                recorded = json_get_str(e, "data") ? json_get_str(e, "data") : "";
-        }
-        if (!str_eq(recorded, digest)) session_append_custom(a->session, "system-prompt-digest", json_str(digest));
-        json_free(path);
-    }
-    free(digest);
+/* reconcileHead + noteHeadInFlight: held changes fold once allowed, and the request captures the committed head */
+static void hook_before_request(void *ud, agent_t *ag) {
+    UNUSED(ag);
+    head_before_call(ud);
 }
 
 static void warm_settings_changed(void *ud) { cachewarm_mode_changed(((app_t *)ud)->warmer); }
@@ -1624,15 +1590,22 @@ static void maybe_restore_primary(app_t *a) {
 static void hook_turn_boundary(void *ud, agent_t *ag, const json_t *assistant) {
     app_t *a = ud;
     cmp_mid_turn(ud, assistant);
+    bool step = head_take_step_due(a);
     if (ag->mcp_tools_dirty && a->mcp) { /* the call that loaded tools returned: they reach this session's next request */
         ag->mcp_tools_dirty = 0;
+        step = true;
         mcp_sync_tools(a->mcp, ag);
         tools_finalize(ag, a->opts.tools);
-        app_mcp_surface_changed(a);
+        app_rebuild_system_prompt(a);
         xdnotice_sync(a, NULL);
-        /* takeStepNotices: a tool-surface change a call made reaches the next model call, not the next prompt */
+    }
+    if (step || head_take_step_due(a)) {
+        /* takeStepNotices: a tool-surface change (a call that loaded tools, a held head change) reaches the next model
+         * call, not the next prompt */
         json_t *xn = xdnotice_take(a);
         if (xn) agent_steer(ag, xn);
+        json_t *rn = head_take_roster_notice(a);
+        if (rn) agent_steer(ag, rn);
         json_t *mn = app_take_mcp_instructions_notice(a);
         if (mn) agent_steer(ag, mn);
     }
@@ -2266,6 +2239,7 @@ static void install_agent(app_t *a) {
     ag->hooks.prepare_request = hook_prepare;
     if (!a->requests) a->requests = reqmon_new();
     ag->hooks.on_request = hook_on_request;
+    ag->hooks.before_request = hook_before_request;
     ag->hooks.should_retry = hook_should_retry;
     ag->hooks.transform_context = hook_transform;
     ag->hooks.finalize_error = hook_finalize_error;
@@ -2363,17 +2337,10 @@ static void install_agent(app_t *a) {
     tools_finalize(ag, a->opts.tools);
 }
 
-/* the top-level tools (name, label, description) a base prompt renders */
-static char *tool_surface_sig(agent_t *ag) {
-    sb_t b = SB_INIT;
-    if (ag)
-        for (size_t i = 0; i < ag->tools.n; i++)
-            sb_appendf(&b, "%s=%s|%s\x02", ag->tools.v[i]->name, ag->tools.v[i]->label ? ag->tools.v[i]->label : "",
-                       ag->tools.v[i]->description ? ag->tools.v[i]->description : "");
-    return sb_detach(&b);
-}
-
-void app_rebuild_system_prompt(app_t *a) {
+/* buildSystemPrompt over live state (session-tools.ts #renderHead): tools, skills, MCP, memory and workspace roots as they
+ * are now; nothing is published (see app_render_commit) */
+void app_render_base(app_t *a, app_render_t *r) {
+    memset(r, 0, sizeof *r);
     think_reconcile(a); /* model / externalThinking changes rebuild the prompt */
     strvec_t names = {0};
     json_t *labels = json_obj();
@@ -2396,39 +2363,20 @@ void app_rebuild_system_prompt(app_t *a) {
     free(al);
     /* mounted MCP route guidance (a routed tool carries its catalog summary on the route line, no catalog line),
      * then the connected servers' instructions */
-    strvec_t routed = {0};
-    char *routes;
-    json_t *live_mi = scoped_mcp_instructions(a);
-    if (a->mcp_hold && a->mcp_committed) {
-        /* the committed base keeps the MCP state it rendered */
-        routes = a->mcp_routes_committed ? xstrdup(a->mcp_routes_committed) : NULL;
-        for (size_t i = 0; i < a->mcp_routed_committed.n; i++) strvec_push(&routed, a->mcp_routed_committed.v[i]);
-        json_free(live_mi);
-    } else {
-        routes = toolcmd_mcp_guidance(a->agent, &routed);
-        json_free(a->mcp_committed);
-        a->mcp_committed = live_mi;
-        free(a->mcp_routes_committed);
-        a->mcp_routes_committed = routes ? xstrdup(routes) : NULL;
-        strvec_free(&a->mcp_routed_committed);
-        for (size_t i = 0; i < routed.n; i++) strvec_push(&a->mcp_routed_committed, routed.v[i]);
-    }
-    if (routes) sb_appendf(&gen, "%s%s", gen.len ? "\n\n" : "", routes);
-    free(routes);
-    char *mi = mcp_instructions_render(a->mcp_committed);
+    r->routes = toolcmd_mcp_guidance(a->agent, &r->routed);
+    r->mcp = scoped_mcp_instructions(a);
+    if (r->routes) sb_appendf(&gen, "%s%s", gen.len ? "\n\n" : "", r->routes);
+    char *mi = mcp_instructions_render(r->mcp);
     if (mi && *mi) sb_appendf(&gen, "%s%s", gen.len ? "\n\n" : "", mi);
     free(mi);
-    char *tc_docs = json_len(mounted) ? toolcmd_prompt_docs(a->agent, &routed) : xstrdup("");
-    strvec_free(&routed);
+    char *tc_docs = json_len(mounted) ? toolcmd_prompt_docs(a->agent, &r->routed) : xstrdup("");
     strvec_t roots = {0};
     if (a->session) roots = session_additional_dirs(a->session);
-    discovery_t listed = a->disc; /* the prompt renders its skill snapshot, not the live registry */
-    listed.skills = a->prompt_skills.skills;
     sysprompt_opts_t so = {.cwd = a->cwd,
                            .additional_roots = &roots,
                            .model_name = label,
                            .tool_names = &names,
-                           .disc = &listed,
+                           .disc = &a->disc,
                            .custom_prompt = a->sys_custom,
                            .custom_template = a->opts.subagent ? NULL : a->opts.system_prompt_template,
                            .model_key = a->model ? label : NULL,
@@ -2447,38 +2395,42 @@ void app_rebuild_system_prompt(app_t *a) {
                            .generated_append = sb_cstr(&gen),
                            .tui_transcript = a->opts.has_ui && !a->opts.subagent,
                            .no_mcp_servers = a->agent->mcp_servers && !json_len(a->agent->mcp_servers)};
-    json_t *blocks = build_system_prompt(&so);
+    r->blocks = build_system_prompt(&so);
     strvec_free(&roots);
     sb_free(&gen);
     json_free(labels);
     json_free(refs);
     json_free(mounted);
     /* toolCommandCatalogNames: the mounted commands count as delivered when block 0 carries the tool-command docs */
-    const char *b0 = json_sv(json_at(blocks, 0));
-    xdnotice_base_rebuilt(a, !a->sys_custom && b0 && *tc_docs && strstr(b0, tc_docs));
+    const char *b0 = json_sv(json_at(r->blocks, 0));
+    r->catalog_delivered = !a->sys_custom && b0 && *tc_docs && strstr(b0, tc_docs);
     free(tc_docs);
-    agent_set_system_prompt_parts(a->agent, blocks);
     free(label);
     strvec_free(&names);
-    free(a->prompt_tool_sig);
-    a->prompt_tool_sig = tool_surface_sig(a->agent);
 }
 
-void app_mcp_surface_changed(app_t *a) {
-    bool started = a->agent && json_len(a->agent->messages) > 0;
-    if (!started || !a->mcp_committed) {
-        app_rebuild_system_prompt(a);
-        return;
-    }
-    /* MCP instructions and routes ride notices; only a changed top-level tool surface rebuilds, keeping them */
-    char *sig = tool_surface_sig(a->agent);
-    bool same = a->prompt_tool_sig && !strcmp(sig, a->prompt_tool_sig);
-    free(sig);
-    if (same) return;
-    a->mcp_hold = true;
-    app_rebuild_system_prompt(a);
-    a->mcp_hold = false;
+/* a fold publishes what its render declared: the notice baselines (skills, MCP instructions and routes, mounted
+ * tool commands) follow only what the model was actually shown */
+void app_render_commit(app_t *a, const app_render_t *r) {
+    json_free(a->mcp_committed);
+    a->mcp_committed = json_clone(r->mcp);
+    free(a->mcp_routes_committed);
+    a->mcp_routes_committed = r->routes ? xstrdup(r->routes) : NULL;
+    strvec_free(&a->mcp_routed_committed);
+    for (size_t i = 0; i < r->routed.n; i++) strvec_push(&a->mcp_routed_committed, r->routed.v[i]);
+    discovery_copy_skills(&a->prompt_skills, &a->disc);
+    xdnotice_base_rebuilt(a, r->catalog_delivered);
 }
+
+void app_render_free(app_render_t *r) {
+    json_free(r->blocks);
+    json_free(r->mcp);
+    free(r->routes);
+    strvec_free(&r->routed);
+    memset(r, 0, sizeof *r);
+}
+
+void app_rebuild_system_prompt(app_t *a) { head_propose(a); }
 
 #define MCP_INSTRUCTIONS_NOTICE_TYPE "mcp-instructions-notice"
 
@@ -2617,7 +2569,11 @@ static void load_session_into_agent(app_t *a) {
     session_context_free(&sc);
 }
 
-void app_reload_context(app_t *a) { load_session_into_agent(a); }
+/* a history rewrite (compaction, shake, pruning): the history the head's cache covered is gone, so held drift folds now */
+void app_reload_context(app_t *a) {
+    load_session_into_agent(a);
+    head_force(a);
+}
 
 void app_refresh_skills_and_commands(app_t *a) {
     if (!a->opts.no_skills) {
@@ -2626,7 +2582,6 @@ void app_refresh_skills_and_commands(app_t *a) {
         discovery_add_explicit_skills(&fresh, &a->skill_paths); /* a reload keeps the --skill ones */
         autolearn_adopt_skills(a, &fresh);
         discovery_free(&fresh);
-        discovery_copy_skills(&a->prompt_skills, &a->disc);
     }
     if (!a->opts.subagent) {
         commands_free(&a->file_cmds);
@@ -2931,7 +2886,8 @@ app_t *app_create(const app_opts_t *o, char **err) {
     }
     if (resumed && persist_tiers) app_append_service_tier_entry(a);
     if (!o->subagent) app_goal_restore(a);
-    app_rebuild_system_prompt(a);
+    if (resumed) head_restart(a); /* a resumed transcript keeps the head it was sent with while its cache may be warm */
+    else app_rebuild_system_prompt(a);
     xdnotice_init(a);
     if (!json_len(a->session->entries) && a->session->persist && a->model) {
         char *label = app_model_label(a);
@@ -2962,6 +2918,7 @@ void app_free(app_t *a) {
     free(a->expand_error);
     a->expand_error = NULL;
     xdnotice_free(a);
+    head_free(a);
     json_free(a->queue_snapshot);
     a->queue_snapshot = NULL;
     if (a->warmer) {
@@ -3003,7 +2960,6 @@ void app_free(app_t *a) {
     autolearn_free_skill_graveyard(a);
     strvec_free(&a->skill_paths);
     json_free(a->side_usage);
-    free(a->captured_prompt_digest);
     commands_free(&a->file_cmds);
     prompt_templates_free(&a->prompt_tpls);
     free(a->cwd);
@@ -3025,7 +2981,6 @@ void app_free(app_t *a) {
     json_free(a->mcp_committed);
     free(a->mcp_routes_committed);
     strvec_free(&a->mcp_routed_committed);
-    free(a->prompt_tool_sig);
     strvec_free(&a->retry_notes);
     strvec_free(&a->leftover_reported);
     strvec_free(&a->refusal_walk);
@@ -3571,8 +3526,7 @@ json_t *app_ephemeral_turn(app_t *a, const app_ephemeral_t *e, char **reply, cha
     pthread_mutex_lock(&a->agent->mu);
     json_t *msgs = json_clone(a->agent->messages);
     json_t *sys = json_clone(a->agent->system_prompt);
-    json_t *tools = json_arr();
-    for (size_t i = 0; i < a->agent->tools.n; i++) json_push(tools, agent_tool_wire(a->agent->tools.v[i]));
+    json_t *tools = agent_request_tools(a->agent); /* the conversation prefix's committed head */
     char *main_sid = a->agent->session_id ? xstrdup(a->agent->session_id) : NULL;
     pthread_mutex_unlock(&a->agent->mu);
     /* the in-flight streaming reply: its thinking blocks and joined text replace (or follow) the last message */
@@ -3706,6 +3660,7 @@ int app_branch_to(app_t *a, const char *entry_id) {
     else session_reset_leaf(a->session);
     load_session_into_agent(a);
     if (!entry_id) agent_replace_messages(a->agent, json_arr());
+    head_restart(a);
     advisor_reset(a->advisor);
     return 0;
 }
@@ -3940,6 +3895,7 @@ int app_navigate_tree(app_t *a, const char *target_id, bool summarize, const cha
     free(leaf);
     load_session_into_agent(a);
     if (!a->session->leaf_id) agent_replace_messages(a->agent, json_arr());
+    head_restart(a);
     advisor_reset(a->advisor);
     /* the context gauge follows the new branch: its last assistant usage */
     a->last_context_tokens = 0;
@@ -3966,6 +3922,7 @@ int app_clear_context(app_t *a) {
     if (a->session) session_append_reset_boundary(a->session);
     agent_replace_messages(a->agent, json_arr());
     a->last_context_tokens = 0;
+    head_restart(a);
     return 0;
 }
 
@@ -4505,6 +4462,8 @@ int app_prompt_ex(app_t *a, const char *text, json_t *images, json_t *notices) {
     /* the pending tool-command mount delta rides with the next user prompt, right before it */
     json_t *xn = xdnotice_take(a);
     if (xn) json_push(msgs, xn);
+    json_t *rn = head_take_roster_notice(a); /* tools enabled, withdrawn or reshaped since the committed head */
+    if (rn) json_push(msgs, rn);
     json_t *mn = app_take_mcp_instructions_notice(a); /* server instructions added, changed or withdrawn */
     if (mn) json_push(msgs, mn);
     json_t *sn = autolearn_take_skill_notice(a); /* skills written or found since the prompt listed them */
@@ -4975,6 +4934,7 @@ int app_new_session_in(app_t *a, const char *session_dir, const char *new_id) {
     agent_replace_messages(a->agent, json_arr());
     ttsr_reset_session(a->ttsr); /* the new transcript has no TTSR repeat history (omp ec0f18532e) */
     xdnotice_reset_announced(a);
+    head_restart(a);
     free(a->agent->session_id);
     a->agent->session_id = xstrdup(session_id(ns));
     char *label = app_model_label(a);
@@ -5008,6 +4968,7 @@ int app_switch_session(app_t *a, const char *path, char **err) {
     free(a->agent->session_id);
     a->agent->session_id = xstrdup(session_id(s));
     load_session_into_agent(a);
+    head_restart(a);
     app_note_folder(a);
     a->title_done = s->title != NULL;
     costgate_reseed(a);
@@ -5039,6 +5000,7 @@ int app_fork_from(app_t *a, const char *entry_id, const char *trigger, char **er
     app_bind_artifacts(a, old_dir);
     free(old_dir);
     load_session_into_agent(a);
+    head_restart(a);
     app_release_eval(a);
     return 0;
 }
@@ -5103,6 +5065,7 @@ int app_branch_from_btw(app_t *a, const char *question, const json_t *images, co
     a->last_context_tokens = ctx > 0 ? ctx : 0; /* the branched answer's usage is the context gauge */
     json_free(am);
     load_session_into_agent(a);
+    head_restart(a);
     advisor_reset(a->advisor);
     return 0;
 }
@@ -5418,7 +5381,6 @@ static void app_apply_cwd(app_t *a, const char *cwd) {
     discovery_free(&a->disc);
     discover_all(cwd, &a->disc, a->opts.no_context_files, a->opts.no_skills, a->opts.no_rules);
     discovery_add_explicit_skills(&a->disc, &a->skill_paths);
-    discovery_copy_skills(&a->prompt_skills, &a->disc);
     a->env->disc = &a->disc;
     ttsr_free(a->ttsr);
     a->ttsr = ttsr_new(&a->disc);
