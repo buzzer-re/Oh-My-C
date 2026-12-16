@@ -2268,6 +2268,47 @@ static size_t closer_index(const char *s, size_t n, const char *closer, size_t f
     return SIZE_MAX;
 }
 
+/* \p{Alphabetic}, approximated: ASCII letters, and non-ASCII outside the punctuation, symbol and emoji blocks */
+static bool alphabetic(uint32_t cp) {
+    if (cp < 0x80) return isalpha((int)cp);
+    return cp > 0xbf && !(cp >= 0x2000 && cp <= 0x2bff) && !(cp >= 0x3000 && cp <= 0x303f) &&
+           !(cp >= 0xfe00 && cp <= 0xfe0f) && !(cp >= 0xff00 && cp <= 0xff20) && cp < 0x1f000 && cp != 0xd7 && cp != 0xf7;
+}
+
+/* WORD: two or more letters, ASCII punctuation around them aside (`ig,`, `(so`) */
+static bool is_word(const char *t, size_t n) {
+    size_t i = 0;
+    while (i < n && ispunct((unsigned char)t[i])) i++;
+    int letters = 0;
+    while (i < n) {
+        uint32_t cp;
+        int k = utf8_decode(t + i, n - i, &cp);
+        if (!alphabetic(cp)) break;
+        letters++;
+        i += (size_t)k;
+    }
+    while (i < n && ispunct((unsigned char)t[i])) i++;
+    return letters >= 2 && i == n;
+}
+
+/* isWords: a dollar body of two side-by-side words and no backslash is prose about the delimiter, not TeX
+ * (math mode would run `$$so on$$` together; only a command could keep the space) */
+static bool is_words(const char *b, size_t n) {
+    if (memchr(b, '\\', n)) return false;
+    bool after = false;
+    for (size_t i = 0; i <= n;) {
+        size_t j = i;
+        while (j < n && !isspace((unsigned char)b[j])) j++;
+        bool word = is_word(b + i, j - i);
+        if (after && word) return true;
+        after = word;
+        if (j >= n) break;
+        while (j < n && isspace((unsigned char)b[j])) j++;
+        i = j;
+    }
+    return false;
+}
+
 bool tui_math_span_at(const char *s, size_t n, size_t at, size_t from, size_t lim, size_t *body, size_t *body_len,
                       size_t *end) {
     if (at >= n) return false;
@@ -2288,6 +2329,7 @@ bool tui_math_span_at(const char *s, size_t n, size_t at, size_t from, size_t li
     size_t close = ol == 1 ? scan_dollar(s, n, at) : closer_index(s, n, closer, bs);
     if (close == SIZE_MAX || close + ol > lim) return false;
     if (!strcmp(closer, "$$") && trim_start_len(s + bs, close - bs) == close - bs) return false;
+    if (s[at] == '$' && is_words(s + bs, close - bs)) return false; /* omp fdd665494f */
     *body = bs;
     *body_len = close - bs;
     *end = close + ol;

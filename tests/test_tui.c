@@ -2930,6 +2930,22 @@ static void test_latex(void) {
     t = tui_latex_render_in_text("Costs $5 and $10 today");
     CHECK_STR(t, "Costs $5 and $10 today");
     free(t);
+    { /* mathSpanAt: words side by side are prose about the delimiter, not TeX */
+        static const char *const cases[][2] = {
+            {"only with $$ ig, and unlike streaming, only on $$ closure", NULL},
+            {"so $it is$ ok", NULL},
+            {"$$ \\text{so on} $$", " \\text{so on} "},
+            {"$x and y$", "x and y"},
+            {"$$ab + cd$$", "ab + cd"},
+        };
+        for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {
+            const char *s = cases[i][0];
+            size_t n = strlen(s), at = (size_t)(strchr(s, '$') - s), b, bl, e;
+            bool ok = tui_math_span_at(s, n, at, 0, n, &b, &bl, &e);
+            CHECK(ok == (cases[i][1] != NULL));
+            if (ok && cases[i][1]) CHECK(bl == strlen(cases[i][1]) && !memcmp(s + b, cases[i][1], bl));
+        }
+    }
     /* latexToBlock */
     CHECK(block_eq("\\frac{1}{2}", false, false, W(" 1 ", "\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80", " 2 ")));
     CHECK(block_eq("x = \\frac{a+b}{c}", false, false, W("     a+b ", "x = \xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80", "      c  ")));
