@@ -2507,7 +2507,28 @@ static void test_inference_session_headers(void) {
     oai_apply_inference_headers(&h, &t.m, &o);
     CHECK_STR(http_headers_get(&h, "x-session-id"), "caller");
     http_headers_free(&h);
+    o.cache_retention = "none"; /* caching off: nothing to reuse, the side request keeps its own route (omp d76ce583ec) */
+    oai_apply_inference_headers(&h, &t.m, &o);
+    CHECK_STR(http_headers_get(&h, "x-session-id"), "side-1");
+    http_headers_free(&h);
+    o.cache_retention = NULL;
     json_free(t.raw);
+    /* an OpenAI Responses side request routes by the parent's session-id, keeping its own thread and request ids */
+    model_init(&t, "{\"id\":\"gpt\",\"api\":\"openai-responses\",\"provider\":\"openai\",\"compat\":{}}");
+    oai_apply_inference_headers(&h, &t.m, &o);
+    CHECK_STR(http_headers_get(&h, "session-id"), "main-1");
+    CHECK_STR(http_headers_get(&h, "thread-id"), "side-1");
+    CHECK_STR(http_headers_get(&h, "x-client-request-id"), "side-1");
+    http_headers_free(&h);
+    json_free(t.raw);
+    /* OpenRouter's sticky-routing session_id follows the parent (omp 0845bba5e9); the cache key stays pinned */
+    o.prompt_cache_key = "pinned";
+    char *sid = oai_prompt_cache_key(&o, 256, "session_"), *pk = oai_prompt_cache_key(&o, 64, "pc_");
+    CHECK_STR(sid, "main-1");
+    CHECK_STR(pk, "pinned");
+    free(sid);
+    free(pk);
+    o.prompt_cache_key = NULL;
     /* a host with its own session header gets only that */
     model_init(&t, "{\"id\":\"m\",\"api\":\"openai-completions\",\"provider\":\"x\",\"compat\":{\"sessionHeader\":\"x-sess\"}}");
     o.parent_session_id = NULL;

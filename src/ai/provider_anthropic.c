@@ -2502,7 +2502,7 @@ void anthropic_build_headers(const ai_model_t *m, const ai_stream_opts_t *o, con
         free(bearer);
         for (size_t i = 0; i < caller.n; i++) http_headers_set(h, caller.v[i].name, caller.v[i].value);
         /* buildGitHubCopilotAnthropicHeaders: the backend's session headers, Copilot's X-Client-Session-Id included */
-        ai_apply_inference_headers(h, m, o->session_id, o->parent_session_id, AI_PROTO_ANTHROPIC, false);
+        ai_apply_inference_headers(h, m, o->session_id, ai_cache_affinity_session(o), AI_PROTO_ANTHROPIC, false);
         free(beta_hdr);
         http_headers_free(&caller);
         free(base_url);
@@ -2597,7 +2597,7 @@ void anthropic_build_headers(const ai_model_t *m, const ai_stream_opts_t *o, con
                                           !http_headers_get(h, "Authorization"))) {
             http_headers_set(h, "X-Api-Key", api_key ? api_key : "");
         }
-        ai_apply_inference_headers(h, m, o->session_id, o->parent_session_id, AI_PROTO_ANTHROPIC, false);
+        ai_apply_inference_headers(h, m, o->session_id, ai_cache_affinity_session(o), AI_PROTO_ANTHROPIC, false);
     }
     free(beta_hdr);
     http_headers_free(&caller);

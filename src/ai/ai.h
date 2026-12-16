@@ -582,11 +582,15 @@ char *ai_rewrite_url(const char *url);
 /* Extract a human-readable error from a provider error body. Owned. */
 char *ai_extract_error(int status, const char *body);
 typedef enum { AI_PROTO_OPENAI, AI_PROTO_ANTHROPIC, AI_PROTO_GOOGLE } ai_protocol_t;
-/* applyInferenceHeaders: vercel attribution, the protocol's session headers, the generic `x-session-id` (routed by
- * the parent session for side requests) unless the host has its own (`compat_headers`: the model's compat
- * sessionHeader / promptCacheSessionHeader count), OpenCode's User-Agent and `x-opencode-session` */
+/* resolveCacheAffinitySessionId: the session a side request routes under to reach the worker holding its parent's
+ * prompt cache: the parent, unless there is none or caching is off ("none" retention keeps it on its own route) */
+const char *ai_cache_affinity_session(const ai_stream_opts_t *o);
+/* applyInferenceHeaders: vercel attribution, the protocol's session headers, the generic `x-session-id` unless the host
+ * has its own (`compat_headers`: the model's compat sessionHeader / promptCacheSessionHeader count), OpenCode's
+ * User-Agent and `x-opencode-session`. Routing headers (`session-id`, `x-session-id`, `x-opencode-session`) carry
+ * affinity_session_id when set (ai_cache_affinity_session); identity headers keep session_id. */
 void ai_apply_inference_headers(http_headers_t *h, const ai_model_t *m, const char *session_id,
-                                const char *parent_session_id, ai_protocol_t protocol, bool compat_headers);
+                                const char *affinity_session_id, ai_protocol_t protocol, bool compat_headers);
 /* text plus the retry-after hint and dump line the transport appended to its error err: for a provider whose own wording
  * wraps the failed response. Owned. */
 char *ai_rewrap_http_error(const char *text, const char *err);

@@ -63,7 +63,10 @@ followed by its result, text and thinking on the first call and without the turn
   `sessionHeader` / `promptCacheSessionHeader`) also gets `x-session-id`. A compat `additiveSessionHeader` rides next
   to them (GitHub Copilot's `/v1/messages` answers `msg_blocked` without `x-client-session-id`); the Copilot Messages
   path and hosted Anthropic web search apply them too. Side requests (`/btw`, recaps, other
-  ephemeral turns) route OpenCode's and the generic header by the parent session (`parent_session_id`).
+  ephemeral turns) route by the parent session (`ai_cache_affinity_session`, omp resolveCacheAffinitySessionId): the
+  routing headers `session-id` (first-party OpenAI and Codex), `x-session-id` and `x-opencode-session` carry the
+  parent while `thread-id` / `x-client-request-id` keep the side request's own id; OpenRouter's Responses `session_id`
+  body field follows the parent too. With `cacheRetention` "none" a side request keeps its own route.
 - Tool schema dialects (compat `toolSchemaFlavor`, omp applyToolSchemaFlavor): chat completions rewrites each tool's
   parameters into `moonshot-mfjs` (Moonshot/Kimi hosts: `moonshot_normalize_schema`, also on the Responses route after
   its sanitizer), `google` (Gemini behind GitHub Copilot: `google_normalize_schema`) or `grammar` (local backends).

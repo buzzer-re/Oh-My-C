@@ -1328,7 +1328,9 @@ static bool build_headers(http_headers_t *h, const ai_model_t *m, const ai_strea
         http_headers_set(h, "version", ai_codex_client_version());
         http_headers_set(h, "User-Agent", OMC_NAME "/" OMC_VERSION);
         if (!str_empty(o->session_id)) { /* codex-rs SESSION_ID_HEADER only: no underscore names (omp ad383b54c7) */
-            http_headers_set(h, "session-id", o->session_id);
+            /* the backend derives prompt-cache affinity from `session-id`: a side request shares its parent's */
+            const char *affinity = ai_cache_affinity_session(o);
+            http_headers_set(h, "session-id", affinity ? affinity : o->session_id);
             http_headers_set(h, "x-client-request-id", o->session_id);
         }
         http_headers_set(h, "Accept", "text/event-stream");
