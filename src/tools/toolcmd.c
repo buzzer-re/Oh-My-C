@@ -1254,9 +1254,43 @@ static bool cwd_relative_value(const char *v) {
     return !strstr(v, "://");
 }
 
+/* mayHoldPath: a property schema that can hold a path (a string, or an array of them); one that does not say (no type,
+ * `$ref`) may, one typed only as a number, boolean or object cannot, whatever its name (`max_per_file`, omp 9613017dee) */
+static bool may_hold_path(const json_t *schema, int depth) {
+    if (!json_is_obj(schema) || depth > 16) return true;
+    static const char *const any[] = {"anyOf", "oneOf"};
+    for (size_t k = 0; k < 2; k++) {
+        const json_t *variants = json_get_arr(schema, any[k]), *it;
+        if (!variants) continue;
+        bool some = false;
+        json_arr_foreach(variants, i, it) some |= may_hold_path(it, depth + 1);
+        if (!some) return false;
+    }
+    const json_t *all = json_get_arr(schema, "allOf"), *it;
+    if (all) json_arr_foreach(all, i, it) if (!may_hold_path(it, depth + 1)) return false;
+    const json_t *cv = json_get(schema, "const"), *ev = json_get_arr(schema, "enum");
+    if (cv || ev) {
+        bool str = cv ? json_is_str(cv) : false;
+        if (!cv) json_arr_foreach(ev, i, it) str |= json_is_str(it);
+        if (!str) return false;
+    }
+    const json_t *type = json_get(schema, "type");
+    if (json_is_str(type))
+        return str_eq(json_sv(type), "string") || (str_eq(json_sv(type), "array") && may_hold_path(json_get(schema, "items"), depth + 1));
+    if (json_is_arr(type)) {
+        bool string = false, array = false;
+        json_arr_foreach(type, i, it) {
+            string |= str_eq(json_sv(it), "string");
+            array |= str_eq(json_sv(it), "array");
+        }
+        return string || (array && may_hold_path(json_get(schema, "items"), depth + 1));
+    }
+    return true;
+}
+
 /* cwdRelativePathArgument: the first path argument resolving against the session cwd: a relative value, or a declared
- * path parameter left out (tools default it to the cwd); a property marked `"x-omp-path": false` is not a local path.
- * Owned key, *value NULL for an omitted one */
+ * path parameter left out (tools default it to the cwd); a property marked `"x-omp-path": false` is not a local path,
+ * nor one whose schema cannot hold a string. Owned key, *value NULL for an omitted one */
 static char *cwd_relative_path_argument(const json_t *args, const json_t *schema, const char **value) {
     strvec_t keys = {0};
     const char *k;
@@ -1268,8 +1302,10 @@ static char *cwd_relative_path_argument(const json_t *args, const json_t *schema
     *value = NULL;
     for (size_t i = 0; i < keys.n && !hit; i++) {
         if (!path_argument(keys.v[i])) continue;
-        const json_t *mark = json_get(json_get(json_get_obj(schema, "properties"), keys.v[i]), "x-omp-path");
+        const json_t *prop = json_get(json_get_obj(schema, "properties"), keys.v[i]);
+        const json_t *mark = json_get(prop, "x-omp-path");
         if (json_is_bool(mark) && !mark->u.b) continue;
+        if (!may_hold_path(prop, 0)) continue;
         const json_t *val = json_get(args, keys.v[i]);
         if (!val) {
             hit = xstrdup(keys.v[i]);
@@ -1362,9 +1398,11 @@ static void dispatch_call(void *ud, json_t *args, toolcli_result_t *res) {
         json_t *pv;
         json_obj_foreach(json_get_obj(t->parameters, "properties"), i, k, pv) if (!ck && str_eq(json_get_str(pv, "x-omp-path"), "cwd")) ck = k;
         const json_t *cv = ck ? json_get(args, ck) : NULL;
+        /* an MCP server resolves its own arguments independently of either local directory: an MCP tool keeps the
+         * explicit opt-in but skips the path-name check (omp 6deb3fdf17, 931e2fd66e) */
         if (ck && !cv) {
             if (shell_cwd_differs(d->shell_cwd, session_cwd)) json_set_str(args, ck, d->shell_cwd);
-        } else if (!(cv && json_is_str(cv) && path_is_absolute(json_sv(cv)))) {
+        } else if (!(cv && json_is_str(cv) && path_is_absolute(json_sv(cv))) && !t->mcp_server) {
             pkey = cwd_relative_path_argument(args, t->parameters, &pval);
         }
     }
