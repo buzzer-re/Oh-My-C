@@ -58,7 +58,7 @@ cd "$T/work"
 fail=0
 check() { # name expected-substring command...
     local name=$1 want=$2; shift 2
-    local out; out=$(timeout 30 "$@" </dev/null 2>&1)
+    local out; out=$(timeout "${CHECK_TIMEOUT:-30}" "$@" </dev/null 2>&1) # CHECK_TIMEOUT=<s> check ...: a driver running many cases
     if [[ "$out" == *"$want"* ]]; then echo "   ok  $name"; else echo "   FAIL $name: got: $out"; fail=1; fi
 }
 echo "== e2e"
@@ -1387,7 +1387,7 @@ if python3 -c 'import pty' 2>/dev/null; then
     check "tui predictions"  "predict tui ok"  python3 -I "$ROOT/tests/e2e/predict_tui.py" "$B" "$T/req.jsonl" "$T/predict"
     check "tui prediction timeout"  "predict timeout ok"  python3 -I "$ROOT/tests/e2e/predict_tui.py" "$B" "$T/req.jsonl" "$T/predict" timeout
     # the ask tool's HTML form (omp 18.18 html-form/dialog.ts): submit, validation, Other, inactivity timeout, cancel
-    mkdir -p "$T/ask_form" && check "tui ask form" "ask form tui ok"  python3 -I "$ROOT/tests/e2e/ask_form_tui.py" "$B" "$T/req.jsonl" "$T/ask_form"
+    mkdir -p "$T/ask_form" && CHECK_TIMEOUT=120 check "tui ask form" "ask form tui ok"  python3 -I "$ROOT/tests/e2e/ask_form_tui.py" "$B" "$T/req.jsonl" "$T/ask_form"
     # manual retry (omp TurnRecovery.retry, syncRetryHintRow): the idle "F5 to retry" row, tool replay, -c, nothing to retry
     mkdir -p "$T/retry_tui" && check "tui retry"  "retry tui ok"  python3 -I "$ROOT/tests/e2e/retry_tui.py" "$B" "$T/req.jsonl" "$T/retry_tui"
     # bare autolinks in assistant markdown: git@host addresses, www. addresses, a scheme glued to a word (omp lexer.ts)
