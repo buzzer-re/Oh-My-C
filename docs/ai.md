@@ -712,6 +712,11 @@ Every request runs omp's image policy before the provider converts messages (`ag
 4. **Byte budget** (`clampProviderContextImageBytes`) on budgeted hosts (official Anthropic 120 MB inline within
    the 128 MB body limit, keeping the newest user / tool-result images; Codex 24 MB; DeepSeek 40 MiB).
 
+Both clamps evict in steps (`steppedExcess`, omp b71f0e1662): the excess is rounded up to a multiple of
+`images.evictionStep` percent of the budget (default 25; `0` evicts exactly the excess), so while new images add less
+than a step the same oldest images stay dropped and every request still extends the previous one; the sent prefix
+moves once per step instead of once per image.
+
 The Anthropic provider then applies Claude's per-image contract (`prepareAnthropicImageContext`): any image over
 8000 px per side (2000 px when a request carries more than 20 images) or over 90% of the 10 MiB base64 cap is
 re-encoded (PNG or JPEG q85, the smaller) up to four times, shrinking by the overshoot; compat

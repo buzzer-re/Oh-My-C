@@ -9,6 +9,7 @@
 
 /* the provider boundary reads images.noAutoResize like omp's sdk transform; weak so the image tests link without config */
 extern bool settings_bool(const char *path, bool def) __attribute__((weak));
+extern int64_t settings_int(const char *path, int64_t def) __attribute__((weak));
 
 /* ---------- model policy ---------- */
 
@@ -346,12 +347,21 @@ static int count_images(const json_t *messages) {
     return n;
 }
 
+/* steppedExcess: the excess over `budget` rounded up to steps of images.evictionStep percent of it (default 25). The
+ * clamps drop the oldest images, so while new images add less than a step the same prefix stays dropped and every
+ * request extends the previous one; 0 evicts exactly the excess */
+static int64_t stepped_excess(int64_t excess, int64_t budget) {
+    int64_t pct = settings_int ? settings_int("images.evictionStep", 25) : 25;
+    int64_t step = MAX(1, budget / 100 * MAX(0, pct) + budget % 100 * MAX(0, pct) / 100);
+    return (excess + step - 1) / step * step;
+}
+
 /* clampProviderContextImages */
 static bool clamp_count(json_t *messages, const ai_model_t *m) {
     int total = count_images(messages);
-    int64_t drops = (int64_t)total - ai_image_count_budget(m);
-    if (drops <= 0) return false;
-    clamp_t s = {drops, 0, INT64_MAX};
+    int budget = ai_image_count_budget(m);
+    if (total <= budget) return false;
+    clamp_t s = {MIN((int64_t)total, stepped_excess((int64_t)total - budget, budget)), 0, INT64_MAX};
     bool changed = false;
     json_t *msg;
     json_arr_foreach(messages, i, msg) changed |= clamp_message(msg, &s);
@@ -451,12 +461,14 @@ static bool clamp_bytes(json_t *messages, const ai_model_t *m, const json_t *sys
     bool changed = false;
     if (body < 0) {
         if (inl <= budget) return false;
+        s.budget = MAX(0, inl - stepped_excess(inl - budget, budget));
         json_arr_foreach(messages, i, msg) changed |= clamp_message(msg, &s);
         return changed;
     }
     int64_t room = body - REQUEST_ENVELOPE_BYTES - other_request_bytes(messages, system, tools);
-    s.budget = MIN(budget, room);
-    if (inl <= s.budget) return false;
+    int64_t fit = MIN(budget, room);
+    if (inl <= fit) return false;
+    s.budget = fit > 0 ? MAX(0, inl - stepped_excess(inl - fit, fit)) : 0;
     /* keep the newest user message's and newest image-bearing tool result's images while they fit the room */
     ssize_t keep_user = -1, keep_tool = -1;
     int64_t kept = 0;

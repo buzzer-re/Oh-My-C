@@ -213,7 +213,6 @@ live.noiseSuppression	oos	realtime voice audio
 live.autoGain	oos	realtime voice audio
 composer.bar	oos	the native (Tern) composer bar only
 modelPreset	inert	stream e: /modelpreset saved role models and thinking level
-images.evictionStep	inert	stream d: image eviction step
 display.usage.enabled	inert	stream e: usage row under turns and requests (replaces display.showTurnTime/showTokenUsage)
 display.usage.items	inert	stream e: usage row items
 providers.anthropic.dumpRefusals	inert	stream a: Anthropic refusal dumps
