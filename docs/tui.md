@@ -453,7 +453,7 @@ without Kitty Unicode placeholders), video contact-sheet attachments, chip hyper
 - **The mention palette (`tui/mention.c`, `ui/mentions.c`)**: ports omp's unified `@` / `^` / `#<N>` palette
   (autocomplete/mentions/*, the `omp.mention-picker` painter, mention-chips.ts). `parse` reads the token before the
   caret (`^model[:effort]`, `#N` / `pr #N` / `issue #N`, `@…` with the `@m:` `@chat:` `@git:` (`@git:branch:` …,
-  `@git:#N`) `@mcp:` `@ssh:` namespaces, quoted and explicit paths, `:line` suffixes, provider-vs-directory and hex-sha
+  `@git:#N`) `@int:` (Integrations: MCP resources) `@ssh:` namespaces, quoted and explicit paths, `:line` suffixes, provider-vs-directory and hex-sha
   locks). Every source answers twice, omp's Tier 0 frame and its settled pass; the engine keeps omp's continuity rule
   (a query extending or trimming the last one narrows the last hits of a loading source) and the Intent Arbiter
   (Files first; strong other categories below it, capped; a clear winner takes the list; `@ch` offers the `@chat:` jump
