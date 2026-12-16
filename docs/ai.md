@@ -48,7 +48,8 @@ followed by its result, text and thinking on the first call and without the turn
   discovers them online), else omp's defaults (free, text, 128000 / 16384; `reasoning` stays unset: no evidence, see
   "Thinking-capability probes"). `compat_resolve_model()`
   (buildModel, also used for discovered models) then computes the identity (taxonomy with overrides and variant
-  collapse), resolves the rule cascade (`assets/compat_rules.json.z`: per axis, the matching rule with the greatest
+  collapse; a `collapsed` revision prefix, `gpt-` and `claude-`, reads two lone digits as major.minor, so `gpt-52-codex`
+  is GPT-5.2 and `claude-opus-45` Claude 4.5, while `gpt-oss-20b` has no revision), resolves the rule cascade (`assets/compat_rules.json.z`: per axis, the matching rule with the greatest
   exactness, dimensions and priority wins), builds the API's compat record (loopback and private-network URLs count as a
   local backend: `replayReasoningContent`, `clampOutputToModelMax`, `grammar` tool schemas, a 300 s idle timeout, no
   first-event timeout; Qwen ids use the `qwen` dialect, so requests carry `enable_thinking`, on local backends

@@ -1,5 +1,6 @@
 /* test_model_resolver.c - omp role resolution (config/model-resolver.ts semantics), retry fallback chains and
  * online tiny candidates over a temp agent dir with a custom `mock` provider. */
+#include "ai/compat_detect.h"
 #include "config/model_resolver.h"
 #include "config/auth.h"
 #include "config/settings.h"
@@ -256,6 +257,20 @@ int main(void) {
         }
     }
     mr_pool_free(&avail);
+    /* separator-collapsed revisions (omp 4e8171d17f): two lone digits after `gpt-` / `claude-` read as major.minor;
+     * a digit, letter or dot after them keeps the plain reading */
+    {
+        static const char *const cases[][3] = {{"venice", "openai-gpt-55", "5.5.0"},   {"venice", "claude-opus-45", "4.5.0"},
+                                               {"x", "gpt-52-codex", "5.2.0"},         {"x", "gpt-5.2", "5.2.0"},
+                                               {"x", "claude-opus-4-5-20251101", "4.5.0"}, {"x", "gpt-oss-20b", ""}};
+        for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+            model_identity_t idn;
+            model_identity_classify(cases[i][0], cases[i][1], &idn);
+            const char *got = idn.has_rev ? idn.rev_str : "";
+            if (strcmp(got, cases[i][2])) fprintf(stderr, "  %s: revision %s, want %s\n", cases[i][1], got, cases[i][2]);
+            CHECK(!strcmp(got, cases[i][2]));
+        }
+    }
     if (fails) fprintf(stderr, "%d failure(s)\n", fails);
     else printf("model resolver ok\n");
     return fails ? 1 : 0;

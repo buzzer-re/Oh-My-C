@@ -251,6 +251,14 @@ static bool extract_revision(const json_t *cls, const char *bare, int rev[3]) {
         if (!tail) continue;
         while (*tail && !isdigit((unsigned char)*tail)) tail++;
         if (!*tail) return false;
+        /* collapsed prefixes (`gpt-52-codex`, `claude-opus-45` drop the dot): two lone digits are major and minor */
+        if (json_get_bool(r, "collapsed", false) && isdigit((unsigned char)tail[0]) && isdigit((unsigned char)tail[1]) &&
+            !isdigit((unsigned char)tail[2]) && !(tail[2] >= 'a' && tail[2] <= 'z') && tail[2] != '.') {
+            char *dotted = xasprintf("%c.%s", tail[0], tail + 1);
+            bool ok = parse_revision_prefix(dotted, rev);
+            free(dotted);
+            return ok;
+        }
         return parse_revision_prefix(tail, rev);
     }
     return false;
