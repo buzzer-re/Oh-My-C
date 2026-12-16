@@ -200,12 +200,6 @@ json_t *usage_redeem_reset_credit(const json_t *target) {
 
 /* ---------- reset-usage.ts ---------- */
 
-const char *usage_reset_provider_label(const char *provider) {
-    if (str_eq(provider, "openai-codex")) return "Codex";
-    if (str_eq(provider, "anthropic")) return "Claude";
-    return provider;
-}
-
 static json_t *reset_account(const json_t *st) {
     const char *provider = json_get_str(st, "provider");
     usage_reset_summary_t s;
@@ -220,7 +214,7 @@ static json_t *reset_account(const json_t *st) {
     json_set_str(a, "label", label);
     free(label);
     json_set_str(a, "provider", provider);
-    json_set_str(a, "providerLabel", usage_reset_provider_label(provider));
+    json_set_str(a, "providerLabel", catalog_provider_display_name(provider));
     json_set_int(a, "availableCount", avail);
     json_set_int(a, "redeemableCount", redeemable);
     json_t *t = json_obj();
@@ -372,7 +366,7 @@ const json_t *usage_resolve_reset_target(const json_t *accounts, const char *arg
 
 char *usage_describe_redeem(const json_t *o, const char *label) {
     const char *prov = json_get_str(o, "provider");
-    char *p = prov && *prov ? xasprintf(" (%s)", usage_reset_provider_label(prov)) : xstrdup("");
+    char *p = prov && *prov ? xasprintf(" (%s)", catalog_provider_display_name(prov)) : xstrdup("");
     char *reason = json_get_str(o, "reason") ? xasprintf(" \xe2\x80\x94 %s", json_get_str(o, "reason")) : xstrdup("");
     const char *code = json_get_str(o, "code");
     if (!code) code = "";

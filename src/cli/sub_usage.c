@@ -4,6 +4,7 @@
  * one auth.json credential per provider and has no account policies or auth broker). */
 #define _GNU_SOURCE
 #include "cli/cli_int.h"
+#include "ai/ai.h"
 
 #include "config/auth.h"
 #include "config/usage.h"
@@ -587,11 +588,11 @@ static char *breakdown(const json_t *reports_in, const json_t *accounts, int64_t
         json_arr_foreach(unrep, i, a) if (str_eq(json_get_str(a, "provider"), prov)) nunrep++;
         size_t count = json_len(pr) + nunrep;
         strvec_push(&out, "");
-        char *name = usage_provider_name(prov), *bn = cli_bold(name), *cn = cli_cyan(bn);
+        char *bn = cli_bold(catalog_provider_display_name(prov)), *cn = cli_cyan(bn);
         char *cnt = xasprintf("\xe2\x80\x94 %zu %s", count, count == 1 ? "account" : "accounts"), *dc = cli_dim(cnt);
         char *line = xasprintf("%s %s", cn, dc);
         strvec_push(&out, line);
-        free(name), free(bn), free(cn), free(cnt), free(dc), free(line);
+        free(bn), free(cn), free(cnt), free(dc), free(line);
         strvec_t notes = {0};
         json_arr_foreach(pr, i, r) {
             json_t *n;
@@ -837,10 +838,10 @@ static char *format_history(const json_t *entries, int64_t since, int64_t now, c
         }
         size_t na = json_len(accts);
         strvec_push(&out, "");
-        char *nm = usage_provider_name(prov), *bn = cli_bold(nm), *cn = cli_cyan(bn);
+        char *bn = cli_bold(catalog_provider_display_name(prov)), *cn = cli_cyan(bn);
         char *cnt = xasprintf("\xe2\x80\x94 %zu %s", na, na == 1 ? "account" : "accounts"), *dc = cli_dim(cnt), *pl = xasprintf("%s %s", cn, dc);
         strvec_push(&out, pl);
-        free(nm), free(bn), free(cn), free(cnt), free(dc), free(pl);
+        free(bn), free(cn), free(cnt), free(dc), free(pl);
         json_t **av = xcalloc(na ? na : 1, sizeof *av);
         for (size_t i = 0; i < na; i++) av[i] = json_at(accts, i);
         xqsort(av, na, sizeof *av, cmp_label);
@@ -1131,8 +1132,10 @@ static int reset_cmd(const char *target, const char *provider, bool json_out) {
             free(s);
             json_free(doc);
         } else if (json_len(accounts) == 0) {
-            const char *names = want_codex && want_claude ? "Codex or Claude" : want_codex ? "Codex" : "Claude";
+            const char *codex = catalog_provider_display_name("openai-codex"), *claude = catalog_provider_display_name("anthropic");
+            char *names = want_codex && want_claude ? xasprintf("%s or %s", codex, claude) : xstrdup(want_codex ? codex : claude);
             char *m = xasprintf("No %s accounts found. Run `omc` and use /login to add one.\n", names);
+            free(names);
             warn_out(m);
             free(m);
             rc = 1;

@@ -845,6 +845,13 @@ const char *catalog_provider_auth_text(const char *provider, const char *field) 
     return v && *v ? v : NULL;
 }
 
+/* providerDisplayName: the provider's label outside sign-in prompts: `connected-name`, `name`, then its exact id */
+const char *catalog_provider_display_name(const char *provider) {
+    const char *v = catalog_provider_auth_text(provider, "connectedName");
+    if (!v) v = catalog_provider_auth_text(provider, "name");
+    return v ? v : provider;
+}
+
 /* providerAccessOff: a login whose grant (`scope`, space-separated; NULL = unknown) lacks the `required-scope` */
 bool catalog_provider_access_off(const char *provider, const char *scope) {
     const char *req = catalog_provider_auth_text(provider, "requiredScope");

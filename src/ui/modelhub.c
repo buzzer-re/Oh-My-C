@@ -454,13 +454,13 @@ static void build_sidebar(hub_t *h) {
             int n = 0;
             for (size_t k = 0; k < h->available.n; k++)
                 if (!strcmp(h->available.v[k]->provider, unlocked.v[i])) n++;
-            push_entry(h, E_PROVIDER, unlocked.v[i], unlocked.v[i], xasprintf("%d", n), false);
+            push_entry(h, E_PROVIDER, catalog_provider_display_name(unlocked.v[i]), unlocked.v[i], xasprintf("%d", n), false);
         }
     }
     if (locked.n) {
         push_entry(h, E_SEP, "", NULL, NULL, false);
         for (size_t i = 0; i < locked.n; i++) {
-            push_entry(h, E_PROVIDER, locked.v[i], locked.v[i], NULL, true);
+            push_entry(h, E_PROVIDER, catalog_provider_display_name(locked.v[i]), locked.v[i], NULL, true);
             entry_t *e = &h->entries.v[h->entries.n - 1];
             json_t *o;
             json_arr_foreach(oauth, k, o) if (str_eq(json_get_str(o, "id"), locked.v[i])) e->oauth = true;

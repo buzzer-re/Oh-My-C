@@ -780,8 +780,7 @@ static void login_view_done(void *ud, int outcome, const char *name, const char 
     if (outcome == UI_LOGIN_SUCCESS) {
         char *path = omc_agent_path("auth.json");
         const char *provider = v->login ? v->login->provider : NULL;
-        const char *cn = catalog_provider_auth_text(provider, "connectedName"); /* connectedProviderName */
-        msg = xasprintf("Logged in to %s. Credentials saved to %s", cn ? cn : name, path);
+        msg = xasprintf("Logged in to %s. Credentials saved to %s", provider ? catalog_provider_display_name(provider) : name, path);
         free(path);
     } else if (outcome == UI_LOGIN_ERROR) {
         msg = xasprintf("Login failed: %s", err ? err : "unknown error");

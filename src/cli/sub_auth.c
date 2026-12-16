@@ -126,9 +126,7 @@ int cmd_login(cparse_t *p) {
         free(c);
         free(y);
     } else {
-        /* connectedProviderName(info.id, info.name): a linked account reads as the provider's `connected-name` */
-        const char *cn = catalog_provider_auth_text(provider, "connectedName");
-        const char *shown = cn ? cn : name;
+        const char *shown = catalog_provider_display_name(provider); /* providerDisplayName(info.id) */
         char *s = who && str_eq(type, "oauth") ? xasprintf("\nLogged in to %s as %s", shown, who) : xasprintf("\nLogged in to %s", shown);
         char *g = cli_green(s);
         printf("%s\n", g);

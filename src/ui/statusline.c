@@ -791,7 +791,9 @@ static char *model_label(const segctx_t *c) {
                   : str_eq(display, "full")                      ? xstrdup(id)
                                                                  : xstrdup(name);
     if (json_get_bool(o, "showProvider", false) && m && m->provider && *m->provider) {
-        char *p = xasprintf("%s/%s", m->provider, label);
+        /* id and full keep the provider id; name mode shows its display name */
+        const char *prov = str_eq(display, "id") || str_eq(display, "full") ? m->provider : catalog_provider_display_name(m->provider);
+        char *p = xasprintf("%s/%s", prov, label);
         free(label);
         label = p;
     }
