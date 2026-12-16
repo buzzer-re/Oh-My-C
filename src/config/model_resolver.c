@@ -525,6 +525,51 @@ strvec_t mr_configured_patterns(const char *value) {
     return out;
 }
 
+strvec_t mr_agent_configured_patterns(const char *an, const json_t *def, const char *request, char **source) {
+    *source = NULL;
+    strvec_t pats = mr_configured_patterns(request);
+    if (pats.n) {
+        *source = xstrdup(request);
+        return pats;
+    }
+    json_t *ovj = json_get(json_get_obj(settings_get("task"), "agentModelOverrides"), an);
+    const char *override = json_is_str(ovj) ? json_sv(ovj) : NULL;
+    strvec_free(&pats);
+    pats = mr_configured_patterns(override);
+    if (pats.n) {
+        *source = xstrdup(override);
+        return pats;
+    }
+    char *agent_model = NULL;
+    json_t *dmj = json_get(def, "model");
+    if (json_is_str(dmj)) agent_model = xstrdup(json_sv(dmj));
+    else if (json_is_arr(dmj)) {
+        strvec_t v = {0};
+        json_t *x;
+        json_arr_foreach(dmj, i, x) if (json_is_str(x)) strvec_push(&v, json_sv(x));
+        agent_model = strvec_join(&v, ",");
+        strvec_free(&v);
+    }
+    if (agent_model) {
+        strvec_t single = mr_pattern_list(agent_model);
+        const char *one = single.n == 1 ? single.v[0] : NULL;
+        bool inherits = one && (!strcmp(one, "default") || !strcmp(one, "@default") || !strcmp(one, "*") ||
+                                !strcmp(one, "pi/default") || !strcmp(one, "@task") || !strcmp(one, "pi/task"));
+        bool task_alias = one && (!strcmp(one, "@task") || !strcmp(one, "pi/task"));
+        strvec_t cp = mr_configured_patterns(agent_model);
+        if (cp.n && (task_alias || !inherits)) {
+            strvec_free(&pats);
+            pats = cp;
+            *source = agent_model;
+            agent_model = NULL;
+        } else
+            strvec_free(&cp);
+        strvec_free(&single);
+    }
+    free(agent_model);
+    return pats;
+}
+
 char *mr_expand_role_alias(const char *value) {
     char *n = trim_dup(value, strlen(value));
     if (!strcmp(n, DEFAULT_ROLE)) {

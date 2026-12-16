@@ -5243,41 +5243,15 @@ app_t *app_subagent_new(app_t *parent, const char *agent_name, const char *model
 /* resolveAgentModelPatterns: the request model, task.agentModelOverrides[agent], the agent's own `model` (bar
  * session-inheriting aliases), else the parent's active model */
 strvec_t app_agent_model_patterns(app_t *parent, const char *an, const json_t *def, const char *model_override) {
-    char *agent_model = NULL;
-    json_t *dmj = json_get(def, "model");
-    if (json_is_str(dmj)) agent_model = xstrdup(json_sv(dmj));
-    else if (json_is_arr(dmj)) {
-        strvec_t v = {0};
-        json_t *x;
-        json_arr_foreach(dmj, i, x) if (json_is_str(x)) strvec_push(&v, json_sv(x));
-        agent_model = strvec_join(&v, ",");
-        strvec_free(&v);
-    }
-    json_t *ovj = json_get(json_get_obj(settings_get("task"), "agentModelOverrides"), an);
-    const char *override = json_is_str(ovj) ? json_sv(ovj) : NULL;
-    strvec_t pats = mr_configured_patterns(model_override);
-    if (!pats.n) pats = mr_configured_patterns(override);
-    if (!pats.n && agent_model) {
-        strvec_t single = mr_pattern_list(agent_model);
-        const char *one = single.n == 1 ? single.v[0] : NULL;
-        bool inherits = one && (!strcmp(one, "default") || !strcmp(one, "@default") || !strcmp(one, "*") ||
-                                !strcmp(one, "pi/default") || !strcmp(one, "@task") || !strcmp(one, "pi/task"));
-        bool task_alias = one && (!strcmp(one, "@task") || !strcmp(one, "pi/task"));
-        strvec_t cp = mr_configured_patterns(agent_model);
-        if (cp.n && (task_alias || !inherits)) {
-            strvec_free(&pats);
-            pats = cp;
-        } else
-            strvec_free(&cp);
-        strvec_free(&single);
-    }
+    char *source;
+    strvec_t pats = mr_agent_configured_patterns(an, def, model_override, &source);
+    free(source);
     if (!pats.n) {
         strvec_free(&pats);
         char *label = app_model_label(parent);
         pats = mr_configured_patterns(label);
         free(label);
     }
-    free(agent_model);
     return pats;
 }
 

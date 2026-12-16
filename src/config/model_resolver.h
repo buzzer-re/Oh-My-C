@@ -75,6 +75,10 @@ strvec_t mr_pattern_list(const char *value);
 strvec_t mr_role_priority_defaults(const char *role);
 /* resolveConfiguredModelPatterns: role aliases expanded through configuration and defaults */
 strvec_t mr_configured_patterns(const char *value);
+/* resolveEffectiveAgentModelSelection without the session fallback: the request selector, task.agentModelOverrides[an],
+ * else the definition's own `model` (bar session-inheriting aliases), expanded into ordered candidates. *source (owned,
+ * NULL when nothing is configured and the agent follows the caller's model) is the selector they came from */
+strvec_t mr_agent_configured_patterns(const char *an, const json_t *def, const char *request, char **source);
 /* expandRoleAlias (owned) */
 char *mr_expand_role_alias(const char *value);
 /* resolveExplicitModelRole: the first role alias named by a value (owned) or NULL */

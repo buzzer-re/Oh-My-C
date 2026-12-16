@@ -801,6 +801,10 @@ tools are `exclusive` and mountable as bash tool commands.
   `mcp:` (or a `task.agentMcp` entry, which replaces it) names the MCP servers the child and its own subagents see:
   absent, `*` or `true` every server, `none`, `false`, an empty or malformed value none; other servers' tools,
   instructions and `mcp://` resources are hidden, and with none the `mcp://` listing goes too.
+  The task tool's agent list names each agent's configured model candidates in spawn order (`task.agentModelOverrides`,
+  else the frontmatter `model`; role aliases expanded, the role shown when the whole selector is one alias, e.g.
+  `` (configured models: `@slow` = `p/m`; your model if none is usable) ``), from static config only so the description
+  stays cache stable (`mr_agent_configured_patterns`, shared with the spawn path).
   `task.agentCacheRetentionOverrides` sets one agent's `providers.cacheRetention` (not its children's).
   `task.maxIdleAgents` (default 16) caps the finished subagents kept live: past it the longest idle release their
   session (status `parked`) and a message revives them.
