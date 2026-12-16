@@ -2976,9 +2976,22 @@ static void close_record(acp_t *a, asess_t *s) {
             break;
         }
     pthread_mutex_unlock(&a->mu);
+    /* prompts still queued behind the running one reject with the session's closed error (omp bc163ce371); the running
+     * one is cancelled */
+    json_t *queued = json_arr();
     pthread_mutex_lock(&s->mu);
     s->closed = true;
+    for (size_t i = 0; i < s->turns.n; i++) {
+        turn_t *t = s->turns.v[i];
+        if (t == s->turn || t->settled) continue;
+        t->settled = true;
+        t->cancel_requested = true;
+        json_push(queued, json_clone(t->req_id));
+    }
     pthread_mutex_unlock(&s->mu);
+    const json_t *qid;
+    json_arr_foreach(queued, i, qid) reply_not_found(qid, s->id);
+    json_free(queued);
     cancel_turns(s, NULL);
     app_abort(s->app);
     if (s->has_th) pthread_join(s->th, NULL);

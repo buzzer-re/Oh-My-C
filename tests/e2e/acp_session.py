@@ -4,6 +4,7 @@ terminal / form-elicitation capabilities, and prints one `ok <check>` line per v
 `FAIL <check>: <detail>`). Usage: acp_session.py <omc> <mock_mcp.py>"""
 import signal, json
 import os
+import time
 import select
 import subprocess
 import sys
@@ -165,6 +166,26 @@ fid = r["result"]["sessionId"]
 r2, _ = c.call("session/close", {"sessionId": fid})
 r3, _ = prompt(c, fid, "say:closed")
 check("fork close", fid != sid and r2["result"] == {} and r3["error"]["code"] == -32002, (r, r2, r3))
+# closing a session cancels its running prompt and rejects the ones queued behind it (omp bc163ce371)
+r, _ = c.call("session/fork", {"sessionId": sid, "cwd": WORK, "mcpServers": []})
+qid = r["result"]["sessionId"]
+for n, text in ((901, "slow:3:late"), (902, "say:queued")):
+    c.send({"id": n, "method": "session/prompt", "params": {"sessionId": qid, "prompt": [{"type": "text", "text": text}]}})
+time.sleep(0.8)
+c.call("session/close", {"sessionId": qid})
+got, end = {}, time.time() + 15
+for m in c.frames:
+    if m.get("id") in (901, 902) and "method" not in m:
+        got[m["id"]] = m
+while len(got) < 2 and time.time() < end:
+    m = c.read(1)
+    if m is None:
+        continue
+    c.frames.append(m)
+    if m.get("id") in (901, 902) and "method" not in m:
+        got[m["id"]] = m
+check("close rejects queued", (got.get(901) or {}).get("result", {}).get("stopReason") == "cancelled"
+      and (got.get(902) or {}).get("error", {}).get("code") == -32002, got)
 # session/close drops a never-prompted session's file; a prompted one stays loadable (omp d63b6bce27, 16ecbee2f7)
 r, _ = c.call("session/new", {"cwd": WORK, "mcpServers": []})
 stub = r["result"]["sessionId"]
