@@ -439,13 +439,16 @@ static void inspect_hashline(const char *input, edit_inspection_t *x) {
     hl_patch_free(hp);
 }
 
-/* apply_patch: `*** Add/Update/Delete File: PATH` rows; `*** Move to:` after an Update is a move */
+/* apply_patch: `*** Add/Update/Delete File: PATH` rows; `*** Move to:` after an Update is a move. Inside an update an
+ * indented header-shaped row is a context line, as the parser reads it (omp 72ac3afbb1 envelope_paths) */
 static void inspect_apply_patch(const char *input, edit_inspection_t *x) {
     strvec_t lines = str_split_lines(input, strlen(input));
     const char *update = NULL;
+    bool in_update = false;
     for (size_t i = 0; i < lines.n; i++) {
         const char *l = lines.v[i];
         while (isspace((unsigned char)*l)) l++;
+        bool indented = l != lines.v[i];
         if (!str_starts(l, "***")) continue;
         const char *q = l + 3;
         if (!isspace((unsigned char)*q)) continue;
@@ -463,7 +466,8 @@ static void inspect_apply_patch(const char *input, edit_inspection_t *x) {
             if (*r != ':') continue;
             char *path = str_trim(r + 1);
             hit = true;
-            if (*path) {
+            if (*path && !(indented && in_update)) {
+                in_update = k == 1;
                 strvec_push(&x->paths, path);
                 update = k == 1 ? x->paths.v[x->paths.n - 1] : NULL;
             }
