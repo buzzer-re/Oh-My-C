@@ -1,7 +1,7 @@
 # Sourced by tests/e2e/run.sh: prompt-cache warming refresh methods (omp 0501d518bd) against mock_providers.py. The
 # bundled anthropic model keeps its first-party base URL (OMC_PROVIDER_URL_REWRITE points the wire at the mock), so
-# refreshes are max_tokens 0 pre-warms; a pre-warm the endpoint refuses (400) is replayed in the same slot, and the
-# model is replayed for the rest of the session.
+# refreshes are max_tokens 0 pre-warms; a pre-warm the endpoint refuses (400) stops warming: no replay fallback
+# (omp 6bfa6424d0).
 CWPORT=$((PORT + 33))
 mkdir -p "$T/cwagent"
 printf 'providers:\n  anthropic:\n    modelOverrides:\n      claude-opus-4-6:\n        promptCache:\n          short: 12\n' > "$T/cwagent/models.yml"
@@ -29,7 +29,7 @@ PY
 cw_run pre
 check "cache warm prewarm" "starts=prewarm,prewarm ends=prewarm:hit,prewarm:hit warm=[(0, False)]"  python3 -I "$T/cw_check.py" "$T/cw-pre.jsonl" "$T/cw-pre.out"
 cw_run refused MOCK_PREWARM_400=1
-check "cache warm prewarm refused" "starts=prewarm,replay,replay ends=prewarm:error,replay:hit,replay:hit"  python3 -I "$T/cw_check.py" "$T/cw-refused.jsonl" "$T/cw-refused.out"
+check "cache warm prewarm refused" "starts=prewarm ends=prewarm:error warm=[(0, False)]"  python3 -I "$T/cw_check.py" "$T/cw-refused.jsonl" "$T/cw-refused.out"
 # a long tool call on a large prompt bridged with compaction (providers.cacheWarmingStrategy: compact): the handoff
 # document summarizes the history before the pending call, goes out a minute before the entry expires (a 70 s lifetime:
 # 10 s into the call), sends no refresh, and commits when the tool returns

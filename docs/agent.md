@@ -665,15 +665,20 @@ what is being fixed. An `advise` call from a cancelled review records nothing (`
 ## Prompt-cache warming (`coding/cachewarm.c`)
 
 The main loop's latest request is kept warm (`providers.cacheWarming`: `off`, `streaming`, `idle`; task subagents are
-capped at `streaming`): a decision is due at 90% of the model's declared `promptCache` lifetime (at least ten seconds
-before expiry). A refresh is a `max_tokens: 0` pre-warm where the catalog declares `promptCachePrewarm` and the model
-uses its provider's own HTTPS host (first-party Anthropic; the provider sends it non-streaming and returns usage, a 400
-falls back to a replay in the same slot and for the rest of the session), otherwise a one-token replay priced with the
-session's mean billed replay output (512 tokens before the first). Idle phase: refresh while 15% of the miss cost
-minus the refresh clears $0.05, for 30 minutes. Streaming phase (ski rental): refresh while the refresh spend since the
-last request plus the next refresh stays within the cheaper buy-out: letting the entry expire, or a bridge compaction
-(`providers.cacheWarmingStrategy` `auto`/`keepalive`/`compact`, prompts past min(`cacheWarmingCompactPercent` of the
-window, `cacheWarmingCompactTokens`)). A bridge is decided a minute before expiry and runs as a background speculation
+capped at `streaming`) only when the catalog declares the provider's refresh (`promptCacheRefresh`): `prewarm`, a
+`max_tokens: 0` request on the provider's own HTTPS endpoint (first-party Anthropic; sent non-streaming, it returns
+usage; a 400 stops warming the model for the rest of the session, with no replay fallback), or `replay` (Bedrock
+Converse), the request under a one-token output cap read to its terminal usage and priced with the session's mean
+billed replay output (512 tokens before the first). Other providers (OpenRouter, gateways, Factory Droid) let entries
+expire ("provider has no prompt-cache refresh"). A decision is due at 90% of the tier's lifetime (the model's
+`promptCache`, else five minutes; at least ten seconds before expiry). While Anthropic's cache keepalive renews the
+entry's request (`cache_touch`, `providers.anthropic.cacheKeepalive`, on by default) the entry lives at least until the
+renewal lapses, and decisions wait until a minute before it. A completed response that neither read nor wrote the
+cache stops warming. Idle phase: refresh while 15% of the miss cost minus the refresh clears $0.05, for 30 minutes.
+Streaming phase (ski rental): refresh while the refresh spend since the last request plus the next refresh stays
+within the cheaper buy-out: letting the entry expire, or a bridge compaction (`providers.cacheWarmingStrategy`
+`auto`/`keepalive`/`compact`, prompts past min(`cacheWarmingCompactPercent` of the window,
+`cacheWarmingCompactTokens`)). A bridge is decided a minute before expiry and runs as a background speculation
 (`cmp_bridge_start`, remote or handoff, never soft) over the history before the pending tool call; its armed result
 commits at the next mid-run boundary whatever the threshold, and one that failed before a provider accepted it is
 replaced by one refresh. `cache_warming_start`/`_end` carry the `method`.

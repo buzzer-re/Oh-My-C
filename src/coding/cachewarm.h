@@ -1,15 +1,16 @@
 /* cachewarm.h - prompt cache warmer (port of omp session/cache-warmer.ts, `providers.cacheWarming`).
  *
- * The main loop's latest request is refreshed at 90% of the model's declared prompt-cache lifetime (at least ten
- * seconds before expiry), only while the conversation still matches it: a `max_tokens: 0` pre-warm where the catalog
- * declares the endpoint takes one (first-party Anthropic; a 400 falls back to replay for the session), else a
- * one-token replay priced with the session's observed replay output (512-token prior). Idle phase: while the expected
- * savings clear $0.05 (15% continuation, 30 min window). Streaming phase (ski rental): while the refresh spend since
- * the last request plus the next refresh stays within the cheapest buy-out: letting the entry expire, or, per
- * `providers.cacheWarmingStrategy`, a bridge compaction a minute before expiry (cmp_bridge_start) for prompts past
- * min(cacheWarmingCompactPercent of the window, cacheWarmingCompactTokens). Stops on context change, mode change, or
- * a refresh that misses the cache.
- * A model is warmed only when its catalog entry declares `promptCache` lifetimes for the retention tier used. */
+ * The main loop's latest request is refreshed at 90% of its tier's prompt-cache lifetime (the model's `promptCache`,
+ * else five minutes; at least ten seconds before expiry), only while the conversation still matches it and only with
+ * the refresh the catalog declares (`promptCacheRefresh`): a `max_tokens: 0` pre-warm on the provider's own endpoint
+ * (first-party Anthropic; a 400 stops warming the model for the session), or a one-token replay read to its terminal
+ * usage (Bedrock Converse) priced with the session's observed replay output (512-token prior); undeclared providers
+ * let entries expire. While Anthropic's cache keepalive holds the entry, decisions wait until a minute before the hold
+ * lapses. Idle phase: while the expected savings clear $0.05 (15% continuation, 30 min window). Streaming phase (ski
+ * rental): while the refresh spend since the last request plus the next refresh stays within the cheapest buy-out:
+ * letting the entry expire, or, per `providers.cacheWarmingStrategy`, a bridge compaction a minute before expiry
+ * (cmp_bridge_start) for prompts past min(cacheWarmingCompactPercent of the window, cacheWarmingCompactTokens). Stops
+ * on context change, mode change, a response that used no prompt cache, or a refresh that misses the cache. */
 #ifndef OMC_CACHEWARM_H
 #define OMC_CACHEWARM_H
 
@@ -46,7 +47,8 @@ typedef struct {
     bool inferred;       /* read off the transcript of a reopened session, not a response this process saw */
     const char *tier;    /* "short" | "long" */
     int64_t touched_at;  /* send time of the last request that read or wrote the entry */
-    int64_t ttl_ms;      /* -1: the provider never expires the entry */
+    int64_t ttl_ms;      /* lifetime after the last touch; -1: the provider never expires the entry */
+    int64_t expires_at;  /* when the entry lapses (later while a keepalive holds it); -1: never */
     int64_t cached_tokens, next_tokens;
     bool has_warming;
     const char *warming_state; /* "scheduled" | "refreshing" | "inactive" */
@@ -54,7 +56,7 @@ typedef struct {
     char *warming_reason;
 } cache_status_t;
 
-/* getPromptCacheStatus; false when there is nothing to reason about (no reply that used the cache, no declared lifetime) */
+/* getPromptCacheStatus; false when there is nothing to reason about (no reply that used the cache) */
 bool cachewarm_status(app_t *a, int64_t now, int64_t next_tokens, cache_status_t *out);
 void cache_status_free(cache_status_t *st);
 

@@ -739,7 +739,7 @@ static void cache_wake_cb(void *ud) {
 }
 
 static void cache_wake_sync(const segctx_t *c, const cache_status_t *st, int64_t now) {
-    int64_t wake = st && !st->cold && st->ttl_ms >= 0 ? st->touched_at + st->ttl_ms : 0;
+    int64_t wake = st && !st->cold && st->expires_at >= 0 ? st->expires_at : 0;
     ui_t *u = c->u;
     if (!u || !u->tui) return;
     if (wake <= now) wake = 0;
@@ -2722,7 +2722,7 @@ void ui_prompt_cache_details(const cache_status_t *st, int64_t now, strvec_t *ou
     if (st->ttl_ms < 0) push_row(out, "Expires", xstrdup("never (the provider keeps it)"), false);
     else {
         sb_t b = SB_INIT;
-        int64_t at = st->touched_at + st->ttl_ms;
+        int64_t at = st->expires_at;
         month_day_time(at, now, &b);
         relative_span(at, now, &b);
         push_row(out, "Expires", sb_detach(&b), false);
