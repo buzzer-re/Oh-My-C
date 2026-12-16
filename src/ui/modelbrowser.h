@@ -86,7 +86,6 @@ const ui_model_item_t *ui_model_browser_selected(const ui_model_browser_t *b);
 int ui_model_browser_key(ui_model_browser_t *b, const tui_key_t *k); /* UI_MB_* */
 /* search row + blank + max_visible rows + blank + 2 detail rows */
 void ui_model_browser_render(const ui_model_browser_t *b, int width, strvec_t *out);
-char *ui_format_number(double n);
 /* modelhub.c buildSessionModelScope: a browser over the available chat models (sortModelItems order) with the
  * role assignments (chips) and MRU order; call ui_model_browser_done_adding after adjusting it */
 ui_model_browser_t *ui_session_model_browser(void);

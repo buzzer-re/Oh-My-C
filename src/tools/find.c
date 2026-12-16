@@ -224,80 +224,6 @@ static bool token_cp(uint32_t c) {
     return true;
 }
 
-/* JS Number#toFixed: round half away from zero on the exact decimal value of the double */
-static char *js_fixed(double x, int digits) {
-    char buf[512];
-    snprintf(buf, sizeof buf, "%.60f", fabs(x));
-    char *dot = strchr(buf, '.');
-    size_t ip = (size_t)(dot - buf);
-    /* digits kept: integer part + `digits` fraction digits */
-    char d[512];
-    size_t nd = 0;
-    for (size_t i = 0; i < ip; i++) d[nd++] = buf[i];
-    for (int i = 0; i < digits; i++) d[nd++] = dot[1 + i];
-    bool up = dot[1 + digits] >= '5';
-    if (up) {
-        ssize_t k = (ssize_t)nd - 1;
-        while (k >= 0 && d[k] == '9') d[k--] = '0';
-        if (k >= 0) d[k]++;
-        else {
-            memmove(d + 1, d, nd);
-            d[0] = '1';
-            nd++;
-            ip++;
-        }
-    }
-    sb_t b = SB_INIT;
-    bool neg = x < 0;
-    bool zero = true;
-    for (size_t i = 0; i < nd; i++)
-        if (d[i] != '0') zero = false;
-    if (neg && !zero) sb_putc(&b, '-');
-    sb_appendn(&b, d, ip);
-    if (digits > 0) {
-        sb_putc(&b, '.');
-        sb_appendn(&b, d + ip, (size_t)digits);
-    }
-    return sb_detach(&b);
-}
-
-/* pi-utils formatBytes */
-static char *fmt_bytes(int64_t b) {
-    if (b < 1024) return xasprintf("%lldB", (long long)b);
-    double v;
-    const char *u;
-    if (b < 1024 * 1024) v = (double)b / 1024, u = "KB";
-    else if (b < 1024LL * 1024 * 1024) v = (double)b / (1024 * 1024), u = "MB";
-    else v = (double)b / (1024.0 * 1024 * 1024), u = "GB";
-    char *f = js_fixed(v, 1);
-    char *r = xasprintf("%s%s", f, u);
-    free(f);
-    return r;
-}
-
-static char *trim1(double n) {
-    char *s = js_fixed(n, 1);
-    size_t l = strlen(s);
-    if (l > 2 && !strcmp(s + l - 2, ".0")) s[l - 2] = 0;
-    return s;
-}
-
-/* pi-utils formatNumber (integers) */
-static char *fmt_number(double n) {
-    if (n < 1000) {
-        if (n == floor(n)) return xasprintf("%.0f", n);
-        return xasprintf("%g", n);
-    }
-    char *t;
-    char *r;
-    if (n < 10000) { t = trim1(n / 1000); r = xasprintf("%sK", t); free(t); return r; }
-    if (n < 1000000) return xasprintf("%.0fK", round(n / 1000));
-    if (n < 10000000) { t = trim1(n / 1000000); r = xasprintf("%sM", t); free(t); return r; }
-    if (n < 1000000000) return xasprintf("%.0fM", round(n / 1000000));
-    if (n < 10000000000.0) { t = trim1(n / 1000000000); r = xasprintf("%sB", t); free(t); return r; }
-    return xasprintf("%.0fB", round(n / 1000000000));
-}
-
 /* pi-utils formatDuration */
 static char *fmt_duration(double ms) {
     const double SEC = 1000, MIN = 60000, HOUR = 3600000, DAY = 86400000;
@@ -306,7 +232,7 @@ static char *fmt_duration(double ms) {
     if (ms < MIN) {
         double tenths = round(ms / 100);
         if (tenths >= 600) return xstrdup("1m");
-        char *f = js_fixed(tenths / 10, 1);
+        char *f = js_to_fixed(tenths / 10, 1);
         char *r = xasprintf("%ss", f);
         free(f);
         return r;
@@ -530,7 +456,7 @@ static char *human_size(int64_t bytes) {
         u++;
     }
     if (!u) return xasprintf("%lld B", (long long)bytes);
-    char *f = js_fixed(v, 1);
+    char *f = js_to_fixed(v, 1);
     char *r = xasprintf("%s %s", f, U[u]);
     free(f);
     return r;
@@ -1659,7 +1585,7 @@ static int find_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
     double elapsed = now_ms_f() - started;
     sb_t b = SB_INIT;
     char *where = scope ? xasprintf(" in %s", scope) : xstrdup("");
-    char *thr = js_fixed(hit_threshold, 2);
+    char *thr = js_to_fixed(hit_threshold, 2);
     if (str_eq(coverage, "unavailable"))
         sb_appendf(&b, "find unavailable for \"%s\"%s: all %lld judge requests failed, nothing was judged. This is not "
                        "evidence of absence; use grep.",
@@ -1695,7 +1621,7 @@ static int find_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
         }
         free(abs);
         bool truncated = pl->truncated || r->lines < pl->total;
-        char *cs = js_fixed(r->score, 2);
+        char *cs = js_to_fixed(r->score, 2);
         sb_appendf(&b, "\n%s  %s  %lld lines judged%s", rel, cs, (long long)r->lines, truncated ? ", partial" : "");
         free(cs);
         heats_t merged = {0};
@@ -1722,7 +1648,7 @@ static int find_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
         for (size_t q = 0; q < merged.n && shown < FIND_RANGES_SHOWN; q++) {
             if (!(merged.v[q].p > 0)) continue;
             shown++;
-            char *ps = js_fixed(merged.v[q].p, 2);
+            char *ps = js_to_fixed(merged.v[q].p, 2);
             if (merged.v[q].start == merged.v[q].end)
                 sb_appendf(&b, "\n  %s:%lld  %s  %s", rel, (long long)merged.v[q].start, ps, merged.v[q].snippet);
             else
@@ -1801,7 +1727,7 @@ static int find_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
         vec_free(&per_file);
     }
     {
-        char *fb = fmt_bytes(st.file_bytes), *tok = fmt_number(st.input_tokens), *cost = js_fixed(st.cost, 4);
+        char *fb = fmt_bytes(st.file_bytes), *tok = fmt_number(st.input_tokens, -1), *cost = js_to_fixed(st.cost, 4);
         char *wall = fmt_duration(elapsed), *api = fmt_duration(st.api_ms);
         sb_appendf(&b,
                    "\n\nlisted %lld \xc2\xb7 scored %lld filenames \xc2\xb7 read %lld files (%s) \xc2\xb7 verified %lld passages \xc2\xb7 %lld "

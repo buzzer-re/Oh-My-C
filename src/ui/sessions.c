@@ -278,13 +278,6 @@ char *ui_locale_date(const struct tm *tm, const char *locale) {
     return sb_detach(&b);
 }
 
-static char *format_bytes(int64_t n) {
-    if (n < 1024) return xasprintf("%lldB", (long long)n);
-    if (n < 1024 * 1024) return xasprintf("%.1fKB", n / 1024.0);
-    if (n < 1024LL * 1024 * 1024) return xasprintf("%.1fMB", n / (1024.0 * 1024));
-    return xasprintf("%.1fGB", n / (1024.0 * 1024 * 1024));
-}
-
 static char *lower_dup(const char *t) {
     char *l = xstrdup(t ? t : "");
     for (char *p = l; *p; p++) *p = (char)tolower((unsigned char)*p);
@@ -1304,7 +1297,7 @@ static void sess_list_lines(sess_view_t *v, int width, int budget, strvec_t *out
         int64_t size = s->path && stat(s->path, &st) == 0 ? (int64_t)st.st_size : 0;
         char age[16];
         ui_picker_age(s->mtime_ms, age, sizeof age);
-        char *bytes = format_bytes(size), *meta = xasprintf("%s  %s", age, bytes);
+        char *bytes = fmt_bytes(size), *meta = xasprintf("%s  %s", age, bytes);
         /* the model joins the trailing metadata only with what the title can spare beyond a readable minimum
          * (MIN_TITLE_BESIDE_MODEL: 24 columns, omp f48f83a7b7); it truncates on its own. 3 = the space before the trail
          * and the model's separator */

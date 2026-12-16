@@ -4,11 +4,13 @@
 #include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <math.h>
 #include <pthread.h>
 #include <sys/random.h>
 #include <time.h>
 #include <unistd.h>
 #include "core/compat_sys.h"
+#include "core/json.h"
 
 /* ---------- allocation ---------- */
 
@@ -326,6 +328,97 @@ int str_cmp_natural(const char *a, const char *b) {
         }
     }
     return (unsigned char)*a - (unsigned char)*b;
+}
+
+/* ---------- number formatting ---------- */
+
+char *js_to_fixed(double x, int digits) {
+    if (isnan(x)) return xstrdup("NaN");
+    if (isinf(x)) return xstrdup(x < 0 ? "-Infinity" : "Infinity");
+    char buf[512], d[512];
+    snprintf(buf, sizeof buf, "%.60f", fabs(x)); /* exact decimal digits of the double (glibc, mingw ANSI stdio) */
+    const char *dot = strchr(buf, '.');
+    size_t ip = (size_t)(dot - buf), nd = 0;
+    memcpy(d, buf, ip);
+    nd = ip;
+    for (int i = 0; i < digits; i++) d[nd++] = dot[1 + i];
+    if (dot[1 + digits] >= '5') { /* a tie or more rounds up in magnitude */
+        size_t k = nd;
+        while (k > 0 && d[k - 1] == '9') d[--k] = '0';
+        if (k > 0) {
+            d[k - 1]++;
+        } else {
+            memmove(d + 1, d, nd++);
+            d[0] = '1';
+            ip++;
+        }
+    }
+    bool zero = true;
+    for (size_t i = 0; i < nd && zero; i++) zero = d[i] == '0';
+    sb_t b = SB_INIT;
+    if (x < 0 && !zero) sb_putc(&b, '-');
+    sb_appendn(&b, d, ip);
+    if (digits > 0) {
+        sb_putc(&b, '.');
+        sb_appendn(&b, d + ip, (size_t)digits);
+    }
+    return sb_detach(&b);
+}
+
+/* trim1: toFixed(1) without a trailing ".0" */
+static char *fixed1_trim(double v) {
+    char *s = js_to_fixed(v, 1);
+    size_t n = strlen(s);
+    if (n >= 2 && !strcmp(s + n - 2, ".0")) s[n - 2] = 0;
+    return s;
+}
+
+static char *js_num_str(double v) {
+    sb_t b = SB_INIT;
+    json_js_num_sb(&b, v);
+    return sb_detach(&b);
+}
+
+char *fmt_number(double n, int max_frac) {
+    if (n < 1000) {
+        if (max_frac < 0 || n == floor(n)) return js_num_str(n);
+        char *f = js_to_fixed(n, max_frac);
+        char *r = js_num_str(strtod(f, NULL));
+        free(f);
+        return r;
+    }
+    double div;
+    const char *suf;
+    bool one; /* one decimal for a small leading digit, Math.round otherwise */
+    /* units switch where the rounded value would reach 1000: 999,600 reads 1M, not 1000K */
+    if (n < 1e4) div = 1e3, suf = "K", one = true;
+    else if (n < 999500) div = 1e3, suf = "K", one = false;
+    else if (n < 1e7) div = 1e6, suf = "M", one = true;
+    else if (n < 999500000) div = 1e6, suf = "M", one = false;
+    else if (n < 1e10) div = 1e9, suf = "B", one = true;
+    else div = 1e9, suf = "B", one = false;
+    char *v = one ? fixed1_trim(n / div) : xasprintf("%.0f", floor(n / div + 0.5));
+    char *r = xasprintf("%s%s", v, suf);
+    free(v);
+    return r;
+}
+
+char *fmt_bytes(int64_t bytes) {
+    static const char *const UNITS[] = {"KB", "MB", "GB"};
+    if (bytes < 1024) return xasprintf("%lldB", (long long)bytes);
+    double v = (double)bytes / 1024;
+    int unit = 0;
+    char *s = js_to_fixed(v, 1);
+    /* move up a unit when the one-decimal value would print as 1024.0 (1 MiB - 1 byte reads 1.0MB) */
+    while (unit < 2 && strtod(s, NULL) >= 1024) {
+        free(s);
+        v /= 1024;
+        unit++;
+        s = js_to_fixed(v, 1);
+    }
+    char *r = xasprintf("%s%s", s, UNITS[unit]);
+    free(s);
+    return r;
 }
 
 /* ---------- utf-8 ---------- */

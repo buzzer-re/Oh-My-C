@@ -2075,12 +2075,12 @@ char *ui_usage_row(const json_t *usage, double duration_ms, double ttft_ms, doub
     }
     double in = json_get_num(usage, "input", 0) + json_get_num(usage, "cacheWrite", 0), out = json_get_num(usage, "output", 0),
            cr = json_get_num(usage, "cacheRead", 0);
-    char *a = usage_fmt_number(in, -1), *b = usage_fmt_number(out, -1);
+    char *a = fmt_number(in, -1), *b = fmt_number(out, -1);
     strvec_push_own(&parts, xasprintf("%s %s", tui_sym("icon.input"), a));
     strvec_push_own(&parts, xasprintf("%s %s", tui_sym("icon.output"), b));
     free(a), free(b);
     if (cr > 0) {
-        char *c = usage_fmt_number(cr, -1);
+        char *c = fmt_number(cr, -1);
         strvec_push_own(&parts, xasprintf("%s %s", tui_sym("icon.cache"), c));
         free(c);
     }

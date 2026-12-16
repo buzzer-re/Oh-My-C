@@ -10,25 +10,7 @@
 
 #include <unistd.h>
 
-/* pi-utils formatNumber */
-static char *format_number(double n) {
-    if (n < 1000) return xasprintf("%.0f", n);
-    char buf[32];
-    const char *suf;
-    double v;
-    if (n < 1e6) suf = "K", v = n / 1e3;
-    else if (n < 1e9) suf = "M", v = n / 1e6;
-    else suf = "B", v = n / 1e9;
-    bool small = (n < 1e4) || (n >= 1e6 && n < 1e7) || (n >= 1e9 && n < 1e10);
-    if (small) {
-        snprintf(buf, sizeof buf, "%.1f", v);
-        size_t l = strlen(buf);
-        if (l > 2 && !strcmp(buf + l - 2, ".0")) buf[l - 2] = 0;
-    } else snprintf(buf, sizeof buf, "%.0f", v);
-    return xasprintf("%s%s", buf, suf);
-}
-
-static char *format_limit(int64_t n) { return n <= 0 ? xstrdup("-") : format_number((double)n); }
+static char *format_limit(int64_t n) { return n <= 0 ? xstrdup("-") : fmt_number((double)n, -1); }
 
 static int by_provider_then_id(const void *x, const void *y) {
     const ai_model_t *a = *(const ai_model_t *const *)x, *b = *(const ai_model_t *const *)y;

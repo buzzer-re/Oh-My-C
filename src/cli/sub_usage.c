@@ -152,7 +152,7 @@ static const char *aggregate_status(const json_t *limits) {
 
 static char *unit_value(double v, const char *unit) {
     if (str_eq(unit, "usd")) return xasprintf("$%.2f", v);
-    return usage_fmt_number(v, 2);
+    return fmt_number(v, 2);
 }
 
 static const char *unit_suffix(const char *unit) {

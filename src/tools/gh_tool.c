@@ -73,14 +73,7 @@ bool gh_wait_ms(tool_ctx_t *ctx, int64_t ms) {
     return !gh_cancelled(ctx);
 }
 
-/* ---------- formatBytes / image sniffing ---------- */
-
-char *gh_fmt_bytes(int64_t n) {
-    if (n < 1024) return xasprintf("%lldB", (long long)n);
-    if (n < 1024 * 1024) return xasprintf("%.1fKB", n / 1024.0);
-    if (n < 1024LL * 1024 * 1024) return xasprintf("%.1fMB", n / (1024.0 * 1024));
-    return xasprintf("%.1fGB", n / (1024.0 * 1024 * 1024));
-}
+/* ---------- image sniffing ---------- */
 
 static uint32_t be32(const unsigned char *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
 
@@ -237,7 +230,7 @@ void gh_forge_file_result(tool_env_t *env, const char *path, const char *b64, co
         }
         gh_img_meta_t im;
         if (gh_image_meta(bytes, n, &im)) {
-            char *sz = gh_fmt_bytes((int64_t)n);
+            char *sz = fmt_bytes((int64_t)n);
             char *dims = im.w >= 0 && im.h >= 0 ? xasprintf("\nDimensions: %lldx%lld", (long long)im.w, (long long)im.h) : xstrdup("");
             /* loadImageAttachmentInput: the size and encoder policy of file-backed image inputs */
             img_loaded_t l;
@@ -261,7 +254,7 @@ void gh_forge_file_result(tool_env_t *env, const char *path, const char *b64, co
         }
         sb_free(&enc);
         if (gh_probably_binary(bytes, n) || !utf8_valid((const char *)bytes, n)) {
-            char *sz = gh_fmt_bytes((int64_t)n);
+            char *sz = fmt_bytes((int64_t)n);
             char *t = xasprintf("[Cannot read binary file '%s' (%s); not valid UTF-8 text. Open %s to view it.]", path, sz, src);
             gh_text_result(out, t, NULL, NULL, false);
             free(t);
@@ -522,7 +515,7 @@ static void op_file_read(tool_env_t *env, const json_t *args, tool_result_t *out
     const json_t *content = json_get(resp, "content");
     if (!str_eq(json_get_str(resp, "encoding"), "base64") || !json_is_str(content)) {
         const json_t *sz = json_get(resp, "size");
-        char *size = json_is_num(sz) && json_get_num(resp, "size", -1) >= 0 ? gh_fmt_bytes(json_d2i(json_get_num(resp, "size", 0)))
+        char *size = json_is_num(sz) && json_get_num(resp, "size", -1) >= 0 ? fmt_bytes(json_d2i(json_get_num(resp, "size", 0)))
                                                                              : xstrdup("unknown size");
         char *t = xasprintf("[GitHub did not return file bytes for '%s' (%s). Open %s to view it.]", path, size, src);
         gh_text_result(out, t, NULL, NULL, false);

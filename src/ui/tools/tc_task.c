@@ -89,7 +89,7 @@ static void stat_run(sb_t *b, const json_t *st) {
     double cost = json_get_num(st, "cost", 0);
     if (!json_get(st, "cost")) cost = json_get_num(json_get_obj(json_get_obj(st, "usage"), "cost"), "total", 0);
     if (tools) {
-        char *n = tc_format_number((double)tools);
+        char *n = fmt_number((double)tools, -1);
         char *t = xasprintf("%s %s", n, tc_sym("icon.extensionTool"));
         char *d = tc_fg(TUI_TC_DIM, t);
         sb_appendf(b, "%s%s", dot, d);
@@ -98,7 +98,7 @@ static void stat_run(sb_t *b, const json_t *st) {
         free(n);
     }
     if (req) {
-        char *n = tc_format_number((double)req);
+        char *n = fmt_number((double)req, -1);
         char *t = xasprintf("%s req", n);
         char *d = tc_fg(TUI_TC_DIM, t);
         sb_appendf(b, "%s%s", dot, d);
@@ -109,10 +109,10 @@ static void stat_run(sb_t *b, const json_t *st) {
     if (ctx > 0) {
         char *t;
         if (win > 0) {
-            char *w = tc_format_number(win);
+            char *w = fmt_number(win, -1);
             t = xasprintf("%.1f%%/%s", ctx / win * 100.0, w);
             free(w);
-        } else t = tc_format_number(ctx);
+        } else t = fmt_number(ctx, -1);
         char *d = tc_fg(TUI_TC_DIM, t);
         sb_appendf(b, "%s%s", dot, d);
         free(d);
@@ -812,7 +812,7 @@ void tc_task(const tc_call_t *c, int width, strvec_t *out) {
         if (merge) snprintf(buf, sizeof buf, "%lld merge failed", (long long)merge), strvec_push_own(&parts, tc_fg(TUI_TC_WARNING, buf));
         if (fail) snprintf(buf, sizeof buf, "%lld failed", (long long)fail), strvec_push_own(&parts, tc_fg(TUI_TC_ERROR, buf));
         if (req > 0) {
-            char *n = tc_format_number((double)req);
+            char *n = fmt_number((double)req, -1);
             char *t = xasprintf("%s req", n);
             strvec_push_own(&parts, tc_fg(TUI_TC_DIM, t));
             free(t);

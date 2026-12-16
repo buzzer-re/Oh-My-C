@@ -7,7 +7,8 @@ zero Node/Bun, minimal system deps (libc, OpenSSL, zlib, pthread, libm), high pe
 - No third-party source code or libraries beyond libc/OpenSSL/zlib/pthread/libm. Everything else
   (regex, YAML, markdown, TUI, HTTP) is written here.
 - Use `src/core/core.h` helpers: `xmalloc/xstrdup/xasprintf` (abort on OOM), `sb_t` string builder,
-  `VEC(T)`/`vec_push`, `strvec_t`, `hmap_t`, utf8 helpers, `str_display_width`.
+  `VEC(T)`/`vec_push`, `strvec_t`, `hmap_t`, utf8 helpers, `str_display_width`, and pi-utils' number formatting
+  (`js_to_fixed` for `Number#toFixed`, `fmt_number` for `formatNumber`, `fmt_bytes` for `formatBytes`): no local copies.
 - JSON is `src/core/json.h` (`json_t`, ordered objects). Messages/tools/events are json trees with
   upstream omp shapes (see `src/ai/ai.h` header comment).
 - Files: `src/<area>/<name>.c` + `.h`. The Makefile auto-compiles `src/*/*.c`.

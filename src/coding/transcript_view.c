@@ -93,24 +93,6 @@ static void sb_count(sb_t *b, const char *label, int64_t n) {
     sb_appendf(b, "%lld %s%s", (long long)n, label, n == 1 ? "" : "s");
 }
 
-/* formatNumber for non-negative integers */
-static char *fmt_number(double n) {
-    if (n < 1000) return xasprintf("%lld", (long long)n);
-    const char *unit = "K";
-    double d = 1e3;
-    if (n >= 1e9) unit = "B", d = 1e9;
-    else if (n >= 1e6) unit = "M", d = 1e6;
-    double v = n / d;
-    if (v < 10) {
-        char buf[32];
-        snprintf(buf, sizeof buf, "%.1f", v);
-        size_t l = strlen(buf);
-        if (l > 2 && !strcmp(buf + l - 2, ".0")) buf[l - 2] = 0;
-        return xasprintf("%s%s", buf, unit);
-    }
-    return xasprintf("%lld%s", (long long)llround(v), unit);
-}
-
 /* localMinute: `YYYY-MM-DD HH:MM` in local time */
 static void local_minute(double at, char out[64]) {
     time_t t = (time_t)(at / 1000);
@@ -451,7 +433,7 @@ static char *outcome_of(item_t *const *calls, size_t n) {
         failed += calls[i]->is_error;
     }
     if (!returned) return xstrdup("\xe2\x80\xa6");
-    char *num = fmt_number(chars), *r;
+    char *num = fmt_number(chars, -1), *r;
     if (n == 1) r = xasprintf("%s%s", failed ? "\xe2\x9c\x97" : "\xe2\x9c\x93", num);
     else if (failed) r = xasprintf("\xe2\x9c\x93%s (%d failed)", num, failed);
     else r = xasprintf("\xe2\x9c\x93%s", num);

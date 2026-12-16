@@ -729,7 +729,7 @@ static void build_rows(cview_t *v) {
     for (size_t i = 0; i < v->rows.n; i++) {
         orow_t *r = &v->rows.v[i];
         if (r->tokens < 0) continue;
-        char *n = ui_format_number((double)r->tokens), *s = fmt_share(r->tokens, d->window);
+        char *n = fmt_number((double)r->tokens, -1), *s = fmt_share(r->tokens, d->window);
         tw = MAX(tw, (int)strlen(n));
         sw = MAX(sw, tui_visible_width(s));
         free(n), free(s);
@@ -741,7 +741,7 @@ static void build_rows(cview_t *v) {
             r->sharecol = xstrdup("");
             continue;
         }
-        char *n = ui_format_number((double)r->tokens), *s = fmt_share(r->tokens, d->window);
+        char *n = fmt_number((double)r->tokens, -1), *s = fmt_share(r->tokens, d->window);
         r->tokcol = xasprintf("%*s", tw, n);
         r->sharecol = xasprintf("  %*s", sw + (int)strlen(s) - tui_visible_width(s), s);
         free(n), free(s);
@@ -788,17 +788,17 @@ static bool osel_move(cview_t *v, int delta) {
 static void summary_lines(cview_t *v, strvec_t *out) {
     if (v->state != 0) return;
     cdata_t *d = &v->d;
-    char *used = ui_format_number((double)d->used), *win = ui_format_number((double)d->window), *pct = pct_string(d->used, d->window, 0);
+    char *used = fmt_number((double)d->used, -1), *win = fmt_number((double)d->window, -1), *pct = pct_string(d->used, d->window, 0);
     strvec_push_own(out, xasprintf("Used %s of %s tokens \xc2\xb7 %s", used, win, pct));
     if (d->threshold < 0) {
-        char *f = ui_format_number((double)d->free_);
+        char *f = fmt_number((double)d->free_, -1);
         strvec_push_own(out, xasprintf("%s free", f));
         free(f);
     } else {
         char *at = pct_string(d->threshold, d->window, 0);
         if (d->used >= d->threshold) strvec_push_own(out, xasprintf("Past auto-compaction at %s", at));
         else {
-            char *left = ui_format_number((double)(d->threshold - d->used));
+            char *left = fmt_number((double)(d->threshold - d->used), -1);
             strvec_push_own(out, xasprintf("%s left before auto-compaction at %s", left, at));
             free(left);
         }

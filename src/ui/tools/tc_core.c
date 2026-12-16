@@ -514,32 +514,6 @@ char *tc_format_count(const char *label, int64_t n) {
     return r;
 }
 
-static char *trim1(double v) {
-    char *s = xasprintf("%.1f", v);
-    size_t n = strlen(s);
-    if (n > 2 && !strcmp(s + n - 2, ".0")) s[n - 2] = 0;
-    return s;
-}
-
-char *tc_format_number(double n) {
-    const char *suf;
-    double d;
-    if (n < 1e3) {
-        if (n == (double)(int64_t)n) return xasprintf("%lld", (long long)n);
-        return xasprintf("%g", n);
-    }
-    if (n < 1e6) d = 1e3, suf = "K";
-    else if (n < 1e9) d = 1e6, suf = "M";
-    else d = 1e9, suf = "B";
-    if (n < d * 10) {
-        char *t = trim1(n / d);
-        char *r = xasprintf("%s%s", t, suf);
-        free(t);
-        return r;
-    }
-    return xasprintf("%.0f%s", (double)(int64_t)(n / d + 0.5), suf);
-}
-
 char *tc_italic(const char *s) { return xasprintf("%s%s%s", tui_em_on(), s ? s : "", tui_em_off()); }
 
 char *tc_format_duration(int64_t ms) {

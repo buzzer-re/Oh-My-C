@@ -256,7 +256,6 @@ void tc_ask(const tc_call_t *c, int width, strvec_t *out);
 void tc_goal(const tc_call_t *c, int width, strvec_t *out);
 void tc_find(const tc_call_t *c, int width, strvec_t *out);
 char *tc_progress_bar(double frac, int width, tui_tc_t filled_slot, tui_tc_t empty_slot);
-char *tc_format_number(double n);                           /* formatNumber: 1.2K, 34K, 5.6M */
 char *tc_italic(const char *s);
 /* wrapPrefixedLine: `prefix` + wrapped content, continuation rows behind `cont` */
 void tc_wrap_prefixed(const char *prefix, const char *cont, const char *content, int width, strvec_t *out);

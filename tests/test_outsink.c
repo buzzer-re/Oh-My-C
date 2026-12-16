@@ -54,14 +54,27 @@ static void test_sanitize(void) {
 }
 
 static void test_format(void) {
-    char *s = out_format_bytes(512);
+    char *s = fmt_bytes(512);
     CHECK_STR(s, "512B");
     free(s);
-    s = out_format_bytes(117658);
+    s = fmt_bytes(117658);
     CHECK_STR(s, "114.9KB");
     free(s);
-    s = out_format_bytes(22859264);
+    s = fmt_bytes(22859264);
     CHECK_STR(s, "21.8MB");
+    free(s);
+    /* formatBytes moves up a unit instead of printing 1024.0KB / 1024.0MB; toFixed ties round up */
+    s = fmt_bytes(1024 * 1024 - 1);
+    CHECK_STR(s, "1.0MB");
+    free(s);
+    s = fmt_bytes(1024LL * 1024 * 1024 - 1);
+    CHECK_STR(s, "1.0GB");
+    free(s);
+    s = fmt_bytes(1024 * 1023);
+    CHECK_STR(s, "1023.0KB");
+    free(s);
+    s = fmt_bytes(1280);
+    CHECK_STR(s, "1.3KB");
     free(s);
     s = out_format_grouped(2991842);
     CHECK_STR(s, "2,991,842");

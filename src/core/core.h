@@ -126,6 +126,12 @@ size_t str_count(const char *s, const char *needle);
 char *str_indent(const char *s, const char *prefix);
 int str_cmp_natural(const char *a, const char *b);
 
+/* ---------- number formatting (pi-utils format.ts) ---------- */
+char *js_to_fixed(double x, int digits); /* Number#toFixed: ties on the exact binary value round away from zero */
+/* formatNumber(n, maxFractionDigits): "999", "1.5K", "25K", "1M" (999,500 already reads 1M); max_frac < 0 = omitted */
+char *fmt_number(double n, int max_frac);
+char *fmt_bytes(int64_t bytes); /* formatBytes: "512B", "1.5KB", "2.3MB", "1.2GB" (1 MiB - 1 reads 1.0MB) */
+
 /* ---------- utf-8 ---------- */
 int utf8_decode(const char *s, size_t len, uint32_t *cp); /* returns bytes consumed (>=1); invalid -> U+FFFD, 1 */
 int utf8_encode(uint32_t cp, char out[4]);

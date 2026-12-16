@@ -22,34 +22,8 @@
 #define PERF_FULL_MIN_WIDTH 96
 #define MIN_NAME_WIDTH 16
 
-/* upstream utils formatNumber */
-char *ui_format_number(double n) {
-    char buf[32];
-    if (n < 1000) {
-        snprintf(buf, sizeof buf, "%.0f", n);
-        return xstrdup(buf);
-    }
-    const char *suf;
-    double v;
-    bool trim;
-    if (n < 1e4) v = n / 1e3, suf = "K", trim = true;
-    else if (n < 1e6) v = round(n / 1e3), suf = "K", trim = false;
-    else if (n < 1e7) v = n / 1e6, suf = "M", trim = true;
-    else if (n < 1e9) v = round(n / 1e6), suf = "M", trim = false;
-    else if (n < 1e10) v = n / 1e9, suf = "B", trim = true;
-    else v = round(n / 1e9), suf = "B", trim = false;
-    if (trim) {
-        snprintf(buf, sizeof buf, "%.1f", v);
-        size_t l = strlen(buf);
-        if (l > 2 && !strcmp(buf + l - 2, ".0")) buf[l - 2] = 0;
-    } else {
-        snprintf(buf, sizeof buf, "%.0f", v);
-    }
-    return xasprintf("%s%s", buf, suf);
-}
-
 static char *lower_num(double n) {
-    char *s = ui_format_number(n);
+    char *s = fmt_number(n, -1);
     for (char *p = s; *p; p++) *p = (char)tolower((unsigned char)*p);
     return s;
 }

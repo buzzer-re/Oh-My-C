@@ -75,29 +75,6 @@ static void one_span_row(rt_rows_t *rows, rt_tone_t s, char *owned) {
     vec_push(rows, r);
 }
 
-/* pi-utils formatNumber */
-static char *format_number(int64_t v) {
-    char buf[32];
-    double d = (double)v;
-    if (v < 1000) snprintf(buf, sizeof buf, "%lld", (long long)v);
-    else if (v < 10000) snprintf(buf, sizeof buf, "%.1fK", d / 1e3);
-    else if (v < 1000000) snprintf(buf, sizeof buf, "%.0fK", d / 1e3);
-    else if (v < 10000000) snprintf(buf, sizeof buf, "%.1fM", d / 1e6);
-    else if (v < 1000000000) snprintf(buf, sizeof buf, "%.0fM", d / 1e6);
-    else snprintf(buf, sizeof buf, "%.1fB", d / 1e9);
-    char *dot = strstr(buf, ".0");
-    if (dot && !isdigit((unsigned char)dot[2])) memmove(dot, dot + 2, strlen(dot + 2) + 1);
-    return xstrdup(buf);
-}
-
-/* pi-utils formatBytes */
-static char *format_bytes(int64_t b) {
-    if (b < 1024) return xasprintf("%lldB", (long long)b);
-    if (b < 1024 * 1024) return xasprintf("%.1fKB", (double)b / 1024.0);
-    if (b < 1024LL * 1024 * 1024) return xasprintf("%.1fMB", (double)b / (1024.0 * 1024.0));
-    return xasprintf("%.1fGB", (double)b / (1024.0 * 1024.0 * 1024.0));
-}
-
 /* ticking: whole seconds under a minute (a ticking counter must not flicker tenths), else the compact duration */
 static char *ticking(int64_t ms) {
     if (ms < 60000) return xasprintf("%llds", (long long)MAX((int64_t)0, ms / 1000));
@@ -359,7 +336,7 @@ static void head_row(const reqtrace_t *t, const phase_t *p, rt_row_t *row) {
         text = xasprintf("%d \xc2\xb7 waiting for the first event %s", t->status, a);
         break;
     case PH_RECEIVING:
-        a = format_number(t->frames);
+        a = fmt_number((double)t->frames, -1);
         text = xasprintf("receiving \xc2\xb7 %s %s", a, t->frames == 1 ? "event" : "events");
         break;
     case PH_SILENT:
@@ -455,11 +432,11 @@ static void detail_rows(const reqtrace_t *t, int64_t now, rt_rows_t *rows) {
         vec_push(rows, r);
     }
     strvec_t counts = {0};
-    char *n = format_number(t->frames);
+    char *n = fmt_number((double)t->frames, -1);
     join_push(&counts, xasprintf("%s %s", n, t->frames == 1 ? "event" : "events"));
     free(n);
-    join_push(&counts, format_bytes(t->chars));
-    n = format_number(t->pings);
+    join_push(&counts, fmt_bytes(t->chars));
+    n = fmt_number((double)t->pings, -1);
     join_push(&counts, xasprintf("%s %s", n, t->pings == 1 ? "ping" : "pings"));
     free(n);
     if (t->last_event && *t->last_event) join_push(&counts, xasprintf("last %s", t->last_event));

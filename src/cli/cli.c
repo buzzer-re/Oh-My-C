@@ -371,7 +371,7 @@ static int process_file_args(const strvec_t *files, sb_t *text, json_t **images)
         const char *mime = hn && img_sniff((const uint8_t *)head, hn, &meta) ? img_fmt_mime(meta.fmt) : NULL;
         size_t max = mime ? MAX_CLI_IMAGE_BYTES : MAX_CLI_TEXT_BYTES;
         if ((size_t)st.st_size > max) {
-            char *b = img_format_bytes((uint64_t)st.st_size);
+            char *b = fmt_bytes((int64_t)st.st_size);
             char *w = xasprintf("Warning: Skipping file contents (too large: %s): %s", b, abs);
             char *y = cli_yellow(w);
             fprintf(stderr, "%s\n", y);

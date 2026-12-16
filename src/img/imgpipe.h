@@ -56,9 +56,6 @@ bool img_jpeg_stream_complete(const unsigned char *bytes, size_t n);
 /* Strict standard-base64 validation (pi-utils base64ImageDataFailureReason); NULL when valid. Static. */
 const char *img_b64_failure(const char *b64, size_t len);
 
-/* formatBytes (pi-utils): "512B", "1.5KB", "2.3MB", "1.0GB". Owned. */
-char *img_format_bytes(uint64_t n);
-
 /* loadImageInput / loadImageAttachmentInput core (loadInMemoryImageInput). */
 typedef struct {
     char *mime;      /* output mime */

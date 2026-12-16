@@ -56,7 +56,6 @@ typedef VEC(gh_wt_entry_t) gh_wt_list_t;
 void gh_text_result(tool_result_t *out, const char *text, const char *artifact_id, const char *label, bool useless);
 bool gh_cancelled(tool_ctx_t *ctx);
 bool gh_wait_ms(tool_ctx_t *ctx, int64_t ms); /* false when cancelled */
-char *gh_fmt_bytes(int64_t n);                /* formatBytes */
 bool gh_image_meta(const unsigned char *b, size_t n, gh_img_meta_t *m);
 bool gh_probably_binary(const unsigned char *b, size_t n);
 /* forgeFileContentResult: an image, UTF-8 text (reshaped by `select` when given: owned result) or a binary notice */

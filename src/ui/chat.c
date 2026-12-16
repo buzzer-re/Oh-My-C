@@ -111,19 +111,6 @@ static void step_caption_row(strvec_t *o, const char *caption, int width) {
     free(cut);
 }
 
-/* pi-utils formatNumber */
-static void format_number(char *buf, size_t n, int64_t v) {
-    double d = (double)v;
-    if (v < 1000) snprintf(buf, n, "%lld", (long long)v);
-    else if (v < 10000) snprintf(buf, n, "%.1fK", d / 1e3);
-    else if (v < 1000000) snprintf(buf, n, "%.0fK", d / 1e3);
-    else if (v < 10000000) snprintf(buf, n, "%.1fM", d / 1e6);
-    else if (v < 1000000000) snprintf(buf, n, "%.0fM", d / 1e6);
-    else snprintf(buf, n, "%.1fB", d / 1e9);
-    char *dot = strstr(buf, ".0");
-    if (dot && !isdigit((unsigned char)dot[2])) memmove(dot, dot + 2, strlen(dot + 2) + 1);
-}
-
 /* ---------------------------------------------------------------------- */
 /* transcript container                                                    */
 /* ---------------------------------------------------------------------- */
@@ -1084,14 +1071,14 @@ static void render_assistant_body(msgview_t *v, int width, strvec_t *o) {
 /* CacheInvalidationMarkerComponent (MessageDividerComponent): a short dim rule and a muted label surrounded
  * by blank rows, `────────── ⊘ cache miss · 50.9K tokens` */
 char *ui_cache_miss_divider(int64_t tokens, int width) {
-    char num[24];
-    format_number(num, sizeof num, tokens);
+    char *num = fmt_number((double)tokens, -1);
     const char *icon = tui_sym("icon.cacheMiss");
     char *head = icon && *icon ? xasprintf("%s cache miss", icon) : xstrdup("cache miss");
     char *dot = trim_dup(tui_sym("sep.dot"));
     char *label = tokens > 0 ? xasprintf("%s %s %s tokens", head, dot, num) : xstrdup(head);
     free(dot);
     free(head);
+    free(num);
     width = MAX(1, width);
     int rule_w = MIN(10, width - tui_visible_width(label) - 1);
     char *painted = fg(TUI_TC_MUTED, label);
@@ -1418,11 +1405,11 @@ static void render_summary(msgview_t *v, int width, strvec_t *o) {
         int64_t before = json_get_int(v->msg, "tokensBefore", 0), after = json_get_int(v->msg, "tokensAfter", -1);
         snprintf(label, sizeof label, "%s %s", tui_sym("icon.camera"), name);
         if (after >= 0 && before > 0) {
-            char a[24], b[24];
-            format_number(a, sizeof a, before);
-            format_number(b, sizeof b, after);
+            char *a = fmt_number((double)before, -1), *b = fmt_number((double)after, -1);
             size_t l = strlen(label);
             snprintf(label + l, sizeof label - l, "%s%s\xe2\x86\x92%s", tui_sym("sep.dot"), a, b);
+            free(a);
+            free(b);
         }
         if (json_get_str(v->msg, "warning")) {
             char *w = fg(TUI_TC_WARNING, tui_sym("icon.warning"));

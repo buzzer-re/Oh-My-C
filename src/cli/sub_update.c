@@ -49,14 +49,6 @@ static void sayf(char *(*color)(const char *), const char *fmt, ...) {
     free(m);
 }
 
-/* pi-utils formatBytes */
-static char *format_bytes(int64_t b) {
-    if (b < 1024) return xasprintf("%lldB", (long long)b);
-    if (b < 1024 * 1024) return xasprintf("%.1fKB", b / 1024.0);
-    if (b < 1024LL * 1024 * 1024) return xasprintf("%.1fMB", b / (1024.0 * 1024));
-    return xasprintf("%.1fGB", b / (1024.0 * 1024 * 1024));
-}
-
 /* ---------- one download with its announcement and progress ---------- */
 
 typedef struct {
@@ -69,7 +61,7 @@ static void dl_start(void *ud, int64_t total) {
     dl_ctx_t *c = ud;
     if (!c->announce) return;
     if (total > 0) {
-        char *sz = format_bytes(total);
+        char *sz = fmt_bytes(total);
         sayf(cli_dim, "Downloading %s (%s)\xe2\x80\xa6", c->name, sz);
         free(sz);
     } else {

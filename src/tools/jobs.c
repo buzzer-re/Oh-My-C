@@ -1433,12 +1433,6 @@ json_t *jobs_get(jobs_t *j, const char *id) {
     return o;
 }
 
-static char *fmt_size(size_t n) {
-    if (n < 1024) return xasprintf("%zuB", n);
-    if (n < 1024 * 1024) return xasprintf("%.1fKB", (double)n / 1024);
-    return xasprintf("%.1fMB", (double)n / (1024.0 * 1024));
-}
-
 static char *one_line(const char *s, size_t max) {
     sb_t b = SB_INIT;
     bool sp = false;
@@ -1504,7 +1498,7 @@ static char *decode_stream(const char *s, size_t len) {
 
 static void outputs_row(sb_t *b, const char *id, int n, const char *kind, bool open, int64_t lines, int64_t bytes,
                         const char *label) {
-    char *sz = out_format_bytes(bytes);
+    char *sz = fmt_bytes(bytes);
     sb_appendf(b, "%sproc://%s/streams/%d %s %s %lld lines, %s \xe2\x80\x94 %s", b->len ? "\n" : "", id, n, kind,
                open ? "open" : "closed", (long long)lines, sz, label);
     free(sz);
@@ -1559,7 +1553,7 @@ static char *outputs_page(const bgjob_t *x, int n, char **err) {
         pstream_t *ps = &s->v.v[k];
         char *txt = decode_stream(ps->buf.s ? ps->buf.s : "", ps->buf.len);
         if (ps->start > 0) {
-            char *sz = fmt_size(ps->start), *t = xasprintf("[first %s no longer kept]\n%s", sz, txt);
+            char *sz = fmt_bytes((int64_t)ps->start), *t = xasprintf("[first %s no longer kept]\n%s", sz, txt);
             free(sz);
             free(txt);
             txt = t;

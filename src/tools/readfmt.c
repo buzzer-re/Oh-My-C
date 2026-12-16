@@ -25,13 +25,6 @@ static uint64_t rd64le(const uint8_t *p) { return (uint64_t)rd32le(p) | (uint64_
 static uint16_t rd16be(const uint8_t *p) { return (uint16_t)(p[0] << 8 | p[1]); }
 static uint32_t rd32be(const uint8_t *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | (uint32_t)p[3]; }
 
-char *rf_fmt_bytes(int64_t n) {
-    if (n < 1024) return xasprintf("%lldB", (long long)n);
-    if (n < 1024 * 1024) return xasprintf("%.1fKB", n / 1024.0);
-    if (n < 1024LL * 1024 * 1024) return xasprintf("%.1fMB", n / (1024.0 * 1024));
-    return xasprintf("%.1fGB", n / (1024.0 * 1024 * 1024));
-}
-
 bool rf_is_text(const char *data, size_t len) {
     if (memchr(data, 0, len)) return false;
     return utf8_valid(data, len);
@@ -433,7 +426,7 @@ char *rf_format_dirents(const rf_dirent_t *v, size_t n) {
         if (v[i].is_dir) {
             sb_appendf(&b, "%s/", v[i].name);
         } else if (v[i].size > 0) {
-            char *sz = rf_fmt_bytes(v[i].size);
+            char *sz = fmt_bytes(v[i].size);
             sb_appendf(&b, "%s (%s)", v[i].name, sz);
             free(sz);
         } else {
@@ -499,7 +492,7 @@ static char *inflate_buf(const uint8_t *in, size_t n, bool raw, size_t cap, size
     inflateEnd(&z);
     if (used > cap) {
         free(out);
-        char *lim = rf_fmt_bytes((int64_t)cap);
+        char *lim = fmt_bytes((int64_t)cap);
         *err = xasprintf("Archive is too large to read in memory (> %s limit)", lim);
         free(lim);
         return NULL;
@@ -560,7 +553,7 @@ static int zip_index(rf_archive_t *a, char **err) {
     if (!z64 && cd_off + cd_size < eocd_pos) a->shift = (int64_t)(eocd_pos - cd_off - cd_size); /* SFX stub */
     cd_off += (uint64_t)a->shift;
     if (cd_size > AR_MAX_INDEX) {
-        char *s = rf_fmt_bytes((int64_t)cd_size);
+        char *s = fmt_bytes((int64_t)cd_size);
         *err = xasprintf("Archive central directory is too large (%s > 64.0MB limit)", s);
         free(s);
         return -1;
@@ -915,7 +908,7 @@ static char *read_all_capped(const char *path, size_t cap, size_t *len, char **e
     struct stat st;
     if (fstat(fd, &st) != 0 || (uint64_t)st.st_size > cap) {
         close(fd);
-        char *s = rf_fmt_bytes((int64_t)st.st_size), *l = rf_fmt_bytes((int64_t)cap);
+        char *s = fmt_bytes((int64_t)st.st_size), *l = fmt_bytes((int64_t)cap);
         *err = xasprintf("Archive is too large to read in memory (%s > %s limit)", s, l);
         free(s);
         free(l);
@@ -1035,7 +1028,7 @@ char *rf_archive_read(rf_archive_t *a, const char *sub, size_t *len, char **norm
         *err = xasprintf("Archive symlink '%s' cannot be materialized from target '%s'", norm,
                          e->raw_link ? e->raw_link : "");
     } else if (e->size < 0 || e->size > (int64_t)AR_MAX_MEMBER) {
-        char *s = rf_fmt_bytes(e->size);
+        char *s = fmt_bytes(e->size);
         *err = xasprintf("Archive member '%s' is too large to extract in memory (%s > 64.0MB limit)", norm, s);
         free(s);
     } else if (e->kind == AE_ZIP) {
@@ -2223,7 +2216,7 @@ static char *sqv_display(const sqv_t *v) {
     }
     case SV_TEXT: return xstrdup(v->s);
     default: {
-        char *sz = rf_fmt_bytes((int64_t)v->n);
+        char *sz = fmt_bytes((int64_t)v->n);
         char *r = xasprintf("<BLOB %s>", sz);
         free(sz);
         return r;

@@ -59,26 +59,6 @@ static char *fmt_duration(int64_t ms) {
     return h > 0 ? xasprintf("%lldd%lldh", (long long)d, (long long)h) : xasprintf("%lldd", (long long)d);
 }
 
-static char *trim1(double n) {
-    char *s = xasprintf("%.1f", n);
-    size_t l = strlen(s);
-    if (l > 2 && !strcmp(s + l - 2, ".0")) s[l - 2] = 0;
-    return s;
-}
-
-static char *fmt_number(int64_t n) {
-    if (n < 1000) return xasprintf("%lld", (long long)n);
-    char *t, *r;
-    if (n < 10000) t = trim1((double)n / 1e3), r = xasprintf("%sK", t);
-    else if (n < 1000000) return xasprintf("%lldK", (long long)llround((double)n / 1e3));
-    else if (n < 10000000) t = trim1((double)n / 1e6), r = xasprintf("%sM", t);
-    else if (n < 1000000000) return xasprintf("%lldM", (long long)llround((double)n / 1e6));
-    else if (n < 10000000000LL) t = trim1((double)n / 1e9), r = xasprintf("%sB", t);
-    else return xasprintf("%lldB", (long long)llround((double)n / 1e9));
-    free(t);
-    return r;
-}
-
 static char *fmt_age(int64_t secs) {
     if (!secs) return xstrdup("");
     int64_t mins = secs / 60, hours = mins / 60, days = hours / 24, weeks = days / 7, months = days / 30, years = days / 365;
@@ -224,8 +204,8 @@ static char *metric_duration(const metrics_t *m) {
 }
 
 static char *metrics_text(const metrics_t *m) {
-    char *c = fmt_cost(m->cost), *d = metric_duration(m), *rq = fmt_number(m->requests), *tl = fmt_number(m->tools),
-         *tk = fmt_number(m->tokens);
+    char *c = fmt_cost(m->cost), *d = metric_duration(m), *rq = fmt_number((double)m->requests, -1), *tl = fmt_number((double)m->tools, -1),
+         *tk = fmt_number((double)m->tokens, -1);
     const char *dot = sym("sep.dot");
     char *r = xasprintf("%s%s%s%s%s req%s%s tools%s%s tok", c, dot, d ? d : "time —", dot, rq, dot, tl, dot, tk);
     free(c), free(d), free(rq), free(tl), free(tk);
@@ -234,8 +214,8 @@ static char *metrics_text(const metrics_t *m) {
 
 /* formatMetricColumns: fixed cells 8L 13R 8R 9R 8R 8R, one space apart */
 static char *metric_columns(const metrics_t *m, const char *age) {
-    char *c = fmt_cost(m->cost), *d = metric_duration(m), *rq = fmt_number(m->requests), *tl = fmt_number(m->tools),
-         *tk = fmt_number(m->tokens);
+    char *c = fmt_cost(m->cost), *d = metric_duration(m), *rq = fmt_number((double)m->requests, -1), *tl = fmt_number((double)m->tools, -1),
+         *tk = fmt_number((double)m->tokens, -1);
     char *cells[6];
     cells[0] = xstrdup(c);
     cells[1] = xstrdup(d ? d : "—");
@@ -274,7 +254,7 @@ static char *context_gauge(int64_t tokens, int64_t window) {
     for (int i = filled; i < 10; i++) sb_append(&e, "─");
     if (f.len) put(&b, S(TUI_TC_ACCENT, f.s));
     if (e.len) put(&b, S(TUI_TC_DIM, e.s));
-    char *t = fmt_number(tokens), *w = fmt_number(window);
+    char *t = fmt_number((double)tokens, -1), *w = fmt_number((double)window, -1);
     sb_appendf(&b, " %s/%s %ld%%", t, w, lround(ratio * 100));
     free(t), free(w);
     sb_free(&f), sb_free(&e);
@@ -1038,10 +1018,10 @@ static void viewer_render(tui_component_t *c, int width, strvec_t *out) {
         int64_t ct = json_get_int(p, "contextTokens", 0), cw = json_get_int(p, "contextWindow", 0);
         if (ct > 0) {
             if (cw > 0) {
-                char *w = fmt_number(cw);
+                char *w = fmt_number((double)cw, -1);
                 strvec_push_own(&st, xasprintf("%.1f%%/%s", (double)ct / (double)cw * 100.0, w));
                 free(w);
-            } else strvec_push_own(&st, fmt_number(ct));
+            } else strvec_push_own(&st, fmt_number((double)ct, -1));
         }
         int64_t dur = json_get_int(p, "durationMs", 0);
         if (dur > 0) strvec_push_own(&st, fmt_duration(dur));
@@ -1050,7 +1030,7 @@ static void viewer_render(tui_component_t *c, int width, strvec_t *out) {
         if (st.n || tools > 0) {
             sb_t s = SB_INIT;
             if (tools > 0) {
-                char *tn = fmt_number(tools);
+                char *tn = fmt_number((double)tools, -1);
                 sb_appendf(&s, "%s %s", tn, sym("icon.extensionTool"));
                 free(tn);
             }
@@ -1606,7 +1586,7 @@ static void summary_lines(hub_t *h, int width, strvec_t *out) {
     }
     tot.active = true;
     char *dur = metric_duration(&tot);
-    char *c = fmt_cost(tot.cost), *rq = fmt_number(tot.requests), *tl = fmt_number(tot.tools), *tk = fmt_number(tot.tokens);
+    char *c = fmt_cost(tot.cost), *rq = fmt_number((double)tot.requests, -1), *tl = fmt_number((double)tot.tools, -1), *tk = fmt_number((double)tot.tokens, -1);
     sb_t u = SB_INIT;
     put(&u, S(TUI_TC_STATUS_LINE_COST, c));
     char *parts[6];
@@ -2596,7 +2576,7 @@ void ui_agents_shutdown(ui_t *u) {
 
 char *ui_hub_format(const char *what, int64_t v) {
     if (str_eq(what, "duration")) return fmt_duration(v);
-    if (str_eq(what, "number")) return fmt_number(v);
+    if (str_eq(what, "number")) return fmt_number((double)v, -1);
     if (str_eq(what, "age")) return fmt_age(v);
     if (str_eq(what, "cost")) return fmt_cost((double)v / 1e6);
     return NULL;

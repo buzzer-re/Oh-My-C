@@ -250,14 +250,6 @@ static char *split_path_sel(tool_env_t *env, const char *in, selector_t *sel) {
     return r;
 }
 
-
-static char *fmt_bytes(int64_t n) {
-    if (n < 1024) return xasprintf("%lldB", (long long)n);
-    if (n < 1024 * 1024) return xasprintf("%.1fKB", n / 1024.0);
-    if (n < 1024LL * 1024 * 1024) return xasprintf("%.1fMB", n / (1024.0 * 1024));
-    return xasprintf("%.1fGB", n / (1024.0 * 1024 * 1024));
-}
-
 static char *fmt_age(int64_t mtime_ms) {
     int64_t d = (now_ms() - mtime_ms) / 1000;
     if (d < 0) d = 0;
@@ -380,7 +372,7 @@ static char *located_notice(const char *url, const char *backing, int64_t size, 
     size_t hl = home ? strlen(home) : 0;
     char *shortp = hl > 1 && !strncmp(backing, home, hl) && (backing[hl] == '/' || !backing[hl]) ? xasprintf("~%s", backing + hl)
                                                                                                  : xstrdup(backing);
-    char *sz = out_format_bytes(size);
+    char *sz = fmt_bytes(size);
     char *wf = xasprintf("Use %s:raw:1-3000 for bounded verbatim chunks, %s:1-3000 for numbered exploration, and the backing file "
                          "path for search/copy workflows",
                          url, url);
@@ -494,7 +486,7 @@ static void collect_window(const strvec_t *lines, int64_t start, int64_t max_lin
 
 /* formatOmittedRequestedLineNotice */
 static void omitted_line_notice(sb_t *b, const line_window_t *w, int64_t budget, const char *base) {
-    char *lb = out_format_bytes(w->limit_bytes), *mb = out_format_bytes(budget);
+    char *lb = fmt_bytes(w->limit_bytes), *mb = fmt_bytes(budget);
     int64_t no = w->limit_index + 1;
     sb_appendf(b,
                "\n[Line %lld is %s and could not fit after preceding context in the %s read budget. Use %s:raw:%lld-%lld to read that "
@@ -539,7 +531,7 @@ static void first_line_page(sb_t *b, json_t *details, const char *line, int64_t 
     g_first_cut = true;
     int64_t lb = (int64_t)strlen(line), keep = MIN(lb, budget);
     while (keep > 0 && keep < lb && ((unsigned char)line[keep] & 0xC0) == 0x80) keep--;
-    char *fb = out_format_bytes(lb), *mb = out_format_bytes(budget);
+    char *fb = fmt_bytes(lb), *mb = fmt_bytes(budget);
     if (hashline)
         sb_appendf(b, "[Line %lld is %s, exceeds %s limit. Hashline output requires full lines; cannot emit an editable numbered preview for a truncated line.]\n",
                    (long long)line_no, fb, mb);
@@ -986,10 +978,10 @@ static int read_text(tool_env_t *env, const char *abs, const char *display, cons
                 r->end = w.n > 0 ? r->start + w.n - 1 : r->start - 1;
                 /* the read budget can end a range early (a line too large for it, or one whose cut display overflows it) */
                 if (!w.stopped || r->start - 1 + w.n >= MIN(r->start - 1 + max_lines, total)) continue;
-                char *mb = out_format_bytes(budget);
+                char *mb = fmt_bytes(budget);
                 if (spill && !sel->raw && w.n == 0 && w.limit_bytes > budget) {
                     /* a line larger than the whole budget cannot be continued by line range */
-                    char *lb = out_format_bytes(w.limit_bytes);
+                    char *lb = fmt_bytes(w.limit_bytes);
                     sb_appendf(&notes, "[Line %lld is %s, exceeds the %s read budget. Use %s:raw:%lld-%lld to read it byte-capped]\n",
                                (long long)r->start, lb, mb, base, (long long)r->start, (long long)r->start);
                     free(lb);
@@ -1486,12 +1478,12 @@ static void read_archive(tool_env_t *env, tool_ctx_t *ctx, const char *path, con
                 json_set_str(details, "resolvedPath", mp);
                 free(mp);
             } else {
-                char *sz = rf_fmt_bytes((int64_t)len);
+                char *sz = fmt_bytes((int64_t)len);
                 tool_result_textf(out, "[Cannot read binary archive entry '%s' (%s)]", norm, sz);
                 free(sz);
             }
         } else if (!rf_is_text(data, len)) {
-            char *sz = rf_fmt_bytes((int64_t)len);
+            char *sz = fmt_bytes((int64_t)len);
             tool_result_textf(out, "[Cannot read binary archive entry '%s' (%s)]", norm, sz);
             free(sz);
         } else {
@@ -2169,7 +2161,7 @@ static bool read_image(tool_ctx_t *ctx, const char *abs, const char *display, in
     const char *mime = img_fmt_mime(meta.fmt);
     const ai_model_t *model = ctx && ctx->agent ? ctx->agent->model : NULL;
     if (!t_question && model && !model->input_image) {
-        char *fb = img_format_bytes((uint64_t)size);
+        char *fb = fmt_bytes((int64_t)size);
         char *dims = meta.w && meta.h ? xasprintf("%dx%d", meta.w, meta.h) : xstrdup("unknown");
         char *ch = meta.channels ? xasprintf("%d", meta.channels) : xstrdup("unknown");
         /* under images.questionRouting: active a text-only active model cannot answer `?q=` either */
@@ -2185,7 +2177,7 @@ static bool read_image(tool_ctx_t *ctx, const char *abs, const char *display, in
         return true;
     }
     if (size > (int64_t)IMG_MAX_INPUT_BYTES) {
-        char *a = img_format_bytes((uint64_t)size), *b = img_format_bytes(IMG_MAX_INPUT_BYTES);
+        char *a = fmt_bytes((int64_t)size), *b = fmt_bytes(IMG_MAX_INPUT_BYTES);
         tool_result_error(out, "Image file too large: %s exceeds %s limit.", a, b);
         free(a), free(b);
         return true;

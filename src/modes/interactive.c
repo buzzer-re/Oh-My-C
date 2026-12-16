@@ -1987,7 +1987,7 @@ static char *plan_keep_meta(app_t *a, const ai_model_t *m, bool *disabled) {
     int64_t window = m && m->context_window > 0 ? m->context_window : a->model ? a->model->context_window : 0;
     if (window <= 0) return NULL;
     int64_t used = a->last_context_tokens;
-    char *t = ui_format_number((double)MAX(0, used)), *w = ui_format_number((double)window);
+    char *t = fmt_number((double)MAX(0, used), -1), *w = fmt_number((double)window, -1);
     for (char *q = t; *q; q++) *q = (char)tolower((unsigned char)*q);
     for (char *q = w; *q; q++) *q = (char)tolower((unsigned char)*q);
     char *meta = xasprintf("~%s / %s", t, w);
@@ -3502,7 +3502,7 @@ static void local_command(ui_t *u, const char *target) {
     strvec_t labels = {0}, descs = {0};
     for (size_t i = 0; i < p->files.n; i++) {
         strvec_push_own(&labels, xasprintf("local://%s", p->files.v[i].name));
-        strvec_push_own(&descs, out_format_bytes(p->files.v[i].size));
+        strvec_push_own(&descs, fmt_bytes(p->files.v[i].size));
     }
     ui_hook_select_desc(u, "Open local:// file in external editor", (const char *const *)labels.v, (const char *const *)descs.v,
                         labels.n, NULL, local_picked, p);
