@@ -2253,6 +2253,7 @@ static size_t scan_dollar(const char *s, size_t n, size_t open) {
         char before = s[at - 1];
         if (before == ' ' || before == '\t') return SIZE_MAX;
         if (at + 1 < n && s[at + 1] >= '0' && s[at + 1] <= '9') continue; /* currency: keep scanning */
+        if (at + 1 < n && s[at + 1] == '{') return SIZE_MAX; /* `${…}` interpolation: the text is code */
         size_t a0 = trim_start_len(s + open + 1, at - open - 1);
         return a0 < at - open - 1 ? at : SIZE_MAX;
     }
