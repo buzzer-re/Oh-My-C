@@ -706,6 +706,12 @@ void ui_signals_agent_end(const json_t *run_messages) {
 
 void ui_signals_set_startup_run(bool on) { S.startup_run = on; }
 
+void ui_signals_hold_accepted(void) {
+    if (S.status == RUN_WORKING) return; /* left to whatever reported it */
+    ui_signals_run_status(RUN_WORKING, NULL, NULL);
+    S.startup_hold = true; /* a later transition replaces the hold (ui_signals_run_status clears it) */
+}
+
 void ui_signals_settle_startup(void) {
     if (!S.startup_hold) return;
     S.startup_hold = false;
