@@ -525,6 +525,9 @@ static void on_agent_event(void *ud, const agent_event_t *ev) {
         /* TTSR discard mode: the interrupted partial response is dropped, never persisted */
         if (a->ttsr_interrupting && str_eq(role, "assistant") && str_eq(json_get_str(ev->message, "stopReason"), "aborted"))
             return;
+        if (str_eq(role, "assistant") && (str_eq(json_get_str(ev->message, "stopReason"), "error") ||
+                                          str_eq(json_get_str(ev->message, "stopReason"), "aborted")))
+            ttsr_drop_tool_buckets(a->ttsr);
         if (str_eq(role, "assistant") && !str_eq(json_get_str(ev->message, "stopReason"), "error")) {
             char *def = ttsr_take_deferred(a->ttsr);
             if (def) {
