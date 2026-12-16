@@ -388,7 +388,10 @@ bar, amounts, reset countdown; `○ … not reported` for a meter another accoun
 `<agent>/usage-history.jsonl` whenever a report is fetched), `accounts` (identity keys), `reset` (lists Codex / Claude saved
 resets, `reset <provider>/<credential id>` spends one; the credential id is the account's position in auth.json),
 `invalidate [-p]` and `clients` (empty: omc has no auth broker). Reports are cached 5 minutes per credential in
-`<agent>/usage-cache.json`, shared with the TUI and other omc processes.
+`<agent>/usage-cache.json`, shared with the TUI and other omc processes. Google AI Ultra reports one pooled `Monthly
+allowance` per account from a single `GET /v1alpha:getUsagePerUserQuota` (warning from 80% used); each model's share of
+it rides the limit as `modelUsages: [{modelId, usedPercentage}]` (rounded to 0.1 points, dropped once nothing is
+used), and an answer without `remainingPercentage` is no report rather than a spent allowance.
 
 Text-mode `/usage` (RPC `prompt`, ACP `session/prompt`) is `helpers/usage-report.ts`: a fenced block per provider with the
 models whose quotas the reports cover, each limit's account, amount, ASCII bar and reset; with no report it prints the

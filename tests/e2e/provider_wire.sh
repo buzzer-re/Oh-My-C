@@ -117,10 +117,10 @@ out=$(cd "$T" && timeout 30 "${UL[@]}" NO_COLOR=1 "$B" search --model google-ai-
 req=$(tail -1 "$T/google.jsonl" | python3 -c "import json,sys; b=json.load(sys.stdin)['body']; print(b['tools'], 'temperature' in json.dumps(b), b['input'][0]['content'][0]['text'])")
 [[ "$out" == *"Ultra grounded answer"* && "$out" == *"ultra.example"* && "$req" == "[{'type': 'google_search'}] False ultra query" ]] \
     && echo "   ok  ultra web search grounding" || { echo "   FAIL ultra web search: $out / $req"; fail=1; }
-# plan usage (usage/google-ai-ultra.ts): one getUsagePerUserQuota per plan model, failed answers dropped, a spent
-# allowance arrives without remainingPercentage
+# plan usage (usage/google-ai-ultra.ts, omp 7d68550689): one pooled getUsagePerUserQuota per account, the models'
+# shares of the monthly allowance beside it
 out=$(timeout 30 "${UL[@]}" "$B" usage -p google-ai-ultra --json </dev/null 2>&1)
 lim=$(python3 -c 'import json,sys; r=json.loads(sys.argv[1])["reports"][0]
-print([(l["id"], l["label"], l["scope"]["modelId"], l["window"]["id"], l["amount"]["used"], l["status"]) for l in r["limits"]])' "$out" 2>&1)
-[[ "$lim" == "[('gemini-3.5-flash-lite:requests', 'Flash Lite (requests)', 'gemini-3.5-flash-lite', 'allowance', 100, 'exhausted'), ('gemini-4-neon:tokens', 'Neon', 'gemini-4-neon', 'allowance', 37.5, 'ok')]" ]] \
+print([(l["id"], l["label"], l["scope"]["windowId"], l["window"]["id"], l["amount"]["used"], l["status"], [(s["modelId"], s["usedPercentage"]) for s in l["modelUsages"]]) for l in r["limits"]])' "$out" 2>&1)
+[[ "$lim" == "[('monthly', 'Monthly allowance', 'monthly', 'monthly', 37.5, 'ok', [('gemini-4-neon', 30), ('gemini-3.5-flash-lite', 7.5)])]" ]] \
     && echo "   ok  ultra usage" || { echo "   FAIL ultra usage: $lim"; fail=1; }

@@ -1960,8 +1960,8 @@ static json_t *copilot_fetch(const usage_params_t *p, bool *rejected) {
 const usage_provider_t usage_provider_copilot = {"github-copilot", copilot_supports, copilot_fetch, 0};
 
 /* ============================================================================================
- * Google AI Ultra plan (usage/google-ai-ultra.ts): `GET <origin>/v1alpha/models/{model}:getUsagePerUserQuota` per
- * bundled plan model; every model draws from one monthly allowance, each answer stays scoped to its model
+ * Google AI Ultra plan (usage/google-ai-ultra.ts): one `GET <origin>/v1alpha:getUsagePerUserQuota` per account; every
+ * model draws from the one monthly allowance, each model's share of it rides the limit as `modelUsages`
  * ============================================================================================ */
 
 #define ULTRA_PROVIDER "google-ai-ultra"
@@ -1979,76 +1979,74 @@ static char *url_origin(const char *url) {
     return xasprintf("%.*s%.*s", (int)(s - url), url, (int)n, s);
 }
 
-/* quotaLimit for one quotaItems[] entry */
-static json_t *ultra_limit(const char *id, const char *model_name, const json_t *item, const char *account) {
-    const char *t = json_get_str(item, "type");
-    char *type = t && *t ? str_lower(t) : NULL;
-    /* proto3 JSON omits zero values: a spent allowance arrives without remainingPercentage */
-    const json_t *rp = json_get(item, "remainingPercentage");
-    double remaining = json_is_num(rp) && isfinite(rp->u.num.d) ? rp->u.num.d : 0;
-    json_t *amount = percent_amount(100 - remaining);
-    double uf = json_get_num(amount, "usedFraction", 0);
-    /* every plan model is a Gemini: its name past the version tells them apart (`Gemini 3.5 Flash-Lite`: `Flash Lite`) */
-    const char *nm = model_name ? model_name : id;
-    if (!strncmp(nm, "Gemini ", 7)) {
-        const char *v = nm + 7;
-        while (*v && (isdigit((unsigned char)*v) || *v == '.')) v++;
-        if (v > nm + 7 && *v == ' ') nm = v + 1;
+/* percentTenths: tenths of a percentage point, so subtracting from 100 keeps the last 0.1%; -1 when not a number */
+static int ultra_tenths(const json_t *v) {
+    if (!json_is_num(v) || !isfinite(v->u.num.d)) return -1;
+    return (int)MIN(1000.0, MAX(0.0, floor(v->u.num.d * 10 + 0.5)));
+}
+
+/* modelShares: [{modelId, usedPercentage}] of the rows with a model id and a number, or NULL */
+static json_t *ultra_model_shares(const json_t *items) {
+    json_t *out = json_arr();
+    const json_t *it;
+    json_arr_foreach(items, i, it) {
+        char *id = str_trim(json_get_str(it, "modelId"));
+        int t = ultra_tenths(json_get(it, "usedPercentage"));
+        if (*id && json_is_str(json_get(it, "modelId")) && t >= 0) {
+            json_t *share = json_obj();
+            json_set_str(share, "modelId", id);
+            json_set_num(share, "usedPercentage", t / 10.0);
+            json_push(out, share);
+        }
+        free(id);
     }
-    char *name = xstrdup(nm);
-    for (char *c = name; *c; c++)
-        if (*c == '-') *c = ' ';
-    char *lid = type ? xasprintf("%s:%s", id, type) : xstrdup(id);
-    char *label = type && strcmp(type, "tokens") ? xasprintf("%s (%s)", name, type) : xstrdup(name);
-    json_t *scope = scope_new(ULTRA_PROVIDER);
-    if (account) json_set_str(scope, "accountId", account);
-    json_set_str(scope, "modelId", id);
-    json_set_str(scope, "windowId", "allowance");
-    json_t *win = window_new("allowance", "Allowance");
-    double reset;
-    if (iso_ms(json_get_str(item, "resetTime"), &reset)) json_set_num(win, "resetsAt", reset);
-    json_t *l = limit_new(lid, label, scope, win, amount, status_of(true, uf));
-    free(lid), free(label), free(name), free(type);
-    return l;
+    if (json_len(out)) return out;
+    json_free(out);
+    return NULL;
 }
 
 static json_t *ultra_fetch(const usage_params_t *p, bool *rejected) {
-    (void)rejected; /* a failed answer only drops that model's limits */
+    (void)rejected;
     const char *token = cstr(p->cred, "accessToken");
     if (!token) return NULL;
     const char *account = cstr(p->cred, "accountId"), *email = cstr(p->cred, "email");
     char *origin = p->base_url && *p->base_url ? url_origin(p->base_url) : xstrdup("https://generativelanguage.googleapis.com");
+    char *url = xasprintf("%s/v1alpha:getUsagePerUserQuota", origin);
+    free(origin);
     http_headers_t h = {0};
     http_headers_set(&h, "Accept", "application/json");
     char *auth = xasprintf("Bearer %s", token);
     http_headers_set(&h, "Authorization", auth);
     free(auth);
     http_headers_set(&h, "User-Agent", OMP_USER_AGENT);
-    json_t *report = report_new(p->provider, 0), *limits = json_get_arr(report, "limits");
-    for (size_t i = 0; i < catalog_count(); i++) {
-        const ai_model_t *m = catalog_at(i);
-        if (!str_eq(m->provider, ULTRA_PROVIDER)) continue;
-        const char *id = json_get_str(m->raw, "requestModelId") ? json_get_str(m->raw, "requestModelId") : m->id;
-        char *url = xasprintf("%s/v1alpha/models/%s:getUsagePerUserQuota", origin, id);
-        http_resp_t r;
-        int rc = uhttp("GET", url, &h, NULL, p, &r);
-        if (rc == 0 && r.status >= 200 && r.status < 300) {
-            json_t *body = resp_json(&r);
-            const json_t *it;
-            json_arr_foreach(json_get_arr(body, "quotaItems"), j, it) {
-                if (json_is_obj(it)) json_push(limits, ultra_limit(id, m->name, it, account));
-            }
-            json_free(body);
-        } else LOGW("Google AI Ultra usage fetch failed: model=%s status=%d", id, rc == 0 ? r.status : 0);
-        http_resp_free(&r);
-        free(url);
-    }
+    http_resp_t r;
+    int rc = uhttp("GET", url, &h, NULL, p, &r);
     http_headers_free(&h);
-    free(origin);
-    if (json_len(limits) == 0) {
-        json_free(report);
+    free(url);
+    json_t *body = rc == 0 && r.status >= 200 && r.status < 300 ? resp_json(&r) : NULL;
+    if (!body && (rc != 0 || r.status < 200 || r.status >= 300))
+        LOGW("Google AI Ultra usage fetch failed: status=%d", rc == 0 ? r.status : 0);
+    http_resp_free(&r);
+    /* a missing remainingPercentage is unavailable usage, not a spent account: only an explicit zero gates every model */
+    int remaining = json_is_obj(body) ? ultra_tenths(json_get(body, "remainingPercentage")) : -1;
+    if (remaining < 0) {
+        json_free(body);
         return NULL;
     }
+    json_t *amount = percent_amount((1000 - remaining) / 10.0);
+    double uf = json_get_num(amount, "usedFraction", 0);
+    json_t *scope = scope_new(ULTRA_PROVIDER);
+    if (account) json_set_str(scope, "accountId", account);
+    json_set_str(scope, "windowId", "monthly");
+    json_t *win = window_new("monthly", "Monthly");
+    double reset;
+    if (iso_ms(json_get_str(body, "resetTime"), &reset)) json_set_num(win, "resetsAt", reset);
+    json_t *l = limit_new("monthly", "Monthly allowance", scope, win, amount, uf >= 1 ? "exhausted" : uf >= 0.8 ? "warning" : "ok");
+    json_t *shares = remaining < 1000 ? ultra_model_shares(json_get_arr(body, "modelUsages")) : NULL;
+    if (shares) json_set(l, "modelUsages", shares);
+    json_free(body);
+    json_t *report = report_new(p->provider, 0);
+    json_push(json_get_arr(report, "limits"), l);
     json_set_int(report, "fetchedAt", now_ms());
     json_t *md = json_obj();
     if (account) json_set_str(md, "accountId", account);
