@@ -1393,17 +1393,15 @@ bool cachewarm_prefix_warm(app_t *a, const ai_model_t *m, int64_t now) {
     if (prompt_cache_persistent(m)) return true;
     bool oauth = str_eq(m->api, "anthropic-messages") && anthropic_model_is_oauth(m, NULL);
     const char *tier = otier ? otier : cachewarm_tier(m, NULL, oauth);
-    int64_t secs = tier ? ttl_seconds(m, tier) : -1;
-    if (secs < 0) return false;
-    int64_t expires = MAX(ts, warmed) + secs * 1000;
+    if (!tier) return false;
+    int64_t expires = MAX(ts, warmed) + ttl_ms(m, tier);
     /* the warmer's live keepalive can outlast what the branch records */
     cache_warmer_t *w = a->warmer;
     if (w) {
         pthread_mutex_lock(&w->mu);
         if (w->entry.active && w->entry.model && str_eq(w->arm_session, session_id(a->session)) &&
             str_eq(w->entry.model->provider, m->provider) && str_eq(w->entry.model->id, m->id)) {
-            int64_t es = ttl_seconds(w->entry.model, w->entry.tier);
-            if (es >= 0) expires = MAX(expires, w->entry.touched_at + es * 1000);
+            expires = MAX(expires, MAX(w->entry.touched_at + ttl_ms(w->entry.model, w->entry.tier), kept_alive_until(&w->entry)));
         }
         pthread_mutex_unlock(&w->mu);
     }
