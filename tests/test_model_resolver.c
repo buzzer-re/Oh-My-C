@@ -5,6 +5,7 @@
 #include "config/auth.h"
 #include "config/settings.h"
 #include "core/fs.h"
+#include "ui/modelbrowser.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -269,6 +270,16 @@ int main(void) {
             const char *got = idn.has_rev ? idn.rev_str : "";
             if (strcmp(got, cases[i][2])) fprintf(stderr, "  %s: revision %s, want %s\n", cases[i][1], got, cases[i][2]);
             CHECK(!strcmp(got, cases[i][2]));
+        }
+    }
+    /* Cursor's roster carries no rates: its zero-rate rows read as unknown pricing, never free (omp 5de6928763) */
+    {
+        const ai_model_t *cm = catalog_find("cursor", "composer-1");
+        CHECK(cm != NULL);
+        if (cm) {
+            char *price = ui_model_price(cm, "/");
+            CHECK(!ui_model_is_free(cm) && !strcmp(price, "unknown"));
+            free(price);
         }
     }
     if (fails) fprintf(stderr, "%d failure(s)\n", fails);
