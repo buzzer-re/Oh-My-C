@@ -3774,9 +3774,21 @@ static bool handle_command_inner(ui_t *u, const char *line) {
     } else if (!strcmp(cmd, "retry")) {
         retry_key(u);
     } else if (!strcmp(cmd, "btw")) {
-        /* a question that did not start comes back to an empty editor (runWithDetachedDraft restoreText) */
-        if (!ui_btw_command(u, arg, NULL, NULL) && *arg && tui_editor_is_empty(u->editor))
+        /* the draft's pictures go with the question (wholeDraftHandler); one that did not start comes back to an empty
+         * editor with them (runWithDetachedDraft restoreText) */
+        json_t *images = NULL, *e;
+        json_arr_foreach(u->cmd_attachments, i, e) {
+            const json_t *img = json_get(e, "image");
+            if (!img) continue;
+            if (!images) images = json_arr();
+            json_push(images, json_clone(img));
+        }
+        if (!ui_btw_command(u, arg, images, NULL) && *arg && tui_editor_is_empty(u->editor)) {
             tui_editor_set_text(u->editor, line);
+            ui_attach_restore(u, u->cmd_attachments);
+            u->cmd_attachments = NULL;
+        }
+        json_free(images);
     } else if (!strcmp(cmd, "queue")) {
         iq_queue_command(u, arg);
     } else if (!strcmp(cmd, "handoff")) {

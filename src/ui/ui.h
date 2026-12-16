@@ -128,6 +128,8 @@ struct ui {
     bool job_lines_shown;     /* the job lines under the working row drew this frame */
     bool retry_hint;          /* the idle "F5 to retry" row is mounted in the status row (ui_sync_retry_hint) */
     json_t *att_images; /* pending composer image attachments [{image, path?, w?, h?}] (attach.c) */
+    json_t *cmd_attachments; /* the submitted draft's attachments while its slash command runs (iqueue.c); a whole-draft
+                              * command (/btw) may take them, setting it NULL */
     struct btw_ctl *btw;      /* /btw controller (btw.c), created on first use */
     /* message queue and background input work (queue.c, modes/interactive.c) */
     tui_container_t *pending_shell; /* `!`/`$` runs started while streaming (omp pendingShellContainer) */
@@ -285,7 +287,8 @@ char *ui_cache_miss_divider(int64_t tokens, int width); /* the marker's rule row
 void ui_toggle_tool_activity(ui_t *u);                  /* app.tools.toggleVisibility */
 bool ui_inline_images(void); /* terminal.showImages and an image protocol: images draw as graphics */
 /* one inline image's rows at `width` (Image component with resolveImageOptions; text fallback in toolOutput) */
-void ui_image_rows(const char *b64, const char *mime, const char *key, int width, strvec_t *out);
+/* an image's rows at `width`, at most `max_rows` tall (0: the tui.maxInlineImageRows / viewport cap) */
+void ui_image_rows(const char *b64, const char *mime, const char *key, int width, int max_rows, strvec_t *out);
 /* a sent prompt's attached images for its MV_USER view: the image blocks of a message's `content`, or the `image`s of
  * composer attachments ([{image, path?}]); NULL when there are none */
 json_t *ui_user_images(const json_t *content_or_attachments);

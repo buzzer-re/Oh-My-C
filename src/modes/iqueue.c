@@ -590,6 +590,16 @@ void iq_queue_command(ui_t *u, const char *text) {
 
 /* ---------- Enter ---------- */
 
+/* a slash command sees the draft's staged images while it runs: whole-draft commands (/btw) take them (omp
+ * wholeDraftHandler); the rest leave them, and they are dropped */
+static bool command_with(ui_t *u, const char *t, json_t **attachments) {
+    u->cmd_attachments = *attachments;
+    bool ran = ix_handle_command(u, t);
+    *attachments = u->cmd_attachments;
+    u->cmd_attachments = NULL;
+    return ran;
+}
+
 void iq_submit(ui_t *u, const char *t, json_t *attachments) { iq_submit_mode(u, t, attachments, false); }
 
 void iq_submit_mode(ui_t *u, const char *t, json_t *attachments, bool loop_body) {
@@ -613,7 +623,7 @@ void iq_submit_mode(ui_t *u, const char *t, json_t *attachments, bool loop_body)
     const char *body = ui_queue_shorthand(t);
     bool local = true;
     if (body) iq_queue_command(u, body);
-    else if (t[0] == '/' && ix_handle_command(u, t)) {
+    else if (t[0] == '/' && command_with(u, t, &attachments)) {
     } else if (ix_side_file_command(u, t)) {
     } else if (ix_is_skill_command(u, t)) {
         /* /skill:<name>: Enter steers like free text; behind a compaction it queues as typed */

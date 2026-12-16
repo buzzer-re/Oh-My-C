@@ -366,7 +366,7 @@ static void render_user(msgview_t *v, int width, strvec_t *o) {
             const char *data = json_get_str(img, "data");
             char *key = xasprintf("user:%016" PRIx64, img_hash(data, strlen(data))); /* by content: views rebuild */
             strvec_push(o, "");
-            ui_image_rows(data, json_get_str(img, "mimeType"), key, width, o);
+            ui_image_rows(data, json_get_str(img, "mimeType"), key, width, 0, o);
             free(key);
         }
     }
@@ -853,10 +853,11 @@ static const tui_component_vt MV_VT;
 
 bool ui_inline_images(void) { return settings_bool("terminal.showImages", true) && tui_image_protocol() != TUI_IMG_NONE; }
 
-void ui_image_rows(const char *b64, const char *mime, const char *key, int width, strvec_t *out) {
+void ui_image_rows(const char *b64, const char *mime, const char *key, int width, int max_rows, strvec_t *out) {
     tui_image_opts_t io = tui_image_default_opts(g_ui && g_ui->tui ? tui_term(g_ui->tui)->rows : 0,
                                                  (int)settings_num("tui.maxInlineImageColumns", 100),
                                                  (int)settings_num("tui.maxInlineImageRows", 20));
+    if (max_rows > 0) io.max_rows = io.max_rows ? MIN(io.max_rows, max_rows) : max_rows;
     char sgr[48];
     snprintf(sgr, sizeof sgr, "%s", tui_fg_seq(TH(), TUI_TC_TOOL_OUTPUT));
     tui_image_render(b64, mime, key, NULL, width, &io, sgr, out);
@@ -912,7 +913,7 @@ static void tool_image_rows(msgview_t *v, int width, strvec_t *o) {
             const char *mime = json_get_str(img, "mimeType");
             if (tui_image_protocol() != TUI_IMG_NONE) {
                 char *key = xasprintf("%s:%zu", id, k);
-                ui_image_rows(json_get_str(img, "data"), mime, key, width, o);
+                ui_image_rows(json_get_str(img, "data"), mime, key, width, 0, o);
                 free(key);
             } else {
                 char *t = xasprintf("[Image: %s]", mime);

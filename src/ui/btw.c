@@ -12,10 +12,12 @@
 #include "coding/btw.h"
 #include "config/settings.h"
 #include "core/fs.h"
+#include "img/imgpipe.h"
 #include "modes/interactive.h"
 #include "tools/artifacts.h"
 
 #include <ctype.h>
+#include <inttypes.h>
 #include <math.h>
 #include <time.h>
 
@@ -267,11 +269,26 @@ static void inject_answer_lines(const btw_inject_parts_t *parts, bool sent, int 
     sb_free(&blanks);
 }
 
+/* btwQuestionText: a question with pictures shows the composer's `📷 #N` labels instead of the image markers */
+static char *question_text(const char *question, const json_t *images) {
+    return json_len(images) ? ui_collapse_image_markers(question, NULL) : xstrdup(question);
+}
+
+/* the history's topic label (record.title ?? btwQuestionText(record)), on one display line */
+static char *topic_line(const json_t *rec) {
+    const char *t = json_get_str(rec, "title");
+    char *q = t ? xstrdup(t) : question_text(btw_topic_label(rec), json_get(rec, "images")), *r = display_line(q);
+    free(q);
+    return r;
+}
+
 /* ---------- inline panel (btw-panel.ts) ---------- */
 
-static void panel_init(panel_t *p, const char *question, const char *title) {
+static void panel_init(panel_t *p, const char *question, const json_t *images, const char *title) {
     memset(p, 0, sizeof *p);
-    char *base = title && *title ? xstrdup(title) : xasprintf("/btw %s", question);
+    char *q = question_text(question, images);
+    char *base = title && *title ? xstrdup(title) : xasprintf("/btw %s", q);
+    free(q);
     char *t = tui_replace_tabs(base);
     p->base_title = display_line(t); /* the topic and question are display-sanitized like the history list's */
     free(t);
@@ -383,7 +400,34 @@ static bool panel_inject_parts(const panel_t *p, btw_inject_parts_t *parts) {
     return false;
 }
 
-static void panel_render(btw_ctl_t *c, panel_t *p, int width, strvec_t *out) {
+/* the panel leaves the composer and the status line their rows below it, like the ask (ASK_RESERVED_ROWS) */
+#define BTW_RESERVED_ROWS 8
+
+/* the question's pictures below the box, whole rows as in a user message: each after a blank row, sharing the room the
+ * screen leaves under the box; a terminal without images, or terminal.showImages off, shows none (omp aa40d79cf1,
+ * a1473a2bc7) */
+static void panel_pictures(btw_ctl_t *c, const json_t *images, size_t box_rows, int width, strvec_t *out) {
+    if (!json_len(images) || !ui_inline_images()) return;
+    int room = c->u->tui ? tui_term(c->u->tui)->rows - BTW_RESERVED_ROWS - (int)box_rows : 0;
+    size_t n = json_len(images);
+    const json_t *img;
+    json_arr_foreach(images, i, img) {
+        const char *data = json_get_str(img, "data"), *mime = json_get_str(img, "mimeType");
+        if (!data || !mime || !str_starts(mime, "image/")) continue;
+        if (c->u->tui && room < 2) break;
+        int height = c->u->tui ? MAX(1, room / (int)(n - i) - 1) : 0;
+        char *key = xasprintf("btw:%016" PRIx64, img_hash(data, strlen(data)));
+        strvec_t rows = {0};
+        ui_image_rows(data, mime, key, width, height, &rows);
+        free(key);
+        strvec_push(out, "");
+        for (size_t r = 0; r < rows.n; r++) strvec_push(out, rows.v[r]);
+        room -= 1 + (int)rows.n;
+        strvec_free(&rows);
+    }
+}
+
+static void panel_render(btw_ctl_t *c, panel_t *p, const json_t *images, int width, strvec_t *out) {
     btw_inject_parts_t ip;
     int inner = MAX(1, width - 4);
     char *title = p->copied ? xasprintf("%s \xe2\x9c\x93 Copied", p->base_title) : xstrdup(p->base_title);
@@ -425,6 +469,7 @@ static void panel_render(btw_ctl_t *c, panel_t *p, int width, strvec_t *out) {
         if (width < 4) strvec_push_own(out, tui_truncate_to_width(lines.v[i], width, ""));
         else strvec_push(out, lines.v[i]);
     }
+    if (width >= 4) panel_pictures(c, images, lines.n, width, out);
     strvec_free(&lines);
     strvec_free(&body);
     free(title);
@@ -943,7 +988,7 @@ static bool start(btw_ctl_t *c, const char *question, const char *record_id, con
     clear_completed(c);
     btw_req_t *r = xcalloc(1, sizeof *r);
     r->c = c;
-    panel_init(&r->panel, q, title);
+    panel_init(&r->panel, q, images, title);
     r->question = xstrdup(q);
     r->images = json_len(images) ? json_clone(images) : NULL;
     r->leaf_id = a->session ? session_leaf_dup(a->session) : NULL;
@@ -1035,7 +1080,7 @@ static void handle_branch(btw_ctl_t *c) {
 static void box_render(tui_component_t *cp, int width, strvec_t *out) {
     btw_ctl_t *c = ((ui_t *)cp->user)->btw;
     if (!c || !c->visible || !c->active) return;
-    panel_render(c, &c->active->panel, width, out);
+    panel_render(c, &c->active->panel, c->active->images, width, out);
 }
 
 static void box_invalidate(tui_component_t *cp) {
@@ -1470,7 +1515,9 @@ static void h_render_detail(hist_t *h, int width) {
                 sb_free(&rule);
             }
             /* a titled topic's opening question displays as its title */
-            const char *q = i == 0 && json_get_str(rec, "title") ? json_get_str(rec, "title") : json_get_str(turns[i], "question");
+            const char *title = i == 0 ? json_get_str(rec, "title") : NULL;
+            char *q = title ? xstrdup(title) : question_text(json_get_str(turns[i], "question") ? json_get_str(turns[i], "question") : "",
+                                                             json_get(turns[i], "images"));
             /* #injectBlock: the turn's block to show apart from its prose, if any */
             btw_inject_parts_t parts;
             bool split = h->inject_on && btw_split_inject(json_get_str(turns[i], "answer"), &parts);
@@ -1478,7 +1525,8 @@ static void h_render_detail(hist_t *h, int width) {
                                 : str_eq(json_get_str(turns[i], "status"), "running") ? "pending"
                                 : parts.closed ? inject_state(h->c, rec, i)
                                                : NULL;
-            h_render_turn(turns[i], q ? q : "", block, &parts, inner, &h->detail);
+            h_render_turn(turns[i], q, block, &parts, inner, &h->detail);
+            free(q);
             if (split) btw_inject_parts_free(&parts);
         }
     } else {
@@ -1526,7 +1574,7 @@ static void h_render_list(hist_t *h, int width, int height, strvec_t *out) {
         list_stamp(json_get_int(rec, "createdAt", 0), now, tm, sizeof tm);
         char *time = sfg(TUI_TC_DIM, tm), *badge = sfg(STATUS[si].color, STATUS[si].label);
         char *prefix = xasprintf("%s %s %s ", cursor, time, badge);
-        char *question = display_line(btw_topic_label(rec));
+        char *question = topic_line(rec);
         char *snippet = tui_truncate_to_width(question, MAX(0, cw - (span == 2 ? 2 : tui_visible_width(prefix))), "\xe2\x80\xa6");
         char *bsn = selected ? tui_bold(snippet) : xstrdup(snippet);
         char *text = span == 2 ? xstrdup(prefix) : xasprintf("%s%s", prefix, bsn);
@@ -1642,7 +1690,7 @@ static void hist_render(tui_component_t *cp, int width, strvec_t *out) {
     if (h->composing) {
         int rows = MAX(1, height - chrome - 1);
         if (rows >= 2) {
-            char *lab = display_line(rec ? btw_topic_label(rec) : ""), *t = xasprintf("Topic: %s", lab);
+            char *lab = rec ? topic_line(rec) : xstrdup(""), *t = xasprintf("Topic: %s", lab);
             char *tr = tui_truncate_to_width(t, inner, "\xe2\x80\xa6");
             strvec_push_own(&composer, sfg(TUI_TC_DIM, tr));
             free(lab), free(t), free(tr);
