@@ -296,6 +296,15 @@ void keywords_glow_spec(int kw, double *hue_from, double *hue_to, double *light_
 
 /* ---------- notices ---------- */
 
+bool keywords_is_notice_type(const char *type) {
+    if (!type) return false;
+    for (size_t i = 0; i < ARRAY_LEN(KEYWORDS); i++) {
+        size_t n = strlen(KEYWORDS[i].id);
+        if (!strncmp(type, KEYWORDS[i].id, n) && !strcmp(type + n, "-notice")) return true;
+    }
+    return false;
+}
+
 json_t *keywords_notices(app_t *a, const char *text) {
     json_t *out = json_arr();
     json_t *ctx = NULL;

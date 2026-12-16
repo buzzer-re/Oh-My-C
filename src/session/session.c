@@ -662,7 +662,8 @@ static json_t *runtime_identity(void) {
  * (appendCustomEntry / appendCustomMessageEntry) */
 static json_t *build_entry(json_t *entry, const char *id, json_t *parent) {
     static const char *const CUSTOM[] = {"customType", "data", NULL};
-    static const char *const CUSTOM_MSG[] = {"customType", "content", "display", "details", "attribution", "excludeFromContext", NULL};
+    static const char *const CUSTOM_MSG[] = {"customType", "content", "display", "details", "attribution", "excludeFromContext",
+                                             "promptPrelude", NULL};
     const char *type = json_get_str(entry, "type");
     const char *const *lead = str_eq(type, "custom") ? CUSTOM : str_eq(type, "custom_message") ? CUSTOM_MSG : NULL;
     json_t *e = json_obj();
@@ -671,7 +672,9 @@ static json_t *build_entry(json_t *entry, const char *id, json_t *parent) {
         if (json_get(entry, lead[i])) json_set(e, lead[i], json_clone(json_get(entry, lead[i])));
     json_set_str(e, "id", id);
     json_set(e, "parentId", parent ? parent : json_null());
-    json_set(e, "timestamp", json_str_own(iso8601_now()));
+    /* a custom message keeps its initiating message's own time (appendCustomMessageEntry) */
+    const json_t *ts = str_eq(type, "custom_message") ? json_get(entry, "timestamp") : NULL;
+    json_set(e, "timestamp", json_str_own(json_is_num(ts) ? iso8601_from_ms(json_get_int(entry, "timestamp", 0)) : iso8601_now()));
     json_set(e, "runtime", runtime_identity());
     const char *k;
     json_t *v;

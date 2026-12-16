@@ -567,6 +567,9 @@ static void on_agent_event(void *ud, const agent_event_t *ev) {
                 json_set_bool(e, "display", json_get_bool(ev->message, "display", false));
                 if (det) json_set(e, "details", json_clone(det));
                 if (attr) json_set_str(e, "attribution", attr);
+                if (json_is_num(json_get(ev->message, "timestamp"))) json_set(e, "timestamp", json_clone(json_get(ev->message, "timestamp")));
+                const json_t *pp = json_get(ev->message, "promptPrelude"); /* a prompt's own prelude (rewind takes it) */
+                if (json_is_bool(pp)) json_set_bool(e, "promptPrelude", pp->u.b);
                 session_append_entry(a->session, e);
             } else session_append_custom_message(a->session, ctype, txt, false);
             free(txt);
@@ -3850,6 +3853,60 @@ char *app_resolve_cut_leaf(const session_t *s, const char *entry_id) {
     return leaf;
 }
 
+/* the custom message is a typed companion of a user prompt (isUserCompanionNotice) */
+static bool user_companion(const json_t *e) {
+    if (!json_is_bool(json_get(e, "display")) || json_get_bool(e, "display", true)) return false;
+    const char *t = json_get_str(e, "customType");
+    if (str_eq(t, "session-agent-notice")) return true;
+    return str_eq(json_get_str(e, "attribution"), "user") &&
+           (keywords_is_notice_type(t) || str_eq(t, "image-attachment-description") || str_eq(t, "video-attachment") ||
+            str_eq(t, "audio-attachment") || str_eq(t, "image-attachment"));
+}
+
+char *app_rewound_turn_parent(const session_t *s, const json_t *entry, const json_t *request, json_t **attachments) {
+    *attachments = NULL;
+    const char *role = json_get_str(request, "role");
+    json_t *images = json_arr();
+    const json_t *b;
+    if (str_eq(role, "user") || str_eq(role, "custom") || !role)
+        json_arr_foreach(json_get_arr(request, "content"), i, b) if (str_eq(json_get_str(b, "type"), "image")) {
+            json_t *att = json_obj();
+            json_set(att, "image", json_clone(b));
+            json_push(images, att);
+        }
+    const char *parent = json_get_str(entry, "parentId");
+    const char *cursor = parent;
+    int64_t req_ts = json_get_int(request, "timestamp", -1);
+    while (cursor) {
+        const json_t *row = session_get(s, cursor);
+        if (!row) break;
+        cursor = json_get_str(row, "parentId");
+        const char *t = json_get_str(row, "type");
+        if (str_eq(t, "message") || str_eq(t, "reset_boundary") || str_eq(t, "compaction") || str_eq(t, "branch_summary")) break;
+        if (!str_eq(t, "custom_message") || json_get_bool(row, "excludeFromContext", false)) continue;
+        const json_t *pp = json_get(row, "promptPrelude");
+        if (json_get_bool(row, "display", false) || (json_is_bool(pp) && !pp->u.b) ||
+            (str_eq(json_get_str(row, "attribution"), "user") && is_user_request_entry(row)))
+            break;
+        if (!json_get_bool(row, "promptPrelude", false) && !user_companion(row)) continue;
+        parent = json_get_str(row, "parentId");
+        const char *ct = json_get_str(row, "customType");
+        if (!str_eq(ct, "image-attachment") && !str_eq(ct, "video-attachment")) continue;
+        /* an older, already-rewound journal can hold two notices for image #1: only the request's own counts */
+        char *want = req_ts >= 0 ? iso8601_from_ms(req_ts) : NULL;
+        bool same = want && str_eq(json_get_str(row, "timestamp"), want);
+        free(want);
+        if (!same) continue;
+        const json_t *d = json_get_obj(row, "details");
+        if (!json_is_num(json_get(d, "index")) || !json_get_str(d, "path")) continue;
+        json_t *att = json_at(images, (size_t)(json_get_int(d, "index", 0) - 1));
+        if (att && !json_get(att, "path")) json_set_str(att, "path", json_get_str(d, "path"));
+    }
+    if (json_len(images)) *attachments = images;
+    else json_free(images);
+    return parent ? xstrdup(parent) : NULL;
+}
+
 int app_navigate_tree(app_t *a, const char *target_id, bool summarize, const char *custom, app_nav_result_t *out,
                       char **err) {
     memset(out, 0, sizeof *out);
@@ -3903,9 +3960,8 @@ int app_navigate_tree(app_t *a, const char *target_id, bool summarize, const cha
      * and tool messages, notices, an injected skill prompt) stays on the branch */
     char *leaf;
     if (user_target) {
-        const char *parent = json_get_str(target, "parentId");
-        leaf = parent ? xstrdup(parent) : NULL;
         const json_t *m = str_eq(json_get_str(target, "type"), "message") ? json_get(target, "message") : target;
+        leaf = app_rewound_turn_parent(a->session, target, m, &out->attachments);
         out->editor_text = content_text(json_get(m, "content"));
         free(landing);
     } else leaf = landing;
@@ -4487,15 +4543,10 @@ int app_prompt_ex(app_t *a, const char *text, json_t *images, json_t *notices) {
     if (pm) json_push(msgs, pm);
     json_t *gm = app_goal_context_message(a);
     if (gm) json_push(msgs, gm);
-    /* magic keywords: hidden user-attributed notices ride ahead of the prompt (and its attachment notices) */
-    json_t *kn = keywords_notices(a, text), *k;
-    json_arr_foreach(kn, i, k) json_push(msgs, json_clone(k));
-    json_free(kn);
-    json_arr_foreach(notices, i, img) json_push(msgs, json_clone(img));
-    json_free(notices);
     a->think_force = a->forced_step == 0; /* the turn's first request (a pending /force directive wins) */
-    /* the pending tool-command mount delta rides with the next user prompt, right before it */
-    json_t *xn = xdnotice_take(a);
+    /* the pending session notices ride with the next user prompt, ahead of the prompt's own preludes: a rewind cuts
+     * before the first prelude, and these one-shot notices are never re-queued (omp 304496793d) */
+    json_t *xn = xdnotice_take(a); /* the pending tool-command mount delta */
     if (xn) json_push(msgs, xn);
     json_t *rn = head_take_roster_notice(a); /* tools enabled, withdrawn or reshaped since the committed head */
     if (rn) json_push(msgs, rn);
@@ -4503,7 +4554,24 @@ int app_prompt_ex(app_t *a, const char *text, json_t *images, json_t *notices) {
     if (mn) json_push(msgs, mn);
     json_t *sn = autolearn_take_skill_notice(a); /* skills written or found since the prompt listed them */
     if (sn) json_push(msgs, sn);
-    json_push(msgs, msg_user_typed(content));
+    /* magic keywords: hidden user-attributed notices ride ahead of the prompt (and its attachment notices); they are
+     * the prompt's preludes, which a rewind of it takes along (promptPrelude) */
+    json_t *kn = keywords_notices(a, text), *k;
+    json_arr_foreach(kn, i, k) {
+        json_t *c = json_clone(k);
+        json_set_bool(c, "promptPrelude", true);
+        json_push(msgs, c);
+    }
+    json_free(kn);
+    json_t *um = msg_user_typed(content);
+    json_arr_foreach(notices, i, img) {
+        json_t *c = json_clone(img);
+        json_set_bool(c, "promptPrelude", true);
+        json_set(c, "timestamp", json_clone(json_get(um, "timestamp"))); /* the request's own time, as omp stamps it */
+        json_push(msgs, c);
+    }
+    json_free(notices);
+    json_push(msgs, um);
     if (!apply_auto_thinking(a, text)) {
         json_free(msgs);
         return 0;

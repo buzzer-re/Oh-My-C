@@ -84,6 +84,9 @@ static void finish_nav(ui_t *u, int rc, app_nav_result_t *res, char *err) {
         ui_chat_rebuild(u);
         /* a user request's draft replaces the editor text */
         if (res->editor_text) tui_editor_set_text(u->editor, res->editor_text);
+        /* its images return to the composer with their source paths (omp 304496793d) */
+        if (res->attachments) ui_attach_restore(u, res->attachments);
+        res->attachments = NULL;
         picker_done(u);
         char *m = !g.on_branch  ? xstrdup("Navigated to selected point")
                   : g.dropped ? xasprintf("Rewound %zu turn%s", g.dropped, g.dropped == 1 ? "" : "s")
@@ -93,6 +96,8 @@ static void finish_nav(ui_t *u, int rc, app_nav_result_t *res, char *err) {
     }
     free(res->editor_text);
     res->editor_text = NULL;
+    json_free(res->attachments);
+    res->attachments = NULL;
     free(err);
     tui_request_render(u->tui);
 }
@@ -348,6 +353,7 @@ void tc_shutdown(ui_t *u) {
     g.running = false;
     u->bg_kind = 0;
     free(g.res.editor_text);
+    json_free(g.res.attachments);
     free(g.err);
     free(g.target);
     free(g.custom);

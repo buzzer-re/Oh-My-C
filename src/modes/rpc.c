@@ -3952,6 +3952,7 @@ static void handle(rpc_t *r, json_t *cmd) {
                 respond(r, id, type, true, d, NULL);
             }
             free(nav.editor_text);
+            json_free(nav.attachments);
             free(err);
         }
     } else if (!strcmp(type, "set_label")) {

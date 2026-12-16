@@ -442,9 +442,15 @@ int app_fork_from(app_t *a, const char *entry_id, const char *trigger, char **er
  * Returns 0 ok, 1 aborted (app_abort_branch_summary), -1 error (*err owned). */
 typedef struct {
     char *editor_text;   /* owned, NULL when none */
+    json_t *attachments; /* a rewound prompt's images for the composer: [{image, path?}] (owned), NULL when none */
     bool summarized;     /* a branch_summary entry was written */
     bool moved;          /* the leaf changed (false: already there) */
 } app_nav_result_t;
+/* userTurnForRewind (omp 304496793d): the branch a rewound prompt (`entry`, its message `request`) leaves ends before
+ * the prompt's first prelude (its magic keyword and attachment notices, promptPrelude), never crossing another message,
+ * a /clear, a compaction or a summary; its images go back to the composer with the source paths their attachment
+ * notices recorded (*attachments: [{image, path?}] or NULL). Owned parent id, NULL at the root. */
+char *app_rewound_turn_parent(const session_t *s, const json_t *entry, const json_t *request, json_t **attachments);
 int app_navigate_tree(app_t *a, const char *target_id, bool summarize, const char *custom_instructions,
                       app_nav_result_t *out, char **err);
 void app_abort_branch_summary(app_t *a);
