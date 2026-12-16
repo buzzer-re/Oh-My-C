@@ -994,7 +994,7 @@ check "cache retention override" "Invalid cache retention for task.agentCacheRet
 # a task cancelled while it waits for a task.maxConcurrency permit settles and stops counting as running (omp 72eaa5c790)
 check "task unstarted settle" "stale running False"  python3 -I "$ROOT/tests/e2e/task_unstarted.py" "$B" "$T/agent-tu" "$T/agent/models.yml"
 # /shake elide drops an older turn's thinking whole and saves it to the artifact; the protected tail keeps its own (omp 276b053c4c)
-check "shake thinking" $'Shook 1 thinking block (~1500 tokens freed).\nold False True\ntail True\nartifact True'  python3 -I "$ROOT/tests/e2e/shake_thinking.py" "$B" "$T/shk"
+check "shake thinking" $'Shook 1 thinking block (~1500 tokens freed).\nold False True\ntail True\ntranscript True\nartifact True'  python3 -I "$ROOT/tests/e2e/shake_thinking.py" "$B" "$T/shk"
 # task.pendingJobs: handoff passes a finished subagent's background bash job to its parent; block reminds (omp b21bae3d38)
 check "pending jobs"   $'handoff True True\nblock True'  python3 -I "$ROOT/tests/e2e/pending_jobs.py" "$B" "$T/agent-pj" "$T/agent/models.yml" "$T/req.jsonl"
 # WP-22b: parent waits on background subagents (awaitingAsyncWork, deferred session_settled), nested settle, advisories, <id>.md

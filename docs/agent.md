@@ -338,8 +338,8 @@ assistant message, and then the whole session is written at once.
   (`session_current_path`, `session_leaf_dup`, `session_title_dup`, `session_path_to`, `session_get`,
   `session_build_context*`): the TUI rebuilds the transcript on `auto_compaction_end` while the worker keeps
   appending, the status line shows the title the worker may rename, RPC `get_entries` / `get_tree` run beside a
-  prompt. Every mutation holds the session's recursive mutex, and code that edits entries in place (shake, the prune
-  passes, the dead-end warning stamp in `compaction.c`) wraps the edit in `session_lock` / `session_unlock`. Never
+  prompt. Every mutation holds the session's recursive mutex, and code that edits entries in place (the prune passes,
+  the dead-end warning stamp in `compaction.c`) or plans on the branch before appending (shake) wraps the edit in `session_lock` / `session_unlock`. Never
   hold the session lock while waiting on the UI thread.
 
 ### Compaction (`src/coding/compaction.c`)
@@ -383,7 +383,14 @@ chars/4 estimates (omp uses its tokenizer); provider usage floors them where omp
   the context. Handoff is skipped for overflow; snapcompact is not implemented (explicit
   `/compact snapcompact` reports it, the ladder passes over it). Shake elides tool results and large
   fenced/XML regions outside a protected recent tail into a `local://N.log` spill and falls back when the
-  context stays above the recovery band. Handoff generates the document over the live context
+  context stays above the recovery band. A shake (and `/shake images|thinking`) never rewrites history: it appends a
+  `shake-delta-v1` custom entry whose ops (`src/session/shakedelta.c`, omp `shake-delta.ts`) edit only the model's view
+  of the entries before it, each checked by a wyhash digest of the text it replaces (block splices address UTF-16
+  offsets), with a `{method: "shake", trigger: "shake", tokensBefore, tokensFreed}` marker. Every context build and the
+  next shake read that projected view, so the transcript keeps the original messages; omp's sessions replay the same
+  way, including its collapsed tool exchanges (emptied call, `[collapsed 1 tool call (<tool>) — recover: …]` in the
+  result) and its legacy-free op set (a `toolCallArg` op is never replayed, omp efd53c27ef). A delta is a prompt-cache
+  prefix boundary like a compaction. Summaries say "model context" ("Dropped N images from the model context."). Handoff generates the document over the live context
   (`tool_choice: none`, `auto-handoff-threshold-focus.md`; `compaction.handoffSaveToDisk` writes
   `handoff-<time>.md` to the session artifacts) and commits it with `method: "handoff"`, rendered
   through `handoff-summary-context.md`. A document without a `## Goal` heading line (text before it is allowed) is

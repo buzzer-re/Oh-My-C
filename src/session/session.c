@@ -2,6 +2,7 @@
 #include <pthread.h>
 #include "session.h"
 #include "session/blobs.h"
+#include "session/shakedelta.h"
 #include "session/trace.h"
 #include "tools/outsink.h"
 
@@ -1377,6 +1378,7 @@ void session_build_context_as(const session_t *s, const char *provider, const ch
     memset(out, 0, sizeof(*out));
     out->messages = json_arr();
     json_t *path = session_current_path(s);
+    shake_project_branch(path); /* the model's view: shake deltas edit their ancestors */
     reader_t rd = {provider, api};
     build_context_path(path, out, &rd);
     json_free(path);
@@ -1400,7 +1402,11 @@ void session_build_context_for(const json_t *path, session_context_t *out) {
     memset(out, 0, sizeof(*out));
     out->messages = json_arr();
     reader_t rd = {NULL, NULL};
-    build_context_path(path, out, &rd);
+    json_t *own = NULL, *e;
+    json_arr_foreach((json_t *)path, i, e) if (!own && shake_is_delta(e)) own = json_clone(path);
+    if (own) shake_project_branch(own);
+    build_context_path(own ? own : path, out, &rd);
+    json_free(own);
 }
 
 static void build_context_path(const json_t *path, session_context_t *out, const reader_t *rd) {

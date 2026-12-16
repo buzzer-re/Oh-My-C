@@ -1,5 +1,6 @@
 /* cachewarm.c - prompt cache warmer. See cachewarm.h. */
 #include "coding/cachewarm.h"
+#include "session/shakedelta.h"
 #include "coding/app.h"
 
 #include "ai/compat_detect.h"
@@ -1138,7 +1139,7 @@ static void scan_branch(cache_warmer_t *w, session_t *s, observation_t *ob) {
     json_t *path = session_path_to(s, leaf), *e;
     json_arr_foreach(path, i, e) {
         const char *t = json_get_str(e, "type");
-        if (str_eq(t, "compaction")) {
+        if (str_eq(t, "compaction") || shake_is_delta(e)) { /* a shake rewrites the prefix like a compaction */
             if (ob->have) ob->compacted = true;
         } else if (str_eq(t, "reset_boundary")) {
             /* /clear starts a new transcript: nothing before the boundary is a prefix of the next request */
@@ -1353,7 +1354,7 @@ bool cachewarm_prefix_warm(app_t *a, const ai_model_t *m, int64_t now) {
     session_unlock(a->session);
     json_arr_foreach(path, i, e) {
         const char *t = json_get_str(e, "type");
-        if (str_eq(t, "compaction")) {
+        if (str_eq(t, "compaction") || shake_is_delta(e)) {
             if (have) compacted = true;
         } else if (str_eq(t, "reset_boundary")) {
             have = false;

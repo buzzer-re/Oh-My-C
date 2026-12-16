@@ -3,6 +3,7 @@
  * (coding/compaction.c). Expected strings follow omp's dialect renderers. */
 #include "ai/dialect.h"
 #include "coding/compaction.h"
+#include "session/shakedelta.h"
 
 #include <stdio.h>
 
@@ -153,7 +154,62 @@ static void test_handoff_goal(void) {
     CHECK(!cmp_handoff_has_goal(""));
 }
 
+#define CHECK_EQ(got, want) CHECK(str_eq((got), (want)))
+
+/* shake deltas (omp shake-delta.ts projectShakeBranch): ops edit only the entries before them, a changed target is
+ * skipped by its digest, splices address UTF-16 offsets, and the delta is consumed */
+static void test_shake_delta(void) {
+    const char *text = "caf\xc3\xa9 \xf0\x9f\x98\x80 BIG BLOCK end";
+    size_t bs = strlen("caf\xc3\xa9 \xf0\x9f\x98\x80 "), be = bs + strlen("BIG BLOCK");
+    CHECK(shake_utf16_len(text, bs) == 8); /* "café " is 5 units, the emoji 2, the space 1 */
+    char *bd = shake_digest(text + bs, be - bs);
+    json_t *path = json_parse_str("["
+        "{\"type\":\"message\",\"id\":\"u1\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"q\"}]}},"
+        "{\"type\":\"message\",\"id\":\"a1\",\"message\":{\"role\":\"assistant\",\"content\":["
+        "{\"type\":\"thinking\",\"thinking\":\"why\"},{\"type\":\"text\",\"text\":\"x\"},"
+        "{\"type\":\"toolCall\",\"id\":\"c1\",\"name\":\"write\",\"arguments\":{\"content\":\"long\"}}]}},"
+        "{\"type\":\"message\",\"id\":\"r1\",\"message\":{\"role\":\"toolResult\",\"toolCallId\":\"c1\",\"toolName\":\"write\","
+        "\"content\":[{\"type\":\"text\",\"text\":\"ok\"}]}},"
+        "{\"type\":\"message\",\"id\":\"u2\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"\"}]}}]");
+    json_set_str(json_at(json_get_arr(json_get(json_at(path, 3), "message"), "content"), 0), "text", text);
+    json_t *d = json_obj(), *ops = json_arr();
+    json_set_int(d, "at", 7);
+    json_push(ops, json_parse_str("{\"kind\":\"thinking\",\"entryId\":\"a1\"}"));
+    json_t *ex = json_parse_str("{\"entryId\":\"r1\",\"level\":\"collapse\",\"replacement\":\"[shaken ~9 tokens \xe2\x80\x94 recover: local://1.log (region 1)]\","
+                                "\"replacementTokens\":9,\"kind\":\"toolExchange\",\"toolCallId\":\"c1\",\"toolName\":\"write\",\"callTokens\":40,\"assistantId\":\"a1\"}");
+    json_push(ops, ex);
+    json_t *bl = json_parse_str("{\"entryId\":\"u2\",\"level\":\"elide\",\"replacement\":\"[shaken]\",\"replacementTokens\":2,\"kind\":\"block\","
+                                "\"blockIndex\":0,\"start\":8,\"end\":17,\"tokens\":3}");
+    json_set_str(bl, "digest", bd);
+    json_push(ops, bl);
+    json_t *stale = json_parse_str("{\"entryId\":\"u1\",\"level\":\"elide\",\"replacement\":\"[gone]\",\"replacementTokens\":2,\"kind\":\"block\","
+                                   "\"blockIndex\":0,\"start\":0,\"end\":1,\"tokens\":1,\"digest\":\"0\"}");
+    json_push(ops, stale);
+    json_set(d, "ops", ops);
+    json_t *delta = json_obj();
+    json_set_str(delta, "type", "custom");
+    json_set_str(delta, "id", "d1");
+    json_set_str(delta, "customType", SHAKE_DELTA_TYPE);
+    json_set(delta, "data", d);
+    json_push(path, delta);
+    CHECK(shake_project_branch(path));
+    json_t *a1 = json_get(json_at(path, 1), "message"), *r1 = json_get(json_at(path, 2), "message");
+    CHECK(json_len(json_get_arr(a1, "content")) == 2);                                     /* thinking gone */
+    CHECK(json_len(json_get_obj(json_at(json_get_arr(a1, "content"), 1), "arguments")) == 0); /* call emptied */
+    CHECK_EQ(json_get_str(json_at(json_get_arr(r1, "content"), 0), "text"), "[collapsed 1 tool call (write) \xe2\x80\x94 recover: local://1.log]");
+    CHECK(json_get_bool(r1, "collapsedStub", false));
+    CHECK_EQ(json_get_str(json_at(json_get_arr(json_get(json_at(path, 3), "message"), "content"), 0), "text"),
+              "caf\xc3\xa9 \xf0\x9f\x98\x80 [shaken] end");
+    CHECK_EQ(json_get_str(json_at(json_get_arr(json_get(json_at(path, 0), "message"), "content"), 0), "text"), "q"); /* stale */
+    CHECK_EQ(json_get_str(json_at(path, 4), "customType"), SHAKE_DELTA_TYPE ":applied");
+    CHECK(!json_get(json_at(path, 4), "data"));
+    CHECK(!shake_project_branch(path)); /* projecting the view again is inert */
+    free(bd);
+    json_free(path);
+}
+
 int main(void) {
+    test_shake_delta();
     test_handoff_goal();
     test_dialects();
     test_block_ranges();
