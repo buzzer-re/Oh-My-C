@@ -119,7 +119,7 @@ cli("cli no key", home, env, "have no windsurf_api_key. Run `devin auth login`, 
 open(creds, "w").write("windsurf_api_key = = bad\n")
 cli("cli bad toml", home, env, "are not valid TOML: TOML Parse error: Expected a value but found '='")
 open(creds, "w").write('# seat\nwindsurf_api_key = " sk-ws-1 "\napi_server_url = "https://server.enterprise.windsurf.com:443/x"\n[other]\nk = [1,\n 2]\n')
-cli("cli ok", home, env, "Logged in to Devin (adopt CLI credentials)")
+cli("cli ok", home, env, "Logged in to Devin CLI")
 if stored(home).get("devin", {}).get("key") != "sk-ws-1" or "devin-cli" in stored(home):
     fail("cli store-as", json.dumps(stored(home)))
 print("cli store-as ok")

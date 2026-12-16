@@ -1466,7 +1466,7 @@ print("shell=%s mcp=%s res=%s" % ("shell_tool_call" in a, "mcp_tool_call" in a, 
 grep -q '"originalRequestId": "[0-9a-f-]\{36\}"' "$T/cursor.jsonl" && echo "   ok  cursor retry original id" || { echo "   FAIL cursor retry original id"; fail=1; }
 # Cursor login hook (deep-control browser login polled with the PKCE verifier) and token refresh, against the mock
 CAUTH=(env HOME="$T" OMC_TEST_CURSOR_API="http://127.0.0.1:$CPORT" OMC_NO_BROWSER=1)
-check "cursor login"    "Logged in to Cursor (Claude, GPT, etc.)"  "${CAUTH[@]}" "$B" login cursor
+check "cursor login"    "Logged in to Cursor as dev@example.com"  "${CAUTH[@]}" "$B" login cursor
 grep -q '"email": "dev@example.com"' "$T/agent/auth.json" && echo "   ok  cursor login email" || { echo "   FAIL cursor login email"; fail=1; }
 grep -q '"verifier": 128' "$T/cursor.jsonl" && echo "   ok  cursor login verifier" || { echo "   FAIL cursor login verifier"; fail=1; }
 python3 -I -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["cursor"]["expires"]=1; json.dump(d,open(p,"w"))' "$T/agent/auth.json"
