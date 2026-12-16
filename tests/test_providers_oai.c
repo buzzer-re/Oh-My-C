@@ -1802,6 +1802,12 @@ static void test_strict_schema(void) {
        "{'type':'object','properties':{'g':{'default':null,'description':'guide','enum':['x','y',null],'type':['string','null']},"
        "'k':{'description':'kind','type':'string','enum':['a','b']},'e':{'enum':[1,2],'type':'number'},'m':true},"
        "'additionalProperties':true}");
+    /* omp 7a4fdc4204: a property named `properties` keeps its own property map */
+    TS(ts_wire_schema,
+       "{'type':'object','properties':{'properties':{'type':'object','properties':{},'additionalProperties':false},'$defs':"
+       "{'type':'object','properties':{'properties':{}}}}}",
+       "{'type':'object','properties':{'properties':{'type':'object','properties':{},'additionalProperties':false},'$defs':"
+       "{'type':'object','properties':{'properties':true}}}}");
     TS(ts_wire_schema, "{'type':'object','properties':{'path /** where to look */':{'type':'string'}},'required':['path /** where to look */']}",
        "{'type':'object','properties':{'path':{'type':'string','description':'where to look'}},'required':['path']}");
     /* strict mode: non-structural keywords dropped, defaults folded into descriptions, type last, objects closed */

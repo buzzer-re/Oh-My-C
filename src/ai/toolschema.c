@@ -825,7 +825,19 @@ static void ws_ark_comments(json_t *n, int depth) {
     }
 }
 
-/* normalizeEmptySchemas: `{}` -> `true` in every schema-valued position */
+/* normalizeEmptySchemas: `{}` -> `true` in every schema-valued position. Only schema positions are walked: map entries
+ * are property names, not keywords, so a property named `properties` keeps its own map (omp 7a4fdc4204). */
+static void ws_empty(json_t *n, int depth);
+
+static void ws_empty_slot(json_t **slot, int depth) {
+    if (is_empty_obj(*slot)) {
+        json_free(*slot);
+        *slot = json_bool(true);
+    } else {
+        ws_empty(*slot, depth + 1);
+    }
+}
+
 static void ws_empty(json_t *n, int depth) {
     if (depth > TS_MAX_DEPTH) return;
     json_t *e;
@@ -834,26 +846,17 @@ static void ws_empty(json_t *n, int depth) {
         return;
     }
     if (!json_is_obj(n)) return;
-    for (size_t i = 0; i < ARRAY_LEN(WIRE_VALUE_KEYS); i++)
-        if (is_empty_obj(json_get(n, WIRE_VALUE_KEYS[i]))) json_set(n, WIRE_VALUE_KEYS[i], json_bool(true));
+    for (size_t k = 0; k < ARRAY_LEN(WIRE_VALUE_KEYS); k++)
+        for (size_t i = 0; i < n->u.obj.n; i++)
+            if (str_eq(n->u.obj.keys[i], WIRE_VALUE_KEYS[k])) ws_empty_slot(&n->u.obj.vals[i], depth);
     for (size_t m = 0; m < ARRAY_LEN(WIRE_MAP_KEYS); m++) {
         json_t *map = json_get(n, WIRE_MAP_KEYS[m]);
-        for (size_t i = 0; json_is_obj(map) && i < map->u.obj.n; i++)
-            if (is_empty_obj(map->u.obj.vals[i])) {
-                json_free(map->u.obj.vals[i]);
-                map->u.obj.vals[i] = json_bool(true);
-            }
+        for (size_t i = 0; json_is_obj(map) && i < map->u.obj.n; i++) ws_empty_slot(&map->u.obj.vals[i], depth);
     }
     for (size_t a = 0; a < ARRAY_LEN(WIRE_ARRAY_KEYS); a++) {
         json_t *arr = json_get(n, WIRE_ARRAY_KEYS[a]);
-        for (size_t i = 0; json_is_arr(arr) && i < arr->u.arr.n; i++)
-            if (is_empty_obj(arr->u.arr.items[i])) {
-                json_free(arr->u.arr.items[i]);
-                arr->u.arr.items[i] = json_bool(true);
-            }
+        for (size_t i = 0; json_is_arr(arr) && i < arr->u.arr.n; i++) ws_empty_slot(&arr->u.arr.items[i], depth);
     }
-    const char *k;
-    json_obj_foreach(n, i, k, e) ws_empty(e, depth + 1);
 }
 
 json_t *ts_wire_schema(const json_t *params) {
