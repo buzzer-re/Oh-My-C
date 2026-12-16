@@ -4,6 +4,7 @@
  * (connect, state, catalogs, reconnect, disconnect, one-off probes). */
 #include "coding/slashcmd.h"
 #include "core/fs.h"
+#include "core/proc.h"
 #include "mcp/mcp.h"
 #include "mcp/mcperr.h"
 #include "tools/tools.h"
@@ -629,6 +630,7 @@ static void test_elicitation(void) {
 }
 
 int main(void) {
+    proc_ignore_sigpipe(); /* as omc itself (cli.c): a write to a server that already exited is EPIPE, not a kill */
     test_auth_link();
     test_elicitation();
     test_failure_diagnostics();

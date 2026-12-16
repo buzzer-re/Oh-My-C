@@ -19,6 +19,9 @@ struct shell {
     char *script; /* <dir>/c: the name error messages carry until they are rewritten */
     uint64_t seq;
     pthread_mutex_t mu;
+    /* a job's status probe (child_status_locked) holds mu for one short `wait`: a call that finds mu held for that
+     * waits it out instead of running in a fork without the session's state */
+    bool probing;
     /* the session's root state (variables, functions, aliases, options) as of its last command boundary, published by
      * each command before it runs: <dir>/state, renamed into place once complete; guarded by snap_mu */
     pthread_mutex_t snap_mu;
@@ -393,7 +396,11 @@ int shell_run(shell_t *s, const char *cmd, const char *cwd, const proc_opts_t *o
 
 int shell_run_try(shell_t *s, const char *cmd, const char *cwd, const proc_opts_t *o, proc_result_t *res) {
     memset(res, 0, sizeof(*res));
-    if (pthread_mutex_trylock(&s->mu) != 0) return -2;
+    if (pthread_mutex_trylock(&s->mu) != 0) {
+        /* held by a job's status probe (bounded by its 5 s deadline), not by another call: wait for the shell */
+        if (!__atomic_load_n(&s->probing, __ATOMIC_ACQUIRE)) return -2;
+        pthread_mutex_lock(&s->mu);
+    }
     return run_locked(s, cmd, cwd, o, res);
 }
 
@@ -627,6 +634,7 @@ static int child_status_locked(shell_t *s, int64_t pid) {
         pthread_mutex_unlock(&s->mu);
         return -2;
     }
+    __atomic_store_n(&s->probing, true, __ATOMIC_RELEASE);
     char *errf = xasprintf("%s/w", s->dir), *q = sh_quote(errf);
     char *line = xasprintf("\\builtin wait %lld 2>%s; __omc_s=$?; __omc_e=$(<%s); "
                            "case $__omc_e in *'not a child'*) __omc_s=x;; esac; "
@@ -661,6 +669,7 @@ static int child_status_locked(shell_t *s, int64_t pid) {
     unlink(errf);
     free(errf);
     free(line);
+    __atomic_store_n(&s->probing, false, __ATOMIC_RELEASE);
     pthread_mutex_unlock(&s->mu);
     return status;
 #endif
