@@ -221,6 +221,9 @@ bool tui_fullscreen_search_key(tui_t *t, const tui_key_t *k);
 /* Called while rendering: a user prompt's block starts at frame row `row` (fullscreen prompt navigation). */
 void tui_mark_prompt(tui_t *t, size_t row);
 bool tui_fullscreen_scroll(tui_t *t, int kind, int n);
+/* omp holdDock: while `held` returns false, an inline dock at the screen bottom rises under content that shrank (the
+ * viewport keeps its top, the rows below go blank) instead of holding its rows over blank rows; NULL: always held */
+void tui_set_dock_hold(tui_t *t, bool (*held)(void *ud), void *ud);
 /* A full render that replays the transcript (a compaction) and keeps a dock that had reached the screen bottom there,
  * blank rows above it while the frame is shorter than the screen (omp replayHistory({preserveDock: true})). */
 void tui_request_replay_keep_dock(tui_t *t);

@@ -55,6 +55,10 @@ Once the viewport reached the screen bottom it keeps its height there when its c
 autocomplete list, picker or tall block going away): blank rows between the transcript and the dock hold the composer on
 the last row (omp's pinned viewport), so no row already in scrollback is shown or written again. Frames without a marked
 dock (pages, tests) still pull the rows above back down.
+The app holds the dock only while a working row shows (`tui_set_dock_hold`, omp `holdDock`): idle, a shrinking
+dock (a removed attachment, a cleared todo HUD, a finished job) rises under the transcript, the viewport keeping its top
+and the rows below going blank; growing back takes those rows first, and once held again the dock keeps the rows it
+spans then.
 After a compaction the transcript is replayed with `tui_request_replay_keep_dock`: when a frame of this display had
 reached the screen bottom, the dock (the rows after the main transcript, `tui_mark_dock`) stays on the last row and blank
 rows fill the gap while the frame is shorter than the screen, until the content fills it again; a settled resize rebuild

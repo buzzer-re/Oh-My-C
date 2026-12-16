@@ -4797,6 +4797,11 @@ static void signals_init_cb(void *ud) { ui_signals_init(ud); }
 
 static bool editor_faint(void *ud) { return ui_ask_holds_keys(ud); }
 static bool editor_up_from_top(void *ud) { return ui_ask_focus(ud); } /* ↑ on the first line: to the ask above */
+/* omp dock.held: the dock keeps its rows only while a working row shows; idle, it rises under the transcript */
+static bool dock_held(void *ud) {
+    ui_t *u = ud;
+    return !u->loader->base.hidden || ui_working_busy(u);
+}
 
 /* launch startup inputs (run_interactive_mode_ex) */
 static const interactive_start_t *g_start;
@@ -4999,6 +5004,7 @@ int run_interactive_mode(app_t *a, const char *initial) {
     tui_container_add(root, u.working);
     u.loader = tui_loader_new(u.tui, "Working…");
     u.loader->base.hidden = true;
+    tui_set_dock_hold(u.tui, dock_held, &u);
     tui_container_add(root, ui_status_row_new(&u, &u.loader->base));
     tui_container_add(root, ui_job_lines_new(&u)); /* omp dock slot "jobs": one line per background job */
     u.editor = tui_editor_new();

@@ -1664,6 +1664,67 @@ static void test_renderer_release_dock(void) {
     strvec_free(&v.scrollback);
 }
 
+static bool g_dock_held = true;
+static bool dock_held_fn(void *ud) { return g_dock_held; }
+
+/* a dock the app stops holding (tui_set_dock_hold) rises under the transcript, the rows it left blank below it; growing
+ * back takes those rows first, the transcript does not scroll (omp d9940e8351) */
+static void test_renderer_hold_dock(void) {
+    int pfd[2];
+    CHECK(pipe(pfd) == 0);
+    fcntl(pfd[0], F_SETFL, O_NONBLOCK);
+    tui_term_t *tm = tui_term_new(-1, pfd[1]);
+    tui_term_set_size(tm, VT_COLS, VT_ROWS);
+    tui_t *t = tui_new(tm);
+    tui_set_dock_hold(t, dock_held_fn, NULL);
+    vt_t v;
+    vt_init(&v);
+    for (int i = 0; i < 12; i++) {
+        char buf[32];
+        snprintf(buf, sizeof buf, "a%d", i);
+        tui_container_add(tui_root(t), &tui_text_new(buf, 0, 0)->base);
+    }
+    tui_component_t *mark = xcalloc(1, sizeof *mark);
+    tui_component_init(mark, &DOCKMARK_VT);
+    tui_container_add(tui_root(t), mark);
+    tui_text_t *panel = tui_text_new("p0\np1\np2", 0, 0);
+    tui_container_add(tui_root(t), &panel->base);
+    tui_container_add(tui_root(t), &tui_text_new("dock", 0, 0)->base);
+    g_dock_held = true;
+    vt_render(&v, t, pfd[0]);
+    char *r = vt_row(v.screen[VT_ROWS - 4]);
+    CHECK(str_eq(r, "p0"));
+    free(r);
+    panel->base.hidden = true; /* held (a turn runs): the panel's rows stay blank over the dock */
+    vt_render(&v, t, pfd[0]);
+    char *a = vt_row(v.screen[VT_ROWS - 5]), *gap = vt_row(v.screen[VT_ROWS - 4]), *last = vt_row(v.screen[VT_ROWS - 1]);
+    CHECK(str_eq(a, "a11") && str_eq(gap, "") && str_eq(last, "dock"));
+    free(a), free(gap), free(last);
+    g_dock_held = false; /* released: the dock rises under the transcript */
+    tui_request_render(t);
+    vt_render(&v, t, pfd[0]);
+    size_t sb = v.scrollback.n;
+    a = vt_row(v.screen[VT_ROWS - 5]), gap = vt_row(v.screen[VT_ROWS - 4]), last = vt_row(v.screen[VT_ROWS - 1]);
+    CHECK(str_eq(a, "a11") && str_eq(gap, "dock") && str_eq(last, ""));
+    free(a), free(gap), free(last);
+    tui_text_set(panel, "p0\np1"); /* growing back takes those rows first */
+    panel->base.hidden = false;
+    vt_render(&v, t, pfd[0]);
+    a = vt_row(v.screen[VT_ROWS - 5]), gap = vt_row(v.screen[VT_ROWS - 2]), last = vt_row(v.screen[VT_ROWS - 1]);
+    CHECK(str_eq(a, "a11") && str_eq(gap, "dock") && str_eq(last, "") && v.scrollback.n == sb);
+    free(a), free(gap), free(last);
+    g_dock_held = true; /* held again: the dock keeps the rows it spans now */
+    panel->base.hidden = true;
+    vt_render(&v, t, pfd[0]);
+    gap = vt_row(v.screen[VT_ROWS - 2]);
+    CHECK(str_eq(gap, "dock"));
+    free(gap);
+    tui_free(t);
+    free(drain_fd(pfd[0]));
+    close(pfd[0]);
+    strvec_free(&v.scrollback);
+}
+
 /* tui.screen: fullscreen: the alternate screen, the dock on the bottom rows, the transcript in a window over them with a
  * scrollbar; PgUp scrolls a page (the window less one row), the end follows the tail again */
 static void test_renderer_fullscreen(void) {
@@ -3071,6 +3132,7 @@ int main(void) {
     test_renderer_viewport();
     test_renderer_keep_dock();
     test_renderer_release_dock();
+    test_renderer_hold_dock();
     test_renderer_fullscreen();
     test_resize_scrollback();
     test_loop();
