@@ -145,13 +145,13 @@ typedef struct {
 /* #persistedHeadFor: the newest head this branch persisted for `key`, stopping at a /clear boundary */
 static bool persisted_head(app_t *a, const char *key, size_t n, persisted_t *out) {
     memset(out, 0, sizeof *out);
-    if (!a->session || !a->session->leaf_id) return false;
+    if (!a->session) return false;
     session_lock(a->session);
-    json_t *path = session_path_to(a->session, a->session->leaf_id);
-    session_unlock(a->session);
-    bool found = false;
-    for (size_t i = json_len(path); i-- > 0 && !found;) {
-        json_t *e = json_at(path, i);
+    size_t guard = 0;
+    for (const char *id = a->session->leaf_id; id && !out->entry && guard++ < 10000000;) {
+        const json_t *e = session_get(a->session, id);
+        if (!e) break;
+        id = json_get_str(e, "parentId");
         const char *t = json_get_str(e, "type");
         if (str_eq(t, "reset_boundary")) break;
         if (!str_eq(t, "custom") || !str_eq(json_get_str(e, "customType"), COMMITTED_HEAD_CUSTOM_TYPE)) continue;
@@ -163,19 +163,18 @@ static bool persisted_head(app_t *a, const char *key, size_t n, persisted_t *out
         json_t *b;
         json_arr_foreach(sys, k, b) ok = ok && json_is_str(b);
         json_t *wire = json_get(d, "wire");
-        json_t *tools = wire ? json_get_arr(wire, "tools") : NULL;
-        if (wire && (!json_is_obj(wire) || !tools || !json_get_arr(wire, "standby"))) ok = false;
+        if (wire && (!json_is_obj(wire) || !json_get_arr(wire, "tools") || !json_get_arr(wire, "standby"))) ok = false;
         if (!ok) continue;
         out->entry = json_clone(e);
-        json_t *od = json_get_obj(out->entry, "data");
-        out->system = json_get_arr(od, "systemPrompt");
-        out->tools = wire ? json_get_arr(json_get(od, "wire"), "tools") : NULL;
-        out->params = json_get_obj(od, "parameterHashes");
-        out->same_version = str_eq(json_get_str(od, "version"), OMC_VERSION);
-        found = true;
     }
-    json_free(path);
-    return found;
+    session_unlock(a->session);
+    if (!out->entry) return false;
+    json_t *od = json_get_obj(out->entry, "data");
+    out->system = json_get_arr(od, "systemPrompt");
+    out->tools = json_get(od, "wire") ? json_get_arr(json_get(od, "wire"), "tools") : NULL;
+    out->params = json_get_obj(od, "parameterHashes");
+    out->same_version = str_eq(json_get_str(od, "version"), OMC_VERSION);
+    return true;
 }
 
 /* #persistedFoldedAtSeq: folded at the restart; a head another version rendered counts as folded before it, so an

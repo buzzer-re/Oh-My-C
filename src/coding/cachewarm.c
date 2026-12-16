@@ -1346,21 +1346,24 @@ bool cachewarm_status(app_t *a, int64_t now, int64_t next_tokens, cache_status_t
  * lifetime, with no history rewrite after it; a persistent cache stays warm */
 bool cachewarm_prefix_warm(app_t *a, const ai_model_t *m, int64_t now) {
     if (!m || !a->session) return false;
-    bool have = false, compacted = false, missed = false;
+    bool have = false, compacted = false, missed = false, refreshed = false;
     int64_t ts = 0, warmed = 0;
     const char *otier = NULL;
+    /* newest first, from the leaf: a compaction (or shake) or refresh met before the reply came after it */
     session_lock(a->session);
-    json_t *path = a->session->leaf_id ? session_path_to(a->session, a->session->leaf_id) : NULL, *e;
-    session_unlock(a->session);
-    json_arr_foreach(path, i, e) {
+    size_t guard = 0;
+    for (const char *id = a->session->leaf_id; id && !have && guard++ < 10000000;) {
+        const json_t *e = session_get(a->session, id);
+        if (!e) break;
+        id = json_get_str(e, "parentId");
         const char *t = json_get_str(e, "type");
+        if (str_eq(t, "reset_boundary")) break; /* /clear: nothing before it is a prefix of the next request */
         if (str_eq(t, "compaction") || shake_is_delta(e)) {
-            if (have) compacted = true;
-        } else if (str_eq(t, "reset_boundary")) {
-            have = false;
+            compacted = true;
         } else if (str_eq(t, "model_usage")) {
             const json_t *cr = json_get_obj(e, "cacheRefresh");
-            if (!cr || !have || !str_eq(json_get_str(e, "provider"), m->provider) || !str_eq(json_get_str(e, "model"), m->id)) continue;
+            if (!cr || refreshed || !str_eq(json_get_str(e, "provider"), m->provider) || !str_eq(json_get_str(e, "model"), m->id)) continue;
+            refreshed = true;
             bool cached = json_get_bool(cr, "hit", false) || json_get_int(json_get_obj(e, "usage"), "cacheWrite", 0) > 0;
             warmed = cached ? json_get_int(cr, "sentAt", 0) : 0;
             missed = !cached;
@@ -1379,21 +1382,13 @@ bool cachewarm_prefix_warm(app_t *a, const ai_model_t *m, int64_t now) {
             have = true;
             ts = json_get_int(msg, "timestamp", 0);
             otier = observed_tier(u);
-            warmed = 0;
-            missed = compacted = false;
         }
     }
-    if (!have || compacted || missed) {
-        json_free(path);
-        return false;
-    }
-    if (prompt_cache_persistent(m)) {
-        json_free(path);
-        return true;
-    }
+    session_unlock(a->session);
+    if (!have || compacted || missed) return false;
+    if (prompt_cache_persistent(m)) return true;
     bool oauth = str_eq(m->api, "anthropic-messages") && anthropic_model_is_oauth(m, NULL);
     const char *tier = otier ? otier : cachewarm_tier(m, NULL, oauth);
-    json_free(path); /* otier points at a static string */
     int64_t secs = tier ? ttl_seconds(m, tier) : -1;
     if (secs < 0) return false;
     int64_t expires = MAX(ts, warmed) + secs * 1000;
