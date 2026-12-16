@@ -379,7 +379,7 @@ open(p,"w").write("".join(json.dumps(x)+"\n" for x in L))
 print(next(e["id"] for e in L if e.get("type")=="session"))
 PY
 )
-check "session:// compacted turns" $'[compaction] SUMMARY ONE\n#2 · '  "$B" --model mock/mock-1 --no-session -p "call:read:{\"path\":\"session://$SCID?turns=1,2\"}"
+check "session:// compacted turns" $'5:[compaction] SUMMARY ONE\n6:#2 · '  "$B" --model mock/mock-1 --no-session -p "call:read:{\"path\":\"session://$SCID?turns=1,2\"}"
 check "session:// mixed detail" 'Detail: user full, assistant brief'  "$B" --model mock/mock-1 --no-session -p "call:read:{\"path\":\"session://$SCID?detail=brief,user:full\"}"
 check "write no content" "content: content must be a string (was missing)"  "$B" --model mock/mock-1 -p 'call:write:{"path":"nc.txt"}'
 check "write eisdir"   "EISDIR: illegal operation on a directory, open '"  "$B" --model mock/mock-1 -p "write:a:x"
@@ -390,6 +390,7 @@ check "rebase -i"      "Successfully rebased" "$B" --model mock/mock-1 --no-sess
 # read page budget (column-cut lines, :raw byte cap, multi-range stop) and the write read-projection guard
 check "read budget" "read budget ok"  python3 -I "$ROOT/tests/e2e/read_budget.py" "$B" "$T/req.jsonl" "$T/agent/models.yml" "$T/rb"
 # edit modes: apply_patch via config.yml (edit.mode), patch / replace / sloppy via PI_EDIT_VARIANT
+unset PI_EDIT_VARIANT # the config's edit.mode, not the suite's pin
 printf 'edit:\n  mode: apply_patch\n' > "$T/agent/config.yml"
 printf 'one\ntwo\nthree\n' > ap.txt; printf 'bye\n' > ap-gone.txt
 check "apply_patch run" "[ap-moved.txt]"  "$B" --model mock/mock-1 -p 'call:edit:{"input":"*** Begin Patch\n*** Update File: ap.txt\n*** Move to: ap-moved.txt\n@@\n one\n-two\n+TWO\n*** Delete File: ap-gone.txt\n*** Add File: ap-new.txt\n+fresh\n*** End Patch"}'
@@ -402,6 +403,7 @@ check "apply_patch err" "Failed to find expected lines in ap-moved.txt"  "$B" --
 check "bash apply_patch" $'Tool said: [bp.txt]\n1:hello'  "$B" --model mock/mock-1 --no-session -p "$(python3 -I -c 'import json; print("call:bash:" + json.dumps({"command": "apply_patch <<'"'"'EOF'"'"'\n*** Begin Patch\n*** Add File: bp.txt\n+hello\n*** End Patch\nEOF"}))')"
 check "bash apply_patch arg" "Tool said: apply_patch is a tool, not a shell command: call it with the patch text."  "$B" --model mock/mock-1 --no-session -p "bash:apply_patch --help"
 rm -f "$T/agent/config.yml" bp.txt
+export PI_EDIT_VARIANT=hashline
 printf 'def greet():\n    print("Hi")\n' > pm.py
 check "patch mode"      '2:    print("Hello")'  env PI_EDIT_VARIANT=patch "$B" --model mock/mock-1 -p 'call:edit:{"path":"pm.py","edits":[{"op":"update","diff":"@@ def greet():\n def greet():\n-    print(\"Hi\")\n+    print(\"Hello\")\n"}]}'
 check "patch result"    'print("Hello")'  cat pm.py
@@ -1263,7 +1265,7 @@ check "acp retry"      "acp retry ok"  python3 -I "$ROOT/tests/e2e/acp_retry.py"
 # ACP parity (WP-16): `omc acp`, session lifecycle (load replay / resume / fork / close), configOptions, steering,
 # stop reasons, usage_update, and the fs / terminal / elicitation client bridges and client mcpServers
 timeout 120 python3 -I "$ROOT/tests/e2e/acp_session.py" "$B" "$ROOT/tests/e2e/mock_mcp.py" > "$T/acp_session.out" 2>&1 </dev/null
-for c in init configOptions bootstrap "fs read" "fs write" "fs write unpersisted" terminal usage_update "turn usage" "terminal signal" "steering idle" \
+for c in init configOptions bootstrap "fs read" "fs write" "fs write saved bytes" "fs write unpersisted" terminal usage_update "turn usage" "terminal signal" "steering idle" \
          set_config_option "plan no form" "empty session" refusal "provider failure" "fork close" "stub close" "load replay" resume elicitation "mcp servers" "mcp details" "mcp acp servers" \
          "plan role model" "cancel tool update" "plain replay"; do
     check "acp $c" "ok $c" cat "$T/acp_session.out"
