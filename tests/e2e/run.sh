@@ -251,6 +251,9 @@ check "url cookies"    "cookie ok"   "$B" --model mock/mock-1 --no-session -p "r
 check "url meta refresh" "final page" "$B" --model mock/mock-1 --no-session -p "read:http://127.0.0.1:$PPORT/meta"
 check "url refresh header" "final page" "$B" --model mock/mock-1 --no-session -p "read:http://127.0.0.1:$PPORT/header"
 check "url refresh loop" "looping"   "$B" --model mock/mock-1 --no-session -p "read:http://127.0.0.1:$PPORT/loop"
+# a delayed refresh is followed only within the host: elsewhere it is a page shown before it moves on (omp fa18e012c4)
+check "url delayed away" "download page" "$B" --model mock/mock-1 --no-session -p "read:http://127.0.0.1:$PPORT/delayed-away"
+check "url delayed here" "final page" "$B" --model mock/mock-1 --no-session -p "read:http://127.0.0.1:$PPORT/delayed-here"
 check "url agent ladder" "agents curl/8.0,TextBot,Mozilla/5.0" "$B" --model mock/mock-1 --no-session -p "read:http://127.0.0.1:$PPORT/picky"
 kill $PPID_ 2>/dev/null
 # a limit above 200 is clamped, and the clamp rides on the result-limit notice once the cap is reached (omp 55133239fe,
