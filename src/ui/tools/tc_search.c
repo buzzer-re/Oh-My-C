@@ -124,7 +124,7 @@ static bool blank_line(const char *s) {
 /* classifyGroupedLines: a directory stack keyed by header depth, so a file header knows its full display path */
 static void classify_rows(tc_grouped_t *g, const char *scope) {
     strvec_t dirs = {0}; /* per depth: the directory's display name with its trailing `/` */
-    const char *header_lang = scope && !tc_is_url_like(scope) ? tc_lang_from_path(scope) : NULL;
+    const char *header_lang = scope && !tc_is_url_like(scope) ? tui_lang_from_path(scope) : NULL;
     for (size_t i = 0; i < g->lines.n; i++) {
         const char *line = g->lines.v[i];
         tc_grow_t *r = &g->rows[i];
@@ -162,7 +162,7 @@ static void classify_rows(tc_grouped_t *g, const char *scope) {
             r->display_path = xasprintf("%s%s", chain, name);
             free(chain);
         }
-        header_lang = tc_lang_from_path(r->display_path);
+        header_lang = tui_lang_from_path(r->display_path);
         free(name);
         free(target);
         free(rest);
@@ -913,7 +913,7 @@ void tc_glob(const tc_call_t *c, int width, strvec_t *out) {
             const char *f = json_sv(e);
             bool dir = str_ends(f, "/");
             /* type icons stay muted beside the dim directory and colored file name */
-            char *icon = tc_fg(TUI_TC_MUTED, dir ? tc_sym("icon.folder") : tc_lang_icon(tc_lang_from_path(f)));
+            char *icon = tc_fg(TUI_TC_MUTED, dir ? tc_sym("icon.folder") : tc_lang_icon(tui_lang_from_path(f)));
             char *ps = tc_styled_path(f);
             strvec_push_own(&items, xasprintf("%s %s", icon, ps));
             free(ps);

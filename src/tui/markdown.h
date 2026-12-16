@@ -7,8 +7,9 @@
  * ordered/unordered/nested lists, blockquotes (nested), GFM tables (box drawing, column
  * alignment, cell wrapping), [links](url) / <autolinks> / bare URLs (OSC 8), horizontal
  * rules, backslash escapes, inline and block HTML (omp's normalizeHtmlForTerminal: entities,
- * <br>/<p>/<ol>/<ul>/<li>/<code>/<hr>/<blockquote>, comments dropped, other tags verbatim).
- * Nesting depth is capped (MD_MAX_DEPTH).
+ * <br>/<p>/<ol>/<ul>/<li>/<code>/<hr>/<blockquote>, comments dropped, other tags verbatim), omp's rich blocks
+ * (`:::` directives, `> [!KIND]` alerts, `<details>` folds), file:line and commit chips, `[INFERENCE]` pills and
+ * diff fences (docs/tui.md "Rich markdown blocks"). Nesting depth is capped (MD_MAX_DEPTH).
  */
 #ifndef OMC_TUI_MARKDOWN_H
 #define OMC_TUI_MARKDOWN_H

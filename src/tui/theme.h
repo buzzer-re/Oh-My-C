@@ -74,7 +74,7 @@ typedef struct {
 } tui_theme_t;
 
 /* Theme.ansiFg palette slots (ANSI_COLOR_INDEX) */
-enum { TUI_ANSI_GREEN = 2, TUI_ANSI_YELLOW = 3, TUI_ANSI_BLUE = 4, TUI_ANSI_MAGENTA = 5 };
+enum { TUI_ANSI_GREEN = 2, TUI_ANSI_YELLOW = 3, TUI_ANSI_BLUE = 4, TUI_ANSI_MAGENTA = 5, TUI_ANSI_CYAN = 6 };
 
 const char *tui_theme_slot_name(tui_tc_t slot);
 int tui_theme_slot_from_name(const char *name); /* -1 if unknown */

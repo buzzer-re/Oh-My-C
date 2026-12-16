@@ -517,6 +517,28 @@ emphasis (magenta), inline code (green) and table headers (yellow) from the them
 bubble) stays over a role's color; `proseFg` (`assistantMessageText`) yields to it. `src/ui/keywordglow.c` paints standalone
 magic keywords with their HSL gradient in sent bubbles and, rotating while the prompt is focused, in the composer.
 
+## Rich markdown blocks
+
+`src/tui/markdown.c` draws omp's rich blocks (omp `text/markdown/directives.ts`, `render.ts`): `:::name Title` …
+`:::` directives (closers pair with the innermost opener of as many colons, else of fewer; colon lines inside fenced
+code are code; an unclosed block runs to the end of its container; a vocabulary opener ends a paragraph, a quote's lazy
+lines or a list), GitHub `> [!KIND] Title` alerts and HTML `<details><summary>…` folds. Callouts (`note`/`info`,
+`tip`/`hint`, `important`, `warning`/`warn`, `caution`/`danger`/`error`, `insight`) draw a toned `┃` bar, the kind's
+`md.*` icon and the title (or label) in bold; folds (`details`/`fold`) stay open under `▾ Summary`; `tabs` flatten into
+chip-labelled panels (`Tab N` untitled); `columns` sit side by side when every column gets 30 cells, else stack;
+`cards`/`grid` draw rounded boxes at the group's natural width, two per row when each gets 30 cells; `steps`/`timeline`
+number status-marked items (`✓`, `✗`, `○`, task boxes) with a connector; `stats`/`metrics` draw tiles
+(`before → after (±N%) label`); `tree` draws `├──`/`└──` nodes, directories bold in the accent color. Consecutive
+`tab`/`column`/`card` blocks form an implicit group. Inline: `[INFERENCE]` is a warning pill, a code span holding a
+`path:line[:col|-end][,line…]` location (or such a location in prose after a word boundary) is a file chip with the
+file's language icon (else `icon.file`) glued by a no-break space, and a code span holding a 7–40 digit lowercase commit
+hash with a letter and a digit is a commit chip in the link color; inside a link label both stay plain. `diff`/`patch`
+fences draw header, hunk, added, removed and note lines in their tones and name the changed file on the opening fence
+(each later file's section gets a hairline of its own with `tui.codeFrame`). H3–H6 headings draw no `#` marks: H3 bold
+italic, H4 italic, H5 faint bold, H6 faint italic. Copy targets (`/copy`) walk into rich blocks. Not ported: file chips
+are not hyperlinked (omc has no Markdown link-target resolver), and the streaming settled-prefix rules omp added for
+blocks (omc re-renders the whole reply).
+
 ## Prompt cache
 
 `cachewarm_status` (`src/coding/cachewarm.c`) says what the next request finds in the prompt cache: the confirmed entry of the
