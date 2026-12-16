@@ -1,6 +1,6 @@
 # omc implementation status
 
-Status of the port against upstream oh-my-pi (reference: omp v19.4.11, see [UPDATE.md](../UPDATE.md) for the pinned upstream commit). ✅ ported and tested · 🟡 partial · ❌ not yet.
+Status of the port against upstream oh-my-pi (reference: omp v19.7.0, see [UPDATE.md](../UPDATE.md) for the pinned upstream commit). ✅ ported and tested · 🟡 partial · ❌ not yet.
 This file is the single source of truth for what is implemented; it is updated with every change.
 [gaps.md](gaps.md) audits omp's full user-facing surface against omc and lists the missing pieces as prioritized work packages. Keep both in sync when a gap closes.
 
@@ -60,6 +60,109 @@ session. The Windows script checks both against `tests/e2e/mock_release.py` (upd
 **Not yet:** the Windows console title from run state, Windows toast notifications, PowerShell profile aliases, MSVC
 linking (documented, not checked here); the full Linux e2e suite is not run on Windows (it assumes POSIX tools), the
 Windows script covers the platform paths.
+
+## omp v19.7.0 update (2026-12-16)
+
+Ported from v19.4.11 to v19.7.0, covering v19.5.0, v19.5.1, v19.6.0, v19.6.1 and v19.7.0 (1,156 non-merge upstream
+commits; 500 skipped by triage as changelog-only, upstream tests and CI, Rust natives and the Rust shell engine, the
+browser and computer use, JS eval, `/live` voice, mnemopi/hindsight, spotlight, the omp daemon, collab, stats,
+benchmarks and Tern-only UI). Six streams: providers, tools and the edit tool, TUI rendering, agent core/sessions,
+modes/CLI/slash commands, config. Embedded data refreshed to v19.7.0: prompts, catalog (coralbricks-subscription;
+charm-hyper and factory-droid rows kept), compat rules, providers, symbols (unicode compaction icons), settings tables,
+slash commands (inline subcommands), changelog, export viewer (hosted 19.7.0 build, checked by sha256).
+
+Not ported this pass (each with its reason in the stream notes): idle compaction (`compaction.idleEnabled` is now on by
+default upstream; omc still has no idle compaction), provider tool carries (Anthropic tool controls, OpenAI
+`additional_tools`, standby tools), the `yield` tool / structured subagents / `--output-schema`, per-session model
+presets and the `/modelpreset` rework that builds on them, `/precise` mode, `/btw` follow up and steer, Gemini streamed tool arguments
+(opt-in upstream), Bedrock and Copilot model discovery, snapcompact, secret paste detection, the judgment answer cache,
+plugin doctor, `/review` PR search, extension `searchSelect`, Claude/Codex session import, `omp mv`, find's per-phase
+time budgets, Bash/eval file-change tracking and move cards, `/live` and audio/video input.
+
+**Edit tool (the user's priority):**
+
+- `@@:open` sloppy is the default edit mode (`edit.mode: sloppy`, omp f45b353eba and follow-ups): `@@:find` / `@@:rep`
+  / `@@:repn` pairs, `@@:before` / `@@:after` insertion, `…` capture and reuse, backslash-escaped header rows, unknown
+  `@@:` headers rejected, `*** End Patch` accepted; old starred calls still render in past transcripts. omc's old sloppy
+  engine is gone.
+- The mode follows omp's `resolveEditMode`: `edit.modelVariants`, `PI_EDIT_VARIANT` pins exactly, hashline falls back
+  to `replace` for the model families omp lists unless `PI_STRICT_EDIT_MODE`. The mode is fixed when tools register.
+- Fuzzy matching tolerates only whitespace and punctuation, reports approximate matches, prefers whole lines at the
+  requested indentation; a partially applied edit is an error that lists what was rejected and keeps the applied diff.
+- Hashline: rejections reveal the unseen lines with context rows and rebase anchors an earlier op of the same call
+  shifted; a `:raw` read counts its lines as seen (the guard's own "Read `path:N:raw`" advice could never be satisfied
+  before, so edits of lines wider than 512 columns failed forever). apply_patch approval paths match the parser.
+
+**Shell and tools:**
+
+- `out://` removed with `out.enabled` (omp 1d5058f56e): the agent replies in its final message.
+- `git://`: `git://show/<rev>:<path>` (files, folders, symlinks, binary/image/PDF blobs), `status`, `log`, diff ranges
+  `a..b` / `a...b`, `?stat=1`, `?path=`; patches past 64 KiB spill to `local://`; read has no `rev` parameter.
+- glob takes `!` exclusions (grep's anchored exclusions apply per search root); history:// and session:// number turns
+  across compactions and take `?detail=` as a level plus per-kind overrides; finite-timeout `&` jobs hold print runs
+  under `--wait-async`; backgrounded bash jobs show their deadline; todo treats an empty append phase as omitted; lsp
+  finds root markers up to `/` and ones created after startup; URL reads follow a delayed refresh only on the same
+  host; MCP tool commands work after `cd`; web_search takes an opt-in per-request `provider`
+  (`providers.webSearchProviderChoice`).
+
+**Providers and models:**
+
+- Persistent thinking (`persistent` effort for supported Codex models): `--thinking persistent`, `/effort persistent`,
+  pickers, side and prefix replay.
+- `relocateForeignReasoning` removed (Claude targets drop demoted foreign reasoning); `providers.anthropic.cacheKeepalive`
+  on by default and cache warming follows the catalog-declared refresh (prewarm, replay, keepalive hold).
+- Anthropic: no automatic reply resumption, opt-in refused-request dumps (`providers.anthropic.dumpRefusals`), bounded
+  reasoning-refusal retries and `/handoff --local`, "credit balance is too low" read as a billing cap. Codex tool calls
+  that stream input without progress are cut off and retried. GPT-6.2+ on Responses sends system prompts as cacheable
+  developer items (`compat.uncachedInstructions`). Gemini interaction errors reported; `malformed_tool_call` retried.
+- Side requests route under the parent session's cache key; one provider display name everywhere; CoralBricks
+  Subscription login checks the plan's model and its one-request cap (per process, not per credential); Google AI Ultra
+  pooled monthly usage; `gpt-52` reads as 5.2; Cursor rows without rates show "unknown".
+
+**Agent core and sessions:**
+
+- Every request extends the last except at a sanctioned fold (`src/coding/head.c`, omp b71f0e1662):
+  `provider.appendOnlyContext` removed; a changed system prompt or tool roster folds only when unsent, with a
+  persistent or cold cache, or after compaction, shake, prune, `/memory clear` or a plan-mode change, else waits behind
+  the tool-roster notice; `/refresh` applies it now; `context.applyToolChangesImmediately`; `committed-head` entries.
+- Shakes edit only the model context through `shake-delta-v1` entries and never touch tool inputs; `images.evictionStep`;
+  `/clear` boundaries hold in recovery; fork and tree cut points follow omp; rewind restores attachment sources; the
+  fallback's primary model returns at the next tool-loop turn; title codes up to 8 characters.
+
+**TUI:**
+
+- Rich markdown blocks: `:::` callouts, folds, tabs, columns, cards, steps, stats, trees, GitHub alerts, `<details>`,
+  `[INFERENCE]` pills, file:line and commit chips, diff fences; H3–H6 without `#`; the system prompt teaches the syntax.
+  File chips are not links.
+- Consecutive waits fold into one card with the wait count; nested tool commands lead a bash card's Output; the draft's
+  mode replaces the status brand; `@` palette scopes in a dim rule; attachment chips above the status row; ask forms
+  page a tall question with PgUp/PgDn; `$…$` around plain words stays text; `${a}` never closes a math span.
+
+**Modes, commands and usage lines:**
+
+- Usage lines: `display.usage.enabled` / `display.usage.items` replace `display.showTokenUsage` /
+  `display.showTurnTime` (old values carry over); the turn line `⏱ … this turn` sits under the answer that ends a turn;
+  request rows take selectable items (time, Δ, duration, input, output, cache, time to first token, speed, cost);
+  Usage Items is hidden in `/settings` while usage lines are off.
+- Inline slash commands mid-draft and inline subcommands; fewer status lines (session creation and resume,
+  navigation, retries, queued sends, cancellations; `/loop` just confirms); Esc withdraws a turn the model has not
+  answered; `/switch` searches model names and ids and shows the exact `provider/id`; `/add-dir` takes escaped paths;
+  `/debug` with tool icons; `@int:` mentions hold MCP resources.
+- Ask forms: notes on any option (an unchosen one is sent flagged), multi-line notes, PgUp/PgDn and mouse-wheel
+  scrolling of tall questions, `@` path completion in dialog editors. `/btw` takes the draft's pictures.
+- `/usage` shows the Google AI Ultra pooled allowance with per-model shares; usage-limit retries count the reset down;
+  `cache_hit` counts only the session's own turns since the last compaction or `/clear`.
+- ACP: failed prompts carry the provider message, closing a session rejects queued prompts, edit locations carry the
+  changed line, a session left in plan mode reopens on its pre-plan model.
+- The system prompt leaves out omp's `agent://<id>` / `proc://<id>` live-chip line (omc draws no fleet chips;
+  `system-prompt.md` is in `sync_prompts.sh`'s LOCAL list).
+
+**Config and MCP:**
+
+- MCP OAuth asks for the challenge's scope (configured `oauth.scope` is now sent); a login refused on refresh is
+  recorded as `refused` across processes and the server is tried without credentials with a warning; token responses
+  without `expires_in` get a one-hour default. Session-only `cfg://` record patches override only the named entries.
+  One `fmt_number` / `fmt_bytes` in core: units switch before 1000K and 1024.0KB as in omp.
 
 ## omp v19.4.11 update (2026-12-10)
 
