@@ -414,13 +414,12 @@ void dc_debug_open(ui_t *u) {
     ui_panel_t *p = ui_panel_new("Debug Tools");
     tui_select_list_t *l = tui_select_list_new(7);
     l->filter_enabled = false;
-    /* the rows lead with each tool's glyph, padded to two cells so the labels line up (none under ascii) */
+    /* the rows lead with each tool's glyph in the icon column, so the label keeps the whole primary column (none
+     * under ascii) */
     bool glyphs = !str_eq(tui_sym_preset(), "ascii");
     for (size_t i = 0; i < DEBUG_TOOLS_N; i++) {
         const char *g = glyphs ? tui_sym_icon(DEBUG_TOOLS[i].icon) : "";
-        char *slot = *g ? tui_pad_to_width(g, 2) : NULL, *label = slot ? xasprintf("%s %s", slot, DEBUG_TOOLS[i].label) : NULL;
-        tui_select_list_add(l, DEBUG_TOOLS[i].id, label ? label : DEBUG_TOOLS[i].label, DEBUG_TOOLS[i].detail);
-        free(slot), free(label);
+        tui_select_list_add_item(l, DEBUG_TOOLS[i].id, DEBUG_TOOLS[i].label, DEBUG_TOOLS[i].detail, *g ? g : NULL, false);
     }
     l->on_select = on_pick;
     l->on_cancel = on_cancel;
