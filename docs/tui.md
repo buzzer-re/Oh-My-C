@@ -174,6 +174,11 @@ updates). Timers (`tui_add_timer`) drive spinners, smooth streaming reveal and l
   unbound). User overrides replace an action's chords; ids are lowercased like omp's
   `normalizeKeyId`. When the user binds Ctrl+Q or Shift+Up to another action, it drops out of the
   `app.message.followUp` / `app.message.dequeue` defaults (omp `getFallbackKey`).
+- `app.interrupt` (Esc) on a running turn (`modes/iqueue.c stop_turn`, after `input.confirmInterrupt`'s dialog):
+  queued input returns to the editor and the turn aborts; a turn the model has not answered yet (no text, reasoning,
+  tool call or image, streaming or recorded since its prompt) is withdrawn instead (`tc_withdraw_turn`): the run stops,
+  the leaf moves past the prompt as Edit does, and the prompt comes back to the editor ahead of what was typed or
+  restored since Enter, with no status.
 - `kbcfg_init_global` (interactive start) loads `keybindings.yml` from the agent dir, else
   `keybindings.yaml`, else the legacy `keybindings.json` (JSONC). Legacy names (`interrupt`,
   `cursorUp`, `selectModel`, ...) are renamed; a renamed config or one read from the .json is written

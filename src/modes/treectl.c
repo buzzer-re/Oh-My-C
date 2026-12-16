@@ -34,6 +34,7 @@ static struct {
     char *err;
     tui_component_t *rewind;
     char *rewind_after; /* a pick made while a turn ran: the move follows once it settled */
+    bool withdraw;      /* the move withdraws an unanswered turn (Esc): no summary prompt, the draft merged */
 } g;
 
 static void navigate(ui_t *u, bool summarize, const char *custom);
@@ -79,13 +80,21 @@ static void finish_nav(ui_t *u, int rc, app_nav_result_t *res, char *err) {
         add_notice(u, "error", err ? err : "Navigation failed");
     } else {
         ui_chat_rebuild(u);
-        /* a user request's draft replaces the editor text */
-        if (res->editor_text) tui_editor_set_text(u->editor, res->editor_text);
+        /* a user request's draft replaces the editor text; a withdrawn turn's prompt goes ahead of what was typed or
+         * restored from the queue since Enter (mergeDraft) */
+        char *later = g.withdraw && res->editor_text ? tui_editor_get_text(u->editor) : NULL;
+        if (later && *later) {
+            char *merged = xasprintf("%s\n%s", res->editor_text, later);
+            tui_editor_set_text(u->editor, merged);
+            free(merged);
+        } else if (res->editor_text) tui_editor_set_text(u->editor, res->editor_text);
+        free(later);
         picker_done(u); /* the rebuilt transcript is the feedback: no status (the path left stays a branch in /tree) */
     }
     free(res->editor_text);
     res->editor_text = NULL;
     free(err);
+    g.withdraw = false;
     tui_request_render(u->tui);
 }
 
@@ -182,7 +191,7 @@ static void rewind_go(ui_t *u, char *id) {
     }
     free(g.target);
     g.target = id;
-    if (!g.summarize && settings_bool("branchSummary.enabled", false)) {
+    if (!g.withdraw && !g.summarize && settings_bool("branchSummary.enabled", false)) {
         picker_done(u);
         summary_prompt(u);
     } else navigate(u, g.summarize, NULL);
@@ -199,6 +208,22 @@ static void rewind_to(ui_t *u, char *id, picker_t from, bool summarize) {
         return;
     }
     rewind_go(u, id);
+}
+
+void tc_withdraw_turn(ui_t *u) {
+    session_t *s = u->app->session;
+    char *prompt = NULL;
+    json_t *branch = s ? session_path_to(s, s->leaf_id) : NULL;
+    for (size_t i = json_len(branch); i > 0 && !prompt; i--)
+        if (user_request(json_at(branch, i - 1))) prompt = xstrdup(json_get_str(json_at(branch, i - 1), "id"));
+    json_free(branch);
+    /* no user request on the branch (a continue shortcut): the unstarted turn still stops */
+    g.withdraw = prompt != NULL;
+    g.from = PICK_REWIND;
+    g.summarize = false;
+    free(g.rewind_after);
+    g.rewind_after = prompt;
+    app_abort(u->app);
 }
 
 void tc_rewind_settled(ui_t *u) {

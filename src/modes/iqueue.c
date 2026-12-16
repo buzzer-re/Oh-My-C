@@ -799,8 +799,55 @@ void iq_turn_ended(ui_t *u) {
     if (g_stop_dialog) ui_hook_confirm_dismiss(u, g_stop_dialog);
 }
 
-/* Esc on a running turn: queued input returns to the editor, then the turn aborts */
+/* whether a message's content holds output: text or reasoning that is not blank, a tool call, an image (a fallback
+ * marker is none) */
+static bool has_output(const json_t *msg) {
+    const json_t *b;
+    json_arr_foreach(json_get_arr(msg, "content"), i, b) {
+        const char *t = json_get_str(b, "type");
+        const char *text = str_eq(t, "text") ? json_get_str(b, "text") : str_eq(t, "thinking") ? json_get_str(b, "thinking") : NULL;
+        if (text) {
+            if (text[strspn(text, " \t\r\n\f\v")]) return true;
+        } else if (!str_eq(t, "fallback")) return true;
+    }
+    return false;
+}
+
+/* #turnProducedOutput: the running turn emitted assistant content already (streaming, or a reply or tool result since
+ * its prompt) */
+static bool turn_produced_output(ui_t *u) {
+    pthread_mutex_lock(&u->mu);
+    bool out = u->pending_partial && has_output(u->pending_partial);
+    pthread_mutex_unlock(&u->mu);
+    if (out || (u->cur_assistant && u->cur_assistant->msg && has_output(u->cur_assistant->msg))) return true;
+    agent_t *ag = u->app->agent;
+    pthread_mutex_lock(&ag->mu);
+    for (size_t i = json_len(ag->messages); i > 0; i--) {
+        const json_t *m = json_at(ag->messages, i - 1);
+        const char *role = json_get_str(m, "role");
+        if (str_eq(role, "assistant")) {
+            out = has_output(m);
+            break;
+        }
+        if (str_eq(role, "toolResult")) {
+            out = true;
+            break;
+        }
+        if (str_eq(role, "user")) break;
+    }
+    pthread_mutex_unlock(&ag->mu);
+    return out;
+}
+
+/* Esc on a running turn: queued input returns to the editor, then the turn aborts. A turn the model has not answered
+ * yet (not even a reasoning token) is withdrawn instead of left as an empty reply: its prompt returns to the editor
+ * (restoreUnstartedTurn); the queue comes back first so the rewind's queue clear cannot drop it */
 static void stop_turn(ui_t *u) {
+    if (!u->view && !turn_produced_output(u)) {
+        restore_all(u);
+        tc_withdraw_turn(u);
+        return;
+    }
     /* Esc that returns queued input to the editor backgrounds running bash instead of killing it (omp d514f0660c) */
     if (agent_has_interruptible_input(u->app->agent)) agent_detach_tools(u->app->agent);
     restore_all(u);

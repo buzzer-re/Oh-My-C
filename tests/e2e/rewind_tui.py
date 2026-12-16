@@ -2,7 +2,8 @@
 """Esc Esc / /branch rewinds in place (omp cdd6f0de72): two prompts under a pty, /branch, Up and Enter on the last
 prompt; the session file stays the only one and keeps both turns, the draft is the picked prompt (no status: omp
 fe49390e2d dropped the "Rewound N turns" toast), and Enter sends the draft again as a sibling branch of the old turn. A pick while a turn runs stops it
-first. Also: a failed todo call shows omp's "Todo update failed" warning, and /resume folds automatic (rewind) forks
+first. Also: a failed todo call shows omp's "Todo update failed" warning, Esc on a turn not answered yet withdraws it
+(its prompt back in the draft), and /resume folds automatic (rewind) forks
 into one family row that Alt+E unfolds into its conversation tree and folds back.
 usage: rewind_tui.py <omc> <scratch dir>   prints "rewind tui ok" or the first failing step"""
 import glob, json, os, re, pty, select, signal, struct, fcntl, sys, termios, time
@@ -152,6 +153,17 @@ try:
     send('call:todo:{"ops":[{"list":[]}]}')
     if not wait_out("Warning: Todo update failed: ", 15, mark):
         fail("todo warning", out[mark:][-600:])
+    # Esc on a turn the model has not answered yet withdraws it: the prompt comes back to the editor (omp e8186378a5)
+    pump(1.0)
+    send("slow:6:NEVER-ANSWERED")
+    pump(1.5)
+    mark = len(out)
+    os.write(fd, b"\x1b")
+    if not wait_out("slow:6:NEVER-ANSWERED", 10, mark):
+        fail("withdrawn prompt back in the draft", out[mark:][-600:])
+    pump(1.0)
+    if "NEVER-ANSWERED" in ANSI.sub(b"", bytes(out[mark:])).decode("utf-8", "replace").replace("slow:6:NEVER-ANSWERED", ""):
+        fail("withdrawn turn answered", out[mark:][-600:])
     # /resume folds forked sessions into one family; Alt+E unfolds it under its heading and folds it back
     os.write(fd, b"\x03")
     pump(0.5)

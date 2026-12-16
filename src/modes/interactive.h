@@ -64,6 +64,9 @@ void iq_hold(ui_t *u, bool on);
 void tc_tree_open(ui_t *u);   /* /tree: session tree selector, optional branch summary */
 void tc_rewind_open(ui_t *u); /* /branch, /rewind, doubleEscapeAction: fullscreen rewind selector */
 void tc_rewind_settled(ui_t *u); /* the turn a rewind or tree pick aborted settled: move now */
+/* restoreUnstartedTurn: withdraw the running turn past its prompt (the Edit move): the run stops, the leaf moves past
+ * the last user request and its text returns to the editor ahead of what was typed since; no status */
+void tc_withdraw_turn(ui_t *u);
 bool tc_escape(ui_t *u);      /* app.interrupt while a branch summary runs: abort it */
 void tc_shutdown(ui_t *u);    /* join a running branch summary */
 
