@@ -1654,15 +1654,17 @@ static void push_thinking(json_t *e, json_t *m, regions_t *out) {
 
 /* collectShakeRegions */
 static void collect_regions(json_t **ents, size_t n, const shake_cfg_t *cfg, regions_t *out) {
-    int64_t *after = xcalloc(n ? n : 1, sizeof *after), acc = 0;
-    for (size_t i = n; i-- > 0;) {
-        after[i] = acc;
-        acc += entry_tokens(ents[i]);
-    }
     size_t boundary = 0;
     if (cfg->boundary)
         for (size_t i = 0; i < n; i++)
             if (str_eq(json_get_str(ents[i], "id"), cfg->boundary)) boundary = i;
+    /* tokens of the entries after each one, from the boundary on: history before it is neither sent nor shaken, and
+     * on a long session it outweighs the live context many times over (omp dbac5f2603) */
+    int64_t *after = xcalloc(n ? n : 1, sizeof *after), acc = 0;
+    for (size_t i = n; i-- > boundary;) {
+        after[i] = acc;
+        acc += entry_tokens(ents[i]);
+    }
     for (size_t i = boundary; i < n; i++) {
         json_t *e = ents[i];
         const char *t = json_get_str(e, "type");
