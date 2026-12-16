@@ -127,6 +127,8 @@ char *usage_fmt_duration(double ms);
 char *usage_fmt_coarse(double ms);
 /* pi-utils formatNumber(n, maxFractionDigits; < 0 = none) (owned) */
 char *usage_fmt_number(double n, int max_frac);
+/* agent-hub-renderer formatCost: `$0.0421`, `$0.389`, `$12.30` (owned) */
+char *usage_fmt_cost(double cost);
 /* Intl.NumberFormat("en-US", {maximumFractionDigits}) with thousands separators (owned) */
 char *usage_fmt_grouped(double n, int max_frac);
 /* Intl compact notation, maximumFractionDigits 1: 5600 -> "5.6K" (owned) */

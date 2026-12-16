@@ -179,21 +179,45 @@ static void test_report_text(void) {
 }
 
 static void test_usage_row(void) {
+    unsigned all = UI_USAGE_REQUEST;
     json_t *u = json_parse_str("{\"input\":90,\"output\":20,\"cacheRead\":0,\"cacheWrite\":10}");
-    char *r = ui_usage_row(u, 0, 40, 0, 22);
+    char *r = ui_usage_row(u, 0, 40, 0, 22, all);
     char *want = xasprintf("\xce\x94 22ms  %s 100  %s 20  %s 0.0s", tui_sym("icon.input"), tui_sym("icon.output"), tui_sym("icon.time"));
-    CHECK(!strcmp(r, want), "row: [%s] want [%s]", r, want);
+    CHECK(r && !strcmp(r, want), "row: [%s] want [%s]", r, want);
     free(r);
     free(want);
+    /* items pick the facts; selected items with nothing to show draw no row */
+    r = ui_usage_row(u, 0, 40, 0, 22, UI_USAGE_REQ_OUTPUT);
+    want = xasprintf("%s 20", tui_sym("icon.output"));
+    CHECK(r && !strcmp(r, want), "output only: [%s] want [%s]", r, want);
+    free(r);
+    free(want);
+    CHECK(!ui_usage_row(u, 0, 0, 0, 0, UI_USAGE_REQ_CACHE | UI_USAGE_REQ_TTFT | UI_USAGE_REQ_COST), "nothing to show draws no row");
+    CHECK(!ui_usage_row(u, 0, 40, 0, 22, UI_USAGE_TURN), "turn items draw no request row");
     json_free(u);
     u = json_parse_str("{\"input\":1500,\"output\":300,\"cacheRead\":12000,\"cacheWrite\":0}");
-    r = ui_usage_row(u, 2000, 0, 0, 0);
-    want = xasprintf("%s 1.5K  %s 300  %s 12K  %s 150.0/s", tui_sym("icon.input"), tui_sym("icon.output"), tui_sym("icon.cache"),
+    r = ui_usage_row(u, 2000, 0, 0, 0, all);
+    want = xasprintf("took 2.0s  %s 1.5K  %s 300  %s 12K  %s 150.0/s", tui_sym("icon.input"), tui_sym("icon.output"), tui_sym("icon.cache"),
                      tui_sym("icon.throughput"));
-    CHECK(!strcmp(r, want), "row throughput: [%s] want [%s]", r, want);
+    CHECK(r && !strcmp(r, want), "row throughput: [%s] want [%s]", r, want);
     free(r);
     free(want);
     json_free(u);
+    /* orchestration tokens count in input, output and cache; the rate stays the request's own output; cost formatCost */
+    u = json_parse_str("{\"input\":100,\"output\":50,\"cacheRead\":0,\"cacheWrite\":0,\"cost\":{\"total\":0.0421},"
+                       "\"orchestration\":{\"input\":900,\"output\":50,\"cacheRead\":2000}}");
+    r = ui_usage_row(u, 1000, 0, 0, 0, UI_USAGE_REQ_INPUT | UI_USAGE_REQ_OUTPUT | UI_USAGE_REQ_CACHE | UI_USAGE_REQ_COST | UI_USAGE_REQ_RATE);
+    want = xasprintf("%s 1K  %s 100  %s 2K  $0.042  %s 50.0/s", tui_sym("icon.input"), tui_sym("icon.output"), tui_sym("icon.cache"),
+                     tui_sym("icon.throughput"));
+    CHECK(r && !strcmp(r, want), "row orchestration: [%s] want [%s]", r, want);
+    free(r);
+    free(want);
+    json_free(u);
+    /* the turn line: time, tokens and cost of the selected turn items */
+    eqs(ui_usage_turn_line(4000, 2500, 500, 0.02, UI_USAGE_TURN), "4.0s \xc2\xb7 3K tok \xc2\xb7 $0.02 this turn", "turn line");
+    eqs(ui_usage_turn_line(0, 20, 5, 0.001, UI_USAGE_TURN), "25 tok \xc2\xb7 <$0.01 this turn", "turn line without a clock");
+    eqs(ui_usage_turn_line(4000, 20, 5, 0, UI_USAGE_TURN_TIME | UI_USAGE_REQ_INPUT), "4.0s this turn", "turn time only");
+    CHECK(!ui_usage_turn_line(4000, 20, 5, 1, UI_USAGE_REQUEST), "no turn item draws no line");
 }
 
 static void test_activity(void) {

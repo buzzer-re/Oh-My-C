@@ -22,6 +22,7 @@
 #include "coding/reqtrace.h"
 
 #include "config/settings.h"
+#include "session/trace.h"
 
 #include <ctype.h>
 #include <inttypes.h>
@@ -1267,6 +1268,13 @@ static void render_assistant(msgview_t *v, int width, strvec_t *o) {
         strvec_push(o, "");
         free(note);
     }
+    /* the turn's usage footer (omp.turn.usage): an accent clock, then its text dim, right under the reply */
+    if (v->turn_usage && !v->streaming) {
+        char *icon = fg(TUI_TC_ACCENT, tui_sym("icon.time")), *text = fg(TUI_TC_DIM, v->turn_usage);
+        char *row = xasprintf("%s %s", icon, text);
+        text_rows(o, row, width);
+        free(row), free(icon), free(text);
+    }
 }
 
 static void render_notice(msgview_t *v, int width, strvec_t *o) {
@@ -1713,6 +1721,7 @@ static void mv_destroy(tui_component_t *c) {
     toolcard_forget(v);
     if (v->kind == MV_NOTICE) step_caption_forget(v);
     free(v->caption);
+    free(v->turn_usage);
     reveal_stop(v);
     reqtrace_unref(v->trace);
     json_free(v->msg);
@@ -2690,12 +2699,70 @@ void ui_async_result(ui_t *u, const json_t *m) {
     add_view(u, v);
 }
 
-/* ---------- per-turn usage row (display.showTokenUsage, usage-row.ts) ---------- */
+/* ---------- usage lines (display.usage.*, usage-row.ts) ---------- */
 
-static double g_turn_started;      /* prompt->yield anchor (the turn's user prompt timestamp), 0 = unknown */
-static json_t *g_pending_usage;    /* replay: the last assistant message whose row waits for its tool results */
+/* TurnUsageTally: the running turn's clock (its prompt's timestamp, 0 = no prompt anchors it) and its billed sums.
+ * Live and replay share it: a rebuild starts it over, and an idle rebuild hands no clock on to the next run. */
+static struct {
+    double started, input, output, cost;
+} g_tally;
+static double g_last_run_end; /* the last run's end (ms), 0 = none */
+static msgview_t *g_pending_row; /* replay: the request row waiting for its tool results */
 
-void ui_usage_turn_start(double ts) { g_turn_started = ts; }
+static void tally_reset(void) { memset(&g_tally, 0, sizeof g_tally); }
+
+/* TurnUsageTally.observe: a turn's prompt starts its clock: a user message the user wrote (not an agent's assignment
+ * or advisor redirect), a user-invoked /skill: prompt, or a synthetic developer message (a fresh run), timed only when
+ * the user set it off. Same-turn reminders start nothing. */
+static bool tally_observe(const char *role, const json_t *m, double ts) {
+    /* omc carries omp's custom messages (reminders, notices, /skill: prompts) as user messages with a customType */
+    if (str_eq(role, "user") && json_get_str(m, "customType")) role = "custom";
+    if (str_eq(role, "user")) {
+        if (str_eq(json_get_str(m, "attribution"), "agent")) return false;
+        g_tally.started = ts;
+    } else if (str_eq(role, "developer")) {
+        if (!json_get_bool(m, "synthetic", false)) return false;
+        g_tally.started = json_get_bool(m, "userInitiated", false) ? ts : 0;
+    } else if (str_eq(role, "custom")) {
+        if (!str_eq(json_get_str(m, "customType"), "skill-prompt") || !str_eq(json_get_str(m, "attribution"), "user"))
+            return false;
+        g_tally.started = ts;
+    } else return false;
+    g_tally.input = g_tally.output = g_tally.cost = 0;
+    return true;
+}
+
+void ui_usage_observe(const json_t *msg) { tally_observe(json_get_str(msg, "role"), msg, json_get_num(msg, "timestamp", 0)); }
+
+/* dropStaleStart(lastAgentEndAt): a run with no prompt of its own (a /goal kickoff) does not measure from an earlier
+ * prompt; a retry of the same turn keeps the clock, which still postdates the last run */
+void ui_usage_run_start(void) {
+    if (g_tally.started > 0 && g_last_run_end > 0 && g_tally.started < g_last_run_end) g_tally.started = 0;
+}
+
+void ui_usage_run_end(void) { g_last_run_end = (double)now_ms(); }
+
+/* turnElapsedMs: prompt -> the message's completion (`completedAt`), 0 when either end is unknown */
+static double turn_elapsed(const json_t *msg) {
+    if (!(g_tally.started > 0) || !json_is_num(json_get(msg, "completedAt"))) return 0;
+    double el = json_get_num(msg, "completedAt", 0) - g_tally.started;
+    return el > 0 ? floor(el + 0.5) : 0;
+}
+
+/* TurnUsageTally.add: sums the request; on the message that ends the run (any stop but toolUse) the turn's line
+ * (owned, NULL when it shows nothing) and the sums start over */
+static char *tally_add(const json_t *msg, unsigned items) {
+    const json_t *us = json_get_obj(msg, "usage"), *orch = json_get_obj(us, "orchestration");
+    g_tally.input += json_get_num(us, "input", 0) + json_get_num(us, "cacheWrite", 0) + json_get_num(orch, "input", 0);
+    g_tally.output += json_get_num(us, "output", 0) + json_get_num(orch, "output", 0);
+    g_tally.cost += json_get_num(json_get_obj(us, "cost"), "total", 0);
+    if (str_eq(json_get_str(msg, "stopReason"), "toolUse")) return NULL;
+    char *line = g_tally.input + g_tally.output > 0 || g_tally.cost > 0
+                     ? ui_usage_turn_line(turn_elapsed(msg), g_tally.input, g_tally.output, g_tally.cost, items)
+                     : NULL;
+    g_tally.input = g_tally.output = g_tally.cost = 0;
+    return line;
+}
 
 /* assistantUsageIsBilled */
 static bool usage_billed(const json_t *us) {
@@ -2705,14 +2772,13 @@ static bool usage_billed(const json_t *us) {
 
 static bool read_usage_grouped(const json_t *msg);
 
-static msgview_t *usage_row_view(const json_t *msg, double turn_start) {
+/* the request's row; NULL when unbilled or its selected items have nothing to show (no empty row) */
+static msgview_t *usage_row_view(const json_t *msg, unsigned items) {
     const json_t *us = json_get_obj(msg, "usage");
-    double turn = 0;
-    if (settings_bool("display.showTurnTime", false) && turn_start > 0 && json_is_num(json_get(msg, "completedAt"))) {
-        double el = json_get_num(msg, "completedAt", 0) - turn_start;
-        turn = el > 0 ? floor(el + 0.5) : 0;
-    }
-    char *row = ui_usage_row(us, json_get_num(msg, "duration", 0), json_get_num(msg, "ttft", 0), json_get_num(msg, "timestamp", 0), turn);
+    if (!(items & UI_USAGE_REQUEST) || !usage_billed(us)) return NULL;
+    char *row = ui_usage_row(us, json_get_num(msg, "duration", 0), json_get_num(msg, "ttft", 0), json_get_num(msg, "timestamp", 0),
+                             turn_elapsed(msg), items);
+    if (!row) return NULL;
     msgview_t *v = mv_new(MV_NOTICE);
     v->level = "styled";
     v->text = fg(TUI_TC_DIM, row);
@@ -2724,6 +2790,12 @@ static msgview_t *usage_row_view(const json_t *msg, double turn_start) {
         free(k);
     }
     return v;
+}
+
+static void set_turn_usage(msgview_t *v, char *line) {
+    free(v->turn_usage);
+    v->turn_usage = line;
+    v->dirty = true;
 }
 
 /* groupedReadUsageCallIds: every call of the message is a read that collapses into a read group, with nothing shown
@@ -2749,10 +2821,14 @@ static bool read_usage_grouped(const json_t *msg) {
     return saw_call;
 }
 
-/* live message_end of an assistant message: the metric strip below the turn */
+/* live message_end of an assistant message: the turn's line under the answer that ends it, then the request's row */
 void ui_usage_row_live(ui_t *u, const json_t *msg) {
-    if (!settings_bool("display.showTokenUsage", false) || !usage_billed(json_get_obj(msg, "usage"))) return;
-    msgview_t *v = usage_row_view(msg, g_turn_started);
+    unsigned items = ui_usage_items();
+    char *line = tally_add(msg, items);
+    if (line && u->cur_assistant) set_turn_usage(u->cur_assistant, line);
+    else free(line);
+    msgview_t *v = usage_row_view(msg, items);
+    if (!v) return;
     add_view(u, v);
     if (read_usage_grouped(msg)) return; /* a step of reads stays uncaptioned */
     g_step_row = v; /* #stepCaption: taken at turn_end */
@@ -2829,19 +2905,15 @@ void ui_step_caption_turn_end(ui_t *u, const json_t *msg, const json_t *tool_res
 }
 
 static void flush_pending_usage(ui_t *u) {
-    if (!g_pending_usage) return;
-    msgview_t *v = usage_row_view(g_pending_usage, json_get_num(g_pending_usage, "_turnStartedAt", 0));
-    tui_container_add(u->chat, &v->base);
-    json_free(g_pending_usage);
-    g_pending_usage = NULL;
+    if (!g_pending_row) return;
+    tui_container_add(u->chat, &g_pending_row->base);
+    g_pending_row = NULL;
 }
 
 static void replay_message(ui_t *u, const json_t *m, hmap_t *pending) {
     const char *role = json_get_str(m, "role");
     if (!str_eq(role, "toolResult")) flush_pending_usage(u);
-    if (str_eq(role, "user") && !str_eq(json_get_str(m, "attribution"), "agent")) g_turn_started = json_get_num(m, "timestamp", 0);
-    else if (str_eq(role, "developer") && json_get_bool(m, "synthetic", false))
-        g_turn_started = json_get_bool(m, "userInitiated", false) ? json_get_num(m, "timestamp", 0) : 0;
+    if (!str_eq(role, "assistant")) tally_observe(role, m, json_get_num(m, "timestamp", 0));
     if (str_eq(role, "user") && str_eq(json_get_str(m, "customType"), "skill-prompt") && json_get_bool(m, "display", false)) {
         toolcard_break_group(u);
         msgview_t *v = mv_new(MV_SKILL);
@@ -2875,6 +2947,7 @@ static void replay_message(ui_t *u, const json_t *m, hmap_t *pending) {
         const json_t *content = json_get(m, "content"), *b;
         bool seen_tool = false;
         json_t *after = NULL;
+        msgview_t *last = v; /* the turn's line closes the last post-tool segment, else the reply */
         json_arr_foreach(content, i, b) {
             if (str_eq(json_get_str(b, "type"), "toolCall")) {
                 if (after) {
@@ -2882,6 +2955,7 @@ static void replay_message(ui_t *u, const json_t *m, hmap_t *pending) {
                     pv->msg = after;
                     after = NULL;
                     tui_container_add(u->chat, &pv->base);
+                    last = pv;
                 }
                 const char *tid = json_get_str(b, "id") ? json_get_str(b, "id") : "";
                 json_t *targs = json_get(b, "arguments");
@@ -2904,11 +2978,12 @@ static void replay_message(ui_t *u, const json_t *m, hmap_t *pending) {
             msgview_t *pv = mv_new(MV_ASSISTANT);
             pv->msg = after;
             tui_container_add(u->chat, &pv->base);
+            last = pv;
         }
-        if (settings_bool("display.showTokenUsage", false) && usage_billed(json_get_obj(m, "usage"))) {
-            g_pending_usage = json_clone(m);
-            json_set_num(g_pending_usage, "_turnStartedAt", g_turn_started);
-        }
+        unsigned items = ui_usage_items();
+        char *line = tally_add(m, items);
+        if (line) set_turn_usage(last, line);
+        g_pending_row = usage_row_view(m, items); /* drawn once the step's tool results are in */
     } else if (str_eq(role, "toolResult")) {
         const char *id = json_get_str(m, "toolCallId");
         msgview_t *tv = id ? hmap_get(pending, id) : NULL;
@@ -2951,6 +3026,10 @@ static void replay_entry(ui_t *u, const json_t *e, hmap_t *pending) {
     if (str_eq(t, "message")) {
         replay_message(u, json_get(e, "message"), pending);
     } else if (str_eq(t, "custom_message")) {
+        flush_pending_usage(u);
+        double ts = 0; /* entries carry ISO timestamps */
+        if (!trace_parse_iso_ms(json_get_str(e, "timestamp"), &ts)) ts = json_get_num(e, "timestamp", 0);
+        tally_observe("custom", e, ts);
         if (!json_get_bool(e, "display", true)) {
             ui_async_result(u, e);
             return;
@@ -3018,6 +3097,8 @@ void ui_chat_replay_into(ui_t *u, tui_container_t *dest, const json_t *entries, 
     g_last_usage = NULL;
     typeof(g_rt) live_rt = g_rt;
     memset(&g_rt, 0, sizeof g_rt);
+    typeof(g_tally) live_tally = g_tally; /* and its own turn clock */
+    tally_reset();
     const json_t *e;
     json_arr_foreach(entries, i, e) {
         replay_entry(u, e, &pending);
@@ -3026,6 +3107,7 @@ void ui_chat_replay_into(ui_t *u, tui_container_t *dest, const json_t *entries, 
     flush_pending_usage(u);
     rt_reset();
     g_rt = live_rt;
+    g_tally = live_tally;
     json_free(g_last_usage);
     g_last_usage = live_usage;
     toolcard_set_replaying(false);
@@ -3077,6 +3159,7 @@ void ui_chat_rebuild(ui_t *u) {
     json_free(g_last_usage);
     g_last_usage = NULL;
     rt_reset();
+    tally_reset();
     g_step_row = NULL;
     /* captions come from the `step-summary` usage entries of the selected branch's steps; one saved for a step a
      * rewind left off the branch stays hidden */
@@ -3147,6 +3230,7 @@ void ui_chat_rebuild(ui_t *u) {
         json_free(msgs);
     }
     flush_pending_usage(u);
+    if (!u->worker_running) g_tally.started = 0; /* an idle rebuild hands no clock on to the next run */
     /* a compaction (or model / plan-mode switch) after the last assistant turn rewrote the prompt prefix: the next
      * live turn's miss is expected (omp 5649620e0e nextCacheMissExplained) */
     if (g_rt.pending_reset) {

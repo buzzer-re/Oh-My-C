@@ -320,8 +320,8 @@ static void ui_apply_event(void *ud) {
     ui_t *u = e->u;
     switch (e->type) {
     case AGENT_EV_MESSAGE_START: /* steered / follow-up / drained user input reaches the transcript */
-        if (str_eq(json_get_str(e->msg, "role"), "user") && !str_eq(json_get_str(e->msg, "attribution"), "agent"))
-            ui_usage_turn_start(json_get_num(e->msg, "timestamp", 0));
+        ui_usage_observe(e->msg); /* a turn's prompt starts its clock */
+        if (!agent_msg_user_authored(e->msg)) break;
         ui_signals_user_message(e->msg);
         iq_user_message_start(u, e->msg);
         break;
@@ -434,6 +434,7 @@ static void ui_apply_event(void *ud) {
         break;
     }
     case AGENT_EV_AGENT_END:
+        ui_usage_run_end();
         ui_statusline_vcs_settle(u); /* the run yielded: pay a VCS read owed as too soon */
         ui_retry_restore_hidden(u);
         /* the run status follows main's run (main_run_listener), not the viewed session's */
@@ -457,6 +458,7 @@ static void ui_apply_event(void *ud) {
         break;
     case AGENT_EV_TURN_END: ui_step_caption_turn_end(u, e->msg, e->args); break;
     case AGENT_EV_AGENT_START:
+        ui_usage_run_start();
         ui_statusline_vcs_mark(); /* edits made while idle */
         pred_cancel(u);
         async_wait_end(u); /* a background result woke the run: the row follows this run again */
@@ -537,7 +539,10 @@ static void ui_listener(void *ud, const agent_event_t *ev) {
         return;
     }
     if (ev->type == AGENT_EV_TURN_END) ui_statusline_vcs_mark(); /* what the turn's tools did (thread-safe) */
-    bool user_start = ev->type == AGENT_EV_MESSAGE_START && agent_msg_user_authored(ev->message);
+    /* a user prompt, or a synthetic developer message starting a fresh run (the turn usage clock) */
+    bool user_start = ev->type == AGENT_EV_MESSAGE_START &&
+                      (agent_msg_user_authored(ev->message) ||
+                       (str_eq(json_get_str(ev->message, "role"), "developer") && json_get_bool(ev->message, "synthetic", false)));
     /* a turn_end reaches the UI only to caption its step (display.stepSummaries) */
     bool caption_end = ev->type == AGENT_EV_TURN_END && json_len(ev->tool_results) && settings_bool("display.stepSummaries", false);
     if (!user_start && !caption_end && ev->type != AGENT_EV_MESSAGE_END && ev->type != AGENT_EV_TOOL_START &&

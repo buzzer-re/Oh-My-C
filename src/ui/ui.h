@@ -48,6 +48,7 @@ typedef struct {
     json_t *tool_images; /* assistant: {toolCallId: [image blocks]} of its grouped reads (setToolResultImages) */
     json_t *images;      /* user: the prompt's attached image blocks, drawn under the bubble (NULL when none) */
     char *caption;       /* usage row: its step's caption (display.stepSummaries), NULL until it lands */
+    char *turn_usage;    /* assistant: the turn's usage line under the answer that ends it (display.usage.items) */
     struct reqtrace *trace; /* assistant: the provider request a pending or streaming reply follows (connection line) */
     bool req_shown;         /* assistant: the connection line drew in the last render */
     /* tool */

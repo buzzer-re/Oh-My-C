@@ -15,6 +15,7 @@
 #include "tools/jobtext.h"
 #include "tui/agentcolor.h"
 #include "config/settings.h"
+#include "config/usage.h"
 #include "tui/keys.h"
 
 #include <time.h>
@@ -94,13 +95,6 @@ static char *fmt_age(int64_t secs) {
 static char *age_of(int64_t last_ms) {
     int64_t s = (now_ms() - last_ms + 500) / 1000;
     return fmt_age(MAX(1, s));
-}
-
-static char *fmt_cost(double c) {
-    if (!(c > 0)) c = 0;
-    if (c < 0.01) return xasprintf("$%.4f", c);
-    if (c < 1) return xasprintf("$%.3f", c);
-    return xasprintf("$%.2f", c);
 }
 
 static char *clock_hms(int64_t ms) {
@@ -224,7 +218,7 @@ static char *metric_duration(const metrics_t *m) {
 }
 
 static char *metrics_text(const metrics_t *m) {
-    char *c = fmt_cost(m->cost), *d = metric_duration(m), *rq = fmt_number(m->requests), *tl = fmt_number(m->tools),
+    char *c = usage_fmt_cost(m->cost), *d = metric_duration(m), *rq = fmt_number(m->requests), *tl = fmt_number(m->tools),
          *tk = fmt_number(m->tokens);
     const char *dot = sym("sep.dot");
     char *r = xasprintf("%s%s%s%s%s req%s%s tools%s%s tok", c, dot, d ? d : "time —", dot, rq, dot, tl, dot, tk);
@@ -234,7 +228,7 @@ static char *metrics_text(const metrics_t *m) {
 
 /* formatMetricColumns: fixed cells 8L 13R 8R 9R 8R 8R, one space apart */
 static char *metric_columns(const metrics_t *m, const char *age) {
-    char *c = fmt_cost(m->cost), *d = metric_duration(m), *rq = fmt_number(m->requests), *tl = fmt_number(m->tools),
+    char *c = usage_fmt_cost(m->cost), *d = metric_duration(m), *rq = fmt_number(m->requests), *tl = fmt_number(m->tools),
          *tk = fmt_number(m->tokens);
     char *cells[6];
     cells[0] = xstrdup(c);
@@ -1606,7 +1600,7 @@ static void summary_lines(hub_t *h, int width, strvec_t *out) {
     }
     tot.active = true;
     char *dur = metric_duration(&tot);
-    char *c = fmt_cost(tot.cost), *rq = fmt_number(tot.requests), *tl = fmt_number(tot.tools), *tk = fmt_number(tot.tokens);
+    char *c = usage_fmt_cost(tot.cost), *rq = fmt_number(tot.requests), *tl = fmt_number(tot.tools), *tk = fmt_number(tot.tokens);
     sb_t u = SB_INIT;
     put(&u, S(TUI_TC_STATUS_LINE_COST, c));
     char *parts[6];
@@ -2598,7 +2592,7 @@ char *ui_hub_format(const char *what, int64_t v) {
     if (str_eq(what, "duration")) return fmt_duration(v);
     if (str_eq(what, "number")) return fmt_number(v);
     if (str_eq(what, "age")) return fmt_age(v);
-    if (str_eq(what, "cost")) return fmt_cost((double)v / 1e6);
+    if (str_eq(what, "cost")) return usage_fmt_cost((double)v / 1e6);
     return NULL;
 }
 

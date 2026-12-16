@@ -60,10 +60,32 @@ extern json_t *yaml_parse_file_json(const char *path, char **err) __attribute__(
 extern char *yaml_dump(const json_t *j) __attribute__((weak));
 extern char *yaml_reconcile(const char *source, const json_t *target) __attribute__((weak));
 
+/* a legacy display.<leaf> boolean (nested wins over quoted-dotted), removed from both spots: 1 / 0, -1 when unset */
+static int legacy_display_flag(json_t *raw, json_t *display, const char *leaf) {
+    char *dotted_key = xasprintf("display.%s", leaf);
+    const json_t *nested = display ? json_get(display, leaf) : NULL, *dotted = json_get(raw, dotted_key);
+    int v = json_is_bool(nested) ? nested->u.b : json_is_bool(dotted) ? dotted->u.b : -1;
+    if (display) json_del(display, leaf);
+    json_del(raw, dotted_key);
+    free(dotted_key);
+    return v;
+}
+
+static json_t *display_obj(json_t *raw, json_t **display) {
+    if (!*display) {
+        *display = json_obj();
+        json_set(raw, "display", *display);
+    }
+    return *display;
+}
+
 /* #migrateRawSettings: images.autoResize became the opt-out images.noAutoResize; an old value is dropped, not carried
  * over (full-size images are an explicit opt-in under the new key).
  * display.hideToolActivity (boolean) -> display.toolActivity (detailed | concise | hidden): true hid
  * tool calls, false drew full cards. Nested values win over quoted-dotted ones; an explicit new mode wins over both.
+ * display.showTokenUsage / display.showTurnTime (booleans) -> display.usage.items: the turn footer always showed, so
+ * its items stay; showTokenUsage added the request row's metrics and showTurnTime its Δ. An explicit `false` writes
+ * the turn defaults so it still overrides a lower layer's `true`; an explicit item list wins over both.
  * encourageEdits was retired: the system prompt always forbids python edits. */
 static void migrate_raw(json_t *raw) {
     json_del(raw, "encourageEdits");
@@ -72,19 +94,25 @@ static void migrate_raw(json_t *raw) {
     json_del(raw, "images.autoResize");
     json_t *display = json_get(raw, "display");
     if (!json_is_obj(display)) display = NULL;
-    const json_t *nested = display ? json_get(display, "hideToolActivity") : NULL;
-    const json_t *dotted = json_get(raw, "display.hideToolActivity");
-    int legacy = json_is_bool(nested) ? json_get_bool(display, "hideToolActivity", false)
-                 : json_is_bool(dotted) ? json_get_bool(raw, "display.hideToolActivity", false)
-                                        : -1;
-    if (display) json_del(display, "hideToolActivity");
-    json_del(raw, "display.hideToolActivity");
-    if (legacy < 0 || (display && json_get(display, "toolActivity")) || json_get(raw, "display.toolActivity")) return;
-    if (!display) {
-        display = json_obj();
-        json_set(raw, "display", display);
+    int hide = legacy_display_flag(raw, display, "hideToolActivity");
+    if (hide >= 0 && !(display && json_get(display, "toolActivity")) && !json_get(raw, "display.toolActivity"))
+        json_set_str(display_obj(raw, &display), "toolActivity", hide ? "hidden" : "detailed");
+    int tokens = legacy_display_flag(raw, display, "showTokenUsage"), turn_time = legacy_display_flag(raw, display, "showTurnTime");
+    json_t *usage = display ? json_get(display, "usage") : NULL;
+    if (!json_is_obj(usage)) usage = NULL;
+    if (tokens < 0 || (usage && json_get(usage, "items")) || json_get(raw, "display.usage.items")) return;
+    json_t *items = json_arr();
+    static const char *const TURN[] = {"turn.time", "turn.tokens", "turn.cost"};
+    static const char *const REQUEST[] = {"request.stamp", "request.input", "request.output",
+                                          "request.cache", "request.ttft",  "request.rate"};
+    for (size_t i = 0; i < ARRAY_LEN(TURN); i++) json_push(items, json_str(TURN[i]));
+    for (size_t i = 0; tokens && i < ARRAY_LEN(REQUEST); i++) json_push(items, json_str(REQUEST[i]));
+    if (tokens && turn_time > 0) json_push(items, json_str("request.delta"));
+    if (!usage) {
+        usage = json_obj();
+        json_set(display_obj(raw, &display), "usage", usage);
     }
-    json_set_str(display, "toolActivity", legacy ? "hidden" : "detailed");
+    json_set(usage, "items", items);
 }
 
 static json_t *load_file(const char *path) {

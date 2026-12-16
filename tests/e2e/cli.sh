@@ -100,8 +100,16 @@ check "models find"       '`omc models find` requires a search substring'  "$B" 
 check "config get"        "true"                 "$B" config get compaction.enabled
 check "config bad bool"   "Error: Invalid boolean value: nope. Use true/false, yes/no, on/off, or 1/0"  "$B" config set compaction.enabled nope
 check "config unknown"    "Unknown setting: nosuch.key"  "$B" config get nosuch.key
-check "config set json"   '{"key":"display.showTokenUsage","value":true}'  "$B" config set display.showTokenUsage true --json
-check "config reset"      "Reset display.showTokenUsage to false"  "$B" config reset display.showTokenUsage
+check "config set json"   '{"key":"display.cacheMissMarker","value":true}'  "$B" config set display.cacheMissMarker true --json
+check "config reset"      "Reset display.cacheMissMarker to false"  "$B" config reset display.cacheMissMarker
+# display.showTokenUsage / showTurnTime migrate to display.usage.items (settings.ts #migrateRawSettings)
+mkdir -p "$T/agent-usage" "$T/agent-usage-off" "$T/agent-usage-items"
+printf 'display:\n  showTokenUsage: true\n  showTurnTime: true\n' > "$T/agent-usage/config.yml"
+printf '"display.showTokenUsage": false\ndisplay:\n  showTurnTime: true\n' > "$T/agent-usage-off/config.yml"
+printf '"display.showTokenUsage": true\ndisplay:\n  usage:\n    items: [request.rate]\n' > "$T/agent-usage-items/config.yml"
+check "usage migrate on"  '["turn.time","turn.tokens","turn.cost","request.stamp","request.input","request.output","request.cache","request.ttft","request.rate","request.delta"]'  env OMC_CODING_AGENT_DIR="$T/agent-usage" "$B" config get display.usage.items
+check "usage migrate off" '["turn.time","turn.tokens","turn.cost"]'  env OMC_CODING_AGENT_DIR="$T/agent-usage-off" "$B" config get display.usage.items
+check "usage migrate keeps items" '["request.rate"]'  env OMC_CODING_AGENT_DIR="$T/agent-usage-items" "$B" config get display.usage.items
 check "config scope"      "Settings in the global layer:"  "$B" config list --scope global
 check "agents unpack"     '"total": 5'           "$B" agents unpack --dir "$T/ag" --json
 check "agents yaml"       'description: "Plain-text verdict summary, 1-3 sentences"'  cat "$T/ag/reviewer.md"

@@ -940,6 +940,13 @@ static char *trim1(double v) {
     return s;
 }
 
+char *usage_fmt_cost(double c) {
+    if (!(c > 0) || !isfinite(c)) c = 0;
+    if (c < 0.01) return xasprintf("$%.4f", c);
+    if (c < 1) return xasprintf("$%.3f", c);
+    return xasprintf("$%.2f", c);
+}
+
 char *usage_fmt_number(double n, int max_frac) {
     if (n < 1000) {
         if (max_frac < 0 || n == floor(n)) return fixed_trim(n, n == floor(n) ? 0 : 15);
