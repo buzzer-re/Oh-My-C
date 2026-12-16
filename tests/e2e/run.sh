@@ -1066,6 +1066,10 @@ check "async start plain" "[backgrounded as echo-one, deadline 1s total;" bash -
 check "async multi-line"  "async ok" bash -c "'$B' --model mock/mock-1 --wait-async -p 'call:bash:{\"command\":\"echo a\\necho b\",\"timeout\":1}' >/dev/null; grep -qF 'Background job echo-a (echo a\\\\necho b) has completed' '$T/req.jsonl' && echo async ok"
 long_cmd=": $(printf 'x%.0s' $(seq 500))"
 check "async long cmd"    "async ok" bash -c "'$B' --model mock/mock-1 --wait-async -p 'call:bash:{\"command\":\"$long_cmd\",\"timeout\":1}' >/dev/null; python3 -I -c 'import sys;d=open(sys.argv[1],encoding=\"utf-8\").read();x=\"x\"*198;sys.exit(0 if \": \"+x+\"\\\\u2026\"+\"x\"*200+\") has completed\" in d or \": \"+x+\"…\"+\"x\"*200+\") has completed\" in d else 1)' '$T/req.jsonl' && echo async ok"
+# a shell job an explicit `&` leaves running with a finite timeout holds a print run under --wait-async, so its
+# completion reaches the model; without it the job is observe-only (omp 03a15bf967, 1867f70e9f)
+check "shell job wait-async" "held ok"  bash -c ": > '$T/req.jsonl'; '$B' --model mock/mock-1 --no-session --wait-async -p 'call:bash:{\"command\":\"(sleep 1; echo shdone) &\",\"timeout\":5}' </dev/null >/dev/null 2>&1; grep -q 'has completed' '$T/req.jsonl' && echo held ok"
+check "shell job observe-only" "observe ok"  bash -c ": > '$T/req.jsonl'; '$B' --model mock/mock-1 --no-session -p 'call:bash:{\"command\":\"(sleep 1; echo shdone) &\",\"timeout\":5}' </dev/null >/dev/null 2>&1; grep -q 'has completed' '$T/req.jsonl' || echo observe ok"
 check "wait nothing"   "Nothing to wait for"  "$B" --model mock/mock-1 -p 'call:wait:{}'
 check "edit none" "edit none ok"  python3 -I "$ROOT/tests/e2e/edit_none.py" "$B" "$T/req.jsonl" "$T/agent/models.yml" "$T/en"
 check "shell scope" "shell scope ok"  python3 -I "$ROOT/tests/e2e/shell_scope.py" "$B" "$T/req.jsonl" "$T/agent/models.yml" "$T/ss"

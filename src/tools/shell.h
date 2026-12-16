@@ -43,6 +43,10 @@ bool tools_interactive_lifecycle(void);
  * default; off in print mode without print wake, where its result would never arrive) */
 void tools_set_timed_promotion(bool on);
 bool tools_timed_promotion(void);
+/* waitShellJobs: an external print host that asked to wait (`-p --wait-async`): a shell job a command leaves running
+ * with a finite deadline (or strict scope) holds its run, as in an interactive session (omp 03a15bf967, 1867f70e9f) */
+void tools_set_wait_shell_jobs(bool on);
+bool tools_wait_shell_jobs(void);
 /* exit status of `pid`, an ended background child of the live session shell whose bash process is `shell_pid` (bash's
  * `wait <pid>`): 0-255; -1 while another command holds that shell (ask again later); -2 when it does not know the pid
  * (not its child, or reaped by a command's own `wait`); -3 when that shell is gone (closed with its session) */

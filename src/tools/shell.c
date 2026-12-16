@@ -138,6 +138,9 @@ void tools_set_interactive_lifecycle(bool interactive) { g_interactive_lifecycle
 bool tools_interactive_lifecycle(void) { return g_interactive_lifecycle; }
 void tools_set_timed_promotion(bool on) { g_no_timed_promotion = !on; }
 bool tools_timed_promotion(void) { return !g_no_timed_promotion; }
+static bool g_wait_shell_jobs;
+void tools_set_wait_shell_jobs(bool on) { g_wait_shell_jobs = on; }
+bool tools_wait_shell_jobs(void) { return g_wait_shell_jobs; }
 
 static void stop(shell_t *s) {
     if (!s->started) return;
