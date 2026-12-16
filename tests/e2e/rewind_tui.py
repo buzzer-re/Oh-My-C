@@ -141,18 +141,39 @@ try:
     pump(0.5)
     picked = len(out)
     os.write(fd, b"\r")
-    if not wait_out("REPLY", 15, picked):  # the turn stopped and the picked prompt is back in the draft
+    if not wait_out("say:FIRST-REPLY", 15, picked):  # the rewind repaints the transcript up to the picked reply
         fail("busy rewind", out[mark:][-600:])
     if len(sessions()) != 1:
         fail("busy rewind in place", list(sessions()))
+
+    def late_turn():
+        cur = sessions()[src]
+        late = next((e for e in cur if prompts([e]) == ["slow:4:LATE-REPLY"]), None)
+        ans = next((e for e in cur if late and e.get("parentId") == late["id"]), None)
+        return late, ans
+
+    end = time.time() + 10
+    while time.time() < end and not late_turn()[1]:
+        pump(0.2)
+    late, late_ans = late_turn()
+    # the running turn was stopped before it answered: its reply is an aborted, empty one
+    if not late_ans or late_ans["message"].get("stopReason") != "aborted" or "LATE-REPLY" in json.dumps(
+            late_ans["message"].get("content")):
+        fail("busy rewind stopped the turn", late_ans)
+    if "slow:4:LATE-REPLY" in ANSI.sub(b"", bytes(out[picked:])).decode("utf-8", "replace"):
+        fail("busy rewind dropped the stopped turn", out[picked:][-600:])
     # a failed todo call warns under the card (event-controller "Todo update failed")
     pump(1.0)
-    os.write(fd, b"\x03")  # the rewind left the picked prompt in the draft: clear it
+    os.write(fd, b"\x03")  # clear the editor
     pump(0.5)
     mark = len(out)
     send('call:todo:{"ops":[{"list":[]}]}')
     if not wait_out("Warning: Todo update failed: ", 15, mark):
         fail("todo warning", out[mark:][-600:])
+    # the next prompt continues from the picked reply, not from the stopped turn
+    todo = next((e for e in sessions()[src] if prompts([e]) == ['call:todo:{"ops":[{"list":[]}]}']), None)
+    if not todo or todo["parentId"] != late["parentId"]:
+        fail("busy rewind moved the leaf", (todo, late["parentId"]))
     # Esc on a turn the model has not answered yet withdraws it: the prompt comes back to the editor (omp e8186378a5)
     pump(1.0)
     send("slow:6:NEVER-ANSWERED")
