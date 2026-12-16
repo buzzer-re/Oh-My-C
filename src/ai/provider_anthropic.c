@@ -3334,6 +3334,7 @@ static json_t *anthropic_stream_once(const ai_model_t *m, const ai_context_t *ct
         hk.sse = &s;
         int rc = ai_sse_post_ex(url, &h, body, &lo, anthropic_sse_event, &s, &status, &err, &ex);
         hk.sse = NULL;
+        json_t *refusal_dump = o->dump_refusals ? ai_request_dump_payload(m, url, &h, body) : NULL;
         free(url);
         free(body);
         http_headers_free(&h);
@@ -3379,9 +3380,25 @@ static json_t *anthropic_stream_once(const ai_model_t *m, const ai_context_t *ct
         if (retry) {
             free(err);
             anthropic_sse_free(&s);
+            json_free(refusal_dump);
             continue;
         }
         result = anthropic_sse_finish(&s, rc, err);
+        if (refusal_dump && str_eq(json_get_str(json_get_obj(result, "stopDetails"), "type"), "refusal")) {
+            /* appendRawHttpRequestDumpForRefusal: a refusal ends a successful stream, so the 400 dump never sees it */
+            const char *em = json_get_str(result, "errorMessage");
+            char *msg = xstrdup(em ? em : "An unknown error occurred");
+            json_t *er = json_obj();
+            json_set_str(er, "message", msg);
+            json_set(refusal_dump, "errorResponse", er);
+            json_t *reply = json_obj();
+            if (json_get(result, "requestId")) json_set(reply, "requestId", json_clone(json_get(result, "requestId")));
+            if (json_get(result, "stopDetails")) json_set(reply, "stopDetails", json_clone(json_get(result, "stopDetails")));
+            json_set(reply, "content", json_clone(json_get(result, "content")));
+            json_set(refusal_dump, "reply", reply);
+            json_set(result, "errorMessage", json_str_own(ai_write_request_dump(msg, refusal_dump)));
+        }
+        json_free(refusal_dump);
         if (hk.keepalive && json_get_str(result, "requestId"))
             anthropic_keepalive_settle(lo.session_id, json_get_str(result, "requestId"));
         /* a refused request reports how much of other models' reasoning it replayed as text (turn recovery strips it) */

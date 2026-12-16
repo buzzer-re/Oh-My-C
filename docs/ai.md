@@ -347,7 +347,7 @@ Points worth knowing per provider:
   `metadata.user_id` keys are `device_id`, `account_uuid`, `session_id`. Thread fingerprints skip the billing block.
   The usage probe sends only the OAuth beta. A paused reply keeps its partial output: `pause_turn` ends the turn,
   `max_tokens` and `server_timeout` return it truncated, and no continuation request goes out (omp 19.7 removed reply
-  resumption). `providers.anthropic.cacheKeepalive` (on by default since omp 19.7) keeps a session's
+  resumption). `providers.anthropic.dumpRefusals` (off by default) saves each refused request, with the reply streamed before the refusal (request id, stop details, content), to `<root>/logs/http-400-requests/` like a rejected 400 (credential headers redacted, kept 7 days and 64 MB) and names the file on a `raw-http-request=` line of the error. `providers.anthropic.cacheKeepalive` (on by default since omp 19.7) keeps a session's
   1-hour cache warm (`anthropic_keepalive.c`: `POST /v1/messages/cache_touch` every 30 s while the session made a
   request within the hour); `thinkingProgressUpdates` sends `thinking.display: "updates"` on models that write them.
 - **Server-side compaction** (driven by `coding/compaction.c`): `ai_openai_remote_compact()` posts the

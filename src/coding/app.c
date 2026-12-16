@@ -667,6 +667,7 @@ static void fill_request_opts(app_t *a, ai_stream_opts_t *o) {
     o->hide_thinking_summary = settings_bool("omitThinking", false);
     o->thinking_progress_updates = settings_bool("thinkingProgressUpdates", false);
     o->anthropic_cache_keepalive = settings_bool("providers.anthropic.cacheKeepalive", true);
+    o->dump_refusals = settings_bool("providers.anthropic.dumpRefusals", false);
     o->loop_guard_enabled = settings_bool("model.loopGuard.enabled", true) ? 1 : -1;
     o->loop_guard_check_text = settings_bool("model.loopGuard.checkAssistantContent", true) ? 1 : -1;
     o->loop_guard_tool_call_reminder = settings_bool("model.loopGuard.toolCallReminder", true) ? 1 : -1;

@@ -217,7 +217,6 @@ images.evictionStep	inert	stream d: image eviction step
 display.usage.enabled	inert	stream e: usage row under turns and requests (replaces display.showTurnTime/showTokenUsage)
 display.usage.items	inert	stream e: usage row items
 context.applyToolChangesImmediately	inert	stream d: tool roster changes applied mid-turn
-providers.anthropic.dumpRefusals	inert	stream a: Anthropic refusal dumps
 providers.geminiStreamToolArguments	inert	stream a: Gemini streamed tool-call arguments
 providers.webSearchProviderChoice	inert	stream b: web_search per-request provider override (opt-in)
 display.showTokenUsage	omc-only	removed in omp 19.7 (display.usage.items); stream e removes the reader

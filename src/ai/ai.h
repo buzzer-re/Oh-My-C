@@ -293,6 +293,9 @@ typedef struct {
     bool hide_thinking_summary;
     bool thinking_progress_updates; /* thinkingProgressUpdates: Claude's progress notes instead of thinking summaries */
     bool anthropic_cache_keepalive; /* providers.anthropic.cacheKeepalive: keep a subscription's 1-hour cache warm */
+    /* dumpRefusals (providers.anthropic.dumpRefusals): a refused Anthropic request is saved with the reply streamed
+     * before the refusal to the http-400-requests dumps, and its error names the file */
+    bool dump_refusals;
     /* prompt-cache pre-warm (Anthropic Messages only): the request is built as usual, then sent non-streaming with
      * max_tokens 0; the result has empty content, stopReason "length" and the request's usage. Budget thinking, a
      * forced tool_choice and structured output end in an error without sending. Callers gate it on the catalog's
@@ -607,6 +610,10 @@ void ai_apply_headers(http_headers_t *h, const ai_model_t *m, const ai_stream_op
  * their own wire blocks, so the key never reaches a provider or the session) */
 #define AI_DEMOTED_THINKING_KEY "__demotedThinking"
 json_t *ai_transform_messages(const json_t *messages, const ai_model_t *target);
+/* the rejected-request dumps: the sanitized request (owned), and the writer that saves a payload and names its file
+ * (or the write failure) on a line after msg (takes msg; returns the text to use) */
+json_t *ai_request_dump_payload(const ai_model_t *m, const char *url, const http_headers_t *headers, const char *body);
+char *ai_write_request_dump(char *msg, const json_t *payload);
 /* wrapToolResultAsJson: tool result text as `{"output":…}` / `{"error":…}` (compat wrapToolResultJson). Owned. */
 char *ai_wrap_tool_result_json(const char *text, bool is_error);
 /* OpenAI Responses remote compaction (agent compaction/openai.ts requestOpenAiRemoteCompaction): POST

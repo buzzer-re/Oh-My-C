@@ -1421,14 +1421,13 @@ static void prune_request_dumps(const char *dir, const char *keep) {
     free(v.v);
 }
 
-/* appendRawHttpRequestDumpFor400: a 400 or 413 keeps its request under <root>/logs/http-400-requests, credentials
- * redacted, and the error names the file. Takes msg, returns the text to use. */
-static char *with_request_dump(char *msg, int status, const char *url, const http_headers_t *headers, const char *body) {
-    if ((status != 400 && status != 413) || !msg || !g_req_model) return msg;
+/* sanitizeDump: the request a dump keeps (provider, api, model, method, url without its query, headers with
+ * credential-like names redacted, body); owned */
+json_t *ai_request_dump_payload(const ai_model_t *m, const char *url, const http_headers_t *headers, const char *body) {
     json_t *o = json_obj();
-    json_set_str(o, "provider", g_req_model->provider);
-    json_set_str(o, "api", g_req_model->api);
-    json_set_str(o, "model", g_req_model->id);
+    json_set_str(o, "provider", m->provider);
+    json_set_str(o, "api", m->api);
+    json_set_str(o, "model", m->id);
     json_set_str(o, "method", "POST");
     const char *q = strchr(url, '?');
     if (q) json_set(o, "url", json_str_own(xasprintf("%.*s[redacted-query]", (int)(q - url), url)));
@@ -1444,12 +1443,13 @@ static char *with_request_dump(char *msg, int status, const char *url, const htt
     json_t *b = body ? json_parse_str(body) : NULL;
     if (b) json_set(o, "body", b);
     else if (body) json_set_str(o, "body", body);
-    json_t *er = json_obj();
-    json_set_int(er, "status", status);
-    json_set_str(er, "message", msg);
-    json_set(o, "errorResponse", er);
-    char *text = json_dump(o, 2);
-    json_free(o);
+    return o;
+}
+
+/* writeRequestDump: `payload` under <root>/logs/http-400-requests (kept 7 days, 64 MB), then the file (or the write
+ * failure) on a line after msg. Takes msg, returns the text to use. */
+char *ai_write_request_dump(char *msg, const json_t *payload) {
+    char *text = json_dump(payload, 2);
     uint64_t h = 1469598103934665603ULL; /* FNV-1a: only names the file */
     for (const char *p = text; *p; p++) h = (h ^ (unsigned char)*p) * 1099511628211ULL;
     char id[16];
@@ -1477,6 +1477,20 @@ static char *with_request_dump(char *msg, int status, const char *url, const htt
     free(root);
     free(text);
     free(msg);
+    return r;
+}
+
+/* appendRawHttpRequestDumpFor400: a 400 or 413 keeps its request, credentials redacted, and the error names the file.
+ * Takes msg, returns the text to use. */
+static char *with_request_dump(char *msg, int status, const char *url, const http_headers_t *headers, const char *body) {
+    if ((status != 400 && status != 413) || !msg || !g_req_model) return msg;
+    json_t *o = ai_request_dump_payload(g_req_model, url, headers, body);
+    json_t *er = json_obj();
+    json_set_int(er, "status", status);
+    json_set_str(er, "message", msg);
+    json_set(o, "errorResponse", er);
+    char *r = ai_write_request_dump(msg, o);
+    json_free(o);
     return r;
 }
 

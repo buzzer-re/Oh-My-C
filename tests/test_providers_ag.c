@@ -7,6 +7,7 @@
 #include "ai/ai.h"
 #include "ai/provider_anthropic.h"
 #include "ai/provider_google.h"
+#include "core/fs.h"
 
 #include <arpa/inet.h>
 #include <math.h>
@@ -1455,6 +1456,63 @@ static void test_anthropic_paused_kept(void) {
     free(rw);
 }
 
+/* omp c64876cb25: with dumpRefusals a refused request is saved with the reply streamed before the refusal, and the
+ * error names the file; without it nothing is written */
+static void test_anthropic_refusal_dump(void) {
+    static const char HEAD[] = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nrequest-id: req_refused";
+    static const char REFUSAL[] =
+        MSG_START "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n"
+        "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Sure\"}}\n\n"
+        "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n"
+        "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"refusal\",\"stop_details\":"
+        "{\"type\":\"refusal\",\"category\":\"cyber\"}},\"usage\":{\"output_tokens\":3}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n";
+    for (int dump = 0; dump < 2; dump++) {
+        int lfd = socket(AF_INET, SOCK_STREAM, 0);
+        struct sockaddr_in sa = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+        socklen_t sl = sizeof sa;
+        CHECK(bind(lfd, (struct sockaddr *)&sa, sizeof sa) == 0 && listen(lfd, 4) == 0);
+        getsockname(lfd, (struct sockaddr *)&sa, &sl);
+        canned_t resp[] = {{HEAD, REFUSAL}};
+        canned_srv_t c = {.lfd = lfd, .resp = resp, .n = 1};
+        pthread_t th;
+        pthread_create(&th, NULL, canned_server, &c);
+        char *spec = xasprintf("{\"id\":\"claude-sonnet-4-5\",\"api\":\"anthropic-messages\",\"provider\":\"anthropic\","
+                               "\"baseUrl\":\"http://127.0.0.1:%d\",\"reasoning\":false,\"input\":[\"text\"],\"maxTokens\":64000}",
+                               ntohs(sa.sin_port));
+        json_t *raw = J(spec);
+        ai_model_t m = mk_model(raw);
+        json_t *msgs = J("[{\"role\":\"user\",\"content\":\"hi\",\"timestamp\":1}]");
+        ai_context_t ctx = {.messages = msgs};
+        ai_stream_opts_t o;
+        ai_stream_opts_init(&o);
+        o.api_key = "sk-ant-api-test";
+        o.dump_refusals = dump == 1;
+        json_t *r = provider_anthropic_stream(&m, &ctx, &o, NULL, NULL);
+        shutdown(lfd, SHUT_RDWR);
+        close(lfd);
+        pthread_join(th, NULL);
+        const char *em = json_get_str(r, "errorMessage");
+        const char *line = em ? strstr(em, "\nraw-http-request=") : NULL;
+        CHECK(dump ? line != NULL : line == NULL);
+        if (dump && line) {
+            size_t len;
+            char *text = fs_read(line + strlen("\nraw-http-request="), &len);
+            json_t *d = text ? json_parse_str(text) : NULL;
+            CHECK_STR(P(d, "reply.requestId"), "req_refused");
+            CHECK_STR(P(d, "reply.stopDetails.category"), "cyber");
+            CHECK_STR(P(d, "reply.content.0.text"), "Sure");
+            CHECK_STR(P(d, "headers.Authorization"), "[redacted]");
+            CHECK(json_get_obj(d, "errorResponse") && !json_get(json_get_obj(d, "errorResponse"), "status"));
+            json_free(d);
+            free(text);
+        }
+        json_free(r);
+        json_free(msgs);
+        json_free(raw);
+        free(spec);
+    }
+}
+
 /* omp 832ef9d8e5/f9d2917f32: the streamed response's `request-id` stays on the turn, a refusal included (between timestamp
  * and responseId, where omp's message holds it); a turn whose request got no successful response has none, also when
  * an earlier, retried attempt had one */
@@ -1625,6 +1683,7 @@ int main(void) {
     test_anthropic_request_id();
     test_claude_drops_demoted();
     test_anthropic_paused_kept();
+    test_anthropic_refusal_dump();
     test_anthropic_compaction_gate();
     test_anthropic_request_apikey();
     test_anthropic_request_adaptive();
