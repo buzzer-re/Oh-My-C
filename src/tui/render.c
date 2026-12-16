@@ -172,6 +172,7 @@ struct tui {
         bool on, entered, scrollbar, exit_transcript;
         int top;           /* window's first transcript row while anchored; -1 follows the tail */
         int rows, total;   /* the last frame's window rows and transcript rows */
+        int offset, dock_first; /* the last frame's first window row and first dock row shown under the window */
         strvec_t screen;   /* the composed screen last written */
         strvec_t frame;    /* the last logical frame (transcript + dock), for the exit transcript */
         VEC(int) prompts;  /* this frame's user-prompt block starts (tui_mark_prompt) */
@@ -1326,6 +1327,8 @@ static void fs_paint(tui_t *t, strvec_t *lines, int width, int height) {
         for (int i = dock + skip; i < nn; i++) strvec_push(&screen, lines->v[i]);
     t->fs.rows = room;
     t->fs.total = total;
+    t->fs.offset = offset;
+    t->fs.dock_first = search ? -1 : dock + skip;
     t->fs.shown.n = 0;
     for (size_t i = 0; i < t->fs.prompts.n; i++) vec_push(&t->fs.shown, t->fs.prompts.v[i]);
     if (t->overlays.n) composite_overlays(t, &screen, width, height);
@@ -1927,6 +1930,11 @@ static void run_timers(tui_t *t, int64_t now) {
 
 int tui_frame_row_at(tui_t *t, int screen_row) {
     if (screen_row < 1 || screen_row > t->term->rows) return -1;
+    if (fs_live(t)) { /* the window over the transcript, then the dock pinned under it */
+        int r = screen_row - 1, row = r < t->fs.rows ? t->fs.offset + r : t->fs.dock_first < 0 ? -1 : t->fs.dock_first + r - t->fs.rows;
+        if (r < t->fs.rows && row >= t->fs.total) return -1;
+        return row >= 0 && row < (int)t->fs.frame.n ? row : -1;
+    }
     int row = t->viewport_top + screen_row - 1;
     return row >= 0 && row < (int)t->prev.n ? row : -1;
 }

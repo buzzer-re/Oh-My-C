@@ -4589,6 +4589,17 @@ void ui_apply_screen_mode(ui_t *u) {
     tui_set_fullscreen_pointer(u->tui, settings_bool("tui.copyOnSelect", true), wheel_lines, copy_selection_cb, u);
 }
 
+/* a wheel notch over the ask card scrolls a question taller than it; past its edge, or off the card, the pointer goes on
+ * to the fullscreen transcript (omp e66fa405da, e889b1ec05) */
+static bool ask_wheel(ui_t *u, const tui_key_t *k) {
+    tui_component_t *ask = ui_ask_slot_ask();
+    if (k->kind != TUI_KEY_MOUSE || !ask || !k->text || tui_fullscreen_search_open(u->tui)) return false;
+    int b, x, y;
+    char fin = 0;
+    if (sscanf(k->text, "\x1b[<%d;%d;%d%c", &b, &x, &y, &fin) != 4 || fin != 'M' || !(b & 64) || (b & 2)) return false;
+    return ui_form_wheel(ask, tui_frame_row_at(u->tui, y), (b & 1) ? 1 : -1);
+}
+
 static bool key_hook(tui_t *t, const tui_key_t *k, void *ud) {
     ui_t *u = ud;
     if (tui_key_matches(k, "ctrl+shift+d") && !ui_pause_active()) { /* the TUI's global onDebug key (Shift+Ctrl+D) */
@@ -4620,6 +4631,7 @@ static bool key_hook(tui_t *t, const tui_key_t *k, void *ud) {
         }
     }
     if (tui_overlay_visible(t) || ui_selector_open(u)) return false;
+    if (ask_wheel(u, k)) return true;
     if (fullscreen_key(u, k)) return true;
     if (k->kind == TUI_KEY_MOUSE) return inline_mouse(u, k);
     if (ui_btw_key(u, k)) return true; /* the /btw panel owns Esc while shown; c/f/b act on its answer */

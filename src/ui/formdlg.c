@@ -119,6 +119,7 @@ typedef struct fd {
         bool valid;
         int focus, offset, rows, head, end;
     } view; /* the last body render: the focus it showed, its offset, height, and the open question's rows [head, end) */
+    int frame_row, frame_rows; /* where the last render landed in the frame: the card's rows for wheel hit-testing */
     char *height_key;
     int height_rows;
     hf_field_t *open;        /* dropdown showing its options */
@@ -1108,9 +1109,10 @@ static bool fd_key(tui_component_t *c, const tui_key_t *k) {
     }
     bool confirm = is_confirm(k), up = tui_kb(k, "tui.select.up"), down = tui_kb(k, "tui.select.down");
     if (v->peek && !up) {
-        /* focus sits below the rows shown: the keys that would act on it bring it back instead of acting unseen */
+        /* scrolled off the highlight (↑ or the wheel): ↓ scrolls back to it before moving it; any other key acts on it
+         * and the body follows it again (omp HtmlFormModel.key) */
         v->peek = false;
-        if (down || tui_key_matches(k, "space") || confirm) {
+        if (down) {
             request(v);
             return true;
         }
@@ -2444,6 +2446,8 @@ static void render_hidden(fd_t *v, int width, strvec_t *out) {
 
 static void fd_render(tui_component_t *c, int width, strvec_t *out) {
     fd_t *v = (fd_t *)c;
+    v->frame_row = (int)out->n;
+    v->frame_rows = 0;
     if (v->hidden) {
         render_hidden(v, width, out);
         return;
@@ -2475,6 +2479,7 @@ static void fd_render(tui_component_t *c, int width, strvec_t *out) {
         free(one), free(t), free(w), free(tr);
     }
     strvec_push_own(out, ui_box_bottom(width));
+    v->frame_rows = (int)out->n - v->frame_row;
     free(skip);
     free(title);
     strvec_free(&body);
@@ -2538,6 +2543,22 @@ static void fd_destroy(tui_component_t *c) {
 static const tui_component_vt FD_VT = {"form-dialog", fd_render, fd_key, fd_invalidate, fd_destroy};
 
 bool ui_form_is_dialog(const tui_component_t *c) { return c && c->vt == &FD_VT; }
+
+/* the wheel's step over the card (omp WHEEL_ROWS) */
+#define WHEEL_ROWS 3
+
+bool ui_form_wheel(tui_component_t *c, int frame_row, int delta) {
+    fd_t *v = (fd_t *)c;
+    if (!ui_form_is_dialog(c) || !v->frame_rows || frame_row < v->frame_row || frame_row >= v->frame_row + v->frame_rows)
+        return false;
+    if (!v->view.valid || v->open || v->note_ed) return false;
+    /* from the scroll, which the last render left at its offset and notches since then moved on */
+    int offset = v->scroll, top = v->view.head, bottom = MAX(top, v->view.end - v->view.rows);
+    if (delta < 0 ? offset <= top : offset >= bottom) return false;
+    v->scroll = delta < 0 ? MAX(top, offset - WHEEL_ROWS) : MIN(bottom, offset + WHEEL_ROWS);
+    v->peek = true; /* the highlight stays where it is */
+    return true;
+}
 
 tui_component_t *ui_form_dialog_new(const char *html, const ui_form_opts_t *o) {
     fd_t *v = xcalloc(1, sizeof *v);
@@ -2780,6 +2801,8 @@ static char *skip_notice(void *ud) {
     }
     return xstrdup(ASK_SKIP_NOTICE);
 }
+
+tui_component_t *ui_ask_slot_ask(void) { return g_slot.ask; }
 
 static void ask_mount(ui_t *u, tui_component_t *ask) {
     g_slot.ask = ask;

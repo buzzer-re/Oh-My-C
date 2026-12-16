@@ -17,6 +17,8 @@ Scenarios, each a fresh `omc --model mock/mock-1 --no-session call:ask:{html}`:
   status   the status line's spinner is a question mark while the ask waits
   behind   the ask arrives while /settings is open: the page keeps the keys, Esc closes it and the form gets them back
            (omp 61384081d3, #21522)
+  wheel    tui.mouse: wheel notches over a question taller than the card scroll it to its last option without moving the
+           highlight, so Enter still answers the first (omp e66fa405da, e889b1ec05)
 Prints "ask form tui ok" or the first failing step."""
 import json, os, pty, re, select, sys, time
 NOPRED = os.path.join(os.path.dirname(os.path.abspath(__file__)), "no-predictions.yml")  # composer.predictions off
@@ -89,14 +91,17 @@ def run(name, html, keys, expect_tool=None, expect_screen=None, agent=None, befo
         time.sleep(0.5)
         if before and not pump(lambda s: before in s, 10):
             fail("before " + before)
+        sent = 0  # the output's length when the last keys went out
         for k in keys:
             if isinstance(k, float):  # a pause
                 pump(lambda s: False, k)
                 continue
-            if isinstance(k, tuple):  # (wait-for-text,)
-                if not pump(lambda s, t=k[0]: t in s, 10):
+            if isinstance(k, tuple):  # (wait-for-text,) or (text, "new"): only in output after the last keys
+                if not pump(lambda s, t=k[0], new=len(k) > 1: t in (
+                        ANSI.sub("", raw[sent:].decode("utf-8", "replace")) if new else s), 10):
                     fail("waiting for " + k[0])
                 continue
+            sent = len(raw)
             os.write(fd, k.encode())
             time.sleep(0.25)
         if expect_tool is not None:
@@ -154,4 +159,15 @@ BEHIND = "seq:" + json.dumps([["bash", {"command": "sleep 2"}], ["ask", {"html":
 run("behind", FORM, ["/settings", ENTER, ("Settings",), 4.0, ESC, ("Submit",), DOWN, ENTER, END, BS, "5", TAB, ENTER],
     prompt=BEHIND, ready="sleep 2", ignore="exit code",
     expect_tool='User answers:\n{\n  "color": "blue",\n  "n": 5\n}')
+magent = os.path.join(scratch, "agent-wheel")
+os.makedirs(magent, exist_ok=True)
+with open(os.path.join(agent, "models.yml")) as src, open(os.path.join(magent, "models.yml"), "w") as dst:
+    dst.write(src.read())
+with open(os.path.join(magent, "config.yml"), "w") as f:
+    f.write("tui:\n  mouse: true\n")
+TALL = ('<form><fieldset><legend>Pick one</legend>' + "".join(
+    '<label><input type="radio" name="p" value="%d"> Opt%02d</label>' % (i, i) for i in range(30)) + '</fieldset></form>')
+WHEEL = "".join("\x1b[<65;5;%dM" % row for row in range(1, 25))
+run("wheel", TALL, [("\u25cb Opt00",), WHEEL, ("\u25cb Opt29", "new"), ENTER], agent=magent, ready="\u25cb Opt00",
+    expect_tool='User answers:\n{\n  "p": "0"\n}')
 print("ask form tui ok")

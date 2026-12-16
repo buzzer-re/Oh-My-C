@@ -245,8 +245,8 @@ static void on_done(void *ud, json_t *data, json_t *notes, bool timed_out) {
     g_done_timed_out = timed_out;
 }
 
-/* per-option notes (omp 54f3265997, 593be268c3): `n` opens a note under the option, Enter saves it, the row shows
- * `✎ note` (chosen) or `✎ draft`; only notes on chosen options are submitted */
+/* per-option notes (omp 54f3265997, 593be268c3, 3739fd078b): `n` opens a note under the option, Enter saves it, the row
+ * shows `✎ note` (dim on an unchosen option); notes on unchosen options are submitted flagged `unchosen` */
 static void test_dialog_notes(void) {
     const char *html = "<form><fieldset><legend>Pick a color</legend>"
                        "<label><input type=radio name=color value=red checked> Red</label>"
@@ -260,7 +260,7 @@ static void test_dialog_notes(void) {
     free(s);
     keys(c, "nwarm  tone");
     s = screen(c, 80);
-    CHECK(strstr(s, "Note for Red \xc2\xb7 enter save \xc2\xb7 blank removes \xc2\xb7 esc keep") && strstr(s, "warm  tone"),
+    CHECK(strstr(s, "Note for Red \xc2\xb7 enter save \xc2\xb7 \xe2\x87\xa7\xe2\x8f\x8e new line \xc2\xb7 blank removes \xc2\xb7 esc keep") && strstr(s, "warm  tone"),
           "note editor:\n%s", s);
     free(s);
     keys(c, "\r");
@@ -269,7 +269,7 @@ static void test_dialog_notes(void) {
     free(s);
     keys(c, "\x1b[Bnx\r");
     s = screen(c, 80);
-    CHECK(strstr(s, "Blue  \xe2\x9c\x8e draft"), "draft note:\n%s", s);
+    CHECK(strstr(s, "Blue  \xe2\x9c\x8e note"), "unchosen note:\n%s", s);
     free(s);
     /* on a dropdown the note key is Alt+N: `n` stays type-ahead */
     keys(c, "\t");
@@ -282,13 +282,17 @@ static void test_dialog_notes(void) {
     CHECK(strstr(s, "2/2  \xe2\x9c\x8e note"), "dropdown note:\n%s", s);
     free(s);
     keys(c, "\t\r");
-    CHECK(g_done && g_done_notes && json_len(g_done_notes) == 2, "submitted notes");
+    CHECK(g_done && g_done_notes && json_len(g_done_notes) == 3, "submitted notes");
     const json_t *n0 = json_at(g_done_notes, 0);
     CHECK(str_eq(json_get_str(n0, "name"), "color") && str_eq(json_get_str(n0, "question"), "Pick a color") &&
               str_eq(json_get_str(n0, "option"), "Red") && str_eq(json_get_str(n0, "value"), "red") &&
               str_eq(json_get_str(n0, "text"), "warm  tone"),
           "note fields");
-    CHECK(str_eq(json_get_str(json_at(g_done_notes, 1), "value"), "eu"), "dropdown note value");
+    const json_t *n1 = json_at(g_done_notes, 1);
+    CHECK(str_eq(json_get_str(n1, "option"), "Blue") && json_get_bool(n1, "unchosen", false) &&
+              str_eq(json_get_str(n1, "text"), "x") && !json_get_bool(n0, "unchosen", false),
+          "unchosen note fields");
+    CHECK(str_eq(json_get_str(json_at(g_done_notes, 2), "value"), "eu"), "dropdown note value");
     c->vt->destroy(c);
     json_free(g_done_notes);
     g_done_notes = NULL;
@@ -658,6 +662,63 @@ static void test_table_row_options(void) {
     hf_form_free(g);
 }
 
+/* the first OptNN row a render of `c` below `above` frame rows shows (-1: none); `hl` gets whether Opt00 is highlighted */
+static int first_opt(tui_component_t *c, int above, bool *hl) {
+    strvec_t out = {0};
+    for (int i = 0; i < above; i++) strvec_push(&out, "");
+    c->vt->render(c, 60, &out);
+    int first = -1;
+    *hl = false;
+    for (size_t i = (size_t)above; i < out.n; i++) {
+        char *s = tui_strip_ansi(out.v[i]), *o = strstr(s, "Opt");
+        if (o && first < 0) first = atoi(o + 3);
+        if (strstr(s, "\xe2\x9d\xaf \xe2\x97\x8b Opt00")) *hl = true;
+        free(s);
+    }
+    strvec_free(&out);
+    return first;
+}
+
+/* the wheel over the card scrolls a question taller than it three rows at a time without moving the highlight, and
+ * declines off the card or at the question's edge so the transcript can take it (omp e66fa405da, e889b1ec05) */
+static void test_dialog_wheel(void) {
+    sb_t html = SB_INIT;
+    sb_append(&html, "<form><fieldset><legend>Pick</legend>");
+    for (int i = 0; i < 20; i++) sb_appendf(&html, "<label><input type=radio name=p value=%d> Opt%02d</label>", i, i);
+    sb_append(&html, "</fieldset><fieldset><legend>Later</legend><label><input type=radio name=l value=x> X</label>"
+                     "</fieldset></form>");
+    ui_form_opts_t o = {.term_rows = 20};
+    tui_component_t *c = ui_form_dialog_new(sb_cstr(&html), &o);
+    c->focused = true;
+    bool hl;
+    int top = first_opt(c, 4, &hl);
+    CHECK(top >= 0 && hl, "start at %d (highlight %d)", top, hl);
+    CHECK(!ui_form_wheel(c, 2, 1) && !ui_form_wheel(c, -1, 1), "off the card");
+    CHECK(!ui_form_wheel(c, 6, -1), "nothing hidden above");
+    CHECK(ui_form_wheel(c, 6, 1), "wheel down");
+    int next = first_opt(c, 4, &hl);
+    /* three rows: the legend, Opt00 and Opt01 */
+    CHECK(next == top + 2 && !hl, "three rows down: %d -> %d (highlight shown %d)", top, next, hl);
+    int ticks = 1;
+    while (ticks < 20 && ui_form_wheel(c, 6, 1)) {
+        first_opt(c, 4, &hl);
+        ticks++;
+    }
+    CHECK(ticks < 20, "the wheel stops at the question's end");
+    json_t *d = ui_form_dialog_data(c);
+    char *ds = json_dump(d, 0);
+    CHECK(!strstr(ds, "\"p\":\"") || strstr(ds, "\"p\":\"\""), "nothing picked: %s", ds);
+    free(ds);
+    json_free(d);
+    while (ui_form_wheel(c, 6, -1)) first_opt(c, 4, &hl);
+    CHECK(first_opt(c, 4, &hl) == top && hl, "back at the top with Opt00 highlighted");
+    /* notches arriving before a repaint add up */
+    CHECK(ui_form_wheel(c, 6, 1) && ui_form_wheel(c, 6, 1), "two notches");
+    CHECK(first_opt(c, 4, &hl) == top + 5, "six rows down at once");
+    c->vt->destroy(c);
+    sb_free(&html);
+}
+
 int main(void) {
     const char *td = getenv("TMPDIR");
     char *tmpl = xasprintf("%s/omc-htmlform-XXXXXX", td && *td ? td : "/tmp");
@@ -675,6 +736,7 @@ int main(void) {
     test_dialog_sole();
     test_dialog_table_wrap();
     test_dialog_stacked();
+    test_dialog_wheel();
     test_table_row_options();
     printf("%d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
