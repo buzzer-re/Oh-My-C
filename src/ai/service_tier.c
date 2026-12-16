@@ -190,7 +190,7 @@ char *ai_model_speed_error(const ai_model_t *m, ai_model_speed_t s) {
 
 /* parseThinkingSuffix(value, MAX_THINKING_SUFFIX_OPTIONS): a thinking level selector or `auto` */
 static bool thinking_suffix(const char *v, size_t n) {
-    static const char *const L[] = {"inherit", "off", "minimal", "low", "medium", "high", "xhigh", "max", "auto"};
+    static const char *const L[] = {"inherit", "off", "minimal", "low", "medium", "high", "xhigh", "max", "persistent", "auto"};
     for (size_t i = 0; i < ARRAY_LEN(L); i++)
         if (strlen(L[i]) == n && !strncmp(L[i], v, n)) return true;
     return false;

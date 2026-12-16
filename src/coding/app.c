@@ -2,6 +2,7 @@
 #include "coding/costgate.h"
 #include "coding/turn_recovery.h"
 #include "coding/dcr.h"
+#include "coding/persistent.h"
 #include "coding/autothink.h"
 #include "coding/modelctl.h"
 #include "coding/cachewarm.h"
@@ -392,7 +393,11 @@ static void log_turn_error(const json_t *msg) {
 
 static void on_agent_event(void *ud, const agent_event_t *ev) {
     app_t *a = ud;
-    if (ev->type == AGENT_EV_AGENT_START) strvec_free(&a->retry_notes);
+    if (ev->type == AGENT_EV_AGENT_START) {
+        strvec_free(&a->retry_notes);
+        if (!a->run_started_ms) a->run_started_ms = now_ms();
+    }
+    if (ev->type == AGENT_EV_AGENT_END) a->run_started_ms = 0;
     /* #recordToolExecutionStart: the start marker precedes the tool's result on the branch */
     if (ev->type == AGENT_EV_TOOL_START) app_record_tool_start(a, ev->tool_call_id, ev->tool_name, ev->args, ev->intent);
     /* settleAutoThinkingLevel: a run no classification resolved (IRC wakes, resumed, agent-originated and synthetic
@@ -1015,6 +1020,14 @@ static void hook_prepare(void *ud, agent_t *ag, ai_stream_opts_t *o) {
     app_note_provider_state(a);
     /* the session traces each main-loop request (RequestMonitor.begin) for the connection line and /debug request */
     if (ag == a->agent && a->requests) o->observer = reqtrace_observer(reqmon_begin(a->requests, ag->model));
+}
+
+/* prepareConversationRequest: the main loop's turns carry the Persistent controls; another agent on this transform (the
+ * auto-learn capture) replays them as a side request of the main conversation */
+static json_t *hook_prepare_context(void *ud, agent_t *ag, const ai_stream_opts_t *o, const json_t *messages) {
+    app_t *a = ud;
+    if (ag == a->agent) return persist_transform(a->persist, messages, ag->model, o, a->run_started_ms, app_deadline(a), now_ms());
+    return persist_replay_side(a->persist, messages, ag->model, a->agent->session_id);
 }
 
 /* omp messages.ts wrapSteeringForModel: every steered user message reaches the model inside the
@@ -2255,6 +2268,22 @@ static json_t *scoped_mcp_instructions(app_t *a) {
     return out;
 }
 
+/* automaticThinkingLevel: a persistent selector (default, --thinking, a restored entry) on a model that does not offer
+ * it runs at the model's declared default level, else at none */
+/* #syncAgentSessionId: the conversation continues under a new provider session id (takes id); Persistent controls a
+ * rewritten history no longer anchors drop on the next request */
+static void app_set_agent_session_id(app_t *a, char *id) {
+    persist_rekey(a->persist, a->agent->session_id, id);
+    free(a->agent->session_id);
+    a->agent->session_id = id;
+}
+
+static void settle_persistent(app_t *a) {
+    if (a->auto_thinking || a->thinking != EFFORT_PERSISTENT || !a->model) return;
+    a->thinking = model_clamp_effort(a->model, EFFORT_PERSISTENT);
+    if (a->agent) a->agent->thinking = a->thinking;
+}
+
 static void install_agent(app_t *a) {
     agent_t *ag = agent_new();
     a->agent = ag;
@@ -2262,6 +2291,7 @@ static void install_agent(app_t *a) {
     app_sync_queue_modes(a);
     ag->max_turns = a->opts.max_turns;
     ag->hooks.prepare_request = hook_prepare;
+    ag->hooks.prepare_context = hook_prepare_context;
     if (!a->requests) a->requests = reqmon_new();
     ag->hooks.on_request = hook_on_request;
     ag->hooks.should_retry = hook_should_retry;
@@ -2281,6 +2311,7 @@ static void install_agent(app_t *a) {
     ag->session_id = a->session ? xstrdup(session_id(a->session)) : uuid_v7();
     agent_subscribe(ag, on_agent_event, a);
     agent_set_model(ag, a->model);
+    settle_persistent(a);
     ag->thinking = a->thinking;
     a->env->can_prompt_user = a->opts.has_ui;
     a->env->ask_ui = a->opts.rpc_ui || a->opts.interactive_prompts;
@@ -2612,6 +2643,7 @@ static void load_session_into_agent(app_t *a) {
             a->agent->thinking = e;
         }
     }
+    settle_persistent(a);
     session_context_free(&sc);
 }
 
@@ -2882,6 +2914,7 @@ app_t *app_create(const app_opts_t *o, char **err) {
     app_bind_local(a);
     a->memory = memory_rt_new();
     if (!o->subagent) a->autolearn = autolearn_new(a);
+    a->persist = persist_new(!o->subagent);
     if (a->auto_thinking) { /* keep auto pending until the first turn while exposing a valid wire effort */
         ai_effort_t pe;
         a->thinking = autothink_provisional(a->model, &pe) ? pe : EFFORT_OFF;
@@ -3037,6 +3070,7 @@ void app_free(app_t *a) {
     title_free(a);
     json_free(a->forced_choice);
     dcr_free(a->dcr);
+    persist_free(a->persist);
     dcr_free(a->dcr_side);
     json_free(a->job_batch);
     json_free(a->fast_disabled);
@@ -3091,6 +3125,7 @@ static void apply_model_role(app_t *a, const ai_model_t *m, bool has_e, ai_effor
 }
 
 void app_set_thinking(app_t *a, ai_effort_t e) {
+    if (e == EFFORT_PERSISTENT && a->model) e = model_clamp_effort(a->model, e); /* never invent the opt-in mode */
     const char *prev_wire = app_wire_thinking(a);
     bool was_auto = a->auto_thinking;
     a->auto_thinking = false;
@@ -3608,6 +3643,7 @@ json_t *app_ephemeral_turn(app_t *a, const app_ephemeral_t *e, char **reply, cha
     char *reminder = prompt_load("coding-agent/prompts/system/side-channel-no-tools.md");
     json_t *dev = msg_developer_text(reminder ? reminder : "");
     json_set_str(dev, "attribution", "agent");
+    json_set_bool(dev, PERSIST_SIDE_START_KEY, true);
     json_push(msgs, dev);
     free(reminder);
     json_t *h;
@@ -3621,6 +3657,11 @@ json_t *app_ephemeral_turn(app_t *a, const app_ephemeral_t *e, char **reply, cha
     dcr_set_side_thread(true); /* runs next to the turn that writes the session */
     json_t *tx = a->agent->hooks.transform_context ? a->agent->hooks.transform_context(a, a->agent, msgs) : NULL;
     dcr_set_side_thread(false);
+    json_t *px = persist_replay_side(a->persist, tx ? tx : msgs, model, main_sid);
+    if (px) {
+        json_free(tx);
+        tx = px;
+    }
     json_t *wire = ai_transform_messages(tx ? tx : msgs, model);
     json_free(tx);
     json_free(msgs);
@@ -4973,8 +5014,7 @@ int app_new_session_in(app_t *a, const char *session_dir, const char *new_id) {
     agent_replace_messages(a->agent, json_arr());
     ttsr_reset_session(a->ttsr); /* the new transcript has no TTSR repeat history (omp ec0f18532e) */
     xdnotice_reset_announced(a);
-    free(a->agent->session_id);
-    a->agent->session_id = xstrdup(session_id(ns));
+    app_set_agent_session_id(a, xstrdup(session_id(ns)));
     char *label = app_model_label(a);
     session_append_model_change(ns, label, NULL);
     session_append_thinking_change(ns, effort_name(a->thinking));
@@ -5003,8 +5043,7 @@ int app_switch_session(app_t *a, const char *path, char **err) {
     a->session = s;
     app_bind_artifacts(a, NULL);
     app_bind_local(a);
-    free(a->agent->session_id);
-    a->agent->session_id = xstrdup(session_id(s));
+    app_set_agent_session_id(a, xstrdup(session_id(s)));
     load_session_into_agent(a);
     app_note_folder(a);
     a->title_done = s->title != NULL;
@@ -5359,8 +5398,7 @@ int app_fresh_session(app_t *a) {
     memset(&a->provider_states, 0, sizeof a->provider_states);
     pthread_mutex_unlock(&a->mu);
     /* a fresh provider session id: prompt-cache keys and server-side conversations start over */
-    free(a->agent->session_id);
-    a->agent->session_id = uuid_v7();
+    app_set_agent_session_id(a, uuid_v7());
     return n;
 }
 

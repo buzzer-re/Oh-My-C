@@ -899,6 +899,11 @@ bool model_supports_effort(const ai_model_t *m, ai_effort_t e) {
 ai_effort_t model_clamp_effort(const ai_model_t *m, ai_effort_t e) {
     if (e == EFFORT_OFF || !m || !m->reasoning) return m && m->reasoning ? e : EFFORT_OFF;
     if (model_supports_effort(m, e)) return e;
+    if (e == EFFORT_PERSISTENT) { /* not a depth: only a declared model default stands in for it */
+        ai_effort_t d;
+        const char *dl = json_get_str(m->thinking, "defaultLevel");
+        return dl && effort_parse(dl, &d) == 0 && model_supports_effort(m, d) ? d : EFFORT_OFF;
+    }
     /* a thinking.effortMap entry that sends an unserved effort to a served tier reaching the wire unchanged (a gateway
      * answering `medium` as `high`) is followed instead of stepping down */
     const json_t *map = json_get_obj(m->thinking, "effortMap");

@@ -11,7 +11,7 @@
  * mr_role_chain() is resolveRoleChain (primary + retry.fallbackChains / role defaults).
  *
  * Thinking levels are the omp selector strings ("inherit", "off", "minimal", "low", "medium",
- * "high", "xhigh", "max", "auto"); all returned level pointers are static strings. */
+ * "high", "xhigh", "max", "persistent", "auto"); all returned level pointers are static strings. */
 #ifndef OMC_MODEL_RESOLVER_H
 #define OMC_MODEL_RESOLVER_H
 

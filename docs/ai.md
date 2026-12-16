@@ -106,9 +106,14 @@ Roles read by omc: `default` (session model), `smol`, `tiny`, `commit`, `judge`,
 `app_default_model()` picks the first credentialed provider in a fixed order (anthropic, openai,
 openai-codex, google, openrouter, ...) and uses its default model.
 
-Thinking levels are `off, minimal, low, medium, high, xhigh, max` (`ai_effort_t`).
-`model_clamp_effort()` maps a request onto what the model supports, and `ai_thinking_budget()` gives
-token budgets for budget-style APIs (overridable with the `thinkingBudgets` setting).
+Thinking levels are `off, minimal, low, medium, high, xhigh, max` (`ai_effort_t`), plus the opt-in `persistent`
+mode (`EFFORT_PERSISTENT`, never a depth: clamping, auto-thinking and budgets stop at `max`; a model without it
+falls back to its declared `defaultLevel`, else none). `ai_stream` refuses `persistent` unless the model lists it, is
+on `openai-codex-responses` and maps it to `disabled` (omp's `Thinking effort persistent is not supported by …`,
+`Persistent reasoning requires a supported Codex model`, `Missing persistent reasoning mapping for …`); the catalog
+compat resolution keeps it only on that wire. `model_clamp_effort()` maps a request onto what the model supports,
+and `ai_thinking_budget()` gives token budgets for budget-style APIs (overridable with the `thinkingBudgets`
+setting).
 
 ## API registry and dispatch
 

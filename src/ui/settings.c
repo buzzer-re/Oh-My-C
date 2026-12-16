@@ -1149,7 +1149,7 @@ static bool is_theme_setting(const sdef_t *d) { return !strcmp(d->path, "theme.d
 static void sub_opts_for(settings_view_t *v, const sdef_t *d) {
     VEC(sopt_t) o = {0};
     if (!strcmp(d->path, "defaultThinkingLevel")) {
-        const char *levels[] = {"auto", "off", "minimal", "low", "medium", "high", "xhigh", "max"};
+        const char *levels[] = {"auto", "off", "minimal", "low", "medium", "high", "xhigh", "max", "persistent"};
         app_t *a = v->u->app;
         for (size_t i = 0; i < ARRAY_LEN(levels); i++) {
             ai_effort_t e;

@@ -1469,6 +1469,31 @@ static json_t *merge_effort_map(const char *api, const char *provider, const cha
     return out;
 }
 
+/* resolvePersistentThinking: the opt-in persistent mode survives only on the Codex wire with the rule's mapping;
+ * elsewhere it leaves the ladder (and NULL when nothing else is left). Takes cfg. */
+static json_t *persistent_thinking(const char *api, const json_t *rule_map, json_t *cfg) {
+    json_t *efforts = json_get_arr(cfg, "efforts");
+    if (!arr_has(efforts, "persistent")) return cfg;
+    const char *wire = str_eq(api, "openai-codex-responses") ? json_get_str(rule_map, "persistent") : NULL;
+    json_t *map = json_get_obj(cfg, "effortMap");
+    if (wire) {
+        if (!map) {
+            map = json_obj();
+            json_set(cfg, "effortMap", map);
+        }
+        json_set_str(map, "persistent", wire);
+        return cfg;
+    }
+    for (size_t i = json_len(efforts); i-- > 0;)
+        if (str_eq(json_sv(json_at(efforts, i)), "persistent")) json_free(json_arr_remove(efforts, i));
+    if (!json_len(efforts)) {
+        json_free(cfg);
+        return NULL;
+    }
+    if (map) json_del(map, "persistent");
+    return cfg;
+}
+
 /* Owned thinking config, or NULL for none. spec_reasoning is the authored capability: 1 true, 0 false, -1 no evidence. */
 static json_t *resolve_thinking(const char *api, const char *provider, const char *url, const char *id, const char *kind,
                                 const model_identity_t *idn, const axes_t *ax, const json_t *compat, const json_t *spec_thinking,
@@ -1515,7 +1540,7 @@ static json_t *resolve_thinking(const char *api, const char *provider, const cha
         if (!json_get(t, "requiresEffort") && requires) json_set_bool(t, "requiresEffort", true);
         if (!json_get(t, "prefixBinding") && json_get_bool(rule, "prefixBinding", false)) json_set_bool(t, "prefixBinding", true);
         if (!json_get(t, "effortBudgets") && json_get_obj(rule, "effortBudgets")) json_set(t, "effortBudgets", json_clone(json_get(rule, "effortBudgets")));
-        return t;
+        return persistent_thinking(api, rule_map, t);
     }
     if (json_get_bool(compat, "trustExplicitThinkingOnly", false)) return NULL;
     const json_t *rule_efforts = json_get_arr(rule, "efforts");
@@ -1533,7 +1558,7 @@ static json_t *resolve_thinking(const char *api, const char *provider, const cha
     if (json_get_bool(rule, "prefixBinding", false)) json_set_bool(cfg, "prefixBinding", true);
     if (requires) json_set_bool(cfg, "requiresEffort", true);
     if (json_get_bool(rule, "suppressWhenOff", false)) json_set_bool(cfg, "suppressWhenOff", true);
-    return cfg;
+    return persistent_thinking(api, rule_map, cfg);
 }
 
 /* ---------- catalog axes (build.ts) ---------- */

@@ -7,6 +7,7 @@
 #include "coding/advisor.h"
 #include "coding/branchsum.h"
 #include "coding/dcr.h"
+#include "coding/persistent.h"
 #include "coding/turn_recovery.h"
 #include "config/compaction_point.h"
 #include "ai/ai_images.h"
@@ -961,6 +962,11 @@ static bool anthropic_compact(app_t *a, const ai_model_t *m, const prep_t *p, co
         if (!dcr_is_control(lm)) counted++;
         json_push(sent, json_clone(lm));
     }
+    json_t *replayed = persist_replay_prefix(a->persist, live, json_len(sent), m);
+    if (replayed) {
+        json_free(sent);
+        sent = replayed;
+    }
     json_t *wire = ai_transform_messages(sent, m);
     json_free(sent);
     json_free(tx);
@@ -1061,6 +1067,11 @@ static bool openai_compact(app_t *a, const ai_model_t *m, const prep_t *p, resul
     if (tx) {
         json_free(msgs);
         msgs = tx;
+    }
+    json_t *replayed = persist_replay_prefix(a->persist, msgs, json_len(msgs), m);
+    if (replayed) {
+        json_free(msgs);
+        msgs = replayed;
     }
     char *instr = live_system_prompt(a);
     if (!*instr) {
@@ -1970,9 +1981,16 @@ static bool handoff_build(app_t *a, const char *focus, handoff_req_t *h, char **
     for (size_t i = 0; i < a->agent->tools.n; i++) json_push(h->tools, agent_tool_wire(a->agent->tools.v[i]));
     h->main_sid = a->agent->session_id ? xstrdup(a->agent->session_id) : NULL;
     pthread_mutex_unlock(&a->agent->mu);
-    json_push(msgs, user_text(prompt ? prompt : "", "agent"));
+    json_t *um = user_text(prompt ? prompt : "", "agent");
+    json_set_bool(um, PERSIST_SIDE_START_KEY, true);
+    json_push(msgs, um);
     free(prompt);
     json_t *tx = a->agent->hooks.transform_context ? a->agent->hooks.transform_context(a->agent->hooks.ud, a->agent, msgs) : NULL;
+    json_t *px = persist_replay_side(a->persist, tx ? tx : msgs, model, h->main_sid);
+    if (px) {
+        json_free(tx);
+        tx = px;
+    }
     json_t *snap = tx ? tx : msgs;
     ai_prepare_context_images(snap, model, h->sys, h->tools);
     h->wire = ai_transform_messages(snap, model);

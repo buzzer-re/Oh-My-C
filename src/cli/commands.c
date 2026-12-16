@@ -8,7 +8,7 @@
 /* ---------- launch (commands/launch-help.ts) ---------- */
 
 static const char *const MODE_OPTS[] = {"text", "json", "rpc", "acp", "rpc-ui", NULL};
-static const char *const THINKING_OPTS[] = {"off", "minimal", "low", "medium", "high", "xhigh", "max", "auto", NULL};
+static const char *const THINKING_OPTS[] = {"off", "minimal", "low", "medium", "high", "xhigh", "max", "persistent", "auto", NULL};
 static const char *const APPROVAL_OPTS[] = {"always-ask", "always-ask-cached", "write", "yolo", NULL};
 static const char *const SERVICE_TIER_OPTS[] = {"none", "auto", "default", "flex", "scale", "priority", "ultrafast", NULL};
 
@@ -55,7 +55,7 @@ const cflag_t LAUNCH_FLAGS[] = {
     {.name = "offline", .kind = CF_BOOL, .ch = 0, .desc = "Restrict auxiliary services to the active model's provider (not a network firewall)"},
     {.name = "no-lsp", .kind = CF_BOOL, .ch = 0, .desc = "Disable LSP tools, formatting, and diagnostics"},
     {.name = "tools", .kind = CF_STR, .ch = 0, .desc = "Comma-separated built-in tool names to enable (default: tools enabled in settings; see Built-in Tools)"},
-    {.name = "thinking", .kind = CF_STR, .ch = 0, .desc = "Set thinking level: off, minimal, low, medium, high, xhigh, max, auto", .options = THINKING_OPTS},
+    {.name = "thinking", .kind = CF_STR, .ch = 0, .desc = "Set thinking level: off, minimal, low, medium, high, xhigh, max, persistent, auto", .options = THINKING_OPTS},
     {.name = "service-tier", .kind = CF_STR, .ch = 0, .desc = "OpenAI service tier for this session (none omits service_tier)",
      .options = SERVICE_TIER_OPTS},
     {.name = "hide-thinking", .kind = CF_BOOL, .ch = 0, .desc = "Hide thinking blocks in TUI output (display only, does not disable model thinking)"},

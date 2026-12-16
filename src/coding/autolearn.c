@@ -6,6 +6,7 @@
 #include "coding/goal.h"
 #include "coding/guards.h"
 #include "coding/memory.h"
+#include "coding/persistent.h"
 #include "config/settings.h"
 #include "core/embed.h"
 #include "core/fs.h"
@@ -862,6 +863,7 @@ static void *capture_thread(void *p) {
         pthread_mutex_unlock(&a->agent->mu);
         ag->hooks.prepare_request = a->agent->hooks.prepare_request;
         ag->hooks.transform_context = a->agent->hooks.transform_context;
+        ag->hooks.prepare_context = a->agent->hooks.prepare_context;
         ag->hooks.ud = a;
         free(ag->session_id);
         ag->session_id = uuid_v7();
@@ -878,6 +880,7 @@ static void *capture_thread(void *p) {
             json_set_str(m, "customType", "autolearn-nudge");
             json_set_bool(m, "display", false);
             json_set_str(m, "attribution", "agent");
+            json_set_bool(m, PERSIST_SIDE_START_KEY, true); /* the capture replays the primary's Persistent controls */
             json_push(msgs, m);
             free(nt);
             pthread_mutex_lock(&al->mu);

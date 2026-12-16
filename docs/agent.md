@@ -168,6 +168,7 @@ in `app.c`:
 |---|---|
 | `transform_context` | date/cwd `<system-reminder>` injection (below) |
 | `prepare_request` | resolve the API key per request (OAuth refresh), cache retention (`providers.cacheRetention` / `PI_CACHE_RETENTION`), thinking budgets, temperature, text verbosity, OpenAI service tier |
+| `prepare_context` | Persistent-mode controls over the prepared request (below) |
 | `on_stream_delta` | TTSR matching: sees deltas and block starts/ends; `AGENT_STREAM_INTERRUPT` aborts the stream and runs `should_retry(-1)` |
 | `before_tool` | plan-mode gating (read-only working tree) |
 | `after_tool` | central output post-processing and artifact spill (`tool_postprocess_result`, [tools.md](tools.md)), TTSR tool reminders |
@@ -570,6 +571,21 @@ session, a tree move, or another writer's placements after a reload. Placements 
 are ignored. The auto-learn capture keeps an unjournaled injector. Side requests running next to the turn (`/btw`,
 speculative compaction) never touch the session: their placements wait for the next request on the writer's thread.
 The setting is `dateCwdReminder`.
+
+### Persistent mode
+
+This ports `session/persistent-thinking.ts` (`coding/persistent.c`). The `persistent` effort (`/effort persistent`,
+`--thinking persistent`, `defaultThinkingLevel: persistent`, the pickers and Shift+Tab cycle on a model that offers it)
+is an opt-in long-running mode, not a reasoning depth: only Codex models whose catalog thinking lists it run it
+(`reasoning.effort: "disabled"`, with summaries), and elsewhere it falls back to the model's declared default level,
+else none. While it is on, the `prepare_context` hook adds synthetic developer controls (`persistent-thinking.md`) to
+each main-loop request: the instructions when it turns on, `Current time:` once a later turn follows the last control
+by a second, and a task deadline (the model's `persistentTurnBudget`, else 24 hours renewed every 12, never past
+`--max-time`; subagents get none). Turning it off sends one "disabled" control. Controls are not saved in the
+session; each stays after the message it followed (role and timestamp, a trailing date/cwd control excluded), so
+later requests resend the same bytes, and a rewritten history drops the ones it no longer anchors. Ephemeral side
+turns (`/btw`), the handoff request and the auto-learn capture replay the controls up to their first own message and
+add "disabled"; native compaction requests replay the ones inside their cut. A new provider session id rekeys them.
 
 ### Continue shortcut and rejected prompts
 

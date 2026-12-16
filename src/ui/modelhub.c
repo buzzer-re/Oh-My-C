@@ -1178,7 +1178,7 @@ static void thinking_options(const ai_model_t *m, strvec_t *out, bool with_auto)
     strvec_push(out, "inherit");
     strvec_push(out, "off");
     if (with_auto && !json_get_bool(m->thinking, "unverified", false)) strvec_push(out, "auto");
-    for (int i = EFFORT_MINIMAL; i <= EFFORT_MAX; i++)
+    for (int i = EFFORT_MINIMAL; i <= EFFORT_PERSISTENT; i++)
         if (model_supports_effort(m, (ai_effort_t)i)) strvec_push(out, effort_name((ai_effort_t)i));
 }
 
@@ -2015,7 +2015,7 @@ static void open_fallback_thinking_strip(hub_t *h, const char *key, int idx, con
     strvec_push(&opts, "inherit");
     strvec_push(&opts, "off");
     if (m->reasoning)
-        for (int i = EFFORT_MINIMAL; i <= EFFORT_MAX; i++)
+        for (int i = EFFORT_MINIMAL; i <= EFFORT_PERSISTENT; i++)
             if (model_supports_effort(m, (ai_effort_t)i)) strvec_push(&opts, effort_name((ai_effort_t)i));
     const char *current = !lv || !strcmp(lv, "auto") ? "inherit" : lv;
     char *k = xstrdup(key);

@@ -176,6 +176,8 @@ struct app {
     /* date/cwd reminder injected per request into user turns (never persisted) */
     struct dcr *dcr;      /* the main loop's date/cwd reminder injector, journaled in the session */
     struct dcr *dcr_side; /* the injector of another agent on the main transform (unjournaled) */
+    struct persist *persist; /* Persistent-mode controls the main turns send (persistent.h) */
+    int64_t run_started_ms;  /* when the running agent run began (#runStartedAt), 0 while idle */
     struct advisor *advisor; /* shadow reviewer (advisor.c), NULL when off or no advisor model */
     bool advisor_enabled;    /* the session's advisor setting (active only with a model for the 'advisor' role) */
     struct evalhost *evalhost; /* eval helpers' host state: completion handles, judge batches (evalhost.c) */

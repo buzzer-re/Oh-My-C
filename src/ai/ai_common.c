@@ -23,7 +23,7 @@ static _Thread_local int g_req_status;              /* the status of the attempt
 
 /* ---------- effort ---------- */
 
-static const char *effort_names[] = {"off", "minimal", "low", "medium", "high", "xhigh", "max"};
+static const char *effort_names[] = {"off", "minimal", "low", "medium", "high", "xhigh", "max", "persistent"};
 
 const char *effort_name(ai_effort_t e) {
     if ((int)e < 0 || (size_t)e >= ARRAY_LEN(effort_names)) return "off";
@@ -587,12 +587,48 @@ json_t *ai_stream(const ai_model_t *model, const ai_context_t *ctx, const ai_str
     return r;
 }
 
+/* streamSimpleRequest's persistent check: the mode reaches only a Codex model that offers it, mapped to `disabled`
+ * (requireSupportedEffort, standardEffort, codexWireEffort). Owned error text, NULL when the request may go out. */
+static char *persistent_error(const ai_model_t *m, const ai_stream_opts_t *o) {
+    if (o->reasoning != EFFORT_PERSISTENT) return NULL;
+    if (!m->reasoning) return xasprintf("Model %s/%s does not support thinking", m->provider, m->id);
+    sb_t l = SB_INIT;
+    bool offered = false;
+    json_t *it;
+    json_arr_foreach(json_get_arr(m->thinking, "efforts"), i, it) {
+        if (l.len) sb_append(&l, ", ");
+        sb_append(&l, json_sv(it) ? json_sv(it) : "");
+        offered |= str_eq(json_sv(it), "persistent");
+    }
+    if (!offered) {
+        char *e = xasprintf("Thinking effort persistent is not supported by %s/%s. Supported efforts: %s", m->provider,
+                            m->id, sb_cstr(&l));
+        sb_free(&l);
+        return e;
+    }
+    sb_free(&l);
+    if (!str_eq(m->api, "openai-codex-responses")) return xstrdup("Persistent reasoning requires a supported Codex model");
+    if (!str_eq(json_get_str(json_get_obj(m->thinking, "effortMap"), "persistent"), "disabled"))
+        return xasprintf("Missing persistent reasoning mapping for %s/%s", m->provider, m->id);
+    return NULL;
+}
+
 static json_t *stream_attempt(const ai_model_t *model, const ai_context_t *ctx, const ai_stream_opts_t *opts, ai_event_cb cb,
                               void *ud) {
     ai_stream_opts_t def;
     if (!opts) {
         ai_stream_opts_init(&def);
         opts = &def;
+    }
+    char *perr = persistent_error(model, opts);
+    if (perr) {
+        json_t *m = ai_error_message(model, "error", perr);
+        free(perr);
+        if (cb) {
+            ai_event_t ev = {.type = AI_EV_ERROR, .content_index = -1, .partial = m, .reason = "error"};
+            cb(ud, &ev);
+        }
+        return m;
     }
     /* withSupportedSamplingParams: a model that rejects every sampling override, or a route that allows only some knobs,
      * never receives the others */

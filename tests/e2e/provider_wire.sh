@@ -54,6 +54,18 @@ assert tools["task"].get("strict") is False, tools["task"]
 mcp = next(t for n, t in tools.items() if n.endswith("get_design_context"))
 assert mcp.get("strict") is False and "additionalProperties" not in mcp["parameters"], mcp
 PY
+# persistent thinking (omp b4245732f1): a Codex model that offers it sends reasoning.effort "disabled" with summaries,
+# and the request carries the mode's developer control with the time and the task deadline
+check "codex persistent" "plain provider answer"  env OMC_CODING_AGENT_DIR="$T/rcodex" PI_AI_CODEX_CLIENT_VERSION=0.150.0 \
+    OMC_PROVIDER_URL_REWRITE="https://chatgpt.com=http://127.0.0.1:$SPORT/chatgpt,https://api.openai.com=http://127.0.0.1:$SPORT/openai" \
+    "$B" --model openai-codex/gpt-6.3-astra --thinking persistent --no-session -p "hi"
+python3 -I - "$T/rschema.jsonl" <<'PY' && echo "   ok  codex persistent wire" || { echo "   FAIL codex persistent wire"; fail=1; }
+import json, sys
+body = [r["body"] for r in map(json.loads, open(sys.argv[1])) if r["path"].endswith("/codex/responses")][-1]
+assert body["reasoning"]["effort"] == "disabled" and body["reasoning"].get("summary") == "auto", body["reasoning"]
+text = json.dumps(body["input"])
+assert "Persistent mode is active until disabled." in text and "Task deadline: " in text, text[-800:]
+PY
 kill $SPID 2>/dev/null; wait $SPID 2>/dev/null
 # a Vertex API key with a known project goes through the explicit project/location path (models published only on
 # locations/global); without one, the express URL (omp eb719fabfb). mock_google.py from run.sh is still up.

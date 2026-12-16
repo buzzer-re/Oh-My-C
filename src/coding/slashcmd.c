@@ -406,7 +406,7 @@ void slash_effort_selectors(app_t *a, strvec_t *out) {
     if (!a->model || !a->model->reasoning) return;
     strvec_push(out, "off");
     strvec_push(out, "auto");
-    for (int i = EFFORT_MINIMAL; i <= EFFORT_MAX; i++)
+    for (int i = EFFORT_MINIMAL; i <= EFFORT_PERSISTENT; i++)
         if (model_supports_effort(a->model, (ai_effort_t)i)) strvec_push(out, effort_name((ai_effort_t)i));
 }
 

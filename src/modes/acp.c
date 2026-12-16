@@ -936,7 +936,7 @@ static json_t *config_options(asess_t *s) {
     json_set_str(o, "currentValue", cur && *cur && !str_eq(cur, "inherit") ? cur : "off");
     json_t *tl = json_parse_str("[{\"value\":\"off\",\"name\":\"Off\"},{\"value\":\"auto\",\"name\":\"Auto\",\"description\":"
                                 "\"Auto-detect per prompt\"}]");
-    for (int e = EFFORT_MINIMAL; a->model && a->model->reasoning && e <= EFFORT_MAX; e++) {
+    for (int e = EFFORT_MINIMAL; a->model && a->model->reasoning && e <= EFFORT_PERSISTENT; e++) {
         if (!model_supports_effort(a->model, (ai_effort_t)e)) continue;
         json_t *x = json_obj();
         json_set_str(x, "value", effort_name((ai_effort_t)e));
@@ -3417,7 +3417,7 @@ static void handle(acp_t *a, json_t *msg) {
                 free(sel);
             } else {
                 bool known = str_eq(v, "auto") || str_eq(v, "off");
-                for (int e = EFFORT_MINIMAL; !known && v && e <= EFFORT_MAX; e++) known = str_eq(v, effort_name((ai_effort_t)e));
+                for (int e = EFFORT_MINIMAL; !known && v && e <= EFFORT_PERSISTENT; e++) known = str_eq(v, effort_name((ai_effort_t)e));
                 if (!known || !app_set_thinking_level(s->app, v)) {
                     free(before);
                     return reply_internalf(id, "Unknown ACP thinking level: %s", v ? v : "undefined");

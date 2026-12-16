@@ -4708,7 +4708,7 @@ static bool key_hook(tui_t *t, const tui_key_t *k, void *ud) {
     if (tui_kb(k, "app.thinking.cycle") && !tui_editor_autocomplete_open(u->editor)) {
         /* Shift+Tab, Tab's way back: from the composer to the ask waiting above it */
         if (ui_ask_focus(u)) return true;
-        /* cycleThinkingLevel: off -> auto -> minimal..max -> off */
+        /* cycleThinkingLevel: off -> auto -> the model's explicit selectors -> off */
         ui_hint_record("effort");
         app_t *a = u->app;
         if (!a->model || !a->model->reasoning) {
@@ -4717,14 +4717,14 @@ static bool key_hook(tui_t *t, const tui_key_t *k, void *ud) {
         }
         if (a->auto_thinking) {
             ai_effort_t e = EFFORT_MINIMAL;
-            while (e <= EFFORT_MAX && !model_supports_effort(a->model, e)) e++;
-            app_set_thinking(a, e > EFFORT_MAX ? EFFORT_OFF : e);
+            while (e <= EFFORT_PERSISTENT && !model_supports_effort(a->model, e)) e++;
+            app_set_thinking(a, e > EFFORT_PERSISTENT ? EFFORT_OFF : e);
         } else if (a->thinking == EFFORT_OFF) {
             app_set_thinking_auto(a);
         } else {
             ai_effort_t e = a->thinking;
-            for (int i = 0; i <= EFFORT_MAX; i++) {
-                e = (ai_effort_t)((e + 1) % (EFFORT_MAX + 1));
+            for (int i = 0; i <= EFFORT_PERSISTENT; i++) {
+                e = (ai_effort_t)((e + 1) % (EFFORT_PERSISTENT + 1));
                 if (model_supports_effort(a->model, e)) break;
             }
             app_set_thinking(a, e);

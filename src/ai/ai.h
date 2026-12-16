@@ -33,6 +33,9 @@ typedef enum {
     EFFORT_HIGH,
     EFFORT_XHIGH,
     EFFORT_MAX,
+    /* the opt-in long-running mode (Codex `reasoning.effort: "disabled"`, omp Effort.Persistent): never a depth, so
+     * clamping, auto-thinking, budgets and task ceilings stop at EFFORT_MAX */
+    EFFORT_PERSISTENT,
 } ai_effort_t;
 
 const char *effort_name(ai_effort_t e);      /* "off","minimal",... */

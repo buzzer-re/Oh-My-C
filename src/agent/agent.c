@@ -1363,6 +1363,20 @@ static json_t *stream_assistant(agent_t *a, int *ttsr_abort, json_t **cursor_res
             snapshot = t;
         }
     }
+    ai_stream_opts_t opts = a->base_opts;
+    opts.api_key = a->api_key;
+    opts.session_id = a->session_id;
+    opts.provider_session_state = true;
+    opts.reasoning = model_clamp_effort(a->model, a->thinking);
+    opts.cancel = &a->cancel;
+    if (a->hooks.prepare_request) a->hooks.prepare_request(a->hooks.ud, a, &opts);
+    if (a->hooks.prepare_context) {
+        json_t *t = a->hooks.prepare_context(a->hooks.ud, a, &opts, snapshot);
+        if (t) {
+            json_free(snapshot);
+            snapshot = t;
+        }
+    }
     json_t *tools = json_arr();
     pthread_mutex_lock(&a->mu);
     for (size_t i = 0; i < a->tools.n; i++) json_push(tools, agent_tool_wire(a->tools.v[i]));
@@ -1375,13 +1389,6 @@ static json_t *stream_assistant(agent_t *a, int *ttsr_abort, json_t **cursor_res
     json_free(snapshot);
 
     ai_context_t ctx = {.system_prompt = sys, .messages = ctx_msgs, .tools = json_len(tools) ? tools : NULL};
-    ai_stream_opts_t opts = a->base_opts;
-    opts.api_key = a->api_key;
-    opts.session_id = a->session_id;
-    opts.provider_session_state = true;
-    opts.reasoning = model_clamp_effort(a->model, a->thinking);
-    opts.cancel = &a->cancel;
-    if (a->hooks.prepare_request) a->hooks.prepare_request(a->hooks.ud, a, &opts);
 
     stream_ud_t s = {.a = a, .cursor_results = json_arr()};
     /* Cursor runs its tools through exec frames mid-stream; they execute here as local tools */

@@ -55,7 +55,8 @@ typedef struct {
 
 static const char *step_label(const char *id) {
     static const char *const L[][2] = {{"auto", "Auto"}, {"off", "Off"},   {"minimal", "Min"},  {"low", "Low"},
-                                       {"medium", "Med"}, {"high", "High"}, {"xhigh", "XHigh"}, {"max", "Max"}};
+                                       {"medium", "Med"}, {"high", "High"}, {"xhigh", "XHigh"}, {"max", "Max"},
+                                       {"persistent", "Persistent"}};
     for (size_t i = 0; i < ARRAY_LEN(L); i++)
         if (str_eq(id, L[i][0])) return L[i][1];
     return id;
@@ -68,7 +69,7 @@ static void thinking_steps(const ai_model_t *m, slider_t *s) {
     if (m->reasoning) {
         s->steps[s->n++] = "auto";
         s->steps[s->n++] = "off";
-        for (int e = EFFORT_MINIMAL; e <= EFFORT_MAX; e++)
+        for (int e = EFFORT_MINIMAL; e <= EFFORT_PERSISTENT; e++)
             if (model_supports_effort(m, (ai_effort_t)e)) s->steps[s->n++] = effort_name((ai_effort_t)e);
         if (s->n > 2) return;
         s->n = 0;
@@ -119,6 +120,12 @@ static const char *thinking_level_for(const picker_t *p, const ai_model_t *m) {
 
 static bool session_mode(const picker_t *p) { return !p->task_mode && !p->role_mode; }
 
+/* pendingLevel: a pending opt-in (persistent) only applies on rows that offer it, never as a switch to off */
+static const char *pending_level(const picker_t *p, const ai_model_t *m) {
+    if (str_eq(p->thinking, "persistent") && !model_supports_effort(m, EFFORT_PERSISTENT)) return NULL;
+    return p->thinking;
+}
+
 static bool slider_of(const picker_t *p, slider_t *s) {
     if (!session_mode(p)) return false;
     const ui_model_item_t *it = ui_model_browser_selected(p->b);
@@ -128,13 +135,14 @@ static bool slider_of(const picker_t *p, slider_t *s) {
         s->value = "off";
         return true;
     }
-    s->value = thinking_step(it->model, s, p->thinking ? p->thinking : thinking_level_for(p, it->model));
+    const char *pend = pending_level(p, it->model);
+    s->value = thinking_step(it->model, s, pend ? pend : thinking_level_for(p, it->model));
     return true;
 }
 
 /* #pendingThinking: the slider level picking `m` applies; NULL when untouched or the model has no effort */
 static const char *pending_thinking(const picker_t *p, const ai_model_t *m) {
-    if (!p->thinking || !session_mode(p)) return NULL;
+    if (!pending_level(p, m) || !session_mode(p)) return NULL;
     slider_t s;
     thinking_steps(m, &s);
     return s.disabled ? NULL : thinking_step(m, &s, p->thinking);

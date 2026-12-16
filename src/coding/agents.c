@@ -1931,7 +1931,7 @@ char *agents_model_control(tool_env_t *env, const char *named, const char *field
         /* parseCliThinkingLevel: off, the efforts, auto */
         ai_effort_t e;
         bool ok = str_eq(v, "auto") || (effort_parse(v, &e) == 0);
-        if (!ok) res = xasprintf("Unknown effort \"%s\". Use off, minimal, low, medium, high, xhigh, max, auto.", v);
+        if (!ok) res = xasprintf("Unknown effort \"%s\". Use off, minimal, low, medium, high, xhigh, max, persistent, auto.", v);
         else if (!target->model) res = xstrdup("Agent session has no active model.");
         else app_set_thinking_level(target, v); /* clamps to the model's supported efforts */
     } else {
