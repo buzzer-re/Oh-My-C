@@ -373,7 +373,7 @@ check "replace mode"    "[rp.txt]"  env PI_EDIT_VARIANT=replace "$B" --model moc
 check "replace result"  "beta = 3"  cat rp.txt
 check "replace error"   "Could not find a close enough match in rp.txt"  env PI_EDIT_VARIANT=replace "$B" --model mock/mock-1 -p 'call:edit:{"path":"rp.txt","old_string":"gamma = 9","new_string":"x"}'
 printf 'start();\nconst timeout = 1000;\nfinish();\n' > sl.ts
-check "sloppy mode"     "[sl.ts]"  env PI_EDIT_VARIANT=sloppy "$B" --model mock/mock-1 -p 'call:edit:{"input":"*** Edit File: sl.ts\n*** Find\nconst timeout = 1000;\n*** Replace\nconst timeout = 5000;\n*** Find\nfinish();\n*** Insert Before\nlog();\n"}'
+check "sloppy mode"     "[sl.ts]"  env PI_EDIT_VARIANT=sloppy "$B" --model mock/mock-1 -p 'call:edit:{"input":"@@:open sl.ts\n@@:find\nconst timeout = 1000;\n@@:rep\nconst timeout = 5000;\n@@:find\nfinish();\n@@:before\nlog();\n"}'
 check "sloppy result"   $'start();\nconst timeout = 5000;\nlog();\nfinish();'  cat sl.ts
 check "todo tool"      "Remaining items (2)"  "$B" --model mock/mock-1 -p "todo:first,second"
 # done/drop/rm take several tasks: an array or a flattened list (omp f87959c6a6)

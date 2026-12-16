@@ -141,7 +141,6 @@ ttsr.judge	inert	no judge-backed `question` rules
 ttsr.contextMode	inert	fixed at the default (partial output discarded); `keep` not implemented
 
 # ---------- inert: Files / Shell / Tools ----------
-edit.modelVariants	inert	no per-model edit variants
 edit.streamingAbort	inert	no streaming patch-preview abort
 edit.blackbox.enabled	inert	not implemented
 edit.autoRepair.enabled	inert	not implemented

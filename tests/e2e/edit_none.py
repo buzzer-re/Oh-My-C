@@ -53,10 +53,9 @@ check("no hashline anchors", text.startswith("1:plain") or text.startswith("plai
 
 config("edit:\n  mode: sloppy\n")
 for name, before, patch, want in [
-    ("sentinels close bodies", "one\ntwo\nthree\nfour\n",
-     "*** Edit File: a.txt\n*** Find\none\n*** Replace\nONE\n*** End Patch\n*** Find\ntwo\n*** Replace\nTWO\n*** End\n"
-     "*** Find\nthree\n*** Insert After\n3.5\n*** End\n*** Find\nfour\n*** Replace\nFOUR\n*** End\n", "ONE\nTWO\nthree\n3.5\nFOUR\n"),
-    ("literal in Find", "a\n*** End\nb\n", "*** Edit File: a.txt\n*** Find\na\n*** End\n*** Replace\na\n", "a\nb\n"),
+    ("@@:repn and @@:after", "one\ntwo\none\n",
+     "@@:open a.txt\n@@:find\none\n@@:repn\nONE\n@@:find\ntwo\n@@:after\n2.5\n", "ONE\ntwo\n2.5\nONE\n"),
+    ("literal in Find", "a\n*** End\nb\n", "@@:open a.txt\n@@:find\na\n*** End\nb\n@@:rep\na\nb\n", "a\nb\n"),
 ]:
     path = os.path.join(work, "a.txt")
     open(path, "w").write(before)

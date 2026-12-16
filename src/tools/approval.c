@@ -513,7 +513,7 @@ static void edit_inspect_mode(const approval_call_t *c, const char *mode, edit_i
 }
 
 static void edit_inspect(const approval_call_t *c, edit_inspection_t *x) {
-    edit_inspect_mode(c, c->env && c->env->edit_mode ? c->env->edit_mode : "hashline", x);
+    edit_inspect_mode(c, c->env && c->env->edit_mode ? c->env->edit_mode : "sloppy", x);
 }
 
 /* ---------- search roots (search-approval-targets.ts) ---------- */

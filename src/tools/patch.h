@@ -66,6 +66,9 @@ int pe_bridge_write_verified(const char *abs, const char *requested, const char 
  * stand in for a write that does not land; NULL restores the default */
 void pe_set_write_hook(int (*fn)(const char *path, const char *data, size_t len, mode_t mode));
 
+ /* Rust `{:?}` of a &str (owned) */
+char *pe_dbg_str(const char *s);
+
 /* "replace" | "patch" | "apply_patch" | "sloppy" | "hashline" -> mode, else -1 */
 int pe_mode_parse(const char *name);
 const char *pe_mode_name(pe_mode_t m);
@@ -80,10 +83,13 @@ char *pe_auto_generated_message(const char *display, const char *head, size_t le
 char *pe_auto_generated_file_message(const char *abs_path, const char *display);
 
 /* ---- sloppy engine (sloppy.c) ---- */
+/* leads a file's rejected operations when other operations of the payload applied (types.rs PARTIAL_NOTICE) */
+#define SLOPPY_PARTIAL_NOTICE                                                                                          \
+    "Rejected the operations below; the payload's other operations were applied. Re-send only the rejected "          \
+    "operations — the applied ones are already in place."
 typedef struct {
     char *path;
-    char *body;        /* compiled op stream */
-    strvec_t warnings; /* parse-time recoveries the result reports under `Warnings:` */
+    char *body; /* the section's raw operation rows */
 } sloppy_section_t;
 typedef VEC(sloppy_section_t) sloppy_sections_t;
 /* split a payload into per-file sections; false + *err (owned, parse error) on malformed input */

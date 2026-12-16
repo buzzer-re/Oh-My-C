@@ -23,7 +23,7 @@ tool_env_t *tool_env_new(const char *cwd) {
     e->cwd = cwd ? path_abs(cwd, NULL) : get_cwd();
     edit_store_init(&e->store);
     e->todo.phases = json_arr();
-    e->edit_mode = xstrdup("hashline");
+    e->edit_mode = xstrdup("sloppy");
     hmap_init(&e->read_repeats);
     pthread_mutex_init(&e->mu, NULL);
     return e;
@@ -474,13 +474,11 @@ bool tools_eager_delegation(const tool_env_t *env) {
 }
 
 void tools_register_builtin(agent_t *a, tool_env_t *env, const strvec_t *enabled) {
-    if (str_eq(tool_edit_mode_setting(), "none")) { /* no edit tool to read anchors for */
+    { /* read (built before edit) words its description for the session's edit mode; "none": no anchors to read */
+        char *model = a->model ? xasprintf("%s/%s", a->model->provider, a->model->id) : NULL;
         free(env->edit_mode);
-        env->edit_mode = xstrdup("none");
-    } else { /* read (built before edit) words its description for the session's edit mode */
-        const char *mode = tool_edit_mode_setting();
-        free(env->edit_mode);
-        env->edit_mode = xstrdup(str_eq(mode, "magic") || pe_mode_parse(mode) >= 0 ? mode : "hashline");
+        env->edit_mode = xstrdup(tool_edit_mode_resolve(model));
+        free(model);
     }
     env->find_enabled = (!enabled || strvec_contains(enabled, "find")) && builtin_allowed(env, "find");
     for (size_t i = 0; i < ARRAY_LEN(CTORS); i++) {

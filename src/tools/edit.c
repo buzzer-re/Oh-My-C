@@ -2,6 +2,7 @@
  * (described changes, magic.c) applies its model-written batch through the replace engine. */
 #include "tools.h"
 
+#include "ai/compat_detect.h"
 #include "config/settings.h"
 #include "core/fs.h"
 #include "diff.h"
@@ -101,7 +102,7 @@ static int edit_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
     tool_env_t *env = self->ud;
     bool magic = str_eq(env->edit_mode, "magic");
     int mode = magic ? PE_REPLACE : pe_mode_parse(env->edit_mode);
-    if (mode < 0) mode = PE_HASHLINE;
+    if (mode < 0) mode = PE_SLOPPY;
     pe_opts_t o = {.cwd = env->cwd,
                    .allow_fuzzy = edit_fuzzy(),
                    .fuzzy_threshold = edit_fuzzy_threshold(),
@@ -142,10 +143,12 @@ static json_t *edit_schema(const char *mode) {
                           "section per file: the file, then the changes to it in words.\"}},\"required\":[\"input\"],"
                           "\"additionalProperties\":false}");
     if (!strcmp(mode, "sloppy")) /* edit/schemas.ts sloppyEditSchema */
-        return schema_lit("{\"type\":\"object\",\"properties\":{\"input\":{\"type\":\"string\",\"description\":\"Complete "
-                          "patch. Use `*** Replace Block: opener` plus new code for a whole block. For `*** Find`, "
-                          "include the action (Replace, Insert, Cut, or Paste) in this SAME string before sending.\"}},"
-                          "\"required\":[\"input\"],\"additionalProperties\":false}");
+        return schema_lit("{\"type\":\"object\",\"properties\":{\"input\":{\"type\":\"string\",\"description\":\"Under "
+                          "`@@:open path`, put literal old lines under `@@:find`, then literal new lines under `@@:rep` "
+                          "(one match) or `@@:repn` (all matches; whole words for a bare identifier). No diff prefixes. "
+                          "No new rows deletes; one blank row replaces with a blank line. To insert beside the Find "
+                          "text, use `@@:before` or `@@:after` instead.\"}},\"required\":[\"input\"],"
+                          "\"additionalProperties\":false}");
     if (!strcmp(mode, "replace"))
         return schema_lit("{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"old_string\":{\"type\":"
                           "\"string\"},\"new_string\":{\"type\":\"string\"},\"replace_all\":{\"type\":\"boolean\"}},"
@@ -179,20 +182,75 @@ static json_t *edit_examples(const char *mode) {
     return NULL;
 }
 
-/* edit.mode (env PI_EDIT_VARIANT pins it), "none" included */
-const char *tool_edit_mode_setting(void) {
+/* edit.mode's values: an edit tool variant, magic or none */
+static bool edit_mode_valid(const char *mode) {
+    return mode && (pe_mode_parse(mode) >= 0 || str_eq(mode, "magic") || str_eq(mode, "none"));
+}
+
+/* the edit.mode setting (edit/settings.ts cfgEditMode): env PI_EDIT_VARIANT pins it; a value outside the enum reads as
+ * the default, sloppy. *pinned: the value came from the environment. */
+static const char *edit_mode_setting(bool *pinned) {
     const char *ev = env_get("PI_EDIT_VARIANT");
     if (!ev) ev = env_get("OMC_EDIT_VARIANT");
-    return ev ? ev : settings_str("edit.mode", "hashline");
+    if (pinned) *pinned = edit_mode_valid(ev);
+    if (edit_mode_valid(ev)) return ev;
+    const char *v = settings_str("edit.mode", "sloppy");
+    return edit_mode_valid(v) ? v : "sloppy";
+}
+
+const char *tool_edit_mode_setting(void) { return edit_mode_setting(NULL); }
+
+/* editVariantForModel: the edit.modelVariants entry whose pattern is the longest case-insensitive substring of the
+ * model string (equal lengths keep config order); entries naming an unknown mode are dropped */
+static const char *edit_variant_for_model(const char *model) {
+    const json_t *variants = settings_get("edit.modelVariants");
+    if (!model || !json_is_obj(variants)) return NULL;
+    char *lower = str_lower(model);
+    const char *best = NULL;
+    size_t best_len = 0;
+    for (size_t i = 0; i < variants->u.obj.n; i++) {
+        const char *mode = json_sv(variants->u.obj.vals[i]);
+        if (!mode || pe_mode_parse(mode) < 0) continue;
+        char *pattern = str_lower(variants->u.obj.keys[i]);
+        size_t pl = strlen(pattern);
+        if ((!best || pl > best_len) && strstr(lower, pattern)) {
+            best = mode;
+            best_len = pl;
+        }
+        free(pattern);
+    }
+    free(lower);
+    return best;
+}
+
+/* utils/edit-mode.ts resolveEditMode: the edit tool variant for the active model ("provider/id"), or "none". `none`
+ * wins over edit.modelVariants; PI_EDIT_VARIANT pins the mode exactly; only a settings-derived hashline falls back to
+ * replace for model families that handle it poorly (PI_STRICT_EDIT_MODE turns that off). Borrowed. */
+const char *tool_edit_mode_resolve(const char *model) {
+    bool pinned;
+    const char *mode = edit_mode_setting(&pinned);
+    if (str_eq(mode, "none")) return mode;
+    const char *variant = edit_variant_for_model(model);
+    if (variant) return variant;
+    if (pinned) return mode;
+    if (str_eq(mode, "hashline") && !env_truthy("PI_STRICT_EDIT_MODE") && model && *model) {
+        model_identity_t idn;
+        model_identity_classify("", model, &idn);
+        const char *c = idn.cls ? idn.cls : "", *f = idn.family ? idn.family : "";
+        if (str_eq(c, "kimi") || str_eq(c, "mimo") || str_eq(c, "minimax") || str_eq(c, "deepseek") ||
+            str_eq(c, "stepfun") || str_eq(f, "codex-spark") ||
+            (str_eq(c, "glm") && str_eq(f, "flash") && str_eq(idn.rev_str, "5.3.0")) ||
+            (str_eq(c, "qwen") && str_eq(idn.rev_str, "3.8.0")))
+            return "replace";
+    }
+    return mode;
 }
 
 agent_tool_t *tool_edit_new(tool_env_t *env) {
-    /* unknown values fall back to hashline */
-    const char *mode = tool_edit_mode_setting();
+    /* the mode tools_register_builtin resolved for the session's model */
+    const char *mode = env->edit_mode;
     bool magic = str_eq(mode, "magic");
-    if (!magic && pe_mode_parse(mode) < 0) mode = "hashline";
-    free(env->edit_mode);
-    env->edit_mode = xstrdup(mode);
+    if (!magic && pe_mode_parse(mode) < 0) mode = "sloppy";
     char *rel = magic ? xstrdup("coding-agent/prompts/tools/magic-edit.md") : xasprintf("crates/pi-edit/%s.md", mode);
     char *desc = prompt_load_or(rel, "Edit files.");
     free(rel);

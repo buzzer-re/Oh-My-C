@@ -90,7 +90,7 @@ static bool is_active(agent_t *a, const agent_tool_t *t) {
 
 /* a tool's customWireName: `edit` goes on the wire as `apply_patch` in apply_patch mode (edit/index.ts) */
 static const char *wire_alias(const agent_tool_t *t) {
-    return str_eq(t->name, "edit") && str_eq(tool_edit_mode_setting(), "apply_patch") ? "apply_patch" : NULL;
+    return str_eq(t->name, "edit") && t->ud && str_eq(((const tool_env_t *)t->ud)->edit_mode, "apply_patch") ? "apply_patch" : NULL;
 }
 
 /* resolveToolCommand: a mounted or active top-level tool by canonical name or unambiguous wire alias; an exact
