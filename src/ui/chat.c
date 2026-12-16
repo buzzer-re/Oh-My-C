@@ -1974,11 +1974,17 @@ void add_notice(ui_t *u, const char *level, const char *text);
  * stale pin goes back inline and the line is a transcript error */
 /* usageLimitLabel: a classified account usage/quota limit reads as one, not as a transient throttle (the raw text
  * stays in the transcript message and logs) (omp 740c91db7f) */
+/* usageLimitSubject: `Anthropic account usage limit reached`, the label without its reset time */
+static char *usage_limit_subject(const char *provider) {
+    return provider && *provider ? xasprintf("%c%s account usage limit reached", toupper((unsigned char)provider[0]), provider + 1)
+                                 : xstrdup("Account usage limit reached");
+}
+
 static char *usage_limit_label(const char *err, const char *provider) {
-    char *subject = provider && *provider ? xasprintf("%c%s account", toupper((unsigned char)provider[0]), provider + 1) : xstrdup("Account");
+    char *subject = usage_limit_subject(provider);
     int64_t reset = ai_extract_retry_hint(NULL, err ? err : "");
     char *d = reset > 0 ? usage_fmt_duration((double)reset) : NULL;
-    char *r = d ? xasprintf("%s usage limit reached; resets in %s", subject, d) : xasprintf("%s usage limit reached", subject);
+    char *r = d ? xasprintf("%s; resets in %s", subject, d) : xstrdup(subject);
     free(d), free(subject);
     return r;
 }
@@ -2103,8 +2109,10 @@ void add_notice(ui_t *u, const char *level, const char *text) {
             const char *colon = strstr(text, "s: ");
             u->retry_announced = true;
             const char *why = colon ? colon + 3 : NULL;
-            char *ul = why && aie_is(aie_classify_text(why, 0, NULL, NULL), AIE_USAGE_LIMIT) ? usage_limit_label(why, NULL) : NULL;
-            ui_working_retry(u, at, max, secs * 1000, ul ? ul : why);
+            /* a usage limit's reset counts down with the row instead of freezing at its first reading (omp a405e32bc3) */
+            bool limit = why && aie_is(aie_classify_text(why, 0, NULL, NULL), AIE_USAGE_LIMIT);
+            char *ul = limit ? usage_limit_subject(NULL) : NULL;
+            ui_working_retry(u, at, max, secs * 1000, ul ? ul : why, limit ? ai_extract_retry_hint(NULL, why) : 0);
             free(ul);
             return;
         }
@@ -2365,6 +2373,7 @@ typedef struct {
     int retry_attempt, retry_max;
     int64_t retry_delay;
     char *retry_reason; /* previewLine(sanitizeText(errorMessage), 80); NULL when blank */
+    int64_t retry_reset; /* ms after `started` the account's usage limit resets (0: none): the reason counts it down */
     char *compaction_label;
 } working_t;
 
@@ -2409,10 +2418,18 @@ static void working_render(tui_component_t *c, int width, strvec_t *out) {
         char d[32];
         int64_t left = w->retry_delay - (mono_ms() - w->started);
         format_duration(d, sizeof d, left);
-        char *msg = w->retry_reason ? xasprintf("Retrying (%d/%d) in %s \xc2\xb7 %s (%s to cancel)", w->retry_attempt, w->retry_max, d,
-                                                w->retry_reason, tui_sym("key.esc"))
-                                    : xasprintf("Retrying (%d/%d) in %s\xe2\x80\xa6 (%s to cancel)", w->retry_attempt, w->retry_max, d,
-                                                tui_sym("key.esc"));
+        char *reason = w->retry_reason ? xstrdup(w->retry_reason) : NULL;
+        if (w->retry_reset > 0) { /* retryReason: `<reason>; resets in <left>` */
+            char *rd = usage_fmt_duration((double)MAX(0, w->retry_reset - (mono_ms() - w->started)));
+            char *r = reason ? xasprintf("%s; resets in %s", reason, rd) : xasprintf("resets in %s", rd);
+            free(reason), free(rd);
+            reason = r;
+        }
+        char *msg = reason ? xasprintf("Retrying (%d/%d) in %s \xc2\xb7 %s (%s to cancel)", w->retry_attempt, w->retry_max, d, reason,
+                                       tui_sym("key.esc"))
+                           : xasprintf("Retrying (%d/%d) in %s\xe2\x80\xa6 (%s to cancel)", w->retry_attempt, w->retry_max, d,
+                                       tui_sym("key.esc"));
+        free(reason);
         tui_fg(&b, th, TUI_TC_MUTED, msg);
         free(msg);
     } else {
@@ -2518,7 +2535,7 @@ void ui_working_compaction(ui_t *u, const char *label) {
     tui_request_render(u->tui);
 }
 
-void ui_working_retry(ui_t *u, int attempt, int max, int64_t delay_ms, const char *reason) {
+void ui_working_retry(ui_t *u, int attempt, int max, int64_t delay_ms, const char *reason, int64_t reset_ms) {
     u->retry_hint = false; /* the loader takes the status row (disposeChildren) */
     working_t *w = (working_t *)u->working;
     if (!w) return;
@@ -2538,6 +2555,7 @@ void ui_working_retry(ui_t *u, int attempt, int max, int64_t delay_ms, const cha
     w->retry_attempt = attempt;
     w->retry_max = max;
     w->retry_delay = delay_ms;
+    w->retry_reset = reset_ms;
     w->started = mono_ms();
     working_timer(w, 80);
     tui_request_render(u->tui);

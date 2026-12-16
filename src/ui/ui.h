@@ -267,7 +267,8 @@ void ui_working_start(ui_t *u);
 void ui_working_stop(ui_t *u);
 void ui_working_set_message(ui_t *u, const char *message);
 /* the retry countdown row; `reason` (the failed attempt's error, may be NULL) follows the wait */
-void ui_working_retry(ui_t *u, int attempt, int max, int64_t delay_ms, const char *reason);
+/* the retry row: `reset_ms` > 0 is when (from now) the account's usage limit resets, counted down after the reason */
+void ui_working_retry(ui_t *u, int attempt, int max, int64_t delay_ms, const char *reason, int64_t reset_ms);
 void ui_working_compaction(ui_t *u, const char *label);
 /* background compaction (/handoff): its working row while idle, a HUD row beside a running turn */
 tui_component_t *ui_bg_compaction_hud_new(ui_t *u);
