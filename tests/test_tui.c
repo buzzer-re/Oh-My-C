@@ -2211,7 +2211,8 @@ static void test_wp6_editor(void) {
     /* @ mentions: fuzzy project-wide, scopes, listing, quoting */
     char *root = fs_mktempdir("omc-at-");
     const char *files[] = {"src/parser/lexer.c", "src/parser/parser.c", "src/main.c", "docs/my notes.md", "scripts/run.sh",
-                           "packages/app/scripts/deploy.sh", "build/out.o", ".hidden/x.txt", "README.md"};
+                           "packages/app/scripts/deploy.sh", "build/out.o", ".hidden/x.txt", "README.md",
+                           ".DS_Store", "docs/._my notes.md", "Thumbs.db"};
     for (size_t i = 0; i < ARRAY_LEN(files); i++) {
         char *f = path_join(root, files[i]), *d = path_dirname(f);
         fs_mkdir_p(d, 0755);
@@ -2238,6 +2239,9 @@ static void test_wp6_editor(void) {
     CHECK(tui_ac_at_suggestions(root, "@out", &r) == false); /* gitignored */
     tui_ac_result_free(&r);
     memset(&r, 0, sizeof r);
+    CHECK(tui_ac_at_suggestions(root, "@ds_st", &r) == false && tui_ac_at_suggestions(root, "@thumbs", &r) == false); /* OS junk */
+    tui_ac_result_free(&r);
+    memset(&r, 0, sizeof r);
     CHECK(tui_ac_at_suggestions(root, "@my", &r));
     CHECK(r.items.n == 1 && !strcmp(r.items.v[0].value, "@\"docs/my notes.md\" "));
     tui_ac_result_free(&r);
@@ -2253,6 +2257,20 @@ static void test_wp6_editor(void) {
     CHECK(tui_ac_at_prefix_start("x=@a") == 2);
     CHECK(tui_ac_at_prefix_start("mail@host") == -1);
     CHECK(tui_ac_at_prefix_start("see @\"docs/my no") == 4);
+    /* dialog editors complete `@` paths (from the cwd) and nothing else: no slash commands */
+    char *cwd0 = getcwd(NULL, 0);
+    CHECK(chdir(root) == 0);
+    tui_editor_t *de = tui_editor_new();
+    tui_editor_set_autocomplete(de, tui_ac_at_provider, NULL);
+    feed(de, "see @READ");
+    CHECK(tui_editor_autocomplete_open(de));
+    feed(de, "\t");
+    check_text(de, "see @README.md ");
+    feed(de, "/he");
+    CHECK(!tui_editor_autocomplete_open(de));
+    tui_component_destroy(&de->base);
+    CHECK(chdir(cwd0) == 0);
+    free(cwd0);
     CHECK(fs_rm_rf(root) == 0);
     free(root);
 

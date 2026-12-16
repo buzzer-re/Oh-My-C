@@ -761,6 +761,8 @@ static void start_note(fd_t *v, int target) {
     }
     const char *saved = v->notes[fidx(f)] ? v->notes[fidx(f)][option] : NULL;
     tui_editor_set_text(ed, saved ? saved : "");
+    tui_editor_set_autocomplete(ed, tui_ac_at_provider, NULL); /* `@` paths complete as in the composer */
+    tui_editor_set_autocomplete_max_visible(ed, 5);
     ed->cl = 0; /* a saved note reopens at its start */
     ed->cc = 0;
     v->note_ed = ed;
@@ -769,7 +771,8 @@ static void start_note(fd_t *v, int target) {
 }
 
 static void note_key(fd_t *v, const tui_key_t *k) {
-    if (tui_kb(k, "tui.select.cancel")) close_note(v);
+    if (tui_editor_autocomplete_open(v->note_ed)) tui_editor_handle_key(v->note_ed, k); /* an open `@` popup first */
+    else if (tui_kb(k, "tui.select.cancel")) close_note(v);
     else if (tui_kb(k, "tui.input.submit")) save_note(v);
     else tui_editor_handle_key(v->note_ed, k);
 }
@@ -2336,6 +2339,7 @@ static void render_body(fd_t *v, const layout_t *L, int rows, int width, strvec_
         for (int i = 0; i < top && i < (int)shown.n; i++) strvec_push(&spliced, shown.v[i]);
         for (size_t i = 0; i < editing.n; i++) strvec_push_own(&spliced, xasprintf("%s%s", ind, editing.v[i]));
         for (int i = top + (int)editing.n; i < (int)shown.n; i++) strvec_push(&spliced, shown.v[i]);
+        while (spliced.n > shown.n && spliced.n > (size_t)rows) free(spliced.v[--spliced.n]); /* an `@` popup stays in the body */
         free(ind);
         strvec_free(&editing);
         strvec_free(&shown);

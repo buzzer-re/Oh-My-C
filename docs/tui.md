@@ -461,14 +461,16 @@ without Kitty Unicode placeholders), video contact-sheet attachments, chip hyper
   as in omp), Backspace right after a scope leaves it, Shift+Left/Right step a model row's effort, Up/Down/PgUp/PgDn,
   Enter / Tab / Right at the end accept (directories and namespace rows reopen the palette), Esc closes; caret moves
   close it. Sources: files (`@` dir listing with a 2 s cache, dirty files from the Git snapshot first, the rolling
-  fuzzy pool, the fuzzyFind walk of `atmention.c`), models (the session scope with ModelItemRanker's affinity and
+  fuzzy pool, the fuzzyFind walk of `atmention.c`; OS metadata such as `.DS_Store`, `._*` AppleDouble sidecars, `Thumbs.db` and `desktop.ini` is never offered, `tui_os_junk_name`), models (the session scope with ModelItemRanker's affinity and
   order groups, role chips, `:effort` rows), Chat (this project's sessions, card-form titles, refreshed in the
   background with a 30 s TTL), Git (branches, 80 commits, tags, porcelain counts and diff rows from a background `git`
   snapshot with a 15 s TTL; `gh pr|issue list` into an in-memory index with omp's 2 min TTL and the debounced live
   search, synthetic `PR #N` / `Issue #N` rows), MCP resources of connected servers, SSH hosts (ssh.json + OpenSSH
   aliases). Background passes post a refresh of the open palette. Accepted mention URLs become composer chips (bold in
   their kind's color) and pills in the sent prompt. Inside slash-command arguments the legacy `@` file completion
-  (`tui/atmention.c`) answers, as omp's base provider does.
+  (`tui/atmention.c`) answers, as omp's base provider does. Dialog editors (ask-form notes, the ask dialog's Other /
+  note prompt, hook editors) complete `@` paths the same way (`tui_ac_at_provider`; an open popup takes Enter, Tab,
+  Esc and the arrows first).
 
 ## Inline images and display options (`tui/termcaps.c`)
 

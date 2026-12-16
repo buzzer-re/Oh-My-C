@@ -100,11 +100,17 @@ void tui_ac_default_add_action(tui_ac_default_t *p, const char *id, const char *
  * CombinedAutocompleteProvider + the native fuzzyFind scorer), the directory listing for `@`, `@dir/` scopes
  * and paths outside the cwd. Values carry the trailing space a file accept inserts. */
 bool tui_ac_at_suggestions(const char *cwd, const char *at_token, tui_ac_result_t *out);
+/* isOsJunkName: OS metadata file autocomplete leaves out (`.DS_Store`, `._*` AppleDouble sidecars, `Thumbs.db`,
+ * `desktop.ini`, trash and index folders; case-insensitive) */
+bool tui_os_junk_name(const char *name);
 /* start of the live `@` token in `text` (extractAtFilePrefix), or -1 */
 long tui_ac_at_prefix_start(const char *text);
 /* Tab on a plain path token: the listing of its directory (#getFileSuggestions) */
 bool tui_ac_path_suggestions(const char *cwd, const char *token, tui_ac_result_t *out);
 void tui_ac_default_free(tui_ac_default_t *p);
+/* dialog editors (ask notes and Other answers, hook editors): only `@` path tokens complete, as in the composer
+ * (hook-dialogs.tsx HookEditor autocomplete); `ud` is ignored (the process cwd) */
+bool tui_ac_at_provider(void *ud, const char *line_before, bool first_line, bool forced, tui_ac_result_t *out);
 /* #isInSlashCommandArguments: `/name args` of a registered command that takes arguments */
 bool tui_ac_default_in_slash_args(void *ud, const char *line_before, bool first_line);
 /* ghost hint for the text before the cursor (provider-level getInlineHint); owned or NULL */

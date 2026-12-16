@@ -1211,7 +1211,7 @@ static const fents_t *read_dir_cached(files_src_t *f, const char *dir) {
     if (fs_list_dir(dir, &dl) == 0) {
         for (size_t i = 0; i < dl.n; i++) {
             dirent_info_t *e = &dl.v[i];
-            if (!strcmp(e->name, ".git")) continue;
+            if (!strcmp(e->name, ".git") || tui_os_junk_name(e->name)) continue;
             bool isdir = e->is_dir;
             if (e->is_link) {
                 char *full = path_join(dir, e->name);

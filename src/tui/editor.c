@@ -555,6 +555,11 @@ bool tui_ac_default_provider(void *ud, const char *line_before, bool first_line,
     return false;
 }
 
+bool tui_ac_at_provider(void *ud, const char *line_before, bool first_line, bool forced, tui_ac_result_t *out) {
+    long at = tui_ac_at_prefix_start(line_before);
+    return at >= 0 && tui_ac_at_suggestions(NULL, line_before + at, out);
+}
+
 bool tui_ac_default_in_slash_args(void *ud, const char *line_before, bool first_line) {
     tui_ac_default_t *p = ud;
     long lead = first_line ? leading_slash_start(line_before) : -1;
