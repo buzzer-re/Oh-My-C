@@ -1103,10 +1103,11 @@ static void h_move(const slash_parsed_t *c, slash_rt_t *rt, slash_result_t *res)
     char *bad = check_dir(path), *err = NULL;
     if (bad) usage(rt, res, bad);
     else {
+        bool quiet = app_move_is_quiet(a); /* read before a running turn is interrupted */
         interrupt_turn(a);
         if (app_move(a, path, &err) != 0) usage(rt, res, err);
         else {
-            announce_move(a, from);
+            if (!quiet) announce_move(a, from);
             outf(rt, res, false, "Moved to %s.", a->cwd);
         }
     }

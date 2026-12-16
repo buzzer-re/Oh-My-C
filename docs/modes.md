@@ -133,7 +133,9 @@ Workspace and session lifecycle (WP-21): the session's roots are its cwd plus th
 backslash escape is the character it escapes). `/move [dir]` and
 `/wt [branch]` relocate the session (`app_move`: session file, artifacts and `local://` root to the new cwd's
 session bucket, then `chdir` and a re-scope of project settings, discovery, file commands and the system
-prompt; a failure moves the session back). In the TUI `/move` without an argument opens the directory overlay
+prompt; a failure moves the session back). A move records a `session-move` notice for the model, except to the
+directory the session already ran in, or of a session with no message yet and no turn running (`app_move_is_quiet`),
+which moves without a word: the TUI also skips its `Moved to` line. In the TUI `/move` without an argument opens the directory overlay
 and offers to create a missing directory; `/wt` creates the worktree on the next tick so the `Creating worktree
 on …` row paints (`git worktree add` with its hooks held back), then, once the session moved in, runs the
 worktree's `post-checkout` hook as `git worktree add` would (`git hook run --ignore-missing post-checkout -- <null>

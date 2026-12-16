@@ -2883,7 +2883,8 @@ static void move_land(ui_t *u, const char *path) {
         return;
     }
     char *from = xstrdup(u->app->cwd);
-    if (relocate_session(u, path)) {
+    bool quiet = app_move_is_quiet(u->app); /* an empty session moves without a word, as if it had started there */
+    if (relocate_session(u, path) && !quiet) {
         char *m = xasprintf("Moved to %s", path);
         ui_success_line(u, m, false);
         free(m);

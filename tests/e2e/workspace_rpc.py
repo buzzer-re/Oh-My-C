@@ -179,6 +179,36 @@ command("/dirs", "  %s (working directory)" % wt)
 command("/wt wp21-branch", "Worktree creation failed: Branch 'wp21-branch' already exists; pick another name.")
 print("ok worktree")
 
+# /move in a session with no messages yet records no move notice, as if it had started there (omp 5356e1cb38)
+q = subprocess.Popen([omc, "--model", "mock/mock-1", "--mode", "rpc"], cwd=work, env=env, stdin=subprocess.PIPE,
+                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+q.stdin.write(json.dumps({"id": "q1", "type": "prompt", "message": "/move ../other"}) + "\n")
+q.stdin.flush()
+qmoved, qpage, qend = False, None, time.time() + 20
+while qpage is None and time.time() < qend:
+    line = q.stdout.readline()
+    if not line:
+        break
+    try:
+        m = json.loads(line)
+    except ValueError:
+        continue
+    if m.get("type") == "command_output" and "Moved to" in m.get("text", "") and not qmoved:
+        qmoved = True  # the move landed: now ask for the transcript
+        time.sleep(0.2)
+        q.stdin.write(json.dumps({"id": "q2", "type": "get_messages_page", "limit": 10}) + "\n")
+        q.stdin.flush()
+    if m.get("type") == "response" and m.get("id") == "q2":
+        qpage = m
+q.stdin.close()
+try:
+    q.wait(timeout=10)
+except subprocess.TimeoutExpired:
+    q.kill()
+if not qmoved or qpage is None or qpage.get("data", {}).get("messages"):
+    fail("quiet move in an empty session: moved=%r page=%r" % (qmoved, qpage))
+print("ok quiet move")
+
 p.stdin.close()
 try:
     p.wait(timeout=10)
