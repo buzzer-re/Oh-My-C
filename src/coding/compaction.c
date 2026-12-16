@@ -3155,6 +3155,13 @@ static int cmp_auto_locked(app_t *a, cmp_reason_t reason, bool will_retry, int64
             LOGD("Skipping remote compaction after a failed speculative attempt model=%s/%s", a->model->provider, a->model->id);
             continue;
         }
+        /* a native remote pass of history already over the model's window would be rejected: a later method runs
+         * (omp 0b9f4e9799; omc has no compaction.remoteEndpoint, which would still be tried) */
+        if (!forced && str_eq(m, "remote") && a->model && a->model->context_window > 0 &&
+            later_usable(&methods, idx + 1, reason, a->model, false) && stored_context_tokens(a) > a->model->context_window) {
+            LOGD("Skipping native remote compaction of history over the model's window model=%s/%s", a->model->provider, a->model->id);
+            continue;
+        }
         picked_any = true;
         /* an armed background speculation supplies this pass's summary (snapcompact is local and never waits) */
         struct cmp_spec *armed = forced ? forced : str_eq(m, "snapcompact") ? NULL : spec_claim(a, trigger);
