@@ -35,6 +35,10 @@ void ui_signals_session_title(void);
 void ui_signals_set_startup_run(bool on);
 /* settleStartupRun: end that hold once the startup prompts are dispatched; a run that reported keeps its status */
 void ui_signals_settle_startup(void);
+/* holdAcceptedRun (omp 6bc73ea900): report `working` for a prompt the UI accepted, ahead of the agent_start its
+ * preparation (input hooks, auto-thinking, pre-prompt compaction) delays; the worker's end settles it back to idle
+ * (ui_signals_settle_startup) unless a later transition replaced it, so a prompt that ran no turn does not stay working */
+void ui_signals_hold_accepted(void);
 /* setRunStatus; kind ("question" | "permission") and msg only for blocked / error */
 void ui_signals_run_status(run_state_t state, const char *kind, const char *msg);
 /* back from a suspend (Ctrl+Z / fg): re-send an idle / working / blocked record */

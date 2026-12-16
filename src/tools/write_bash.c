@@ -130,7 +130,7 @@ static char *unwrap_header(const char *p) {
 
 /* assertWriteTargetAddressable: URI-like targets no router scheme handles */
 static char *write_target_error(const char *target) {
-    static const char *const KNOWN[] = {"skill", "rule",  "memory", "out",      "agent",      "history",  "local",
+    static const char *const KNOWN[] = {"skill", "rule",  "memory", "agent",      "history",  "local",
                                         "proc",  "cfg",   "ssh",    "security", "vault",      "issue",    "pr",
                                         "mr",    "mcp",   "omp",    "omc",      "help",       "attachment", "conflict",
                                         "jobs",  "file"};
@@ -439,9 +439,10 @@ static int write_local(tool_env_t *env, tool_ctx_t *ctx, const char *raw_path, c
             free(berr);
             goto done;
         }
-        if (back) {
+        if (back) { /* the bytes the client saved, after its format-on-save (omp 1e8267fc2d) */
             free(final);
             final = back;
+            n = strlen(final);
         }
         goto written;
     }
@@ -1445,13 +1446,6 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
         strvec_push(&senv, shjobs_launch_env(launch_jobs));
     }
 
-    /* `cmd > out://`: replies reach the user only from a foreground run */
-    strvec_t reply_files = {0};
-    char *redirected = out_redirect_rewrite(env, full, &reply_files);
-    if (redirected) {
-        free(full);
-        full = redirected;
-    }
     /* the spill is claimed on the first overflow (omp 4fa93996d4): output that fits inline leaves no empty N.log */
     out_sink_opts_t so;
     out_sink_opts_from_settings(&so);
@@ -1497,7 +1491,6 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
             free(terr);
             free(tr.output);
             out_sink_free(bs.sink);
-            out_redirect_discard(&reply_files);
             goto done;
         }
         proc_result_t r = {0};
@@ -1514,7 +1507,6 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
         }
         if (tr.truncated) strvec_push(&notices, "[output truncated]");
         bash_finish(env, out, &r, &bs, tsec, req_tsec, timeout_ms, cwd, tdur, &notices, NULL);
-        out_redirect_collect(&reply_files, out);
         out_sink_free(bs.sink);
         proc_result_free(&r);
         goto done;
@@ -1591,7 +1583,6 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
             free(aborted_text);
             free(fid);
             out_sink_free(bs.sink);
-            out_redirect_discard(&reply_files);
             goto done;
         }
         if (!fin) {
@@ -1605,7 +1596,6 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
                 free(jid);
                 free(fid);
                 out_sink_free(bs.sink);
-                out_redirect_discard(&reply_files);
                 goto done;
             }
             jobs_fg_wait(env->jobs, fid, 60000, NULL); /* finished right at the threshold */
@@ -1615,7 +1605,6 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
             tool_result_error(out, "Failed to run command");
             free(fid);
             out_sink_free(bs.sink);
-            out_redirect_discard(&reply_files);
             goto done;
         }
         bash_reset_notice(&r, env->cwd, &notices);
@@ -1684,7 +1673,6 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
         json_arr_foreach(imgs, i, im) json_push(out->content, json_clone(im));
     }
     json_free(imgs);
-    out_redirect_collect(&reply_files, out);
     out_sink_free(bs.sink);
     proc_result_free(&r);
 done:
@@ -2115,7 +2103,7 @@ static void wait_elapsed(tool_env_t *env, tool_result_t *out, int64_t window_ms,
     char *span = usage_fmt_duration((double)waited);
     json_t *c = json_obj();
     json_set_str(c, "waited", span);
-    json_set_bool(c, "endTurn", out_tui_transcript(env)); /* the next step matches the elapsed report (omp 0d059c330b) */
+    json_set_bool(c, "endTurn", tools_tui_transcript(env)); /* the next step matches the elapsed report (omp 0d059c330b) */
     char *notice = prompt_render(env->subagent_depth > 0 ? "coding-agent/prompts/tools/wait-idle-fork.md"
                                                          : "coding-agent/prompts/tools/wait-idle.md",
                                  c);
@@ -2232,7 +2220,7 @@ static int wait_run(agent_tool_t *self, tool_ctx_t *ctx, tool_env_t *env, tool_r
     bool credit = running && jobs_watch_running(jobs);
     int64_t idle_to = reply_wait ? -1 : wait_idle_timeout();
     bool no_window = idle_to == 0;
-    bool top = streak || (out_tui_transcript(env) && running > 0) || credit;
+    bool top = streak || (tools_tui_transcript(env) && running > 0) || credit;
     span_kind_t kind = idle_to > 0 ? SPAN_FIXED : top ? SPAN_LONG : SPAN_SHORT;
     int64_t top_ms = idle_to > 0 ? idle_to : agent_wait_top_ms(env);
     int64_t span_ms = idle_to > 0 ? idle_to : top ? top_ms : WAIT_SHORT_MS;
@@ -2333,7 +2321,7 @@ static int wait_run(agent_tool_t *self, tool_ctx_t *ctx, tool_env_t *env, tool_r
         out->useless = !json_len(done) && wake != WAKE_SERVICE && !has_new;
         if (wake == WAKE_TIMEOUT && (out->useless || has_new)) { /* the timeout line joins the report's text block */
             bool watched_only = !tools_interactive_lifecycle() && running && !jobs_running_held(jobs);
-            char *rep = elapsed_report("No job finished", span_ms, top_ms, kind, out_tui_transcript(env), watched_only);
+            char *rep = elapsed_report("No job finished", span_ms, top_ms, kind, tools_tui_transcript(env), watched_only);
             char *joined = xasprintf("%s\n\n%s", *txt ? txt : "No background jobs.", rep);
             free(rep);
             free(txt);
@@ -2346,7 +2334,7 @@ static int wait_run(agent_tool_t *self, tool_ctx_t *ctx, tool_env_t *env, tool_r
         if (wake == WAKE_TIMEOUT) wait_elapsed(env, out, span_ms, kind, streak, streak_ms);
         json_free(done);
     } else if (wake == WAKE_TIMEOUT) {
-        char *rep = elapsed_report(reply_wait ? "No reply" : "No service finished", span_ms, top_ms, kind, out_tui_transcript(env),
+        char *rep = elapsed_report(reply_wait ? "No reply" : "No service finished", span_ms, top_ms, kind, tools_tui_transcript(env),
                                    !reply_wait && !tools_interactive_lifecycle());
         if (reply_wait) tool_result_text(out, rep);
         else {
@@ -2375,7 +2363,7 @@ static int wait_run(agent_tool_t *self, tool_ctx_t *ctx, tool_env_t *env, tool_r
 agent_tool_t *tool_wait_new(tool_env_t *env) {
     json_t *dctx = json_obj();
     int64_t idle_to = wait_idle_timeout();
-    json_set_bool(dctx, "endTurn", out_tui_transcript(env)); /* the top-level interactive session ends its turn instead */
+    json_set_bool(dctx, "endTurn", tools_tui_transcript(env)); /* the top-level interactive session ends its turn instead */
     json_set_bool(dctx, "subagent", env->subagent_depth > 0);
     json_set_bool(dctx, "externalHost", !tools_interactive_lifecycle());
     /* one wording per wait.idleTimeout mode (omp 71a3ccb70f), rendered when the tool is built */

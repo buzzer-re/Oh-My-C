@@ -141,7 +141,6 @@ ttsr.judge	inert	no judge-backed `question` rules
 ttsr.contextMode	inert	fixed at the default (partial output discarded); `keep` not implemented
 
 # ---------- inert: Files / Shell / Tools ----------
-edit.modelVariants	inert	no per-model edit variants
 edit.streamingAbort	inert	no streaming patch-preview abort
 edit.blackbox.enabled	inert	not implemented
 edit.autoRepair.enabled	inert	not implemented
@@ -217,10 +216,8 @@ display.usage.enabled	inert	stream e: usage row under turns and requests (replac
 display.usage.items	inert	stream e: usage row items
 providers.anthropic.dumpRefusals	inert	stream a: Anthropic refusal dumps
 providers.geminiStreamToolArguments	inert	stream a: Gemini streamed tool-call arguments
-providers.webSearchProviderChoice	inert	stream b: web_search per-request provider override (opt-in)
 display.showTokenUsage	omc-only	removed in omp 19.7 (display.usage.items); stream e removes the reader
 display.showTurnTime	omc-only	removed in omp 19.7 (display.usage.items); stream e removes the reader
-out.enabled	omc-only	removed in omp 19.7 with the out:// channel; stream b removes the reader
 relocateForeignReasoning	omc-only	removed in omp 19.7; stream a removes the reader
 
 # ---------- omc-only keys (read by omc, absent from omp's registry; parity says omp has no such switch) ----------

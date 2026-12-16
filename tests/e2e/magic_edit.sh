@@ -25,7 +25,7 @@ YML
 printf 'edit:\n  mode: magic\nmodelRoles:\n  smol: mock/mock-apply\ncomposer:\n  predictions: false\n' > "$MG/agent/config.yml"
 mg_src() { printf 'function total(items) {\n\tlet sum = 0;\n\tfor (const item of items) {\n\t\tsum += item;\n\t}\n\treturn sum;\n}\n' > "$MG/work/$1"; }
 # check() runs a command (not a function) under its timeout: the env prefix runs omc in the magic work dir
-MGE=(env -C "$MG/work" OMC_CODING_AGENT_DIR="$MG/agent" "$B" --model mock/mock-1)
+MGE=(env -u PI_EDIT_VARIANT -C "$MG/work" OMC_CODING_AGENT_DIR="$MG/agent" "$B" --model mock/mock-1)
 mg() { timeout 60 "${MGE[@]}" "$@" </dev/null >/dev/null 2>&1; }
 # the apply requests of the last run (the conversation of each turn), or the edit tool of its main request
 MGQ='import json,sys

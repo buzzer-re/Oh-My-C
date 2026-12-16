@@ -893,13 +893,12 @@ static void push_url_doc(strvec_t *out, const char *name, const char *from, cons
 }
 
 strvec_t internal_url_docs(const sysprompt_url_host_t *h) {
-    /* omp InternalUrlRouter registration order: skill rule memory out agent history session artifact local proc cfg
+    /* omp InternalUrlRouter registration order: skill rule memory agent history session artifact local proc cfg
      * ssh security vault issue/pr mr git mcp omp. security/vault have no omc handler. */
     strvec_t out = {0};
     if (h->skill_uri_access) push_url_doc(&out, "skill", NULL, NULL);
     if (h->rule_count > 0) push_url_doc(&out, "rule", NULL, NULL);
     if (h->memory_local) push_url_doc(&out, "memory", NULL, NULL);
-    if (h->out_replies) push_url_doc(&out, "out", NULL, NULL);
     { /* agent-protocol.ts: a subagent's `agent://all` is refused, so it goes unadvertised */
         json_t *c = json_obj();
         json_set_bool(c, "subagent", h->subagent);
@@ -934,7 +933,7 @@ strvec_t internal_url_docs(const sysprompt_url_host_t *h) {
 }
 
 /* InternalUrlRouter.reference(): the protocol handlers' promptReference entries in registration order (proc, ssh
- * when the ssh CLI is installed, issue/pr when gh is, mr when glab is, help); the body of help://read/urls, inlined into the system
+ * when the ssh CLI is installed, issue/pr when gh is, mr when glab is, git, help); the body of help://read/urls, inlined into the system
  * prompt when `read` is off */
 strvec_t internal_url_reference(void) {
     strvec_t out = {0};
@@ -948,6 +947,7 @@ strvec_t internal_url_reference(void) {
     char *glab = which("glab");
     if (glab) push_url_doc(&out, "mr-reference", NULL, NULL);
     free(glab);
+    push_url_doc(&out, "git-reference", NULL, NULL);
     push_url_doc(&out, "help-reference", NULL, NULL);
     return out;
 }
@@ -1284,7 +1284,6 @@ json_t *build_system_prompt(const sysprompt_opts_t *o) {
         .skill_uri_access = json_len(skills) > 0,
         .rule_count = json_len(rules),
         .memory_local = !o->no_memory && str_eq(memory_backend(), "local"),
-        .out_replies = settings_configured("out.enabled") ? settings_bool("out.enabled", true) : o->tui_transcript,
         .settings_approval = o->tui_transcript,
         .subagent = o->subagent,
         .messaging = o->irc_enabled,

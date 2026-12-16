@@ -12,6 +12,7 @@
 #include "core/core.h"
 #include "core/json.h"
 #include "text/regex.h"
+#include "text/glob.h"
 
 typedef enum {
     SEARCH_CONTENT = 0, /* matched lines (+ context) */
@@ -74,6 +75,10 @@ int search_run(const search_opts_t *opts, search_result_t *out); /* 0 ok, -1 err
 /* Search an in-memory buffer with a compiled regex (path fields are NULL). */
 void search_buffer(const rx_t *rx, const char *buf, size_t len, const search_opts_t *opts, search_result_t *out);
 void search_result_free(search_result_t *r);
+
+/* add one exclusion (search_opts_t.exclude form: no '/' = any depth, leading '/' = anchored to the walk root) to a walk's
+ * exclude set */
+void search_exclude_add(globset_t *exc, const char *pattern);
 /* {matches:[{path,lineNumber,line,column,truncated,isContext,matchCount}],totalMatches,...} */
 json_t *search_result_to_json(const search_result_t *r);
 

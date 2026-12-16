@@ -375,7 +375,9 @@ json_t *shjobs_publish(struct jobs *j, shjobs_launch_t *l, int64_t shell_pid, in
     free(owned);
     free(shells);
     int64_t deadline = deadline_for(l);
-    bool holds = l->interactive && (l->strict || l->kind == TIMEOUT_FINITE);
+    /* only an interactive host, or an external one that asked to wait (`-p --wait-async`), holds a run for a
+     * strict-scope or finite-deadline job; otherwise the job is observe-only (omp 03a15bf967, 1867f70e9f) */
+    bool holds = (l->interactive || tools_wait_shell_jobs()) && (l->strict || l->kind == TIMEOUT_FINITE);
     ljournal_t *shared = NULL;
     bool pipe_used = false;
     if (late_fd >= 0) shared = lj_new();

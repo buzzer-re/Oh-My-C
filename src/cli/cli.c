@@ -741,6 +741,7 @@ static int launch_run(launch_args_t *A, bool force_acp) {
     if (A->hide_thinking) settings_set_runtime("hideThinkingBlock", json_bool(true));
     if (A->advisor) settings_set_runtime("advisor.enabled", json_bool(true));
     if (A->wait_async) settings_set_runtime("async.printWake", json_bool(true)); /* only print mode reads it */
+    tools_set_wait_shell_jobs(A->wait_async && !interactive && !protocol);
     /* sdk.ts timedPromotion: without print wake a promoted job's follow-up never arrives, so long calls stay in the
      * foreground (omp b03254abac, c1bd7059c0) */
     if (!interactive && !protocol && !settings_bool("async.printWake", true)) tools_set_timed_promotion(false);

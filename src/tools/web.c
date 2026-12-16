@@ -803,13 +803,26 @@ static char *meta_refresh(const char *html, size_t len) {
 #define MAX_REFRESH_HOPS 5      /* most Refresh redirects followed for one read */
 #define MAX_REFRESH_DELAY_SECS 10 /* a longer delay is a periodic reload, not a redirect */
 
+/* both URLs name the same host (case-insensitive); false when either does not parse */
+static bool same_host(const char *a, const char *b) {
+    url_t ua, ub;
+    memset(&ua, 0, sizeof ua);
+    memset(&ub, 0, sizeof ub);
+    bool r = url_parse(a, &ua) == 0 && url_parse(b, &ub) == 0 && ua.host && ub.host && !strcasecmp(ua.host, ub.host);
+    url_free(&ua);
+    url_free(&ub);
+    return r;
+}
+
 static bool same_page(const char *a, const char *b) {
     size_t la = strcspn(a, "#"), lb = strcspn(b, "#");
     return la == lb && !strncmp(a, b, la);
 }
 
-/* one page fetch as `agent`: cookies carry across redirects, and a `Refresh` header (or, rendered, a meta refresh) of
- * at most 10 s to another http(s) page is followed, up to 5 hops (omp 791261a9b9's reader) */
+/* one page fetch as `agent`: cookies carry across redirects, and a `Refresh` header (or, rendered, a meta refresh) to
+ * another http(s) page is followed, up to 5 hops: within the host after at most 10 s, to another host only when
+ * immediate, since a delayed one is a page shown before it moves on (a download page) and that page is what was asked
+ * for (omp 791261a9b9, fa18e012c4) */
 static int fetch_page(const char *url, const char *agent, bool raw, volatile sig_atomic_t *cancel, http_resp_t *r) {
     http_headers_t h = {0};
     http_headers_add(&h, "User-Agent", agent);
@@ -836,7 +849,8 @@ static int fetch_page(const char *url, const char *agent, bool raw, volatile sig
         long delay = 0;
         char *target = hv ? parse_refresh(hv, page, &delay) : meta ? parse_refresh(meta, page, &delay) : NULL;
         free(meta);
-        if (!target || delay > MAX_REFRESH_DELAY_SECS || !(str_starts(target, "http://") || str_starts(target, "https://")) ||
+        if (!target || delay > (same_host(target, page) ? MAX_REFRESH_DELAY_SECS : 0) ||
+            !(str_starts(target, "http://") || str_starts(target, "https://")) ||
             same_page(target, page)) {
             free(target);
             break;

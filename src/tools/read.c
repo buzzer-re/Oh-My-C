@@ -2363,7 +2363,7 @@ static int read_rule(tool_env_t *env, const char *path, tool_result_t *out) {
 
 /* git:// and session:// (GitProtocolHandler / SessionProtocolHandler): virtual Markdown resources through the in-memory
  * builder; a mutable one (everything but a commit named by its full sha) mints hashline anchors like any mutable text */
-static int read_router_url(tool_env_t *env, const char *path, tool_result_t *out) {
+static int read_router_url(tool_env_t *env, tool_ctx_t *ctx, const char *path, tool_result_t *out) {
     bool git = str_starts(path, "git://");
     char *work = xstrdup(path);
     selector_t sel;
@@ -2371,20 +2371,45 @@ static int read_router_url(tool_env_t *env, const char *path, tool_result_t *out
     strip_sel(work + (git ? 6 : 10), &sel);
     sel.entity = "resource";
     sel.resource = sel.builder_details = true;
-    char *content = NULL, *err = NULL, *source = NULL;
-    bool immutable = false;
+    char *err = NULL, *source = NULL;
+    git_resource_t res;
+    memset(&res, 0, sizeof res);
     const char *cwd = env->cwd ? env->cwd : ".";
-    int rc = git ? git_url_resolve(cwd, work, &content, &immutable, &err) : session_url_resolve(cwd, work, &content, &source, &err);
+    int rc = git ? git_url_resolve(cwd, env->artifacts, work, &res, &err)
+                 : session_url_resolve(cwd, work, &res.content, &source, &err);
     if (rc != 0) tool_result_error(out, "%s", err ? err : "not found");
-    else {
+    else if (res.binary) {
+        /* git://show of bytes (an image, a PDF, other binary): read through the file pipeline like a local file under
+         * the URL's identity, from a private copy */
+        char *dir = fs_mktempdir("omc-gitshow");
+        char *file = dir ? path_join(dir, res.name && *res.name ? res.name : "blob") : NULL;
+        if (!file || fs_write(file, res.content, res.len) != 0) tool_result_error(out, "Failed to stage %s for reading", work);
+        else {
+            located_t loc = {.url = work, .immutable = true};
+            read_path(env, ctx, file, &loc, out);
+            if (out->details) {
+                json_set_str(out->details, "resolvedPath", work);
+                json_t *src = json_obj();
+                json_set_str(src, "type", "internal");
+                json_set_str(src, "value", work);
+                json_t *meta = json_get_obj(out->details, "meta");
+                if (!meta) json_set(out->details, "meta", meta = json_obj());
+                json_set(meta, "source", src);
+            }
+        }
+        if (dir) fs_rm_rf(dir);
+        free(file);
+        free(dir);
+    } else {
         /* buildInMemorySelectorResult: a mutable resource is numbered like a hashline read but has no snapshot to
          * anchor (no remote-edit mirror); an immutable one is plain text */
-        sel.immutable = immutable;
-        sel.no_anchor = !immutable;
-        read_text(env, work, work, content, strlen(content), &sel, out);
+        sel.immutable = res.immutable;
+        sel.no_anchor = !res.immutable;
+        read_text(env, work, work, res.content, strlen(res.content), &sel, out);
         virtual_details(out, work, source, "text/markdown");
     }
-    free(content), free(err), free(source), free(work);
+    git_resource_free(&res);
+    free(err), free(source), free(work);
     vec_free(&sel.ranges);
     return 0;
 }
@@ -2407,7 +2432,7 @@ static int read_execute_inner(agent_tool_t *self, tool_ctx_t *ctx, const json_t 
     if (str_starts(path, "pr://") || str_starts(path, "issue://")) return read_github(env, path, out);
     if (str_starts(path, "mr://")) return read_mr(env, path, out);
     if (str_starts(path, "ssh://")) return read_ssh(env, path, out);
-    if (str_starts(path, "git://") || str_starts(path, "session://")) return read_router_url(env, path, out);
+    if (str_starts(path, "git://") || str_starts(path, "session://")) return read_router_url(env, ctx, path, out);
     if (str_starts(path, "agent://")) { /* AgentProtocolHandler.locate: a published, current output reads as its file */
         size_t ul = 8 + strcspn(path + 8, ":");
         char *id = xstrndup(path + 8, ul - 8);

@@ -53,7 +53,7 @@ static void wrap_in_file(perr_t *e, const char *path) {
 }
 
 /* Rust `{:?}` of a &str */
-static char *dbg_str(const char *s) {
+char *pe_dbg_str(const char *s) {
     sb_t b = SB_INIT;
     sb_putc(&b, '"');
     size_t len = strlen(s);
@@ -902,6 +902,7 @@ typedef struct {
     bool hashline;
     strvec_t before_preview;
     char *text_override;
+    char *rejection; /* sloppy: the operations rejected while others of the payload applied, as told to the model */
 } staged_t;
 typedef VEC(staged_t) stageds_t;
 
@@ -920,6 +921,7 @@ static void staged_free(staged_t *s) {
     strvec_free(&s->warnings);
     strvec_free(&s->before_preview);
     free(s->text_override);
+    free(s->rejection);
 }
 
 static void stageds_free(stageds_t *v) {
@@ -2212,7 +2214,7 @@ static bool assert_partial_match(const char *path, const strvec_t *pattern, char
                 for (int k = 0; k < 2 && ok; k++) {
                     char *d = fz_trim(pieces[k]);
                     if (*d && !strstr(new_norm, d)) {
-                        char *dq = dbg_str(d);
+                        char *dq = pe_dbg_str(d);
                         ok = FAIL(e, K_APPLY,
                                   "Refusing partial-line match in %s at line %zu: the file line also contains %s, which "
                                   "the replacement would silently drop. Provide the complete line in the hunk.",
@@ -3234,11 +3236,6 @@ static bool replace_stage(fsrc_t *fs, const json_t *args, bool fz, double thresh
  * sloppy mode (modes/sloppy/mod.rs)
  * ====================================================================================== */
 
-/* PARTIAL_NOTICE: leads a file's rejected operations, so the model re-sends only those */
-#define SLOPPY_PARTIAL_NOTICE                                                                                          \
-    "Rejected the operations below; the payload's other operations were applied. Re-send only the rejected "          \
-    "operations — the applied ones are already in place."
-
 /* update_patch.rs map_files: each update against its literal target, read once; two authored paths resolving to one file
  * cannot stage two writes, and a missing target is never guessed */
 static bool sloppy_update_stage(fsrc_t *fs, const sloppy_updates_t *ups, stageds_t *out, perr_t *e) {
@@ -3298,7 +3295,7 @@ static bool sloppy_stage(fsrc_t *fs, const json_t *args, stageds_t *out, perr_t 
     if (!sloppy_split_sections(input ? input : "", &secs, &err)) return fail(e, K_PARSE, err);
     if (!secs.n) {
         sloppy_sections_free(&secs);
-        return FAIL(e, K_PARSE, "Missing file target: start the payload with *** Edit File: relative/path.ts.");
+        return FAIL(e, K_PARSE, "Missing file target: start the payload with @@:open relative/path.ts.");
     }
     bool multi = secs.n > 1, ok = true;
     strvec_t unchanged = {0}; /* each unchanged file's rejections; the call fails with them when no file changes */
@@ -3335,20 +3332,22 @@ static bool sloppy_stage(fsrc_t *fs, const json_t *args, stageds_t *out, perr_t 
             s.after = after;
             s.persisted = persist(r, after);
             s.diff = diff_numbered(r->text, after, -1, &s.first_changed);
-            if (err) strvec_push_own(&notes, xasprintf("%s\n%s", SLOPPY_PARTIAL_NOTICE, err));
+            if (err) {
+                strvec_push_own(&notes, xasprintf("%s\n%s", SLOPPY_PARTIAL_NOTICE, err));
+                s.rejection = xstrdup(err);
+            }
         } else {
             s.op = OP_NOOP;
             s.after = xstrdup(r->text);
             s.diff = xstrdup("");
             strvec_push_own(&notes, xasprintf("%s\n%s", SLOPPY_PARTIAL_NOTICE, err));
+            s.rejection = xstrdup(err);
             if (!unchanged_kind) unchanged_kind = kind;
             strvec_push_own(&unchanged, multi ? xasprintf("[%s]: %s", r->display, err) : xstrdup(err));
         }
         free(err);
         err = NULL;
         s.after_preview = notes;
-        s.warnings = secs.v[i].warnings;
-        memset(&secs.v[i].warnings, 0, sizeof secs.v[i].warnings);
         vec_push(out, s);
     }
     if (ok && unchanged.n) {
@@ -3907,6 +3906,7 @@ static json_t *per_file_json(const staged_t *s, pe_mode_t mode, bool single, boo
         free(sum);
         json_set_bool(diag, "errored", false);
     }
+    if (single && s->rejection) json_set_str(o, "rejected", s->rejection);
     if (!single) json_set_str(o, "path", path);
     json_set_str(o, "diff", s->diff);
     if (s->first_changed) json_set_int(o, "firstChangedLine", s->first_changed);
@@ -3920,6 +3920,7 @@ static json_t *per_file_json(const staged_t *s, pe_mode_t mode, bool single, boo
     if (old_text) json_set_str(o, "oldText", old_text);
     if (new_text) json_set_str(o, "newText", new_text);
     if (pruned) json_set_bool(o, "snapshotsPruned", true);
+    if (!single && s->rejection) json_set_str(o, "rejected", s->rejection);
     *pruned_out = pruned;
     *size_out = size;
     return o;
@@ -3995,6 +3996,8 @@ static void finish(stageds_t *st, pe_mode_t mode, const pe_opts_t *o, hl_clip_t 
         free(notices);
         return;
     }
+    /* rejected operations beside applied ones: the result is an error, though its diff landed */
+    for (size_t i = 0; i < st->n; i++) out->is_error |= st->v[i].rejection != NULL;
     if (st->n == 1) {
         bool pr;
         size_t sz;
@@ -4008,6 +4011,13 @@ static void finish(stageds_t *st, pe_mode_t mode, const pe_opts_t *o, hl_clip_t 
     }
     sb_t notes = SB_INIT;
     json_t *d = json_obj(), *files = json_arr();
+    if (out->is_error) {
+        sb_t rj = SB_INIT;
+        for (size_t i = 0; i < st->n; i++)
+            if (st->v[i].rejection) sb_appendf(&rj, "%s%s: %s", rj.len ? "\n\n" : "", st->v[i].display, st->v[i].rejection);
+        json_set_str(d, "rejected", sb_cstr(&rj));
+        sb_free(&rj);
+    }
     sb_t diff = SB_INIT;
     int64_t first_changed = 0;
     size_t remaining = MAX_SNAPSHOT_CHARS;

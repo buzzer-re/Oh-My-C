@@ -481,6 +481,13 @@ int main(void) {
     g_env->edit_mode = xstrdup("apply_patch");
     CHECK(details_is("edit", "{\"input\":\"*** Begin Patch\\n*** Update File: a.txt\\n*** Move to: b.txt\\n@@\\n-x\\n+y\\n*** End Patch\"}",
                      "File: a.txt|Move: a.txt → b.txt"));
+    /* omp 72ac3afbb1: an indented header-shaped row inside an update is context; an indented first header is a header */
+    CHECK(details_is("edit", "{\"input\":\"*** Begin Patch\\n*** Update File: a.ts\\n@@\\n *** Add File: phantom.ts\\n-old\\n+new\\n"
+                             "*** Add File: b.ts\\n+hello\\n*** End Patch\"}",
+                     "File: a.ts|File: b.ts"));
+    CHECK(details_is("edit", "{\"input\":\"<<EOF\\n*** Begin Patch\\n  *** Add File: a.ts\\n+hello\\n  *** Update File: b.ts\\n@@\\n"
+                             "-old\\n+new\\n*** End Patch\\nEOF\"}",
+                     "File: a.ts|File: b.ts"));
     free(g_env->edit_mode);
     g_env->edit_mode = xstrdup("hashline");
     CHECK(details_is("edit", "{\"input\":\"[src/a.c#ABCD]\\nPUT 1.=1:\\n+x\\n[b.c]\\nPUT 1.=1:\\n+y\"}", "File: src/a.c|File: b.c"));

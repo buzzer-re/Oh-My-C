@@ -181,6 +181,12 @@ bool session_message_is_user(const json_t *m);
 /* the provider replay payload of a compaction entry: {type:"openaiResponsesHistory", provider, items}
  * (*openai_history set) or {type:"anthropicCompaction", ...}; owned or NULL */
 json_t *session_compaction_payload(const json_t *compaction, bool *openai_history);
+/* buildSessionContext({transcript: true}).messages: the whole display transcript of the current branch (or an explicit
+ * root..leaf path), compacted turns included: persisted messages as stored, custom messages as `custom`, each
+ * compaction inline as a `compactionSummary` (an older one's summary elided), branch summaries as `branchSummary`, so
+ * turns number as in the file however often the context was compacted (omp bbd292745c). Owned. */
+json_t *session_transcript(const session_t *s);
+json_t *session_transcript_for(const json_t *path);
 void session_context_free(session_context_t *c);
 
 /* new branch file containing only root..leaf path (leaf NULL: the current leaf; "": an empty session). `trigger`

@@ -1324,8 +1324,10 @@ static void start_prompt_with(ui_t *u, const char *text, json_t *attachments) {
     free(expanded);
     j->attachments = attachments;
     u->worker_running = true;
+    ui_signals_hold_accepted();
     if (pthread_create(&u->worker, NULL, worker_main, j) != 0) {
         u->worker_running = false;
+        ui_signals_settle_startup();
         add_notice(u, "error", "failed to start agent thread");
         json_free(j->attachments);
         free(j->text);

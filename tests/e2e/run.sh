@@ -48,6 +48,9 @@ for _ in $(seq 50); do (exec 3<>/dev/tcp/127.0.0.1/$PORT) 2>/dev/null && break; 
 # the suite may run under an agent's bash tool: its session identity must not reach the commands checked below (omp's
 # `!` commands inherit PI_TOOL_CALL_ID, as omc's do)
 unset PI_SESSION_ID PI_SESSION_FILE PI_TOOL_CALL_ID OMP_BASH_SESSION
+# the checks were written against hashline edits and reads; omp 19.7 made `@@:open` sloppy the default (f45b353eba), so
+# the suite pins hashline and the checks of another mode set theirs (a config `edit.mode` check unsets the pin)
+export PI_EDIT_VARIANT=hashline
 export OMC_CODING_AGENT_DIR="$T/agent" MOCK_KEY=x OMC_NO_TITLE=1 OMC_NO_LOCAL_DISCOVERY=1 OMC_NO_UPDATE_CHECK=1 PI_INTENT_TRACING=1
 # the Codex client version stays at the pin unless a check unsets this (its npm refresh would reach the registry)
 export PI_AI_CODEX_CLIENT_VERSION=0.169.0
@@ -221,23 +224,29 @@ check "glob none"      "No files found matching pattern" "$B" --model mock/mock-
 mkdir -p gsp && : > "gsp/a deep research b.md" && : > gsp/x.ts
 check "glob spaced name" 'a deep research b.md'  "$B" --model mock/mock-1 -p 'call:glob:{"path":"gsp/*deep research*.md"}'
 check "glob bare globs split" 'x.ts'  bash -c "cd gsp && '$B' --model mock/mock-1 -p 'call:glob:{\"path\":\"*.ts *.md\"}' </dev/null"
+# `!glob` entries exclude files and folders below the searched paths; an anchored one is rebased per root (omp f8f88c9518)
+mkdir -p gex/src/gen gex/gen && touch gex/src/a.ts gex/src/a.test.ts gex/src/gen/b.ts gex/gen/c.ts
+check "glob exclusions" $'Tool said: # src/\na.ts'  bash -c "cd gex && '$B' --model mock/mock-1 -p 'call:glob:{\"path\":\"**/*.ts;!*.test.ts;!gen\"}' </dev/null"
+check "glob anchored exclusion" $'Tool said: # src/\na.test.ts\na.ts\n## gen/\nb.ts'  bash -c "cd gex && '$B' --model mock/mock-1 -p 'call:glob:{\"path\":\"**/*.ts;!./gen\"}' </dev/null"
+check "glob only exclusions" $'Tool said: # gen/\nc.ts'  bash -c "cd gex && '$B' --model mock/mock-1 -p 'call:glob:{\"path\":\"!src\"}' </dev/null"
+check "grep anchored exclusion" "No matches found"  bash -c "cd gex && echo hit > src/gen/b.ts && '$B' --model mock/mock-1 -p 'call:grep:{\"pattern\":\"hit\",\"path\":\"src;!./src/gen\"}' </dev/null"
 rm -rf gsp
 # the schema bounds limit to 1-200 (omp 1d9d5d1d46: no silent clamp); glob validates its own arguments: a `pattern` is
 # scoped under `path`, other unknown keys are refused, a list of missing paths names each
 # an edit in a sibling worktree of the session's repository names it (omp 4fa2df9495, 9d5fcdebb3)
 mkdir -p "$T/wtr" && (cd "$T/wtr" && git init -q -b main . && git config user.email a@b && git config user.name a && echo one > f.txt && git add f.txt && git commit -qm i && git worktree add -q -b feat ../wtr2 2>/dev/null)
 printf 'edit:\n  mode: replace\n' > "$T/agent/config.yml"
-check "edit worktree note" $'\n'"Edited worktree: feat (session: main)"  bash -c "cd '$T/wtr' && '$B' --model mock/mock-1 --no-session --mode json -p 'call:edit:{\"path\":\"../wtr2/f.txt\",\"old_string\":\"one\",\"new_string\":\"two\"}' </dev/null | python3 -I -c 'import json,sys
+check "edit worktree note" $'\n'"Edited worktree: feat (session: main)"  bash -c "cd '$T/wtr' && env -u PI_EDIT_VARIANT '$B' --model mock/mock-1 --no-session --mode json -p 'call:edit:{\"path\":\"../wtr2/f.txt\",\"old_string\":\"one\",\"new_string\":\"two\"}' </dev/null | python3 -I -c 'import json,sys
 for l in sys.stdin:
     e=json.loads(l)
     if e.get(\"type\")==\"tool_execution_end\": print(\"\\n\".join(c.get(\"text\",\"\") for c in e[\"result\"][\"content\"]))'"
-check "edit same checkout" "no note"  bash -c "cd '$T/wtr' && '$B' --model mock/mock-1 --no-session --mode json -p 'call:edit:{\"path\":\"f.txt\",\"old_string\":\"one\",\"new_string\":\"two\"}' </dev/null | grep -q 'Edited worktree' && echo note || echo no note"
+check "edit same checkout" "no note"  bash -c "cd '$T/wtr' && env -u PI_EDIT_VARIANT '$B' --model mock/mock-1 --no-session --mode json -p 'call:edit:{\"path\":\"f.txt\",\"old_string\":\"one\",\"new_string\":\"two\"}' </dev/null | grep -q 'Edited worktree' && echo note || echo no note"
 # plain-display ranged reads join their ranges with a `…` row and add no off-window block lines (omp b9cb7b16eb);
 # readLineNumbers rows outside hashline mode are `N|text` (formatSingleLine)
 printf 'function outer() {\n  const a = 1;\n  const b = 2;\n  const c = 3;\n  return a;\n}\n' > blk.js
-check "read plain ranges" $'const a = 1;\n…\n  return a;\n}'  "$B" --model mock/mock-1 --no-session -p 'read:blk.js:2-2,5-6'
+check "read plain ranges" $'const a = 1;\n…\n  return a;\n}'  env -u PI_EDIT_VARIANT "$B" --model mock/mock-1 --no-session -p 'read:blk.js:2-2,5-6'
 printf 'edit:\n  mode: replace\nreadLineNumbers: true\n' > "$T/agent/config.yml"
-check "read numbered rows" $'Tool said: 2|  const a = 1;\n…\n5|  return a;'  "$B" --model mock/mock-1 --no-session -p 'read:blk.js:2-2,5-5'
+check "read numbered rows" $'Tool said: 2|  const a = 1;\n…\n5|  return a;'  env -u PI_EDIT_VARIANT "$B" --model mock/mock-1 --no-session -p 'read:blk.js:2-2,5-5'
 rm -f blk.js
 # a blank glob pattern keeps the search path (omp 41a8470214)
 mkdir -p gblank && touch gblank/q.txt
@@ -251,6 +260,9 @@ check "url cookies"    "cookie ok"   "$B" --model mock/mock-1 --no-session -p "r
 check "url meta refresh" "final page" "$B" --model mock/mock-1 --no-session -p "read:http://127.0.0.1:$PPORT/meta"
 check "url refresh header" "final page" "$B" --model mock/mock-1 --no-session -p "read:http://127.0.0.1:$PPORT/header"
 check "url refresh loop" "looping"   "$B" --model mock/mock-1 --no-session -p "read:http://127.0.0.1:$PPORT/loop"
+# a delayed refresh is followed only within the host: elsewhere it is a page shown before it moves on (omp fa18e012c4)
+check "url delayed away" "download page" "$B" --model mock/mock-1 --no-session -p "read:http://127.0.0.1:$PPORT/delayed-away"
+check "url delayed here" "final page" "$B" --model mock/mock-1 --no-session -p "read:http://127.0.0.1:$PPORT/delayed-here"
 check "url agent ladder" "agents curl/8.0,TextBot,Mozilla/5.0" "$B" --model mock/mock-1 --no-session -p "read:http://127.0.0.1:$PPORT/picky"
 kill $PPID_ 2>/dev/null
 # a limit above 200 is clamped, and the clamp rides on the result-limit notice once the cap is reached (omp 55133239fe,
@@ -342,8 +354,33 @@ check "help doc range"  "more lines in resource. Use :6- to continue]"  "$B" --m
 mkdir -p "$T/gitrepo" && (cd "$T/gitrepo" && git init -q -b main . && git -c user.email=t@t -c user.name=t commit -q --allow-empty -m "first commit" && git tag v1) >/dev/null 2>&1
 check "git:// overview" "## Tags (1)"  bash -c "cd '$T/gitrepo' && '$B' --model mock/mock-1 --no-session -p 'call:read:{\"path\":\"git://\"}'"
 check "git://commit"    ": first commit"  bash -c "cd '$T/gitrepo' && '$B' --model mock/mock-1 --no-session -p 'call:read:{\"path\":\"git://commit/HEAD\"}'"
+# git://show/<rev>:<path>, status, log and ranges (omp de03322b35, 43e6c3ba1e)
+(cd "$T/gitrepo" && printf 'one\ntwo\n' > s.txt && git add s.txt && git -c user.email=t@t -c user.name=t commit -q -m "add s" && printf 'one\nTWO\n' > s.txt) >/dev/null 2>&1
+check "git://show file"  "one two"  bash -c "cd '$T/gitrepo' && '$B' --model mock/mock-1 --no-session -p 'call:read:{\"path\":\"git://show/HEAD:s.txt\"}' </dev/null | tr '\n' ' '"
+check "git://show dir"   "s.txt"  bash -c "cd '$T/gitrepo' && '$B' --model mock/mock-1 --no-session -p 'call:read:{\"path\":\"git://show/v1:\"}' </dev/null; '$B' --model mock/mock-1 --no-session -p 'call:read:{\"path\":\"git://show/HEAD:\"}' </dev/null"
+check "git://show missing" "Path not found at git revision v1: s.txt"  bash -c "cd '$T/gitrepo' && '$B' --model mock/mock-1 --no-session -p 'call:read:{\"path\":\"git://show/v1:s.txt\"}' </dev/null"
+check "git://status"     "## Unstaged (1)"  bash -c "cd '$T/gitrepo' && '$B' --model mock/mock-1 --no-session -p 'call:read:{\"path\":\"git://status\"}' </dev/null"
+check "git://log range"  "add s"  bash -c "cd '$T/gitrepo' && '$B' --model mock/mock-1 --no-session -p 'call:read:{\"path\":\"git://log/v1..HEAD\"}' </dev/null"
+check "git://diff stat"  "Files changed: 1 (+2 -0)"  bash -c "cd '$T/gitrepo' && '$B' --model mock/mock-1 --no-session -p 'call:read:{\"path\":\"git://diff/v1..HEAD?stat=1\"}' </dev/null"
+check "git://tree gone"  "git://tree/ is not supported. Use git://show/<rev>:<path> instead."  bash -c "cd '$T/gitrepo' && '$B' --model mock/mock-1 --no-session -p 'call:read:{\"path\":\"git://tree/HEAD\"}' </dev/null"
 check "git:// no repo"  "git:// requires a git repository"  bash -c "cd '$T' && mkdir -p nogit && cd nogit && GIT_CEILING_DIRECTORIES='$T' '$B' --model mock/mock-1 --no-session -p 'call:read:{\"path\":\"git://diff\"}'"
 check "session://"      "# Recent Sessions"  "$B" --model mock/mock-1 --no-session -p 'call:read:{"path":"session://"}'
+# session://<id> renders the whole branch, each compaction inline as its summary, so turns number across compactions;
+# one detail level combines with kind:level pairs (omp bbd292745c)
+mkdir -p "$T/sescmp" && (cd "$T/sescmp" && timeout 60 "$B" --model mock/mock-1 -p "say:first answer" </dev/null >/dev/null 2>&1)
+SCF=$(ls -t "$T"/agent/sessions/*sescmp*/*.jsonl 2>/dev/null | head -1)
+SCID=$(python3 -I - "$SCF" <<'PY'
+import json,sys
+p=sys.argv[1]; L=[json.loads(l) for l in open(p) if l.strip()]
+for i,e in enumerate([{"type":"compaction","summary":"SUMMARY ONE","firstKeptEntryId":"","tokensBefore":100},
+          {"type":"message","message":{"role":"user","content":[{"type":"text","text":"second question"}],"timestamp":1}}]):
+    e.update(id="sc%d"%i, parentId=L[-1]["id"], timestamp="2026-12-15T10:00:00.000Z"); L.append(e)
+open(p,"w").write("".join(json.dumps(x)+"\n" for x in L))
+print(next(e["id"] for e in L if e.get("type")=="session"))
+PY
+)
+check "session:// compacted turns" $'5:[compaction] SUMMARY ONE\n6:#2 · '  "$B" --model mock/mock-1 --no-session -p "call:read:{\"path\":\"session://$SCID?turns=1,2\"}"
+check "session:// mixed detail" 'Detail: user full, assistant brief'  "$B" --model mock/mock-1 --no-session -p "call:read:{\"path\":\"session://$SCID?detail=brief,user:full\"}"
 check "write no content" "content: content must be a string (was missing)"  "$B" --model mock/mock-1 -p 'call:write:{"path":"nc.txt"}'
 check "write eisdir"   "EISDIR: illegal operation on a directory, open '"  "$B" --model mock/mock-1 -p "write:a:x"
 # non-interactive env: a config-file sequence.editor and GCM prompts must not hang a command
@@ -353,6 +390,7 @@ check "rebase -i"      "Successfully rebased" "$B" --model mock/mock-1 --no-sess
 # read page budget (column-cut lines, :raw byte cap, multi-range stop) and the write read-projection guard
 check "read budget" "read budget ok"  python3 -I "$ROOT/tests/e2e/read_budget.py" "$B" "$T/req.jsonl" "$T/agent/models.yml" "$T/rb"
 # edit modes: apply_patch via config.yml (edit.mode), patch / replace / sloppy via PI_EDIT_VARIANT
+unset PI_EDIT_VARIANT # the config's edit.mode, not the suite's pin
 printf 'edit:\n  mode: apply_patch\n' > "$T/agent/config.yml"
 printf 'one\ntwo\nthree\n' > ap.txt; printf 'bye\n' > ap-gone.txt
 check "apply_patch run" "[ap-moved.txt]"  "$B" --model mock/mock-1 -p 'call:edit:{"input":"*** Begin Patch\n*** Update File: ap.txt\n*** Move to: ap-moved.txt\n@@\n one\n-two\n+TWO\n*** Delete File: ap-gone.txt\n*** Add File: ap-new.txt\n+fresh\n*** End Patch"}'
@@ -365,6 +403,7 @@ check "apply_patch err" "Failed to find expected lines in ap-moved.txt"  "$B" --
 check "bash apply_patch" $'Tool said: [bp.txt]\n1:hello'  "$B" --model mock/mock-1 --no-session -p "$(python3 -I -c 'import json; print("call:bash:" + json.dumps({"command": "apply_patch <<'"'"'EOF'"'"'\n*** Begin Patch\n*** Add File: bp.txt\n+hello\n*** End Patch\nEOF"}))')"
 check "bash apply_patch arg" "Tool said: apply_patch is a tool, not a shell command: call it with the patch text."  "$B" --model mock/mock-1 --no-session -p "bash:apply_patch --help"
 rm -f "$T/agent/config.yml" bp.txt
+export PI_EDIT_VARIANT=hashline
 printf 'def greet():\n    print("Hi")\n' > pm.py
 check "patch mode"      '2:    print("Hello")'  env PI_EDIT_VARIANT=patch "$B" --model mock/mock-1 -p 'call:edit:{"path":"pm.py","edits":[{"op":"update","diff":"@@ def greet():\n def greet():\n-    print(\"Hi\")\n+    print(\"Hello\")\n"}]}'
 check "patch result"    'print("Hello")'  cat pm.py
@@ -373,8 +412,13 @@ check "replace mode"    "[rp.txt]"  env PI_EDIT_VARIANT=replace "$B" --model moc
 check "replace result"  "beta = 3"  cat rp.txt
 check "replace error"   "Could not find a close enough match in rp.txt"  env PI_EDIT_VARIANT=replace "$B" --model mock/mock-1 -p 'call:edit:{"path":"rp.txt","old_string":"gamma = 9","new_string":"x"}'
 printf 'start();\nconst timeout = 1000;\nfinish();\n' > sl.ts
-check "sloppy mode"     "[sl.ts]"  env PI_EDIT_VARIANT=sloppy "$B" --model mock/mock-1 -p 'call:edit:{"input":"*** Edit File: sl.ts\n*** Find\nconst timeout = 1000;\n*** Replace\nconst timeout = 5000;\n*** Find\nfinish();\n*** Insert Before\nlog();\n"}'
+check "sloppy mode"     "[sl.ts]"  env PI_EDIT_VARIANT=sloppy "$B" --model mock/mock-1 -p 'call:edit:{"input":"@@:open sl.ts\n@@:find\nconst timeout = 1000;\n@@:rep\nconst timeout = 5000;\n@@:find\nfinish();\n@@:before\nlog();\n"}'
 check "sloppy result"   $'start();\nconst timeout = 5000;\nlog();\nfinish();'  cat sl.ts
+# the default edit mode is the `@@:open` sloppy format (omp f45b353eba)
+printf 'x = 1\n' > dflt.txt
+check "default edit mode" "[dflt.txt]"  env -u PI_EDIT_VARIANT "$B" --model mock/mock-1 -p 'call:edit:{"input":"@@:open dflt.txt\n@@:find\nx = 1\n@@:rep\nx = 2\n"}'
+check "default edit result" "x = 2"  cat dflt.txt
+rm -f dflt.txt
 check "todo tool"      "Remaining items (2)"  "$B" --model mock/mock-1 -p "todo:first,second"
 # done/drop/rm take several tasks: an array or a flattened list (omp f87959c6a6)
 check "todo several"   "Overall: 2/3 done, 1 open."  "$B" --model mock/mock-1 --no-session -p 'seq:[["todo",{"op":"init","items":["ta","tb","tc"]}],["todo",{"op":"done","task":"ta; tb"}]]'
@@ -436,8 +480,9 @@ check "todo index miss"  'Task "1" not found; Tasks are referenced by their exac
 # an empty init phase name is `Tasks`; append without a phase joins the active task's phase (omp 60441bea29, 694e9e2079)
 "$B" --model mock/mock-1 --no-session -p 'seq:[["todo",{"op":"init","list":[{"phase":"A","items":["a"]},{"phase":"","items":["b"]}]}],["todo",{"op":"append","items":["c"]}]]' >/dev/null 2>&1 </dev/null
 check "todo append"    $'  - a [in_progress] (A)\n  - c [pending] (A)\n  - b [pending] (Tasks)'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
-"$B" --model mock/mock-1 --no-session -p 'call:todo:{"op":"append","phase":"","items":["x"]}' >/dev/null 2>&1 </dev/null
-check "todo append ''" 'Errors: Missing phase name for append operation'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
+# a blank append phase is an omitted one (omp 6b7b973a90)
+"$B" --model mock/mock-1 --no-session -p 'seq:[["todo",{"op":"init","list":[{"phase":"A","items":["a"]},{"phase":"B","items":["b"]}]}],["todo",{"op":"append","phase":" ","items":["x"]}]]' >/dev/null 2>&1 </dev/null
+check "todo append ''" $'  - a [in_progress] (A)\n  - x [pending] (A)\n  - b [pending] (B)'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
 # unknown fields are named with the expected shape; JSON objects as task entries are refused (omp ff5c9b2754, 1c479ebe85)
 "$B" --model mock/mock-1 --no-session -p 'call:todo:{"op":"init","tasks":["a"]}' >/dev/null 2>&1 </dev/null
 check "todo unknown field" 'Invalid todo arguments: unknown field "tasks"; init wants list: [{"phase": "Name", "items": ["task", ...]}] or flat items: ["task", ...] (JSON arrays, not strings)'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
@@ -510,7 +555,7 @@ HSEQ='seq:'$(python3 -I -c '
 import json
 sub=json.dumps([["read",{"path":"a.txt"}],["read",{"path":"b.txt"}],[["read",{"path":"src/x/c.txt"}],["read",{"path":"src/d.txt"}]],["grep",{"pattern":"alpha","path":"."}],["bash",{"command":"echo hi"}],["bash",{"command":"false"}]])
 main=[["task",{"context":"ctx","tasks":[{"name":"Sub","task":"seq:"+sub}]}],["wait",{}]]
-for q in ["","?detail=brief","?budget=500&detail=full","?turns=2,3","?detail=bogus"]: main.append(["read",{"path":"history://Sub"+q}])
+for q in ["","?detail=brief","?budget=500&detail=full","?turns=2,3","?detail=bogus","?detail=brief,user:full","?detail=brief,full"]: main.append(["read",{"path":"history://Sub"+q}])
 print(json.dumps(main))')
 : > "$T/req.jsonl"; (cd "$T/histw" && timeout 120 "$B" --model mock/mock-1 --no-session -p "$HSEQ" </dev/null >/dev/null 2>&1)
 python3 -I -c '
@@ -530,7 +575,10 @@ check "history view lookups" $'call read ×4: a.txt, b.txt, src/{x/c.txt, d.txt}
 check "history view brief" $'Detail: user brief, assistant brief, thinking omit, call brief, result brief\n'  cat "$T/hist.out"
 check "history view budget" $'Detail: user full, assistant full, thinking omit, call full, result full · 16 records dropped from the middle to fit 500 chars\n[… 16 records dropped, turn 1]'  cat "$T/hist.out"
 check "history view turns" '# Sub (idle): no turn selected of 1 turn.'  cat "$T/hist.out"
-check "history view bad detail" 'history:// detail takes auto, omit, brief, normal, full, or kind:level pairs like user:full,call:brief; got "bogus"'  cat "$T/hist.out"
+check "history view bad detail" 'history:// detail takes one level (auto, omit, brief, normal, full), kind:level pairs with kinds user, assistant, thinking, call, result, or both, like brief,user:full; got "bogus"'  cat "$T/hist.out"
+# a global level combines with per-kind overrides; a second global level is refused (omp bbd292745c)
+check "history view mixed detail" $'Detail: user full, assistant brief, thinking omit, call brief, result brief\n'  cat "$T/hist.out"
+check "history view two levels" 'got "brief,full"'  cat "$T/hist.out"
 # task.file is gone; a task item takes `task` or `steps` (omp 02e8cb9939)
 "$B" --model mock/mock-1 --no-session -p 'call:task:{"context":"c","tasks":[{"task":"a","steps":["x"]}]}' >/dev/null 2>&1 </dev/null
 check "task or steps"  'Task 1 takes `task` or `steps`, not both.'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
@@ -1029,6 +1077,10 @@ check "async start plain" "[backgrounded as echo-one, deadline 1s total;" bash -
 check "async multi-line"  "async ok" bash -c "'$B' --model mock/mock-1 --wait-async -p 'call:bash:{\"command\":\"echo a\\necho b\",\"timeout\":1}' >/dev/null; grep -qF 'Background job echo-a (echo a\\\\necho b) has completed' '$T/req.jsonl' && echo async ok"
 long_cmd=": $(printf 'x%.0s' $(seq 500))"
 check "async long cmd"    "async ok" bash -c "'$B' --model mock/mock-1 --wait-async -p 'call:bash:{\"command\":\"$long_cmd\",\"timeout\":1}' >/dev/null; python3 -I -c 'import sys;d=open(sys.argv[1],encoding=\"utf-8\").read();x=\"x\"*198;sys.exit(0 if \": \"+x+\"\\\\u2026\"+\"x\"*200+\") has completed\" in d or \": \"+x+\"…\"+\"x\"*200+\") has completed\" in d else 1)' '$T/req.jsonl' && echo async ok"
+# a shell job an explicit `&` leaves running with a finite timeout holds a print run under --wait-async, so its
+# completion reaches the model; without it the job is observe-only (omp 03a15bf967, 1867f70e9f)
+check "shell job wait-async" "held ok"  bash -c ": > '$T/req.jsonl'; '$B' --model mock/mock-1 --no-session --wait-async -p 'call:bash:{\"command\":\"(sleep 1; echo shdone) &\",\"timeout\":5}' </dev/null >/dev/null 2>&1; grep -q 'has completed' '$T/req.jsonl' && echo held ok"
+check "shell job observe-only" "observe ok"  bash -c ": > '$T/req.jsonl'; '$B' --model mock/mock-1 --no-session -p 'call:bash:{\"command\":\"(sleep 1; echo shdone) &\",\"timeout\":5}' </dev/null >/dev/null 2>&1; grep -q 'has completed' '$T/req.jsonl' || echo observe ok"
 check "wait nothing"   "Nothing to wait for"  "$B" --model mock/mock-1 -p 'call:wait:{}'
 check "edit none" "edit none ok"  python3 -I "$ROOT/tests/e2e/edit_none.py" "$B" "$T/req.jsonl" "$T/agent/models.yml" "$T/en"
 check "shell scope" "shell scope ok"  python3 -I "$ROOT/tests/e2e/shell_scope.py" "$B" "$T/req.jsonl" "$T/agent/models.yml" "$T/ss"
@@ -1103,6 +1155,16 @@ check "lsp external started"  "started"  cat ext.out
 check "lsp external no marker"  "ext: no ext.mark in the file's directory or its parents"  bash -c 'cd extcwd && "$0" --model mock/mock-1 --no-session -p "$1"' "$B" "$(tc lsp '{"action":"symbols","file":"'"$PWD"'/extB/b.ext"}')"
 rm -f "$T/agent/config.yml"
 rm -rf extcwd extA extB ext.out
+# root markers are searched up to the filesystem root, so a manifest above a cwd that is a project subdirectory starts
+# the server (omp b0f5b85700)
+mkdir -p upm/sub && : > upm/up.mark && echo x > upm/sub/a.upm
+printf '#!/bin/sh\necho started >> "%s/upm.out"\nexec "%s/tests/e2e/bin-lsp/rust-analyzer"\n' "$PWD" "$ROOT" > upm/up-lsp && chmod +x upm/up-lsp
+printf '{"upm":{"command":"%s/upm/up-lsp","fileTypes":[".upm"],"rootMarkers":["up.mark"]}}\n' "$PWD" > upm/sub/lsp.json
+printf 'lsp:\n  enabled: true\n' > "$T/agent/config.yml"
+check "lsp marker above cwd"  "Tool said: No symbols found"  bash -c 'cd upm/sub && "$0" --model mock/mock-1 --no-session -p "$1"' "$B" "$(tc lsp '{"action":"symbols","file":"a.upm"}')"
+check "lsp marker above started"  "started"  cat upm.out
+rm -f "$T/agent/config.yml"
+rm -rf upm upm.out
 # lsp.workspaceDiagnostics / lsp.projectConfig are operator-only: a user config turns them off, the project layer
 # cannot (omp 2847f53b50)
 printf 'lsp:\n  enabled: true\n  workspaceDiagnostics: false\n' > "$T/agent/config.yml"
@@ -1204,7 +1266,7 @@ check "acp retry"      "acp retry ok"  python3 -I "$ROOT/tests/e2e/acp_retry.py"
 # ACP parity (WP-16): `omc acp`, session lifecycle (load replay / resume / fork / close), configOptions, steering,
 # stop reasons, usage_update, and the fs / terminal / elicitation client bridges and client mcpServers
 timeout 120 python3 -I "$ROOT/tests/e2e/acp_session.py" "$B" "$ROOT/tests/e2e/mock_mcp.py" > "$T/acp_session.out" 2>&1 </dev/null
-for c in init configOptions bootstrap "fs read" "fs write" "fs write unpersisted" terminal usage_update "turn usage" "terminal signal" "steering idle" \
+for c in init configOptions bootstrap "fs read" "fs write" "fs write saved bytes" "fs write unpersisted" terminal usage_update "turn usage" "terminal signal" "steering idle" \
          set_config_option "plan no form" "empty session" refusal "provider failure" "fork close" "stub close" "load replay" resume elicitation "mcp servers" "mcp details" "mcp acp servers" \
          "plan role model" "cancel tool update" "plain replay"; do
     check "acp $c" "ok $c" cat "$T/acp_session.out"
@@ -1772,11 +1834,8 @@ check "agent url messaging" "write = message"  python3 -I -c 'import json,sys; r
 n=$(mark); out=$(timeout 60 "$B" --model mock/mock-1 --no-session -p 'think:abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij |never' 2>&1 </dev/null)
 check "thinking loop continuation" 'reason="thinking_loop_detected"'  python3 -I -c "$REQS" "$T/req.jsonl" $n
 [[ "$out" == *"complied with rule"* ]] && echo "   ok  thinking loop continued answer" || { echo "   FAIL thinking loop continued answer: $out"; fail=1; }
-# internal URLs: out:// (on when configured), cfg:// view, conflict:// without a registered block
-printf 'out:\n  enabled: true\n' > "$T/agent/config.yml"
-n=$(mark); "$B" --model mock/mock-1 --no-session -p 'calls:[["write",{"path":"out://","content":"halfway there"}]]' >/dev/null 2>&1 </dev/null
-check "out:// write"  "Shown to the user."  python3 -I -c "$REQS" "$T/req.jsonl" $n
-rm -f "$T/agent/config.yml"
+# internal URLs: out:// is gone (omp 1d5058f56e), cfg:// view, conflict:// without a registered block
+check "out:// gone"  "Unknown URI-like write target 'out://'. Prefix the path with './' to write it as a filesystem path."  "$B" --model mock/mock-1 --no-session -p 'call:write:{"path":"out://","content":"halfway there"}'
 check "cfg:// read"   "maxRetries: 10"  "$B" --model mock/mock-1 --no-session -p "read:cfg://retry"
 # cfg:// record writes are patches: an unchanged entry says so, a session write cannot remove a configured entry
 # (omp 0fa75dd93f, a0b7c099a6); both decided before the approval prompt

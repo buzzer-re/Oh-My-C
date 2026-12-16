@@ -904,8 +904,9 @@ tools are `exclusive` and mountable as bash tool commands.
 - **Jobs** (`tools/jobs.c`, port of `async/` AsyncJobManager): bash commands promoted past the 60 s foreground window
   (`FOREGROUND_WINDOW_MS`, bounded by the deadline less a second), the shell children a command leaves running
   (`cmd &`, `nohup`, `disown`, `(cmd &)`: `tools/shjobs.c`, found from the process side after each command, with exit
-  status, output streams and targeted cancel), task jobs, and service watchers. Shell children without a finite
-  `timeout` are observe-only: they keep no run open. Settled results go to the owning agent as an `async-result`
+  status, output streams and targeted cancel), task jobs, and service watchers. A shell child holds its run only when it
+  has a finite `timeout` (or strict scope) and the session is interactive or a print run under `--wait-async`
+  (`tools_wait_shell_jobs`, omp 03a15bf967, 1867f70e9f); otherwise it is observe-only and keeps no run open. Settled results go to the owning agent as an `async-result`
   follow-up, or wake an idle session through `app_t.wake`. The `wait` tool (whose elapsed returns show new output
   lines as `<tail src=… offset=N>` blocks) and `/jobs` inspect them. Print mode keeps running while the run's
   run-holding jobs are active (`async.printWake`, on by default; `--wait-async` forces it) until no job or result is

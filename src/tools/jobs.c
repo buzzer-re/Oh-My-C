@@ -832,6 +832,8 @@ static bgjob_t *bash_job_new(jobs_t *j, const char *cmd, const char *cwd, int64_
     x->bash->cmd = xstrdup(cmd);
     x->bash->cwd = xstrdup(cwd);
     x->bash->timeout_ms = timeout_ms;
+    /* the run's own deadline, so listings (wait, proc://) show when the command is killed (omp 9dfb9cb133) */
+    if (timeout_ms > 0) x->deadline_at = now_ms() + timeout_ms;
     pthread_mutex_init(&x->bash->fwd_mu, NULL);
     x->fn = bash_body;
     return x;

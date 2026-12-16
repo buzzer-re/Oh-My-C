@@ -125,7 +125,7 @@ static const struct {
     bool read_exec;     /* spec.readTier exec */
 } SCHEMES[] = {
     {"skill", WS_NONE, false},   {"rule", WS_NONE, false},     {"memory", WS_NONE, false},
-    {"out", WS_READ, false},     {"agent", WS_READ, false},    {"history", WS_NONE, false},
+    {"agent", WS_READ, false},    {"history", WS_NONE, false},
     {"session", WS_NONE, false}, {"local", WS_READ, false},   {"proc", WS_EXEC, false},
     {"cfg", WS_WRITE, false},    {"ssh", WS_EXEC, true},       {"security", WS_NONE, false},
     {"vault", WS_WRITE, false},  {"issue", WS_NONE, false},    {"pr", WS_NONE, false},
@@ -439,13 +439,16 @@ static void inspect_hashline(const char *input, edit_inspection_t *x) {
     hl_patch_free(hp);
 }
 
-/* apply_patch: `*** Add/Update/Delete File: PATH` rows; `*** Move to:` after an Update is a move */
+/* apply_patch: `*** Add/Update/Delete File: PATH` rows; `*** Move to:` after an Update is a move. Inside an update an
+ * indented header-shaped row is a context line, as the parser reads it (omp 72ac3afbb1 envelope_paths) */
 static void inspect_apply_patch(const char *input, edit_inspection_t *x) {
     strvec_t lines = str_split_lines(input, strlen(input));
     const char *update = NULL;
+    bool in_update = false;
     for (size_t i = 0; i < lines.n; i++) {
         const char *l = lines.v[i];
         while (isspace((unsigned char)*l)) l++;
+        bool indented = l != lines.v[i];
         if (!str_starts(l, "***")) continue;
         const char *q = l + 3;
         if (!isspace((unsigned char)*q)) continue;
@@ -463,7 +466,8 @@ static void inspect_apply_patch(const char *input, edit_inspection_t *x) {
             if (*r != ':') continue;
             char *path = str_trim(r + 1);
             hit = true;
-            if (*path) {
+            if (*path && !(indented && in_update)) {
+                in_update = k == 1;
                 strvec_push(&x->paths, path);
                 update = k == 1 ? x->paths.v[x->paths.n - 1] : NULL;
             }
@@ -513,7 +517,7 @@ static void edit_inspect_mode(const approval_call_t *c, const char *mode, edit_i
 }
 
 static void edit_inspect(const approval_call_t *c, edit_inspection_t *x) {
-    edit_inspect_mode(c, c->env && c->env->edit_mode ? c->env->edit_mode : "hashline", x);
+    edit_inspect_mode(c, c->env && c->env->edit_mode ? c->env->edit_mode : "sloppy", x);
 }
 
 /* ---------- search roots (search-approval-targets.ts) ---------- */
@@ -641,7 +645,7 @@ static void search_targets(const approval_call_t *c, search_kind_t kind, strvec_
         strvec_free(&parts);
         for (size_t i = 0; i < cands.n; i++) {
             const char *cand = cands.v[i];
-            if (kind == SR_GREP && cand[0] == '!') { /* `!glob` exclusions search nothing */
+            if (kind != SR_FIND && cand[0] == '!') { /* `!glob` exclusions search nothing (grep, glob) */
                 exclusion = true;
                 continue;
             }

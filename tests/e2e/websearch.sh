@@ -133,6 +133,19 @@ out=$(ws_details SEARXNG_ENDPOINT="$WSM/fail/searx" MOONSHOT_SEARCH_API_KEY=k-fa
     && echo "   ok  web search: details.failures" || { echo "   FAIL web search details.failures: $out"; fail=1; }
 out=$(ws_details MOONSHOT_SEARCH_API_KEY=k-fake)
 [[ -z "$out" ]] && echo "   ok  web search: no failures key" || { echo "   FAIL web search no failures key: $out"; fail=1; }
+# providers.webSearchProviderChoice: `provider` names one search family of the chain (no fallback outside it) and is
+# advertised as `auto` plus the chain's families, so a family outside the chain is refused (omp 9fef060fbd, e58ddd9618)
+printf 'modelRoles:\n  web: web/searxng\nretry:\n  fallbackChains:\n    web: [web/kimi]\nproviders:\n  webSearchProviderChoice: true\n' > "$T/wsagent/config.yml"
+ws_call() { (cd "$T/wswork" && timeout 30 "${WSENV[@]}" MOCK_KEY=x MOONSHOT_SEARCH_API_KEY=k-fake "$B" --model mock/mock-1 --no-session -p "call:web_search:$1" </dev/null 2>&1); }
+out=$(ws_call '{"query":"pinned query","provider":"kimi"}')
+[[ "$out" == *"Kimi Source"* && "$(ws_last)" != *searx* ]] && echo "   ok  web search: provider pin" || { echo "   FAIL web search provider pin: $out"; fail=1; }
+out=$(ws_call '{"query":"pinned query","provider":"exa"}')
+[[ "$out" == *'Validation failed for tool "web_search":'*'(was "exa")'* ]] \
+    && echo "   ok  web search: provider outside chain" || { echo "   FAIL web search provider outside chain: $out"; fail=1; }
+: > "$T/req.jsonl"; ws_call '{"query":"auto query"}' >/dev/null
+[[ "$(python3 -I -c 'import json,sys; r=[json.loads(l) for l in open(sys.argv[1])]; t=[t["function"] for t in r[-1]["tools"] if t["function"]["name"]=="web_search"][0]; print(t["parameters"]["properties"]["provider"]["enum"])' "$T/req.jsonl" 2>&1)" == "['auto', 'searxng', 'kimi']" ]] \
+    && echo "   ok  web search: provider enum" || { echo "   FAIL web search provider enum"; fail=1; }
+printf 'modelRoles:\n  web: web/searxng\nretry:\n  fallbackChains:\n    web: [web/kimi]\n' > "$T/wsagent/config.yml"
 rm -f "$T/wsagent/models.yml"
 out=$(ws_search "" "FAIL500 query" MOONSHOT_SEARCH_API_KEY=k-fake)
 rm -f "$T/wsagent/config.yml"

@@ -161,20 +161,6 @@ static void normalize(json_t *phases) {
     if (!first_active && first_pending) json_set_str(first_pending, "status", "in_progress");
 }
 
-static char *collapse_ws(const char *s) {
-    sb_t b = SB_INIT;
-    bool sp = false;
-    for (; s && *s; s++) {
-        if (*s == ' ' || *s == '\t' || *s == '\n' || *s == '\r' || *s == '\f' || *s == '\v') sp = true;
-        else {
-            if (sp && b.len) sb_putc(&b, ' ');
-            sp = false;
-            sb_putc(&b, *s);
-        }
-    }
-    return sb_detach(&b);
-}
-
 #define INIT_SHAPE_HINT "init wants list: [{\"phase\": \"Name\", \"items\": [\"task\", ...]}] or flat items: [\"task\", ...] (JSON arrays, not strings)"
 
 /* isEncodedContainer: a task entry that is a JSON object/array rather than text (argument repair stringifies a phase
@@ -262,10 +248,8 @@ static json_t *init_phases(const json_t *args, strvec_t *errs) {
 static void append_items(json_t *phases, const json_t *args, strvec_t *errs) {
     const char *phase = json_get_str(args, "phase");
     json_t *items = json_get_arr(args, "items"), *it;
-    if (phase && !*phase) {
-        strvec_push(errs, "Missing phase name for append operation");
-        return;
-    }
+    /* a blank `phase` is how schema-filling models spell "omitted": both pick the default phase (omp 6b7b973a90) */
+    if (phase && !phase[strspn(phase, " \t\r\n\f\v")]) phase = NULL;
     if (!json_len(items)) {
         strvec_push(errs, "Missing items for append operation");
         return;
@@ -1171,7 +1155,25 @@ static char *ask_recover_html(const json_t *args) {
     return json_len(q) ? legacy_questions_html(q) : NULL;
 }
 
-/* ask-result.md over form data and its notes (each note's text on one line): owned */
+/* a note's text for ask-result.md: line breaks kept (CRLF/CR as LF), other whitespace runs as one space, trimmed, each
+ * later line indented under its list item (omp 3739fd078b): owned */
+static char *note_text(const char *t) {
+    sb_t b = SB_INIT;
+    for (size_t i = 0; t && t[i];) {
+        if (t[i] == '\r' || t[i] == '\n') {
+            /* ` *\n\s*` -> "\n  ": spaces before the break, then every whitespace after it, line breaks included */
+            while (b.len && b.s[b.len - 1] == ' ') b.s[--b.len] = 0;
+            while (t[i] && isspace((unsigned char)t[i])) i++;
+            if (b.len && t[i]) sb_append(&b, "\n  ");
+        } else if (isspace((unsigned char)t[i])) {
+            while (t[i] && isspace((unsigned char)t[i]) && t[i] != '\r' && t[i] != '\n') i++;
+            if (b.len && t[i] && t[i] != '\r' && t[i] != '\n') sb_putc(&b, ' ');
+        } else sb_putc(&b, t[i++]);
+    }
+    return sb_detach(&b);
+}
+
+/* ask-result.md over form data and its notes: owned */
 static char *ask_result_text(const json_t *data, const json_t *notes, bool timed_out, bool interrupted) {
     char *json = hf_data_json(data);
     json_t *c = json_obj();
@@ -1181,7 +1183,7 @@ static char *ask_result_text(const json_t *data, const json_t *notes, bool timed
     if (notes && json_len(notes)) {
         json_t *copy = json_clone(notes), *nt;
         json_arr_foreach(copy, i, nt) {
-            char *one = collapse_ws(json_get_str(nt, "text")); /* text.replace(/\s+/g, " ").trim() */
+            char *one = note_text(json_get_str(nt, "text"));
             json_set_str(nt, "text", one);
             free(one);
         }

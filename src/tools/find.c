@@ -1752,9 +1752,9 @@ static int find_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
                     for (size_t k = 0; k < kw.n && !hit; k++) hit = strstr(lower, kw.v[k]) != NULL;
                     free(lower);
                     if (!hit) continue;
-                    char *t = trim_dup(ls.v[i]);
+                    /* the line clipped to the preview length, its indentation and tabs intact (omp 3636ad80c2) */
+                    const char *t = ls.v[i];
                     fallback_row_t r = {f, pg->start + (int64_t)i, xstrndup(t, take_chars(t, FIND_FALLBACK_SNIPPET))};
-                    free(t);
                     vec_push(&rows, r);
                 }
                 strvec_free(&ls);

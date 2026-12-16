@@ -61,7 +61,8 @@ class Client:
             res = {"content": self.buffers.get(p["path"]) or open(p["path"]).read()}
         elif method == "fs/write_text_file":
             if not getattr(self, "drop_writes", False):  # drop_writes: an editor that only updates its buffer
-                open(p["path"], "w").write(p["content"])
+                # format_writes: an editor whose format-on-save changes the text it saves
+                open(p["path"], "w").write(p["content"] + (" (formatted)" if getattr(self, "format_writes", False) else ""))
         elif method == "terminal/create":
             pr = subprocess.run([p["command"], *p.get("args", [])], cwd=p.get("cwd"), capture_output=True, text=True)
             self.terms["t1"] = pr
@@ -129,6 +130,11 @@ r, fr = prompt(c, sid, "read:buf.txt")
 check("fs read", any(f.get("method") == "fs/read_text_file" for f in fr) and "unsaved editor buffer" in texts(fr), texts(fr))
 r, fr = prompt(c, sid, "write:out.txt:bridged write")
 check("fs write", any(f.get("method") == "fs/write_text_file" for f in fr) and open("out.txt").read() == "bridged write")
+# the reported size is the text the client saved after its format-on-save (omp 1e8267fc2d)
+c.format_writes = True
+r, fr = prompt(c, sid, "write:fmt.txt:abc")
+c.format_writes = False
+check("fs write saved bytes", open("fmt.txt").read() == "abc (formatted)" and "Successfully wrote 15 bytes" in texts(fr), texts(fr))
 # a write the editor acknowledges but never persists fails instead of reporting success (omp routeWriteThroughBridge)
 open("kept.txt", "w").write("old content\n")
 c.drop_writes = True

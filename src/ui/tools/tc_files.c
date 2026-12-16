@@ -1326,11 +1326,19 @@ void tc_edit(const tc_call_t *c, int width, strvec_t *out) {
     char *hl_path = NULL;
     if (!raw_path && detail_path) raw_path = detail_path;
     if (!raw_path) {
-        /* first `[PATH#TAG]` header of hashline input */
+        /* the first `@@:open path` header of sloppy input, else the first `[PATH#TAG]` header of hashline input */
         const char *in = json_get_str(c->args, "input");
-        const char *lb = in ? strchr(in, '[') : NULL;
-        const char *hash = lb ? strpbrk(lb, "#]") : NULL;
-        if (lb && hash) hl_path = xstrndup(lb + 1, (size_t)(hash - lb - 1));
+        while (in && (*in == ' ' || *in == '\t' || *in == '\r' || *in == '\n')) in++;
+        if (in && str_starts(in, "@@:open ")) {
+            const char *p = in + 8, *e = p + strcspn(p, "\r\n");
+            while (p < e && (*p == ' ' || *p == '\t')) p++;
+            while (e > p && (e[-1] == ' ' || e[-1] == '\t')) e--;
+            hl_path = xstrndup(p, (size_t)(e - p));
+        } else {
+            const char *lb = in ? strchr(in, '[') : NULL;
+            const char *hash = lb ? strpbrk(lb, "#]") : NULL;
+            if (lb && hash) hl_path = xstrndup(lb + 1, (size_t)(hash - lb - 1));
+        }
         raw_path = hl_path ? hl_path : "";
     }
     const char *op = json_get_str(c->args, "op");
@@ -1338,7 +1346,10 @@ void tc_edit(const tc_call_t *c, int width, strvec_t *out) {
     const char *rename = json_get_str(c->args, "rename");
     if (!rename) rename = json_get_str(d, "move");
     const char *title = str_eq(op, "create") ? "Create" : str_eq(op, "delete") ? "Delete" : "Edit";
-    const char *diff = c->is_error ? NULL : json_get_str(d, "diff");
+    /* rejected operations beside applied ones: error-styled, but the diff landed */
+    const char *rejected = json_get_str(d, "rejected");
+    bool failed = c->is_error && !rejected;
+    const char *diff = failed ? NULL : json_get_str(d, "diff");
     if (diff && !*diff) diff = NULL;
 
     if (c->has_result && !c->partial && !c->is_error && !diff && (str_eq(op, "delete") || rename)) {
@@ -1369,7 +1380,7 @@ void tc_edit(const tc_call_t *c, int width, strvec_t *out) {
     char *header = edit_header(width, c->cwd, title, c->is_error ? TC_ST_ERROR : TC_ST_SUCCESS, ov, raw_path, rename, suffix);
     int inner = MAX(1, width - 2);
     strvec_t body = {0};
-    if (c->is_error) {
+    if (failed) {
         const char *et = json_get_str(d, "displayErrorText");
         char *t = et ? xstrdup(et) : json_get_str(d, "errorText") ? xstrdup(json_get_str(d, "errorText")) : tc_text_of(c->content);
         if (*t) {
@@ -1426,10 +1437,19 @@ void tc_edit(const tc_call_t *c, int width, strvec_t *out) {
         free(t);
         free(p);
     }
-    /* body lines self-wrap; error/no-change rows wrap generically */
+    size_t diff_rows = diff ? body.n : 0;
+    if (rejected) {
+        char *rt = tc_replace_tabs(rejected);
+        strvec_t el = {0};
+        tc_split_lines(rt, &el);
+        for (size_t i = 0; i < el.n; i++) strvec_push_own(&body, tc_fg(TUI_TC_ERROR, el.v[i]));
+        strvec_free(&el);
+        free(rt);
+    }
+    /* diff rows self-wrap; error/no-change rows wrap generically */
     strvec_t wrapped = {0};
     for (size_t i = 0; i < body.n; i++) {
-        if (diff && !c->is_error) strvec_push(&wrapped, body.v[i]);
+        if (i < diff_rows) strvec_push(&wrapped, body.v[i]);
         else tui_wrap_text_with_ansi(body.v[i], inner, &wrapped);
     }
     while (wrapped.n && !*wrapped.v[0]) {

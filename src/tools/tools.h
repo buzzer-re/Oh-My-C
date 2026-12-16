@@ -249,7 +249,12 @@ agent_tool_t *tool_edit_new(tool_env_t *env);
 agent_tool_t *tool_bash_new(tool_env_t *env);
 agent_tool_t *tool_powershell_new(tool_env_t *env); /* Windows with Git Bash: PowerShell beside bash; NULL otherwise */
 agent_tool_t *tool_wait_new(tool_env_t *env);
+/* the session's TUI transcript draws to the user: an interactive top-level session */
+bool tools_tui_transcript(const tool_env_t *env);
 const char *tool_edit_mode_setting(void); /* edit.mode / PI_EDIT_VARIANT: an edit mode, or "none" (no edit tool, bash stays) */
+/* resolveEditMode: the edit mode for the active model ("provider/id", may be NULL): edit.modelVariants, the PI_EDIT_VARIANT
+ * pin, the per-model hashline -> replace fallback; "none" when edit.mode removes the tool (borrowed) */
+const char *tool_edit_mode_resolve(const char *model);
 /* render settled background jobs ([{jobId,label,result}]) as the async-result notice (owned) */
 char *jobs_render_results(const json_t *jobs);
 agent_tool_t *tool_grep_new(tool_env_t *env);

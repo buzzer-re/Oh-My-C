@@ -1,5 +1,4 @@
 /* iurl.h - router-handled internal URLs of the read/write tools that are not file-backed:
- *   out://       the agent's mid-turn reply channel (port of internal-urls/out-protocol.ts; out_url.c)
  *   conflict://  git merge-conflict blocks registered by `read` (internal-urls/conflict-protocol.ts,
  *                tools/conflict-detect.ts, tools/conflict-uri.ts; conflict.c)
  *   cfg://       the agent's view of the settings registry (internal-urls/cfg-protocol.ts; cfg_url.c) */
@@ -8,24 +7,11 @@
 
 #include "tools.h"
 
-/* Read a router URL handled here (out://, conflict://; cfg:// renders through read.c's resource pipeline with
+/* Read a router URL handled here (conflict://; cfg:// renders through read.c's resource pipeline with
  * cfg_resolve). Returns false when `path` is not one of them; otherwise fills `out` (errors included). */
 bool iurl_read(tool_env_t *env, const char *path, tool_result_t *out);
 /* Write a router URL handled here; false when `path` is not one of them. `content` may be NULL. */
 bool iurl_write(tool_env_t *env, const char *path, const char *content, tool_result_t *out);
-
-/* ---------- out:// ---------- */
-/* omp outRepliesActive: an explicitly configured `out.enabled` wins; unset, replies follow the interactive TUI */
-bool out_replies_active(bool tui_transcript);
-/* the session's TUI transcript draws replies (interactive top-level session) */
-bool out_tui_transcript(const tool_env_t *env);
-/* Rewrite unquoted `> out://…` redirects of a foreground bash command to private temp files (paths pushed to
- * *files, owned). Returns the rewritten command (owned) or NULL when the command has none or replies are off. */
-char *out_redirect_rewrite(const tool_env_t *env, const char *cmd, strvec_t *files);
-/* Collect the reply text written to the redirect files into out->details.replies and remove the files. */
-void out_redirect_collect(strvec_t *files, tool_result_t *out);
-/* Remove the redirect files without collecting (the command was backgrounded). */
-void out_redirect_discard(strvec_t *files);
 
 /* ---------- conflict:// ---------- */
 typedef struct conflict_history conflict_history_t;
@@ -54,9 +40,18 @@ json_t *cfg_parse(const json_t *setting, const char *text, char **err);
 const json_t *cfg_value(const json_t *setting);
 
 /* ---------- git:// (git_url.c) ---------- */
-/* resolve a git:// URL (selectors peeled) for the repository of `cwd`: the Markdown resource (owned) and whether it is
- * immutable (a commit named by its full sha); -1 with *err (owned) */
-int git_url_resolve(const char *cwd, const char *url, char **content, bool *immutable, char **err);
+typedef struct {
+    char *content; /* the resource (owned) */
+    size_t len;
+    bool immutable; /* a commit or range named by full shas, or anything git://show returns */
+    bool binary;    /* git://show of a non-UTF-8 blob or a PDF: bytes `read` decodes like a local file */
+    char *name;     /* git://show of a blob: its file name (owned), for the file pipeline */
+} git_resource_t;
+struct artifact_store;
+/* resolve a git:// URL (selectors peeled) for the repository of `cwd`; `spill` (may be NULL) saves patches past 64 KiB as
+ * local://<N>.log. 0 with *out, -1 with *err (owned) */
+int git_url_resolve(const char *cwd, struct artifact_store *spill, const char *url, git_resource_t *out, char **err);
+void git_resource_free(git_resource_t *r);
 
 /* ---------- session:// (session_url.c) ---------- */
 /* resolve a session:// URL (selectors peeled): the Markdown resource and its session file (*source_path, NULL for the

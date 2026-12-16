@@ -1084,39 +1084,37 @@ bool tv_history_options(const char *query, const char *title, bool reader_drops_
     static const int COMPACT[TV_KINDS] = {TV_AUTO, TV_AUTO, TV_OMIT, TV_AUTO, TV_OMIT};
     const int *defaults = budget ? COMPACT : COMPLETE;
     for (int k = 0; k < TV_KINDS; k++) o->detail[k] = defaults[k];
-    /* the detail is parsed before the budget: its error wins */
+    /* the detail is parsed before the budget: its error wins. One global level sets the visible kinds (thinking needs
+     * a per-kind request); `kind:level` pairs override it, else the defaults (`brief,user:full`, omp bbd292745c) */
     if (detail) {
-        int all = parse_level(detail);
-        if (all == TV_AUTO) {
-            for (int k = 0; k < TV_KINDS; k++) o->detail[k] = COMPACT[k];
-        } else if (all >= 0) { /* a global level sets the visible kinds; thinking needs a per-kind request */
-            for (int k = 0; k < TV_KINDS; k++) o->detail[k] = all;
-            o->detail[2] = TV_OMIT;
-        } else {
-            strvec_t pairs = str_split(detail, ",");
-            for (size_t i = 0; i < pairs.n && ok; i++) {
-                char *colon = strchr(pairs.v[i], ':');
-                int kind = -1, level = -2;
-                if (colon) {
-                    *colon = 0;
-                    for (int k = 0; k < TV_KINDS; k++)
-                        if (str_eq(pairs.v[i], KIND_NAMES[k])) kind = k;
-                    /* `split(":")`: a second colon leaves the level short */
-                    char *rest = colon + 1;
-                    char *c2 = strchr(rest, ':');
-                    if (c2) *c2 = 0;
-                    level = parse_level(rest);
-                }
-                if (kind < 0 || level < -1) {
-                    *err = xasprintf("history:// detail takes auto, omit, brief, normal, full, or kind:level pairs like "
-                                     "user:full,call:brief; got \"%s\"",
-                                     detail);
-                    ok = false;
-                } else
-                    o->detail[kind] = level;
-            }
-            strvec_free(&pairs);
+        strvec_t parts = str_split(detail, ",");
+        bool global = false;
+        for (size_t i = 0; i < parts.n && ok; i++) {
+            if (strchr(parts.v[i], ':')) continue;
+            int all = parse_level(parts.v[i]);
+            if (all < -1 || global) ok = false;
+            global = true;
+            for (int k = 0; k < TV_KINDS && ok; k++) o->detail[k] = all == TV_AUTO ? COMPACT[k] : k == 2 ? TV_OMIT : all;
         }
+        for (size_t i = 0; i < parts.n && ok; i++) {
+            char *colon = strchr(parts.v[i], ':');
+            if (!colon) continue;
+            *colon = 0;
+            int kind = -1;
+            for (int k = 0; k < TV_KINDS; k++)
+                if (str_eq(parts.v[i], KIND_NAMES[k])) kind = k;
+            /* `split(":")`: a second colon leaves the level short */
+            char *rest = colon + 1, *c2 = strchr(rest, ':');
+            if (c2) *c2 = 0;
+            int level = parse_level(rest);
+            if (kind < 0 || level < -1) ok = false;
+            else o->detail[kind] = level;
+        }
+        strvec_free(&parts);
+        if (!ok)
+            *err = xasprintf("history:// detail takes one level (auto, omit, brief, normal, full), kind:level pairs with kinds "
+                             "user, assistant, thinking, call, result, or both, like brief,user:full; got \"%s\"",
+                             detail);
     }
     /* a reader whose classifier refuses reasoning never gets thinking quoted */
     if (reader_drops_thinking) o->detail[2] = TV_OMIT;
@@ -1172,26 +1170,38 @@ bool tv_session_options(const char *query, const char *title, tv_opts_t *o, char
         if (all >= -1)
             for (int k = 0; k < TV_KINDS; k++) o->detail[k] = all;
         else {
-            for (int k = 0; k < TV_KINDS; k++) o->detail[k] = TV_AUTO;
-            strvec_t pairs = str_split(detail, ",");
-            for (size_t i = 0; i < pairs.n && ok; i++) {
-                char *colon = strchr(pairs.v[i], ':');
-                int kind = -1, level = -2;
-                if (colon) {
-                    *colon = 0;
-                    for (int k = 0; k < TV_KINDS; k++)
-                        if (str_eq(pairs.v[i], KIND_NAMES[k])) kind = k;
-                    char *rest = colon + 1, *c2 = strchr(rest, ':');
-                    if (c2) *c2 = 0;
-                    level = parse_level(rest);
+            /* kind:level pairs, or one level the pairs override (`brief,user:full`); a global level does not opt into
+             * thinking, only a `thinking:` pair does (omp bbd292745c) */
+            int global = -2, pinned[TV_KINDS];
+            for (int k = 0; k < TV_KINDS; k++) pinned[k] = -2;
+            strvec_t parts = str_split(detail, ",");
+            for (size_t i = 0; i < parts.n && ok; i++) {
+                char *colon = strchr(parts.v[i], ':');
+                if (!colon) {
+                    int level = parse_level(parts.v[i]);
+                    if (level < -1 || global != -2) ok = false;
+                    global = level;
+                    continue;
                 }
-                if (kind < 0 || level < -1) {
-                    *err = xasprintf("Invalid session:// detail \"%s\". Use brief|normal|full or kind:level pairs.", detail);
-                    ok = false;
-                } else if (level >= 0)
-                    o->detail[kind] = level;
+                *colon = 0;
+                int kind = -1;
+                for (int k = 0; k < TV_KINDS; k++)
+                    if (str_eq(parts.v[i], KIND_NAMES[k])) kind = k;
+                char *rest = colon + 1, *c2 = strchr(rest, ':');
+                if (c2) *c2 = 0;
+                int level = parse_level(rest);
+                if (kind < 0 || level < -1) ok = false;
+                else pinned[kind] = level;
             }
-            strvec_free(&pairs);
+            strvec_free(&parts);
+            if (!ok)
+                *err = xasprintf("Invalid session:// detail \"%s\". Use one level (auto|omit|brief|normal|full), kind:level pairs "
+                                 "with kinds user|assistant|thinking|call|result, or both, like brief,user:full.",
+                                 detail);
+            for (int k = 0; k < TV_KINDS && ok; k++) {
+                int level = pinned[k] != -2 ? pinned[k] : k == 2 ? -2 : global;
+                o->detail[k] = level >= 0 ? level : TV_AUTO;
+            }
         }
     }
     if (ok && turns) {
