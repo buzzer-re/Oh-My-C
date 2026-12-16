@@ -950,7 +950,9 @@ void mention_paint(const mention_snap_t *s, int selected, const char *effort, bo
     const mention_item_t *sel_it = selected >= 0 && (size_t)selected < s->items.n ? s->items.v[selected] : NULL;
     bool show_level = level && sel_it && sel_it->effort_selector && sel_it->efforts.n;
     int budget = MAX(3, max_lines - (strip ? 1 : 0) - (show_level ? 1 : 0));
-    int content = MAX(16, MIN(width - 1, 108));
+    /* the full width, as the slash popup takes; an overflowing list keeps the last column for its scrollbar
+     * (omp e31058a3fe) */
+    int content = MAX(16, width - ((int)v->order.n > budget ? 1 : 0));
     /* aligned column widths over every item */
     int wglyph = 1, wlabel = 0, wdetail = 0, wtags = 0, wmeta = 0, wright = 0;
     size_t n = s->items.n;
@@ -978,10 +980,12 @@ void mention_paint(const mention_snap_t *s, int selected, const char *effort, bo
     int facts_total = (fmeta ? 2 + fmeta : 0) + (fright ? 2 + fright : 0);
     int tags_col = wtags > 0 ? MIN(18, wtags) : 0;
     int tags_total = tags_col ? 2 + tags_col : 0;
-    int avail = MAX(10, content - prefix_w - facts_total - tags_total);
+    int avail = MAX(10, content - 1 - prefix_w - facts_total - tags_total); /* one cell of end margin */
     int label_col = MIN(30, MAX(10, MIN(wlabel, avail * 55 / 100)));
     int rem = avail - label_col - 2;
-    int detail_col = wdetail > 0 && rem >= 8 ? MIN(48, MIN(wdetail, rem)) : 0;
+    /* the detail column (else the label cell) takes the slack, so tags and facts end at the right edge */
+    int detail_col = wdetail > 0 && rem >= 8 ? rem : 0;
+    int label_span = detail_col > 0 ? label_col : avail;
     VEC(painted_t) painted = {0};
     for (size_t r = 0; r < v->order.n; r++) {
         const mention_row_t *row = &v->order.v[r];
@@ -1022,7 +1026,7 @@ void mention_paint(const mention_snap_t *s, int selected, const char *effort, bo
         sb_t cell = SB_INIT;
         sb_append(&cell, ls);
         if (right_cols) {
-            char *p = spaces(MAX(0, label_col - tui_visible_width(ls)));
+            char *p = spaces(MAX(0, label_span - tui_visible_width(ls)));
             sb_append(&cell, p);
             free(p);
         }
