@@ -332,7 +332,7 @@ static size_t esc_len(const char *p) {
 }
 
 static char *qs_deco(void *ud, tui_editor_t *ed, size_t line, size_t seg_start, const char *row, int room) {
-    if (!ed->lines.n || !ui_queue_shorthand(ed->lines.v[0])) return NULL;
+    if (!ed->lines.n || !ui_queue_shorthand(ed->lines.v[0])) return ui_draft_sigil_deco(ed, line, seg_start, row);
     char *text = tui_editor_get_text(ed);
     size_t plen = 0;
     ui_qranges_t marks = {0};

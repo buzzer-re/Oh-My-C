@@ -277,6 +277,12 @@ bool ui_working_busy(ui_t *u); /* a retry countdown or compaction row replaces t
 char *ui_keywords_paint(const char *row, const char *reset_to, double phase, const char *only_fg);
 /* the composer's row decoration: the gradient, animated while the prompt is focused and motion allows */
 void ui_keywords_attach(ui_t *u);
+/* the draft's mode from its leading sigil (composer draftMode): `!` bash, `$ ` python, `?` btw; `!!` / `$$` keep the run
+ * from the model (*excluded); *sigil_at / *sigil_len locate the sigil (any may be NULL) */
+enum { UI_DRAFT_NONE, UI_DRAFT_BASH, UI_DRAFT_PYTHON, UI_DRAFT_BTW };
+int ui_draft_mode(const char *text, bool *excluded, size_t *sigil_at, size_t *sigil_len);
+/* the draft's sigil in its mode's color on the composer's first row (omp d31d06cda7); NULL when nothing changes */
+char *ui_draft_sigil_deco(tui_editor_t *ed, size_t line, size_t seg_start, const char *row);
 void ui_chat_rebuild(ui_t *u); /* replay the transcript from the session tree (resume, branch, reload) */
 /* detectCacheInvalidation(prev usage, current usage): reprocessed prompt tokens, 0 = no invalidation */
 int64_t ui_detect_cache_invalidation(const json_t *prev, const json_t *cur);
