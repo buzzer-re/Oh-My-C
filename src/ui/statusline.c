@@ -806,6 +806,40 @@ static char *model_label(const segctx_t *c) {
     return clean;
 }
 
+
+/* SessionManager.getAssistantCacheStatistics: input, cache-read and cache-write tokens of the branch's assistant
+ * messages since its latest compaction or reset boundary, so auxiliary calls and subagent traffic stay out of
+ * cache_hit; rescanned only when the leaf moves */
+static void assistant_cache_usage(const app_t *a, double *in, double *cr, double *cw) {
+    static const session_t *memo_session;
+    static char *memo_leaf;
+    static double m_in, m_cr, m_cw;
+    if (!a || !a->session) return;
+    char *leaf = session_leaf_dup(a->session);
+    if (a->session != memo_session || !str_eq(leaf, memo_leaf)) {
+        m_in = m_cr = m_cw = 0;
+        json_t *path = leaf ? session_path_to(a->session, leaf) : NULL;
+        const json_t *e;
+        json_arr_foreach(path, i, e) {
+            const char *t = json_get_str(e, "type");
+            if (str_eq(t, "compaction") || str_eq(t, "reset_boundary")) {
+                m_in = m_cr = m_cw = 0;
+                continue;
+            }
+            const json_t *msg = json_get(e, "message"), *u = json_get(msg, "usage");
+            if (!str_eq(t, "message") || !str_eq(json_get_str(msg, "role"), "assistant") || !json_is_obj(u)) continue;
+            m_in += json_get_num(u, "input", 0), m_cr += json_get_num(u, "cacheRead", 0), m_cw += json_get_num(u, "cacheWrite", 0);
+        }
+        json_free(path);
+        memo_session = a->session;
+        free(memo_leaf);
+        memo_leaf = leaf;
+        leaf = NULL;
+    }
+    free(leaf);
+    *in = m_in, *cr = m_cr, *cw = m_cw;
+}
+
 static char *render_segment(const char *id, const segctx_t *c) {
     const app_t *a = c->a;
     if (str_eq(id, "pi")) {
@@ -1270,9 +1304,12 @@ static char *render_segment(const char *id, const segctx_t *c) {
         else if (str_eq(id, "cache_read")) v = cr, icon = sym("icon.cache");
         else if (str_eq(id, "cache_write")) v = cw, icon = sym("icon.cache");
         else if (str_eq(id, "cache_hit")) {
-            if (!cr) return NULL;
+            /* the agent's own assistant turns since the latest compaction or reset (omp 3ebf3b336d) */
+            double hin = 0, hcr = 0, hcw = 0;
+            assistant_cache_usage(a, &hin, &hcr, &hcw);
+            if (!hcr || !(hcr + hcw + hin)) return NULL;
             char t[32];
-            snprintf(t, sizeof t, "%.2f%%", cr / (cr + cw + in) * 100);
+            snprintf(t, sizeof t, "%.2f%%", hcr / (hcr + hcw + hin) * 100);
             char *p = fgw(TUI_TC_STATUS_LINE_SPEND, t);
             char *r = xasprintf("%s %s", sym("icon.cache"), p);
             free(p);
