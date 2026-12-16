@@ -692,7 +692,7 @@ static void test_markdown(void) {
     free(s);
 }
 
-/* ---------- golden transcript renders (captures of omp under tmux, titanium theme; recaptured from v19.4.0) ----------
+/* ---------- golden transcript renders (captures of omp under tmux, titanium theme; recaptured from v19.4.0; basic and lists from v19.7.0) ----------
  * tests/tui/golden/<name>.ansi are `tmux capture-pane -e` cuts (tests/tui/mkgolden.py) of the reference app
  * rendering tests/tui/fixtures/<name>.md through the mock model. tmux re-encodes SGR, so both sides are
  * reduced to cells: every visible character tagged with its effective attributes and colors. */

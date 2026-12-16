@@ -18,9 +18,9 @@
 
  [3m[38;2;0;180;255mH4 heading[0m
 
- [2m[1m[38;2;0;180;255mH5 heading[0m
+ [1;2m[38;2;0;180;255mH5 heading[0m
 
- [2m[3m[38;2;0;180;255mH6 heading[0m
+ [2;3m[38;2;0;180;255mH6 heading[0m
 
  Line with trailing two spaces
  hard break and a
