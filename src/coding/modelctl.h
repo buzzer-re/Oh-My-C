@@ -48,7 +48,9 @@ int64_t app_anthropic_wrap_up_key(app_t *a); /* wrap-up window to steer the mode
 
 /* slash commands: reply text (owned), or NULL for an unknown argument (the caller prints the usage) */
 /* /fast (ultrafast false) or /ultrafast: toggle, `on` or `off` (and `/fast ultra`) */
-char *modelctl_speed_command(app_t *a, bool ultrafast, const char *arg);
+/* a speed reply: a confirmation, a result that always shows, or an error that fails the command */
+typedef enum { MODELCTL_CONFIRM, MODELCTL_RESULT, MODELCTL_ERROR } modelctl_reply_t;
+char *modelctl_speed_command(app_t *a, bool ultrafast, const char *arg, modelctl_reply_t *kind);
 const char *modelctl_fast_tier_label(app_t *a); /* /session info "Fast tier": Ultrafast, Fast (priority), off */
 char *modelctl_slow_mode_label(app_t *a);       /* /session info "Slow mode": off, flex tier, the Anthropic window (owned) */
 /* /slow: toggle, `on` or `off` */

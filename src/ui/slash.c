@@ -132,6 +132,14 @@ static char *live_description(void *ud, const char *name) {
     }
     if (!strcmp(name, "schedule")) return ix_schedule_count() ? xasprintf("Scheduled: %zu", ix_schedule_count()) : NULL;
     if (!strcmp(name, "extended-context")) return modelctl_extended_context_description();
+    if (!strcmp(name, "fast") || !strcmp(name, "ultrafast")) { /* speedToggle getTuiAutocompleteDescription */
+        bool ultra = !strcmp(name, "ultrafast");
+        const char *label = ultra ? "Ultrafast" : "Fast";
+        if (a->model && !ai_realizes_service_tier_setting(ai_model_speed_tier(ultra ? AI_SPEED_ULTRAFAST : AI_SPEED_FAST), a->model))
+            return xasprintf("%s: unavailable for %s", label, a->model->id);
+        bool uon = app_ultrafast_mode_enabled(a), on = ultra ? uon : !uon && app_fast_mode_enabled(a);
+        return xasprintf("%s: %s", label, on ? "on" : "off");
+    }
     if (!strcmp(name, "effort")) /* configuredThinkingLevel(): none for a model without a reasoning dial */
         return xasprintf("Thinking: %s", slash_configured_thinking(a));
     if (!strcmp(name, "clear")) return xstrdup(u->worker_running ? "Clear: unavailable while streaming" : "Clear: drop context, keep session");

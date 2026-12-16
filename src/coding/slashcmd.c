@@ -554,9 +554,10 @@ static char *lower_trim(const char *args) {
 static void h_fast(const slash_parsed_t *c, slash_rt_t *rt, slash_result_t *res) {
     char *arg = lower_trim(c->args);
     bool ultra = str_eq(c->name, "ultrafast");
-    char *m = modelctl_speed_command(rt->app, ultra, arg);
-    if (m) out(rt, m);
-    else usage(rt, res, ultra ? SPEED_USAGE("ultrafast") : SPEED_USAGE("fast"));
+    modelctl_reply_t kind;
+    char *m = modelctl_speed_command(rt->app, ultra, arg, &kind);
+    if (m && kind != MODELCTL_ERROR) out(rt, m);
+    else usage(rt, res, m ? m : ultra ? SPEED_USAGE("ultrafast") : SPEED_USAGE("fast")); /* a rejected speed fails */
     free(m);
     free(arg);
 }

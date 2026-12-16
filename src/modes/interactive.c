@@ -3645,14 +3645,15 @@ static bool handle_command_inner(ui_t *u, const char *line) {
         char *low = str_trim(arg);
         for (char *p = low; *p; p++) *p = (char)tolower((unsigned char)*p);
         bool speed = !strcmp(cmd, "fast") || !strcmp(cmd, "ultrafast");
-        char *m = speed                  ? modelctl_speed_command(a, !strcmp(cmd, "ultrafast"), low)
+        modelctl_reply_t kind = MODELCTL_CONFIRM;
+        char *m = speed                  ? modelctl_speed_command(a, !strcmp(cmd, "ultrafast"), low, &kind)
                   : !strcmp(cmd, "slow") ? modelctl_slow_command(a, low)
                                          : modelctl_extended_context_command(arg);
         const char *use = !strcmp(cmd, "fast")        ? SPEED_USAGE("fast")
                           : !strcmp(cmd, "ultrafast") ? SPEED_USAGE("ultrafast")
                           : !strcmp(cmd, "slow")      ? SPEED_USAGE("slow")
                                                       : "Usage: /extended-context [on|off|status]";
-        add_notice(u, "info", m ? m : use);
+        add_notice(u, kind == MODELCTL_ERROR ? "warning" : "info", m ? m : use); /* a rejected speed warns */
         free(m);
         free(low);
         tui_request_render(u->tui);

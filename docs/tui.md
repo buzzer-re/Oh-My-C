@@ -227,7 +227,10 @@ segment out-ranks every other command (`collapseSkillNamespace`); accepting the 
 the skills. A `/token` after prompt text (`fix it /co`) completes skills and replaces just the token
 (`buildMidPromptSkillCompletions`); once a name prefix is typed it also offers the inline commands (`inline: true` rows
 of `slash-commands.json`: `/advisor`, `/fast`, `/ultrafast`, `/slow`, `/effort`, `/settings`, `/model`, `/switch`,
-`/session`, `/jobs`, `/usage`, `/todo`, `/debug`, `/dirs`, `/hotkeys`, `/tools`, `/context`, `/changelog`, …), ranked by
+`/session`, `/jobs`, `/usage`, `/todo`, `/debug`, `/dirs`, `/hotkeys`, `/tools`, `/context`, `/changelog`, …; `/fast` and
+`/ultrafast` describe themselves `Fast: on|off`, or `Fast: unavailable for <model id>` on a model without the tier, and a
+rejected speed warns `<Tier> is unavailable for <model id>.` (Ultrafast on a Fast-only model adds `Use /fast on.` or `Fast is
+already on.`; an accepted Ultrafast that runs as Fast says `fell back to Fast`), RPC/ACP getting it as a failed command), ranked by
 exact (1000) or prefix (900) name/alias hits. Enter runs the highlighted command with only the `/invocation` removed
 (an undoable edit; the rest of the draft and its attachments stay); Tab spells its name, and a command with reviewed
 choices (`inlineArguments` on/off toggles, the live effort levels, subcommands marked `inline`) opens them at
