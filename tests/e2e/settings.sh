@@ -46,14 +46,14 @@ check "guard off edit"     "the header needs this file's current tag"  "${SENV[@
 IPROMPT='think:hm|Fixing it.\n\n@@:open inl.txt\n@@:find\nhello\n@@:rep\nworld\n*** End Patch\n\nDone.'
 printf 'hello\n' > "$T/swork/inl.txt"
 scfg 'edit:\n  mode: sloppy\n'
-check "inline recovered"   'Tool said: [inl.txt'  "${SENV[@]}" "$B" --model mock/mock-1 --no-session -p "$IPROMPT"
+check "inline recovered"   'Tool said: [inl.txt'  env -u PI_EDIT_VARIANT "${SENV[@]}" "$B" --model mock/mock-1 --no-session -p "$IPROMPT"
 check "inline applied"     'world'  cat "$T/swork/inl.txt"
 printf 'hello\n' > "$T/swork/inl.txt"
 scfg 'edit:\n  mode: sloppy\n  recoverInlineEdits: false\n'
-"${SENV[@]}" "$B" --model mock/mock-1 --no-session -p "$IPROMPT" >/dev/null 2>&1 </dev/null
+env -u PI_EDIT_VARIANT "${SENV[@]}" "$B" --model mock/mock-1 --no-session -p "$IPROMPT" >/dev/null 2>&1 </dev/null
 check "inline off"         'hello'  cat "$T/swork/inl.txt"
 scfg 'edit:\n  mode: hashline\n'
-"${SENV[@]}" "$B" --model mock/mock-1 --no-session -p "$IPROMPT" >/dev/null 2>&1 </dev/null
+env -u PI_EDIT_VARIANT "${SENV[@]}" "$B" --model mock/mock-1 --no-session -p "$IPROMPT" >/dev/null 2>&1 </dev/null
 check "inline hashline"    'hello'  cat "$T/swork/inl.txt"
 rm -f "$T/sagent/config.yml"
 cd "$T/work"

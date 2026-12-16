@@ -48,6 +48,9 @@ for _ in $(seq 50); do (exec 3<>/dev/tcp/127.0.0.1/$PORT) 2>/dev/null && break; 
 # the suite may run under an agent's bash tool: its session identity must not reach the commands checked below (omp's
 # `!` commands inherit PI_TOOL_CALL_ID, as omc's do)
 unset PI_SESSION_ID PI_SESSION_FILE PI_TOOL_CALL_ID OMP_BASH_SESSION
+# the checks were written against hashline edits and reads; omp 19.7 made `@@:open` sloppy the default (f45b353eba), so
+# the suite pins hashline and the checks of another mode set theirs (a config `edit.mode` check unsets the pin)
+export PI_EDIT_VARIANT=hashline
 export OMC_CODING_AGENT_DIR="$T/agent" MOCK_KEY=x OMC_NO_TITLE=1 OMC_NO_LOCAL_DISCOVERY=1 OMC_NO_UPDATE_CHECK=1 PI_INTENT_TRACING=1
 # the Codex client version stays at the pin unless a check unsets this (its npm refresh would reach the registry)
 export PI_AI_CODEX_CLIENT_VERSION=0.169.0
@@ -233,17 +236,17 @@ rm -rf gsp
 # an edit in a sibling worktree of the session's repository names it (omp 4fa2df9495, 9d5fcdebb3)
 mkdir -p "$T/wtr" && (cd "$T/wtr" && git init -q -b main . && git config user.email a@b && git config user.name a && echo one > f.txt && git add f.txt && git commit -qm i && git worktree add -q -b feat ../wtr2 2>/dev/null)
 printf 'edit:\n  mode: replace\n' > "$T/agent/config.yml"
-check "edit worktree note" $'\n'"Edited worktree: feat (session: main)"  bash -c "cd '$T/wtr' && '$B' --model mock/mock-1 --no-session --mode json -p 'call:edit:{\"path\":\"../wtr2/f.txt\",\"old_string\":\"one\",\"new_string\":\"two\"}' </dev/null | python3 -I -c 'import json,sys
+check "edit worktree note" $'\n'"Edited worktree: feat (session: main)"  bash -c "cd '$T/wtr' && env -u PI_EDIT_VARIANT '$B' --model mock/mock-1 --no-session --mode json -p 'call:edit:{\"path\":\"../wtr2/f.txt\",\"old_string\":\"one\",\"new_string\":\"two\"}' </dev/null | python3 -I -c 'import json,sys
 for l in sys.stdin:
     e=json.loads(l)
     if e.get(\"type\")==\"tool_execution_end\": print(\"\\n\".join(c.get(\"text\",\"\") for c in e[\"result\"][\"content\"]))'"
-check "edit same checkout" "no note"  bash -c "cd '$T/wtr' && '$B' --model mock/mock-1 --no-session --mode json -p 'call:edit:{\"path\":\"f.txt\",\"old_string\":\"one\",\"new_string\":\"two\"}' </dev/null | grep -q 'Edited worktree' && echo note || echo no note"
+check "edit same checkout" "no note"  bash -c "cd '$T/wtr' && env -u PI_EDIT_VARIANT '$B' --model mock/mock-1 --no-session --mode json -p 'call:edit:{\"path\":\"f.txt\",\"old_string\":\"one\",\"new_string\":\"two\"}' </dev/null | grep -q 'Edited worktree' && echo note || echo no note"
 # plain-display ranged reads join their ranges with a `…` row and add no off-window block lines (omp b9cb7b16eb);
 # readLineNumbers rows outside hashline mode are `N|text` (formatSingleLine)
 printf 'function outer() {\n  const a = 1;\n  const b = 2;\n  const c = 3;\n  return a;\n}\n' > blk.js
-check "read plain ranges" $'const a = 1;\n…\n  return a;\n}'  "$B" --model mock/mock-1 --no-session -p 'read:blk.js:2-2,5-6'
+check "read plain ranges" $'const a = 1;\n…\n  return a;\n}'  env -u PI_EDIT_VARIANT "$B" --model mock/mock-1 --no-session -p 'read:blk.js:2-2,5-6'
 printf 'edit:\n  mode: replace\nreadLineNumbers: true\n' > "$T/agent/config.yml"
-check "read numbered rows" $'Tool said: 2|  const a = 1;\n…\n5|  return a;'  "$B" --model mock/mock-1 --no-session -p 'read:blk.js:2-2,5-5'
+check "read numbered rows" $'Tool said: 2|  const a = 1;\n…\n5|  return a;'  env -u PI_EDIT_VARIANT "$B" --model mock/mock-1 --no-session -p 'read:blk.js:2-2,5-5'
 rm -f blk.js
 # a blank glob pattern keeps the search path (omp 41a8470214)
 mkdir -p gblank && touch gblank/q.txt
@@ -409,6 +412,11 @@ check "replace error"   "Could not find a close enough match in rp.txt"  env PI_
 printf 'start();\nconst timeout = 1000;\nfinish();\n' > sl.ts
 check "sloppy mode"     "[sl.ts]"  env PI_EDIT_VARIANT=sloppy "$B" --model mock/mock-1 -p 'call:edit:{"input":"@@:open sl.ts\n@@:find\nconst timeout = 1000;\n@@:rep\nconst timeout = 5000;\n@@:find\nfinish();\n@@:before\nlog();\n"}'
 check "sloppy result"   $'start();\nconst timeout = 5000;\nlog();\nfinish();'  cat sl.ts
+# the default edit mode is the `@@:open` sloppy format (omp f45b353eba)
+printf 'x = 1\n' > dflt.txt
+check "default edit mode" "[dflt.txt]"  env -u PI_EDIT_VARIANT "$B" --model mock/mock-1 -p 'call:edit:{"input":"@@:open dflt.txt\n@@:find\nx = 1\n@@:rep\nx = 2\n"}'
+check "default edit result" "x = 2"  cat dflt.txt
+rm -f dflt.txt
 check "todo tool"      "Remaining items (2)"  "$B" --model mock/mock-1 -p "todo:first,second"
 # done/drop/rm take several tasks: an array or a flattened list (omp f87959c6a6)
 check "todo several"   "Overall: 2/3 done, 1 open."  "$B" --model mock/mock-1 --no-session -p 'seq:[["todo",{"op":"init","items":["ta","tb","tc"]}],["todo",{"op":"done","task":"ta; tb"}]]'
@@ -560,7 +568,7 @@ for m in r["messages"]:
         if t.startswith("# Sub") or t.startswith("history://"): out.append(t)
 open(sys.argv[2],"w").write("\n=====\n".join(out))' "$T/req.jsonl" "$T/hist.out"
 check "history view complete" $'Detail: user full, assistant full, thinking omit, call normal, result omit\n#1 · '  cat "$T/hist.out"
-check "history view lookups" $'call read ×4: a.txt, b.txt, src/{x/c.txt, d.txt} · ✓11\ncall grep: `alpha` · ✓16\ncall bash: echo hi · ✓3\ncall bash: false · ✗26\nassistant: Tool said: (no output)'  cat "$T/hist.out"
+check "history view lookups" $'call read ×4: a.txt, b.txt, src/{x/c.txt, d.txt} · ✓81\ncall grep: `alpha` · ✓21\ncall bash: echo hi · ✓3\ncall bash: false · ✗26\nassistant: Tool said: (no output)'  cat "$T/hist.out"
 # a global detail level and a budget leave thinking out; only a per-kind request quotes it (omp 2eafa38324)
 check "history view brief" $'Detail: user brief, assistant brief, thinking omit, call brief, result brief\n'  cat "$T/hist.out"
 check "history view budget" $'Detail: user full, assistant full, thinking omit, call full, result full · 16 records dropped from the middle to fit 500 chars\n[… 16 records dropped, turn 1]'  cat "$T/hist.out"
