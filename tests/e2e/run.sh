@@ -221,6 +221,12 @@ check "glob none"      "No files found matching pattern" "$B" --model mock/mock-
 mkdir -p gsp && : > "gsp/a deep research b.md" && : > gsp/x.ts
 check "glob spaced name" 'a deep research b.md'  "$B" --model mock/mock-1 -p 'call:glob:{"path":"gsp/*deep research*.md"}'
 check "glob bare globs split" 'x.ts'  bash -c "cd gsp && '$B' --model mock/mock-1 -p 'call:glob:{\"path\":\"*.ts *.md\"}' </dev/null"
+# `!glob` entries exclude files and folders below the searched paths; an anchored one is rebased per root (omp f8f88c9518)
+mkdir -p gex/src/gen gex/gen && touch gex/src/a.ts gex/src/a.test.ts gex/src/gen/b.ts gex/gen/c.ts
+check "glob exclusions" $'Tool said: # src/\na.ts'  bash -c "cd gex && '$B' --model mock/mock-1 -p 'call:glob:{\"path\":\"**/*.ts;!*.test.ts;!gen\"}' </dev/null"
+check "glob anchored exclusion" $'Tool said: # src/\na.test.ts\na.ts\n## gen/\nb.ts'  bash -c "cd gex && '$B' --model mock/mock-1 -p 'call:glob:{\"path\":\"**/*.ts;!./gen\"}' </dev/null"
+check "glob only exclusions" $'Tool said: # gen/\nc.ts'  bash -c "cd gex && '$B' --model mock/mock-1 -p 'call:glob:{\"path\":\"!src\"}' </dev/null"
+check "grep anchored exclusion" "No matches found"  bash -c "cd gex && echo hit > src/gen/b.ts && '$B' --model mock/mock-1 -p 'call:grep:{\"pattern\":\"hit\",\"path\":\"src;!./src/gen\"}' </dev/null"
 rm -rf gsp
 # the schema bounds limit to 1-200 (omp 1d9d5d1d46: no silent clamp); glob validates its own arguments: a `pattern` is
 # scoped under `path`, other unknown keys are refused, a list of missing paths names each

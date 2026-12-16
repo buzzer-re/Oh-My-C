@@ -645,7 +645,7 @@ static void search_targets(const approval_call_t *c, search_kind_t kind, strvec_
         strvec_free(&parts);
         for (size_t i = 0; i < cands.n; i++) {
             const char *cand = cands.v[i];
-            if (kind == SR_GREP && cand[0] == '!') { /* `!glob` exclusions search nothing */
+            if (kind != SR_FIND && cand[0] == '!') { /* `!glob` exclusions search nothing (grep, glob) */
                 exclusion = true;
                 continue;
             }

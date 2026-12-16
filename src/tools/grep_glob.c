@@ -533,7 +533,7 @@ static bool is_internal_url(const char *s) {
 }
 
 /* splitDelimitedPathEntry with mixedLocalPaths (omp 12a095085d, 1f08eab663, a7003d9901): a `;` list starting with an
- * internal URL splits when every part is a URL (or a `!glob` exclusion for grep); a list that also names local paths
+ * internal URL splits when every part is a URL (or a `!glob` exclusion); a list that also names local paths
  * splits only when the whole entry does not resolve, so a `;` inside one real URL stays intact */
 static bool split_url_list(tool_env_t *env, const char *entry, bool find_mode, strvec_t *out) {
     strvec_t parts = {0};
@@ -543,7 +543,7 @@ static bool split_url_list(tool_env_t *env, const char *entry, bool find_mode, s
     }
     bool all_urls = true;
     for (size_t i = 0; i < parts.n; i++)
-        all_urls &= is_internal_url(parts.v[i]) || (!find_mode && parts.v[i][0] == '!' && parts.v[i][1] && !strstr(parts.v[i], "://"));
+        all_urls &= is_internal_url(parts.v[i]) || (parts.v[i][0] == '!' && parts.v[i][1] && !strstr(parts.v[i], "://"));
     bool split = all_urls;
     if (!split) {
         char *peeled, *sel;
@@ -620,6 +620,37 @@ static bool is_exclusion(tool_env_t *env, const char *entry) {
     return r;
 }
 
+/* exclusionsForRoot (search-exclusions.ts): `!glob` exclusions, written relative to cwd, rebased onto one search root
+ * for the walk, which matches them against root-relative paths. One with no `/` (or starting with `**`) matches at
+ * any depth and passes through; any other is anchored to the root with a leading `/` (`!./gen` must not drop
+ * `sub/gen`); one naming a place outside this root has nothing to exclude there. */
+static void exclusions_for_root(tool_env_t *env, const strvec_t *pats, const char *root, strvec_t *out) {
+    for (size_t i = 0; i < pats->n; i++) {
+        char *t = str_trim(pats->v[i]);
+        char *pat = str_replace(t, "\\", "/");
+        free(t);
+        size_t n = strlen(pat);
+        while (n && pat[n - 1] == '/') pat[--n] = 0;
+        if (!n) {
+            free(pat);
+            continue;
+        }
+        if (!strchr(pat, '/') || str_starts(pat, "**")) {
+            strvec_push_own(out, pat);
+            continue;
+        }
+        if (!strstr(root, "://")) {
+            char *target = tool_resolve_path(env, pat);
+            size_t rl = strlen(root);
+            while (rl > 1 && root[rl - 1] == '/') rl--;
+            if (!strncmp(target, root, rl) && target[rl] == '/' && target[rl + 1])
+                strvec_push_own(out, xasprintf("/%s", target + rl + 1));
+            free(target);
+        }
+        free(pat);
+    }
+}
+
 /* ---------- grep (port of omp tools/grep.ts) ---------- */
 
 #define GREP_FILE_LIMIT 20
@@ -662,16 +693,18 @@ static void gmatch_free(gmatch_t *m) {
 }
 
 /* run one native-equivalent search and append its matches (context grouped per match) */
-static int grep_run(const char *pattern, const char *root, const char *glob, bool bare, bool icase, bool multiline,
-                    bool gitignore, int before, int after, int max_count, int per_file, const strvec_t *exclude,
-                    gmatches_t *out, bool *limit_reached, strvec_t *binary_abs, char **err) {
+static int grep_run(tool_env_t *env, const char *pattern, const char *root, const char *glob, bool bare, bool icase,
+                    bool multiline, bool gitignore, int before, int after, int max_count, int per_file,
+                    const strvec_t *exclusions, gmatches_t *out, bool *limit_reached, strvec_t *binary_abs, char **err) {
     search_opts_t so = {0};
     so.pattern = pattern;
     so.path = root;
     so.glob = glob;
     so.glob_anchored = glob && !bare;
-    so.exclude = exclude ? (const char *const *)exclude->v : NULL;
-    so.nexclude = exclude ? exclude->n : 0;
+    strvec_t exclude = {0};
+    exclusions_for_root(env, exclusions, root, &exclude);
+    so.exclude = (const char *const *)exclude.v;
+    so.nexclude = exclude.n;
     so.ignore_case = icase;
     so.hidden = true;
     so.no_ignore = !gitignore;
@@ -682,7 +715,9 @@ static int grep_run(const char *pattern, const char *root, const char *glob, boo
     so.max_count_per_file = per_file;
     so.max_columns = GREP_MAX_COLUMN;
     search_result_t sr;
-    if (search_run(&so, &sr) != 0) {
+    int src = search_run(&so, &sr);
+    strvec_free(&exclude);
+    if (src != 0) {
         *err = sr.error ? xstrdup(sr.error) : xstrdup("search failed");
         search_result_free(&sr);
         return -1;
@@ -1041,7 +1076,7 @@ static int grep_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
             const char *g = exact.n ? NULL : targets.v[t].glob;
             bool bare = exact.n ? false : targets.v[t].bare;
             gmatches_t tm = {0};
-            if (grep_run(pattern, root, g, bare, !case_sensitive, multiline, gitignore, before, after, (int)native_max,
+            if (grep_run(env, pattern, root, g, bare, !case_sensitive, multiline, gitignore, before, after, (int)native_max,
                          (int)native_per_file, &exclusions, &tm, &limit_reached, &binary_abs, &serr) != 0) {
                 vec_free(&tm);
                 goto search_err;
@@ -1057,7 +1092,7 @@ static int grep_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
             vec_free(&tm);
         }
     } else {
-        if (grep_run(pattern, search_path, glob_filter, bare_glob, !case_sensitive, multiline, gitignore, before, after,
+        if (grep_run(env, pattern, search_path, glob_filter, bare_glob, !case_sensitive, multiline, gitignore, before, after,
                      (int)native_max, (int)native_per_file, &exclusions, &matches, &limit_reached, &binary_abs, &serr) != 0)
             goto search_err;
         total_cap = (int64_t)matches.n >= native_max;
@@ -1195,7 +1230,7 @@ searched:
             strvec_t ib = {0};
             bool ilim = false;
             char *ierr = NULL;
-            if (grep_run(pattern, search_path, glob_filter, bare_glob, !case_sensitive, multiline, false, 0, 0, 1, 1, &exclusions,
+            if (grep_run(env, pattern, search_path, glob_filter, bare_glob, !case_sensitive, multiline, false, 0, 0, 1, 1, &exclusions,
                          &im, &ilim, &ib, &ierr) == 0 && im.n) {
                 char *ex = rel_cwd(im.v[0].abs, env->cwd, false);
                 sb_appendf(&t, "\nGitignored files match (e.g. %s); pass `gitignore: false` to search them.", ex);
@@ -1661,7 +1696,7 @@ static int glob_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
     }
     char *search_path = glob_search_path(args);
     char *errmsg = NULL;
-    strvec_t scoped = {0}, expanded = {0}, patterns = {0}, missing = {0}, effective = {0};
+    strvec_t scoped = {0}, expanded = {0}, exclusions = {0}, patterns = {0}, missing = {0}, effective = {0};
     VEC(gitem_t) items = {0};
     char *scope_path = NULL;
     typedef struct {
@@ -1678,6 +1713,19 @@ static int glob_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
     }
     if (!scoped.n) strvec_push(&scoped, ".");
     expand_entries(env, &scoped, true, &expanded);
+    /* `!glob` entries exclude; the rest are what to glob (all of cwd when only exclusions were given). A file or folder
+     * whose name really starts with `!` is still globbed (omp f8f88c9518) */
+    {
+        size_t w = 0;
+        for (size_t i = 0; i < expanded.n; i++) {
+            if (is_exclusion(env, expanded.v[i])) {
+                strvec_push(&exclusions, expanded.v[i] + 1);
+                free(expanded.v[i]);
+            } else expanded.v[w++] = expanded.v[i];
+        }
+        expanded.n = w;
+        if (!w) strvec_push(&expanded, ".");
+    }
     for (size_t i = 0; i < expanded.n; i++) {
         char *n = norm_input(expanded.v[i]);
         char *r = str_replace(n, "\\", "/");
@@ -1784,9 +1832,15 @@ static int glob_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
             }
             continue;
         }
-        globset_t sel = {0};
+        globset_t sel = {0}, exc = {0};
         char *pat = glob_normalize(t->glob, false);
         globset_add(&sel, pat, GLOB_PATHNAME);
+        {
+            strvec_t ex = {0};
+            exclusions_for_root(env, &exclusions, t->abs, &ex);
+            for (size_t k = 0; k < ex.n; k++) search_exclude_add(&exc, ex.v[k]);
+            strvec_free(&ex);
+        }
         gwalk_t g;
         memset(&g, 0, sizeof g);
         pthread_mutex_init(&g.mu, NULL);
@@ -1800,12 +1854,14 @@ static int glob_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
         wo.skip_node_modules = !strstr(pat, "node_modules");
         wo.types = t->dir_only ? WALK_DIR : (WALK_FILE | WALK_DIR | WALK_SYMLINK);
         wo.want_stat = true;
+        if (exc.pats.n) wo.exclude = &exc; /* a matched directory is not entered */
         int db = glob_depth_bound(pat);
         if (db > 0) wo.max_depth = db;
         walk(t->abs, &wo, glob_walk_cb, &g);
         pthread_mutex_destroy(&g.mu);
         free(pat);
         globset_free(&sel);
+        globset_free(&exc);
         /* newest first by millisecond, ties by path; keep the limit */
         if (g.items.n > 1) xqsort(g.items.v, g.items.n, sizeof(gitem_t), cmp_gitem_mtime);
         for (size_t k = 0; k < g.items.n; k++) {
@@ -1920,6 +1976,7 @@ cleanup:
     free(scope_path);
     strvec_free(&scoped);
     strvec_free(&expanded);
+    strvec_free(&exclusions);
     strvec_free(&patterns);
     strvec_free(&missing);
     strvec_free(&effective);

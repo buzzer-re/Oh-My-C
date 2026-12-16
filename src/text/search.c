@@ -583,6 +583,19 @@ static bool file_cb(const walk_entry_t *e, void *ud) {
 /* pi-walker grep sorts hits by path bytes */
 static int cmp_str(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
 
+void search_exclude_add(globset_t *exc, const char *e) {
+    if (!e || !*e) return;
+    while (e[0] == '.' && e[1] == '/') e += 2;
+    char *pat;
+    if (e[0] == '/') pat = xstrdup(e + 1);
+    else if (!strchr(e, '/')) pat = xasprintf("**/%s", e);
+    else pat = xstrdup(e);
+    size_t pl = strlen(pat);
+    while (pl > 0 && pat[pl - 1] == '/') pat[--pl] = 0;
+    if (*pat) globset_add(exc, pat, GLOB_PATHNAME);
+    free(pat);
+}
+
 int search_run(const search_opts_t *o, search_result_t *out) {
     memset(out, 0, sizeof(*out));
     char *err = NULL;
@@ -648,19 +661,7 @@ int search_run(const search_opts_t *o, search_result_t *out) {
         free(g);
         wo.include = &inc;
     }
-    for (size_t i = 0; i < o->nexclude; i++) {
-        const char *e = o->exclude[i];
-        if (!e || !*e) continue;
-        while (e[0] == '.' && e[1] == '/') e += 2;
-        char *pat;
-        if (e[0] == '/') pat = xstrdup(e + 1);
-        else if (!strchr(e, '/')) pat = xasprintf("**/%s", e);
-        else pat = xstrdup(e);
-        size_t pl = strlen(pat);
-        while (pl > 0 && pat[pl - 1] == '/') pat[--pl] = 0;
-        globset_add(&exc, pat, GLOB_PATHNAME);
-        free(pat);
-    }
+    for (size_t i = 0; i < o->nexclude; i++) search_exclude_add(&exc, o->exclude[i]);
     if (exc.pats.n) wo.exclude = &exc;
     fcollect_t fc;
     memset(&fc, 0, sizeof(fc));
