@@ -552,6 +552,41 @@ static void test_dialog_stacked(void) {
     g_done = false;
 }
 
+/* PgUp/PgDn page through a question taller than the body (the body less a row at a time) before opening the
+ * neighbouring one; with none above the scroll stays, and ↓ brings focus back (omp 615e5f4828, aa7dbea3ad) */
+static void test_dialog_page(void) {
+    sb_t h = SB_INIT;
+    sb_append(&h, "<form>");
+    for (int i = 1; i <= 30; i++) sb_appendf(&h, "<p>Line %02d</p>", i);
+    sb_append(&h, "<label><input type=radio name=a value=x> Xray</label><label><input type=radio name=a value=y> Yank</label></form>");
+    ui_form_opts_t o = {.term_rows = 24, .done = on_done, .release_keys = on_release, .skip_notice = on_skip};
+    g_done = false;
+    tui_component_t *c = ui_form_dialog_new(sb_cstr(&h), &o);
+    c->focused = true;
+    char *s = screen(c, 60);
+    CHECK(strstr(s, "Xray") && !strstr(s, "Line 01"), "focus at the bottom:\n%s", s);
+    free(s);
+    keys(c, "\x1b[5~");
+    s = screen(c, 60);
+    CHECK(!strstr(s, "Xray") && !strstr(s, "Line 01"), "one page up:\n%s", s);
+    free(s);
+    keys(c, "\x1b[5~\x1b[5~\x1b[5~\x1b[5~\x1b[5~\x1b[5~\x1b[5~\x1b[5~"); /* to the head, then none above: it stays */
+    s = screen(c, 60);
+    CHECK(strstr(s, "Line 01") && !strstr(s, "Xray"), "at the head:\n%s", s);
+    free(s);
+    keys(c, "\x1b[6~");
+    s = screen(c, 60);
+    CHECK(!strstr(s, "Line 01"), "a page back down:\n%s", s);
+    free(s);
+    keys(c, "\x1b[B");
+    s = screen(c, 60);
+    CHECK(strstr(s, "Xray"), "focus back:\n%s", s);
+    free(s);
+    c->vt->destroy(c);
+    g_done = false;
+    sb_free(&h);
+}
+
 /* option labels of field `i` ("|"-joined), owned */
 static char *opt_labels(const hf_form_t *f, size_t i) {
     sb_t b = SB_INIT;
@@ -675,6 +710,7 @@ int main(void) {
     test_dialog_sole();
     test_dialog_table_wrap();
     test_dialog_stacked();
+    test_dialog_page();
     test_table_row_options();
     printf("%d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
