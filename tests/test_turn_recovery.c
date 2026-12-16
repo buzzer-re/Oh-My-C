@@ -525,6 +525,8 @@ int main(void) {
     CHECK(tr_billing_cap_usage_limit(402, lithos));
     CHECK(tr_billing_cap_usage_limit(0, lithos));
     CHECK(tr_billing_cap_usage_limit(429, "Insufficient balance in account"));
+    /* omp 22ebdf11f4: Anthropic's spent-balance 400 is an account billing cap */
+    CHECK(tr_billing_cap_usage_limit(400, "Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits."));
     /* omp 65f6e4dbc8: OpenRouter's in-flight credit reservation waits its window instead of failing fast */
     CHECK(!tr_billing_cap_usage_limit(402, "402 This request would exceed your available credits given your current "
                                            "in-flight requests. Retry after in-flight requests settle, or add credits."));

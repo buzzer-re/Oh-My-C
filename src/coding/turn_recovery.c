@@ -165,7 +165,7 @@ static const struct {
     {P_BILLING_FIELD, RX_ICASE, "\\b(?:type|code|param)=billing_(?:error|not_configured)(?:[\\s)]|$)"},
     {P_OUT_OF_CREDIT, RX_ICASE, "\\bout of credit|\\badd (?:more )?credit|\\btop ?up\\b"},
     {P_INSUFFICIENT_BALANCE, RX_ICASE, "insufficient.?balance"},
-    {P_CREDITS_EXHAUSTED, RX_ICASE, "\\b(?:exceed\\w*|insufficient|not enough)\\b[^\\n]{0,40}\\bcredits?\\b|\\bcredits?\\b[^\\n]{0,40}\\b(?:exhausted|depleted)\\b"},
+    {P_CREDITS_EXHAUSTED, RX_ICASE, "\\b(?:exceed\\w*|insufficient|not enough)\\b[^\\n]{0,40}\\bcredits?\\b|\\bcredits?\\b[^\\n]{0,40}\\b(?:exhausted|depleted)\\b|\\bcredit balance is too low\\b"},
     {P_PREPAID_EXHAUSTED, RX_ICASE, "\\busage_pricing_required\\b|\\bprepaid balance\\b[^\\n]{0,40}\\b(?:used up|exhausted|depleted)\\b"},
     {P_SPEND_LIMIT, RX_ICASE, "spend(?:ing)?[\\s_-]?(?:limit|cap)\\b"},
     {P_CREDITS_REQUIRED, RX_ICASE, "\\busage credits are required\\b|\\bcredits_required\\b"},
