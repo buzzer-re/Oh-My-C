@@ -221,6 +221,22 @@ static int register_client(const char *endpoint, const char *redirect, const cha
     return 0;
 }
 
+/* MCP scope selection strategy: the 401 challenge's `scope`, the resource's `scopes_supported` only without one (a
+ * challenge may ask for `offline_access`, which the resource does not list, omp 464c7f1199). An `insufficient_scope`
+ * challenge names only what a grant lacks, not the baseline (omp 22cda2b8a4). Owned, "" when none. */
+static char *discovered_scopes(const char *www, const json_t *prm) {
+    char *e = challenge_param(www, "error");
+    bool step_up = str_ieq(e, "insufficient_scope");
+    free(e);
+    char *ch = step_up ? NULL : challenge_param(www, "scope");
+    if (!ch && !step_up) ch = challenge_param(www, "scopes");
+    if (ch) return ch;
+    sb_t sc = SB_INIT;
+    json_t *x;
+    json_arr_foreach(json_get_arr(prm, "scopes_supported"), i, x) if (json_is_str(x)) sb_appendf(&sc, "%s%s", sc.len ? " " : "", json_sv(x));
+    return sb_detach(&sc);
+}
+
 json_t *mcp_oauth_descriptor(const char *server_url, const json_t *server_cfg, const char *www_authenticate, char **err) {
     json_t *oc = json_get_obj(server_cfg, "oauth");
     json_t *prm = protected_resource_metadata(server_url, www_authenticate);
@@ -237,16 +253,24 @@ json_t *mcp_oauth_descriptor(const char *server_url, const json_t *server_cfg, c
         *err = xasprintf("MCP server %s: no OAuth authorization server metadata found", server_url);
         goto out;
     }
-    /* scopes: a configured `oauth.scope` is the exact request (omp 559f052534); else the configured list, else the
-     * resource's */
+    /* scopes: a configured `oauth.scope` is the exact request (omp 559f052534); else the configured list; else the
+     * discovered ones */
     sb_t scope = SB_INIT;
     char *cs = str_trim(json_get_str(oc, "scope") ? json_get_str(oc, "scope") : "");
     if (*cs) sb_append(&scope, cs);
     free(cs);
-    json_t *sc = scope.len ? NULL : json_get_arr(oc, "scopes");
-    if (!sc && !scope.len) sc = json_get_arr(prm, "scopes_supported");
     json_t *x;
-    json_arr_foreach(sc, i, x) if (json_is_str(x)) sb_appendf(&scope, "%s%s", scope.len ? " " : "", json_sv(x));
+    if (!scope.len) json_arr_foreach(json_get_arr(oc, "scopes"), i, x) if (json_is_str(x)) sb_appendf(&scope, "%s%s", scope.len ? " " : "", json_sv(x));
+    if (!scope.len) {
+        char *ds = discovered_scopes(www_authenticate, prm);
+        sb_append(&scope, ds);
+        free(ds);
+    }
+    json_t *scopes = json_arr(); /* the request, one entry per whitespace-separated scope */
+    strvec_t words = str_split(sb_cstr(&scope), " ");
+    for (size_t i = 0; i < words.n; i++)
+        if (*words.v[i]) json_push_str(scopes, words.v[i]);
+    strvec_free(&words);
     int port = (int)json_get_int(oc, "callbackPort", 0);
     if (!port) port = free_port();
     const char *cpath = json_get_str(oc, "callbackPath") ? json_get_str(oc, "callbackPath") : "/callback";
@@ -259,11 +283,13 @@ json_t *mcp_oauth_descriptor(const char *server_url, const json_t *server_cfg, c
             *err = xstrdup("OAuth provider requires client_id, and no dynamic-client-registration endpoint was advertised. " DCR_MANUAL_HINT);
             free(redirect);
             sb_free(&scope);
+            json_free(scopes);
             goto out;
         }
         if (register_client(reg, redirect, sb_cstr(&scope), &client_id, &client_secret, err) != 0) {
             free(redirect);
             sb_free(&scope);
+            json_free(scopes);
             goto out;
         }
     }
@@ -281,8 +307,6 @@ json_t *mcp_oauth_descriptor(const char *server_url, const json_t *server_cfg, c
     json_set_str(cb, "path", cpath);
     json_set_str(cb, "redirectUri", redirect);
     json_set(login, "callback", cb);
-    json_t *scopes = json_arr();
-    json_arr_foreach(sc, i, x) if (json_is_str(x)) json_push_str(scopes, json_sv(x));
     json_set(login, "scopes", scopes);
     json_t *ap = json_obj();
     json_set_str(ap, "resource", resource);
@@ -345,12 +369,9 @@ json_t *mcp_oauth_discover(const char *server_url, const char *www_authenticate)
         json_set_str(out, "tokenUrl", token);
         if (json_get_str(asm_, "registration_endpoint")) json_set_str(out, "registrationUrl", json_get_str(asm_, "registration_endpoint"));
         if (json_get_str(asm_, "issuer")) json_set_str(out, "issuerUrl", json_get_str(asm_, "issuer"));
-        sb_t sc = SB_INIT;
-        json_t *x;
-        json_arr_foreach(json_get_arr(prm, "scopes_supported"), i, x)
-            if (json_is_str(x)) sb_appendf(&sc, "%s%s", sc.len ? " " : "", json_sv(x));
-        if (sc.len) json_set_str(out, "scopes", sb_cstr(&sc));
-        sb_free(&sc);
+        char *sc = discovered_scopes(www_authenticate, prm);
+        if (*sc) json_set_str(out, "scopes", sc);
+        free(sc);
         if (json_get_str(prm, "resource")) json_set_str(out, "resource", json_get_str(prm, "resource"));
     }
     free(origin);

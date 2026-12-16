@@ -38,6 +38,8 @@ class H(BaseHTTPRequestHandler):
                                    "registration_endpoint": BASE + "/register", "code_challenge_methods_supported": ["S256"]})
         if u.path == "/authorize":
             assert q.get("client_id") == "cid-1" and q.get("code_challenge_method") == "S256" and q.get("resource") == BASE + "/mcp"
+            # the challenge's scope (with offline_access, which scopes_supported lacks) wins over the resource's list
+            assert q.get("scope") == "mcp.read offline_access", q.get("scope")
             seq[0] += 1; code = f"code-{seq[0]}"
             codes[code] = (q["code_challenge"], q["redirect_uri"], q["resource"])
             loc = q["redirect_uri"] + "?" + urllib.parse.urlencode({"code": code, "state": q["state"]})
@@ -70,7 +72,7 @@ class H(BaseHTTPRequestHandler):
                 tokens["tok-1"] = True
                 return self.send(200, {"access_token": "tok-1", "refresh_token": "ref-1", "expires_in": 3600, "token_type": "Bearer"})
             # the refresh repeats the scope the grant holds (the authorize request's: the token reply named none)
-            if f.get("grant_type") == "refresh_token" and f.get("refresh_token") == "ref-1" and f.get("scope") == "mcp.read":
+            if f.get("grant_type") == "refresh_token" and f.get("refresh_token") == "ref-1" and f.get("scope") == "mcp.read offline_access":
                 tokens["tok-2"] = True
                 return self.send(200, {"access_token": "tok-2", "expires_in": 3600, "token_type": "Bearer"})
             return self.send(400, {"error": "unsupported_grant_type"})
@@ -94,7 +96,7 @@ class H(BaseHTTPRequestHandler):
             auth = self.headers.get("Authorization", "")
             if not (auth.startswith("Bearer ") and tokens.get(auth[7:])):
                 return self.send(401, {"error": "unauthorized"}, {"WWW-Authenticate":
-                    f'Bearer resource_metadata="{BASE}/.well-known/oauth-protected-resource/mcp"'})
+                    f'Bearer resource_metadata="{BASE}/.well-known/oauth-protected-resource/mcp", scope="mcp.read offline_access"'})
             msg = json.loads(data)
             if "id" not in msg: return self.send(202, None, raw=b"")
             m = msg["method"]

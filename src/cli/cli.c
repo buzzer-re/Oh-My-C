@@ -176,9 +176,18 @@ int cmd_mcp_raw(int argc, char **argv) {
             rc = mcp_oauth_logout(url) ? 1 : 0;
             if (!rc) fprintf(stderr, "Logged out of %s.\n", argv[1]);
         } else {
+            /* an anonymous probe for the server's 401 challenge, whose `scope` the login requests (as /mcp reauth) */
+            json_t *probe = json_clone(srv);
+            json_del(probe, "auth");
+            json_set_bool(probe, "_noOAuth", true);
+            char *www = NULL;
+            mcp_probe(argv[1], probe, json_get_int(srv, "timeout", 30000), NULL, NULL, NULL, NULL, NULL, &www);
+            json_free(probe);
             auth_io_t io = {.print = io_print};
             char *err = NULL;
-            if (mcp_oauth_login(url, srv, NULL, &io, &err) != 0) {
+            int lrc = mcp_oauth_login(url, srv, www, &io, &err);
+            free(www);
+            if (lrc != 0) {
                 fprintf(stderr, "omc: MCP login failed: %s\n", err ? err : "?");
                 rc = 1;
             } else {

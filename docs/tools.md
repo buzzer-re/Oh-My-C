@@ -439,7 +439,11 @@ call to it runs, every session sees.
   asks for a client id) (or a configured client) → authorization code + PKCE with the RFC 8707 `resource` indicator, through the
   shared login engine. Credentials are stored in `auth.json` under `mcp:<server url>` and refreshed
   automatically; a credential keeps the grant's `scope` (the token response's, else the authorize request's), which
-  each refresh repeats and a refresh response's scope replaces. Managed with `omc mcp list|login|logout` and `/mcp reauth|unauth`.
+  each refresh repeats and a refresh response's scope replaces. The authorize request asks for the configured
+  `oauth.scope` (exact), else the 401 challenge's `scope` (MCP scope selection: it may add `offline_access`), else the
+  resource's `scopes_supported`; an `insufficient_scope` challenge never sets the baseline. `omc mcp login` probes the
+  server anonymously for that challenge, as `/mcp reauth` does. Managed with `omc mcp list|login|logout` and
+  `/mcp reauth|unauth`.
 - `mcp.enableProjectConfig` (on) gates every project-level source; a server named in the user
   `mcp.json` `disabledServers` list or set `enabled: false` is not connected; the user `enabledServers` list
   overrides `enabled: false` (never the denylist). A disabled project entry still shadows a same-named user entry.
