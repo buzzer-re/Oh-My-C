@@ -527,7 +527,16 @@ static void render_skill(msgview_t *v, int width, strvec_t *o) {
         char *body = str_trim(display + ll);
         if (*body) {
             strvec_push(&rows, "");
+            size_t from = rows.n;
             skill_markdown(body, cw, sgr, &rows);
+            /* magic keywords glow in the draft, as in a sent bubble (omp 46c53993c0) */
+            for (size_t i = from; i < rows.n; i++) {
+                char *g = ui_keywords_paint(rows.v[i], sgr, 0, sgr);
+                if (g) {
+                    free(rows.v[i]);
+                    rows.v[i] = g;
+                }
+            }
         }
         free(body);
     }
@@ -1181,7 +1190,9 @@ static void request_line_rows(msgview_t *v, int width, strvec_t *o) {
     if (reqtrace_line(v->trace, reply_shows_content(v->msg), now_ms(), &head, expanded ? &details : NULL)) {
         v->req_shown = true;
         if (o->n) strvec_push(o, "");
-        char *frame = fg(TUI_TC_ACCENT, ORBIT_FRAMES[tui_shared_spinner_frame((int)ARRAY_LEN(ORBIT_FRAMES))]);
+        /* the spinner takes the phase's warning tone (omp b7b95a5d88) */
+        bool warn = head.n && head.v[0].s == RT_WARNING;
+        char *frame = fg(warn ? TUI_TC_WARNING : TUI_TC_ACCENT, ORBIT_FRAMES[tui_shared_spinner_frame((int)ARRAY_LEN(ORBIT_FRAMES))]);
         char *text = paint_rt_row(&head);
         char *line = xasprintf("%s %s", frame, text);
         text_rows(o, line, width);
