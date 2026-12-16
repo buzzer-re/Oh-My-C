@@ -2832,7 +2832,11 @@ static void replay_history(asess_t *s) {
     json_arr_foreach(msgs, i, m) {
         const char *role = json_get_str(m, "role");
         if (str_eq(role, "assistant")) replay_assistant(s, m, replayed);
-        else if (str_eq(role, "user") || str_eq(role, "developer") || str_eq(role, "custom") || str_eq(role, "hookMessage") ||
+        /* model-only instructions (developer reminders, hidden extension entries: a persisted custom message loads as a
+         * `user` turn with sourceRole "custom", `synthetic` unless displayed) stay in the loaded context but out of the
+         * replay (omp 1d6120d0cc) */
+        else if ((str_eq(role, "user") && !(str_eq(json_get_str(m, "sourceRole"), "custom") && json_get_bool(m, "synthetic", false))) ||
+                 ((str_eq(role, "custom") || str_eq(role, "hookMessage")) && json_get_bool(m, "display", false)) ||
                  str_eq(role, "bashExecution") || str_eq(role, "pythonExecution") || str_eq(role, "compactionSummary"))
             replay_wrap(s, replay_content(json_get(m, "content")), "user_message_chunk");
         else if (str_eq(role, "toolResult") && json_get_str(m, "toolCallId") && json_get_str(m, "toolName"))

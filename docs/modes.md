@@ -313,7 +313,8 @@ over newline-delimited JSON on stdio. Editors spawn `omc acp` (the same as `omc 
 written to a private dup of fd 1, and fd 1 itself is pointed at stderr so stray output cannot corrupt the stream.
 
 **Methods.** `initialize` (records the client capabilities), `authenticate`, `session/new`, `session/load`
-(replays the history: user and assistant messages, thinking, tool calls with their results),
+(replays the history: user and assistant messages, thinking, tool calls with their results, displayed extension
+messages; developer reminders and hidden extension entries stay in the loaded context but are not replayed),
 `session/resume` (no replay), `session/fork`, `session/close` (a never-prompted session's file, holding only startup
 metadata, is deleted; closing the connection keeps it), `session/list` (cwd filter, 50-entry pages with
 `nextCursor`), `session/set_mode`, `session/set_config_option` (`mode`, `model`, `thinking`),
