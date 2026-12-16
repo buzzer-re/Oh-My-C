@@ -426,7 +426,7 @@ static json_t *convert_input(const ai_model_t *m, const ai_context_t *ctx, int v
     bool preserve_ids = variant == V_AZURE;
     bool strict_pairing = variant == V_AZURE || model_compat_bool(m, "strictResponsesPairing", false);
     strvec_t known = {0};
-    json_t *msgs = ai_transform_ctx(ctx, m);
+    json_t *msgs = ai_transform_messages(ctx ? ctx->messages : NULL, m);
     json_t *msg;
     /* turns before this index replay no encrypted reasoning: the server refused it once, and the turn that recovered
      * (it carries the floor marker) was requested without it; later turns' blobs were issued after the refusal */

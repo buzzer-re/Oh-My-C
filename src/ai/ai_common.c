@@ -611,14 +611,6 @@ static json_t *stream_attempt(const ai_model_t *model, const ai_context_t *ctx, 
             opts = &sampled;
         }
     }
-    /* the encoders' message transform reads the request's demoted-reasoning options off the context */
-    ai_context_t demote_ctx;
-    if (ctx && (opts->omit_demoted_reasoning || opts->relocate_demoted_reasoning)) {
-        demote_ctx = *ctx;
-        demote_ctx.omit_demoted_reasoning = opts->omit_demoted_reasoning;
-        demote_ctx.relocate_demoted_reasoning = opts->relocate_demoted_reasoning;
-        ctx = &demote_ctx;
-    }
     /* assertProviderEnabled: a provider the auth rules turn off is never called (nor probed), even with a key passed in */
     json_t *paused = paused_message(model, cb, ud);
     if (paused) return paused;
@@ -2086,7 +2078,6 @@ static json_t *demoted_text_block(const ai_model_t *target, const char *th) {
     json_set_str(tb, "type", "text");
     json_set_str(tb, "text", txt);
     json_set_bool(tb, AI_DEMOTED_THINKING_KEY, true); /* kDemotedThinking: never on the wire */
-    json_set_str(tb, AI_DEMOTED_SOURCE_KEY, th);
     free(txt);
     return tb;
 }
@@ -2167,13 +2158,8 @@ static json_t *split_inband_thinking(const char *text, const ai_model_t *target)
 }
 
 json_t *ai_transform_messages(const json_t *messages, const ai_model_t *target) {
-    return ai_transform_messages_ex(messages, target, false, false);
-}
-
-json_t *ai_transform_messages_ex(const json_t *messages, const ai_model_t *target, bool omit, bool relocate) {
-    /* targets with a CoT-extraction classifier (catalog classifierCotExtraction) take foreign reasoning out of assistant
-     * prose: dropped, or with `relocate` moved into bounded structured tool_result context; reasoning another model
-     * wrote inline as `<think>` text is marked the same way */
+    /* targets with a CoT-extraction classifier (catalog classifierCotExtraction) drop foreign reasoning from assistant
+     * turns; reasoning another model wrote inline as `<think>` text is marked the same way */
     const json_t *cot = target && compat_catalog_policy
                             ? compat_catalog_policy(target->provider, target->api, target->id, "classifierCotExtraction")
                             : NULL;
@@ -2283,6 +2269,19 @@ json_t *ai_transform_messages_ex(const json_t *messages, const ai_model_t *targe
                     json_push(nc, json_clone(blk));
                 }
             }
+            if (strips_foreign) { /* demoted foreign reasoning never reaches the target; a turn left empty is dropped */
+                bool demoted = false;
+                for (size_t j = json_len(nc); j-- > 0;)
+                    if (json_get_bool(json_at(nc, j), AI_DEMOTED_THINKING_KEY, false)) {
+                        json_free(json_arr_remove(nc, j));
+                        demoted = true;
+                    }
+                if (demoted && !json_len(nc)) {
+                    json_free(nc);
+                    json_free(nm);
+                    continue;
+                }
+            }
             json_set(nm, "content", nc);
             json_push(out, nm);
         } else if (strcmp(role, "toolResult") == 0) {
@@ -2369,7 +2368,6 @@ json_t *ai_transform_messages_ex(const json_t *messages, const ai_model_t *targe
     }
     strvec_free(&pending_ids);
     strvec_free(&pending_names);
-    if (strips_foreign) out = ai_strip_demoted_thinking(out, relocate && !omit);
     json_t *split = target ? json_get(target->compat, "splitToolCalls") : NULL;
     if (!split && target) split = json_get(target->compat_defaults, "splitToolCalls");
     if (json_is_bool(split) && split->u.b) out = split_tool_calls(out);

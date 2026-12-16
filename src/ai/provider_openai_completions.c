@@ -798,7 +798,7 @@ json_t *oaic_convert_messages(const ai_model_t *m, const ai_context_t *ctx, cons
     }
     json_free(sys);
 
-    json_t *msgs = ai_transform_ctx(ctx, m);
+    json_t *msgs = ai_transform_messages(ctx ? ctx->messages : NULL, m);
     const char *last_role = NULL;
     size_t n = json_len(msgs);
     for (size_t i = 0; i < n; i++) {

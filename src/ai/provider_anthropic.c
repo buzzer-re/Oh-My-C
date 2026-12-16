@@ -1652,28 +1652,9 @@ typedef struct {
     int demoted;
 } demote_enc_t;
 
-static bool demoted_part(const json_t *p) {
-    return str_eq(json_get_str(p, "type"), "text") && json_get_bool(p, AI_DEMOTED_THINKING_KEY, false);
-}
-
-/* buildToolResultBlock: relocated foreign reasoning (demoted context blocks) is counted for the refusal report, or left
- * out under omitDemotedReasoning */
-static json_t *build_tool_result(const ai_model_t *m, const json_t *msg, json_t *hoisted, demote_enc_t *enc) {
-    const json_t *src = json_get(msg, "content");
-    json_t *filtered = NULL, *part;
-    bool any = false;
-    json_arr_foreach(src, i, part) any |= demoted_part(part);
-    if (any && enc) {
-        if (enc->omit) {
-            filtered = json_arr();
-            json_arr_foreach(src, i, part) if (!demoted_part(part)) json_push(filtered, json_clone(part));
-            src = filtered;
-        } else {
-            json_arr_foreach(src, i, part) if (demoted_part(part) && !str_blank(json_get_str(part, "text"))) enc->demoted++;
-        }
-    }
-    json_t *content = convert_content_blocks(src, m->input_image);
-    json_free(filtered);
+/* buildToolResultBlock */
+static json_t *build_tool_result(const ai_model_t *m, const json_t *msg, json_t *hoisted) {
+    json_t *content = convert_content_blocks(json_get(msg, "content"), m->input_image);
     bool is_err = json_get_bool(msg, "isError", false);
     if (is_err && json_is_arr(content)) {
         json_t *texts = json_arr(), *b;
@@ -1959,10 +1940,10 @@ static json_t *convert_messages(const ai_model_t *m, const json_t *msgs, bool oa
             json_push(params, wire_msg("assistant", blocks));
         } else if (str_eq(role, "toolResult")) {
             json_t *results = json_arr(), *hoisted = json_arr();
-            json_push(results, build_tool_result(m, msg, hoisted, enc));
+            json_push(results, build_tool_result(m, msg, hoisted));
             while (i + 1 < n && str_eq(json_get_str(json_at(msgs, i + 1), "role"), "toolResult")) {
                 i++;
-                json_push(results, build_tool_result(m, json_at(msgs, i), hoisted, enc));
+                json_push(results, build_tool_result(m, json_at(msgs, i), hoisted));
             }
             if (json_len(hoisted) > 0) {
                 json_push(results, text_block("Attached image(s) from the tool result(s) above:"));
@@ -2190,7 +2171,7 @@ static json_t *build_request(const ai_model_t *m, const ai_context_t *ctx, const
         json_set(context_mgmt, "edits", edits);
     }
 
-    json_t *transformed = ai_transform_ctx(ctx, m);
+    json_t *transformed = ai_transform_messages(ctx ? ctx->messages : NULL, m);
     ai_anthropic_prepare_images(transformed, m); /* Claude's image contract: 8000 px, 10 MB base64 */
     demote_enc_t enc = {.omit = o->omit_demoted_reasoning};
     json_t *msgs = convert_messages(m, transformed, oauth, thinking_on, compaction_ok, comp_req != NULL, &enc);

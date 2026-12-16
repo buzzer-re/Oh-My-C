@@ -224,7 +224,6 @@ display.showTokenUsage	omc-only	removed in omp 19.7 (display.usage.items); strea
 display.showTurnTime	omc-only	removed in omp 19.7 (display.usage.items); stream e removes the reader
 out.enabled	omc-only	removed in omp 19.7 with the out:// channel; stream b removes the reader
 provider.appendOnlyContext	omc-only	removed in omp 19.7; stream d removes the reader
-relocateForeignReasoning	omc-only	removed in omp 19.7; stream a removes the reader
 
 # ---------- omc-only keys (read by omc, absent from omp's registry; parity says omp has no such switch) ----------
 startup.quietWarnings	omc-only	/quiet: startup warnings and status lines off, banner stays (omp's startup.quiet also drops the banner)

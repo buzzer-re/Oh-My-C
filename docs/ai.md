@@ -21,10 +21,8 @@ models without image input, and drops errored or aborted assistant turns
 process): the Anthropic encoder counts those blocks, a refused request reports the count as
 `demotedReasoningBlocks`, and `ai_stream_opts_t.omit_demoted_reasoning` leaves them out (see agent.md, classifier
 refusals). On a target whose catalog policy has `classifierCotExtraction` (Claude), demoted foreign reasoning is
-taken out of assistant turns (`src/ai/demotion.c`, omp `stripDemotedThinking`): dropped, or with
-`relocateForeignReasoning` (`relocate_demoted_reasoning`, off by default) its fenced code blocks and technical list
-items move into the turn's first non-error tool result as a `Session context:` block (1,200 chars per turn, 4,000
-in all, newest turns first). `wrapToolResultJson` (OpenRouter Gemini) sends tool output as `{"output":…}` /
+dropped from assistant turns, and a turn left with nothing else is dropped (omp 19.7 removed the
+`relocateForeignReasoning` relocation into tool results). `wrapToolResultJson` (OpenRouter Gemini) sends tool output as `{"output":…}` /
 `{"error":…}`. Two compat flags reshape the end result: `splitToolCalls` (Llama 3 rows: vLLM's chat templates take one
 tool call per assistant message) replays each call of a multi-call turn as its own assistant message directly
 followed by its result, text and thinking on the first call and without the turn's native Responses items; then
@@ -345,7 +343,7 @@ Points worth knowing per provider:
   The usage probe sends only the OAuth beta. Replies paused by `max_tokens`, `server_timeout` or `pause_turn` with a
   resumption token continue in the same message (the full body with the completed blocks as an assistant prefill;
   replayed deltas dropped, block indexes and output tokens run on; a failed continuation keeps the paused reply; a
-  400 naming `resumption` turns it off for the endpoint). `providers.anthropic.cacheKeepalive` keeps a session's
+  400 naming `resumption` turns it off for the endpoint). `providers.anthropic.cacheKeepalive` (on by default since omp 19.7) keeps a session's
   1-hour cache warm (`anthropic_keepalive.c`: `POST /v1/messages/cache_touch` every 30 s while the session made a
   request within the hour); `thinkingProgressUpdates` sends `thinking.display: "updates"` on models that write them.
 - **Server-side compaction** (driven by `coding/compaction.c`): `ai_openai_remote_compact()` posts the

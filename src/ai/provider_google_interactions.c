@@ -173,7 +173,7 @@ static json_t *step(const char *type) {
  * thought ahead of it in its turn carries the validator-skip sentinel (Gemini rejects an unsigned call). */
 json_t *google_interactions_steps(const ai_model_t *m, const ai_context_t *ctx) {
     json_t *steps = json_arr();
-    json_t *msgs = ai_transform_ctx(ctx, m), *msg;
+    json_t *msgs = ai_transform_messages(ctx ? ctx->messages : NULL, m), *msg;
     json_arr_foreach(msgs, mi, msg) {
         const char *role = json_get_str(msg, "role");
         json_t *content = json_get(msg, "content");
