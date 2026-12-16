@@ -3763,15 +3763,23 @@ static int branch_summary(app_t *a, const json_t *entries, const char *custom, c
     return rc;
 }
 
+/* isBatchBoundary: no tool batch spans a /clear, a compaction or a branch summary */
+static bool batch_boundary(const json_t *e) {
+    const char *t = json_get_str(e, "type");
+    return str_eq(t, "reset_boundary") || str_eq(t, "compaction") || str_eq(t, "branch_summary");
+}
+
 /* #resolveCutLeaf: the last entry a cut at `entry_id` keeps (a fork, or a tree move onto a non-user entry): the entry,
- * extended through the recorded tool results answering the assistant tool-call batch it sits in, so a cut never ends
- * on tool calls whose results exist in the session. A lone bookkeeping entry between results is stepped over; any
- * message or fork in the tree ends the batch. Owned. */
+ * extended through its batch's tool results. On the active branch the path up to its leaf is authoritative (never a
+ * sibling answer); off it, the newest recorded result is followed rather than replaying answered calls as unanswered,
+ * else a unique continuation. Bookkeeping entries are kept only when a later matching result follows them (omp
+ * 07d0babec3, 425c19999b, d263703c22). Owned. */
 char *app_resolve_cut_leaf(const session_t *s, const char *entry_id) {
     json_t *path = session_path_to(s, entry_id), *answered = json_obj();
     const json_t *batch = NULL;
     for (size_t i = json_len(path); i-- > 0;) {
         const json_t *e = json_at(path, i);
+        if (batch_boundary(e)) break;
         if (!str_eq(json_get_str(e, "type"), "message")) continue;
         const json_t *m = json_get(e, "message");
         const char *role = json_get_str(m, "role");
@@ -3788,33 +3796,54 @@ char *app_resolve_cut_leaf(const session_t *s, const char *entry_id) {
         const char *id = json_get_str(blk, "id");
         if (str_eq(json_get_str(blk, "type"), "toolCall") && id && !json_get(answered, id)) json_set_bool(pending, id, true);
     }
-    char *leaf = xstrdup(entry_id), *cursor = xstrdup(entry_id);
+    char *leaf = xstrdup(entry_id);
+    if (!json_len(pending)) {
+        json_free(pending);
+        json_free(answered);
+        json_free(path);
+        return leaf;
+    }
+    json_t *active = s->leaf_id ? session_path_to(s, s->leaf_id) : json_arr();
+    size_t idx = json_len(path);
+    bool on_active = idx > 0 && json_len(active) >= idx && str_eq(json_get_str(json_at(active, idx - 1), "id"), entry_id);
+    char *cursor = xstrdup(entry_id);
     while (json_len(pending)) {
-        json_t *kids = session_children(s, cursor);
-        const json_t *hit = NULL;
-        for (size_t i = json_len(kids); i-- > 0 && !hit;) {
-            const json_t *k = json_at(kids, i), *m = json_get(k, "message");
-            if (str_eq(json_get_str(k, "type"), "message") && str_eq(json_get_str(m, "role"), "toolResult") &&
-                json_get_str(m, "toolCallId") && json_get(pending, json_get_str(m, "toolCallId")))
-                hit = k;
+        json_t *kids = NULL, *next = NULL;
+        if (on_active) {
+            next = idx < json_len(active) ? json_at(active, idx++) : NULL;
+        } else {
+            kids = session_children(s, cursor);
+            for (size_t i = json_len(kids); i-- > 0 && !next;) {
+                json_t *k = json_at(kids, i), *m = json_get(k, "message");
+                if (str_eq(json_get_str(k, "type"), "message") && str_eq(json_get_str(m, "role"), "toolResult") &&
+                    json_get_str(m, "toolCallId") && json_get(pending, json_get_str(m, "toolCallId")))
+                    next = k;
+            }
+            if (!next && json_len(kids) == 1) next = json_at(kids, 0);
         }
-        const json_t *next = hit;
-        if (hit) {
-            json_del(pending, json_get_str(json_get(hit, "message"), "toolCallId"));
-            free(leaf);
-            leaf = xstrdup(json_get_str(hit, "id"));
-        } else if (json_len(kids) == 1 && !str_eq(json_get_str(json_at(kids, 0), "type"), "message")) {
-            next = json_at(kids, 0);
+        bool stop = !next;
+        if (next && str_eq(json_get_str(next, "type"), "message")) {
+            const json_t *m = json_get(next, "message");
+            const char *cid = json_get_str(m, "toolCallId");
+            if (!str_eq(json_get_str(m, "role"), "toolResult") || !cid || !json_get(pending, cid)) {
+                stop = true;
+            } else {
+                json_del(pending, cid);
+                free(leaf);
+                leaf = xstrdup(json_get_str(next, "id"));
+            }
+        } else if (next && batch_boundary(next)) {
+            stop = true;
         }
-        if (!next) {
-            json_free(kids);
-            break;
+        if (!stop) {
+            free(cursor);
+            cursor = xstrdup(json_get_str(next, "id"));
         }
-        free(cursor);
-        cursor = xstrdup(json_get_str(next, "id"));
         json_free(kids);
+        if (stop) break;
     }
     free(cursor);
+    json_free(active);
     json_free(pending);
     json_free(answered);
     json_free(path);
