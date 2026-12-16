@@ -1148,6 +1148,27 @@ static void h_wt(const slash_parsed_t *c, slash_rt_t *rt, slash_result_t *res) {
     free(branch);
 }
 
+/* shellPathArg: a path as pasted from a shell or Finder's "Copy as Pathname": one pair of enclosing quotes goes, and
+ * outside Windows (where `\` separates) every backslash escape (`Mobile\ Documents`) is the character it escapes */
+static char *shell_path_arg(const char *arg) {
+    char *t = str_trim(arg);
+    size_t n = strlen(t);
+    if (n > 1 && (t[0] == '"' || t[0] == '\'') && t[n - 1] == t[0]) {
+        char *r = xstrndup(t + 1, n - 2);
+        free(t);
+        return r;
+    }
+#ifndef _WIN32
+    char *w = t;
+    for (const char *p = t; *p; p++) {
+        if (*p == '\\' && p[1]) p++;
+        *w++ = *p;
+    }
+    *w = 0;
+#endif
+    return t;
+}
+
 static void h_add_dir(const slash_parsed_t *c, slash_rt_t *rt, slash_result_t *res) {
     app_t *a = rt->app;
     if (agent_is_running(a->agent)) {
@@ -1160,7 +1181,8 @@ static void h_add_dir(const slash_parsed_t *c, slash_rt_t *rt, slash_result_t *r
         free(m);
         return;
     }
-    char *path = app_resolve_user_path(a, c->args);
+    char *arg = shell_path_arg(c->args), *path = app_resolve_user_path(a, arg);
+    free(arg);
     char *bad = check_dir(path), *added = NULL, *err = NULL;
     if (bad) usage(rt, res, bad);
     else {
@@ -1191,7 +1213,8 @@ static void h_remove_dir(const slash_parsed_t *c, slash_rt_t *rt, slash_result_t
         usage(rt, res, "Usage: /remove-dir <path>");
         return;
     }
-    char *path = app_resolve_user_path(a, c->args);
+    char *arg = shell_path_arg(c->args), *path = app_resolve_user_path(a, arg);
+    free(arg);
     if (!strcmp(path, a->cwd)) {
         usage(rt, res, "Cannot remove the working directory; use /move to change it.");
         free(path);

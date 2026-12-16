@@ -128,7 +128,9 @@ the model's context).
 
 Workspace and session lifecycle (WP-21): the session's roots are its cwd plus the header's
 `additionalDirectories` (`--add-dir`, `workspace.additionalDirectories`, `/add-dir`, `/remove-dir`; listed by
-`/dirs`, rendered in the system prompt's `<workspace-roots>` with each root's context files). `/move [dir]` and
+`/dirs`, rendered in the system prompt's `<workspace-roots>` with each root's context files; `/add-dir` and
+`/remove-dir` take paths as pasted from a shell or Finder: one pair of enclosing quotes goes and, outside Windows, every
+backslash escape is the character it escapes). `/move [dir]` and
 `/wt [branch]` relocate the session (`app_move`: session file, artifacts and `local://` root to the new cwd's
 session bucket, then `chdir` and a re-scope of project settings, discovery, file commands and the system
 prompt; a failure moves the session back). In the TUI `/move` without an argument opens the directory overlay
