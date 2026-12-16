@@ -55,6 +55,7 @@ typedef struct {
     json_t *args;
     char *output;
     bool done, is_error;
+    int frame_row;      /* the last frame's row of its first drawn row (-1: not drawn) */
     /* cache */
     int cache_w;
     strvec_t cache;
@@ -312,6 +313,14 @@ void toolcard_result(ui_t *u, msgview_t *v, const char *id, json_t *result, bool
 void toolcard_break_group(ui_t *u);
 /* the read group later reads still join (omp: a ReadToolGroup is unfinalized until the run breaks) */
 bool toolcard_group_open(const msgview_t *v);
+/* wait runs (omp displaceable.ts): seal the open wait card (a prompt, the run's end); close it when something visible
+ * landed below it; join the async-notify message that woke it (false: draw the message) */
+void toolcard_wait_resolve(ui_t *u);
+msgview_t *toolcard_wait_swap(msgview_t *v); /* replay into another container: park the live open card */
+void toolcard_wait_close(ui_t *u);
+bool toolcard_wait_join(ui_t *u, const json_t *msg);
+/* an async-notify message the open wait card did not take: its own block (asyncNotifyRows) */
+void ui_async_notify(ui_t *u, const json_t *m);
 /* streamed/final assistant message: a new visible text/thinking block ends the read group */
 void toolcard_note_message(ui_t *u, const json_t *msg, bool final);
 /* transcript rebuild: cards for an assistant message's toolCall blocks, results from toolResult messages */

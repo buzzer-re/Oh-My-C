@@ -553,6 +553,37 @@ int main(void) {
     /* replayed transcripts (tests/tui/specs) against omp captures (omp 19.4.0) */
     static const char *const SPECS[] = {"ws", "goal", "find", "ast", "ask", "debug", "task", "wait", "lsp1", "lsp2", "cells", "github", "ghwatch", "located"};
     for (size_t i = 0; i < ARRAY_LEN(SPECS); i++) run_spec(SPECS[i]);
+    /* a wait card standing for a run (omp ce9089fdf8, 7225e56fcd): the waits counted in the head, the jobs' reported
+     * output under it, the cut-short wait drawing the output instead of "interrupted by message" (checked side by side
+     * with omp 19.7.0 replays) */
+    {
+        json_t *run = J("{\"waits\":3,\"earlierMs\":10,\"reports\":[{\"id\":\"bg_1\",\"type\":\"bash\",\"lines\":[\"ERR a\",\"ERR b\"],"
+                        "\"omitted\":3,\"stopped\":true}]}");
+        json_t *poll = J("{\"content\":[],\"details\":{\"op\":\"wait\",\"jobs\":[{\"id\":\"bg_1\",\"type\":\"bash\",\"status\":\"running\","
+                         "\"label\":\"make\",\"durationMs\":5}]}}");
+        tc_call_t c = call("wait", NULL, poll, false);
+        c.run = run;
+        strvec_t out = {0};
+        tc_render(&c, 80, &out);
+        CHECK(out.n >= 6 && has_row(&out, "waiting on 1 job 3 waits") &&
+                  has_row(&out, "\xe2\x93\x98 Background job output bg_1 (5 lines)") && has_row(&out, "   \xe2\x80\xa6 3 more lines") &&
+                  has_row(&out, "   ERR b") && has_row(&out, "Matched too often: notify is off for it"),
+              "wait run card");
+        strvec_free(&out);
+        json_t *cut = J("{\"content\":[],\"details\":{\"op\":\"wait\",\"interrupted\":true}}");
+        c = call("wait", NULL, cut, false);
+        c.run = run;
+        tc_render(&c, 80, &out);
+        CHECK(!has_row(&out, "interrupted by message") && has_row(&out, "ERR a"), "wait run cut short by its output");
+        strvec_free(&out);
+        c.run = NULL;
+        tc_render(&c, 80, &out);
+        CHECK(has_row(&out, "interrupted by message"), "lone interrupted wait");
+        strvec_free(&out);
+        json_free(cut);
+        json_free(poll);
+        json_free(run);
+    }
     /* omp 093f499464: the started ask call paints no transcript card (the ask panel over the composer owns the
      * questions while they wait); the result card draws each field's question over its answer. The spec_ask capture
      * predates HTML forms (recapture pending), so check the shapes here. */

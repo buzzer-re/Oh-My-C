@@ -440,6 +440,7 @@ static void ui_apply_event(void *ud) {
         ui_working_stop(u);
         iq_turn_ended(u); /* the turn's "Stop current turn?" dialog closes with it */
         toolcard_run_end();
+        toolcard_wait_resolve(u); /* nothing else lands this run: the open wait card is final history */
         /* a run that only waits on background jobs keeps its activity window (markActivityEnd runs at the settle) */
         u->async_hold = !u->view && app_pending_async_work(u->app) &&
                         !str_eq(json_get_str(last_assistant(u->app->agent->messages), "stopReason"), "aborted");
@@ -2869,6 +2870,7 @@ typedef struct {
 
 /* the move notice for the model (announceSessionMove), painted like other displayed custom messages */
 static void announce_move(ui_t *u, const char *from_cwd) {
+    toolcard_wait_close(u);
     msgview_t *v = mv_new(MV_CUSTOM);
     v->msg = app_announce_move(u->app, from_cwd, u->app->cwd);
     add_view(u, v);

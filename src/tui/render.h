@@ -183,6 +183,8 @@ void tui_render_now(tui_t *t);
 void tui_hold_history(tui_t *t, size_t row);
 /* the lowest row a component held in the frame being rendered (INT_MAX: none; for tests) */
 int tui_history_hold(const tui_t *t);
+/* frame rows [0, n) of the last paint that are in native scrollback (immutable history; 0 on the alternate screen) */
+int tui_committed_rows(const tui_t *t);
 /* Called while rendering: frame rows from `row` on (absolute) are the dock under the transcript (composer chrome). */
 void tui_mark_dock(tui_t *t, size_t row);
 /* screen rows above the last frame's dock: what a live transcript block can show (0: unknown) */

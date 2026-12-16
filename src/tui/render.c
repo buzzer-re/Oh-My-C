@@ -1794,6 +1794,8 @@ void tui_hold_history(tui_t *t, size_t row) {
 
 int tui_history_hold(const tui_t *t) { return t ? t->hold : INT_MAX; }
 
+int tui_committed_rows(const tui_t *t) { return t && !t->alt ? t->committed : 0; }
+
 int tui_screen_rows_above_dock(const tui_t *t) {
     if (!t || t->alt) return 0;
     int h = t->term ? t->term->rows : 0;

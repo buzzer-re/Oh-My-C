@@ -166,6 +166,137 @@ void toolcard_break_group(ui_t *u) {
 
 bool toolcard_group_open(const msgview_t *v) { return v && v == g_read_group; }
 
+/* ---------- wait runs (omp modes/utils/displaceable.ts) ----------
+ * A settled `wait` card stays open for what lands next when it is a waiting poll (its watched jobs all still run), a
+ * wait cut short by a message, or a wait that ran out with nothing to show (`expired`). A `wait` call landing below an
+ * open wait card takes its place: the earlier card leaves the transcript and the new one carries the run (the waits
+ * counted, the earlier time, the output its jobs reported), so consecutive waits read as one call. The job output that
+ * woke a wait (an `async-notify` notice below an open, unexpired card) joins it instead of drawing its own block.
+ * Anything else visible closes the card in place (a bare waiting poll stays open: the next poll still replaces it);
+ * a user prompt, the run's end or any other tool call seals it. A card whose rows reached the terminal's scrollback
+ * stays as history. */
+
+static msgview_t *g_open_wait;
+/* Output lines a wait run keeps per job or service; older ones only count */
+#define RUN_MAX_LINES 200
+
+/* isWaitingPollDetails: a replaceable progress snapshot */
+static bool waiting_poll(const json_t *d) {
+    const json_t *jobs = json_get_arr(d, "jobs"), *j;
+    if (!json_len(jobs) || json_get_bool(d, "hasNewOutput", false) || json_len(json_get_arr(d, "cancelled"))) return false;
+    json_arr_foreach(jobs, i, j) if (!str_eq(json_get_str(j, "status"), "running")) return false;
+    return true;
+}
+
+/* isOpenWaitDetails */
+static bool open_wait_details(const json_t *d) {
+    return waiting_poll(d) || json_get_bool(d, "interrupted", false) || json_get_bool(d, "expired", false);
+}
+
+static const json_t *wait_details(msgview_t *v) { return json_get_obj(json_get_obj(state_of(v), "result"), "details"); }
+
+/* displaceableBy(tool) === "wait": settled, no error, open details, not sealed */
+static bool wait_open(msgview_t *v) {
+    return v && view_attached(v) && v->done && !v->is_error && !json_get_bool(state_of(v), "sealed", false) &&
+           open_wait_details(wait_details(v));
+}
+
+/* transcript.retired: rows of the card reached native scrollback (immutable history) */
+static bool view_retired(ui_t *u, const msgview_t *v) {
+    return v->frame_row >= 0 && v->frame_row < tui_committed_rows(u->tui);
+}
+
+static void wait_seal(msgview_t *v) {
+    json_set_bool(state_of(v), "sealed", true);
+    v->dirty = true;
+}
+
+/* settleOpenWait: the next block lands; a `wait` call takes the open card's place and gets its run (owned), anything
+ * else seals it */
+static json_t *wait_resolve(ui_t *u, const char *next_tool) {
+    msgview_t *v = g_open_wait;
+    g_open_wait = NULL;
+    if (!v || !view_attached(v)) return NULL;
+    bool displaced = str_eq(next_tool, "wait") && wait_open(v) && !view_retired(u, v);
+    wait_seal(v);
+    if (!displaced) return NULL;
+    json_t *st = state_of(v), *old = json_get_obj(st, "run");
+    json_t *run = json_obj();
+    json_set_int(run, "waits", json_get_int(old, "waits", 1) + 1);
+    /* the card's clock already counts on from the earlier waits of its run */
+    int64_t start = json_get_int(st, "startMs", 0), end = json_get_int(st, "endMs", 0);
+    json_set_int(run, "earlierMs", start && end >= start ? end - start + json_get_int(old, "earlierMs", 0) : json_get_int(old, "earlierMs", 0));
+    json_t *reports = json_get_arr(old, "reports");
+    json_set(run, "reports", reports ? json_clone(reports) : json_arr());
+    tui_container_remove(u->chat, &v->base);
+    tui_component_destroy(&v->base);
+    return run;
+}
+
+void toolcard_wait_resolve(ui_t *u) { json_free(wait_resolve(u, NULL)); }
+
+msgview_t *toolcard_wait_swap(msgview_t *v) {
+    msgview_t *old = g_open_wait;
+    g_open_wait = v;
+    return old;
+}
+
+/* closeOpenWait: something visible landed below the open card */
+void toolcard_wait_close(ui_t *u) {
+    msgview_t *v = g_open_wait;
+    if (!v) return;
+    if (view_attached(v) && !json_get_obj(state_of(v), "run") && waiting_poll(wait_details(v))) return;
+    if (view_attached(v)) wait_seal(v);
+    g_open_wait = NULL;
+}
+
+/* mergeReports: `later`'s lines added per source, keeping each source's latest RUN_MAX_LINES */
+static void merge_reports(json_t *earlier, const json_t *later) {
+    const json_t *r;
+    json_arr_foreach(later, i, r) {
+        json_t *known = NULL, *k;
+        json_arr_foreach(earlier, q, k) if (str_eq(json_get_str(k, "type"), json_get_str(r, "type")) &&
+                                            str_eq(json_get_str(k, "id"), json_get_str(r, "id"))) known = k;
+        json_t *lines = json_arr(), *x;
+        if (known) json_arr_foreach(json_get_arr(known, "lines"), q, x) json_push(lines, json_clone(x));
+        json_arr_foreach(json_get_arr(r, "lines"), q, x) json_push(lines, json_clone(x));
+        size_t dropped = json_len(lines) > RUN_MAX_LINES ? json_len(lines) - RUN_MAX_LINES : 0;
+        json_t *kept = json_arr();
+        for (size_t q = dropped; q < json_len(lines); q++) json_push(kept, json_clone(json_at(lines, q)));
+        json_free(lines);
+        json_t *m = json_clone(r);
+        json_set(m, "lines", kept);
+        json_set_int(m, "omitted", json_get_int(known, "omitted", 0) + json_get_int(r, "omitted", 0) + (int64_t)dropped);
+        json_set_bool(m, "stopped", json_get_bool(known, "stopped", false) || json_get_bool(r, "stopped", false));
+        if (known) {
+            json_arr_foreach(earlier, q, k) if (k == known) {
+                json_free(json_arr_remove(earlier, q));
+                json_arr_insert(earlier, q, m);
+                break;
+            }
+        } else json_push(earlier, m);
+    }
+}
+
+/* joinNotify: the job output that woke the open wait card joins it; false when the card can't take it (another
+ * message, a card no longer open, an expired wait, one already in scrollback): the caller draws the message */
+bool toolcard_wait_join(ui_t *u, const json_t *msg) {
+    msgview_t *v = g_open_wait;
+    if (!str_eq(json_get_str(msg, "customType"), "async-notify") || !wait_open(v) || view_retired(u, v)) return false;
+    if (json_get_bool(wait_details(v), "expired", false)) return false;
+    json_t *st = state_of(v), *run = json_get_obj(st, "run");
+    if (!run) {
+        run = json_obj();
+        json_set_int(run, "waits", 1);
+        json_set_int(run, "earlierMs", 0);
+        json_set(run, "reports", json_arr());
+        json_set(st, "run", run);
+    }
+    merge_reports(json_get_arr(run, "reports"), json_get_arr(json_get_obj(msg, "details"), "reports"));
+    v->dirty = true;
+    return true;
+}
+
 /* tool calls whose arguments are still streaming: id -> pending card (omp draws the call before execution) */
 static hmap_t g_preview;
 static strvec_t g_stream_ids; /* tool call ids previewed by the assistant message streaming now */
@@ -193,10 +324,12 @@ void toolcard_preview(ui_t *u, const char *id, const char *name, const json_t *a
         return;
     }
     g_read_group = NULL;
+    json_t *run = wait_resolve(u, name);
     v = mv_new(MV_TOOL);
     v->tool_name = xstrdup(name);
     v->tool_id = xstrdup(id);
     v->args = args ? json_clone(args) : json_obj();
+    if (run) json_set(state_of(v), "run", run);
     json_set_bool(state_of(v), "partial", true);
     json_set_int(state_of(v), "calledAt", call_ts());
     add_view(u, v);
@@ -267,6 +400,7 @@ msgview_t *toolcard_start(ui_t *u, const char *id, const char *name, json_t *arg
             return pv;
         }
     }
+    json_t *run = wait_resolve(u, name);
     if (str_eq(name, "read") && tc_read_groupable(args)) {
         if (g_read_group && view_attached(g_read_group)) {
             json_t *grp = json_get_arr(state_of(g_read_group), "group");
@@ -303,6 +437,7 @@ msgview_t *toolcard_start(ui_t *u, const char *id, const char *name, json_t *arg
     json_set_int(state_of(v), "startMs", mono_ms());
     json_set_bool(state_of(v), "partial", true);
     json_set_int(state_of(v), "calledAt", call_ts());
+    if (run) json_set(state_of(v), "run", run);
     if (g_replaying) json_set_bool(state_of(v), "replayed", true);
     add_view(u, v);
     if (tc_wants_tick(name) || (!g_replaying && toolcard_concise(v))) live_add(v);
@@ -364,6 +499,8 @@ void toolcard_result(ui_t *u, msgview_t *v, const char *id, json_t *result, bool
         v->done = true;
         v->is_error = is_error;
         if (!parked && v->tool_id) hmap_del(&g_bg, v->tool_id);
+        /* remember an open wait so the next `wait` call can take its place */
+        if (str_eq(v->tool_name, "wait") && wait_open(v)) g_open_wait = v;
     }
     v->dirty = true;
 }
@@ -519,6 +656,7 @@ void render_tool(msgview_t *v, int width, strvec_t *out) {
     /* tool-block.ts renderContext.frozen (omp 9869b815cb): a settled task card that no longer receives job frames is a
      * snapshot; its live rows stop their clocks */
     if (str_eq(v->tool_name, "task")) c.frozen = v->done && !json_get_bool(st, "parked", false);
+    c.run = json_get_obj(st, "run");
     if (!v->done) {
         int64_t start = json_get_int(st, "startMs", 0);
         if (start) {
@@ -555,7 +693,10 @@ void toolcard_note_message(ui_t *u, const json_t *msg, bool final) {
         const char *s = str_eq(t, "text") ? json_get_str(blk, "text") : str_eq(t, "thinking") ? json_get_str(blk, "thinking") : NULL;
         if (s && strspn(s, " \t\r\n") != strlen(s)) n++;
     }
-    if (n > g_visible_blocks) toolcard_break_group(u);
+    if (n > g_visible_blocks) {
+        toolcard_break_group(u);
+        toolcard_wait_close(u); /* visible reply or thinking below an open wait closes it */
+    }
     g_visible_blocks = final ? 0 : n;
 }
 
@@ -661,6 +802,7 @@ void toolcard_forget(msgview_t *v) {
             break;
         }
     if (g_read_group == v) g_read_group = NULL;
+    if (g_open_wait == v) g_open_wait = NULL;
     if (g_ask_draft == v) g_ask_draft = NULL;
     forget_in(&g_preview, v);
     forget_in(&g_bg, v);
@@ -687,7 +829,7 @@ bool toolcard_tracked(const msgview_t *v) {
     if (g_ui)
         for (size_t i = 0; i < g_ui->synthetic_cards.n; i++)
             if (g_ui->synthetic_cards.v[i] == v) return true;
-    return v == g_read_group || (g_ui && (v == g_ui->cur_assistant || v == g_ui->pinned_error));
+    return v == g_read_group || v == g_open_wait || (g_ui && (v == g_ui->cur_assistant || v == g_ui->pinned_error));
 }
 
 void toolcard_frames_reset(void) {

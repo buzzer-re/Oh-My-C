@@ -2357,6 +2357,7 @@ static int wait_run(agent_tool_t *self, tool_ctx_t *ctx, tool_env_t *env, tool_r
         free(rep);
         out->useless = true; /* a wait that ran out with nothing to report is an idle poll */
         json_set(out->details, "jobs", json_arr());
+        json_set_bool(out->details, "expired", true); /* display only: the next wait takes its card's place */
         wait_elapsed(env, out, span_ms, kind, streak, streak_ms);
     } else {
         if (wake == WAKE_UNANSWERABLE) {

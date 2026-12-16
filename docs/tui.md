@@ -344,6 +344,16 @@ content and details, lifecycle flags) to ANSI lines at a fixed width. This keeps
 without a running UI. Their input is omp's `details` shape, so a session written by omp renders the
 same in omc.
 
+**Wait runs** (`toolcards.c`, omp `modes/utils/displaceable.ts`): a settled `wait` card stays open for what lands next
+when it is a waiting poll (every watched job still runs), a wait cut short by a message, or one that ran out with nothing
+to show (`expired`). The next `wait` call takes its place: the earlier card leaves the transcript and the new one counts
+the run's waits in its head (`· 3 waits`) and carries the output its jobs reported. An `async-notify` notice landing
+below an open, unexpired card joins it (`ⓘ Background job output <id> (N lines)` over its latest lines, all of them with
+Ctrl+O); otherwise it draws its own block. Visible replies, thinking and other messages close the card in place (a bare
+waiting poll stays open), and a user prompt, a usage row, the run's end, another tool call or a rebuild seal it. A card
+whose rows reached the terminal's scrollback is never retracted. The live path and the transcript replay fold the same
+way.
+
 ### Loop mode (`modes/loopctl.c`, `coding/loop.c`)
 
 `/loop [count|duration] [--while|--until '<cmd>'] [prompt]` toggles omp's loop mode (InteractiveMode

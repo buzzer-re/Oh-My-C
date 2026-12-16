@@ -199,21 +199,76 @@ static void irc_messages(const json_t *waited, bool expanded, int width, strvec_
     }
 }
 
+/* notifySourceLabel */
+static const char *notify_source_label(const json_t *report) {
+    return str_eq(json_get_str(report, "type"), "service") ? "Supervised process output" : "Background job output";
+}
+
+/* runRows: a wait run's job output, per job or service a head over its latest lines (all of them expanded) */
+static void run_rows(const json_t *run, bool expanded, int width, strvec_t *out) {
+    const json_t *r;
+    json_arr_foreach(json_get_arr(run, "reports"), i, r) {
+        const json_t *lines = json_get_arr(r, "lines");
+        size_t nl = json_len(lines), total = nl + (size_t)json_get_int(r, "omitted", 0);
+        char *icon = tc_status_icon(TC_ST_INFO, -1);
+        char *src = xasprintf("%s %s", notify_source_label(r), json_get_str(r, "id") ? json_get_str(r, "id") : "");
+        char *cnt = tc_format_count("line", (int64_t)total), *tally = xasprintf("(%s)", cnt);
+        char *a = tc_fg(TUI_TC_ACCENT, src), *d = tc_fg(TUI_TC_DIM, tally);
+        char *head = xasprintf("%s %s %s", icon, a, d);
+        strvec_push_own(out, tui_truncate_to_width(head, width, NULL));
+        size_t from = expanded || nl <= 10 ? 0 : nl - 10; /* PREVIEW_LIMITS.OUTPUT_EXPANDED */
+        if (total > nl - from) {
+            char *more = tc_format_count("more line", (int64_t)(total - (nl - from)));
+            char *m = xasprintf("\xe2\x80\xa6 %s", more), *mm = tc_fg(TUI_TC_DIM, m), *row = xasprintf("   %s", mm);
+            strvec_push_own(out, tui_truncate_to_width(row, width, NULL));
+            free(row), free(mm), free(m), free(more);
+        }
+        for (size_t k = from; k < nl; k++) {
+            char *t = tc_replace_tabs(json_sv(json_at(lines, k)) ? json_sv(json_at(lines, k)) : "");
+            char *dt = tc_fg(TUI_TC_DIM, t), *row = xasprintf("   %s", dt);
+            strvec_push_own(out, tui_truncate_to_width(row, width, NULL));
+            free(row), free(dt), free(t);
+        }
+        if (json_get_bool(r, "stopped", false)) {
+            char *w = tc_fg(TUI_TC_WARNING, "Matched too often: notify is off for it"), *row = xasprintf("   %s", w);
+            strvec_push_own(out, tui_truncate_to_width(row, width, NULL));
+            free(row), free(w);
+        }
+        free(head), free(d), free(a), free(tally), free(cnt), free(src), free(icon);
+    }
+}
+
+/* the head row `Wait` with its meta and the run's wait count, then the run's output */
+static void wait_head(tc_status_t icon, const char *meta, const tc_call_t *c, int width, strvec_t *out) {
+    char *waits = NULL;
+    const char *m[2];
+    size_t nm = 0;
+    if (meta) m[nm++] = meta;
+    if (json_get_int(c->run, "waits", 1) > 1) {
+        char *t = tc_format_count("wait", json_get_int(c->run, "waits", 1));
+        waits = tc_fg(TUI_TC_MUTED, t);
+        free(t);
+        m[nm++] = waits;
+    }
+    tc_status_line_t sl = {.icon = icon, .spinner = -1, .title = "Wait", .title_slot = -1, .meta = m, .nmeta = nm};
+    char *h = tc_status_line(&sl);
+    strvec_push_own(out, tui_truncate_to_width(h, width, NULL));
+    free(h);
+    free(waits);
+}
+
 void tc_wait(const tc_call_t *c, int width, strvec_t *out) {
     if (!c->has_result) {
-        tc_status_line_t sl = {.icon = TC_ST_PENDING, .spinner = -1, .title = "Wait", .title_slot = -1};
-        char *h = tc_status_line(&sl);
-        tc_push_wrapped(out, h, width);
-        free(h);
+        wait_head(TC_ST_PENDING, NULL, c, width, out);
+        run_rows(c->run, c->expanded, width, out);
         return;
     }
     const json_t *d = c->details;
     if (json_get_bool(d, "interrupted", false) && !c->is_error) {
-        const char *m[] = {"interrupted by message"};
-        tc_status_line_t sl = {.icon = TC_ST_INFO, .spinner = -1, .title = "Wait", .title_slot = -1, .meta = m, .nmeta = 1};
-        char *h = tc_status_line(&sl);
-        tc_push_wrapped(out, h, width);
-        free(h);
+        /* the job output that cut the wait short is the card's own: no "interrupted by message" */
+        bool reports = json_len(json_get_arr(c->run, "reports")) > 0;
+        wait_head(TC_ST_INFO, reports ? NULL : "interrupted by message", c, width, out);
+        if (reports) run_rows(c->run, c->expanded, width, out);
         return;
     }
     if (json_len(json_get_arr(d, "waited"))) {
@@ -224,14 +279,11 @@ void tc_wait(const tc_call_t *c, int width, strvec_t *out) {
     size_t nj = json_len(jobs), na = json_len(agents);
     if (!nj && !na) {
         char *t = tc_text_of(c->content);
-        tc_status_line_t sl = {.icon = TC_ST_WARNING, .spinner = -1, .title = "Wait", .title_slot = -1};
-        char *h = tc_status_line(&sl);
+        wait_head(TC_ST_WARNING, NULL, c, width, out);
+        run_rows(c->run, c->expanded, width, out);
         char *e = tc_empty_message(*t ? t : "No jobs to process");
-        char *all = xasprintf("%s\n%s", h, e);
-        tc_push_wrapped(out, all, width);
-        free(all);
+        strvec_push_own(out, tui_truncate_to_width(e, width, NULL));
         free(e);
-        free(h);
         free(t);
         return;
     }
@@ -249,6 +301,11 @@ void tc_wait(const tc_call_t *c, int width, strvec_t *out) {
     if (failed) snprintf(buf, sizeof buf, "%zu failed", failed), strvec_push_own(&meta, tc_fg(TUI_TC_ERROR, buf));
     if (cancelled) snprintf(buf, sizeof buf, "%zu cancelled", cancelled), strvec_push_own(&meta, tc_fg(TUI_TC_WARNING, buf));
     if (na && nj) snprintf(buf, sizeof buf, "%zu agent%s", na, na == 1 ? "" : "s"), strvec_push_own(&meta, tc_fg(TUI_TC_ACCENT, buf));
+    if (json_get_int(c->run, "waits", 1) > 1) {
+        char *t = tc_format_count("wait", json_get_int(c->run, "waits", 1));
+        strvec_push_own(&meta, tc_fg(TUI_TC_MUTED, t));
+        free(t);
+    }
     const char *noun = nj == 1 ? "job" : "jobs";
     char *desc = !nj ? xasprintf("%zu running agent%s \xe2\x80\x94 no jobs", na, na == 1 ? "" : "s")
                  : running ? (running == nj ? xasprintf("waiting on %zu %s", nj, noun) : xasprintf("waiting on %zu of %zu %s", running, nj, noun))
@@ -449,7 +506,10 @@ void tc_wait(const tc_call_t *c, int width, strvec_t *out) {
         tc_tree_list(&items, c->expanded, 8, "job", &all);
         strvec_free(&items);
     }
-    for (size_t i = 0; i < all.n; i++) strvec_push_own(out, tui_truncate_to_width(all.v[i], width, NULL));
+    for (size_t i = 0; i < all.n; i++) {
+        strvec_push_own(out, tui_truncate_to_width(all.v[i], width, NULL));
+        if (i == 0) run_rows(c->run, c->expanded, width, out); /* the run's output under the head row */
+    }
     strvec_free(&all);
     free(sorted);
     free(header);
