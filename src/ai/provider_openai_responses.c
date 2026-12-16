@@ -1108,7 +1108,10 @@ json_t *oair_build_request(const ai_model_t *m, const ai_context_t *ctx, const a
     json_t *input = convert_input(m, ctx, V_OPENAI, true);
     json_t *sys = oai_system_prompts(ctx);
     if (json_len(sys)) {
-        if (ipol.model_supported && oai_cbool(m, ipol.over, "supportsDeveloperRole", false)) {
+        /* leading developer items for reasoning models that require them, and where top-level `instructions` miss the
+         * prompt cache (compat uncachedInstructions: GPT-6.2 and later on every host, proxies included) */
+        if ((ipol.model_supported && oai_cbool(m, ipol.over, "supportsDeveloperRole", false)) ||
+            model_compat_bool(m, "uncachedInstructions", false)) {
             for (size_t i = json_len(sys); i > 0; i--) {
                 json_t *it = json_obj();
                 json_set_str(it, "role", "developer");

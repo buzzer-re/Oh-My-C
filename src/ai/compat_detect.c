@@ -1115,6 +1115,7 @@ static json_t *responses_compat(const char *provider, const char *backend, const
     json_set_bool(c, "supportsAllTurnsReasoningContext", false);
     json_set_bool(c, "supportsConfigurationUpdate", false);
     json_set_bool(c, "supportsSteering", false);
+    json_set_bool(c, "uncachedInstructions", false);
     json_set_bool(c, "requiresReasoningOffJuiceInstruction", false);
     json_set_bool(c, "stripImageInput", false);
     json_set(c, "reasoningEffortMap", json_obj());
@@ -1814,6 +1815,7 @@ static void build_model(json_t *model) {
         static const char *const only[] = {"supportsLongPromptCacheRetention", "strictResponsesPairing", "supportsImageDetailOriginal",
                                            "supportsObfuscationOptOut", "storeResponses", "toolNamePrefix", "connectionBoundNativeHistory",
                                            "supportsAllTurnsReasoningContext", "supportsConfigurationUpdate", "supportsSteering",
+                                           "uncachedInstructions",
                                            "officialEndpoint", "harmonyLeakMitigation", "cacheControlFormat",
                                            "requiresReasoningOffJuiceInstruction", "supportsReasoningSummary", "statefulResponses",
                                            "isVercelGatewayHost", "reasoningSummaryDefault"};

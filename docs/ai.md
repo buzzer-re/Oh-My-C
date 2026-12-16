@@ -67,6 +67,10 @@ followed by its result, text and thinking on the first call and without the turn
   routing headers `session-id` (first-party OpenAI and Codex), `x-session-id` and `x-opencode-session` carry the
   parent while `thread-id` / `x-client-request-id` keep the side request's own id; OpenRouter's Responses `session_id`
   body field follows the parent too. With `cacheRetention` "none" a side request keeps its own route.
+- Responses system prompts: a leading `developer` input item per prompt when the model takes the developer role or
+  compat `uncachedInstructions` is set (GPT-6.2 and later, catalog rule, every host: top-level `instructions` land after
+  the input, beyond the cache breakpoints); otherwise the joined prompts ride top-level `instructions`. A proxy that
+  rejects developer items opts out with `compat.uncachedInstructions: false`.
 - Tool schema dialects (compat `toolSchemaFlavor`, omp applyToolSchemaFlavor): chat completions rewrites each tool's
   parameters into `moonshot-mfjs` (Moonshot/Kimi hosts: `moonshot_normalize_schema`, also on the Responses route after
   its sanitizer), `google` (Gemini behind GitHub Copilot: `google_normalize_schema`) or `grammar` (local backends).

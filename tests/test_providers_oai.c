@@ -1190,6 +1190,14 @@ static void test_responses_request(void) {
     CHECK_STR(json_get_str(p2, "instructions"), "sys prompt");
     CHECK(json_get(json_get_obj(p2, "reasoning"), "summary") == NULL);
     json_free(p2);
+    /* uncachedInstructions (GPT-6.2+, omp 4aca48c626 / b91e61527c): a leading developer item even without the role */
+    json_set_bool(t.m.compat, "uncachedInstructions", true);
+    p2 = oair_build_request(&t.m, &ctx, &o);
+    CHECK(json_get(p2, "instructions") == NULL);
+    CHECK_STR(json_get_str(json_at(json_get(p2, "input"), 0), "role"), "developer");
+    CHECK_STR(json_get_str(json_at(json_get(p2, "input"), 0), "content"), "sys prompt");
+    json_free(p2);
+    json_del(t.m.compat, "uncachedInstructions");
 
     json_free(p);
     json_free(tc);
