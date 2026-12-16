@@ -190,7 +190,7 @@ int cmd_models(cparse_t *p) {
                 const ai_model_t *m = avail.v[i];
                 char *sel = xasprintf("%s/%s", m->provider, m->id);
                 if (str_istr(m->id, needle) || str_istr(m->provider, needle) || str_istr(sel, needle) ||
-                    (m->name && str_istr(m->name, needle)))
+                    (m->name && str_istr(m->name, needle)) || str_istr(catalog_provider_display_name(m->provider), needle))
                     vec_push(&filtered, m);
                 free(sel);
             }
@@ -219,7 +219,7 @@ int cmd_models(cparse_t *p) {
             size_t j = i;
             while (j < filtered.n && !strcmp(filtered.v[j]->provider, filtered.v[i]->provider)) j++;
             if (i) printf("\n");
-            char *hp = xasprintf("%s", filtered.v[i]->provider), *cnt = xasprintf("(%zu)", j - i);
+            char *hp = xstrdup(catalog_provider_display_name(filtered.v[i]->provider)), *cnt = xasprintf("(%zu)", j - i);
             char *bc = cli_cyan(hp), *b = cli_bold(bc), *d = cli_dim(cnt);
             printf("%s %s\n", b, d);
             free(hp);

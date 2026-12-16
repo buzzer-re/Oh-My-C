@@ -21,10 +21,8 @@ models without image input, and drops errored or aborted assistant turns
 process): the Anthropic encoder counts those blocks, a refused request reports the count as
 `demotedReasoningBlocks`, and `ai_stream_opts_t.omit_demoted_reasoning` leaves them out (see agent.md, classifier
 refusals). On a target whose catalog policy has `classifierCotExtraction` (Claude), demoted foreign reasoning is
-taken out of assistant turns (`src/ai/demotion.c`, omp `stripDemotedThinking`): dropped, or with
-`relocateForeignReasoning` (`relocate_demoted_reasoning`, off by default) its fenced code blocks and technical list
-items move into the turn's first non-error tool result as a `Session context:` block (1,200 chars per turn, 4,000
-in all, newest turns first). `wrapToolResultJson` (OpenRouter Gemini) sends tool output as `{"output":…}` /
+dropped from assistant turns, and a turn left with nothing else is dropped (omp 19.7 removed the
+`relocateForeignReasoning` relocation into tool results). `wrapToolResultJson` (OpenRouter Gemini) sends tool output as `{"output":…}` /
 `{"error":…}`. Two compat flags reshape the end result: `splitToolCalls` (Llama 3 rows: vLLM's chat templates take one
 tool call per assistant message) replays each call of a multi-call turn as its own assistant message directly
 followed by its result, text and thinking on the first call and without the turn's native Responses items; then
@@ -50,7 +48,8 @@ followed by its result, text and thinking on the first call and without the turn
   discovers them online), else omp's defaults (free, text, 128000 / 16384; `reasoning` stays unset: no evidence, see
   "Thinking-capability probes"). `compat_resolve_model()`
   (buildModel, also used for discovered models) then computes the identity (taxonomy with overrides and variant
-  collapse), resolves the rule cascade (`assets/compat_rules.json.z`: per axis, the matching rule with the greatest
+  collapse; a `collapsed` revision prefix, `gpt-` and `claude-`, reads two lone digits as major.minor, so `gpt-52-codex`
+  is GPT-5.2 and `claude-opus-45` Claude 4.5, while `gpt-oss-20b` has no revision), resolves the rule cascade (`assets/compat_rules.json.z`: per axis, the matching rule with the greatest
   exactness, dimensions and priority wins), builds the API's compat record (loopback and private-network URLs count as a
   local backend: `replayReasoningContent`, `clampOutputToModelMax`, `grammar` tool schemas, a 300 s idle timeout, no
   first-event timeout; Qwen ids use the `qwen` dialect, so requests carry `enable_thinking`, on local backends
@@ -65,7 +64,14 @@ followed by its result, text and thinking on the first call and without the turn
   `sessionHeader` / `promptCacheSessionHeader`) also gets `x-session-id`. A compat `additiveSessionHeader` rides next
   to them (GitHub Copilot's `/v1/messages` answers `msg_blocked` without `x-client-session-id`); the Copilot Messages
   path and hosted Anthropic web search apply them too. Side requests (`/btw`, recaps, other
-  ephemeral turns) route OpenCode's and the generic header by the parent session (`parent_session_id`).
+  ephemeral turns) route by the parent session (`ai_cache_affinity_session`, omp resolveCacheAffinitySessionId): the
+  routing headers `session-id` (first-party OpenAI and Codex), `x-session-id` and `x-opencode-session` carry the
+  parent while `thread-id` / `x-client-request-id` keep the side request's own id; OpenRouter's Responses `session_id`
+  body field follows the parent too. With `cacheRetention` "none" a side request keeps its own route.
+- Responses system prompts: a leading `developer` input item per prompt when the model takes the developer role or
+  compat `uncachedInstructions` is set (GPT-6.2 and later, catalog rule, every host: top-level `instructions` land after
+  the input, beyond the cache breakpoints); otherwise the joined prompts ride top-level `instructions`. A proxy that
+  rejects developer items opts out with `compat.uncachedInstructions: false`.
 - Tool schema dialects (compat `toolSchemaFlavor`, omp applyToolSchemaFlavor): chat completions rewrites each tool's
   parameters into `moonshot-mfjs` (Moonshot/Kimi hosts: `moonshot_normalize_schema`, also on the Responses route after
   its sanitizer), `google` (Gemini behind GitHub Copilot: `google_normalize_schema`) or `grammar` (local backends).
@@ -110,9 +116,14 @@ Roles read by omc: `default` (session model), `smol`, `tiny`, `commit`, `judge`,
 `app_default_model()` picks the first credentialed provider in a fixed order (anthropic, openai,
 openai-codex, google, openrouter, ...) and uses its default model.
 
-Thinking levels are `off, minimal, low, medium, high, xhigh, max` (`ai_effort_t`).
-`model_clamp_effort()` maps a request onto what the model supports, and `ai_thinking_budget()` gives
-token budgets for budget-style APIs (overridable with the `thinkingBudgets` setting).
+Thinking levels are `off, minimal, low, medium, high, xhigh, max` (`ai_effort_t`), plus the opt-in `persistent`
+mode (`EFFORT_PERSISTENT`, never a depth: clamping, auto-thinking and budgets stop at `max`; a model without it
+falls back to its declared `defaultLevel`, else none). `ai_stream` refuses `persistent` unless the model lists it, is
+on `openai-codex-responses` and maps it to `disabled` (omp's `Thinking effort persistent is not supported by …`,
+`Persistent reasoning requires a supported Codex model`, `Missing persistent reasoning mapping for …`); the catalog
+compat resolution keeps it only on that wire. `model_clamp_effort()` maps a request onto what the model supports,
+and `ai_thinking_budget()` gives token budgets for budget-style APIs (overridable with the `thinkingBudgets`
+setting).
 
 ## API registry and dispatch
 
@@ -142,8 +153,11 @@ requested effort goes out as non-reasoning, the ladder stripped). `ai_stream_dis
   Cursor and GitLab Duo have none. The byte-level HTTP read timeout is widened so it never fires first.
 - **In-flight caps** (`providers.maxInFlightRequests`, `{provider: n}`): each process runs at most `n` requests to
   the provider; the rest wait in arrival order and start the moment a slot frees (a waiter with a higher limit passes
-  one with a lower; a cancelled waiter ends aborted). omp shares the cap across processes only through its daemon's
-  slot broker, which omc does not have.
+  one with a lower; a cancelled waiter ends aborted). An auth rule's `max-in-flight` plan cap (CoralBricks
+  Subscription: one request at a time) applies without an entry, and an entry may lower it but never raise it
+  (`ai_in_flight_limit`); side requests that avoid capped providers count plan caps too. omp shares the cap across
+  processes, and keeps one lane per credential for plan caps, only through its daemon's slot broker, which omc does
+  not have, so omc's plan cap is per process and per provider.
 
 `ai_complete()` is the non-streaming wrapper used for one-shot side requests: titles, compaction
 summaries, judges, the advisor and memory extraction.
@@ -255,7 +269,10 @@ Healing happens at two levels, as in omp:
   through `think_heal.c` with implied opens, opens and closes its own text/thinking blocks with its own
   content indexes, forwards native thinking (signature and `summary` adopted from the source block, its
   `thinking_end` held until the source's) and tool calls (fields assigned like `Object.assign`), and
-  rebuilds the final content ordered by source position. A bare `</think>` (DeepSeek-R1 / Qwen3-Thinking
+  rebuilds the final content ordered by source position. A source `text_end` finalizes its block: the
+  signature stamps every block projected from it, final text that never streamed as deltas is fed, and held
+  markup is released and the projected blocks closed right there, so redaction can release the final text
+  before the provider resumes. A bare `</think>` (DeepSeek-R1 / Qwen3-Thinking
   templates prefill the opener) turns the leading text block, when it is the message's only content and
   not blank, into a closed thinking block at the same index (`text_end`, then `thinking_start` /
   `thinking_delta` / `thinking_end` at index 0); anywhere else the stray tag is dropped. A signed thinking
@@ -293,7 +310,7 @@ back as an assistant message with `stopReason: "error"` and `errorMessage`.
 | `openai-completions`, `openrouter` | `provider_openai_completions.c` | `openai-completions.ts`, `openai-shared.ts` | SSE; per-model compat flags, reasoning formats |
 | `openai-responses`, `azure-openai-responses`, `openai-codex-responses` | `provider_openai_responses.c` | `openai-responses.ts`, `azure-openai-responses.ts`, `openai-codex-responses.ts` | SSE; Azure api-version and deployment map, Codex ChatGPT backend (JWT account header, `store:false`, the session under `session-id` only, and the client `version` from `codex_version.c`: `PI_AI_CODEX_CLIENT_VERSION`, else the newer of the 0.169.0 pin and `<agent dir>/codex-client-version.json`, which a background fetch of npm's `@openai/codex` latest refreshes every 6 h; the system prompt rides as a leading `model.base_instructions` developer item with id `msg_<uuidv5(uuidv5(OID, prompt_cache_key), text)>` instead of top-level `instructions`, on `/responses/compact` too) |
 | `google-generative-ai`, `google-vertex` | `provider_google.c` (+ `google_schema.c`, `google_auth.c`) | `google.ts`, `google-vertex.ts`, `google-shared.ts`, `google-auth.ts` | SSE `streamGenerateContent`; Vertex via API key or Application Default Credentials |
-| `google-interactions` | `provider_google_interactions.c` (+ `dpop.c`, `config/auth_google_ultra.c`) | `google-interactions.ts`, `registry/oauth/google-ai-ultra.ts`, `dpop.ts` | SSE `interactions:createPerUserQuota` (Google AI Ultra sign-in): stateless step history with `store:false`, signed `thought` steps replayed ahead of what they sign, the plan's own refusal copy; the refresh token is DPoP-bound (ES256 device key) |
+| `google-interactions` | `provider_google_interactions.c` (+ `dpop.c`, `config/auth_google_ultra.c`) | `google-interactions.ts`, `registry/oauth/google-ai-ultra.ts`, `dpop.ts` | SSE `interactions:createPerUserQuota` (Google AI Ultra sign-in): stateless step history with `store:false`, signed `thought` steps replayed ahead of what they sign, the plan's own refusal copy; a non-success `interaction.completed` status reports the interaction's own `errors` (`message (code)`), so `malformed_tool_call` gets the corrective retry; the refresh token is DPoP-bound (ES256 device key) |
 | `ollama-chat` | `provider_ollama.c` | `ollama.ts` | NDJSON `POST /api/chat` |
 | `bedrock-converse-stream` | `provider_bedrock.c` (+ `aws.c`) | `amazon-bedrock.ts`, `aws-*.ts` | AWS event-stream; SigV4 or bearer key |
 | `cursor-agent` | `provider_cursor.c` (+ `cursor_proto.c`, `pb.c`) | `cursor.ts`, `connect-frame.ts`, `cursor-proto.ts` | Connect + protobuf over HTTP/1.1 RunSSE + BidiAppend |
@@ -344,10 +361,9 @@ Points worth knowing per provider:
   adds `cc_prev_req`, `cc_prompt_id`, `cc_turn_origin`, `cc_prompt_index`, `cc_turn_index`; agent-loop requests to the
   first-party API send `diagnostics: {previous_message_id}` (never to a custom `baseUrl`, omp 78dc634a20);
   `metadata.user_id` keys are `device_id`, `account_uuid`, `session_id`. Thread fingerprints skip the billing block.
-  The usage probe sends only the OAuth beta. Replies paused by `max_tokens`, `server_timeout` or `pause_turn` with a
-  resumption token continue in the same message (the full body with the completed blocks as an assistant prefill;
-  replayed deltas dropped, block indexes and output tokens run on; a failed continuation keeps the paused reply; a
-  400 naming `resumption` turns it off for the endpoint). `providers.anthropic.cacheKeepalive` keeps a session's
+  The usage probe sends only the OAuth beta. A paused reply keeps its partial output: `pause_turn` ends the turn,
+  `max_tokens` and `server_timeout` return it truncated, and no continuation request goes out (omp 19.7 removed reply
+  resumption). `providers.anthropic.dumpRefusals` (off by default) saves each refused request, with the reply streamed before the refusal (request id, stop details, content), to `<root>/logs/http-400-requests/` like a rejected 400 (credential headers redacted, kept 7 days and 64 MB) and names the file on a `raw-http-request=` line of the error. `providers.anthropic.cacheKeepalive` (on by default since omp 19.7) keeps a session's
   1-hour cache warm (`anthropic_keepalive.c`: `POST /v1/messages/cache_touch` every 30 s while the session made a
   request within the hour); `thinkingProgressUpdates` sends `thinking.display: "updates"` on models that write them.
 - **Server-side compaction** (driven by `coding/compaction.c`): `ai_openai_remote_compact()` posts the
@@ -477,9 +493,14 @@ starts only on an explicit `yes` (any other answer or a cancel is "Login cancell
 (`/login`, `omc login`, RPC `get_login_providers`, the login dialog title) name it `<name> (at your own risk)`
 (`auth_login_name`).
 
-The rule's account texts (`catalog_provider_auth_text`, compat/auth.ts `provider*` readers; at v19.4.10 only
-`google-ai-ultra` declares them all): `connected-name` names the provider on the login success line (`omc login`,
-`/login`); `auth_login_follow_ups` (loginFollowUps) prints under it `<connected name> is off: the sign-in did not grant
+Provider display names (`catalog_provider_display_name`, providerDisplayName): the rule's `connected-name`, else its
+`name`, else the exact provider id (never title-cased). Every surface outside sign-in prompts uses it: the login success
+lines, `omc usage` and `/usage` headings, saved-reset lines (`OpenAI Codex · openai-codex/3`), `omc models` group
+headings (a search also matches it), the model hub's provider rows, the status line's `showProvider` prefix in name
+mode (`id` / `full` keep the id) and the tree's credential-pin entries.
+
+The rule's account texts (`catalog_provider_auth_text`, compat/auth.ts `provider*` readers): `auth_login_follow_ups`
+(loginFollowUps) prints under the login success line `<display name> is off: the sign-in did not grant
 it. Run <login command> to turn it on.` when the stored grant's `scope` lacks the rule's `required-scope`
 (`catalog_provider_access_off`), else the `login-notice` (both warning-toned, set apart from the routine lines), then
 `Manage omc's access: <manage-url>` (dim). `active-notice` is a dim transcript line `<text> · <model name>` the TUI
@@ -493,7 +514,7 @@ shows once per model per session, when the session switches to one of the provid
 |---|---|---|
 | `oauth-code` | `auth.c` + `auth_engine.c` | authorize URL with upstream param order/encoding, PKCE, state, local callback server with port fallback, paste-code, after-exchange hooks (Google project provisioning, Codex profile, Anthropic identity, Z.ai key minting) |
 | `device-code` | `auth_engine.c` | RFC 8628 with interval / `slow_down` / expiry / denial, templated endpoints, OIDC discovery (xAI), JWT-claim fields |
-| `api-key` | `auth_engine.c` | prompt, normalization, optional validation probes (chat completions / anthropic messages / models endpoint) |
+| `api-key` | `auth_engine.c` | prompt, normalization, optional validation probes (chat completions / anthropic messages / models endpoint; a models-endpoint probe naming a `model` rejects a key whose roster lacks it as not entitled to the login, 403) |
 | custom hooks | `auth_custom.c` | GitHub Copilot, Cursor, Devin CLI seat key (`devin-cli`), Windsurf Enterprise (`devin-windsurf`), Codex device, Alibaba coding/token plan, Xiaomi, Perplexity, Cloudflare AI Gateway / Workers AI, Snowflake, Kilo, Mistral Vibe browser sign-in (mints a plain API key) |
 | `kiro-login` / `kiro-refresh` | `auth_kiro.c` | Kiro: IAM Identity Center (Start URL + OIDC region, AWS SSO-OIDC device grant, then the profile picker over the partition's regions, GovCloud included), Builder ID, Google/GitHub (Kiro's social device flow; the poll's profile ARN, else a listed profile, else the CLI's default), `ksk_` API key (pinned to `KIRO_API_REGION` or the one bootstrap region that accepts it, stored as the codec JSON). Each login mints a random `accountId`. Refresh: the OIDC token endpoint for device logins, the Kiro auth service (which may move the profile) for social ones; unrecoverable failures say "run /login kiro again" (omp also disables the row) |
 
@@ -522,7 +543,11 @@ There are two levels:
      (`isProviderRetryableError`: 408/429/5xx and transient wording, never usage limits or other 4xx) after
      min(0.5 s·2ⁿ, 8 s) with up to 25% jitter; a header retry-after wins when longer, one above `retry.maxDelayMs`
      fails at once (11 requests / ~48 s for a plain 503).
-   - Codex SSE: 6 attempts at 500 ms·(n+1), 5 min cap. Ollama: 5 attempts at 2 s / 5 s / 10 s, llama.cpp tool-call
+   - Codex SSE: 6 attempts at 500 ms·(n+1), 5 min cap. A tool call whose streamed input makes no progress (256
+     whitespace-only argument deltas or 16 KiB of them, or a block of at most 8 lines repeated back to back 16 times
+     over 1,024 lines or 64 KiB: `tool_input_loop.c`) is cut off and dropped, and the turn is replayed from scratch up
+     to twice (250 ms·n apart) while only thinking was delivered; then `Interrupted OpenAI Codex response after …`
+     stands. Ollama: 5 attempts at 2 s / 5 s / 10 s, llama.cpp tool-call
      parse 500s fail at once. Bedrock: fetchWithRetry defaults (5 attempts). Google generative AI / Vertex: no transport retries (one request). A segmented long decode
      (Gemini 4 Hydrogen: `finishReason: CONTINUATION` + `continuationToken` per 65,536-token segment) resumes with
      the token (top-level on the Gemini API / Vertex) into the same message, each resume with 4 attempts; usage sums every segment (each is billed) and

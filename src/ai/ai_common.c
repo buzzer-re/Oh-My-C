@@ -23,7 +23,7 @@ static _Thread_local int g_req_status;              /* the status of the attempt
 
 /* ---------- effort ---------- */
 
-static const char *effort_names[] = {"off", "minimal", "low", "medium", "high", "xhigh", "max"};
+static const char *effort_names[] = {"off", "minimal", "low", "medium", "high", "xhigh", "max", "persistent"};
 
 const char *effort_name(ai_effort_t e) {
     if ((int)e < 0 || (size_t)e >= ARRAY_LEN(effort_names)) return "off";
@@ -587,12 +587,48 @@ json_t *ai_stream(const ai_model_t *model, const ai_context_t *ctx, const ai_str
     return r;
 }
 
+/* streamSimpleRequest's persistent check: the mode reaches only a Codex model that offers it, mapped to `disabled`
+ * (requireSupportedEffort, standardEffort, codexWireEffort). Owned error text, NULL when the request may go out. */
+static char *persistent_error(const ai_model_t *m, const ai_stream_opts_t *o) {
+    if (o->reasoning != EFFORT_PERSISTENT) return NULL;
+    if (!m->reasoning) return xasprintf("Model %s/%s does not support thinking", m->provider, m->id);
+    sb_t l = SB_INIT;
+    bool offered = false;
+    json_t *it;
+    json_arr_foreach(json_get_arr(m->thinking, "efforts"), i, it) {
+        if (l.len) sb_append(&l, ", ");
+        sb_append(&l, json_sv(it) ? json_sv(it) : "");
+        offered |= str_eq(json_sv(it), "persistent");
+    }
+    if (!offered) {
+        char *e = xasprintf("Thinking effort persistent is not supported by %s/%s. Supported efforts: %s", m->provider,
+                            m->id, sb_cstr(&l));
+        sb_free(&l);
+        return e;
+    }
+    sb_free(&l);
+    if (!str_eq(m->api, "openai-codex-responses")) return xstrdup("Persistent reasoning requires a supported Codex model");
+    if (!str_eq(json_get_str(json_get_obj(m->thinking, "effortMap"), "persistent"), "disabled"))
+        return xasprintf("Missing persistent reasoning mapping for %s/%s", m->provider, m->id);
+    return NULL;
+}
+
 static json_t *stream_attempt(const ai_model_t *model, const ai_context_t *ctx, const ai_stream_opts_t *opts, ai_event_cb cb,
                               void *ud) {
     ai_stream_opts_t def;
     if (!opts) {
         ai_stream_opts_init(&def);
         opts = &def;
+    }
+    char *perr = persistent_error(model, opts);
+    if (perr) {
+        json_t *m = ai_error_message(model, "error", perr);
+        free(perr);
+        if (cb) {
+            ai_event_t ev = {.type = AI_EV_ERROR, .content_index = -1, .partial = m, .reason = "error"};
+            cb(ud, &ev);
+        }
+        return m;
     }
     /* withSupportedSamplingParams: a model that rejects every sampling override, or a route that allows only some knobs,
      * never receives the others */
@@ -610,14 +646,6 @@ static json_t *stream_attempt(const ai_model_t *model, const ai_context_t *ctx, 
             if (dk) sampled.top_k = 0;
             opts = &sampled;
         }
-    }
-    /* the encoders' message transform reads the request's demoted-reasoning options off the context */
-    ai_context_t demote_ctx;
-    if (ctx && (opts->omit_demoted_reasoning || opts->relocate_demoted_reasoning)) {
-        demote_ctx = *ctx;
-        demote_ctx.omit_demoted_reasoning = opts->omit_demoted_reasoning;
-        demote_ctx.relocate_demoted_reasoning = opts->relocate_demoted_reasoning;
-        ctx = &demote_ctx;
     }
     /* assertProviderEnabled: a provider the auth rules turn off is never called (nor probed), even with a key passed in */
     json_t *paused = paused_message(model, cb, ud);
@@ -824,8 +852,14 @@ char *ai_extract_error(int status, const char *body) {
     return r;
 }
 
+const char *ai_cache_affinity_session(const ai_stream_opts_t *o) {
+    if (str_empty(o->parent_session_id)) return NULL;
+    const char *ret = o->cache_retention ? o->cache_retention : env_get("PI_CACHE_RETENTION");
+    return str_eq(ret, "none") ? NULL : o->parent_session_id;
+}
+
 void ai_apply_inference_headers(http_headers_t *h, const ai_model_t *m, const char *session_id,
-                                const char *parent_session_id, ai_protocol_t protocol, bool compat_headers) {
+                                const char *affinity_session_id, ai_protocol_t protocol, bool compat_headers) {
     const char *backend = json_get_str(m->raw, "providerType") ? json_get_str(m->raw, "providerType") : m->provider;
     if (str_eq(backend, "vercel-ai-gateway")) {
         if (!http_headers_get(h, "http-referer")) http_headers_set(h, "http-referer", "https://github.com/can1357/oh-my-pi");
@@ -833,6 +867,8 @@ void ai_apply_inference_headers(http_headers_t *h, const ai_model_t *m, const ch
     }
     bool opencode = str_eq(backend, "opencode-go") || str_eq(backend, "opencode-zen");
     if (str_empty(session_id)) return;
+    /* routing headers carry the affinity session (a side request's parent); identity headers keep the request's own */
+    const char *routing = !str_empty(affinity_session_id) ? affinity_session_id : session_id;
     /* a host with its own session header gets only that; every other OpenAI- or Anthropic-protocol host also gets
      * `x-session-id`, which most gateways and proxies route on (a caller-set value wins) */
     bool host_header = opencode || (compat_headers && (!str_empty(model_compat_str(m, "sessionHeader")) ||
@@ -842,7 +878,7 @@ void ai_apply_inference_headers(http_headers_t *h, const ai_model_t *m, const ch
         host_header = host_header || str_eq(backend, "anthropic"); /* official Anthropic keeps Claude Code's set */
     } else if (protocol == AI_PROTO_OPENAI && str_eq(backend, "openai")) {
         /* codex-rs build_session_headers: hyphenated ids on every auth path; a root thread's session = thread id */
-        http_headers_set(h, "session-id", session_id);
+        http_headers_set(h, "session-id", routing); /* gateways route prompt-cache affinity by it */
         http_headers_set(h, "thread-id", session_id);
         http_headers_set(h, "x-client-request-id", session_id);
         host_header = true;
@@ -850,7 +886,7 @@ void ai_apply_inference_headers(http_headers_t *h, const ai_model_t *m, const ch
         host_header = true; /* the Codex transport sets codex-rs's session headers itself */
     }
     if (!host_header && protocol != AI_PROTO_GOOGLE && !http_headers_get(h, "x-session-id"))
-        http_headers_set(h, "x-session-id", !str_empty(parent_session_id) ? parent_session_id : session_id);
+        http_headers_set(h, "x-session-id", routing);
     /* compat additiveSessionHeader rides next to the protocol's session headers (Copilot's `/v1/messages` answers
      * `msg_blocked` without `X-Client-Session-Id`) */
     const char *additive = model_compat_str(m, "additiveSessionHeader");
@@ -858,7 +894,7 @@ void ai_apply_inference_headers(http_headers_t *h, const ai_model_t *m, const ch
     if (opencode) {
         if (!http_headers_get(h, "User-Agent")) http_headers_set(h, "User-Agent", OMC_NAME "/" OMC_VERSION);
         /* side requests ride their parent conversation's id, so they land on the worker holding its prompt cache */
-        http_headers_set(h, "x-opencode-session", !str_empty(parent_session_id) ? parent_session_id : session_id);
+        http_headers_set(h, "x-opencode-session", routing);
     }
 }
 
@@ -1393,14 +1429,13 @@ static void prune_request_dumps(const char *dir, const char *keep) {
     free(v.v);
 }
 
-/* appendRawHttpRequestDumpFor400: a 400 or 413 keeps its request under <root>/logs/http-400-requests, credentials
- * redacted, and the error names the file. Takes msg, returns the text to use. */
-static char *with_request_dump(char *msg, int status, const char *url, const http_headers_t *headers, const char *body) {
-    if ((status != 400 && status != 413) || !msg || !g_req_model) return msg;
+/* sanitizeDump: the request a dump keeps (provider, api, model, method, url without its query, headers with
+ * credential-like names redacted, body); owned */
+json_t *ai_request_dump_payload(const ai_model_t *m, const char *url, const http_headers_t *headers, const char *body) {
     json_t *o = json_obj();
-    json_set_str(o, "provider", g_req_model->provider);
-    json_set_str(o, "api", g_req_model->api);
-    json_set_str(o, "model", g_req_model->id);
+    json_set_str(o, "provider", m->provider);
+    json_set_str(o, "api", m->api);
+    json_set_str(o, "model", m->id);
     json_set_str(o, "method", "POST");
     const char *q = strchr(url, '?');
     if (q) json_set(o, "url", json_str_own(xasprintf("%.*s[redacted-query]", (int)(q - url), url)));
@@ -1416,12 +1451,13 @@ static char *with_request_dump(char *msg, int status, const char *url, const htt
     json_t *b = body ? json_parse_str(body) : NULL;
     if (b) json_set(o, "body", b);
     else if (body) json_set_str(o, "body", body);
-    json_t *er = json_obj();
-    json_set_int(er, "status", status);
-    json_set_str(er, "message", msg);
-    json_set(o, "errorResponse", er);
-    char *text = json_dump(o, 2);
-    json_free(o);
+    return o;
+}
+
+/* writeRequestDump: `payload` under <root>/logs/http-400-requests (kept 7 days, 64 MB), then the file (or the write
+ * failure) on a line after msg. Takes msg, returns the text to use. */
+char *ai_write_request_dump(char *msg, const json_t *payload) {
+    char *text = json_dump(payload, 2);
     uint64_t h = 1469598103934665603ULL; /* FNV-1a: only names the file */
     for (const char *p = text; *p; p++) h = (h ^ (unsigned char)*p) * 1099511628211ULL;
     char id[16];
@@ -1449,6 +1485,20 @@ static char *with_request_dump(char *msg, int status, const char *url, const htt
     free(root);
     free(text);
     free(msg);
+    return r;
+}
+
+/* appendRawHttpRequestDumpFor400: a 400 or 413 keeps its request, credentials redacted, and the error names the file.
+ * Takes msg, returns the text to use. */
+static char *with_request_dump(char *msg, int status, const char *url, const http_headers_t *headers, const char *body) {
+    if ((status != 400 && status != 413) || !msg || !g_req_model) return msg;
+    json_t *o = ai_request_dump_payload(g_req_model, url, headers, body);
+    json_t *er = json_obj();
+    json_set_int(er, "status", status);
+    json_set_str(er, "message", msg);
+    json_set(o, "errorResponse", er);
+    char *r = ai_write_request_dump(msg, o);
+    json_free(o);
     return r;
 }
 
@@ -2086,7 +2136,6 @@ static json_t *demoted_text_block(const ai_model_t *target, const char *th) {
     json_set_str(tb, "type", "text");
     json_set_str(tb, "text", txt);
     json_set_bool(tb, AI_DEMOTED_THINKING_KEY, true); /* kDemotedThinking: never on the wire */
-    json_set_str(tb, AI_DEMOTED_SOURCE_KEY, th);
     free(txt);
     return tb;
 }
@@ -2167,13 +2216,8 @@ static json_t *split_inband_thinking(const char *text, const ai_model_t *target)
 }
 
 json_t *ai_transform_messages(const json_t *messages, const ai_model_t *target) {
-    return ai_transform_messages_ex(messages, target, false, false);
-}
-
-json_t *ai_transform_messages_ex(const json_t *messages, const ai_model_t *target, bool omit, bool relocate) {
-    /* targets with a CoT-extraction classifier (catalog classifierCotExtraction) take foreign reasoning out of assistant
-     * prose: dropped, or with `relocate` moved into bounded structured tool_result context; reasoning another model
-     * wrote inline as `<think>` text is marked the same way */
+    /* targets with a CoT-extraction classifier (catalog classifierCotExtraction) drop foreign reasoning from assistant
+     * turns; reasoning another model wrote inline as `<think>` text is marked the same way */
     const json_t *cot = target && compat_catalog_policy
                             ? compat_catalog_policy(target->provider, target->api, target->id, "classifierCotExtraction")
                             : NULL;
@@ -2283,6 +2327,19 @@ json_t *ai_transform_messages_ex(const json_t *messages, const ai_model_t *targe
                     json_push(nc, json_clone(blk));
                 }
             }
+            if (strips_foreign) { /* demoted foreign reasoning never reaches the target; a turn left empty is dropped */
+                bool demoted = false;
+                for (size_t j = json_len(nc); j-- > 0;)
+                    if (json_get_bool(json_at(nc, j), AI_DEMOTED_THINKING_KEY, false)) {
+                        json_free(json_arr_remove(nc, j));
+                        demoted = true;
+                    }
+                if (demoted && !json_len(nc)) {
+                    json_free(nc);
+                    json_free(nm);
+                    continue;
+                }
+            }
             json_set(nm, "content", nc);
             json_push(out, nm);
         } else if (strcmp(role, "toolResult") == 0) {
@@ -2369,7 +2426,6 @@ json_t *ai_transform_messages_ex(const json_t *messages, const ai_model_t *targe
     }
     strvec_free(&pending_ids);
     strvec_free(&pending_names);
-    if (strips_foreign) out = ai_strip_demoted_thinking(out, relocate && !omit);
     json_t *split = target ? json_get(target->compat, "splitToolCalls") : NULL;
     if (!split && target) split = json_get(target->compat_defaults, "splitToolCalls");
     if (json_is_bool(split) && split->u.b) out = split_tool_calls(out);

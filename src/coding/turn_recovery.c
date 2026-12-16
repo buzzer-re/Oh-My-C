@@ -119,7 +119,7 @@ static const struct {
     {P_AUTH, RX_ICASE,
      "\\b(?:401|403|unauthorized|forbidden|authentication|auth[_ ]?unavailable|no auth available|(?:invalid|no)[_ ]?api[_ ]"
      "?key)\\b"},
-    {P_MALFORMED, RX_ICASE, "\\b(?:malformed[_. ]?(?:function[_. ]?call|response)|unexpected[_. ]?tool[_. ]?call)\\b"},
+    {P_MALFORMED, RX_ICASE, "\\b(?:malformed[_. ]?(?:(?:function|tool)[_. ]?call|response)|unexpected[_. ]?tool[_. ]?call)\\b"},
     {P_PROVIDER_FINISH, RX_ICASE, "\\bProvider (?:returned error finish_reason|finish_reason:\\s*error)\\b"},
     {P_EMPTY_RESPONSE, RX_ICASE, "\\bthought-only response without final output\\b"},
     /* Gemini's MALFORMED_RESPONSE finish is a backend fault: the same request can succeed. Kept narrow so other
@@ -165,7 +165,7 @@ static const struct {
     {P_BILLING_FIELD, RX_ICASE, "\\b(?:type|code|param)=billing_(?:error|not_configured)(?:[\\s)]|$)"},
     {P_OUT_OF_CREDIT, RX_ICASE, "\\bout of credit|\\badd (?:more )?credit|\\btop ?up\\b"},
     {P_INSUFFICIENT_BALANCE, RX_ICASE, "insufficient.?balance"},
-    {P_CREDITS_EXHAUSTED, RX_ICASE, "\\b(?:exceed\\w*|insufficient|not enough)\\b[^\\n]{0,40}\\bcredits?\\b|\\bcredits?\\b[^\\n]{0,40}\\b(?:exhausted|depleted)\\b"},
+    {P_CREDITS_EXHAUSTED, RX_ICASE, "\\b(?:exceed\\w*|insufficient|not enough)\\b[^\\n]{0,40}\\bcredits?\\b|\\bcredits?\\b[^\\n]{0,40}\\b(?:exhausted|depleted)\\b|\\bcredit balance is too low\\b"},
     {P_PREPAID_EXHAUSTED, RX_ICASE, "\\busage_pricing_required\\b|\\bprepaid balance\\b[^\\n]{0,40}\\b(?:used up|exhausted|depleted)\\b"},
     {P_SPEND_LIMIT, RX_ICASE, "spend(?:ing)?[\\s_-]?(?:limit|cap)\\b"},
     {P_CREDITS_REQUIRED, RX_ICASE, "\\busage credits are required\\b|\\bcredits_required\\b"},

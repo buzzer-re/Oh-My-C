@@ -195,6 +195,9 @@ typedef struct {
     void (*finalize_error)(void *ud, agent_t *a, json_t *assistant);
     /* Fill per-request stream options (api key refresh etc). */
     void (*prepare_request)(void *ud, agent_t *a, ai_stream_opts_t *opts);
+    /* the conversation-level request shaping over the prepared options and the hook-transformed messages (omp
+     * prepareConversationRequest: Persistent controls). Return owned array or NULL. */
+    json_t *(*prepare_context)(void *ud, agent_t *a, const ai_stream_opts_t *opts, const json_t *messages);
     /* the request about to be streamed (model, final provider context and options), e.g. to arm the prompt-cache
      * warmer; borrowed for the call */
     void (*on_request)(void *ud, agent_t *a, const ai_model_t *model, const ai_context_t *ctx, const ai_stream_opts_t *opts);

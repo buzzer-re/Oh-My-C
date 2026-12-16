@@ -8,6 +8,7 @@
 #include "ai/compat_detect.h"
 #include "ai/provider_openai.h"
 #include "ai/responses_ws.h"
+#include "ai/tool_input_loop.h"
 #include "ai/toolschema.h"
 
 #include <ctype.h>
@@ -426,7 +427,7 @@ static json_t *convert_input(const ai_model_t *m, const ai_context_t *ctx, int v
     bool preserve_ids = variant == V_AZURE;
     bool strict_pairing = variant == V_AZURE || model_compat_bool(m, "strictResponsesPairing", false);
     strvec_t known = {0};
-    json_t *msgs = ai_transform_ctx(ctx, m);
+    json_t *msgs = ai_transform_messages(ctx ? ctx->messages : NULL, m);
     json_t *msg;
     /* turns before this index replay no encrypted reasoning: the server refused it once, and the turn that recovered
      * (it carries the floor marker) was requested without it; later turns' blobs were issued after the refusal */
@@ -1107,7 +1108,10 @@ json_t *oair_build_request(const ai_model_t *m, const ai_context_t *ctx, const a
     json_t *input = convert_input(m, ctx, V_OPENAI, true);
     json_t *sys = oai_system_prompts(ctx);
     if (json_len(sys)) {
-        if (ipol.model_supported && oai_cbool(m, ipol.over, "supportsDeveloperRole", false)) {
+        /* leading developer items for reasoning models that require them, and where top-level `instructions` miss the
+         * prompt cache (compat uncachedInstructions: GPT-6.2 and later on every host, proxies included) */
+        if ((ipol.model_supported && oai_cbool(m, ipol.over, "supportsDeveloperRole", false)) ||
+            model_compat_bool(m, "uncachedInstructions", false)) {
             for (size_t i = json_len(sys); i > 0; i--) {
                 json_t *it = json_obj();
                 json_set_str(it, "role", "developer");
@@ -1327,7 +1331,9 @@ static bool build_headers(http_headers_t *h, const ai_model_t *m, const ai_strea
         http_headers_set(h, "version", ai_codex_client_version());
         http_headers_set(h, "User-Agent", OMC_NAME "/" OMC_VERSION);
         if (!str_empty(o->session_id)) { /* codex-rs SESSION_ID_HEADER only: no underscore names (omp ad383b54c7) */
-            http_headers_set(h, "session-id", o->session_id);
+            /* the backend derives prompt-cache affinity from `session-id`: a side request shares its parent's */
+            const char *affinity = ai_cache_affinity_session(o);
+            http_headers_set(h, "session-id", affinity ? affinity : o->session_id);
             http_headers_set(h, "x-client-request-id", o->session_id);
         }
         http_headers_set(h, "Accept", "text/event-stream");
@@ -1355,6 +1361,8 @@ static bool build_headers(http_headers_t *h, const ai_model_t *m, const ai_strea
 
 enum { K_MESSAGE = 1, K_REASONING = 2, K_CALL = 3 };
 
+#define CODEX_DEGENERATE_KEY "_codexDegenerateToolCall" /* the stream cut off a call streaming input without progress */
+
 typedef struct {
     int out_idx;
     char *item_id, *call_id, *name;
@@ -1373,11 +1381,20 @@ struct oair_stream {
     char *error;
     bool completed;
     json_t *wire_names; /* borrowed toolNamesByWire or NULL */
+    /* CodexToolInputGuard (Codex only): the tool call streaming now, its run of whitespace-only deltas and its
+     * repeated-line detector; `degenerate` once a call was cut off for streaming input without progress */
+    bool guard_on, guard_active, degenerate;
+    char *guard_item;
+    int guard_out_idx;
+    int64_t ws_events, ws_chars, first_seq, last_seq;
+    bool has_first_seq, has_last_seq;
+    tool_loop_t guard_lines;
 };
 
 oair_stream_t *oair_stream_new(const ai_model_t *m, ai_event_cb cb, void *ud) {
     oair_stream_t *s = xcalloc(1, sizeof(*s));
     s->m = m;
+    s->guard_on = variant_of(m) == V_CODEX;
     aib_init(&s->b, m, cb, ud);
     return s;
 }
@@ -1703,6 +1720,86 @@ static void on_item_done(oair_stream_t *s, const json_t *ev) {
     }
 }
 
+#define CODEX_WHITESPACE_DELTA_EVENT_LIMIT 256
+#define CODEX_DEGENERATE_RETRY_LIMIT 2
+#define CODEX_DEGENERATE_RETRY_DELAY_MS 250
+#define CODEX_WHITESPACE_DELTA_CHAR_LIMIT (16 * 1024)
+
+static void guard_reset(oair_stream_t *s) {
+    if (!s->guard_active) return;
+    s->guard_active = false;
+    free(s->guard_item);
+    s->guard_item = NULL;
+    tool_loop_free(&s->guard_lines);
+}
+
+static bool json_ws_only(const char *d, size_t n) {
+    for (size_t i = 0; i < n; i++)
+        if (d[i] != ' ' && d[i] != '\t' && d[i] != '\n' && d[i] != '\r') return false;
+    return true;
+}
+
+/* observeToolInputDelta: Codex can keep a response alive by streaming tool-call input forever without progress
+ * (whitespace-only argument deltas, or one block of lines repeated back to back); those frames count as transport
+ * activity, so idle timers never fire. The interruption text, owned, or NULL. */
+static char *observe_tool_input(oair_stream_t *s, const json_t *ev, bool custom, const char *d, size_t n) {
+    const char *iid = json_get_str(ev, "item_id");
+    if (!iid || !*iid) {
+        ritem_t *cur = NULL;
+        for (size_t i = s->items.n; i > 0 && !cur; i--)
+            if (!s->items.v[i - 1]->closed) cur = s->items.v[i - 1];
+        iid = cur && cur->item_id ? cur->item_id : "";
+    }
+    int out_idx = json_is_num(json_get(ev, "output_index")) ? (int)json_get_int(ev, "output_index", -1) : -1;
+    if (!s->guard_active || !str_eq(s->guard_item, iid) || s->guard_out_idx != out_idx) {
+        guard_reset(s);
+        s->guard_active = true;
+        s->guard_item = xstrdup(iid);
+        s->guard_out_idx = out_idx;
+        s->ws_events = s->ws_chars = 0;
+        /* raw custom-tool input breaks lines on LF; function-call JSON escapes them */
+        tool_loop_init(&s->guard_lines, custom ? "\n" : "\\n");
+    }
+    char item[160] = "";
+    if (*iid) snprintf(item, sizeof item, " for item %s", iid);
+    tool_loop_hit_t hit;
+    if (tool_loop_push(&s->guard_lines, d, n, &hit))
+        return xasprintf("Interrupted OpenAI Codex response after its tool-call input repeated a %d-line block %d times back to "
+                         "back (%d lines)%s.",
+                         hit.period, hit.repeats, hit.lines, item);
+    if (!json_ws_only(d, n)) {
+        s->ws_events = s->ws_chars = 0;
+        return NULL;
+    }
+    bool has_seq = json_is_num(json_get(ev, "sequence_number"));
+    int64_t seq = json_get_int(ev, "sequence_number", 0);
+    if (s->ws_events == 0) {
+        s->has_first_seq = has_seq;
+        s->first_seq = seq;
+    }
+    s->ws_events++;
+    s->ws_chars += (int64_t)n;
+    s->has_last_seq = has_seq;
+    s->last_seq = seq;
+    if (s->ws_events < CODEX_WHITESPACE_DELTA_EVENT_LIMIT && s->ws_chars < CODEX_WHITESPACE_DELTA_CHAR_LIMIT) return NULL;
+    char seqs[64] = "";
+    if (s->has_first_seq && s->has_last_seq)
+        snprintf(seqs, sizeof seqs, ", sequence %lld..%lld", (long long)s->first_seq, (long long)s->last_seq);
+    return xasprintf("Interrupted OpenAI Codex response after %lld consecutive whitespace-only tool-call argument delta "
+                     "events (%lld chars%s)%s.",
+                     (long long)s->ws_events, (long long)s->ws_chars, seqs, item);
+}
+
+/* #dropTrailingDegenerateToolCall: the half-built call never reaches the caller's message */
+static void drop_degenerate_call(oair_stream_t *s, const json_t *ev) {
+    ritem_t *it = find_item(s, ev, K_CALL);
+    if (!it || it->kind != K_CALL) return;
+    json_t *content = r_content(s);
+    if (it->block >= 0 && (size_t)it->block + 1 == json_len(content)) json_free(json_arr_remove(content, (size_t)it->block));
+    it->block = -1;
+    it->closed = true;
+}
+
 int oair_stream_on_sse(void *ud, const char *event, const char *data, size_t len) {
     oair_stream_t *s = ud;
     if (!len || (len == 6 && memcmp(data, "[DONE]", 6) == 0)) return 0;
@@ -1719,6 +1816,7 @@ int oair_stream_on_sse(void *ud, const char *event, const char *data, size_t len
         if (id) aib_set(&s->b, "responseId", json_str(id));
         aib_start(&s->b);
     } else if (str_eq(type, "response.output_item.added")) {
+        guard_reset(s);
         on_item_added(s, ev);
     } else if (str_eq(type, "response.reasoning_summary_part.added")) {
         ritem_t *it = find_item(s, ev, K_REASONING);
@@ -1768,6 +1866,15 @@ int oair_stream_on_sse(void *ud, const char *event, const char *data, size_t len
                 item_delta(s, it, suffix, strlen(suffix));
             }
         }
+    } else if (s->guard_on && (str_eq(type, "response.function_call_arguments.delta") ||
+                               str_eq(type, "response.custom_tool_call_input.delta")) &&
+               (s->error = observe_tool_input(s, ev, str_eq(type, "response.custom_tool_call_input.delta"),
+                                              json_get_str(ev, "delta") ? json_get_str(ev, "delta") : "",
+                                              json_is_str(json_get(ev, "delta")) ? json_get(ev, "delta")->u.str.len : 0))) {
+        /* observed before the item guard: degenerate frames keep arriving after the item closed */
+        drop_degenerate_call(s, ev);
+        s->degenerate = true;
+        rc = OAI_STREAM_STOP;
     } else if (str_eq(type, "response.function_call_arguments.delta")) {
         ritem_t *it = find_item(s, ev, K_CALL);
         json_t *d = json_get(ev, "delta");
@@ -1783,6 +1890,7 @@ int oair_stream_on_sse(void *ud, const char *event, const char *data, size_t len
             }
         }
     } else if (str_eq(type, "response.function_call_arguments.done")) {
+        guard_reset(s);
         ritem_t *it = find_item(s, ev, K_CALL);
         const char *a = json_get_str(ev, "arguments");
         if (it && it->kind == K_CALL && a && !blank(a)) {
@@ -1790,7 +1898,10 @@ int oair_stream_on_sse(void *ud, const char *event, const char *data, size_t len
             sb_append(&it->buf, a);
             it->args_done = true;
         }
+    } else if (str_eq(type, "response.custom_tool_call_input.done")) {
+        guard_reset(s);
     } else if (str_eq(type, "response.output_item.done")) {
+        guard_reset(s);
         on_item_done(s, ev);
     } else if (str_eq(type, "response.completed") || str_eq(type, "response.incomplete") || str_eq(type, "response.done")) {
         handle_terminal(s, json_get_obj(ev, "response"));
@@ -1836,6 +1947,7 @@ json_t *oair_stream_finish(oair_stream_t *s, int rc, const char *terr) {
     }
     if (strcmp(stop, "error") == 0 || strcmp(stop, "aborted") == 0) finalize_pending_calls(s);
     json_t *msg = aib_finish(&s->b, stop, err);
+    if (s->degenerate) json_set_bool(msg, CODEX_DEGENERATE_KEY, true);
     ai_copilot_mark_missing(s->m, msg);
     for (size_t i = 0; i < s->items.n; i++) {
         ritem_t *it = s->items.v[i];
@@ -1849,6 +1961,7 @@ json_t *oair_stream_finish(oair_stream_t *s, int rc, const char *terr) {
     vec_free(&s->items);
     free(s->stop);
     free(s->error);
+    guard_reset(s);
     aib_free(&s->b);
     free(s);
     return msg;
@@ -2029,6 +2142,43 @@ static bool oair_encrypted_retry(void *self, const json_t *msg) {
     return true;
 }
 
+typedef struct {
+    ai_event_cb cb;
+    void *ud;
+    bool started;
+} codex_relay_t;
+
+/* a replayed attempt's `start` is not a new message for the consumer */
+static void codex_relay_cb(void *ud, const ai_event_t *ev) {
+    codex_relay_t *r = ud;
+    if (ev->type == AI_EV_START) {
+        if (r->started) return;
+        r->started = true;
+    }
+    if (r->cb) r->cb(r->ud, ev);
+}
+
+/* #tryRecoverDegenerateToolCall: a call cut off for streaming input without progress has no usable input, so the turn
+ * is replayed from scratch (sampling nondeterminism usually breaks the loop), at most twice, 250 ms * n apart, while
+ * nothing but thinking was delivered; then the error stands, without the half-built call */
+static json_t *codex_stream(oair_attempt_t *at, ai_event_cb cb, void *ud) {
+    codex_relay_t relay = {.cb = cb, .ud = ud};
+    for (int retries = 0;; retries++) {
+        json_t *msg = oair_stream_once(at, codex_relay_cb, &relay);
+        if (!json_get_bool(msg, CODEX_DEGENERATE_KEY, false)) return msg;
+        json_del(msg, CODEX_DEGENERATE_KEY);
+        bool only_thinking = true;
+        const json_t *blk;
+        json_arr_foreach(json_get_arr(msg, "content"), i, blk) only_thinking &= str_eq(json_get_str(blk, "type"), "thinking");
+        bool cancelled = at->o->cancel && *at->o->cancel;
+        if (retries >= CODEX_DEGENERATE_RETRY_LIMIT || !only_thinking || cancelled) return msg;
+        LOGD("codex: retrying the turn after a degenerate tool-call input loop (retry %d)", retries + 1);
+        json_free(msg);
+        int64_t until = mono_ms() + (int64_t)CODEX_DEGENERATE_RETRY_DELAY_MS * (retries + 1);
+        while (mono_ms() < until && !(at->o->cancel && *at->o->cancel)) sleep_ms(10);
+    }
+}
+
 /* streamOpenAIResponses / streamAzureOpenAIResponses / the Codex SSE transport: 6 transport attempts
  * (postOpenAIStream, or Codex's 500 ms*(n+1) within a 5 min budget); Responses retries benign empty completions,
  * Azure one replay-safe provider error */
@@ -2042,7 +2192,7 @@ json_t *provider_openai_responses_stream(const ai_model_t *m, const ai_context_t
     lo.max_retries = 5;
     if (v == V_CODEX) lo.max_retry_delay_ms = 5 * 60 * 1000; /* CODEX_RATE_LIMIT_BUDGET_MS */
     oair_attempt_t at = {.m = m, .ctx = ctx, .o = &lo, .retry_empty = v == V_OPENAI};
-    if (v == V_CODEX) return oair_stream_once(&at, cb, ud);
+    if (v == V_CODEX) return codex_stream(&at, cb, ud);
     return ai_replay_safe_stream_hook(oair_stream_once, &at, &lo, cb, ud, &at.retry_empty, v == V_AZURE ? 1 : 0,
                                       oair_encrypted_retry);
 }

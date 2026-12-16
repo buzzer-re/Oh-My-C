@@ -94,6 +94,19 @@ static void stop_locked(const char *session) {
         }
 }
 
+int64_t anthropic_keepalive_held_until(const char *session_id, const char *request_id) {
+    if (!session_id || !request_id) return 0;
+    int64_t until = 0;
+    pthread_mutex_lock(&g_mu);
+    for (sender_t *s = g_senders; s; s = s->next)
+        if (!strcmp(s->session, session_id)) {
+            if (!strcmp(s->request_id, request_id)) until = s->renewed_at + RECORD_LIFETIME_MS;
+            break;
+        }
+    pthread_mutex_unlock(&g_mu);
+    return until;
+}
+
 void anthropic_keepalive_stop(const char *session_id) {
     if (!session_id) return;
     pthread_mutex_lock(&g_mu);

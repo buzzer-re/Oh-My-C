@@ -313,7 +313,8 @@ over newline-delimited JSON on stdio. Editors spawn `omc acp` (the same as `omc 
 written to a private dup of fd 1, and fd 1 itself is pointed at stderr so stray output cannot corrupt the stream.
 
 **Methods.** `initialize` (records the client capabilities), `authenticate`, `session/new`, `session/load`
-(replays the history: user and assistant messages, thinking, tool calls with their results),
+(replays the history: user and assistant messages, thinking, tool calls with their results, displayed extension
+messages; developer reminders and hidden extension entries stay in the loaded context but are not replayed),
 `session/resume` (no replay), `session/fork`, `session/close` (a never-prompted session's file, holding only startup
 metadata, is deleted; closing the connection keeps it), `session/list` (cwd filter, 50-entry pages with
 `nextCursor`), `session/set_mode`, `session/set_config_option` (`mode`, `model`, `thinking`),
@@ -388,7 +389,10 @@ bar, amounts, reset countdown; `○ … not reported` for a meter another accoun
 `<agent>/usage-history.jsonl` whenever a report is fetched), `accounts` (identity keys), `reset` (lists Codex / Claude saved
 resets, `reset <provider>/<credential id>` spends one; the credential id is the account's position in auth.json),
 `invalidate [-p]` and `clients` (empty: omc has no auth broker). Reports are cached 5 minutes per credential in
-`<agent>/usage-cache.json`, shared with the TUI and other omc processes.
+`<agent>/usage-cache.json`, shared with the TUI and other omc processes. Google AI Ultra reports one pooled `Monthly
+allowance` per account from a single `GET /v1alpha:getUsagePerUserQuota` (warning from 80% used); each model's share of
+it rides the limit as `modelUsages: [{modelId, usedPercentage}]` (rounded to 0.1 points, dropped once nothing is
+used), and an answer without `remainingPercentage` is no report rather than a spent allowance.
 
 Text-mode `/usage` (RPC `prompt`, ACP `session/prompt`) is `helpers/usage-report.ts`: a fenced block per provider with the
 models whose quotas the reports cover, each limit's account, amount, ASCII bar and reset; with no report it prints the

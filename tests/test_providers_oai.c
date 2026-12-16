@@ -4,6 +4,7 @@
 #include "ai/leaked_thinking.h"
 #include "ai/think_heal.h"
 #include "ai/provider_openai.h"
+#include "ai/tool_input_loop.h"
 #include "ai/toolschema.h"
 #include "core/fs.h"
 #include <unistd.h>
@@ -679,6 +680,41 @@ static int64_t responses_cache_write(const char *usage) {
     return w;
 }
 
+/* omp d38b8d5e20: Codex cuts off a tool call whose streamed input makes no progress: one block of lines repeated back
+ * to back (a 256-row table of identical rows stays clear), or a run of whitespace-only argument deltas */
+static void test_codex_degenerate_tool_input(void) {
+    tool_loop_t d;
+    tool_loop_hit_t hit = {0};
+    tool_loop_init(&d, "\n");
+    bool looped = false;
+    for (int i = 0; i < 256 && !looped; i++) looped = tool_loop_push(&d, "same row\n", 9, &hit);
+    CHECK(!looped);
+    tool_loop_free(&d);
+    tool_loop_init(&d, "\\n");
+    for (int i = 0; i < 500 && !looped; i++) looped = tool_loop_push(&d, "*** End Patch\\n@@:end \\n .\\n", strlen("*** End Patch\\n@@:end \\n .\\n"), &hit);
+    CHECK(looped && hit.period == 3 && hit.lines >= 1024 && hit.repeats == hit.lines / 3);
+    tool_loop_free(&d);
+    tmodel_t t;
+    model_init(&t, "{\"id\":\"gpt-5.6-luna\",\"api\":\"openai-codex-responses\",\"provider\":\"openai-codex\",\"compat\":{}}");
+    oair_stream_t *st = oair_stream_new(&t.m, NULL, NULL);
+    sb_t sse = SB_INIT;
+    sb_append(&sse, "data: {\"type\":\"response.created\",\"response\":{\"id\":\"r1\"}}\n\n"
+                    "data: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"function_call\","
+                    "\"id\":\"fc_1\",\"call_id\":\"call_1\",\"name\":\"read\",\"arguments\":\"\"}}\n\n");
+    for (int i = 0; i < 300; i++)
+        sb_appendf(&sse, "data: {\"type\":\"response.function_call_arguments.delta\",\"item_id\":\"fc_1\",\"output_index\":0,"
+                         "\"sequence_number\":%d,\"delta\":\" \"}\n\n", i + 2);
+    int rc = feed_sse(oair_stream_on_sse, st, sb_cstr(&sse), 4096);
+    json_t *msg = oair_stream_finish(st, rc, NULL);
+    CHECK(str_eq(json_get_str(msg, "stopReason"), "error"));
+    CHECK(str_eq(json_get_str(msg, "errorMessage"), "Interrupted OpenAI Codex response after 256 consecutive whitespace-only "
+                                                    "tool-call argument delta events (256 chars, sequence 2..257) for item fc_1."));
+    CHECK(json_len(json_get(msg, "content")) == 0);
+    json_free(msg);
+    sb_free(&sse);
+    json_free(t.raw);
+}
+
 static void test_responses_cache_write_ttl(void) {
     CHECK(responses_cache_write("{\"input_tokens\":5000,\"output_tokens\":10,\"input_tokens_details\":{\"cached_tokens\":0},"
                                 "\"cache_write_tokens_details\":{\"ttl_30m_tokens\":1000,\"ttl_12h_tokens\":200}}") == 1200);
@@ -1154,6 +1190,14 @@ static void test_responses_request(void) {
     CHECK_STR(json_get_str(p2, "instructions"), "sys prompt");
     CHECK(json_get(json_get_obj(p2, "reasoning"), "summary") == NULL);
     json_free(p2);
+    /* uncachedInstructions (GPT-6.2+, omp 4aca48c626 / b91e61527c): a leading developer item even without the role */
+    json_set_bool(t.m.compat, "uncachedInstructions", true);
+    p2 = oair_build_request(&t.m, &ctx, &o);
+    CHECK(json_get(p2, "instructions") == NULL);
+    CHECK_STR(json_get_str(json_at(json_get(p2, "input"), 0), "role"), "developer");
+    CHECK_STR(json_get_str(json_at(json_get(p2, "input"), 0), "content"), "sys prompt");
+    json_free(p2);
+    json_del(t.m.compat, "uncachedInstructions");
 
     json_free(p);
     json_free(tc);
@@ -1615,6 +1659,32 @@ static void test_leaked_thinking(void) {
         sb_free(&tr);
     }
 
+    /* text_end finalizes its source block (omp 2c539891f8): a suffix and signature that arrive only there are projected,
+     * and the block closes before the provider resumes */
+    {
+        sb_t tr = SB_INIT;
+        leaked_thinking_t *w = leaked_thinking_new(trace_ev, &tr);
+        json_t *partial = json_parse_str("{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"7919 is\"}]}");
+        ai_event_t ev = {.type = AI_EV_START, .content_index = -1, .partial = partial};
+        leaked_thinking_cb(w, &ev);
+        ev = (ai_event_t){.type = AI_EV_TEXT_DELTA, .content_index = 0, .delta = "7919 is", .delta_len = 7, .partial = partial};
+        leaked_thinking_cb(w, &ev);
+        json_t *blk = json_at(json_get(partial, "content"), 0);
+        json_set_str(blk, "text", "7919 is prime.");
+        json_set_str(blk, "textSignature", "reply-sig");
+        ev = (ai_event_t){.type = AI_EV_TEXT_END, .content_index = 0, .block = blk, .partial = partial};
+        leaked_thinking_cb(w, &ev);
+        CHECK_STR(sb_cstr(&tr), "start|text_start 0|text_delta 0 7919 is|text_delta 0  prime.|text_end 0|");
+        json_t *msg = leaked_thinking_finish(w, json_clone(partial));
+        char *c = json_dump(json_get(msg, "content"), 0);
+        CHECK_STR(c, "[{\"type\":\"text\",\"text\":\"7919 is prime.\",\"textSignature\":\"reply-sig\"}]");
+        free(c);
+        json_free(msg);
+        json_free(partial);
+        leaked_thinking_free(w);
+        sb_free(&tr);
+    }
+
     /* the gate: official first-party endpoints are not wrapped */
     CHECK(!ai_reaches_official_endpoint(&t.m));
     tmodel_t off;
@@ -1766,6 +1836,12 @@ static void test_strict_schema(void) {
        "{'type':'object','properties':{'g':{'default':null,'description':'guide','enum':['x','y',null],'type':['string','null']},"
        "'k':{'description':'kind','type':'string','enum':['a','b']},'e':{'enum':[1,2],'type':'number'},'m':true},"
        "'additionalProperties':true}");
+    /* omp 7a4fdc4204: a property named `properties` keeps its own property map */
+    TS(ts_wire_schema,
+       "{'type':'object','properties':{'properties':{'type':'object','properties':{},'additionalProperties':false},'$defs':"
+       "{'type':'object','properties':{'properties':{}}}}}",
+       "{'type':'object','properties':{'properties':{'type':'object','properties':{},'additionalProperties':false},'$defs':"
+       "{'type':'object','properties':{'properties':true}}}}");
     TS(ts_wire_schema, "{'type':'object','properties':{'path /** where to look */':{'type':'string'}},'required':['path /** where to look */']}",
        "{'type':'object','properties':{'path':{'type':'string','description':'where to look'}},'required':['path']}");
     /* strict mode: non-structural keywords dropped, defaults folded into descriptions, type last, objects closed */
@@ -2465,7 +2541,28 @@ static void test_inference_session_headers(void) {
     oai_apply_inference_headers(&h, &t.m, &o);
     CHECK_STR(http_headers_get(&h, "x-session-id"), "caller");
     http_headers_free(&h);
+    o.cache_retention = "none"; /* caching off: nothing to reuse, the side request keeps its own route (omp d76ce583ec) */
+    oai_apply_inference_headers(&h, &t.m, &o);
+    CHECK_STR(http_headers_get(&h, "x-session-id"), "side-1");
+    http_headers_free(&h);
+    o.cache_retention = NULL;
     json_free(t.raw);
+    /* an OpenAI Responses side request routes by the parent's session-id, keeping its own thread and request ids */
+    model_init(&t, "{\"id\":\"gpt\",\"api\":\"openai-responses\",\"provider\":\"openai\",\"compat\":{}}");
+    oai_apply_inference_headers(&h, &t.m, &o);
+    CHECK_STR(http_headers_get(&h, "session-id"), "main-1");
+    CHECK_STR(http_headers_get(&h, "thread-id"), "side-1");
+    CHECK_STR(http_headers_get(&h, "x-client-request-id"), "side-1");
+    http_headers_free(&h);
+    json_free(t.raw);
+    /* OpenRouter's sticky-routing session_id follows the parent (omp 0845bba5e9); the cache key stays pinned */
+    o.prompt_cache_key = "pinned";
+    char *sid = oai_prompt_cache_key(&o, 256, "session_"), *pk = oai_prompt_cache_key(&o, 64, "pc_");
+    CHECK_STR(sid, "main-1");
+    CHECK_STR(pk, "pinned");
+    free(sid);
+    free(pk);
+    o.prompt_cache_key = NULL;
     /* a host with its own session header gets only that */
     model_init(&t, "{\"id\":\"m\",\"api\":\"openai-completions\",\"provider\":\"x\",\"compat\":{\"sessionHeader\":\"x-sess\"}}");
     o.parent_session_id = NULL;
@@ -2591,6 +2688,7 @@ int main(void) {
     test_inference_session_headers();
     test_tool_schema_flavors();
     test_codex_routing_order();
+    test_codex_degenerate_tool_input();
     test_codex_client_version();
     test_prompt_cache_session_header();
     test_sampling_parameters();

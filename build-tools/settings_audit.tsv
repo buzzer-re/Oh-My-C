@@ -214,11 +214,9 @@ composer.bar	oos	the native (Tern) composer bar only
 modelPreset	inert	stream e: /modelpreset saved role models and thinking level
 display.usage.enabled	inert	stream e: usage row under turns and requests (replaces display.showTurnTime/showTokenUsage)
 display.usage.items	inert	stream e: usage row items
-providers.anthropic.dumpRefusals	inert	stream a: Anthropic refusal dumps
 providers.geminiStreamToolArguments	inert	stream a: Gemini streamed tool-call arguments
 display.showTokenUsage	omc-only	removed in omp 19.7 (display.usage.items); stream e removes the reader
 display.showTurnTime	omc-only	removed in omp 19.7 (display.usage.items); stream e removes the reader
-relocateForeignReasoning	omc-only	removed in omp 19.7; stream a removes the reader
 
 # ---------- omc-only keys (read by omc, absent from omp's registry; parity says omp has no such switch) ----------
 startup.quietWarnings	omc-only	/quiet: startup warnings and status lines off, banner stays (omp's startup.quiet also drops the banner)

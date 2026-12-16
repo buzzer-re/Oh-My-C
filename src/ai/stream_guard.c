@@ -10,7 +10,8 @@
  * In-flight caps (port of omp pi-ai stream.ts acquireLocalSlot, providers.maxInFlightRequests): each process bounds
  * its own requests to a provider; waiters start in arrival order the moment a slot frees (a waiter with a higher limit
  * passes one with a lower). omp shares the cap across processes only through its daemon's slot broker, which omc
- * does not have. */
+ * does not have. An auth rule's `max-in-flight` plan cap (CoralBricks Subscription: one request at a time) applies the
+ * same way, per process: omp's per-credential lanes ride that broker too. */
 #define _GNU_SOURCE
 #include "ai.h"
 #include "core/fs.h"
@@ -200,11 +201,20 @@ static const json_t *g_max_in_flight; /* process default (settings), borrowed */
 
 void ai_set_max_in_flight(const json_t *limits) { g_max_in_flight = limits; }
 
+extern int64_t catalog_provider_max_in_flight(const char *provider) __attribute__((weak));
+
+/* resolveProviderInFlightLimit: the settings entry for `provider`, capped by its auth rule's plan ceiling (an entry may
+ * lower the plan's cap, never raise it); the plan's cap alone when no entry is set; 0 = unlimited */
+int64_t ai_in_flight_limit(const char *provider, const json_t *limits) {
+    int64_t plan = catalog_provider_max_in_flight ? catalog_provider_max_in_flight(provider) : 0;
+    json_t *v = json_is_obj(limits) && provider ? json_get(limits, provider) : NULL;
+    if (!json_is_num(v) || !isfinite(numv(v)) || numv(v) <= 0) return plan;
+    int64_t configured = MAX((int64_t)1, (int64_t)floor(numv(v)));
+    return plan > 0 ? MIN(configured, plan) : configured;
+}
+
 static int64_t in_flight_limit(const char *provider, const ai_stream_opts_t *o) {
-    const json_t *lim = o->max_in_flight ? o->max_in_flight : g_max_in_flight;
-    json_t *v = json_is_obj(lim) && provider ? json_get(lim, provider) : NULL;
-    if (!json_is_num(v) || !isfinite(numv(v)) || numv(v) <= 0) return 0;
-    return MAX((int64_t)1, (int64_t)floor(numv(v)));
+    return ai_in_flight_limit(provider, o->max_in_flight ? o->max_in_flight : g_max_in_flight);
 }
 
 typedef struct waiter {

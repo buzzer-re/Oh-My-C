@@ -119,8 +119,6 @@ bool usage_remaining_only_amount(const json_t *limit);
 char *usage_remaining_only_total(const json_t *const *limits, size_t n);  /* "100 credits left" or NULL */
 char *usage_absolute_only_amount(const json_t *const *limits, size_t n);  /* formatAbsoluteOnlyAmount or NULL */
 
-/* formatProviderName: "openai-codex" -> "Openai Codex" (owned) */
-char *usage_provider_name(const char *provider);
 /* pi-utils formatDuration (owned) */
 char *usage_fmt_duration(double ms);
 /* chrome/format.ts formatCoarseDuration (owned) */
@@ -159,7 +157,6 @@ char *usage_reset_account_line(const json_t *account);         /* formatResetUsa
 /* resolveResetUsageTarget: the account (borrowed from accounts) or NULL with *err (owned) */
 const json_t *usage_resolve_reset_target(const json_t *accounts, const char *arg, const char *command, char **err);
 char *usage_describe_redeem(const json_t *outcome, const char *label); /* describeRedeemOutcome, owned */
-const char *usage_reset_provider_label(const char *provider);    /* "Codex" / "Claude" / provider */
 /* listResetCredits for one provider ("openai-codex" / "anthropic"), owned */
 json_t *usage_list_reset_credits_for(const char *provider, const char *active_provider);
 /* claude-reset.ts (usage_providers.c): listClaudeResetCredits -> owned {availableCount, redeemableCount,

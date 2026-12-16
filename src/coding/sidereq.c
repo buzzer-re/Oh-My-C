@@ -34,10 +34,9 @@ static void *watch_main(void *ud) {
     return NULL;
 }
 
-/* a provider providers.maxInFlightRequests caps */
+/* providerHasInFlightLimit: requests to the provider wait for a slot (providers.maxInFlightRequests or its plan cap) */
 static bool provider_capped(const char *provider) {
-    const json_t *caps = settings_get("providers.maxInFlightRequests");
-    return json_is_obj(caps) && json_get_num(caps, provider, 0) > 0;
+    return ai_in_flight_limit(provider, settings_get("providers.maxInFlightRequests")) > 0;
 }
 
 json_t *side_request_complete(const side_request_t *rq, char **err) {

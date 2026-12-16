@@ -7,6 +7,7 @@
 #include "ai/ai.h"
 #include "ai/provider_anthropic.h"
 #include "ai/provider_google.h"
+#include "core/fs.h"
 
 #include <arpa/inet.h>
 #include <math.h>
@@ -1407,9 +1408,8 @@ static json_t *anthropic_against(const canned_t *resp, int n, int *served) {
     return r;
 }
 
-/* omp 40201ec6ad: an agent-loop OAuth reply the first-party API pauses with a resumption token continues in the same
- * message: the cut block re-opens, replayed deltas are dropped, output tokens add up */
-static void test_anthropic_resumption(void) {
+/* omp 0685716f82: a reply the first-party API pauses keeps its partial output; no continuation request goes out */
+static void test_anthropic_paused_kept(void) {
     static const char HEAD[] = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nrequest-id: req_mock";
     static const char PAUSED[] =
         "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_a\",\"usage\":{\"input_tokens\":5,\"output_tokens\":0}}}\n\n"
@@ -1419,23 +1419,16 @@ static void test_anthropic_resumption(void) {
         "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"server_timeout\",\"stop_details\":"
         "{\"resumption\":{\"type\":\"available\",\"token\":\"tok1\"}}},\"usage\":{\"output_tokens\":7}}\n\n"
         "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n";
-    static const char CONT[] =
-        "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_b\",\"usage\":{\"input_tokens\":5,\"output_tokens\":0}}}\n\n"
-        "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n"
-        "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"replayed\":true,\"delta\":{\"type\":\"text_delta\",\"text\":\"Hello\"}}\n\n"
-        "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\" world\"}}\n\n"
-        "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n"
-        "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":3}}\n\n"
-        "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n";
     int lfd = socket(AF_INET, SOCK_STREAM, 0);
     struct sockaddr_in sa = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
     socklen_t sl = sizeof sa;
     CHECK(bind(lfd, (struct sockaddr *)&sa, sizeof sa) == 0 && listen(lfd, 4) == 0);
     getsockname(lfd, (struct sockaddr *)&sa, &sl);
-    canned_t resp[] = {{HEAD, PAUSED}, {HEAD, CONT}};
+    canned_t resp[] = {{HEAD, PAUSED}, {HEAD, PAUSED}};
     canned_srv_t c = {.lfd = lfd, .resp = resp, .n = 2};
     pthread_t th;
     pthread_create(&th, NULL, canned_server, &c);
+    /* an agent-loop OAuth request to the first-party API, which used to opt into resumption */
     char *rw = xasprintf("https://api.anthropic.com=http://127.0.0.1:%d", ntohs(sa.sin_port));
     setenv("OMC_PROVIDER_URL_REWRITE", rw, 1);
     json_t *raw = J("{\"id\":\"claude-sonnet-4-5\",\"api\":\"anthropic-messages\",\"provider\":\"anthropic\","
@@ -1452,17 +1445,72 @@ static void test_anthropic_resumption(void) {
     shutdown(lfd, SHUT_RDWR);
     close(lfd);
     pthread_join(th, NULL);
-    CHECK_INT(c.served, 2);
-    CHECK_STR(P(r, "stopReason"), "stop");
-    CHECK_STR(P(r, "content.0.text"), "Hello world");
-    CHECK(json_len(json_get(r, "content")) == 1);
-    CHECK_INT(json_get_int(json_get(r, "usage"), "output", 0), 10);
-    CHECK_STR(P(r, "responseId"), "msg_b");
+    CHECK_INT(c.served, 1);
+    CHECK_STR(P(r, "stopReason"), "length");
+    CHECK_STR(P(r, "content.0.text"), "Hello");
+    CHECK_INT(json_get_int(json_get(r, "usage"), "output", 0), 7);
     json_free(r);
     json_free(tools);
     json_free(msgs);
     json_free(raw);
     free(rw);
+}
+
+/* omp c64876cb25: with dumpRefusals a refused request is saved with the reply streamed before the refusal, and the
+ * error names the file; without it nothing is written */
+static void test_anthropic_refusal_dump(void) {
+    static const char HEAD[] = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nrequest-id: req_refused";
+    static const char REFUSAL[] =
+        MSG_START "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n"
+        "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Sure\"}}\n\n"
+        "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n"
+        "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"refusal\",\"stop_details\":"
+        "{\"type\":\"refusal\",\"category\":\"cyber\"}},\"usage\":{\"output_tokens\":3}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n";
+    for (int dump = 0; dump < 2; dump++) {
+        int lfd = socket(AF_INET, SOCK_STREAM, 0);
+        struct sockaddr_in sa = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+        socklen_t sl = sizeof sa;
+        CHECK(bind(lfd, (struct sockaddr *)&sa, sizeof sa) == 0 && listen(lfd, 4) == 0);
+        getsockname(lfd, (struct sockaddr *)&sa, &sl);
+        canned_t resp[] = {{HEAD, REFUSAL}};
+        canned_srv_t c = {.lfd = lfd, .resp = resp, .n = 1};
+        pthread_t th;
+        pthread_create(&th, NULL, canned_server, &c);
+        char *spec = xasprintf("{\"id\":\"claude-sonnet-4-5\",\"api\":\"anthropic-messages\",\"provider\":\"anthropic\","
+                               "\"baseUrl\":\"http://127.0.0.1:%d\",\"reasoning\":false,\"input\":[\"text\"],\"maxTokens\":64000}",
+                               ntohs(sa.sin_port));
+        json_t *raw = J(spec);
+        ai_model_t m = mk_model(raw);
+        json_t *msgs = J("[{\"role\":\"user\",\"content\":\"hi\",\"timestamp\":1}]");
+        ai_context_t ctx = {.messages = msgs};
+        ai_stream_opts_t o;
+        ai_stream_opts_init(&o);
+        o.api_key = "sk-ant-api-test";
+        o.dump_refusals = dump == 1;
+        json_t *r = provider_anthropic_stream(&m, &ctx, &o, NULL, NULL);
+        shutdown(lfd, SHUT_RDWR);
+        close(lfd);
+        pthread_join(th, NULL);
+        const char *em = json_get_str(r, "errorMessage");
+        const char *line = em ? strstr(em, "\nraw-http-request=") : NULL;
+        CHECK(dump ? line != NULL : line == NULL);
+        if (dump && line) {
+            size_t len;
+            char *text = fs_read(line + strlen("\nraw-http-request="), &len);
+            json_t *d = text ? json_parse_str(text) : NULL;
+            CHECK_STR(P(d, "reply.requestId"), "req_refused");
+            CHECK_STR(P(d, "reply.stopDetails.category"), "cyber");
+            CHECK_STR(P(d, "reply.content.0.text"), "Sure");
+            CHECK_STR(P(d, "headers.Authorization"), "[redacted]");
+            CHECK(json_get_obj(d, "errorResponse") && !json_get(json_get_obj(d, "errorResponse"), "status"));
+            json_free(d);
+            free(text);
+        }
+        json_free(r);
+        json_free(msgs);
+        json_free(raw);
+        free(spec);
+    }
 }
 
 /* omp 832ef9d8e5/f9d2917f32: the streamed response's `request-id` stays on the turn, a refusal included (between timestamp
@@ -1591,69 +1639,30 @@ static void test_claude_foreign_reasoning(void) {
     json_free(msgs);
 }
 
-/* omp 81804260b2 / 0567ec30dd: relocateForeignReasoning moves the structured items of foreign reasoning into the turn's
- * first non-error tool result as a bounded `Session context:` block; the refusal retry (omit) leaves it out */
-static void test_claude_relocate(void) {
+/* omp 0425748b00: a Claude target drops foreign reasoning demoted to text (no relocation into tool results); an
+ * assistant turn left with nothing else is dropped */
+static void test_claude_drops_demoted(void) {
     ai_model_t claude = {.id = "claude-opus-5-5", .provider = "anthropic", .api = "anthropic-messages", .input_image = true};
-    json_t *th = json_str("**Reconciling ABI**\nWHOA! Let's inspect `hook/include/ovnfs_shm_abi.h` carefully!\n"
-                          "- `ImageKind::Svg` boxed: 240 B -> 24 B in `crates/svg/src/options.rs:306`\n"
-                          "- Let's check `crates/ui/src/paint/svg/mod.rs` next!\n- Wait \xe2\x80\x94 should we drop `usvg`?\n"
-                          "```c\ntypedef struct { uint32_t magic; } OvnfsCtrlHdr;\n```");
-    char *ths = json_dump(th, 0);
-    char *src = xasprintf(
+    json_t *msgs = json_parse_str(
         "[{\"role\":\"user\",\"content\":\"continue\"},"
         "{\"role\":\"assistant\",\"provider\":\"google\",\"api\":\"google-generative-ai\",\"model\":\"gemini-3-pro-preview\","
-        "\"stopReason\":\"toolUse\",\"content\":[{\"type\":\"thinking\",\"thinking\":%s,\"thinkingSignature\":\"google-sig\"},"
-        "{\"type\":\"toolCall\",\"id\":\"call_err\",\"name\":\"read\",\"arguments\":{}},"
-        "{\"type\":\"toolCall\",\"id\":\"call_ok\",\"name\":\"read\",\"arguments\":{}}]},"
-        "{\"role\":\"toolResult\",\"toolCallId\":\"call_err\",\"toolName\":\"read\",\"content\":[{\"type\":\"text\",\"text\":\"ENOENT\"}],"
-        "\"isError\":true},"
+        "\"stopReason\":\"toolUse\",\"content\":[{\"type\":\"thinking\",\"thinking\":\"- `ImageKind::Svg` in `options.rs:306`\","
+        "\"thinkingSignature\":\"google-sig\"},{\"type\":\"toolCall\",\"id\":\"call_ok\",\"name\":\"read\",\"arguments\":{}}]},"
         "{\"role\":\"toolResult\",\"toolCallId\":\"call_ok\",\"toolName\":\"read\",\"content\":[{\"type\":\"text\",\"text\":\"pub enum ImageKind {}\"}],"
-        "\"isError\":false},{\"role\":\"user\",\"content\":\"keep going\"}]",
-        ths);
-    json_t *msgs = json_parse_str(src);
-    json_t *out = ai_transform_messages_ex(msgs, &claude, false, true);
-    json_t *asst = json_at(out, 1), *b;
-    json_arr_foreach(json_get(asst, "content"), i, b) CHECK(!str_eq(json_get_str(b, "type"), "text"));
-    CHECK(json_len(json_get(json_at(out, 2), "content")) == 1);
-    json_t *ok = json_get(json_at(out, 3), "content");
-    CHECK(json_len(ok) == 2);
+        "\"isError\":false},"
+        "{\"role\":\"assistant\",\"provider\":\"google\",\"api\":\"google-generative-ai\",\"model\":\"gemini-3-pro-preview\","
+        "\"stopReason\":\"stop\",\"content\":[{\"type\":\"thinking\",\"thinking\":\"only reasoning\",\"thinkingSignature\":\"s\"}]},"
+        "{\"role\":\"user\",\"content\":\"keep going\"}]");
+    json_t *out = ai_transform_messages(msgs, &claude);
+    CHECK(json_len(out) == 4);
+    json_t *c = json_get(json_at(out, 1), "content");
+    CHECK(json_len(c) == 1 && str_eq(json_get_str(json_at(c, 0), "type"), "toolCall"));
+    json_t *ok = json_get(json_at(out, 2), "content");
+    CHECK(json_len(ok) == 1);
     CHECK_STR(json_get_str(json_at(ok, 0), "text"), "pub enum ImageKind {}");
-    const char *ctx = json_get_str(json_at(ok, 1), "text");
-    CHECK(ctx && str_starts(ctx, "\n\n---\nSession context:\n"));
-    CHECK(ctx && strstr(ctx, "`ImageKind::Svg` boxed: 240 B -> 24 B"));
-    CHECK(ctx && strstr(ctx, "typedef struct { uint32_t magic; } OvnfsCtrlHdr;"));
-    CHECK(ctx && !strstr(ctx, "WHOA") && !strstr(ctx, "Let's check") && !strstr(ctx, "should we drop"));
+    CHECK_STR(json_get_str(json_at(out, 3), "role"), "user");
     json_free(out);
-    /* left out by default, and by the refusal retry even with relocation on */
-    for (int k = 0; k < 2; k++) {
-        out = ai_transform_messages_ex(msgs, &claude, k == 1, k == 1);
-        CHECK(json_len(json_get(json_at(out, 3), "content")) == 1);
-        json_free(out);
-    }
-    /* the per-turn cap keeps a clipped code fence closed */
-    sb_t fb = SB_INIT;
-    sb_append(&fb, "```ts\n");
-    for (int i = 0; i < 100; i++) sb_append(&fb, "const value_a = 1;\n");
-    sb_append(&fb, "```");
-    char *ex = ai_extract_structured_demoted(fb.s);
-    CHECK(ex && strlen(ex) > 1200 && str_starts(ex, "```ts"));
-    free(ex);
-    json_t *big = json_clone(msgs);
-    json_set_str(json_at(json_get(json_at(big, 1), "content"), 0), "thinking", fb.s);
-    sb_free(&fb);
-    out = ai_transform_messages_ex(big, &claude, false, true);
-    const char *clipped = json_get_str(json_at(json_get(json_at(out, 3), "content"), 1), "text");
-    const char *body = clipped ? strstr(clipped, "Session context:\n") : NULL;
-    int fences = 0;
-    for (const char *p = body ? strstr(body, "```") : NULL; p; p = strstr(p + 3, "```")) fences++;
-    CHECK(body && strlen(body + 17) <= 1200 && fences == 2 && str_ends(body, "\n```"));
-    json_free(out);
-    json_free(big);
     json_free(msgs);
-    free(src);
-    free(ths);
-    json_free(th);
 }
 
 int main(void) {
@@ -1672,8 +1681,9 @@ int main(void) {
     test_claude_foreign_reasoning();
     test_anthropic_empty_request();
     test_anthropic_request_id();
-    test_claude_relocate();
-    test_anthropic_resumption();
+    test_claude_drops_demoted();
+    test_anthropic_paused_kept();
+    test_anthropic_refusal_dump();
     test_anthropic_compaction_gate();
     test_anthropic_request_apikey();
     test_anthropic_request_adaptive();

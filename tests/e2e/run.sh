@@ -544,7 +544,7 @@ check "agent model write" "Main: mock/mock-think (effort: medium)."  python3 -I 
 "$B" --model mock/mock-think --no-session -p 'call:write:{"path":"agent://Main/model","content":"nosuch"}' </dev/null >/dev/null 2>&1
 check "agent model unknown" 'Unknown agent kind "nosuch". Use a permitted task agent kind, optionally with :effort.'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
 "$B" --model mock/mock-think --no-session -p 'call:write:{"path":"agent://Main/effort","content":"bogus"}' </dev/null >/dev/null 2>&1
-check "agent effort unknown" 'Unknown effort "bogus". Use off, minimal, low, medium, high, xhigh, max, auto.'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
+check "agent effort unknown" 'Unknown effort "bogus". Use off, minimal, low, medium, high, xhigh, max, persistent, auto.'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
 # a main agent's agent:// view is its progress and promises no output (omp 8ae2a28308)
 check "agent main progress" $'Tool said: # Main (running)\n\nA main agent publishes no output; below is its progress. Concise transcript: `history://Main`.'  "$B" --model mock/mock-1 --no-session -p 'call:read:{"path":"agent://Main"}'
 check "agent main path" 'Main is a main agent; it publishes no output. Read agent://Main for its progress.'  "$B" --model mock/mock-1 --no-session -p 'call:read:{"path":"agent://Main/a"}'
@@ -1268,7 +1268,7 @@ check "acp retry"      "acp retry ok"  python3 -I "$ROOT/tests/e2e/acp_retry.py"
 timeout 120 python3 -I "$ROOT/tests/e2e/acp_session.py" "$B" "$ROOT/tests/e2e/mock_mcp.py" > "$T/acp_session.out" 2>&1 </dev/null
 for c in init configOptions bootstrap "fs read" "fs write" "fs write saved bytes" "fs write unpersisted" terminal usage_update "turn usage" "terminal signal" "steering idle" \
          set_config_option "plan no form" "empty session" refusal "provider failure" "fork close" "stub close" "load replay" resume elicitation "mcp servers" "mcp details" "mcp acp servers" \
-         "plan role model" "cancel tool update" "plain replay"; do
+         "plan role model" "cancel tool update" "plain replay" "hidden replay"; do
     check "acp $c" "ok $c" cat "$T/acp_session.out"
 done
 # tool approval (WP-10): tools.approvalMode tiers, tools.approval policies, restricted folders, CLI flags
@@ -1432,7 +1432,7 @@ BM=amazon-bedrock/us.anthropic.claude-sonnet-4-5-20250929-v1:0
 BENV=(env -u AWS_PROFILE -u AWS_SESSION_TOKEN -u AWS_BEARER_TOKEN_BEDROCK -u AWS_DEFAULT_REGION -u AWS_WEB_IDENTITY_TOKEN_FILE \
     -u AWS_CONTAINER_CREDENTIALS_RELATIVE_URI -u AWS_CONTAINER_CREDENTIALS_FULL_URI -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY \
     HOME="$T" AWS_REGION=us-west-2 AWS_EC2_METADATA_DISABLED=true AWS_CONFIG_FILE="$T/none" AWS_SHARED_CREDENTIALS_FILE="$T/none")
-check "bedrock models"  "amazon-bedrock ("      "${BENV[@]}" AWS_ACCESS_KEY_ID=AKIDMOCK AWS_SECRET_ACCESS_KEY=mock-secret "$B" models sonnet-4-5
+check "bedrock models"  "Amazon Bedrock ("      "${BENV[@]}" AWS_ACCESS_KEY_ID=AKIDMOCK AWS_SECRET_ACCESS_KEY=mock-secret "$B" models sonnet-4-5
 check "bedrock text"    "plain bedrock answer"  "${BENV[@]}" AWS_ACCESS_KEY_ID=AKIDMOCK AWS_SECRET_ACCESS_KEY=mock-secret "$B" --model "$BM" --no-session -p "hi"
 check "bedrock tool"    "Tool said: br-e2e"     "${BENV[@]}" AWS_ACCESS_KEY_ID=AKIDMOCK AWS_SECRET_ACCESS_KEY=mock-secret "$B" --model "$BM" --no-session -p "bash:echo br-e2e"
 check "bedrock bearer"  "plain bedrock answer"  "${BENV[@]}" AWS_BEARER_TOKEN_BEDROCK=br-token "$B" --model "$BM" --no-session -p "hi"
@@ -1454,7 +1454,7 @@ GENV=(env -u GOOGLE_APPLICATION_CREDENTIALS -u GOOGLE_CLOUD_ACCESS_TOKEN -u CLOU
 if openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$T/sa.pem" 2>/dev/null; then
     python3 -I -c 'import json,sys; print(json.dumps({"type":"service_account","client_email":"sa@mock.iam.gserviceaccount.com","private_key":open(sys.argv[1]).read(),"private_key_id":"k1","token_uri":"http://127.0.0.1:%s/token" % sys.argv[2]}))' "$T/sa.pem" $GPORT > "$T/sa.json"
     VENV=("${GENV[@]}" GOOGLE_APPLICATION_CREDENTIALS="$T/sa.json" GOOGLE_CLOUD_PROJECT=proj-v GOOGLE_CLOUD_LOCATION=us-central1)
-    check "vertex models"     "google-vertex ("       "${VENV[@]}" "$B" models gemini-3.1-pro-preview
+    check "vertex models"     "Google Vertex AI ("       "${VENV[@]}" "$B" models gemini-3.1-pro-preview
     check "vertex adc text"   "plain google answer"   "${VENV[@]}" "$B" --model google-vertex/gemini-3.1-pro-preview --no-session -p "hi"
     check "vertex adc tool"   "Tool said: vx-e2e"     "${VENV[@]}" "$B" --model google-vertex/gemini-3.1-pro-preview --no-session -p "bash:echo vx-e2e"
     # a long decode split into segments (Gemini 4 Hydrogen, finishReason CONTINUATION + continuationToken) resumes
@@ -1529,7 +1529,7 @@ print("shell=%s mcp=%s res=%s" % ("shell_tool_call" in a, "mcp_tool_call" in a, 
 grep -q '"originalRequestId": "[0-9a-f-]\{36\}"' "$T/cursor.jsonl" && echo "   ok  cursor retry original id" || { echo "   FAIL cursor retry original id"; fail=1; }
 # Cursor login hook (deep-control browser login polled with the PKCE verifier) and token refresh, against the mock
 CAUTH=(env HOME="$T" OMC_TEST_CURSOR_API="http://127.0.0.1:$CPORT" OMC_NO_BROWSER=1)
-check "cursor login"    "Logged in to Cursor (Claude, GPT, etc.)"  "${CAUTH[@]}" "$B" login cursor
+check "cursor login"    "Logged in to Cursor as dev@example.com"  "${CAUTH[@]}" "$B" login cursor
 grep -q '"email": "dev@example.com"' "$T/agent/auth.json" && echo "   ok  cursor login email" || { echo "   FAIL cursor login email"; fail=1; }
 grep -q '"verifier": 128' "$T/cursor.jsonl" && echo "   ok  cursor login verifier" || { echo "   FAIL cursor login verifier"; fail=1; }
 python3 -I -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["cursor"]["expires"]=1; json.dump(d,open(p,"w"))' "$T/agent/auth.json"

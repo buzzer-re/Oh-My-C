@@ -2213,7 +2213,7 @@ static json_t *effort_selectors(app_t *a) {
     if (!a->model || !a->model->reasoning) return lv;
     json_push_str(lv, "off");
     json_push_str(lv, "auto");
-    for (int i = EFFORT_OFF + 1; i <= EFFORT_MAX; i++)
+    for (int i = EFFORT_OFF + 1; i <= EFFORT_PERSISTENT; i++)
         if (model_supports_effort(a->model, (ai_effort_t)i)) json_push_str(lv, effort_name((ai_effort_t)i));
     return lv;
 }
@@ -4043,7 +4043,7 @@ static void handle(rpc_t *r, json_t *cmd) {
     } else if (!strcmp(type, "get_available_thinking_levels")) {
         json_t *lv = json_arr();
         json_push_str(lv, "off");
-        for (int i = EFFORT_OFF + 1; a->model && a->model->reasoning && i <= EFFORT_MAX; i++)
+        for (int i = EFFORT_OFF + 1; a->model && a->model->reasoning && i <= EFFORT_PERSISTENT; i++)
             if (model_supports_effort(a->model, (ai_effort_t)i)) json_push_str(lv, effort_name((ai_effort_t)i));
         json_t *d = json_obj();
         json_set(d, "levels", lv);
@@ -4055,14 +4055,14 @@ static void handle(rpc_t *r, json_t *cmd) {
         } else {
             if (a->auto_thinking) {
                 int e = EFFORT_MINIMAL;
-                while (e <= EFFORT_MAX && !model_supports_effort(a->model, (ai_effort_t)e)) e++;
-                app_set_thinking(a, e > EFFORT_MAX ? EFFORT_OFF : (ai_effort_t)e);
+                while (e <= EFFORT_PERSISTENT && !model_supports_effort(a->model, (ai_effort_t)e)) e++;
+                app_set_thinking(a, e > EFFORT_PERSISTENT ? EFFORT_OFF : (ai_effort_t)e);
             } else if (a->thinking == EFFORT_OFF) {
                 app_set_thinking_auto(a);
             } else {
                 int cur = (int)a->thinking, next = cur;
-                for (int k = 1; k <= EFFORT_MAX + 1; k++) {
-                    int c = (cur + k) % (EFFORT_MAX + 1);
+                for (int k = 1; k <= EFFORT_PERSISTENT + 1; k++) {
+                    int c = (cur + k) % (EFFORT_PERSISTENT + 1);
                     if (model_supports_effort(a->model, (ai_effort_t)c)) {
                         next = c;
                         break;

@@ -305,6 +305,9 @@ class H(BaseHTTPRequestHandler):
         if path == "/cmdcode/alpha/whoami":
             k = self.bearer()
             return self.send(500 if k == "flaky" else 403 if k == "forbidden" else 401 if k != GOOD else 200, {"error": "x"})
+        if path == "/coral/v1/models":  # CoralBricks: a subscription key's roster lists the plan's models
+            ids = ["deepseek-v4.1-flash-value"] if self.bearer() == GOOD else ["glm-5.3-fast"]
+            return self.send(200, {"object": "list", "data": [{"id": i} for i in ids]})
         if path == "/coreweave/v1/models":
             return self.send(200 if self.headers.get("OpenAI-Project") == "team/proj" and self.bearer() == GOOD else 401, {})
         return self.send(404, {"error": "not found", "path": path})

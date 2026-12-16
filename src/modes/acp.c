@@ -936,7 +936,7 @@ static json_t *config_options(asess_t *s) {
     json_set_str(o, "currentValue", cur && *cur && !str_eq(cur, "inherit") ? cur : "off");
     json_t *tl = json_parse_str("[{\"value\":\"off\",\"name\":\"Off\"},{\"value\":\"auto\",\"name\":\"Auto\",\"description\":"
                                 "\"Auto-detect per prompt\"}]");
-    for (int e = EFFORT_MINIMAL; a->model && a->model->reasoning && e <= EFFORT_MAX; e++) {
+    for (int e = EFFORT_MINIMAL; a->model && a->model->reasoning && e <= EFFORT_PERSISTENT; e++) {
         if (!model_supports_effort(a->model, (ai_effort_t)e)) continue;
         json_t *x = json_obj();
         json_set_str(x, "value", effort_name((ai_effort_t)e));
@@ -2832,7 +2832,11 @@ static void replay_history(asess_t *s) {
     json_arr_foreach(msgs, i, m) {
         const char *role = json_get_str(m, "role");
         if (str_eq(role, "assistant")) replay_assistant(s, m, replayed);
-        else if (str_eq(role, "user") || str_eq(role, "developer") || str_eq(role, "custom") || str_eq(role, "hookMessage") ||
+        /* model-only instructions (developer reminders, hidden extension entries: a persisted custom message loads as a
+         * `user` turn with sourceRole "custom", `synthetic` unless displayed) stay in the loaded context but out of the
+         * replay (omp 1d6120d0cc) */
+        else if ((str_eq(role, "user") && !(str_eq(json_get_str(m, "sourceRole"), "custom") && json_get_bool(m, "synthetic", false))) ||
+                 ((str_eq(role, "custom") || str_eq(role, "hookMessage")) && json_get_bool(m, "display", false)) ||
                  str_eq(role, "bashExecution") || str_eq(role, "pythonExecution") || str_eq(role, "compactionSummary"))
             replay_wrap(s, replay_content(json_get(m, "content")), "user_message_chunk");
         else if (str_eq(role, "toolResult") && json_get_str(m, "toolCallId") && json_get_str(m, "toolName"))
@@ -3417,7 +3421,7 @@ static void handle(acp_t *a, json_t *msg) {
                 free(sel);
             } else {
                 bool known = str_eq(v, "auto") || str_eq(v, "off");
-                for (int e = EFFORT_MINIMAL; !known && v && e <= EFFORT_MAX; e++) known = str_eq(v, effort_name((ai_effort_t)e));
+                for (int e = EFFORT_MINIMAL; !known && v && e <= EFFORT_PERSISTENT; e++) known = str_eq(v, effort_name((ai_effort_t)e));
                 if (!known || !app_set_thinking_level(s->app, v)) {
                     free(before);
                     return reply_internalf(id, "Unknown ACP thinking level: %s", v ? v : "undefined");

@@ -65,7 +65,6 @@
 #define BETA_CACHE_DIAGNOSIS "cache-diagnosis-2026-04-07"
 #define BETA_THINKING_BINDING_CONTROLS "thinking-binding-controls-2026-08-01"
 #define BETA_THINKING_DISPLAY_UPDATES "thinking-display-updates-2026-08-18"
-#define BETA_RESUMPTION "resumption-2026-10-08"
 #define BETA_CACHE_KEEPALIVE "cache-keepalive-2026-09-03"
 
 /* ======================================================================
@@ -1652,28 +1651,9 @@ typedef struct {
     int demoted;
 } demote_enc_t;
 
-static bool demoted_part(const json_t *p) {
-    return str_eq(json_get_str(p, "type"), "text") && json_get_bool(p, AI_DEMOTED_THINKING_KEY, false);
-}
-
-/* buildToolResultBlock: relocated foreign reasoning (demoted context blocks) is counted for the refusal report, or left
- * out under omitDemotedReasoning */
-static json_t *build_tool_result(const ai_model_t *m, const json_t *msg, json_t *hoisted, demote_enc_t *enc) {
-    const json_t *src = json_get(msg, "content");
-    json_t *filtered = NULL, *part;
-    bool any = false;
-    json_arr_foreach(src, i, part) any |= demoted_part(part);
-    if (any && enc) {
-        if (enc->omit) {
-            filtered = json_arr();
-            json_arr_foreach(src, i, part) if (!demoted_part(part)) json_push(filtered, json_clone(part));
-            src = filtered;
-        } else {
-            json_arr_foreach(src, i, part) if (demoted_part(part) && !str_blank(json_get_str(part, "text"))) enc->demoted++;
-        }
-    }
-    json_t *content = convert_content_blocks(src, m->input_image);
-    json_free(filtered);
+/* buildToolResultBlock */
+static json_t *build_tool_result(const ai_model_t *m, const json_t *msg, json_t *hoisted) {
+    json_t *content = convert_content_blocks(json_get(msg, "content"), m->input_image);
     bool is_err = json_get_bool(msg, "isError", false);
     if (is_err && json_is_arr(content)) {
         json_t *texts = json_arr(), *b;
@@ -1959,10 +1939,10 @@ static json_t *convert_messages(const ai_model_t *m, const json_t *msgs, bool oa
             json_push(params, wire_msg("assistant", blocks));
         } else if (str_eq(role, "toolResult")) {
             json_t *results = json_arr(), *hoisted = json_arr();
-            json_push(results, build_tool_result(m, msg, hoisted, enc));
+            json_push(results, build_tool_result(m, msg, hoisted));
             while (i + 1 < n && str_eq(json_get_str(json_at(msgs, i + 1), "role"), "toolResult")) {
                 i++;
-                json_push(results, build_tool_result(m, json_at(msgs, i), hoisted, enc));
+                json_push(results, build_tool_result(m, json_at(msgs, i), hoisted));
             }
             if (json_len(hoisted) > 0) {
                 json_push(results, text_block("Attached image(s) from the tool result(s) above:"));
@@ -2190,7 +2170,7 @@ static json_t *build_request(const ai_model_t *m, const ai_context_t *ctx, const
         json_set(context_mgmt, "edits", edits);
     }
 
-    json_t *transformed = ai_transform_ctx(ctx, m);
+    json_t *transformed = ai_transform_messages(ctx ? ctx->messages : NULL, m);
     ai_anthropic_prepare_images(transformed, m); /* Claude's image contract: 8000 px, 10 MB base64 */
     demote_enc_t enc = {.omit = o->omit_demoted_reasoning};
     json_t *msgs = convert_messages(m, transformed, oauth, thinking_on, compaction_ok, comp_req != NULL, &enc);
@@ -2376,7 +2356,7 @@ static bool cache_keepalive_wanted(const ai_model_t *m, const ai_stream_opts_t *
  * credentials have no long-context credit balance (#7238). */
 typedef struct {
     bool agent, thinking, no_strict, context_management, per_message_effort, tool_changes, turn_scoped, binding_controls;
-    bool resumption, cache_keepalive, extended_cache_ttl;
+    bool cache_keepalive, extended_cache_ttl;
 } cc_beta_profile_t;
 
 static void claude_code_betas(strvec_t *v, const cc_beta_profile_t *p) {
@@ -2395,7 +2375,6 @@ static void claude_code_betas(strvec_t *v, const cc_beta_profile_t *p) {
     if (thinking_turn) beta_add(v, BETA_EFFORT);
     if (!p->agent && !p->no_strict) beta_add(v, BETA_STRUCTURED_OUTPUTS);
     if (thinking_turn && p->binding_controls) beta_add(v, BETA_THINKING_BINDING_CONTROLS);
-    if (p->agent && p->resumption) beta_add(v, BETA_RESUMPTION);
     if (p->extended_cache_ttl) beta_add(v, BETA_EXTENDED_CACHE_TTL);
     beta_add(v, BETA_CACHE_DIAGNOSIS);
     if (p->agent && p->cache_keepalive) beta_add(v, BETA_CACHE_KEEPALIVE);
@@ -2463,7 +2442,6 @@ void anthropic_build_headers(const ai_model_t *m, const ai_stream_opts_t *o, con
                                   .tool_changes = cflag(m, "supportsMidConversationToolChanges"),
                                   .turn_scoped = cflag(m, "supportsTurnScopedSystem"),
                                   .binding_controls = cflag(m, "supportsThinkingBindingControls"),
-                                  .resumption = json_get(params, "resumption") != NULL,
                                   .cache_keepalive = cache_keepalive_wanted(m, o, agent, extended_ttl, base_url),
                                   .extended_cache_ttl = extended_ttl};
         claude_code_betas(&betas, &prof);
@@ -2524,7 +2502,7 @@ void anthropic_build_headers(const ai_model_t *m, const ai_stream_opts_t *o, con
         free(bearer);
         for (size_t i = 0; i < caller.n; i++) http_headers_set(h, caller.v[i].name, caller.v[i].value);
         /* buildGitHubCopilotAnthropicHeaders: the backend's session headers, Copilot's X-Client-Session-Id included */
-        ai_apply_inference_headers(h, m, o->session_id, o->parent_session_id, AI_PROTO_ANTHROPIC, false);
+        ai_apply_inference_headers(h, m, o->session_id, ai_cache_affinity_session(o), AI_PROTO_ANTHROPIC, false);
         free(beta_hdr);
         http_headers_free(&caller);
         free(base_url);
@@ -2619,7 +2597,7 @@ void anthropic_build_headers(const ai_model_t *m, const ai_stream_opts_t *o, con
                                           !http_headers_get(h, "Authorization"))) {
             http_headers_set(h, "X-Api-Key", api_key ? api_key : "");
         }
-        ai_apply_inference_headers(h, m, o->session_id, o->parent_session_id, AI_PROTO_ANTHROPIC, false);
+        ai_apply_inference_headers(h, m, o->session_id, ai_cache_affinity_session(o), AI_PROTO_ANTHROPIC, false);
     }
     free(beta_hdr);
     http_headers_free(&caller);
@@ -3120,286 +3098,11 @@ static int64_t anth_on_failure(void *ud, int status, const char *body, http_head
     return d;
 }
 
-/* ======================================================================
- * Reply resumption (anthropic-resumption.ts, beta `resumption-2026-10-08`, Claude Code 2.1.336)
- *
- * A request carrying `resumption: {type: "enabled"}` opts its reply in. When the server pauses it (`max_tokens`,
- * `server_timeout`, `pause_turn`) with `stop_details.resumption: {type: "available", token}`, the same body sent again
- * with the completed blocks as an assistant prefill and the token continues the reply: the continuation re-opens the
- * cut block (same type and id), re-sends what was delivered as `replayed` deltas, then carries on. The splice below
- * joins the streams into one reply: block indexes run on, a continuation's `message_start` becomes a usage-only
- * `message_delta`, and output tokens add up. A reply that cannot continue ends at the pause as the server sent it.
- * ====================================================================== */
-
-#define RESUME_MAX_CONTINUATIONS 8
-
-typedef struct {
-    int index;
-    json_t *block; /* content_block_start's block, with the deltas applied */
-    sb_t input_json;
-    bool cut, replaying;
-} resume_block_t;
-
-typedef struct {
-    anthropic_sse_t *s;
-    VEC(resume_block_t *) complete;
-    resume_block_t *open;
-    int offset, next_index, continuations;
-    int64_t output_base;
-    bool continued, awaits_replay;
-    char *paused_token;   /* the pause's token, NULL while the reply runs */
-    json_t *paused_frame; /* the held `message_delta` of a pause */
-    int cut_stop;         /* index of a held `content_block_stop` for a cut block, -1 none */
-    bool resumed;         /* a continuation answered: the reply is not one stored thread message */
-} resume_t;
-
-static void resume_block_free(resume_block_t *b) {
-    if (!b) return;
-    json_free(b->block);
-    sb_free(&b->input_json);
-    free(b);
-}
-
-static void resume_free(resume_t *r) {
-    for (size_t i = 0; i < r->complete.n; i++) resume_block_free(r->complete.v[i]);
-    vec_free(&r->complete);
-    resume_block_free(r->open);
-    free(r->paused_token);
-    json_free(r->paused_frame);
-}
-
-static int resume_forward(resume_t *r, const char *event, const json_t *ev) {
-    char *d = json_dump(ev, 0);
-    int rc = anthropic_sse_event(r->s, event, d, strlen(d));
-    free(d);
-    return rc;
-}
-
-static int resume_forward_cut_stop(resume_t *r) {
-    if (r->cut_stop < 0) return 0;
-    json_t *ev = json_obj();
-    json_set_str(ev, "type", "content_block_stop");
-    json_set_int(ev, "index", r->cut_stop);
-    r->cut_stop = -1;
-    int rc = resume_forward(r, "content_block_stop", ev);
-    json_free(ev);
-    return rc;
-}
-
-/* withOutputBase: output tokens of the paused requests before this one add up */
-static void resume_with_output_base(json_t *usage, int64_t base) {
-    if (base > 0 && json_is_obj(usage)) json_set_int(usage, "output_tokens", json_get_int(usage, "output_tokens", 0) + base);
-}
-
-static void resume_append(json_t *block, const char *key, const char *add) {
-    const char *cur = json_get_str(block, key);
-    json_set(block, key, json_str_own(xasprintf("%s%s", cur ? cur : "", add ? add : "")));
-}
-
-static void resume_apply_delta(resume_block_t *b, const json_t *delta) {
-    const char *dt = json_get_str(delta, "type"), *bt = json_get_str(b->block, "type");
-    if (str_eq(dt, "text_delta") && str_eq(bt, "text")) resume_append(b->block, "text", json_get_str(delta, "text"));
-    else if (str_eq(dt, "thinking_delta") && str_eq(bt, "thinking")) resume_append(b->block, "thinking", json_get_str(delta, "thinking"));
-    else if (str_eq(dt, "signature_delta") && str_eq(bt, "thinking"))
-        json_set_str(b->block, "signature", json_get_str(delta, "signature") ? json_get_str(delta, "signature") : "");
-    else if (str_eq(dt, "input_json_delta"))
-        sb_append(&b->input_json, json_get_str(delta, "partial_json") ? json_get_str(delta, "partial_json") : "");
-}
-
-/* the token a paused reply can continue from, when its stop is one resumption covers */
-static const char *resume_pause_token(const json_t *ev) {
-    const json_t *d = json_get_obj(ev, "delta");
-    const char *reason = json_get_str(d, "stop_reason");
-    if (!str_eq(reason, "max_tokens") && !str_eq(reason, "server_timeout") && !str_eq(reason, "pause_turn")) return NULL;
-    const json_t *res = json_get_obj(json_get_obj(d, "stop_details"), "resumption");
-    const char *tok = str_eq(json_get_str(res, "type"), "available") ? json_get_str(res, "token") : NULL;
-    return tok && *tok ? tok : NULL;
-}
-
-static bool resume_same_block(const json_t *a, const json_t *b) {
-    return str_eq(json_get_str(a, "type"), json_get_str(b, "type")) && str_eq(json_get_str(a, "id"), json_get_str(b, "id"));
-}
-
-/* spliceResumedReplies, one SSE frame at a time, in front of anthropic_sse_event */
-static int resume_event(void *ud, const char *event, const char *data, size_t len) {
-    resume_t *r = ud;
-    if (str_eq(event, "error") || str_eq(event, "ping")) return anthropic_sse_event(r->s, event, data, len);
-    json_t *ev = json_parse(data, len, NULL);
-    const char *type = json_is_obj(ev) ? json_get_str(ev, "type") : NULL;
-    if (!type) {
-        json_free(ev);
-        return anthropic_sse_event(r->s, event, data, len);
-    }
-    int rc = 0;
-    bool pass = false; /* forward the frame as received */
-    if (str_eq(type, "message_start")) {
-        if (!r->continued) {
-            pass = true;
-        } else {
-            const json_t *msg = json_get_obj(ev, "message");
-            r->resumed = true; /* onContinued: its message is now the reply's latest */
-            if (json_get_str(msg, "id")) aib_set(&r->s->b, "responseId", json_str(json_get_str(msg, "id")));
-            json_t *f = json_obj();
-            json_set_str(f, "type", "message_delta");
-            json_set(f, "delta", json_obj());
-            json_t *u = json_get_obj(msg, "usage") ? json_clone(json_get(msg, "usage")) : json_obj();
-            resume_with_output_base(u, r->output_base);
-            json_set(f, "usage", u);
-            rc = resume_forward(r, "message_delta", f);
-            json_free(f);
-        }
-    } else if (str_eq(type, "content_block_start")) {
-        int index = (int)json_get_int(ev, "index", 0) + r->offset;
-        const json_t *cb = json_get_obj(ev, "content_block");
-        bool reopened = false;
-        if (r->awaits_replay) {
-            r->awaits_replay = false;
-            if (r->open && r->open->cut && resume_same_block(r->open->block, cb)) {
-                r->open->cut = false;
-                r->open->replaying = true;
-                r->cut_stop = -1;
-                reopened = true;
-            }
-        }
-        if (!reopened) {
-            rc = resume_forward_cut_stop(r); /* the continuation did not re-open the cut block: close it as cut */
-            resume_block_free(r->open);
-            r->open = xcalloc(1, sizeof *r->open);
-            r->open->index = index;
-            r->open->block = cb ? json_clone(cb) : json_obj();
-            if (!rc) {
-                if (r->offset) {
-                    json_set_int(ev, "index", index);
-                    rc = resume_forward(r, "content_block_start", ev);
-                } else {
-                    pass = true;
-                }
-            }
-        }
-    } else if (str_eq(type, "content_block_delta")) {
-        if (!(json_get_bool(ev, "replayed", false) && r->open && r->open->replaying)) {
-            if (r->open) {
-                r->open->replaying = false;
-                resume_apply_delta(r->open, json_get_obj(ev, "delta"));
-            }
-            if (r->offset) {
-                json_set_int(ev, "index", json_get_int(ev, "index", 0) + r->offset);
-                rc = resume_forward(r, "content_block_delta", ev);
-            } else {
-                pass = true;
-            }
-        }
-    } else if (str_eq(type, "content_block_stop")) {
-        int index = (int)json_get_int(ev, "index", 0) + r->offset;
-        if (json_get_bool(ev, "incomplete", false) && r->open && r->open->index == index) {
-            r->open->cut = true;
-            r->cut_stop = index;
-        } else {
-            if (r->open && r->open->index == index) {
-                vec_push(&r->complete, r->open);
-                r->open = NULL;
-            }
-            r->next_index = index + 1;
-            if (r->offset) {
-                json_set_int(ev, "index", index);
-                rc = resume_forward(r, "content_block_stop", ev);
-            } else {
-                pass = true;
-            }
-        }
-    } else if (str_eq(type, "message_delta")) {
-        if (r->output_base > 0 && json_get_obj(ev, "usage")) resume_with_output_base(json_get(ev, "usage"), r->output_base);
-        const char *tok = r->continuations < RESUME_MAX_CONTINUATIONS ? resume_pause_token(ev) : NULL;
-        if (tok) {
-            free(r->paused_token);
-            r->paused_token = xstrdup(tok);
-            json_free(r->paused_frame);
-            r->paused_frame = json_clone(ev);
-        } else {
-            rc = resume_forward_cut_stop(r);
-            if (!rc) rc = resume_forward(r, "message_delta", ev);
-        }
-    } else if (str_eq(type, "message_stop")) {
-        if (!r->paused_token) pass = true;
-        else rc = 1; /* held while paused: the reply goes on, or stops after the continuation */
-    } else {
-        pass = true;
-    }
-    json_free(ev);
-    if (pass) rc = anthropic_sse_event(r->s, event, data, len);
-    return rc;
-}
-
-/* prefillOf: the completed blocks as wire params; NULL when one cannot be replayed (a tool input that does not parse) */
-static json_t *resume_prefill(const resume_t *r) {
-    json_t *content = json_arr();
-    for (size_t i = 0; i < r->complete.n; i++) {
-        const resume_block_t *b = r->complete.v[i];
-        json_t *input = NULL;
-        if (b->input_json.len) {
-            input = json_parse(b->input_json.s, b->input_json.len, NULL);
-            if (!input) {
-                json_free(content);
-                return NULL;
-            }
-        }
-        const char *bt = json_get_str(b->block, "type");
-        json_t *p;
-        if (str_eq(bt, "text")) {
-            p = json_obj();
-            json_set_str(p, "type", "text");
-            json_set_str(p, "text", json_get_str(b->block, "text") ? json_get_str(b->block, "text") : "");
-        } else if (str_eq(bt, "thinking")) {
-            p = json_obj();
-            json_set_str(p, "type", "thinking");
-            json_set_str(p, "thinking", json_get_str(b->block, "thinking") ? json_get_str(b->block, "thinking") : "");
-            json_set_str(p, "signature", json_get_str(b->block, "signature") ? json_get_str(b->block, "signature") : "");
-        } else if (str_eq(bt, "tool_use")) {
-            p = json_obj();
-            json_set_str(p, "type", "tool_use");
-            json_set_str(p, "id", json_get_str(b->block, "id") ? json_get_str(b->block, "id") : "");
-            json_set_str(p, "name", json_get_str(b->block, "name") ? json_get_str(b->block, "name") : "");
-            json_t *in = input ? input : json_get_obj(b->block, "input") ? json_clone(json_get(b->block, "input")) : json_obj();
-            json_set(p, "input", in);
-            input = NULL;
-        } else {
-            p = json_clone(b->block);
-            if (str_eq(bt, "server_tool_use") && input) {
-                json_set(p, "input", input);
-                input = NULL;
-            }
-        }
-        json_free(input);
-        json_push(content, p);
-    }
-    return content;
-}
-
-/* isResumptionRejection: a 400 naming `resumption` */
-static bool resumption_rejection(int status, const char *err, const char *body) {
-    return status == 400 && (str_istr(err ? err : "", "resumption") || str_istr(body ? body : "", "resumption"));
-}
-
-/* endpoints that refused the resumption beta or field (omp latches it per provider session) */
-static pthread_mutex_t g_resume_mu = PTHREAD_MUTEX_INITIALIZER;
-static strvec_t g_resume_refused;
-
-static bool resumption_refused(const char *base_url) {
-    pthread_mutex_lock(&g_resume_mu);
-    bool r = strvec_contains(&g_resume_refused, base_url);
-    pthread_mutex_unlock(&g_resume_mu);
-    return r;
-}
-
-static void resumption_refuse(const char *base_url) {
-    pthread_mutex_lock(&g_resume_mu);
-    if (!strvec_contains(&g_resume_refused, base_url)) strvec_push(&g_resume_refused, base_url);
-    pthread_mutex_unlock(&g_resume_mu);
-}
+static pthread_mutex_t g_beta_mu = PTHREAD_MUTEX_INITIALIZER;
 
 /* `anthropic-beta` values an endpoint refused for a credential (rejectedBetas, omp b4b4356141): withheld from every
  * later request with that base URL and key; omp keeps them in the provider session state */
-static strvec_t g_refused_betas; /* "<base>\x01<key>\x01<beta>", under g_resume_mu */
+static strvec_t g_refused_betas; /* "<base>\x01<key>\x01<beta>", under g_beta_mu */
 
 static char *beta_entry(const ai_model_t *m, const char *key, const char *beta) {
     char *base = resolve_base_url(m);
@@ -3410,9 +3113,9 @@ static char *beta_entry(const ai_model_t *m, const char *key, const char *beta) 
 
 static bool beta_refused(const ai_model_t *m, const char *key, const char *beta) {
     char *e = beta_entry(m, key, beta);
-    pthread_mutex_lock(&g_resume_mu);
+    pthread_mutex_lock(&g_beta_mu);
     bool r = strvec_contains(&g_refused_betas, e);
-    pthread_mutex_unlock(&g_resume_mu);
+    pthread_mutex_unlock(&g_beta_mu);
     free(e);
     return r;
 }
@@ -3449,9 +3152,9 @@ static int refuse_betas(const ai_model_t *m, const char *key, int status, const 
         char *beta = xstrndup(p + 1, (size_t)(q - p - 1));
         if (*beta && strcmp(beta, BETA_OAUTH) && !beta_refused(m, key, beta)) {
             char *e = beta_entry(m, key, beta);
-            pthread_mutex_lock(&g_resume_mu);
+            pthread_mutex_lock(&g_beta_mu);
             strvec_push(&g_refused_betas, e);
-            pthread_mutex_unlock(&g_resume_mu);
+            pthread_mutex_unlock(&g_beta_mu);
             free(e);
             LOGW("anthropic: endpoint rejected anthropic-beta %s, retrying without it", beta);
             added++;
@@ -3460,83 +3163,6 @@ static int refuse_betas(const ai_model_t *m, const char *key, int status, const 
         p = q + 1 < end ? memchr(q + 1, '`', (size_t)(end - q - 1)) : NULL;
     }
     return added;
-}
-
-/* the continuation loop: while the reply is paused with a token, resend the full body with the completed blocks as an
- * assistant prefill and the token. A failed continuation leaves the reply paused (the held frames go out); a caller
- * abort ends the turn. Returns the final transport rc; *err follows the last request. */
-static int resume_continue(resume_t *r, int rc, char **err, const ai_model_t *m, const ai_context_t *ctx, const ai_stream_opts_t *lo,
-                           const char *key, bool oauth, const json_t *full, const char *url, ai_post_ex_t *ex, bool sent_slow) {
-    while (r->paused_token && rc >= 0 && !r->s->error && !(lo->cancel && *lo->cancel)) {
-        json_t *prefill = resume_prefill(r);
-        if (!prefill) break;
-        json_t *cont = json_clone(full);
-        if (json_len(prefill)) {
-            json_t *am = json_obj();
-            json_set_str(am, "role", "assistant");
-            json_set(am, "content", prefill);
-            json_push(json_get(cont, "messages"), am);
-        } else {
-            json_free(prefill);
-        }
-        json_t *rz = json_obj();
-        json_set_str(rz, "type", "enabled");
-        json_set_str(rz, "token", r->paused_token);
-        json_set(cont, "resumption", rz);
-        http_headers_t h = {0};
-        anthropic_build_headers(m, lo, ctx, full, key, oauth, &h); /* Claude Code mints a fresh x-client-request-id */
-        if (sent_slow) http_headers_set(&h, "anthropic-usage-limit", "slow");
-        char *body = anthropic_serialize_body(cont);
-        json_free(cont);
-        /* the pause, kept in case the continuation fails */
-        char *token = r->paused_token;
-        json_t *frame = r->paused_frame;
-        r->paused_token = NULL;
-        r->paused_frame = NULL;
-        int64_t prev_base = r->output_base;
-        int prev_offset = r->offset;
-        r->output_base = json_get_int(json_get_obj(frame, "usage"), "output_tokens", r->output_base);
-        r->offset = r->next_index;
-        r->continued = r->awaits_replay = true;
-        r->continuations++;
-        free(ex->err_body);
-        ex->err_body = NULL;
-        char *err2 = NULL;
-        int status2 = 0;
-        bool resumed_before = r->resumed;
-        int rc2 = ai_sse_post_ex(url, &h, body, lo, resume_event, r, &status2, &err2, ex);
-        http_headers_free(&h);
-        free(body);
-        if (rc2 == -2) { /* the caller left */
-            free(*err);
-            *err = err2;
-            free(token);
-            json_free(frame);
-            return rc2;
-        }
-        if (rc2 < 0 && r->resumed == resumed_before) { /* no continuation answered: the reply stays paused */
-            LOGW("anthropic: reply resumption failed, keeping the paused reply (%s)", err2 ? err2 : "no response");
-            free(err2);
-            r->output_base = prev_base;
-            r->offset = prev_offset;
-            r->paused_token = token;
-            r->paused_frame = frame;
-            r->continuations = RESUME_MAX_CONTINUATIONS;
-            break;
-        }
-        free(token);
-        json_free(frame);
-        free(*err);
-        *err = err2;
-        rc = rc2;
-    }
-    if (r->paused_token && rc >= 0) { /* the reply cannot continue: it ends at the pause exactly as the server sent it */
-        resume_forward_cut_stop(r);
-        if (r->paused_frame) resume_forward(r, "message_delta", r->paused_frame);
-        static const char stop[] = "{\"type\":\"message_stop\"}";
-        anthropic_sse_event(r->s, "message_stop", stop, sizeof stop - 1);
-    }
-    return rc;
 }
 
 /* anthropicPrewarmRejection: what in `params` the endpoint refuses on a max_tokens 0 pre-warm, or NULL */
@@ -3637,7 +3263,6 @@ static json_t *anthropic_stream_once(const ai_model_t *m, const ai_context_t *ct
                                      : NULL;
     free(base_url);
     bool version_retried = false;
-    bool resumed_reply = false; /* a continuation answered: the reply is not one stored thread message */
     /* bounded: each retry below is taken at most once, a refused continue at most twice */
     for (int guard = 0; guard < 8; guard++) {
         char sent_version[32]; /* the Claude Code version this request advertises */
@@ -3659,25 +3284,6 @@ static json_t *anthropic_stream_once(const ai_model_t *m, const ai_context_t *ct
             free(e);
             json_free(params);
             break;
-        }
-        /* agent-loop OAuth replies to the first-party API opt into resumption tokens; an assistant prefill already
-         * continues a reply, and Claude Code opts those out */
-        json_t *full = NULL; /* the full body continuations resend (never the thread shape) */
-        if (oauth && !lo.prewarm) {
-            anth_ro_t rro;
-            resolve_opts(m, &lo, &rro);
-            char *rbase = resolve_base_url(m);
-            const json_t *pm, *last = NULL;
-            json_arr_foreach(json_get(params, "messages"), pi, pm) if (!str_eq(json_get_str(pm, "role"), "system")) last = pm;
-            if (cc_agent_request(ctx, rro.thinking_enabled) && is_official_url(rbase) && !resumption_refused(rbase) &&
-                !beta_refused(m, key, BETA_RESUMPTION) &&
-                !str_eq(json_get_str(last, "role"), "assistant")) {
-                json_t *rz = json_obj();
-                json_set_str(rz, "type", "enabled");
-                json_set(params, "resumption", rz);
-                full = json_clone(params);
-            }
-            free(rbase);
         }
         /* `diagnostics` rides with its beta */
         if (beta_refused(m, key, BETA_CACHE_DIAGNOSIS)) json_del(params, "diagnostics");
@@ -3726,15 +3332,9 @@ static json_t *anthropic_stream_once(const ai_model_t *m, const ai_context_t *ct
         ai_post_ex_t ex = {.on_headers = anth_on_headers, .on_failure = anth_on_failure, .hook_ud = &hk,
                            .cowork = str_eq(m->provider, "anthropic") && str_eq(m->api, "anthropic-messages")};
         hk.sse = &s;
-        resume_t rs = {.s = &s, .cut_stop = -1};
-        int rc = full ? ai_sse_post_ex(url, &h, body, &lo, resume_event, &rs, &status, &err, &ex)
-                      : ai_sse_post_ex(url, &h, body, &lo, anthropic_sse_event, &s, &status, &err, &ex);
-        if (full) rc = resume_continue(&rs, rc, &err, m, ctx, &lo, key, oauth, full, url, &ex, hk.sent_slow);
-        resumed_reply = rs.resumed;
-        resume_free(&rs);
-        bool opted_resumption = full != NULL;
-        json_free(full);
+        int rc = ai_sse_post_ex(url, &h, body, &lo, anthropic_sse_event, &s, &status, &err, &ex);
         hk.sse = NULL;
+        json_t *refusal_dump = o->dump_refusals ? ai_request_dump_payload(m, url, &h, body) : NULL;
         free(url);
         free(body);
         http_headers_free(&h);
@@ -3765,13 +3365,6 @@ static json_t *anthropic_stream_once(const ai_model_t *m, const ai_context_t *ct
         if (!retry && rc == -1 && !s.saw_start &&
             (refuse_betas(m, key, status, err) > 0 || refuse_betas(m, key, status, ex.err_body) > 0))
             retry = true;
-        if (!retry && opted_resumption && rc == -1 && !s.saw_start && resumption_rejection(status, err, ex.err_body)) {
-            LOGW("anthropic: endpoint rejected reply resumption, retrying without it");
-            char *rbase = resolve_base_url(m);
-            resumption_refuse(rbase);
-            free(rbase);
-            retry = true;
-        }
         if (!retry && rc == -1 && !s.saw_start && hk.fast_unsupported && lo.fast_mode_disabled != fast_dropped) {
             /* fast mode unsupported: drop `speed` for this endpoint+model and resend once */
             if (o->on_fast_mode_unsupported) o->on_fast_mode_unsupported(o->fast_mode_ud, m);
@@ -3787,9 +3380,25 @@ static json_t *anthropic_stream_once(const ai_model_t *m, const ai_context_t *ct
         if (retry) {
             free(err);
             anthropic_sse_free(&s);
+            json_free(refusal_dump);
             continue;
         }
         result = anthropic_sse_finish(&s, rc, err);
+        if (refusal_dump && str_eq(json_get_str(json_get_obj(result, "stopDetails"), "type"), "refusal")) {
+            /* appendRawHttpRequestDumpForRefusal: a refusal ends a successful stream, so the 400 dump never sees it */
+            const char *em = json_get_str(result, "errorMessage");
+            char *msg = xstrdup(em ? em : "An unknown error occurred");
+            json_t *er = json_obj();
+            json_set_str(er, "message", msg);
+            json_set(refusal_dump, "errorResponse", er);
+            json_t *reply = json_obj();
+            if (json_get(result, "requestId")) json_set(reply, "requestId", json_clone(json_get(result, "requestId")));
+            if (json_get(result, "stopDetails")) json_set(reply, "stopDetails", json_clone(json_get(result, "stopDetails")));
+            json_set(reply, "content", json_clone(json_get(result, "content")));
+            json_set(refusal_dump, "reply", reply);
+            json_set(result, "errorMessage", json_str_own(ai_write_request_dump(msg, refusal_dump)));
+        }
+        json_free(refusal_dump);
         if (hk.keepalive && json_get_str(result, "requestId"))
             anthropic_keepalive_settle(lo.session_id, json_get_str(result, "requestId"));
         /* a refused request reports how much of other models' reasoning it replayed as text (turn recovery strips it) */
@@ -3804,7 +3413,7 @@ static json_t *anthropic_stream_once(const ai_model_t *m, const ai_context_t *ct
          * wrote, starts a new thread next. A failed turn settles nothing. */
         const char *stop = json_get_str(result, "stopReason");
         if (!str_eq(stop, "error") && !str_eq(stop, "aborted")) {
-            bool continuable = !resumed_reply && (str_eq(stop, "stop") || str_eq(stop, "toolUse")) &&
+            bool continuable = (str_eq(stop, "stop") || str_eq(stop, "toolUse")) &&
                                !str_eq(json_get_str(json_get_obj(result, "stopDetails"), "type"), "pause_turn") &&
                                str_eq(json_get_str(result, "model"), m->id);
             const char *id = json_get_str(result, "responseId");

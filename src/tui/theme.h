@@ -35,7 +35,8 @@
     X(THINKING_OFF, "thinkingOff") X(THINKING_MINIMAL, "thinkingMinimal")                          \
     X(THINKING_LOW, "thinkingLow") X(THINKING_MEDIUM, "thinkingMedium")                            \
     X(THINKING_HIGH, "thinkingHigh") X(THINKING_XHIGH, "thinkingXhigh")                            \
-    X(THINKING_MAX, "thinkingMax") X(BASH_MODE, "bashMode") X(PYTHON_MODE, "pythonMode")           \
+    X(THINKING_MAX, "thinkingMax") X(THINKING_PERSISTENT, "thinkingPersistent")                    \
+    X(BASH_MODE, "bashMode") X(PYTHON_MODE, "pythonMode")                                          \
     X(BTW_MODE, "btwMode")                                                                          \
     X(STATUS_LINE_BG, "statusLineBg") X(STATUS_LINE_SEP, "statusLineSep")                          \
     X(STATUS_LINE_MODEL, "statusLineModel") X(STATUS_LINE_PATH, "statusLinePath")                  \

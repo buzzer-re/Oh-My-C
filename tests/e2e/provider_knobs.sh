@@ -65,21 +65,21 @@ check "fast unavailable"   $'/fast off -> notice: The current model has no servi
 check "standard window"    "│ gpt-5.6                  │    272K │"  "${KENV[@]}" "$B" models openai
 kcfg 'extendedContext: true\n'
 check "extended window"    "│ gpt-5.6                  │    1.1M │"  "${KENV[@]}" "$B" models openai
-# prompt-cache warming: one RPC turn on a 12 s cache lifetime, then idle refreshes (one-token replays) that hit
+# prompt-cache warming is gated on the catalog-declared refresh (omp 6bfa6424d0): anthropic on another base URL (a
+# gateway) may not take the first-party pre-warm and has no replay, so its entry expires: no refresh in 5 idle seconds
+# of a 12 s lifetime, and no cache-warm usage
 kcfg 'modelRoles:\n  default: anthropic/claude-opus-4-6\n'
 rm -rf "$T/kagent/sessions"
-"${KENV[@]}" OMC_NO_TITLE=1 OMC_TEST_CACHE_WARMING_MARGIN_MS=1000 timeout 60 python3 -I "$ROOT/tests/parity/rpc_drive.py" "$B" "say hello" 5 >/dev/null 2>&1
-check "cache warm replays" "replays ok"  python3 -I -c '
+"${KENV[@]}" OMC_NO_TITLE=1 OMC_TEST_CACHE_WARMING_MARGIN_MS=1000 timeout 60 python3 -I "$ROOT/tests/parity/rpc_drive.py" "$B" "say hello" 5 >"$T/knobs-cw.out" 2>/dev/null </dev/null
+check "cache warm gateway" "no refresh"  python3 -I -c '
 import json, sys
-rs = [json.loads(l) for l in open(sys.argv[1]) if "opus-4-6" in l]
-rs = [r["body"] for r in rs if r["body"].get("tools")]
-key = lambda b: json.dumps({k: v for k, v in b.items() if k != "max_tokens"}, sort_keys=True)
-seen, warm = {}, []
-for b in rs:  # a replay is an earlier request again under a smaller output budget
-    if key(b) in seen and b["max_tokens"] < seen[key(b)]: warm.append(b)
-    else: seen.setdefault(key(b), b["max_tokens"])
-print("replays ok" if warm else f"requests={len(rs)} warm=0")' "$T/knobs.jsonl"
-check "cache warm usage"   '{"purpose": "cache-warm", "provider": "anthropic", "model": "claude-opus-4-6"}'  "${SESS[@]}" model_usage purpose provider model
+rs = [json.loads(l)["body"] for l in open(sys.argv[1]) if "opus-4-6" in l]
+rs = [b for b in rs if b.get("tools")]
+evs = [json.loads(l) for l in open(sys.argv[2]) if l.strip()]
+starts = [e for e in evs if e.get("type") == "cache_warming_start"]
+small = [b for b in rs if b.get("max_tokens", 99) <= 1]
+print("no refresh" if rs and not starts and not small else f"requests={len(rs)} starts={len(starts)} small={len(small)}")' "$T/knobs.jsonl" "$T/knobs-cw.out"
+check "cache warm no usage" "none"  bash -c "grep -l cache-warm '$T'/kagent/sessions/*/*.jsonl 2>/dev/null || echo none"
 kill $KPID 2>/dev/null
 # stream watchdog (providers.streamFirstEventTimeoutSeconds) and providers.maxInFlightRequests slots
 printf 'providers:\n  streamFirstEventTimeoutSeconds: 1\n  maxInFlightRequests:\n    mock: 1\nretry:\n  enabled: false\n' > "$T/agent/config.yml"

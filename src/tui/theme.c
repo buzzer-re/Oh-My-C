@@ -20,7 +20,7 @@ int tui_theme_slot_from_name(const char *name) {
 }
 
 static bool slot_optional(int i) {
-    return i == TUI_TC_THINKING_MAX || i == TUI_TC_ASSISTANT_MESSAGE_TEXT || i == TUI_TC_LINK || i == TUI_TC_BTW_MODE ||
+    return i == TUI_TC_THINKING_MAX || i == TUI_TC_THINKING_PERSISTENT || i == TUI_TC_ASSISTANT_MESSAGE_TEXT || i == TUI_TC_LINK || i == TUI_TC_BTW_MODE ||
            (i >= TUI_TC_SUBAGENT1 && i <= TUI_TC_SUBAGENT6);
 }
 
@@ -303,6 +303,11 @@ tui_theme_t *tui_theme_from_json(const json_t *j, tui_color_mode_t mode, char **
         memcpy(t->fg[TUI_TC_THINKING_MAX], t->fg[TUI_TC_THINKING_XHIGH], sizeof t->fg[0]);
         memcpy(t->bg[TUI_TC_THINKING_MAX], t->bg[TUI_TC_THINKING_XHIGH], sizeof t->bg[0]);
         t->rgb[TUI_TC_THINKING_MAX] = t->rgb[TUI_TC_THINKING_XHIGH];
+    }
+    if (!json_get(colors, "thinkingPersistent")) { /* theme.ts: thinkingPersistent falls back to accent */
+        memcpy(t->fg[TUI_TC_THINKING_PERSISTENT], t->fg[TUI_TC_ACCENT], sizeof t->fg[0]);
+        memcpy(t->bg[TUI_TC_THINKING_PERSISTENT], t->bg[TUI_TC_ACCENT], sizeof t->bg[0]);
+        t->rgb[TUI_TC_THINKING_PERSISTENT] = t->rgb[TUI_TC_ACCENT];
     }
     if (!json_get(colors, "assistantMessageText")) {
         strcpy(t->fg[TUI_TC_ASSISTANT_MESSAGE_TEXT], "\x1b[39m");

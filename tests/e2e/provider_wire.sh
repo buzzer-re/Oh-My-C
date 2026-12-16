@@ -54,6 +54,18 @@ assert tools["task"].get("strict") is False, tools["task"]
 mcp = next(t for n, t in tools.items() if n.endswith("get_design_context"))
 assert mcp.get("strict") is False and "additionalProperties" not in mcp["parameters"], mcp
 PY
+# persistent thinking (omp b4245732f1): a Codex model that offers it sends reasoning.effort "disabled" with summaries,
+# and the request carries the mode's developer control with the time and the task deadline
+check "codex persistent" "plain provider answer"  env OMC_CODING_AGENT_DIR="$T/rcodex" PI_AI_CODEX_CLIENT_VERSION=0.150.0 \
+    OMC_PROVIDER_URL_REWRITE="https://chatgpt.com=http://127.0.0.1:$SPORT/chatgpt,https://api.openai.com=http://127.0.0.1:$SPORT/openai" \
+    "$B" --model openai-codex/gpt-6.3-astra --thinking persistent --no-session -p "hi"
+python3 -I - "$T/rschema.jsonl" <<'PY' && echo "   ok  codex persistent wire" || { echo "   FAIL codex persistent wire"; fail=1; }
+import json, sys
+body = [r["body"] for r in map(json.loads, open(sys.argv[1])) if r["path"].endswith("/codex/responses")][-1]
+assert body["reasoning"]["effort"] == "disabled" and body["reasoning"].get("summary") == "auto", body["reasoning"]
+text = json.dumps(body["input"])
+assert "Persistent mode is active until disabled." in text and "Task deadline: " in text, text[-800:]
+PY
 kill $SPID 2>/dev/null; wait $SPID 2>/dev/null
 # a Vertex API key with a known project goes through the explicit project/location path (models published only on
 # locations/global); without one, the express URL (omp eb719fabfb). mock_google.py from run.sh is still up.
@@ -91,6 +103,8 @@ call, res = b["input"][i + 1], b["input"][i + 2]
 assert b["input"][i]["signature"] == "c2ln" and "signature" not in call and call["arguments"] == {"command": "echo ultra-tool"}, b["input"]
 assert res["call_id"] == call["id"] == "call-u1" and res["name"] == "bash" and "ultra-tool" in res["result"], res
 PY
+check "ultra failed status errors" "Gemini interaction ended with status failed: Output blocked (blocked); unknown error (13)" \
+    "${UL[@]}" "$B" --model google-ai-ultra/gemini-4-neon --no-session -p "status:failed"
 n0=$(grep -c createPerUserQuota "$T/google.jsonl")
 check "ultra allowance copy" "You've reached your monthly Google AI Ultra allowance in third-party apps; it resets in 1h. Every Gemini model on the plan shares it" \
     "${UL[@]}" "$B" --model google-ai-ultra/gemini-4-neon --no-session -p "quota:allowance"
@@ -103,10 +117,10 @@ out=$(cd "$T" && timeout 30 "${UL[@]}" NO_COLOR=1 "$B" search --model google-ai-
 req=$(tail -1 "$T/google.jsonl" | python3 -c "import json,sys; b=json.load(sys.stdin)['body']; print(b['tools'], 'temperature' in json.dumps(b), b['input'][0]['content'][0]['text'])")
 [[ "$out" == *"Ultra grounded answer"* && "$out" == *"ultra.example"* && "$req" == "[{'type': 'google_search'}] False ultra query" ]] \
     && echo "   ok  ultra web search grounding" || { echo "   FAIL ultra web search: $out / $req"; fail=1; }
-# plan usage (usage/google-ai-ultra.ts): one getUsagePerUserQuota per plan model, failed answers dropped, a spent
-# allowance arrives without remainingPercentage
+# plan usage (usage/google-ai-ultra.ts, omp 7d68550689): one pooled getUsagePerUserQuota per account, the models'
+# shares of the monthly allowance beside it
 out=$(timeout 30 "${UL[@]}" "$B" usage -p google-ai-ultra --json </dev/null 2>&1)
 lim=$(python3 -c 'import json,sys; r=json.loads(sys.argv[1])["reports"][0]
-print([(l["id"], l["label"], l["scope"]["modelId"], l["window"]["id"], l["amount"]["used"], l["status"]) for l in r["limits"]])' "$out" 2>&1)
-[[ "$lim" == "[('gemini-3.5-flash-lite:requests', 'Flash Lite (requests)', 'gemini-3.5-flash-lite', 'allowance', 100, 'exhausted'), ('gemini-4-neon:tokens', 'Neon', 'gemini-4-neon', 'allowance', 37.5, 'ok')]" ]] \
+print([(l["id"], l["label"], l["scope"]["windowId"], l["window"]["id"], l["amount"]["used"], l["status"], [(s["modelId"], s["usedPercentage"]) for s in l["modelUsages"]]) for l in r["limits"]])' "$out" 2>&1)
+[[ "$lim" == "[('monthly', 'Monthly allowance', 'monthly', 'monthly', 37.5, 'ok', [('gemini-4-neon', 30), ('gemini-3.5-flash-lite', 7.5)])]" ]] \
     && echo "   ok  ultra usage" || { echo "   FAIL ultra usage: $lim"; fail=1; }

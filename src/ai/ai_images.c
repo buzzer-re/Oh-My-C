@@ -79,9 +79,7 @@ static int64_t policy_int(const ai_model_t *m, const char *key) {
     return n > 0 ? n : -1;
 }
 
-/* isCatalogEndpointUrl: HTTPS to the provider's own endpoint, the host of its bundled base URL or an `endpoint-hosts`
- * host */
-static bool catalog_endpoint_url(const ai_model_t *m, const char *url) {
+bool ai_catalog_endpoint_url(const ai_model_t *m, const char *url) {
     if (!url || strncasecmp(url, "https://", 8)) return false;
     const char *h = url + 8;
     size_t n = strcspn(h, "/:?#");
@@ -101,7 +99,7 @@ bool ai_reaches_budgeted_host(const ai_model_t *m) {
      * Muse rows) */
     const json_t *ceb = policy(m, "catalogEndpointBudgets");
     if (json_is_bool(ceb) && ceb->u.b && !str_eq(m->provider, "deepseek"))
-        return !m->base_url || !*m->base_url || catalog_endpoint_url(m, m->base_url);
+        return !m->base_url || !*m->base_url || ai_catalog_endpoint_url(m, m->base_url);
     if (str_eq(m->provider, "deepseek")) /* catalog-endpoint-budgets: unset baseUrl or the catalog host */
         return !m->base_url || !*m->base_url || host_is(m->base_url, "api.deepseek.com");
     if (str_eq(m->provider, "anthropic") && str_eq(m->api, "anthropic-messages")) {

@@ -93,7 +93,10 @@ struct app {
     bool title_done;
     int retry_count;
     int retry_offset;
-    bool refusal_resampled; /* turn-recovery.ts #midStreamRefusalResampled: this saga resampled a mid-stream refusal */
+    char *refusal_retried_model; /* turn-recovery.ts #reasoningRefusalRetriedModel: `provider/id` that already retried a
+                                  * reasoning_extraction refusal in this saga (owned) */
+    const ai_model_t *first_effort_model; /* firstRequestEffort: the next request to this model runs at first_effort */
+    ai_effort_t first_effort;
     /* turn-recovery.ts #refusalWalkTried: the models (provider/id, no thinking level) a classifier refusal already moved
      * off in this retry saga; a refusal walk visits each one at most once */
     strvec_t refusal_walk;
@@ -175,6 +178,8 @@ struct app {
     /* date/cwd reminder injected per request into user turns (never persisted) */
     struct dcr *dcr;      /* the main loop's date/cwd reminder injector, journaled in the session */
     struct dcr *dcr_side; /* the injector of another agent on the main transform (unjournaled) */
+    struct persist *persist; /* Persistent-mode controls the main turns send (persistent.h) */
+    int64_t run_started_ms;  /* when the running agent run began (#runStartedAt), 0 while idle */
     struct advisor *advisor; /* shadow reviewer (advisor.c), NULL when off or no advisor model */
     bool advisor_enabled;    /* the session's advisor setting (active only with a model for the 'advisor' role) */
     struct evalhost *evalhost; /* eval helpers' host state: completion handles, judge batches (evalhost.c) */
@@ -406,6 +411,9 @@ int app_compact(app_t *a, const char *instructions, char **err);
 json_t *app_compaction_result(app_t *a);
 /* manual /compact with a mode (NULL, "soft", "remote", "snapcompact": compact-modes.ts) */
 int app_compact_mode(app_t *a, const char *mode, const char *instructions, char **err);
+/* `/handoff --local` (local-handoff.ts): a reviewable brief of the branch's task and recorded tool activity saved as a
+ * session artifact, without a model call; the text to show (owned) */
+char *app_local_handoff(app_t *a);
 int app_new_session(app_t *a);
 /* newSession({sessionDir, sessionId}): a fresh session in `session_dir` (NULL: the configured one) under `session_id`
  * (NULL: a new id) */

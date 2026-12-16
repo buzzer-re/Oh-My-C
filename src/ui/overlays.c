@@ -108,6 +108,7 @@ static const struct {
     {"high", "high", "Deep reasoning (~16k tokens)"},
     {"xhigh", "xhigh", "Extended reasoning (~32k tokens)"},
     {"max", "max", "Maximum reasoning the model supports"},
+    {"persistent", "persistent", "Sustained reasoning for long-running tasks"},
 };
 
 static void thinking_pick(tui_select_list_t *l, const tui_select_item_t *it, void *ud) {
@@ -135,7 +136,7 @@ void ui_overlay_thinking(ui_t *u) {
     strvec_t levels = {0};
     strvec_push(&levels, "off");
     strvec_push(&levels, "auto");
-    for (int i = EFFORT_MINIMAL; i <= EFFORT_MAX; i++)
+    for (int i = EFFORT_MINIMAL; i <= EFFORT_PERSISTENT; i++)
         if (model_supports_effort(a->model, (ai_effort_t)i)) strvec_push(&levels, effort_name((ai_effort_t)i));
     tui_select_list_t *l = tui_select_list_new((int)levels.n);
     for (size_t i = 0; i < levels.n; i++)

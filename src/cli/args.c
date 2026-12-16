@@ -131,7 +131,7 @@ static bool parse_cost(const char *value, double *out) {
     return false;
 }
 
-static const char *const THINKING[] = {"off", "minimal", "low", "medium", "high", "xhigh", "max", "auto", NULL};
+static const char *const THINKING[] = {"off", "minimal", "low", "medium", "high", "xhigh", "max", "persistent", "auto", NULL};
 
 /* normalizeToolName: built-in ids lower-cased, legacy `search` -> grep */
 static char *normalize_tool_name(const char *name) {
@@ -274,7 +274,7 @@ static bool set_string(launch_args_t *r, const char *flag, const char *value) {
             char *q = js_quote(value);
             strvec_push_own(&r->invalid_values,
                             xasprintf("Invalid --thinking value: %s. Expected one of: off, minimal, low, medium, high, "
-                                      "xhigh, max, auto.",
+                                      "xhigh, max, persistent, auto.",
                                       q));
             free(q);
         }

@@ -3,6 +3,7 @@
  * `/usage` text (helpers/usage-report.ts), the classic detail report and the per-turn usage row (strings
  * checked against omp v18.14.2 with tests/tui/compare.sh and tests/e2e/mock_usage.py), and the activity scan
  * behind the heatmap. */
+#include "ai/ai.h"
 #include "config/usage.h"
 #include "core/fs.h"
 #include "tui/ansi.h"
@@ -51,7 +52,11 @@ static void test_formatters(void) {
     eqs(usage_fmt_grouped(58, 1), "58", "grouped int");
     eqs(usage_fmt_compact(5600), "5.6K", "compact");
     eqs(usage_fmt_compact(12), "12", "compact small");
-    eqs(usage_provider_name("google-gemini-cli"), "Google Gemini Cli", "provider name");
+    /* providerDisplayName (omp b587436d9b): connected-name, then name, then the exact id */
+    eqs(xstrdup(catalog_provider_display_name("google-ai-ultra")), "Google AI Ultra", "provider display override");
+    eqs(xstrdup(catalog_provider_display_name("openai-codex-device")), "Codex", "provider display codex");
+    eqs(xstrdup(catalog_provider_display_name("google")), "Gemini API key", "provider auth name");
+    eqs(xstrdup(catalog_provider_display_name("my.Custom-provider")), "my.Custom-provider", "provider id verbatim");
     eqs(usage_one_line("a\nb\tc"), "a b c", "one line");
 }
 
@@ -105,7 +110,7 @@ static void test_resets(void) {
     json_t *st = json_parse_str("[{\"provider\":\"openai-codex\",\"credentialId\":3,\"email\":\"a@b.c\",\"active\":false,"
                                 "\"availableCount\":2,\"credits\":[{\"id\":\"rc_1\",\"status\":\"available\"}]}]");
     json_t *acc = usage_reset_accounts(st);
-    eqs(usage_reset_account_line(json_at(acc, 0)), "- a@b.c [Codex \xc2\xb7 openai-codex/3]: 2 saved, 2 usable now", "account line");
+    eqs(usage_reset_account_line(json_at(acc, 0)), "- a@b.c [OpenAI Codex \xc2\xb7 openai-codex/3]: 2 saved, 2 usable now", "account line");
     char *err = NULL;
     CHECK(usage_resolve_reset_target(acc, "codex/3", "/usage reset", &err) == json_at(acc, 0) && !err, "resolve codex/3");
     CHECK(!usage_resolve_reset_target(acc, "codex/9", "/usage reset", &err) && err &&
@@ -118,10 +123,10 @@ static void test_resets(void) {
           "unknown provider: %s", err);
     free(err);
     json_t *o = json_parse_str("{\"ok\":true,\"code\":\"reset\",\"provider\":\"openai-codex\"}");
-    eqs(usage_describe_redeem(o, "a@b.c"), "Reset applied for a@b.c (Codex) \xe2\x80\x94 your rate-limit window has been refreshed.", "redeem ok");
+    eqs(usage_describe_redeem(o, "a@b.c"), "Reset applied for a@b.c (OpenAI Codex) \xe2\x80\x94 your rate-limit window has been refreshed.", "redeem ok");
     json_free(o);
     o = json_parse_str("{\"ok\":true,\"code\":\"reset\",\"provider\":\"anthropic\",\"cleared\":[\"anthropic:5h\"]}");
-    eqs(usage_describe_redeem(o, "x"), "Reset applied for x (Claude) \xe2\x80\x94 Claude's 5h session limit has been refreshed; weekly limits are unchanged.",
+    eqs(usage_describe_redeem(o, "x"), "Reset applied for x (Anthropic) \xe2\x80\x94 Claude's 5h session limit has been refreshed; weekly limits are unchanged.",
         "redeem claude 5h");
     json_free(o);
     json_free(acc);
@@ -155,7 +160,7 @@ static void test_report_text(void) {
     char *js = xasprintf(REPORTS, (long long)now - 17000, (long long)now + 3 * 3600000LL + 30000);
     json_t *reports = json_parse_str(js);
     char *t = usage_report_text(reports, now, NULL, NULL, NULL);
-    const char *want = "```\nUsage (17s ago)\n\nZai\n- ZAI 5 Hours Token Quota\n  account 1: 12.00 tokens used (88.0% left)\n"
+    const char *want = "```\nUsage (17s ago)\n\nZ.AI (API Key)\n- ZAI 5 Hours Token Quota\n  account 1: 12.00 tokens used (88.0% left)\n"
                        "  [\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x91\xe2\x96\x91\xe2\x96\x91\xe2\x96\x91\xe2\x96\x91\xe2\x96\x91\xe2\x96\x91"
                        "\xe2\x96\x91\xe2\x96\x91\xe2\x96\x91\xe2\x96\x91\xe2\x96\x91\xe2\x96\x91\xe2\x96\x91\xe2\x96\x91\xe2\x96\x91\xe2\x96\x91"
                        "\xe2\x96\x91\xe2\x96\x91\xe2\x96\x91\xe2\x96\x91] 12%\n  resets in 3h\n```";
@@ -164,7 +169,7 @@ static void test_report_text(void) {
     /* classic detail report (plain text of the themed lines) */
     char *d = ui_usage_detail(reports, (double)now, 116, NULL, NULL, NULL, NULL);
     char *plain = tui_strip_ansi(d);
-    CHECK(strstr(plain, "Usage (17.0s ago)\n\nZai\n") && strstr(plain, "ZAI 5 Hours Token Quota\n") && strstr(plain, "88% free") &&
+    CHECK(strstr(plain, "Usage (17.0s ago)\n\nZ.AI (API Key)\n") && strstr(plain, "ZAI 5 Hours Token Quota\n") && strstr(plain, "88% free") &&
               strstr(plain, "(3h)") && strstr(plain, "  resets in 3h"),
           "detail:\n%s", plain);
     free(plain);

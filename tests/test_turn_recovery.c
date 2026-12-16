@@ -384,6 +384,10 @@ int main(void) {
     CHECK(aie_is(aie_classify_text("Generation failed with finish reason: MALFORMED_RESPONSE", 0, "google-gemini-cli", "google-gemini-cli"),
                  AIE_TRANSIENT));
     CHECK(!aie_is(aie_classify_text("Image API returned a malformed response", 400, NULL, NULL), AIE_TRANSIENT));
+    /* a failed Gemini interaction carries its errors, and malformed_tool_call earns the corrective retry (omp 09e6074514) */
+    CHECK(aie_is(aie_classify_text("Gemini interaction ended with status failed: Model emitted a bad call (malformed_tool_call)",
+                                   0, "google-ai-ultra", "google-interactions"),
+                 AIE_MALFORMED_FUNCTION_CALL));
     CHECK(!retriable("413 request_too_large: request exceeds the maximum size"));
     CHECK(aie_status_from_text("Request failed with status 502") == 502);
     CHECK(aie_status_from_text("HTTP 404 page") == 404);
@@ -530,6 +534,8 @@ int main(void) {
     CHECK(tr_billing_cap_usage_limit(402, lithos));
     CHECK(tr_billing_cap_usage_limit(0, lithos));
     CHECK(tr_billing_cap_usage_limit(429, "Insufficient balance in account"));
+    /* omp 22ebdf11f4: Anthropic's spent-balance 400 is an account billing cap */
+    CHECK(tr_billing_cap_usage_limit(400, "Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits."));
     /* omp 65f6e4dbc8: OpenRouter's in-flight credit reservation waits its window instead of failing fast */
     CHECK(!tr_billing_cap_usage_limit(402, "402 This request would exceed your available credits given your current "
                                            "in-flight requests. Retry after in-flight requests settle, or add credits."));

@@ -22,6 +22,9 @@
 bool ai_model_lacks_webp(const ai_model_t *m);
 /* whether the catalog's host budgets apply (official endpoint / catalog endpoint) */
 bool ai_reaches_budgeted_host(const ai_model_t *m);
+/* isCatalogEndpointUrl: HTTPS to the provider's own endpoint, the host of its bundled base URL or an `endpoint-hosts`
+ * host */
+bool ai_catalog_endpoint_url(const ai_model_t *m, const char *url);
 int ai_image_count_budget(const ai_model_t *m);            /* default 5 (models.yml fallbackImageCountBudget) */
 /* models.yml root `fallbackImageCountBudget` (omp bdccb0f20c): the budget of a host no catalog rule or model entry
  * covers; a positive count, or `off` (-1: no count limit). NULL (absent or invalid): the default 5. */

@@ -335,6 +335,15 @@ static void compact_on_yield(ui_t *u, const char *text) {
 /* `/handoff [focus]` = `/compact handoff [focus]`: a background compaction that neither interrupts the live turn
  * nor holds follow-ups (handleCompactTui -> handleCompactCommand -> executeCompaction) */
 void iq_handoff(ui_t *u, const char *arg) {
+    char *trimmed = str_trim(arg ? arg : "");
+    bool local = str_eq(trimmed, "--local");
+    free(trimmed);
+    if (local) { /* the viewed session's brief, without a model call */
+        char *m = app_local_handoff(ui_view_app(u));
+        add_notice(u, "info", m);
+        free(m);
+        return;
+    }
     if (message_entries(u) < 2) {
         add_notice(u, "warning", "Nothing to compact (no messages yet)");
         return;

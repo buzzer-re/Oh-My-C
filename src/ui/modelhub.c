@@ -454,13 +454,13 @@ static void build_sidebar(hub_t *h) {
             int n = 0;
             for (size_t k = 0; k < h->available.n; k++)
                 if (!strcmp(h->available.v[k]->provider, unlocked.v[i])) n++;
-            push_entry(h, E_PROVIDER, unlocked.v[i], unlocked.v[i], xasprintf("%d", n), false);
+            push_entry(h, E_PROVIDER, catalog_provider_display_name(unlocked.v[i]), unlocked.v[i], xasprintf("%d", n), false);
         }
     }
     if (locked.n) {
         push_entry(h, E_SEP, "", NULL, NULL, false);
         for (size_t i = 0; i < locked.n; i++) {
-            push_entry(h, E_PROVIDER, locked.v[i], locked.v[i], NULL, true);
+            push_entry(h, E_PROVIDER, catalog_provider_display_name(locked.v[i]), locked.v[i], NULL, true);
             entry_t *e = &h->entries.v[h->entries.n - 1];
             json_t *o;
             json_arr_foreach(oauth, k, o) if (str_eq(json_get_str(o, "id"), locked.v[i])) e->oauth = true;
@@ -1178,7 +1178,7 @@ static void thinking_options(const ai_model_t *m, strvec_t *out, bool with_auto)
     strvec_push(out, "inherit");
     strvec_push(out, "off");
     if (with_auto && !json_get_bool(m->thinking, "unverified", false)) strvec_push(out, "auto");
-    for (int i = EFFORT_MINIMAL; i <= EFFORT_MAX; i++)
+    for (int i = EFFORT_MINIMAL; i <= EFFORT_PERSISTENT; i++)
         if (model_supports_effort(m, (ai_effort_t)i)) strvec_push(out, effort_name((ai_effort_t)i));
 }
 
@@ -2015,7 +2015,7 @@ static void open_fallback_thinking_strip(hub_t *h, const char *key, int idx, con
     strvec_push(&opts, "inherit");
     strvec_push(&opts, "off");
     if (m->reasoning)
-        for (int i = EFFORT_MINIMAL; i <= EFFORT_MAX; i++)
+        for (int i = EFFORT_MINIMAL; i <= EFFORT_PERSISTENT; i++)
             if (model_supports_effort(m, (ai_effort_t)i)) strvec_push(&opts, effort_name((ai_effort_t)i));
     const char *current = !lv || !strcmp(lv, "auto") ? "inherit" : lv;
     char *k = xstrdup(key);

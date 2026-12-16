@@ -33,6 +33,9 @@ typedef enum {
     EFFORT_HIGH,
     EFFORT_XHIGH,
     EFFORT_MAX,
+    /* the opt-in long-running mode (Codex `reasoning.effort: "disabled"`, omp Effort.Persistent): never a depth, so
+     * clamping, auto-thinking, budgets and task ceilings stop at EFFORT_MAX */
+    EFFORT_PERSISTENT,
 } ai_effort_t;
 
 const char *effort_name(ai_effort_t e);      /* "off","minimal",... */
@@ -76,6 +79,7 @@ json_t *catalog_auth_providers(void);                  /* borrowed array of OAut
 const char *catalog_provider_pause_reason(const char *provider);
 const char *catalog_provider_disabled_reason(const char *provider);
 int64_t catalog_provider_listed_from(const char *provider);
+int64_t catalog_provider_max_in_flight(const char *provider); /* the auth rule's plan cap (`max-in-flight`), else 0 */
 char *catalog_provider_disabled_error(const char *provider);
 /* setCommandConfigValuesEnabled: whether `!command` API keys (models.yml, auth.json) may run in this process; a
  * disabled command value resolves to nothing. `omc models` listing turns it off (only `refresh` runs them). */
@@ -88,6 +92,9 @@ const char *catalog_provider_login_warning(const char *provider);
 /* one string field of the provider's auth rule: "connectedName", "activeNotice", "loginNotice", "manageUrl",
  * "requiredScope" (compat/auth.ts provider* readers). Borrowed, NULL when absent */
 const char *catalog_provider_auth_text(const char *provider, const char *field);
+/* providerDisplayName: what every surface outside sign-in prompts calls the provider: its auth rule's `connected-name`,
+ * else its `name`, else the exact id. Borrowed */
+const char *catalog_provider_display_name(const char *provider);
 /* providerAccessOff: a login granting `scope` (NULL = unknown, never off) lacks the rule's `required-scope` */
 bool catalog_provider_access_off(const char *provider, const char *scope);
 const ai_model_t *catalog_register(json_t *model_obj); /* takes ownership; for custom/discovered models */
@@ -287,13 +294,12 @@ typedef struct {
     /* omitDemotedReasoning (Anthropic Messages): leave out other models' reasoning that would replay as text (after a
      * reasoning_extraction refusal); a refused request reports demotedReasoningBlocks when it carried some */
     bool omit_demoted_reasoning;
-    /* relocateDemotedReasoning (setting relocateForeignReasoning): on a classifierCotExtraction target (Claude), move
-     * the structured items of other models' demoted reasoning into the turn's tool result instead of dropping it;
-     * omit_demoted_reasoning wins */
-    bool relocate_demoted_reasoning;
     bool hide_thinking_summary;
     bool thinking_progress_updates; /* thinkingProgressUpdates: Claude's progress notes instead of thinking summaries */
     bool anthropic_cache_keepalive; /* providers.anthropic.cacheKeepalive: keep a subscription's 1-hour cache warm */
+    /* dumpRefusals (providers.anthropic.dumpRefusals): a refused Anthropic request is saved with the reply streamed
+     * before the refusal to the http-400-requests dumps, and its error names the file */
+    bool dump_refusals;
     /* prompt-cache pre-warm (Anthropic Messages only): the request is built as usual, then sent non-streaming with
      * max_tokens 0; the result has empty content, stopReason "length" and the request's usage. Budget thinking, a
      * forced tool_choice and structured output end in an error without sending. Callers gate it on the catalog's
@@ -371,8 +377,6 @@ typedef struct {
     json_t *messages;      /* array of messages (borrowed) */
     json_t *tools;         /* array of {name, description, parameters} (borrowed, may be NULL) */
     bool drop_encrypted_reasoning; /* Responses: replay no earlier turn's encrypted reasoning (a refused replay's retry) */
-    /* the request's omit/relocate_demoted_reasoning options (ai_stream copies them here for the message transform) */
-    bool omit_demoted_reasoning, relocate_demoted_reasoning;
 } ai_context_t;
 
 /* ---------- events ---------- */
@@ -420,6 +424,9 @@ json_t *ai_stream_guarded(ai_stream_fn fn, const ai_model_t *m, const ai_context
                           void *ud);
 /* process default for providers.maxInFlightRequests (borrowed; NULL clears) */
 void ai_set_max_in_flight(const json_t *limits);
+/* resolveProviderInFlightLimit: `limits`' entry for provider (providers.maxInFlightRequests) capped by the auth rule's
+ * plan ceiling (catalog_provider_max_in_flight), the plan's alone without an entry; 0 = unlimited */
+int64_t ai_in_flight_limit(const char *provider, const json_t *limits);
 /* Non-streaming convenience: returns the final message. */
 /* append `feature` to the message's disabledFeatures (once): what the turn ran without ("priority", "service-tier") */
 void ai_message_disable_feature(json_t *msg, const char *feature);
@@ -582,11 +589,15 @@ char *ai_rewrite_url(const char *url);
 /* Extract a human-readable error from a provider error body. Owned. */
 char *ai_extract_error(int status, const char *body);
 typedef enum { AI_PROTO_OPENAI, AI_PROTO_ANTHROPIC, AI_PROTO_GOOGLE } ai_protocol_t;
-/* applyInferenceHeaders: vercel attribution, the protocol's session headers, the generic `x-session-id` (routed by
- * the parent session for side requests) unless the host has its own (`compat_headers`: the model's compat
- * sessionHeader / promptCacheSessionHeader count), OpenCode's User-Agent and `x-opencode-session` */
+/* resolveCacheAffinitySessionId: the session a side request routes under to reach the worker holding its parent's
+ * prompt cache: the parent, unless there is none or caching is off ("none" retention keeps it on its own route) */
+const char *ai_cache_affinity_session(const ai_stream_opts_t *o);
+/* applyInferenceHeaders: vercel attribution, the protocol's session headers, the generic `x-session-id` unless the host
+ * has its own (`compat_headers`: the model's compat sessionHeader / promptCacheSessionHeader count), OpenCode's
+ * User-Agent and `x-opencode-session`. Routing headers (`session-id`, `x-session-id`, `x-opencode-session`) carry
+ * affinity_session_id when set (ai_cache_affinity_session); identity headers keep session_id. */
 void ai_apply_inference_headers(http_headers_t *h, const ai_model_t *m, const char *session_id,
-                                const char *parent_session_id, ai_protocol_t protocol, bool compat_headers);
+                                const char *affinity_session_id, ai_protocol_t protocol, bool compat_headers);
 /* text plus the retry-after hint and dump line the transport appended to its error err: for a provider whose own wording
  * wraps the failed response. Owned. */
 char *ai_rewrap_http_error(const char *text, const char *err);
@@ -609,20 +620,11 @@ void ai_apply_headers(http_headers_t *h, const ai_model_t *m, const ai_stream_op
 /* kDemotedThinking: marks a text block ai_transform_messages synthesized from another model's thinking (encoders build
  * their own wire blocks, so the key never reaches a provider or the session) */
 #define AI_DEMOTED_THINKING_KEY "__demotedThinking"
-#define AI_DEMOTED_SOURCE_KEY "__demotedSource" /* demotedThinkingSource: the reasoning text before rendering */
 json_t *ai_transform_messages(const json_t *messages, const ai_model_t *target);
-/* ai_transform_messages for a request: on a classifierCotExtraction target, demoted foreign reasoning is dropped from
- * assistant turns, or with `relocate` (and not `omit`) its structured items move into the turn's tool result */
-json_t *ai_transform_messages_ex(const json_t *messages, const ai_model_t *target, bool omit, bool relocate);
-/* ai_transform_messages_ex with the context's demotion options */
-static inline json_t *ai_transform_ctx(const ai_context_t *ctx, const ai_model_t *target) {
-    return ai_transform_messages_ex(ctx ? ctx->messages : NULL, target, ctx && ctx->omit_demoted_reasoning,
-                                    ctx && ctx->relocate_demoted_reasoning);
-}
-/* demotion.c: stripDemotedThinking over transformed messages (consumed; returns the result, owned) */
-json_t *ai_strip_demoted_thinking(json_t *messages, bool relocate);
-/* extractStructuredDemotedThinking: fenced code blocks and anchored technical list items of a reasoning text. Owned. */
-char *ai_extract_structured_demoted(const char *text);
+/* the rejected-request dumps: the sanitized request (owned), and the writer that saves a payload and names its file
+ * (or the write failure) on a line after msg (takes msg; returns the text to use) */
+json_t *ai_request_dump_payload(const ai_model_t *m, const char *url, const http_headers_t *headers, const char *body);
+char *ai_write_request_dump(char *msg, const json_t *payload);
 /* wrapToolResultAsJson: tool result text as `{"output":…}` / `{"error":…}` (compat wrapToolResultJson). Owned. */
 char *ai_wrap_tool_result_json(const char *text, bool is_error);
 /* OpenAI Responses remote compaction (agent compaction/openai.ts requestOpenAiRemoteCompaction): POST

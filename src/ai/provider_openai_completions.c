@@ -247,8 +247,10 @@ static void stored_sig_merge(json_t *blk, const char *key, json_t *val) {
 char *oai_prompt_cache_key(const ai_stream_opts_t *o, size_t max_len, const char *prefix) {
     const char *ret = o->cache_retention ? o->cache_retention : env_get("PI_CACHE_RETENTION");
     if (str_eq(ret, "none")) return NULL;
-    /* the OpenRouter session id follows the request lineage; the cache key may be pinned to the main session */
-    const char *id = o->prompt_cache_key && strcmp(prefix, "session_") ? o->prompt_cache_key : o->session_id;
+    /* OpenRouter's session_id is its sticky-routing key: a side request rides its parent's route to read the parent's
+     * prompt cache (omp 0845bba5e9); the cache key may be pinned to the main session */
+    const char *id = strcmp(prefix, "session_") ? (o->prompt_cache_key ? o->prompt_cache_key : o->session_id)
+                     : !str_empty(o->parent_session_id) ? o->parent_session_id : o->session_id;
     if (str_empty(id)) return NULL;
     if (strlen(id) <= max_len) return xstrdup(id);
     char *h = oai_hash36(id);
@@ -329,7 +331,8 @@ char *oai_base_url(const ai_model_t *m, const char *def) {
 }
 
 void oai_apply_inference_headers(http_headers_t *h, const ai_model_t *m, const ai_stream_opts_t *o) {
-    ai_apply_inference_headers(h, m, !str_empty(o->session_id) ? o->session_id : o->prompt_cache_key, o->parent_session_id,
+    ai_apply_inference_headers(h, m, !str_empty(o->session_id) ? o->session_id : o->prompt_cache_key,
+                               ai_cache_affinity_session(o),
                                AI_PROTO_OPENAI, true);
     /* applySessionHeader: the model's compat.sessionHeader, a header already set wins */
     const char *name = model_compat_str(m, "sessionHeader");
@@ -798,7 +801,7 @@ json_t *oaic_convert_messages(const ai_model_t *m, const ai_context_t *ctx, cons
     }
     json_free(sys);
 
-    json_t *msgs = ai_transform_ctx(ctx, m);
+    json_t *msgs = ai_transform_messages(ctx ? ctx->messages : NULL, m);
     const char *last_role = NULL;
     size_t n = json_len(msgs);
     for (size_t i = 0; i < n; i++) {

@@ -54,11 +54,33 @@ static char *lower_num(double n) {
     return s;
 }
 
-/* isFreeModel: no token price and no subscription-credit charge at the rate due now */
-bool ui_model_is_free(const ai_model_t *m) {
+/* declaredPricingStatus: the non-rate pricing state a catalog rule declared (`pricing-status`: Cursor's roster carries no
+ * rates, so its rows are "unknown"), unless the row publishes token rates */
+static const char *declared_pricing(const ai_model_t *m) {
+    const char *d = json_get_str(m->raw, "pricingStatus");
+    if (!str_eq(d, "free") && !str_eq(d, "included") && !str_eq(d, "variable") && !str_eq(d, "unknown")) return NULL;
+    if (m->cost_input != 0 || m->cost_output != 0 || m->cost_cache_read != 0 || m->cost_cache_write != 0) return NULL;
+    return d;
+}
+
+/* PRICING_LABELS: the short column label and the detail wording of a declared pricing state */
+static const char *pricing_label(const char *declared, bool detail) {
+    if (str_eq(declared, "variable")) return detail ? "price varies" : "varies";
+    if (str_eq(declared, "unknown")) return detail ? "pricing unknown" : "unknown";
+    return declared;
+}
+
+/* hasFreeRates: no token price and no subscription-credit charge at the rate due now */
+static bool has_free_rates(const ai_model_t *m) {
     if (m->cost_input != 0 || m->cost_output != 0) return false;
     ai_credit_rate_t cr;
     return !ai_factory_droid_credit_rate(m, now_ms(), &cr) || cr.rate == 0;
+}
+
+/* isFreeModel: free rates, unless a pricing state is declared (then only a declared "free") */
+bool ui_model_is_free(const ai_model_t *m) {
+    const char *d = declared_pricing(m);
+    return d ? str_eq(d, "free") : has_free_rates(m);
 }
 
 static bool is_free(const ai_model_t *m) { return ui_model_is_free(m); }
@@ -81,7 +103,9 @@ static char *cost_leg(double n) {
 /* formatCostPair + withCreditBadge: Factory Droid's `N×` Standard Credits rate in force now beside a dollar price,
  * replacing the price when the model has no dollar reference */
 static char *cost_pair(const ai_model_t *m) {
-    if (is_free(m)) return xstrdup("free");
+    const char *d = declared_pricing(m);
+    if (d) return xstrdup(pricing_label(d, false));
+    if (has_free_rates(m)) return xstrdup("free");
     char *a = cost_leg(m->cost_input), *b = cost_leg(m->cost_output);
     char *r = xasprintf("$%s/%s", a, b);
     free(a);
@@ -512,9 +536,14 @@ static void detail_lines(const ui_model_browser_t *b, int width, strvec_t *out) 
         strvec_push_own(&facts, xasprintf("%s out", n));
         free(n);
     }
-    char *cp = cost_pair(m);
-    strvec_push_own(&facts, xasprintf("%s per M", cp));
-    free(cp);
+    /* formatCostDetail: a declared pricing state in words, else the per-million price */
+    if (declared_pricing(m)) {
+        strvec_push(&facts, pricing_label(declared_pricing(m), true));
+    } else {
+        char *cp = cost_pair(m);
+        strvec_push_own(&facts, xasprintf("%s per M", cp));
+        free(cp);
+    }
     if (m->reasoning) strvec_push(&facts, "reasoning");
     if (m->input_image) strvec_push(&facts, "vision");
     char *iq = intelligence_cell(m);

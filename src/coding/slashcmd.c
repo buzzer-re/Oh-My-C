@@ -409,7 +409,7 @@ void slash_effort_selectors(app_t *a, strvec_t *out) {
     if (!a->model || !a->model->reasoning) return;
     strvec_push(out, "off");
     strvec_push(out, "auto");
-    for (int i = EFFORT_MINIMAL; i <= EFFORT_MAX; i++)
+    for (int i = EFFORT_MINIMAL; i <= EFFORT_PERSISTENT; i++)
         if (model_supports_effort(a->model, (ai_effort_t)i)) strvec_push(out, effort_name((ai_effort_t)i));
 }
 
@@ -875,6 +875,15 @@ static void h_shake(const slash_parsed_t *c, slash_rt_t *rt, slash_result_t *res
 }
 
 static void h_handoff(const slash_parsed_t *c, slash_rt_t *rt, slash_result_t *res) {
+    char *arg = str_trim(c->args);
+    bool local = str_eq(arg, "--local");
+    free(arg);
+    if (local) { /* a model-free brief for a fresh session (omp 0425748b00) */
+        char *m = app_local_handoff(rt->app);
+        out(rt, m);
+        free(m);
+        return;
+    }
     compact_text(rt, res, "handoff", *c->args ? xstrdup(c->args) : NULL);
 }
 

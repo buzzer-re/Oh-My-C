@@ -874,21 +874,6 @@ char *usage_absolute_only_amount(const json_t *const *limits, size_t n) {
 
 /* ---------- formatting ---------- */
 
-char *usage_provider_name(const char *provider) {
-    sb_t b = SB_INIT;
-    bool start = true;
-    for (const char *p = provider ? provider : ""; *p; p++) {
-        if (*p == '-' || *p == '_') {
-            sb_putc(&b, ' ');
-            start = true;
-            continue;
-        }
-        sb_putc(&b, start ? (char)toupper((unsigned char)*p) : *p);
-        start = false;
-    }
-    return sb_detach(&b);
-}
-
 char *usage_fmt_duration(double ms) {
     const double SEC = 1000, MIN = 60 * SEC, HOUR = 60 * MIN, DAY = 24 * HOUR;
     if (!isfinite(ms) || ms <= 0) return xstrdup("0ms");
@@ -1199,9 +1184,7 @@ char *usage_report_text(const json_t *reports, int64_t now, const char *active_p
     xqsort(provs.v, provs.n, sizeof *provs.v, cmp_str);
     for (size_t pi = 0; pi < provs.n; pi++) {
         const char *prov = provs.v[pi];
-        char *name = usage_provider_name(prov);
-        sb_appendf(&b, "\n\n%s", name);
-        free(name);
+        sb_appendf(&b, "\n\n%s", catalog_provider_display_name(prov));
         char *pfx = xasprintf("%s/", prov);
         bool any_model = false;
         json_t *sel;

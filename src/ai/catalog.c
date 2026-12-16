@@ -9,6 +9,7 @@
 #include "core/proc.h"
 
 #include <ctype.h>
+#include <math.h>
 #include <pthread.h>
 #include <strings.h>
 #include <sys/stat.h>
@@ -820,6 +821,13 @@ int64_t catalog_provider_listed_from(const char *provider) {
     return (int64_t)json_get_num(provider ? auth_descriptor(provider) : NULL, "listedFrom", -1);
 }
 
+/* authPolicyFor(provider).maxInFlight: the plan's concurrent-request ceiling (`max-in-flight`, CoralBricks
+ * Subscription's 1), else 0 */
+int64_t catalog_provider_max_in_flight(const char *provider) {
+    double v = json_get_num(provider ? auth_descriptor(provider) : NULL, "maxInFlight", 0);
+    return isfinite(v) && v > 0 ? MAX((int64_t)1, (int64_t)floor(v)) : 0;
+}
+
 /* providerPauseReason: the disabled reason, unless `auth.unpausedProviders` lists the id (the end user's choice);
  * omc has no extension-registered logins that could take it back. A scheduled pause takes effect in running
  * sessions too: every read checks the clock. Borrowed. */
@@ -843,6 +851,13 @@ const char *catalog_provider_login_warning(const char *provider) {
 const char *catalog_provider_auth_text(const char *provider, const char *field) {
     const char *v = json_get_str(provider ? auth_descriptor(provider) : NULL, field);
     return v && *v ? v : NULL;
+}
+
+/* providerDisplayName: the provider's label outside sign-in prompts: `connected-name`, `name`, then its exact id */
+const char *catalog_provider_display_name(const char *provider) {
+    const char *v = catalog_provider_auth_text(provider, "connectedName");
+    if (!v) v = catalog_provider_auth_text(provider, "name");
+    return v ? v : provider;
 }
 
 /* providerAccessOff: a login whose grant (`scope`, space-separated; NULL = unknown) lacks the `required-scope` */
@@ -899,6 +914,11 @@ bool model_supports_effort(const ai_model_t *m, ai_effort_t e) {
 ai_effort_t model_clamp_effort(const ai_model_t *m, ai_effort_t e) {
     if (e == EFFORT_OFF || !m || !m->reasoning) return m && m->reasoning ? e : EFFORT_OFF;
     if (model_supports_effort(m, e)) return e;
+    if (e == EFFORT_PERSISTENT) { /* not a depth: only a declared model default stands in for it */
+        ai_effort_t d;
+        const char *dl = json_get_str(m->thinking, "defaultLevel");
+        return dl && effort_parse(dl, &d) == 0 && model_supports_effort(m, d) ? d : EFFORT_OFF;
+    }
     /* a thinking.effortMap entry that sends an unserved effort to a served tier reaching the wire unchanged (a gateway
      * answering `medium` as `high`) is followed instead of stepping down */
     const json_t *map = json_get_obj(m->thinking, "effortMap");

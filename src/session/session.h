@@ -45,6 +45,8 @@ void session_unlock(const session_t *s);
 json_t *session_current_path(const session_t *s); /* owned clone of root..leaf (empty array without a leaf) */
 char *session_leaf_dup(const session_t *s);       /* owned copy of leaf_id, or NULL */
 char *session_title_dup(const session_t *s);      /* owned copy of title, or NULL (NULL session: NULL) */
+/* titleTextFromSkillPrompt of a user skill-prompt message (owned), else NULL */
+char *session_skill_prompt_title(const json_t *message);
 
 /* lifecycle */
 session_t *session_create(const char *cwd, const char *session_dir); /* lazy file creation */

@@ -307,7 +307,7 @@ int main(void) {
                            "https://api.commandcode.ai=@B/cmdcode,https://api.inference.wandb.ai=@B/coreweave,"
                            "https://token-plan.ap-southeast-1.maas.aliyuncs.com=@B/tp,https://console.mistral.ai=@B/mistral,"
                            "https://eu.api.otari.ai=@B/otarieu,https://api.otari.ai=@B/otari,https://platform.claude.com=@B/antplat,"
-                           "https://oauth2.googleapis.com=@B/gtok",
+                           "https://oauth2.googleapis.com=@B/gtok,https://inference.coralbricks.ai=@B/coral",
                            "@B", base);
     setenv("OMC_AUTH_URL_REWRITE", rw, 1);
     auth_init();
@@ -757,6 +757,28 @@ int main(void) {
         free(err);
         s_free(&um2);
 
+        /* a models-endpoint probe naming a model: only a key whose roster lists it is entitled (omp 1770de4e11) */
+        script_t cb = {.answers = {"good-key"}};
+        rc = login("coralbricks-subscription", &cb, &err);
+        CHECK(rc == 0, "coralbricks subscription key: %s", err ? err : "?");
+        free(err);
+        s_free(&cb);
+        script_t cb2 = {.answers = {"api-plan-key"}};
+        rc = login("coralbricks-subscription", &cb2, &err);
+        CHECK(rc != 0 && err &&
+                  str_eq(err, "CoralBricks API key validation failed: models endpoint does not list required model "
+                              "\"deepseek-v4.1-flash-value\"; the key is not entitled to this login"),
+              "coralbricks other plan rejected: %s", err ? err : "(none)");
+        free(err);
+        s_free(&cb2);
+        /* its plan allows one request at a time: the auth rule's cap applies without a settings entry, and an entry may
+         * lower a plan's cap but never raise it (omp 31b472268f) */
+        json_t *caps = json_parse_str("{\"coralbricks-subscription\":4,\"openrouter\":3}");
+        CHECK(ai_in_flight_limit("coralbricks-subscription", NULL) == 1 && ai_in_flight_limit("coralbricks-subscription", caps) == 1 &&
+                  ai_in_flight_limit("openrouter", caps) == 3 && ai_in_flight_limit("openai", caps) == 0,
+              "plan in-flight caps");
+        json_free(caps);
+
         script_t o = {.answers = {"flaky"}};
         rc = login("commandcode", &o, &err);
         CHECK(rc == 0 && has_progress(&o, "Validating API key (optional)...") &&
@@ -920,7 +942,7 @@ int main(void) {
         json_t *fu = auth_login_follow_ups("google-ai-ultra", "/login google-ai-ultra");
         CHECK(json_len(fu) == 2 && str_eq(json_get_str(json_at(fu, 0), "tone"), "warning") &&
                   str_eq(json_get_str(json_at(fu, 0), "text"),
-                         "Google AI Ultra plan is off: the sign-in did not grant it. Run /login google-ai-ultra to turn it on.") &&
+                         "Google AI Ultra is off: the sign-in did not grant it. Run /login google-ai-ultra to turn it on.") &&
                   str_eq(json_get_str(json_at(fu, 1), "tone"), "dim") &&
                   str_eq(json_get_str(json_at(fu, 1), "text"), "Manage omc's access: https://myaccount.google.com/connections"),
               "ultra follow-ups without the plan scope");

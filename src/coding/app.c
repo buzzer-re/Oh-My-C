@@ -2,6 +2,7 @@
 #include "coding/costgate.h"
 #include "coding/turn_recovery.h"
 #include "coding/dcr.h"
+#include "coding/persistent.h"
 #include "coding/autothink.h"
 #include "coding/modelctl.h"
 #include "coding/cachewarm.h"
@@ -392,7 +393,11 @@ static void log_turn_error(const json_t *msg) {
 
 static void on_agent_event(void *ud, const agent_event_t *ev) {
     app_t *a = ud;
-    if (ev->type == AGENT_EV_AGENT_START) strvec_free(&a->retry_notes);
+    if (ev->type == AGENT_EV_AGENT_START) {
+        strvec_free(&a->retry_notes);
+        if (!a->run_started_ms) a->run_started_ms = now_ms();
+    }
+    if (ev->type == AGENT_EV_AGENT_END) a->run_started_ms = 0;
     /* #recordToolExecutionStart: the start marker precedes the tool's result on the branch */
     if (ev->type == AGENT_EV_TOOL_START) app_record_tool_start(a, ev->tool_call_id, ev->tool_name, ev->args, ev->intent);
     /* settleAutoThinkingLevel: a run no classification resolved (IRC wakes, resumed, agent-originated and synthetic
@@ -668,9 +673,8 @@ static void fill_request_opts(app_t *a, ai_stream_opts_t *o) {
     o->text_verbosity = settings_str("textVerbosity", "low");
     o->hide_thinking_summary = settings_bool("omitThinking", false);
     o->thinking_progress_updates = settings_bool("thinkingProgressUpdates", false);
-    /* settings-stream-fn.ts: relocateForeignReasoning rides every request as relocateDemotedReasoning */
-    o->relocate_demoted_reasoning = settings_bool("relocateForeignReasoning", false);
-    o->anthropic_cache_keepalive = settings_bool("providers.anthropic.cacheKeepalive", false);
+    o->anthropic_cache_keepalive = settings_bool("providers.anthropic.cacheKeepalive", true);
+    o->dump_refusals = settings_bool("providers.anthropic.dumpRefusals", false);
     o->loop_guard_enabled = settings_bool("model.loopGuard.enabled", true) ? 1 : -1;
     o->loop_guard_check_text = settings_bool("model.loopGuard.checkAssistantContent", true) ? 1 : -1;
     o->loop_guard_tool_call_reminder = settings_bool("model.loopGuard.toolCallReminder", true) ? 1 : -1;
@@ -983,12 +987,24 @@ static void hook_prepare(void *ud, agent_t *ag, ai_stream_opts_t *o) {
         a->plan_force_tool_choice = false;
     }
     extracmd_prepare_request(a, o); /* /force */
+    if (ag == a->agent && a->first_effort_model) { /* firstRequestEffort: this one request, if it still targets the model */
+        if (ag->model == a->first_effort_model && !o->disable_reasoning) o->reasoning = a->first_effort;
+        a->first_effort_model = NULL;
+    }
     fill_request_opts(a, o);
     app_omit_demoted_opts(a, ag->model, o); /* sdk.ts streamFn: omitDemotedReasoning */
     if (!o->metadata && ag->model) o->metadata = (json_t *)app_session_metadata(a, ag->model->provider);
     app_note_provider_state(a);
     /* the session traces each main-loop request (RequestMonitor.begin) for the connection line and /debug request */
     if (ag == a->agent && a->requests) o->observer = reqtrace_observer(reqmon_begin(a->requests, ag->model));
+}
+
+/* prepareConversationRequest: the main loop's turns carry the Persistent controls; another agent on this transform (the
+ * auto-learn capture) replays them as a side request of the main conversation */
+static json_t *hook_prepare_context(void *ud, agent_t *ag, const ai_stream_opts_t *o, const json_t *messages) {
+    app_t *a = ud;
+    if (ag == a->agent) return persist_transform(a->persist, messages, ag->model, o, a->run_started_ms, app_deadline(a), now_ms());
+    return persist_replay_side(a->persist, messages, ag->model, a->agent->session_id);
 }
 
 /* omp messages.ts wrapSteeringForModel: every steered user message reaches the model inside the
@@ -1694,6 +1710,34 @@ static void close_retry_saga_failed(app_t *a, const char *err) {
     if (!app_emit(a, ev)) notice(a, "retry-ended", "%d\x1f%s", n, err ? err : "Unknown error");
 }
 
+/* mapEffortToAnthropicAdaptiveEffort: the effortMap's wire value, minimal as low */
+static const char *adaptive_wire_effort(const ai_model_t *m, ai_effort_t e) {
+    const char *v = json_get_str(json_get_obj(m->thinking, "effortMap"), effort_name(e));
+    v = v ? v : effort_name(e);
+    return str_eq(v, "minimal") ? "low" : v;
+}
+
+/* the lower effort a repeated reasoning-only refusal retries once at: the model's lowest standard effort when the
+ * turn held only thinking and the session runs a different, supported one; EFFORT_OFF when none applies */
+static ai_effort_t refusal_effort_floor(app_t *a, const json_t *assistant) {
+    const ai_model_t *m = a->model;
+    const json_t *content = json_get_arr(assistant, "content"), *blk;
+    if (!json_len(content)) return EFFORT_OFF;
+    json_arr_foreach(content, i, blk) {
+        const char *t = json_get_str(blk, "type");
+        if (!str_eq(t, "thinking") && !str_eq(t, "redactedThinking")) return EFFORT_OFF;
+    }
+    if (!m->reasoning || !json_get_arr(m->thinking, "efforts") || json_get_bool(m->thinking, "unverified", false)) return EFFORT_OFF;
+    ai_effort_t floor = EFFORT_OFF, cur = model_clamp_effort(m, a->agent->thinking);
+    for (int e = EFFORT_MINIMAL; e <= EFFORT_MAX && floor == EFFORT_OFF; e++) /* minimumSupportedEffort */
+        if (model_supports_effort(m, (ai_effort_t)e)) floor = (ai_effort_t)e;
+    if (floor == EFFORT_OFF || cur == EFFORT_OFF || cur == floor || !model_supports_effort(m, cur)) return EFFORT_OFF;
+    if (str_eq(json_get_str(m->thinking, "mode"), "anthropic-adaptive") &&
+        str_eq(adaptive_wire_effort(m, cur), adaptive_wire_effort(m, floor)))
+        return EFFORT_OFF;
+    return floor;
+}
+
 static int hook_should_retry(void *ud, agent_t *ag, const json_t *assistant, int attempt, json_t **append) {
     app_t *a = ud;
     if (attempt < 0) {
@@ -1809,13 +1853,17 @@ static int hook_should_retry(void *ud, agent_t *ag, const json_t *assistant, int
     if (!settings_bool("retry.enabled", true)) return false;
     if (attempt == 0) { /* a new retry saga: resolveRetry cleared the last one's walk */
         a->retry_offset = 0;
-        a->refusal_resampled = false;
+        free(a->refusal_retried_model);
+        a->refusal_retried_model = NULL;
         strvec_free(&a->refusal_walk);
     }
     int max = (int)settings_int("retry.maxRetries", 10);
     int saga = attempt - a->retry_offset + 1; /* omp #retryAttempt after its increment */
     bool exhausted = saga > max;
     bool immediate = false; /* a same-model retry at once (delayMs 0), before any fallback */
+    bool reasoning_refusal = classifier_refusal && str_eq(json_get_str(rsd, "category"), "reasoning_extraction");
+    char *cur_key = a->model ? mr_model_key(a->model) : NULL;
+    char *prev_retried = a->refusal_retried_model ? xstrdup(a->refusal_retried_model) : NULL;
     /* a reasoning_extraction refusal of a request that replayed other models' reasoning as text: resent once on this
      * model without that reasoning, which stays out for the rest of the session, before walking the chain. A refusal
      * of a request that carried none would only be refused again (omp 873763609a, 69f22a4733) */
@@ -1835,9 +1883,8 @@ static int hook_should_retry(void *ud, agent_t *ag, const json_t *assistant, int
     }
     /* a reasoning_extraction refusal that stopped output already streaming judged that sample, not the request: the
      * same request on this model answers on the next try. Resampled at once, once per saga, before any fallback
-     * (omp 92fe816a0e) */
-    if (!immediate && retryable && !exhausted && !a->refusal_resampled && classifier_refusal &&
-        str_eq(json_get_str(rsd, "category"), "reasoning_extraction")) {
+     * (omp 92fe816a0e, 0425748b00) */
+    if (!immediate && retryable && !exhausted && !prev_retried && reasoning_refusal) {
         bool streamed = false;
         const json_t *blk;
         json_arr_foreach(json_get(assistant, "content"), bi, blk) {
@@ -1847,10 +1894,13 @@ static int hook_should_retry(void *ud, agent_t *ag, const json_t *assistant, int
             for (const char *c = bs; c && *c && !streamed; c++) streamed = !isspace((unsigned char)*c);
         }
         if (streamed) {
-            a->refusal_resampled = true;
             LOGI("Classifier refused a turn mid-stream; resampling it on the same model");
             immediate = true;
         }
+    }
+    if (immediate && cur_key) { /* the demoted-reasoning resend or the resample: this model retried the refusal */
+        free(a->refusal_retried_model);
+        a->refusal_retried_model = xstrdup(cur_key);
     }
     bool usage_limit = is_usage_limit(assistant);
     /* an account out of money has no reset to wait for: fallbacks still run, then the provider's error surfaces and
@@ -1879,6 +1929,21 @@ static int hook_should_retry(void *ud, agent_t *ag, const json_t *assistant, int
         free(cur);
     }
     free(walk_key);
+    /* the provider stopped during reasoning, not before generation: when the configured chain cannot take over, the
+     * second attempt runs one request at the model's lowest effort without rewriting history; the next tool round
+     * uses the original effort (omp 0425748b00) */
+    if (!switched && !immediate && retryable && reasoning_refusal && saga == 2 && !exhausted && a->model && prev_retried &&
+        str_eq(prev_retried, cur_key)) {
+        ai_effort_t floor = refusal_effort_floor(a, assistant);
+        if (floor != EFFORT_OFF) {
+            a->first_effort_model = a->model;
+            a->first_effort = floor;
+            immediate = true;
+            LOGI("Reasoning-only refusal repeated; using lower effort on one request (%s, %s)", a->model->id, effort_name(floor));
+        }
+    }
+    free(cur_key);
+    free(prev_retried);
     if (switched) {
         if (exhausted) { /* a fallback model gets a fresh retry budget once the old one is spent */
             a->retry_offset = attempt;
@@ -2243,6 +2308,22 @@ static json_t *scoped_mcp_instructions(app_t *a) {
     return out;
 }
 
+/* automaticThinkingLevel: a persistent selector (default, --thinking, a restored entry) on a model that does not offer
+ * it runs at the model's declared default level, else at none */
+/* #syncAgentSessionId: the conversation continues under a new provider session id (takes id); Persistent controls a
+ * rewritten history no longer anchors drop on the next request */
+static void app_set_agent_session_id(app_t *a, char *id) {
+    persist_rekey(a->persist, a->agent->session_id, id);
+    free(a->agent->session_id);
+    a->agent->session_id = id;
+}
+
+static void settle_persistent(app_t *a) {
+    if (a->auto_thinking || a->thinking != EFFORT_PERSISTENT || !a->model) return;
+    a->thinking = model_clamp_effort(a->model, EFFORT_PERSISTENT);
+    if (a->agent) a->agent->thinking = a->thinking;
+}
+
 static void install_agent(app_t *a) {
     agent_t *ag = agent_new();
     a->agent = ag;
@@ -2250,6 +2331,7 @@ static void install_agent(app_t *a) {
     app_sync_queue_modes(a);
     ag->max_turns = a->opts.max_turns;
     ag->hooks.prepare_request = hook_prepare;
+    ag->hooks.prepare_context = hook_prepare_context;
     if (!a->requests) a->requests = reqmon_new();
     ag->hooks.on_request = hook_on_request;
     ag->hooks.before_request = hook_before_request;
@@ -2270,6 +2352,7 @@ static void install_agent(app_t *a) {
     ag->session_id = a->session ? xstrdup(session_id(a->session)) : uuid_v7();
     agent_subscribe(ag, on_agent_event, a);
     agent_set_model(ag, a->model);
+    settle_persistent(a);
     ag->thinking = a->thinking;
     a->env->can_prompt_user = a->opts.has_ui;
     a->env->ask_ui = a->opts.rpc_ui || a->opts.interactive_prompts;
@@ -2579,6 +2662,7 @@ static void load_session_into_agent(app_t *a) {
             a->agent->thinking = e;
         }
     }
+    settle_persistent(a);
     session_context_free(&sc);
 }
 
@@ -2852,6 +2936,7 @@ app_t *app_create(const app_opts_t *o, char **err) {
     app_bind_local(a);
     a->memory = memory_rt_new();
     if (!o->subagent) a->autolearn = autolearn_new(a);
+    a->persist = persist_new(!o->subagent);
     if (a->auto_thinking) { /* keep auto pending until the first turn while exposing a valid wire effort */
         ai_effort_t pe;
         a->thinking = autothink_provisional(a->model, &pe) ? pe : EFFORT_OFF;
@@ -2981,6 +3066,7 @@ void app_free(app_t *a) {
     free(a->cost_refusal);
     free(a->cache_retention_setting);
     free(a->demoted_omitted_for);
+    free(a->refusal_retried_model);
     free(a->demoted_restored_for);
     strvec_free(&a->demoted_refused_models);
     strvec_free(&a->fit_rejections);
@@ -3007,6 +3093,7 @@ void app_free(app_t *a) {
     title_free(a);
     json_free(a->forced_choice);
     dcr_free(a->dcr);
+    persist_free(a->persist);
     dcr_free(a->dcr_side);
     json_free(a->job_batch);
     json_free(a->fast_disabled);
@@ -3061,6 +3148,7 @@ static void apply_model_role(app_t *a, const ai_model_t *m, bool has_e, ai_effor
 }
 
 void app_set_thinking(app_t *a, ai_effort_t e) {
+    if (e == EFFORT_PERSISTENT && a->model) e = model_clamp_effort(a->model, e); /* never invent the opt-in mode */
     const char *prev_wire = app_wire_thinking(a);
     bool was_auto = a->auto_thinking;
     a->auto_thinking = false;
@@ -3577,6 +3665,7 @@ json_t *app_ephemeral_turn(app_t *a, const app_ephemeral_t *e, char **reply, cha
     char *reminder = prompt_load("coding-agent/prompts/system/side-channel-no-tools.md");
     json_t *dev = msg_developer_text(reminder ? reminder : "");
     json_set_str(dev, "attribution", "agent");
+    json_set_bool(dev, PERSIST_SIDE_START_KEY, true);
     json_push(msgs, dev);
     free(reminder);
     json_t *h;
@@ -3590,6 +3679,11 @@ json_t *app_ephemeral_turn(app_t *a, const app_ephemeral_t *e, char **reply, cha
     dcr_set_side_thread(true); /* runs next to the turn that writes the session */
     json_t *tx = a->agent->hooks.transform_context ? a->agent->hooks.transform_context(a, a->agent, msgs) : NULL;
     dcr_set_side_thread(false);
+    json_t *px = persist_replay_side(a->persist, tx ? tx : msgs, model, main_sid);
+    if (px) {
+        json_free(tx);
+        tx = px;
+    }
     json_t *wire = ai_transform_messages(tx ? tx : msgs, model);
     json_free(tx);
     json_free(msgs);
@@ -4202,16 +4296,23 @@ void app_compaction_candidates(app_t *a, mr_pool_t *out) {
 char *app_generate_title_from(app_t *a, const char *text) { return app_generate_title_with(a, text, NULL); }
 
 /* one candidate of generateTitleOnlineWithModels: a provider error (logged by the completion) or an unusable reply sends
- * the request on to the next model; a clean decline ends the search */
-static int title_ask(app_t *a, const ai_model_t *m, const char *sys, const char *user, char **title) {
+ * the request on to the next model; a clean decline ends the search. default_prompt: the default title prompt (NULL
+ * under a custom one), whose example titles count as unusable */
+static int title_ask(app_t *a, const ai_model_t *m, const char *sys, const char *default_prompt, const char *user, char **title) {
     *title = NULL;
     char *reply = app_complete_text_for(a, m, sys, user, EFFORT_OFF, "title");
     if (!reply) return TITLE_INVALID;
     int r = title_judge_reply(reply, title);
     free(reply);
+    bool copied = r == TITLE_OK && title_copies_example(default_prompt, *title);
+    if (copied) {
+        free(*title);
+        *title = NULL;
+        r = TITLE_INVALID;
+    }
     if (r != TITLE_OK)
         LOGD("title-generator: no title returned provider=%s model=%s reason=%s", m->provider, m->id,
-             r == TITLE_DECLINED ? "model-returned-none" : "invalid-title");
+             r == TITLE_DECLINED ? "model-returned-none" : copied ? "copied-example" : "invalid-title");
     return r;
 }
 
@@ -4229,8 +4330,8 @@ char *app_generate_title_with(app_t *a, const char *text, const char *system_pro
     char *title = NULL;
     /* a model that declines (`<title/>`, `none`) is not second-guessed by paid fallbacks (omp 15d38fb094) */
     for (size_t i = 0; i < models.n && !title && !a->agent->cancel; i++)
-        if (title_ask(a, models.v[i], sys, snippet, &title) == TITLE_DECLINED) break;
-    if (!models.n && a->model) title_ask(a, a->model, sys, snippet, &title);
+        if (title_ask(a, models.v[i], sys, system_prompt ? NULL : sys, snippet, &title) == TITLE_DECLINED) break;
+    if (!models.n && a->model) title_ask(a, a->model, sys, system_prompt ? NULL : sys, snippet, &title);
     mr_pool_free(&models);
     free(snippet);
     free(sys);
@@ -5045,8 +5146,7 @@ int app_new_session_in(app_t *a, const char *session_dir, const char *new_id) {
     ttsr_reset_session(a->ttsr); /* the new transcript has no TTSR repeat history (omp ec0f18532e) */
     xdnotice_reset_announced(a);
     head_restart(a);
-    free(a->agent->session_id);
-    a->agent->session_id = xstrdup(session_id(ns));
+    app_set_agent_session_id(a, xstrdup(session_id(ns)));
     char *label = app_model_label(a);
     session_append_model_change(ns, label, NULL);
     session_append_thinking_change(ns, effort_name(a->thinking));
@@ -5075,8 +5175,7 @@ int app_switch_session(app_t *a, const char *path, char **err) {
     a->session = s;
     app_bind_artifacts(a, NULL);
     app_bind_local(a);
-    free(a->agent->session_id);
-    a->agent->session_id = xstrdup(session_id(s));
+    app_set_agent_session_id(a, xstrdup(session_id(s)));
     load_session_into_agent(a);
     head_restart(a);
     app_note_folder(a);
@@ -5408,8 +5507,7 @@ int app_fresh_session(app_t *a) {
     memset(&a->provider_states, 0, sizeof a->provider_states);
     pthread_mutex_unlock(&a->mu);
     /* a fresh provider session id: prompt-cache keys and server-side conversations start over */
-    free(a->agent->session_id);
-    a->agent->session_id = uuid_v7();
+    app_set_agent_session_id(a, uuid_v7());
     return n;
 }
 

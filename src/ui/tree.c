@@ -537,7 +537,7 @@ static void entry_parts(tree_sel_t *t, const tnode_t *nd, parts_t *out) {
         free(n);
     } else if (str_eq(type, "mode_change")) s = xasprintf("[mode: %s]", json_get_str(e, "mode") ? json_get_str(e, "mode") : "");
     else if (str_eq(type, "credential_pin"))
-        s = xasprintf("[credential pin: %s]", json_get_str(e, "provider") ? json_get_str(e, "provider") : "");
+        s = xasprintf("[credential pin: %s]", json_get_str(e, "provider") ? catalog_provider_display_name(json_get_str(e, "provider")) : "");
     else {
         char *ty = xstrdup(type ? type : "");
         for (char *p = ty; *p; p++)

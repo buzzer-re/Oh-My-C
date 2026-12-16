@@ -231,7 +231,7 @@ strvec_t mr_known_roles(void) {
 /* ---------- selectors ---------- */
 
 const char *mr_parse_level(const char *s, bool allow_guarded) {
-    static const char *const strict[] = {"inherit", "off", "minimal", "low", "medium", "high", "xhigh"};
+    static const char *const strict[] = {"inherit", "off", "minimal", "low", "medium", "high", "xhigh", "persistent"};
     if (!s) return NULL;
     for (size_t i = 0; i < ARRAY_LEN(strict); i++)
         if (!strcmp(s, strict[i])) return strict[i];
@@ -1178,7 +1178,9 @@ static const char *level_for_model(const ai_model_t *m, const char *lv) {
     if (effort_parse(lv, &e) != 0) return lv;
     if (e == EFFORT_OFF) return "off";
     if (!m->reasoning) return "off";
-    return effort_name(model_clamp_effort(m, e));
+    ai_effort_t c = model_clamp_effort(m, e);
+    /* resolveExplicitThinkingLevel: never invent support for the opt-in mode; without it the selector sets no level */
+    return e == EFFORT_PERSISTENT && c == EFFORT_OFF ? NULL : effort_name(c);
 }
 
 bool mr_resolve_value(const char *value, const mr_pool_t *pool_in, mr_result_t *out) {

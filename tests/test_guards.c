@@ -9,6 +9,7 @@
 #include "ai/loop_guard.h"
 #include "coding/title.h"
 #include "coding/turn_recovery.h"
+#include "prompt/template.h"
 #include "tools/web.h"
 
 #include <stdio.h>
@@ -98,6 +99,12 @@ static void title_replies(void) {
     CHECK(judge("Thinking process:\nthe user wants a title", NULL) == TITLE_INVALID);
     CHECK(judge("<title>Fix resolver errors</title>", "Fix resolver errors") == TITLE_OK);
     CHECK(judge("Fix resolver errors.", "Fix resolver errors") == TITLE_OK);
+    /* a title copying a default-prompt example names nothing (omp a6f2b1c074); custom prompts are exempt */
+    char *tsys = prompt_load_or("coding-agent/prompts/system/title-system.md", "");
+    CHECK(title_copies_example(tsys, " fix report export HANGING "));
+    CHECK(!title_copies_example(tsys, "Fix report export"));
+    CHECK(!title_copies_example(NULL, "Fix report export hanging"));
+    free(tsys);
     CHECK(judge("<think>maybe <title>Wrong</title></think>\n<title>Real title</title>", "Real title") == TITLE_OK);
     CHECK(judge("<thinking>plan</thinking>\n\nFix parser crash", "Fix parser crash") == TITLE_OK);
     CHECK(judge("{\"title\": \"Json title\"}", "Json title") == TITLE_OK);

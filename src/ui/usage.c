@@ -140,7 +140,7 @@ static void build_cards(const json_t *reports, double now, const json_t *unavail
         const char *prov = provs.v[pi];
         card_t c = {0};
         c.provider = xstrdup(prov);
-        c.name = usage_provider_name(prov);
+        c.name = xstrdup(catalog_provider_display_name(prov));
         json_arr_foreach(unavailable, i, ua) if (str_eq(json_get_str(ua, "provider"), prov)) strvec_push(&c.unavailable, json_get_str(ua, "label"));
         /* buckets: key -> limits */
         strvec_t keys = {0}, labels = {0};
@@ -734,9 +734,9 @@ char *ui_usage_detail(const json_t *reports, double now, int width, const char *
                 free(key), free(title);
             }
         }
-        char *pn = usage_provider_name(prov), *pa = S(TUI_TC_ACCENT, pn), *pb = tui_bold(pa);
+        char *pa = S(TUI_TC_ACCENT, catalog_provider_display_name(prov)), *pb = tui_bold(pa);
         strvec_push(&lines, pb);
-        free(pn), free(pa), free(pb);
+        free(pa), free(pb);
         /* in use by this session */
         char *al = NULL;
         size_t active_report = (size_t)-1;

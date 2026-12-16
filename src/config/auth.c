@@ -178,10 +178,9 @@ json_t *auth_login_follow_ups(const char *provider, const char *login_command) {
     json_t *cred = auth_get_credential_raw(auth_store_id(provider));
     const char *notice = catalog_provider_auth_text(provider, "loginNotice");
     const char *url = catalog_provider_auth_text(provider, "manageUrl");
-    const char *named = catalog_provider_auth_text(provider, "connectedName");
     char *text = NULL;
     if (str_eq(json_get_str(cred, "type"), "oauth") && catalog_provider_access_off(provider, json_get_str(cred, "scope")))
-        text = xasprintf("%s is off: the sign-in did not grant it. Run %s to turn it on.", named ? named : provider,
+        text = xasprintf("%s is off: the sign-in did not grant it. Run %s to turn it on.", catalog_provider_display_name(provider),
                          login_command);
     else if (notice) text = xstrdup(notice);
     if (text) {
@@ -835,7 +834,7 @@ int auth_oauth_code_flow(const actx_t *c, const json_t *login, json_t **cred_out
     } else if (pk_rule && json_get_str(pk_rule, "prefix") && str_starts(code, json_get_str(pk_rule, "prefix"))) {
         /* a pasted API key (e.g. OpenRouter sk-or-...) is validated and kept as-is */
         int st = 0;
-        if (auth_validate_models(c->label, code, json_get_str(pk_rule, "validateUrl"), NULL, c, &st, err) == 0) {
+        if (auth_validate_models(c->label, code, json_get_str(pk_rule, "validateUrl"), NULL, NULL, c, &st, err) == 0) {
             json_t *cr = json_obj();
             json_set_str(cr, "type", "oauth");
             json_set_str(cr, "access", code);

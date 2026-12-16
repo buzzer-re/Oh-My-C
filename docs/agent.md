@@ -51,8 +51,14 @@ agent_end(messages added in this run)
   compaction, handoff and ephemeral side turns. Any other
   refusal walks `retry.fallbackChains` (the refusal walk, turn-recovery.ts `#refusalWalkTried`): it never retries the
   refused model, visits each model (provider/id) at most once per retry saga, so chains naming each other stop, puts
-  no cooldown on the refused selector and pins the fallback (no revert on cooldown expiry). With no candidate left the
-  refusal ends the turn (a saga an earlier attempt announced closes with `auto_retry_end` failure).
+  no cooldown on the refused selector and pins the fallback (no revert on cooldown expiry). The resend without
+  demoted reasoning and the mid-stream resample both count as the model's one retry of a `reasoning_extraction`
+  refusal in the saga; when the same model then refuses a thinking-only turn again and no fallback takes over, the
+  second attempt runs one request at the model's lowest effort (a different adaptive wire effort on adaptive models),
+  and the next tool round goes back to the session's effort. With no candidate left the refusal ends the turn (a saga
+  an earlier attempt announced closes with `auto_retry_end` failure). `/handoff --local` saves a reviewable JSON brief
+  (cwd, the requests, images to reattach, paths named by read/write/edit calls, per-tool outcomes since the last
+  `/clear`) as a session artifact without a model call, for a fresh session in the same workspace.
 
 - **Steering** (`agent_steer`) is delivered at the batch boundary, after the current turn's tools: the next turn opens
   (`turn_start`) and the steer is emitted into it. A steer queued while a batch runs (or while its calls were still
@@ -171,6 +177,7 @@ in `app.c`:
 |---|---|
 | `transform_context` | date/cwd `<system-reminder>` injection (below) |
 | `prepare_request` | resolve the API key per request (OAuth refresh), cache retention (`providers.cacheRetention` / `PI_CACHE_RETENTION`), thinking budgets, temperature, text verbosity, OpenAI service tier |
+| `prepare_context` | Persistent-mode controls over the prepared request (below) |
 | `on_stream_delta` | TTSR matching: sees deltas and block starts/ends; `AGENT_STREAM_INTERRUPT` aborts the stream and runs `should_retry(-1)` |
 | `before_tool` | plan-mode gating (read-only working tree) |
 | `after_tool` | central output post-processing and artifact spill (`tool_postprocess_result`, [tools.md](tools.md)), TTSR tool reminders |
@@ -618,6 +625,21 @@ are ignored. The auto-learn capture keeps an unjournaled injector. Side requests
 speculative compaction) never touch the session: their placements wait for the next request on the writer's thread.
 The setting is `dateCwdReminder`.
 
+### Persistent mode
+
+This ports `session/persistent-thinking.ts` (`coding/persistent.c`). The `persistent` effort (`/effort persistent`,
+`--thinking persistent`, `defaultThinkingLevel: persistent`, the pickers and Shift+Tab cycle on a model that offers it)
+is an opt-in long-running mode, not a reasoning depth: only Codex models whose catalog thinking lists it run it
+(`reasoning.effort: "disabled"`, with summaries), and elsewhere it falls back to the model's declared default level,
+else none. While it is on, the `prepare_context` hook adds synthetic developer controls (`persistent-thinking.md`) to
+each main-loop request: the instructions when it turns on, `Current time:` once a later turn follows the last control
+by a second, and a task deadline (the model's `persistentTurnBudget`, else 24 hours renewed every 12, never past
+`--max-time`; subagents get none). Turning it off sends one "disabled" control. Controls are not saved in the
+session; each stays after the message it followed (role and timestamp, a trailing date/cwd control excluded), so
+later requests resend the same bytes, and a rewritten history drops the ones it no longer anchors. Ephemeral side
+turns (`/btw`), the handoff request and the auto-learn capture replay the controls up to their first own message and
+add "disabled"; native compaction requests replay the ones inside their cut. A new provider session id rekeys them.
+
 ### Continue shortcut and rejected prompts
 
 Typing `.` or `c` (`c` is a normal reply during a `/guided-goal` interview) resumes without a visible user message: a
@@ -696,15 +718,20 @@ what is being fixed. An `advise` call from a cancelled review records nothing (`
 ## Prompt-cache warming (`coding/cachewarm.c`)
 
 The main loop's latest request is kept warm (`providers.cacheWarming`: `off`, `streaming`, `idle`; task subagents are
-capped at `streaming`): a decision is due at 90% of the model's declared `promptCache` lifetime (at least ten seconds
-before expiry). A refresh is a `max_tokens: 0` pre-warm where the catalog declares `promptCachePrewarm` and the model
-uses its provider's own HTTPS host (first-party Anthropic; the provider sends it non-streaming and returns usage, a 400
-falls back to a replay in the same slot and for the rest of the session), otherwise a one-token replay priced with the
-session's mean billed replay output (512 tokens before the first). Idle phase: refresh while 15% of the miss cost
-minus the refresh clears $0.05, for 30 minutes. Streaming phase (ski rental): refresh while the refresh spend since the
-last request plus the next refresh stays within the cheaper buy-out: letting the entry expire, or a bridge compaction
-(`providers.cacheWarmingStrategy` `auto`/`keepalive`/`compact`, prompts past min(`cacheWarmingCompactPercent` of the
-window, `cacheWarmingCompactTokens`)). A bridge is decided a minute before expiry and runs as a background speculation
+capped at `streaming`) only when the catalog declares the provider's refresh (`promptCacheRefresh`): `prewarm`, a
+`max_tokens: 0` request on the provider's own HTTPS endpoint (first-party Anthropic; sent non-streaming, it returns
+usage; a 400 stops warming the model for the rest of the session, with no replay fallback), or `replay` (Bedrock
+Converse), the request under a one-token output cap read to its terminal usage and priced with the session's mean
+billed replay output (512 tokens before the first). Other providers (OpenRouter, gateways, Factory Droid) let entries
+expire ("provider has no prompt-cache refresh"). A decision is due at 90% of the tier's lifetime (the model's
+`promptCache`, else five minutes; at least ten seconds before expiry). While Anthropic's cache keepalive renews the
+entry's request (`cache_touch`, `providers.anthropic.cacheKeepalive`, on by default) the entry lives at least until the
+renewal lapses, and decisions wait until a minute before it. A completed response that neither read nor wrote the
+cache stops warming. Idle phase: refresh while 15% of the miss cost minus the refresh clears $0.05, for 30 minutes.
+Streaming phase (ski rental): refresh while the refresh spend since the last request plus the next refresh stays
+within the cheaper buy-out: letting the entry expire, or a bridge compaction (`providers.cacheWarmingStrategy`
+`auto`/`keepalive`/`compact`, prompts past min(`cacheWarmingCompactPercent` of the window,
+`cacheWarmingCompactTokens`)). A bridge is decided a minute before expiry and runs as a background speculation
 (`cmp_bridge_start`, remote or handoff, never soft) over the history before the pending tool call; its armed result
 commits at the next mid-run boundary whatever the threshold, and one that failed before a provider accepted it is
 replaced by one refresh. `cache_warming_start`/`_end` carry the `method`.
@@ -717,7 +744,8 @@ such as `🧪 FLAKY: Fix flaky park tests` (a code of 1-8 capitals or digits; a 
 and drops later vowels before the cut, `NOTIFICATIONS` → `NTFCTNS`). This reuses the prompt cache. Low-signal input
 (greetings, acks) is skipped. The `tiny` generator and the fallback use the title model with
 `title-system.md`: the tiny/commit/smol role candidates are asked in turn, and a provider error or an unusable reply
-(empty, cut off after `<title>`, over the length limits) moves on to the next one, while a clean decline (a closed
+(empty, cut off after `<title>`, over the length limits, or, under the default prompt, a copy of one of its
+`<title>` examples: `title_copies_example`, which custom prompts such as `/tan`'s skip) moves on to the next one, while a clean decline (a closed
 empty `<title/>` / `<title></title>` or `none`, quoted or with a trailing `.!?`) ends the search without asking a
 fallback model (`title_judge_reply`, omp `extractGeneratedTitle`). Titles are applied on the agent thread and written
 to the title slot.

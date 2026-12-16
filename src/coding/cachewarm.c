@@ -3,6 +3,8 @@
 #include "session/shakedelta.h"
 #include "coding/app.h"
 
+#include "ai/ai_images.h"
+#include "ai/anthropic_keepalive.h"
 #include "ai/compat_detect.h"
 #include "ai/provider_anthropic.h"
 #include "coding/compaction.h"
@@ -18,6 +20,10 @@
 #define IDLE_CONTINUATION_PROBABILITY 0.15
 /* billed output tokens a replay is priced at before the session observed one for the model */
 #define REPLAY_OUTPUT_PRIOR_TOKENS 512
+#define ASSUMED_PROMPT_CACHE_TTL_SECONDS 300 /* a tier the model declares no lifetime for: most providers' five minutes */
+/* while a keepalive holds the entry, the next decision waits until this long before the hold lapses: two renewal
+ * intervals, so a live keepalive has moved the hold on by then and a stopped one leaves time to refresh */
+#define KEEPALIVE_REFRESH_LEAD_MS 60000
 #define BRIDGE_COMPACTION_LEAD_MS 60000 /* a bridge compaction is decided this long before its entry expires */
 #define CACHE_WARMING_EXPIRY_MARGIN_MS 10000 /* minimum remaining cache lifetime for a warming decision to act */
 #define BRIDGE_IN_PROGRESS_REASON "bridge compaction in progress"
@@ -25,7 +31,7 @@
 /* CacheWarmingDecision: a priced warming decision */
 typedef struct {
     bool idle, available, has_compact;
-    const char *method; /* "prewarm" | "replay"; NULL when the request cannot be refreshed safely */
+    const char *method; /* "prewarm" | "replay"; NULL when the request cannot carry the declared refresh */
     double warm_cost, miss_cost, compact_cost, spent, probability, savings;
     const char *action; /* "warm" | "compact" | "stop" */
 } decision_t;
@@ -39,6 +45,7 @@ typedef struct {
     char *api_key, *session_id, *prompt_cache_key, *cache_retention, *text_verbosity;
     json_t *headers, *tool_choice, *thinking_budgets, *metadata, *stop_sequences;
     const char *tier;   /* "short" | "long" */
+    const char *refresh; /* the refresh the catalog declares for the model's endpoint: "prewarm" | "replay" */
     int64_t delay_ms, started_at, next_warm_at;
     bool idle;          /* phase */
     bool armed;         /* a refresh timer is set (false while refreshing) */
@@ -63,6 +70,7 @@ typedef struct {
     int64_t touched_at, prompt_tokens;
     bool refresh_missed;
     char *model_key, *model_name, *thinking, *retention;
+    char *session_id, *request_id; /* the keepalive record that may hold the entry: its session, the confirming reply */
     uint64_t tools, system;
     const void **msgs; /* the armed messages, by identity: appends are fine, a rewrite or compaction is not */
     size_t nmsgs;
@@ -99,7 +107,7 @@ struct cache_warmer {
     char *arm_session;     /* the session the warmer's entries belong to */
     observation_t obs;     /* memo of the current branch's fold */
     const char *cap;       /* highest mode for this session: "idle", or "streaming" for task subagents */
-    strvec_t prewarm_refused; /* models whose endpoint rejected a pre-warm this session: refreshed by replay */
+    strvec_t prewarm_refused; /* models whose endpoint rejected a pre-warm this session: their entries expire */
     strvec_t replay_keys;  /* billed output of this session's replays, per model: the running mean prices the next */
     VEC(double) replay_tokens;
     VEC(int) replay_counts;
@@ -108,6 +116,7 @@ struct cache_warmer {
 
 static void centry_free(centry_t *e) {
     free(e->model_key), free(e->model_name), free(e->thinking), free(e->retention);
+    free(e->session_id), free(e->request_id);
     free(e->msgs);
     memset(e, 0, sizeof *e);
 }
@@ -172,14 +181,27 @@ bool cachewarm_replayable(const ai_model_t *m, const ai_stream_opts_t *o) {
     return true;
 }
 
-static int64_t ttl_seconds(const ai_model_t *m, const char *tier) {
+/* promptCacheTtlMs: the model's declared `promptCache` lifetime for the tier, else five minutes */
+static int64_t ttl_ms(const ai_model_t *m, const char *tier) {
     json_t *v = json_get(json_get_obj(m->raw, "promptCache"), tier);
-    return json_is_num(v) ? (int64_t)(v->is_int ? v->u.num.i : v->u.num.d) : -1;
+    double s = json_is_num(v) ? (v->is_int ? (double)v->u.num.i : v->u.num.d) : ASSUMED_PROMPT_CACHE_TTL_SECONDS;
+    return (int64_t)(s * 1000);
 }
 
-static int64_t delay_for(const ai_model_t *m, const char *tier) {
-    int64_t s = ttl_seconds(m, tier);
-    return s < 0 ? -1 : cachewarm_delay_ms(s * 1000);
+static int64_t delay_for(const ai_model_t *m, const char *tier) { return cachewarm_delay_ms(ttl_ms(m, tier)); }
+
+/* keptAliveUntil: when Anthropic's cache keepalive stops holding the entry unless it renews again; 0 while it holds
+ * nothing */
+static int64_t kept_alive_until(const centry_t *e) {
+    return e && e->session_id && e->request_id ? anthropic_keepalive_held_until(e->session_id, e->request_id) : 0;
+}
+
+/* promptCacheRefresh: how the warmer may refresh the model's entry, NULL when it must not (the entry expires); a
+ * pre-warm only on the provider's own endpoint, a replay on any */
+static const char *prompt_cache_refresh(const ai_model_t *m) {
+    const char *v = json_sv(compat_catalog_policy(m->provider, m->api, m->id, "promptCacheRefresh"));
+    if (str_eq(v, "prewarm")) return ai_catalog_endpoint_url(m, m->base_url) ? "prewarm" : NULL;
+    return str_eq(v, "replay") ? "replay" : NULL;
 }
 
 static double price(const ai_model_t *m, int64_t input, int64_t output, int64_t cache_read, int64_t cache_write) {
@@ -326,53 +348,43 @@ static const char *idle_stop_reason(run_t *r) {
                                                  : "30-minute idle safety limit reached";
 }
 
-/* the send time of the latest touch of the run's entry */
-static int64_t run_touched_at(cache_warmer_t *w, run_t *r) {
-    if (w->entry.active && w->entry.gen == r->entry_gen) return w->entry.touched_at;
-    if (w->pending.active && w->pending.gen == r->entry_gen) return w->pending.touched_at;
-    return r->started_at;
+/* the run's entry: confirmed, or still awaiting its response */
+static const centry_t *run_entry(cache_warmer_t *w, run_t *r) {
+    if (w->entry.active && w->entry.gen == r->entry_gen) return &w->entry;
+    if (w->pending.active && w->pending.gen == r->entry_gen) return &w->pending;
+    return NULL;
 }
 
-/* #expiresAt: when the run's entry expires, counted from its latest touch; -1 without a declared lifetime */
+/* the send time of the latest touch of the run's entry */
+static int64_t run_touched_at(cache_warmer_t *w, run_t *r) {
+    const centry_t *e = run_entry(w, r);
+    return e ? e->touched_at : r->started_at;
+}
+
+/* #expiresAt: its lifetime from the latest touch, or later while a keepalive holds it */
 static int64_t expires_at(cache_warmer_t *w, run_t *r) {
-    int64_t sec = ttl_seconds(r->model, r->tier);
-    return sec < 0 ? -1 : run_touched_at(w, r) + sec * 1000;
+    return MAX(run_touched_at(w, r) + ttl_ms(r->model, r->tier), kept_alive_until(run_entry(w, r)));
 }
 
 /* #compactDeadline: latest decision time at which a bridge compaction still reads the entry before it expires */
 static int64_t compact_deadline(cache_warmer_t *w, run_t *r) {
-    int64_t exp = expires_at(w, r);
-    if (exp < 0 || exp - BRIDGE_COMPACTION_LEAD_MS <= run_touched_at(w, r)) return -1;
-    return exp - BRIDGE_COMPACTION_LEAD_MS;
+    int64_t deadline = expires_at(w, r) - BRIDGE_COMPACTION_LEAD_MS;
+    return deadline > run_touched_at(w, r) ? deadline : -1;
 }
 
 static char *model_key(const ai_model_t *m) { return xasprintf("%s/%s", m->provider, m->id); }
 
-/* isPromptCachePrewarmSupported: the catalog's promptCachePrewarm on the provider's own HTTPS endpoint (the host of
- * its bundled base URL) */
-static bool prewarm_supported(const ai_model_t *m) {
-    const json_t *v = compat_catalog_policy(m->provider, m->api, m->id, "promptCachePrewarm");
-    if (!json_is_bool(v) || !v->u.b || !m->base_url || !str_starts(m->base_url, "https://")) return false;
-    const char *bundled = NULL;
-    for (size_t i = 0, n = catalog_count(); i < n && !bundled; i++) {
-        const ai_model_t *c = catalog_at(i);
-        if (str_eq(c->provider, m->provider) && c->base_url) bundled = c->base_url;
-    }
-    if (!bundled) return false;
-    const char *h1 = m->base_url + 8, *h2 = bundled + (str_starts(bundled, "https://") ? 8 : str_starts(bundled, "http://") ? 7 : 0);
-    size_t l1 = strcspn(h1, "/:?#"), l2 = strcspn(h2, "/:?#");
-    return l1 == l2 && !strncasecmp(h1, h2, l1);
-}
-
-/* #rentMethod: the safest refresh the request supports, NULL when refreshing could change its cache key */
+/* #rentMethod: the run's declared refresh when this request can carry it; NULL, leaving the entry to expire, when
+ * refreshing could change its cache key or the endpoint refuses the pre-warm */
 static const char *rent_method(cache_warmer_t *w, run_t *r) {
     if (!r->replayable) return NULL;
+    if (!str_eq(r->refresh, "prewarm")) return r->refresh;
     const char *tc = json_sv(r->tool_choice); /* the endpoint refuses max_tokens 0 with a forced tool choice */
-    bool unforced = !r->tool_choice || str_eq(tc, "auto") || str_eq(tc, "none");
+    bool forced = r->tool_choice && !str_eq(tc, "auto") && !str_eq(tc, "none");
     char *k = model_key(r->model);
     bool refused = strvec_contains(&w->prewarm_refused, k);
     free(k);
-    return prewarm_supported(r->model) && unforced && !refused ? "prewarm" : "replay";
+    return forced || refused ? NULL : "prewarm";
 }
 
 static void observe_replay_output(cache_warmer_t *w, const ai_model_t *m, int64_t tokens) {
@@ -477,7 +489,7 @@ static decision_t evaluate(cache_warmer_t *w, run_t *r, int64_t decision_at, con
     bool now = d.has_compact && deadline >= 0 && decision_at <= deadline;
     if (stop_reason)
         *stop_reason = !d.available ? "cache economics unavailable"
-                       : !d.method ? "request cannot be replayed safely"
+                       : !d.method ? "request cannot be refreshed"
                        : d.savings < MIN_EXPECTED_SAVINGS ? "expected savings below threshold"
                                                           : "refresh spend reached the cost of losing the cache";
     d.action = act(r, &d, now);
@@ -504,8 +516,8 @@ static void schedule_locked(cache_warmer_t *w) {
         int64_t deadline = compact_deadline(w, r);
         if (deadline >= 0 && str_eq(evaluate(w, r, deadline, NULL, NULL).action, "compact")) {
             r->next_warm_at = MAX(now, deadline);
-        } else if (!r->replayable) {
-            stop_locked(w, "request cannot be replayed safely", NULL);
+        } else if (!rent_method(w, r)) {
+            stop_locked(w, "request cannot be refreshed", NULL);
             return;
         }
     }
@@ -543,6 +555,7 @@ void cachewarm_start(cache_warmer_t *w, const ai_model_t *m, const ai_context_t 
         pe.model_name = xstrdup(m->name ? m->name : m->id);
         pe.thinking = xstrdup(effort_name(w->a->thinking));
         pe.retention = xstrdup(app_cache_retention_setting(w->a));
+        pe.session_id = o->session_id ? xstrdup(o->session_id) : NULL;
         pe.tools = tools_fingerprint(ag);
         pe.system = system_fingerprint(ag);
         pthread_mutex_lock(&ag->mu);
@@ -565,7 +578,8 @@ void cachewarm_start(cache_warmer_t *w, const ai_model_t *m, const ai_context_t 
     run_clear(w);
     if (str_eq(mode_for(w), "off")) set_reason(w, "cache warming disabled", NULL);
     else if (!tier) set_reason(w, "request disabled prompt caching", NULL);
-    else if (delay_for(m, tier) < 0) set_reason(w, "cache lifetime unavailable", NULL);
+    else if (!prompt_cache_refresh(m)) set_reason(w, "provider has no prompt-cache refresh", NULL);
+    else if (delay_for(m, tier) < 0) set_reason(w, "cache lifetime too short to refresh", NULL);
     else {
         run_t *r = &w->run;
         r->active = true;
@@ -586,6 +600,7 @@ void cachewarm_start(cache_warmer_t *w, const ai_model_t *m, const ai_context_t 
         r->metadata = o->metadata ? json_clone(o->metadata) : NULL;
         r->stop_sequences = o->stop_sequences ? json_clone(o->stop_sequences) : NULL;
         r->tier = tier;
+        r->refresh = prompt_cache_refresh(m);
         r->delay_ms = delay_for(m, tier);
         r->started_at = wall_ms();
         r->arm_count = count;
@@ -648,20 +663,32 @@ void cachewarm_on_response(cache_warmer_t *w, const json_t *msg) {
     const json_t *u = json_get_obj(msg, "usage");
     const char *observed = observed_tier(u);
     pthread_mutex_lock(&w->mu);
+    run_t *r = &w->run;
     if (w->pending.active && answers(msg, w->pending.model)) {
-        if (!str_eq(json_get_str(msg, "stopReason"), "error") &&
-            (json_get_int(u, "cacheRead", 0) > 0 || json_get_int(u, "cacheWrite", 0) > 0)) {
+        const char *stop = json_get_str(msg, "stopReason");
+        if (!str_eq(stop, "error") && (json_get_int(u, "cacheRead", 0) > 0 || json_get_int(u, "cacheWrite", 0) > 0)) {
             if (observed) w->pending.tier = observed;
             w->pending.prompt_tokens = prompt_tokens_of(u);
+            const char *rid = json_get_str(msg, "requestId");
+            free(w->pending.request_id);
+            w->pending.request_id = rid ? xstrdup(rid) : NULL;
             centry_free(&w->entry);
             w->entry = w->pending;
             memset(&w->pending, 0, sizeof w->pending);
-        } else centry_free(&w->pending);
+        } else {
+            /* a completed response that neither read nor wrote the cache: nothing was cached to warm */
+            bool unused = !str_eq(stop, "error") && !str_eq(stop, "aborted") && r->active && r->entry_gen == w->pending.gen;
+            centry_free(&w->pending);
+            if (unused) {
+                stop_locked(w, "response used no prompt cache", NULL);
+                pthread_mutex_unlock(&w->mu);
+                return;
+            }
+        }
     }
-    run_t *r = &w->run;
     if (r->active && r->armed && answers(msg, r->model) && observed && !str_eq(observed, r->tier)) {
         int64_t delay = delay_for(r->model, observed);
-        if (delay < 0) stop_locked(w, "cache lifetime unavailable", NULL);
+        if (delay < 0) stop_locked(w, "cache lifetime too short to refresh", NULL);
         else {
             r->tier = observed;
             r->delay_ms = delay;
@@ -696,41 +723,19 @@ json_t *cachewarm_take_usage(cache_warmer_t *w) {
 
 /* ---------- replay ---------- */
 
-typedef struct {
-    volatile sig_atomic_t *cancel;
-    bool terminal;  /* Converse runs to terminal usage under its one-token cap */
-    json_t *partial; /* last partial (owned clone) */
-    bool cut;
-} replay_t;
-
-static bool generation_event(const ai_event_t *ev) {
-    switch (ev->type) {
-    case AI_EV_TEXT_START:
-    case AI_EV_THINKING_START:
-    case AI_EV_TOOLCALL_START: return true;
-    case AI_EV_TEXT_DELTA:
-    case AI_EV_THINKING_DELTA:
-    case AI_EV_TOOLCALL_DELTA: return ev->delta_len > 0;
-    default: return false;
-    }
+/* the last partial of a refresh, so one cancelled after the provider accepted it still reports what it billed */
+static void refresh_cb(void *ud, const ai_event_t *ev) {
+    json_t **partial = ud;
+    if (ev->type == AI_EV_DONE || ev->type == AI_EV_ERROR || !ev->partial) return;
+    json_free(*partial);
+    *partial = json_clone(ev->partial);
 }
 
-static void replay_cb(void *ud, const ai_event_t *ev) {
-    replay_t *rp = ud;
-    if (ev->type == AI_EV_DONE || ev->type == AI_EV_ERROR || rp->cut) return;
-    if (ev->partial) {
-        json_free(rp->partial);
-        rp->partial = json_clone(ev->partial);
-    }
-    if (generation_event(ev) && !rp->terminal) {
-        rp->cut = true;
-        *rp->cancel = 1;
-    }
-}
-
-/* #replay: one output token; #prewarm (pre): the request with max_tokens 0, no output billed. Owned message (usage
- * of the accepted request) or NULL */
-static json_t *replay(run_t *r, volatile sig_atomic_t *cancel, bool pre) {
+/* #request: the run's request as a refresh, read to its end: a pre-warm (max_tokens 0, no output billed), or a replay
+ * under a one-token output cap the wire enforces (adaptive Converse ignores thinkingBudgets on the wire, so each
+ * supported effort is zeroed and the mapper cannot inflate maxTokens). Owned message: the reply, the provider's error,
+ * or for a cancelled refresh the usage billed so far; NULL when nothing was accepted */
+static json_t *refresh_request(run_t *r, volatile sig_atomic_t *cancel, bool pre) {
     ai_stream_opts_t o = r->opts;
     o.api_key = r->api_key;
     o.session_id = r->session_id;
@@ -749,27 +754,26 @@ static json_t *replay(run_t *r, volatile sig_atomic_t *cancel, bool pre) {
     o.cursor_exec = NULL;
     o.anthropic_compaction = NULL;
     json_t *budgets = NULL;
-    if (str_eq(r->model->api, "bedrock-converse-stream") && str_eq(thinking_mode(r->model), "anthropic-adaptive")) {
+    if (!pre && str_eq(r->model->api, "bedrock-converse-stream") && str_eq(thinking_mode(r->model), "anthropic-adaptive")) {
         budgets = r->thinking_budgets ? json_clone(r->thinking_budgets) : json_obj();
         json_t *e;
         json_arr_foreach(json_get_arr(r->model->thinking, "efforts"), i, e) if (json_is_str(e)) json_set_int(budgets, json_sv(e), 0);
         o.thinking_budgets = budgets;
     }
     ai_context_t ctx = {.system_prompt = r->system, .messages = r->messages, .tools = r->tools};
-    replay_t rp = {.cancel = cancel, .terminal = str_eq(r->model->api, "bedrock-converse-stream")};
-    json_t *msg = ai_stream(r->model, &ctx, &o, replay_cb, &rp);
+    json_t *partial = NULL;
+    json_t *msg = ai_stream(r->model, &ctx, &o, refresh_cb, &partial);
     json_free(budgets);
-    const char *st = json_get_str(msg, "stopReason");
-    if (!rp.cut && !str_eq(st, "aborted")) {
-        json_free(rp.partial);
+    if (!str_eq(json_get_str(msg, "stopReason"), "aborted")) {
+        json_free(partial);
         return msg; /* done, or a provider error */
     }
     json_free(msg);
-    if (!rp.partial) return NULL;
-    json_t *u = json_get(rp.partial, "usage");
+    if (!partial) return NULL;
+    json_t *u = json_get(partial, "usage");
     if (u) ai_usage_compute_cost(r->model, u);
-    json_set_str(rp.partial, "stopReason", "aborted");
-    return rp.partial;
+    json_set_str(partial, "stopReason", "aborted");
+    return partial;
 }
 
 static void record_usage(cache_warmer_t *w, const json_t *msg, const json_t *refresh) {
@@ -815,8 +819,7 @@ static bool validate_locked(cache_warmer_t *w, uint64_t gen) {
         int64_t exp = expires_at(w, r), margin = CACHE_WARMING_EXPIRY_MARGIN_MS;
         const char *tm = getenv("OMC_TEST_CACHE_WARMING_MARGIN_MS");
         if (tm && *tm) margin = strtoll(tm, NULL, 10);
-        if (exp < 0) reason = "cache lifetime unavailable";
-        else if (wall_ms() > exp - margin) reason = "cache expiry safety margin reached";
+        if (wall_ms() > exp - margin) reason = "cache expiry safety margin reached";
     }
     if (reason) {
         stop_locked(w, reason, NULL);
@@ -825,8 +828,8 @@ static bool validate_locked(cache_warmer_t *w, uint64_t gen) {
     return true;
 }
 
-/* #send: one refresh, settled on its outcome; true when the endpoint refused a pre-warm (w->mu held) */
-static bool send_locked(cache_warmer_t *w, const char *method) {
+/* #send: one refresh, settled on its outcome (w->mu held) */
+static void send_locked(cache_warmer_t *w, const char *method) {
     run_t *r = &w->run;
     uint64_t gen = r->gen;
     w->refresh_cancel = 0;
@@ -844,14 +847,13 @@ static bool send_locked(cache_warmer_t *w, const char *method) {
     json_set_str(ev, "provider", req.model->provider);
     json_set_str(ev, "model", req.model->id);
     emit_event(w, ev);
-    json_t *msg = replay(&req, &w->refresh_cancel, pre);
+    json_t *msg = refresh_request(&req, &w->refresh_cancel, pre);
     bool still_current = msg && !str_eq(json_get_str(msg, "stopReason"), "error") && run_current(w, &req);
     const ai_model_t *model = req.model;
     run_free(&req);
     pthread_mutex_lock(&w->mu);
     if (run_live(w, r, gen)) r->refresh_sent_at = 0;
     const char *outcome = "error";
-    bool refused = false;
     /* a refresh cancelled or replaced after acceptance was still billed: spend tracking sees it; only one that answered
      * for the conversation as it still stands says anything about that conversation's cache entry */
     if (msg && json_get_int(json_get(msg, "usage"), "totalTokens", 0) > 0) {
@@ -872,11 +874,11 @@ static bool send_locked(cache_warmer_t *w, const char *method) {
     if (!run_live(w, r, gen)) {
         outcome = "aborted";
     } else if (pre && str_eq(json_get_str(msg, "stopReason"), "error") && json_get_int(msg, "errorStatus", 0) == 400) {
-        /* this endpoint does not take a pre-warm for the model: replay instead, now and for the session */
+        /* the endpoint does not take a pre-warm for the model: its entries expire for the rest of the session */
         char *k = model_key(model);
         if (!strvec_contains(&w->prewarm_refused, k)) strvec_push(&w->prewarm_refused, k);
         free(k);
-        refused = true;
+        stop = "endpoint refused the pre-warm";
     } else if (!msg || str_eq(json_get_str(msg, "stopReason"), "error")) {
         stop = "refresh failed";
     } else {
@@ -909,13 +911,6 @@ static bool send_locked(cache_warmer_t *w, const char *method) {
     pthread_mutex_unlock(&w->mu);
     emit_event(w, ev);
     pthread_mutex_lock(&w->mu);
-    return refused;
-}
-
-/* #refresh: a pre-warm the endpoint refuses is replayed in the same slot */
-static void refresh_send_locked(cache_warmer_t *w, const char *method) {
-    uint64_t gen = w->run.gen;
-    if (send_locked(w, method) && validate_locked(w, gen)) send_locked(w, "replay");
 }
 
 /* #bridge: hands the wait to the session's bridge compaction. Its request reads the entry, so it holds the entry one
@@ -940,7 +935,7 @@ static void bridge_locked(cache_warmer_t *w, const decision_t *d) {
     if (outcome == CMP_BRIDGE_FAILED_UNACCEPTED && validate_locked(w, gen)) {
         const char *method = rent_method(w, r);
         if (method) {
-            refresh_send_locked(w, method);
+            send_locked(w, method);
             return;
         }
     }
@@ -953,13 +948,25 @@ static void decide_locked(cache_warmer_t *w) {
     r->armed = false;
     r->refresh_sent_at = 0;
     if (!validate_locked(w, r->gen)) return;
+    /* a keepalive renewing the entry keeps it at no cost: decide only once a stopped one would let it lapse */
+    int64_t held = kept_alive_until(run_entry(w, r));
+    if (held && held - KEEPALIVE_REFRESH_LEAD_MS > wall_ms()) {
+        r->next_warm_at = held - KEEPALIVE_REFRESH_LEAD_MS;
+        const char *reason = r->idle ? idle_stop_reason(r) : NULL;
+        if (reason) stop_locked(w, reason, NULL);
+        else {
+            r->armed = true;
+            pthread_cond_broadcast(&w->cv);
+        }
+        return;
+    }
     const char *stop_reason = NULL;
     decision_t d = evaluate(w, r, r->next_warm_at, &stop_reason, NULL);
     r->decisions++;
     if (str_eq(d.action, "stop")) stop_locked(w, stop_reason, &d);
     else if (str_eq(d.action, "compact")) bridge_locked(w, &d);
-    else if (d.method) refresh_send_locked(w, d.method);
-    else stop_locked(w, "request cannot be replayed safely", &d);
+    else if (d.method) send_locked(w, d.method);
+    else stop_locked(w, "request cannot be refreshed", &d);
 }
 
 static void *warmer_main(void *arg) {
@@ -1182,7 +1189,7 @@ static void scan_branch(cache_warmer_t *w, session_t *s, observation_t *ob) {
 bool cachewarm_status(app_t *a, int64_t now, int64_t next_tokens, cache_status_t *out) {
     cache_warmer_t *w = a->warmer;
     memset(out, 0, sizeof *out);
-    out->ttl_ms = out->next_warm_at = out->stops_at = -1;
+    out->ttl_ms = out->expires_at = out->next_warm_at = out->stops_at = -1;
     if (!w) return false;
     agent_t *ag = a->agent;
     /* the next request's shape: what it would send differently from the armed one */
@@ -1194,7 +1201,7 @@ bool cachewarm_status(app_t *a, int64_t now, int64_t next_tokens, cache_status_t
     bool live = false;
     const ai_model_t *model = NULL;
     const char *tier = NULL;
-    int64_t touched = 0, prompt_tokens = 0;
+    int64_t touched = 0, prompt_tokens = 0, kept_alive = 0;
     bool refresh_missed = false, heldoff_possible = false;
     int64_t sent_at = 0;
     const char *change = NULL;
@@ -1215,6 +1222,7 @@ bool cachewarm_status(app_t *a, int64_t now, int64_t next_tokens, cache_status_t
             model = e->model;
             tier = e->tier;
             touched = e->touched_at;
+            kept_alive = kept_alive_until(e);
             prompt_tokens = e->prompt_tokens;
             refresh_missed = e->refresh_missed;
             if (strcmp(e->model_key, cur_key)) {
@@ -1300,14 +1308,10 @@ bool cachewarm_status(app_t *a, int64_t now, int64_t next_tokens, cache_status_t
         out->inferred = true;
     }
     free(cur_key);
-    int64_t secs = ttl_seconds(model, tier);
     bool persistent = prompt_cache_persistent(model);
-    int64_t ttl = persistent || secs < 0 ? -1 : secs * 1000;
-    if (!persistent && secs < 0) {
-        free(from), free(to);
-        cache_status_free(out);
-        return false;
-    }
+    int64_t ttl = persistent ? -1 : ttl_ms(model, tier);
+    /* the entry lapses its lifetime after the last touch, or later while a keepalive renewal holds it */
+    int64_t expires = persistent ? -1 : MAX(touched + ttl, kept_alive);
     if (persistent) {
         free(out->warming_reason);
         out->warming_reason = NULL;
@@ -1317,8 +1321,7 @@ bool cachewarm_status(app_t *a, int64_t now, int64_t next_tokens, cache_status_t
     /* a lapsed lifetime is the reason whenever it holds; a refresh in flight the provider sent before the entry lapsed holds
      * expiry off: it moves the touch once it hits */
     const char *reason = NULL;
-    if (ttl >= 0) {
-        int64_t expires = touched + ttl;
+    if (expires >= 0) {
         bool held = heldoff_possible && sent_at < expires;
         if (now >= expires && !held) {
             reason = "expired";
@@ -1337,6 +1340,7 @@ bool cachewarm_status(app_t *a, int64_t now, int64_t next_tokens, cache_status_t
     out->tier = tier;
     out->touched_at = touched;
     out->ttl_ms = ttl;
+    out->expires_at = expires;
     out->cached_tokens = prompt_tokens;
     out->next_tokens = next_tokens;
     return true;

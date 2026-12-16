@@ -5,7 +5,7 @@ check "cli eq form"       "Tool said: eqform"    "$B" --model=mock/mock-1 --no-s
 check "cli unknown flag"  $'Error: unknown flag: --bogus\nRun `omc --help` for available flags.'  "$B" --bogus x
 check "cli unknown rc"    "rc=2"                 bash -c "'$B' --bogus x >/dev/null 2>&1; echo rc=\$?"
 check "cli bad mode"      'Error: Invalid --mode value: "bad". Expected one of: text, json, rpc, rpc-ui, acp.'  "$B" --mode=bad
-check "cli bad thinking"  'Invalid --thinking value: "zz". Expected one of: off, minimal, low, medium, high, xhigh, max, auto.'  "$B" --thinking zz -p x
+check "cli bad thinking"  'Invalid --thinking value: "zz". Expected one of: off, minimal, low, medium, high, xhigh, max, persistent, auto.'  "$B" --thinking zz -p x
 check "cli max-time"      'Error: Invalid --max-time value: "abc". Expected a positive number of seconds or duration like "5s", "10m", "1h".'  "$B" --max-time=abc
 check "cli max-cost"      'Error: Invalid --max-cost value: "-1". Expected a positive USD amount, e.g. 0.50.'  "$B" --max-cost=-1
 check "cli spinner flag"  'Error: --spinner-interval: Spinner interval must be 0 (static) or a whole number of milliseconds ≥ 50, got "10".'  "$B" --spinner-interval 10

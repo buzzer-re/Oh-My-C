@@ -383,7 +383,7 @@ static char *display_name(const ai_model_t *md) { /* modelMentionDisplayName */
 
 static void supported_efforts(const ai_model_t *md, strvec_t *out) { /* getSupportedEfforts */
     if (!md->reasoning) return;
-    for (int e = EFFORT_MINIMAL; e <= EFFORT_MAX; e++)
+    for (int e = EFFORT_MINIMAL; e <= EFFORT_PERSISTENT; e++)
         if (model_supports_effort(md, (ai_effort_t)e)) strvec_push(out, effort_name((ai_effort_t)e));
 }
 

@@ -371,15 +371,27 @@ static void proj_thinking_end(proj_t *p, int src, const json_t *source) {
     emit_thinking_end(p, idx);
 }
 
-/* stamp a source text block's completed signature onto every block projected from it */
-static void proj_text_end(proj_t *p, int src, const char *sig) {
-    if (!sig) return;
-    if (p->active_src == src) set_sig(p, sig);
-    for (int i = 0; i < pcount(p); i++) {
-        json_t *blk = pblock(p, i);
-        if ((size_t)i < p->anchors.n && p->anchors.v[i] == src && str_eq(json_get_str(blk, "type"), "text"))
-            json_set_str(blk, "textSignature", sig);
+/* #syncFinalText: stamp a source text block's completed signature onto every block projected from it (Gemini can sign
+ * a reply after its last delta), and feed whatever of its final text never came as deltas (Responses can finalize text
+ * it did not stream) */
+static void sync_final_text(proj_t *p, int src, const json_t *text, const char *sig) {
+    if (sig) {
+        if (p->active_src == src) set_sig(p, sig);
+        for (int i = 0; i < pcount(p); i++) {
+            json_t *blk = pblock(p, i);
+            if ((size_t)i < p->anchors.n && p->anchors.v[i] == src && str_eq(json_get_str(blk, "type"), "text"))
+                json_set_str(blk, "textSignature", sig);
+        }
     }
+    size_t len = json_is_str(text) ? text->u.str.len : 0, fed = *fed_slot(p, src);
+    if (len > fed) proj_text(p, src, text->u.str.s + fed, len - fed, sig);
+}
+
+/* textEnd: finalize the source block once its last text and replay signature are known, releasing held-back markup and
+ * closing the projected blocks, so redaction can release the final text before the provider resumes */
+static void proj_text_end(proj_t *p, int src, const json_t *source) {
+    sync_final_text(p, src, json_get(source, "text"), json_get_str(source, "textSignature"));
+    if (p->active_src == src) boundary(p);
 }
 
 static void proj_tool_start(proj_t *p, int src, const json_t *source) {
@@ -462,17 +474,7 @@ static json_t *proj_finish(proj_t *p, const json_t *message) {
     }
     for (size_t src = 0; src < mn; src++) {
         json_t *blk = json_at(mc, src);
-        if (!str_eq(json_get_str(blk, "type"), "text")) continue;
-        const char *sig = json_get_str(blk, "textSignature");
-        proj_text_end(p, (int)src, sig);
-        json_t *tv = json_get(blk, "text");
-        size_t len = json_is_str(tv) ? tv->u.str.len : 0;
-        size_t fed = *fed_slot(p, (int)src);
-        if (len <= fed) continue;
-        if (p->active_src >= 0 && p->active_src != (int)src) boundary(p);
-        p->active_src = (int)src;
-        set_sig(p, sig);
-        heal_feed(p, tv->u.str.s + fed, len - fed, (int)src);
+        if (str_eq(json_get_str(blk, "type"), "text")) sync_final_text(p, (int)src, json_get(blk, "text"), json_get_str(blk, "textSignature"));
     }
     boundary(p);
     json_t *pc = pcontent(p);
@@ -553,13 +555,13 @@ void leaked_thinking_cb(void *ud, const ai_event_t *ev) {
         proj_text(p, src, ev->delta ? ev->delta : "", ev->delta_len, blk ? json_get_str(blk, "textSignature") : NULL);
         break;
     }
-    case AI_EV_TEXT_END:
-        if (w->p) {
-            const json_t *blk = source_block(ev, "text");
-            if (!blk && str_eq(json_get_str(ev->block, "type"), "text")) blk = ev->block;
-            proj_text_end(w->p, src, blk ? json_get_str(blk, "textSignature") : NULL);
-        }
+    case AI_EV_TEXT_END: {
+        proj_t *p = ensure(w, ev->partial);
+        const json_t *blk = source_block(ev, "text");
+        if (!blk && str_eq(json_get_str(ev->block, "type"), "text")) blk = ev->block;
+        proj_text_end(p, src, blk);
         break;
+    }
     case AI_EV_THINKING_DELTA:
         proj_thinking(ensure(w, ev->partial), src, ev->delta, ev->delta_len, source_block(ev, "thinking"));
         break;
@@ -593,7 +595,7 @@ void leaked_thinking_cb(void *ud, const ai_event_t *ev) {
         }
         terminal(w, ev);
         break;
-    default: /* text_start / thinking_start: the projector owns block boundaries */
+    default: /* text_start / thinking_start: the projector opens blocks when there is content to emit */
         break;
     }
 }
