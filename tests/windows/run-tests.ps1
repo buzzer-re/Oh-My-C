@@ -228,6 +228,8 @@ function Invoke-PrintChecks {
         if ((Test-Path -LiteralPath $f) -and ([IO.File]::ReadAllText($f) -eq "written by omc")) { Add-Result "file content" "PASS" }
         else { Add-Result "file content" "FAIL" "a\b.txt missing or wrong" }
     }
+    # these checks read hashline rows; sloppy is the default edit mode since omp 19.7 (tests/e2e/run.sh pins it the same way)
+    $env:PI_EDIT_VARIANT = "hashline"
     Test-Contains "read hashline" "1:written by omc" ($m + @("-p", "read:a/b.txt"))
     Test-Contains "glob tool" "b.txt" ($m + @("-p", "glob:**/*.txt"))
     Test-Contains "grep tool" "1:written by omc" ($m + @("-p", "grep:written"))
@@ -241,7 +243,9 @@ function Invoke-PrintChecks {
         if ($c.Contains("edited on windows")) { Add-Result "edit result" "PASS" } else { Add-Result "edit result" "FAIL" "a\b.txt: $c" }
     }
     Test-Contains "path with spaces and non-ASCII" "Successfully wrote" ($m + @("-p", "write:dir with space/ñandú ü.txt:unicode ok"))
+    $env:PI_EDIT_VARIANT = "hashline"
     Test-Contains "read spaces and non-ASCII" "1:unicode ok" ($m + @("-p", "read:dir with space/ñandú ü.txt"))
+    Remove-Item Env:PI_EDIT_VARIANT -ErrorAction SilentlyContinue
     Test-Contains "continue session" "Tool said" ($m + @("-c", "-p", "bash:echo again"))
     # PowerShell beside Git Bash: its own tool, UTF-8 output, native exit codes
     Test-Contains "powershell tool" "Tool said: ps-5" ($m + @("--no-session", "-p", 'call:powershell:{"command":"Write-Output (''ps-'' + (2+3))"}'))

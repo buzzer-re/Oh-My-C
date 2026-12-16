@@ -1424,8 +1424,9 @@ static void test_anthropic_paused_kept(void) {
     socklen_t sl = sizeof sa;
     CHECK(bind(lfd, (struct sockaddr *)&sa, sizeof sa) == 0 && listen(lfd, 4) == 0);
     getsockname(lfd, (struct sockaddr *)&sa, &sl);
-    canned_t resp[] = {{HEAD, PAUSED}, {HEAD, PAUSED}};
-    canned_srv_t c = {.lfd = lfd, .resp = resp, .n = 2};
+    /* one canned reply: a server thread still blocked in accept() is not woken by shutdown on Windows sockets */
+    canned_t resp[] = {{HEAD, PAUSED}};
+    canned_srv_t c = {.lfd = lfd, .resp = resp, .n = 1};
     pthread_t th;
     pthread_create(&th, NULL, canned_server, &c);
     /* an agent-loop OAuth request to the first-party API, which used to opt into resumption */
