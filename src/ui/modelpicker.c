@@ -538,6 +538,7 @@ static void picker_reload(picker_t *p) {
     nb->ctx_tokens = p->b->ctx_tokens;
     nb->mark_over_context = p->b->mark_over_context;
     nb->show_provider = p->b->show_provider;
+    nb->picker_names = true;
     nb->focused = p->b->focused;
     nb->max_visible = p->b->max_visible;
     ui_model_browser_free(p->b);
@@ -600,6 +601,7 @@ void ui_overlay_model_picker(ui_t *u) {
     tui_component_init(&p->base, &PICKER_VT);
     p->u = u;
     p->b = ui_session_model_browser();
+    p->b->picker_names = true; /* the rail names the provider, the detail the exact selector: rows show names */
     for (size_t i = 0; i < p->b->items.n; i++) vec_push(&p->models, p->b->items.v[i].model);
     p->b->ctx_tokens = ui_context_used(a);
     p->b->mark_over_context = true;
