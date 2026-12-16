@@ -22,6 +22,9 @@ static bool tool_active(app_t *a, const char *name) {
 /* buildNamedToolChoice */
 json_t *extracmd_named_choice(const ai_model_t *m, const char *tool) {
     if (!m || !m->api) return NULL;
+    /* allowsForcedToolChoice: a model whose wire policy drops or downgrades a forced choice is never reported as
+     * forced, whatever its API (omp d76f25931e) */
+    if (!model_compat_bool(m, "supportsToolChoice", true) || !model_compat_bool(m, "supportsForcedToolChoice", true)) return NULL;
     const char *api = m->api;
     json_t *c = NULL;
     if (str_eq(api, "anthropic-messages") || str_eq(api, "bedrock-converse-stream")) {
@@ -29,9 +32,6 @@ json_t *extracmd_named_choice(const ai_model_t *m, const char *tool) {
         json_set_str(c, "type", "tool");
     } else if (str_eq(api, "openai-codex-responses") || str_eq(api, "openai-responses") ||
                str_eq(api, "openai-completions") || str_eq(api, "azure-openai-responses") || str_eq(api, "openrouter")) {
-        /* forcing a choice the transport would drop or turn into "auto" is not reported as forced */
-        if (!model_compat_bool(m, "supportsToolChoice", true) || !model_compat_bool(m, "supportsForcedToolChoice", true))
-            return NULL;
         c = json_obj();
         json_set_str(c, "type", "function");
     } else if (str_eq(api, "ollama-chat")) {

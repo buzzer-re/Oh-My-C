@@ -1270,9 +1270,13 @@ static char *render_segment(const char *id, const segctx_t *c) {
         else if (str_eq(id, "cache_read")) v = cr, icon = sym("icon.cache");
         else if (str_eq(id, "cache_write")) v = cw, icon = sym("icon.cache");
         else if (str_eq(id, "cache_hit")) {
-            if (!cr) return NULL;
+            /* the session's own assistant turns in the active window, so side requests, subagent rollups and history
+             * before a compaction do not skew current cache health (omp cfe964d2ab) */
+            double ai = in, acr = cr, acw = cw;
+            if (((app_t *)a)->session) session_assistant_cache_usage(((app_t *)a)->session, &ai, &acr, &acw);
+            if (!acr || !(acr + acw + ai)) return NULL;
             char t[32];
-            snprintf(t, sizeof t, "%.2f%%", cr / (cr + cw + in) * 100);
+            snprintf(t, sizeof t, "%.2f%%", acr / (acr + acw + ai) * 100);
             char *p = fgw(TUI_TC_STATUS_LINE_SPEND, t);
             char *r = xasprintf("%s %s", sym("icon.cache"), p);
             free(p);

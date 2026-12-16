@@ -487,6 +487,34 @@ static void test_ttsr_frontmatter(void) {
     free(notice);
     free(nf);
     ttsr_free(t);
+    /* a non-interrupting tool match is bucketed on its call and remembered only once delivered: a response that ends
+     * aborted drops the bucket and the retry can still deliver it, once (omp 7df0fe7a30) */
+    char *tf = path_join(rules, "toolquiet.md");
+    const char *rt = "---\nname: toolquiet\ndescription: \"x\"\ncondition: \"zzz\"\nscope: \"tool\"\ninterruptMode: never\n---\n\ntool body\n";
+    fs_write(tf, rt, strlen(rt));
+    discovery_free(&d);
+    memset(&d, 0, sizeof d);
+    discover_all(base, &d, true, true, false);
+    t = ttsr_new(&d);
+    json_t *partial = json_parse_str("{\"role\":\"assistant\",\"content\":[{\"type\":\"toolCall\",\"id\":\"c1\",\"name\":\"bash\"}]}");
+    const char *args = "{\"command\":\"echo zzz\"}";
+    ai_event_t tev = {.type = AI_EV_TOOLCALL_DELTA, .content_index = 0, .delta = args, .delta_len = strlen(args), .partial = partial};
+    ttsr_reset(t);
+    CHECK(!ttsr_on_event(t, &tev));
+    ttsr_drop_tool_buckets(t); /* the response ended aborted */
+    CHECK(!ttsr_take_tool_reminder(t, "c1"));
+    ttsr_reset(t);
+    CHECK(!ttsr_on_event(t, &tev));
+    char *tr = ttsr_take_tool_reminder(t, "c1");
+    CHECK(tr && strstr(tr, "tool body"));
+    free(tr);
+    ttsr_turn_end(t);
+    ttsr_reset(t);
+    CHECK(!ttsr_on_event(t, &tev));
+    CHECK(!ttsr_take_tool_reminder(t, "c1")); /* delivered once */
+    json_free(partial);
+    ttsr_free(t);
+    free(tf);
     discovery_free(&d);
     fs_rm_rf(base);
     free(a), free(b), free(c), free(rules), free(base);

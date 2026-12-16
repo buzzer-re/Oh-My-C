@@ -642,18 +642,19 @@ printf 'retry:\n  fallbackChains:\n    mock/mock-flaky:\n      - mock/mock-2\n' 
 out=$(timeout 60 "$B" --model mock/mock-flaky -p "bash:echo fb-ok" </dev/null 2>&1)
 [[ "$out" == *"Tool said: fb-ok"* && "$out" == *"Retrying (1/10): 429 Rate limit exceeded for mock-flaky"* && "$out" != *"Fallback:"* ]] && echo "   ok  retry fallback" || { echo "   FAIL retry fallback: $out"; fail=1; }
 tail -1 "$T/req.jsonl" | grep -q '"model": "mock-2"' && echo "   ok  fallback model used" || { echo "   FAIL fallback model used"; fail=1; }
-# omp 19.2.1's session order: the date/cwd placement before the prompt it stamps, the prompt digest (wyhash of the system
-# prompt blocks) between the prompt and the reply it was produced under, the exit record (session_exit) at the end
+# omp 19.7's session order: the date/cwd placement and the committed head (system prompt + pinned tool specs, written as
+# the first request sends it) before the prompt they precede, the exit record (session_exit) at the end; the head names
+# its model (provider NUL id NUL pin) and the declared tools' parameter hashes (Bun.hash base36)
 mkdir -p "$T/sessord"
 timeout 60 "$B" --model mock/mock-1 --session-dir "$T/sessord" -p "say:order" </dev/null >/dev/null 2>&1
-check "session entry order" "custom:date-cwd-reminder message:user custom:system-prompt-digest message:assistant custom:session_exit digest-hex True"  python3 -I -c '
+check "session entry order" "custom:date-cwd-reminder custom:committed-head message:user message:assistant custom:session_exit head mock|mock-1| True True"  python3 -I -c '
 import glob,json,re,sys
 f=glob.glob(sys.argv[1]+"/**/*.jsonl", recursive=True)[0]
 es=[json.loads(l) for l in open(f)]
 es=[e for e in es if e.get("type") in ("custom","message")]
 seq=" ".join(e["type"]+":"+(e.get("customType") or e["message"]["role"]) for e in es)
-d=[e["data"] for e in es if e.get("customType")=="system-prompt-digest"]
-print(seq, "digest-hex", bool(d) and re.fullmatch("[0-9a-f]{1,16}", d[0]) is not None)' "$T/sessord"
+d=[e["data"] for e in es if e.get("customType")=="committed-head"][0]
+print(seq, "head", d["modelKey"].replace("\0","|"), d["wire"]["tools"][0]["name"]=="read" and bool(d["systemPrompt"]), re.fullmatch("[0-9a-z]+", d["parameterHashes"]["read"]) is not None)' "$T/sessord"
 # the fallback's model_change records why it switched (omp 32707b85d7): {from, trigger, reason}
 mkdir -p "$T/fbcause"
 timeout 60 "$B" --model mock/mock-flaky --session-dir "$T/fbcause" -p "say:fb cause" </dev/null >/dev/null 2>&1
@@ -993,7 +994,7 @@ check "cache retention override" "Invalid cache retention for task.agentCacheRet
 # a task cancelled while it waits for a task.maxConcurrency permit settles and stops counting as running (omp 72eaa5c790)
 check "task unstarted settle" "stale running False"  python3 -I "$ROOT/tests/e2e/task_unstarted.py" "$B" "$T/agent-tu" "$T/agent/models.yml"
 # /shake elide drops an older turn's thinking whole and saves it to the artifact; the protected tail keeps its own (omp 276b053c4c)
-check "shake thinking" $'Shook 1 thinking block (~1500 tokens freed).\nold False True\ntail True\nartifact True'  python3 -I "$ROOT/tests/e2e/shake_thinking.py" "$B" "$T/shk"
+check "shake thinking" $'Shook 1 thinking block (~1500 tokens freed).\nold False True\ntail True\ntranscript True\nartifact True'  python3 -I "$ROOT/tests/e2e/shake_thinking.py" "$B" "$T/shk"
 # task.pendingJobs: handoff passes a finished subagent's background bash job to its parent; block reminds (omp b21bae3d38)
 check "pending jobs"   $'handoff True True\nblock True'  python3 -I "$ROOT/tests/e2e/pending_jobs.py" "$B" "$T/agent-pj" "$T/agent/models.yml" "$T/req.jsonl"
 # WP-22b: parent waits on background subagents (awaitingAsyncWork, deferred session_settled), nested settle, advisories, <id>.md

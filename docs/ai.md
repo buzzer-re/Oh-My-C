@@ -84,7 +84,9 @@ followed by its result, text and thinking on the first call and without the turn
   `serviceTiers`; `ultrafast` also reaches an OpenAI-family relay row that lists it), OpenRouter flex/scale/priority, Google flex/priority, Vertex/Fireworks priority,
   never `auto`) and `ai_realizes_priority_tier()` (Anthropic direct → `speed: "fast"` + the fast-mode
   beta). A request carries the session's per-family map (`opts.service_tiers`); `ai_stream()` picks
-  the entry for the request's model (Fireworks: `providers.fireworksTier`). The google-generative-ai
+  the entry for the request's model (Fireworks: `providers.fireworksTier`); an `ultrafast` selection the model cannot
+  send resolves to `priority` where the model realizes Fast, so `/ultrafast`, `:ultrafast` and a switch keep Fast
+  there (omp 6ef085418f). The google-generative-ai
   budget-thinking path does not forward `serviceTier`, like omp.
 - Model speeds (`service_tier.c`, omp `config/service-tier.ts` / `model-selector.ts`): a `:<speed>` selector suffix
   (`fast` priority, `ultrafast`, `slow` flex, `std` clears; unambiguous 2+ character abbreviations), last or right
@@ -711,6 +713,11 @@ Every request runs omp's image policy before the provider converts messages (`ag
    `[image omitted: undecodable <mime> data (<reason>)]` so one bad payload cannot poison every later request.
 4. **Byte budget** (`clampProviderContextImageBytes`) on budgeted hosts (official Anthropic 120 MB inline within
    the 128 MB body limit, keeping the newest user / tool-result images; Codex 24 MB; DeepSeek 40 MiB).
+
+Both clamps evict in steps (`steppedExcess`, omp b71f0e1662): the excess is rounded up to a multiple of
+`images.evictionStep` percent of the budget (default 25; `0` evicts exactly the excess), so while new images add less
+than a step the same oldest images stay dropped and every request still extends the previous one; the sent prefix
+moves once per step instead of once per image.
 
 The Anthropic provider then applies Claude's per-image contract (`prepareAnthropicImageContext`): any image over
 8000 px per side (2000 px when a request carries more than 20 images) or over 90% of the 10 MiB base64 cap is

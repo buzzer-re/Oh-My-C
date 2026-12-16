@@ -4,6 +4,7 @@
 
 #include "coding/advisor.h"
 #include "coding/judgment.h"
+#include "config/usage.h"
 #include "core/fs.h"
 #include "session/anon.h"
 #include "session/session.h"
@@ -337,14 +338,78 @@ static char *system_notice_title(const char *custom_type) {
     return r;
 }
 
+/* compactionLabel(method, "done", portableCompactionSymbols): a method's done label behind its portable glyph (an
+ * emoji presentation selector added where the glyph lacks one), "📦 Compacted" for an unknown method */
+static char *compaction_done_label(const char *method) {
+    static const char *const M[][3] = {
+        {"remote", "\xe2\x98\x81\xef\xb8\x8f", "Server compacted"}, {"snapcompact", "\xf0\x9f\x93\xb8", "Snapcompacted"},
+        {"handoff", "\xf0\x9f\xa4\x9d", "Handed off"},               {"soft", "\xf0\x9f\xaa\xb6", "Soft compacted"},
+        {"spotlight", "\xf0\x9f\x94\xa6", "Spotlit"},                {"shake", "\xf0\x9f\xab\xa8", "Shaken"},
+        {"smolscan", "\xf0\x9f\xa4\x8c", "Smolscanned"}};
+    for (size_t i = 0; i < ARRAY_LEN(M); i++)
+        if (str_eq(method, M[i][0])) return xasprintf("%s %s", M[i][1], M[i][2]);
+    return xstrdup("\xf0\x9f\x93\xa6 Compacted");
+}
+
+/* formatIdleCompactionLabel of an idle-compaction-marker's details (portable glyphs) */
+static char *idle_marker_label(const json_t *d) {
+    const char *method = json_get_str(d, "method"), *trigger = json_get_str(d, "trigger");
+    static const char *const KNOWN[] = {"remote", "snapcompact", "handoff", "soft", "spotlight", "shake", "smolscan"};
+    bool known = false;
+    for (size_t i = 0; i < ARRAY_LEN(KNOWN); i++) known |= str_eq(method, KNOWN[i]);
+    bool valid = known && (str_eq(trigger, "idle-timer") || str_eq(trigger, "cold-resume") || str_eq(trigger, "model-switch") ||
+                           str_eq(trigger, "shake")) &&
+                 json_is_num(json_get(d, "tokensBefore"));
+    char *action = compaction_done_label(valid ? method : NULL);
+    if (!valid) return action;
+    sb_t b = SB_INIT;
+    sb_append(&b, action);
+    free(action);
+    if (str_eq(trigger, "cold-resume")) sb_append(&b, " \xe2\x9d\x84\xef\xb8\x8f");
+    else if (str_eq(trigger, "idle-timer")) sb_append(&b, " \xc2\xb7 while idle");
+    else if (str_eq(trigger, "model-switch")) sb_append(&b, " \xc2\xb7 on model switch");
+    int64_t before = json_get_int(d, "tokensBefore", 0), after = json_get_int(d, "tokensAfter", -1),
+            freed = json_get_int(d, "tokensFreed", -1);
+    char *nb = usage_fmt_number((double)before, -1);
+    if (after >= 0 && before > 0) {
+        char *na = usage_fmt_number((double)after, -1);
+        sb_appendf(&b, " \xc2\xb7 %s \xe2\x86\x92 %s tokens", nb, na);
+        free(na);
+    } else if (freed > 0) {
+        char *nf = usage_fmt_number((double)freed, -1);
+        sb_appendf(&b, " \xc2\xb7 %s tokens freed", nf);
+        free(nf);
+    } else {
+        sb_appendf(&b, " \xc2\xb7 %s tokens", nb);
+    }
+    free(nb);
+    const char *fb = json_get_str(d, "fallbackFrom");
+    for (size_t i = 0; i < ARRAY_LEN(KNOWN); i++) {
+        static const char *const PENDING[] = {"Server compaction", "Snapcompact", "Handoff", "Soft compaction",
+                                              "Spotlight", "Shake", "Smolscan"};
+        if (str_eq(fb, KNOWN[i]) && !str_eq(fb, method)) sb_appendf(&b, " \xc2\xb7 fallback from %s", PENDING[i]);
+    }
+    return sb_detach(&b);
+}
+
 static void append_custom(strvec_t *l, const json_t *msg) {
+    if (str_eq(json_get_str(msg, "customType"), "idle-compaction-marker")) {
+        char *stamp = heading_stamp(msg), *lab = idle_marker_label(json_get(msg, "details"));
+        push_own(l, xasprintf("## %s%s\n", lab, stamp));
+        free(lab);
+        free(stamp);
+        return;
+    }
     char *content = content_text(json_get(msg, "content"), "[Image]");
     char *stamp = heading_stamp(msg);
     const char *s = content;
     while (*s && isspace((unsigned char)*s)) s++;
     bool notice = !strncmp(s, "<system-notice", 14) && (s[14] == '>' || isspace((unsigned char)s[14]));
     if (!notice) {
-        push_own(l, xasprintf("## %s%s\n", json_get_str(msg, "customType") ? json_get_str(msg, "customType") : "", stamp));
+        char *lab = str_eq(json_get_str(msg, "customType"), "handoff") ? compaction_done_label("handoff")
+                                                                        : xstrdup(json_get_str(msg, "customType") ? json_get_str(msg, "customType") : "");
+        push_own(l, xasprintf("## %s%s\n", lab, stamp));
+        free(lab);
         push(l, content);
         push(l, "\n");
     } else {
@@ -419,7 +484,9 @@ static void append_transcript(strvec_t *l, const json_t *messages) {
             push(l, json_get_str(msg, "summary"));
             push(l, "\n");
         } else if (str_eq(role, "compactionSummary")) {
-            push_own(l, xasprintf("## Compaction Summary%s\n", stamp));
+            char *lab = compaction_done_label(json_get_str(msg, "method"));
+            push_own(l, xasprintf("## %s%s\n", lab, stamp));
+            free(lab);
             push_own(l, xasprintf("(%lld tokens before compaction)\n", (long long)json_get_int(msg, "tokensBefore", 0)));
             push(l, json_get_str(msg, "summary"));
             push(l, "\n");
@@ -1011,6 +1078,7 @@ json_t *dump_context_messages(const json_t *path) {
         json_set_str(m, "role", "compactionSummary");
         json_set_str(m, "summary", json_get_str(c, "summary") ? json_get_str(c, "summary") : "");
         json_set_int(m, "tokensBefore", json_get_int(c, "tokensBefore", 0));
+        if (json_get_str(c, "method")) json_set_str(m, "method", json_get_str(c, "method"));
         double ts = iso_ms(json_get_str(c, "timestamp"));
         json_set(m, "timestamp", isfinite(ts) ? json_int((int64_t)ts) : json_null());
         json_push(out, m);

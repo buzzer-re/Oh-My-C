@@ -4,6 +4,7 @@
 #include "memory.h"
 
 #include "coding/app.h"
+#include "coding/head.h"
 #include "coding/memstore.h"
 #include "config/settings.h"
 #include "core/fs.h"
@@ -1798,7 +1799,7 @@ void memory_command(struct app *a, const char *args, memory_cmd_result_t *out) {
     } else if (!strcmp(action, "reset") || !strcmp(action, "clear")) {
         if (local && local_clear(a, &err) != 0) res(out, "error", NULL, xasprintf("Memory clear failed: %s", err));
         else {
-            app_rebuild_system_prompt(a);
+            head_force(a); /* cleared memory leaves the prompt now, even while the cache is warm */
             res(out, "info", NULL, xstrdup("Memory data cleared and system prompt refreshed."));
         }
     } else if (!strcmp(action, "enqueue") || !strcmp(action, "rebuild")) {

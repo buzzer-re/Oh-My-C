@@ -155,6 +155,7 @@ static json_t *branch_of(const char *spec) {
                                "\"content\":\"<system-reminder>eval</system-reminder>\",\"display\":false}}");
             break;
         case 'S': e = json_parse_str("{\"type\":\"custom_message\",\"customType\":\"eval-state-context\",\"content\":\"eval\",\"display\":false}"); break;
+        case 'c': e = json_parse_str("{\"type\":\"reset_boundary\"}"); break;
         case 'x': e = json_parse_str("{\"type\":\"custom_message\",\"customType\":\"extension-prompt\",\"content\":\"check the build\",\"display\":true}"); break;
         case 'd':
             e = json_parse_str("{\"type\":\"custom_message\",\"customType\":\"bash-row\",\"content\":\"ls\",\"display\":true,\"excludeFromContext\":true}");
@@ -199,6 +200,10 @@ static void restore_tails(void) {
     CHECK(restorable("u"));
     CHECK(!restorable("uan"));    /* a normal exit after a finished turn */
     CHECK(!restorable("uAn"));    /* an abort a normal exit followed */
+    /* /clear starts a new transcript: what it cut off is not restored (omp 63a8a6c4d5) */
+    CHECK(!restorable("uc"));
+    CHECK(!restorable("useAc"));
+    CHECK(restorable("ucu"));
 }
 
 static void restore_jobs(void) {

@@ -128,6 +128,9 @@ json_t *session_get(const session_t *s, const char *id); /* borrowed */
 void session_branch(session_t *s, const char *entry_id);   /* moves leaf */
 void session_reset_leaf(session_t *s);
 json_t *session_path_to(const session_t *s, const char *leaf_id); /* owned array of borrowed->cloned entries root..leaf */
+/* assistantCacheUsage: prompt-cache counters of the session's own assistant turns on the active branch since the latest
+ * compaction or /clear (no side requests, subagent rollups or earlier history) */
+void session_assistant_cache_usage(const session_t *s, double *input, double *cache_read, double *cache_write);
 json_t *session_children(const session_t *s, const char *id);      /* owned array of entries */
 
 /* SessionEntryIndex.treePosition (omp c9f03a4657): where the active leaf sits in the tree once it is off the tip of a

@@ -25,5 +25,7 @@ void keywords_glow_spec(int keyword, double *hue_from, double *hue_to, double *l
 /* the hidden notices the prompt triggers, in table order: owned array of developer messages
  * {role, content, attribution:"user", customType:"<id>-notice", display:false, timestamp} */
 json_t *keywords_notices(struct app *a, const char *text);
+/* `<keyword id>-notice`: a magic keyword notice's custom type (MAGIC_KEYWORD_NOTICE_TYPES) */
+bool keywords_is_notice_type(const char *type);
 
 #endif

@@ -16,8 +16,10 @@ void ttsr_reset(ttsr_t *t);
 /* TtsrManager.resetSession (omp ec0f18532e): a new transcript (/new, RPC new_session) starts with no repeat history;
  * the rules stay registered. /clear and compaction keep it. */
 void ttsr_reset_session(ttsr_t *t);
-/* TtsrCoordinator.onTurnEnd: one more completed turn for the repeat gap */
+/* TtsrCoordinator.onTurnEnd: one more completed turn for the repeat gap; undelivered tool reminders are dropped */
 void ttsr_turn_end(ttsr_t *t);
+/* an aborted or errored response runs none of its calls: their buckets go, unmarked, so a retry can deliver them */
+void ttsr_drop_tool_buckets(ttsr_t *t);
 /* Feed a streaming event. Returns true when the stream must be interrupted now. */
 bool ttsr_on_event(ttsr_t *t, const ai_event_t *ev);
 /* After an interrupt: owned injection text (ttsr-interrupt.md for each pending rule) or NULL; clears pending

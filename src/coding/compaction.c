@@ -1,6 +1,7 @@
 /* compaction.c - context maintenance (see compaction.h). */
 #include "ai/anthropic_threads.h"
 #include "coding/compaction.h"
+#include "session/shakedelta.h"
 
 #include "ai/dialect.h"
 #include "ai/provider_anthropic.h"
@@ -162,13 +163,13 @@ static int64_t nonmessage_tokens(app_t *a) {
     char *sys = json_dump(a->agent->system_prompt, 0);
     int64_t n = text_tokens(sys);
     free(sys);
-    for (size_t i = 0; i < a->agent->tools.n; i++) {
-        json_t *w = agent_tool_wire(a->agent->tools.v[i]);
+    json_t *tools = agent_request_tools(a->agent), *w;
+    json_arr_foreach(tools, i, w) {
         char *d = json_dump(w, 0);
         n += text_tokens(d);
         free(d);
-        json_free(w);
     }
+    json_free(tools);
     pthread_mutex_unlock(&a->agent->mu);
     return n;
 }
@@ -946,8 +947,7 @@ static bool anthropic_compact(app_t *a, const ai_model_t *m, const prep_t *p, co
     /* the live system prompt and tools, so the summarized prefix matches what the turns sent */
     pthread_mutex_lock(&a->agent->mu);
     json_t *sys = json_clone(a->agent->system_prompt);
-    json_t *tools = json_arr();
-    for (size_t i = 0; i < a->agent->tools.n; i++) json_push(tools, agent_tool_wire(a->agent->tools.v[i]));
+    json_t *tools = agent_request_tools(a->agent); /* the committed head the turns sent */
     pthread_mutex_unlock(&a->agent->mu);
     /* transform the whole history as the live turn does, then cut it. Date/cwd reminder controls are the only messages
      * the transform inserts: count past them, and leave out any at the cut, so the kept turns follow the summarized
@@ -1729,17 +1729,10 @@ static char *placeholder(const region_t *r, size_t index, const char *artifact) 
     return xasprintf("[shaken ~%lld tokens]", (long long)r->tokens);
 }
 
-static int cmp_region_start(const void *x, const void *y) {
-    const region_t *const *a = x, *const *b = y;
-    long sa = (*a)->tool ? -1 : (long)(*a)->start, sb = (*b)->tool ? -1 : (long)(*b)->start;
-    return sb < sa ? -1 : sb > sa;
-}
-
 static int shake_elide_locked(app_t *a, const shake_cfg_t *cfg_in, bool require_artifact, bool tool_results_only, app_shake_result_t *res);
 
 /* shake("elide"): returns -1 when a required artifact could not be saved. */
-/* edits the session's entries in place: holds the session lock so another thread's locked read (a transcript
- * rebuild) never sees a half-edited entry */
+/* plans on the model's view and appends its delta under the session lock, so the branch cannot move in between */
 static int shake_elide(app_t *a, const shake_cfg_t *cfg_in, bool require_artifact, bool tool_results_only, app_shake_result_t *res) {
     session_lock(a->session);
     int rc = shake_elide_locked(a, cfg_in, require_artifact, tool_results_only, res);
@@ -1747,9 +1740,52 @@ static int shake_elide(app_t *a, const shake_cfg_t *cfg_in, bool require_artifac
     return rc;
 }
 
+/* the model's view of the branch: session entries (cloned) with the shake deltas applied (getModelBranchView) */
+static json_t *model_branch(app_t *a, entvec_t *out) {
+    json_t *path = a->session->leaf_id ? session_path_to(a->session, a->session->leaf_id) : json_arr(), *e;
+    shake_project_branch(path);
+    json_arr_foreach(path, i, e) vec_push(out, e);
+    return path;
+}
+
+/* #commitShake: the pass becomes a shake-delta entry that edits only the model's view of its ancestors (the transcript
+ * keeps the original messages), then the live context is rebuilt from that view */
+static void commit_shake(app_t *a, json_t *ops, const app_shake_result_t *res, int64_t tokens_before) {
+    json_t *d = json_obj();
+    json_set_int(d, "at", now_ms());
+    json_set(d, "ops", ops);
+    json_t *mk = json_obj();
+    json_set_str(mk, "method", "shake");
+    json_set_str(mk, "trigger", "shake");
+    json_set_int(mk, "tokensBefore", tokens_before);
+    json_set_int(mk, "tokensFreed", res->tokens_freed);
+    json_set(d, "marker", mk);
+    session_append_custom(a->session, SHAKE_DELTA_TYPE, d);
+    app_reload_context(a);
+    advisor_reset(a->advisor);
+}
+
+static json_t *edit_op(const char *kind, const json_t *entry) {
+    json_t *op = json_obj();
+    json_set_str(op, "entryId", json_get_str(entry, "id"));
+    json_set_str(op, "kind", kind);
+    return op;
+}
+
+/* shakePlanDelta's replacement fields, in its key order */
+static json_t *replace_op(const json_t *entry, const char *replacement, const char *kind) {
+    json_t *op = json_obj();
+    json_set_str(op, "entryId", json_get_str(entry, "id"));
+    json_set_str(op, "level", "elide");
+    json_set_str(op, "replacement", replacement);
+    json_set_int(op, "replacementTokens", text_tokens(replacement));
+    json_set_str(op, "kind", kind);
+    return op;
+}
+
 static int shake_elide_locked(app_t *a, const shake_cfg_t *cfg_in, bool require_artifact, bool tool_results_only, app_shake_result_t *res) {
     entvec_t ents = {0};
-    branch_entries(a, &ents);
+    json_t *view = model_branch(a, &ents);
     shake_cfg_t cfg = *cfg_in;
     cfg.boundary = latest_kept_boundary(ents.v, ents.n);
     regions_t regions = {0};
@@ -1765,6 +1801,7 @@ static int shake_elide_locked(app_t *a, const shake_cfg_t *cfg_in, bool require_
     if (!regions.n) {
         regions_free(&regions);
         vec_free(&ents);
+        json_free(view);
         return 0;
     }
     /* artifact offload */
@@ -1777,67 +1814,51 @@ static int shake_elide_locked(app_t *a, const shake_cfg_t *cfg_in, bool require_
     if (require_artifact && !artifact) {
         regions_free(&regions);
         vec_free(&ents);
+        json_free(view);
         return -1;
     }
-    VEC(region_t *) order = {0};
-    for (size_t i = 0; i < regions.n; i++) vec_push(&order, &regions.v[i]);
-    char **ph = xcalloc(regions.n, sizeof *ph);
+    int64_t before = stored_context_tokens(a);
+    json_t *ops = json_arr();
     int64_t orig = 0, repl = 0;
     for (size_t i = 0; i < regions.n; i++) {
-        ph[i] = regions.v[i].thinking ? xstrdup("") : placeholder(&regions.v[i], i, artifact); /* thinking leaves none */
-        orig += regions.v[i].tokens;
-        repl += text_tokens(ph[i]);
-        if (regions.v[i].tool) res->tool_results_dropped++;
-        else if (regions.v[i].thinking) res->thinking_dropped += regions.v[i].blocks;
-        else res->blocks_dropped++;
-    }
-    xqsort(order.v, order.n, sizeof *order.v, cmp_region_start);
-    for (size_t k = 0; k < order.n; k++) {
-        region_t *r = order.v[k];
-        const char *p = ph[r - regions.v];
-        json_t *m = json_get(r->entry, "message");
-        if (r->thinking) continue; /* after the index-addressed regions below */
-        if (r->tool) {
-            json_t *kept = json_arr(), *b;
-            bool replaced = false;
-            json_arr_foreach(json_get_arr(m, "content"), x, b) {
-                if (!str_eq(json_get_str(b, "type"), "text")) json_push(kept, json_clone(b));
-                else if (!replaced && json_get_str(b, "text") && *json_get_str(b, "text")) {
-                    json_push(kept, text_block(p));
-                    replaced = true;
-                }
-            }
-            json_set(m, "content", kept);
-            json_set_int(m, "prunedAt", now_ms());
+        region_t *r = &regions.v[i];
+        if (r->thinking) { /* thinking leaves no placeholder */
+            json_push(ops, edit_op("thinking", r->entry));
+            orig += r->tokens;
+            res->thinking_dropped += r->blocks;
             continue;
         }
-        json_t *owner = str_eq(json_get_str(r->entry, "type"), "message") ? m : r->entry;
-        json_t *c = json_get(owner, "content");
-        json_t *slot = r->block < 0 ? c : json_at(c, (size_t)r->block);
-        const char *text = r->block < 0 ? json_sv(c) : json_get_str(slot, "text");
-        if (!text || r->end > strlen(text)) continue;
-        char *nt = xasprintf("%.*s%s%s", (int)r->start, text, p, text + r->end);
-        if (r->block < 0) json_set_str(owner, "content", nt);
-        else json_set_str(slot, "text", nt);
-        free(nt);
-        if (owner == m && str_eq(json_get_str(m, "role"), "assistant"))
-            json_set_int(m, "elidedOutputTokens", json_get_int(m, "elidedOutputTokens", 0) + MAX(0, r->tokens - text_tokens(p)));
+        char *ph = placeholder(r, i, artifact);
+        orig += r->tokens;
+        repl += text_tokens(ph);
+        json_t *m = json_get(r->entry, "message");
+        if (r->tool) {
+            json_t *op = replace_op(r->entry, ph, "toolResult");
+            json_set_str(op, "toolCallId", json_get_str(m, "toolCallId"));
+            json_set(op, "digest", json_str_own(shake_result_digest(json_get_arr(m, "content"))));
+            json_push(ops, op);
+            res->tool_results_dropped++;
+        } else {
+            json_t *owner = str_eq(json_get_str(r->entry, "type"), "message") ? m : r->entry;
+            json_t *c = json_get(owner, "content");
+            const char *text = r->block < 0 ? json_sv(c) : json_get_str(json_at(c, (size_t)r->block), "text");
+            json_t *op = replace_op(r->entry, ph, "block");
+            json_set_int(op, "blockIndex", r->block);
+            json_set_int(op, "start", (int64_t)shake_utf16_len(text, r->start));
+            json_set_int(op, "end", (int64_t)shake_utf16_len(text, r->end));
+            json_set_int(op, "tokens", r->tokens);
+            json_set(op, "digest", json_str_own(shake_digest(text + r->start, r->end - r->start)));
+            json_push(ops, op);
+            res->blocks_dropped++;
+        }
+        free(ph);
     }
-    for (size_t i = 0; i < regions.n; i++) {
-        if (!regions.v[i].thinking) continue;
-        json_t *m = json_get(regions.v[i].entry, "message");
-        json_set(m, "content", strip_thinking(json_get(m, "content")));
-    }
-    for (size_t i = 0; i < regions.n; i++) free(ph[i]);
-    free(ph);
-    vec_free(&order);
     res->tokens_freed = MAX(0, orig - repl);
     free(artifact);
     regions_free(&regions);
     vec_free(&ents);
-    session_rewrite(a->session);
-    app_reload_context(a);
-    advisor_reset(a->advisor);
+    json_free(view);
+    commit_shake(a, ops, res, before);
     return 1;
 }
 
@@ -1851,15 +1872,18 @@ void app_shake(app_t *a, const char *mode, app_shake_result_t *r) {
         shake_elide(a, &AGGRESSIVE_SHAKE, false, false, r);
         return;
     }
-    session_lock(a->session); /* edits entries in place (see shake_elide) */
+    session_lock(a->session); /* the branch view must not move under the pass (see shake_elide) */
     shake_blocks_locked(a, r);
     session_unlock(a->session);
 }
 
+/* /shake images | thinking: what each message would lose, counted on the model's view */
 static void shake_blocks_locked(app_t *a, app_shake_result_t *r) {
     entvec_t ents = {0};
-    branch_entries(a, &ents);
+    json_t *view = model_branch(a, &ents);
     bool images = !strcmp(r->mode, "images");
+    int64_t before_all = stored_context_tokens(a);
+    json_t *ops = json_arr();
     for (size_t i = 0; i < ents.n; i++) {
         json_t *e = ents.v[i];
         const char *type = json_get_str(e, "type");
@@ -1879,33 +1903,34 @@ static void shake_blocks_locked(app_t *a, app_shake_result_t *r) {
             json_free(kept);
             continue;
         }
-        if (images && !json_len(kept) && owner == e) json_push(kept, text_block("[image removed]"));
-        json_set(owner, "content", kept);
+        if (images && !json_len(kept)) json_push(kept, text_block("[image removed]"));
+        json_set(owner, "content", kept); /* the view is a copy */
         r->tokens_freed += MAX(0, before - cmp_message_tokens(owner));
+        json_push(ops, edit_op(images ? "images" : "thinking", e));
         if (images) r->images_dropped += dropped;
         else r->thinking_dropped += dropped;
     }
     vec_free(&ents);
+    json_free(view);
     if (r->images_dropped + r->thinking_dropped == 0) {
         r->tokens_freed = 0;
+        json_free(ops);
         return;
     }
-    session_rewrite(a->session);
-    app_reload_context(a);
-    advisor_reset(a->advisor);
+    commit_shake(a, ops, r, before_all);
 }
 
 /* shake-types.ts formatShakeSummary */
 char *app_shake_summary(const app_shake_result_t *r) {
     if (!strcmp(r->mode, "images")) {
         int n = r->images_dropped;
-        return n == 0 ? xstrdup("No images found in this session.") : xasprintf("Dropped %d image%s from this session.", n, n == 1 ? "" : "s");
+        return n == 0 ? xstrdup("No images in the model context.") : xasprintf("Dropped %d image%s from the model context.", n, n == 1 ? "" : "s");
     }
     if (!strcmp(r->mode, "thinking")) {
         int n = r->thinking_dropped;
-        if (n == 0) return xstrdup("No thinking blocks found in this session.");
+        if (n == 0) return xstrdup("No thinking blocks in the model context.");
         char *freed = r->tokens_freed > 0 ? xasprintf(" (~%lld tokens freed)", (long long)r->tokens_freed) : xstrdup("");
-        char *s = xasprintf("Dropped %d thinking block%s from this session%s.", n, n == 1 ? "" : "s", freed);
+        char *s = xasprintf("Dropped %d thinking block%s from the model context%s.", n, n == 1 ? "" : "s", freed);
         free(freed);
         return s;
     }
@@ -1966,8 +1991,7 @@ static bool handoff_build(app_t *a, const char *focus, handoff_req_t *h, char **
         while (pi >= 0 && json_len(msgs) > (size_t)pi) json_free(json_arr_remove(msgs, json_len(msgs) - 1));
     }
     h->sys = json_clone(a->agent->system_prompt);
-    h->tools = json_arr();
-    for (size_t i = 0; i < a->agent->tools.n; i++) json_push(h->tools, agent_tool_wire(a->agent->tools.v[i]));
+    h->tools = agent_request_tools(a->agent);
     h->main_sid = a->agent->session_id ? xstrdup(a->agent->session_id) : NULL;
     pthread_mutex_unlock(&a->agent->mu);
     json_push(msgs, user_text(prompt ? prompt : "", "agent"));
@@ -3108,6 +3132,8 @@ static int cmp_auto_locked(app_t *a, cmp_reason_t reason, bool will_retry, int64
     if (reason != CMP_IDLE && !settings_bool("compaction.enabled", true)) return CMP_NONE;
     if (a->compacting || !a->session) return CMP_NONE;
     /* every threshold caller and strategy goes through here, so the fixed-context gate lives here once */
+    /* a competing threshold pass would invalidate the background handoff's snapshot (omp bc5b941da7) */
+    if (reason == CMP_THRESHOLD && a->cmp_bg) return CMP_NONE;
     if (reason == CMP_THRESHOLD && threshold_fixed_context_dead_end(a)) return CMP_BLOCKED;
     strvec_t methods = cmp_method_order(a);
     if (!methods.n) {
@@ -3129,6 +3155,13 @@ static int cmp_auto_locked(app_t *a, cmp_reason_t reason, bool will_retry, int64
         if (!forced && str_eq(m, "remote") && a->model && remote_spec_failed(a, a->model) &&
             later_usable(&methods, idx + 1, reason, a->model, false)) {
             LOGD("Skipping remote compaction after a failed speculative attempt model=%s/%s", a->model->provider, a->model->id);
+            continue;
+        }
+        /* a native remote pass of history already over the model's window would be rejected: a later method runs
+         * (omp 0b9f4e9799; omc has no compaction.remoteEndpoint, which would still be tried) */
+        if (!forced && str_eq(m, "remote") && a->model && a->model->context_window > 0 &&
+            later_usable(&methods, idx + 1, reason, a->model, false) && stored_context_tokens(a) > a->model->context_window) {
+            LOGD("Skipping native remote compaction of history over the model's window model=%s/%s", a->model->provider, a->model->id);
             continue;
         }
         picked_any = true;

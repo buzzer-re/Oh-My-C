@@ -50,3 +50,19 @@ cmp = [e.get("method") for e in ents if e.get("type") == "compaction"]
 turns = [b for b in reqs if b not in ho]
 print("refreshes=%d handoff_tail=%s compaction=%s next_has_doc=%s" % (sum(b.get("max_tokens") == 0 or b.get("stream") is False for b in reqs), tail,
       ",".join(map(str, cmp)), "## Goal" in json.dumps(turns[-1]["messages"]) if turns else None))' "$T/cw-bridge.jsonl" "$T/cwagent"
+# committed request heads (omp b71f0e1662): a host tool registered while the prompt cache is warm is held (same system
+# prompt and tools, a hidden tool-roster notice), /refresh folds it, and a second /refresh has nothing to apply
+mkdir -p "$T/hhagent"
+printf 'providers:\n  anthropic:\n    modelOverrides:\n      claude-opus-4-6:\n        promptCache:\n          short: 300\n' > "$T/hhagent/models.yml"
+printf 'modelRoles:\n  default: anthropic/claude-opus-4-6\nproviders:\n  cacheWarming: off\n' > "$T/hhagent/config.yml"
+env MOCK_CACHE_TOKENS=5000 MOCK_LOG="$T/hh.jsonl" python3 -I "$ROOT/tests/e2e/mock_providers.py" $CWPORT & CWPID=$!
+for _ in $(seq 50); do (exec 3<>/dev/tcp/127.0.0.1/$CWPORT) 2>/dev/null && break; sleep 0.1; done
+env OMC_CODING_AGENT_DIR="$T/hhagent" ANTHROPIC_API_KEY=sk-ant-api-test OMC_NO_TITLE=1 OMC_PROVIDER_URL_REWRITE="https://api.anthropic.com=http://127.0.0.1:$CWPORT" \
+    timeout 90 python3 -I "$ROOT/tests/e2e/head_hold_rpc.py" "$B" "$T/hh.jsonl" > "$T/hh.out" 2>&1 </dev/null
+kill $CWPID 2>/dev/null; wait $CWPID 2>/dev/null
+check "head held while warm" "held-system True
+held-tools True
+roster-notice True
+folded-tools True
+notice-once True
+outputs Applied the held context changes. The next request rewrites the cached prompt (one cache break). | Nothing to apply; the model already has the current context."  cat "$T/hh.out"

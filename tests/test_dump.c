@@ -112,7 +112,7 @@ static void test_format(void) {
                      "{\"role\":\"toolResult\",\"toolCallId\":\"c1\",\"toolName\":\"bash\",\"isError\":true,\"content\":[{\"type\":\"text\",\"text\":\"boom\\nmore\"},{\"type\":\"image\",\"data\":\"x\",\"mimeType\":\"image/png\"}]},"
                      "{\"role\":\"custom\",\"customType\":\"lsp-notice\",\"content\":\"<system-notice>a ```` b</system-notice>\",\"display\":false},"
                      "{\"role\":\"custom\",\"customType\":\"plain\",\"content\":[{\"type\":\"text\",\"text\":\"x\"},{\"type\":\"image\"}]},"
-                     "{\"role\":\"compactionSummary\",\"summary\":\"S\",\"tokensBefore\":1234},"
+                     "{\"role\":\"compactionSummary\",\"summary\":\"S\",\"tokensBefore\":1234,\"method\":\"soft\"},"
                      "{\"role\":\"branchSummary\",\"summary\":\"B\",\"fromId\":\"abc\"},"
                      "{\"role\":\"bashExecution\",\"command\":\"echo x\",\"output\":\"x\",\"exitCode\":2,\"cancelled\":false,\"excludeFromContext\":false},"
                      "{\"role\":\"bashExecution\",\"command\":\"secret\",\"output\":\"\",\"excludeFromContext\":true}"
@@ -126,7 +126,7 @@ static void test_format(void) {
         "// Listing files\n// now\n```yaml\ncommand: ls\ntimeout: 5\n```\n\n\n"
         "### Tool Result: bash\n(error)\n```\nboom\nmore\n```\n[Image output]\n\n"
         "## System Notice: LSP\n\n`````xml\n<system-notice>a ```` b</system-notice>\n`````\n\n\n"
-        "## plain\n\nx\n[Image]\n\n\n## Compaction Summary\n\n(1234 tokens before compaction)\n\nS\n\n\n"
+        "## plain\n\nx\n[Image]\n\n\n## \xf0\x9f\xaa\xb6 Soft compacted\n\n(1234 tokens before compaction)\n\nS\n\n\n"
         "## Branch Summary\n\n(from branch: abc)\n\nB\n\n\n## Bash Execution\n\nRan `echo x`\n```\nx\n```\n\n[exit code 2]";
     CHECK_STR(t, want);
     free(t);

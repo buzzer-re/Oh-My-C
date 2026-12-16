@@ -5,6 +5,7 @@
 #include "coding/agents.h"
 
 #include "coding/discovery.h"
+#include "config/model_resolver.h"
 #include "config/settings.h"
 #include "core/embed.h"
 #include "core/fs.h"
@@ -849,6 +850,20 @@ agent_tool_t *tool_task_new(tool_env_t *env) {
         json_t *a = json_obj();
         json_set_str(a, "name", k);
         json_set_str(a, "description", json_get_str(v, "description") ? json_get_str(v, "description") : "");
+        /* configuredAgentModels: the candidates its override or frontmatter names, in spawn order, role aliases
+         * expanded; the role is named only when the whole selector is one alias (static config, cache stable) */
+        char *src;
+        strvec_t pats = mr_agent_configured_patterns(k, v, NULL, &src);
+        if (pats.n) {
+            json_t *ms = json_arr();
+            for (size_t pi = 0; pi < pats.n; pi++) json_push_str(ms, pats.v[pi]);
+            json_set(a, "models", ms);
+            strvec_t sel = mr_pattern_list(src);
+            if (sel.n == 1 && sel.v[0][0] == '@' && strcmp(sel.v[0], pats.v[0])) json_set_str(a, "modelRole", sel.v[0]);
+            strvec_free(&sel);
+        }
+        strvec_free(&pats);
+        free(src);
         json_set_bool(a, "readOnly", agent_def_read_only(v));
         /* the declared grant, so the spawner routes on capability (e.g. no shell); unset = full toolset. `yield` is
          * internal plumbing, never a capability the spawner routes on */

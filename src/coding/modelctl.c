@@ -342,11 +342,13 @@ bool app_set_ultrafast_mode(app_t *a, bool enabled) {
         if (str_eq(a->tiers.openai, "ultrafast")) app_set_service_tier_family(a, "openai", NULL);
         return true;
     }
-    if (!m || !str_eq(ai_service_tier_family(m), "openai") || !ai_should_send_service_tier("ultrafast", m)) {
+    /* a model without Ultrafast that realizes Fast takes the selection as its `priority` fallback (omp 6ef085418f) */
+    bool ultra = m && ai_should_send_service_tier("ultrafast", m);
+    if (!m || !str_eq(ai_service_tier_family(m), "openai") || (!ultra && !ai_realizes_priority_tier("priority", m))) {
         app_notice(a, "info", "The current model does not offer the Ultrafast service tier.");
         return false;
     }
-    rearm_tier(a, m, "ultrafast");
+    rearm_tier(a, m, ultra ? "ultrafast" : "priority");
     app_set_service_tier_family(a, "openai", "ultrafast");
     return true;
 }

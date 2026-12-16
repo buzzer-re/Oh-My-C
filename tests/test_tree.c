@@ -129,6 +129,33 @@ static void test_cut_leaf(void) {
     session_free(s);
 }
 
+/* userTurnForRewind (omp 304496793d): a rewound prompt takes its preludes (a keyword notice, an attachment notice) along,
+ * but not the turn before it or a notice of another prompt; the image goes back with its recorded source path */
+static void test_rewind_preludes(void) {
+    session_t *s = session_in_memory("/tmp/rewindpre");
+    char a1[64], u2[64];
+    add(s, user("first"));
+    snprintf(a1, 64, "%s", add(s, assistant("answer")));
+    json_t *kw = json_parse_str("{\"type\":\"custom_message\",\"customType\":\"ultrathink-notice\",\"content\":\"think\","
+                                "\"display\":false,\"attribution\":\"user\",\"promptPrelude\":true}");
+    session_append_entry(s, kw);
+    json_t *att = json_parse_str("{\"type\":\"custom_message\",\"customType\":\"image-attachment\",\"content\":\"img\","
+                                 "\"display\":false,\"attribution\":\"user\",\"promptPrelude\":true,"
+                                 "\"details\":{\"index\":1,\"path\":\"/tmp/shot.png\"},\"timestamp\":1700000000000}");
+    session_append_entry(s, att);
+    json_t *um = json_parse_str("{\"role\":\"user\",\"attribution\":\"user\",\"timestamp\":1700000000000,\"content\":["
+                                "{\"type\":\"text\",\"text\":\"look [Image #1]\"},{\"type\":\"image\",\"data\":\"AAAA\",\"mimeType\":\"image/png\"}]}");
+    snprintf(u2, 64, "%s", add(s, um));
+    const json_t *entry = session_get(s, u2);
+    json_t *atts = NULL;
+    char *parent = app_rewound_turn_parent(s, entry, json_get(entry, "message"), &atts);
+    CHECK(str_eq(parent, a1));
+    CHECK(json_len(atts) == 1 && str_eq(json_get_str(json_at(atts, 0), "path"), "/tmp/shot.png"));
+    free(parent);
+    json_free(atts);
+    session_free(s);
+}
+
 static void test_branch_summary(void) {
     char ids[16][64];
     session_t *s = seeded(ids);
@@ -920,6 +947,7 @@ int main(void) {
     tui_theme_t *th = tui_theme_load("titanium", TUI_COLOR_TRUECOLOR, &err);
     if (th) tui_theme_set(th);
     free(err);
+    test_rewind_preludes();
     test_branch_summary();
     test_tree_selector();
     test_tree_branches();

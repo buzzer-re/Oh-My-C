@@ -71,6 +71,9 @@ agent_end(messages added in this run)
   message is emitted as soon as it and every earlier call have results.
   **Follow-ups** (`agent_follow_up`) are delivered only when the run would otherwise stop. Modes expose these as RPC
   `steer` / `follow_up`, and the TUI queues them from the composer.
+- **Fallback primary restore** (`retry.fallbackRevertPolicy` `cooldown-expiry`): a retry fallback goes back to the
+  primary once its cooldown ended, at the next prompt, a scheduled continuation, or (omp 3302291966) where a tool batch
+  leads into a new turn of a running tool loop (not after a `pause_turn` reply, nor during an open retry saga).
 - **Failed turns** (agent-loop.ts `createAbortedToolResult`): every tool call of a turn that ended in error or
   aborted gets a synthetic error result (`Tool call was not executed because the provider stream ended with an error
   before the tool could run: <error>` / `Tool execution was aborted: <error>`, details `{__synthetic, source:
@@ -289,9 +292,8 @@ assistant message, and then the whole session is written at once.
   `title-fork` (owned by the prompt it forked from), the title model `title`. `/session` and RPC
   `get_session_stats` add the usage of `model_usage` entries on the active branch since the latest compaction's kept
   window or `/clear` (omp `forEachActiveModelUsage`), and `/session` counts a `task` result's subagent usage.
-- **`system-prompt-digest`** custom entry (omp `recordReplyPrompt`): before a primary reply with output joins the
-  branch, the digest of the prompt it was produced under (the request's system prompt blocks chained through Zig's
-  wyhash, seeded with the block count, as hex), unless it is already the branch's newest record.
+- **`committed-head`** custom entry: the request head a primary request first sent (see Committed request heads); omp
+  19.7 dropped the `system-prompt-digest` record it replaces.
 - **Exit diagnostics** (`coding/restore.c`, omp `session/exit-diagnostics.ts`): every `tool_execution_start` event
   appends a `tool_execution_start` custom entry before the tool runs (`{toolCallId, toolName, startedAt, args?, intent?}`,
   `args` only the `command` / `path` arguments, each cut at 200 UTF-16 units plus `…`), so the result follows it on the
@@ -339,8 +341,8 @@ assistant message, and then the whole session is written at once.
   (`session_current_path`, `session_leaf_dup`, `session_title_dup`, `session_path_to`, `session_get`,
   `session_build_context*`): the TUI rebuilds the transcript on `auto_compaction_end` while the worker keeps
   appending, the status line shows the title the worker may rename, RPC `get_entries` / `get_tree` run beside a
-  prompt. Every mutation holds the session's recursive mutex, and code that edits entries in place (shake, the prune
-  passes, the dead-end warning stamp in `compaction.c`) wraps the edit in `session_lock` / `session_unlock`. Never
+  prompt. Every mutation holds the session's recursive mutex, and code that edits entries in place (the prune passes,
+  the dead-end warning stamp in `compaction.c`) or plans on the branch before appending (shake) wraps the edit in `session_lock` / `session_unlock`. Never
   hold the session lock while waiting on the UI thread.
 
 ### Compaction (`src/coding/compaction.c`)
@@ -384,7 +386,14 @@ chars/4 estimates (omp uses its tokenizer); provider usage floors them where omp
   the context. Handoff is skipped for overflow; snapcompact is not implemented (explicit
   `/compact snapcompact` reports it, the ladder passes over it). Shake elides tool results and large
   fenced/XML regions outside a protected recent tail into a `local://N.log` spill and falls back when the
-  context stays above the recovery band. Handoff generates the document over the live context
+  context stays above the recovery band. A shake (and `/shake images|thinking`) never rewrites history: it appends a
+  `shake-delta-v1` custom entry whose ops (`src/session/shakedelta.c`, omp `shake-delta.ts`) edit only the model's view
+  of the entries before it, each checked by a wyhash digest of the text it replaces (block splices address UTF-16
+  offsets), with a `{method: "shake", trigger: "shake", tokensBefore, tokensFreed}` marker. Every context build and the
+  next shake read that projected view, so the transcript keeps the original messages; omp's sessions replay the same
+  way, including its collapsed tool exchanges (emptied call, `[collapsed 1 tool call (<tool>) — recover: …]` in the
+  result) and its legacy-free op set (a `toolCallArg` op is never replayed, omp efd53c27ef). A delta is a prompt-cache
+  prefix boundary like a compaction. Summaries say "model context" ("Dropped N images from the model context."). Handoff generates the document over the live context
   (`tool_choice: none`, `auto-handoff-threshold-focus.md`; `compaction.handoffSaveToDisk` writes
   `handoff-<time>.md` to the session artifacts) and commits it with `method: "handoff"`, rendered
   through `handoff-summary-context.md`. A document without a `## Goal` heading line (text before it is allowed) is
@@ -434,7 +443,7 @@ The result applies at the first safe boundary: between tool turns (`cmp_mid_turn
 (`cmp_after_turn`), or once idle through the mode's hook (the TUI's UI thread, RPC under its run lock). Messages that
 arrived meanwhile stay after the summary verbatim. A newer compaction, a reset or a branch change that dropped the
 snapshot discards it ("Conversation changed while compacting; discarded the summary"); Esc in the TUI, `abort` and
-`abortCompaction` cancel it ("Compaction cancelled"). Auto-compaction may still run meanwhile. The TUI shows
+`abortCompaction` cancel it ("Compaction cancelled"). A threshold pass waits for it (omp bc5b941da7) rather than discarding its snapshot. The TUI shows
 `Compacting context in the background… (Esc to cancel)` in the working row while idle and a right-aligned HUD row with
 its clock above the working row beside a turn; it reports "Compaction complete" or "Compaction failed: …". RPC
 `handoff` runs in the background with one `manual_compaction_start {mode: "handoff"}` / `_end` pair.
@@ -461,8 +470,46 @@ missing value is nothing); `--system-prompt-template` or a discovered `SYSTEM_TE
 fails the launch (`error: Invalid system prompt template: TemplateError: …`), a `systemPromptTemplates` file that
 fails to render is logged and the bundled prompt is used.
 
-`app_rebuild_system_prompt()` re-renders it when tools, plan mode or memory change. The prompt is
-byte-stable across turns: the volatile date and cwd ride on user messages instead (below).
+`app_rebuild_system_prompt()` proposes a re-render when tools, MCP servers, skills, memory, settings or workspace roots
+change; whether it reaches the model now is the committed head's decision (below). The prompt is byte-stable across
+turns: the volatile date and cwd ride on user messages instead (below).
+
+### Committed request heads (`src/coding/head.c`)
+
+Every request is an extension of the last, except at a sanctioned fold (omp b71f0e1662; `session-tools.ts`
+`#commitHead`, `agent-session.ts` `headFoldAllowed`). Each model has a committed head: the base system prompt and the
+pinned tool specs (`agent_t.wire_tools`, omp `WireTools`) its requests send, keyed by provider, model id and upstream
+pin (`agent_model_key`, omp `wireModelKey`). Calls always execute against the live tools; only the wire moves at a fold.
+
+- **Fold or hold.** A live change renders a candidate over live state (`app_render_base`) and folds it when allowed:
+  the head was never sent, the model's prompt cache is persistent, cold (`cachewarm_prefix_warm`: the branch's newest
+  cached reply of that model, or the warmer's live entry, is past its lifetime, or a compaction or missed refresh
+  followed it) and no dispatched request is writing it, or a forced event happened since the head was folded.
+  `context.applyToolChangesImmediately` also folds a change of the declared tools. Otherwise the change is held:
+  the hidden `tool-roster-notice` (tools enabled, withdrawn, with changed parameters, or restored, each told once),
+  the `mcp-instructions-notice`, the tool-command mount notice and the `skill-notice` tell the model, with the next
+  user prompt and at the next tool-loop boundary. Reverting a change clears what it held. The notice baselines
+  (skills, MCP instructions and routes, mounted commands) follow only what a fold declared (`app_render_commit`).
+- **Reconcile** (`head_before_call`, the agent's `before_request` hook): before each model call held drift folds once
+  allowed (a cache that went cold during a pause), an unsent head re-pins the live tools for free, and a model change
+  takes that model's own head: one still warm from earlier in this process (or persisted on the branch) is reused
+  unchanged, so a round trip back reads its cache.
+- **Forced events** (`head_force`): compaction, shake, tool-output pruning (`app_reload_context`), `/memory clear`,
+  plan mode changes and `/refresh`. `/refresh` (`head_refresh`, omp `foldHead`) rereads context files, rules and skills
+  from disk and folds when the live head differs ("Applied the held context changes. The next request rewrites the
+  cached prompt (one cache break)."), else answers "Nothing to apply; the model already has the current context.".
+- **Persistence.** The first request that sends a fold writes a `committed-head` custom entry
+  (`{version, modelKey, systemPrompt, wire: {modelKey, tools, standby: [], intentTracing, pruned: false},
+  parameterHashes}`; parameter hashes are `Bun.hash(JSON.stringify(schema))` in base 36, so omp reads them), placed
+  before the prompt's user message as omp's queued write lands. A transcript change (resume, `/new`, a switch,
+  branch or tree move, `/clear`) restarts the heads: the branch's newest head for the current model (searched back to a
+  `/clear` boundary) stays committed while its cache may be warm; one another version rendered counts as folded before
+  the restart, so it folds at its next use. HTML exports keep the entry with its data cleared (`entriesForExport`).
+- Side requests that share the conversation prefix (compaction summaries, handoff, ephemeral turns) send the
+  committed tool head too.
+- Not ported: provider tool carries (Anthropic tool controls, OpenAI Responses `additional_tools`, standby tools),
+  extension prompt rewrites, security-setting and account-failover folds (omc has neither the security scan,
+  secret obfuscation nor retry account rotation), and a fork inheriting its parent's prompt-cache key.
 
 ### Prompt templates (`src/prompt/template.c`)
 
@@ -536,9 +583,9 @@ misses); a missing path or a file not named `SKILL.md` is logged as a warning. T
 skill's description as authored, whitespace collapsed to one line, never cut or model-condensed, so its trigger words
 reach the model (omp 5ad9e0ab89 removed the routing-hint compression); the `/skillful` notice lists them the same way.
 
-The system prompt lists a snapshot of the skills taken at startup (and on a cwd change). A skill that `learn` or
-`manage_skill` writes or deletes mid-session reloads the registry only, so `skill://` and `/skill:` find it at once
-while the prompt stays byte-identical for the provider cache. A `skill://` name no loaded skill owns rediscovers the
+The system prompt lists the skills its committed head declared. A skill that `learn` or `manage_skill` writes or
+deletes mid-session reloads the registry only, so `skill://` and `/skill:` find it at once while the prompt keeps its
+list until the next fold. A `skill://` name no loaded skill owns rediscovers the
 main session's skills (at most once every 2 seconds; a subagent's list is fixed). The model learns of what changed
 through a hidden `skill-notice` message (`prompts/system/skill-notice.md`) that rides with the next user prompt:
 skills added, skills whose description changed, and skills removed, compared with the prompt's list plus the notices
@@ -666,7 +713,8 @@ replaced by one refresh. `cache_warming_start`/`_end` carry the `method`.
 
 Under `title.generator: fork` (the default), when the reply to the user's first substantive message
 begins, a side request on the same model, system prompt, tools and history asks for a card title
-such as `🧪 FLAKY: Fix flaky park tests`. This reuses the prompt cache. Low-signal input
+such as `🧪 FLAKY: Fix flaky park tests` (a code of 1-8 capitals or digits; a longer one keeps its first character
+and drops later vowels before the cut, `NOTIFICATIONS` → `NTFCTNS`). This reuses the prompt cache. Low-signal input
 (greetings, acks) is skipped. The `tiny` generator and the fallback use the title model with
 `title-system.md`: the tiny/commit/smol role candidates are asked in turn, and a provider error or an unusable reply
 (empty, cut off after `<title>`, over the length limits) moves on to the next one, while a clean decline (a closed
@@ -753,6 +801,10 @@ tools are `exclusive` and mountable as bash tool commands.
   `mcp:` (or a `task.agentMcp` entry, which replaces it) names the MCP servers the child and its own subagents see:
   absent, `*` or `true` every server, `none`, `false`, an empty or malformed value none; other servers' tools,
   instructions and `mcp://` resources are hidden, and with none the `mcp://` listing goes too.
+  The task tool's agent list names each agent's configured model candidates in spawn order (`task.agentModelOverrides`,
+  else the frontmatter `model`; role aliases expanded, the role shown when the whole selector is one alias, e.g.
+  `` (configured models: `@slow` = `p/m`; your model if none is usable) ``), from static config only so the description
+  stays cache stable (`mr_agent_configured_patterns`, shared with the spawn path).
   `task.agentCacheRetentionOverrides` sets one agent's `providers.cacheRetention` (not its children's).
   `task.maxIdleAgents` (default 16) caps the finished subagents kept live: past it the longest idle release their
   session (status `parked`) and a message revives them.

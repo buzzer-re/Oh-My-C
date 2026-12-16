@@ -3,6 +3,7 @@
  * tools/resolve.ts's propose dispatch, plus model-controls.ts getRoleModelCycle / applyRoleModel). */
 #include "tools/toolcmd.h"
 #include "coding/app.h"
+#include "coding/head.h"
 
 #include "config/model_resolver.h"
 #include "config/settings.h"
@@ -438,7 +439,7 @@ void app_enter_plan_mode(app_t *a, const char *plan_file, bool apply_model) {
     install_propose(a);
     if (apply_model) app_plan_apply_model(a);
     append_mode_change(a, "plan", p);
-    app_rebuild_system_prompt(a);
+    head_force(a); /* a plan mode change is a forced head fold */
     /* sendPlanModeContext({deliverAs: "steer"}): a running turn gets the rules now */
     if (agent_is_running(a->agent)) {
         json_t *m = app_plan_mode_message(a);
@@ -525,7 +526,7 @@ static void exit_plan(app_t *a, bool approval, bool restore) {
     /* the read-only rules stop applying: a stale copy in history would read as live (omp #20375) */
     drop_plan_context(a);
     append_mode_change(a, "none", NULL);
-    app_rebuild_system_prompt(a);
+    head_force(a); /* a plan mode change is a forced head fold */
 }
 
 void app_exit_plan_mode(app_t *a, bool approval) { exit_plan(a, approval, true); }
@@ -696,7 +697,7 @@ static char *propose_auto(tool_env_t *env, const char *title, bool *is_error, js
     a->env->propose_plan = NULL;
     drop_plan_context(a);
     app_plan_record_approval(a, path);
-    app_rebuild_system_prompt(a);
+    head_force(a); /* a plan mode change is a forced head fold */
     char *aerr = NULL;
     char *saved = app_plan_autosave(a, rt, content, &aerr);
     *details = json_obj();
@@ -951,7 +952,7 @@ void app_exit_plan_mode_silently(app_t *a) {
     a->plan_mode = false;
     a->env->propose_plan = NULL;
     drop_plan_context(a);
-    app_rebuild_system_prompt(a);
+    head_force(a); /* a plan mode change is a forced head fold */
 }
 
 /* ---------- --plan-yolo (session/prewalk.ts armPlanYoloIfNeeded / #finalizePlanYoloProposal) ---------- */
@@ -969,7 +970,7 @@ void app_plan_yolo_arm(app_t *a) {
     a->plan_mode = true;
     a->plan_reference_sent = false;
     install_propose(a);
-    app_rebuild_system_prompt(a);
+    head_force(a); /* a plan mode change is a forced head fold */
 }
 
 static char *propose_yolo(tool_env_t *env, const char *title, bool *is_error, json_t **details) {
@@ -1012,7 +1013,7 @@ static char *propose_yolo(tool_env_t *env, const char *title, bool *is_error, js
     session_append_model_change(a->session, label, NULL);
     free(label);
     if (a->plan_yolo_has_thinking) app_set_thinking(a, a->plan_yolo_thinking);
-    app_rebuild_system_prompt(a);
+    head_force(a); /* a plan mode change is a forced head fold */
     char *m = xasprintf("Plan-yolo: plan approved, switched to %s/%s to implement \"%s\".", target->provider, target->id, rt);
     yolo_notice(a, "info", m);
     free(m);

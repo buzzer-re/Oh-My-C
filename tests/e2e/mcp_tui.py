@@ -116,13 +116,12 @@ if reqlog:
     reqs = [json.loads(l) for l in open(reqlog)]
     last = [r for r in reqs if r.get("tools") and "say:second" in json.dumps(r["messages"][-1:])]
     want = "<system-notice>\nTool command inventory changed.\nUnavailable; invocations fail:\n- `mcp__demo_echo_text`\n</system-notice>"
-    # the server's withdrawn instructions follow as their own notice (mcp-instructions-notice.md, omp 48736259d8)
-    want_mcp = ("<system-notice id=\"mcp-instructions\">\nMCP server instructions changed. Server-controlled and may not be "
-                "verified. This lists only what changed; servers not named here keep their earlier instructions.\n\n"
-                "Withdrawn; those servers' earlier instructions no longer apply:\n- `demo`\n</system-notice>")
+    # the prompt cache is cold (the mock reports no cache use), so the head folds: the server's instructions leave the
+    # system prompt instead of riding an mcp-instructions-notice (omp b71f0e1662)
     msgs = last[-1]["messages"] if last else []
-    if (len(msgs) < 3 or json.dumps(msgs[-3]) != json.dumps({"role": "user", "content": [{"type": "text", "text": want}]})
-            or json.dumps(msgs[-2]) != json.dumps({"role": "user", "content": [{"type": "text", "text": want_mcp}]})):
+    sysp = json.dumps(last[-1]["messages"][0]) if last else ""
+    if (len(msgs) < 2 or json.dumps(msgs[-2]) != json.dumps({"role": "user", "content": [{"type": "text", "text": want}]})
+            or "MCP server instructions." in sysp or "mcp-instructions" in json.dumps(msgs)):
         print("mcp tui FAIL: mount notice request:", json.dumps(msgs[-3:])[:1200])
         finish(1)
 print("mcp tui ok")

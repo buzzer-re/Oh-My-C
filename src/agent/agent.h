@@ -183,6 +183,9 @@ typedef struct {
                                 char **reason);
     /* Called after a tool finished; may modify the result. */
     void (*after_tool)(void *ud, agent_t *a, const json_t *tool_call, tool_result_t *res);
+    /* A loop request is about to read the system prompt and tools (omp reconcileHead + noteHeadInFlight): the host
+     * may fold its committed head first. Called on the loop's thread without agent locks held. */
+    void (*before_request)(void *ud, agent_t *a);
     /* Transform the message list right before an LLM call (compaction, injections). Return owned array or NULL. */
     json_t *(*transform_context)(void *ud, agent_t *a, const json_t *messages);
     /* Rewrite a finalized assistant message in place before it reaches the context, the UI or tool dispatch
@@ -230,6 +233,11 @@ struct agent {
     const ai_model_t *model;
     ai_effort_t thinking;
     json_t *system_prompt; /* array of strings */
+    /* the committed tool head (omp WireTools, agent.ts commitWireTools): the exact specs requests to `wire_key`'s model
+     * send until the host commits another, while `tools` (what calls execute) follows live state; NULL: live specs */
+    json_t *wire_tools;
+    char *wire_key; /* agent_model_key of the model the specs were pinned for (wire_key_len bytes) */
+    size_t wire_key_len;
     json_t *messages;      /* full history (owned) */
     VEC(agent_tool_t *) tools;
     VEC(agent_tool_t *) all_tools; /* includes hidden tools */
@@ -279,6 +287,13 @@ void agent_set_model(agent_t *a, const ai_model_t *m);
 void agent_set_system_prompt(agent_t *a, const char *prompt); /* single string; NULL clears */
 void agent_set_system_prompt_parts(agent_t *a, json_t *parts); /* takes ownership (array) */
 void agent_add_tool(agent_t *a, agent_tool_t *t);              /* takes ownership */
+/* wireModelKey: provider, model id and upstream pin, NUL-separated (owned; *len gets its length) */
+char *agent_model_key(const ai_model_t *m, size_t *len);
+json_t *agent_live_wire_tools(agent_t *a); /* the specs the live tools render now (owned array) */
+/* the tool specs a request to the current model sends: the committed head when pinned for it, else live (owned) */
+json_t *agent_request_tools(agent_t *a);
+/* pins `tools` (owned; NULL clears) as the committed tool head for the model `key` (key_len bytes) */
+void agent_set_wire_tools(agent_t *a, json_t *tools, const char *key, size_t key_len);
 agent_tool_t *agent_find_tool(agent_t *a, const char *name);
 void agent_remove_tool(agent_t *a, const char *name);
 void agent_set_active_tools(agent_t *a, const strvec_t *names); /* NULL => all non-hidden */

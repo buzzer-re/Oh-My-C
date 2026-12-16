@@ -108,34 +108,6 @@ static char *format_endpoint(const char *url) {
     return q;
 }
 
-/* shouldEnableAppendOnlyContext (config/append-only-context-mode.ts) */
-static bool append_only(const char *setting, const ai_model_t *m) {
-    if (str_eq(setting, "on")) return true;
-    if (str_eq(setting, "off")) return false;
-    if (!m) return false;
-    static const char *const PREFER[] = {"deepseek", "ollama", "ollama-cloud", "lm-studio", "llama.cpp",
-                                         "google", "google-vertex"};
-    for (size_t i = 0; i < ARRAY_LEN(PREFER); i++)
-        if (str_eq(m->provider, PREFER[i])) return true;
-    if (str_starts(m->provider, "xiaomi") || (m->base_url && strstr(m->base_url, "xiaomimimo.com"))) return true;
-    const char *u = m->base_url ? strstr(m->base_url, "://") : NULL;
-    if (u) {
-        u += 3;
-        size_t hl = strcspn(u, ":/?#");
-        char *host = xstrndup(u, hl);
-        for (char *p = host; *p; p++) *p = (char)tolower((unsigned char)*p);
-        bool local = !strcmp(host, "localhost") || !strcmp(host, "127.0.0.1") || !strcmp(host, "0.0.0.0") ||
-                     !strcmp(host, "[::1]") || str_starts(host, "10.") || str_starts(host, "192.168.") || str_ends(host, ".local");
-        if (!local && str_starts(host, "172.")) {
-            int oct = atoi(host + 4);
-            local = oct >= 16 && oct <= 31;
-        }
-        free(host);
-        if (local) return true;
-    }
-    return m->compat && json_get(m->compat, "supportsStore") && json_get_bool(m->compat, "supportsStore", false);
-}
-
 /* ---------- /session info overlay (overlays/session-info-overlay.ts) ---------- */
 
 typedef struct {
@@ -311,15 +283,6 @@ static char *session_info_text(ui_t *u) {
     kv_int(s, "Tool Results:", json_get_int(st, "toolResults", 0));
     kv_int(s, "Total:", total_msgs);
     sb_append(s, "\n");
-    {
-        const char *setting = settings_str("provider.appendOnlyContext", "auto");
-        bool on = append_only(setting, mdl);
-        char *label = on ? S(TUI_TC_SUCCESS, "active") : S(TUI_TC_DIM, "inactive");
-        char *sl = str_eq(setting, "auto") ? xasprintf("%s (%s)", setting, mdl ? mdl->provider : "?") : xstrdup(setting);
-        char *v = xasprintf("%s (setting: %s)", label, sl);
-        kv(s, "Append-Only:", v);
-        free(label), free(sl), free(v);
-    }
     head(s, "Tokens");
     kv_int(s, "Input:", in);
     kv_int(s, "Output:", out);

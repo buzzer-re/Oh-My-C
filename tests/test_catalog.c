@@ -816,6 +816,24 @@ static void test_fallback_image_budget(const char *dir) {
     fs_write(yml, "fallbackImageCountBudget: 50\n", 29);
     catalog_reload_models_file();
     CHECK(ai_image_count_budget(&m) == 50);
+    /* images.evictionStep (default 25%): 51 or 55 images over a budget of 50 drop the oldest 12 alike, so requests keep
+     * extending the same prefix until the next step (omp steppedExcess) */
+    m.input_image = true;
+    for (int n = 50; n <= 55; n += 5) {
+        int total = n == 50 ? 51 : n;
+        json_t *msgs = json_arr();
+        for (int i = 0; i < total; i++) {
+            json_t *msg = json_parse_str("{\"role\":\"user\",\"content\":[{\"type\":\"image\",\"data\":\"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==\",\"mimeType\":\"image/png\"}]}");
+            json_push(msgs, msg);
+        }
+        ai_prepare_context_images(msgs, &m, NULL, NULL);
+        int left = 0;
+        json_t *msg, *b;
+        json_arr_foreach(msgs, i, msg) json_arr_foreach(json_get_arr(msg, "content"), k, b) left += str_eq(json_get_str(b, "type"), "image");
+        CHECK(left == total - 12);
+        json_free(msgs);
+    }
+    m.input_image = false;
     m.provider = "openrouter";
     CHECK(ai_image_count_budget(&m) == 90); /* a catalog rule outranks it */
     m.provider = "gateway-x";

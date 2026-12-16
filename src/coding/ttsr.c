@@ -235,6 +235,23 @@ static bool already(const trule_list_t *v, const trule_t *r) {
     return false;
 }
 
+/* a tool call's bucket holds the rule (TtsrCoordinator #perToolInjections) */
+static bool bucketed(const ttsr_t *t, const trule_t *r) {
+    const char *k;
+    json_t *list, *x;
+    json_obj_foreach(t->tool_reminders, i, k, list) json_arr_foreach(list, j, x) if (str_eq(json_sv(x), r->rule->name)) return true;
+    return false;
+}
+
+static void unbucket(ttsr_t *t, const trule_t *r) {
+    const char *k;
+    json_t *list;
+    json_obj_foreach(t->tool_reminders, i, k, list) {
+        for (size_t j = json_len(list); j-- > 0;)
+            if (str_eq(json_sv(json_at(list, j)), r->rule->name)) json_free(json_arr_remove(list, j));
+    }
+}
+
 /* PARTIAL_TOOL_CHECK_INTERVAL_MS: a check re-derives the call's whole arguments, so not every delta gets one */
 #define PARTIAL_TOOL_CHECK_INTERVAL_MS 250
 
@@ -310,17 +327,24 @@ bool ttsr_on_event(ttsr_t *t, const ai_event_t *ev) {
         if (!scope_matches(r, b)) continue;
         if (!rx_is_match(r->rx, text, tlen, from)) continue;
         if (mode_interrupts(r->interrupt, kind)) {
+            unbucket(t, r); /* the interrupt's reminder carries it (omp 34ef50f7f1) */
             vec_push(&t->pending, r);
             interrupt = true;
         } else if (kind == 3 && b->tool_id) {
+            /* claimed by another call's bucket (or already this one's): one delivery per rule (omp 33fa29a1cb). Repeat
+             * memory is committed only when the reminder is delivered: a turn that ends aborted or errored drops the
+             * bucket, and its retry must still be able to deliver the rule (omp 7df0fe7a30) */
+            if (bucketed(t, r)) continue;
             json_t *list = json_get_arr(t->tool_reminders, b->tool_id);
             if (!list) {
                 list = json_arr();
                 json_set(t->tool_reminders, b->tool_id, list);
             }
             json_push_str(list, r->rule->name);
-            mark_injected(t, r, t->message_count); /* a tool reminder lands in the triggering turn */
         } else {
+            /* a prose match is delivered by the notice, which does not depend on the loop running the call: it takes
+             * the rule out of the tool buckets (omp 21cc93ea30) */
+            unbucket(t, r);
             vec_push(&t->deferred, r);
         }
     }
@@ -381,8 +405,10 @@ char *ttsr_take_tool_reminder(ttsr_t *t, const char *id) {
         trule_list_t rs = {0};
         json_t *x;
         json_arr_foreach(list, i, x) {
-            const trule_t *r = find_rule(t, json_sv(x));
-            if (r) vec_push(&rs, r);
+            trule_t *r = (trule_t *)find_rule(t, json_sv(x));
+            if (!r) continue;
+            vec_push(&rs, r);
+            mark_injected(t, r, t->message_count); /* delivered: a tool reminder lands in the triggering turn */
         }
         sb_t b = SB_INIT;
         render_rules(&b, "coding-agent/prompts/system/ttsr-tool-reminder.md", rs.v, rs.n);
@@ -416,5 +442,17 @@ void ttsr_turn_end(ttsr_t *t) {
     if (!t) return;
     pthread_mutex_lock(&t->mu);
     t->message_count++;
+    /* the turn's calls have all run or been skipped: an undelivered bucket must not keep claiming its rules (omp
+     * a13df85ff0, f439429b8c) */
+    json_free(t->tool_reminders);
+    t->tool_reminders = json_obj();
+    pthread_mutex_unlock(&t->mu);
+}
+
+void ttsr_drop_tool_buckets(ttsr_t *t) {
+    if (!t) return;
+    pthread_mutex_lock(&t->mu);
+    json_free(t->tool_reminders);
+    t->tool_reminders = json_obj();
     pthread_mutex_unlock(&t->mu);
 }

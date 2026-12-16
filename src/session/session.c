@@ -2,6 +2,7 @@
 #include <pthread.h>
 #include "session.h"
 #include "session/blobs.h"
+#include "session/shakedelta.h"
 #include "session/trace.h"
 #include "tools/outsink.h"
 
@@ -661,7 +662,8 @@ static json_t *runtime_identity(void) {
  * (appendCustomEntry / appendCustomMessageEntry) */
 static json_t *build_entry(json_t *entry, const char *id, json_t *parent) {
     static const char *const CUSTOM[] = {"customType", "data", NULL};
-    static const char *const CUSTOM_MSG[] = {"customType", "content", "display", "details", "attribution", "excludeFromContext", NULL};
+    static const char *const CUSTOM_MSG[] = {"customType", "content", "display", "details", "attribution", "excludeFromContext",
+                                             "promptPrelude", NULL};
     const char *type = json_get_str(entry, "type");
     const char *const *lead = str_eq(type, "custom") ? CUSTOM : str_eq(type, "custom_message") ? CUSTOM_MSG : NULL;
     json_t *e = json_obj();
@@ -670,7 +672,9 @@ static json_t *build_entry(json_t *entry, const char *id, json_t *parent) {
         if (json_get(entry, lead[i])) json_set(e, lead[i], json_clone(json_get(entry, lead[i])));
     json_set_str(e, "id", id);
     json_set(e, "parentId", parent ? parent : json_null());
-    json_set(e, "timestamp", json_str_own(iso8601_now()));
+    /* a custom message keeps its initiating message's own time (appendCustomMessageEntry) */
+    const json_t *ts = str_eq(type, "custom_message") ? json_get(entry, "timestamp") : NULL;
+    json_set(e, "timestamp", json_str_own(json_is_num(ts) ? iso8601_from_ms(json_get_int(entry, "timestamp", 0)) : iso8601_now()));
     json_set(e, "runtime", runtime_identity());
     const char *k;
     json_t *v;
@@ -1369,6 +1373,28 @@ bool session_compaction_readable(const json_t *c, const char *provider, const ch
     return str_eq(json_get_str(oa, "provider"), provider) && responses_api(api);
 }
 
+void session_assistant_cache_usage(const session_t *s, double *input, double *cache_read, double *cache_write) {
+    *input = *cache_read = *cache_write = 0;
+    /* leaf back to the latest compaction or /clear, through borrowed entries (the status line asks on every paint) */
+    session_lock(s);
+    size_t guard = 0;
+    for (const char *id = s->leaf_id; id && guard++ < 10000000;) {
+        const json_t *e = session_get(s, id);
+        if (!e) break;
+        const char *t = json_get_str(e, "type");
+        if (str_eq(t, "compaction") || str_eq(t, "reset_boundary")) break;
+        const json_t *m = str_eq(t, "message") ? json_get_obj(e, "message") : NULL;
+        const json_t *u = str_eq(json_get_str(m, "role"), "assistant") ? json_get_obj(m, "usage") : NULL;
+        if (u) {
+            *input += json_get_num(u, "input", 0);
+            *cache_read += json_get_num(u, "cacheRead", 0);
+            *cache_write += json_get_num(u, "cacheWrite", 0);
+        }
+        id = json_get_str(e, "parentId");
+    }
+    session_unlock(s);
+}
+
 void session_build_context(const session_t *s, session_context_t *out) {
     session_build_context_as(s, NULL, NULL, out);
 }
@@ -1377,6 +1403,7 @@ void session_build_context_as(const session_t *s, const char *provider, const ch
     memset(out, 0, sizeof(*out));
     out->messages = json_arr();
     json_t *path = session_current_path(s);
+    shake_project_branch(path); /* the model's view: shake deltas edit their ancestors */
     reader_t rd = {provider, api};
     build_context_path(path, out, &rd);
     json_free(path);
@@ -1400,7 +1427,11 @@ void session_build_context_for(const json_t *path, session_context_t *out) {
     memset(out, 0, sizeof(*out));
     out->messages = json_arr();
     reader_t rd = {NULL, NULL};
-    build_context_path(path, out, &rd);
+    json_t *own = NULL, *e;
+    json_arr_foreach((json_t *)path, i, e) if (!own && shake_is_delta(e)) own = json_clone(path);
+    if (own) shake_project_branch(own);
+    build_context_path(own ? own : path, out, &rd);
+    json_free(own);
 }
 
 static void build_context_path(const json_t *path, session_context_t *out, const reader_t *rd) {

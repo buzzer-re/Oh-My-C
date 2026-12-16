@@ -93,6 +93,7 @@ static ssize_t find_tail(json_t *const *ents, size_t n) {
     bool custom_prompt = false;
     for (size_t i = n; i-- > 0;) {
         const json_t *e = ents[i];
+        if (is_type(e, "reset_boundary")) break; /* /clear starts a new transcript (omp 63a8a6c4d5) */
         if (is_type(e, "custom_message")) {
             if (!str_eq(json_get_str(e, "customType"), EVAL_STATE_CONTEXT_TYPE) && !json_get_bool(e, "excludeFromContext", false))
                 custom_prompt = true;
@@ -123,11 +124,13 @@ static bool find_unfinished(json_t *const *ents, size_t n, bool assume_exit, unf
     memset(out, 0, sizeof *out);
     ssize_t exit_at = -1;
     session_exit_t ex = {0};
-    for (size_t i = n; i-- > 0;)
+    for (size_t i = n; i-- > 0;) {
+        if (is_type(ents[i], "reset_boundary")) break;
         if (read_exit(ents[i], &ex)) {
             exit_at = (ssize_t)i;
             break;
         }
+    }
     ssize_t tail_at = find_tail(ents, n);
     const json_t *tail = tail_at >= 0 ? msg_of(ents[tail_at]) : NULL;
     if (!tail) return false;
@@ -137,6 +140,7 @@ static bool find_unfinished(json_t *const *ents, size_t n, bool assume_exit, unf
     if (has_role(tail, "assistant") && !has_tool_calls(tail)) return false;
     const json_t *prev = NULL;
     for (ssize_t i = tail_at; i >= 0 && !prev; i--) {
+        if (is_type(ents[i], "reset_boundary")) break;
         const json_t *m = msg_of(ents[i]);
         if (has_role(m, "assistant")) prev = m;
     }
@@ -157,6 +161,7 @@ static bool false_abort_after_snapshot(json_t *const *ents, size_t abort_at) {
     if (!abort || !has_role(abort, "assistant") || json_get(abort, "completedAt")) return false;
     for (size_t i = abort_at; i-- > 0;) {
         const json_t *e = ents[i];
+        if (is_type(e, "reset_boundary")) break;
         if (!is_type(e, "message") && !is_type(e, "custom_message")) continue;
         if (!is_eval_snapshot_entry(e)) return false;
         return !has_restorable(ents, i + 1);
@@ -168,6 +173,7 @@ static bool false_abort_after_snapshot(json_t *const *ents, size_t abort_at) {
  * (not even a normal exit), unless that abort only closed an idle eval snapshot */
 static bool has_restorable(json_t *const *ents, size_t n) {
     ssize_t tail_at = find_tail(ents, n);
+    if (tail_at < 0) return false;
     session_exit_t ex;
     for (size_t i = n; i-- > 0 && (ssize_t)i > tail_at;)
         if (read_exit(ents[i], &ex) && str_eq(ex.kind, "normal")) return false;
@@ -278,7 +284,13 @@ static void pending_marker(json_t *pending, json_t *marker) {
 
 json_t *restore_pending_tool_calls(json_t *const *ents, size_t n) {
     json_t *pending = json_obj();
-    for (size_t i = 0; i < n; i++) {
+    size_t start = 0; /* after the last /clear boundary */
+    for (size_t i = n; i-- > 0;)
+        if (is_type(ents[i], "reset_boundary")) {
+            start = i + 1;
+            break;
+        }
+    for (size_t i = start; i < n; i++) {
         const json_t *m = msg_of(ents[i]);
         if (m) {
             if (has_role(m, "toolResult")) { /* applyMessageEntry */
@@ -306,6 +318,7 @@ static json_t *interrupted_tool_results(json_t *const *ents, size_t n) {
     json_t *out = json_arr();
     const json_t *tail = NULL, *assistant = NULL;
     for (size_t i = n; i-- > 0 && !assistant;) {
+        if (is_type(ents[i], "reset_boundary")) break;
         const json_t *m = msg_of(ents[i]);
         if (!m) continue;
         if (!tail) tail = m;
@@ -435,6 +448,7 @@ bool restore_last_batch_started(const json_t *branch) {
     /* lastToolBatch: the branch's last assistant with tool calls since its last user prompt */
     size_t n = json_len(branch), at = n;
     for (size_t i = n; i > 0 && at == n; i--) {
+        if (is_type(json_at(branch, i - 1), "reset_boundary")) return false;
         const json_t *m = msg_of(json_at(branch, i - 1));
         if (!m) continue;
         if (has_role(m, "user")) return false;
@@ -594,7 +608,10 @@ json_t *restore_unsettled_bash_jobs(const json_t *branch) {
     strvec_t call_ids = {0}, call_labels = {0};
     running_t run = {{0}, {0}};
     const json_t *e;
+    size_t start = 0; /* after the last /clear boundary */
+    json_arr_foreach((json_t *)branch, i, e) if (is_type(e, "reset_boundary")) start = i + 1;
     json_arr_foreach((json_t *)branch, i, e) {
+        if (i < start) continue;
         if (is_type(e, "custom_message")) {
             if (str_eq(json_get_str(e, "customType"), "async-result")) forget_details(json_get(e, "details"), &run, true);
             continue;
