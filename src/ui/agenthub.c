@@ -2283,6 +2283,8 @@ static bool activity_key(hub_t *h, const tui_key_t *k) {
         if (h->act_view.n) h->follow = false, h->act_sel = MIN(h->act_sel + 1, (int)h->act_view.n - 1);
     } else if (is_char(k, 'k') || tui_kb(k, "tui.select.up")) {
         if (h->act_view.n) h->follow = false, h->act_sel = MAX(h->act_sel - 1, 0);
+    } else if (tui_key_matches(k, "home") || tui_key_matches(k, "end")) { /* the first / last row (omp 45a2089bf8) */
+        if (h->act_view.n) h->follow = false, h->act_sel = tui_key_matches(k, "home") ? 0 : (int)h->act_view.n - 1;
     } else if (is_enter(k)) {
         if (h->act_sel < (int)h->act_view.n) {
             char *id = xstrdup(h->acts.v[h->act_view.v[h->act_sel]].agent);
@@ -2344,6 +2346,8 @@ static bool table_key(hub_t *h, const tui_key_t *k) {
         if (n) select_row(h, MIN(h->sel + 1, n - 1));
     } else if (is_char(k, 'k') || tui_kb(k, "tui.select.up")) {
         if (n) select_row(h, MAX(h->sel - 1, 0));
+    } else if (tui_key_matches(k, "home") || tui_key_matches(k, "end")) { /* the first / last agent (omp 45a2089bf8) */
+        if (n) select_row(h, tui_key_matches(k, "home") ? 0 : n - 1);
     } else if (is_enter(k)) {
         const json_t *r = sel_ref(h);
         if (r) {
