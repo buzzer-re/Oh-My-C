@@ -273,7 +273,7 @@ static void panel_init(panel_t *p, const char *question, const char *title) {
     memset(p, 0, sizeof *p);
     char *base = title && *title ? xstrdup(title) : xasprintf("/btw %s", question);
     char *t = tui_replace_tabs(base);
-    p->base_title = collapse_ws(t);
+    p->base_title = display_line(t); /* the topic and question are display-sanitized like the history list's */
     free(t);
     free(base);
     p->answer = xstrdup("");

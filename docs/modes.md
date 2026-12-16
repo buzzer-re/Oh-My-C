@@ -267,7 +267,8 @@ inputs keep the form's values, an echoed hidden value counts as no selection); a
 `negotiate_protocol` v2) fails the call unsent. `set_ask_dialog {enabled: true}` only affects the questions
 dialog of `cfg://` change approvals (one `ask` request); tool approvals
 (`tools.approvalMode`) use a `select` with the full prompt as title and `Approve` / `Approve <tool>
-for this session` / grant labels / `Deny`; `login` sends `open_url`, `notify` and `input`. A dialog
+for this session` / grant labels / `Deny`, marked `approval: true` (never sent as `false`) so hosts can render it as
+a permission request; `login` sends `open_url`, `notify` and `input`. A dialog
 closed by an abort or timeout is followed by a `cancel` request; when stdin closes pending dialogs
 fail.
 
