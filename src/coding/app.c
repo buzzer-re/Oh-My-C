@@ -1014,6 +1014,10 @@ static void hook_prepare(void *ud, agent_t *ag, ai_stream_opts_t *o) {
         a->plan_force_tool_choice = false;
     }
     extracmd_prepare_request(a, o); /* /force */
+    if (ag == a->agent && a->first_effort_model) { /* firstRequestEffort: this one request, if it still targets the model */
+        if (ag->model == a->first_effort_model && !o->disable_reasoning) o->reasoning = a->first_effort;
+        a->first_effort_model = NULL;
+    }
     fill_request_opts(a, o);
     app_omit_demoted_opts(a, ag->model, o); /* sdk.ts streamFn: omitDemotedReasoning */
     if (!o->metadata && ag->model) o->metadata = (json_t *)app_session_metadata(a, ag->model->provider);
@@ -1719,6 +1723,34 @@ static void close_retry_saga_failed(app_t *a, const char *err) {
     if (!app_emit(a, ev)) notice(a, "retry-ended", "%d\x1f%s", n, err ? err : "Unknown error");
 }
 
+/* mapEffortToAnthropicAdaptiveEffort: the effortMap's wire value, minimal as low */
+static const char *adaptive_wire_effort(const ai_model_t *m, ai_effort_t e) {
+    const char *v = json_get_str(json_get_obj(m->thinking, "effortMap"), effort_name(e));
+    v = v ? v : effort_name(e);
+    return str_eq(v, "minimal") ? "low" : v;
+}
+
+/* the lower effort a repeated reasoning-only refusal retries once at: the model's lowest standard effort when the
+ * turn held only thinking and the session runs a different, supported one; EFFORT_OFF when none applies */
+static ai_effort_t refusal_effort_floor(app_t *a, const json_t *assistant) {
+    const ai_model_t *m = a->model;
+    const json_t *content = json_get_arr(assistant, "content"), *blk;
+    if (!json_len(content)) return EFFORT_OFF;
+    json_arr_foreach(content, i, blk) {
+        const char *t = json_get_str(blk, "type");
+        if (!str_eq(t, "thinking") && !str_eq(t, "redactedThinking")) return EFFORT_OFF;
+    }
+    if (!m->reasoning || !json_get_arr(m->thinking, "efforts") || json_get_bool(m->thinking, "unverified", false)) return EFFORT_OFF;
+    ai_effort_t floor = EFFORT_OFF, cur = model_clamp_effort(m, a->agent->thinking);
+    for (int e = EFFORT_MINIMAL; e <= EFFORT_MAX && floor == EFFORT_OFF; e++) /* minimumSupportedEffort */
+        if (model_supports_effort(m, (ai_effort_t)e)) floor = (ai_effort_t)e;
+    if (floor == EFFORT_OFF || cur == EFFORT_OFF || cur == floor || !model_supports_effort(m, cur)) return EFFORT_OFF;
+    if (str_eq(json_get_str(m->thinking, "mode"), "anthropic-adaptive") &&
+        str_eq(adaptive_wire_effort(m, cur), adaptive_wire_effort(m, floor)))
+        return EFFORT_OFF;
+    return floor;
+}
+
 static int hook_should_retry(void *ud, agent_t *ag, const json_t *assistant, int attempt, json_t **append) {
     app_t *a = ud;
     if (attempt < 0) {
@@ -1834,13 +1866,17 @@ static int hook_should_retry(void *ud, agent_t *ag, const json_t *assistant, int
     if (!settings_bool("retry.enabled", true)) return false;
     if (attempt == 0) { /* a new retry saga: resolveRetry cleared the last one's walk */
         a->retry_offset = 0;
-        a->refusal_resampled = false;
+        free(a->refusal_retried_model);
+        a->refusal_retried_model = NULL;
         strvec_free(&a->refusal_walk);
     }
     int max = (int)settings_int("retry.maxRetries", 10);
     int saga = attempt - a->retry_offset + 1; /* omp #retryAttempt after its increment */
     bool exhausted = saga > max;
     bool immediate = false; /* a same-model retry at once (delayMs 0), before any fallback */
+    bool reasoning_refusal = classifier_refusal && str_eq(json_get_str(rsd, "category"), "reasoning_extraction");
+    char *cur_key = a->model ? mr_model_key(a->model) : NULL;
+    char *prev_retried = a->refusal_retried_model ? xstrdup(a->refusal_retried_model) : NULL;
     /* a reasoning_extraction refusal of a request that replayed other models' reasoning as text: resent once on this
      * model without that reasoning, which stays out for the rest of the session, before walking the chain. A refusal
      * of a request that carried none would only be refused again (omp 873763609a, 69f22a4733) */
@@ -1860,9 +1896,8 @@ static int hook_should_retry(void *ud, agent_t *ag, const json_t *assistant, int
     }
     /* a reasoning_extraction refusal that stopped output already streaming judged that sample, not the request: the
      * same request on this model answers on the next try. Resampled at once, once per saga, before any fallback
-     * (omp 92fe816a0e) */
-    if (!immediate && retryable && !exhausted && !a->refusal_resampled && classifier_refusal &&
-        str_eq(json_get_str(rsd, "category"), "reasoning_extraction")) {
+     * (omp 92fe816a0e, 0425748b00) */
+    if (!immediate && retryable && !exhausted && !prev_retried && reasoning_refusal) {
         bool streamed = false;
         const json_t *blk;
         json_arr_foreach(json_get(assistant, "content"), bi, blk) {
@@ -1872,10 +1907,13 @@ static int hook_should_retry(void *ud, agent_t *ag, const json_t *assistant, int
             for (const char *c = bs; c && *c && !streamed; c++) streamed = !isspace((unsigned char)*c);
         }
         if (streamed) {
-            a->refusal_resampled = true;
             LOGI("Classifier refused a turn mid-stream; resampling it on the same model");
             immediate = true;
         }
+    }
+    if (immediate && cur_key) { /* the demoted-reasoning resend or the resample: this model retried the refusal */
+        free(a->refusal_retried_model);
+        a->refusal_retried_model = xstrdup(cur_key);
     }
     bool usage_limit = is_usage_limit(assistant);
     /* an account out of money has no reset to wait for: fallbacks still run, then the provider's error surfaces and
@@ -1904,6 +1942,21 @@ static int hook_should_retry(void *ud, agent_t *ag, const json_t *assistant, int
         free(cur);
     }
     free(walk_key);
+    /* the provider stopped during reasoning, not before generation: when the configured chain cannot take over, the
+     * second attempt runs one request at the model's lowest effort without rewriting history; the next tool round
+     * uses the original effort (omp 0425748b00) */
+    if (!switched && !immediate && retryable && reasoning_refusal && saga == 2 && !exhausted && a->model && prev_retried &&
+        str_eq(prev_retried, cur_key)) {
+        ai_effort_t floor = refusal_effort_floor(a, assistant);
+        if (floor != EFFORT_OFF) {
+            a->first_effort_model = a->model;
+            a->first_effort = floor;
+            immediate = true;
+            LOGI("Reasoning-only refusal repeated; using lower effort on one request (%s, %s)", a->model->id, effort_name(floor));
+        }
+    }
+    free(cur_key);
+    free(prev_retried);
     if (switched) {
         if (exhausted) { /* a fallback model gets a fresh retry budget once the old one is spent */
             a->retry_offset = attempt;
@@ -3043,6 +3096,7 @@ void app_free(app_t *a) {
     free(a->cost_refusal);
     free(a->cache_retention_setting);
     free(a->demoted_omitted_for);
+    free(a->refusal_retried_model);
     free(a->demoted_restored_for);
     strvec_free(&a->demoted_refused_models);
     strvec_free(&a->fit_rejections);

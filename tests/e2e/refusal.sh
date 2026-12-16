@@ -118,3 +118,20 @@ out=$(timeout 60 env OMC_CODING_AGENT_DIR="$T/rfbeta" "$B" --model mocka/mock-a 
 bt=$(python3 -I -c 'import json,sys; r=[r for r in map(json.loads, open(sys.argv[1])) if r["body"].get("tools")]; print(r[-1]["headers"].get("anthropic-beta"))' "$T/rfprov.jsonl")
 [[ "$out" == *"plain provider answer"* && "$bt" == "oauth-2025-04-20" ]] && echo "   ok  refused betas withheld" || { echo "   FAIL refused betas withheld: $bt $out"; fail=1; }
 kill $RFPID 2>/dev/null
+# /handoff --local (omp 0425748b00): a model-free brief of the branch's task and tool outcomes, saved as an artifact
+mkdir -p "$T/rflocal" && cp "$T/agent/models.yml" "$T/rflocal/"
+(cd "$T" && OMC_CODING_AGENT_DIR="$T/rflocal" timeout 30 "$B" --model mock/mock-1 -p "bash:echo local-brief" </dev/null >/dev/null 2>&1)
+check "handoff local" 'requests=["bash:echo local-brief"] bash={"calls": 1, "ok": 1, "errors": 0, "notExecuted": 0, "unknown": 0}' \
+    env OMC_CODING_AGENT_DIR="$T/rflocal" python3 -I -c '
+import json, re, subprocess, sys
+p = subprocess.Popen([sys.argv[1], "--mode", "rpc", "--model", "mock/mock-1", "-c"], cwd=sys.argv[2], stdin=subprocess.PIPE,
+                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+p.stdin.write(json.dumps({"type": "prompt", "message": "/handoff --local", "id": "1"}) + "\n"); p.stdin.flush()
+for line in p.stdout:
+    m = json.loads(line)
+    if m.get("type") == "command_output":
+        f = re.match(r"Local handoff: (.*)\n", m["text"])
+        b = json.load(open(f.group(1)))
+        print("requests=%s bash=%s" % (json.dumps(b["requests"]), json.dumps(b["toolActivity"]["bash"])))
+        break
+p.kill()' "$B" "$T"

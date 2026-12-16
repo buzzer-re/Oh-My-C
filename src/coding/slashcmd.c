@@ -865,6 +865,15 @@ static void h_shake(const slash_parsed_t *c, slash_rt_t *rt, slash_result_t *res
 }
 
 static void h_handoff(const slash_parsed_t *c, slash_rt_t *rt, slash_result_t *res) {
+    char *arg = str_trim(c->args);
+    bool local = str_eq(arg, "--local");
+    free(arg);
+    if (local) { /* a model-free brief for a fresh session (omp 0425748b00) */
+        char *m = app_local_handoff(rt->app);
+        out(rt, m);
+        free(m);
+        return;
+    }
     compact_text(rt, res, "handoff", *c->args ? xstrdup(c->args) : NULL);
 }
 

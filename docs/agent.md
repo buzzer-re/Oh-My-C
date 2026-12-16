@@ -51,8 +51,14 @@ agent_end(messages added in this run)
   compaction, handoff and ephemeral side turns. Any other
   refusal walks `retry.fallbackChains` (the refusal walk, turn-recovery.ts `#refusalWalkTried`): it never retries the
   refused model, visits each model (provider/id) at most once per retry saga, so chains naming each other stop, puts
-  no cooldown on the refused selector and pins the fallback (no revert on cooldown expiry). With no candidate left the
-  refusal ends the turn (a saga an earlier attempt announced closes with `auto_retry_end` failure).
+  no cooldown on the refused selector and pins the fallback (no revert on cooldown expiry). The resend without
+  demoted reasoning and the mid-stream resample both count as the model's one retry of a `reasoning_extraction`
+  refusal in the saga; when the same model then refuses a thinking-only turn again and no fallback takes over, the
+  second attempt runs one request at the model's lowest effort (a different adaptive wire effort on adaptive models),
+  and the next tool round goes back to the session's effort. With no candidate left the refusal ends the turn (a saga
+  an earlier attempt announced closes with `auto_retry_end` failure). `/handoff --local` saves a reviewable JSON brief
+  (cwd, the requests, images to reattach, paths named by read/write/edit calls, per-tool outcomes since the last
+  `/clear`) as a session artifact without a model call, for a fresh session in the same workspace.
 
 - **Steering** (`agent_steer`) is delivered at the batch boundary, after the current turn's tools: the next turn opens
   (`turn_start`) and the steer is emitted into it. A steer queued while a batch runs (or while its calls were still

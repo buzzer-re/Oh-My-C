@@ -2068,8 +2068,7 @@ char *session_recorded_cwd(const char *path) {
 }
 
 
-/* titleTextFromSkillPrompt of a persisted user skill-prompt record (owned), else NULL */
-static char *skill_invocation(const json_t *e) {
+char *session_skill_prompt_title(const json_t *e) {
     if (!str_eq(json_get_str(e, "customType"), "skill-prompt") || !str_eq(json_get_str(e, "attribution"), "user")) return NULL;
     const json_t *d = json_get(e, "details");
     const char *chip = json_get_str(d, "__queueChipText"), *prompt = json_get_str(d, "prompt");
@@ -2114,7 +2113,7 @@ static bool read_info(const char *path, session_info_t *info) {
         } else if (str_eq(t, "custom_message") && !info->first_message) {
             /* a skill-started session previews by its `/skill:<name> [args]`, never the expanded SKILL.md (omp
              * a5875b69f4, 4b0544947a titleTextFromSkillPrompt) */
-            info->first_message = skill_invocation(j);
+            info->first_message = session_skill_prompt_title(j);
         } else if (str_eq(t, "message")) {
             json_t *m = json_get(j, "message");
             const char *role = json_get_str(m, "role");

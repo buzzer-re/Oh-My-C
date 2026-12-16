@@ -3676,6 +3676,140 @@ int cmp_auto(app_t *a, cmp_reason_t reason, bool will_retry, int64_t trigger) {
     return r;
 }
 
+/* contentToText: text parts joined by newlines, other media as placeholders */
+static char *content_to_text(const json_t *content) {
+    if (json_is_str(content)) return xstrdup(json_sv(content));
+    sb_t b = SB_INIT;
+    const json_t *blk;
+    json_arr_foreach(content, i, blk) {
+        const char *t = json_get_str(blk, "type");
+        if (i) sb_putc(&b, '\n');
+        if (str_eq(t, "text")) sb_append(&b, json_get_str(blk, "text") ? json_get_str(blk, "text") : "");
+        else if (str_eq(t, "audio")) sb_append(&b, "[audio]");
+        else if (str_eq(t, "video")) sb_append(&b, "[video]");
+        else sb_append(&b, "[image]");
+    }
+    return sb_detach(&b);
+}
+
+/* operatorTitleText: what the operator asked, for a user turn or a user-invoked skill prompt */
+static char *operator_title_text(const json_t *m) {
+    const char *role = json_get_str(m, "role");
+    if (str_eq(role, "custom")) return session_skill_prompt_title(m);
+    if (!str_eq(role, "user") || !str_eq(json_get_str(m, "attribution"), "user")) return NULL;
+    char *t = content_to_text(json_get(m, "content"));
+    if (*t) return t;
+    free(t);
+    return NULL;
+}
+
+/* localHandoff: the requests, images to reattach, paths named by calls and per-tool outcomes since the last /clear;
+ * it reports observed outcomes, not inferred filesystem state. Owned JSON text, NULL without a recorded task. */
+static char *local_handoff_brief(const json_t *entries, const char *cwd) {
+    size_t start = 0, n = json_len(entries);
+    for (size_t i = n; i-- > 0;)
+        if (str_eq(json_get_str(json_at(entries, i), "type"), "reset_boundary")) {
+            start = i + 1;
+            break;
+        }
+    json_t *requests = json_arr(), *activity = json_obj(), *ops = json_obj();
+    json_set(ops, "read", json_arr());
+    json_set(ops, "written", json_arr());
+    json_set(ops, "edited", json_arr());
+    const char *delegated = NULL;
+    int64_t images = 0;
+    for (size_t i = start; i < n; i++) {
+        const json_t *e = json_at(entries, i);
+        const char *type = json_get_str(e, "type");
+        if (str_eq(type, "session_init")) delegated = json_get_str(e, "task");
+        if (!str_eq(type, "message")) continue;
+        const json_t *m = json_get_obj(e, "message");
+        if (json_get_bool(m, "excludeFromContext", false)) continue;
+        const char *role = json_get_str(m, "role");
+        if (str_eq(role, "user") || str_eq(role, "custom")) {
+            char *text = str_eq(role, "user") && !json_get(m, "attribution") ? content_to_text(json_get(m, "content"))
+                                                                              : operator_title_text(m);
+            if (text && *text) json_push(requests, json_str_own(text));
+            else free(text);
+            if (str_eq(role, "user") && !str_eq(json_get_str(m, "attribution"), "agent")) {
+                const json_t *blk;
+                json_arr_foreach(json_get_arr(m, "content"), k, blk) if (str_eq(json_get_str(blk, "type"), "image")) images++;
+            }
+        } else if (str_eq(role, "assistant")) {
+            branchsum_extract_ops(m, ops);
+            const json_t *blk;
+            json_arr_foreach(json_get_arr(m, "content"), k, blk) {
+                if (!str_eq(json_get_str(blk, "type"), "toolCall")) continue;
+                const char *name = json_get_str(blk, "name") ? json_get_str(blk, "name") : "";
+                json_t *rec = json_get_obj(activity, name);
+                if (!rec) {
+                    rec = json_parse_str("{\"calls\":0,\"ok\":0,\"errors\":0,\"notExecuted\":0,\"unknown\":0}");
+                    json_set(activity, name, rec);
+                }
+                json_set_int(rec, "calls", json_get_int(rec, "calls", 0) + 1);
+            }
+        } else if (str_eq(role, "toolResult")) {
+            const char *name = json_get_str(m, "toolName") ? json_get_str(m, "toolName") : "";
+            json_t *rec = json_get_obj(activity, name);
+            if (!rec) {
+                rec = json_parse_str("{\"calls\":0,\"ok\":0,\"errors\":0,\"notExecuted\":0,\"unknown\":0}");
+                json_set(activity, name, rec);
+            }
+            const json_t *d = json_get_obj(m, "details");
+            const char *k = json_get_bool(d, "__synthetic", false)
+                                ? (json_is_bool(json_get(d, "executed")) && !json_get_bool(d, "executed", true) ? "notExecuted" : "unknown")
+                            : json_get_bool(m, "isError", false) ? "errors"
+                                                                 : "ok";
+            json_set_int(rec, k, json_get_int(rec, k, 0) + 1);
+        }
+    }
+    if (delegated) {
+        bool seen = false;
+        const json_t *r;
+        json_arr_foreach(requests, i, r) seen |= str_eq(json_sv(r), delegated);
+        if (!seen) json_arr_insert(requests, 0, json_str(delegated));
+    }
+    char *out = NULL;
+    if (json_len(requests) || images) {
+        json_t *read = NULL, *modified = NULL;
+        free(branchsum_upsert_files("", ops, &read, &modified));
+        json_t *brief = json_obj();
+        json_set_str(brief, "cwd", cwd);
+        json_set(brief, "requests", requests);
+        requests = NULL;
+        json_set_int(brief, "imagesToReattach", images);
+        json_t *paths = json_obj();
+        json_set(paths, "read", read ? read : json_arr());
+        json_set(paths, "writeOrEdit", modified ? modified : json_arr());
+        json_set(brief, "pathsNamedByCalls", paths);
+        json_set(brief, "toolActivity", activity);
+        activity = NULL;
+        out = json_dump(brief, 2);
+        json_free(brief);
+    }
+    json_free(requests);
+    json_free(activity);
+    json_free(ops);
+    return out;
+}
+
+char *app_local_handoff(app_t *a) {
+    json_t *path = a->session ? session_current_path(a->session) : json_arr();
+    char *brief = local_handoff_brief(path, a->cwd);
+    json_free(path);
+    if (!brief) return xstrdup("No recorded task to hand off.");
+    char *id = a->env && a->env->artifacts ? artifacts_save(a->env->artifacts, "handoff", brief, strlen(brief)) : NULL;
+    char *file = id ? artifacts_find(a->env->artifacts, id) : NULL;
+    free(id);
+    free(brief);
+    if (!file) return xstrdup("Could not save the local handoff; the session has not been changed.");
+    char *r = xasprintf("Local handoff: %s\nReview it, then use /new in the same workspace and attach that file. No model was "
+                        "called; the original session is unchanged.",
+                        file);
+    free(file);
+    return r;
+}
+
 int app_compact_mode(app_t *a, const char *mode, const char *instructions, char **err) {
     spec_lock();
     int r = app_compact_mode_locked(a, mode, instructions, err);
