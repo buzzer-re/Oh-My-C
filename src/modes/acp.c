@@ -2965,6 +2965,7 @@ static void load_or_resume(acp_t *a, const json_t *id, const json_t *params, boo
             free(err);
             return;
         }
+        app_plan_restore_on_reopen(s->app); /* ACP reopens in Default: the pre-plan model comes back */
     }
     if (load) replay_history(s);
     json_t *r = json_obj();
@@ -3368,6 +3369,7 @@ static void handle(acp_t *a, json_t *msg) {
             free(err);
             return;
         }
+        app_plan_restore_on_reopen(s->app); /* the fork opens in Default: the pre-plan model comes back */
         json_t *r = json_obj();
         json_set_str(r, "sessionId", s->id);
         session_response(s, r);

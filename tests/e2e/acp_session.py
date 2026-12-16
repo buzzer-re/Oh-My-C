@@ -319,6 +319,20 @@ try:
     c.close()
     check("plan role model", seen == ["mock/mock-1", "mock/mock-2", "mock/mock-1", "mock/mock-2", "mock/mock-1"]
           and "Plan approved" in texts(fr), (seen, texts(fr)))
+    # a session closed in plan mode reopens in Default on its pre-plan model (omp 672e93fb11)
+    c = Client({}, ["--config", plan_yml])
+    c.call("initialize", {"protocolVersion": 1, "clientCapabilities": {}})
+    r, _ = c.call("session/new", {"cwd": WORK, "mcpServers": []})
+    qsid = r["result"]["sessionId"]
+    in_plan = model(c.call("session/set_config_option", {"sessionId": qsid, "configId": "mode", "value": "plan"})[0])
+    prompt(c, qsid, "say:planning")
+    c.close()
+    c = Client({}, ["--config", plan_yml])
+    c.call("initialize", {"protocolVersion": 1, "clientCapabilities": {}})
+    r, _ = c.call("session/load", {"sessionId": qsid, "cwd": WORK, "mcpServers": []})
+    modes = r["result"].get("modes", {}).get("currentModeId")
+    c.close()
+    check("plan reopen", in_plan == "mock/mock-2" and model(r) == "mock/mock-1" and modes in (None, "default"), (in_plan, r))
 finally:
     os.remove(plan_yml)
 

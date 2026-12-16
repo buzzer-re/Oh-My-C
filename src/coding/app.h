@@ -348,6 +348,9 @@ void app_set_plan_file(app_t *a, const char *plan_file);   /* promote a reviewed
 void app_set_plan_review_ui(app_t *a, bool on);
 /* restore plan mode from the session's last mode_change (resume / switch): 1 plan, 0 none (plan_paused reads as none) */
 int app_plan_restore_from_session(app_t *a);
+/* ACP reopens a session in Default mode: one whose branch was left in plan mode gets the journaled pre-plan model and
+ * thinking level back and its plan exit journaled (omp 672e93fb11). True when it was in plan mode. */
+bool app_plan_restore_on_reopen(app_t *a);
 void app_plan_record_approval(app_t *a, const char *path); /* mode_change none {approvedPlanFilePath} */
 void app_exit_plan_mode_silently(app_t *a);
 /* a `/new` boundary: plan mode ends unjournaled and the pre-plan model returns */

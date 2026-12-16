@@ -856,6 +856,38 @@ int app_plan_settle(app_t *a, int rc) {
     return rc;
 }
 
+/* the pre-plan model identity and thinking level a plan entry journaled (plan-mode/journal.ts) */
+static void plan_prev_from_journal(app_t *a, const json_t *data) {
+    const char *identity = json_get_str(data, "prePlanModelIdentity");
+    plan_prev_clear(a);
+    if (!identity) return;
+    a->plan_prev_set = true;
+    a->plan_prev_identity = xstrdup(identity);
+    a->plan_prev_model = mr_exact_identity(identity);
+    const char *lv = json_get_str(data, "prePlanThinkingLevel");
+    ai_effort_t pe;
+    if (str_eq(lv, "auto")) a->plan_prev_has_level = a->plan_prev_auto = true;
+    else if (lv && effort_parse(lv, &pe) == 0) {
+        a->plan_prev_has_level = true;
+        a->plan_prev_thinking = pe;
+    }
+}
+
+bool app_plan_restore_on_reopen(app_t *a) {
+    if (!a->session || a->plan_mode) return false;
+    json_t *path = session_path_to(a->session, a->session->leaf_id);
+    const json_t *last = NULL, *e;
+    json_arr_foreach(path, i, e) if (str_eq(json_get_str(e, "type"), "mode_change")) last = e;
+    bool plan = last && str_eq(json_get_str(last, "mode"), "plan");
+    if (plan) {
+        plan_prev_from_journal(a, json_get(last, "data"));
+        plan_restore_model(a);
+        append_mode_change(a, "none", NULL);
+    }
+    json_free(path);
+    return plan;
+}
+
 /* #reconcileModeFromSession (plan part): the last mode_change on the branch decides */
 int app_plan_restore_from_session(app_t *a) {
     if (!a->session) return 0;
@@ -895,20 +927,7 @@ int app_plan_restore_from_session(app_t *a) {
             if (a->plan_mode) app_exit_plan_mode_silently(a);
             /* the pre-plan model and level the journal recorded come back when planning ends; the active plan model
              * itself was restored with the session (preserveRestoredModel) */
-            const char *identity = json_get_str(data, "prePlanModelIdentity");
-            plan_prev_clear(a);
-            if (identity) {
-                a->plan_prev_set = true;
-                a->plan_prev_identity = xstrdup(identity);
-                a->plan_prev_model = mr_exact_identity(identity);
-                const char *lv = json_get_str(data, "prePlanThinkingLevel");
-                ai_effort_t pe;
-                if (str_eq(lv, "auto")) a->plan_prev_has_level = a->plan_prev_auto = true;
-                else if (lv && effort_parse(lv, &pe) == 0) {
-                    a->plan_prev_has_level = true;
-                    a->plan_prev_thinking = pe;
-                }
-            }
+            plan_prev_from_journal(a, data);
             app_enter_plan_mode(a, pf, false);
             r = 1;
         }
