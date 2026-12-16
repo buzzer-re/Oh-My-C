@@ -370,13 +370,13 @@ static char *idle_marker_label(const json_t *d) {
     else if (str_eq(trigger, "model-switch")) sb_append(&b, " \xc2\xb7 on model switch");
     int64_t before = json_get_int(d, "tokensBefore", 0), after = json_get_int(d, "tokensAfter", -1),
             freed = json_get_int(d, "tokensFreed", -1);
-    char *nb = usage_fmt_number((double)before, -1);
+    char *nb = fmt_number((double)before, -1);
     if (after >= 0 && before > 0) {
-        char *na = usage_fmt_number((double)after, -1);
+        char *na = fmt_number((double)after, -1);
         sb_appendf(&b, " \xc2\xb7 %s \xe2\x86\x92 %s tokens", nb, na);
         free(na);
     } else if (freed > 0) {
-        char *nf = usage_fmt_number((double)freed, -1);
+        char *nf = fmt_number((double)freed, -1);
         sb_appendf(&b, " \xc2\xb7 %s tokens freed", nf);
         free(nf);
     } else {

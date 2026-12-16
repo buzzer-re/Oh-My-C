@@ -386,7 +386,7 @@ static bool patch_section(const gctx_t *g, const strvec_t *args, const strvec_t 
     if (!bytes) {
     } else if (bytes > INLINE_PATCH_BYTES) {
         char *id = can_spill ? artifacts_save(g->spill, "git", raw, strlen(raw)) : NULL;
-        char *sz = rf_fmt_bytes((int64_t)bytes);
+        char *sz = fmt_bytes((int64_t)bytes);
         if (id) {
             char *url = artifacts_spill_url(id);
             sb_appendf(b, "\n\n## Patch\nFull patch (%s, %zu lines) saved to `%s`.\n- Scope to a file/dir: append "
@@ -1241,7 +1241,7 @@ static int show_view(const char *cwd, const char *rev, const char *entry_path, g
     } else {
         size_t limit = kind == 'l' ? MAX_SYMLINK_TARGET_BYTES : MAX_SHOW_BLOB_BYTES;
         if (size > limit) {
-            char *a = rf_fmt_bytes((int64_t)size), *b = rf_fmt_bytes((int64_t)limit);
+            char *a = fmt_bytes((int64_t)size), *b = fmt_bytes((int64_t)limit);
             *err = kind == 'l' ? xasprintf("Symlink '%s' at git revision %s has a %s target, exceeding the %s limit.", shown, rev, a, b)
                                : xasprintf("File '%s' at git revision %s is %s, exceeding the %s read limit.", shown, rev, a, b);
             free(a), free(b);
