@@ -696,7 +696,8 @@ begins, a side request on the same model, system prompt, tools and history asks 
 such as `🧪 FLAKY: Fix flaky park tests`. This reuses the prompt cache. Low-signal input
 (greetings, acks) is skipped. The `tiny` generator and the fallback use the title model with
 `title-system.md`: the tiny/commit/smol role candidates are asked in turn, and a provider error or an unusable reply
-(empty, cut off after `<title>`, over the length limits) moves on to the next one, while a clean decline (a closed
+(empty, cut off after `<title>`, over the length limits, or, under the default prompt, a copy of one of its
+`<title>` examples: `title_copies_example`, which custom prompts such as `/tan`'s skip) moves on to the next one, while a clean decline (a closed
 empty `<title/>` / `<title></title>` or `none`, quoted or with a trailing `.!?`) ends the search without asking a
 fallback model (`title_judge_reply`, omp `extractGeneratedTitle`). Titles are applied on the agent thread and written
 to the title slot.

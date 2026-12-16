@@ -570,6 +570,26 @@ char *title_parse_card_reply(const char *reply, const char *icons) {
     return out;
 }
 
+/* copiesPromptExample: the title repeats one of the default prompt's `<title>…</title>` examples (case-insensitive).
+ * Small title models copy the example closest to their input, so such a reply names nothing; custom prompts (`/tan`'s
+ * short names) are exempt: their examples are often the right answer */
+bool title_copies_example(const char *default_prompt, const char *title) {
+    if (!default_prompt || !title) return false;
+    char *want = str_trim(title);
+    bool hit = false;
+    for (const char *p = default_prompt; !hit && (p = strcasestr(p, "<title>"));) {
+        p += 7;
+        size_t n = strcspn(p, "<\n");
+        if (strncasecmp(p + n, "</title>", 8)) continue;
+        char *ex = xstrndup(p, n), *t = str_trim(ex);
+        hit = *t && !strcasecmp(t, want);
+        free(t);
+        free(ex);
+    }
+    free(want);
+    return hit;
+}
+
 /* ---------- runtime ---------- */
 
 struct title_state {

@@ -17,6 +17,9 @@ int title_extract_generated(const char *text, char **out);
  * declined: ask no other model), TITLE_INVALID (unusable: the next candidate model is asked) */
 enum { TITLE_OK, TITLE_DECLINED, TITLE_INVALID };
 int title_judge_reply(const char *reply, char **title);
+/* copiesPromptExample: title repeats one of default_prompt's `<title>…</title>` examples, case-insensitive (false for a
+ * NULL prompt: custom prompts are exempt) */
+bool title_copies_example(const char *default_prompt, const char *title);
 char *title_parse_card_reply(const char *reply, const char *icons); /* "🧪 FLAKY: Title" / plain / NULL */
 
 /* runtime (app.c): note the operator message, start the side request when the reply begins,

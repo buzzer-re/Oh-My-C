@@ -4241,16 +4241,23 @@ void app_compaction_candidates(app_t *a, mr_pool_t *out) {
 char *app_generate_title_from(app_t *a, const char *text) { return app_generate_title_with(a, text, NULL); }
 
 /* one candidate of generateTitleOnlineWithModels: a provider error (logged by the completion) or an unusable reply sends
- * the request on to the next model; a clean decline ends the search */
-static int title_ask(app_t *a, const ai_model_t *m, const char *sys, const char *user, char **title) {
+ * the request on to the next model; a clean decline ends the search. default_prompt: the default title prompt (NULL
+ * under a custom one), whose example titles count as unusable */
+static int title_ask(app_t *a, const ai_model_t *m, const char *sys, const char *default_prompt, const char *user, char **title) {
     *title = NULL;
     char *reply = app_complete_text_for(a, m, sys, user, EFFORT_OFF, "title");
     if (!reply) return TITLE_INVALID;
     int r = title_judge_reply(reply, title);
     free(reply);
+    bool copied = r == TITLE_OK && title_copies_example(default_prompt, *title);
+    if (copied) {
+        free(*title);
+        *title = NULL;
+        r = TITLE_INVALID;
+    }
     if (r != TITLE_OK)
         LOGD("title-generator: no title returned provider=%s model=%s reason=%s", m->provider, m->id,
-             r == TITLE_DECLINED ? "model-returned-none" : "invalid-title");
+             r == TITLE_DECLINED ? "model-returned-none" : copied ? "copied-example" : "invalid-title");
     return r;
 }
 
@@ -4268,8 +4275,8 @@ char *app_generate_title_with(app_t *a, const char *text, const char *system_pro
     char *title = NULL;
     /* a model that declines (`<title/>`, `none`) is not second-guessed by paid fallbacks (omp 15d38fb094) */
     for (size_t i = 0; i < models.n && !title && !a->agent->cancel; i++)
-        if (title_ask(a, models.v[i], sys, snippet, &title) == TITLE_DECLINED) break;
-    if (!models.n && a->model) title_ask(a, a->model, sys, snippet, &title);
+        if (title_ask(a, models.v[i], sys, system_prompt ? NULL : sys, snippet, &title) == TITLE_DECLINED) break;
+    if (!models.n && a->model) title_ask(a, a->model, sys, system_prompt ? NULL : sys, snippet, &title);
     mr_pool_free(&models);
     free(snippet);
     free(sys);
