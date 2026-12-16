@@ -3706,9 +3706,47 @@ static double arg_num(const json_t *args, const char *k) {
     return json_is_num(v) ? jnum(v) : NAN;
 }
 
+/* searchFamilyOf: the search family a `web` chain entry belongs to, as the `provider` argument names it: the engine id
+ * for `web/<engine>` (`hosted` for the session-model placeholder), else the chat model's grounding */
+static const char *search_family_of(const ai_model_t *m) {
+    return str_eq(mr_model_kind(m), "search") ? m->id : model_web_search(m);
+}
+
+/* webChainFamilies: the distinct search families of the `web` chain `auto` walks, in chain order */
+static void web_chain_families(strvec_t *out) {
+    mr_pool_t pool = {0};
+    mr_pool_role(&pool, "web");
+    mr_chain_t chain = {0};
+    mr_role_chain("web", &pool, &chain);
+    for (size_t i = 0; i < chain.n; i++) {
+        const char *f = search_family_of(chain.v[i].model);
+        if (f && !strvec_contains(out, f)) strvec_push(out, f);
+    }
+    mr_chain_free(&chain);
+    mr_pool_free(&pool);
+}
+
+static char *search_error(const char *msg, json_t **details) {
+    *details = json_obj();
+    json_t *resp = json_obj();
+    json_set_str(resp, "provider", "none");
+    json_set(resp, "sources", json_arr());
+    json_set(*details, "response", resp);
+    json_set_str(*details, "error", msg);
+    return xasprintf("Error: %s", msg);
+}
+
 char *ws_execute(const json_t *args, const char *model_sel, const ai_model_t *session_model, const char *session_id,
                  volatile sig_atomic_t *cancel, json_t **details, bool *is_error) {
     *is_error = false;
+    /* a CLI `model` selector wins over `provider`; the argument is honored only while the user opted in
+     * (providers.webSearchProviderChoice), otherwise (or for `auto`) the whole configured chain runs (omp 9fef060fbd,
+     * e58ddd9618) */
+    const char *preq = json_get_str(args, "provider");
+    const char *family = !model_sel && preq && !str_eq(preq, "auto") && settings_bool("providers.webSearchProviderChoice", false)
+                             ? preq
+                             : NULL;
+    bool pinned = model_sel || family; /* a pinned request names its backend: the X reorder does not apply */
     mr_pool_t pool = {0};
     mr_pool_role(&pool, "web");
     cands_t cands = {0};
@@ -3719,8 +3757,20 @@ char *ws_execute(const json_t *args, const char *model_sel, const ai_model_t *se
     } else {
         mr_chain_t chain = {0};
         mr_role_chain("web", &pool, &chain);
-        for (size_t i = 0; i < chain.n; i++) vec_push(&cands, ((cand_t){chain.v[i].model, chain.v[i].explicit_, chain.v[i].level}));
+        /* the chain is the allowlist: a family pin narrows it, falling back only within the family */
+        for (size_t i = 0; i < chain.n; i++)
+            if (!family || str_eq(search_family_of(chain.v[i].model), family))
+                vec_push(&cands, ((cand_t){chain.v[i].model, chain.v[i].explicit_, chain.v[i].level}));
         mr_chain_free(&chain);
+        if (family && !cands.n) {
+            mr_pool_free(&pool);
+            char *msg = xasprintf("%s is not in the configured web search chain (modelRoles.web / retry.fallbackChains.web). "
+                                  "Omit the provider argument to use the configured chain.",
+                                  label_of(family));
+            char *text = search_error(msg, details);
+            free(msg);
+            return text;
+        }
     }
     /* expandHostedCandidate */
     cands_t exp = {0};
@@ -3743,7 +3793,7 @@ char *ws_execute(const json_t *args, const char *model_sel, const ai_model_t *se
     const char *query = json_get_str(args, "query");
     if (!query) query = "";
     /* preferXAI: only xAI reaches X posts */
-    if (!model_sel && targets_x(query)) {
+    if (!pinned && targets_x(query)) {
         cands_t x = {0};
         for (size_t i = 0; i < exp.n; i++)
             if (str_eq(model_web_search(exp.v[i].model), "xai")) vec_push(&x, exp.v[i]);
@@ -3907,9 +3957,17 @@ char *ws_execute(const json_t *args, const char *model_sel, const ai_model_t *se
     if (!text) {
         char *msg;
         if (available == 0 && fails.n == 0)
-            msg = model_sel        ? xasprintf("No web search model matches selector \"%s\".", model_sel)
+            msg = model_sel ? xasprintf("No web search model matches selector \"%s\".", model_sel)
+                  : keyless_skipped && family
+                      ? xasprintf("%s web search would reach a third-party service you hold no credential for, and "
+                                  "providers.webKeyless is off. Configure its credential, turn providers.webKeyless on, or "
+                                  "omit the provider argument to use the configured chain.",
+                                  label_of(family))
                   : keyless_skipped ? xstrdup("No configured web search service is available, and providers.webKeyless is off. "
                                               "Configure a search credential or turn providers.webKeyless on.")
+                  : family          ? xasprintf("%s web search is unavailable. Configure its credentials or omit the provider "
+                                                "argument to use the configured chain.",
+                                                label_of(family))
                                     : xstrdup("No web search model configured.");
         else if (fails.n > 1) {
             sb_t b = SB_INIT;
@@ -3970,6 +4028,25 @@ agent_tool_t *tool_web_search_new(tool_env_t *env) {
                            "\"max_tokens\":{\"type\":\"number\"},\"temperature\":{\"type\":\"number\"},"
                            "\"num_search_results\":{\"type\":\"number\"}},\"required\":[\"query\"],"
                            "\"additionalProperties\":false}");
+    /* providers.webSearchProviderChoice: `provider` offers `auto` plus the search families of the chain `auto` walks, so
+     * the model only chooses among engines the user configured; built once with the tool (stable for the prompt cache) */
+    if (settings_bool("providers.webSearchProviderChoice", false)) {
+        strvec_t fam = {0};
+        web_chain_families(&fam);
+        if (fam.n) {
+            json_t *en = json_arr(), *pr = json_obj();
+            json_push_str(en, "auto");
+            for (size_t i = 0; i < fam.n; i++) json_push_str(en, fam.v[i]);
+            json_set(pr, "enum", en);
+            json_set_str(pr, "type", "string");
+            json_set_str(pr, "description",
+                         "search engine for this request, from the user's configured web chain; omit or auto walks the whole "
+                         "chain with fallback. A named engine never falls back to another: report its failure, and retry "
+                         "without provider only when another engine is acceptable");
+            json_set(json_get_obj(s, "properties"), "provider", pr);
+        }
+        strvec_free(&fam);
+    }
     agent_tool_t *t = agent_tool_new("web_search", "Web Search", desc, s, web_search_execute);
     t->strict = TOOL_STRICT;
     t->touched_files = tools_touches_nothing; /* later edits need not wait for the search */

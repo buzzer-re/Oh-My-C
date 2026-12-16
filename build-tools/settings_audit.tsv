@@ -218,7 +218,6 @@ display.usage.items	inert	stream e: usage row items
 context.applyToolChangesImmediately	inert	stream d: tool roster changes applied mid-turn
 providers.anthropic.dumpRefusals	inert	stream a: Anthropic refusal dumps
 providers.geminiStreamToolArguments	inert	stream a: Gemini streamed tool-call arguments
-providers.webSearchProviderChoice	inert	stream b: web_search per-request provider override (opt-in)
 display.showTokenUsage	omc-only	removed in omp 19.7 (display.usage.items); stream e removes the reader
 display.showTurnTime	omc-only	removed in omp 19.7 (display.usage.items); stream e removes the reader
 provider.appendOnlyContext	omc-only	removed in omp 19.7; stream d removes the reader
