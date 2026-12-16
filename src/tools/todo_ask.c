@@ -262,10 +262,8 @@ static json_t *init_phases(const json_t *args, strvec_t *errs) {
 static void append_items(json_t *phases, const json_t *args, strvec_t *errs) {
     const char *phase = json_get_str(args, "phase");
     json_t *items = json_get_arr(args, "items"), *it;
-    if (phase && !*phase) {
-        strvec_push(errs, "Missing phase name for append operation");
-        return;
-    }
+    /* a blank `phase` is how schema-filling models spell "omitted": both pick the default phase (omp 6b7b973a90) */
+    if (phase && !phase[strspn(phase, " \t\r\n\f\v")]) phase = NULL;
     if (!json_len(items)) {
         strvec_push(errs, "Missing items for append operation");
         return;

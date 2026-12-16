@@ -448,8 +448,9 @@ check "todo index miss"  'Task "1" not found; Tasks are referenced by their exac
 # an empty init phase name is `Tasks`; append without a phase joins the active task's phase (omp 60441bea29, 694e9e2079)
 "$B" --model mock/mock-1 --no-session -p 'seq:[["todo",{"op":"init","list":[{"phase":"A","items":["a"]},{"phase":"","items":["b"]}]}],["todo",{"op":"append","items":["c"]}]]' >/dev/null 2>&1 </dev/null
 check "todo append"    $'  - a [in_progress] (A)\n  - c [pending] (A)\n  - b [pending] (Tasks)'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
-"$B" --model mock/mock-1 --no-session -p 'call:todo:{"op":"append","phase":"","items":["x"]}' >/dev/null 2>&1 </dev/null
-check "todo append ''" 'Errors: Missing phase name for append operation'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
+# a blank append phase is an omitted one (omp 6b7b973a90)
+"$B" --model mock/mock-1 --no-session -p 'seq:[["todo",{"op":"init","list":[{"phase":"A","items":["a"]},{"phase":"B","items":["b"]}]}],["todo",{"op":"append","phase":" ","items":["x"]}]]' >/dev/null 2>&1 </dev/null
+check "todo append ''" $'  - a [in_progress] (A)\n  - x [pending] (A)\n  - b [pending] (B)'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
 # unknown fields are named with the expected shape; JSON objects as task entries are refused (omp ff5c9b2754, 1c479ebe85)
 "$B" --model mock/mock-1 --no-session -p 'call:todo:{"op":"init","tasks":["a"]}' >/dev/null 2>&1 </dev/null
 check "todo unknown field" 'Invalid todo arguments: unknown field "tasks"; init wants list: [{"phase": "Name", "items": ["task", ...]}] or flat items: ["task", ...] (JSON arrays, not strings)'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
