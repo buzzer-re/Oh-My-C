@@ -98,6 +98,14 @@
   "handleTui": true
  },
  {
+  "name": "precise",
+  "icon": "precise",
+  "description": "Toggle precise mode (auto-continues when Jev detects cut corners)",
+  "inlineHint": "[prompt]",
+  "allowArgs": true,
+  "handleTui": true
+ },
+ {
   "name": "goal",
   "icon": "goal",
   "description": "Toggle goal mode (persistent autonomous objective for this session)",
@@ -215,15 +223,18 @@
   "subcommands": [
    {
     "name": "on",
-    "description": "List skills in the prompt for this session"
+    "description": "List skills in the prompt for this session",
+    "inline": true
    },
    {
     "name": "off",
-    "description": "Omit the skills listing for this session"
+    "description": "Omit the skills listing for this session",
+    "inline": true
    },
    {
     "name": "status",
-    "description": "Show skill listing status"
+    "description": "Show skill listing status",
+    "inline": true
    }
   ],
   "handle": true,
@@ -239,15 +250,18 @@
   "subcommands": [
    {
     "name": "on",
-    "description": "Enable larger context windows"
+    "description": "Enable larger context windows",
+    "inline": true
    },
    {
     "name": "off",
-    "description": "Use default or standard-pricing context windows"
+    "description": "Use default or standard-pricing context windows",
+    "inline": true
    },
    {
     "name": "status",
-    "description": "Show extended context status"
+    "description": "Show extended context status",
+    "inline": true
    }
   ],
   "handle": true,
@@ -294,8 +308,8 @@
   "icon": "model",
   "description": "Save and switch model presets (role models + thinking level)",
   "acpDescription": "Manage model presets",
-  "inlineHint": "[save|switch|delete|list] [name]",
-  "acpInputHint": "[list|save|switch|delete] [name]",
+  "inlineHint": "[save|switch|clear|delete|list] [name]",
+  "acpInputHint": "[list|save|switch|clear|delete] [name]",
   "allowArgs": true,
   "subcommands": [
    {
@@ -311,6 +325,10 @@
     "name": "switch",
     "description": "Apply a saved preset",
     "usage": "<name>"
+   },
+   {
+    "name": "clear",
+    "description": "Leave the current preset for the configured role models"
    },
    {
     "name": "delete",
@@ -385,6 +403,10 @@
     "description": "Maximum reasoning the model supports"
    },
    {
+    "name": "persistent",
+    "description": "Sustained reasoning for long-running tasks"
+   },
+   {
     "name": "auto",
     "description": "Auto-detect per prompt"
    }
@@ -402,24 +424,29 @@
   "subcommands": [
    {
     "name": "on",
-    "description": "Enable the advisor"
+    "description": "Enable the advisor",
+    "inline": true
    },
    {
     "name": "off",
-    "description": "Disable the advisor"
+    "description": "Disable the advisor",
+    "inline": true
    },
    {
     "name": "status",
-    "description": "Show advisor status"
+    "description": "Show advisor status",
+    "inline": true
    },
    {
     "name": "dump",
     "description": "Copy the advisor's transcript to clipboard",
-    "usage": "[raw]"
+    "usage": "[raw]",
+    "inline": true
    },
    {
     "name": "configure",
-    "description": "Open the advisor configuration editor (TUI)"
+    "description": "Open the advisor configuration editor (TUI)",
+    "inline": true
    }
   ],
   "handle": true,
@@ -597,15 +624,18 @@
    },
    {
     "name": "copy",
-    "description": "Copy todos as Markdown to clipboard"
+    "description": "Copy todos as Markdown to clipboard",
+    "inline": true
    },
    {
     "name": "expand",
-    "description": "Show every phase and task in the HUD"
+    "description": "Show every phase and task in the HUD",
+    "inline": true
    },
    {
     "name": "collapse",
-    "description": "Restore the bounded HUD preview"
+    "description": "Restore the bounded HUD preview",
+    "inline": true
    },
    {
     "name": "export",
@@ -656,7 +686,8 @@
   "subcommands": [
    {
     "name": "info",
-    "description": "Show session info and stats"
+    "description": "Show session info and stats",
+    "inline": true
    },
    {
     "name": "delete",
@@ -685,7 +716,8 @@
   "subcommands": [
    {
     "name": "full",
-    "description": "Show full, untruncated command lines"
+    "description": "Show full, untruncated command lines",
+    "inline": true
    },
    {
     "name": "kill",
@@ -706,7 +738,8 @@
   "subcommands": [
    {
     "name": "show",
-    "description": "Show provider usage and limits"
+    "description": "Show provider usage and limits",
+    "inline": true
    },
    {
     "name": "reset",
@@ -745,12 +778,14 @@
   "subcommands": [
    {
     "name": "full",
-    "description": "Show complete changelog"
+    "description": "Show complete changelog",
+    "inline": true
    },
    {
     "name": "last",
     "description": "Show the last N releases (default 1)",
-    "usage": "[N]"
+    "usage": "[N]",
+    "inline": true
    }
   ],
   "handle": true,
@@ -1056,6 +1091,13 @@
   "handleTui": true
  },
  {
+  "name": "refresh",
+  "icon": "restart",
+  "description": "Apply held context changes now (tools, MCP, skills, settings); breaks the prompt cache once",
+  "acpDescription": "Apply held context changes now",
+  "handle": true
+ },
+ {
   "name": "shake",
   "icon": "vibrate",
   "description": "Drop heavy content from context (tool results, large blocks)",
@@ -1082,8 +1124,8 @@
  {
   "name": "handoff",
   "icon": "handoff",
-  "description": "Compact in the background with a handoff summary (alias for /compact handoff)",
-  "inlineHint": "[focus instructions]",
+  "description": "Compact with a handoff summary, or export a model-free continuation brief with --local",
+  "inlineHint": "[--local | focus instructions]",
   "allowArgs": true,
   "handle": true,
   "handleTui": true

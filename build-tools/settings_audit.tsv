@@ -205,6 +205,27 @@ prewalk.escalateTimeoutMs	inert	no automatic prewalk escalation judge (prewalk.a
 task.maxEffortByModel	inert	no per-spawn effort hint or per-call model, so no task effort ceiling (task.maxEffort is inert too)
 toolInterceptor.rules	partial	src/tools/interceptor.c: omp's validateRaw errors for malformed rules are not reported; such entries never fire
 
+# ---------- new in omp v19.5-19.7 (base: annotated with the owning stream; the stream that wires one changes it) ----------
+live.inputDevice	oos	realtime voice audio
+live.outputDevice	oos	realtime voice audio
+live.echoCancellation	oos	realtime voice audio
+live.noiseSuppression	oos	realtime voice audio
+live.autoGain	oos	realtime voice audio
+composer.bar	oos	the native (Tern) composer bar only
+modelPreset	inert	stream e: /modelpreset saved role models and thinking level
+images.evictionStep	inert	stream d: image eviction step
+display.usage.enabled	inert	stream c: usage row under turns and requests (replaces display.showTurnTime/showTokenUsage)
+display.usage.items	inert	stream c: usage row items
+context.applyToolChangesImmediately	inert	stream d: tool roster changes applied mid-turn
+providers.anthropic.dumpRefusals	inert	stream a: Anthropic refusal dumps
+providers.geminiStreamToolArguments	inert	stream a: Gemini streamed tool-call arguments
+providers.webSearchProviderChoice	inert	stream b: web_search per-request provider override (opt-in)
+display.showTokenUsage	omc-only	removed in omp 19.7 (display.usage.items); stream c removes the reader
+display.showTurnTime	omc-only	removed in omp 19.7 (display.usage.items); stream c removes the reader
+out.enabled	omc-only	removed in omp 19.7 with the out:// channel; stream b removes the reader
+provider.appendOnlyContext	omc-only	removed in omp 19.7; stream d removes the reader
+relocateForeignReasoning	omc-only	removed in omp 19.7; stream a removes the reader
+
 # ---------- omc-only keys (read by omc, absent from omp's registry; parity says omp has no such switch) ----------
 startup.quietWarnings	omc-only	/quiet: startup warnings and status lines off, banner stays (omp's startup.quiet also drops the banner)
 composer.predictionTimeoutMs	partial	the prediction deadline (predictctl.c); a typo or a value under 1000 ms reads the default instead of failing the settings load (omc validates no loaded setting, tui.spinnerInterval and tui.maxFps included)

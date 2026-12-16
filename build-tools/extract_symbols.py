@@ -2,11 +2,16 @@
 """Dev-time only: extract upstream omp symbol presets into assets/tui/symbols.json.
 Usage: extract_symbols.py <packages/tui/src/theme/data/symbols.json | symbols.ts> <out.json>
 (omp >= 19.2 ships the tables as data/symbols.json; older releases define them in theme/symbols.ts)"""
-import json, re, sys
+import json, os, re, sys
 
 if sys.argv[1].endswith(".json"):
     data = json.load(open(sys.argv[1], encoding="utf-8"))
     out = {"presets": data["presets"], "spinners": {p: {"status": v["status"], "activity": v["activity"]} for p, v in data["spinners"].items()}}
+    # omp >= 19.7 keeps the unicode preset's compaction icons in theme/compaction-symbols.ts (symbols.ts merges them)
+    extra = os.path.join(os.path.dirname(os.path.abspath(sys.argv[1])), "..", "compaction-symbols.ts")
+    if os.path.exists(extra):
+        for k, v in re.findall(r'^\s*"([A-Za-z]+\.[A-Za-z0-9.]+)"\s*:\s*("(?:[^"\\]|\\.)*")\s*,?', open(extra, encoding="utf-8").read(), re.M):
+            out["presets"]["unicode"][k] = json.loads(v)
     keys = [set(v) for v in out["presets"].values()]
     assert keys[0] == keys[1] == keys[2], "preset key sets differ"
     json.dump(out, open(sys.argv[2], "w", encoding="utf-8"), ensure_ascii=False, indent=1, sort_keys=True)

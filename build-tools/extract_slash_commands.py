@@ -106,6 +106,20 @@ def helper_subcommands(body):
             if toks[i] != ("p", "]"):
                 raise SystemExit("subcommands({...}): bad tuple for " + name)
             i += 1
+        elif toks[i] == ("id", "inlineChoice") and toks[i + 1] == ("p", "(") and toks[i + 2][0] == "str":
+            # inlineChoice(description[, usage]) (omp >= 19.7): {name, description, usage?, inline: true}
+            row = {"name": name, "description": toks[i + 2][1]}
+            i += 3
+            if toks[i] == ("p", ",") and toks[i + 1][0] == "str":
+                row["usage"] = toks[i + 1][1]
+                i += 2
+            if toks[i] == ("p", ","):
+                i += 1
+            if toks[i] != ("p", ")"):
+                raise SystemExit("subcommands({...}): bad inlineChoice for " + name)
+            i += 1
+            row["inline"] = True
+            out.append(row)
         else:
             raise SystemExit("subcommands({...}): unsupported value for " + name)
         if i < len(toks) and toks[i] == ("p", ","):
@@ -184,8 +198,18 @@ def thinking_levels(checkout):
         lm = re.search(r'CLI_THINKING_LEVELS[^=]*= \[([^\]]*)\]', open(cli, encoding="utf-8").read())
         esrc = open(effort, encoding="utf-8").read()
         enum = dict(re.findall(r'^\t(\w+) = "([^"]+)",$', esrc, re.M))
-        em = re.search(r'THINKING_EFFORTS[^=]*= \[([^\]]*)\]', esrc)
-        efforts = [enum[x.strip().split(".")[1]] for x in em.group(1).split(",") if x.strip()]
+
+        def effort_list(name):  # `NAME ... = [Effort.X, ...OTHER]` (omp >= 19.7 spreads STANDARD_EFFORTS)
+            em = re.search(name + r'[^=]*= \[([^\]]*)\]', esrc)
+            out = []
+            for x in (x.strip() for x in em.group(1).split(",")):
+                if x.startswith("..."):
+                    out += effort_list(x[3:])
+                elif x:
+                    out.append(enum[x.split(".")[1]])
+            return out
+
+        efforts = effort_list("THINKING_EFFORTS")
         levels = []
         for item in (x.strip() for x in lm.group(1).split(",")):
             if item == "...THINKING_EFFORTS":

@@ -61,17 +61,17 @@ static void test_views(void) {
 
 static void test_entries(void) {
     size_t n = changelog_entry_count();
-    CHECK(n >= 15); /* upstream archives older entries (24 releases at v18.18.7, 18 at v19.4.8, 15 at v19.4.10, 16 at v19.4.11) */
+    CHECK(n >= 15); /* upstream archives older entries (24 releases at v18.18.7, 18 at v19.4.8, 15 at v19.4.10, 16 at v19.4.11 and v19.7.0) */
     changelog_view_t v = {CHANGELOG_LAST, 1};
     size_t shown = 0;
     char *md = changelog_markdown(&v, &shown);
-    CHECK(md && shown == 1 && !strncmp(md, "## [19.4.11]", 12)); /* [Unreleased] has no version: skipped */
-    CHECK(md && !strstr(md, "## [19.4.10]"));
+    CHECK(md && shown == 1 && !strncmp(md, "## [19.7.0]", 11)); /* [Unreleased] has no version: skipped */
+    CHECK(md && !strstr(md, "## [19.6.1]"));
     free(md);
     v = (changelog_view_t){CHANGELOG_LAST, 2};
     md = changelog_markdown(&v, &shown);
-    CHECK(shown == 2 && md && !strncmp(md, "## [19.4.11]", 12)); /* newest first (omp 38523878d4) */
-    CHECK(md && strstr(md, "\n\n## [19.4.10]") != NULL);
+    CHECK(shown == 2 && md && !strncmp(md, "## [19.7.0]", 11)); /* newest first (omp 38523878d4) */
+    CHECK(md && strstr(md, "\n\n## [19.6.1]") != NULL);
     free(md);
     v = (changelog_view_t){CHANGELOG_FULL, 0};
     md = changelog_markdown(&v, &shown);
