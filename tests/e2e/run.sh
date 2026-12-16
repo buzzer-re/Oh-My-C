@@ -529,7 +529,7 @@ HSEQ='seq:'$(python3 -I -c '
 import json
 sub=json.dumps([["read",{"path":"a.txt"}],["read",{"path":"b.txt"}],[["read",{"path":"src/x/c.txt"}],["read",{"path":"src/d.txt"}]],["grep",{"pattern":"alpha","path":"."}],["bash",{"command":"echo hi"}],["bash",{"command":"false"}]])
 main=[["task",{"context":"ctx","tasks":[{"name":"Sub","task":"seq:"+sub}]}],["wait",{}]]
-for q in ["","?detail=brief","?budget=500&detail=full","?turns=2,3","?detail=bogus"]: main.append(["read",{"path":"history://Sub"+q}])
+for q in ["","?detail=brief","?budget=500&detail=full","?turns=2,3","?detail=bogus","?detail=brief,user:full","?detail=brief,full"]: main.append(["read",{"path":"history://Sub"+q}])
 print(json.dumps(main))')
 : > "$T/req.jsonl"; (cd "$T/histw" && timeout 120 "$B" --model mock/mock-1 --no-session -p "$HSEQ" </dev/null >/dev/null 2>&1)
 python3 -I -c '
@@ -544,12 +544,15 @@ for m in r["messages"]:
         if t.startswith("# Sub") or t.startswith("history://"): out.append(t)
 open(sys.argv[2],"w").write("\n=====\n".join(out))' "$T/req.jsonl" "$T/hist.out"
 check "history view complete" $'Detail: user full, assistant full, thinking omit, call normal, result omit\n#1 · '  cat "$T/hist.out"
-check "history view lookups" $'call read ×4: a.txt, b.txt, src/{x/c.txt, d.txt} · ✓81\ncall grep: `alpha` · ✓21\ncall bash: echo hi · ✓3\ncall bash: false · ✗26\nassistant: Tool said: (no output)'  cat "$T/hist.out"
+check "history view lookups" $'call read ×4: a.txt, b.txt, src/{x/c.txt, d.txt} · ✓11\ncall grep: `alpha` · ✓16\ncall bash: echo hi · ✓3\ncall bash: false · ✗26\nassistant: Tool said: (no output)'  cat "$T/hist.out"
 # a global detail level and a budget leave thinking out; only a per-kind request quotes it (omp 2eafa38324)
 check "history view brief" $'Detail: user brief, assistant brief, thinking omit, call brief, result brief\n'  cat "$T/hist.out"
 check "history view budget" $'Detail: user full, assistant full, thinking omit, call full, result full · 16 records dropped from the middle to fit 500 chars\n[… 16 records dropped, turn 1]'  cat "$T/hist.out"
 check "history view turns" '# Sub (idle): no turn selected of 1 turn.'  cat "$T/hist.out"
-check "history view bad detail" 'history:// detail takes auto, omit, brief, normal, full, or kind:level pairs like user:full,call:brief; got "bogus"'  cat "$T/hist.out"
+check "history view bad detail" 'history:// detail takes one level (auto, omit, brief, normal, full), kind:level pairs with kinds user, assistant, thinking, call, result, or both, like brief,user:full; got "bogus"'  cat "$T/hist.out"
+# a global level combines with per-kind overrides; a second global level is refused (omp bbd292745c)
+check "history view mixed detail" $'Detail: user full, assistant brief, thinking omit, call brief, result brief\n'  cat "$T/hist.out"
+check "history view two levels" 'got "brief,full"'  cat "$T/hist.out"
 # task.file is gone; a task item takes `task` or `steps` (omp 02e8cb9939)
 "$B" --model mock/mock-1 --no-session -p 'call:task:{"context":"c","tasks":[{"task":"a","steps":["x"]}]}' >/dev/null 2>&1 </dev/null
 check "task or steps"  'Task 1 takes `task` or `steps`, not both.'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
