@@ -468,12 +468,29 @@ static bool card_icon(const char *s) {
     return cps > 0;
 }
 
-static bool card_code(const char *s) {
+/* CODE_MAX: most characters a code has (omp 843f369e9a) */
+#define CODE_MAX 8
+
+/* 1..max ASCII capitals or digits (max 0: any length) */
+static bool card_code_n(const char *s, size_t max) {
     size_t n = strlen(s);
-    if (n < 1 || n > 6) return false;
+    if (n < 1 || (max && n > max)) return false;
     for (size_t i = 0; i < n; i++)
         if (!(isupper((unsigned char)s[i]) || isdigit((unsigned char)s[i]))) return false;
     return true;
+}
+
+static bool card_code(const char *s) { return card_code_n(s, CODE_MAX); }
+
+/* fitCode: a code over CODE_MAX keeps its first character and drops its later vowels before the cut
+ * (`NOTIFICATIONS` -> `NTFCTNS`) */
+static char *fit_code(const char *code) {
+    if (strlen(code) <= CODE_MAX) return xstrdup(code);
+    sb_t b = SB_INIT;
+    sb_putc(&b, code[0]);
+    for (const char *p = code + 1; *p && b.len < CODE_MAX; p++)
+        if (!strchr("AEIOU", *p)) sb_putc(&b, *p);
+    return sb_detach(&b);
 }
 
 static char *attr(const char *attrs, size_t len, const char *name) {
@@ -523,9 +540,9 @@ char *title_parse_card_reply(const char *reply, const char *icons) {
     if (code) {
         for (char *p = code; *p; p++) *p = (char)toupper((unsigned char)*p);
         char *c2 = str_trim(code);
-        if (card_code(c2) && card_icon(emoji ? emoji : "")) {
+        if (card_code_n(c2, 0) && card_icon(emoji ? emoji : "")) { /* an over-long code is repaired */
             icon = xstrdup(emoji);
-            cc = xstrdup(c2);
+            cc = fit_code(c2);
         }
         free(c2);
     } else {

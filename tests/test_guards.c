@@ -110,6 +110,13 @@ static void title_replies(void) {
     t = title_normalize("\"Fix the bug!\"\nsecond line");
     CHECK(t && !strcmp(t, "Fix the bug"));
     free(t);
+    /* card codes run to 8 characters; a longer one keeps its first and drops later vowels (omp 843f369e9a) */
+    t = title_parse_card_reply("<title emoji=\"\xf0\x9f\x94\x94\" code=\"NOTIFICATIONS\">Fix toasts</title>", "full");
+    CHECK(t && !strcmp(t, "\xf0\x9f\x94\x94 NTFCTNS: Fix toasts"));
+    free(t);
+    t = title_parse_card_reply("<title>\xf0\x9f\xa7\xaa ABCDEFGH: Eight letters</title>", "full");
+    CHECK(t && !strcmp(t, "\xf0\x9f\xa7\xaa ABCDEFGH: Eight letters"));
+    free(t);
     CHECK(title_is_no_title(" 'none!' "));
     CHECK(!title_is_no_title("nonexistent"));
 }
