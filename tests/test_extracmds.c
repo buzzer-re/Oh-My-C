@@ -295,7 +295,7 @@ static char *marker_read(const char *p) {
 }
 
 static void test_startup_changelog(void) {
-    CHECK(str_eq(changelog_current_version(), "19.4.11"));
+    CHECK(str_eq(changelog_current_version(), "19.7.0"));
     const char *tmp = getenv("TMPDIR");
     char *base = xasprintf("%s/omc-wp28b-cl-XXXXXX", tmp ? tmp : "/tmp");
     CHECK(mkdtemp(base) != NULL);
@@ -304,25 +304,25 @@ static void test_startup_changelog(void) {
     /* no marker: record the current version, show nothing */
     CHECK(!changelog_startup_resolve("summary", marker, &s));
     char *m = marker_read(marker);
-    CHECK(str_eq(m, "19.4.11"));
+    CHECK(str_eq(m, "19.7.0"));
     free(m);
     /* steady state */
     CHECK(!changelog_startup_resolve("summary", marker, &s));
     /* three newest of the unseen releases; the marker advances */
     fs_write(marker, "18.13.0\n", 8);
     CHECK(changelog_startup_resolve("summary", marker, &s));
-    CHECK(s.selected == 3 && s.total_unseen == 16 && str_eq(s.latest, "19.4.11") && s.change_count == 218);
-    CHECK(s.markdown && !strncmp(s.markdown, "## [19.4.11]", 12) && !s.truncated);
+    CHECK(s.selected == 3 && s.total_unseen == 16 && str_eq(s.latest, "19.7.0") && s.change_count == 170);
+    CHECK(s.markdown && !strncmp(s.markdown, "## [19.7.0]", 11) && !s.truncated);
     char *sum = changelog_startup_summary(&s);
-    CHECK(str_eq(sum, "Updated to v19.4.11 \xc2\xb7 218 changes across 3 releases\n6 breaking changes \xc2\xb7 51 added \xc2\xb7 "
-                      "27 changed \xc2\xb7 134 fixed \xc2\xb7 +13 earlier releases \xc2\xb7 Use /changelog full for history."));
+    CHECK(str_eq(sum, "Updated to v19.7.0 \xc2\xb7 170 changes across 3 releases\n3 breaking changes \xc2\xb7 28 added \xc2\xb7 "
+                      "39 changed \xc2\xb7 5 removed \xc2\xb7 95 fixed \xc2\xb7 +13 earlier releases \xc2\xb7 Use /changelog full for history."));
     free(sum);
     changelog_startup_free(&s);
     m = marker_read(marker);
-    CHECK(str_eq(m, "19.4.11"));
+    CHECK(str_eq(m, "19.7.0"));
     free(m);
     /* one release: "in 1 release", details hint */
-    fs_write(marker, "19.4.10", 7);
+    fs_write(marker, "19.6.1", 6);
     CHECK(changelog_startup_resolve("expanded", marker, &s) && s.selected == 1 && s.total_unseen == 1);
     sum = changelog_startup_summary(&s);
     CHECK(strstr(sum, " in 1 release\n") && strstr(sum, "\xc2\xb7 Use /changelog for details."));
@@ -332,7 +332,7 @@ static void test_startup_changelog(void) {
     fs_write(marker, "18.0.0", 6);
     CHECK(!changelog_startup_resolve("hidden", marker, &s));
     m = marker_read(marker);
-    CHECK(str_eq(m, "19.4.11"));
+    CHECK(str_eq(m, "19.7.0"));
     free(m);
     fs_write(marker, "99.0.0", 6);
     CHECK(!changelog_startup_resolve("hidden", marker, &s));
@@ -343,7 +343,7 @@ static void test_startup_changelog(void) {
     fs_write(marker, "v18", 3);
     CHECK(!changelog_startup_resolve("summary", marker, &s));
     m = marker_read(marker);
-    CHECK(str_eq(m, "19.4.11"));
+    CHECK(str_eq(m, "19.7.0"));
     free(m);
     changelog_startup_t empty = {0};
     sum = changelog_startup_summary(&empty);
