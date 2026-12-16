@@ -598,13 +598,12 @@ static bool path_inside(const char *path, const char *cwd) {
     return !strncmp(path, cwd, rl) && (!path[rl] || path[rl] == '/' || (rl && cwd[rl - 1] == '/'));
 }
 
-/* nestedRootMarkerDir: the nearest directory from `path` upward that holds one of `markers`, owned or NULL. Files
- * inside `cwd` stop below it (it lacks the markers, or the server would not be nested); files outside it search to the
- * filesystem root (omp ece667e63c). */
-static char *nested_marker_dir(const char *path, const char *cwd, const json_t *markers) {
+/* nearestRootMarkerDir: the nearest directory from `path` upward to the filesystem root that holds one of `markers`,
+ * owned or NULL. The session cwd and its ancestors count: a marker created there after the config loaded, or one above
+ * a cwd that is a project subdirectory (omp b0f5b85700). */
+static char *nearest_marker_dir(const char *path, const json_t *markers) {
     char *dir = path_dirname(path);
-    bool inside = path_inside(dir, cwd);
-    while (inside ? strcmp(dir, cwd) != 0 : true) {
+    for (;;) {
         if (has_root_markers(dir, markers)) return dir;
         char *up = path_dirname(dir);
         if (!strcmp(up, dir)) {
@@ -618,17 +617,20 @@ static char *nested_marker_dir(const char *path, const char *cwd, const json_t *
     return NULL;
 }
 
-/* projectServers: the servers of the project at `dir`, outside the session cwd, resolved from PATH on first use
+/* projectServers: the servers of the project at `dir`, outside the session cwd, resolved from PATH on first use by
+ * `name` (whose marker the directory holds), and again once a marker for `name` appears there (omp b0f5b85700)
  * (borrowed) */
-static json_t *project_servers(lsp_manager_t *m, const char *dir) {
+static json_t *project_servers(lsp_manager_t *m, const char *dir, const char *name) {
     json_t *p = json_get_obj(m->external, dir);
-    if (p) return p;
+    json_t *x;
+    json_arr_foreach(json_get_arr(p, "considered"), q, x) if (str_eq(json_sv(x), name)) return p;
     p = json_obj();
-    json_t *servers = json_obj(), *unresolved = json_obj();
+    json_t *servers = json_obj(), *unresolved = json_obj(), *considered = json_arr();
     const char *k;
     json_t *v;
     json_obj_foreach(m->candidates, i, k, v) {
         if (!has_root_markers(dir, json_get_arr(v, "rootMarkers"))) continue;
+        json_push_str(considered, k);
         /* PATH only: the `.venv/bin` or `node_modules/.bin` of a directory the agent merely touches never runs (omp
          * 60b5d6a5ae) */
         const char *cmd = json_get_str(v, "command");
@@ -645,6 +647,7 @@ static json_t *project_servers(lsp_manager_t *m, const char *dir) {
     select_typescript_server(servers, dir);
     json_set(p, "servers", servers);
     json_set(p, "unresolved", unresolved);
+    json_set(p, "considered", considered);
     json_set(m->external, dir, p);
     return json_get_obj(m->external, dir);
 }
@@ -658,8 +661,8 @@ static void external_projects(lsp_manager_t *m, const char *path, void (*fn)(con
     json_t *v;
     json_obj_foreach(m->candidates, i, k, v) {
         if (!server_handles(v, path)) continue;
-        char *dir = nested_marker_dir(path, m->cwd, json_get_arr(v, "rootMarkers"));
-        fn(k, v, dir ? project_servers(m, dir) : NULL, ud);
+        char *dir = nearest_marker_dir(path, json_get_arr(v, "rootMarkers"));
+        fn(k, v, dir ? project_servers(m, dir, k) : NULL, ud);
         free(dir);
     }
 }
@@ -668,17 +671,31 @@ static void external_projects(lsp_manager_t *m, const char *path, void (*fn)(con
 static const json_t *server_cfg_for(lsp_manager_t *m, const char *name, const char *path) {
     if (path && m->candidates && !path_inside(path, m->cwd) && json_get(m->candidates, name)) {
         const json_t *v = json_get(m->candidates, name);
-        char *dir = server_handles(v, path) ? nested_marker_dir(path, m->cwd, json_get_arr(v, "rootMarkers")) : NULL;
-        const json_t *c = dir ? json_get(json_get_obj(project_servers(m, dir), "servers"), name) : NULL;
+        char *dir = server_handles(v, path) ? nearest_marker_dir(path, json_get_arr(v, "rootMarkers")) : NULL;
+        const json_t *c = dir ? json_get(json_get_obj(project_servers(m, dir, name), "servers"), name) : NULL;
         free(dir);
         if (c) return c;
     }
     return json_get(m->servers, name);
 }
 
-/* activateNestedServers (omp 290d787845): enable the nested servers that claim `path`, a file inside the session cwd,
- * and have a root marker between it and the cwd, resolving their binary from that project first. Caller holds no lock on
- * servers. */
+/* a command from the local bins of `first`, else of `second`, else PATH (ResolveCommandOptions.localRoots order),
+ * owned or NULL */
+static char *resolve_in_roots(const char *cmd, const char *first, const char *second) {
+    char *res = resolve_command(cmd, first);
+    if (strchr(cmd, '/') || (res && str_starts(res, first))) return res;
+    char *local = resolve_command(cmd, second);
+    if (local && str_starts(local, second)) {
+        free(res);
+        return local;
+    }
+    free(local);
+    return res;
+}
+
+/* activateNestedServers (omp 290d787845, b0f5b85700): enable the nested servers that claim `path`, a file inside the
+ * session cwd, and have a root marker above it, resolving their binary from the nearer of that project and the cwd
+ * first. Caller holds no lock on servers. */
 static void activate_nested(lsp_manager_t *m, const char *path) {
     if (!m->nested || !json_len(m->nested) || !path_inside(path, m->cwd)) return;
     json_t *activated = json_obj();
@@ -688,20 +705,12 @@ static void activate_nested(lsp_manager_t *m, const char *path) {
     json_t *v;
     json_obj_foreach(m->nested, i, k, v) {
         if (!server_handles(v, path)) continue;
-        char *dir = nested_marker_dir(path, m->cwd, json_get_arr(v, "rootMarkers"));
+        char *dir = nearest_marker_dir(path, json_get_arr(v, "rootMarkers"));
         if (!dir) continue;
         strvec_push(&done, k);
-        char *res = resolve_command(json_get_str(v, "command"), dir);
-        if (res && !strchr(json_get_str(v, "command"), '/') && !str_starts(res, dir)) {
-            /* the project's own bins first, then the session's (localRoots [markerDir, cwd]) */
-            char *local = resolve_command(json_get_str(v, "command"), m->cwd);
-            if (local && str_starts(local, m->cwd)) {
-                free(res);
-                res = local;
-            } else {
-                free(local);
-            }
-        }
+        /* localRoots: [markerDir, cwd] for a project inside the cwd, [cwd, markerDir] for a marker above it */
+        bool below = path_inside(dir, m->cwd);
+        char *res = resolve_in_roots(json_get_str(v, "command"), below ? dir : m->cwd, below ? m->cwd : dir);
         if (!res) {
             if (!m->unresolved) m->unresolved = json_obj();
             json_set(m->unresolved, k, json_clone(v));

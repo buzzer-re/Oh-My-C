@@ -1144,6 +1144,16 @@ check "lsp external started"  "started"  cat ext.out
 check "lsp external no marker"  "ext: no ext.mark in the file's directory or its parents"  bash -c 'cd extcwd && "$0" --model mock/mock-1 --no-session -p "$1"' "$B" "$(tc lsp '{"action":"symbols","file":"'"$PWD"'/extB/b.ext"}')"
 rm -f "$T/agent/config.yml"
 rm -rf extcwd extA extB ext.out
+# root markers are searched up to the filesystem root, so a manifest above a cwd that is a project subdirectory starts
+# the server (omp b0f5b85700)
+mkdir -p upm/sub && : > upm/up.mark && echo x > upm/sub/a.upm
+printf '#!/bin/sh\necho started >> "%s/upm.out"\nexec "%s/tests/e2e/bin-lsp/rust-analyzer"\n' "$PWD" "$ROOT" > upm/up-lsp && chmod +x upm/up-lsp
+printf '{"upm":{"command":"%s/upm/up-lsp","fileTypes":[".upm"],"rootMarkers":["up.mark"]}}\n' "$PWD" > upm/sub/lsp.json
+printf 'lsp:\n  enabled: true\n' > "$T/agent/config.yml"
+check "lsp marker above cwd"  "Tool said: No symbols found"  bash -c 'cd upm/sub && "$0" --model mock/mock-1 --no-session -p "$1"' "$B" "$(tc lsp '{"action":"symbols","file":"a.upm"}')"
+check "lsp marker above started"  "started"  cat upm.out
+rm -f "$T/agent/config.yml"
+rm -rf upm upm.out
 # lsp.workspaceDiagnostics / lsp.projectConfig are operator-only: a user config turns them off, the project layer
 # cannot (omp 2847f53b50)
 printf 'lsp:\n  enabled: true\n  workspaceDiagnostics: false\n' > "$T/agent/config.yml"
