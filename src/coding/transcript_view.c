@@ -1170,26 +1170,38 @@ bool tv_session_options(const char *query, const char *title, tv_opts_t *o, char
         if (all >= -1)
             for (int k = 0; k < TV_KINDS; k++) o->detail[k] = all;
         else {
-            for (int k = 0; k < TV_KINDS; k++) o->detail[k] = TV_AUTO;
-            strvec_t pairs = str_split(detail, ",");
-            for (size_t i = 0; i < pairs.n && ok; i++) {
-                char *colon = strchr(pairs.v[i], ':');
-                int kind = -1, level = -2;
-                if (colon) {
-                    *colon = 0;
-                    for (int k = 0; k < TV_KINDS; k++)
-                        if (str_eq(pairs.v[i], KIND_NAMES[k])) kind = k;
-                    char *rest = colon + 1, *c2 = strchr(rest, ':');
-                    if (c2) *c2 = 0;
-                    level = parse_level(rest);
+            /* kind:level pairs, or one level the pairs override (`brief,user:full`); a global level does not opt into
+             * thinking, only a `thinking:` pair does (omp bbd292745c) */
+            int global = -2, pinned[TV_KINDS];
+            for (int k = 0; k < TV_KINDS; k++) pinned[k] = -2;
+            strvec_t parts = str_split(detail, ",");
+            for (size_t i = 0; i < parts.n && ok; i++) {
+                char *colon = strchr(parts.v[i], ':');
+                if (!colon) {
+                    int level = parse_level(parts.v[i]);
+                    if (level < -1 || global != -2) ok = false;
+                    global = level;
+                    continue;
                 }
-                if (kind < 0 || level < -1) {
-                    *err = xasprintf("Invalid session:// detail \"%s\". Use brief|normal|full or kind:level pairs.", detail);
-                    ok = false;
-                } else if (level >= 0)
-                    o->detail[kind] = level;
+                *colon = 0;
+                int kind = -1;
+                for (int k = 0; k < TV_KINDS; k++)
+                    if (str_eq(parts.v[i], KIND_NAMES[k])) kind = k;
+                char *rest = colon + 1, *c2 = strchr(rest, ':');
+                if (c2) *c2 = 0;
+                int level = parse_level(rest);
+                if (kind < 0 || level < -1) ok = false;
+                else pinned[kind] = level;
             }
-            strvec_free(&pairs);
+            strvec_free(&parts);
+            if (!ok)
+                *err = xasprintf("Invalid session:// detail \"%s\". Use one level (auto|omit|brief|normal|full), kind:level pairs "
+                                 "with kinds user|assistant|thinking|call|result, or both, like brief,user:full.",
+                                 detail);
+            for (int k = 0; k < TV_KINDS && ok; k++) {
+                int level = pinned[k] != -2 ? pinned[k] : k == 2 ? -2 : global;
+                o->detail[k] = level >= 0 ? level : TV_AUTO;
+            }
         }
     }
     if (ok && turns) {

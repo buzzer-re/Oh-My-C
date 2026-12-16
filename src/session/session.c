@@ -1541,6 +1541,72 @@ static void build_context_path(const json_t *path, session_context_t *out, const
     json_free(role_models);
 }
 
+/* the entry's ISO commit time in epoch ms (0 when unreadable) */
+static int64_t entry_time_ms(const json_t *e) {
+    double ts;
+    const char *iso = json_get_str(e, "timestamp");
+    return iso && trace_parse_iso_ms(iso, &ts) ? (int64_t)ts : 0;
+}
+
+json_t *session_transcript_for(const json_t *path) {
+    json_t *out = json_arr();
+    size_t n = json_len(path);
+    ssize_t latest = -1; /* the active compaction: the newest on the path */
+    for (size_t i = 0; i < n; i++)
+        if (str_eq(json_get_str(json_at(path, i), "type"), "compaction")) latest = (ssize_t)i;
+    for (size_t i = 0; i < n; i++) {
+        const json_t *e = json_at(path, i);
+        const char *t = json_get_str(e, "type");
+        if (str_eq(t, "message") && json_get_obj(e, "message")) {
+            json_push(out, json_clone(json_get(e, "message")));
+        } else if (str_eq(t, "custom_message")) {
+            const json_t *c = json_get(e, "content");
+            if (!json_is_str(c) && !json_is_arr(c)) continue;
+            json_t *m = json_obj();
+            json_set_str(m, "role", "custom");
+            if (json_get_str(e, "customType")) json_set_str(m, "customType", json_get_str(e, "customType"));
+            json_set(m, "content", json_clone(c));
+            json_set_bool(m, "display", json_get_bool(e, "display", true));
+            if (json_get(e, "details")) json_set(m, "details", json_clone(json_get(e, "details")));
+            if (json_get_str(e, "attribution")) json_set_str(m, "attribution", json_get_str(e, "attribution"));
+            if (json_get_bool(e, "excludeFromContext", false)) json_set_bool(m, "excludeFromContext", true);
+            json_set_int(m, "timestamp", entry_time_ms(e));
+            json_push(out, m);
+        } else if (str_eq(t, "branch_summary") && json_get_str(e, "summary") && *json_get_str(e, "summary")) {
+            json_t *m = json_obj();
+            json_set_str(m, "role", "branchSummary");
+            json_set_str(m, "summary", json_get_str(e, "summary"));
+            if (json_get_str(e, "fromId")) json_set_str(m, "fromId", json_get_str(e, "fromId"));
+            json_set_int(m, "timestamp", entry_time_ms(e));
+            json_push(out, m);
+        } else if (str_eq(t, "compaction")) {
+            /* an immediate snapcompact frame-rescue replacement is the same compaction point and supersedes it */
+            const json_t *r = i + 1 < n ? json_at(path, i + 1) : NULL;
+            if (r && str_eq(json_get_str(r, "type"), "compaction") && str_eq(json_get_str(e, "method"), "snapcompact") &&
+                str_eq(json_get_str(r, "method"), "snapcompact") && str_eq(json_get_str(r, "parentId"), json_get_str(e, "id")) &&
+                str_eq(json_get_str(r, "firstKeptEntryId"), json_get_str(e, "firstKeptEntryId")) &&
+                json_get_int(r, "tokensBefore", -1) == json_get_int(e, "tokensBefore", -2))
+                continue;
+            json_t *m = json_obj();
+            json_set_str(m, "role", "compactionSummary");
+            const char *sum = json_get_str(e, "summary");
+            json_set_str(m, "summary", (ssize_t)i == latest ? (sum ? sum : "")
+                                                            : "[Superseded compaction summary elided after a newer compaction]");
+            json_set_int(m, "tokensBefore", json_get_int(e, "tokensBefore", 0));
+            json_set_int(m, "timestamp", entry_time_ms(e));
+            json_push(out, m);
+        }
+    }
+    return out;
+}
+
+json_t *session_transcript(const session_t *s) {
+    json_t *path = session_current_path(s);
+    json_t *out = session_transcript_for(path);
+    json_free(path);
+    return out;
+}
+
 void session_context_free(session_context_t *c) {
     json_free(c->messages);
     free(c->model);

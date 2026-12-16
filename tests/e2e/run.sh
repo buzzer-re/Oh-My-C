@@ -362,6 +362,22 @@ check "git://diff stat"  "Files changed: 1 (+2 -0)"  bash -c "cd '$T/gitrepo' &&
 check "git://tree gone"  "git://tree/ is not supported. Use git://show/<rev>:<path> instead."  bash -c "cd '$T/gitrepo' && '$B' --model mock/mock-1 --no-session -p 'call:read:{\"path\":\"git://tree/HEAD\"}' </dev/null"
 check "git:// no repo"  "git:// requires a git repository"  bash -c "cd '$T' && mkdir -p nogit && cd nogit && GIT_CEILING_DIRECTORIES='$T' '$B' --model mock/mock-1 --no-session -p 'call:read:{\"path\":\"git://diff\"}'"
 check "session://"      "# Recent Sessions"  "$B" --model mock/mock-1 --no-session -p 'call:read:{"path":"session://"}'
+# session://<id> renders the whole branch, each compaction inline as its summary, so turns number across compactions;
+# one detail level combines with kind:level pairs (omp bbd292745c)
+mkdir -p "$T/sescmp" && (cd "$T/sescmp" && timeout 60 "$B" --model mock/mock-1 -p "say:first answer" </dev/null >/dev/null 2>&1)
+SCF=$(ls -t "$T"/agent/sessions/*sescmp*/*.jsonl 2>/dev/null | head -1)
+SCID=$(python3 -I - "$SCF" <<'PY'
+import json,sys
+p=sys.argv[1]; L=[json.loads(l) for l in open(p) if l.strip()]
+for i,e in enumerate([{"type":"compaction","summary":"SUMMARY ONE","firstKeptEntryId":"","tokensBefore":100},
+          {"type":"message","message":{"role":"user","content":[{"type":"text","text":"second question"}],"timestamp":1}}]):
+    e.update(id="sc%d"%i, parentId=L[-1]["id"], timestamp="2026-12-15T10:00:00.000Z"); L.append(e)
+open(p,"w").write("".join(json.dumps(x)+"\n" for x in L))
+print(next(e["id"] for e in L if e.get("type")=="session"))
+PY
+)
+check "session:// compacted turns" $'[compaction] SUMMARY ONE\n#2 · '  "$B" --model mock/mock-1 --no-session -p "call:read:{\"path\":\"session://$SCID?turns=1,2\"}"
+check "session:// mixed detail" 'Detail: user full, assistant brief'  "$B" --model mock/mock-1 --no-session -p "call:read:{\"path\":\"session://$SCID?detail=brief,user:full\"}"
 check "write no content" "content: content must be a string (was missing)"  "$B" --model mock/mock-1 -p 'call:write:{"path":"nc.txt"}'
 check "write eisdir"   "EISDIR: illegal operation on a directory, open '"  "$B" --model mock/mock-1 -p "write:a:x"
 # non-interactive env: a config-file sequence.editor and GCM prompts must not hang a command

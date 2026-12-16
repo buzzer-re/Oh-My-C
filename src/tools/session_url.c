@@ -120,8 +120,7 @@ int session_url_resolve(const char *cwd, const char *url, char **content, char *
                 rc = -1;
             } else {
                 free(oerr);
-                session_context_t ctx;
-                session_build_context(s, &ctx);
+                json_t *transcript = session_transcript(s); /* compacted turns included (omp bbd292745c) */
                 char *name = session_info_display_name(found);
                 char *title = xasprintf("# %s (%s)", name, found->id);
                 tv_opts_t o;
@@ -130,11 +129,11 @@ int session_url_resolve(const char *cwd, const char *url, char **content, char *
                     *err = perr;
                     rc = -1;
                 } else {
-                    *content = tv_render_messages(ctx.messages, &o);
+                    *content = tv_render_messages(transcript, &o);
                     *source_path = xstrdup(found->path);
                 }
                 free(name), free(title);
-                session_context_free(&ctx);
+                json_free(transcript);
                 session_free(s);
             }
         }

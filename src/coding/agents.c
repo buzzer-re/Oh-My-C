@@ -2367,6 +2367,33 @@ static char *json_path_extract(const char *raw, const char *path, char **err) {
 
 static const json_t *ref_messages(aref_t *r) { return r->app ? r->app->agent->messages : r->transcript; }
 
+/* a context that starts at a compaction summary: its earlier turns live only in the session file */
+static bool compacted_context(const json_t *msgs) {
+    const json_t *m;
+    json_arr_foreach(msgs, i, m) if (json_get_bool(m, "historyRewrite", false)) return true;
+    return false;
+}
+
+/* the ref's whole transcript for history:// (omp bbd292745c): its messages, or, once its context was compacted, the
+ * session branch's display transcript with every compacted turn (live: the bound session; parked: its session file
+ * read-only). *owned is set when the result is a fresh array. */
+static const json_t *ref_transcript(aref_t *r, json_t **owned) {
+    *owned = NULL;
+    const json_t *msgs = ref_messages(r);
+    if (!compacted_context(msgs)) return msgs;
+    if (r->app && r->app->session) *owned = session_transcript(r->app->session);
+    else if (!r->app && r->session_file) {
+        char *err = NULL;
+        session_t *ss = session_open(r->session_file, &err);
+        free(err);
+        if (ss) {
+            *owned = session_transcript(ss);
+            session_free(ss);
+        }
+    }
+    return *owned && json_len(*owned) ? *owned : msgs;
+}
+
 static char *last_text_of(const json_t *msgs) {
     for (size_t i = json_len(msgs); i > 0; i--) {
         const json_t *m = json_at(msgs, i - 1);
@@ -2496,7 +2523,11 @@ char *agents_history(const char *id, bool reader_drops_thinking, char **err) {
         } else {
             char *title = xasprintf("# %s (%s)", r->id, ref_status_locked(r));
             tv_opts_t o;
-            if (tv_history_options(q ? q + 1 : NULL, title, reader_drops_thinking, &o, err)) res = tv_render_messages(ref_messages(r), &o);
+            if (tv_history_options(q ? q + 1 : NULL, title, reader_drops_thinking, &o, err)) {
+                json_t *owned;
+                res = tv_render_messages(ref_transcript(r, &owned), &o);
+                json_free(owned);
+            }
             free(title);
         }
         free(name);
