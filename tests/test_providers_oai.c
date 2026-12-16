@@ -4,6 +4,7 @@
 #include "ai/leaked_thinking.h"
 #include "ai/think_heal.h"
 #include "ai/provider_openai.h"
+#include "ai/tool_input_loop.h"
 #include "ai/toolschema.h"
 #include "core/fs.h"
 #include <unistd.h>
@@ -677,6 +678,41 @@ static int64_t responses_cache_write(const char *usage) {
     free(sse);
     json_free(t.raw);
     return w;
+}
+
+/* omp d38b8d5e20: Codex cuts off a tool call whose streamed input makes no progress: one block of lines repeated back
+ * to back (a 256-row table of identical rows stays clear), or a run of whitespace-only argument deltas */
+static void test_codex_degenerate_tool_input(void) {
+    tool_loop_t d;
+    tool_loop_hit_t hit = {0};
+    tool_loop_init(&d, "\n");
+    bool looped = false;
+    for (int i = 0; i < 256 && !looped; i++) looped = tool_loop_push(&d, "same row\n", 9, &hit);
+    CHECK(!looped);
+    tool_loop_free(&d);
+    tool_loop_init(&d, "\\n");
+    for (int i = 0; i < 500 && !looped; i++) looped = tool_loop_push(&d, "*** End Patch\\n@@:end \\n .\\n", strlen("*** End Patch\\n@@:end \\n .\\n"), &hit);
+    CHECK(looped && hit.period == 3 && hit.lines >= 1024 && hit.repeats == hit.lines / 3);
+    tool_loop_free(&d);
+    tmodel_t t;
+    model_init(&t, "{\"id\":\"gpt-5.6-luna\",\"api\":\"openai-codex-responses\",\"provider\":\"openai-codex\",\"compat\":{}}");
+    oair_stream_t *st = oair_stream_new(&t.m, NULL, NULL);
+    sb_t sse = SB_INIT;
+    sb_append(&sse, "data: {\"type\":\"response.created\",\"response\":{\"id\":\"r1\"}}\n\n"
+                    "data: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"function_call\","
+                    "\"id\":\"fc_1\",\"call_id\":\"call_1\",\"name\":\"read\",\"arguments\":\"\"}}\n\n");
+    for (int i = 0; i < 300; i++)
+        sb_appendf(&sse, "data: {\"type\":\"response.function_call_arguments.delta\",\"item_id\":\"fc_1\",\"output_index\":0,"
+                         "\"sequence_number\":%d,\"delta\":\" \"}\n\n", i + 2);
+    int rc = feed_sse(oair_stream_on_sse, st, sb_cstr(&sse), 4096);
+    json_t *msg = oair_stream_finish(st, rc, NULL);
+    CHECK(str_eq(json_get_str(msg, "stopReason"), "error"));
+    CHECK(str_eq(json_get_str(msg, "errorMessage"), "Interrupted OpenAI Codex response after 256 consecutive whitespace-only "
+                                                    "tool-call argument delta events (256 chars, sequence 2..257) for item fc_1."));
+    CHECK(json_len(json_get(msg, "content")) == 0);
+    json_free(msg);
+    sb_free(&sse);
+    json_free(t.raw);
 }
 
 static void test_responses_cache_write_ttl(void) {
@@ -2591,6 +2627,7 @@ int main(void) {
     test_inference_session_headers();
     test_tool_schema_flavors();
     test_codex_routing_order();
+    test_codex_degenerate_tool_input();
     test_codex_client_version();
     test_prompt_cache_session_header();
     test_sampling_parameters();

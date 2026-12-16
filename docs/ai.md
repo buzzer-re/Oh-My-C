@@ -522,7 +522,11 @@ There are two levels:
      (`isProviderRetryableError`: 408/429/5xx and transient wording, never usage limits or other 4xx) after
      min(0.5 s·2ⁿ, 8 s) with up to 25% jitter; a header retry-after wins when longer, one above `retry.maxDelayMs`
      fails at once (11 requests / ~48 s for a plain 503).
-   - Codex SSE: 6 attempts at 500 ms·(n+1), 5 min cap. Ollama: 5 attempts at 2 s / 5 s / 10 s, llama.cpp tool-call
+   - Codex SSE: 6 attempts at 500 ms·(n+1), 5 min cap. A tool call whose streamed input makes no progress (256
+     whitespace-only argument deltas or 16 KiB of them, or a block of at most 8 lines repeated back to back 16 times
+     over 1,024 lines or 64 KiB: `tool_input_loop.c`) is cut off and dropped, and the turn is replayed from scratch up
+     to twice (250 ms·n apart) while only thinking was delivered; then `Interrupted OpenAI Codex response after …`
+     stands. Ollama: 5 attempts at 2 s / 5 s / 10 s, llama.cpp tool-call
      parse 500s fail at once. Bedrock: fetchWithRetry defaults (5 attempts). Google generative AI / Vertex: no transport retries (one request). A segmented long decode
      (Gemini 4 Hydrogen: `finishReason: CONTINUATION` + `continuationToken` per 65,536-token segment) resumes with
      the token (top-level on the Gemini API / Vertex) into the same message, each resume with 4 attempts; usage sums every segment (each is billed) and
