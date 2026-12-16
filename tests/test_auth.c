@@ -920,7 +920,7 @@ int main(void) {
         json_t *fu = auth_login_follow_ups("google-ai-ultra", "/login google-ai-ultra");
         CHECK(json_len(fu) == 2 && str_eq(json_get_str(json_at(fu, 0), "tone"), "warning") &&
                   str_eq(json_get_str(json_at(fu, 0), "text"),
-                         "Google AI Ultra plan is off: the sign-in did not grant it. Run /login google-ai-ultra to turn it on.") &&
+                         "Google AI Ultra is off: the sign-in did not grant it. Run /login google-ai-ultra to turn it on.") &&
                   str_eq(json_get_str(json_at(fu, 1), "tone"), "dim") &&
                   str_eq(json_get_str(json_at(fu, 1), "text"), "Manage omc's access: https://myaccount.google.com/connections"),
               "ultra follow-ups without the plan scope");
