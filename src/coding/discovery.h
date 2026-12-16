@@ -101,7 +101,7 @@ typedef struct {
     const char *delegation_bias;      /* model_delegation_bias() of the session model */
     bool irc_enabled;                 /* `write agent://<id>` peer messaging available */
     const char *generated_append;     /* memory + auto-learn blocks composed ahead of the user append */
-    bool tui_transcript;              /* top-level interactive TUI session: out:// replies and cfg:// writes reach the user */
+    bool tui_transcript;              /* top-level interactive TUI session: cfg:// writes reach the user */
     bool no_mcp_servers;              /* the agent is limited to no MCP server (`mcp: none`): mcp:// goes unadvertised */
     const strvec_t *additional_roots; /* multi-root workspace: extra roots beyond cwd (<workspace-roots>, their context files) */
 } sysprompt_opts_t;
@@ -116,7 +116,6 @@ typedef struct {
     bool skill_uri_access; /* a skill-reading tool is active and skills exist */
     size_t rule_count;     /* rulebook rules listed in the prompt */
     bool memory_local;     /* memory.backend=local owns the file-backed memory://root namespace */
-    bool out_replies;      /* omp outRepliesActive: `out://` writes reach the user */
     bool settings_approval; /* omp settingsApproval: `cfg://` writes can be approved (top-level TUI session) */
     bool subagent;         /* omp SchemeHost.subagent: `agent://all` broadcasts are refused, so they go unadvertised */
     bool messaging;        /* omp SchemeHost.agentMessaging: `write agent://<id>` peer messaging is available */

@@ -221,7 +221,6 @@ providers.geminiStreamToolArguments	inert	stream a: Gemini streamed tool-call ar
 providers.webSearchProviderChoice	inert	stream b: web_search per-request provider override (opt-in)
 display.showTokenUsage	omc-only	removed in omp 19.7 (display.usage.items); stream e removes the reader
 display.showTurnTime	omc-only	removed in omp 19.7 (display.usage.items); stream e removes the reader
-out.enabled	omc-only	removed in omp 19.7 with the out:// channel; stream b removes the reader
 provider.appendOnlyContext	omc-only	removed in omp 19.7; stream d removes the reader
 relocateForeignReasoning	omc-only	removed in omp 19.7; stream a removes the reader
 

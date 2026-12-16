@@ -376,10 +376,10 @@ static bool is_command_tool(const char *t) {
 
 /* mapToolKind */
 static const char *tool_kind(const char *name, const json_t *args) {
-    /* a write to a device-backed URL (proc:// control, out:// replies) is an action, not a file change */
+    /* a write to a device-backed URL (proc:// control) is an action, not a file change */
     if (str_eq(name, "write")) {
         const char *wp = str_prop(args, "path") ? str_prop(args, "path") : "";
-        if (!strncasecmp(wp, "proc://", 7) || !strncasecmp(wp, "out://", 6)) return "execute";
+        if (!strncasecmp(wp, "proc://", 7)) return "execute";
     }
     if (str_eq(name, "read")) return "read";
     if (str_eq(name, "write") || str_eq(name, "edit")) return "edit";

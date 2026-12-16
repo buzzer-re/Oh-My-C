@@ -125,7 +125,7 @@ static const struct {
     bool read_exec;     /* spec.readTier exec */
 } SCHEMES[] = {
     {"skill", WS_NONE, false},   {"rule", WS_NONE, false},     {"memory", WS_NONE, false},
-    {"out", WS_READ, false},     {"agent", WS_READ, false},    {"history", WS_NONE, false},
+    {"agent", WS_READ, false},    {"history", WS_NONE, false},
     {"session", WS_NONE, false}, {"local", WS_READ, false},   {"proc", WS_EXEC, false},
     {"cfg", WS_WRITE, false},    {"ssh", WS_EXEC, true},       {"security", WS_NONE, false},
     {"vault", WS_WRITE, false},  {"issue", WS_NONE, false},    {"pr", WS_NONE, false},

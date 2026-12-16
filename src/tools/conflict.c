@@ -1478,10 +1478,8 @@ static int conflict_write(tool_env_t *env, const char *path, const char *content
     return 0;
 }
 
-/* ---------- router entry points (out:// and cfg:// live in out_url.c / cfg_url.c) ---------- */
+/* ---------- router entry points (cfg:// lives in cfg_url.c) ---------- */
 
-int out_write(tool_env_t *env, const char *content, tool_result_t *out);
-int out_read(tool_result_t *out);
 int cfg_write(tool_env_t *env, const char *path, const char *content, tool_result_t *out);
 
 static const char *scheme_of(const char *p, size_t *len) {
@@ -1499,7 +1497,6 @@ static bool scheme_is(const char *path, const char *want) {
 
 bool iurl_read(tool_env_t *env, const char *path, tool_result_t *out) {
     if (!path) return false;
-    if (scheme_is(path, "out")) return out_read(out), true;
     /* read drops a `<file>:` prefix glued to a conflict URI silently (only write reports it) */
     char *note = NULL, *rec = conflict_recover_prefix(path, &note);
     const char *p = rec ? rec : path;
@@ -1512,7 +1509,6 @@ bool iurl_read(tool_env_t *env, const char *path, tool_result_t *out) {
 
 bool iurl_write(tool_env_t *env, const char *path, const char *content, tool_result_t *out) {
     if (!path) return false;
-    if (scheme_is(path, "out")) return out_write(env, content, out), true;
     if (scheme_is(path, "cfg")) return cfg_write(env, path, content, out), true;
     char *note = NULL, *rec = conflict_recover_prefix(path, &note);
     const char *p = rec ? rec : path;

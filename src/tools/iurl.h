@@ -1,5 +1,4 @@
 /* iurl.h - router-handled internal URLs of the read/write tools that are not file-backed:
- *   out://       the agent's mid-turn reply channel (port of internal-urls/out-protocol.ts; out_url.c)
  *   conflict://  git merge-conflict blocks registered by `read` (internal-urls/conflict-protocol.ts,
  *                tools/conflict-detect.ts, tools/conflict-uri.ts; conflict.c)
  *   cfg://       the agent's view of the settings registry (internal-urls/cfg-protocol.ts; cfg_url.c) */
@@ -8,24 +7,11 @@
 
 #include "tools.h"
 
-/* Read a router URL handled here (out://, conflict://; cfg:// renders through read.c's resource pipeline with
+/* Read a router URL handled here (conflict://; cfg:// renders through read.c's resource pipeline with
  * cfg_resolve). Returns false when `path` is not one of them; otherwise fills `out` (errors included). */
 bool iurl_read(tool_env_t *env, const char *path, tool_result_t *out);
 /* Write a router URL handled here; false when `path` is not one of them. `content` may be NULL. */
 bool iurl_write(tool_env_t *env, const char *path, const char *content, tool_result_t *out);
-
-/* ---------- out:// ---------- */
-/* omp outRepliesActive: an explicitly configured `out.enabled` wins; unset, replies follow the interactive TUI */
-bool out_replies_active(bool tui_transcript);
-/* the session's TUI transcript draws replies (interactive top-level session) */
-bool out_tui_transcript(const tool_env_t *env);
-/* Rewrite unquoted `> out://…` redirects of a foreground bash command to private temp files (paths pushed to
- * *files, owned). Returns the rewritten command (owned) or NULL when the command has none or replies are off. */
-char *out_redirect_rewrite(const tool_env_t *env, const char *cmd, strvec_t *files);
-/* Collect the reply text written to the redirect files into out->details.replies and remove the files. */
-void out_redirect_collect(strvec_t *files, tool_result_t *out);
-/* Remove the redirect files without collecting (the command was backgrounded). */
-void out_redirect_discard(strvec_t *files);
 
 /* ---------- conflict:// ---------- */
 typedef struct conflict_history conflict_history_t;

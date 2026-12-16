@@ -29,6 +29,8 @@ tool_env_t *tool_env_new(const char *cwd) {
     return e;
 }
 
+bool tools_tui_transcript(const tool_env_t *env) { return env && env->can_prompt_user && env->subagent_depth == 0; }
+
 /* a fresh ToolConversationState (omp 84f5adc3bb): /new and session switches start tools fresh — hashline snapshots,
  * conflict:// ids and repeat-read counts do not carry over from the previous conversation */
 void tool_env_reset_conversation(tool_env_t *e) {
