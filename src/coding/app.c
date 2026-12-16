@@ -1595,6 +1595,13 @@ static void maybe_restore_primary(app_t *a) {
 /* maintainContextMidRun between tool-loop turns */
 static void hook_turn_boundary(void *ud, agent_t *ag, const json_t *assistant) {
     app_t *a = ud;
+    /* a tool loop reaches neither a new prompt nor a scheduled continuation, where a fallback's primary is otherwise
+     * restored once its cooldown ends: check where a tool batch leads into a new turn, before mid-run maintenance fits
+     * the history to the restored window. Not when the next request continues this turn (a pause_turn reply), nor
+     * during an open retry saga (omp 3302291966) */
+    if (a->fallback.active && a->retry_saga == 0 && str_eq(json_get_str(assistant, "stopReason"), "toolUse") &&
+        !str_eq(json_get_str(json_get_obj(assistant, "stopDetails"), "type"), "pause_turn"))
+        maybe_restore_primary(a);
     cmp_mid_turn(ud, assistant);
     bool step = head_take_step_due(a);
     if (ag->mcp_tools_dirty && a->mcp) { /* the call that loaded tools returned: they reach this session's next request */

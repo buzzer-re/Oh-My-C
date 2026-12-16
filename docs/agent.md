@@ -71,6 +71,9 @@ agent_end(messages added in this run)
   message is emitted as soon as it and every earlier call have results.
   **Follow-ups** (`agent_follow_up`) are delivered only when the run would otherwise stop. Modes expose these as RPC
   `steer` / `follow_up`, and the TUI queues them from the composer.
+- **Fallback primary restore** (`retry.fallbackRevertPolicy` `cooldown-expiry`): a retry fallback goes back to the
+  primary once its cooldown ended, at the next prompt, a scheduled continuation, or (omp 3302291966) where a tool batch
+  leads into a new turn of a running tool loop (not after a `pause_turn` reply, nor during an open retry saga).
 - **Failed turns** (agent-loop.ts `createAbortedToolResult`): every tool call of a turn that ended in error or
   aborted gets a synthetic error result (`Tool call was not executed because the provider stream ended with an error
   before the tool could run: <error>` / `Tool execution was aborted: <error>`, details `{__synthetic, source:
