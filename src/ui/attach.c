@@ -634,13 +634,14 @@ static bool large_paste_hook(void *ud, tui_editor_t *ed, const char *text, size_
                                         "Save the text to a local://paste file",
                                         "Collapse the text to an inline chip",
                                         "Insert the raw text into the editor, uncollapsed"};
+    static const char *const icons[] = {"code", "file", "tag", "pen"};
     paste_menu_t *m = xcalloc(1, sizeof *m);
     m->u = u;
     m->text = xstrdup(text);
     m->lines = lines;
     char *title = xasprintf("Pasted %zu lines", lines);
     char *esc = ui_editor_key("tui.select.cancel"), *help = xasprintf("%s to paste inline", esc);
-    ui_hook_select_desc(u, title, labels, descs, 4, help, paste_menu_done, m);
+    ui_hook_select_desc(u, title, labels, descs, icons, 4, help, paste_menu_done, m);
     free(title), free(esc), free(help);
     return true;
 }

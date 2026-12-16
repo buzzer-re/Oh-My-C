@@ -3199,7 +3199,7 @@ static void fc_offer_next(ui_t *u) {
         static const char *const labels[] = {"Keep, symlinked", "Keep, copied", "Don't keep"};
         static const char *const descs[] = {"Link each file; MCP servers are copied into mcp.json",
                                             "Copy each file and MCP server", "Leave them where they are"};
-        ui_hook_select_desc(u, text, labels, descs, 3, NULL, fc_offer_choice, u);
+        ui_hook_select_desc(u, text, labels, descs, NULL, 3, NULL, fc_offer_choice, u);
         free(text);
         return;
     }
@@ -3496,7 +3496,7 @@ static void local_command(ui_t *u, const char *target) {
         strvec_push_own(&labels, xasprintf("local://%s", p->files.v[i].name));
         strvec_push_own(&descs, out_format_bytes(p->files.v[i].size));
     }
-    ui_hook_select_desc(u, "Open local:// file in external editor", (const char *const *)labels.v, (const char *const *)descs.v,
+    ui_hook_select_desc(u, "Open local:// file in external editor", (const char *const *)labels.v, (const char *const *)descs.v, NULL,
                         labels.n, NULL, local_picked, p);
     strvec_free(&labels);
     strvec_free(&descs);

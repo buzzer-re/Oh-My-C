@@ -10,7 +10,7 @@ typedef struct {
     tui_component_t base;
     ui_t *u;
     char *title;
-    strvec_t detail, labels, descs;
+    strvec_t detail, labels, descs, icons; /* icons: per option glyph ("" = none) */
     char *helptext;
     int sel;
     bool done;
@@ -44,13 +44,20 @@ static void hs_body(hook_sel_t *h, int width, strvec_t *out) {
         bool selected = (int)i == h->sel;
         char *prefix = selected ? xasprintf("%s ", tui_sym("nav.cursor")) : xstrdup("  ");
         char *pre = selected ? tui_fgs(NULL, TUI_TC_ACCENT, prefix) : xstrdup(prefix);
+        const char *glyph = h->icons.v[i];
+        char *icon = NULL; /* the icon in a two-cell slot; the label and description hang under it */
+        if (*glyph) {
+            char *slot = tui_pad_to_width(glyph, 2), *cell = xasprintf("%s ", slot);
+            icon = tui_fgs(NULL, selected ? TUI_TC_ACCENT : TUI_TC_MUTED, cell);
+            free(slot), free(cell);
+        }
         char *label = tui_fgs(NULL, selected ? TUI_TC_ACCENT : TUI_TC_TEXT, h->labels.v[i]);
-        char *row = xasprintf("%s%s", pre, label);
+        char *row = xasprintf("%s%s%s", pre, icon ? icon : "", label);
         row_text(out, row, width, selected);
-        free(prefix), free(pre), free(label), free(row);
+        free(prefix), free(pre), free(label), free(row), free(icon);
         if (*h->descs.v[i]) {
             char *d = tui_fgs(NULL, TUI_TC_MUTED, h->descs.v[i]);
-            char *drow = xasprintf("    %s", d);
+            char *drow = xasprintf("%*s%s", *glyph ? 2 + MAX(2, tui_visible_width(glyph)) + 1 : 4, "", d);
             row_text(out, drow, width, selected);
             free(d), free(drow);
         }
@@ -126,13 +133,14 @@ static void hook_sel_destroy(tui_component_t *c) {
     strvec_free(&h->detail);
     strvec_free(&h->labels);
     strvec_free(&h->descs);
+    strvec_free(&h->icons);
     free(h);
 }
 
 static const tui_component_vt HOOK_SEL_VT = {"hook-selector", hook_sel_render, hook_sel_key, NULL, hook_sel_destroy};
 
-void ui_hook_select_desc(ui_t *u, const char *title, const char *const *labels, const char *const *descs, size_t n,
-                         const char *help, void (*cb)(void *ud, int choice), void *ud) {
+void ui_hook_select_desc(ui_t *u, const char *title, const char *const *labels, const char *const *descs,
+                         const char *const *icons, size_t n, const char *help, void (*cb)(void *ud, int choice), void *ud) {
     hook_sel_t *h = xcalloc(1, sizeof *h);
     tui_component_init(&h->base, &HOOK_SEL_VT);
     h->u = u;
@@ -143,6 +151,7 @@ void ui_hook_select_desc(ui_t *u, const char *title, const char *const *labels, 
     for (size_t i = 0; i < n; i++) {
         strvec_push(&h->labels, labels[i]);
         strvec_push(&h->descs, descs && descs[i] ? descs[i] : "");
+        strvec_push(&h->icons, icons && icons[i] ? tui_sym_icon(icons[i]) : "");
     }
     h->helptext = help ? xstrdup(help) : NULL;
     h->cb = cb;

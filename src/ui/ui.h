@@ -190,9 +190,10 @@ char *ui_collapse_image_markers(const char *text, const char *reset);
 
 /* hooksel.c - showHookSelector with option descriptions and a custom helpText (ui_hook_select in planreview.c
  * covers plain label lists): options in the composer's place; `cb` gets the chosen index, -1 on cancel. `help`
- * replaces the default controls hint (NULL = default). Title lines after the first are accent detail rows. */
-void ui_hook_select_desc(ui_t *u, const char *title, const char *const *labels, const char *const *descs, size_t n,
-                         const char *help, void (*cb)(void *ud, int choice), void *ud);
+ * replaces the default controls hint (NULL = default). Title lines after the first are accent detail rows. `icons`
+ * (NULL = none): per option an icon name (symbols.icon: `code`, `file`, …) drawn before the label in a two-cell slot. */
+void ui_hook_select_desc(ui_t *u, const char *title, const char *const *labels, const char *const *descs,
+                         const char *const *icons, size_t n, const char *help, void (*cb)(void *ud, int choice), void *ud);
 
 /* histsearch.c - Ctrl+R prompt history search (overlays/history-search.ts) over prompt-history.jsonl */
 void ui_history_search(ui_t *u);

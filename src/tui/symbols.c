@@ -129,6 +129,18 @@ static char *emoji_form(const char *key, const char *glyph) {
     return sb_detach(&b);
 }
 
+const char *tui_sym_icon(const char *name) {
+    if (tui_sym_known(name)) return tui_sym(name);
+    static const char *const GROUPS[] = {"icon.", "cmd."};
+    for (size_t i = 0; i < ARRAY_LEN(GROUPS); i++) {
+        char *k = xasprintf("%s%s", GROUPS[i], name);
+        const char *v = tui_sym_known(k) ? tui_sym(k) : NULL;
+        free(k);
+        if (v) return v;
+    }
+    return "";
+}
+
 const char *tui_sym(const char *key) {
     pthread_once(&g_once, load);
     if (g_overrides) {
