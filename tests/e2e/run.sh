@@ -1833,11 +1833,8 @@ check "agent url messaging" "write = message"  python3 -I -c 'import json,sys; r
 n=$(mark); out=$(timeout 60 "$B" --model mock/mock-1 --no-session -p 'think:abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij abcdefghij |never' 2>&1 </dev/null)
 check "thinking loop continuation" 'reason="thinking_loop_detected"'  python3 -I -c "$REQS" "$T/req.jsonl" $n
 [[ "$out" == *"complied with rule"* ]] && echo "   ok  thinking loop continued answer" || { echo "   FAIL thinking loop continued answer: $out"; fail=1; }
-# internal URLs: out:// (on when configured), cfg:// view, conflict:// without a registered block
-printf 'out:\n  enabled: true\n' > "$T/agent/config.yml"
-n=$(mark); "$B" --model mock/mock-1 --no-session -p 'calls:[["write",{"path":"out://","content":"halfway there"}]]' >/dev/null 2>&1 </dev/null
-check "out:// write"  "Shown to the user."  python3 -I -c "$REQS" "$T/req.jsonl" $n
-rm -f "$T/agent/config.yml"
+# internal URLs: out:// is gone (omp 1d5058f56e), cfg:// view, conflict:// without a registered block
+check "out:// gone"  "Unknown URI-like write target 'out://'. Prefix the path with './' to write it as a filesystem path."  "$B" --model mock/mock-1 --no-session -p 'call:write:{"path":"out://","content":"halfway there"}'
 check "cfg:// read"   "maxRetries: 10"  "$B" --model mock/mock-1 --no-session -p "read:cfg://retry"
 # cfg:// record writes are patches: an unchanged entry says so, a session write cannot remove a configured entry
 # (omp 0fa75dd93f, a0b7c099a6); both decided before the approval prompt
