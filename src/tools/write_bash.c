@@ -439,9 +439,10 @@ static int write_local(tool_env_t *env, tool_ctx_t *ctx, const char *raw_path, c
             free(berr);
             goto done;
         }
-        if (back) {
+        if (back) { /* the bytes the client saved, after its format-on-save (omp 1e8267fc2d) */
             free(final);
             final = back;
+            n = strlen(final);
         }
         goto written;
     }
