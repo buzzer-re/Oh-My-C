@@ -84,7 +84,9 @@ followed by its result, text and thinking on the first call and without the turn
   `serviceTiers`; `ultrafast` also reaches an OpenAI-family relay row that lists it), OpenRouter flex/scale/priority, Google flex/priority, Vertex/Fireworks priority,
   never `auto`) and `ai_realizes_priority_tier()` (Anthropic direct → `speed: "fast"` + the fast-mode
   beta). A request carries the session's per-family map (`opts.service_tiers`); `ai_stream()` picks
-  the entry for the request's model (Fireworks: `providers.fireworksTier`). The google-generative-ai
+  the entry for the request's model (Fireworks: `providers.fireworksTier`); an `ultrafast` selection the model cannot
+  send resolves to `priority` where the model realizes Fast, so `/ultrafast`, `:ultrafast` and a switch keep Fast
+  there (omp 6ef085418f). The google-generative-ai
   budget-thinking path does not forward `serviceTier`, like omp.
 - Model speeds (`service_tier.c`, omp `config/service-tier.ts` / `model-selector.ts`): a `:<speed>` selector suffix
   (`fast` priority, `ultrafast`, `slow` flex, `std` clears; unambiguous 2+ character abbreviations), last or right

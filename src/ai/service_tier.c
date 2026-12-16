@@ -111,10 +111,12 @@ const char *ai_resolve_model_service_tier(const ai_service_tiers_t *tiers, const
     if (!tiers || !m) return NULL;
     if (str_eq(m->provider, "fireworks")) return tiers->fireworks && !ai_fireworks_fast_model_id(m->id) ? tiers->fireworks : NULL;
     const char *f = ai_service_tier_family(m);
-    if (str_eq(f, "openai")) return tiers->openai;
-    if (str_eq(f, "anthropic")) return tiers->anthropic;
-    if (str_eq(f, "google")) return tiers->google;
-    return NULL;
+    const char *tier = str_eq(f, "openai") ? tiers->openai : str_eq(f, "anthropic") ? tiers->anthropic : str_eq(f, "google") ? tiers->google : NULL;
+    /* an `ultrafast` selection a model cannot send degrades to `priority` where the model realizes Fast, so it keeps
+     * Fast on a switch to a model without Ultrafast (omp 6ef085418f) */
+    if (str_eq(tier, "ultrafast") && !ai_should_send_service_tier(tier, m) && ai_realizes_priority_tier("priority", m))
+        return ai_service_tier_intern("priority");
+    return tier;
 }
 
 /* interned tier names so a map can hold borrowed static strings */
@@ -169,7 +171,10 @@ bool ai_realizes_service_tier_setting(const char *tier, const ai_model_t *m) {
     if (!family) return false;
     if (!tier) return true;
     if (!ai_service_tier_for_family(family, tier)) return false;
-    return str_eq(tier, "priority") ? ai_realizes_priority_tier(tier, m) : ai_should_send_service_tier(tier, m);
+    if (str_eq(tier, "priority")) return ai_realizes_priority_tier(tier, m);
+    /* `ultrafast` also passes where the model realizes only the `priority` fallback resolution takes */
+    if (str_eq(tier, "ultrafast")) return ai_should_send_service_tier(tier, m) || ai_realizes_priority_tier("priority", m);
+    return ai_should_send_service_tier(tier, m);
 }
 
 /* supportedModelSpeeds, in suffix-completion order (fast, ultrafast, slow, std) */

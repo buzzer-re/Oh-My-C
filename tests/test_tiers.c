@@ -114,6 +114,11 @@ static void test_families(void) {
     CHECK(ai_should_send_service_tier_for("ultrafast", "openai-codex", NULL));
     CHECK(ai_should_send_service_tier_for("ultrafast", "openai", NULL));
     CHECK(!ai_should_send_service_tier_for("ultrafast", "my-relay", NULL));
+    /* an Ultrafast selection resolves to Fast on a model that realizes only Fast, and the setting passes (omp 6ef085418f) */
+    ai_service_tiers_t uf = {.openai = "ultrafast"};
+    CHECK(str_eq(ai_resolve_model_service_tier(&uf, &silent), "priority"));
+    CHECK(str_eq(ai_resolve_model_service_tier(&uf, &relay), "ultrafast"));
+    CHECK(ai_realizes_service_tier_setting("ultrafast", &silent));
     json_free(relay_raw);
     json_free(plain_raw);
     for (size_t i = 0; i < catalog_count(); i++) { /* Copilot proxies OpenAI models but rejects service_tier */
