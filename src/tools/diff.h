@@ -28,4 +28,8 @@ char *diff_numbered_unified(const char *old_text, const char *new_text, int cont
 /* Compact current-file preview ("N:text" rows, long added runs elided with "…") of a numbered diff. Owned. */
 char *diff_compact_preview(const char *numbered, size_t *added, size_t *removed);
 
+/* every line of `new_text` mapped to the 1-based `old_text` line it images inside an unchanged run, 0 for added and
+ * rewritten lines (omp patcher.rs shifted_images). Owned; *n = new_text's line count (split on '\n'). */
+uint32_t *diff_line_images(const char *old_text, const char *new_text, size_t *n);
+
 #endif

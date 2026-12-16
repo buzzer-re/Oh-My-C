@@ -2,7 +2,9 @@
 #include "hashline.h"
 
 #include "core/fs.h"
+#include "diff.h"
 #include "fuzzy.h"
+#include "text/regex.h"
 #include "tools.h"
 
 #include <ctype.h>
@@ -22,6 +24,8 @@
 #define MAX_EXPANDED_RANGE_LINES 100000u
 #define MISMATCH_CONTEXT 2u
 #define SEEN_LINE_REVEAL_CAP 40
+/* most rows an unseen-lines reply prints with their context; past it the reply shows the unseen lines alone */
+#define SEEN_LINE_REVEAL_ROW_CAP (2 * SEEN_LINE_REVEAL_CAP)
 #define SEEN_LINE_REVEAL_MAX_COLUMNS 512
 #define NOOP_HARD_LIMIT 3
 
@@ -746,29 +750,35 @@ static char *literal_op_row_warning(uint32_t line, const char *text) {
                      line, text);
 }
 
+/* anchored_context_lines: each in-range anchor ±2, ascending (into `out`, deduplicated) */
+static void anchored_context_lines(const u32v_t *anchors, size_t line_count, u32v_t *out) {
+    for (size_t i = 0; i < anchors->n; i++) {
+        uint32_t l = anchors->v[i];
+        if (l < 1 || l > line_count) continue;
+        uint32_t lo = l > MISMATCH_CONTEXT ? l - MISMATCH_CONTEXT : 1;
+        uint32_t hi = l + MISMATCH_CONTEXT < line_count ? l + MISMATCH_CONTEXT : (uint32_t)line_count;
+        for (uint32_t k = lo; k <= hi; k++) vec_push(out, k);
+    }
+    u32_sort_uniq(out);
+}
+
+/* format_context_rows: numbered `LINE:TEXT` rows for the sorted `disp`, `*` on `marked`, `...` between runs */
+static void format_context_rows(const u32v_t *disp, const u32v_t *marked, char *const *lines, size_t nlines, strvec_t *out) {
+    int64_t prev = -1;
+    for (size_t i = 0; i < disp->n; i++) {
+        uint32_t l = disp->v[i];
+        if (prev >= 0 && l > prev + 1) strvec_push(out, "...");
+        prev = l;
+        strvec_push_own(out, xasprintf("%s%u:%s", u32_has(marked, l) ? "*" : " ", l, l >= 1 && l - 1 < nlines ? lines[l - 1] : ""));
+    }
+}
+
 /* anchored context rows: each in-range anchor ±2, `*` on anchors, `...` between runs */
 static void format_anchored_context(const u32v_t *anchors, char *const *lines, size_t nlines, strvec_t *out) {
     u32v_t disp = {0};
-    for (size_t i = 0; i < anchors->n; i++) {
-        uint32_t l = anchors->v[i];
-        if (l < 1 || l > nlines) continue;
-        uint32_t lo = l > MISMATCH_CONTEXT ? l - MISMATCH_CONTEXT : 1;
-        uint32_t hi = l + MISMATCH_CONTEXT < nlines ? l + MISMATCH_CONTEXT : (uint32_t)nlines;
-        for (uint32_t k = lo; k <= hi; k++) vec_push(&disp, k);
-    }
-    u32_sort_uniq(&disp);
-    u32v_t aset = {0};
-    for (size_t i = 0; i < anchors->n; i++) vec_push(&aset, anchors->v[i]);
-    u32_sort_uniq(&aset);
-    int64_t prev = -1;
-    for (size_t i = 0; i < disp.n; i++) {
-        uint32_t l = disp.v[i];
-        if (prev >= 0 && l > prev + 1) strvec_push(out, "...");
-        prev = l;
-        strvec_push_own(out, xasprintf("%s%u:%s", u32_has(&aset, l) ? "*" : " ", l, l - 1 < nlines ? lines[l - 1] : ""));
-    }
+    anchored_context_lines(anchors, nlines, &disp);
+    format_context_rows(&disp, anchors, lines, nlines, out);
     vec_free(&disp);
-    vec_free(&aset);
 }
 
 static char *format_line_ranges(const u32v_t *lines_in) {
@@ -2115,12 +2125,14 @@ static char *current_tag_advice(const char *actual) {
                      actual);
 }
 
+/* format_header_only_message: the current tag and the op forms that go under it; no rows, so ops on rows the model
+ * has not seen still hit the seen-line guard */
 char *hl_header_only_message(const char *path, const char *actual) {
-    char *adv = current_tag_advice(actual);
-    char *r = xasprintf("Edit rejected for %s: no ops follow the header; put them under this file's current tag, #%s.\n%s",
-                        path, actual, adv);
-    free(adv);
-    return r;
+    return xasprintf("Edit rejected for %s: no ops follow the header; put them under this file's current tag, #%s. Each "
+                     "op goes on its own line below the header: `PUT N.=M:` replaces lines N-M and `PUT <N:` or `PUT "
+                     ">N:` inserts before or after line N, each followed by `+`-prefixed body rows; `CUT N.=M` deletes "
+                     "lines N-M.",
+                     path, actual);
 }
 
 static bool has_clipboard_edit(const hedits_t *e) {
@@ -3312,6 +3324,155 @@ static void guarded_lines(const hedits_t *section_edits, const breses_t *blocks,
     u32_sort_uniq(out);
 }
 
+/* ---- shifted-anchor rescue (patcher.rs rescue_shifted_anchors) ---- */
+
+/* minimum trimmed length, in chars, for a current line to count as targeting evidence: short closers repeat everywhere */
+#define SHIFT_RESCUE_EVIDENCE_MIN_CHARS 8
+
+/* the trimmed current line `line` (owned) when it is long enough to be evidence and occurs exactly once, else NULL */
+static char *unique_evidence(char *const *cur, size_t ncur, uint32_t line) {
+    if (line < 1 || line > ncur) return NULL;
+    char *t = fz_trim(cur[line - 1]);
+    size_t occurrences = 0;
+    if (fz_char_count(t) >= SHIFT_RESCUE_EVIDENCE_MIN_CHARS)
+        for (size_t i = 0; i < ncur && occurrences < 2; i++) occurrences += fz_trim_eq(cur[i], t);
+    if (occurrences == 1) return t;
+    free(t);
+    return NULL;
+}
+
+static bool ident_cp(uint32_t cp) {
+    return cp == '_' || (cp < 0x80 ? isalnum((int)cp) != 0 : rx_unicode_is(cp, RX_UC_LETTER | RX_UC_DIGIT));
+}
+
+/* the body line carries the evidence as a token-bounded span: never as the prefix of a longer identifier or number */
+static bool line_carries(const char *body, const char *ev) {
+    size_t evn = strlen(ev);
+    if (!evn) return false;
+    uint32_t first, last;
+    utf8_decode(ev, evn, &first);
+    size_t lb = evn - 1;
+    while (lb > 0 && ((unsigned char)ev[lb] & 0xC0) == 0x80) lb--;
+    utf8_decode(ev + lb, evn - lb, &last);
+    bool starts_ident = ident_cp(first), ends_ident = ident_cp(last);
+    size_t bl = strlen(body);
+    for (size_t at = 0; at + evn <= bl;) {
+        const char *hit = strstr(body + at, ev);
+        if (!hit) break;
+        size_t h = (size_t)(hit - body);
+        uint32_t before = 0, after = 0;
+        if (h) {
+            size_t b = h - 1;
+            while (b > 0 && ((unsigned char)body[b] & 0xC0) == 0x80) b--;
+            utf8_decode(body + b, h - b, &before);
+        }
+        if (h + evn < bl) utf8_decode(body + h + evn, bl - h - evn, &after);
+        bool glued_before = starts_ident && h && ident_cp(before), glued_after = ends_ident && h + evn < bl && ident_cp(after);
+        if (!glued_before && !glued_after) return true;
+        at = h + 1; /* match_indices: non-overlapping, but a rejected hit cannot hide an accepted one past its start */
+    }
+    return false;
+}
+
+/* body evidence that an op targets first..=last as currently numbered: the payload carries the first anchor's current
+ * content and, for ranges, the last anchor's at or after it; a payload that also carries the line just below the full
+ * replacement (an echoed context row) never counts */
+static bool body_targets(const strvec_t *body, char *const *cur, size_t ncur, uint32_t first, uint32_t last,
+                         uint32_t replaced_through) {
+    char *head = unique_evidence(cur, ncur, first);
+    if (!head) return false;
+    long head_at = -1;
+    for (size_t i = 0; i < body->n && head_at < 0; i++)
+        if (line_carries(body->v[i], head)) head_at = (long)i;
+    free(head);
+    if (head_at < 0) return false;
+    char *next = replaced_through < UINT32_MAX ? unique_evidence(cur, ncur, replaced_through + 1) : NULL;
+    bool echoed = false;
+    for (size_t i = 0; next && i < body->n && !echoed; i++) echoed = line_carries(body->v[i], next);
+    free(next);
+    if (echoed) return false;
+    if (first == last) return true;
+    char *tail = unique_evidence(cur, ncur, last);
+    if (!tail) return false;
+    bool ok = false;
+    for (size_t i = body->n; i-- > 0;)
+        if (line_carries(body->v[i], tail)) {
+            ok = (long)i >= head_at;
+            break;
+        }
+    free(tail);
+    return ok;
+}
+
+typedef struct {
+    const snapshot_t *snap;
+    bool same_text;
+    uint32_t *image;
+    size_t nimage;
+} vmap_t;
+
+/* `line` (current numbering) images a line some retained version displayed: the model saw exactly this content, only
+ * at another number */
+static bool images_seen(const vmap_t *maps, size_t n, uint32_t line) {
+    for (size_t i = 0; i < n; i++) {
+        if (maps[i].same_text) {
+            if (snap_seen(maps[i].snap, line)) return true;
+        } else if (line >= 1 && line <= maps[i].nimage && maps[i].image[line - 1] &&
+                   snap_seen(maps[i].snap, maps[i].image[line - 1]))
+            return true;
+    }
+    return false;
+}
+
+/* anchors the guard would reject that a shift-aware reading accepts: every unseen anchor of a replacement op images a
+ * displayed line of a retained version, and the payload carries the current content of both ends of the unseen span.
+ * Pure inserts and cuts carry no replaced content and are never rescued. Call with st->mu held. */
+static void rescue_shifted_anchors(const hsection_t *s, edit_store_t *st, const char *canonical, const char *current,
+                                   const u32v_t *unseen, u32v_t *rescued) {
+    const hedits_t *E = &s->exec.edits;
+    strvec_t cur = split_nl(current);
+    VEC(vmap_t) maps = {0};
+    bool built = false;
+    for (size_t c = 0; c < E->n;) {
+        strvec_t body = {0};
+        while (c < E->n && E->v[c].k == E_INSERT && E->v[c].replacement) strvec_push(&body, E->v[c++].text);
+        u32v_t anchors = {0};
+        while (c < E->n && E->v[c].k == E_DELETE) vec_push(&anchors, E->v[c++].anchor);
+        if (!body.n && !anchors.n) c++;
+        if (body.n && anchors.n) {
+            u32_sort_uniq(&anchors);
+            u32v_t group_unseen = {0};
+            for (size_t i = 0; i < anchors.n; i++)
+                if (u32_has(unseen, anchors.v[i])) vec_push(&group_unseen, anchors.v[i]);
+            if (group_unseen.n &&
+                body_targets(&body, cur.v, cur.n, group_unseen.v[0], group_unseen.v[group_unseen.n - 1],
+                             anchors.v[anchors.n - 1])) {
+                if (!built) { /* newest first, versions that displayed something */
+                    built = true;
+                    for (size_t i = st->snaps.n; i-- > 0;) {
+                        const snapshot_t *x = st->snaps.v[i];
+                        if (strcmp(x->path, canonical) || !snap_restricted(x)) continue;
+                        vmap_t m = {x, !strcmp(x->content, current), NULL, 0};
+                        if (!m.same_text) m.image = diff_line_images(x->content, current, &m.nimage);
+                        vec_push(&maps, m);
+                    }
+                }
+                bool all = true;
+                for (size_t i = 0; i < group_unseen.n && all; i++) all = images_seen(maps.v, maps.n, group_unseen.v[i]);
+                if (all)
+                    for (size_t i = 0; i < group_unseen.n; i++) vec_push(rescued, group_unseen.v[i]);
+            }
+            vec_free(&group_unseen);
+        }
+        vec_free(&anchors);
+        strvec_free(&body);
+    }
+    for (size_t i = 0; i < maps.n; i++) free(maps.v[i].image);
+    vec_free(&maps);
+    strvec_free(&cur);
+    u32_sort_uniq(rescued);
+}
+
 static bool assert_seen_lines(hsection_t *s, const breses_t *blocks, const char *expected, const char *canonical,
                               edit_store_t *st, const char *text, size_t max_columns, char **err) {
     u32v_t guarded = {0};
@@ -3353,8 +3514,22 @@ static bool assert_seen_lines(hsection_t *s, const breses_t *blocks, const char 
     u32v_t unseen = {0};
     for (size_t i = 0; i < guarded.n; i++)
         if (!snap_seen(sn, guarded.v[i])) vec_push(&unseen, guarded.v[i]);
+    if (unseen.n) {
+        /* a follow-up edit below an earlier shifting edit anchors moved lines at their new numbers: when the payload
+         * carries the anchored content, the model targeted the lines as numbered */
+        u32v_t rescued = {0};
+        rescue_shifted_anchors(s, st, canonical, text, &unseen, &rescued);
+        if (rescued.n) {
+            size_t w = 0;
+            for (size_t i = 0; i < unseen.n; i++)
+                if (!u32_has(&rescued, unseen.v[i])) unseen.v[w++] = unseen.v[i];
+            unseen.n = w;
+        }
+        vec_free(&rescued);
+    }
     if (!unseen.n) {
         pthread_mutex_unlock(&st->mu);
+        vec_free(&unseen);
         vec_free(&guarded);
         return true;
     }
@@ -3380,41 +3555,63 @@ static bool assert_seen_lines(hsection_t *s, const breses_t *blocks, const char 
             return false;
         }
     }
-    u32v_t revealed = {0};
-    sb_t preview = SB_INIT;
-    for (size_t i = 0; i < unseen.n && revealed.n < SEEN_LINE_REVEAL_CAP; i++) {
-        uint32_t l = unseen.v[i];
-        if (l < 1 || l > src.n) continue;
-        vec_push(&revealed, l);
-        if (preview.len) sb_putc(&preview, '\n');
-        sb_appendf(&preview, "  %u:%s", l, src.v[l - 1]);
+    bool truncated = unseen.n > SEEN_LINE_REVEAL_CAP;
+    for (size_t i = 0; i < unseen.n; i++) truncated |= unseen.v[i] < 1 || unseen.v[i] > src.n;
+    u32v_t marked = {0}, displayed = {0};
+    for (size_t i = 0; i < unseen.n && i < SEEN_LINE_REVEAL_CAP; i++) vec_push(&marked, unseen.v[i]);
+    if (truncated) {
+        for (size_t i = 0; i < marked.n; i++)
+            if (marked.v[i] >= 1 && marked.v[i] <= src.n) vec_push(&displayed, marked.v[i]);
+    } else {
+        /* a complete reveal also prints the rows around each unseen line, so a resend off by a row or two needs no read
+         * either; rows too wide to print whole stay out. Context only surrounds physical rows, but a valid range can end
+         * on the empty row after a trailing newline: its unseen anchors always stay. */
+        size_t line_count = src.n - (str_ends(sn->content, "\n") ? 1 : 0);
+        u32v_t ctx = {0};
+        anchored_context_lines(&unseen, line_count, &ctx);
+        for (size_t i = 0; i < ctx.n; i++)
+            if (ctx.v[i] <= src.n && fz_char_count(src.v[ctx.v[i] - 1]) <= SEEN_LINE_REVEAL_MAX_COLUMNS)
+                vec_push(&displayed, ctx.v[i]);
+        for (size_t i = 0; i < unseen.n; i++) vec_push(&displayed, unseen.v[i]);
+        u32_sort_uniq(&displayed);
+        if (displayed.n > SEEN_LINE_REVEAL_ROW_CAP) {
+            displayed.n = 0;
+            for (size_t i = 0; i < unseen.n; i++) vec_push(&displayed, unseen.v[i]);
+        }
+        vec_free(&ctx);
+        snap_add_lines(sn, &displayed);
     }
-    bool truncated = unseen.n > revealed.n;
-    if (!truncated) snap_add_lines(sn, &revealed);
+    strvec_t rows = {0};
+    format_context_rows(&displayed, &marked, src.v, src.n, &rows);
     pthread_mutex_unlock(&st->mu);
     char *ranges = format_line_ranges(&unseen);
     char *sel = selector_of(ranges);
-    char *header = xasprintf("This edit anchors to lines %s of %s that [%s#%s] never displayed (it showed a partial "
-                             "range, a search hit, or a folded summary).",
-                             ranges, s->path, s->path, expected);
+    char *section_header = xasprintf("[%s#%s]", s->path, expected);
+    char *header = xasprintf("This edit anchors to lines %s of %s that %s never displayed (it showed a partial range, a "
+                             "search hit, or a folded summary).",
+                             ranges, s->path, section_header);
     const char *raw = cut ? ":raw" : "";
-    if (!revealed.n)
+    char *preview = strvec_join(&rows, "\n");
+    if (!rows.n)
         *err = xasprintf("%s Read `%s:%s%s` first, then re-issue the edit. A plain re-read folds them again.", header,
                          s->path, sel, raw);
     else if (truncated)
         *err = xasprintf("%s Preview of the actual file content at the first %zu unseen line(s):\n%s\nThe preview is "
                          "capped: read `%s:%s%s` first, then re-issue the edit.",
-                         header, revealed.n, sb_cstr(&preview), s->path, sel, raw);
+                         header, displayed.n, preview, s->path, sel, raw);
     else
-        *err = xasprintf("%s Actual file content at those lines:\n%s\nVerify the content matches what you intend to "
-                         "touch, then re-issue the edit with the same [path#tag] header — a straight retry now succeeds "
-                         "without a re-read. If the content does NOT match, fix your line numbers.",
-                         header, sb_cstr(&preview));
+        *err = xasprintf("%s The file at those lines (`*`) and around them:\n%s\nEvery row shown now counts as read. If "
+                         "the `*` rows are the ones you mean, resend the edit unchanged under %s; otherwise fix its line "
+                         "numbers against the rows shown and resend under the same header.",
+                         header, preview, section_header);
+    free(preview);
+    free(section_header);
     free(header);
     free(ranges);
     free(sel);
-    sb_free(&preview);
-    vec_free(&revealed);
+    strvec_free(&rows);
+    vec_free(&marked);
+    vec_free(&displayed);
     strvec_free(&src);
     vec_free(&unseen);
     vec_free(&guarded);

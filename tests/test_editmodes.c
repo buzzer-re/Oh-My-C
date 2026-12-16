@@ -902,6 +902,144 @@ static void test_recover_inline(void) {
     passed += 4;
 }
 
+/* ---- omp crates/edit/tests/hashline_patcher.rs: rejections carry what the resend needs (2804002635, 372c2694fa) ---- */
+
+typedef struct {
+    char *dir, *abs;
+    edit_store_t store;
+} hlws_t;
+
+static void hlws_init(hlws_t *w, const char *text) {
+    char *d = fs_mktempdir("omc-edit");
+    w->dir = path_real(d);
+    free(d);
+    write_file(w->dir, "a.txt", text);
+    w->abs = path_join(w->dir, "a.txt");
+    edit_store_init(&w->store);
+}
+
+static void hlws_free(hlws_t *w) {
+    edit_store_free(&w->store);
+    fs_rm_rf(w->dir);
+    free(w->dir);
+    free(w->abs);
+}
+
+/* run a hashline payload with the seen-line guard on: the result text (owned), *is_error */
+static char *hlws_edit(hlws_t *w, const char *input, bool *is_error) {
+    json_t *args = json_obj();
+    json_set_str(args, "input", input);
+    pe_opts_t o = opts_for(w->dir, NULL);
+    o.store = &w->store;
+    o.enforce_seen = true;
+    o.max_columns = 512;
+    pe_result_t r;
+    pe_run(PE_HASHLINE, args, &o, &r);
+    char *t = xstrdup(r.text ? r.text : "");
+    *is_error = r.is_error;
+    pe_result_free(&r);
+    json_free(args);
+    return t;
+}
+
+static void test_hashline_resend(void) {
+    /* unseen_reply_shows_the_rows_around_the_anchor_and_counts_them_as_read */
+    {
+        sb_t text = SB_INIT;
+        for (int i = 1; i <= 30; i++) sb_appendf(&text, "line %d\n", i);
+        hlws_t w;
+        hlws_init(&w, sb_cstr(&text));
+        const char *tag = edit_store_record(&w.store, w.abs, sb_cstr(&text), 1, 3);
+        char *in = xasprintf("[a.txt#%s]\nPUT 20.=20:\n+X\n", tag), *want = xasprintf("resend the edit unchanged under [a.txt#%s]", tag);
+        bool err;
+        char *t = hlws_edit(&w, in, &err);
+        CHECK(err && strstr(t, " 18:line 18") && strstr(t, "*20:line 20") && strstr(t, " 22:line 22") && !strstr(t, "17:line 17") &&
+                  strstr(t, want),
+              "reveal rows: %s", t);
+        free(t);
+        free(in);
+        /* the edit meant line 21: the reply showed it, so the corrected resend applies without a read */
+        in = xasprintf("[a.txt#%s]\nPUT 21.=21:\n+X\n", tag);
+        t = hlws_edit(&w, in, &err);
+        char *got = read_rel(w.dir, "a.txt");
+        CHECK(!err && got && strstr(got, "line 20\nX\nline 22\n"), "off-by-one resend: %s", t);
+        free(got);
+        free(t);
+        free(in);
+        free(want);
+        hlws_free(&w);
+        sb_free(&text);
+        passed++;
+    }
+    /* unseen_range_ending_at_trailing_newline_can_be_retried */
+    {
+        const char *text = "one\ntwo\nthree\n";
+        hlws_t w;
+        hlws_init(&w, text);
+        const char *tag = edit_store_record(&w.store, w.abs, text, 1, 1);
+        char *in = xasprintf("[a.txt#%s]\nPUT 2.=4:\n+changed\n", tag);
+        bool err;
+        char *t = hlws_edit(&w, in, &err);
+        CHECK(err && strstr(t, "resend the edit unchanged") && strstr(t, "\n*4:\n"), "terminal anchor reveal: %s", t);
+        free(t);
+        t = hlws_edit(&w, in, &err);
+        char *got = read_rel(w.dir, "a.txt");
+        CHECK(!err && str_eq(got, "one\nchanged\n"), "terminal anchor resend: %s / %s", t, got ? got : "");
+        free(got);
+        free(t);
+        free(in);
+        hlws_free(&w);
+        passed++;
+    }
+    /* header_only_input_gets_the_current_tag: the reply names the op forms */
+    {
+        hlws_t w;
+        hlws_init(&w, "alpha\n");
+        char *tag = file_tag("alpha\n", 6);
+        char *in = xasprintf("[a.txt#%s]", tag);
+        bool err;
+        char *t = hlws_edit(&w, in, &err);
+        const char *forms[] = {"`PUT N.=M:`", "`PUT <N:`", "`PUT >N:`", "`+`-prefixed body rows", "`CUT N.=M`"};
+        for (size_t i = 0; i < ARRAY_LEN(forms); i++) CHECK(err && strstr(t, forms[i]), "header-only %s: %s", forms[i], t);
+        free(t);
+        free(in);
+        free(tag);
+        hlws_free(&w);
+        passed++;
+    }
+    /* rescue_shifted_anchors: a follow-up edit below an earlier shifting edit anchors the moved line at its new number */
+    {
+        const char *v1 = "head\nfirst line here\nkeep\nconst target = compute(1);\ntail\n";
+        const char *v2 = "head\nfirst line here\nadded line\nkeep\nconst target = compute(1);\ntail\n";
+        hlws_t w;
+        hlws_init(&w, v2);
+        edit_store_record(&w.store, w.abs, v1, 4, 4); /* the read showed `const target` as line 4 */
+        const char *tag = edit_store_record(&w.store, w.abs, v2, 1, 3);
+        char *in = xasprintf("[a.txt#%s]\nPUT 5.=5:\n+const target = compute(1); // checked\n", tag);
+        bool err;
+        char *t = hlws_edit(&w, in, &err);
+        char *got = read_rel(w.dir, "a.txt");
+        CHECK(!err && got && strstr(got, "compute(1); // checked"), "shifted anchor rescued: %s", t);
+        free(got);
+        free(t);
+        free(in);
+        /* a stale number whose payload does not carry the line's content stays rejected */
+        in = xasprintf("[a.txt#%s]\nPUT 6.=6:\n+other\n", tag);
+        hlws_free(&w);
+        hlws_init(&w, v2);
+        edit_store_record(&w.store, w.abs, v1, 5, 5);
+        tag = edit_store_record(&w.store, w.abs, v2, 1, 3);
+        free(in);
+        in = xasprintf("[a.txt#%s]\nPUT 6.=6:\n+other\n", tag);
+        t = hlws_edit(&w, in, &err);
+        CHECK(err && strstr(t, "never displayed"), "unrescued anchor: %s", t);
+        free(t);
+        free(in);
+        hlws_free(&w);
+        passed++;
+    }
+}
+
 /* ---------- post-write disk verification (omp edit-patch-unchanged-error.test.ts, edit-acp-bridge.test.ts) ---------- */
 
 static const char *g_drop_suffix; /* writes to paths ending in this never land (NULL: none) */
@@ -1049,6 +1187,7 @@ int main(int argc, char **argv) {
     test_sloppy_parse_units();
     test_sloppy_upstream();
     test_sloppy_update_patch();
+    test_hashline_resend();
     test_auto_generated();
     test_inline_regions();
     test_recover_inline();

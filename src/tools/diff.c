@@ -397,6 +397,39 @@ static druns_t diff_tokens(const toks_t *a, const toks_t *b) {
     return r;
 }
 
+/* every line of `new_text` (split on '\n') mapped to the 1-based line of `old_text` it images inside an unchanged run, 0
+ * for added lines and lines inside rewritten spans (omp patcher.rs shifted_images). Owned, *n = line count. */
+uint32_t *diff_line_images(const char *old_text, const char *new_text, size_t *n) {
+    toks_t a = {0}, b = {0};
+    for (int side = 0; side < 2; side++) {
+        const char *p = side ? new_text : old_text;
+        toks_t *t = side ? &b : &a;
+        for (;;) {
+            const char *nl = strchr(p, '\n');
+            tok_t k = {p, nl ? (size_t)(nl - p) : strlen(p)};
+            vec_push(t, k);
+            if (!nl) break;
+            p = nl + 1;
+        }
+    }
+    druns_t runs = diff_tokens(&a, &b);
+    uint32_t *image = xcalloc(b.n + 1, sizeof(uint32_t));
+    uint32_t old_line = 1, current = 1;
+    for (size_t i = 0; i < runs.n; i++) {
+        const drun_t *r = &runs.v[i];
+        if (r->added) current += r->count;
+        else if (r->removed) old_line += r->count;
+        else
+            for (uint32_t k = 0; k < r->count; k++, old_line++, current++)
+                if (current - 1 < b.n) image[current - 1] = old_line;
+    }
+    *n = b.n;
+    vec_free(&runs);
+    vec_free(&a);
+    vec_free(&b);
+    return image;
+}
+
 /* row text of a token (without its '\n') */
 static char *tok_row(const tok_t *t) {
     size_t len = t->len;
