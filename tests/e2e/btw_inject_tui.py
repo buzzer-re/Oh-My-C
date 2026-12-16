@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """/btw steering inject and Ctrl+R over an ask prompt under a pty (tests/e2e/run.sh): with btw.inject on, the side
 question carries the instruction, the answer shows its block, Alt+I sends it once, verbatim and unexpanded; with it off
-there is no instruction, block or send. Ctrl+R over the ask form opens History and picks into the composer.
+there is no instruction, block or send. Ctrl+R over the ask form opens History and picks into the composer. A pasted
+picture goes with a /btw question: the title shows its chip label and the picture draws under the panel.
 usage: btw_inject_tui.py <omc> <req.jsonl> <scratch dir>
 Prints "btw inject tui ok" or the first failing step."""
-import fcntl, json, os, pty, select, signal, struct, sys, termios, time
+import fcntl, json, os, pty, select, signal, struct, sys, termios, time, zlib
 NOPRED = os.path.join(os.path.dirname(os.path.abspath(__file__)), "no-predictions.yml")  # composer.predictions off
 
 omc, reqlog, scratch = sys.argv[1:4]
@@ -245,5 +246,50 @@ os.write(fd, b"\r")
 if not wait_sent("say:HISTORY-ENTRY", 2):
     fail("history pick in the composer", out[-800:])
 
+stop()
+
+# ---- a picture pasted into the draft goes with the /btw question: the title shows its chip, not the marker, and the
+# picture draws under the panel; the side request carries it (omp 379e914352, aa40d79cf1, a1473a2bc7)
+def png(w, h):
+    raw = b"".join(b"\x00" + bytes(v for x in range(w) for v in (x * 5 % 256, y * 10 % 256, 128)) for y in range(h))
+
+    def chunk(t, d):
+        return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + \
+        chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+
+
+pic = os.path.join(work, "pic.png")
+with open(pic, "wb") as f:
+    f.write(png(48, 24))
+env["PI_FORCE_IMAGE_PROTOCOL"] = "kitty"
+models = os.path.join(agent, "models.yml")  # mock-1 takes pictures here, so the request keeps them
+with open(models) as f:
+    m = f.read()
+with open(models, "w") as f:
+    f.write(m.replace("      - id: mock-1\n", "      - id: mock-1\n        input: [text, image]\n", 1))
+launch(False)
+start = len(requests())
+os.write(fd, b"/btw what is in ")
+pump(0.3)
+os.write(fd, ("\x1b[200~" + pic + "\x1b[201~").encode())
+pump(1.0)
+mark = len(out)
+os.write(fd, b"\r")
+if not wait_out("/btw what is in \U0001f4f7 #1", 10, mark):
+    fail("picture label in the title", out[mark:][-800:])
+if not wait_out("\x1b_Ga=t", 10, mark):
+    fail("picture under the panel", out[mark:][-800:])
+end = time.time() + 10
+side = None
+while time.time() < end and side is None:
+    pump(0.1)
+    for r in requests()[start:]:
+        for m in r.get("messages", []):
+            parts = m.get("content") if m.get("role") == "user" else None
+            if isinstance(parts, list) and any(isinstance(x, dict) and x.get("type") == "image_url" for x in parts):
+                side = r
+if not side:
+    fail("side request carries the picture", [user_texts(r) for r in requests()[start:]])
 stop()
 print("btw inject tui ok")

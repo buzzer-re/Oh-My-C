@@ -102,7 +102,7 @@ def loop_part():
     n = len(requests())
     mark = len(out)
     send("/loop 2 say:loopy\r")
-    if not wait_out("Limited to 2 iterations. 2 of 2 iterations remaining. Repeating it after each turn.", 5, mark):
+    if not wait_out("Loop mode enabled.", 5, mark):  # the confirmation names no limit (omp 0756e349b2)
         fail("loop enabled notice", out[-500:])
     if not wait_out("Loop limit reached. Loop mode disabled.", 20, mark):
         fail("loop limit", out[-500:])
@@ -113,7 +113,7 @@ def loop_part():
     n = len(requests())
     mark = len(out)
     send("/loop --until 'test -f stop.flag' say:gated\r")
-    if not wait_out("Continuing until `test -f stop.flag` succeeds.", 5, mark):
+    if not wait_out("Loop mode enabled.", 5, mark):
         fail("until notice", out[-500:])
     end = time.time() + 15
     while time.time() < end and prompts_since(n, "say:gated") < 2:

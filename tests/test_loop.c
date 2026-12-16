@@ -93,20 +93,16 @@ static void test_budget_and_texts(void) {
     s = loop_format_limit(&l, 1000 + 5400000 - 61000);
     CHECK(str_eq(s, "1m1s left"));
     free(s);
-    s = loop_describe_limit(LOOP_LIMIT_DURATION, 5400000);
-    CHECK(str_eq(s, "90 minutes"));
-    free(s);
-    s = loop_describe_limit(LOOP_LIMIT_ITERATIONS, 1);
-    CHECK(str_eq(s, "1 iteration"));
-    free(s);
 
     loop_args_t a;
     CHECK(!loop_parse_args("2 --until 'test -f x' hi", &a));
     loop_limit_t rt;
     loop_limit_init(&rt, a.limit_kind, a.amount, 0);
-    s = loop_enabled_message(&a, &rt, "Esc");
-    CHECK(str_eq(s, "Loop mode enabled. Limited to 2 iterations. 2 of 2 iterations remaining. Continuing until `test -f x` "
-                    "succeeds. Repeating it after each turn. Esc suspends the ongoing loop; /loop again to disable."));
+    s = loop_describe_limit_runtime(&rt);
+    CHECK(str_eq(s, "2 of 2 iterations remaining"));
+    free(s);
+    s = loop_describe_condition(&a.cond);
+    CHECK(str_eq(s, "until `test -f x` succeeds"));
     free(s);
 
     loop_state_t st = {0};

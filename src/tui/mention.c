@@ -194,13 +194,14 @@ static mention_query_t *query_dup(const mention_query_t *q) {
 /* ---------- styles and scopes (style.ts, scopes.ts) ---------- */
 
 static const char *const CAT_SYMBOL[MCAT_N] = {"mention.file", "mention.model", "mention.session",
-                                               "mention.git",  "mention.mcp",   "mention.ssh"};
+                                               "mention.git",  "mention.integration", "mention.ssh"};
 static const char *const CAT_COLOR[MCAT_N] = {"statusLinePath",     "statusLineModel", "customMessageLabel",
                                               "statusLineGitClean", "syntaxType",      "mdLink"};
-static const char *const CAT_ID[MCAT_N] = {"files", "models", "chat", "vcs", "mcp", "ssh"};
-static const char *const SCOPE_LABEL[MCAT_N] = {"Files", "Models", "Chat", "Git", "MCP", "SSH"};
-/* the `@<namespace>:` token of each scope (Files has none) */
-static const char *const SCOPE_NS[MCAT_N] = {NULL, "m", "chat", "git", "mcp", "ssh"};
+static const char *const CAT_ID[MCAT_N] = {"files", "models", "chat", "vcs", "integrations", "ssh"};
+static const char *const SCOPE_LABEL[MCAT_N] = {"Files", "Models", "Chat", "Git", "Integrations", "SSH"};
+/* the `@<namespace>:` token of each scope (Files has none); `@int:` Integrations (omp dbcf02bc87) holds the MCP
+ * resources (omp's eval preludes, computer use and the browser, are not in omc) */
+static const char *const SCOPE_NS[MCAT_N] = {NULL, "m", "chat", "git", "int", "ssh"};
 /* NAMESPACE_DETAILS */
 static const char *const NS_DETAIL[MCAT_N] = {NULL,
                                               "Tag a model + thinking effort (or ^)",
@@ -1232,7 +1233,7 @@ static const fents_t *read_dir_cached(files_src_t *f, const char *dir) {
     if (fs_list_dir(dir, &dl) == 0) {
         for (size_t i = 0; i < dl.n; i++) {
             dirent_info_t *e = &dl.v[i];
-            if (!strcmp(e->name, ".git")) continue;
+            if (!strcmp(e->name, ".git") || tui_os_junk_name(e->name)) continue;
             bool isdir = e->is_dir;
             if (e->is_link) {
                 char *full = path_join(dir, e->name);
@@ -1870,7 +1871,7 @@ static bool format_chip(const char *url, const mention_chip_host_t *h, char **la
         while (n && u[n - 1] == '/') u[--n] = 0;
         const char *tail = strrchr(u, '/');
         tail = tail ? tail + 1 : u;
-        const char *glyph = tui_sym("mention.mcp");
+        const char *glyph = tui_sym("mention.integration");
         *label = xasprintf("%s %s", glyph, *tail ? tail : uri);
         *fallback = xasprintf("%s %s", glyph, uri);
         *style = xstrdup("syntaxType strong");

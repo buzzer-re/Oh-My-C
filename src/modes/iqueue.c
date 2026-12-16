@@ -585,14 +585,29 @@ void iq_queue_command(ui_t *u, const char *text) {
     }
     for (; i < msgs.n; i++) agent_follow_up(u->app->agent, msg_user_text(msgs.v[i]));
     ui_queue_refresh(u);
-    if (now) m = msgs.n == 1 ? xstrdup("Sent queued message") : xasprintf("Sent first message; queued %zu for later yields", msgs.n - 1);
-    else m = msgs.n == 1 ? xstrdup("Queued message for when the agent yields") : xasprintf("Queued %zu messages for when the agent yields", msgs.n);
-    status(u, m);
-    free(m);
+    /* a message sent right away shows in the transcript; only the ones left waiting need a status */
+    size_t waiting = now ? msgs.n - 1 : msgs.n;
+    if (waiting) {
+        m = now           ? xasprintf("Sent first message; queued %zu for later yields", waiting)
+            : waiting == 1 ? xstrdup("Queued message for when the agent yields")
+                           : xasprintf("Queued %zu messages for when the agent yields", waiting);
+        status(u, m);
+        free(m);
+    }
     strvec_free(&msgs);
 }
 
 /* ---------- Enter ---------- */
+
+/* a slash command sees the draft's staged images while it runs: whole-draft commands (/btw) take them (omp
+ * wholeDraftHandler); the rest leave them, and they are dropped */
+static bool command_with(ui_t *u, const char *t, json_t **attachments) {
+    u->cmd_attachments = *attachments;
+    bool ran = ix_handle_command(u, t);
+    *attachments = u->cmd_attachments;
+    u->cmd_attachments = NULL;
+    return ran;
+}
 
 void iq_submit(ui_t *u, const char *t, json_t *attachments) { iq_submit_mode(u, t, attachments, false); }
 
@@ -617,7 +632,7 @@ void iq_submit_mode(ui_t *u, const char *t, json_t *attachments, bool loop_body)
     const char *body = ui_queue_shorthand(t);
     bool local = true;
     if (body) iq_queue_command(u, body);
-    else if (t[0] == '/' && ix_handle_command(u, t)) {
+    else if (t[0] == '/' && command_with(u, t, &attachments)) {
     } else if (ix_side_file_command(u, t)) {
     } else if (ix_is_skill_command(u, t)) {
         /* /skill:<name>: Enter steers like free text; behind a compaction it queues as typed */
@@ -803,8 +818,55 @@ void iq_turn_ended(ui_t *u) {
     if (g_stop_dialog) ui_hook_confirm_dismiss(u, g_stop_dialog);
 }
 
-/* Esc on a running turn: queued input returns to the editor, then the turn aborts */
+/* whether a message's content holds output: text or reasoning that is not blank, a tool call, an image (a fallback
+ * marker is none) */
+static bool has_output(const json_t *msg) {
+    const json_t *b;
+    json_arr_foreach(json_get_arr(msg, "content"), i, b) {
+        const char *t = json_get_str(b, "type");
+        const char *text = str_eq(t, "text") ? json_get_str(b, "text") : str_eq(t, "thinking") ? json_get_str(b, "thinking") : NULL;
+        if (text) {
+            if (text[strspn(text, " \t\r\n\f\v")]) return true;
+        } else if (!str_eq(t, "fallback")) return true;
+    }
+    return false;
+}
+
+/* #turnProducedOutput: the running turn emitted assistant content already (streaming, or a reply or tool result since
+ * its prompt) */
+static bool turn_produced_output(ui_t *u) {
+    pthread_mutex_lock(&u->mu);
+    bool out = u->pending_partial && has_output(u->pending_partial);
+    pthread_mutex_unlock(&u->mu);
+    if (out || (u->cur_assistant && u->cur_assistant->msg && has_output(u->cur_assistant->msg))) return true;
+    agent_t *ag = u->app->agent;
+    pthread_mutex_lock(&ag->mu);
+    for (size_t i = json_len(ag->messages); i > 0; i--) {
+        const json_t *m = json_at(ag->messages, i - 1);
+        const char *role = json_get_str(m, "role");
+        if (str_eq(role, "assistant")) {
+            out = has_output(m);
+            break;
+        }
+        if (str_eq(role, "toolResult")) {
+            out = true;
+            break;
+        }
+        if (str_eq(role, "user")) break;
+    }
+    pthread_mutex_unlock(&ag->mu);
+    return out;
+}
+
+/* Esc on a running turn: queued input returns to the editor, then the turn aborts. A turn the model has not answered
+ * yet (not even a reasoning token) is withdrawn instead of left as an empty reply: its prompt returns to the editor
+ * (restoreUnstartedTurn); the queue comes back first so the rewind's queue clear cannot drop it */
 static void stop_turn(ui_t *u) {
+    if (!u->view && !turn_produced_output(u)) {
+        restore_all(u);
+        tc_withdraw_turn(u);
+        return;
+    }
     /* Esc that returns queued input to the editor backgrounds running bash instead of killing it (omp d514f0660c) */
     if (agent_has_interruptible_input(u->app->agent)) agent_detach_tools(u->app->agent);
     restore_all(u);

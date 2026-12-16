@@ -21,6 +21,8 @@ const char *tui_sym_preset(void);
 void tui_sym_set_overrides(const json_t *overrides);
 /* whether `key` is a symbol key (in the preset table) */
 bool tui_sym_known(const char *key);
+/* symbols.icon(name): an icon name as a glyph: the key itself, else `icon.<name>`, else `cmd.<name>` ("" when none) */
+const char *tui_sym_icon(const char *name);
 /* omc extension, statusLine.contextIcon: with the Nerd Font preset, icon.context is the OS logo. "auto" (the
  * running OS: Linux penguin, Apple, Windows), "linux", "macos" or "windows" (omp's glyph); anything else keeps the
  * preset's glyph. The Unicode and ASCII presets are never changed. */

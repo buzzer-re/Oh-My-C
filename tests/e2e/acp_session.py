@@ -4,6 +4,7 @@ terminal / form-elicitation capabilities, and prints one `ok <check>` line per v
 `FAIL <check>: <detail>`). Usage: acp_session.py <omc> <mock_mcp.py>"""
 import signal, json
 import os
+import time
 import select
 import subprocess
 import sys
@@ -142,6 +143,16 @@ r, fr = prompt(c, sid, "write:kept.txt:new content")
 c.drop_writes = False
 check("fs write unpersisted", "write through the editor appeared successful but file content did not change on disk: kept.txt"
       in texts(fr) and open("kept.txt").read() == "old content\n", texts(fr))
+# an edit's tool locations carry its first changed line (omp 7663f6ec5f)
+open("loc.txt", "w").write("a\nb\nc\n")
+open("acp-replace.yml", "w").write("edit:\n  mode: replace\n")
+ce = Client({}, ("--config", os.path.join(WORK, "acp-replace.yml")))
+ce.call("initialize", {"protocolVersion": 1, "clientCapabilities": {}})
+er, _ = ce.call("session/new", {"cwd": WORK, "mcpServers": []})
+_, efr = prompt(ce, er["result"]["sessionId"], "call:edit:" + json.dumps({"path": "loc.txt", "old_string": "c", "new_string": "C"}))
+locs = [l for u in updates(efr, "tool_call_update") for l in u.get("locations") or []]
+check("edit location line", any(l.get("line") == 3 and l.get("path", "").endswith("loc.txt") for l in locs), locs)
+ce.close()
 r, fr = prompt(c, sid, "bash:echo via-terminal")
 terms = [c2 for u in updates(fr, "tool_call_update") for c2 in u.get("content", []) if c2.get("type") == "terminal"]
 check("terminal", any(f.get("method") == "terminal/create" for f in fr) and terms and "via-terminal" in texts(fr), texts(fr))
@@ -162,13 +173,35 @@ check("refusal", r["result"]["stopReason"] == "refusal" and "content_filter bloc
 # a terminal provider failure rejects the prompt with a structured error (omp b6c5b030b1)
 r, fr = prompt(c, sid, "fail:400:bad request body")
 e = r.get("error") or {}
-check("provider failure", e.get("code") == -32603 and e.get("message") == "Internal error: Provider request failed" and
+# ... carrying the provider's message after the label (omp fb11c6184b)
+check("provider failure", e.get("code") == -32603 and str(e.get("message")).startswith("Internal error: Provider request failed: ")
+      and "bad request body" in e["message"] and
       e.get("data", {}).get("provider") == "mock" and e["data"].get("model") == "mock-1" and e["data"].get("httpStatus") == 400, r)
 r, _ = c.call("session/fork", {"sessionId": sid, "cwd": WORK, "mcpServers": []})
 fid = r["result"]["sessionId"]
 r2, _ = c.call("session/close", {"sessionId": fid})
 r3, _ = prompt(c, fid, "say:closed")
 check("fork close", fid != sid and r2["result"] == {} and r3["error"]["code"] == -32002, (r, r2, r3))
+# closing a session cancels its running prompt and rejects the ones queued behind it (omp bc163ce371)
+r, _ = c.call("session/fork", {"sessionId": sid, "cwd": WORK, "mcpServers": []})
+qid = r["result"]["sessionId"]
+for n, text in ((901, "slow:3:late"), (902, "say:queued")):
+    c.send({"id": n, "method": "session/prompt", "params": {"sessionId": qid, "prompt": [{"type": "text", "text": text}]}})
+time.sleep(0.8)
+c.call("session/close", {"sessionId": qid})
+got, end = {}, time.time() + 15
+for m in c.frames:
+    if m.get("id") in (901, 902) and "method" not in m:
+        got[m["id"]] = m
+while len(got) < 2 and time.time() < end:
+    m = c.read(1)
+    if m is None:
+        continue
+    c.frames.append(m)
+    if m.get("id") in (901, 902) and "method" not in m:
+        got[m["id"]] = m
+check("close rejects queued", (got.get(901) or {}).get("result", {}).get("stopReason") == "cancelled"
+      and (got.get(902) or {}).get("error", {}).get("code") == -32002, got)
 # session/close drops a never-prompted session's file; a prompted one stays loadable (omp d63b6bce27, 16ecbee2f7)
 r, _ = c.call("session/new", {"cwd": WORK, "mcpServers": []})
 stub = r["result"]["sessionId"]
@@ -299,6 +332,20 @@ try:
     c.close()
     check("plan role model", seen == ["mock/mock-1", "mock/mock-2", "mock/mock-1", "mock/mock-2", "mock/mock-1"]
           and "Plan approved" in texts(fr), (seen, texts(fr)))
+    # a session closed in plan mode reopens in Default on its pre-plan model (omp 672e93fb11)
+    c = Client({}, ["--config", plan_yml])
+    c.call("initialize", {"protocolVersion": 1, "clientCapabilities": {}})
+    r, _ = c.call("session/new", {"cwd": WORK, "mcpServers": []})
+    qsid = r["result"]["sessionId"]
+    in_plan = model(c.call("session/set_config_option", {"sessionId": qsid, "configId": "mode", "value": "plan"})[0])
+    prompt(c, qsid, "say:planning")
+    c.close()
+    c = Client({}, ["--config", plan_yml])
+    c.call("initialize", {"protocolVersion": 1, "clientCapabilities": {}})
+    r, _ = c.call("session/load", {"sessionId": qsid, "cwd": WORK, "mcpServers": []})
+    modes = r["result"].get("modes", {}).get("currentModeId")
+    c.close()
+    check("plan reopen", in_plan == "mock/mock-2" and model(r) == "mock/mock-1" and modes in (None, "default"), (in_plan, r))
 finally:
     os.remove(plan_yml)
 

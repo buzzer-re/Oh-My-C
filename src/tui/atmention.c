@@ -157,7 +157,7 @@ static void listing(const char *base, const char *prefix, suggvec_t *out) {
         char *disp = bs_to_slash(pp.raw);
         for (size_t i = 0; i < dl.n && out->n < LISTING_MAX; i++) {
             dirent_info_t *e = &dl.v[i];
-            if (!strcmp(e->name, ".git")) continue;
+            if (!strcmp(e->name, ".git") || tui_os_junk_name(e->name)) continue;
             char *ln = str_lower(e->name);
             bool match = str_starts(ln, lw);
             free(ln);
@@ -206,6 +206,30 @@ static void listing(const char *base, const char *prefix, suggvec_t *out) {
     free(dir), free(want), free(exp), free(pre);
 }
 
+bool tui_os_junk_name(const char *name) {
+    static const char *const JUNK[] = {".ds_store",       ".appledouble",   ".lsoverride", ".localized",
+                                       ".spotlight-v100", ".trashes",       ".fseventsd",  ".temporaryitems",
+                                       ".documentrevisions-v100", "icon\r", "thumbs.db", "ehthumbs.db",
+                                       "desktop.ini",     "$recycle.bin"};
+    if (str_starts(name, "._")) return true;
+    for (size_t i = 0; i < ARRAY_LEN(JUNK); i++)
+        if (str_ieq(name, JUNK[i])) return true;
+    return false;
+}
+
+/* a relative '/'-separated path with an OS metadata component (OS_JUNK_NAMES keeps them out of fuzzyFind) */
+static bool has_junk_component(const char *path) {
+    for (const char *c = path; *c;) {
+        size_t n = strcspn(c, "/");
+        char *part = xstrndup(c, n);
+        bool junk = tui_os_junk_name(part);
+        free(part);
+        if (junk) return true;
+        c += n + (c[n] == '/');
+    }
+    return false;
+}
+
 /* ---------- native fuzzyFind ---------- */
 
 typedef struct {
@@ -226,7 +250,7 @@ static bool walk_cb(const walk_entry_t *e, void *ud) {
     pthread_mutex_lock(&w->mu);
     bool go = !w->stopped;
     if (go && (w->list->n >= WALK_MAX_ENTRIES || mono_ms() > w->deadline)) go = false, w->stopped = true;
-    if (go) {
+    if (go && !has_junk_component(e->path)) {
         fentry_t f = {xstrdup(e->path), e->type == WALK_DIR};
         vec_push(w->list, f);
     }

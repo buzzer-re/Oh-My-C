@@ -611,10 +611,11 @@ static void ui_answer(rpc_t *r, const json_t *frame) {
     pthread_mutex_unlock(&r->ui_mu);
 }
 
-/* select: the chosen label (owned) or NULL (cancelled, timed out, client gone) */
+/* select: the chosen label (owned) or NULL (cancelled, timed out, client gone). `approval`: the select asks for a
+ * permission (a tool approval), sent as `approval: true` */
 static char *ui_select(rpc_t *r, const char *title, const strvec_t *labels, const json_t *details,
-                       const tool_select_opts_t *so, int64_t timeout_ms, volatile sig_atomic_t *cancel, bool *timed_out,
-                       bool *gone) {
+                       const tool_select_opts_t *so, bool approval, int64_t timeout_ms, volatile sig_atomic_t *cancel,
+                       bool *timed_out, bool *gone) {
     json_t *f = json_obj(), *opts = json_arr();
     json_set_str(f, "method", "select");
     json_set_str(f, "title", title);
@@ -631,6 +632,7 @@ static char *ui_select(rpc_t *r, const char *title, const strvec_t *labels, cons
         }
         if (so->markable >= 0) json_set_int(f, "markableCount", so->markable);
     }
+    if (approval) json_set_bool(f, "approval", true);
     if (timeout_ms > 0) json_set_int(f, "timeout", timeout_ms);
     json_t *resp = NULL;
     int rc = ui_request(r, f, timeout_ms, cancel, &resp, timed_out);
@@ -701,7 +703,7 @@ static json_t *ask_one(rpc_t *r, const json_t *q, const char *progress, volatile
             while (details && json_len(details) < labels.n) json_push(details, json_obj());
             char *title = selected.n ? xasprintf("(%zu selected) %s", selected.n, prompt) : xstrdup(prompt);
             bool to = false;
-            char *choice = ui_select(r, title, &labels, details, NULL, timeout, cancel, &to, gone);
+            char *choice = ui_select(r, title, &labels, details, NULL, false, timeout, cancel, &to, gone);
             json_free(details);
             strvec_free(&labels);
             if (!choice) {
@@ -765,7 +767,7 @@ static json_t *ask_one(rpc_t *r, const json_t *q, const char *progress, volatile
             strvec_push(&labels, ASK_OTHER);
             while (details && json_len(details) < labels.n) json_push(details, json_obj());
             bool to = false;
-            char *choice = ui_select(r, prompt, &labels, details, NULL, timeout, cancel, &to, gone);
+            char *choice = ui_select(r, prompt, &labels, details, NULL, false, timeout, cancel, &to, gone);
             json_free(details);
             timed_out = to;
             if (!choice) {
@@ -1236,7 +1238,7 @@ static json_t *rpc_form(void *ud, const char *html, int64_t timeout_ms, bool *ti
 static char *rpc_fb_select(void *ud, const char *title, const strvec_t *options, const tool_select_opts_t *so,
                            int64_t timeout_ms, bool *timed_out, volatile sig_atomic_t *cancel, char **err) {
     bool gone = false, to = false;
-    char *v = ui_select(ud, title, options, NULL, so, timeout_ms, cancel, &to, &gone);
+    char *v = ui_select(ud, title, options, NULL, so, false, timeout_ms, cancel, &to, &gone);
     if (timed_out) *timed_out = to;
     if (gone && !*err) *err = xstrdup(RPC_GONE);
     return v;
@@ -1287,7 +1289,7 @@ static int rpc_approve(void *ud, const char *tool_call_id, const char *tool_name
     rpc_t *r = ud;
     strvec_t labels = {0};
     approval_choice_labels(p, &labels);
-    char *choice = ui_select(r, p->full, &labels, NULL, NULL, 0, cancel, NULL, NULL);
+    char *choice = ui_select(r, p->full, &labels, NULL, NULL, true, 0, cancel, NULL, NULL);
     strvec_free(&labels);
     approval_answer_t ans = approval_answer_for_choice(p, choice);
     free(choice);

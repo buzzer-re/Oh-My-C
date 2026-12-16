@@ -320,8 +320,8 @@ static void ui_apply_event(void *ud) {
     ui_t *u = e->u;
     switch (e->type) {
     case AGENT_EV_MESSAGE_START: /* steered / follow-up / drained user input reaches the transcript */
-        if (str_eq(json_get_str(e->msg, "role"), "user") && !str_eq(json_get_str(e->msg, "attribution"), "agent"))
-            ui_usage_turn_start(json_get_num(e->msg, "timestamp", 0));
+        ui_usage_observe(e->msg); /* a turn's prompt starts its clock */
+        if (!agent_msg_user_authored(e->msg)) break;
         ui_signals_user_message(e->msg);
         iq_user_message_start(u, e->msg);
         break;
@@ -434,6 +434,7 @@ static void ui_apply_event(void *ud) {
         break;
     }
     case AGENT_EV_AGENT_END:
+        ui_usage_run_end();
         ui_statusline_vcs_settle(u); /* the run yielded: pay a VCS read owed as too soon */
         ui_retry_restore_hidden(u);
         /* the run status follows main's run (main_run_listener), not the viewed session's */
@@ -458,6 +459,7 @@ static void ui_apply_event(void *ud) {
         break;
     case AGENT_EV_TURN_END: ui_step_caption_turn_end(u, e->msg, e->args); break;
     case AGENT_EV_AGENT_START:
+        ui_usage_run_start();
         ui_statusline_vcs_mark(); /* edits made while idle */
         pred_cancel(u);
         async_wait_end(u); /* a background result woke the run: the row follows this run again */
@@ -538,7 +540,10 @@ static void ui_listener(void *ud, const agent_event_t *ev) {
         return;
     }
     if (ev->type == AGENT_EV_TURN_END) ui_statusline_vcs_mark(); /* what the turn's tools did (thread-safe) */
-    bool user_start = ev->type == AGENT_EV_MESSAGE_START && agent_msg_user_authored(ev->message);
+    /* a user prompt, or a synthetic developer message starting a fresh run (the turn usage clock) */
+    bool user_start = ev->type == AGENT_EV_MESSAGE_START &&
+                      (agent_msg_user_authored(ev->message) ||
+                       (str_eq(json_get_str(ev->message, "role"), "developer") && json_get_bool(ev->message, "synthetic", false)));
     /* a turn_end reaches the UI only to caption its step (display.stepSummaries) */
     bool caption_end = ev->type == AGENT_EV_TURN_END && json_len(ev->tool_results) && settings_bool("display.stepSummaries", false);
     if (!user_start && !caption_end && ev->type != AGENT_EV_MESSAGE_END && ev->type != AGENT_EV_TOOL_START &&
@@ -713,14 +718,7 @@ static void post_notice(void *x) {
         uiev_free(e);
         return;
     }
-    if (!strcmp(e->name, "retry_fallback_succeeded")) {
-        /* text: "<selector>\x1f<role>" */
-        char *sep = strchr(e->out, '\x1f');
-        if (sep) *sep = 0;
-        char *m = xasprintf("Fallback succeeded on %s", e->out);
-        add_notice(e->u, "info", m);
-        free(m);
-        tui_request_render(e->u->tui);
+    if (!strcmp(e->name, "retry_fallback_succeeded")) { /* the model switch already shows; no status */
         uiev_free(e);
         return;
     }
@@ -1336,14 +1334,17 @@ static void start_prompt_with(ui_t *u, const char *text, json_t *attachments) {
     }
 }
 
-/* #runNewSessionFlow: reset the transcript and present `✔ New session started` */
+/* #runNewSessionFlow: reset the transcript (a new session presents no line of its own) */
+static void ui_transcript_reset(ui_t *u) {
+    tui_container_clear(u->chat);
+    ui_report_clear(u);
+    tui_request_full_render(u->tui);
+}
+
 /* `✔ <label>` in accent (Text padded 1,1), as #runNewSessionFlow / handleResetContextCommand present
  * it; `clear` resets the transcript first */
 static void ui_success_line(ui_t *u, const char *label, bool clear) {
-    if (clear) {
-        tui_container_clear(u->chat);
-        ui_report_clear(u);
-    }
+    if (clear) ui_transcript_reset(u);
     char *l = xasprintf("%s %s", tui_sym("status.success"), label);
     char *t = tui_fgs(NULL, TUI_TC_ACCENT, l);
     tui_container_add(u->chat, &tui_text_new(t, 1, 1)->base);
@@ -1353,8 +1354,6 @@ static void ui_success_line(ui_t *u, const char *label, bool clear) {
 }
 
 static void ui_session_banner(ui_t *u, const char *label) { ui_success_line(u, label, true); }
-
-static void ui_new_session_banner(ui_t *u) { ui_session_banner(u, "New session started"); }
 
 /* #reconcileModeFromSession: re-enter plan mode recorded in the session (#enterPlanMode's status) */
 static void ui_plan_restore(ui_t *u) {
@@ -1943,7 +1942,6 @@ static void pr_cb_external(void *ud) {
     else if (r) {
         fs_write_atomic(abs, r, strlen(r), 0644);
         if (g_pr.ov) ui_plan_review_set_plan(g_pr.ov, r);
-        plan_status(u, "Plan updated in external editor.");
     }
     free(r);
     free(cur);
@@ -2024,7 +2022,7 @@ typedef struct {
 
 static void post_status(ui_t *u, const char *text) { ui_notice(u, "info", text); }
 
-static void plan_exec_clear_chat(void *ud) { ui_new_session_banner(ud); }
+static void plan_exec_clear_chat(void *ud) { ui_transcript_reset(ud); }
 
 static void plan_exec_hide(void *ud) {
     ui_t *u = ud;
@@ -2099,13 +2097,7 @@ static void *plan_exec_main(void *p) {
     }
     free(saved);
     free(aerr);
-    if (x->has_exec) { /* #applyPlanExecutionModel */
-        app_apply_role_model(a, &x->exec_copy);
-        char *m = xasprintf("Continuing with %s: %s", x->exec_copy.role,
-                            x->exec_copy.model->name && *x->exec_copy.model->name ? x->exec_copy.model->name : x->exec_copy.model->id);
-        post_status(u, m);
-        free(m);
-    }
+    if (x->has_exec) app_apply_role_model(a, &x->exec_copy); /* #applyPlanExecutionModel */
     /* seed an auto name from the plan title when the session has none */
     char *seeded = app_plan_humanize_title(x->title);
     /* unless automatic titling is off (`--no-title` / PI_NO_TITLE) */
@@ -2895,7 +2887,8 @@ static void move_land(ui_t *u, const char *path) {
         return;
     }
     char *from = xstrdup(u->app->cwd);
-    if (relocate_session(u, path)) {
+    bool quiet = app_move_is_quiet(u->app); /* an empty session moves without a word, as if it had started there */
+    if (relocate_session(u, path) && !quiet) {
         char *m = xasprintf("Moved to %s", path);
         ui_success_line(u, m, false);
         free(m);
@@ -3211,7 +3204,7 @@ static void fc_offer_next(ui_t *u) {
         static const char *const labels[] = {"Keep, symlinked", "Keep, copied", "Don't keep"};
         static const char *const descs[] = {"Link each file; MCP servers are copied into mcp.json",
                                             "Copy each file and MCP server", "Leave them where they are"};
-        ui_hook_select_desc(u, text, labels, descs, 3, NULL, fc_offer_choice, u);
+        ui_hook_select_desc(u, text, labels, descs, NULL, 3, NULL, fc_offer_choice, u);
         free(text);
         return;
     }
@@ -3508,7 +3501,7 @@ static void local_command(ui_t *u, const char *target) {
         strvec_push_own(&labels, xasprintf("local://%s", p->files.v[i].name));
         strvec_push_own(&descs, fmt_bytes(p->files.v[i].size));
     }
-    ui_hook_select_desc(u, "Open local:// file in external editor", (const char *const *)labels.v, (const char *const *)descs.v,
+    ui_hook_select_desc(u, "Open local:// file in external editor", (const char *const *)labels.v, (const char *const *)descs.v, NULL,
                         labels.n, NULL, local_picked, p);
     strvec_free(&labels);
     strvec_free(&descs);
@@ -3656,14 +3649,15 @@ static bool handle_command_inner(ui_t *u, const char *line) {
         char *low = str_trim(arg);
         for (char *p = low; *p; p++) *p = (char)tolower((unsigned char)*p);
         bool speed = !strcmp(cmd, "fast") || !strcmp(cmd, "ultrafast");
-        char *m = speed                  ? modelctl_speed_command(a, !strcmp(cmd, "ultrafast"), low)
+        modelctl_reply_t kind = MODELCTL_CONFIRM;
+        char *m = speed                  ? modelctl_speed_command(a, !strcmp(cmd, "ultrafast"), low, &kind)
                   : !strcmp(cmd, "slow") ? modelctl_slow_command(a, low)
                                          : modelctl_extended_context_command(arg);
         const char *use = !strcmp(cmd, "fast")        ? SPEED_USAGE("fast")
                           : !strcmp(cmd, "ultrafast") ? SPEED_USAGE("ultrafast")
                           : !strcmp(cmd, "slow")      ? SPEED_USAGE("slow")
                                                       : "Usage: /extended-context [on|off|status]";
-        add_notice(u, "info", m ? m : use);
+        add_notice(u, kind == MODELCTL_ERROR ? "warning" : "info", m ? m : use); /* a rejected speed warns */
         free(m);
         free(low);
         tui_request_render(u->tui);
@@ -3785,9 +3779,21 @@ static bool handle_command_inner(ui_t *u, const char *line) {
     } else if (!strcmp(cmd, "retry")) {
         retry_key(u);
     } else if (!strcmp(cmd, "btw")) {
-        /* a question that did not start comes back to an empty editor (runWithDetachedDraft restoreText) */
-        if (!ui_btw_command(u, arg, NULL, NULL) && *arg && tui_editor_is_empty(u->editor))
+        /* the draft's pictures go with the question (wholeDraftHandler); one that did not start comes back to an empty
+         * editor with them (runWithDetachedDraft restoreText) */
+        json_t *images = NULL, *e;
+        json_arr_foreach(u->cmd_attachments, i, e) {
+            const json_t *img = json_get(e, "image");
+            if (!img) continue;
+            if (!images) images = json_arr();
+            json_push(images, json_clone(img));
+        }
+        if (!ui_btw_command(u, arg, images, NULL) && *arg && tui_editor_is_empty(u->editor)) {
             tui_editor_set_text(u->editor, line);
+            ui_attach_restore(u, u->cmd_attachments);
+            u->cmd_attachments = NULL;
+        }
+        json_free(images);
     } else if (!strcmp(cmd, "queue")) {
         iq_queue_command(u, arg);
     } else if (!strcmp(cmd, "handoff")) {
@@ -3905,7 +3911,7 @@ static bool handle_command_inner(ui_t *u, const char *line) {
         ui_btw_dispose(u);
         app_new_session(a);
         sched_reload(u);
-        ui_session_banner(u, "New session started");
+        ui_transcript_reset(u);
         ui_sync_retry_hint(u); /* clearTransientSessionUi */
     } else if (!strcmp(cmd, "resume")) {
         if (!*arg) ui_overlay_session(u);
@@ -4090,6 +4096,55 @@ static bool subagent_command(const char *name, const char *args, bool *tui) {
     return ok;
 }
 
+/* a slash command in a focused subagent view: the subagent commands run against the viewed session (`tui` entries
+ * keep their TUI handler, the rest their text handler bound to it); false when it runs only in the main session */
+static bool focused_command(ui_t *u, const char *t) {
+    slash_parsed_t p;
+    bool viewer = false, tui = false;
+    if (*t == '/' && slash_parse(t, &p)) {
+        const slash_cmd_t *c = slash_lookup(p.name);
+        viewer = c && subagent_command(c->name, p.args ? p.args : "", &tui);
+        slash_parsed_free(&p);
+    }
+    if (viewer && tui) {
+        app_t *main_app = u->app;
+        u->app = u->view; /* the command acts on the viewed session */
+        handle_command(u, t);
+        u->app = main_app;
+        return true;
+    }
+    if (!viewer) return false;
+    /* executeViewedBuiltinSlashCommand: the text handler bound to the viewed session */
+    slash_result_t res;
+    slash_execute_text_report(u->view, t, tui_slash_output, tui_slash_report, u, &res);
+    bool ran = res.kind != SLASH_NONE;
+    if (res.kind == SLASH_PROMPT && res.prompt) { /* a residual prompt steers the focused agent */
+        char *err = NULL;
+        if (!agents_prompt(u->focus_id, res.prompt, &err)) add_notice(u, "error", err ? err : "prompt failed");
+        free(err);
+    }
+    slash_result_free(&res);
+    return ran;
+}
+
+static void main_session_required(ui_t *u) {
+    char *ll = ui_double_tap_hint("left");
+    char *m = xasprintf("That command runs in the main session \xe2\x80\x94 press %s to return first", ll);
+    add_notice(u, "info", m);
+    free(m), free(ll);
+}
+
+bool ix_subagent_command(const char *name, const char *args) {
+    bool tui;
+    return subagent_command(name, args, &tui);
+}
+
+/* runInlineBuiltin: an inline slash command picked mid-draft (`/<name>[ <choice>]`); the draft stays as it is */
+static void run_inline_command(ui_t *u, const char *text) {
+    if (u->view) {
+        if (!focused_command(u, text)) main_session_required(u);
+    } else handle_command(u, text);
+}
 
 /* #submitToFocusedSession: the editor is a plain chat box for the focused subagent */
 static void focused_submit(ui_t *u, tui_editor_t *ed, const char *text) {
@@ -4100,44 +4155,13 @@ static void focused_submit(ui_t *u, tui_editor_t *ed, const char *text) {
         return;
     }
     if (*t == '/' || *t == '!' || *t == '$') {
-        slash_parsed_t p;
-        bool viewer = false, tui = false;
-        if (*t == '/' && slash_parse(t, &p)) {
-            const slash_cmd_t *c = slash_lookup(p.name);
-            viewer = c && subagent_command(c->name, p.args ? p.args : "", &tui);
-            slash_parsed_free(&p);
-        }
-        if (viewer && tui) {
+        if (focused_command(u, t)) {
             tui_editor_add_history(ed, t);
-            app_t *main_app = u->app;
-            u->app = u->view; /* the command acts on the viewed session */
-            handle_command(u, t);
-            u->app = main_app;
             free(t);
             tui_request_render(u->tui);
             return;
         }
-        if (viewer) { /* executeViewedBuiltinSlashCommand: the text handler bound to the viewed session */
-            slash_result_t res;
-            slash_execute_text_report(u->view, t, tui_slash_output, tui_slash_report, u, &res);
-            bool ran = res.kind != SLASH_NONE;
-            if (res.kind == SLASH_PROMPT && res.prompt) { /* a residual prompt steers the focused agent */
-                char *err = NULL;
-                if (!agents_prompt(u->focus_id, res.prompt, &err)) add_notice(u, "error", err ? err : "prompt failed");
-                free(err);
-            }
-            slash_result_free(&res);
-            if (ran) {
-                tui_editor_add_history(ed, t);
-                free(t);
-                tui_request_render(u->tui);
-                return;
-            }
-        }
-        char *ll = ui_double_tap_hint("left");
-        char *m = xasprintf("That command runs in the main session \xe2\x80\x94 press %s to return first", ll);
-        add_notice(u, "info", m);
-        free(m), free(ll);
+        main_session_required(u);
         tui_editor_set_text(ed, text);
         free(t);
         tui_request_render(u->tui);
@@ -4412,6 +4436,11 @@ static void on_prompt_action(tui_editor_t *ed, const char *action, const char *p
     else if (!strcmp(action, "cursor-message-start")) tui_editor_move_to_message_start(ed);
     else if (!strcmp(action, "cursor-line-start")) tui_editor_move_to_line_start(ed);
     else if (!strcmp(action, "cursor-line-end")) tui_editor_move_to_line_end(ed);
+    else if (str_starts(action, "slash:")) { /* an inline slash command: its `/invocation` already left the draft */
+        char *t = xasprintf("/%s", action + strlen("slash:"));
+        run_inline_command(u, t);
+        free(t);
+    }
     tui_request_render(u->tui);
 }
 
@@ -4443,8 +4472,7 @@ static void register_prompt_actions(ui_t *u, tui_ac_default_t *ac) {
  * retry sends it again (F5 mid-request) */
 static void restart_request(ui_t *u, reqtrace_t *live) {
     if (!live) add_notice(u, "info", "No request in flight");
-    else if (reqtrace_restart(live)) add_notice(u, "info", "Aborting the request to retry it");
-    else add_notice(u, "info", "The request is already being aborted");
+    else if (!reqtrace_restart(live)) add_notice(u, "info", "The request is already being aborted");
 }
 
 /* app.retry (handleRetry) and the TUI's /retry: retry the failed last turn, else "Nothing to retry". The composer
@@ -4578,6 +4606,17 @@ void ui_apply_screen_mode(ui_t *u) {
     tui_set_fullscreen_pointer(u->tui, settings_bool("tui.copyOnSelect", true), wheel_lines, copy_selection_cb, u);
 }
 
+/* a wheel notch over the ask card scrolls a question taller than it; past its edge, or off the card, the pointer goes on
+ * to the fullscreen transcript (omp e66fa405da, e889b1ec05) */
+static bool ask_wheel(ui_t *u, const tui_key_t *k) {
+    tui_component_t *ask = ui_ask_slot_ask();
+    if (k->kind != TUI_KEY_MOUSE || !ask || !k->text || tui_fullscreen_search_open(u->tui)) return false;
+    int b, x, y;
+    char fin = 0;
+    if (sscanf(k->text, "\x1b[<%d;%d;%d%c", &b, &x, &y, &fin) != 4 || fin != 'M' || !(b & 64) || (b & 2)) return false;
+    return ui_form_wheel(ask, tui_frame_row_at(u->tui, y), (b & 1) ? 1 : -1);
+}
+
 static bool key_hook(tui_t *t, const tui_key_t *k, void *ud) {
     ui_t *u = ud;
     if (tui_key_matches(k, "ctrl+shift+d") && !ui_pause_active()) { /* the TUI's global onDebug key (Shift+Ctrl+D) */
@@ -4609,6 +4648,7 @@ static bool key_hook(tui_t *t, const tui_key_t *k, void *ud) {
         }
     }
     if (tui_overlay_visible(t) || ui_selector_open(u)) return false;
+    if (ask_wheel(u, k)) return true;
     if (fullscreen_key(u, k)) return true;
     if (k->kind == TUI_KEY_MOUSE) return inline_mouse(u, k);
     if (ui_btw_key(u, k)) return true; /* the /btw panel owns Esc while shown; c/f/b act on its answer */

@@ -778,6 +778,7 @@ static void open_prompt(ask_view_t *v, int kind, size_t qi, int row, const char 
     snprintf(v->ped->text_fg, sizeof v->ped->text_fg, "%s", v->u->editor->text_fg);
     v->ped->use_terminal_cursor = v->u->editor->use_terminal_cursor;
     if (prefill) tui_editor_set_text(v->ped, prefill);
+    tui_editor_set_autocomplete(v->ped, tui_ac_at_provider, NULL); /* `@` paths complete as in the composer */
     v->ped->base.tui = v->base.tui;
     request(v);
 }
@@ -1009,6 +1010,11 @@ static bool is_enter(const tui_key_t *k) {
 }
 
 static bool prompt_key(ask_view_t *v, const tui_key_t *k) {
+    if (tui_editor_autocomplete_open(v->ped)) { /* an open `@` popup takes its keys first */
+        tui_editor_handle_key(v->ped, k);
+        request(v);
+        return true;
+    }
     if (tui_key_matches(k, "ctrl+q") || tui_key_matches(k, "ctrl+enter") || tui_key_matches(k, "enter") ||
         tui_key_matches(k, "return")) {
         char *t = tui_editor_get_expanded_text(v->ped);

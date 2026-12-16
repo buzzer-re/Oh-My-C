@@ -241,6 +241,17 @@ static int scoped_cmp(const void *a, const void *b) {
     return x->idx < y->idx ? -1 : x->idx > y->idx;
 }
 
+/* modelLabelSearchText: what the model part of a query searches: the id, then the model's name when it differs (not
+ * for a quick-role row), then `free` for a free model (owned) */
+static char *model_label_search_text(const ui_model_item_t *it) {
+    const char *id = it->label ? it->label : it->model->id, *name = it->model->name;
+    char *label = !it->label && name && *name && strcmp(name, id) ? xasprintf("%s %s", id, name) : xstrdup(id);
+    if (!is_free(it->model)) return label;
+    char *r = xasprintf("%s free", label);
+    free(label);
+    return r;
+}
+
 /* parseProviderScopedQuery + #rankScoped (omp 0aa5f2359f): `provider/model` lists the prefixed providers' models
  * first (exact provider ahead of a prefix), matched on the model part alone; returns the rows (owned) */
 static scoped_row_t *rank_scoped(const ui_model_browser_t *b, const char *query, size_t *nout) {
@@ -268,7 +279,7 @@ static scoped_row_t *rank_scoped(const ui_model_browser_t *b, const char *query,
                 if (scope == 2) continue;
                 double score = 0;
                 if (mq) {
-                    char *text = is_free(it->model) ? xasprintf("%s free", it->model->id) : xstrdup(it->model->id);
+                    char *text = model_label_search_text(it);
                     bool ok = tui_fuzzy_query_match(mq, text, &score);
                     free(text);
                     if (!ok) continue;
@@ -295,11 +306,11 @@ static void refilter(ui_model_browser_t *b, const char *keep) {
     char **texts = xcalloc(n ? n : 1, sizeof *texts);
     for (size_t i = 0; i < n; i++)
     {
-        /* modelSearchText: `${provider}/${id}` (+ " free"); a quick-role row has provider "" and id `@role` */
+        /* modelSearchText: `${provider}/${id} ${name}` (+ " free"); a quick-role row has provider "" and id `@role` */
         const ui_model_item_t *it = &b->items.v[i];
-        char *base = it->label ? xasprintf("/%s", it->label) : xstrdup(it->selector);
-        texts[i] = is_free(it->model) ? xasprintf("%s free", base) : xstrdup(base);
-        free(base);
+        char *label = model_label_search_text(it);
+        texts[i] = xasprintf("%s/%s", it->label ? "" : it->model->provider, label);
+        free(label);
         /* its credit rate changes at its next dated card: the `free` search word follows the rate */
         ai_credit_rate_t cr;
         if (ai_factory_droid_credit_rate(it->model, now_ms(), &cr) && cr.has_next && (!b->next_credit_change || cr.next_at < b->next_credit_change))
@@ -496,7 +507,8 @@ static void detail_lines(const ui_model_browser_t *b, int width, strvec_t *out) 
     }
     const ai_model_t *m = sel->model;
     strvec_t facts = {0};
-    strvec_push(&facts, m->name && *m->name ? m->name : m->id);
+    /* the switcher's rows show names: its detail leads with the exact selector instead */
+    strvec_push(&facts, b->picker_names && !sel->label ? sel->selector : m->name && *m->name ? m->name : m->id);
     if (json_get_bool(m->raw, "isNew", false)) strvec_push(&facts, "new");
     if (json_get_bool(m->raw, "isBeta", false)) strvec_push(&facts, "beta");
     if (json_get_bool(m->raw, "isRecommended", false)) strvec_push(&facts, "recommended");
@@ -725,27 +737,49 @@ void ui_model_browser_render(const ui_model_browser_t *b, int width, strvec_t *o
             } else {
                 sb_append(&l, "  ");
             }
-            if (b->show_provider) {
+            /* the switcher shows model names (not for quick-role rows), its provider after it; elsewhere the provider
+             * prefixes the id */
+            const char *display = b->picker_names && !it->label && it->model->name && *it->model->name ? it->model->name : NULL;
+            if (b->show_provider && !b->picker_names && !display) {
                 char *pp = xasprintf("%s/", it->model->provider);
                 tui_fg(&l, NULL, TUI_TC_DIM, pp);
                 free(pp);
             }
-            const char *name = it->label ? it->label : it->model->id;
-            if (it->label_color >= 0) tui_fg(&l, NULL, (tui_tc_t)it->label_color, name);
-            else if (sel) tui_fg(&l, NULL, TUI_TC_ACCENT, name);
-            else sb_append(&l, name);
+            const char *label = display ? display : it->label ? it->label : it->model->id;
+            sb_t nm = SB_INIT;
+            if (it->label_color >= 0) tui_fg(&nm, NULL, (tui_tc_t)it->label_color, label);
+            else if (sel) tui_fg(&nm, NULL, TUI_TC_ACCENT, label);
+            else sb_append(&nm, label);
+            sb_t tail = SB_INIT; /* the current marker and the over-context note */
             if (str_eq(it->selector, b->current)) {
-                sb_putc(&l, ' ');
-                tui_fg(&l, NULL, TUI_TC_SUCCESS, tui_sym("status.enabled"));
+                sb_putc(&tail, ' ');
+                tui_fg(&tail, NULL, TUI_TC_SUCCESS, tui_sym("status.enabled"));
             }
             bool over = ui_model_browser_over_context(b, it);
             if (over) {
                 char *n = lower_num((double)it->model->context_window);
-                sb_appendf(&l, " %s context>%s", tui_sym("status.disabled"), n);
+                sb_appendf(&tail, " %s context>%s", tui_sym("status.disabled"), n);
                 free(n);
             }
             int ncols = (int_w > 0) + (perf_w > 0) + (ctx_w > 0) + (cost_w > 0);
             int avail = MAX(1, rw - meta - (ncols ? 1 : 0));
+            bool suffixed = false;
+            if (b->show_provider && b->picker_names) { /* the provider after the name, when the name keeps its room */
+                char *prov = xasprintf("  %s", it->model->provider);
+                int name_w = avail - tui_visible_width(sb_cstr(&l)) - tui_visible_width(prov) - tui_visible_width(sb_cstr(&tail));
+                if (name_w >= MIN_NAME_WIDTH || name_w >= tui_visible_width(label)) {
+                    char *cut = tui_truncate_to_width(sb_cstr(&nm), MAX(0, name_w), NULL);
+                    sb_append(&l, cut);
+                    tui_fg(&l, NULL, TUI_TC_DIM, prov);
+                    free(cut);
+                    suffixed = true;
+                }
+                free(prov);
+            }
+            if (!suffixed) sb_append(&l, sb_cstr(&nm));
+            sb_append(&l, sb_cstr(&tail));
+            sb_free(&nm);
+            sb_free(&tail);
             char *left = tui_truncate_to_width(sb_cstr(&l), avail, NULL);
             sb_free(&l);
             sb_t line = SB_INIT;

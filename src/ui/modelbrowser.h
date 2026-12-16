@@ -21,6 +21,9 @@ typedef struct {
     char *query;
     char *current;    /* current model selector (green dot) */
     bool focused, show_provider;
+    /* setPickerNames (the /switch picker): rows show model names with the provider after them, dim, and the detail
+     * line leads with the highlighted model's exact `provider/id` */
+    bool picker_names;
     bool single_pool; /* roles resolve over a single candidate (role chips) */
     /* hub mode (ModelBrowser.setRoles / setMruOrder): role chips from these assignments, a separator
      * after the recent/role-assigned rows, hover band, perf + intelligence columns */

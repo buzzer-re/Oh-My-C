@@ -8,6 +8,7 @@
 #include "core/fs.h"
 #include "tui/ansi.h"
 #include "tui/symbols.h"
+#include "tui/theme.h"
 #include "ui/usage.h"
 
 static int failures;
@@ -182,6 +183,26 @@ static void test_report_text(void) {
     free(d);
     json_free(reports);
     free(js);
+    /* the Google AI Ultra allowance: the account on its own row, its bar with `N% used (M% remaining)`, red in the last
+     * 5%, then each model's share; a missing report reads as temporarily unavailable (omp 7d68550689) */
+    char *uj = xasprintf("[{\"provider\":\"google-ai-ultra\",\"fetchedAt\":%lld,\"limits\":[{\"id\":\"ultra:monthly\","
+                         "\"label\":\"Monthly allowance\",\"scope\":{\"provider\":\"google-ai-ultra\",\"windowId\":\"monthly\"},"
+                         "\"window\":{\"id\":\"monthly\",\"label\":\"Monthly\",\"resetsAt\":%lld},\"amount\":{\"usedFraction\":0.962,"
+                         "\"remainingFraction\":0.038,\"unit\":\"percent\"},\"status\":\"warning\",\"modelUsages\":["
+                         "{\"modelId\":\"gemini-3-pro\",\"usedPercentage\":70.5},{\"modelId\":\"gemini-3-flash\",\"usedPercentage\":29.5}]}],"
+                         "\"metadata\":{\"email\":\"u@example.com\"}}]",
+                         (long long)now - 17000, (long long)now + 3 * 3600000LL);
+    json_t *ur = json_parse_str(uj);
+    json_t *unav = json_parse_str("[{\"provider\":\"google-ai-ultra\",\"label\":\"other@example.com\"}]");
+    d = ui_usage_detail(ur, (double)now, 116, NULL, NULL, NULL, unav);
+    plain = tui_strip_ansi(d);
+    CHECK(strstr(plain, "96.2% used (3.8% remaining)") && strstr(plain, "  Share of usage by model:\n    gemini-3-pro: 70.5%\n"
+                                                                       "    gemini-3-flash: 29.5%") &&
+              strstr(plain, "other@example.com \xe2\x80\x94 Usage temporarily unavailable") && strstr(plain, "u@example.com"),
+          "ultra detail:\n%s", plain);
+    CHECK(strstr(d, tui_fg_seq(NULL, TUI_TC_ERROR)) != NULL, "critical allowance reads red");
+    free(plain), free(d), free(uj);
+    json_free(ur), json_free(unav);
     json_t *st = json_parse_str("{\"input\":10,\"output\":5,\"cacheRead\":0,\"cacheWrite\":0,\"totalTokens\":15,\"premiumRequests\":0,\"cost\":0.001}");
     eqs(usage_session_text(st),
         "Usage\nInput tokens: 10\nOutput tokens: 5\nCache read tokens: 0\nCache write tokens: 0\nTotal tokens: 15\nPremium requests: 0\nCost: $0.001000",
@@ -190,21 +211,45 @@ static void test_report_text(void) {
 }
 
 static void test_usage_row(void) {
+    unsigned all = UI_USAGE_REQUEST;
     json_t *u = json_parse_str("{\"input\":90,\"output\":20,\"cacheRead\":0,\"cacheWrite\":10}");
-    char *r = ui_usage_row(u, 0, 40, 0, 22);
+    char *r = ui_usage_row(u, 0, 40, 0, 22, all);
     char *want = xasprintf("\xce\x94 22ms  %s 100  %s 20  %s 0.0s", tui_sym("icon.input"), tui_sym("icon.output"), tui_sym("icon.time"));
-    CHECK(!strcmp(r, want), "row: [%s] want [%s]", r, want);
+    CHECK(r && !strcmp(r, want), "row: [%s] want [%s]", r, want);
     free(r);
     free(want);
+    /* items pick the facts; selected items with nothing to show draw no row */
+    r = ui_usage_row(u, 0, 40, 0, 22, UI_USAGE_REQ_OUTPUT);
+    want = xasprintf("%s 20", tui_sym("icon.output"));
+    CHECK(r && !strcmp(r, want), "output only: [%s] want [%s]", r, want);
+    free(r);
+    free(want);
+    CHECK(!ui_usage_row(u, 0, 0, 0, 0, UI_USAGE_REQ_CACHE | UI_USAGE_REQ_TTFT | UI_USAGE_REQ_COST), "nothing to show draws no row");
+    CHECK(!ui_usage_row(u, 0, 40, 0, 22, UI_USAGE_TURN), "turn items draw no request row");
     json_free(u);
     u = json_parse_str("{\"input\":1500,\"output\":300,\"cacheRead\":12000,\"cacheWrite\":0}");
-    r = ui_usage_row(u, 2000, 0, 0, 0);
-    want = xasprintf("%s 1.5K  %s 300  %s 12K  %s 150.0/s", tui_sym("icon.input"), tui_sym("icon.output"), tui_sym("icon.cache"),
+    r = ui_usage_row(u, 2000, 0, 0, 0, all);
+    want = xasprintf("took 2.0s  %s 1.5K  %s 300  %s 12K  %s 150.0/s", tui_sym("icon.input"), tui_sym("icon.output"), tui_sym("icon.cache"),
                      tui_sym("icon.throughput"));
-    CHECK(!strcmp(r, want), "row throughput: [%s] want [%s]", r, want);
+    CHECK(r && !strcmp(r, want), "row throughput: [%s] want [%s]", r, want);
     free(r);
     free(want);
     json_free(u);
+    /* orchestration tokens count in input, output and cache; the rate stays the request's own output; cost formatCost */
+    u = json_parse_str("{\"input\":100,\"output\":50,\"cacheRead\":0,\"cacheWrite\":0,\"cost\":{\"total\":0.0421},"
+                       "\"orchestration\":{\"input\":900,\"output\":50,\"cacheRead\":2000}}");
+    r = ui_usage_row(u, 1000, 0, 0, 0, UI_USAGE_REQ_INPUT | UI_USAGE_REQ_OUTPUT | UI_USAGE_REQ_CACHE | UI_USAGE_REQ_COST | UI_USAGE_REQ_RATE);
+    want = xasprintf("%s 1K  %s 100  %s 2K  $0.042  %s 50.0/s", tui_sym("icon.input"), tui_sym("icon.output"), tui_sym("icon.cache"),
+                     tui_sym("icon.throughput"));
+    CHECK(r && !strcmp(r, want), "row orchestration: [%s] want [%s]", r, want);
+    free(r);
+    free(want);
+    json_free(u);
+    /* the turn line: time, tokens and cost of the selected turn items */
+    eqs(ui_usage_turn_line(4000, 2500, 500, 0.02, UI_USAGE_TURN), "4.0s \xc2\xb7 3K tok \xc2\xb7 $0.02 this turn", "turn line");
+    eqs(ui_usage_turn_line(0, 20, 5, 0.001, UI_USAGE_TURN), "25 tok \xc2\xb7 <$0.01 this turn", "turn line without a clock");
+    eqs(ui_usage_turn_line(4000, 20, 5, 0, UI_USAGE_TURN_TIME | UI_USAGE_REQ_INPUT), "4.0s this turn", "turn time only");
+    CHECK(!ui_usage_turn_line(4000, 20, 5, 1, UI_USAGE_REQUEST), "no turn item draws no line");
 }
 
 static void test_activity(void) {

@@ -11,6 +11,8 @@ void ix_start_prompt(ui_t *u, const char *text);      /* draw the user message, 
 void ix_start_prompt_with(ui_t *u, const char *text, json_t *attachments); /* ... with staged images (owned) */
 void ix_start_prompt_literal(ui_t *u, const char *text);                  /* sent as written: no command or template expansion */
 bool ix_handle_command(ui_t *u, const char *line);    /* built-in slash command; false if unknown */
+/* isSubagentCommand: whether a focused subagent view runs `/name args` against the viewed session */
+bool ix_subagent_command(const char *name, const char *args);
 void ix_start_queued_run(ui_t *u);                    /* run that delivers the agent's queued messages */
 void ix_start_hidden(ui_t *u, const char *text, const char *ctype); /* synthetic prompt (not drawn) */
 void ix_resume(ui_t *u);   /* the `.`/`c` continue shortcut */
@@ -62,6 +64,9 @@ void iq_hold(ui_t *u, bool on);
 void tc_tree_open(ui_t *u);   /* /tree: session tree selector, optional branch summary */
 void tc_rewind_open(ui_t *u); /* /branch, /rewind, doubleEscapeAction: fullscreen rewind selector */
 void tc_rewind_settled(ui_t *u); /* the turn a rewind or tree pick aborted settled: move now */
+/* restoreUnstartedTurn: withdraw the running turn past its prompt (the Edit move): the run stops, the leaf moves past
+ * the last user request and its text returns to the editor ahead of what was typed since; no status */
+void tc_withdraw_turn(ui_t *u);
 bool tc_escape(ui_t *u);      /* app.interrupt while a branch summary runs: abort it */
 void tc_shutdown(ui_t *u);    /* join a running branch summary */
 

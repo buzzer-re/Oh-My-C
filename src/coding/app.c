@@ -5635,6 +5635,13 @@ static json_t *announce_folder(app_t *a, const char *type, const char *body, con
 /* session-move-notice.ts announceSessionMove: a displayed `session-move` custom message (prompts/session/move.md)
  * so the model reads where the session now lives; the transcript entry and the context message. Returns the message
  * (owned) for a host that paints it. */
+bool app_move_is_quiet(app_t *a) {
+    pthread_mutex_lock(&a->agent->mu);
+    bool empty = json_len(a->agent->messages) == 0 && !a->agent->running;
+    pthread_mutex_unlock(&a->agent->mu);
+    return empty;
+}
+
 json_t *app_announce_move(app_t *a, const char *from_cwd, const char *cwd) {
     json_t *det = json_obj();
     json_set_str(det, "fromCwd", from_cwd);

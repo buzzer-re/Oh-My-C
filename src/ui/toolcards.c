@@ -677,7 +677,7 @@ void render_tool(msgview_t *v, int width, strvec_t *out) {
                 continue;
             char *key = xasprintf("te%s:%zu", v->tool_id ? v->tool_id : "", k++);
             strvec_push(out, "");
-            ui_image_rows(json_get_str(blk, "data"), json_get_str(blk, "mimeType"), key, width, out);
+            ui_image_rows(json_get_str(blk, "data"), json_get_str(blk, "mimeType"), key, width, 0, out);
             free(key);
         }
     }

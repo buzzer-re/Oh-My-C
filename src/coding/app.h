@@ -351,6 +351,9 @@ void app_set_plan_file(app_t *a, const char *plan_file);   /* promote a reviewed
 void app_set_plan_review_ui(app_t *a, bool on);
 /* restore plan mode from the session's last mode_change (resume / switch): 1 plan, 0 none (plan_paused reads as none) */
 int app_plan_restore_from_session(app_t *a);
+/* ACP reopens a session in Default mode: one whose branch was left in plan mode gets the journaled pre-plan model and
+ * thinking level back and its plan exit journaled (omp 672e93fb11). True when it was in plan mode. */
+bool app_plan_restore_on_reopen(app_t *a);
 void app_plan_record_approval(app_t *a, const char *path); /* mode_change none {approvedPlanFilePath} */
 void app_exit_plan_mode_silently(app_t *a);
 /* a `/new` boundary: plan mode ends unjournaled and the pre-plan model returns */
@@ -512,6 +515,8 @@ int app_fresh_session(app_t *a);
  * leaves the session where it was */
 int app_move(app_t *a, const char *dir, char **err);
 /* announceSessionMove: record the move (`session-move` custom message) for the model; the message (owned) to paint */
+/* isEmptySession: no message yet and no turn running: a /move goes unannounced, as if the session had started there */
+bool app_move_is_quiet(app_t *a);
 json_t *app_announce_move(app_t *a, const char *from_cwd, const char *cwd);
 /* /switch-folder (omc-only): a displayed `session-folder` custom message telling the model the session now runs in
  * `cwd` while `from_cwd` keeps its own files; same shape and return as app_announce_move */

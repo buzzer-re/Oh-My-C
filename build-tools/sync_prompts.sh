@@ -15,6 +15,7 @@ changed=0
 LOCAL=(
     prompts/crates/pi-edit/hashline.md # the seen-lines rule spelled out (every model kept anchoring across grep gaps)
     prompts/coding-agent/prompts/tools/eval.md # `asyncio.run(…)` fails: omc's kernel has no worker thread for it
+    prompts/coding-agent/prompts/system/system-prompt.md # no `agent://<id>` / `proc://<id>` live-status-chip line (omp 3165828793): omc draws no fleet chips in replies
 )
 is_local() { local l; for l in "${LOCAL[@]}"; do [ "$l" = "$1" ] && return 0; done; return 1; }
 # existing prompts: changed or removed upstream

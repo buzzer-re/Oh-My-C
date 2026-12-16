@@ -2256,7 +2256,8 @@ static void he_finish(hook_editor_t *h, char *text) {
 static bool he_key(tui_component_t *c, const tui_key_t *k) {
     hook_editor_t *h = (hook_editor_t *)c;
     if (h->done) return true;
-    if (tui_kb(k, "app.message.followUp")) he_finish(h, tui_editor_get_text(h->ed));
+    if (tui_editor_autocomplete_open(h->ed)) tui_component_handle_key(&h->ed->base, k); /* an open `@` popup first */
+    else if (tui_kb(k, "app.message.followUp")) he_finish(h, tui_editor_get_text(h->ed));
     else if (tui_kb(k, "app.interrupt")) he_finish(h, NULL);
     else if (tui_key_matches(k, "enter")) tui_editor_insert_text(h->ed, "\n"); /* hook style: Enter is a newline */
     else if (tui_kb(k, "app.editor.external")) { /* #openExternalEditor via editDialogExternally */
@@ -2306,6 +2307,7 @@ void ui_hook_editor(ui_t *u, const char *title, void (*cb)(void *ud, const char 
     int rows = u->tui ? tui_term(u->tui)->rows : 40;
     h->ed->max_height = MAX(3, (rows > 0 ? rows : 40) - 12);
     if (u->editor) snprintf(h->ed->text_fg, sizeof h->ed->text_fg, "%s", u->editor->text_fg);
+    tui_editor_set_autocomplete(h->ed, tui_ac_at_provider, NULL); /* `@` paths complete as in the composer */
     h->ed->base.tui = u->tui;
     ui_show_selector(u, &h->base, &h->base);
 }

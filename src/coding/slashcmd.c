@@ -173,13 +173,16 @@ static void registry_init(void) {
         c->acp_input_hint = json_get_str(e, "acpInputHint");
         c->allow_args = json_get_bool(e, "allowArgs", false);
         c->sub_optional = json_get_bool(e, "subcommandOptional", false);
+        c->inline_ = json_get_bool(e, "inline", false);
+        c->inline_args = json_get_str(e, "inlineArguments");
         c->tui = OMC[k].tui;
         c->handle = OMC[k].handle;
         json_t *subs = json_get_arr(e, "subcommands"), *s;
         c->subs = xcalloc(json_len(subs) + 1, sizeof *c->subs);
         json_arr_foreach(subs, j, s) {
             if (!word_in(OMC[k].subs, json_get_str(s, "name"))) continue;
-            c->subs[c->nsubs++] = (slash_sub_t){json_get_str(s, "name"), json_get_str(s, "description"), json_get_str(s, "usage")};
+            c->subs[c->nsubs++] = (slash_sub_t){json_get_str(s, "name"), json_get_str(s, "description"), json_get_str(s, "usage"),
+                                                json_get_bool(s, "inline", false)};
         }
         /* a hint the extractor left as a template literal (/compact's `[${MODES}] [focus]`): the alternatives are the subcommands */
         const char *tmpl_end = c->acp_input_hint && str_starts(c->acp_input_hint, "[${") ? strstr(c->acp_input_hint, "}]") : NULL;
@@ -225,7 +228,7 @@ static void registry_init(void) {
         if (!strcmp(c->name, "debug") && !c->nsubs) {
             free(c->subs);
             c->subs = xcalloc(DEBUG_TOOLS_N + 1, sizeof *c->subs);
-            for (size_t j = 0; j < DEBUG_TOOLS_N; j++) c->subs[c->nsubs++] = (slash_sub_t){DEBUG_TOOLS[j].id, DEBUG_TOOLS[j].detail, NULL};
+            for (size_t j = 0; j < DEBUG_TOOLS_N; j++) c->subs[c->nsubs++] = (slash_sub_t){DEBUG_TOOLS[j].id, DEBUG_TOOLS[j].detail, NULL, DEBUG_TOOLS[j].inline_};
         }
         /* /resume: omc has no foreign-session (@claude/@codex) import */
         if (!strcmp(c->name, "resume")) c->inline_hint = "[session id]";
@@ -554,9 +557,10 @@ static char *lower_trim(const char *args) {
 static void h_fast(const slash_parsed_t *c, slash_rt_t *rt, slash_result_t *res) {
     char *arg = lower_trim(c->args);
     bool ultra = str_eq(c->name, "ultrafast");
-    char *m = modelctl_speed_command(rt->app, ultra, arg);
-    if (m) out(rt, m);
-    else usage(rt, res, ultra ? SPEED_USAGE("ultrafast") : SPEED_USAGE("fast"));
+    modelctl_reply_t kind;
+    char *m = modelctl_speed_command(rt->app, ultra, arg, &kind);
+    if (m && kind != MODELCTL_ERROR) out(rt, m);
+    else usage(rt, res, m ? m : ultra ? SPEED_USAGE("ultrafast") : SPEED_USAGE("fast")); /* a rejected speed fails */
     free(m);
     free(arg);
 }
@@ -1119,10 +1123,11 @@ static void h_move(const slash_parsed_t *c, slash_rt_t *rt, slash_result_t *res)
     char *bad = check_dir(path), *err = NULL;
     if (bad) usage(rt, res, bad);
     else {
+        bool quiet = app_move_is_quiet(a); /* read before a running turn is interrupted */
         interrupt_turn(a);
         if (app_move(a, path, &err) != 0) usage(rt, res, err);
         else {
-            announce_move(a, from);
+            if (!quiet) announce_move(a, from);
             outf(rt, res, false, "Moved to %s.", a->cwd);
         }
     }
@@ -1164,6 +1169,27 @@ static void h_wt(const slash_parsed_t *c, slash_rt_t *rt, slash_result_t *res) {
     free(branch);
 }
 
+/* shellPathArg: a path as pasted from a shell or Finder's "Copy as Pathname": one pair of enclosing quotes goes, and
+ * outside Windows (where `\` separates) every backslash escape (`Mobile\ Documents`) is the character it escapes */
+static char *shell_path_arg(const char *arg) {
+    char *t = str_trim(arg);
+    size_t n = strlen(t);
+    if (n > 1 && (t[0] == '"' || t[0] == '\'') && t[n - 1] == t[0]) {
+        char *r = xstrndup(t + 1, n - 2);
+        free(t);
+        return r;
+    }
+#ifndef _WIN32
+    char *w = t;
+    for (const char *p = t; *p; p++) {
+        if (*p == '\\' && p[1]) p++;
+        *w++ = *p;
+    }
+    *w = 0;
+#endif
+    return t;
+}
+
 static void h_add_dir(const slash_parsed_t *c, slash_rt_t *rt, slash_result_t *res) {
     app_t *a = rt->app;
     if (agent_is_running(a->agent)) {
@@ -1176,7 +1202,8 @@ static void h_add_dir(const slash_parsed_t *c, slash_rt_t *rt, slash_result_t *r
         free(m);
         return;
     }
-    char *path = app_resolve_user_path(a, c->args);
+    char *arg = shell_path_arg(c->args), *path = app_resolve_user_path(a, arg);
+    free(arg);
     char *bad = check_dir(path), *added = NULL, *err = NULL;
     if (bad) usage(rt, res, bad);
     else {
@@ -1207,7 +1234,8 @@ static void h_remove_dir(const slash_parsed_t *c, slash_rt_t *rt, slash_result_t
         usage(rt, res, "Usage: /remove-dir <path>");
         return;
     }
-    char *path = app_resolve_user_path(a, c->args);
+    char *arg = shell_path_arg(c->args), *path = app_resolve_user_path(a, arg);
+    free(arg);
     if (!strcmp(path, a->cwd)) {
         usage(rt, res, "Cannot remove the working directory; use /move to change it.");
         free(path);

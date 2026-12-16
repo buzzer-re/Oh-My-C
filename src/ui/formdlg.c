@@ -117,8 +117,9 @@ typedef struct fd {
     bool peek;
     struct {
         bool valid;
-        int focus, offset, rows, head, tail;
-    } view;                  /* the last body render: the focus it showed, its offset, height, the open question's rows */
+        int focus, offset, rows, head, end;
+    } view; /* the last body render: the focus it showed, its offset, height, and the open question's rows [head, end) */
+    int frame_row, frame_rows; /* where the last render landed in the frame: the card's rows for wheel hit-testing */
     char *height_key;
     int height_rows;
     hf_field_t *open;        /* dropdown showing its options */
@@ -649,8 +650,7 @@ static void finish(fd_t *v, json_t *data, json_t *notes, bool timed_out) {
 
 /* ---------- option notes ---------- */
 
-/* optionNotes: saved notes on selected options ({name, question, option, value, text}); unselected drafts stay
- * private to the dialog */
+/* notes(): saved notes on options, chosen or not, in option order ({name, question, option, value | unchosen, text}) */
 static json_t *option_notes(fd_t *v) {
     json_t *arr = json_arr();
     for (size_t i = 0; i < v->form->fields.n; i++) {
@@ -661,7 +661,7 @@ static json_t *option_notes(fd_t *v) {
         for (size_t k = 0; k < f->opts.n; k++) {
             const char *saved = v->notes[fi][k];
             char *text = saved ? str_trim(saved) : NULL;
-            if (!text || !*text || f->opts.v[k].disabled || !v->checked[fi][k]) {
+            if (!text || !*text || f->opts.v[k].disabled) {
                 free(text);
                 continue;
             }
@@ -671,7 +671,8 @@ static json_t *option_notes(fd_t *v) {
             char *ot = option_text(&f->opts.v[k]);
             json_set_str(n, "option", *ot ? ot : f->opts.v[k].value);
             free(ot);
-            json_set_str(n, "value", f->opts.v[k].value);
+            if (v->checked[fi][k]) json_set_str(n, "value", f->opts.v[k].value);
+            else json_set_bool(n, "unchosen", true); /* a remark on an option left unchosen: `(not chosen)` */
             json_set_str(n, "text", text);
             free(text);
             json_push(arr, n);
@@ -705,21 +706,23 @@ static bool matches_note_key(const tui_key_t *k, bool dropdown) {
     return hit;
 }
 
-/* the marker after a noted option: a submitted note, or a draft on an unchosen option (NULL: none; owned) */
+/* the marker after a noted option, chosen (success) or not (dim) (NULL: none; owned) */
 static char *note_tag(fd_t *v, const hf_field_t *f, int option, int *width) {
     char **n = v->notes[fidx(f)];
     if (width) *width = 0;
     if (!n || option < 0 || !n[option]) return NULL;
     bool chosen = v->checked[fidx(f)][option];
-    const char *text = chosen ? "  \xe2\x9c\x8e note" : "  \xe2\x9c\x8e draft";
+    const char *text = "  \xe2\x9c\x8e note";
     if (width) *width = tui_visible_width(text);
     return fg(chosen ? TUI_TC_SUCCESS : TUI_TC_DIM, text);
 }
 
-/* the open note's key hints; a note on an unchosen option is kept but not submitted */
+/* noteEditHint: the open note's key hints (a note takes line breaks) */
 static char *note_hint(fd_t *v) {
-    bool chosen = v->checked[fidx(v->note_field)][v->note_option];
-    return xasprintf("enter save \xc2\xb7 blank removes \xc2\xb7 esc keep%s", chosen ? "" : " \xc2\xb7 sent only if chosen");
+    char *nl = ui_editor_key("tui.input.newLine");
+    char *r = xasprintf("enter save \xc2\xb7 %s new line \xc2\xb7 blank removes \xc2\xb7 esc keep", nl);
+    free(nl);
+    return r;
 }
 
 static void close_note(fd_t *v) {
@@ -759,6 +762,8 @@ static void start_note(fd_t *v, int target) {
     }
     const char *saved = v->notes[fidx(f)] ? v->notes[fidx(f)][option] : NULL;
     tui_editor_set_text(ed, saved ? saved : "");
+    tui_editor_set_autocomplete(ed, tui_ac_at_provider, NULL); /* `@` paths complete as in the composer */
+    tui_editor_set_autocomplete_max_visible(ed, 5);
     ed->cl = 0; /* a saved note reopens at its start */
     ed->cc = 0;
     v->note_ed = ed;
@@ -767,7 +772,8 @@ static void start_note(fd_t *v, int target) {
 }
 
 static void note_key(fd_t *v, const tui_key_t *k) {
-    if (tui_kb(k, "tui.select.cancel")) close_note(v);
+    if (tui_editor_autocomplete_open(v->note_ed)) tui_editor_handle_key(v->note_ed, k); /* an open `@` popup first */
+    else if (tui_kb(k, "tui.select.cancel")) close_note(v);
     else if (tui_kb(k, "tui.input.submit")) save_note(v);
     else tui_editor_handle_key(v->note_ed, k);
 }
@@ -855,19 +861,6 @@ static void advance(fd_t *v) {
     else move_field(v, 1);
 }
 
-/* #page: PgUp/PgDn scroll the open question's rows the body cuts off a page (the body less a row) at a time, the body
- * keeping that offset until a key brings focus back; false once nothing more of it is hidden that way (omp 615e5f4828,
- * aa7dbea3ad) */
-static bool page_question(fd_t *v, int delta) {
-    if (!v->view.valid || v->view.focus != v->focus) return false;
-    int lo = v->view.head, hi = MAX(lo, v->view.tail - v->view.rows);
-    int shown = MAX(lo, MIN(v->scroll, hi)), next = MAX(lo, MIN(shown + delta * MAX(1, v->view.rows - 1), hi));
-    if (next == shown) return false;
-    v->peek = true;
-    v->scroll = next;
-    return true;
-}
-
 /* #jumpQuestion: open the previous or next question group at its first field's answer; past the last, Submit */
 static void jump_question(fd_t *v, int delta) {
     int target = group_of_stop(v, v->focus) + delta;
@@ -877,6 +870,24 @@ static void jump_question(fd_t *v, int delta) {
             set_focus(v, f ? answer_stop(v, f) : i);
             return;
         }
+}
+
+/* #page: PgUp/PgDn page through the open question's rows the body hides, the body less a row at a time, from the offset
+ * on screen; with nothing more hidden that way they open the neighbouring question. Paging (or PgUp with no question
+ * above) keeps the scroll instead of following focus */
+static void page(fd_t *v, int delta) {
+    if (v->view.valid) {
+        int step = MAX(1, v->view.rows - 1), offset = v->view.offset;
+        int top = v->view.head, bottom = MAX(top, v->view.end - v->view.rows);
+        if (delta < 0 ? offset > top : offset < bottom) {
+            v->scroll = delta < 0 ? MAX(top, offset - step) : MIN(bottom, offset + step);
+            v->peek = true;
+            return;
+        }
+    }
+    int before = v->focus;
+    jump_question(v, delta);
+    if (v->focus == before) v->peek = true;
 }
 
 /* send the answers as entered, rule breaks included: they are flagged, never blocking (omp b9330f5da9) */
@@ -1014,14 +1025,14 @@ static void release_keys(fd_t *v) {
 }
 
 /* #pasteInto: `text` into the box taking keys (the open note, the focused text field, the focused Other answer); only a
- * textarea keeps line breaks. False when no box takes it. */
+ * textarea and a note keep line breaks (a note keeps a lone carriage return as pasted). False when no box takes it. */
 static bool paste_into(fd_t *v, const char *text) {
     if (v->hidden || !text) return false;
     const stop_t *s = v->focus >= 0 && v->focus < (int)v->stops.n ? &v->stops.v[v->focus] : NULL;
     tui_editor_t *ed = NULL;
     ui_input_t *in = NULL;
-    bool keep_lines = false;
-    if (v->note_ed) ed = v->note_ed;
+    bool keep_lines = false, note = false;
+    if (v->note_ed) ed = v->note_ed, note = true;
     else if (s && s->kind == STOP_TEXT) {
         if (s->field->multiline) ed = v->editors[fidx(s->field)], keep_lines = true;
         else in = &v->inputs[fidx(s->field)];
@@ -1029,7 +1040,10 @@ static bool paste_into(fd_t *v, const char *text) {
     if (!ed && !in) return false;
     sb_t b = SB_INIT;
     for (const char *p = text; *p; p++) {
-        if (keep_lines && *p == '\r') { /* /\r\n?/ -> \n */
+        if (note) { /* /\r\n/ -> \n */
+            if (*p == '\r' && p[1] == '\n') p++;
+            sb_putc(&b, *p);
+        } else if (keep_lines && *p == '\r') { /* /\r\n?/ -> \n */
             sb_putc(&b, '\n');
             if (p[1] == '\n') p++;
         } else if (!keep_lines && (*p == '\n' || (*p == '\r' && p[1] == '\n'))) { /* /\r?\n/ -> space */
@@ -1093,21 +1107,20 @@ static bool fd_key(tui_component_t *c, const tui_key_t *k) {
         request(v);
         return true;
     }
-    if (tui_kb(k, "tui.select.pageDown") || tui_kb(k, "tui.select.pageUp")) {
-        /* page through the open question, then open the neighbouring one (none there: the scroll stays) */
-        int d = tui_kb(k, "tui.select.pageDown") ? 1 : -1;
-        if (!page_question(v, d)) jump_question(v, d);
-        request(v);
-        return true;
-    }
     bool confirm = is_confirm(k), up = tui_kb(k, "tui.select.up"), down = tui_kb(k, "tui.select.down");
     if (v->peek && !up) {
-        /* focus sits below the rows shown: the keys that would act on it bring it back instead of acting unseen */
+        /* scrolled off the highlight (↑ or the wheel): ↓ scrolls back to it before moving it; any other key acts on it
+         * and the body follows it again (omp HtmlFormModel.key) */
         v->peek = false;
-        if (down || tui_key_matches(k, "space") || confirm) {
+        if (down) {
             request(v);
             return true;
         }
+    }
+    if (tui_kb(k, "tui.select.pageDown") || tui_kb(k, "tui.select.pageUp")) {
+        page(v, tui_kb(k, "tui.select.pageDown") ? 1 : -1);
+        request(v);
+        return true;
     }
     stop_t *s = &v->stops.v[v->focus];
     if (tui_key_matches(k, "tab") && s->kind == STOP_SUBMIT) {
@@ -1692,13 +1705,15 @@ static void fold_summary(fd_t *v, const hf_field_t *f, summary_t *out) {
         vec_push(&out->pills, p);
         free(typed);
     }
+    /* one note: the first checked option's, else the first one written */
     char **notes = v->notes[fidx(f)];
-    for (size_t k = 0; notes && k < f->opts.n && !out->note; k++) {
-        if (!checked[k] || !notes[k]) continue;
-        char *t = str_trim(notes[k]);
-        if (*t) out->note = one_space(t, false);
-        free(t);
-    }
+    for (int pass = 0; pass < 2 && !out->note; pass++)
+        for (size_t k = 0; notes && k < f->opts.n && !out->note; k++) {
+            if ((pass == 0 && !checked[k]) || !notes[k]) continue;
+            char *t = str_trim(notes[k]);
+            if (*t) out->note = one_space(t, false);
+            free(t);
+        }
 }
 
 /* noteText: the note after a summary, dim (owned; "" without one) */
@@ -1879,7 +1894,7 @@ typedef struct {
     strvec_t lines;
     int focus_start, focus_end; /* rows [start, end) of the focused stop */
     int head;                   /* first row of the open question: 0 for the first, Submit's row on Submit */
-    int tail;                   /* the row after the open question */
+    int end;                    /* the row after the open question */
     bool has_dropdown;
     int dd_top, dd_row;         /* the open dropdown's field's first row and its value row */
     int note_row;               /* last row of the option whose note is open (-1: none) */
@@ -2012,7 +2027,7 @@ static void build_layout(fd_t *v, int width, int focus, int highlight, layout_t 
         int before = (int)L->lines.n;
         emit_parts(v, L, &grp->parts, focus, highlight, width);
         L->head = g == 0 || before == 0 ? 0 : before + 1; /* the first group's head is the intro's too */
-        L->tail = (int)L->lines.n;
+        L->end = (int)L->lines.n;
     }
     char *sub;
     if (highlight == (int)v->stops.n - 1) {
@@ -2035,7 +2050,7 @@ static void build_layout(fd_t *v, int width, int focus, int highlight, layout_t 
         L->focus_start = submit_row;
         L->focus_end = submit_row + 1;
         L->head = submit_row;
-        L->tail = submit_row + 1;
+        L->end = submit_row + 1;
     }
     free(sub);
     free(pending);
@@ -2283,7 +2298,7 @@ static void render_body(fd_t *v, const layout_t *L, int rows, int width, strvec_
     v->view.offset = offset;
     v->view.rows = rows;
     v->view.head = L->head;
-    v->view.tail = L->tail;
+    v->view.end = L->end;
     strvec_t shown = {0};
     for (int i = offset; i < offset + rows; i++) strvec_push(&shown, i < nlines ? L->lines.v[i] : "");
     for (size_t pi = 0; pi < L->pictures.n; pi++) {
@@ -2326,6 +2341,7 @@ static void render_body(fd_t *v, const layout_t *L, int rows, int width, strvec_
         for (int i = 0; i < top && i < (int)shown.n; i++) strvec_push(&spliced, shown.v[i]);
         for (size_t i = 0; i < editing.n; i++) strvec_push_own(&spliced, xasprintf("%s%s", ind, editing.v[i]));
         for (int i = top + (int)editing.n; i < (int)shown.n; i++) strvec_push(&spliced, shown.v[i]);
+        while (spliced.n > shown.n && spliced.n > (size_t)rows) free(spliced.v[--spliced.n]); /* an `@` popup stays in the body */
         free(ind);
         strvec_free(&editing);
         strvec_free(&shown);
@@ -2430,6 +2446,8 @@ static void render_hidden(fd_t *v, int width, strvec_t *out) {
 
 static void fd_render(tui_component_t *c, int width, strvec_t *out) {
     fd_t *v = (fd_t *)c;
+    v->frame_row = (int)out->n;
+    v->frame_rows = 0;
     if (v->hidden) {
         render_hidden(v, width, out);
         return;
@@ -2461,6 +2479,7 @@ static void fd_render(tui_component_t *c, int width, strvec_t *out) {
         free(one), free(t), free(w), free(tr);
     }
     strvec_push_own(out, ui_box_bottom(width));
+    v->frame_rows = (int)out->n - v->frame_row;
     free(skip);
     free(title);
     strvec_free(&body);
@@ -2524,6 +2543,22 @@ static void fd_destroy(tui_component_t *c) {
 static const tui_component_vt FD_VT = {"form-dialog", fd_render, fd_key, fd_invalidate, fd_destroy};
 
 bool ui_form_is_dialog(const tui_component_t *c) { return c && c->vt == &FD_VT; }
+
+/* the wheel's step over the card (omp WHEEL_ROWS) */
+#define WHEEL_ROWS 3
+
+bool ui_form_wheel(tui_component_t *c, int frame_row, int delta) {
+    fd_t *v = (fd_t *)c;
+    if (!ui_form_is_dialog(c) || !v->frame_rows || frame_row < v->frame_row || frame_row >= v->frame_row + v->frame_rows)
+        return false;
+    if (!v->view.valid || v->open || v->note_ed) return false;
+    /* from the scroll, which the last render left at its offset and notches since then moved on */
+    int offset = v->scroll, top = v->view.head, bottom = MAX(top, v->view.end - v->view.rows);
+    if (delta < 0 ? offset <= top : offset >= bottom) return false;
+    v->scroll = delta < 0 ? MAX(top, offset - WHEEL_ROWS) : MIN(bottom, offset + WHEEL_ROWS);
+    v->peek = true; /* the highlight stays where it is */
+    return true;
+}
 
 tui_component_t *ui_form_dialog_new(const char *html, const ui_form_opts_t *o) {
     fd_t *v = xcalloc(1, sizeof *v);
@@ -2766,6 +2801,8 @@ static char *skip_notice(void *ud) {
     }
     return xstrdup(ASK_SKIP_NOTICE);
 }
+
+tui_component_t *ui_ask_slot_ask(void) { return g_slot.ask; }
 
 static void ask_mount(ui_t *u, tui_component_t *ask) {
     g_slot.ask = ask;

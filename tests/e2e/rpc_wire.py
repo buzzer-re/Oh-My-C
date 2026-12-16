@@ -323,7 +323,7 @@ r.ui += [{"value": "Deny"}]
 r.prompt("ap", "bash:echo approved")
 sel = r.wait(lambda f: f.get("type") == "extension_ui_request" and f.get("method") == "select")
 check("approval select", sel and sel["title"] == "Allow tool: bash\nCommand: echo approved" and
-      sel["options"] == ["Approve", "Approve bash for this session", "Deny"], sel)
+      sel["options"] == ["Approve", "Approve bash for this session", "Deny"] and sel.get("approval") is True, sel)
 te = r.wait(lambda f: f.get("type") == "tool_execution_end")
 check("approval deny", te and te["isError"] and te["result"]["content"][0]["text"] == "Tool call denied by user: bash", te)
 r.close()

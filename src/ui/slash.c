@@ -132,6 +132,14 @@ static char *live_description(void *ud, const char *name) {
     }
     if (!strcmp(name, "schedule")) return ix_schedule_count() ? xasprintf("Scheduled: %zu", ix_schedule_count()) : NULL;
     if (!strcmp(name, "extended-context")) return modelctl_extended_context_description();
+    if (!strcmp(name, "fast") || !strcmp(name, "ultrafast")) { /* speedToggle getTuiAutocompleteDescription */
+        bool ultra = !strcmp(name, "ultrafast");
+        const char *label = ultra ? "Ultrafast" : "Fast";
+        if (a->model && !ai_realizes_service_tier_setting(ai_model_speed_tier(ultra ? AI_SPEED_ULTRAFAST : AI_SPEED_FAST), a->model))
+            return xasprintf("%s: unavailable for %s", label, a->model->id);
+        bool uon = app_ultrafast_mode_enabled(a), on = ultra ? uon : !uon && app_fast_mode_enabled(a);
+        return xasprintf("%s: %s", label, on ? "on" : "off");
+    }
     if (!strcmp(name, "effort")) /* configuredThinkingLevel(): none for a model without a reasoning dial */
         return xasprintf("Thinking: %s", slash_configured_thinking(a));
     if (!strcmp(name, "clear")) return xstrdup(u->worker_running ? "Clear: unavailable while streaming" : "Clear: drop context, keep session");
@@ -200,6 +208,22 @@ static void model_role_completions(const char *arg, tui_ac_result_t *out) {
     free(query);
 }
 
+/* buildEffortArgumentCompletions: the live selectors the lowercased prefix starts, with their descriptions (the
+ * configured one marked "(current)") */
+static void effort_choices(ui_t *u, const slash_cmd_t *c, const char *low, strvec_t *names, strvec_t *descs) {
+    strvec_t lv = {0};
+    slash_effort_selectors(u->app, &lv);
+    for (size_t i = 0; i < lv.n; i++) {
+        if (!str_starts(lv.v[i], low)) continue;
+        const char *desc = "";
+        for (size_t k = 0; k < c->nsubs; k++)
+            if (!strcmp(c->subs[k].name, lv.v[i])) desc = c->subs[k].description;
+        strvec_push(names, lv.v[i]);
+        strvec_push_own(descs, !strcmp(lv.v[i], slash_configured_thinking(u->app)) ? xasprintf("%s (current)", desc) : xstrdup(desc));
+    }
+    strvec_free(&lv);
+}
+
 static int slash_args(void *ud, const char *name, const char *arg, tui_ac_result_t *out) {
     ui_t *u = ud;
     const slash_cmd_t *c = slash_lookup(name);
@@ -216,21 +240,16 @@ static int slash_args(void *ud, const char *name, const char *arg, tui_ac_result
     }
     char *low = lower_dup(arg);
     if (!strcmp(c->name, "effort")) { /* buildEffortArgumentCompletions: the live selector list */
-        strvec_t lv = {0};
-        slash_effort_selectors(u->app, &lv);
-        for (size_t i = 0; i < lv.n; i++) {
-            if (strncmp(lv.v[i], low, strlen(low))) continue;
-            const char *desc = "";
-            for (size_t k = 0; k < c->nsubs; k++)
-                if (!strcmp(c->subs[k].name, lv.v[i])) desc = c->subs[k].description;
-            char *val = xasprintf("%s ", lv.v[i]);
-            char *d = !strcmp(lv.v[i], slash_configured_thinking(u->app)) ? xasprintf("%s (current)", desc) : xstrdup(desc);
-            tui_ac_result_add(out, val, lv.v[i], d);
+        strvec_t names = {0}, descs = {0};
+        effort_choices(u, c, low, &names, &descs);
+        for (size_t i = 0; i < names.n; i++) {
+            char *val = xasprintf("%s ", names.v[i]);
+            tui_ac_result_add(out, val, names.v[i], descs.v[i]);
             strvec_push(&out->ghosts, "");
-            free(d);
             free(val);
         }
-        strvec_free(&lv);
+        strvec_free(&names);
+        strvec_free(&descs);
         free(low);
         return out->items.n ? 1 : 0;
     }
@@ -249,6 +268,47 @@ static int slash_args(void *ud, const char *name, const char *arg, tui_ac_result
     }
     free(low);
     return out->items.n ? 1 : 0;
+}
+
+/* inline slash commands (builtin-registry.ts buildTuiBuiltinSlashCommands): 2 when the command has reviewed inline
+ * choices (inlineArgumentCompleter, or subcommands marked inline), 1 for a bare inline command, 0 otherwise */
+static int slash_inline_kind(void *ud, const char *name) {
+    const slash_cmd_t *c = slash_lookup(name);
+    if (!c || !c->inline_) return 0;
+    if (c->inline_args) return 2;
+    for (size_t i = 0; i < c->nsubs; i++)
+        if (c->subs[i].inline_) return 2;
+    return 1;
+}
+
+/* getInlineArgumentCompletions: the exact, finite choices the prefix starts (on/off toggles, the live effort levels,
+ * the reviewed subcommands); a focused subagent view keeps the ones it runs. Each row runs `/name choice`. */
+static bool slash_inline_args(void *ud, const char *name, const char *prefix, tui_ac_result_t *out) {
+    ui_t *u = ud;
+    const slash_cmd_t *c = slash_lookup(name);
+    if (!c || !c->inline_ || strchr(prefix, ' ')) return false;
+    char *low = lower_dup(prefix);
+    strvec_t names = {0}, descs = {0};
+    if (str_eq(c->inline_args, "effort")) effort_choices(u, c, low, &names, &descs);
+    else if (str_eq(c->inline_args, "toggle")) {
+        static const char *const TOGGLE[][2] = {{"on", "Enable this mode"}, {"off", "Disable this mode"}};
+        for (size_t i = 0; i < 2; i++)
+            if (str_starts(TOGGLE[i][0], low)) strvec_push(&names, TOGGLE[i][0]), strvec_push(&descs, TOGGLE[i][1]);
+    } else {
+        for (size_t i = 0; i < c->nsubs; i++)
+            if (c->subs[i].inline_ && str_starts(c->subs[i].name, low))
+                strvec_push(&names, c->subs[i].name), strvec_push(&descs, c->subs[i].description);
+    }
+    for (size_t i = 0; i < names.n; i++) {
+        if (u->view && !ix_subagent_command(c->name, names.v[i])) continue;
+        char *action = xasprintf("slash:%s %s", c->name, names.v[i]);
+        tui_ac_result_add_inline(out, names.v[i], descs.v[i], NULL, action, NULL);
+        free(action);
+    }
+    strvec_free(&names);
+    strvec_free(&descs);
+    free(low);
+    return out->items.n > 0;
 }
 
 static char *slash_inline_hint(void *ud, const char *name, const char *arg) {
@@ -379,5 +439,7 @@ void ui_slash_register(ui_t *u, tui_ac_default_t *ac) {
     ac->describe_ud = u;
     ac->args = slash_args;
     ac->inline_hint = slash_inline_hint;
+    ac->inline_kind = slash_inline_kind;
+    ac->inline_args = slash_inline_args;
     ac->args_ud = u;
 }

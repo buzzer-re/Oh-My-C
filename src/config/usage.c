@@ -918,6 +918,12 @@ static char *fixed_trim(double v, int d) {
     return s;
 }
 
+char *usage_fmt_cost(double c) {
+    if (!(c > 0) || !isfinite(c)) c = 0;
+    if (c < 0.01) return xasprintf("$%.4f", c);
+    if (c < 1) return xasprintf("$%.3f", c);
+    return xasprintf("$%.2f", c);
+}
 char *usage_fmt_grouped(double n, int max_frac) {
     double p = pow(10, max_frac);
     double v = js_round(fabs(n) * p) / p;

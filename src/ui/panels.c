@@ -358,10 +358,7 @@ static void session_info(ui_t *u) {
 static void session_delete_confirmed(void *ud, bool yes) {
     ui_t *u = ud;
     app_t *a = u->app;
-    if (!yes || !app_session_file(a)) {
-        add_notice(u, "info", "Delete cancelled");
-        return;
-    }
+    if (!yes || !app_session_file(a)) return;
     char *path = xstrdup(app_session_file(a));
     ui_btw_dispose(u);
     app_new_session(a); /* #detachActiveSessionBeforeDeletion */

@@ -1967,7 +1967,7 @@ static mention_item_t *mcp_item(const char *server, const char *uri, const char 
     it->insert = url;
     it->label = xstrdup(label);
     it->description = xstrdup(detail);
-    it->glyph = xstrdup(tui_sym("mention.mcp"));
+    it->glyph = xstrdup(tui_sym("mention.integration"));
     it->id = id;
     it->plabel = xstrdup(label);
     it->pdetail = *detail ? xstrdup(detail) : NULL;

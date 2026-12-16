@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Quieter auto-retries under a pty (omp 5ad164a69e, event-controller #handleAutoRetryStart): once a retry is
 scheduled the failed attempt's error leaves the pinned banner and stays out of the transcript, the retry row names the
-reason (`Retrying (1/3) in 1.9s · <reason> (Esc to cancel)`), and a recovered retry leaves only the dim note.
+reason (`Retrying (1/3) in 1.9s · <reason> (Esc to cancel)`), and a recovered retry leaves only the dim note. A usage
+limit's retry counts its `resets in` time down live (omp a405e32bc3).
 usage: retry_quiet_tui.py <omc> <scratch dir>
 Prints "retry quiet ok" or the first failing step."""
 import fcntl, os, pty, re, select, signal, struct, sys, termios, time
@@ -87,6 +88,26 @@ if "Error:" in pre:
     fail("inline error during the retry", pre[-800:])
 if not wait_out("retried", 5, mark):
     fail("retried note", plain(mark)[-800:])
+os.kill(pid, signal.SIGKILL)
+os.waitpid(pid, 0)
+
+# a usage limit's retry row: the account subject, then a reset that counts down with the row
+out = bytearray()
+pid, fd = pty.fork()
+if pid == 0:
+    os.execve(omc, [omc, "--model", "mock/mock-1", "--no-session"], env)
+fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 140, 0, 0))
+pump(1.5)
+os.write(fd, b"failfor:1:429:You have hit your usage limit. Try again in 9s|slow:0:recovered fine")
+pump(0.3)
+os.write(fd, b"\r")
+if not wait_out("Account usage limit reached; resets in ", 15):
+    fail("usage limit retry row", plain()[-800:])
+resets = lambda: [float(x) for x in re.findall(r"usage limit reached; resets in ([0-9.]+)s", plain())]
+first = resets()[0]
+pump(1.5)
+if not resets() or min(resets()) > first - 1:
+    fail("reset counts down", (first, resets()[-3:]))
 os.kill(pid, signal.SIGKILL)
 os.waitpid(pid, 0)
 print("retry quiet ok")

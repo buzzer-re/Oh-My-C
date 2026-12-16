@@ -34,6 +34,7 @@ typedef struct {
     strvec_t ghosts;   /* per item: ghost text shown after the cursor while it is selected ("" = none) */
     bool first_desc_match; /* top item matched only by description: Enter submits the raw text */
     strvec_t actions;  /* per item: prompt action id ("" = a plain completion); see tui_editor_t.on_action */
+    strvec_t completes; /* per action item: what Tab inserts instead of running it ("" = Tab runs it too) */
 } tui_ac_result_t;
 
 void tui_ac_result_add(tui_ac_result_t *r, const char *value, const char *label, const char *description);
@@ -42,6 +43,10 @@ void tui_ac_result_add_icon(tui_ac_result_t *r, const char *value, const char *l
 void tui_ac_result_free(tui_ac_result_t *r);
 /* a `#` prompt action row: accepting it removes the typed `#query` (kept for "undo") and runs the action */
 void tui_ac_result_add_action(tui_ac_result_t *r, const char *label, const char *description, const char *action);
+/* an inline slash command row (inlineAction): Enter runs `action` with the typed `/invocation` removed and the rest
+ * of the draft kept; Tab inserts `complete` instead (the command name), or runs it too when `complete` is NULL */
+void tui_ac_result_add_inline(tui_ac_result_t *r, const char *label, const char *description, const char *icon,
+                              const char *action, const char *complete);
 
 /* `#` prompt action (prompt-action-autocomplete.ts PromptActionDefinition) */
 typedef struct {
@@ -70,6 +75,10 @@ typedef struct {
     int (*args)(void *ud, const char *cmd, const char *arg_text, tui_ac_result_t *out);
     /* ghost hint after the cursor for "/cmd <arg text>" (owned or NULL) */
     char *(*inline_hint)(void *ud, const char *cmd, const char *arg_text);
+    /* inline slash commands (a bare invocation runs mid-draft): 0 not inline, 1 inline, 2 inline with reviewed
+     * argument choices; `inline_args` adds the choices matching `prefix` as inline rows (false when none) */
+    int (*inline_kind)(void *ud, const char *cmd);
+    bool (*inline_args)(void *ud, const char *cmd, const char *prefix, tui_ac_result_t *out);
     void *args_ud;
     char *cwd;             /* NULL = process cwd */
     int max_items;         /* default 50 (slash commands) */
@@ -91,11 +100,17 @@ void tui_ac_default_add_action(tui_ac_default_t *p, const char *id, const char *
  * CombinedAutocompleteProvider + the native fuzzyFind scorer), the directory listing for `@`, `@dir/` scopes
  * and paths outside the cwd. Values carry the trailing space a file accept inserts. */
 bool tui_ac_at_suggestions(const char *cwd, const char *at_token, tui_ac_result_t *out);
+/* isOsJunkName: OS metadata file autocomplete leaves out (`.DS_Store`, `._*` AppleDouble sidecars, `Thumbs.db`,
+ * `desktop.ini`, trash and index folders; case-insensitive) */
+bool tui_os_junk_name(const char *name);
 /* start of the live `@` token in `text` (extractAtFilePrefix), or -1 */
 long tui_ac_at_prefix_start(const char *text);
 /* Tab on a plain path token: the listing of its directory (#getFileSuggestions) */
 bool tui_ac_path_suggestions(const char *cwd, const char *token, tui_ac_result_t *out);
 void tui_ac_default_free(tui_ac_default_t *p);
+/* dialog editors (ask notes and Other answers, hook editors): only `@` path tokens complete, as in the composer
+ * (hook-dialogs.tsx HookEditor autocomplete); `ud` is ignored (the process cwd) */
+bool tui_ac_at_provider(void *ud, const char *line_before, bool first_line, bool forced, tui_ac_result_t *out);
 /* #isInSlashCommandArguments: `/name args` of a registered command that takes arguments */
 bool tui_ac_default_in_slash_args(void *ud, const char *line_before, bool first_line);
 /* ghost hint for the text before the cursor (provider-level getInlineHint); owned or NULL */
@@ -187,6 +202,7 @@ struct tui_editor {
     void *hint_ud;
 
     strvec_t ac_actions;   /* prompt action id per list item ("" = plain completion) */
+    strvec_t ac_completes; /* per list item: what Tab inserts instead of running its action ("" = Tab runs it) */
     /* runs an accepted `#` prompt action; `prefix` is the typed `#query` */
     void (*on_action)(tui_editor_t *ed, const char *action, const char *prefix, void *ud);
     void *action_ud;

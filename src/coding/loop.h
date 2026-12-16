@@ -50,7 +50,6 @@ bool loop_limit_duration_expired(const loop_limit_t *l, int64_t now); /* isLoopD
 bool loop_limit_exhausted(const loop_limit_t *l, int64_t now); /* isLoopLimitExhausted */
 
 /* owned texts */
-char *loop_describe_limit(loop_limit_kind_t kind, int64_t amount); /* describeLoopLimit: "10 iterations", "10 minutes" */
 char *loop_describe_limit_runtime(const loop_limit_t *l);          /* "3 of 10 iterations remaining", "10 minutes limit" */
 char *loop_describe_condition(const loop_cond_t *c);               /* "until `bun test` succeeds" */
 char *loop_summarize_condition(const loop_cond_t *c, int max_width); /* status line: "until: bun test" */
@@ -58,8 +57,6 @@ char *loop_format_limit(const loop_limit_t *l, int64_t now);       /* status lin
 /* the mode segment's text without icon ("Loop: next prompt repeats", "Loop running 4/10 until: x", "Loop paused") */
 char *loop_status_label(const loop_state_t *s);
 char *loop_autocomplete_description(const loop_state_t *s); /* /loop's live description ("Loop: off", ...) */
-/* the "Loop mode enabled. …" notice; `interrupt_key` is the app.interrupt hint */
-char *loop_enabled_message(const loop_args_t *a, const loop_limit_t *rt, const char *interrupt_key);
 
 typedef enum { LOOP_VERDICT_CONTINUE, LOOP_VERDICT_HALT, LOOP_VERDICT_ERROR, LOOP_VERDICT_ABORTED } loop_verdict_t;
 /* evaluateLoopCondition's mapping of one run: exit_code < 0 means no exit status; `spawn_error` set when the

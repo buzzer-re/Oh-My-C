@@ -48,6 +48,7 @@ typedef struct {
     json_t *tool_images; /* assistant: {toolCallId: [image blocks]} of its grouped reads (setToolResultImages) */
     json_t *images;      /* user: the prompt's attached image blocks, drawn under the bubble (NULL when none) */
     char *caption;       /* usage row: its step's caption (display.stepSummaries), NULL until it lands */
+    char *turn_usage;    /* assistant: the turn's usage line under the answer that ends it (display.usage.items) */
     struct reqtrace *trace; /* assistant: the provider request a pending or streaming reply follows (connection line) */
     bool req_shown;         /* assistant: the connection line drew in the last render */
     /* tool */
@@ -128,6 +129,8 @@ struct ui {
     bool job_lines_shown;     /* the job lines under the working row drew this frame */
     bool retry_hint;          /* the idle "F5 to retry" row is mounted in the status row (ui_sync_retry_hint) */
     json_t *att_images; /* pending composer image attachments [{image, path?, w?, h?}] (attach.c) */
+    json_t *cmd_attachments; /* the submitted draft's attachments while its slash command runs (iqueue.c); a whole-draft
+                              * command (/btw) may take them, setting it NULL */
     struct btw_ctl *btw;      /* /btw controller (btw.c), created on first use */
     /* message queue and background input work (queue.c, modes/interactive.c) */
     tui_container_t *pending_shell; /* `!`/`$` runs started while streaming (omp pendingShellContainer) */
@@ -190,9 +193,10 @@ char *ui_collapse_image_markers(const char *text, const char *reset);
 
 /* hooksel.c - showHookSelector with option descriptions and a custom helpText (ui_hook_select in planreview.c
  * covers plain label lists): options in the composer's place; `cb` gets the chosen index, -1 on cancel. `help`
- * replaces the default controls hint (NULL = default). Title lines after the first are accent detail rows. */
-void ui_hook_select_desc(ui_t *u, const char *title, const char *const *labels, const char *const *descs, size_t n,
-                         const char *help, void (*cb)(void *ud, int choice), void *ud);
+ * replaces the default controls hint (NULL = default). Title lines after the first are accent detail rows. `icons`
+ * (NULL = none): per option an icon name (symbols.icon: `code`, `file`, …) drawn before the label in a two-cell slot. */
+void ui_hook_select_desc(ui_t *u, const char *title, const char *const *labels, const char *const *descs,
+                         const char *const *icons, size_t n, const char *help, void (*cb)(void *ud, int choice), void *ud);
 
 /* histsearch.c - Ctrl+R prompt history search (overlays/history-search.ts) over prompt-history.jsonl */
 void ui_history_search(ui_t *u);
@@ -264,7 +268,8 @@ void ui_working_start(ui_t *u);
 void ui_working_stop(ui_t *u);
 void ui_working_set_message(ui_t *u, const char *message);
 /* the retry countdown row; `reason` (the failed attempt's error, may be NULL) follows the wait */
-void ui_working_retry(ui_t *u, int attempt, int max, int64_t delay_ms, const char *reason);
+/* the retry row: `reset_ms` > 0 is when (from now) the account's usage limit resets, counted down after the reason */
+void ui_working_retry(ui_t *u, int attempt, int max, int64_t delay_ms, const char *reason, int64_t reset_ms);
 void ui_working_compaction(ui_t *u, const char *label);
 /* background compaction (/handoff): its working row while idle, a HUD row beside a running turn */
 tui_component_t *ui_bg_compaction_hud_new(ui_t *u);
@@ -290,7 +295,8 @@ char *ui_cache_miss_divider(int64_t tokens, int width); /* the marker's rule row
 void ui_toggle_tool_activity(ui_t *u);                  /* app.tools.toggleVisibility */
 bool ui_inline_images(void); /* terminal.showImages and an image protocol: images draw as graphics */
 /* one inline image's rows at `width` (Image component with resolveImageOptions; text fallback in toolOutput) */
-void ui_image_rows(const char *b64, const char *mime, const char *key, int width, strvec_t *out);
+/* an image's rows at `width`, at most `max_rows` tall (0: the tui.maxInlineImageRows / viewport cap) */
+void ui_image_rows(const char *b64, const char *mime, const char *key, int width, int max_rows, strvec_t *out);
 /* a sent prompt's attached images for its MV_USER view: the image blocks of a message's `content`, or the `image`s of
  * composer attachments ([{image, path?}]); NULL when there are none */
 json_t *ui_user_images(const json_t *content_or_attachments);

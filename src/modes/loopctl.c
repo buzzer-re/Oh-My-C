@@ -342,10 +342,7 @@ char *lp_command(ui_t *u, const char *args) {
         g.st.cond.until = a.cond.until;
     }
     sync_status(u);
-    char *key = ui_editor_key("app.interrupt");
-    char *m = loop_enabled_message(&a, &g.st.limit, key);
-    add_notice(u, "info", m);
-    free(m), free(key);
+    add_notice(u, "info", "Loop mode enabled.");
     char *prompt = a.prompt ? xstrdup(a.prompt) : NULL;
     loop_args_free(&a);
     return prompt;

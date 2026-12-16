@@ -11,6 +11,7 @@
 #include "ui/usage.h"
 
 #include "coding/slashcmd.h"
+#include "config/settings.h"
 #include "config/usage.h"
 #include "core/fs.h"
 #include "session/trace.h"
@@ -524,6 +525,76 @@ static char *account_label(const json_t *limit, const json_t *r, const json_t *p
     return b;
 }
 
+#define ULTRA "google-ai-ultra"
+
+/* isCriticalAllowance: the final 5% of the Google AI Ultra allowance reads red without marking the account exhausted */
+static bool allowance_critical(const json_t *l) {
+    double f;
+    return str_eq(json_get_str(json_get_obj(l, "scope"), "provider"), ULTRA) && usage_used_fraction(l, &f) && f >= 0.95;
+}
+
+/* formatAllowance: `42.5% used (57.5% remaining)`, in tenths of a percent */
+static char *format_allowance(const json_t *l) {
+    double f;
+    if (!usage_used_fraction(l, &f)) return NULL;
+    long used = lround(f * 1000), left = 1000 - used;
+    char u[24], r[24];
+    if (used % 10) snprintf(u, sizeof u, "%ld.%ld", used / 10, labs(used % 10));
+    else snprintf(u, sizeof u, "%ld", used / 10);
+    if (left % 10) snprintf(r, sizeof r, "%ld.%ld", left / 10, labs(left % 10));
+    else snprintf(r, sizeof r, "%ld", left / 10);
+    return xasprintf("%s%% used (%s%% remaining)", u, r);
+}
+
+static char *usage_bar(const json_t *l, int width);
+static char *reset_range(const json_t *const *lims, size_t n, double now);
+
+/* the Google AI Ultra group (omp 7d68550689): one pooled monthly allowance per account, each on its own rows: the
+ * account (● and accent when active), its bar and `N% used (M% remaining)`, the reset, then each model's share of
+ * the usage so far (formatModelShares) */
+static void ultra_rows(strvec_t *lines, const json_t *const *limits, const json_t *const *reports, size_t n,
+                       const json_t *const *pr, size_t npr, const json_t *peers, const json_t *active, int width, double now) {
+    for (size_t q = 0; q < n; q++) {
+        const json_t *l = limits[q], *rr = reports[q];
+        size_t ri = 0;
+        for (size_t z = 0; z < npr; z++)
+            if (pr[z] == rr) ri = z;
+        char *lab = account_label(l, json_at(peers, ri), peers, q), *ol = one(lab);
+        bool act = usage_limit_matches_active(rr, l, active);
+        char *acct = act ? xasprintf("\xe2\x97\x8f %s", ol) : xstrdup(ol), *at = tui_truncate_to_width(acct, MAX(0, width - 2), NULL);
+        char *ac = act ? S(TUI_TC_ACCENT, at) : xstrdup(at);
+        strvec_push_own(lines, xasprintf("  %s", ac));
+        free(lab), free(ol), free(acct), free(at), free(ac);
+        char *allow = format_allowance(l);
+        if (allow) {
+            int w = MIN(BAR_WIDTH_MAX, width - 3 - tui_visible_width(allow));
+            bool stacked = w < COLUMN_WIDTH_MIN;
+            int bw = stacked ? MAX(1, MIN(BAR_WIDTH_MAX, width - 2)) : w;
+            char *bar = usage_bar(l, bw), *ca = S(allowance_critical(l) ? TUI_TC_ERROR : status_slot(limit_status(l)), allow);
+            if (stacked) {
+                strvec_push_own(lines, xasprintf("  %s", bar));
+                strvec_push_own(lines, xasprintf("  %s", ca));
+            } else strvec_push_own(lines, xasprintf("  %s %s", bar, ca));
+            free(bar), free(ca), free(allow);
+        }
+        char *rs = reset_range(&l, 1, now);
+        if (rs) {
+            char *d = S(TUI_TC_DIM, rs);
+            strvec_push_own(lines, xasprintf("  %s", d));
+            free(d), free(rs);
+        }
+        const json_t *shares = json_get_arr(l, "modelUsages"), *sh;
+        if (json_len(shares)) strvec_push(lines, "  Share of usage by model:");
+        json_arr_foreach(shares, k, sh) {
+            char *o = one(json_get_str(sh, "modelId")), *name = tui_truncate_to_width(o, 60, NULL);
+            char *line = xasprintf("  %s: %.10g%%", name, json_get_num(sh, "usedPercentage", 0));
+            char *t = tui_truncate_to_width(line, MAX(0, width - 2), NULL);
+            strvec_push_own(lines, xasprintf("  %s", t));
+            free(o), free(name), free(line), free(t);
+        }
+    }
+}
+
 static char *usage_bar(const json_t *l, int width) {
     const json_t *a = json_get_obj(l, "amount");
     if (json_is_num(json_get(a, "used")) && usage_used_only_amount(l)) {
@@ -556,7 +627,7 @@ static char *usage_bar(const json_t *l, int width) {
     for (int i = 0; i < full; i++) sb_append(&lead, "\xe2\x96\x88");
     sb_append(&lead, partial);
     for (int i = 0; i < MAX(0, width - full - (*partial ? 1 : 0)); i++) sb_append(&empty, "\xe2\x96\x91");
-    char *a1 = S(status_slot(limit_status(l)), sb_cstr(&lead)), *a2 = S(TUI_TC_DIM, sb_cstr(&empty));
+    char *a1 = S(allowance_critical(l) ? TUI_TC_ERROR : status_slot(limit_status(l)), sb_cstr(&lead)), *a2 = S(TUI_TC_DIM, sb_cstr(&empty));
     char *r = xasprintf("%s%s", a1, a2);
     free(a1), free(a2);
     sb_free(&lead), sb_free(&empty);
@@ -781,7 +852,8 @@ char *ui_usage_detail(const json_t *reports, double now, int width, const char *
         json_arr_foreach(unavailable, i, ua) {
             if (!str_eq(json_get_str(ua, "provider"), prov)) continue;
             char *lab = one(json_get_str(ua, "label"));
-            const char *st = " \xe2\x80\x94 usage unavailable";
+            /* usageUnavailable: Ultra's missing data is no claim that the allowance is full or spent */
+            const char *st = str_eq(prov, ULTRA) ? " \xe2\x80\x94 Usage temporarily unavailable" : " \xe2\x80\x94 usage unavailable";
             char *bl = tui_truncate_to_width(lab, MAX(0, width - 2 - tui_visible_width(st)), NULL);
             char *full = xasprintf("%s%s", bl, st), *tt = tui_truncate_to_width(full, width - 2, NULL), *d = S(TUI_TC_DIM, tt), *l2 = xasprintf("  %s", d);
             strvec_push(&lines, l2);
@@ -912,6 +984,11 @@ char *ui_usage_detail(const json_t *reports, double now, int width, const char *
             char *bl = tui_bold(g->label), *hl = xasprintf("%s %s %s", icon, bl, ws), *hlt = str_trim(hl);
             strvec_push(&lines, hlt);
             free(icon), free(ws), free(bl), free(hl), free(hlt);
+            if (str_eq(prov, ULTRA)) {
+                ultra_rows(&lines, (const json_t *const *)g->limits.v, (const json_t *const *)g->reports.v, n,
+                           (const json_t *const *)pr.v, pr.n, peers, active, width, now);
+                continue;
+            }
             /* account header row */
             int max_suffix = 0;
             char **plabels = xcalloc(n, sizeof *plabels), **suffix = xcalloc(n, sizeof *suffix);
@@ -2055,12 +2132,28 @@ void ui_usage_command(ui_t *u, const char *args) {
 bool ui_usage_dashboard_open(void) { return g_dash != NULL; }
 
 /* ============================================================================================
- * Per-turn usage row (usage-row.ts usageRowSpecs / formatMetricRow, separator "  ")
+ * Usage lines (usage-row.ts, usage-row.tsx usageMetrics, assistant-message.tsx formatTurnUsage)
  * ============================================================================================ */
 
-char *ui_usage_row(const json_t *usage, double duration_ms, double ttft_ms, double timestamp, double turn_ms) {
+static const char *const USAGE_ITEMS[] = {"turn.time",     "turn.tokens",  "turn.cost",        "request.stamp",
+                                          "request.delta", "request.duration", "request.input", "request.output",
+                                          "request.cache", "request.ttft", "request.rate",     "request.cost"};
+
+unsigned ui_usage_items(void) {
+    if (!settings_bool("display.usage.enabled", true)) return 0;
+    const json_t *v = settings_get("display.usage.items"), *x;
+    if (!json_is_arr(v)) return UI_USAGE_TURN; /* DEFAULT_USAGE_ITEMS */
+    unsigned items = 0;
+    json_arr_foreach(v, i, x) {
+        for (size_t k = 0; json_is_str(x) && k < ARRAY_LEN(USAGE_ITEMS); k++)
+            if (!strcmp(json_sv(x), USAGE_ITEMS[k])) items |= 1u << k;
+    }
+    return items;
+}
+
+char *ui_usage_row(const json_t *usage, double duration_ms, double ttft_ms, double timestamp, double turn_ms, unsigned items) {
     strvec_t parts = {0};
-    if (timestamp > 0 && isfinite(timestamp)) {
+    if ((items & UI_USAGE_REQ_STAMP) && timestamp > 0 && isfinite(timestamp)) {
         time_t t = (time_t)(timestamp / 1000);
         struct tm tm;
         localtime_r(&t, &tm);
@@ -2068,25 +2161,59 @@ char *ui_usage_row(const json_t *usage, double duration_ms, double ttft_ms, doub
         strftime(buf, sizeof buf, "%Y-%m-%d %H:%M:%S", &tm);
         strvec_push(&parts, buf);
     }
-    if (turn_ms > 0) {
+    if ((items & UI_USAGE_REQ_DELTA) && turn_ms > 0) {
         char *d = usage_fmt_duration(floor(turn_ms + 0.5));
         strvec_push_own(&parts, xasprintf("\xce\x94 %s", d));
         free(d);
     }
-    double in = json_get_num(usage, "input", 0) + json_get_num(usage, "cacheWrite", 0), out = json_get_num(usage, "output", 0),
-           cr = json_get_num(usage, "cacheRead", 0);
-    char *a = fmt_number(in, -1), *b = fmt_number(out, -1);
-    strvec_push_own(&parts, xasprintf("%s %s", tui_sym("icon.input"), a));
-    strvec_push_own(&parts, xasprintf("%s %s", tui_sym("icon.output"), b));
-    free(a), free(b);
-    if (cr > 0) {
-        char *c = fmt_number(cr, -1);
-        strvec_push_own(&parts, xasprintf("%s %s", tui_sym("icon.cache"), c));
-        free(c);
+    if ((items & UI_USAGE_REQ_DURATION) && duration_ms > 0) {
+        char *d = usage_fmt_duration(floor(duration_ms + 0.5));
+        strvec_push_own(&parts, xasprintf("took %s", d));
+        free(d);
     }
-    if (ttft_ms > 0) strvec_push_own(&parts, xasprintf("%s %.1fs", tui_sym("icon.time"), ttft_ms / 1000));
-    if (duration_ms > 100 && out > 0) strvec_push_own(&parts, xasprintf("%s %.1f/s", tui_sym("icon.throughput"), out / duration_ms * 1000));
-    char *r = strvec_join(&parts, "  ");
+    /* billedInput / billedOutput / billedCacheRead: provider orchestration tokens included */
+    const json_t *orch = json_get_obj(usage, "orchestration");
+    double in = json_get_num(usage, "input", 0) + json_get_num(usage, "cacheWrite", 0) + json_get_num(orch, "input", 0),
+           out = json_get_num(usage, "output", 0) + json_get_num(orch, "output", 0),
+           cr = json_get_num(usage, "cacheRead", 0) + json_get_num(orch, "cacheRead", 0);
+    const struct {
+        unsigned item;
+        const char *icon;
+        double n;
+    } counts[] = {{UI_USAGE_REQ_INPUT, "icon.input", in}, {UI_USAGE_REQ_OUTPUT, "icon.output", out}, {UI_USAGE_REQ_CACHE, "icon.cache", cr}};
+    for (size_t i = 0; i < ARRAY_LEN(counts); i++) {
+        if (!(items & counts[i].item) || (counts[i].item == UI_USAGE_REQ_CACHE && !(cr > 0))) continue;
+        char *n = fmt_number(counts[i].n, -1);
+        strvec_push_own(&parts, xasprintf("%s %s", tui_sym(counts[i].icon), n));
+        free(n);
+    }
+    if ((items & UI_USAGE_REQ_TTFT) && ttft_ms > 0) strvec_push_own(&parts, xasprintf("%s %.1fs", tui_sym("icon.time"), ttft_ms / 1000));
+    double cost = json_get_num(json_get_obj(usage, "cost"), "total", 0);
+    if ((items & UI_USAGE_REQ_COST) && cost > 0) strvec_push_own(&parts, usage_fmt_cost(cost));
+    /* outputRate: the request's own output over at least 100 ms */
+    double raw_out = json_get_num(usage, "output", 0);
+    if ((items & UI_USAGE_REQ_RATE) && raw_out > 0 && duration_ms >= 100)
+        strvec_push_own(&parts, xasprintf("%s %.1f/s", tui_sym("icon.throughput"), raw_out * 1000 / duration_ms));
+    char *r = parts.n ? strvec_join(&parts, "  ") : NULL;
+    strvec_free(&parts);
+    return r;
+}
+
+char *ui_usage_turn_line(double elapsed_ms, double input, double output, double cost, unsigned items) {
+    strvec_t parts = {0};
+    if ((items & UI_USAGE_TURN_TIME) && elapsed_ms > 0) strvec_push_own(&parts, usage_fmt_duration(elapsed_ms));
+    if (items & UI_USAGE_TURN_TOKENS) {
+        char *n = fmt_number(input + output, -1);
+        strvec_push_own(&parts, xasprintf("%s tok", n));
+        free(n);
+    }
+    if ((items & UI_USAGE_TURN_COST) && cost > 0) strvec_push_own(&parts, cost < 0.005 ? xstrdup("<$0.01") : xasprintf("$%.2f", cost));
+    char *r = NULL;
+    if (parts.n) {
+        char *j = strvec_join(&parts, " \xc2\xb7 ");
+        r = xasprintf("%s this turn", j);
+        free(j);
+    }
     strvec_free(&parts);
     return r;
 }

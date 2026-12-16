@@ -128,10 +128,14 @@ the model's context).
 
 Workspace and session lifecycle (WP-21): the session's roots are its cwd plus the header's
 `additionalDirectories` (`--add-dir`, `workspace.additionalDirectories`, `/add-dir`, `/remove-dir`; listed by
-`/dirs`, rendered in the system prompt's `<workspace-roots>` with each root's context files). `/move [dir]` and
+`/dirs`, rendered in the system prompt's `<workspace-roots>` with each root's context files; `/add-dir` and
+`/remove-dir` take paths as pasted from a shell or Finder: one pair of enclosing quotes goes and, outside Windows, every
+backslash escape is the character it escapes). `/move [dir]` and
 `/wt [branch]` relocate the session (`app_move`: session file, artifacts and `local://` root to the new cwd's
 session bucket, then `chdir` and a re-scope of project settings, discovery, file commands and the system
-prompt; a failure moves the session back). In the TUI `/move` without an argument opens the directory overlay
+prompt; a failure moves the session back). A move records a `session-move` notice for the model, except to the
+directory the session already ran in, or of a session with no message yet and no turn running (`app_move_is_quiet`),
+which moves without a word: the TUI also skips its `Moved to` line. In the TUI `/move` without an argument opens the directory overlay
 and offers to create a missing directory; `/wt` creates the worktree on the next tick so the `Creating worktree
 on …` row paints (`git worktree add` with its hooks held back), then, once the session moved in, runs the
 worktree's `post-checkout` hook as `git worktree add` would (`git hook run --ignore-missing post-checkout -- <null>
@@ -267,7 +271,8 @@ inputs keep the form's values, an echoed hidden value counts as no selection); a
 `negotiate_protocol` v2) fails the call unsent. `set_ask_dialog {enabled: true}` only affects the questions
 dialog of `cfg://` change approvals (one `ask` request); tool approvals
 (`tools.approvalMode`) use a `select` with the full prompt as title and `Approve` / `Approve <tool>
-for this session` / grant labels / `Deny`; `login` sends `open_url`, `notify` and `input`. A dialog
+for this session` / grant labels / `Deny`, marked `approval: true` (never sent as `false`) so hosts can render it as
+a permission request; `login` sends `open_url`, `notify` and `input`. A dialog
 closed by an abort or timeout is followed by a `cancel` request; when stdin closes pending dialogs
 fail.
 
@@ -315,8 +320,10 @@ written to a private dup of fd 1, and fd 1 itself is pointed at stderr so stray 
 **Methods.** `initialize` (records the client capabilities), `authenticate`, `session/new`, `session/load`
 (replays the history: user and assistant messages, thinking, tool calls with their results, displayed extension
 messages; developer reminders and hidden extension entries stay in the loaded context but are not replayed),
-`session/resume` (no replay), `session/fork`, `session/close` (a never-prompted session's file, holding only startup
-metadata, is deleted; closing the connection keeps it), `session/list` (cwd filter, 50-entry pages with
+`session/resume` (no replay), `session/fork` (a loaded or forked session whose branch was left in plan mode opens in
+Default on the journaled pre-plan model and thinking level, the exit journaled), `session/close` (a never-prompted
+session's file, holding only startup metadata, is deleted; closing the connection keeps it; prompts queued behind the
+running one are rejected with `-32002`), `session/list` (cwd filter, 50-entry pages with
 `nextCursor`), `session/set_mode`, `session/set_config_option` (`mode`, `model`, `thinking`),
 `session/prompt`, `session/cancel`, and the extension methods `_session/steering` (inject into a running client
 turn, else `promptRequired`), `_omp/sessions/listAll`, `_omp/projects/list`, `_omp/chats/byCwd`, `_omp/usage` (`{reports}`, answered off the

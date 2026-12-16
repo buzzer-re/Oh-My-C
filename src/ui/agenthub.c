@@ -15,6 +15,7 @@
 #include "tools/jobtext.h"
 #include "tui/agentcolor.h"
 #include "config/settings.h"
+#include "config/usage.h"
 #include "tui/keys.h"
 
 #include <time.h>
@@ -74,13 +75,6 @@ static char *fmt_age(int64_t secs) {
 static char *age_of(int64_t last_ms) {
     int64_t s = (now_ms() - last_ms + 500) / 1000;
     return fmt_age(MAX(1, s));
-}
-
-static char *fmt_cost(double c) {
-    if (!(c > 0)) c = 0;
-    if (c < 0.01) return xasprintf("$%.4f", c);
-    if (c < 1) return xasprintf("$%.3f", c);
-    return xasprintf("$%.2f", c);
 }
 
 static char *clock_hms(int64_t ms) {
@@ -204,7 +198,7 @@ static char *metric_duration(const metrics_t *m) {
 }
 
 static char *metrics_text(const metrics_t *m) {
-    char *c = fmt_cost(m->cost), *d = metric_duration(m), *rq = fmt_number((double)m->requests, -1), *tl = fmt_number((double)m->tools, -1),
+    char *c = usage_fmt_cost(m->cost), *d = metric_duration(m), *rq = fmt_number((double)m->requests, -1), *tl = fmt_number((double)m->tools, -1),
          *tk = fmt_number((double)m->tokens, -1);
     const char *dot = sym("sep.dot");
     char *r = xasprintf("%s%s%s%s%s req%s%s tools%s%s tok", c, dot, d ? d : "time —", dot, rq, dot, tl, dot, tk);
@@ -214,7 +208,7 @@ static char *metrics_text(const metrics_t *m) {
 
 /* formatMetricColumns: fixed cells 8L 13R 8R 9R 8R 8R, one space apart */
 static char *metric_columns(const metrics_t *m, const char *age) {
-    char *c = fmt_cost(m->cost), *d = metric_duration(m), *rq = fmt_number((double)m->requests, -1), *tl = fmt_number((double)m->tools, -1),
+    char *c = usage_fmt_cost(m->cost), *d = metric_duration(m), *rq = fmt_number((double)m->requests, -1), *tl = fmt_number((double)m->tools, -1),
          *tk = fmt_number((double)m->tokens, -1);
     char *cells[6];
     cells[0] = xstrdup(c);
@@ -1586,7 +1580,7 @@ static void summary_lines(hub_t *h, int width, strvec_t *out) {
     }
     tot.active = true;
     char *dur = metric_duration(&tot);
-    char *c = fmt_cost(tot.cost), *rq = fmt_number((double)tot.requests, -1), *tl = fmt_number((double)tot.tools, -1), *tk = fmt_number((double)tot.tokens, -1);
+    char *c = usage_fmt_cost(tot.cost), *rq = fmt_number((double)tot.requests, -1), *tl = fmt_number((double)tot.tools, -1), *tk = fmt_number((double)tot.tokens, -1);
     sb_t u = SB_INIT;
     put(&u, S(TUI_TC_STATUS_LINE_COST, c));
     char *parts[6];
@@ -2269,6 +2263,8 @@ static bool activity_key(hub_t *h, const tui_key_t *k) {
         if (h->act_view.n) h->follow = false, h->act_sel = MIN(h->act_sel + 1, (int)h->act_view.n - 1);
     } else if (is_char(k, 'k') || tui_kb(k, "tui.select.up")) {
         if (h->act_view.n) h->follow = false, h->act_sel = MAX(h->act_sel - 1, 0);
+    } else if (tui_key_matches(k, "home") || tui_key_matches(k, "end")) { /* the first / last row (omp 45a2089bf8) */
+        if (h->act_view.n) h->follow = false, h->act_sel = tui_key_matches(k, "home") ? 0 : (int)h->act_view.n - 1;
     } else if (is_enter(k)) {
         if (h->act_sel < (int)h->act_view.n) {
             char *id = xstrdup(h->acts.v[h->act_view.v[h->act_sel]].agent);
@@ -2330,6 +2326,8 @@ static bool table_key(hub_t *h, const tui_key_t *k) {
         if (n) select_row(h, MIN(h->sel + 1, n - 1));
     } else if (is_char(k, 'k') || tui_kb(k, "tui.select.up")) {
         if (n) select_row(h, MAX(h->sel - 1, 0));
+    } else if (tui_key_matches(k, "home") || tui_key_matches(k, "end")) { /* the first / last agent (omp 45a2089bf8) */
+        if (n) select_row(h, tui_key_matches(k, "home") ? 0 : n - 1);
     } else if (is_enter(k)) {
         const json_t *r = sel_ref(h);
         if (r) {
@@ -2578,7 +2576,7 @@ char *ui_hub_format(const char *what, int64_t v) {
     if (str_eq(what, "duration")) return fmt_duration(v);
     if (str_eq(what, "number")) return fmt_number((double)v, -1);
     if (str_eq(what, "age")) return fmt_age(v);
-    if (str_eq(what, "cost")) return fmt_cost((double)v / 1e6);
+    if (str_eq(what, "cost")) return usage_fmt_cost((double)v / 1e6);
     return NULL;
 }
 

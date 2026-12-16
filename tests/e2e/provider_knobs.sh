@@ -60,7 +60,8 @@ check "print cost warning" $'Working...\nCost warning: this session has spent $'
 kcfg 'modelRoles:\n  default: openai/gpt-5.2\n'
 check "tiers rpc"          "rpc ok"  bash -c "${KENV[*]} OMC_NO_TITLE=1 python3 -I '$ROOT/tests/e2e/tiers_rpc.py' '$B' > '$T/tiers.out' 2>&1; diff '$ROOT/tests/e2e/tiers_rpc.expected' '$T/tiers.out' && echo rpc ok"
 # a model without service-tier control: `/fast off` and bare `/fast` report unavailability (omp 276a3081be, 252b5d5875)
-check "fast unavailable"   $'/fast off -> notice: The current model has no service-tier control for /fast to toggle.\n/fast off -> command_output: Fast mode is unavailable for the current model.\n/fast -> notice: The current model has no service-tier control for /fast to toggle.\n/fast -> command_output: Fast mode is unavailable for the current model.'  env OMC_NO_TITLE=1 python3 -I "$ROOT/tests/e2e/tiers_rpc.py" "$B" --model mock/mock-1 --no-session
+# a rejected speed names the model and fails, with no extra notice (omp 581c521189)
+check "fast unavailable"   $'/fast off -> command_output: Fast is unavailable for mock-1.\n/fast -> command_output: Fast is unavailable for mock-1.'  env OMC_NO_TITLE=1 python3 -I "$ROOT/tests/e2e/tiers_rpc.py" "$B" --model mock/mock-1 --no-session
 # extended context: gpt-5.6 runs at its 272K standard-pricing window unless extendedContext is on
 check "standard window"    "│ gpt-5.6                  │    272K │"  "${KENV[@]}" "$B" models openai
 kcfg 'extendedContext: true\n'

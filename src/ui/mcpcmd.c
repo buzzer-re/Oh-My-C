@@ -1076,10 +1076,11 @@ static void *quick_add_worker(void *p) {
             char *oerr = NULL;
             bool cancelled = false;
             if (mcpui_oauth_flow(u, url, j->cfg, www, &abort_flag, true, &oerr, &cancelled) != 0) {
-                char *m = cancelled ? xasprintf("Add cancelled for \"%s\"", j->name)
-                                    : xasprintf("OAuth flow failed for \"%s\": %s", j->name, oerr);
-                post(u, cancelled ? P_STATUS : P_ERR, m, NULL);
-                free(m);
+                if (!cancelled) { /* a dismissed login says nothing */
+                    char *m = xasprintf("OAuth flow failed for \"%s\": %s", j->name, oerr);
+                    post(u, P_ERR, m, NULL);
+                    free(m);
+                }
                 free(oerr);
                 goto done;
             }
@@ -1816,10 +1817,11 @@ static void *reauth_worker(void *p) {
     volatile int abort_flag = 0;
     bool cancelled = false;
     if (reauthorize(u, j->name, cfg, disc ? NULL : path, false, &abort_flag, true, true, &err, &cancelled) != 0) {
-        char *m = cancelled ? xasprintf("Reauthorization cancelled for \"%s\"", j->name)
-                            : xasprintf("Failed to reauthorize server: %s", err ? err : "unknown error");
-        post(u, cancelled ? P_STATUS : P_ERR, m, NULL);
-        free(m);
+        if (!cancelled) { /* a dismissed login says nothing */
+            char *m = xasprintf("Failed to reauthorize server: %s", err ? err : "unknown error");
+            post(u, P_ERR, m, NULL);
+            free(m);
+        }
         goto out;
     }
     reload_servers(u, j->m, j->cwd);

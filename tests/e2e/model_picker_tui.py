@@ -99,10 +99,11 @@ try:
     out = press("\t")
     check("next provider", "other/other-1" in out, out)
     out = press("\t")
-    check("all again", "mock/mock-1" in out, out)
+    # rows show model names with a dim provider suffix (omp b587436d9b); the highlight stays on Other One
+    check("all again", "Mock One  mock" in out, out)
     press("\x1b[Z")
     out = press("\x1b[Z")
-    check("shift tab", "mock/mock-1" in out and "other/other-1" not in out, out)
+    check("shift tab", "Mock One  mock" in out and "Other One" not in out, out)
     press("\x1b[B")
     out = press("\r", 1.2)
     check("pick applies level", "Session-only model: mock/mock-r" in out, out)

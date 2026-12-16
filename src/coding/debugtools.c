@@ -20,14 +20,15 @@ extern char **environ;
 /* omp's JS-runtime tools (performance, work, remote-debugger), its log and raw-SSE viewers (omc keeps no process logs
  * or SSE capture) and the terminal-protocol probe are left out */
 const debug_tool_t DEBUG_TOOLS[] = {
-    {"open-artifacts", "Open: artifact folder", "Open session artifacts in file manager"},
-    {"dump", "Report: dump session", "Create report bundle immediately"},
-    {"memory", "Report: memory issue", "Memory statistics + bundle"},
-    {"system", "View: system info", "Show environment details"},
-    {"terminal", "View: terminal state", "Subprotocols, geometry, scrollback strategy"},
-    {"request", "View: live provider requests", "Every agent's current request: phase, timing, retries and headers"},
-    {"transcript", "Export: TUI transcript", "Write visible TUI conversation to a temp txt"},
-    {"clear-cache", "Clear: artifact cache", "Remove saved tool outputs from sessions unused for 30 days"},
+    {"open-artifacts", "Open: artifact folder", "Open session artifacts in file manager", "folder", true},
+    {"dump", "Report: dump session", "Create report bundle immediately", "package", false},
+    {"memory", "Report: memory issue", "Memory statistics + bundle", "ram", false},
+    {"system", "View: system info", "Show environment details", "computer", true},
+    {"terminal", "View: terminal state", "Subprotocols, geometry, scrollback strategy", "terminal", true},
+    {"request", "View: live provider requests", "Every agent's current request: phase, timing, retries and headers", "broadcast",
+     true},
+    {"transcript", "Export: TUI transcript", "Write visible TUI conversation to a temp txt", "export", false},
+    {"clear-cache", "Clear: artifact cache", "Remove saved tool outputs from sessions unused for 30 days", "eraser", false},
 };
 const size_t DEBUG_TOOLS_N = ARRAY_LEN(DEBUG_TOOLS);
 

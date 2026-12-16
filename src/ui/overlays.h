@@ -319,6 +319,9 @@ typedef struct {
 tui_component_t *ui_form_dialog_new(const char *html, const ui_form_opts_t *o);
 void ui_form_dialog_show(ui_t *u, const char *html, int64_t timeout_ms, const char *cwd, ui_form_done_fn done, void *ud);
 bool ui_form_is_dialog(const tui_component_t *c);
+/* a wheel notch (`delta` -1 up, 1 down) on frame row `frame_row`: over the card it scrolls the open question three
+ * rows without moving the highlight; false off the card or once nothing more of the question is hidden that way */
+bool ui_form_wheel(tui_component_t *c, int frame_row, int delta);
 json_t *ui_form_dialog_data(tui_component_t *c); /* current answers as submission would report them (owned) */
 /* givenAnswers: {data, notes?} of the fields changed from their defaults and the notes on chosen options, NULL when
  * neither (owned) */
@@ -327,6 +330,7 @@ char *ui_form_dialog_key_hints(tui_component_t *c); /* keyHints: one dim line (o
 void ui_form_dialog_tick(tui_component_t *c, int64_t now_ms); /* tests: the countdown's deadline passes */
 /* the ask slot (interactive-mode askContainer): over the working row, a blank row under the ask */
 tui_component_t *ui_ask_slot_new(ui_t *u);
+tui_component_t *ui_ask_slot_ask(void); /* the ask waiting in the slot, NULL: none */
 tui_component_t *ui_ask_current(const ui_t *u); /* the ask waiting above the composer, NULL when none */
 bool ui_ask_focus(ui_t *u);                     /* focusAsk: the keys to the waiting ask; false when none waits */
 bool ui_ask_holds_keys(const ui_t *u);          /* askHoldsKeys: an ask waits and the composer lacks the keys */

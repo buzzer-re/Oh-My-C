@@ -270,10 +270,7 @@ static char *sessions_dir(void) { return omc_agent_path("sessions"); }
 
 static void clear_cache_cb(void *ud, bool yes) {
     ui_t *u = ud;
-    if (!yes) {
-        add_notice(u, "info", "Cache clear cancelled.");
-        return;
-    }
+    if (!yes) return;
     char *dir = sessions_dir();
     int removed = debug_clear_artifact_cache(dir, 30);
     free(dir);
@@ -413,14 +410,25 @@ static void on_pick(tui_select_list_t *l, const tui_select_item_t *it, void *ud)
 static void on_cancel(tui_select_list_t *l, void *ud) { ui_close_selector((ui_t *)ud); }
 
 void dc_debug_open(ui_t *u) {
+    /* SelectSheet (maxRows 7, no search): the rows, then the action hint (confirm, close) */
     ui_panel_t *p = ui_panel_new("Debug Tools");
-    tui_container_add(&p->c, &tui_spacer_new(1)->base);
     tui_select_list_t *l = tui_select_list_new(7);
-    for (size_t i = 0; i < DEBUG_TOOLS_N; i++) tui_select_list_add(l, DEBUG_TOOLS[i].id, DEBUG_TOOLS[i].label, DEBUG_TOOLS[i].detail);
+    l->filter_enabled = false;
+    /* the rows lead with each tool's glyph in the icon column, so the label keeps the whole primary column (none
+     * under ascii) */
+    bool glyphs = !str_eq(tui_sym_preset(), "ascii");
+    for (size_t i = 0; i < DEBUG_TOOLS_N; i++) {
+        const char *g = glyphs ? tui_sym_icon(DEBUG_TOOLS[i].icon) : "";
+        tui_select_list_add_item(l, DEBUG_TOOLS[i].id, DEBUG_TOOLS[i].label, DEBUG_TOOLS[i].detail, *g ? g : NULL, false);
+    }
     l->on_select = on_pick;
     l->on_cancel = on_cancel;
     l->ud = u;
     tui_container_add(&p->c, &l->base);
+    char *en = ui_key_hint("enter"), *esc = ui_editor_key("tui.select.cancel");
+    char *hint = xasprintf("%s select \xc2\xb7 %s close", en, esc), *muted = tui_fgs(NULL, TUI_TC_MUTED, hint);
+    tui_container_add(&p->c, &tui_text_new(muted, 0, 0)->base);
+    free(en), free(esc), free(hint), free(muted);
     ui_show_selector(u, &p->c.base, &l->base);
 }
 

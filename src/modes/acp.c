@@ -535,12 +535,19 @@ static json_t *tool_locations(const json_t *args, const char *cwd, const char *t
 static json_t *result_locations(const json_t *result, const char *cwd) {
     json_t *details = json_get_obj(result, "details");
     if (!details) return json_arr();
-    json_t *locs = tool_locations(details, cwd, NULL);
+    json_t *locs = tool_locations(details, cwd, NULL), *e;
+    /* an edit's first changed line marks its locations (omp 7663f6ec5f) */
+    int64_t line = json_get_int(details, "firstChangedLine", 0);
+    if (line > 0) json_arr_foreach(locs, i, e) json_set_int(e, "line", line);
     char *rf = existing_file(str_prop(details, "resolvedPath"), cwd);
     if (rf) push_location(locs, rf);
     free(rf);
-    json_t *e;
-    json_arr_foreach(json_get_arr(details, "perFileResults"), i, e) push_raw_location(locs, str_prop(e, "path"), cwd);
+    json_arr_foreach(json_get_arr(details, "perFileResults"), i, e) {
+        size_t before = json_len(locs);
+        push_raw_location(locs, str_prop(e, "path"), cwd);
+        int64_t at = json_get_int(e, "firstChangedLine", 0);
+        if (json_len(locs) > before && at > 0) json_set_int(json_at(locs, json_len(locs) - 1), "line", at);
+    }
     return locs;
 }
 
@@ -2530,8 +2537,8 @@ static const char *stop_reason(const json_t *last, bool cancel_requested) {
     return "end_turn";
 }
 
-/* RequestError.internalError({provider, model, httpStatus}, "Provider request failed"), or "Agent run failed" for an
- * error the harness threw itself (errorInternal) */
+/* RequestError.internalError({provider, model, httpStatus}, "Provider request failed: <message>"), or "Agent run failed"
+ * for an error the harness threw itself (errorInternal) */
 static void settle_provider_failure(turn_t *t, const json_t *last) {
     asess_t *s = t->s;
     pthread_mutex_lock(&s->mu);
@@ -2543,8 +2550,14 @@ static void settle_provider_failure(turn_t *t, const json_t *last) {
     if (json_get_str(last, "provider")) json_set_str(d, "provider", json_get_str(last, "provider"));
     if (json_get_str(last, "model")) json_set_str(d, "model", json_get_str(last, "model"));
     if (json_get(last, "errorStatus")) json_set(d, "httpStatus", json_clone(json_get(last, "errorStatus")));
-    reply_error(t->req_id, -32603,
-                json_get_bool(last, "errorInternal", false) ? "Internal error: Agent run failed" : "Internal error: Provider request failed", d);
+    /* the provider's message after the label, its local request dump lines stripped (omp fb11c6184b) */
+    const char *failure = json_get_bool(last, "errorInternal", false) ? "Agent run failed" : "Provider request failed";
+    const char *em = json_get_str(last, "errorMessage");
+    char *clean = em && *em ? ai_strip_request_dump_lines(em) : NULL;
+    char *msg = clean ? xasprintf("Internal error: %s: %s", failure, clean) : xasprintf("Internal error: %s", failure);
+    reply_error(t->req_id, -32603, msg, d);
+    free(msg);
+    free(clean);
 }
 
 /* #convertPromptBlocks */
@@ -2956,6 +2969,7 @@ static void load_or_resume(acp_t *a, const json_t *id, const json_t *params, boo
             free(err);
             return;
         }
+        app_plan_restore_on_reopen(s->app); /* ACP reopens in Default: the pre-plan model comes back */
     }
     if (load) replay_history(s);
     json_t *r = json_obj();
@@ -2974,9 +2988,22 @@ static void close_record(acp_t *a, asess_t *s) {
             break;
         }
     pthread_mutex_unlock(&a->mu);
+    /* prompts still queued behind the running one reject with the session's closed error (omp bc163ce371); the running
+     * one is cancelled */
+    json_t *queued = json_arr();
     pthread_mutex_lock(&s->mu);
     s->closed = true;
+    for (size_t i = 0; i < s->turns.n; i++) {
+        turn_t *t = s->turns.v[i];
+        if (t == s->turn || t->settled) continue;
+        t->settled = true;
+        t->cancel_requested = true;
+        json_push(queued, json_clone(t->req_id));
+    }
     pthread_mutex_unlock(&s->mu);
+    const json_t *qid;
+    json_arr_foreach(queued, i, qid) reply_not_found(qid, s->id);
+    json_free(queued);
     cancel_turns(s, NULL);
     app_abort(s->app);
     if (s->has_th) pthread_join(s->th, NULL);
@@ -3346,6 +3373,7 @@ static void handle(acp_t *a, json_t *msg) {
             free(err);
             return;
         }
+        app_plan_restore_on_reopen(s->app); /* the fork opens in Default: the pre-plan model comes back */
         json_t *r = json_obj();
         json_set_str(r, "sessionId", s->id);
         session_response(s, r);

@@ -303,19 +303,13 @@ bool app_fast_mode_configured_for(app_t *a, const ai_model_t *m) {
 bool app_set_fast_mode(app_t *a, bool enabled) {
     const ai_model_t *m = a->model;
     const char *family = m ? ai_service_tier_family(m) : NULL;
-    if (!m || !family) {
-        app_notice(a, "info", "The current model has no service-tier control for /fast to toggle.");
-        return false;
-    }
+    if (!m || !family) return false; /* the caller reports it (omp 581c521189 dropped the popup) */
     if (!enabled) {
         const char *t = *family_slot(&a->tiers, family);
         if (str_eq(t, "priority") || str_eq(t, "ultrafast")) app_set_service_tier_family(a, family, NULL);
         return true;
     }
-    if (str_eq(family, "openai") && !ai_should_send_service_tier("priority", m)) {
-        app_notice(a, "info", "The current model does not offer the priority (Fast) service tier.");
-        return false;
-    }
+    if (str_eq(family, "openai") && !ai_should_send_service_tier("priority", m)) return false;
     if (str_eq(family, "anthropic") && str_eq(a->tiers.anthropic, "priority")) clear_fast_fallback(a);
     rearm_tier(a, m, "priority");
     app_set_service_tier_family(a, family, "priority");
@@ -344,10 +338,7 @@ bool app_set_ultrafast_mode(app_t *a, bool enabled) {
     }
     /* a model without Ultrafast that realizes Fast takes the selection as its `priority` fallback (omp 6ef085418f) */
     bool ultra = m && ai_should_send_service_tier("ultrafast", m);
-    if (!m || !str_eq(ai_service_tier_family(m), "openai") || (!ultra && !ai_realizes_priority_tier("priority", m))) {
-        app_notice(a, "info", "The current model does not offer the Ultrafast service tier.");
-        return false;
-    }
+    if (!m || !str_eq(ai_service_tier_family(m), "openai") || (!ultra && !ai_realizes_priority_tier("priority", m))) return false;
     rearm_tier(a, m, ultra ? "ultrafast" : "priority");
     app_set_service_tier_family(a, "openai", "ultrafast");
     return true;
@@ -469,7 +460,8 @@ int64_t app_anthropic_wrap_up_key(app_t *a) {
 
 /* builtin-modes.ts speedToggle: Fast and Ultrafast toggle their own tier; the legacy `/fast ultra` always
  * enables Ultrafast. `arg` is lowercased. */
-char *modelctl_speed_command(app_t *a, bool ultrafast_cmd, const char *arg) {
+char *modelctl_speed_command(app_t *a, bool ultrafast_cmd, const char *arg, modelctl_reply_t *kind) {
+    *kind = MODELCTL_CONFIRM;
     bool legacy_ultra = !ultrafast_cmd && str_eq(arg, "ultra");
     bool ultra = ultrafast_cmd || legacy_ultra;
     const char *label = ultra ? "Ultrafast" : "Fast";
@@ -481,9 +473,25 @@ char *modelctl_speed_command(app_t *a, bool ultrafast_cmd, const char *arg) {
     else if (str_eq(target, "on")) enable = true;
     else if (str_eq(target, "off")) enable = false;
     else return NULL;
+    const char *tier = legacy_ultra ? "Ultrafast" : label;
     bool applied = ultra ? (!enable && !ultra_on) || app_set_ultrafast_mode(a, enable) : app_set_fast_mode(a, enable);
-    if (!applied) return xasprintf("%s mode is unavailable for the current model.", label);
-    return xasprintf("%s mode %s.", label, enable ? "enabled" : "disabled");
+    const ai_model_t *m = a->model;
+    if (!applied) { /* a rejected speed fails the command; Ultrafast on a Fast-only model points at /fast */
+        *kind = MODELCTL_ERROR;
+        char *e = xasprintf("%s is unavailable for %s.", tier, m ? m->id : "the current model");
+        if (ultra && m && ai_realizes_priority_tier("priority", m)) {
+            char *x = xasprintf("%s%s", e, app_fast_mode_active(a) ? " Fast is already on." : " Use /fast on.");
+            free(e);
+            e = x;
+        }
+        return e;
+    }
+    /* Ultrafast taken as the Fast fallback says so (omp b5e15a9ea9) */
+    if (ultra && enable && m && !ai_should_send_service_tier("ultrafast", m) && ai_realizes_priority_tier("priority", m)) {
+        *kind = MODELCTL_RESULT;
+        return xasprintf("Ultrafast is unavailable on %s; fell back to Fast.", m->id);
+    }
+    return xasprintf("%s mode %s.", tier, enable ? "enabled" : "disabled");
 }
 
 /* helpers/session-modes.ts: the "Fast tier" row of /session info */

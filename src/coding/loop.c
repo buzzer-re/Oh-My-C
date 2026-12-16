@@ -266,11 +266,6 @@ static char *budget(int64_t ms) {
     return xasprintf("%g seconds", (double)ms / 1000.0);
 }
 
-char *loop_describe_limit(loop_limit_kind_t kind, int64_t amount) {
-    if (kind == LOOP_LIMIT_ITERATIONS) return xasprintf("%lld %s", (long long)amount, amount == 1 ? "iteration" : "iterations");
-    return budget(amount);
-}
-
 char *loop_describe_limit_runtime(const loop_limit_t *l) {
     if (l->kind == LOOP_LIMIT_ITERATIONS)
         return xasprintf("%lld of %lld %s remaining", (long long)l->remaining, (long long)l->initial,
@@ -365,24 +360,6 @@ char *loop_autocomplete_description(const loop_state_t *s) {
     }
     sb_free(&b);
     return xstrdup(s->prompt ? "Loop: on (repeating prompt)" : "Loop: on (waiting for next prompt)");
-}
-
-char *loop_enabled_message(const loop_args_t *a, const loop_limit_t *rt, const char *interrupt_key) {
-    sb_t b = SB_INIT;
-    sb_append(&b, "Loop mode enabled.");
-    if (a->limit_kind != LOOP_LIMIT_NONE) {
-        char *d = loop_describe_limit(a->limit_kind, a->amount), *r = loop_describe_limit_runtime(rt);
-        sb_appendf(&b, " Limited to %s. %s.", d, r);
-        free(d), free(r);
-    }
-    if (a->has_cond) {
-        char *d = loop_describe_condition(&a->cond);
-        sb_appendf(&b, " Continuing %s.", d);
-        free(d);
-    }
-    sb_appendf(&b, " %s %s suspends the ongoing loop; /loop again to disable.",
-               a->prompt ? "Repeating it after each turn." : "Your next prompt will repeat after each turn.", interrupt_key);
-    return sb_detach(&b);
 }
 
 loop_verdict_t loop_condition_verdict(const loop_cond_t *c, int exit_code, bool timed_out, bool cancelled,
