@@ -3936,8 +3936,11 @@ static json_t *transcript_messages(app_t *a) {
     if (!a->session || !a->session->leaf_id) return out;
     json_t *path = session_path_to(a->session, a->session->leaf_id);
     const json_t *e;
+    size_t start = 0; /* a failed turn before /clear is not retryable (omp 63a8a6c4d5) */
+    json_arr_foreach(path, i, e) if (str_eq(json_get_str(e, "type"), "reset_boundary")) start = i + 1;
     json_arr_foreach(path, i, e) {
         const char *t = json_get_str(e, "type");
+        if (i < start) continue;
         if (str_eq(t, "message") && json_get_obj(e, "message")) {
             json_push(out, json_clone(json_get(e, "message")));
         } else if (str_eq(t, "custom_message")) {
