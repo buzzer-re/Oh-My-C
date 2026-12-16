@@ -266,7 +266,10 @@ Healing happens at two levels, as in omp:
   through `think_heal.c` with implied opens, opens and closes its own text/thinking blocks with its own
   content indexes, forwards native thinking (signature and `summary` adopted from the source block, its
   `thinking_end` held until the source's) and tool calls (fields assigned like `Object.assign`), and
-  rebuilds the final content ordered by source position. A bare `</think>` (DeepSeek-R1 / Qwen3-Thinking
+  rebuilds the final content ordered by source position. A source `text_end` finalizes its block: the
+  signature stamps every block projected from it, final text that never streamed as deltas is fed, and held
+  markup is released and the projected blocks closed right there, so redaction can release the final text
+  before the provider resumes. A bare `</think>` (DeepSeek-R1 / Qwen3-Thinking
   templates prefill the opener) turns the leading text block, when it is the message's only content and
   not blank, into a closed thinking block at the same index (`text_end`, then `thinking_start` /
   `thinking_delta` / `thinking_end` at index 0); anywhere else the stray tag is dropped. A signed thinking

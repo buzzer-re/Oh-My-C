@@ -1659,6 +1659,32 @@ static void test_leaked_thinking(void) {
         sb_free(&tr);
     }
 
+    /* text_end finalizes its source block (omp 2c539891f8): a suffix and signature that arrive only there are projected,
+     * and the block closes before the provider resumes */
+    {
+        sb_t tr = SB_INIT;
+        leaked_thinking_t *w = leaked_thinking_new(trace_ev, &tr);
+        json_t *partial = json_parse_str("{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"7919 is\"}]}");
+        ai_event_t ev = {.type = AI_EV_START, .content_index = -1, .partial = partial};
+        leaked_thinking_cb(w, &ev);
+        ev = (ai_event_t){.type = AI_EV_TEXT_DELTA, .content_index = 0, .delta = "7919 is", .delta_len = 7, .partial = partial};
+        leaked_thinking_cb(w, &ev);
+        json_t *blk = json_at(json_get(partial, "content"), 0);
+        json_set_str(blk, "text", "7919 is prime.");
+        json_set_str(blk, "textSignature", "reply-sig");
+        ev = (ai_event_t){.type = AI_EV_TEXT_END, .content_index = 0, .block = blk, .partial = partial};
+        leaked_thinking_cb(w, &ev);
+        CHECK_STR(sb_cstr(&tr), "start|text_start 0|text_delta 0 7919 is|text_delta 0  prime.|text_end 0|");
+        json_t *msg = leaked_thinking_finish(w, json_clone(partial));
+        char *c = json_dump(json_get(msg, "content"), 0);
+        CHECK_STR(c, "[{\"type\":\"text\",\"text\":\"7919 is prime.\",\"textSignature\":\"reply-sig\"}]");
+        free(c);
+        json_free(msg);
+        json_free(partial);
+        leaked_thinking_free(w);
+        sb_free(&tr);
+    }
+
     /* the gate: official first-party endpoints are not wrapped */
     CHECK(!ai_reaches_official_endpoint(&t.m));
     tmodel_t off;
