@@ -13,6 +13,7 @@
 
 typedef struct {
     const char *name, *description, *usage; /* usage may be NULL */
+    bool inline_;                            /* the exact name, without further arguments, is a reviewed mid-draft action */
 } slash_sub_t;
 
 typedef struct slash_cmd slash_cmd_t;
@@ -56,6 +57,8 @@ struct slash_cmd {
     const char *acp_input_hint;
     bool allow_args;
     bool sub_optional;
+    bool inline_;               /* a bare invocation runs mid-draft without consuming it (inline slash commands) */
+    const char *inline_args;    /* inlineArgumentCompleter: "toggle" (on/off) or "effort" (live levels), NULL */
     slash_sub_t *subs;          /* the subcommands omc implements, upstream order */
     size_t nsubs;
     bool tui;                   /* has a TUI handler in modes/interactive.c */

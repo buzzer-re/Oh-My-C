@@ -11,6 +11,8 @@ void ix_start_prompt(ui_t *u, const char *text);      /* draw the user message, 
 void ix_start_prompt_with(ui_t *u, const char *text, json_t *attachments); /* ... with staged images (owned) */
 void ix_start_prompt_literal(ui_t *u, const char *text);                  /* sent as written: no command or template expansion */
 bool ix_handle_command(ui_t *u, const char *line);    /* built-in slash command; false if unknown */
+/* isSubagentCommand: whether a focused subagent view runs `/name args` against the viewed session */
+bool ix_subagent_command(const char *name, const char *args);
 void ix_start_queued_run(ui_t *u);                    /* run that delivers the agent's queued messages */
 void ix_start_hidden(ui_t *u, const char *text, const char *ctype); /* synthetic prompt (not drawn) */
 void ix_resume(ui_t *u);   /* the `.`/`c` continue shortcut */

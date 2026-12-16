@@ -170,13 +170,16 @@ static void registry_init(void) {
         c->acp_input_hint = json_get_str(e, "acpInputHint");
         c->allow_args = json_get_bool(e, "allowArgs", false);
         c->sub_optional = json_get_bool(e, "subcommandOptional", false);
+        c->inline_ = json_get_bool(e, "inline", false);
+        c->inline_args = json_get_str(e, "inlineArguments");
         c->tui = OMC[k].tui;
         c->handle = OMC[k].handle;
         json_t *subs = json_get_arr(e, "subcommands"), *s;
         c->subs = xcalloc(json_len(subs) + 1, sizeof *c->subs);
         json_arr_foreach(subs, j, s) {
             if (!word_in(OMC[k].subs, json_get_str(s, "name"))) continue;
-            c->subs[c->nsubs++] = (slash_sub_t){json_get_str(s, "name"), json_get_str(s, "description"), json_get_str(s, "usage")};
+            c->subs[c->nsubs++] = (slash_sub_t){json_get_str(s, "name"), json_get_str(s, "description"), json_get_str(s, "usage"),
+                                                json_get_bool(s, "inline", false)};
         }
         /* a hint the extractor left as a template literal (/compact's `[${MODES}] [focus]`): the alternatives are the subcommands */
         const char *tmpl_end = c->acp_input_hint && str_starts(c->acp_input_hint, "[${") ? strstr(c->acp_input_hint, "}]") : NULL;
@@ -222,7 +225,7 @@ static void registry_init(void) {
         if (!strcmp(c->name, "debug") && !c->nsubs) {
             free(c->subs);
             c->subs = xcalloc(DEBUG_TOOLS_N + 1, sizeof *c->subs);
-            for (size_t j = 0; j < DEBUG_TOOLS_N; j++) c->subs[c->nsubs++] = (slash_sub_t){DEBUG_TOOLS[j].id, DEBUG_TOOLS[j].detail, NULL};
+            for (size_t j = 0; j < DEBUG_TOOLS_N; j++) c->subs[c->nsubs++] = (slash_sub_t){DEBUG_TOOLS[j].id, DEBUG_TOOLS[j].detail, NULL, DEBUG_TOOLS[j].inline_};
         }
         /* /resume: omc has no foreign-session (@claude/@codex) import */
         if (!strcmp(c->name, "resume")) c->inline_hint = "[session id]";

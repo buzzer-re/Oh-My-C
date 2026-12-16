@@ -229,12 +229,26 @@ def speed_toggle(src, name, description):
         entry["icon"] = im.group(2) if name == im.group(1) else im.group(3)
     if re.search(r'^\t\tdescription,$', fn, re.M):
         entry["description"] = description
+    inline_flags(fn, entry)
     if re.search(r'^\t\tallowArgs: true', fn, re.M):
         entry["allowArgs"] = True
     if re.search(r'^\t\t\.\.\.replyHandlers\(', fn, re.M):
         entry["handle"] = True
         entry["handleTui"] = True
     return entry
+
+
+def inline_flags(body, entry):
+    """`inline: true` (a bare invocation runs mid-draft, omp >= 19.7) and `inlineArgumentCompleter`: the shared on/off
+    toggle (`completeToggle`) or the live reasoning levels (`buildEffortArgumentCompletions`)."""
+    if re.search(r'^\t\tinline: true,$', body, re.M):
+        entry["inline"] = True
+    m = re.search(r'^\t\tinlineArgumentCompleter: (.*),$', body, re.M)
+    if m:
+        kinds = {"() => completeToggle": "toggle", "buildEffortArgumentCompletions": "effort"}
+        if m.group(1) not in kinds:
+            raise SystemExit("unsupported inlineArgumentCompleter: " + m.group(1))
+        entry["inlineArguments"] = kinds[m.group(1)]
 
 
 def const_string(src, ident):
@@ -298,6 +312,7 @@ def main():
                 desc = getter_description(body)
             if desc is not None:
                 entry["description"] = desc
+            inline_flags(body, entry)
             for key in ("acpDescription", "inlineHint", "acpInputHint"):
                 v = str_value(body, key)
                 if v is None:

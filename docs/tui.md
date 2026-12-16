@@ -219,8 +219,17 @@ commands (`… (bundled)`), `skill:<name>` commands, file commands (✎, `<hint>
 ghost text while no argument is typed) and prompt templates. `skill:` commands collapse into one
 `/skill:` namespace row (`N skills`) until the query commits to the namespace or a bare name / hyphen
 segment out-ranks every other command (`collapseSkillNamespace`); accepting the row reopens the popup on
-the skills. A `/token` after prompt text (`fix it /co`) completes skills only and replaces just the token
-(`buildMidPromptSkillCompletions`). The editor's token hook (`tui_editor_set_token_hook`) turns a completed
+the skills. A `/token` after prompt text (`fix it /co`) completes skills and replaces just the token
+(`buildMidPromptSkillCompletions`); once a name prefix is typed it also offers the inline commands (`inline: true` rows
+of `slash-commands.json`: `/advisor`, `/fast`, `/ultrafast`, `/slow`, `/effort`, `/settings`, `/model`, `/switch`,
+`/session`, `/jobs`, `/usage`, `/todo`, `/debug`, `/dirs`, `/hotkeys`, `/tools`, `/context`, `/changelog`, …), ranked by
+exact (1000) or prefix (900) name/alias hits. Enter runs the highlighted command with only the `/invocation` removed
+(an undoable edit; the rest of the draft and its attachments stay); Tab spells its name, and a command with reviewed
+choices (`inlineArguments` on/off toggles, the live effort levels, subcommands marked `inline`) opens them at
+`/name `. Typing `/advisor sta` directly lists those choices; Enter, Tab or a click runs `/advisor status`. Free-form
+arguments and destructive subcommands are never offered, nor anything inside a draft whose first line invokes a
+command that takes arguments; a focused subagent view lists only the choices it runs (`ix_subagent_command`) and
+answers the rest with the main-session notice. The editor's token hook (`tui_editor_set_token_hook`) turns a completed
 `/skill:<name>` token of a registered skill into an atomic `✦ name` chip (skillChipStyle) that expands back on
 submit. A submitted skill renders as `SkillMessageComponent` (`MV_SKILL` in `src/ui/chat.c`): a callout with
 the skill rail, chip and line count when the token led the draft, else a user bubble with the chip; Ctrl+O

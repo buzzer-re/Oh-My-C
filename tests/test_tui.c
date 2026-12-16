@@ -2531,6 +2531,67 @@ static mention_source_t *stub_source(stub_src_t *st, const char *label) {
 
 static const char *const FILES_ITEMS[] = {"opus-notes.md", "@opus-notes.md", "main.c", "@main.c", "src/", "@src/"};
 static const char *const MODEL_ITEMS[] = {"opus", "^anthropic/opus", "sonnet", "^anthropic/sonnet"};
+/* ---------- inline slash commands (autocomplete.ts skills-and-actions, #midPromptSlashSuggestions) ---------- */
+
+static char *g_inline_action;
+static void inline_action_t(tui_editor_t *ed, const char *action, const char *prefix, void *ud) {
+    free(g_inline_action);
+    g_inline_action = xstrdup(action);
+}
+static int inline_kind_t(void *ud, const char *cmd) { return !strcmp(cmd, "advisor") ? 2 : !strcmp(cmd, "settings") ? 1 : 0; }
+static bool inline_args_t(void *ud, const char *cmd, const char *prefix, tui_ac_result_t *out) {
+    static const char *const SUBS[] = {"on", "status"};
+    for (size_t i = 0; i < 2; i++) {
+        if (strncmp(SUBS[i], prefix, strlen(prefix))) continue;
+        char *action = xasprintf("slash:%s %s", cmd, SUBS[i]);
+        tui_ac_result_add_inline(out, SUBS[i], "", NULL, action, NULL);
+        free(action);
+    }
+    return out->items.n > 0;
+}
+static int args_t(void *ud, const char *cmd, const char *arg, tui_ac_result_t *out) { return !strcmp(cmd, "settings") ? -1 : 0; }
+
+static void test_inline_slash(void) {
+    tui_editor_t *ed = tui_editor_new();
+    tui_ac_default_t *p = tui_ac_default_new(NULL);
+    tui_ac_default_add_command(p, "advisor", "Advisor: off");
+    tui_ac_default_add_command(p, "settings", "Open settings menu");
+    tui_ac_default_add_command(p, "plan", "Toggle plan mode");
+    p->inline_kind = inline_kind_t;
+    p->inline_args = inline_args_t;
+    p->args = args_t;
+    tui_editor_set_autocomplete(ed, tui_ac_default_provider, p);
+    ed->on_action = inline_action_t;
+    /* Enter on a bare inline command runs it; only the invocation leaves the draft */
+    feed(ed, "fix this /adv");
+    feed(ed, "\r");
+    CHECK_STR(g_inline_action, "slash:advisor");
+    check_text(ed, "fix this ");
+    /* Tab spells the name; a command with reviewed choices opens them, and picking one runs it */
+    feed(ed, "/adv\t");
+    check_text(ed, "fix this /advisor ");
+    feed(ed, "st\t");
+    CHECK_STR(g_inline_action, "slash:advisor status");
+    check_text(ed, "fix this ");
+    /* a bare inline command completes without the argument slot */
+    feed(ed, "/sett\t");
+    check_text(ed, "fix this /settings");
+    tui_editor_set_text(ed, "");
+    /* no action for a non-inline command, a leading command, or a draft that is a command's argument text */
+    free(g_inline_action);
+    g_inline_action = NULL;
+    feed(ed, "go /pla\r");
+    feed(ed, "\x15");
+    feed(ed, "/adv\r");
+    feed(ed, "\x15");
+    feed(ed, "/plan do /adv\r");
+    CHECK(!g_inline_action);
+    free(g_inline_action);
+    g_inline_action = NULL;
+    tui_component_destroy(&ed->base);
+    tui_ac_default_free(p);
+}
+
 static const char *const SSH_ITEMS[] = {"prod", "ssh://prod/", "stage", "ssh://stage/"};
 
 static void test_mentions(void) {
@@ -2955,6 +3016,7 @@ int main(void) {
     test_keys();
     test_wp6_editor();
     test_mentions();
+    test_inline_slash();
     test_fsview();
     test_app_keybindings();
     test_kill_ring_jump();

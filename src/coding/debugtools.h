@@ -10,9 +10,11 @@
 #include "core/json.h"
 
 /* DEBUG_TOOLS (debug/menu.ts): the `/debug` menu's entries and its subcommands, the tools omc implements, upstream
- * order. `/debug <id>` runs one directly. */
+ * order. `/debug <id>` runs one directly; `inline_` ones also run mid-draft (inline slash subcommands). `icon` is a
+ * symbol name (icon.<name>). */
 typedef struct {
-    const char *id, *label, *detail;
+    const char *id, *label, *detail, *icon;
+    bool inline_;
 } debug_tool_t;
 extern const debug_tool_t DEBUG_TOOLS[];
 extern const size_t DEBUG_TOOLS_N;

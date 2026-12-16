@@ -37,6 +37,7 @@ void tui_ac_result_free(tui_ac_result_t *r) {
     vec_free(&r->items);
     strvec_free(&r->ghosts);
     strvec_free(&r->actions);
+    strvec_free(&r->completes);
     r->prefix_len = 0;
 }
 
@@ -44,6 +45,15 @@ void tui_ac_result_add_action(tui_ac_result_t *r, const char *label, const char 
     while (r->actions.n < r->items.n) strvec_push(&r->actions, "");
     tui_ac_result_add(r, label, label, description);
     strvec_push(&r->actions, action);
+}
+
+void tui_ac_result_add_inline(tui_ac_result_t *r, const char *label, const char *description, const char *icon,
+                              const char *action, const char *complete) {
+    while (r->actions.n < r->items.n) strvec_push(&r->actions, "");
+    while (r->completes.n < r->items.n) strvec_push(&r->completes, "");
+    tui_ac_result_add_icon(r, label, label, description, icon);
+    strvec_push(&r->actions, action);
+    strvec_push(&r->completes, complete ? complete : "");
 }
 
 /* ---------- slash-command scoring (upstream autocomplete.ts) ---------- */
@@ -274,9 +284,9 @@ static bool mid_prompt_skill_matches(const char *q, const char *lname, const cha
 }
 
 /* buildSlashCommandCompletions over the registered commands (collapseSkillNamespace applied unless `mid`,
- * which keeps skills only: buildMidPromptSkillCompletions). Items insert "/<name> " ("/skill:" for the
- * namespace row). */
-static void slash_completions(tui_ac_default_t *p, const char *q, bool mid, tui_ac_result_t *out) {
+ * which keeps skills only: buildMidPromptSkillCompletions, plus with `actions` the inline commands a typed name
+ * prefix reaches: "skills-and-actions"). Items insert "/<name> " ("/skill:" for the namespace row). */
+static void slash_completions(tui_ac_default_t *p, const char *q, bool mid, bool actions, tui_ac_result_t *out) {
     size_t n = p->commands.n;
     /* collapseSkillNamespace */
     bool collapse = !mid && !str_starts(q, SKILL_NS);
@@ -303,12 +313,31 @@ static void slash_completions(tui_ac_default_t *p, const char *q, bool mid, tui_
     size_t *order = xcalloc(n + 1, sizeof *order);
     bool *desc_only = xcalloc(n + 1, sizeof *desc_only);
     int *alias_hit = xcalloc(n + 1, sizeof *alias_hit);
+    int *inline_kind = xcalloc(n + 1, sizeof *inline_kind);
     size_t m = 0;
     for (size_t i = 0; i < n; i++) {
         const char *name = p->commands.v[i];
         bool skill = is_skill_cmd(name);
         char *ln = str_lower(name), *ld = str_lower(p->descriptions.v[i]);
         bool keep = true;
+        if (mid && !skill && actions && *q && p->inline_kind && (inline_kind[i] = p->inline_kind(p->args_ud, name)) > 0) {
+            /* commandBreakoutTier on the name and aliases: exact 1000, prefix 900, never a description hit */
+            double s = breakout_tier(q, ln);
+            for (size_t k = 0; k < p->alias_names.n; k++) {
+                if (strcmp(p->alias_targets.v[k], name)) continue;
+                char *la = str_lower(p->alias_names.v[k]);
+                s = MAX(s, breakout_tier(q, la));
+                free(la);
+            }
+            free(ln);
+            free(ld);
+            alias_hit[i] = -1;
+            if (s > 0) {
+                score[i] = s;
+                order[m++] = i;
+            }
+            continue;
+        }
         if (mid) keep = skill && mid_prompt_skill_matches(q, ln, ld);
         else if (collapse && skill) {
             skill_count++;
@@ -377,7 +406,11 @@ static void slash_completions(tui_ac_default_t *p, const char *q, bool mid, tui_
         const char *desc = live ? live : p->descriptions.v[i];
         const char *hint = i < p->hints.n ? p->hints.v[i] : "";
         char *full = *hint ? (*desc ? xasprintf("%s - %s", hint, desc) : xstrdup(hint)) : xstrdup(desc);
-        tui_ac_result_add_icon(out, val, shown, full, i < p->icons.n ? p->icons.v[i] : NULL);
+        if (inline_kind[i] > 0) { /* inlineAction accept "enter": Enter runs it, Tab spells its name */
+            char *action = xasprintf("slash:%s", shown), *complete = xasprintf("/%s%s", shown, inline_kind[i] > 1 ? " " : "");
+            tui_ac_result_add_inline(out, shown, full, i < p->icons.n ? p->icons.v[i] : NULL, action, complete);
+            free(action), free(complete);
+        } else tui_ac_result_add_icon(out, val, shown, full, i < p->icons.n ? p->icons.v[i] : NULL);
         free(full);
         free(live);
         free(val);
@@ -385,17 +418,95 @@ static void slash_completions(tui_ac_default_t *p, const char *q, bool mid, tui_
     if (m) out->first_desc_match = order[0] < n && desc_only[order[0]];
     free(desc_only);
     free(alias_hit);
+    free(inline_kind);
     free(score);
     free(order);
+}
+
+static tui_editor_t *g_ac_ed; /* the editor whose completions refresh_ac is computing (NULL: a direct provider call) */
+
+/* the caret sits right before a non-space character of its line */
+static bool ac_caret_in_word(void) {
+    if (!g_ac_ed) return false;
+    char c = g_ac_ed->lines.v[g_ac_ed->cl][g_ac_ed->cc];
+    return c && !isspace((unsigned char)c);
+}
+
+/* a typed command name or alias -> the registered command name (borrowed), NULL when none */
+static const char *ac_command_named(const tui_ac_default_t *p, const char *name) {
+    for (size_t i = 0; i < p->commands.n; i++)
+        if (!strcmp(p->commands.v[i], name)) return p->commands.v[i];
+    for (size_t i = 0; i < p->alias_names.n; i++)
+        if (!strcmp(p->alias_names.v[i], name)) return p->alias_targets.v[i];
+    return NULL;
+}
+
+/* #allowsDraftActions: no inline action inside a draft whose first non-blank line invokes a registered command that
+ * takes arguments (the whole draft is that command's argument text) */
+static bool ac_allows_draft_actions(tui_ac_default_t *p, const char *line_before) {
+    const char *head = NULL;
+    for (size_t i = 0; g_ac_ed && i <= g_ac_ed->cl && !head; i++)
+        if (!blank_span(g_ac_ed->lines.v[i], strlen(g_ac_ed->lines.v[i]))) head = g_ac_ed->lines.v[i];
+    if (!g_ac_ed && !blank_span(line_before, strlen(line_before))) head = line_before;
+    if (!head) return true;
+    while (isspace((unsigned char)*head)) head++;
+    if (*head != '/' || !head[1] || isspace((unsigned char)head[1])) return true;
+    char *name = xstrndup(head + 1, strcspn(head + 1, " \t\r\n\v\f"));
+    const char *c = ac_command_named(p, name);
+    free(name);
+    if (!c) return true;
+    int takes = 0; /* allowArgs !== false */
+    if (p->args) {
+        tui_ac_result_t r;
+        memset(&r, 0, sizeof r);
+        takes = p->args(p->args_ud, c, "", &r);
+        tui_ac_result_free(&r);
+    }
+    return takes < 0;
+}
+
+static bool ac_word_char(char c) { return isalnum((unsigned char)c) || c == '_' || c == '-'; }
+
+/* getMidPromptSlashArgument: a `/name subprefix` ([\w-]) ending the text before the caret, after prompt text: the
+ * slash's offset (and the name, owned, and the typed argument prefix), else -1 */
+static long mid_slash_argument(const char *s, bool first_line, char **name, const char **arg) {
+    size_t i = strlen(s);
+    while (i > 0 && ac_word_char(s[i - 1])) i--;
+    size_t arg_at = i;
+    while (i > 0 && (s[i - 1] == ' ' || s[i - 1] == '\t')) i--;
+    size_t name_end = i;
+    if (name_end == arg_at) return -1;
+    while (i > 0 && ac_word_char(s[i - 1])) i--;
+    if (i == name_end || i == 0 || s[i - 1] != '/') return -1;
+    size_t slash = i - 1;
+    if ((slash > 0 && !isspace((unsigned char)s[slash - 1])) || (first_line && blank_span(s, slash))) return -1;
+    *name = xstrndup(s + i, name_end - i);
+    *arg = s + arg_at;
+    return (long)slash;
 }
 
 bool tui_ac_default_provider(void *ud, const char *line_before, bool first_line, bool forced, tui_ac_result_t *out) {
     tui_ac_default_t *p = ud;
     size_t len = strlen(line_before);
+    /* an inline command's reviewed choices for a mid-draft `/name sub…` (#midPromptSlashSuggestions): Enter, Tab or
+     * a click runs `/name sub`, only the invocation leaves the draft */
+    char *mid_name = NULL;
+    const char *mid_arg = NULL;
+    long mid_at = p->inline_args && !ac_caret_in_word() ? mid_slash_argument(line_before, first_line, &mid_name, &mid_arg) : -1;
+    if (mid_at >= 0) {
+        const char *c = ac_command_named(p, mid_name);
+        free(mid_name);
+        if (c && p->inline_kind(p->args_ud, c) > 1 && ac_allows_draft_actions(p, line_before) &&
+            p->inline_args(p->args_ud, c, mid_arg, out) && out->items.n) {
+            out->prefix_len = len - (size_t)mid_at;
+            out->slash = true;
+            return true;
+        }
+    }
     /* slash commands (CombinedAutocompleteProvider.getSuggestions): a leading `/token` of the submitted
      * prompt completes command names (upstream buildSlashCommandCompletions ranking: exact 1000, prefix 900,
      * else subsequence tiers; a description subsequence scores half); a `/token` after prompt text looks up
-     * skills only */
+     * skills and the inline commands it names */
     long lead = leading_slash_start(line_before), trail = trailing_slash_start(line_before);
     bool text_before_trail = trail >= 0 && (!first_line || !blank_span(line_before, (size_t)trail));
     bool text_before_lead = lead >= 0 && !first_line;
@@ -406,7 +517,8 @@ bool tui_ac_default_provider(void *ud, const char *line_before, bool first_line,
         bool mid = text_before_trail;
         if (!sp) {
             char *q = str_lower(cmd_text + 1);
-            slash_completions(p, q, mid, out);
+            bool actions = mid && *q && !ac_caret_in_word() && ac_allows_draft_actions(p, line_before);
+            slash_completions(p, q, mid, actions, out);
             free(q);
             if (out->items.n) {
                 out->prefix_len = len - (size_t)start;
@@ -656,6 +768,7 @@ static void close_ac(tui_editor_t *ed) {
     ed->ac_prediction = false;
     strvec_free(&ed->ac_ghosts);
     strvec_free(&ed->ac_actions);
+    strvec_free(&ed->ac_completes);
 }
 
 /* raw insertion of text (may contain '\n') at the cursor */
@@ -1363,7 +1476,9 @@ static void refresh_ac(tui_editor_t *ed, bool forced) {
     char *before = xstrndup(cur_line(ed), ed->cc);
     tui_ac_result_t r;
     memset(&r, 0, sizeof r);
+    g_ac_ed = ed;
     bool ok = ed->ac_fn(ed->ac_ud, before, lines_above_blank(ed), forced, &r);
+    g_ac_ed = NULL;
     free(before);
     if (!ok || !r.items.n || r.prefix_len > ed->cc) {
         tui_ac_result_free(&r);
@@ -1388,6 +1503,7 @@ static void refresh_ac(tui_editor_t *ed, bool forced) {
                                  r.items.v[i].icon, false);
     for (size_t i = 0; i < r.items.n; i++) strvec_push(&ed->ac_ghosts, i < r.ghosts.n ? r.ghosts.v[i] : "");
     for (size_t i = 0; i < r.items.n; i++) strvec_push(&ed->ac_actions, i < r.actions.n ? r.actions.v[i] : "");
+    for (size_t i = 0; i < r.items.n; i++) strvec_push(&ed->ac_completes, i < r.completes.n ? r.completes.v[i] : "");
     ed->ac_args = r.args;
     ed->ac_list->selected = 0;
     ed->ac_enter_accepts = !r.first_desc_match;
@@ -1411,6 +1527,10 @@ static void maybe_trigger_ac(tui_editor_t *ed) {
         long t = trailing_slash_start(before);
         if (t >= 0 && !(above_blank && leading_slash_start(before) >= 0) && (!above_blank || !blank_span(before, (size_t)t)))
             trig = true;
+        char *name = NULL; /* an inline command's argument slot (`… /advisor sta`) */
+        const char *arg;
+        if (!trig && mid_slash_argument(before, above_blank, &name, &arg) >= 0) trig = true;
+        free(name);
         free(before);
     }
     if (!trig) { /* an `@` file token, or a `#` prompt action / reference (`#[^\s#]*$`) */
@@ -1427,7 +1547,8 @@ static void maybe_trigger_ac(tui_editor_t *ed) {
     if (trig) refresh_ac(ed, false);
 }
 
-static void accept_ac(tui_editor_t *ed) {
+/* `tab`: accepted with Tab (an inline slash command row completes its name instead of running) */
+static void accept_ac(tui_editor_t *ed, bool tab) {
     const tui_select_item_t *it = ed->ac_list ? tui_select_list_selected(ed->ac_list) : NULL;
     if (!it) {
         close_ac(ed);
@@ -1435,10 +1556,28 @@ static void accept_ac(tui_editor_t *ed) {
     }
     size_t sel = ed->ac_list->selected;
     const char *action = sel < ed->ac_actions.n ? ed->ac_actions.v[sel] : "";
-    if (*action) { /* `#` prompt action: drop the typed `#query` (undo keeps it for undoPastTransientText), run it */
+    const char *complete = sel < ed->ac_completes.n ? ed->ac_completes.v[sel] : "";
+    if (tab && *action && *complete) { /* Tab spells the command's name; the argument slot reopens the choices */
+        char *val = xstrdup(complete);
+        push_undo(ed, ACT_OTHER);
+        size_t start = ed->cc - MIN(ed->ac_prefix_len, ed->cc);
+        char *line = cur_line(ed);
+        char *nl = xasprintf("%.*s%s%s", (int)start, line, val, line + ed->cc);
+        ed->cc = start + strlen(val);
+        set_line(ed, ed->cl, nl);
+        close_ac(ed);
+        free(val);
+        ed->last_action = ACT_OTHER;
+        notify_change(ed);
+        refresh_ac(ed, false);
+        return;
+    }
+    if (*action) { /* `#` prompt action: drop the typed `#query` (undo keeps it for undoPastTransientText), run it.
+                    * An inline slash command drops its `/invocation` as an undoable edit, the rest of the draft kept */
         char *act = xstrdup(action);
         size_t start = ed->cc - MIN(ed->ac_prefix_len, ed->cc);
         char *prefix = xstrndup(cur_line(ed) + start, ed->cc - start);
+        if (str_starts(act, "slash:")) push_undo(ed, ACT_OTHER);
         if (strcmp(act, "undo")) {
             char *line = cur_line(ed);
             set_line(ed, ed->cl, xasprintf("%.*s%s", (int)start, line, line + ed->cc));
@@ -1777,12 +1916,12 @@ bool tui_editor_handle_key(tui_editor_t *ed, const tui_key_t *k) {
             free(vt);
             if (done) close_ac(ed);
             else {
-                accept_ac(ed);
+                accept_ac(ed, false);
                 return true;
             }
         } else if (tui_kb(k, "tui.input.tab") || tui_kb(k, "tui.input.submit")) {
             bool submit = tui_kb(k, "tui.input.submit");
-            accept_ac(ed);
+            accept_ac(ed, !submit);
             /* like upstream: Enter on a slash-command completion runs the command */
             if (submit && lines_above_blank(ed) && !ed->ac_list) {
                 char *line = cur_line(ed);

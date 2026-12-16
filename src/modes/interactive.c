@@ -4091,6 +4091,55 @@ static bool subagent_command(const char *name, const char *args, bool *tui) {
     return ok;
 }
 
+/* a slash command in a focused subagent view: the subagent commands run against the viewed session (`tui` entries
+ * keep their TUI handler, the rest their text handler bound to it); false when it runs only in the main session */
+static bool focused_command(ui_t *u, const char *t) {
+    slash_parsed_t p;
+    bool viewer = false, tui = false;
+    if (*t == '/' && slash_parse(t, &p)) {
+        const slash_cmd_t *c = slash_lookup(p.name);
+        viewer = c && subagent_command(c->name, p.args ? p.args : "", &tui);
+        slash_parsed_free(&p);
+    }
+    if (viewer && tui) {
+        app_t *main_app = u->app;
+        u->app = u->view; /* the command acts on the viewed session */
+        handle_command(u, t);
+        u->app = main_app;
+        return true;
+    }
+    if (!viewer) return false;
+    /* executeViewedBuiltinSlashCommand: the text handler bound to the viewed session */
+    slash_result_t res;
+    slash_execute_text_report(u->view, t, tui_slash_output, tui_slash_report, u, &res);
+    bool ran = res.kind != SLASH_NONE;
+    if (res.kind == SLASH_PROMPT && res.prompt) { /* a residual prompt steers the focused agent */
+        char *err = NULL;
+        if (!agents_prompt(u->focus_id, res.prompt, &err)) add_notice(u, "error", err ? err : "prompt failed");
+        free(err);
+    }
+    slash_result_free(&res);
+    return ran;
+}
+
+static void main_session_required(ui_t *u) {
+    char *ll = ui_double_tap_hint("left");
+    char *m = xasprintf("That command runs in the main session \xe2\x80\x94 press %s to return first", ll);
+    add_notice(u, "info", m);
+    free(m), free(ll);
+}
+
+bool ix_subagent_command(const char *name, const char *args) {
+    bool tui;
+    return subagent_command(name, args, &tui);
+}
+
+/* runInlineBuiltin: an inline slash command picked mid-draft (`/<name>[ <choice>]`); the draft stays as it is */
+static void run_inline_command(ui_t *u, const char *text) {
+    if (u->view) {
+        if (!focused_command(u, text)) main_session_required(u);
+    } else handle_command(u, text);
+}
 
 /* #submitToFocusedSession: the editor is a plain chat box for the focused subagent */
 static void focused_submit(ui_t *u, tui_editor_t *ed, const char *text) {
@@ -4101,44 +4150,13 @@ static void focused_submit(ui_t *u, tui_editor_t *ed, const char *text) {
         return;
     }
     if (*t == '/' || *t == '!' || *t == '$') {
-        slash_parsed_t p;
-        bool viewer = false, tui = false;
-        if (*t == '/' && slash_parse(t, &p)) {
-            const slash_cmd_t *c = slash_lookup(p.name);
-            viewer = c && subagent_command(c->name, p.args ? p.args : "", &tui);
-            slash_parsed_free(&p);
-        }
-        if (viewer && tui) {
+        if (focused_command(u, t)) {
             tui_editor_add_history(ed, t);
-            app_t *main_app = u->app;
-            u->app = u->view; /* the command acts on the viewed session */
-            handle_command(u, t);
-            u->app = main_app;
             free(t);
             tui_request_render(u->tui);
             return;
         }
-        if (viewer) { /* executeViewedBuiltinSlashCommand: the text handler bound to the viewed session */
-            slash_result_t res;
-            slash_execute_text_report(u->view, t, tui_slash_output, tui_slash_report, u, &res);
-            bool ran = res.kind != SLASH_NONE;
-            if (res.kind == SLASH_PROMPT && res.prompt) { /* a residual prompt steers the focused agent */
-                char *err = NULL;
-                if (!agents_prompt(u->focus_id, res.prompt, &err)) add_notice(u, "error", err ? err : "prompt failed");
-                free(err);
-            }
-            slash_result_free(&res);
-            if (ran) {
-                tui_editor_add_history(ed, t);
-                free(t);
-                tui_request_render(u->tui);
-                return;
-            }
-        }
-        char *ll = ui_double_tap_hint("left");
-        char *m = xasprintf("That command runs in the main session \xe2\x80\x94 press %s to return first", ll);
-        add_notice(u, "info", m);
-        free(m), free(ll);
+        main_session_required(u);
         tui_editor_set_text(ed, text);
         free(t);
         tui_request_render(u->tui);
@@ -4413,6 +4431,11 @@ static void on_prompt_action(tui_editor_t *ed, const char *action, const char *p
     else if (!strcmp(action, "cursor-message-start")) tui_editor_move_to_message_start(ed);
     else if (!strcmp(action, "cursor-line-start")) tui_editor_move_to_line_start(ed);
     else if (!strcmp(action, "cursor-line-end")) tui_editor_move_to_line_end(ed);
+    else if (str_starts(action, "slash:")) { /* an inline slash command: its `/invocation` already left the draft */
+        char *t = xasprintf("/%s", action + strlen("slash:"));
+        run_inline_command(u, t);
+        free(t);
+    }
     tui_request_render(u->tui);
 }
 
