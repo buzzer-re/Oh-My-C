@@ -1373,6 +1373,25 @@ bool session_compaction_readable(const json_t *c, const char *provider, const ch
     return str_eq(json_get_str(oa, "provider"), provider) && responses_api(api);
 }
 
+void session_assistant_cache_usage(const session_t *s, double *input, double *cache_read, double *cache_write) {
+    *input = *cache_read = *cache_write = 0;
+    json_t *path = session_current_path(s), *e;
+    json_arr_foreach(path, i, e) {
+        const char *t = json_get_str(e, "type");
+        if (str_eq(t, "compaction") || str_eq(t, "reset_boundary")) {
+            *input = *cache_read = *cache_write = 0;
+            continue;
+        }
+        const json_t *m = str_eq(t, "message") ? json_get_obj(e, "message") : NULL;
+        const json_t *u = str_eq(json_get_str(m, "role"), "assistant") ? json_get_obj(m, "usage") : NULL;
+        if (!u) continue;
+        *input += json_get_num(u, "input", 0);
+        *cache_read += json_get_num(u, "cacheRead", 0);
+        *cache_write += json_get_num(u, "cacheWrite", 0);
+    }
+    json_free(path);
+}
+
 void session_build_context(const session_t *s, session_context_t *out) {
     session_build_context_as(s, NULL, NULL, out);
 }
