@@ -3132,6 +3132,8 @@ static int cmp_auto_locked(app_t *a, cmp_reason_t reason, bool will_retry, int64
     if (reason != CMP_IDLE && !settings_bool("compaction.enabled", true)) return CMP_NONE;
     if (a->compacting || !a->session) return CMP_NONE;
     /* every threshold caller and strategy goes through here, so the fixed-context gate lives here once */
+    /* a competing threshold pass would invalidate the background handoff's snapshot (omp bc5b941da7) */
+    if (reason == CMP_THRESHOLD && a->cmp_bg) return CMP_NONE;
     if (reason == CMP_THRESHOLD && threshold_fixed_context_dead_end(a)) return CMP_BLOCKED;
     strvec_t methods = cmp_method_order(a);
     if (!methods.n) {

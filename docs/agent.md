@@ -443,7 +443,7 @@ The result applies at the first safe boundary: between tool turns (`cmp_mid_turn
 (`cmp_after_turn`), or once idle through the mode's hook (the TUI's UI thread, RPC under its run lock). Messages that
 arrived meanwhile stay after the summary verbatim. A newer compaction, a reset or a branch change that dropped the
 snapshot discards it ("Conversation changed while compacting; discarded the summary"); Esc in the TUI, `abort` and
-`abortCompaction` cancel it ("Compaction cancelled"). Auto-compaction may still run meanwhile. The TUI shows
+`abortCompaction` cancel it ("Compaction cancelled"). A threshold pass waits for it (omp bc5b941da7) rather than discarding its snapshot. The TUI shows
 `Compacting context in the background… (Esc to cancel)` in the working row while idle and a right-aligned HUD row with
 its clock above the working row beside a turn; it reports "Compaction complete" or "Compaction failed: …". RPC
 `handoff` runs in the background with one `manual_compaction_start {mode: "handoff"}` / `_end` pair.
