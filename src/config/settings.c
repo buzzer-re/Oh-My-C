@@ -25,7 +25,7 @@ static const char *DEFAULTS_JSON =
     "\"tools\":{\"approvalMode\":\"yolo\",\"maxTimeout\":0,\"intentTracing\":true,\"outputMaxColumns\":768,"
     "\"artifactSpillThreshold\":50,\"artifactTailBytes\":20,\"artifactTailLines\":500,\"artifactHeadBytes\":20,\"artifactMaxBytes\":16},"
     "\"bash\":{\"enabled\":true},"
-    "\"edit\":{\"mode\":\"hashline\",\"fuzzyMatch\":true,\"fuzzyThreshold\":0.95},"
+    "\"edit\":{\"mode\":\"sloppy\",\"fuzzyMatch\":true,\"fuzzyThreshold\":0.95},"
     "\"read\":{\"defaultLimit\":300},"
     "\"readLineNumbers\":false,"
     "\"compaction\":{\"enabled\":true,\"thresholdPercent\":-1,\"thresholdTokens\":-1,\"reserveTokens\":16384,\"keepRecentTokens\":20000,"
