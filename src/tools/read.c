@@ -695,6 +695,10 @@ static int read_text(tool_env_t *env, const char *abs, const char *display, cons
     bool numbered = hashline || (!sel->raw && sel->no_anchor && str_eq(env->edit_mode, "hashline")) ||
                     (!sel->raw && settings_bool("readLineNumbers", false));
     g_row_sep = hashline || (sel->no_anchor && str_eq(env->edit_mode, "hashline")) ? ':' : '|';
+    /* a raw read mints no tag, but the lines it shows whole count as seen for the next edit (omp read.ts rawSeenLines):
+     * an edit guard that asks for `path:N:raw` must accept the edit after that read */
+    bool raw_seen = sel->raw && !sel->immutable && !sel->resource && !(sel->loc && sel->loc->immutable) && abs &&
+                    path_is_absolute(abs) && str_eq(env->edit_mode, "hashline");
     const char *ent = sel->entity ? sel->entity : "file";
     sb_t b = SB_INIT;
     json_t *details = json_obj();
@@ -841,6 +845,8 @@ static int read_text(tool_env_t *env, const char *abs, const char *display, cons
                 tag = edit_store_record(&env->store, abs, data, last >= total ? 0 : 1, last);
             }
             format_hashline_header(&b, display, tag);
+        } else if (raw_seen && last > 0) {
+            edit_store_record(&env->store, abs, data, last >= total ? 0 : 1, last);
         }
         if (sel->raw && last >= total && !t.trailing_nl && body.len && body.s[body.len - 1] == '\n')
             sb_truncate(&body, body.len - 1); /* verbatim: no newline the text does not have */
@@ -1062,6 +1068,11 @@ static int read_text(tool_env_t *env, const char *abs, const char *display, cons
                 }
             }
             format_hashline_header(&b, display, tag);
+        } else if (raw_seen) {
+            for (size_t i = 0; i < rs.n; i++) {
+                int64_t hi = (i + 1 == rs.n) ? last_shown : rs.v[i].end;
+                if (hi >= rs.v[i].start) edit_store_record(&env->store, abs, data, rs.v[i].start, hi);
+            }
         }
         sb_append(&b, sb_cstr(&body));
         sb_free(&body);

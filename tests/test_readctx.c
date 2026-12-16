@@ -157,6 +157,34 @@ int main(void) {
         CHECK(!err, "%s", got);
         free(got);
     }
+    /* a line too wide to reveal in the reply: the guard asks for `path:N:raw`, and that read lets the same edit through */
+    {
+        sb_t w = SB_INIT;
+        for (int l = 1; l <= 40; l++) {
+            if (l == 30)
+                for (int i = 0; i < 900; i++) sb_putc(&w, 'z');
+            else
+                sb_appendf(&w, "line %d", l);
+            sb_putc(&w, '\n');
+        }
+        put("long.md", sb_cstr(&w));
+        sb_free(&w);
+        char *got = call("read", "path", "long.md:1-3", NULL);
+        char tag[5] = {0};
+        const char *h = strchr(got, '#');
+        if (h && strlen(h) > 4) memcpy(tag, h + 1, 4);
+        free(got);
+        char *edit = xasprintf("[long.md#%s]\nPUT 30.=30:\n+short", tag);
+        bool err = false;
+        got = call("edit", "input", edit, &err);
+        CHECK(err && strstr(got, "not fully displayed") && strstr(got, "`long.md:30:raw`"), "%s", got);
+        free(got);
+        free(call("read", "path", "long.md:30:raw", NULL));
+        got = call("edit", "input", edit, &err);
+        CHECK(!err, "%s", got);
+        free(got);
+        free(edit);
+    }
 
     /* plain line-number rows (readLineNumbers) get block context too */
     put("f.c", C_SRC);
