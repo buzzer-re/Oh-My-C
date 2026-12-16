@@ -404,8 +404,8 @@ Ports of omp's input-controller image paste flow and `prompt/{composer-attachmen
   back to the clipboard text; clipboard images are saved as `local://pasted-image-<hash>.<ext>`.
 - Each attachment is normalized for the model (unless `images.noAutoResize`) and the buffer gets an atomic chip
   `📷 #N` (bold, identity color from omp's six-color palette) that expands to `[Image #N, WxH]` on submit.
-  Referenced attachments draw as 14x6 rounded cards (`📷 #N` title, centered icon, `WxH` caption) between the
-  status row and the editor gap.
+  Referenced attachments draw as 14x6 rounded cards (`📷 #N` title, centered icon, `WxH` caption) after a blank row,
+  above the status row (so the working row stays put as cards come and go).
 - On submit, unreferenced attachments are dropped and markers renumbered (`compactImageMarkers`); each image
   with a file behind it sends the hidden `image-attachment` notice (`prompts/system/image-attachment.md`) as a
   developer turn before the user message. User bubbles show `[Image #N, ...]` markers as chips, and the

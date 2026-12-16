@@ -917,7 +917,8 @@ static void band_render(tui_component_t *c, int width, strvec_t *out) {
         free(sgr), free(caption);
     }
     free(text);
-    sync_editor_max_height(u, cards ? 6 : 0); /* CHIP_BAND_ROWS: the band renders before the editor */
+    sync_editor_max_height(u, cards ? 7 : 0); /* CHIP_BAND_ROWS: the band renders before the editor */
+    if (cards) strvec_push(out, ""); /* the band leads with a blank row */
     for (int r = 0; r < 6; r++) {
         if (cards) strvec_push(out, sb_cstr(&rows[r]));
         sb_free(&rows[r]);

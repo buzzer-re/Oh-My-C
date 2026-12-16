@@ -4994,6 +4994,7 @@ int run_interactive_mode(app_t *a, const char *initial) {
     tui_container_add(root, ui_bg_compaction_hud_new(&u)); /* omp progressHudContainer: above the working row */
     /* the ask waiting for answers, over the working row and the composer, a blank row under it */
     tui_container_add(root, ui_ask_slot_new(&u));
+    size_t band_at = tui_container_count(root); /* the attachment band goes here once the editor exists */
     u.working = ui_working_new(&u);
     tui_container_add(root, u.working);
     u.loader = tui_loader_new(u.tui, "Working…");
@@ -5005,7 +5006,8 @@ int run_interactive_mode(app_t *a, const char *initial) {
     u.editor->faint_fn = editor_faint; /* the composer under an ask holding the keys draws faint */
     u.editor->up_from_top = editor_up_from_top;
     u.editor->ask_hook_ud = &u;
-    tui_container_add(root, ui_attach_band_new(&u)); /* attachment chips, between the status row and the gap */
+    /* attachment chips above the status row, so the working row stays put as cards come and go (omp d9940e8351) */
+    tui_container_insert(root, band_at, ui_attach_band_new(&u));
     tui_container_add(root, ui_editor_gap_new(&u));
     tui_editor_set_on_submit(u.editor, on_submit, &u);
     ui_chrome_setup(&u);
