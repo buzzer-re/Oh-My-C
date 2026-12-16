@@ -40,9 +40,18 @@ json_t *cfg_parse(const json_t *setting, const char *text, char **err);
 const json_t *cfg_value(const json_t *setting);
 
 /* ---------- git:// (git_url.c) ---------- */
-/* resolve a git:// URL (selectors peeled) for the repository of `cwd`: the Markdown resource (owned) and whether it is
- * immutable (a commit named by its full sha); -1 with *err (owned) */
-int git_url_resolve(const char *cwd, const char *url, char **content, bool *immutable, char **err);
+typedef struct {
+    char *content; /* the resource (owned) */
+    size_t len;
+    bool immutable; /* a commit or range named by full shas, or anything git://show returns */
+    bool binary;    /* git://show of a non-UTF-8 blob or a PDF: bytes `read` decodes like a local file */
+    char *name;     /* git://show of a blob: its file name (owned), for the file pipeline */
+} git_resource_t;
+struct artifact_store;
+/* resolve a git:// URL (selectors peeled) for the repository of `cwd`; `spill` (may be NULL) saves patches past 64 KiB as
+ * local://<N>.log. 0 with *out, -1 with *err (owned) */
+int git_url_resolve(const char *cwd, struct artifact_store *spill, const char *url, git_resource_t *out, char **err);
+void git_resource_free(git_resource_t *r);
 
 /* ---------- session:// (session_url.c) ---------- */
 /* resolve a session:// URL (selectors peeled): the Markdown resource and its session file (*source_path, NULL for the

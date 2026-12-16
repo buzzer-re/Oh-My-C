@@ -342,6 +342,15 @@ check "help doc range"  "more lines in resource. Use :6- to continue]"  "$B" --m
 mkdir -p "$T/gitrepo" && (cd "$T/gitrepo" && git init -q -b main . && git -c user.email=t@t -c user.name=t commit -q --allow-empty -m "first commit" && git tag v1) >/dev/null 2>&1
 check "git:// overview" "## Tags (1)"  bash -c "cd '$T/gitrepo' && '$B' --model mock/mock-1 --no-session -p 'call:read:{\"path\":\"git://\"}'"
 check "git://commit"    ": first commit"  bash -c "cd '$T/gitrepo' && '$B' --model mock/mock-1 --no-session -p 'call:read:{\"path\":\"git://commit/HEAD\"}'"
+# git://show/<rev>:<path>, status, log and ranges (omp de03322b35, 43e6c3ba1e)
+(cd "$T/gitrepo" && printf 'one\ntwo\n' > s.txt && git add s.txt && git -c user.email=t@t -c user.name=t commit -q -m "add s" && printf 'one\nTWO\n' > s.txt) >/dev/null 2>&1
+check "git://show file"  "one two"  bash -c "cd '$T/gitrepo' && '$B' --model mock/mock-1 --no-session -p 'call:read:{\"path\":\"git://show/HEAD:s.txt\"}' </dev/null | tr '\n' ' '"
+check "git://show dir"   "s.txt"  bash -c "cd '$T/gitrepo' && '$B' --model mock/mock-1 --no-session -p 'call:read:{\"path\":\"git://show/v1:\"}' </dev/null; '$B' --model mock/mock-1 --no-session -p 'call:read:{\"path\":\"git://show/HEAD:\"}' </dev/null"
+check "git://show missing" "Path not found at git revision v1: s.txt"  bash -c "cd '$T/gitrepo' && '$B' --model mock/mock-1 --no-session -p 'call:read:{\"path\":\"git://show/v1:s.txt\"}' </dev/null"
+check "git://status"     "## Unstaged (1)"  bash -c "cd '$T/gitrepo' && '$B' --model mock/mock-1 --no-session -p 'call:read:{\"path\":\"git://status\"}' </dev/null"
+check "git://log range"  "add s"  bash -c "cd '$T/gitrepo' && '$B' --model mock/mock-1 --no-session -p 'call:read:{\"path\":\"git://log/v1..HEAD\"}' </dev/null"
+check "git://diff stat"  "Files changed: 1 (+2 -0)"  bash -c "cd '$T/gitrepo' && '$B' --model mock/mock-1 --no-session -p 'call:read:{\"path\":\"git://diff/v1..HEAD?stat=1\"}' </dev/null"
+check "git://tree gone"  "git://tree/ is not supported. Use git://show/<rev>:<path> instead."  bash -c "cd '$T/gitrepo' && '$B' --model mock/mock-1 --no-session -p 'call:read:{\"path\":\"git://tree/HEAD\"}' </dev/null"
 check "git:// no repo"  "git:// requires a git repository"  bash -c "cd '$T' && mkdir -p nogit && cd nogit && GIT_CEILING_DIRECTORIES='$T' '$B' --model mock/mock-1 --no-session -p 'call:read:{\"path\":\"git://diff\"}'"
 check "session://"      "# Recent Sessions"  "$B" --model mock/mock-1 --no-session -p 'call:read:{"path":"session://"}'
 check "write no content" "content: content must be a string (was missing)"  "$B" --model mock/mock-1 -p 'call:write:{"path":"nc.txt"}'
