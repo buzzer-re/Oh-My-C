@@ -29,33 +29,6 @@ bool img_webp_excluded_by_env(void) {
 
 static long js_round(double x) { return (long)floor(x + 0.5); }
 
-/* Number.prototype.toFixed: ties (on the exact binary value) round away from zero */
-static char *js_to_fixed(double x, int digits) {
-    char exact[128];
-    snprintf(exact, sizeof exact, "%.40f", x);
-    char *dot = strchr(exact, '.');
-    bool tie = false;
-    if (dot && (int)strlen(dot + 1) > digits && dot[1 + digits] == '5') {
-        tie = true;
-        for (const char *q = dot + 2 + digits; *q; q++)
-            if (*q != '0') tie = false;
-    }
-    if (tie) x += (x < 0 ? -1 : 1) * pow(10, -digits) / 4; /* nudge off the tie, upward in magnitude */
-    return xasprintf("%.*f", digits, x);
-}
-
-char *img_format_bytes(uint64_t n) {
-    if (n < 1024) return xasprintf("%lluB", (unsigned long long)n);
-    char *v;
-    const char *u;
-    if (n < 1024 * 1024) v = js_to_fixed(n / 1024.0, 1), u = "KB";
-    else if (n < 1024ull * 1024 * 1024) v = js_to_fixed(n / (1024.0 * 1024), 1), u = "MB";
-    else v = js_to_fixed(n / (1024.0 * 1024 * 1024), 1), u = "GB";
-    char *r = xasprintf("%s%s", v, u);
-    free(v);
-    return r;
-}
-
 /* ---------- resizeImage ---------- */
 
 typedef struct {
@@ -495,7 +468,7 @@ int img_load_input(const uint8_t *bytes, size_t n, const char *mime, const char 
     memset(out, 0, sizeof *out);
     if (err) *err = NULL;
     if (n > IMG_MAX_INPUT_BYTES) {
-        char *a = img_format_bytes(n), *b = img_format_bytes(IMG_MAX_INPUT_BYTES);
+        char *a = fmt_bytes(n), *b = fmt_bytes(IMG_MAX_INPUT_BYTES);
         if (err) *err = xasprintf("Image file too large: %s exceeds %s limit.", a, b);
         free(a), free(b);
         return -1;

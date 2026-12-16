@@ -294,7 +294,7 @@ static void clear_cache(ui_t *u) {
         add_notice(u, "info", "Artifact cache is empty.");
         return;
     }
-    char *size = out_format_bytes(st.total_size);
+    char *size = fmt_bytes(st.total_size);
     char oldest[32] = "unknown";
     if (st.oldest_ms) { /* toLocaleDateString (en-US): M/D/YYYY */
         time_t t = (time_t)(st.oldest_ms / 1000);

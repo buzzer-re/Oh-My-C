@@ -52,28 +52,6 @@ static char *fg_rgb(uint32_t rgb, const char *s) {
     return xasprintf("%s%s\x1b[39m", tui_rgb_fg(TH(), rgb, b, sizeof b), s);
 }
 
-/* upstream formatNumber */
-static char *fmt_number(double n) {
-    char b[32];
-    double a = n;
-    if (a < 1000) {
-        if (a == floor(a)) snprintf(b, sizeof b, "%.0f", a);
-        else snprintf(b, sizeof b, "%g", a);
-    } else if (a < 10000 || (a >= 1e6 && a < 1e7) || (a >= 1e9 && a < 1e10)) {
-        double d = a < 10000 ? a / 1e3 : a < 1e7 ? a / 1e6 : a / 1e9;
-        const char *u = a < 10000 ? "K" : a < 1e7 ? "M" : "B";
-        snprintf(b, sizeof b, "%.1f", d);
-        size_t l = strlen(b);
-        if (l > 2 && !strcmp(b + l - 2, ".0")) b[l - 2] = 0;
-        strcat(b, u);
-    } else {
-        double d = a < 1e6 ? a / 1e3 : a < 1e9 ? a / 1e6 : a / 1e9;
-        const char *u = a < 1e6 ? "K" : a < 1e9 ? "M" : "B";
-        snprintf(b, sizeof b, "%.0f%s", floor(d + 0.5), u);
-    }
-    return xstrdup(b);
-}
-
 static char *sanitize_status(const char *s) {
     sb_t b = SB_INIT;
     bool sp = false;
@@ -925,7 +903,7 @@ static char *render_segment(const char *id, const segctx_t *c) {
             else if (str_eq(st, "dropped")) icon = sym("status.aborted"), color = TUI_TC_DIM;
             char *w = with_icon(icon, "Goal");
             if (settings_bool("goal.statusInFooter", true)) { /* formatGoalBudget: used[/budget] */
-                char *used = fmt_number((double)goal_used(g)), *bud = goal_budget(g) ? fmt_number((double)goal_budget(g)) : NULL;
+                char *used = fmt_number((double)goal_used(g), -1), *bud = goal_budget(g) ? fmt_number((double)goal_budget(g), -1) : NULL;
                 char *nw = bud ? xasprintf("%s %s/%s", w, used, bud) : xasprintf("%s %s", w, used);
                 free(w), free(used), free(bud);
                 w = nw;
@@ -1110,13 +1088,13 @@ static char *render_segment(const char *id, const segctx_t *c) {
             }
         }
         char *txt;
-        if (c->pct < 0 && c->window > 0) txt = fmt_number((double)c->window);
+        if (c->pct < 0 && c->window > 0) txt = fmt_number((double)c->window, -1);
         else if (c->window <= 0) {
-            char *n = fmt_number((double)c->ctx_tokens);
+            char *n = fmt_number((double)c->ctx_tokens, -1);
             txt = xasprintf("%s/?", n);
             free(n);
         } else {
-            char *n = fmt_number((double)c->window);
+            char *n = fmt_number((double)c->window, -1);
             txt = xasprintf("%.1f%%/%s", c->pct, n);
             free(n);
         }
@@ -1136,7 +1114,7 @@ static char *render_segment(const char *id, const segctx_t *c) {
     }
     if (str_eq(id, "context_total")) {
         if (!c->window) return NULL;
-        char *n = fmt_number((double)c->window);
+        char *n = fmt_number((double)c->window, -1);
         char *w = with_icon(sym("icon.context"), n);
         char *r = fgw(TUI_TC_STATUS_LINE_CONTEXT, w);
         if (c->compactions > 0) { /* `1M ×2`, the mark dim (omp 6f9e20382b) */
@@ -1285,7 +1263,7 @@ static char *render_segment(const char *id, const segctx_t *c) {
             return r;
         } else return NULL; /* token_rate: no live meter yet */
         if (!(v > 0)) return NULL;
-        char *n = fmt_number(v);
+        char *n = fmt_number(v, -1);
         char *w = with_icon(icon, n);
         char *r = fgw(color, w);
         free(n), free(w);
@@ -1473,7 +1451,7 @@ static char *compaction_mark(const segctx_t *c) {
 
 /* the gauge's window label: `1M`, `1M ×2` once compacted twice */
 static char *window_label(const segctx_t *c) {
-    char *n = fmt_number((double)c->window), *m = compaction_mark(c);
+    char *n = fmt_number((double)c->window, -1), *m = compaction_mark(c);
     char *r = xasprintf("%s%s", n, m);
     free(n), free(m);
     return r;
@@ -2649,7 +2627,7 @@ static char *cold_reason_text(const cache_status_t *st, int64_t now) {
 /* resendText: a lapsed entry, a missed refresh, another model or another tool set leaves nothing to read; any other change keeps
  * the cached blocks ahead of it, whose share omp cannot see, so the whole prompt is only the most it re-sends */
 static char *resend_text(const cache_status_t *st) {
-    char *n = fmt_number((double)st->next_tokens);
+    char *n = fmt_number((double)st->next_tokens, -1);
     const char *k = st->reason ? st->reason : "";
     bool all = !strcmp(k, "expired") || !strcmp(k, "refresh-missed") || !strcmp(k, "model") || !strcmp(k, "tools");
     char *r = xasprintf("re-sends %s~%s", all ? "" : "up to ", n);
@@ -2736,7 +2714,7 @@ void ui_prompt_cache_details(const cache_status_t *st, int64_t now, strvec_t *ou
     push_row(out, "Tier", tier, false);
     push_warming(st, now, out);
     int64_t reads = MIN(st->cached_tokens, st->next_tokens);
-    char *r = fmt_number((double)reads), *n = fmt_number((double)(st->next_tokens - reads));
+    char *r = fmt_number((double)reads, -1), *n = fmt_number((double)(st->next_tokens - reads), -1);
     push_row(out, "Next message", xasprintf("reads ~%s from cache, sends ~%s new", r, n), false);
     free(r);
     free(n);

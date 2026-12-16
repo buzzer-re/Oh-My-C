@@ -176,9 +176,18 @@ int cmd_mcp_raw(int argc, char **argv) {
             rc = mcp_oauth_logout(url) ? 1 : 0;
             if (!rc) fprintf(stderr, "Logged out of %s.\n", argv[1]);
         } else {
+            /* an anonymous probe for the server's 401 challenge, whose `scope` the login requests (as /mcp reauth) */
+            json_t *probe = json_clone(srv);
+            json_del(probe, "auth");
+            json_set_bool(probe, "_noOAuth", true);
+            char *www = NULL;
+            mcp_probe(argv[1], probe, json_get_int(srv, "timeout", 30000), NULL, NULL, NULL, NULL, NULL, &www);
+            json_free(probe);
             auth_io_t io = {.print = io_print};
             char *err = NULL;
-            if (mcp_oauth_login(url, srv, NULL, &io, &err) != 0) {
+            int lrc = mcp_oauth_login(url, srv, www, &io, &err);
+            free(www);
+            if (lrc != 0) {
                 fprintf(stderr, "omc: MCP login failed: %s\n", err ? err : "?");
                 rc = 1;
             } else {
@@ -371,7 +380,7 @@ static int process_file_args(const strvec_t *files, sb_t *text, json_t **images)
         const char *mime = hn && img_sniff((const uint8_t *)head, hn, &meta) ? img_fmt_mime(meta.fmt) : NULL;
         size_t max = mime ? MAX_CLI_IMAGE_BYTES : MAX_CLI_TEXT_BYTES;
         if ((size_t)st.st_size > max) {
-            char *b = img_format_bytes((uint64_t)st.st_size);
+            char *b = fmt_bytes((int64_t)st.st_size);
             char *w = xasprintf("Warning: Skipping file contents (too large: %s): %s", b, abs);
             char *y = cli_yellow(w);
             fprintf(stderr, "%s\n", y);

@@ -22,7 +22,6 @@
 char *out_sanitize(const char *s, size_t len, size_t *out_len);
 /* sanitize + collapse CRLF / lone CR to \n (the OutputSink input normalization) */
 char *out_sanitize_lines(const char *s, size_t len, size_t *out_len);
-char *out_format_bytes(int64_t bytes);        /* "512B", "1.5KB", "2.3MB" */
 char *out_format_grouped(int64_t n);          /* toLocaleString: "20,562" */
 char *out_middle_marker(int64_t elided_lines, int64_t elided_bytes); /* "[…Nln elided…]" / "[…NB elided…]" */
 size_t out_count_nl(const char *s, size_t len);

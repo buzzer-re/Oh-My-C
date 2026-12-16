@@ -74,6 +74,8 @@ void mcp_disconnect_all(mcp_manager_t *m);
 
 mcp_state_t mcp_server_state(mcp_manager_t *m, const char *name);
 bool mcp_has_server(mcp_manager_t *m, const char *name);
+/* why a connected server's stored OAuth login was not sent (it connected without credentials), owned, or NULL */
+char *mcp_login_warning(mcp_manager_t *m, const char *name);
 json_t *mcp_server_names(mcp_manager_t *m);       /* every managed server, config order (owned) */
 json_t *mcp_connected_names(mcp_manager_t *m);    /* connected servers, config order (owned) */
 json_t *mcp_server_config(mcp_manager_t *m, const char *name); /* clone or NULL */
@@ -161,7 +163,10 @@ int mcp_find_server(const char *name, const char *cwd, mcp_manager_t *m, bool en
 
 /* ---------- OAuth for remote servers (oauth.c). Credentials are stored as "mcp:<url>" in auth.json. ---------- */
 char *mcp_oauth_key(const char *url);
-char *mcp_oauth_token(const char *url); /* refreshed access token or NULL */
+/* The stored login's (refreshed) access token for url, or NULL. *unusable (owned) names why a stored login can no
+ * longer authorize a request (refused on refresh, or expired at a lifetime the token endpoint named with nothing to
+ * renew it), else NULL. `poll` rereads auth.json first (a login another process saved). */
+char *mcp_oauth_bearer(const char *url, bool poll, char **unusable);
 int mcp_oauth_logout(const char *url);
 bool mcp_oauth_has_credential(const char *url);
 /* OAuth endpoints for a server (RFC 9728 resource metadata from the challenge or well-known paths, then

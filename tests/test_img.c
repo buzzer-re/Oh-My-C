@@ -352,10 +352,10 @@ static void test_pipeline(void) {
           "load undecodable %s", err ? err : "");
     free(err);
     free(png);
-    char *fb = img_format_bytes(21u * 1024 * 1024 + 5);
+    char *fb = fmt_bytes(21u * 1024 * 1024 + 5);
     CHECK(!strcmp(fb, "21.0MB"), "formatBytes %s", fb);
     free(fb);
-    fb = img_format_bytes(1536);
+    fb = fmt_bytes(1536);
     CHECK(!strcmp(fb, "1.5KB"), "formatBytes KB %s", fb);
     free(fb);
 }

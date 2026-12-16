@@ -400,7 +400,7 @@ static void op_file_read(tool_env_t *env, const json_t *args, tool_result_t *out
         const json_t *content = json_get(file, "content");
         if (!str_eq(json_get_str(file, "encoding"), "base64") || !json_is_str(content)) {
             const json_t *sz = json_get(file, "size");
-            char *size = json_is_num(sz) && json_get_num(file, "size", -1) >= 0 ? gh_fmt_bytes(json_d2i(json_get_num(file, "size", 0)))
+            char *size = json_is_num(sz) && json_get_num(file, "size", -1) >= 0 ? fmt_bytes(json_d2i(json_get_num(file, "size", 0)))
                                                                                : xstrdup("unknown size");
             char *t = xasprintf("[GitLab did not return file bytes for '%s' (%s). Open %s to view it.]", file_path, size, src);
             gl_result(out, t, det_repo(ref.full, effective), NULL, NULL, false);

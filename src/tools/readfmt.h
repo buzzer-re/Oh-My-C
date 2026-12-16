@@ -25,8 +25,6 @@ void rf_sqlite_candidates(const char *path, rf_splits_t *out);
  * Chrome's `History:urls`); only the header can confirm one, so callers sniff it */
 void rf_sqlite_boundary_candidates(const char *path, rf_splits_t *out);
 
-/* "123B" / "1.5KB" / "2.0MB" / "1.0GB" (upstream formatBytes); owned */
-char *rf_fmt_bytes(int64_t n);
 /* true when bytes decode as strict UTF-8 without NUL (upstream decodeUtf8Text) */
 bool rf_is_text(const char *data, size_t len);
 

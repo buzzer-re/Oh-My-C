@@ -5,6 +5,10 @@
 #include "core/core.h"
 #include "core/json.h"
 
+/* the row left where a runtime-descriptor login (MCP OAuth) was refused on refresh: {type, refusedAt}. It holds no
+ * credential (auth_has_credentials, auth_list skip it) and stays until a new login or a logout replaces it. */
+#define AUTH_REFUSED_TYPE "refused"
+
 void auth_init(void);
 void auth_reload(void); /* re-read auth.json (another process may have changed it) */
 void auth_set_runtime_key(const char *provider, const char *key); /* --api-key override */

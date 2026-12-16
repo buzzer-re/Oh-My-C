@@ -512,7 +512,7 @@ static void paste_image_path(ui_t *u, const char *path) {
         goto out;
     }
     if (st.st_size > (off_t)IMG_MAX_INPUT_BYTES) {
-        char *a = img_format_bytes((uint64_t)st.st_size), *b = img_format_bytes(IMG_MAX_INPUT_BYTES);
+        char *a = fmt_bytes((int64_t)st.st_size), *b = fmt_bytes(IMG_MAX_INPUT_BYTES);
         char *m = xasprintf("Image file too large: %s exceeds %s limit.", a, b);
         tui_editor_paste(u->editor, path);
         add_notice(u, "info", m);

@@ -21,13 +21,6 @@ size_t out_count_nl(const char *s, size_t len) {
     return n;
 }
 
-char *out_format_bytes(int64_t b) {
-    if (b < 1024) return xasprintf("%lldB", (long long)b);
-    if (b < 1024 * 1024) return xasprintf("%.1fKB", (double)b / 1024.0);
-    if (b < 1024LL * 1024 * 1024) return xasprintf("%.1fMB", (double)b / (1024.0 * 1024.0));
-    return xasprintf("%.1fGB", (double)b / (1024.0 * 1024.0 * 1024.0));
-}
-
 char *out_format_grouped(int64_t n) {
     char digits[32];
     snprintf(digits, sizeof digits, "%lld", (long long)(n < 0 ? -n : n));
@@ -740,7 +733,7 @@ static void art_flush_tail_if_capped(out_sink_t *s) {
     if (dropped > 0) {
         s->art_elided = dropped;
         int64_t hw = s->art_head_written, total = hw + s->art_tail_incoming;
-        char *a = out_format_bytes(hw), *b = out_format_bytes(tb), *c = out_format_bytes(total), *d = out_format_bytes(dropped);
+        char *a = fmt_bytes(hw), *b = fmt_bytes(tb), *c = fmt_bytes(total), *d = fmt_bytes(dropped);
         char *notice = xasprintf("%s[ARTIFACT TRUNCATED: kept first %s + last %s of %s; %s elided from the middle]%s",
                                  hw > 0 ? "\n" : "", a, b, c, d, tb > 0 && s->art_ring.s[0] != '\n' ? "\n" : "");
         art_write(s, notice, strlen(notice), "flush");
@@ -1290,7 +1283,7 @@ void out_meta_from_trunc(json_t **meta, const out_trunc_t *r, const char *direct
 /* formatFullOutputReference */
 static void full_output_ref(sb_t *b, const char *id, int64_t aeb) {
     if (aeb > 0) {
-        char *f = out_format_bytes(aeb);
+        char *f = fmt_bytes(aeb);
         sb_appendf(b, "Read local://%s.log for a head/tail sample of the output; %s from its middle was not saved", id, f);
         free(f);
     } else {
@@ -1315,7 +1308,7 @@ static void truncation_notice(sb_t *b, const json_t *t, const json_t *source) {
         const json_t *h = json_get_obj(t, "headRange"), *tr = json_get_obj(t, "tailRange");
         int64_t eb = has_key(t, "elidedBytes") ? json_get_int(t, "elidedBytes", 0) : MAX(0, total_bytes - ob);
         int64_t el = has_key(t, "elidedLines") ? json_get_int(t, "elidedLines", 0) : MAX(0, total_lines - ol);
-        char *fb = out_format_bytes(eb);
+        char *fb = fmt_bytes(eb);
         if (h && tr) {
             char *g = out_format_grouped(el);
             sb_appendf(b, "Showing lines %lld-%lld and %lld-%lld of %lld; %s middle line%s (%s) elided",
@@ -1338,7 +1331,7 @@ static void truncation_notice(sb_t *b, const json_t *t, const json_t *source) {
     }
     if (json_get_bool(t, "partialLine", false)) {
         const json_t *r = json_get_obj(t, "shownRange");
-        char *a = out_format_bytes(ob), *c = out_format_bytes(total_bytes);
+        char *a = fmt_bytes(ob), *c = fmt_bytes(total_bytes);
         sb_appendf(b, "Showing line %lld (partial, %s of %s) of %lld", (long long)(r ? json_get_int(r, "start", 1) : 1), a, c,
                    (long long)total_lines);
         free(a);
@@ -1353,7 +1346,7 @@ static void truncation_notice(sb_t *b, const json_t *t, const json_t *source) {
                    (long long)total_lines);
     else sb_appendf(b, "Showing %lld of %lld lines", (long long)ol, (long long)total_lines);
     if (str_eq(json_get_str(t, "truncatedBy"), "bytes")) {
-        char *f = out_format_bytes(has_key(t, "maxBytes") ? json_get_int(t, "maxBytes", 0) : ob);
+        char *f = fmt_bytes(has_key(t, "maxBytes") ? json_get_int(t, "maxBytes", 0) : ob);
         sb_appendf(b, " (%s limit)", f);
         free(f);
     }
@@ -1463,7 +1456,7 @@ char *out_format_notice(const json_t *meta) {
         if (ln && base) {
             int64_t first = json_get_int(ln, "first", 0), last = json_get_int(ln, "last", 0);
             if (has_key(l, "rawByteCap")) {
-                char *cap = out_format_bytes(json_get_int(l, "rawByteCap", 0));
+                char *cap = fmt_bytes(json_get_int(l, "rawByteCap", 0));
                 sb_appendf(&b, ". Use %s:raw:%lld-%lld to read line %lld uncut, byte-capped at %s", base, (long long)first, (long long)first, (long long)first, cap);
                 free(cap);
             } else {

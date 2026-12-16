@@ -82,6 +82,8 @@ struct mcp_server {
     char *eof_error; /* stdio EOF before a response: the subprocess exit status (StdioTransport) */
     char *eof_code;  /* its MCPTransportError code: the exit code or the signal name, NULL when still running */
     char *www_auth; /* last 401 challenge (OAuth discovery) */
+    char *login_unusable; /* why the stored OAuth login was not sent (MCPOAuthLoginRequiredError), guarded by mu */
+    bool login_polled;    /* the store was reread for this connect (a login another process saved) */
     int http_status; /* last HTTP error status */
     bool no_oauth;   /* probe without stored OAuth tokens (config key "_noOAuth") */
     bool connected;  /* transport alive */
@@ -490,16 +492,27 @@ static int post_data(void *ud, const char *d, size_t n) {
     return 0;
 }
 
-/* Bearer token from a stored MCP OAuth credential unless the config sets Authorization itself */
+/* Bearer token from a stored MCP OAuth credential unless the config sets Authorization itself. A login that can no
+ * longer authorize a request is not sent: the server is tried without credentials, since it may serve anonymous
+ * requests, and the reason is kept for the connected warning and a refusal (omp #resolveConnectConfig). */
 static void add_oauth(mcp_server_t *s, http_headers_t *h) {
     if (s->no_oauth || http_headers_get(h, "Authorization")) return;
-    char *tok = mcp_oauth_token(s->url);
+    pthread_mutex_lock(&s->mu);
+    bool poll = !s->login_polled;
+    s->login_polled = true;
+    pthread_mutex_unlock(&s->mu);
+    char *why = NULL;
+    char *tok = mcp_oauth_bearer(s->url, poll, &why);
     if (tok && *tok) {
         char *v = xasprintf("Bearer %s", tok);
         http_headers_set(h, "Authorization", v);
         free(v);
     }
     free(tok);
+    pthread_mutex_lock(&s->mu);
+    free(s->login_unusable);
+    s->login_unusable = why;
+    pthread_mutex_unlock(&s->mu);
 }
 
 /* encodeMcpHeaderValue: as-is when plain visible ASCII (and not the sentinel shape), else =?base64?...?= of its UTF-8 */
@@ -627,7 +640,11 @@ static int http_send(mcp_server_t *s, const json_t *msg, char **err) {
         *err = xstrdup(r.error ? r.error : "request failed");
     } else if (c.status == 401) {
         s->http_status = 401;
-        *err = xasprintf("HTTP 401: the server requires OAuth authorization; run `omc mcp login %s`", s->name);
+        /* a server that refuses the credential-less connect: the skipped login needs renewal */
+        pthread_mutex_lock(&s->mu);
+        *err = s->login_unusable ? xstrdup(s->login_unusable)
+                                 : xasprintf("HTTP 401: the server requires OAuth authorization; run `omc mcp login %s`", s->name);
+        pthread_mutex_unlock(&s->mu);
         rc = -1;
     } else if (c.status >= 400) {
         s->http_status = c.status;
@@ -1034,6 +1051,7 @@ static void server_free(mcp_server_t *s) {
     free(s->session_id);
     free(s->instructions);
     free(s->www_auth);
+    free(s->login_unusable);
     free(s->error);
     vec_free(&s->pending);
     pthread_mutex_destroy(&s->mu);
@@ -1396,6 +1414,7 @@ static int era_handshake(mcp_server_t *s, char **err) {
 
 static int server_connect(mcp_server_t *s) {
     char *err = NULL;
+    s->login_polled = false;
     if (s->transport == T_STDIO) {
         const char *cmd = json_get_str(s->cfg, "command");
         if (!cmd) {
@@ -1991,6 +2010,16 @@ mcp_state_t mcp_server_state(mcp_manager_t *m, const char *name) {
     mcp_state_t r = st == S_CONNECTING ? MCP_CONNECTING : st == S_READY && s->connected ? MCP_CONNECTED : MCP_DISCONNECTED;
     srv_unref(s);
     return r;
+}
+
+char *mcp_login_warning(mcp_manager_t *m, const char *name) {
+    mcp_server_t *s = find_ref(m, name);
+    if (!s) return NULL;
+    pthread_mutex_lock(&s->mu);
+    char *w = s->state == S_READY && s->login_unusable ? xstrdup(s->login_unusable) : NULL;
+    pthread_mutex_unlock(&s->mu);
+    srv_unref(s);
+    return w;
 }
 
 bool mcp_has_server(mcp_manager_t *m, const char *name) {

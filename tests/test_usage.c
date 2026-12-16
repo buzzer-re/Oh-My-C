@@ -44,10 +44,16 @@ static void test_formatters(void) {
     eqs(usage_fmt_coarse(17300), "17s", "coarse s");
     eqs(usage_fmt_coarse(90 * 60000.0), "2h", "coarse h");
     eqs(usage_fmt_coarse(72 * 3600000.0), "3d", "coarse d");
-    eqs(usage_fmt_number(100, -1), "100", "number small");
-    eqs(usage_fmt_number(1500, -1), "1.5K", "number 1.5K");
-    eqs(usage_fmt_number(25000, -1), "25K", "number 25K");
-    eqs(usage_fmt_number(12.345, 2), "12.35", "number frac");
+    eqs(fmt_number(100, -1), "100", "number small");
+    eqs(fmt_number(1500, -1), "1.5K", "number 1.5K");
+    eqs(fmt_number(25000, -1), "25K", "number 25K");
+    eqs(fmt_number(12.345, 2), "12.35", "number frac");
+    /* the suffix moves up where the rounded value would reach 1000 */
+    eqs(fmt_number(999499, -1), "999K", "number 999K");
+    eqs(fmt_number(999500, -1), "1M", "number 999.5K reads 1M");
+    eqs(fmt_number(999499999, -1), "999M", "number 999M");
+    eqs(fmt_number(999999999, -1), "1B", "number 1B");
+    eqs(fmt_number(1500000000, -1), "1.5B", "number 1.5B");
     eqs(usage_fmt_grouped(1234.5, 0), "1,235", "grouped");
     eqs(usage_fmt_grouped(58, 1), "58", "grouped int");
     eqs(usage_fmt_compact(5600), "5.6K", "compact");

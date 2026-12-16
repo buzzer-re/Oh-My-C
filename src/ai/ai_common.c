@@ -1717,16 +1717,8 @@ char *ai_format_duration(int64_t ms) {
     return h ? xasprintf("%lldd%lldh", (long long)d, (long long)h) : xasprintf("%lldd", (long long)d);
 }
 
-/* pi-utils formatBytes */
-static char *format_bytes(size_t b) {
-    if (b < 1024) return xasprintf("%zuB", b);
-    if (b < 1024 * 1024) return xasprintf("%.1fKB", (double)b / 1024.0);
-    if (b < 1024UL * 1024 * 1024) return xasprintf("%.1fMB", (double)b / (1024.0 * 1024.0));
-    return xasprintf("%.1fGB", (double)b / (1024.0 * 1024.0 * 1024.0));
-}
-
 char *ai_connection_lost_message(const http_resp_t *resp) {
-    char *dur = ai_format_duration(resp->elapsed_ms), *size = format_bytes(resp->body_bytes);
+    char *dur = ai_format_duration(resp->elapsed_ms), *size = fmt_bytes(resp->body_bytes);
     char *code = resp->lost_code ? xasprintf(" (%s)", resp->lost_code) : xstrdup("");
     char *msg;
     if (resp->body_bytes == 0) msg = xasprintf("connection lost after %s, before any response%s", dur, code);

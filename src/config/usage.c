@@ -918,33 +918,6 @@ static char *fixed_trim(double v, int d) {
     return s;
 }
 
-static char *trim1(double v) {
-    char *s = xasprintf("%.1f", v);
-    size_t n = strlen(s);
-    if (n >= 2 && !strcmp(s + n - 2, ".0")) s[n - 2] = 0;
-    return s;
-}
-
-char *usage_fmt_number(double n, int max_frac) {
-    if (n < 1000) {
-        if (max_frac < 0 || n == floor(n)) return fixed_trim(n, n == floor(n) ? 0 : 15);
-        return fixed_trim(n, max_frac);
-    }
-    double div;
-    const char *suf;
-    bool one;
-    if (n < 1e4) div = 1e3, suf = "K", one = true;
-    else if (n < 1e6) div = 1e3, suf = "K", one = false;
-    else if (n < 1e7) div = 1e6, suf = "M", one = true;
-    else if (n < 1e9) div = 1e6, suf = "M", one = false;
-    else if (n < 1e10) div = 1e9, suf = "B", one = true;
-    else div = 1e9, suf = "B", one = false;
-    char *v = one ? trim1(n / div) : xasprintf("%.0f", js_round(n / div));
-    char *r = xasprintf("%s%s", v, suf);
-    free(v);
-    return r;
-}
-
 char *usage_fmt_grouped(double n, int max_frac) {
     double p = pow(10, max_frac);
     double v = js_round(fabs(n) * p) / p;

@@ -123,8 +123,6 @@ char *usage_absolute_only_amount(const json_t *const *limits, size_t n);  /* for
 char *usage_fmt_duration(double ms);
 /* chrome/format.ts formatCoarseDuration (owned) */
 char *usage_fmt_coarse(double ms);
-/* pi-utils formatNumber(n, maxFractionDigits; < 0 = none) (owned) */
-char *usage_fmt_number(double n, int max_frac);
 /* Intl.NumberFormat("en-US", {maximumFractionDigits}) with thousands separators (owned) */
 char *usage_fmt_grouped(double n, int max_frac);
 /* Intl compact notation, maximumFractionDigits 1: 5600 -> "5.6K" (owned) */

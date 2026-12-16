@@ -2847,6 +2847,13 @@ static void test_latex(void) {
     t = tui_latex_render_in_text("Costs $5 and $10 today");
     CHECK_STR(t, "Costs $5 and $10 today");
     free(t);
+    { /* mathSpanAt: a closer followed by `{` opens the next `${…}` (template, not math); `${` still opens */
+        size_t mb, ml, me;
+        const char *tpl = "${a}-${b} costs $x$";
+        CHECK(!tui_math_span_at(tpl, strlen(tpl), 0, 0, strlen(tpl), &mb, &ml, &me));
+        const char *sup = "${}^{14}$C";
+        CHECK(tui_math_span_at(sup, strlen(sup), 0, 0, strlen(sup), &mb, &ml, &me) && ml == 7 && !strncmp(sup + mb, "{}^{14}", 7));
+    }
     /* latexToBlock */
     CHECK(block_eq("\\frac{1}{2}", false, false, W(" 1 ", "\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80", " 2 ")));
     CHECK(block_eq("x = \\frac{a+b}{c}", false, false, W("     a+b ", "x = \xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80", "      c  ")));

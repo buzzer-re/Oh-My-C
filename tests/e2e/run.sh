@@ -845,6 +845,15 @@ check "mcp oauth tool"  "authorized as tok-1"  "$B" --model mock/mock-1 -p 'call
 check "mcp oauth list"  "[oauth: logged in]"  "$B" mcp list
 python3 -I -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); [v.update(expires=1) for k,v in d.items() if k.startswith("mcp:")]; json.dump(d,open(p,"w"))' "$T/agent/auth.json"
 check "mcp oauth refresh" "authorized as tok-2"  "$B" --model mock/mock-1 -p 'call:mcp__oa_whoami:{}'
+# a stored login that can no longer authorize a request is not sent: an expired one whose lifetime the token endpoint
+# named and that holds no refresh token, and one its authorization server refused on refresh (cleared, and reported by
+# the next process too); the server, refusing the credential-less connect, reports the login (omp 2d154512cc, a84e70c233)
+MCPROW='import json,sys; p=sys.argv[1]; d=json.load(open(p)); [v.update(json.loads(sys.argv[2])) for k,v in d.items() if k.startswith("mcp:")]; json.dump(d,open(p,"w"))'
+python3 -I -c "$MCPROW" "$T/agent/auth.json" '{"expires":1,"refresh":"","expiresInferred":false}'
+check "mcp oauth expired" 'Warning: MCP server "oa" failed to connect: MCP OAuth login expired at 1970-01-01T00:00:00.001Z and holds no refresh token to renew it; log in again'  "$B" --model mock/mock-1 -p 'say:x'
+python3 -I -c "$MCPROW" "$T/agent/auth.json" '{"refresh":"ref-dead","expiresInferred":true}'
+check "mcp oauth refused" 'Warning: MCP server "oa" failed to connect: MCP OAuth login was refused by its authorization server on refresh and has been cleared; log in again'  "$B" --model mock/mock-1 -p 'say:x'
+check "mcp oauth refused kept" 'failed to connect: MCP OAuth login was refused by its authorization server on refresh and has been cleared'  "$B" --model mock/mock-1 -p 'say:x'
 # a closed registration endpoint (403) names the endpoint, the status and the body's first line (omp d08f8f6c09)
 printf '{"mcpServers":{"dn":{"type":"http","url":"http://127.0.0.1:%s/deny/mcp"}}}' $OPORT > "$T/agent/mcp.json"
 check "mcp oauth dcr rejected" "OAuth provider requires client_id, and dynamic client registration was rejected (POST http://127.0.0.1:$OPORT/deny/register → HTTP 403 — Forbidden). The server likely restricts registration to pre-approved clients."  env OMC_NO_BROWSER=1 "$B" mcp login dn
