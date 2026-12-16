@@ -535,12 +535,19 @@ static json_t *tool_locations(const json_t *args, const char *cwd, const char *t
 static json_t *result_locations(const json_t *result, const char *cwd) {
     json_t *details = json_get_obj(result, "details");
     if (!details) return json_arr();
-    json_t *locs = tool_locations(details, cwd, NULL);
+    json_t *locs = tool_locations(details, cwd, NULL), *e;
+    /* an edit's first changed line marks its locations (omp 7663f6ec5f) */
+    int64_t line = json_get_int(details, "firstChangedLine", 0);
+    if (line > 0) json_arr_foreach(locs, i, e) json_set_int(e, "line", line);
     char *rf = existing_file(str_prop(details, "resolvedPath"), cwd);
     if (rf) push_location(locs, rf);
     free(rf);
-    json_t *e;
-    json_arr_foreach(json_get_arr(details, "perFileResults"), i, e) push_raw_location(locs, str_prop(e, "path"), cwd);
+    json_arr_foreach(json_get_arr(details, "perFileResults"), i, e) {
+        size_t before = json_len(locs);
+        push_raw_location(locs, str_prop(e, "path"), cwd);
+        int64_t at = json_get_int(e, "firstChangedLine", 0);
+        if (json_len(locs) > before && at > 0) json_set_int(json_at(locs, json_len(locs) - 1), "line", at);
+    }
     return locs;
 }
 

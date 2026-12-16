@@ -137,6 +137,16 @@ r, fr = prompt(c, sid, "write:kept.txt:new content")
 c.drop_writes = False
 check("fs write unpersisted", "write through the editor appeared successful but file content did not change on disk: kept.txt"
       in texts(fr) and open("kept.txt").read() == "old content\n", texts(fr))
+# an edit's tool locations carry its first changed line (omp 7663f6ec5f)
+open("loc.txt", "w").write("a\nb\nc\n")
+open("acp-replace.yml", "w").write("edit:\n  mode: replace\n")
+ce = Client({}, ("--config", os.path.join(WORK, "acp-replace.yml")))
+ce.call("initialize", {"protocolVersion": 1, "clientCapabilities": {}})
+er, _ = ce.call("session/new", {"cwd": WORK, "mcpServers": []})
+_, efr = prompt(ce, er["result"]["sessionId"], "call:edit:" + json.dumps({"path": "loc.txt", "old_string": "c", "new_string": "C"}))
+locs = [l for u in updates(efr, "tool_call_update") for l in u.get("locations") or []]
+check("edit location line", any(l.get("line") == 3 and l.get("path", "").endswith("loc.txt") for l in locs), locs)
+ce.close()
 r, fr = prompt(c, sid, "bash:echo via-terminal")
 terms = [c2 for u in updates(fr, "tool_call_update") for c2 in u.get("content", []) if c2.get("type") == "terminal"]
 check("terminal", any(f.get("method") == "terminal/create" for f in fr) and terms and "via-terminal" in texts(fr), texts(fr))
