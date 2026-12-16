@@ -726,7 +726,11 @@ int cfg_write(tool_env_t *env, const char *path, const char *content, tool_resul
         goto done;
     }
     if (!save) {
-        settings_set_runtime(s->id, json_clone(value));
+        /* a patch applies over the session's own override only: the entries it leaves out keep the layer supplying
+         * them, so a project-configured model role never becomes one the user granted (omp 97306c658a) */
+        json_t *own = patch ? settings_layer_get("runtime", s->id) : NULL;
+        settings_set_runtime(s->id, patch ? apply_patch(own, patch) : json_clone(value));
+        json_free(own);
         write_result_ex(out, s->id, prev_s, val_s, save, "applied", NULL, NULL, patch != NULL); /* no env layer can outrank it */
         goto done;
     }
