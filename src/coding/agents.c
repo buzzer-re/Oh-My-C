@@ -2429,8 +2429,16 @@ char *agents_read_output(const char *id_and_path, char **err) {
     } else if (!r->is_main && r->has_output && !(r->running && !path) && (path || !blank_text(r->output))) {
         res = path ? json_path_extract(r->output, path, err) : xstrdup(r->output);
     } else if (!r->is_main && r->has_output && r->running) {
+        /* agent-url-superseded.md: the file is the previous run's result; unmarked, a reader takes it as current */
         char *age = fmt_duration(now_ms() - r->published_at);
-        res = xasprintf("[%s is running a newer turn; this output was published %s ago]\n\n%s", r->id, age, r->output);
+        json_t *c = json_obj();
+        json_set_str(c, "id", r->id);
+        json_set_str(c, "age", age);
+        json_set_bool(c, "transcript", true);
+        char *note = prompt_render("coding-agent/prompts/tools/agent-url-superseded.md", c);
+        json_free(c);
+        res = xasprintf("%s%s%s", note ? note : "", note && *note && !str_ends(note, "\n") ? "\n" : "", r->output);
+        free(note);
         free(age);
     } else if (path) {
         *err = xasprintf("Output %s is not published yet (status: %s); read agent://%s for its progress.", r->id,
@@ -2443,6 +2451,7 @@ char *agents_read_output(const char *id_and_path, char **err) {
         json_set_str(c, "status", ref_live_running(r) ? "running" : r->aborted ? "aborted" : "idle");
         json_set_bool(c, "publishedEmpty", !r->is_main && r->has_output && !r->running);
         json_set_bool(c, "main", r->is_main);
+        json_set_bool(c, "transcript", true); /* history:// reads this instance's agents, all local here */
         json_set(c, "sections", json_arr());
         char *lt = last_text_of(ref_messages(r));
         if (lt) json_set_str(c, "lastText", lt);
