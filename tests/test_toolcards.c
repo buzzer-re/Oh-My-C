@@ -438,7 +438,7 @@ int main(void) {
                   tc_bash_sole_invocation("lsp '$X'", "lsp") && !tc_bash_sole_invocation("FOO=1 lsp status", "lsp"),
               "isSoleInvocation");
         /* a nested propose paints omp's `propose` look over the command-tool column: the success mark alone, the label
-         * row, then the text (checked against omp 19.4.0 in tests/tui/compare.sh, in and out of plan mode) */
+         * row, then the text (checked against omp 19.4.0 in tests/tui/compare.sh, in and out of plan mode; 19.7.0 replay) */
         json_t *a = J("{\"command\":\"propose retry\"}");
         json_t *r = J("{\"content\":[{\"type\":\"text\",\"text\":\"No plan is awaiting approval\\n\"}],\"details\":{\"exitCode\":1,"
                       "\"toolCommands\":[{\"tool\":\"propose\",\"mode\":\"execute\",\"exitCode\":1,\"args\":{\"title\":\"retry\"}}]}}");
@@ -452,7 +452,8 @@ int main(void) {
             free(p);
             if (hit) break;
         }
-        char *r1 = k + 1 < out.n ? stripped_trim(out.v[k + 1]) : xstrdup(""), *r2 = k + 2 < out.n ? stripped_trim(out.v[k + 2]) : xstrdup("");
+        /* the card leads the Output section (omp 18a893ec37) */
+        char *r1 = k + 2 < out.n ? stripped_trim(out.v[k + 2]) : xstrdup(""), *r2 = k + 3 < out.n ? stripped_trim(out.v[k + 3]) : xstrdup("");
         CHECK(str_starts(r1, "\xe2\x94\x82 \xe2\x9c\x93   ") && str_starts(r2, "\xe2\x94\x82 Propose retry   ") && has_row(&out, "No plan is awaiting approval"),
               "nested propose: '%s' / '%s'", r1, r2);
         free(r1), free(r2);
@@ -553,6 +554,23 @@ int main(void) {
     /* replayed transcripts (tests/tui/specs) against omp captures (omp 19.4.0) */
     static const char *const SPECS[] = {"ws", "goal", "find", "ast", "ask", "debug", "task", "wait", "lsp1", "lsp2", "cells", "github", "ghwatch", "located"};
     for (size_t i = 0; i < ARRAY_LEN(SPECS); i++) run_spec(SPECS[i]);
+    /* a nested generic command collapses to one row, its args on the title row, the tool's icon muted (failures keep the
+     * error glyph), no "(no output)" note when the run's output section carries the output (omp cbc6632625) */
+    {
+        json_t *a = J("{\"command\":\"zzz --a 1; mcp__srv_look; echo done\"}");
+        json_t *r = J("{\"content\":[{\"type\":\"text\",\"text\":\"done\\n\"}],\"details\":{\"toolCommands\":["
+                      "{\"tool\":\"zzz\",\"mode\":\"execute\",\"exitCode\":0,\"args\":{\"a\":1}},"
+                      "{\"tool\":\"mcp__srv_look\",\"mode\":\"execute\",\"exitCode\":3,\"args\":{\"q\":\"x\"}}]}}");
+        tc_call_t c = call("bash", a, r, false);
+        strvec_t out = {0};
+        tc_render(&c, 100, &out);
+        CHECK(has_row(&out, "\xf0\x9f\x9b\xa0 zzz a=1") && has_row(&out, "\xe2\x9c\x98 srv/look q=\"x\"") &&
+                  !has_row(&out, "(no output)") && !has_row(&out, "\xe2\x94\x94\xe2\x94\x80 a=1"),
+              "nested generic commands");
+        strvec_free(&out);
+        json_free(r);
+        json_free(a);
+    }
     /* a wait card standing for a run (omp ce9089fdf8, 7225e56fcd): the waits counted in the head, the jobs' reported
      * output under it, the cut-short wait drawing the output instead of "interrupted by message" (checked side by side
      * with omp 19.7.0 replays) */

@@ -344,6 +344,11 @@ content and details, lifecycle flags) to ANSI lines at a fixed width. This keeps
 without a running UI. Their input is omp's `details` shape, so a session written by omp renders the
 same in omc.
 
+**Tool commands in bash cards** (`tc_shell.c`, omp `styles/tools/tool-command.ts`): the cards of the tool commands a
+`bash` run invoked lead its `Output` section, a blank row before what the run printed. A command without a look of its
+own draws the generic card bare (no tint or pad) on one row while collapsed: its tool's icon in muted (the error glyph
+when it failed), the label and the args summary; it carries output only when it stands for the whole run.
+
 **Wait runs** (`toolcards.c`, omp `modes/utils/displaceable.ts`): a settled `wait` card stays open for what lands next
 when it is a waiting poll (every watched job still runs), a wait cut short by a message, or one that ran out with nothing
 to show (`expired`). The next `wait` call takes its place: the earlier card leaves the transcript and the new one counts
