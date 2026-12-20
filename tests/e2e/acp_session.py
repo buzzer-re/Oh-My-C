@@ -257,6 +257,15 @@ check("load replay", "user_message_chunk" in kinds and "tool_call" in kinds and 
       and "configOptions" in r["result"], kinds)
 r, fr = c.call("session/resume", {"sessionId": sid, "cwd": WORK})
 check("resume", "modes" in r["result"] and "user_message_chunk" not in [u["sessionUpdate"] for u in updates(fr)], r)
+# a symlink spelling of the loaded cwd is the same directory (omp 9c8b5a1add); another directory is refused
+link = os.path.join(os.environ.get("TMPDIR", "/tmp"), "acp-cwd-link-%d" % os.getpid())
+os.symlink(WORK, link)
+try:
+    r, _ = c.call("session/resume", {"sessionId": sid, "cwd": link})
+    r2, _ = c.call("session/resume", {"sessionId": sid, "cwd": os.path.dirname(WORK)})
+finally:
+    os.unlink(link)
+check("symlink cwd", "result" in r and "already loaded for" in json.dumps(r2.get("error")), [r, r2])
 c.close()
 
 c = Client({})
