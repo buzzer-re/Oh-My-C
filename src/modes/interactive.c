@@ -3949,7 +3949,7 @@ static bool handle_command_inner(ui_t *u, const char *line) {
         cc_open_command(u, arg);
     } else if (!strcmp(cmd, "loop")) {
         char *prompt = lp_command(u, arg);
-        if (prompt) iq_submit_mode(u, prompt, NULL, true); /* the first iteration runs through the normal submit flow */
+        if (prompt) iq_submit_mode(u, prompt, NULL, true, false); /* the first iteration runs through the normal submit flow */
         free(prompt);
     } else if (!strcmp(cmd, "fork")) {
         char *t = str_trim(arg ? arg : ""), *how = str_lower(t);
@@ -4154,7 +4154,7 @@ static void focused_submit(ui_t *u, tui_editor_t *ed, const char *text) {
         free(t);
         return;
     }
-    if (*t == '/' || *t == '!' || *t == '$') {
+    if (*t == '/' || iq_command_draft(t, ed->submitted_paste_led)) {
         if (focused_command(u, t)) {
             tui_editor_add_history(ed, t);
             free(t);
@@ -4238,7 +4238,7 @@ static void on_submit(tui_editor_t *ed, const char *text, void *ud) {
         }
         free(q);
     }
-    iq_submit(u, t, attachments);
+    iq_submit_mode(u, t, attachments, false, ed->submitted_paste_led);
     free(t);
     tui_request_render(u->tui);
 }

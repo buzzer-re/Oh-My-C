@@ -1727,8 +1727,10 @@ static void do_submit(tui_editor_t *ed) {
     char *expanded = tui_editor_get_expanded_text(ed);
     char *trimmed = str_trim(expanded);
     free(expanded);
+    bool paste_led = tui_editor_opens_with_paste(ed);
     tui_editor_add_history(ed, trimmed);
     tui_editor_clear(ed);
+    ed->submitted_paste_led = paste_led;
     if (ed->on_submit) ed->on_submit(ed, trimmed, ed->cb_ud);
     free(trimmed);
 }
@@ -2556,6 +2558,19 @@ char *tui_editor_get_expanded_text(const tui_editor_t *ed) {
         text = r;
     }
     return text;
+}
+
+/* opensWithPaste: whitespace aside, the buffer starts with a large-paste marker (id > 0; other atoms such as image or
+ * skill chips have none) or a text attachment chip */
+bool tui_editor_opens_with_paste(const tui_editor_t *ed) {
+    char *text = tui_editor_get_text(ed);
+    const char *p = text;
+    while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') p++;
+    bool hit = false;
+    for (size_t i = 0; i < ed->pastes.n && !hit; i++) hit = ed->pastes.v[i].id > 0 && str_starts(p, ed->pastes.v[i].marker);
+    for (size_t i = 0; i < ed->texts.n && !hit; i++) hit = str_starts(p, ed->texts.v[i].label);
+    free(text);
+    return hit;
 }
 
 void tui_editor_insert_text(tui_editor_t *ed, const char *text) {
