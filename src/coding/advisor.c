@@ -32,6 +32,7 @@ struct advisor {
     int turns;          /* completed primary turns */
     int immune_from;    /* turn index of last interrupting delivery (-1 = none) */
     int updates;        /* reviews requested */
+    json_t *budgets;    /* the review request's thinking budgets (review thread) */
 };
 
 static const char *SEV[] = {"nit", "concern", "blocker"};
@@ -169,6 +170,23 @@ const ai_model_t *advisor_role_model(void) {
     return m;
 }
 
+/* settings-stream-fn.ts configuredThinkingBudgets: only the levels the user set; an unset one keeps the model's own
+ * budget (omp b95fde834b, 88b9159426) */
+static void prepare_review_request(void *ud, agent_t *ag, ai_stream_opts_t *o) {
+    advisor_t *ad = ud;
+    static const char *const LEVELS[] = {"minimal", "low", "medium", "high", "xhigh", "max"};
+    json_free(ad->budgets);
+    ad->budgets = NULL;
+    for (size_t i = 0; i < ARRAY_LEN(LEVELS); i++) {
+        char path[40];
+        snprintf(path, sizeof path, "thinkingBudgets.%s", LEVELS[i]);
+        if (!settings_is_configured(path)) continue;
+        if (!ad->budgets) ad->budgets = json_obj();
+        json_set_int(ad->budgets, LEVELS[i], settings_int(path, 0));
+    }
+    o->thinking_budgets = ad->budgets;
+}
+
 static void build_agent(advisor_t *ad) {
     app_t *a = ad->app;
     agent_t *ag = agent_new();
@@ -207,7 +225,8 @@ static void build_agent(advisor_t *ad) {
     }
     agent_set_system_prompt_parts(ag, parts);
     free(sys);
-    ag->hooks.prepare_request = NULL;
+    ag->hooks.ud = ad;
+    ag->hooks.prepare_request = prepare_review_request;
     free(ag->api_key);
     ag->api_key = app_api_key_for(m);
     ag->max_turns = 8;
@@ -262,6 +281,7 @@ void advisor_free(advisor_t *ad) {
     strvec_free(&ad->given);
     sb_free(&ad->pending);
     sb_free(&ad->held);
+    json_free(ad->budgets);
     pthread_mutex_destroy(&ad->mu);
     pthread_cond_destroy(&ad->cv);
     free(ad);
