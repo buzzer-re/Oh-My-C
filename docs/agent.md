@@ -852,7 +852,10 @@ tools are `exclusive` and mountable as bash tool commands.
 - **Spawning** (`coding/agents.c`, the process-wide agent registry, port of `AgentRegistry` plus the
   IRC bus): `task` creates child `app_t`s via `app_subagent_new()`. Children share the parent's MCP,
   LSP and artifact store, run at most `task.maxRecursionDepth` deep (default 1 since omp 19.4: subagents spawn no subagents), and use the `task` model role
-  or the definition's model. With `async.enabled` (the default), each spawn becomes a background
+  or the definition's model. A child starts at its spawner's thinking selector, and never thinks harder than the
+  spawner's effective effort (its resolved level under `auto`): that effort caps the child's `auto` turns and later
+  effort changes (`agent://<id>/effort`, fallbacks), a spawner thinking `off` spawns it with thinking off, and a child
+  model whose lowest effort is above the cap runs at that floor. With `async.enabled` (the default), each spawn becomes a background
   job and the result is delivered automatically. Otherwise the call blocks.
 - **Agent ids** (output-manager.ts): a requested name is trimmed and cut to `A-Za-z0-9_-` (48 chars; nothing left: a
   generated name), and is unique without regard to letter case against every id the process handed out and the

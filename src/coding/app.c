@@ -2605,19 +2605,43 @@ static const ai_model_t *restore_session_model(const session_context_t *sc, cons
     return NULL;
 }
 
+/* capEffortCeilingAtParent: a subagent never thinks harder than its spawner did (omp 2a37f428c5); on a model whose
+ * lowest effort is above that, the cap is the floor, so the child runs as low as its model allows */
+ai_effort_t app_cap_effort(const app_t *a, const ai_model_t *m, ai_effort_t e) {
+    if (a->effort_ceiling < 0 || e == EFFORT_OFF) return e;
+    if (e == EFFORT_PERSISTENT) {
+        if (!m) return e;
+        e = model_clamp_effort(m, e);
+        if (e == EFFORT_OFF) return e;
+    }
+    ai_effort_t sup[6], cap = (ai_effort_t)a->effort_ceiling;
+    size_t n = m ? autothink_supported(m, sup) : 0;
+    if (n && sup[0] > cap) cap = sup[0];
+    if (e <= cap) return e;
+    for (size_t i = n; i-- > 0;)
+        if (sup[i] <= cap) return sup[i];
+    return n ? e : cap;
+}
+
+/* auto thinking's provisional level before the first classified turn */
+static ai_effort_t provisional_thinking(const app_t *a) {
+    ai_effort_t e;
+    return autothink_provisional(a->model, &e) ? app_cap_effort(a, a->model, e) : EFFORT_OFF;
+}
+
 /* restoreThinkingLevel: "auto" restores auto thinking (provisional, unresolved), a level name pins it */
 static void restore_thinking_selector(app_t *a, const char *level) {
     ai_effort_t e;
     if (str_eq(level, "auto")) {
         a->auto_thinking = true;
         a->auto_resolved = -1;
-        a->thinking = autothink_provisional(a->model, &e) ? e : EFFORT_OFF;
+        a->thinking = provisional_thinking(a);
         a->agent->thinking = a->thinking;
     } else if (level && effort_parse(level, &e) == 0) {
         a->auto_thinking = false;
         a->auto_resolved = -1;
-        a->thinking = e;
-        a->agent->thinking = e;
+        a->thinking = app_cap_effort(a, a->model, e);
+        a->agent->thinking = a->thinking;
     }
 }
 
@@ -2767,6 +2791,7 @@ app_t *app_create(const app_opts_t *o, char **err) {
     }
     if (o->api_key && (a->model || o->provider)) auth_set_runtime_key(a->model ? a->model->provider : o->provider, o->api_key);
     a->auto_resolved = -1;
+    a->effort_ceiling = -1;
     if (o->thinking) {
         if (!strcmp(o->thinking, "auto")) a->auto_thinking = true;
         else if (effort_parse(o->thinking, &eff) != 0) {
@@ -2934,10 +2959,7 @@ app_t *app_create(const app_opts_t *o, char **err) {
     a->memory = memory_rt_new();
     if (!o->subagent) a->autolearn = autolearn_new(a);
     a->persist = persist_new(!o->subagent);
-    if (a->auto_thinking) { /* keep auto pending until the first turn while exposing a valid wire effort */
-        ai_effort_t pe;
-        a->thinking = autothink_provisional(a->model, &pe) ? pe : EFFORT_OFF;
-    }
+    if (a->auto_thinking) a->thinking = provisional_thinking(a); /* keep auto pending until the first turn while exposing a valid wire effort */
     install_agent(a);
     modelctl_tiers_from_settings(&a->tiers);
     bool resumed = json_len(a->session->entries) > 0;
@@ -3146,6 +3168,7 @@ static void apply_model_role(app_t *a, const ai_model_t *m, bool has_e, ai_effor
 
 void app_set_thinking(app_t *a, ai_effort_t e) {
     if (e == EFFORT_PERSISTENT && a->model) e = model_clamp_effort(a->model, e); /* never invent the opt-in mode */
+    e = app_cap_effort(a, a->model, e);
     const char *prev_wire = app_wire_thinking(a);
     bool was_auto = a->auto_thinking;
     a->auto_thinking = false;
@@ -3163,8 +3186,7 @@ void app_set_thinking(app_t *a, ai_effort_t e) {
 }
 
 void app_set_thinking_auto(app_t *a) {
-    ai_effort_t pe;
-    ai_effort_t prov = autothink_provisional(a->model, &pe) ? pe : EFFORT_OFF;
+    ai_effort_t prov = provisional_thinking(a);
     bool was = a->auto_thinking;
     ai_effort_t prev = a->thinking;
     a->auto_thinking = true;
@@ -3269,7 +3291,7 @@ static void reapply_thinking(app_t *a, const ai_model_t *prev) {
     ai_effort_t base = prev ? model_clamp_effort(prev, a->thinking) : a->thinking, d;
     const char *dl = json_get_str(m->thinking, "defaultLevel");
     if (prev && !prev->reasoning && dl && effort_parse(dl, &d) == 0) base = d;
-    ai_effort_t eff = base == EFFORT_OFF ? EFFORT_OFF : model_clamp_effort(m, base);
+    ai_effort_t eff = base == EFFORT_OFF ? EFFORT_OFF : app_cap_effort(a, m, model_clamp_effort(m, base));
     if (eff == a->thinking) return;
     if (prev && eff == model_clamp_effort(prev, a->thinking)) {
         /* omp already stores the level clamped to the previous model: nothing changes there */
@@ -4494,6 +4516,7 @@ static int run_guarded_inner(app_t *a, json_t *msgs) {
 /* applyAutoThinkingLevel: classify this user turn; false when an abort superseded the prompt meanwhile */
 /* #resolveAutoThinkingLevel: publish `e` as the turn's auto resolution; the transcript records only a changed level */
 static void resolve_auto_thinking(app_t *a, ai_effort_t e) {
+    e = app_cap_effort(a, a->model, e);
     bool changed = a->thinking != e;
     a->auto_resolved = (int)e;
     a->thinking = e;
@@ -5447,10 +5470,14 @@ app_t *app_subagent_new_at(app_t *parent, const char *agent_name, const char *mo
     artifacts_unref(child->env->artifacts);
     child->env->artifacts = artifacts_ref(parent->env->artifacts);
     app_bind_local(child); /* the parent's local:// root (spills included) */
-    child->thinking = parent->thinking;
-    child->agent->thinking = parent->thinking;
-    child->auto_thinking = parent->auto_thinking;
-    child->auto_resolved = parent->auto_resolved;
+    /* the spawner's effective effort (its resolved level under auto) caps every level the child resolves to; a spawner
+     * thinking off spawns it with thinking off; one without an effort surface leaves it uncapped (omp 2a37f428c5) */
+    bool parent_off = parent->model && parent->model->reasoning && parent->thinking == EFFORT_OFF;
+    if (parent->model && parent->model->reasoning && !parent_off) child->effort_ceiling = (int)parent->thinking;
+    child->thinking = app_cap_effort(child, child->model, parent->thinking);
+    child->agent->thinking = child->thinking;
+    child->auto_thinking = parent->auto_thinking && !parent_off;
+    child->auto_resolved = child->auto_thinking ? parent->auto_resolved : -1;
     return child;
 }
 
