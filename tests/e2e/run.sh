@@ -1498,6 +1498,11 @@ check "gemini-cli retired" 'No models matching "google-gemini-cli/"'  "${GENV[@]
 check "antigravity retired" 'No models matching "google-antigravity/"'  "${GENV[@]}" "$B" models google-antigravity/
 check "antigravity login"  "Unknown OAuth provider 'google-antigravity'"  "${GENV[@]}" bash -c 'printf "no\n" | "$0" login google-antigravity' "$B"
 if [ -f "$T/auth.json.bak" ]; then mv "$T/auth.json.bak" "$T/agent/auth.json"; else rm -f "$T/agent/auth.json"; fi
+# wildcard modelOverrides keys layer in file order under the model's own key (omp 756bd6a05d)
+mkdir -p "$T/wovr"
+printf 'providers:\n  anthropic:\n    modelOverrides:\n      "claude-*":\n        contextWindow: 123000\n        maxTokens: 1111\n      "*-opus-4-6":\n        maxTokens: 2222\n      claude-opus-4-6:\n        contextWindow: 333000\n' > "$T/wovr/models.yml"
+check "wildcard overrides" $'claude-opus-4-5          │    123K │    1.1K'  env OMC_CODING_AGENT_DIR="$T/wovr" ANTHROPIC_API_KEY=x "$B" models claude-opus-4-
+check "wildcard own key"  $'claude-opus-4-6          │    333K │    2.2K'  env OMC_CODING_AGENT_DIR="$T/wovr" ANTHROPIC_API_KEY=x "$B" models claude-opus-4-
 # Cursor agent (Connect + protobuf over HTTP/1.1: RunSSE stream + BidiAppend unary appends, exec channel, KV blobs)
 CPORT=$((PORT + 3))
 MOCK_LOG="$T/cursor.jsonl" MOCK_CURSOR_TOKEN=cur-token python3 -I "$ROOT/tests/e2e/mock_cursor.py" $CPORT & CPID=$!

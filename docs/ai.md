@@ -40,7 +40,9 @@ followed by its result, text and thinking on the first call and without the turn
   default models, base URLs, and the auth registry used by `omc login`.
 - Custom providers and models come from `<agent dir>/models.yml` (or `models.yaml` / `models.json`)
   in omp's format. `apiKey` is an env var name or a literal. `catalog_register()` adds discovered
-  models at runtime.
+  models at runtime. A provider's `modelOverrides` patch its bundled rows: a `*` in a key matches any run of
+  characters (`/` included), every matching wildcard key layers in file order under the model's own key, and
+  `compat`, `headers`, `cost`, `promptCache` and `remoteCompaction` merge per field while other fields replace.
 - Custom and discovered models have no bundled policy row, so `compat_detect.c` builds one the way omp does.
   `compat_finalize_custom()` (finalizeCustomModel, models.yml) first fills what the entry leaves out from its bundled
   reference (`compat_ref_lookup`: identity/reference.ts, tried through the bracket, namespace, `:cloud`, marker and
