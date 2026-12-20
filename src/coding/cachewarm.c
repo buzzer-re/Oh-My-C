@@ -102,6 +102,7 @@ struct cache_warmer {
     decision_t stop_decision;
     json_t *usage;         /* pending model_usage records */
     centry_t entry;        /* the entry the latest confirmed request wrote */
+    VEC(centry_t) others;  /* the latest confirmed entry of every other model this transcript sent (#entries) */
     centry_t pending;      /* the entry the in-flight request will write */
     uint64_t entry_gen;
     char *arm_session;     /* the session the warmer's entries belong to */
@@ -119,6 +120,43 @@ static void centry_free(centry_t *e) {
     free(e->session_id), free(e->request_id);
     free(e->msgs);
     memset(e, 0, sizeof *e);
+}
+
+static void others_clear(cache_warmer_t *w) {
+    for (size_t i = 0; i < w->others.n; i++) centry_free(&w->others.v[i]);
+    w->others.n = 0;
+}
+
+/* #publish: `e` becomes the latest confirmed entry; the one it replaces stays its model's own until that model confirms
+ * a newer one, so after A -> B -> A, A's entry still says whether A's prefix is cached (omp f9e5567dbd) */
+static void publish_locked(cache_warmer_t *w, centry_t *e) {
+    for (size_t i = 0; i < w->others.n; i++) {
+        if (!str_eq(w->others.v[i].model_key, e->model_key)) continue;
+        centry_free(&w->others.v[i]);
+        w->others.v[i] = w->others.v[--w->others.n];
+        break;
+    }
+    if (w->entry.active && !str_eq(w->entry.model_key, e->model_key)) {
+        size_t i = 0;
+        while (i < w->others.n && !str_eq(w->others.v[i].model_key, w->entry.model_key)) i++;
+        if (i < w->others.n) centry_free(&w->others.v[i]), w->others.v[i] = w->entry;
+        else vec_push(&w->others, w->entry);
+    } else {
+        centry_free(&w->entry);
+    }
+    w->entry = *e;
+    memset(e, 0, sizeof *e);
+}
+
+/* confirmedEntryFor: the newest entry a request to provider/id confirmed, latest or not */
+static const centry_t *entry_for_locked(cache_warmer_t *w, const char *provider, const char *id) {
+    if (w->entry.active && w->entry.model && str_eq(w->entry.model->provider, provider) && str_eq(w->entry.model->id, id))
+        return &w->entry;
+    for (size_t i = 0; i < w->others.n; i++) {
+        const centry_t *o = &w->others.v[i];
+        if (o->model && str_eq(o->model->provider, provider) && str_eq(o->model->id, id)) return o;
+    }
+    return NULL;
 }
 
 /* observedPromptCacheTier: the tier a completed response wrote, from the per-TTL cache-write breakdown */
@@ -569,6 +607,7 @@ void cachewarm_start(cache_warmer_t *w, const ai_model_t *m, const ai_context_t 
     /* the warmer keeps its confirmed entry across requests until a response replaces it; another transcript's says nothing */
     if (!str_eq(sid, w->arm_session)) {
         centry_free(&w->entry);
+        others_clear(w);
         free(w->arm_session);
         w->arm_session = sid ? xstrdup(sid) : NULL;
     }
@@ -642,6 +681,7 @@ void cachewarm_cancel(cache_warmer_t *w) {
     if (!w) return;
     pthread_mutex_lock(&w->mu);
     centry_free(&w->entry);
+    others_clear(w);
     centry_free(&w->pending);
     stop_locked(w, "inactive", NULL);
     pthread_mutex_unlock(&w->mu);
@@ -672,9 +712,7 @@ void cachewarm_on_response(cache_warmer_t *w, const json_t *msg) {
             const char *rid = json_get_str(msg, "requestId");
             free(w->pending.request_id);
             w->pending.request_id = rid ? xstrdup(rid) : NULL;
-            centry_free(&w->entry);
-            w->entry = w->pending;
-            memset(&w->pending, 0, sizeof w->pending);
+            publish_locked(w, &w->pending);
         } else {
             /* a completed response that neither read nor wrote the cache: nothing was cached to warm */
             bool unused = !str_eq(stop, "error") && !str_eq(stop, "aborted") && r->active && r->entry_gen == w->pending.gen;
@@ -700,11 +738,7 @@ void cachewarm_on_response(cache_warmer_t *w, const json_t *msg) {
 
 /* #touch: a refresh sent at sent_at left the run's entry in the cache: its lifetime restarts then, at the replay's size */
 static void touch_locked(cache_warmer_t *w, uint64_t entry_gen, int64_t sent_at, const json_t *usage) {
-    if (w->pending.active && w->pending.gen == entry_gen) {
-        centry_free(&w->entry);
-        w->entry = w->pending;
-        memset(&w->pending, 0, sizeof w->pending);
-    }
+    if (w->pending.active && w->pending.gen == entry_gen) publish_locked(w, &w->pending);
     if (w->entry.active && w->entry.gen == entry_gen) {
         w->entry.touched_at = sent_at;
         w->entry.prompt_tokens = prompt_tokens_of(usage);
@@ -1021,6 +1055,8 @@ void cachewarm_free(cache_warmer_t *w) {
     json_free(w->usage);
     free(w->reason);
     centry_free(&w->entry);
+    others_clear(w);
+    vec_free(&w->others);
     centry_free(&w->pending);
     free(w->arm_session);
     free(w->obs.leaf), free(w->obs.provider), free(w->obs.model);
@@ -1208,7 +1244,10 @@ bool cachewarm_status(app_t *a, int64_t now, int64_t next_tokens, cache_status_t
     char *from = NULL, *to = NULL;
     pthread_mutex_lock(&w->mu);
     if (w->entry.active && str_eq(w->arm_session, sid)) {
-        centry_t *e = &w->entry;
+        /* back on a model after another one's turns: the entry this model confirmed speaks for its prefix, not the other
+         * model's newer one; it has no warm-up running (omp f9e5567dbd) */
+        const centry_t *own = cur && strcmp(w->entry.model_key, cur_key) ? entry_for_locked(w, cur->provider, cur->id) : NULL;
+        const centry_t *e = own ? own : &w->entry;
         bool history = false;
         pthread_mutex_lock(&ag->mu);
         size_t cn = json_len(ag->messages);
@@ -1238,31 +1277,33 @@ bool cachewarm_status(app_t *a, int64_t now, int64_t next_tokens, cache_status_t
             else if (!str_eq(e->retention, cur_retention)) change = "retention";
             /* warming: formatted the way #statusOf reports it */
             run_t *r = &w->run;
-            out->has_warming = true;
-            if (str_eq(mode_for(w), "off")) {
-                out->warming_state = "inactive";
-                out->warming_reason = xstrdup("cache warming disabled");
-            } else if (!r->active) {
-                out->warming_state = "inactive";
-                out->warming_reason = w->reason ? xstrdup(w->reason) : NULL;
-            } else if (r->bridging) {
-                out->warming_state = "inactive";
-                out->warming_reason = xstrdup(BRIDGE_IN_PROGRESS_REASON);
-            } else if (change) {
-                out->warming_state = "inactive";
-                out->warming_reason = xstrdup("conversation context changed");
-            } else {
-                bool refreshing = !r->armed;
-                decision_t d = evaluate(w, r, r->next_warm_at, NULL, NULL);
-                if (!d.available && !refreshing) {
+            out->has_warming = !own;
+            if (!own) {
+                if (str_eq(mode_for(w), "off")) {
                     out->warming_state = "inactive";
-                    out->warming_reason = xstrdup("cache economics unavailable");
+                    out->warming_reason = xstrdup("cache warming disabled");
+                } else if (!r->active) {
+                    out->warming_state = "inactive";
+                    out->warming_reason = w->reason ? xstrdup(w->reason) : NULL;
+                } else if (r->bridging) {
+                    out->warming_state = "inactive";
+                    out->warming_reason = xstrdup(BRIDGE_IN_PROGRESS_REASON);
+                } else if (change) {
+                    out->warming_state = "inactive";
+                    out->warming_reason = xstrdup("conversation context changed");
                 } else {
-                    sent_at = refreshing ? r->refresh_sent_at : 0;
-                    heldoff_possible = sent_at != 0;
-                    out->warming_state = sent_at ? "refreshing" : "scheduled";
-                    if (!sent_at) out->next_warm_at = r->next_warm_at;
-                    out->stops_at = stops_at(r, &d);
+                    bool refreshing = !r->armed;
+                    decision_t d = evaluate(w, r, r->next_warm_at, NULL, NULL);
+                    if (!d.available && !refreshing) {
+                        out->warming_state = "inactive";
+                        out->warming_reason = xstrdup("cache economics unavailable");
+                    } else {
+                        sent_at = refreshing ? r->refresh_sent_at : 0;
+                        heldoff_possible = sent_at != 0;
+                        out->warming_state = sent_at ? "refreshing" : "scheduled";
+                        if (!sent_at) out->next_warm_at = r->next_warm_at;
+                        out->stops_at = stops_at(r, &d);
+                    }
                 }
             }
         }
@@ -1399,10 +1440,8 @@ bool cachewarm_prefix_warm(app_t *a, const ai_model_t *m, int64_t now) {
     cache_warmer_t *w = a->warmer;
     if (w) {
         pthread_mutex_lock(&w->mu);
-        if (w->entry.active && w->entry.model && str_eq(w->arm_session, session_id(a->session)) &&
-            str_eq(w->entry.model->provider, m->provider) && str_eq(w->entry.model->id, m->id)) {
-            expires = MAX(expires, MAX(w->entry.touched_at + ttl_ms(w->entry.model, w->entry.tier), kept_alive_until(&w->entry)));
-        }
+        const centry_t *own = str_eq(w->arm_session, session_id(a->session)) ? entry_for_locked(w, m->provider, m->id) : NULL;
+        if (own) expires = MAX(expires, MAX(own->touched_at + ttl_ms(own->model, own->tier), kept_alive_until(own)));
         pthread_mutex_unlock(&w->mu);
     }
     return now < expires;
