@@ -424,6 +424,9 @@ call to it runs, every session sees.
   credential-redacted JSON-RPC `data`, and the next step. A retryable connection-class failure gets one reconnect and
   replay (`isRetriableConnectionError`, which also covers an expired HTTP session: `Unknown or expired session`, as a
   JSON-RPC error or HTTP status); a stdio server that exits mid-call reports its exit code and is never replayed.
+- Arguments (tool-bridge.ts `omitUnusedOptionalArgs`): an optional property left as `""` or `{}` is a harness
+  placeholder and is not sent, unless the property's schema pins `""` (an `enum`, a `const`, or a non-empty
+  `pattern`) and validates it as a whole; a pattern that does not compile fails that validation.
 - Deadlines (timeout.ts `resolveMCPRequestDeadline`): handshakes and listings use the configured timeout
   (`OMP_MCP_TIMEOUT_MS`, else the server's `timeout`, else 30 s). A `tools/call` without a configured timeout gets
   10 minutes, raised to the wait its own arguments ask for plus 30 s (`timeout`, `timeout_ms`, `timeoutInSeconds`,

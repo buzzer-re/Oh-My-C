@@ -193,6 +193,8 @@ for line in sys.stdin:
             res = {"content": [{"type": "text", "text": "client " + json.dumps(client_info[0])}]}
         elif msg["params"]["arguments"].get("text") == "__meta__":  # what the call carried in _meta (a progress token)
             res = {"content": [{"type": "text", "text": "meta " + json.dumps(msg["params"].get("_meta"))}]}
+        elif msg["params"]["arguments"].get("text") == "__args__":  # the arguments as the server received them
+            res = {"content": [{"type": "text", "text": "args " + json.dumps(msg["params"]["arguments"], sort_keys=True)}]}
         elif msg["params"]["arguments"].get("text") == "__slow__":  # outlasts a 1 s server timeout
             time.sleep(2.5)
             res = {"content": [{"type": "text", "text": "too late"}]}

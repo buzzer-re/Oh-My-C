@@ -789,6 +789,20 @@ check "mcp tool rpc"   'message: MCP error -32000: boom Bearer [redacted]\ncode:
 # next step; an expired session is re-initialized and the call retried once (omp e86bc4fe6e)
 check "mcp progress token" 'Tool said: meta {"progressToken": '  "$B" --model mock/mock-1 -p 'call:mcp__mockmcp_echo_text:{"text":"__meta__"}'
 check "mcp expired session" 'recovered after re-initialize'  "$B" --model mock/mock-1 -p 'call:mcp__mockmcp_echo_text:{"text":"__expired__"}'
+# optional "" and {} are harness placeholders the server never sees, unless the property's schema pins "" (an enum, a
+# const or a pattern accepting it: omp 351525ffe9, cce9b8edab)
+python3 -I - "$T/pinmcp.json" "$ROOT/tests/e2e/mock_mcp.py" <<'PY'
+import json, sys
+schema = {"type": "object", "properties": {"text": {"type": "string"}, "note": {"type": "string"}, "keep": {"type": "string", "enum": ["", "a"]},
+                                           "bad": {"type": "string", "pattern": "^x"}, "any": {"type": "string", "pattern": "^x?$"},
+                                           "meta": {"type": "object"}}, "required": ["text"]}
+json.dump({"mcpServers": {"mockmcp": {"command": "python3", "args": ["-I", sys.argv[2]],
+                                      "env": {"MOCK_MCP_EXTRA_TOOL": "pin", "MOCK_MCP_EXTRA_SCHEMA": json.dumps(schema)}}}}, open(sys.argv[1], "w"))
+PY
+cp "$T/agent/mcp.json" "$T/mcp.json.keep"; cp "$T/pinmcp.json" "$T/agent/mcp.json"
+check "mcp optional placeholders" 'args {"any": "", "keep": "", "text": "__args__"}' \
+    "$B" --model mock/mock-1 --no-session -p 'call:mcp__mockmcp_pin:{"text":"__args__","note":"","keep":"","bad":"","any":"","meta":{}}'
+cp "$T/mcp.json.keep" "$T/agent/mcp.json"
 printf '{"mcpServers":{"mockmcp":{"command":"python3","args":["-I","%s"],"timeout":1000}}}' "$ROOT/tests/e2e/mock_mcp.py" > "$T/agent/mcp.json"
 check "mcp call timeout" 'failure: timeout\nretryable: no\nmessage: Request timeout after 1000ms\nnext: Raise this server'"'"'s `timeout` (ms) in its MCP config or set OMP_MCP_TIMEOUT_MS; the request outcome is unknown.' \
     "$B" --model mock/mock-1 --mode json -p 'call:mcp__mockmcp_echo_text:{"text":"__slow__"}'
