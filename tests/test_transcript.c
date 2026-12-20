@@ -95,6 +95,18 @@ static void test_round_trip(const char *root) {
     json_set_str(think, "thinkingSignature", "sig");
     json_arr_insert(json_get_arr(m, "content"), 0, think);
     add(s, m);
+    /* a native Anthropic compaction: its content is signed, its omc-side files list is not */
+    char *signed_text = xasprintf("## Goal\nfix %s/src/parse.c", cwd_a), *files_a = xasprintf("# %s/src/", cwd_a);
+    json_t *ce = json_obj(), *pd = json_obj(), *an = json_obj();
+    json_set_str(ce, "type", "compaction");
+    json_set_str(ce, "summary", signed_text);
+    json_set_str(an, "provider", "anthropic");
+    json_set_str(an, "content", signed_text);
+    json_set_str(an, "signature", "sig");
+    json_set_str(an, "filesText", files_a);
+    json_set(pd, "anthropicCompaction", an);
+    json_set(ce, "preserveData", pd);
+    session_append_entry(s, ce);
     CHECK(session_ensure_on_disk(s) == 0);
     char *adir = artifacts_dir_for_session(s->file);
     char *spill = path_join(adir, "1.log"), *bin = path_join3(adir, "local", "img.bin");
@@ -108,7 +120,7 @@ static void test_round_trip(const char *root) {
     char *out = path_join(root, "t.jsonl"), *err = NULL;
     transcript_stats_t st;
     CHECK(transcript_export(s, out, &st, &err) == 0);
-    CHECK(st.entries == 2 && st.files == 2);
+    CHECK(st.entries == 3 && st.files == 2);
     /* the export ran under this process's HOME: make it look written on machine A */
     char *text = fs_read(out, NULL), *nl = text ? strchr(text, '\n') : NULL;
     CHECK(nl);
@@ -133,7 +145,7 @@ static void test_round_trip(const char *root) {
     strvec_push(&maps, map);
     char *file = transcript_import(out, cwd_b, sdir_b, &maps, &st, &err);
     CHECK(file && !err);
-    CHECK(st.entries == 2 && st.files == 2 && st.dropped_dirs == 0);
+    CHECK(st.entries == 3 && st.files == 2 && st.dropped_dirs == 0);
     session_t *n = file ? session_open(file, &err) : NULL;
     CHECK(n);
     if (n) {
@@ -144,12 +156,17 @@ static void test_round_trip(const char *root) {
         CHECK(str_eq(json_get_str(n->header, "timestamp"), json_get_str(s->header, "timestamp")));
         json_t *nd = json_get_arr(n->header, "additionalDirectories");
         CHECK(json_len(nd) == 1 && str_eq(json_sv(json_at(nd, 0)), extra_b));
-        CHECK(json_len(n->entries) == 2);
+        CHECK(json_len(n->entries) == 3);
         const json_t *content = json_get_arr(json_get(json_at(n->entries, 1), "message"), "content");
         char *want = xasprintf("Found %s/src/parse.c and %s/notes.md", cwd_b, home_b);
         CHECK(str_eq(json_get_str(json_at(content, 1), "text"), want));
         CHECK(str_eq(json_get_str(json_at(content, 0), "thinking"), thought));
         free(want);
+        const json_t *nan = json_get_obj(json_get_obj(json_at(n->entries, 2), "preserveData"), "anthropicCompaction");
+        char *files_b = xasprintf("# %s/src/", cwd_b);
+        CHECK(str_eq(json_get_str(nan, "content"), signed_text) && str_eq(json_get_str(nan, "signature"), "sig"));
+        CHECK(str_eq(json_get_str(nan, "filesText"), files_b));
+        free(files_b);
         char *nadir = artifacts_dir_for_session(n->file), *nspill = path_join(nadir, "1.log");
         char *nbin = path_join3(nadir, "local", "img.bin");
         char *got = fs_read(nspill, NULL), *want_spill = xasprintf("ls %s\n", cwd_b);
@@ -207,6 +224,8 @@ static void test_round_trip(const char *root) {
     free(bin);
     free(adir);
     free(thought);
+    free(signed_text);
+    free(files_a);
     free(a_path);
     session_free(s);
     free(home_a);

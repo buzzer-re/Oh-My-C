@@ -54,7 +54,8 @@ char *transcript_rewrite_paths(const char *s, size_t len, const strvec_t *from, 
     return sb_detach(&b);
 }
 
-/* provider-signed or encrypted payloads must come back byte-identical, or the provider rejects the replay */
+/* provider-signed or encrypted payloads must come back byte-identical, or the provider rejects the replay (Anthropic:
+ * "`compaction` block `content` does not match its `signature`") */
 static bool keep_key(const char *k) {
     return strstr(k, "ignature") || strstr(k, "ncrypt") || !strncmp(k, "redacted", 8) || str_eq(k, "reasoning_details") ||
            str_eq(k, "id") || str_eq(k, "parentId");
@@ -75,9 +76,11 @@ static void rewrite_json(json_t *j, const strvec_t *from, const strvec_t *to) {
     } else if (json_is_obj(j)) {
         const char *t = json_get_str(j, "type");
         if (str_eq(t, "thinking") || str_eq(t, "redactedThinking") || str_eq(t, "image")) return;
+        /* a payload carrying a provider signature (an Anthropic compaction: {content, signature}) signs its content */
+        bool is_signed = json_get_str(j, "signature") != NULL;
         const char *k;
         json_t *v;
-        json_obj_foreach(j, i, k, v) if (!keep_key(k)) rewrite_json(v, from, to);
+        json_obj_foreach(j, i, k, v) if (!keep_key(k) && !(is_signed && str_eq(k, "content"))) rewrite_json(v, from, to);
     }
 }
 
