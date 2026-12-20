@@ -365,6 +365,15 @@ content and details, lifecycle flags) to ANSI lines at a fixed width. This keeps
 without a running UI. Their input is omp's `details` shape, so a session written by omp renders the
 same in omc.
 
+**URL write cards** (`tc_files.c`, omp `ui/tools/write.tsx` + the `write-card` look in `styles/tools/write.ts`): a
+`write` to `agent://` is a peer message (`✉ IRC ➤ <recipient>` with the receipt outcome or `broadcast · N delivered ·
+N failed`, the message quoted behind a dim rail, three lines collapsed with `… +N more lines ⟦Ctrl+O: Expand⟧`, whole
+and wrapped expanded, receipts on tree branches when several or any failed); `proc://` is `Proc stdin|mode|kill <id>`
+with the service's facts, the input quoted and cancelled jobs on branches; `cfg://` is `Config: <setting> ⟦persist⟧`
+(or `⟦session⟧`, `⟦declined⟧`, `⟦unchanged⟧`) over `previous → value`. While the path streams in and could still
+become one of these URLs the call draws nothing. The write results carry `details.message` (`op`, `from`, `to`,
+`receipts`), `details.proc` and `details.cfg` as omp's do.
+
 **Tool commands in bash cards** (`tc_shell.c`, omp `styles/tools/tool-command.ts`): the cards of the tool commands a
 `bash` run invoked lead its `Output` section, a blank row before what the run printed. A command without a look of its
 own draws the generic card bare (no tint or pad) on one row while collapsed: its tool's icon in muted (the error glyph

@@ -289,7 +289,7 @@ static bool read_result_is_markdown(const tc_call_t *c, const char *raw) {
 
 /* readToolRenderer.renderResult for a read that renders full (an internal URL; a Markdown resource): a Markdown cell
  * for Markdown content, else a code cell numbered from details.displayContent, then an Output section with the
- * resolved path and the truncation warning. proc:// and cfg:// have their own cards upstream (not ported). */
+ * resolved path and the truncation warning. proc:// and cfg:// reads have their own cards upstream (not ported). */
 static bool read_full_card(const tc_call_t *c, int width, strvec_t *out) {
     if (!c->has_result || c->partial) return false;
     const char *raw = json_get_str(c->args, "path");
@@ -587,7 +587,383 @@ static void write_preview(const char *content, const char *lang, bool expanded, 
     free(norm);
 }
 
+/* ---------- URL write cards (write.tsx cardView + styles/tools/write.ts `write-card`) ---------- */
+
+typedef enum { WC_NONE, WC_MESSAGE, WC_PROC, WC_CFG } wcard_t;
+
+static const char *const CARD_SCHEMES[] = {"agent", "proc", "cfg"};
+
+/* splitScheme: `scheme://rest` (scheme `[a-z][a-z0-9+.-]*`, any case); the rest, NULL when `raw` is no URL */
+static const char *url_rest(const char *raw, size_t *scheme_len) {
+    if (!isalpha((unsigned char)raw[0])) return NULL;
+    size_t i = 1;
+    while (isalnum((unsigned char)raw[i]) || raw[i] == '+' || raw[i] == '.' || raw[i] == '-') i++;
+    if (strncmp(raw + i, "://", 3)) return NULL;
+    *scheme_len = i;
+    return raw + i + 3;
+}
+
+/* urlCard: result details name the card before the scheme does */
+static wcard_t url_card(const char *raw, const json_t *details, const char **target) {
+    size_t sl = 0;
+    const char *rest = url_rest(raw, &sl);
+    *target = rest ? rest : "";
+    if (details) {
+        if (json_get(details, "message")) return WC_MESSAGE;
+        if (json_get(details, "proc")) return WC_PROC;
+        if (json_get(details, "cfg")) return WC_CFG;
+    }
+    if (!rest) return WC_NONE;
+    for (size_t k = 0; k < 3; k++)
+        if (strlen(CARD_SCHEMES[k]) == sl && !strncasecmp(raw, CARD_SCHEMES[k], sl)) return (wcard_t)(WC_MESSAGE + k);
+    return WC_NONE;
+}
+
+/* couldBecomeCardUrl: a streaming path that is, or could still become, a card URL */
+static bool could_become_card_url(const char *raw) {
+    size_t n = strlen(raw);
+    for (size_t k = 0; k < 3; k++) {
+        char prefix[16];
+        size_t pl = (size_t)snprintf(prefix, sizeof prefix, "%s://", CARD_SCHEMES[k]);
+        if (!strncasecmp(prefix, raw, MIN(n, pl))) return true;
+    }
+    return false;
+}
+
+/* resultText: every text block, joined by newlines */
+static char *result_text(const json_t *content) {
+    sb_t b = SB_INIT;
+    const json_t *blk;
+    json_arr_foreach(content, i, blk) {
+        const char *t = str_eq(json_get_str(blk, "type"), "text") ? json_get_str(blk, "text") : NULL;
+        if (!t) continue;
+        if (b.len) sb_putc(&b, '\n');
+        sb_append(&b, t);
+    }
+    return sb_detach(&b);
+}
+
+/* fg(slot, bracketed(s)): `⟦s⟧` */
+static char *fg_bracketed(tui_tc_t slot, const char *s) {
+    char *b = xasprintf("%s%s%s", tc_sym("format.bracketLeft"), s, tc_sym("format.bracketRight")), *r = tc_fg(slot, b);
+    free(b);
+    return r;
+}
+
+static bool has_text(const char *s) { return strspn(s, " \t\r\n\v\f") != strlen(s); }
+
+/* ErrorText as the card paints it: errorDetail of the cleaned, trimmed message */
+static void card_error(const json_t *content, const char *fallback, strvec_t *rows) {
+    char *t = result_text(content), *cl = tc_clean_text(*t ? t : fallback), *tr = str_trim(cl);
+    strvec_push_own(rows, tc_error_detail(tr));
+    free(tr), free(cl), free(t);
+}
+
+/* quoteRows: a message quoted behind a dim rail (the tree spine when receipt branches follow, else the quote
+ * border); a peer message (`width` > 0) shows whole and wrapped once expanded, a process input keeps a fixed budget */
+static void quote_rows(const char *body, bool spine, bool expanded, int width, strvec_t *rows) {
+    char *clean = tc_clean_text(body);
+    char *rail = tc_fg(TUI_TC_DIM, tc_sym(spine ? "tree.vertical" : "md.quoteBorder"));
+    char *prefix = xasprintf("  %s ", rail);
+    strvec_t lines = {0}, source = {0};
+    tc_split_lines(clean, &lines);
+    for (size_t i = 0; i < lines.n; i++)
+        if (has_text(lines.v[i])) strvec_push(&source, lines.v[i]);
+    bool whole = expanded && width > 0;
+    size_t shown = whole ? source.n : MIN(source.n, (size_t)(expanded ? 12 : 3));
+    size_t hidden = source.n - shown;
+    int content = width > 0 ? MAX(1, width - 4) : 110, cap = MIN(110, content);
+    bool cut = false;
+    for (size_t i = 0; i < shown; i++) {
+        char *tr = str_trim(source.v[i]), *text = tc_replace_tabs(tr);
+        if (whole) {
+            strvec_t wl = {0};
+            tui_wrap_text_with_ansi(text, content, &wl);
+            for (size_t k = 0; k < wl.n; k++) {
+                char *d = tc_fg(TUI_TC_DIM, wl.v[k]);
+                strvec_push_own(rows, xasprintf("%s%s", prefix, d));
+                free(d);
+            }
+            strvec_free(&wl);
+        } else {
+            cut = cut || tui_visible_width(text) > cap;
+            char *t = tui_truncate_to_width(text, cap, NULL), *d = tc_fg(TUI_TC_DIM, t);
+            strvec_push_own(rows, xasprintf("%s%s", prefix, d));
+            free(d), free(t);
+        }
+        free(text), free(tr);
+    }
+    if (hidden > 0 || cut) {
+        char *marker = hidden > 0 ? xasprintf("\xe2\x80\xa6 +%zu more lines", hidden) : xstrdup("\xe2\x80\xa6");
+        char *hint = expanded ? xstrdup("") : tc_expand_hint();
+        char *t = xasprintf("%s%s%s", marker, expanded ? "" : " ", hint), *d = tc_fg(TUI_TC_DIM, t);
+        strvec_push_own(rows, xasprintf("%s%s", prefix, d));
+        free(d), free(t), free(hint), free(marker);
+    }
+    strvec_free(&source);
+    strvec_free(&lines);
+    free(prefix), free(rail), free(clean);
+}
+
+/* RECEIPT_TONE */
+static tui_tc_t receipt_tone(const char *outcome) {
+    return str_eq(outcome, "failed") ? TUI_TC_ERROR : str_eq(outcome, "revived") ? TUI_TC_WARNING : TUI_TC_SUCCESS;
+}
+
+/* receiptRows: `├─ to ⟦outcome⟧ — error`, eight while collapsed */
+static void receipt_rows(const json_t *receipts, bool expanded, strvec_t *rows) {
+    size_t total = json_len(receipts), shown = expanded ? total : MIN(total, (size_t)8);
+    for (size_t i = 0; i < shown; i++) {
+        const json_t *r = json_at(receipts, i);
+        const char *outcome = json_get_str(r, "outcome") ? json_get_str(r, "outcome") : "";
+        char *br = tc_fg(TUI_TC_DIM, tc_sym(i == shown - 1 && shown == total ? "tree.last" : "tree.branch"));
+        char *to = tc_clean_text(json_get_str(r, "to") ? json_get_str(r, "to") : ""), *tos = tc_fg(TUI_TC_TOOL_OUTPUT, to);
+        char *badge = fg_bracketed(receipt_tone(outcome), outcome);
+        char *row = xasprintf("  %s %s %s", br, tos, badge);
+        const char *err = json_get_str(r, "error");
+        if (err && *err) {
+            char *ce = tc_clean_text(err), *t = xasprintf("%s %s", tc_sym("format.dash"), ce), *e = tc_fg(TUI_TC_ERROR, t);
+            char *joined = xasprintf("%s %s", row, e);
+            free(row);
+            row = joined;
+            free(e), free(t), free(ce);
+        }
+        strvec_push_own(rows, row);
+        free(badge), free(tos), free(to), free(br);
+    }
+    if (total > shown) {
+        char *br = tc_fg(TUI_TC_DIM, tc_sym("tree.last"));
+        char *t = xasprintf("\xe2\x80\xa6 %zu more recipients", total - shown), *m = tc_fg(TUI_TC_MUTED, t);
+        strvec_push_own(rows, xasprintf("  %s %s", br, m));
+        free(m), free(t), free(br);
+    }
+}
+
+/* CancelledJobs + cancelledRows: `└─ ⏹ ⟦bash⟧ build-42 Build assets 2.0s ⟦cancelled⟧` */
+static void cancelled_rows(const json_t *proc, strvec_t *rows) {
+    const json_t *outcomes = json_get_arr(proc, "cancelled");
+    if (!str_eq(json_get_str(proc, "op"), "cancel") || !json_len(outcomes)) return;
+    size_t n = json_len(outcomes);
+    for (size_t i = 0; i < n; i++) {
+        const json_t *o = json_at(outcomes, i), *job = NULL, *x;
+        const char *id = json_get_str(o, "id") ? json_get_str(o, "id") : "";
+        const char *status = json_get_str(o, "status") ? json_get_str(o, "status") : "";
+        json_arr_foreach(json_get_arr(proc, "jobs"), k, x) if (!job && str_eq(json_get_str(x, "id"), id)) job = x;
+        char *br = tc_fg(TUI_TC_DIM, tc_sym(i == n - 1 ? "tree.last" : "tree.branch"));
+        char *badge = fg_bracketed(str_eq(status, "cancelled") ? TUI_TC_WARNING : TUI_TC_ERROR, status);
+        if (!job) {
+            char *cid = tc_clean_text(id), *ids = tc_fg(TUI_TC_TOOL_OUTPUT, cid);
+            strvec_push_own(rows, xasprintf("  %s %s %s", br, ids, badge));
+            free(ids), free(cid);
+        } else {
+            const char *js = json_get_str(job, "status") ? json_get_str(job, "status") : "";
+            tc_status_t st = str_eq(js, "cancelled") ? TC_ST_ABORTED
+                             : str_eq(js, "failed")  ? TC_ST_ERROR
+                             : str_eq(js, "running") ? TC_ST_RUNNING
+                                                     : TC_ST_SUCCESS;
+            char *icon = tc_status_icon(st, -1);
+            tui_tc_t tslot = str_eq(js, "failed") ? TUI_TC_ERROR : str_eq(js, "cancelled") ? TUI_TC_WARNING : TUI_TC_ACCENT;
+            char *type = fg_bracketed(tslot, json_get_str(job, "type") ? json_get_str(job, "type") : "job");
+            char *cid = tc_clean_text(id), *ids = tc_fg(TUI_TC_TOOL_OUTPUT, cid);
+            char *cl = tc_clean_text(json_get_str(job, "label") ? json_get_str(job, "label") : ""), *lab = tc_fg(TUI_TC_DIM, cl);
+            char *dur = tc_format_duration(json_get_int(job, "durationMs", 0)), *durs = tc_fg(TUI_TC_DIM, dur);
+            strvec_push_own(rows, xasprintf("  %s %s %s %s %s %s %s", br, icon, type, ids, lab, durs, badge));
+            free(durs), free(dur), free(lab), free(cl), free(ids), free(cid), free(type), free(icon);
+        }
+        free(badge), free(br);
+    }
+}
+
+/* the card's head: `icon title: description meta · meta ⟦badge⟧` (meta pre-styled, joined by a dim ` · `); takes `icon` */
+static char *card_head(char *icon, const char *title, const char *description, const strvec_t *meta, const strvec_t *badges) {
+    sb_t b = SB_INIT;
+    sb_append(&b, icon);
+    sb_putc(&b, ' ');
+    tc_fg_sb(&b, TUI_TC_ACCENT, title);
+    if (description && *description) {
+        sb_append(&b, ": ");
+        tc_fg_sb(&b, TUI_TC_MUTED, description);
+    }
+    if (meta->n) {
+        char *sep = tc_fg(TUI_TC_DIM, " \xc2\xb7 ");
+        sb_t m = SB_INIT;
+        for (size_t i = 0; i < meta->n; i++) {
+            if (i) sb_append(&m, sep);
+            sb_append(&m, meta->v[i]);
+        }
+        sb_putc(&b, ' ');
+        tc_fg_sb(&b, TUI_TC_DIM, sb_cstr(&m));
+        sb_free(&m);
+        free(sep);
+    }
+    for (size_t i = 0; i < badges->n; i++) {
+        sb_putc(&b, ' ');
+        sb_append(&b, badges->v[i]);
+    }
+    free(icon);
+    return sb_detach(&b);
+}
+
+/* messageView: `✉ IRC ➤ recipient delivered`, the message quoted, receipts on branches */
+static void message_card(const tc_call_t *c, const char *target, const char *body, int width, strvec_t *rows) {
+    const json_t *d = c->has_result ? json_get_obj(c->details, "message") : NULL;
+    const char *who = json_get_str(d, "toLabel");
+    if (!who || !*who) who = json_get_str(d, "to");
+    if (!who || !*who) who = *target ? target : "\xe2\x80\xa6";
+    char *recipient = tc_clean_text(who);
+    const json_t *receipts = json_get_arr(d, "receipts");
+    size_t nr = json_len(receipts), delivered = 0;
+    for (size_t i = 0; i < nr; i++)
+        if (!str_eq(json_get_str(json_at(receipts, i), "outcome"), "failed")) delivered++;
+    size_t failed = nr - delivered;
+    strvec_t meta = {0}, badges = {0};
+    if (str_eq(recipient, "all")) strvec_push_own(&meta, tc_fg(TUI_TC_DIM, "broadcast"));
+    if (nr == 1) {
+        const char *o = json_get_str(json_at(receipts, 0), "outcome") ? json_get_str(json_at(receipts, 0), "outcome") : "";
+        strvec_push_own(&meta, tc_fg(receipt_tone(o), o));
+    } else if (nr > 1) {
+        char buf[48];
+        if (delivered) snprintf(buf, sizeof buf, "%zu delivered", delivered), strvec_push_own(&meta, tc_fg(TUI_TC_SUCCESS, buf));
+        if (failed) snprintf(buf, sizeof buf, "%zu failed", failed), strvec_push_own(&meta, tc_fg(TUI_TC_ERROR, buf));
+    }
+    bool error = c->is_error || (failed > 0 && delivered == 0);
+    char *icon = !c->has_result ? tc_status_icon(TC_ST_PENDING, -1)
+                 : error        ? tc_status_icon(TC_ST_ERROR, -1)
+                                : tc_styled_sym("tool.irc", TUI_TC_ACCENT);
+    char *title = xasprintf("IRC %s %s", tc_sym("nav.selected"), recipient);
+    strvec_push_own(rows, card_head(icon, title, NULL, &meta, &badges));
+    if (c->has_result && c->is_error && nr == 0) card_error(c->content, "Message delivery failed.", rows);
+    else {
+        bool spine = nr > 1 || failed > 0; /* the receipts list follows */
+        if (has_text(body)) quote_rows(body, spine, c->expanded, width, rows);
+        if (c->has_result && nr == 0) { /* NoteText */
+            char *t = result_text(c->content), *cl = tc_clean_text(*t ? t : "No live peers to broadcast to.");
+            char *m = tc_fg(TUI_TC_MUTED, cl);
+            strvec_push_own(rows, xasprintf("  %s", m));
+            free(m), free(cl), free(t);
+        }
+        if (spine) receipt_rows(receipts, c->expanded, rows);
+    }
+    free(title);
+    strvec_free(&meta);
+    free(recipient);
+}
+
+/* daemonFacts: a service's state and facts (`ready`, `pid 4123`, `up 13.2s`, `persistent`) */
+static void daemon_facts(const json_t *daemon, strvec_t *meta) {
+    const char *state = json_get_str(daemon, "state") ? json_get_str(daemon, "state") : "unknown";
+    tui_tc_t tone = str_eq(state, "ready") || str_eq(state, "running") ? TUI_TC_SUCCESS
+                    : str_eq(state, "failed")                         ? TUI_TC_ERROR
+                                                                      : TUI_TC_WARNING;
+    strvec_push_own(meta, tc_fg(tone, state));
+    if (json_get(daemon, "pid")) strvec_push_own(meta, xasprintf("pid %lld", (long long)json_get_int(daemon, "pid", 0)));
+    if (json_get(daemon, "startedAt")) {
+        bool exited = json_get(daemon, "exitedAt") != NULL;
+        int64_t end = exited ? json_get_int(daemon, "exitedAt", 0) : now_ms();
+        char *dur = tc_format_duration(MAX(0, end - json_get_int(daemon, "startedAt", 0)));
+        strvec_push_own(meta, xasprintf("%s %s", exited ? "ran" : "up", dur));
+        free(dur);
+    }
+    if (json_get_bool(daemon, "detached", false)) strvec_push(meta, "detached");
+    else if (json_get_bool(daemon, "persist", false)) strvec_push(meta, "persistent");
+}
+
+/* procView: `✔ Proc stdin|mode|kill <id>` with the service's facts, the input quoted, cancelled jobs */
+static void proc_card(const tc_call_t *c, const char *target, const char *content, strvec_t *rows) {
+    size_t tl = strlen(target), idl = tl;
+    const char *action = "stdin";
+    if (tl >= 5 && !strcmp(target + tl - 5, "/kill")) action = "kill", idl = tl - 5;
+    else if (tl >= 5 && !strcmp(target + tl - 5, "/mode")) action = "mode", idl = tl - 5;
+    char *id = xstrndup(target, idl), *shown = tc_clean_text(*id ? id : "\xe2\x80\xa6");
+    const json_t *d = c->has_result && !c->is_error ? json_get_obj(c->details, "proc") : NULL;
+    const json_t *daemon = json_get_obj(d, "daemon");
+    strvec_t meta = {0}, badges = {0};
+    if (daemon) daemon_facts(daemon, &meta);
+    else if (str_eq(action, "mode") && content && *content) strvec_push_own(&meta, tc_clean_text(content));
+    tc_status_t st = !c->has_result ? TC_ST_PENDING : c->is_error ? TC_ST_ERROR : str_eq(action, "kill") ? TC_ST_ABORTED : TC_ST_SUCCESS;
+    char *title = xasprintf("Proc %s %s", action, shown);
+    strvec_push_own(rows, card_head(tc_status_icon(st, -1), title, NULL, &meta, &badges));
+    if (c->has_result && c->is_error) card_error(c->content, "Process operation failed.", rows);
+    else {
+        if (content && str_eq(action, "stdin") && has_text(content)) quote_rows(content, false, c->expanded, 0, rows);
+        if (d) cancelled_rows(d, rows);
+    }
+    free(title);
+    strvec_free(&meta);
+    free(shown), free(id);
+}
+
+/* cfgView: `✔ Config: path ⟦persist⟧`, then `previous → value` */
+static void cfg_card(const tc_call_t *c, const char *target, const char *content, strvec_t *rows) {
+    const json_t *d = c->has_result ? json_get_obj(c->details, "cfg") : NULL;
+    size_t tl = strlen(target);
+    bool save_suffix = tl >= 5 && !strcmp(target + tl - 5, "/save");
+    bool save = json_is_bool(json_get(d, "save")) ? json_get_bool(d, "save", false) : save_suffix;
+    char *path;
+    if (json_get_str(d, "path")) path = xstrdup(json_get_str(d, "path"));
+    else {
+        path = xstrndup(target, save_suffix ? tl - 5 : tl);
+        for (char *p = path; *p; p++)
+            if (*p == '/') *p = '.';
+    }
+    const char *outcome = json_get_str(d, "outcome");
+    strvec_t meta = {0}, badges = {0};
+    bool failed = c->has_result && c->is_error;
+    if (!failed) {
+        strvec_push_own(&badges, fg_bracketed(save ? TUI_TC_ACCENT : TUI_TC_MUTED, save ? "persist" : "session"));
+        if (str_eq(outcome, "declined")) strvec_push_own(&badges, fg_bracketed(TUI_TC_WARNING, "declined"));
+        if (str_eq(outcome, "unchanged")) strvec_push_own(&badges, fg_bracketed(TUI_TC_MUTED, "unchanged"));
+        if (json_get(d, "presetEdit")) strvec_push_own(&badges, fg_bracketed(TUI_TC_WARNING, "preset edit"));
+    }
+    tc_status_t st = !c->has_result ? TC_ST_PENDING : failed ? TC_ST_ERROR : str_eq(outcome, "declined") ? TC_ST_WARNING : TC_ST_SUCCESS;
+    strvec_push_own(rows, card_head(tc_status_icon(st, -1), "Config", path, &meta, &badges));
+    if (failed) card_error(c->content, "Settings write failed.", rows);
+    else {
+        char *trimmed = content ? str_trim(content) : NULL;
+        const char *nv = json_get_str(d, "value") ? json_get_str(d, "value") : trimmed ? trimmed : "\xe2\x80\xa6";
+        /* looseSpans: a span's surrounding spaces stay unstyled */
+        char *next = tc_clean_text(nv), *nt = str_trim(next), *ns = *nt ? tc_fg(TUI_TC_TOOL_OUTPUT, nt) : xstrdup("");
+        char *arrow = tc_fg(TUI_TC_DIM, "\xe2\x86\x92");
+        if (d) {
+            char *prev = tc_clean_text(json_get_str(d, "previous") ? json_get_str(d, "previous") : "");
+            char *pt = str_trim(prev), *ps = *pt ? tc_fg(TUI_TC_DIM, pt) : xstrdup("");
+            strvec_push_own(rows, xasprintf("  %s %s %s", ps, arrow, ns));
+            free(ps), free(pt), free(prev);
+        } else strvec_push_own(rows, xasprintf("  %s %s", arrow, ns));
+        if (json_get_str(d, "effective")) {
+            char *eff = tc_clean_text(json_get_str(d, "effective"));
+            char *t = xasprintf("still %s: a higher-precedence layer overrides the saved value", eff), *w = tc_fg(TUI_TC_WARNING, t);
+            strvec_push_own(rows, xasprintf("  %s", w));
+            free(w), free(t), free(eff);
+        }
+        free(arrow), free(ns), free(nt), free(next), free(trimmed);
+    }
+    strvec_free(&badges);
+    free(path);
+}
+
+/* A write to an `agent://`, `proc://` or `cfg://` URL as its card. True when handled, with no rows while the path
+ * streams in and could still become a card URL (only the label is known: the look draws nothing). */
+static bool url_write_card(const tc_call_t *c, int width, strvec_t *out) {
+    const json_t *pv = json_get(c->args, "file_path");
+    if (!json_is_str(pv)) pv = json_get(c->args, "path");
+    const char *raw = json_sv(pv);
+    if (!c->has_result && raw && !json_get(c->args, "content") && !c->args_complete && could_become_card_url(raw)) return true;
+    const char *target;
+    wcard_t kind = url_card(raw ? raw : "", c->has_result ? c->details : NULL, &target);
+    if (kind == WC_NONE) return false;
+    const char *content = json_get_str(c->args, "content");
+    strvec_t rows = {0};
+    if (kind == WC_MESSAGE) message_card(c, target, content ? content : "", width, &rows);
+    else if (kind == WC_PROC) proc_card(c, target, content, &rows);
+    else cfg_card(c, target, content, &rows);
+    for (size_t i = 0; i < rows.n; i++) strvec_push_own(out, tui_truncate_to_width(rows.v[i], width, NULL));
+    strvec_free(&rows);
+    return true;
+}
+
 void tc_write(const tc_call_t *c, int width, strvec_t *out) {
+    if (url_write_card(c, width, out)) return;
     const char *raw = json_get_str(c->args, "path");
     if (!raw) raw = json_get_str(c->args, "file_path");
     if (!raw) raw = "";

@@ -2001,8 +2001,28 @@ bool agents_irc_enabled(int depth) {
     return max < 0 || depth < max;
 }
 
-char *agents_send(tool_env_t *env, const char *to, const char *body, bool progress, bool *is_error) {
+/* the write result's details for a send: {message: {op: "send", from, to}} (receipts added by the caller) */
+static json_t *send_details(const char *from, const char *to) {
+    json_t *m = json_obj(), *d = json_obj();
+    json_set_str(m, "op", "send");
+    json_set_str(m, "from", from);
+    json_set_str(m, "to", to);
+    json_set(d, "message", m);
+    return d;
+}
+
+/* IrcBus receipt {to, outcome, error?}: outcome NULL is a failed delivery */
+static void push_receipt(json_t *receipts, const char *to, const char *outcome, const char *err) {
+    json_t *r = json_obj();
+    json_set_str(r, "to", to);
+    json_set_str(r, "outcome", outcome ? outcome : "failed");
+    if (!outcome && err) json_set_str(r, "error", err);
+    json_push(receipts, r);
+}
+
+char *agents_send(tool_env_t *env, const char *to, const char *body, bool progress, bool *is_error, json_t **details) {
     *is_error = true;
+    *details = NULL;
     const char *self = env_id(env);
     if (!self || !agents_irc_enabled(env->subagent_depth)) return xstrdup("Peer messaging is unavailable in this session.");
     char *from = xstrdup(self);
@@ -2012,7 +2032,7 @@ char *agents_send(tool_env_t *env, const char *to, const char *body, bool progre
     if (!*dest) res = xstrdup("A recipient is required.");
     else if (progress && str_eq(dest, "all")) res = xstrdup("agent://all broadcasts cannot be ?progress updates.");
     else if (!*trimmed) res = xstrdup("agent:// messages require non-empty content.");
-    else if (str_eq(dest, from)) res = xstrdup("Cannot send a message to yourself.");
+    else if (str_eq(dest, from)) res = xstrdup("Cannot send a message to yourself."), *details = send_details(from, dest);
     free(trimmed);
     bool all = str_eq(dest, "all");
     if (!res && all) {
@@ -2021,7 +2041,10 @@ char *agents_send(tool_env_t *env, const char *to, const char *body, bool progre
         aref_t *me = find_locked(from);
         bool is_main = me && me->is_main;
         pthread_mutex_unlock(&g_mu);
-        if (!is_main) res = xstrdup("Only the main agent can broadcast. Message the one agent that can answer via `agent://<id>`.");
+        if (!is_main) {
+            res = xstrdup("Only the main agent can broadcast. Message the one agent that can answer via `agent://<id>`.");
+            *details = send_details(from, dest);
+        }
     }
     if (res) {
         free(from);
@@ -2037,10 +2060,14 @@ char *agents_send(tool_env_t *env, const char *to, const char *body, bool progre
         sb_t b = SB_INIT;
         size_t ok = 0;
         sb_t rows = SB_INIT;
+        *details = send_details(from, dest);
+        json_t *receipts = json_arr();
+        json_set(json_get(*details, "message"), "receipts", receipts);
         for (size_t i = 0; i < targets.n; i++) {
             const char *oc;
             char *err = NULL;
             deliver(from, targets.v[i], body, (irc_flags_t){.broadcast = true}, &oc, &err);
+            push_receipt(receipts, targets.v[i], oc, err ? err : "not running");
             if (oc) ok++;
             if (oc) sb_appendf(&rows, "\n- %s: %s", targets.v[i], oc);
             else sb_appendf(&rows, "\n- %s: failed \xE2\x80\x94 %s", targets.v[i], err ? err : "not running");
@@ -2093,6 +2120,10 @@ char *agents_send(tool_env_t *env, const char *to, const char *body, bool progre
             pthread_mutex_unlock(&g_mu);
         }
         *is_error = !ok;
+        *details = send_details(from, dest);
+        json_t *receipts = json_arr();
+        push_receipt(receipts, dest, ok ? "delivered" : NULL, text);
+        json_set(json_get(*details, "message"), "receipts", receipts);
         res = text ? text : ok ? xasprintf("Delivered to %s.", dest) : xasprintf("Failed: %s could not be reached.", dest);
         free(from);
         free(dest);
@@ -2101,6 +2132,10 @@ char *agents_send(tool_env_t *env, const char *to, const char *body, bool progre
     const char *oc;
     char *err = NULL;
     deliver(from, dest, body, (irc_flags_t){.progress = progress}, &oc, &err);
+    *details = send_details(from, dest);
+    json_t *receipts = json_arr();
+    push_receipt(receipts, dest, oc, err);
+    json_set(json_get(*details, "message"), "receipts", receipts);
     if (oc) {
         *is_error = false;
         res = xasprintf("Delivered to %s.", dest);

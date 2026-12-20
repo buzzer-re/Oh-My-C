@@ -1,0 +1,260 @@
+[
+ {
+  "user": "coordinate with the reviewer"
+ },
+ {
+  "entry": {
+   "type": "message",
+   "message": {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "thinking",
+      "thinking": "I should tell the reviewer what changed before asking for a review."
+     },
+     {
+      "type": "text",
+      "text": "I'll message the reviewer first."
+     }
+    ],
+    "api": "openai-completions",
+    "provider": "mock",
+    "model": "mock-1",
+    "usage": {
+     "input": 100,
+     "output": 20,
+     "cacheRead": 0,
+     "cacheWrite": 0,
+     "totalTokens": 120,
+     "cost": {
+      "input": 0,
+      "output": 0,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "total": 0
+     }
+    },
+    "stopReason": "stop",
+    "timestamp": 1793534400000
+   }
+  }
+ },
+ {
+  "tool": "write",
+  "args": {
+   "path": "agent://Reviewer",
+   "content": "The parser fix is in src/parse.c.\nPlease review the bounds check on line 42, especially the branch that handles an empty buffer followed by a trailing escape sequence, which used to read one byte past the end.\nAlso check the new test.\nThen reply with findings.\nThanks!"
+  },
+  "text": "Delivered to Reviewer.",
+  "details": {
+   "message": {
+    "op": "send",
+    "from": "Main",
+    "to": "Reviewer",
+    "receipts": [
+     {
+      "to": "Reviewer",
+      "outcome": "delivered"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "tool": "write",
+  "args": {
+   "path": "agent://all",
+   "content": "Freeze merges for ten minutes."
+  },
+  "text": "Broadcast delivered to 2 of 3 peer(s).\n- A: delivered\n- B: woken\n- C: failed \u2014 not running",
+  "details": {
+   "message": {
+    "op": "send",
+    "from": "Main",
+    "to": "all",
+    "receipts": [
+     {
+      "to": "A",
+      "outcome": "delivered"
+     },
+     {
+      "to": "B",
+      "outcome": "woken"
+     },
+     {
+      "to": "C",
+      "outcome": "failed",
+      "error": "not running"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "tool": "write",
+  "args": {
+   "path": "cfg://display/tabWidth/save",
+   "content": "4"
+  },
+  "text": "display.tabWidth = 4 (saved)",
+  "details": {
+   "cfg": {
+    "path": "display.tabWidth",
+    "save": true,
+    "previous": "3",
+    "value": "4",
+    "outcome": "applied"
+   }
+  }
+ },
+ {
+  "tool": "write",
+  "args": {
+   "path": "agent://Ghost",
+   "content": "hello"
+  },
+  "text": "Failed: Ghost is not running.",
+  "isError": true,
+  "details": {
+   "message": {
+    "op": "send",
+    "from": "Main",
+    "to": "Ghost",
+    "receipts": [
+     {
+      "to": "Ghost",
+      "outcome": "failed",
+      "error": "not running"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "tool": "write",
+  "args": {
+   "path": "proc://build-1/kill",
+   "content": ""
+  },
+  "text": "Cancelled build-1",
+  "details": {
+   "proc": {
+    "op": "cancel",
+    "jobs": [
+     {
+      "id": "build-1",
+      "type": "bash",
+      "status": "cancelled",
+      "label": "Build assets",
+      "durationMs": 2000
+     }
+    ],
+    "cancelled": [
+     {
+      "id": "build-1",
+      "status": "cancelled"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "tool": "write",
+  "args": {
+   "path": "cfg://compaction/enabled",
+   "content": "false"
+  },
+  "text": "declined",
+  "details": {
+   "cfg": {
+    "path": "compaction.enabled",
+    "save": false,
+    "previous": "true",
+    "value": "false",
+    "outcome": "declined",
+    "effective": "true"
+   }
+  }
+ },
+ {
+  "tool": "write",
+  "args": {
+   "path": "cfg://bogus/key",
+   "content": "1"
+  },
+  "text": "Error: Unknown setting: bogus.key",
+  "isError": true
+ },
+ {
+  "tool": "write",
+  "args": {
+   "path": "proc://web",
+   "content": "reload\n"
+  },
+  "text": "Sent input to web [service] \u2014 ready \u2014 up 3.2s",
+  "details": {
+   "proc": {
+    "action": "stdin",
+    "daemon": {
+     "name": "web",
+     "state": "ready",
+     "pid": 4123,
+     "startedAt": 1793534400000,
+     "exitedAt": 1793534403200,
+     "persist": true
+    },
+    "input": "reload\n"
+   },
+   "touchesNoFiles": true
+  }
+ },
+ {
+  "tool": "write",
+  "args": {
+   "path": "proc://web/mode",
+   "content": "detached"
+  },
+  "text": "web; mode=detached",
+  "details": {
+   "proc": {
+    "action": "mode",
+    "daemon": {
+     "name": "web",
+     "state": "exited",
+     "startedAt": 1793534400000,
+     "exitedAt": 1793534460000,
+     "detached": true
+    },
+    "mode": "detached"
+   },
+   "touchesNoFiles": true
+  }
+ },
+ {
+  "tool": "write",
+  "args": {
+   "path": "agent://Solo",
+   "content": "ping"
+  },
+  "text": "Queued for Solo (not started yet; delivered when it starts).",
+  "details": {
+   "message": {
+    "op": "send",
+    "from": "Main",
+    "to": "Solo"
+   }
+  }
+ },
+ {
+  "tool": "write",
+  "args": {
+   "path": "agent://Off",
+   "content": "ping"
+  },
+  "text": "Peer messaging is unavailable in this session.",
+  "isError": true
+ },
+ {
+  "say": "Done. The reviewer has the details.\n\n> [!NOTE]\n> Merges are frozen for ten minutes."
+ }
+]
