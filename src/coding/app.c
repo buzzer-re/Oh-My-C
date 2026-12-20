@@ -2605,7 +2605,24 @@ static const ai_model_t *restore_session_model(const session_context_t *sc, cons
     return NULL;
 }
 
-static void load_session_into_agent(app_t *a) {
+/* restoreThinkingLevel: "auto" restores auto thinking (provisional, unresolved), a level name pins it */
+static void restore_thinking_selector(app_t *a, const char *level) {
+    ai_effort_t e;
+    if (str_eq(level, "auto")) {
+        a->auto_thinking = true;
+        a->auto_resolved = -1;
+        a->thinking = autothink_provisional(a->model, &e) ? e : EFFORT_OFF;
+        a->agent->thinking = a->thinking;
+    } else if (level && effort_parse(level, &e) == 0) {
+        a->auto_thinking = false;
+        a->auto_resolved = -1;
+        a->thinking = e;
+        a->agent->thinking = e;
+    }
+}
+
+/* `switching`: AgentSession.switchSession, where a path with no saved thinking choice takes the configured default */
+static void load_session_into_agent_as(app_t *a, bool switching) {
     xdnotice_reset_announced(a); /* the replaced transcript's notices no longer apply */
     session_context_t sc;
     build_context_for_model(a, a->model, &sc);
@@ -2633,38 +2650,18 @@ static void load_session_into_agent(app_t *a) {
     if (sc.has_service_tier) modelctl_tiers_from_json(sc.service_tier, &tiers);
     else modelctl_tiers_from_settings(&tiers);
     app_restore_service_tiers(a, &tiers);
-    /* pickInitialThinkingLevel: the session's thinking entry, else the restored selector's `:level` */
-    if (!sc.thinking && restored && restored_level && !a->opts.thinking) {
-        ai_effort_t e;
-        if (str_eq(restored_level, "auto")) {
-            a->auto_thinking = true;
-            a->auto_resolved = -1;
-            a->thinking = autothink_provisional(a->model, &e) ? e : EFFORT_OFF;
-            a->agent->thinking = a->thinking;
-        } else if (effort_parse(restored_level, &e) == 0) {
-            a->auto_thinking = false;
-            a->auto_resolved = -1;
-            a->thinking = e;
-            a->agent->thinking = e;
-        }
-    }
-    if (sc.thinking && !a->opts.thinking) {
-        ai_effort_t e;
-        if (str_eq(sc.thinking_configured, "auto")) { /* restoreThinkingLevel(auto): provisional, unresolved */
-            a->auto_thinking = true;
-            a->auto_resolved = -1;
-            a->thinking = autothink_provisional(a->model, &e) ? e : EFFORT_OFF;
-            a->agent->thinking = a->thinking;
-        } else if (effort_parse(sc.thinking, &e) == 0) {
-            a->auto_thinking = false;
-            a->auto_resolved = -1;
-            a->thinking = e;
-            a->agent->thinking = e;
-        }
+    /* pickInitialThinkingLevel: the session's saved thinking choice, else (startup) the restored selector's `:level`;
+     * switchSession takes the configured default instead */
+    if (!a->opts.thinking) {
+        if (sc.thinking) restore_thinking_selector(a, str_eq(sc.thinking_configured, "auto") ? "auto" : sc.thinking);
+        else if (switching) restore_thinking_selector(a, settings_str("defaultThinkingLevel", "high"));
+        else if (restored && restored_level) restore_thinking_selector(a, restored_level);
     }
     settle_persistent(a);
     session_context_free(&sc);
 }
+
+static void load_session_into_agent(app_t *a) { load_session_into_agent_as(a, false); }
 
 /* a history rewrite (compaction, shake, pruning): the history the head's cache covered is gone, so held drift folds now */
 void app_reload_context(app_t *a) {
@@ -5176,7 +5173,7 @@ int app_switch_session(app_t *a, const char *path, char **err) {
     app_bind_artifacts(a, NULL);
     app_bind_local(a);
     app_set_agent_session_id(a, xstrdup(session_id(s)));
-    load_session_into_agent(a);
+    load_session_into_agent_as(a, true);
     head_restart(a);
     app_note_folder(a);
     a->title_done = s->title != NULL;
