@@ -267,3 +267,13 @@ display.toolActivity	wired	src/modes/interactive.c (startup), src/ui/settings.c 
 tier.devin	inert	no Devin fast lanes (priorityLane comes from Devin model discovery, which omc lacks)
 act.enabled	inert	added in omp v19.3-19.4 (browser tab.act / computer-use win.act): browser and computer tools are out of scope
 enabledExtensions	wired	src/config/settings.c settings_extension_disabled subtracts it from disabledExtensions (commands, skills)
+live.provider	oos	realtime voice audio (added in omp v19.8)
+live.idleStopMinutes	oos	realtime voice audio (added in omp v19.8)
+providers.antigravity-cli.conversationSweep	oos	antigravity-cli provider (added in omp v19.8)
+providers.deltaTunnel	oos	Stencil Cloud / omp pass delta tunnel (omp-hosted, added in omp v19.8)
+display.requestStatusDelaySeconds	inert	added in omp v19.8: stream ce wires the delayed request status line
+paste.autoFileThreshold	inert	added in omp v19.8: stream ce wires large pastes saved to local://
+tools.textToolCalls	inert	added in omp v19.8: stream a wires text tool-call recovery gating
+mcp.namespaceThreshold	inert	added in omp v19.8: stream d wires large MCP servers as one bash command namespace
+steeringTarget	inert	added in omp v19.8: stream d wires aside answers for messages sent mid-run
+task.promptCacheFanout	inert	added in omp v19.8: stream d wires the shared prompt-cache head for sibling subagents

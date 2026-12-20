@@ -92,10 +92,10 @@ def fail(step, detail=""):
 
 if not wait_out("mock-1", 15):
     fail("startup", out[-300:])
-if not wait_out("What's New", 2) or not wait_out("Updated to v19.7.0", 1):
+if not wait_out("What's New", 2) or not wait_out("Updated to v19.8.6", 1):
     fail("release notes", out[-800:])
 with open(os.path.join(agent, "last-changelog-version")) as f:
-    if f.read().strip() != "19.7.0":
+    if f.read().strip() != "19.8.6":
         fail("marker advanced")
 pump(0.8)
 

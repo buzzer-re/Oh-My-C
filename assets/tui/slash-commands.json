@@ -81,7 +81,9 @@
   "icon": "plan",
   "description": "Toggle plan mode (agent plans before executing)",
   "inlineHint": "[prompt]",
+  "acpInputHint": "[on|off|prompt]",
   "allowArgs": true,
+  "handle": true,
   "handleTui": true
  },
  {
@@ -1076,7 +1078,7 @@
   "icon": "compress",
   "description": "Manually compact the session context",
   "acpDescription": "Compact the conversation",
-  "acpInputHint": "[${COMPACT_MODES.map(mode => mode.name).join(\"|\")}] [focus]",
+  "acpInputHint": "[remote|snapcompact|handoff|spotlight|shake|smolscan|soft] [focus]",
   "allowArgs": true,
   "subcommands": [
    {
@@ -1117,10 +1119,25 @@
   "handleTui": true
  },
  {
-  "name": "refresh",
+  "name": "reload",
+  "aliases": [
+   "refresh"
+  ],
   "icon": "restart",
-  "description": "Apply held context changes now (tools, MCP, skills, settings); breaks the prompt cache once",
-  "acpDescription": "Apply held context changes now",
+  "description": "Reload everything that reaches the context (prompt files, rules, skills, agents, commands, MCP) and apply it now; breaks the prompt cache once",
+  "acpDescription": "Reload context sources and apply them now (`keep` keeps the prompt cache)",
+  "acpInputHint": "[tree] [keep]",
+  "allowArgs": true,
+  "subcommands": [
+   {
+    "name": "tree",
+    "description": "Also reload every live subagent below this session"
+   },
+   {
+    "name": "keep",
+    "description": "Reload without breaking the prompt cache; changes apply at the next prompt refresh"
+   }
+  ],
   "handle": true
  },
  {
@@ -1462,14 +1479,6 @@
   "handle": true
  },
  {
-  "name": "reload-plugins",
-  "icon": "restart",
-  "description": "Reload plugin skills, commands, agents, and MCP (restart for extension hooks/tools)",
-  "acpDescription": "Reload plugin skills and commands (restart for extension hooks/tools)",
-  "handle": true,
-  "handleTui": true
- },
- {
   "name": "skills",
   "icon": "skill",
   "description": "Search, install, and update registry skills; review learned skills",
@@ -1521,7 +1530,7 @@
  {
   "name": "live",
   "icon": "voice",
-  "description": "Start Codex-backed realtime voice mode",
+  "description": "Start realtime voice mode (Codex or Stencil Cloud)",
   "handleTui": true
  },
  {

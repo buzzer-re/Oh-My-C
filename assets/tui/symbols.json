@@ -21,6 +21,7 @@
    "boxSharp.topLeft": "+",
    "boxSharp.topRight": "+",
    "boxSharp.vertical": "|",
+   "btw.aside": ">",
    "btw.rail": "|",
    "checkbox.checked": "[x]",
    "checkbox.unchecked": "[ ]",
@@ -359,6 +360,7 @@
    "boxSharp.topLeft": "┌",
    "boxSharp.topRight": "┐",
    "boxSharp.vertical": "│",
+   "btw.aside": "󰍨",
    "btw.rail": "▎",
    "checkbox.checked": "",
    "checkbox.unchecked": "",
@@ -697,6 +699,7 @@
    "boxSharp.topLeft": "┌",
    "boxSharp.topRight": "┐",
    "boxSharp.vertical": "│",
+   "btw.aside": "↳",
    "btw.rail": "▎",
    "checkbox.checked": "☑",
    "checkbox.unchecked": "☐",
@@ -1032,16 +1035,14 @@
   },
   "nerd": {
    "activity": [
-    "⠋",
     "⠙",
-    "⠹",
     "⠸",
-    "⠼",
-    "⠴",
-    "⠦",
-    "⠧",
+    "⢰",
+    "⣠",
+    "⣄",
+    "⡆",
     "⠇",
-    "⠏"
+    "⠋"
    ],
    "status": [
     "󱑖",
@@ -1060,16 +1061,14 @@
   },
   "unicode": {
    "activity": [
-    "⠋",
     "⠙",
-    "⠹",
     "⠸",
-    "⠼",
-    "⠴",
-    "⠦",
-    "⠧",
+    "⢰",
+    "⣠",
+    "⣄",
+    "⡆",
     "⠇",
-    "⠏"
+    "⠋"
    ],
    "status": [
     "⣾",
