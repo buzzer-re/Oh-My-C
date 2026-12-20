@@ -55,7 +55,7 @@ int main(void) {
     const char *yml = "providers:\n  mock:\n    baseUrl: http://127.0.0.1:9/v1\n    apiKey: MOCK_KEY\n    api: openai-completions\n"
                       "    models:\n      - id: mock-1\n        reasoning: true\n      - id: mock-2\n        reasoning: true\n"
                       "      - id: mock-flaky\n      - id: mock-3-20250101\n      - id: mock-3-20260101\n"
-                      "      - id: MiMo-V2.6-Pro\n      - id: mimo-v2.6-pro\n";
+                      "      - id: MiMo-V2.6-Pro\n      - id: mimo-v2.6-pro\n      - id: nested/deep-1\n";
     fs_write_atomic(my, yml, strlen(yml), 0644);
     free(my);
     settings_init(dir, NULL);
@@ -281,6 +281,25 @@ int main(void) {
             CHECK(!ui_model_is_free(cm) && !strcmp(price, "unknown"));
             free(price);
         }
+    }
+    /* enabledModels globs: a star stops at a slash, a provider wildcard takes slashful ids too, the bare id still globs (omp
+     * 468bf163be, 46ddde0ed8) */
+    {
+        static const struct {
+            const char *pat;
+            bool hit;
+        } G[] = {{"[\"MOCK/*\"]", true}, {"[\"mock/n*\"]", false}, {"[\"nested/*\"]", true}, {"[\"mock/**\"]", true}};
+        for (size_t i = 0; i < sizeof G / sizeof G[0]; i++) {
+            set("enabledModels", G[i].pat);
+            mr_pool_t p = {0};
+            mr_pool_enabled(&p);
+            bool hit = false;
+            for (size_t k = 0; k < p.n; k++) hit |= !strcmp(p.v[k]->id, "nested/deep-1");
+            if (hit != G[i].hit) fprintf(stderr, "  enabledModels %s\n", G[i].pat);
+            CHECK(hit == G[i].hit);
+            mr_pool_free(&p);
+        }
+        settings_unset_runtime("enabledModels");
     }
     if (fails) fprintf(stderr, "%d failure(s)\n", fails);
     else printf("model resolver ok\n");
