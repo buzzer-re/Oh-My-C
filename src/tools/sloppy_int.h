@@ -57,6 +57,10 @@ void sl_ops_free(sops_t *v);
 bool sl_parse_ops(const char *input, const char *path, sops_t *out, serr_t *err);
 /* operation_payload: a copy-ready retry of `op` in public syntax (owned); `pattern` overrides the Find text */
 char *sl_operation_payload(const sop_t *op, const char *path, bool all, const char *pattern);
+/* defuse_row_start_headers: `text` shown to the model with a header at the start of a row (after any backslashes)
+ * defused, as pi-ai defuses one anywhere else in an edit result (it leaves those rows live, for the copy-ready
+ * operations an error suggests; quoted text must not hand the model a live header to copy). Owned. */
+char *sl_defuse_row_start_headers(const char *text);
 
 /* ---------- string helpers (Rust str semantics) ---------- */
 bool sl_ws(uint32_t cp); /* char::is_whitespace */

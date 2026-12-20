@@ -420,7 +420,8 @@ class H(BaseHTTPRequestHandler):
                     th, _, text = rest.partition("|")
                     th = th.replace("\\n", "\n")
                     for i in range(0, len(th), 12): chunks.append(d(reasoning_content=th[i:i+12]))
-                    text = text.replace("\\n", "\n")
+                    # "\x40" -> "@": a reply holding markup the prompt itself must not show live (defused requests)
+                    text = text.replace("\\n", "\n").replace("\\x40", "@")
                 elif kind == "slow":
                     secs, _, text = rest.partition(":")
                     time.sleep(float(secs or 1)); pace = max(pace, 0.15)

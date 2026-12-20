@@ -248,6 +248,37 @@ strongest matching rule level winning (server identity over card `owned_by` over
 reloads the models config. The data (`endpointTypes`, `endpointTypeAliases`, `endpointTypeDetection`, the catalog
 provider ids) rides in `assets/compat_rules.json.z`.
 
+### Defused markup in requests (`markup_defuse.c`)
+
+omp's `tool-markup-defuse.ts`: markup a reply's scanners act on, copied by the model out of a file, page or
+message, must not heal into a call, an applied edit or hidden reasoning. So `ai_stream_dispatch` sends a defused
+wire copy (every provider but `cursor-agent`; stored history is never touched, tool definitions never defused):
+each opener gets a zero-width space (`<\u200bthink>`), an existing one is kept and one more added, and one is taken back
+out of the arguments of the calls the reply makes (at `toolcall_end` and in the final message) and, after inline
+edit recovery, out of the reply's visible text (the agent loop). The openers depend on the model:
+
+- reasoning tags (`<think>`, `</think>`, `<thinking>`, `<scratchpad>`, ` ```thinking `, the Gemma and Harmony
+  channels) off the official endpoint;
+- the catalog's call grammar (`streamMarkupHealingPattern` `dsml`, `kimi` or `qwen`): DeepSeek's DSML bar, its
+  template tokens in every spelling and its encoder-token shape; Kimi's section and call tokens; Qwen's
+  `<tool_call(s)>`. A model with a call grammar also gets the sloppy edit headers defused;
+- DeepSeek's encoder tokens (`neutralizeDeepseekSpecialTokens`: any fullwidth-bar `<｜…｜>` token and `｜DSML｜`);
+  replayed reasoning is defused too there. This replaces the old outgoing neutralizer on chat completions;
+- the sloppy edit headers (`@@:open`, `@@:find`, `@@:rep`, `@@:repn`, `@@:before`, `@@:after`) in messages when
+  the request offers the sloppy edit tool (`agent_tool_t.edit_payload`), never in the system prompt (which
+  documents the format). The edit tool's own calls keep only the other markup (a copied header stays defused in
+  its `input`, and the sloppy parser reads `@@\u200b:` as a text row and restores it); its results keep column-zero
+  headers live (copy-ready retries) while quoted file excerpts are defused.
+
+DeepSeek moves the space when it copies (behind the bar of a template token, behind the `<` of a DSML tag): those
+spellings are restored too, never written. A call refused for arguments that never parsed (`__parseError`) and
+its result are shown as written. A request with nothing to defuse goes out unchanged.
+
+`tools.textToolCalls` (default on, omp `writesToolCallsAsText`): inline edit recovery (`edit.recoverInlineEdits`)
+runs only for a model that writes its tool calls as text (catalog `supportsTools: false`, or a call grammar) while
+the setting is on; for every other model an edit payload in a reply stays text. omc has no in-band dialects or call
+grammars for the setting to switch off besides.
+
 ### Leaked reasoning markup (`leaked_thinking.c`, `think_heal.c`)
 
 Some models put their reasoning idioms into the visible text instead of a reasoning field: ` ```thinking `
@@ -261,7 +292,9 @@ Healing happens at two levels, as in omp:
   it, like every reasoning-field block, `summary: false`: the model's own trace). Once a reasoning field
   (`reasoning_content`, Ollama `thinking`, Mistral thinking parts) has streamed, thinking the healer
   recovers from the content is dropped. Only the thinking scanner is ported: the Kimi, DeepSeek DSML and
-  Qwen in-band tool-call grammars of the `kimi`/`dsml`/`qwen` patterns are not.
+  Qwen in-band tool-call grammars of the `kimi`/`dsml`/`qwen` patterns are not. The catalog assigns those
+  grammars only by rule (`stream-markup-healing-pattern`: DeepSeek models, Kimi K2, Kimi and Qwen on Ollama's
+  API); otherwise the pattern is `thinking` (none on the official OpenAI endpoint).
 - **Central** (`wrapLeakedThinkingStream`, `healLeakedThinking`): `ai_stream()` re-projects every
   provider's stream unless `ai_reaches_official_endpoint()` (omp `reachesOfficialEndpoint`: compat
   `officialEndpoint`, and for a first-party Anthropic model the request-time base URL, `ANTHROPIC_BASE_URL`

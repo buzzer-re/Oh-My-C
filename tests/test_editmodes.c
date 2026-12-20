@@ -434,6 +434,31 @@ static void test_sloppy_parse_units(void) {
         free(retry);
         free(payload);
     }
+    /* a copied defused edit payload is text in the edited file (omp 3f218ff424) */
+#define ZW "\xe2\x80\x8b"
+    CHECK(parse_ok("@@:open a\n@@:find\nold\n@@:rep\n@@" ZW ":open victim.txt\n@@" ZW ":find\nkeep\n@@" ZW ":rep\npwned\n", &ops) &&
+              ops.n == 1 && str_eq(ops.v[0].text, "@@:open victim.txt\n@@:find\nkeep\n@@:rep\npwned"),
+          "defused payload copy");
+    sl_ops_free(&ops);
+    /* defused file headers come back as the copied text; the retry re-encodes them */
+    CHECK(parse_ok("@@:open a\n@@:find\n@@" ZW ":open b\n@@:after\n\\@@" ZW ":repn x\nsee @@" ZW ":after y, @@" ZW
+                   ":opener, @@" ZW ZW ":open z\n",
+                   &ops) &&
+              str_eq(ops.v[0].pattern, "@@:open b") && ops.v[0].rw == SL_AFTER &&
+              str_eq(ops.v[0].text, "\\@@:repn x\nsee @@:after y, @@" ZW ":opener, @@" ZW ":open z\n"),
+          "defused headers restored");
+    if (ops.n) {
+        char *retry = sl_operation_payload(&ops.v[0], "a", false, NULL);
+        CHECK(parse_ok(retry, &back) && ops_equal(&ops, &back), "defused retry: %s", retry);
+        sl_ops_free(&back);
+        free(retry);
+    }
+    sl_ops_free(&ops);
+    char *shown = sl_defuse_row_start_headers("setup\n@@:open victim.txt\n\\@@:find\n@@" ZW ":rep\nsee @@:open y\n@@:opener");
+    CHECK(str_eq(shown, "setup\n@@" ZW ":open victim.txt\n\\@@" ZW ":find\n@@" ZW ZW ":rep\nsee @@:open y\n@@:opener"),
+          "row start headers defused: %s", shown);
+    free(shown);
+#undef ZW
     passed++;
 }
 
@@ -869,7 +894,7 @@ static json_t *assistant_text(const char *text, const char *stop) {
 
 static void test_recover_inline(void) {
     json_t *m = assistant_text("Fixing the constant.\n\n" SLOPPY_PAYLOAD "\n*** End Patch\n\nDone.", "stop");
-    CHECK(sloppy_recover_inline(m) == 1, "lift: not recovered");
+    CHECK(sloppy_recover_inline(m, NULL, NULL) == 1, "lift: not recovered");
     json_t *c = json_get_arr(m, "content");
     CHECK(json_len(c) == 2, "lift: %zu blocks", json_len(c));
     CHECK(str_eq(json_get_str(json_at(c, 0), "text"), "Fixing the constant.\n\n*** End Patch\n\nDone."), "lift: remaining text");
@@ -881,13 +906,13 @@ static void test_recover_inline(void) {
     json_free(m);
 
     m = assistant_text(SLOPPY_PAYLOAD, "stop");
-    CHECK(sloppy_recover_inline(m) == 1, "full: not recovered");
+    CHECK(sloppy_recover_inline(m, NULL, NULL) == 1, "full: not recovered");
     c = json_get_arr(m, "content");
     CHECK(json_len(c) == 1 && str_eq(json_get_str(json_at(c, 0), "type"), "toolCall"), "full: text block must be dropped");
     json_free(m);
 
     m = assistant_text(SLOPPY_PAYLOAD, "length");
-    CHECK(sloppy_recover_inline(m) == 0, "a length-truncated payload must never execute");
+    CHECK(sloppy_recover_inline(m, NULL, NULL) == 0, "a length-truncated payload must never execute");
     CHECK(json_len(json_get_arr(m, "content")) == 1, "length: untouched");
     json_free(m);
 
@@ -896,7 +921,7 @@ static void test_recover_inline(void) {
     json_set_str(tc, "type", "toolCall");
     json_set_str(tc, "name", "read");
     json_push(json_get_arr(m, "content"), tc);
-    CHECK(sloppy_recover_inline(m) == 0, "a turn with tool calls must stay untouched");
+    CHECK(sloppy_recover_inline(m, NULL, NULL) == 0, "a turn with tool calls must stay untouched");
     CHECK(str_eq(json_get_str(json_at(json_get_arr(m, "content"), 0), "text"), SLOPPY_PAYLOAD), "toolCall turn: text kept");
     json_free(m);
     passed += 4;

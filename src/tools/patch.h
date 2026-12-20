@@ -129,7 +129,9 @@ typedef VEC(sloppy_region_t) sloppy_regions_t;
 void sloppy_inline_regions(const char *text, sloppy_regions_t *out);
 void sloppy_regions_free(sloppy_regions_t *r);
 /* omp recoverInlineSloppyEdit: lift stray payloads out of a clean `stop` turn without tool calls into one synthetic `edit`
- * call, in place; returns the number of regions recovered (0 = message untouched). */
-int sloppy_recover_inline(json_t *message);
+ * call, in place; returns the number of regions recovered (0 = message untouched). `restore` (may be NULL) undoes the
+ * request's markup defusing in the joined payload (restoreToolMarkup; owned result, NULL when unchanged): an edit header
+ * the model copied reached it defused, so the copy is no payload, and stays defused in the call. */
+int sloppy_recover_inline(json_t *message, char *(*restore)(const char *input, const void *ud), const void *ud);
 
 #endif

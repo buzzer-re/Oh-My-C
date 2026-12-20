@@ -273,7 +273,7 @@ providers.antigravity-cli.conversationSweep	oos	antigravity-cli provider (added 
 providers.deltaTunnel	oos	Stencil Cloud / omp pass delta tunnel (omp-hosted, added in omp v19.8)
 display.requestStatusDelaySeconds	inert	added in omp v19.8: stream ce wires the delayed request status line
 paste.autoFileThreshold	inert	added in omp v19.8: stream ce wires large pastes saved to local://
-tools.textToolCalls	inert	added in omp v19.8: stream a wires text tool-call recovery gating
+tools.textToolCalls	partial	gates inline edit recovery (src/coding/app.c); omc has no in-band dialects or Kimi/DSML/Qwen call grammars to gate
 mcp.namespaceThreshold	inert	added in omp v19.8: stream d wires large MCP servers as one bash command namespace
 steeringTarget	inert	added in omp v19.8: stream d wires aside answers for messages sent mid-run
 task.promptCacheFanout	inert	added in omp v19.8: stream d wires the shared prompt-cache head for sibling subagents

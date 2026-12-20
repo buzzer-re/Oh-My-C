@@ -90,6 +90,9 @@ struct agent_tool {
     bool external;      /* not a host-native built-in (MCP, RPC/library host tool, settings-gated custom tool): presented
                          * after the built-ins in name order (builtin-names.ts presentationOrder) */
     int strict;         /* upstream `strict`: TOOL_STRICT (`true`), TOOL_NOT_STRICT (`false`), 0 when unset */
+    /* omp `editPayload`: free-form edits steered by `@@:open`-style header rows (the sloppy edit tool); a request
+     * offering it defuses those headers in everything the model is shown (markup_defuse.h) */
+    bool edit_payload;
     int intent_mode;    /* INTENT_* : how the `i` intent field is injected into the wire schema */
     char *summary;      /* one-line catalog summary (owned, may be NULL) */
     json_t *examples;   /* [{caption?, call|good+bad|note}] appended to the wire description (owned, may be NULL) */
@@ -268,6 +271,7 @@ struct agent {
     volatile sig_atomic_t cancel;
     volatile sig_atomic_t in_batch;          /* a tool batch is running (execute_tools) */
     volatile sig_atomic_t silent_abort_next; /* abort the next model request as an internal transition */
+    bool req_edit_payload; /* the last model request offered an edit payload tool (its reply text is restored for it) */
     char *mcp_scope;                         /* this session's view of a shared MCP manager (NULL: the owner) */
     json_t *mcp_servers; /* MCP servers this session sees (agent `mcp:` / task.agentMcp; owned array); NULL: every server */
     volatile sig_atomic_t mcp_tools_dirty;   /* an MCP call granted this session tools: re-register at the next boundary */

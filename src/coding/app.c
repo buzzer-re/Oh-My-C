@@ -1,4 +1,5 @@
 #include "app.h"
+#include "ai/markup_defuse.h"
 #include "coding/costgate.h"
 #include "coding/turn_recovery.h"
 #include "coding/dcr.h"
@@ -1053,8 +1054,8 @@ static json_t *wrap_steering(const json_t *messages) {
     return out;
 }
 
-/* a stray sloppy payload in plain text becomes a real edit tool call, so the normal pipeline executes it (omp sdk.ts);
- * only the sloppy edit tool recovers */
+static char *restore_edit_payload(const char *input, const void *model) { return md_restore_edit_payload(input, model); }
+
 /* AIError.finalize: errorStatus, errorId, errorMessage, in that order on the wire */
 static void hook_finalize_error(void *ud, agent_t *ag, json_t *msg) {
     UNUSED(ud);
@@ -1065,10 +1066,15 @@ static void hook_finalize_error(void *ud, agent_t *ag, json_t *msg) {
     if (em) json_set(msg, "errorMessage", em);
 }
 
+/* a stray sloppy payload in plain text becomes a real edit tool call, so the normal pipeline executes it (omp sdk.ts);
+ * only the sloppy edit tool recovers, and only for a model that writes its tool calls as text (tools.textToolCalls):
+ * elsewhere a payload in text is a quote or a slip */
 static void hook_transform_assistant(void *ud, agent_t *ag, json_t *assistant) {
     app_t *a = ud;
     if (!settings_bool("edit.recoverInlineEdits", true)) return;
-    if (a->env && str_eq(a->env->edit_mode, "sloppy") && agent_find_tool(ag, "edit")) sloppy_recover_inline(assistant);
+    if (a->env && str_eq(a->env->edit_mode, "sloppy") && agent_find_tool(ag, "edit") &&
+        md_writes_tool_calls_as_text(ag->model, settings_bool("tools.textToolCalls", true)))
+        sloppy_recover_inline(assistant, restore_edit_payload, ag->model);
 }
 
 /* transformProviderContext's date/cwd step (coding/dcr.c): one injector per conversation. Only the main loop journals its

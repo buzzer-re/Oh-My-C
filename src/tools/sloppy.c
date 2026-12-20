@@ -216,13 +216,70 @@ static span_t trim_backslashes(span_t s) {
     return s;
 }
 
-/* one backslash quotes a control row, leaving every other backslash literal */
-static span_t decoded_row(span_t row) {
+/* A header as the model is shown it (pi-ai's tool-markup defuse puts a zero-width space after the `@@` of `@@:open`,
+ * `@@:find`, `@@:rep`, `@@:repn`, `@@:before` and `@@:after`). A header the model copied from a file or page arrives this
+ * way, so it is never a header here: it is text. */
+#define ZWSP "\xe2\x80\x8b"
+#define DEFUSED_HEADER "@@" ZWSP
+
+/* what follows an `@@` (and any zero-width spaces after it) is the defuse's `:(?:open|find|repn?|before|after)\b`, with
+ * ASCII word characters as in JavaScript */
+static bool opens_header(const char *p, const char *e) {
+    while ((size_t)(e - p) >= 3 && !memcmp(p, ZWSP, 3)) p += 3;
+    if (p >= e || *p != ':') return false;
+    p++;
+    const char *w = p;
+    while (p < e && (isalnum((unsigned char)*p) || *p == '_')) p++;
+    span_t word = {w, (size_t)(p - w)};
+    return span_eq(word, "open") || span_eq(word, "find") || span_eq(word, "rep") || span_eq(word, "repn") ||
+           span_eq(word, "before") || span_eq(word, "after");
+}
+
+/* `row` with one zero-width space taken out of each defused header (`restore`), giving back the text the model copied,
+ * or put into it (the inverse, for payload text holding one literally) */
+static void shift_defused_headers(sb_t *out, span_t row, bool restore) {
+    const char *p = row.p, *e = row.p + row.n;
+    for (;;) {
+        const char *at = memmem(p, (size_t)(e - p), DEFUSED_HEADER, 5);
+        if (!at) break;
+        const char *after = at + 5;
+        sb_appendn(out, p, (size_t)(at + 2 - p));
+        bool defused = opens_header(after, e);
+        if (!defused || !restore) sb_append(out, ZWSP);
+        if (defused && !restore) sb_append(out, ZWSP);
+        p = after;
+    }
+    sb_appendn(out, p, (size_t)(e - p));
+}
+
+char *sl_defuse_row_start_headers(const char *text) {
+    sb_t out = SB_INIT;
+    const char *p = text;
+    for (;;) {
+        const char *nl = strchr(p, '\n');
+        size_t l = nl ? (size_t)(nl - p) : strlen(p);
+        span_t body = trim_backslashes((span_t){p, l});
+        if (span_starts(body, "@@") && opens_header(body.p + 2, body.p + body.n)) {
+            sb_appendn(&out, p, (size_t)(body.p - p));
+            sb_append(&out, DEFUSED_HEADER);
+            sb_appendn(&out, body.p + 2, body.n - 2);
+        } else {
+            sb_appendn(&out, p, l);
+        }
+        if (!nl) break;
+        sb_putc(&out, '\n');
+        p = nl + 1;
+    }
+    return sb_detach(&out);
+}
+
+/* one backslash quotes a control row, leaving every other backslash literal; a defused header is restored */
+static void append_decoded_row(sb_t *out, span_t row) {
     if (row.n && row.p[0] == '\\') {
         span_t rest = {row.p + 1, row.n - 1};
-        if (control_row(trim_backslashes(rest))) return rest;
+        if (control_row(trim_backslashes(rest))) row = rest;
     }
-    return row;
+    shift_defused_headers(out, row, true);
 }
 
 static void emit_rows(sb_t *out, const char *text) {
@@ -231,7 +288,7 @@ static void emit_rows(sb_t *out, const char *text) {
         const char *nl = strchr(p, '\n');
         size_t l = nl ? (size_t)(nl - p) : strlen(p);
         if (control_row(trim_backslashes((span_t){p, l}))) sb_putc(out, '\\');
-        sb_appendn(out, p, l);
+        shift_defused_headers(out, (span_t){p, l}, false);
         sb_putc(out, '\n');
         if (!nl) break;
         p = nl + 1;
@@ -334,8 +391,7 @@ static char *raw_text(span_t rows) {
     sb_t b = SB_INIT;
     for (size_t i = 0; i < v.n; i++) {
         if (i) sb_putc(&b, '\n');
-        span_t d = decoded_row((span_t){v.v[i], strlen(v.v[i])});
-        sb_appendn(&b, d.p, d.n);
+        append_decoded_row(&b, (span_t){v.v[i], strlen(v.v[i])});
     }
     strvec_free(&v);
     return sb_detach(&b);
@@ -352,8 +408,7 @@ static sop_t body_op(span_t anchor, span_t added, header_t action) {
         lines_n(added.p, added.n, &v);
         sb_t b = SB_INIT;
         for (size_t i = 0; i < v.n; i++) {
-            span_t d = decoded_row((span_t){v.v[i], strlen(v.v[i])});
-            sb_appendn(&b, d.p, d.n);
+            append_decoded_row(&b, (span_t){v.v[i], strlen(v.v[i])});
             sb_putc(&b, '\n');
         }
         strvec_free(&v);
@@ -877,7 +932,7 @@ static char *mint_tool_call_id(void) {
     return sb_detach(&b);
 }
 
-int sloppy_recover_inline(json_t *message) {
+int sloppy_recover_inline(json_t *message, char *(*restore)(const char *input, const void *ud), const void *ud) {
     json_t *content = json_get_arr(message, "content");
     if (!content || !str_eq(json_get_str(message, "stopReason"), "stop")) return 0;
     json_t *block;
@@ -916,6 +971,12 @@ int sloppy_recover_inline(json_t *message) {
         sb_append(&input, payloads.v[i]);
     }
     strvec_free(&payloads);
+    char *restored = restore ? restore(sb_cstr(&input), ud) : NULL;
+    if (restored) {
+        sb_free(&input);
+        sb_append(&input, restored);
+        free(restored);
+    }
     json_t *call = json_obj();
     json_set_str(call, "type", "toolCall");
     char *id = mint_tool_call_id();

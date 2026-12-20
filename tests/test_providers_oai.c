@@ -2,6 +2,7 @@
 #include <time.h>
 #include "coding/turn_recovery.h"
 #include "ai/leaked_thinking.h"
+#include "ai/markup_defuse.h"
 #include "ai/think_heal.h"
 #include "ai/provider_openai.h"
 #include "ai/tool_input_loop.h"
@@ -201,8 +202,8 @@ static void test_completions_request(void) {
     json_free(t.raw);
 }
 
-/* neutralizeDeepseekSpecialTokens: a zero-width space breaks `<｜…｜>` and `｜DSML｜` on the wire copy (omp 00a8501119,
- * 42bb9986c9); ASCII spellings stay */
+/* neutralizeDeepseekSpecialTokens: the defused wire copy (markup_defuse.c, omp 33862d0492) breaks `<｜…｜>` and `｜DSML｜`
+ * with a zero-width space; ASCII spellings stay */
 static void test_completions_deepseek_tokens(void) {
     tmodel_t t;
     model_init(&t, "{\"id\":\"deepseek-v4.1\",\"api\":\"openai-completions\",\"provider\":\"deepseek\",\"reasoning\":false,"
@@ -212,7 +213,9 @@ static void test_completions_deepseek_tokens(void) {
                      "\"stopReason\":\"toolUse\",\"content\":[{\"type\":\"toolCall\",\"id\":\"c1\",\"name\":\"ls\","
                      "\"arguments\":{\"q\":\"<\uff5cend\u2581of\u2581sentence\uff5c>\"}}]},"
                      "{\"role\":\"toolResult\",\"toolCallId\":\"c1\",\"toolName\":\"ls\",\"content\":[{\"type\":\"text\",\"text\":\"<\uff5cUser\uff5c>\"}]}]");
-    ai_context_t ctx = {.messages = msgs};
+    ai_context_t in = {.messages = msgs}, ctx;
+    md_wire_t *w = md_wire_defuse(&t.m, &in, &ctx);
+    CHECK(w && ctx.markup_defused);
     ai_stream_opts_t o;
     ai_stream_opts_init(&o);
     json_t *p = oaic_build_request(&t.m, &ctx, &o);
@@ -223,10 +226,118 @@ static void test_completions_deepseek_tokens(void) {
     const char *args = json_get_str(json_get_obj(json_at(json_get(json_at(m, 1), "tool_calls"), 0), "function"), "arguments");
     CHECK(args && strstr(args, "<\xe2\x80\x8b\xef\xbd\x9c" "end"));
     CHECK_STR(json_get_str(json_at(m, 2), "content"), "<\xe2\x80\x8b\xef\xbd\x9cUser\xef\xbd\x9c>");
+    /* stored history is untouched; a call copying a defused token gets it back as written */
+    CHECK(!strstr(json_get_str(json_at(msgs, 0), "content"), "\xe2\x80\x8b"));
+    json_t *call = J("{\"type\":\"toolCall\",\"id\":\"c2\",\"name\":\"ls\",\"arguments\":{\"q\":\"<\u200b\uff5cUser\uff5c>\"}}");
+    md_wire_restore_call(w, call);
+    md_wire_restore_call(w, call);
+    CHECK_STR(json_get_str(json_get(call, "arguments"), "q"), "<\xef\xbd\x9cUser\xef\xbd\x9c>");
+    json_free(call);
+    md_wire_free(w);
     json_free(p);
     json_free(msgs);
     json_free(t.raw);
 }
+
+/* tool-markup-defuse.ts (omp 33862d0492, 3f218ff424, 7ba1777765, ad7bc27711): openers the reply's scanners act on reach
+ * the model with a zero-width space, which comes back out of what it copies */
+#define ZW "\xe2\x80\x8b"
+static void check_pass(const ai_model_t *m, bool edit, const char *layer, const char *in, const char *want) {
+    char *got = md_defuse_text(m, edit, layer, in);
+    if (!want) {
+        CHECK(got == NULL);
+    } else {
+        CHECK_STR(got, want);
+        char *back = got ? md_restore_text(m, edit, str_eq(layer, "editResults") ? "content" : layer, got) : NULL;
+        if (!str_eq(layer, "editResults")) CHECK_STR(back, in);
+        free(back);
+    }
+    free(got);
+}
+
+static void test_markup_defuse(void) {
+    tmodel_t official, gateway, ds, enc;
+    model_init(&official, "{\"id\":\"gpt-5\",\"api\":\"openai-responses\",\"provider\":\"openai\",\"compat\":{\"officialEndpoint\":true}}");
+    model_init(&gateway, "{\"id\":\"m\",\"api\":\"openai-completions\",\"provider\":\"x\",\"compat\":{\"streamMarkupHealingPattern\":\"thinking\"}}");
+    model_init(&ds, "{\"id\":\"deepseek-v4\",\"api\":\"openai-completions\",\"provider\":\"x\",\"compat\":{\"streamMarkupHealingPattern\":\"dsml\"}}");
+    model_init(&enc, "{\"id\":\"deepseek-v4\",\"api\":\"openai-completions\",\"provider\":\"deepseek\","
+                     "\"compat\":{\"officialEndpoint\":true,\"neutralizeDeepseekSpecialTokens\":true}}");
+    /* nothing the official endpoint writes is parsed: no layer, no space anywhere */
+    check_pass(&official.m, false, "content", "<think>x</think> @@:open a", NULL);
+    /* reasoning tags off the official endpoint; an existing space is kept and one more added */
+    check_pass(&gateway.m, false, "content", "a <think>x</think> <thinking> ```thinking\ny <" ZW "think>",
+               "a <" ZW "think>x<" ZW "/think> <" ZW "thinking> `" ZW "``thinking\ny <" ZW ZW "think>");
+    check_pass(&gateway.m, false, "content", "@@:open a <tool_call>", NULL);
+    /* an edit payload tool: its headers in messages, but not in the system prompt */
+    check_pass(&official.m, true, "content", "@@:open a\nx @@:repn\n@@:opener", "@@" ZW ":open a\nx @@" ZW ":repn\n@@:opener");
+    check_pass(&official.m, true, "instructions", "@@:open a", NULL);
+    /* the edit tool's results keep column-zero headers (after backslashes) live: copy-ready retries */
+    check_pass(&official.m, true, "editResults", "@@:open a\n\\\\@@:find\n  12 | @@:rep", "@@:open a\n\\\\@@:find\n  12 | @@" ZW ":rep");
+    /* DeepSeek's call grammar: DSML at its bar, template tokens in every spelling, calls written as text cover edits */
+    check_pass(&ds.m, false, "content", "<\xef\xbd\x9c" "DSML\xef\xbd\x9ctool_calls> <|DSML|invoke> <tool_calls_begin\xef\xbd\x9c> @@:find",
+               "<\xef\xbd\x9c" ZW "DSML\xef\xbd\x9ctool_calls> <|" ZW "DSML|invoke> <" ZW "tool_calls_begin\xef\xbd\x9c> @@" ZW ":find");
+    /* DeepSeek's moved spellings are restored, never written */
+    char *r = md_restore_text(&ds.m, false, "content", "<" ZW "\xef\xbd\x9c" "DSML\xef\xbd\x9c <" ZW "\xef\xbd\x9cUser\xef\xbd\x9c>");
+    CHECK_STR(r, "<\xef\xbd\x9c" "DSML\xef\xbd\x9c <\xef\xbd\x9cUser\xef\xbd\x9c>");
+    free(r);
+    /* an encoder host on its official endpoint: only the encoder's tokens, ASCII ones stay */
+    check_pass(&enc.m, false, "content", "<\xef\xbd\x9c" "foo\xef\xbd\x9c> <|EOT|> <think>",
+               "<" ZW "\xef\xbd\x9c" "foo\xef\xbd\x9c> <|EOT|> <think>");
+    /* text written as tool calls: a call grammar, or no tool calling at all, while the setting allows it */
+    CHECK(md_writes_tool_calls_as_text(&ds.m, true) && !md_writes_tool_calls_as_text(&ds.m, false));
+    CHECK(!md_writes_tool_calls_as_text(&gateway.m, true));
+    json_set_bool(gateway.raw, "supportsTools", false);
+    CHECK(md_writes_tool_calls_as_text(&gateway.m, true));
+
+    /* the wire copy: stored history untouched, a refused call and its result shown as written, tools never defused */
+    json_t *sys = J("[\"<think> is a tag\"]");
+    json_t *msgs = J("[{\"role\":\"user\",\"content\":\"ok\"},"
+                     "{\"role\":\"assistant\",\"content\":[{\"type\":\"toolCall\",\"id\":\"c1\",\"name\":\"bash\","
+                     "\"arguments\":{\"__parseError\":\"bad\",\"__rawJson\":\"<think>\"}},"
+                     "{\"type\":\"toolCall\",\"id\":\"c2\",\"name\":\"edit\",\"arguments\":{\"input\":\"@@:open a <think>\"}}]},"
+                     "{\"role\":\"toolResult\",\"toolCallId\":\"c1\",\"toolName\":\"bash\",\"content\":[{\"type\":\"text\",\"text\":\"<think>\"}]},"
+                     "{\"role\":\"toolResult\",\"toolCallId\":\"c2\",\"toolName\":\"edit\",\"content\":[{\"type\":\"text\",\"text\":\"@@:open a\\n> @@:find\"}]}]");
+    ai_context_t in = {.system_prompt = sys, .messages = msgs, .edit_payload_tool = "edit"}, out;
+    md_wire_t *w = md_wire_defuse(&gateway.m, &in, &out);
+    CHECK(w && out.markup_defused && out.messages != msgs && json_at(out.messages, 0) == json_at(msgs, 0));
+    CHECK_STR(json_sv(json_at(out.system_prompt, 0)), "<" ZW "think> is a tag");
+    json_t *asst = json_at(out.messages, 1);
+    CHECK(json_at(out.messages, 2) == json_at(msgs, 2));
+    CHECK_STR(json_get_str(json_get(json_at(json_get(asst, "content"), 0), "arguments"), "__rawJson"), "<think>");
+    CHECK_STR(json_get_str(json_get(json_at(json_get(asst, "content"), 1), "arguments"), "input"), "@@:open a <" ZW "think>");
+    CHECK_STR(json_get_str(json_at(json_get(json_at(out.messages, 3), "content"), 0), "text"), "@@:open a\n> @@" ZW ":find");
+    CHECK_STR(json_get_str(json_get(json_at(json_get(json_at(msgs, 1), "content"), 1), "arguments"), "input"), "@@:open a <think>");
+    /* a copied header stays defused in the edit's own call, comes back for any other tool */
+    json_t *edit = J("{\"type\":\"toolCall\",\"name\":\"edit\",\"arguments\":{\"input\":\"@@" ZW ":open b <" ZW "think>\"}}");
+    json_t *bash = J("{\"type\":\"toolCall\",\"name\":\"bash\",\"arguments\":{\"cmd\":\"@@" ZW ":open b\"}}");
+    md_wire_restore_call(w, edit);
+    md_wire_restore_call(w, bash);
+    CHECK_STR(json_get_str(json_get(edit, "arguments"), "input"), "@@" ZW ":open b <think>");
+    CHECK_STR(json_get_str(json_get(bash, "arguments"), "cmd"), "@@:open b");
+    json_free(edit);
+    json_free(bash);
+    md_wire_free(w);
+    /* nothing to defuse: dispatched as it is (marked defused, so no inner layer defuses it again) */
+    json_t *plain = J("[{\"role\":\"user\",\"content\":\"hello\"}]");
+    ai_context_t pin = {.messages = plain}, pout;
+    CHECK(md_wire_defuse(&gateway.m, &pin, &pout) == NULL && pout.messages == plain && pout.markup_defused);
+    json_free(plain);
+    /* the reply's visible text comes back too */
+    json_t *reply = J("{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"<" ZW "think> and @@" ZW ":find\"}]}");
+    md_restore_reply_text(reply, &gateway.m, true);
+    CHECK_STR(json_get_str(json_at(json_get(reply, "content"), 0), "text"), "<think> and @@:find");
+    json_free(reply);
+    char *payload = md_restore_edit_payload("@@" ZW ":find <" ZW "think>", &gateway.m);
+    CHECK_STR(payload, "@@" ZW ":find <think>");
+    free(payload);
+    json_free(sys);
+    json_free(msgs);
+    json_free(official.raw);
+    json_free(gateway.raw);
+    json_free(ds.raw);
+    json_free(enc.raw);
+}
+#undef ZW
 
 /* an unresolved blob:sha256 image (bare or data-URL-wrapped, no url) goes out as a text placeholder (omp 8222377c47,
  * fb80ddbb5c); a url wins over stale blob data */
@@ -2683,6 +2794,7 @@ static void test_in_flight_slots(void) {
 }
 
 int main(void) {
+    test_markup_defuse();
     test_in_flight_slots();
     test_openrouter_reasoning_replay();
     test_inference_session_headers();

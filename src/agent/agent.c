@@ -1,6 +1,7 @@
 #include "agent.h"
 #include "ai/ai_images.h"
 #include "ai/toolschema.h"
+#include "ai/markup_defuse.h"
 
 #include <errno.h>
 #include <math.h>
@@ -1413,6 +1414,20 @@ static void on_ai_event(void *ud, const ai_event_t *ev) {
     }
 }
 
+/* editPayloadTools(context.tools): the edit payload tool the request offers (owned name), NULL when none */
+static char *request_edit_payload_tool(agent_t *a, const json_t *tools) {
+    char *name = NULL;
+    pthread_mutex_lock(&a->mu);
+    for (size_t i = 0; i < a->tools.n && !name; i++) {
+        const agent_tool_t *t = a->tools.v[i];
+        if (!t->edit_payload) continue;
+        json_t *w;
+        json_arr_foreach((json_t *)tools, k, w) if (str_eq(json_get_str(w, "name"), t->name)) name = xstrdup(t->name);
+    }
+    pthread_mutex_unlock(&a->mu);
+    return name;
+}
+
 static json_t *stream_assistant(agent_t *a, int *ttsr_abort, json_t **cursor_results) {
     json_t *ctx_msgs = NULL;
     if (a->hooks.before_request) a->hooks.before_request(a->hooks.ud, a);
@@ -1450,7 +1465,12 @@ static json_t *stream_assistant(agent_t *a, int *ttsr_abort, json_t **cursor_res
     ctx_msgs = ai_transform_messages(snapshot, a->model);
     json_free(snapshot);
 
-    ai_context_t ctx = {.system_prompt = sys, .messages = ctx_msgs, .tools = json_len(tools) ? tools : NULL};
+    char *edit_payload_tool = request_edit_payload_tool(a, tools);
+    a->req_edit_payload = edit_payload_tool != NULL;
+    ai_context_t ctx = {.system_prompt = sys,
+                        .messages = ctx_msgs,
+                        .tools = json_len(tools) ? tools : NULL,
+                        .edit_payload_tool = edit_payload_tool};
 
     stream_ud_t s = {.a = a, .cursor_results = json_arr()};
     /* Cursor runs its tools through exec frames mid-stream; they execute here as local tools */
@@ -1489,6 +1509,7 @@ static json_t *stream_assistant(agent_t *a, int *ttsr_abort, json_t **cursor_res
     if (!s.started) emit_message(a, AGENT_EV_MESSAGE_START, msg);
     *ttsr_abort = s.abort_requested;
     *cursor_results = s.cursor_results;
+    free(edit_payload_tool);
     json_free(ctx_msgs);
     json_free(tools);
     json_free(sys);
@@ -2217,6 +2238,8 @@ static void run_loop(agent_t *a, json_t *new_messages, bool poll_steering) {
         json_t *assistant = stream_assistant(a, &ttsr, &cursor_results);
         model_perf_record_message(assistant); /* per-model t/s + TTFT (omp recordModelPerf at message_end) */
         if (!ttsr && a->hooks.transform_assistant) a->hooks.transform_assistant(a->hooks.ud, a, assistant);
+        /* restoreReply: the visible text restored once every recovery that reads it has run */
+        md_restore_reply_text(assistant, a->model, a->req_edit_payload);
         const char *stop = json_get_str(assistant, "stopReason");
         bool failed = stop && (strcmp(stop, "error") == 0 || strcmp(stop, "aborted") == 0);
         json_t *synth = NULL; /* synthetic results of a failed turn's calls: emitted, not yet in the history */

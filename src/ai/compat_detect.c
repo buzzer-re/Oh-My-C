@@ -858,12 +858,9 @@ static bool official_openai(const char *provider, const char *url) {
     return url_host(url, host, sizeof host) && !strcmp(host, "api.openai.com");
 }
 
-static const char *healing_pattern(const char *provider, const model_identity_t *idn, const char *url) {
-    /* the Kimi Code providers own the pattern in their provider rules (`stream-markup-healing-pattern "kimi"`) */
-    if (str_eq(provider, "moonshot") ||
-        (is_cls(idn, "kimi") && idn->family && str_starts(idn->family, "k2")))
-        return "kimi";
-    if (is_cls(idn, "deepseek")) return "dsml";
+/* detectStreamMarkupHealing: official OpenAI heals nothing; everything else heals reasoning only. A tool-call grammar
+ * (`dsml`, `kimi`, `qwen`) turns text into calls, so only a `stream-markup-healing-pattern` rule assigns one. */
+static const char *healing_pattern(const char *provider, const char *url) {
     return official_openai(provider, url) ? NULL : "thinking";
 }
 
@@ -951,7 +948,7 @@ static json_t *chat_compat(const char *provider, const char *backend, const char
                       : qwen && (fireworks || URL("venice")) ? "openai"
                       : URL("alibabaDashscope") || qwen      ? "qwen"
                                                              : "openai";
-    const char *heal = healing_pattern(provider, idn, u);
+    const char *heal = healing_pattern(provider, u);
 
     json_t *c = json_obj();
     json_set_bool(c, "supportsStore", !nonstandard);
@@ -1007,7 +1004,6 @@ static json_t *chat_compat(const char *provider, const char *backend, const char
     else if (local_compat) json_set_str(c, "toolSchemaFlavor", "grammar");
     if (local_serving) json_set_int(c, "streamFirstEventTimeoutMs", 0);
     if (idle > 0) json_set_int(c, "streamIdleTimeoutMs", idle);
-    json_set_bool(c, "stripDeepseekSpecialTokens", false);
     json_set_bool(c, "neutralizeDeepseekSpecialTokens", false);
     if (official_openai(provider, u)) json_set_bool(c, "officialEndpoint", true);
     if (heal) json_set_str(c, "streamMarkupHealingPattern", heal);
@@ -1171,8 +1167,7 @@ static json_t *responses_compat(const char *provider, const char *backend, const
     json_set_bool(c, "rejectRootObjectUnion", false);
     json_set_bool(c, "retryWithoutStrictOnGrammarError", false);
     if (openrouter && anthropic_model) json_set_str(c, "cacheControlFormat", "anthropic");
-    json_set_bool(c, "stripDeepseekSpecialTokens", false);
-    const char *heal = healing_pattern(provider, idn, u);
+    const char *heal = healing_pattern(provider, u);
     if (heal) json_set_str(c, "streamMarkupHealingPattern", heal);
     json_set_bool(c, "reasoningDeltasMayBeCumulative", false);
     json_set_bool(c, "emptyLengthFinishIsContextError", false);
@@ -1334,6 +1329,8 @@ static json_t *ollama_compat(const json_t *user, const axes_t *ax) {
     static const char *const declared[] = {"supportsSamplingParams"};
     json_t *c = json_obj();
     json_set_bool(c, "stripThinkingHistory", false);
+    /* reasoning only; a tool-call grammar is a rule's to assign (see healing_pattern) */
+    json_set_str(c, "streamMarkupHealingPattern", "thinking");
     apply_wire(c, ax->wire, "ollama-chat");
     apply_overrides(c, user, declared, ARRAY_LEN(declared));
     return c;

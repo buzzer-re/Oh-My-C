@@ -259,6 +259,7 @@ agent_tool_t *tool_edit_new(tool_env_t *env) {
     t->effect = TOOL_EFFECT_WRITE; /* a write for later calls of its batch, whatever its tier (local:// needs none) */
     t->touched_files = tools_write_touched;
     t->examples = edit_examples(mode);
+    t->edit_payload = str_eq(mode, "sloppy");
     free(desc);
     t->ud = env;
     return t;

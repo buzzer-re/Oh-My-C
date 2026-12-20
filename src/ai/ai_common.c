@@ -2,6 +2,7 @@
 #include "ai.h"
 #include "provider_transport.h"
 #include "leaked_thinking.h"
+#include "markup_defuse.h"
 #include "thinkprobe.h"
 #include "think_heal.h"
 #include "compat_detect.h"
@@ -688,6 +689,20 @@ static ai_effort_t mandatory_reasoning_floor(const ai_model_t *m, const ai_strea
     return effort_parse(json_sv(json_at(efforts, 0)), &first) == 0 ? first : EFFORT_OFF;
 }
 
+typedef struct {
+    ai_event_cb cb;
+    void *ud;
+    md_wire_t *wire;
+} defuse_ud_t;
+
+/* a block is shared by its toolcall_end event and the final message: restored where it is first seen */
+static void defuse_cb(void *ud, const ai_event_t *ev) {
+    defuse_ud_t *d = ud;
+    if (ev->type == AI_EV_TOOLCALL_END && ev->block) md_wire_restore_call(d->wire, (json_t *)ev->block);
+    else if ((ev->type == AI_EV_DONE || ev->type == AI_EV_ERROR) && ev->partial) md_wire_restore_message(d->wire, (json_t *)ev->partial);
+    if (d->cb) d->cb(d->ud, ev);
+}
+
 json_t *ai_stream_dispatch(const ai_model_t *model, const ai_context_t *ctx, const ai_stream_opts_t *opts, ai_event_cb cb,
                            void *ud) {
     ai_stream_fn fn;
@@ -745,11 +760,22 @@ json_t *ai_stream_dispatch(const ai_model_t *model, const ai_context_t *ctx, con
     const ai_model_t *outer = g_req_model;
     g_req_model = &t.model;
     g_req_status = 0;
+    /* withDefusedToolMarkup: the wire copy with live markup defused, the reply's call arguments restored */
+    ai_context_t wire_ctx;
+    defuse_ud_t du = {.cb = cb, .ud = ud, .wire = md_wire_defuse(&t.model, ctx, &wire_ctx)};
+    if (du.wire) {
+        cb = defuse_cb;
+        ud = &du;
+    }
     /* healLeakedThinking: leaked reasoning markup becomes thinking blocks live, except on official endpoints */
     leaked_thinking_t *heal = ai_reaches_official_endpoint(&t.model) ? NULL : leaked_thinking_new(cb, ud);
-    json_t *r = heal ? leaked_thinking_finish(heal, ai_stream_guarded(fn, &t.model, ctx, &t.opts, leaked_thinking_cb, heal))
-                     : ai_stream_guarded(fn, &t.model, ctx, &t.opts, cb, ud);
+    json_t *r = heal ? leaked_thinking_finish(heal, ai_stream_guarded(fn, &t.model, &wire_ctx, &t.opts, leaked_thinking_cb, heal))
+                     : ai_stream_guarded(fn, &t.model, &wire_ctx, &t.opts, cb, ud);
     leaked_thinking_free(heal);
+    if (du.wire) {
+        md_wire_restore_message(du.wire, r);
+        md_wire_free(du.wire);
+    }
     g_req_model = outer;
     if (g_req_status && str_eq(json_get_str(r, "stopReason"), "error") && !json_get(r, "errorStatus"))
         json_set_int(r, "errorStatus", g_req_status);

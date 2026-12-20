@@ -377,6 +377,10 @@ typedef struct {
     json_t *messages;      /* array of messages (borrowed) */
     json_t *tools;         /* array of {name, description, parameters} (borrowed, may be NULL) */
     bool drop_encrypted_reasoning; /* Responses: replay no earlier turn's encrypted reasoning (a refused replay's retry) */
+    /* the name of the edit payload tool among `tools` (omp Tool.editPayload: the sloppy edit tool), NULL when none: its
+     * headers are defused in the request (markup_defuse.h) */
+    const char *edit_payload_tool;
+    bool markup_defused; /* omp Context.markupDefused: the wire copy is already defused */
 } ai_context_t;
 
 /* ---------- events ---------- */
