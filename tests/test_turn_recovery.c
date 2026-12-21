@@ -129,7 +129,7 @@ static ssize_t turn_end_of(const char *spec) {
 /* a branch from a compact spec, one entry per letter: u user prompt, a assistant stop, A interrupted-turn abort
  * (recovery: no completedAt), L the same abort written live (completedAt), I user-interrupt abort, s eval snapshot
  * message, S eval snapshot custom_message, x extension prompt custom_message, d display-only custom_message,
- * e signal session_exit, n normal session_exit */
+ * b a user `!` command (bashExecution), e signal session_exit, n normal session_exit */
 static json_t *branch_of(const char *spec) {
     json_t *b = json_arr();
     for (const char *p = spec; *p; p++) {
@@ -156,6 +156,10 @@ static json_t *branch_of(const char *spec) {
             break;
         case 'S': e = json_parse_str("{\"type\":\"custom_message\",\"customType\":\"eval-state-context\",\"content\":\"eval\",\"display\":false}"); break;
         case 'c': e = json_parse_str("{\"type\":\"reset_boundary\"}"); break;
+        case 'b':
+            e = json_parse_str("{\"type\":\"message\",\"message\":{\"role\":\"bashExecution\",\"command\":\"omc update\",\"output\":\"ok\","
+                               "\"exitCode\":0}}");
+            break;
         case 'x': e = json_parse_str("{\"type\":\"custom_message\",\"customType\":\"extension-prompt\",\"content\":\"check the build\",\"display\":true}"); break;
         case 'd':
             e = json_parse_str("{\"type\":\"custom_message\",\"customType\":\"bash-row\",\"content\":\"ls\",\"display\":true,\"excludeFromContext\":true}");
@@ -186,6 +190,9 @@ static void restore_tails(void) {
     CHECK(!restorable("uaSeA"));  /* the snapshot as a custom_message entry */
     CHECK(!restorable("uasde"));  /* a display-only custom message cannot start a turn */
     CHECK(!restorable("ua"));
+    /* a command the user ran neither starts nor ends a turn (omp be816475a0) */
+    CHECK(!restorable("uabe"));
+    CHECK(restorable("ube"));
     /* a genuine cut-off turn still goes on */
     CHECK(restorable("useA"));    /* mid-turn snapshot, then a shutdown */
     CHECK(restorable("uAeA"));    /* a restored request cut off again */
