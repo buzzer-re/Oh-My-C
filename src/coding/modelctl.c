@@ -263,7 +263,10 @@ bool app_fast_mode_active(app_t *a) {
 }
 
 /* isFastModeSupported: turning Fast on selects `priority` and that tier reaches the active model's requests */
-bool app_fast_mode_supported(app_t *a) { return a->model && ai_realizes_service_tier_setting("priority", a->model); }
+bool app_fast_mode_supported(app_t *a) {
+    static const char *const fast = "priority"; /* a tier, not a settings key */
+    return a->model && ai_realizes_service_tier_setting(fast, a->model);
+}
 
 static bool has_feature(const json_t *msg, const char *f) {
     json_t *x;

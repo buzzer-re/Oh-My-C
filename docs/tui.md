@@ -473,7 +473,8 @@ without Kitty Unicode placeholders), video contact-sheet attachments, chip hyper
   to the pasted text on submit. From `paste.largeMenuThreshold` lines (default 100, 0 = off) the large-paste
   menu opens first (`ui_hook_select_desc`, `ui/hooksel.c`): `Attach as a wrapped block` (`<attachment>` …
   `</attachment>` behind the chip), `Attach as local file` (`local://paste-N.md` in the session's local
-  root, `Saved N pasted lines to local://paste-N.md`) or `Paste inline` / Esc (the chip).
+  root, `Saved N pasted lines to local://paste-N.md`) or `Paste inline` / Esc (the chip). A paste over
+  `paste.autoFileThreshold` lines (default 2000, 0 = off) skips the menu and saves straight to `local://paste-N.md`.
 - **Raw paste (Ctrl+Shift+V)**: the clipboard text (`pbpaste` / `wl-paste` / `xclip`) inserted as typed, no
   chip or marker; `No text in clipboard to paste raw`, and the SSH clipboard notice over SSH.
 - **`#` prompt actions and GitHub references**: `#query` lists omp's seven actions (copy line / prompt,

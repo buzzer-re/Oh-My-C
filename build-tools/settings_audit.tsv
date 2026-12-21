@@ -272,7 +272,6 @@ live.idleStopMinutes	oos	realtime voice audio (added in omp v19.8)
 providers.antigravity-cli.conversationSweep	oos	antigravity-cli provider (added in omp v19.8)
 providers.deltaTunnel	oos	Stencil Cloud / omp pass delta tunnel (omp-hosted, added in omp v19.8)
 display.requestStatusDelaySeconds	inert	added in omp v19.8: stream ce wires the delayed request status line
-paste.autoFileThreshold	inert	added in omp v19.8: stream ce wires large pastes saved to local://
 tools.textToolCalls	inert	added in omp v19.8: stream a wires text tool-call recovery gating
 mcp.namespaceThreshold	inert	added in omp v19.8: stream d wires large MCP servers as one bash command namespace
 steeringTarget	inert	added in omp v19.8: stream d wires aside answers for messages sent mid-run

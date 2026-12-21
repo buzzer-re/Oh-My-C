@@ -143,6 +143,13 @@ if not wait_out("Saved 120 pasted lines to local://paste-1.md", 3):
     fail("paste menu local file", out[-400:])
 submit("paste menu reference", "local://paste-1.md")
 
+# over paste.autoFileThreshold (2000) lines the paste skips the menu and saves straight to local:// (omp ee5106279f)
+huge = "\n".join(f"r{i}" for i in range(1, 2002))
+send("\x1b[200~" + huge + "\x1b[201~", 1.0)
+if not wait_out("Saved 2001 pasted lines to local://paste-2.md", 5):
+    fail("paste auto file", out[-400:])
+submit("paste auto file reference", "local://paste-2.md")
+
 # Ctrl+Shift+V pastes the clipboard text raw: no chip, every row inline
 send("\x1b[118;6u", 1.0)
 submit("raw paste", clip)
