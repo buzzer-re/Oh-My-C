@@ -219,6 +219,50 @@ int mcp_config_set_force_enabled(const char *path, const char *name, bool force,
     return set_listed(path, "enabledServers", name, force, err);
 }
 
+static bool name_listed(const char *path, const char *key, const char *name) {
+    json_t *l = name_list(path, key), *x;
+    bool hit = false;
+    json_arr_foreach(l, i, x) hit = hit || str_eq(json_sv(x), name);
+    json_free(l);
+    return hit;
+}
+
+int mcp_config_set_enabled(const char *up, const char *pp, const char *source, const char *name, bool on, char **err) {
+    *err = NULL;
+    const char *cand[3] = {source, pp, up};
+    bool updated = false, stop = false;
+    int rc = 0;
+    for (int i = 0; i < 3 && !updated && !stop && rc == 0; i++) {
+        if (!cand[i] || (i == 1 && str_eq(cand[i], source)) || (i == 2 && (str_eq(cand[i], source) || str_eq(cand[i], pp)))) continue;
+        json_t *cfg = mcp_config_read(cand[i], NULL);
+        json_t *hit = json_get_obj(json_get_obj(cfg, "mcpServers"), name);
+        json_t *pl = json_get_arr(hit, "platforms"), *x;
+        bool here = false;
+        json_arr_foreach(pl, k, x) here = here || str_eq(json_sv(x), mcp_node_platform());
+        if (hit && on && pl && !here) {
+            stop = true; /* the entry's `enabled: true` does not outrank its `platforms`; the user allowlist below does */
+        } else if (hit) {
+            json_t *c = json_clone(hit);
+            json_set_bool(c, "enabled", on);
+            rc = mcp_config_update(cand[i], name, c, err);
+            json_free(c);
+            updated = rc == 0;
+        }
+        json_free(cfg);
+    }
+    if (rc) return rc;
+    bool forced = name_listed(up, "enabledServers", name);
+    if (on) {
+        if (name_listed(up, "disabledServers", name)) rc = mcp_config_set_disabled(up, name, false, err);
+        if (rc == 0 && !updated && !forced) rc = mcp_config_set_force_enabled(up, name, true, err);
+        else if (rc == 0 && updated && forced) rc = mcp_config_set_force_enabled(up, name, false, err);
+    } else {
+        if (forced) rc = mcp_config_set_force_enabled(up, name, false, err);
+        if (rc == 0 && !updated) rc = mcp_config_set_disabled(up, name, true, err);
+    }
+    return rc;
+}
+
 int mcp_find_server(const char *name, const char *cwd, mcp_manager_t *m, bool enable_project, char **path,
                     const char **scope, json_t **cfg, bool *discovered) {
     *path = NULL;

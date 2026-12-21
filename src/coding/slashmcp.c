@@ -305,54 +305,6 @@ static void list_cmd(slash_rt_t *rt) {
     json_free(entries);
 }
 
-/* setMcpServerEnabled: write `enabled` on the first of the entry's source, the project and the user config that
- * holds the server; enabling also clears the denylist entry and force-enables a server no writable source holds
- * (a redundant force entry is dropped); disabling clears the force entry and denylists a server none holds */
-static int set_server_enabled(const char *cwd, const char *source, const char *name, bool on, char **err) {
-    char *up = mcp_config_path("user", cwd);
-    char *pp = settings_bool("mcp.enableProjectConfig", true) ? mcp_config_path("project", cwd) : NULL;
-    const char *cand[3] = {source, pp, up};
-    bool updated = false;
-    int rc = 0;
-    bool stop = false;
-    for (int i = 0; i < 3 && !updated && !stop && rc == 0; i++) {
-        if (!cand[i] || (i == 1 && str_eq(cand[i], source)) || (i == 2 && (str_eq(cand[i], source) || str_eq(cand[i], pp)))) continue;
-        json_t *cfg = mcp_config_read(cand[i], NULL);
-        json_t *hit = json_get_obj(json_get_obj(cfg, "mcpServers"), name);
-        json_t *pl = json_get_arr(hit, "platforms"), *x;
-        bool here = false;
-        json_arr_foreach(pl, k, x) here = here || str_eq(json_sv(x), mcp_node_platform());
-        if (hit && on && pl && !here) {
-            stop = true; /* the entry's `enabled: true` does not outrank its `platforms`; the user allowlist below does */
-        } else if (hit) {
-            json_t *c = json_clone(hit);
-            json_set_bool(c, "enabled", on);
-            rc = mcp_config_update(cand[i], name, c, err);
-            json_free(c);
-            updated = rc == 0;
-        }
-        json_free(cfg);
-    }
-    if (rc == 0) {
-        json_t *forced = mcp_config_force_enabled(up);
-        bool is_forced = listed(forced, name);
-        json_free(forced);
-        if (on) {
-            json_t *denied = mcp_config_disabled(up);
-            if (listed(denied, name)) rc = mcp_config_set_disabled(up, name, false, err);
-            json_free(denied);
-            if (rc == 0 && !updated && !is_forced) rc = mcp_config_set_force_enabled(up, name, true, err);
-            else if (rc == 0 && updated && is_forced) rc = mcp_config_set_force_enabled(up, name, false, err);
-        } else {
-            if (is_forced) rc = mcp_config_set_force_enabled(up, name, false, err);
-            if (rc == 0 && !updated) rc = mcp_config_set_disabled(up, name, true, err);
-        }
-    }
-    free(up);
-    free(pp);
-    return rc;
-}
-
 static void enable_cmd(bool on, const char *rest, slash_rt_t *rt, slash_result_t *res) {
     const char *verb = on ? "enable" : "disable";
     size_t n = strcspn(rest, " \t\n");
@@ -378,7 +330,8 @@ static void enable_cmd(bool on, const char *rest, slash_rt_t *rt, slash_result_t
         }
     }
     char *source = !err && entry ? mcp_config_path(json_get_str(entry, "scope"), cwd) : NULL;
-    if (err || set_server_enabled(cwd, source, name, on, &err) != 0) {
+    char *pp = settings_bool("mcp.enableProjectConfig", true) ? mcp_config_path("project", cwd) : NULL;
+    if (err || mcp_config_set_enabled(up, pp, source, name, on, &err) != 0) {
         usagef(rt, res, xasprintf("Failed to %s MCP server: %s", verb, err ? err : "unknown error"));
     } else {
         char *m = entry ? xasprintf("Server \"%s\" %s (%s config).", name, on ? "enabled" : "disabled", json_get_str(entry, "scope"))
@@ -387,6 +340,7 @@ static void enable_cmd(bool on, const char *rest, slash_rt_t *rt, slash_result_t
         free(m);
     }
     free(source);
+    free(pp);
 done:
     free(up);
     free(err);

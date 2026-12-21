@@ -15,6 +15,11 @@ NOTICES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "command-noti
 omc, mock = sys.argv[1], sys.argv[2]
 reqlog = sys.argv[3] if len(sys.argv) > 3 else None
 proj = tempfile.mkdtemp(prefix="omc-mcptui-", dir=os.environ.get("TMPDIR"))
+# a discovered server in a config omc does not write (omp daeb753718: toggled through the user override lists)
+os.makedirs(os.path.join(proj, ".claude"))
+with open(os.path.join(proj, ".claude", "mcp.json"), "w") as f:
+    json.dump({"mcpServers": {"claw": {"command": "python3", "args": ["-I", mock]}}}, f)
+user_cfg = os.path.join(os.environ["OMC_CODING_AGENT_DIR"], "mcp.json")
 ANSI = re.compile(r"\x1b\[[0-9;?<>=:]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[PX^_][^\x1b]*\x1b\\|\x1b.")
 
 pid, fd = pty.fork()
@@ -124,5 +129,20 @@ if reqlog:
             or "MCP server instructions." in sysp or "mcp-instructions" in json.dumps(msgs)):
         print("mcp tui FAIL: mount notice request:", json.dumps(msgs[-3:])[:1200])
         finish(1)
+# /mcp disable|enable of a discovered server: no definition copied into the user config, no "(scope config)"
+step(["/mcp disable claw", "\r"], 'Disabled "claw"')
+step(["/mcp disable claw", "\r"], 'Server "claw" is already disabled.')
+ucfg = json.load(open(user_cfg))
+if ucfg.get("disabledServers") != ["claw"] or "claw" in ucfg.get("mcpServers", {}) or 'Disabled "claw" (' in text():
+    print("mcp tui FAIL: discovered disable:", json.dumps(ucfg), text()[-400:])
+    finish(1)
+step(["/mcp enable claw", "\r"], "Status: ", 20)
+ucfg = json.load(open(user_cfg))
+if "disabledServers" in ucfg or "claw" in ucfg.get("mcpServers", {}) or 'Enabled "claw"' not in text():
+    print("mcp tui FAIL: discovered enable:", json.dumps(ucfg), text()[-400:])
+    finish(1)
+for k in ("disabledServers", "enabledServers"):
+    ucfg.pop(k, None)
+json.dump(ucfg, open(user_cfg, "w"))
 print("mcp tui ok")
 finish(0)

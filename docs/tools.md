@@ -458,7 +458,8 @@ call to it runs, every session sees.
   overrides `enabled: false` (never the denylist). A disabled project entry still shadows a same-named user entry.
   `/mcp enable` writes `enabled` on the first config holding the server (its source, project, user) and clears the
   denylist entry, force-enabling a server no config holds; `/mcp disable` clears the force entry and denylists a
-  server no config holds.
+  server no config holds. A server discovered in a config omc does not write (Claude Code's) toggles only through
+  those user lists: its definition is never copied into the user `mcp.json`, and the result names no `(… config)`.
 - `platforms` (OMP-specific: native `.omc`/`.omp` files, `mcp.json`/`.mcp.json`; Claude Code's configs ignore it): the
   `process.platform` values a server runs on (`aix android cygwin darwin freebsd haiku linux netbsd openbsd sunos
   win32`; a list naming anything else is ignored, so the server runs everywhere). On another OS the server is skipped
