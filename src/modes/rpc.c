@@ -4177,6 +4177,22 @@ static void handle(rpc_t *r, json_t *cmd) {
         }
         free(written);
         free(err);
+    } else if (!strcmp(type, "handoff") && json_get_bool(cmd, "local", false)) {
+        /* `local: true`: /handoff --local's model-free brief, saved from the session file (also while streaming) */
+        const char *ci = json_get_str(cmd, "customInstructions");
+        char *file = NULL;
+        int rc = ci && *ci ? -2 : app_save_local_handoff(a, &file);
+        if (rc == -2) respond(r, id, type, false, NULL, "Local handoff does not take custom instructions");
+        else if (rc < 0) respond(r, id, type, false, NULL, LOCAL_HANDOFF_SAVE_FAILED);
+        else {
+            json_t *d = NULL;
+            if (file) {
+                d = json_obj();
+                json_set_str(d, "savedPath", file);
+            }
+            respond(r, id, type, true, d ? d : json_null(), NULL);
+        }
+        free(file);
     } else if (!strcmp(type, "handoff")) {
         /* session.compact(focus, {mode: "handoff"}) in the background: the queue stays free for steering and abort */
         if (cmp_bg_active(a) || a->compacting) respond(r, id, type, false, NULL, "Compaction already in progress");

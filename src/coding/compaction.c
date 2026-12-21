@@ -3828,16 +3828,24 @@ static char *local_handoff_brief(const json_t *entries, const char *cwd) {
     return out;
 }
 
-char *app_local_handoff(app_t *a) {
+int app_save_local_handoff(app_t *a, char **file) {
+    *file = NULL;
     json_t *path = a->session ? session_current_path(a->session) : json_arr();
     char *brief = local_handoff_brief(path, a->cwd);
     json_free(path);
-    if (!brief) return xstrdup("No recorded task to hand off.");
+    if (!brief) return 1;
     char *id = a->env && a->env->artifacts ? artifacts_save(a->env->artifacts, "handoff", brief, strlen(brief)) : NULL;
-    char *file = id ? artifacts_find(a->env->artifacts, id) : NULL;
+    *file = id ? artifacts_find(a->env->artifacts, id) : NULL;
     free(id);
     free(brief);
-    if (!file) return xstrdup("Could not save the local handoff; the session has not been changed.");
+    return *file ? 0 : -1;
+}
+
+char *app_local_handoff(app_t *a) {
+    char *file = NULL;
+    int rc = app_save_local_handoff(a, &file);
+    if (rc > 0) return xstrdup("No recorded task to hand off.");
+    if (rc < 0) return xstrdup(LOCAL_HANDOFF_SAVE_FAILED);
     char *r = xasprintf("Local handoff: %s\nReview it, then use /new in the same workspace and attach that file. No model was "
                         "called; the original session is unchanged.",
                         file);

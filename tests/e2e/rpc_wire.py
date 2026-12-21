@@ -5,7 +5,7 @@ available_commands_update), response shapes (set_model, get_entries since, get_m
 session changes, login errors), async `bash` + `abort_bash`, the ask tool and tool approvals over
 extension_ui_request / extension_ui_response (`--mode rpc-ui`). Prints "rpc wire ok" or the failed checks.
   rpc_wire.py <omc binary>"""
-import base64, json, subprocess, sys, threading, time
+import base64, json, os, subprocess, sys, threading, time
 
 B = sys.argv[1]
 fails = []
@@ -349,6 +349,9 @@ check("new_session id", x and x.get("success") and st["data"]["sessionId"] == SI
 r.prompt("sp", "say:kept")
 x = r.call({"id": "os", "type": "open_session", "sessionId": SID2})
 check("open_session fresh id", x and x["data"]["sessionId"] == SID2 and x["data"]["resumed"] is False, x)
+# local handoff over RPC (omp b7aff280f1, f688fe07a3): no recorded task answers null
+x = r.call({"id": "lh0", "type": "handoff", "local": True})
+check("local handoff no task", x and x.get("success") and "data" in x and x["data"] is None, x)
 x = r.call({"id": "sw", "type": "switch_session", "sessionId": SID})
 st = r.call({"id": "gs4", "type": "get_state"})
 check("switch_session id", x and x.get("success") and st["data"]["sessionId"] == SID, (x, st))
@@ -361,6 +364,12 @@ check("new_session taken id", x and x.get("error") == f"Session id {SID} is alre
 # a prompt queued into a live run whose message the host takes back reports aborted after the removal (omp 82eaf9d48f)
 r.send({"id": "long", "type": "prompt", "message": "bash:sleep 2"})
 r.wait(lambda f: f.get("type") == "tool_execution_start")
+# the local handoff runs while a response streams, briefs the session file and refuses instructions
+x = r.call({"id": "lh1", "type": "handoff", "local": True})
+saved = x and x.get("success") and (x.get("data") or {}).get("savedPath")
+check("local handoff while streaming", saved and os.path.isfile(saved) and "say:kept" in open(saved).read(), x)
+x = r.call({"id": "lh2", "type": "handoff", "local": True, "customInstructions": "focus"})
+check("local handoff instructions", x and x.get("error") == "Local handoff does not take custom instructions", x)
 x = r.call({"id": "q1", "type": "prompt", "message": "queued-and-removed", "streamingBehavior": "steer"})
 rm = r.call({"id": "rm", "type": "remove_queued_message", "message": "queued-and-removed", "queue": "steering"})
 pr = r.wait(lambda f: f.get("type") == "prompt_result" and f.get("id") == "q1")

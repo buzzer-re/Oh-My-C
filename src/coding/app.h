@@ -438,6 +438,10 @@ int app_compact_mode(app_t *a, const char *mode, const char *instructions, char 
 /* `/handoff --local` (local-handoff.ts): a reviewable brief of the branch's task and recorded tool activity saved as a
  * session artifact, without a model call; the text to show (owned) */
 char *app_local_handoff(app_t *a);
+/* saveLocalHandoff: the brief saved as a session artifact: 0 with *file (owned), 1 when the branch has no recorded
+ * task, -1 when it could not be saved */
+int app_save_local_handoff(app_t *a, char **file);
+#define LOCAL_HANDOFF_SAVE_FAILED "Could not save the local handoff; the session has not been changed."
 int app_new_session(app_t *a);
 /* newSession({sessionDir, sessionId}): a fresh session in `session_dir` (NULL: the configured one) under `session_id`
  * (NULL: a new id) */
