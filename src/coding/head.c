@@ -362,12 +362,17 @@ void head_force(app_t *a) {
     pthread_mutex_unlock(&h->mu);
 }
 
-bool head_refresh(app_t *a) {
+bool head_reload(app_t *a, void (*reload)(app_t *a), bool fold) {
     if (!a->agent) return false;
-    /* disk edits no event reported: context files, rules and skills are read again */
+    struct heads *h = heads_of(a);
+    pthread_mutex_lock(&h->mu);
+    json_t *sys0 = h->cur ? json_clone(h->cur->system) : NULL, *wire0 = h->cur ? json_clone(h->cur->wire) : NULL;
+    pthread_mutex_unlock(&h->mu);
+    /* the runtime's reload owns skill rediscovery; a reload may itself fold the head when a fold is free */
+    reload(a);
+    /* disk edits no event reported: context files and rules are read again (omp re-renders them on every rebuild) */
     discovery_t fresh = {0};
-    discover_all(a->cwd, &fresh, a->opts.no_context_files, a->opts.no_skills, a->opts.no_rules);
-    discovery_add_explicit_skills(&fresh, &a->skill_paths);
+    discover_all(a->cwd, &fresh, a->opts.no_context_files, true, a->opts.no_rules);
     pthread_mutex_lock(&a->mu);
     SWAP_VEC(a->disc.files, fresh.files);
     bool swap_rules = !a->agent->running; /* a running stream reads the rules TTSR holds */
@@ -377,10 +382,14 @@ bool head_refresh(app_t *a) {
         ttsr_free(a->ttsr);
         a->ttsr = ttsr_new(&a->disc);
     }
-    if (!a->opts.no_skills && !discovery_same_skills(&a->disc, &fresh)) autolearn_adopt_skills(a, &fresh);
     discovery_free(&fresh);
+    if (!fold) { /* `/reload keep`: the new head is proposed, held while the cache is warm */
+        head_propose(a);
+        json_free(sys0);
+        json_free(wire0);
+        return false;
+    }
 
-    struct heads *h = heads_of(a);
     pthread_mutex_lock(&h->mu);
     bool differs = true;
     if (a->model && h->cur) {
@@ -397,8 +406,12 @@ bool head_refresh(app_t *a) {
         free(key);
     }
     if (differs) head_force(a);
+    /* nothing left to apply: still a change when the reload's own fold moved the committed head */
+    bool moved = !differs && (!h->cur || !json_equal(h->cur->system, sys0) || !json_equal(h->cur->wire, wire0));
     pthread_mutex_unlock(&h->mu);
-    return differs;
+    json_free(sys0);
+    json_free(wire0);
+    return differs || moved;
 }
 
 void head_before_call(app_t *a) {

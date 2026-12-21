@@ -33,7 +33,7 @@ static void h_modelpreset(const slash_parsed_t *, slash_rt_t *, slash_result_t *
 static void h_prewalk(const slash_parsed_t *, slash_rt_t *, slash_result_t *);
 static void h_advisor(const slash_parsed_t *, slash_rt_t *, slash_result_t *);
 static void h_compact(const slash_parsed_t *, slash_rt_t *, slash_result_t *);
-static void h_refresh(const slash_parsed_t *, slash_rt_t *, slash_result_t *);
+static void h_reload(const slash_parsed_t *, slash_rt_t *, slash_result_t *);
 static void h_shake(const slash_parsed_t *, slash_rt_t *, slash_result_t *);
 static void h_handoff(const slash_parsed_t *, slash_rt_t *, slash_result_t *);
 static void h_retry(const slash_parsed_t *, slash_rt_t *, slash_result_t *);
@@ -109,7 +109,7 @@ static const struct {
     {"clear", NULL, true, NULL},
     {"delete", NULL, true, NULL},
     {"compact", "remote handoff shake soft", true, h_compact},
-    {"refresh", NULL, true, h_refresh},
+    {"reload", "tree keep", true, h_reload},
     {"shake", "*", true, h_shake},
     {"handoff", NULL, true, h_handoff},
     {"resume", NULL, true, NULL},
@@ -856,11 +856,45 @@ static void compact_text(slash_rt_t *rt, slash_result_t *res, const char *mode, 
     free(focus);
 }
 
-/* builtin-lifecycle.ts /refresh: session.foldHead() */
-static void h_refresh(const slash_parsed_t *c, slash_rt_t *rt, slash_result_t *res) {
-    (void)c, (void)res;
-    out(rt, head_refresh(rt->app) ? "Applied the held context changes. The next request rewrites the cached prompt (one cache break)."
-                                  : "Nothing to apply; the model already has the current context.");
+/* handleReload (`/reload [tree] [keep]`): reload what reaches the context, then fold now, or with `keep` wait for the
+ * next allowed fold so the prompt cache survives; `tree` repeats it on every live subagent below the session */
+bool slash_parse_reload_args(const char *args, bool *tree, bool *keep) {
+    bool ok = true;
+    *tree = *keep = false;
+    char *dup = xstrdup(args ? args : ""), *save = NULL;
+    for (char *w = strtok_r(dup, " \t\r\n", &save); w; w = strtok_r(NULL, " \t\r\n", &save)) {
+        for (char *p = w; *p; p++) *p = (char)tolower((unsigned char)*p);
+        if (!strcmp(w, "tree")) *tree = true;
+        else if (!strcmp(w, "keep")) *keep = true;
+        else ok = false;
+    }
+    free(dup);
+    return ok;
+}
+
+static void h_reload(const slash_parsed_t *c, slash_rt_t *rt, slash_result_t *res) {
+    bool tree, keep;
+    if (!slash_parse_reload_args(c->args, &tree, &keep)) {
+        usage(rt, res, "Usage: /reload [tree] [keep]");
+        return;
+    }
+    app_t *a = rt->app;
+    bool changed = app_reload(a, keep);
+    sb_t b = SB_INIT;
+    sb_append(&b, keep ? head_held(a) ? "Reloaded. Changes are held for the warm prompt cache; `/reload` applies them now."
+                                      : "Reloaded; the model already has the current context."
+                  : changed ? "Applied the held context changes. The next request rewrites the cached prompt (one cache break)."
+                            : "Nothing to apply; the model already has the current context.");
+    /* omp's "Extension hooks and tools are unchanged; restart omp …" line is left out: omc has no extensions */
+    if (tree) {
+        app_reload_tree_t r;
+        app_reload_subagents(a, keep, &r);
+        if (!r.reloaded) sb_append(&b, "\nNo live subagents to reload.");
+        else if (keep) sb_appendf(&b, "\nReloaded %d subagent%s.", r.reloaded, r.reloaded == 1 ? "" : "s");
+        else sb_appendf(&b, "\nReloaded %d subagent%s (%d changed).", r.reloaded, r.reloaded == 1 ? "" : "s", r.changed);
+    }
+    out(rt, sb_cstr(&b));
+    sb_free(&b);
 }
 
 static void h_shake(const slash_parsed_t *c, slash_rt_t *rt, slash_result_t *res) {

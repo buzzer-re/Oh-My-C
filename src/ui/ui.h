@@ -475,6 +475,9 @@ void ui_ssh_command(ui_t *u, const char *text);
 void ui_mcp_uninstall(void);                          /* the run ended: its ui is gone (omc_main can run again) */
 void ui_mcp_install(ui_t *u);                         /* live MCP tool / prompt refresh, mcp.notifications */
 void ui_mcp_rescope(ui_t *u);                         /* /move: reconnect the MCP servers configured for the new cwd */
+/* reloadServers ahead of `/reload` (reloadTuiPluginState): the session's MCP servers reconnect on a worker, then `done`
+ * runs on the UI thread; without an MCP manager it runs at once */
+void ui_mcp_reload_then(ui_t *u, void (*done)(void *ud), void *ud);
 bool ui_mcp_escape(ui_t *u);                          /* Esc: stop an MCP OAuth wait / cancel /mcp test */
 bool ui_mcp_manual_input(ui_t *u, const char *value); /* `/login <value>` for a waiting MCP OAuth flow */
 /* buildMcpArgumentCompletions past the subcommand ("<sub> <name prefix>"): 1 when items were added, else 0 */

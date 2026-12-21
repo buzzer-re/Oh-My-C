@@ -80,6 +80,9 @@ const slash_cmd_t *slash_match(const char *text, slash_parsed_t *out);
 /* description with `{key:<id>}` placeholders replaced via `key_fmt` (NULL: the raw key id) (owned) */
 char *slash_format_description(const char *description, char *(*key_fmt)(const char *key));
 
+/* `/reload [tree] [keep]` words (case-insensitive); false when another word is given */
+bool slash_parse_reload_args(const char *args, bool *tree, bool *keep);
+
 /* speedToggle's usage text */
 #define SPEED_USAGE(name) "Usage: /" name " [on|off]\nCheck status with /session info."
 

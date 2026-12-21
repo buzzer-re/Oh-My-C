@@ -33,8 +33,9 @@ or malformed preset stops the launch with exit 1), `--models a,b` (scope: a reme
 starts a fresh session at that entry's explicit `:level` (else the remembered role's); an explicit `--model` in the
 scope without a level of its own starts at its entry's level, one outside the scope keeps its own), `--provider`, `--api-key`, `--thinking`, `--goal`, `--plan-yolo[-into]`,
 `--system-prompt`, `--system-prompt-template <file>` (a Jinja-style template, docs/agent.md "Prompt templates",
-replacing the bundled one and rendered leniently; a project or agent-dir `SYSTEM_TEMPLATE.md` is discovered like
-`SYSTEM.md`; either one that does not compile fails the launch; failing those, the `systemPromptTemplates` setting maps
+replacing the bundled one and rendered leniently; one that does not compile fails the launch; a project or agent-dir
+`SYSTEM_TEMPLATE.md` is discovered like `SYSTEM.md` and falls back to the bundled prompt with a warning when it does not
+compile; failing those, the `systemPromptTemplates` setting maps
 model substrings to template files, longest match wins, a missing, empty or broken file keeps the bundled prompt), `--append-system-prompt`, `--cwd`, `--mode`,
 `--config` (repeatable), `-p`, `-c`, `-r/--resume [id|path]` (no value: the session picker; Esc prints
 `No session selected`), `--restore <session>` (resume, then go on with the interrupted turn:

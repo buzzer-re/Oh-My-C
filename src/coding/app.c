@@ -2474,9 +2474,12 @@ void app_render_base(app_t *a, app_render_t *r) {
                            .tool_names = &names,
                            .disc = &a->disc,
                            .custom_prompt = a->sys_custom,
-                           .custom_template = a->opts.subagent ? NULL : a->opts.system_prompt_template,
-                           .model_key = a->model ? label : NULL,
                            .append_prompt = a->sys_append,
+                           .custom_prompt_file = a->opts.system_prompt_file,
+                           .append_prompt_file = a->opts.append_system_prompt_file,
+                           .template_file = a->opts.subagent ? NULL : a->opts.system_prompt_template_file,
+                           .prompt_files = a->prompt_files,
+                           .model_key = a->model ? label : NULL,
                            .subagent = a->opts.subagent,
                            .print_mode = a->opts.print_mode,
                            .no_memory = a->opts.no_memory,
@@ -2499,7 +2502,7 @@ void app_render_base(app_t *a, app_render_t *r) {
     json_free(mounted);
     /* toolCommandCatalogNames: the mounted commands count as delivered when block 0 carries the tool-command docs */
     const char *b0 = json_sv(json_at(r->blocks, 0));
-    r->catalog_delivered = !a->sys_custom && b0 && *tc_docs && strstr(b0, tc_docs);
+    r->catalog_delivered = !a->sys_custom && !a->opts.system_prompt_file && b0 && *tc_docs && strstr(b0, tc_docs);
     free(tc_docs);
     free(label);
     strvec_free(&names);
@@ -2706,6 +2709,39 @@ void app_refresh_skills_and_commands(app_t *a) {
         commands_load(a->cwd, &a->file_cmds);
     }
     app_rebuild_system_prompt(a);
+    /* the command-metadata notification: RPC/ACP re-advertise the command palette */
+    if (a->commands_changed) a->commands_changed(a->commands_changed_ud);
+}
+
+/* runtime.reloadPlugins: the task agents (refreshAgentDiscovery, where the host republishes them), skills and file
+ * commands */
+static void reload_plugins(app_t *a) {
+    if (a->reload_task_agents) tool_task_refresh(a->agent, a->env);
+    app_refresh_skills_and_commands(a);
+}
+
+bool app_reload(app_t *a, bool keep) {
+    /* a subagent reloads only its own skills and commands, never the host's plugins */
+    return head_reload(a, a->opts.subagent ? app_refresh_skills_and_commands : reload_plugins, !keep);
+}
+
+/* reloadSubagents: every live session below `a`, one at a time */
+typedef struct {
+    bool keep;
+    app_reload_tree_t *r;
+} tree_ud_t;
+
+static void reload_descendant(app_t *sub, const char *id, void *ud) {
+    tree_ud_t *t = ud;
+    (void)id;
+    if (app_reload(sub, t->keep)) t->r->changed++;
+    t->r->reloaded++;
+}
+
+void app_reload_subagents(app_t *a, bool keep, app_reload_tree_t *out) {
+    memset(out, 0, sizeof *out);
+    tree_ud_t t = {keep, out};
+    agents_each_descendant(a, reload_descendant, &t);
 }
 
 
@@ -2744,6 +2780,7 @@ app_t *app_create(const app_opts_t *o, char **err) {
     a->cwd = o->cwd ? path_abs(o->cwd, NULL) : get_cwd();
     a->sys_custom = o->system_prompt ? xstrdup(o->system_prompt) : NULL;
     a->sys_append = o->append_system_prompt ? xstrdup(o->append_system_prompt) : NULL;
+    a->prompt_files = json_obj();
     /* model */
     ai_effort_t eff = EFFORT_OFF;
     bool has_eff = false;
@@ -3082,6 +3119,7 @@ void app_free(app_t *a) {
     free(a->cwd);
     free(a->sys_custom);
     free(a->sys_append);
+    json_free(a->prompt_files);
     free(a->cost_refusal);
     free(a->cache_retention_setting);
     free(a->demoted_omitted_for);

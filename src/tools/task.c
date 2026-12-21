@@ -920,3 +920,17 @@ agent_tool_t *tool_task_new(tool_env_t *env) {
     t->ud = env;
     return t;
 }
+
+void tool_task_refresh(agent_t *ag, tool_env_t *env) {
+    if (!agent_find_tool(ag, "task")) return;
+    agent_tool_t *fresh = tool_task_new(env);
+    pthread_mutex_lock(&ag->mu);
+    agent_tool_t *t = agent_find_tool(ag, "task");
+    if (t) {
+        char *old = t->description;
+        t->description = fresh->description;
+        fresh->description = old;
+    }
+    pthread_mutex_unlock(&ag->mu);
+    agent_tool_free(fresh);
+}

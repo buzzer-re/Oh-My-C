@@ -3005,6 +3005,9 @@ static void emit_available_commands(rpc_t *r) {
     json_free(f);
 }
 
+/* subscribeCommandMetadataChanged: reloaded skills or file commands re-advertise the palette */
+static void rpc_commands_changed(void *ud) { emit_available_commands(ud); }
+
 /* resolveRequestedRpcModel: the optional provider/modelId pair; -1 + *err when invalid */
 static int requested_model(const json_t *cmd, const ai_model_t **out, char **err) {
     const char *p = json_get_str(cmd, "provider"), *mid = json_get_str(cmd, "modelId");
@@ -4471,6 +4474,8 @@ rpc_t *rpc_attach(app_t *a, rpc_sink_fn sink, void *ud) {
     a->notice_ud = r;
     a->wake = rpc_wake;
     a->wake_ud = r;
+    a->commands_changed = rpc_commands_changed;
+    a->commands_changed_ud = r;
     a->session_event = session_event_rpc;
     a->session_event_ud = r;
     json_t *qsnap = app_queued_messages(a); /* queue_update reports changes from here on */
@@ -4535,6 +4540,7 @@ void rpc_detach(rpc_t *r) {
     if (!r) return;
     app_t *a = r->a;
     a->wake = NULL;
+    a->commands_changed = NULL;
     pthread_mutex_lock(&r->mu);
     bool running = r->running;
     pthread_mutex_unlock(&r->mu);

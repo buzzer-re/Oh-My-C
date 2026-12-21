@@ -473,9 +473,15 @@ templates with the result. The system prompt is a list of parts:
 
 Each context file is closed (`prompt_close_code_fence`: a fence it leaves open) and formatted (`prompt_format`) on
 its own before it is placed, since rendering no longer formats the prompt. A user template renders leniently (a
-missing value is nothing); `--system-prompt-template` or a discovered `SYSTEM_TEMPLATE.md` that does not compile
-fails the launch (`error: Invalid system prompt template: TemplateError: …`), a `systemPromptTemplates` file that
-fails to render is logged and the bundled prompt is used.
+missing value is nothing); a `--system-prompt-template` that does not compile fails the launch (`error: Invalid system
+prompt template: TemplateError: …`), a discovered `SYSTEM_TEMPLATE.md` or `systemPromptTemplates` file that fails to
+render is logged and the bundled prompt is used.
+
+Every rebuild reads the prompt files from disk (promptFiles): `--system-prompt` and `--append-system-prompt` values
+that name a regular file at launch (kept as absolute paths; a path that cannot be inspected, e.g. permission denied,
+fails the launch with `EACCES: permission denied, stat '<path>'`), the `--system-prompt-template` file, `SYSTEM.md`,
+`SYSTEM_TEMPLATE.md`, `APPEND_SYSTEM.md` and `PERSONALITY.md`. A CLI file that turns unreadable (or a template that
+turns empty or malformed) keeps its last loaded text (`prompt_files`). `/reload` applies such an edit now.
 
 `app_rebuild_system_prompt()` proposes a re-render when tools, MCP servers, skills, memory, settings or workspace roots
 change; whether it reaches the model now is the committed head's decision (below). The prompt is byte-stable across
@@ -502,9 +508,20 @@ pin (`agent_model_key`, omp `wireModelKey`). Calls always execute against the li
   takes that model's own head: one still warm from earlier in this process (or persisted on the branch) is reused
   unchanged, so a round trip back reads its cache.
 - **Forced events** (`head_force`): compaction, shake, tool-output pruning (`app_reload_context`), `/memory clear`,
-  plan mode changes and `/refresh`. `/refresh` (`head_refresh`, omp `foldHead`) rereads context files, rules and skills
-  from disk and folds when the live head differs ("Applied the held context changes. The next request rewrites the
-  cached prompt (one cache break)."), else answers "Nothing to apply; the model already has the current context.".
+  plan mode changes and `/reload`.
+- **`/reload [tree] [keep]`** (alias `/refresh`; `app_reload`, `head_reload`, omp `foldHead` / `reloadContext`): a main
+  session runs the host's reload first (the TUI reconnects its MCP servers; the TUI and ACP republish the task agents
+  in the `task` description; skills and file commands everywhere, re-advertised to RPC/ACP clients), a subagent (its
+  focused view) reloads only its own skills; then context files and rules are read again and the head folds when the
+  live head differs ("Applied the held context changes. The next request rewrites the cached prompt (one cache
+  break)."), else "Nothing to apply; the model already has the current context.". `keep` only proposes the new head,
+  held while the cache is warm ("Reloaded. Changes are held for the warm prompt cache; `/reload` applies them now." or
+  "Reloaded; the model already has the current context."). `tree` repeats it on every live subagent below the session
+  (`agents_each_descendant`): "Reloaded N subagent(s) (M changed)." (no count with `keep`) or "No live subagents to
+  reload.". Another word: "Usage: /reload [tree] [keep]". The TUI completion reads "Reload: changes held to fold;
+  /reload applies them now" / "Reload: nothing held to fold; picks up disk edits" for the focused session, and the
+  option rows add "(changes held to fold)" / "(nothing held to fold)". omp's "Extension hooks and tools are unchanged"
+  line is left out (omc has no extensions).
 - **Persistence.** The first request that sends a fold writes a `committed-head` custom entry
   (`{version, modelKey, systemPrompt, wire: {modelKey, tools, standby: [], intentTracing, pruned: false},
   parameterHashes}`; parameter hashes are `Bun.hash(JSON.stringify(schema))` in base 36, so omp reads them), placed

@@ -1010,6 +1010,9 @@ static void push_available_commands(asess_t *s) {
     notify_update(s->id, u);
 }
 
+/* subscribeCommandMetadataChanged: reloaded skills or file commands re-advertise the palette */
+static void push_available_commands_cb(void *ud) { push_available_commands(ud); }
+
 /* MCP prompts/list_changed: the prompt catalog changed, re-advertise the palette
  * (subscribeCommandMetadataChanged -> #emitAvailableCommandsUpdate) */
 static void acp_mcp_prompts_changed(void *ud, const char *server) {
@@ -2352,6 +2355,9 @@ static asess_t *open_record(acp_t *a, const char *cwd, const char *resume, const
     acp_mcp_callbacks(s);
     app->plan_mode_changed = acp_plan_mode_changed;
     app->plan_mode_changed_ud = s;
+    app->reload_task_agents = true; /* #reloadPluginState: refreshAgentDiscovery */
+    app->commands_changed = push_available_commands_cb;
+    app->commands_changed_ud = s;
     app->plan_approval_choice = acp_plan_choice;
     app->plan_approval_no_form = !caps_form(a);
     if (caps_form(a)) {

@@ -28,9 +28,11 @@ typedef struct {
     bool continue_recent;       /* -c */
     bool no_session;
     const char *session_file;   /* persist the session at this path (subagent transcripts); wins over no_session */
-    const char *system_prompt;
+    const char *system_prompt;          /* text, or a file read as it (resolvePromptInput) */
     const char *append_system_prompt;
-    const char *system_prompt_template; /* --system-prompt-template: template text replacing the bundled one */
+    /* promptFiles: absolute CLI prompt files re-read on every rebuild (--system-prompt / --append-system-prompt naming
+     * a file at launch, --system-prompt-template); each keeps its last good read */
+    const char *system_prompt_file, *append_system_prompt_file, *system_prompt_template_file;
     const strvec_t *tools;      /* --tools; NULL => defaults */
     bool no_tools;
     bool no_context_files, no_skills, no_rules;
@@ -83,6 +85,12 @@ struct app {
     char *cwd;
     app_opts_t opts;
     char *sys_custom, *sys_append;
+    json_t *prompt_files; /* CLI prompt file path -> its last good read (readPromptFile) */
+    /* the host's reloadPlugins also republishes the task agents (TUI and ACP; refreshAgentDiscovery) */
+    bool reload_task_agents;
+    /* subscribeCommandMetadataChanged: skills or file commands were reloaded (RPC/ACP re-advertise the palette) */
+    void (*commands_changed)(void *ud);
+    void *commands_changed_ud;
     double total_cost;
     double subagent_cost; /* the live subagent tree's spend merged into total_cost (blocking and background children) */
     int64_t last_context_tokens;
@@ -663,6 +671,15 @@ void app_reload_context(app_t *a);
 /* refreshSkillsAndCommands: rediscover skills (the system prompt's list too) and the file-based slash commands for the
  * cwd, then rebuild the system prompt; call while no turn runs */
 void app_refresh_skills_and_commands(app_t *a);
+/* `/reload` on this session (foldHead / reloadContext): a main session runs the host's plugin reload (task agents
+ * where `reload_task_agents`, skills, file commands), a subagent only its own skills; then the head folds now (true
+ * when the model's head changed), or with `keep` the change is proposed and held while the cache is warm (false) */
+bool app_reload(app_t *a, bool keep);
+/* `/reload tree`: app_reload on every live subagent below `a` */
+typedef struct {
+    int reloaded, changed;
+} app_reload_tree_t;
+void app_reload_subagents(app_t *a, bool keep, app_reload_tree_t *out);
 void app_fill_request_opts(app_t *a, ai_stream_opts_t *o);
 /* /sampling: a parameter's effective value ("temperature", "topP", "topK": the session override, else the setting;
  * NAN = provider default), and setSamplingOverride (NAN clears it; journaled as a sampling_change entry) */

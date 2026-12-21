@@ -823,6 +823,9 @@ typedef struct {
     char *scope;
     bool has_token, command_add;
     bool enabled;
+    /* reload then */
+    void (*done)(void *ud);
+    void *done_ud;
 } mjob_t;
 
 static void job_free(mjob_t *j) {
@@ -2074,6 +2077,25 @@ static mjob_t *job(ui_t *u, const char *name) {
 
 void ui_mcp_rescope(ui_t *u) {
     if (manager(u)) mcpui_spawn(rescope_worker, job(u, NULL));
+}
+
+static void *reload_then_worker(void *p) {
+    mjob_t *j = p;
+    reload_servers(j->u, j->m, j->cwd);
+    tui_post(j->u->tui, j->done, j->done_ud);
+    job_free(j);
+    return NULL;
+}
+
+void ui_mcp_reload_then(ui_t *u, void (*done)(void *ud), void *ud) {
+    if (!u->app->mcp) {
+        done(ud);
+        return;
+    }
+    mjob_t *j = job(u, NULL);
+    j->done = done;
+    j->done_ud = ud;
+    mcpui_spawn(reload_then_worker, j);
 }
 
 /* the text after "/mcp <verb>" */

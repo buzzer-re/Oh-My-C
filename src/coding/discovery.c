@@ -1100,14 +1100,6 @@ static void discover_system_override(const char *cwd, char **text, char **templ,
     }
 }
 
-char *discovery_system_template(const char *cwd) {
-    char *text = NULL, *templ = NULL, *path = NULL;
-    discover_system_override(cwd, &text, &templ, &path);
-    free(text);
-    free(path);
-    return templ;
-}
-
 /* resolvePromptInput: a file's contents (`imports`: with its `@path` imports expanded), else the literal text */
 static char *maybe_file(const char *s, bool imports) {
     if (!s) return NULL;
@@ -1124,6 +1116,35 @@ static char *maybe_file(const char *s, bool imports) {
     }
     free(p);
     return xstrdup(s);
+}
+
+/* readPromptFile (sdk.ts): a CLI prompt file named at launch, read on every rebuild; a later read that fails (a mid-save
+ * truncation, a moved file; for a template also an empty or malformed one) keeps the text the model already has */
+static pthread_mutex_t g_prompt_files_mu = PTHREAD_MUTEX_INITIALIZER;
+typedef enum { PF_TEXT, PF_IMPORTS, PF_TEMPLATE } prompt_file_kind_t;
+static char *prompt_file(json_t *loaded, const char *path, prompt_file_kind_t kind) {
+    char *t = fs_read(path, NULL);
+    if (t && kind == PF_IMPORTS) {
+        char *e = at_imports_expand(t, path);
+        free(t);
+        t = e;
+    } else if (t && kind == PF_TEMPLATE) {
+        char *tr = str_trim(t), *err = NULL;
+        if (!*tr || !tpl_check(t, &err)) {
+            free(t);
+            t = NULL;
+        }
+        free(err);
+        free(tr);
+    }
+    pthread_mutex_lock(&g_prompt_files_mu);
+    if (t) json_set_str(loaded, path, t);
+    else if (json_get_str(loaded, path)) {
+        LOGW("Prompt file unreadable; keeping its last loaded text (path %s)", path);
+        t = xstrdup(json_get_str(loaded, path));
+    }
+    pthread_mutex_unlock(&g_prompt_files_mu);
+    return t;
 }
 
 /* bytes of the JS `\s` character at p (ASCII whitespace, NBSP, U+1680, U+2000-U+200A, U+2028/9, U+202F, U+205F, U+3000,
@@ -1339,7 +1360,7 @@ json_t *build_system_prompt(const sysprompt_opts_t *o) {
             free(pt);
         }
     }
-    char *append = maybe_file(o->append_prompt, true);
+    char *append = o->append_prompt_file ? prompt_file(o->prompt_files, o->append_prompt_file, PF_IMPORTS) : maybe_file(o->append_prompt, true);
     if (!append) append = load_override(o->cwd, "APPEND_SYSTEM.md", true);
     /* composeAppendPrompt: generated blocks (memory, auto-learn) then the user's append in its own section */
     if (o->generated_append && *o->generated_append) {
@@ -1360,11 +1381,11 @@ json_t *build_system_prompt(const sysprompt_opts_t *o) {
         free(ua);
     }
     json_set_str(data, "appendPrompt", append ? append : "");
-    char *custom = maybe_file(o->custom_prompt, false);
+    char *custom = o->custom_prompt_file ? prompt_file(o->prompt_files, o->custom_prompt_file, PF_TEXT) : maybe_file(o->custom_prompt, false);
     /* explicit prompt inputs win over discovered SYSTEM.md / SYSTEM_TEMPLATE.md (project level first; at one
      * level the literal SYSTEM.md wins over the template) */
-    char *templ = o->custom_template && !custom ? xstrdup(o->custom_template) : NULL;
-    char *templ_file = NULL;
+    char *templ = o->template_file && !custom ? prompt_file(o->prompt_files, o->template_file, PF_TEMPLATE) : NULL;
+    char *templ_file = templ ? xstrdup(o->template_file) : NULL;
     if (!custom && !templ) discover_system_override(o->cwd, &custom, &templ, &templ_file);
     /* systemPromptTemplates (omp 8a09723b3f..f79f5c869c): a per-model file is discovered input like
      * SYSTEM_TEMPLATE.md, read only when no prompt above applies; missing or empty falls back to the bundled prompt */

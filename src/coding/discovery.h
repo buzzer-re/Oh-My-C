@@ -85,10 +85,13 @@ typedef struct {
     const char *model_name;           /* "provider/id" for <workstation> */
     const strvec_t *tool_names;       /* active tools */
     const discovery_t *disc;
-    const char *custom_prompt;        /* --system-prompt */
-    const char *custom_template;      /* --system-prompt-template (template text) */
+    const char *custom_prompt;        /* system prompt text, or a file read as it (resolvePromptInput) */
+    const char *append_prompt;        /* append text, or a file read as it with its `@path` imports */
+    /* CLI prompt files (absolute; promptFiles): --system-prompt / --append-system-prompt naming a file at launch and
+     * --system-prompt-template, read on every rebuild; `prompt_files` (path -> text) keeps each one's last good read */
+    const char *custom_prompt_file, *append_prompt_file, *template_file;
+    json_t *prompt_files;
     const char *model_key;            /* active "provider/id": selects the systemPromptTemplates file */
-    const char *append_prompt;        /* --append-system-prompt */
     bool subagent;
     bool print_mode; /* a print run: no interactiveChrome (LaTeX/color line), no personality (omp e96464cc33) */
     bool no_memory; /* `memory: false` subagent: memory.backend off (no memory:// namespace) */
@@ -129,8 +132,5 @@ strvec_t internal_url_reference(void);
 
 /* returns owned array of system prompt blocks (strings) */
 json_t *build_system_prompt(const sysprompt_opts_t *o);
-/* the SYSTEM_TEMPLATE.md discovery picks for `cwd` (project .omc/.omp, then the agent dir; a SYSTEM.md at the same or
- * a closer level wins, giving NULL). Owned. */
-char *discovery_system_template(const char *cwd);
 
 #endif

@@ -8,7 +8,7 @@
  * `context.applyToolChangesImmediately` also for a tool change; otherwise it is held, and the tool-roster,
  * mcp-instructions, mount and skill notices tell the model meanwhile. Calls execute against the live tools at once.
  * Forced events (compaction, shake and other history rewrites, memory clear, plan mode, security settings, account
- * failover, /refresh) let every head fold at its next use and fold the current one now. Heads are written to the branch
+ * failover, /reload) let every head fold at its next use and fold the current one now. Heads are written to the branch
  * as `committed-head` custom entries when a request first sends them, so a resumed transcript keeps its bytes while its
  * cache may be warm. */
 #ifndef OMC_HEAD_H
@@ -29,9 +29,10 @@ void head_free(app_t *a);
 void head_propose(app_t *a);
 /* forceHeadFold: a forced event; the current head re-renders now, even while the cache is warm */
 void head_force(app_t *a);
-/* foldHead (`/refresh`): rereads context files and skills from disk, then a forced fold when the live head differs;
- * false (nothing moved) when the model already has the current context */
-bool head_refresh(app_t *a);
+/* foldHead (`/reload`): runs `reload` (the runtime's skill / command / agent / MCP reload), rereads context files and
+ * rules from disk, then a forced fold when the live head differs; false when the head the model gets is unchanged.
+ * Without `fold` (`/reload keep`) the new head is only proposed (held while the cache is warm) and false returned. */
+bool head_reload(app_t *a, void (*reload)(app_t *a), bool fold);
 /* reconcileHead before each model call: folds held drift once allowed (cold cache, a forced event since), re-pins an
  * unsent head, follows a model change, and captures the head the request sends (noteHeadInFlight) */
 void head_before_call(app_t *a);

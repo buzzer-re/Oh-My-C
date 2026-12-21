@@ -30,6 +30,7 @@
 #include "tools/shell.h"
 #include "tui/term.h"
 
+#include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <execinfo.h>
@@ -475,6 +476,30 @@ static char *load_template_file(const char *path, int *rc) {
     return t;
 }
 
+/* promptFileArg: a `--system-prompt` / `--append-system-prompt` value naming a regular file at launch, as an absolute
+ * path (owned) so rebuilds re-read it; NULL for literal text. A path that cannot be inspected (other than missing,
+ * not a directory or too long) fails the launch instead of being sent as literal prompt text. */
+static char *prompt_file_arg(const char *value, int *rc) {
+    if (!value || !*value || strchr(value, '\n')) return NULL;
+    char *file = path_abs(value, NULL);
+    struct stat st;
+    if (stat(file, &st) == 0) {
+        if (S_ISREG(st.st_mode)) return file;
+    } else if (errno != ENOENT && errno != ENOTDIR && errno != ENAMETOOLONG) {
+        int e = errno;
+        const char *code = e == EACCES ? "EACCES" : e == ELOOP ? "ELOOP" : e == EPERM ? "EPERM" : e == EIO ? "EIO" : NULL;
+        char *msg = xstrdup(strerror(e));
+        if (*msg) msg[0] = (char)tolower((unsigned char)msg[0]);
+        /* omp dies on the uncaught stat error; its message line */
+        if (code) fprintf(stderr, "%s: %s, stat '%s'\n", code, msg, file);
+        else fprintf(stderr, "%s, stat '%s'\n", msg, file);
+        free(msg);
+        *rc = 1;
+    }
+    free(file);
+    return NULL;
+}
+
 /* exitWithoutTerminal */
 
 static int exit_without_terminal(void) {
@@ -673,7 +698,7 @@ static int launch_run(launch_args_t *A, bool force_acp) {
     strvec_t add_dirs = {0};
     sb_t file_text = SB_INIT;
     json_t *images = NULL;
-    char *template = NULL;
+    char *template = NULL, *template_file = NULL, *sp_file = NULL, *ap_file = NULL;
     /* validateGoalLaunch / validateRestoreLaunch */
     if (A->goal) {
         if (!interactive) {
@@ -777,7 +802,11 @@ static int launch_run(launch_args_t *A, bool force_acp) {
     if (A->system_prompt_template) {
         template = load_template_file(A->system_prompt_template, &rc);
         if (!template) goto out;
+        template_file = path_abs(A->system_prompt_template, NULL);
     }
+    sp_file = prompt_file_arg(A->system_prompt, &rc);
+    if (!rc) ap_file = prompt_file_arg(A->append_system_prompt, &rc);
+    if (rc) goto out;
     /* normalizeSessionIdArg: `--session-id <id>` naming a saved session opens it as `--resume <id>` (only in --session-dir
      * when given, else this project's sessions, then every project's); an unused id starts a new session under it, as
      * it always does with --fork and --no-session */
@@ -1065,24 +1094,23 @@ static int launch_run(launch_args_t *A, bool force_acp) {
     o.fork = A->fork;
     o.continue_recent = A->continue_recent;
     o.no_session = A->no_session;
-    o.system_prompt = A->system_prompt;
-    if (!A->system_prompt) {
-        /* main.ts applyResolvedSystemPromptInputs: a discovered SYSTEM_TEMPLATE.md is forwarded as the explicit
-         * template, so a malformed one fails the launch like --system-prompt-template (buildSystemPrompt: "Invalid
-         * system prompt template: <TemplateError>") */
-        char *disc = template ? NULL : discovery_system_template(cwd);
+    /* promptFiles: files named on the CLI are re-read on every prompt rebuild (`/reload` applies edits); a malformed
+     * --system-prompt-template fails the launch (buildSystemPrompt: "Invalid system prompt template: <TemplateError>"),
+     * a malformed discovered SYSTEM_TEMPLATE.md warns and renders the bundled prompt */
+    if (template) {
         char *terr = NULL;
-        if ((template || disc) && !tpl_check(template ? template : disc, &terr)) {
+        if (!tpl_check(template, &terr)) {
             fprintf(stderr, "error: Invalid system prompt template: TemplateError: %s\n", terr ? terr : "");
             free(terr);
-            free(disc);
             rc = 1;
             goto out;
         }
-        free(disc);
     }
-    o.system_prompt_template = template;
-    o.append_system_prompt = A->append_system_prompt;
+    o.system_prompt = sp_file ? NULL : A->system_prompt;
+    o.system_prompt_file = sp_file;
+    o.system_prompt_template_file = template_file;
+    o.append_system_prompt = ap_file ? NULL : A->append_system_prompt;
+    o.append_system_prompt_file = ap_file;
     o.tools = A->has_tools ? &A->tools : NULL;
     o.no_tools = A->no_tools;
     o.no_context_files = A->no_context_files;
@@ -1244,6 +1272,9 @@ out:
     json_free(images);
     sb_free(&file_text);
     free(template);
+    free(template_file);
+    free(sp_file);
+    free(ap_file);
     free(piped);
     free(cwd);
     free(cwd_notice);

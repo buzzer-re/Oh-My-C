@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Committed request heads over RPC (tests/e2e/run.sh; omp b71f0e1662): a tool change while the prompt cache is warm is
-held (the next request sends the same system prompt and tools, with a hidden tool-roster notice), `/refresh` folds it
-(the following request declares the tool), and a second `/refresh` has nothing to apply.
+held (the next request sends the same system prompt and tools, with a hidden tool-roster notice), `/reload keep` keeps
+holding it, `/refresh` (the `/reload` alias) folds it (the following request declares the tool), and a later `/reload tree`
+has nothing to apply and no subagents to reload; an unknown word is a usage error.
   head_hold_rpc.py <binary> <mock log>"""
 import json, subprocess, sys, threading, time
 
@@ -67,9 +68,11 @@ def prompt(pid, text):
 prompt("p1", "say:one")
 call({"id": "h", "type": "set_host_tools", "tools": [{"name": "probe_tool", "description": "Probe", "parameters": {"type": "object", "properties": {}}}]})
 prompt("p2", "say:two")
+command("/reload keep")
 command("/refresh")
 prompt("p3", "say:three")
-command("/refresh")
+command("/reload tree")
+command("/reload now")
 p.stdin.close()
 p.wait(timeout=10)
 
