@@ -40,8 +40,10 @@ json_t *ai_normalize_images(const json_t *images, const ai_model_t *m, bool auto
 
 /* The provider-boundary chain sdk.ts runs before every request: count clamp, WebP rewrite for STB models,
  * undecodable-image replacement, byte-budget clamp. Edits `messages` (owned) in place; system/tools only
- * feed the request-size estimate (may be NULL). Returns true when anything changed. */
-bool ai_prepare_context_images(json_t *messages, const ai_model_t *m, const json_t *system, const json_t *tools);
+ * feed the request-size estimate (may be NULL). `evicted` (ImageEvictionMemory, may be NULL) is an object of the
+ * image keys the clamps dropped for this model while its sent-form epoch holds: those stay dropped (a request with
+ * fewer images never brings one back) and new drops join it. Returns true when anything changed. */
+bool ai_prepare_context_images(json_t *messages, const ai_model_t *m, const json_t *system, const json_t *tools, json_t *evicted);
 /* prepareAnthropicImageContext: clamp every image a Claude reader receives to 8000 px per side (2000 px past
  * 20 images) and 90% of the 10 MiB base64 cap (compat maxImageDimension / maxImagePayloadBytes override).
  * Edits `messages` in place; true when anything changed. */

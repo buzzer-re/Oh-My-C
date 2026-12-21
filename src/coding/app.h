@@ -236,6 +236,9 @@ struct app {
     /* service tiers, fast/slow mode (modelctl.c) */
     ai_service_tiers_t tiers;      /* live per-family map (guarded by tier_mu) */
     pthread_mutex_t tier_mu;
+    /* ImageEvictionMemory: model key -> {epoch, evicted: {image key: true}} (images_mu) */
+    json_t *image_evictions;
+    pthread_mutex_t images_mu;
     json_t *fast_disabled;         /* Anthropic endpoint+model keys whose fast mode was rejected (tier_mu) */
     json_t *tier_refused;          /* "provider\x1ftier\x1fmodel" -> ms the credential's tier refusal lasts (tier_mu) */
     unsigned tier_withheld;        /* families whose latest turn ran without its tier (bits: openai 1, anthropic 2, google 4) */
@@ -680,6 +683,10 @@ typedef struct {
     int reloaded, changed;
 } app_reload_tree_t;
 void app_reload_subagents(app_t *a, bool keep, app_reload_tree_t *out);
+/* the provider-boundary image chain for a request to `m` (ai_prepare_context_images) with the session's eviction
+ * memory: an image the clamps dropped for `m` stays dropped while its sent-form epoch (head_sent_form_epoch) holds, so
+ * pruning a result or removing an attachment never brings one back and rewrites the cached prompt */
+void app_prepare_images(app_t *a, json_t *messages, const ai_model_t *m, const json_t *system, const json_t *tools);
 void app_fill_request_opts(app_t *a, ai_stream_opts_t *o);
 /* /sampling: a parameter's effective value ("temperature", "topP", "topK": the session override, else the setting;
  * NAN = provider default), and setSamplingOverride (NAN clears it; journaled as a sampling_change entry) */

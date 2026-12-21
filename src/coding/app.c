@@ -999,6 +999,27 @@ static void hook_prepare(void *ud, agent_t *ag, ai_stream_opts_t *o) {
     if (ag == a->agent && a->requests) o->observer = reqtrace_observer(reqmon_begin(a->requests, ag->model));
 }
 
+void app_prepare_images(app_t *a, json_t *messages, const ai_model_t *m, const json_t *system, const json_t *tools) {
+    if (!m) return;
+    int epoch = head_sent_form_epoch(a, m);
+    char *id = xasprintf("%s/%s", m->provider, m->id);
+    pthread_mutex_lock(&a->images_mu);
+    json_t *scope = json_get_obj(a->image_evictions, id);
+    if (!scope || json_get_int(scope, "epoch", -1) != epoch) { /* a moved epoch forgets the previous evictions */
+        scope = json_obj();
+        json_set_int(scope, "epoch", epoch);
+        json_set(scope, "evicted", json_obj());
+        json_set(a->image_evictions, id, scope);
+    }
+    ai_prepare_context_images(messages, m, system, tools, json_get_obj(scope, "evicted"));
+    pthread_mutex_unlock(&a->images_mu);
+    free(id);
+}
+
+static void hook_prepare_images(void *ud, agent_t *ag, json_t *messages, const json_t *system, const json_t *tools) {
+    app_prepare_images(ud, messages, ag->model, system, tools);
+}
+
 /* prepareConversationRequest: the main loop's turns carry the Persistent controls; another agent on this transform (the
  * auto-learn capture) replays them as a side request of the main conversation */
 static json_t *hook_prepare_context(void *ud, agent_t *ag, const ai_stream_opts_t *o, const json_t *messages) {
@@ -2331,6 +2352,7 @@ static void install_agent(app_t *a) {
     ag->max_turns = a->opts.max_turns;
     ag->hooks.prepare_request = hook_prepare;
     ag->hooks.prepare_context = hook_prepare_context;
+    ag->hooks.prepare_images = hook_prepare_images;
     if (!a->requests) a->requests = reqmon_new();
     ag->hooks.on_request = hook_on_request;
     ag->hooks.before_request = hook_before_request;
@@ -2756,6 +2778,8 @@ app_t *app_create(const app_opts_t *o, char **err) {
     app_t *a = xcalloc(1, sizeof(*a));
     pthread_mutex_init(&a->mu, NULL);
     pthread_mutex_init(&a->tier_mu, NULL);
+    pthread_mutex_init(&a->images_mu, NULL);
+    a->image_evictions = json_obj();
     app_slow_hooks_init(a);
     a->opts = *o;
     a->text_sink = o->subagent ? TEXT_SINK_BUFFERED : TEXT_SINK_COMMITTED; /* a subagent's text reaches no sink until
@@ -3157,6 +3181,8 @@ void app_free(app_t *a) {
     json_free(a->tier_refused);
     free(a->slow_lane);
     pthread_mutex_destroy(&a->tier_mu);
+    json_free(a->image_evictions);
+    pthread_mutex_destroy(&a->images_mu);
     strvec_free(&a->provider_states);
     pthread_mutex_destroy(&a->mu);
     free(a);

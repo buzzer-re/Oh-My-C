@@ -1446,7 +1446,8 @@ static json_t *stream_assistant(agent_t *a, int *ttsr_abort, json_t **cursor_res
     pthread_mutex_unlock(&a->mu);
     /* provider-boundary image policy (omp transformProviderContext): count/byte budgets, STB WebP rewrite,
      * undecodable images degraded to text; the session history itself is never modified */
-    ai_prepare_context_images(snapshot, a->model, sys, tools);
+    if (a->hooks.prepare_images) a->hooks.prepare_images(a->hooks.ud, a, snapshot, sys, tools);
+    else ai_prepare_context_images(snapshot, a->model, sys, tools, NULL);
     ctx_msgs = ai_transform_messages(snapshot, a->model);
     json_free(snapshot);
 

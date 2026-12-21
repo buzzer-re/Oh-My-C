@@ -33,6 +33,9 @@ void head_force(app_t *a);
  * rules from disk, then a forced fold when the live head differs; false when the head the model gets is unchanged.
  * Without `fold` (`/reload keep`) the new head is only proposed (held while the cache is warm) and false returned. */
 bool head_reload(app_t *a, void (*reload)(app_t *a), bool fold);
+/* sentFormEpochFor: moves at every sanctioned move of `m`'s request prefix (its own folds, forced events and transcript
+ * restarts); transforms that pick a form for content already sent keep their choice until it moves */
+int head_sent_form_epoch(app_t *a, const struct ai_model *m);
 /* reconcileHead before each model call: folds held drift once allowed (cold cache, a forced event since), re-pins an
  * unsent head, follows a model change, and captures the head the request sends (noteHeadInFlight) */
 void head_before_call(app_t *a);

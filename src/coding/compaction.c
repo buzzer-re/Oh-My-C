@@ -2032,7 +2032,7 @@ static bool handoff_build(app_t *a, const char *focus, handoff_req_t *h, char **
         tx = px;
     }
     json_t *snap = tx ? tx : msgs;
-    ai_prepare_context_images(snap, model, h->sys, h->tools);
+    app_prepare_images(a, snap, model, h->sys, h->tools);
     h->wire = ai_transform_messages(snap, model);
     json_free(tx);
     json_free(msgs);
