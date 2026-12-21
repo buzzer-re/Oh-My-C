@@ -36,6 +36,8 @@ followed by its result, text and thinking on the first call and without the turn
   default level), headers and `compat` flags. Compat values shared by most models of an API are
   stored once per API (`defaults`), and `model_compat_get()` returns the row override or else the
   API default.
+- A row's dated `cost.timeBased.effectiveRates` card already in force at load replaces its base rates (Jev 1.16's
+  introductory price, Gemini 4's repricing); omp's peak/off-peak schedule is not carried.
 - Provider metadata and login descriptors come from `assets/providers.json.z`: env var names,
   default models, base URLs, and the auth registry used by `omc login`.
 - Stencil Cloud (omp's hosted pass) is not ported: its rows, provider entry, login descriptor and `stencil/...`

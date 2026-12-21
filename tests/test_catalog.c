@@ -304,6 +304,16 @@ static void test_fable_52(void) {
 
 /* omp 3cc1991824 / 1ab6723248 / 24b371f737: only the local serving engines' rules make the first event unbounded; a
  * loopback URL alone (possibly a proxy to a remote API) keeps the default deadline and the local idle floor */
+/* getEffectiveTokenCost: a row's dated rate card in force replaces its base rates (Jev 1.16, omp 146e0325cc / ee1a743a90) */
+static void test_dated_rates(void) {
+    const ai_model_t *m = catalog_register(json_parse_str(
+        "{\"id\":\"dated-1\",\"provider\":\"dated\",\"api\":\"openai-completions\",\"compat\":{},\"cost\":{\"input\":1,\"output\":1,"
+        "\"cacheRead\":0,\"cacheWrite\":0,\"timeBased\":{\"effectiveRates\":[{\"effectiveFrom\":-8640000000000000,\"input\":1,"
+        "\"output\":1},{\"effectiveFrom\":0,\"input\":2,\"output\":3},{\"effectiveFrom\":4102444800000,\"input\":9,\"output\":9}],"
+        "\"offPeakMultiplier\":1,\"peakWindows\":[]}}}"));
+    CHECK(m && m->cost_input == 2 && m->cost_output == 3);
+}
+
 static void test_local_first_event(void) {
     static const char *const rows[][3] = {{"ollama", "http://localhost:11434/v1", "0"},
                                           {"llama.cpp", "http://127.0.0.1:8080/v1", "0"},
@@ -829,6 +839,7 @@ int main(void) {
     setenv("OMC_NO_LOCAL_DISCOVERY", "1", 1);
     test_scoped_model_search();
     test_local_first_event();
+    test_dated_rates();
 
     test_catalog_policy();
     test_fable_52();

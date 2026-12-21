@@ -99,10 +99,19 @@ static void fill_model(ai_model_t *m) {
         if (str_eq(json_sv(it), "image")) m->input_image = true;
     }
     json_t *cost = json_get(r, "cost");
-    m->cost_input = json_get_num(cost, "input", 0);
-    m->cost_output = json_get_num(cost, "output", 0);
-    m->cost_cache_read = json_get_num(cost, "cacheRead", 0);
-    m->cost_cache_write = json_get_num(cost, "cacheWrite", 0);
+    /* getEffectiveTokenCost: the latest dated `timeBased.effectiveRates` card already in force (Jev 1.16's introductory
+     * price, Gemini 4's repricing), else the row's rates */
+    const json_t *due = NULL, *card;
+    double due_at = 0, now = (double)now_ms();
+    json_arr_foreach(json_get_arr(json_get_obj(cost, "timeBased"), "effectiveRates"), ci, card) {
+        double at = json_get_num(card, "effectiveFrom", NAN);
+        if (isfinite(at) && at <= now && (!due || at > due_at)) due = card, due_at = at;
+    }
+    const json_t *rates = due ? due : cost;
+    m->cost_input = json_get_num(rates, "input", 0);
+    m->cost_output = json_get_num(rates, "output", 0);
+    m->cost_cache_read = json_get_num(rates, "cacheRead", 0);
+    m->cost_cache_write = json_get_num(rates, "cacheWrite", 0);
     m->context_window = json_get_int(r, "contextWindow", 128000);
     context_tiers(m);
     m->context_window = g_extended ? m->context_window_ext : m->context_window_std;
