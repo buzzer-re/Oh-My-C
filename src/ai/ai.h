@@ -305,6 +305,9 @@ typedef struct {
      * forced tool_choice and structured output end in an error without sending. Callers gate it on the catalog's
      * promptCachePrewarm policy. */
     bool prewarm;
+    /* omp cacheReplay: a prompt-cache replay takes the wire API's minimum output cap, adaptive thinking included (no
+     * thinking headroom added on Anthropic Messages or Bedrock Converse) */
+    bool cache_replay;
     const char *session_id;      /* prompt-cache key / affinity */
     const char *prompt_cache_key; /* prompt_cache_key when it differs from session_id (side requests); NULL = session_id */
     const char *parent_session_id; /* the conversation a side request branches from (omp parentSessionId) */

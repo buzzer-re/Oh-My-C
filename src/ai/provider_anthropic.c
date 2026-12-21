@@ -765,7 +765,7 @@ static void resolve_opts(const ai_model_t *m, const ai_stream_opts_t *o, anth_ro
                              : NULL;
     int64_t with = base < 0 ? -1 : max_tokens_with_budget(base, m->max_tokens, budget);
     if (str_eq(mode, "anthropic-adaptive")) {
-        r->max_tokens = with;
+        r->max_tokens = o->cache_replay ? base : with;
         r->thinking_enabled = true;
         r->effort = effort;
         return;

@@ -723,7 +723,9 @@ The main loop's latest request is kept warm (`providers.cacheWarming`: `off`, `s
 capped at `streaming`) only when the catalog declares the provider's refresh (`promptCacheRefresh`): `prewarm`, a
 `max_tokens: 0` request on the provider's own HTTPS endpoint (first-party Anthropic; sent non-streaming, it returns
 usage; a 400 stops warming the model for the rest of the session, with no replay fallback), or `replay` (Bedrock
-Converse), the request under a one-token output cap read to its terminal usage and priced with the session's mean
+Converse), the request under the wire API's minimum output cap (16 tokens on Responses, OpenRouter's Responses route
+included; one on Messages and Converse, with adaptive thinking counted against it and an empty reply accepted) read to
+its terminal usage and priced with the session's mean
 billed replay output (512 tokens before the first). Other providers (OpenRouter, gateways, Factory Droid) let entries
 expire ("provider has no prompt-cache refresh"). A decision is due at 90% of the tier's lifetime (the model's
 `promptCache`, else five minutes; at least ten seconds before expiry). While Anthropic's cache keepalive renews the
