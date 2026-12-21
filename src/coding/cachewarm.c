@@ -149,7 +149,6 @@ int64_t cachewarm_delay_ms(int64_t ttl_ms) {
 
 static bool supports_long(const ai_model_t *m) {
     if (str_eq(m->api, "anthropic-messages")) return model_compat_bool(m, "supportsLongCacheRetention", false);
-    if (str_eq(m->api, "factory-droid-agent")) return !json_get(json_get_obj(m->raw, "promptCache"), "short");
     if (str_eq(m->api, "bedrock-converse-stream")) return model_compat_bool(m, "supportsLongPromptCacheRetention", false);
     return true;
 }

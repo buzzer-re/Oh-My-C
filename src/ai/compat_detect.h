@@ -44,8 +44,6 @@ void compat_resolve_model(json_t *model);
 /* resolveCatalogPolicy(model)[key] for a model: bundled rows carry their wire compat, the catalog axes resolve at
  * runtime. Borrowed (cached for the process), NULL when the rules set none. */
 const json_t *compat_catalog_policy(const char *provider, const char *api, const char *id, const char *key);
-/* the dated `effective-rates` cards of a Factory Droid model's `credit-rates` rule (borrowed), NULL when none */
-const json_t *compat_factory_droid_credit_cards(const char *model_id);
 
 /* finalizeCustomModel in place, for a models.yml model: `reference` (or NULL) fills what the entry leaves out (cost,
  * input, supportsTools, reasoning, same-provider thinking, context window, max tokens, omitMaxOutputTokens, compat), else

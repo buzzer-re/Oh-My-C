@@ -37,7 +37,6 @@ typedef struct {
     /* model picker (markOverContext): rows whose context window is below the session's tokens are grayed */
     bool mark_over_context;
     int64_t ctx_tokens;
-    int64_t next_credit_change; /* earliest dated credit-rate change among the items (ms), 0 none */
 } ui_model_browser_t;
 
 /* a role resolved to a model (RoleAssignment) with its chip label/color (getRoleInfo) */

@@ -969,176 +969,6 @@ static int muse_code_key(const actx_t *c, json_t *cred, char **err) {
     return rc;
 }
 
-/* ---------- factory-droid-region (registry/oauth/factory-droid.ts) ---------- */
-
-static const char *factory_base(const char *region) { return str_eq(region, "eu") ? "https://api.eu.factory.ai" : "https://api.factory.ai"; }
-
-static char *factory_workos_org(const actx_t *c, const json_t *cred, const char *region) {
-    char *url = xasprintf("%s/api/cli/org", factory_base(region));
-    http_headers_t h = {0};
-    char *b = xasprintf("Bearer %s", json_get_str(cred, "access"));
-    http_headers_set(&h, "Authorization", b);
-    http_headers_set(&h, "Accept", "application/json");
-    free(b);
-    http_resp_t r;
-    char *out = NULL;
-    if (auth_http("GET", url, &h, NULL, 15000, c, &r) == 0 && r.status >= 200 && r.status < 300) {
-        json_t *j = json_parse_str(r.body ? r.body : "");
-        const char *o = json_sv(json_at(json_get_arr(j, "workosOrgIds"), 0));
-        if (o && *o) out = xstrdup(o);
-        json_free(j);
-    }
-    http_resp_free(&r);
-    http_headers_free(&h);
-    free(url);
-    return out;
-}
-
-/* readWhoami: *identity updated in place; returns accepted; *failure set for an unresolved login */
-static bool factory_whoami(const actx_t *c, const char *phase, json_t *identity, char **failure, char **fatal) {
-    bool login = str_eq(phase, "login");
-    char *url = xasprintf("%s/api/cli/whoami", factory_base(json_get_str(identity, "region")));
-    http_headers_t h = {0};
-    char *b = xasprintf("Bearer %s", json_get_str(identity, "access"));
-    http_headers_set(&h, "Authorization", b);
-    http_headers_set(&h, "Accept", "application/json");
-    if (json_get_str(identity, "orgId")) http_headers_set(&h, "X-Factory-Org-Id", json_get_str(identity, "orgId"));
-    /* droid sends it on every whoami; Factory adds newer identity fields only for it */
-    http_headers_set(&h, "X-Factory-Whoami-Extended", "true");
-    free(b);
-    http_resp_t r;
-    int rc = auth_http("GET", url, &h, NULL, 15000, c, &r);
-    http_headers_free(&h);
-    free(url);
-    bool accepted = false, decided = false;
-    if (rc != 0) {
-        if (actx_aborted(c)) *fatal = xstrdup("Login cancelled");
-        else if (login) *fatal = xasprintf("Factory identity check failed: %s", r.error ? r.error : "request failed");
-    } else if ((r.status < 200 || r.status >= 300) && login) {
-        *failure = xasprintf("Factory identity check failed (%d): %s", r.status, r.body ? r.body : "");
-        decided = true;
-    } else if (r.status >= 200 && r.status < 300) {
-        json_t *j = json_parse_str(r.body ? r.body : "");
-        if (json_is_obj(j)) {
-            const char *bo = json_get_str(j, "orgId");
-            const char *cur = json_get_str(identity, "orgId");
-            char *org = bo && *bo ? xstrdup(bo) : cur ? xstrdup(cur) : NULL;
-            bool carried = !org || !cur || str_eq(org, cur);
-            const char *br = json_get_str(j, "region");
-            const char *region = str_eq(br, "eu") || str_eq(br, "global") ? br : carried ? json_get_str(identity, "region") : NULL;
-            char *region_s = region ? xstrdup(region) : NULL;
-            const char *bi = json_get_str(j, "inferenceRegion");
-            const char *ci = carried ? json_get_str(identity, "inferenceRegion") : NULL;
-            const char *inf = str_eq(bi, "global") || str_eq(bi, "eu") || str_eq(bi, "us") ? bi : ci ? ci : str_eq(region_s, "eu") ? "eu" : "global";
-            char *inf_s = xstrdup(inf);
-            if (org) json_set_str(identity, "orgId", org);
-            else json_del(identity, "orgId");
-            if (region_s) json_set_str(identity, "region", region_s);
-            else json_del(identity, "region");
-            json_set_str(identity, "inferenceRegion", inf_s);
-            accepted = org != NULL;
-            if (!org && login) *failure = xstrdup("Factory login did not resolve an organization");
-            decided = true;
-            free(org);
-            free(region_s);
-            free(inf_s);
-        }
-        json_free(j);
-    }
-    http_resp_free(&r);
-    if (!decided && !*fatal && login && !json_get_str(identity, "orgId")) *failure = xstrdup("Factory login did not resolve an organization");
-    return accepted;
-}
-
-static int factory_region(const actx_t *c, const char *phase, json_t **credp, const json_t *raw, const json_t *stored, char **err) {
-    json_t *cred = *credp;
-    if (actx_aborted(c)) {
-        *err = xstrdup("Login cancelled");
-        return -1;
-    }
-    if (!json_get_str(raw, "refresh_token") || !*json_get_str(cred, "refresh")) {
-        *err = xstrdup("Factory token response missing refresh token");
-        return -1;
-    }
-    const char *sel = json_get_str(raw, "organization_id") ? json_get_str(raw, "organization_id") : json_get_str(stored, "activeOrganizationId");
-    const char *corg = json_get_str(cred, "orgId"), *sorg = json_get_str(stored, "orgId");
-    bool changed = corg && sorg && strcmp(corg, sorg);
-    const char *sact = json_get_str(stored, "activeOrganizationId");
-    bool same = !changed && (!sel || !sact || str_eq(sel, sact));
-    json_t *id = json_clone(cred);
-    if (sel) json_set_str(id, "activeOrganizationId", sel);
-    if (!corg && same && sorg) json_set_str(id, "orgId", sorg);
-    static const char *const scoped_fields[] = {"region", "inferenceRegion"};
-    for (size_t i = 0; i < ARRAY_LEN(scoped_fields); i++) {
-        json_del(id, scoped_fields[i]);
-        if (same && json_get_str(stored, scoped_fields[i])) json_set_str(id, scoped_fields[i], json_get_str(stored, scoped_fields[i]));
-    }
-    char *failure = NULL, *fatal = NULL;
-    bool accepted = factory_whoami(c, phase, id, &failure, &fatal);
-    if (fatal) {
-        *err = fatal;
-        free(failure);
-        json_free(id);
-        return -1;
-    }
-    if (!corg && !accepted && !sel) {
-        char *wo = factory_workos_org(c, cred, json_get_str(id, "region"));
-        if (wo) {
-            json_t *scoped_in = json_clone(id), *scoped = NULL;
-            json_set_str(scoped_in, "activeOrganizationId", wo);
-            char *rerr = NULL;
-            const json_t *d = c->d;
-            if (auth_refresh_credential("factory-droid", d, scoped_in, &scoped, &rerr) == 0 && scoped) {
-                json_t *merged = json_clone(scoped_in);
-                json_merge(merged, scoped);
-                json_free(scoped);
-                scoped = merged;
-            }
-            free(rerr);
-            json_free(scoped_in);
-            free(wo);
-            if (actx_aborted(c)) {
-                json_free(scoped);
-                free(failure);
-                json_free(id);
-                *err = xstrdup("Login cancelled");
-                return -1;
-            }
-            if (scoped) {
-                free(failure);
-                json_free(id);
-                if (str_eq(phase, "refresh")) {
-                    json_free(*credp);
-                    *credp = scoped;
-                    return 0;
-                }
-                char *f2 = NULL, *x2 = NULL;
-                factory_whoami(c, phase, scoped, &f2, &x2);
-                if (x2 || f2) {
-                    *err = x2 ? x2 : f2;
-                    if (x2) free(f2);
-                    json_free(scoped);
-                    return -1;
-                }
-                if (!json_get_str(scoped, "email") && json_get_str(cred, "email")) json_set_str(scoped, "email", json_get_str(cred, "email"));
-                if (!json_get_str(scoped, "accountId") && json_get_str(cred, "accountId"))
-                    json_set_str(scoped, "accountId", json_get_str(cred, "accountId"));
-                json_free(*credp);
-                *credp = scoped;
-                return 0;
-            }
-        }
-    }
-    if (failure) {
-        *err = failure;
-        json_free(id);
-        return -1;
-    }
-    json_free(*credp);
-    *credp = id;
-    return 0;
-}
-
 int auth_after_exchange(const char *hook, const actx_t *c, const char *phase, json_t **cred, const json_t *raw,
                         const json_t *stored, char **err) {
     if (!hook) return 0;
@@ -1149,7 +979,6 @@ int auth_after_exchange(const char *hook, const actx_t *c, const char *phase, js
     }
     if (str_eq(hook, "zai-project-token")) return zai_project_token(c, *cred, err);
     if (str_eq(hook, "muse-code-key")) return muse_code_key(c, *cred, err);
-    if (str_eq(hook, "factory-droid-region")) return factory_region(c, phase, cred, raw, stored, err);
     if (str_eq(hook, "gitlab-duo-clear-cache")) return 0; /* omc keeps no GitLab Duo direct-access cache */
     /* devinIdentityHook (omp 8369d4772d) reads email / user id / organization from the Devin usage provider's
      * GetUserStatus call; omc has no Devin usage provider, so the login is stored the way omp stores an unidentified one */
@@ -1684,7 +1513,6 @@ int auth_refresh_credential_ex(const char *provider, const json_t *d, const json
     vset(std, "client_id", client_id);
     vset(std, "client_secret", client_secret);
     vset(std, "scope", scope_t);
-    vset(std, "organization_id", json_get_str(stored, "activeOrganizationId"));
     const json_t *dead_rule = json_get_obj(rf, "deadGrant");
     auth_refusal_t ref;
     int prc = auth_post_token_ex(json_get_obj(rf, "token"), std, vars, &hh, provider, "token-refresh", &c, dead_rule, NULL,

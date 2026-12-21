@@ -726,7 +726,7 @@ usage; a 400 stops warming the model for the rest of the session, with no replay
 Converse), the request under the wire API's minimum output cap (16 tokens on Responses, OpenRouter's Responses route
 included; one on Messages and Converse, with adaptive thinking counted against it and an empty reply accepted) read to
 its terminal usage and priced with the session's mean
-billed replay output (512 tokens before the first). Other providers (OpenRouter, gateways, Factory Droid) let entries
+billed replay output (512 tokens before the first). Other providers (OpenRouter, gateways) let entries
 expire ("provider has no prompt-cache refresh"). A decision is due at 90% of the tier's lifetime (the model's
 `promptCache`, else five minutes; at least ten seconds before expiry). While Anthropic's cache keepalive renews the
 entry's request (`cache_touch`, `providers.anthropic.cacheKeepalive`, on by default) the entry lives at least until the

@@ -2153,7 +2153,7 @@ static bool blank_str(const char *s) {
 
 /* DIRECT_REPLAY_APIS[api] === false: agent-proxy wires whose unclassified selectors may serve Claude */
 static bool agent_proxy_api(const char *api) {
-    return str_eq(api, "cursor-agent") || str_eq(api, "factory-droid-agent") || str_eq(api, "gitlab-duo-agent") ||
+    return str_eq(api, "cursor-agent") || str_eq(api, "gitlab-duo-agent") ||
            str_eq(api, "devin-agent") || str_eq(api, "antigravity-acp");
 }
 

@@ -4,7 +4,7 @@
 omc reaches it through OMC_AUTH_URL_REWRITE (each real origin maps to a path prefix here). Covers RFC 8628
 device flows (authorization_pending / slow_down / expiry / denial), GitHub Copilot device login + endpoint
 discovery + model policies, Cursor polling, Codex device auth, Kilo, xAI OIDC discovery + userinfo, Muse
-key minting, Factory whoami, API-key validation probes and refresh grants. GET /_log returns every request."""
+key minting, Z.ai project tokens, API-key validation probes and refresh grants. GET /_log returns every request."""
 import base64, hashlib, json, sys, threading, time, urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -277,17 +277,6 @@ class H(BaseHTTPRequestHandler):
             if self.bearer() != "meta-at" or j.get("onboard") is not True:
                 return self.send(401, {"error": "unauthorized"})
             return self.send(200, {"api_key": "muse-key", "user_email": "Muse@Example.com", "user_id": "u1", "is_subs_active": True})
-
-        # ---- Factory (WorkOS device flow + whoami) ----
-        if path == "/workos/user_management/authorize/device":
-            return self.send(200, device("workos"))
-        if path == "/workos/user_management/authenticate":
-            tok = jwt({"sub": "user_1", "email": "f@x.com", "external_org_id": "org_f", "exp": int(time.time()) + 3600})
-            return self.send(200, {"access_token": tok, "refresh_token": "fr1", "user": {"id": "user_1", "email": "f@x.com"}})
-        if path == "/factory/api/cli/whoami":
-            if self.headers.get("X-Factory-Org-Id") != "org_f":
-                return self.send(403, {"error": "no org"})
-            return self.send(200, {"orgId": "org_f", "region": "global"})
 
         # ---- API-key validation probes ----
         if path in ("/xaiapi/v1/models", "/tp/compatible-mode/v1/models", "/qwen/compatible-mode/v1/models",

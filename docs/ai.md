@@ -38,14 +38,17 @@ followed by its result, text and thinking on the first call and without the turn
   API default.
 - Provider metadata and login descriptors come from `assets/providers.json.z`: env var names,
   default models, base URLs, and the auth registry used by `omc login`.
+- Stencil Cloud (omp's hosted pass) is not ported: its rows, provider entry, login descriptor and `stencil/...`
+  role-chain entries are dropped at load, so nothing lists or resolves to it and each role chain starts at the entry
+  omp falls through to without a Stencil login.
 - Custom providers and models come from `<agent dir>/models.yml` (or `models.yaml` / `models.json`)
   in omp's format. `apiKey` is an env var name or a literal. `catalog_register()` adds discovered
   models at runtime.
 - Custom and discovered models have no bundled policy row, so `compat_detect.c` builds one the way omp does.
   `compat_finalize_custom()` (finalizeCustomModel, models.yml) first fills what the entry leaves out from its bundled
   reference (`compat_ref_lookup`: identity/reference.ts, tried through the bracket, namespace, `:cloud`, marker and
-  case variants of the id; the largest limits win; `charm-hyper` / `factory-droid` rows are excluded because omp only
-  discovers them online), else omp's defaults (free, text, 128000 / 16384; `reasoning` stays unset: no evidence, see
+  case variants of the id; the largest limits win; `charm-hyper` rows are excluded because omp only discovers them
+  online), else omp's defaults (free, text, 128000 / 16384; `reasoning` stays unset: no evidence, see
   "Thinking-capability probes"). `compat_resolve_model()`
   (buildModel, also used for discovered models) then computes the identity (taxonomy with overrides and variant
   collapse; a `collapsed` revision prefix, `gpt-` and `claude-`, reads two lone digits as major.minor, so `gpt-52-codex`

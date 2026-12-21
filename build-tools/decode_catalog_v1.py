@@ -4,7 +4,7 @@ model-catalog-format.ts) into the v0 {provider: {id: model}} layout that slim_ca
 Usage: decode_catalog_v1.py <omp>/packages/catalog/src/models.json out.json [models.db]
 
 The optional models.db is the model cache a fresh omp writes to its agent dir on first start
-(PI_CODING_AGENT_DIR=<tmp> omp): providers that have no bundled rows (charm-hyper, factory-droid:
+(PI_CODING_AGENT_DIR=<tmp> omp): providers that have no bundled rows (charm-hyper:
 discovered online even without credentials) are taken from it, so they list like in omp's hub."""
 import json, sqlite3, sys
 

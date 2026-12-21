@@ -303,8 +303,8 @@ int main(void) {
     char *rw = str_replace("https://github.com=@B/gh,https://api.github.com=@B/ghapi,https://api.individual.githubcopilot.com=@B/capi,"
                            "https://ghe.example.com=@B/ghe,https://auth.x.ai=@B/xauth,https://api.x.ai=@B/xaiapi,"
                            "https://api2.cursor.sh=@B/cursor,https://auth.openai.com=@B/oai,https://api.kilo.ai=@B/kilo,"
-                           "https://auth.meta.com=@B/meta,https://api.meta.ai=@B/metaapi,https://api.workos.com=@B/workos,"
-                           "https://api.factory.ai=@B/factory,https://api.z.ai=@B/zaiapi,https://api.code.umans.ai=@B/umans,"
+                           "https://auth.meta.com=@B/meta,https://api.meta.ai=@B/metaapi,"
+                           "https://api.z.ai=@B/zaiapi,https://api.code.umans.ai=@B/umans,"
                            "https://api.commandcode.ai=@B/cmdcode,https://api.inference.wandb.ai=@B/coreweave,"
                            "https://token-plan.ap-southeast-1.maas.aliyuncs.com=@B/tp,https://console.mistral.ai=@B/mistral,"
                            "https://eu.api.otari.ai=@B/otarieu,https://api.otari.ai=@B/otari,https://platform.claude.com=@B/antplat,"
@@ -490,7 +490,7 @@ int main(void) {
         s_free(&f);
     }
 
-    /* ---- after-exchange hooks: Muse key mint, Factory whoami ---- */
+    /* ---- after-exchange hook: Muse key mint ---- */
     {
         script_t s = {0};
         int rc = login("muse-code", &s, &err);
@@ -504,17 +504,6 @@ int main(void) {
         json_free(c);
         free(err);
         s_free(&s);
-
-        script_t f = {0};
-        rc = login("factory-droid", &f, &err);
-        CHECK(rc == 0, "factory login: %s", err ? err : "?");
-        c = stored("factory-droid");
-        CHECK(str_eq(json_get_str(c, "orgId"), "org_f") && str_eq(json_get_str(c, "region"), "global") &&
-                  str_eq(json_get_str(c, "inferenceRegion"), "global") && str_eq(json_get_str(c, "email"), "f@x.com"),
-              "factory identity");
-        json_free(c);
-        free(err);
-        s_free(&f);
     }
 
     /* ---- GitHub Copilot: domain prompt, device flow, endpoint discovery, model policies, refresh hook ---- */

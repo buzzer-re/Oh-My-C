@@ -2107,7 +2107,6 @@ static json_t *build_request(const ai_model_t *m, const ai_context_t *ctx, const
             if (!strcmp(disabled, "between-tools")) {
                 thinking = json_obj();
                 json_set_str(thinking, "type", "between_tools");
-                oc_effort = cstr(m, "betweenToolsEffort");
             } else if (strcmp(disabled, "omit") != 0) {
                 thinking = json_obj();
                 if (!strcmp(disabled, "adaptive")) {
@@ -2136,7 +2135,6 @@ static json_t *build_request(const ai_model_t *m, const ai_context_t *ctx, const
             if (cflag(m, "supportsBetweenToolsThinking")) {
                 thinking = json_obj();
                 json_set_str(thinking, "type", "between_tools");
-                oc_effort = cstr(m, "betweenToolsEffort");
             } else if (is_adaptive_only(m)) {
                 oc_effort = "low";
             } else {
@@ -2329,8 +2327,7 @@ static void beta_add(strvec_t *v, const char *b) {
 /* a prompt-cache breakpoint carries `ttl: "1h"` (the extended-cache-ttl beta rides with it) */
 static bool extended_cache_ttl(const ai_model_t *m, const ai_stream_opts_t *o, bool oauth, const char *base_url) {
     json_t *cc = resolve_cache_control(m, o, oauth);
-    json_t *eb = model_compat_get(m, "extendedCacheTtlBeta");
-    bool r = !is_vertex_raw_predict(base_url) && !(json_is_bool(eb) && !eb->u.b) && cc && str_eq(json_get_str(cc, "ttl"), "1h");
+    bool r = !is_vertex_raw_predict(base_url) && cc && str_eq(json_get_str(cc, "ttl"), "1h");
     json_free(cc);
     return r;
 }
@@ -2416,10 +2413,8 @@ void anthropic_build_headers(const ai_model_t *m, const ai_stream_opts_t *o, con
     const char *tc = map_tool_choice(o->tool_choice, &tc_name);
     bool forced = tc && (!strcmp(tc, "any") || !strcmp(tc, "tool"));
     bool adaptive_pin = is_adaptive_only(m) && (!ro.thinking_enabled || (cflag(m, "supportsForcedToolChoice") && forced));
-    json_t *eb = model_compat_get(m, "effortBeta");
-    bool emits_effort = json_is_bool(eb) ? (eb->u.b && ro.effort != NULL)
-                                         : (m->reasoning && cflag(m, "supportsOutputEffort") &&
-                                            ((ro.thinking_enabled && !str_eq(ro.effort, "adaptive")) || adaptive_pin));
+    bool emits_effort = m->reasoning && cflag(m, "supportsOutputEffort") &&
+                        ((ro.thinking_enabled && !str_eq(ro.effort, "adaptive")) || adaptive_pin);
     strvec_t betas = {0};
     /* a breakpoint `ttl: "1h"` rides with its beta (OAuth places it in Claude Code's profile) */
     bool extended_ttl = extended_cache_ttl(m, o, oauth, base_url);
@@ -2452,15 +2447,13 @@ void anthropic_build_headers(const ai_model_t *m, const ai_stream_opts_t *o, con
         (!official && signing_route && !is_vertex_raw_predict(base_url) && !url_has(base_url, "githubcopilot") &&
          !url_has(base_url, "copilot-api.")))
         beta_add(&betas, BETA_INTERLEAVED);
-    /* per-request: context-management rides with the clear_thinking edit; effort with a pinned effort */
+    /* per-request: context-management rides with the clear_thinking edit */
     json_t *cm = json_get_obj(params, "context_management");
     json_t *e;
     json_arr_foreach(cm ? json_get(cm, "edits") : NULL, i, e) {
         if (str_eq(json_get_str(e, "type"), "clear_thinking_20251015") && !is_vertex_raw_predict(base_url))
             beta_add(&betas, BETA_CONTEXT_MGMT);
     }
-    json_t *oc = json_get_obj(params, "output_config");
-    if (json_is_bool(eb) && eb->u.b && oc && json_get_str(oc, "effort")) beta_add(&betas, BETA_EFFORT);
     if (str_eq(json_get_str(json_get_obj(params, "thinking"), "display"), "updates")) beta_add(&betas, BETA_THINKING_DISPLAY_UPDATES);
     /* Claude Code's fingerprint: deferred tools advertise tool search */
     if (oauth) {
