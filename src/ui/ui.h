@@ -210,6 +210,10 @@ typedef VEC(ui_hist_entry_t) ui_hist_list_t;
  * getRecent; else search (every whitespace-delimited term as an FTS phrase of its letter/digit runs or a literal
  * case-insensitive substring). At most `limit` entries. */
 void ui_hist_query(const char *jsonl, const char *query, int limit, ui_hist_list_t *out);
+/* the same in two steps: the jsonl folded once into rows (latest first), then each query filters them */
+typedef ui_hist_list_t ui_hist_store_t;
+void ui_hist_load(const char *jsonl, ui_hist_store_t *out);
+void ui_hist_filter(const ui_hist_store_t *store, const char *query, int limit, ui_hist_list_t *out);
 void ui_hist_list_free(ui_hist_list_t *l);
 
 /* theme helpers */

@@ -125,8 +125,9 @@ static int row_cmp(const void *a, const void *b) {
     return x->id < y->id ? 1 : x->id > y->id ? -1 : 0;
 }
 
-void ui_hist_query(const char *jsonl, const char *query, int limit, ui_hist_list_t *out) {
-    if (!jsonl || limit <= 0) return;
+void ui_hist_load(const char *jsonl, ui_hist_store_t *out) {
+    memset(out, 0, sizeof *out);
+    if (!jsonl) return;
     strvec_t lines = str_split_lines(jsonl, strlen(jsonl));
     VEC(row_t) rows = {0};
     hmap_t idx;
@@ -157,40 +158,49 @@ void ui_hist_query(const char *jsonl, const char *query, int limit, ui_hist_list
     }
     hmap_free(&idx, free);
     strvec_free(&lines);
+    if (rows.n) xqsort(rows.v, rows.n, sizeof(row_t), row_cmp);
+    for (size_t i = 0; i < rows.n; i++) {
+        ui_hist_entry_t e = {rows.v[i].prompt, rows.v[i].created_at, rows.v[i].cwd};
+        vec_push(out, e);
+    }
+    vec_free(&rows);
+}
+
+void ui_hist_filter(const ui_hist_store_t *store, const char *query, int limit, ui_hist_list_t *out) {
     strvec_t toks = {0};
     query_terms(query, &toks);
     char *trimmed = str_trim(query ? query : "");
     bool searching = *trimmed;
     free(trimmed);
-    if (rows.n) xqsort(rows.v, rows.n, sizeof(row_t), row_cmp);
-    /* search() with no tokens (punctuation only) returns nothing */
-    for (size_t i = 0; i < rows.n; i++) {
-        row_t *r = &rows.v[i];
-        bool keep = (int)out->n < limit && (!searching || toks.n > 0);
-        if (keep && searching) {
+    /* search() with no tokens (punctuation only) returns nothing; one newest-first scan up to the limit */
+    for (size_t i = 0; i < store->n && (int)out->n < limit && (!searching || toks.n > 0); i++) {
+        const ui_hist_entry_t *r = &store->v[i];
+        bool keep = true;
+        if (searching) {
             /* the union of the FTS phrase-prefix match and the literal term-AND substring fallback */
-            bool literal = true;
-            for (size_t k = 0; literal && k < toks.n; k++) literal = contains_ci(r->prompt, toks.v[k]);
-            if (!literal) {
+            for (size_t k = 0; keep && k < toks.n; k++) keep = contains_ci(r->prompt, toks.v[k]);
+            if (!keep) {
                 strvec_t pt = {0};
                 query_tokens(r->prompt, &pt);
-                bool phrase = true;
-                for (size_t k = 0; phrase && k < toks.n; k++) phrase = phrase_match(&pt, toks.v[k]);
+                keep = true;
+                for (size_t k = 0; keep && k < toks.n; k++) keep = phrase_match(&pt, toks.v[k]);
                 strvec_free(&pt);
-                literal = phrase;
             }
-            keep = literal;
         }
         if (keep) {
-            ui_hist_entry_t e = {r->prompt, r->created_at, r->cwd};
+            ui_hist_entry_t e = {xstrdup(r->prompt), r->created_at, r->cwd ? xstrdup(r->cwd) : NULL};
             vec_push(out, e);
-        } else {
-            free(r->prompt);
-            free(r->cwd);
         }
     }
-    vec_free(&rows);
     strvec_free(&toks);
+}
+
+void ui_hist_query(const char *jsonl, const char *query, int limit, ui_hist_list_t *out) {
+    if (limit <= 0) return;
+    ui_hist_store_t store;
+    ui_hist_load(jsonl, &store);
+    ui_hist_filter(&store, query, limit, out);
+    ui_hist_list_free(&store);
 }
 
 void ui_hist_list_free(ui_hist_list_t *l) {
@@ -207,6 +217,8 @@ typedef struct {
     tui_component_t base;
     ui_t *u;
     char *jsonl;           /* prompt-history.jsonl, read when the overlay opened */
+    ui_hist_store_t store; /* its rows, folded once: every query filters them */
+    int tallest;           /* the most list rows drawn since the sheet opened */
     ui_input_t input;
     ui_hist_list_t items;
     strvec_t tokens;       /* highlight tokens of the current results' query */
@@ -246,7 +258,7 @@ static void hs_update(hs_t *h) {
     h->results_query = q;
     ui_hist_list_free(&h->items);
     memset(&h->items, 0, sizeof h->items);
-    ui_hist_query(h->jsonl, *q ? q : NULL, RESULT_LIMIT, &h->items);
+    ui_hist_filter(&h->store, *q ? q : NULL, RESULT_LIMIT, &h->items);
     h->sel = h->items.n ? 0 : -1;
     strvec_free(&h->tokens);
     memset(&h->tokens, 0, sizeof h->tokens);
@@ -378,7 +390,12 @@ static void hs_render(tui_component_t *c, int width, strvec_t *out) {
     /* the panel holds focus, so the nested Input paints its own (inverse) cursor cell */
     strvec_push_own(out, ui_input_render(&h->input, "> ", width, false));
     strvec_push(out, "");
+    /* the list keeps the tallest height it has had since the sheet opened: a narrowing query never moves the screen */
+    size_t top = out->n;
     hs_render_list(h, width, out);
+    int drawn = (int)(out->n - top);
+    if (drawn > h->tallest) h->tallest = drawn;
+    for (int row = drawn; row < h->tallest; row++) strvec_push(out, "");
     strvec_push(out, "");
     char *dot = tui_fgs(NULL, TUI_TC_DIM, tui_sym("sep.dot"));
     char *up = ui_editor_key("tui.select.up"), *down = ui_editor_key("tui.select.down");
@@ -441,6 +458,8 @@ static void hs_delete(hs_t *h) {
         if (fs_write_atomic(path, keep.s ? keep.s : "", keep.len, 0600) != 0) LOGW("history: could not rewrite %s", path);
         free(h->jsonl);
         h->jsonl = sb_detach(&keep);
+        ui_hist_list_free(&h->store);
+        ui_hist_load(h->jsonl, &h->store);
         free(raw);
     }
     free(path);
@@ -487,6 +506,7 @@ static void hs_destroy(tui_component_t *c) {
     hs_t *h = (hs_t *)c;
     ui_input_free(&h->input);
     ui_hist_list_free(&h->items);
+    ui_hist_list_free(&h->store);
     strvec_free(&h->tokens);
     free(h->results_query);
     free(h->jsonl);
@@ -507,6 +527,7 @@ void ui_history_search(ui_t *u) {
     size_t n;
     h->jsonl = fs_read(p, &n);
     free(p);
+    ui_hist_load(h->jsonl, &h->store);
     hs_update(h);
     ui_panel_t *panel = ui_panel_new("History");
     tui_container_add(&panel->c, &h->base);
