@@ -33,6 +33,7 @@ struct guards {
     char *loop_norm_hash; /* digit-erased fingerprint, kept only beside assistant text */
     char *loop_text;      /* the turn's assistant text, whitespace-collapsed */
     int unresolved_count; /* consecutive turns whose every call named no tool */
+    int noop_poll_count;  /* consecutive turns made only of exempt polls their tool flagged `noop` */
     /* TodoTracker */
     int todo_reminders;
     bool todo_awaiting;
@@ -298,6 +299,11 @@ static void loop_reset(guards_t *g) {
     g->unresolved_count = 0;
 }
 
+/* a poll flagged `noop` (a wait with nothing to wait for) is an ordinary call even when its tool is exempt */
+static bool noop_result(const json_t *results, const json_t *call) {
+    return json_get_bool(find_result(results, json_get_str(call, "id")), "noop", false);
+}
+
 static bool id_listed(const json_t *ids, const char *id) {
     const json_t *x;
     json_arr_foreach(ids, i, x) if (str_eq(json_sv(x), id)) return true;
@@ -320,13 +326,29 @@ static json_t *loop_observe(guards_t *g, const json_t *msg, const json_t *result
     json_arr_foreach(json_get(msg, "content"), i, blk) if (str_eq(json_get_str(blk, "type"), "toolCall")) json_push(calls, json_clone(blk));
     if (!json_len(calls)) {
         loop_reset(g);
+        g->noop_poll_count = 0;
         json_free(calls);
         return NULL;
     }
-    bool all_exempt = true, all_unresolved = unresolved != NULL;
     json_t *c;
+    /* a turn made only of `noop` exempt polls is transparent to the repetition streaks below (alternating one with a
+     * repeated call hides neither loop), but a run of them is its own loop (omp a1bc067bc6) */
+    bool empty_poll = true;
+    json_arr_foreach(calls, i, c) empty_poll = empty_poll && exempt_call(c) && noop_result(results, c);
+    if (empty_poll) {
+        if (++g->noop_poll_count < threshold) {
+            json_free(calls);
+            return NULL;
+        }
+        *count = g->noop_poll_count;
+        *report_out = json_at(calls, 0);
+        *unres = false;
+        return calls;
+    }
+    g->noop_poll_count = 0;
+    bool all_exempt = true, all_unresolved = unresolved != NULL;
     json_arr_foreach(calls, i, c) {
-        all_exempt = all_exempt && exempt_call(c);
+        all_exempt = all_exempt && exempt_call(c) && !noop_result(results, c);
         all_unresolved = all_unresolved && id_listed(unresolved, json_get_str(c, "id"));
     }
     if (all_unresolved) {
@@ -387,7 +409,7 @@ static json_t *loop_observe(guards_t *g, const json_t *msg, const json_t *result
     }
     *count = unresolved_loop ? g->unresolved_count : g->loop_count;
     const json_t *report = unresolved_loop ? json_at(calls, json_len(calls) - 1) : json_at(calls, 0);
-    if (!unresolved_loop) json_arr_foreach(calls, i, c) if (!exempt_call(c)) {
+    if (!unresolved_loop) json_arr_foreach(calls, i, c) if (!exempt_call(c) || noop_result(results, c)) {
         report = c;
         break;
     }
