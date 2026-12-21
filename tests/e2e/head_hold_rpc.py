@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Committed request heads over RPC (tests/e2e/run.sh; omp b71f0e1662): a tool change while the prompt cache is warm is
 held (the next request sends the same system prompt and tools, with a hidden tool-roster notice), `/refresh` folds it
-(the following request declares the tool), and a second `/refresh` has nothing to apply.
+(the following request declares the tool), a second `/refresh` has nothing to apply, and goal mode's tool is declared at
+once.
   head_hold_rpc.py <binary> <mock log>"""
 import json, subprocess, sys, threading, time
 
@@ -70,6 +71,9 @@ prompt("p2", "say:two")
 command("/refresh")
 prompt("p3", "say:three")
 command("/refresh")
+# goal mode adds its tool as a mode switch: declared by the next request even while the cache is warm (omp d440074365)
+call({"id": "g", "type": "goal", "op": "create", "objective": "finish the probe"})
+prompt("p4", "say:four")
 p.stdin.close()
 p.wait(timeout=10)
 
@@ -92,4 +96,5 @@ print("held-tools", (names(r2) or names(r1)) == names(r1) and "probe_tool" not i
 print("roster-notice", "Enabled, callable once the next context refresh declares them: probe_tool." in text_of(r2))
 print("folded-tools", "probe_tool" in names(r3))
 print("notice-once", "probe_tool." not in json.dumps(r3["messages"][-1]))
+print("goal-declared", "goal" in names(reqs[-1]))
 print("outputs", " | ".join(outputs))

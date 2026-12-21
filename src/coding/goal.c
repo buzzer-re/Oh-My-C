@@ -2,6 +2,7 @@
  * accounting, budget limits, the `goal` tool, hidden per-turn context, persistence and auto-continuation. */
 #include "goal.h"
 
+#include "coding/head.h"
 #include "config/settings.h"
 #include "prompt/template.h"
 
@@ -277,6 +278,9 @@ static void sync_tool(app_t *a) {
         agent_add_tool(a->agent, t);
         free(desc);
         app_rebuild_system_prompt(a);
+        /* a mode switch (setActiveToolsByName modeSwitch): the next request declares the tool even while the prompt
+         * cache is warm, so a /guided-goal interview can end with `goal create` (omp d440074365) */
+        head_force(a);
     } else if (!want && agent_find_tool(a->agent, "goal") && !a->agent->running) {
         agent_remove_tool(a->agent, "goal");
         app_rebuild_system_prompt(a);
