@@ -43,6 +43,9 @@ followed by its result, text and thinking on the first call and without the turn
   models at runtime. A provider's `modelOverrides` patch its bundled rows: a `*` in a key matches any run of
   characters (`/` included), every matching wildcard key layers in file order under the model's own key, and
   `compat`, `headers`, `cost`, `promptCache` and `remoteCompaction` merge per field while other fields replace.
+  A `maxTokens` authored on a custom model or in `modelOverrides` opts the model into `compat.clampOutputToModelMax`
+  (explicit `compat` keys still win), so OpenAI-family requests send it instead of the 64000 cap that guards catalog
+  limits.
 - Custom and discovered models have no bundled policy row, so `compat_detect.c` builds one the way omp does.
   `compat_finalize_custom()` (finalizeCustomModel, models.yml) first fills what the entry leaves out from its bundled
   reference (`compat_ref_lookup`: identity/reference.ts, tried through the bracket, namespace, `:cloud`, marker and

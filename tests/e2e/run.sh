@@ -1503,6 +1503,9 @@ mkdir -p "$T/wovr"
 printf 'providers:\n  anthropic:\n    modelOverrides:\n      "claude-*":\n        contextWindow: 123000\n        maxTokens: 1111\n      "*-opus-4-6":\n        maxTokens: 2222\n      claude-opus-4-6:\n        contextWindow: 333000\n' > "$T/wovr/models.yml"
 check "wildcard overrides" $'claude-opus-4-5          │    123K │    1.1K'  env OMC_CODING_AGENT_DIR="$T/wovr" ANTHROPIC_API_KEY=x "$B" models claude-opus-4-
 check "wildcard own key"  $'claude-opus-4-6          │    333K │    2.2K'  env OMC_CODING_AGENT_DIR="$T/wovr" ANTHROPIC_API_KEY=x "$B" models claude-opus-4-
+# an authored maxTokens is the request's cap on openai-compatible hosts, not the 64k catalog clamp (omp b973420c70)
+mkdir -p "$T/amax" && sed 's/^        maxTokens: 4096$/        maxTokens: 131072/' "$T/agent/models.yml" > "$T/amax/models.yml"
+check "authored maxTokens" "cap 131072"  bash -c "OMC_CODING_AGENT_DIR='$T/amax' timeout 30 '$B' --model mock/mock-1 --no-session -p 'say:x' >/dev/null 2>&1 </dev/null; python3 -I -c 'import json,sys; r=[json.loads(l) for l in open(sys.argv[1])][-1]; print(\"cap\", r.get(\"max_completion_tokens\", r.get(\"max_tokens\")))' '$T/req.jsonl'"
 # Cursor agent (Connect + protobuf over HTTP/1.1: RunSSE stream + BidiAppend unary appends, exec channel, KV blobs)
 CPORT=$((PORT + 3))
 MOCK_LOG="$T/cursor.jsonl" MOCK_CURSOR_TOKEN=cur-token python3 -I "$ROOT/tests/e2e/mock_cursor.py" $CPORT & CPID=$!

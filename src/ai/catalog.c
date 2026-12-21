@@ -430,6 +430,16 @@ static bool override_key_matches(const char *key, const char *id) {
     return true;
 }
 
+/* authoredPatchCompat: an authored `maxTokens` states the endpoint's real output ceiling, so OpenAI-family requests clamp
+ * to it instead of the conservative 64k default for catalog limits; explicit `compat` keys still win (omp b973420c70) */
+static void authored_patch_compat(json_t *patch) {
+    if (!json_get(patch, "maxTokens")) return;
+    json_t *clamp = json_obj();
+    json_set_bool(clamp, "clampOutputToModelMax", true);
+    json_set(patch, "compat", compat_merge(clamp, json_get_obj(patch, "compat")));
+    json_free(clamp);
+}
+
 /* layerOverride: `top` over `base` (owned, returned): compat, headers, cost, promptCache and remoteCompaction merge per
  * field; every other field, thinking included, replaces */
 static json_t *layer_override(json_t *base, const json_t *top) {
@@ -553,6 +563,7 @@ static void apply_custom(json_t *cfg) {
             if (!lv) continue;
             if (json_get(lv, "contextWindow")) m->context_window_pinned = true;
             strvec_push(&layered_ids, m->id);
+            authored_patch_compat(lv);
             row_override(m, lv);
             json_free(lv);
         }
@@ -565,6 +576,7 @@ static void apply_custom(json_t *cfg) {
             if (m) {
                 json_t *lv = wild ? resolve_model_override(ov, mid) : json_clone(mv);
                 if (json_get(lv, "contextWindow")) m->context_window_pinned = true;
+                authored_patch_compat(lv);
                 row_override(m, lv);
                 json_free(lv);
             }
@@ -578,7 +590,8 @@ static void apply_custom(json_t *cfg) {
             if (!json_get_str(o, "api")) json_set_str(o, "api", api ? api : "openai-completions");
             if (!json_get_str(o, "baseUrl") && base) json_set_str(o, "baseUrl", base);
             if (headers && !json_get(o, "headers")) json_set(o, "headers", json_clone(headers));
-            /* buildCustomModelOverlay: the provider's compat under the model's */
+            /* buildCustomModelOverlay: the provider's compat under the model's (authored) */
+            authored_patch_compat(o);
             json_t *pcompat = json_get_obj(pv, "compat") ? json_clone(json_get(pv, "compat")) : NULL;
             if (json_get_bool(pv, "disableStrictTools", false)) {
                 if (!pcompat) pcompat = json_obj();
