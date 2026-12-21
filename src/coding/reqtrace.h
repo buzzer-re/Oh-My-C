@@ -17,8 +17,10 @@
 
 /* SILENCE_RECORD_MS: silence a settled reply keeps as `longestSilenceMs` */
 #define REQTRACE_SILENCE_RECORD_MS 60000
-/* LINE_DELAY_MS: wait before showing the connection line, from request start or the last data frame */
-#define REQTRACE_LINE_DELAY_MS 20000
+/* DEFAULT_DELAY_MS: wait before showing the connection line when display.requestStatusDelaySeconds is unset */
+#define REQTRACE_DEFAULT_DELAY_MS 60000
+/* SILENT_MS: silence from which a request reads as silent rather than receiving (/debug request uses it too) */
+#define REQTRACE_SILENT_MS 20000
 
 /* a span's theme color (RequestRow span styles) */
 typedef enum { RT_DIM, RT_MUTED, RT_WARNING, RT_ACCENT } rt_tone_t;
@@ -39,10 +41,10 @@ const ai_observer_t *reqtrace_observer(reqtrace_t *t); /* the hooks a request re
 bool reqtrace_ended(reqtrace_t *t);
 /* Fail the current attempt as a stream stall; false once the reply ended or a restart is already pending */
 bool reqtrace_restart(reqtrace_t *t);
-/* RequestLine's view at `now` (epoch ms): false while the line is hidden (younger than LINE_DELAY_MS, ended, or the
- * reply shows `content` while events arrive). `head` gets the collapsed line after its spinner, `details` (may be
- * NULL) the expanded rows. */
-bool reqtrace_line(reqtrace_t *t, bool content, int64_t now, rt_row_t *head, rt_rows_t *details);
+/* RequestLine's view at `now` (epoch ms): false while the line is hidden (younger than `delay_ms`, ended, or the reply
+ * shows `content` while its request has not stalled: retrying, restarting, or silent for `delay_ms`). `head` gets the
+ * collapsed line after its spinner, `details` (may be NULL) the expanded rows. */
+bool reqtrace_line(reqtrace_t *t, bool content, int64_t now, int64_t delay_ms, rt_row_t *head, rt_rows_t *details);
 /* requestReportRows: every fact (phase, when it was sent, the details, the response headers) for /debug request */
 void reqtrace_report_rows(reqtrace_t *t, int64_t now, rt_rows_t *out);
 

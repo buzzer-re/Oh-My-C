@@ -1170,13 +1170,18 @@ static bool reply_shows_content(const json_t *msg) {
     return false;
 }
 
+/* display.requestStatusDelaySeconds: how long a reply may show no progress before its request line explains it */
+static int64_t request_delay_ms(void) {
+    return (int64_t)(settings_num("display.requestStatusDelaySeconds", REQTRACE_DEFAULT_DELAY_MS / 1000) * 1000);
+}
+
 static void request_line_rows(msgview_t *v, int width, strvec_t *o) {
     v->req_shown = false;
     if (!v->trace || !v->streaming) return;
     rt_row_t head = {0};
     rt_rows_t details = {0};
     bool expanded = g_ui && g_ui->expand_tools; /* the transcript-wide expand */
-    if (reqtrace_line(v->trace, reply_shows_content(v->msg), now_ms(), &head, expanded ? &details : NULL)) {
+    if (reqtrace_line(v->trace, reply_shows_content(v->msg), now_ms(), request_delay_ms(), &head, expanded ? &details : NULL)) {
         v->req_shown = true;
         if (o->n) strvec_push(o, "");
         /* the spinner takes the phase's warning tone (omp b7b95a5d88) */
@@ -1213,7 +1218,7 @@ static void request_tick(void *ud) {
         }
         return;
     }
-    bool shown = reqtrace_line(v->trace, reply_shows_content(v->msg), now_ms(), NULL, NULL);
+    bool shown = reqtrace_line(v->trace, reply_shows_content(v->msg), now_ms(), request_delay_ms(), NULL, NULL);
     if (shown || shown != v->req_shown) {
         v->dirty = true;
         tui_request_render(u->tui);

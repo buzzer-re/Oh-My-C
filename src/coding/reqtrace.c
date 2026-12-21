@@ -294,7 +294,7 @@ static phase_t request_phase(const reqtrace_t *t, int64_t now) {
         return (phase_t){.kind = PH_SENT, .ms = now - attempt_started(t), .ping_ago = -1, .attempt = (int)t->retries.n + 1};
     }
     int64_t silence = now - t->last_frame_at;
-    if (silence < REQTRACE_LINE_DELAY_MS) {
+    if (silence < REQTRACE_SILENT_MS) {
         p.kind = PH_RECEIVING;
         return p;
     }
@@ -454,14 +454,15 @@ static void detail_rows(const reqtrace_t *t, int64_t now, rt_rows_t *rows) {
     }
 }
 
-bool reqtrace_line(reqtrace_t *t, bool content, int64_t now, rt_row_t *head, rt_rows_t *details) {
+bool reqtrace_line(reqtrace_t *t, bool content, int64_t now, int64_t delay_ms, rt_row_t *head, rt_rows_t *details) {
     pthread_mutex_lock(&t->mu);
     bool shown = false;
     if (!t->ended_at) {
         phase_t p = request_phase(t, now);
-        bool due = now - t->started_at >= REQTRACE_LINE_DELAY_MS;
-        bool quiet = !content || p.kind != PH_RECEIVING;
-        shown = due && quiet;
+        bool due = now - t->started_at >= delay_ms;
+        /* a reply showing content keeps the line hidden until its request stalls */
+        bool stalled = p.kind == PH_SILENT ? p.ms >= delay_ms : p.kind != PH_RECEIVING;
+        shown = due && (!content || stalled);
         if (shown) {
             if (head) head_row(t, &p, head);
             if (details) detail_rows(t, now, details);

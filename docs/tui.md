@@ -538,6 +538,10 @@ Ports of omp's terminal-capabilities.ts image/hyperlink policy, kitty-graphics.t
 - **Transcript:** grouped `read` images draw in the assistant block that issued the call (omp setToolResultImages), other
   tools' images below their card; without a protocol the text fallbacks are omp's (`[Image: image/png]`,
   `[Image: [image/png] 48x24]` in generic cards).
+- **Request status line:** under a pending reply, a spinner and its provider request's phase (waiting for a response,
+  a retry counting down, waiting for the first event, no data with the last ping) once the request is
+  `display.requestStatusDelaySeconds` old (default 60); a reply already showing content keeps it hidden until the
+  request stalls (retrying, restarting, or silent for that delay). A stream reads as silent after 20 s.
 - **Display options:** `tui.hyperlinks` (off/auto/always over the detected OSC 8 support), `tui.tight` (Text, Markdown,
   WidthAwareText and Loader drop a padding column; boxed cards and notices keep theirs), `display.toolActivity` /
   Ctrl+Shift+O cycling detailed → concise → hidden (concise: each tool call is the Agent Hub's recent-activity row,
