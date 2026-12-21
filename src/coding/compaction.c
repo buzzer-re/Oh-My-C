@@ -130,7 +130,8 @@ static int64_t threshold_for(const ai_model_t *m) {
 /* ---------- token estimates ---------- */
 
 int64_t cmp_message_tokens(const json_t *msg) {
-    if (!msg) return 0;
+    /* a row kept out of context (a `!!` run, an excluded custom message) is in no request: it costs nothing */
+    if (!msg || json_get_bool(msg, "excludeFromContext", false)) return 0;
     const json_t *c = json_get(msg, "content");
     if (json_is_str(c)) return ((int64_t)json_len(c) + 3) / 4;
     size_t chars = 0;
@@ -226,8 +227,17 @@ static json_t *user_text(const char *text, const char *attribution) {
     return m;
 }
 
+/* a row kept out of context (sent in no request): no summarized message, turn start or cut point, so keeping it must
+ * not move the cut past the reply before it (omp fc8aecb15e) */
+static bool excluded_entry(const json_t *e) {
+    const char *t = json_get_str(e, "type");
+    if (str_eq(t, "custom_message")) return json_get_bool(e, "excludeFromContext", false);
+    return str_eq(t, "message") && json_get_bool(json_get(e, "message"), "excludeFromContext", false);
+}
+
 /* getMessageFromEntry + convertToLlm (side-request form) */
 static json_t *entry_llm(const json_t *e) {
+    if (excluded_entry(e)) return NULL;
     const char *t = json_get_str(e, "type");
     if (str_eq(t, "message")) {
         const json_t *m = json_get(e, "message");
@@ -277,17 +287,21 @@ static const char *entry_role(const json_t *e) { return json_get_str(json_get(e,
 
 /* isTurnStartEntry */
 static bool turn_start(const json_t *e) {
+    if (excluded_entry(e)) return false;
     const char *t = json_get_str(e, "type");
     if (str_eq(t, "branch_summary") || str_eq(t, "custom_message")) return true;
-    return str_eq(t, "message") && (str_eq(entry_role(e), "user") || str_eq(entry_role(e), "bashExecution"));
+    const char *r = entry_role(e);
+    return str_eq(t, "message") && (str_eq(r, "user") || str_eq(r, "bashExecution") || str_eq(r, "pythonExecution"));
 }
 
 /* findValidCutPoints membership */
 static bool cut_point(const json_t *e) {
+    if (excluded_entry(e)) return false;
     const char *t = json_get_str(e, "type");
     if (str_eq(t, "branch_summary") || str_eq(t, "custom_message")) return true;
     if (!str_eq(t, "message")) return false;
-    static const char *const R[] = {"bashExecution", "hookMessage", "branchSummary", "compactionSummary", "user", "assistant"};
+    static const char *const R[] = {"bashExecution", "pythonExecution", "hookMessage", "branchSummary", "compactionSummary",
+                                    "user", "assistant"};
     for (size_t i = 0; i < ARRAY_LEN(R); i++)
         if (str_eq(entry_role(e), R[i])) return true;
     return false;
