@@ -38,6 +38,7 @@ static char *bold_fg(tui_tc_t slot, const char *s) {
 
 #include <ctype.h>
 #include <math.h>
+#include <strings.h>
 
 /* ---------- formatting (pi-utils format.ts) ---------- */
 
@@ -286,6 +287,19 @@ static const char *ref_task(const json_t *ref) {
     if (!t) t = json_get_str(p, "task");
     if (!t) t = json_get_str(ref, "activity");
     return t;
+}
+
+/* taskSummary: the task on one line, without the subagent template's `Complete assignment thoroughly:` lead (owned) */
+static char *task_summary(const char *task) {
+    static const char lead[] = "complete assignment thoroughly:";
+    const char *p = task;
+    while (isspace((unsigned char)*p)) p++;
+    if (!strncasecmp(p, lead, sizeof lead - 1)) {
+        p += sizeof lead - 1;
+        while (isspace((unsigned char)*p)) p++;
+        task = p;
+    }
+    return one_line(task);
 }
 
 /* ---------- activity rows (agent-activity.ts + activity/index.ts over in-memory transcripts) ---------- */
@@ -1387,9 +1401,16 @@ static void refresh_rows(hub_t *h) {
     json_t *ordered = json_arr();
     const char *q = ui_input_value(&h->agent_filter);
     char *qt = str_trim(q ? q : "");
-    for (size_t i = 0; i < n; i++) {
+    for (size_t i = 0; i < n; i++) { /* id and display name, else the task summary the row shows */
         char *hay = xasprintf("%s %s", json_get_str(arr[i], "id"), json_get_str(arr[i], "displayName") ? json_get_str(arr[i], "displayName") : "");
-        if (!*qt || fuzzy_has(qt, hay)) json_push(ordered, json_clone(arr[i]));
+        bool hit = !*qt || fuzzy_has(qt, hay);
+        const char *task = hit ? NULL : ref_task(arr[i]);
+        if (task) {
+            char *sum = task_summary(task);
+            hit = fuzzy_has(qt, sum);
+            free(sum);
+        }
+        if (hit) json_push(ordered, json_clone(arr[i]));
         free(hay);
     }
     free(qt);
@@ -1695,7 +1716,7 @@ static void render_entry(hub_t *h, const json_t *ref, bool selected, int width, 
     int dw = MAX(1, max - detail_indent);
     const char *task = ref_task(ref);
     if (task) {
-        char *one = one_line(task), *t = trunc_w(one, dw), *m = S(TUI_TC_MUTED, t);
+        char *one = task_summary(task), *t = trunc_w(one, dw), *m = S(TUI_TC_MUTED, t);
         strvec_push_own(out, xasprintf("%s%s", indent, m));
         free(one), free(t), free(m);
     }
@@ -1823,7 +1844,7 @@ static void detail_panel(hub_t *h, int width, int rows, strvec_t *out) {
     const char *task = ref_task(ref);
     if (task) {
         SECTION("Task", 0);
-        char *one = one_line(task);
+        char *one = task_summary(task);
         strvec_t w = {0};
         tui_wrap_text_with_ansi(one, MAX(1, width), &w);
         for (size_t i = 0; i < w.n && i < 2; i++) ADD(w.v[i]);
