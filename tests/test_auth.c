@@ -7,6 +7,7 @@
 #include "ai/ai.h"
 #include "ai/dpop.h"
 #include "config/auth.h"
+#include "config/auth_engine.h"
 #include "config/settings.h"
 #include "core/fs.h"
 #include "net/http.h"
@@ -746,6 +747,57 @@ int main(void) {
         CHECK(rc == 0, "zai chat-completions probe: %s", err ? err : "?");
         free(err);
         s_free(&z);
+
+        /* omp b24a3beb5c..828095c062: a Z.ai sign-in issues a project access token for the "oh-my-pi" key (created
+         * once, Coding Plan scene) and keeps the biz token as `refresh` to issue the next one */
+        actx_t zc = {"zai-coding-plan", "Z.AI", NULL, NULL};
+        json_t *zcred = json_parse_str("{\"type\":\"oauth\",\"access\":\"oauth-1\",\"expires\":8640000000000000}");
+        int64_t before = now_ms();
+        err = NULL;
+        rc = auth_after_exchange("zai-project-token", &zc, "login", &zcred, NULL, NULL, &err);
+        CHECK(rc == 0, "zai project token: %s", err ? err : "?");
+        CHECK(str_eq(json_get_str(zcred, "access"), "pat-1") && str_eq(json_get_str(zcred, "refresh"), "biz-oauth-1"),
+              "zai token and biz refresh");
+        int64_t zexp = json_get_int(zcred, "expires", 0);
+        CHECK(zexp >= before + 3600000 && zexp <= now_ms() + 3600000, "zai expiry counts from the request");
+        free(err);
+        json_t *zout = NULL;
+        bool dead = false;
+        err = NULL;
+        rc = auth_custom_hook_refresh("zai-project-token", "zai", zcred, &zout, &dead, &err);
+        CHECK(rc == 0 && !dead && str_eq(json_get_str(zout, "access"), "pat-2") &&
+                  str_eq(json_get_str(zout, "refresh"), "biz-oauth-1"),
+              "zai refresh reissues: %s", err ? err : "?");
+        json_t *zlog = mock_log(port), *ze;
+        int creates = 0;
+        json_arr_foreach(zlog, i, ze) if (str_eq(json_get_str(ze, "method"), "POST") && str_ends(json_get_str(ze, "path"), "/api_keys"))
+            creates++;
+        CHECK(creates == 1, "zai key created once, reused on refresh (%d)", creates);
+        json_free(zlog);
+        json_free(zout);
+        free(err);
+        /* a rejected biz token (in-band code 401 or HTTP 401) is definitive; a pre-project-token login must sign in again */
+        static const char *const zdead[][2] = {
+            {"{\"refresh\":\"biz-dead\"}", "Z.ai customer lookup failed: token expired (code 401)"},
+            {"{\"access\":\"id.secret\"}", "Z.ai credentials predate project tokens; run /login zai-coding-plan again"}};
+        for (size_t i = 0; i < ARRAY_LEN(zdead); i++) {
+            json_t *st = json_parse_str(zdead[i][0]);
+            zout = NULL;
+            dead = false;
+            err = NULL;
+            rc = auth_custom_hook_refresh("zai-project-token", "zai", st, &zout, &dead, &err);
+            CHECK(rc != 0 && dead && str_eq(err, zdead[i][1]), "zai dead grant: %s", err ? err : "?");
+            free(err);
+            json_free(st);
+        }
+        json_set_str(zcred, "refresh", "biz-gone");
+        dead = false;
+        err = NULL;
+        rc = auth_custom_hook_refresh("zai-project-token", "zai", zcred, &zout, &dead, &err);
+        CHECK(rc != 0 && dead && err && str_starts(err, "Z.ai customer lookup failed: HTTP 401: \"xxx") && strlen(err) == 39 + 500,
+              "zai HTTP 401: %s", err ? err : "?");
+        free(err);
+        json_free(zcred);
         script_t um = {.answers = {"good-key"}};
         rc = login("umans", &um, &err);
         CHECK(rc == 0, "umans anthropic probe: %s", err ? err : "?");

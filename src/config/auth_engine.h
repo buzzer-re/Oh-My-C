@@ -98,6 +98,10 @@ int auth_custom_hook_login(const actx_t *c, const char *hook, alogin_t *out, cha
 /* auth_kiro.c: the kiro-login / kiro-refresh hooks */
 int auth_kiro_login(const actx_t *c, alogin_t *out, char **err);
 int auth_kiro_refresh(const json_t *current, json_t **out, char **err);
-int auth_custom_hook_refresh(const char *hook, const char *provider, const json_t *stored, json_t **out, char **err);
+/* auth_engine.c: the zai-project-token refresh hook */
+int auth_zai_refresh(const json_t *stored, json_t **out, bool *definitive, char **err);
+/* *definitive (may be NULL) is set when the provider refused the grant for good */
+int auth_custom_hook_refresh(const char *hook, const char *provider, const json_t *stored, json_t **out, bool *definitive,
+                             char **err);
 
 #endif

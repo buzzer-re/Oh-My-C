@@ -295,6 +295,30 @@ class H(BaseHTTPRequestHandler):
             if self.bearer() in (GOOD, "sk-tp-good"):
                 return self.send(200, {"data": []})
             return self.send(401, {"error": {"message": "Incorrect API key provided", "code": "invalid_api_key"}})
+        # ---- Z.ai project access tokens (business login -> customer -> key list/create -> access_tokens) ----
+        if path == "/zaiapi/api/auth/z/login":
+            return self.send(200, {"code": 200, "success": True, "data": {"access_token": "biz-" + j.get("token", "")}})
+        if path.startswith("/zaiapi/api/biz/"):
+            if self.bearer() == "biz-dead":
+                return self.send(200, {"code": 401, "msg": "token expired", "success": False})
+            if self.bearer() == "biz-gone":
+                return self.send(401, "x" * 600)
+            if path == "/zaiapi/api/biz/customer/getCustomerInfo":
+                return self.send(200, {"code": 200, "data": {"organizations": [
+                    {"organizationId": "org-other", "projects": [{"projectId": "p0"}]},
+                    {"organizationId": "org/1", "isDefault": True, "projects": [{"projectId": "p0"}, {"projectId": "p 1", "isDefault": True}]}]}})
+            keys = "/zaiapi/api/biz/v1/organization/org%2F1/projects/p%201/api_keys"
+            if path == keys and self.command == "GET":
+                made = COUNT.get("zai-key", 0) > 0
+                return self.send(200, {"code": "200", "data": {"list": [{"name": "zcode-api-key", "apiKey": "zc"}] +
+                                                               ([{"name": "oh-my-pi", "apiKey": "k1"}] if made else [])}})
+            if path == keys and j == {"name": "oh-my-pi", "usageScene": 1}:
+                bump("zai-key")
+                return self.send(200, {"code": 0, "data": {"name": "oh-my-pi", "apiKey": "k1"}})
+            if path == keys + "/k1/access_tokens" and j == {"clientType": "zcode", "clientVersion": "4.2.1"}:
+                n = bump("zai-pat")
+                return self.send(200, {"code": 200, "data": {"enable": True, "accessToken": f"pat-{n}", "expiresIn": 3600}})
+            return self.send(404, {"error": "not found", "path": path})
         if path == "/zaiapi/api/coding/paas/v4/chat/completions":
             if j.get("model") != "glm-5.2" or j.get("max_tokens") != 1 or j.get("messages") != [{"role": "user", "content": "ping"}]:
                 return self.send(400, {"error": {"message": "bad probe"}})

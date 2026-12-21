@@ -712,26 +712,15 @@ static void anthropic_identity(const actx_t *c, const char *phase, json_t *cred)
     free(ua);
 }
 
-/* registry/oauth/zai.ts: business login -> default org/project -> find/create the "oh-my-pi" key -> copy secret */
-static json_t *zai_unwrap(json_t *body, const char *op, char **err) {
-    if (json_is_obj(body) && (json_get(body, "code") || json_get(body, "success"))) {
-        json_t *code = json_get(body, "code");
-        bool ok_code = json_is_null(code) || (json_is_num(code) && (code->u.num.d == 0 || code->u.num.d == 200)) ||
-                       (json_is_str(code) && (str_eq(json_sv(code), "0") || str_eq(json_sv(code), "200")));
-        json_t *succ = json_get(body, "success");
-        if ((json_is_bool(succ) && !json_truthy(succ)) || !ok_code) {
-            const char *msg = json_get_str(body, "msg");
-            char *cs = code ? json_dump(code, 0) : xstrdup("undefined");
-            *err = msg ? xasprintf("Z.ai %s failed: %s", op, msg) : xasprintf("Z.ai %s failed: code %s", op, cs);
-            free(cs);
-            return NULL;
-        }
-        return json_get(body, "data") ? json_get(body, "data") : body;
-    }
-    return body;
-}
+/* registry/oauth/zai.ts: business login -> biz token -> default org/project -> find/create the "oh-my-pi" Coding Plan
+ * key -> a short-lived Project Access Token for it (Z.ai retired the endpoint that revealed a key's secret). The token
+ * is the request bearer (`access`); the biz token is kept as `refresh` to issue the next one. */
 
-static json_t *zai_req(const actx_t *c, const char *method, const char *url, const char *bearer, const char *body, char **err) {
+/* callBiz: GET `url`, or POST `body` as JSON, and return the payload of Z.ai's `{code, msg, data, success}` envelope
+ * (bodies without one pass through; owned by *hold). A rejected token (HTTP 401, or HTTP 200 with `code: 401`) is
+ * definitive, so the stored login is not retried. */
+static const json_t *zai_call(const actx_t *c, const char *op, const char *url, const char *bearer, const char *body,
+                              json_t **hold, bool *definitive, char **err) {
     http_headers_t h = {0};
     if (bearer) {
         char *b = xasprintf("Bearer %s", bearer);
@@ -740,16 +729,35 @@ static json_t *zai_req(const actx_t *c, const char *method, const char *url, con
     }
     if (body) http_headers_set(&h, "Content-Type", "application/json");
     http_resp_t r;
-    int rc = auth_http(method, url, &h, body, 30000, c, &r);
+    int rc = auth_http(body ? "POST" : "GET", url, &h, body, 30000, c, &r);
     http_headers_free(&h);
     json_t *j = NULL;
     if (rc != 0) *err = xasprintf("HTTP request failed. url=%s; error=%s", url, r.error ? r.error : "?");
-    else if (r.status < 200 || r.status >= 300)
-        *err = xasprintf("HTTP request failed. status=%d; url=%s; body=%s", r.status, url, r.body ? r.body : "");
-    else if (!(j = r.body && *r.body ? json_parse_str(r.body) : json_null()))
+    else if (r.status < 200 || r.status >= 300) {
+        const char *t = r.body ? r.body : "";
+        size_t n = 0;
+        for (int units = 0; t[n] && units < 500; units++) n += utf8_decode(t + n, strlen(t + n), &(uint32_t){0});
+        *err = xasprintf("Z.ai %s failed: HTTP %d: %.*s", op, r.status, (int)n, t);
+        if (r.status == 401 && definitive) *definitive = true;
+    } else if (!(j = r.body && *r.body ? json_parse_str(r.body) : json_null()))
         *err = xasprintf("Z.ai returned invalid JSON from %s", url);
     http_resp_free(&r);
-    return j;
+    *hold = j;
+    if (!j) return NULL;
+    if (!json_is_obj(j) || !(json_get(j, "code") || json_get(j, "success"))) return j;
+    json_t *code = json_get(j, "code"), *succ = json_get(j, "success");
+    bool ok_code = !code || json_is_null(code) || (json_is_num(code) && (code->u.num.d == 0 || code->u.num.d == 200)) ||
+                   (json_is_str(code) && (str_eq(json_sv(code), "0") || str_eq(json_sv(code), "200")));
+    if ((json_is_bool(succ) && !json_truthy(succ)) || !ok_code) {
+        const char *msg = json_get_str(j, "msg");
+        char *cs = !code || json_is_null(code) ? NULL : json_is_str(code) ? xstrdup(json_sv(code)) : json_dump(code, 0);
+        *err = xasprintf("Z.ai %s failed: %s%s%s%s", op, msg ? msg : "no message", cs ? " (code " : "", cs ? cs : "",
+                         cs ? ")" : "");
+        if (str_eq(cs, "401") && definitive) *definitive = true;
+        free(cs);
+        return NULL;
+    }
+    return json_get(j, "data") ? json_get(j, "data") : j;
 }
 
 static const json_t *pick_default(const json_t *arr, const char *flag) {
@@ -758,28 +766,16 @@ static const json_t *pick_default(const json_t *arr, const char *flag) {
     return json_at(arr, 0);
 }
 
-static int zai_mint(const actx_t *c, json_t *cred, char **err) {
+/* issueProjectToken: the key is resolved on every call, so one deleted in the console is recreated on the next
+ * refresh. Sets `access` and `expires` on `cred`. */
+static int zai_issue_token(const actx_t *c, const char *biz_token, json_t *cred, bool *definitive, char **err) {
     const char *biz = env_get("ZAI_BIZ_BASE") ? env_get("ZAI_BIZ_BASE") : "https://api.z.ai";
-    const char *login_url = env_get("ZAI_BUSINESS_LOGIN_URL") ? env_get("ZAI_BUSINESS_LOGIN_URL") : "https://api.z.ai/api/auth/z/login";
-    json_t *lb = json_obj();
-    json_set_str(lb, "token", json_get_str(cred, "access"));
-    char *lbs = json_dump(lb, 0);
-    json_free(lb);
-    json_t *resp = zai_req(c, "POST", login_url, NULL, lbs, err), *d;
-    free(lbs);
-    int rc = -1;
-    char *biz_token = NULL, *keys_url = NULL, *api_key = NULL;
-    json_t *cust = NULL, *list = NULL, *created = NULL, *copied = NULL;
-    if (!resp || !(d = zai_unwrap(resp, "business login", err))) goto out;
-    biz_token = trim_dup(json_get_str(d, "access_token") ? json_get_str(d, "access_token") : json_get_str(d, "accessToken"));
-    if (!*biz_token) {
-        *err = xstrdup("Z.ai business login returned no access token");
-        goto out;
-    }
-    char *cu = xasprintf("%s/api/biz/customer/getCustomerInfo", biz);
-    cust = zai_req(c, "GET", cu, biz_token, NULL, err);
+    json_t *cust = NULL, *list = NULL, *created = NULL, *issued = NULL;
+    char *keys_url = NULL, *api_key = NULL, *cu = xasprintf("%s/api/biz/customer/getCustomerInfo", biz);
+    const json_t *d = zai_call(c, "customer lookup", cu, biz_token, NULL, &cust, definitive, err);
     free(cu);
-    if (!cust || !(d = zai_unwrap(cust, "customer lookup", err))) goto out;
+    int rc = -1;
+    if (!d) goto out;
     const json_t *org = pick_default(json_get_arr(d, "organizations"), "isDefault");
     const json_t *proj = pick_default(json_get_arr(org, "projects"), "isDefault");
     char *oid = trim_dup(json_get_str(org, "organizationId")), *pid = trim_dup(json_get_str(proj, "projectId"));
@@ -789,51 +785,104 @@ static int zai_mint(const actx_t *c, json_t *cred, char **err) {
         free(pid);
         goto out;
     }
-    keys_url = xasprintf("%s/api/biz/v1/organization/%s/projects/%s/api_keys", biz, oid, pid);
+    char *eo = url_encode(oid), *ep = url_encode(pid);
+    keys_url = xasprintf("%s/api/biz/v1/organization/%s/projects/%s/api_keys", biz, eo, ep);
+    free(eo);
+    free(ep);
     free(oid);
     free(pid);
-    list = zai_req(c, "GET", keys_url, biz_token, NULL, err);
-    if (!list || !(d = zai_unwrap(list, "api key list", err))) goto out;
+    if (!(d = zai_call(c, "api key list", keys_url, biz_token, NULL, &list, definitive, err))) goto out;
     const json_t *arr = json_is_arr(d) ? d : NULL;
     static const char *const wrappers[] = {"list", "keys", "apiKeys", "records"};
     for (size_t i = 0; !arr && json_is_obj(d) && i < ARRAY_LEN(wrappers); i++) arr = json_get_arr(d, wrappers[i]);
+    /* matched by name only: a same-name entry without an ID fails below rather than creating a duplicate key */
     const json_t *rec = NULL, *e;
     json_arr_foreach(arr, i, e) if (!rec && str_eq(json_get_str(e, "name"), "oh-my-pi")) rec = e;
-    if (!rec) {
-        created = zai_req(c, "POST", keys_url, biz_token, "{\"name\":\"oh-my-pi\"}", err);
-        if (!created || !(rec = zai_unwrap(created, "api key create", err))) goto out;
-    }
-    api_key = trim_dup(json_get_str(rec, "apiKey"));
+    /* usageScene 1 is the Coding Plan (2 pay-as-you-go), as ZCode creates its keys */
+    if (!rec && !(rec = zai_call(c, "api key create", keys_url, biz_token, "{\"name\":\"oh-my-pi\",\"usageScene\":1}", &created,
+                                 definitive, err)))
+        goto out;
+    api_key = trim_dup(json_get_str(rec, "apiKey")); /* the key's public ID, not a secret */
     if (!*api_key) {
         *err = xstrdup("Z.ai key provisioning returned no apiKey");
         goto out;
     }
-    char *ek = url_encode(api_key), *copy_url = xasprintf("%s/copy/%s", keys_url, ek);
+    /* the lifetime counts from the request, not the server's `expiresAt`, so local clock skew cannot extend it */
+    int64_t requested_at = now_ms();
+    char *ek = url_encode(api_key), *tok_url = xasprintf("%s/%s/access_tokens", keys_url, ek);
     free(ek);
-    copied = zai_req(c, "GET", copy_url, biz_token, NULL, err);
-    free(copy_url);
-    if (!copied || !(d = zai_unwrap(copied, "api key copy", err))) goto out;
-    char *secret = trim_dup(json_get_str(d, "secretKey"));
-    if (!*secret) {
-        *err = xstrdup("Z.ai key provisioning returned no secretKey");
-        free(secret);
+    d = zai_call(c, "project token", tok_url, biz_token, "{\"clientType\":\"zcode\",\"clientVersion\":\"4.2.1\"}", &issued,
+                 definitive, err);
+    free(tok_url);
+    if (!d) goto out;
+    json_t *en = json_get(d, "enable"), *ei = json_get(d, "expiresIn");
+    if (json_is_bool(en) && !json_truthy(en)) {
+        *err = xstrdup("Z.ai declined to issue a project token (enable=false)");
         goto out;
     }
-    char *key = xasprintf("%s.%s", api_key, secret);
-    json_set_str(cred, "access", key);
-    free(key);
-    free(secret);
+    char *access = trim_dup(json_get_str(d, "accessToken"));
+    if (!*access || !json_is_num(ei) || !isfinite(ei->u.num.d) || ei->u.num.d <= 0) {
+        *err = xstrdup("Z.ai project token response is missing accessToken or expiresIn");
+        free(access);
+        goto out;
+    }
+    json_set_str(cred, "access", access);
+    json_set_int(cred, "expires", requested_at + (int64_t)(ei->u.num.d * 1000));
+    free(access);
     rc = 0;
 out:
-    json_free(resp);
     json_free(cust);
     json_free(list);
     json_free(created);
-    json_free(copied);
-    free(biz_token);
+    json_free(issued);
     free(keys_url);
     free(api_key);
     return rc;
+}
+
+/* zaiProjectTokenHook: replaces the short-lived OAuth token with a project token, keeping the biz token */
+static int zai_project_token(const actx_t *c, json_t *cred, char **err) {
+    json_t *lb = json_obj(), *resp = NULL;
+    json_set_str(lb, "token", json_get_str(cred, "access"));
+    char *lbs = json_dump(lb, 0);
+    json_free(lb);
+    const char *login_url = env_get("ZAI_BUSINESS_LOGIN_URL") ? env_get("ZAI_BUSINESS_LOGIN_URL") : "https://api.z.ai/api/auth/z/login";
+    const json_t *d = zai_call(c, "business login", login_url, NULL, lbs, &resp, NULL, err);
+    free(lbs);
+    int rc = -1;
+    char *biz_token = NULL;
+    if (!d) goto out;
+    biz_token = trim_dup(json_get_str(d, "access_token") ? json_get_str(d, "access_token") : json_get_str(d, "accessToken"));
+    if (!*biz_token) {
+        *err = xstrdup("Z.ai business login returned no access token");
+        goto out;
+    }
+    if (zai_issue_token(c, biz_token, cred, NULL, err) != 0) goto out;
+    json_set_str(cred, "refresh", biz_token);
+    rc = 0;
+out:
+    json_free(resp);
+    free(biz_token);
+    return rc;
+}
+
+/* refreshZaiProjectTokenHook: issues the next project token from the stored biz token; Z.ai offers no biz-token
+ * refresh, so its expiry ends the session */
+int auth_zai_refresh(const json_t *stored, json_t **out, bool *definitive, char **err) {
+    const char *biz = json_get_str(stored, "refresh");
+    /* logins from before project tokens stored a permanent `id.secret` key and no biz token */
+    if (!biz || !*biz) {
+        *err = xstrdup("Z.ai credentials predate project tokens; run /login zai-coding-plan again");
+        if (definitive) *definitive = true;
+        return -1;
+    }
+    json_t *cred = json_clone(stored);
+    if (zai_issue_token(NULL, biz, cred, definitive, err) != 0) {
+        json_free(cred);
+        return -1;
+    }
+    *out = cred;
+    return 0;
 }
 
 /* registry/oauth/muse-code.ts attachMuseCodeApiKey: {"oauthAccessToken","apiKey"} bearer */
@@ -1098,7 +1147,7 @@ int auth_after_exchange(const char *hook, const actx_t *c, const char *phase, js
         anthropic_identity(c, phase, *cred);
         return 0;
     }
-    if (str_eq(hook, "zai-mint-key")) return zai_mint(c, *cred, err);
+    if (str_eq(hook, "zai-project-token")) return zai_project_token(c, *cred, err);
     if (str_eq(hook, "muse-code-key")) return muse_code_key(c, *cred, err);
     if (str_eq(hook, "factory-droid-region")) return factory_region(c, phase, cred, raw, stored, err);
     if (str_eq(hook, "gitlab-duo-clear-cache")) return 0; /* omc keeps no GitLab Duo direct-access cache */
@@ -1566,7 +1615,7 @@ int auth_refresh_credential_ex(const char *provider, const json_t *d, const json
     if (definitive) *definitive = false;
     const json_t *rf = json_get_obj(d, "refresh");
     const char *kind = json_get_str(rf, "kind");
-    if (str_eq(kind, "hook")) return auth_custom_hook_refresh(json_get_str(rf, "hook"), provider, stored, out, err);
+    if (str_eq(kind, "hook")) return auth_custom_hook_refresh(json_get_str(rf, "hook"), provider, stored, out, definitive, err);
     if (!rf || !str_eq(kind, "request")) {
         *err = xasprintf("no refresh flow for %s", provider);
         return -1;
