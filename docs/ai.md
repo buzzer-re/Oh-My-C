@@ -54,8 +54,8 @@ followed by its result, text and thinking on the first call and without the turn
   collapse; a `collapsed` revision prefix, `gpt-` and `claude-`, reads two lone digits as major.minor, so `gpt-52-codex`
   is GPT-5.2 and `claude-opus-45` Claude 4.5, while `gpt-oss-20b` has no revision), resolves the rule cascade (`assets/compat_rules.json.z`: per axis, the matching rule with the greatest
   exactness, dimensions and priority wins), builds the API's compat record (loopback and private-network URLs count as a
-  local backend: `replayReasoningContent`, `clampOutputToModelMax`, `grammar` tool schemas, a 300 s idle timeout, no
-  first-event timeout; Qwen ids use the `qwen` dialect, so requests carry `enable_thinking`, on local backends
+  local backend: `replayReasoningContent`, `clampOutputToModelMax`, `grammar` tool schemas, a 300 s idle timeout (the
+  first-event wait is unbounded only for the local serving engines whose rules declare it, not for any loopback URL); Qwen ids use the `qwen` dialect, so requests carry `enable_thinking`, on local backends
   `preserve_thinking`, and never `store`), applies wire axes and then `compat` (provider under model; known keys only),
   resolves the thinking ladder, and applies catalog corrections. Explicit prices, limits, kind and `promptCache` win
   afterwards. A resolved record is complete, so the per-API catalog defaults do not fill its unset keys; a custom

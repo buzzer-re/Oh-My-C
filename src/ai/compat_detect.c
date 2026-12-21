@@ -989,7 +989,8 @@ static json_t *chat_compat(const char *provider, const char *backend, const char
     json_set_str(c, "toolStrictMode", cerebras_host ? "all_strict" : "mixed");
     if (moonshot || kimi) json_set_str(c, "toolSchemaFlavor", "moonshot-mfjs");
     else if (local_compat) json_set_str(c, "toolSchemaFlavor", "grammar");
-    if (local_serving) json_set_int(c, "streamFirstEventTimeoutMs", 0);
+    /* the local engine providers declare `stream-first-event-timeout-ms 0` in their rules; a loopback URL alone keeps
+     * the default first-event deadline: it can be a proxy in front of a remote API (omp 3cc1991824, 24b371f737) */
     if (idle > 0) json_set_int(c, "streamIdleTimeoutMs", idle);
     json_set_bool(c, "neutralizeDeepseekSpecialTokens", false);
     if (official_openai(provider, u)) json_set_bool(c, "officialEndpoint", true);
@@ -1159,14 +1160,11 @@ static json_t *responses_compat(const char *provider, const char *backend, const
     json_set_bool(c, "reasoningDeltasMayBeCumulative", false);
     json_set_bool(c, "emptyLengthFinishIsContextError", false);
     json_set_bool(c, "usesOpenAIToolCallIdLimit", false);
-    if (local_serving) {
-        json_set_int(c, "streamFirstEventTimeoutMs", 0);
-        json_set_int(c, "streamIdleTimeoutMs", 300000);
-    } else {
-        json_t *fe = json_get(user, "streamFirstEventTimeoutMs"), *it = json_get(user, "streamIdleTimeoutMs");
-        if (fe) json_set(c, "streamFirstEventTimeoutMs", json_clone(fe));
-        if (it) json_set(c, "streamIdleTimeoutMs", json_clone(it));
-    }
+    /* the first-event budget is the rules' (local engine providers declare 0) or the user's */
+    json_t *fe = json_get(user, "streamFirstEventTimeoutMs"), *it = json_get(user, "streamIdleTimeoutMs");
+    if (fe) json_set(c, "streamFirstEventTimeoutMs", json_clone(fe));
+    if (local_serving) json_set_int(c, "streamIdleTimeoutMs", 300000);
+    else if (it) json_set(c, "streamIdleTimeoutMs", json_clone(it));
 #undef ON
 #undef URL
     apply_wire(c, ax->wire, api);

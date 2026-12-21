@@ -88,7 +88,8 @@ static void test_custom_policy(void) {
     CHECK(str_eq(json_get_str(c, "reasoningDisableMode"), "qwen-enable-thinking-false"));
     CHECK(json_get_bool(c, "qwenPreserveThinking", false) && json_get_bool(c, "replayReasoningContent", false));
     CHECK(json_get_bool(c, "clampOutputToModelMax", false) && str_eq(json_get_str(c, "toolSchemaFlavor"), "grammar"));
-    CHECK(json_get_int(c, "streamFirstEventTimeoutMs", -1) == 0 && json_get_int(c, "streamIdleTimeoutMs", 0) == 300000);
+    /* a loopback URL keeps the default first-event deadline (omp 3cc1991824) and the local idle floor */
+    CHECK(!json_get(c, "streamFirstEventTimeoutMs") && json_get_int(c, "streamIdleTimeoutMs", 0) == 300000);
     json_free(m);
     /* the same id on a remote host: Qwen dialect, no local-backend knobs */
     m = resolved("remote", "https://api.example.com/v1", "{\"id\":\"qwen3.6-27b\",\"reasoning\":true}");
@@ -299,6 +300,23 @@ static void test_fable_52(void) {
     /* the slow role prefers Fable 5.2 right after the Codex Sol rows */
     json_t *slow = json_get_arr(catalog_role_defaults(), "slow");
     CHECK(str_eq(json_sv(json_at(slow, 2)), "anthropic/claude-fable-5-2"));
+}
+
+/* omp 3cc1991824 / 1ab6723248 / 24b371f737: only the local serving engines' rules make the first event unbounded; a
+ * loopback URL alone (possibly a proxy to a remote API) keeps the default deadline and the local idle floor */
+static void test_local_first_event(void) {
+    static const char *const rows[][3] = {{"ollama", "http://localhost:11434/v1", "0"},
+                                          {"llama.cpp", "http://127.0.0.1:8080/v1", "0"},
+                                          {"sglang", "http://127.0.0.1:30000/v1", "0"},
+                                          {"my-proxy", "http://127.0.0.1:4000/v1", NULL}};
+    for (size_t i = 0; i < ARRAY_LEN(rows); i++) {
+        json_t *m = resolved(rows[i][0], rows[i][1], "{\"id\":\"some-model\"}");
+        const json_t *fe = json_get(json_get(m, "compat"), "streamFirstEventTimeoutMs");
+        if (rows[i][2]) CHECK(json_is_num(fe) && json_get_int(json_get(m, "compat"), "streamFirstEventTimeoutMs", -1) == 0);
+        else CHECK(fe == NULL || json_is_null(fe));
+        CHECK(json_get_int(json_get(m, "compat"), "streamIdleTimeoutMs", 0) == 300000);
+        json_free(m);
+    }
 }
 
 /* omp 503d43fbb5: a models.yml `compat.disabledThinking` on an anthropic-messages model is kept */
@@ -810,6 +828,7 @@ int main(void) {
     setenv("OMC_CODING_AGENT_DIR", dir, 1);
     setenv("OMC_NO_LOCAL_DISCOVERY", "1", 1);
     test_scoped_model_search();
+    test_local_first_event();
 
     test_catalog_policy();
     test_fable_52();
