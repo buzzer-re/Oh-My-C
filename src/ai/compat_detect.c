@@ -1428,13 +1428,15 @@ static bool default_supports_display(const char *api, const model_identity_t *id
     return (str_eq(api, "anthropic-messages") || str_eq(api, "bedrock-converse-stream")) && anthropic_adaptive_gen(idn, 4, 7);
 }
 
-/* mergeEffortMap: detected Fireworks remap, rule map, configured map; only the ladder's efforts. Owned or NULL. */
-static json_t *merge_effort_map(const char *api, const char *provider, const char *url, const json_t *rule_map, const json_t *compat,
+/* mergeEffortMap: detected Fireworks remap, rule map, configured map; only the ladder's efforts. Owned or NULL. `rule` is
+ * the resolved thinking axes (`effortMap`, and the alias-only `effortAliases`). */
+static json_t *merge_effort_map(const char *api, const char *provider, const char *url, const json_t *rule, const json_t *compat,
                                 const json_t *efforts) {
+    const json_t *rule_map = json_get_obj(rule, "effortMap"), *rule_aliases = json_get_obj(rule, "effortAliases");
     bool fw = (str_eq(api, "openai-completions") || str_eq(api, "openrouter")) && model_on(provider, url ? url : "", "fireworks");
     const json_t *cfg = json_get_obj(compat, "reasoningEffortMap");
     if (cfg && !json_len(cfg)) cfg = NULL;
-    if (!fw && !rule_map && !cfg) return NULL;
+    if (!fw && !rule_map && !rule_aliases && !cfg) return NULL;
     json_t *merged = json_obj();
     if (fw) json_set_str(merged, "minimal", "none");
     const char *k;
@@ -1449,10 +1451,12 @@ static json_t *merge_effort_map(const char *api, const char *provider, const cha
         json_set(out, json_sv(e), json_clone(mapped));
     }
     json_free(merged);
-    /* effortAliases: rule entries that send an unserved effort to a served tier (`medium "high"` on a low/high/max
-     * ladder), which clamping follows instead of stepping down; wire-value maps never alias */
-    for (int i = 0; rule_map && i < 6; i++) {
+    /* effortAliases: rule entries (`thinking-effort-aliases`, or `thinking-effort-map`, which wins) that send an
+     * unserved effort to a served tier (`medium "high"` on a low/high/max ladder), which clamping follows instead of
+     * stepping down; entries for served efforts and wire-value maps never alias (omp 01f5149569) */
+    for (int i = 0; (rule_map || rule_aliases) && i < 6; i++) {
         const char *target = json_get_str(rule_map, EFFORT_ORDER[i]);
+        if (!json_get(rule_map, EFFORT_ORDER[i])) target = json_get_str(rule_aliases, EFFORT_ORDER[i]);
         if (effort_idx(target) < 0 || arr_has(efforts, EFFORT_ORDER[i]) || !arr_has(efforts, target)) continue;
         if (!out) out = json_obj();
         json_set_str(out, EFFORT_ORDER[i], target);
@@ -1523,7 +1527,7 @@ static json_t *resolve_thinking(const char *api, const char *provider, const cha
     if (explicit_t) { /* fillExplicitThinking */
         json_t *t = json_clone(explicit_t);
         if (!json_get(t, "effortMap")) {
-            json_t *m = merge_effort_map(api, provider, url, rule_map, compat, json_get_arr(t, "efforts"));
+            json_t *m = merge_effort_map(api, provider, url, rule, compat, json_get_arr(t, "efforts"));
             if (m) json_set(t, "effortMap", m);
         }
         if (!json_get(t, "supportsDisplay") && display) json_set_bool(t, "supportsDisplay", true);
@@ -1541,7 +1545,7 @@ static json_t *resolve_thinking(const char *api, const char *provider, const cha
     json_set_str(cfg, "mode", mode ? mode : default_thinking_mode(api, idn));
     json_t *efforts = rule_efforts ? json_clone(rule_efforts) : fallback_efforts(api, compat);
     json_set(cfg, "efforts", efforts);
-    json_t *m = merge_effort_map(api, provider, url, rule_map, compat, efforts);
+    json_t *m = merge_effort_map(api, provider, url, rule, compat, efforts);
     if (m) json_set(cfg, "effortMap", m);
     if (json_get_str(rule, "defaultLevel")) json_set_str(cfg, "defaultLevel", json_get_str(rule, "defaultLevel"));
     if (json_get_obj(rule, "effortBudgets")) json_set(cfg, "effortBudgets", json_clone(json_get(rule, "effortBudgets")));

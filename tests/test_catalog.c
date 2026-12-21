@@ -854,6 +854,16 @@ int main(void) {
         const ai_model_t *rl = catalog_find("refuseless", "glm-5.3-abliterated");
         CHECK(rl && model_clamp_effort(rl, EFFORT_MEDIUM) == EFFORT_HIGH && model_clamp_effort(rl, EFFORT_XHIGH) == EFFORT_MAX);
         CHECK(rl && model_clamp_effort(rl, EFFORT_MINIMAL) == EFFORT_LOW);
+        /* omp 01f5149569: DeepSeek V4 folds medium and xhigh into high (`thinking-effort-aliases`), discovered rows too */
+        json_t *ds = resolved("deepseek", "https://api.deepseek.com", "{\"id\":\"deepseek-v4-pro\",\"reasoning\":true}");
+        check_json(json_get(json_get(ds, "thinking"), "effortMap"), "{\"medium\":\"high\",\"xhigh\":\"high\"}", "deepseek v4 aliases");
+        json_free(ds);
+        /* omp af1af5eaf9: Gemini Helium keeps the minimal level the other Gemini 4 tiers reject, default high */
+        json_t *he = resolved("google", "https://generativelanguage.googleapis.com/v1beta",
+                              "{\"id\":\"gemini-helium\",\"api\":\"google-generative-ai\",\"reasoning\":true}");
+        check_json(json_get(json_get(he, "thinking"), "efforts"), "[\"minimal\",\"low\",\"medium\",\"high\",\"xhigh\"]", "helium ladder");
+        CHECK(str_eq(json_get_str(json_get(he, "thinking"), "defaultLevel"), "high"));
+        json_free(he);
     }
     /* providers present in omp's catalog but absent from its bundled rows */
     CHECK(catalog_find("charm-hyper", "glm-5.3") || catalog_find("charm-hyper", "deepseek-v4-flash-0731"));
