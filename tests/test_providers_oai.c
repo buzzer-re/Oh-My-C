@@ -517,7 +517,26 @@ static void test_reasoning_opaque(void) {
                   4096);
     msg = oaic_stream_finish(st, rc, NULL);
     CHECK(!block_of(msg, "thinking", 0));
+    CHECK_STR(json_get_str(msg, "errorMessage"), "500 boom");
     json_free(msg);
+    /* omp e22e9b5d74: an in-band `server_error` frame carries the 500 a host would answer, so it classifies transient;
+     * a code that is no status and an unmapped type leave the message bare */
+    static const char *const inband[][2] = {
+        {"{\"error\":{\"message\":\"stream_interrupted: malformed answer\",\"type\":\"server_error\",\"code\":\"stream_interrupted\"}}",
+         "500 stream_interrupted: malformed answer"},
+        {"{\"error\":{\"message\":\"slow\",\"code\":\" 429 \"}}", "429 slow"},
+        {"{\"error\":{\"message\":\"odd\",\"type\":\"invalid_request_error\",\"code\":\"bad_thing\"}}", "odd"},
+        {"{\"error\":{\"type\":\"server_error\"}}", "500 Provider returned an in-band OpenAI completions stream error"}};
+    for (size_t i = 0; i < ARRAY_LEN(inband); i++) {
+        char *frame = xasprintf("data: %s\n\n", inband[i][0]);
+        st = oaic_stream_new(&t.m, NULL, NULL);
+        rc = feed_sse(oaic_stream_on_sse, st, frame, 4096);
+        msg = oaic_stream_finish(st, rc, NULL);
+        CHECK_STR(json_get_str(msg, "errorMessage"), inband[i][1]);
+        if (i == 0) CHECK(ai_provider_retryable_error(json_get_str(msg, "errorMessage"), 0));
+        json_free(msg);
+        free(frame);
+    }
     json_free(t.raw);
 }
 
@@ -843,8 +862,16 @@ static void test_codex_degenerate_tool_input(void) {
     rc = feed_sse(oair_stream_on_sse, st, ev, 4096);
     msg = oair_stream_finish(st, rc, NULL);
     CHECK_STR(json_get_str(msg, "errorMessage"), "Error Code unknown: m");
+    CHECK(json_get_int(msg, "errorId", 0) == 0);
     json_free(msg);
     free(ev);
+    /* omp 21e3e5a033: a gateway's in-band upstream_stream_truncated is a retryable Codex failure code */
+    st = oair_stream_new(&t.m, NULL, NULL);
+    rc = feed_sse(oair_stream_on_sse, st, "event: error\ndata: {\"type\":\"error\",\"error\":{\"code\":\"upstream_stream_truncated\","
+                                          "\"message\":\"upstream ended early\"}}\n\n", 4096);
+    msg = oair_stream_finish(st, rc, NULL);
+    CHECK(json_get_int(msg, "errorId", 0) == (AIE_CLASS | AIE_TRANSIENT));
+    json_free(msg);
     json_free(t.raw);
 }
 

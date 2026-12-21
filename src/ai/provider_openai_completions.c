@@ -1487,15 +1487,29 @@ int oaic_stream_on_sse(void *ud, const char *event, const char *data, size_t len
     }
     if (json_is_obj(err) || json_is_str(err) || (flat && !json_get(j, "choices"))) {
         const char *msg = json_is_obj(err) ? json_get_str(err, "message") : json_is_str(err) ? json_sv(err) : flat;
-        json_t *code = json_is_obj(err) ? json_get(err, "code") : NULL;
+        if (msg && !*msg) msg = NULL;
+        if (!msg) msg = "Provider returned an in-band OpenAI completions stream error";
         free(s->error);
-        if (json_is_num(code) || json_is_str(code)) {
-            char *cs = json_is_str(code) ? xstrdup(json_sv(code)) : json_dump(code, 0);
-            s->error = xasprintf("%s %s", cs, msg ? msg : "Provider returned an in-band stream error");
-            free(cs);
-        } else {
-            s->error = xstrdup(msg ? msg : "Provider returned an in-band OpenAI completions stream error");
+        /* createOpenAICompletionsStreamError: a status-shaped `code` (400-599), else the status the host would have
+         * answered for the error `type` (`server_error` is a relayed upstream fault replay can fix, omp e22e9b5d74) */
+        int status = 0;
+        if (json_is_obj(err)) {
+            json_t *code = json_get(err, "code");
+            const char *cs = json_is_str(code) ? json_sv(code) : NULL;
+            char *ct = cs ? str_trim(cs) : NULL;
+            if (json_is_num(code) && code->u.num.d == (int)code->u.num.d) status = (int)code->u.num.d;
+            else if (ct && strlen(ct) == 3 && isdigit((unsigned char)ct[0]) && isdigit((unsigned char)ct[1]) && isdigit((unsigned char)ct[2]))
+                status = atoi(ct);
+            free(ct);
+            if (status < 400 || status > 599) status = 0;
+            static const struct { const char *type; int status; } BY_TYPE[] = {
+                {"SERVICE_UNAVAILABLE", 503}, {"TOO_MANY_REQUESTS", 429}, {"REQUEST_TIMEOUT", 408}, {"SERVER_ERROR", 500}};
+            char *type = json_get_str(err, "type") ? str_trim(json_get_str(err, "type")) : NULL;
+            for (size_t i = 0; !status && type && i < ARRAY_LEN(BY_TYPE); i++)
+                if (str_ieq(type, BY_TYPE[i].type)) status = BY_TYPE[i].status;
+            free(type);
         }
+        s->error = status ? xasprintf("%d %s", status, msg) : xstrdup(msg);
         json_free(j);
         return OAI_STREAM_STOP;
     }
