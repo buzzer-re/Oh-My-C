@@ -132,6 +132,13 @@ x = r.call({"id": "s", "type": "get_state"})
 s = x["data"] if x else {}
 for k in ("queuedMessages", "isSettled", "contextUsage", "autoCompactionEnabled", "dumpTools", "systemPrompt", "todoPhases"):
     check("state " + k, k in s, list(s))
+# capabilities omc reports truthfully (omp d88a999fe3, 96c936d953, 097b12b3f6, 02a5de0497): the mock host never
+# receives Fast, no computer use, no dictation, the advisor off with an empty roster
+caps = {k: s.get(k) for k in ("planModeEnabled", "fastModeSupported", "extendedContextEnabled", "computerActive",
+                              "dictationAvailable", "advisorEnabled", "advisors")}
+check("state capabilities", caps == {"planModeEnabled": False, "fastModeSupported": False, "extendedContextEnabled": False,
+                                     "computerActive": False, "dictationAvailable": False, "advisorEnabled": False,
+                                     "advisors": []}, caps)
 ev = [t for t in s.get("dumpTools", []) if t.get("name") == "eval"]
 check("state dumpTools examples", ev and ev[0].get("examples", [{}])[0].get("call", {}).get("code") == '%load "scripts/my setup.py"'
       and all("examples" not in t for t in s.get("dumpTools", []) if t.get("name") == "glob"), ev)

@@ -178,6 +178,10 @@ bool ai_service_tier_for_family(const char *family, const char *tier); /* isServ
 bool ai_should_send_service_tier(const char *tier, const ai_model_t *m);
 bool ai_should_send_service_tier_for(const char *tier, const char *provider, const ai_model_t *m);
 bool ai_realizes_priority_tier(const char *tier, const ai_model_t *m); /* realizesPriorityServiceTier */
+/* anthropicSendsFastMode: an Anthropic Messages request sends `speed: "fast"` (a fast-mode SKU always, a first-party
+ * host for `priority`; Stencil never). The encoder and the service-tier checks share it. */
+bool ai_anthropic_sends_fast_mode(const ai_model_t *m, const char *tier);
+bool ai_anthropic_forces_fast_mode(const ai_model_t *m); /* anthropicForcesFastMode: a fast-mode SKU, whatever the tier */
 const char *ai_resolve_model_service_tier(const ai_service_tiers_t *tiers, const ai_model_t *m);
 const char *ai_service_tier_intern(const char *tier); /* static copy of a known tier name, else NULL */
 /* model speeds: a `:<speed>` selector suffix (`--model opus:fast`) sets the model family's tier (coding-agent

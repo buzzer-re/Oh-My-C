@@ -99,7 +99,7 @@ const char *app_effective_service_tier(app_t *a, const ai_model_t *m) {
 static char *fast_key(const ai_model_t *m) { return xasprintf("%s\x1f%s", m->base_url ? m->base_url : "", m->id); }
 
 bool app_anthropic_fast_disabled(app_t *a, const ai_model_t *m) {
-    if (!m || !str_eq(m->provider, "anthropic") || !str_eq(m->api, "anthropic-messages")) return false;
+    if (!m || !str_eq(m->api, "anthropic-messages")) return false;
     char *k = fast_key(m);
     pthread_mutex_lock(&a->tier_mu);
     bool r = a->fast_disabled && json_get_bool(a->fast_disabled, k, false);
@@ -252,12 +252,18 @@ static bool realizes_fast(const ai_model_t *m, const ai_service_tiers_t *t) {
 bool app_fast_mode_active(app_t *a) {
     const ai_model_t *m = a->model;
     if (!m) return false;
-    pthread_mutex_lock(&a->tier_mu);
-    bool r = realizes_fast(m, &a->tiers);
-    pthread_mutex_unlock(&a->tier_mu);
-    if (r && (a->tier_withheld & family_bit(ai_service_tier_family(m)))) return false;
-    return r && (!str_eq(m->provider, "anthropic") || !app_anthropic_fast_disabled(a, m));
+    /* a fast-mode SKU sends Fast whatever the tier, so only the endpoint's fallback latch turns it off */
+    if (!ai_anthropic_forces_fast_mode(m)) {
+        pthread_mutex_lock(&a->tier_mu);
+        bool r = realizes_fast(m, &a->tiers);
+        pthread_mutex_unlock(&a->tier_mu);
+        if (!r || (a->tier_withheld & family_bit(ai_service_tier_family(m)))) return false;
+    }
+    return !app_anthropic_fast_disabled(a, m);
 }
+
+/* isFastModeSupported: turning Fast on selects `priority` and that tier reaches the active model's requests */
+bool app_fast_mode_supported(app_t *a) { return a->model && ai_realizes_service_tier_setting("priority", a->model); }
 
 static bool has_feature(const json_t *msg, const char *f) {
     json_t *x;
@@ -309,7 +315,7 @@ bool app_set_fast_mode(app_t *a, bool enabled) {
         if (str_eq(t, "priority") || str_eq(t, "ultrafast")) app_set_service_tier_family(a, family, NULL);
         return true;
     }
-    if (str_eq(family, "openai") && !ai_should_send_service_tier("priority", m)) return false;
+    if (!app_fast_mode_supported(a)) return false; /* hosts that never receive Fast, models that always send it */
     if (str_eq(family, "anthropic") && str_eq(a->tiers.anthropic, "priority")) clear_fast_fallback(a);
     rearm_tier(a, m, "priority");
     app_set_service_tier_family(a, family, "priority");

@@ -87,6 +87,24 @@ static void test_families(void) {
     CHECK(!ai_should_send_service_tier("auto", gpt) && !ai_should_send_service_tier(NULL, gpt));
     CHECK(!ai_should_send_service_tier("priority", opus)); /* realized as speed: fast instead */
     CHECK(ai_realizes_priority_tier("priority", opus) && !ai_realizes_priority_tier("flex", opus));
+    { /* one Anthropic Fast rule for the encoder and /fast (omp 097b12b3f6, aa255b482d): a first-party host realizes
+       * priority, a fast-mode SKU sends Fast whatever the tier (so /fast changes nothing), Stencil never sends it */
+        json_t *fp = json_parse_str("{\"firstPartyProvider\":true}");
+        json_t *sku = json_parse_str("{\"fastMode\":true,\"firstPartyProvider\":false}");
+        json_t *other = json_parse_str("{\"firstPartyProvider\":false}");
+        ai_model_t alias = {.id = "claude-opus-4-6", .provider = "my-proxy", .api = "anthropic-messages", .compat = fp};
+        ai_model_t fast = {.id = "claude-opus-4-6-fast", .provider = "my-proxy", .api = "anthropic-messages", .compat = sku};
+        ai_model_t relay = {.id = "claude-opus-4-6", .provider = "my-proxy", .api = "anthropic-messages", .compat = other};
+        ai_model_t stencil = {.id = "claude-opus-4-6-fast", .provider = "stencil", .api = "anthropic-messages", .compat = sku};
+        CHECK(ai_realizes_priority_tier("priority", &alias) && !ai_anthropic_forces_fast_mode(&alias));
+        CHECK(ai_anthropic_sends_fast_mode(&alias, "priority") && !ai_anthropic_sends_fast_mode(&alias, NULL));
+        CHECK(!ai_realizes_priority_tier("priority", &fast) && ai_anthropic_forces_fast_mode(&fast));
+        CHECK(!ai_realizes_priority_tier("priority", &relay) && !ai_anthropic_sends_fast_mode(&relay, "priority"));
+        CHECK(!ai_anthropic_sends_fast_mode(&stencil, NULL) && !ai_anthropic_forces_fast_mode(&stencil));
+        json_free(fp);
+        json_free(sku);
+        json_free(other);
+    }
     CHECK(ai_should_send_service_tier("flex", gem) && !ai_should_send_service_tier("scale", gem));
     CHECK(ai_service_tier_for_family("anthropic", "priority") && !ai_service_tier_for_family("anthropic", "flex"));
     CHECK(!ai_service_tier_for_family("openai", "none"));

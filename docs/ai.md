@@ -642,6 +642,11 @@ request itself or fail it at once. Anthropic uses it for:
   `disabledFeatures: ["service-tier"]` (one "No available account offers the selected service tier…" notice per
   transition, badge off) until the refusal expires or `/fast` re-arms it. A refusal already on record turns `/fast`
   off ("Priority/fast mode rejected for this model…").
+  Whether a request sends Fast is one rule shared by the encoder and `/fast` (omp `anthropicSendsFastMode`): a
+  fast-mode SKU (compat `fastMode`) always does, a first-party host (compat `firstPartyProvider`) does for `priority`,
+  Stencil never does. `/fast` and RPC `set_fast_mode` refuse to turn Fast on where it changes nothing (hosts that never
+  receive it, such as Claude through a relay, and SKUs that always send it); a SKU reports Fast active even with
+  `/fast` off until the endpoint latch drops it, and `get_state.fastModeSupported` says whether `/fast` would apply.
 - **Strict tools** (omp `buildAnthropicToolSchemaPlans`): the allowlisted tools (`edit`, `find`, `python`, `yield`,
   at most 20, 24 optional and 16 union parameters in all) whose schema has no `oneOf`/`allOf`/`$ref`/
   `patternProperties`/`propertyNames` and only closed objects go out with `strict: true` and the strict form of

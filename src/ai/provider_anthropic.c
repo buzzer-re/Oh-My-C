@@ -2058,7 +2058,7 @@ static void strip_private_keys(json_t *msgs) {
 
 /* wantsAnthropicFastMode, unless this endpoint+model rejected fast mode earlier in the session (dropFastMode) */
 static bool wants_fast_mode_raw(const ai_model_t *m, const ai_stream_opts_t *o) {
-    return cflag(m, "fastMode") || (cflag(m, "firstPartyProvider") && str_eq(o->service_tier, "priority"));
+    return ai_anthropic_sends_fast_mode(m, o->service_tier);
 }
 
 static bool wants_fast_mode(const ai_model_t *m, const ai_stream_opts_t *o) {

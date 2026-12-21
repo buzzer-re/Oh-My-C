@@ -96,8 +96,30 @@ bool ai_should_send_service_tier(const char *tier, const ai_model_t *m) {
     return ai_should_send_service_tier_for(tier, m ? m->provider : NULL, m);
 }
 
+static bool compat_on(const ai_model_t *m, const char *key) {
+    const json_t *v = model_compat_get(m, key);
+    return json_is_bool(v) && v->u.b;
+}
+
+bool ai_anthropic_sends_fast_mode(const ai_model_t *m, const char *tier) {
+    return !str_eq(m->provider, "stencil") &&
+           (compat_on(m, "fastMode") || (compat_on(m, "firstPartyProvider") && str_eq(tier, "priority")));
+}
+
+/* a resolved Anthropic compat names firstPartyProvider; a model without one (a bare fixture) has no SKU rule */
+static bool anthropic_resolved(const ai_model_t *m) {
+    return str_eq(m->api, "anthropic-messages") && model_compat_get(m, "firstPartyProvider");
+}
+
+bool ai_anthropic_forces_fast_mode(const ai_model_t *m) {
+    return m && anthropic_resolved(m) && ai_anthropic_sends_fast_mode(m, NULL);
+}
+
 bool ai_realizes_priority_tier(const char *tier, const ai_model_t *m) {
     if (!str_eq(tier, "priority") || !m) return false;
+    /* selecting `priority` must change what the encoder sends: a first-party host does, a fast-mode SKU sends Fast on
+     * every request whatever the tier */
+    if (anthropic_resolved(m)) return ai_anthropic_sends_fast_mode(m, tier) && !ai_anthropic_forces_fast_mode(m);
     if (str_eq(m->provider, "anthropic")) return true;
     if (str_eq(m->provider, "openrouter")) {
         const char *f = ai_service_tier_family(m);

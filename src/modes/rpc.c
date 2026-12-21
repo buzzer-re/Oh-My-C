@@ -5,6 +5,7 @@
 #include "coding/postmortem.h"
 #include "coding/agents.h"
 #include "coding/modelctl.h"
+#include "coding/advisor.h"
 #include "coding/btw.h"
 #include "coding/goal.h"
 #include "coding/slashcmd.h"
@@ -2383,11 +2384,33 @@ static json_t *state_json(rpc_t *r) {
     json_set_bool(s, "planModeEnabled", a->plan_mode);
     json_set(s, "tokensPerSecond", tokens_per_second(a, streaming));
     json_set_bool(s, "fastModeActive", app_fast_mode_active(a));
+    json_set_bool(s, "fastModeSupported", app_fast_mode_supported(a));
+    json_set_bool(s, "extendedContextEnabled", settings_bool("extendedContext", false));
+    /* omc has no computer use and no dictation: reported as omp reports them absent */
+    json_set_bool(s, "computerActive", false);
+    json_set_bool(s, "dictationAvailable", false);
     json_set_bool(s, "slowModeSupported", app_slow_mode_supported(a));
     json_set_bool(s, "slowModeEnabled", app_slow_mode_enabled(a));
     if (app_slow_mode_scope(a)) json_set_str(s, "slowModeScope", app_slow_mode_scope(a));
     json_t *ul = app_usage_limit_state(a);
     if (ul) json_set(s, "usageLimit", ul);
+    /* getAdvisorStatusOverview: omc runs the roster-less default advisor; `model` only while its runtime is live */
+    json_set_bool(s, "advisorEnabled", a->advisor_enabled);
+    json_t *advs = json_arr();
+    if (a->advisor_enabled) {
+        json_t *e = json_obj();
+        json_set_str(e, "name", "default");
+        const ai_model_t *am = a->advisor ? advisor_agent(a->advisor)->model : NULL;
+        json_set_str(e, "status", am ? "running" : "no_model");
+        if (am) {
+            json_t *mo = json_obj();
+            json_set_str(mo, "provider", am->provider);
+            json_set_str(mo, "id", am->id);
+            json_set(e, "model", mo);
+        }
+        json_push(advs, e);
+    }
+    json_set(s, "advisors", advs);
     json_set_int(s, "messageCount", (int64_t)json_len(a->agent->messages));
     pthread_mutex_lock(&a->agent->mu);
     json_set(s, "systemPrompt", json_clone(a->agent->system_prompt));
