@@ -532,6 +532,12 @@ const char *ai_zero_rate_limit_header(const http_headers_t *h);
 int64_t ai_retry_after_from_headers(const http_headers_t *h);
 /* isProviderRetryableError over a finished error message (+ HTTP status, 0 = unknown) */
 bool ai_provider_retryable_error(const char *message, int status);
+/* isPromptPolicyRefusal: OpenAI's usage-policy verdict on the prompt itself (error text or a raw body); every
+ * credential, transport and replay is refused alike */
+bool ai_prompt_policy_refusal(const char *text);
+/* isGeminiVerificationRequiredText: Google AI Studio's verification gate on a Gemini account; the sign-in is valid and
+ * only the user can clear it, so it is an account policy (parked, not invalidated) */
+bool ai_gemini_verification_required(const char *text);
 /* getShouldRetryFromHeaders: the server's `x-should-retry` verdict, 1 true, 0 false, -1 absent or unrecognised */
 int ai_should_retry_verdict(const http_headers_t *h);
 /* account-level usage/quota wording (rate-limit.ts matchesUsageLimitText, approximated); status 0 = unknown */

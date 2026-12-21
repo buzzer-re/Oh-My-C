@@ -823,6 +823,28 @@ static void test_codex_degenerate_tool_input(void) {
     CHECK(json_len(json_get(msg, "content")) == 0);
     json_free(msg);
     sb_free(&sse);
+    /* omp 06f95fa07c: a streamed usage_limit_reached keeps its future reset deadline; a past one adds nothing */
+    long long future = now_ms() / 1000 + 3600;
+    char *ev = xasprintf("event: error\ndata: {\"type\":\"error\",\"status\":429,\"error\":{\"type\":\"usage_limit_reached\","
+                         "\"message\":\"The usage limit has been reached\",\"resets_at\":%lld}}\n\n", future);
+    st = oair_stream_new(&t.m, NULL, NULL);
+    rc = feed_sse(oair_stream_on_sse, st, ev, 4096);
+    msg = oair_stream_finish(st, rc, NULL);
+    char *iso = iso8601_from_ms(future * 1000), *want = xasprintf("Error Code unknown: The usage limit has been reached retry-after=%s", iso);
+    CHECK_STR(json_get_str(msg, "errorMessage"), want);
+    CHECK(ai_extract_retry_hint(NULL, want) > 3500 * 1000LL);
+    json_free(msg);
+    free(ev);
+    free(iso);
+    free(want);
+    ev = xasprintf("event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"usage_limit_reached\",\"message\":\"m\","
+                   "\"resets_at\":%lld}}\n\n", future - 7200);
+    st = oair_stream_new(&t.m, NULL, NULL);
+    rc = feed_sse(oair_stream_on_sse, st, ev, 4096);
+    msg = oair_stream_finish(st, rc, NULL);
+    CHECK_STR(json_get_str(msg, "errorMessage"), "Error Code unknown: m");
+    json_free(msg);
+    free(ev);
     json_free(t.raw);
 }
 
@@ -2433,6 +2455,12 @@ static void test_retry_hints(void) {
     CHECK(!ai_provider_retryable_error("401 invalid api key", 0));
     CHECK(!ai_provider_retryable_error("429 You exceeded your current quota: insufficient_quota", 0));
     CHECK(!ai_provider_retryable_error("content_filter blocked", 0));
+    /* omp 89ed25a16a: a usage-policy verdict on the prompt is never replayed, even under a 5xx */
+    CHECK(!ai_provider_retryable_error("500 Invalid prompt: your prompt was flagged as potentially violating our usage policy.", 500));
+    CHECK(ai_prompt_policy_refusal("Your prompt was flagged as potentially violating our usage policy"));
+    CHECK(!ai_prompt_policy_refusal("your prompt was flagged as potentially violating our usage policyx"));
+    /* omp 7f5e4b9229: a relay's upstream HTTP/2 stream failure is a transport drop */
+    CHECK(ai_provider_retryable_error("upstream_http2_stream_error: Upstream HTTP/2 stream failed", 0));
 }
 
 typedef struct {

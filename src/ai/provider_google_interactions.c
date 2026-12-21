@@ -574,6 +574,9 @@ static char *interaction_refusal(const char *model_id, int status, const char *b
     if (!text && scope_insufficient(status, &e, detail))
         text = xstrdup("Your Google AI Ultra plan is off for this Google account (declined at sign-in or turned off at "
                        "https://myaccount.google.com/connections). Run /login google-ai-ultra to turn it on.");
+    /* Google's text carries the verification link, the only action that restores access */
+    if (!text && status == 403 && ai_gemini_verification_required(detail))
+        text = xasprintf("Google requires account verification before Gemini can be used: %s", detail);
     /* every other 403 is the plan-eligibility refusal: no Ultra plan, or it lapsed during the grant */
     if (!text && status == 403 && !rm(R_PROPAGATION, detail))
         text = xstrdup("Using your Google AI Ultra plan in omp requires an active Google AI Ultra subscription. Upgrade to Google "

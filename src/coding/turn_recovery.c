@@ -148,7 +148,7 @@ static const struct {
     {P_STREAM_DROP, RX_ICASE,
      "stream disconnected before completion|(?:stream|websocket) closed before response\\.completed|stream (?:was )?"
      "interrupted|stream ended before (?:terminal (?:chunk|completion event)|message_(?:start|delta|stop))|socket "
-     "disconnected before secure tls connection"},
+     "disconnected before secure tls connection|\\bupstream_http2_stream_error\\b|upstream http/2 stream failed"},
     {P_OVERFLOW_NO_BODY, RX_ICASE, "\\b4(00|13)\\s*(status code)?\\s*\\(no body\\)"},
     {P_GENERIC_LIMIT, RX_ICASE, "exceeds the limit of \\d+"},
     /* a gateway's generic 400 for a request body over its byte cap, with no token count (#22302): overflow, not a
@@ -399,12 +399,12 @@ static uint32_t classify_text(const char *msg, int err_status, bool prior_overfl
         if (m(P_PROVIDER_FINISH, msg)) kinds |= AIE_PROVIDER_FINISH_ERROR;
         if (m(P_EMPTY_RESPONSE, msg)) kinds |= AIE_EMPTY_RESPONSE | AIE_TRANSIENT;
         if (m(P_MALFORMED_RESPONSE_FINISH, msg)) kinds |= AIE_TRANSIENT;
-        if (m(P_CONTENT_FILTER, msg)) kinds |= AIE_CONTENT_BLOCKED;
+        if (m(P_CONTENT_FILTER, msg) || ai_prompt_policy_refusal(msg)) kinds |= AIE_CONTENT_BLOCKED;
         int st = err_status ? err_status : aie_status_from_text(msg);
         if (m(P_ACCOUNT_POLICY, msg) || (str_eq(provider, "cursor") && m(P_CURSOR_MARKER, msg) && m(P_CURSOR_PLAN, msg)))
             kinds |= AIE_ACCOUNT_POLICY | AIE_CONTENT_BLOCKED;
         if (((!provider || str_eq(provider, "anthropic")) && (st == 0 || st == 403) && m(P_ANTHROPIC_ACCOUNT_POLICY, msg)) ||
-            m(P_PLAN_REQUIRED, msg))
+            m(P_PLAN_REQUIRED, msg) || ai_gemini_verification_required(msg))
             kinds |= AIE_ACCOUNT_POLICY;
         if (m(P_AUTH, msg)) kinds |= AIE_AUTH_FAILED;
         const char *reason = mr_rate_limit_reason(msg);

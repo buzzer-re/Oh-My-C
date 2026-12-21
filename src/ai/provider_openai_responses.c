@@ -1564,6 +1564,21 @@ static char *response_error_message(const json_t *resp) {
     return xstrdup("Unknown error (no error details in response)");
 }
 
+/* createCodexProviderStreamError: a streamed usage_limit_reached keeps its absolute reset deadline (` retry-after=<ISO>`),
+ * so recovery waits it out instead of a shorter retry hint (omp 06f95fa07c). Takes and returns `msg` (owned). */
+static char *codex_reset_deadline(oair_stream_t *s, const json_t *err, char *msg) {
+    const json_t *at = json_get(err, "resets_at");
+    if (!str_eq(s->m->api, "openai-codex-responses") || !json_is_num(at)) return msg;
+    const char *code = json_get_str(err, "code");
+    if (!code) code = json_get_str(err, "type");
+    double ms = at->u.num.d * 1000;
+    if (!str_eq(code, "usage_limit_reached") || ms <= (double)now_ms()) return msg;
+    char *iso = iso8601_from_ms((int64_t)ms), *r = xasprintf("%s retry-after=%s", msg, iso);
+    free(iso);
+    free(msg);
+    return r;
+}
+
 static bool calls_complete(oair_stream_t *s) {
     bool any = false;
     for (size_t i = 0; i < s->items.n; i++) {
@@ -1911,7 +1926,7 @@ int oair_stream_on_sse(void *ud, const char *event, const char *data, size_t len
     } else if (str_eq(type, "response.failed")) {
         json_t *resp = json_get_obj(ev, "response");
         apply_usage(s, json_get_obj(resp, "usage"));
-        set_error(s, response_error_message(resp));
+        set_error(s, codex_reset_deadline(s, json_get_obj(resp, "error"), response_error_message(resp)));
         set_stop(s, "error");
         rc = OAI_STREAM_STOP;
     } else if (str_eq(type, "error")) {
@@ -1920,7 +1935,7 @@ int oair_stream_on_sse(void *ud, const char *event, const char *data, size_t len
         json_t *code = json_get(e, "code");
         char *cs = json_is_str(code) ? xstrdup(json_sv(code)) : json_is_num(code) ? json_dump(code, 0) : xstrdup("unknown");
         const char *msg = json_get_str(e, "message");
-        set_error(s, xasprintf("Error Code %s: %s", cs, msg ? msg : "no message"));
+        set_error(s, codex_reset_deadline(s, e, xasprintf("Error Code %s: %s", cs, msg ? msg : "no message")));
         free(cs);
         set_stop(s, "error");
         rc = OAI_STREAM_STOP;

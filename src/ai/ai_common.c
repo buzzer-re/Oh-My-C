@@ -1903,7 +1903,9 @@ static int stream_post_url(const char *url, http_headers_t *headers, const char 
             /* ... and so is a 429 with a zero x-ratelimit-limit-* allowance: the plan cannot serve the model */
             if (retry && http_fail && policy == AI_RETRY_OPENAI &&
                 (ai_should_retry_verdict(&c.hdrs) == 0 || admission_rejection(&c.hdrs, ebody) ||
-                 (c.status == 429 && ai_zero_rate_limit_header(&c.hdrs))))
+                 (c.status == 429 && ai_zero_rate_limit_header(&c.hdrs)) ||
+                 /* a relayed 5xx carrying a usage-policy refusal fails identically on replay */
+                 ai_prompt_policy_refusal(ebody)))
                 retry = false;
             if (retry && http_fail && policy == AI_RETRY_OLLAMA && c.status >= 500 &&
                 (str_istr(ebody, "failed to parse tool call arguments as json") ||

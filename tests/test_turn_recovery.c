@@ -447,6 +447,15 @@ int main(void) {
     CHECK(aie_is(aie_classify_text("Your daily usage quota has been exhausted.", 0, NULL, NULL), AIE_USAGE_LIMIT));
     CHECK(aie_is(aie_classify_text("403 This model requires an active Google AI Pro or Ultra subscription.", 403, NULL, NULL),
                  AIE_ACCOUNT_POLICY));
+    /* omp 5765a58e5c: Gemini's account-verification gate parks the sign-in; omp 89ed25a16a: a usage-policy verdict is a
+     * content block; omp 7f5e4b9229: a relayed upstream HTTP/2 stream failure is transient */
+    CHECK(aie_is(aie_classify_text("Google requires account verification before Gemini can be used: Your account must be "
+                                   "verified before it can continue using the Gemini API.", 403, NULL, NULL),
+                 AIE_ACCOUNT_POLICY));
+    CHECK(aie_is(aie_classify_text("400 Invalid prompt: your prompt was flagged as potentially violating our usage policy",
+                                   400, NULL, NULL),
+                 AIE_CONTENT_BLOCKED));
+    CHECK(retriable("relay: upstream_http2_stream_error"));
     /* the provider error code names the overflow when the wording does not (omp 37730522cc, a88a76b9b7, a37f01da62) */
     static const char CODE_OVERFLOW[] = "400 Input rejected by the model (type=invalid_request_error code=context_window_exceeded)";
     CHECK(aie_is(aie_classify_text(CODE_OVERFLOW, 400, NULL, NULL), AIE_CONTEXT_OVERFLOW));
