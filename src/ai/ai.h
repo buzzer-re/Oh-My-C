@@ -648,6 +648,11 @@ json_t *ai_openai_remote_compact(const ai_model_t *m, const char *api_key, const
                                  const char *instructions, const char *session_id, volatile sig_atomic_t *cancel, char **err,
                                  int *status);
 
+/* systemPromptCacheAnchor: index of the system prompt segment (string, or object with `text`) a prompt-cache head
+ * breakpoint closes: the last one before the first that varies by session or directory (`<memories>`,
+ * `<project-context>`); the last segment when the first already varies or none does; -1 without segments */
+long ai_system_prompt_cache_anchor(const json_t *segments);
+
 /* Default reasoning token budget for effort levels (token-budget providers). */
 int64_t ai_thinking_budget(const ai_model_t *m, ai_effort_t e, const json_t *custom_budgets);
 

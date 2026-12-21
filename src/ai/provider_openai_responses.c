@@ -1107,6 +1107,7 @@ json_t *oair_build_request(const ai_model_t *m, const ai_context_t *ctx, const a
     json_set_str(p, "model", wire_id ? wire_id : m->id);
     json_t *input = convert_input(m, ctx, V_OPENAI, true);
     json_t *sys = oai_system_prompts(ctx);
+    long head = -1; /* top-level `instructions` cannot carry a breakpoint: only leading developer items get a cache head */
     if (json_len(sys)) {
         /* leading developer items for reasoning models that require them, and where top-level `instructions` miss the
          * prompt cache (compat uncachedInstructions: GPT-6.2 and later on every host, proxies included) */
@@ -1124,6 +1125,7 @@ json_t *oair_build_request(const ai_model_t *m, const ai_context_t *ctx, const a
                     input->u.arr.items[k - 1] = tmp;
                 }
             }
+            head = ai_system_prompt_cache_anchor(sys);
         } else {
             sb_t b = SB_INIT;
             json_t *s;
@@ -1135,12 +1137,31 @@ json_t *oair_build_request(const ai_model_t *m, const ai_context_t *ctx, const a
         }
     }
     json_free(sys);
+    bool breakpoints = model_compat_bool(m, "supportsPromptCacheBreakpoints", false);
+    const char *ret = o->cache_retention ? o->cache_retention : env_get("PI_CACHE_RETENTION");
+    /* GPT-5.6+ prompt caching: the system prompt item at `head` closes the cache head that sessions, subagents and forks
+     * on the same tools and static prompt share; long retention gives only that head a 12h lifetime (omp e68c89a358) */
+    if (breakpoints && head >= 0 && !str_eq(ret, "none")) {
+        json_t *it = json_at(input, (size_t)head);
+        const char *text = json_get_str(it, "content");
+        if (text && *text) {
+            json_t *bp = json_obj(), *c = json_arr(), *part = json_obj();
+            json_set_str(bp, "mode", "explicit");
+            if (str_eq(ret, "long")) json_set_str(bp, "ttl", "12h");
+            json_set_str(part, "type", "input_text");
+            json_set_str(part, "text", text);
+            json_set(part, "prompt_cache_breakpoint", bp);
+            json_push(c, part);
+            json_set(it, "content", c);
+        }
+    }
     json_set(p, "input", input);
     json_set_bool(p, "stream", true);
-    char *key = oai_prompt_cache_key(o, 64, "pc_");
+    /* getOpenAIRequestPromptCacheKey: those endpoints route prompt caches without a key; a session key would only
+     * partition the shared head */
+    char *key = breakpoints ? NULL : oai_prompt_cache_key(o, 64, "pc_");
     if (key) {
-        if (str_eq(o->cache_retention, "long") && model_compat_bool(m, "supportsLongPromptCacheRetention", false) &&
-            !model_compat_bool(m, "supportsPromptCacheBreakpoints", false))
+        if (str_eq(o->cache_retention, "long") && model_compat_bool(m, "supportsLongPromptCacheRetention", false))
             json_set_str(p, "prompt_cache_retention", "24h");
         json_set(p, "prompt_cache_key", json_str_own(key));
     }

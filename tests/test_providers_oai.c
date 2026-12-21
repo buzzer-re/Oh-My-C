@@ -1330,6 +1330,30 @@ static void test_responses_request(void) {
     CHECK_STR(json_get_str(json_at(json_get(p2, "input"), 0), "role"), "developer");
     CHECK_STR(json_get_str(json_at(json_get(p2, "input"), 0), "content"), "sys prompt");
     json_free(p2);
+    /* omp e68c89a358: GPT-5.6+ (breakpoint-capable) requests send no session prompt_cache_key and mark the static
+     * system prompt (before `<project-context>`) as the shared cache head, 12h under long retention */
+    json_set_bool(t.m.compat, "supportsPromptCacheBreakpoints", true);
+    json_t *sys3 = J("[\"static\",\"tail\",\"<project-context>x</project-context>\"]");
+    ai_context_t ctx3 = ctx;
+    ctx3.system_prompt = sys3;
+    o.cache_retention = "long";
+    p2 = oair_build_request(&t.m, &ctx3, &o);
+    CHECK(json_get(p2, "prompt_cache_key") == NULL && json_get(p2, "prompt_cache_retention") == NULL);
+    json_t *in3 = json_get(p2, "input");
+    CHECK_STR(json_get_str(json_at(in3, 0), "content"), "static");
+    CHECK_STR(json_sv(json_path(in3, "1.content.0.type")), "input_text");
+    CHECK_STR(json_sv(json_path(in3, "1.content.0.text")), "tail");
+    CHECK_STR(json_sv(json_path(in3, "1.content.0.prompt_cache_breakpoint.mode")), "explicit");
+    CHECK_STR(json_sv(json_path(in3, "1.content.0.prompt_cache_breakpoint.ttl")), "12h");
+    CHECK_STR(json_get_str(json_at(in3, 2), "content"), "<project-context>x</project-context>");
+    json_free(p2);
+    o.cache_retention = "none";
+    p2 = oair_build_request(&t.m, &ctx3, &o);
+    CHECK_STR(json_sv(json_path(json_get(p2, "input"), "1.content")), "tail");
+    json_free(p2);
+    o.cache_retention = NULL;
+    json_free(sys3);
+    json_del(t.m.compat, "supportsPromptCacheBreakpoints");
     json_del(t.m.compat, "uncachedInstructions");
 
     json_free(p);

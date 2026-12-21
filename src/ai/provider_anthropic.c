@@ -933,18 +933,9 @@ static void apply_head_caching(json_t *system, json_t *tools, const json_t *cc) 
             }
         }
     }
-    size_t n = json_len(system);
-    if (n == 0) return;
-    size_t suffix = n;
-    for (size_t i = 0; i < n; i++) {
-        const char *t = json_get_str(json_at(system, i), "text");
-        if (t && (str_starts(t, "<memories>") || str_starts(t, "<project-context>"))) {
-            suffix = i;
-            break;
-        }
-    }
-    size_t anchor = suffix == 0 ? n - 1 : suffix - 1;
-    json_t *a = json_at(system, anchor);
+    long anchor = ai_system_prompt_cache_anchor(system);
+    if (anchor < 0) return;
+    json_t *a = json_at(system, (size_t)anchor);
     if (a && json_is_null(json_get(a, "cache_control"))) {
         json_t *b;
         json_arr_foreach(system, i, b) { json_del(b, "cache_control"); }

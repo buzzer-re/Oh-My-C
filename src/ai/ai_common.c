@@ -2000,6 +2000,16 @@ int ai_stream_post_ex(const char *url, http_headers_t *headers, const char *body
 
 /* ---------- thinking budgets ---------- */
 
+long ai_system_prompt_cache_anchor(const json_t *segments) {
+    long n = (long)json_len(segments);
+    const json_t *s;
+    json_arr_foreach(segments, i, s) {
+        const char *t = json_is_str(s) ? json_sv(s) : json_get_str(s, "text");
+        if (t && (str_starts(t, "<memories>") || str_starts(t, "<project-context>"))) return i == 0 ? n - 1 : (long)i - 1;
+    }
+    return n - 1;
+}
+
 int64_t ai_thinking_budget(const ai_model_t *m, ai_effort_t e, const json_t *custom) {
     if (custom) {
         int64_t v = json_get_int(custom, effort_name(e), -1);

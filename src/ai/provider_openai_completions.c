@@ -1205,7 +1205,9 @@ json_t *oaic_build_request(const ai_model_t *m, const ai_context_t *ctx, const a
         if (oai_cbool(m, pol.over, "dropThinkingWhenReasoningEffort", false) && json_get(p, "reasoning_effort"))
             json_del(p, "thinking");
     }
-    if (oai_cbool(m, NULL, "supportsPromptCacheKey", false)) {
+    /* getOpenAIRequestPromptCacheKey: GPT-5.6+ official endpoints route prompt caches without a key, so a session key
+     * would only partition the head sessions share (omp e68c89a358) */
+    if (oai_cbool(m, NULL, "supportsPromptCacheKey", false) && !model_compat_bool(m, "supportsPromptCacheBreakpoints", false)) {
         char *key = oai_prompt_cache_key(o, 64, "pc_");
         if (key) json_set(p, "prompt_cache_key", json_str_own(key));
     }
