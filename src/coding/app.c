@@ -2264,7 +2264,8 @@ static tool_gate_t hook_approve_tool(void *ud, agent_t *ag, const json_t *call, 
     int grant = 0;
     bool always = false;
     agents_user_wait(a->env, true);
-    int answer = a->env->ui.approve(a->env->ui.ud, json_get_str(call, "id"), name, status, &p, &grant, &always, cancel);
+    int answer = a->env->ui.approve(a->env->ui.ud, json_get_str(call, "id"), json_get_str(call, "parentToolCallId"), name,
+                                    status, &p, &grant, &always, cancel);
     agents_user_wait(a->env, false);
     free(status);
     if (answer == APPROVE_SESSION && scoped) approval_session_grant(sid, scope_key);

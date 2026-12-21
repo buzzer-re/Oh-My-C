@@ -3,6 +3,7 @@
 
 #include "coding/advisor.h"
 #include "coding/debugtools.h"
+#include "coding/goal.h"
 #include "coding/head.h"
 #include "coding/memory.h"
 #include "coding/modelctl.h"
@@ -54,6 +55,7 @@ static void h_add_dir(const slash_parsed_t *, slash_rt_t *, slash_result_t *);
 static void h_remove_dir(const slash_parsed_t *, slash_rt_t *, slash_result_t *);
 static void h_usage(const slash_parsed_t *, slash_rt_t *, slash_result_t *);
 static void h_sampling(const slash_parsed_t *, slash_rt_t *, slash_result_t *);
+static void h_plan(const slash_parsed_t *, slash_rt_t *, slash_result_t *);
 
 /* upstream name -> supported subcommands ("*" all, NULL none), TUI handler present, text handler.
  * Subcommands left out are not implemented (their upstream behaviour would be advertised falsely). */
@@ -65,7 +67,7 @@ static const struct {
 } OMC[] = {
     {"settings", NULL, true, NULL},
     {"setup", "*", true, NULL},
-    {"plan", NULL, true, NULL},
+    {"plan", NULL, true, h_plan},
     {"plan-review", NULL, true, NULL},
     {"goal", "*", true, NULL},
     {"guided-goal", NULL, true, NULL},
@@ -551,6 +553,46 @@ static char *lower_trim(const char *args) {
     char *t = str_trim(args ? args : "");
     for (char *p = t; *p; p++) *p = (char)tolower((unsigned char)*p);
     return t;
+}
+
+#define PLAN_YOLO_REFUSAL "Plan mode is unavailable in a --plan-yolo session."
+
+/* planModeRefusal: why a text-mode host cannot enter plan mode now (what the TUI checks), or NULL */
+static const char *plan_mode_refusal(app_t *a) {
+    if (!settings_bool("plan.enabled", true)) return "Plan mode is disabled. Enable it in settings (plan.enabled).";
+    if (app_plan_yolo_configured(a)) return PLAN_YOLO_REFUSAL; /* --plan-yolo approves its own plan */
+    if (a->opts.no_tools) return "Plan mode is unavailable in a --no-tools session."; /* no `propose` to end it */
+    if (app_goal(a)) return "Exit goal mode first.";
+    return NULL;
+}
+
+/* builtin-modes.ts plan `handle`: `on` and `off` set the mode, so a repeated request never flips it back; a bare
+ * `/plan` toggles it and `/plan <task>` plans that task once plan mode is on */
+static void h_plan(const slash_parsed_t *c, slash_rt_t *rt, slash_result_t *res) {
+    app_t *a = rt->app;
+    if (!a->set_plan_mode) return usage(rt, res, "Plan mode is not available in this mode.");
+    char *args = str_trim(c->args ? c->args : "");
+    bool planning = a->plan_mode, enable = true;
+    if (!strcasecmp(args, "off")) enable = false;
+    else if (!*args) enable = !planning;
+    const char *refusal = NULL;
+    if (enable && !planning) {
+        refusal = plan_mode_refusal(a);
+        if (!refusal) a->set_plan_mode(a->set_plan_mode_ud, true);
+    } else if (!enable && planning) { /* --plan-yolo leaves plan mode on its own approval */
+        if (app_plan_yolo_configured(a)) refusal = PLAN_YOLO_REFUSAL;
+        else a->set_plan_mode(a->set_plan_mode_ud, false);
+    }
+    if (refusal) {
+        usage(rt, res, refusal);
+        free(args);
+    } else if (*args && strcasecmp(args, "on") && strcasecmp(args, "off")) {
+        res->kind = SLASH_PROMPT;
+        res->prompt = args;
+    } else {
+        out(rt, enable ? "Plan mode on." : "Plan mode off.");
+        free(args);
+    }
 }
 
 /* builtin-modes.ts fast / ultrafast (speedToggle) / slow / extended-context handle */

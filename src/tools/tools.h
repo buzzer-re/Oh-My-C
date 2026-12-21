@@ -79,11 +79,13 @@ typedef struct {
      * from any thread (the UI posts it to its own) */
     void (*tool_frame)(void *ud, const char *tool_call_id, const char *tool_name, const json_t *args, const char *text,
                        json_t *details);
-    /* tool approval prompt (overlays/approval-dialog.ts) for call `tool_call_id`; `status` is formatApprovalPrompt
-     * (the blocked run status). Blocks the calling tool thread; returns an approval_answer_kind_t (tools/approval.h)
-     * with *grant / *always set for a grant answer. `cancel` aborts the wait (deny). NULL: no UI can answer. */
-    int (*approve)(void *ud, const char *tool_call_id, const char *tool_name, const char *status,
-                   const struct approval_prompt *prompt, int *grant, bool *always, volatile sig_atomic_t *cancel);
+    /* tool approval prompt (overlays/approval-dialog.ts) for call `tool_call_id` (`parent_call_id`: the enclosing call
+     * of one dispatched from a `bash` tool command, else NULL); `status` is formatApprovalPrompt (the blocked run
+     * status). Blocks the calling tool thread; returns an approval_answer_kind_t (tools/approval.h) with *grant /
+     * *always set for a grant answer. `cancel` aborts the wait (deny). NULL: no UI can answer. */
+    int (*approve)(void *ud, const char *tool_call_id, const char *parent_call_id, const char *tool_name,
+                   const char *status, const struct approval_prompt *prompt, int *grant, bool *always,
+                   volatile sig_atomic_t *cancel);
     void *ud;
 } tool_ui_t;
 
@@ -157,9 +159,11 @@ typedef struct tool_env {
      * answers keyed by id or NULL with *err (owned); usage accumulates [input, output, cost] (set by app) */
     json_t *(*judge)(struct tool_env *env, const char *lead_model, const json_t *state, const json_t *questions,
                      volatile sig_atomic_t *cancel, double usage[3], char **err);
-    /* `propose` (plan approval) with the trimmed plan title; returns owned result text, sets
-     * *is_error and *details (owned PlanApprovalDetails {planFilePath, title, planExists} or NULL) */
-    char *(*propose_plan)(struct tool_env *env, const char *title, bool *is_error, json_t **details);
+    /* `propose` (plan approval) with the trimmed plan title and its call's abort flag (closes a pending review);
+     * returns owned result text, sets *is_error and *details (owned PlanApprovalDetails {planFilePath, title,
+     * planExists} or NULL) */
+    char *(*propose_plan)(struct tool_env *env, const char *title, volatile sig_atomic_t *cancel, bool *is_error,
+                          json_t **details);
     /* spawn a subagent: returns owned final text; used by task tool (set by app) */
     char *(*run_subagent)(struct tool_env *env, const char *agent_name, const char *assignment, const char *context,
                           json_t **out_details, volatile sig_atomic_t *cancel);

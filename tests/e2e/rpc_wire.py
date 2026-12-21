@@ -326,6 +326,8 @@ check("approval select", sel and sel["title"] == "Allow tool: bash\nCommand: ech
       sel["options"] == ["Approve", "Approve bash for this session", "Deny"] and sel.get("approval") is True, sel)
 te = r.wait(lambda f: f.get("type") == "tool_execution_end")
 check("approval deny", te and te["isError"] and te["result"]["content"][0]["text"] == "Tool call denied by user: bash", te)
+# the select names the gated call, the id on its tool_execution_start (omp 22751f18ff)
+check("approval call id", sel and te and sel.get("toolCallId") == te["toolCallId"] and "parentToolCallId" not in sel, sel)
 r.close()
 
 # caller-chosen session ids (omp cfc5049394, 50b572fc50, 4941cfd7c0): new_session / open_session start one under the id,

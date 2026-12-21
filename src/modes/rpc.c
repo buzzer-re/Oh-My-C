@@ -531,13 +531,14 @@ static void ui_cancel(rpc_t *r, const char *target) {
 }
 
 /* requestRpcDialog: send {type, id, ...fields} and wait for the client's answer. `timeout_ms` > 0 closes the dialog
- * at the deadline (*timed_out); `cancel` (the tool's abort) closes it too. Returns 0 with *resp (owned) when
- * answered, 1 when closed by timeout or abort (a `cancel` request tells the client), -1 when the client is gone. */
-static int ui_request(rpc_t *r, json_t *fields, int64_t timeout_ms, volatile sig_atomic_t *cancel, json_t **resp,
-                      bool *timed_out) {
+ * at the deadline (*timed_out); `cancel` (the tool's abort) and `cancel2` (plan mode ending under a plan review) close
+ * it too. Returns 0 with *resp (owned) when answered, 1 when closed by timeout or abort (a `cancel` request tells the
+ * client), -1 when the client is gone. */
+static int ui_request_ex(rpc_t *r, json_t *fields, int64_t timeout_ms, volatile sig_atomic_t *cancel,
+                         volatile sig_atomic_t *cancel2, json_t **resp, bool *timed_out) {
     *resp = NULL;
     if (timed_out) *timed_out = false;
-    if (cancel && *cancel) {
+    if ((cancel && *cancel) || (cancel2 && *cancel2)) {
         json_free(fields);
         return 1;
     }
@@ -568,7 +569,7 @@ static int ui_request(rpc_t *r, json_t *fields, int64_t timeout_ms, volatile sig
             rc = -1;
             break;
         }
-        if (cancel && *cancel) {
+        if ((cancel && *cancel) || (cancel2 && *cancel2)) {
             rc = 1;
             break;
         }
@@ -599,6 +600,11 @@ static int ui_request(rpc_t *r, json_t *fields, int64_t timeout_ms, volatile sig
     return rc;
 }
 
+static int ui_request(rpc_t *r, json_t *fields, int64_t timeout_ms, volatile sig_atomic_t *cancel, json_t **resp,
+                      bool *timed_out) {
+    return ui_request_ex(r, fields, timeout_ms, cancel, NULL, resp, timed_out);
+}
+
 static void ui_answer(rpc_t *r, const json_t *frame) {
     const char *id = json_get_str(frame, "id");
     pthread_mutex_lock(&r->ui_mu);
@@ -612,10 +618,11 @@ static void ui_answer(rpc_t *r, const json_t *frame) {
 }
 
 /* select: the chosen label (owned) or NULL (cancelled, timed out, client gone). `approval`: the select asks for a
- * permission (a tool approval), sent as `approval: true` */
+ * permission (a tool approval), sent as `approval: true`; a tool approval names the gated call (`call_id`) and, for a
+ * call dispatched from a `bash` tool command, the enclosing call (`parent_id`) */
 static char *ui_select(rpc_t *r, const char *title, const strvec_t *labels, const json_t *details,
-                       const tool_select_opts_t *so, bool approval, int64_t timeout_ms, volatile sig_atomic_t *cancel,
-                       bool *timed_out, bool *gone) {
+                       const tool_select_opts_t *so, bool approval, const char *call_id, const char *parent_id,
+                       int64_t timeout_ms, volatile sig_atomic_t *cancel, bool *timed_out, bool *gone) {
     json_t *f = json_obj(), *opts = json_arr();
     json_set_str(f, "method", "select");
     json_set_str(f, "title", title);
@@ -633,6 +640,8 @@ static char *ui_select(rpc_t *r, const char *title, const strvec_t *labels, cons
         if (so->markable >= 0) json_set_int(f, "markableCount", so->markable);
     }
     if (approval) json_set_bool(f, "approval", true);
+    if (call_id) json_set_str(f, "toolCallId", call_id);
+    if (parent_id) json_set_str(f, "parentToolCallId", parent_id);
     if (timeout_ms > 0) json_set_int(f, "timeout", timeout_ms);
     json_t *resp = NULL;
     int rc = ui_request(r, f, timeout_ms, cancel, &resp, timed_out);
@@ -703,7 +712,7 @@ static json_t *ask_one(rpc_t *r, const json_t *q, const char *progress, volatile
             while (details && json_len(details) < labels.n) json_push(details, json_obj());
             char *title = selected.n ? xasprintf("(%zu selected) %s", selected.n, prompt) : xstrdup(prompt);
             bool to = false;
-            char *choice = ui_select(r, title, &labels, details, NULL, false, timeout, cancel, &to, gone);
+            char *choice = ui_select(r, title, &labels, details, NULL, false, NULL, NULL, timeout, cancel, &to, gone);
             json_free(details);
             strvec_free(&labels);
             if (!choice) {
@@ -767,7 +776,7 @@ static json_t *ask_one(rpc_t *r, const json_t *q, const char *progress, volatile
             strvec_push(&labels, ASK_OTHER);
             while (details && json_len(details) < labels.n) json_push(details, json_obj());
             bool to = false;
-            char *choice = ui_select(r, prompt, &labels, details, NULL, false, timeout, cancel, &to, gone);
+            char *choice = ui_select(r, prompt, &labels, details, NULL, false, NULL, NULL, timeout, cancel, &to, gone);
             json_free(details);
             timed_out = to;
             if (!choice) {
@@ -1238,7 +1247,7 @@ static json_t *rpc_form(void *ud, const char *html, int64_t timeout_ms, bool *ti
 static char *rpc_fb_select(void *ud, const char *title, const strvec_t *options, const tool_select_opts_t *so,
                            int64_t timeout_ms, bool *timed_out, volatile sig_atomic_t *cancel, char **err) {
     bool gone = false, to = false;
-    char *v = ui_select(ud, title, options, NULL, so, false, timeout_ms, cancel, &to, &gone);
+    char *v = ui_select(ud, title, options, NULL, so, false, NULL, NULL, timeout_ms, cancel, &to, &gone);
     if (timed_out) *timed_out = to;
     if (gone && !*err) *err = xstrdup(RPC_GONE);
     return v;
@@ -1281,15 +1290,15 @@ static char *rpc_fb_editor(void *ud, const char *title, const char *prefill, boo
 
 /* tool_ui_t.approve: requestApproval for a host without an approval dialog — a select with the full prompt and
  * approvalChoiceLabels; anything but an approval is a denial */
-static int rpc_approve(void *ud, const char *tool_call_id, const char *tool_name, const char *status,
-                       const approval_prompt_t *p, int *grant, bool *always, volatile sig_atomic_t *cancel) {
-    UNUSED(tool_call_id);
+static int rpc_approve(void *ud, const char *tool_call_id, const char *parent_call_id, const char *tool_name,
+                       const char *status, const approval_prompt_t *p, int *grant, bool *always,
+                       volatile sig_atomic_t *cancel) {
     UNUSED(tool_name);
     UNUSED(status);
     rpc_t *r = ud;
     strvec_t labels = {0};
     approval_choice_labels(p, &labels);
-    char *choice = ui_select(r, p->full, &labels, NULL, NULL, true, 0, cancel, NULL, NULL);
+    char *choice = ui_select(r, p->full, &labels, NULL, NULL, true, tool_call_id, parent_call_id, 0, cancel, NULL, NULL);
     strvec_free(&labels);
     approval_answer_t ans = approval_answer_for_choice(p, choice);
     free(choice);
@@ -1297,6 +1306,28 @@ static int rpc_approve(void *ud, const char *tool_call_id, const char *tool_name
     *always = ans.always;
     return (int)ans.kind;
 }
+
+/* RpcPlanController's approval prompt: an approval-flagged select naming the plan file, so the host can open it */
+static char *rpc_plan_select(void *ud, const char *title, const char *plan_file, volatile sig_atomic_t *cancel,
+                             volatile sig_atomic_t *review_cancel) {
+    rpc_t *r = ud;
+    json_t *f = json_obj(), *opts = json_arr();
+    json_set_str(f, "method", "select");
+    json_set_bool(f, "approval", true);
+    json_set_str(f, "title", title);
+    json_push_str(opts, "Approve and execute");
+    json_push_str(opts, "Refine plan");
+    json_set(f, "options", opts);
+    json_set_str(f, "planFilePath", plan_file);
+    json_t *resp = NULL;
+    int rc = ui_request_ex(r, f, 0, cancel, review_cancel, &resp, NULL);
+    char *v = rc == 0 && !json_get_bool(resp, "cancelled", false) && json_get_str(resp, "value") ? xstrdup(json_get_str(resp, "value")) : NULL;
+    json_free(resp);
+    return v;
+}
+
+/* setPlanMode for the slash runtime: `/plan` drives RpcPlanController */
+static void rpc_set_plan_mode(void *ud, bool on) { app_plan_host_set_enabled(((rpc_t *)ud)->a, on); }
 
 /* ---------- host tools (implemented by the RPC client) ---------- */
 
@@ -2349,6 +2380,7 @@ static json_t *state_json(rpc_t *r) {
     json_set(s, "queuedMessages", app_queued_messages(a));
     json_set(s, "todoPhases", a->env->todo.phases ? json_clone(a->env->todo.phases) : json_arr());
     json_set_bool(s, "fastModeEnabled", app_fast_mode_enabled(a));
+    json_set_bool(s, "planModeEnabled", a->plan_mode);
     json_set(s, "tokensPerSecond", tokens_per_second(a, streaming));
     json_set_bool(s, "fastModeActive", app_fast_mode_active(a));
     json_set_bool(s, "slowModeSupported", app_slow_mode_supported(a));
@@ -3483,6 +3515,8 @@ static void session_change(rpc_t *r, const json_t *cmd, const char *id, const ch
     }
     free(err);
     if (!json_get_bool(d, "cancelled", false)) rpc_sub_clear(r);
+    /* plan mode belongs to one transcript: a new, switched or forked session starts outside it */
+    if (!open_already) app_plan_host_session_changed(a);
     app_queue_changed(a);
     emit_available_commands(r);
     respond(r, id, type, true, d, NULL);
@@ -4486,6 +4520,11 @@ rpc_t *rpc_attach(app_t *a, rpc_sink_fn sink, void *ud) {
     a->env->ui.approve = rpc_approve;
     a->env->ui.tool_frame = rpc_tool_frame;
     a->env->ui.ud = r;
+    a->set_plan_mode = rpc_set_plan_mode;
+    a->set_plan_mode_ud = r;
+    a->plan_host_select = rpc_plan_select;
+    a->plan_host_ud = r;
+    if (!a->plan_mode) app_plan_leave_journaled(a); /* a transcript reopened in plan mode starts outside it */
     json_t *adv = json_obj(); /* the session's advisor runtimes reset at startup */
     json_set_str(adv, "type", "advisor_cost_changed");
     forward(r, adv);
@@ -4568,6 +4607,12 @@ void rpc_detach(rpc_t *r) {
         a->env->ui.approve = NULL;
         a->env->ui.tool_frame = NULL;
         a->env->ui.ud = NULL;
+    }
+    if (a->set_plan_mode_ud == r) {
+        a->set_plan_mode = NULL;
+        a->set_plan_mode_ud = NULL;
+        a->plan_host_select = NULL;
+        a->plan_host_ud = NULL;
     }
     if (a->irc_out_ud == r) {
         __atomic_store_n(&a->irc_out, NULL, __ATOMIC_RELEASE);

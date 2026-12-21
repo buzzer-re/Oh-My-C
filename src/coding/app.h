@@ -134,6 +134,7 @@ struct app {
     bool owns_lsp;
     struct dap_manager *dap;
     bool plan_mode;
+    unsigned plan_epoch;        /* bumped whenever plan mode ends: an answer applies only to the plan mode it was asked in */
     int64_t checkpoint_index;   /* agent message count at checkpoint (0 = none) */
     char *checkpoint_entry;     /* session entry id of the checkpoint tool result */
     char *pending_rewind;       /* report waiting for turn end */
@@ -160,6 +161,18 @@ struct app {
     bool plan_yolo_has_thinking, plan_yolo_armed, plan_yolo_done;
     int plan_reminder_count;    /* plan-mode decision reminders since the last ask/propose or user turn */
     bool plan_reminder_awaiting, plan_force_tool_choice;
+    bool plan_await_user; /* awaitUserBeforePlanDecision: a refused plan's turn ends without ask/propose until the user writes */
+    /* RPC plan mode (rpc-plan.ts RpcPlanController): plan mode `/plan` entered through the host, whose `propose` asks the
+     * host with an approval select naming the plan file (plan_host_select: the picked option, owned, or NULL when
+     * dismissed, aborted or `review_cancel` was raised). Leaving plan mode raises plan_review_cancel. */
+    bool plan_host_owned;
+    char *(*plan_host_select)(void *ud, const char *title, const char *plan_file, volatile sig_atomic_t *cancel,
+                              volatile sig_atomic_t *review_cancel);
+    void *plan_host_ud;
+    volatile sig_atomic_t plan_review_cancel;
+    /* slash runtime setPlanMode: the host's plan mode switch (RPC, ACP); NULL where the host has none */
+    void (*set_plan_mode)(void *ud, bool on);
+    void *set_plan_mode_ud;
     /* /force (setForcedToolChoice): the user-force sequence [named choice, "none"] served one per model request
      * (extracmds.c); forced_step 0 idle, 1 the named choice next, 2 "none" next */
     json_t *forced_choice;
@@ -380,6 +393,14 @@ int app_plan_settle(app_t *a, int rc);
 void app_plan_yolo_arm(app_t *a); /* --plan-yolo: enter the plan phase before the first prompt */
 void app_plan_note_tool_end(app_t *a, const char *tool, const tool_result_t *res, bool is_error);
 void app_plan_note_user_turn(app_t *a);
+bool app_plan_yolo_configured(const app_t *a); /* planYoloConfigured: the session runs --plan-yolo */
+/* RpcPlanController.setEnabled: enter plan mode on local://PLAN.md keeping the model, or leave the plan mode it
+ * entered (journaled); a request for the current state changes nothing */
+void app_plan_host_set_enabled(app_t *a, bool on);
+/* the RPC session-switch reconciler: leaves the plan mode the host entered (unjournaled), then journals the exit of a
+ * transcript whose branch ends in plan mode (#leaveJournaledPlanMode, also run once at startup) */
+void app_plan_host_session_changed(app_t *a);
+void app_plan_leave_journaled(app_t *a);
 typedef struct {
     char *role;
     const ai_model_t *model;

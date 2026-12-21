@@ -575,7 +575,7 @@ static int propose_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *ar
     char *title = str_trim(json_get_str(args, "title") ? json_get_str(args, "title") : "");
     bool err = false;
     json_t *inner = NULL;
-    char *r = env->propose_plan(env, title, &err, &inner);
+    char *r = env->propose_plan(env, title, ctx ? ctx->cancel : NULL, &err, &inner);
     tool_result_text(out, r ? r : "");
     out->is_error = err;
     out->details = inner;
@@ -1470,6 +1470,7 @@ static void dispatch_call(void *ud, json_t *args, toolcli_result_t *res) {
         json_t *call = json_obj();
         json_set_str(call, "type", "toolCall");
         json_set_str(call, "id", d->invocation_id);
+        json_set_str(call, "parentToolCallId", r->tool_call_id); /* ApprovalRequestSubject.parentToolCallId */
         json_set_str(call, "name", t->name);
         json_set(call, "arguments", json_clone(validated));
         /* awaitingApproval: the run's deadline pauses while the user decides; the dialog closes once the run ends */
