@@ -905,6 +905,10 @@ int main(void) {
         CHECK(rc == 0 && ot.prompts.n == 2 &&
                   str_eq(json_get_str(c, "key"), "{\"token\":\"good-key\",\"baseUrl\":\"https://eu.api.otari.ai/api/v1\"}"),
               "otari eu login: %s / %s", err ? err : "-", json_get_str(c, "key") ? json_get_str(c, "key") : "(null)");
+        /* omp be1b546246: the key page is /keys */
+        CHECK(str_eq(ot.url, "https://app.otari.ai/keys") &&
+                  str_eq(ot.instructions, "Create a workspace API key in Otari (API keys) and paste it here"),
+              "otari auth page: %s", ot.url ? ot.url : "(null)");
         json_free(c);
         free(err);
         err = NULL;

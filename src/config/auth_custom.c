@@ -836,9 +836,9 @@ static int otari_login(const actx_t *c, alogin_t *out, char **err) {
         }
         free(choice);
     }
-    actx_auth(c, "https://app.otari.ai/settings/api-keys", NULL,
-              "Create a workspace API key in Otari (Settings \xe2\x86\x92 API keys) and paste it here");
-    char *key = ask_key(c, "Paste your Otari workspace API key", "tk_...", err);
+    actx_auth(c, "https://app.otari.ai/keys", NULL,
+              "Create a workspace API key in Otari (API keys) and paste it here");
+    char *key = ask_key(c, "Paste your Otari workspace API key", "otk_v1_...", err);
     int rc = -1;
     if (key) {
         /* key-protected (401 without a key and with a bad one): the probe validates it in its own region, billing nothing */
