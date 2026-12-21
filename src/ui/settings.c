@@ -89,8 +89,9 @@ static int group_rank(const sdef_t *d) {
 }
 
 /* omp settings that cannot mean anything in omc and are not offered: omc's GitHub releases have one channel, so
- * update.channel (stable / canary) stays inert in config */
-static bool omc_inert(const char *path) { return str_eq(path, "update.channel"); }
+ * update.channel (stable / canary) stays inert in config; steeringTarget's `aside` side conversation is not built,
+ * so messages sent mid-run always steer */
+static bool omc_inert(const char *path) { return str_eq(path, "update.channel") || str_eq(path, "steeringTarget"); }
 
 /* omp's descriptions name the binary they update; these update omc (`omc update`, its own releases) */
 static const char *omc_description(const char *path, const char *desc) {
