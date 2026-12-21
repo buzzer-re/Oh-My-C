@@ -4200,8 +4200,10 @@ static void handle(rpc_t *r, json_t *cmd) {
     } else if (!strcmp(type, "btw")) {
         /* Side questions (/btw): answers stream as btw_delta / btw_record frames */
         char *err = NULL;
-        json_t *rec = btw_ask(r, json_get_str(cmd, "question"), json_get_str(cmd, "recordId"), json_get_bool(cmd, "inject", false) &&
-                              json_is_bool(json_get(cmd, "inject")), &err);
+        /* an omitted (non-boolean) `inject` follows the btw.inject setting; true or false overrides it for this call */
+        const json_t *inj = json_get(cmd, "inject");
+        bool inject = json_is_bool(inj) ? inj->u.b : settings_bool("btw.inject", false);
+        json_t *rec = btw_ask(r, json_get_str(cmd, "question"), json_get_str(cmd, "recordId"), inject, &err);
         if (!rec) respond(r, id, type, false, NULL, err ? err : "btw failed");
         else {
             json_t *d = json_obj();

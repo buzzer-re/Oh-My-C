@@ -124,12 +124,21 @@ iid = r and r["success"] and r["data"]["record"]["id"]
 done = wait_for(lambda f: f.get("type") == "btw_record" and f["record"]["id"] == iid and f["record"]["status"] == "complete")
 if not done or done.get("inject") != "say:INJ-RPC":
     fail(f"inject frame {done}")
+# an omitted `inject` follows the btw.inject setting (argv[2] "setting-on": the run's config turns it on); an explicit
+# false overrides it (omp 9c804383f9)
+setting_on = sys.argv[2:] == ["setting-on"]
 send({"id": "bn", "type": "btw", "question": "slow:0:Try this <inject>say:NO-INJ</inject>"})
 r = response("bn")
 nid = r and r["success"] and r["data"]["record"]["id"]
 done = wait_for(lambda f: f.get("type") == "btw_record" and f["record"]["id"] == nid and f["record"]["status"] == "complete")
-if not done or "inject" in done:
+if not done or (done.get("inject") == "say:NO-INJ") != setting_on:
     fail(f"inject without the option {done}")
+send({"id": "bf", "type": "btw", "question": "slow:0:Try this <inject>say:NO-INJ</inject>", "inject": False})
+r = response("bf")
+fid = r and r["success"] and r["data"]["record"]["id"]
+done = wait_for(lambda f: f.get("type") == "btw_record" and f["record"]["id"] == fid and f["record"]["status"] == "complete")
+if not done or "inject" in done:
+    fail(f"inject: false {done}")
 p.stdin.close()
 p.wait(timeout=10)
 print("btw ok")

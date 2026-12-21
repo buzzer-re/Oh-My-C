@@ -1042,6 +1042,9 @@ check "plan yolo"      '"wallTimeNoticeEmitted": false} Plan approved. Implement
 check "plan yolo into" '--plan-yolo-into requires --plan-yolo' "$B" --model mock/mock-1 --plan-yolo-into mock/mock-1 -p hi
 check "plan yolo model" 'Model "nope/none" not found' "$B" --model mock/mock-1 --plan-yolo --plan-yolo-into nope/none -p hi
 check "rpc btw"        "btw ok"                   python3 -I "$ROOT/tests/e2e/rpc_btw.py" "$B"
+printf 'btw:\n  inject: true\n' > "$T/agent/config.yml"
+check "rpc btw inject setting" "btw ok"           python3 -I "$ROOT/tests/e2e/rpc_btw.py" "$B" setting-on
+rm -f "$T/agent/config.yml"
 # WP-22: RPC subagent frames / commands, persisted subagent transcripts
 check "rpc subagents"  $'level {\'level\': \'events\'}\nstarted task True 0 True\nlisted 1 True running task\nsteer True\nprogress True True slow:2:first answer\nevent True True\ncompleted True\nafter 0\ntranscript 0 True False user True True True\ntail True 0\nreset True 0\ncancel {\'cancelled\': True}\naborted True\ncancel again {\'cancelled\': False}\nlevel off {\'level\': \'off\'}' python3 -I "$ROOT/tests/e2e/rpc_subagents.py" "$B"
 # task.maxIdleAgents parks the longest-idle finished subagents past the cap; a message revives them (omp 3308f53110)
