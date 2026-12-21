@@ -304,7 +304,7 @@ int main(void) {
                            "https://ghe.example.com=@B/ghe,https://auth.x.ai=@B/xauth,https://api.x.ai=@B/xaiapi,"
                            "https://api2.cursor.sh=@B/cursor,https://auth.openai.com=@B/oai,https://api.kilo.ai=@B/kilo,"
                            "https://auth.meta.com=@B/meta,https://api.meta.ai=@B/metaapi,"
-                           "https://api.z.ai=@B/zaiapi,https://api.code.umans.ai=@B/umans,"
+                           "https://api.z.ai=@B/zaiapi,https://api.subq.ai=@B/subq,https://api.code.umans.ai=@B/umans,"
                            "https://api.commandcode.ai=@B/cmdcode,https://api.inference.wandb.ai=@B/coreweave,"
                            "https://token-plan.ap-southeast-1.maas.aliyuncs.com=@B/tp,https://console.mistral.ai=@B/mistral,"
                            "https://eu.api.otari.ai=@B/otarieu,https://api.otari.ai=@B/otari,https://platform.claude.com=@B/antplat,"
@@ -787,6 +787,17 @@ int main(void) {
               "zai HTTP 401: %s", err ? err : "?");
         free(err);
         json_free(zcred);
+        /* omp 17eb4f46fb: SubQ's model list is public, so its key check asks Snap one question */
+        script_t sq = {.answers = {"good-key"}};
+        rc = login("subq", &sq, &err);
+        CHECK(rc == 0, "subq systemone probe: %s", err ? err : "?");
+        free(err);
+        s_free(&sq);
+        script_t sqb = {.answers = {"bad"}};
+        rc = login("subq", &sqb, &err);
+        CHECK(rc != 0 && err && str_starts(err, "SubQ API key validation failed (401): "), "subq rejected: %s", err ? err : "(none)");
+        free(err);
+        s_free(&sqb);
         script_t um = {.answers = {"good-key"}};
         rc = login("umans", &um, &err);
         CHECK(rc == 0, "umans anthropic probe: %s", err ? err : "?");

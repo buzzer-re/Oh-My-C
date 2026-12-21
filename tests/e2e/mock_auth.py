@@ -308,6 +308,14 @@ class H(BaseHTTPRequestHandler):
                 n = bump("zai-pat")
                 return self.send(200, {"code": 200, "data": {"enable": True, "accessToken": f"pat-{n}", "expiresIn": 3600}})
             return self.send(404, {"error": "not found", "path": path})
+        if path == "/subq/v1/systemone":  # SubQ: a key check answers one yes/no question
+            want = {"model": "subq-snap-latest", "state": "API key validation.",
+                    "questions": {"valid": {"type": "noul", "instructions": "Is this a connectivity test?"}}}
+            if j != want:
+                return self.send(400, {"detail": {"error_type": "bad_probe"}})
+            if self.bearer() != GOOD:
+                return self.send(401, {"detail": {"error_type": "invalid_api_key", "message": "Invalid API key"}})
+            return self.send(200, {"answers": {"valid": {"type": "noul", "noul": 0.9}}})
         if path == "/zaiapi/api/coding/paas/v4/chat/completions":
             if j.get("model") != "glm-5.2" or j.get("max_tokens") != 1 or j.get("messages") != [{"role": "user", "content": "ping"}]:
                 return self.send(400, {"error": {"message": "bad probe"}})

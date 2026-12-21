@@ -8,6 +8,8 @@
  *                         baseUrl without `<account>`)
  *   liquid-systemone      POST {baseUrl}/decisions/v1/systemone  {state, model, questions[, images: data URLs]}
  *   nace-systemone        POST {baseUrl}/v1/systemone      the liquid body, media data URLs in text described
+ *   subq-systemone        POST {baseUrl without /v1}/v1/systemone  {state, model, questions[, images: {mediaType,
+ *                         base64}]} (SubQ Snap)
  *   google-decisions      POST {baseUrl}/decisions         google-decisions.ts: `input`, positional `q<i>` questions,
  *                         x-goog-api-key */
 #define _GNU_SOURCE
@@ -24,7 +26,7 @@
 bool ai_is_judgment_api(const char *api) {
     return str_eq(api, "typesafe") || str_eq(api, "openrouter-decisions") || str_eq(api, "openai-decisions") ||
            str_eq(api, "workers-ai-systemone") || str_eq(api, "google-decisions") || str_eq(api, "liquid-systemone") ||
-           str_eq(api, "nace-systemone");
+           str_eq(api, "nace-systemone") || str_eq(api, "subq-systemone");
 }
 
 static bool mime_ch(char c) { return isalnum((unsigned char)c) || (c && strchr("!#$&^_.+-", c)); }
@@ -512,6 +514,28 @@ json_t *ai_native_judge(const ai_model_t *m, const char *key, const json_t *stat
             }
             json_set(body, "images", arr);
         }
+    } else if (str_eq(api, "subq-systemone")) {
+        /* subqSystemOneBaseUrl: a base URL override names the chat endpoint, which Snap rows inherit: post beside its
+         * `/v1`, not under it */
+        size_t bl = strlen(base);
+        if (bl >= 3 && !strcmp(base + bl - 3, "/v1")) base[bl - 3] = 0;
+        url = xasprintf("%s/v1/systemone", *base ? base : "https://api.subq.ai");
+        token = xstrdup(key);
+        json_set(body, "state", json_clone(state));
+        json_set_str(body, "model", wire_model);
+        json_set(body, "questions", json_clone(wire_q));
+        if (want_images) {
+            json_t *arr = json_arr(), *img;
+            json_arr_foreach(images, i, img) {
+                json_t *o = json_obj();
+                char *mt = str_lower(json_get_str(img, "mimeType") ? json_get_str(img, "mimeType") : "");
+                json_set_str(o, "mediaType", mt);
+                free(mt);
+                json_set_str(o, "base64", json_get_str(img, "data") ? json_get_str(img, "data") : "");
+                json_push(arr, o);
+            }
+            json_set(body, "images", arr);
+        }
     } else if (str_eq(api, "openrouter-decisions")) {
         url = xasprintf("%s/decisions", base);
         token = xstrdup(key);
@@ -616,6 +640,12 @@ json_t *ai_native_judge(const ai_model_t *m, const char *key, const json_t *stat
             const json_t *res = resp;
             if (str_eq(api, "workers-ai-systemone") && json_get_obj(json_get_obj(resp, "result"), "answers")) res = json_get(resp, "result");
             const json_t *ans = json_get_obj(res, "answers");
+            const json_t *usage = json_get_obj(res, "usage");
+            double in = usage_num(usage, "input_tokens", 0), out = usage_num(usage, "output_tokens", 0);
+            double c = usage_num(usage, "cost", -1);
+            /* an unbilled answer a gateway served with another model is priced at that model's rates */
+            const ai_model_t *served = route ? served_catalog_model(m, route) : NULL;
+            double priced = c >= 0 ? c : in * (served ? served : m)->cost_input / 1e6;
             if (!json_is_obj(res) || !ans) {
                 *err = xasprintf("%s returned a malformed judgment response", label);
             } else {
@@ -630,6 +660,14 @@ json_t *ai_native_judge(const ai_model_t *m, const char *key, const json_t *stat
                         *err = xasprintf("%s response is missing a \"%s\" answer for question \"%s\"", label, type ? type : "?", qid);
                         break;
                     }
+                    /* wires forward `noul` verbatim; a value outside [0, 1] must not be taken as an answer (omp 994c6e4f55) */
+                    const json_t *nv = json_get(a, "noul");
+                    if (str_eq(json_get_str(a, "type"), "noul") && !(json_is_num(nv) && nv->u.num.d >= 0 && nv->u.num.d <= 1)) {
+                        char *v = !nv ? xstrdup("undefined") : json_is_str(nv) ? xstrdup(json_sv(nv)) : json_dump(nv, 0);
+                        *err = xasprintf("%s response has an out-of-range \"noul\" answer for question \"%s\": %s", label, qid, v);
+                        free(v);
+                        break;
+                    }
                     json_t *ac = json_clone(a);
                     if (is_bool) {
                         json_set_str(ac, "type", "bool");
@@ -641,16 +679,13 @@ json_t *ai_native_judge(const ai_model_t *m, const char *key, const json_t *stat
                 if (*err) {
                     json_free(answers);
                     answers = NULL;
+                    /* a rejected response was still billed: its usage is reported with the failure */
+                    if (cost && (in + out > 0 || c > 0)) *cost += priced;
                 } else {
-                    const json_t *usage = json_get_obj(res, "usage");
-                    double in = usage_num(usage, "input_tokens", 0);
-                    double c = usage_num(usage, "cost", -1);
-                    /* an unbilled answer a gateway served with another model is priced at that model's rates */
-                    const ai_model_t *served = route ? served_catalog_model(m, route) : NULL;
-                    if (cost) *cost += c >= 0 ? c : in * (served ? served : m)->cost_input / 1e6;
+                    if (cost) *cost += priced;
                     if (tokens) {
                         tokens[0] = (int64_t)in;
-                        tokens[1] = (int64_t)usage_num(usage, "output_tokens", 0);
+                        tokens[1] = (int64_t)out;
                     }
                     if (model_out) {
                         const char *rm = json_get_str(res, "model");

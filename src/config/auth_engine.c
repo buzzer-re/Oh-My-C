@@ -1302,6 +1302,31 @@ int auth_validate_models(const char *label, const char *key, const char *url, co
     return rc;
 }
 
+/* validateSystemOneApiKey: model catalogs are often public, so the key check exercises inference with one yes/no
+ * question (prompts/judge/systemone.json) */
+static int validate_systemone(const char *label, const char *key, const char *url, const char *model, const actx_t *c,
+                              int *status, char **err) {
+    json_t *b = json_obj();
+    json_set_str(b, "model", model ? model : "");
+    json_set_str(b, "state", "API key validation.");
+    json_set(b, "questions", json_parse_str("{\"valid\":{\"type\":\"noul\",\"instructions\":\"Is this a connectivity test?\"}}"));
+    char *body = json_dump(b, 0);
+    json_free(b);
+    http_headers_t h = {0};
+    char *bearer = xasprintf("Bearer %s", key);
+    http_headers_set(&h, "Content-Type", "application/json");
+    http_headers_set(&h, "Authorization", bearer);
+    free(bearer);
+    http_resp_t r;
+    int rc = auth_http("POST", url ? url : "", &h, body, 15000, c, &r);
+    http_headers_free(&h);
+    free(body);
+    if (rc != 0) rc = transport_failed(label, c, &r, status, err);
+    else if (r.status < 200 || r.status >= 300) rc = validation_failed(label, &r, status, err, NULL, NULL);
+    http_resp_free(&r);
+    return rc;
+}
+
 /* ---------- api-key engine (registry/engine/api-key.ts) ---------- */
 
 static int run_validation(const json_t *v, const char *label, const char *key, const actx_t *c, int *status, char **err) {
@@ -1312,6 +1337,8 @@ static int run_validation(const json_t *v, const char *label, const char *key, c
                                   (int)json_get_int(v, "maxTokens", 1), json_get_bool(v, "tolerateModelDenied", false), c, status, err);
     if (str_eq(kind, "anthropic-messages"))
         return auth_validate_anthropic(lab, key, json_get_str(v, "baseUrl"), json_get_str(v, "model"), c, status, err);
+    if (str_eq(kind, "systemone"))
+        return validate_systemone(lab, key, json_get_str(v, "url"), json_get_str(v, "model"), c, status, err);
     if (str_eq(kind, "models-endpoint")) {
         char *env_base = json_get_str(v, "baseUrlEnv") ? trim_dup(env_get(json_get_str(v, "baseUrlEnv"))) : NULL;
         char *url;

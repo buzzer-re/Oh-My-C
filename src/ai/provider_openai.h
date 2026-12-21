@@ -75,6 +75,8 @@ void oai_usage_accounting(ai_builder_t *b, int64_t prompt, int64_t output, int64
 /* parse tool-call argument JSON (complete, then partial, else {}); owned object */
 json_t *oai_parse_args(const char *s, size_t n);
 bool oai_is_reasoning_field(const char *s); /* reasoning_content / reasoning / reasoning_text */
+/* isEncryptedReasoningTrace: SubQ's opaque `rt1.<version>.<base64>` reasoning trace */
+bool oai_encrypted_reasoning_trace(const char *t);
 
 /* ---------- Chat Completions ---------- */
 

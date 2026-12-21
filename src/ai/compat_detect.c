@@ -1918,7 +1918,9 @@ json_t *compat_merge(const json_t *base, const json_t *over) {
 /* types.ts runnerApiKind */
 static const char *runner_api_kind(const char *api) {
     static const char *const map[][2] = {{"web-search", "search"}, {"typesafe", "judge"}, {"openrouter-decisions", "judge"},
-                                         {"openai-decisions", "judge"}, {"workers-ai-systemone", "judge"}, {"openai-images", "image"},
+                                         {"openai-decisions", "judge"}, {"google-decisions", "judge"}, {"workers-ai-systemone", "judge"},
+                                         {"liquid-systemone", "judge"}, {"nace-systemone", "judge"}, {"subq-systemone", "judge"},
+                                         {"openai-images", "image"},
                                          {"openrouter-images", "image"}, {"xai-tts", "tts"}, {"openai-speech", "tts"},
                                          {"openai-embeddings", "embedding"}, {"openrouter-rerank", "rerank"},
                                          {"openrouter-video", "video"}, {"openai-transcriptions", "stt"}};

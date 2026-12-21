@@ -474,6 +474,62 @@ static void test_completions_dialects(void) {
  * only as reasoning.text entries; a plain field arriving after them is a mirror; the entries replay verbatim */
 /* omp c901ebe54f / 482af2ba1a: GitHub Copilot's `reasoning_opaque` (reasoning-opaque-replay) is kept with the turn and
  * replayed with the `reasoning_text` summary to the model that issued it; not when its call ids were rewritten */
+/* omp 095302eeaa / 1b89fe0b08: SubQ's encrypted `rt1.` reasoning traces are held, stored as redacted thinking and replayed
+ * on the reasoning field; plain reasoning that stops matching flushes as thinking; other models stream them as text */
+static void test_encrypted_reasoning_trace(void) {
+    tmodel_t t;
+    model_init(&t, "{\"id\":\"subq-savant-1.4\",\"api\":\"openai-completions\",\"provider\":\"subq\",\"reasoning\":true,"
+                   "\"compat\":{\"reasoningContentField\":\"reasoning\",\"encryptedReasoningTrace\":true}}");
+    const char *sse =
+        "data: {\"id\":\"c\",\"choices\":[{\"index\":0,\"delta\":{\"reasoning\":\"rt1.\"}}]}\n\n"
+        "data: {\"id\":\"c\",\"choices\":[{\"index\":0,\"delta\":{\"reasoning\":\"2.QUJD\"}}]}\n\n"
+        "data: {\"id\":\"c\",\"choices\":[{\"index\":0,\"delta\":{\"reasoning\":\"RA==\"}}]}\n\n"
+        "data: {\"id\":\"c\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"},\"finish_reason\":\"stop\"}]}\n\n"
+        "data: [DONE]\n\n";
+    oaic_stream_t *st = oaic_stream_new(&t.m, NULL, NULL);
+    int rc = feed_sse(oaic_stream_on_sse, st, sse, 4096);
+    json_t *msg = oaic_stream_finish(st, rc, NULL);
+    json_t *c = json_get(msg, "content");
+    CHECK(json_len(c) == 2);
+    CHECK_STR(json_get_str(json_at(c, 0), "type"), "redactedThinking");
+    CHECK_STR(json_get_str(json_at(c, 0), "data"), "rt1.2.QUJDRA==");
+    CHECK_STR(json_get_str(json_at(c, 1), "text"), "hi");
+    json_t *msgs = json_arr();
+    json_push(msgs, J("{\"role\":\"user\",\"content\":\"hi\"}"));
+    json_push(msgs, msg);
+    json_push(msgs, J("{\"role\":\"user\",\"content\":\"again\"}"));
+    ai_context_t ctx = {.messages = msgs};
+    ai_stream_opts_t o;
+    ai_stream_opts_init(&o);
+    json_t *p = oaic_build_request(&t.m, &ctx, &o);
+    CHECK_STR(json_get_str(json_at(json_get(p, "messages"), 1), "reasoning"), "rt1.2.QUJDRA==");
+    json_free(p);
+    json_free(msgs);
+    /* reasoning that stops looking like a trace flushes whole as thinking */
+    st = oaic_stream_new(&t.m, NULL, NULL);
+    rc = feed_sse(oaic_stream_on_sse, st,
+                  "data: {\"id\":\"c\",\"choices\":[{\"index\":0,\"delta\":{\"reasoning\":\"rt\"}}]}\n\n"
+                  "data: {\"id\":\"c\",\"choices\":[{\"index\":0,\"delta\":{\"reasoning\":\"hm, plan\"}}]}\n\n"
+                  "data: {\"id\":\"c\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\n",
+                  4096);
+    msg = oaic_stream_finish(st, rc, NULL);
+    CHECK_STR(json_get_str(block_of(msg, "thinking", 0), "thinking"), "rthm, plan");
+    json_free(msg);
+    /* a trace held when the stream drops is content: the turn is incomplete */
+    st = oaic_stream_new(&t.m, NULL, NULL);
+    rc = feed_sse(oaic_stream_on_sse, st, "data: {\"id\":\"c\",\"choices\":[{\"index\":0,\"delta\":{\"reasoning\":\"rt1.2.QU\"}}]}\n\n", 4096);
+    msg = oaic_stream_finish(st, rc, NULL);
+    CHECK_STR(json_get_str(msg, "errorMessage"), "OpenAI completions stream closed before a finish_reason was received");
+    json_free(msg);
+    json_del(t.m.compat, "encryptedReasoningTrace");
+    st = oaic_stream_new(&t.m, NULL, NULL);
+    rc = feed_sse(oaic_stream_on_sse, st, sse, 4096);
+    msg = oaic_stream_finish(st, rc, NULL);
+    CHECK_STR(json_get_str(block_of(msg, "thinking", 0), "thinking"), "rt1.2.QUJDRA==");
+    json_free(msg);
+    json_free(t.raw);
+}
+
 static void test_reasoning_opaque(void) {
     tmodel_t t;
     model_init(&t, "{\"id\":\"gemini-3.5-pro\",\"api\":\"openai-completions\",\"provider\":\"github-copilot\",\"reasoning\":true,"
@@ -2896,6 +2952,7 @@ int main(void) {
     test_reasoning_details();
     test_copilot_aiu_chat();
     test_reasoning_opaque();
+    test_encrypted_reasoning_trace();
     test_gemini_thought_signatures();
     test_split_tool_calls();
     test_wrap_tool_result_json();

@@ -584,6 +584,19 @@ static void convert_assistant(json_t *out, const json_t *msg, const ai_model_t *
         json_set_str(am, rc_field, ".");
         has_rf = true;
     }
+    /* encrypted reasoning traces replay on the configured reasoning field, where the endpoint decrypts them back into its
+     * prompt; they are stored as redacted thinking, never as visible thinking text */
+    if (same_model && oai_cbool(m, over, "encryptedReasoningTrace", false) && !json_truthy(json_get(am, rc_field))) {
+        sb_t traces = SB_INIT;
+        json_arr_foreach(content, ti, blk) {
+            const char *d = json_get_str(blk, "data");
+            if (!str_eq(json_get_str(blk, "type"), "redactedThinking") || !oai_encrypted_reasoning_trace(d)) continue;
+            if (traces.len) sb_putc(&traces, '\n');
+            sb_append(&traces, d);
+        }
+        if (traces.len) json_set(am, rc_field, json_strn(traces.s, traces.len));
+        sb_free(&traces);
+    }
     if (n_tools > 0) {
         json_t *tcs = json_arr();
         json_t *details = json_arr();
@@ -1253,6 +1266,10 @@ struct oaic_stream {
     /* Copilot AI credits (omp c2a5976c46): the `copilot_usage` frame of the finishing (or a trailing usage-only) chunk */
     bool reports_aiu;
     json_t *copilot_aiu;
+    /* compat.encryptedReasoningTrace (SubQ): reasoning deltas held while they can still be an `rt1.` trace */
+    bool enc_trace;
+    sb_t held;
+    const char *held_field;
 };
 
 /* a finished reply of a reports-aiu row waits for its billing frame; a failed one never does */
@@ -1268,6 +1285,7 @@ oaic_stream_t *oaic_stream_new(const ai_model_t *m, ai_event_cb cb, void *ud) {
     s->b.defer_toolcall_end = true;
     s->opaque_replay = oai_cbool(m, NULL, "reasoningOpaqueReplay", false);
     s->reports_aiu = ai_reports_aiu(m);
+    s->enc_trace = oai_cbool(m, NULL, "encryptedReasoningTrace", false);
     if (json_is_str(model_compat_get(m, "streamMarkupHealingPattern"))) {
         s->heal = xmalloc(sizeof(*s->heal));
         think_heal_init(s->heal);
@@ -1345,6 +1363,30 @@ static void accumulate_detail(json_t *details, const json_t *d) {
     }
 }
 
+/* isEncryptedReasoningTrace / ...Prefix: SubQ Savant's opaque `rt1.<version>.<base64>` reasoning trace, and every string
+ * that could still become one (a trace splits across deltas) */
+static bool trace_b64(const char *p, const char *e) {
+    for (; p < e; p++)
+        if (!isalnum((unsigned char)*p) && *p != '+' && *p != '/' && *p != '=') return false;
+    return true;
+}
+
+static bool trace_shape(const char *t, size_t n, bool prefix) {
+    if (n < 3) return prefix && !strncmp("rt1", t, n);
+    if (strncmp(t, "rt1", 3)) return false;
+    const char *p = t + 3, *e = t + n;
+    if (p == e) return prefix;
+    if (*p++ != '.') return false;
+    const char *d = p;
+    while (p < e && isdigit((unsigned char)*p)) p++;
+    if (p == e) return prefix;
+    if (*p != '.' || (!prefix && p == d)) return false;
+    p++;
+    return trace_b64(p, e) && (prefix || p < e);
+}
+
+bool oai_encrypted_reasoning_trace(const char *t) { return t && trace_shape(t, strlen(t), false); }
+
 static void thinking_delta(oaic_stream_t *s, const char *t, size_t n, const char *sig) {
     if (!n) return;
     bool fresh = s->b.cur_kind != 2;
@@ -1352,6 +1394,34 @@ static void thinking_delta(oaic_stream_t *s, const char *t, size_t n, const char
     if (fresh && sig) aib_set_thinking_signature(&s->b, sig);
     /* openThinkingBlock: chat-completions reasoning is the model's own trace */
     if (fresh) json_set_bool(json_at(s_content(s), (size_t)s->b.cur_index), "summary", false);
+}
+
+/* flushHeldEncryptedReasoning: a held complete trace becomes a redactedThinking block (replayed on the reasoning field,
+ * where the endpoint decrypts it into its prompt); held text that is no trace is ordinary thinking */
+static void flush_held_trace(oaic_stream_t *s) {
+    if (!s->held_field) return;
+    const char *field = s->held_field;
+    s->held_field = NULL;
+    if (trace_shape(s->held.s ? s->held.s : "", s->held.len, false)) aib_redacted_thinking(&s->b, sb_cstr(&s->held));
+    else thinking_delta(s, s->held.s, s->held.len, field);
+    sb_clear(&s->held);
+}
+
+/* pushReasoningField: with compat.encryptedReasoningTrace, deltas that can still be a trace are held so no fragment
+ * renders as thinking (omp 095302eeaa, 1b89fe0b08) */
+static void reasoning_field_delta(oaic_stream_t *s, const char *field, const char *t, size_t n) {
+    if (!s->enc_trace) {
+        thinking_delta(s, t, n, field);
+        return;
+    }
+    sb_appendn(&s->held, t, n);
+    if (trace_shape(s->held.s, s->held.len, true)) {
+        s->held_field = field;
+        return;
+    }
+    s->held_field = NULL;
+    thinking_delta(s, s->held.s, s->held.len, field);
+    sb_clear(&s->held);
 }
 
 static void heal_emit(void *ud, int kind, const char *t, size_t n) {
@@ -1586,7 +1656,7 @@ int oaic_stream_on_sse(void *ud, const char *event, const char *data, size_t len
         }
         if (found && s->reasoning_source != 2) {
             s->reasoning_source = 1;
-            thinking_delta(s, fv->u.str.s, fv->u.str.len, found);
+            reasoning_field_delta(s, found, fv->u.str.s, fv->u.str.len);
             s->suppress_healed_thinking = true;
         } else if (s->reasoning_source != 1) {
             /* Bifrost streams Gemini thinking only as reasoning.text entries; once they won the turn, a plain field beside
@@ -1594,14 +1664,20 @@ int oaic_stream_on_sse(void *ud, const char *event, const char *data, size_t len
             if (found && !s->mirrored_field) s->mirrored_field = found;
             if (details_text.len) {
                 s->reasoning_source = 2;
+                flush_held_trace(s);
                 thinking_delta(s, details_text.s, details_text.len, NULL);
                 s->suppress_healed_thinking = true;
             }
         }
         sb_free(&details_text);
-        handle_content_value(s, json_get(delta, "content"));
+        json_t *cv = json_get(delta, "content");
+        if ((json_is_str(cv) && cv->u.str.len) || json_len(json_get_arr(delta, "content"))) flush_held_trace(s);
+        handle_content_value(s, cv);
         json_t *calls = json_get_arr(delta, "tool_calls");
-        if (json_len(calls)) handle_tool_calls(s, calls);
+        if (json_len(calls)) {
+            flush_held_trace(s);
+            handle_tool_calls(s, calls);
+        }
         json_t *det;
         json_arr_foreach(json_get_arr(delta, "reasoning_details"), di, det) {
             if (!json_is_obj(det)) continue;
@@ -1664,6 +1740,7 @@ static void free_stream(oaic_stream_t *s) {
     json_free(s->copilot_aiu);
     free(s->msg_sig_field);
     free(s->msg_sig);
+    sb_free(&s->held);
     aib_free(&s->b);
     free(s);
 }
@@ -1684,6 +1761,7 @@ json_t *oaic_stream_finish(oaic_stream_t *s, int rc, const char *terr) {
     if (rc != 0 && rc != OAI_STREAM_STOP && rc != -2 && awaiting_copilot_usage(s)) rc = 0;
     /* held-back healer fragments flush once the stream completed (a thrown stream error skips this upstream) */
     if (s->heal && (rc == 0 || rc == OAI_STREAM_STOP) && !s->error) think_heal_flush(s->heal, heal_emit, s);
+    flush_held_trace(s); /* a trace held at EOF counts as content: an unfinished stream is incomplete, not truncated */
     aib_end_block(&s->b);
     /* keep the received reasoning_details on the first thinking block whose signature only names its text's source
      * field, so replay sends them back verbatim; with no such block an empty thinking block holds them only when the turn
