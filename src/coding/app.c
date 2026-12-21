@@ -3673,6 +3673,81 @@ static void eph_event(void *ud, const ai_event_t *ev) {
     }
 }
 
+/* text a round's provider produced but never streamed as deltas (from `round_start` of the reply) */
+static void eph_flush_unstreamed(eph_ud_t *x, const json_t *r, size_t round_start) {
+    char *full = ai_message_text(r);
+    size_t got = x->text.len - round_start, n = full ? strlen(full) : 0;
+    if (n > got && !strncmp(full, x->text.s ? x->text.s + round_start : "", got)) {
+        sb_append(&x->text, full + got);
+        if (x->e->on_text_delta) x->e->on_text_delta(x->e->ud, full + got);
+    }
+    free(full);
+}
+
+/* sideToolResult: a refused or failed side-turn call */
+static json_t *side_tool_result(const json_t *call, const char *text) {
+    json_t *m = json_obj();
+    json_set_str(m, "role", "toolResult");
+    json_set_str(m, "toolCallId", json_get_str(call, "id") ? json_get_str(call, "id") : "");
+    json_set_str(m, "toolName", json_get_str(call, "name") ? json_get_str(call, "name") : "");
+    json_t *content = json_arr();
+    json_push(content, text_block(text));
+    json_set(m, "content", content);
+    json_set_bool(m, "isError", true);
+    json_set_int(m, "timestamp", now_ms());
+    return m;
+}
+
+/* #runSideTool: one side-turn call from the turn's own slate; a tool outside it is refused. Errors come back as the
+ * call's result, like the main loop's. Images reach only a model that reads them. */
+static json_t *run_side_tool(app_t *a, const json_t *call, agent_tool_t *const *slate, size_t n,
+                             const ai_model_t *model, volatile sig_atomic_t *cancel) {
+    const char *name = json_get_str(call, "name");
+    agent_tool_t *t = NULL;
+    for (size_t i = 0; i < n; i++)
+        if (str_eq(slate[i]->name, name)) t = slate[i];
+    if (!t) {
+        sb_t names = SB_INIT;
+        for (size_t i = 0; i < n; i++) sb_appendf(&names, "%s%s", i ? ", " : "", slate[i]->name);
+        char *msg = xasprintf("%s does not run in a side turn; only %s do.", name ? name : "", sb_cstr(&names));
+        sb_free(&names);
+        json_t *m = side_tool_result(call, msg);
+        free(msg);
+        return m;
+    }
+    json_t *args = json_is_obj(json_get(call, "arguments")) ? json_clone(json_get(call, "arguments")) : json_obj();
+    if (agent_intent_tracing() && !schema_declares_property(t->parameters, INTENT_FIELD))
+        json_free(json_take(args, INTENT_FIELD));
+    char *recv = NULL;
+    char *verr = schema_validate_args(t->parameters, args, &recv);
+    json_t *m;
+    if (verr) {
+        char *msg = xasprintf("Validation failed for tool \"%s\":\n%s\n\nReceived arguments:\n%s", name, verr, recv);
+        m = side_tool_result(call, msg);
+        free(msg);
+    } else {
+        static volatile sig_atomic_t never;
+        tool_ctx_t ctx = {.tool_call_id = json_get_str(call, "id"), .tool_name = name, .cancel = cancel ? cancel : &never,
+                          .app = a};
+        tool_result_t r = {0};
+        t->execute(t, &ctx, args, &r);
+        if (!model->input_image && json_is_arr(r.content)) {
+            json_t *kept = json_arr(), *blk;
+            json_arr_foreach(r.content, i, blk) if (!str_eq(json_get_str(blk, "type"), "image")) json_push(kept, json_clone(blk));
+            json_free(r.content);
+            r.content = kept;
+        }
+        m = msg_tool_result(json_get_str(call, "id"), name, &r);
+        json_del(m, "details");
+        json_del(m, "useless");
+        tool_result_free(&r);
+    }
+    free(verr);
+    free(recv);
+    json_free(args);
+    return m;
+}
+
 /* AgentSession.runEphemeralTurn: a single side-channel turn against the session's current model, system
  * prompt, tool catalog (kept for the prompt cache; the model is told tools are unavailable and any call is
  * dropped) and history. Never touches the session or the agent's messages. */
@@ -3745,7 +3820,27 @@ json_t *app_ephemeral_turn(app_t *a, const app_ephemeral_t *e, char **reply, cha
             json_free(blocks);
         }
     }
-    char *reminder = prompt_load("coding-agent/prompts/system/side-channel-no-tools.md");
+    /* a fresh slate per turn: its tool session, not main's, keeps what the calls record */
+    tool_env_t *senv = NULL;
+    agent_tool_t *slate[3];
+    size_t nslate = 0;
+    char *reminder;
+    if (e->read_tools) {
+        senv = tool_env_new(a->cwd);
+        senv->settings = a->env->settings;
+        free(senv->edit_mode);
+        senv->edit_mode = xstrdup(a->env->edit_mode);
+        senv->disc = a->env->disc;
+        slate[nslate++] = tool_read_new(senv);
+        slate[nslate++] = tool_grep_new(senv);
+        slate[nslate++] = tool_glob_new(senv);
+        json_t *c = json_obj();
+        json_set_str(c, "tools", "read, grep, glob");
+        reminder = prompt_render("coding-agent/prompts/system/side-channel-read-tools.md", c);
+        json_free(c);
+    } else {
+        reminder = prompt_load("coding-agent/prompts/system/side-channel-no-tools.md");
+    }
     json_t *dev = msg_developer_text(reminder ? reminder : "");
     json_set_str(dev, "attribution", "agent");
     json_set_bool(dev, PERSIST_SIDE_START_KEY, true);
@@ -3767,9 +3862,9 @@ json_t *app_ephemeral_turn(app_t *a, const app_ephemeral_t *e, char **reply, cha
         json_free(tx);
         tx = px;
     }
-    json_t *wire = ai_transform_messages(tx ? tx : msgs, model);
-    json_free(tx);
-    json_free(msgs);
+    json_t *base = tx ? tx : msgs; /* the side context the tool rounds extend */
+    if (tx) json_free(msgs);
+    json_t *wire = ai_transform_messages(base, model);
     ai_context_t ctx = {.system_prompt = sys, .messages = wire, .tools = json_len(tools) ? tools : NULL};
     ai_stream_opts_t o = a->agent->base_opts;
     char *key = app_api_key_for(model);
@@ -3795,7 +3890,41 @@ json_t *app_ephemeral_turn(app_t *a, const app_ephemeral_t *e, char **reply, cha
     o.on_payload = NULL;
     o.cursor_exec = NULL;
     eph_ud_t x = {.e = e};
-    json_t *r = ai_stream(model, &ctx, &o, eph_event, &x);
+    json_t *rounds = json_arr(), *r;
+    for (size_t round = 0;; round++) {
+        /* rounds read as one reply: what the model wrote before its calls, then after them */
+        if (round > 0 && x.text.len && !(x.text.len >= 2 && !strcmp(x.text.s + x.text.len - 2, "\n\n"))) {
+            sb_append(&x.text, "\n\n");
+            if (e->on_text_delta) e->on_text_delta(e->ud, "\n\n");
+        }
+        size_t round_start = x.text.len;
+        r = ai_stream(model, &ctx, &o, eph_event, &x);
+        const char *rs = json_get_str(r, "stopReason");
+        if (r && !str_eq(rs, "error") && !str_eq(rs, "aborted")) eph_flush_unstreamed(&x, r, round_start);
+        if (!nslate || !r || (e->cancel && *e->cancel)) break;
+        /* a reply cut off by the token limit may carry truncated arguments: it never starts another round */
+        if (!str_eq(rs, "toolUse") && !str_eq(rs, "stop")) break;
+        json_t *calls = json_arr(), *blk;
+        json_arr_foreach(json_get(r, "content"), i, blk) if (str_eq(json_get_str(blk, "type"), "toolCall")) json_push(calls, json_clone(blk));
+        if (!json_len(calls)) {
+            json_free(calls);
+            break;
+        }
+        if (e->usage_purpose) app_note_side_usage_ex(a, e->usage_purpose, r, &owner, true, NULL);
+        json_push(rounds, r);
+        json_arr_foreach(calls, i, blk) json_push(rounds, run_side_tool(a, blk, slate, nslate, model, e->cancel));
+        json_free(calls);
+        json_t *all = json_clone(base), *m;
+        json_arr_foreach(rounds, i, m) json_push(all, json_clone(m));
+        json_free(wire);
+        wire = ai_transform_messages(all, model);
+        json_free(all);
+        ctx.messages = wire;
+    }
+    json_free(rounds);
+    json_free(base);
+    for (size_t i = 0; i < nslate; i++) agent_tool_free(slate[i]);
+    tool_env_free(senv);
     /* a finished reply's record waits for the caller (pending_usage: was it offered?); others are billed now, errors
      * included */
     if (e->usage_purpose && e->pending_usage && str_eq(json_get_str(r, "stopReason"), "stop")) {
@@ -3825,15 +3954,9 @@ json_t *app_ephemeral_turn(app_t *a, const app_ephemeral_t *e, char **reply, cha
         sb_free(&x.text);
         return NULL;
     }
-    /* text the provider produced but never streamed as deltas */
-    char *full = ai_message_text(r);
-    const char *got = sb_cstr(&x.text);
-    if (e->on_text_delta && full && strlen(full) > x.text.len && !strncmp(full, got, x.text.len))
-        e->on_text_delta(e->ud, full + x.text.len);
-    char *trim = str_trim(full && strlen(full) > x.text.len ? full : got);
+    char *trim = str_trim(sb_cstr(&x.text));
     *reply = e->dedupe ? app_dedupe_ephemeral_reply(trim, e->reply_max_bytes) : xstrdup(trim);
     free(trim);
-    free(full);
     sb_free(&x.text);
     json_t *blocks = json_arr(), *blk;
     json_arr_foreach(json_get(r, "content"), i, blk) {

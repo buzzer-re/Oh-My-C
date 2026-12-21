@@ -511,6 +511,9 @@ typedef struct {
     /* minimizeEffort: the lowest effort where a per-message control carries it. omc has no mid-conversation effort
      * controls, so the session's reasoning is kept (the cache-preserving case upstream) */
     bool minimize_effort;
+    /* readTools {read, grep, glob} (/btw): those run from a fresh slate, as many rounds as the model needs (cancel
+     * stops them); every other call is refused. false: the no-tools reminder, calls dropped */
+    bool read_tools;
 } app_ephemeral_t;
 /* AgentSession.ephemeralMaxTokensPreservesRequest: an app_ephemeral_t max_tokens cap on the current model is honored
  * without otherwise changing the request (a capped budget-thinking model would turn thinking off) */

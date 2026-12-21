@@ -286,7 +286,8 @@ int btw_run_turn(app_t *a, const char *question, const json_t *images, const jso
                          .reply_max_bytes = 0, /* read in full and saved: no 4 KiB cap */
                          .on_text_delta = on_delta,
                          .ud = ud,
-                         .cancel = cancel};
+                         .cancel = cancel,
+                         .read_tools = true};
     *assistant = app_ephemeral_turn(a, &e, reply, err);
     free(prompt);
     json_free(hist);

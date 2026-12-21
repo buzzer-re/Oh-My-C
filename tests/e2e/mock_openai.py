@@ -357,7 +357,7 @@ class H(BaseHTTPRequestHandler):
             btw = u.startswith("<btw>") and "\nQuestion:\n" in u
             if btw:  # /btw side question: the question picks the display command, else a fixed markdown answer
                 u = u.split("\nQuestion:\n", 1)[1].rsplit("\n</btw>", 1)[0]
-                if u.partition(":")[0] not in ("md", "think", "slow", "streamfail"):
+                if u.partition(":")[0] not in ("md", "think", "slow", "streamfail", "read", "bash"):
                     u = "say:**Side answer** for `" + u + "`:\n- first point\n- second point"
             if u.startswith("title:") or "Generate" in (body.get("messages", [{}])[0].get("content") or "")[:0]:
                 pass

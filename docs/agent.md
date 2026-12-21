@@ -212,7 +212,8 @@ advisor continuation, or a goal continuation) that the mode runs with `app_promp
 Other entry points: `app_set_model`, `app_set_thinking`, `app_compact`, `app_new_session`,
 `app_switch_session`, `app_fork_from`, `app_branch_to`, `app_clear_context`, `app_handoff_background`,
 `app_retry`, `app_shake` (elide large tool results from the live context), `app_side_question`
-(`/btw`: answer from context, no tools, not added to history) and `app_user_bash` (`!cmd`).
+(`/btw`: answer from context, reading through its own read/grep/glob slate for as many rounds as it needs and
+refusing every other tool, not added to history) and `app_user_bash` (`!cmd`).
 
 ## Auto thinking, magic keywords and agent guards
 
