@@ -470,26 +470,27 @@ int main(void) {
 
     /* isRetryableError: committed text is never replayed; buffered text (print mode, subagents) and thinking are */
     m = turn(STALL, "t");
-    CHECK(!tr_is_retryable_error(m, true));
-    CHECK(tr_is_retryable_error(m, false));
+    CHECK(!tr_is_retryable_error(m, TEXT_SINK_COMMITTED));
+    CHECK(tr_is_retryable_error(m, TEXT_SINK_BUFFERED));
+    CHECK(tr_is_retryable_error(m, TEXT_SINK_DISCARDABLE)); /* --mode json: the consumer drops the failed attempt */
     json_free(m);
     m = turn(STALL, "h");
-    CHECK(tr_is_retryable_error(m, true));
+    CHECK(tr_is_retryable_error(m, TEXT_SINK_COMMITTED));
     json_free(m);
     m = turn(STALL, "");
-    CHECK(tr_is_retryable_error(m, true));
+    CHECK(tr_is_retryable_error(m, TEXT_SINK_COMMITTED));
     json_free(m);
     m = turn("prompt is too long", "");
-    CHECK(!tr_is_retryable_error(m, true)); /* overflow: compaction, not retry */
+    CHECK(!tr_is_retryable_error(m, TEXT_SINK_COMMITTED)); /* overflow: compaction, not retry */
     json_free(m);
     /* tool calls paired with synthetic `executed: false` results are replay-safe for a retriable error */
     m = turn(SOCK, "c");
-    CHECK(tr_is_retryable_error(m, true));
-    CHECK(tr_unexecuted_tool_calls_replay_safe(m, true, 0));
-    CHECK(!tr_unexecuted_tool_calls_replay_safe(m, true, 1));
+    CHECK(tr_is_retryable_error(m, TEXT_SINK_COMMITTED));
+    CHECK(tr_unexecuted_tool_calls_replay_safe(m, TEXT_SINK_COMMITTED, 0));
+    CHECK(!tr_unexecuted_tool_calls_replay_safe(m, TEXT_SINK_COMMITTED, 1));
     json_free(m);
     m = turn(SOCK, "tc");
-    CHECK(!tr_is_retryable_error(m, true)); /* committed text beside the call */
+    CHECK(!tr_is_retryable_error(m, TEXT_SINK_COMMITTED)); /* committed text beside the call */
     json_free(m);
 
     /* classifyResolvedInterruptedToolTurn == "stream-stall" */
@@ -506,20 +507,21 @@ int main(void) {
     /* handleCommittedTextStreamStall eligibility */
     bool reset;
     m = turn(SOCK, "t");
-    CHECK(tr_committed_text_stall(m, true, false, &reset) && !reset);
-    CHECK(!tr_committed_text_stall(m, false, false, &reset)); /* buffered text replays instead */
+    CHECK(tr_committed_text_stall(m, TEXT_SINK_COMMITTED, false, &reset) && !reset);
+    CHECK(!tr_committed_text_stall(m, TEXT_SINK_BUFFERED, false, &reset)); /* buffered text replays instead */
+    CHECK(tr_committed_text_stall(m, TEXT_SINK_DISCARDABLE, false, &reset)); /* json text continues from what streamed */
     json_free(m);
     m = turn(STALL, "ht");
-    CHECK(tr_committed_text_stall(m, true, false, &reset));
+    CHECK(tr_committed_text_stall(m, TEXT_SINK_COMMITTED, false, &reset));
     json_free(m);
     m = turn(STALL, "tc");
-    CHECK(!tr_committed_text_stall(m, true, false, &reset) && !reset); /* tool turns resume instead */
+    CHECK(!tr_committed_text_stall(m, TEXT_SINK_COMMITTED, false, &reset) && !reset); /* tool turns resume instead */
     json_free(m);
     m = turn(STALL, "h");
-    CHECK(!tr_committed_text_stall(m, true, false, &reset)); /* no text shown */
+    CHECK(!tr_committed_text_stall(m, TEXT_SINK_COMMITTED, false, &reset)); /* no text shown */
     json_free(m);
     m = turn("400 invalid_request_error: bad", "t");
-    CHECK(!tr_committed_text_stall(m, true, false, &reset) && reset);
+    CHECK(!tr_committed_text_stall(m, TEXT_SINK_COMMITTED, false, &reset) && reset);
     json_free(m);
 
     json_t *r = tr_stream_stall_reminder(2);

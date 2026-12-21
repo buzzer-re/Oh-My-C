@@ -1822,33 +1822,32 @@ static int hook_should_retry(void *ud, agent_t *ag, const json_t *assistant, int
         if (u) billed = json_get_int(u, "input", 0) + json_get_int(u, "cacheRead", 0) + json_get_int(u, "cacheWrite", 0);
         return (cmp_auto(a, CMP_OVERFLOW, true, billed) & CMP_COMMITTED) != 0;
     }
-    /* turn-recovery.ts (agent_end): a tool turn interrupted by a mid-stream transport failure resumes with its
-     * synthetic results; otherwise a retryable error replays the turn unless it already showed text or ran
-     * tools; a transport failure after committed text keeps the partial turn and continues with a reminder */
-    bool committed = !a->text_buffered;
-    bool resolved_stall = tr_resolved_interrupted_tool_turn(assistant, ag->cancel);
-    bool retryable = resolved_stall || tr_is_retryable_error(assistant, committed);
-    if (!retryable) {
-        bool reset = false;
-        bool stall = settings_bool("retry.enabled", true) && tr_committed_text_stall(assistant, committed, ag->cancel, &reset);
-        if (reset) a->stall_continues = 0;
-        if (stall) {
-            if (++a->stall_continues <= TR_STREAM_STALL_CONTINUE_MAX) {
-                LOGI("Stream failed after committed text; continuing with resume reminder (attempt %d): %s",
-                     a->stall_continues, err ? err : "");
-                *append = tr_stream_stall_reminder(a->stall_continues);
-                return AGENT_RETRY_CONTINUE;
-            }
-            LOGW("Stream kept stalling after committed text past retry cap (%d attempts)", a->stall_continues - 1);
-            a->stall_continues = 0;
+    /* turn-recovery.ts (agent_end): a transport failure after streamed text keeps the partial turn and continues with
+     * a reminder (checked first: discardable text could replay, but continuing keeps what streamed); a tool turn
+     * interrupted by a mid-stream transport failure resumes with its synthetic results; otherwise a retryable error
+     * replays the turn unless it already showed committed text or ran tools */
+    text_sink_t sink = (text_sink_t)a->text_sink;
+    bool reset = false;
+    bool stall = settings_bool("retry.enabled", true) && tr_committed_text_stall(assistant, sink, ag->cancel, &reset);
+    if (reset) a->stall_continues = 0;
+    if (stall) {
+        if (++a->stall_continues <= TR_STREAM_STALL_CONTINUE_MAX) {
+            LOGI("Stream failed after committed text; continuing with resume reminder (attempt %d): %s", a->stall_continues,
+                 err ? err : "");
+            *append = tr_stream_stall_reminder(a->stall_continues);
+            return AGENT_RETRY_CONTINUE;
         }
+        LOGW("Stream kept stalling after committed text past retry cap (%d attempts)", a->stall_continues - 1);
+        a->stall_continues = 0;
     }
+    bool resolved_stall = tr_resolved_interrupted_tool_turn(assistant, ag->cancel);
+    bool retryable = resolved_stall || tr_is_retryable_error(assistant, sink);
     /* resolved stream-stall tools and proven-unexecuted calls keep their assistant/result pair */
     uint32_t eid = aie_classify_message(assistant);
     const json_t *rsd = json_get_obj(assistant, "stopDetails");
     bool classifier_refusal = str_eq(json_get_str(rsd, "type"), "refusal") || str_eq(json_get_str(rsd, "type"), "sensitive");
     bool preserve = resolved_stall || ((classifier_refusal || aie_retriable(eid) || (eid & AIE_MALFORMED_FUNCTION_CALL)) &&
-                                       tr_unexecuted_tool_calls_replay_safe(assistant, committed, 0));
+                                       tr_unexecuted_tool_calls_replay_safe(assistant, sink, 0));
     int again = preserve ? AGENT_RETRY_PRESERVE : AGENT_RETRY_REPLAY;
     if (!settings_bool("retry.enabled", true)) return false;
     if (attempt == 0) { /* a new retry saga: resolveRetry cleared the last one's walk */
@@ -2759,7 +2758,8 @@ app_t *app_create(const app_opts_t *o, char **err) {
     pthread_mutex_init(&a->tier_mu, NULL);
     app_slow_hooks_init(a);
     a->opts = *o;
-    a->text_buffered = o->subagent; /* a subagent's streamed text reaches no sink until the run settles */
+    a->text_sink = o->subagent ? TEXT_SINK_BUFFERED : TEXT_SINK_COMMITTED; /* a subagent's text reaches no sink until
+                                                                              the run settles */
     if (o->service_tier && !ai_service_tier_intern(o->service_tier) && !str_eq(o->service_tier, "none")) {
         *err = xasprintf("Invalid --service-tier value: \"%s\". Expected one of: none, auto, default, flex, scale, priority, ultrafast.",
                          o->service_tier);

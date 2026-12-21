@@ -123,8 +123,8 @@ struct app {
      * providers.cacheRetention in its requests, cache warming and revive; NULL: the setting. Never inherited. */
     char *cache_retention_setting;
     int stall_continues; /* committed-text stream-stall continuations this prompt (turn_recovery.h) */
-    bool text_buffered;  /* streamed text is not committed to an output sink yet (subagents, print-mode text):
-                          * omp setTextOutputCommitted(false), a failed turn's partial text is replay-safe */
+    int text_sink;       /* text_sink_t (turn_recovery.h, omp setTextOutput): committed, buffered (subagents,
+                          * print-mode text) or discardable (`--mode json`) */
     strvec_t retry_notes;
     strvec_t leftover_reported; /* `pid:startedAt` of leftover processes a reminder already listed (leftovers.c) */
     char *model_role; /* role of the last model change made through a role (Ctrl+P cycle), NULL otherwise */ /* recovery notes of this run's retried attempts, applied when a turn succeeds */ /* agent retry attempts spent before the latest fallback switch (fresh budget) */

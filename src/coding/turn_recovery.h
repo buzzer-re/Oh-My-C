@@ -65,23 +65,27 @@ bool aie_socket_close_text(const char *err);
 /* AIError.isCodexSteerRejection */
 bool aie_codex_steer_rejection(const json_t *msg);
 
-/* Turn-recovery predicates. `text_committed` is the host's textOutputCommitted() (false for subagents and
- * print-mode text output, whose streamed text is buffered); `aborting` is a user abort in progress. */
+/* TextOutputSink: where streamed text goes. Committed text (TUI, RPC, ACP) has been shown and kept, so a failed turn
+ * that streamed some cannot be replayed; buffered text (subagents, print-mode text) prints after the run settles;
+ * discardable text (`--mode json`) streams to a consumer that drops a failed attempt, so it does not block a replay. */
+typedef enum { TEXT_SINK_COMMITTED = 0, TEXT_SINK_BUFFERED, TEXT_SINK_DISCARDABLE } text_sink_t;
+
+/* Turn-recovery predicates. `sink` is the host's textOutput(); `aborting` is a user abort in progress. */
 
 /* #isMidStreamTransportFailure: idle stall, HTTP/2 reset, premature close or truncated envelope */
 bool tr_mid_stream_transport_failure(const json_t *msg, uint32_t id, bool aborting);
 /* TurnRecovery.isRetryableError (Context overflow is the caller's: compaction, never a retry) */
-bool tr_is_retryable_error(const json_t *msg, bool text_committed);
+bool tr_is_retryable_error(const json_t *msg, text_sink_t sink);
 /* #unexecutedToolCallsReplaySafe: every emitted call is paired with an agent-synthesized `executed: false` result
  * (`cursor_resolved` counts calls Cursor executed mid-stream, whose results are real) */
-bool tr_unexecuted_tool_calls_replay_safe(const json_t *msg, bool text_committed, int cursor_resolved);
+bool tr_unexecuted_tool_calls_replay_safe(const json_t *msg, text_sink_t sink, int cursor_resolved);
 /* classifyResolvedInterruptedToolTurn == "stream-stall": a mid-stream transport failure whose emitted tool calls
  * all have results (in omc every call of a failed turn gets one); the turn is kept and the agent continues */
 bool tr_resolved_interrupted_tool_turn(const json_t *msg, bool aborting);
 /* handleCommittedTextStreamStall's eligibility (without the per-prompt cap): a socket close, Codex steer
- * rejection or mid-stream transport failure on a text-only turn after its text rendered. *reset is set when the
- * failure is not of that class (omp resets the continue counter then). */
-bool tr_committed_text_stall(const json_t *msg, bool text_committed, bool aborting, bool *reset);
+ * rejection or mid-stream transport failure on a text-only turn after its text streamed (never buffered text). *reset
+ * is set when the failure is not of that class (omp resets the continue counter then). */
+bool tr_committed_text_stall(const json_t *msg, text_sink_t sink, bool aborting, bool *reset);
 /* the stream-stall-continue.md reminder (owned developer message, attribution "agent") */
 json_t *tr_stream_stall_reminder(int attempt);
 /* isBillingCapUsageLimit: the error asks for money, not time (out of credit, spent prepaid balance, spend ceiling) */
