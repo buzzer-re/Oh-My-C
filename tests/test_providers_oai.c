@@ -476,6 +476,33 @@ static void test_completions_dialects(void) {
  * replayed with the `reasoning_text` summary to the model that issued it; not when its call ids were rewritten */
 /* omp 095302eeaa / 1b89fe0b08: SubQ's encrypted `rt1.` reasoning traces are held, stored as redacted thinking and replayed
  * on the reasoning field; plain reasoning that stops matching flushes as thinking; other models stream them as text */
+/* omp fe49f72a2f / 66a3f86a38 / 2995eb3ae7: LiteLLM's Chat Completions `usage.cost` (streaming too) replaces the
+ * token-price estimate, split across the components by share; a missing or invalid cost keeps the estimate */
+static void test_litellm_reported_cost(void) {
+    tmodel_t t;
+    model_init(&t, "{\"id\":\"claude-opus-5-5\",\"api\":\"openai-completions\",\"provider\":\"litellm\","
+                   "\"cost\":{\"input\":3,\"output\":15,\"cacheRead\":0,\"cacheWrite\":0},\"compat\":{}}");
+    CHECK(ai_reports_completions_cost(&t.m));
+    static const char *const frames[] = {
+        "data: {\"id\":\"c\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"},\"finish_reason\":\"stop\"}],"
+        "\"usage\":{\"prompt_tokens\":1000,\"completion_tokens\":1000,\"cost\":1.7e308}}\n\ndata: [DONE]\n\n",
+        "data: {\"id\":\"c\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"},\"finish_reason\":\"stop\"}],"
+        "\"usage\":{\"prompt_tokens\":1000000,\"completion_tokens\":1000000,\"cost\":-1}}\n\ndata: [DONE]\n\n"};
+    for (int i = 0; i < 2; i++) {
+        oaic_stream_t *st = oaic_stream_new(&t.m, NULL, NULL);
+        int rc = feed_sse(oaic_stream_on_sse, st, frames[i], 4096);
+        json_t *msg = oaic_stream_finish(st, rc, NULL);
+        const json_t *c = json_get_obj(json_get_obj(msg, "usage"), "cost");
+        double in = json_get_num(c, "input", 0), out = json_get_num(c, "output", 0);
+        if (i == 0) /* a share of the charge, never charge * scale: no overflow */
+            CHECK(json_get_num(c, "total", 0) == 1.7e308 && isfinite(in) && in > 0 && isfinite(out) && out > in);
+        else
+            CHECK(json_get_num(c, "total", 0) == in + out && in > 0);
+        json_free(msg);
+    }
+    json_free(t.raw);
+}
+
 static void test_encrypted_reasoning_trace(void) {
     tmodel_t t;
     model_init(&t, "{\"id\":\"subq-savant-1.4\",\"api\":\"openai-completions\",\"provider\":\"subq\",\"reasoning\":true,"
@@ -2953,6 +2980,7 @@ int main(void) {
     test_copilot_aiu_chat();
     test_reasoning_opaque();
     test_encrypted_reasoning_trace();
+    test_litellm_reported_cost();
     test_gemini_thought_signatures();
     test_split_tool_calls();
     test_wrap_tool_result_json();

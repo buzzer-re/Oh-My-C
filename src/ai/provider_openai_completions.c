@@ -1312,6 +1312,7 @@ static void apply_usage_cc(oaic_stream_t *s, const json_t *u) {
     int64_t hit = num_or(u, "prompt_cache_hit_tokens", -1), miss = num_or(u, "prompt_cache_miss_tokens", -1);
     oai_usage_accounting(&s->b, prompt, out, cached, num_or(ctd, "reasoning_tokens", 0),
                          num_or(ptd, "cache_write_tokens", -1), miss, hit >= 0 && miss >= 0);
+    aib_provider_reported_cost(&s->b, u, ai_reports_completions_cost(s->m));
 }
 
 static void map_finish(oaic_stream_t *s, const char *reason) {

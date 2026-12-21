@@ -461,6 +461,9 @@ typedef struct {
      * call's toolcall_end waits for aib_finish; indices of the closed calls, in close order */
     bool defer_toolcall_end;
     VEC(int) deferred_tc;
+    /* applyReportedUsageCost: the gateway's authoritative charge (USD) for the request, < 0 when none was reported;
+     * every cost recomputation keeps it */
+    double reported_cost;
 } ai_builder_t;
 
 void aib_init(ai_builder_t *b, const ai_model_t *m, ai_event_cb cb, void *ud);
@@ -472,6 +475,13 @@ void aib_open_block(ai_builder_t *b, bool thinking);
 void aib_set_thinking_signature(ai_builder_t *b, const char *sig); /* on current or last thinking block */
 void aib_set_text_signature(ai_builder_t *b, const char *sig);
 void aib_redacted_thinking(ai_builder_t *b, const char *data);
+/* applyProviderReportedCost over an OpenAI-compatible `usage` object: the provider's `reported-cost` mode ("total":
+ * `cost` is the USD charge; "credits": a BYOK turn adds `cost_details.upstream_inference_cost`), or with
+ * `completions_cost` (catalog reportsCompletionsCost) `cost` as is. A valid charge replaces the token-price estimate,
+ * split across the components in proportion. */
+void aib_provider_reported_cost(ai_builder_t *b, const json_t *raw_usage, bool completions_cost);
+/* catalog reportsCompletionsCost: Chat Completions `usage.cost` is the authoritative USD charge (LiteLLM) */
+bool ai_reports_completions_cost(const ai_model_t *m);
 /* an empty thinking block {thinking: "", thinkingSignature, summary: false} appended after the content, with its
  * thinking_start/thinking_end (a signed reply without thinking text keeps its signature for the next turn) */
 void aib_signed_empty_thinking(ai_builder_t *b, const char *sig);

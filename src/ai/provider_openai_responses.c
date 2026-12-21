@@ -1561,6 +1561,7 @@ static void apply_usage(oair_stream_t *s, const json_t *u) {
     int64_t hit = jint(u, "prompt_cache_hit_tokens", -1), miss = jint(u, "prompt_cache_miss_tokens", -1);
     oai_usage_accounting(&s->b, jint(u, "input_tokens", 0), jint(u, "output_tokens", 0), cached,
                          jint(od, "reasoning_tokens", 0), cache_write_tokens(u, d), miss, hit >= 0 && miss >= 0);
+    aib_provider_reported_cost(&s->b, u, false);
 }
 
 static void set_stop(oair_stream_t *s, const char *stop) {

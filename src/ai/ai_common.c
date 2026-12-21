@@ -203,6 +203,7 @@ void aib_init(ai_builder_t *b, const ai_model_t *m, ai_event_cb cb, void *ud) {
     b->ud = ud;
     b->msg = new_assistant(m);
     b->cur_index = -1;
+    b->reported_cost = -1;
     b->t_start = mono_ms();
 }
 
@@ -414,6 +415,20 @@ void aib_toolcall_set_field(ai_builder_t *b, const char *key, const char *val) {
     if (blk && val) json_set_str(blk, key, val);
 }
 
+/* applyReportedUsageCost: replace the estimate with a valid total while keeping the components additive (each scaled
+ * by its share first, so a large charge cannot overflow, omp 2995eb3ae7) */
+static void apply_reported_cost(json_t *u, double reported) {
+    json_t *c = json_get_obj(u, "cost");
+    if (!c || reported < 0) return;
+    static const char *const parts[] = {"input", "output", "cacheRead", "cacheWrite"};
+    double est = json_get_num(c, "total", 0);
+    for (size_t i = 0; i < ARRAY_LEN(parts); i++) {
+        double v = json_get_num(c, parts[i], 0);
+        json_set_num(c, parts[i], isfinite(est) && est > 0 ? v / est * reported : i == 0 ? reported : 0);
+    }
+    json_set_num(c, "total", reported);
+}
+
 void aib_usage(ai_builder_t *b, int64_t input, int64_t output, int64_t cache_read, int64_t cache_write) {
     json_t *u = json_get(b->msg, "usage");
     if (input >= 0) json_set_int(u, "input", input);
@@ -421,6 +436,34 @@ void aib_usage(ai_builder_t *b, int64_t input, int64_t output, int64_t cache_rea
     if (cache_read >= 0) json_set_int(u, "cacheRead", cache_read);
     if (cache_write >= 0) json_set_int(u, "cacheWrite", cache_write);
     ai_usage_compute_cost(b->model, u);
+    apply_reported_cost(u, b->reported_cost);
+}
+
+/* catalog.c; weak so provider unit tests can link without the catalog */
+extern json_t *catalog_provider_info(const char *provider) __attribute__((weak));
+
+static bool finite_nonneg(const json_t *v, double *out);
+
+void aib_provider_reported_cost(ai_builder_t *b, const json_t *raw, bool completions_cost) {
+    if (!json_is_obj(raw)) return;
+    double cost = -1;
+    if (completions_cost) {
+        finite_nonneg(json_get(raw, "cost"), &cost);
+    } else {
+        const char *mode = b->model && catalog_provider_info ? json_get_str(catalog_provider_info(b->model->provider), "reportedCost")
+                                                             : NULL;
+        if (!mode) return;
+        finite_nonneg(json_get(raw, "cost"), &cost);
+        /* BYOK turns run on the account's own provider key: `cost` carries only the credits charge, the upstream spend
+         * comes in cost_details; both are real charges */
+        double up;
+        if (str_eq(mode, "credits") && json_get_bool(raw, "is_byok", false) &&
+            finite_nonneg(json_get(json_get_obj(raw, "cost_details"), "upstream_inference_cost"), &up))
+            cost = (cost >= 0 ? cost : 0) + up;
+    }
+    if (cost < 0) return;
+    b->reported_cost = cost;
+    apply_reported_cost(json_get(b->msg, "usage"), cost);
 }
 
 void aib_usage_add_reasoning(ai_builder_t *b, int64_t r) {
@@ -442,6 +485,7 @@ json_t *aib_finish(ai_builder_t *b, const char *stop_reason, const char *error_m
     json_set_str(b->msg, "stopReason", stop_reason);
     if (error_message) json_set_str(b->msg, "errorMessage", error_message);
     ai_usage_compute_cost(b->model, json_get(b->msg, "usage"));
+    apply_reported_cost(json_get(b->msg, "usage"), b->reported_cost);
     int64_t end = mono_ms();
     json_set_int(b->msg, "duration", end - b->t_start);
     if (b->t_first_token) json_set_int(b->msg, "ttft", b->t_first_token - b->t_start);
@@ -959,6 +1003,12 @@ bool ai_reports_aiu(const ai_model_t *m) {
     if (!m || !compat_catalog_policy) return false;
     const char *backend = json_get_str(m->raw, "providerType") ? json_get_str(m->raw, "providerType") : m->provider;
     const json_t *v = compat_catalog_policy(backend, m->api, m->id, "reportsAiu");
+    return json_is_bool(v) && v->u.b;
+}
+
+bool ai_reports_completions_cost(const ai_model_t *m) {
+    if (!m || !compat_catalog_policy) return false;
+    const json_t *v = compat_catalog_policy(m->provider, m->api, m->id, "reportsCompletionsCost");
     return json_is_bool(v) && v->u.b;
 }
 
