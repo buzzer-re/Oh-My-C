@@ -74,14 +74,6 @@ static agent_tool_t *special_tool(agent_t *a, const char *name) {
     return t;
 }
 
-void toolcmd_names(agent_t *a, strvec_t *out) {
-    if (!toolcmd_transport_active(a)) return;
-    for (size_t i = 0; i < a->all_tools.n; i++)
-        if (a->all_tools.v[i]->mounted) strvec_push(out, a->all_tools.v[i]->name);
-    for (size_t i = 0; SPECIAL[i]; i++)
-        if (special_tool(a, SPECIAL[i]) && !strvec_contains(out, SPECIAL[i])) strvec_push(out, SPECIAL[i]);
-}
-
 static bool is_active(agent_t *a, const agent_tool_t *t) {
     for (size_t i = 0; i < a->tools.n; i++)
         if (a->tools.v[i] == t) return true;
@@ -133,9 +125,9 @@ static char *tool_summary(const agent_tool_t *t) {
     return xstrdup(t->label ? t->label : t->name);
 }
 
-/* promptCatalogSummary: first line, control chars stripped, bounded in UTF-8 bytes with an ellipsis */
-static char *catalog_summary(const agent_tool_t *t, size_t max_bytes) {
-    char *full = tool_summary(t);
+/* sanitizeCatalogSummary: first line, control chars stripped, bounded in UTF-8 bytes with an ellipsis; "" when nothing
+ * is left (owned; consumes `full`) */
+static char *sanitize_summary(char *full, size_t max_bytes) {
     char *nl = strchr(full, '\n');
     if (nl) *nl = 0; /* a summary is one line */
     char *s = str_trim(full);
@@ -170,25 +162,503 @@ static char *catalog_summary(const agent_tool_t *t, size_t max_bytes) {
         free(cleaned);
         cleaned = r;
     }
-    if (!*cleaned) {
-        free(cleaned);
-        cleaned = xstrdup(t->name);
-    }
     return cleaned;
 }
 
-json_t *toolcmd_entries(agent_t *a) {
+/* promptCatalogSummary: the tool's summary sanitized, else its name */
+static char *catalog_summary(const agent_tool_t *t, size_t max_bytes) {
+    char *s = sanitize_summary(tool_summary(t), max_bytes);
+    if (!*s) {
+        free(s);
+        s = xstrdup(t->name);
+    }
+    return s;
+}
+
+/* ---------- large MCP servers as one `mcp-<base>` command (mcp/namespaces.ts, tools/mcp-commands.ts) ---------- */
+
+typedef struct {
+    char *name;
+    agent_tool_t *tool;
+} mmember_t;
+typedef VEC(mmember_t) mmembers_t;
+typedef struct {
+    char *name;
+    mmembers_t members;
+} mgroup_t;
+/* MCPServerTree as a command: `mcp-<base>`, the raw server names, root members and prefix groups */
+typedef struct {
+    char *name, *base;
+    strvec_t servers;
+    mmembers_t members;
+    VEC(mgroup_t) groups;
+    size_t size;
+} mcmd_t;
+typedef VEC(mcmd_t) mcmds_t;
+
+static void mmembers_free(mmembers_t *v) {
+    for (size_t i = 0; i < v->n; i++) free(v->v[i].name);
+    vec_free(v);
+}
+
+static void mcmds_free(mcmds_t *v) {
+    for (size_t i = 0; i < v->n; i++) {
+        mcmd_t *c = &v->v[i];
+        free(c->name), free(c->base);
+        strvec_free(&c->servers);
+        mmembers_free(&c->members);
+        for (size_t k = 0; k < c->groups.n; k++) {
+            free(c->groups.v[k].name);
+            mmembers_free(&c->groups.v[k].members);
+        }
+        vec_free(&c->groups);
+    }
+    vec_free(v);
+}
+
+/* sanitizeMCPToolNamePart (digits kept): lowercase, runs outside [a-z0-9_] and of `_` become one `_`, trimmed */
+static char *mcp_name_part(const char *value, const char *fallback) {
+    sb_t b = SB_INIT;
+    bool sep = false;
+    for (const unsigned char *p = (const unsigned char *)value; *p; p++) {
+        int c = tolower(*p);
+        bool ok = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9');
+        if (ok) {
+            if (sep && b.len) sb_putc(&b, '_');
+            sep = false;
+            sb_putc(&b, (char)c);
+        } else {
+            sep = true;
+        }
+    }
+    char *s = sb_detach(&b);
+    if (!*s) {
+        free(s);
+        return xstrdup(fallback);
+    }
+    return s;
+}
+
+static const char *const PY_KEYWORDS[] = {"and", "as", "assert", "async", "await", "break", "class", "continue", "def", "del",
+                                          "elif", "else", "except", "finally", "for", "from", "global", "if", "import", "in",
+                                          "is", "lambda", "nonlocal", "not", "or", "pass", "raise", "return", "try", "while",
+                                          "with", "yield", NULL};
+static const char *const GENERIC_VERBS[] = {
+    "get",    "list",   "create", "update",   "delete",   "remove", "add",    "set",    "fetch",    "search", "find",   "read",
+    "write",  "run",    "check",  "is",       "has",      "can",    "do",     "make",   "new",      "put",    "post",   "patch",
+    "edit",   "query",  "send",   "start",    "stop",     "open",   "close",  "enable", "disable",  "describe", "show", "upload",
+    "download", "retrieve", "insert", "upsert", "count", "sync",  "apply",  "cancel", "reset",    "generate", "validate", "test",
+    "execute", "call",  "invoke", "lookup",   "watch",    NULL};
+
+static bool word_listed(const char *const *list, const char *w) {
+    for (size_t i = 0; list[i]; i++)
+        if (!strcmp(list[i], w)) return true;
+    return false;
+}
+
+static int member_cmp(const void *x, const void *y) { return strcmp(((const mmember_t *)x)->name, ((const mmember_t *)y)->name); }
+static int group_cmp(const void *x, const void *y) { return strcmp(((const mgroup_t *)x)->name, ((const mgroup_t *)y)->name); }
+static int cmd_cmp(const void *x, const void *y) { return strcmp(((const mcmd_t *)x)->base, ((const mcmd_t *)y)->base); }
+static int tool_name_cmp(const void *x, const void *y) {
+    return strcmp((*(agent_tool_t *const *)x)->name, (*(agent_tool_t *const *)y)->name);
+}
+
+/* candidatePrefix: the name's part before its first `_`, unless it starts with a digit, is a Python keyword, a generic
+ * verb or itself a member name (owned or NULL) */
+static char *candidate_prefix(const char *name, const mmembers_t *all) {
+    const char *u = strchr(name, '_');
+    if (!u || u == name || !u[1]) return NULL;
+    char *p = xstrndup(name, (size_t)(u - name));
+    bool bad = isdigit((unsigned char)*p) || word_listed(PY_KEYWORDS, p) || word_listed(GENERIC_VERBS, p);
+    for (size_t i = 0; i < all->n && !bad; i++) bad = !strcmp(all->v[i].name, p);
+    if (bad) {
+        free(p);
+        return NULL;
+    }
+    return p;
+}
+
+/* groupMembers: prefix groups of 3+ members, kept when at least two cover half the server */
+static void group_members(mcmd_t *c) {
+    strvec_t prefixes = {0}; /* per member: its candidate prefix or "" */
+    strvec_t order = {0};    /* bucket names in first-seen order */
+    for (size_t i = 0; i < c->members.n; i++) {
+        char *p = candidate_prefix(c->members.v[i].name, &c->members);
+        strvec_push(&prefixes, p ? p : "");
+        if (p && !strvec_contains(&order, p)) strvec_push(&order, p);
+        free(p);
+    }
+    strvec_t kept = {0};
+    size_t covered = 0;
+    for (size_t k = 0; k < order.n; k++) {
+        size_t n = 0;
+        for (size_t i = 0; i < prefixes.n; i++) n += !strcmp(prefixes.v[i], order.v[k]);
+        if (n >= 3) {
+            strvec_push(&kept, order.v[k]);
+            covered += n;
+        }
+    }
+    if (kept.n >= 2 && (double)covered >= (double)c->members.n * 0.5) {
+        mmembers_t root = {0};
+        for (size_t k = 0; k < kept.n; k++) {
+            mgroup_t g = {.name = xstrdup(kept.v[k])};
+            size_t pl = strlen(kept.v[k]);
+            for (size_t i = 0; i < c->members.n; i++)
+                if (!strcmp(prefixes.v[i], kept.v[k]))
+                    vec_push(&g.members, ((mmember_t){xstrdup(c->members.v[i].name + pl + 1), c->members.v[i].tool}));
+            xqsort(g.members.v, g.members.n, sizeof *g.members.v, member_cmp);
+            vec_push(&c->groups, g);
+        }
+        for (size_t i = 0; i < c->members.n; i++) {
+            if (strvec_contains(&kept, prefixes.v[i])) free(c->members.v[i].name);
+            else vec_push(&root, c->members.v[i]);
+        }
+        vec_free(&c->members);
+        c->members = root;
+        xqsort(c->groups.v, c->groups.n, sizeof *c->groups.v, group_cmp);
+    }
+    strvec_free(&kept);
+    strvec_free(&order);
+    strvec_free(&prefixes);
+}
+
+/* mcpCommands over the mounted tools: one per sanitized MCP server with more than `mcp.namespaceThreshold` tools (0 or
+ * less: none); a member name two tools share keeps the first by registry name */
+static void mcp_commands(agent_t *a, mcmds_t *out) {
+    int64_t threshold = settings_int("mcp.namespaceThreshold", 12);
+    if (threshold <= 0 || !a) return;
+    VEC(agent_tool_t *) tools = {0};
+    for (size_t i = 0; i < a->all_tools.n; i++) {
+        agent_tool_t *t = a->all_tools.v[i];
+        if (t->mounted && t->mcp_server && t->mcp_tool) vec_push(&tools, t);
+    }
+    xqsort(tools.v, tools.n, sizeof *tools.v, tool_name_cmp);
+    mcmds_t all = {0};
+    for (size_t i = 0; i < tools.n; i++) {
+        agent_tool_t *t = tools.v[i];
+        char *server = mcp_name_part(t->mcp_server, "server"), *tool = mcp_name_part(t->mcp_tool, "tool");
+        size_t sl = strlen(server);
+        if (!strncmp(tool, server, sl) && tool[sl] == '_') { /* the redundant server prefix */
+            char *s = xstrdup(tool + sl + 1);
+            free(tool);
+            tool = s;
+        }
+        mcmd_t *c = NULL;
+        for (size_t k = 0; k < all.n && !c; k++)
+            if (!strcmp(all.v[k].base, server)) c = &all.v[k];
+        if (!c) {
+            vec_push(&all, ((mcmd_t){.base = server}));
+            c = &all.v[all.n - 1];
+        } else {
+            free(server);
+        }
+        if (!strvec_contains(&c->servers, t->mcp_server)) strvec_push(&c->servers, t->mcp_server);
+        bool dup = false;
+        for (size_t k = 0; k < c->members.n && !dup; k++) dup = !strcmp(c->members.v[k].name, tool);
+        if (dup) {
+            LOGW("MCP tools share a namespace member name; keeping the first (member %s.%s, dropped %s)", c->base, tool, t->name);
+            free(tool);
+            continue;
+        }
+        vec_push(&c->members, ((mmember_t){tool, t}));
+    }
+    vec_free(&tools);
+    for (size_t k = 0; k < all.n; k++) {
+        mcmd_t *c = &all.v[k];
+        c->size = c->members.n;
+        if ((int64_t)c->size <= threshold) continue;
+        xqsort(c->members.v, c->members.n, sizeof *c->members.v, member_cmp);
+        strvec_sort(&c->servers);
+        group_members(c);
+        c->name = xasprintf("mcp-%s", c->base);
+        vec_push(out, *c);
+        all.v[k] = (mcmd_t){0};
+    }
+    mcmds_free(&all);
+    xqsort(out->v, out->n, sizeof *out->v, cmd_cmp);
+}
+
+/* the command whose tree holds the tool, or NULL */
+static const mcmd_t *mcp_owner(const mcmds_t *cmds, const agent_tool_t *t) {
+    for (size_t k = 0; k < cmds->n; k++) {
+        const mcmd_t *c = &cmds->v[k];
+        for (size_t i = 0; i < c->members.n; i++)
+            if (c->members.v[i].tool == t) return c;
+        for (size_t g = 0; g < c->groups.n; g++)
+            for (size_t i = 0; i < c->groups.v[g].members.n; i++)
+                if (c->groups.v[g].members.v[i].tool == t) return c;
+    }
+    return NULL;
+}
+
+static json_t *str_array(const strvec_t *v) {
+    json_t *a = json_arr();
+    for (size_t i = 0; i < v->n; i++) json_push_str(a, v->v[i]);
+    return a;
+}
+
+/* renderMCPCommandSummary sanitized and capped (third-party server names), else the command name */
+static char *mcp_command_summary(const mcmd_t *c) {
+    json_t *ctx = json_obj();
+    json_set(ctx, "servers", str_array(&c->servers));
+    json_set_int(ctx, "size", (int64_t)c->size);
+    json_t *groups = json_arr();
+    for (size_t g = 0; g < c->groups.n; g++) json_push_str(groups, c->groups.v[g].name);
+    json_set(ctx, "groups", groups);
+    char *r = prompt_render("coding-agent/prompts/tools/mcp-command-summary.md", ctx);
+    json_free(ctx);
+    char *s = sanitize_summary(r ? r : xstrdup(""), EXTERNAL_DESCRIPTION_CAP);
+    if (!*s) {
+        free(s);
+        s = xstrdup(c->name);
+    }
+    return s;
+}
+
+static json_t *member_rows(const mmembers_t *m) {
     json_t *arr = json_arr();
+    for (size_t i = 0; i < m->n; i++) {
+        json_t *e = json_obj();
+        json_set_str(e, "name", m->v[i].name);
+        json_set(e, "summary", json_str_own(catalog_summary(m->v[i].tool, EXTERNAL_DESCRIPTION_CAP)));
+        json_push(arr, e);
+    }
+    return arr;
+}
+
+/* renderMCPCommandHelp: usage, groups with their command names, root commands with summaries */
+static char *mcp_command_help(const mcmd_t *c) {
+    json_t *ctx = json_obj();
+    json_set_str(ctx, "name", c->name);
+    json_set(ctx, "servers", str_array(&c->servers));
+    json_set_int(ctx, "size", (int64_t)c->size);
+    json_t *groups = json_arr();
+    for (size_t g = 0; g < c->groups.n; g++) {
+        json_t *e = json_obj();
+        json_set_str(e, "name", c->groups.v[g].name);
+        json_t *names = json_arr();
+        for (size_t i = 0; i < c->groups.v[g].members.n; i++) json_push_str(names, c->groups.v[g].members.v[i].name);
+        json_set(e, "commands", names);
+        json_push(groups, e);
+    }
+    json_set(ctx, "groups", groups);
+    json_set(ctx, "commands", member_rows(&c->members));
+    char *r = prompt_render("coding-agent/prompts/tools/mcp-command-help.md", ctx);
+    json_free(ctx);
+    char *out = xasprintf("%s\n", r ? r : "");
+    free(r);
+    return out;
+}
+
+/* renderMCPCommandGroupHelp */
+static char *mcp_group_help(const mcmd_t *c, const mgroup_t *g) {
+    json_t *ctx = json_obj();
+    json_set_str(ctx, "name", c->name);
+    json_set_str(ctx, "group", g->name);
+    json_set(ctx, "servers", str_array(&c->servers));
+    json_set(ctx, "commands", member_rows(&g->members));
+    char *r = prompt_render("coding-agent/prompts/tools/mcp-command-group-help.md", ctx);
+    json_free(ctx);
+    char *out = xasprintf("%s\n", r ? r : "");
+    free(r);
+    return out;
+}
+
+/* presentedToolCommands: each mounted tool, or the MCP command standing for its server at its first member's place */
+typedef struct {
+    agent_tool_t *tool;  /* an ungrouped mounted tool */
+    const mcmd_t *cmd;   /* or an MCP command */
+} presented_t;
+typedef VEC(presented_t) presented_v;
+
+static void presented(agent_t *a, const mcmds_t *cmds, presented_v *out) {
+    VEC(const mcmd_t *) placed = {0};
     for (size_t i = 0; a && i < a->all_tools.n; i++) {
         agent_tool_t *t = a->all_tools.v[i];
         if (!t->mounted) continue;
-        bool dynamic = !tool_is_builtin(t);
+        const mcmd_t *c = mcp_owner(cmds, t);
+        if (!c) {
+            vec_push(out, ((presented_t){t, NULL}));
+            continue;
+        }
+        bool seen = false;
+        for (size_t k = 0; k < placed.n && !seen; k++) seen = placed.v[k] == c;
+        if (seen) continue;
+        vec_push(&placed, c);
+        vec_push(out, ((presented_t){NULL, c}));
+    }
+    vec_free(&placed);
+}
+
+/* toolCommandNames: mounted tools outside every MCP command, the `mcp-<base>` commands, then the special commands */
+void toolcmd_names(agent_t *a, strvec_t *out) {
+    if (!toolcmd_transport_active(a)) return;
+    mcmds_t cmds = {0};
+    mcp_commands(a, &cmds);
+    for (size_t i = 0; i < a->all_tools.n; i++)
+        if (a->all_tools.v[i]->mounted && !mcp_owner(&cmds, a->all_tools.v[i])) strvec_push(out, a->all_tools.v[i]->name);
+    for (size_t i = 0; i < cmds.n; i++)
+        if (!strvec_contains(out, cmds.v[i].name)) strvec_push(out, cmds.v[i].name);
+    mcmds_free(&cmds);
+    for (size_t i = 0; SPECIAL[i]; i++)
+        if (special_tool(a, SPECIAL[i]) && !strvec_contains(out, SPECIAL[i])) strvec_push(out, SPECIAL[i]);
+}
+
+static void usage_result(toolcli_result_t *res, const char *prefix, const char *message, char *text) {
+    res->out = xstrdup("");
+    res->err = xasprintf("%s: %s\n%s", prefix, message, text);
+    res->exit_code = 2;
+    free(text);
+}
+
+static const mmember_t *find_member(const mmembers_t *m, const char *name) {
+    for (size_t i = 0; i < m->n; i++)
+        if (!strcmp(m->v[i].name, name)) return &m->v[i];
+    return NULL;
+}
+
+static char *member_list(const mmembers_t *m) {
+    sb_t b = SB_INIT;
+    for (size_t i = 0; i < m->n; i++) sb_appendf(&b, "%s%s", i ? ", " : "", m->v[i].name);
+    return sb_detach(&b);
+}
+
+/* resolveMCPCommand: `<group> <command>`, a root `<command>`, or `<group>_<command>` (the server's own tool name) onto
+ * one member tool, with *path (owned) its full command path and *from the index of its first argument; -h/--help at the
+ * root or group level prints that level's help into `res`, anything else is a usage error (exit 2); NULL then */
+static agent_tool_t *mcp_resolve(const mcmd_t *c, const strvec_t *argv, char **path, size_t *from, toolcli_result_t *res) {
+    const char *first = argv->n ? argv->v[0] : NULL;
+    if (!first) {
+        usage_result(res, c->name, "missing command", mcp_command_help(c));
+        return NULL;
+    }
+    if (str_eq(first, "-h") || str_eq(first, "--help")) {
+        res->out = mcp_command_help(c);
+        res->err = xstrdup("");
+        res->exit_code = 0;
+        return NULL;
+    }
+    /* subcommand words match member and group names with dashes read as underscores */
+    char *word = str_replace(first, "-", "_");
+    agent_tool_t *hit = NULL;
+    for (size_t g = 0; g < c->groups.n; g++) {
+        const mgroup_t *grp = &c->groups.v[g];
+        if (strcmp(grp->name, word)) continue;
+        char *gpath = xasprintf("%s %s", c->name, grp->name);
+        const char *second = argv->n > 1 ? argv->v[1] : NULL;
+        if (!second) {
+            usage_result(res, gpath, "missing command", mcp_group_help(c, grp));
+        } else if (str_eq(second, "-h") || str_eq(second, "--help")) {
+            res->out = mcp_group_help(c, grp);
+            res->err = xstrdup("");
+            res->exit_code = 0;
+        } else {
+            char *mw = str_replace(second, "-", "_");
+            const mmember_t *m = find_member(&grp->members, mw);
+            free(mw);
+            if (m) {
+                hit = m->tool;
+                *path = xasprintf("%s %s", gpath, m->name);
+                *from = 2;
+            } else {
+                char *list = member_list(&grp->members);
+                char *msg = xasprintf("unknown command `%s` (available: %s)", second, list);
+                usage_result(res, gpath, msg, xasprintf("%s: run `%s --help`\n", gpath, gpath));
+                free(msg);
+                free(list);
+            }
+        }
+        free(gpath);
+        free(word);
+        return hit;
+    }
+    const mmember_t *root = find_member(&c->members, word);
+    if (root) {
+        *path = xasprintf("%s %s", c->name, root->name);
+        *from = 1;
+        free(word);
+        return root->tool;
+    }
+    for (size_t g = 0; g < c->groups.n; g++) {
+        const mgroup_t *grp = &c->groups.v[g];
+        size_t gl = strlen(grp->name);
+        if (strncmp(word, grp->name, gl) || word[gl] != '_') continue;
+        const mmember_t *m = find_member(&grp->members, word + gl + 1);
+        if (!m) continue;
+        *path = xasprintf("%s %s %s", c->name, grp->name, m->name);
+        *from = 1;
+        free(word);
+        return m->tool;
+    }
+    free(word);
+    sb_t avail = SB_INIT;
+    if (c->groups.n) {
+        sb_append(&avail, "groups: ");
+        for (size_t g = 0; g < c->groups.n; g++) sb_appendf(&avail, "%s%s", g ? ", " : "", c->groups.v[g].name);
+    }
+    if (c->members.n) {
+        char *list = member_list(&c->members);
+        sb_appendf(&avail, "%scommands: %s", avail.len ? "; " : "", list);
+        free(list);
+    }
+    char *msg = xasprintf("unknown command `%s` (%s)", first, sb_cstr(&avail));
+    usage_result(res, c->name, msg, xasprintf("%s: run `%s --help`\n", c->name, c->name));
+    free(msg);
+    sb_free(&avail);
+    return NULL;
+}
+
+json_t *toolcmd_presented(agent_t *a) {
+    mcmds_t cmds = {0};
+    mcp_commands(a, &cmds);
+    presented_v pv = {0};
+    presented(a, &cmds, &pv);
+    json_t *arr = json_arr();
+    for (size_t i = 0; i < pv.n; i++) {
+        json_t *e = json_obj(), *members = json_arr();
+        if (pv.v[i].tool) {
+            json_set_str(e, "name", pv.v[i].tool->name);
+            json_push_str(members, pv.v[i].tool->name);
+        } else {
+            const mcmd_t *c = pv.v[i].cmd;
+            json_set_str(e, "name", c->name);
+            for (size_t k = 0; k < c->members.n; k++) json_push_str(members, c->members.v[k].tool->name);
+            for (size_t g = 0; g < c->groups.n; g++)
+                for (size_t k = 0; k < c->groups.v[g].members.n; k++) json_push_str(members, c->groups.v[g].members.v[k].tool->name);
+        }
+        json_set(e, "members", members);
+        json_push(arr, e);
+    }
+    vec_free(&pv);
+    mcmds_free(&cmds);
+    return arr;
+}
+
+/* toolCommandEntries: the presented commands, an MCP command in place of its member tools */
+json_t *toolcmd_entries(agent_t *a) {
+    json_t *arr = json_arr();
+    mcmds_t cmds = {0};
+    mcp_commands(a, &cmds);
+    presented_v pv = {0};
+    presented(a, &cmds, &pv);
+    for (size_t i = 0; i < pv.n; i++) {
+        agent_tool_t *t = pv.v[i].tool;
         json_t *e = json_obj();
+        if (!t) {
+            json_set_str(e, "name", pv.v[i].cmd->name);
+            json_set(e, "summary", json_str_own(mcp_command_summary(pv.v[i].cmd)));
+            json_set_bool(e, "dynamic", true);
+            json_push(arr, e);
+            continue;
+        }
+        bool dynamic = !tool_is_builtin(t);
         json_set_str(e, "name", t->name);
         json_set(e, "summary", json_str_own(catalog_summary(t, dynamic ? EXTERNAL_DESCRIPTION_CAP : 0)));
         json_set_bool(e, "dynamic", dynamic);
         json_push(arr, e);
     }
+    vec_free(&pv);
+    mcmds_free(&cmds);
     return arr;
 }
 
@@ -273,13 +743,21 @@ static const char *docs_mode(void) {
     return str_eq(m, "inline") || str_eq(m, "builtins") ? m : "catalog";
 }
 
-/* planToolCommandPromptDocs: inlined help sections, then catalog entries ({name: summary}, presentation order) */
+/* planToolCommandPromptDocs: inlined help sections, then catalog entries ({name: summary}, presentation order); an MCP
+ * command is always a catalog entry, in place of its member tools */
 static void plan_docs(agent_t *a, strvec_t *sections, json_t *catalog) {
     const char *mode = docs_mode();
     size_t used = 0;
-    for (size_t i = 0; i < a->all_tools.n; i++) {
-        agent_tool_t *t = a->all_tools.v[i];
-        if (!t->mounted) continue;
+    mcmds_t cmds = {0};
+    mcp_commands(a, &cmds);
+    presented_v pv = {0};
+    presented(a, &cmds, &pv);
+    for (size_t i = 0; i < pv.n; i++) {
+        agent_tool_t *t = pv.v[i].tool;
+        if (!t) {
+            json_set(catalog, pv.v[i].cmd->name, json_str_own(mcp_command_summary(pv.v[i].cmd)));
+            continue;
+        }
         size_t cap = tool_is_builtin(t) ? 0 : EXTERNAL_DESCRIPTION_CAP;
         if (should_inline(t, mode)) {
             char *sec = render_help_section(t, cap);
@@ -293,6 +771,8 @@ static void plan_docs(agent_t *a, strvec_t *sections, json_t *catalog) {
         }
         json_set(catalog, t->name, json_str_own(catalog_summary(t, cap)));
     }
+    vec_free(&pv);
+    mcmds_free(&cmds);
 }
 
 char *toolcmd_prompt_docs(agent_t *a, const strvec_t *listed_elsewhere) {
@@ -328,11 +808,13 @@ char *toolcmd_docs_for(agent_t *a, const strvec_t *names) {
     const char *mode = docs_mode();
     strvec_t sections = {0};
     size_t used = 0;
+    mcmds_t cmds = {0};
+    mcp_commands(a, &cmds);
     for (size_t k = 0; names && k < names->n; k++) {
         agent_tool_t *t = NULL;
         for (size_t i = 0; i < a->all_tools.n && !t; i++)
             if (a->all_tools.v[i]->mounted && str_eq(a->all_tools.v[i]->name, names->v[k])) t = a->all_tools.v[i];
-        if (!t || !should_inline(t, mode)) continue;
+        if (!t || mcp_owner(&cmds, t) || !should_inline(t, mode)) continue;
         char *sec = render_help_section(t, tool_is_builtin(t) ? 0 : EXTERNAL_DESCRIPTION_CAP);
         size_t n = js_len(sec);
         if (n <= DOCS_PER_TOOL_CAP && used + n <= DOCS_TOTAL_BUDGET) {
@@ -342,6 +824,7 @@ char *toolcmd_docs_for(agent_t *a, const strvec_t *names) {
             free(sec);
         }
     }
+    mcmds_free(&cmds);
     char *r = strvec_join(&sections, "\n\n");
     strvec_free(&sections);
     return r;
@@ -371,9 +854,12 @@ char *toolcmd_mcp_guidance(agent_t *a, strvec_t *routed_catalog) {
     json_t *tools = json_arr();
     size_t remaining = MCP_GUIDANCE_DATA_BUDGET, n = 0;
     bool omitted = false, catalog_only = false;
+    mcmds_t cmds = {0};
+    mcp_commands(a, &cmds);
     for (size_t i = 0; i < a->all_tools.n; i++) {
         agent_tool_t *t = a->all_tools.v[i];
-        if (!t->mounted || !t->mcp_server || !t->mcp_tool) continue;
+        /* a namespaced server's tools are routed by its `mcp-<base>` catalog entry instead */
+        if (!t->mounted || !t->mcp_server || !t->mcp_tool || mcp_owner(&cmds, t)) continue;
         char *label = guidance_label(t->mcp_tool);
         size_t len = js_len(label) + js_len(t->name);
         if (n >= MCP_GUIDANCE_MAX_MAPPINGS || len > remaining) {
@@ -394,6 +880,7 @@ char *toolcmd_mcp_guidance(agent_t *a, strvec_t *routed_catalog) {
         }
         json_push(tools, e);
     }
+    mcmds_free(&cmds);
     json_free(catalog);
     if (!n && !omitted) {
         json_free(tools);
@@ -1541,19 +2028,46 @@ static void handle_request(toolcmd_run_t *r, const char *name, const strvec_t *a
         agent_tool_t *t = agent_find_tool(a, name);
         if (t && t->mounted) tool = t;
     }
+    /* an `mcp-<base>` command maps its subcommand words onto one member tool, which runs under its command path */
+    char *path = NULL;
+    strvec_t sub = {0};
+    if (!tool && !(r->cancel && *r->cancel)) {
+        mcmds_t cmds = {0};
+        mcp_commands(a, &cmds);
+        const mcmd_t *c = NULL;
+        for (size_t i = 0; i < cmds.n && !c; i++)
+            if (str_eq(cmds.v[i].name, name)) c = &cmds.v[i];
+        if (c) {
+            size_t from = 0;
+            tool = mcp_resolve(c, argv, &path, &from, res);
+            if (tool)
+                for (size_t i = from; i < argv->n; i++) strvec_push(&sub, argv->v[i]);
+            else {
+                mcmds_free(&cmds);
+                run_set_record(r, index, dispatch_obj(name, "help", res->exit_code), true);
+                return;
+            }
+        }
+        mcmds_free(&cmds);
+    }
     if (!tool || (r->cancel && *r->cancel)) {
+        free(path);
+        strvec_free(&sub);
         run_set_record(r, index, dispatch_obj(name, help_only ? "help" : "execute", 1), true);
         res->out = xstrdup("");
         res->err = xasprintf("%s: command is no longer available\n", name);
         res->exit_code = 1;
         return;
     }
-    dispatch_t d = {.run = r, .index = index, .tool = tool, .name = name, .shell_cwd = cwd};
+    if (path) argv = &sub, help_only = toolcli_requests_help(argv);
+    dispatch_t d = {.run = r, .index = index, .tool = tool, .name = path ? path : name, .shell_cwd = cwd};
     snprintf(d.invocation_id, sizeof d.invocation_id, "%s:cmd:%u", r->tool_call_id, index);
     toolcli_host_t host = {.description = tool->description, .schema = tool->parameters, .ud = &d, .call = dispatch_call};
     toolcli_opts_t o = {.cwd = cwd, .stdin_text = stdin_text, .stdin_len = stdin_len};
-    toolcli_run(tool->name, argv, &o, &host, res);
-    json_t *rec = d.dispatch ? d.dispatch : dispatch_obj(name, help_only ? "help" : "execute", 1);
+    toolcli_run(path ? path : tool->name, argv, &o, &host, res);
+    free(path);
+    strvec_free(&sub);
+    json_t *rec = d.dispatch ? d.dispatch : dispatch_obj(tool->name, help_only ? "help" : "execute", 1);
     json_set_int(rec, "exitCode", res->exit_code);
     /* key order of the spread {...dispatch, exitCode}: exitCode keeps its place */
     run_set_record(r, index, rec, true);

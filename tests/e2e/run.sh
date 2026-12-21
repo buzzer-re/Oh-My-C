@@ -779,6 +779,17 @@ done
 # MCP stdio server bridged as mcp__<server>_<tool>
 printf '{"mcpServers":{"mockmcp":{"command":"python3","args":["-I","%s"]}}}' "$ROOT/tests/e2e/mock_mcp.py" > "$T/agent/mcp.json"
 check "mcp tool"       "mcp echo: hi-mcp"  "$B" --model mock/mock-1 -p 'call:mcp__mockmcp_echo_text:{"text":"hi-mcp"}'
+# an MCP server with more than mcp.namespaceThreshold (12) tools presents as one `mcp-<server>` bash command whose tools
+# group by shared name prefixes, with help at every level (omp 67cd01da3c)
+mkdir -p "$T/mcpns" && cp "$T/agent/models.yml" "$T/mcpns/"
+printf '{"mcpServers":{"mockmcp":{"command":"python3","args":["-I","%s","--many"]}}}' "$ROOT/tests/e2e/mock_mcp.py" > "$T/mcpns/mcp.json"
+NS=(env OMC_CODING_AGENT_DIR="$T/mcpns" "$B" --model mock/mock-1 --no-session -p)
+check "mcp ns help"    $'Groups:\n  auth: get_user, list_roles, rotate_key\n  cloud: list_zones, resize_disk, start_vm, stop_vm\n\nCommands:\n  echo_text  Echo text back'  "${NS[@]}" 'bash:mcp-mockmcp --help'
+check "mcp ns catalog" "- \`mcp-mockmcp\` — MCP server mockmcp: 13 tools as subcommands in groups auth, cloud member=False"  python3 -I -c 'import json,sys
+s=[json.loads(l) for l in open(sys.argv[1])][-1]["messages"][0]["content"]
+s=s if isinstance(s,str) else json.dumps(s, ensure_ascii=False)
+print(next(l for l in s.split("\n") if "mcp-mockmcp" in l), "member=%s" % ("mcp__mockmcp_auth_get_user" in s))' "$T/req.jsonl"
+check "mcp ns run"     $'Tool said: auth_get_user {"id": "7"}\ncloud_list_zones {}\nping {}\nmcp-mockmcp: unknown command `nope` (groups: auth, cloud; commands: echo_text, get_status, list_items, ping, search_docs, send_mail)\nmcp-mockmcp: run `mcp-mockmcp --help`\nrc=2'  "${NS[@]}" 'bash:mcp-mockmcp auth get-user --id 7; mcp-mockmcp cloud_list_zones; mcp-mockmcp ping; mcp-mockmcp nope; echo rc=$?'
 # MCP tool failures as omp's formatMCPToolFailure diagnostics (mcp/errors.ts): the server dies mid-call; a JSON-RPC
 # error whose data carries secrets and a request id
 check "mcp tool eof"   'Tool said: MCP failure\nserver: mockmcp\ntool: echo_text\ntransport: stdio\nstage: receive\nfailure: eof\nretryable: no\nmessage: MCP subprocess exited with code 3 before responding\ncode: 3\nnext: The connection was lost after the request was sent, so it may already have run; check its effect before retrying.' \

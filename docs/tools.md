@@ -113,7 +113,16 @@ catalog (`tools.commandDocs`: `inline`/`builtins`/`catalog`, `tools.commandInlin
 (`coding/xdnotice.c`) the UI shows `toolCommands: Tool commands: added …; removed …` (`tools.commandNotices`) and the
 next user prompt carries a hidden `tool-command-mount-notice` naming the net change the model has not seen yet.
 
-Not ported: the eval shell bridge's tool commands (omp `eval/shell-bridge.ts`).
+A mounted MCP server with more than `mcp.namespaceThreshold` tools (default 12; `0` disables) presents as one
+`mcp-<server>` command (omp 67cd01da3c, `mcp/namespaces.ts`, `tools/mcp-commands.ts`): its tools (sanitized, the
+server prefix stripped) split into prefix groups (`auth_*`, `cloud_*`) when at least two non-verb prefixes of three or
+more tools cover half the server; `mcp-<server> [<group>] <command> ARGS` runs one tool through the usual dispatch under
+that command path, `<group>_<command>` and dashes for underscores also resolve, `--help` works at every level
+(`prompts/tools/mcp-command-help.md`, `mcp-command-group-help.md`) and an unknown word exits 2. The catalog, route
+guidance, `/tools` and the mount notices list the `mcp-<server>` command (summary `mcp-command-summary.md`) instead of
+its members.
+
+Not ported: the eval shell bridge's tool commands (omp `eval/shell-bridge.ts`) and the eval-side MCP namespaces.
 
 ## Internal URLs
 

@@ -16,6 +16,7 @@
 #include "config/settings.h"
 #include "modes/interactive.h"
 #include "tools/tools.h"
+#include "tools/toolcmd.h"
 #include "ui/tools/tc.h"
 #include "tools/gh.h"
 #include "tui/termcaps.h"
@@ -452,10 +453,20 @@ static void deferred_mount_notice(ui_t *u) {
         strvec_push(&names, t->name);
         strvec_push(&servers, t->mcp_server);
     }
+    json_t *pv = toolcmd_presented(a->agent), *e, *mem;
     pthread_mutex_unlock(&a->agent->mu);
-    strvec_t deferred = {0};
+    strvec_t pending = {0};
     for (size_t i = 0; i < names.n; i++)
-        if (mcp_server_state(a->mcp, servers.v[i]) != MCP_CONNECTED) strvec_push(&deferred, names.v[i]);
+        if (mcp_server_state(a->mcp, servers.v[i]) != MCP_CONNECTED) strvec_push(&pending, names.v[i]);
+    /* by presented name: an `mcp-<base>` command is deferred when every tool it stands for is */
+    strvec_t deferred = {0};
+    json_arr_foreach(pv, i, e) {
+        bool all = json_len(json_get_arr(e, "members")) > 0;
+        json_arr_foreach(json_get_arr(e, "members"), k, mem) all = all && strvec_contains(&pending, json_sv(mem));
+        if (all) strvec_push(&deferred, json_get_str(e, "name"));
+    }
+    json_free(pv);
+    strvec_free(&pending);
     if (deferred.n) {
         char *j = strvec_join(&deferred, ", ");
         char *m = xasprintf("toolCommands: Tool commands: added %s", j);

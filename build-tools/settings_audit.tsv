@@ -274,6 +274,5 @@ providers.deltaTunnel	oos	Stencil Cloud / omp pass delta tunnel (omp-hosted, add
 display.requestStatusDelaySeconds	inert	added in omp v19.8: stream ce wires the delayed request status line
 paste.autoFileThreshold	inert	added in omp v19.8: stream ce wires large pastes saved to local://
 tools.textToolCalls	inert	added in omp v19.8: stream a wires text tool-call recovery gating
-mcp.namespaceThreshold	inert	added in omp v19.8: stream d wires large MCP servers as one bash command namespace
 steeringTarget	inert	added in omp v19.8: stream d wires aside answers for messages sent mid-run
 task.promptCacheFanout	inert	omp v19.8 shared prompt-cache head for sibling subagents: omc sends no OpenAI prompt_cache_breakpoint head anchor (sharesPromptCacheHead), so siblings have no shared head to wait for

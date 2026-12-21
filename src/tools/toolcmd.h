@@ -66,10 +66,16 @@ bool toolcmd_name_ok(const char *name);
 bool toolcmd_transport_active(agent_t *a);
 /* number of mounted tools */
 size_t toolcmd_mounted_count(agent_t *a);
-/* toolCommandNames: mounted tools plus the special commands while the transport is active (owned list; empty off) */
+/* toolCommandNames: mounted tools outside every MCP command, the `mcp-<base>` commands and the special commands while
+ * the transport is active (owned list; empty off). An MCP server with more than `mcp.namespaceThreshold` mounted tools
+ * presents as one `mcp-<base>` command (`mcp-<base> [<group>] <command> ARGS`, help at every level) whose tools are
+ * grouped by shared name prefixes (omp 67cd01da3c). */
 void toolcmd_names(agent_t *a, strvec_t *out);
-/* `{name, summary, dynamic}` entries of the mounted tools in presentation order (owned array) */
+/* `{name, summary, dynamic}` entries of the presented commands in presentation order, an MCP command in place of its
+ * member tools (owned array) */
 json_t *toolcmd_entries(agent_t *a);
+/* the presented commands with the mounted tools each stands for: [{name, members: [tool names]}] (owned) */
+json_t *toolcmd_presented(agent_t *a);
 /* the `--help` text of one tool (owned) */
 char *toolcmd_help(const agent_tool_t *t);
 /* the system prompt's tool-command docs under tools.commandDocs (renderToolCommandPromptDocs); tools in

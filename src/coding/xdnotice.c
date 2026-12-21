@@ -47,12 +47,14 @@ static struct xdnotice *state(app_t *a) {
     return a->xdnotice;
 }
 
+/* the presented mounted command names: an `mcp-<base>` command stands for its server's tools (omp 67cd01da3c) */
 static strvec_t mounted_names(agent_t *ag) {
     strvec_t out = {0};
     pthread_mutex_lock(&ag->mu);
-    for (size_t i = 0; i < ag->all_tools.n; i++)
-        if (ag->all_tools.v[i]->mounted) strvec_push(&out, ag->all_tools.v[i]->name);
+    json_t *pv = toolcmd_presented(ag), *e;
     pthread_mutex_unlock(&ag->mu);
+    json_arr_foreach(pv, i, e) strvec_push(&out, json_get_str(e, "name"));
+    json_free(pv);
     return out;
 }
 
@@ -78,7 +80,8 @@ void xdnotice_init(app_t *a) {
      * through refreshMCPTools, a pending startup delta the first prompt finds in the base prompt */
     strvec_t mcp = {0};
     for (size_t i = 0; i < cur.n; i++) {
-        if (a->opts.has_ui && !a->opts.subagent && str_starts(cur.v[i], "mcp__")) strvec_push(&mcp, cur.v[i]);
+        if (a->opts.has_ui && !a->opts.subagent && (str_starts(cur.v[i], "mcp__") || str_starts(cur.v[i], "mcp-")))
+            strvec_push(&mcp, cur.v[i]);
         else strvec_push(&x->mounted, cur.v[i]);
     }
     strvec_t none = {0};
