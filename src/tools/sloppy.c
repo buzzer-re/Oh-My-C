@@ -3,6 +3,7 @@
  * backslash-escaped control rows; update-only foreign patches; payloads written as prose.
  * Port of omp crates/edit/src/modes/sloppy/parse.rs + update_patch.rs (v19.7.0); the matcher and applier are in
  * sloppy_apply.c. */
+#define _GNU_SOURCE
 #include "sloppy_int.h"
 
 #include "text/regex.h"
