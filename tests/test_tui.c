@@ -1062,6 +1062,26 @@ static bool fake_provider(void *ud, const char *before, bool first_line, bool fo
     return false;
 }
 
+/* a GitHub-ref-like provider: `#1` before the caret offers PR #1 */
+static bool ref_provider(void *ud, const char *before, bool first_line, bool forced, tui_ac_result_t *out) {
+    if (!str_ends(before, "#1")) return false;
+    tui_ac_result_add(out, "pr://1 ", "PR #1", "a pull request");
+    out->prefix_len = 2;
+    return true;
+}
+
+/* omp 7c28a26987: the `#1` of a chip's own label (`📷 #1`) is never completed; typed by the user it is */
+static void test_editor_chip_label_completion(void) {
+    tui_editor_t *ed = tui_editor_new();
+    tui_editor_set_autocomplete(ed, ref_provider, NULL);
+    tui_editor_insert_atom(ed, "\xf0\x9f\x93\xb7 #1", "[Image #1]", NULL);
+    feed(ed, "\x7f"); /* deleting the space insertAtom added leaves the caret right after the chip */
+    CHECK(!tui_editor_autocomplete_open(ed));
+    feed(ed, " see #1");
+    CHECK(tui_editor_autocomplete_open(ed));
+    tui_component_destroy(&ed->base);
+}
+
 static void test_editor(void) {
     tui_editor_t *ed = tui_editor_new();
     tui_editor_set_on_submit(ed, on_submit, NULL);
@@ -3233,6 +3253,7 @@ int main(void) {
     test_rich_blocks();
     test_golden();
     test_editor();
+    test_editor_chip_label_completion();
     test_select();
     test_fuzzy_select();
     test_renderer();

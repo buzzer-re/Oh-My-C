@@ -481,7 +481,8 @@ without Kitty Unicode placeholders), video contact-sheet attachments, chip hyper
   undo, cursor to message or line start / end) ranked by `subsequenceScore` over label, key hint and
   keywords; accepting removes the typed token and runs the action (`tui_editor_t.on_action`; undo uses
   `undoPastTransientText`). A standalone `#123` (or `pr #123` / `issue #123`) offers `PR #123` / `Issue #123`
-  and inserts `pr://123 ` / `issue://123 `.
+  and inserts `pr://123 ` / `issue://123 `. A token reaching into a chip (the `#1` of `📷 #1`, a paste marker) is the
+  chip's label, so neither the suggestions nor the mention palette open for it.
 - **The mention palette (`tui/mention.c`, `ui/mentions.c`)**: ports omp's unified `@` / `^` / `#<N>` palette
   (autocomplete/mentions/*, the `omp.mention-picker` painter, mention-chips.ts). `parse` reads the token before the
   caret (`^model[:effort]`, `#N` / `pr #N` / `issue #N`, `@…` with the `@m:` `@chat:` `@git:` (`@git:branch:` …,
