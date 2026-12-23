@@ -666,6 +666,13 @@ static void test_request_adaptive_models(void) {
     CHECK_STR(P(b, "additionalModelRequestFields.output_config.effort"), "low");
     CHECK(json_get(b, "additionalModelResponseFieldPaths") == NULL);
     json_free(b);
+    /* `low-effort` (Opus/Sonnet 5.6, which always think): no thinking field, the lowest effort (omp 2d96579ee9) */
+    json_set_str(json_get(m.raw, "compat"), "disabledThinking", "low-effort");
+    json_del(json_get(m.raw, "thinking"), "prefixBinding"); /* a bound line would carry the binding on adaptive thinking */
+    b = build(&m, "[{\"role\":\"user\",\"content\":\"hi\"}]", NULL, &o, NULL);
+    CHECK(json_path(b, "additionalModelRequestFields.thinking") == NULL);
+    CHECK_STR(P(b, "additionalModelRequestFields.output_config.effort"), "low");
+    json_free(b);
     json_free(m.raw);
 }
 
