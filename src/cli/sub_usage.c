@@ -176,7 +176,7 @@ static char *describe_amount(const json_t *l) {
     const json_t *a = json_get_obj(l, "amount");
     const char *unit = json_get_str(a, "unit");
     bool abs_unit = unit && strcmp(unit, "percent") && strcmp(unit, "unknown");
-    double used, lim, rem, f, rf;
+    double used = 0, lim = 0, rem = 0, f, rf;
     bool hu = jnum(a, "used", &used), hl = jnum(a, "limit", &lim), hr = jnum(a, "remaining", &rem);
     bool hf = usage_used_fraction(l, &f);
     strvec_t parts = {0};
