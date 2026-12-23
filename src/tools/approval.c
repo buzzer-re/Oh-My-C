@@ -2,6 +2,7 @@
  * prompt (see approval.h for the upstream files ported here). */
 #include "approval.h"
 
+#include "coding/autolearn.h"
 #include "config/settings.h"
 #include "core/fs.h"
 #include "text/regex.h"
@@ -1344,7 +1345,7 @@ static void tool_decision_depth(const approval_call_t *c, approval_decision_t *o
     } else if (!strcmp(t, "goal")) {
         dec_tier(out, str_eq(json_get_str(args, "op"), "get") ? TIER_READ : TIER_WRITE);
     } else if (!strcmp(t, "learn")) {
-        bool w = json_truthy(json_get(args, "skill")) || str_eq(json_get_str(args, "scope"), "global") ||
+        bool w = autolearn_requested_skill(json_get(args, "skill")) || str_eq(json_get_str(args, "scope"), "global") ||
                  str_eq(settings_str("memory.backend", "off"), "local");
         dec_tier(out, w ? TIER_WRITE : TIER_READ);
     } else if (!strcmp(t, "manage_skill") || !strcmp(t, "report_issue")) {

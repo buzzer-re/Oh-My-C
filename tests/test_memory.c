@@ -67,6 +67,18 @@ static void test_neutralize_truncate(void) {
     CHECK(!memory_parse_json_object("[1,2]"));
 }
 
+/* a `skill` object of blank strings is a lesson-only learn call; any non-blank field is a skill write (omp 46b0feb3e7) */
+static void test_requested_skill(void) {
+    json_t *blank = json_parse_str("{\"name\":\" \",\"description\":\"\",\"body\":\"\\n\",\"action\":\"create\"}");
+    json_t *named = json_parse_str("{\"name\":\"x\",\"description\":\"\",\"body\":\"\"}");
+    json_t *partial = json_parse_str("{\"name\":\"\",\"description\":\"\"}");
+    CHECK(!autolearn_requested_skill(blank) && !autolearn_requested_skill(NULL));
+    CHECK(autolearn_requested_skill(named) == named && autolearn_requested_skill(partial) == partial);
+    json_free(blank);
+    json_free(named);
+    json_free(partial);
+}
+
 /* a resumed session written since its folder was scanned is re-stated before stage 1 claims it (omp be2dc9624e) */
 static void test_restat(const char *dir) {
     char *p = path_join(dir, "memory-restat.json"), *f = path_join(dir, "fresh.jsonl");
@@ -374,6 +386,7 @@ int main(void) {
     test_neutralize_truncate();
     test_store(dir);
     test_restat(dir);
+    test_requested_skill();
     test_lessons(dir);
     test_rollout_items(dir);
     test_consolidation(dir);
