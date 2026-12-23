@@ -10,6 +10,14 @@ OMC_CODING_AGENT_DIR="$T/wagent" timeout 30 "$B" --model mock/mock-1 --no-sessio
 n=$(grep -c "gateway gave up" "$T/wire.jsonl")
 (( n == 1 )) && echo "   ok  x-should-retry false" || { echo "   FAIL x-should-retry false: $n requests"; fail=1; }
 kill $WPID 2>/dev/null; wait $WPID 2>/dev/null
+# retry.maxDelayMs caps the openai-wire transport's waits: a Retry-After past it surfaces the 429 at once (omp 818d587ca4)
+MOCK_FAIL_RETRY_AFTER_MS=5000 MOCK_LOG="$T/wire2.jsonl" python3 -I "$ROOT/tests/e2e/mock_openai.py" $WPORT & WPID=$!
+for _ in $(seq 50); do (exec 3<>/dev/tcp/127.0.0.1/$WPORT) 2>/dev/null && break; sleep 0.1; done
+printf 'retry:\n  enabled: false\n  maxDelayMs: 1000\n' > "$T/wagent/config.yml"
+OMC_CODING_AGENT_DIR="$T/wagent" timeout 30 "$B" --model mock/mock-1 --no-session -p "fail:429:slow down" </dev/null >/dev/null 2>&1
+n=$(grep -c "slow down" "$T/wire2.jsonl")
+(( n == 1 )) && echo "   ok  openai retry delay cap" || { echo "   FAIL openai retry delay cap: $n requests"; fail=1; }
+kill $WPID 2>/dev/null; wait $WPID 2>/dev/null
 # an MCP tool whose schema OpenAI's validator refuses (a lookaround and a nested character class in `pattern`s, omp
 # e48b03993b) reaches an OpenAI Responses host sanitized: the mock answers 400 invalid_function_parameters otherwise
 SPORT=$((PORT + 44))

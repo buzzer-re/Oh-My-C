@@ -1831,9 +1831,10 @@ static int stream_post_url(const char *url, http_headers_t *headers, const char 
     if (sse_cb && !http_headers_get(headers, "Accept")) http_headers_add(headers, "Accept", "text/event-stream");
     int max_retries = opts && opts->max_retries > 0 && !opts->single_http_attempt ? opts->max_retries : 0;
     int policy = opts ? opts->retry_policy : AI_RETRY_FETCH;
-    /* the per-delay cap: maxRetryDelayMs for anthropic / codex, fetchWithRetry's 60 s default elsewhere */
+    /* the per-delay cap: maxRetryDelayMs for anthropic, codex and the openai wire (postOpenAIStream, omp 818d587ca4),
+     * fetchWithRetry's 60 s default elsewhere */
     int64_t max_delay = 60000;
-    if ((policy == AI_RETRY_ANTHROPIC || policy == AI_RETRY_CODEX) && opts &&
+    if ((policy == AI_RETRY_ANTHROPIC || policy == AI_RETRY_CODEX || policy == AI_RETRY_OPENAI) && opts &&
         opts->max_retry_delay_ms)
         max_delay = opts->max_retry_delay_ms;
     *err = NULL;
