@@ -93,6 +93,12 @@ static int group_rank(const sdef_t *d) {
  * so messages sent mid-run always steer */
 static bool omc_inert(const char *path) { return str_eq(path, "update.channel") || str_eq(path, "steeringTarget"); }
 
+/* enum values omc does not build and does not offer: modelRoleStorage `session` (omp 7faa96135b..d9f3f6f530) sits on
+ * per-session presets, which omc lacks; a configured `session` stores roles like `global` */
+static bool omc_unoffered_option(const char *path, const char *value) {
+    return str_eq(path, "modelRoleStorage") && str_eq(value, "session");
+}
+
 /* omp's descriptions name the binary they update; these update omc (`omc update`, its own releases) */
 static const char *omc_description(const char *path, const char *desc) {
     if (str_eq(path, "startup.checkUpdate")) return "Check for omc updates on startup";
@@ -153,7 +159,10 @@ static void load_defs(void) {
         d->warning = json_get_str(s, "warning");
         d->condition = json_get_str(s, "condition");
         d->def = json_get(s, "default");
-        d->values = json_get_arr(s, "values");
+        json_t *vals = json_get_arr(s, "values");
+        for (size_t k = json_len(vals); k-- > 0;)
+            if (omc_unoffered_option(d->path, json_sv(json_at(vals, k)))) json_free(json_arr_remove(vals, k));
+        d->values = vals;
         d->secret = json_get_bool(s, "secret", false);
         d->ordered = json_get_bool(s, "ordered", false);
         d->tab = -1;
@@ -164,6 +173,7 @@ static void load_defs(void) {
         json_t *o;
         json_arr_foreach(opts, k, o) {
             const char *v = json_get_str(o, "value"), *l = json_get_str(o, "label"), *de = json_get_str(o, "description");
+            if (omc_unoffered_option(d->path, v)) continue;
             d->opts[d->nopt++] = (sopt_t){xstrdup(v ? v : ""), xstrdup(l ? l : (v ? v : "")), de ? xstrdup(de) : NULL};
         }
         if (str_eq(d->path, "auth.unpausedProviders")) paused_provider_choices(d);

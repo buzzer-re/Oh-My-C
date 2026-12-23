@@ -2093,7 +2093,8 @@ static json_t *model_json(const ai_model_t *m) {
         /* pi-ai's resolved compat key order, then anything else the catalog carries */
         static const char *const order[] = {
             "supportsStore", "supportsDeveloperRole", "supportsMultipleSystemMessages", "supportsReasoningEffort",
-            "supportsReasoningParams", "supportsSamplingParams", "supportsPenaltyAndStopParams", "reasoningEffortMap",
+            "supportsReasoningParams", "reasoningOpaqueReplay", "encryptedReasoningTrace", "supportsSamplingParams",
+            "supportsPenaltyAndStopParams", "reasoningEffortMap",
             "supportsUsageInStreaming", "alwaysSendMaxTokens", "disableReasoningOnForcedToolChoice",
             "disableReasoningOnToolChoice", "disableReasoningWithTools", "supportsToolChoice", "supportsForcedToolChoice",
             "supportsNamedToolChoice", "maxTokensField", "requiresToolResultName", "requiresAssistantAfterToolResult",
@@ -3906,6 +3907,24 @@ static void handle(rpc_t *r, json_t *cmd) {
             free(ds);
             if (verr) break;
         }
+        /* #applyRpcHostToolRefresh: unique names, none in the `mcp__` namespace (an MCP refresh replaces every mcp__
+         * entry, so the host tool would be dropped; omp 810b9a13b0) and none naming a tool the host does not own */
+        strvec_t seen = {0};
+        json_arr_foreach(json_get_arr(cmd, "tools"), i, ht) {
+            if (verr) break;
+            char *nm = str_trim(json_get_str(ht, "name"));
+            if (strvec_contains(&seen, nm)) verr = xstrdup("RPC host tool names must be unique");
+            strvec_push(&seen, nm);
+            free(nm);
+        }
+        for (size_t i = 0; !verr && i < seen.n; i++) {
+            const char *nm = seen.v[i];
+            if (str_starts(nm, "mcp__"))
+                verr = xasprintf("RPC host tool \"%s\" uses the \"mcp__\" prefix, which is reserved for MCP tools", nm);
+            else if (agent_find_tool(a->agent, nm) && !strvec_contains(&r->host_tools, nm))
+                verr = xasprintf("RPC host tool \"%s\" conflicts with an existing tool", nm);
+        }
+        strvec_free(&seen);
         if (verr) {
             respond(r, id, type, false, NULL, verr);
             free(verr);
@@ -3915,15 +3934,14 @@ static void handle(rpc_t *r, json_t *cmd) {
         strvec_free(&r->host_tools);
         json_t *names = json_arr(), *t;
         json_arr_foreach(json_get_arr(cmd, "tools"), i, t) {
-            const char *nm = json_get_str(t, "name");
-            if (!nm || !*nm) continue;
-            if (agent_find_tool(a->agent, nm)) agent_remove_tool(a->agent, nm);
+            /* normalizeHostToolDefinitions: trimmed name, description and label (the name when blank) */
+            char *nm = str_trim(json_get_str(t, "name"));
+            char *ds = str_trim(json_get_str(t, "description"));
+            char *lb = str_trim(json_get_str(t, "label") ? json_get_str(t, "label") : "");
             /* a raw JSON Schema: providers see it after omp's wire pass (toolWireSchema) */
-            json_t *params = json_get(t, "parameters");
-            agent_tool_t *tool = agent_tool_new(nm, json_get_str(t, "label") ? json_get_str(t, "label") : nm,
-                                                json_get_str(t, "description") ? json_get_str(t, "description") : "",
-                                                params ? ts_wire_schema(params) : json_parse_str("{\"type\":\"object\",\"properties\":{}}"),
-                                                host_tool_execute);
+            agent_tool_t *tool = agent_tool_new(nm, *lb ? lb : nm, ds, ts_wire_schema(json_get(t, "parameters")), host_tool_execute);
+            free(ds);
+            free(lb);
             tool->strict = TOOL_STRICT; /* RpcHostToolAdapter */
             tool->hidden = json_get_bool(t, "hidden", false);
             tool->exclusive = json_get_bool(t, "exclusive", false); /* omc-only: runs alone, in message order */
@@ -3932,6 +3950,7 @@ static void handle(rpc_t *r, json_t *cmd) {
             agent_add_tool(a->agent, tool);
             strvec_push(&r->host_tools, nm);
             json_push_str(names, nm);
+            free(nm);
         }
         tools_finalize(a->agent, a->opts.tools); /* presentationOrder: host tools follow the built-ins by name */
         app_rebuild_system_prompt(a);
@@ -4031,17 +4050,27 @@ static void handle(rpc_t *r, json_t *cmd) {
             respond(r, id, type, true, NULL, NULL);
         }
     } else if (!strcmp(type, "get_branch_messages")) {
+        /* getUserMessagesForBranching over userTurnDraft: user messages, and user-invoked /skill: (and collab) prompts,
+         * stored as custom messages, by their draft (omp 6d081bb7f5, 770e4be794); an empty draft is not listed */
         json_t *path = session_current_path(a->session), *e, *arr = json_arr();
         json_arr_foreach(path, i, e) {
-            json_t *m = json_get(e, "message");
-            if (!str_eq(json_get_str(e, "type"), "message") || !str_eq(json_get_str(m, "role"), "user") || json_get_bool(m, "synthetic", false))
-                continue;
-            json_t *x = json_obj();
-            json_set_str(x, "entryId", json_get_str(e, "id"));
-            char *t = ai_message_text(m);
-            json_set_str(x, "text", t);
+            const char *et = json_get_str(e, "type");
+            json_t *m = str_eq(et, "message") ? json_get(e, "message") : str_eq(et, "custom_message") ? e : NULL;
+            const char *role = str_eq(et, "custom_message") ? "custom" : json_get_str(m, "role");
+            char *t = NULL;
+            if (str_eq(role, "user") && !json_get_bool(m, "synthetic", false)) t = ai_message_text(m);
+            else if (str_eq(role, "custom") && str_eq(json_get_str(m, "attribution"), "user") &&
+                     (str_eq(json_get_str(m, "customType"), "skill-prompt") || str_eq(json_get_str(m, "customType"), "collab-prompt"))) {
+                t = session_skill_prompt_title(m);
+                if (!t) t = ai_message_text(m);
+            }
+            if (t && *t) {
+                json_t *x = json_obj();
+                json_set_str(x, "entryId", json_get_str(e, "id"));
+                json_set_str(x, "text", t);
+                json_push(arr, x);
+            }
             free(t);
-            json_push(arr, x);
         }
         json_free(path);
         json_t *d = json_obj();

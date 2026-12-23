@@ -515,6 +515,20 @@ static app_t *tool_app(tool_ctx_t *ctx, agent_tool_t *self) {
     return ctx && ctx->app ? ctx->app : env ? env->session : NULL;
 }
 
+static bool blank_str(const json_t *v) {
+    if (!json_is_str(v)) return false;
+    char *t = str_trim(json_sv(v));
+    bool b = !*t;
+    free(t);
+    return b;
+}
+
+const json_t *autolearn_requested_skill(const json_t *skill) {
+    if (!json_truthy(skill)) return NULL;
+    bool all_blank = blank_str(json_get(skill, "name")) && blank_str(json_get(skill, "description")) && blank_str(json_get(skill, "body"));
+    return all_blank ? NULL : skill;
+}
+
 static int learn_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args, tool_result_t *out) {
     app_t *a = tool_app(ctx, self);
     const char *backend = memory_backend();
@@ -538,7 +552,7 @@ static int learn_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args
         tool_result_error(out, "Hindsight backend is not initialised for this session.");
         return 0;
     }
-    const json_t *skill = json_get_obj(args, "skill");
+    const json_t *skill = autolearn_requested_skill(json_get_obj(args, "skill"));
     if (skill) {
         const char *sname = json_get_str(skill, "name");
         const char *action = json_get_str(skill, "action");

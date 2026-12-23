@@ -222,3 +222,22 @@ until(lambda f: f.get("type") == "response" and f.get("id") == "2")
 send({"id": "3", "type": "prompt", "message": "say:x"})
 print(until(lambda f: f.get("type") == "auto_retry_end").get("finalError"))
 p.kill()' "$B"
+
+# stale-result prunes are a branch-local shake delta: the next request reads the notice, the transcript keeps the
+# original output (omp 6de152e43b)
+mkdir -p "$T/prune" && cd "$T/prune"
+python3 -I -c 'print("\n".join("line %d of the stale read fixture" % i for i in range(300)))' > big.txt
+timeout 30 "$B" --model mock/mock-1 -p 'seq:[["read",{"path":"big.txt"}],["read",{"path":"big.txt"}]]' </dev/null >/dev/null 2>&1
+: > "$T/req.jsonl"
+timeout 30 "$B" --model mock/mock-1 --continue -p 'say:x' </dev/null >/dev/null 2>&1
+PRUNEQ='import json,sys,glob,os
+r=[json.loads(l) for l in open(sys.argv[1])][-1]["messages"]
+tools=[m for m in r if m["role"]=="tool"]
+c=lambda m: m["content"] if isinstance(m["content"],str) else "".join(b.get("text","") for b in m["content"])
+f=max(glob.glob(sys.argv[2]+"/*/*.jsonl"), key=os.path.getmtime)
+ents=[json.loads(l) for l in open(f)]
+orig=sum(1 for e in ents if e.get("type")=="message" and e["message"]["role"]=="toolResult" and "line 299 of" in json.dumps(e["message"]["content"]))
+ops=[o["kind"] for e in ents if e.get("customType")=="shake-delta-v1" for o in e["data"]["ops"]]
+print("sent:", [c(m)[:41] for m in tools][:1], "kept:", orig, "ops:", ops)'
+check "prune delta" "sent: ['[Superseded by a newer read of this file]'] kept: 2 ops: ['prune']"  python3 -I -c "$PRUNEQ" "$T/req.jsonl" "$T/agent/sessions"
+cd "$T/work"

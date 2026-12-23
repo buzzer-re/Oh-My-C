@@ -9,6 +9,7 @@
 #include "config/settings.h"
 #include "core/fs.h"
 #include "prompt/template.h"
+#include "session/shakedelta.h"
 
 #include <math.h>
 #include <pthread.h>
@@ -513,7 +514,8 @@ struct memory_rt {
     volatile sig_atomic_t cancel;
     /* per-session instruction snapshot (memoryToolDeveloperInstructionsBySession) */
     bool cached;
-    char *cache_session; /* session file the snapshot belongs to (NULL = none) */
+    /* the snapshot's key: session file (NULL = none), memory root and session id (omp 1af10634aa, fbbe29d540) */
+    char *cache_session, *cache_root, *cache_sid;
     bool has_snapshot;
     char *snap_summary, *snap_learned;
     bool refresh_prompt;
@@ -529,9 +531,30 @@ static void cache_clear_locked(memory_rt_t *m) {
     m->cached = false;
     m->has_snapshot = false;
     free(m->cache_session);
+    free(m->cache_root);
+    free(m->cache_sid);
     free(m->snap_summary);
     free(m->snap_learned);
-    m->cache_session = m->snap_summary = m->snap_learned = NULL;
+    m->cache_session = m->cache_root = m->cache_sid = m->snap_summary = m->snap_learned = NULL;
+}
+
+static const char *app_session_path(struct app *a);
+
+/* getMemoryCacheKey: the session's file, the memory root and the session id */
+static bool cache_matches_locked(const memory_rt_t *m, struct app *a, const char *root) {
+    return m->cached && str_eq(m->cache_session, app_session_path(a)) && str_eq(m->cache_root, root) &&
+           str_eq(m->cache_sid, a->session ? session_id(a->session) : NULL);
+}
+
+static void cache_set_key_locked(memory_rt_t *m, struct app *a, const char *root) {
+    const char *sf = app_session_path(a), *sid = a->session ? session_id(a->session) : NULL;
+    free(m->cache_session);
+    free(m->cache_root);
+    free(m->cache_sid);
+    m->cache_session = sf ? xstrdup(sf) : NULL;
+    m->cache_root = xstrdup(root);
+    m->cache_sid = sid ? xstrdup(sid) : NULL;
+    m->cached = true;
 }
 
 void memory_rt_free(memory_rt_t *m) {
@@ -597,7 +620,6 @@ char *memory_instructions(struct app *a) {
     mem_cfg_t cfg;
     load_cfg(&cfg);
     memory_rt_t *m = a->memory;
-    const char *sf = app_session_path(a);
     char *root = memory_root(omc_agent_dir(), a->cwd);
     if (!m) {
         char *s = read_summary(root), *l = read_learned(root);
@@ -608,10 +630,9 @@ char *memory_instructions(struct app *a) {
         return r;
     }
     pthread_mutex_lock(&m->mu);
-    if (!m->cached || !str_eq(m->cache_session, sf)) {
+    if (!cache_matches_locked(m, a, root)) {
         cache_clear_locked(m);
-        m->cached = true;
-        m->cache_session = sf ? xstrdup(sf) : NULL;
+        cache_set_key_locked(m, a, root);
         m->has_snapshot = true;
         /* buildMemoryToolDeveloperInstructions: the branch's recorded snapshot first; a fresh read is recorded */
         if (!persisted_snapshot(a, root, &m->snap_summary, &m->snap_learned)) {
@@ -1221,6 +1242,32 @@ int memory_apply_consolidation(const char *root, const json_t *parsed, char **er
 
 /* ---------- phase-2 artifacts ---------- */
 
+/* buildRawMemoriesMarkdown: stage-1 outputs (newest first) as the raw-memories corpus; `max_chars` (UTF-16 units)
+ * keeps the newest whole entries and notes how many older ones it dropped (omp 5864f1905f). Owned. */
+static char *raw_memories_markdown(const mem_outputs_t *outs, size_t max_chars) {
+    if (!outs->n) return xstrdup("# Raw Memories\n\nNo raw memories yet.\n");
+    sb_t b = SB_INIT;
+    sb_append(&b, "# Raw Memories\n\n");
+    size_t units = b.len, kept = 0;
+    for (size_t i = 0; i < outs->n; i++) {
+        char *t = str_trim(outs->v[i].raw_memory);
+        char *block = xasprintf("%s## %s\nupdated_at: %lld\n%s\n", kept ? "\n" : "", outs->v[i].thread_id,
+                                (long long)outs->v[i].source_updated_at, t);
+        free(t);
+        size_t bu = shake_utf16_len(block, strlen(block));
+        bool fits = units + bu <= max_chars;
+        if (fits) {
+            sb_append(&b, block);
+            units += bu;
+            kept++;
+        }
+        free(block);
+        if (!fits) break;
+    }
+    if (kept < outs->n) sb_appendf(&b, "\n...[%zu older raw memories omitted]...\n", outs->n - kept);
+    return sb_detach(&b);
+}
+
 static void sync_phase2_artifacts(const char *root, const mem_outputs_t *outs) {
     char *sdir = path_join(root, "rollout_summaries");
     fs_mkdir_p(sdir, 0755);
@@ -1251,21 +1298,11 @@ static void sync_phase2_artifacts(const char *root, const mem_outputs_t *outs) {
     }
     strvec_free(&keep);
     free(sdir);
-    sb_t b = SB_INIT;
-    if (!outs->n) sb_append(&b, "# Raw Memories\n\nNo raw memories yet.\n");
-    else {
-        sb_append(&b, "# Raw Memories\n\n");
-        for (size_t i = 0; i < outs->n; i++) {
-            if (i) sb_putc(&b, '\n');
-            char *t = str_trim(outs->v[i].raw_memory);
-            sb_appendf(&b, "## %s\nupdated_at: %lld\n%s\n", outs->v[i].thread_id, (long long)outs->v[i].source_updated_at, t);
-            free(t);
-        }
-    }
+    char *md = raw_memories_markdown(outs, SIZE_MAX);
     char *rp = path_join(root, "raw_memories.md");
-    fs_write_atomic(rp, b.s ? b.s : "", b.len, 0644);
+    fs_write_atomic(rp, md, strlen(md), 0644);
     free(rp);
-    sb_free(&b);
+    free(md);
 }
 
 static void cleanup_consolidated(const char *root) {
@@ -1495,6 +1532,8 @@ static void run_phase1(startup_t *s) {
     }
     vec_free(&threads);
     if (!active(s)) return;
+    memstore_restat_threads(s->state, s->cfg.thread_scan_limit);
+    if (!active(s)) return;
     s->p1_model = resolve_memory_model("default", s->session_model);
     if (!s->p1_model) return;
     char *key = app_api_key_for(s->p1_model);
@@ -1602,11 +1641,9 @@ static void run_phase2(startup_t *s) {
     pthread_cond_init(&hb.cv, NULL);
     pthread_t ht;
     bool hb_ok = pthread_create(&ht, NULL, heartbeat_thread, &hb) == 0;
-    char *rawp = path_join(s->root, "raw_memories.md");
-    char *raw = fs_read(rawp, NULL);
-    free(rawp);
     char *sums = read_rollout_summaries(s->root);
-    char *t1 = memory_truncate_tokens(raw ? raw : "", 20000), *t2 = memory_truncate_tokens(sums, 12000);
+    /* phase 2's raw-memories budget: ~20k tokens at ~4 chars/token */
+    char *t1 = raw_memories_markdown(&outs, 80000), *t2 = memory_truncate_tokens(sums, 12000);
     json_t *ctx = json_obj();
     json_set_str(ctx, "raw_memories", t1);
     json_set_str(ctx, "rollout_summaries", t2);
@@ -1614,7 +1651,6 @@ static void run_phase2(startup_t *s) {
     json_free(ctx);
     free(t1);
     free(t2);
-    free(raw);
     free(sums);
     char *sys = prompt_load("coding-agent/prompts/memories/consolidation_system.md");
     char *err = NULL;
@@ -1674,14 +1710,9 @@ static void *startup_thread(void *p) {
         char *rec_sum = NULL, *rec_learned = NULL;
         bool recorded = persisted_snapshot(s->app, s->root, &rec_sum, &rec_learned);
         pthread_mutex_lock(&m->mu);
-        const char *sf = app_session_path(s->app);
-        bool same = m->cached && str_eq(m->cache_session, sf);
+        bool same = cache_matches_locked(m, s->app, s->root);
         char *learned = recorded ? xstrdup(rec_learned) : same && m->snap_learned ? xstrdup(m->snap_learned) : xstrdup("");
-        if (!same) {
-            free(m->cache_session);
-            m->cache_session = sf ? xstrdup(sf) : NULL;
-            m->cached = true;
-        }
+        if (!same) cache_set_key_locked(m, s->app, s->root);
         free(m->snap_learned);
         m->snap_learned = learned;
         free(m->snap_summary);

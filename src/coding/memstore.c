@@ -220,6 +220,25 @@ static int cmp_thread_desc(const void *a, const void *b) {
     return strcmp(x->id, y->id);
 }
 
+int memstore_restat_threads(const char *path, int64_t limit) {
+    tx_t t;
+    if (tx_begin(&t, path) != 0) return -1;
+    json_t *threads = json_get_obj(t.doc, "threads");
+    size_t nt = threads->u.obj.n;
+    thread_ref_t *refs = xcalloc(nt + 1, sizeof *refs);
+    for (size_t i = 0; i < nt; i++) refs[i] = (thread_ref_t){threads->u.obj.keys[i], threads->u.obj.vals[i]};
+    if (nt > 1) xqsort(refs, nt, sizeof *refs, cmp_thread_desc);
+    size_t n = limit < 0 ? 0 : MIN(nt, (size_t)limit);
+    for (size_t i = 0; i < n; i++) {
+        int64_t ms = fs_mtime_ms(json_get_str(refs[i].row, "rollout_path"));
+        if (ms < 0 || ms / 1000 == json_get_int(refs[i].row, "updated_at", 0)) continue; /* a missing file keeps its row */
+        json_set_int((json_t *)refs[i].row, "updated_at", ms / 1000);
+        t.dirty = true;
+    }
+    free(refs);
+    return tx_end(&t);
+}
+
 int memstore_claim_stage1(const char *path, const mem_claim_params_t *p, mem_claims_t *out) {
     memset(out, 0, sizeof *out);
     tx_t t;

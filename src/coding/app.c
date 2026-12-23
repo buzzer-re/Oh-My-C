@@ -114,6 +114,15 @@ char *app_model_label(app_t *a) {
     return a->model ? xasprintf("%s/%s", a->model->provider, a->model->id) : xstrdup("(no model)");
 }
 
+const ai_model_t *app_retry_fallback_primary(const app_t *a) {
+    if (!a || !a->fallback.active || !a->fallback.original) return NULL;
+    mr_selector_t sel;
+    if (!mr_parse_selector(a->fallback.original, &sel)) return NULL;
+    const ai_model_t *m = catalog_find(sel.provider, sel.id);
+    mr_selector_free(&sel);
+    return m;
+}
+
 const char *app_session_file(app_t *a) { return a->session ? a->session->file : NULL; }
 
 /* tool_env active_model: web_search's `web/hosted` searches through the session model */
@@ -917,7 +926,7 @@ static void hook_on_request(void *ud, agent_t *ag, const ai_model_t *m, const ai
     UNUSED(ag);
     app_t *a = ud;
     cachewarm_start(a->warmer, m, ctx, o); /* every main-loop request owns the warmer */
-    head_dispatched(a, m);                 /* past the gates: the captured head goes out */
+    head_dispatched(a);                    /* past the gates: the captured head goes out */
 }
 
 /* reconcileHead + noteHeadInFlight: held changes fold once allowed, and the request captures the committed head */
@@ -1486,10 +1495,22 @@ static void apply_fallback(app_t *a, const char *role, const ai_model_t *cand, c
     free(from);
 }
 
+/* #fallbackWalkKey: the routed model plus the level a request to it would run at, compared like #isNoOpRetryFallback:
+ * the configured level (auto stays auto) unless the chain entry pins one (owned) */
+static char *fallback_walk_key(const app_t *a, const ai_model_t *m, const char *requested) {
+    const char *req = requested ? requested : a->auto_thinking ? "auto" : effort_name(a->thinking);
+    ai_effort_t e;
+    if (a->auto_thinking || str_eq(req, "auto") || effort_parse(req, &e) != 0) return xasprintf("%s/%s:%s", m->provider, m->id, req);
+    return xasprintf("%s/%s:%s", m->provider, m->id, m->reasoning ? effort_name(model_clamp_effort(m, app_cap_effort(a, m, e))) : "");
+}
+
 /* #tryRetryModelFallback: walk the pinned chain, then the current model's own chain. A refusal walk skips the models
- * the saga's refusals already moved off and pins the fallback (no revert to the primary on cooldown expiry). */
+ * the saga's refusals already moved off and pins the fallback (no revert to the primary on cooldown expiry). Any walk
+ * skips the request shapes a hop of this saga already left (#fallbackWalkTried, omp 4a2787e94a): an expired cooldown
+ * must not route back to a failed model once its switch reset the retry budget (A -> B -> A). */
 static bool try_retry_fallback(app_t *a, agent_t *ag, const char *cur, const json_t *failed, const char *err,
                                bool same_model_retry, bool refusal_walk) {
+    char *left = a->model ? fallback_walk_key(a, a->model, NULL) : NULL;
     strvec_t keys = {0};
     char *hint = live_retry_role_hint(a);
     char *own = mr_fallback_chain_key(cur, a->model, hint);
@@ -1516,6 +1537,10 @@ static bool try_retry_fallback(app_t *a, agent_t *ag, const char *cur, const jso
             mr_result_clear(&r);
             if (!cand) cand = catalog_find(c[i].provider, c[i].id);
             if (!cand || (cand == a->model && (!c[i].level || !strcmp(c[i].level, effort_name(a->thinking))))) continue;
+            char *wk = fallback_walk_key(a, cand, c[i].level);
+            bool walked = strvec_contains(&a->fallback_walk, wk);
+            free(wk);
+            if (walked) continue;
             if (same_model_retry && signed_thinking_blocks(ag, failed, cand)) continue;
             if (a->last_context_tokens > 0 && cand->context_window > 0 && a->last_context_tokens > cand->context_window) {
                 char *fk = xasprintf("%s/%s", cand->provider, cand->id);
@@ -1526,6 +1551,10 @@ static bool try_retry_fallback(app_t *a, agent_t *ag, const char *cur, const jso
             if (!mr_provider_available(cand->provider)) continue;
             apply_fallback(a, keys.v[k], cand, c[i].level, cur, "request-error", err); /* failedTurnFallbackCause */
             if (refusal_walk) a->fallback.pinned = true; /* pinFallback */
+            if (left) {
+                strvec_push_own(&a->fallback_walk, left);
+                left = NULL;
+            }
             done = true;
         }
         for (size_t i = 0; i < n; i++) mr_selector_free(&c[i]);
@@ -1533,6 +1562,7 @@ static bool try_retry_fallback(app_t *a, agent_t *ag, const char *cur, const jso
     }
     mr_pool_free(&avail);
     strvec_free(&keys);
+    free(left);
     return done;
 }
 
@@ -1901,6 +1931,7 @@ static int hook_should_retry(void *ud, agent_t *ag, const json_t *assistant, int
         free(a->refusal_retried_model);
         a->refusal_retried_model = NULL;
         strvec_free(&a->refusal_walk);
+        strvec_free(&a->fallback_walk);
     }
     int max = (int)settings_int("retry.maxRetries", 10);
     if (schema_failure) max = MIN(max, TR_SCHEMA_ENFORCEMENT_MAX);
@@ -1975,6 +2006,12 @@ static int hook_should_retry(void *ud, agent_t *ag, const json_t *assistant, int
         free(cur);
     }
     free(walk_key);
+    /* the skips are logged even when recovery waits or succeeds without a final error (omp b7f0c20ad4) */
+    if (a->fit_rejections.n) {
+        char *list = strvec_join(&a->fit_rejections, ", ");
+        LOGW("Fallback skipped for context fit: %s. (sessionId %s)", list, ag->session_id ? ag->session_id : "");
+        free(list);
+    }
     /* the provider stopped during reasoning, not before generation: when the configured chain cannot take over, the
      * second attempt runs one request at the model's lowest effort without rewriting history; the next tool round
      * uses the original effort (omp 0425748b00) */
@@ -2517,6 +2554,10 @@ void app_render_base(app_t *a, app_render_t *r) {
     char *tc_docs = json_len(mounted) ? toolcmd_prompt_docs(a->agent, &r->routed) : xstrdup("");
     strvec_t roots = {0};
     if (a->session) roots = session_additional_dirs(a->session);
+    /* model-instructions follow the model the session chose: a retry fallback keeps its primary's, so the hop reuses
+     * the rendered prompt and its cache */
+    const ai_model_t *im = app_retry_fallback_primary(a);
+    if (!im) im = a->model;
     sysprompt_opts_t so = {.cwd = a->cwd,
                            .additional_roots = &roots,
                            .model_name = label,
@@ -2529,6 +2570,7 @@ void app_render_base(app_t *a, app_render_t *r) {
                            .template_file = a->opts.subagent ? NULL : a->opts.system_prompt_template_file,
                            .prompt_files = a->prompt_files,
                            .model_key = a->model ? label : NULL,
+                           .instruction_model = im,
                            .subagent = a->opts.subagent,
                            .print_mode = a->opts.print_mode,
                            .no_memory = a->opts.no_memory,
@@ -3203,6 +3245,7 @@ void app_free(app_t *a) {
     strvec_free(&a->retry_notes);
     strvec_free(&a->leftover_reported);
     strvec_free(&a->refusal_walk);
+    strvec_free(&a->fallback_walk);
     free(a->model_role);
     free(a->checkpoint_entry);
     free(a->resume_warning);
@@ -3778,8 +3821,8 @@ static json_t *run_side_tool(app_t *a, const json_t *call, agent_tool_t *const *
         return m;
     }
     json_t *args = json_is_obj(json_get(call, "arguments")) ? json_clone(json_get(call, "arguments")) : json_obj();
-    if (agent_intent_tracing() && !schema_declares_property(t->parameters, INTENT_FIELD))
-        json_free(json_take(args, INTENT_FIELD));
+    /* the side context declares main's tools, `i` included: a harness intent, not an argument (omp 8f4cbc24af) */
+    if (!schema_declares_property(t->parameters, INTENT_FIELD)) json_free(json_take(args, INTENT_FIELD));
     char *recv = NULL;
     char *verr = schema_validate_args(t->parameters, args, &recv);
     json_t *m;
@@ -5720,10 +5763,12 @@ app_t *app_subagent_new_at(app_t *parent, const char *agent_name, const char *mo
     artifacts_unref(child->env->artifacts);
     child->env->artifacts = artifacts_ref(parent->env->artifacts);
     app_bind_local(child); /* the parent's local:// root (spills included) */
-    /* the spawner's effective effort (its resolved level under auto) caps every level the child resolves to; a spawner
-     * thinking off spawns it with thinking off; one without an effort surface leaves it uncapped (omp 2a37f428c5) */
-    bool parent_off = parent->model && parent->model->reasoning && parent->thinking == EFFORT_OFF;
-    if (parent->model && parent->model->reasoning && !parent_off) child->effort_ceiling = (int)parent->thinking;
+    /* task.capEffortAtParent (default on): the spawner's effective effort (its resolved level under auto) caps every
+     * level the child resolves to; a spawner thinking off spawns it with thinking off; one without an effort surface
+     * leaves it uncapped (omp 2a37f428c5, e714a46861). Off, the child starts at the spawner's selector, uncapped. */
+    bool cap = settings_bool("task.capEffortAtParent", true);
+    bool parent_off = cap && parent->model && parent->model->reasoning && parent->thinking == EFFORT_OFF;
+    if (cap && parent->model && parent->model->reasoning && !parent_off) child->effort_ceiling = (int)parent->thinking;
     child->thinking = app_cap_effort(child, child->model, parent->thinking);
     child->agent->thinking = child->thinking;
     child->auto_thinking = parent->auto_thinking && !parent_off;

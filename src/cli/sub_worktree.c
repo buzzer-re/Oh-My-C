@@ -45,6 +45,12 @@ static wt_entry_t *classify(const char *dir) {
             char *gd = xstrndup(g, strcspn(g, "\r\n"));
             char *t = str_trim(gd);
             free(gd);
+            /* Git reads a relative gitdir (worktree.useRelativePaths) from the checkout, not the cwd (omp 54715f8f41) */
+            char *joined = path_join(dir, t);
+            char *abs = path_normalize(joined);
+            free(joined);
+            free(t);
+            t = abs;
             char *d1 = path_dirname(t), *d2 = path_dirname(d1);
             e->parent = path_dirname(d2);
             free(d1);

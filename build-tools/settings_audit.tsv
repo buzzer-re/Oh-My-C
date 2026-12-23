@@ -276,4 +276,4 @@ steeringTarget	inert	added in omp v19.8: no `aside` side conversation for messag
 task.promptCacheFanout	inert	omp v19.8 shared prompt-cache head for sibling subagents: omc sends no OpenAI prompt_cache_breakpoint head anchor (sharesPromptCacheHead), so siblings have no shared head to wait for
 live.model	oos	realtime voice audio (added in omp v19.8.11)
 tools.agentCursorStyle	oos	computer use / Chrome relay agent cursor (added in omp v19.8.11)
-task.capEffortAtParent	inert	added in omp v19.8.11: stream d2 puts the parent effort cap behind it
+modelRoleStorage	partial	src/ui/modelhub.c, src/coding/modelpreset.c read global/project; `session` (omp v19.8.11) needs per-session presets, which omc lacks: /settings does not offer it and a configured `session` stores roles like `global`

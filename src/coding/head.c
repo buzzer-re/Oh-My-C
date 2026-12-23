@@ -40,7 +40,8 @@ struct heads {
     int epoch_seq;       /* prefix moves so far: each move takes the next value, so epochs never repeat */
     head_t *in_flight;   /* captured by a request that has not gone out */
     bool reply_settled;  /* the session's first reply settled */
-    char *pending_key;   /* a dispatched request to this model awaits its reply (written cache) */
+    bool replied;        /* the transcript held a reply when the pending request captured its head (a resume) */
+    char *pending_key;   /* a request to this model captured its head and awaits its reply (written cache) */
     size_t pending_len;
     strvec_t adv_added, adv_removed, adv_changed; /* #rosterAdvertised */
 };
@@ -221,7 +222,10 @@ static bool host_allowed(app_t *a, struct heads *h, const char *key, size_t n, i
     if (folded_at < h->forced_seq) return true;
     const ai_model_t *m = a->model;
     if (cachewarm_persistent(m)) return true;
-    if (h->reply_settled && key_eq(h->pending_key, h->pending_len, key, n)) return false;
+    /* #promptCacheBeingWritten: not during the first request of a transcript without replies (startup tools and MCP
+     * servers may still fold); a resumed transcript's first request writes its whole history, so it counts (omp
+     * c8901a1460) */
+    if ((h->reply_settled || h->replied) && key_eq(h->pending_key, h->pending_len, key, n)) return false;
     return !cachewarm_prefix_warm(a, m, now_ms());
 }
 
@@ -436,6 +440,11 @@ bool head_reload(app_t *a, void (*reload)(app_t *a), bool fold) {
 void head_before_call(app_t *a) {
     if (!a->agent) return;
     struct heads *h = heads_of(a);
+    bool replied = false;
+    const json_t *m;
+    pthread_mutex_lock(&a->agent->mu);
+    json_arr_foreach(a->agent->messages, i, m) replied |= str_eq(json_get_str(m, "role"), "assistant");
+    pthread_mutex_unlock(&a->agent->mu);
     pthread_mutex_lock(&h->mu);
     bool reconcile = !h->cur || !a->model;
     if (!reconcile) {
@@ -448,10 +457,14 @@ void head_before_call(app_t *a) {
     }
     if (reconcile) head_propose(a);
     h->in_flight = h->cur && !h->cur->sent ? h->cur : NULL;
+    /* the request caches the head it captured whatever changes before dispatch (transforms, credentials) */
+    free(h->pending_key);
+    h->pending_key = a->model ? agent_model_key(a->model, &h->pending_len) : NULL;
+    h->replied = replied;
     pthread_mutex_unlock(&h->mu);
 }
 
-void head_dispatched(app_t *a, const ai_model_t *m) {
+void head_dispatched(app_t *a) {
     struct heads *h = heads_of(a);
     pthread_mutex_lock(&h->mu);
     head_t *e = h->in_flight;
@@ -463,8 +476,6 @@ void head_dispatched(app_t *a, const ai_model_t *m) {
         }
         e->sent = true;
     }
-    free(h->pending_key);
-    h->pending_key = m ? agent_model_key(m, &h->pending_len) : NULL;
     pthread_mutex_unlock(&h->mu);
 }
 

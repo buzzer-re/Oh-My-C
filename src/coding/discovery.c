@@ -11,6 +11,7 @@
 #include "coding/plugins.h"
 #include "coding/memory.h"
 #include "coding/atimports.h"
+#include "config/model_resolver.h"
 
 #include <unistd.h>
 
@@ -270,14 +271,21 @@ char *find_repo_root(const char *cwd) {
     return NULL;
 }
 
+static char *cmp_path(const char *p);
+
 strvec_t discovery_project_ancestors(const char *cwd) {
     strvec_t out = {0};
-    const char *home = home_dir();
+    /* getProjectWalkDirs: canonical comparisons, so a $HOME reached through a symlink still matches a realpath cwd
+     * (omp bb95baf02d) */
     char *root = find_repo_root(cwd);
+    char *home = cmp_path(home_dir()), *stop = cmp_path(root ? root : home_dir());
     char *cur = xstrdup(cwd);
     for (;;) {
-        if (strcmp(cur, home) != 0) strvec_push(&out, cur);
-        if (!strcmp(cur, root ? root : home)) break;
+        char *here = cmp_path(cur);
+        if (strcmp(here, home) != 0) strvec_push(&out, cur);
+        bool at_stop = !strcmp(here, stop);
+        free(here);
+        if (at_stop) break;
         char *parent = path_dirname(cur);
         bool top = !strcmp(parent, cur);
         free(cur);
@@ -285,6 +293,8 @@ strvec_t discovery_project_ancestors(const char *cwd) {
         if (top) break;
     }
     free(cur);
+    free(home);
+    free(stop);
     free(root);
     return out;
 }
@@ -1304,6 +1314,222 @@ char *discovery_skill_description(const char *description) {
     return sb_detach(&b);
 }
 
+/* ---------- model instructions (session/model-instructions.ts) ---------- */
+
+#define MI_GLOB_RULE "must be a glob or a non-empty list of globs, without surrounding spaces"
+
+static bool mi_glob_ok(const json_t *v) {
+    if (!json_is_str(v)) return false;
+    const char *s = json_sv(v);
+    char *t = str_trim(s);
+    bool ok = *s && !strcmp(t, s);
+    free(t);
+    return ok;
+}
+
+/* globList: a glob or a non-empty list of them */
+static bool mi_glob_list(const json_t *v) {
+    if (json_is_str(v)) return mi_glob_ok(v);
+    if (!json_is_arr(v) || !json_len(v)) return false;
+    json_t *x;
+    json_arr_foreach(v, i, x) if (!mi_glob_ok(x)) return false;
+    return true;
+}
+
+static bool mi_glob_any(const json_t *v, const char *provider, const char *id) {
+    if (json_is_str(v)) return mr_model_glob(json_sv(v), provider, id);
+    json_t *x;
+    json_arr_foreach(v, i, x) if (mr_model_glob(json_sv(x), provider, id)) return true;
+    return false;
+}
+
+/* parseModelInstructionFile: {models, exclude, at, text}, or NULL with *err naming every problem (parseFrontmatter
+ * with level "fatal" and no repair: CRLF normalized, kebab-case keys camelCased, a frontmatter that is not a mapping
+ * read as none) */
+static json_t *mi_parse(const char *content, const char *path, const strvec_t *anchors, char **err) {
+    char *crlf = str_replace(content, "\r\n", "\n");
+    char *norm = str_replace(crlf, "\r", "\n");
+    free(crlf);
+    json_t *fm = NULL;
+    char *body = NULL;
+    const char *end = !strncmp(norm, "---", 3) ? strstr(norm + 3, "\n---") : NULL;
+    if (end) {
+        size_t ml = end > norm + 4 ? (size_t)(end - (norm + 4)) : 0;
+        char *yerr = NULL;
+        json_t *y = yaml_parse(ml ? norm + 4 : "", ml, &yerr);
+        if (yerr) {
+            *err = xasprintf("Failed to parse YAML frontmatter (%s): %s", path, yerr);
+            free(yerr);
+            json_free(y);
+            free(norm);
+            return NULL;
+        }
+        fm = json_obj();
+        const char *k;
+        json_t *v;
+        if (json_is_obj(y)) json_obj_foreach(y, i, k, v) {
+            sb_t key = SB_INIT;
+            sb_append(&key, "");
+            for (const char *p = k; *p; p++) {
+                if (*p == '-' && p[1] >= 'a' && p[1] <= 'z') sb_putc(&key, (char)(*++p - 'a' + 'A'));
+                else sb_putc(&key, *p);
+            }
+            json_set(fm, sb_cstr(&key), json_clone(v));
+            sb_free(&key);
+        }
+        json_free(y);
+        body = str_trim(end + 4);
+    } else {
+        fm = json_obj();
+        body = xstrdup(norm);
+    }
+    free(norm);
+    sb_t probs = SB_INIT;
+    const char *k;
+    json_t *v;
+    json_obj_foreach(fm, i, k, v) if (!str_eq(k, "models") && !str_eq(k, "exclude") && !str_eq(k, "at")) {
+        char *q = json_quote(k);
+        sb_appendf(&probs, "%sunknown key %s", probs.len ? "; " : "", q);
+        free(q);
+    }
+    const json_t *models = json_get(fm, "models"), *exclude = json_get(fm, "exclude"), *atv = json_get(fm, "at");
+    if (!mi_glob_list(models)) sb_appendf(&probs, "%smodels " MI_GLOB_RULE, probs.len ? "; " : "");
+    if (exclude && !mi_glob_list(exclude)) sb_appendf(&probs, "%sexclude " MI_GLOB_RULE, probs.len ? "; " : "");
+    const char *at = !atv || json_is_null(atv) ? "append" : json_sv(atv);
+    if (!at || !strvec_contains(anchors, at)) {
+        sb_appendf(&probs, "%sat must be one of ", probs.len ? "; " : "");
+        for (size_t i = 0; i < anchors->n; i++) sb_appendf(&probs, "%s%s", i ? ", " : "", anchors->v[i]);
+    }
+    if (!*body) sb_appendf(&probs, "%sbody must not be empty", probs.len ? "; " : "");
+    json_t *out = NULL;
+    if (probs.len) *err = xasprintf("%s: %s", path, sb_cstr(&probs));
+    else {
+        out = json_obj();
+        json_set(out, "models", json_clone(models));
+        json_set(out, "exclude", exclude ? json_clone(exclude) : json_arr());
+        json_set_str(out, "at", at);
+        json_set_str(out, "text", body);
+    }
+    sb_free(&probs);
+    free(body);
+    json_free(fm);
+    return out;
+}
+
+typedef struct {
+    char *name;
+    bool project;
+    json_t *file;
+} mi_file_t;
+
+/* compileModelInstructions' order: user files first, then by name (localeCompare: case-insensitive first, lowercase
+ * before uppercase on ties) */
+static int mi_cmp(const void *a, const void *b) {
+    const mi_file_t *x = a, *y = b;
+    if (x->project != y->project) return x->project ? 1 : -1;
+    int c = strcasecmp(x->name, y->name);
+    return c ? c : -strcmp(x->name, y->name);
+}
+
+json_t *discovery_model_instructions(const char *cwd, const char *provider, const char *id) {
+    json_t *out = json_arr();
+    if (!provider || !id) return out;
+    /* builtin getConfigDirs: the project's .omc (or .omp) unless cwd is home, then the agent dir; each only when it
+     * is a non-empty directory. The project file of a name comes first, so it shadows the user one. */
+    char *dirs[2] = {0};
+    bool project[2] = {true, false};
+    if (strcmp(cwd, home_dir()) != 0) {
+        const char *pd[] = {".omc", ".omp"};
+        for (size_t k = 0; k < 2 && !dirs[0]; k++) {
+            char *cd = path_join(cwd, pd[k]);
+            if (fs_is_dir(cd) && dir_nonempty(cd)) dirs[0] = cd;
+            else free(cd);
+        }
+    }
+    if (fs_is_dir(omc_agent_dir()) && dir_nonempty(omc_agent_dir())) dirs[1] = xstrdup(omc_agent_dir());
+    VEC(mi_file_t) files = {0};
+    strvec_t anchors = {0};
+    for (size_t d = 0; d < 2; d++) {
+        if (!dirs[d]) continue;
+        char *mdir = path_join(dirs[d], "model-instructions");
+        dirlist_t dl;
+        if (fs_list_dir(mdir, &dl) == 0) {
+            for (size_t i = 0; i < dl.n; i++) {
+                const char *fn = dl.v[i].name;
+                if (dl.v[i].is_dir || fn[0] == '.' || !str_ends(fn, ".md")) continue;
+                char *name = xstrndup(fn, strlen(fn) - 3);
+                bool shadowed = false;
+                for (size_t j = 0; j < files.n && !shadowed; j++) shadowed = str_eq(files.v[j].name, name);
+                char *p = path_join(mdir, fn);
+                char *content = shadowed ? NULL : fs_read(p, NULL);
+                if (content) {
+                    /* the valid `at` values: the bundled template's anchors, then `append` */
+                    if (!anchors.n) {
+                        size_t n = 0;
+                        const char *t = embed_get("prompts/coding-agent/prompts/system/system-prompt.md", &n);
+                        tpl_blocks(t, &anchors, NULL);
+                        strvec_push(&anchors, "append");
+                    }
+                    char *err = NULL;
+                    json_t *f = mi_parse(content, p, &anchors, &err);
+                    if (f) {
+                        mi_file_t m = {.name = name, .project = project[d], .file = f};
+                        vec_push(&files, m);
+                        name = NULL;
+                    } else {
+                        LOGW("Skipped model instruction file (warning %s)", err);
+                        free(err);
+                    }
+                    free(content);
+                }
+                free(p);
+                free(name);
+            }
+            dirlist_free(&dl);
+        }
+        free(mdir);
+        free(dirs[d]);
+    }
+    strvec_free(&anchors);
+    if (files.n) xqsort(files.v, files.n, sizeof *files.v, mi_cmp);
+    for (size_t i = 0; i < files.n; i++) {
+        json_t *f = files.v[i].file;
+        if (mi_glob_any(json_get(f, "models"), provider, id) && !mi_glob_any(json_get(f, "exclude"), provider, id)) {
+            json_t *e = json_obj();
+            json_set_str(e, "at", json_get_str(f, "at"));
+            json_set_str(e, "text", json_get_str(f, "text"));
+            json_push(out, e);
+        }
+        json_free(f);
+        free(files.v[i].name);
+    }
+    vec_free(&files);
+    return out;
+}
+
+/* renderBase's placement: each instruction at its anchor when the template declares it; the others (and `append`)
+ * are left for the project block's append slot */
+typedef struct {
+    const json_t *instructions;
+    strvec_t unplaced;
+} mi_place_t;
+
+static void place_instructions(void *ud, tpl_doc_t *d, const char *tpl) {
+    mi_place_t *mp = ud;
+    strvec_free(&mp->unplaced);
+    memset(&mp->unplaced, 0, sizeof mp->unplaced);
+    if (!json_len(mp->instructions)) return;
+    strvec_t declared = {0};
+    tpl_blocks(tpl, &declared, NULL);
+    json_t *x;
+    json_arr_foreach(mp->instructions, i, x) {
+        const char *at = json_get_str(x, "at"), *text = json_get_str(x, "text");
+        if (!str_eq(at, "append") && strvec_contains(&declared, at)) tpl_doc_add(d, at, TPL_APPEND, text, 0);
+        else strvec_push(&mp->unplaced, text);
+    }
+    strvec_free(&declared);
+}
+
 json_t *build_system_prompt(const sysprompt_opts_t *o) {
     json_t *data = json_obj();
     json_t *tools = json_arr();
@@ -1568,12 +1794,18 @@ json_t *build_system_prompt(const sysprompt_opts_t *o) {
     }
     json_t *blocks = json_arr();
     char *rendered = NULL;
+    const ai_model_t *im = o->instruction_model;
+    json_t *instructions = im ? discovery_model_instructions(o->cwd, im->provider, im->id) : json_arr();
+    mi_place_t mp = {.instructions = instructions};
     if (templ) {
         /* a user-authored template renders missing values as nothing; an invalid one is ignored for the bundled
          * prompt */
         tpl_opts_t to = {.lenient = true, .name = templ_file};
         char *err = NULL;
-        rendered = tpl_render_opts(templ, data, &to, &err);
+        tpl_doc_t *td = tpl_doc_new(templ, data, &to);
+        place_instructions(&mp, td, templ);
+        rendered = tpl_doc_render(td, &err);
+        tpl_doc_free(td);
         if (!rendered)
             LOGW("Ignoring invalid system prompt template file; using the bundled prompt (path %s, error %s)",
                  templ_file ? templ_file : "", err ? err : "?");
@@ -1585,11 +1817,9 @@ json_t *build_system_prompt(const sysprompt_opts_t *o) {
         /* the user's template */
     } else if (custom) {
         json_set_str(data, "customPrompt", custom);
-        char *tpl = prompt_load("coding-agent/prompts/system/custom-system-prompt.md");
-        rendered = tpl ? tpl_render(tpl, data) : xstrdup(custom);
-        free(tpl);
+        rendered = prompt_render_doc("coding-agent/prompts/system/custom-system-prompt.md", data, place_instructions, &mp);
     } else {
-        rendered = prompt_render("coding-agent/prompts/system/system-prompt.md", data);
+        rendered = prompt_render_doc("coding-agent/prompts/system/system-prompt.md", data, place_instructions, &mp);
         char *fixed = str_replace(rendered, "You are omp's trusted coding assistant.", "You are omc's trusted coding assistant.");
         free(rendered);
         rendered = fixed;
@@ -1599,6 +1829,9 @@ json_t *build_system_prompt(const sysprompt_opts_t *o) {
     /* prompt.doc(projectPromptTemplate, data).block("append").append(resolvedAppendPrompt) */
     tpl_doc_t *pd = prompt_doc("coding-agent/prompts/system/project-prompt.md", data);
     if (append && *append) tpl_doc_add(pd, "append", TPL_APPEND, append, 0);
+    for (size_t i = 0; i < mp.unplaced.n; i++) tpl_doc_add(pd, "append", TPL_APPEND, mp.unplaced.v[i], 0);
+    strvec_free(&mp.unplaced);
+    json_free(instructions);
     char *proj = prompt_doc_render(pd);
     tpl_doc_free(pd);
     char *pt = str_trim(proj);

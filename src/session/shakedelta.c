@@ -66,6 +66,7 @@ static bool valid_op(const json_t *op) {
     if (!json_is_obj(op) || !json_get_str(op, "entryId")) return false;
     const char *k = json_get_str(op, "kind");
     if (str_eq(k, "images") || str_eq(k, "thinking") || str_eq(k, "suppressNote")) return true;
+    if (str_eq(k, "prune")) return json_get_str(op, "toolCallId") && json_get_str(op, "notice");
     const char *lv = json_get_str(op, "level");
     if (!json_get_str(op, "replacement") || !nonneg(json_get(op, "replacementTokens")) ||
         !(str_eq(lv, "compact") || str_eq(lv, "elide") || str_eq(lv, "collapse")))
@@ -202,7 +203,7 @@ static void queue_splice(items_t *items, const json_t *op, json_t *e) {
     if (found) vec_push(items, hit);
 }
 
-static void queue(items_t *items, json_t *path, hmap_t *idx, const json_t *op) {
+static void queue(items_t *items, json_t *path, hmap_t *idx, const json_t *op, int64_t at) {
     void *pos = json_get_str(op, "entryId") ? hmap_get(idx, json_get_str(op, "entryId")) : NULL;
     if (!pos) return;
     json_t *e = json_at(path, (size_t)(uintptr_t)pos - 1);
@@ -229,6 +230,16 @@ static void queue(items_t *items, json_t *path, hmap_t *idx, const json_t *op) {
         return;
     }
     if (!str_eq(role, "toolResult") || !str_eq(json_get_str(m, "toolCallId"), json_get_str(op, "toolCallId"))) return;
+    if (str_eq(k, "prune")) { /* a stale-result prune (omp 6de152e43b): the notice replaces the content */
+        if (json_get(m, "collapsedAt") || json_get_bool(m, "collapsedStub", false)) return;
+        json_t *c = json_arr(), *blk = json_obj();
+        json_set_str(blk, "type", "text");
+        json_set_str(blk, "text", json_get_str(op, "notice"));
+        json_push(c, blk);
+        json_set(m, "content", c);
+        json_set_int(m, "prunedAt", at);
+        return;
+    }
     if (str_eq(k, "toolResult")) {
         char *d = shake_result_digest(json_get_arr(m, "content"));
         bool ok = str_eq(d, json_get_str(op, "digest")) || str_eq(d, json_get_str(op, "persistedDigest"));
@@ -372,7 +383,7 @@ bool shake_project_branch(json_t *path) {
             if (!(id && hmap_has(&idx, id)) && json_is_obj(d) && nonneg(json_get(d, "at")) && json_get_arr(d, "ops")) {
                 items_t items = {0};
                 const json_t *op;
-                json_arr_foreach(json_get_arr(d, "ops"), k, op) if (valid_op(op)) queue(&items, path, &idx, op);
+                json_arr_foreach(json_get_arr(d, "ops"), k, op) if (valid_op(op)) queue(&items, path, &idx, op, json_get_int(d, "at", 0));
                 apply_pass(&items, json_get_int(d, "at", 0));
                 vec_free(&items);
             }

@@ -39,6 +39,10 @@ bool tpl_parameters(const char *tpl, strvec_t *out, char **err);
  * `default`/`wrap`/`length`, `??`/`or`, `is defined`); either list may be NULL */
 bool tpl_parameters_ex(const char *tpl, strvec_t *out, strvec_t *required, char **err);
 
+/* prompt.blocks: the anchor names (`{% block %}` and `{% slot %}`) a template declares, deduplicated, in source order,
+ * appended to `out`. False (and *err) on a syntax error. */
+bool tpl_blocks(const char *tpl, strvec_t *out, char **err);
+
 /* PromptDocument: a template with named anchors ({% block name %}default{% endblock %} or {% slot name %}) and a
  * separate set of contributions per render. Text parts are placed verbatim as blocks; fragment parts are templates
  * rendered with their own context whose headings are re-levelled under the anchor (level 0 = relative). */
@@ -71,6 +75,10 @@ char *prompt_close_code_fence(const char *text);
 char *prompt_load(const char *rel);
 /* load + render (an override that fails to render falls back to the embedded prompt) */
 char *prompt_render(const char *rel, const json_t *ctx);
+/* prompt_render over a document: `place` adds contributions to the document of each template tried (`tpl` is its
+ * source: the user's override, then the bundled prompt when the override fails) */
+typedef void (*tpl_place_fn)(void *ud, tpl_doc_t *d, const char *tpl);
+char *prompt_render_doc(const char *rel, const json_t *ctx, tpl_place_fn place, void *ud);
 /* load + render (empty ctx); fallback text when the prompt is missing */
 char *prompt_load_or(const char *rel, const char *fallback);
 /* prompt.doc() over a bundled prompt (named `rel` in diagnostics); prompt_doc_render reports an error like

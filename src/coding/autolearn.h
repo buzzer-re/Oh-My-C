@@ -13,6 +13,10 @@ typedef struct autolearn autolearn_t;
 
 /* <agentDir>/managed-skills (owned) */
 char *autolearn_managed_dir(void);
+/* learn's requestedSkill: the `skill` payload a call actually requests, NULL for a lesson-only call, including an
+ * object whose name, description and body are all blank strings (strict schemas make `skill` required-nullable and
+ * models fill it with blanks, omp 46b0feb3e7); any non-blank field still goes to skill validation */
+const json_t *autolearn_requested_skill(const json_t *skill);
 /* sanitizeSkillName: trimmed + lowercased name matching ^[a-z0-9][a-z0-9-]{0,63}$ (owned) or NULL with *err */
 char *autolearn_sanitize_skill_name(const char *raw, char **err);
 bool autolearn_valid_skill_name(const char *name);
