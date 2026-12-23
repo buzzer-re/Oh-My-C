@@ -463,6 +463,10 @@ int main(void) {
                                    400, NULL, NULL),
                  AIE_CONTENT_BLOCKED));
     CHECK(retriable("relay: upstream_http2_stream_error"));
+    /* transient WebSocket close codes and a cut tunnel response retry; a pong timeout is left to the timeout classifier
+     * (omp 68c2355940, 00b5b1107a) */
+    CHECK(retriable("websocket closed (1006)") && retriable("tunnel response was cut short"));
+    CHECK(!retriable("websocket closed (1000)"));
     /* the provider error code names the overflow when the wording does not (omp 37730522cc, a88a76b9b7, a37f01da62) */
     static const char CODE_OVERFLOW[] = "400 Input rejected by the model (type=invalid_request_error code=context_window_exceeded)";
     CHECK(aie_is(aie_classify_text(CODE_OVERFLOW, 400, NULL, NULL), AIE_CONTEXT_OVERFLOW));

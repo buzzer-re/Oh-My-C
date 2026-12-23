@@ -146,7 +146,8 @@ static const struct {
      "end of file|eof while parsing|truncated)|json\\.parse:\\s*(?:unterminated string|unexpected end of data)|unexpected "
      "end of json input|unexpected eof|eof while parsing)"},
     {P_STREAM_DROP, RX_ICASE,
-     "stream disconnected before completion|(?:stream|websocket) closed before response\\.completed|stream (?:was )?"
+     "stream disconnected before completion|(?:stream|websocket) closed before response\\.completed|websocket closed "
+     "\\((?:1001|1006|1012|1013)\\)|tunnel (?:closed before the response ended|response was cut short)|stream (?:was )?"
      "interrupted|stream ended before (?:terminal (?:chunk|completion event)|message_(?:start|delta|stop))|socket "
      "disconnected before secure tls connection|\\bupstream_http2_stream_error\\b|upstream http/2 stream failed"},
     {P_OVERFLOW_NO_BODY, RX_ICASE, "\\b4(00|13)\\s*(status code)?\\s*\\(no body\\)"},
