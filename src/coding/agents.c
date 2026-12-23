@@ -64,6 +64,7 @@ typedef struct aref {
     int64_t last_activity; /* ms */
     int64_t active_ms;     /* executor run time of finished runs */
     bool killed;           /* released as an `aborted` tombstone (hub x / cancel_subagent) */
+    char *abort_reason;    /* why the latest run ended aborted (abortReason), NULL when it did not */
     bool executor_run;     /* the current run is an executor run (task spawn / IRC wake): progress tracks it */
     bool lifecycle_open;   /* a `started` lifecycle frame went out without its terminal one */
     char *gist;            /* hub activity: latest intent or `running <tool>` of the current run */
@@ -428,6 +429,7 @@ __attribute__((unused)) static void ref_free(aref_t *r) {
     free(r->model);
     free(r->recent_tail);
     free(r->gist);
+    free(r->abort_reason);
     free(r->session_file);
     free(r->output_path);
     json_free(r->model_override);
@@ -949,6 +951,15 @@ static char *run_turn_steps(aref_t *r, app_t *child, const char *prompt, volatil
     r->gist = NULL;
     r->cancel = NULL;
     r->aborted = *aborted;
+    /* abortReason: the caller's cancel; an internal turn abort names the assistant message's own errorMessage, else no
+     * cause, never blaming the caller (omp 52d9707ad2) */
+    free(r->abort_reason);
+    r->abort_reason = NULL;
+    if (*aborted) {
+        char *em = str_trim(json_get_str(last, "errorMessage"));
+        r->abort_reason = cancel && *cancel ? xstrdup("Cancelled") : *em ? xstrdup(em) : xstrdup("Aborted with no reported cause");
+        free(em);
+    }
     free(r->activity);
     r->activity = NULL;
     char *trim = str_trim(text);
@@ -1007,7 +1018,8 @@ static char *fmt_duration(int64_t ms) {
 /* the model that served the run (`model`, `fallback` when a retry fallback took over from the configured one: omp
  * 2f908adfab) */
 static char *render_summary_ex(const char *id, const char *agent, const char *status, int64_t dur_ms, const char *output,
-                               const char *error, bool aborted, const char *model, bool fallback, const json_t *handed) {
+                               const char *error, const char *abort_reason, const char *model, bool fallback,
+                               const json_t *handed) {
     json_t *c = json_obj();
     json_set_str(c, "id", id);
     json_set_str(c, "agentName", agent);
@@ -1046,8 +1058,8 @@ static char *render_summary_ex(const char *id, const char *agent, const char *st
     }
     json_set_bool(c, "truncated", truncated);
     if (error) json_set_str(c, "error", error);
-    if (aborted) json_set_str(c, "abortReason", "Cancelled");
-    json_set_bool(c, "resumable", aborted);
+    if (abort_reason) json_set_str(c, "abortReason", abort_reason);
+    json_set_bool(c, "resumable", abort_reason != NULL);
     if (json_len(handed)) { /* result-summary.ts handedOffJobs: labels escaped, deadlines as ISO timestamps */
         json_t *hj = json_arr(), *x;
         json_arr_foreach(handed, i, x) {
@@ -1069,8 +1081,8 @@ static char *render_summary_ex(const char *id, const char *agent, const char *st
 }
 
 static char *render_summary(const char *id, const char *agent, const char *status, int64_t dur_ms, const char *output,
-                            const char *error, bool aborted) {
-    return render_summary_ex(id, agent, status, dur_ms, output, error, aborted, NULL, false, NULL);
+                            const char *error) {
+    return render_summary_ex(id, agent, status, dur_ms, output, error, NULL, NULL, false, NULL);
 }
 
 /* the serving model of a finished run: the child's current model, a fallback when it is not the one the run began on */
@@ -1371,7 +1383,7 @@ static char *task_body_run(bgjob_t *job, void *ud, bool *failed) {
         permit_release();
         *failed = true;
         settle_unstarted(r, false);
-        char *s = render_summary(r->id, sp->agent, "failed", mono_ms() - t0, "", err ? err : "failed to start", false);
+        char *s = render_summary(r->id, sp->agent, "failed", mono_ms() - t0, "", err ? err : "failed to start");
         free(err);
         return s;
     }
@@ -1422,8 +1434,10 @@ static char *task_body_run(bgjob_t *job, void *ud, bool *failed) {
     char *served = serving_model(r, child, &fb);
     pthread_mutex_lock(&g_mu);
     json_t *handed = r->handed_off ? json_clone(r->handed_off) : NULL;
+    char *why = aborted && r->abort_reason ? xstrdup(r->abort_reason) : NULL;
     pthread_mutex_unlock(&g_mu);
-    char *sum = render_summary_ex(r->id, sp->agent, status, mono_ms() - t0, text, error, aborted, served, fb, handed);
+    char *sum = render_summary_ex(r->id, sp->agent, status, mono_ms() - t0, text, error, why, served, fb, handed);
+    free(why);
     json_free(handed);
     free(served);
     char *hint = follow_up_hint(r->id, aborted);
@@ -1623,9 +1637,11 @@ static char *wake_body(bgjob_t *job, void *ud, bool *failed) {
         char *served = serving_model(w->ref, w->child, &fb);
         pthread_mutex_lock(&g_mu);
         json_t *handed = w->ref->handed_off ? json_clone(w->ref->handed_off) : NULL;
+        char *why = aborted && w->ref->abort_reason ? xstrdup(w->ref->abort_reason) : NULL;
         pthread_mutex_unlock(&g_mu);
         char *sum = render_summary_ex(w->ref->id, w->ref->agent, aborted ? "aborted" : error ? "failed" : "completed",
-                                      mono_ms() - t0, text, error, aborted, served, fb, handed);
+                                      mono_ms() - t0, text, error, why, served, fb, handed);
+        free(why);
         json_free(handed);
         free(served);
         char *hint = follow_up_hint(w->ref->id, aborted);
