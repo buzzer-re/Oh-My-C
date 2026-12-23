@@ -3760,8 +3760,8 @@ static json_t *run_side_tool(app_t *a, const json_t *call, agent_tool_t *const *
         return m;
     }
     json_t *args = json_is_obj(json_get(call, "arguments")) ? json_clone(json_get(call, "arguments")) : json_obj();
-    if (agent_intent_tracing() && !schema_declares_property(t->parameters, INTENT_FIELD))
-        json_free(json_take(args, INTENT_FIELD));
+    /* the side context declares main's tools, `i` included: a harness intent, not an argument (omp 8f4cbc24af) */
+    if (!schema_declares_property(t->parameters, INTENT_FIELD)) json_free(json_take(args, INTENT_FIELD));
     char *recv = NULL;
     char *verr = schema_validate_args(t->parameters, args, &recv);
     json_t *m;
