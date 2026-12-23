@@ -665,6 +665,13 @@ static json_t *stream_attempt(const ai_model_t *model, const ai_context_t *ctx, 
         ai_stream_opts_init(&def);
         opts = &def;
     }
+    /* persistent is unused once reasoning is off: cleared, so the chat still goes out with reasoning disabled */
+    ai_stream_opts_t unpersisted;
+    if (opts->reasoning == EFFORT_PERSISTENT && (opts->disable_reasoning || opts->force_reasoning_off)) {
+        unpersisted = *opts;
+        unpersisted.reasoning = EFFORT_OFF;
+        opts = &unpersisted;
+    }
     char *perr = persistent_error(model, opts);
     if (perr) {
         json_t *m = ai_error_message(model, "error", perr);

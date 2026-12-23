@@ -988,6 +988,14 @@ static void test_google_request(void) {
     CHECK(json_get_bool(json_path(b, "generationConfig.thinkingConfig"), "includeThoughts", false));
     CHECK_INT(PI(b, "generationConfig.thinkingConfig.thinkingBudget"), 8192);
     CHECK_INT(PI(b, "generationConfig.maxOutputTokens"), 65536);
+    {
+        /* budget thinking keeps the chosen Google service tier (omp 7c35cd32e4) */
+        ai_stream_opts_t to = o;
+        to.service_tier = "flex";
+        json_t *tb = google_build_request(&m, &ctx, &to);
+        CHECK_STR(P(tb, "serviceTier"), "flex");
+        json_free(tb);
+    }
     CHECK(json_is_num(json_path(b, "generationConfig.temperature")));
     CHECK_STR(P(b, "toolConfig.functionCallingConfig.mode"), "ANY");
     /* schema */

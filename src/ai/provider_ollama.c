@@ -18,7 +18,7 @@ static char *ollama_base(const ai_model_t *m) {
 
 static const char *map_think(const ai_model_t *m, const ai_stream_opts_t *o, bool *as_bool, bool *bval) {
     *as_bool = false;
-    if (o->disable_reasoning && m->reasoning) {
+    if ((o->disable_reasoning || o->force_reasoning_off) && m->reasoning) {
         *as_bool = true;
         *bval = false;
         return NULL;

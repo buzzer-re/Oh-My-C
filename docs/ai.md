@@ -102,8 +102,8 @@ followed by its result, text and thinking on the first call and without the turn
   beta). A request carries the session's per-family map (`opts.service_tiers`); `ai_stream()` picks
   the entry for the request's model (Fireworks: `providers.fireworksTier`); an `ultrafast` selection the model cannot
   send resolves to `priority` where the model realizes Fast, so `/ultrafast`, `:ultrafast` and a switch keep Fast
-  there (omp 6ef085418f). The google-generative-ai
-  budget-thinking path does not forward `serviceTier`, like omp.
+  there (omp 6ef085418f). Gemini forwards `serviceTier` on every thinking path, budget thinking included (omp
+  7c35cd32e4).
 - Model speeds (`service_tier.c`, omp `config/service-tier.ts` / `model-selector.ts`): a `:<speed>` selector suffix
   (`fast` priority, `ultrafast`, `slow` flex, `std` clears; unambiguous 2+ character abbreviations), last or right
   before a thinking suffix (`opus:high:fast`). `ai_split_cli_model_speed()` keeps a literal model id whole;
