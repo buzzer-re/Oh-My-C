@@ -1547,6 +1547,7 @@ int agents_spawn(tool_env_t *env, const spawn_spec_t *spec, char **agent_id, cha
     char *label = xasprintf("%s", r->id);
     char *jid = jobs_start(env->jobs, "task", r->id, label, r->id, false, task_body, sp, spawn_free);
     free(label);
+    if (spec->wave) jobs_set_wave(env->jobs, jid, spec->wave);
     pthread_mutex_lock(&g_mu);
     r->job_id = xstrdup(jid);
     *agent_id = xstrdup(r->id);

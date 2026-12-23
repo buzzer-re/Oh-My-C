@@ -68,6 +68,15 @@ char *jobs_publish_failed(jobs_t *j, const char *type, const char *id_hint, cons
 /* the job's settlement is not delivered to the agent (still listed by proc://) */
 void jobs_set_quiet(jobs_t *j, const char *id);
 
+/* deliveryGroup: `id` joins the wave of one `task` call's `wake: "all"` jobs. A member that settles while another of
+ * its wave still runs is held (left out of jobs_undelivered / jobs_take_finished, its owner not woken) for a window, a
+ * quarter of its run between 5 s and 60 s; each later settle restarts it for every member held. The window's end, or no
+ * member running any more (a cancelled one need not finish unwinding), releases them together. */
+void jobs_set_wave(jobs_t *j, const char *id, const char *wave);
+void jobs_set_wave_hold_ms(jobs_t *j, int64_t ms); /* a fixed hold window (tests); 0: the default */
+/* the settled wave members their wave holds now (a wait's heldAtEntry) */
+strvec_t jobs_held_ids(jobs_t *j);
+
 /* a caption being written for a job: shared with the writer's thread, which may outlive the job */
 typedef struct job_caption {
     pthread_mutex_t mu;

@@ -24,6 +24,94 @@ static int fails;
         }                                                                                                              \
     } while (0)
 
+/* ---------- wake: "all" waves (omp job-manager.ts deliveryGroup) ---------- */
+
+static volatile int g_gate[4];
+static volatile int g_notified;
+
+static char *gate_body(bgjob_t *job, void *ud, bool *failed) {
+    volatile int *gate = ud;
+    volatile sig_atomic_t *cancel = job_cancel_flag(job);
+    while (!*gate && !*cancel) sleep_ms(5);
+    *failed = false;
+    return xstrdup("done");
+}
+
+static void count_notify(void *ud) {
+    (void)ud;
+    __atomic_add_fetch(&g_notified, 1, __ATOMIC_SEQ_CST);
+}
+
+static jobs_t *wave_jobs(int64_t hold_ms, size_t n, char **ids) {
+    jobs_t *jm = jobs_new();
+    jobs_set_notify(jm, count_notify, NULL);
+    jobs_set_wave_hold_ms(jm, hold_ms);
+    g_notified = 0;
+    for (size_t i = 0; i < n; i++) {
+        g_gate[i] = 0;
+        char name[8];
+        snprintf(name, sizeof name, "w%zu", i);
+        ids[i] = jobs_start(jm, "task", name, name, NULL, false, gate_body, (void *)&g_gate[i], NULL);
+        jobs_set_wave(jm, ids[i], "wave:test");
+    }
+    return jm;
+}
+
+static void open_gate(jobs_t *jm, int i) {
+    size_t before = jobs_running(jm);
+    g_gate[i] = 1;
+    for (int k = 0; k < 400 && jobs_running(jm) == before; k++) sleep_ms(5);
+}
+
+static void test_waves(void) {
+    char *ids[4];
+    /* a member settling while a sibling runs is held; the last one settling releases the whole wave */
+    jobs_t *jm = wave_jobs(60000, 2, ids);
+    open_gate(jm, 0);
+    strvec_t held = jobs_held_ids(jm);
+    CHECK(jobs_undelivered(jm) == 0 && held.n == 1 && !strcmp(held.v[0], ids[0]) && g_notified == 0);
+    strvec_free(&held);
+    open_gate(jm, 1);
+    CHECK(jobs_undelivered(jm) == 2);
+    json_t *done = jobs_take_finished(jm);
+    CHECK(json_len(done) == 2);
+    json_free(done);
+    for (int k = 0; k < 200 && g_notified == 0; k++) sleep_ms(5);
+    CHECK(g_notified > 0);
+    jobs_free(jm);
+    for (int i = 0; i < 2; i++) free(ids[i]);
+    /* the hold window ends: the held member goes out alone and wakes its owner; a later member settles unheld */
+    jm = wave_jobs(300, 2, ids);
+    open_gate(jm, 0);
+    CHECK(jobs_undelivered(jm) == 0);
+    sleep_ms(500);
+    CHECK(jobs_undelivered(jm) == 1 && g_notified == 1);
+    json_free(jobs_take_finished(jm));
+    open_gate(jm, 1);
+    CHECK(jobs_undelivered(jm) == 1);
+    jobs_free(jm);
+    for (int i = 0; i < 2; i++) free(ids[i]);
+    /* each settle restarts the window for every member held */
+    jm = wave_jobs(400, 3, ids);
+    open_gate(jm, 0);
+    sleep_ms(250);
+    open_gate(jm, 1);
+    sleep_ms(250);
+    CHECK(jobs_undelivered(jm) == 0);
+    sleep_ms(400);
+    CHECK(jobs_undelivered(jm) == 2);
+    jobs_free(jm);
+    for (int i = 0; i < 3; i++) free(ids[i]);
+    /* cancelling the last running member releases the wave before it finishes unwinding */
+    jm = wave_jobs(60000, 2, ids);
+    open_gate(jm, 0);
+    CHECK(jobs_undelivered(jm) == 0);
+    jobs_cancel(jm, ids[1]);
+    CHECK(jobs_undelivered(jm) == 1);
+    jobs_free(jm);
+    for (int i = 0; i < 2; i++) free(ids[i]);
+}
+
 static const char *SCHEMA =
     "{\"type\":\"object\",\"properties\":{"
     "\"mode\":{\"type\":\"string\",\"enum\":[\"fast\",\"safe\"],\"description\":\"Execution mode.\"},"
@@ -351,6 +439,7 @@ int main(void) {
     free(j2);
     free(j3);
     jobs_free(jm);
+    test_waves();
 
     if (fails) fprintf(stderr, "%d failure(s)\n", fails);
     else printf("test_toolcmd ok\n");

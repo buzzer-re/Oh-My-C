@@ -515,6 +515,12 @@ check "task shape"     'Missing `tasks`. Provide a `tasks` array (one subagent p
 # a task result names the model that served it (omp 2f908adfab)
 : > "$T/req.jsonl"; timeout 60 "$B" --model mock/mock-1 --no-session -p 'calls:[["task",{"context":"c","tasks":[{"task":"say:done"}]}],["wait",{}]]' </dev/null >/dev/null 2>&1
 check "task result model" 'status=\"completed\" model=\"mock/mock-1\" duration='  cat "$T/req.jsonl"
+# wake: "all": a result that lands while a sibling runs is held for it, and `wait` returns the wave together; one held
+# when the wait began went out with the rest of its wave (omp 19dabf1021, 2e48e0cd58)
+WAVE='calls:'$(python3 -I -c 'import json; print(json.dumps([["task",{"context":"ctx","wake":"all","tasks":[{"name":"Fast","task":"say:fast done"},{"name":"Slow","task":"seq:"+json.dumps([["bash",{"command":"sleep 3"}]])}]}],["bash",{"command":"sleep 1"}],["wait",{}]]))')
+: > "$T/req.jsonl"; timeout 120 "$B" --model mock/mock-1 --no-session -p "$WAVE" </dev/null >/dev/null 2>&1
+check "task wave"      $'## Completed (2)\n\n### Fast [task] — completed\nLabel: Fast\nDelivery: delivered by this wait with the rest of its wave.'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
+check "task wave spawn" '2 of them share one wave (`wake: \"all\"`): results that land close together deliver as one batch.'  cat "$T/req.jsonl"
 # task.steps: items take ordered steps; each prompt goes out once the previous one was delivered, earlier reports reach
 # the spawner as progress notes (omp 02e8cb9939)
 mkdir -p "$T/steps" && cp "$T/agent/models.yml" "$T/steps/" && printf 'task:\n  steps: true\n' > "$T/steps/config.yml"

@@ -1901,11 +1901,23 @@ char *jobs_render_results(const json_t *jobs) {
 #define WAIT_SETTLE_WINDOW_MS 1500 /* after one watched job settles, near-simultaneous completions share the result */
 #define WAIT_PROGRESS_INTERVAL_MS 500
 
-/* job-control.ts describeDelivery for a wait: a job that settled after the call began was handed over by this wait;
- * one already settled at entry still had its completion push queued (omc delivers every settled job at the next turn
- * boundary), so this snapshot superseded that push. */
-static void describe_delivery(sb_t *b, const json_t *job, const strvec_t *settled_at_entry, int64_t started_at) {
-    if (!strvec_contains(settled_at_entry, json_get_str(job, "jobId") ? json_get_str(job, "jobId") : "")) {
+/* a wait call's entry state: the ids already settled, the settled `wake: "all"` members their wave held, its epoch ms */
+typedef struct {
+    strvec_t settled, held;
+    int64_t started;
+} wait_entry_t;
+
+/* job-control.ts describeDelivery for a wait: a wave member held at entry went out with the rest of its wave; a job
+ * that settled after the call began was handed over by this wait; one already settled at entry still had its completion
+ * push queued (omc delivers every settled job at the next turn boundary), so this snapshot superseded that push. */
+static void describe_delivery(sb_t *b, const json_t *job, const wait_entry_t *entry) {
+    const char *id = json_get_str(job, "jobId") ? json_get_str(job, "jobId") : "";
+    int64_t started_at = entry->started;
+    if (strvec_contains(&entry->held, id)) {
+        sb_append(b, "Delivery: delivered by this wait with the rest of its wave.\n");
+        return;
+    }
+    if (!strvec_contains(&entry->settled, id)) {
         sb_append(b, "Delivery: delivered by this wait \xE2\x80\x94 it finished while you were waiting.\n");
         return;
     }
@@ -1916,11 +1928,10 @@ static void describe_delivery(sb_t *b, const json_t *job, const strvec_t *settle
     free(age);
 }
 
-/* buildJobResult("wait"): the settled jobs, each led by what it was for, then what still runs. `settled_at_entry`: the
- * ids already settled when the call started; `started_at`: its epoch ms. `tails`: an elapsed wait, whose running bash
- * jobs show their new complete output lines (*has_new when one did). */
-static char *job_result_text(jobs_t *jobs, const json_t *done, const strvec_t *settled_at_entry, int64_t started_at, bool tails,
-                             bool *has_new) {
+/* buildJobResult("wait"): the settled jobs, each led by what it was for, then what still runs (a member its wave still
+ * holds is neither). `tails`: an elapsed wait, whose running bash jobs show their new complete output lines (*has_new
+ * when one did). */
+static char *job_result_text(jobs_t *jobs, const json_t *done, const wait_entry_t *entry, bool tails, bool *has_new) {
     if (has_new) *has_new = false;
     sb_t b = SB_INIT;
     const json_t *x;
@@ -1935,7 +1946,7 @@ static char *job_result_text(jobs_t *jobs, const json_t *done, const strvec_t *s
             if (str_eq(status, "completed")) sb_appendf(&b, "Agent: agent://%s, history://%s\n", agent, agent);
             else sb_appendf(&b, "Agent: history://%s\n", agent);
         }
-        if (!str_eq(status, "cancelled")) describe_delivery(&b, x, settled_at_entry, started_at);
+        if (!str_eq(status, "cancelled")) describe_delivery(&b, x, entry);
         const char *res = json_get_str(x, "result");
         if (res && *res) {
             if (json_get_bool(x, "failed", false)) sb_appendf(&b, "Error: %s\n", res);
@@ -2156,7 +2167,7 @@ static void wait_emit_progress(tool_ctx_t *ctx, jobs_t *jobs) {
 typedef enum { WAKE_TIMEOUT, WAKE_JOB, WAKE_MESSAGE, WAKE_ABORT, WAKE_STEER, WAKE_UNANSWERABLE, WAKE_SERVICE } wait_wake_t;
 
 static int wait_run(agent_tool_t *self, tool_ctx_t *ctx, tool_env_t *env, tool_result_t *out, bool idle,
-                    int64_t idle_ended, int64_t idle_waited, const strvec_t *settled_at_entry, int64_t call_started);
+                    int64_t idle_ended, int64_t idle_waited, const wait_entry_t *entry);
 
 static int wait_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args, tool_result_t *out) {
     /* the earlier `task`/`bash`/`eval` calls of the batch register the jobs this call waits on */
@@ -2169,16 +2180,17 @@ static int wait_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
     bool idle = env->wait_idle;
     int64_t idle_ended = env->wait_idle_ended, idle_waited = env->wait_idle_waited_ms;
     env->wait_idle = false;
-    /* stamped once at entry, before any wait: a job already settled here was not handed over by this call */
-    int64_t call_started = now_ms();
-    strvec_t settled_at_entry = jobs_settled_ids(env->jobs);
-    int rc = wait_run(self, ctx, env, out, idle, idle_ended, idle_waited, &settled_at_entry, call_started);
-    strvec_free(&settled_at_entry);
+    /* stamped once at entry, before any wait: a job already settled here was not handed over by this call, unless its
+     * wave held it */
+    wait_entry_t entry = {.started = now_ms(), .settled = jobs_settled_ids(env->jobs), .held = jobs_held_ids(env->jobs)};
+    int rc = wait_run(self, ctx, env, out, idle, idle_ended, idle_waited, &entry);
+    strvec_free(&entry.settled);
+    strvec_free(&entry.held);
     return rc;
 }
 
 static int wait_run(agent_tool_t *self, tool_ctx_t *ctx, tool_env_t *env, tool_result_t *out, bool idle,
-                    int64_t idle_ended, int64_t idle_waited, const strvec_t *settled_at_entry, int64_t call_started) {
+                    int64_t idle_ended, int64_t idle_waited, const wait_entry_t *entry) {
     UNUSED(self);
     if (agents_wait_hand_off(env)) {
         wait_interrupted_result(out);
@@ -2188,7 +2200,7 @@ static int wait_run(agent_tool_t *self, tool_ctx_t *ctx, tool_env_t *env, tool_r
     /* an accepted completion whose delivery has not reached the transcript yet is exactly what this wait is for */
     if (jobs && jobs_undelivered(jobs)) {
         json_t *done = jobs_take_finished(jobs);
-        char *txt = job_result_text(jobs, done, settled_at_entry, call_started, false, NULL);
+        char *txt = job_result_text(jobs, done, entry, false, NULL);
         tool_result_text(out, txt);
         free(txt);
         json_set(out->details, "jobs", wait_job_rows(jobs, done));
@@ -2318,7 +2330,7 @@ static int wait_run(agent_tool_t *self, tool_ctx_t *ctx, tool_env_t *env, tool_r
     } else if (running || (jobs && jobs_undelivered(jobs))) {
         json_t *done = jobs_take_finished(jobs);
         bool has_new = false;
-        char *txt = job_result_text(jobs, done, settled_at_entry, call_started, wake == WAKE_TIMEOUT, &has_new);
+        char *txt = job_result_text(jobs, done, entry, wake == WAKE_TIMEOUT, &has_new);
         /* a wait where everything is still running carries no new information once a later wait exists, unless it
          * showed new output lines */
         out->useless = !json_len(done) && wake != WAKE_SERVICE && !has_new;

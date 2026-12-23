@@ -893,6 +893,14 @@ tools are `exclusive` and mountable as bash tool commands.
   effort changes (`agent://<id>/effort`, fallbacks), a spawner thinking `off` spawns it with thinking off, and a child
   model whose lowest effort is above the cap runs at that floor. With `async.enabled` (the default), each spawn becomes a background
   job and the result is delivered automatically. Otherwise the call blocks.
+- **`wake: "all"` waves** (batch shape, top level and per item; an item's `wake` overrides the call's): the background
+  spawns of one call that resolve to `"all"` share a wave keyed fresh per call (`jobs_set_wave`). A member that settles
+  while a sibling still runs is held for a quarter of its run (5-60 s); each later settle restarts the window for every
+  member held, and the window's end or no member running (a cancelled one need not finish unwinding) releases them,
+  so the owner gets one `async-result` follow-up for the batch. A held member stays out of `jobs_undelivered`, so a
+  `wait` keeps blocking until the release and returns the batch; one held when the wait began reads `Delivery:
+  delivered by this wait with the rest of its wave.`. The spawn feedback says how many share the wave. Like omp, the
+  task description never renders its `wake` guidance (its `asyncEnabled` flag is never set).
 - **Agent ids** (output-manager.ts): a requested name is trimmed and cut to `A-Za-z0-9_-` (48 chars; nothing left: a
   generated name), and is unique without regard to letter case against every id the process handed out and the
   `<id>.jsonl`/`<id>.md` stems already in the artifacts folder; repeats get `-2`, `-3`, … A top-level id also avoids the
