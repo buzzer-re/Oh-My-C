@@ -3,6 +3,7 @@
  * markdown-prose.ts, tiny/message-preproc.ts, pi-tui thinking.ts, session/todo-tracker.ts, utils/tool-call-loop-guard.ts,
  * web/scrapers/types.ts botWallOf) */
 #include "agent/agent.h"
+#include "coding/app.h"
 #include "coding/autothink.h"
 #include "coding/guards.h"
 #include "coding/keywords.h"
@@ -591,6 +592,19 @@ int main(void) {
         json_free(th);
         mm.reasoning = false;
         CHECK(!autothink_provisional(&mm, &e));
+    }
+    { /* a subagent never thinks harder than its spawner; a model floor above the cap is the cap (omp 2a37f428c5) */
+        json_t *th = json_parse_str("{\"efforts\":[\"low\",\"high\",\"xhigh\"]}");
+        ai_model_t mm = {.reasoning = true, .thinking = th};
+        app_t ca = {.effort_ceiling = -1};
+        CHECK(app_cap_effort(&ca, &mm, EFFORT_XHIGH) == EFFORT_XHIGH);
+        ca.effort_ceiling = EFFORT_MEDIUM;
+        CHECK(app_cap_effort(&ca, &mm, EFFORT_XHIGH) == EFFORT_LOW);
+        CHECK(app_cap_effort(&ca, &mm, EFFORT_LOW) == EFFORT_LOW);
+        CHECK(app_cap_effort(&ca, &mm, EFFORT_OFF) == EFFORT_OFF);
+        ca.effort_ceiling = EFFORT_MINIMAL;
+        CHECK(app_cap_effort(&ca, &mm, EFFORT_HIGH) == EFFORT_LOW);
+        json_free(th);
     }
 
     /* todo tracker: does the stop hand control back to the user? */

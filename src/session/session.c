@@ -1442,7 +1442,8 @@ static void build_context_path(const json_t *path, session_context_t *out, const
     ssize_t boundary = -1, compaction = -1;
     /* omp ca42dc150a: a retry-fallback hop is ephemeral, so the thinking level it applied (a chain entry's `:level`)
      * does not outlive it: the level in effect before the first hop wins unless a later change superseded the
-     * hop's own entry */
+     * hop's own entry. Hop entries are not saved choices (omp 4fd1985229): with none other recorded, the path
+     * reports no thinking and the configured default applies */
     bool have_pre = false, from_hop = false, has_thinking = false;
     char *pre_thinking = NULL, *pre_configured = NULL;
     const json_t *prev = NULL;
@@ -1450,8 +1451,8 @@ static void build_context_path(const json_t *path, session_context_t *out, const
         json_t *e = json_at(path, i);
         const char *t = json_get_str(e, "type");
         if (str_eq(t, "thinking_level_change")) {
-            has_thinking = true;
             from_hop = prev && str_eq(json_get_str(prev, "type"), "model_change") && json_get_bool(prev, "resolvedModelIsFallback", false);
+            if (!from_hop) has_thinking = true;
         } else if (str_eq(t, "model_change")) {
             if (!json_get_bool(e, "resolvedModelIsFallback", false)) {
                 have_pre = false;
@@ -1514,6 +1515,11 @@ static void build_context_path(const json_t *path, session_context_t *out, const
     } else {
         free(pre_thinking);
         free(pre_configured);
+        if (!has_thinking) {
+            free(out->thinking);
+            free(out->thinking_configured);
+            out->thinking = out->thinking_configured = NULL;
+        }
     }
     size_t start = (size_t)(boundary + 1);
     if (compaction >= 0) {

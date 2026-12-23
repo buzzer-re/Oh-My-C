@@ -415,6 +415,81 @@ static void row_override(ai_model_t *m, json_t *mv) {
     if (compat_api_has_record(m->api)) m->compat_defaults = NULL;
 }
 
+/* matchesModelOverrideKey: a `modelOverrides` key whose `*` stands for any run of characters, `/` included */
+static bool override_key_matches(const char *key, const char *id) {
+    const char *star = strchr(key, '*');
+    if (!star) return str_eq(key, id);
+    size_t hl = (size_t)(star - key), il = strlen(id);
+    const char *last = strrchr(key, '*'), *tail = last + 1;
+    size_t tl = strlen(tail);
+    if (il < hl + tl || strncmp(id, key, hl) || strcmp(id + il - tl, tail)) return false;
+    size_t pos = hl, end = il - tl;
+    for (const char *p = star + 1; p <= last;) {
+        const char *q = strchr(p, '*');
+        size_t n = (size_t)(q - p);
+        if (n) {
+            const char *at = NULL;
+            for (size_t i = pos; i + n <= end && !at; i++)
+                if (!strncmp(id + i, p, n)) at = id + i;
+            if (!at) return false;
+            pos = (size_t)(at - id) + n;
+        }
+        p = q + 1;
+    }
+    return true;
+}
+
+/* authoredPatchCompat: an authored `maxTokens` states the endpoint's real output ceiling, so OpenAI-family requests clamp
+ * to it instead of the conservative 64k default for catalog limits; explicit `compat` keys still win (omp b973420c70) */
+static void authored_patch_compat(json_t *patch) {
+    if (!json_get(patch, "maxTokens")) return;
+    json_t *clamp = json_obj();
+    json_set_bool(clamp, "clampOutputToModelMax", true);
+    json_set(patch, "compat", compat_merge(clamp, json_get_obj(patch, "compat")));
+    json_free(clamp);
+}
+
+/* layerOverride: `top` over `base` (owned, returned): compat, headers, cost, promptCache and remoteCompaction merge per
+ * field; every other field, thinking included, replaces */
+static json_t *layer_override(json_t *base, const json_t *top) {
+    static const char *const MAPS[] = {"compat", "headers", "cost", "promptCache", "remoteCompaction"};
+    const char *k;
+    json_t *v;
+    json_obj_foreach((json_t *)top, i, k, v) {
+        const json_t *b = json_get(base, k);
+        bool map = false;
+        for (size_t j = 0; j < ARRAY_LEN(MAPS) && !map; j++) map = !strcmp(k, MAPS[j]);
+        if (map && json_is_obj(b) && json_is_obj(v)) {
+            json_t *merged;
+            if (!strcmp(k, "compat")) merged = compat_merge(b, v);
+            else {
+                merged = json_clone(b);
+                const char *fk;
+                json_t *fv;
+                json_obj_foreach(v, f, fk, fv) json_set(merged, fk, json_clone(fv));
+            }
+            json_set(base, k, merged);
+        } else {
+            json_set(base, k, json_clone(v));
+        }
+    }
+    return base;
+}
+
+/* resolveModelOverrideWithAliases: every wildcard key matching the id, layered in file order, with the model's own key
+ * on top (omp 756bd6a05d); owned or NULL */
+static json_t *resolve_model_override(const json_t *overrides, const char *id) {
+    json_t *layered = NULL, *v;
+    const char *k;
+    json_obj_foreach((json_t *)overrides, i, k, v) {
+        if (!json_is_obj(v) || !strchr(k, '*') || !override_key_matches(k, id)) continue;
+        layered = layered ? layer_override(layered, v) : json_clone(v);
+    }
+    const json_t *own = json_get_obj(overrides, id);
+    if (own) layered = layered ? layer_override(layered, own) : json_clone(own);
+    return layered;
+}
+
 /* m->raw is read without the lock: the marked copy replaces it and the old one stays allocated (m's strings and
  * callers borrow from it) */
 static void mark_gone(ai_model_t *m) {
@@ -487,16 +562,35 @@ static void apply_custom(json_t *cfg) {
         json_t *ov = json_get_obj(pv, "modelOverrides");
         const char *mid;
         json_t *mv;
+        bool wild = false;
+        json_obj_foreach(ov, k2, mid, mv) wild |= strchr(mid, '*') != NULL;
+        strvec_t layered_ids = {0};
+        for (size_t k = 0; wild && k < g_bundled; k++) {
+            ai_model_t *m = g_models.v[k];
+            if (!str_eq(m->provider, pid)) continue;
+            json_t *lv = resolve_model_override(ov, m->id);
+            if (!lv) continue;
+            if (json_get(lv, "contextWindow")) m->context_window_pinned = true;
+            strvec_push(&layered_ids, m->id);
+            authored_patch_compat(lv);
+            row_override(m, lv);
+            json_free(lv);
+        }
         json_obj_foreach(ov, k2, mid, mv) {
+            if (strchr(mid, '*') || !json_is_obj(mv) || strvec_contains(&layered_ids, mid)) continue;
             /* direct index lookup: this runs inside catalog_init's pthread_once (catalog_find would re-enter it) */
             char *okey = xasprintf("%s\x1f%s", pid, mid);
             ai_model_t *m = hmap_get(&g_index, okey);
             free(okey);
             if (m) {
-                if (json_get(mv, "contextWindow")) m->context_window_pinned = true;
-                row_override(m, mv);
+                json_t *lv = wild ? resolve_model_override(ov, mid) : json_clone(mv);
+                if (json_get(lv, "contextWindow")) m->context_window_pinned = true;
+                authored_patch_compat(lv);
+                row_override(m, lv);
+                json_free(lv);
             }
         }
+        strvec_free(&layered_ids);
         json_t *models = json_get_arr(pv, "models"), *mm;
         json_arr_foreach(models, k3, mm) {
             json_t *o = json_clone(mm);
@@ -505,7 +599,8 @@ static void apply_custom(json_t *cfg) {
             if (!json_get_str(o, "api")) json_set_str(o, "api", api ? api : "openai-completions");
             if (!json_get_str(o, "baseUrl") && base) json_set_str(o, "baseUrl", base);
             if (headers && !json_get(o, "headers")) json_set(o, "headers", json_clone(headers));
-            /* buildCustomModelOverlay: the provider's compat under the model's */
+            /* buildCustomModelOverlay: the provider's compat under the model's (authored) */
+            authored_patch_compat(o);
             json_t *pcompat = json_get_obj(pv, "compat") ? json_clone(json_get(pv, "compat")) : NULL;
             if (json_get_bool(pv, "disableStrictTools", false)) {
                 if (!pcompat) pcompat = json_obj();

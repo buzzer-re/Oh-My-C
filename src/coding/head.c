@@ -23,6 +23,7 @@ typedef struct {
     json_t *params;  /* name -> parameterHash of each declared tool's schema when it was declared */
     strvec_t active; /* declared tool names */
     int folded_at;   /* forced_seq when it was folded */
+    int moved_at;    /* #modelPrefixEpochs: epoch_seq when a fold last changed this model's bytes (0: never) */
     bool sent;       /* a request sent it: replacing it now changes sent bytes */
 } head_t;
 
@@ -35,6 +36,8 @@ struct heads {
     bool step_due;       /* #stepNoticesDue */
     int forced_seq;      /* forced events so far */
     int restart_seq;     /* forced_seq at the last restart: a persisted head counts as folded then */
+    int prefix_epoch;    /* #prefixEpoch: epoch_seq at the last move of every model's prefix (forced events, restarts) */
+    int epoch_seq;       /* prefix moves so far: each move takes the next value, so epochs never repeat */
     head_t *in_flight;   /* captured by a request that has not gone out */
     bool reply_settled;  /* the session's first reply settled */
     char *pending_key;   /* a dispatched request to this model awaits its reply (written cache) */
@@ -254,7 +257,10 @@ static void commit(app_t *a, struct heads *h, app_render_t *r, json_t *wire, con
     e->params = live_params(a->agent, NULL);
     e->active = live_names(a->agent);
     e->folded_at = h->forced_seq;
-    if (!same) e->sent = false;
+    if (!same) {
+        e->sent = false;
+        e->moved_at = ++h->epoch_seq; /* a fold moves only its own model's prefix */
+    }
     agent_set_system_prompt_parts(a->agent, json_clone(e->system));
     agent_set_wire_tools(a->agent, json_clone(e->wire), key, n);
     app_render_commit(a, r);
@@ -353,21 +359,39 @@ void head_propose(app_t *a) {
     pthread_mutex_unlock(&h->mu);
 }
 
+int head_sent_form_epoch(app_t *a, const ai_model_t *m) {
+    struct heads *h = heads_of(a);
+    size_t n;
+    char *key = agent_model_key(m, &n);
+    pthread_mutex_lock(&h->mu);
+    head_t *e = find_head(h, key, n);
+    int epoch = MAX(h->prefix_epoch, e ? e->moved_at : 0);
+    pthread_mutex_unlock(&h->mu);
+    free(key);
+    return epoch;
+}
+
 void head_force(app_t *a) {
     if (!a->agent) return;
     struct heads *h = heads_of(a);
     pthread_mutex_lock(&h->mu);
     h->forced_seq++;
+    h->prefix_epoch = ++h->epoch_seq;
     head_propose(a);
     pthread_mutex_unlock(&h->mu);
 }
 
-bool head_refresh(app_t *a) {
+bool head_reload(app_t *a, void (*reload)(app_t *a), bool fold) {
     if (!a->agent) return false;
-    /* disk edits no event reported: context files, rules and skills are read again */
+    struct heads *h = heads_of(a);
+    pthread_mutex_lock(&h->mu);
+    json_t *sys0 = h->cur ? json_clone(h->cur->system) : NULL, *wire0 = h->cur ? json_clone(h->cur->wire) : NULL;
+    pthread_mutex_unlock(&h->mu);
+    /* the runtime's reload owns skill rediscovery; a reload may itself fold the head when a fold is free */
+    reload(a);
+    /* disk edits no event reported: context files and rules are read again (omp re-renders them on every rebuild) */
     discovery_t fresh = {0};
-    discover_all(a->cwd, &fresh, a->opts.no_context_files, a->opts.no_skills, a->opts.no_rules);
-    discovery_add_explicit_skills(&fresh, &a->skill_paths);
+    discover_all(a->cwd, &fresh, a->opts.no_context_files, true, a->opts.no_rules);
     pthread_mutex_lock(&a->mu);
     SWAP_VEC(a->disc.files, fresh.files);
     bool swap_rules = !a->agent->running; /* a running stream reads the rules TTSR holds */
@@ -377,10 +401,14 @@ bool head_refresh(app_t *a) {
         ttsr_free(a->ttsr);
         a->ttsr = ttsr_new(&a->disc);
     }
-    if (!a->opts.no_skills && !discovery_same_skills(&a->disc, &fresh)) autolearn_adopt_skills(a, &fresh);
     discovery_free(&fresh);
+    if (!fold) { /* `/reload keep`: the new head is proposed, held while the cache is warm */
+        head_propose(a);
+        json_free(sys0);
+        json_free(wire0);
+        return false;
+    }
 
-    struct heads *h = heads_of(a);
     pthread_mutex_lock(&h->mu);
     bool differs = true;
     if (a->model && h->cur) {
@@ -397,8 +425,12 @@ bool head_refresh(app_t *a) {
         free(key);
     }
     if (differs) head_force(a);
+    /* nothing left to apply: still a change when the reload's own fold moved the committed head */
+    bool moved = !differs && (!h->cur || !json_equal(h->cur->system, sys0) || !json_equal(h->cur->wire, wire0));
     pthread_mutex_unlock(&h->mu);
-    return differs;
+    json_free(sys0);
+    json_free(wire0);
+    return differs || moved;
 }
 
 void head_before_call(app_t *a) {
@@ -458,6 +490,7 @@ void head_restart(app_t *a) {
     if (!a->agent) return;
     struct heads *h = heads_of(a);
     pthread_mutex_lock(&h->mu);
+    h->prefix_epoch = ++h->epoch_seq; /* a transcript change: every model's prefix may move */
     for (size_t i = 0; i < h->v.n; i++) head_obj_free(h->v.v[i]);
     h->v.n = 0;
     h->cur = h->in_flight = NULL;

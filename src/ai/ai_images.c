@@ -296,32 +296,70 @@ json_t *ai_normalize_images(const json_t *images, const ai_model_t *m, bool auto
 typedef struct {
     int64_t drops;
     int64_t inline_bytes;
-    int64_t budget; /* INT64_MAX = no byte budget */
+    int64_t budget;  /* INT64_MAX = no byte budget */
+    json_t *evicted; /* ImageEvictionMemory set (object keyed by image key), or NULL */
 } clamp_t;
 
 static bool needs_drop(const clamp_t *s) { return s->drops > 0 || s->inline_bytes > s->budget; }
 
-/* clampContent for one message; returns true when changed */
+/* mayClamp: new drops are due, or remembered evictions may apply */
+static bool may_clamp(const clamp_t *s) { return needs_drop(s) || json_len(s->evicted) > 0; }
+
+/* evictionMessageKey: the message's identity across requests, NULL for a role the clamps never touch. Owned. */
+static char *eviction_message_key(const json_t *msg) {
+    const char *role = json_get_str(msg, "role");
+    if (str_eq(role, "toolResult")) return xasprintf("toolResult:%s", json_get_str(msg, "toolCallId") ? json_get_str(msg, "toolCallId") : "");
+    if (str_eq(role, "user") || str_eq(role, "developer")) return xasprintf("%s:%lld", role, (long long)json_get_int(msg, "timestamp", 0));
+    return NULL;
+}
+
+/* `<message key>#<content digest>`: content, not position, since the transforms between the clamps move blocks and a
+ * re-encoded image is a different image to the byte clamp. Owned. */
+static char *image_key(const char *scope, const json_t *b) {
+    const char *d = json_get_str(b, "data");
+    if (!d || !*d) d = json_get_str(b, "url") ? json_get_str(b, "url") : "";
+    uint64_t v = hash_wyhash(0, d, strlen(d));
+    char buf[16];
+    int i = (int)sizeof buf - 1;
+    buf[i] = 0;
+    do {
+        buf[--i] = "0123456789abcdefghijklmnopqrstuvwxyz"[v % 36];
+        v /= 36;
+    } while (v && i > 0);
+    return xasprintf("%s#%s", scope, buf + i);
+}
+
+/* clampContent for one message; returns true when changed. Images the eviction memory holds are always dropped, and
+ * every image this clamp drops joins it. */
 static bool clamp_message(json_t *msg, clamp_t *s) {
     json_t *c = input_content(msg);
-    if (!c || !needs_drop(s)) return false;
+    if (!c || !may_clamp(s)) return false;
+    char *scope = s->evicted ? eviction_message_key(msg) : NULL;
     bool changed = false;
     int dropped = 0;
     for (size_t i = 0; i < json_len(c);) {
         json_t *b = json_at(c, i);
-        if (is_image(b) && needs_drop(s)) {
-            int64_t bytes = s->budget == INT64_MAX ? 0 : (int64_t)inline_bytes(b);
-            if (s->drops > 0 || (s->inline_bytes > s->budget && bytes > 0)) {
+        if (is_image(b)) {
+            char *key = scope ? image_key(scope, b) : NULL;
+            bool remembered = key && json_get(s->evicted, key);
+            int64_t bytes = remembered || s->budget == INT64_MAX ? 0 : (int64_t)inline_bytes(b);
+            if (remembered || (needs_drop(s) && (s->drops > 0 || (s->inline_bytes > s->budget && bytes > 0)))) {
+                if (!remembered) {
+                    if (s->drops > 0) s->drops--;
+                    s->inline_bytes -= bytes;
+                    if (key) json_set_bool(s->evicted, key, true);
+                }
                 json_free(json_arr_remove(c, i));
-                if (s->drops > 0) s->drops--;
-                s->inline_bytes -= bytes;
                 changed = true;
                 dropped++;
+                free(key);
                 continue;
             }
+            free(key);
         }
         i++;
     }
+    free(scope);
     if (!changed) return false;
     if (json_len(c) == 0) {
         json_push(c, text_block(AI_IMAGE_OMISSION_TEXT));
@@ -352,13 +390,42 @@ static int64_t stepped_excess(int64_t excess, int64_t budget) {
     return (excess + step - 1) / step * step;
 }
 
-/* clampProviderContextImages */
-static bool clamp_count(json_t *messages, const ai_model_t *m) {
+/* dropEvictedImages: forget keys whose message left the context, then drop the images the memory still holds (with
+ * the usual omission notes), so the count steps over the rest */
+static bool drop_evicted(json_t *messages, json_t *evicted) {
+    if (!json_len(evicted)) return false;
+    json_t *present = json_obj(), *msg;
+    json_arr_foreach(messages, i, msg) {
+        char *k = eviction_message_key(msg);
+        if (k) json_set_bool(present, k, true);
+        free(k);
+    }
+    strvec_t gone = {0};
+    const char *k;
+    json_t *v;
+    json_obj_foreach(evicted, i, k, v) {
+        const char *hash = strrchr(k, '#');
+        char *scope = hash ? xstrndup(k, (size_t)(hash - k)) : xstrdup(k);
+        if (!json_get(present, scope)) strvec_push(&gone, k);
+        free(scope);
+    }
+    for (size_t i = 0; i < gone.n; i++) json_del(evicted, gone.v[i]);
+    strvec_free(&gone);
+    json_free(present);
+    clamp_t s = {0, 0, INT64_MAX, evicted};
+    bool changed = false;
+    json_arr_foreach(messages, i, msg) changed |= clamp_message(msg, &s);
+    return changed;
+}
+
+/* clampProviderContextImages; with `evicted` the images it holds are always dropped, the steps count the rest, and
+ * every newly dropped image joins it: fewer images never bring an evicted one back */
+static bool clamp_count(json_t *messages, const ai_model_t *m, json_t *evicted) {
+    bool changed = evicted && drop_evicted(messages, evicted);
     int total = count_images(messages);
     int budget = ai_image_count_budget(m);
-    if (total <= budget) return false;
-    clamp_t s = {MIN((int64_t)total, stepped_excess((int64_t)total - budget, budget)), 0, INT64_MAX};
-    bool changed = false;
+    if (total <= budget) return changed;
+    clamp_t s = {MIN((int64_t)total, stepped_excess((int64_t)total - budget, budget)), 0, INT64_MAX, evicted};
     json_t *msg;
     json_arr_foreach(messages, i, msg) changed |= clamp_message(msg, &s);
     return changed;
@@ -445,7 +512,7 @@ static int64_t other_request_bytes(const json_t *messages, const json_t *system,
 #define REQUEST_ENVELOPE_BYTES 64000
 
 /* clampProviderContextImageBytes */
-static bool clamp_bytes(json_t *messages, const ai_model_t *m, const json_t *system, const json_t *tools) {
+static bool clamp_bytes(json_t *messages, const ai_model_t *m, const json_t *system, const json_t *tools, json_t *evicted) {
     int64_t budget = ai_inline_image_byte_budget(m);
     if (budget < 0) return false;
     int64_t inl = 0;
@@ -453,7 +520,7 @@ static bool clamp_bytes(json_t *messages, const ai_model_t *m, const json_t *sys
     json_arr_foreach(messages, i, msg) inl += sent_image_bytes(msg);
     if (inl == 0) return false;
     int64_t body = ai_request_body_byte_limit(m);
-    clamp_t s = {0, inl, budget};
+    clamp_t s = {0, inl, budget, evicted};
     bool changed = false;
     if (body < 0) {
         if (inl <= budget) return false;
@@ -491,13 +558,13 @@ static bool clamp_bytes(json_t *messages, const ai_model_t *m, const json_t *sys
     return changed;
 }
 
-bool ai_prepare_context_images(json_t *messages, const ai_model_t *m, const json_t *system, const json_t *tools) {
+bool ai_prepare_context_images(json_t *messages, const ai_model_t *m, const json_t *system, const json_t *tools, json_t *evicted) {
     if (!json_is_arr(messages) || !m) return false;
     bool changed = false;
-    if (m->input_image) changed |= clamp_count(messages, m);
+    if (m->input_image) changed |= clamp_count(messages, m, evicted);
     changed |= stb_rewrite(messages, m);
     changed |= drop_unreadable(messages);
-    if (m->input_image) changed |= clamp_bytes(messages, m, system, tools);
+    if (m->input_image) changed |= clamp_bytes(messages, m, system, tools, evicted);
     return changed;
 }
 

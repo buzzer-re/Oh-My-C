@@ -812,12 +812,34 @@ static void test_fallback_image_budget(const char *dir) {
             json_t *msg = json_parse_str("{\"role\":\"user\",\"content\":[{\"type\":\"image\",\"data\":\"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==\",\"mimeType\":\"image/png\"}]}");
             json_push(msgs, msg);
         }
-        ai_prepare_context_images(msgs, &m, NULL, NULL);
+        ai_prepare_context_images(msgs, &m, NULL, NULL, NULL);
         int left = 0;
         json_t *msg, *b;
         json_arr_foreach(msgs, i, msg) json_arr_foreach(json_get_arr(msg, "content"), k, b) left += str_eq(json_get_str(b, "type"), "image");
         CHECK(left == total - 12);
         json_free(msgs);
+    }
+    /* ImageEvictionMemory (omp fa42b655ce): images dropped for the count budget stay dropped while the memory holds,
+     * so a later request with fewer images (a pruned result) does not bring the oldest ones back */
+    {
+        json_t *evicted = json_obj();
+        for (int pass = 0; pass < 2; pass++) {
+            int total = pass == 0 ? 55 : 45;
+            json_t *msgs = json_arr();
+            for (int i = 0; i < total; i++) {
+                char *s = xasprintf("{\"role\":\"user\",\"timestamp\":%d,\"content\":[{\"type\":\"image\",\"data\":\"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==\",\"mimeType\":\"image/png\"}]}", i + 1);
+                json_push(msgs, json_parse_str(s));
+                free(s);
+            }
+            ai_prepare_context_images(msgs, &m, NULL, NULL, evicted);
+            int left = 0;
+            json_t *msg, *b;
+            json_arr_foreach(msgs, i, msg) json_arr_foreach(json_get_arr(msg, "content"), k, b) left += str_eq(json_get_str(b, "type"), "image");
+            CHECK(left == total - 12);
+            CHECK(json_len(evicted) == 12);
+            json_free(msgs);
+        }
+        json_free(evicted);
     }
     m.input_image = false;
     m.provider = "openrouter";

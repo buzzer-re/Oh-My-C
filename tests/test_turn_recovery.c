@@ -129,7 +129,7 @@ static ssize_t turn_end_of(const char *spec) {
 /* a branch from a compact spec, one entry per letter: u user prompt, a assistant stop, A interrupted-turn abort
  * (recovery: no completedAt), L the same abort written live (completedAt), I user-interrupt abort, s eval snapshot
  * message, S eval snapshot custom_message, x extension prompt custom_message, d display-only custom_message,
- * e signal session_exit, n normal session_exit */
+ * b a user `!` command (bashExecution), e signal session_exit, n normal session_exit */
 static json_t *branch_of(const char *spec) {
     json_t *b = json_arr();
     for (const char *p = spec; *p; p++) {
@@ -156,6 +156,10 @@ static json_t *branch_of(const char *spec) {
             break;
         case 'S': e = json_parse_str("{\"type\":\"custom_message\",\"customType\":\"eval-state-context\",\"content\":\"eval\",\"display\":false}"); break;
         case 'c': e = json_parse_str("{\"type\":\"reset_boundary\"}"); break;
+        case 'b':
+            e = json_parse_str("{\"type\":\"message\",\"message\":{\"role\":\"bashExecution\",\"command\":\"omc update\",\"output\":\"ok\","
+                               "\"exitCode\":0}}");
+            break;
         case 'x': e = json_parse_str("{\"type\":\"custom_message\",\"customType\":\"extension-prompt\",\"content\":\"check the build\",\"display\":true}"); break;
         case 'd':
             e = json_parse_str("{\"type\":\"custom_message\",\"customType\":\"bash-row\",\"content\":\"ls\",\"display\":true,\"excludeFromContext\":true}");
@@ -186,6 +190,9 @@ static void restore_tails(void) {
     CHECK(!restorable("uaSeA"));  /* the snapshot as a custom_message entry */
     CHECK(!restorable("uasde"));  /* a display-only custom message cannot start a turn */
     CHECK(!restorable("ua"));
+    /* a command the user ran neither starts nor ends a turn (omp be816475a0) */
+    CHECK(!restorable("uabe"));
+    CHECK(restorable("ube"));
     /* a genuine cut-off turn still goes on */
     CHECK(restorable("useA"));    /* mid-turn snapshot, then a shutdown */
     CHECK(restorable("uAeA"));    /* a restored request cut off again */
@@ -479,26 +486,27 @@ int main(void) {
 
     /* isRetryableError: committed text is never replayed; buffered text (print mode, subagents) and thinking are */
     m = turn(STALL, "t");
-    CHECK(!tr_is_retryable_error(m, true));
-    CHECK(tr_is_retryable_error(m, false));
+    CHECK(!tr_is_retryable_error(m, TEXT_SINK_COMMITTED));
+    CHECK(tr_is_retryable_error(m, TEXT_SINK_BUFFERED));
+    CHECK(tr_is_retryable_error(m, TEXT_SINK_DISCARDABLE)); /* --mode json: the consumer drops the failed attempt */
     json_free(m);
     m = turn(STALL, "h");
-    CHECK(tr_is_retryable_error(m, true));
+    CHECK(tr_is_retryable_error(m, TEXT_SINK_COMMITTED));
     json_free(m);
     m = turn(STALL, "");
-    CHECK(tr_is_retryable_error(m, true));
+    CHECK(tr_is_retryable_error(m, TEXT_SINK_COMMITTED));
     json_free(m);
     m = turn("prompt is too long", "");
-    CHECK(!tr_is_retryable_error(m, true)); /* overflow: compaction, not retry */
+    CHECK(!tr_is_retryable_error(m, TEXT_SINK_COMMITTED)); /* overflow: compaction, not retry */
     json_free(m);
     /* tool calls paired with synthetic `executed: false` results are replay-safe for a retriable error */
     m = turn(SOCK, "c");
-    CHECK(tr_is_retryable_error(m, true));
-    CHECK(tr_unexecuted_tool_calls_replay_safe(m, true, 0));
-    CHECK(!tr_unexecuted_tool_calls_replay_safe(m, true, 1));
+    CHECK(tr_is_retryable_error(m, TEXT_SINK_COMMITTED));
+    CHECK(tr_unexecuted_tool_calls_replay_safe(m, TEXT_SINK_COMMITTED, 0));
+    CHECK(!tr_unexecuted_tool_calls_replay_safe(m, TEXT_SINK_COMMITTED, 1));
     json_free(m);
     m = turn(SOCK, "tc");
-    CHECK(!tr_is_retryable_error(m, true)); /* committed text beside the call */
+    CHECK(!tr_is_retryable_error(m, TEXT_SINK_COMMITTED)); /* committed text beside the call */
     json_free(m);
 
     /* classifyResolvedInterruptedToolTurn == "stream-stall" */
@@ -515,20 +523,21 @@ int main(void) {
     /* handleCommittedTextStreamStall eligibility */
     bool reset;
     m = turn(SOCK, "t");
-    CHECK(tr_committed_text_stall(m, true, false, &reset) && !reset);
-    CHECK(!tr_committed_text_stall(m, false, false, &reset)); /* buffered text replays instead */
+    CHECK(tr_committed_text_stall(m, TEXT_SINK_COMMITTED, false, &reset) && !reset);
+    CHECK(!tr_committed_text_stall(m, TEXT_SINK_BUFFERED, false, &reset)); /* buffered text replays instead */
+    CHECK(tr_committed_text_stall(m, TEXT_SINK_DISCARDABLE, false, &reset)); /* json text continues from what streamed */
     json_free(m);
     m = turn(STALL, "ht");
-    CHECK(tr_committed_text_stall(m, true, false, &reset));
+    CHECK(tr_committed_text_stall(m, TEXT_SINK_COMMITTED, false, &reset));
     json_free(m);
     m = turn(STALL, "tc");
-    CHECK(!tr_committed_text_stall(m, true, false, &reset) && !reset); /* tool turns resume instead */
+    CHECK(!tr_committed_text_stall(m, TEXT_SINK_COMMITTED, false, &reset) && !reset); /* tool turns resume instead */
     json_free(m);
     m = turn(STALL, "h");
-    CHECK(!tr_committed_text_stall(m, true, false, &reset)); /* no text shown */
+    CHECK(!tr_committed_text_stall(m, TEXT_SINK_COMMITTED, false, &reset)); /* no text shown */
     json_free(m);
     m = turn("400 invalid_request_error: bad", "t");
-    CHECK(!tr_committed_text_stall(m, true, false, &reset) && reset);
+    CHECK(!tr_committed_text_stall(m, TEXT_SINK_COMMITTED, false, &reset) && reset);
     json_free(m);
 
     json_t *r = tr_stream_stall_reminder(2);
@@ -663,7 +672,7 @@ int main(void) {
         json_free(own);
     }
 
-    { /* a retry-fallback hop's own thinking level does not outlive it on resume (omp ca42dc150a) */
+    { /* a retry-fallback hop's own thinking level does not outlive it on resume (omp ca42dc150a, 4fd1985229) */
         json_t *path = json_parse_str("[{\"type\":\"model_change\",\"model\":\"p/a\"},"
                                       "{\"type\":\"thinking_level_change\",\"thinkingLevel\":\"high\"},"
                                       "{\"type\":\"model_change\",\"model\":\"p/b\",\"resolvedModelIsFallback\":true},"
@@ -686,6 +695,19 @@ int main(void) {
                               "{\"type\":\"thinking_level_change\",\"thinkingLevel\":\"medium\"}]");
         session_build_context_for(path, &c);
         CHECK(c.thinking && !strcmp(c.thinking, "medium"));
+        session_context_free(&c);
+        json_free(path);
+        /* a hop's entry is no saved choice: with nothing else recorded the default applies (omp 4fd1985229) */
+        path = json_parse_str("[{\"type\":\"model_change\",\"model\":\"p/a\"},"
+                              "{\"type\":\"model_change\",\"model\":\"p/b\",\"resolvedModelIsFallback\":true},"
+                              "{\"type\":\"thinking_level_change\",\"thinkingLevel\":\"xhigh\",\"configured\":\"xhigh\"}]");
+        session_build_context_for(path, &c);
+        CHECK(!c.thinking && !c.thinking_configured);
+        session_context_free(&c);
+        /* a pick after the hop is saved */
+        json_push(path, json_parse_str("{\"type\":\"thinking_level_change\",\"thinkingLevel\":\"low\"}"));
+        session_build_context_for(path, &c);
+        CHECK(c.thinking && !strcmp(c.thinking, "low"));
         session_context_free(&c);
         json_free(path);
     }

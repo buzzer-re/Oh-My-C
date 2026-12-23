@@ -51,7 +51,8 @@ turns = [b for b in reqs if b not in ho]
 print("refreshes=%d handoff_tail=%s compaction=%s next_has_doc=%s" % (sum(b.get("max_tokens") == 0 or b.get("stream") is False for b in reqs), tail,
       ",".join(map(str, cmp)), "## Goal" in json.dumps(turns[-1]["messages"]) if turns else None))' "$T/cw-bridge.jsonl" "$T/cwagent"
 # committed request heads (omp b71f0e1662): a host tool registered while the prompt cache is warm is held (same system
-# prompt and tools, a hidden tool-roster notice), /refresh folds it, and a second /refresh has nothing to apply
+# prompt and tools, a hidden tool-roster notice), /reload keep keeps holding it, /refresh (the /reload alias) folds it,
+# and /reload tree then has nothing to apply and no subagents (omp b9a42ecc92)
 mkdir -p "$T/hhagent"
 printf 'providers:\n  anthropic:\n    modelOverrides:\n      claude-opus-4-6:\n        promptCache:\n          short: 300\n' > "$T/hhagent/models.yml"
 printf 'modelRoles:\n  default: anthropic/claude-opus-4-6\nproviders:\n  cacheWarming: off\n' > "$T/hhagent/config.yml"
@@ -66,4 +67,5 @@ roster-notice True
 folded-tools True
 notice-once True
 goal-declared True
-outputs Applied the held context changes. The next request rewrites the cached prompt (one cache break). | Nothing to apply; the model already has the current context."  cat "$T/hh.out"
+outputs Reloaded. Changes are held for the warm prompt cache; \`/reload\` applies them now. | Applied the held context changes. The next request rewrites the cached prompt (one cache break). | Nothing to apply; the model already has the current context.
+No live subagents to reload. | Usage: /reload [tree] [keep]"  cat "$T/hh.out"

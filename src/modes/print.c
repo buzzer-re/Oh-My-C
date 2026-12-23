@@ -4,6 +4,7 @@
 #include "coding/guards.h"
 #include "coding/postmortem.h"
 #include "coding/restore.h"
+#include "coding/turn_recovery.h"
 #include "mcp/mcp.h"
 #include "tools/tools.h"
 #include "tui/ansi.h"
@@ -30,6 +31,14 @@ static void json_listener(void *ud, const agent_event_t *ev) {
     json_t *j = agent_event_to_json(ev);
     out_json_line(j);
     json_free(j);
+}
+
+/* printableEvent's default case: the session's own events (auto_retry_start / _end, model and thinking changes, cache
+ * warming, goal updates) print as they are; an error message_end followed by auto_retry_start is an attempt the
+ * consumer drops */
+static void json_session_event(void *ud, const json_t *ev) {
+    UNUSED(ud);
+    out_json_line(ev);
 }
 
 typedef struct {
@@ -176,6 +185,10 @@ int run_print_mode(app_t *a, const print_opts_t *o) {
     if (o->json) {
         agent_subscribe(a->agent, json_listener, NULL);
         a->notice = notice_json;
+        /* setTextOutput("discardable"): the consumer drops an attempt whose error message_end is followed by
+         * auto_retry_start, so streamed text does not block a replay */
+        a->text_sink = TEXT_SINK_DISCARDABLE;
+        a->session_event = json_session_event;
         json_t *hdr = json_obj();
         json_set_str(hdr, "type", "session");
         json_set_str(hdr, "id", session_id(a->session));
@@ -188,7 +201,7 @@ int run_print_mode(app_t *a, const print_opts_t *o) {
     } else {
         agent_subscribe(a->agent, text_listener, &tu);
         a->notice = notice_stderr;
-        a->text_buffered = true; /* setTextOutputCommitted(false): text prints after the run settles */
+        a->text_sink = TEXT_SINK_BUFFERED; /* setTextOutput("buffered"): text prints after the run settles */
     }
     int rc = 0;
     guards_disable_stop_reminders(a); /* omp print mode: todo reminders never start extra turns */

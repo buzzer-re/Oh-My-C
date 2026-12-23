@@ -21,7 +21,9 @@ request that does not declare form elicitation gets -32021 naming it.
 `--strict` enforces the lifecycle like rmcp: a first request other than initialize makes it exit with an error on
 stderr. `--discover-legacy` answers server/discover with a result that lists only handshake-era revisions.
 `--lazy` serves lazy loaders shaped like Kata's `load_*`: `load_extra` adds `extra_tool` and announces it before its
-reply, `load_extra_late` replies first and announces it afterwards (no call to the server running)."""
+reply, `load_extra_late` replies first and announces it afterwards (no call to the server running).
+`--many` adds the MANY tools (auth_* and cloud_* prefix groups, root verbs; mcp.namespaceThreshold): each answers
+"<tool> <arguments as JSON>"."""
 import json, os, sys, time
 
 FULL = "--full" in sys.argv[1:]
@@ -35,6 +37,9 @@ REJECT_MODERN = "--reject-modern" in sys.argv[1:]
 REJECT_MODERN_BARE = "--reject-modern-bare" in sys.argv[1:]
 STRICT = "--strict" in sys.argv[1:]
 DISCOVER_LEGACY = "--discover-legacy" in sys.argv[1:]
+MANY = "--many" in sys.argv[1:]
+MANY_TOOLS = ["auth_get_user", "auth_list_roles", "auth_rotate_key", "cloud_start_vm", "cloud_stop_vm", "cloud_list_zones",
+              "cloud_resize_disk", "get_status", "list_items", "search_docs", "send_mail", "ping"]
 first_request = [True]
 listen_id = [None]
 notified = [False]
@@ -165,6 +170,9 @@ for line in sys.stdin:
                           "inputSchema": {"type": "object", "properties": {}}})
         if EXTRA_TOOL:
             tools.append({"name": EXTRA_TOOL, "description": "Extra tool", "inputSchema": EXTRA_SCHEMA})
+        if MANY:
+            tools += [{"name": n, "description": "Mock " + n.replace("_", " "),
+                       "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}}} for n in MANY_TOOLS]
         if LAZY:
             tools += [{"name": n, "description": "Load extra tools", "inputSchema": {"type": "object", "properties": {}}}
                       for n in ("load_extra", "load_extra_late")]
@@ -184,6 +192,9 @@ for line in sys.stdin:
                 time.sleep(0.2)
                 send({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"})
             continue
+        if MANY and name in MANY_TOOLS:
+            send({"jsonrpc": "2.0", "id": msg.get("id"), "result": {"content": [{"type": "text", "text": name + " " + json.dumps(msg["params"].get("arguments") or {}, sort_keys=True)}]}})
+            continue
         if name == "change_prompts":
             extra_prompt[0] = True
             send({"jsonrpc": "2.0", "method": "notifications/prompts/list_changed"})
@@ -193,6 +204,8 @@ for line in sys.stdin:
             res = {"content": [{"type": "text", "text": "client " + json.dumps(client_info[0])}]}
         elif msg["params"]["arguments"].get("text") == "__meta__":  # what the call carried in _meta (a progress token)
             res = {"content": [{"type": "text", "text": "meta " + json.dumps(msg["params"].get("_meta"))}]}
+        elif msg["params"]["arguments"].get("text") == "__args__":  # the arguments as the server received them
+            res = {"content": [{"type": "text", "text": "args " + json.dumps(msg["params"]["arguments"], sort_keys=True)}]}
         elif msg["params"]["arguments"].get("text") == "__slow__":  # outlasts a 1 s server timeout
             time.sleep(2.5)
             res = {"content": [{"type": "text", "text": "too late"}]}

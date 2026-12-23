@@ -10,6 +10,7 @@ Display commands (used by tests/tui/compare.sh to exercise transcript views):
   - "fail:<status>:<msg>"    reply with an HTTP error (non-retryable for 400/401/403/404); a <msg> containing ZEROALLOW
                              adds `x-ratelimit-limit-req-minute: 0`
   - "streamfail:<text>"      stream <text>, then an in-stream error chunk
+  - "streamerr:<msg>|<text>" the same with <msg> as the error message (e.g. a retryable "503 Service Unavailable")
   - "failfor:<secs>:<status>:<msg>|<prompt>" requests for this prompt within <secs> of the first reply like "fail:"
                              (the transport's immediate retries included), later ones answer <prompt> like a prompt
   - "chunks:<JSON list>"     one content delta per string as is (a ["r", <text>] item is a reasoning_content delta)
@@ -356,7 +357,7 @@ class H(BaseHTTPRequestHandler):
             btw = u.startswith("<btw>") and "\nQuestion:\n" in u
             if btw:  # /btw side question: the question picks the display command, else a fixed markdown answer
                 u = u.split("\nQuestion:\n", 1)[1].rsplit("\n</btw>", 1)[0]
-                if u.partition(":")[0] not in ("md", "think", "slow", "streamfail"):
+                if u.partition(":")[0] not in ("md", "think", "slow", "streamfail", "read", "bash"):
                     u = "say:**Side answer** for `" + u + "`:\n- first point\n- second point"
             if u.startswith("title:") or "Generate" in (body.get("messages", [{}])[0].get("content") or "")[:0]:
                 pass
@@ -411,7 +412,7 @@ class H(BaseHTTPRequestHandler):
                     chunks.append({**base, "choices": [{"index": 0, "delta": {"content": w + " "}}]})
                 chunks.append({**base, "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]})
                 name = None
-            elif kind in ("md", "think", "slow", "streamfail"):
+            elif kind in ("md", "think", "slow", "streamfail", "streamerr"):
                 name = None
                 d = lambda **k: {**base, "choices": [{"index": 0, "delta": k}]}
                 if kind == "md":
@@ -425,11 +426,13 @@ class H(BaseHTTPRequestHandler):
                 elif kind == "slow":
                     secs, _, text = rest.partition(":")
                     time.sleep(float(secs or 1)); pace = max(pace, 0.15)
+                elif kind == "streamerr":
+                    msg, _, text = rest.partition("|")
                 else:
-                    text = rest
+                    text, msg = rest, "mock stream failure"
                 for i in range(0, len(text), 16): chunks.append(d(content=text[i:i+16]))
-                if kind == "streamfail":
-                    chunks.append({"error": {"message": "mock stream failure", "type": "server_error"}})
+                if kind in ("streamfail", "streamerr"):
+                    chunks.append({"error": {"message": msg, "type": "server_error"}})
                 else:
                     chunks.append({**base, "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]})
             elif kind == "edit": name, args = "edit", {"input": rest.replace("\\n", "\n")}

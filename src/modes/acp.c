@@ -4,6 +4,7 @@
  * while the stdin reader keeps dispatching (cancel, steering, client responses). */
 #define _GNU_SOURCE /* memmem, strcasestr, vasprintf: glibc before 2.38 declares them only with it */
 #include "tools/jobtext.h"
+#include <ctype.h>
 #include "coding/postmortem.h"
 #include "coding/slashcmd.h"
 #include "coding/turn_recovery.h"
@@ -1008,6 +1009,9 @@ static void push_available_commands(asess_t *s) {
     json_set(u, "availableCommands", slash_acp_available_commands(s->app));
     notify_update(s->id, u);
 }
+
+/* subscribeCommandMetadataChanged: reloaded skills or file commands re-advertise the palette */
+static void push_available_commands_cb(void *ud) { push_available_commands(ud); }
 
 /* MCP prompts/list_changed: the prompt catalog changed, re-advertise the palette
  * (subscribeCommandMetadataChanged -> #emitAvailableCommandsUpdate) */
@@ -2363,6 +2367,9 @@ static asess_t *open_record(acp_t *a, const char *cwd, const char *resume, const
     acp_mcp_callbacks(s);
     app->plan_mode_changed = acp_plan_mode_changed;
     app->plan_mode_changed_ud = s;
+    app->reload_task_agents = true; /* #reloadPluginState: refreshAgentDiscovery */
+    app->commands_changed = push_available_commands_cb;
+    app->commands_changed_ud = s;
     app->plan_approval_choice = acp_plan_choice;
     app->plan_approval_no_form = !caps_form(a);
     app->set_plan_mode = acp_set_plan_mode;
@@ -2938,12 +2945,29 @@ static void session_response(asess_t *s, json_t *r) {
     json_set(r, "modes", mode_state(s));
 }
 
+/* normalizePathForComparison: the resolved path (symlinks followed where it exists), case-folded on Windows */
+static char *comparable_path(const char *p) {
+    char *n = norm_path(p), *r = path_real(n);
+    if (r) free(n);
+    else r = n;
+#ifdef _WIN32
+    for (char *c = r; *c; c++) *c = (char)tolower((unsigned char)*c);
+#endif
+    return r;
+}
+
 static bool assert_cwd(const json_t *id, asess_t *s, const char *cwd) {
-    char *want = norm_path(cwd), *have = norm_path(s->app->cwd);
+    /* a symlink spelling of the loaded cwd is the same directory (omp 9c8b5a1add) */
+    char *want = comparable_path(cwd), *have = comparable_path(s->app->cwd);
     bool ok = str_eq(want, have);
-    if (!ok) reply_internalf(id, "ACP session %s is already loaded for %s, not %s", s->id, have, want);
     free(want);
     free(have);
+    if (!ok) {
+        want = norm_path(cwd), have = norm_path(s->app->cwd);
+        reply_internalf(id, "ACP session %s is already loaded for %s, not %s", s->id, have, want);
+        free(want);
+        free(have);
+    }
     return ok;
 }
 

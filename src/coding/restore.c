@@ -101,6 +101,9 @@ static ssize_t find_tail(json_t *const *ents, size_t n) {
         }
         const json_t *m = msg_of(e);
         if (!m) continue;
+        /* a command the user ran (`!`, `$`) neither starts nor ends a turn: a turn finished before it stays finished
+         * (omp be816475a0) */
+        if (has_role(m, "bashExecution") || has_role(m, "pythonExecution")) continue;
         if (is_eval_state(m)) {
             if (snapshot < 0) snapshot = (ssize_t)i;
             continue;

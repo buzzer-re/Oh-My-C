@@ -780,6 +780,17 @@ done
 # MCP stdio server bridged as mcp__<server>_<tool>
 printf '{"mcpServers":{"mockmcp":{"command":"python3","args":["-I","%s"]}}}' "$ROOT/tests/e2e/mock_mcp.py" > "$T/agent/mcp.json"
 check "mcp tool"       "mcp echo: hi-mcp"  "$B" --model mock/mock-1 -p 'call:mcp__mockmcp_echo_text:{"text":"hi-mcp"}'
+# an MCP server with more than mcp.namespaceThreshold (12) tools presents as one `mcp-<server>` bash command whose tools
+# group by shared name prefixes, with help at every level (omp 67cd01da3c)
+mkdir -p "$T/mcpns" && cp "$T/agent/models.yml" "$T/mcpns/"
+printf '{"mcpServers":{"mockmcp":{"command":"python3","args":["-I","%s","--many"]}}}' "$ROOT/tests/e2e/mock_mcp.py" > "$T/mcpns/mcp.json"
+NS=(env OMC_CODING_AGENT_DIR="$T/mcpns" "$B" --model mock/mock-1 --no-session -p)
+check "mcp ns help"    $'Groups:\n  auth: get_user, list_roles, rotate_key\n  cloud: list_zones, resize_disk, start_vm, stop_vm\n\nCommands:\n  echo_text  Echo text back'  "${NS[@]}" 'bash:mcp-mockmcp --help'
+check "mcp ns catalog" "- \`mcp-mockmcp\` — MCP server mockmcp: 13 tools as subcommands in groups auth, cloud member=False"  python3 -I -c 'import json,sys
+s=[json.loads(l) for l in open(sys.argv[1])][-1]["messages"][0]["content"]
+s=s if isinstance(s,str) else json.dumps(s, ensure_ascii=False)
+print(next(l for l in s.split("\n") if "mcp-mockmcp" in l), "member=%s" % ("mcp__mockmcp_auth_get_user" in s))' "$T/req.jsonl"
+check "mcp ns run"     $'Tool said: auth_get_user {"id": "7"}\ncloud_list_zones {}\nping {}\nmcp-mockmcp: unknown command `nope` (groups: auth, cloud; commands: echo_text, get_status, list_items, ping, search_docs, send_mail)\nmcp-mockmcp: run `mcp-mockmcp --help`\nrc=2'  "${NS[@]}" 'bash:mcp-mockmcp auth get-user --id 7; mcp-mockmcp cloud_list_zones; mcp-mockmcp ping; mcp-mockmcp nope; echo rc=$?'
 # MCP tool failures as omp's formatMCPToolFailure diagnostics (mcp/errors.ts): the server dies mid-call; a JSON-RPC
 # error whose data carries secrets and a request id
 check "mcp tool eof"   'Tool said: MCP failure\nserver: mockmcp\ntool: echo_text\ntransport: stdio\nstage: receive\nfailure: eof\nretryable: no\nmessage: MCP subprocess exited with code 3 before responding\ncode: 3\nnext: The connection was lost after the request was sent, so it may already have run; check its effect before retrying.' \
@@ -790,6 +801,20 @@ check "mcp tool rpc"   'message: MCP error -32000: boom Bearer [redacted]\ncode:
 # next step; an expired session is re-initialized and the call retried once (omp e86bc4fe6e)
 check "mcp progress token" 'Tool said: meta {"progressToken": '  "$B" --model mock/mock-1 -p 'call:mcp__mockmcp_echo_text:{"text":"__meta__"}'
 check "mcp expired session" 'recovered after re-initialize'  "$B" --model mock/mock-1 -p 'call:mcp__mockmcp_echo_text:{"text":"__expired__"}'
+# optional "" and {} are harness placeholders the server never sees, unless the property's schema pins "" (an enum, a
+# const or a pattern accepting it: omp 351525ffe9, cce9b8edab)
+python3 -I - "$T/pinmcp.json" "$ROOT/tests/e2e/mock_mcp.py" <<'PY'
+import json, sys
+schema = {"type": "object", "properties": {"text": {"type": "string"}, "note": {"type": "string"}, "keep": {"type": "string", "enum": ["", "a"]},
+                                           "bad": {"type": "string", "pattern": "^x"}, "any": {"type": "string", "pattern": "^x?$"},
+                                           "meta": {"type": "object"}}, "required": ["text"]}
+json.dump({"mcpServers": {"mockmcp": {"command": "python3", "args": ["-I", sys.argv[2]],
+                                      "env": {"MOCK_MCP_EXTRA_TOOL": "pin", "MOCK_MCP_EXTRA_SCHEMA": json.dumps(schema)}}}}, open(sys.argv[1], "w"))
+PY
+cp "$T/agent/mcp.json" "$T/mcp.json.keep"; cp "$T/pinmcp.json" "$T/agent/mcp.json"
+check "mcp optional placeholders" 'args {"any": "", "keep": "", "text": "__args__"}' \
+    "$B" --model mock/mock-1 --no-session -p 'call:mcp__mockmcp_pin:{"text":"__args__","note":"","keep":"","bad":"","any":"","meta":{}}'
+cp "$T/mcp.json.keep" "$T/agent/mcp.json"
 printf '{"mcpServers":{"mockmcp":{"command":"python3","args":["-I","%s"],"timeout":1000}}}' "$ROOT/tests/e2e/mock_mcp.py" > "$T/agent/mcp.json"
 check "mcp call timeout" 'failure: timeout\nretryable: no\nmessage: Request timeout after 1000ms\nnext: Raise this server'"'"'s `timeout` (ms) in its MCP config or set OMP_MCP_TIMEOUT_MS; the request outcome is unknown.' \
     "$B" --model mock/mock-1 --mode json -p 'call:mcp__mockmcp_echo_text:{"text":"__slow__"}'
@@ -1283,7 +1308,7 @@ check "acp retry"      "acp retry ok"  python3 -I "$ROOT/tests/e2e/acp_retry.py"
 timeout 120 python3 -I "$ROOT/tests/e2e/acp_session.py" "$B" "$ROOT/tests/e2e/mock_mcp.py" > "$T/acp_session.out" 2>&1 </dev/null
 for c in init configOptions bootstrap "fs read" "fs write" "fs write saved bytes" "fs write unpersisted" terminal usage_update "turn usage" "terminal signal" "steering idle" \
          set_config_option "plan no form" "empty session" refusal "provider failure" "fork close" "stub close" "load replay" resume elicitation "mcp servers" "mcp details" "mcp acp servers" \
-         "plan role model" "cancel tool update" "plain replay" "hidden replay"; do
+         "plan role model" "cancel tool update" "plain replay" "hidden replay" "symlink cwd"; do
     check "acp $c" "ok $c" cat "$T/acp_session.out"
 done
 # tool approval (WP-10): tools.approvalMode tiers, tools.approval policies, restricted folders, CLI flags
@@ -1490,6 +1515,14 @@ check "gemini-cli retired" 'No models matching "google-gemini-cli/"'  "${GENV[@]
 check "antigravity retired" 'No models matching "google-antigravity/"'  "${GENV[@]}" "$B" models google-antigravity/
 check "antigravity login"  "Unknown OAuth provider 'google-antigravity'"  "${GENV[@]}" bash -c 'printf "no\n" | "$0" login google-antigravity' "$B"
 if [ -f "$T/auth.json.bak" ]; then mv "$T/auth.json.bak" "$T/agent/auth.json"; else rm -f "$T/agent/auth.json"; fi
+# wildcard modelOverrides keys layer in file order under the model's own key (omp 756bd6a05d)
+mkdir -p "$T/wovr"
+printf 'providers:\n  anthropic:\n    modelOverrides:\n      "claude-*":\n        contextWindow: 123000\n        maxTokens: 1111\n      "*-opus-4-6":\n        maxTokens: 2222\n      claude-opus-4-6:\n        contextWindow: 333000\n' > "$T/wovr/models.yml"
+check "wildcard overrides" $'claude-opus-4-5          │    123K │    1.1K'  env OMC_CODING_AGENT_DIR="$T/wovr" ANTHROPIC_API_KEY=x "$B" models claude-opus-4-
+check "wildcard own key"  $'claude-opus-4-6          │    333K │    2.2K'  env OMC_CODING_AGENT_DIR="$T/wovr" ANTHROPIC_API_KEY=x "$B" models claude-opus-4-
+# an authored maxTokens is the request's cap on openai-compatible hosts, not the 64k catalog clamp (omp b973420c70)
+mkdir -p "$T/amax" && sed 's/^        maxTokens: 4096$/        maxTokens: 131072/' "$T/agent/models.yml" > "$T/amax/models.yml"
+check "authored maxTokens" "cap 131072"  bash -c "OMC_CODING_AGENT_DIR='$T/amax' timeout 30 '$B' --model mock/mock-1 --no-session -p 'say:x' >/dev/null 2>&1 </dev/null; python3 -I -c 'import json,sys; r=[json.loads(l) for l in open(sys.argv[1])][-1]; print(\"cap\", r.get(\"max_completion_tokens\", r.get(\"max_tokens\")))' '$T/req.jsonl'"
 # Cursor agent (Connect + protobuf over HTTP/1.1: RunSSE stream + BidiAppend unary appends, exec channel, KV blobs)
 CPORT=$((PORT + 3))
 MOCK_LOG="$T/cursor.jsonl" MOCK_CURSOR_TOKEN=cur-token python3 -I "$ROOT/tests/e2e/mock_cursor.py" $CPORT & CPID=$!

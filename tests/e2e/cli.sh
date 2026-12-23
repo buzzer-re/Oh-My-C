@@ -68,6 +68,17 @@ check "cli template miss" "ENOENT: no such file or directory, open '$T/none.md'"
 printf 'Old {{#if x}}y{{/if}}\n' > "$T/tpl-hbs.md"
 check "cli template hbs"  'error: Invalid system prompt template: TemplateError: Handlebars syntax is no longer supported: write `{% if x %}…{% endif %}`, `{% for x in xs %}…{% endfor %}` and `{{ value }}` (line 1:7: Old {{#if x}}y{{/if}})'  "$B" --system-prompt-template "$T/tpl-hbs.md" -p x
 check "cli template hbs rc" "rc=1"  bash -c "'$B' --system-prompt-template '$T/tpl-hbs.md' -p x >/dev/null 2>&1 </dev/null; echo rc=\$?"
+# a malformed discovered SYSTEM_TEMPLATE.md warns and renders the bundled prompt instead of failing the launch; CLI prompt
+# files are read again on every rebuild (`/reload` applies an edit, an unreadable one keeps its last text); a
+# --system-prompt path that cannot be inspected fails the launch (omp 2bddecdb0b)
+mkdir -p "$T/stpl/.omc" && cp "$T/tpl-hbs.md" "$T/stpl/.omc/SYSTEM_TEMPLATE.md"
+check "cli disc template bad" "You are omc's trusted coding assistant."  bash -c "cd '$T/stpl' && '$B' render-system"
+check "cli prompt files"  $'first True\nreloaded True\nkept True\noutputs Applied the held context changes. The next request rewrites the cached prompt (one cache break). | Nothing to apply; the model already has the current context.'  python3 -I "$ROOT/tests/e2e/prompt_files_rpc.py" "$B" "$T/req.jsonl" "$T/pfiles"
+if [ "$(id -u)" != 0 ]; then
+    mkdir -p "$T/noperm" && chmod 000 "$T/noperm"
+    check "cli prompt eacces" "EACCES: permission denied, stat '$T/noperm/sp.md'"  "$B" --system-prompt "$T/noperm/sp.md" -p x
+    chmod 755 "$T/noperm"
+fi
 mkdir -p .omc/commands
 printf -- '---\ndescription: Bad\n---\nOld {{#if x}}y{{/if}} $1\n' > .omc/commands/hbscmd.md
 check "cmd template hbs"  'TemplateError: /hbscmd: Handlebars syntax is no longer supported: write `{% if x %}…{% endif %}`, `{% for x in xs %}…{% endfor %}` and `{{ value }}` (line 1:7: Old {{#if x}}y{{/if}} $1)'  "$B" --model mock/mock-1 --no-session -p "/hbscmd one"

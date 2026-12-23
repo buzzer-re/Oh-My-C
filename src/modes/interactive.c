@@ -3556,6 +3556,21 @@ static void modelpreset_tui(ui_t *u, const char *arg) {
                       modelpreset_picked, pp);
 }
 
+/* `/reload` in the TUI: the text handler once the MCP servers reconnected (on the UI thread) */
+typedef struct {
+    ui_t *u;
+    char *line;
+} reload_job_t;
+
+static void reload_run(void *p) {
+    reload_job_t *j = p;
+    slash_result_t res;
+    slash_execute_text_report(j->u->app, j->line, tui_slash_output, tui_slash_report, j->u, &res);
+    slash_result_free(&res);
+    free(j->line);
+    free(j);
+}
+
 static bool handle_command_inner(ui_t *u, const char *line);
 /* a command may rename, replace or move the session: the terminal title follows */
 static bool handle_command(ui_t *u, const char *line) {
@@ -3927,6 +3942,14 @@ static bool handle_command_inner(ui_t *u, const char *line) {
     } else if (!strcmp(cmd, "switch-folder")) { /* omc-only */
         if (u->worker_running) add_notice(u, "warning", "Wait for the current turn to finish before switching sessions.");
         else ui_overlay_session_switch(u);
+    } else if (!strcmp(cmd, "reload")) { /* reloadTuiPluginState reconnects the MCP servers, then handleReload */
+        reload_job_t *j = xcalloc(1, sizeof *j);
+        j->u = u;
+        j->line = xstrdup(line);
+        bool tree, keep;
+        /* a usage error reloads nothing; a focused subagent view reloads only its own skills */
+        if (!slash_parse_reload_args(arg, &tree, &keep) || u->app->opts.subagent) reload_run(j);
+        else ui_mcp_reload_then(u, reload_run, j);
     } else if (!strcmp(cmd, "compact")) { /* builtin-lifecycle.ts compact handleTui + handleCompactCommand */
         const char *mode;
         char *focus, *err = NULL;
@@ -4085,6 +4108,7 @@ static bool subagent_command(const char *name, const char *args, bool *tui) {
         ok = none || str_eq(verb, "view") || str_eq(verb, "stats") || str_eq(verb, "diagnose") || str_eq(verb, "queue");
     else if (str_eq(name, "session")) ok = none || (str_eq(verb, "info") && bare);
     else if (str_eq(name, "todo")) ok = none;
+    else if (str_eq(name, "reload")) ok = slash_parse_reload_args(args, &(bool){false}, &(bool){false});
     else {
         static const char *const ANY[] = {"changelog", "context", "dirs", "extended-context", "rename", "sampling",
                                           "share", "skillful", "slow", "stats", "tools", "trace", NULL};
@@ -5101,6 +5125,7 @@ int run_interactive_mode(app_t *a, const char *initial) {
     a->notice_ud = &u;
     a->wake = ui_wake;
     a->wake_ud = &u;
+    a->reload_task_agents = true; /* reloadTuiPluginState: refreshAgentDiscovery */
     a->env->ui.ask = ui_ask;
     a->env->ui.form = ui_form;
     a->env->ui.tool_frame = ui_tool_frame;

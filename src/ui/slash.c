@@ -14,6 +14,7 @@
 #include "coding/slashcmd.h"
 
 #include "coding/advisor.h"
+#include "coding/head.h"
 #include "coding/modelctl.h"
 #include "mcp/mcp.h"
 
@@ -151,6 +152,9 @@ static char *live_description(void *ud, const char *name) {
         if (win <= 0) return xstrdup("Compact: context unavailable");
         return xasprintf("Compact: context %d%% used", (int)lround(pct));
     }
+    if (!strcmp(name, "reload")) /* reloadTargetHoldsChange: the focused subagent, else main */
+        return xstrdup(head_held(u->view ? u->view : a) ? "Reload: changes held to fold; /reload applies them now"
+                                                        : "Reload: nothing held to fold; picks up disk edits");
     if (!strcmp(name, "tools")) {
         size_t n = a->agent->tools.n;
         return n ? xasprintf("Tools: %zu active / %zu available", n, n) : xstrdup("Tools: none available");
@@ -257,10 +261,15 @@ static int slash_args(void *ud, const char *name, const char *arg, tui_ac_result
         free(low);
         return 0;
     }
+    /* buildReloadArgumentCompletions: each option notes whether context changes are held for the warm cache */
+    const char *note = !strcmp(c->name, "reload") ? head_held(u->view ? u->view : u->app) ? "changes held to fold" : "nothing held to fold"
+                                                  : NULL;
     for (size_t i = 0; i < c->nsubs; i++) {
         if (strncmp(c->subs[i].name, low, strlen(low))) continue;
         char *val = xasprintf("%s ", c->subs[i].name);
-        tui_ac_result_add(out, val, c->subs[i].name, c->subs[i].description);
+        char *desc = note ? xasprintf("%s (%s)", c->subs[i].description, note) : NULL;
+        tui_ac_result_add(out, val, c->subs[i].name, desc ? desc : c->subs[i].description);
+        free(desc);
         char *h = sub_remainder(&c->subs[i], strlen(low));
         strvec_push(&out->ghosts, h ? h : "");
         free(h);

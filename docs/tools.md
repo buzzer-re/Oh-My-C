@@ -113,7 +113,16 @@ catalog (`tools.commandDocs`: `inline`/`builtins`/`catalog`, `tools.commandInlin
 (`coding/xdnotice.c`) the UI shows `toolCommands: Tool commands: added …; removed …` (`tools.commandNotices`) and the
 next user prompt carries a hidden `tool-command-mount-notice` naming the net change the model has not seen yet.
 
-Not ported: the eval shell bridge's tool commands (omp `eval/shell-bridge.ts`).
+A mounted MCP server with more than `mcp.namespaceThreshold` tools (default 12; `0` disables) presents as one
+`mcp-<server>` command (omp 67cd01da3c, `mcp/namespaces.ts`, `tools/mcp-commands.ts`): its tools (sanitized, the
+server prefix stripped) split into prefix groups (`auth_*`, `cloud_*`) when at least two non-verb prefixes of three or
+more tools cover half the server; `mcp-<server> [<group>] <command> ARGS` runs one tool through the usual dispatch under
+that command path, `<group>_<command>` and dashes for underscores also resolve, `--help` works at every level
+(`prompts/tools/mcp-command-help.md`, `mcp-command-group-help.md`) and an unknown word exits 2. The catalog, route
+guidance, `/tools` and the mount notices list the `mcp-<server>` command (summary `mcp-command-summary.md`) instead of
+its members.
+
+Not ported: the eval shell bridge's tool commands (omp `eval/shell-bridge.ts`) and the eval-side MCP namespaces.
 
 ## Internal URLs
 
@@ -424,6 +433,9 @@ call to it runs, every session sees.
   credential-redacted JSON-RPC `data`, and the next step. A retryable connection-class failure gets one reconnect and
   replay (`isRetriableConnectionError`, which also covers an expired HTTP session: `Unknown or expired session`, as a
   JSON-RPC error or HTTP status); a stdio server that exits mid-call reports its exit code and is never replayed.
+- Arguments (tool-bridge.ts `omitUnusedOptionalArgs`): an optional property left as `""` or `{}` is a harness
+  placeholder and is not sent, unless the property's schema pins `""` (an `enum`, a `const`, or a non-empty
+  `pattern`) and validates it as a whole; a pattern that does not compile fails that validation.
 - Deadlines (timeout.ts `resolveMCPRequestDeadline`): handshakes and listings use the configured timeout
   (`OMP_MCP_TIMEOUT_MS`, else the server's `timeout`, else 30 s). A `tools/call` without a configured timeout gets
   10 minutes, raised to the wait its own arguments ask for plus 30 s (`timeout`, `timeout_ms`, `timeoutInSeconds`,

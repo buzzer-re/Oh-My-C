@@ -1000,6 +1000,27 @@ static void hook_prepare(void *ud, agent_t *ag, ai_stream_opts_t *o) {
     if (ag == a->agent && a->requests) o->observer = reqtrace_observer(reqmon_begin(a->requests, ag->model));
 }
 
+void app_prepare_images(app_t *a, json_t *messages, const ai_model_t *m, const json_t *system, const json_t *tools) {
+    if (!m) return;
+    int epoch = head_sent_form_epoch(a, m);
+    char *id = xasprintf("%s/%s", m->provider, m->id);
+    pthread_mutex_lock(&a->images_mu);
+    json_t *scope = json_get_obj(a->image_evictions, id);
+    if (!scope || json_get_int(scope, "epoch", -1) != epoch) { /* a moved epoch forgets the previous evictions */
+        scope = json_obj();
+        json_set_int(scope, "epoch", epoch);
+        json_set(scope, "evicted", json_obj());
+        json_set(a->image_evictions, id, scope);
+    }
+    ai_prepare_context_images(messages, m, system, tools, json_get_obj(scope, "evicted"));
+    pthread_mutex_unlock(&a->images_mu);
+    free(id);
+}
+
+static void hook_prepare_images(void *ud, agent_t *ag, json_t *messages, const json_t *system, const json_t *tools) {
+    app_prepare_images(ud, messages, ag->model, system, tools);
+}
+
 /* prepareConversationRequest: the main loop's turns carry the Persistent controls; another agent on this transform (the
  * auto-learn capture) replays them as a side request of the main conversation */
 static json_t *hook_prepare_context(void *ud, agent_t *ag, const ai_stream_opts_t *o, const json_t *messages) {
@@ -1828,33 +1849,32 @@ static int hook_should_retry(void *ud, agent_t *ag, const json_t *assistant, int
         if (u) billed = json_get_int(u, "input", 0) + json_get_int(u, "cacheRead", 0) + json_get_int(u, "cacheWrite", 0);
         return (cmp_auto(a, CMP_OVERFLOW, true, billed) & CMP_COMMITTED) != 0;
     }
-    /* turn-recovery.ts (agent_end): a tool turn interrupted by a mid-stream transport failure resumes with its
-     * synthetic results; otherwise a retryable error replays the turn unless it already showed text or ran
-     * tools; a transport failure after committed text keeps the partial turn and continues with a reminder */
-    bool committed = !a->text_buffered;
-    bool resolved_stall = tr_resolved_interrupted_tool_turn(assistant, ag->cancel);
-    bool retryable = resolved_stall || tr_is_retryable_error(assistant, committed);
-    if (!retryable) {
-        bool reset = false;
-        bool stall = settings_bool("retry.enabled", true) && tr_committed_text_stall(assistant, committed, ag->cancel, &reset);
-        if (reset) a->stall_continues = 0;
-        if (stall) {
-            if (++a->stall_continues <= TR_STREAM_STALL_CONTINUE_MAX) {
-                LOGI("Stream failed after committed text; continuing with resume reminder (attempt %d): %s",
-                     a->stall_continues, err ? err : "");
-                *append = tr_stream_stall_reminder(a->stall_continues);
-                return AGENT_RETRY_CONTINUE;
-            }
-            LOGW("Stream kept stalling after committed text past retry cap (%d attempts)", a->stall_continues - 1);
-            a->stall_continues = 0;
+    /* turn-recovery.ts (agent_end): a transport failure after streamed text keeps the partial turn and continues with
+     * a reminder (checked first: discardable text could replay, but continuing keeps what streamed); a tool turn
+     * interrupted by a mid-stream transport failure resumes with its synthetic results; otherwise a retryable error
+     * replays the turn unless it already showed committed text or ran tools */
+    text_sink_t sink = (text_sink_t)a->text_sink;
+    bool reset = false;
+    bool stall = settings_bool("retry.enabled", true) && tr_committed_text_stall(assistant, sink, ag->cancel, &reset);
+    if (reset) a->stall_continues = 0;
+    if (stall) {
+        if (++a->stall_continues <= TR_STREAM_STALL_CONTINUE_MAX) {
+            LOGI("Stream failed after committed text; continuing with resume reminder (attempt %d): %s", a->stall_continues,
+                 err ? err : "");
+            *append = tr_stream_stall_reminder(a->stall_continues);
+            return AGENT_RETRY_CONTINUE;
         }
+        LOGW("Stream kept stalling after committed text past retry cap (%d attempts)", a->stall_continues - 1);
+        a->stall_continues = 0;
     }
+    bool resolved_stall = tr_resolved_interrupted_tool_turn(assistant, ag->cancel);
+    bool retryable = resolved_stall || tr_is_retryable_error(assistant, sink);
     /* resolved stream-stall tools and proven-unexecuted calls keep their assistant/result pair */
     uint32_t eid = aie_classify_message(assistant);
     const json_t *rsd = json_get_obj(assistant, "stopDetails");
     bool classifier_refusal = str_eq(json_get_str(rsd, "type"), "refusal") || str_eq(json_get_str(rsd, "type"), "sensitive");
     bool preserve = resolved_stall || ((classifier_refusal || aie_retriable(eid) || (eid & AIE_MALFORMED_FUNCTION_CALL)) &&
-                                       tr_unexecuted_tool_calls_replay_safe(assistant, committed, 0));
+                                       tr_unexecuted_tool_calls_replay_safe(assistant, sink, 0));
     int again = preserve ? AGENT_RETRY_PRESERVE : AGENT_RETRY_REPLAY;
     if (!settings_bool("retry.enabled", true)) return false;
     if (attempt == 0) { /* a new retry saga: resolveRetry cleared the last one's walk */
@@ -2339,6 +2359,7 @@ static void install_agent(app_t *a) {
     ag->max_turns = a->opts.max_turns;
     ag->hooks.prepare_request = hook_prepare;
     ag->hooks.prepare_context = hook_prepare_context;
+    ag->hooks.prepare_images = hook_prepare_images;
     if (!a->requests) a->requests = reqmon_new();
     ag->hooks.on_request = hook_on_request;
     ag->hooks.before_request = hook_before_request;
@@ -2481,9 +2502,12 @@ void app_render_base(app_t *a, app_render_t *r) {
                            .tool_names = &names,
                            .disc = &a->disc,
                            .custom_prompt = a->sys_custom,
-                           .custom_template = a->opts.subagent ? NULL : a->opts.system_prompt_template,
-                           .model_key = a->model ? label : NULL,
                            .append_prompt = a->sys_append,
+                           .custom_prompt_file = a->opts.system_prompt_file,
+                           .append_prompt_file = a->opts.append_system_prompt_file,
+                           .template_file = a->opts.subagent ? NULL : a->opts.system_prompt_template_file,
+                           .prompt_files = a->prompt_files,
+                           .model_key = a->model ? label : NULL,
                            .subagent = a->opts.subagent,
                            .print_mode = a->opts.print_mode,
                            .no_memory = a->opts.no_memory,
@@ -2506,7 +2530,7 @@ void app_render_base(app_t *a, app_render_t *r) {
     json_free(mounted);
     /* toolCommandCatalogNames: the mounted commands count as delivered when block 0 carries the tool-command docs */
     const char *b0 = json_sv(json_at(r->blocks, 0));
-    r->catalog_delivered = !a->sys_custom && b0 && *tc_docs && strstr(b0, tc_docs);
+    r->catalog_delivered = !a->sys_custom && !a->opts.system_prompt_file && b0 && *tc_docs && strstr(b0, tc_docs);
     free(tc_docs);
     free(label);
     strvec_free(&names);
@@ -2612,7 +2636,48 @@ static const ai_model_t *restore_session_model(const session_context_t *sc, cons
     return NULL;
 }
 
-static void load_session_into_agent(app_t *a) {
+/* capEffortCeilingAtParent: a subagent never thinks harder than its spawner did (omp 2a37f428c5); on a model whose
+ * lowest effort is above that, the cap is the floor, so the child runs as low as its model allows */
+ai_effort_t app_cap_effort(const app_t *a, const ai_model_t *m, ai_effort_t e) {
+    if (a->effort_ceiling < 0 || e == EFFORT_OFF) return e;
+    if (e == EFFORT_PERSISTENT) {
+        if (!m) return e;
+        e = model_clamp_effort(m, e);
+        if (e == EFFORT_OFF) return e;
+    }
+    ai_effort_t sup[6], cap = (ai_effort_t)a->effort_ceiling;
+    size_t n = m ? autothink_supported(m, sup) : 0;
+    if (n && sup[0] > cap) cap = sup[0];
+    if (e <= cap) return e;
+    for (size_t i = n; i-- > 0;)
+        if (sup[i] <= cap) return sup[i];
+    return n ? e : cap;
+}
+
+/* auto thinking's provisional level before the first classified turn */
+static ai_effort_t provisional_thinking(const app_t *a) {
+    ai_effort_t e;
+    return autothink_provisional(a->model, &e) ? app_cap_effort(a, a->model, e) : EFFORT_OFF;
+}
+
+/* restoreThinkingLevel: "auto" restores auto thinking (provisional, unresolved), a level name pins it */
+static void restore_thinking_selector(app_t *a, const char *level) {
+    ai_effort_t e;
+    if (str_eq(level, "auto")) {
+        a->auto_thinking = true;
+        a->auto_resolved = -1;
+        a->thinking = provisional_thinking(a);
+        a->agent->thinking = a->thinking;
+    } else if (level && effort_parse(level, &e) == 0) {
+        a->auto_thinking = false;
+        a->auto_resolved = -1;
+        a->thinking = app_cap_effort(a, a->model, e);
+        a->agent->thinking = a->thinking;
+    }
+}
+
+/* `switching`: AgentSession.switchSession, where a path with no saved thinking choice takes the configured default */
+static void load_session_into_agent_as(app_t *a, bool switching) {
     xdnotice_reset_announced(a); /* the replaced transcript's notices no longer apply */
     session_context_t sc;
     build_context_for_model(a, a->model, &sc);
@@ -2640,38 +2705,18 @@ static void load_session_into_agent(app_t *a) {
     if (sc.has_service_tier) modelctl_tiers_from_json(sc.service_tier, &tiers);
     else modelctl_tiers_from_settings(&tiers);
     app_restore_service_tiers(a, &tiers);
-    /* pickInitialThinkingLevel: the session's thinking entry, else the restored selector's `:level` */
-    if (!sc.thinking && restored && restored_level && !a->opts.thinking) {
-        ai_effort_t e;
-        if (str_eq(restored_level, "auto")) {
-            a->auto_thinking = true;
-            a->auto_resolved = -1;
-            a->thinking = autothink_provisional(a->model, &e) ? e : EFFORT_OFF;
-            a->agent->thinking = a->thinking;
-        } else if (effort_parse(restored_level, &e) == 0) {
-            a->auto_thinking = false;
-            a->auto_resolved = -1;
-            a->thinking = e;
-            a->agent->thinking = e;
-        }
-    }
-    if (sc.thinking && !a->opts.thinking) {
-        ai_effort_t e;
-        if (str_eq(sc.thinking_configured, "auto")) { /* restoreThinkingLevel(auto): provisional, unresolved */
-            a->auto_thinking = true;
-            a->auto_resolved = -1;
-            a->thinking = autothink_provisional(a->model, &e) ? e : EFFORT_OFF;
-            a->agent->thinking = a->thinking;
-        } else if (effort_parse(sc.thinking, &e) == 0) {
-            a->auto_thinking = false;
-            a->auto_resolved = -1;
-            a->thinking = e;
-            a->agent->thinking = e;
-        }
+    /* pickInitialThinkingLevel: the session's saved thinking choice, else (startup) the restored selector's `:level`;
+     * switchSession takes the configured default instead */
+    if (!a->opts.thinking) {
+        if (sc.thinking) restore_thinking_selector(a, str_eq(sc.thinking_configured, "auto") ? "auto" : sc.thinking);
+        else if (switching) restore_thinking_selector(a, settings_str("defaultThinkingLevel", "high"));
+        else if (restored && restored_level) restore_thinking_selector(a, restored_level);
     }
     settle_persistent(a);
     session_context_free(&sc);
 }
+
+static void load_session_into_agent(app_t *a) { load_session_into_agent_as(a, false); }
 
 /* a history rewrite (compaction, shake, pruning): the history the head's cache covered is gone, so held drift folds now */
 void app_reload_context(app_t *a) {
@@ -2692,6 +2737,39 @@ void app_refresh_skills_and_commands(app_t *a) {
         commands_load(a->cwd, &a->file_cmds);
     }
     app_rebuild_system_prompt(a);
+    /* the command-metadata notification: RPC/ACP re-advertise the command palette */
+    if (a->commands_changed) a->commands_changed(a->commands_changed_ud);
+}
+
+/* runtime.reloadPlugins: the task agents (refreshAgentDiscovery, where the host republishes them), skills and file
+ * commands */
+static void reload_plugins(app_t *a) {
+    if (a->reload_task_agents) tool_task_refresh(a->agent, a->env);
+    app_refresh_skills_and_commands(a);
+}
+
+bool app_reload(app_t *a, bool keep) {
+    /* a subagent reloads only its own skills and commands, never the host's plugins */
+    return head_reload(a, a->opts.subagent ? app_refresh_skills_and_commands : reload_plugins, !keep);
+}
+
+/* reloadSubagents: every live session below `a`, one at a time */
+typedef struct {
+    bool keep;
+    app_reload_tree_t *r;
+} tree_ud_t;
+
+static void reload_descendant(app_t *sub, const char *id, void *ud) {
+    tree_ud_t *t = ud;
+    (void)id;
+    if (app_reload(sub, t->keep)) t->r->changed++;
+    t->r->reloaded++;
+}
+
+void app_reload_subagents(app_t *a, bool keep, app_reload_tree_t *out) {
+    memset(out, 0, sizeof *out);
+    tree_ud_t t = {keep, out};
+    agents_each_descendant(a, reload_descendant, &t);
 }
 
 
@@ -2707,9 +2785,12 @@ app_t *app_create(const app_opts_t *o, char **err) {
     app_t *a = xcalloc(1, sizeof(*a));
     pthread_mutex_init(&a->mu, NULL);
     pthread_mutex_init(&a->tier_mu, NULL);
+    pthread_mutex_init(&a->images_mu, NULL);
+    a->image_evictions = json_obj();
     app_slow_hooks_init(a);
     a->opts = *o;
-    a->text_buffered = o->subagent; /* a subagent's streamed text reaches no sink until the run settles */
+    a->text_sink = o->subagent ? TEXT_SINK_BUFFERED : TEXT_SINK_COMMITTED; /* a subagent's text reaches no sink until
+                                                                              the run settles */
     if (o->service_tier && !ai_service_tier_intern(o->service_tier) && !str_eq(o->service_tier, "none")) {
         *err = xasprintf("Invalid --service-tier value: \"%s\". Expected one of: none, auto, default, flex, scale, priority, ultrafast.",
                          o->service_tier);
@@ -2730,6 +2811,7 @@ app_t *app_create(const app_opts_t *o, char **err) {
     a->cwd = o->cwd ? path_abs(o->cwd, NULL) : get_cwd();
     a->sys_custom = o->system_prompt ? xstrdup(o->system_prompt) : NULL;
     a->sys_append = o->append_system_prompt ? xstrdup(o->append_system_prompt) : NULL;
+    a->prompt_files = json_obj();
     /* model */
     ai_effort_t eff = EFFORT_OFF;
     bool has_eff = false;
@@ -2777,6 +2859,7 @@ app_t *app_create(const app_opts_t *o, char **err) {
     }
     if (o->api_key && (a->model || o->provider)) auth_set_runtime_key(a->model ? a->model->provider : o->provider, o->api_key);
     a->auto_resolved = -1;
+    a->effort_ceiling = -1;
     if (o->thinking) {
         if (!strcmp(o->thinking, "auto")) a->auto_thinking = true;
         else if (effort_parse(o->thinking, &eff) != 0) {
@@ -2944,10 +3027,7 @@ app_t *app_create(const app_opts_t *o, char **err) {
     a->memory = memory_rt_new();
     if (!o->subagent) a->autolearn = autolearn_new(a);
     a->persist = persist_new(!o->subagent);
-    if (a->auto_thinking) { /* keep auto pending until the first turn while exposing a valid wire effort */
-        ai_effort_t pe;
-        a->thinking = autothink_provisional(a->model, &pe) ? pe : EFFORT_OFF;
-    }
+    if (a->auto_thinking) a->thinking = provisional_thinking(a); /* keep auto pending until the first turn while exposing a valid wire effort */
     install_agent(a);
     modelctl_tiers_from_settings(&a->tiers);
     bool resumed = json_len(a->session->entries) > 0;
@@ -3070,6 +3150,7 @@ void app_free(app_t *a) {
     free(a->cwd);
     free(a->sys_custom);
     free(a->sys_append);
+    json_free(a->prompt_files);
     free(a->cost_refusal);
     free(a->cache_retention_setting);
     free(a->demoted_omitted_for);
@@ -3107,6 +3188,8 @@ void app_free(app_t *a) {
     json_free(a->tier_refused);
     free(a->slow_lane);
     pthread_mutex_destroy(&a->tier_mu);
+    json_free(a->image_evictions);
+    pthread_mutex_destroy(&a->images_mu);
     strvec_free(&a->provider_states);
     pthread_mutex_destroy(&a->mu);
     free(a);
@@ -3156,6 +3239,7 @@ static void apply_model_role(app_t *a, const ai_model_t *m, bool has_e, ai_effor
 
 void app_set_thinking(app_t *a, ai_effort_t e) {
     if (e == EFFORT_PERSISTENT && a->model) e = model_clamp_effort(a->model, e); /* never invent the opt-in mode */
+    e = app_cap_effort(a, a->model, e);
     const char *prev_wire = app_wire_thinking(a);
     bool was_auto = a->auto_thinking;
     a->auto_thinking = false;
@@ -3173,8 +3257,7 @@ void app_set_thinking(app_t *a, ai_effort_t e) {
 }
 
 void app_set_thinking_auto(app_t *a) {
-    ai_effort_t pe;
-    ai_effort_t prov = autothink_provisional(a->model, &pe) ? pe : EFFORT_OFF;
+    ai_effort_t prov = provisional_thinking(a);
     bool was = a->auto_thinking;
     ai_effort_t prev = a->thinking;
     a->auto_thinking = true;
@@ -3279,7 +3362,7 @@ static void reapply_thinking(app_t *a, const ai_model_t *prev) {
     ai_effort_t base = prev ? model_clamp_effort(prev, a->thinking) : a->thinking, d;
     const char *dl = json_get_str(m->thinking, "defaultLevel");
     if (prev && !prev->reasoning && dl && effort_parse(dl, &d) == 0) base = d;
-    ai_effort_t eff = base == EFFORT_OFF ? EFFORT_OFF : model_clamp_effort(m, base);
+    ai_effort_t eff = base == EFFORT_OFF ? EFFORT_OFF : app_cap_effort(a, m, model_clamp_effort(m, base));
     if (eff == a->thinking) return;
     if (prev && eff == model_clamp_effort(prev, a->thinking)) {
         /* omp already stores the level clamped to the previous model: nothing changes there */
@@ -3597,6 +3680,81 @@ static void eph_event(void *ud, const ai_event_t *ev) {
     }
 }
 
+/* text a round's provider produced but never streamed as deltas (from `round_start` of the reply) */
+static void eph_flush_unstreamed(eph_ud_t *x, const json_t *r, size_t round_start) {
+    char *full = ai_message_text(r);
+    size_t got = x->text.len - round_start, n = full ? strlen(full) : 0;
+    if (n > got && !strncmp(full, x->text.s ? x->text.s + round_start : "", got)) {
+        sb_append(&x->text, full + got);
+        if (x->e->on_text_delta) x->e->on_text_delta(x->e->ud, full + got);
+    }
+    free(full);
+}
+
+/* sideToolResult: a refused or failed side-turn call */
+static json_t *side_tool_result(const json_t *call, const char *text) {
+    json_t *m = json_obj();
+    json_set_str(m, "role", "toolResult");
+    json_set_str(m, "toolCallId", json_get_str(call, "id") ? json_get_str(call, "id") : "");
+    json_set_str(m, "toolName", json_get_str(call, "name") ? json_get_str(call, "name") : "");
+    json_t *content = json_arr();
+    json_push(content, text_block(text));
+    json_set(m, "content", content);
+    json_set_bool(m, "isError", true);
+    json_set_int(m, "timestamp", now_ms());
+    return m;
+}
+
+/* #runSideTool: one side-turn call from the turn's own slate; a tool outside it is refused. Errors come back as the
+ * call's result, like the main loop's. Images reach only a model that reads them. */
+static json_t *run_side_tool(app_t *a, const json_t *call, agent_tool_t *const *slate, size_t n,
+                             const ai_model_t *model, volatile sig_atomic_t *cancel) {
+    const char *name = json_get_str(call, "name");
+    agent_tool_t *t = NULL;
+    for (size_t i = 0; i < n; i++)
+        if (str_eq(slate[i]->name, name)) t = slate[i];
+    if (!t) {
+        sb_t names = SB_INIT;
+        for (size_t i = 0; i < n; i++) sb_appendf(&names, "%s%s", i ? ", " : "", slate[i]->name);
+        char *msg = xasprintf("%s does not run in a side turn; only %s do.", name ? name : "", sb_cstr(&names));
+        sb_free(&names);
+        json_t *m = side_tool_result(call, msg);
+        free(msg);
+        return m;
+    }
+    json_t *args = json_is_obj(json_get(call, "arguments")) ? json_clone(json_get(call, "arguments")) : json_obj();
+    if (agent_intent_tracing() && !schema_declares_property(t->parameters, INTENT_FIELD))
+        json_free(json_take(args, INTENT_FIELD));
+    char *recv = NULL;
+    char *verr = schema_validate_args(t->parameters, args, &recv);
+    json_t *m;
+    if (verr) {
+        char *msg = xasprintf("Validation failed for tool \"%s\":\n%s\n\nReceived arguments:\n%s", name, verr, recv);
+        m = side_tool_result(call, msg);
+        free(msg);
+    } else {
+        static volatile sig_atomic_t never;
+        tool_ctx_t ctx = {.tool_call_id = json_get_str(call, "id"), .tool_name = name, .cancel = cancel ? cancel : &never,
+                          .app = a};
+        tool_result_t r = {0};
+        t->execute(t, &ctx, args, &r);
+        if (!model->input_image && json_is_arr(r.content)) {
+            json_t *kept = json_arr(), *blk;
+            json_arr_foreach(r.content, i, blk) if (!str_eq(json_get_str(blk, "type"), "image")) json_push(kept, json_clone(blk));
+            json_free(r.content);
+            r.content = kept;
+        }
+        m = msg_tool_result(json_get_str(call, "id"), name, &r);
+        json_del(m, "details");
+        json_del(m, "useless");
+        tool_result_free(&r);
+    }
+    free(verr);
+    free(recv);
+    json_free(args);
+    return m;
+}
+
 /* AgentSession.runEphemeralTurn: a single side-channel turn against the session's current model, system
  * prompt, tool catalog (kept for the prompt cache; the model is told tools are unavailable and any call is
  * dropped) and history. Never touches the session or the agent's messages. */
@@ -3669,7 +3827,27 @@ json_t *app_ephemeral_turn(app_t *a, const app_ephemeral_t *e, char **reply, cha
             json_free(blocks);
         }
     }
-    char *reminder = prompt_load("coding-agent/prompts/system/side-channel-no-tools.md");
+    /* a fresh slate per turn: its tool session, not main's, keeps what the calls record */
+    tool_env_t *senv = NULL;
+    agent_tool_t *slate[3];
+    size_t nslate = 0;
+    char *reminder;
+    if (e->read_tools) {
+        senv = tool_env_new(a->cwd);
+        senv->settings = a->env->settings;
+        free(senv->edit_mode);
+        senv->edit_mode = xstrdup(a->env->edit_mode);
+        senv->disc = a->env->disc;
+        slate[nslate++] = tool_read_new(senv);
+        slate[nslate++] = tool_grep_new(senv);
+        slate[nslate++] = tool_glob_new(senv);
+        json_t *c = json_obj();
+        json_set_str(c, "tools", "read, grep, glob");
+        reminder = prompt_render("coding-agent/prompts/system/side-channel-read-tools.md", c);
+        json_free(c);
+    } else {
+        reminder = prompt_load("coding-agent/prompts/system/side-channel-no-tools.md");
+    }
     json_t *dev = msg_developer_text(reminder ? reminder : "");
     json_set_str(dev, "attribution", "agent");
     json_set_bool(dev, PERSIST_SIDE_START_KEY, true);
@@ -3691,9 +3869,9 @@ json_t *app_ephemeral_turn(app_t *a, const app_ephemeral_t *e, char **reply, cha
         json_free(tx);
         tx = px;
     }
-    json_t *wire = ai_transform_messages(tx ? tx : msgs, model);
-    json_free(tx);
-    json_free(msgs);
+    json_t *base = tx ? tx : msgs; /* the side context the tool rounds extend */
+    if (tx) json_free(msgs);
+    json_t *wire = ai_transform_messages(base, model);
     ai_context_t ctx = {.system_prompt = sys, .messages = wire, .tools = json_len(tools) ? tools : NULL};
     ai_stream_opts_t o = a->agent->base_opts;
     char *key = app_api_key_for(model);
@@ -3719,7 +3897,41 @@ json_t *app_ephemeral_turn(app_t *a, const app_ephemeral_t *e, char **reply, cha
     o.on_payload = NULL;
     o.cursor_exec = NULL;
     eph_ud_t x = {.e = e};
-    json_t *r = ai_stream(model, &ctx, &o, eph_event, &x);
+    json_t *rounds = json_arr(), *r;
+    for (size_t round = 0;; round++) {
+        /* rounds read as one reply: what the model wrote before its calls, then after them */
+        if (round > 0 && x.text.len && !(x.text.len >= 2 && !strcmp(x.text.s + x.text.len - 2, "\n\n"))) {
+            sb_append(&x.text, "\n\n");
+            if (e->on_text_delta) e->on_text_delta(e->ud, "\n\n");
+        }
+        size_t round_start = x.text.len;
+        r = ai_stream(model, &ctx, &o, eph_event, &x);
+        const char *rs = json_get_str(r, "stopReason");
+        if (r && !str_eq(rs, "error") && !str_eq(rs, "aborted")) eph_flush_unstreamed(&x, r, round_start);
+        if (!nslate || !r || (e->cancel && *e->cancel)) break;
+        /* a reply cut off by the token limit may carry truncated arguments: it never starts another round */
+        if (!str_eq(rs, "toolUse") && !str_eq(rs, "stop")) break;
+        json_t *calls = json_arr(), *blk;
+        json_arr_foreach(json_get(r, "content"), i, blk) if (str_eq(json_get_str(blk, "type"), "toolCall")) json_push(calls, json_clone(blk));
+        if (!json_len(calls)) {
+            json_free(calls);
+            break;
+        }
+        if (e->usage_purpose) app_note_side_usage_ex(a, e->usage_purpose, r, &owner, true, NULL);
+        json_push(rounds, r);
+        json_arr_foreach(calls, i, blk) json_push(rounds, run_side_tool(a, blk, slate, nslate, model, e->cancel));
+        json_free(calls);
+        json_t *all = json_clone(base), *m;
+        json_arr_foreach(rounds, i, m) json_push(all, json_clone(m));
+        json_free(wire);
+        wire = ai_transform_messages(all, model);
+        json_free(all);
+        ctx.messages = wire;
+    }
+    json_free(rounds);
+    json_free(base);
+    for (size_t i = 0; i < nslate; i++) agent_tool_free(slate[i]);
+    tool_env_free(senv);
     /* a finished reply's record waits for the caller (pending_usage: was it offered?); others are billed now, errors
      * included */
     if (e->usage_purpose && e->pending_usage && str_eq(json_get_str(r, "stopReason"), "stop")) {
@@ -3749,15 +3961,9 @@ json_t *app_ephemeral_turn(app_t *a, const app_ephemeral_t *e, char **reply, cha
         sb_free(&x.text);
         return NULL;
     }
-    /* text the provider produced but never streamed as deltas */
-    char *full = ai_message_text(r);
-    const char *got = sb_cstr(&x.text);
-    if (e->on_text_delta && full && strlen(full) > x.text.len && !strncmp(full, got, x.text.len))
-        e->on_text_delta(e->ud, full + x.text.len);
-    char *trim = str_trim(full && strlen(full) > x.text.len ? full : got);
+    char *trim = str_trim(sb_cstr(&x.text));
     *reply = e->dedupe ? app_dedupe_ephemeral_reply(trim, e->reply_max_bytes) : xstrdup(trim);
     free(trim);
-    free(full);
     sb_free(&x.text);
     json_t *blocks = json_arr(), *blk;
     json_arr_foreach(json_get(r, "content"), i, blk) {
@@ -4504,6 +4710,7 @@ static int run_guarded_inner(app_t *a, json_t *msgs) {
 /* applyAutoThinkingLevel: classify this user turn; false when an abort superseded the prompt meanwhile */
 /* #resolveAutoThinkingLevel: publish `e` as the turn's auto resolution; the transcript records only a changed level */
 static void resolve_auto_thinking(app_t *a, ai_effort_t e) {
+    e = app_cap_effort(a, a->model, e);
     bool changed = a->thinking != e;
     a->auto_resolved = (int)e;
     a->thinking = e;
@@ -5183,7 +5390,7 @@ int app_switch_session(app_t *a, const char *path, char **err) {
     app_bind_artifacts(a, NULL);
     app_bind_local(a);
     app_set_agent_session_id(a, xstrdup(session_id(s)));
-    load_session_into_agent(a);
+    load_session_into_agent_as(a, true);
     head_restart(a);
     app_note_folder(a);
     a->title_done = s->title != NULL;
@@ -5457,10 +5664,14 @@ app_t *app_subagent_new_at(app_t *parent, const char *agent_name, const char *mo
     artifacts_unref(child->env->artifacts);
     child->env->artifacts = artifacts_ref(parent->env->artifacts);
     app_bind_local(child); /* the parent's local:// root (spills included) */
-    child->thinking = parent->thinking;
-    child->agent->thinking = parent->thinking;
-    child->auto_thinking = parent->auto_thinking;
-    child->auto_resolved = parent->auto_resolved;
+    /* the spawner's effective effort (its resolved level under auto) caps every level the child resolves to; a spawner
+     * thinking off spawns it with thinking off; one without an effort surface leaves it uncapped (omp 2a37f428c5) */
+    bool parent_off = parent->model && parent->model->reasoning && parent->thinking == EFFORT_OFF;
+    if (parent->model && parent->model->reasoning && !parent_off) child->effort_ceiling = (int)parent->thinking;
+    child->thinking = app_cap_effort(child, child->model, parent->thinking);
+    child->agent->thinking = child->thinking;
+    child->auto_thinking = parent->auto_thinking && !parent_off;
+    child->auto_resolved = child->auto_thinking ? parent->auto_resolved : -1;
     return child;
 }
 

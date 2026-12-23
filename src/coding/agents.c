@@ -2897,6 +2897,37 @@ app_t *agents_pin(const char *id) {
     return a;
 }
 
+void agents_each_descendant(app_t *root, void (*fn)(app_t *a, const char *id, void *ud), void *ud) {
+    VEC(app_t *) apps = {0};
+    strvec_t ids = {0};
+    pthread_mutex_lock(&g_mu);
+    for (size_t i = 0; i < g_refs.n; i++) {
+        aref_t *r = g_refs.v[i];
+        if (r->is_main || r->gone || !r->app) continue;
+        bool below = false;
+        /* the registry does not enforce a tree: a walk longer than the registry is a cycle */
+        app_t *p = r->spawner;
+        for (size_t steps = 0; p && steps <= g_refs.n && !below; steps++) {
+            if (p == root) below = true;
+            else {
+                aref_t *pr = find_app_locked(p);
+                p = pr && !pr->is_main ? pr->spawner : NULL;
+            }
+        }
+        if (!below) continue;
+        r->pins++;
+        vec_push(&apps, r->app);
+        strvec_push(&ids, r->id);
+    }
+    pthread_mutex_unlock(&g_mu);
+    for (size_t i = 0; i < apps.n; i++) {
+        fn(apps.v[i], ids.v[i], ud);
+        agents_unpin(apps.v[i]);
+    }
+    vec_free(&apps);
+    strvec_free(&ids);
+}
+
 void agents_unpin(app_t *a) {
     if (!a) return;
     app_t *kill = NULL;

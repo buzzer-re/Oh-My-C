@@ -154,6 +154,12 @@ json_t *mcp_config_disabled(const char *path); /* readDisabledServers (owned arr
  * the denylist) */
 int mcp_config_set_force_enabled(const char *path, const char *name, bool force, char **err);
 json_t *mcp_config_force_enabled(const char *path);
+/* setMcpServerEnabled: write `enabled` on the first of `source`, `project_path` (NULL when project config is opted
+ * out) and `user_path` that holds the server; enabling also clears the denylist entry and force-enables a server no
+ * writable source holds (a redundant force entry is dropped); disabling clears the force entry and denylists a server
+ * none holds. 0, or -1 with owned *err */
+int mcp_config_set_enabled(const char *user_path, const char *project_path, const char *source, const char *name, bool on,
+                           char **err);
 
 /* findMcpServerForAuth: the config entry for `name` (project, user, then cwd mcp.json / .mcp.json, then a
  * discovered runtime server). Returns 0 with owned *path, *scope ("user"/"project", static), *cfg and

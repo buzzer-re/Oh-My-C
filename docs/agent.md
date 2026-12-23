@@ -212,7 +212,8 @@ advisor continuation, or a goal continuation) that the mode runs with `app_promp
 Other entry points: `app_set_model`, `app_set_thinking`, `app_compact`, `app_new_session`,
 `app_switch_session`, `app_fork_from`, `app_branch_to`, `app_clear_context`, `app_handoff_background`,
 `app_retry`, `app_shake` (elide large tool results from the live context), `app_side_question`
-(`/btw`: answer from context, no tools, not added to history) and `app_user_bash` (`!cmd`).
+(`/btw`: answer from context, reading through its own read/grep/glob slate for as many rounds as it needs and
+refusing every other tool, not added to history) and `app_user_bash` (`!cmd`).
 
 ## Auto thinking, magic keywords and agent guards
 
@@ -475,9 +476,15 @@ templates with the result. The system prompt is a list of parts:
 
 Each context file is closed (`prompt_close_code_fence`: a fence it leaves open) and formatted (`prompt_format`) on
 its own before it is placed, since rendering no longer formats the prompt. A user template renders leniently (a
-missing value is nothing); `--system-prompt-template` or a discovered `SYSTEM_TEMPLATE.md` that does not compile
-fails the launch (`error: Invalid system prompt template: TemplateError: …`), a `systemPromptTemplates` file that
-fails to render is logged and the bundled prompt is used.
+missing value is nothing); a `--system-prompt-template` that does not compile fails the launch (`error: Invalid system
+prompt template: TemplateError: …`), a discovered `SYSTEM_TEMPLATE.md` or `systemPromptTemplates` file that fails to
+render is logged and the bundled prompt is used.
+
+Every rebuild reads the prompt files from disk (promptFiles): `--system-prompt` and `--append-system-prompt` values
+that name a regular file at launch (kept as absolute paths; a path that cannot be inspected, e.g. permission denied,
+fails the launch with `EACCES: permission denied, stat '<path>'`), the `--system-prompt-template` file, `SYSTEM.md`,
+`SYSTEM_TEMPLATE.md`, `APPEND_SYSTEM.md` and `PERSONALITY.md`. A CLI file that turns unreadable (or a template that
+turns empty or malformed) keeps its last loaded text (`prompt_files`). `/reload` applies such an edit now.
 
 `app_rebuild_system_prompt()` proposes a re-render when tools, MCP servers, skills, memory, settings or workspace roots
 change; whether it reaches the model now is the committed head's decision (below). The prompt is byte-stable across
@@ -504,9 +511,20 @@ pin (`agent_model_key`, omp `wireModelKey`). Calls always execute against the li
   takes that model's own head: one still warm from earlier in this process (or persisted on the branch) is reused
   unchanged, so a round trip back reads its cache.
 - **Forced events** (`head_force`): compaction, shake, tool-output pruning (`app_reload_context`), `/memory clear`,
-  plan mode changes and `/refresh`. `/refresh` (`head_refresh`, omp `foldHead`) rereads context files, rules and skills
-  from disk and folds when the live head differs ("Applied the held context changes. The next request rewrites the
-  cached prompt (one cache break)."), else answers "Nothing to apply; the model already has the current context.".
+  plan mode changes and `/reload`.
+- **`/reload [tree] [keep]`** (alias `/refresh`; `app_reload`, `head_reload`, omp `foldHead` / `reloadContext`): a main
+  session runs the host's reload first (the TUI reconnects its MCP servers; the TUI and ACP republish the task agents
+  in the `task` description; skills and file commands everywhere, re-advertised to RPC/ACP clients), a subagent (its
+  focused view) reloads only its own skills; then context files and rules are read again and the head folds when the
+  live head differs ("Applied the held context changes. The next request rewrites the cached prompt (one cache
+  break)."), else "Nothing to apply; the model already has the current context.". `keep` only proposes the new head,
+  held while the cache is warm ("Reloaded. Changes are held for the warm prompt cache; `/reload` applies them now." or
+  "Reloaded; the model already has the current context."). `tree` repeats it on every live subagent below the session
+  (`agents_each_descendant`): "Reloaded N subagent(s) (M changed)." (no count with `keep`) or "No live subagents to
+  reload.". Another word: "Usage: /reload [tree] [keep]". The TUI completion reads "Reload: changes held to fold;
+  /reload applies them now" / "Reload: nothing held to fold; picks up disk edits" for the focused session, and the
+  option rows add "(changes held to fold)" / "(nothing held to fold)". omp's "Extension hooks and tools are unchanged"
+  line is left out (omc has no extensions).
 - **Persistence.** The first request that sends a fold writes a `committed-head` custom entry
   (`{version, modelKey, systemPrompt, wire: {modelKey, tools, standby: [], intentTracing, pruned: false},
   parameterHashes}`; parameter hashes are `Bun.hash(JSON.stringify(schema))` in base 36, so omp reads them), placed
@@ -870,7 +888,10 @@ tools are `exclusive` and mountable as bash tool commands.
 - **Spawning** (`coding/agents.c`, the process-wide agent registry, port of `AgentRegistry` plus the
   IRC bus): `task` creates child `app_t`s via `app_subagent_new()`. Children share the parent's MCP,
   LSP and artifact store, run at most `task.maxRecursionDepth` deep (default 1 since omp 19.4: subagents spawn no subagents), and use the `task` model role
-  or the definition's model. With `async.enabled` (the default), each spawn becomes a background
+  or the definition's model. A child starts at its spawner's thinking selector, and never thinks harder than the
+  spawner's effective effort (its resolved level under `auto`): that effort caps the child's `auto` turns and later
+  effort changes (`agent://<id>/effort`, fallbacks), a spawner thinking `off` spawns it with thinking off, and a child
+  model whose lowest effort is above the cap runs at that floor. With `async.enabled` (the default), each spawn becomes a background
   job and the result is delivered automatically. Otherwise the call blocks.
 - **Agent ids** (output-manager.ts): a requested name is trimmed and cut to `A-Za-z0-9_-` (48 chars; nothing left: a
   generated name), and is unique without regard to letter case against every id the process handed out and the

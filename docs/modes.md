@@ -33,8 +33,9 @@ or malformed preset stops the launch with exit 1), `--models a,b` (scope: a reme
 starts a fresh session at that entry's explicit `:level` (else the remembered role's); an explicit `--model` in the
 scope without a level of its own starts at its entry's level, one outside the scope keeps its own), `--provider`, `--api-key`, `--thinking`, `--goal`, `--plan-yolo[-into]`,
 `--system-prompt`, `--system-prompt-template <file>` (a Jinja-style template, docs/agent.md "Prompt templates",
-replacing the bundled one and rendered leniently; a project or agent-dir `SYSTEM_TEMPLATE.md` is discovered like
-`SYSTEM.md`; either one that does not compile fails the launch; failing those, the `systemPromptTemplates` setting maps
+replacing the bundled one and rendered leniently; one that does not compile fails the launch; a project or agent-dir
+`SYSTEM_TEMPLATE.md` is discovered like `SYSTEM.md` and falls back to the bundled prompt with a warning when it does not
+compile; failing those, the `systemPromptTemplates` setting maps
 model substrings to template files, longest match wins, a missing, empty or broken file keeps the bundled prompt), `--append-system-prompt`, `--cwd`, `--mode`,
 `--config` (repeatable), `-p`, `-c`, `-r/--resume [id|path]` (no value: the session picker; Esc prints
 `No session selected`), `--restore <session>` (resume, then go on with the interrupted turn:
@@ -187,7 +188,12 @@ the cost gate's (as is) and a credential sign-out (`Warning: …`, source `auth`
 notice stays off text mode, as in omp. Notices carry omp's source tag through `app_notice_src`. JSON mode
 (`--mode json`) writes one JSON object per line: first
 `{"type":"session","id",...,"cwd","model"}`, then every agent event in omp's shape
-(`agent_start`, `message_update`, `tool_execution_start`, ..., `agent_end`). Hidden follow-ups
+(`agent_start`, `message_update`, `tool_execution_start`, ..., `agent_end`) and the session's own events
+(`auto_retry_start` / `auto_retry_end`, `model_changed`, `thinking_level_changed`, `cache_warming_*`, `goal_updated`,
+`queue_update`). Streamed text is discardable there (omp TextOutputSink): a transient provider error after partial text
+retries the turn, so an assistant `message_end` with `stopReason: "error"` followed by `auto_retry_start`, on an
+attempt without tool calls, is discarded and replayed; a stall or socket close after text still continues from it with
+the stream-stall reminder. Text mode buffers the answer (replay-safe, no continuation). Hidden follow-ups
 (async job results, goal continuations) run before exit. Background jobs still running at the end are
 waited for (`async.printWake`, on by default; `--wait-async` overrides it off), waking the session with each result
 (with it off they are cancelled, a spawned `task` subagent too, and long bash calls stay in the foreground), without a time limit but `--max-time` (`Error: --max-time reached before the run ended; any

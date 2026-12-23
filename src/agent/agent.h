@@ -201,6 +201,9 @@ typedef struct {
     /* the conversation-level request shaping over the prepared options and the hook-transformed messages (omp
      * prepareConversationRequest: Persistent controls). Return owned array or NULL. */
     json_t *(*prepare_context)(void *ud, agent_t *a, const ai_stream_opts_t *opts, const json_t *messages);
+    /* the provider-boundary image chain over the request's messages (ai_prepare_context_images), when the host keeps
+     * an eviction memory; NULL runs the chain without one */
+    void (*prepare_images)(void *ud, agent_t *a, json_t *messages, const json_t *system, const json_t *tools);
     /* the request about to be streamed (model, final provider context and options), e.g. to arm the prompt-cache
      * warmer; borrowed for the call */
     void (*on_request)(void *ud, agent_t *a, const ai_model_t *model, const ai_context_t *ctx, const ai_stream_opts_t *opts);

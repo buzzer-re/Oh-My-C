@@ -119,6 +119,9 @@ bool agents_prompt(const char *id, const char *text, char **err);
 /* a live subagent session held by a view (session focus) is not freed until agents_unpin; NULL when not live */
 struct app *agents_pin(const char *id);
 void agents_unpin(struct app *a);
+/* reloadSubagents' walk: `fn` on every live subagent session below `root` (by spawner, stopping on a cycle), in
+ * registration order, each pinned for the call and run without registry locks; parked ones are skipped */
+void agents_each_descendant(struct app *root, void (*fn)(struct app *a, const char *id, void *ud), void *ud);
 char *agents_parent_of(const char *id); /* owned parent id or NULL */
 /* liveAgents for `/debug request`: every registered agent with a live session (Main first, then subagents at any
  * depth, registration order): its id, display name, kind ("main" | "sub"), status, session (compared only) and its

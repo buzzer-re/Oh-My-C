@@ -28,9 +28,11 @@ typedef struct {
     bool continue_recent;       /* -c */
     bool no_session;
     const char *session_file;   /* persist the session at this path (subagent transcripts); wins over no_session */
-    const char *system_prompt;
+    const char *system_prompt;          /* text, or a file read as it (resolvePromptInput) */
     const char *append_system_prompt;
-    const char *system_prompt_template; /* --system-prompt-template: template text replacing the bundled one */
+    /* promptFiles: absolute CLI prompt files re-read on every rebuild (--system-prompt / --append-system-prompt naming
+     * a file at launch, --system-prompt-template); each keeps its last good read */
+    const char *system_prompt_file, *append_system_prompt_file, *system_prompt_template_file;
     const strvec_t *tools;      /* --tools; NULL => defaults */
     bool no_tools;
     bool no_context_files, no_skills, no_rules;
@@ -83,6 +85,12 @@ struct app {
     char *cwd;
     app_opts_t opts;
     char *sys_custom, *sys_append;
+    json_t *prompt_files; /* CLI prompt file path -> its last good read (readPromptFile) */
+    /* the host's reloadPlugins also republishes the task agents (TUI and ACP; refreshAgentDiscovery) */
+    bool reload_task_agents;
+    /* subscribeCommandMetadataChanged: skills or file commands were reloaded (RPC/ACP re-advertise the palette) */
+    void (*commands_changed)(void *ud);
+    void *commands_changed_ud;
     double total_cost;
     double subagent_cost; /* the live subagent tree's spend merged into total_cost (blocking and background children) */
     int64_t last_context_tokens;
@@ -115,8 +123,8 @@ struct app {
      * providers.cacheRetention in its requests, cache warming and revive; NULL: the setting. Never inherited. */
     char *cache_retention_setting;
     int stall_continues; /* committed-text stream-stall continuations this prompt (turn_recovery.h) */
-    bool text_buffered;  /* streamed text is not committed to an output sink yet (subagents, print-mode text):
-                          * omp setTextOutputCommitted(false), a failed turn's partial text is replay-safe */
+    int text_sink;       /* text_sink_t (turn_recovery.h, omp setTextOutput): committed, buffered (subagents,
+                          * print-mode text) or discardable (`--mode json`) */
     strvec_t retry_notes;
     strvec_t leftover_reported; /* `pid:startedAt` of leftover processes a reminder already listed (leftovers.c) */
     char *model_role; /* role of the last model change made through a role (Ctrl+P cycle), NULL otherwise */ /* recovery notes of this run's retried attempts, applied when a turn succeeds */ /* agent retry attempts spent before the latest fallback switch (fresh budget) */
@@ -230,6 +238,7 @@ struct app {
     /* `auto` thinking (autothink.c): per-turn classification; `thinking` holds the provisional/resolved effort */
     bool auto_thinking;
     int auto_resolved;      /* last classified effort, -1 before the first turn */
+    int effort_ceiling;     /* a subagent's cap: its spawner's effective effort (omp parentThinkingLevel); -1 none */
     int abort_gen;          /* bumped by app_abort: a prompt superseded during auto-thinking setup is dropped */
     struct guards *guards;  /* loop guard, todo reminders, stop recovery (guards.c) */
     /* outermost permission gate (ACP client permission, omp #wrapToolForAcpPermission), run before the approval
@@ -240,6 +249,9 @@ struct app {
     /* service tiers, fast/slow mode (modelctl.c) */
     ai_service_tiers_t tiers;      /* live per-family map (guarded by tier_mu) */
     pthread_mutex_t tier_mu;
+    /* ImageEvictionMemory: model key -> {epoch, evicted: {image key: true}} (images_mu) */
+    json_t *image_evictions;
+    pthread_mutex_t images_mu;
     json_t *fast_disabled;         /* Anthropic endpoint+model keys whose fast mode was rejected (tier_mu) */
     json_t *tier_refused;          /* "provider\x1ftier\x1fmodel" -> ms the credential's tier refusal lasts (tier_mu) */
     unsigned tier_withheld;        /* families whose latest turn ran without its tier (bits: openai 1, anthropic 2, google 4) */
@@ -343,6 +355,8 @@ int app_resume(app_t *a, char **err); /* the `.`/`c` continue shortcut; -1 + *er
 bool app_has_unanswered_prompt(app_t *a); /* the history ends in a prompt the model has not answered (omp unansweredPrompt) */
 int app_set_model(app_t *a, const char *pattern, char **err);
 void app_set_thinking(app_t *a, ai_effort_t e);
+/* clampThinkingLevelToCeiling at a->effort_ceiling on model m (the ceiling never below m's lowest effort) */
+ai_effort_t app_cap_effort(const app_t *a, const ai_model_t *m, ai_effort_t e);
 /* `auto`: classify each user turn (provisional level until the first); persists configured "auto" */
 void app_set_thinking_auto(app_t *a);
 /* parse "auto" or an effort name and apply it; false for an unknown level */
@@ -522,6 +536,9 @@ typedef struct {
     /* minimizeEffort: the lowest effort where a per-message control carries it. omc has no mid-conversation effort
      * controls, so the session's reasoning is kept (the cache-preserving case upstream) */
     bool minimize_effort;
+    /* readTools {read, grep, glob} (/btw): those run from a fresh slate, as many rounds as the model needs (cancel
+     * stops them); every other call is refused. false: the no-tools reminder, calls dropped */
+    bool read_tools;
 } app_ephemeral_t;
 /* AgentSession.ephemeralMaxTokensPreservesRequest: an app_ephemeral_t max_tokens cap on the current model is honored
  * without otherwise changing the request (a capped budget-thinking model would turn thinking off) */
@@ -685,6 +702,19 @@ void app_reload_context(app_t *a);
 /* refreshSkillsAndCommands: rediscover skills (the system prompt's list too) and the file-based slash commands for the
  * cwd, then rebuild the system prompt; call while no turn runs */
 void app_refresh_skills_and_commands(app_t *a);
+/* `/reload` on this session (foldHead / reloadContext): a main session runs the host's plugin reload (task agents
+ * where `reload_task_agents`, skills, file commands), a subagent only its own skills; then the head folds now (true
+ * when the model's head changed), or with `keep` the change is proposed and held while the cache is warm (false) */
+bool app_reload(app_t *a, bool keep);
+/* `/reload tree`: app_reload on every live subagent below `a` */
+typedef struct {
+    int reloaded, changed;
+} app_reload_tree_t;
+void app_reload_subagents(app_t *a, bool keep, app_reload_tree_t *out);
+/* the provider-boundary image chain for a request to `m` (ai_prepare_context_images) with the session's eviction
+ * memory: an image the clamps dropped for `m` stays dropped while its sent-form epoch (head_sent_form_epoch) holds, so
+ * pruning a result or removing an attachment never brings one back and rewrites the cached prompt */
+void app_prepare_images(app_t *a, json_t *messages, const ai_model_t *m, const json_t *system, const json_t *tools);
 void app_fill_request_opts(app_t *a, ai_stream_opts_t *o);
 /* /sampling: a parameter's effective value ("temperature", "topP", "topK": the session override, else the setting;
  * NAN = provider default), and setSamplingOverride (NAN clears it; journaled as a sampling_change entry) */

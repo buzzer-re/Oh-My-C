@@ -139,6 +139,18 @@ fid = r and r["success"] and r["data"]["record"]["id"]
 done = wait_for(lambda f: f.get("type") == "btw_record" and f["record"]["id"] == fid and f["record"]["status"] == "complete")
 if not done or "inject" in done:
     fail(f"inject: false {done}")
+# read tools (omp e685ac70ca): a side turn reads through its own slate; any other tool is refused
+with open("btw-note.txt", "w") as f:
+    f.write("BTW-FILE-CONTENT\n")
+for qid, q, want in (("br", "read:btw-note.txt", "BTW-FILE-CONTENT"),
+                     ("bb", "bash:echo hi", "bash does not run in a side turn; only read, grep, glob do.")):
+    send({"id": qid, "type": "btw", "question": q})
+    r = response(qid)
+    tid = r and r["success"] and r["data"]["record"]["id"]
+    done = wait_for(lambda f: f.get("type") == "btw_record" and f["record"]["id"] == tid and f["record"]["status"] != "running")
+    if not done or done["record"]["status"] != "complete" or want not in done["record"]["answer"]:
+        fail(f"side tool {q}: {done}")
+os.unlink("btw-note.txt")
 p.stdin.close()
 p.wait(timeout=10)
 print("btw ok")

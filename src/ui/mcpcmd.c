@@ -13,10 +13,10 @@
 #include "coding/xdnotice.h"
 
 #include "coding/commands.h"
-#include "coding/slashcmd.h"
 #include "config/settings.h"
 #include "modes/interactive.h"
 #include "tools/tools.h"
+#include "tools/toolcmd.h"
 #include "ui/tools/tc.h"
 #include "tools/gh.h"
 #include "tui/termcaps.h"
@@ -453,10 +453,20 @@ static void deferred_mount_notice(ui_t *u) {
         strvec_push(&names, t->name);
         strvec_push(&servers, t->mcp_server);
     }
+    json_t *pv = toolcmd_presented(a->agent), *e, *mem;
     pthread_mutex_unlock(&a->agent->mu);
-    strvec_t deferred = {0};
+    strvec_t pending = {0};
     for (size_t i = 0; i < names.n; i++)
-        if (mcp_server_state(a->mcp, servers.v[i]) != MCP_CONNECTED) strvec_push(&deferred, names.v[i]);
+        if (mcp_server_state(a->mcp, servers.v[i]) != MCP_CONNECTED) strvec_push(&pending, names.v[i]);
+    /* by presented name: an `mcp-<base>` command is deferred when every tool it stands for is */
+    strvec_t deferred = {0};
+    json_arr_foreach(pv, i, e) {
+        bool all = json_len(json_get_arr(e, "members")) > 0;
+        json_arr_foreach(json_get_arr(e, "members"), k, mem) all = all && strvec_contains(&pending, json_sv(mem));
+        if (all) strvec_push(&deferred, json_get_str(e, "name"));
+    }
+    json_free(pv);
+    strvec_free(&pending);
     if (deferred.n) {
         char *j = strvec_join(&deferred, ", ");
         char *m = xasprintf("toolCommands: Tool commands: added %s", j);
@@ -824,6 +834,9 @@ typedef struct {
     char *scope;
     bool has_token, command_add;
     bool enabled;
+    /* reload then */
+    void (*done)(void *ud);
+    void *done_ud;
 } mjob_t;
 
 static void job_free(mjob_t *j) {
@@ -1540,75 +1553,75 @@ static char *state_word(mcp_state_t st, bool capital) {
     return S(TUI_TC_WARNING, capital ? "Not connected yet" : "not connected");
 }
 
-static bool name_listed(const json_t *list, const char *name) {
-    const json_t *x;
-    json_arr_foreach(list, i, x) if (str_eq(json_sv(x), name)) return true;
-    return false;
-}
-
-/* #handleSetEnabled: the toggle delegates to setMcpServerEnabled, writing only a native mcp.json entry; a discovered
- * server toggles through the user override lists instead of having its definition copied into the user config */
+/* #handleSetEnabled: a server a built-in transform dropped (a `platforms` list omitting this OS) counts as disabled;
+ * only native mcp.json entries are written, a discovered server toggles through the user override lists instead of
+ * having its definition copied into the user config */
 static void *enable_worker(void *p) {
     mjob_t *j = p;
     ui_t *u = j->u;
     bool on = j->enabled;
-    char *path = NULL, *err = NULL;
-    const char *scope = NULL;
+    char *path = NULL, *err = NULL, *pp = NULL;
+    const char *scope = "user";
     json_t *cfg = NULL;
     bool disc = false;
-    /* a server a built-in transform dropped (its `platforms` omit this OS) counts as disabled: enabling it records an
-     * explicit enable, which outranks the transform */
     json_t *drops = NULL;
     if (j->m) json_free(mcp_discover_config_ex(j->cwd, NULL, &drops));
-    const json_t *dropped = json_get(drops, j->name);
+    bool dropped = json_get(drops, j->name) != NULL;
     bool found = mcp_find_server(j->name, j->cwd, j->m, project_enabled(), &path, &scope, &cfg, &disc) == 0;
     char *up = mcp_config_path("user", j->cwd);
-    json_t *denied = mcp_config_disabled(up), *forced = mcp_config_force_enabled(up);
-    bool in_denied = name_listed(denied, j->name), in_forced = name_listed(forced, j->name);
-    json_free(denied);
-    json_free(forced);
-    /* isMcpServerEnabled: the denylist always wins; the allowlist overrides only the entry's `enabled: false` */
-    bool entry_on = !(json_is_bool(json_get(cfg, "enabled")) && !json_get_bool(cfg, "enabled", true));
-    bool is_on = !dropped && found && !in_denied && (entry_on || in_forced);
-    const char *source = found && !disc ? path : NULL;
-    if (!found && !dropped && !in_denied && !in_forced) {
+    json_t *dl = mcp_config_disabled(up), *fl = mcp_config_force_enabled(up), *x;
+    bool denied = false, forced = false;
+    json_arr_foreach(dl, i, x) denied = denied || str_eq(json_sv(x), j->name);
+    json_arr_foreach(fl, i, x) forced = forced || str_eq(json_sv(x), j->name);
+    json_free(dl);
+    json_free(fl);
+    if (!found && !dropped && !denied && !forced) {
         char *m = xasprintf("Server \"%s\" not found.", j->name);
         ERR(u, m);
         free(m);
-    } else if (is_on == on && (on || !in_forced)) { /* a leftover allowlist entry would revive a disabled server */
+        goto out;
+    }
+    /* isMcpServerEnabled: the denylist wins; the allowlist overrides only the entry's `enabled: false` */
+    bool cfg_off = json_is_bool(json_get(cfg, "enabled")) && !json_get_bool(cfg, "enabled", true);
+    bool is_on = !dropped && found && !denied && (!cfg_off || forced);
+    /* a leftover allowlist entry would revive a disabled server once its denylist entry goes, so clear it */
+    if (is_on == on && (on || !forced)) {
         char *raw = xasprintf("Server \"%s\" is already %s.", j->name, on ? "enabled" : "disabled"), *s = S(TUI_TC_MUTED, raw);
         char *t = xasprintf("\n%s\n", s);
         MSG(u, t);
         free(raw), free(s), free(t);
-    } else if (slash_mcp_set_server_enabled(j->cwd, source, j->name, on, &err) != 0) {
-        char *m = xasprintf("Failed to %s server: %s", on ? "enable" : "disable", err ? err : "unknown error");
+        goto out;
+    }
+    const char *source = found && !disc ? path : NULL;
+    if (project_enabled()) pp = mcp_config_path("project", j->cwd);
+    if (mcp_config_set_enabled(up, pp, source, j->name, on, &err) != 0) {
+        char *m = xasprintf("Failed to %s server: %s", on ? "enable" : "disable", err);
         ERR(u, m);
         free(m);
-    } else {
-        char *suffix = source ? xasprintf(" (%s config)", scope) : xstrdup("");
-        if (on) connect_enabled(u, j->m, j->name, j->cwd);
-        else {
-            if (j->m) mcp_disconnect_server(j->m, j->name);
-            post(u, P_SYNC, NULL, NULL);
-        }
-        sb_t b = SB_INIT;
-        char *raw = on ? xasprintf("%s Enabled \"%s\"%s", tui_sym("status.enabled"), j->name, suffix)
-                       : xasprintf("%s Disabled \"%s\"%s", tui_sym("status.disabled"), j->name, suffix);
-        char *st = S(on ? TUI_TC_SUCCESS : TUI_TC_MUTED, raw);
-        sb_appendf(&b, "\n%s\n", st);
-        free(raw), free(st), free(suffix);
-        if (on) {
-            mcp_state_t ms = wait_animated(u, j->m, j->name, false);
-            char *w = state_word(ms, true);
-            sb_appendf(&b, "\n  Status: %s\n", w);
-            free(w);
-        }
-        MSG(u, sb_cstr(&b));
-        sb_free(&b);
+        goto out;
     }
-    free(up);
+    char *suffix = source ? xasprintf(" (%s config)", scope) : xstrdup("");
+    if (on) {
+        connect_enabled(u, j->m, j->name, j->cwd);
+        mcp_state_t st = wait_animated(u, j->m, j->name, false);
+        char *w = state_word(st, true), *raw = xasprintf("%s Enabled \"%s\"%s", tui_sym("status.enabled"), j->name, suffix);
+        char *s = S(TUI_TC_SUCCESS, raw), *t = xasprintf("\n%s\n\n  Status: %s\n", s, w);
+        MSG(u, t);
+        free(w), free(raw), free(s), free(t);
+    } else {
+        if (j->m) mcp_disconnect_server(j->m, j->name);
+        post(u, P_SYNC, NULL, NULL);
+        char *raw = xasprintf("%s Disabled \"%s\"%s", tui_sym("status.disabled"), j->name, suffix), *s = S(TUI_TC_MUTED, raw);
+        char *t = xasprintf("\n%s\n", s);
+        MSG(u, t);
+        free(raw), free(s), free(t);
+    }
+    free(suffix);
+out:
     free(err);
     free(path);
+    free(up);
+    free(pp);
     json_free(cfg);
     json_free(drops);
     job_free(j);
@@ -2075,6 +2088,25 @@ static mjob_t *job(ui_t *u, const char *name) {
 
 void ui_mcp_rescope(ui_t *u) {
     if (manager(u)) mcpui_spawn(rescope_worker, job(u, NULL));
+}
+
+static void *reload_then_worker(void *p) {
+    mjob_t *j = p;
+    reload_servers(j->u, j->m, j->cwd);
+    tui_post(j->u->tui, j->done, j->done_ud);
+    job_free(j);
+    return NULL;
+}
+
+void ui_mcp_reload_then(ui_t *u, void (*done)(void *ud), void *ud) {
+    if (!u->app->mcp) {
+        done(ud);
+        return;
+    }
+    mjob_t *j = job(u, NULL);
+    j->done = done;
+    j->done_ud = ud;
+    mcpui_spawn(reload_then_worker, j);
 }
 
 /* the text after "/mcp <verb>" */

@@ -45,7 +45,12 @@ followed by its result, text and thinking on the first call and without the turn
   omp falls through to without a Stencil login.
 - Custom providers and models come from `<agent dir>/models.yml` (or `models.yaml` / `models.json`)
   in omp's format. `apiKey` is an env var name or a literal. `catalog_register()` adds discovered
-  models at runtime.
+  models at runtime. A provider's `modelOverrides` patch its bundled rows: a `*` in a key matches any run of
+  characters (`/` included), every matching wildcard key layers in file order under the model's own key, and
+  `compat`, `headers`, `cost`, `promptCache` and `remoteCompaction` merge per field while other fields replace.
+  A `maxTokens` authored on a custom model or in `modelOverrides` opts the model into `compat.clampOutputToModelMax`
+  (explicit `compat` keys still win), so OpenAI-family requests send it instead of the 64000 cap that guards catalog
+  limits.
 - Custom and discovered models have no bundled policy row, so `compat_detect.c` builds one the way omp does.
   `compat_finalize_custom()` (finalizeCustomModel, models.yml) first fills what the entry leaves out from its bundled
   reference (`compat_ref_lookup`: identity/reference.ts, tried through the bracket, namespace, `:cloud`, marker and
@@ -785,7 +790,12 @@ Every request runs omp's image policy before the provider converts messages (`ag
 Both clamps evict in steps (`steppedExcess`, omp b71f0e1662): the excess is rounded up to a multiple of
 `images.evictionStep` percent of the budget (default 25; `0` evicts exactly the excess), so while new images add less
 than a step the same oldest images stay dropped and every request still extends the previous one; the sent prefix
-moves once per step instead of once per image.
+moves once per step instead of once per image. The clamps also remember what they evicted per model
+(`ImageEvictionMemory`, `app_prepare_images`; omp fa42b655ce), keyed by the message (`toolResult:<id>`,
+`user:<timestamp>`) and the image's content digest: an evicted image stays dropped until that model's sent-form epoch
+moves (`head_sent_form_epoch`: its own byte-changing folds, forced events such as compaction, transcript restarts), so a
+request with fewer images (a pruned result, a removed attachment) never brings an old image back and rewrites the
+cached prompt.
 
 The Anthropic provider then applies Claude's per-image contract (`prepareAnthropicImageContext`): any image over
 8000 px per side (2000 px when a request carries more than 20 images) or over 90% of the 10 MiB base64 cap is

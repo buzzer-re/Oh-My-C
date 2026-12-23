@@ -156,7 +156,7 @@ typedef struct {
      * after a default or retry-fallback change. The default falls back to the newest assistant message's model when no
      * default model_change was recorded (legacy sessions). Owned. */
     strvec_t restore_models;
-    char *thinking;      /* level name */
+    char *thinking;      /* level name; NULL when the path saved no choice (retry-fallback hop entries don't count) */
     char *thinking_configured; /* configured selector of the latest thinking entry ("auto"), may be NULL */
     bool has_service_tier;     /* the path has a service_tier_change entry */
     json_t *service_tier;      /* its serviceTier ({family: tier} or null), owned, may be NULL */

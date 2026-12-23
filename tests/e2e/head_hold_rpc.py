@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Committed request heads over RPC (tests/e2e/run.sh; omp b71f0e1662): a tool change while the prompt cache is warm is
-held (the next request sends the same system prompt and tools, with a hidden tool-roster notice), `/refresh` folds it
-(the following request declares the tool), a second `/refresh` has nothing to apply, and goal mode's tool is declared at
+held (the next request sends the same system prompt and tools, with a hidden tool-roster notice), `/reload keep` keeps
+holding it, `/refresh` (the `/reload` alias) folds it (the following request declares the tool), a later `/reload tree`
+has nothing to apply and no subagents to reload, an unknown word is a usage error, and goal mode's tool is declared at
 once.
   head_hold_rpc.py <binary> <mock log>"""
 import json, subprocess, sys, threading, time
@@ -68,9 +69,11 @@ def prompt(pid, text):
 prompt("p1", "say:one")
 call({"id": "h", "type": "set_host_tools", "tools": [{"name": "probe_tool", "description": "Probe", "parameters": {"type": "object", "properties": {}}}]})
 prompt("p2", "say:two")
+command("/reload keep")
 command("/refresh")
 prompt("p3", "say:three")
-command("/refresh")
+command("/reload tree")
+command("/reload now")
 # goal mode adds its tool as a mode switch: declared by the next request even while the cache is warm (omp d440074365)
 call({"id": "g", "type": "goal", "op": "create", "objective": "finish the probe"})
 prompt("p4", "say:four")

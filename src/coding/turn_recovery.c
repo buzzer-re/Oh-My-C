@@ -496,17 +496,17 @@ bool tr_mid_stream_transport_failure(const json_t *msg, uint32_t id, bool aborti
 }
 
 /* #hasReplayUnsafeOutput */
-static bool replay_unsafe_output(const json_t *msg, bool text_committed) {
+static bool replay_unsafe_output(const json_t *msg, text_sink_t sink) {
     json_t *b;
     json_arr_foreach(json_get(msg, "content"), i, b) {
         const char *t = json_get_str(b, "type");
         if (str_eq(t, "toolCall") || str_eq(t, "image") || str_eq(t, "anthropicServerTool")) return true;
-        if (str_eq(t, "text") && text_committed && has_non_ws(json_get_str(b, "text"))) return true;
+        if (str_eq(t, "text") && sink == TEXT_SINK_COMMITTED && has_non_ws(json_get_str(b, "text"))) return true;
     }
     return false;
 }
 
-bool tr_unexecuted_tool_calls_replay_safe(const json_t *msg, bool text_committed, int cursor_resolved) {
+bool tr_unexecuted_tool_calls_replay_safe(const json_t *msg, text_sink_t sink, int cursor_resolved) {
     int calls = 0;
     json_t *b;
     json_arr_foreach(json_get(msg, "content"), i, b) {
@@ -516,7 +516,7 @@ bool tr_unexecuted_tool_calls_replay_safe(const json_t *msg, bool text_committed
             continue;
         }
         if (str_eq(t, "image") || str_eq(t, "anthropicServerTool")) return false;
-        if (str_eq(t, "text") && text_committed && has_non_ws(json_get_str(b, "text"))) return false;
+        if (str_eq(t, "text") && sink == TEXT_SINK_COMMITTED && has_non_ws(json_get_str(b, "text"))) return false;
     }
     return calls > 0 && cursor_resolved == 0;
 }
@@ -543,7 +543,7 @@ bool tr_signed_content_rejection(const char *api, const json_t *msg) {
     return immutable || mismatch;
 }
 
-bool tr_is_retryable_error(const json_t *msg, bool text_committed) {
+bool tr_is_retryable_error(const json_t *msg, text_sink_t sink) {
     if (!is_error_stop(msg)) return false;
     const char *e = json_get_str(msg, "errorMessage");
     if (e && str_starts(e, "Usage preflight blocked:")) return false;
@@ -551,8 +551,8 @@ bool tr_is_retryable_error(const json_t *msg, bool text_committed) {
     if (id & AIE_CONTEXT_OVERFLOW) return false;
     bool refusal = classifier_refusal(msg);
     bool replay_safe_tools = (refusal || (id & AIE_MALFORMED_FUNCTION_CALL) || aie_retriable(id)) &&
-                             tr_unexecuted_tool_calls_replay_safe(msg, text_committed, 0);
-    if (replay_unsafe_output(msg, text_committed) && !replay_safe_tools) return false;
+                             tr_unexecuted_tool_calls_replay_safe(msg, sink, 0);
+    if (replay_unsafe_output(msg, sink) && !replay_safe_tools) return false;
     if ((id & AIE_ACCOUNT_POLICY) || refusal) return true;
     return aie_retriable(id);
 }
@@ -564,7 +564,7 @@ bool tr_resolved_interrupted_tool_turn(const json_t *msg, bool aborting) {
     return false;
 }
 
-bool tr_committed_text_stall(const json_t *msg, bool text_committed, bool aborting, bool *reset) {
+bool tr_committed_text_stall(const json_t *msg, text_sink_t sink, bool aborting, bool *reset) {
     *reset = false;
     uint32_t id = aie_classify_message(msg);
     bool socket_closed = is_error_stop(msg) && aie_retriable(id) && aie_socket_close_text(json_get_str(msg, "errorMessage"));
@@ -572,7 +572,7 @@ bool tr_committed_text_stall(const json_t *msg, bool text_committed, bool aborti
         *reset = true;
         return false;
     }
-    if (aborting || !text_committed) return false;
+    if (aborting || sink == TEXT_SINK_BUFFERED) return false;
     bool has_text = false;
     json_t *b;
     json_arr_foreach(json_get(msg, "content"), i, b) {

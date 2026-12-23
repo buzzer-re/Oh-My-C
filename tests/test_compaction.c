@@ -208,12 +208,23 @@ static void test_shake_delta(void) {
     json_free(path);
 }
 
+/* omp fc8aecb15e: a row kept out of context (a `!!` run) is in no request, so it counts no tokens however large */
+static void test_excluded_tokens(void) {
+    json_t *m = json_parse_str("{\"role\":\"bashExecution\",\"command\":\"cat big\",\"output\":\"x\",\"content\":"
+                               "[{\"type\":\"text\",\"text\":\"0123456789abcdef0123456789abcdef\"}]}");
+    CHECK(cmp_message_tokens(m) == 8);
+    json_set_bool(m, "excludeFromContext", true);
+    CHECK(cmp_message_tokens(m) == 0);
+    json_free(m);
+}
+
 int main(void) {
     test_shake_delta();
     test_handoff_goal();
     test_dialects();
     test_block_ranges();
     test_supersede_key();
+    test_excluded_tokens();
     if (fails) fprintf(stderr, "%d failure(s)\n", fails);
     return fails ? 1 : 0;
 }

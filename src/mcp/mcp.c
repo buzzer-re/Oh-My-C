@@ -8,6 +8,7 @@
 #include "core/fs.h"
 #include "core/proc.h"
 #include "net/http.h"
+#include "text/regex.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -2462,7 +2463,52 @@ typedef struct {
     char *server;
     char *tool;
     char *scope; /* the session's view of the manager (NULL: the owning session) */
+    json_t *input_schema; /* the tool's inputSchema as the server listed it (owned, may be NULL) */
 } bridge_t;
+
+/* schemaAcceptsEmptyString: only a schema that pins "" (an enum, a const, or a non-empty pattern) can make it data, and
+ * then it must validate "" as a whole; an unconstrained string cannot tell a placeholder from an intentional clear
+ * (omp 351525ffe9, cce9b8edab) */
+static bool schema_accepts_empty_string(const json_t *prop) {
+    if (!json_is_obj(prop)) return false;
+    const json_t *cv = json_get(prop, "const");
+    const char *pat = json_get_str(prop, "pattern");
+    bool pinned = json_is_arr(json_get(prop, "enum")) || (json_is_str(cv) && !*json_sv(cv)) || (pat && *pat);
+    if (!pinned) return false;
+    if (pat && *pat) { /* a broken server-supplied pattern fails validation */
+        char *rerr = NULL;
+        rx_t *rx = rx_compile(pat, 0, &rerr);
+        free(rerr);
+        bool ok = rx && rx_matches(rx, "");
+        rx_free(rx);
+        if (!ok) return false;
+    }
+    json_t *empty = json_str("");
+    char *bad = schema_summary(prop, empty);
+    json_free(empty);
+    free(bad);
+    return bad == NULL;
+}
+
+/* omitUnusedOptionalArgs: optional properties left as "" (unless the schema pins it) or {} are harness placeholders the
+ * server never sees (owned) */
+static json_t *omit_unused_optional_args(const json_t *args, const json_t *schema) {
+    json_t *out = json_is_obj(args) ? json_clone(args) : json_obj();
+    const json_t *props = json_get_obj(schema, "properties"), *req = json_get_arr(schema, "required");
+    if (!props) return out;
+    for (size_t i = 0; i < out->u.obj.n;) {
+        const char *k = out->u.obj.keys[i];
+        const json_t *v = out->u.obj.vals[i], *r;
+        bool required = false;
+        json_arr_foreach((json_t *)req, j, r) if (str_eq(json_sv(r), k)) required = true;
+        const json_t *prop = json_get(props, k);
+        bool unused = !required && prop &&
+                      ((json_is_str(v) && !*json_sv(v) && !schema_accepts_empty_string(prop)) || (json_is_obj(v) && !json_len(v)));
+        if (unused) json_del(out, k);
+        else i++;
+    }
+    return out;
+}
 
 /* #observeToolCall: a call completes only after the tool refresh it provoked lands, then its session sees every tool
  * the server now serves */
@@ -2587,7 +2633,7 @@ static int mcp_tool_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *a
     }
     json_t *p = json_obj();
     json_set_str(p, "name", b->tool);
-    json_set(p, "arguments", args ? json_clone(args) : json_obj());
+    json_set(p, "arguments", omit_unused_optional_args(args, b->input_schema));
     char *err = NULL;
     pthread_mutex_lock(&s->mu);
     s->inflight_calls++;
@@ -2727,6 +2773,7 @@ static void bridge_destroy(agent_tool_t *t) {
     free(b->server);
     free(b->tool);
     free(b->scope);
+    json_free(b->input_schema);
     free(b);
 }
 
@@ -2811,6 +2858,7 @@ int mcp_register_tools(mcp_manager_t *m, agent_t *a) {
             b->server = xstrdup(s->name);
             b->tool = xstrdup(tn);
             b->scope = a->mcp_scope ? xstrdup(a->mcp_scope) : NULL;
+            b->input_schema = schema ? json_clone(schema) : NULL;
             at->ud = b;
             at->destroy = bridge_destroy;
             at->lenient_args = true;

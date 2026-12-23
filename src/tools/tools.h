@@ -279,6 +279,8 @@ json_t *todo_markdown_to_phases(const char *md, strvec_t *errors);
 agent_tool_t *tool_ask_new(tool_env_t *env);
 agent_tool_t *tool_web_search_new(tool_env_t *env);
 agent_tool_t *tool_task_new(tool_env_t *env);
+/* refreshAgentDiscovery: the agent's task tool lists the agent definitions found on disk now */
+void tool_task_refresh(agent_t *ag, tool_env_t *env);
 /* omp task/repair-args.ts: repairTaskParams (owned repaired copy or NULL when unchanged), repairDoubleEncodedJsonString */
 json_t *task_repair_params(const json_t *args);
 char *task_repair_double_encoded(const char *v);
