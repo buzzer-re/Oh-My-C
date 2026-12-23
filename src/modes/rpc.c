@@ -4104,7 +4104,7 @@ static void handle(rpc_t *r, json_t *cmd) {
         respond(r, id, type, true, d, NULL);
     } else if (!strcmp(type, "get_available_thinking_levels")) {
         json_t *lv = json_arr();
-        json_push_str(lv, "off");
+        if (model_can_turn_thinking_off(a->model)) json_push_str(lv, "off"); /* where the model can stop thinking */
         for (int i = EFFORT_OFF + 1; a->model && a->model->reasoning && i <= EFFORT_PERSISTENT; i++)
             if (model_supports_effort(a->model, (ai_effort_t)i)) json_push_str(lv, effort_name((ai_effort_t)i));
         json_t *d = json_obj();
@@ -4115,23 +4115,7 @@ static void handle(rpc_t *r, json_t *cmd) {
         if (!a->model || !a->model->reasoning) {
             respond(r, id, type, true, json_null(), NULL);
         } else {
-            if (a->auto_thinking) {
-                int e = EFFORT_MINIMAL;
-                while (e <= EFFORT_PERSISTENT && !model_supports_effort(a->model, (ai_effort_t)e)) e++;
-                app_set_thinking(a, e > EFFORT_PERSISTENT ? EFFORT_OFF : (ai_effort_t)e);
-            } else if (a->thinking == EFFORT_OFF) {
-                app_set_thinking_auto(a);
-            } else {
-                int cur = (int)a->thinking, next = cur;
-                for (int k = 1; k <= EFFORT_PERSISTENT + 1; k++) {
-                    int c = (cur + k) % (EFFORT_PERSISTENT + 1);
-                    if (model_supports_effort(a->model, (ai_effort_t)c)) {
-                        next = c;
-                        break;
-                    }
-                }
-                app_set_thinking(a, (ai_effort_t)next);
-            }
+            app_cycle_thinking(a);
             json_t *d = json_obj();
             json_set_str(d, "level", a->auto_thinking ? "auto" : effort_name(a->thinking));
             respond(r, id, type, true, d, NULL);

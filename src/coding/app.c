@@ -3025,6 +3025,7 @@ app_t *app_create(const app_opts_t *o, char **err) {
         const char *md = json_get_str(a->model->thinking, "defaultLevel");
         if (md && effort_parse(md, &d) == 0) a->thinking = d;
     }
+    if (a->model && !a->auto_thinking) a->thinking = model_resolve_off(a->model, a->thinking); /* resolveConfiguredThinkingLevel */
     if (!a->model && !o->allow_no_model) {
         *err = xstrdup("No model available. Set an API key (e.g. ANTHROPIC_API_KEY or OPENAI_API_KEY), run `omc login`, "
                        "or pass --model provider/id with --api-key.");
@@ -3249,6 +3250,7 @@ static void apply_model_role(app_t *a, const ai_model_t *m, bool has_e, ai_effor
 
 void app_set_thinking(app_t *a, ai_effort_t e) {
     if (e == EFFORT_PERSISTENT && a->model) e = model_clamp_effort(a->model, e); /* never invent the opt-in mode */
+    e = model_resolve_off(a->model, e);
     e = app_cap_effort(a, a->model, e);
     const char *prev_wire = app_wire_thinking(a);
     bool was_auto = a->auto_thinking;
@@ -3282,6 +3284,28 @@ void app_set_thinking_auto(app_t *a) {
         json_set_str(ev, "configured", "auto");
         app_emit(a, ev);
     }
+}
+
+void app_cycle_thinking(app_t *a) {
+    /* getAvailableEffortSelectors order: off (where the model can stop thinking), auto, then the supported efforts */
+    bool off = model_can_turn_thinking_off(a->model);
+    if (a->auto_thinking) {
+        ai_effort_t e = EFFORT_MINIMAL;
+        while (e <= EFFORT_PERSISTENT && !model_supports_effort(a->model, e)) e++;
+        app_set_thinking(a, e > EFFORT_PERSISTENT ? EFFORT_OFF : e);
+        return;
+    }
+    if (a->thinking == EFFORT_OFF) {
+        app_set_thinking_auto(a);
+        return;
+    }
+    for (int e = (int)a->thinking + 1; e <= EFFORT_PERSISTENT; e++)
+        if (model_supports_effort(a->model, (ai_effort_t)e)) {
+            app_set_thinking(a, (ai_effort_t)e);
+            return;
+        }
+    if (off) app_set_thinking(a, EFFORT_OFF); /* past the last effort the cycle wraps to its first selector */
+    else app_set_thinking_auto(a);
 }
 
 bool app_set_thinking_level(app_t *a, const char *level) {
@@ -3372,7 +3396,7 @@ static void reapply_thinking(app_t *a, const ai_model_t *prev) {
     ai_effort_t base = prev ? model_clamp_effort(prev, a->thinking) : a->thinking, d;
     const char *dl = json_get_str(m->thinking, "defaultLevel");
     if (prev && !prev->reasoning && dl && effort_parse(dl, &d) == 0) base = d;
-    ai_effort_t eff = base == EFFORT_OFF ? EFFORT_OFF : app_cap_effort(a, m, model_clamp_effort(m, base));
+    ai_effort_t eff = base == EFFORT_OFF ? model_resolve_off(m, EFFORT_OFF) : app_cap_effort(a, m, model_clamp_effort(m, base));
     if (eff == a->thinking) return;
     if (prev && eff == model_clamp_effort(prev, a->thinking)) {
         /* omp already stores the level clamped to the previous model: nothing changes there */

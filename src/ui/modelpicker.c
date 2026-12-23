@@ -62,16 +62,18 @@ static const char *step_label(const char *id) {
     return id;
 }
 
-/* `model`'s steps (auto, off, its efforts), frozen at off..high when it has no effort to pick */
+/* `model`'s steps (auto, off where it can stop thinking, its efforts), frozen at off..high when it has no effort to
+ * pick */
 static void thinking_steps(const ai_model_t *m, slider_t *s) {
     s->n = 0;
     s->disabled = false;
     if (m->reasoning) {
         s->steps[s->n++] = "auto";
-        s->steps[s->n++] = "off";
+        if (model_can_turn_thinking_off(m)) s->steps[s->n++] = "off";
+        size_t fixed = s->n;
         for (int e = EFFORT_MINIMAL; e <= EFFORT_PERSISTENT; e++)
             if (model_supports_effort(m, (ai_effort_t)e)) s->steps[s->n++] = effort_name((ai_effort_t)e);
-        if (s->n > 2) return;
+        if (s->n > fixed) return;
         s->n = 0;
     }
     for (int e = EFFORT_OFF; e <= EFFORT_HIGH; e++) s->steps[s->n++] = effort_name((ai_effort_t)e);
@@ -84,7 +86,8 @@ static const char *thinking_step(const ai_model_t *m, const slider_t *s, const c
     const char *wanted = !level || str_eq(level, "inherit") ? (dl ? dl : "off") : level;
     for (size_t i = 0; i < s->n; i++)
         if (str_eq(s->steps[i], wanted)) return s->steps[i];
-    if (str_eq(wanted, "auto") || str_eq(wanted, "off")) return "off";
+    if (str_eq(wanted, "auto") || str_eq(wanted, "off"))
+        return model_can_turn_thinking_off(m) ? "off" : effort_name(model_resolve_off(m, EFFORT_OFF));
     ai_effort_t e;
     if (effort_parse(wanted, &e) != 0) return "off";
     const char *c = effort_name(model_clamp_effort(m, e));

@@ -1035,6 +1035,18 @@ bool model_supports_effort(const ai_model_t *m, ai_effort_t e) {
     return false;
 }
 
+bool model_can_turn_thinking_off(const ai_model_t *m) {
+    const json_t *th = m ? m->thinking : NULL;
+    return !json_get_bool(th, "requiresEffort", false) || json_get_bool(th, "suppressWhenOff", false);
+}
+
+ai_effort_t model_resolve_off(const ai_model_t *m, ai_effort_t e) {
+    if (e != EFFORT_OFF || !m || model_can_turn_thinking_off(m)) return e;
+    for (int k = EFFORT_MINIMAL; k <= EFFORT_MAX; k++)
+        if (model_supports_effort(m, (ai_effort_t)k)) return (ai_effort_t)k;
+    return EFFORT_OFF;
+}
+
 ai_effort_t model_clamp_effort(const ai_model_t *m, ai_effort_t e) {
     if (e == EFFORT_OFF || !m || !m->reasoning) return m && m->reasoning ? e : EFFORT_OFF;
     if (model_supports_effort(m, e)) return e;

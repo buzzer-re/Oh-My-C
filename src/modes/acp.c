@@ -942,8 +942,9 @@ static json_t *config_options(asess_t *s) {
     const char *cur = "off";
     if (a->model && a->model->reasoning) cur = a->auto_thinking ? "auto" : effort_name(a->thinking);
     json_set_str(o, "currentValue", cur && *cur && !str_eq(cur, "inherit") ? cur : "off");
-    json_t *tl = json_parse_str("[{\"value\":\"off\",\"name\":\"Off\"},{\"value\":\"auto\",\"name\":\"Auto\",\"description\":"
-                                "\"Auto-detect per prompt\"}]");
+    /* Off only where the model can stop thinking (canTurnThinkingOff) */
+    json_t *tl = model_can_turn_thinking_off(a->model) ? json_parse_str("[{\"value\":\"off\",\"name\":\"Off\"}]") : json_arr();
+    json_push(tl, json_parse_str("{\"value\":\"auto\",\"name\":\"Auto\",\"description\":\"Auto-detect per prompt\"}"));
     for (int e = EFFORT_MINIMAL; a->model && a->model->reasoning && e <= EFFORT_PERSISTENT; e++) {
         if (!model_supports_effort(a->model, (ai_effort_t)e)) continue;
         json_t *x = json_obj();

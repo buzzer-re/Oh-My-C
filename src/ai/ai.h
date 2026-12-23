@@ -217,6 +217,11 @@ bool model_compat_bool(const ai_model_t *m, const char *key, bool def);
 const char *model_compat_str(const ai_model_t *m, const char *key);
 bool model_supports_effort(const ai_model_t *m, ai_effort_t e);
 ai_effort_t model_clamp_effort(const ai_model_t *m, ai_effort_t e);
+/* canTurnThinkingOff: false for a mandatory-reasoning model (thinking.requiresEffort without suppressWhenOff, e.g.
+ * Claude 5.6), which offers no Off and thinks at its lowest effort instead */
+bool model_can_turn_thinking_off(const ai_model_t *m);
+/* resolveThinkingLevelForModel: `e`, except Off on a model that cannot turn thinking off becomes its lowest effort */
+ai_effort_t model_resolve_off(const ai_model_t *m, ai_effort_t e);
 /* catalog compat delegationBias for the model: "eager" (default), "gated", "restrained" (static string) */
 const char *model_delegation_bias(const ai_model_t *m);
 /* catalog `webSearch` grounding of a chat model ("anthropic" | "gemini" | "openai" | "codex" | "xai" | "openrouter")

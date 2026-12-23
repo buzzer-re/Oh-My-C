@@ -4783,20 +4783,7 @@ static bool key_hook(tui_t *t, const tui_key_t *k, void *ud) {
             add_notice(u, "info", "Current model does not support thinking");
             return true;
         }
-        if (a->auto_thinking) {
-            ai_effort_t e = EFFORT_MINIMAL;
-            while (e <= EFFORT_PERSISTENT && !model_supports_effort(a->model, e)) e++;
-            app_set_thinking(a, e > EFFORT_PERSISTENT ? EFFORT_OFF : e);
-        } else if (a->thinking == EFFORT_OFF) {
-            app_set_thinking_auto(a);
-        } else {
-            ai_effort_t e = a->thinking;
-            for (int i = 0; i <= EFFORT_PERSISTENT; i++) {
-                e = (ai_effort_t)((e + 1) % (EFFORT_PERSISTENT + 1));
-                if (model_supports_effort(a->model, e)) break;
-            }
-            app_set_thinking(a, e);
-        }
+        app_cycle_thinking(a);
         tui_request_render(t);
         return true;
     }
