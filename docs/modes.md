@@ -251,7 +251,9 @@ wait for that reply. A builtin slash command sent as `prompt` is answered after 
 first, `{agentInvoked: false}`); `/retry` answers `{agentInvoked: true}` just before the retried turn starts.
 `get_available_commands` lists only the builtins the host runs: `/plan`, `/goal`, `/guided-goal` and `/loop` over RPC,
 not `/goal`, `/guided-goal` or `/loop` over ACP, where they answer `Goal mode is not available in this mode.` / `Loop
-mode is not available in this mode.` (their names stay reserved).
+mode is not available in this mode.` (their names stay reserved). `/session [info]` answers `Session:`, `Title:` (only
+once the session is named), `CWD:`, `Fast tier:` and `Slow mode:` rows; `/session pin [account]`, `unpin` and `delete`
+(refused while streaming or for an in-memory session; a fresh session replaces the deleted one) work as in the TUI.
 
 `/goal <objective>` creates a goal and runs the objective as its first turn; `/goal set <objective>` replaces the active
 goal the same way; `/goal show` (`Objective:`, `Status:`, `Tokens:`, `Time spent:` rows), `pause`, `resume`, `drop` and

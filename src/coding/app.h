@@ -189,6 +189,7 @@ struct app {
     char *(*run_loop)(void *ud, const char *args, char **message, char **err);
     void *mode_hooks_ud;
     volatile bool goal_held; /* another driver (an RPC loop) owns the next turn: goal continuation waits */
+    char *oauth_pin;         /* `/session pin`: "<provider>\n<session id>" of the account pinned for this session */
     /* /force (setForcedToolChoice): the user-force sequence [named choice, "none"] served one per model request
      * (extracmds.c); forced_step 0 idle, 1 the named choice next, 2 "none" next */
     json_t *forced_choice;

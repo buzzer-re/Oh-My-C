@@ -9,6 +9,7 @@
 #include "coding/modelctl.h"
 #include "coding/modelpreset.h"
 #include "coding/prewalk.h"
+#include "config/auth.h"
 #include "config/settings.h"
 #include "config/usage.h"
 #include "mcp/mcp.h"
@@ -19,11 +20,13 @@
 #include "tools/approval.h"
 
 #include <ctype.h>
+#include <errno.h>
 #include <strings.h>
 #include <math.h>
 #include <pthread.h>
 #include <stdarg.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 /* ---------- what omc implements ---------- */
 
@@ -59,6 +62,7 @@ static void h_plan(const slash_parsed_t *, slash_rt_t *, slash_result_t *);
 static void h_goal(const slash_parsed_t *, slash_rt_t *, slash_result_t *);
 static void h_guided_goal(const slash_parsed_t *, slash_rt_t *, slash_result_t *);
 static void h_loop(const slash_parsed_t *, slash_rt_t *, slash_result_t *);
+static void h_session(const slash_parsed_t *, slash_rt_t *, slash_result_t *);
 
 /* upstream name -> supported subcommands ("*" all, NULL none), TUI handler present, text handler.
  * Subcommands left out are not implemented (their upstream behaviour would be advertised falsely). */
@@ -94,7 +98,7 @@ static const struct {
     {"open", NULL, true, NULL},
     {"schedule", "*", true, NULL},
     {"todo", "*", true, NULL},
-    {"session", "info delete pin unpin", true, NULL},
+    {"session", "info delete pin unpin", true, h_session},
     {"jobs", "full kill", true, NULL},
     {"agents", NULL, true, NULL},
     {"hub", NULL, true, NULL},
@@ -666,6 +670,127 @@ static void h_loop(const slash_parsed_t *c, slash_rt_t *rt, slash_result_t *res)
     if (!a->run_loop) return usage(rt, res, "Loop mode is not available in this mode.");
     char *message = NULL, *err = NULL, *prompt = a->run_loop(a->mode_hooks_ud, c->args ? c->args : "", &message, &err);
     host_command(rt, res, prompt, message, err);
+}
+
+/* the provider's display name (getOAuthProviders().name ?? id), owned */
+static char *pin_provider_name(const char *provider) {
+    char *pname = NULL;
+    json_t *d;
+    json_arr_foreach(auth_oauth_providers(), i, d) if (!pname && str_eq(json_get_str(d, "id"), provider)) pname = auth_login_name(d);
+    return pname ? pname : xstrdup(provider);
+}
+
+static char *pin_key(app_t *a) { return xasprintf("%s\n%s", a->model->provider, a->session ? session_id(a->session) : ""); }
+
+char *slash_session_pin_reply(app_t *a, const char *arg, bool streaming) {
+    if (streaming) return xstrdup("Cannot pin an account while the session is streaming.");
+    if (!a->model) return xstrdup("Select a model before pinning a provider account.");
+    const char *provider = a->model->provider;
+    char *pname = pin_provider_name(provider);
+    json_t *list = auth_list();
+    const json_t *stored = auth_list_entry(list, provider);
+    char *m;
+    if (!stored || !str_eq(json_get_str(stored, "type"), "oauth")) {
+        char *src = auth_source_description(provider, stored);
+        m = src ? xasprintf("No stored OAuth accounts for %s. Current auth comes from %s.", pname, src)
+                : xasprintf("No stored OAuth accounts for %s. Use /login to add one.", pname);
+        free(src), free(pname);
+        json_free(list);
+        return m;
+    }
+    const char *email = json_get_str(stored, "email");
+    char *label = email && *email ? xstrdup(email) : xstrdup("OAuth credential #1");
+    char *sel = lower_trim(arg);
+    if (!*sel) {
+        m = xasprintf("OAuth accounts for %s:\n1. %s (active)\n\nPin one with `/session pin <number|email|account id>`.", pname, label);
+    } else {
+        char *ll = lower_trim(label);
+        bool hit = !strcmp(sel, "1") || !strcmp(sel, "active") || !strcmp(sel, ll) || !strcmp(sel, "oauth credential #1");
+        free(ll);
+        char *raw = str_trim(arg);
+        m = hit ? xasprintf("Pinned %s to this session for %s.", label, pname) : xasprintf("No %s account matches \"%s\".", pname, raw);
+        if (hit) {
+            free(a->oauth_pin);
+            a->oauth_pin = pin_key(a);
+        }
+        free(raw);
+    }
+    free(sel), free(label), free(pname);
+    json_free(list);
+    return m;
+}
+
+char *slash_session_unpin_reply(app_t *a, bool streaming) {
+    if (streaming) return xstrdup("Cannot unpin an account while the session is streaming.");
+    if (!a->model) return xstrdup("Select a model before unpinning a provider account.");
+    char *pname = pin_provider_name(a->model->provider), *key = pin_key(a), *m;
+    if (!a->oauth_pin || !str_eq(a->oauth_pin, key)) {
+        m = xasprintf("No %s account is pinned to this session.", pname);
+    } else {
+        free(a->oauth_pin);
+        a->oauth_pin = NULL;
+        /* the pinned account is the active one: omc's single stored credential */
+        json_t *list = auth_list();
+        const json_t *stored = auth_list_entry(list, a->model->provider);
+        bool oauth = stored && str_eq(json_get_str(stored, "type"), "oauth");
+        const char *email = oauth ? json_get_str(stored, "email") : NULL;
+        m = oauth ? xasprintf("Unpinned %s; %s account selection is automatic again.", email && *email ? email : "OAuth credential #1", pname)
+                  : xasprintf("Unpinned the %s account; selection is automatic again.", pname);
+        json_free(list);
+    }
+    free(key), free(pname);
+    return m;
+}
+
+#define SESSION_USAGE "Usage: /session [info|delete|pin [account]|unpin]"
+
+/* builtin-session.ts session.handle: info (no Title row while unnamed, omp 046c1f62a0), pin, unpin, delete */
+static void h_session(const slash_parsed_t *c, slash_rt_t *rt, slash_result_t *res) {
+    app_t *a = rt->app;
+    char *verb = NULL, *rest = NULL;
+    slash_subcommand(c->args ? c->args : "", &verb, &rest);
+    bool streaming = agent_is_running(a->agent);
+    if (!*verb || (!strcmp(verb, "info") && !*rest)) {
+        sb_t b = SB_INIT;
+        sb_appendf(&b, "Session: %s", a->session ? session_id(a->session) : "");
+        char *title = a->session ? session_title_dup(a->session) : NULL;
+        if (title && *title) sb_appendf(&b, "\nTitle: %s", title);
+        free(title);
+        sb_appendf(&b, "\nCWD: %s", a->cwd ? a->cwd : "");
+        /* helpers/session-modes.ts sessionModeRows (no computer-use rows: omc has no computer use) */
+        char *slow = modelctl_slow_mode_label(a);
+        sb_appendf(&b, "\nFast tier: %s\nSlow mode: %s", modelctl_fast_tier_label(a), slow);
+        free(slow);
+        out(rt, sb_cstr(&b));
+        sb_free(&b);
+    } else if (!strcmp(verb, "pin")) {
+        char *m = slash_session_pin_reply(a, rest, streaming);
+        out(rt, m);
+        free(m);
+    } else if (!strcmp(verb, "unpin") && !*rest) {
+        char *m = slash_session_unpin_reply(a, streaming);
+        out(rt, m);
+        free(m);
+    } else if (strcmp(verb, "delete") || *rest) usage(rt, res, SESSION_USAGE);
+    else if (streaming) usage(rt, res, "Cannot delete the session while streaming.");
+    else if (!app_session_file(a)) usage(rt, res, "No session file to delete (in-memory session).");
+    else {
+        /* detach the live agent before deleting its file: the next prompt belongs to a fresh session */
+        char *path = xstrdup(app_session_file(a));
+        app_new_session(a);
+        if (unlink(path) != 0 && errno != ENOENT) {
+            char *m = xasprintf("Started new session %s, but failed to delete %s: %s", session_id(a->session), path, strerror(errno));
+            usage(rt, res, m);
+            free(m);
+        } else {
+            const char *nf = app_session_file(a);
+            char *m = xasprintf("Session deleted: %s. New session: %s (%s).", path, session_id(a->session), nf ? nf : "");
+            out(rt, m);
+            free(m);
+        }
+        free(path);
+    }
+    free(verb), free(rest);
 }
 
 /* buildAvailableSlashCommands hostFeatures: what the calling host runs (its hooks) */

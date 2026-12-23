@@ -22,6 +22,39 @@
 #include <unistd.h>
 #include "core/compat_sys.h"
 
+const json_t *auth_list_entry(const json_t *list, const char *provider) {
+    json_t *e;
+    json_arr_foreach(list, i, e) if (str_eq(json_get_str(e, "provider"), provider)) return e;
+    return NULL;
+}
+
+static bool env_key_set(const char *provider) {
+    const char *name = ai_env_api_key_name(provider);
+    return name && env_get(name) && *env_get(name);
+}
+
+static const char *config_key(const char *provider) { return json_get_str(catalog_provider_info(provider), "configApiKey"); }
+
+const char *auth_mode_name(const char *provider, const json_t *stored) {
+    if (stored && str_eq(json_get_str(stored, "type"), "oauth")) return "oauth";
+    if (stored) return "api key";
+    if (env_key_set(provider)) return "env api key";
+    if (auth_has_runtime_key(provider) || config_key(provider)) return "runtime/fallback";
+    return "unknown";
+}
+
+char *auth_source_description(const char *provider, const json_t *stored) {
+    if (auth_has_runtime_key(provider)) return xstrdup("runtime override (--api-key)");
+    if (config_key(provider)) return xstrdup("config override (models.yml)");
+    if (stored && str_eq(json_get_str(stored, "type"), "oauth")) {
+        const char *email = json_get_str(stored, "email");
+        return xasprintf("local store \xc2\xb7 oauth #1 (%s)", email && *email ? email : "cred 1");
+    }
+    if (stored) return xstrdup("local store \xc2\xb7 api_key #1 (cred 1)");
+    if (env_key_set(provider)) return xstrdup("env (over local store)");
+    return NULL;
+}
+
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
 static json_t *g_store;   /* contents of auth.json */
 static hmap_t g_runtime;  /* provider -> char* */

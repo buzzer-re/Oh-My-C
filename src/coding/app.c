@@ -3119,6 +3119,8 @@ void app_free(app_t *a) {
     json_free(a->rewind_graveyard);
     free(a->expand_error);
     a->expand_error = NULL;
+    free(a->oauth_pin);
+    a->oauth_pin = NULL;
     xdnotice_free(a);
     head_free(a);
     json_free(a->queue_snapshot);

@@ -146,6 +146,11 @@ int slash_resolve_effort(app_t *a, const char *args, char **level, char **err);
 const char *slash_configured_thinking(app_t *a); /* configuredThinkingLevel() ?? "model default" */
 char *slash_no_thinking_message(app_t *a); /* "<p>/<id> has no adjustable thinking level." (owned) */
 
+/* helpers/session-pin.ts sessionPinReply / sessionUnpinReply (omc stores one credential per provider; the pin lives on
+ * the app for the session), shared by the TUI and the text handler; owned */
+char *slash_session_pin_reply(app_t *a, const char *arg, bool streaming);
+char *slash_session_unpin_reply(app_t *a, bool streaming);
+
 /* helpers/goal.ts, shared by the TUI and RPC hosts */
 #define GOAL_ALREADY_ACTIVE "Goal mode is already active. Use /goal to manage it, or /goal drop to start over."
 #define GOAL_RESUME_FIRST "Resume the current goal first, or drop it before setting a new objective."

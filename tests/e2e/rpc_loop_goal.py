@@ -126,6 +126,21 @@ r, mark = call({"id": "g4", "type": "prompt", "message": "/goal drop"})
 time.sleep(0.5)
 if "Goal dropped." not in outputs(mark):
     fail("drop: %s" % outputs(mark))
+
+# /session info over RPC: no Title row while the session is unnamed (omp 046c1f62a0)
+r, mark = call({"id": "s1", "type": "prompt", "message": "/session info"})
+time.sleep(0.5)
+info = outputs(mark)
+if not info or not info[-1].startswith("Session: ") or "\nTitle: " in info[-1] or "\nCWD: " not in info[-1] \
+        or "\nFast tier: " not in info[-1]:
+    fail("unnamed session info: %s" % info)
+r, mark = call({"id": "s2", "type": "prompt", "message": "/rename Release work"})
+time.sleep(0.5)
+r, mark = call({"id": "s3", "type": "prompt", "message": "/session"})
+time.sleep(0.5)
+info = outputs(mark)
+if not info or "\nTitle: Release work\nCWD: " not in info[-1]:
+    fail("named session info: %s" % info)
 p.stdin.close()
 p.wait(timeout=10)
 print("loop goal ok")
