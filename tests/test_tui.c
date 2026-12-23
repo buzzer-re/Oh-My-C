@@ -2936,6 +2936,14 @@ static void test_mentions(void) {
     mention_url_chips("!ls git://diff", NULL, NULL, NULL, &c);
     CHECK(c.n == 0);
     mention_chips_free(&c);
+    /* only unbalanced trailing closers leave the chip (omp c94a106bd2) */
+    mention_url_chips("[see git://branch/dev] and git://diff/stash@{0}}.", NULL, NULL, NULL, &c);
+    CHECK(c.n == 2);
+    if (c.n == 2) {
+        CHECK_STR(c.v[0].url, "git://branch/dev");
+        CHECK_STR(c.v[1].url, "git://diff/stash@{0}");
+    }
+    mention_chips_free(&c);
     char *g, *l;
     mention_session_head("\xf0\x9f\xa7\xaa PARK: Fix flaky park tests", &g, &l);
     CHECK_STR(g, "\xf0\x9f\xa7\xaa");
