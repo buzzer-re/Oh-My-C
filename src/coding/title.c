@@ -687,7 +687,14 @@ void title_on_event(app_t *a, const agent_event_t *ev) {
     title_state_t *s = ST(a);
     if (ev->type == AGENT_EV_MESSAGE_END && str_eq(json_get_str(ev->message, "role"), "user") &&
         !json_get_bool(ev->message, "synthetic", false)) {
-        char *txt = ai_message_text(ev->message);
+        /* operatorTitleText: of omp's custom messages (omc's user turns with a customType) only a user-invoked skill
+         * prompt names the session, by its invocation; a /btw request passed to main (btw-inject) never does */
+        const char *ct = json_get_str(ev->message, "customType");
+        char *txt = !ct ? ai_message_text(ev->message) : str_eq(ct, "skill-prompt") ? session_skill_prompt_title(ev->message) : NULL;
+        if (!txt) {
+            title_apply(a);
+            return;
+        }
         pthread_mutex_lock(&s->mu);
         if (!title_low_signal(txt)) {
             free(s->input);

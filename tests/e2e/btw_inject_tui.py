@@ -126,18 +126,18 @@ def wait_sent(text, n=1, timeout=15):
 launch(True)
 start = len(requests())
 command("/btw slow:0:Try this <inject>say:INJ-OK</inject>")
-if not wait_out("Inject into main session"):
+if not wait_out("Send as steer"):
     fail("block label", out[-800:])
-if not wait_out("to inject"):
+if not wait_out("to steer"):
     fail("footer hint", out[-800:])
 side = [r for r in requests()[start:] if any("<btw>" in t for t in user_texts(r))]
-if not side or "Steering: only when the question asks" not in user_texts(side[-1])[-1]:
+if not side or "Steer decision:" not in user_texts(side[-1])[-1] or "after a brief answer" not in user_texts(side[-1])[-1]:
     fail("instruction", side[-1:] or "no side request")
 mark = len(out)
 os.write(fd, b"\x1bi")
 if not wait_sent("say:INJ-OK"):
     fail("send", out[-800:])
-if not wait_out("Injected into main session", 10, mark):
+if not wait_out("Sent to main", 10, mark):
     fail("sent label", out[mark:][-800:])
 if not wait_out("INJ-OK", 10, mark):
     fail("reply", out[mark:][-800:])
@@ -149,7 +149,7 @@ if sent_count("say:INJ-OK") != 1:
 # model-written text never runs as a command
 mark = len(out)
 command("/btw slow:0:<inject>/session</inject>")
-if not wait_out("to inject", 15, mark):
+if not wait_out("to steer", 15, mark):
     fail("second block", out[mark:][-800:])
 os.write(fd, b"\x1bi")
 if not wait_sent("/session"):
@@ -161,7 +161,7 @@ command("/btw slow:0:Note <inject>never closed")
 if not wait_out("to close", 15, mark):
     fail("unclosed", out[mark:][-800:])
 pump(0.5)
-if b"to inject" in out[mark:]:
+if b"to steer" in out[mark:]:
     fail("unclosed block key", out[mark:][-800:])
 os.write(fd, b"\x1bi")
 pump(1.0)
@@ -177,9 +177,9 @@ if not wait_out("to close", 15, mark):
     fail("off answer", out[mark:][-800:])
 pump(0.5)
 side = [r for r in requests()[start:] if any("<btw>" in t for t in user_texts(r))]
-if not side or "Steering:" in user_texts(side[-1])[-1]:
+if not side or "Steer decision:" in user_texts(side[-1])[-1]:
     fail("off instruction", side[-1:] or "no side request")
-if b"Inject into main session" in out[mark:] or b"to inject" in out[mark:]:
+if b"Send as steer" in out[mark:] or b"to steer" in out[mark:]:
     fail("off block", out[mark:][-800:])
 os.write(fd, b"\x1bi")
 pump(1.0)

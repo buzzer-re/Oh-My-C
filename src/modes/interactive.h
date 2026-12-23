@@ -9,7 +9,7 @@
 /* interactive.c */
 void ix_start_prompt(ui_t *u, const char *text);      /* draw the user message, start a run */
 void ix_start_prompt_with(ui_t *u, const char *text, json_t *attachments); /* ... with staged images (owned) */
-void ix_start_prompt_literal(ui_t *u, const char *text);                  /* sent as written: no command or template expansion */
+void ix_start_prompt_message(ui_t *u, json_t *m); /* a built user message (owned), sent as written, drawn at message_start */
 bool ix_handle_command(ui_t *u, const char *line);    /* built-in slash command; false if unknown */
 /* isSubagentCommand: whether a focused subagent view runs `/name args` against the viewed session */
 bool ix_subagent_command(const char *name, const char *args);

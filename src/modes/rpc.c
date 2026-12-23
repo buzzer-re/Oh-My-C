@@ -4202,7 +4202,7 @@ static void handle(rpc_t *r, json_t *cmd) {
         char *err = NULL;
         /* an omitted (non-boolean) `inject` follows the btw.inject setting; true or false overrides it for this call */
         const json_t *inj = json_get(cmd, "inject");
-        bool inject = json_is_bool(inj) ? inj->u.b : settings_bool("btw.inject", false);
+        bool inject = json_is_bool(inj) ? inj->u.b : settings_bool("btw.inject", true);
         json_t *rec = btw_ask(r, json_get_str(cmd, "question"), json_get_str(cmd, "recordId"), inject, &err);
         if (!rec) respond(r, id, type, false, NULL, err ? err : "btw failed");
         else {

@@ -20,6 +20,7 @@
 #include "coding/turn_recovery.h"
 #include "coding/stepsummary.h"
 #include "coding/reqtrace.h"
+#include "coding/btw.h"
 
 #include "config/settings.h"
 #include "session/trace.h"
@@ -1357,10 +1358,32 @@ static char *custom_text(const json_t *msg) {
     return sb_detach(&b);
 }
 
+/* BtwToMain (ui/transcript/btw-aside.tsx): a request a /btw answer passed to the agent, as a `btw → main` head over its
+ * Markdown text behind the success `btw.rail`, never a user bubble */
+static void render_btw_to_main(msgview_t *v, int width, strvec_t *o) {
+    char *glyph = xasprintf("%s ", tui_sym("btw.rail")), *rail = fg(TUI_TC_SUCCESS, glyph);
+    int inner = MAX(1, width - tui_visible_width(glyph));
+    strvec_t rows = {0};
+    char *head = fg(TUI_TC_ACCENT, "btw \xe2\x86\x92 main");
+    tui_wrap_text_with_ansi(head, inner, &rows);
+    free(head);
+    char *raw = ai_message_text(v->msg), *text = btw_sanitize_display(raw);
+    tui_md_opts_t mo;
+    tui_md_opts_default(&mo);
+    tui_md_render(text, inner, &mo, &rows);
+    for (size_t i = 0; i < rows.n; i++) strvec_push_own(o, xasprintf("%s%s", rail, rows.v[i]));
+    strvec_free(&rows);
+    free(raw), free(text), free(glyph), free(rail);
+}
+
 /* FramedMessageComponent: round-bordered box on customMessageBg, "<icon> <customType>" label, markdown body */
 static void render_custom(msgview_t *v, int width, strvec_t *o) {
     if (width < 5) return;
     const char *ctype = json_get_str(v->msg, "customType");
+    if (str_eq(ctype, "btw-inject")) {
+        render_btw_to_main(v, width, o);
+        return;
+    }
     bool hook = str_eq(json_get_str(v->msg, "role"), "hookMessage");
     strvec_t body = {0};
     int cw = MAX(1, width - 4);
@@ -2808,7 +2831,9 @@ static bool tally_observe(const char *role, const json_t *m, double ts) {
         if (!json_get_bool(m, "synthetic", false)) return false;
         g_tally.started = json_get_bool(m, "userInitiated", false) ? ts : 0;
     } else if (str_eq(role, "custom")) {
-        if (!str_eq(json_get_str(m, "customType"), "skill-prompt") || !str_eq(json_get_str(m, "attribution"), "user"))
+        /* isUserTurnInitiator: a user-invoked /skill: prompt or a /btw request passed to main */
+        const char *ct = json_get_str(m, "customType");
+        if ((!str_eq(ct, "skill-prompt") && !str_eq(ct, "btw-inject")) || !str_eq(json_get_str(m, "attribution"), "user"))
             return false;
         g_tally.started = ts;
     } else return false;
@@ -3000,7 +3025,13 @@ static void replay_message(ui_t *u, const json_t *m, hmap_t *pending) {
     const char *role = json_get_str(m, "role");
     if (!str_eq(role, "toolResult")) flush_pending_usage(u);
     if (!str_eq(role, "assistant")) tally_observe(role, m, json_get_num(m, "timestamp", 0));
-    if (str_eq(role, "user") && str_eq(json_get_str(m, "customType"), "skill-prompt") && json_get_bool(m, "display", false)) {
+    if (str_eq(role, "user") && str_eq(json_get_str(m, "customType"), "btw-inject")) { /* BtwToMain */
+        toolcard_break_group(u);
+        toolcard_wait_resolve(u);
+        msgview_t *v = mv_new(MV_CUSTOM);
+        v->msg = json_clone(m);
+        tui_container_add(u->chat, &v->base);
+    } else if (str_eq(role, "user") && str_eq(json_get_str(m, "customType"), "skill-prompt") && json_get_bool(m, "display", false)) {
         toolcard_break_group(u);
         msgview_t *v = mv_new(MV_SKILL);
         v->msg = json_clone(m);

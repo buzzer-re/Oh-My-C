@@ -1079,9 +1079,10 @@ check "plan over rpc" $'state False\non [\'Plan mode on.\'] True\non again [\'Pl
 check "plan yolo"      '"wallTimeNoticeEmitted": false} Plan approved. Implementing now with mock-1.' python3 -I "$ROOT/tests/e2e/plan_rpc.py" "$B" --plan-yolo --plan-yolo-into mock/mock-1
 check "plan yolo into" '--plan-yolo-into requires --plan-yolo' "$B" --model mock/mock-1 --plan-yolo-into mock/mock-1 -p hi
 check "plan yolo model" 'Model "nope/none" not found' "$B" --model mock/mock-1 --plan-yolo --plan-yolo-into nope/none -p hi
-check "rpc btw"        "btw ok"                   python3 -I "$ROOT/tests/e2e/rpc_btw.py" "$B"
-printf 'btw:\n  inject: true\n' > "$T/agent/config.yml"
+# btw.inject is on by default (omp 9316056c9b): an omitted `inject` follows it, `inject: false` in the config turns it off
 check "rpc btw inject setting" "btw ok"           python3 -I "$ROOT/tests/e2e/rpc_btw.py" "$B" setting-on
+printf 'btw:\n  inject: false\n' > "$T/agent/config.yml"
+check "rpc btw"        "btw ok"                   python3 -I "$ROOT/tests/e2e/rpc_btw.py" "$B"
 rm -f "$T/agent/config.yml"
 # WP-22: RPC subagent frames / commands, persisted subagent transcripts
 check "rpc subagents"  $'level {\'level\': \'events\'}\nstarted task True 0 True\nlisted 1 True running task\nsteer True\nprogress True True slow:2:first answer\nevent True True\ncompleted True\nafter 0\ntranscript 0 True False user True True True\ntail True 0\nreset True 0\ncancel {\'cancelled\': True}\naborted True\ncancel again {\'cancelled\': False}\nlevel off {\'level\': \'off\'}' python3 -I "$ROOT/tests/e2e/rpc_subagents.py" "$B"

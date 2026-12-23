@@ -684,17 +684,23 @@ bool iq_inject(ui_t *u, const char *text, char **reason) {
     *reason = NULL;
     if (u->bg_kind) return false; /* a compaction holds the session: the inject key retries */
     app_sync_queue_modes(u->app);
-    if (u->worker_running) {
-        agent_steer(u->app->agent, msg_user_text(text));
-        ui_queue_refresh(u);
-        return true;
-    }
-    if (!u->app->model) {
+    if (!u->worker_running && !u->app->model) {
         *reason = xstrdup("No model selected.");
         return false;
     }
+    /* BTW_INJECT_MESSAGE_TYPE: the user's words a side answer passed on, attributed like their own steer and drawn as
+     * `btw → main` rather than a user bubble; the model reads it as a user message */
+    json_t *m = msg_user_text(text);
+    json_set_str(m, "customType", "btw-inject");
+    json_set_bool(m, "display", true);
+    json_set_str(m, "attribution", "user");
+    if (u->worker_running) {
+        agent_steer(u->app->agent, m);
+        ui_queue_refresh(u);
+        return true;
+    }
     flush_pending_shell(u);
-    ix_start_prompt_literal(u, text);
+    ix_start_prompt_message(u, m);
     return true;
 }
 
@@ -930,6 +936,14 @@ void iq_user_message_start(ui_t *u, const json_t *msg) {
     }
     if (!agent_msg_user_authored(msg)) return;
     toolcard_wait_resolve(u); /* a user prompt closes the displacement window */
+    if (str_eq(json_get_str(msg, "customType"), "btw-inject")) { /* BtwToMain */
+        toolcard_break_group(u);
+        msgview_t *v = mv_new(MV_CUSTOM);
+        v->msg = json_clone(msg);
+        add_view(u, v);
+        ui_queue_refresh(u);
+        return;
+    }
     if (str_eq(json_get_str(msg, "customType"), "skill-prompt")) { /* SkillMessageComponent */
         toolcard_break_group(u);
         msgview_t *v = mv_new(MV_SKILL);
