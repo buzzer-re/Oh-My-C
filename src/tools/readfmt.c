@@ -3270,12 +3270,12 @@ static int hexval(int c) {
     return -1;
 }
 
-/* application/x-www-form-urlencoded decoding (URLSearchParams) */
+/* URLSearchParams decoding of a selector with every `+` escaped first: percent escapes decoded, a literal `+` kept, so
+ * raw SQL such as `id+10` survives (omp b9f077ebf5, a62e241e01) */
 static char *url_decode(const char *s, size_t n) {
     sb_t b = SB_INIT;
     for (size_t i = 0; i < n; i++) {
-        if (s[i] == '+') sb_putc(&b, ' ');
-        else if (s[i] == '%' && i + 2 < n && hexval((unsigned char)s[i + 1]) >= 0 && hexval((unsigned char)s[i + 2]) >= 0) {
+        if (s[i] == '%' && i + 2 < n && hexval((unsigned char)s[i + 1]) >= 0 && hexval((unsigned char)s[i + 2]) >= 0) {
             sb_putc(&b, (char)(hexval((unsigned char)s[i + 1]) * 16 + hexval((unsigned char)s[i + 2])));
             i += 2;
         } else sb_putc(&b, s[i]);
@@ -3321,11 +3321,10 @@ static const char *qget(const qparams_t *q, const char *k) {
     return NULL;
 }
 
-/* URLSearchParams serialization of one component */
+/* encodeURIComponent of one continuation value (a `+` in it must not read back as a space) */
 static void url_encode(sb_t *b, const char *s) {
     for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
-        if (isalnum(*p) || *p == '*' || *p == '-' || *p == '.' || *p == '_') sb_putc(b, (char)*p);
-        else if (*p == ' ') sb_putc(b, '+');
+        if (isalnum(*p) || strchr("-_.!~*'()", *p)) sb_putc(b, (char)*p);
         else sb_appendf(b, "%%%02X", *p);
     }
 }
