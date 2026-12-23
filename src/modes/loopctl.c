@@ -59,8 +59,8 @@ static void abort_condition(void) {
     g.job = NULL;
 }
 
-/* #syncLoopModeStatus (a duration budget's "left" is recomputed whenever the status line renders; like omp,
- * nothing repaints an idle screen just for it) */
+/* #syncLoopModeStatus (a duration budget's "left" is recomputed whenever the status line renders; while a duration
+ * budget runs the bar's clock repaints it each second, also idle: statusline.c sync_clock, omp eaa8c7a7ef) */
 static void sync_status(ui_t *u) {
     u->loop = g.st.enabled ? &g.st : NULL;
     tui_request_render(u->tui);

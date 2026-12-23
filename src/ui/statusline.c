@@ -81,6 +81,7 @@ typedef struct {
     int64_t fade_start; /* 0 = no fade */
     int fade_timer;
     int tick_timer;
+    int clock_timer; /* #syncClock: 1 s repaints while the bar shows a clock (time, a running time_spent, a /loop deadline) */
     /* git */
     pthread_mutex_t gmu;
     char *git_root;
@@ -1753,9 +1754,29 @@ size_t ui_background_job_count(ui_t *u) {
     return n;
 }
 
+static void clock_tick(void *ud) {
+    ui_t *u = ud;
+    tui_request_render(u->tui);
+}
+
+/* #syncClock: run the clock while a segment reads it, also with nothing else repainting the idle screen; checked on
+ * every bar render, so a mode change (a duration-limited /loop starting or ending) or a settings preview syncs it */
+static void sync_clock(ui_t *u, const sl_settings_t *set) {
+    if (!u->tui) return;
+    bool spent = strvec_contains(&set->left, "time_spent") || strvec_contains(&set->right, "time_spent");
+    bool needs = strvec_contains(&set->left, "time") || strvec_contains(&set->right, "time") || (spent && g_sl.started) ||
+                 (u->loop && u->loop->enabled && u->loop->limit.kind == LOOP_LIMIT_DURATION);
+    if (needs && !g_sl.clock_timer) g_sl.clock_timer = tui_add_timer(u->tui, 1000, true, clock_tick, u);
+    else if (!needs && g_sl.clock_timer) {
+        tui_remove_timer(u->tui, g_sl.clock_timer);
+        g_sl.clock_timer = 0;
+    }
+}
+
 static char *render_status(ui_t *u, int width, layout_t layout) {
     sl_settings_t set;
     load_settings(&set);
+    sync_clock(u, &set);
     bool plain = layout != L_BOX && layout != L_BAND;
     segctx_t c;
     build_ctx(&c, u, &set);
