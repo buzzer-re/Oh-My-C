@@ -2203,8 +2203,11 @@ static int wait_run(agent_tool_t *self, tool_ctx_t *ctx, tool_env_t *env, tool_r
         char *why = no_reply_text(&replies);
         tool_result_textf(out, "Nothing to wait for: %s", why);
         free(why);
-        /* an idle poll, not a failure, unless an interrupt landed meanwhile or the text names an agent that can no longer answer */
-        out->useless = !(ctx && ctx->cancel && *ctx->cancel) && !steer_queued(ctx) && !replies.blocked.n && !replies.on_user.n && !replies.stopped.n;
+        /* an idle poll, not a failure, unless an interrupt landed meanwhile or the text names an agent that can no longer
+         * answer: `useless` lets compaction elide it, `noop` makes the loop guard count it despite the wait exemption
+         * (omp d38d590b40) */
+        out->useless = out->noop = !(ctx && ctx->cancel && *ctx->cancel) && !steer_queued(ctx) && !replies.blocked.n &&
+                                   !replies.on_user.n && !replies.stopped.n;
         json_set(out->details, "jobs", json_arr());
         agents_replies_free(&replies);
         return 0;

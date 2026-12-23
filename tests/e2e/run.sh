@@ -1835,6 +1835,9 @@ n=$(mark); "$B" --model mock/mock-1 --no-session -p 'say:' >/dev/null 2>&1 </dev
 check "empty stop retry" "Stopped without actionable output; task incomplete."  python3 -I -c "$REQS" "$T/req.jsonl" $n
 n=$(mark); "$B" --model mock/mock-1 --no-session -p 'calls:[["bash",{"command":"echo same"}],["bash",{"command":"echo same"}],["bash",{"command":"echo same"}],["bash",{"command":"echo same"}],["bash",{"command":"echo same"}],["bash",{"command":"echo same"}]]' >/dev/null 2>&1 </dev/null
 check "tool-call loop guard" 'The `bash` call pattern repeated for 5 consecutive turns:'  python3 -I -c "$REQS" "$T/req.jsonl" $n
+# an empty wait poll is flagged `noop`, so repeated ones count toward the guard despite the wait exemption (omp d38d590b40)
+n=$(mark); timeout 60 "$B" --model mock/mock-1 --no-session -p 'calls:[["wait",{}],["wait",{}],["wait",{}],["wait",{}],["wait",{}],["wait",{}]]' >/dev/null 2>&1 </dev/null
+check "loop guard empty waits" 'The `wait` call pattern repeated for 5 consecutive turns:'  python3 -I -c "$REQS" "$T/req.jsonl" $n
 # calls whose numbers drift while the assistant repeats its text still loop; distinct file paths are progress
 # (omp 81728c2d69)
 DRIFT='calls:'$(python3 -I -c 'import json; print(json.dumps([["bash",{"command":"sleep 0; echo try %d" % i},"Checking again."] for i in range(6)]))')
