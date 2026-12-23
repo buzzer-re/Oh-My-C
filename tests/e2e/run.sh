@@ -412,11 +412,12 @@ check "replace mode"    "[rp.txt]"  env PI_EDIT_VARIANT=replace "$B" --model moc
 check "replace result"  "beta = 3"  cat rp.txt
 check "replace error"   "Could not find a close enough match in rp.txt"  env PI_EDIT_VARIANT=replace "$B" --model mock/mock-1 -p 'call:edit:{"path":"rp.txt","old_string":"gamma = 9","new_string":"x"}'
 printf 'start();\nconst timeout = 1000;\nfinish();\n' > sl.ts
-check "sloppy mode"     "[sl.ts]"  env PI_EDIT_VARIANT=sloppy "$B" --model mock/mock-1 -p 'call:edit:{"input":"@@:open sl.ts\n@@:find\nconst timeout = 1000;\n@@:rep\nconst timeout = 5000;\n@@:find\nfinish();\n@@:before\nlog();\n"}'
+# the payload spells `@` as \u0040: a header the prompt shows live reaches the model defused, and a copy stays text
+check "sloppy mode"     "[sl.ts]"  env PI_EDIT_VARIANT=sloppy "$B" --model mock/mock-1 -p 'call:edit:{"input":"\u0040\u0040:open sl.ts\n\u0040\u0040:find\nconst timeout = 1000;\n\u0040\u0040:rep\nconst timeout = 5000;\n\u0040\u0040:find\nfinish();\n\u0040\u0040:before\nlog();\n"}'
 check "sloppy result"   $'start();\nconst timeout = 5000;\nlog();\nfinish();'  cat sl.ts
 # the default edit mode is the `@@:open` sloppy format (omp f45b353eba)
 printf 'x = 1\n' > dflt.txt
-check "default edit mode" "[dflt.txt]"  env -u PI_EDIT_VARIANT "$B" --model mock/mock-1 -p 'call:edit:{"input":"@@:open dflt.txt\n@@:find\nx = 1\n@@:rep\nx = 2\n"}'
+check "default edit mode" "[dflt.txt]"  env -u PI_EDIT_VARIANT "$B" --model mock/mock-1 -p 'call:edit:{"input":"\u0040\u0040:open dflt.txt\n\u0040\u0040:find\nx = 1\n\u0040\u0040:rep\nx = 2\n"}'
 check "default edit result" "x = 2"  cat dflt.txt
 rm -f dflt.txt
 check "todo tool"      "Remaining items (2)"  "$B" --model mock/mock-1 -p "todo:first,second"
