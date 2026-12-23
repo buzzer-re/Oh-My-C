@@ -1442,7 +1442,7 @@ static int bash_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
     }
     bool pty = json_get_bool(args, "pty", false);
     if (!ps && env->jobs) {
-        launch_jobs = shjobs_launch_new(cwd, ctx ? ctx->intent : NULL, req_tsec, timeout_ms, notify, strict);
+        launch_jobs = shjobs_launch_new(cwd, ctx ? ctx->intent : NULL, req_tsec, timeout_ms, notify, strict, env->artifacts);
         strvec_push(&senv, shjobs_launch_env(launch_jobs));
     }
 

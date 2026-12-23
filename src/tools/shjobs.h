@@ -27,12 +27,15 @@
 #define SHJOB_ENV "OMC_BASH_RUN"
 
 struct jobs;
+struct artifact_store;
 typedef struct shjobs_launch shjobs_launch_t;
 
 /* a launch for one bash run. seconds: the call's `timeout` (< 0 omitted); timeout_ms the run's effective deadline (0
- * none); notify a validated `notify` regex (NULL none); strict: strictJobScope */
+ * none); notify a validated `notify` regex (NULL none); strict: strictJobScope; artifacts: the session spills a settled
+ * job's whole text output is saved to (its result then names `local://<id>.log`, and the row takes the consumed
+ * grace; NULL: none, the row keeps its `proc://` streams for the full retention) */
 shjobs_launch_t *shjobs_launch_new(const char *cwd, const char *intent, double seconds, int64_t timeout_ms, const char *notify,
-                                   bool strict);
+                                   bool strict, struct artifact_store *artifacts);
 void shjobs_launch_free(shjobs_launch_t *l);
 /* the "K=V" entry the run's environment carries (borrowed) */
 const char *shjobs_launch_env(const shjobs_launch_t *l);

@@ -364,6 +364,7 @@ struct job {
     int64_t tail_seen;     /* the last stream-0 line an elapsed `wait` showed (TailCursorStore, one reader) */
     int64_t tail_seen_file; /* the same for the redirected file */
     char *terminal;        /* a settled shell child's unseen last lines and where to read the rest */
+    bool terminal_spilled; /* ... the rest being a session spill, not the row's proc:// streams */
     char *command;         /* a shell child's command (bash jobs keep theirs in `bash`) */
     char *wave;            /* deliveryGroup: the key one `task` call's `wake: "all"` jobs share (NULL none) */
     int64_t wave_held_until; /* waveHeldUntil: epoch ms a settled member's delivery is held to, 0 when not held */
@@ -452,8 +453,11 @@ static void prune_locked(jobs_t *j, jobvec_t *dead) {
     int64_t now = now_ms();
     for (size_t i = 0; i < j->v.n;) {
         bgjob_t *x = j->v.v[i];
+        /* consumedResultMayShorten: a shell child's unspilled tail is readable only while its row lives */
+        bool may_shorten = !x->shell_child || !x->terminal || x->terminal_spilled;
         bool evict = x->done && x->delivered && !x->attached &&
-                     ((x->delivered_at && now - x->delivered_at > CONSUMED_EVICT_MS) || now - x->ended > RETENTION_MS);
+                     ((may_shorten && x->delivered_at && now - x->delivered_at > CONSUMED_EVICT_MS) ||
+                      now - x->ended > RETENTION_MS);
         if (evict) {
             vec_push(dead, x);
             memmove(j->v.v + i, j->v.v + i + 1, (j->v.n - i - 1) * sizeof(bgjob_t *));
@@ -513,10 +517,11 @@ bool job_killed(bgjob_t *job) {
     return k;
 }
 
-void job_set_terminal(bgjob_t *job, char *text) {
+void job_set_terminal(bgjob_t *job, char *text, bool spilled) {
     jobs_t *o = lock_owner(job);
     free(job->terminal);
     job->terminal = text;
+    job->terminal_spilled = spilled;
     pthread_mutex_unlock(&o->mu);
 }
 

@@ -982,7 +982,11 @@ tools are `exclusive` and mountable as bash tool commands.
   (`cmd &`, `nohup`, `disown`, `(cmd &)`: `tools/shjobs.c`, found from the process side after each command, with exit
   status, output streams and targeted cancel), task jobs, and service watchers. A shell child holds its run only when it
   has a finite `timeout` (or strict scope) and the session is interactive or a print run under `--wait-async`
-  (`tools_wait_shell_jobs`, omp 03a15bf967, 1867f70e9f); otherwise it is observe-only and keeps no run open. Settled results go to the owning agent as an `async-result`
+  (`tools_wait_shell_jobs`, omp 03a15bf967, 1867f70e9f); otherwise it is observe-only and keeps no run open. A
+  settled shell child's result shows its last 20 output lines and `Output: local://<N>.log`, its whole kept text output
+  saved as a session spill (omp 6cc982530c, f41c01863a); without a spill (binary output, no store) it names
+  `proc://<id>/streams/<n>` and the row keeps the full 5-minute retention instead of the 30 s consumed grace, so the
+  handle stays readable. Settled results go to the owning agent as an `async-result`
   follow-up, or wake an idle session through `app_t.wake`. The `wait` tool (whose elapsed returns show new output
   lines as `<tail src=… offset=N>` blocks) and `/jobs` inspect them. Print mode keeps running while the run's
   run-holding jobs are active (`async.printWake`, on by default; `--wait-async` forces it) until no job or result is

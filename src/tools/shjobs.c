@@ -1,6 +1,7 @@
 /* shjobs.c - shell background jobs (see shjobs.h) */
 #include "shjobs.h"
 
+#include "artifacts.h"
 #include "jobout.h"
 #include "jobs.h"
 #include "jobtext.h"
@@ -30,6 +31,7 @@ enum { TIMEOUT_OMITTED, TIMEOUT_FINITE, TIMEOUT_UNLIMITED };
 struct shjobs_launch {
     char *env;                 /* SHJOB_ENV=<pid>.<n> */
     char *cwd, *intent, *notify;
+    artifact_store_t *artifacts; /* where a settled job's output is saved (NULL: none) */
     int kind;
     int64_t timeout_ms, admin_cap_ms;
     bool strict, interactive;
@@ -40,12 +42,13 @@ struct shjobs_launch {
 static uint64_t g_seq;
 
 shjobs_launch_t *shjobs_launch_new(const char *cwd, const char *intent, double seconds, int64_t timeout_ms, const char *notify,
-                                   bool strict) {
+                                   bool strict, artifact_store_t *artifacts) {
     shjobs_launch_t *l = xcalloc(1, sizeof *l);
     l->env = xasprintf(SHJOB_ENV "=%lld.%llu", (long long)getpid(), (unsigned long long)__atomic_add_fetch(&g_seq, 1, __ATOMIC_RELAXED));
     l->cwd = xstrdup(cwd ? cwd : "");
     l->intent = intent ? xstrdup(intent) : NULL;
     l->notify = notify ? xstrdup(notify) : NULL;
+    l->artifacts = artifacts_ref(artifacts);
     l->kind = seconds < 0 ? TIMEOUT_OMITTED : seconds != 0 && timeout_ms > 0 ? TIMEOUT_FINITE : TIMEOUT_UNLIMITED;
     l->timeout_ms = timeout_ms;
     int64_t cap = settings_int("tools.maxTimeout", 0);
@@ -62,6 +65,7 @@ void shjobs_launch_free(shjobs_launch_t *l) {
     free(l->cwd);
     free(l->intent);
     free(l->notify);
+    artifacts_unref(l->artifacts);
     free(l);
 }
 
@@ -142,11 +146,13 @@ typedef struct {
     bool from_file;
     ljournal_t *journal;
     char *out_file;
+    artifact_store_t *artifacts;
 } shchild_t;
 
 static void child_free(void *p) {
     shchild_t *c = p;
     lj_unref(c->journal);
+    artifacts_unref(c->artifacts);
     free(c->out_file);
     free(c);
 }
@@ -199,13 +205,48 @@ static void stop_tree(const shchild_t *c) {
     if (ptab_alive(c->pid, c->started)) ptab_kill_family(&c->pid, 1, false);
 }
 
-/* unseenTerminalOutput: the last lines of its output this reader has not seen, then where the rest is */
-static char *terminal_tail(bgjob_t *job, const shchild_t *c) {
-    if (c->stream < 0) return NULL;
+static int64_t child_read(const shchild_t *c, int64_t from, int64_t max, bool newest, strvec_t *out) {
+    return c->from_file ? jobout_file_read(c->out_file, from, max, newest, out) : lj_read(c->journal, from, max, newest, out);
+}
+
+/* the settled job's whole kept text output as a session spill (`local://<id>.log`, owned), so the Output: handle
+ * outlives the job row; NULL when not saved. `tail` holds its last lines from line `from` on. */
+static char *spill_output(const shchild_t *c, const jobout_info_t *info, const strvec_t *tail, int64_t from) {
+    if (info->binary || !c->artifacts) return NULL;
+    strvec_t all = {0};
+    const strvec_t *lines = tail;
+    if (from != 1 || (int64_t)tail->n != info->lines) {
+        child_read(c, 1, info->lines, false, &all);
+        lines = &all;
+    }
+    char *url = NULL;
+    if (lines->n) {
+        sb_t b = SB_INIT;
+        for (size_t i = 0; i < lines->n; i++) sb_appendf(&b, "%s\n", lines->v[i]);
+        char *id = artifacts_save(c->artifacts, "bash", b.s, b.len);
+        if (id) url = artifacts_spill_url(id);
+        free(id);
+        sb_free(&b);
+    }
+    strvec_free(&all);
+    return url;
+}
+
+/* the settled job's last lines this reader has not seen, then where the rest is (unseenTerminalOutput over the
+ * resultTail ShellJobController keeps: none for an empty stream) */
+static void set_terminal(bgjob_t *job, const shchild_t *c) {
+    if (c->stream < 0) return;
+    jobout_info_t info;
+    if (c->from_file) {
+        if (!jobout_file_info(c->out_file, &info)) return;
+    } else {
+        lj_info(c->journal, &info);
+    }
+    if (info.lines <= 0) return;
     strvec_t lines = {0};
     int64_t seen = c->from_file ? 0 : job_tail_seen(job);
-    int64_t from = c->from_file ? jobout_file_read(c->out_file, 1, JOBOUT_RESULT_TAIL_LINES, true, &lines)
-                                : lj_read(c->journal, 1, JOBOUT_RESULT_TAIL_LINES, true, &lines);
+    int64_t from = child_read(c, 1, JOBOUT_RESULT_TAIL_LINES, true, &lines);
+    char *spilled = spill_output(c, &info, &lines, from);
     sb_t b = SB_INIT;
     for (size_t i = 0; i < lines.n; i++) {
         if (from + (int64_t)i <= seen) continue;
@@ -220,8 +261,10 @@ static char *terminal_tail(bgjob_t *job, const shchild_t *c) {
         free(cut);
     }
     strvec_free(&lines);
-    sb_appendf(&b, "Output: proc://%s/streams/%d", job_id(job), c->stream);
-    return sb_detach(&b);
+    if (spilled) sb_appendf(&b, "Output: %s", spilled);
+    else sb_appendf(&b, "Output: proc://%s/streams/%d", job_id(job), c->stream);
+    job_set_terminal(job, sb_detach(&b), spilled != NULL);
+    free(spilled);
 }
 
 static char *child_body(bgjob_t *job, void *ud, bool *failed) {
@@ -260,7 +303,7 @@ static char *child_body(bgjob_t *job, void *ud, bool *failed) {
     else if (status >= 0) text = xasprintf("exit %d", status);
     else text = xstrdup("ended; exit status unknown (not a child of the session shell)");
     *failed = timed_out || cancelled || status > 0 || status == -3;
-    job_set_terminal(job, terminal_tail(job, c));
+    set_terminal(job, c);
     return text;
 }
 
@@ -395,6 +438,7 @@ json_t *shjobs_publish(struct jobs *j, shjobs_launch_t *l, int64_t shell_pid, in
         c->launched_at = l->started_at;
         c->interactive = l->interactive;
         c->out_file = ptab_output_file(p->pid);
+        c->artifacts = artifacts_ref(l->artifacts);
         if (shared && !c->out_file) {
             c->journal = lj_ref(shared);
             pipe_used = true;

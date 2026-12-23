@@ -40,10 +40,21 @@ for m in r["messages"]:
         t=m["content"]; t=t if isinstance(t,str) else "".join(b.get("text","") for b in t)
         print(re.sub(r"up [0-9.]+m?s", "up T", re.sub(r"pid [0-9]+", "pid N", t)).replace(sys.argv[2], "W")); print("--")' "$T/req.jsonl" "$PWD")
 check "shell jobs notice" $'fg-done\n\n\nStill running:\n- `proc://sh-2` — ( for i in 1 2 3; do sleep 0.4; echo line$i; done; exit 3 ) (pid N); no deadline; output: `proc://sh-2/streams`\n- `proc://sleep-1` — sleep 9 > sj.log 2>&1 (pid N); no deadline; output: `proc://sleep-1/streams`'  echo "$SJ"
-check "shell jobs wait" $'### sh-2 [bash] — failed\nLabel: ( for i in 1 2 3; do sleep 0.4; echo line$i; done; exit 3 )\nDelivery: delivered by this wait — it finished while you were waiting.\nError: exit 3\nline1\nline2\nline3\nOutput: proc://sh-2/streams/0\n\n## Still Running (1)\n\n- `sleep-1` [bash] — sleep 9 > sj.log 2>&1 — up T; no deadline; last output time unavailable'  echo "$SJ"
+check "shell jobs wait" $'### sh-2 [bash] — failed\nLabel: ( for i in 1 2 3; do sleep 0.4; echo line$i; done; exit 3 )\nDelivery: delivered by this wait — it finished while you were waiting.\nError: exit 3\nline1\nline2\nline3\nOutput: local://0.log\n\n## Still Running (1)\n\n- `sleep-1` [bash] — sleep 9 > sj.log 2>&1 — up T; no deadline; last output time unavailable'  echo "$SJ"
 check "shell jobs streams" $'proc://sleep-1/streams/0 file open 0 lines, 0B — W/sj.log\n--\nline1\nline2\nline3\n--'  echo "$SJ"
 check "shell jobs kill" $'### sleep-1 [bash] — cancelled\nLabel: sleep 9 > sj.log 2>&1'  echo "$SJ"
 rm -f sj.log
+# a settled job's whole output is saved as a session spill its result names, so it outlives the job row; the result
+# shows only the last 20 lines (omp 6cc982530c, f41c01863a)
+: > "$T/req.jsonl"
+timeout 60 "$B" --model mock/mock-1 --no-session -p 'calls:[["bash",{"command":"(sleep 0.3; seq 1 30) &"}],["wait",{}],["read",{"path":"local://0.log"}]]' </dev/null >/dev/null 2>&1
+check "shell jobs spill" "spill ok"  python3 -I -c 'import json,sys
+r=[json.loads(l) for l in open(sys.argv[1])][-1]
+t=[m["content"] for m in r["messages"] if m.get("role")=="tool"]
+t=[x if isinstance(x,str) else "".join(b.get("text","") for b in x) for x in t]
+tail="\n".join(str(i) for i in range(11, 31)) + "\nOutput: local://0.log"
+full="\n".join("%d:%d" % (i, i) for i in range(1, 31))
+print("spill ok" if t[1].endswith("```\n" + tail) and t[2].endswith("]\n" + full) else t)' "$T/req.jsonl"
 # an elapsed wait shows a running job's new complete lines as a tail, once each
 : > "$T/req.jsonl"
 timeout 60 "$B" --model mock/mock-1 --no-session -p 'calls:[["bash",{"command":"(sleep 0.5; for i in 1 2 3 4 5 6 7; do echo tick$i; sleep 1; done) &","timeout":30}],["wait",{}],["wait",{}]]' </dev/null >/dev/null 2>&1
