@@ -514,8 +514,9 @@ static bool denied_by_steer(agent_t *ag) {
 }
 
 /* tool thread: requestApproval through the dialog */
-static int ui_approve(void *ud, const char *tool_call_id, const char *tool_name, const char *status,
-                      const approval_prompt_t *prompt, int *grant, bool *always, volatile sig_atomic_t *cancel) {
+static int ui_approve(void *ud, const char *tool_call_id, const char *parent_call_id, const char *tool_name,
+                      const char *status, const approval_prompt_t *prompt, int *grant, bool *always,
+                      volatile sig_atomic_t *cancel) {
     ui_t *u = ud;
     pthread_mutex_lock(&g_serial);
     pthread_mutex_lock(&g_mu);

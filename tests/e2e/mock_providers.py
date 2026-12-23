@@ -14,6 +14,9 @@ MOCK_CACHE_TOKENS=<n> reports <n> cache-write tokens on a new Anthropic request 
 Anthropic "drop:<mode>:<n>:<text>" (the latest user message): the first <n> requests stream <text> and then drop the
 connection ("stall": silent for $MOCK_STALL_SECS (60), "close": FIN before the last chunk, "rst": TCP reset); later
 requests answer "resumed after drop" (turn recovery checks, tests/e2e/stall.sh).
+Anthropic "script:<file>" streams the scripted turns of a JSON file (a list of turns, each a list of blocks
+{"thinking": s} / {"text": s} / {"tool": name, "input": {...}}), the turn after as many as already answered, in
+8-character deltas with $MOCK_DELAY between them (tests/tui live streaming comparisons).
 Anthropic "think:<x>" streams unsigned reasoning before the answer; "refusecot:<x>" is refused (stop_details category
 reasoning_extraction, before any output) while an assistant text block replays that reasoning (tests/e2e/refusal.sh);
 "refuseon:<model>,<model>:<x>" is refused before any output (category cyber) on every request to a listed model id.
@@ -349,6 +352,9 @@ class H(BaseHTTPRequestHandler):
                 SEEN.add(key)
             self.ev({"type": "message_start", "message": {"id": "m1", "role": "assistant", "content": [], "usage": usage}}, "message_start")
             forced = body.get("tool_choice") or {}
+            prompt = latest_user_text(body)
+            if prompt.startswith("script:"):
+                return self.script_turn(body, prompt[7:].strip())
             if kind == "user" and forced.get("type") == "tool":  # a forced named tool (the think scratchpad)
                 args = {"thoughts": "Weighing **one** option.\nThen answering."} if forced.get("name", "").lstrip("_") == "think" else {}
                 self.ev({"type": "content_block_start", "index": 0, "content_block": {"type": "tool_use", "id": "toolu_f", "name": forced["name"], "input": {}}}, "content_block_start")
@@ -411,6 +417,51 @@ class H(BaseHTTPRequestHandler):
             self.ev({"type": "message_stop"}, "message_stop")
             return self.end()
         return self.reply(404, {"error": {"message": "not found: " + path}})
+
+
+def script_step(body, prompt):
+    """How many assistant turns already answered the prompt (the scripted turn to stream next)."""
+    msgs = body.get("messages") or []
+    start = 0
+    for i, m in enumerate(msgs):
+        if m.get("role") == "user" and latest_user_text({"messages": [m]}) == "script:" + prompt:
+            start = i
+    return sum(1 for m in msgs[start:] if m.get("role") == "assistant")
+
+
+def _script_turn(self, body, path):
+    import time
+    turns = json.load(open(path))
+    step = script_step(body, path)
+    blocks = turns[step] if step < len(turns) else [{"text": "script done"}]
+    delay = float(os.environ.get("MOCK_DELAY") or 0)
+    stop = "end_turn"
+    for i, b in enumerate(blocks):
+        if "tool" in b:
+            self.ev({"type": "content_block_start", "index": i, "content_block": {"type": "tool_use", "id": "toolu_s%d_%d" % (step, i), "name": b["tool"], "input": {}}}, "content_block_start")
+            js = json.dumps(b.get("input", {}))
+            pieces, kind = [js[k:k + 12] for k in range(0, len(js), 12)], "input_json_delta"
+            stop = "tool_use"
+        else:
+            kind = "thinking" if "thinking" in b else "text"
+            self.ev({"type": "content_block_start", "index": i, "content_block": {"type": kind, kind: ""}}, "content_block_start")
+            s = b[kind]
+            pieces = [s[k:k + 8] for k in range(0, len(s), 8)]
+        for p in pieces:
+            if kind == "input_json_delta":
+                d = {"type": "input_json_delta", "partial_json": p}
+            else:
+                d = {"type": kind + "_delta", kind: p}
+            self.ev({"type": "content_block_delta", "index": i, "delta": d}, "content_block_delta")
+            if delay:
+                time.sleep(delay)
+        self.ev({"type": "content_block_stop", "index": i}, "content_block_stop")
+    self.ev({"type": "message_delta", "delta": {"stop_reason": stop}, "usage": {"output_tokens": 3}}, "message_delta")
+    self.ev({"type": "message_stop"}, "message_stop")
+    return self.end()
+
+
+H.script_turn = _script_turn
 
 
 class S(ThreadingHTTPServer):

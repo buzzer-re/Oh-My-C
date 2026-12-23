@@ -361,15 +361,29 @@ static void plan_prev_clear(app_t *a) {
     a->plan_prev_has_level = a->plan_prev_auto = false;
 }
 
-static char *propose_review(tool_env_t *env, const char *title, bool *is_error, json_t **details);
-static char *propose_auto(tool_env_t *env, const char *title, bool *is_error, json_t **details);
-static char *propose_yolo(tool_env_t *env, const char *title, bool *is_error, json_t **details);
+static char *propose_review(tool_env_t *env, const char *title, volatile sig_atomic_t *cancel, bool *is_error,
+                            json_t **details);
+static char *propose_auto(tool_env_t *env, const char *title, volatile sig_atomic_t *cancel, bool *is_error,
+                          json_t **details);
+static char *propose_yolo(tool_env_t *env, const char *title, volatile sig_atomic_t *cancel, bool *is_error,
+                          json_t **details);
+static char *propose_host(tool_env_t *env, const char *title, volatile sig_atomic_t *cancel, bool *is_error,
+                          json_t **details);
 
 static void install_propose(app_t *a) {
     a->env->propose_plan = !a->plan_mode ? NULL
                            : a->plan_yolo_armed ? propose_yolo
                            : a->plan_review_ui ? propose_review
+                           : a->plan_host_owned && a->plan_host_select ? propose_host
                                                : propose_auto;
+}
+
+/* plan mode ended: an open review closes, a stale answer no longer applies, the refused-plan wait is over */
+static void plan_ended(app_t *a) {
+    a->plan_epoch++;
+    a->plan_review_cancel = 1;
+    a->plan_host_owned = false;
+    a->plan_await_user = false;
 }
 
 /* #buildPlanModeMessage: the plan mode rules as a hidden custom message (`plan-mode-context`), injected with each prompt
@@ -436,6 +450,7 @@ void app_enter_plan_mode(app_t *a, const char *plan_file, bool apply_model) {
     a->plan_reference_approved = false; /* a draft is not execution consent */
     a->plan_reentry = a->plan_has_entered;
     a->plan_has_entered = true;
+    a->plan_await_user = false;
     install_propose(a);
     if (apply_model) app_plan_apply_model(a);
     append_mode_change(a, "plan", p);
@@ -521,6 +536,7 @@ static void exit_plan(app_t *a, bool approval, bool restore) {
     if (!a->plan_mode) return;
     if (restore) plan_restore_model(a);
     a->plan_mode = false;
+    plan_ended(a);
     if (!approval) a->plan_has_entered = false;
     a->env->propose_plan = NULL;
     /* the read-only rules stop applying: a stale copy in history would read as live (omp #20375) */
@@ -632,7 +648,8 @@ char *app_plan_approved_prompt(app_t *a, const char *path, const char *content, 
 
 /* review-mode hosts (the TUI): AgentSession.preparePlanForReview; the next model request is aborted
  * silently (handlePlanApproval's #abortPlanApprovalTurnSilently) so the model does not loop */
-static char *propose_review(tool_env_t *env, const char *title, bool *is_error, json_t **details) {
+static char *propose_review(tool_env_t *env, const char *title, volatile sig_atomic_t *cancel, bool *is_error,
+                            json_t **details) {
     app_t *a = env->session;
     if (!a->plan_mode) {
         *is_error = true;
@@ -657,7 +674,8 @@ static char *propose_review(tool_env_t *env, const char *title, bool *is_error, 
 /* hosts without a review surface (print, RPC): approve automatically so plan mode never strands the agent. ACP asks
  * its client through plan_approval_choice (acp-agent.ts #handleAcpPlanProposal); a client without form elicitation
  * cannot approve, so the plan is refused and plan mode stays on (#11686). */
-static char *propose_auto(tool_env_t *env, const char *title, bool *is_error, json_t **details) {
+static char *propose_auto(tool_env_t *env, const char *title, volatile sig_atomic_t *cancel, bool *is_error,
+                          json_t **details) {
     app_t *a = env->session;
     if (!a->plan_mode) {
         *is_error = true;
@@ -694,6 +712,7 @@ static char *propose_auto(tool_env_t *env, const char *title, bool *is_error, js
     app_set_plan_reference(a, path);
     a->plan_reference_sent = false;
     a->plan_mode = false;
+    plan_ended(a);
     a->env->propose_plan = NULL;
     drop_plan_context(a);
     app_plan_record_approval(a, path);
@@ -789,6 +808,7 @@ void app_plan_note_user_turn(app_t *a) {
     a->plan_reminder_count = 0;
     a->plan_reminder_awaiting = false;
     a->plan_force_tool_choice = false;
+    a->plan_await_user = false;
 }
 
 void app_plan_note_tool_end(app_t *a, const char *tool, const tool_result_t *res, bool is_error) {
@@ -805,7 +825,7 @@ static bool is_decision_call(const json_t *blk) {
 }
 
 static bool plan_decision_reminder(app_t *a) {
-    if (!a->plan_mode) return false;
+    if (!a->plan_mode || a->plan_await_user) return false;
     json_t *last = NULL;
     pthread_mutex_lock(&a->agent->mu);
     for (size_t i = json_len(a->agent->messages); i > 0 && !last; i--) {
@@ -969,6 +989,7 @@ void app_plan_clear_transient(app_t *a) {
 /* clear the live plan state without journaling (the session being left/entered already says so) */
 void app_exit_plan_mode_silently(app_t *a) {
     a->plan_mode = false;
+    plan_ended(a);
     a->env->propose_plan = NULL;
     drop_plan_context(a);
     head_force(a); /* a plan mode change is a forced head fold */
@@ -992,7 +1013,8 @@ void app_plan_yolo_arm(app_t *a) {
     head_force(a); /* a plan mode change is a forced head fold */
 }
 
-static char *propose_yolo(tool_env_t *env, const char *title, bool *is_error, json_t **details) {
+static char *propose_yolo(tool_env_t *env, const char *title, volatile sig_atomic_t *cancel, bool *is_error,
+                          json_t **details) {
     app_t *a = env->session;
     if (!a->plan_yolo_target || !a->plan_mode) {
         *is_error = true;
@@ -1017,6 +1039,7 @@ static char *propose_yolo(tool_env_t *env, const char *title, bool *is_error, js
     free(saved);
     free(aerr);
     a->plan_mode = false;
+    plan_ended(a);
     a->plan_yolo_armed = false;
     a->plan_yolo_done = true;
     a->env->propose_plan = NULL;
@@ -1064,4 +1087,143 @@ bool app_plan_should_start(app_t *a) {
     const json_t *e;
     if (a->session) json_arr_foreach(a->session->entries, i, e) if (str_eq(json_get_str(e, "type"), "mode_change")) return false;
     return true;
+}
+
+/* ---------- plan mode for RPC hosts (modes/rpc/rpc-plan.ts RpcPlanController) ---------- */
+
+#define RPC_PLAN_APPROVE_OPTION "Approve and execute"
+#define RPC_PLAN_REFINE_OPTION "Refine plan"
+#define RPC_PLAN_PREVIEW_LINES 12 /* plan lines the approval title previews; the host opens the plan file for the rest */
+
+bool app_plan_yolo_configured(const app_t *a) { return a->plan_yolo_target || a->plan_yolo_armed || a->plan_yolo_done; }
+
+/* #exit: plan mode off, journaled with the plan approved on the way out, if any */
+static void host_exit(app_t *a, const char *approved) {
+    a->plan_mode = false;
+    plan_ended(a);
+    a->plan_has_entered = false;
+    a->env->propose_plan = NULL;
+    drop_plan_context(a);
+    if (approved) app_plan_record_approval(a, approved);
+    else append_mode_change(a, "none", NULL);
+    head_force(a); /* a plan mode change is a forced head fold */
+}
+
+void app_plan_host_set_enabled(app_t *a, bool on) {
+    if (on) {
+        if (a->plan_mode) return;
+        /* the session's model stays (no `plan` role switch, unlike the TUI and ACP); a host entry starts fresh on the
+         * session plan file */
+        a->plan_has_entered = false;
+        a->plan_host_owned = true;
+        app_enter_plan_mode(a, DEFAULT_PLAN_URL, false);
+    } else if (a->plan_mode) {
+        if (a->plan_host_owned) host_exit(a, NULL);
+        else app_exit_plan_mode(a, false); /* omc's --plan-mode */
+    }
+}
+
+void app_plan_leave_journaled(app_t *a) {
+    if (!a->session) return;
+    json_t *path = session_path_to(a->session, a->session->leaf_id);
+    const json_t *last = NULL, *e;
+    json_arr_foreach(path, i, e) if (str_eq(json_get_str(e, "type"), "mode_change")) last = e;
+    bool plan = last && str_eq(json_get_str(last, "mode"), "plan");
+    json_free(path);
+    if (plan) append_mode_change(a, "none", NULL);
+}
+
+void app_plan_host_session_changed(app_t *a) {
+    /* plan mode another owner entered (--plan-yolo) restores itself */
+    if (a->plan_mode && a->plan_host_owned) app_exit_plan_mode_silently(a);
+    app_plan_leave_journaled(a);
+}
+
+static char *host_not_approved(const char *title, bool still_planning) {
+    char *nerr = NULL;
+    char *norm = app_plan_normalize_title(title, &nerr);
+    json_t *ctx = json_obj();
+    json_set_bool(ctx, "stillPlanning", still_planning);
+    json_set_str(ctx, "title", norm ? norm : title);
+    char *r = prompt_render("coding-agent/prompts/system/rpc-plan-not-approved.md", ctx);
+    json_free(ctx);
+    free(norm);
+    free(nerr);
+    return r;
+}
+
+/* #handleProposal: the host approves with an approval select; only the approve option approves, anything else keeps
+ * planning on the plan just reviewed and the agent waits for the user's next message */
+static char *propose_host(tool_env_t *env, const char *title, volatile sig_atomic_t *cancel, bool *is_error,
+                          json_t **details) {
+    app_t *a = env->session;
+    if (!a->plan_mode) {
+        *is_error = true;
+        return xstrdup("Plan mode is not active.");
+    }
+    /* leaving bumps the epoch: an answer applies only to the plan mode it was asked in */
+    unsigned epoch = a->plan_epoch;
+    char *path = NULL, *content = NULL, *rt = NULL, *err = NULL;
+    if (app_plan_resolve(a, title, &path, &content, &rt, &err) != 0) {
+        *is_error = true;
+        return err;
+    }
+    *details = json_obj();
+    json_set_str(*details, "planFilePath", path);
+    json_set_str(*details, "title", rt);
+    json_set_bool(*details, "planExists", true);
+    char *r = NULL;
+    if (a->plan_epoch != epoch) { /* plan mode ended while the plan was read */
+        r = host_not_approved(rt, a->plan_mode);
+        goto out;
+    }
+    sb_t t = SB_INIT;
+    sb_appendf(&t, "Approve plan \"%s\" and start implementation?\n\n", rt);
+    const char *l = content;
+    for (int n = 0; l; n++) {
+        const char *e = strchr(l, '\n');
+        if (n == RPC_PLAN_PREVIEW_LINES) {
+            sb_append(&t, "\n\xe2\x80\xa6");
+            break;
+        }
+        if (n) sb_putc(&t, '\n');
+        sb_appendn(&t, l, e ? (size_t)(e - l) : strlen(l));
+        l = e ? e + 1 : NULL;
+    }
+    char *abs = app_plan_path(a, path);
+    a->plan_review_cancel = 0;
+    char *choice = a->plan_host_select(a->plan_host_ud, sb_cstr(&t), abs ? abs : path, cancel, &a->plan_review_cancel);
+    sb_free(&t);
+    free(abs);
+    if (a->plan_epoch != epoch) {
+        r = host_not_approved(rt, a->plan_mode);
+    } else if (str_eq(choice, RPC_PLAN_APPROVE_OPTION)) {
+        /* the host may have edited the plan before approving: the agent executes the file as it is now */
+        char *now = app_plan_read(a, path);
+        if (a->plan_epoch != epoch || (cancel && *cancel)) {
+            r = host_not_approved(rt, a->plan_epoch != epoch ? a->plan_mode : true);
+            free(now);
+        } else {
+            const char *approved = now ? now : content;
+            app_set_plan_reference(a, path);
+            host_exit(a, path);
+            a->plan_reference_sent = true;
+            char *aerr = NULL;
+            free(app_plan_autosave(a, rt, approved, &aerr));
+            if (aerr) LOGW("Failed to autosave approved plan: %s", aerr);
+            free(aerr);
+            r = app_plan_approved_prompt(a, path, approved, true);
+            free(now);
+        }
+    } else {
+        if (!str_eq(a->plan_file, path)) app_set_plan_file(a, path);
+        a->plan_await_user = true;
+        r = host_not_approved(rt, true);
+    }
+    free(choice);
+out:
+    free(path);
+    free(content);
+    free(rt);
+    return r;
 }

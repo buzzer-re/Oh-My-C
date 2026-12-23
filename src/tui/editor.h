@@ -188,6 +188,9 @@ struct tui_editor {
     void *large_paste_ud;
     VEC(tui_editor_text_att_t) texts; /* staged text attachments, reset with the draft (clearDraft) */
     int text_counter;
+    /* the last submitted draft (read in on_submit) opened with a collapsed paste (a `[Paste #N]` marker or a text
+     * attachment chip), so a leading `!` / `$ ` in the submitted text was pasted, never typed (omp opensWithPaste) */
+    bool submitted_paste_led;
 
     tui_autocomplete_fn ac_fn;
     void *ac_ud;
@@ -264,6 +267,7 @@ tui_editor_t *tui_editor_new(void);
 void tui_editor_set_text(tui_editor_t *ed, const char *text); /* cursor to end */
 char *tui_editor_get_text(const tui_editor_t *ed);            /* owned, raw (markers kept) */
 char *tui_editor_get_expanded_text(const tui_editor_t *ed);   /* owned, paste markers expanded */
+bool tui_editor_opens_with_paste(const tui_editor_t *ed);     /* the draft's first content is a collapsed paste */
 void tui_editor_insert_text(tui_editor_t *ed, const char *text); /* at cursor, one undo step */
 void tui_editor_paste(tui_editor_t *ed, const char *text);       /* same path as bracketed paste */
 /* insert an atomic token at the cursor (one undo step); expands to `expansion` on submit */

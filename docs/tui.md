@@ -346,7 +346,7 @@ shapes: `box`, `band` (default), `claude`, `pi`, `borderless`, `rule`, `field`, 
 | `report.c` | command reports: docked in the report slot (between the `/btw` panel and the banner) when the box fits the rows above the chrome below it (measured from the last frame, omp's `commandReportRows`), else a focused full-screen page on the alternate screen; Esc dismisses the docked one; transcript resets drop both. Also the full-screen sheet host for `/context` | `overlays/report-panel.ts`, `controllers/command-controller.ts` (`showCommandReport`) |
 | `context.c` | `/context` viewer: Overview (summary, occupancy map, legend) → category previews → entry page | `overlays/context-viewer*.ts`, `chrome/context-*.ts`, `session/context-view.ts` |
 | `move.c` | `/move` overlay: `Path:` input over a live directory list (children of the cwd sorted with an approximation of localeCompare, or a case-insensitive filter of the typed prefix's directory in readdir order, 15 shown), Tab fills the highlighted path, Enter confirms it (else the typed path), Esc cancels; shown bottom-anchored over the full screen | `overlays/move-overlay.ts`, `modes/move-directory-source.ts` |
-| `agenthub.c` | subagent visibility (WP-22): the "Subagents · N running" HUD above the working row (`display.pinnedAgents`, `display.subagentLivePreview`); the Agent Hub on the alternate screen (`/hub` opens the Activity tab; Alt+A, Ctrl+S and ←← on an empty composer the Agents tab): a split frame (`SplitPane` 0.58 / min 48 / right min 34 / split at 96) with the roster (frozen ranks, Flat / By parent tree rails, usage summary, `/` fuzzy filter, `… N more` windowing) and the inspector (PgUp/PgDn scroll; Tab on narrow terminals), the Activity log (live progress rows merged with transcript rows, follow / filter / scope / search), `r` revive, `x` kill, Home/End the first/last agent or activity row, ←← closes; the transcript viewer over it (Enter on an activity row: replay through `ui_chat_replay_into`, 250 ms refresh, message box that revives and prompts the agent, stats line, j/k/g/G/PgUp/PgDn); session focus (`ui_focus_agent`: `u->view` pins the subagent's `app_t`, the transcript listener moves to it, the chat rebuilds from its messages, the status line shows `👻 <id>` dimmed and the outline goes faint; the composer prompts the agent, Esc / ←← return to main, a killed or released agent drops the view). Registry changes reach the UI through one coalesced `tui_post` | `overlays/agent-hub*.ts`, `agent-activity.ts`, `agent-transcript-viewer.ts`, `running-subagent-badge.ts`, `modes/controllers/session-focus-controller.ts`, `modes/interactive-mode.ts` (`renderSubagentHudLines`) |
+| `agenthub.c` | subagent visibility (WP-22): the "Subagents · N running" HUD above the working row (`display.pinnedAgents`, `display.subagentLivePreview`); the Agent Hub on the alternate screen (`/hub` opens the Activity tab; Alt+A, Ctrl+S and ←← on an empty composer the Agents tab): a split frame (`SplitPane` 0.58 / min 48 / right min 34 / split at 96) with the roster (frozen ranks, Flat / By parent tree rails, usage summary, `/` fuzzy filter over id and display name, else the row's task summary, `… N more` windowing) and the inspector (PgUp/PgDn scroll; Tab on narrow terminals), the Activity log (live progress rows merged with transcript rows, follow / filter / scope / search), `r` revive, `x` kill, Home/End the first/last agent or activity row, ←← closes; the transcript viewer over it (Enter on an activity row: replay through `ui_chat_replay_into`, 250 ms refresh, message box that revives and prompts the agent, stats line, j/k/g/G/PgUp/PgDn); session focus (`ui_focus_agent`: `u->view` pins the subagent's `app_t`, the transcript listener moves to it, the chat rebuilds from its messages, the status line shows `👻 <id>` dimmed and the outline goes faint; the composer prompts the agent, Esc / ←← return to main, a killed or released agent drops the view). Registry changes reach the UI through one coalesced `tui_post` | `overlays/agent-hub*.ts`, `agent-activity.ts`, `agent-transcript-viewer.ts`, `running-subagent-badge.ts`, `modes/controllers/session-focus-controller.ts`, `modes/interactive-mode.ts` (`renderSubagentHudLines`) |
 | `agentshub.c` | the `/agents` hub (WP-22b, port of overlays/agents-hub.ts on hub-frame.ts, text mode): alternate screen, "Agents" split frame (sidebar 16-24 cols: ⬢ All agents, ● Project / User / Bundled, + New agent), body with a status row, type-to-filter search, the agent list (dot, name, source tag, right-aligned override / `pre:` / `adv:` badges, `+ New agent…`) and a pinned detail block (description, `model:` patterns → resolved, prewalk, advisor, file). Enter opens the agent strip (enable/disable, model, prewalk, advisor chips), a property opens its value strip (agent default / on / off / pick model… / pattern… / clear override), "pick model…" swaps the body for the model browser, "pattern…" an inline input; Space toggles, Ctrl+R reloads. The New agent flow streams the agent-creation architect on the session model, reviews the spec (Tab scope, r regenerate) and writes `<agents dir>/<id>.md`. Settings: task.disabledAgents / agentModelOverrides / agentPrewalk / agentAdvisor (global config.yml) | `overlays/agents-hub.ts`, `modes/agents-hub-deps.ts` |
 | `coding/schedule.c` (+ `modes/interactive.c`) | `/schedule <2h30m\|14:05\|9pm\|reset> <prompt>`, `/schedule [list]`, `/schedule cancel <id>\|all` (session/scheduled-prompts.ts): prompts kept as `scheduled_prompts` custom entries (newest snapshot wins, the session is written so a quit keeps them), sent as user turns once due (follow-ups behind a running turn, retried every 2 s during a compaction), reloaded on resume, `/new` and fork. `reset`/`limit` uses only the usage-limit block omc knows of (no usage-report refresh); the status-line countdown row is not drawn | `session/scheduled-prompts.ts`, `slash-commands/builtin-session.ts` |
 | `panels.c`, `todocmd.c` | `/session` info overlay (bottom-anchored over the full screen) + `delete`/`pin`, `/tools`, `/jobs [full\|kill]` (the job tree of the session and its subagents, `buildJobTree`), `/todo` verbs | `overlays/session-info-overlay.ts`, `job-tree.ts`, `prompt/tools-markdown.ts`, `controllers/todo-command-controller.ts` |
@@ -364,6 +364,15 @@ Tool card renderers in `src/ui/tools/` are pure functions from a `tc_call_t` sna
 content and details, lifecycle flags) to ANSI lines at a fixed width. This keeps them unit-testable
 without a running UI. Their input is omp's `details` shape, so a session written by omp renders the
 same in omc.
+
+**URL write cards** (`tc_files.c`, omp `ui/tools/write.tsx` + the `write-card` look in `styles/tools/write.ts`): a
+`write` to `agent://` is a peer message (`✉ IRC ➤ <recipient>` with the receipt outcome or `broadcast · N delivered ·
+N failed`, the message quoted behind a dim rail, three lines collapsed with `… +N more lines ⟦Ctrl+O: Expand⟧`, whole
+and wrapped expanded, receipts on tree branches when several or any failed); `proc://` is `Proc stdin|mode|kill <id>`
+with the service's facts, the input quoted and cancelled jobs on branches; `cfg://` is `Config: <setting> ⟦persist⟧`
+(or `⟦session⟧`, `⟦declined⟧`, `⟦unchanged⟧`) over `previous → value`. While the path streams in and could still
+become one of these URLs the call draws nothing. The write results carry `details.message` (`op`, `from`, `to`,
+`receipts`), `details.proc` and `details.cfg` as omp's do.
 
 **Tool commands in bash cards** (`tc_shell.c`, omp `styles/tools/tool-command.ts`): the cards of the tool commands a
 `bash` run invoked lead its `Output` section, a blank row before what the run printed. A command without a look of its
@@ -455,7 +464,9 @@ without Kitty Unicode placeholders), video contact-sheet attachments, chip hyper
   `prompt-history.jsonl` folded the same way: one row per `normalizePrompt` form with its latest
   submission's time and cwd, newest first; a query keeps rows matching every whitespace-delimited term, either as one
   phrase of the term's letter/digit runs (adjacent words, the last a prefix: `git-commit` finds `git commit`) or
-  literally as a case-insensitive substring (`a/b` needs `a/b`), at most 100. Enter puts the prompt in the composer, Esc cancels.
+  literally as a case-insensitive substring (`a/b` needs `a/b`), at most 100. The jsonl is folded once when the sheet
+  opens, so typing only filters; the list keeps the tallest height it has had, so a narrowing query never moves the
+  screen. Enter puts the prompt in the composer, Esc cancels.
   It does not open while a dialog (hook editor, select, ask dialog) holds the composer's place; over the docked ask
   form it does. The ask and form dialogs pass Ctrl+T, Ctrl+G (outside their own prompt), Alt+L and Ctrl+Shift+O on.
 - **Large pastes (`ui/attach.c`)**: a marker-sized paste (> 10 lines or > 1000 chars) in the composer becomes a
@@ -464,14 +475,16 @@ without Kitty Unicode placeholders), video contact-sheet attachments, chip hyper
   to the pasted text on submit. From `paste.largeMenuThreshold` lines (default 100, 0 = off) the large-paste
   menu opens first (`ui_hook_select_desc`, `ui/hooksel.c`): `Attach as a wrapped block` (`<attachment>` …
   `</attachment>` behind the chip), `Attach as local file` (`local://paste-N.md` in the session's local
-  root, `Saved N pasted lines to local://paste-N.md`) or `Paste inline` / Esc (the chip).
+  root, `Saved N pasted lines to local://paste-N.md`) or `Paste inline` / Esc (the chip). A paste over
+  `paste.autoFileThreshold` lines (default 2000, 0 = off) skips the menu and saves straight to `local://paste-N.md`.
 - **Raw paste (Ctrl+Shift+V)**: the clipboard text (`pbpaste` / `wl-paste` / `xclip`) inserted as typed, no
   chip or marker; `No text in clipboard to paste raw`, and the SSH clipboard notice over SSH.
 - **`#` prompt actions and GitHub references**: `#query` lists omp's seven actions (copy line / prompt,
   undo, cursor to message or line start / end) ranked by `subsequenceScore` over label, key hint and
   keywords; accepting removes the typed token and runs the action (`tui_editor_t.on_action`; undo uses
   `undoPastTransientText`). A standalone `#123` (or `pr #123` / `issue #123`) offers `PR #123` / `Issue #123`
-  and inserts `pr://123 ` / `issue://123 `.
+  and inserts `pr://123 ` / `issue://123 `. A token reaching into a chip (the `#1` of `📷 #1`, a paste marker) is the
+  chip's label, so neither the suggestions nor the mention palette open for it.
 - **The mention palette (`tui/mention.c`, `ui/mentions.c`)**: ports omp's unified `@` / `^` / `#<N>` palette
   (autocomplete/mentions/*, the `omp.mention-picker` painter, mention-chips.ts). `parse` reads the token before the
   caret (`^model[:effort]`, `#N` / `pr #N` / `issue #N`, `@…` with the `@m:` `@chat:` `@git:` (`@git:branch:` …,
@@ -525,6 +538,10 @@ Ports of omp's terminal-capabilities.ts image/hyperlink policy, kitty-graphics.t
 - **Transcript:** grouped `read` images draw in the assistant block that issued the call (omp setToolResultImages), other
   tools' images below their card; without a protocol the text fallbacks are omp's (`[Image: image/png]`,
   `[Image: [image/png] 48x24]` in generic cards).
+- **Request status line:** under a pending reply, a spinner and its provider request's phase (waiting for a response,
+  a retry counting down, waiting for the first event, no data with the last ping) once the request is
+  `display.requestStatusDelaySeconds` old (default 60); a reply already showing content keeps it hidden until the
+  request stalls (retrying, restarting, or silent for that delay). A stream reads as silent after 20 s.
 - **Display options:** `tui.hyperlinks` (off/auto/always over the detected OSC 8 support), `tui.tight` (Text, Markdown,
   WidthAwareText and Loader drop a padding column; boxed cards and notices keep theirs), `display.toolActivity` /
   Ctrl+Shift+O cycling detailed → concise → hidden (concise: each tool call is the Agent Hub's recent-activity row,

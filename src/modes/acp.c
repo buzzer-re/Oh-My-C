@@ -2188,6 +2188,18 @@ static void drain_plan_model(asess_t *s) {
     }
 }
 
+/* setSessionMode's mode change (#applyModeChange): the mode now, the plan role's model after it */
+static void apply_mode(asess_t *s, bool plan) {
+    bool was = s->app->plan_mode;
+    app_set_plan_mode_keep_model(s->app, plan);
+    if (!plan || !was) sync_plan_model(s);
+    push_mode_update(s);
+    push_config_update(s);
+}
+
+/* the slash runtime's setPlanMode: `/plan` switches the same session mode the client's mode selector does */
+static void acp_set_plan_mode(void *ud, bool on) { apply_mode(ud, on); }
+
 /* plan approved (`propose`): the session leaves plan mode (the model comes back once the turn ends),
  * current_mode_update + config_option_update */
 static void acp_plan_mode_changed(void *ud) {
@@ -2353,6 +2365,8 @@ static asess_t *open_record(acp_t *a, const char *cwd, const char *resume, const
     app->plan_mode_changed_ud = s;
     app->plan_approval_choice = acp_plan_choice;
     app->plan_approval_no_form = !caps_form(a);
+    app->set_plan_mode = acp_set_plan_mode;
+    app->set_plan_mode_ud = s;
     if (caps_form(a)) {
         app->env->ui.ask = acp_ask;
         app->env->ui.form = acp_form;
@@ -3416,11 +3430,7 @@ static void handle(acp_t *a, json_t *msg) {
             bool plan_ok = plan_mode_available(s->app);
             if (!str_eq(v, "default") && !(str_eq(v, "plan") && plan_ok))
                 return reply_internalf(id, "Unsupported ACP mode: %s", v ? v : "undefined");
-            bool was = s->app->plan_mode, plan = str_eq(v, "plan");
-            app_set_plan_mode_keep_model(s->app, plan);
-            if (!plan || !was) sync_plan_model(s); /* #applyModeChange */
-            push_mode_update(s);
-            push_config_update(s);
+            apply_mode(s, str_eq(v, "plan"));
         } else if (str_eq(cid, "model") || str_eq(cid, "thinking")) {
             char *before = config_snapshot(s);
             if (str_eq(cid, "model")) {

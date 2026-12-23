@@ -571,13 +571,16 @@ static void test_wt_cell(void) {
 }
 
 /* the connection line (request-line.tsx) over a trace fed through its request observer */
-static char *line_text(reqtrace_t *t, bool content, int64_t now) {
+static char *line_text_after(reqtrace_t *t, bool content, int64_t now, int64_t delay) {
     rt_row_t head = {0};
-    if (!reqtrace_line(t, content, now, &head, NULL)) return NULL;
+    if (!reqtrace_line(t, content, now, delay, &head, NULL)) return NULL;
     char *s = rt_row_text(&head);
     rt_row_free(&head);
     return s;
 }
+
+/* display.requestStatusDelaySeconds: 20 */
+static char *line_text(reqtrace_t *t, bool content, int64_t now) { return line_text_after(t, content, now, 20000); }
 
 static void test_request_line(void) {
     ai_model_t m = {.id = "mock-1", .provider = "mock", .base_url = "http://127.0.0.1:9/v1"};
@@ -586,8 +589,11 @@ static void test_request_line(void) {
     const ai_observer_t *o = reqtrace_observer(t);
     int64_t t0 = now_ms();
     char *s = line_text(t, false, t0 + 19000);
-    CHECK(s == NULL); /* LINE_DELAY_MS */
+    CHECK(s == NULL); /* the delay */
     CHECK(eq_free(line_text(t, false, t0 + 25500), "waiting for a response 25s"));
+    /* the default delay is a minute (omp 85fd5c730a) */
+    CHECK(line_text_after(t, false, t0 + 25500, REQTRACE_DEFAULT_DELAY_MS) == NULL);
+    CHECK(eq_free(line_text_after(t, false, t0 + 61500, REQTRACE_DEFAULT_DELAY_MS), "waiting for a response 1m1s"));
     http_headers_t h = {0};
     http_headers_add(&h, "Request-Id", "req_1");
     http_headers_add(&h, "Set-Cookie", "x=1");
@@ -606,6 +612,8 @@ static void test_request_line(void) {
     s = line_text(t, true, fr + 31000);
     CHECK(s && strstr(s, "no data 3") && strstr(s, " \xc2\xb7 ping 3"));
     free(s);
+    /* a reply showing content stays clean until its stream has been silent for the whole delay */
+    CHECK(line_text_after(t, true, fr + 31000, REQTRACE_DEFAULT_DELAY_MS) == NULL);
     ai_provider_retry_t r = {.at = t0 + 25000, .attempt = 3, .max_attempts = 11, .status = 529, .reason = "Overloaded", .delay_ms = 18000};
     o->on_retry(o->ud, &r);
     CHECK(eq_free(line_text(t, true, t0 + 25000), "529 \xc2\xb7 retry 3/10 in 18s"));

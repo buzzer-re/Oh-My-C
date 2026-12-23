@@ -112,6 +112,9 @@ json_t *slash_acp_available_commands(app_t *a);
 /* slashmcp.c: /mcp and /ssh text-mode handlers (helpers/mcp.ts handleMcpAcp, helpers/ssh.ts handleSshAcp) */
 void slash_mcp_text(const slash_parsed_t *cmd, slash_rt_t *rt, slash_result_t *res);
 void slash_ssh_text(const slash_parsed_t *cmd, slash_rt_t *rt, slash_result_t *res);
+/* setMcpServerEnabled: `enabled` written on the first of `source` (a native mcp.json, or NULL), the project and the user
+ * config holding the server, else through the user override lists; 0, or -1 with *err (owned) */
+int slash_mcp_set_server_enabled(const char *cwd, const char *source, const char *name, bool on, char **err);
 /* extracmds.c: /changelog, /force, /skillful text-mode handlers */
 void slash_changelog_text(const slash_parsed_t *cmd, slash_rt_t *rt, slash_result_t *res);
 void slash_force_text(const slash_parsed_t *cmd, slash_rt_t *rt, slash_result_t *res);

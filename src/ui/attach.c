@@ -619,10 +619,17 @@ static void paste_menu_done(void *ud, int choice) {
     free(m);
 }
 
-/* handleLargePaste: below paste.largeMenuThreshold lines the paste becomes a chip, otherwise the menu decides */
+/* handleLargePaste / #resolveLargePaste: over paste.autoFileThreshold lines the paste saves straight to local://, from
+ * paste.largeMenuThreshold lines the menu decides, below it the paste becomes a chip */
 static bool large_paste_hook(void *ud, tui_editor_t *ed, const char *text, size_t lines) {
     ui_t *u = ud;
     if (ed != u->editor) return false;
+    double auto_file = settings_num("paste.autoFileThreshold", 2000);
+    if (auto_file > 0 && (double)lines > auto_file) {
+        attach_paste_as_file(u, text, lines);
+        tui_request_render(u->tui);
+        return true;
+    }
     double threshold = settings_num("paste.largeMenuThreshold", 100);
     if (!(threshold > 0) || (double)lines < threshold) {
         insert_text_chip(u, text, NULL);

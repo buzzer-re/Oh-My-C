@@ -1062,6 +1062,26 @@ static bool fake_provider(void *ud, const char *before, bool first_line, bool fo
     return false;
 }
 
+/* a GitHub-ref-like provider: `#1` before the caret offers PR #1 */
+static bool ref_provider(void *ud, const char *before, bool first_line, bool forced, tui_ac_result_t *out) {
+    if (!str_ends(before, "#1")) return false;
+    tui_ac_result_add(out, "pr://1 ", "PR #1", "a pull request");
+    out->prefix_len = 2;
+    return true;
+}
+
+/* omp 7c28a26987: the `#1` of a chip's own label (`📷 #1`) is never completed; typed by the user it is */
+static void test_editor_chip_label_completion(void) {
+    tui_editor_t *ed = tui_editor_new();
+    tui_editor_set_autocomplete(ed, ref_provider, NULL);
+    tui_editor_insert_atom(ed, "\xf0\x9f\x93\xb7 #1", "[Image #1]", NULL);
+    feed(ed, "\x7f"); /* deleting the space insertAtom added leaves the caret right after the chip */
+    CHECK(!tui_editor_autocomplete_open(ed));
+    feed(ed, " see #1");
+    CHECK(tui_editor_autocomplete_open(ed));
+    tui_component_destroy(&ed->base);
+}
+
 static void test_editor(void) {
     tui_editor_t *ed = tui_editor_new();
     tui_editor_set_on_submit(ed, on_submit, NULL);
@@ -1159,8 +1179,28 @@ static void test_editor(void) {
     char *exp = tui_editor_get_expanded_text(ed);
     CHECK(str_starts(exp, "x line 0\nline 1\n") && strstr(exp, "line 14\n"));
     free(exp);
+    CHECK(!tui_editor_opens_with_paste(ed)); /* typed text leads */
     feed(ed, "\x7f"); /* atomic delete */
     check_text(ed, "x ");
+    { /* a draft opening with a collapsed paste (Markdown's `![alt](url)` first): its `!` is pasted, never a shell sigil
+       * (omp eeaec9ce7f, 4a942241e6); an image or skill chip first is not a paste */
+        tui_editor_t *pe = tui_editor_new();
+        sb_t md = SB_INIT;
+        sb_append(&md, "\x1b[200~![logo](https://x.example/l.png)\n");
+        for (int i = 0; i < 12; i++) sb_appendf(&md, "para %d\n", i);
+        sb_append(&md, "\x1b[201~");
+        feed(pe, "  ");
+        feed(pe, sb_cstr(&md));
+        sb_free(&md);
+        CHECK(tui_editor_opens_with_paste(pe));
+        tui_editor_clear(pe);
+        tui_editor_insert_atom(pe, "\xf0\x9f\x93\xb7 #1", "[Image #1]", NULL);
+        CHECK(!tui_editor_opens_with_paste(pe));
+        tui_editor_clear(pe);
+        tui_editor_insert_text_attachment(pe, "!rm -rf build\nmake", NULL, NULL);
+        CHECK(tui_editor_opens_with_paste(pe));
+        tui_component_destroy(&pe->base);
+    }
     /* small paste inserted verbatim, CRLF normalized */
     feed(ed, "\x1b[200~a\r\nb\x1b[201~");
     check_text(ed, "x a\nb");
@@ -3213,6 +3253,7 @@ int main(void) {
     test_rich_blocks();
     test_golden();
     test_editor();
+    test_editor_chip_label_completion();
     test_select();
     test_fuzzy_select();
     test_renderer();

@@ -883,6 +883,20 @@ static long marker_starting_at(const tui_editor_t *ed, const char *line, size_t 
     return -1;
 }
 
+/* overlapsAtom: [from, to) of the caret's line reaches into an atom (a chip or paste marker is only its label) */
+static bool overlaps_atom(const tui_editor_t *ed, size_t from, size_t to) {
+    const char *line = ed->lines.v[ed->cl];
+    for (size_t i = 0; i < ed->pastes.n; i++) {
+        const char *m = ed->pastes.v[i].marker;
+        size_t ml = strlen(m);
+        for (const char *p = line; ml && (p = strstr(p, m)); p += ml) {
+            size_t s = (size_t)(p - line);
+            if (s < to && s + ml > from) return true;
+        }
+    }
+    return false;
+}
+
 static void paste_free(tui_editor_paste_t *p) {
     free(p->marker);
     free(p->content);
@@ -1293,6 +1307,15 @@ static bool mention_try(tui_editor_t *ed, bool keep) {
         effort = ed->meffort ? xstrdup(ed->meffort) : NULL;
     } else if (sync.items.n)
         value = xstrdup(sync.items.v[0]->value); /* the Tier 0 frame's highlight survives the async pass */
+    /* a token reaching into a chip (the `#1` of `📷 #1`) is the chip's text, not the user's: nothing to complete */
+    size_t fpl = strlen(fin.view.prefix);
+    if (fpl <= ed->cc && overlaps_atom(ed, ed->cc - fpl, ed->cc)) {
+        mention_snap_free(&sync);
+        mention_snap_free(&fin);
+        free(value), free(effort);
+        mention_close(ed);
+        return true;
+    }
     bool show_sync = sync.items.n || mention_view_scope_entry(&sync.view);
     ed->mpending = fin.view.loading;
     if (!fin.items.n && !mention_view_scope_entry(&fin.view)) {
@@ -1485,7 +1508,7 @@ static void refresh_ac(tui_editor_t *ed, bool forced) {
     bool ok = ed->ac_fn(ed->ac_ud, before, lines_above_blank(ed), forced, &r);
     g_ac_ed = NULL;
     free(before);
-    if (!ok || !r.items.n || r.prefix_len > ed->cc) {
+    if (!ok || !r.items.n || r.prefix_len > ed->cc || overlaps_atom(ed, ed->cc - r.prefix_len, ed->cc)) {
         tui_ac_result_free(&r);
         close_ac(ed);
         return;
@@ -1727,8 +1750,10 @@ static void do_submit(tui_editor_t *ed) {
     char *expanded = tui_editor_get_expanded_text(ed);
     char *trimmed = str_trim(expanded);
     free(expanded);
+    bool paste_led = tui_editor_opens_with_paste(ed);
     tui_editor_add_history(ed, trimmed);
     tui_editor_clear(ed);
+    ed->submitted_paste_led = paste_led;
     if (ed->on_submit) ed->on_submit(ed, trimmed, ed->cb_ud);
     free(trimmed);
 }
@@ -2556,6 +2581,19 @@ char *tui_editor_get_expanded_text(const tui_editor_t *ed) {
         text = r;
     }
     return text;
+}
+
+/* opensWithPaste: whitespace aside, the buffer starts with a large-paste marker (id > 0; other atoms such as image or
+ * skill chips have none) or a text attachment chip */
+bool tui_editor_opens_with_paste(const tui_editor_t *ed) {
+    char *text = tui_editor_get_text(ed);
+    const char *p = text;
+    while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') p++;
+    bool hit = false;
+    for (size_t i = 0; i < ed->pastes.n && !hit; i++) hit = ed->pastes.v[i].id > 0 && str_starts(p, ed->pastes.v[i].marker);
+    for (size_t i = 0; i < ed->texts.n && !hit; i++) hit = str_starts(p, ed->texts.v[i].label);
+    free(text);
+    return hit;
 }
 
 void tui_editor_insert_text(tui_editor_t *ed, const char *text) {

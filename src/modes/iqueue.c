@@ -609,9 +609,11 @@ static bool command_with(ui_t *u, const char *t, json_t **attachments) {
     return ran;
 }
 
-void iq_submit(ui_t *u, const char *t, json_t *attachments) { iq_submit_mode(u, t, attachments, false); }
+void iq_submit(ui_t *u, const char *t, json_t *attachments) { iq_submit_mode(u, t, attachments, false, false); }
 
-void iq_submit_mode(ui_t *u, const char *t, json_t *attachments, bool loop_body) {
+bool iq_command_draft(const char *t, bool paste_led) { return (t[0] == '!' || python_mode(t)) && !paste_led; }
+
+void iq_submit_mode(ui_t *u, const char *t, json_t *attachments, bool loop_body, bool paste_led) {
     app_sync_queue_modes(u->app);
     if (!*t && !json_len(attachments)) {
         json_free(attachments);
@@ -643,7 +645,8 @@ void iq_submit_mode(ui_t *u, const char *t, json_t *attachments, bool loop_body)
             json_free(attachments);
         } else ix_invoke_skill(u, t, attachments, false);
         return;
-    } else if (t[0] == '!') bang(u, t);
+    } else if (paste_led) local = false; /* a pasted sigil goes out as a message, as the composer showed it */
+    else if (t[0] == '!') bang(u, t);
     else if (!python(u, t)) local = false;
     if (!local && u->bg_kind) {
         queue_compaction_message(u, t, "steer"); /* text-only behind a compaction */

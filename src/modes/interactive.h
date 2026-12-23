@@ -35,8 +35,11 @@ void ix_invoke_skill_ctx(ui_t *u, const char *text, const char *context, json_t 
 /* Enter (text already trimmed and taken from the editor; attachments: staged images [{image, path?}], owned) */
 void iq_submit(ui_t *u, const char *text, json_t *attachments);
 /* ... `loop_body`: the inline prompt of `/loop … <prompt>` (submittedMode "loop": it becomes the loop prompt
- * even when it steers a running turn or queues behind a compaction) */
-void iq_submit_mode(ui_t *u, const char *text, json_t *attachments, bool loop_body);
+ * even when it steers a running turn or queues behind a compaction); `paste_led`: the draft opened with a collapsed
+ * paste, so a leading `!` or `$ ` is the paste's (Markdown's `![alt](url)`), never a shell or Python run */
+void iq_submit_mode(ui_t *u, const char *text, json_t *attachments, bool loop_body, bool paste_led);
+/* isCommandDraft: a `!` shell or `$ ` Python run rather than a message */
+bool iq_command_draft(const char *text, bool paste_led);
 bool iq_inject(ui_t *u, const char *text, char **reason); /* /btw inject: steer while running, else a new turn; never expanded */
 void iq_follow_up(ui_t *u);                           /* app.message.followUp (ctrl+q / ctrl+enter) */
 void iq_dequeue(ui_t *u);                             /* app.message.dequeue (alt+up / shift+up) */

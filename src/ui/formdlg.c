@@ -1600,10 +1600,13 @@ static void context_rows(fd_t *v, const hf_block_t *blk, int width, strvec_t *ou
     case HF_B_PRE: {
         char *s = sanitize(blk->text);
         strvec_t ls = str_split(s, "\n");
-        for (size_t i = 0; i < ls.n; i++) {
-            char *t = trunc_to(ls.v[i], MAX(1, width - 2)), *c = fg(TUI_TC_MD_CODE_BLOCK, t);
-            strvec_push_own(out, xasprintf("  %s", c));
-            free(t);
+        for (size_t i = 0; i < ls.n; i++) { /* codeLines: a line wider than the room wraps under the indent */
+            char *c = fg(TUI_TC_MD_CODE_BLOCK, ls.v[i]);
+            strvec_t rows = {0};
+            tui_wrap_text_with_ansi(c, MAX(1, width - 2), &rows);
+            if (!rows.n) strvec_push(&rows, "");
+            for (size_t r = 0; r < rows.n; r++) strvec_push_own(out, xasprintf("  %s", rows.v[r]));
+            strvec_free(&rows);
             free(c);
         }
         strvec_free(&ls);

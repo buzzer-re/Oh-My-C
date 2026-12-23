@@ -760,7 +760,13 @@ Compaction requests are journaled the same way (usage only), under the method th
 
 `src/coding/planmode.c` holds the state; the TUI flow is in `src/modes/interactive.c` and the review
 overlay in `src/ui/planreview.c`. `/plan`, `plan.defaultOnStartup` (fresh interactive sessions only),
-omc's `--plan-mode` flag, ACP `session/set_mode` or the API option enter it. Entering interactively first
+omc's `--plan-mode` flag, ACP `session/set_mode` or the API option enter it. In RPC and ACP, `/plan on`, `/plan off`
+and a bare `/plan` (toggle) set it (`Plan mode on.` / `Plan mode off.`; `/plan <task>` turns it on and prompts the
+task); entering is refused while `plan.enabled` is off (`Plan mode is disabled. Enable it in settings
+(plan.enabled).`), in a `--plan-yolo` or `--no-tools` session, or while a goal is set (`Exit goal mode first.`), and
+print mode answers `Plan mode is not available in this mode.`. RPC plan mode keeps the session's model, starts on
+`local://PLAN.md`, and belongs to one transcript: a new, switched, forked or reopened session starts outside it (a
+transcript whose branch ends in plan mode gets its exit journaled). Entering interactively first
 switches to the `plan` role model (restored on exit), then appends a `mode_change` entry (`plan`,
 `data.planFilePath`, default `local://PLAN.md`, plus `prePlanModelIdentity` / `prePlanThinkingLevel` when the plan role
 replaced a model). Resuming re-enters the mode recorded by the last `mode_change` on the branch and takes the pre-plan
@@ -801,8 +807,16 @@ What happens next depends on the host:
   review stays open, plan mode and the session are untouched). Approvals exit plan mode, apply the slider's role model,
   autosave (`plan.autosave`), name an unnamed session after the plan and run the hidden
   `plan-mode-approved.md` developer prompt; the overlay stays up (`— submitting…`) until then.
-- **No review surface** (print, RPC, ACP): approved at once (`Plan approved at …`), the plan becomes
-  the reference, ACP reports `current_mode_update`.
+- **RPC plan mode** (entered with `/plan`, omp `RpcPlanController`): the host gets an approval-flagged `select`
+  titled `Approve plan "<title>" and start implementation?` over the plan's first 12 lines (`…` past them), options
+  `Approve and execute` / `Refine plan`, and `planFilePath` (absolute) so it can open the plan. Only the approve option
+  approves: the plan file is re-read (host edits count), plan mode ends (`mode_change` `none` with
+  `approvedPlanFilePath`), autosave runs and the result is `plan-mode-approved.md` (context preserved). Any other
+  answer, a dismissal or an abort keeps plan mode on the reviewed plan and returns `rpc-plan-not-approved.md`; the
+  decision reminder then waits for the user's next message. An answer to a review whose plan mode ended meanwhile
+  approves nothing.
+- **No review surface** (print, ACP, omc's `--plan-mode` in RPC): approved at once (`Plan approved at …`), the plan
+  becomes the reference, ACP reports `current_mode_update`.
 - **`--plan-yolo`**: the plan phase is armed before the first prompt; the first proposal autosaves,
   leaves plan mode, switches to `--plan-yolo-into` (default `@smol`) and steers `plan-yolo-handoff.md`.
 

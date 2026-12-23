@@ -65,4 +65,5 @@ held-tools True
 roster-notice True
 folded-tools True
 notice-once True
+goal-declared True
 outputs Applied the held context changes. The next request rewrites the cached prompt (one cache break). | Nothing to apply; the model already has the current context."  cat "$T/hh.out"

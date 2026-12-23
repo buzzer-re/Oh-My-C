@@ -1035,11 +1035,16 @@ print("first %s system %s last %s persisted %s" % (first, system, last, "plan-mo
 check "plan approval entry" '"mode":"none","data":{"approvedPlanFilePath":"local://retry-plan.md"}' bash -c 'grep -ho "\"mode\":\"none\",\"data\":{[^}]*}" $(ls -t "$0"/agent/sessions/*/*.jsonl | head -1)' "$T"
 check "plan propose off" 'No plan is awaiting approval' python3 -I "$ROOT/tests/e2e/plan_rpc.py" "$B"
 check "plan ends at new"  'plan new ok' python3 -I "$ROOT/tests/e2e/plan_new_rpc.py" "$B" "$T/req.jsonl"
+# `/plan on|off` over RPC, approved by the host through an approval select naming the plan file (omp 50c7d024db)
+check "plan over rpc" $'state False\non [\'Plan mode on.\'] True\non again [\'Plan mode on.\'] True\nrequest True [\'Approve and execute\', \'Refine plan\'] True "Approve plan \\"retry\\" and start implementation?\\n\\n# Retry plan\\n\\n## Steps\\n\\n1. Add retry.\\n"\nrefined "The user did not approve plan retry. Plan mode stays on.\\nReply in one short sentence that you will wait for their feedback, then end your turn. Do not call `ask` or `propose` until the user writes again; then update the plan from their message.\\n" True\ndismissed True True\napproved True False\noff [\'Plan mode off.\'] False\ntoggle [\'Plan mode on.\'] True\nnew session False' python3 -I "$ROOT/tests/e2e/plan_host_rpc.py" "$B" --no-session
 # --plan-yolo: plan phase first, approved on the first propose, then implemented on the hand-off model
 check "plan yolo"      '"wallTimeNoticeEmitted": false} Plan approved. Implementing now with mock-1.' python3 -I "$ROOT/tests/e2e/plan_rpc.py" "$B" --plan-yolo --plan-yolo-into mock/mock-1
 check "plan yolo into" '--plan-yolo-into requires --plan-yolo' "$B" --model mock/mock-1 --plan-yolo-into mock/mock-1 -p hi
 check "plan yolo model" 'Model "nope/none" not found' "$B" --model mock/mock-1 --plan-yolo --plan-yolo-into nope/none -p hi
 check "rpc btw"        "btw ok"                   python3 -I "$ROOT/tests/e2e/rpc_btw.py" "$B"
+printf 'btw:\n  inject: true\n' > "$T/agent/config.yml"
+check "rpc btw inject setting" "btw ok"           python3 -I "$ROOT/tests/e2e/rpc_btw.py" "$B" setting-on
+rm -f "$T/agent/config.yml"
 # WP-22: RPC subagent frames / commands, persisted subagent transcripts
 check "rpc subagents"  $'level {\'level\': \'events\'}\nstarted task True 0 True\nlisted 1 True running task\nsteer True\nprogress True True slow:2:first answer\nevent True True\ncompleted True\nafter 0\ntranscript 0 True False user True True True\ntail True 0\nreset True 0\ncancel {\'cancelled\': True}\naborted True\ncancel again {\'cancelled\': False}\nlevel off {\'level\': \'off\'}' python3 -I "$ROOT/tests/e2e/rpc_subagents.py" "$B"
 # task.maxIdleAgents parks the longest-idle finished subagents past the cap; a message revives them (omp 3308f53110)

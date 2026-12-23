@@ -552,8 +552,41 @@ int main(void) {
         strvec_free(&out);
     }
     /* replayed transcripts (tests/tui/specs) against omp captures (omp 19.4.0) */
-    static const char *const SPECS[] = {"ws", "goal", "find", "ast", "ask", "debug", "task", "wait", "lsp1", "lsp2", "cells", "github", "ghwatch", "located"};
+    /* urlwrite: agent:// / cfg:// / proc:// writes as omp 19.8.6's write cards, not the file box */
+    static const char *const SPECS[] = {"ws",   "goal",   "find",    "ast",     "ask",     "debug",   "task",    "wait",
+                                        "lsp1", "lsp2",   "cells",   "github",  "ghwatch", "located", "urlwrite"};
     for (size_t i = 0; i < ARRAY_LEN(SPECS); i++) run_spec(SPECS[i]);
+    /* a URL write while it streams: nothing while the path could still become a card URL, then the pending card with
+     * the message quoted; expanded, a peer message shows whole, wrapped to the card */
+    {
+        json_t *a = J("{\"path\":\"agent://Rev\"}");
+        tc_call_t c = call("write", a, NULL, false);
+        strvec_t out = {0};
+        tc_render(&c, 60, &out);
+        CHECK(out.n == 0, "a streaming card URL draws nothing (%zu rows)", out.n);
+        json_free(a);
+        a = J("{\"path\":\"agent://Rev\",\"content\":\"one two three four five six seven eight nine ten eleven twelve\\nb\\nc\\nd\"}");
+        c = call("write", a, NULL, false);
+        tc_render(&c, 60, &out);
+        char *head = out.n ? stripped_trim(out.v[0]) : xstrdup("");
+        char *want = xasprintf("%s IRC %s Rev", tui_sym("status.pending"), tui_sym("nav.selected"));
+        CHECK(str_eq(head, want), "pending message head: '%s'", head);
+        CHECK(!has_row(&out, "Write") && has_row(&out, "\xe2\x80\xa6 +1 more lines"), "collapsed quote");
+        free(want), free(head);
+        strvec_free(&out);
+        c.expanded = true;
+        tc_render(&c, 40, &out);
+        CHECK(out.n == 6 && has_row(&out, "twelve") && !has_row(&out, "more lines"), "expanded message wraps whole (%zu rows)", out.n);
+        strvec_free(&out);
+        json_free(a);
+        /* a file path keeps the file box even while its first letters could start a card URL's scheme, once settled */
+        a = J("{\"path\":\"cfg.txt\",\"content\":\"x\"}");
+        c = call("write", a, NULL, false);
+        tc_render(&c, 60, &out);
+        CHECK(has_row(&out, "Write: ") && has_row(&out, "cfg.txt"), "file write box");
+        strvec_free(&out);
+        json_free(a);
+    }
     /* a nested generic command collapses to one row, its args on the title row, the tool's icon muted (failures keep the
      * error glyph), no "(no output)" note when the run's output section carries the output (omp cbc6632625) */
     {

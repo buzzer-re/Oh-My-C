@@ -110,6 +110,11 @@ if hosts != {"hosts": {"box": {"host": "10.1.2.3", "port": 2200}}}:
 # the model learns of an unmount of a command its prompt listed with the next prompt
 step(["say:first", "\r"], "first")
 step(["/mcp disable demo", "\r"], "toolCommands: Tool commands: removed mcp__demo_echo_text")
+# a native mcp.json entry carries the toggle itself; a repeat reports it already done (omp 48c355fc09)
+if json.load(open(os.path.join(proj, ".omc", "mcp.json")))["mcpServers"]["demo"].get("enabled") is not False:
+    print("mcp tui FAIL: disable did not write the entry")
+    finish(1)
+step(["/mcp disable demo", "\r"], 'Server "demo" is already disabled.')
 step(["say:second", "\r"], "second")
 if reqlog:
     time.sleep(0.5)

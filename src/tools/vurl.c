@@ -293,6 +293,34 @@ done:
     return 0;
 }
 
+/* the write result's details.proc (proc-protocol.ts; the write card reads it). Takes `proc`. */
+static void set_proc_details(tool_result_t *out, json_t *proc) {
+    json_free(out->details);
+    out->details = json_obj();
+    json_set(out->details, "proc", proc);
+}
+
+/* a service operation and the service's snapshot */
+static json_t *service_details(const char *action, const json_t *snap) {
+    json_t *p = json_obj();
+    json_set_str(p, "action", action);
+    json_set(p, "daemon", json_clone(snap));
+    return p;
+}
+
+/* executeCancel's details: the outcome and the cancelled job's snapshot (takes `job`; NULL: no job row) */
+static json_t *cancel_details(const char *id, const char *status, json_t *job) {
+    json_t *p = json_obj(), *jobs = json_arr(), *cancelled = json_arr(), *o = json_obj();
+    json_set_str(p, "op", "cancel");
+    if (job) json_push(jobs, job);
+    json_set(p, "jobs", jobs);
+    json_set_str(o, "id", id);
+    json_set_str(o, "status", status);
+    json_push(cancelled, o);
+    json_set(p, "cancelled", cancelled);
+    return p;
+}
+
 static int proc_write(tool_env_t *env, const char *url, const char *content, tool_result_t *out) {
     proc_target_t t;
     char *err = NULL;
@@ -337,6 +365,9 @@ static int proc_write(tool_env_t *env, const char *url, const char *content, too
             char *l = services_status_line(snap);
             tool_result_textf(out, "%s; mode=%s", l, content);
             free(l);
+            json_t *p = service_details("mode", snap);
+            json_set_str(p, "mode", content);
+            set_proc_details(out, p);
         }
         json_free(snap);
     } else if (str_eq(t.action, "")) {
@@ -347,6 +378,9 @@ static int proc_write(tool_env_t *env, const char *url, const char *content, too
             char *l = services_status_line(snap);
             tool_result_textf(out, "Sent input to %s", l);
             free(l);
+            json_t *p = service_details("stdin", snap);
+            json_set_str(p, "input", content ? content : "");
+            set_proc_details(out, p);
         }
         json_free(snap);
     } else if (svc) {
@@ -356,6 +390,7 @@ static int proc_write(tool_env_t *env, const char *url, const char *content, too
             char *l = services_status_line(snap);
             tool_result_textf(out, "Stopped %s", l);
             free(l);
+            set_proc_details(out, service_details("stop", snap));
         }
         json_free(snap);
     } else if (injob) {
@@ -363,14 +398,19 @@ static int proc_write(tool_env_t *env, const char *url, const char *content, too
         json_t *cur = jobs_get(jobs, jid);
         if (cur && !str_eq(json_get_str(cur, "status"), "running")) {
             tool_result_textf(out, "%s already %s; nothing to cancel.", jid, json_get_str(cur, "status"));
+            set_proc_details(out, cancel_details(jid, "already_completed", cur));
         } else {
-            jobs_cancel(jobs, jid);
+            bool cancelled = jobs_cancel(jobs, jid);
             tool_result_textf(out, "Cancelled %s.", jid);
+            /* the manager marks a cancelled job at once; the row here settles when its worker stops */
+            if (cur && cancelled) json_set_str(cur, "status", "cancelled");
+            set_proc_details(out, cancel_details(jid, cancelled ? "cancelled" : "already_completed", cur));
         }
-        json_free(cur);
     } else if (agent) {
-        if (agents_cancel(id)) tool_result_textf(out, "Cancelled %s.", id);
-        else tool_result_error(out, "%s is not running.", id);
+        if (agents_cancel(id)) {
+            tool_result_textf(out, "Cancelled %s.", id);
+            set_proc_details(out, cancel_details(id, "cancelled", NULL));
+        } else tool_result_error(out, "%s is not running.", id);
     } else {
         tool_result_error(out, "Background job or service not found: %s", id);
     }
@@ -455,9 +495,14 @@ int vurl_write(tool_env_t *env, const char *path, const char *content, tool_resu
     char *sl = strchr(to, '/');
     if (sl) *sl = 0;
     bool is_err = false;
-    char *r = agents_send(env, to, content ? content : "", progress, &is_err);
+    json_t *details = NULL;
+    char *r = agents_send(env, to, content ? content : "", progress, &is_err, &details);
     tool_result_text(out, r);
     out->is_error = is_err;
+    if (details) {
+        json_free(out->details);
+        out->details = details;
+    }
     free(r);
     free(to);
     return 0;

@@ -245,6 +245,21 @@ static void on_done(void *ud, json_t *data, json_t *notes, bool timed_out) {
     g_done_timed_out = timed_out;
 }
 
+/* a <pre> line wider than the dialog wraps under its indent instead of being cut with `…` (omp b94f6d7973) */
+static void test_dialog_pre_wrap(void) {
+    sb_t html = SB_INIT;
+    sb_append(&html, "<form><pre>");
+    for (int i = 0; i < 18; i++) sb_appendf(&html, "word%04d. ", i);
+    sb_append(&html, "</pre><label>Name <input name=n></label></form>");
+    ui_form_opts_t o = {.term_rows = 40, .done = on_done};
+    tui_component_t *c = ui_form_dialog_new(sb_cstr(&html), &o);
+    char *s = screen(c, 60);
+    CHECK(strstr(s, "word0000.") && strstr(s, "word0017.") && !strstr(s, "\xe2\x80\xa6"), "pre wrap:\n%s", s);
+    free(s);
+    tui_component_destroy(c);
+    sb_free(&html);
+}
+
 /* per-option notes (omp 54f3265997, 593be268c3, 3739fd078b): `n` opens a note under the option, Enter saves it, the row
  * shows `✎ note` (dim on an unchosen option); notes on unchosen options are submitted flagged `unchosen` */
 static void test_dialog_notes(void) {
@@ -733,6 +748,7 @@ int main(void) {
     test_contexts();
     test_dialog();
     test_dialog_notes();
+    test_dialog_pre_wrap();
     test_dialog_sole();
     test_dialog_table_wrap();
     test_dialog_stacked();

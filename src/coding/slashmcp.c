@@ -308,7 +308,7 @@ static void list_cmd(slash_rt_t *rt) {
 /* setMcpServerEnabled: write `enabled` on the first of the entry's source, the project and the user config that
  * holds the server; enabling also clears the denylist entry and force-enables a server no writable source holds
  * (a redundant force entry is dropped); disabling clears the force entry and denylists a server none holds */
-static int set_server_enabled(const char *cwd, const char *source, const char *name, bool on, char **err) {
+int slash_mcp_set_server_enabled(const char *cwd, const char *source, const char *name, bool on, char **err) {
     char *up = mcp_config_path("user", cwd);
     char *pp = settings_bool("mcp.enableProjectConfig", true) ? mcp_config_path("project", cwd) : NULL;
     const char *cand[3] = {source, pp, up};
@@ -378,7 +378,7 @@ static void enable_cmd(bool on, const char *rest, slash_rt_t *rt, slash_result_t
         }
     }
     char *source = !err && entry ? mcp_config_path(json_get_str(entry, "scope"), cwd) : NULL;
-    if (err || set_server_enabled(cwd, source, name, on, &err) != 0) {
+    if (err || slash_mcp_set_server_enabled(cwd, source, name, on, &err) != 0) {
         usagef(rt, res, xasprintf("Failed to %s MCP server: %s", verb, err ? err : "unknown error"));
     } else {
         char *m = entry ? xasprintf("Server \"%s\" %s (%s config).", name, on ? "enabled" : "disabled", json_get_str(entry, "scope"))

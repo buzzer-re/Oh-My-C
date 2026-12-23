@@ -28,6 +28,7 @@ void app_settle_service_tier(app_t *a, const json_t *msg);
 bool app_fast_mode_enabled(app_t *a);   /* the active model's family is priority/ultrafast (/fast on) */
 bool app_ultrafast_mode_enabled(app_t *a);
 bool app_fast_mode_active(app_t *a);    /* a fast tier is realized on the wire for the active model (status badge) */
+bool app_fast_mode_supported(app_t *a); /* turning Fast on changes the active model's requests (get_state) */
 bool app_fast_mode_configured_for(app_t *a, const ai_model_t *m);
 bool app_set_fast_mode(app_t *a, bool enabled);
 bool app_set_ultrafast_mode(app_t *a, bool enabled);
