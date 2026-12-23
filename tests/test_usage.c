@@ -183,6 +183,29 @@ static void test_report_text(void) {
     free(d);
     json_free(reports);
     free(js);
+    /* past a limit (omp 268d05b421): the plain bar stays full while its label counts on; one account's overage takes
+     * nothing from the others' free share; every account past it reads as the used share in red */
+    const char *over = "[{\"provider\":\"zai\",\"fetchedAt\":%lld,\"limits\":[{\"id\":\"q\",\"label\":\"Quota\","
+                       "\"scope\":{\"provider\":\"zai\",\"windowId\":\"5h\"},\"window\":{\"id\":\"5h\",\"label\":\"5 Hours\"},"
+                       "\"amount\":{\"usedFraction\":%s,\"unit\":\"tokens\"}}],\"metadata\":{\"email\":\"a@x\"}},"
+                       "{\"provider\":\"zai\",\"fetchedAt\":%lld,\"limits\":[{\"id\":\"q\",\"label\":\"Quota\","
+                       "\"scope\":{\"provider\":\"zai\",\"windowId\":\"5h\"},\"window\":{\"id\":\"5h\",\"label\":\"5 Hours\"},"
+                       "\"amount\":{\"usedFraction\":1.07,\"unit\":\"tokens\"}}],\"metadata\":{\"email\":\"b@x\"}}]";
+    for (int k = 0; k < 2; k++) {
+        js = xasprintf(over, (long long)now - 17000, k ? "1.07" : "0.5", (long long)now - 17000);
+        reports = json_parse_str(js);
+        t = usage_report_text(reports, now, NULL, NULL, NULL);
+        CHECK(strstr(t, "\xe2\x96\x88\xe2\x96\x88] 107%") != NULL, "over-limit bar:\n%s", t);
+        d = ui_usage_detail(reports, (double)now, 116, NULL, NULL, NULL, NULL);
+        plain = tui_strip_ansi(d);
+        if (k) {
+            char *red = tui_fgs(NULL, TUI_TC_ERROR, "107% used");
+            CHECK(strstr(d, red) != NULL, "all over: red used share:\n%s", plain);
+            free(red);
+        } else CHECK(strstr(plain, "25% free") != NULL, "one over: others keep their share:\n%s", plain);
+        free(plain), free(d), free(t), free(js);
+        json_free(reports);
+    }
     /* the Google AI Ultra allowance: the account on its own row, its bar with `N% used (M% remaining)`, red in the last
      * 5%, then each model's share; a missing report reads as temporarily unavailable (omp 7d68550689) */
     char *uj = xasprintf("[{\"provider\":\"google-ai-ultra\",\"fetchedAt\":%lld,\"limits\":[{\"id\":\"ultra:monthly\","

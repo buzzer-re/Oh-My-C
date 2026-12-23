@@ -635,15 +635,22 @@ static char *usage_bar(const json_t *l, int width) {
 }
 
 static char *aggregate_amount(const json_t *const *lims, size_t n) {
-    double sum = 0;
+    double used = 0, free_sum = 0;
     size_t nf = 0;
     for (size_t i = 0; i < n; i++) {
         double f;
-        if (usage_used_fraction(lims[i], &f)) sum += f, nf++;
+        if (usage_used_fraction(lims[i], &f)) used += f, free_sum += MAX(0.0, 1 - f), nf++;
     }
     if (nf == n && n > 0) {
-        double avg = MAX(0.0, ((double)n - sum) / n * 100);
-        char *x = usage_fmt_grouped(avg, 1), *r = xasprintf("%s%% free", x);
+        /* clamped per account: one past its limit takes nothing from what the others have left; all of them past it
+         * read as the used share in red (omp 268d05b421) */
+        double avg_used = used / n, avg_free = free_sum / n;
+        if (avg_free == 0 && avg_used > 1) {
+            char *x = usage_fmt_grouped(avg_used * 100, 1), *t = xasprintf("%s%% used", x), *r = S(TUI_TC_ERROR, t);
+            free(x), free(t);
+            return r;
+        }
+        char *x = usage_fmt_grouped(avg_free * 100, 1), *r = xasprintf("%s%% free", x);
         free(x);
         return r;
     }

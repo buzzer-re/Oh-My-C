@@ -1137,8 +1137,9 @@ static char *ascii_bar(bool has, double f) {
         sb_putc(&b, ']');
         return sb_detach(&b);
     }
-    double c = MIN(MAX(f, 0.0), 1.0);
-    int filled = (int)js_round(c * 24);
+    /* full from 1 on while the label keeps counting (`120%`) */
+    double c = MAX(f, 0.0);
+    int filled = (int)js_round(MIN(c, 1.0) * 24);
     for (int i = 0; i < 24; i++) sb_append(&b, i < filled ? "\xe2\x96\x88" : "\xe2\x96\x91");
     sb_appendf(&b, "] %.0f%%", js_round(c * 100));
     return sb_detach(&b);
