@@ -534,6 +534,8 @@ config dirs or project `lsp.servers`), `lsp.localBinaries: false` resolves binar
 `lsp.workspaceDiagnostics: false` refuses `diagnostics` with `file: "*"`. `lsp_after_write()` syncs written files and returns diagnostics, which are appended to
 write results (`lsp.diagnosticsOnWrite`, on) and to edit results only with `lsp.diagnosticsOnEdit`
 (off by default, like omp). The wait is `lsp.diagnosticsWaitMs`.
+A `code_actions` request's context carries only the diagnostics at the request: those covering the symbol's
+position, else those with content on the requested line; with neither line nor symbol, the whole file's.
 Timeouts follow omp's `resolveLspTimeouts`.
 Both the LSP and DAP readers use `src/core/rpcframe.c` (omp `jsonrpc/message-framing.ts`): headers are capped at
 16 KiB, exactly one numeric `Content-Length` up to 256 MiB is accepted, a header block without one is dropped as

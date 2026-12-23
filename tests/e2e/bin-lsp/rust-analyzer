@@ -2,7 +2,7 @@
 """A fake rust-analyzer for tests/e2e/lsp_reload.py: answers initialize, logs each message's method and params to
 $FAKE_LSP_LOG, and echoes request params back (with FAKE_LSP_ACTIONS, answers code actions and document symbols; with
 FAKE_LSP_RENAME, renames in the requested file and in c.rs beside it, whose range comes from a stale index while c.rs is
-not open)."""
+not open; with FAKE_LSP_DIAGS, publishes three diagnostics for each opened or changed document)."""
 import json, os, sys
 
 log = os.environ.get("FAKE_LSP_LOG")
@@ -42,6 +42,13 @@ while True:
     note({"method": m.get("method"), "hasParams": "params" in m, "params": m.get("params")})
     if m.get("method") == "textDocument/didOpen":
         opened.add(m["params"]["textDocument"]["uri"])
+    if m.get("method") in ("textDocument/didOpen", "textDocument/didChange") and os.environ.get("FAKE_LSP_DIAGS"):
+        doc = m["params"]["textDocument"]
+        rng = lambda a, b, c, d: {"start": {"line": a, "character": b}, "end": {"line": c, "character": d}}
+        diags = [{"range": rng(*r), "message": msg, "severity": 1} for r, msg in
+                 (((0, 0, 0, 3), "d0"), ((1, 0, 2, 0), "d1"), ((2, 4, 2, 8), "d2"), ((2, 9, 2, 13), "d3"))]
+        send({"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics",
+              "params": {"uri": doc["uri"], "version": doc.get("version"), "diagnostics": diags}})
     if "id" not in m:
         if m.get("method") == "exit":
             break

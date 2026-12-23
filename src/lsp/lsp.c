@@ -4793,6 +4793,26 @@ done:
     vec_free(&servers);
 }
 
+static int pos_cmp(int64_t al, int64_t ac, int64_t bl, int64_t bc) { return al != bl ? (al < bl ? -1 : 1) : ac < bc ? -1 : ac > bc; }
+
+/* codeActionDiagnostics (omp 4c53d6b626, b55687add6): what a code_actions request puts in its CodeActionContext, since
+ * servers synthesize quick fixes for every diagnostic there. col >= 0 (a symbol pinned it): the diagnostics covering
+ * that position (a range ends before its end; an empty one covers exactly its point); col < 0: those with content on
+ * `line` (a range ending at column zero stops before it, unless it starts there). Filters `diags` in place. */
+static void code_action_diagnostics(json_t *diags, int64_t line, int64_t col) {
+    for (size_t i = json_len(diags); i-- > 0;) {
+        const json_t *r = json_get(json_at(diags, i), "range"), *s = json_get(r, "start"), *e = json_get(r, "end");
+        int64_t sl = json_get_int(s, "line", 0), sc = json_get_int(s, "character", 0);
+        int64_t el = json_get_int(e, "line", 0), ec = json_get_int(e, "character", 0);
+        bool keep;
+        if (col >= 0)
+            keep = (pos_cmp(sl, sc, line, col) <= 0 && pos_cmp(line, col, el, ec) < 0) ||
+                   (sl == el && sc == ec && sl == line && sc == col);
+        else keep = sl <= line && el >= line && (el > line || ec > 0 || sl == line);
+        if (!keep) json_free(json_arr_remove(diags, i));
+    }
+}
+
 static json_t *pos_params(const char *uri, int64_t line0, int64_t col) {
     json_t *p = json_obj(), *td = json_obj(), *pos = json_obj();
     json_set_str(td, "uri", uri);
@@ -5136,6 +5156,8 @@ static void do_file_action(call_t *k, const char *resolved) {
                 goto done;
             }
         }
+        /* a request naming neither a line nor a symbol keeps the whole file's diagnostics */
+        if (has_line || (symbol && *symbol)) code_action_diagnostics(diags, line0, symbol && *symbol ? col : -1);
         const char *query = json_get_str(args, "query");
         bool apply = json_get_bool(args, "apply", false) && json_is_bool(json_get(args, "apply"));
         json_t *p = json_obj(), *td = json_obj(), *range = json_obj(), *st = json_obj(), *en = json_obj(), *ctx = json_obj();
