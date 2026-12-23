@@ -99,6 +99,9 @@ if os.path.exists(P("big.db")):
 b = sqlite3.connect(P("big.db"))
 b.execute("CREATE TABLE big(a INTEGER)")
 b.executemany("INSERT INTO big VALUES (?)", [(i,) for i in range(1, 50004)])
+# INTEGER cells past 2^53 (omp a0268dd592)
+b.execute("CREATE TABLE huge(id INTEGER PRIMARY KEY, v INTEGER)")
+b.execute("INSERT INTO huge VALUES (9007199254740993, 9223372036854775807)")
 b.commit()
 b.close()
 
