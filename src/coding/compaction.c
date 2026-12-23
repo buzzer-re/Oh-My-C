@@ -3078,8 +3078,9 @@ static void drop_failed_tail(app_t *a, cmp_reason_t reason) {
     pthread_mutex_unlock(&a->agent->mu);
 }
 
-/* #runAutoShake: 0 done, 1 fall back to the next method */
-static int auto_shake(app_t *a, cmp_reason_t reason, bool will_retry, int64_t trigger, int *flags) {
+/* #runAutoShake: 0 done, 1 fall back to the next method with *freed the tokens it already trimmed */
+static int auto_shake(app_t *a, cmp_reason_t reason, bool will_retry, int64_t trigger, int *flags, int64_t *freed) {
+    *freed = 0;
     emit_start(a, reason, "shake");
     app_shake_result_t r;
     memset(&r, 0, sizeof r);
@@ -3111,6 +3112,7 @@ static int auto_shake(app_t *a, cmp_reason_t reason, bool will_retry, int64_t tr
         emit(a, "auto_compaction_end", e);
         free(msg);
         if (reclaimed) *flags |= CMP_REWRITTEN;
+        *freed = r.tokens_freed;
         return 1;
     }
     json_t *e = json_obj();
@@ -3215,8 +3217,12 @@ static int cmp_auto_locked(app_t *a, cmp_reason_t reason, bool will_retry, int64
             break;
         }
         if (str_eq(m, "shake")) {
-            if (auto_shake(a, reason, will_retry, trigger, &flags) == 1) {
+            int64_t freed;
+            if (auto_shake(a, reason, will_retry, trigger, &flags, &freed) == 1) {
                 from_shake = true;
+                /* the rewritten history's savings count against the threshold trigger figure, so the next method's
+                 * recovery-band check sees the chain's combined reduction (omp 969ad96388) */
+                if (reason == CMP_THRESHOLD && freed > 0 && trigger > 0) trigger = MAX(0, trigger - freed);
                 continue;
             }
             break;
