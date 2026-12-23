@@ -180,6 +180,22 @@ bool app_emit(app_t *a, json_t *ev) {
     return taken;
 }
 
+void app_commit_todos(app_t *a, const json_t *phases) {
+    pthread_mutex_lock(&a->env->mu);
+    json_free(a->env->todo.phases);
+    a->env->todo.phases = json_clone(phases);
+    pthread_mutex_unlock(&a->env->mu);
+    if (a->session) {
+        json_t *data = json_obj();
+        json_set(data, "phases", json_clone(phases));
+        session_append_custom(a->session, "user_todo_edit", data);
+    }
+    json_t *ev = json_obj();
+    json_set_str(ev, "type", "todo_updated");
+    json_set(ev, "phases", json_clone(phases));
+    app_emit(a, ev);
+}
+
 const char *app_cache_retention_setting(const app_t *a) {
     return a && a->cache_retention_setting ? a->cache_retention_setting : settings_str("providers.cacheRetention", "auto");
 }

@@ -153,15 +153,7 @@ static char *reminder(const char *action, const json_t *phases, bool removed) {
 /* #commit */
 static void commit(ui_t *u, json_t *next, const char *action, bool removed) {
     app_t *a = u->app;
-    pthread_mutex_lock(&a->env->mu);
-    json_free(a->env->todo.phases);
-    a->env->todo.phases = json_clone(next);
-    pthread_mutex_unlock(&a->env->mu);
-    if (a->session) {
-        json_t *data = json_obj();
-        json_set(data, "phases", json_clone(next));
-        session_append_custom(a->session, "user_todo_edit", data);
-    }
+    app_commit_todos(a, next);
     char *text = reminder(action, next, removed);
     json_t *msg = json_obj(), *content = json_arr(), *blk = json_obj();
     json_set_str(msg, "role", "developer");

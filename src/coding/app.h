@@ -290,6 +290,9 @@ int64_t app_retry_after_ms(const char *err);
 /* hand a structured session event (owned) to app->session_event; true when a listener took it (the caller then
  * skips the plain-text notice the TUI renders for the same transition) */
 bool app_emit(app_t *a, json_t *ev);
+/* commitTodoPhases: replace the list from outside the `todo` tool (`/todo`, RPC `set_todos`): the session's list, a
+ * `user_todo_edit` entry so reloads keep it, and a live `todo_updated` {phases} event (borrowed phases) */
+void app_commit_todos(app_t *a, const json_t *phases);
 /* thinkingLevel as omp reports it: NULL (undefined) without a reasoning model, else the clamped effort name */
 const char *app_wire_thinking(app_t *a);
 /* providers.cacheRetention as this session reads it: a subagent's task.agentCacheRetentionOverrides entry first */

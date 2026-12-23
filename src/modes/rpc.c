@@ -3972,12 +3972,9 @@ static void handle(rpc_t *r, json_t *cmd) {
             respond(r, id, type, true, d, NULL);
         }
     } else if (!strcmp(type, "set_todos")) {
-        json_t *ph = json_get_arr(cmd, "phases");
-        json_free(a->env->todo.phases);
-        a->env->todo.phases = ph ? json_clone(ph) : json_arr();
-        json_t *ce = json_obj(); /* USER_TODO_EDIT_CUSTOM_TYPE entry */
-        json_set(ce, "phases", json_clone(a->env->todo.phases));
-        session_append_custom(a->session, "user_todo_edit", ce); /* takes ce */
+        json_t *empty = json_arr(), *ph = json_get_arr(cmd, "phases");
+        app_commit_todos(a, ph ? ph : empty); /* emits todo_updated before the response */
+        json_free(empty);
         json_t *d = json_obj();
         json_set(d, "todoPhases", json_clone(a->env->todo.phases));
         respond(r, id, type, true, d, NULL);

@@ -256,7 +256,8 @@ carries the accumulated `partial`. `set_event_filter {events, messageUpdates: "d
 event types and replaces the snapshots with increments (`*_start` carries the opened block, `*_end` the
 block metadata). Session events: `model_changed`, `thinking_level_changed`, `goal_updated`,
 `queue_update`, `auto_compaction_start/end`, `manual_compaction_start/end`, `auto_retry_start/end`,
-`retry_fallback_applied/succeeded`, `todo_reminder`, `available_commands_update`, `notice`, plus
+`retry_fallback_applied/succeeded`, `todo_reminder`, `todo_updated` (`phases`: the list after a change made outside the
+`todo` tool result, `set_todos`), `available_commands_update`, `notice`, plus
 `command_output`, `prompt_result`, `session_settled`, `btw_delta` / `btw_record` and the host-tool frames.
 
 **Framing.** A line is at most 1 MiB. After `negotiate_protocol {protocolVersion: 2}` larger frames

@@ -1042,6 +1042,8 @@ rm -f "$T/agent/config.yml"
 # RPC: host-implemented tools, tree navigation, paging
 check "rpc host tool"  "Tool said: host says hi"  python3 -I "$ROOT/tests/e2e/rpc_client.py" "$B"
 check "rpc navigate"   '"editorText": "second"'   python3 -I "$ROOT/tests/e2e/rpc_client.py" "$B"
+# set_todos commits the list outside the todo tool: a todo_updated event before the response (omp 664faef090)
+check "rpc todo_updated" 'todo_updated [{"name": "P", "tasks": [{"content": "a", "status": "pending"}]}] before response' python3 -I "$ROOT/tests/e2e/rpc_client.py" "$B"
 check "rpc host exclusive"  "host exclusive ok"  python3 -I "$ROOT/tests/e2e/host_exclusive_rpc.py" "$B"
 # one message's tool calls start together; each waits only on the earlier calls it depends on (omp f972b51d69)
 check "batch order"  $'read after bash: ok\nbash beside bash: parallel, one copied\nwrite after bash: c | ok'  python3 -I "$ROOT/tests/e2e/batch_order.py" "$B" "$T/req.jsonl"
