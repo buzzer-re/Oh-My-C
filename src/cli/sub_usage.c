@@ -1077,6 +1077,17 @@ static int reset_cmd(const char *target, const char *provider, bool json_out) {
             free(o), free(m), free(t);
             return rc;
         }
+        char *colon = strchr(slash + 1, ':');
+        if (colon) {
+            *colon = 0;
+            char *cid = str_trim(colon + 1);
+            bool empty = !*cid;
+            free(cid);
+            if (empty) {
+                free(t);
+                return fail_reset("Name the saved reset after the colon, as `" RESET_COMMAND "` lists it, or leave the colon out.");
+            }
+        }
         char *acct = str_trim(slash + 1), *la = str_lower(acct);
         bool active = !strcmp(la, "active");
         free(acct), free(la), free(t);
@@ -1113,14 +1124,14 @@ static int reset_cmd(const char *target, const char *provider, bool json_out) {
                 if (json_get_str(acc, "expiresAt")) json_set_str(row, "soonestExpiry", json_get_str(acc, "expiresAt"));
                 if (json_get_str(acc, "unavailableReason")) json_set_str(row, "unavailableReason", json_get_str(acc, "unavailableReason"));
                 if (json_get_str(acc, "error")) json_set_str(row, "error", json_get_str(acc, "error"));
+                /* typed credit fields only, so untyped provider text never reaches the output */
                 json_t *credits = json_arr(), *c;
                 json_arr_foreach(json_get_arr(st, "credits"), k, c) {
                     json_t *x = json_obj();
-                    static const char *const ck[] = {"id", "title", "program", "status"};
+                    static const char *const ck[] = {"id", "title", "program", "status", "remainingCount", "usable", "requiresLimit",
+                                                     "clears", "blocking", "usedFractions", "grantedAt", "expiresAt"};
                     for (size_t q = 0; q < ARRAY_LEN(ck); q++)
-                        if (json_get_str(c, ck[q])) json_set_str(x, ck[q], json_get_str(c, ck[q]));
-                    if (json_get_str(c, "grantedAt")) json_set_str(x, "grantedAt", json_get_str(c, "grantedAt"));
-                    if (json_get_str(c, "expiresAt")) json_set_str(x, "expiresAt", json_get_str(c, "expiresAt"));
+                        if (json_get(c, ck[q]) && !json_is_null(json_get(c, ck[q]))) json_set(x, ck[q], json_clone(json_get(c, ck[q])));
                     json_push(credits, x);
                 }
                 json_set(row, "credits", credits);
@@ -1147,11 +1158,12 @@ static int reset_cmd(const char *target, const char *provider, bool json_out) {
                 printf("%s\n", l);
                 free(l);
             }
-            printf("\nSpend one with `" RESET_COMMAND " <provider>/<credential id>`.\n");
+            printf("\nSpend one with `" RESET_COMMAND " <provider>/<credential id>`, or name the reset with `" RESET_COMMAND
+                   " <provider>/<credential id>:<credit id>`.\n");
         }
     } else {
         char *err = NULL;
-        const json_t *acc = usage_resolve_reset_target(accounts, target, RESET_COMMAND, &err);
+        json_t *acc = usage_resolve_reset_target(accounts, target, RESET_COMMAND, &err);
         if (!acc) rc = fail_reset(err);
         else {
             json_t *outcome = usage_redeem_reset_credit(json_get_obj(acc, "target"));
@@ -1160,6 +1172,7 @@ static int reset_cmd(const char *target, const char *provider, bool json_out) {
             else rc = fail_reset(one);
             free(msg), free(one);
             json_free(outcome);
+            json_free(acc);
         }
         free(err);
     }

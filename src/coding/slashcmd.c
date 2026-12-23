@@ -1024,11 +1024,12 @@ char *slash_usage_reset_text(app_t *a, const char *arg) {
             sb_appendf(&b, "\n%s", l);
             free(l);
         }
-        sb_append(&b, "\n\nSpend one with `/usage reset <provider>/<credential id>` or `/usage reset <provider>/active`.");
+        sb_append(&b, "\n\nSpend one with `/usage reset <provider>/<credential id>` or `/usage reset <provider>/active`; name the reset "
+                      "with `:<credit id>` after either.");
         r = sb_detach(&b);
     } else {
         char *err = NULL;
-        const json_t *acc = usage_resolve_reset_target(accounts, t, "/usage reset", &err);
+        json_t *acc = usage_resolve_reset_target(accounts, t, "/usage reset", &err);
         if (!acc) r = err, err = NULL;
         else {
             json_t *o = usage_redeem_reset_credit(json_get_obj(acc, "target"));
@@ -1036,6 +1037,7 @@ char *slash_usage_reset_text(app_t *a, const char *arg) {
             r = usage_one_line(m);
             free(m);
             json_free(o);
+            json_free(acc);
         }
         free(err);
     }
@@ -1085,7 +1087,7 @@ static void h_usage(const slash_parsed_t *c, slash_rt_t *rt, slash_result_t *res
         char *m = slash_usage_reset_text(rt->app, rest);
         out(rt, m);
         free(m);
-    } else usage(rt, res, "Usage: /usage [show|reset [provider/credential-id|provider/active]]");
+    } else usage(rt, res, "Usage: /usage [show|reset [provider/credential-id|provider/active][:credit-id]]");
     free(verb);
     free(rest);
 }

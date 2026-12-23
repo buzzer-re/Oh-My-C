@@ -1840,6 +1840,17 @@ static char *count_label(const json_t *a) {
     if (json_get_str(a, "error")) return one(json_get_str(a, "error"));
     int64_t av = json_get_int(a, "availableCount", 0), rd = json_get_int(a, "redeemableCount", 0);
     sb_t b = SB_INIT;
+    if (json_get_str(a, "creditLine")) { /* a row standing for one reset: its own line */
+        char *o = one(json_get_str(a, "creditLine"));
+        sb_append(&b, o);
+        free(o);
+        if (rd <= 0 && json_get_str(a, "unavailableReason")) {
+            o = one(json_get_str(a, "unavailableReason"));
+            sb_appendf(&b, " \xc2\xb7 %s", o);
+            free(o);
+        }
+        return sb_detach(&b);
+    }
     sb_appendf(&b, "%lld saved reset%s", (long long)av, av == 1 ? "" : "s");
     if (rd != av) sb_appendf(&b, " \xc2\xb7 %lld usable now", (long long)rd);
     double e;
@@ -1861,7 +1872,13 @@ static char *count_label(const json_t *a) {
 
 static char *confirm_message(const json_t *a) {
     const json_t *credit = json_get_obj(a, "credit");
-    char *subject = json_get_str(credit, "title") ? xasprintf("\xe2\x80\x9c%s\xe2\x80\x9d", json_get_str(credit, "title")) : xstrdup("1 saved reset");
+    const char *title = json_get_str(credit, "title");
+    char *id = json_get_str(credit, "id") ? one(json_get_str(credit, "id")) : NULL;
+    char *subject = title && id ? xasprintf("\xe2\x80\x9c%s\xe2\x80\x9d (%s)", title, id)
+                    : title     ? xasprintf("\xe2\x80\x9c%s\xe2\x80\x9d", title)
+                    : id        ? xasprintf("saved reset %s", id)
+                                : xstrdup("1 saved reset");
+    free(id);
     sb_t b = SB_INIT;
     char *enter = ui_key_hint("enter"), *esc = ui_editor_key("tui.select.cancel");
     sb_appendf(&b, "Press %s again to spend %s for %s (%s).", enter, subject, json_get_str(a, "label"), json_get_str(a, "providerLabel"));
@@ -1930,6 +1947,13 @@ static void rsel_render(tui_component_t *c, int width, strvec_t *out) {
     }
     ui_push_text(&body, hint, inner);
     free(hint);
+    /* the selected account's credits, one per line: id, title, what each clears */
+    const json_t *sa = json_at(s->accounts, (size_t)s->selected), *ln;
+    json_arr_foreach(sa ? json_get_arr(sa, "creditLines") : NULL, i, ln) {
+        char *o = one(json_sv(ln)), *d = S(TUI_TC_DIM, o);
+        ui_push_text(&body, d, inner);
+        free(o), free(d);
+    }
     if (s->status) {
         strvec_push(&body, "");
         char *o = one(s->status), *w = S(TUI_TC_WARNING, o);
@@ -2013,9 +2037,11 @@ static bool rsel_key(tui_component_t *c, const tui_key_t *k) {
         if (json_get_str(a, "error")) /* the load error before the zero-redeemable guard (omp a860f76ca0) */
             s->status = xasprintf("That account's saved resets could not be loaded: %s", json_get_str(a, "error"));
         else if (json_get_int(a, "redeemableCount", 0) <= 0) {
-            s->status = json_get_str(a, "unavailableReason")
-                            ? xasprintf("That account's saved resets are unavailable: %s", json_get_str(a, "unavailableReason"))
-                            : xstrdup("That account has no saved resets usable right now.");
+            const char *ur = json_get_str(a, "unavailableReason");
+            if (json_get_str(a, "creditLine")) s->status = ur ? xasprintf("That reset can't be spent now: %s", ur) : xstrdup("That reset can't be spent now.");
+            else
+                s->status = ur ? xasprintf("That account's saved resets are unavailable: %s", ur)
+                               : xstrdup("That account has no saved resets usable right now.");
         } else if (s->pending != s->selected) s->pending = s->selected;
         else {
             json_t *acc = json_clone(a);
@@ -2082,8 +2108,7 @@ static void rlist_done(void *ud) {
             rsel_t *s = xcalloc(1, sizeof *s);
             tui_component_init(&s->base, &RSEL_VT);
             s->u = u;
-            s->accounts = accounts;
-            accounts = NULL;
+            s->accounts = usage_reset_selector_accounts(accounts); /* toResetSelectorAccounts */
             s->pending = -1;
             json_t *x;
             json_arr_foreach(s->accounts, i, x) if (json_get_int(x, "redeemableCount", 0) > 0) {
@@ -2131,7 +2156,7 @@ void ui_usage_command(ui_t *u, const char *args) {
         pthread_t t;
         if (pthread_create(&t, NULL, rlist_thread, r) == 0) pthread_detach(t);
         else free(r->arg), free(r);
-    } else add_notice(u, "info", "Usage: /usage [show|reset [provider/credential-id|provider/active]]");
+    } else add_notice(u, "info", "Usage: /usage [show|reset [provider/credential-id|provider/active][:credit-id]]");
     free(verb);
     free(rest);
 }
