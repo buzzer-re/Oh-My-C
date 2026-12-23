@@ -2,7 +2,8 @@
 """A fake rust-analyzer for tests/e2e/lsp_reload.py: answers initialize, logs each message's method and params to
 $FAKE_LSP_LOG, and echoes request params back (with FAKE_LSP_ACTIONS, answers code actions and document symbols; with
 FAKE_LSP_RENAME, renames in the requested file and in c.rs beside it, whose range comes from a stale index while c.rs is
-not open; with FAKE_LSP_DIAGS, publishes three diagnostics for each opened or changed document)."""
+not open; with FAKE_LSP_DIAGS, publishes three diagnostics for each opened or changed document; with FAKE_LSP_MODIFIED,
+cancels the first hover with ContentModified)."""
 import json, os, sys
 
 log = os.environ.get("FAKE_LSP_LOG")
@@ -35,6 +36,7 @@ def send(o):
 
 note({"event": "start"})
 opened = set()
+hovers = 0
 while True:
     m = read()
     if m is None:
@@ -55,6 +57,9 @@ while True:
         continue
     if m.get("method") == "initialize":
         send({"jsonrpc": "2.0", "id": m["id"], "result": {"capabilities": {"textDocumentSync": 1}}})
+    elif m.get("method") == "textDocument/hover" and os.environ.get("FAKE_LSP_MODIFIED") and hovers == 0:
+        hovers += 1
+        send({"jsonrpc": "2.0", "id": m["id"], "error": {"code": -32801, "message": "content modified"}})
     elif m.get("method") == "textDocument/codeAction" and os.environ.get("FAKE_LSP_ACTIONS"):
         # like typescript-language-server: source actions only when `context.only` asks for them
         only = m["params"]["context"].get("only")

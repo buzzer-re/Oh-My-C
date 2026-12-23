@@ -536,7 +536,8 @@ write results (`lsp.diagnosticsOnWrite`, on) and to edit results only with `lsp.
 (off by default, like omp). The wait is `lsp.diagnosticsWaitMs`.
 A `code_actions` request's context carries only the diagnostics at the request: those covering the symbol's
 position, else those with content on the requested line; with neither line nor symbol, the whole file's.
-Timeouts follow omp's `resolveLspTimeouts`.
+Timeouts follow omp's `resolveLspTimeouts`. A request a server cancels with ContentModified (-32801) is retried once after
+the project load, within the first attempt's budget (never `workspace/executeCommand`).
 Both the LSP and DAP readers use `src/core/rpcframe.c` (omp `jsonrpc/message-framing.ts`): headers are capped at
 16 KiB, exactly one numeric `Content-Length` up to 256 MiB is accepted, a header block without one is dropped as
 stdout noise, and anything else ends the reader with a MessageFramingError ("LSP connection closed: …" / "DAP

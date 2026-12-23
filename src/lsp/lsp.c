@@ -1201,14 +1201,40 @@ static char *exit_message(lsp_client_t *c) {
     return r;
 }
 
-/* sendRequest: result (owned, json null for null) or NULL with *err and the outcome code.
- * timeout_ms > 0 is an explicit request timeout (LspRequestTimeoutError); otherwise the budget deadline bounds it. */
-static json_t *request_ex(lsp_client_t *c, const char *method, json_t *params, int64_t timeout_ms, budget_t *bg,
-                          char **err, int *code, json_t **err_data, int64_t *err_code) {
+static bool budget_expired(const budget_t *bg) {
+    return bg && ((bg->deadline && mono_ms() >= bg->deadline) || (bg->cancel && *bg->cancel));
+}
+
+/* client.projectLoaded: until the server's initial project load ends (or `until`, mono ms, when nonzero) */
+static void wait_loaded(lsp_client_t *c, const budget_t *bg, int64_t until) {
+    pthread_mutex_lock(&c->mu);
+    while (!c->project_loaded && c->alive && mono_ms() < c->project_deadline && (!until || mono_ms() < until) &&
+           !budget_expired(bg)) {
+        int64_t silent_until = __atomic_load_n(&c->silent_until, __ATOMIC_ACQUIRE);
+        if (!c->progress_seen && silent_until && mono_ms() >= silent_until) {
+            c->project_loaded = true; /* a server that never reports progress */
+            break;
+        }
+        struct timespec ts;
+        clock_gettime(CLOCK_REALTIME, &ts);
+        ts.tv_nsec += 20000000;
+        if (ts.tv_nsec >= 1000000000) {
+            ts.tv_sec++;
+            ts.tv_nsec -= 1000000000;
+        }
+        pthread_cond_timedwait(&c->cv, &c->mu, &ts);
+    }
+    pthread_mutex_unlock(&c->mu);
+}
+
+/* sendRequestOnce: result (owned, json null for null) or NULL with *err and the outcome code; `params` stays the
+ * caller's. timeout_ms > 0 is an explicit request timeout (LspRequestTimeoutError); otherwise the budget deadline (else
+ * 30 s) bounds it. */
+static json_t *request_once(lsp_client_t *c, const char *method, json_t *params, int64_t timeout_ms, budget_t *bg,
+                            char **err, int *code, json_t **err_data, int64_t *err_code) {
     *err = NULL;
     if (code) *code = RQ_OK;
     if (!c->alive || __atomic_load_n(&c->ts_exited, __ATOMIC_ACQUIRE)) {
-        json_free(params);
         *err = exit_message(c);
         if (code) *code = RQ_EXITED;
         return NULL;
@@ -1225,6 +1251,7 @@ static json_t *request_ex(lsp_client_t *c, const char *method, json_t *params, i
     if (params) json_set(msg, "params", params);
     __atomic_store_n(&c->last_activity, mono_ms(), __ATOMIC_RELEASE);
     send_json(c, msg);
+    if (params) json_take(msg, "params"); /* back to the caller */
     json_free(msg);
     json_t *result = NULL;
     int64_t start = mono_ms();
@@ -1280,6 +1307,33 @@ static json_t *request_ex(lsp_client_t *c, const char *method, json_t *params, i
     json_free(p->resp);
     free(p);
     return result;
+}
+
+/* sendRequest (takes `params`): a ContentModified (-32801) cancellation, sent when the server's state changed under the
+ * request (another document synced, a watched file changed, a project still loading), is retried once after the project
+ * load, within what is left of the first attempt's budget; a command is never re-run, the server may have acted on it
+ * (omp b9eb1112ef) */
+static json_t *request_ex(lsp_client_t *c, const char *method, json_t *params, int64_t timeout_ms, budget_t *bg,
+                          char **err, int *code, json_t **err_data, int64_t *err_code) {
+    int64_t started = mono_ms(), ecode = 0;
+    json_t *data = NULL;
+    json_t *r = request_once(c, method, params, timeout_ms, bg, err, code, &data, &ecode);
+    if (!r && ecode == -32801 && strcmp(method, "workspace/executeCommand") != 0) {
+        int64_t deadline = timeout_ms > 0 ? started + timeout_ms : bg && bg->deadline ? 0 : started + 30000;
+        wait_loaded(c, bg, deadline);
+        if ((!deadline || mono_ms() < deadline) && !budget_expired(bg)) {
+            free(*err);
+            json_free(data);
+            data = NULL;
+            ecode = 0;
+            r = request_once(c, method, params, deadline ? MAX((int64_t)1, deadline - mono_ms()) : 0, bg, err, code, &data, &ecode);
+        }
+    }
+    json_free(params);
+    if (err_data) *err_data = data;
+    else json_free(data);
+    if (err_code) *err_code = ecode;
+    return r;
 }
 
 static json_t *request(lsp_client_t *c, const char *method, json_t *params, budget_t *bg, char **err, int *code) {
@@ -2045,30 +2099,9 @@ static bool supports_pull(lsp_client_t *c) {
     return r;
 }
 
-static bool budget_expired(const budget_t *bg) {
-    return bg && ((bg->deadline && mono_ms() >= bg->deadline) || (bg->cancel && *bg->cancel));
-}
-
-
 /* waitForProjectLoaded */
 static void wait_project_loaded(lsp_client_t *c, const budget_t *bg) {
-    pthread_mutex_lock(&c->mu);
-    while (!c->project_loaded && c->alive && mono_ms() < c->project_deadline && !budget_expired(bg)) {
-        int64_t silent_until = __atomic_load_n(&c->silent_until, __ATOMIC_ACQUIRE);
-        if (!c->progress_seen && silent_until && mono_ms() >= silent_until) {
-            c->project_loaded = true; /* a server that never reports progress */
-            break;
-        }
-        struct timespec ts;
-        clock_gettime(CLOCK_REALTIME, &ts);
-        ts.tv_nsec += 20000000;
-        if (ts.tv_nsec >= 1000000000) {
-            ts.tv_sec++;
-            ts.tv_nsec -= 1000000000;
-        }
-        pthread_cond_timedwait(&c->cv, &c->mu, &ts);
-    }
-    pthread_mutex_unlock(&c->mu);
+    wait_loaded(c, bg, 0);
     if (is_rust_analyzer(c) && !budget_expired(bg)) {
         /* waitForRustAnalyzerWorkspace: poll rust-analyzer/analyzerStatus until it stops reporting a load (best effort) */
         int64_t end = mono_ms() + 5000;
