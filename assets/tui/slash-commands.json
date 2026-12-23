@@ -310,6 +310,7 @@
   "acpDescription": "Arm, restart, or cancel prewalk",
   "acpInputHint": "[into] | restart [from] [into] | off",
   "allowArgs": true,
+  "allowFileArgs": false,
   "subcommands": [
    {
     "name": "restart",

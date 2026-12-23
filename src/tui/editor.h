@@ -70,6 +70,7 @@ typedef struct {
     char *(*describe)(void *ud, const char *name);
     void *describe_ud;
     strvec_t alias_names, alias_targets; /* alias -> command name */
+    strvec_t no_file_args; /* commands whose arguments are not paths (allowFileArgs: false): no file completion */
     /* argument completions for "/cmd <arg text>" (first line): 1 items added, 0 none (path completion
      * may follow on Tab), -1 suppress completion (command takes no arguments) */
     int (*args)(void *ud, const char *cmd, const char *arg_text, tui_ac_result_t *out);

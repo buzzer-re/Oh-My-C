@@ -518,7 +518,8 @@ without Kitty Unicode placeholders), video contact-sheet attachments, chip hyper
   search, synthetic `PR #N` / `Issue #N` rows), MCP resources of connected servers, SSH hosts (ssh.json + OpenSSH
   aliases). Background passes post a refresh of the open palette. Accepted mention URLs become composer chips (bold in
   their kind's color) and pills in the sent prompt. Inside slash-command arguments the legacy `@` file completion
-  (`tui/atmention.c`) answers, as omp's base provider does. Dialog editors (ask-form notes, the ask dialog's Other /
+  (`tui/atmention.c`) answers, as omp's base provider does, except for commands whose arguments are not paths
+  (`allowFileArgs: false`: `/prewalk`'s model roles), which get neither `@` nor Tab file completion. Dialog editors (ask-form notes, the ask dialog's Other /
   note prompt, hook editors) complete `@` paths the same way (`tui_ac_at_provider`; an open popup takes Enter, Tab,
   Esc and the arrows first).
 

@@ -2553,6 +2553,21 @@ static tui_ac_default_t *wp6_provider(tui_editor_t *ed) {
     return p;
 }
 
+/* allowFileArgs: false (/prewalk): model roles never fall back to file completion, other prompts still complete */
+static void test_ac_no_file_args(void) {
+    tui_ac_default_t *p = tui_ac_default_new("tests");
+    tui_ac_default_add_command(p, "prewalk", "Arm, restart, or cancel a one-shot model handoff");
+    tui_ac_default_add_alias(p, "prewalk", "pw");
+    strvec_push(&p->no_file_args, "prewalk");
+    tui_ac_result_t r;
+    memset(&r, 0, sizeof r);
+    CHECK(!tui_ac_default_provider(p, "/prewalk restart @pla", true, true, &r) && !r.items.n);
+    CHECK(!tui_ac_default_provider(p, "/pw restart te", true, true, &r) && !r.items.n);
+    CHECK(tui_ac_default_provider(p, "look at te", true, true, &r) && r.items.n); /* tests/test_*.c */
+    tui_ac_result_free(&r);
+    tui_ac_default_free(p);
+}
+
 static bool g_large_taken;
 static bool large_hook(void *ud, tui_editor_t *ed, const char *text, size_t lines) {
     g_large_taken = true;
@@ -3483,6 +3498,7 @@ int main(void) {
     test_motion_knobs();
     test_keys();
     test_wp6_editor();
+    test_ac_no_file_args();
     test_mentions();
     test_inline_slash();
     test_fsview();

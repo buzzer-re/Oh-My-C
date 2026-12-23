@@ -184,6 +184,7 @@ void tui_ac_default_free(tui_ac_default_t *p) {
     if (!p) return;
     strvec_free(&p->alias_names);
     strvec_free(&p->alias_targets);
+    strvec_free(&p->no_file_args);
     strvec_free(&p->commands);
     strvec_free(&p->descriptions);
     strvec_free(&p->icons);
@@ -441,6 +442,18 @@ static const char *ac_command_named(const tui_ac_default_t *p, const char *name)
     return NULL;
 }
 
+/* #allowsFileArguments: a leading `/name …` (no prompt text before it) of a command whose arguments are not paths
+ * (allowFileArgs: false, e.g. /prewalk's model roles) gets neither `@` nor Tab file completion */
+static bool ac_allows_file_args(const tui_ac_default_t *p, const char *line_before, bool first_line) {
+    long lead = leading_slash_start(line_before);
+    if (lead < 0 || !first_line || !p->no_file_args.n || !line_before[lead + 1]) return true;
+    const char *n = line_before + lead + 1;
+    char *name = xstrndup(n, strcspn(n, " \t\r\n\v\f:"));
+    const char *c = ac_command_named(p, name);
+    free(name);
+    return !c || !strvec_contains(&p->no_file_args, c);
+}
+
 /* #allowsDraftActions: no inline action inside a draft whose first non-blank line invokes a registered command that
  * takes arguments (the whole draft is that command's argument text) */
 static bool ac_allows_draft_actions(tui_ac_default_t *p, const char *line_before) {
@@ -543,7 +556,7 @@ bool tui_ac_default_provider(void *ud, const char *line_before, bool first_line,
     /* PromptActionAutocompleteProvider order: GitHub `#N` refs, `#` prompt actions (not inside slash-command
      * arguments, where the base provider's `@` mentions come first), then `@` file mentions */
     bool slash_args = lead >= 0 && !text_before_lead && strchr(line_before + lead, ' ');
-    long at = tui_ac_at_prefix_start(line_before);
+    long at = ac_allows_file_args(p, line_before, first_line) ? tui_ac_at_prefix_start(line_before) : -2;
     if (slash_args && at >= 0 && tui_ac_at_suggestions(p->cwd, line_before + at, out)) return true;
     if (github_ref(line_before, out)) return true;
     if (!slash_args && prompt_actions(p, line_before, out)) return true;
@@ -551,7 +564,7 @@ bool tui_ac_default_provider(void *ud, const char *line_before, bool first_line,
     /* Tab: complete the path token before the cursor */
     size_t s = len;
     while (s > 0 && line_before[s - 1] != ' ' && line_before[s - 1] != '\t') s--;
-    if (forced && s < len) return tui_ac_path_suggestions(p->cwd, line_before + s, out);
+    if (forced && s < len && at != -2) return tui_ac_path_suggestions(p->cwd, line_before + s, out);
     return false;
 }
 

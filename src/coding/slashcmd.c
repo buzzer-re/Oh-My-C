@@ -174,6 +174,7 @@ static void registry_init(void) {
         c->inline_hint = json_get_str(e, "inlineHint");
         c->acp_input_hint = json_get_str(e, "acpInputHint");
         c->allow_args = json_get_bool(e, "allowArgs", false);
+        c->no_file_args = !json_get_bool(e, "allowFileArgs", true);
         c->sub_optional = json_get_bool(e, "subcommandOptional", false);
         c->inline_ = json_get_bool(e, "inline", false);
         c->inline_args = json_get_str(e, "inlineArguments");

@@ -56,6 +56,7 @@ struct slash_cmd {
     const char *inline_hint;
     const char *acp_input_hint;
     bool allow_args;
+    bool no_file_args;          /* allowFileArgs: false: arguments are not paths, no file completion */
     bool sub_optional;
     bool inline_;               /* a bare invocation runs mid-draft without consuming it (inline slash commands) */
     const char *inline_args;    /* inlineArgumentCompleter: "toggle" (on/off) or "effort" (live levels), NULL */
