@@ -423,6 +423,8 @@ rm -f dflt.txt
 check "todo tool"      "Remaining items (2)"  "$B" --model mock/mock-1 -p "todo:first,second"
 # done/drop/rm take several tasks: an array or a flattened list (omp f87959c6a6)
 check "todo several"   "Overall: 2/3 done, 1 open."  "$B" --model mock/mock-1 --no-session -p 'seq:[["todo",{"op":"init","items":["ta","tb","tc"]}],["todo",{"op":"done","task":"ta; tb"}]]'
+# the whole operation JSON-encoded into `op` is unwrapped (omp 6908d3a94d)
+check "todo encoded op" "Remaining items (2)"  "$B" --model mock/mock-1 --no-session -p 'seq:[["todo",{"op":"{\"op\":\"init\",\"items\":[\"ea\",\"eb\"]}"}]]'
 # tool output parity (omp OutputSink): middle elision + session spill (local://N.log since omp b279532036), column cap,
 # sanitizing, exit notice
 LASTMSG='import json,sys; r=[json.loads(l) for l in open(sys.argv[1])]; m=[x for x in r[-1]["messages"] if x.get("role")=="tool"][-1]; c=m["content"]; print(c if isinstance(c,str) else "".join(b.get("text","") for b in c), end="")'
