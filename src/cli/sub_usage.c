@@ -185,6 +185,8 @@ static char *describe_amount(const json_t *l) {
         char *p = xasprintf("%s / %s%s", u, li, unit_suffix(unit));
         strvec_push(&parts, p);
         free(p), free(u), free(li);
+    } else if (str_eq(unit, "usd") && hr) {
+        strvec_push_own(&parts, usage_format_remaining(rem, unit));
     } else if (abs_unit && hr) {
         char *r = unit_value(rem, unit), *p = xasprintf("%s%s left", r, unit_suffix(unit));
         strvec_push(&parts, p);

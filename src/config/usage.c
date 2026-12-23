@@ -841,6 +841,11 @@ static char *format_quantity(double v, const char *unit, const char *suffix) {
     return r;
 }
 
+char *usage_format_remaining(double v, const char *unit) {
+    if (str_eq(unit, "usd")) return v < 0 ? xasprintf("$%.2f debt", -v) : xasprintf("$%.2f left", v);
+    return format_quantity(v, unit, "left");
+}
+
 char *usage_remaining_only_total(const json_t *const *limits, size_t n) {
     if (n == 0) return NULL;
     const char *unit = json_get_str(json_get_obj(limits[0], "amount"), "unit");
@@ -853,7 +858,7 @@ char *usage_remaining_only_total(const json_t *const *limits, size_t n) {
         if (json_get_bool(json_get_obj(limits[i], "scope"), "shared", false)) shared = MAX(shared, r);
         else total += r;
     }
-    return format_quantity(total + (shared < 0 ? 0 : shared), unit, "left");
+    return usage_format_remaining(total + (shared < 0 ? 0 : shared), unit);
 }
 
 char *usage_absolute_only_amount(const json_t *const *limits, size_t n) {
