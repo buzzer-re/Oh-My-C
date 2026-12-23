@@ -2141,10 +2141,12 @@ static json_t *failed_turn_results(agent_t *a, const json_t *assistant, const js
 }
 
 /* agent-loop.ts unpairedToolCallTail: a continue whose history ends in an assistant turn with runnable tool calls
- * (AgentSession.retry stripped the failed results of that batch) resumes by executing them. Owned clone or NULL. */
+ * (AgentSession.retry stripped the failed results of that batch) resumes by executing them; display-only rows
+ * (excludeFromContext) after it do not change the tail (lastContextMessage, omp 1090a56490). Owned clone or NULL. */
 static json_t *unpaired_tool_call_tail(agent_t *a) {
     pthread_mutex_lock(&a->mu);
     size_t n = json_len(a->messages);
+    while (n && json_get_bool(json_at(a->messages, n - 1), "excludeFromContext", false)) n--;
     const json_t *tail = n ? json_at(a->messages, n - 1) : NULL;
     const char *stop = json_get_str(tail, "stopReason");
     bool runnable = false;
