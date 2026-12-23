@@ -29,6 +29,12 @@ def call(o, wait_prompt=False):
         time.sleep(0.05)
     raise SystemExit("timeout " + key)
 
+if sys.argv[3:] == ["skill"]:  # a user-invoked /skill: prompt is listed by its draft (omp 6d081bb7f5)
+    call({"id": "s1", "type": "prompt", "message": "/skill:demo go now"}, wait_prompt=True)
+    call({"id": "s2", "type": "prompt", "message": "after"}, wait_prompt=True)
+    print([m["text"] for m in call({"id": "bm", "type": "get_branch_messages"})["data"]["messages"]])
+    p.kill()
+    raise SystemExit(0)
 call({"id": "p1", "type": "prompt", "message": "alpha"}, wait_prompt=True)
 call({"id": "p2", "type": "prompt", "message": "beta"}, wait_prompt=True)
 bm = call({"id": "bm", "type": "get_branch_messages"})["data"]["messages"]

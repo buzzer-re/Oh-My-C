@@ -4050,17 +4050,27 @@ static void handle(rpc_t *r, json_t *cmd) {
             respond(r, id, type, true, NULL, NULL);
         }
     } else if (!strcmp(type, "get_branch_messages")) {
+        /* getUserMessagesForBranching over userTurnDraft: user messages, and user-invoked /skill: (and collab) prompts,
+         * stored as custom messages, by their draft (omp 6d081bb7f5, 770e4be794); an empty draft is not listed */
         json_t *path = session_current_path(a->session), *e, *arr = json_arr();
         json_arr_foreach(path, i, e) {
-            json_t *m = json_get(e, "message");
-            if (!str_eq(json_get_str(e, "type"), "message") || !str_eq(json_get_str(m, "role"), "user") || json_get_bool(m, "synthetic", false))
-                continue;
-            json_t *x = json_obj();
-            json_set_str(x, "entryId", json_get_str(e, "id"));
-            char *t = ai_message_text(m);
-            json_set_str(x, "text", t);
+            const char *et = json_get_str(e, "type");
+            json_t *m = str_eq(et, "message") ? json_get(e, "message") : str_eq(et, "custom_message") ? e : NULL;
+            const char *role = str_eq(et, "custom_message") ? "custom" : json_get_str(m, "role");
+            char *t = NULL;
+            if (str_eq(role, "user") && !json_get_bool(m, "synthetic", false)) t = ai_message_text(m);
+            else if (str_eq(role, "custom") && str_eq(json_get_str(m, "attribution"), "user") &&
+                     (str_eq(json_get_str(m, "customType"), "skill-prompt") || str_eq(json_get_str(m, "customType"), "collab-prompt"))) {
+                t = session_skill_prompt_title(m);
+                if (!t) t = ai_message_text(m);
+            }
+            if (t && *t) {
+                json_t *x = json_obj();
+                json_set_str(x, "entryId", json_get_str(e, "id"));
+                json_set_str(x, "text", t);
+                json_push(arr, x);
+            }
             free(t);
-            json_push(arr, x);
         }
         json_free(path);
         json_t *d = json_obj();
