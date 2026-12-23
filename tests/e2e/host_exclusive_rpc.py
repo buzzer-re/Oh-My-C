@@ -70,6 +70,16 @@ r = command({"id": "bad", "type": "set_host_tools", "tools": [tool("first_tool",
 if r.get("success") or "exclusive must be a boolean" not in str(r.get("error")):
     fail("non-boolean refused", r)
 
+# names in the reserved mcp__ namespace, taken by a non-host tool or repeated are refused (omp 810b9a13b0)
+for rid, tools, want in [
+    ("mcp", [tool("mcp__demo_ping")], 'RPC host tool "mcp__demo_ping" uses the "mcp__" prefix, which is reserved for MCP tools'),
+    ("taken", [tool(" read ")], 'RPC host tool "read" conflicts with an existing tool'),
+    ("dup", [tool("first_tool"), tool("first_tool")], "RPC host tool names must be unique"),
+]:
+    r = command({"id": rid, "type": "set_host_tools", "tools": tools})
+    if r.get("success") or r.get("error") != want:
+        fail("refused " + rid, r)
+
 # shared (the default): every call arrives without any answer
 r = command({"id": "shared", "type": "set_host_tools", "tools": [tool("first_tool"), tool("second_tool"), tool("third_tool")]})
 if not r.get("success"):

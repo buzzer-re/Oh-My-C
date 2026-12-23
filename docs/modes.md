@@ -288,7 +288,9 @@ fail.
 parameters}` definitions, plus the optional omc-only `exclusive` boolean (omp has no such field). By default, host
 tools called in one assistant message run in parallel, so their `host_tool_call` frames can arrive in any order. An
 `exclusive: true` tool waits for every earlier call of its message and every later call waits for it, so the client
-gets that call only after the calls before it have been answered. Use it for calls that depend on each other. When the model calls one, omc sends
+gets that call only after the calls before it have been answered. Use it for calls that depend on each other. Names
+are trimmed and must be unique, cannot conflict with an existing non-host tool, and cannot start with `mcp__`
+(reserved for MCP tools); a violating request fails without changing the registered set. When the model calls one, omc sends
 `{"type":"host_tool_call","id":"host-N","toolCallId","toolName","arguments"}` and blocks that tool
 thread until the client answers `{"type":"host_tool_result","id":"host-N","result":{content,
 details?},"isError":false}` (`host_tool_update` partial results stream as `tool_execution_update`).
