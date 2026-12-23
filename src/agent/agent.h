@@ -18,6 +18,7 @@ typedef struct {
     json_t *details; /* tool-specific details for renderers (owned, may be NULL) */
     bool is_error;
     bool useless;
+    bool noop; /* a poll with nothing to wait for: the loop guard counts it despite the tool's exemption */
 } tool_result_t;
 
 void tool_result_text(tool_result_t *r, const char *text);         /* appends a text block */

@@ -648,6 +648,28 @@ static const char *infer_op(const json_t *args, bool has_phases) {
     return NULL;
 }
 
+/* unwrapEncodedOp: models occasionally JSON-encode the whole operation into `op` (`{op: "{\"op\":\"init\",...}"}`);
+ * up to three layers are unwrapped, their fields merged over the outer ones (omp 6908d3a94d). Takes ownership. */
+static json_t *unwrap_encoded_op(json_t *args) {
+    for (int depth = 0; depth < 3; depth++) {
+        const char *op = json_is_obj(args) ? json_get_str(args, "op") : NULL;
+        if (!op) break;
+        char *trimmed = str_trim(op);
+        json_t *parsed = trimmed[0] == '{' ? json_parse_str(trimmed) : NULL;
+        free(trimmed);
+        if (!json_is_obj(parsed)) {
+            json_free(parsed);
+            break;
+        }
+        json_del(args, "op");
+        const char *k;
+        json_t *v;
+        json_obj_foreach(parsed, i, k, v) json_set(args, k, json_clone(v));
+        json_free(parsed);
+    }
+    return args;
+}
+
 static int todo_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args, tool_result_t *out) {
     /* after every earlier call: each todo call rewrites the list the one before it left */
     if (!tools_wait_every(ctx)) return 0;
@@ -656,7 +678,7 @@ static int todo_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
     pthread_mutex_lock(&env->mu);
     json_t *prev = json_clone(env->todo.phases);
     /* resolveTodoParams: the tool is lenient, so raw args arrive when the schema rejected them */
-    json_t *params = json_clone(args);
+    json_t *params = unwrap_encoded_op(json_clone(args));
     char *bad = NULL;
     /* undeclared keys would otherwise drop silently: `{op:"init", tasks:[...]}` fails naming the key (omp ff5c9b2754) */
     if (json_is_obj(params) && (str_eq(json_get_str(params, "op"), "init") || str_eq(json_get_str(params, "op"), "append"))) {

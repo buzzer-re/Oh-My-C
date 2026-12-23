@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """e2e (omp 452b2e0d, bdf8c984): a query that can draw on other open documents first syncs those edited outside omc; an unreadable
 open document is closed for a read-only query and fails an action that writes edits; documents unused for the idle window close before the next
-open. Uses the fake server tests/e2e/bin-lsp/rust-analyzer (FAKE_LSP_LOG).
+open; a rename opens the files it edits before applying (omp 63506a4795). Uses the fake server tests/e2e/bin-lsp/rust-analyzer (FAKE_LSP_LOG).
 Usage: lsp_sync.py <omc> <mock request log> <models.yml> <dir>"""
 import json
 import shlex, os, shutil, subprocess, sys
@@ -85,5 +85,14 @@ res, rows = run([lsp(action="code_actions", file="src/a.rs", line=1), lsp(action
 check("source actions listed", "0: [quickfix] Fix" in res[0] and "1: [source.organizeImports] Organize Imports" in res[0]
       and "2:" not in res[0], res)
 check("symbol identifier line", "a @ line 3" in res[1], res)
+
+# rename: a file the edit touches that the server did not have open is opened and the rename asked again, so its ranges
+# come from disk text, not a stale index (omp 63506a4795)
+res, rows = run([lsp(action="rename", file="src/a.rs", line=1, symbol="a", new_name="z")], {"FAKE_LSP_RENAME": "1"})
+c_rs = open(os.path.join(work, "src", "c.rs")).read()
+names = [r.get("method") for r in rows]
+check("rename opens its targets", c_rs == "pub fn z() {}\n" and names.count("textDocument/rename") == 2 and
+      names.index("textDocument/didOpen", names.index("textDocument/rename")) < len(names) - 1 - names[::-1].index("textDocument/rename"),
+      (c_rs, res, names))
 print("lsp sync ok" if not fails else "lsp sync failed")
 sys.exit(1 if fails else 0)

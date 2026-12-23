@@ -591,6 +591,7 @@ static int launch(const char *dir, const char *command, const char *cwd, bool pt
                 dup2(logfd, 2);
             }
             if (cwd && chdir(cwd) != 0) _exit(127);
+            proc_child_raise_oom();
             execve(sh, (char *const *)argv, envp);
             _exit(127);
         }

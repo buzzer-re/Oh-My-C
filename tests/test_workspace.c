@@ -2,6 +2,7 @@
  * (session-workspace.ts / SessionManager), restartArgv (cli/flag-tables.ts), the session-worktree helpers
  * (session-worktree.ts) and the /move overlay (move-overlay.ts + move-directory-source.ts). */
 #include "cli/args.h"
+#include "coding/discovery.h"
 #include "core/fs.h"
 #include "session/session.h"
 #include "session/worktree.h"
@@ -236,7 +237,45 @@ static void test_move_overlay(void) {
     free(root);
 }
 
+/* readCgroupLimits on a fake root: v2's tightest ancestor limit, v1's joint controller mounts (omp e5a732ed9e) */
+static void write_at(const char *root, const char *rel, const char *text) {
+    char *p = path_join(root, rel);
+    char *d = path_dirname(p);
+    fs_mkdir_p(d, 0700);
+    fs_write(p, text, strlen(text));
+    free(d);
+    free(p);
+}
+
+static void test_cgroup_limits(void) {
+    const char *tmp = getenv("TMPDIR") && *getenv("TMPDIR") ? getenv("TMPDIR") : "/tmp";
+    char *root = xasprintf("%s/omc-cgroup-XXXXXX", tmp);
+    if (!mkdtemp(root)) return;
+    int64_t mem;
+    double cpu;
+    discovery_cgroup_limits(root, &mem, &cpu);
+    CHECK(mem == -1 && cpu == -1, "no cgroup: %lld %g", (long long)mem, cpu);
+    write_at(root, "proc/self/cgroup", "0::/a/b\n");
+    write_at(root, "sys/fs/cgroup/a/b/memory.max", "max\n");
+    write_at(root, "sys/fs/cgroup/a/b/cpu.max", "150000 100000\n");
+    write_at(root, "sys/fs/cgroup/a/memory.max", "2147483648\n");
+    write_at(root, "sys/fs/cgroup/a/cpu.max", "max 100000\n");
+    discovery_cgroup_limits(root, &mem, &cpu);
+    CHECK(mem == 2147483648LL && cpu == 1.5, "v2: %lld %g", (long long)mem, cpu);
+    write_at(root, "proc/self/cgroup", "4:memory:/c\n3:cpu,cpuacct:/c\n");
+    write_at(root, "sys/fs/cgroup/memory/c/memory.limit_in_bytes", "9223372036854771712\n");
+    write_at(root, "sys/fs/cgroup/memory/memory.limit_in_bytes", "1073741824\n");
+    write_at(root, "sys/fs/cgroup/cpu,cpuacct/c/cpu.cfs_quota_us", "50000\n");
+    write_at(root, "sys/fs/cgroup/cpu,cpuacct/c/cpu.cfs_period_us", "100000\n");
+    write_at(root, "sys/fs/cgroup/cpu,cpuacct/cpu.cfs_quota_us", "-1\n");
+    discovery_cgroup_limits(root, &mem, &cpu);
+    CHECK(mem == 1073741824LL && cpu == 0.5, "v1: %lld %g", (long long)mem, cpu);
+    fs_rm_rf(root);
+    free(root);
+}
+
 int main(void) {
+    test_cgroup_limits();
     test_workspace_dirs();
     test_restart_argv();
     test_restore_flag();

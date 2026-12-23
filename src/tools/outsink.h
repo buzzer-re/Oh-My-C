@@ -61,6 +61,10 @@ typedef struct {
     void *artifact_alloc_ud;
     size_t spill_threshold;    /* inline budget (default OUT_DEFAULT_MAX_BYTES when 0) */
     size_t head_bytes;         /* > 0: keep a head window and elide the middle */
+    /* resolveOutputSinkWindows: once output passes spill_threshold, the tail window is cut to tail_bytes and each of
+     * the head and tail windows to tail_lines lines (unbounded when `windows` is false) */
+    bool windows;
+    int64_t tail_bytes, tail_lines;
     size_t max_columns;        /* > 0: per-line byte cap with `…` */
     int64_t artifact_max_bytes; /* < 0: default 16 MiB; 0: unbounded */
     int64_t artifact_head_bytes; /* < 0: default */

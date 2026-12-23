@@ -47,6 +47,9 @@ typedef struct {
 
 void discover_all(const char *cwd, discovery_t *out, bool no_context, bool no_skills, bool no_rules);
 void discovery_free(discovery_t *d);
+/* readCgroupLimits (omp e5a732ed9e): the tightest memory limit (bytes, -1 none) and CPU quota (cores, -1 none) along
+ * the calling process's cgroup path, v1 or v2; `root` holds proc/self/cgroup and sys/fs/cgroup ("/" but in tests) */
+void discovery_cgroup_limits(const char *root, int64_t *memory_bytes, double *cpu_cores);
 const skill_t *discovery_find_skill(const discovery_t *d, const char *name);
 void discovery_free_skills(discovery_t *d);
 /* replace dst's skills with a deep copy of src's (the system prompt's skill snapshot) */

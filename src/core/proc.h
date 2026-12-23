@@ -18,6 +18,7 @@ typedef struct {
     bool merge_stderr;            /* stderr into stdout */
     bool new_session;             /* setsid (default true via proc_run) */
     bool use_pty;                 /* run attached to a pseudo-terminal */
+    bool model_work;              /* a process run for the model: the OOM killer's first pick (proc_child_raise_oom) */
     volatile sig_atomic_t *cancel;/* polled; nonzero => kill */
     const volatile int *paused;   /* polled; nonzero => the deadline is paused, time spent so does not count (a tool
                                    * command waiting on the user's verdict) */
@@ -84,7 +85,8 @@ typedef struct {
     int err_fd;  /* read child's stderr (-1 if inherited) */
 } child_t;
 
-int child_spawn(const char *const *argv, const char *cwd, const char *const *env_extra, bool capture_stderr,
+/* model_work: see proc_opts_t */
+int child_spawn(const char *const *argv, const char *cwd, const char *const *env_extra, bool capture_stderr, bool model_work,
                 child_t *out);
 int child_wait(child_t *c, int64_t timeout_ms); /* returns exit status or -1 */
 void child_kill(child_t *c, int sig);           /* signals the process group */
@@ -92,5 +94,8 @@ void child_close(child_t *c);                    /* closes fds, kills, reaps */
 
 /* signal utilities */
 void proc_ignore_sigpipe(void);
+/* raiseOomScore (omp e5a732ed9e): in a forked child before exec, make it and its descendants the out-of-memory
+ * killer's first pick (oom_score_adj 1000) over omc itself; async-signal-safe, Linux only, best effort */
+void proc_child_raise_oom(void);
 
 #endif

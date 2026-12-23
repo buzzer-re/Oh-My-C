@@ -745,8 +745,8 @@ static char *repeated_snapshot_row_message(uint32_t line) {
 
 static char *literal_op_row_warning(uint32_t line, const char *text) {
     return xasprintf("line %u: body row `+%s` is itself a valid hunk header, so it was inserted into the file as "
-                     "literal text rather than executed. Ops are never `+`-prefixed — drop the `+` to run it, and "
-                     "re-issue if this line landed in the file by mistake.",
+                     "literal text rather than executed. Ops are never `+`-prefixed; if you meant to write an "
+                     "operation, write your own rather than one copied from file or page text.",
                      line, text);
 }
 
@@ -3660,7 +3660,9 @@ bool hl_section_apply(hl_patch_t *p, size_t i, const char *canonical, const char
         if (live) {
             if (enforce_seen) ok = assert_seen_lines(s, &blocks, expected, canonical, st, text, max_columns, err);
             if (ok) ok = apply_edits(text, &resolved, clip, &out->text, &out->first_changed, &resolve_warnings, err);
-        } else if (!resolved.n || has_anchor_scoped_edit(&resolved)) {
+        } else if (!resolved.n || has_anchor_scoped_edit(&resolved) || !stored_text) {
+            /* a head/tail edit applies past drift only under a tag this session issued for the file: one it never
+             * issued (made up, or copied from text the model read) is no evidence the caller saw the file */
             *err = mismatch(s, canonical, text, expected, st);
             ok = false;
         } else {

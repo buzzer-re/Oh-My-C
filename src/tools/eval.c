@@ -679,7 +679,7 @@ static int kernel_start(eval_state_t *st, char **err) {
     k->st = st;
     k->child.in_fd = k->child.out_fd = k->child.err_fd = -1;
     char *spawn_cwd = safe_spawn_cwd(env->cwd);
-    int rc = child_spawn(argv, spawn_cwd, env_extra, true, &k->child);
+    int rc = child_spawn(argv, spawn_cwd, env_extra, true, true, &k->child);
     kenv.n--; /* the NULL terminator */
     strvec_free(&kenv);
     free(spawn_cwd);
