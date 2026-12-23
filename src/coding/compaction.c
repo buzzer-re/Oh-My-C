@@ -4,6 +4,7 @@
 #include "session/shakedelta.h"
 
 #include "ai/dialect.h"
+#include "ai/markup_defuse.h"
 #include "ai/provider_anthropic.h"
 #include "coding/advisor.h"
 #include "coding/branchsum.h"
@@ -1096,9 +1097,25 @@ static bool openai_compact(app_t *a, const ai_model_t *m, const prep_t *p, resul
         free(instr);
         instr = load_prompt("summarization-system");
     }
+    /* defused as a normal turn sends it, so the request shares that turn's cached prefix (omp 18e6b939a0) */
+    pthread_mutex_lock(&a->agent->mu);
+    json_t *tools = agent_request_tools(a->agent);
+    pthread_mutex_unlock(&a->agent->mu);
+    char *edit_tool = agent_request_edit_payload_tool(a->agent, tools);
+    json_t *sys = json_arr();
+    json_push_str(sys, instr);
+    ai_context_t live = {.system_prompt = sys, .messages = msgs, .tools = json_len(tools) ? tools : NULL,
+                         .edit_payload_tool = edit_tool},
+                 wire;
+    md_wire_t *dw = md_wire_defuse(m, &live, &wire);
     char *key = app_api_key_for(m);
-    json_t *out = ai_openai_remote_compact(m, key, msgs, NULL, instr, a->agent->session_id, cancel_ptr(a), err, &r->status);
+    json_t *out = ai_openai_remote_compact(m, key, wire.messages, NULL, json_sv(json_at(wire.system_prompt, 0)),
+                                           a->agent->session_id, cancel_ptr(a), err, &r->status);
+    md_wire_free(dw);
     free(key);
+    free(edit_tool);
+    json_free(sys);
+    json_free(tools);
     free(instr);
     json_free(msgs);
     if (!out) return false;

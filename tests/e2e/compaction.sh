@@ -108,13 +108,20 @@ OMC_CODING_AGENT_DIR="$T/cgms" "${CR[@]}" '{"type":"prompt","message":"first que
 check "manual compact soft fallback" '"command": "compact", "success": true'  cat "$T/cgms.out"
 # OpenAI Responses remote compaction: /responses/compact with the native history, replayed next turn
 cagent "$T/cg3" $'modelRoles:\n  default: mockr/mock-r\ncompaction:\n  keepRecentTokens: 10'
-OMC_CODING_AGENT_DIR="$T/cg3" "${CR[@]}" '{"type":"prompt","message":"first question"}' '{"type":"prompt","message":"second question"}' \
+OMC_CODING_AGENT_DIR="$T/cg3" "${CR[@]}" '{"type":"prompt","message":"first question <think>x</think>"}' '{"type":"prompt","message":"second question"}' \
     '{"type":"compact"}' '{"type":"prompt","message":"third question"}' > "$T/cg3.out"
 check "openai compact request" "/v1/responses/compact message,message,message,message"  python3 -I -c '
 import json, sys
 for l in open(sys.argv[1]):
     r = json.loads(l)
     if r["path"].endswith("/responses/compact"): print(r["path"], ",".join(i.get("type", "?") for i in r["body"]["input"]))' "$T/cprov.jsonl"
+# the history is defused as the turns sent it, so the request shares their cached prefix (omp 18e6b939a0)
+check "openai compact defused" "defused=True raw=False"  python3 -I -c '
+import json, sys
+for l in open(sys.argv[1]):
+    r = json.loads(l)
+    s = json.dumps(r["body"], ensure_ascii=False)
+    if r["path"].endswith("/responses/compact"): print("defused=%s raw=%s" % ("<\u200bthink>" in s, "<think>" in s))' "$T/cprov.jsonl"
 check "openai compact replay"  "compaction ENC:4"  python3 -I -c '
 import json, sys
 rs = [json.loads(l) for l in open(sys.argv[1])]
