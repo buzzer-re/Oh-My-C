@@ -142,6 +142,7 @@
     "usage": "<N|off>"
    }
   ],
+  "handle": true,
   "handleTui": true
  },
  {
@@ -150,14 +151,18 @@
   "description": "Have the agent interview you in chat, then set up goal mode",
   "inlineHint": "[rough objective]",
   "allowArgs": true,
+  "handle": true,
   "handleTui": true
  },
  {
   "name": "loop",
   "icon": "loop",
   "description": "Toggle loop mode. While enabled, the next prompt you send re-submits after every yield. Bound it with a count/duration, or gate it with `--until '<cmd>'` / `--while '<cmd>'` — the command's exit status decides whether the next iteration runs. {key:escape} suspends the ongoing loop. While a loop runs, typed messages steer it once; /loop <prompt> replaces its prompt and a bare /loop disables it.",
+  "acpDescription": "Toggle loop mode: re-send the next prompt after every yield, bounded by a count or duration or gated by a --while/--until command. Abort pauses the loop; /loop off ends it.",
   "inlineHint": "[count|duration] [--while|--until '<cmd>'] [prompt]",
+  "acpInputHint": "[off] [count|duration] [--while|--until '<cmd>'] [prompt]",
   "allowArgs": true,
+  "handle": true,
   "handleTui": true
  },
  {
@@ -756,7 +761,7 @@
   "description": "Show provider usage and limits",
   "inline": true,
   "acpDescription": "Show token usage",
-  "acpInputHint": "[show|reset [provider/credential-id|provider/active]]",
+  "acpInputHint": "[show|reset [provider/credential-id|provider/active][:credit-id]]",
   "allowArgs": true,
   "subcommands": [
    {
@@ -767,7 +772,7 @@
    {
     "name": "reset",
     "description": "Spend a saved provider rate-limit reset",
-    "usage": "[provider/credential-id|provider/active]"
+    "usage": "[provider/credential-id|provider/active][:credit-id]"
    }
   ],
   "handle": true,

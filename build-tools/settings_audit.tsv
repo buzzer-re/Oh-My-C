@@ -274,3 +274,7 @@ providers.deltaTunnel	oos	Stencil Cloud / omp pass delta tunnel (omp-hosted, add
 tools.textToolCalls	partial	gates inline edit recovery (src/coding/app.c); omc has no in-band dialects or Kimi/DSML/Qwen call grammars to gate
 steeringTarget	inert	added in omp v19.8: no `aside` side conversation for messages sent mid-run (btw-controller aside span, aside cards, btw-inject steering); messages always steer
 task.promptCacheFanout	inert	omp v19.8 shared prompt-cache head for sibling subagents: omc sends no OpenAI prompt_cache_breakpoint head anchor (sharesPromptCacheHead), so siblings have no shared head to wait for
+live.model	oos	realtime voice audio (added in omp v19.8.11)
+tools.agentCursorStyle	oos	computer use / Chrome relay agent cursor (added in omp v19.8.11)
+thinkingTitles	inert	added in omp v19.8.11: stream a2 wires Claude thinking titles
+task.capEffortAtParent	inert	added in omp v19.8.11: stream d2 puts the parent effort cap behind it
