@@ -82,6 +82,10 @@ printf 'providers:\n  ord:\n    baseUrl: %s/ord\n    apiKey: ord-key\n    api: o
 printf 'modelRoles:\n  judge: ord/jev\n' > "$T/ordagent/config.yml"
 check "decisions judge" "verdict {'type': 'bool', 'bool': 0.9}"  "${XENV[@]}" OMC_CODING_AGENT_DIR="$T/ordagent" "$B" --model mock/c --no-session -p "$JQ"
 check "decisions wire"  "/ord/decisions Bearer ord-key {'order': ['cerebras']} True jev"  "${XL[@]}" /ord/decisions 'x["path"], h.get("authorization"), b.get("provider"), b.get("zdr"), b.get("model")'
+# a question id outside [A-Za-z0-9_-]{1,64} travels under its position and comes back under its own id (omp 2aa9bec994)
+PQ='call:eval:{"language":"py","code":"r = await judge({\"text\": \"ok\"}, {\"a/b\": {\"type\": \"bool\", \"instructions\": \"fine?\"}})\nprint(\"verdict\", r[\"a/b\"])"}'
+check "decisions portable" "verdict {'type': 'bool', 'bool': 0.9}"  "${XENV[@]}" OMC_CODING_AGENT_DIR="$T/ordagent" "$B" --model mock/c --no-session -p "$PQ"
+check "decisions portable wire" "/ord/decisions ['q0']"  "${XL[@]}" /ord/decisions 'x["path"], list(b.get("questions"))'
 check "workers login"   "Logged in to Cloudflare Workers AI"  bash -c "printf 'wa-tok\nacct7\n' | ${XENV[*]} '$B' login cloudflare-workers-ai"
 printf 'modelRoles:\n  judge: cloudflare-workers-ai/@cf/cloudflare/clef\n' > "$T/pagent/config.yml"
 check "workers judge"   "verdict {'type': 'bool', 'bool': 0.9}"  "${XENV[@]}" OMC_PROVIDER_URL_REWRITE="https://api.cloudflare.com=$XB/cfapi,https://api.kilo.ai=$XB/kilo" "$B" --model "kilo/~anthropic/claude-sonnet-latest" --no-session -p "$JQ"
