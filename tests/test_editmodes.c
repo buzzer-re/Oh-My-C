@@ -1016,6 +1016,34 @@ static void test_hashline_resend(void) {
         hlws_free(&w);
         passed++;
     }
+    /* head_and_tail_inserts_need_a_tag_this_session_issued_for_the_file (omp a1d9a747db) */
+    {
+        const char *text = "alpha\nbeta\n";
+        hlws_t w;
+        hlws_init(&w, text);
+        const char *ops[] = {"PUT >$:", "PUT <1:"};
+        bool err;
+        for (size_t i = 0; i < ARRAY_LEN(ops); i++) {
+            char *in = xasprintf("[a.txt#0000]\n%s\n+pwned\n", ops[i]);
+            char *t = hlws_edit(&w, in, &err);
+            char *got = read_rel(w.dir, "a.txt");
+            CHECK(err && str_eq(got, text), "unissued tag %s: %s / %s", ops[i], t, got ? got : "");
+            free(got);
+            free(t);
+            free(in);
+        }
+        const char *stale = edit_store_record(&w.store, w.abs, "alpha\n", 1, 1);
+        char *in = xasprintf("[a.txt#%s]\nPUT >$:\n+delta\n", stale);
+        char *t = hlws_edit(&w, in, &err);
+        char *got = read_rel(w.dir, "a.txt");
+        CHECK(!err && strstr(t, "despite a stale snapshot tag") && str_eq(got, "alpha\nbeta\ndelta\n"), "issued stale tag: %s / %s", t,
+              got ? got : "");
+        free(got);
+        free(t);
+        free(in);
+        hlws_free(&w);
+        passed++;
+    }
     /* header_only_input_gets_the_current_tag: the reply names the op forms */
     {
         hlws_t w;
