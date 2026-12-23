@@ -712,26 +712,15 @@ static void anthropic_identity(const actx_t *c, const char *phase, json_t *cred)
     free(ua);
 }
 
-/* registry/oauth/zai.ts: business login -> default org/project -> find/create the "oh-my-pi" key -> copy secret */
-static json_t *zai_unwrap(json_t *body, const char *op, char **err) {
-    if (json_is_obj(body) && (json_get(body, "code") || json_get(body, "success"))) {
-        json_t *code = json_get(body, "code");
-        bool ok_code = json_is_null(code) || (json_is_num(code) && (code->u.num.d == 0 || code->u.num.d == 200)) ||
-                       (json_is_str(code) && (str_eq(json_sv(code), "0") || str_eq(json_sv(code), "200")));
-        json_t *succ = json_get(body, "success");
-        if ((json_is_bool(succ) && !json_truthy(succ)) || !ok_code) {
-            const char *msg = json_get_str(body, "msg");
-            char *cs = code ? json_dump(code, 0) : xstrdup("undefined");
-            *err = msg ? xasprintf("Z.ai %s failed: %s", op, msg) : xasprintf("Z.ai %s failed: code %s", op, cs);
-            free(cs);
-            return NULL;
-        }
-        return json_get(body, "data") ? json_get(body, "data") : body;
-    }
-    return body;
-}
+/* registry/oauth/zai.ts: business login -> biz token -> default org/project -> find/create the "oh-my-pi" Coding Plan
+ * key -> a short-lived Project Access Token for it (Z.ai retired the endpoint that revealed a key's secret). The token
+ * is the request bearer (`access`); the biz token is kept as `refresh` to issue the next one. */
 
-static json_t *zai_req(const actx_t *c, const char *method, const char *url, const char *bearer, const char *body, char **err) {
+/* callBiz: GET `url`, or POST `body` as JSON, and return the payload of Z.ai's `{code, msg, data, success}` envelope
+ * (bodies without one pass through; owned by *hold). A rejected token (HTTP 401, or HTTP 200 with `code: 401`) is
+ * definitive, so the stored login is not retried. */
+static const json_t *zai_call(const actx_t *c, const char *op, const char *url, const char *bearer, const char *body,
+                              json_t **hold, bool *definitive, char **err) {
     http_headers_t h = {0};
     if (bearer) {
         char *b = xasprintf("Bearer %s", bearer);
@@ -740,16 +729,35 @@ static json_t *zai_req(const actx_t *c, const char *method, const char *url, con
     }
     if (body) http_headers_set(&h, "Content-Type", "application/json");
     http_resp_t r;
-    int rc = auth_http(method, url, &h, body, 30000, c, &r);
+    int rc = auth_http(body ? "POST" : "GET", url, &h, body, 30000, c, &r);
     http_headers_free(&h);
     json_t *j = NULL;
     if (rc != 0) *err = xasprintf("HTTP request failed. url=%s; error=%s", url, r.error ? r.error : "?");
-    else if (r.status < 200 || r.status >= 300)
-        *err = xasprintf("HTTP request failed. status=%d; url=%s; body=%s", r.status, url, r.body ? r.body : "");
-    else if (!(j = r.body && *r.body ? json_parse_str(r.body) : json_null()))
+    else if (r.status < 200 || r.status >= 300) {
+        const char *t = r.body ? r.body : "";
+        size_t n = 0;
+        for (int units = 0; t[n] && units < 500; units++) n += utf8_decode(t + n, strlen(t + n), &(uint32_t){0});
+        *err = xasprintf("Z.ai %s failed: HTTP %d: %.*s", op, r.status, (int)n, t);
+        if (r.status == 401 && definitive) *definitive = true;
+    } else if (!(j = r.body && *r.body ? json_parse_str(r.body) : json_null()))
         *err = xasprintf("Z.ai returned invalid JSON from %s", url);
     http_resp_free(&r);
-    return j;
+    *hold = j;
+    if (!j) return NULL;
+    if (!json_is_obj(j) || !(json_get(j, "code") || json_get(j, "success"))) return j;
+    json_t *code = json_get(j, "code"), *succ = json_get(j, "success");
+    bool ok_code = !code || json_is_null(code) || (json_is_num(code) && (code->u.num.d == 0 || code->u.num.d == 200)) ||
+                   (json_is_str(code) && (str_eq(json_sv(code), "0") || str_eq(json_sv(code), "200")));
+    if ((json_is_bool(succ) && !json_truthy(succ)) || !ok_code) {
+        const char *msg = json_get_str(j, "msg");
+        char *cs = !code || json_is_null(code) ? NULL : json_is_str(code) ? xstrdup(json_sv(code)) : json_dump(code, 0);
+        *err = xasprintf("Z.ai %s failed: %s%s%s%s", op, msg ? msg : "no message", cs ? " (code " : "", cs ? cs : "",
+                         cs ? ")" : "");
+        if (str_eq(cs, "401") && definitive) *definitive = true;
+        free(cs);
+        return NULL;
+    }
+    return json_get(j, "data") ? json_get(j, "data") : j;
 }
 
 static const json_t *pick_default(const json_t *arr, const char *flag) {
@@ -758,28 +766,16 @@ static const json_t *pick_default(const json_t *arr, const char *flag) {
     return json_at(arr, 0);
 }
 
-static int zai_mint(const actx_t *c, json_t *cred, char **err) {
+/* issueProjectToken: the key is resolved on every call, so one deleted in the console is recreated on the next
+ * refresh. Sets `access` and `expires` on `cred`. */
+static int zai_issue_token(const actx_t *c, const char *biz_token, json_t *cred, bool *definitive, char **err) {
     const char *biz = env_get("ZAI_BIZ_BASE") ? env_get("ZAI_BIZ_BASE") : "https://api.z.ai";
-    const char *login_url = env_get("ZAI_BUSINESS_LOGIN_URL") ? env_get("ZAI_BUSINESS_LOGIN_URL") : "https://api.z.ai/api/auth/z/login";
-    json_t *lb = json_obj();
-    json_set_str(lb, "token", json_get_str(cred, "access"));
-    char *lbs = json_dump(lb, 0);
-    json_free(lb);
-    json_t *resp = zai_req(c, "POST", login_url, NULL, lbs, err), *d;
-    free(lbs);
-    int rc = -1;
-    char *biz_token = NULL, *keys_url = NULL, *api_key = NULL;
-    json_t *cust = NULL, *list = NULL, *created = NULL, *copied = NULL;
-    if (!resp || !(d = zai_unwrap(resp, "business login", err))) goto out;
-    biz_token = trim_dup(json_get_str(d, "access_token") ? json_get_str(d, "access_token") : json_get_str(d, "accessToken"));
-    if (!*biz_token) {
-        *err = xstrdup("Z.ai business login returned no access token");
-        goto out;
-    }
-    char *cu = xasprintf("%s/api/biz/customer/getCustomerInfo", biz);
-    cust = zai_req(c, "GET", cu, biz_token, NULL, err);
+    json_t *cust = NULL, *list = NULL, *created = NULL, *issued = NULL;
+    char *keys_url = NULL, *api_key = NULL, *cu = xasprintf("%s/api/biz/customer/getCustomerInfo", biz);
+    const json_t *d = zai_call(c, "customer lookup", cu, biz_token, NULL, &cust, definitive, err);
     free(cu);
-    if (!cust || !(d = zai_unwrap(cust, "customer lookup", err))) goto out;
+    int rc = -1;
+    if (!d) goto out;
     const json_t *org = pick_default(json_get_arr(d, "organizations"), "isDefault");
     const json_t *proj = pick_default(json_get_arr(org, "projects"), "isDefault");
     char *oid = trim_dup(json_get_str(org, "organizationId")), *pid = trim_dup(json_get_str(proj, "projectId"));
@@ -789,51 +785,104 @@ static int zai_mint(const actx_t *c, json_t *cred, char **err) {
         free(pid);
         goto out;
     }
-    keys_url = xasprintf("%s/api/biz/v1/organization/%s/projects/%s/api_keys", biz, oid, pid);
+    char *eo = url_encode(oid), *ep = url_encode(pid);
+    keys_url = xasprintf("%s/api/biz/v1/organization/%s/projects/%s/api_keys", biz, eo, ep);
+    free(eo);
+    free(ep);
     free(oid);
     free(pid);
-    list = zai_req(c, "GET", keys_url, biz_token, NULL, err);
-    if (!list || !(d = zai_unwrap(list, "api key list", err))) goto out;
+    if (!(d = zai_call(c, "api key list", keys_url, biz_token, NULL, &list, definitive, err))) goto out;
     const json_t *arr = json_is_arr(d) ? d : NULL;
     static const char *const wrappers[] = {"list", "keys", "apiKeys", "records"};
     for (size_t i = 0; !arr && json_is_obj(d) && i < ARRAY_LEN(wrappers); i++) arr = json_get_arr(d, wrappers[i]);
+    /* matched by name only: a same-name entry without an ID fails below rather than creating a duplicate key */
     const json_t *rec = NULL, *e;
     json_arr_foreach(arr, i, e) if (!rec && str_eq(json_get_str(e, "name"), "oh-my-pi")) rec = e;
-    if (!rec) {
-        created = zai_req(c, "POST", keys_url, biz_token, "{\"name\":\"oh-my-pi\"}", err);
-        if (!created || !(rec = zai_unwrap(created, "api key create", err))) goto out;
-    }
-    api_key = trim_dup(json_get_str(rec, "apiKey"));
+    /* usageScene 1 is the Coding Plan (2 pay-as-you-go), as ZCode creates its keys */
+    if (!rec && !(rec = zai_call(c, "api key create", keys_url, biz_token, "{\"name\":\"oh-my-pi\",\"usageScene\":1}", &created,
+                                 definitive, err)))
+        goto out;
+    api_key = trim_dup(json_get_str(rec, "apiKey")); /* the key's public ID, not a secret */
     if (!*api_key) {
         *err = xstrdup("Z.ai key provisioning returned no apiKey");
         goto out;
     }
-    char *ek = url_encode(api_key), *copy_url = xasprintf("%s/copy/%s", keys_url, ek);
+    /* the lifetime counts from the request, not the server's `expiresAt`, so local clock skew cannot extend it */
+    int64_t requested_at = now_ms();
+    char *ek = url_encode(api_key), *tok_url = xasprintf("%s/%s/access_tokens", keys_url, ek);
     free(ek);
-    copied = zai_req(c, "GET", copy_url, biz_token, NULL, err);
-    free(copy_url);
-    if (!copied || !(d = zai_unwrap(copied, "api key copy", err))) goto out;
-    char *secret = trim_dup(json_get_str(d, "secretKey"));
-    if (!*secret) {
-        *err = xstrdup("Z.ai key provisioning returned no secretKey");
-        free(secret);
+    d = zai_call(c, "project token", tok_url, biz_token, "{\"clientType\":\"zcode\",\"clientVersion\":\"4.2.1\"}", &issued,
+                 definitive, err);
+    free(tok_url);
+    if (!d) goto out;
+    json_t *en = json_get(d, "enable"), *ei = json_get(d, "expiresIn");
+    if (json_is_bool(en) && !json_truthy(en)) {
+        *err = xstrdup("Z.ai declined to issue a project token (enable=false)");
         goto out;
     }
-    char *key = xasprintf("%s.%s", api_key, secret);
-    json_set_str(cred, "access", key);
-    free(key);
-    free(secret);
+    char *access = trim_dup(json_get_str(d, "accessToken"));
+    if (!*access || !json_is_num(ei) || !isfinite(ei->u.num.d) || ei->u.num.d <= 0) {
+        *err = xstrdup("Z.ai project token response is missing accessToken or expiresIn");
+        free(access);
+        goto out;
+    }
+    json_set_str(cred, "access", access);
+    json_set_int(cred, "expires", requested_at + (int64_t)(ei->u.num.d * 1000));
+    free(access);
     rc = 0;
 out:
-    json_free(resp);
     json_free(cust);
     json_free(list);
     json_free(created);
-    json_free(copied);
-    free(biz_token);
+    json_free(issued);
     free(keys_url);
     free(api_key);
     return rc;
+}
+
+/* zaiProjectTokenHook: replaces the short-lived OAuth token with a project token, keeping the biz token */
+static int zai_project_token(const actx_t *c, json_t *cred, char **err) {
+    json_t *lb = json_obj(), *resp = NULL;
+    json_set_str(lb, "token", json_get_str(cred, "access"));
+    char *lbs = json_dump(lb, 0);
+    json_free(lb);
+    const char *login_url = env_get("ZAI_BUSINESS_LOGIN_URL") ? env_get("ZAI_BUSINESS_LOGIN_URL") : "https://api.z.ai/api/auth/z/login";
+    const json_t *d = zai_call(c, "business login", login_url, NULL, lbs, &resp, NULL, err);
+    free(lbs);
+    int rc = -1;
+    char *biz_token = NULL;
+    if (!d) goto out;
+    biz_token = trim_dup(json_get_str(d, "access_token") ? json_get_str(d, "access_token") : json_get_str(d, "accessToken"));
+    if (!*biz_token) {
+        *err = xstrdup("Z.ai business login returned no access token");
+        goto out;
+    }
+    if (zai_issue_token(c, biz_token, cred, NULL, err) != 0) goto out;
+    json_set_str(cred, "refresh", biz_token);
+    rc = 0;
+out:
+    json_free(resp);
+    free(biz_token);
+    return rc;
+}
+
+/* refreshZaiProjectTokenHook: issues the next project token from the stored biz token; Z.ai offers no biz-token
+ * refresh, so its expiry ends the session */
+int auth_zai_refresh(const json_t *stored, json_t **out, bool *definitive, char **err) {
+    const char *biz = json_get_str(stored, "refresh");
+    /* logins from before project tokens stored a permanent `id.secret` key and no biz token */
+    if (!biz || !*biz) {
+        *err = xstrdup("Z.ai credentials predate project tokens; run /login zai-coding-plan again");
+        if (definitive) *definitive = true;
+        return -1;
+    }
+    json_t *cred = json_clone(stored);
+    if (zai_issue_token(NULL, biz, cred, definitive, err) != 0) {
+        json_free(cred);
+        return -1;
+    }
+    *out = cred;
+    return 0;
 }
 
 /* registry/oauth/muse-code.ts attachMuseCodeApiKey: {"oauthAccessToken","apiKey"} bearer */
@@ -920,176 +969,6 @@ static int muse_code_key(const actx_t *c, json_t *cred, char **err) {
     return rc;
 }
 
-/* ---------- factory-droid-region (registry/oauth/factory-droid.ts) ---------- */
-
-static const char *factory_base(const char *region) { return str_eq(region, "eu") ? "https://api.eu.factory.ai" : "https://api.factory.ai"; }
-
-static char *factory_workos_org(const actx_t *c, const json_t *cred, const char *region) {
-    char *url = xasprintf("%s/api/cli/org", factory_base(region));
-    http_headers_t h = {0};
-    char *b = xasprintf("Bearer %s", json_get_str(cred, "access"));
-    http_headers_set(&h, "Authorization", b);
-    http_headers_set(&h, "Accept", "application/json");
-    free(b);
-    http_resp_t r;
-    char *out = NULL;
-    if (auth_http("GET", url, &h, NULL, 15000, c, &r) == 0 && r.status >= 200 && r.status < 300) {
-        json_t *j = json_parse_str(r.body ? r.body : "");
-        const char *o = json_sv(json_at(json_get_arr(j, "workosOrgIds"), 0));
-        if (o && *o) out = xstrdup(o);
-        json_free(j);
-    }
-    http_resp_free(&r);
-    http_headers_free(&h);
-    free(url);
-    return out;
-}
-
-/* readWhoami: *identity updated in place; returns accepted; *failure set for an unresolved login */
-static bool factory_whoami(const actx_t *c, const char *phase, json_t *identity, char **failure, char **fatal) {
-    bool login = str_eq(phase, "login");
-    char *url = xasprintf("%s/api/cli/whoami", factory_base(json_get_str(identity, "region")));
-    http_headers_t h = {0};
-    char *b = xasprintf("Bearer %s", json_get_str(identity, "access"));
-    http_headers_set(&h, "Authorization", b);
-    http_headers_set(&h, "Accept", "application/json");
-    if (json_get_str(identity, "orgId")) http_headers_set(&h, "X-Factory-Org-Id", json_get_str(identity, "orgId"));
-    /* droid sends it on every whoami; Factory adds newer identity fields only for it */
-    http_headers_set(&h, "X-Factory-Whoami-Extended", "true");
-    free(b);
-    http_resp_t r;
-    int rc = auth_http("GET", url, &h, NULL, 15000, c, &r);
-    http_headers_free(&h);
-    free(url);
-    bool accepted = false, decided = false;
-    if (rc != 0) {
-        if (actx_aborted(c)) *fatal = xstrdup("Login cancelled");
-        else if (login) *fatal = xasprintf("Factory identity check failed: %s", r.error ? r.error : "request failed");
-    } else if ((r.status < 200 || r.status >= 300) && login) {
-        *failure = xasprintf("Factory identity check failed (%d): %s", r.status, r.body ? r.body : "");
-        decided = true;
-    } else if (r.status >= 200 && r.status < 300) {
-        json_t *j = json_parse_str(r.body ? r.body : "");
-        if (json_is_obj(j)) {
-            const char *bo = json_get_str(j, "orgId");
-            const char *cur = json_get_str(identity, "orgId");
-            char *org = bo && *bo ? xstrdup(bo) : cur ? xstrdup(cur) : NULL;
-            bool carried = !org || !cur || str_eq(org, cur);
-            const char *br = json_get_str(j, "region");
-            const char *region = str_eq(br, "eu") || str_eq(br, "global") ? br : carried ? json_get_str(identity, "region") : NULL;
-            char *region_s = region ? xstrdup(region) : NULL;
-            const char *bi = json_get_str(j, "inferenceRegion");
-            const char *ci = carried ? json_get_str(identity, "inferenceRegion") : NULL;
-            const char *inf = str_eq(bi, "global") || str_eq(bi, "eu") || str_eq(bi, "us") ? bi : ci ? ci : str_eq(region_s, "eu") ? "eu" : "global";
-            char *inf_s = xstrdup(inf);
-            if (org) json_set_str(identity, "orgId", org);
-            else json_del(identity, "orgId");
-            if (region_s) json_set_str(identity, "region", region_s);
-            else json_del(identity, "region");
-            json_set_str(identity, "inferenceRegion", inf_s);
-            accepted = org != NULL;
-            if (!org && login) *failure = xstrdup("Factory login did not resolve an organization");
-            decided = true;
-            free(org);
-            free(region_s);
-            free(inf_s);
-        }
-        json_free(j);
-    }
-    http_resp_free(&r);
-    if (!decided && !*fatal && login && !json_get_str(identity, "orgId")) *failure = xstrdup("Factory login did not resolve an organization");
-    return accepted;
-}
-
-static int factory_region(const actx_t *c, const char *phase, json_t **credp, const json_t *raw, const json_t *stored, char **err) {
-    json_t *cred = *credp;
-    if (actx_aborted(c)) {
-        *err = xstrdup("Login cancelled");
-        return -1;
-    }
-    if (!json_get_str(raw, "refresh_token") || !*json_get_str(cred, "refresh")) {
-        *err = xstrdup("Factory token response missing refresh token");
-        return -1;
-    }
-    const char *sel = json_get_str(raw, "organization_id") ? json_get_str(raw, "organization_id") : json_get_str(stored, "activeOrganizationId");
-    const char *corg = json_get_str(cred, "orgId"), *sorg = json_get_str(stored, "orgId");
-    bool changed = corg && sorg && strcmp(corg, sorg);
-    const char *sact = json_get_str(stored, "activeOrganizationId");
-    bool same = !changed && (!sel || !sact || str_eq(sel, sact));
-    json_t *id = json_clone(cred);
-    if (sel) json_set_str(id, "activeOrganizationId", sel);
-    if (!corg && same && sorg) json_set_str(id, "orgId", sorg);
-    static const char *const scoped_fields[] = {"region", "inferenceRegion"};
-    for (size_t i = 0; i < ARRAY_LEN(scoped_fields); i++) {
-        json_del(id, scoped_fields[i]);
-        if (same && json_get_str(stored, scoped_fields[i])) json_set_str(id, scoped_fields[i], json_get_str(stored, scoped_fields[i]));
-    }
-    char *failure = NULL, *fatal = NULL;
-    bool accepted = factory_whoami(c, phase, id, &failure, &fatal);
-    if (fatal) {
-        *err = fatal;
-        free(failure);
-        json_free(id);
-        return -1;
-    }
-    if (!corg && !accepted && !sel) {
-        char *wo = factory_workos_org(c, cred, json_get_str(id, "region"));
-        if (wo) {
-            json_t *scoped_in = json_clone(id), *scoped = NULL;
-            json_set_str(scoped_in, "activeOrganizationId", wo);
-            char *rerr = NULL;
-            const json_t *d = c->d;
-            if (auth_refresh_credential("factory-droid", d, scoped_in, &scoped, &rerr) == 0 && scoped) {
-                json_t *merged = json_clone(scoped_in);
-                json_merge(merged, scoped);
-                json_free(scoped);
-                scoped = merged;
-            }
-            free(rerr);
-            json_free(scoped_in);
-            free(wo);
-            if (actx_aborted(c)) {
-                json_free(scoped);
-                free(failure);
-                json_free(id);
-                *err = xstrdup("Login cancelled");
-                return -1;
-            }
-            if (scoped) {
-                free(failure);
-                json_free(id);
-                if (str_eq(phase, "refresh")) {
-                    json_free(*credp);
-                    *credp = scoped;
-                    return 0;
-                }
-                char *f2 = NULL, *x2 = NULL;
-                factory_whoami(c, phase, scoped, &f2, &x2);
-                if (x2 || f2) {
-                    *err = x2 ? x2 : f2;
-                    if (x2) free(f2);
-                    json_free(scoped);
-                    return -1;
-                }
-                if (!json_get_str(scoped, "email") && json_get_str(cred, "email")) json_set_str(scoped, "email", json_get_str(cred, "email"));
-                if (!json_get_str(scoped, "accountId") && json_get_str(cred, "accountId"))
-                    json_set_str(scoped, "accountId", json_get_str(cred, "accountId"));
-                json_free(*credp);
-                *credp = scoped;
-                return 0;
-            }
-        }
-    }
-    if (failure) {
-        *err = failure;
-        json_free(id);
-        return -1;
-    }
-    json_free(*credp);
-    *credp = id;
-    return 0;
-}
-
 int auth_after_exchange(const char *hook, const actx_t *c, const char *phase, json_t **cred, const json_t *raw,
                         const json_t *stored, char **err) {
     if (!hook) return 0;
@@ -1098,9 +977,8 @@ int auth_after_exchange(const char *hook, const actx_t *c, const char *phase, js
         anthropic_identity(c, phase, *cred);
         return 0;
     }
-    if (str_eq(hook, "zai-mint-key")) return zai_mint(c, *cred, err);
+    if (str_eq(hook, "zai-project-token")) return zai_project_token(c, *cred, err);
     if (str_eq(hook, "muse-code-key")) return muse_code_key(c, *cred, err);
-    if (str_eq(hook, "factory-droid-region")) return factory_region(c, phase, cred, raw, stored, err);
     if (str_eq(hook, "gitlab-duo-clear-cache")) return 0; /* omc keeps no GitLab Duo direct-access cache */
     /* devinIdentityHook (omp 8369d4772d) reads email / user id / organization from the Devin usage provider's
      * GetUserStatus call; omc has no Devin usage provider, so the login is stored the way omp stores an unidentified one */
@@ -1424,6 +1302,31 @@ int auth_validate_models(const char *label, const char *key, const char *url, co
     return rc;
 }
 
+/* validateSystemOneApiKey: model catalogs are often public, so the key check exercises inference with one yes/no
+ * question (prompts/judge/systemone.json) */
+static int validate_systemone(const char *label, const char *key, const char *url, const char *model, const actx_t *c,
+                              int *status, char **err) {
+    json_t *b = json_obj();
+    json_set_str(b, "model", model ? model : "");
+    json_set_str(b, "state", "API key validation.");
+    json_set(b, "questions", json_parse_str("{\"valid\":{\"type\":\"noul\",\"instructions\":\"Is this a connectivity test?\"}}"));
+    char *body = json_dump(b, 0);
+    json_free(b);
+    http_headers_t h = {0};
+    char *bearer = xasprintf("Bearer %s", key);
+    http_headers_set(&h, "Content-Type", "application/json");
+    http_headers_set(&h, "Authorization", bearer);
+    free(bearer);
+    http_resp_t r;
+    int rc = auth_http("POST", url ? url : "", &h, body, 15000, c, &r);
+    http_headers_free(&h);
+    free(body);
+    if (rc != 0) rc = transport_failed(label, c, &r, status, err);
+    else if (r.status < 200 || r.status >= 300) rc = validation_failed(label, &r, status, err, NULL, NULL);
+    http_resp_free(&r);
+    return rc;
+}
+
 /* ---------- api-key engine (registry/engine/api-key.ts) ---------- */
 
 static int run_validation(const json_t *v, const char *label, const char *key, const actx_t *c, int *status, char **err) {
@@ -1434,6 +1337,8 @@ static int run_validation(const json_t *v, const char *label, const char *key, c
                                   (int)json_get_int(v, "maxTokens", 1), json_get_bool(v, "tolerateModelDenied", false), c, status, err);
     if (str_eq(kind, "anthropic-messages"))
         return auth_validate_anthropic(lab, key, json_get_str(v, "baseUrl"), json_get_str(v, "model"), c, status, err);
+    if (str_eq(kind, "systemone"))
+        return validate_systemone(lab, key, json_get_str(v, "url"), json_get_str(v, "model"), c, status, err);
     if (str_eq(kind, "models-endpoint")) {
         char *env_base = json_get_str(v, "baseUrlEnv") ? trim_dup(env_get(json_get_str(v, "baseUrlEnv"))) : NULL;
         char *url;
@@ -1566,7 +1471,7 @@ int auth_refresh_credential_ex(const char *provider, const json_t *d, const json
     if (definitive) *definitive = false;
     const json_t *rf = json_get_obj(d, "refresh");
     const char *kind = json_get_str(rf, "kind");
-    if (str_eq(kind, "hook")) return auth_custom_hook_refresh(json_get_str(rf, "hook"), provider, stored, out, err);
+    if (str_eq(kind, "hook")) return auth_custom_hook_refresh(json_get_str(rf, "hook"), provider, stored, out, definitive, err);
     if (!rf || !str_eq(kind, "request")) {
         *err = xasprintf("no refresh flow for %s", provider);
         return -1;
@@ -1635,7 +1540,6 @@ int auth_refresh_credential_ex(const char *provider, const json_t *d, const json
     vset(std, "client_id", client_id);
     vset(std, "client_secret", client_secret);
     vset(std, "scope", scope_t);
-    vset(std, "organization_id", json_get_str(stored, "activeOrganizationId"));
     const json_t *dead_rule = json_get_obj(rf, "deadGrant");
     auth_refusal_t ref;
     int prc = auth_post_token_ex(json_get_obj(rf, "token"), std, vars, &hh, provider, "token-refresh", &c, dead_rule, NULL,

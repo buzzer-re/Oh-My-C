@@ -59,7 +59,8 @@ for name, before, patch, want in [
 ]:
     path = os.path.join(work, "a.txt")
     open(path, "w").write(before)
-    rs = run("seq:" + json.dumps([["edit", {"input": patch}]]))
+    # `@` spelled \u0040: a header the prompt shows live reaches the model defused, and its copy stays text
+    rs = run("seq:" + json.dumps([["edit", {"input": patch}]]).replace("@", "\\u0040"))
     check(name, open(path).read() == want, open(path).read())
 # skills.manualSkills: out of the model's catalog, by glob
 for n in ("third-party-a", "pdf", "keep"):

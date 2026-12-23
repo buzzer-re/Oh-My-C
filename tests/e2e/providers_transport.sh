@@ -101,6 +101,10 @@ NQ='call:eval:{"language":"py","code":"r = await judge({\"text\": \"see data:ima
 printf 'modelRoles:\n  judge: nace/drex-max-v1.1\n' > "$T/pagent/config.yml"
 check "drex judge"      "verdict {'type': 'bool', 'bool': 0.9}"  "${XENV[@]}" NACE_API_KEY=nc-key OMC_PROVIDER_URL_REWRITE="https://console.nace.ai=$XB/nace,https://api.kilo.ai=$XB/kilo" "$B" --model "kilo/~anthropic/claude-sonnet-latest" --no-session -p "$NQ"
 check "drex wire"       "/nace/v1/systemone Bearer nc-key {'text': 'see [image/png base64 data URL]'}"  "${XL[@]}" /nace/ 'x["path"], h.get("authorization"), b.get("state")'
+# SubQ Snap (omp 17eb4f46fb): System One body beside the chat endpoint's /v1, images as {mediaType, base64}
+printf 'modelRoles:\n  judge: subq/subq-snap-latest\n' > "$T/pagent/config.yml"
+check "subq judge"      "verdict {'type': 'bool', 'bool': 0.9}"  "${XENV[@]}" SUBQ_API_KEY=sq-key OMC_PROVIDER_URL_REWRITE="https://api.subq.ai=$XB/subq,https://api.kilo.ai=$XB/kilo" "$B" --model "kilo/~anthropic/claude-sonnet-latest" --no-session -p "$JQ"
+check "subq wire"       "/subq/v1/systemone Bearer sq-key subq-snap-latest"  "${XL[@]}" /subq/ 'x["path"], h.get("authorization"), b.get("model")'
 printf 'modelRoles:\n  judge: google/gemini-decision-1\n' > "$T/pagent/config.yml"
 check "gemini decision judge" "verdict {'type': 'bool', 'bool': 0.9}"  "${XENV[@]}" GEMINI_API_KEY=gm-key OMC_PROVIDER_URL_REWRITE="https://generativelanguage.googleapis.com=$XB/gdec,https://api.kilo.ai=$XB/kilo" "$B" --model "kilo/~anthropic/claude-sonnet-latest" --no-session -p "$JQ"
 check "gemini decision wire" "/gdec/v1beta/decisions gm-key None ['q0']"  "${XL[@]}" /gdec/ 'x["path"], h.get("x-goog-api-key"), h.get("authorization"), list(b.get("questions"))'

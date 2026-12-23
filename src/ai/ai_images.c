@@ -150,14 +150,12 @@ int64_t ai_inline_image_byte_budget(const ai_model_t *m) {
     if (str_eq(m->provider, "anthropic") && str_eq(m->api, "anthropic-messages")) return 120000000;
     if (str_eq(m->provider, "openai-codex")) return 24000000;
     if (str_eq(m->provider, "deepseek")) return 41943040;
-    if (str_eq(m->provider, "factory-droid")) return 3500000;
     return policy_int(m, "inlineImageByteBudget");
 }
 
 int64_t ai_request_body_byte_limit(const ai_model_t *m) {
     if (!m || !ai_reaches_budgeted_host(m)) return -1;
     if (str_eq(m->provider, "anthropic") && str_eq(m->api, "anthropic-messages")) return 128000000;
-    if (str_eq(m->provider, "factory-droid")) return 4500000;
     return policy_int(m, "requestBodyByteLimit");
 }
 

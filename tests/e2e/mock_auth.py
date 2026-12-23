@@ -4,7 +4,7 @@
 omc reaches it through OMC_AUTH_URL_REWRITE (each real origin maps to a path prefix here). Covers RFC 8628
 device flows (authorization_pending / slow_down / expiry / denial), GitHub Copilot device login + endpoint
 discovery + model policies, Cursor polling, Codex device auth, Kilo, xAI OIDC discovery + userinfo, Muse
-key minting, Factory whoami, API-key validation probes and refresh grants. GET /_log returns every request."""
+key minting, Z.ai project tokens, API-key validation probes and refresh grants. GET /_log returns every request."""
 import base64, hashlib, json, sys, threading, time, urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -278,23 +278,44 @@ class H(BaseHTTPRequestHandler):
                 return self.send(401, {"error": "unauthorized"})
             return self.send(200, {"api_key": "muse-key", "user_email": "Muse@Example.com", "user_id": "u1", "is_subs_active": True})
 
-        # ---- Factory (WorkOS device flow + whoami) ----
-        if path == "/workos/user_management/authorize/device":
-            return self.send(200, device("workos"))
-        if path == "/workos/user_management/authenticate":
-            tok = jwt({"sub": "user_1", "email": "f@x.com", "external_org_id": "org_f", "exp": int(time.time()) + 3600})
-            return self.send(200, {"access_token": tok, "refresh_token": "fr1", "user": {"id": "user_1", "email": "f@x.com"}})
-        if path == "/factory/api/cli/whoami":
-            if self.headers.get("X-Factory-Org-Id") != "org_f":
-                return self.send(403, {"error": "no org"})
-            return self.send(200, {"orgId": "org_f", "region": "global"})
-
         # ---- API-key validation probes ----
         if path in ("/xaiapi/v1/models", "/tp/compatible-mode/v1/models", "/qwen/compatible-mode/v1/models",
                     "/otari/api/v1/models", "/otarieu/api/v1/models"):
             if self.bearer() in (GOOD, "sk-tp-good"):
                 return self.send(200, {"data": []})
             return self.send(401, {"error": {"message": "Incorrect API key provided", "code": "invalid_api_key"}})
+        # ---- Z.ai project access tokens (business login -> customer -> key list/create -> access_tokens) ----
+        if path == "/zaiapi/api/auth/z/login":
+            return self.send(200, {"code": 200, "success": True, "data": {"access_token": "biz-" + j.get("token", "")}})
+        if path.startswith("/zaiapi/api/biz/"):
+            if self.bearer() == "biz-dead":
+                return self.send(200, {"code": 401, "msg": "token expired", "success": False})
+            if self.bearer() == "biz-gone":
+                return self.send(401, "x" * 600)
+            if path == "/zaiapi/api/biz/customer/getCustomerInfo":
+                return self.send(200, {"code": 200, "data": {"organizations": [
+                    {"organizationId": "org-other", "projects": [{"projectId": "p0"}]},
+                    {"organizationId": "org/1", "isDefault": True, "projects": [{"projectId": "p0"}, {"projectId": "p 1", "isDefault": True}]}]}})
+            keys = "/zaiapi/api/biz/v1/organization/org%2F1/projects/p%201/api_keys"
+            if path == keys and self.command == "GET":
+                made = COUNT.get("zai-key", 0) > 0
+                return self.send(200, {"code": "200", "data": {"list": [{"name": "zcode-api-key", "apiKey": "zc"}] +
+                                                               ([{"name": "oh-my-pi", "apiKey": "k1"}] if made else [])}})
+            if path == keys and j == {"name": "oh-my-pi", "usageScene": 1}:
+                bump("zai-key")
+                return self.send(200, {"code": 0, "data": {"name": "oh-my-pi", "apiKey": "k1"}})
+            if path == keys + "/k1/access_tokens" and j == {"clientType": "zcode", "clientVersion": "4.2.1"}:
+                n = bump("zai-pat")
+                return self.send(200, {"code": 200, "data": {"enable": True, "accessToken": f"pat-{n}", "expiresIn": 3600}})
+            return self.send(404, {"error": "not found", "path": path})
+        if path == "/subq/v1/systemone":  # SubQ: a key check answers one yes/no question
+            want = {"model": "subq-snap-latest", "state": "API key validation.",
+                    "questions": {"valid": {"type": "noul", "instructions": "Is this a connectivity test?"}}}
+            if j != want:
+                return self.send(400, {"detail": {"error_type": "bad_probe"}})
+            if self.bearer() != GOOD:
+                return self.send(401, {"detail": {"error_type": "invalid_api_key", "message": "Invalid API key"}})
+            return self.send(200, {"answers": {"valid": {"type": "noul", "noul": 0.9}}})
         if path == "/zaiapi/api/coding/paas/v4/chat/completions":
             if j.get("model") != "glm-5.2" or j.get("max_tokens") != 1 or j.get("messages") != [{"role": "user", "content": "ping"}]:
                 return self.send(400, {"error": {"message": "bad probe"}})

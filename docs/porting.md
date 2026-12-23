@@ -76,7 +76,7 @@ every prompt needed), and streams that depend on it start from its branch.
 ## 2. The base branch
 
 One branch on top of `main` with only the embedded data refreshed (UPDATE.md step 5): catalog (keep the
-`charm-hyper`/`factory-droid` rows, which upstream only discovers online), compat rules, providers, symbols, themes
+`charm-hyper` rows, which upstream only discovers online), compat rules, providers, symbols, themes
 (the 100 named themes come from `defaults.json`, not just dark/light), tips, settings tables, slash commands, export
 viewer, changelog. Then:
 

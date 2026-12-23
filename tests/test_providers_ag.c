@@ -289,6 +289,19 @@ static void test_anthropic_request_adaptive(void) {
     CHECK_STR(P(p, "output_config.effort"), "high");
     CHECK_INT(PI(p, "max_tokens"), 128000);
     CHECK(json_get(p, "system") == NULL);
+    {
+        /* omp 653c4c224c: a cache replay's one-token cap counts adaptive thinking; a normal cap gets its budget on top */
+        ai_stream_opts_t ro = o;
+        ro.max_tokens = 1;
+        ro.cache_replay = true;
+        json_t *rp = anthropic_build_request(&m, &ctx, &ro, false);
+        CHECK_INT(PI(rp, "max_tokens"), 1);
+        json_free(rp);
+        ro.cache_replay = false;
+        rp = anthropic_build_request(&m, &ctx, &ro, false);
+        CHECK(PI(rp, "max_tokens") > 1);
+        json_free(rp);
+    }
     json_t *wm = json_get(p, "messages");
     /* developer upgraded to system; adjacent assistants repaired; trailing assistant padded */
     CHECK_STR(P(wm, "1.role"), "system");

@@ -99,10 +99,19 @@ static void fill_model(ai_model_t *m) {
         if (str_eq(json_sv(it), "image")) m->input_image = true;
     }
     json_t *cost = json_get(r, "cost");
-    m->cost_input = json_get_num(cost, "input", 0);
-    m->cost_output = json_get_num(cost, "output", 0);
-    m->cost_cache_read = json_get_num(cost, "cacheRead", 0);
-    m->cost_cache_write = json_get_num(cost, "cacheWrite", 0);
+    /* getEffectiveTokenCost: the latest dated `timeBased.effectiveRates` card already in force (Jev 1.16's introductory
+     * price, Gemini 4's repricing), else the row's rates */
+    const json_t *due = NULL, *card;
+    double due_at = 0, now = (double)now_ms();
+    json_arr_foreach(json_get_arr(json_get_obj(cost, "timeBased"), "effectiveRates"), ci, card) {
+        double at = json_get_num(card, "effectiveFrom", NAN);
+        if (isfinite(at) && at <= now && (!due || at > due_at)) due = card, due_at = at;
+    }
+    const json_t *rates = due ? due : cost;
+    m->cost_input = json_get_num(rates, "input", 0);
+    m->cost_output = json_get_num(rates, "output", 0);
+    m->cost_cache_read = json_get_num(rates, "cacheRead", 0);
+    m->cost_cache_write = json_get_num(rates, "cacheWrite", 0);
     m->context_window = json_get_int(r, "contextWindow", 128000);
     context_tiers(m);
     m->context_window = g_extended ? m->context_window_ext : m->context_window_std;
@@ -301,8 +310,8 @@ static const compat_ref_index_t *reference_index(void) {
         idx = compat_ref_index_new();
         for (size_t i = 0; i < g_bundled; i++) {
             const ai_model_t *m = g_models.v[i];
-            /* omp discovers these two providers' rows online; they are not bundled references */
-            if (str_eq(m->provider, "charm-hyper") || str_eq(m->provider, "factory-droid")) continue;
+            /* omp discovers this provider's rows online; they are not bundled references */
+            if (str_eq(m->provider, "charm-hyper")) continue;
             compat_ref_index_add(idx, m->raw);
         }
         compat_ref_index_finish(idx);
@@ -578,17 +587,37 @@ static bool refresh(bool force) {
 bool catalog_refresh_if_stale(void) { return refresh(false); }
 void catalog_reload_models_file(void) { refresh(true); }
 
+/* Stencil Cloud (omp pass) is omp-hosted and not ported: its rows, provider entry, login and role-chain entries never
+ * load, so nothing lists or resolves to it and role chains start at the entry omp falls through to without a Stencil
+ * login */
+static bool unported_provider(const char *id) { return str_eq(id, "stencil"); }
+
 static void do_init(void) {
     json_t *cat = load_embedded_json("assets/models.json.z");
     g_providers = load_embedded_json("assets/providers.json.z");
     if (!g_providers) g_providers = json_obj();
     if (!json_get(g_providers, "providers")) json_set(g_providers, "providers", json_obj());
+    json_t *pinfo = json_get_obj(g_providers, "providers"), *auth = json_get_arr(g_providers, "auth");
+    json_del(pinfo, "stencil"); /* unported_provider */
+    for (size_t i = json_len(auth); i > 0; i--)
+        if (unported_provider(json_get_str(json_at(auth, i - 1), "id"))) json_free(json_arr_remove(auth, i - 1));
+    const char *role;
+    json_t *chain;
+    json_obj_foreach(json_get_obj(g_providers, "roleDefaults"), i, role, chain) {
+        for (size_t k = json_len(chain); k > 0; k--) {
+            const char *pat = json_sv(json_at(chain, k - 1)), *sl = pat ? strchr(pat, '/') : NULL;
+            char *prov = sl ? xstrndup(pat, (size_t)(sl - pat)) : NULL;
+            if (unported_provider(prov)) json_free(json_arr_remove(chain, k - 1));
+            free(prov);
+        }
+    }
     if (cat) {
         g_defaults = json_take(cat, "defaults");
         json_t *provs = json_get_obj(cat, "providers");
         const char *pid;
         json_t *pv;
         json_obj_foreach(provs, i, pid, pv) {
+            if (unported_provider(pid)) continue;
             const char *mid;
             json_t *mv;
             json_obj_foreach(pv, j, mid, mv) {
@@ -1132,44 +1161,3 @@ bool catalog_context_tiers(const ai_model_t *m, int64_t *standard, int64_t *exte
     return true;
 }
 
-/* ---------- Factory Droid credit rates (catalog/src/models.ts getFactoryDroidCreditRate) ---------- */
-
-static int64_t parse_utc_instant(const char *s) {
-    struct tm tm = {0};
-    if (!s || sscanf(s, "%d-%d-%dT%d:%d:%d", &tm.tm_year, &tm.tm_mon, &tm.tm_mday, &tm.tm_hour, &tm.tm_min, &tm.tm_sec) != 6) return -1;
-    tm.tm_year -= 1900;
-    tm.tm_mon -= 1;
-    return (int64_t)timegm(&tm) * 1000;
-}
-
-bool ai_factory_droid_credit_rate(const ai_model_t *m, int64_t now, ai_credit_rate_t *out) {
-    memset(out, 0, sizeof *out);
-    const json_t *basev = m && m->raw ? json_get(m->raw, "factoryDroidCredits") : NULL;
-    if (!basev || !json_is_num(basev)) return false;
-    double base = json_get_num(m->raw, "factoryDroidCredits", 0);
-    out->rate = base;
-    const json_t *cards = str_eq(m->provider, "factory-droid") ? compat_factory_droid_credit_cards(m->id) : NULL;
-    if (!cards) return true;
-    /* the card due now: the latest at or before it, as for cost cards */
-    int64_t due_at = -1;
-    for (size_t i = 0; i < cards->u.obj.n; i++) {
-        const json_t *card = cards->u.obj.vals[i];
-        int64_t at = parse_utc_instant(json_get_str(card, "effectiveFrom"));
-        if (at >= 0 && at <= now && at > due_at) {
-            due_at = at;
-            out->rate = json_get_num(card, "input", base);
-        }
-    }
-    /* the earliest later card that changes the rate */
-    for (size_t i = 0; i < cards->u.obj.n; i++) {
-        const json_t *card = cards->u.obj.vals[i];
-        int64_t at = parse_utc_instant(json_get_str(card, "effectiveFrom"));
-        double r = json_get_num(card, "input", base);
-        if (at > now && r != out->rate && (!out->has_next || at < out->next_at)) {
-            out->has_next = true;
-            out->next_at = at;
-            out->next_rate = r;
-        }
-    }
-    return true;
-}

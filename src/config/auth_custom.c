@@ -836,9 +836,9 @@ static int otari_login(const actx_t *c, alogin_t *out, char **err) {
         }
         free(choice);
     }
-    actx_auth(c, "https://app.otari.ai/settings/api-keys", NULL,
-              "Create a workspace API key in Otari (Settings \xe2\x86\x92 API keys) and paste it here");
-    char *key = ask_key(c, "Paste your Otari workspace API key", "tk_...", err);
+    actx_auth(c, "https://app.otari.ai/keys", NULL,
+              "Create a workspace API key in Otari (API keys) and paste it here");
+    char *key = ask_key(c, "Paste your Otari workspace API key", "otk_v1_...", err);
     int rc = -1;
     if (key) {
         /* key-protected (401 without a key and with a bad one): the probe validates it in its own region, billing nothing */
@@ -1959,7 +1959,8 @@ int auth_custom_hook_login(const actx_t *c, const char *hook, alogin_t *out, cha
     return -1;
 }
 
-int auth_custom_hook_refresh(const char *hook, const char *provider, const json_t *stored, json_t **out, char **err) {
+int auth_custom_hook_refresh(const char *hook, const char *provider, const json_t *stored, json_t **out, bool *definitive,
+                             char **err) {
     if (str_eq(hook, "github-copilot")) {
         /* GitHub OAuth tokens stay directly usable: same token, far-future expiry */
         const char *rt = json_get_str(stored, "refresh") ? json_get_str(stored, "refresh") : "";
@@ -1973,6 +1974,7 @@ int auth_custom_hook_refresh(const char *hook, const char *provider, const json_
     if (str_eq(hook, "snowflake")) return snowflake_refresh(stored, out, err);
     if (str_eq(hook, "kiro-refresh")) return auth_kiro_refresh(stored, out, err);
     if (str_eq(hook, "google-ai-ultra")) return auth_google_ultra_refresh(stored, out, err);
+    if (str_eq(hook, "zai-project-token")) return auth_zai_refresh(stored, out, definitive, err);
     *err = xasprintf("auth rules reference unknown refresh hook \"%s\" (%s)", hook ? hook : "", provider);
     return -1;
 }

@@ -250,7 +250,9 @@ continuations print mode suppresses).
   but not injected: its notice teaches eval `agent()`/`workpool()`, which omc lacks.
 - **Guards** (`coding/guards.c`). `guards_on_event` runs the cross-turn tool-call loop guard at each turn end
   (`model.toolCallLoopGuard.*`, exempt by default `wait` and `vibe_wait`; identical calls repeated `threshold` turns, or
-  `threshold` consecutive turns whose every call named no tool, which the agent reports at turn end and which redirect
+  `threshold` consecutive turns made only of exempt polls whose result is flagged `noop` (an empty wait: transparent to
+  the repetition count otherwise), or `threshold` consecutive turns whose every call named no tool, which the agent
+  reports at turn end and which redirect
   with `unresolved-tool-call-loop-redirect.md`; the redirect is steered in and persisted as a `tool-call-loop-redirect`
   custom_message with its `kind`) and counts mutating tool results for the todo tracker; `guards_mid_run_nudge` steers the hidden
   `mid-run-todo-nudge`. After every run `app_prompt` / `app_prompt_hidden` call `guards_after_run`, which may append a
@@ -721,8 +723,10 @@ The main loop's latest request is kept warm (`providers.cacheWarming`: `off`, `s
 capped at `streaming`) only when the catalog declares the provider's refresh (`promptCacheRefresh`): `prewarm`, a
 `max_tokens: 0` request on the provider's own HTTPS endpoint (first-party Anthropic; sent non-streaming, it returns
 usage; a 400 stops warming the model for the rest of the session, with no replay fallback), or `replay` (Bedrock
-Converse), the request under a one-token output cap read to its terminal usage and priced with the session's mean
-billed replay output (512 tokens before the first). Other providers (OpenRouter, gateways, Factory Droid) let entries
+Converse), the request under the wire API's minimum output cap (16 tokens on Responses, OpenRouter's Responses route
+included; one on Messages and Converse, with adaptive thinking counted against it and an empty reply accepted) read to
+its terminal usage and priced with the session's mean
+billed replay output (512 tokens before the first). Other providers (OpenRouter, gateways) let entries
 expire ("provider has no prompt-cache refresh"). A decision is due at 90% of the tier's lifetime (the model's
 `promptCache`, else five minutes; at least ten seconds before expiry). While Anthropic's cache keepalive renews the
 entry's request (`cache_touch`, `providers.anthropic.cacheKeepalive`, on by default) the entry lives at least until the

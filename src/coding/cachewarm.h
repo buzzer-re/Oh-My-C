@@ -3,8 +3,8 @@
  * The main loop's latest request is refreshed at 90% of its tier's prompt-cache lifetime (the model's `promptCache`,
  * else five minutes; at least ten seconds before expiry), only while the conversation still matches it and only with
  * the refresh the catalog declares (`promptCacheRefresh`): a `max_tokens: 0` pre-warm on the provider's own endpoint
- * (first-party Anthropic; a 400 stops warming the model for the session), or a one-token replay read to its terminal
- * usage (Bedrock Converse) priced with the session's observed replay output (512-token prior); undeclared providers
+ * (first-party Anthropic; a 400 stops warming the model for the session), or a replay under the wire API's minimum
+ * output cap read to its terminal usage (Bedrock Converse) priced with the session's observed replay output (512-token prior); undeclared providers
  * let entries expire. While Anthropic's cache keepalive holds the entry, decisions wait until a minute before the hold
  * lapses. Idle phase: while the expected savings clear $0.05 (15% continuation, 30 min window). Streaming phase (ski
  * rental): while the refresh spend since the last request plus the next refresh stays within the cheapest buy-out:

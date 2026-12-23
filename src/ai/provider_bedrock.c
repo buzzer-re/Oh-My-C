@@ -680,7 +680,7 @@ static void resolve_options(const ai_model_t *m, const ai_stream_opts_t *o, bedr
             budget = custom_budget(o, e);
             if (budget < 0) budget = BEDROCK_CLAUDE_THINKING[e];
         }
-        if (!m->reasoning || base < 0 || budget <= 0) return;
+        if (o->cache_replay || !m->reasoning || base < 0 || budget <= 0) return;
         int64_t un = base + budget;
         r->max_tokens = m->max_tokens > 0 ? MIN(un, m->max_tokens) : un;
         return;

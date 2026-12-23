@@ -2103,8 +2103,8 @@ static json_t *model_json(const ai_model_t *m) {
             "allowsSyntheticReasoningContentForToolCalls", "replayReasoningContent", "qwenPreserveThinking",
             "qwenTemplateReasoningEffort", "requiresAssistantContentForToolCalls", "supportsPromptCacheBreakpoints",
             "isOpenRouterHost", "wireModelIdMode", "isVercelGatewayHost", "supportsStrictMode", "toolStrictMode",
-            "toolSchemaFlavor", "streamFirstEventTimeoutMs", "streamIdleTimeoutMs", "stripDeepseekSpecialTokens",
-            "streamMarkupHealingPattern", "reasoningDeltasMayBeCumulative", "emptyLengthFinishIsContextError",
+            "toolSchemaFlavor", "streamFirstEventTimeoutMs", "streamIdleTimeoutMs", "streamMarkupHealingPattern",
+            "reasoningDeltasMayBeCumulative", "emptyLengthFinishIsContextError",
             "usesOpenAIToolCallIdLimit", "dropThinkingWhenReasoningEffort", "nativeKimiK3Reasoning",
             "zaiReasoningEffortDialect", "clampOutputToModelMax", "stripImageInput", "rejectRootObjectUnion",
             "retryWithoutStrictOnGrammarError", "supportsPromptCacheKey"};

@@ -727,10 +727,28 @@ bool ai_usage_limit_text(const char *msg, int status) {
     return (status == 429 || status == 402) && (str_istr(msg, "status code (no body)") || str_istr(msg, "(empty response)"));
 }
 
+/* a case-insensitive phrase between word boundaries (`/\b<phrase>\b/i`) */
+static bool has_phrase(const char *text, const char *phrase) {
+    size_t n = strlen(phrase);
+    for (const char *p = text ? str_istr(text, phrase) : NULL; p; p = str_istr(p + 1, phrase))
+        if ((p == text || !word_ch(p[-1])) && !word_ch(p[n])) return true;
+    return false;
+}
+
+/* PROMPT_POLICY_REFUSAL_PATTERN */
+bool ai_prompt_policy_refusal(const char *text) {
+    return has_phrase(text, "your prompt was flagged as potentially violating our usage policy");
+}
+
+/* GEMINI_VERIFICATION_REQUIRED_PATTERN */
+bool ai_gemini_verification_required(const char *text) {
+    return has_phrase(text, "must be verified before it can continue using the Gemini API");
+}
+
 bool ai_provider_retryable_error(const char *message, int status) {
     const char *msg = message ? message : "";
     if (!status) status = message_status(msg);
-    if (ai_usage_limit_text(msg, status)) return false;
+    if (ai_usage_limit_text(msg, status) || ai_prompt_policy_refusal(msg)) return false;
     if (status >= 400 && status < 500 && status != 408 && status != 429) /* ALIYUN_MM_GATEWAY_PATTERN */
         return str_istr(msg, "provided url does not appear to be valid") || str_istr(msg, "download multimodal file timed out");
     static const char *const transient[] = {
@@ -758,7 +776,8 @@ bool ai_provider_retryable_error(const char *message, int status) {
         "received from peer", "1302", "unterminated string", "unexpected end of json input", "unexpected end of data",
         "unexpected eof", "end of file", "eof while parsing", "truncated", "stream disconnected before completion",
         "closed before response.completed", "stream was interrupted", "stream interrupted", "stream ended before",
-        "socket disconnected before secure tls connection", "stream event order", "before message_start",
+        "socket disconnected before secure tls connection", "upstream_http2_stream_error", "upstream http/2 stream failed",
+        "stream event order", "before message_start",
         "connection reset", "connection closed", "aborted"};
     if (any_istr(msg, transient, ARRAY_LEN(transient))) return true;
     /* MALFORMED_RESPONSE_FINISH_PATTERN: Gemini's MALFORMED_RESPONSE finish is a backend fault */

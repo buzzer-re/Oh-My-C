@@ -2,6 +2,7 @@
 #include <time.h>
 #include "coding/turn_recovery.h"
 #include "ai/leaked_thinking.h"
+#include "ai/markup_defuse.h"
 #include "ai/think_heal.h"
 #include "ai/provider_openai.h"
 #include "ai/tool_input_loop.h"
@@ -201,8 +202,8 @@ static void test_completions_request(void) {
     json_free(t.raw);
 }
 
-/* neutralizeDeepseekSpecialTokens: a zero-width space breaks `<｜…｜>` and `｜DSML｜` on the wire copy (omp 00a8501119,
- * 42bb9986c9); ASCII spellings stay */
+/* neutralizeDeepseekSpecialTokens: the defused wire copy (markup_defuse.c, omp 33862d0492) breaks `<｜…｜>` and `｜DSML｜`
+ * with a zero-width space; ASCII spellings stay */
 static void test_completions_deepseek_tokens(void) {
     tmodel_t t;
     model_init(&t, "{\"id\":\"deepseek-v4.1\",\"api\":\"openai-completions\",\"provider\":\"deepseek\",\"reasoning\":false,"
@@ -212,7 +213,9 @@ static void test_completions_deepseek_tokens(void) {
                      "\"stopReason\":\"toolUse\",\"content\":[{\"type\":\"toolCall\",\"id\":\"c1\",\"name\":\"ls\","
                      "\"arguments\":{\"q\":\"<\uff5cend\u2581of\u2581sentence\uff5c>\"}}]},"
                      "{\"role\":\"toolResult\",\"toolCallId\":\"c1\",\"toolName\":\"ls\",\"content\":[{\"type\":\"text\",\"text\":\"<\uff5cUser\uff5c>\"}]}]");
-    ai_context_t ctx = {.messages = msgs};
+    ai_context_t in = {.messages = msgs}, ctx;
+    md_wire_t *w = md_wire_defuse(&t.m, &in, &ctx);
+    CHECK(w && ctx.markup_defused);
     ai_stream_opts_t o;
     ai_stream_opts_init(&o);
     json_t *p = oaic_build_request(&t.m, &ctx, &o);
@@ -223,10 +226,118 @@ static void test_completions_deepseek_tokens(void) {
     const char *args = json_get_str(json_get_obj(json_at(json_get(json_at(m, 1), "tool_calls"), 0), "function"), "arguments");
     CHECK(args && strstr(args, "<\xe2\x80\x8b\xef\xbd\x9c" "end"));
     CHECK_STR(json_get_str(json_at(m, 2), "content"), "<\xe2\x80\x8b\xef\xbd\x9cUser\xef\xbd\x9c>");
+    /* stored history is untouched; a call copying a defused token gets it back as written */
+    CHECK(!strstr(json_get_str(json_at(msgs, 0), "content"), "\xe2\x80\x8b"));
+    json_t *call = J("{\"type\":\"toolCall\",\"id\":\"c2\",\"name\":\"ls\",\"arguments\":{\"q\":\"<\u200b\uff5cUser\uff5c>\"}}");
+    md_wire_restore_call(w, call);
+    md_wire_restore_call(w, call);
+    CHECK_STR(json_get_str(json_get(call, "arguments"), "q"), "<\xef\xbd\x9cUser\xef\xbd\x9c>");
+    json_free(call);
+    md_wire_free(w);
     json_free(p);
     json_free(msgs);
     json_free(t.raw);
 }
+
+/* tool-markup-defuse.ts (omp 33862d0492, 3f218ff424, 7ba1777765, ad7bc27711): openers the reply's scanners act on reach
+ * the model with a zero-width space, which comes back out of what it copies */
+#define ZW "\xe2\x80\x8b"
+static void check_pass(const ai_model_t *m, bool edit, const char *layer, const char *in, const char *want) {
+    char *got = md_defuse_text(m, edit, layer, in);
+    if (!want) {
+        CHECK(got == NULL);
+    } else {
+        CHECK_STR(got, want);
+        char *back = got ? md_restore_text(m, edit, str_eq(layer, "editResults") ? "content" : layer, got) : NULL;
+        if (!str_eq(layer, "editResults")) CHECK_STR(back, in);
+        free(back);
+    }
+    free(got);
+}
+
+static void test_markup_defuse(void) {
+    tmodel_t official, gateway, ds, enc;
+    model_init(&official, "{\"id\":\"gpt-5\",\"api\":\"openai-responses\",\"provider\":\"openai\",\"compat\":{\"officialEndpoint\":true}}");
+    model_init(&gateway, "{\"id\":\"m\",\"api\":\"openai-completions\",\"provider\":\"x\",\"compat\":{\"streamMarkupHealingPattern\":\"thinking\"}}");
+    model_init(&ds, "{\"id\":\"deepseek-v4\",\"api\":\"openai-completions\",\"provider\":\"x\",\"compat\":{\"streamMarkupHealingPattern\":\"dsml\"}}");
+    model_init(&enc, "{\"id\":\"deepseek-v4\",\"api\":\"openai-completions\",\"provider\":\"deepseek\","
+                     "\"compat\":{\"officialEndpoint\":true,\"neutralizeDeepseekSpecialTokens\":true}}");
+    /* nothing the official endpoint writes is parsed: no layer, no space anywhere */
+    check_pass(&official.m, false, "content", "<think>x</think> @@:open a", NULL);
+    /* reasoning tags off the official endpoint; an existing space is kept and one more added */
+    check_pass(&gateway.m, false, "content", "a <think>x</think> <thinking> ```thinking\ny <" ZW "think>",
+               "a <" ZW "think>x<" ZW "/think> <" ZW "thinking> `" ZW "``thinking\ny <" ZW ZW "think>");
+    check_pass(&gateway.m, false, "content", "@@:open a <tool_call>", NULL);
+    /* an edit payload tool: its headers in messages, but not in the system prompt */
+    check_pass(&official.m, true, "content", "@@:open a\nx @@:repn\n@@:opener", "@@" ZW ":open a\nx @@" ZW ":repn\n@@:opener");
+    check_pass(&official.m, true, "instructions", "@@:open a", NULL);
+    /* the edit tool's results keep column-zero headers (after backslashes) live: copy-ready retries */
+    check_pass(&official.m, true, "editResults", "@@:open a\n\\\\@@:find\n  12 | @@:rep", "@@:open a\n\\\\@@:find\n  12 | @@" ZW ":rep");
+    /* DeepSeek's call grammar: DSML at its bar, template tokens in every spelling, calls written as text cover edits */
+    check_pass(&ds.m, false, "content", "<\xef\xbd\x9c" "DSML\xef\xbd\x9ctool_calls> <|DSML|invoke> <tool_calls_begin\xef\xbd\x9c> @@:find",
+               "<\xef\xbd\x9c" ZW "DSML\xef\xbd\x9ctool_calls> <|" ZW "DSML|invoke> <" ZW "tool_calls_begin\xef\xbd\x9c> @@" ZW ":find");
+    /* DeepSeek's moved spellings are restored, never written */
+    char *r = md_restore_text(&ds.m, false, "content", "<" ZW "\xef\xbd\x9c" "DSML\xef\xbd\x9c <" ZW "\xef\xbd\x9cUser\xef\xbd\x9c>");
+    CHECK_STR(r, "<\xef\xbd\x9c" "DSML\xef\xbd\x9c <\xef\xbd\x9cUser\xef\xbd\x9c>");
+    free(r);
+    /* an encoder host on its official endpoint: only the encoder's tokens, ASCII ones stay */
+    check_pass(&enc.m, false, "content", "<\xef\xbd\x9c" "foo\xef\xbd\x9c> <|EOT|> <think>",
+               "<" ZW "\xef\xbd\x9c" "foo\xef\xbd\x9c> <|EOT|> <think>");
+    /* text written as tool calls: a call grammar, or no tool calling at all, while the setting allows it */
+    CHECK(md_writes_tool_calls_as_text(&ds.m, true) && !md_writes_tool_calls_as_text(&ds.m, false));
+    CHECK(!md_writes_tool_calls_as_text(&gateway.m, true));
+    json_set_bool(gateway.raw, "supportsTools", false);
+    CHECK(md_writes_tool_calls_as_text(&gateway.m, true));
+
+    /* the wire copy: stored history untouched, a refused call and its result shown as written, tools never defused */
+    json_t *sys = J("[\"<think> is a tag\"]");
+    json_t *msgs = J("[{\"role\":\"user\",\"content\":\"ok\"},"
+                     "{\"role\":\"assistant\",\"content\":[{\"type\":\"toolCall\",\"id\":\"c1\",\"name\":\"bash\","
+                     "\"arguments\":{\"__parseError\":\"bad\",\"__rawJson\":\"<think>\"}},"
+                     "{\"type\":\"toolCall\",\"id\":\"c2\",\"name\":\"edit\",\"arguments\":{\"input\":\"@@:open a <think>\"}}]},"
+                     "{\"role\":\"toolResult\",\"toolCallId\":\"c1\",\"toolName\":\"bash\",\"content\":[{\"type\":\"text\",\"text\":\"<think>\"}]},"
+                     "{\"role\":\"toolResult\",\"toolCallId\":\"c2\",\"toolName\":\"edit\",\"content\":[{\"type\":\"text\",\"text\":\"@@:open a\\n> @@:find\"}]}]");
+    ai_context_t in = {.system_prompt = sys, .messages = msgs, .edit_payload_tool = "edit"}, out;
+    md_wire_t *w = md_wire_defuse(&gateway.m, &in, &out);
+    CHECK(w && out.markup_defused && out.messages != msgs && json_at(out.messages, 0) == json_at(msgs, 0));
+    CHECK_STR(json_sv(json_at(out.system_prompt, 0)), "<" ZW "think> is a tag");
+    json_t *asst = json_at(out.messages, 1);
+    CHECK(json_at(out.messages, 2) == json_at(msgs, 2));
+    CHECK_STR(json_get_str(json_get(json_at(json_get(asst, "content"), 0), "arguments"), "__rawJson"), "<think>");
+    CHECK_STR(json_get_str(json_get(json_at(json_get(asst, "content"), 1), "arguments"), "input"), "@@:open a <" ZW "think>");
+    CHECK_STR(json_get_str(json_at(json_get(json_at(out.messages, 3), "content"), 0), "text"), "@@:open a\n> @@" ZW ":find");
+    CHECK_STR(json_get_str(json_get(json_at(json_get(json_at(msgs, 1), "content"), 1), "arguments"), "input"), "@@:open a <think>");
+    /* a copied header stays defused in the edit's own call, comes back for any other tool */
+    json_t *edit = J("{\"type\":\"toolCall\",\"name\":\"edit\",\"arguments\":{\"input\":\"@@" ZW ":open b <" ZW "think>\"}}");
+    json_t *bash = J("{\"type\":\"toolCall\",\"name\":\"bash\",\"arguments\":{\"cmd\":\"@@" ZW ":open b\"}}");
+    md_wire_restore_call(w, edit);
+    md_wire_restore_call(w, bash);
+    CHECK_STR(json_get_str(json_get(edit, "arguments"), "input"), "@@" ZW ":open b <think>");
+    CHECK_STR(json_get_str(json_get(bash, "arguments"), "cmd"), "@@:open b");
+    json_free(edit);
+    json_free(bash);
+    md_wire_free(w);
+    /* nothing to defuse: dispatched as it is (marked defused, so no inner layer defuses it again) */
+    json_t *plain = J("[{\"role\":\"user\",\"content\":\"hello\"}]");
+    ai_context_t pin = {.messages = plain}, pout;
+    CHECK(md_wire_defuse(&gateway.m, &pin, &pout) == NULL && pout.messages == plain && pout.markup_defused);
+    json_free(plain);
+    /* the reply's visible text comes back too */
+    json_t *reply = J("{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"<" ZW "think> and @@" ZW ":find\"}]}");
+    md_restore_reply_text(reply, &gateway.m, true);
+    CHECK_STR(json_get_str(json_at(json_get(reply, "content"), 0), "text"), "<think> and @@:find");
+    json_free(reply);
+    char *payload = md_restore_edit_payload("@@" ZW ":find <" ZW "think>", &gateway.m);
+    CHECK_STR(payload, "@@" ZW ":find <think>");
+    free(payload);
+    json_free(sys);
+    json_free(msgs);
+    json_free(official.raw);
+    json_free(gateway.raw);
+    json_free(ds.raw);
+    json_free(enc.raw);
+}
+#undef ZW
 
 /* an unresolved blob:sha256 image (bare or data-URL-wrapped, no url) goes out as a text placeholder (omp 8222377c47,
  * fb80ddbb5c); a url wins over stale blob data */
@@ -363,6 +474,89 @@ static void test_completions_dialects(void) {
  * only as reasoning.text entries; a plain field arriving after them is a mirror; the entries replay verbatim */
 /* omp c901ebe54f / 482af2ba1a: GitHub Copilot's `reasoning_opaque` (reasoning-opaque-replay) is kept with the turn and
  * replayed with the `reasoning_text` summary to the model that issued it; not when its call ids were rewritten */
+/* omp 095302eeaa / 1b89fe0b08: SubQ's encrypted `rt1.` reasoning traces are held, stored as redacted thinking and replayed
+ * on the reasoning field; plain reasoning that stops matching flushes as thinking; other models stream them as text */
+/* omp fe49f72a2f / 66a3f86a38 / 2995eb3ae7: LiteLLM's Chat Completions `usage.cost` (streaming too) replaces the
+ * token-price estimate, split across the components by share; a missing or invalid cost keeps the estimate */
+static void test_litellm_reported_cost(void) {
+    tmodel_t t;
+    model_init(&t, "{\"id\":\"claude-opus-5-5\",\"api\":\"openai-completions\",\"provider\":\"litellm\","
+                   "\"cost\":{\"input\":3,\"output\":15,\"cacheRead\":0,\"cacheWrite\":0},\"compat\":{}}");
+    CHECK(ai_reports_completions_cost(&t.m));
+    static const char *const frames[] = {
+        "data: {\"id\":\"c\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"},\"finish_reason\":\"stop\"}],"
+        "\"usage\":{\"prompt_tokens\":1000,\"completion_tokens\":1000,\"cost\":1.7e308}}\n\ndata: [DONE]\n\n",
+        "data: {\"id\":\"c\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"},\"finish_reason\":\"stop\"}],"
+        "\"usage\":{\"prompt_tokens\":1000000,\"completion_tokens\":1000000,\"cost\":-1}}\n\ndata: [DONE]\n\n"};
+    for (int i = 0; i < 2; i++) {
+        oaic_stream_t *st = oaic_stream_new(&t.m, NULL, NULL);
+        int rc = feed_sse(oaic_stream_on_sse, st, frames[i], 4096);
+        json_t *msg = oaic_stream_finish(st, rc, NULL);
+        const json_t *c = json_get_obj(json_get_obj(msg, "usage"), "cost");
+        double in = json_get_num(c, "input", 0), out = json_get_num(c, "output", 0);
+        if (i == 0) /* a share of the charge, never charge * scale: no overflow */
+            CHECK(json_get_num(c, "total", 0) == 1.7e308 && isfinite(in) && in > 0 && isfinite(out) && out > in);
+        else
+            CHECK(json_get_num(c, "total", 0) == in + out && in > 0);
+        json_free(msg);
+    }
+    json_free(t.raw);
+}
+
+static void test_encrypted_reasoning_trace(void) {
+    tmodel_t t;
+    model_init(&t, "{\"id\":\"subq-savant-1.4\",\"api\":\"openai-completions\",\"provider\":\"subq\",\"reasoning\":true,"
+                   "\"compat\":{\"reasoningContentField\":\"reasoning\",\"encryptedReasoningTrace\":true}}");
+    const char *sse =
+        "data: {\"id\":\"c\",\"choices\":[{\"index\":0,\"delta\":{\"reasoning\":\"rt1.\"}}]}\n\n"
+        "data: {\"id\":\"c\",\"choices\":[{\"index\":0,\"delta\":{\"reasoning\":\"2.QUJD\"}}]}\n\n"
+        "data: {\"id\":\"c\",\"choices\":[{\"index\":0,\"delta\":{\"reasoning\":\"RA==\"}}]}\n\n"
+        "data: {\"id\":\"c\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"},\"finish_reason\":\"stop\"}]}\n\n"
+        "data: [DONE]\n\n";
+    oaic_stream_t *st = oaic_stream_new(&t.m, NULL, NULL);
+    int rc = feed_sse(oaic_stream_on_sse, st, sse, 4096);
+    json_t *msg = oaic_stream_finish(st, rc, NULL);
+    json_t *c = json_get(msg, "content");
+    CHECK(json_len(c) == 2);
+    CHECK_STR(json_get_str(json_at(c, 0), "type"), "redactedThinking");
+    CHECK_STR(json_get_str(json_at(c, 0), "data"), "rt1.2.QUJDRA==");
+    CHECK_STR(json_get_str(json_at(c, 1), "text"), "hi");
+    json_t *msgs = json_arr();
+    json_push(msgs, J("{\"role\":\"user\",\"content\":\"hi\"}"));
+    json_push(msgs, msg);
+    json_push(msgs, J("{\"role\":\"user\",\"content\":\"again\"}"));
+    ai_context_t ctx = {.messages = msgs};
+    ai_stream_opts_t o;
+    ai_stream_opts_init(&o);
+    json_t *p = oaic_build_request(&t.m, &ctx, &o);
+    CHECK_STR(json_get_str(json_at(json_get(p, "messages"), 1), "reasoning"), "rt1.2.QUJDRA==");
+    json_free(p);
+    json_free(msgs);
+    /* reasoning that stops looking like a trace flushes whole as thinking */
+    st = oaic_stream_new(&t.m, NULL, NULL);
+    rc = feed_sse(oaic_stream_on_sse, st,
+                  "data: {\"id\":\"c\",\"choices\":[{\"index\":0,\"delta\":{\"reasoning\":\"rt\"}}]}\n\n"
+                  "data: {\"id\":\"c\",\"choices\":[{\"index\":0,\"delta\":{\"reasoning\":\"hm, plan\"}}]}\n\n"
+                  "data: {\"id\":\"c\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\n",
+                  4096);
+    msg = oaic_stream_finish(st, rc, NULL);
+    CHECK_STR(json_get_str(block_of(msg, "thinking", 0), "thinking"), "rthm, plan");
+    json_free(msg);
+    /* a trace held when the stream drops is content: the turn is incomplete */
+    st = oaic_stream_new(&t.m, NULL, NULL);
+    rc = feed_sse(oaic_stream_on_sse, st, "data: {\"id\":\"c\",\"choices\":[{\"index\":0,\"delta\":{\"reasoning\":\"rt1.2.QU\"}}]}\n\n", 4096);
+    msg = oaic_stream_finish(st, rc, NULL);
+    CHECK_STR(json_get_str(msg, "errorMessage"), "OpenAI completions stream closed before a finish_reason was received");
+    json_free(msg);
+    json_del(t.m.compat, "encryptedReasoningTrace");
+    st = oaic_stream_new(&t.m, NULL, NULL);
+    rc = feed_sse(oaic_stream_on_sse, st, sse, 4096);
+    msg = oaic_stream_finish(st, rc, NULL);
+    CHECK_STR(json_get_str(block_of(msg, "thinking", 0), "thinking"), "rt1.2.QUJDRA==");
+    json_free(msg);
+    json_free(t.raw);
+}
+
 static void test_reasoning_opaque(void) {
     tmodel_t t;
     model_init(&t, "{\"id\":\"gemini-3.5-pro\",\"api\":\"openai-completions\",\"provider\":\"github-copilot\",\"reasoning\":true,"
@@ -406,7 +600,26 @@ static void test_reasoning_opaque(void) {
                   4096);
     msg = oaic_stream_finish(st, rc, NULL);
     CHECK(!block_of(msg, "thinking", 0));
+    CHECK_STR(json_get_str(msg, "errorMessage"), "500 boom");
     json_free(msg);
+    /* omp e22e9b5d74: an in-band `server_error` frame carries the 500 a host would answer, so it classifies transient;
+     * a code that is no status and an unmapped type leave the message bare */
+    static const char *const inband[][2] = {
+        {"{\"error\":{\"message\":\"stream_interrupted: malformed answer\",\"type\":\"server_error\",\"code\":\"stream_interrupted\"}}",
+         "500 stream_interrupted: malformed answer"},
+        {"{\"error\":{\"message\":\"slow\",\"code\":\" 429 \"}}", "429 slow"},
+        {"{\"error\":{\"message\":\"odd\",\"type\":\"invalid_request_error\",\"code\":\"bad_thing\"}}", "odd"},
+        {"{\"error\":{\"type\":\"server_error\"}}", "500 Provider returned an in-band OpenAI completions stream error"}};
+    for (size_t i = 0; i < ARRAY_LEN(inband); i++) {
+        char *frame = xasprintf("data: %s\n\n", inband[i][0]);
+        st = oaic_stream_new(&t.m, NULL, NULL);
+        rc = feed_sse(oaic_stream_on_sse, st, frame, 4096);
+        msg = oaic_stream_finish(st, rc, NULL);
+        CHECK_STR(json_get_str(msg, "errorMessage"), inband[i][1]);
+        if (i == 0) CHECK(ai_provider_retryable_error(json_get_str(msg, "errorMessage"), 0));
+        json_free(msg);
+        free(frame);
+    }
     json_free(t.raw);
 }
 
@@ -712,6 +925,36 @@ static void test_codex_degenerate_tool_input(void) {
     CHECK(json_len(json_get(msg, "content")) == 0);
     json_free(msg);
     sb_free(&sse);
+    /* omp 06f95fa07c: a streamed usage_limit_reached keeps its future reset deadline; a past one adds nothing */
+    long long future = now_ms() / 1000 + 3600;
+    char *ev = xasprintf("event: error\ndata: {\"type\":\"error\",\"status\":429,\"error\":{\"type\":\"usage_limit_reached\","
+                         "\"message\":\"The usage limit has been reached\",\"resets_at\":%lld}}\n\n", future);
+    st = oair_stream_new(&t.m, NULL, NULL);
+    rc = feed_sse(oair_stream_on_sse, st, ev, 4096);
+    msg = oair_stream_finish(st, rc, NULL);
+    char *iso = iso8601_from_ms(future * 1000), *want = xasprintf("Error Code unknown: The usage limit has been reached retry-after=%s", iso);
+    CHECK_STR(json_get_str(msg, "errorMessage"), want);
+    CHECK(ai_extract_retry_hint(NULL, want) > 3500 * 1000LL);
+    json_free(msg);
+    free(ev);
+    free(iso);
+    free(want);
+    ev = xasprintf("event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"usage_limit_reached\",\"message\":\"m\","
+                   "\"resets_at\":%lld}}\n\n", future - 7200);
+    st = oair_stream_new(&t.m, NULL, NULL);
+    rc = feed_sse(oair_stream_on_sse, st, ev, 4096);
+    msg = oair_stream_finish(st, rc, NULL);
+    CHECK_STR(json_get_str(msg, "errorMessage"), "Error Code unknown: m");
+    CHECK(json_get_int(msg, "errorId", 0) == 0);
+    json_free(msg);
+    free(ev);
+    /* omp 21e3e5a033: a gateway's in-band upstream_stream_truncated is a retryable Codex failure code */
+    st = oair_stream_new(&t.m, NULL, NULL);
+    rc = feed_sse(oair_stream_on_sse, st, "event: error\ndata: {\"type\":\"error\",\"error\":{\"code\":\"upstream_stream_truncated\","
+                                          "\"message\":\"upstream ended early\"}}\n\n", 4096);
+    msg = oair_stream_finish(st, rc, NULL);
+    CHECK(json_get_int(msg, "errorId", 0) == (AIE_CLASS | AIE_TRANSIENT));
+    json_free(msg);
     json_free(t.raw);
 }
 
@@ -1197,6 +1440,30 @@ static void test_responses_request(void) {
     CHECK_STR(json_get_str(json_at(json_get(p2, "input"), 0), "role"), "developer");
     CHECK_STR(json_get_str(json_at(json_get(p2, "input"), 0), "content"), "sys prompt");
     json_free(p2);
+    /* omp e68c89a358: GPT-5.6+ (breakpoint-capable) requests send no session prompt_cache_key and mark the static
+     * system prompt (before `<project-context>`) as the shared cache head, 12h under long retention */
+    json_set_bool(t.m.compat, "supportsPromptCacheBreakpoints", true);
+    json_t *sys3 = J("[\"static\",\"tail\",\"<project-context>x</project-context>\"]");
+    ai_context_t ctx3 = ctx;
+    ctx3.system_prompt = sys3;
+    o.cache_retention = "long";
+    p2 = oair_build_request(&t.m, &ctx3, &o);
+    CHECK(json_get(p2, "prompt_cache_key") == NULL && json_get(p2, "prompt_cache_retention") == NULL);
+    json_t *in3 = json_get(p2, "input");
+    CHECK_STR(json_get_str(json_at(in3, 0), "content"), "static");
+    CHECK_STR(json_sv(json_path(in3, "1.content.0.type")), "input_text");
+    CHECK_STR(json_sv(json_path(in3, "1.content.0.text")), "tail");
+    CHECK_STR(json_sv(json_path(in3, "1.content.0.prompt_cache_breakpoint.mode")), "explicit");
+    CHECK_STR(json_sv(json_path(in3, "1.content.0.prompt_cache_breakpoint.ttl")), "12h");
+    CHECK_STR(json_get_str(json_at(in3, 2), "content"), "<project-context>x</project-context>");
+    json_free(p2);
+    o.cache_retention = "none";
+    p2 = oair_build_request(&t.m, &ctx3, &o);
+    CHECK_STR(json_sv(json_path(json_get(p2, "input"), "1.content")), "tail");
+    json_free(p2);
+    o.cache_retention = NULL;
+    json_free(sys3);
+    json_del(t.m.compat, "supportsPromptCacheBreakpoints");
     json_del(t.m.compat, "uncachedInstructions");
 
     json_free(p);
@@ -2322,6 +2589,12 @@ static void test_retry_hints(void) {
     CHECK(!ai_provider_retryable_error("401 invalid api key", 0));
     CHECK(!ai_provider_retryable_error("429 You exceeded your current quota: insufficient_quota", 0));
     CHECK(!ai_provider_retryable_error("content_filter blocked", 0));
+    /* omp 89ed25a16a: a usage-policy verdict on the prompt is never replayed, even under a 5xx */
+    CHECK(!ai_provider_retryable_error("500 Invalid prompt: your prompt was flagged as potentially violating our usage policy.", 500));
+    CHECK(ai_prompt_policy_refusal("Your prompt was flagged as potentially violating our usage policy"));
+    CHECK(!ai_prompt_policy_refusal("your prompt was flagged as potentially violating our usage policyx"));
+    /* omp 7f5e4b9229: a relay's upstream HTTP/2 stream failure is a transport drop */
+    CHECK(ai_provider_retryable_error("upstream_http2_stream_error: Upstream HTTP/2 stream failed", 0));
 }
 
 typedef struct {
@@ -2683,6 +2956,7 @@ static void test_in_flight_slots(void) {
 }
 
 int main(void) {
+    test_markup_defuse();
     test_in_flight_slots();
     test_openrouter_reasoning_replay();
     test_inference_session_headers();
@@ -2705,6 +2979,8 @@ int main(void) {
     test_reasoning_details();
     test_copilot_aiu_chat();
     test_reasoning_opaque();
+    test_encrypted_reasoning_trace();
+    test_litellm_reported_cost();
     test_gemini_thought_signatures();
     test_split_tool_calls();
     test_wrap_tool_result_json();

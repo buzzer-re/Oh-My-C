@@ -309,6 +309,9 @@ typedef struct {
      * forced tool_choice and structured output end in an error without sending. Callers gate it on the catalog's
      * promptCachePrewarm policy. */
     bool prewarm;
+    /* omp cacheReplay: a prompt-cache replay takes the wire API's minimum output cap, adaptive thinking included (no
+     * thinking headroom added on Anthropic Messages or Bedrock Converse) */
+    bool cache_replay;
     const char *session_id;      /* prompt-cache key / affinity */
     const char *prompt_cache_key; /* prompt_cache_key when it differs from session_id (side requests); NULL = session_id */
     const char *parent_session_id; /* the conversation a side request branches from (omp parentSessionId) */
@@ -381,6 +384,10 @@ typedef struct {
     json_t *messages;      /* array of messages (borrowed) */
     json_t *tools;         /* array of {name, description, parameters} (borrowed, may be NULL) */
     bool drop_encrypted_reasoning; /* Responses: replay no earlier turn's encrypted reasoning (a refused replay's retry) */
+    /* the name of the edit payload tool among `tools` (omp Tool.editPayload: the sloppy edit tool), NULL when none: its
+     * headers are defused in the request (markup_defuse.h) */
+    const char *edit_payload_tool;
+    bool markup_defused; /* omp Context.markupDefused: the wire copy is already defused */
 } ai_context_t;
 
 /* ---------- events ---------- */
@@ -458,6 +465,9 @@ typedef struct {
      * call's toolcall_end waits for aib_finish; indices of the closed calls, in close order */
     bool defer_toolcall_end;
     VEC(int) deferred_tc;
+    /* applyReportedUsageCost: the gateway's authoritative charge (USD) for the request, < 0 when none was reported;
+     * every cost recomputation keeps it */
+    double reported_cost;
 } ai_builder_t;
 
 void aib_init(ai_builder_t *b, const ai_model_t *m, ai_event_cb cb, void *ud);
@@ -469,6 +479,13 @@ void aib_open_block(ai_builder_t *b, bool thinking);
 void aib_set_thinking_signature(ai_builder_t *b, const char *sig); /* on current or last thinking block */
 void aib_set_text_signature(ai_builder_t *b, const char *sig);
 void aib_redacted_thinking(ai_builder_t *b, const char *data);
+/* applyProviderReportedCost over an OpenAI-compatible `usage` object: the provider's `reported-cost` mode ("total":
+ * `cost` is the USD charge; "credits": a BYOK turn adds `cost_details.upstream_inference_cost`), or with
+ * `completions_cost` (catalog reportsCompletionsCost) `cost` as is. A valid charge replaces the token-price estimate,
+ * split across the components in proportion. */
+void aib_provider_reported_cost(ai_builder_t *b, const json_t *raw_usage, bool completions_cost);
+/* catalog reportsCompletionsCost: Chat Completions `usage.cost` is the authoritative USD charge (LiteLLM) */
+bool ai_reports_completions_cost(const ai_model_t *m);
 /* an empty thinking block {thinking: "", thinkingSignature, summary: false} appended after the content, with its
  * thinking_start/thinking_end (a signed reply without thinking text keeps its signature for the next turn) */
 void aib_signed_empty_thinking(ai_builder_t *b, const char *sig);
@@ -532,6 +549,12 @@ const char *ai_zero_rate_limit_header(const http_headers_t *h);
 int64_t ai_retry_after_from_headers(const http_headers_t *h);
 /* isProviderRetryableError over a finished error message (+ HTTP status, 0 = unknown) */
 bool ai_provider_retryable_error(const char *message, int status);
+/* isPromptPolicyRefusal: OpenAI's usage-policy verdict on the prompt itself (error text or a raw body); every
+ * credential, transport and replay is refused alike */
+bool ai_prompt_policy_refusal(const char *text);
+/* isGeminiVerificationRequiredText: Google AI Studio's verification gate on a Gemini account; the sign-in is valid and
+ * only the user can clear it, so it is an account policy (parked, not invalidated) */
+bool ai_gemini_verification_required(const char *text);
 /* getShouldRetryFromHeaders: the server's `x-should-retry` verdict, 1 true, 0 false, -1 absent or unrecognised */
 int ai_should_retry_verdict(const http_headers_t *h);
 /* account-level usage/quota wording (rate-limit.ts matchesUsageLimitText, approximated); status 0 = unknown */
@@ -639,6 +662,11 @@ json_t *ai_openai_remote_compact(const ai_model_t *m, const char *api_key, const
                                  const char *instructions, const char *session_id, volatile sig_atomic_t *cancel, char **err,
                                  int *status);
 
+/* systemPromptCacheAnchor: index of the system prompt segment (string, or object with `text`) a prompt-cache head
+ * breakpoint closes: the last one before the first that varies by session or directory (`<memories>`,
+ * `<project-context>`); the last segment when the first already varies or none does; -1 without segments */
+long ai_system_prompt_cache_anchor(const json_t *segments);
+
 /* Default reasoning token budget for effort levels (token-budget providers). */
 int64_t ai_thinking_budget(const ai_model_t *m, ai_effort_t e, const json_t *custom_budgets);
 
@@ -658,15 +686,6 @@ json_t *provider_devin_stream(const ai_model_t *, const ai_context_t *, const ai
 json_t *provider_cursor_stream(const ai_model_t *, const ai_context_t *, const ai_stream_opts_t *, ai_event_cb, void *);
 /* provider "gitlab-duo" (any of its chat APIs): direct-access token + GitLab Cloud Connector proxy */
 json_t *provider_gitlab_duo_stream(const ai_model_t *, const ai_context_t *, const ai_stream_opts_t *, ai_event_cb, void *);
-/* getFactoryDroidCreditRate: the Standard Credits rate at `now` (ms): the `input` of the dated `credit-rates` card due
- * then, else the base rate, and the next dated change to it. False for models without a credit rate. */
-typedef struct {
-    double rate;
-    bool has_next;
-    double next_rate;
-    int64_t next_at; /* Unix ms */
-} ai_credit_rate_t;
-bool ai_factory_droid_credit_rate(const ai_model_t *m, int64_t now, ai_credit_rate_t *out);
 
 /* api "gitlab-duo-agent": Duo Workflow Service over WebSocket */
 json_t *provider_gitlab_duo_workflow_stream(const ai_model_t *, const ai_context_t *, const ai_stream_opts_t *, ai_event_cb, void *);

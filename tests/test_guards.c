@@ -470,7 +470,56 @@ static void request_loop_guard(void) {
     for (int i = 0; i < 3; i++) json_free(g_fake.seen[i]);
 }
 
+/* omp a1bc067bc6: empty exempt polls (`noop`) count in a streak of their own and are transparent to the repetition hash */
+static json_t *turn_msg(const char *name, const char *id) {
+    char *j = xasprintf("{\"role\":\"assistant\",\"content\":[{\"type\":\"toolCall\",\"id\":\"%s\",\"name\":\"%s\","
+                        "\"arguments\":{\"p\":1}}]}", id, name);
+    json_t *m = json_parse_str(j);
+    free(j);
+    return m;
+}
+
+static char *turn(guards_t *g, const char *name, bool noop, int *count) {
+    json_t *m = turn_msg(name, "c1");
+    char *r = xasprintf("[{\"role\":\"toolResult\",\"toolCallId\":\"c1\",\"content\":[]%s}]", noop ? ",\"noop\":true,\"useless\":true" : "");
+    json_t *res = json_parse_str(r);
+    char *hit = guards_loop_observe(g, m, res, NULL, count);
+    json_free(m);
+    json_free(res);
+    free(r);
+    return hit;
+}
+
+static void noop_poll_streak(void) {
+    guards_t *g = guards_new();
+    int count = 0;
+    char *hit = NULL;
+    /* a repeated read alternating with empty waits: the waits hide nothing, the read trips at the threshold (5) */
+    for (int i = 0; i < 4 && !hit; i++) {
+        hit = turn(g, "read", false, &count);
+        if (!hit) hit = turn(g, "wait", true, &count);
+    }
+    CHECK(!hit);
+    hit = turn(g, "read", false, &count);
+    CHECK(str_eq(hit, "read") && count == 5);
+    free(hit);
+    guards_free(g);
+    /* five empty waits in a row are their own loop; a non-empty turn resets the streak */
+    g = guards_new();
+    hit = NULL;
+    for (int i = 0; i < 4 && !hit; i++) hit = turn(g, "wait", true, &count);
+    CHECK(!hit);
+    free(turn(g, "read", false, &count));
+    for (int i = 0; i < 4 && !hit; i++) hit = turn(g, "wait", true, &count);
+    CHECK(!hit);
+    hit = turn(g, "wait", true, &count);
+    CHECK(str_eq(hit, "wait") && count == 5);
+    free(hit);
+    guards_free(g);
+}
+
 int main(void) {
+    noop_poll_streak();
     explicit_nulls();
     expected_parameters();
     request_loop_guard();

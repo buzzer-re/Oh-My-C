@@ -88,7 +88,8 @@ static void test_custom_policy(void) {
     CHECK(str_eq(json_get_str(c, "reasoningDisableMode"), "qwen-enable-thinking-false"));
     CHECK(json_get_bool(c, "qwenPreserveThinking", false) && json_get_bool(c, "replayReasoningContent", false));
     CHECK(json_get_bool(c, "clampOutputToModelMax", false) && str_eq(json_get_str(c, "toolSchemaFlavor"), "grammar"));
-    CHECK(json_get_int(c, "streamFirstEventTimeoutMs", -1) == 0 && json_get_int(c, "streamIdleTimeoutMs", 0) == 300000);
+    /* a loopback URL keeps the default first-event deadline (omp 3cc1991824) and the local idle floor */
+    CHECK(!json_get(c, "streamFirstEventTimeoutMs") && json_get_int(c, "streamIdleTimeoutMs", 0) == 300000);
     json_free(m);
     /* the same id on a remote host: Qwen dialect, no local-backend knobs */
     m = resolved("remote", "https://api.example.com/v1", "{\"id\":\"qwen3.6-27b\",\"reasoning\":true}");
@@ -270,47 +271,6 @@ static void check_cell(const char *provider, const char *id, bool full, const ch
     free(c);
 }
 
-/* omp d174e191..b918fe76: the Standard Credits rate in force, from dated `credit-rates` cards */
-static void test_credit_rates(void) {
-    const ai_model_t *sol = catalog_find("factory-droid", "gpt-5.6-sol");
-    CHECK(sol != NULL);
-    if (!sol) return;
-    ai_credit_rate_t cr;
-    int64_t aug21 = 1787270400000LL, nov5 = 1793836800000LL, nov22 = 1795305600000LL; /* 2026, UTC */
-    CHECK(ai_factory_droid_credit_rate(sol, nov5, &cr));
-    CHECK(cr.rate == 1.6 && cr.has_next && cr.next_rate == 2 && cr.next_at == nov22);
-    /* passing the boundary: the standard rate, nothing further */
-    CHECK(ai_factory_droid_credit_rate(sol, nov22, &cr));
-    CHECK(cr.rate == 2 && !cr.has_next);
-    /* before any card: the base rate; the promotion is the next change */
-    CHECK(ai_factory_droid_credit_rate(sol, aug21, &cr));
-    CHECK(cr.rate == 2 && cr.has_next && cr.next_rate == 1.6);
-    /* a model without dated cards keeps its base rate */
-    const ai_model_t *opus = catalog_find("factory-droid", "claude-opus-5-5");
-    CHECK(opus && ai_factory_droid_credit_rate(opus, nov5, &cr) && cr.rate == 1.6 && !cr.has_next);
-    /* no credit rate at all */
-    const ai_model_t *other = catalog_find("anthropic", "claude-opus-5-5");
-    CHECK(other && !ai_factory_droid_credit_rate(other, nov5, &cr));
-    /* the row shows the badge beside the dollar reference; a credit-charged model is never `free` */
-    tui_theme_set(tui_theme_builtin("titanium", TUI_COLOR_TRUECOLOR));
-    tui_sym_set_preset("unicode");
-    ui_model_browser_t *b = ui_model_browser_new();
-    ui_model_browser_add(b, opus);
-    ui_model_browser_done_adding(b);
-    strvec_t rows = {0};
-    ui_model_browser_render(b, 140, &rows);
-    bool badge = false;
-    for (size_t i = 0; i < rows.n; i++) {
-        char *p = tui_strip_ansi(rows.v[i]);
-        badge |= strstr(p, "$4/20 1.6\xc3\x97") != NULL;
-        free(p);
-    }
-    CHECK(badge);
-    CHECK(!ui_model_is_free(opus));
-    strvec_free(&rows);
-    ui_model_browser_free(b);
-}
-
 /* omp e66cb977c7: Claude Fable / Mythos 5.2, discovered-row repairs, Mythos 5.1+ prefix binding, slow-role default */
 static void test_fable_52(void) {
     const ai_model_t *f = catalog_find("anthropic", "claude-fable-5-2"), *my = catalog_find("anthropic", "claude-mythos-5-2");
@@ -340,6 +300,33 @@ static void test_fable_52(void) {
     /* the slow role prefers Fable 5.2 right after the Codex Sol rows */
     json_t *slow = json_get_arr(catalog_role_defaults(), "slow");
     CHECK(str_eq(json_sv(json_at(slow, 2)), "anthropic/claude-fable-5-2"));
+}
+
+/* omp 3cc1991824 / 1ab6723248 / 24b371f737: only the local serving engines' rules make the first event unbounded; a
+ * loopback URL alone (possibly a proxy to a remote API) keeps the default deadline and the local idle floor */
+/* getEffectiveTokenCost: a row's dated rate card in force replaces its base rates (Jev 1.16, omp 146e0325cc / ee1a743a90) */
+static void test_dated_rates(void) {
+    const ai_model_t *m = catalog_register(json_parse_str(
+        "{\"id\":\"dated-1\",\"provider\":\"dated\",\"api\":\"openai-completions\",\"compat\":{},\"cost\":{\"input\":1,\"output\":1,"
+        "\"cacheRead\":0,\"cacheWrite\":0,\"timeBased\":{\"effectiveRates\":[{\"effectiveFrom\":-8640000000000000,\"input\":1,"
+        "\"output\":1},{\"effectiveFrom\":0,\"input\":2,\"output\":3},{\"effectiveFrom\":4102444800000,\"input\":9,\"output\":9}],"
+        "\"offPeakMultiplier\":1,\"peakWindows\":[]}}}"));
+    CHECK(m && m->cost_input == 2 && m->cost_output == 3);
+}
+
+static void test_local_first_event(void) {
+    static const char *const rows[][3] = {{"ollama", "http://localhost:11434/v1", "0"},
+                                          {"llama.cpp", "http://127.0.0.1:8080/v1", "0"},
+                                          {"sglang", "http://127.0.0.1:30000/v1", "0"},
+                                          {"my-proxy", "http://127.0.0.1:4000/v1", NULL}};
+    for (size_t i = 0; i < ARRAY_LEN(rows); i++) {
+        json_t *m = resolved(rows[i][0], rows[i][1], "{\"id\":\"some-model\"}");
+        const json_t *fe = json_get(json_get(m, "compat"), "streamFirstEventTimeoutMs");
+        if (rows[i][2]) CHECK(json_is_num(fe) && json_get_int(json_get(m, "compat"), "streamFirstEventTimeoutMs", -1) == 0);
+        else CHECK(fe == NULL || json_is_null(fe));
+        CHECK(json_get_int(json_get(m, "compat"), "streamIdleTimeoutMs", 0) == 300000);
+        json_free(m);
+    }
 }
 
 /* omp 503d43fbb5: a models.yml `compat.disabledThinking` on an anthropic-messages model is kept */
@@ -413,10 +400,9 @@ static void test_catalog_policy(void) {
     CHECK(json_is_bool(ws) && ws->u.b);
     CHECK(compat_catalog_policy("openai", "openai-completions", "gpt-5.5", "supportsWebsockets") == NULL);
     CHECK(compat_catalog_policy("openai-codex", "openai-codex-responses", "gpt-5.5", "supportsWebsockets") == NULL);
-    CHECK(catalog_find("factory-droid", "muse-spark-1.3") && catalog_find("factory-droid", "gemini-4-argon"));
     /* Muse Ember 1.1 text loops: semantic loop guard on every host's 1.1 line, never 1.0 (omp f6866939e2) */
     static const char *const ember[][3] = {{"opencode-go", "muse-ember-1.1-free", "semantic"}, {"meta", "muse-ember-1.1", "semantic"},
-                                           {"openrouter", "meta/muse-ember-1.1:free", "semantic"}, {"meta", "muse-ember-1.0", NULL},
+                                           {"openrouter", "meta/muse-ember-1.1", "semantic"}, {"meta", "muse-ember-1.0", NULL},
                                            {"opencode-go", "subq-savant-1.4-free", NULL}};
     for (size_t i = 0; i < sizeof ember / sizeof *ember; i++) {
         const ai_model_t *em = catalog_find(ember[i][0], ember[i][1]);
@@ -852,8 +838,9 @@ int main(void) {
     setenv("OMC_CODING_AGENT_DIR", dir, 1);
     setenv("OMC_NO_LOCAL_DISCOVERY", "1", 1);
     test_scoped_model_search();
+    test_local_first_event();
+    test_dated_rates();
 
-    test_credit_rates();
     test_catalog_policy();
     test_fable_52();
     test_anthropic_disabled_thinking();
@@ -878,13 +865,26 @@ int main(void) {
         const ai_model_t *rl = catalog_find("refuseless", "glm-5.3-abliterated");
         CHECK(rl && model_clamp_effort(rl, EFFORT_MEDIUM) == EFFORT_HIGH && model_clamp_effort(rl, EFFORT_XHIGH) == EFFORT_MAX);
         CHECK(rl && model_clamp_effort(rl, EFFORT_MINIMAL) == EFFORT_LOW);
+        /* omp 01f5149569: DeepSeek V4 folds medium and xhigh into high (`thinking-effort-aliases`), discovered rows too */
+        json_t *ds = resolved("deepseek", "https://api.deepseek.com", "{\"id\":\"deepseek-v4-pro\",\"reasoning\":true}");
+        check_json(json_get(json_get(ds, "thinking"), "effortMap"), "{\"medium\":\"high\",\"xhigh\":\"high\"}", "deepseek v4 aliases");
+        json_free(ds);
+        /* omp af1af5eaf9: Gemini Helium keeps the minimal level the other Gemini 4 tiers reject, default high */
+        json_t *he = resolved("google", "https://generativelanguage.googleapis.com/v1beta",
+                              "{\"id\":\"gemini-helium\",\"api\":\"google-generative-ai\",\"reasoning\":true}");
+        check_json(json_get(json_get(he, "thinking"), "efforts"), "[\"minimal\",\"low\",\"medium\",\"high\",\"xhigh\"]", "helium ladder");
+        CHECK(str_eq(json_get_str(json_get(he, "thinking"), "defaultLevel"), "high"));
+        json_free(he);
     }
     /* providers present in omp's catalog but absent from its bundled rows */
     CHECK(catalog_find("charm-hyper", "glm-5.3") || catalog_find("charm-hyper", "deepseek-v4-flash-0731"));
-    bool droid = false;
+    /* omp 291e2dfde6 removed Factory Droid; Stencil (omp-hosted) is not ported: neither loads, logs in or heads a chain */
     for (size_t i = 0; i < catalog_count(); i++)
-        if (str_eq(catalog_at(i)->provider, "factory-droid")) droid = true;
-    CHECK(droid);
+        CHECK(!str_eq(catalog_at(i)->provider, "factory-droid") && !str_eq(catalog_at(i)->provider, "stencil"));
+    CHECK(!catalog_provider_info("stencil"));
+    json_t *au;
+    json_arr_foreach(catalog_auth_providers(), i, au) CHECK(!str_eq(json_get_str(au, "id"), "stencil") &&
+                                                             !str_eq(json_get_str(au, "id"), "factory-droid"));
 
     /* built-in local / web pseudo-providers: keyless, with omp's kinds */
     CHECK(catalog_provider_keyless("local") && catalog_provider_keyless("web") && catalog_provider_keyless("ollama"));
@@ -908,7 +908,7 @@ int main(void) {
     /* model_perf: tps over total duration, ttft only when 0 < ttft < duration */
     double tps, ttft, n;
     CHECK(!model_perf_get("anthropic/claude-opus-4-8", &tps, &ttft, &n));
-    check_cell("anthropic", "claude-opus-4-8", true, "~85t/s"); /* the bundled output speed (omp 19e696e080; v19.7.0 catalog) */
+    check_cell("anthropic", "claude-opus-4-8", true, "~84t/s"); /* the bundled output speed (omp 19e696e080; v19.8.6 catalog) */
     check_cell("anthropic", "claude-sonnet-4-5", true, "");      /* no bundled speed */
     model_perf_record("anthropic/claude-opus-4-8", 500, 4000, 800);
     model_perf_record("anthropic/claude-opus-4-8", 100, 1000, 5000); /* bogus ttft ignored */

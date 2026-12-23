@@ -36,23 +36,28 @@ followed by its result, text and thinking on the first call and without the turn
   default level), headers and `compat` flags. Compat values shared by most models of an API are
   stored once per API (`defaults`), and `model_compat_get()` returns the row override or else the
   API default.
+- A row's dated `cost.timeBased.effectiveRates` card already in force at load replaces its base rates (Jev 1.16's
+  introductory price, Gemini 4's repricing); omp's peak/off-peak schedule is not carried.
 - Provider metadata and login descriptors come from `assets/providers.json.z`: env var names,
   default models, base URLs, and the auth registry used by `omc login`.
+- Stencil Cloud (omp's hosted pass) is not ported: its rows, provider entry, login descriptor and `stencil/...`
+  role-chain entries are dropped at load, so nothing lists or resolves to it and each role chain starts at the entry
+  omp falls through to without a Stencil login.
 - Custom providers and models come from `<agent dir>/models.yml` (or `models.yaml` / `models.json`)
   in omp's format. `apiKey` is an env var name or a literal. `catalog_register()` adds discovered
   models at runtime.
 - Custom and discovered models have no bundled policy row, so `compat_detect.c` builds one the way omp does.
   `compat_finalize_custom()` (finalizeCustomModel, models.yml) first fills what the entry leaves out from its bundled
   reference (`compat_ref_lookup`: identity/reference.ts, tried through the bracket, namespace, `:cloud`, marker and
-  case variants of the id; the largest limits win; `charm-hyper` / `factory-droid` rows are excluded because omp only
-  discovers them online), else omp's defaults (free, text, 128000 / 16384; `reasoning` stays unset: no evidence, see
+  case variants of the id; the largest limits win; `charm-hyper` rows are excluded because omp only discovers them
+  online), else omp's defaults (free, text, 128000 / 16384; `reasoning` stays unset: no evidence, see
   "Thinking-capability probes"). `compat_resolve_model()`
   (buildModel, also used for discovered models) then computes the identity (taxonomy with overrides and variant
   collapse; a `collapsed` revision prefix, `gpt-` and `claude-`, reads two lone digits as major.minor, so `gpt-52-codex`
   is GPT-5.2 and `claude-opus-45` Claude 4.5, while `gpt-oss-20b` has no revision), resolves the rule cascade (`assets/compat_rules.json.z`: per axis, the matching rule with the greatest
   exactness, dimensions and priority wins), builds the API's compat record (loopback and private-network URLs count as a
-  local backend: `replayReasoningContent`, `clampOutputToModelMax`, `grammar` tool schemas, a 300 s idle timeout, no
-  first-event timeout; Qwen ids use the `qwen` dialect, so requests carry `enable_thinking`, on local backends
+  local backend: `replayReasoningContent`, `clampOutputToModelMax`, `grammar` tool schemas, a 300 s idle timeout (the
+  first-event wait is unbounded only for the local serving engines whose rules declare it, not for any loopback URL); Qwen ids use the `qwen` dialect, so requests carry `enable_thinking`, on local backends
   `preserve_thinking`, and never `store`), applies wire axes and then `compat` (provider under model; known keys only),
   resolves the thinking ladder, and applies catalog corrections. Explicit prices, limits, kind and `promptCache` win
   afterwards. A resolved record is complete, so the per-API catalog defaults do not fill its unset keys; a custom
@@ -248,6 +253,37 @@ strongest matching rule level winning (server identity over card `owned_by` over
 reloads the models config. The data (`endpointTypes`, `endpointTypeAliases`, `endpointTypeDetection`, the catalog
 provider ids) rides in `assets/compat_rules.json.z`.
 
+### Defused markup in requests (`markup_defuse.c`)
+
+omp's `tool-markup-defuse.ts`: markup a reply's scanners act on, copied by the model out of a file, page or
+message, must not heal into a call, an applied edit or hidden reasoning. So `ai_stream_dispatch` sends a defused
+wire copy (every provider but `cursor-agent`; stored history is never touched, tool definitions never defused):
+each opener gets a zero-width space (`<\u200bthink>`), an existing one is kept and one more added, and one is taken back
+out of the arguments of the calls the reply makes (at `toolcall_end` and in the final message) and, after inline
+edit recovery, out of the reply's visible text (the agent loop). The openers depend on the model:
+
+- reasoning tags (`<think>`, `</think>`, `<thinking>`, `<scratchpad>`, ` ```thinking `, the Gemma and Harmony
+  channels) off the official endpoint;
+- the catalog's call grammar (`streamMarkupHealingPattern` `dsml`, `kimi` or `qwen`): DeepSeek's DSML bar, its
+  template tokens in every spelling and its encoder-token shape; Kimi's section and call tokens; Qwen's
+  `<tool_call(s)>`. A model with a call grammar also gets the sloppy edit headers defused;
+- DeepSeek's encoder tokens (`neutralizeDeepseekSpecialTokens`: any fullwidth-bar `<｜…｜>` token and `｜DSML｜`);
+  replayed reasoning is defused too there. This replaces the old outgoing neutralizer on chat completions;
+- the sloppy edit headers (`@@:open`, `@@:find`, `@@:rep`, `@@:repn`, `@@:before`, `@@:after`) in messages when
+  the request offers the sloppy edit tool (`agent_tool_t.edit_payload`), never in the system prompt (which
+  documents the format). The edit tool's own calls keep only the other markup (a copied header stays defused in
+  its `input`, and the sloppy parser reads `@@\u200b:` as a text row and restores it); its results keep column-zero
+  headers live (copy-ready retries) while quoted file excerpts are defused.
+
+DeepSeek moves the space when it copies (behind the bar of a template token, behind the `<` of a DSML tag): those
+spellings are restored too, never written. A call refused for arguments that never parsed (`__parseError`) and
+its result are shown as written. A request with nothing to defuse goes out unchanged.
+
+`tools.textToolCalls` (default on, omp `writesToolCallsAsText`): inline edit recovery (`edit.recoverInlineEdits`)
+runs only for a model that writes its tool calls as text (catalog `supportsTools: false`, or a call grammar) while
+the setting is on; for every other model an edit payload in a reply stays text. omc has no in-band dialects or call
+grammars for the setting to switch off besides.
+
 ### Leaked reasoning markup (`leaked_thinking.c`, `think_heal.c`)
 
 Some models put their reasoning idioms into the visible text instead of a reasoning field: ` ```thinking `
@@ -261,7 +297,9 @@ Healing happens at two levels, as in omp:
   it, like every reasoning-field block, `summary: false`: the model's own trace). Once a reasoning field
   (`reasoning_content`, Ollama `thinking`, Mistral thinking parts) has streamed, thinking the healer
   recovers from the content is dropped. Only the thinking scanner is ported: the Kimi, DeepSeek DSML and
-  Qwen in-band tool-call grammars of the `kimi`/`dsml`/`qwen` patterns are not.
+  Qwen in-band tool-call grammars of the `kimi`/`dsml`/`qwen` patterns are not. The catalog assigns those
+  grammars only by rule (`stream-markup-healing-pattern`: DeepSeek models, Kimi K2, Kimi and Qwen on Ollama's
+  API); otherwise the pattern is `thinking` (none on the official OpenAI endpoint).
 - **Central** (`wrapLeakedThinkingStream`, `healLeakedThinking`): `ai_stream()` re-projects every
   provider's stream unless `ai_reaches_official_endpoint()` (omp `reachesOfficialEndpoint`: compat
   `officialEndpoint`, and for a first-party Anthropic model the request-time base URL, `ANTHROPIC_BASE_URL`
@@ -307,10 +345,10 @@ back as an assistant message with `stopReason: "error"` and `errorMessage`.
 | API (`model.api`) | omc file | omp file(s) | Wire |
 |---|---|---|---|
 | `anthropic-messages` | `provider_anthropic.c` | `providers/anthropic.ts`, `anthropic-identity.ts`, `claude-code-fingerprint.ts` | SSE; API key or Claude OAuth identity (Claude Code headers/fingerprint) |
-| `openai-completions`, `openrouter` | `provider_openai_completions.c` | `openai-completions.ts`, `openai-shared.ts` | SSE; per-model compat flags, reasoning formats |
-| `openai-responses`, `azure-openai-responses`, `openai-codex-responses` | `provider_openai_responses.c` | `openai-responses.ts`, `azure-openai-responses.ts`, `openai-codex-responses.ts` | SSE; Azure api-version and deployment map, Codex ChatGPT backend (JWT account header, `store:false`, the session under `session-id` only, and the client `version` from `codex_version.c`: `PI_AI_CODEX_CLIENT_VERSION`, else the newer of the 0.169.0 pin and `<agent dir>/codex-client-version.json`, which a background fetch of npm's `@openai/codex` latest refreshes every 6 h; the system prompt rides as a leading `model.base_instructions` developer item with id `msg_<uuidv5(uuidv5(OID, prompt_cache_key), text)>` instead of top-level `instructions`, on `/responses/compact` too) |
+| `openai-completions`, `openrouter` | `provider_openai_completions.c` | `openai-completions.ts`, `openai-shared.ts` | SSE; per-model compat flags, reasoning formats; a provider's `reportedCost` (`total`: LiteLLM, `credits`: OpenRouter and ClinePass, which add a BYOK turn's `cost_details.upstream_inference_cost`) or LiteLLM's `reportsCompletionsCost` makes `usage.cost` replace the token-price estimate (Responses too), split across the components by share; with `encryptedReasoningTrace` (SubQ) reasoning deltas that can still be an `rt1.<version>.<base64>` trace are held, a complete trace is stored as a `redactedThinking` block and replayed on the reasoning field |
+| `openai-responses`, `azure-openai-responses`, `openai-codex-responses` | `provider_openai_responses.c` | `openai-responses.ts`, `azure-openai-responses.ts`, `openai-codex-responses.ts` | SSE; GPT-5.6+ (`supportsPromptCacheBreakpoints`) sends no session `prompt_cache_key` (Chat Completions too) and marks the system prompt item before the first `<memories>` / `<project-context>` segment with `prompt_cache_breakpoint` (`ttl: "12h"` under long retention), the cache head sessions share; Azure api-version and deployment map, Codex ChatGPT backend (JWT account header, `store:false`, the session under `session-id` only, and the client `version` from `codex_version.c`: `PI_AI_CODEX_CLIENT_VERSION`, else the newer of the 0.169.0 pin and `<agent dir>/codex-client-version.json`, which a background fetch of npm's `@openai/codex` latest refreshes every 6 h; the system prompt rides as a leading `model.base_instructions` developer item with id `msg_<uuidv5(uuidv5(OID, prompt_cache_key), text)>` instead of top-level `instructions`, on `/responses/compact` too) |
 | `google-generative-ai`, `google-vertex` | `provider_google.c` (+ `google_schema.c`, `google_auth.c`) | `google.ts`, `google-vertex.ts`, `google-shared.ts`, `google-auth.ts` | SSE `streamGenerateContent`; Vertex via API key or Application Default Credentials |
-| `google-interactions` | `provider_google_interactions.c` (+ `dpop.c`, `config/auth_google_ultra.c`) | `google-interactions.ts`, `registry/oauth/google-ai-ultra.ts`, `dpop.ts` | SSE `interactions:createPerUserQuota` (Google AI Ultra sign-in): stateless step history with `store:false`, signed `thought` steps replayed ahead of what they sign, the plan's own refusal copy; a non-success `interaction.completed` status reports the interaction's own `errors` (`message (code)`), so `malformed_tool_call` gets the corrective retry; the refresh token is DPoP-bound (ES256 device key) |
+| `google-interactions` | `provider_google_interactions.c` (+ `dpop.c`, `config/auth_google_ultra.c`) | `google-interactions.ts`, `registry/oauth/google-ai-ultra.ts`, `dpop.ts` | SSE `interactions:createPerUserQuota` (Google AI Ultra sign-in): stateless step history with `store:false`, signed `thought` steps replayed ahead of what they sign, the plan's own refusal copy (Gemini's account-verification 403 keeps Google's text and verify-account link); a non-success `interaction.completed` status reports the interaction's own `errors` (`message (code)`), so `malformed_tool_call` gets the corrective retry; the refresh token is DPoP-bound (ES256 device key) |
 | `ollama-chat` | `provider_ollama.c` | `ollama.ts` | NDJSON `POST /api/chat` |
 | `bedrock-converse-stream` | `provider_bedrock.c` (+ `aws.c`) | `amazon-bedrock.ts`, `aws-*.ts` | AWS event-stream; SigV4 or bearer key |
 | `cursor-agent` | `provider_cursor.c` (+ `cursor_proto.c`, `pb.c`) | `cursor.ts`, `connect-frame.ts`, `cursor-proto.ts` | Connect + protobuf over HTTP/1.1 RunSSE + BidiAppend |
@@ -318,7 +356,7 @@ back as an assistant message with `stopReason: "error"` and `errorMessage`.
 | provider `gitlab-duo` (on anthropic/completions/responses APIs) | `provider_gitlab_duo.c` | `gitlab-duo.ts` | direct-access token exchange, then GitLab Cloud Connector proxy through the matching provider above |
 | `gitlab-duo-agent` | `provider_gitlab_duo_workflow.c` | `gitlab-duo-workflow.ts` | Duo Workflow Service over WebSocket |
 | `kiro-api` | `kiro.c` (+ `aws.c`; login `config/auth_kiro.c`) | `providers/kiro/{transform,stream}.ts`, `catalog/src/wire/kiro*.ts`, `discovery/kiro.ts` | AWS JSON 1.0 `GenerateAssistantResponse` with the Kiro CLI 3.2.0 identity headers, AWS event-stream reply; the roster is discovered per credential (below) |
-| `typesafe`, `openrouter-decisions`, `openai-decisions`, `workers-ai-systemone`, `liquid-systemone`, `nace-systemone`, `google-decisions` (judgment only) | `judgment_native.c` | `ai/src/judgment/{native,systemone,openai-decisions,google-decisions}.ts` | typed-question APIs used by the eval judge chain, not by chat; a gateway 502 `upstream_credentials_exhausted` is not retried |
+| `typesafe`, `openrouter-decisions`, `openai-decisions`, `workers-ai-systemone`, `liquid-systemone`, `nace-systemone`, `subq-systemone`, `google-decisions` (judgment only) | `judgment_native.c` | `ai/src/judgment/{native,systemone,openai-decisions,google-decisions}.ts` | typed-question APIs used by the eval judge chain, not by chat; a gateway 502 `upstream_credentials_exhausted` is not retried; SubQ Snap posts beside the chat endpoint's `/v1` with `{mediaType, base64}` images; a `noul` answer outside [0, 1] fails the judgment, and a rejected response's billed usage still counts |
 
 The catalog also lists APIs omc does not serve (`local-inference`, images, video, embeddings,
 rerank, transcription, speech, `web-search`, `openai-decisions`). Selecting one yields an
@@ -512,9 +550,9 @@ shows once per model per session, when the session switches to one of the provid
 
 | Engine | File | Covers |
 |---|---|---|
-| `oauth-code` | `auth.c` + `auth_engine.c` | authorize URL with upstream param order/encoding, PKCE, state, local callback server with port fallback, paste-code, after-exchange hooks (Google project provisioning, Codex profile, Anthropic identity, Z.ai key minting) |
+| `oauth-code` | `auth.c` + `auth_engine.c` | authorize URL with upstream param order/encoding, PKCE, state, local callback server with port fallback, paste-code, after-exchange hooks (Google project provisioning, Codex profile, Anthropic identity, Z.ai project access tokens: the biz token kept as `refresh` reissues them through the `zai` row's `zai-project-token` refresh hook; a rejected biz token or a login from before project tokens is definitive) |
 | `device-code` | `auth_engine.c` | RFC 8628 with interval / `slow_down` / expiry / denial, templated endpoints, OIDC discovery (xAI), JWT-claim fields |
-| `api-key` | `auth_engine.c` | prompt, normalization, optional validation probes (chat completions / anthropic messages / models endpoint; a models-endpoint probe naming a `model` rejects a key whose roster lacks it as not entitled to the login, 403) |
+| `api-key` | `auth_engine.c` | prompt, normalization, optional validation probes (chat completions / anthropic messages / models endpoint / a one-question System One judgment for SubQ, whose model list is public; a models-endpoint probe naming a `model` rejects a key whose roster lacks it as not entitled to the login, 403) |
 | custom hooks | `auth_custom.c` | GitHub Copilot, Cursor, Devin CLI seat key (`devin-cli`), Windsurf Enterprise (`devin-windsurf`), Codex device, Alibaba coding/token plan, Xiaomi, Perplexity, Cloudflare AI Gateway / Workers AI, Snowflake, Kilo, Mistral Vibe browser sign-in (mints a plain API key) |
 | `kiro-login` / `kiro-refresh` | `auth_kiro.c` | Kiro: IAM Identity Center (Start URL + OIDC region, AWS SSO-OIDC device grant, then the profile picker over the partition's regions, GovCloud included), Builder ID, Google/GitHub (Kiro's social device flow; the poll's profile ARN, else a listed profile, else the CLI's default), `ksk_` API key (pinned to `KIRO_API_REGION` or the one bootstrap region that accepts it, stored as the codec JSON). Each login mints a random `accountId`. Refresh: the OIDC token endpoint for device logins, the Kiro auth service (which may move the profile) for social ones; unrecoverable failures say "run /login kiro again" (omp also disables the row) |
 

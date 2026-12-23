@@ -22,13 +22,14 @@ lt_run() { # session-dir model prompt [env...]
 lt_run "$LT_SESS/a" mock/mock-1 'chunks:["<thin", "king>step one", " and two</thi", "nking>The answer."]'
 check "leaked tag healed" '[{"type": "thinking", "thinking": "step one and two", "summary": false, "duration": "ms"}, {"type": "text", "text": "The answer."}]' \
     python3 -I "$T/lt_check.py" saved "$LT_SESS/a"
-lt_run "$LT_SESS/b" mock/mock-1 'chunks:["reasoning behind the opener", "</think>Answer."]'
+# tags spelled \u003c: a reasoning tag the prompt shows live reaches the model defused (omp 33862d0492)
+lt_run "$LT_SESS/b" mock/mock-1 'chunks:["reasoning behind the opener", "\u003c/think>Answer."]'
 check "prefilled opener" '[{"type": "thinking", "thinking": "reasoning behind the opener", "duration": "ms"}, {"type": "text", "text": "Answer."}]' \
     python3 -I "$T/lt_check.py" saved "$LT_SESS/b"
 lt_run "$LT_SESS/c" mock/mock-1 'chunks:["```thinking\nfenced\n", "```\nreply"]'
 check "thinking fence" '[{"type": "thinking", "thinking": "fenced\n", "summary": false, "duration": "ms"}, {"type": "text", "text": "\nreply"}]' \
     python3 -I "$T/lt_check.py" saved "$LT_SESS/c"
-lt_run "$LT_SESS/d" mock/mock-1 'chunks:[["r", "native"], "<think>leak</think>visible"]'
+lt_run "$LT_SESS/d" mock/mock-1 'chunks:[["r", "native"], "\u003cthink>leak\u003c/think>visible"]'
 check "native wins" '[{"type": "thinking", "thinking": "native", "thinkingSignature": "reasoning_content", "summary": false, "duration": "ms"}, {"type": "text", "text": "visible"}]' \
     python3 -I "$T/lt_check.py" saved "$LT_SESS/d"
 (cd "$T/work" && timeout 30 "$B" --model mock/mock-1 --session-dir "$LT_SESS/a" -c -p "say:again" </dev/null >/dev/null 2>&1)

@@ -971,7 +971,7 @@ static char *identity_key(const char *provider, const json_t *c) {
     const char *acc = json_get_str(c, "accountId"), *proj = json_get_str(c, "projectId"), *org = json_get_str(c, "orgId");
     acc = acc && *acc ? acc : NULL, proj = proj && *proj ? proj : NULL, org = org && *org ? org : NULL;
     char *r = NULL;
-    if (str_eq(provider, "anthropic") || str_eq(provider, "openai-codex") || str_eq(provider, "factory-droid")) {
+    if (str_eq(provider, "anthropic") || str_eq(provider, "openai-codex")) {
         char *base = email ? xasprintf("email:%s", email) : acc ? xasprintf("account:%s", acc) : proj ? xasprintf("project:%s", proj) : NULL;
         if (base) r = org ? xasprintf("%s|org:%s", base, org) : xstrdup(base);
         else if (org) r = xasprintf("org:%s", org);

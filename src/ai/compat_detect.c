@@ -72,19 +72,6 @@ static bool arr_has(const json_t *arr, const char *s) {
     return false;
 }
 
-const json_t *compat_factory_droid_credit_cards(const char *model_id) {
-    json_t *rule;
-    json_arr_foreach(json_get_arr(rules(), "cascade"), i, rule) {
-        const json_t *cards = json_get_obj(json_get_obj(json_get_obj(rule, "catalog"), "creditRates"), "effectiveRates");
-        if (!cards || !arr_has(json_get_arr(rule, "providers"), "factory-droid")) continue;
-        json_t *m;
-        json_arr_foreach(json_get_arr(rule, "models"), k, m) {
-            if (str_eq(json_get_str(m, "kind"), "exact") && str_eq(json_get_str(m, "value"), model_id)) return cards;
-        }
-    }
-    return NULL;
-}
-
 /* ---------- identity (compat/taxonomy.ts classifyModel, lenient) ---------- */
 
 /* cascade.ts globMatch: anchored `*` wildcards */
@@ -858,12 +845,9 @@ static bool official_openai(const char *provider, const char *url) {
     return url_host(url, host, sizeof host) && !strcmp(host, "api.openai.com");
 }
 
-static const char *healing_pattern(const char *provider, const model_identity_t *idn, const char *url) {
-    /* the Kimi Code providers own the pattern in their provider rules (`stream-markup-healing-pattern "kimi"`) */
-    if (str_eq(provider, "moonshot") ||
-        (is_cls(idn, "kimi") && idn->family && str_starts(idn->family, "k2")))
-        return "kimi";
-    if (is_cls(idn, "deepseek")) return "dsml";
+/* detectStreamMarkupHealing: official OpenAI heals nothing; everything else heals reasoning only. A tool-call grammar
+ * (`dsml`, `kimi`, `qwen`) turns text into calls, so only a `stream-markup-healing-pattern` rule assigns one. */
+static const char *healing_pattern(const char *provider, const char *url) {
     return official_openai(provider, url) ? NULL : "thinking";
 }
 
@@ -951,7 +935,7 @@ static json_t *chat_compat(const char *provider, const char *backend, const char
                       : qwen && (fireworks || URL("venice")) ? "openai"
                       : URL("alibabaDashscope") || qwen      ? "qwen"
                                                              : "openai";
-    const char *heal = healing_pattern(provider, idn, u);
+    const char *heal = healing_pattern(provider, u);
 
     json_t *c = json_obj();
     json_set_bool(c, "supportsStore", !nonstandard);
@@ -1005,9 +989,9 @@ static json_t *chat_compat(const char *provider, const char *backend, const char
     json_set_str(c, "toolStrictMode", cerebras_host ? "all_strict" : "mixed");
     if (moonshot || kimi) json_set_str(c, "toolSchemaFlavor", "moonshot-mfjs");
     else if (local_compat) json_set_str(c, "toolSchemaFlavor", "grammar");
-    if (local_serving) json_set_int(c, "streamFirstEventTimeoutMs", 0);
+    /* the local engine providers declare `stream-first-event-timeout-ms 0` in their rules; a loopback URL alone keeps
+     * the default first-event deadline: it can be a proxy in front of a remote API (omp 3cc1991824, 24b371f737) */
     if (idle > 0) json_set_int(c, "streamIdleTimeoutMs", idle);
-    json_set_bool(c, "stripDeepseekSpecialTokens", false);
     json_set_bool(c, "neutralizeDeepseekSpecialTokens", false);
     if (official_openai(provider, u)) json_set_bool(c, "officialEndpoint", true);
     if (heal) json_set_str(c, "streamMarkupHealingPattern", heal);
@@ -1171,20 +1155,16 @@ static json_t *responses_compat(const char *provider, const char *backend, const
     json_set_bool(c, "rejectRootObjectUnion", false);
     json_set_bool(c, "retryWithoutStrictOnGrammarError", false);
     if (openrouter && anthropic_model) json_set_str(c, "cacheControlFormat", "anthropic");
-    json_set_bool(c, "stripDeepseekSpecialTokens", false);
-    const char *heal = healing_pattern(provider, idn, u);
+    const char *heal = healing_pattern(provider, u);
     if (heal) json_set_str(c, "streamMarkupHealingPattern", heal);
     json_set_bool(c, "reasoningDeltasMayBeCumulative", false);
     json_set_bool(c, "emptyLengthFinishIsContextError", false);
     json_set_bool(c, "usesOpenAIToolCallIdLimit", false);
-    if (local_serving) {
-        json_set_int(c, "streamFirstEventTimeoutMs", 0);
-        json_set_int(c, "streamIdleTimeoutMs", 300000);
-    } else {
-        json_t *fe = json_get(user, "streamFirstEventTimeoutMs"), *it = json_get(user, "streamIdleTimeoutMs");
-        if (fe) json_set(c, "streamFirstEventTimeoutMs", json_clone(fe));
-        if (it) json_set(c, "streamIdleTimeoutMs", json_clone(it));
-    }
+    /* the first-event budget is the rules' (local engine providers declare 0) or the user's */
+    json_t *fe = json_get(user, "streamFirstEventTimeoutMs"), *it = json_get(user, "streamIdleTimeoutMs");
+    if (fe) json_set(c, "streamFirstEventTimeoutMs", json_clone(fe));
+    if (local_serving) json_set_int(c, "streamIdleTimeoutMs", 300000);
+    else if (it) json_set(c, "streamIdleTimeoutMs", json_clone(it));
 #undef ON
 #undef URL
     apply_wire(c, ax->wire, api);
@@ -1334,6 +1314,8 @@ static json_t *ollama_compat(const json_t *user, const axes_t *ax) {
     static const char *const declared[] = {"supportsSamplingParams"};
     json_t *c = json_obj();
     json_set_bool(c, "stripThinkingHistory", false);
+    /* reasoning only; a tool-call grammar is a rule's to assign (see healing_pattern) */
+    json_set_str(c, "streamMarkupHealingPattern", "thinking");
     apply_wire(c, ax->wire, "ollama-chat");
     apply_overrides(c, user, declared, ARRAY_LEN(declared));
     return c;
@@ -1446,13 +1428,15 @@ static bool default_supports_display(const char *api, const model_identity_t *id
     return (str_eq(api, "anthropic-messages") || str_eq(api, "bedrock-converse-stream")) && anthropic_adaptive_gen(idn, 4, 7);
 }
 
-/* mergeEffortMap: detected Fireworks remap, rule map, configured map; only the ladder's efforts. Owned or NULL. */
-static json_t *merge_effort_map(const char *api, const char *provider, const char *url, const json_t *rule_map, const json_t *compat,
+/* mergeEffortMap: detected Fireworks remap, rule map, configured map; only the ladder's efforts. Owned or NULL. `rule` is
+ * the resolved thinking axes (`effortMap`, and the alias-only `effortAliases`). */
+static json_t *merge_effort_map(const char *api, const char *provider, const char *url, const json_t *rule, const json_t *compat,
                                 const json_t *efforts) {
+    const json_t *rule_map = json_get_obj(rule, "effortMap"), *rule_aliases = json_get_obj(rule, "effortAliases");
     bool fw = (str_eq(api, "openai-completions") || str_eq(api, "openrouter")) && model_on(provider, url ? url : "", "fireworks");
     const json_t *cfg = json_get_obj(compat, "reasoningEffortMap");
     if (cfg && !json_len(cfg)) cfg = NULL;
-    if (!fw && !rule_map && !cfg) return NULL;
+    if (!fw && !rule_map && !rule_aliases && !cfg) return NULL;
     json_t *merged = json_obj();
     if (fw) json_set_str(merged, "minimal", "none");
     const char *k;
@@ -1467,10 +1451,12 @@ static json_t *merge_effort_map(const char *api, const char *provider, const cha
         json_set(out, json_sv(e), json_clone(mapped));
     }
     json_free(merged);
-    /* effortAliases: rule entries that send an unserved effort to a served tier (`medium "high"` on a low/high/max
-     * ladder), which clamping follows instead of stepping down; wire-value maps never alias */
-    for (int i = 0; rule_map && i < 6; i++) {
+    /* effortAliases: rule entries (`thinking-effort-aliases`, or `thinking-effort-map`, which wins) that send an
+     * unserved effort to a served tier (`medium "high"` on a low/high/max ladder), which clamping follows instead of
+     * stepping down; entries for served efforts and wire-value maps never alias (omp 01f5149569) */
+    for (int i = 0; (rule_map || rule_aliases) && i < 6; i++) {
         const char *target = json_get_str(rule_map, EFFORT_ORDER[i]);
+        if (!json_get(rule_map, EFFORT_ORDER[i])) target = json_get_str(rule_aliases, EFFORT_ORDER[i]);
         if (effort_idx(target) < 0 || arr_has(efforts, EFFORT_ORDER[i]) || !arr_has(efforts, target)) continue;
         if (!out) out = json_obj();
         json_set_str(out, EFFORT_ORDER[i], target);
@@ -1541,7 +1527,7 @@ static json_t *resolve_thinking(const char *api, const char *provider, const cha
     if (explicit_t) { /* fillExplicitThinking */
         json_t *t = json_clone(explicit_t);
         if (!json_get(t, "effortMap")) {
-            json_t *m = merge_effort_map(api, provider, url, rule_map, compat, json_get_arr(t, "efforts"));
+            json_t *m = merge_effort_map(api, provider, url, rule, compat, json_get_arr(t, "efforts"));
             if (m) json_set(t, "effortMap", m);
         }
         if (!json_get(t, "supportsDisplay") && display) json_set_bool(t, "supportsDisplay", true);
@@ -1559,7 +1545,7 @@ static json_t *resolve_thinking(const char *api, const char *provider, const cha
     json_set_str(cfg, "mode", mode ? mode : default_thinking_mode(api, idn));
     json_t *efforts = rule_efforts ? json_clone(rule_efforts) : fallback_efforts(api, compat);
     json_set(cfg, "efforts", efforts);
-    json_t *m = merge_effort_map(api, provider, url, rule_map, compat, efforts);
+    json_t *m = merge_effort_map(api, provider, url, rule, compat, efforts);
     if (m) json_set(cfg, "effortMap", m);
     if (json_get_str(rule, "defaultLevel")) json_set_str(cfg, "defaultLevel", json_get_str(rule, "defaultLevel"));
     if (json_get_obj(rule, "effortBudgets")) json_set(cfg, "effortBudgets", json_clone(json_get(rule, "effortBudgets")));
@@ -1934,7 +1920,9 @@ json_t *compat_merge(const json_t *base, const json_t *over) {
 /* types.ts runnerApiKind */
 static const char *runner_api_kind(const char *api) {
     static const char *const map[][2] = {{"web-search", "search"}, {"typesafe", "judge"}, {"openrouter-decisions", "judge"},
-                                         {"openai-decisions", "judge"}, {"workers-ai-systemone", "judge"}, {"openai-images", "image"},
+                                         {"openai-decisions", "judge"}, {"google-decisions", "judge"}, {"workers-ai-systemone", "judge"},
+                                         {"liquid-systemone", "judge"}, {"nace-systemone", "judge"}, {"subq-systemone", "judge"},
+                                         {"openai-images", "image"},
                                          {"openrouter-images", "image"}, {"xai-tts", "tts"}, {"openai-speech", "tts"},
                                          {"openai-embeddings", "embedding"}, {"openrouter-rerank", "rerank"},
                                          {"openrouter-video", "video"}, {"openai-transcriptions", "stt"}};

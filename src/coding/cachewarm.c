@@ -149,7 +149,6 @@ int64_t cachewarm_delay_ms(int64_t ttl_ms) {
 
 static bool supports_long(const ai_model_t *m) {
     if (str_eq(m->api, "anthropic-messages")) return model_compat_bool(m, "supportsLongCacheRetention", false);
-    if (str_eq(m->api, "factory-droid-agent")) return !json_get(json_get_obj(m->raw, "promptCache"), "short");
     if (str_eq(m->api, "bedrock-converse-stream")) return model_compat_bool(m, "supportsLongPromptCacheRetention", false);
     return true;
 }
@@ -168,11 +167,7 @@ const char *cachewarm_tier(const ai_model_t *m, const char *retention, bool oaut
 static const char *thinking_mode(const ai_model_t *m) { return json_get_str(m->thinking, "mode"); }
 
 bool cachewarm_replayable(const ai_model_t *m, const ai_stream_opts_t *o) {
-    if (str_eq(m->api, "anthropic-messages")) {
-        bool requested = m->reasoning && o->reasoning != EFFORT_OFF;
-        return !requested || str_eq(thinking_mode(m), "anthropic-adaptive");
-    }
-    if (str_eq(m->api, "bedrock-converse-stream")) {
+    if (str_eq(m->api, "anthropic-messages") || str_eq(m->api, "bedrock-converse-stream")) {
         bool requested = m->reasoning && ((o->reasoning != EFFORT_OFF && !o->disable_reasoning) ||
                                           (json_get_bool(m->thinking, "requiresEffort", false) &&
                                            !json_get_bool(m->thinking, "suppressWhenOff", false)));
@@ -732,9 +727,10 @@ static void refresh_cb(void *ud, const ai_event_t *ev) {
 }
 
 /* #request: the run's request as a refresh, read to its end: a pre-warm (max_tokens 0, no output billed), or a replay
- * under a one-token output cap the wire enforces (adaptive Converse ignores thinkingBudgets on the wire, so each
- * supported effort is zeroed and the mapper cannot inflate maxTokens). Owned message: the reply, the provider's error,
- * or for a cancelled refresh the usage billed so far; NULL when nothing was accepted */
+ * under the wire API's minimum output cap (16 on Responses, OpenRouter's included; one on Messages and Converse, adaptive
+ * thinking counted against it). An empty reply already refreshed the cache, so it is accepted, not resampled. Owned
+ * message: the reply, the provider's error, or for a cancelled refresh the usage billed so far; NULL when nothing was
+ * accepted */
 static json_t *refresh_request(run_t *r, volatile sig_atomic_t *cancel, bool pre) {
     ai_stream_opts_t o = r->opts;
     o.api_key = r->api_key;
@@ -747,23 +743,22 @@ static json_t *refresh_request(run_t *r, volatile sig_atomic_t *cancel, bool pre
     o.thinking_budgets = r->thinking_budgets;
     o.metadata = r->metadata;
     o.stop_sequences = r->stop_sequences;
-    if (!pre) o.max_tokens = 1;
+    if (!pre) {
+        const char *api = r->model->api;
+        bool responses = str_eq(api, "openai-responses") || str_eq(api, "azure-openai-responses") ||
+                         (str_eq(api, "openrouter") && !str_eq(getenv("PI_OPENROUTER_RESPONSES"), "0"));
+        o.max_tokens = responses ? 16 : 1;
+        o.cache_replay = true;
+        o.accept_empty_response = true;
+    }
     o.prewarm = pre;
     o.cancel = cancel;
     o.on_payload = NULL;
     o.cursor_exec = NULL;
     o.anthropic_compaction = NULL;
-    json_t *budgets = NULL;
-    if (!pre && str_eq(r->model->api, "bedrock-converse-stream") && str_eq(thinking_mode(r->model), "anthropic-adaptive")) {
-        budgets = r->thinking_budgets ? json_clone(r->thinking_budgets) : json_obj();
-        json_t *e;
-        json_arr_foreach(json_get_arr(r->model->thinking, "efforts"), i, e) if (json_is_str(e)) json_set_int(budgets, json_sv(e), 0);
-        o.thinking_budgets = budgets;
-    }
     ai_context_t ctx = {.system_prompt = r->system, .messages = r->messages, .tools = r->tools};
     json_t *partial = NULL;
     json_t *msg = ai_stream(r->model, &ctx, &o, refresh_cb, &partial);
-    json_free(budgets);
     if (!str_eq(json_get_str(msg, "stopReason"), "aborted")) {
         json_free(partial);
         return msg; /* done, or a provider error */

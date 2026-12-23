@@ -330,15 +330,17 @@ static const char *priority_alias(const char *role) {
     return role;
 }
 
-/* catalog role-defaults (omp behavior.kdl), used when the catalog does not carry them */
+/* catalog role-defaults (omp behavior.kdl, without the unported Stencil entries), used when the catalog does not carry
+ * them */
 static const char *const DEF_SMOL[] = {
-    "claude-haiku-5-5", "claude-haiku-5.5", "haiku-5-5", "haiku-5.5", "gemini-3.8-flash",
-    "gemini-3-8-flash", "gemini-3.7-flash", "gemini-3-7-flash", "gemini-3.6-flash",
-    "gemini-3-6-flash", "gemini-3.5-flash", "gemini-3-5-flash", "openai-codex/gpt-5.3-codex-spark",
-    "gpt-5.3-codex-spark", "5.3-spark", "spark", "zai/glm-5.3-flash", "glm-5.3-flash", "gemini-3.1-flash-lite",
-    "gemini-3-1-flash-lite", "flash-lite", "cerebras/gpt-oss-120b", "gpt-oss-120b", "oss-120b", "cerebras/zai-glm-4.7",
-    "cerebras/zai-glm-4.6", "claude-haiku-4-5", "claude-haiku-4.5", "haiku-4-5", "haiku-4.5", "haiku",
-    "openai-codex/gpt-5.6-luna", "gpt-5.6-luna", "openai-codex/gpt-5.4-mini", "gpt-5.4-mini", "-mini", NULL};
+    "claude-haiku-5-5", "claude-haiku-5.5", "haiku-5-5", "haiku-5.5", "gemini-3.8-flash", "gemini-3-8-flash",
+    "gemini-3.7-flash", "gemini-3-7-flash", "gemini-3.6-flash", "gemini-3-6-flash", "gemini-3.5-flash",
+    "gemini-3-5-flash", "openai-codex/gpt-5.3-codex-spark", "gpt-5.3-codex-spark", "5.3-spark", "spark",
+    "zai/glm-5.3-flash", "glm-5.3-flash", "gemini-3.1-flash-lite", "gemini-3-1-flash-lite", "flash-lite",
+    "cerebras/gpt-oss-120b", "gpt-oss-120b", "oss-120b", "cerebras/zai-glm-4.7", "cerebras/zai-glm-4.6",
+    "claude-haiku-4-5", "claude-haiku-4.5", "haiku-4-5", "haiku-4.5", "haiku", "openai-codex/gpt-5.6-luna",
+    "gpt-5.6-luna", "openai-codex/gpt-5.4-mini", "gpt-5.4-mini", "-mini", "google-ai-ultra/gemini-3.5-flash-lite",
+    NULL};
 static const char *const DEF_SLOW[] = {
     "openai-codex/gpt-5.6-sol", "gpt-5.6-sol", "anthropic/claude-fable-5-2", "claude-fable-5-2", "claude-fable-5.2",
     "fable-5.2", "fable-5-2", "anthropic/claude-fable-5-1", "claude-fable-5-1", "claude-fable-5.1", "fable-5.1",
@@ -347,20 +349,18 @@ static const char *const DEF_SLOW[] = {
     "claude-opus-5-5", "opus-5-5", "anthropic/claude-opus-5", "claude-opus-5", "opus-5", "gpt-5.5", "claude-opus-4-8",
     "claude-opus-4.8", "opus-4-8", "opus-4.8", NULL};
 /* Nano Banana 3 is the Gemini image default (omp ac4d15ae2c); subscription logins last, so no API-key provider's turn
- * moves (omc has no Antigravity CLI transport: that row never resolves) */
+ * moves (omc has no Antigravity CLI image transport: that row never resolves) */
 static const char *const DEF_IMAGE[] = {
-    "openai/gpt-image-2", "openai-codex/gpt-image-2", "xai/grok-imagine-image",
-    "xai-oauth/grok-imagine-image", "openrouter/google/gemini-nano-banana-3", "google/gemini-nano-banana-3",
-    "deepinfra/black-forest-labs/FLUX-2-pro", "antigravity-cli/gemini-nano-banana-3", "factory-droid/gpt-image-2.6-sunburst",
-    "factory-droid/gpt-image-2.6-flare", "factory-droid/gpt-image-2.5-sunburst", "factory-droid/gpt-image-2.5-flare",
-    "factory-droid/gemini-3-pro-image-preview", NULL};
+    "openai/gpt-image-2", "openai-codex/gpt-image-2", "xai/grok-imagine-image", "xai-oauth/grok-imagine-image",
+    "openrouter/google/gemini-nano-banana-3", "google/gemini-nano-banana-3", "deepinfra/black-forest-labs/FLUX-2-pro",
+    "antigravity-cli/gemini-nano-banana-3", NULL};
 static const char *const DEF_WEB[] = {"web/parallel", "web/hosted", "web/exa", "web/firecrawl", "web/searxng",
                                       "web/startpage", "web/duckduckgo", "web/ecosia", "web/google", "web/mojeek",
                                       "web/public", NULL};
 static const char *const DEF_SPEECH[] = {"local/phonon-31m", "xai/grok-tts", "xai-oauth/grok-tts", NULL};
-static const char *const DEF_DICTATION[] = {"local/parakeet-tdt-0.6b-v3", NULL};
+static const char *const DEF_DICTATION[] = {"local/fluid-speech-pro", NULL};
 static const char *const DEF_JUDGE[] = {
-    "typesafe/jev-1.14.0", "opencode-go/jev-1.13-free", "opencode-zen/jev-1.13-free", "openrouter/typesafe/jev-1.14",
+    "typesafe/jev-1.14.0", "opencode-go/jev-1.13-free", "opencode-zen/jev-1.13-free", "openrouter/typesafe/jev-1.16",
     "opencode-zen/jev-1.14", "@tiny", "@smol", "@default", NULL};
 
 static const char *const *embedded_defaults(const char *key) {

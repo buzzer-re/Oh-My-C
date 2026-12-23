@@ -10,6 +10,7 @@
 #include "ai/responses_ws.h"
 #include "ai/tool_input_loop.h"
 #include "ai/toolschema.h"
+#include "coding/turn_recovery.h"
 
 #include <ctype.h>
 #include <math.h>
@@ -1107,6 +1108,7 @@ json_t *oair_build_request(const ai_model_t *m, const ai_context_t *ctx, const a
     json_set_str(p, "model", wire_id ? wire_id : m->id);
     json_t *input = convert_input(m, ctx, V_OPENAI, true);
     json_t *sys = oai_system_prompts(ctx);
+    long head = -1; /* top-level `instructions` cannot carry a breakpoint: only leading developer items get a cache head */
     if (json_len(sys)) {
         /* leading developer items for reasoning models that require them, and where top-level `instructions` miss the
          * prompt cache (compat uncachedInstructions: GPT-6.2 and later on every host, proxies included) */
@@ -1124,6 +1126,7 @@ json_t *oair_build_request(const ai_model_t *m, const ai_context_t *ctx, const a
                     input->u.arr.items[k - 1] = tmp;
                 }
             }
+            head = ai_system_prompt_cache_anchor(sys);
         } else {
             sb_t b = SB_INIT;
             json_t *s;
@@ -1135,12 +1138,31 @@ json_t *oair_build_request(const ai_model_t *m, const ai_context_t *ctx, const a
         }
     }
     json_free(sys);
+    bool breakpoints = model_compat_bool(m, "supportsPromptCacheBreakpoints", false);
+    const char *ret = o->cache_retention ? o->cache_retention : env_get("PI_CACHE_RETENTION");
+    /* GPT-5.6+ prompt caching: the system prompt item at `head` closes the cache head that sessions, subagents and forks
+     * on the same tools and static prompt share; long retention gives only that head a 12h lifetime (omp e68c89a358) */
+    if (breakpoints && head >= 0 && !str_eq(ret, "none")) {
+        json_t *it = json_at(input, (size_t)head);
+        const char *text = json_get_str(it, "content");
+        if (text && *text) {
+            json_t *bp = json_obj(), *c = json_arr(), *part = json_obj();
+            json_set_str(bp, "mode", "explicit");
+            if (str_eq(ret, "long")) json_set_str(bp, "ttl", "12h");
+            json_set_str(part, "type", "input_text");
+            json_set_str(part, "text", text);
+            json_set(part, "prompt_cache_breakpoint", bp);
+            json_push(c, part);
+            json_set(it, "content", c);
+        }
+    }
     json_set(p, "input", input);
     json_set_bool(p, "stream", true);
-    char *key = oai_prompt_cache_key(o, 64, "pc_");
+    /* getOpenAIRequestPromptCacheKey: those endpoints route prompt caches without a key; a session key would only
+     * partition the shared head */
+    char *key = breakpoints ? NULL : oai_prompt_cache_key(o, 64, "pc_");
     if (key) {
-        if (str_eq(o->cache_retention, "long") && model_compat_bool(m, "supportsLongPromptCacheRetention", false) &&
-            !model_compat_bool(m, "supportsPromptCacheBreakpoints", false))
+        if (str_eq(o->cache_retention, "long") && model_compat_bool(m, "supportsLongPromptCacheRetention", false))
             json_set_str(p, "prompt_cache_retention", "24h");
         json_set(p, "prompt_cache_key", json_str_own(key));
     }
@@ -1379,6 +1401,7 @@ struct oair_stream {
     VEC(ritem_t *) items;
     char *stop;
     char *error;
+    bool error_retryable; /* a Codex failure event whose code CODEX_RETRYABLE_EVENT_CODES lists */
     bool completed;
     json_t *wire_names; /* borrowed toolNamesByWire or NULL */
     /* CodexToolInputGuard (Codex only): the tool call streaming now, its run of whitespace-only deltas and its
@@ -1538,6 +1561,7 @@ static void apply_usage(oair_stream_t *s, const json_t *u) {
     int64_t hit = jint(u, "prompt_cache_hit_tokens", -1), miss = jint(u, "prompt_cache_miss_tokens", -1);
     oai_usage_accounting(&s->b, jint(u, "input_tokens", 0), jint(u, "output_tokens", 0), cached,
                          jint(od, "reasoning_tokens", 0), cache_write_tokens(u, d), miss, hit >= 0 && miss >= 0);
+    aib_provider_reported_cost(&s->b, u, false);
 }
 
 static void set_stop(oair_stream_t *s, const char *stop) {
@@ -1562,6 +1586,35 @@ static char *response_error_message(const json_t *resp) {
     const char *sd = json_get_str(json_get_obj(resp, "status_details"), "reason");
     if (sd && *sd) return xasprintf("status_details: %s", sd);
     return xstrdup("Unknown error (no error details in response)");
+}
+
+/* createCodexProviderStreamError: a streamed usage_limit_reached keeps its absolute reset deadline (` retry-after=<ISO>`),
+ * so recovery waits it out instead of a shorter retry hint (omp 06f95fa07c). Takes and returns `msg` (owned). */
+static char *codex_reset_deadline(oair_stream_t *s, const json_t *err, char *msg) {
+    const json_t *at = json_get(err, "resets_at");
+    if (!str_eq(s->m->api, "openai-codex-responses") || !json_is_num(at)) return msg;
+    const char *code = json_get_str(err, "code");
+    if (!code) code = json_get_str(err, "type");
+    double ms = at->u.num.d * 1000;
+    if (!str_eq(code, "usage_limit_reached") || ms <= (double)now_ms()) return msg;
+    char *iso = iso8601_from_ms((int64_t)ms), *r = xasprintf("%s retry-after=%s", msg, iso);
+    free(iso);
+    free(msg);
+    return r;
+}
+
+/* CODEX_RETRYABLE_EVENT_CODES: Codex failure codes a replay can fix. The native-lane steer rejection is replayable (the
+ * session stops steering first); `upstream_stream_truncated` is a gateway's in-band stand-in for a cut upstream stream,
+ * the same failure as an EOF before the terminal event (omp 21e3e5a033) */
+static void codex_mark_retryable(oair_stream_t *s, const json_t *err, const json_t *ev) {
+    if (variant_of(s->m) != V_CODEX) return;
+    const char *code = json_get_str(err, "code");
+    if (!code) code = json_get_str(err, "type");
+    if (!code) code = json_get_str(ev, "code");
+    static const char *const CODES[] = {"model_error", "server_error", "internal_error", "upstream_stream_truncated",
+                                        "unsupported_native_inflight_message"};
+    for (size_t i = 0; code && i < ARRAY_LEN(CODES); i++)
+        if (str_ieq(code, CODES[i])) s->error_retryable = true;
 }
 
 static bool calls_complete(oair_stream_t *s) {
@@ -1911,7 +1964,8 @@ int oair_stream_on_sse(void *ud, const char *event, const char *data, size_t len
     } else if (str_eq(type, "response.failed")) {
         json_t *resp = json_get_obj(ev, "response");
         apply_usage(s, json_get_obj(resp, "usage"));
-        set_error(s, response_error_message(resp));
+        set_error(s, codex_reset_deadline(s, json_get_obj(resp, "error"), response_error_message(resp)));
+        codex_mark_retryable(s, json_get_obj(resp, "error"), ev);
         set_stop(s, "error");
         rc = OAI_STREAM_STOP;
     } else if (str_eq(type, "error")) {
@@ -1920,7 +1974,8 @@ int oair_stream_on_sse(void *ud, const char *event, const char *data, size_t len
         json_t *code = json_get(e, "code");
         char *cs = json_is_str(code) ? xstrdup(json_sv(code)) : json_is_num(code) ? json_dump(code, 0) : xstrdup("unknown");
         const char *msg = json_get_str(e, "message");
-        set_error(s, xasprintf("Error Code %s: %s", cs, msg ? msg : "no message"));
+        set_error(s, codex_reset_deadline(s, e, xasprintf("Error Code %s: %s", cs, msg ? msg : "no message")));
+        codex_mark_retryable(s, e, ev);
         free(cs);
         set_stop(s, "error");
         rc = OAI_STREAM_STOP;
@@ -1947,6 +2002,8 @@ json_t *oair_stream_finish(oair_stream_t *s, int rc, const char *terr) {
     }
     if (strcmp(stop, "error") == 0 || strcmp(stop, "aborted") == 0) finalize_pending_calls(s);
     json_t *msg = aib_finish(&s->b, stop, err);
+    /* CodexProviderStreamError(retryable): the finished message carries Flag.Transient */
+    if (err == s->error && s->error_retryable) json_set_int(msg, "errorId", AIE_CLASS | AIE_TRANSIENT);
     if (s->degenerate) json_set_bool(msg, CODEX_DEGENERATE_KEY, true);
     ai_copilot_mark_missing(s->m, msg);
     for (size_t i = 0; i < s->items.n; i++) {

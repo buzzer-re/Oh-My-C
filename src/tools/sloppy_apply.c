@@ -201,7 +201,11 @@ static char *numbered_preview(const char *content, size_t offset) {
 }
 
 static char *display_fragment(const char *text) {
-    if (strchr(text, '\n') && str_count(text, "\n") + 1 <= 8) return xasprintf("\n%s", text);
+    if (strchr(text, '\n') && str_count(text, "\n") + 1 <= 8) {
+        char *shown = sl_defuse_row_start_headers(text), *r = xasprintf("\n%s", shown);
+        free(shown);
+        return r;
+    }
     /* split_whitespace joined by single spaces */
     sb_t c = SB_INIT;
     size_t n = strlen(text);
