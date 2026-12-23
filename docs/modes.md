@@ -328,7 +328,10 @@ written to a private dup of fd 1, and fd 1 itself is pointed at stderr so stray 
 
 **Methods.** `initialize` (records the client capabilities), `authenticate`, `session/new`, `session/load`
 (replays the history: user and assistant messages, thinking, tool calls with their results, displayed extension
-messages; developer reminders and hidden extension entries stay in the loaded context but are not replayed),
+messages; developer reminders and hidden extension entries stay in the loaded context but are not replayed; displayed
+custom messages, advisor notes and background-job deliveries also reach the client live, as `user_message_chunk`s: a
+job delivery as one `Background job <id> finished|failed (exit code N)|was cancelled after <time>: <label>` line per
+job, a note without its `<system-notice>` / `<system-reminder>` wrapper),
 `session/resume` (no replay), `session/fork` (a loaded or forked session whose branch was left in plan mode opens in
 Default on the journaled pre-plan model and thinking level, the exit journaled), `session/close` (a never-prompted
 session's file, holding only startup metadata, is deleted; closing the connection keeps it; prompts queued behind the

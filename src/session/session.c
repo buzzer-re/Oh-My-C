@@ -1296,15 +1296,10 @@ static void emit_entry(json_t *out, const json_t *e) {
         json_set_str(m, "role", attr && !skill ? "developer" : "user");
         json_set_str(m, "sourceRole", "custom");
         if (attr) json_set_str(m, "attribution", attr);
-        if (skill) {
-            json_set_bool(m, "display", true);
-            if (json_get(e, "details")) json_set(m, "details", json_clone(json_get(e, "details")));
-        } else if ((str_eq(json_get_str(e, "customType"), "tool-command-mount-notice") ||
-                    str_eq(json_get_str(e, "customType"), "skill-notice")) &&
-                   json_get(e, "details")) {
-            /* announced-mount / announced-skill replay (xdnotice.c, autolearn.c) */
-            json_set(m, "details", json_clone(json_get(e, "details")));
-        }
+        if (skill) json_set_bool(m, "display", true);
+        /* details ride along (a skill card, announced-mount / announced-skill replay in xdnotice.c, autolearn.c, a job
+         * delivery's per-job summary for ACP clients) */
+        if (json_get(e, "details")) json_set(m, "details", json_clone(json_get(e, "details")));
         json_t *c = json_get(e, "content");
         if (attr && json_is_str(c)) {
             json_t *arr = json_arr(), *tb = json_obj();

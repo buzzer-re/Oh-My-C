@@ -245,6 +245,13 @@ with open(sfile, "a") as f:
                         "customType": "ext", "content": "hidden reminder text", "display": False}) + "\n")
     f.write(json.dumps({"type": "custom_message", "id": "show0001", "parentId": "hide0001", "timestamp": last.get("timestamp"),
                         "customType": "ext", "content": "shown extension note", "display": True}) + "\n")
+    # displayedNoteContent: a job delivery shows one line per job, a note loses its harness tags (omp 26a3744590)
+    f.write(json.dumps({"type": "custom_message", "id": "jobs0001", "parentId": "show0001", "timestamp": last.get("timestamp"),
+                        "customType": "async-result", "content": "<system-notice>long job output</system-notice>", "display": False,
+                        "details": {"jobs": [{"jobId": "bg_1", "status": "failed", "exitCode": 2, "durationMs": 1500, "label": "make"},
+                                             {"jobId": "bg_2", "status": "completed", "label": "sleep 1"}]}}) + "\n")
+    f.write(json.dumps({"type": "custom_message", "id": "tags0001", "parentId": "jobs0001", "timestamp": last.get("timestamp"),
+                        "customType": "ext", "content": " <system-reminder>\n wrapped note \n</system-reminder>\n", "display": True}) + "\n")
 c = Client({})
 c.call("initialize", {"protocolVersion": 1, "clientCapabilities": {}})
 r, fr = c.call("session/load", {"sessionId": sid, "cwd": WORK, "mcpServers": []})
@@ -252,6 +259,8 @@ check("plain replay", any(u.get("content", {}).get("text") == "a plain saved pro
       updates(fr, "user_message_chunk")[-1:])
 chunk_texts = [u.get("content", {}).get("text") for u in updates(fr, "user_message_chunk")]
 check("hidden replay", "shown extension note" in chunk_texts and "hidden reminder text" not in chunk_texts, chunk_texts[-3:])
+check("note replay", "Background job bg_1 failed (exit code 2) after 1.5s: make\nBackground job bg_2 finished: sleep 1" in chunk_texts
+      and "wrapped note" in chunk_texts and not any("long job output" in (t or "") for t in chunk_texts), chunk_texts[-3:])
 kinds = [u["sessionUpdate"] for u in updates(fr)]
 check("load replay", "user_message_chunk" in kinds and "tool_call" in kinds and "tool_call_update" in kinds
       and "configOptions" in r["result"], kinds)

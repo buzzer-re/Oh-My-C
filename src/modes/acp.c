@@ -1134,6 +1134,82 @@ static void on_message_update(asess_t *s, const agent_event_t *ev) {
     }
 }
 
+static json_t *replay_content(const json_t *content);
+static void replay_wrap(asess_t *s, json_t *blocks, const char *kind);
+
+/* a displayed custom message (omp: role custom/hookMessage with display: true). omc carries custom messages as user
+ * turns with a customType: an explicit `display` decides, else a loaded one is shown unless synthetic. Background-job
+ * deliveries and advisor notes are omp's displayed customs that omc carries as hidden turns. */
+static bool displayed_custom(const json_t *m) {
+    const char *ct = json_get_str(m, "customType");
+    if (str_eq(ct, "async-result") || str_eq(ct, "advisor")) return true;
+    const json_t *d = json_get(m, "display");
+    return json_is_bool(d) ? json_get_bool(m, "display", false) : !json_get_bool(m, "synthetic", false);
+}
+
+/* displayedNoteContent: what a client shows of a displayed custom message. A finished background job becomes one line
+ * per job (its output is on the call's card or in the agent's answer), any other note loses its harness tags. */
+static json_t *displayed_note_content(const json_t *m) {
+    const json_t *content = json_get(m, "content");
+    sb_t sum = SB_INIT;
+    const json_t *jobs = str_eq(json_get_str(m, "customType"), "async-result") ? json_get_arr(json_get(m, "details"), "jobs") : NULL;
+    json_t *j;
+    json_arr_foreach(jobs, i, j) {
+        const char *st = json_get_str(j, "status");
+        sb_appendf(&sum, "%sBackground job %s ", sum.len ? "\n" : "", json_get_str(j, "jobId") ? json_get_str(j, "jobId") : "");
+        if (str_eq(st, "failed")) {
+            sb_append(&sum, "failed");
+            if (json_get(j, "exitCode")) sb_appendf(&sum, " (exit code %lld)", (long long)json_get_int(j, "exitCode", 0));
+        } else sb_append(&sum, str_eq(st, "cancelled") ? "was cancelled" : "finished");
+        if (json_get(j, "durationMs")) {
+            char *d = ai_format_duration(json_get_int(j, "durationMs", 0));
+            sb_appendf(&sum, " after %s", d);
+            free(d);
+        }
+        const char *label = json_get_str(j, "label");
+        if (label && *label) sb_appendf(&sum, ": %s", label);
+    }
+    /* omc builds a live note's content as one text block where omp keeps the string */
+    const json_t *only = json_is_arr(content) && json_len(content) == 1 && str_eq(json_get_str(json_at(content, 0), "type"), "text")
+                             ? json_at(content, 0)
+                             : NULL;
+    const char *text = json_is_str(content) ? json_sv(content) : only ? json_get_str(only, "text") : NULL;
+    if (text) {
+        json_t *s;
+        if (sum.len) s = json_str_own(sb_detach(&sum));
+        else {
+            /* HARNESS_WRAPPER: /^\s*<(system-notice|system-reminder)>\s*([\s\S]*?)\s*<\/\1>\s*$/ */
+            const char *p = text;
+            while (isspace((unsigned char)*p)) p++;
+            const char *tag = str_starts(p, "<system-notice>") ? "system-notice" : str_starts(p, "<system-reminder>") ? "system-reminder" : NULL;
+            const char *end = text + strlen(text);
+            while (end > text && isspace((unsigned char)end[-1])) end--;
+            size_t tl = tag ? strlen(tag) : 0;
+            const char *body = tag ? p + tl + 2 : NULL;
+            if (tag && end - body >= (ptrdiff_t)(tl + 3) && !strncmp(end - tl - 3, "</", 2) && !strncmp(end - tl - 1, tag, tl) &&
+                end[-1] == '>') {
+                const char *close = end - tl - 3;
+                while (body < close && isspace((unsigned char)*body)) body++;
+                while (close > body && isspace((unsigned char)close[-1])) close--;
+                s = json_str_own(xstrndup(body, (size_t)(close - body)));
+            } else s = json_str(text);
+            sb_free(&sum);
+        }
+        json_t *blocks = replay_content(s);
+        json_free(s);
+        return blocks;
+    }
+    json_t *blocks = replay_content(content);
+    if (!sum.len) return blocks;
+    json_t *out = json_arr(), *b, *tb = json_obj();
+    json_set_str(tb, "type", "text");
+    json_set(tb, "text", json_str_own(sb_detach(&sum)));
+    json_push(out, tb);
+    json_arr_foreach(blocks, i, b) if (!str_eq(json_get_str(b, "type"), "text")) json_push(out, json_clone(b));
+    json_free(blocks);
+    return out;
+}
+
 static void acp_listener(void *ud, const agent_event_t *ev) {
     asess_t *s = ud;
     pthread_mutex_lock(&s->mu);
@@ -1159,7 +1235,12 @@ static void acp_listener(void *ud, const agent_event_t *ev) {
         if (assistant && ev->ai) on_message_update(s, ev);
         break;
     case AGENT_EV_MESSAGE_END:
-        if (!assistant) break;
+        if (!assistant) {
+            /* displayed custom notes (advisor, job deliveries, `display: true`) reach the client live as user-side chunks,
+             * as session/load replays them; hidden ones stay model-only (omp 26a3744590) */
+            if (ev->message && displayed_custom(ev->message)) replay_wrap(s, displayed_note_content(ev->message), "user_message_chunk");
+            break;
+        }
         ensure_live(s);
         if (!s->text_emitted) {
             char *txt = assistant_text(ev->message);
@@ -2869,9 +2950,11 @@ static void replay_history(asess_t *s) {
         /* model-only instructions (developer reminders, hidden extension entries: a persisted custom message loads as a
          * `user` turn with sourceRole "custom", `synthetic` unless displayed) stay in the loaded context but out of the
          * replay (omp 1d6120d0cc) */
-        else if ((str_eq(role, "user") && !(str_eq(json_get_str(m, "sourceRole"), "custom") && json_get_bool(m, "synthetic", false))) ||
-                 ((str_eq(role, "custom") || str_eq(role, "hookMessage")) && json_get_bool(m, "display", false)) ||
-                 str_eq(role, "bashExecution") || str_eq(role, "pythonExecution") || str_eq(role, "compactionSummary"))
+        else if (json_get_str(m, "customType") || str_eq(json_get_str(m, "sourceRole"), "custom") || str_eq(role, "custom") ||
+                 str_eq(role, "hookMessage")) {
+            if (displayed_custom(m)) replay_wrap(s, displayed_note_content(m), "user_message_chunk");
+        } else if (str_eq(role, "user") || str_eq(role, "bashExecution") || str_eq(role, "pythonExecution") ||
+                   str_eq(role, "compactionSummary"))
             replay_wrap(s, replay_content(json_get(m, "content")), "user_message_chunk");
         else if (str_eq(role, "toolResult") && json_get_str(m, "toolCallId") && json_get_str(m, "toolName"))
             replay_tool_result(s, m, replayed);

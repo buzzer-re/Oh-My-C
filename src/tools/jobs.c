@@ -1342,6 +1342,12 @@ json_t *jobs_take_finished(jobs_t *j) {
         }
         json_set_bool(o, "failed", x->failed);
         json_set_str(o, "status", job_status(x));
+        /* latestDetails.exitCode: a bash run that exited non-zero (the bash tool's details carry it only then) */
+        const proc_result_t *pr = x->bash && x->bash->rc == 0 ? &x->bash->res : NULL;
+        int code = pr && !pr->spawn_errno && !pr->timed_out && !pr->cancelled
+                       ? (pr->term_signal ? 128 + pr->term_signal : pr->exit_code)
+                       : 0;
+        if (code) json_set_int(o, "exitCode", code);
         json_set_int(o, "durationMs", x->ended - x->started);
         json_set_int(o, "settledAtMs", x->ended);
         if (x->agent_id) json_set_str(o, "agentId", x->agent_id);
