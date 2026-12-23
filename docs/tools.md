@@ -531,7 +531,9 @@ with subagents. A server whose root holds a Python venv (`.venv/` or `venv/` wit
 activated (`VIRTUAL_ENV`, its `bin`/`Scripts` first on `PATH`). Operator-only switches (a project config layer cannot
 set them, `settings_operator_get`): `lsp.projectConfig: false` loads user-level config only (no cwd `lsp.*`, project
 config dirs or project `lsp.servers`), `lsp.localBinaries: false` resolves binaries from `PATH` only, and
-`lsp.workspaceDiagnostics: false` refuses `diagnostics` with `file: "*"`. `lsp_after_write()` syncs written files and returns diagnostics, which are appended to
+`lsp.workspaceDiagnostics: false` refuses `diagnostics` with `file: "*"`. Workspace diagnostics run the project's checkers (`cargo check`, `tsc --noEmit`,
+`go build`, `pyright`); `tsc` is resolved like a server binary (project `node_modules/.bin`, then `PATH`, never `npx`), and
+without one the TypeScript check is reported skipped. `lsp_after_write()` syncs written files and returns diagnostics, which are appended to
 write results (`lsp.diagnosticsOnWrite`, on) and to edit results only with `lsp.diagnosticsOnEdit`
 (off by default, like omp). The wait is `lsp.diagnosticsWaitMs`.
 A `code_actions` request's context carries only the diagnostics at the request: those covering the symbol's

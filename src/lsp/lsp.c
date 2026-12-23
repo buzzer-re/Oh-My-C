@@ -3595,15 +3595,26 @@ static char *workspace_diagnostics(const char *cwd, budget_t *bg) {
     typedef struct {
         const char *desc;
         const char *argv[5];
+        const char *skipped; /* reported in place of checker output when there is no argv */
     } pt_t;
     pt_t pts[4];
     int n = 0;
+    char *tsc = NULL;
 #define MARK(f) ({ char *p_ = path_join(cwd, f); bool e_ = fs_exists(p_); free(p_); e_; })
-    if (MARK("Cargo.toml")) pts[n++] = (pt_t){"Rust (cargo check)", {"cargo", "check", "--message-format=short", NULL}};
-    if (MARK("tsconfig.json")) pts[n++] = (pt_t){"TypeScript (tsc --noEmit)", {"npx", "tsc", "--noEmit", NULL}};
-    if (MARK("go.work")) pts[n++] = (pt_t){"Go workspace (go build)", {"go", "build", "./...", NULL}};
-    else if (MARK("go.mod")) pts[n++] = (pt_t){"Go (go build)", {"go", "build", "./...", NULL}};
-    if (MARK("pyproject.toml") || MARK("pyrightconfig.json")) pts[n++] = (pt_t){"Python (pyright)", {"pyright", NULL}};
+    if (MARK("Cargo.toml")) pts[n++] = (pt_t){"Rust (cargo check)", {"cargo", "check", "--message-format=short", NULL}, NULL};
+    if (MARK("tsconfig.json")) {
+        /* resolved like the language servers (project bin, then PATH), never through a package runner: `npx tsc`
+         * without a local `typescript` downloads and runs the unrelated registry package `tsc` (omp d87622bdd7) */
+        tsc = resolve_command("tsc", cwd);
+        pts[n++] = tsc ? (pt_t){"TypeScript (tsc --noEmit)", {tsc, "--noEmit", NULL}, NULL}
+                       : (pt_t){"TypeScript (tsc --noEmit)",
+                                {NULL},
+                                "TypeScript check skipped: no `tsc` in node_modules/.bin or on PATH, so the workspace was not type "
+                                "checked. Install `typescript` to enable it."};
+    }
+    if (MARK("go.work")) pts[n++] = (pt_t){"Go workspace (go build)", {"go", "build", "./...", NULL}, NULL};
+    else if (MARK("go.mod")) pts[n++] = (pt_t){"Go (go build)", {"go", "build", "./...", NULL}, NULL};
+    if (MARK("pyproject.toml") || MARK("pyrightconfig.json")) pts[n++] = (pt_t){"Python (pyright)", {"pyright", NULL}, NULL};
 #undef MARK
     if (!n) {
         return xstrdup("Workspace diagnostics (Unknown project type):\nCannot detect project type. Supported: Rust (Cargo.toml), "
@@ -3612,11 +3623,12 @@ static char *workspace_diagnostics(const char *cwd, budget_t *bg) {
     sb_t desc = SB_INIT, out = SB_INIT;
     for (int i = 0; i < n; i++) {
         sb_appendf(&desc, "%s%s", i ? " + " : "", pts[i].desc);
-        char *o = run_checker(cwd, pts[i].argv, bg);
+        char *o = pts[i].argv[0] ? run_checker(cwd, pts[i].argv, bg) : xstrdup(pts[i].skipped);
         if (n == 1) sb_append(&out, o);
         else sb_appendf(&out, "%s=== %s ===\n%s", i ? "\n\n" : "", pts[i].desc, o);
         free(o);
     }
+    free(tsc);
     char *r = xasprintf("Workspace diagnostics (%s):\n%s", sb_cstr(&desc), sb_cstr(&out));
     sb_free(&desc);
     sb_free(&out);

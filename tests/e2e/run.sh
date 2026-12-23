@@ -1233,6 +1233,15 @@ check "lsp project config on" 'served'  bash -c 'cd lpc && "$0" --model mock/moc
 check "lsp project layer ignored" 'allowed'  bash -c 'cd lpc && "$0" --model mock/mock-1 -p "$1" | grep -q "Workspace diagnostics are disabled" && echo refused || echo allowed' "$B" "$(tc lsp '{"action":"diagnostics","file":"*","timeout":5}')"
 rm -f "$T/agent/config.yml"
 rm -rf lpc
+# workspace diagnostics resolve `tsc` (project bin, then PATH), never `npx tsc`, which would fetch the registry package
+# `tsc`; without one the TypeScript check is reported skipped (omp d87622bdd7)
+mkdir -p wtsc/node_modules/.bin && echo '{}' > wtsc/tsconfig.json && echo '{}' > wtsc/package.json
+printf 'lsp:\n  enabled: true\n' > "$T/agent/config.yml"
+check "lsp tsc skipped" 'Tool said: Workspace diagnostics (TypeScript (tsc --noEmit)):'$'\n''TypeScript check skipped: no `tsc` in node_modules/.bin or on PATH, so the workspace was not type checked. Install `typescript` to enable it.'  bash -c 'cd wtsc && env PATH=/usr/bin:/bin "$0" --model mock/mock-1 --no-session -p "$1"' "$B" "$(tc lsp '{"action":"diagnostics","file":"*"}')"
+printf '#!/bin/sh\necho "local tsc $*"; exit 2\n' > wtsc/node_modules/.bin/tsc && chmod +x wtsc/node_modules/.bin/tsc
+check "lsp tsc local" 'Tool said: Workspace diagnostics (TypeScript (tsc --noEmit)):'$'\n''local tsc --noEmit'  bash -c 'cd wtsc && "$0" --model mock/mock-1 --no-session -p "$1"' "$B" "$(tc lsp '{"action":"diagnostics","file":"*"}')"
+rm -f "$T/agent/config.yml"
+rm -rf wtsc
 # automatic session title (interactive only, like omp's autoTitle): fork side request returns a card title
 : > "$T/req.jsonl"
 check "print no title"  "0"  bash -c "env -u OMC_NO_TITLE '$B' --model mock/mock-1 -p 'bash:echo untitled' >/dev/null; grep -c '<title-request>' '$T/req.jsonl'"
