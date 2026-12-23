@@ -37,10 +37,11 @@ bool head_reload(app_t *a, void (*reload)(app_t *a), bool fold);
  * restarts); transforms that pick a form for content already sent keep their choice until it moves */
 int head_sent_form_epoch(app_t *a, const struct ai_model *m);
 /* reconcileHead before each model call: folds held drift once allowed (cold cache, a forced event since), re-pins an
- * unsent head, follows a model change, and captures the head the request sends (noteHeadInFlight) */
+ * unsent head, follows a model change, and captures the head the request sends (noteHeadInFlight); from here the model
+ * awaits the reply that writes that head to its cache */
 void head_before_call(app_t *a);
-/* the captured head went out (markHeadSent + #persistFoldedHead); `m` awaits its reply */
-void head_dispatched(app_t *a, const struct ai_model *m);
+/* the captured head went out (markHeadSent + #persistFoldedHead) */
+void head_dispatched(app_t *a);
 /* a primary reply settled (the cache was written under the head it sent) */
 void head_reply_settled(app_t *a);
 /* the run ended: a head captured but never sent is replaceable again (clearHeadInFlight) */

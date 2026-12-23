@@ -924,7 +924,7 @@ static void hook_on_request(void *ud, agent_t *ag, const ai_model_t *m, const ai
     UNUSED(ag);
     app_t *a = ud;
     cachewarm_start(a->warmer, m, ctx, o); /* every main-loop request owns the warmer */
-    head_dispatched(a, m);                 /* past the gates: the captured head goes out */
+    head_dispatched(a);                    /* past the gates: the captured head goes out */
 }
 
 /* reconcileHead + noteHeadInFlight: held changes fold once allowed, and the request captures the committed head */
