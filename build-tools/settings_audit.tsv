@@ -277,4 +277,3 @@ task.promptCacheFanout	inert	omp v19.8 shared prompt-cache head for sibling suba
 live.model	oos	realtime voice audio (added in omp v19.8.11)
 tools.agentCursorStyle	oos	computer use / Chrome relay agent cursor (added in omp v19.8.11)
 thinkingTitles	inert	added in omp v19.8.11: stream a2 wires Claude thinking titles
-task.capEffortAtParent	inert	added in omp v19.8.11: stream d2 puts the parent effort cap behind it

@@ -5678,10 +5678,12 @@ app_t *app_subagent_new_at(app_t *parent, const char *agent_name, const char *mo
     artifacts_unref(child->env->artifacts);
     child->env->artifacts = artifacts_ref(parent->env->artifacts);
     app_bind_local(child); /* the parent's local:// root (spills included) */
-    /* the spawner's effective effort (its resolved level under auto) caps every level the child resolves to; a spawner
-     * thinking off spawns it with thinking off; one without an effort surface leaves it uncapped (omp 2a37f428c5) */
-    bool parent_off = parent->model && parent->model->reasoning && parent->thinking == EFFORT_OFF;
-    if (parent->model && parent->model->reasoning && !parent_off) child->effort_ceiling = (int)parent->thinking;
+    /* task.capEffortAtParent (default on): the spawner's effective effort (its resolved level under auto) caps every
+     * level the child resolves to; a spawner thinking off spawns it with thinking off; one without an effort surface
+     * leaves it uncapped (omp 2a37f428c5, e714a46861). Off, the child starts at the spawner's selector, uncapped. */
+    bool cap = settings_bool("task.capEffortAtParent", true);
+    bool parent_off = cap && parent->model && parent->model->reasoning && parent->thinking == EFFORT_OFF;
+    if (cap && parent->model && parent->model->reasoning && !parent_off) child->effort_ceiling = (int)parent->thinking;
     child->thinking = app_cap_effort(child, child->model, parent->thinking);
     child->agent->thinking = child->thinking;
     child->auto_thinking = parent->auto_thinking && !parent_off;
