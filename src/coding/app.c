@@ -2878,10 +2878,14 @@ app_t *app_create(const app_opts_t *o, char **err) {
         if (!strcmp(o->scope_thinking, "auto")) a->auto_thinking = true;
         else if (effort_parse(o->scope_thinking, &eff) == 0) has_eff = true;
     }
+    /* newSessionThinkingLevel: a configured auto or persistent is the user's explicit choice; otherwise the model's own
+     * default level (Claude 5.6: medium) wins over the configured default, once the model is known */
+    bool model_default_level = false;
     if (!has_eff && !a->auto_thinking) {
         const char *dl = settings_str("defaultThinkingLevel", "high");
         if (str_eq(dl, "auto")) a->auto_thinking = true;
         else effort_parse(dl, &eff);
+        model_default_level = !a->auto_thinking && !str_eq(dl, "persistent");
     }
     a->thinking = eff;
     /* main.ts overrideModelRoles: `--model` is the session's default role (roles that inherit it, like smol, follow), with
@@ -3016,6 +3020,11 @@ app_t *app_create(const app_opts_t *o, char **err) {
         strvec_free(&conf);
     }
     if (!a->model) a->model = app_default_model();
+    if (model_default_level && a->model && a->model->thinking) {
+        ai_effort_t d;
+        const char *md = json_get_str(a->model->thinking, "defaultLevel");
+        if (md && effort_parse(md, &d) == 0) a->thinking = d;
+    }
     if (!a->model && !o->allow_no_model) {
         *err = xstrdup("No model available. Set an API key (e.g. ANTHROPIC_API_KEY or OPENAI_API_KEY), run `omc login`, "
                        "or pass --model provider/id with --api-key.");
