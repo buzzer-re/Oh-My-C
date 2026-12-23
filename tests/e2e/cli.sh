@@ -121,6 +121,11 @@ printf 'PLAIN SYSTEM\n' > "$T/agent-mi/SYSTEM.md"
 : > "$T/req.jsonl"
 OMC_CODING_AGENT_DIR="$T/agent-mi" timeout 30 "$B" --model mock/mock-2 --no-session -p "say:x" </dev/null >/dev/null 2>&1
 check "model instructions plain prompt" "'ly.\\n</critical>\\n\\nMI-GENERAL.\\n\\nMI-NOT-ONE' #"  python3 -I -c "$MIQ" "$T/req.jsonl" MI-NOT-ONE
+# `worktree list`/`clear` resolve a relative `gitdir:` against the checkout (omp 54715f8f41)
+mkdir -p "$T/wth/.omc/wt/pr-1" "$T/wth/repo/.git/worktrees/pr-1"
+echo 'ref: refs/heads/pr1' > "$T/wth/repo/.git/worktrees/pr-1/HEAD"
+echo 'gitdir: ../../../repo/.git/worktrees/pr-1' > "$T/wth/.omc/wt/pr-1/.git"
+check "worktree relative gitdir" "0 orphaned"  env HOME="$T/wth" "$B" worktree list
 # --export (exportFromFile)
 SESS=$(ls -t "$T/agent/sessions"/*/*.jsonl 2>/dev/null | head -1)
 check "cli export"        "Exported to: $T/cli-export.html"  "$B" --export "$SESS" "$T/cli-export.html"
