@@ -88,6 +88,14 @@ bool tr_resolved_interrupted_tool_turn(const json_t *msg, bool aborting);
 bool tr_committed_text_stall(const json_t *msg, text_sink_t sink, bool aborting, bool *reset);
 /* the stream-stall-continue.md reminder (owned developer message, attribution "agent") */
 json_t *tr_stream_stall_reminder(int attempt);
+#define TR_MALFORMED_FUNCTION_CALL_MAX 3 /* MALFORMED_FUNCTION_CALL_MAX_RETRIES */
+#define TR_SCHEMA_ENFORCEMENT_MAX 3      /* SCHEMA_ENFORCEMENT_MAX_RETRIES: every attempt is a full billed generation */
+/* isSchemaEnforcementFailure: the output never matched a strict tool schema (Anthropic schema_enforcement_failed), so
+ * nothing in the turn may run; the reason moves to stopDetails.category when the agent loop drops an unfinished call */
+bool tr_schema_enforcement_failure(const json_t *msg);
+/* handleMalformedFunctionCallStop's reminder: schema-enforcement-retry.md for a schema enforcement failure, else
+ * malformed-function-call-retry.md (owned developer message, attribution "agent") */
+json_t *tr_malformed_call_reminder(bool schema_failure, int attempt);
 /* isBillingCapUsageLimit: the error asks for money, not time (out of credit, spent prepaid balance, spend ceiling) */
 bool tr_billing_cap_usage_limit(int status, const char *msg);
 /* is402BillingCapBody: a 402 body that is an account billing cap (opaque, billing_error / billing_not_configured,

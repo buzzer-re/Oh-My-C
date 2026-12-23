@@ -123,6 +123,7 @@ struct app {
      * providers.cacheRetention in its requests, cache warming and revive; NULL: the setting. Never inherited. */
     char *cache_retention_setting;
     int stall_continues; /* committed-text stream-stall continuations this prompt (turn_recovery.h) */
+    int malformed_retries; /* malformed-call / schema-enforcement continuations this prompt (turn_recovery.h) */
     int text_sink;       /* text_sink_t (turn_recovery.h, omp setTextOutput): committed, buffered (subagents,
                           * print-mode text) or discardable (`--mode json`) */
     strvec_t retry_notes;

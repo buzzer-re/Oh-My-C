@@ -583,6 +583,26 @@ bool tr_committed_text_stall(const json_t *msg, text_sink_t sink, bool aborting,
     return has_text;
 }
 
+bool tr_schema_enforcement_failure(const json_t *msg) {
+    const json_t *sd = json_get_obj(msg, "stopDetails");
+    return str_eq(json_get_str(sd, "type"), "schema_enforcement_failed") ||
+           str_eq(json_get_str(sd, "category"), "schema_enforcement_failed");
+}
+
+json_t *tr_malformed_call_reminder(bool schema_failure, int attempt) {
+    json_t *ctx = json_obj();
+    json_set_int(ctx, "retryCount", attempt);
+    json_set_int(ctx, "maxRetries", TR_MALFORMED_FUNCTION_CALL_MAX);
+    char *txt = prompt_render(schema_failure ? "coding-agent/prompts/system/schema-enforcement-retry.md"
+                                             : "coding-agent/prompts/system/malformed-function-call-retry.md",
+                              ctx);
+    json_free(ctx);
+    json_t *msg = msg_developer_text(txt ? txt : "");
+    json_set_str(msg, "attribution", "agent");
+    free(txt);
+    return msg;
+}
+
 json_t *tr_stream_stall_reminder(int attempt) {
     json_t *ctx = json_obj();
     json_set_int(ctx, "retryCount", attempt);

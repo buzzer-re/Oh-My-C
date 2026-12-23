@@ -1874,9 +1874,26 @@ static int hook_should_retry(void *ud, agent_t *ag, const json_t *assistant, int
     uint32_t eid = aie_classify_message(assistant);
     const json_t *rsd = json_get_obj(assistant, "stopDetails");
     bool classifier_refusal = str_eq(json_get_str(rsd, "type"), "refusal") || str_eq(json_get_str(rsd, "type"), "sensitive");
-    bool preserve = resolved_stall || ((classifier_refusal || aie_retriable(eid) || (eid & AIE_MALFORMED_FUNCTION_CALL)) &&
+    /* a schema enforcement failure is discarded whole and resent, so its unrun calls are never preserved */
+    bool schema_failure = tr_schema_enforcement_failure(assistant);
+    bool preserve = resolved_stall || (!schema_failure &&
+                                       (classifier_refusal || aie_retriable(eid) || (eid & AIE_MALFORMED_FUNCTION_CALL)) &&
                                        tr_unexecuted_tool_calls_replay_safe(assistant, sink, 0));
     int again = preserve ? AGENT_RETRY_PRESERVE : AGENT_RETRY_REPLAY;
+    /* handleMalformedFunctionCallStop: a malformed call or schema enforcement failure that cannot replay (its text was
+     * already shown) never executed anything: keep the turn and continue with a corrective reminder, bounded per prompt */
+    if (!retryable && str_eq(stop, "error")) {
+        if (!schema_failure && !(eid & AIE_MALFORMED_FUNCTION_CALL)) {
+            a->malformed_retries = 0;
+        } else if (++a->malformed_retries > TR_MALFORMED_FUNCTION_CALL_MAX) {
+            LOGW("Assistant kept emitting malformed function calls after retry cap (%d attempts)", a->malformed_retries - 1);
+            a->malformed_retries = 0;
+        } else {
+            LOGI("Malformed function call; continuing with corrective reminder (attempt %d)", a->malformed_retries);
+            *append = tr_malformed_call_reminder(schema_failure, a->malformed_retries);
+            return AGENT_RETRY_CONTINUE;
+        }
+    }
     if (!settings_bool("retry.enabled", true)) return false;
     if (attempt == 0) { /* a new retry saga: resolveRetry cleared the last one's walk */
         a->retry_offset = 0;
@@ -1885,6 +1902,7 @@ static int hook_should_retry(void *ud, agent_t *ag, const json_t *assistant, int
         strvec_free(&a->refusal_walk);
     }
     int max = (int)settings_int("retry.maxRetries", 10);
+    if (schema_failure) max = MIN(max, TR_SCHEMA_ENFORCEMENT_MAX);
     int saga = attempt - a->retry_offset + 1; /* omp #retryAttempt after its increment */
     bool exhausted = saga > max;
     bool immediate = false; /* a same-model retry at once (delayMs 0), before any fallback */
@@ -4702,6 +4720,7 @@ static int run_guarded_inner(app_t *a, json_t *msgs);
 /* run state idle: idle cache warming takes over (or streaming warming stops), paid warms are recorded */
 static int run_guarded(app_t *a, json_t *msgs) {
     a->stall_continues = 0; /* TurnRecovery.resetForNewPrompt */
+    a->malformed_retries = 0;
     int rc = run_guarded_inner(a, msgs);
     /* #endCancelledRetry / finishAbortedRetry: a cancel during the wait or with the retried request in flight ends the
      * open saga, so the retry indicator clears and no later success reports a stale attempt count (omp fbce40a8bf) */

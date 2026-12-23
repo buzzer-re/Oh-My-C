@@ -547,6 +547,26 @@ int main(void) {
     CHECK(txt && strstr(txt, "The provider connection dropped mid-response") && strstr(txt, "Attempt #2/3"));
     json_free(r);
 
+    /* Claude 5.6 schema enforcement failures (omp 2d96579ee9): a replayable error flagged ProviderFinishError, also when
+     * the agent loop moved the reason to the category; the committed-text path continues with its own reminder */
+    m = json_parse_str("{\"role\":\"assistant\",\"stopReason\":\"error\",\"api\":\"anthropic-messages\",\"errorId\":4198400,"
+                       "\"errorMessage\":\"The model's output did not match a strict tool schema (schema_enforcement_failed)\","
+                       "\"stopDetails\":{\"type\":\"schema_enforcement_failed\"},\"content\":[]}");
+    CHECK(tr_schema_enforcement_failure(m) && tr_is_retryable_error(m, TEXT_SINK_COMMITTED));
+    CHECK(!(aie_classify_message(m) & AIE_MALFORMED_FUNCTION_CALL));
+    json_free(m);
+    m = json_parse_str("{\"stopDetails\":{\"type\":\"stream_interrupted_after_content\",\"category\":\"schema_enforcement_failed\"}}");
+    CHECK(tr_schema_enforcement_failure(m));
+    json_free(m);
+    r = tr_malformed_call_reminder(true, 1);
+    txt = json_get_str(json_at(json_get(r, "content"), 0), "text");
+    CHECK(txt && strstr(txt, "a tool call did not match that tool's input schema") && strstr(txt, "Attempt #1/3"));
+    json_free(r);
+    r = tr_malformed_call_reminder(false, 2);
+    txt = json_get_str(json_at(json_get(r, "content"), 0), "text");
+    CHECK(txt && strstr(txt, "Attempt #2/3") && !strstr(txt, "input schema"));
+    json_free(r);
+
     /* isBillingCapUsageLimit (rate-limit-utils.test.ts) */
     const char *lithos = "402 the organization is out of credit, add more to continue (type=insufficient_quota param=insufficient_quota)";
     CHECK(tr_billing_cap_usage_limit(402, lithos));
