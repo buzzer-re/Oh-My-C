@@ -26,7 +26,7 @@
 bool ai_is_judgment_api(const char *api) {
     return str_eq(api, "typesafe") || str_eq(api, "openrouter-decisions") || str_eq(api, "openai-decisions") ||
            str_eq(api, "workers-ai-systemone") || str_eq(api, "google-decisions") || str_eq(api, "liquid-systemone") ||
-           str_eq(api, "nace-systemone") || str_eq(api, "subq-systemone");
+           str_eq(api, "nace-systemone") || str_eq(api, "subq-systemone") || str_eq(api, "ollama-systemone");
 }
 
 static bool mime_ch(char c) { return isalnum((unsigned char)c) || (c && strchr("!#$&^_.+-", c)); }
@@ -534,6 +534,21 @@ json_t *ai_native_judge(const ai_model_t *m, const char *key, const json_t *stat
                 json_set_str(o, "base64", json_get_str(img, "data") ? json_get_str(img, "data") : "");
                 json_push(arr, o);
             }
+            json_set(body, "images", arr);
+        }
+    } else if (str_eq(api, "ollama-systemone")) {
+        /* ollamaWire: System One at the server root's /v1 (a base naming the OpenAI `/v1` or native `/api` root drops
+         * it), images as bare base64 (Ollama takes no data URLs) */
+        if (str_ends(base, "/v1")) base[strlen(base) - 3] = 0;
+        else if (str_ends(base, "/api")) base[strlen(base) - 4] = 0;
+        url = xasprintf("%s/v1/systemone", base);
+        token = xstrdup(key);
+        json_set(body, "state", json_clone(state));
+        json_set_str(body, "model", wire_model);
+        json_set(body, "questions", json_clone(wire_q));
+        if (want_images) {
+            json_t *arr = json_arr(), *img;
+            json_arr_foreach(images, i, img) json_push_str(arr, json_get_str(img, "data") ? json_get_str(img, "data") : "");
             json_set(body, "images", arr);
         }
     } else if (str_eq(api, "openrouter-decisions")) {

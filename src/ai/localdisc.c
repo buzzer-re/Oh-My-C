@@ -344,7 +344,7 @@ static void probe_ollama(probe_t *p) {
         free(body);
         free(surl);
         int reasoning = -1;
-        bool image = false;
+        bool image = false, decision = false;
         int64_t ctx = 0;
         if (show) {
             ctx = ollama_ctx(show);
@@ -356,14 +356,27 @@ static void probe_ollama(probe_t *p) {
                     if (!s) continue;
                     if (!strcasecmp(s, "thinking")) reasoning = true;
                     if (!strcasecmp(s, "vision") || !strcasecmp(s, "image")) image = true;
+                    if (!strcasecmp(s, "decision")) decision = true;
                 }
             } else if (json_is_obj(caps)) {
                 if (json_is_bool(json_get(caps, "thinking"))) reasoning = json_get_bool(caps, "thinking", false);
                 image = json_get_bool(caps, "vision", false) || json_get_bool(caps, "image", false);
+                decision = json_get_bool(caps, "decision", false);
             }
             json_free(show);
         }
         int64_t max_tokens = ctx > 0 ? MIN(ctx, (int64_t)DISC_DEFAULT_MAX_TOKENS) : DISC_DEFAULT_MAX_TOKENS;
+        if (decision) {
+            /* ollamaJudgeSpec: a `decision` model answers only on System One at the server root and rejects chat
+             * (omp 0c1189b81f) */
+            json_t *jm = new_model(id, name && *name ? name : id, "ollama-systemone", p->provider, p->base, 0, image,
+                                   ctx ? ctx : DISC_DEFAULT_CTX, 0);
+            json_set_str(jm, "kind", "judge");
+            json_set_bool(jm, "supportsTools", false);
+            json_set(jm, "maxTokens", json_null());
+            json_push(p->models, jm);
+            continue;
+        }
         json_push(p->models, new_model(id, name && *name ? name : id, p->api, p->provider, v1, reasoning, image,
                                        ctx ? ctx : DISC_DEFAULT_CTX, max_tokens));
     }
