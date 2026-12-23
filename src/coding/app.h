@@ -181,6 +181,14 @@ struct app {
     /* slash runtime setPlanMode: the host's plan mode switch (RPC, ACP); NULL where the host has none */
     void (*set_plan_mode)(void *ud, bool on);
     void *set_plan_mode_ud;
+    /* hosts that run `/goal`, `/guided-goal` and `/loop` themselves (RPC: rpc-goal.ts, rpc-loop.ts); NULL elsewhere,
+     * where the builtins report they are not available and are not listed. Each returns the prompt a command starts
+     * (owned or NULL), *message a status line, *err a refusal (owned) */
+    char *(*run_goal)(void *ud, const char *args, char **message, char **err);
+    char *(*start_guided_goal)(void *ud, const char *initial, char **err);
+    char *(*run_loop)(void *ud, const char *args, char **message, char **err);
+    void *mode_hooks_ud;
+    volatile bool goal_held; /* another driver (an RPC loop) owns the next turn: goal continuation waits */
     /* /force (setForcedToolChoice): the user-force sequence [named choice, "none"] served one per model request
      * (extracmds.c); forced_step 0 idle, 1 the named choice next, 2 "none" next */
     json_t *forced_choice;

@@ -8,9 +8,11 @@
 #include "coding/advisor.h"
 #include "coding/btw.h"
 #include "coding/goal.h"
+#include "coding/loop.h"
 #include "coding/slashcmd.h"
 #include "coding/turn_recovery.h"
 #include "session/export_html.h"
+#include "prompt/template.h"
 
 #include "ai/toolschema.h"
 #include "config/auth.h"
@@ -121,6 +123,21 @@ struct rpc {
     json_t *sub_files; /* id -> transcript file (newest RPC_SUB_RETAINED) */
     json_t *sub_stale; /* ids from before the last session change */
     int sub_level;     /* 0 off, 1 progress, 2 events */
+    /* /loop over RPC (rpc-loop.ts RpcLoopController), under mu */
+    struct {
+        bool enabled, paused;
+        char *prompt;     /* NULL: waiting for the next host prompt that reaches the agent */
+        loop_limit_t limit;
+        bool has_cond;
+        loop_cond_t cond;
+        char *sid;        /* the transcript the loop belongs to */
+        unsigned gen;     /* bumped by every pause, prompt change or end: a waiting iteration from before is void */
+        bool scheduled;   /* an iteration is decided and has not started its turn or been dropped */
+        volatile int cancel; /* the running --while/--until gate */
+        pthread_t th;
+        bool th_live;
+    } loop;
+    bool loop_run;     /* the run in flight is a loop iteration (a refusal before its turn pauses the loop) */
 };
 
 /* ---------- output framing (port of modes/rpc/rpc-frame.ts) ---------- */
@@ -1796,12 +1813,21 @@ static void drop_parked(rpc_t *r) {
     json_free(p);
 }
 
+static bool loop_capture(rpc_t *r, const char *text, bool *was_paused);
+static void loop_give_back(rpc_t *r, bool was_paused);
+static void loop_after_run(rpc_t *r);
+static void loop_send_failed(rpc_t *r, const char *reason);
+
 static void *prompt_thread(void *p) {
     rpc_t *r = p;
 again:;
     set_settling(r, false);
     size_t before = json_len(r->a->agent->messages);
-    bool refused = false;
+    bool refused = false, captured = false, was_paused = false;
+    pthread_mutex_lock(&r->mu);
+    bool loop_run = r->loop_run;
+    r->loop_run = false;
+    pthread_mutex_unlock(&r->mu);
     if (r->slash) {
         /* builtin: output as command_output frames; only an agent-invoking one (/retry) reports a
          * prompt_result (the prompt response already said agentInvoked) */
@@ -1858,6 +1884,7 @@ again:;
     else if (r->skill_msg) {
         json_t *m = r->skill_msg;
         r->skill_msg = NULL;
+        captured = loop_capture(r, r->text, &was_paused); /* a waiting loop takes the prompt that reaches the agent */
         refused = app_prompt_skill(r->a, m) == APP_PROMPT_REFUSED;
     } else {
         /* AgentSession.prompt: custom (MCP prompt) / file commands / prompt templates expand first */
@@ -1883,9 +1910,12 @@ again:;
             if (session_settled(r)) stretch_close(r); /* settledWithoutRun */
             return NULL;
         }
+        captured = loop_capture(r, r->text, &was_paused);
         refused = app_prompt(r->a, x, r->images) == APP_PROMPT_REFUSED;
         free(x);
     }
+    if (refused && captured) loop_give_back(r, was_paused); /* refused before its turn ran: the loop waits again */
+    if (refused && loop_run) loop_send_failed(r, r->a->prompt_refusal);
     r->images = NULL;
     set_settling(r, true); /* the prompt returned: what follows is this run's tail (also without an agent run) */
     abort_barrier(r); /* an `abort` of this run is answered before its prompt_result */
@@ -1964,9 +1994,14 @@ again:;
         set_settling(r, true);
         free(cont);
     }
+    /* the loop schedules its next iteration at the yield; while it is decided the session is not settled */
+    if (!refused) loop_after_run(r);
     /* isSessionSettled: background work that can still wake the session keeps it unsettled; its wake run's
      * terminal agent_end closes the stretch with session_settled */
-    bool settled = !rpc_pending_async_work(r->a);
+    pthread_mutex_lock(&r->mu);
+    bool iteration = r->loop.scheduled;
+    pthread_mutex_unlock(&r->mu);
+    bool settled = !rpc_pending_async_work(r->a) && !iteration;
     prompt_result_settled(r, res, settled);
     if (!was_cont && !wake_run) emit(r, res);
     /* prompts queued into this run (steer / follow-up) report at the same yield */
@@ -2055,6 +2090,586 @@ static void rpc_wake(void *ud) {
         r->hidden = NULL;
     }
     pthread_mutex_unlock(&r->mu);
+}
+
+/* session.compact: one manual_compaction_start / _end pair; 0 or -1 with *err (owned) */
+static int manual_compact(rpc_t *r, const char *instructions, char **err) {
+    app_t *a = r->a;
+    json_t *st = json_obj();
+    json_set_str(st, "type", "manual_compaction_start");
+    app_emit(a, st);
+    pthread_mutex_lock(&r->mu);
+    r->compacting = true;
+    pthread_mutex_unlock(&r->mu);
+    int rc = app_compact(a, instructions, err);
+    pthread_mutex_lock(&r->mu);
+    r->compacting = false;
+    pthread_mutex_unlock(&r->mu);
+    json_t *en = json_obj();
+    json_set_str(en, "type", "manual_compaction_end");
+    bool skipped = rc != 0 && cmp_noop_error(*err);
+    if (rc == 0) json_set(en, "result", app_compaction_result(a));
+    json_set_bool(en, "aborted", rc != 0 && !skipped && a->agent->cancel);
+    if (skipped) json_set_bool(en, "skipped", true);
+    if (rc != 0) json_set_str(en, "errorMessage", *err ? *err : "Compaction failed");
+    app_emit(a, en);
+    return rc;
+}
+
+/* ---------- /loop over RPC (port of modes/rpc/rpc-loop.ts) ----------
+ * The TUI keeps /loop state in loopctl.c; this is its RPC counterpart. It re-sends the loop prompt after every yield,
+ * keyed to the run's end instead of an editor idle timer, and reuses the shared parser, budget and --while/--until
+ * verdicts. A host abort pauses the loop, a transcript change ends it. The `reset` loop mode is not supported. */
+
+#define LOOP_LIMIT_REACHED "Loop limit reached. Loop mode disabled."
+#define LOOP_RESET_UNSUPPORTED "The \"reset\" loop mode is not supported over RPC; set loop.mode to \"prompt\" or \"compact\"."
+
+/* RpcLoopState: null when off; deadlineMs in epoch ms (omc keeps the deadline monotonic). Caller holds mu */
+static json_t *loop_state_locked(rpc_t *r) {
+    if (!r->loop.enabled) return json_null();
+    json_t *o = json_obj();
+    json_set_str(o, "state", r->loop.paused ? "paused" : r->loop.prompt ? "running" : "waiting");
+    const loop_limit_t *l = &r->loop.limit;
+    if (l->kind == LOOP_LIMIT_ITERATIONS) {
+        json_t *x = json_obj();
+        json_set_str(x, "kind", "iterations");
+        json_set_int(x, "initial", l->initial);
+        json_set_int(x, "remaining", l->remaining);
+        json_set(o, "limit", x);
+    } else if (l->kind == LOOP_LIMIT_DURATION) {
+        json_t *x = json_obj();
+        json_set_str(x, "kind", "duration");
+        json_set_int(x, "durationMs", l->duration_ms);
+        json_set_int(x, "deadlineMs", now_ms() + (l->deadline_ms - mono_ms()));
+        json_set(o, "limit", x);
+    }
+    if (r->loop.has_cond) {
+        json_t *c = json_obj();
+        json_set_str(c, "command", r->loop.cond.command);
+        json_set_bool(c, "until", r->loop.cond.until);
+        json_set(o, "condition", c);
+    }
+    return o;
+}
+
+/* a state change, sent as `loop_updated` (built under mu, written after) */
+static void loop_emit(rpc_t *r, json_t *state) {
+    json_t *f = json_obj();
+    json_set_str(f, "type", "loop_updated");
+    json_set(f, "loop", state);
+    emit(r, f);
+    json_free(f);
+}
+
+static void loop_notice(rpc_t *r, const char *level, const char *message) {
+    json_t *j = json_obj();
+    json_set_str(j, "type", "notice");
+    json_set_str(j, "level", level);
+    json_set_str(j, "message", message);
+    json_set_str(j, "source", "loop");
+    emit(r, j);
+    json_free(j);
+}
+
+/* #invalidate: a waiting iteration from before is void. Caller holds mu */
+static void loop_invalidate_locked(rpc_t *r) {
+    r->loop.gen++;
+    r->loop.scheduled = false;
+    r->loop.cancel = 1;
+}
+
+/* #disable (notice optional). Caller holds mu; returns the loop_updated state to emit */
+static json_t *loop_disable_locked(rpc_t *r) {
+    r->loop.enabled = r->loop.paused = false;
+    free(r->loop.prompt);
+    free(r->loop.cond.command);
+    free(r->loop.sid);
+    r->loop.prompt = r->loop.cond.command = r->loop.sid = NULL;
+    r->loop.has_cond = false;
+    memset(&r->loop.limit, 0, sizeof r->loop.limit);
+    loop_invalidate_locked(r);
+    r->a->goal_held = false;
+    return json_null();
+}
+
+static void loop_disable(rpc_t *r, const char *level, const char *message) {
+    pthread_mutex_lock(&r->mu);
+    if (!r->loop.enabled) {
+        pthread_mutex_unlock(&r->mu);
+        return;
+    }
+    json_t *st = loop_disable_locked(r);
+    pthread_mutex_unlock(&r->mu);
+    loop_emit(r, st);
+    if (message) loop_notice(r, level, message);
+}
+
+/* #pause: drop the loop prompt; the next host prompt resumes it */
+static void loop_pause(rpc_t *r) {
+    pthread_mutex_lock(&r->mu);
+    if (!r->loop.enabled) {
+        pthread_mutex_unlock(&r->mu);
+        return;
+    }
+    free(r->loop.prompt);
+    r->loop.prompt = NULL;
+    r->loop.paused = true;
+    loop_invalidate_locked(r);
+    json_t *st = loop_state_locked(r);
+    pthread_mutex_unlock(&r->mu);
+    loop_emit(r, st);
+}
+
+/* #waitForPrompt. Caller holds mu; returns the state to emit */
+static json_t *loop_wait_for_prompt_locked(rpc_t *r) {
+    free(r->loop.prompt);
+    r->loop.prompt = NULL;
+    r->loop.paused = false;
+    loop_invalidate_locked(r);
+    return loop_state_locked(r);
+}
+
+/* command(): `/loop` with its raw arguments, as the TUI runs it, plus `off`. Returns the prompt that starts the loop */
+static char *rpc_run_loop(void *ud, const char *args, char **message, char **err) {
+    rpc_t *r = ud;
+    char *t = str_trim(args);
+    bool off = !strcasecmp(t, "off");
+    free(t);
+    if (off) { /* ends the loop whatever its state: hosts need a command that never turns it on */
+        pthread_mutex_lock(&r->mu);
+        bool was = r->loop.enabled;
+        pthread_mutex_unlock(&r->mu);
+        if (was) loop_disable(r, NULL, NULL);
+        *message = xstrdup(was ? "Loop mode disabled." : "Loop mode is off.");
+        return NULL;
+    }
+    loop_args_t la;
+    char *perr = loop_parse_args(args, &la);
+    if (perr) {
+        *err = perr;
+        return NULL;
+    }
+    char *prompt = la.prompt ? xstrdup(la.prompt) : NULL;
+    pthread_mutex_lock(&r->mu);
+    json_t *st;
+    if (r->loop.enabled) { /* a prompt replaces the loop prompt, a bare /loop ends it */
+        if (!prompt) {
+            st = loop_disable_locked(r);
+            *message = xstrdup("Loop mode disabled.");
+        } else st = loop_wait_for_prompt_locked(r); /* the inline prompt becomes the loop prompt once it reaches the agent */
+    } else if (str_eq(settings_str("loop.mode", "prompt"), "reset")) {
+        pthread_mutex_unlock(&r->mu);
+        *err = xstrdup(LOOP_RESET_UNSUPPORTED);
+        free(prompt);
+        loop_args_free(&la);
+        return NULL;
+    } else {
+        r->loop.enabled = true;
+        loop_limit_init(&r->loop.limit, la.limit_kind, la.amount, mono_ms());
+        r->loop.has_cond = la.has_cond;
+        r->loop.cond.command = la.has_cond ? xstrdup(la.cond.command) : NULL;
+        r->loop.cond.until = la.cond.until;
+        free(r->loop.sid);
+        r->loop.sid = xstrdup(session_id(r->a->session));
+        r->a->goal_held = true; /* goal continuation waits while a loop is on */
+        st = loop_wait_for_prompt_locked(r);
+        *message = xstrdup("Loop mode enabled.");
+    }
+    pthread_mutex_unlock(&r->mu);
+    loop_args_free(&la);
+    loop_emit(r, st);
+    return prompt;
+}
+
+/* #capture: a host prompt reaching the agent becomes the loop prompt while the loop waits for one; returns whether it
+ * took it (and *was_paused, to give it back when the prompt is refused before its turn) */
+static bool loop_capture(rpc_t *r, const char *text, bool *was_paused) {
+    pthread_mutex_lock(&r->mu);
+    if (!r->loop.enabled || r->loop.prompt || !text) {
+        pthread_mutex_unlock(&r->mu);
+        return false;
+    }
+    *was_paused = r->loop.paused;
+    r->loop.prompt = xstrdup(text);
+    r->loop.paused = false;
+    free(r->loop.sid);
+    r->loop.sid = xstrdup(session_id(r->a->session));
+    loop_invalidate_locked(r);
+    json_t *st = loop_state_locked(r);
+    pthread_mutex_unlock(&r->mu);
+    loop_emit(r, st);
+    return true;
+}
+
+static void loop_give_back(rpc_t *r, bool was_paused) {
+    pthread_mutex_lock(&r->mu);
+    if (!r->loop.enabled) {
+        pthread_mutex_unlock(&r->mu);
+        return;
+    }
+    free(r->loop.prompt);
+    r->loop.prompt = NULL;
+    r->loop.paused = was_paused;
+    loop_invalidate_locked(r);
+    json_t *st = loop_state_locked(r);
+    pthread_mutex_unlock(&r->mu);
+    loop_emit(r, st);
+}
+
+/* an iteration abandoned before it started a turn: re-check settlement (onIterationDropped) */
+static void loop_drop(rpc_t *r, unsigned gen) {
+    pthread_mutex_lock(&r->mu);
+    if (gen == r->loop.gen) r->loop.scheduled = false;
+    pthread_mutex_unlock(&r->mu);
+    if (session_settled(r)) stretch_close(r);
+}
+
+static bool loop_stale(rpc_t *r, unsigned gen) {
+    pthread_mutex_lock(&r->mu);
+    bool stale = gen != r->loop.gen || !r->loop.enabled || !str_eq(r->loop.sid, session_id(r->a->session));
+    pthread_mutex_unlock(&r->mu);
+    return stale;
+}
+
+/* compaction and session changes also hold the loop, though they do not keep a session unsettled */
+static bool loop_busy(rpc_t *r) {
+    pthread_mutex_lock(&r->mu);
+    bool busy = r->running || r->compacting;
+    pthread_mutex_unlock(&r->mu);
+    return busy || !session_idle(r) || rpc_pending_async_work(r->a);
+}
+
+/* #settle: wait for a free session; false when the iteration went stale meanwhile */
+static bool loop_settle(rpc_t *r, unsigned gen) {
+    for (;;) {
+        if (loop_stale(r, gen)) return false;
+        if (!loop_busy(r)) return true;
+        usleep(50 * 1000);
+    }
+}
+
+static void *loop_thread(void *p) {
+    rpc_t *r = p;
+    app_t *a = r->a;
+    pthread_mutex_lock(&r->mu);
+    unsigned gen = r->loop.gen;
+    pthread_mutex_unlock(&r->mu);
+    /* wait, budget, gate; a turn that ran or started while the gate ran may have changed what it checks, so the whole
+     * step runs again */
+    for (;;) {
+        if (!loop_settle(r, gen)) return loop_drop(r, gen), NULL;
+        pthread_mutex_lock(&r->mu);
+        bool exhausted = loop_limit_exhausted(&r->loop.limit, mono_ms());
+        bool has_cond = r->loop.has_cond;
+        loop_cond_t cond = {has_cond ? xstrdup(r->loop.cond.command) : NULL, r->loop.cond.until};
+        unsigned ends = r->agent_ends;
+        r->loop.cancel = 0;
+        pthread_mutex_unlock(&r->mu);
+        if (exhausted) { /* ends the loop before the condition runs one last time for nothing */
+            free(cond.command);
+            loop_disable(r, "info", LOOP_LIMIT_REACHED);
+            return loop_drop(r, gen), NULL;
+        }
+        if (!has_cond) break;
+        /* the --while/--until gate; a halt never burns an iteration */
+        strvec_t env = {0};
+        tool_session_shell_env(a->env, &env);
+        vec_push(&env, NULL);
+        env.n--;
+        int64_t timeout = MAX(0, settings_int("loop.conditionTimeoutMs", 30000));
+        proc_opts_t o = {0};
+        o.cwd = a->cwd;
+        o.env_extra = (const char *const *)env.v;
+        o.timeout_ms = timeout;
+        o.merge_stderr = true;
+        o.new_session = true;
+        o.model_work = true;
+        o.max_output = 1 << 20;
+        o.cancel = &r->loop.cancel;
+        proc_result_t pr = {0};
+        int rc = proc_shell(cond.command, &o, &pr);
+        char *spawn = pr.spawn_errno ? xstrdup(strerror(pr.spawn_errno)) : rc < 0 && !pr.timed_out && !pr.cancelled ? xstrdup("failed to start") : NULL;
+        char *msg = NULL;
+        loop_verdict_t v = loop_condition_verdict(&cond, pr.term_signal ? -1 : pr.exit_code, pr.timed_out,
+                                                  pr.cancelled || (r->loop.cancel && !pr.timed_out), spawn, pr.out ? pr.out : "",
+                                                  timeout, &msg);
+        proc_result_free(&pr);
+        strvec_free(&env);
+        free(spawn);
+        free(cond.command);
+        if (loop_stale(r, gen) || v == LOOP_VERDICT_ABORTED) {
+            free(msg);
+            return loop_drop(r, gen), NULL;
+        }
+        if (v != LOOP_VERDICT_CONTINUE) {
+            loop_disable(r, v == LOOP_VERDICT_HALT ? "info" : "warning", msg);
+            free(msg);
+            return loop_drop(r, gen), NULL;
+        }
+        free(msg);
+        pthread_mutex_lock(&r->mu);
+        bool moved = r->agent_ends != ends;
+        pthread_mutex_unlock(&r->mu);
+        if (!loop_busy(r) && !moved) break;
+    }
+    /* count the iteration */
+    pthread_mutex_lock(&r->mu);
+    bool counted = loop_limit_consume(&r->loop.limit, mono_ms());
+    json_t *st = counted ? loop_state_locked(r) : NULL;
+    pthread_mutex_unlock(&r->mu);
+    if (!counted) {
+        loop_disable(r, "info", LOOP_LIMIT_REACHED);
+        return loop_drop(r, gen), NULL;
+    }
+    loop_emit(r, st);
+    /* the configured between-iteration action; the prompt is re-sent after a failed one, as in the TUI */
+    const char *mode = settings_str("loop.mode", "prompt");
+    if (str_eq(mode, "reset")) { /* the setting changed while the loop ran */
+        loop_disable(r, "warning", LOOP_RESET_UNSUPPORTED);
+        return loop_drop(r, gen), NULL;
+    }
+    if (str_eq(mode, "compact")) {
+        char *err = NULL;
+        if (manual_compact(r, NULL, &err) != 0 && !cmp_noop_error(err)) {
+            char *m = xasprintf("Loop compaction failed: %s", err ? err : "Compaction failed");
+            loop_notice(r, "warning", m);
+            free(m);
+        }
+        free(err);
+    }
+    /* send it once nothing else runs, checked in the same frame as the send */
+    for (;;) {
+        if (!loop_settle(r, gen)) return loop_drop(r, gen), NULL;
+        pthread_mutex_lock(&r->mu);
+        if (r->running || r->compacting) {
+            pthread_mutex_unlock(&r->mu);
+            continue;
+        }
+        if (loop_limit_duration_expired(&r->loop.limit, mono_ms())) {
+            pthread_mutex_unlock(&r->mu);
+            loop_disable(r, "info", "Loop time limit reached. Loop mode disabled.");
+            return loop_drop(r, gen), NULL;
+        }
+        char *prompt = xstrdup(r->loop.prompt);
+        pthread_mutex_unlock(&r->mu);
+        /* a skill reads its file here, a plain prompt needs nothing (prepare) */
+        json_t *skill = NULL;
+        skill_invocation_t inv;
+        if (app_skill_command(a, prompt, &inv)) {
+            skill_invocation_free(&inv);
+            char *serr = NULL;
+            skill = app_skill_message(a, prompt, NULL, &serr);
+            if (!skill) {
+                bool stale = loop_stale(r, gen);
+                char *m = xasprintf("Loop prompt failed: %s. Loop mode disabled.", serr ? serr : "Failed to load skill");
+                if (!stale) loop_disable(r, "warning", m);
+                free(m), free(serr), free(prompt);
+                return loop_drop(r, gen), NULL;
+            }
+        }
+        pthread_mutex_lock(&r->mu);
+        if (r->running || r->compacting || gen != r->loop.gen) {
+            pthread_mutex_unlock(&r->mu);
+            json_free(skill);
+            free(prompt);
+            continue;
+        }
+        if (r->th) pthread_join(r->th, NULL);
+        r->th = 0;
+        r->loop.scheduled = false; /* admitted: settle reports see the run from here on */
+        r->running = true;
+        r->settling = false;
+        r->hidden = NULL;
+        r->agent_run = false;
+        r->resume = false;
+        r->slash = r->slash_reply = false;
+        r->text = prompt;
+        r->prompt_id = NULL;
+        r->images = NULL;
+        r->skill_msg = skill;
+        r->loop_run = true;
+        if (pthread_create(&r->th, NULL, prompt_thread, r) != 0) {
+            r->running = r->loop_run = false;
+            free(r->text);
+            r->text = NULL;
+            json_free(r->skill_msg);
+            r->skill_msg = NULL;
+            pthread_mutex_unlock(&r->mu);
+            loop_pause(r);
+            loop_notice(r, "warning", "Loop prompt failed: it was not sent. Loop paused.");
+            return NULL;
+        }
+        pthread_mutex_unlock(&r->mu);
+        return NULL;
+    }
+}
+
+/* observe(agent_end): a run ended; schedules the next iteration. A provider failure is not a loop yield */
+static void loop_after_run(rpc_t *r) {
+    const char *stop = json_get_str(last_assistant(r->a->agent->messages), "stopReason");
+    pthread_mutex_lock(&r->mu);
+    bool on = r->loop.enabled && r->loop.prompt && !r->loop.paused;
+    if (!on || r->loop.scheduled) {
+        pthread_mutex_unlock(&r->mu);
+        return;
+    }
+    if (str_eq(stop, "error")) {
+        pthread_mutex_unlock(&r->mu);
+        loop_pause(r);
+        return;
+    }
+    r->loop.scheduled = true;
+    pthread_t old = r->loop.th;
+    bool old_live = r->loop.th_live;
+    r->loop.th_live = pthread_create(&r->loop.th, NULL, loop_thread, r) == 0;
+    if (!r->loop.th_live) r->loop.scheduled = false;
+    pthread_mutex_unlock(&r->mu);
+    if (old_live) pthread_join(old, NULL); /* the previous iteration's thread already returned: it started this run */
+}
+
+/* #sendFailed: an iteration's prompt was refused before its turn: pause, as a provider error does */
+static void loop_send_failed(rpc_t *r, const char *reason) {
+    loop_pause(r);
+    char *m = xasprintf("Loop prompt failed: %s. Loop paused.", reason && *reason ? reason : "it was not sent");
+    loop_notice(r, "warning", m);
+    free(m);
+}
+
+/* checkSession: a loop ends unless it is still on its own transcript */
+static void loop_check_session(rpc_t *r) {
+    pthread_mutex_lock(&r->mu);
+    bool ends = r->loop.enabled && !str_eq(r->loop.sid, session_id(r->a->session));
+    pthread_mutex_unlock(&r->mu);
+    if (ends) loop_disable(r, "info", "Loop mode disabled: the session changed.");
+}
+
+/* dispose: stop for shutdown without reporting */
+static void loop_dispose(rpc_t *r) {
+    pthread_mutex_lock(&r->mu);
+    r->loop.enabled = false;
+    loop_invalidate_locked(r);
+    pthread_t th = r->loop.th;
+    bool live = r->loop.th_live;
+    r->loop.th_live = false;
+    pthread_mutex_unlock(&r->mu);
+    if (live) pthread_join(th, NULL);
+    pthread_mutex_lock(&r->mu);
+    loop_disable_locked(r);
+    pthread_mutex_unlock(&r->mu);
+}
+
+/* ---------- /goal and /guided-goal over RPC (rpc-goal.ts runCommand / startGuided) ---------- */
+
+static const char *goal_enter_refusal(app_t *a) {
+    if (!settings_bool("goal.enabled", true)) return "Goal mode is disabled (goal.enabled).";
+    if (a->plan_mode) return "Exit plan mode before starting a goal.";
+    if (a->opts.no_tools) return "Goal mode is unavailable in a --no-tools session.";
+    return NULL;
+}
+
+static bool goal_exiting(const goal_t *g) {
+    json_t *s = goal_state_json(g);
+    bool exiting = str_eq(json_get_str(s, "mode"), "exiting");
+    json_free(s);
+    return exiting;
+}
+
+#define GOAL_STILL_FINISHING "The previous goal is still finishing. Try again when the current turn ends."
+
+static char *rpc_run_goal(void *ud, const char *args, char **message, char **err) {
+    rpc_t *r = ud;
+    app_t *a = r->a;
+    const char *refusal = goal_enter_refusal(a);
+    if (refusal) {
+        *err = xstrdup(refusal);
+        return NULL;
+    }
+    /* parseGoalSubcommand: a known first word (case-insensitive), the rest trimmed */
+    char *trimmed = str_trim(args), *sub = NULL;
+    const char *rest = trimmed;
+    if (*trimmed) {
+        size_t w = strcspn(trimmed, " \t\r\n\v\f");
+        char *first = xstrndup(trimmed, w);
+        for (char *q = first; *q; q++) *q = (char)tolower((unsigned char)*q);
+        static const char *const SUBS[] = {"set", "show", "pause", "resume", "drop", "budget"};
+        for (size_t i = 0; i < ARRAY_LEN(SUBS) && !sub; i++)
+            if (!strcmp(first, SUBS[i])) sub = first;
+        if (sub) {
+            rest = trimmed + w;
+            while (isspace((unsigned char)*rest)) rest++;
+        } else free(first);
+    }
+    const goal_t *g = app_goal(a);
+    bool active = g && goal_enabled(g), paused = g && !active && str_eq(goal_status(g), "paused");
+    char *prompt = NULL, *gerr = NULL;
+    if (!sub) {
+        if (!*rest) {
+            if (g) *message = slash_goal_details(g);
+            else *err = xstrdup("Usage: /goal <objective> | set <objective> | show | pause | resume | drop | budget <N|off>");
+        } else if (active) *err = xstrdup(GOAL_ALREADY_ACTIVE);
+        else if (paused) *err = xstrdup(GOAL_RESUME_FIRST);
+        else if (g && goal_exiting(g)) *err = xstrdup(GOAL_STILL_FINISHING);
+        else if (app_goal_create(a, rest, 0, &gerr) != 0) *err = gerr, gerr = NULL;
+        else prompt = xstrdup(rest); /* the objective runs as the goal's first turn */
+    } else if (!strcmp(sub, "set")) {
+        if (!*rest) *err = xstrdup("Usage: /goal set <objective>");
+        else if (paused) *err = xstrdup(GOAL_RESUME_FIRST);
+        else if (g && goal_exiting(g)) *err = xstrdup(GOAL_STILL_FINISHING);
+        else if ((active ? app_goal_replace(a, rest, 0, &gerr) : app_goal_create(a, rest, 0, &gerr)) != 0) *err = gerr, gerr = NULL;
+        else prompt = xstrdup(rest);
+    } else if (!strcmp(sub, "show")) {
+        *message = g ? slash_goal_details(g) : xstrdup("No goal set.");
+    } else if (!strcmp(sub, "pause")) {
+        if (!active) *err = xstrdup("No active goal to pause.");
+        else {
+            app_goal_pause(a);
+            *message = xstrdup("Goal paused.");
+        }
+    } else if (!strcmp(sub, "resume")) {
+        if (!paused) *err = xstrdup("No paused goal to resume.");
+        else if (app_goal_resume(a, &gerr) != 0) *err = gerr, gerr = NULL;
+        else *message = xstrdup("Goal mode resumed.");
+    } else if (!strcmp(sub, "drop")) {
+        if (!g) *err = xstrdup("No goal to drop.");
+        else {
+            app_goal_drop(a);
+            *message = xstrdup("Goal dropped.");
+        }
+    } else { /* budget */
+        int64_t budget = 0;
+        const char *berr = NULL;
+        if (!active) *err = xstrdup(paused ? "Resume the goal before adjusting the budget." : "No active goal.");
+        else if (str_eq(goal_status(g), "complete")) *err = xstrdup("Goal is already complete.");
+        else if (!*rest) *err = xstrdup("Usage: /goal budget <N|off>");
+        else if (slash_goal_budget(rest, &budget, &berr) != 0) *err = xstrdup(berr);
+        else if (app_goal_set_budget(a, budget, &gerr) != 0) *err = gerr, gerr = NULL;
+        else *message = budget ? xasprintf("Goal budget set to %lld.", (long long)budget) : xstrdup("Goal budget cleared.");
+    }
+    free(gerr);
+    free(sub);
+    free(trimmed);
+    return prompt;
+}
+
+/* startGuided: expose the goal tool so the interview can end with `goal create`; returns the kickoff prompt */
+static char *rpc_start_guided_goal(void *ud, const char *initial, char **err) {
+    rpc_t *r = ud;
+    app_t *a = r->a;
+    const char *refusal = goal_enter_refusal(a);
+    const goal_t *g = app_goal(a);
+    if (refusal) *err = xstrdup(refusal);
+    else if (g && goal_enabled(g)) *err = xstrdup(GOAL_ALREADY_ACTIVE);
+    else if (g && str_eq(goal_status(g), "paused")) *err = xstrdup(GOAL_RESUME_FIRST);
+    else if (g && goal_exiting(g)) *err = xstrdup(GOAL_STILL_FINISHING);
+    if (*err) return NULL;
+    app_goal_expose_tool(a);
+    json_t *c = json_obj();
+    char *t = str_trim(initial);
+    if (*t) json_set_str(c, "initial", t);
+    free(t);
+    char *k = prompt_render("coding-agent/prompts/goals/guided-goal-interview.md", c);
+    json_free(c);
+    return k;
 }
 
 /* pi-ai Model as JSON: the catalog object with omp's leading key order and compat merged over the api defaults */
@@ -2236,7 +2851,7 @@ static json_t *tokens_per_second(app_t *a, bool streaming) {
 
 static bool session_settled(rpc_t *r) {
     pthread_mutex_lock(&r->mu);
-    bool running = r->running;
+    bool running = r->running || r->loop.scheduled; /* iterationPending: a decided loop iteration is work */
     pthread_mutex_unlock(&r->mu);
     return !running && session_idle(r);
 }
@@ -2429,6 +3044,9 @@ static json_t *state_json(rpc_t *r) {
     json_t *cu = context_usage_json(a);
     if (cu) json_set(s, "contextUsage", cu);
     json_set(s, "goal", goal_state_json(app_goal(a)));
+    pthread_mutex_lock(&r->mu);
+    json_set(s, "loop", loop_state_locked(r));
+    pthread_mutex_unlock(&r->mu);
     return s;
 }
 
@@ -3543,6 +4161,7 @@ static void session_change(rpc_t *r, const json_t *cmd, const char *id, const ch
     if (!json_get_bool(d, "cancelled", false)) rpc_sub_clear(r);
     /* plan mode belongs to one transcript: a new, switched or forked session starts outside it */
     if (!open_already) app_plan_host_session_changed(a);
+    loop_check_session(r); /* a loop belongs to one transcript */
     app_queue_changed(a);
     emit_available_commands(r);
     respond(r, id, type, true, d, NULL);
@@ -3652,6 +4271,7 @@ static void handle(rpc_t *r, json_t *cmd) {
         const char *msg = json_get_str(cmd, "message");
         if (!strcmp(type, "abort_and_prompt")) {
             drop_parked(r);
+            loop_pause(r);
             app_abort(a);
             for (int k = 0; k < 600; k++) { /* wait for the run to unwind (max ~60s) */
                 pthread_mutex_lock(&r->mu);
@@ -3831,6 +4451,7 @@ static void handle(rpc_t *r, json_t *cmd) {
         respond(r, id, type, true, NULL, NULL);
     } else if (!strcmp(type, "abort")) {
         drop_parked(r);
+        loop_pause(r); /* stopForHostAbort: before the abort, so its agent_end schedules nothing */
         abort_start(r, id, "abort", NULL, rpc_abort_user); /* session.abort({reason: USER_INTERRUPT_LABEL}) */
     } else if (!strcmp(type, "goal")) {
         const char *op = json_get_str(cmd, "op");
@@ -4255,6 +4876,7 @@ static void handle(rpc_t *r, json_t *cmd) {
         if (json_len(sr) + json_len(fr)) agent_detach_tools(a->agent);
         json_set(d, "steering", sr);
         json_set(d, "followUp", fr);
+        loop_pause(r);
         abort_start(r, id, "abort_and_restore_queue", d, app_abort);
     } else if (!strcmp(type, "remove_queued_message") || !strcmp(type, "promote_queued_message")) {
         const char *msg = json_get_str(cmd, "message");
@@ -4443,24 +5065,7 @@ static void handle(rpc_t *r, json_t *cmd) {
             app_abort(a);
             for (int k = 0; k < 600 && (r->running || agent_is_running(a->agent)); k++) usleep(100 * 1000);
         }
-        json_t *st = json_obj();
-        json_set_str(st, "type", "manual_compaction_start");
-        app_emit(a, st);
-        pthread_mutex_lock(&r->mu);
-        r->compacting = true;
-        pthread_mutex_unlock(&r->mu);
-        int rc = app_compact(a, json_get_str(cmd, "customInstructions"), &err);
-        pthread_mutex_lock(&r->mu);
-        r->compacting = false;
-        pthread_mutex_unlock(&r->mu);
-        json_t *en = json_obj();
-        json_set_str(en, "type", "manual_compaction_end");
-        bool skipped = rc != 0 && cmp_noop_error(err);
-        if (rc == 0) json_set(en, "result", app_compaction_result(a));
-        json_set_bool(en, "aborted", rc != 0 && !skipped && a->agent->cancel);
-        if (skipped) json_set_bool(en, "skipped", true);
-        if (rc != 0) json_set_str(en, "errorMessage", err ? err : "Compaction failed");
-        app_emit(a, en);
+        int rc = manual_compact(r, json_get_str(cmd, "customInstructions"), &err);
         if (rc == 0) respond(r, id, type, true, app_compaction_result(a), NULL);
         else respond(r, id, type, false, NULL, err ? err : "Compaction failed");
         free(err);
@@ -4565,6 +5170,10 @@ rpc_t *rpc_attach(app_t *a, rpc_sink_fn sink, void *ud) {
     a->env->ui.ud = r;
     a->set_plan_mode = rpc_set_plan_mode;
     a->set_plan_mode_ud = r;
+    a->run_goal = rpc_run_goal;
+    a->start_guided_goal = rpc_start_guided_goal;
+    a->run_loop = rpc_run_loop;
+    a->mode_hooks_ud = r;
     a->plan_host_select = rpc_plan_select;
     a->plan_host_ud = r;
     if (!a->plan_mode) app_plan_leave_journaled(a); /* a transcript reopened in plan mode starts outside it */
@@ -4658,6 +5267,13 @@ void rpc_detach(rpc_t *r) {
         a->plan_host_select = NULL;
         a->plan_host_ud = NULL;
     }
+    if (a->mode_hooks_ud == r) {
+        a->run_goal = NULL;
+        a->start_guided_goal = NULL;
+        a->run_loop = NULL;
+        a->mode_hooks_ud = NULL;
+    }
+    loop_dispose(r);
     if (a->irc_out_ud == r) {
         __atomic_store_n(&a->irc_out, NULL, __ATOMIC_RELEASE);
         a->irc_out_ud = NULL;

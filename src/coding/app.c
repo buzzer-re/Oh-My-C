@@ -3636,6 +3636,7 @@ char *app_after_run(app_t *a, const json_t *run_messages, const char *prev_type,
         }
         free(t);
     }
+    if (a->goal_held) return NULL; /* continuationBlocked: an RPC loop owns the next turn */
     char *g = app_goal_after_run(a, run_messages, str_eq(prev_type, "goal-continuation"), mode);
     if (g) *custom_type = "goal-continuation";
     return g;

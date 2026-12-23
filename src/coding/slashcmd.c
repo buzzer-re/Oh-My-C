@@ -56,6 +56,9 @@ static void h_remove_dir(const slash_parsed_t *, slash_rt_t *, slash_result_t *)
 static void h_usage(const slash_parsed_t *, slash_rt_t *, slash_result_t *);
 static void h_sampling(const slash_parsed_t *, slash_rt_t *, slash_result_t *);
 static void h_plan(const slash_parsed_t *, slash_rt_t *, slash_result_t *);
+static void h_goal(const slash_parsed_t *, slash_rt_t *, slash_result_t *);
+static void h_guided_goal(const slash_parsed_t *, slash_rt_t *, slash_result_t *);
+static void h_loop(const slash_parsed_t *, slash_rt_t *, slash_result_t *);
 
 /* upstream name -> supported subcommands ("*" all, NULL none), TUI handler present, text handler.
  * Subcommands left out are not implemented (their upstream behaviour would be advertised falsely). */
@@ -69,9 +72,9 @@ static const struct {
     {"setup", "*", true, NULL},
     {"plan", NULL, true, h_plan},
     {"plan-review", NULL, true, NULL},
-    {"goal", "*", true, NULL},
-    {"guided-goal", NULL, true, NULL},
-    {"loop", NULL, true, NULL},
+    {"goal", "*", true, h_goal},
+    {"guided-goal", NULL, true, h_guided_goal},
+    {"loop", NULL, true, h_loop},
     {"queue", NULL, true, NULL},
     {"model", NULL, true, h_model},
     {"switch", NULL, true, h_switch},
@@ -175,6 +178,7 @@ static void registry_init(void) {
         c->acp_input_hint = json_get_str(e, "acpInputHint");
         c->allow_args = json_get_bool(e, "allowArgs", false);
         c->no_file_args = !json_get_bool(e, "allowFileArgs", true);
+        c->host_feature = json_get_str(e, "hostFeature");
         c->sub_optional = json_get_bool(e, "subcommandOptional", false);
         c->inline_ = json_get_bool(e, "inline", false);
         c->inline_args = json_get_str(e, "inlineArguments");
@@ -594,6 +598,83 @@ static void h_plan(const slash_parsed_t *c, slash_rt_t *rt, slash_result_t *res)
         out(rt, enable ? "Plan mode on." : "Plan mode off.");
         free(args);
     }
+}
+
+int slash_goal_budget(const char *raw, int64_t *budget, const char **err) {
+    char *t = lower_trim(raw);
+    int rc = 0;
+    *budget = 0;
+    /* the whole argument must be the number: `12k` or `1e6` is refused, not read as 12 or 1 */
+    bool digits = *t != 0 && strspn(t, "0123456789") == strlen(t);
+    if (!strcmp(t, "off")) *budget = 0;
+    else if (!digits || strlen(t) > 15 || (*budget = strtoll(t, NULL, 10)) <= 0) {
+        *budget = 0;
+        *err = "Goal budget must be a positive integer or `off`.";
+        rc = -1;
+    }
+    free(t);
+    return rc;
+}
+
+char *slash_goal_details(const goal_t *g) {
+    json_t *gj = goal_json(g);
+    char *used = slash_locale_int(goal_used(g)), *budget_line;
+    if (goal_budget(g)) {
+        char *b = slash_locale_int(goal_budget(g)), *left = slash_locale_int(MAX(0, goal_budget(g) - goal_used(g)));
+        budget_line = xasprintf("%s / %s (%s left)", used, b, left);
+        free(b), free(left);
+    } else budget_line = xasprintf("%s (no budget)", used);
+    char *spent = usage_fmt_coarse((double)json_get_int(gj, "timeUsedSeconds", 0) * 1000);
+    char *r = xasprintf("Objective: %s\nStatus: %s%s\nTokens: %s\nTime spent: %s", goal_objective(g), goal_status(g),
+                        goal_enabled(g) ? "" : " (paused)", budget_line, spent);
+    free(used), free(budget_line), free(spent);
+    json_free(gj);
+    return r;
+}
+
+/* builtin-modes.ts goal / guided-goal / loop handle: hosts with a goal or loop controller (RPC) own the state; the
+ * handler reports and forwards the first turn's prompt. Elsewhere (ACP) they are not available. */
+static void host_command(slash_rt_t *rt, slash_result_t *res, char *prompt, char *message, char *err) {
+    if (err) usage(rt, res, err);
+    else {
+        out(rt, message);
+        if (prompt && *prompt) {
+            res->kind = SLASH_PROMPT;
+            res->prompt = prompt;
+            prompt = NULL;
+        }
+    }
+    free(prompt), free(message), free(err);
+}
+
+static void h_goal(const slash_parsed_t *c, slash_rt_t *rt, slash_result_t *res) {
+    app_t *a = rt->app;
+    if (!a->run_goal) return usage(rt, res, "Goal mode is not available in this mode.");
+    char *message = NULL, *err = NULL, *prompt = a->run_goal(a->mode_hooks_ud, c->args ? c->args : "", &message, &err);
+    host_command(rt, res, prompt, message, err);
+}
+
+static void h_guided_goal(const slash_parsed_t *c, slash_rt_t *rt, slash_result_t *res) {
+    app_t *a = rt->app;
+    if (!a->start_guided_goal) return usage(rt, res, "Goal mode is not available in this mode.");
+    char *err = NULL, *prompt = a->start_guided_goal(a->mode_hooks_ud, c->args ? c->args : "", &err);
+    host_command(rt, res, prompt, NULL, err);
+}
+
+static void h_loop(const slash_parsed_t *c, slash_rt_t *rt, slash_result_t *res) {
+    app_t *a = rt->app;
+    if (!a->run_loop) return usage(rt, res, "Loop mode is not available in this mode.");
+    char *message = NULL, *err = NULL, *prompt = a->run_loop(a->mode_hooks_ud, c->args ? c->args : "", &message, &err);
+    host_command(rt, res, prompt, message, err);
+}
+
+/* buildAvailableSlashCommands hostFeatures: what the calling host runs (its hooks) */
+static bool host_runs(const app_t *a, const char *feature) {
+    if (!feature || !a) return true;
+    if (!strcmp(feature, "plan")) return a->set_plan_mode != NULL;
+    if (!strcmp(feature, "loop")) return a->run_loop != NULL;
+    if (!strcmp(feature, "goal")) return a->run_goal != NULL;
+    return true;
 }
 
 /* builtin-modes.ts fast / ultrafast (speedToggle) / slow / extended-context handle */
@@ -1439,6 +1520,7 @@ json_t *slash_available_commands(app_t *a) {
     for (size_t i = 0; i < slash_count(); i++) {
         const slash_cmd_t *c = g_reg.v[i];
         if (!c->handle) continue;
+        if (!host_runs(a, c->host_feature)) continue; /* still dispatched as a builtin: its names stay reserved */
         json_t *o = json_obj();
         json_set_str(o, "name", c->name);
         if (c->aliases.n) {

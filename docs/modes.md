@@ -249,6 +249,26 @@ once the run's `agent_end` is out (from a helper thread), ahead of the aborted p
 commands other than the control frames (`extension_ui_response`, `host_tool_*`) and omp's background commands
 wait for that reply. A builtin slash command sent as `prompt` is answered after it ran (its `command_output`
 first, `{agentInvoked: false}`); `/retry` answers `{agentInvoked: true}` just before the retried turn starts.
+`get_available_commands` lists only the builtins the host runs: `/plan`, `/goal`, `/guided-goal` and `/loop` over RPC,
+not `/goal`, `/guided-goal` or `/loop` over ACP, where they answer `Goal mode is not available in this mode.` / `Loop
+mode is not available in this mode.` (their names stay reserved).
+
+`/goal <objective>` creates a goal and runs the objective as its first turn; `/goal set <objective>` replaces the active
+goal the same way; `/goal show` (`Objective:`, `Status:`, `Tokens:`, `Time spent:` rows), `pause`, `resume`, `drop` and
+`budget <N|off>` (a positive integer: `12k` is refused) answer with `command_output`. `/guided-goal [idea]` exposes the
+`goal` tool and prompts the interview. Both are refused while `goal.enabled` is off, in plan mode or a `--no-tools`
+session. `/loop` runs loop mode as the TUI does (rpc-loop.ts): `/loop [count|duration] [--while|--until '<cmd>']
+[prompt]` turns it on (an inline prompt is sent; without one the next host prompt that reaches the agent becomes the
+loop prompt, given back when it is refused before its turn), the prompt is re-sent at every yield (a `/skill:` prompt as
+its skill), bounded and gated like the TUI's loop, compacting first under `loop.mode: compact` (`reset` is refused).
+On an active loop `/loop <prompt>` replaces the prompt and a bare `/loop` ends it; `/loop off` always ends it.
+`get_state.loop` is `null` or `{state: "waiting" | "running" | "paused", limit?, condition?}` (a duration limit's
+`deadlineMs` in epoch ms), every change is a `{type: "loop_updated", loop}` frame, and why a loop ended is a `notice`
+with `source: "loop"`. `abort`, `abort_and_restore_queue` and `abort_and_prompt` pause it (the next prompt resumes it),
+as do a provider error and a repeat refused before its turn; a session change ends it. An iteration waits for any run
+or compaction; while it is decided the session is not settled. Goal continuation waits while a loop is on. omc runs a
+builtin only on an idle session (a prompt sent while a run streams joins it as text), so omp's busy refusal of these
+commands never applies.
 
 **Events** are agent events in omp's JSON shape. `message_start` / `message_update` / `message_end`
 carry a `messageId` (`msg-N`, shared by one message's frames); `message_update.assistantMessageEvent`

@@ -1079,6 +1079,8 @@ check "plan over rpc" $'state False\non [\'Plan mode on.\'] True\non again [\'Pl
 check "plan yolo"      '"wallTimeNoticeEmitted": false} Plan approved. Implementing now with mock-1.' python3 -I "$ROOT/tests/e2e/plan_rpc.py" "$B" --plan-yolo --plan-yolo-into mock/mock-1
 check "plan yolo into" '--plan-yolo-into requires --plan-yolo' "$B" --model mock/mock-1 --plan-yolo-into mock/mock-1 -p hi
 check "plan yolo model" 'Model "nope/none" not found' "$B" --model mock/mock-1 --plan-yolo --plan-yolo-into nope/none -p hi
+# /loop and /goal over RPC (omp 3c9222b864, 344e067a8a, d598746b27, 6e6bc804a1)
+check "rpc loop goal"  "loop goal ok"             python3 -I "$ROOT/tests/e2e/rpc_loop_goal.py" "$B"
 # btw.inject is on by default (omp 9316056c9b): an omitted `inject` follows it, `inject: false` in the config turns it off
 check "rpc btw inject setting" "btw ok"           python3 -I "$ROOT/tests/e2e/rpc_btw.py" "$B" setting-on
 printf 'btw:\n  inject: false\n' > "$T/agent/config.yml"

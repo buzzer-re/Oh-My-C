@@ -2595,9 +2595,12 @@ static void goal_command(ui_t *u, const char *arg) {
         app_goal_drop(a);
         add_notice(u, "info", "Goal dropped; goal mode ended.");
     } else if (!strcmp(sub, "budget")) {
-        int64_t b = !strcmp(rest, "off") || !*rest ? 0 : strtoll(rest, NULL, 10);
-        if ((strcmp(rest, "off") && *rest && b <= 0) || app_goal_set_budget(a, b, &err) != 0)
-            add_notice(u, "warning", err ? err : "Usage: /goal budget <N|off>");
+        /* parseGoalBudget: `12k` or `1e6` is refused, not read as 12 or 1 (omp 6e6bc804a1) */
+        int64_t b = 0;
+        const char *berr = NULL;
+        if (!*rest) add_notice(u, "warning", "Usage: /goal budget <N|off>");
+        else if (slash_goal_budget(rest, &b, &berr) != 0) add_notice(u, "warning", berr);
+        else if (app_goal_set_budget(a, b, &err) != 0) add_notice(u, "warning", err ? err : "Usage: /goal budget <N|off>");
         else goal_show(u);
     } else if (!strcmp(sub, "set")) {
         if (!*rest) add_notice(u, "warning", "Usage: /goal set <objective>");
