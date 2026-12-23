@@ -541,7 +541,8 @@ static json_t *chat_prompts(const json_t *msgs, const char *cascade, const ai_mo
 /* resolveWireModelId: thinking-effort routing, else requestModelId ?? id */
 static char *wire_model_id(const ai_model_t *m, const ai_stream_opts_t *o) {
     const char *effort = "off";
-    if (o->reasoning != EFFORT_OFF && !o->disable_reasoning && m->reasoning) effort = effort_name(model_clamp_effort(m, o->reasoning));
+    if (o->reasoning != EFFORT_OFF && !o->disable_reasoning && !o->force_reasoning_off && m->reasoning)
+        effort = effort_name(model_clamp_effort(m, o->reasoning));
     json_t *routing = m->thinking ? json_get_obj(m->thinking, "effortRouting") : NULL;
     const char *t = routing ? json_get_str(routing, effort) : NULL;
     if (t) return xstrdup(t);

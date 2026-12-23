@@ -102,8 +102,8 @@ followed by its result, text and thinking on the first call and without the turn
   beta). A request carries the session's per-family map (`opts.service_tiers`); `ai_stream()` picks
   the entry for the request's model (Fireworks: `providers.fireworksTier`); an `ultrafast` selection the model cannot
   send resolves to `priority` where the model realizes Fast, so `/ultrafast`, `:ultrafast` and a switch keep Fast
-  there (omp 6ef085418f). The google-generative-ai
-  budget-thinking path does not forward `serviceTier`, like omp.
+  there (omp 6ef085418f). Gemini forwards `serviceTier` on every thinking path, budget thinking included (omp
+  7c35cd32e4).
 - Model speeds (`service_tier.c`, omp `config/service-tier.ts` / `model-selector.ts`): a `:<speed>` selector suffix
   (`fast` priority, `ultrafast`, `slow` flex, `std` clears; unambiguous 2+ character abbreviations), last or right
   before a thinking suffix (`opus:high:fast`). `ai_split_cli_model_speed()` keeps a literal model id whole;
@@ -350,7 +350,7 @@ back as an assistant message with `stopReason: "error"` and `errorMessage`.
 | API (`model.api`) | omc file | omp file(s) | Wire |
 |---|---|---|---|
 | `anthropic-messages` | `provider_anthropic.c` | `providers/anthropic.ts`, `anthropic-identity.ts`, `claude-code-fingerprint.ts` | SSE; API key or Claude OAuth identity (Claude Code headers/fingerprint) |
-| `openai-completions`, `openrouter` | `provider_openai_completions.c` | `openai-completions.ts`, `openai-shared.ts` | SSE; per-model compat flags, reasoning formats; a provider's `reportedCost` (`total`: LiteLLM, `credits`: OpenRouter and ClinePass, which add a BYOK turn's `cost_details.upstream_inference_cost`) or LiteLLM's `reportsCompletionsCost` makes `usage.cost` replace the token-price estimate (Responses too), split across the components by share; with `encryptedReasoningTrace` (SubQ) reasoning deltas that can still be an `rt1.<version>.<base64>` trace are held, a complete trace is stored as a `redactedThinking` block and replayed on the reasoning field |
+| `openai-completions`, `openrouter` | `provider_openai_completions.c` | `openai-completions.ts`, `openai-shared.ts` | SSE; per-model compat flags, reasoning formats; a provider's `reportedCost` (`total`: LiteLLM, `credits`: OpenRouter and ClinePass, which add a BYOK turn's `cost_details.upstream_inference_cost`) or LiteLLM's `reportsCompletionsCost` makes `usage.cost` replace the token-price estimate (Responses too), split across the components by share; with `encryptedReasoningTrace` (SubQ) each reasoning field's run is classified whole: it is held while its whole text can still be an `rt1.<version>.<base64>` trace and streams as thinking once it cannot; at the run's end (an answer, a tool call, the stream's end) a complete trace is stored as a `redactedThinking` block (a trace mirrored on a second field is dropped), and a turn's first trace replays on the reasoning field, winning over plain reasoning |
 | `openai-responses`, `azure-openai-responses`, `openai-codex-responses` | `provider_openai_responses.c` | `openai-responses.ts`, `azure-openai-responses.ts`, `openai-codex-responses.ts` | SSE; GPT-5.6+ (`supportsPromptCacheBreakpoints`) sends no session `prompt_cache_key` (Chat Completions too) and marks the system prompt item before the first `<memories>` / `<project-context>` segment with `prompt_cache_breakpoint` (`ttl: "12h"` under long retention), the cache head sessions share; Azure api-version and deployment map, Codex ChatGPT backend (JWT account header, `store:false`, the session under `session-id` only, and the client `version` from `codex_version.c`: `PI_AI_CODEX_CLIENT_VERSION`, else the newer of the 0.169.0 pin and `<agent dir>/codex-client-version.json`, which a background fetch of npm's `@openai/codex` latest refreshes every 6 h; the system prompt rides as a leading `model.base_instructions` developer item with id `msg_<uuidv5(uuidv5(OID, prompt_cache_key), text)>` instead of top-level `instructions`, on `/responses/compact` too) |
 | `google-generative-ai`, `google-vertex` | `provider_google.c` (+ `google_schema.c`, `google_auth.c`) | `google.ts`, `google-vertex.ts`, `google-shared.ts`, `google-auth.ts` | SSE `streamGenerateContent`; Vertex via API key or Application Default Credentials |
 | `google-interactions` | `provider_google_interactions.c` (+ `dpop.c`, `config/auth_google_ultra.c`) | `google-interactions.ts`, `registry/oauth/google-ai-ultra.ts`, `dpop.ts` | SSE `interactions:createPerUserQuota` (Google AI Ultra sign-in): stateless step history with `store:false`, signed `thought` steps replayed ahead of what they sign, the plan's own refusal copy (Gemini's account-verification 403 keeps Google's text and verify-account link); a non-success `interaction.completed` status reports the interaction's own `errors` (`message (code)`), so `malformed_tool_call` gets the corrective retry; the refresh token is DPoP-bound (ES256 device key) |
@@ -408,7 +408,21 @@ Points worth knowing per provider:
   `max_tokens` and `server_timeout` return it truncated, and no continuation request goes out (omp 19.7 removed reply
   resumption). `providers.anthropic.dumpRefusals` (off by default) saves each refused request, with the reply streamed before the refusal (request id, stop details, content), to `<root>/logs/http-400-requests/` like a rejected 400 (credential headers redacted, kept 7 days and 64 MB) and names the file on a `raw-http-request=` line of the error. `providers.anthropic.cacheKeepalive` (on by default since omp 19.7) keeps a session's
   1-hour cache warm (`anthropic_keepalive.c`: `POST /v1/messages/cache_touch` every 30 s while the session made a
-  request within the hour); `thinkingProgressUpdates` sends `thinking.display: "updates"` on models that write them.
+  request within the hour). A session that switches or closes, a main turn that no longer qualifies (or the setting
+  turned off) and a stream left unsettled for an hour without activity stop its touches; every attempt settles its
+  record however it ends. `thinkingProgressUpdates` sends `thinking.display: "updates"` on models that write them;
+  `thinkingTitles` (wins over it) sends `"titles"` with `thinking-display-titles-2026-12-01` on models KDL marks
+  `supportsThinkingDisplayTitles` (Claude 4+ on the Anthropic API and Cloudflare AI Gateway), else summaries; title
+  blocks carry `titles: true` and replay only signed to the same API. Prefix-binding models
+  (`thinking.prefixBinding` with `supportsThinkingBindingControls`, Opus/Sonnet 5.5+, Fable/Mythos) send
+  `thinking.block_binding {prefix_mismatch_behavior: "drop_block"}` with `thinking-binding-controls-2026-08-01` (an
+  adaptive model sends adaptive thinking to carry it); a prefix-binding 400 resends once without the binding and
+  without replayed thinking. Claude 5.6 sends empty `thinking_delta`s until a summary is ready: on
+  `sendsThinkingHeartbeat` models they count as stream progress for up to an hour, and pings count after a real
+  event within three idle budgets (the watchdog takes them through `ai_stream_opts_t.progress`).
+  `schema_enforcement_failed` ends the turn as an error (Flag.ProviderFinishError, no provider retry): the session
+  resends it at most three times, or, after shown text, continues with `schema-enforcement-retry.md` under the
+  malformed-call cap. A disabled-thinking `low-effort` dialect omits `thinking` and pins `output_config.effort: low`.
 - **Server-side compaction** (driven by `coding/compaction.c`): `ai_openai_remote_compact()` posts the
   Responses `/responses/compact` request (`<base>/v1/responses/compact`, or `remoteCompaction.endpoint`)
   with the history encoded as Responses input; a user message whose `providerPayload` is
@@ -691,7 +705,8 @@ request itself or fail it at once. Anthropic uses it for:
   receive it, such as Claude through a relay, and SKUs that always send it); a SKU reports Fast active even with
   `/fast` off until the endpoint latch drops it, and `get_state.fastModeSupported` says whether `/fast` would apply.
 - **Strict tools** (omp `buildAnthropicToolSchemaPlans`): the allowlisted tools (`edit`, `find`, `python`, `yield`,
-  at most 20, 24 optional and 16 union parameters in all) whose schema has no `oneOf`/`allOf`/`$ref`/
+  at most 20, 24 optional and 16 union parameters in all; `uncappedStrictSchemas` models such as Claude 5.6: 256 tools,
+  no parameter limits) whose schema has no `oneOf`/`allOf`/`$ref`/
   `patternProperties`/`propertyNames` and only closed objects go out with `strict: true` and the strict form of
   their schema (`required` in property order; optionals past the budget become nullable-required). A 400 refusing
   them (`matchesStrictToolsRejection`) before any output resends without strict tools and latches the endpoint+model

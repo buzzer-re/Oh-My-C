@@ -11,6 +11,7 @@
 #include "core/fs.h"
 #include "tui/ansi.h"
 #include "tui/symbols.h"
+#include "config/model_resolver.h"
 #include "tui/theme.h"
 #include "ui/modelbrowser.h"
 
@@ -271,6 +272,12 @@ static void check_cell(const char *provider, const char *id, bool full, const ch
     free(c);
 }
 
+static int sv_index(const strvec_t *v, const char *s) {
+    for (size_t i = 0; i < v->n; i++)
+        if (str_eq(v->v[i], s)) return (int)i;
+    return -1;
+}
+
 /* omp e66cb977c7: Claude Fable / Mythos 5.2, discovered-row repairs, Mythos 5.1+ prefix binding, slow-role default */
 static void test_fable_52(void) {
     const ai_model_t *f = catalog_find("anthropic", "claude-fable-5-2"), *my = catalog_find("anthropic", "claude-mythos-5-2");
@@ -297,9 +304,22 @@ static void test_fable_52(void) {
                          "{\"id\":\"claude-mythos-5-1\",\"api\":\"anthropic-messages\",\"reasoning\":true}");
     CHECK(json_get_bool(json_get_obj(m, "thinking"), "prefixBinding", false));
     json_free(m);
-    /* the slow role prefers Fable 5.2 right after the Codex Sol rows */
-    json_t *slow = json_get_arr(catalog_role_defaults(), "slow");
-    CHECK(str_eq(json_sv(json_at(slow, 2)), "anthropic/claude-fable-5-2"));
+    /* omp 428dbb5bd1: the slow role prefers Opus 5.6 ahead of Fable 5.2; the advisor's own chain prefers Fable 5.2 and
+     * then follows the slow chain, so a Claude-only login gets an advisor other than its default model */
+    strvec_t slow = mr_role_priority_defaults("slow"), adv = mr_role_priority_defaults("advisor");
+    CHECK(sv_index(&slow, "anthropic/claude-opus-5-6") >= 0 &&
+          sv_index(&slow, "anthropic/claude-opus-5-6") < sv_index(&slow, "anthropic/claude-fable-5-2"));
+    CHECK(sv_index(&adv, "anthropic/claude-fable-5-2") >= 0 &&
+          sv_index(&adv, "anthropic/claude-fable-5-2") < sv_index(&adv, "anthropic/claude-opus-5-6"));
+    CHECK(adv.n == slow.n); /* the advisor's rows all come from the slow chain too: deduplicated */
+    strvec_free(&slow);
+    strvec_free(&adv);
+    /* Claude 5.6 cannot turn thinking off: Off resolves to its lowest effort (omp 1810e9cf95) */
+    const ai_model_t *o56 = catalog_find("anthropic", "claude-opus-5-6");
+    CHECK(o56 && !model_can_turn_thinking_off(o56) && model_resolve_off(o56, EFFORT_OFF) == EFFORT_LOW);
+    const ai_model_t *o55 = catalog_find("anthropic", "claude-opus-5-5");
+    CHECK(o55 && model_can_turn_thinking_off(o55) && model_resolve_off(o55, EFFORT_OFF) == EFFORT_OFF);
+    CHECK(o56 && str_eq(json_get_str(o56->thinking, "defaultLevel"), "medium"));
 }
 
 /* omp 3cc1991824 / 1ab6723248 / 24b371f737: only the local serving engines' rules make the first event unbounded; a

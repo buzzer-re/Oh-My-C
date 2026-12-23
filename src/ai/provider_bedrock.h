@@ -31,9 +31,6 @@ char *bedrock_request_url(const ai_model_t *m, const char *region);
 const char *bedrock_map_stop_reason(const char *reason);
 /* HTTP status for an in-stream exception shape name (unknown => 400). */
 int bedrock_exception_status(const char *code);
-/* isThinkingPrefixBindingError */
-bool bedrock_is_prefix_binding_error(const char *msg);
-
 /* ---------- event-stream state machine ---------- */
 typedef struct {
     int64_t wire;  /* contentBlockIndex */

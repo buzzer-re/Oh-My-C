@@ -176,7 +176,7 @@ static char *describe_amount(const json_t *l) {
     const json_t *a = json_get_obj(l, "amount");
     const char *unit = json_get_str(a, "unit");
     bool abs_unit = unit && strcmp(unit, "percent") && strcmp(unit, "unknown");
-    double used, lim, rem, f, rf;
+    double used = 0, lim = 0, rem = 0, f, rf;
     bool hu = jnum(a, "used", &used), hl = jnum(a, "limit", &lim), hr = jnum(a, "remaining", &rem);
     bool hf = usage_used_fraction(l, &f);
     strvec_t parts = {0};
@@ -185,6 +185,8 @@ static char *describe_amount(const json_t *l) {
         char *p = xasprintf("%s / %s%s", u, li, unit_suffix(unit));
         strvec_push(&parts, p);
         free(p), free(u), free(li);
+    } else if (str_eq(unit, "usd") && hr) {
+        strvec_push_own(&parts, usage_format_remaining(rem, unit));
     } else if (abs_unit && hr) {
         char *r = unit_value(rem, unit), *p = xasprintf("%s%s left", r, unit_suffix(unit));
         strvec_push(&parts, p);

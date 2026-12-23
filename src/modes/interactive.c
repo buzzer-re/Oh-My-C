@@ -221,6 +221,27 @@ static char *working_intent_label(const char *intent) {
     return r;
 }
 
+/* a titles thinking block's latest title (its last line), normalizeIntent'd: trimmed, trailing dots dropped; NULL when
+ * nothing is left */
+static char *thinking_title(const char *titles) {
+    if (!titles) return NULL;
+    size_t n = strlen(titles);
+    while (n && isspace((unsigned char)titles[n - 1])) n--;
+    size_t s = n;
+    while (s && titles[s - 1] != '\n') s--;
+    char *l = xstrndup(titles + s, n - s), *t = str_trim(l);
+    free(l);
+    size_t k = strlen(t);
+    while (k && t[k - 1] == '.') t[--k] = 0;
+    char *r = str_trim(t);
+    free(t);
+    if (!*r) {
+        free(r);
+        return NULL;
+    }
+    return r;
+}
+
 static void set_working_intent(ui_t *u, const char *id, const char *intent) {
     free(g_wi_call);
     g_wi_call = id ? xstrdup(id) : NULL;
@@ -295,10 +316,17 @@ static void ui_apply_partial(void *ud) {
         if (!str_eq(json_get_str(blk, "type"), "toolCall")) continue;
         toolcard_preview(u, json_get_str(blk, "id"), json_get_str(blk, "name"), json_get(blk, "arguments"));
     }
-    /* the intent of the LAST intent-bearing streamed tool call that has not completed names the row */
+    /* the LAST intent-bearing streamed tool call that has not completed, or thinking title, names the row */
     const json_t *content = json_get_arr(p, "content");
     for (size_t i = json_len(content); i > 0; i--) {
         const json_t *b = json_at(content, i - 1);
+        if (str_eq(json_get_str(b, "type"), "thinking") && json_get_bool(b, "titles", false)) {
+            char *title = thinking_title(json_get_str(b, "thinking"));
+            if (!title) continue;
+            set_working_intent(u, NULL, title);
+            free(title);
+            break;
+        }
         const char *bid = json_get_str(b, "id");
         if (!str_eq(json_get_str(b, "type"), "toolCall") || !bid || strvec_contains(&g_wi_done, bid)) continue;
         const json_t *args = json_get(b, "arguments");
@@ -463,8 +491,8 @@ static void ui_apply_event(void *ud) {
         ui_statusline_vcs_mark(); /* edits made while idle */
         pred_cancel(u);
         async_wait_end(u); /* a background result woke the run: the row follows this run again */
-        /* a new loop must not inherit a tool intent */
-        if (g_wi_call) ui_working_set_message(u, NULL);
+        /* a new loop must not inherit a tool intent or thinking title */
+        if (g_wi_label) ui_working_set_message(u, NULL);
         reset_tool_intents();
         strvec_free(&g_wi_done);
         u->synthetic_cards.n = 0;
@@ -4783,20 +4811,7 @@ static bool key_hook(tui_t *t, const tui_key_t *k, void *ud) {
             add_notice(u, "info", "Current model does not support thinking");
             return true;
         }
-        if (a->auto_thinking) {
-            ai_effort_t e = EFFORT_MINIMAL;
-            while (e <= EFFORT_PERSISTENT && !model_supports_effort(a->model, e)) e++;
-            app_set_thinking(a, e > EFFORT_PERSISTENT ? EFFORT_OFF : e);
-        } else if (a->thinking == EFFORT_OFF) {
-            app_set_thinking_auto(a);
-        } else {
-            ai_effort_t e = a->thinking;
-            for (int i = 0; i <= EFFORT_PERSISTENT; i++) {
-                e = (ai_effort_t)((e + 1) % (EFFORT_PERSISTENT + 1));
-                if (model_supports_effort(a->model, e)) break;
-            }
-            app_set_thinking(a, e);
-        }
+        app_cycle_thinking(a);
         tui_request_render(t);
         return true;
     }

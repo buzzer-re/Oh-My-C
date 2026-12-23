@@ -401,6 +401,27 @@ static void test_completions_mistral(void) {
     json_free(msgs);
     json_free(tools);
     json_free(t.raw);
+
+    /* Mistral Medium 3.5 reads thinking from content parts: a loop-guard cut and its continuation fold into one leading
+     * ThinkChunk, one TextChunk per block, then the text parts (omp c1944ade19) */
+    model_init(&t, "{\"id\":\"mistral-medium-3.5\",\"api\":\"openai-completions\",\"provider\":\"mistral\",\"reasoning\":true,"
+                   "\"maxTokens\":8192,\"compat\":{\"mistralReasoningContentParts\":true}}");
+    msgs = J("[{\"role\":\"user\",\"content\":\"hi\"},"
+             "{\"role\":\"assistant\",\"api\":\"openai-completions\",\"provider\":\"mistral\",\"model\":\"mistral-medium-3.5\","
+             " \"stopReason\":\"stop\",\"content\":[{\"type\":\"thinking\",\"thinking\":\"first\"},{\"type\":\"text\",\"text\":\"A\"},"
+             " {\"type\":\"thinking\",\"thinking\":\"second\"},{\"type\":\"text\",\"text\":\"B\"}]},"
+             "{\"role\":\"user\",\"content\":\"next\"}]");
+    ctx = (ai_context_t){.messages = msgs};
+    p = oaic_build_request(&t.m, &ctx, &o);
+    json_t *ac = json_get(json_at(json_get(p, "messages"), 1), "content");
+    CHECK(json_len(ac) == 3);
+    CHECK_STR(json_get_str(json_at(ac, 0), "type"), "thinking");
+    CHECK_STR(json_get_str(json_at(json_get(json_at(ac, 0), "thinking"), 1), "text"), "second");
+    CHECK_STR(json_get_str(json_at(ac, 1), "text"), "A");
+    CHECK_STR(json_get_str(json_at(ac, 2), "text"), "B");
+    json_free(p);
+    json_free(msgs);
+    json_free(t.raw);
 }
 
 static void test_completions_dialects(void) {
@@ -503,6 +524,46 @@ static void test_litellm_reported_cost(void) {
     json_free(t.raw);
 }
 
+/* createInBandProviderError (omp 01b9519460, b69ca0449b, fad7254dac): a throttle or overload inside the 200 stream keeps
+ * omp's wording: a reported 429/5xx leads, a code the text lacks follows in parentheses, and the turn is transient */
+static void test_in_band_errors(void) {
+    static const struct {
+        const char *frame, *want;
+        int status;
+    } cases[] = {
+        {"{\"error\":{\"message\":\"Overloaded: provider returned error\",\"type\":\"server_error\"}}",
+         "Overloaded: provider returned error (server_error)", 0},
+        {"{\"error\":{\"message\":\"busy\",\"code\":429}}", "429 busy", 429},
+        {"{\"error\":{\"message\":\"slow down\",\"type\":\"rate_limit_error\"}}", "429 slow down (rate_limit_error)", 429},
+        {"{\"code\":429}", "429 Provider returned an in-band provider error", 429},
+        {"{\"error\":{\"error\":{\"message\":\"503 Service Unavailable\",\"status\":503}}}", "503 Service Unavailable", 503},
+        {"{\"error\":{\"message\":\"Rate limit hit\",\"code\":\"insufficient_quota\"}}", NULL, 0},
+        {"{\"error\":{\"message\":\"bad schema\",\"type\":\"invalid_request_error\"}}", NULL, 0},
+        {"{\"id\":\"c\",\"choices\":[]}", NULL, 0},
+    };
+    for (size_t i = 0; i < ARRAY_LEN(cases); i++) {
+        json_t *f = J(cases[i].frame);
+        int st = -1;
+        char *m = ai_in_band_error(f, &st);
+        CHECK(cases[i].want ? m && !strcmp(m, cases[i].want) : m == NULL);
+        CHECK(st == cases[i].status);
+        free(m);
+        json_free(f);
+    }
+    tmodel_t t;
+    model_init(&t, "{\"id\":\"m\",\"api\":\"openai-completions\",\"provider\":\"custom\",\"compat\":{}}");
+    oaic_stream_t *st = oaic_stream_new(&t.m, NULL, NULL);
+    int rc = feed_sse(oaic_stream_on_sse, st,
+                      "data: {\"id\":\"c\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"part\"}}]}\n\n"
+                      "data: {\"error\":{\"message\":\"Overloaded: provider returned error\",\"type\":\"server_error\"}}\n\n",
+                      4096);
+    json_t *msg = oaic_stream_finish(st, rc, NULL);
+    CHECK_STR(json_get_str(msg, "errorMessage"), "Overloaded: provider returned error (server_error)");
+    CHECK(json_get_int(msg, "errorId", 0) == (0x1000 | 0x20000) && !json_get(msg, "errorStatus"));
+    json_free(msg);
+    json_free(t.raw);
+}
+
 static void test_encrypted_reasoning_trace(void) {
     tmodel_t t;
     model_init(&t, "{\"id\":\"subq-savant-1.4\",\"api\":\"openai-completions\",\"provider\":\"subq\",\"reasoning\":true,"
@@ -542,6 +603,41 @@ static void test_encrypted_reasoning_trace(void) {
     msg = oaic_stream_finish(st, rc, NULL);
     CHECK_STR(json_get_str(block_of(msg, "thinking", 0), "thinking"), "rthm, plan");
     json_free(msg);
+    /* a run is classified whole (omp b74e6928ac, ed5dcc48e8): once plain, trace-shaped prose later in it stays visible,
+     * and a trace followed by prose in the same run is prose */
+    st = oaic_stream_new(&t.m, NULL, NULL);
+    rc = feed_sse(oaic_stream_on_sse, st,
+                  "data: {\"id\":\"c\",\"choices\":[{\"index\":0,\"delta\":{\"reasoning\":\"Plan: \"}}]}\n\n"
+                  "data: {\"id\":\"c\",\"choices\":[{\"index\":0,\"delta\":{\"reasoning\":\"rt1.2.QUJD\"}}]}\n\n"
+                  "data: {\"id\":\"c\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\n",
+                  4096);
+    msg = oaic_stream_finish(st, rc, NULL);
+    CHECK_STR(json_get_str(block_of(msg, "thinking", 0), "thinking"), "Plan: rt1.2.QUJD");
+    json_free(msg);
+    st = oaic_stream_new(&t.m, NULL, NULL);
+    rc = feed_sse(oaic_stream_on_sse, st,
+                  "data: {\"id\":\"c\",\"choices\":[{\"index\":0,\"delta\":{\"reasoning\":\"rt1.2.QUJD\"}}]}\n\n"
+                  "data: {\"id\":\"c\",\"choices\":[{\"index\":0,\"delta\":{\"reasoning\":\" then\"}}]}\n\n"
+                  "data: {\"id\":\"c\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\n",
+                  4096);
+    msg = oaic_stream_finish(st, rc, NULL);
+    CHECK_STR(json_get_str(block_of(msg, "thinking", 0), "thinking"), "rt1.2.QUJD then");
+    json_free(msg);
+    /* replay: only a turn's first trace, and it wins the reasoning field over plain reasoning (omp 8d8f95e6c1) */
+    msgs = json_arr();
+    json_push(msgs, J("{\"role\":\"user\",\"content\":\"hi\"}"));
+    json_push(msgs, J("{\"role\":\"assistant\",\"api\":\"openai-completions\",\"provider\":\"subq\",\"model\":\"subq-savant-1.4\","
+                      "\"stopReason\":\"stop\",\"content\":[{\"type\":\"redactedThinking\",\"data\":\"rt1.2.QUFB\"},"
+                      "{\"type\":\"thinking\",\"thinking\":\"plain\",\"thinkingSignature\":\"reasoning\"},"
+                      "{\"type\":\"redactedThinking\",\"data\":\"rt1.3.QkJC\"},{\"type\":\"text\",\"text\":\"ok\"}]}"));
+    json_push(msgs, J("{\"role\":\"user\",\"content\":\"again\"}"));
+    ctx = (ai_context_t){.messages = msgs};
+    json_set_bool(t.m.compat, "replayReasoningContent", true);
+    p = oaic_build_request(&t.m, &ctx, &o);
+    CHECK_STR(json_get_str(json_at(json_get(p, "messages"), 1), "reasoning"), "rt1.2.QUFB");
+    json_free(p);
+    json_free(msgs);
+    json_del(t.m.compat, "replayReasoningContent");
     /* a trace held when the stream drops is content: the turn is incomplete */
     st = oaic_stream_new(&t.m, NULL, NULL);
     rc = feed_sse(oaic_stream_on_sse, st, "data: {\"id\":\"c\",\"choices\":[{\"index\":0,\"delta\":{\"reasoning\":\"rt1.2.QU\"}}]}\n\n", 4096);
@@ -1736,7 +1832,9 @@ static void test_responses_stream(void) {
     st = oair_stream_new(&t.m, NULL, NULL);
     rc = feed_sse(oair_stream_on_sse, st, sse4, 4096);
     msg = oair_stream_finish(st, rc, NULL);
-    CHECK_STR(json_get_str(msg, "errorMessage"), "Error Code rate_limit_exceeded: slow down");
+    /* a throttle code is an in-band failure (createInBandProviderError): its status leads, the code follows */
+    CHECK_STR(json_get_str(msg, "errorMessage"), "429 slow down (rate_limit_exceeded)");
+    CHECK(json_get_int(msg, "errorStatus", 0) == 429);
     json_free(msg);
 
     const char *sse5 = "data: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"message\",\"id\":\"m\"}}\n\n";
@@ -2980,6 +3078,7 @@ int main(void) {
     test_copilot_aiu_chat();
     test_reasoning_opaque();
     test_encrypted_reasoning_trace();
+    test_in_band_errors();
     test_litellm_reported_cost();
     test_gemini_thought_signatures();
     test_split_tool_calls();

@@ -303,6 +303,8 @@ char *agent_model_key(const ai_model_t *m, size_t *len);
 json_t *agent_live_wire_tools(agent_t *a); /* the specs the live tools render now (owned array) */
 /* the tool specs a request to the current model sends: the committed head when pinned for it, else live (owned) */
 json_t *agent_request_tools(agent_t *a);
+/* editPayloadTools(context.tools): the edit payload tool `tools` offers (owned name), NULL when none */
+char *agent_request_edit_payload_tool(agent_t *a, const json_t *tools);
 /* pins `tools` (owned; NULL clears) as the committed tool head for the model `key` (key_len bytes) */
 void agent_set_wire_tools(agent_t *a, json_t *tools, const char *key, size_t key_len);
 agent_tool_t *agent_find_tool(agent_t *a, const char *name);

@@ -4,6 +4,7 @@
 #include "session/shakedelta.h"
 
 #include "ai/dialect.h"
+#include "ai/markup_defuse.h"
 #include "ai/provider_anthropic.h"
 #include "coding/advisor.h"
 #include "coding/branchsum.h"
@@ -1003,6 +1004,10 @@ static bool anthropic_compact(app_t *a, const ai_model_t *m, const prep_t *p, co
     app_omit_demoted_opts(a, m, &o); /* side requests over the history send it as the live turns do (omp 69f22a4733) */
     o.max_tokens = MIN((int64_t)floor(0.8 * (double)reserve_tokens()), MAX_SUMMARY_TOKENS);
     compaction_effort(a, m, &o);
+    /* Claude 5.6 cuts a summary off, or omits it, below 16K output tokens (64K at xhigh and max); the provider adds the
+     * effort's thinking allowance (4K at low, 32K at xhigh and max) to this cap (omp 1810e9cf95) */
+    if (str_eq(m->api, "anthropic-messages"))
+        o.max_tokens = MAX(o.max_tokens, o.reasoning == EFFORT_XHIGH || o.reasoning == EFFORT_MAX ? 32000 : 12000);
     o.disable_reasoning = false;
     o.session_id = a->agent->session_id;
     o.provider_session_state = true;
@@ -1092,9 +1097,25 @@ static bool openai_compact(app_t *a, const ai_model_t *m, const prep_t *p, resul
         free(instr);
         instr = load_prompt("summarization-system");
     }
+    /* defused as a normal turn sends it, so the request shares that turn's cached prefix (omp 18e6b939a0) */
+    pthread_mutex_lock(&a->agent->mu);
+    json_t *tools = agent_request_tools(a->agent);
+    pthread_mutex_unlock(&a->agent->mu);
+    char *edit_tool = agent_request_edit_payload_tool(a->agent, tools);
+    json_t *sys = json_arr();
+    json_push_str(sys, instr);
+    ai_context_t live = {.system_prompt = sys, .messages = msgs, .tools = json_len(tools) ? tools : NULL,
+                         .edit_payload_tool = edit_tool},
+                 wire;
+    md_wire_t *dw = md_wire_defuse(m, &live, &wire);
     char *key = app_api_key_for(m);
-    json_t *out = ai_openai_remote_compact(m, key, msgs, NULL, instr, a->agent->session_id, cancel_ptr(a), err, &r->status);
+    json_t *out = ai_openai_remote_compact(m, key, wire.messages, NULL, json_sv(json_at(wire.system_prompt, 0)),
+                                           a->agent->session_id, cancel_ptr(a), err, &r->status);
+    md_wire_free(dw);
     free(key);
+    free(edit_tool);
+    json_free(sys);
+    json_free(tools);
     free(instr);
     json_free(msgs);
     if (!out) return false;

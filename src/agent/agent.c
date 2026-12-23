@@ -1415,8 +1415,7 @@ static void on_ai_event(void *ud, const ai_event_t *ev) {
     }
 }
 
-/* editPayloadTools(context.tools): the edit payload tool the request offers (owned name), NULL when none */
-static char *request_edit_payload_tool(agent_t *a, const json_t *tools) {
+char *agent_request_edit_payload_tool(agent_t *a, const json_t *tools) {
     char *name = NULL;
     pthread_mutex_lock(&a->mu);
     for (size_t i = 0; i < a->tools.n && !name; i++) {
@@ -1467,7 +1466,7 @@ static json_t *stream_assistant(agent_t *a, int *ttsr_abort, json_t **cursor_res
     ctx_msgs = ai_transform_messages(snapshot, a->model);
     json_free(snapshot);
 
-    char *edit_payload_tool = request_edit_payload_tool(a, tools);
+    char *edit_payload_tool = agent_request_edit_payload_tool(a, tools);
     a->req_edit_payload = edit_payload_tool != NULL;
     ai_context_t ctx = {.system_prompt = sys,
                         .messages = ctx_msgs,

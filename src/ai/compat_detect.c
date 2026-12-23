@@ -943,6 +943,8 @@ static json_t *chat_compat(const char *provider, const char *backend, const char
     json_set_bool(c, "supportsMultipleSystemMessages", multi_sys);
     json_set_bool(c, "supportsReasoningEffort", !grok && !xiaomi_mimo && (!(is_zai || is_zhipu) || zai_effort));
     json_set_bool(c, "supportsReasoningParams", true);
+    json_set_bool(c, "reasoningOpaqueReplay", false);
+    json_set_bool(c, "encryptedReasoningTrace", false);
     json_set_bool(c, "supportsSamplingParams", true);
     json_set(c, "samplingParameters", standard_sampling());
     json_set_bool(c, "supportsPenaltyAndStopParams", !(grok && reasoning));
@@ -1271,6 +1273,9 @@ static json_t *anthropic_compat(const char *provider, const char *url, const mod
     json_set_bool(c, "supportsMidConversationToolChanges", false);
     json_set_bool(c, "supportsPerMessageEffort", false);
     json_set_bool(c, "supportsThinkingDisplayUpdates", false);
+    json_set_bool(c, "supportsThinkingDisplayTitles", false);
+    json_set_bool(c, "sendsThinkingHeartbeat", false);
+    json_set_bool(c, "uncappedStrictSchemas", false);
     json_set_bool(c, "supportsThinkingBindingControls", false);
     json_set_bool(c, "supportsBetweenToolsThinking", false);
     json_set_bool(c, "supportsForcedToolChoice", !requires_thinking && !is_fam(idn, "fable") && !is_fam(idn, "mythos"));

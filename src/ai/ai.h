@@ -85,6 +85,13 @@ char *catalog_provider_disabled_error(const char *provider);
  * disabled command value resolves to nothing. `omc models` listing turns it off (only `refresh` runs them). */
 void ai_set_command_values_enabled(bool on);
 bool ai_command_values_enabled(void);
+/* isThinkingPrefixBindingError: a 400 rejecting a signed thinking block whose conversation prefix changed
+ * (`block_binding`); never a compaction error. Anthropic Messages and Bedrock resend once without the bound thinking. */
+bool ai_thinking_prefix_binding_error(const char *msg);
+/* createInBandProviderError: an OpenAI-wire frame (`{error: {code, type, status, message}}`, a Responses `response.error`,
+ * flat `{code, status, message}`) that is a throttle or overload: the message (owned; a reported 429/5xx leads it, a code
+ * the text lacks follows in parentheses) with *status set to it (0 when none was reported); NULL otherwise. Transient. */
+char *ai_in_band_error(const json_t *frame, int *status);
 /* setUnpausedProviders: paused ids (a json string array) that ignore their `disabled` rule; replaces the list */
 void catalog_set_unpaused_providers(const json_t *ids);
 /* auth rule `login-warning "<text>"` (providerLoginWarning): the account risk a new login must accept first. Borrowed */
@@ -214,6 +221,11 @@ bool model_compat_bool(const ai_model_t *m, const char *key, bool def);
 const char *model_compat_str(const ai_model_t *m, const char *key);
 bool model_supports_effort(const ai_model_t *m, ai_effort_t e);
 ai_effort_t model_clamp_effort(const ai_model_t *m, ai_effort_t e);
+/* canTurnThinkingOff: false for a mandatory-reasoning model (thinking.requiresEffort without suppressWhenOff, e.g.
+ * Claude 5.6), which offers no Off and thinks at its lowest effort instead */
+bool model_can_turn_thinking_off(const ai_model_t *m);
+/* resolveThinkingLevelForModel: `e`, except Off on a model that cannot turn thinking off becomes its lowest effort */
+ai_effort_t model_resolve_off(const ai_model_t *m, ai_effort_t e);
 /* catalog compat delegationBias for the model: "eager" (default), "gated", "restrained" (static string) */
 const char *model_delegation_bias(const ai_model_t *m);
 /* catalog `webSearch` grounding of a chat model ("anthropic" | "gemini" | "openai" | "codex" | "xai" | "openrouter")
@@ -298,8 +310,12 @@ typedef struct {
     /* omitDemotedReasoning (Anthropic Messages): leave out other models' reasoning that would replay as text (after a
      * reasoning_extraction refusal); a refused request reports demotedReasoningBlocks when it carried some */
     bool omit_demoted_reasoning;
+    /* Anthropic Messages (provider-internal): the retry after a thinking prefix-binding 400 sends no `block_binding` */
+    bool anthropic_prefix_binding_off;
     bool hide_thinking_summary;
     bool thinking_progress_updates; /* thinkingProgressUpdates: Claude's progress notes instead of thinking summaries */
+    /* thinkingTitles: Claude's short live titles instead of thinking summaries (wins over progress updates) */
+    bool thinking_titles;
     bool anthropic_cache_keepalive; /* providers.anthropic.cacheKeepalive: keep a subscription's 1-hour cache warm */
     /* dumpRefusals (providers.anthropic.dumpRefusals): a refused Anthropic request is saved with the reply streamed
      * before the refusal to the http-400-requests dumps, and its error names the file */
@@ -361,6 +377,10 @@ typedef struct {
      * -1 = provider/env defaults, 0 = disabled */
     int64_t first_event_timeout_ms;
     int64_t idle_timeout_ms;
+    /* set by the stream watchdog: a provider reports a wire event that counts as stream progress without emitting an
+     * assistant event (Anthropic's bounded pings and thinking heartbeats); NULL outside the watchdog */
+    void (*progress)(void *ud);
+    void *progress_ud;
     /* providers.maxInFlightRequests: per-provider concurrent request caps (borrowed object, may be NULL) */
     const json_t *max_in_flight;
     /* omp's providerSessionState is present: server-side conversation state (Anthropic message threads) may be used */

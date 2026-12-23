@@ -463,6 +463,10 @@ int main(void) {
                                    400, NULL, NULL),
                  AIE_CONTENT_BLOCKED));
     CHECK(retriable("relay: upstream_http2_stream_error"));
+    /* transient WebSocket close codes and a cut tunnel response retry; a pong timeout is left to the timeout classifier
+     * (omp 68c2355940, 00b5b1107a) */
+    CHECK(retriable("websocket closed (1006)") && retriable("tunnel response was cut short"));
+    CHECK(!retriable("websocket closed (1000)"));
     /* the provider error code names the overflow when the wording does not (omp 37730522cc, a88a76b9b7, a37f01da62) */
     static const char CODE_OVERFLOW[] = "400 Input rejected by the model (type=invalid_request_error code=context_window_exceeded)";
     CHECK(aie_is(aie_classify_text(CODE_OVERFLOW, 400, NULL, NULL), AIE_CONTEXT_OVERFLOW));
@@ -545,6 +549,26 @@ int main(void) {
     CHECK(str_eq(json_get_str(r, "attribution"), "agent"));
     const char *txt = json_get_str(json_at(json_get(r, "content"), 0), "text");
     CHECK(txt && strstr(txt, "The provider connection dropped mid-response") && strstr(txt, "Attempt #2/3"));
+    json_free(r);
+
+    /* Claude 5.6 schema enforcement failures (omp 2d96579ee9): a replayable error flagged ProviderFinishError, also when
+     * the agent loop moved the reason to the category; the committed-text path continues with its own reminder */
+    m = json_parse_str("{\"role\":\"assistant\",\"stopReason\":\"error\",\"api\":\"anthropic-messages\",\"errorId\":4198400,"
+                       "\"errorMessage\":\"The model's output did not match a strict tool schema (schema_enforcement_failed)\","
+                       "\"stopDetails\":{\"type\":\"schema_enforcement_failed\"},\"content\":[]}");
+    CHECK(tr_schema_enforcement_failure(m) && tr_is_retryable_error(m, TEXT_SINK_COMMITTED));
+    CHECK(!(aie_classify_message(m) & AIE_MALFORMED_FUNCTION_CALL));
+    json_free(m);
+    m = json_parse_str("{\"stopDetails\":{\"type\":\"stream_interrupted_after_content\",\"category\":\"schema_enforcement_failed\"}}");
+    CHECK(tr_schema_enforcement_failure(m));
+    json_free(m);
+    r = tr_malformed_call_reminder(true, 1);
+    txt = json_get_str(json_at(json_get(r, "content"), 0), "text");
+    CHECK(txt && strstr(txt, "a tool call did not match that tool's input schema") && strstr(txt, "Attempt #1/3"));
+    json_free(r);
+    r = tr_malformed_call_reminder(false, 2);
+    txt = json_get_str(json_at(json_get(r, "content"), 0), "text");
+    CHECK(txt && strstr(txt, "Attempt #2/3") && !strstr(txt, "input schema"));
     json_free(r);
 
     /* isBillingCapUsageLimit (rate-limit-utils.test.ts) */

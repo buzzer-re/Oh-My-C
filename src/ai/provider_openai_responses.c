@@ -1402,6 +1402,7 @@ struct oair_stream {
     char *stop;
     char *error;
     bool error_retryable; /* a Codex failure event whose code CODEX_RETRYABLE_EVENT_CODES lists */
+    int error_status;     /* the 429/5xx an in-band throttle or overload reported, 0 none */
     bool completed;
     json_t *wire_names; /* borrowed toolNamesByWire or NULL */
     /* CodexToolInputGuard (Codex only): the tool call streaming now, its run of whitespace-only deltas and its
@@ -1601,6 +1602,13 @@ static char *codex_reset_deadline(oair_stream_t *s, const json_t *err, char *msg
     free(iso);
     free(msg);
     return r;
+}
+
+/* an in-band throttle or overload (ai_in_band_error, takes `msg`): Flag.Transient, with the status it reported */
+static void in_band_error(oair_stream_t *s, char *msg, int status) {
+    set_error(s, msg);
+    s->error_retryable = true;
+    s->error_status = status;
 }
 
 /* CODEX_RETRYABLE_EVENT_CODES: Codex failure codes a replay can fix. The native-lane steer rejection is replayable (the
@@ -1964,7 +1972,16 @@ int oair_stream_on_sse(void *ud, const char *event, const char *data, size_t len
     } else if (str_eq(type, "response.failed")) {
         json_t *resp = json_get_obj(ev, "response");
         apply_usage(s, json_get_obj(resp, "usage"));
-        set_error(s, codex_reset_deadline(s, json_get_obj(resp, "error"), response_error_message(resp)));
+        /* createInBandProviderError over the response with its (status_details) error, unless it is incomplete */
+        json_t *frame = json_obj();
+        const json_t *re = json_get_obj(resp, "error");
+        if (!re) re = json_get_obj(json_get_obj(resp, "status_details"), "error");
+        if (re) json_set(frame, "error", json_clone(re));
+        int ibs = 0;
+        char *ib = json_get_obj(resp, "incomplete_details") ? NULL : ai_in_band_error(frame, &ibs);
+        json_free(frame);
+        if (ib) in_band_error(s, ib, ibs);
+        else set_error(s, codex_reset_deadline(s, json_get_obj(resp, "error"), response_error_message(resp)));
         codex_mark_retryable(s, json_get_obj(resp, "error"), ev);
         set_stop(s, "error");
         rc = OAI_STREAM_STOP;
@@ -1974,7 +1991,10 @@ int oair_stream_on_sse(void *ud, const char *event, const char *data, size_t len
         json_t *code = json_get(e, "code");
         char *cs = json_is_str(code) ? xstrdup(json_sv(code)) : json_is_num(code) ? json_dump(code, 0) : xstrdup("unknown");
         const char *msg = json_get_str(e, "message");
-        set_error(s, codex_reset_deadline(s, e, xasprintf("Error Code %s: %s", cs, msg ? msg : "no message")));
+        int ibs = 0;
+        char *ib = ai_in_band_error(ev, &ibs);
+        if (ib) in_band_error(s, ib, ibs);
+        else set_error(s, codex_reset_deadline(s, e, xasprintf("Error Code %s: %s", cs, msg ? msg : "no message")));
         codex_mark_retryable(s, e, ev);
         free(cs);
         set_stop(s, "error");
@@ -2004,6 +2024,7 @@ json_t *oair_stream_finish(oair_stream_t *s, int rc, const char *terr) {
     json_t *msg = aib_finish(&s->b, stop, err);
     /* CodexProviderStreamError(retryable): the finished message carries Flag.Transient */
     if (err == s->error && s->error_retryable) json_set_int(msg, "errorId", AIE_CLASS | AIE_TRANSIENT);
+    if (err == s->error && s->error_status) json_set_int(msg, "errorStatus", s->error_status);
     if (s->degenerate) json_set_bool(msg, CODEX_DEGENERATE_KEY, true);
     ai_copilot_mark_missing(s->m, msg);
     for (size_t i = 0; i < s->items.n; i++) {

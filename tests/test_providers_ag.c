@@ -4,6 +4,7 @@
  */
 #define _GNU_SOURCE /* memmem, strcasestr (glibc 2.35, the CI baseline) */
 #include "ai/anthropic_threads.h"
+#include "ai/anthropic_keepalive.h"
 #include "ai/ai.h"
 #include "ai/provider_anthropic.h"
 #include "ai/provider_google.h"
@@ -369,6 +370,94 @@ static void test_anthropic_request_adaptive(void) {
     json_free(raw);
 }
 
+/* Claude 5.6 (omp 2d96579ee9, 1810e9cf95): thinking titles with their beta, block_binding with the binding beta, the
+ * uncapped strict budgets, a disabled-thinking `low-effort` dialect */
+static void test_anthropic_claude56(void) {
+    json_t *raw = J(OPUS48);
+    json_set_str(raw, "id", "claude-opus-5-6");
+    json_set_bool(json_get(raw, "thinking"), "prefixBinding", true);
+    json_t *mc = json_get(raw, "compat");
+    json_set_bool(mc, "supportsThinkingBindingControls", true);
+    json_set_bool(mc, "supportsThinkingDisplayTitles", true);
+    json_set_bool(mc, "uncappedStrictSchemas", true);
+    ai_model_t m = mk_model(raw);
+    json_t *msgs = J("[{\"role\":\"user\",\"content\":\"hi\"}]");
+    ai_context_t ctx = {.messages = msgs};
+    ai_stream_opts_t o;
+    ai_stream_opts_init(&o);
+    o.reasoning = EFFORT_MEDIUM;
+    o.thinking_titles = true;
+    o.thinking_progress_updates = true; /* titles win */
+    json_t *p = anthropic_build_request(&m, &ctx, &o, false);
+    CHECK_STR(P(p, "thinking.type"), "adaptive");
+    CHECK_STR(P(p, "thinking.display"), "titles");
+    CHECK_STR(P(p, "thinking.block_binding.prefix_mismatch_behavior"), "drop_block");
+    http_headers_t h = {0};
+    anthropic_build_headers(&m, &o, &ctx, p, "k", false, &h);
+    const char *beta = http_headers_get(&h, "anthropic-beta");
+    CHECK(beta && strstr(beta, "thinking-display-titles-2026-12-01") && strstr(beta, "thinking-binding-controls-2026-08-01"));
+    CHECK(beta && !strstr(beta, "thinking-display-updates"));
+    http_headers_free(&h);
+    json_free(p);
+    /* the prefix-binding retry sends no binding */
+    o.anthropic_prefix_binding_off = true;
+    p = anthropic_build_request(&m, &ctx, &o, false);
+    CHECK(json_path(p, "thinking.block_binding") == NULL);
+    json_free(p);
+    o.anthropic_prefix_binding_off = false;
+    /* titles fall back to summaries on a model without them */
+    json_set_bool(mc, "supportsThinkingDisplayTitles", false);
+    p = anthropic_build_request(&m, &ctx, &o, false);
+    CHECK_STR(P(p, "thinking.display"), "summarized");
+    json_free(p);
+    /* thinking off: an adaptive model still carries the binding on adaptive thinking; `low-effort` pins low */
+    o.reasoning = EFFORT_OFF;
+    json_set_str(mc, "disabledThinking", "low-effort");
+    p = anthropic_build_request(&m, &ctx, &o, false);
+    CHECK_STR(P(p, "thinking.type"), "adaptive");
+    CHECK_STR(P(p, "output_config.effort"), "low");
+    json_free(p);
+    json_del(mc, "disabledThinking");
+    /* strict budgets: 30 optional parameters all stay optional on an uncapped model; a capped one keeps 24 and makes the
+     * rest required-nullable */
+    sb_t props = SB_INIT;
+    for (int i = 0; i < 30; i++) sb_appendf(&props, "%s\"p%d\":{\"type\":\"string\"}", i ? "," : "", i);
+    char *tj = xasprintf("[{\"name\":\"find\",\"description\":\"d\",\"parameters\":{\"type\":\"object\",\"properties\":{%s}}}]", props.s);
+    json_t *tools = J(tj);
+    ctx.tools = tools;
+    o.reasoning = EFFORT_HIGH;
+    p = anthropic_build_request(&m, &ctx, &o, false);
+    CHECK(json_get_bool(json_at(json_get(p, "tools"), 0), "strict", false));
+    CHECK_INT((int64_t)json_len(json_path(p, "tools.0.input_schema.required")), 0);
+    json_free(p);
+    json_set_bool(mc, "uncappedStrictSchemas", false);
+    p = anthropic_build_request(&m, &ctx, &o, false);
+    CHECK(json_get_bool(json_at(json_get(p, "tools"), 0), "strict", false));
+    CHECK_INT((int64_t)json_len(json_path(p, "tools.0.input_schema.required")), 6);
+    json_free(p);
+    json_free(tools);
+    free(tj);
+    sb_free(&props);
+    json_free(msgs);
+    json_free(raw);
+}
+
+/* omp 18b50afedc / 3725922e15: a close stops a session's sender only while it is still the record that state armed */
+static void test_anthropic_keepalive_stop(void) {
+    http_headers_t h = {0};
+    anthropic_keepalive_arm("ka-session", "req_1", "http://127.0.0.1:9/v1/messages/cache_touch", &h);
+    CHECK(anthropic_keepalive_held_until("ka-session", "req_1") > 0);
+    anthropic_keepalive_stop("ka-session", "req_0"); /* an older record: the newer sender keeps running */
+    CHECK(anthropic_keepalive_held_until("ka-session", "req_1") > 0);
+    anthropic_keepalive_settle("ka-session", "req_1");
+    CHECK(anthropic_keepalive_held_until("ka-session", "req_1") > 0);
+    anthropic_keepalive_stop("ka-session", "req_1");
+    CHECK(anthropic_keepalive_held_until("ka-session", "req_1") == 0);
+    anthropic_keepalive_arm("ka-session", "req_2", "http://127.0.0.1:9/v1/messages/cache_touch", &h);
+    anthropic_keepalive_stop("ka-session", NULL); /* a session switch or opt-out stops whatever is running */
+    CHECK(anthropic_keepalive_held_until("ka-session", "req_2") == 0);
+}
+
 static void test_anthropic_request_oauth(void) {
     json_t *raw = J(SONNET45);
     ai_model_t m = mk_model(raw);
@@ -688,6 +777,50 @@ static json_t *run_anth(const ai_model_t *m, const char *sse, int *rc_out) {
     "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n" \
     "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"" t "\"}}\n\n"
 
+/* stream watchdog progress: real events, bounded pings, heartbeat deltas */
+static void count_progress(void *ud) { (*(int *)ud)++; }
+
+static void test_anthropic_claude56_stream(void) {
+    json_t *raw = J(OPUS48);
+    ai_model_t m = mk_model(raw);
+    /* schema_enforcement_failed: an error that runs nothing, flagged ProviderFinishError */
+    json_t *msg = run_anth(&m, MSG_START
+                           "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"schema_enforcement_failed\"},"
+                           "\"usage\":{\"output_tokens\":3}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
+                           NULL);
+    CHECK_STR(json_get_str(msg, "stopReason"), "error");
+    CHECK_STR(json_get_str(msg, "errorMessage"), "The model's output did not match a strict tool schema (schema_enforcement_failed)");
+    CHECK_STR(P(msg, "stopDetails.type"), "schema_enforcement_failed");
+    CHECK_INT(json_get_int(msg, "errorId", 0), 0x1000 | 0x400000);
+    json_free(msg);
+    /* titles mark the thinking block; empty thinking deltas count as progress only on heartbeat models */
+    static const char *const sse = MSG_START
+        "event: ping\ndata: {\"type\":\"ping\"}\n\n"
+        "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\"}}\n\n"
+        "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"\"}}\n\n"
+        "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"Reading files\"}}\n\n"
+        "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n"
+        "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":3}}\n\n"
+        "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n";
+    for (int hb = 0; hb < 2; hb++) {
+        anthropic_sse_t s;
+        anthropic_sse_init(&s, &m, false, NULL, NULL);
+        s.titles = true;
+        s.heartbeat = hb == 1;
+        int n = 0;
+        s.progress = count_progress;
+        s.progress_ud = &n;
+        feed_sse(sse, anthropic_sse_event, &s);
+        msg = anthropic_sse_finish(&s, 0, NULL);
+        /* message_start, ping (after a real event), block start, delta, stop, message_delta, message_stop + heartbeat */
+        CHECK_INT(n, 7 + hb);
+        CHECK(json_get_bool(json_at(json_get(msg, "content"), 0), "titles", false));
+        json_free(msg);
+        anthropic_sse_free(&s);
+    }
+    json_free(raw);
+}
+
 /* GitHub Copilot's `copilot_usage` billing frame on message_delta: usage.aiu, or usage.aiuMissing when a reports-aiu
  * reply carried none (omp d812f95411, 40f69c0d8e, 2c7ac3451a) */
 static void test_anthropic_copilot_aiu(void) {
@@ -855,6 +988,14 @@ static void test_google_request(void) {
     CHECK(json_get_bool(json_path(b, "generationConfig.thinkingConfig"), "includeThoughts", false));
     CHECK_INT(PI(b, "generationConfig.thinkingConfig.thinkingBudget"), 8192);
     CHECK_INT(PI(b, "generationConfig.maxOutputTokens"), 65536);
+    {
+        /* budget thinking keeps the chosen Google service tier (omp 7c35cd32e4) */
+        ai_stream_opts_t to = o;
+        to.service_tier = "flex";
+        json_t *tb = google_build_request(&m, &ctx, &to);
+        CHECK_STR(P(tb, "serviceTier"), "flex");
+        json_free(tb);
+    }
     CHECK(json_is_num(json_path(b, "generationConfig.temperature")));
     CHECK_STR(P(b, "toolConfig.functionCallingConfig.mode"), "ANY");
     /* schema */
@@ -1698,6 +1839,9 @@ int main(void) {
     test_claude_drops_demoted();
     test_anthropic_paused_kept();
     test_anthropic_refusal_dump();
+    test_anthropic_claude56();
+    test_anthropic_keepalive_stop();
+    test_anthropic_claude56_stream();
     test_anthropic_compaction_gate();
     test_anthropic_request_apikey();
     test_anthropic_request_adaptive();

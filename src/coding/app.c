@@ -1,5 +1,6 @@
 #include "app.h"
 #include "ai/markup_defuse.h"
+#include "ai/anthropic_keepalive.h"
 #include "coding/costgate.h"
 #include "coding/turn_recovery.h"
 #include "coding/dcr.h"
@@ -674,6 +675,7 @@ static void fill_request_opts(app_t *a, ai_stream_opts_t *o) {
     o->text_verbosity = settings_str("textVerbosity", "low");
     o->hide_thinking_summary = settings_bool("omitThinking", false);
     o->thinking_progress_updates = settings_bool("thinkingProgressUpdates", false);
+    o->thinking_titles = settings_bool("thinkingTitles", false);
     o->anthropic_cache_keepalive = settings_bool("providers.anthropic.cacheKeepalive", true);
     o->dump_refusals = settings_bool("providers.anthropic.dumpRefusals", false);
     o->loop_guard_enabled = settings_bool("model.loopGuard.enabled", true) ? 1 : -1;
@@ -1873,9 +1875,26 @@ static int hook_should_retry(void *ud, agent_t *ag, const json_t *assistant, int
     uint32_t eid = aie_classify_message(assistant);
     const json_t *rsd = json_get_obj(assistant, "stopDetails");
     bool classifier_refusal = str_eq(json_get_str(rsd, "type"), "refusal") || str_eq(json_get_str(rsd, "type"), "sensitive");
-    bool preserve = resolved_stall || ((classifier_refusal || aie_retriable(eid) || (eid & AIE_MALFORMED_FUNCTION_CALL)) &&
+    /* a schema enforcement failure is discarded whole and resent, so its unrun calls are never preserved */
+    bool schema_failure = tr_schema_enforcement_failure(assistant);
+    bool preserve = resolved_stall || (!schema_failure &&
+                                       (classifier_refusal || aie_retriable(eid) || (eid & AIE_MALFORMED_FUNCTION_CALL)) &&
                                        tr_unexecuted_tool_calls_replay_safe(assistant, sink, 0));
     int again = preserve ? AGENT_RETRY_PRESERVE : AGENT_RETRY_REPLAY;
+    /* handleMalformedFunctionCallStop: a malformed call or schema enforcement failure that cannot replay (its text was
+     * already shown) never executed anything: keep the turn and continue with a corrective reminder, bounded per prompt */
+    if (!retryable && str_eq(stop, "error")) {
+        if (!schema_failure && !(eid & AIE_MALFORMED_FUNCTION_CALL)) {
+            a->malformed_retries = 0;
+        } else if (++a->malformed_retries > TR_MALFORMED_FUNCTION_CALL_MAX) {
+            LOGW("Assistant kept emitting malformed function calls after retry cap (%d attempts)", a->malformed_retries - 1);
+            a->malformed_retries = 0;
+        } else {
+            LOGI("Malformed function call; continuing with corrective reminder (attempt %d)", a->malformed_retries);
+            *append = tr_malformed_call_reminder(schema_failure, a->malformed_retries);
+            return AGENT_RETRY_CONTINUE;
+        }
+    }
     if (!settings_bool("retry.enabled", true)) return false;
     if (attempt == 0) { /* a new retry saga: resolveRetry cleared the last one's walk */
         a->retry_offset = 0;
@@ -1884,6 +1903,7 @@ static int hook_should_retry(void *ud, agent_t *ag, const json_t *assistant, int
         strvec_free(&a->refusal_walk);
     }
     int max = (int)settings_int("retry.maxRetries", 10);
+    if (schema_failure) max = MIN(max, TR_SCHEMA_ENFORCEMENT_MAX);
     int saga = attempt - a->retry_offset + 1; /* omp #retryAttempt after its increment */
     bool exhausted = saga > max;
     bool immediate = false; /* a same-model retry at once (delayMs 0), before any fallback */
@@ -2341,6 +2361,7 @@ static json_t *scoped_mcp_instructions(app_t *a) {
  * rewritten history no longer anchors drop on the next request */
 static void app_set_agent_session_id(app_t *a, char *id) {
     persist_rekey(a->persist, a->agent->session_id, id);
+    anthropic_keepalive_stop(a->agent->session_id, NULL); /* releaseSession: the old session's cache goes cold */
     free(a->agent->session_id);
     a->agent->session_id = id;
 }
@@ -2877,10 +2898,14 @@ app_t *app_create(const app_opts_t *o, char **err) {
         if (!strcmp(o->scope_thinking, "auto")) a->auto_thinking = true;
         else if (effort_parse(o->scope_thinking, &eff) == 0) has_eff = true;
     }
+    /* newSessionThinkingLevel: a configured auto or persistent is the user's explicit choice; otherwise the model's own
+     * default level (Claude 5.6: medium) wins over the configured default, once the model is known */
+    bool model_default_level = false;
     if (!has_eff && !a->auto_thinking) {
         const char *dl = settings_str("defaultThinkingLevel", "high");
         if (str_eq(dl, "auto")) a->auto_thinking = true;
         else effort_parse(dl, &eff);
+        model_default_level = !a->auto_thinking && !str_eq(dl, "persistent");
     }
     a->thinking = eff;
     /* main.ts overrideModelRoles: `--model` is the session's default role (roles that inherit it, like smol, follow), with
@@ -3015,6 +3040,12 @@ app_t *app_create(const app_opts_t *o, char **err) {
         strvec_free(&conf);
     }
     if (!a->model) a->model = app_default_model();
+    if (model_default_level && a->model && a->model->thinking) {
+        ai_effort_t d;
+        const char *md = json_get_str(a->model->thinking, "defaultLevel");
+        if (md && effort_parse(md, &d) == 0) a->thinking = d;
+    }
+    if (a->model && !a->auto_thinking) a->thinking = model_resolve_off(a->model, a->thinking); /* resolveConfiguredThinkingLevel */
     if (!a->model && !o->allow_no_model) {
         *err = xstrdup("No model available. Set an API key (e.g. ANTHROPIC_API_KEY or OPENAI_API_KEY), run `omc login`, "
                        "or pass --model provider/id with --api-key.");
@@ -3113,6 +3144,7 @@ void app_free(app_t *a) {
         cachewarm_free(a->warmer);
         a->warmer = NULL;
     }
+    if (a->agent) anthropic_keepalive_stop(a->agent->session_id, NULL); /* the closed session's touches end */
     agents_unregister(a);
     cmp_cancel_speculation(a); /* join a background speculative compaction */
     autolearn_free(a->autolearn); /* abort a private capture before the session it reads goes away */
@@ -3239,6 +3271,7 @@ static void apply_model_role(app_t *a, const ai_model_t *m, bool has_e, ai_effor
 
 void app_set_thinking(app_t *a, ai_effort_t e) {
     if (e == EFFORT_PERSISTENT && a->model) e = model_clamp_effort(a->model, e); /* never invent the opt-in mode */
+    e = model_resolve_off(a->model, e);
     e = app_cap_effort(a, a->model, e);
     const char *prev_wire = app_wire_thinking(a);
     bool was_auto = a->auto_thinking;
@@ -3272,6 +3305,28 @@ void app_set_thinking_auto(app_t *a) {
         json_set_str(ev, "configured", "auto");
         app_emit(a, ev);
     }
+}
+
+void app_cycle_thinking(app_t *a) {
+    /* getAvailableEffortSelectors order: off (where the model can stop thinking), auto, then the supported efforts */
+    bool off = model_can_turn_thinking_off(a->model);
+    if (a->auto_thinking) {
+        ai_effort_t e = EFFORT_MINIMAL;
+        while (e <= EFFORT_PERSISTENT && !model_supports_effort(a->model, e)) e++;
+        app_set_thinking(a, e > EFFORT_PERSISTENT ? EFFORT_OFF : e);
+        return;
+    }
+    if (a->thinking == EFFORT_OFF) {
+        app_set_thinking_auto(a);
+        return;
+    }
+    for (int e = (int)a->thinking + 1; e <= EFFORT_PERSISTENT; e++)
+        if (model_supports_effort(a->model, (ai_effort_t)e)) {
+            app_set_thinking(a, (ai_effort_t)e);
+            return;
+        }
+    if (off) app_set_thinking(a, EFFORT_OFF); /* past the last effort the cycle wraps to its first selector */
+    else app_set_thinking_auto(a);
 }
 
 bool app_set_thinking_level(app_t *a, const char *level) {
@@ -3362,7 +3417,7 @@ static void reapply_thinking(app_t *a, const ai_model_t *prev) {
     ai_effort_t base = prev ? model_clamp_effort(prev, a->thinking) : a->thinking, d;
     const char *dl = json_get_str(m->thinking, "defaultLevel");
     if (prev && !prev->reasoning && dl && effort_parse(dl, &d) == 0) base = d;
-    ai_effort_t eff = base == EFFORT_OFF ? EFFORT_OFF : app_cap_effort(a, m, model_clamp_effort(m, base));
+    ai_effort_t eff = base == EFFORT_OFF ? model_resolve_off(m, EFFORT_OFF) : app_cap_effort(a, m, model_clamp_effort(m, base));
     if (eff == a->thinking) return;
     if (prev && eff == model_clamp_effort(prev, a->thinking)) {
         /* omp already stores the level clamped to the previous model: nothing changes there */
@@ -4668,6 +4723,7 @@ static int run_guarded_inner(app_t *a, json_t *msgs);
 /* run state idle: idle cache warming takes over (or streaming warming stops), paid warms are recorded */
 static int run_guarded(app_t *a, json_t *msgs) {
     a->stall_continues = 0; /* TurnRecovery.resetForNewPrompt */
+    a->malformed_retries = 0;
     int rc = run_guarded_inner(a, msgs);
     /* #endCancelledRetry / finishAbortedRetry: a cancel during the wait or with the retried request in flight ends the
      * open saga, so the retry indicator clears and no later success reports a stale attempt count (omp fbce40a8bf) */

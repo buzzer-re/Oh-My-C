@@ -63,6 +63,16 @@ typedef struct {
     json_t *compaction;   /* streamed `compaction` block as an anthropicCompaction payload (owned) */
     bool compaction_stop; /* stop_reason "compaction" */
     json_t *stop_details; /* error-class stop: the wire stop_details, else {type: stop_reason} (owned) */
+    bool titles;          /* the request asked for `thinking.display: "titles"`: thinking blocks hold status titles */
+    /* stream progress for the watchdog (omp isProgressItem), set by the caller: every event but pings and empty content
+     * deltas; pings after a real event within ping_cap_ms (0 = uncapped); on heartbeat models (sendsThinkingHeartbeat)
+     * empty thinking deltas within an hour of the last real event */
+    void (*progress)(void *ud);
+    void *progress_ud;
+    int64_t ping_cap_ms;
+    bool heartbeat;
+    bool saw_real;
+    int64_t last_real_ms;
 } anthropic_sse_t;
 
 /* supportsAnthropicCompaction: model policy (compat.supportsServerCompaction) and the model's route */

@@ -116,6 +116,8 @@ const char *usage_reset_window_name(const char *window_id);
 /* usage-amounts.ts */
 bool usage_used_only_amount(const json_t *limit);
 bool usage_remaining_only_amount(const json_t *limit);
+/* formatRemaining: "$9.20 left", "$1.50 debt" for an overdrawn dollar balance, "12 credits left" (owned) */
+char *usage_format_remaining(double v, const char *unit);
 char *usage_remaining_only_total(const json_t *const *limits, size_t n);  /* "100 credits left" or NULL */
 char *usage_absolute_only_amount(const json_t *const *limits, size_t n);  /* formatAbsoluteOnlyAmount or NULL */
 

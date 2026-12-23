@@ -26,7 +26,7 @@
 bool ai_is_judgment_api(const char *api) {
     return str_eq(api, "typesafe") || str_eq(api, "openrouter-decisions") || str_eq(api, "openai-decisions") ||
            str_eq(api, "workers-ai-systemone") || str_eq(api, "google-decisions") || str_eq(api, "liquid-systemone") ||
-           str_eq(api, "nace-systemone") || str_eq(api, "subq-systemone");
+           str_eq(api, "nace-systemone") || str_eq(api, "subq-systemone") || str_eq(api, "ollama-systemone");
 }
 
 static bool mime_ch(char c) { return isalnum((unsigned char)c) || (c && strchr("!#$&^_.+-", c)); }
@@ -242,6 +242,35 @@ static json_t *wire_questions(const json_t *questions) {
     return w;
 }
 
+/* needsQuestionKeys: an id outside /^[A-Za-z0-9_-]{1,64}$/ (which every OpenRouter decision model and Ollama Cloud take;
+ * Gemini Decision rejects any other) makes the questions travel under their positions `q<i>` (omp 2aa9bec994) */
+static bool needs_question_keys(const json_t *questions) {
+    const char *id;
+    json_t *q;
+    json_obj_foreach(questions, i, id, q) {
+        size_t n = strlen(id);
+        bool ok = n >= 1 && n <= 64;
+        for (const char *p = id; *p && ok; p++) ok = isalnum((unsigned char)*p) || *p == '_' || *p == '-';
+        if (!ok) return true;
+    }
+    return false;
+}
+
+/* portableQuestions: `wire` (owned) re-keyed by position when an id is not portable */
+static json_t *portable_questions(const json_t *questions, json_t *wire) {
+    if (!needs_question_keys(questions)) return wire;
+    json_t *keyed = json_obj();
+    const char *id;
+    json_t *q;
+    json_obj_foreach(wire, i, id, q) {
+        char k[24];
+        snprintf(k, sizeof k, "q%zu", i);
+        json_set(keyed, k, json_clone(q));
+    }
+    json_free(wire);
+    return keyed;
+}
+
 /* openai-decisions.ts encodeQuestion; NULL with *err for a box question, which the route has no type for */
 static json_t *decisions_question(const char *name, const json_t *q, char **err) {
     const char *type = json_get_str(q, "type");
@@ -373,6 +402,7 @@ json_t *ai_native_judge(const ai_model_t *m, const char *key, const json_t *stat
     }
     /* target + body */
     char *url = NULL, *token = NULL, *route = NULL; /* route: a Bifrost-reported served model */
+    bool portable = false; /* the questions travel under their positions (portableQuestions) */
     json_t *body = json_obj();
     http_headers_t h = {0};
     if (json_is_obj(m->headers)) {
@@ -536,10 +566,29 @@ json_t *ai_native_judge(const ai_model_t *m, const char *key, const json_t *stat
             }
             json_set(body, "images", arr);
         }
+    } else if (str_eq(api, "ollama-systemone")) {
+        portable = needs_question_keys(questions);
+        /* ollamaWire: System One at the server root's /v1 (a base naming the OpenAI `/v1` or native `/api` root drops
+         * it), images as bare base64 (Ollama takes no data URLs) */
+        if (str_ends(base, "/v1")) base[strlen(base) - 3] = 0;
+        else if (str_ends(base, "/api")) base[strlen(base) - 4] = 0;
+        url = xasprintf("%s/v1/systemone", base);
+        token = xstrdup(key);
+        json_set(body, "state", json_clone(state));
+        json_set_str(body, "model", wire_model);
+        json_set(body, "questions", portable_questions(questions, json_clone(wire_q)));
+        if (want_images) {
+            json_t *arr = json_arr(), *img;
+            json_arr_foreach(images, i, img) json_push_str(arr, json_get_str(img, "data") ? json_get_str(img, "data") : "");
+            json_set(body, "images", arr);
+        }
     } else if (str_eq(api, "openrouter-decisions")) {
         url = xasprintf("%s/decisions", base);
         token = xstrdup(key);
-        json_t *parts = json_arr(), *img;
+        /* images follow the state as parts of an array, the one placement every model reads (Gemini Decision rejects
+         * parts nested in an object) */
+        json_t *st = !want_images || json_is_arr(state) ? json_clone(state) : json_arr(), *img;
+        if (want_images && !json_is_arr(state)) json_push(st, json_clone(state));
         json_arr_foreach(images, i, img) {
             json_t *p = json_obj(), *iu = json_obj();
             char *d = data_url(img);
@@ -549,12 +598,12 @@ json_t *ai_native_judge(const ai_model_t *m, const char *key, const json_t *stat
             if (det) json_set_str(iu, "detail", str_eq(det, "original") ? "auto" : det);
             json_set_str(p, "type", "image_url");
             json_set(p, "image_url", iu);
-            json_push(parts, p);
+            json_push(st, p);
         }
-        json_set(body, "state", want_images ? state_with_images(state, parts) : json_clone(state));
-        json_free(parts);
+        json_set(body, "state", st);
         json_set_str(body, "model", wire_model);
-        json_set(body, "questions", json_clone(wire_q));
+        portable = needs_question_keys(questions);
+        json_set(body, "questions", portable_questions(questions, json_clone(wire_q)));
     } else {
         url = xasprintf("%s/v1/systemone", base);
         token = xstrdup(key);
@@ -655,7 +704,13 @@ json_t *ai_native_judge(const ai_model_t *m, const char *key, const json_t *stat
                 json_obj_foreach(questions, i, qid, q) {
                     const char *type = json_get_str(q, "type");
                     bool is_bool = str_eq(type, "bool");
-                    json_t *a = json_get(ans, qid);
+                    char pk[24];
+                    snprintf(pk, sizeof pk, "q%zu", i);
+                    json_t *a = json_get(ans, portable ? pk : qid); /* decodePortable: back under the caller's ids */
+                    if (json_is_obj(a) && str_eq(json_get_str(a, "type"), "refusal")) { /* OpenRouter's declined question */
+                        *err = xasprintf("%s refused to answer question \"%s\"", label, qid);
+                        break;
+                    }
                     if (!json_is_obj(a) || !str_eq(json_get_str(a, "type"), is_bool ? "noul" : type)) {
                         *err = xasprintf("%s response is missing a \"%s\" answer for question \"%s\"", label, type ? type : "?", qid);
                         break;

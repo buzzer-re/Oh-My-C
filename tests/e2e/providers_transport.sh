@@ -82,6 +82,10 @@ printf 'providers:\n  ord:\n    baseUrl: %s/ord\n    apiKey: ord-key\n    api: o
 printf 'modelRoles:\n  judge: ord/jev\n' > "$T/ordagent/config.yml"
 check "decisions judge" "verdict {'type': 'bool', 'bool': 0.9}"  "${XENV[@]}" OMC_CODING_AGENT_DIR="$T/ordagent" "$B" --model mock/c --no-session -p "$JQ"
 check "decisions wire"  "/ord/decisions Bearer ord-key {'order': ['cerebras']} True jev"  "${XL[@]}" /ord/decisions 'x["path"], h.get("authorization"), b.get("provider"), b.get("zdr"), b.get("model")'
+# a question id outside [A-Za-z0-9_-]{1,64} travels under its position and comes back under its own id (omp 2aa9bec994)
+PQ='call:eval:{"language":"py","code":"r = await judge({\"text\": \"ok\"}, {\"a/b\": {\"type\": \"bool\", \"instructions\": \"fine?\"}})\nprint(\"verdict\", r[\"a/b\"])"}'
+check "decisions portable" "verdict {'type': 'bool', 'bool': 0.9}"  "${XENV[@]}" OMC_CODING_AGENT_DIR="$T/ordagent" "$B" --model mock/c --no-session -p "$PQ"
+check "decisions portable wire" "/ord/decisions ['q0']"  "${XL[@]}" /ord/decisions 'x["path"], list(b.get("questions"))'
 check "workers login"   "Logged in to Cloudflare Workers AI"  bash -c "printf 'wa-tok\nacct7\n' | ${XENV[*]} '$B' login cloudflare-workers-ai"
 printf 'modelRoles:\n  judge: cloudflare-workers-ai/@cf/cloudflare/clef\n' > "$T/pagent/config.yml"
 check "workers judge"   "verdict {'type': 'bool', 'bool': 0.9}"  "${XENV[@]}" OMC_PROVIDER_URL_REWRITE="https://api.cloudflare.com=$XB/cfapi,https://api.kilo.ai=$XB/kilo" "$B" --model "kilo/~anthropic/claude-sonnet-latest" --no-session -p "$JQ"
@@ -105,6 +109,10 @@ check "drex wire"       "/nace/v1/systemone Bearer nc-key {'text': 'see [image/p
 printf 'modelRoles:\n  judge: subq/subq-snap-latest\n' > "$T/pagent/config.yml"
 check "subq judge"      "verdict {'type': 'bool', 'bool': 0.9}"  "${XENV[@]}" SUBQ_API_KEY=sq-key OMC_PROVIDER_URL_REWRITE="https://api.subq.ai=$XB/subq,https://api.kilo.ai=$XB/kilo" "$B" --model "kilo/~anthropic/claude-sonnet-latest" --no-session -p "$JQ"
 check "subq wire"       "/subq/v1/systemone Bearer sq-key subq-snap-latest"  "${XL[@]}" /subq/ 'x["path"], h.get("authorization"), b.get("model")'
+# Ollama decision models (omp 0c1189b81f): System One at the server root's /v1
+printf 'modelRoles:\n  judge: ollama-cloud/clef:27b\n' > "$T/pagent/config.yml"
+check "ollama judge"    "verdict {'type': 'bool', 'bool': 0.9}"  "${XENV[@]}" OLLAMA_CLOUD_API_KEY=oc-key OMC_PROVIDER_URL_REWRITE="https://ollama.com=$XB/ocloud,https://api.kilo.ai=$XB/kilo" "$B" --model "kilo/~anthropic/claude-sonnet-latest" --no-session -p "$JQ"
+check "ollama wire"     "/ocloud/v1/systemone Bearer oc-key clef:27b"  "${XL[@]}" /ocloud/ 'x["path"], h.get("authorization"), b.get("model")'
 printf 'modelRoles:\n  judge: google/gemini-decision-1\n' > "$T/pagent/config.yml"
 check "gemini decision judge" "verdict {'type': 'bool', 'bool': 0.9}"  "${XENV[@]}" GEMINI_API_KEY=gm-key OMC_PROVIDER_URL_REWRITE="https://generativelanguage.googleapis.com=$XB/gdec,https://api.kilo.ai=$XB/kilo" "$B" --model "kilo/~anthropic/claude-sonnet-latest" --no-session -p "$JQ"
 check "gemini decision wire" "/gdec/v1beta/decisions gm-key None ['q0']"  "${XL[@]}" /gdec/ 'x["path"], h.get("x-goog-api-key"), h.get("authorization"), list(b.get("questions"))'

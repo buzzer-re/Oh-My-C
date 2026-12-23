@@ -666,6 +666,13 @@ static void test_request_adaptive_models(void) {
     CHECK_STR(P(b, "additionalModelRequestFields.output_config.effort"), "low");
     CHECK(json_get(b, "additionalModelResponseFieldPaths") == NULL);
     json_free(b);
+    /* `low-effort` (Opus/Sonnet 5.6, which always think): no thinking field, the lowest effort (omp 2d96579ee9) */
+    json_set_str(json_get(m.raw, "compat"), "disabledThinking", "low-effort");
+    json_del(json_get(m.raw, "thinking"), "prefixBinding"); /* a bound line would carry the binding on adaptive thinking */
+    b = build(&m, "[{\"role\":\"user\",\"content\":\"hi\"}]", NULL, &o, NULL);
+    CHECK(json_path(b, "additionalModelRequestFields.thinking") == NULL);
+    CHECK_STR(P(b, "additionalModelRequestFields.output_config.effort"), "low");
+    json_free(b);
     json_free(m.raw);
 }
 
@@ -1073,10 +1080,10 @@ static void test_stream_errors(void) {
     CHECK_STR(bedrock_map_stop_reason("stop_sequence"), "stop");
     CHECK_STR(bedrock_map_stop_reason("model_context_window_exceeded"), "length");
     CHECK_STR(bedrock_map_stop_reason("content_filtered"), "error");
-    CHECK(bedrock_is_prefix_binding_error(
+    CHECK(ai_thinking_prefix_binding_error(
         "Bedrock HTTP 400: messages.1.content.0: Invalid `signature` in `thinking` block: bound to a different conversation"));
-    CHECK(!bedrock_is_prefix_binding_error("Invalid signature in thinking block"));
-    CHECK(!bedrock_is_prefix_binding_error(
+    CHECK(!ai_thinking_prefix_binding_error("Invalid signature in thinking block"));
+    CHECK(!ai_thinking_prefix_binding_error(
         "compaction_block: invalid signature in thinking block, prefix_mismatch_behavior"));
     json_free(m.raw);
 }

@@ -132,9 +132,9 @@ void ui_overlay_thinking(ui_t *u) {
         return;
     }
     ui_panel_t *p = ui_panel_new("Thinking Level");
-    /* getAvailableEffortSelectors: off, auto, then the supported efforts */
+    /* getAvailableEffortSelectors: off (where the model can stop thinking), auto, then the supported efforts */
     strvec_t levels = {0};
-    strvec_push(&levels, "off");
+    if (model_can_turn_thinking_off(a->model)) strvec_push(&levels, "off");
     strvec_push(&levels, "auto");
     for (int i = EFFORT_MINIMAL; i <= EFFORT_PERSISTENT; i++)
         if (model_supports_effort(a->model, (ai_effort_t)i)) strvec_push(&levels, effort_name((ai_effort_t)i));

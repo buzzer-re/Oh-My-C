@@ -146,7 +146,8 @@ static const struct {
      "end of file|eof while parsing|truncated)|json\\.parse:\\s*(?:unterminated string|unexpected end of data)|unexpected "
      "end of json input|unexpected eof|eof while parsing)"},
     {P_STREAM_DROP, RX_ICASE,
-     "stream disconnected before completion|(?:stream|websocket) closed before response\\.completed|stream (?:was )?"
+     "stream disconnected before completion|(?:stream|websocket) closed before response\\.completed|websocket closed "
+     "\\((?:1001|1006|1012|1013)\\)|tunnel (?:closed before the response ended|response was cut short)|stream (?:was )?"
      "interrupted|stream ended before (?:terminal (?:chunk|completion event)|message_(?:start|delta|stop))|socket "
      "disconnected before secure tls connection|\\bupstream_http2_stream_error\\b|upstream http/2 stream failed"},
     {P_OVERFLOW_NO_BODY, RX_ICASE, "\\b4(00|13)\\s*(status code)?\\s*\\(no body\\)"},
@@ -311,7 +312,7 @@ static size_t word_at(const char *s, size_t i, const char *w) {
 
 /* rate-limit.ts isOpaqueStatusBody, Latin part (omc does not classify the Han quota wording): with 429/402, HTTP framing
  * words and "(no body)" removed, no run of three letters or digits is left */
-static bool opaque_status_body(const char *s) {
+bool aie_opaque_status_body(const char *s) {
     static const char *const frame[] = {"429", "402", "http", "https", "status", "error", "code", "response", "message"};
     /* the `<provider> request failed:` prefix a blank failure's description carries (omp 210b5c67e7) */
     const char *pf = s;
@@ -362,7 +363,7 @@ static bool billing_error_json(const char *msg) {
 /* rate-limit.ts is402BillingCapBody: a 402 that is opaque, names a billing failure (machine fields in prose or JSON,
  * omp 34c8e4ecb1), or is payment/balance/credits-worded, or a quota-exhausted / concurrency reason */
 bool tr_402_billing_cap_body(const char *msg) {
-    if (!msg || opaque_status_body(msg)) return true;
+    if (!msg || aie_opaque_status_body(msg)) return true;
     if (m(P_BILLING_CODE, msg) || m(P_BILLING_FIELD, msg) || billing_error_json(msg)) return true;
     if (m(P_STATUS_402_QUOTA, msg)) return true;
     const char *reason = mr_rate_limit_reason(msg);
@@ -426,7 +427,7 @@ static uint32_t classify_text(const char *msg, int err_status, bool prior_overfl
     }
     int evidence = err_status ? err_status : aie_status_from_text(msg);
     if (evidence == 413 && !prior_overflow && !(msg && token_overflow_evidence(msg))) kinds |= AIE_PAYLOAD_REJECTED;
-    if (evidence == 402 && (!msg || opaque_status_body(msg))) kinds |= AIE_USAGE_LIMIT;
+    if (evidence == 402 && (!msg || aie_opaque_status_body(msg))) kinds |= AIE_USAGE_LIMIT;
     if (kinds) return create(kinds);
     if (evidence == 401 || evidence == 403) return create(AIE_AUTH_FAILED);
     return (uint32_t)evidence;
@@ -581,6 +582,26 @@ bool tr_committed_text_stall(const json_t *msg, text_sink_t sink, bool aborting,
         if (str_eq(t, "text") && has_non_ws(json_get_str(b, "text"))) has_text = true;
     }
     return has_text;
+}
+
+bool tr_schema_enforcement_failure(const json_t *msg) {
+    const json_t *sd = json_get_obj(msg, "stopDetails");
+    return str_eq(json_get_str(sd, "type"), "schema_enforcement_failed") ||
+           str_eq(json_get_str(sd, "category"), "schema_enforcement_failed");
+}
+
+json_t *tr_malformed_call_reminder(bool schema_failure, int attempt) {
+    json_t *ctx = json_obj();
+    json_set_int(ctx, "retryCount", attempt);
+    json_set_int(ctx, "maxRetries", TR_MALFORMED_FUNCTION_CALL_MAX);
+    char *txt = prompt_render(schema_failure ? "coding-agent/prompts/system/schema-enforcement-retry.md"
+                                             : "coding-agent/prompts/system/malformed-function-call-retry.md",
+                              ctx);
+    json_free(ctx);
+    json_t *msg = msg_developer_text(txt ? txt : "");
+    json_set_str(msg, "attribution", "agent");
+    free(txt);
+    return msg;
 }
 
 json_t *tr_stream_stall_reminder(int attempt) {
