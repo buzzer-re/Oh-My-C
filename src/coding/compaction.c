@@ -26,8 +26,6 @@
 #define DEFAULT_SUMMARY_INPUT_WINDOW 200000
 #define MIN_SUMMARY_INPUT_TOKENS 16384
 #define PLACEHOLDER_TOKEN_ESTIMATE 16
-#define MIN_PRUNE_TOKENS 50
-#define PRUNE_CACHE_WARM_SUFFIX_TOKENS 8000
 #define SUPERSEDE_SUFFIX_TOKEN_LIMIT 8000
 #define PRUNE_IDLE_FLUSH_MS (90LL * 60000)
 
@@ -3470,13 +3468,6 @@ static void collect_useless(json_t **ents, size_t n, size_t start, const cands_t
     }
 }
 
-static void blank(json_t *m, const char *notice, int64_t at) {
-    json_t *c = json_arr();
-    json_push(c, text_block(notice));
-    json_set(m, "content", c);
-    json_set_int(m, "prunedAt", at);
-}
-
 static int cmp_cand(const void *x, const void *y) {
     const cand_t *a = x, *b = y;
     return a->index < b->index ? -1 : a->index > b->index;
@@ -3490,9 +3481,7 @@ static size_t boundary_index(json_t **ents, size_t n) {
 }
 
 static int64_t prune_stale_locked(app_t *a);
-static int64_t prune_outputs_locked(app_t *a);
 
-/* the prune passes edit entries in place (see shake_elide) */
 static int64_t prune_stale(app_t *a) {
     session_lock(a->session);
     int64_t saved = prune_stale_locked(a);
@@ -3500,19 +3489,15 @@ static int64_t prune_stale(app_t *a) {
     return saved;
 }
 
-static int64_t prune_outputs(app_t *a) {
-    session_lock(a->session);
-    int64_t saved = prune_outputs_locked(a);
-    session_unlock(a->session);
-    return saved;
-}
-
-/* pruneSupersededToolResults: cache-aware (small suffix, or an idle cold cache) */
+/* #pruneStaleToolResults over planSupersededToolResults: cache-aware (small suffix, or an idle cold cache). The pass
+ * appends a branch-local shake delta of `prune` ops over the model's view (omp 6de152e43b): the transcript and sibling
+ * or rewound branches keep the original outputs, while this branch's model context, forks and resume replay the same
+ * pruned prefix */
 static int64_t prune_stale_locked(app_t *a) {
     bool supersede = settings_bool("compaction.supersedeReads", true), useless = settings_bool("compaction.dropUseless", true);
     if (!supersede && !useless) return 0;
     entvec_t ents = {0};
-    branch_entries(a, &ents);
+    json_t *path = model_branch(a, &ents);
     size_t start = boundary_index(ents.v, ents.n);
     cands_t c = {0};
     if (supersede) collect_superseded(ents.v, ents.n, start, &c);
@@ -3542,78 +3527,35 @@ static int64_t prune_stale_locked(app_t *a) {
                 if (str_eq(json_get_str(ents.v[i], "type"), "message")) suffix += cmp_message_tokens(json_get(ents.v[i], "message"));
                 if (i == 0) break;
             }
-        }
-        int64_t at = now_ms();
-        for (size_t i = 0; i < take.n; i++) {
-            saved += pruned_savings(take.v[i].tokens, take.v[i].notice);
-            blank(take.v[i].msg, take.v[i].notice, at);
+            /* collected newest first */
+            for (size_t i = 0, j = take.n; i + 1 < j; i++, j--) {
+                cand_t t = take.v[i];
+                take.v[i] = take.v[j - 1];
+                take.v[j - 1] = t;
+            }
         }
         if (take.n) {
-            session_rewrite(a->session);
+            json_t *ops = json_arr();
+            for (size_t i = 0; i < take.n; i++) {
+                saved += pruned_savings(take.v[i].tokens, take.v[i].notice);
+                json_t *op = json_obj();
+                json_set_str(op, "kind", "prune");
+                json_set_str(op, "entryId", json_get_str(ents.v[take.v[i].index], "id"));
+                json_set_str(op, "toolCallId", json_get_str(take.v[i].msg, "toolCallId"));
+                json_set_str(op, "notice", take.v[i].notice);
+                json_push(ops, op);
+            }
+            json_t *d = json_obj();
+            json_set_int(d, "at", now_ms());
+            json_set(d, "ops", ops);
+            session_append_custom(a->session, SHAKE_DELTA_TYPE, d);
             app_reload_context(a);
         }
         vec_free(&take);
     }
     vec_free(&c);
     vec_free(&ents);
-    return saved;
-}
-
-/* pruneToolOutputs (DEFAULT_PRUNE_CONFIG: protect 40k, minimum savings 20k) */
-static int64_t prune_outputs_locked(app_t *a) {
-    entvec_t ents = {0};
-    branch_entries(a, &ents);
-    size_t start = boundary_index(ents.v, ents.n);
-    cands_t none = {0}, use = {0}; /* supersedeKey is not passed on this path */
-    bool drop_useless = settings_bool("compaction.dropUseless", true);
-    if (drop_useless) collect_useless(ents.v, ents.n, start, &none, &use);
-    int64_t warm = (a->model && a->model->thinking && json_get_bool(a->model->thinking, "prefixBinding", false)) ? 0
-                                                                                                                 : PRUNE_CACHE_WARM_SUFFIX_TOKENS;
-    cands_t take = {0};
-    int64_t acc = 0, suffix = 0, saved = 0;
-    for (size_t i = ents.n; i-- > start;) {
-        int64_t after = suffix;
-        json_t *m = result_msg(ents.v[i]);
-        if (!m) {
-            if (str_eq(json_get_str(ents.v[i], "type"), "message")) suffix += cmp_message_tokens(json_get(ents.v[i], "message"));
-            continue;
-        }
-        int64_t t = cmp_message_tokens(m);
-        suffix += t;
-        if (after > warm) break;
-        if (json_get(m, "prunedAt")) {
-            acc += t;
-            continue;
-        }
-        bool useless = cand_has(&use, m);
-        if (!useless && (acc < 40000 || t < MIN_PRUNE_TOKENS ||
-                         protected_result(m, find_call(ents.v, ents.n, json_get_str(m, "toolCallId")), false))) {
-            acc += t;
-            continue;
-        }
-        cand_t c = {.msg = m, .index = i, .tokens = t, .notice = useless ? USELESS_NOTICE : NULL};
-        vec_push(&take, c);
-        acc += t;
-    }
-    for (size_t i = 0; i < take.n; i++) {
-        char *nt = take.v[i].notice ? NULL : xasprintf("[Output truncated - %lld tokens]", (long long)take.v[i].tokens);
-        saved += pruned_savings(take.v[i].tokens, take.v[i].notice ? take.v[i].notice : nt);
-        free(nt);
-    }
-    if (!take.n || saved < 20000) saved = 0;
-    else {
-        int64_t at = now_ms();
-        for (size_t i = 0; i < take.n; i++) {
-            char *nt = take.v[i].notice ? xstrdup(take.v[i].notice) : xasprintf("[Output truncated - %lld tokens]", (long long)take.v[i].tokens);
-            blank(take.v[i].msg, nt, at);
-            free(nt);
-        }
-        session_rewrite(a->session);
-        app_reload_context(a);
-    }
-    vec_free(&take);
-    vec_free(&use);
-    vec_free(&ents);
+    json_free(path);
     return saved;
 }
 
@@ -3639,7 +3581,6 @@ static void cmp_after_turn_locked(app_t *a) {
     bool errored = la && str_eq(json_get_str(la, "stopReason"), "error");
     pthread_mutex_unlock(&a->agent->mu);
     if (errored) return;
-    prune_outputs(a);
     int64_t window = a->model->context_window;
     if (window <= 0) return;
     int64_t th = threshold_for(a->model);

@@ -351,8 +351,8 @@ assistant message, and then the whole session is written at once.
   (`session_current_path`, `session_leaf_dup`, `session_title_dup`, `session_path_to`, `session_get`,
   `session_build_context*`): the TUI rebuilds the transcript on `auto_compaction_end` while the worker keeps
   appending, the status line shows the title the worker may rename, RPC `get_entries` / `get_tree` run beside a
-  prompt. Every mutation holds the session's recursive mutex, and code that edits entries in place (the prune passes,
-  the dead-end warning stamp in `compaction.c`) or plans on the branch before appending (shake) wraps the edit in `session_lock` / `session_unlock`. Never
+  prompt. Every mutation holds the session's recursive mutex, and code that edits entries in place (the dead-end warning
+  stamp in `compaction.c`) or plans on the branch before appending (shake, the stale-result prune) wraps the edit in `session_lock` / `session_unlock`. Never
   hold the session lock while waiting on the UI thread.
 
 ### Compaction (`src/coding/compaction.c`)
@@ -422,7 +422,8 @@ chars/4 estimates (omp uses its tokenizer); provider usage floors them where omp
   retry fallback stands in for a primary that cannot replay the fallback's OpenAI-native compaction (another provider,
   or not a Responses api), `remote` drops out of the configured order (`soft` when it was the only method).
 - **Triggers**: after each turn (`cmp_after_turn`: stale-read supersession and useless-result elision
-  with `compaction.supersedeReads` / `dropUseless`, tool-output pruning, then the threshold), between
+  with `compaction.supersedeReads` / `dropUseless`, appended as a branch-local `shake-delta-v1` of `prune` ops so the
+  transcript and other branches keep the original outputs, then the threshold), between
   tool-loop turns (`cmp_mid_turn`, `compaction.midTurnEnabled`, through the agent's `turn_boundary`
   hook), before a prompt (`cmp_before_prompt`), and on context overflow (every attempt, with a retry
   of the failed turn). With `compaction.asyncEnabled`, a background thread prepares the summary or

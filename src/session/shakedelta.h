@@ -4,6 +4,7 @@
  * edit only the model's view of its ancestors, so the transcript keeps the original messages. Ops address entries by
  * id and check a digest of the text they replace (Bun.hash.wyhash, hex), so an op whose target changed is skipped:
  *   images | thinking | suppressNote                                   {kind, entryId}
+ *   prune       {kind, entryId, toolCallId, notice}: a stale-result prune, the notice replaces the result's content
  *   toolResult  {entryId, toolCallId, digest, persistedDigest?, replacement, replacementTokens, level}
  *   block|prose {entryId, blockIndex (-1: string content), start, end (UTF-16 offsets), tokens, digest, persisted?, ...}
  *   toolExchange {entryId, assistantId, toolCallId, toolName, callTokens, ...}: emptied call + note in the result
