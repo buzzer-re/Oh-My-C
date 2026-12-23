@@ -85,6 +85,9 @@ char *catalog_provider_disabled_error(const char *provider);
  * disabled command value resolves to nothing. `omc models` listing turns it off (only `refresh` runs them). */
 void ai_set_command_values_enabled(bool on);
 bool ai_command_values_enabled(void);
+/* isThinkingPrefixBindingError: a 400 rejecting a signed thinking block whose conversation prefix changed
+ * (`block_binding`); never a compaction error. Anthropic Messages and Bedrock resend once without the bound thinking. */
+bool ai_thinking_prefix_binding_error(const char *msg);
 /* setUnpausedProviders: paused ids (a json string array) that ignore their `disabled` rule; replaces the list */
 void catalog_set_unpaused_providers(const json_t *ids);
 /* auth rule `login-warning "<text>"` (providerLoginWarning): the account risk a new login must accept first. Borrowed */
@@ -298,8 +301,12 @@ typedef struct {
     /* omitDemotedReasoning (Anthropic Messages): leave out other models' reasoning that would replay as text (after a
      * reasoning_extraction refusal); a refused request reports demotedReasoningBlocks when it carried some */
     bool omit_demoted_reasoning;
+    /* Anthropic Messages (provider-internal): the retry after a thinking prefix-binding 400 sends no `block_binding` */
+    bool anthropic_prefix_binding_off;
     bool hide_thinking_summary;
     bool thinking_progress_updates; /* thinkingProgressUpdates: Claude's progress notes instead of thinking summaries */
+    /* thinkingTitles: Claude's short live titles instead of thinking summaries (wins over progress updates) */
+    bool thinking_titles;
     bool anthropic_cache_keepalive; /* providers.anthropic.cacheKeepalive: keep a subscription's 1-hour cache warm */
     /* dumpRefusals (providers.anthropic.dumpRefusals): a refused Anthropic request is saved with the reply streamed
      * before the refusal to the http-400-requests dumps, and its error names the file */
@@ -361,6 +368,10 @@ typedef struct {
      * -1 = provider/env defaults, 0 = disabled */
     int64_t first_event_timeout_ms;
     int64_t idle_timeout_ms;
+    /* set by the stream watchdog: a provider reports a wire event that counts as stream progress without emitting an
+     * assistant event (Anthropic's bounded pings and thinking heartbeats); NULL outside the watchdog */
+    void (*progress)(void *ud);
+    void *progress_ud;
     /* providers.maxInFlightRequests: per-provider concurrent request caps (borrowed object, may be NULL) */
     const json_t *max_in_flight;
     /* omp's providerSessionState is present: server-side conversation state (Anthropic message threads) may be used */

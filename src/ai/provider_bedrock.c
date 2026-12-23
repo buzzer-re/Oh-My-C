@@ -715,6 +715,12 @@ static json_t *additional_fields(const ai_model_t *m, const ai_stream_opts_t *o,
             json_set(f, "output_config", oc);
             return f;
         }
+        if (str_eq(model_compat_str(m, "disabledThinking"), "low-effort")) { /* always thinks: pin the lowest effort */
+            json_t *f = json_obj(), *oc = json_obj();
+            json_set_str(oc, "effort", "low");
+            json_set(f, "output_config", oc);
+            return f;
+        }
         return NULL;
     }
     const char *mode = thinking_mode(m);
@@ -918,51 +924,6 @@ const char *bedrock_map_stop_reason(const char *r) {
     if (!strcmp(r, "max_tokens") || !strcmp(r, "model_context_window_exceeded")) return "length";
     if (!strcmp(r, "tool_use")) return "toolUse";
     return "error";
-}
-
-static bool word_char(char c) {
-    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
-}
-
-static const char *skip_ws1(const char *q) {
-    const char *s = q;
-    while (*q && strchr(" \t\n\r\f\v", *q)) q++;
-    return q == s ? NULL : q;
-}
-
-static const char *expect_word(const char *q, const char *w) {
-    size_t n = strlen(w);
-    return q && !strncmp(q, w, n) ? q + n : NULL;
-}
-
-/* /invalid\s+`?signature`?\s+in\s+`?thinking`?/ on a lowercased message */
-static bool match_invalid_signature(const char *l) {
-    for (const char *p = strstr(l, "invalid"); p; p = strstr(p + 1, "invalid")) {
-        const char *q = skip_ws1(p + 7);
-        if (q && *q == '`') q++;
-        q = expect_word(q, "signature");
-        if (q && *q == '`') q++;
-        q = q ? skip_ws1(q) : NULL;
-        q = expect_word(q, "in");
-        q = q ? skip_ws1(q) : NULL;
-        if (q && *q == '`') q++;
-        if (expect_word(q, "thinking")) return true;
-    }
-    return false;
-}
-
-bool bedrock_is_prefix_binding_error(const char *msg) {
-    if (!msg) return false;
-    char *l = str_lower(msg);
-    bool compaction = false;
-    for (const char *p = strstr(l, "compaction_"); p; p = strstr(p + 1, "compaction_")) {
-        char nx = p[11];
-        if ((p == l || !word_char(p[-1])) && ((nx >= 'a' && nx <= 'z') || nx == '_')) compaction = true;
-    }
-    bool ok = !compaction && match_invalid_signature(l) &&
-              (strstr(l, "bound to a different conversation") || strstr(l, "prefix_mismatch_behavior"));
-    free(l);
-    return ok;
 }
 
 static int on_frame(void *ud, const aws_es_msg_t *m);
@@ -1440,7 +1401,7 @@ json_t *provider_bedrock_stream(const ai_model_t *m, const ai_context_t *ctx, co
             /* stale cached credentials (rotated session keys): re-resolve next time */
             if (!bearer && (status == 401 || status == 403)) aws_invalidate_credentials(NULL, region);
             char *text = xasprintf("Bedrock HTTP %d: %.1000s", status, ex.err_body ? ex.err_body : "");
-            if (!prefix_retry_done && bedrock_is_prefix_binding_error(text)) {
+            if (!prefix_retry_done && ai_thinking_prefix_binding_error(text)) {
                 prefix_retry_done = true;
                 LOGW("bedrock: thinking prefix changed, stripping bound thinking and retrying (%s)", m->id);
                 drop_reasoning_content(req.body);

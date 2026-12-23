@@ -169,6 +169,14 @@ static void watch_cb(void *ud, const ai_event_t *ev) {
     if (w->cb) w->cb(w->ud, ev);
 }
 
+static void watch_progress(void *ud) {
+    watch_t *w = ud;
+    pthread_mutex_lock(&w->mu);
+    w->progressed = true;
+    w->last = mono_ms();
+    pthread_mutex_unlock(&w->mu);
+}
+
 static void *watch_main(void *arg) {
     watch_t *w = arg;
     pthread_mutex_lock(&w->mu);
@@ -335,6 +343,8 @@ json_t *ai_stream_guarded(ai_stream_fn fn, const ai_model_t *m, const ai_context
             o2.cancel = &w.local_cancel;
             o2.caller_cancel = o->cancel;
         }
+        o2.progress = watch_progress;
+        o2.progress_ud = &w;
         r = fn(m, ctx, &o2, watch_cb, &w);
         pthread_mutex_lock(&w.mu);
         w.done = true;

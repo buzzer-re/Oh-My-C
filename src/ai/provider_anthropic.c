@@ -13,6 +13,7 @@
 #include "coding/turn_recovery.h"
 
 #include <ctype.h>
+#include <limits.h>
 #include <pthread.h>
 #include <math.h>
 #include <openssl/evp.h>
@@ -65,6 +66,7 @@
 #define BETA_CACHE_DIAGNOSIS "cache-diagnosis-2026-04-07"
 #define BETA_THINKING_BINDING_CONTROLS "thinking-binding-controls-2026-08-01"
 #define BETA_THINKING_DISPLAY_UPDATES "thinking-display-updates-2026-08-18"
+#define BETA_THINKING_DISPLAY_TITLES "thinking-display-titles-2026-12-01"
 #define BETA_CACHE_KEEPALIVE "cache-keepalive-2026-09-03"
 
 /* ======================================================================
@@ -134,6 +136,11 @@ static const char *cstr(const ai_model_t *m, const char *key) {
 }
 
 static const char *thinking_mode(const ai_model_t *m) { return m->thinking ? json_get_str(m->thinking, "mode") : NULL; }
+
+/* model.thinking.prefixBinding on an endpoint with thinking-binding controls: requests carry `block_binding` */
+static bool thinking_prefix_binding(const ai_model_t *m) {
+    return m->thinking && json_get_bool(m->thinking, "prefixBinding", false) && cflag(m, "supportsThinkingBindingControls");
+}
 
 /* -1 unset, 0 false, 1 true */
 static int thinking_supports_display(const ai_model_t *m) {
@@ -1217,11 +1224,13 @@ static json_t *tool_input_schema(const json_t *params) {
 
 /* ---------- strict tools (buildAnthropicToolSchemaPlans, normalizeAnthropicStrictSchema) ---------- */
 
-/* ANTHROPIC_STRICT_TOOL_ALLOWLIST and its budgets */
+/* ANTHROPIC_STRICT_TOOL_ALLOWLIST and its per-request budgets: Claude 5.5 and earlier (ANTHROPIC_STRICT_LIMITS); later
+ * models (compat.uncappedStrictSchemas) limit only the tool count */
 static const char *const STRICT_TOOL_ALLOWLIST[] = {"python", "edit", "find", "yield"};
 #define MAX_STRICT_TOOLS 20
 #define MAX_STRICT_OPTIONAL_PARAMETERS 24
 #define MAX_STRICT_UNION_PARAMETERS 16
+#define MAX_UNCAPPED_STRICT_TOOLS 256
 #define STRICT_MAX_DEPTH 64
 
 /* providerSessionState.strictToolsDisabled: an endpoint+model that rejected strict tools gets none again */
@@ -1511,7 +1520,10 @@ static json_t *convert_tools(const ai_model_t *m, const json_t *tools, bool oaut
     bool eager = eager_tool_streaming(m, base_url);
     /* buildAnthropicToolSchemaPlans: allowlisted tools whose wire schema normalizes within the budgets go strict */
     bool strict_ok = !strict_tools_disabled(m);
-    int strict_tools = 0, optional_left = MAX_STRICT_OPTIONAL_PARAMETERS, union_left = MAX_STRICT_UNION_PARAMETERS;
+    bool uncapped = cflag(m, "uncappedStrictSchemas");
+    int max_strict = uncapped ? MAX_UNCAPPED_STRICT_TOOLS : MAX_STRICT_TOOLS;
+    int strict_tools = 0, optional_left = uncapped ? INT_MAX : MAX_STRICT_OPTIONAL_PARAMETERS,
+        union_left = uncapped ? INT_MAX : MAX_STRICT_UNION_PARAMETERS;
     json_t *t;
     json_arr_foreach(tools, i, t) {
         const char *name = json_get_str(t, "name");
@@ -1524,7 +1536,7 @@ static json_t *convert_tools(const ai_model_t *m, const json_t *tools, bool oaut
         bool allowed = false;
         for (size_t k = 0; k < ARRAY_LEN(STRICT_TOOL_ALLOWLIST); k++) allowed = allowed || str_eq(name, STRICT_TOOL_ALLOWLIST[k]);
         const json_t *ts = json_get(t, "strict");
-        if (strict_ok && allowed && strict_tools < MAX_STRICT_TOOLS && !(json_is_bool(ts) && !ts->u.b) &&
+        if (strict_ok && allowed && strict_tools < max_strict && !(json_is_bool(ts) && !ts->u.b) &&
             !strict_incompatible(json_get(t, "parameters"), 0)) {
             int ou = 0, uu = 0;
             json_t *ns = anthropic_strict_schema(schema, optional_left, union_left, &ou, &uu);
@@ -1533,8 +1545,10 @@ static json_t *convert_tools(const ai_model_t *m, const json_t *tools, bool oaut
                 schema = ns;
                 strict = true;
                 strict_tools++;
-                optional_left -= ou;
-                union_left -= uu;
+                if (!uncapped) {
+                    optional_left -= ou;
+                    union_left -= uu;
+                }
             }
         }
         json_set(w, "input_schema", schema);
@@ -1544,6 +1558,21 @@ static json_t *convert_tools(const ai_model_t *m, const json_t *tools, bool oaut
         json_push(out, w);
     }
     return out;
+}
+
+/* the prefix-binding retry's body: no thinking or redacted_thinking block replays (an emptied assistant turn drops) */
+static void drop_wire_thinking(json_t *params) {
+    json_t *msgs = json_get_arr(params, "messages");
+    for (size_t i = json_len(msgs); i > 0; i--) {
+        json_t *msg = json_at(msgs, i - 1);
+        json_t *c = json_get_arr(msg, "content");
+        if (!str_eq(json_get_str(msg, "role"), "assistant") || !c) continue;
+        for (size_t j = json_len(c); j > 0; j--) {
+            const char *t = json_get_str(json_at(c, j - 1), "type");
+            if (str_eq(t, "thinking") || str_eq(t, "redacted_thinking")) json_free(json_arr_remove(c, j - 1));
+        }
+        if (json_len(c) == 0) json_free(json_arr_remove(msgs, i - 1));
+    }
 }
 
 static bool has_strict_tools(const json_t *params) {
@@ -2095,18 +2124,22 @@ static json_t *build_request(const ai_model_t *m, const ai_context_t *ctx, const
     /* thinking + output_config effort */
     json_t *thinking = NULL;
     const char *oc_effort = NULL;
-    /* omitted summaries win; progress updates replace them where the model writes them */
-    const char *display = o->hide_thinking_summary                                                    ? "omitted"
+    /* omitted summaries win; titles, then progress updates, replace them where the model writes them (each falls back
+     * to summaries on a model without it) */
+    const char *display = o->hide_thinking_summary ? "omitted"
+                          : o->thinking_titles     ? (cflag(m, "supportsThinkingDisplayTitles") ? "titles" : "summarized")
                           : o->thinking_progress_updates && cflag(m, "supportsThinkingDisplayUpdates") ? "updates"
                                                                                                          : "summarized";
+    /* the route's (or models.yml's) Off dialect; omc sends no per-message effort controls, so
+     * effortControlsBlockDisabledThinking never vetoes `disabled` */
+    const char *disabled = m->reasoning ? cstr(m, "disabledThinking") : NULL;
     if (m->reasoning) {
-        /* the route's (or models.yml's) Off dialect; omc sends no per-message effort controls, so
-         * effortControlsBlockDisabledThinking never vetoes `disabled` */
-        const char *disabled = cstr(m, "disabledThinking");
         if (!ro.thinking_enabled && disabled) {
             if (!strcmp(disabled, "between-tools")) {
                 thinking = json_obj();
                 json_set_str(thinking, "type", "between_tools");
+            } else if (!strcmp(disabled, "low-effort")) {
+                oc_effort = "low"; /* a model that always thinks: omit `thinking`, pin the lowest effort */
             } else if (strcmp(disabled, "omit") != 0) {
                 thinking = json_obj();
                 if (!strcmp(disabled, "adaptive")) {
@@ -2140,6 +2173,21 @@ static json_t *build_request(const ai_model_t *m, const ai_context_t *ctx, const
             } else {
                 thinking = json_obj();
                 json_set_str(thinking, "type", "disabled");
+            }
+        }
+        /* thinking-binding controls: a signed block whose conversation prefix changed is dropped instead of failing
+         * the request; an adaptive-thinking model sends adaptive thinking to carry the binding */
+        if (thinking_prefix_binding(m) && !o->anthropic_prefix_binding_off) {
+            if (!thinking && str_eq(thinking_mode(m), "anthropic-adaptive") &&
+                !(!ro.thinking_enabled && str_eq(disabled, "omit"))) {
+                thinking = json_obj();
+                json_set_str(thinking, "type", "adaptive");
+            }
+            const char *bt = thinking ? json_get_str(thinking, "type") : NULL;
+            if (str_eq(bt, "adaptive") || str_eq(bt, "enabled")) {
+                json_t *bb = json_obj();
+                json_set_str(bb, "prefix_mismatch_behavior", "drop_block");
+                json_set(thinking, "block_binding", bb);
             }
         }
     }
@@ -2177,6 +2225,12 @@ static json_t *build_request(const ai_model_t *m, const ai_context_t *ctx, const
     int64_t limit = output_limit(m);
     json_set_int(p, "max_tokens", ro.max_tokens > 0 ? MIN(limit, ro.max_tokens) : limit);
     if (thinking) json_set(p, "thinking", thinking);
+    /* Vertex rawPredict carries betas in the body: the binding beta follows the thinking block */
+    if (is_vertex_raw_predict(base) && thinking && json_get(thinking, "block_binding")) {
+        json_t *ab = json_arr();
+        json_push_str(ab, BETA_THINKING_BINDING_CONTROLS);
+        json_set(p, "anthropic_beta", ab);
+    }
     if (context_mgmt) json_set(p, "context_management", context_mgmt);
     if (comp_req) {
         json_t *c = json_obj();
@@ -2413,8 +2467,9 @@ void anthropic_build_headers(const ai_model_t *m, const ai_stream_opts_t *o, con
     const char *tc = map_tool_choice(o->tool_choice, &tc_name);
     bool forced = tc && (!strcmp(tc, "any") || !strcmp(tc, "tool"));
     bool adaptive_pin = is_adaptive_only(m) && (!ro.thinking_enabled || (cflag(m, "supportsForcedToolChoice") && forced));
+    bool low_effort_off = !ro.thinking_enabled && str_eq(cstr(m, "disabledThinking"), "low-effort");
     bool emits_effort = m->reasoning && cflag(m, "supportsOutputEffort") &&
-                        ((ro.thinking_enabled && !str_eq(ro.effort, "adaptive")) || adaptive_pin);
+                        ((ro.thinking_enabled && !str_eq(ro.effort, "adaptive")) || adaptive_pin || low_effort_off);
     strvec_t betas = {0};
     /* a breakpoint `ttl: "1h"` rides with its beta (OAuth places it in Claude Code's profile) */
     bool extended_ttl = extended_cache_ttl(m, o, oauth, base_url);
@@ -2447,14 +2502,13 @@ void anthropic_build_headers(const ai_model_t *m, const ai_stream_opts_t *o, con
         (!official && signing_route && !is_vertex_raw_predict(base_url) && !url_has(base_url, "githubcopilot") &&
          !url_has(base_url, "copilot-api.")))
         beta_add(&betas, BETA_INTERLEAVED);
-    /* per-request: context-management rides with the clear_thinking edit */
-    json_t *cm = json_get_obj(params, "context_management");
-    json_t *e;
-    json_arr_foreach(cm ? json_get(cm, "edits") : NULL, i, e) {
-        if (str_eq(json_get_str(e, "type"), "clear_thinking_20251015") && !is_vertex_raw_predict(base_url))
-            beta_add(&betas, BETA_CONTEXT_MGMT);
-    }
-    if (str_eq(json_get_str(json_get_obj(params, "thinking"), "display"), "updates")) beta_add(&betas, BETA_THINKING_DISPLAY_UPDATES);
+    /* betas riding with finalized body fields: block_binding (Vertex carries it in the body), the thinking display,
+     * tool search, context-management with the clear_thinking edit */
+    if (json_get(json_get_obj(params, "thinking"), "block_binding") && !is_vertex_raw_predict(base_url))
+        beta_add(&betas, BETA_THINKING_BINDING_CONTROLS);
+    const char *tdisplay = json_get_str(json_get_obj(params, "thinking"), "display");
+    if (str_eq(tdisplay, "updates")) beta_add(&betas, BETA_THINKING_DISPLAY_UPDATES);
+    else if (str_eq(tdisplay, "titles")) beta_add(&betas, BETA_THINKING_DISPLAY_TITLES);
     /* Claude Code's fingerprint: deferred tools advertise tool search */
     if (oauth) {
         const json_t *wt;
@@ -2462,6 +2516,12 @@ void anthropic_build_headers(const ai_model_t *m, const ai_stream_opts_t *o, con
             beta_add(&betas, BETA_ADVANCED_TOOL_USE);
             break;
         }
+    }
+    json_t *cm = json_get_obj(params, "context_management");
+    json_t *e;
+    json_arr_foreach(cm ? json_get(cm, "edits") : NULL, i, e) {
+        if (str_eq(json_get_str(e, "type"), "clear_thinking_20251015") && !is_vertex_raw_predict(base_url))
+            beta_add(&betas, BETA_CONTEXT_MGMT);
     }
     /* the compaction beta: an on-demand compaction request or a replayed signed compaction block */
     if (!is_vertex_raw_predict(base_url) && anthropic_compaction_supported(m)) {
@@ -2618,7 +2678,8 @@ const char *anthropic_map_stop_reason(const char *r) {
     /* server_timeout: the server's generation time limit cut the reply (valid content, truncated) */
     if (!strcmp(r, "max_tokens") || !strcmp(r, "model_context_window_exceeded") || !strcmp(r, "server_timeout")) return "length";
     if (!strcmp(r, "tool_use")) return "toolUse";
-    if (!strcmp(r, "refusal") || !strcmp(r, "sensitive")) return "error";
+    /* schema_enforcement_failed: the output never matched a strict schema, nothing in the response may run or be kept */
+    if (!strcmp(r, "refusal") || !strcmp(r, "sensitive") || !strcmp(r, "schema_enforcement_failed")) return "error";
     LOGD("anthropic: unhandled stop reason: %s", r);
     return "stop";
 }
@@ -2643,13 +2704,53 @@ void anthropic_sse_free(anthropic_sse_t *s) {
     aib_free(&s->b);
 }
 
+static json_t *content_arr(anthropic_sse_t *s) { return json_get(s->b.msg, "content"); }
+
+#define PING_PROGRESS_MAX_IDLE_MULTIPLIER 3 /* idle budgets pings may extend a stream without progress (#4900) */
+/* how long empty thinking deltas alone keep a heartbeat model's stream alive: outlasts a full 128k-token block at
+ * 40 tokens/s, so only a relay repeating stale frames reaches it */
+#define THINKING_HEARTBEAT_MAX_MS (60LL * 60 * 1000)
+
+static void sse_ping(anthropic_sse_t *s) {
+    if (!s->progress || !s->saw_real) return;
+    if (s->ping_cap_ms <= 0 || mono_ms() - s->last_real_ms < s->ping_cap_ms) s->progress(s->progress_ud);
+}
+
+/* isProgressItem over a parsed non-ping event */
+static void sse_progress(anthropic_sse_t *s, const json_t *ev, const char *type) {
+    if (!s->progress) return;
+    int64_t now = mono_ms();
+    if (str_eq(type, "content_block_delta")) { /* isEmptyContentDelta: a stalled relay can repeat these forever */
+        const json_t *d = json_get_obj(ev, "delta");
+        const char *dt = json_get_str(d, "type");
+        const char *key = str_eq(dt, "text_delta")         ? "text"
+                          : str_eq(dt, "thinking_delta")   ? "thinking"
+                          : str_eq(dt, "input_json_delta") ? "partial_json"
+                                                           : NULL;
+        if (key && str_eq(json_get_str(d, key), "")) {
+            /* models that withhold a summary until the reasoning ends prove life with these */
+            if (s->heartbeat && !strcmp(key, "thinking") && s->saw_real && now - s->last_real_ms < THINKING_HEARTBEAT_MAX_MS)
+                s->progress(s->progress_ud);
+            return;
+        }
+    }
+    s->saw_real = true;
+    s->last_real_ms = now;
+    s->progress(s->progress_ud);
+}
+
+/* a titles request's thinking block holds status titles (ThinkingContent.titles) */
+static void mark_titles(anthropic_sse_t *s, const anthropic_block_t *blk) {
+    if (!s->titles || blk->ci < 0) return;
+    json_t *tb = json_at(content_arr(s), (size_t)blk->ci);
+    if (tb && !json_get(tb, "titles")) json_set_bool(tb, "titles", true);
+}
+
 static anthropic_block_t *find_block(anthropic_sse_t *s, int64_t idx) {
     for (size_t i = s->blocks.n; i > 0; i--)
         if (s->blocks.v[i - 1].idx == idx && s->blocks.v[i - 1].open) return &s->blocks.v[i - 1];
     return NULL;
 }
-
-static json_t *content_arr(anthropic_sse_t *s) { return json_get(s->b.msg, "content"); }
 
 static void apply_usage(anthropic_sse_t *s, const json_t *u, bool all) {
     if (!json_is_obj(u)) return;
@@ -2718,6 +2819,7 @@ static void on_block_start(anthropic_sse_t *s, const json_t *ev) {
         if (t && *t) {
             aib_thinking_delta(&s->b, t, strlen(t));
             blk.ci = s->b.cur_index;
+            mark_titles(s, &blk);
         }
         const char *sig = json_get_str(cb, "signature");
         if (sig) sb_append(&blk.sig, sig);
@@ -2767,6 +2869,7 @@ static void on_block_delta(anthropic_sse_t *s, const json_t *ev) {
         if (json_is_str(t) && t->u.str.len) {
             aib_thinking_delta(&s->b, t->u.str.s, t->u.str.len);
             blk->ci = s->b.cur_index;
+            mark_titles(s, blk);
         }
     } else if (str_eq(dt, "signature_delta") && blk->kind == 2) {
         const char *sig = json_get_str(d, "signature");
@@ -2793,6 +2896,7 @@ static void on_block_stop(anthropic_sse_t *s, const json_t *ev) {
             json_set(tb, "thinkingSignature", json_strn(blk->sig.s, blk->sig.len));
             json_push(content_arr(s), tb);
             blk->ci = aib_block_count(&s->b) - 1;
+            mark_titles(s, blk);
             return;
         }
         if (blk->ci >= 0 && blk->sig.len)
@@ -2832,6 +2936,8 @@ static void on_message_delta(anthropic_sse_t *s, const json_t *ev) {
             set_error(s, xstrdup("Refusal (no details provided)"));
         } else if (str_eq(raw, "sensitive")) {
             set_error(s, xstrdup("Content flagged by safety filters"));
+        } else if (str_eq(raw, "schema_enforcement_failed")) {
+            set_error(s, xstrdup("The model's output did not match a strict tool schema (schema_enforcement_failed)"));
         } else {
             set_error(s, xasprintf("Anthropic stream ended with stop_reason: %s", raw ? raw : "unknown"));
         }
@@ -2896,7 +3002,10 @@ int anthropic_sse_event(void *ud, const char *event, const char *data, size_t le
         }
         return 2;
     }
-    if (str_eq(event, "ping")) return 0;
+    if (str_eq(event, "ping")) {
+        sse_ping(s);
+        return 0;
+    }
     json_t *ev = json_parse(data, len, NULL);
     if (!json_is_obj(ev)) {
         json_free(ev);
@@ -2904,6 +3013,12 @@ int anthropic_sse_event(void *ud, const char *event, const char *data, size_t le
     }
     const char *type = json_get_str(ev, "type");
     if (!type) type = event;
+    if (str_eq(type, "ping")) {
+        sse_ping(s);
+        json_free(ev);
+        return 0;
+    }
+    sse_progress(s, ev, type);
     int rc = 0;
     if (str_eq(type, "error")) {
         json_free(ev);
@@ -2968,7 +3083,13 @@ json_t *anthropic_sse_finish(anthropic_sse_t *s, int rc, const char *err) {
         json_set(msg, "stopDetails", sd);
         if (s->compaction) json_set(msg, "providerPayload", json_clone(s->compaction));
     }
-    if (s->stop_details && str_eq(json_get_str(msg, "stopReason"), "error")) json_set(msg, "stopDetails", json_clone(s->stop_details));
+    if (s->stop_details && str_eq(json_get_str(msg, "stopReason"), "error")) {
+        json_set(msg, "stopDetails", json_clone(s->stop_details));
+        /* ProviderResponseError kind "schema-mismatch": the response is discarded and resent, under the session's
+         * smaller retry cap (Flag.ProviderFinishError) */
+        if (str_eq(json_get_str(s->stop_details, "type"), "schema_enforcement_failed"))
+            json_set_int(msg, "errorId", AIE_CLASS | AIE_PROVIDER_FINISH_ERROR);
+    }
     /* only a finished call records a missing billing frame */
     const char *stop = json_get_str(msg, "stopReason");
     if (!str_eq(stop, "error") && !str_eq(stop, "aborted")) ai_copilot_mark_missing(s->model, msg);
@@ -3246,14 +3367,16 @@ static json_t *anthropic_stream_once(const ai_model_t *m, const ai_context_t *ct
                                      ? anth_thread_turn_new(base_url, m->id, lo.session_id, oauth)
                                      : NULL;
     free(base_url);
-    bool version_retried = false;
+    bool version_retried = false, prefix_retried = false;
     /* bounded: each retry below is taken at most once, a refused continue at most twice */
     for (int guard = 0; guard < 8; guard++) {
         char sent_version[32]; /* the Claude Code version this request advertises */
         snprintf(sent_version, sizeof sent_version, "%s", anthropic_claude_code_version());
         int demoted = 0; /* other models' reasoning blocks this request replays as text */
         json_t *params = build_request(m, ctx, &lo, oauth, &thinking_on, &demoted);
+        if (prefix_retried) drop_wire_thinking(params);
         bool sent_strict = has_strict_tools(params);
+        bool titles = str_eq(json_get_str(json_get_obj(params, "thinking"), "display"), "titles");
         if (o->on_payload) o->on_payload(o->payload_ud, params);
         /* omp 7f6b4a096f/228ddc8d7c: Anthropic answers `messages: []` with a bare 400 "messages is required", so an empty
          * conversation is named before sending (omc's payload hook only observes, so encoding is the side that emptied it) */
@@ -3310,6 +3433,11 @@ static json_t *anthropic_stream_once(const ai_model_t *m, const ai_context_t *ct
         json_free(params);
         anthropic_sse_t s;
         anthropic_sse_init(&s, m, oauth, cb, ud);
+        s.titles = titles;
+        s.progress = lo.progress;
+        s.progress_ud = lo.progress_ud;
+        s.ping_cap_ms = lo.idle_timeout_ms > 0 ? lo.idle_timeout_ms * PING_PROGRESS_MAX_IDLE_MULTIPLIER : 0;
+        s.heartbeat = cflag(m, "sendsThinkingHeartbeat");
         int status = 0;
         char *err = NULL;
         /* transportFetch: first-party `anthropic` requests ride the Cowork transport */
@@ -3345,6 +3473,15 @@ static json_t *anthropic_stream_once(const ai_model_t *m, const ai_context_t *ct
         if (!retry && oauth && !version_retried && rc == -1 && !s.saw_start && adopt_required_version(err, sent_version)) {
             retry = true;
             version_retried = true;
+        }
+        if (!retry && !prefix_retried && rc == -1 && !s.saw_start &&
+            (ai_thinking_prefix_binding_error(err) || ai_thinking_prefix_binding_error(ex.err_body))) {
+            /* the conversation prefix of a signed thinking block changed: resend once without the binding and without
+             * replayed thinking */
+            LOGW("anthropic: thinking prefix changed, stripping bound thinking and retrying (%s)", m->id);
+            prefix_retried = true;
+            lo.anthropic_prefix_binding_off = true;
+            retry = true;
         }
         if (!retry && rc == -1 && !s.saw_start &&
             (refuse_betas(m, key, status, err) > 0 || refuse_betas(m, key, status, ex.err_body) > 0))

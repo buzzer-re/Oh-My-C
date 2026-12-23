@@ -1073,10 +1073,10 @@ static void test_stream_errors(void) {
     CHECK_STR(bedrock_map_stop_reason("stop_sequence"), "stop");
     CHECK_STR(bedrock_map_stop_reason("model_context_window_exceeded"), "length");
     CHECK_STR(bedrock_map_stop_reason("content_filtered"), "error");
-    CHECK(bedrock_is_prefix_binding_error(
+    CHECK(ai_thinking_prefix_binding_error(
         "Bedrock HTTP 400: messages.1.content.0: Invalid `signature` in `thinking` block: bound to a different conversation"));
-    CHECK(!bedrock_is_prefix_binding_error("Invalid signature in thinking block"));
-    CHECK(!bedrock_is_prefix_binding_error(
+    CHECK(!ai_thinking_prefix_binding_error("Invalid signature in thinking block"));
+    CHECK(!ai_thinking_prefix_binding_error(
         "compaction_block: invalid signature in thinking block, prefix_mismatch_behavior"));
     json_free(m.raw);
 }

@@ -2355,6 +2355,10 @@ json_t *ai_transform_messages(const json_t *messages, const ai_model_t *target) 
             json_arr_foreach(oc, j, blk) {
                 const char *t = json_get_str(blk, "type");
                 if (str_eq(t, "thinking")) {
+                    /* titles describe the reasoning without carrying it: only their signed block replays */
+                    if (json_get_bool(blk, "titles", false) &&
+                        (blank_str(json_get_str(blk, "thinkingSignature")) || !(same || same_api)))
+                        continue;
                     if (same || (same_api && json_get_str(blk, "thinkingSignature"))) {
                         json_push(nc, json_clone(blk));
                     } else {
@@ -2514,4 +2518,51 @@ json_t *ai_transform_messages(const json_t *messages, const ai_model_t *target) 
     if (!fold && target) fold = json_get(target->compat_defaults, "foldUserAfterToolResult");
     if (json_is_bool(fold) && fold->u.b) out = fold_user_into_tool_results(out);
     return out;
+}
+
+/* isThinkingPrefixBindingError: the preserved-thinking 400 caused by rewriting a signed block's conversation prefix
+ * (Anthropic's and Bedrock's wording; never a compaction error) */
+static bool pb_word_char(char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+}
+
+static const char *pb_skip_ws(const char *q) {
+    const char *s = q;
+    while (*q && strchr(" \t\n\r\f\v", *q)) q++;
+    return q == s ? NULL : q;
+}
+
+static const char *pb_expect_word(const char *q, const char *w) {
+    size_t n = strlen(w);
+    return q && !strncmp(q, w, n) ? q + n : NULL;
+}
+
+/* /invalid\s+`?signature`?\s+in\s+`?thinking`?/ on a lowercased message */
+static bool pb_invalid_signature(const char *l) {
+    for (const char *p = strstr(l, "invalid"); p; p = strstr(p + 1, "invalid")) {
+        const char *q = pb_skip_ws(p + 7);
+        if (q && *q == '`') q++;
+        q = pb_expect_word(q, "signature");
+        if (q && *q == '`') q++;
+        q = q ? pb_skip_ws(q) : NULL;
+        q = pb_expect_word(q, "in");
+        q = q ? pb_skip_ws(q) : NULL;
+        if (q && *q == '`') q++;
+        if (pb_expect_word(q, "thinking")) return true;
+    }
+    return false;
+}
+
+bool ai_thinking_prefix_binding_error(const char *msg) {
+    if (!msg) return false;
+    char *l = str_lower(msg);
+    bool compaction = false;
+    for (const char *p = strstr(l, "compaction_"); p; p = strstr(p + 1, "compaction_")) {
+        char nx = p[11];
+        if ((p == l || !pb_word_char(p[-1])) && ((nx >= 'a' && nx <= 'z') || nx == '_')) compaction = true;
+    }
+    bool ok = !compaction && pb_invalid_signature(l) &&
+              (strstr(l, "bound to a different conversation") || strstr(l, "prefix_mismatch_behavior"));
+    free(l);
+    return ok;
 }

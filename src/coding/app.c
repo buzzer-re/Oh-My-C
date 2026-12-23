@@ -674,6 +674,7 @@ static void fill_request_opts(app_t *a, ai_stream_opts_t *o) {
     o->text_verbosity = settings_str("textVerbosity", "low");
     o->hide_thinking_summary = settings_bool("omitThinking", false);
     o->thinking_progress_updates = settings_bool("thinkingProgressUpdates", false);
+    o->thinking_titles = settings_bool("thinkingTitles", false);
     o->anthropic_cache_keepalive = settings_bool("providers.anthropic.cacheKeepalive", true);
     o->dump_refusals = settings_bool("providers.anthropic.dumpRefusals", false);
     o->loop_guard_enabled = settings_bool("model.loopGuard.enabled", true) ? 1 : -1;
