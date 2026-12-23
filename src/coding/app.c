@@ -5210,7 +5210,7 @@ json_t *app_user_bash_run(app_t *a, const char *cmd, bool exclude, proc_output_c
     tool_session_shell_env(a->env, &senv);
     vec_push(&senv, NULL);
     proc_opts_t o = {.cwd = a->cwd, .env_extra = (const char *const *)senv.v, .timeout_ms = 300000, .merge_stderr = true,
-                     .new_session = true, .cancel = cancel, .on_output = on_output, .ud = ud};
+                     .new_session = true, .model_work = true, .cancel = cancel, .on_output = on_output, .ud = ud};
     proc_result_t r;
     int prc = cmd ? proc_shell(cmd, &o, &r) : -1;
     senv.n--;

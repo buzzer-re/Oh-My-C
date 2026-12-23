@@ -469,7 +469,8 @@ templates with the result. The system prompt is a list of parts:
    labels, tool-command docs, skills, rules, internal-URL docs, delegation settings (`delegationTier`:
    the catalog delegation bias, `balanced` without a rule, lifted to `eager` by `task.eager` in the main
    agent only; `task.*`), personality (`personality` setting or `PERSONALITY.md`) and the model name;
-2. `project-prompt.md` (workstation, context files, cwd), a prompt document whose `{% slot append %}` anchor gets the
+2. `project-prompt.md` (workstation: OS, arch and, on Linux, a cgroup `Memory limit` / `CPU limit` below the host's,
+   since `free` and `nproc` inside a container show the host's; context files, cwd), a prompt document whose `{% slot append %}` anchor gets the
    append prompt (`--append-system-prompt` or `APPEND_SYSTEM.md`) as a verbatim block. Generated memory, auto-learn and
    MCP blocks come first; with user text as well, `user-append.md` places them in its `{% slot generated %}` anchor
    and the user text under `## User Instructions`.

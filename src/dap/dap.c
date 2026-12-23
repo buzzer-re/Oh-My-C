@@ -481,7 +481,7 @@ static int start_session(dap_manager_t *m, tool_env_t *env, const json_t *args, 
     s->program = prog_abs;
     const char *cwd_arg = json_get_str(args, "cwd");
     char *cwd = cwd_arg ? tool_resolve_path(env, cwd_arg) : xstrdup(env->cwd);
-    int rc = child_spawn((const char *const *)argv.v, cwd, NULL, false, &s->child);
+    int rc = child_spawn((const char *const *)argv.v, cwd, NULL, false, true, &s->child);
     argv.n--;
     strvec_free(&argv);
     if (rc != 0) {

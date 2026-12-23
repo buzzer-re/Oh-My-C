@@ -1433,7 +1433,7 @@ static int server_connect(mcp_server_t *s) {
         json_obj_foreach(json_get_obj(s->cfg, "env"), i, k, v) if (json_is_str(v)) strvec_push_own(&envv, xasprintf("%s=%s", k, json_sv(v)));
         vec_push(&envv, NULL);
         const char *cwd = json_get_str(s->cfg, "cwd");
-        int rc = child_spawn((const char *const *)argv.v, cwd, (const char *const *)envv.v, false, &s->child);
+        int rc = child_spawn((const char *const *)argv.v, cwd, (const char *const *)envv.v, false, false, &s->child);
         argv.n--;
         envv.n--;
         strvec_free(&argv);

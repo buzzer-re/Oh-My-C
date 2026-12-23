@@ -1465,7 +1465,7 @@ static lsp_client_t *client_start(const char *name, const json_t *cfg, const cha
     strvec_t venv = {0};
     venv_overlay(cwd, &venv);
     if (venv.n) vec_push(&venv, NULL);
-    int rc = child_spawn((const char *const *)argv.v, cwd, venv.n ? (const char *const *)venv.v : NULL, true, &c->child);
+    int rc = child_spawn((const char *const *)argv.v, cwd, venv.n ? (const char *const *)venv.v : NULL, true, false, &c->child);
     if (venv.n) venv.n--;
     strvec_free(&venv);
     argv.n--;

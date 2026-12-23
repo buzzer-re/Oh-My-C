@@ -63,6 +63,8 @@ check() { # name expected-substring command...
 }
 echo "== e2e"
 check "bash tool"      "Tool said: hello-e2e"            "$B" --model mock/mock-1 -p "bash:echo hello-e2e"
+# commands run for the model are the OOM killer's first pick, omc itself is not (omp e5a732ed9e)
+[ "$(uname)" = Linux ] && check "oom score" "Tool said: 1000"  "$B" --model mock/mock-1 -p "bash:cat /proc/self/oom_score_adj"
 check "write tool"     "Successfully wrote 14 bytes to a/b.txt" "$B" --model mock/mock-1 -p "write:a/b.txt:written by omc"
 check "file content"   "written by omc"                  cat a/b.txt
 check "read hashline"  "1:written by omc"                "$B" --model mock/mock-1 -p "read:a/b.txt"
