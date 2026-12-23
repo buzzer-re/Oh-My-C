@@ -1986,6 +1986,12 @@ static int hook_should_retry(void *ud, agent_t *ag, const json_t *assistant, int
         free(cur);
     }
     free(walk_key);
+    /* the skips are logged even when recovery waits or succeeds without a final error (omp b7f0c20ad4) */
+    if (a->fit_rejections.n) {
+        char *list = strvec_join(&a->fit_rejections, ", ");
+        LOGW("Fallback skipped for context fit: %s. (sessionId %s)", list, ag->session_id ? ag->session_id : "");
+        free(list);
+    }
     /* the provider stopped during reasoning, not before generation: when the configured chain cannot take over, the
      * second attempt runs one request at the model's lowest effort without rewriting history; the next tool round
      * uses the original effort (omp 0425748b00) */
