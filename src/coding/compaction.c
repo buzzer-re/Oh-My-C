@@ -2822,9 +2822,11 @@ static void *spec_main(void *arg) {
         bool remote = str_eq(sp->method, "remote");
         ok = compact_candidates(sp->a, &sp->prep, NULL, remote, false, &sp->result, &err);
         /* any remote failure but a retriable one (429, 5xx, timeouts, network) latches remote speculation off until a
-         * compaction commits, a native rejection and an endpoint one alike (omp c398b30162) */
+         * compaction commits, a native rejection and an endpoint one alike (omp c398b30162); so does a native failure
+         * whose transport already retried (Anthropic Messages), as in the blocking pass (omp b47dd94a07) */
         if (!ok && remote && !sp->cancel && sp->latch_key &&
-            !aie_retriable(aie_classify_text(err, sp->result.status, sp->latch_model->api, sp->latch_model->provider)))
+            ((sp->result.native_error && str_eq(sp->latch_model->api, "anthropic-messages")) ||
+             !aie_retriable(aie_classify_text(err, sp->result.status, sp->latch_model->api, sp->latch_model->provider))))
             sp->remote_failed = true;
         if (!ok) result_free(&sp->result);
     }
