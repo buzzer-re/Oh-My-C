@@ -79,7 +79,8 @@ per-session model presets behind `modelRoleStorage: session` (hidden in /setting
 query reads, audio/video reads and audio budgets, OpenRouter grounded search, keyless Exa, office converters,
 format-on-write, secrets masking, credential pools and quota blocks, online model discovery (Anthropic, OpenCode, Sarvam,
 Neuralwatt, Fireworks Nexus, SubQ, models.dev), OpenAI V2 compaction and wire-prefix cursors, per-request output fitting,
-`/todo` over ACP/RPC, OSC 7577 resume reports and `--resume-prefix`, snapcompact.
+`/todo` over ACP/RPC, OSC 7577 resume reports and `--resume-prefix`, snapcompact, redirected-file job output on
+bash/wait cards (omc's bash sees pipes, not `> file`).
 
 **Providers and models:**
 
@@ -136,8 +137,15 @@ Neuralwatt, Fireworks Nexus, SubQ, models.dev), OpenAI V2 compaction and wire-pr
 - RPC/ACP plan mode (`/plan on|off|<task>`, plan approvals as approval selects with `planFilePath`), `get_state` fields
   (Fast support, extended context, advisors), local handoff, approval selects with tool call ids, `btw.inject`.
 - `paste.autoFileThreshold`; a draft opening with a collapsed paste never runs as a `!`/`$` command;
-  `display.requestStatusDelaySeconds`; goal mode declares its tool at once; `/btw` steer offers on by default with
-  omp's steer block.
+  `display.requestStatusDelaySeconds`; goal mode declares its tool at once.
+- `/btw`: steer offers on by default (`btw.inject`), the hairline steer block with `Send as steer` / `Sent to main`, sent
+  steers drawn as `btw → main` cards; Esc no longer rewinds past turns no user prompt started.
+- `/usage` shows real usage past a limit (`107% used`); saved resets are named and spent exactly (`:<credit id>`), one
+  picker row per reset. The model picker and hub refetch stale or failed discovered lists as each provider answers.
+- RPC `/loop`, `/goal`, `/guided-goal`, `/session`, `todo_updated`; builtins listed only where the host runs them; ACP
+  forwards displayed custom messages, advisor notes and job deliveries live. `--session` / `--fork` in help.
+- Cut images on the alternate screen keep their rows; idle fullscreen frames write nothing (no false tmux alerts);
+  `/prewalk` arguments never complete as files; the status-line clock ticks while idle.
 
 ## omp v19.7.0 update (2026-12-16)
 
