@@ -50,6 +50,9 @@ uint32_t aie_classify_text(const char *err, int status, const char *api, const c
 static inline bool aie_is(uint32_t id, uint32_t flag) { return (id & flag) != 0; }
 /* AIError.retriable */
 bool aie_retriable(uint32_t id);
+/* rate-limit.ts isOpaqueStatusBody (Latin part): with 429/402, HTTP framing words and "(no body)" removed, no run of three
+ * letters or digits is left */
+bool aie_opaque_status_body(const char *s);
 /* AIError.isSignedContentRejection (omp d143dae5a0): an Anthropic 400 rejecting replayed signed content as modified
  * (latest-turn thinking, or a server-compaction block `compaction_content_mismatch`); it fails the same way on any
  * retry, credential, model or shorter context, so nothing retries, falls back or compacts it. `api` is the API the

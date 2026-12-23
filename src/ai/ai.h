@@ -88,6 +88,10 @@ bool ai_command_values_enabled(void);
 /* isThinkingPrefixBindingError: a 400 rejecting a signed thinking block whose conversation prefix changed
  * (`block_binding`); never a compaction error. Anthropic Messages and Bedrock resend once without the bound thinking. */
 bool ai_thinking_prefix_binding_error(const char *msg);
+/* createInBandProviderError: an OpenAI-wire frame (`{error: {code, type, status, message}}`, a Responses `response.error`,
+ * flat `{code, status, message}`) that is a throttle or overload: the message (owned; a reported 429/5xx leads it, a code
+ * the text lacks follows in parentheses) with *status set to it (0 when none was reported); NULL otherwise. Transient. */
+char *ai_in_band_error(const json_t *frame, int *status);
 /* setUnpausedProviders: paused ids (a json string array) that ignore their `disabled` rule; replaces the list */
 void catalog_set_unpaused_providers(const json_t *ids);
 /* auth rule `login-warning "<text>"` (providerLoginWarning): the account risk a new login must accept first. Borrowed */

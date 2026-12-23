@@ -2574,3 +2574,214 @@ bool ai_thinking_prefix_binding_error(const char *msg) {
     free(l);
     return ok;
 }
+
+/* ---------- in-band provider errors (error/body-error.ts createInBandProviderError) ---------- */
+
+#define IN_BAND_DETAIL_PLACEHOLDER "Provider returned an in-band provider error"
+#define MAX_IN_BAND_DETAIL_CHARS 4096
+
+/* aie_opaque_status_body lives in the coding layer; the provider-only test binaries link without it */
+extern bool aie_opaque_status_body(const char *s) __attribute__((weak));
+
+/* `a`, at most `gap` characters, then `b` (`a.{0,gap}b`), case-insensitive; `word` requires a word boundary before `a` */
+static bool ib_seq(const char *s, const char *a, const char *b, int gap, bool word) {
+    size_t al = strlen(a), bl = strlen(b);
+    for (const char *p = str_istr(s, a); p; p = str_istr(p + 1, a)) {
+        if (word && p > s && (isalnum((unsigned char)p[-1]) || p[-1] == '_')) continue;
+        const char *q = p + al;
+        for (int k = 0; k <= gap && *q; k++, q++)
+            if (!strncasecmp(q, b, bl)) return true;
+    }
+    return false;
+}
+
+/* `words` separated by runs of whitespace (`w1\s+w2\s+…`), case-insensitive; the last is a prefix */
+static bool ib_words(const char *s, const char *const *words, size_t n) {
+    for (const char *p = str_istr(s, words[0]); p; p = str_istr(p + 1, words[0])) {
+        const char *q = p + strlen(words[0]);
+        size_t k = 1;
+        for (; k < n; k++) {
+            if (!isspace((unsigned char)*q)) break;
+            while (isspace((unsigned char)*q)) q++;
+            if (strncasecmp(q, words[k], strlen(words[k]))) break;
+            q += strlen(words[k]);
+        }
+        if (k == n) return true;
+    }
+    return false;
+}
+
+/* IN_BAND_RETRYABLE_TEXT_PATTERN: throttle or overload wording in a code or a body */
+static bool ib_retryable_text(const char *s) {
+    if (!s) return false;
+    static const char *const many[] = {"too", "many", "concurren"}, *const temp[] = {"temporarily", "unavailable"},
+                             *const req[] = {"retry", "request"}, *const yreq[] = {"retry", "your", "request"},
+                             *const please[] = {"please", "retry"};
+    return ib_seq(s, "rate", "limit", 1, true) || str_istr(s, "too many requests") || ib_words(s, many, 3) ||
+           ib_seq(s, "service", "unavailable", 20, false) || ib_words(s, temp, 2) ||
+           ib_seq(s, "server", "error", 1, false) || ib_seq(s, "internal", "error", 1, false) ||
+           str_istr(s, "overloaded") || str_istr(s, "capacity") || str_istr(s, "throttl") || ib_words(s, req, 2) ||
+           ib_words(s, yreq, 3) || ib_words(s, please, 2);
+}
+
+/* NON_RETRYABLE_CODE_PATTERN over a normalized code: an account/billing cap or a bad request */
+static bool ib_non_retryable_code(const char *c) {
+    return ib_seq(c, "insufficient", "quota", 1, false) || ib_seq(c, "usage", "limit", 1, false) ||
+           ib_seq(c, "quota", "exceeded", 1, false) || ib_seq(c, "quota", "reached", 1, false) ||
+           ib_seq(c, "quota", "insufficient", 1, false) || strstr(c, "invalid_request") ||
+           strstr(c, "content_filter") || strstr(c, "context_length") || strstr(c, "context_window") || strstr(c, "billing") ||
+           strstr(c, "balance");
+}
+
+/* normalizeCodeToken: snake_case of a string or number code (owned), NULL otherwise */
+static char *ib_code(const json_t *v) {
+    if (json_is_num(v)) return json_dump(v, 0);
+    if (!json_is_str(v)) return NULL;
+    char *t = str_trim(json_sv(v));
+    sb_t b = SB_INIT;
+    for (const char *p = t; *p; p++) {
+        unsigned char c = (unsigned char)*p;
+        if (isupper(c) && p > t && (islower((unsigned char)p[-1]) || isdigit((unsigned char)p[-1]))) sb_putc(&b, '_');
+        if (c == '-' || c == '.' || isspace(c)) c = '_';
+        if (c == '_' && b.len && b.s[b.len - 1] == '_') continue;
+        sb_putc(&b, (char)tolower(c));
+    }
+    free(t);
+    if (!b.len) {
+        sb_free(&b);
+        return NULL;
+    }
+    return sb_detach(&b);
+}
+
+/* readInBandDetail: one line of visible text (tags and control characters flattened), capped; NULL when empty */
+static char *ib_detail(const json_t *v) {
+    if (!json_is_str(v)) return NULL;
+    sb_t b = SB_INIT;
+    bool tag = false, space = false;
+    for (const char *p = json_sv(v); *p; p++) {
+        unsigned char c = (unsigned char)*p;
+        if (c == '<') tag = true;
+        if (tag || c < 0x20 || c == 0x7f || isspace(c)) {
+            if (c == '>') tag = false;
+            space = b.len > 0;
+            continue;
+        }
+        if (space) sb_putc(&b, ' ');
+        space = false;
+        sb_putc(&b, (char)c);
+    }
+    if (!b.len) {
+        sb_free(&b);
+        return NULL;
+    }
+    if (b.len > MAX_IN_BAND_DETAIL_CHARS) b.s[b.len = MAX_IN_BAND_DETAIL_CHARS] = 0;
+    return sb_detach(&b);
+}
+
+/* readStatusField */
+static int ib_status_field(const json_t *v) {
+    if (json_is_num(v) && v->u.num.d == (int)v->u.num.d && v->u.num.d >= 100 && v->u.num.d <= 599) return (int)v->u.num.d;
+    if (json_is_str(v)) {
+        char *t = str_trim(json_sv(v));
+        int st = strlen(t) == 3 && isdigit((unsigned char)t[0]) && isdigit((unsigned char)t[1]) && isdigit((unsigned char)t[2])
+                     ? atoi(t)
+                     : 0;
+        free(t);
+        return st >= 100 && st <= 599 ? st : 0;
+    }
+    return 0;
+}
+
+static bool ib_retryable_status(int st) { return st == 429 || (st >= 500 && st <= 599); }
+
+/* RETRYABLE_STATUS_BY_CODE */
+static int ib_status_for_code(const char *c) {
+    static const char *const r429[] = {"rate_limit_error", "rate_limit_exceeded", "rate_limit", "rate_limit_reached",
+                                       "rate_limited", "ratelimit", "too_many_requests", "request_throttled", "throttled",
+                                       "throttling", "throttling_error", "throttling_exception",
+                                       "throttling_allocation_quota", "request_limit_exceeded", "retry_later"};
+    static const char *const r503[] = {"overloaded_error", "server_overloaded", "model_overloaded", "overloaded",
+                                       "service_unavailable", "server_busy", "high_demand", "capacity_exceeded"};
+    for (size_t i = 0; c && i < ARRAY_LEN(r429); i++)
+        if (!strcmp(c, r429[i])) return 429;
+    for (size_t i = 0; c && i < ARRAY_LEN(r503); i++)
+        if (!strcmp(c, r503[i])) return 503;
+    return 0;
+}
+
+/* LEADING_STATUS_PATTERN: a 4xx/5xx status as the first token, optionally after `HTTP/1.1 ` */
+static int ib_leading_status(const char *s) {
+    while (isspace((unsigned char)*s)) s++;
+    if (!strncasecmp(s, "http", 4) && (s[4] == '/' || s[4] == '.') && isdigit((unsigned char)s[5])) {
+        s += 6;
+        if (*s == '.' && isdigit((unsigned char)s[1])) s += 2;
+        if (!isspace((unsigned char)*s)) return 0;
+        while (isspace((unsigned char)*s)) s++;
+    }
+    if ((s[0] == '4' || s[0] == '5') && isdigit((unsigned char)s[1]) && isdigit((unsigned char)s[2]) &&
+        !(isalnum((unsigned char)s[3]) || s[3] == '_'))
+        return (s[0] - '0') * 100 + (s[1] - '0') * 10 + (s[2] - '0');
+    return 0;
+}
+
+static const json_t *ib_member(const json_t *o, const char *k) {
+    const json_t *v = json_get(o, k);
+    return json_is_null(v) ? NULL : v;
+}
+
+char *ai_in_band_error(const json_t *frame, int *status_out) {
+    *status_out = 0;
+    if (!json_is_obj(frame)) return NULL;
+    const json_t *nested = ib_member(frame, "error");
+    if (!nested) nested = ib_member(json_get_obj(frame, "response"), "error");
+    const json_t *err = NULL;
+    if (json_is_obj(nested)) {
+        err = nested;
+        for (int d = 0; d < 2 && json_get_obj(err, "error"); d++) err = json_get_obj(err, "error");
+    }
+    const json_t *cv = ib_member(err, "code");
+    char *code = ib_code(cv ? cv : ib_member(frame, "code"));
+    if (!code) {
+        const json_t *tv = ib_member(err, "type");
+        code = ib_code(tv ? tv : ib_member(frame, "type"));
+    }
+    char *msg = NULL, *detail = NULL;
+    if (code && ib_non_retryable_code(code)) goto out;
+    bool retryable_code = code && ib_retryable_text(code);
+    if (!retryable_code && !nested && !ib_member(frame, "status") && !ib_member(frame, "code") && !ib_member(frame, "message"))
+        goto out;
+    detail = ib_detail(ib_member(err, "message"));
+    if (!detail) detail = ib_detail(ib_member(frame, "message"));
+    if (!detail && json_is_str(nested)) detail = ib_detail(nested);
+    const json_t *holder = err ? err : frame;
+    const json_t *reported[4] = {ib_member(holder, "status"), ib_member(holder, "code"),
+                                 holder == frame ? NULL : ib_member(frame, "status"),
+                                 holder == frame ? NULL : ib_member(frame, "code")};
+    int status = 0;
+    for (size_t i = 0; i < 4 && !status; i++)
+        if (ib_retryable_status(ib_status_field(reported[i]))) status = ib_status_field(reported[i]);
+    if (!status) status = ib_status_for_code(code);
+    if (status) {
+        /* formatInBandMessage: the status leads unless the detail carries it; a code the text lacks is appended */
+        const char *body = detail ? detail : IN_BAND_DETAIL_PLACEHOLDER;
+        bool numeric = code && strspn(code, "0123456789") == strlen(code);
+        bool suffix = code && !numeric && !str_istr(body, code);
+        char *m = ib_leading_status(body) == status ? xstrdup(body) : xasprintf("%d %s", status, body);
+        if (aie_opaque_status_body && aie_opaque_status_body(m)) {
+            free(m);
+            m = xasprintf("%d %s", status, IN_BAND_DETAIL_PLACEHOLDER);
+        }
+        msg = suffix ? xasprintf("%s (%s)", m, code) : xstrdup(m);
+        free(m);
+        *status_out = status;
+        goto out;
+    }
+    /* no reported status: only unambiguous throttle wording in the message qualifies */
+    if (!detail || !ib_retryable_text(detail)) goto out;
+    msg = code ? xasprintf("%s (%s)", detail, code) : xstrdup(detail);
+out:
+    free(code);
+    free(detail);
+    return msg;
+}

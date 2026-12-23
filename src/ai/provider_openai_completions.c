@@ -1294,6 +1294,8 @@ struct oaic_stream {
     /* Copilot AI credits (omp c2a5976c46): the `copilot_usage` frame of the finishing (or a trailing usage-only) chunk */
     bool reports_aiu;
     json_t *copilot_aiu;
+    bool error_transient; /* `error` is an in-band throttle or overload (Flag.Transient) */
+    int error_status;     /* the 429/5xx such a body reported, 0 none */
     /* compat.encryptedReasoningTrace (SubQ): each reasoning field's run held while it can still be an `rt1.` trace */
     bool enc_trace;
     trace_run_t runs[3]; /* reasoning_content, reasoning, reasoning_text */
@@ -1610,12 +1612,26 @@ int oaic_stream_on_sse(void *ud, const char *event, const char *data, size_t len
     }
     json_t *err = json_get(j, "error");
     const char *flat = json_get_str(j, "message");
-    if ((json_is_obj(err) || json_is_str(err) || (flat && !json_get(j, "choices"))) && awaiting_copilot_usage(s)) {
+    /* a rate-limit / overload body inside the 200 stream (createInBandProviderError) goes first: the legacy guard below
+     * turns any object `error` into a statusless failure */
+    int in_band_status = 0;
+    char *in_band = ai_in_band_error(j, &in_band_status);
+    bool legacy = json_is_obj(err) || json_is_str(err) || (flat && !json_get(j, "choices"));
+    if ((in_band || legacy) && awaiting_copilot_usage(s)) {
         /* a late error chunk ends the billing wait of a reply that already finished (then unknown spend) */
+        free(in_band);
         json_free(j);
         return OAI_STREAM_STOP;
     }
-    if (json_is_obj(err) || json_is_str(err) || (flat && !json_get(j, "choices"))) {
+    if (in_band) {
+        free(s->error);
+        s->error = in_band;
+        s->error_transient = true;
+        s->error_status = in_band_status;
+        json_free(j);
+        return OAI_STREAM_STOP;
+    }
+    if (legacy) {
         const char *msg = json_is_obj(err) ? json_get_str(err, "message") : json_is_str(err) ? json_sv(err) : flat;
         if (msg && !*msg) msg = NULL;
         if (!msg) msg = "Provider returned an in-band OpenAI completions stream error";
@@ -1878,6 +1894,7 @@ json_t *oaic_stream_finish(oaic_stream_t *s, int rc, const char *terr) {
     } else if (s->error) {
         stop = "error";
         err = s->error;
+        if (s->error_transient) aib_set(&s->b, "errorId", json_int(AIE_CLASS | AIE_TRANSIENT));
     } else if (!s->finished && !s->done && aib_block_count(&s->b) > 0) {
         stop = "error";
         err = "OpenAI completions stream closed before a finish_reason was received";
@@ -1897,6 +1914,7 @@ json_t *oaic_stream_finish(oaic_stream_t *s, int rc, const char *terr) {
     if (s->copilot_aiu && !json_get(json_get_obj(s->b.msg, "usage"), "aiu")) /* a later usage payload replaced it */
         json_set(json_get_obj(s->b.msg, "usage"), "aiu", json_clone(s->copilot_aiu));
     json_t *msg = aib_finish(&s->b, stop, err);
+    if (err == s->error && s->error_status) json_set_int(msg, "errorStatus", s->error_status);
     if (!str_eq(stop, "error") && !str_eq(stop, "aborted")) ai_copilot_mark_missing(s->m, msg);
     if (rep_err) {
         json_set(msg, "content", json_arr());

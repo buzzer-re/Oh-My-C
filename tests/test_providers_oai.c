@@ -524,6 +524,46 @@ static void test_litellm_reported_cost(void) {
     json_free(t.raw);
 }
 
+/* createInBandProviderError (omp 01b9519460, b69ca0449b, fad7254dac): a throttle or overload inside the 200 stream keeps
+ * omp's wording: a reported 429/5xx leads, a code the text lacks follows in parentheses, and the turn is transient */
+static void test_in_band_errors(void) {
+    static const struct {
+        const char *frame, *want;
+        int status;
+    } cases[] = {
+        {"{\"error\":{\"message\":\"Overloaded: provider returned error\",\"type\":\"server_error\"}}",
+         "Overloaded: provider returned error (server_error)", 0},
+        {"{\"error\":{\"message\":\"busy\",\"code\":429}}", "429 busy", 429},
+        {"{\"error\":{\"message\":\"slow down\",\"type\":\"rate_limit_error\"}}", "429 slow down (rate_limit_error)", 429},
+        {"{\"code\":429}", "429 Provider returned an in-band provider error", 429},
+        {"{\"error\":{\"error\":{\"message\":\"503 Service Unavailable\",\"status\":503}}}", "503 Service Unavailable", 503},
+        {"{\"error\":{\"message\":\"Rate limit hit\",\"code\":\"insufficient_quota\"}}", NULL, 0},
+        {"{\"error\":{\"message\":\"bad schema\",\"type\":\"invalid_request_error\"}}", NULL, 0},
+        {"{\"id\":\"c\",\"choices\":[]}", NULL, 0},
+    };
+    for (size_t i = 0; i < ARRAY_LEN(cases); i++) {
+        json_t *f = J(cases[i].frame);
+        int st = -1;
+        char *m = ai_in_band_error(f, &st);
+        CHECK(cases[i].want ? m && !strcmp(m, cases[i].want) : m == NULL);
+        CHECK(st == cases[i].status);
+        free(m);
+        json_free(f);
+    }
+    tmodel_t t;
+    model_init(&t, "{\"id\":\"m\",\"api\":\"openai-completions\",\"provider\":\"custom\",\"compat\":{}}");
+    oaic_stream_t *st = oaic_stream_new(&t.m, NULL, NULL);
+    int rc = feed_sse(oaic_stream_on_sse, st,
+                      "data: {\"id\":\"c\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"part\"}}]}\n\n"
+                      "data: {\"error\":{\"message\":\"Overloaded: provider returned error\",\"type\":\"server_error\"}}\n\n",
+                      4096);
+    json_t *msg = oaic_stream_finish(st, rc, NULL);
+    CHECK_STR(json_get_str(msg, "errorMessage"), "Overloaded: provider returned error (server_error)");
+    CHECK(json_get_int(msg, "errorId", 0) == (0x1000 | 0x20000) && !json_get(msg, "errorStatus"));
+    json_free(msg);
+    json_free(t.raw);
+}
+
 static void test_encrypted_reasoning_trace(void) {
     tmodel_t t;
     model_init(&t, "{\"id\":\"subq-savant-1.4\",\"api\":\"openai-completions\",\"provider\":\"subq\",\"reasoning\":true,"
@@ -1792,7 +1832,9 @@ static void test_responses_stream(void) {
     st = oair_stream_new(&t.m, NULL, NULL);
     rc = feed_sse(oair_stream_on_sse, st, sse4, 4096);
     msg = oair_stream_finish(st, rc, NULL);
-    CHECK_STR(json_get_str(msg, "errorMessage"), "Error Code rate_limit_exceeded: slow down");
+    /* a throttle code is an in-band failure (createInBandProviderError): its status leads, the code follows */
+    CHECK_STR(json_get_str(msg, "errorMessage"), "429 slow down (rate_limit_exceeded)");
+    CHECK(json_get_int(msg, "errorStatus", 0) == 429);
     json_free(msg);
 
     const char *sse5 = "data: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"message\",\"id\":\"m\"}}\n\n";
@@ -3036,6 +3078,7 @@ int main(void) {
     test_copilot_aiu_chat();
     test_reasoning_opaque();
     test_encrypted_reasoning_trace();
+    test_in_band_errors();
     test_litellm_reported_cost();
     test_gemini_thought_signatures();
     test_split_tool_calls();
