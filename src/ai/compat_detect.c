@@ -943,6 +943,9 @@ static json_t *chat_compat(const char *provider, const char *backend, const char
     json_set_bool(c, "supportsMultipleSystemMessages", multi_sys);
     json_set_bool(c, "supportsReasoningEffort", !grok && !xiaomi_mimo && (!(is_zai || is_zhipu) || zai_effort));
     json_set_bool(c, "supportsReasoningParams", true);
+    /* declared defaults: the wire axes (Copilot, SubQ) and a models.yml `compat` override them (omp 9bf517ecc4) */
+    json_set_bool(c, "reasoningOpaqueReplay", false);
+    json_set_bool(c, "encryptedReasoningTrace", false);
     json_set_bool(c, "supportsSamplingParams", true);
     json_set(c, "samplingParameters", standard_sampling());
     json_set_bool(c, "supportsPenaltyAndStopParams", !(grok && reasoning));

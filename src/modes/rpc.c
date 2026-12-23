@@ -2093,7 +2093,8 @@ static json_t *model_json(const ai_model_t *m) {
         /* pi-ai's resolved compat key order, then anything else the catalog carries */
         static const char *const order[] = {
             "supportsStore", "supportsDeveloperRole", "supportsMultipleSystemMessages", "supportsReasoningEffort",
-            "supportsReasoningParams", "supportsSamplingParams", "supportsPenaltyAndStopParams", "reasoningEffortMap",
+            "supportsReasoningParams", "reasoningOpaqueReplay", "encryptedReasoningTrace", "supportsSamplingParams",
+            "supportsPenaltyAndStopParams", "reasoningEffortMap",
             "supportsUsageInStreaming", "alwaysSendMaxTokens", "disableReasoningOnForcedToolChoice",
             "disableReasoningOnToolChoice", "disableReasoningWithTools", "supportsToolChoice", "supportsForcedToolChoice",
             "supportsNamedToolChoice", "maxTokensField", "requiresToolResultName", "requiresAssistantAfterToolResult",
