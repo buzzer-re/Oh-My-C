@@ -427,8 +427,8 @@ check "todo several"   "Overall: 2/3 done, 1 open."  "$B" --model mock/mock-1 --
 # sanitizing, exit notice
 LASTMSG='import json,sys; r=[json.loads(l) for l in open(sys.argv[1])]; m=[x for x in r[-1]["messages"] if x.get("role")=="tool"][-1]; c=m["content"]; print(c if isinstance(c,str) else "".join(b.get("text","") for b in c), end="")'
 "$B" --model mock/mock-1 --session-dir "$T/sink" -p "bash:seq 1 30000" >/dev/null 2>&1 </dev/null
-check "sink elision"   "[Showing lines 1-4317 and 24882-30000 of 30000; 20,564 middle lines (114.9KB) elided. Read local://0.log for full output]"  python3 -I -c "$LASTMSG" "$T/req.jsonl"
-check "sink marker"    "4317"$'\n'"[…20564ln elided…]"$'\n'"24882"  python3 -I -c "$LASTMSG" "$T/req.jsonl"
+check "sink elision"   "[Showing lines 1-500 and 29501-30000 of 30000; 29,000 middle lines (160.2KB) elided. Read local://0.log for full output]"  python3 -I -c "$LASTMSG" "$T/req.jsonl"
+check "sink marker"    "500"$'\n'"[…29000ln elided…]"$'\n'"29501"  python3 -I -c "$LASTMSG" "$T/req.jsonl"
 check "sink spill"     "168894"  bash -c "wc -c < \"\$(ls $T/sink/*/local/0.log)\""
 "$B" --model mock/mock-1 --session-dir "$T/sink" -c -p "read:local://0.log:raw:29999-29999" >/dev/null 2>&1 </dev/null
 check "spill read"     "29999"  python3 -I -c "$LASTMSG" "$T/req.jsonl"

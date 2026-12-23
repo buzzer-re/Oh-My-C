@@ -572,8 +572,12 @@ struct out_sink {
 
     sb_t buffer; /* rolling tail */
     bool tail_untrimmed;
+    bool tail_overflowed; /* the tail window dropped bytes: output passed the spill threshold */
     sb_t head;
     size_t head_lines;
+    bool head_closed; /* bytes went past the head window; later bytes must not refill it */
+    bool windows;
+    int64_t window_tail_bytes, window_lines;
     int64_t total_lines, total_bytes;
     bool saw_data, truncated;
 
@@ -611,6 +615,9 @@ out_sink_t *out_sink_new(const out_sink_opts_t *o) {
     s->artifact_alloc_ud = o->artifact_alloc_ud;
     s->spill = o->spill_threshold ? o->spill_threshold : OUT_DEFAULT_MAX_BYTES;
     s->head_limit = MIN(o->head_bytes, s->spill / 2);
+    s->windows = o->windows;
+    s->window_tail_bytes = MAX(0, o->tail_bytes);
+    s->window_lines = MAX(0, o->tail_lines);
     s->max_columns = o->max_columns;
     s->art_max = o->artifact_max_bytes < 0 ? OUT_ARTIFACT_DEFAULT_MAX_BYTES : o->artifact_max_bytes;
     int64_t hreq = o->artifact_head_bytes >= 0 ? o->artifact_head_bytes : MIN(OUT_ARTIFACT_DEFAULT_HEAD_BYTES, s->art_max / 2);
@@ -843,6 +850,7 @@ static void push_tail(out_sink_t *s, const char *c, size_t n) {
         return;
     }
     s->truncated = true;
+    s->tail_overflowed = true;
     if (n >= thr) {
         size_t st = out_tail_start(c, n, thr);
         sb_clear(&s->buffer);
@@ -880,7 +888,7 @@ static void store(out_sink_t *s, const char *c, size_t n) {
     }
     const char *tc = cp;
     size_t tn = cn;
-    if (s->head_limit > 0 && s->head.len < s->head_limit) {
+    if (s->head_limit > 0 && !s->head_closed && s->head.len < s->head_limit) {
         size_t room = s->head_limit - s->head.len;
         if (cn <= room) {
             sb_appendn(&s->head, cp, cn);
@@ -888,6 +896,9 @@ static void store(out_sink_t *s, const char *c, size_t n) {
             sb_free(&capbuf);
             return;
         }
+        /* closed even with room left (a multi-byte char did not fit): a later chunk must not land ahead of bytes
+         * already in the tail */
+        s->head_closed = true;
         size_t hb = out_head_bytes(cp, cn, room);
         if (hb > 0) {
             sb_appendn(&s->head, cp, hb);
@@ -948,6 +959,29 @@ typedef struct {
     int64_t output_bytes, output_lines, elided_bytes, elided_lines;
 } composed_t;
 
+/* firstLines: the length of the first `max` lines of p[0..n), each with its newline */
+static size_t first_lines_len(const char *p, size_t n, int64_t max) {
+    size_t pos = 0;
+    for (int64_t i = 0; i < max; i++) {
+        const char *nl = pos < n ? memchr(p + pos, '\n', n - pos) : NULL;
+        if (!nl) return n;
+        pos = (size_t)(nl - p) + 1;
+    }
+    return pos;
+}
+
+/* lastLines: the start of the last `max` lines of p[0..n); a trailing newline ends the last line */
+static size_t last_lines_start(const char *p, size_t n, int64_t max) {
+    size_t pos = n && p[n - 1] == '\n' ? n - 1 : n;
+    for (int64_t i = 0; i < max; i++) {
+        if (pos == 0) return 0;
+        const char *nl = memrchr(p, '\n', pos);
+        if (!nl) return 0;
+        pos = (size_t)(nl - p);
+    }
+    return pos + 1;
+}
+
 static void compose_body(out_sink_t *s, composed_t *r) {
     trim_tail(s);
     int64_t total_lines = s->saw_data ? s->total_lines + 1 : 0;
@@ -955,6 +989,21 @@ static void compose_body(out_sink_t *s, composed_t *r) {
     const char *head = s->head.s ? s->head.s : "", *tail = s->buffer.s ? s->buffer.s : "";
     bool head_nl = hb && head[hb - 1] == '\n';
     int64_t head_lines = (int64_t)s->head_lines + (hb > 0 && !head_nl ? 1 : 0);
+    bool tail_starts_line = false; /* the tail window starts on a line boundary: its first line is whole */
+    if (s->tail_overflowed && s->windows) {
+        /* output passed the spill threshold: both windows cut to their configured budgets */
+        size_t h = first_lines_len(head, hb, s->window_lines);
+        if (h != hb) {
+            hb = h;
+            head_lines = (int64_t)out_count_nl(head, hb);
+            head_nl = hb && head[hb - 1] == '\n';
+        }
+        size_t st = (int64_t)tb > s->window_tail_bytes ? out_tail_start(tail, tb, (size_t)s->window_tail_bytes) : 0;
+        size_t cut = last_lines_start(tail + st, tb - st, s->window_lines);
+        tail_starts_line = cut != 0;
+        tail += st + cut;
+        tb -= st + cut;
+    }
     int64_t tail_lines = tb > 0 ? (int64_t)out_count_nl(tail, tb) + 1 : 0;
     int64_t eff_total = MAX(0, s->total_bytes - s->col_dropped);
     r->elided_bytes = r->elided_lines = -1;
@@ -967,7 +1016,7 @@ static void compose_body(out_sink_t *s, composed_t *r) {
             const char *nl = hb ? memrchr(head, '\n', hb) : NULL;
             if (nl) khb = (size_t)(nl - head) + 1;
         }
-        const char *tnl = tb ? memchr(tail, '\n', tb) : NULL;
+        const char *tnl = tb && !tail_starts_line ? memchr(tail, '\n', tb) : NULL;
         if (tnl && (size_t)(tnl - tail) < tb - 1) ktail = (size_t)(tnl - tail) + 1;
         const char *khead = head, *kt = tail + ktail;
         size_t ktb = tb - ktail;

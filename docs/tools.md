@@ -272,6 +272,9 @@ These port omp's `OutputSink` (`tui/src/tools/streaming-output.ts`), `output-met
 - Head window `tools.artifactHeadBytes` plus a rolling tail within
   `tools.artifactSpillThreshold` (50 KB). The middle is elided as `[…Nln elided…]` with a
   `Read local://N.log for full output` notice (`[raw output: local://N.log]` on a capped bash result).
+  Once output passes the spill threshold, the tail window is cut to `tools.artifactTailBytes` (20 KB) and each of the
+  head and tail windows to `tools.artifactTailLines` (500) lines (omp d41848a506). Bytes past the head window close it,
+  so a later chunk never lands ahead of the tail (omp 7739966d35).
 - Spills (omp b279532036 folded `artifact://` into `local://`) are the files `<N>.log` at the session's `local://` root
   (`<session file minus .jsonl>/local`, or `$TMPDIR/omc-local/<session id>` without a session file), read, listed and
   written like any `local://` file. Ids are a per-session counter shared with subagents (they adopt the parent's store
