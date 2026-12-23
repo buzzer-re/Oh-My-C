@@ -341,8 +341,8 @@ Result (WP-26, 2026-11-02):
 | Shown in `/settings` | 203 | 8 | 124 | 82 | 417 |
 | Whole registry (`cfg://`, config.yml) | 293 | 8 | 180 | 121 | 602 |
 
-Recount at omp v19.7.0 (2026-12-16): `/settings` 255 wired, 12 partial, 132 inert, 98 ⛔ of 497; whole registry 362
-wired, 14 partial, 191 inert, 141 ⛔ of 708.
+Recount at omp v19.8.11 (2026-12-23): `/settings` 258 wired, 14 partial, 134 inert, 103 ⛔ of 509; whole registry 366
+wired, 16 partial, 193 inert, 147 ⛔ of 722.
 
 "Wired" means omc reads the key and acts on it; only the partial rows below were checked for incomplete behaviour,
 so a wired key can still differ from omp in detail. The old count ("100 read, 302 never read" at 41f5226) had

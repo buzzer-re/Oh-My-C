@@ -1,6 +1,6 @@
 # omc implementation status
 
-Status of the port against upstream oh-my-pi (reference: omp v19.7.0, see [UPDATE.md](../UPDATE.md) for the pinned upstream commit). ✅ ported and tested · 🟡 partial · ❌ not yet.
+Status of the port against upstream oh-my-pi (reference: omp v19.8.11, see [UPDATE.md](../UPDATE.md) for the pinned upstream commit). ✅ ported and tested · 🟡 partial · ❌ not yet.
 This file is the single source of truth for what is implemented; it is updated with every change.
 [gaps.md](gaps.md) audits omp's full user-facing surface against omc and lists the missing pieces as prioritized work packages. Keep both in sync when a gap closes.
 
@@ -60,6 +60,84 @@ session. The Windows script checks both against `tests/e2e/mock_release.py` (upd
 **Not yet:** the Windows console title from run state, Windows toast notifications, PowerShell profile aliases, MSVC
 linking (documented, not checked here); the full Linux e2e suite is not run on Windows (it assumes POSIX tools), the
 Windows script covers the platform paths.
+
+## omp v19.8.11 update (2026-12-23)
+
+Ported from v19.7.0 to v19.8.11, covering v19.7.1 through v19.8.11 (1,145 non-merge upstream commits in two waves:
+v19.7.0 → v19.8.6, 726 commits, and v19.8.6 → v19.8.11, 419; 723 skipped by triage as changelog-only, upstream tests
+and CI, Rust natives and the Rust shell engine, desktop automation, the browser and computer use, JS eval, live voice and
+speech transports, Stencil Cloud / omp pass, spotlight, antigravity-cli, the auth broker and gateway, the omp daemon,
+OTLP telemetry export, omp Wrapped, collab, robomp, perf-only commits and Tern-only UI). Eight streams: providers, tools,
+TUI and modes, agent core/sessions for each wave. Embedded data refreshed to v19.8.11: prompts, catalog (Claude Opus and
+Sonnet 5.6, subq, sarvam, fireworks-nexus; factory-droid removed upstream; stencil rows dropped at load; charm-hyper
+kept), compat rules, providers, symbols, settings tables, slash commands (`/reload`), changelog, export viewer (hosted
+19.8.11 build, checked by sha256).
+
+Not ported this pass (each with its reason in the stream notes): Tern-native rendering (planned separately), OSC 5522 /
+HTML rich paste with images, composer text selection and Vim mode, SVG figures, `steeringTarget: aside` and the
+per-session model presets behind `modelRoleStorage: session` (hidden in /settings; `session` acts as `global`), JSON
+query reads, audio/video reads and audio budgets, OpenRouter grounded search, keyless Exa, office converters,
+format-on-write, secrets masking, credential pools and quota blocks, online model discovery (Anthropic, OpenCode, Sarvam,
+Neuralwatt, Fireworks Nexus, SubQ, models.dev), OpenAI V2 compaction and wire-prefix cursors, per-request output fitting,
+`/todo` over ACP/RPC, OSC 7577 resume reports and `--resume-prefix`, snapcompact.
+
+**Providers and models:**
+
+- Claude Opus/Sonnet 5.6: requests identical to omp (the model's default thinking level at session start, Off sent as low
+  effort for models that cannot disable thinking and never offered, `block_binding`, titles/updates/omitted thinking
+  displays, uncapped strict schemas); `thinkingTitles`; schema-enforcement failures resend up to three times or continue
+  with schema-enforcement-retry.md; thinking heartbeats and ping progress; opus/sonnet defaults move to 5.6; Claude cache
+  keepalive stops on session switch/close, failures and opt-out.
+- Tool markup a prompt shows live (edit headers, reasoning tags, DSML/Kimi/Qwen call markup) reaches the model defused;
+  `tools.textToolCalls` gates inline edit recovery; refused in-band calls replay as written.
+- In-stream provider errors read `<message> (<code>)` without the HTTP status prefix and are transient where omp's are.
+- Factory Droid removed; SubQ (API-key login, encrypted reasoning traces stored as redacted thinking); Z.ai Coding Plan
+  project access tokens instead of copied key secrets; Otari key page; dated effective rates; DeepSeek V4 effort aliases;
+  local engines' unbounded first event; gateway-reported `usage.cost` replaces estimates; GPT-5.6+ shares one system
+  prompt cache head; cache replays use the wire minimum output cap; usage-policy refusals terminal; relayed HTTP/2 stream
+  failures, in-band `server_error` frames, Codex `upstream_stream_truncated` and WebSocket drop codes retried;
+  `retry.maxDelayMs` caps OpenAI-wire waits; Gemini budget thinking keeps the service tier; Mistral thinking replayed;
+  Ollama decision models as judges; role chains use their own defaults first.
+
+**Tools:**
+
+- Task `wake: "all"`: a batch call's background results reach the parent as one follow-up (held members wait a quarter of
+  their run, 5–60 s, restarted by each sibling settling); `wait` returns the batch.
+- Bash/eval output past the spill threshold keeps `tools.artifactTailBytes`/`Lines`; a settled shell job's whole output is
+  saved to `local://<N>.log`; the shorter background job notice; commands run for the model are the OOM killer's first
+  pick on Linux and the system prompt names container limits.
+- Workspace diagnostics resolve `tsc` instead of `npx tsc` (security: npx fetched the unrelated registry package `tsc`);
+  LSP code actions get only the diagnostics at the request, ContentModified retried once, rename opens its targets first.
+- Hashline head/tail edits need an issued tag; sloppy blank rows ending a replacement are spacing; edit suggestions
+  scored in characters; web search keeps prose like `host: word` as terms; SQLite selectors keep a literal `+`; grep keeps
+  a `;` list entry whole; todo unwraps a JSON-encoded op; empty waits count toward the loop guard.
+
+**Agent core and sessions:**
+
+- `/reload` (alias `/refresh`) reloads prompt files, rules, skills, file commands, task agents and MCP servers;
+  `/reload tree` reaches running subagents, `/reload keep` keeps the prompt cache; `/reload-plugins` is gone.
+- Per-model instructions: `model-instructions/*.md` select models by glob and add their text at a `{% slot %}` anchor of
+  the system prompt.
+- Large MCP servers mount as `mcp-<server>` bash tool-command namespaces (`mcp.namespaceThreshold`); `/mcp enable|disable`
+  toggles discovered servers through the user override lists without copying their definitions.
+- Thinking/effort restore across fallbacks, session switches and receipts follows omp; subagent thinking capped at the
+  parent's (`task.capEffortAtParent`); model and thinking switches commit at the next request.
+- RPC `set_host_tools` refuses `mcp__` names, duplicates and names of non-host tools (security: omc used to replace a
+  built-in tool silently); stale-result prunes are branch-local `shake-delta-v1` deltas; bounded retry fallback walks;
+  `/btw` side turns can read with read/grep/glob; JSON print mode prints session events.
+
+**TUI and modes:**
+
+- The renderer tracks committed scrollback per transcript block: a held block that re-lays out in the same frame as a
+  change above it no longer loses rows (a reply that began mid-table or under the previous message); a changed committed
+  block redraws history once (`tui_mark_block`, `ledger_commit`).
+- Writes to `agent://`, `proc://` and `cfg://` draw omp's write cards (`✉ IRC ➤ …`, receipts, `Config: …`) instead of a
+  file box.
+- RPC/ACP plan mode (`/plan on|off|<task>`, plan approvals as approval selects with `planFilePath`), `get_state` fields
+  (Fast support, extended context, advisors), local handoff, approval selects with tool call ids, `btw.inject`.
+- `paste.autoFileThreshold`; a draft opening with a collapsed paste never runs as a `!`/`$` command;
+  `display.requestStatusDelaySeconds`; goal mode declares its tool at once; `/btw` steer offers on by default with
+  omp's steer block.
 
 ## omp v19.7.0 update (2026-12-16)
 
