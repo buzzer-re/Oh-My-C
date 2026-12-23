@@ -1003,6 +1003,10 @@ static bool anthropic_compact(app_t *a, const ai_model_t *m, const prep_t *p, co
     app_omit_demoted_opts(a, m, &o); /* side requests over the history send it as the live turns do (omp 69f22a4733) */
     o.max_tokens = MIN((int64_t)floor(0.8 * (double)reserve_tokens()), MAX_SUMMARY_TOKENS);
     compaction_effort(a, m, &o);
+    /* Claude 5.6 cuts a summary off, or omits it, below 16K output tokens (64K at xhigh and max); the provider adds the
+     * effort's thinking allowance (4K at low, 32K at xhigh and max) to this cap (omp 1810e9cf95) */
+    if (str_eq(m->api, "anthropic-messages"))
+        o.max_tokens = MAX(o.max_tokens, o.reasoning == EFFORT_XHIGH || o.reasoning == EFFORT_MAX ? 32000 : 12000);
     o.disable_reasoning = false;
     o.session_id = a->agent->session_id;
     o.provider_session_state = true;
