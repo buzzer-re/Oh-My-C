@@ -488,6 +488,12 @@ void jobs_free(jobs_t *j) {
     for (size_t i = 0; i < j->v.n; i++) j->v.v[i]->cancel = 1;
     pthread_cond_broadcast(&j->cv);
     pthread_mutex_unlock(&j->mu);
+    /* every job thread ends before any row goes: a settling wave member sweeps its siblings' rows */
+    for (size_t i = 0; i < j->v.n; i++)
+        if (j->v.v[i]->joinable) {
+            pthread_join(j->v.v[i]->th, NULL);
+            j->v.v[i]->joinable = false;
+        }
     for (size_t i = 0; i < j->v.n; i++) job_free(j->v.v[i]);
     vec_free(&j->v);
     strvec_free(&j->services);

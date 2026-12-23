@@ -883,7 +883,7 @@ static const json_t *led_view(led_t *v, const json_t *partial, json_t *reasoning
         const json_t *c = partial->u.obj.vals[i];
         v->content.u.arr.items = xmalloc((c->u.arr.n + 1) * sizeof(json_t *));
         v->content.u.arr.items[0] = reasoning;
-        memcpy(v->content.u.arr.items + 1, c->u.arr.items, c->u.arr.n * sizeof(json_t *));
+        if (c->u.arr.n) memcpy(v->content.u.arr.items + 1, c->u.arr.items, c->u.arr.n * sizeof(json_t *));
         v->content.u.arr.n = v->content.u.arr.cap = c->u.arr.n + 1;
         v->msg.u.obj.vals[i] = &v->content;
     }

@@ -2813,7 +2813,8 @@ static void test_codex_client_version(void) {
         CHECK_STR(ai_codex_client_version(), cases[i].want);
     }
     /* fixed for the life of the process */
-    fs_write(path, "{\"version\":\"0.400.0\",\"checkedAt\":1}", 37);
+    static const char NEWER[] = "{\"version\":\"0.400.0\",\"checkedAt\":1}";
+    fs_write(path, NEWER, sizeof NEWER - 1);
     CHECK_STR(ai_codex_client_version(), CODEX_CLIENT_VERSION_PIN);
     unlink(path);
     free(path);

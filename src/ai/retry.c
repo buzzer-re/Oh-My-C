@@ -176,8 +176,9 @@ static int64_t http_date_ms(const char *v) {
     const char *e = http_date_at(t, &ms);
     if (!e || *e) e = asctime_at(t, &ms);
     if (!e || *e) e = iso_date_at(t, &ms, &naive);
+    bool whole = e && !*e;
     free(t);
-    return e && !*e ? ms : -1;
+    return whole ? ms : -1;
 }
 
 int64_t ai_retry_after_from_headers(const http_headers_t *h) {
