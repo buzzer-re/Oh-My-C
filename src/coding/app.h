@@ -108,6 +108,9 @@ struct app {
     /* turn-recovery.ts #refusalWalkTried: the models (provider/id, no thinking level) a classifier refusal already moved
      * off in this retry saga; a refusal walk visits each one at most once */
     strvec_t refusal_walk;
+    /* turn-recovery.ts #fallbackWalkTried: request shapes (provider/id:level, see fallback_walk_key) a fallback hop of
+     * this retry saga already left; no later hop of the saga returns to one */
+    strvec_t fallback_walk;
     /* turn-recovery.ts #demotedReasoningOmittedFor: the session id whose requests to classifier-cot-extraction models
      * leave other models' reasoning out (set by a reasoning_extraction refusal of a request that replayed some) */
     char *demoted_omitted_for;

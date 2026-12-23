@@ -1493,10 +1493,22 @@ static void apply_fallback(app_t *a, const char *role, const ai_model_t *cand, c
     free(from);
 }
 
+/* #fallbackWalkKey: the routed model plus the level a request to it would run at, compared like #isNoOpRetryFallback:
+ * the configured level (auto stays auto) unless the chain entry pins one (owned) */
+static char *fallback_walk_key(const app_t *a, const ai_model_t *m, const char *requested) {
+    const char *req = requested ? requested : a->auto_thinking ? "auto" : effort_name(a->thinking);
+    ai_effort_t e;
+    if (a->auto_thinking || str_eq(req, "auto") || effort_parse(req, &e) != 0) return xasprintf("%s/%s:%s", m->provider, m->id, req);
+    return xasprintf("%s/%s:%s", m->provider, m->id, m->reasoning ? effort_name(model_clamp_effort(m, app_cap_effort(a, m, e))) : "");
+}
+
 /* #tryRetryModelFallback: walk the pinned chain, then the current model's own chain. A refusal walk skips the models
- * the saga's refusals already moved off and pins the fallback (no revert to the primary on cooldown expiry). */
+ * the saga's refusals already moved off and pins the fallback (no revert to the primary on cooldown expiry). Any walk
+ * skips the request shapes a hop of this saga already left (#fallbackWalkTried, omp 4a2787e94a): an expired cooldown
+ * must not route back to a failed model once its switch reset the retry budget (A -> B -> A). */
 static bool try_retry_fallback(app_t *a, agent_t *ag, const char *cur, const json_t *failed, const char *err,
                                bool same_model_retry, bool refusal_walk) {
+    char *left = a->model ? fallback_walk_key(a, a->model, NULL) : NULL;
     strvec_t keys = {0};
     char *hint = live_retry_role_hint(a);
     char *own = mr_fallback_chain_key(cur, a->model, hint);
@@ -1523,6 +1535,10 @@ static bool try_retry_fallback(app_t *a, agent_t *ag, const char *cur, const jso
             mr_result_clear(&r);
             if (!cand) cand = catalog_find(c[i].provider, c[i].id);
             if (!cand || (cand == a->model && (!c[i].level || !strcmp(c[i].level, effort_name(a->thinking))))) continue;
+            char *wk = fallback_walk_key(a, cand, c[i].level);
+            bool walked = strvec_contains(&a->fallback_walk, wk);
+            free(wk);
+            if (walked) continue;
             if (same_model_retry && signed_thinking_blocks(ag, failed, cand)) continue;
             if (a->last_context_tokens > 0 && cand->context_window > 0 && a->last_context_tokens > cand->context_window) {
                 char *fk = xasprintf("%s/%s", cand->provider, cand->id);
@@ -1533,6 +1549,10 @@ static bool try_retry_fallback(app_t *a, agent_t *ag, const char *cur, const jso
             if (!mr_provider_available(cand->provider)) continue;
             apply_fallback(a, keys.v[k], cand, c[i].level, cur, "request-error", err); /* failedTurnFallbackCause */
             if (refusal_walk) a->fallback.pinned = true; /* pinFallback */
+            if (left) {
+                strvec_push_own(&a->fallback_walk, left);
+                left = NULL;
+            }
             done = true;
         }
         for (size_t i = 0; i < n; i++) mr_selector_free(&c[i]);
@@ -1540,6 +1560,7 @@ static bool try_retry_fallback(app_t *a, agent_t *ag, const char *cur, const jso
     }
     mr_pool_free(&avail);
     strvec_free(&keys);
+    free(left);
     return done;
 }
 
@@ -1891,6 +1912,7 @@ static int hook_should_retry(void *ud, agent_t *ag, const json_t *assistant, int
         free(a->refusal_retried_model);
         a->refusal_retried_model = NULL;
         strvec_free(&a->refusal_walk);
+        strvec_free(&a->fallback_walk);
     }
     int max = (int)settings_int("retry.maxRetries", 10);
     int saga = attempt - a->retry_offset + 1; /* omp #retryAttempt after its increment */
@@ -3185,6 +3207,7 @@ void app_free(app_t *a) {
     strvec_free(&a->retry_notes);
     strvec_free(&a->leftover_reported);
     strvec_free(&a->refusal_walk);
+    strvec_free(&a->fallback_walk);
     free(a->model_role);
     free(a->checkpoint_entry);
     free(a->resume_warning);
