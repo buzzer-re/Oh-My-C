@@ -162,22 +162,24 @@ static void cut_live_card(tui_component_t *ch, strvec_t *rows, size_t *a, size_t
 
 static void transcript_render(tui_component_t *cp, int width, strvec_t *out) {
     transcript_t *t = (transcript_t *)cp;
-    if (g_ui && cp == &g_ui->chat->base) width = tui_main_width(cp->tui, width);
+    bool main_chat = g_ui && cp == &g_ui->chat->base;
+    if (main_chat) width = tui_main_width(cp->tui, width);
     bool any = false, prev_compact = false;
     for (size_t i = 0; i < t->c.children.n; i++) {
         tui_component_t *ch = t->c.children.v[i];
+        if (main_chat) tui_mark_block(cp->tui, out->n, ch); /* its separator row is its first */
         if (ch->hidden) continue;
         strvec_t rows = {0};
         tui_component_render(ch, width, &rows);
         size_t a = 0, b = rows.n;
         while (a < b && plain_blank(rows.v[a])) a++;
         while (b > a && plain_blank(rows.v[b - 1])) b--;
-        if (a < b && i + 1 == t->c.children.n && g_ui && cp == &g_ui->chat->base) cut_live_card(ch, &rows, &a, &b, cp->tui, any);
+        if (a < b && i + 1 == t->c.children.n && main_chat) cut_live_card(ch, &rows, &a, &b, cp->tui, any);
         if (a < b) {
             /* compact blocks (concise tool rows) pack against compact neighbours (TranscriptContainer gapBetween) */
             bool compact = mv_compact(ch);
             /* a prompt's entry starts at its leading separator (omp entry.top includes the lead) */
-            if (g_ui && cp == &g_ui->chat->base && mv_is_prompt(ch)) tui_mark_prompt(cp->tui, out->n);
+            if (main_chat && mv_is_prompt(ch)) tui_mark_prompt(cp->tui, out->n);
             if ((any && !(compact && prev_compact)) || (!any && t->lead_gap)) strvec_push(out, "");
             prev_compact = compact;
             /* a block that can still change stays out of native scrollback (omp: unfinalized blocks
@@ -194,7 +196,7 @@ static void transcript_render(tui_component_t *cp, int width, strvec_t *out) {
         strvec_free(&rows);
     }
     /* the dock (working row, composer chrome) starts under the main transcript */
-    if (g_ui && cp == &g_ui->chat->base) tui_mark_dock(cp->tui, out->n);
+    if (main_chat) tui_mark_dock(cp->tui, out->n);
 }
 
 static void transcript_invalidate(tui_component_t *cp) {
@@ -1260,6 +1262,7 @@ void ui_request_settled(msgview_t *v) {
 
 static void render_assistant(msgview_t *v, int width, strvec_t *o) {
     render_assistant_body(v, width, o);
+    v->body_rows = (int)o->n;
     request_line_rows(v, width, o);
     if (v->cache_miss > 0 && !v->streaming) { /* the marker slot trails the message's rows */
         strvec_push(o, "");
@@ -1747,15 +1750,16 @@ static const tui_component_vt MV_VT = {"message", mv_render, NULL, mv_invalidate
 
 /* First row of a transcript block (its kept rows [a, b)) that may still change, or -1 when it is
  * settled: a running tool card or an open read group as a whole; a streaming assistant message from
- * its last block on (rows above the last blank row are finished Markdown blocks, omp's stable
- * prefix that streams into history while the answer continues). */
+ * its last block on (rows of the reply above its last blank row are finished Markdown blocks, omp's
+ * stable prefix that streams into history while the answer continues; the connection line under a
+ * stalled reply is not one of them). */
 static int mv_unsettled_from(tui_component_t *c, const strvec_t *rows, size_t a, size_t b) {
     if (c->vt != &MV_VT) return -1;
     msgview_t *v = (msgview_t *)c;
     if (v->kind == MV_TOOL || v->kind == MV_BASH) return !v->done || toolcard_group_open(v) ? 0 : -1;
     if (v->kind != MV_ASSISTANT || (!v->streaming && !v->reveal_timer)) return -1;
     int from = 0;
-    for (size_t i = b; i > a; i--)
+    for (size_t i = MIN(b, (size_t)MAX(v->body_rows, 0)); i > a; i--)
         if (plain_blank(rows->v[i - 1])) {
             from = (int)(i - a);
             break;

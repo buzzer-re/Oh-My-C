@@ -150,6 +150,13 @@ typedef struct {
     void *ud;
 } posted_t;
 
+/* a transcript block's first frame row (tui_mark_block); the dock's start is marked with the tui as its key */
+typedef struct {
+    int row;
+    const void *key;
+} block_mark_t;
+typedef VEC(block_mark_t) block_marks_t;
+
 struct tui {
     tui_term_t *term;
     tui_container_t *root;
@@ -166,6 +173,7 @@ struct tui {
     int hold;         /* this frame's first row that may still change (tui_hold_history), INT_MAX: none */
     int dock;         /* this frame's first dock row (tui_mark_dock), -1: none */
     int dock_rows;    /* rows of the last frame's dock (0: unknown) */
+    block_marks_t blocks, prev_blocks; /* this frame's block starts and those of `prev` (omp's history ledger) */
     /* tui.screen: fullscreen (omp FramePlan.fullscreen): the alternate screen for the whole session, the dock pinned
      * to the bottom rows, the transcript (rows above the dock mark) in a window over them */
     struct {
@@ -199,6 +207,7 @@ struct tui {
     bool alt, alt_full;
     struct {
         strvec_t prev;
+        block_marks_t prev_blocks;
         int viewport_top, committed, hw_row, width, height;
         bool have_frame;
     } normal;
@@ -314,6 +323,9 @@ void tui_free(tui_t *t) {
     tui_component_destroy(&t->root->base);
     strvec_free(&t->prev);
     strvec_free(&t->normal.prev);
+    vec_free(&t->blocks);
+    vec_free(&t->prev_blocks);
+    vec_free(&t->normal.prev_blocks);
     strvec_free(&t->probe_window);
     free(t->pending_alt_enter);
     free(t->pending_alt_exit);
@@ -679,9 +691,9 @@ static void finish_frame(tui_t *t, strvec_t *lines, const cursor_pos_t *cp, int 
     tui_term_puts(t->term, "\x1b[?7h");
     tui_term_sync_end(t->term);
     if (t->dbg) {
-        fprintf(t->dbg, "%lld frame=%d kind=%s bytes=%zu prev=%zu new=%zu vtop=%d first=%d", (long long)mono_ms(),
-                t->render_count, t->frame_kind ? t->frame_kind : "?", t->term->out.len, t->prev.n, lines->n,
-                t->viewport_top, t->dbg_first);
+        fprintf(t->dbg, "%lld frame=%d kind=%s bytes=%zu prev=%zu new=%zu vtop=%d committed=%d hold=%d first=%d",
+                (long long)mono_ms(), t->render_count, t->frame_kind ? t->frame_kind : "?", t->term->out.len, t->prev.n,
+                lines->n, t->viewport_top, t->committed, t->hold == INT_MAX ? -1 : t->hold, t->dbg_first);
         if (t->dbg_old || t->dbg_new)
             fprintf(t->dbg, " old=\"%s\" new=\"%s\"", t->dbg_old ? t->dbg_old : "", t->dbg_new ? t->dbg_new : "");
         fputc('\n', t->dbg);
@@ -696,6 +708,10 @@ static void finish_frame(tui_t *t, strvec_t *lines, const cursor_pos_t *cp, int 
     strvec_free(&t->prev);
     t->prev = *lines;
     memset(lines, 0, sizeof *lines);
+    block_marks_t marks = t->prev_blocks;
+    t->prev_blocks = t->blocks;
+    t->blocks = marks;
+    t->blocks.n = 0;
     t->prev_width = width;
     t->prev_height = height;
     t->have_frame = true;
@@ -1288,6 +1304,31 @@ static int align_viewport(const tui_t *t, const strvec_t *lines, int height) {
     return best_len >= MIN(3, vis) ? best_k : 0;
 }
 
+/* The commit point of a frame whose rows in scrollback changed, kept by block like omp's history ledger
+ * (#checkFrontier, #checkEmitted): `c` lies in the last frame's block B at offset o, and the new commit point is o rows
+ * into B's new rows. A block wholly in scrollback that changed (a card settling, a retry note) leaves scrollback as it
+ * is and only moves the rows after it; B's own rows in scrollback that changed after all, or a block inserted or
+ * removed above them, mean scrollback no longer holds what the screen continues: LEDGER_REPLAY (`check_head` off: B's
+ * rows are not compared). -1 when no block holds `c` (no transcript marks, rows above the first block, or inside the
+ * dock): the caller aligns by the screen. */
+#define LEDGER_REPLAY (-2)
+static int ledger_commit(const tui_t *t, const strvec_t *lines, int c, bool check_head) {
+    const block_marks_t *o = &t->prev_blocks, *n = &t->blocks;
+    if (!o->n || !n->n || c < o->v[0].row) return -1;
+    size_t b = 0;
+    while (b + 1 < o->n && o->v[b + 1].row <= c) b++;
+    int off = c - o->v[b].row;
+    bool dock = o->v[b].key == (const void *)t; /* everything above the dock was committed */
+    if (dock && off > 0) return -1;
+    for (size_t i = 0; i <= b; i++)
+        if (i >= n->n || n->v[i].key != o->v[i].key) return dock ? -1 : LEDGER_REPLAY;
+    int at = n->v[b].row;
+    if (at + off > (int)lines->n) return LEDGER_REPLAY;
+    for (int r = 0; check_head && r < off; r++)
+        if (strcmp(t->prev.v[o->v[b].row + r], lines->v[at + r])) return LEDGER_REPLAY;
+    return at + off;
+}
+
 /* the scrollbar's thumb over `room` window rows of `total` transcript rows with the window at `top` (omp transcript-
  * pointer.ts thumb: at least one travel cell when a track of two or more rows overflows) */
 
@@ -1573,6 +1614,7 @@ static void do_render(tui_t *t) {
     if (t->resize_inplace && !t->alt) return;
     t->hold = INT_MAX;
     t->dock = -1;
+    t->blocks.n = 0;
     t->fs.prompts.n = 0;
     tui_component_render(&t->root->base, width, &lines);
     if (t->fs.on && !t->alt) {
@@ -1583,6 +1625,7 @@ static void do_render(tui_t *t) {
     bool borrowed = t->resize_alt && !t->alt;
     if ((t->alt || borrowed) && (int)lines.n > height) { /* the alternate screen shows the frame's last screenful */
         size_t drop = lines.n - (size_t)height;
+        t->blocks.n = 0; /* the rows no longer start where the blocks were marked */
         for (size_t i = 0; i < drop; i++) free(lines.v[i]);
         memmove(lines.v, lines.v + drop, (size_t)height * sizeof *lines.v);
         lines.n = (size_t)height;
@@ -1602,7 +1645,10 @@ static void do_render(tui_t *t) {
         int live = -1;
         if (t->full_pending && (!size_same || t->keep_dock)) live = (int)lines.n; /* a resize rebuild / dock replay */
         else if (t->full_pending) t->at_bottom = false; /* a display reset: a fresh viewport */
-        else if (size_same) live = (int)lines.n - MAX(0, t->committed);
+        else if (size_same) { /* committed rows that changed above move the commit point with their block */
+            int c = ledger_commit(t, &lines, t->committed, false);
+            live = (int)lines.n - (c >= 0 ? c : MAX(0, t->committed));
+        }
         /* once the viewport reached the screen bottom it keeps its height there when its content shrinks: blank rows
          * between the transcript and the dock, never rows pulled back out of scrollback (omp's pinned viewport). A dock
          * the app stops holding (tui_set_dock_hold) rises under the content instead; once held again it keeps the rows
@@ -1622,6 +1668,8 @@ static void do_render(tui_t *t) {
                 memmove(lines.v + at + add, lines.v + at, (old_n - at) * sizeof *lines.v);
                 for (size_t i = 0; i < add; i++) lines.v[at + i] = xstrdup("");
                 if (t->hold != INT_MAX && (size_t)t->hold >= at) t->hold += (int)add;
+                for (size_t i = 0; i < t->blocks.n; i++)
+                    if ((size_t)t->blocks.v[i].row >= at) t->blocks.v[i].row += (int)add;
             }
             t->dock_span = MAX(live, target);
             keep_top = t->at_bottom && t->dock_span < height;
@@ -1677,12 +1725,22 @@ static void do_render(tui_t *t) {
             break;
         }
     }
-    int k = 0;
+    int k = 0, ledger = -1;
     if (first >= 0 && first < vt) {
         k = align_viewport(t, &lines, height);
-        if (first < c) c = MAX(0, c + k); /* the committed rows moved with the change above them */
-        dbg_note(t, k ? "above:shift" : "above", first, first < pn ? t->prev.v[first] : NULL,
-                 first < nn ? lines.v[first] : NULL);
+        bool in_committed = first < c;
+        if (in_committed) {
+            /* rows already in scrollback changed: the commit point follows its block, not the rows on screen */
+            ledger = ledger_commit(t, &lines, c, true);
+            if (ledger == LEDGER_REPLAY) {
+                dbg_note(t, "full:replay", first, first < pn ? t->prev.v[first] : NULL, first < nn ? lines.v[first] : NULL);
+                full_render(t, &lines, &cp, width, height, true);
+                return;
+            }
+            c = ledger >= 0 ? ledger : MAX(0, c + k);
+        }
+        dbg_note(t, in_committed ? (k ? "above:committed:shift" : "above:committed") : k ? "above:shift" : "above", first,
+                 first < pn ? t->prev.v[first] : NULL, first < nn ? lines.v[first] : NULL);
     } else {
         dbg_note(t, first >= 0 ? "diff" : "none", first, NULL, NULL);
     }
@@ -1690,6 +1748,7 @@ static void do_render(tui_t *t) {
      * ends above the screen bottom (a collapse, an autocomplete list or picker closing under a scrolled
      * frame) is pulled back down so the frame's tail sits on the last row, as omp's viewport does. */
     int base = vt + k;
+    if (ledger >= 0 && base < c) base = c; /* the rows on screen moved differently: committed ones stay off it */
     if (nn > 0 && base > 0 && nn - base < height && !keep_top) base = MAX(0, nn - height);
     if (base < c) c = base; /* rows pulled back on screen are live again */
     /* screen top s1 and commit point c1: rows above s1 leave the screen; only rows above the hold
@@ -1768,6 +1827,8 @@ void tui_alt_screen(tui_t *t, bool on) {
         }
         t->normal.prev = t->prev;
         memset(&t->prev, 0, sizeof t->prev);
+        t->normal.prev_blocks = t->prev_blocks;
+        memset(&t->prev_blocks, 0, sizeof t->prev_blocks);
         t->normal.viewport_top = t->viewport_top;
         t->normal.committed = t->committed;
         t->normal.hw_row = t->hw_row;
@@ -1785,6 +1846,9 @@ void tui_alt_screen(tui_t *t, bool on) {
         strvec_free(&t->prev);
         t->prev = t->normal.prev;
         memset(&t->normal.prev, 0, sizeof t->normal.prev);
+        vec_free(&t->prev_blocks);
+        t->prev_blocks = t->normal.prev_blocks;
+        memset(&t->normal.prev_blocks, 0, sizeof t->normal.prev_blocks);
         t->viewport_top = t->normal.viewport_top;
         t->committed = t->normal.committed;
         t->hw_row = t->normal.hw_row;
@@ -1841,7 +1905,13 @@ void tui_mark_prompt(tui_t *t, size_t row) {
 }
 
 void tui_mark_dock(tui_t *t, size_t row) {
-    if (t && t->dock < 0) t->dock = (int)row;
+    if (!t || t->dock >= 0) return;
+    t->dock = (int)row;
+    if (t->blocks.n) vec_push(&t->blocks, ((block_mark_t){(int)row, t}));
+}
+
+void tui_mark_block(tui_t *t, size_t row, const void *key) {
+    if (t) vec_push(&t->blocks, ((block_mark_t){(int)row, key}));
 }
 
 void tui_set_dock_hold(tui_t *t, bool (*held)(void *ud), void *ud) {

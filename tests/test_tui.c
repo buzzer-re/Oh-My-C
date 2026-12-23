@@ -1597,6 +1597,235 @@ static void prompt_mark_render(tui_component_t *c, int width, strvec_t *out) { t
 static const tui_component_vt PROMPTMARK_VT = {"promptmark", prompt_mark_render, NULL, NULL, NULL};
 static const tui_component_vt DOCKMARK_VT = {"dockmark", dock_mark_render, NULL, NULL, NULL};
 
+/* a transcript block marked like the chat's (tui_mark_block): its rows, held from `hold` on while it streams (-1:
+ * settled) */
+typedef struct {
+    tui_component_t base;
+    strvec_t rows;
+    int hold;
+} lblock_t;
+
+static void lblock_render(tui_component_t *c, int width, strvec_t *out) {
+    lblock_t *b = (lblock_t *)c;
+    tui_mark_block(c->tui, out->n, c);
+    if (b->hold >= 0) tui_hold_history(c->tui, out->n + (size_t)b->hold);
+    for (size_t i = 0; i < b->rows.n; i++) strvec_push(out, b->rows.v[i]);
+}
+
+static void lblock_destroy(tui_component_t *c) {
+    strvec_free(&((lblock_t *)c)->rows);
+    free(c);
+}
+
+static const tui_component_vt LBLOCK_VT = {"lblock", lblock_render, NULL, NULL, lblock_destroy};
+
+static lblock_t *lblock_add(tui_t *t, const char *prefix, int n, int hold) {
+    lblock_t *b = xcalloc(1, sizeof *b);
+    tui_component_init(&b->base, &LBLOCK_VT);
+    for (int i = 0; i < n; i++) strvec_push_own(&b->rows, xasprintf("%s%d", prefix, i));
+    b->hold = hold;
+    tui_container_add(tui_root(t), &b->base);
+    return b;
+}
+
+static void lblock_set(lblock_t *b, const char *prefix, int n) {
+    strvec_free(&b->rows);
+    for (int i = 0; i < n; i++) strvec_push_own(&b->rows, xasprintf("%s%d", prefix, i));
+}
+
+/* the non-blank rows the terminal holds: scrollback, then the screen */
+static void vt_collect(vt_t *v, strvec_t *out) {
+    for (size_t i = 0; i < v->scrollback.n; i++)
+        if (*v->scrollback.v[i]) strvec_push(out, v->scrollback.v[i]);
+    for (int r = 0; r < VT_ROWS; r++) {
+        char *s = vt_row(v->screen[r]);
+        if (*s) strvec_push(out, s);
+        free(s);
+    }
+}
+
+static bool vt_holds(vt_t *v, const char *const *want, size_t n) {
+    strvec_t got = {0};
+    vt_collect(v, &got);
+    bool ok = got.n == n;
+    for (size_t i = 0; ok && i < n; i++) ok = str_eq(got.v[i], want[i]);
+    if (!ok)
+        for (size_t i = 0; i < MAX(got.n, n); i++)
+            fprintf(stderr, "  terminal %-8s want %s\n", i < got.n ? got.v[i] : "-", i < n ? want[i] : "-");
+    strvec_free(&got);
+    return ok;
+}
+
+static tui_t *ledger_tui(int fd, vt_t *v) {
+    tui_term_t *tm = tui_term_new(-1, fd);
+    tui_term_set_size(tm, VT_COLS, VT_ROWS);
+    tui_t *t = tui_new(tm);
+    vt_init(v);
+    return t;
+}
+
+static void ledger_dock(tui_t *t) {
+    tui_component_t *mark = xcalloc(1, sizeof *mark);
+    tui_component_init(mark, &DOCKMARK_VT);
+    tui_container_add(tui_root(t), mark);
+    tui_container_add(tui_root(t), &tui_text_new("composer", 0, 0)->base);
+}
+
+/* rows in scrollback are kept by block (omp's history ledger): a block wholly in scrollback that shrinks while the
+ * streaming reply below re-lays out its rows clipped above the screen (a table whose columns widen) leaves scrollback
+ * as it is, and every row of the reply still reaches the terminal once; a block whose rows in scrollback change after
+ * all replays the history */
+static void test_renderer_ledger(void) {
+    int pfd[2];
+    CHECK(pipe(pfd) == 0);
+    fcntl(pfd[0], F_SETFL, O_NONBLOCK);
+    vt_t v;
+    tui_t *t = ledger_tui(pfd[1], &v);
+    lblock_t *a = lblock_add(t, "a", 6, -1);
+    lblock_add(t, "b", 3, -1);
+    lblock_t *reply = lblock_add(t, "c", 14, 0);
+    ledger_dock(t);
+    vt_render(&v, t, pfd[0]);
+    lblock_set(a, "a", 3);
+    lblock_set(reply, "v", 16);
+    reply->hold = -1;
+    vt_render(&v, t, pfd[0]);
+    static const char *const want[] = {"a0", "a1", "a2", "a3", "a4", "a5", "b0", "b1", "b2", "v0", "v1", "v2", "v3", "v4",
+                                       "v5", "v6", "v7", "v8", "v9", "v10", "v11", "v12", "v13", "v14", "v15", "composer"};
+    CHECK(vt_holds(&v, want, ARRAY_LEN(want)));
+    CHECK(tui_full_redraw_count(t) == 0);
+    tui_free(t);
+    strvec_free(&v.scrollback);
+
+    t = ledger_tui(pfd[1], &v);
+    lblock_add(t, "a", 6, -1);
+    reply = lblock_add(t, "c", 20, 12); /* its first 12 rows are finished blocks: they stream into scrollback */
+    ledger_dock(t);
+    vt_render(&v, t, pfd[0]);
+    free(reply->rows.v[1]);
+    reply->rows.v[1] = xstrdup("x1");
+    reply->hold = -1;
+    vt_render(&v, t, pfd[0]);
+    CHECK(tui_full_redraw_count(t) == 1);
+    static const char *const replayed[] = {"a0",  "a1",  "a2",  "a3",  "a4",  "a5",  "c0",  "x1",  "c2",
+                                           "c3",  "c4",  "c5",  "c6",  "c7",  "c8",  "c9",  "c10", "c11",
+                                           "c12", "c13", "c14", "c15", "c16", "c17", "c18", "c19", "composer"};
+    CHECK(vt_holds(&v, replayed, ARRAY_LEN(replayed)));
+    tui_free(t);
+    strvec_free(&v.scrollback);
+    free(drain_fd(pfd[0]));
+    close(pfd[0]);
+    close(pfd[1]);
+}
+
+/* A seeded model session (streaming replies whose held rows re-lay out and settle, settled blocks above changing
+ * height or rows, the dock growing and shrinking and held or not): whatever changes, every row of the last frame that
+ * scrollback did not already hold in an older form reaches the terminal exactly once. */
+static unsigned ledger_seed;
+static int ledger_rand(int n) {
+    ledger_seed = ledger_seed * 1103515245u + 12345u;
+    return (int)((ledger_seed >> 8) % (unsigned)n);
+}
+static bool ledger_dock_held = true;
+static bool ledger_held(void *ud) { return ledger_dock_held; }
+
+static bool ledger_model_run(unsigned seed, int fd, int rfd) {
+    enum { BLOCKS = 30 };
+    ledger_seed = seed;
+    ledger_dock_held = true;
+    vt_t v;
+    tui_t *t = ledger_tui(fd, &v);
+    tui_set_dock_hold(t, ledger_held, NULL);
+    lblock_t *blk[BLOCKS];
+    for (int i = 0; i < BLOCKS; i++) blk[i] = lblock_add(t, "", 0, -1);
+    tui_component_t *mark = xcalloc(1, sizeof *mark);
+    tui_component_init(mark, &DOCKMARK_VT);
+    tui_container_add(tui_root(t), mark);
+    lblock_t *dock = lblock_add(t, "", 0, -1);
+    strvec_push(&dock->rows, "composer");
+    int id = 0, cur = 0;
+    blk[0]->hold = 0;
+    for (int step = 0; step < 80; step++) {
+        lblock_t *live = blk[cur], *b;
+        int op = ledger_rand(10), n;
+        switch (op) {
+        case 0: case 1: case 2: /* the reply streams rows */
+            for (n = 1 + ledger_rand(4); n > 0; n--) strvec_push_own(&live->rows, xasprintf("r%d", id++));
+            break;
+        case 3: /* its held rows re-lay out */
+            n = MAX(0, (int)live->rows.n - live->hold + ledger_rand(5) - 2);
+            while ((int)live->rows.n > live->hold) free(live->rows.v[--live->rows.n]);
+            for (; n > 0; n--) strvec_push_own(&live->rows, xasprintf("r%d", id++));
+            break;
+        case 4: /* a finished block: the stable head grows */
+            live->hold = MAX(live->hold, ledger_rand((int)live->rows.n + 1));
+            break;
+        case 5: /* it settles, the next reply starts */
+            if (cur + 1 < BLOCKS) live->hold = -1, blk[++cur]->hold = 0;
+            break;
+        case 6: /* the dock changes height */
+            strvec_free(&dock->rows);
+            for (n = ledger_rand(4); n > 0; n--) strvec_push_own(&dock->rows, xasprintf("d%d", id++));
+            strvec_push(&dock->rows, "composer");
+            break;
+        case 7: /* a settled block above changes height (x rows never reach scrollback when committed meanwhile) */
+            if (!cur) break;
+            b = blk[ledger_rand(cur)];
+            n = b->rows.n ? ledger_rand((int)b->rows.n) : 0;
+            if (b->rows.n && ledger_rand(2)) {
+                free(b->rows.v[n]);
+                memmove(b->rows.v + n, b->rows.v + n + 1, (b->rows.n - n - 1) * sizeof *b->rows.v);
+                b->rows.n--;
+            } else {
+                strvec_push_own(&b->rows, xasprintf("x%d", id++));
+                char *x = b->rows.v[b->rows.n - 1];
+                memmove(b->rows.v + n + 1, b->rows.v + n, (b->rows.n - n - 1) * sizeof *b->rows.v);
+                b->rows.v[n] = x;
+            }
+            break;
+        case 8: ledger_dock_held = !ledger_dock_held; break;
+        default: /* a stable head that was not after all */
+            if (live->hold > 0) {
+                n = ledger_rand(live->hold);
+                free(live->rows.v[n]);
+                live->rows.v[n] = xasprintf("x%d", id++);
+            }
+        }
+        live->hold = MIN(live->hold, (int)live->rows.n);
+        vt_render(&v, t, rfd);
+    }
+    blk[cur]->hold = -1;
+    vt_render(&v, t, rfd);
+    strvec_t got = {0};
+    vt_collect(&v, &got);
+    bool ok = true;
+    const strvec_t *f = tui_prev_lines(t);
+    for (size_t i = 0; i < f->n && ok; i++) {
+        char *s = tui_strip_ansi(f->v[i]);
+        int seen = 0;
+        for (size_t j = 0; j < got.n; j++) seen += str_eq(got.v[j], s);
+        ok = !*s || *s == 'x' || str_eq(s, "composer") || seen == 1;
+        if (!ok) fprintf(stderr, "seed %u: row %s on the terminal %d times\n", seed, s, seen);
+        free(s);
+    }
+    strvec_free(&got);
+    tui_free(t);
+    strvec_free(&v.scrollback);
+    return ok;
+}
+
+static void test_renderer_ledger_model(void) {
+    int pfd[2];
+    CHECK(pipe(pfd) == 0);
+    fcntl(pfd[0], F_SETFL, O_NONBLOCK);
+    int bad = 0;
+    for (unsigned seed = 1; seed <= 300; seed++) bad += !ledger_model_run(seed, pfd[1], pfd[0]);
+    CHECK(bad == 0);
+    free(drain_fd(pfd[0]));
+    close(pfd[0]);
+    close(pfd[1]);
+}
+
 /* a compaction's replay keeps a dock that reached the screen bottom there, blank rows above it; a plain display reset
  * starts a fresh viewport (omp c1b4efa086) */
 static void test_renderer_keep_dock(void) {
@@ -3267,6 +3496,8 @@ int main(void) {
     test_renderer();
     test_renderer_viewport();
     test_renderer_keep_dock();
+    test_renderer_ledger();
+    test_renderer_ledger_model();
     test_renderer_release_dock();
     test_renderer_hold_dock();
     test_renderer_fullscreen();
