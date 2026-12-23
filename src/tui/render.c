@@ -1308,8 +1308,9 @@ static int align_viewport(const tui_t *t, const strvec_t *lines, int height) {
  * (#checkFrontier, #checkEmitted): `c` lies in the last frame's block B at offset o, and the new commit point is o rows
  * into B's new rows. A block wholly in scrollback that changed (a card settling, a retry note) leaves scrollback as it
  * is and only moves the rows after it; B's own rows in scrollback that changed after all, or a block inserted or
- * removed above them, mean scrollback no longer holds what the screen continues: LEDGER_REPLAY. -1 when no block
- * holds `c` (no transcript marks, rows above the first block, or inside the dock): the caller aligns by the screen. */
+ * removed above them, mean scrollback no longer holds what the screen continues: LEDGER_REPLAY (`check_head` off: B's
+ * rows are not compared). -1 when no block holds `c` (no transcript marks, rows above the first block, or inside the
+ * dock): the caller aligns by the screen. */
 #define LEDGER_REPLAY (-2)
 static int ledger_commit(const tui_t *t, const strvec_t *lines, int c, bool check_head) {
     const block_marks_t *o = &t->prev_blocks, *n = &t->blocks;

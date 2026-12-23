@@ -51,6 +51,15 @@ renders (the streaming reply from its last Markdown block on, a running tool car
 group, the welcome banner while its intro plays): held rows never scroll into scrollback; when the
 frame outgrows the screen they are clipped and the screen shows the frame's tail (omp: an unfinalized
 block never retires; the viewport shows its tail), and they are written to scrollback once they settle.
+The streaming reply's settled prefix is the rows of its Markdown above its last blank row; the connection line under
+a stalled reply is not part of it. The main transcript also marks where each of its blocks starts
+(`tui_mark_block`, the block's separator row first), and the commit point is kept by block like omp's history
+ledger: when rows already in scrollback change (a settled block above shrinking or growing: a retry note, a card
+settling), scrollback keeps its rows and the commit point moves with the block it lies in, never by the shift of the
+rows on screen (which a streaming table re-laying out in the same frame breaks: rows of the reply were counted as
+written and never reached the terminal); when that block's own rows in scrollback changed after all, or a block was
+inserted or removed above them, the frame replays history (screen and scrollback rewritten, omp `#checkEmitted` /
+`#checkFrontier`). The dock's pinned padding counts live rows from the same commit point.
 Once the viewport reached the screen bottom it keeps its height there when its content shrinks (an
 autocomplete list, picker or tall block going away): blank rows between the transcript and the dock hold the composer on
 the last row (omp's pinned viewport), so no row already in scrollback is shown or written again. Frames without a marked
@@ -73,9 +82,9 @@ each row written then erased to its end). Clearing screen and scrollback is rese
 full requests (`tui_request_full_render`: session replaced, transcript rebuilt, thinking visibility
 toggled) and settled resizes in `rebuild` mode (below); the clear is ED2 then ED3 (tmux scrolls an ED2'd
 screen into pane history, which ED3 then wipes). `tui_full_redraw_count` exposes the clears to tests, and
-`OMC_TUI_DEBUG=<file>` logs one line per frame (kind: first/diff/above/none/full:request/full:resize/
-resize:width/resize:height/resize:append/resize:alt, first changed row, viewport top, bytes written,
-old/new excerpt of the changed row).
+`OMC_TUI_DEBUG=<file>` logs one line per frame (kind: first/diff/above/above:committed/none/full:request/full:replay/
+full:resize/resize:width/resize:height/resize:append/resize:alt, first changed row, viewport top, commit point, hold,
+bytes written, old/new excerpt of the changed row).
 
 **Resize** is a transaction, ported from omp's tui.ts (`tui_handle_resize`, called on SIGWINCH). Every
 step of a burst is folded into burst flags (width changed, resized, shrank, grew, total grow), so a drag
@@ -101,7 +110,7 @@ scrollback once it settles. A size change while a fullscreen page is up repaints
 screen settles the same way when the page closes. 100 ms after a borrow settles a new size change paints
 directly (omp's echo suppression). omp differences left: omp's viewport is its live (unretired) blocks, so
 in `preserve` it writes the blocks that no longer fit after the resize into history again at the new
-width; omc has no block ledger and treats the rows above the repainted screen as history. The CPR is
+width; omc keeps no width record of its blocks and treats the rows above the repainted screen as history. The CPR is
 synchronous and untagged (omp tags each request with a cursor column), and the tmux replay does not
 REP-encode its padding.
 `tui_set_paint_listener` reports each written frame like omp's `TuiPaint` (rows newly committed to
