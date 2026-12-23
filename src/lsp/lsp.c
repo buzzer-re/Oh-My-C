@@ -1837,6 +1837,37 @@ static void ensure_open(lsp_client_t *c, const char *path) {
     free(uri);
 }
 
+/* openEditedDocuments: opens every existing file:// document a workspace edit changes text in that the client does not
+ * hold open; true when any was opened. A server answers for an unopened file from its index, which trails an edit made
+ * outside omc, so a caller that gets true re-issues its request for ranges computed against disk (omp 63506a4795) */
+static bool open_edited_documents(lsp_client_t *c, const json_t *edit) {
+    strvec_t uris = {0};
+    const char *k;
+    json_t *v, *dc;
+    json_obj_foreach(json_get_obj(edit, "changes"), i, k, v) if (json_len(v)) strvec_push(&uris, k);
+    json_arr_foreach(json_get_arr(edit, "documentChanges"), i, dc) {
+        const char *u = json_get_str(json_get(dc, "textDocument"), "uri");
+        if (!u || !json_get(dc, "edits")) continue;
+        json_t *x;
+        bool text = false;
+        json_arr_foreach(json_get_arr(dc, "edits"), j, x) if (json_get(x, "range") && json_get(x, "newText")) text = true;
+        if (text) strvec_push(&uris, u);
+    }
+    bool opened = false;
+    for (size_t i = 0; i < uris.n; i++) {
+        if (!str_starts(uris.v[i], "file://")) continue;
+        char *path = uri_to_path(uris.v[i]), *uri = path_to_uri(path);
+        if (!open_find(c, uri)) {
+            ensure_open(c, path);
+            if (open_find(c, uri)) opened = true;
+        }
+        free(uri);
+        free(path);
+    }
+    strvec_free(&uris);
+    return opened;
+}
+
 /* syncOpenFileFromDisk: push disk text for an open document whose overlay diverged from it; true when a didChange went out.
  * Not a use of the document, so a sync of every open one leaves idle ones to close. A file gone from disk is closed; one that
  * exists but cannot be read (a directory now, no permission, a FIFO) is closed with `close_unreadable`, else reported in *err. */
@@ -5331,9 +5362,16 @@ static void do_file_action(call_t *k, const char *resolved) {
             reply(k->out, "Error: new_name parameter required for rename", action, server, false, NULL);
             goto done;
         }
-        json_t *p = pos_params(uri, line0, col);
-        json_set_str(p, "newName", new_name);
-        json_t *r = REQ("textDocument/rename", p);
+        /* ranges for a file the server does not have open come from its index, which may predate an edit made outside
+         * omc: open those files and ask again until every edited file's ranges are computed against its disk text */
+        json_t *r;
+        for (;;) {
+            json_t *p = pos_params(uri, line0, col);
+            json_set_str(p, "newName", new_name);
+            r = REQ("textDocument/rename", p);
+            if (json_is_null(r) || !open_edited_documents(c, r)) break;
+            json_free(r);
+        }
         if (json_is_null(r)) output = xstrdup("Rename returned no edits");
         else if (json_get(args, "apply") && !json_get_bool(args, "apply", true)) {
             strvec_t pv = {0};

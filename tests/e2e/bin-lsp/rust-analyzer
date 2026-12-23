@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """A fake rust-analyzer for tests/e2e/lsp_reload.py: answers initialize, logs each message's method and params to
-$FAKE_LSP_LOG, and echoes request params back (with FAKE_LSP_ACTIONS, answers code actions and document symbols)."""
+$FAKE_LSP_LOG, and echoes request params back (with FAKE_LSP_ACTIONS, answers code actions and document symbols; with
+FAKE_LSP_RENAME, renames in the requested file and in c.rs beside it, whose range comes from a stale index while c.rs is
+not open)."""
 import json, os, sys
 
 log = os.environ.get("FAKE_LSP_LOG")
@@ -32,11 +34,14 @@ def send(o):
 
 
 note({"event": "start"})
+opened = set()
 while True:
     m = read()
     if m is None:
         break
     note({"method": m.get("method"), "hasParams": "params" in m, "params": m.get("params")})
+    if m.get("method") == "textDocument/didOpen":
+        opened.add(m["params"]["textDocument"]["uri"])
     if "id" not in m:
         if m.get("method") == "exit":
             break
@@ -52,5 +57,11 @@ while True:
     elif m.get("method") == "textDocument/documentSymbol" and os.environ.get("FAKE_LSP_ACTIONS"):
         rng = lambda a, b: {"start": {"line": a, "character": 0}, "end": {"line": b, "character": 1}}
         send({"jsonrpc": "2.0", "id": m["id"], "result": [{"name": "a", "kind": 12, "range": rng(0, 4), "selectionRange": rng(2, 2)}]})
+    elif m.get("method") == "textDocument/rename" and os.environ.get("FAKE_LSP_RENAME"):
+        rng = lambda a, b: {"start": {"line": 0, "character": a}, "end": {"line": 0, "character": b}}
+        uri, name = m["params"]["textDocument"]["uri"], m["params"]["newName"]
+        other = uri.rsplit("/", 1)[0] + "/c.rs"
+        edit = [{"range": rng(7, 8) if other in opened else rng(0, 3), "newText": name}]
+        send({"jsonrpc": "2.0", "id": m["id"], "result": {"changes": {uri: [{"range": rng(7, 8), "newText": name}], other: edit}}})
     else:
         send({"jsonrpc": "2.0", "id": m["id"], "result": {"echo": m.get("params", "absent")}})
