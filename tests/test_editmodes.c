@@ -616,6 +616,14 @@ static void test_sloppy_upstream(void) {
     }
     /* miss_with_cjk_content_returns_match_error_without_panicking */
     sl_case("ab戸cd\n", "@@:open a.txt\n@@:find\nwxyz\n@@:rep\nnew();\n", NULL, "did not match");
+    /* a_missed_find_does_not_suggest_replacing_an_unrelated_unicode_border: scored in characters, the border is no close
+     * fragment worth a retry payload (omp ca70cdcaf3) */
+    {
+        srun_t r = sl_run("a.txt", "┌──────┐\n", NULL, NULL, "@@:open a.txt\n@@:find\n新規作成\n@@:rep\n保存\n");
+        CHECK(r.is_error && strstr(r.text, "did not match") && !strstr(r.text, "@@:open a.txt"), "unicode border: %s", r.text);
+        srun_free(&r);
+        passed++;
+    }
     /* marker_glyphs_in_a_raw_pair_are_literal_file_text */
     sl_case("⟫⟪⟫d⟪\n", "@@:open a.txt\n@@:find\n⟫⟪⟫d⟪\n@@:rep\n戸", "戸\n", NULL);
     /* inspect_exposes_matcher_paths_and_entries (paths) */

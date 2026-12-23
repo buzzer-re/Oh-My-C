@@ -212,7 +212,17 @@ static void test_sqlite(void) {
     CHECK(!e && !strcmp(r, "| name     |\n| -------- |\n| user3000 |\n| user2999 |"), "raw order: %s", r);
     free(r);
     r = sqlite("", "q=SELECT id FROM users WHERE id BETWEEN 10 AND 20&limit=3&offset=2", &e);
-    expect_has("raw page", r, "| 12  |\n| 13  |\n| 14  |\n[More rows; append ?q=SELECT+id+FROM+users+WHERE+id+BETWEEN+10+AND+20&limit=3&offset=5");
+    expect_has("raw page", r, "| 12  |\n| 13  |\n| 14  |\n[More rows; append ?q=SELECT%20id%20FROM%20users%20WHERE%20id%20BETWEEN%2010%20AND%2020&limit=3&offset=5");
+    free(r);
+    /* a literal `+` stays `+` in ?q= and ?where=; the continuation encodes it (omp b9f077ebf5, a62e241e01) */
+    r = sqlite("", "q=SELECT id+10 AS x FROM users WHERE id BETWEEN 10 AND 20&limit=2&offset=0", &e);
+    expect_has("raw plus", r, "| 20  |\n| 21  |\n[More rows; append ?q=SELECT%20id%2B10%20AS%20x%20FROM%20users%20WHERE%20id%20BETWEEN%2010%20AND%2020&limit=2&offset=2");
+    free(r);
+    r = sqlite("", "q=SELECT%20id%2B10%20AS%20x%20FROM%20users%20WHERE%20id%20=%2042", &e);
+    expect_has("raw encoded plus", r, "| 52  |");
+    free(r);
+    r = sqlite("plain", "where=a+1>3&order=a:desc&limit=1", &e);
+    expect_has("where plus", r, "| 4   | four | given |\n[1 more rows; append :plain?limit=1&offset=1&where=a%2B1%3E3&order=a%3Adesc to the database path to continue]");
     free(r);
     r = sqlite("", "q=SELECT length(note), substr(name, 5), upper('x'), coalesce(NULL, 3) FROM users WHERE id = 42", &e);
     expect_has("raw funcs", r, "| 10000        | 0042            | X          | 3                 |");

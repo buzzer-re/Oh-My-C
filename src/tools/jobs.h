@@ -95,7 +95,9 @@ const char *job_id(const bgjob_t *job);
 volatile sig_atomic_t *job_cancel_flag(bgjob_t *job);
 bool job_killed(bgjob_t *job); /* the cancel came from jobs_cancel (a kill), not the session's teardown */
 void job_set_output(bgjob_t *job, const char *text); /* live output/progress shown by proc://<id> */
-void job_set_terminal(bgjob_t *job, char *text);     /* takes `text`: a settled job's unseen last lines */
+/* takes `text`: a settled shell child's unseen last lines and where the rest is; `spilled`: that is a session spill,
+ * not its proc:// streams (only then does a consumed row take the short grace) */
+void job_set_terminal(bgjob_t *job, char *text, bool spilled);
 /* the job's work ended at `at` (epoch ms), before its fn returns: its duration and the quiet-success check use it */
 void job_set_exited(bgjob_t *job, int64_t at);
 int64_t job_tail_seen(bgjob_t *job);                 /* the last stream-0 line an elapsed `wait` showed */

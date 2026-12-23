@@ -106,6 +106,11 @@ out=$(ws_search web/keenable 'site:github.com/x "exact phrase" foo after:2024 be
 out=$(ws_search web/keenable 'site:a.com' KEENABLE_API_KEY=keen-fake)
 [[ "$(ws_hdr)" == '/keenable/v1/search {"max_results": 10, "query": "a.com", "site": "a.com"} keen-fake None' ]] \
     && echo "   ok  web search: keenable site-only" || { echo "   FAIL web search keenable site-only: $(ws_hdr)"; fail=1; }
+# a space-separated directive value is adopted only when it fits: a hostname for site:, a date for after:/before:; prose
+# like "host: tgrep" or "after: 5 seconds" stays in the query (omp 8951d4e748, 5adc8e6860)
+out=$(ws_search web/keenable 'Agent host: tgrep retry after: 5 seconds site: docs.k8s.io/x' KEENABLE_API_KEY=keen-fake)
+[[ "$(ws_hdr)" == '/keenable/v1/search {"max_results": 10, "query": "Agent host: tgrep retry after: 5 seconds", "site": "docs.k8s.io"} keen-fake None' ]] \
+    && echo "   ok  web search: directive prose kept" || { echo "   FAIL web search directive prose: $(ws_hdr)"; fail=1; }
 # Sofya (omp aff70c46f9): bearer key, phrases and exclusions kept, site:/-site: as domain lists, a closed freshness range
 out=$(ws_search web/sofya 'site:github.com/x -site:spam.com "exact phrase" foo after:2024-01-01 before:2025-02-01 -bar' SOFYA_API_KEY=sofya-fake)
 sofya_req=$(tail -1 "$T/websearch.jsonl" | python3 -c "import json,sys; r=json.load(sys.stdin); print(r['path'], json.dumps(r['body'], sort_keys=True), r['headers'].get('authorization'))")

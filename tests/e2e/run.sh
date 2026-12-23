@@ -207,6 +207,10 @@ check "tool suggest one"  "Tool ast_grep not found. Did you mean grep?"  "$B" --
 check "tool suggest none" "Tool zzz_nope not found"  "$B" --model mock/mock-1 --no-session -p 'call:zzz_nope:{}'
 check "tool suggest mcp"  "Tool mcp__srv__read not found. Did you mean read?"  "$B" --model mock/mock-1 --no-session -p 'call:mcp__srv__read:{}'
 check "grep partial"   "Skipped missing paths: nope"     "$B" --model mock/mock-1 -p 'call:grep:{"pattern":"written","path":"a;nope"}'
+# a missing part of a `;` list stays whole: `notes/ wanted.md` is not searched as `notes/` + `wanted.md` (omp 09c6c3fb10)
+mkdir -p gl/notes && echo "GLMARK one" > gl/one.md && echo "GLMARK root" > gl/wanted.md && echo "GLMARK notes" > gl/notes/wanted.md
+check "grep list whole" 'Tool said: [one.md#H]|*1:GLMARK one||Skipped missing paths: notes/ wanted.md'  bash -c "cd gl && '$B' --model mock/mock-1 --no-session -p 'call:grep:{\"pattern\":\"GLMARK\",\"path\":\"one.md;notes/ wanted.md\"}' </dev/null | tr '\n' '|' | sed -E 's/#[0-9A-F]{4}/#H/'"
+rm -rf gl
 # grep v18.22: 10 matches per file across several files, cross-line rows numbered, binary files named only when they
 # match (a named one is searched as text), match lines only by default (omp 53058a755c, 1b7b9a6860, 390d9cd437)
 mkdir -p gq; for i in $(seq 1 12); do echo "gqx $i"; done > gq/many.txt; printf 'gqa\ngqb\nctx\n' > gq/x.txt; printf 'gqx\0bin\n' > gq/d.bin
@@ -1230,6 +1234,15 @@ check "lsp project config on" 'served'  bash -c 'cd lpc && "$0" --model mock/moc
 check "lsp project layer ignored" 'allowed'  bash -c 'cd lpc && "$0" --model mock/mock-1 -p "$1" | grep -q "Workspace diagnostics are disabled" && echo refused || echo allowed' "$B" "$(tc lsp '{"action":"diagnostics","file":"*","timeout":5}')"
 rm -f "$T/agent/config.yml"
 rm -rf lpc
+# workspace diagnostics resolve `tsc` (project bin, then PATH), never `npx tsc`, which would fetch the registry package
+# `tsc`; without one the TypeScript check is reported skipped (omp d87622bdd7)
+mkdir -p wtsc/node_modules/.bin && echo '{}' > wtsc/tsconfig.json && echo '{}' > wtsc/package.json
+printf 'lsp:\n  enabled: true\n' > "$T/agent/config.yml"
+check "lsp tsc skipped" 'Tool said: Workspace diagnostics (TypeScript (tsc --noEmit)):'$'\n''TypeScript check skipped: no `tsc` in node_modules/.bin or on PATH, so the workspace was not type checked. Install `typescript` to enable it.'  bash -c 'cd wtsc && env PATH=/usr/bin:/bin "$0" --model mock/mock-1 --no-session -p "$1"' "$B" "$(tc lsp '{"action":"diagnostics","file":"*"}')"
+printf '#!/bin/sh\necho "local tsc $*"; exit 2\n' > wtsc/node_modules/.bin/tsc && chmod +x wtsc/node_modules/.bin/tsc
+check "lsp tsc local" 'Tool said: Workspace diagnostics (TypeScript (tsc --noEmit)):'$'\n''local tsc --noEmit'  bash -c 'cd wtsc && "$0" --model mock/mock-1 --no-session -p "$1"' "$B" "$(tc lsp '{"action":"diagnostics","file":"*"}')"
+rm -f "$T/agent/config.yml"
+rm -rf wtsc
 # automatic session title (interactive only, like omp's autoTitle): fork side request returns a card title
 : > "$T/req.jsonl"
 check "print no title"  "0"  bash -c "env -u OMC_NO_TITLE '$B' --model mock/mock-1 -p 'bash:echo untitled' >/dev/null; grep -c '<title-request>' '$T/req.jsonl'"

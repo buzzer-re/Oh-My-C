@@ -1016,9 +1016,9 @@ static closest_t closest_fragment(const char *content, const char *pattern) {
         ranked_t r;
         ntext_init(&r.n, lines.v[i], strlen(lines.v[i]));
         if (r.n.n) {
-            size_t denom = MAX(MAX(pl, r.n.n), (size_t)1);
             size_t cn;
             uint32_t *cc = decode_n(r.n.text, r.n.n, &cn);
+            size_t denom = MAX(MAX(pn, cn), (size_t)1); /* in characters (omp ca70cdcaf3) */
             r.score = (double)pdist_distance(&d, cc, cn) / (double)denom;
             free(cc);
             r.line = lines.v[i];
@@ -1052,9 +1052,9 @@ static closest_t closest_fragment(const char *content, const char *pattern) {
                     if (!is_char && !is_tail) continue;
                     size_t end = start + width;
                     if (end > n->n || !char_boundary(n->text, n->n, end)) continue;
-                    size_t denom = MAX(MAX(pl, width), (size_t)1);
                     size_t cn;
                     uint32_t *cc = decode_n(n->text + start, width, &cn);
+                    size_t denom = MAX(MAX(pn, cn), (size_t)1);
                     double score = (double)pdist_distance(&d, cc, cn) / (double)denom;
                     free(cc);
                     if (score >= best.score) continue;

@@ -86,6 +86,21 @@ check("source actions listed", "0: [quickfix] Fix" in res[0] and "1: [source.org
       and "2:" not in res[0], res)
 check("symbol identifier line", "a @ line 3" in res[1], res)
 
+# a code action's context carries only the diagnostics at the request: covering the symbol's position, else with content
+# on the line (one ending at column zero stops before it); with neither line nor symbol, the whole file's (omp 4c53d6b626,
+# b55687add6); a first query opens the file, so its diagnostics are in before the code actions
+with open(os.path.join(work, "src", "b.rs"), "w") as f: f.write("pub fn b() {}\nfn c() {}\nlet xx = yyyy;\n")
+res, rows = run([lsp(action="symbols", file="src/b.rs"), lsp(action="code_actions", file="src/b.rs", line=3), lsp(action="code_actions", file="src/b.rs", line=3, symbol="yyyy"),
+                 lsp(action="code_actions", file="src/b.rs")], {"FAKE_LSP_DIAGS": "1"})
+ctx = [[d["message"] for d in r["params"]["context"]["diagnostics"]] for r in methods(rows, "textDocument/codeAction", "b.rs")
+       if r["params"]["context"].get("only") is None]
+check("code action diagnostics", ctx == [["d2", "d3"], ["d3"], ["d0", "d1", "d2", "d3"]], (ctx, res))
+with open(os.path.join(work, "src", "b.rs"), "w") as f: f.write("pub fn b() {}\n")
+
+# a ContentModified cancellation is retried once, on a single-root server too (omp b9eb1112ef)
+res, rows = run([lsp(action="hover", file="src/a.rs", line=1, symbol="a")], {"FAKE_LSP_MODIFIED": "1"})
+check("content modified retried", len(methods(rows, "textDocument/hover", "a.rs")) == 2 and "-32801" not in res[0], (res, rows))
+
 # rename: a file the edit touches that the server did not have open is opened and the rename asked again, so its ranges
 # come from disk text, not a stale index (omp 63506a4795)
 res, rows = run([lsp(action="rename", file="src/a.rs", line=1, symbol="a", new_name="z")], {"FAKE_LSP_RENAME": "1"})

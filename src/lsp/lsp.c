@@ -1201,14 +1201,40 @@ static char *exit_message(lsp_client_t *c) {
     return r;
 }
 
-/* sendRequest: result (owned, json null for null) or NULL with *err and the outcome code.
- * timeout_ms > 0 is an explicit request timeout (LspRequestTimeoutError); otherwise the budget deadline bounds it. */
-static json_t *request_ex(lsp_client_t *c, const char *method, json_t *params, int64_t timeout_ms, budget_t *bg,
-                          char **err, int *code, json_t **err_data, int64_t *err_code) {
+static bool budget_expired(const budget_t *bg) {
+    return bg && ((bg->deadline && mono_ms() >= bg->deadline) || (bg->cancel && *bg->cancel));
+}
+
+/* client.projectLoaded: until the server's initial project load ends (or `until`, mono ms, when nonzero) */
+static void wait_loaded(lsp_client_t *c, const budget_t *bg, int64_t until) {
+    pthread_mutex_lock(&c->mu);
+    while (!c->project_loaded && c->alive && mono_ms() < c->project_deadline && (!until || mono_ms() < until) &&
+           !budget_expired(bg)) {
+        int64_t silent_until = __atomic_load_n(&c->silent_until, __ATOMIC_ACQUIRE);
+        if (!c->progress_seen && silent_until && mono_ms() >= silent_until) {
+            c->project_loaded = true; /* a server that never reports progress */
+            break;
+        }
+        struct timespec ts;
+        clock_gettime(CLOCK_REALTIME, &ts);
+        ts.tv_nsec += 20000000;
+        if (ts.tv_nsec >= 1000000000) {
+            ts.tv_sec++;
+            ts.tv_nsec -= 1000000000;
+        }
+        pthread_cond_timedwait(&c->cv, &c->mu, &ts);
+    }
+    pthread_mutex_unlock(&c->mu);
+}
+
+/* sendRequestOnce: result (owned, json null for null) or NULL with *err and the outcome code; `params` stays the
+ * caller's. timeout_ms > 0 is an explicit request timeout (LspRequestTimeoutError); otherwise the budget deadline (else
+ * 30 s) bounds it. */
+static json_t *request_once(lsp_client_t *c, const char *method, json_t *params, int64_t timeout_ms, budget_t *bg,
+                            char **err, int *code, json_t **err_data, int64_t *err_code) {
     *err = NULL;
     if (code) *code = RQ_OK;
     if (!c->alive || __atomic_load_n(&c->ts_exited, __ATOMIC_ACQUIRE)) {
-        json_free(params);
         *err = exit_message(c);
         if (code) *code = RQ_EXITED;
         return NULL;
@@ -1225,6 +1251,7 @@ static json_t *request_ex(lsp_client_t *c, const char *method, json_t *params, i
     if (params) json_set(msg, "params", params);
     __atomic_store_n(&c->last_activity, mono_ms(), __ATOMIC_RELEASE);
     send_json(c, msg);
+    if (params) json_take(msg, "params"); /* back to the caller */
     json_free(msg);
     json_t *result = NULL;
     int64_t start = mono_ms();
@@ -1280,6 +1307,33 @@ static json_t *request_ex(lsp_client_t *c, const char *method, json_t *params, i
     json_free(p->resp);
     free(p);
     return result;
+}
+
+/* sendRequest (takes `params`): a ContentModified (-32801) cancellation, sent when the server's state changed under the
+ * request (another document synced, a watched file changed, a project still loading), is retried once after the project
+ * load, within what is left of the first attempt's budget; a command is never re-run, the server may have acted on it
+ * (omp b9eb1112ef) */
+static json_t *request_ex(lsp_client_t *c, const char *method, json_t *params, int64_t timeout_ms, budget_t *bg,
+                          char **err, int *code, json_t **err_data, int64_t *err_code) {
+    int64_t started = mono_ms(), ecode = 0;
+    json_t *data = NULL;
+    json_t *r = request_once(c, method, params, timeout_ms, bg, err, code, &data, &ecode);
+    if (!r && ecode == -32801 && strcmp(method, "workspace/executeCommand") != 0) {
+        int64_t deadline = timeout_ms > 0 ? started + timeout_ms : bg && bg->deadline ? 0 : started + 30000;
+        wait_loaded(c, bg, deadline);
+        if ((!deadline || mono_ms() < deadline) && !budget_expired(bg)) {
+            free(*err);
+            json_free(data);
+            data = NULL;
+            ecode = 0;
+            r = request_once(c, method, params, deadline ? MAX((int64_t)1, deadline - mono_ms()) : 0, bg, err, code, &data, &ecode);
+        }
+    }
+    json_free(params);
+    if (err_data) *err_data = data;
+    else json_free(data);
+    if (err_code) *err_code = ecode;
+    return r;
 }
 
 static json_t *request(lsp_client_t *c, const char *method, json_t *params, budget_t *bg, char **err, int *code) {
@@ -2045,30 +2099,9 @@ static bool supports_pull(lsp_client_t *c) {
     return r;
 }
 
-static bool budget_expired(const budget_t *bg) {
-    return bg && ((bg->deadline && mono_ms() >= bg->deadline) || (bg->cancel && *bg->cancel));
-}
-
-
 /* waitForProjectLoaded */
 static void wait_project_loaded(lsp_client_t *c, const budget_t *bg) {
-    pthread_mutex_lock(&c->mu);
-    while (!c->project_loaded && c->alive && mono_ms() < c->project_deadline && !budget_expired(bg)) {
-        int64_t silent_until = __atomic_load_n(&c->silent_until, __ATOMIC_ACQUIRE);
-        if (!c->progress_seen && silent_until && mono_ms() >= silent_until) {
-            c->project_loaded = true; /* a server that never reports progress */
-            break;
-        }
-        struct timespec ts;
-        clock_gettime(CLOCK_REALTIME, &ts);
-        ts.tv_nsec += 20000000;
-        if (ts.tv_nsec >= 1000000000) {
-            ts.tv_sec++;
-            ts.tv_nsec -= 1000000000;
-        }
-        pthread_cond_timedwait(&c->cv, &c->mu, &ts);
-    }
-    pthread_mutex_unlock(&c->mu);
+    wait_loaded(c, bg, 0);
     if (is_rust_analyzer(c) && !budget_expired(bg)) {
         /* waitForRustAnalyzerWorkspace: poll rust-analyzer/analyzerStatus until it stops reporting a load (best effort) */
         int64_t end = mono_ms() + 5000;
@@ -3562,15 +3595,26 @@ static char *workspace_diagnostics(const char *cwd, budget_t *bg) {
     typedef struct {
         const char *desc;
         const char *argv[5];
+        const char *skipped; /* reported in place of checker output when there is no argv */
     } pt_t;
     pt_t pts[4];
     int n = 0;
+    char *tsc = NULL;
 #define MARK(f) ({ char *p_ = path_join(cwd, f); bool e_ = fs_exists(p_); free(p_); e_; })
-    if (MARK("Cargo.toml")) pts[n++] = (pt_t){"Rust (cargo check)", {"cargo", "check", "--message-format=short", NULL}};
-    if (MARK("tsconfig.json")) pts[n++] = (pt_t){"TypeScript (tsc --noEmit)", {"npx", "tsc", "--noEmit", NULL}};
-    if (MARK("go.work")) pts[n++] = (pt_t){"Go workspace (go build)", {"go", "build", "./...", NULL}};
-    else if (MARK("go.mod")) pts[n++] = (pt_t){"Go (go build)", {"go", "build", "./...", NULL}};
-    if (MARK("pyproject.toml") || MARK("pyrightconfig.json")) pts[n++] = (pt_t){"Python (pyright)", {"pyright", NULL}};
+    if (MARK("Cargo.toml")) pts[n++] = (pt_t){"Rust (cargo check)", {"cargo", "check", "--message-format=short", NULL}, NULL};
+    if (MARK("tsconfig.json")) {
+        /* resolved like the language servers (project bin, then PATH), never through a package runner: `npx tsc`
+         * without a local `typescript` downloads and runs the unrelated registry package `tsc` (omp d87622bdd7) */
+        tsc = resolve_command("tsc", cwd);
+        pts[n++] = tsc ? (pt_t){"TypeScript (tsc --noEmit)", {tsc, "--noEmit", NULL}, NULL}
+                       : (pt_t){"TypeScript (tsc --noEmit)",
+                                {NULL},
+                                "TypeScript check skipped: no `tsc` in node_modules/.bin or on PATH, so the workspace was not type "
+                                "checked. Install `typescript` to enable it."};
+    }
+    if (MARK("go.work")) pts[n++] = (pt_t){"Go workspace (go build)", {"go", "build", "./...", NULL}, NULL};
+    else if (MARK("go.mod")) pts[n++] = (pt_t){"Go (go build)", {"go", "build", "./...", NULL}, NULL};
+    if (MARK("pyproject.toml") || MARK("pyrightconfig.json")) pts[n++] = (pt_t){"Python (pyright)", {"pyright", NULL}, NULL};
 #undef MARK
     if (!n) {
         return xstrdup("Workspace diagnostics (Unknown project type):\nCannot detect project type. Supported: Rust (Cargo.toml), "
@@ -3579,11 +3623,12 @@ static char *workspace_diagnostics(const char *cwd, budget_t *bg) {
     sb_t desc = SB_INIT, out = SB_INIT;
     for (int i = 0; i < n; i++) {
         sb_appendf(&desc, "%s%s", i ? " + " : "", pts[i].desc);
-        char *o = run_checker(cwd, pts[i].argv, bg);
+        char *o = pts[i].argv[0] ? run_checker(cwd, pts[i].argv, bg) : xstrdup(pts[i].skipped);
         if (n == 1) sb_append(&out, o);
         else sb_appendf(&out, "%s=== %s ===\n%s", i ? "\n\n" : "", pts[i].desc, o);
         free(o);
     }
+    free(tsc);
     char *r = xasprintf("Workspace diagnostics (%s):\n%s", sb_cstr(&desc), sb_cstr(&out));
     sb_free(&desc);
     sb_free(&out);
@@ -4793,6 +4838,26 @@ done:
     vec_free(&servers);
 }
 
+static int pos_cmp(int64_t al, int64_t ac, int64_t bl, int64_t bc) { return al != bl ? (al < bl ? -1 : 1) : ac < bc ? -1 : ac > bc; }
+
+/* codeActionDiagnostics (omp 4c53d6b626, b55687add6): what a code_actions request puts in its CodeActionContext, since
+ * servers synthesize quick fixes for every diagnostic there. col >= 0 (a symbol pinned it): the diagnostics covering
+ * that position (a range ends before its end; an empty one covers exactly its point); col < 0: those with content on
+ * `line` (a range ending at column zero stops before it, unless it starts there). Filters `diags` in place. */
+static void code_action_diagnostics(json_t *diags, int64_t line, int64_t col) {
+    for (size_t i = json_len(diags); i-- > 0;) {
+        const json_t *r = json_get(json_at(diags, i), "range"), *s = json_get(r, "start"), *e = json_get(r, "end");
+        int64_t sl = json_get_int(s, "line", 0), sc = json_get_int(s, "character", 0);
+        int64_t el = json_get_int(e, "line", 0), ec = json_get_int(e, "character", 0);
+        bool keep;
+        if (col >= 0)
+            keep = (pos_cmp(sl, sc, line, col) <= 0 && pos_cmp(line, col, el, ec) < 0) ||
+                   (sl == el && sc == ec && sl == line && sc == col);
+        else keep = sl <= line && el >= line && (el > line || ec > 0 || sl == line);
+        if (!keep) json_free(json_arr_remove(diags, i));
+    }
+}
+
 static json_t *pos_params(const char *uri, int64_t line0, int64_t col) {
     json_t *p = json_obj(), *td = json_obj(), *pos = json_obj();
     json_set_str(td, "uri", uri);
@@ -5136,6 +5201,8 @@ static void do_file_action(call_t *k, const char *resolved) {
                 goto done;
             }
         }
+        /* a request naming neither a line nor a symbol keeps the whole file's diagnostics */
+        if (has_line || (symbol && *symbol)) code_action_diagnostics(diags, line0, symbol && *symbol ? col : -1);
         const char *query = json_get_str(args, "query");
         bool apply = json_get_bool(args, "apply", false) && json_is_bool(json_get(args, "apply"));
         json_t *p = json_obj(), *td = json_obj(), *range = json_obj(), *st = json_obj(), *en = json_obj(), *ctx = json_obj();
