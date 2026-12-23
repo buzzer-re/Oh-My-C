@@ -563,6 +563,41 @@ static void test_encrypted_reasoning_trace(void) {
     msg = oaic_stream_finish(st, rc, NULL);
     CHECK_STR(json_get_str(block_of(msg, "thinking", 0), "thinking"), "rthm, plan");
     json_free(msg);
+    /* a run is classified whole (omp b74e6928ac, ed5dcc48e8): once plain, trace-shaped prose later in it stays visible,
+     * and a trace followed by prose in the same run is prose */
+    st = oaic_stream_new(&t.m, NULL, NULL);
+    rc = feed_sse(oaic_stream_on_sse, st,
+                  "data: {\"id\":\"c\",\"choices\":[{\"index\":0,\"delta\":{\"reasoning\":\"Plan: \"}}]}\n\n"
+                  "data: {\"id\":\"c\",\"choices\":[{\"index\":0,\"delta\":{\"reasoning\":\"rt1.2.QUJD\"}}]}\n\n"
+                  "data: {\"id\":\"c\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\n",
+                  4096);
+    msg = oaic_stream_finish(st, rc, NULL);
+    CHECK_STR(json_get_str(block_of(msg, "thinking", 0), "thinking"), "Plan: rt1.2.QUJD");
+    json_free(msg);
+    st = oaic_stream_new(&t.m, NULL, NULL);
+    rc = feed_sse(oaic_stream_on_sse, st,
+                  "data: {\"id\":\"c\",\"choices\":[{\"index\":0,\"delta\":{\"reasoning\":\"rt1.2.QUJD\"}}]}\n\n"
+                  "data: {\"id\":\"c\",\"choices\":[{\"index\":0,\"delta\":{\"reasoning\":\" then\"}}]}\n\n"
+                  "data: {\"id\":\"c\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\n",
+                  4096);
+    msg = oaic_stream_finish(st, rc, NULL);
+    CHECK_STR(json_get_str(block_of(msg, "thinking", 0), "thinking"), "rt1.2.QUJD then");
+    json_free(msg);
+    /* replay: only a turn's first trace, and it wins the reasoning field over plain reasoning (omp 8d8f95e6c1) */
+    msgs = json_arr();
+    json_push(msgs, J("{\"role\":\"user\",\"content\":\"hi\"}"));
+    json_push(msgs, J("{\"role\":\"assistant\",\"api\":\"openai-completions\",\"provider\":\"subq\",\"model\":\"subq-savant-1.4\","
+                      "\"stopReason\":\"stop\",\"content\":[{\"type\":\"redactedThinking\",\"data\":\"rt1.2.QUFB\"},"
+                      "{\"type\":\"thinking\",\"thinking\":\"plain\",\"thinkingSignature\":\"reasoning\"},"
+                      "{\"type\":\"redactedThinking\",\"data\":\"rt1.3.QkJC\"},{\"type\":\"text\",\"text\":\"ok\"}]}"));
+    json_push(msgs, J("{\"role\":\"user\",\"content\":\"again\"}"));
+    ctx = (ai_context_t){.messages = msgs};
+    json_set_bool(t.m.compat, "replayReasoningContent", true);
+    p = oaic_build_request(&t.m, &ctx, &o);
+    CHECK_STR(json_get_str(json_at(json_get(p, "messages"), 1), "reasoning"), "rt1.2.QUFB");
+    json_free(p);
+    json_free(msgs);
+    json_del(t.m.compat, "replayReasoningContent");
     /* a trace held when the stream drops is content: the turn is incomplete */
     st = oaic_stream_new(&t.m, NULL, NULL);
     rc = feed_sse(oaic_stream_on_sse, st, "data: {\"id\":\"c\",\"choices\":[{\"index\":0,\"delta\":{\"reasoning\":\"rt1.2.QU\"}}]}\n\n", 4096);

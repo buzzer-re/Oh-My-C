@@ -585,6 +585,21 @@ static void convert_assistant(json_t *out, const json_t *msg, const ai_model_t *
             else if (n_think > 0 && !think_as_text) json_set(am, field, json_strn(thinking.s, thinking.len));
         }
     }
+    /* encrypted reasoning traces replay on the configured reasoning field, where the endpoint decrypts them back into its
+     * prompt; they are stored as redacted thinking, never as visible thinking text. Only the first replays (SubQ ignores
+     * the field when two are joined), and it wins over replayed plain reasoning, which would corrupt it (omp
+     * 6bdd73ac65, 8d8f95e6c1) */
+    if (oai_cbool(m, over, "encryptedReasoningTrace", false)) {
+        json_arr_foreach(content, ti, blk) {
+            const char *d = json_get_str(blk, "data");
+            if (!str_eq(json_get_str(blk, "type"), "redactedThinking") || !oai_encrypted_reasoning_trace(d)) continue;
+            json_set_str(am, rc_field, d);
+            static const char *const fields[] = {"reasoning_content", "reasoning", "reasoning_text"};
+            for (size_t k = 0; k < ARRAY_LEN(fields); k++)
+                if (!str_eq(fields[k], rc_field)) json_del(am, fields[k]);
+            break;
+        }
+    }
     bool can_synth = rc_tools && rc_synth && (str_eq(fmt, "openai") || str_eq(fmt, "openrouter") || str_eq(fmt, "zai"));
     bool needs = rc_all || n_tools > 0;
     bool has_rf = has_key(am, "reasoning_content") || has_key(am, "reasoning") || has_key(am, "reasoning_text") ||
@@ -600,19 +615,6 @@ static void convert_assistant(json_t *out, const json_t *msg, const ai_model_t *
     if (n_tools > 0 && can_synth && !has_rf) {
         json_set_str(am, rc_field, ".");
         has_rf = true;
-    }
-    /* encrypted reasoning traces replay on the configured reasoning field, where the endpoint decrypts them back into its
-     * prompt; they are stored as redacted thinking, never as visible thinking text */
-    if (same_model && oai_cbool(m, over, "encryptedReasoningTrace", false) && !json_truthy(json_get(am, rc_field))) {
-        sb_t traces = SB_INIT;
-        json_arr_foreach(content, ti, blk) {
-            const char *d = json_get_str(blk, "data");
-            if (!str_eq(json_get_str(blk, "type"), "redactedThinking") || !oai_encrypted_reasoning_trace(d)) continue;
-            if (traces.len) sb_putc(&traces, '\n');
-            sb_append(&traces, d);
-        }
-        if (traces.len) json_set(am, rc_field, json_strn(traces.s, traces.len));
-        sb_free(&traces);
     }
     if (n_tools > 0) {
         json_t *tcs = json_arr();
@@ -1256,6 +1258,15 @@ typedef struct {
     json_t *obj_args; /* object-shaped arguments (MiniMax) */
 } oaic_tc_t;
 
+/* TraceRun: one reasoning field's run, held while it can still be `rt1.<digits>.<base64>` */
+typedef struct {
+    sb_t held;
+    bool plain;     /* the run stopped matching: it streams as thinking */
+    int fixed;      /* characters of `rt1.` matched */
+    int digits;
+    int64_t body;   /* body characters after the second `.`, -1 before it */
+} trace_run_t;
+
 struct oaic_stream {
     ai_builder_t b;
     const ai_model_t *m;
@@ -1283,10 +1294,9 @@ struct oaic_stream {
     /* Copilot AI credits (omp c2a5976c46): the `copilot_usage` frame of the finishing (or a trailing usage-only) chunk */
     bool reports_aiu;
     json_t *copilot_aiu;
-    /* compat.encryptedReasoningTrace (SubQ): reasoning deltas held while they can still be an `rt1.` trace */
+    /* compat.encryptedReasoningTrace (SubQ): each reasoning field's run held while it can still be an `rt1.` trace */
     bool enc_trace;
-    sb_t held;
-    const char *held_field;
+    trace_run_t runs[3]; /* reasoning_content, reasoning, reasoning_text */
 };
 
 /* a finished reply of a reports-aiu row waits for its billing frame; a failed one never does */
@@ -1303,6 +1313,7 @@ oaic_stream_t *oaic_stream_new(const ai_model_t *m, ai_event_cb cb, void *ud) {
     s->opaque_replay = oai_cbool(m, NULL, "reasoningOpaqueReplay", false);
     s->reports_aiu = ai_reports_aiu(m);
     s->enc_trace = oai_cbool(m, NULL, "encryptedReasoningTrace", false);
+    for (size_t i = 0; i < ARRAY_LEN(s->runs); i++) s->runs[i].body = -1;
     if (json_is_str(model_compat_get(m, "streamMarkupHealingPattern"))) {
         s->heal = xmalloc(sizeof(*s->heal));
         think_heal_init(s->heal);
@@ -1381,29 +1392,21 @@ static void accumulate_detail(json_t *details, const json_t *d) {
     }
 }
 
-/* isEncryptedReasoningTrace / ...Prefix: SubQ Savant's opaque `rt1.<version>.<base64>` reasoning trace, and every string
- * that could still become one (a trace splits across deltas) */
+/* isEncryptedReasoningTrace: SubQ Savant's opaque `rt1.<version>.<base64>` reasoning trace */
 static bool trace_b64(const char *p, const char *e) {
     for (; p < e; p++)
         if (!isalnum((unsigned char)*p) && *p != '+' && *p != '/' && *p != '=') return false;
     return true;
 }
 
-static bool trace_shape(const char *t, size_t n, bool prefix) {
-    if (n < 3) return prefix && !strncmp("rt1", t, n);
-    if (strncmp(t, "rt1", 3)) return false;
-    const char *p = t + 3, *e = t + n;
-    if (p == e) return prefix;
-    if (*p++ != '.') return false;
-    const char *d = p;
+bool oai_encrypted_reasoning_trace(const char *t) {
+    if (!t || strncmp(t, "rt1.", 4)) return false;
+    const char *p = t + 4, *d = p, *e = t + strlen(t);
     while (p < e && isdigit((unsigned char)*p)) p++;
-    if (p == e) return prefix;
-    if (*p != '.' || (!prefix && p == d)) return false;
+    if (p == d || p == e || *p != '.') return false;
     p++;
-    return trace_b64(p, e) && (prefix || p < e);
+    return p < e && trace_b64(p, e);
 }
-
-bool oai_encrypted_reasoning_trace(const char *t) { return t && trace_shape(t, strlen(t), false); }
 
 static void thinking_delta(oaic_stream_t *s, const char *t, size_t n, const char *sig) {
     if (!n) return;
@@ -1414,32 +1417,71 @@ static void thinking_delta(oaic_stream_t *s, const char *t, size_t n, const char
     if (fresh) json_set_bool(json_at(s_content(s), (size_t)s->b.cur_index), "summary", false);
 }
 
-/* flushHeldEncryptedReasoning: a held complete trace becomes a redactedThinking block (replayed on the reasoning field,
- * where the endpoint decrypts it into its prompt); held text that is no trace is ordinary thinking */
-static void flush_held_trace(oaic_stream_t *s) {
-    if (!s->held_field) return;
-    const char *field = s->held_field;
-    s->held_field = NULL;
-    if (trace_shape(s->held.s ? s->held.s : "", s->held.len, false)) aib_redacted_thinking(&s->b, sb_cstr(&s->held));
-    else thinking_delta(s, s->held.s, s->held.len, field);
-    sb_clear(&s->held);
+/* EncryptedTraceHold (omp b74e6928ac): each reasoning field's run is classified as a whole, a trace exactly when its whole
+ * text is `rt1.<digits>.<base64>`. TraceRun#extend advances the match over `t`; false once the run cannot be a trace */
+static bool trace_extend(trace_run_t *r, const char *t, size_t n) {
+    size_t i = 0;
+    for (; i < n && r->body < 0; i++) {
+        char c = t[i];
+        if (r->fixed < 4) {
+            if (c != "rt1."[r->fixed]) return false;
+            r->fixed++;
+        } else if (c >= '0' && c <= '9') r->digits++;
+        else if (c == '.' && r->digits > 0) r->body = 0;
+        else return false;
+    }
+    if (r->body < 0) return true;
+    if (!trace_b64(t + i, t + n)) return false;
+    r->body += (int64_t)(n - i);
+    return true;
 }
 
-/* pushReasoningField: with compat.encryptedReasoningTrace, deltas that can still be a trace are held so no fragment
- * renders as thinking (omp 095302eeaa, 1b89fe0b08) */
+static const char *const TRACE_FIELDS[] = {"reasoning_content", "reasoning", "reasoning_text"};
+
+/* EncryptedTraceHold.end: a visible answer, a tool call, other reasoning or the stream's end closes every run. A complete
+ * trace becomes a redactedThinking block (replayed on the reasoning field, where the endpoint decrypts it into its prompt),
+ * anything else is ordinary thinking; a trace that is a prefix of another field's trace is that trace mirrored, dropped */
+static void flush_held_trace(oaic_stream_t *s) {
+    for (size_t i = 0; i < ARRAY_LEN(s->runs); i++) {
+        trace_run_t *r = &s->runs[i];
+        if (!r->held.len) continue;
+        bool complete = r->body > 0, mirrored = false;
+        for (size_t k = 0; k < ARRAY_LEN(s->runs) && !mirrored; k++) {
+            const trace_run_t *o = &s->runs[k];
+            mirrored = k != i && o->held.len && o->body > 0 && o->held.len >= r->held.len &&
+                       !memcmp(o->held.s, r->held.s, r->held.len) && (o->held.len > r->held.len || k < i);
+        }
+        if (mirrored) continue;
+        if (complete) aib_redacted_thinking(&s->b, sb_cstr(&r->held));
+        else thinking_delta(s, r->held.s, r->held.len, TRACE_FIELDS[i]);
+    }
+    for (size_t i = 0; i < ARRAY_LEN(s->runs); i++) {
+        sb_free(&s->runs[i].held);
+        s->runs[i] = (trace_run_t){.body = -1};
+    }
+}
+
+/* pushReasoningField: with compat.encryptedReasoningTrace, a field's run is held while it can still be a trace, so no
+ * fragment renders as thinking; once it cannot, its held text and the rest of the run stream as thinking (trace-shaped
+ * prose later in that run stays visible) */
 static void reasoning_field_delta(oaic_stream_t *s, const char *field, const char *t, size_t n) {
-    if (!s->enc_trace) {
+    size_t idx = 0;
+    while (idx < ARRAY_LEN(TRACE_FIELDS) && strcmp(TRACE_FIELDS[idx], field)) idx++;
+    if (!s->enc_trace || idx == ARRAY_LEN(TRACE_FIELDS)) {
         thinking_delta(s, t, n, field);
         return;
     }
-    sb_appendn(&s->held, t, n);
-    if (trace_shape(s->held.s, s->held.len, true)) {
-        s->held_field = field;
-        return;
+    trace_run_t *r = &s->runs[idx];
+    if (r->plain) {
+        thinking_delta(s, t, n, field);
+    } else if (trace_extend(r, t, n)) {
+        sb_appendn(&r->held, t, n);
+    } else {
+        sb_appendn(&r->held, t, n);
+        r->plain = true;
+        thinking_delta(s, r->held.s, r->held.len, field);
+        sb_clear(&r->held);
     }
-    s->held_field = NULL;
-    thinking_delta(s, s->held.s, s->held.len, field);
-    sb_clear(&s->held);
 }
 
 static void heal_emit(void *ud, int kind, const char *t, size_t n) {
@@ -1758,7 +1800,7 @@ static void free_stream(oaic_stream_t *s) {
     json_free(s->copilot_aiu);
     free(s->msg_sig_field);
     free(s->msg_sig);
-    sb_free(&s->held);
+    for (size_t i = 0; i < ARRAY_LEN(s->runs); i++) sb_free(&s->runs[i].held);
     aib_free(&s->b);
     free(s);
 }
