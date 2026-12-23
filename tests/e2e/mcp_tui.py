@@ -131,7 +131,7 @@ if reqlog:
     msgs = last[-1]["messages"] if last else []
     sysp = json.dumps(last[-1]["messages"][0]) if last else ""
     if (len(msgs) < 2 or json.dumps(msgs[-2]) != json.dumps({"role": "user", "content": [{"type": "text", "text": want}]})
-            or "MCP server instructions." in sysp or "mcp-instructions" in json.dumps(msgs)):
+            or "### demo\n" in sysp or "mcp-instructions" in json.dumps(msgs)):
         print("mcp tui FAIL: mount notice request:", json.dumps(msgs[-3:])[:1200])
         finish(1)
 # /mcp disable|enable of a discovered server: no definition copied into the user config, no "(scope config)"
