@@ -187,6 +187,12 @@ int tui_history_hold(const tui_t *t);
 int tui_committed_rows(const tui_t *t);
 /* Called while rendering: frame rows from `row` on (absolute) are the dock under the transcript (composer chrome). */
 void tui_mark_dock(tui_t *t, size_t row);
+/* Called while rendering: a transcript block (`key`: the same pointer every frame, also while it draws no rows) starts
+ * at frame row `row`. Rows in native scrollback are kept by block, like omp's history ledger: a block wholly in
+ * scrollback that changes leaves scrollback alone and only moves the rows after it; a change to the rows of the
+ * block scrollback ends in that are already there, or a block inserted or removed above them, replays the history
+ * (screen and scrollback rewritten). Without marks the renderer follows the rows on screen. */
+void tui_mark_block(tui_t *t, size_t row, const void *key);
 /* screen rows above the last frame's dock: what a live transcript block can show (0: unknown) */
 int tui_screen_rows_above_dock(const tui_t *t);
 /* tui.screen: fullscreen: the alternate screen for the session, the dock (tui_mark_dock) pinned to the bottom and the

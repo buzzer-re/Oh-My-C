@@ -45,6 +45,7 @@ typedef struct {
                          * display.toolActivity: hidden (omp ToolActivityComponent) */
     int64_t cache_miss; /* assistant: prompt tokens reprocessed after a cache invalidation (0 = no marker) */
     int fence_stable;   /* streaming assistant: rows of its render that an open fence's finished lines settle (-1 none) */
+    int body_rows;      /* assistant: rows of its last render that are the reply itself (no connection line or markers) */
     json_t *tool_images; /* assistant: {toolCallId: [image blocks]} of its grouped reads (setToolResultImages) */
     json_t *images;      /* user: the prompt's attached image blocks, drawn under the bubble (NULL when none) */
     char *caption;       /* usage row: its step's caption (display.stepSummaries), NULL until it lands */

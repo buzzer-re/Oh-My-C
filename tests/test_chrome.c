@@ -7,6 +7,7 @@
  * foreground, background and attributes. The wordmark rows only compare the logo cells (omc
  * draws `omc` and its own version where omp draws `omp v19.4.0`). */
 #include "coding/app.h"
+#include "coding/reqtrace.h"
 #include "config/settings.h"
 #include "core/fs.h"
 #include "session/session.h"
@@ -551,6 +552,35 @@ static void test_fence_settles(ui_t *u) {
     v->streaming = false;
 }
 
+/* a stalled reply's connection line is not a finished block of the reply: the table being written above it stays
+ * held (omp: the stable head is the reply's settled Markdown) */
+static void test_connection_line_holds(ui_t *u) {
+    settings_set_global("display.requestStatusDelaySeconds", json_num(0));
+    u->chat = ui_transcript_new(false);
+    u->chat->base.tui = u->tui;
+    msgview_t *v = mv_new(MV_ASSISTANT);
+    v->msg = json_parse_str("{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":"
+                            "\"Intro\\n\\n| a | b |\\n|---|---|\\n| 1 | 2 |\"}]}");
+    v->streaming = true;
+    v->revealed = (size_t)-1;
+    ai_model_t m = {.id = "mock-1", .provider = "mock", .base_url = "http://127.0.0.1:9/v1"};
+    reqmon_t *mon = reqmon_new();
+    v->trace = reqtrace_ref(reqmon_begin(mon, &m));
+    ai_provider_retry_t r = {.at = now_ms(), .attempt = 1, .max_attempts = 3, .status = 529, .reason = "Overloaded", .delay_ms = 60000};
+    reqtrace_observer(v->trace)->on_retry(reqtrace_observer(v->trace)->ud, &r);
+    add_view(u, v);
+    tui_render_now(u->tui); /* a frame starts with no hold */
+    strvec_t out = {0};
+    tui_component_render(&u->chat->base, 80, &out);
+    /* Intro, blank, the table's 5 rows, blank, the connection line: held from the table */
+    CHECK(out.n == 9 && v->req_shown && tui_history_hold(u->tui) == 2, "hold at row %d of %zu", tui_history_hold(u->tui),
+          out.n);
+    strvec_free(&out);
+    v->streaming = false;
+    reqmon_free(mon);
+    settings_set_global("display.requestStatusDelaySeconds", NULL);
+}
+
 /* a sent prompt's attached images draw under the bubble where the terminal draws images; without an image protocol the
  * bubble stays alone (omp ef7537bba6) */
 static void test_user_images(void) {
@@ -603,6 +633,7 @@ int main(void) {
     test_recovered_note(u);
     test_todo_hud(u);
     test_fence_settles(u);
+    test_connection_line_holds(u);
     test_user_images();
     fs_rm_rf(dir);
     free(dir);
