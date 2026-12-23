@@ -182,6 +182,7 @@ struct tui {
         int rows, total;   /* the last frame's window rows and transcript rows */
         int offset, dock_first; /* the last frame's first window row and first dock row shown under the window */
         strvec_t screen;   /* the composed screen last written */
+        int cur_row, cur_col; /* where the last frame left the cursor (cur_row -1: not positioned) */
         strvec_t frame;    /* the last logical frame (transcript + dock), for the exit transcript */
         VEC(int) prompts;  /* this frame's user-prompt block starts (tui_mark_prompt) */
         VEC(int) shown;    /* the last fullscreen frame's prompt starts */
@@ -540,6 +541,16 @@ static cursor_pos_t extract_cursor(strvec_t *lines, int height) {
         strip_markers(s);
     }
     return cp;
+}
+
+/* omp dropCutImages(rows, 0): a direct-placement image row whose block starts above row 0 (its rows were cut away)
+ * keeps its row reserved instead of drawing over the rows above */
+static void drop_cut_images(strvec_t *lines) {
+    for (size_t i = 0; i < lines->n; i++) {
+        if (!tui_is_image_line(lines->v[i]) || tui_image_lift(lines->v[i]) <= (int)i) continue;
+        free(lines->v[i]);
+        lines->v[i] = xstrdup("\x1b[0m");
+    }
 }
 
 static void normalize_lines(strvec_t *lines, int width) {
@@ -1391,8 +1402,25 @@ static void fs_paint(tui_t *t, strvec_t *lines, int width, int height) {
     if (t->fs.view) /* between frames the pointer reads the kept frame */
         fsv_window(t->fs.view, &t->fs.frame, total, offset, room, MIN(content, total - offset), tw,
                    lane && room > 0 && total > room, t->fs.top >= 0);
-    paint_begin(t);
     bool all = t->fs.repaint || !t->fs.entered || (int)t->fs.screen.n != (int)screen.n;
+    /* an unchanged frame with its cursor where it was writes nothing: an idle window stays quiet, so tmux raises no
+     * activity alert when the user switches away (omp 9acd00ae41) */
+    bool body = all;
+    for (int r = 0; !body && r < (int)screen.n && r < height; r++) body = strcmp(t->fs.screen.v[r], screen.v[r]) != 0;
+    bool show = cp.found && screen.n > 0;
+    int crow = show ? MIN(MAX(cp.row, 0), (int)screen.n - 1) : -1, ccol = show ? cp.col : 0;
+    bool want_hidden = !(show && t->show_hw_cursor);
+    if (!body && !tui_image_pending() && crow == t->fs.cur_row && ccol == t->fs.cur_col &&
+        want_hidden == tm->cursor_hidden) {
+        strvec_free(&t->fs.screen);
+        t->fs.screen = screen;
+        t->render_count++;
+        t->last_cost = (int)(mono_ms() - t->last_render);
+        return;
+    }
+    t->fs.cur_row = crow;
+    t->fs.cur_col = ccol;
+    paint_begin(t);
     if (!t->fs.entered) {
         char *enter = alt_enter_seq(tm);
         tui_term_puts(tm, enter);
@@ -1426,6 +1454,7 @@ static void fs_paint(tui_t *t, strvec_t *lines, int width, int height) {
  * started (omp's shutdown flush) */
 static void fs_leave(tui_t *t, bool transcript) {
     if (!t->fs.entered) return;
+    t->fs.cur_row = -1;
     tui_term_t *tm = t->term;
     if (t->alt) { /* a page holds the alternate screen: its close leaves it */
         t->fs.entered = false;
@@ -1629,6 +1658,9 @@ static void do_render(tui_t *t) {
         for (size_t i = 0; i < drop; i++) free(lines.v[i]);
         memmove(lines.v, lines.v + drop, (size_t)height * sizeof *lines.v);
         lines.n = (size_t)height;
+        /* the borrowed screen has no history and the cut has no rows above: an image whose top was cut away would
+         * lift over other rows (omp 5a28faa8e0, e5ee8cb32a dropCutImages) */
+        drop_cut_images(&lines);
     }
     /* omp's pinned dock: once a viewport reached the screen bottom it keeps the dock there when its content shrinks or
      * an internal replay (a compaction) writes a shorter transcript: blank rows between the transcript and the dock

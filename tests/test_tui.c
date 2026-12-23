@@ -2029,6 +2029,12 @@ static void test_renderer_fullscreen(void) {
     CHECK(str_eq(last, "dock") && str_starts(above, "row 24") && str_ends(above, "\xe2\x94\x83") == false);
     free(last), free(above);
     CHECK(v.scrollback.n == 0);
+    /* an unchanged frame writes nothing: an idle fullscreen window raises no tmux activity alert (omp 9acd00ae41) */
+    tui_request_render(t);
+    tui_render_now(t);
+    o = drain_fd(pfd[0]);
+    CHECK(o == NULL || !*o);
+    free(o);
     CHECK(tui_fullscreen_scroll(t, TUI_FS_PAGE, -1));
     vt_render(&v, t, pfd[0]);
     char *top = vt_row(v.screen[0]);

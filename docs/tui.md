@@ -126,7 +126,8 @@ the end it follows again). `app.transcript.pageUp`/`pageDown` (a page is the win
 completion list is open, and the mouse wheel does with `tui.fullscreenMouse` (`tui.wheelLines` rows a report, else
 TranscriptWheel's velocity curve). `tui.scrollbar` reserves the right column (the transcript lays out one cell
 narrower, `tui_main_width`) for a dim `│` track and a muted `┃` thumb on overflow; without it the last window row reads
-`↓ N lines below` while rows hide below. Pages borrow the same alternate screen; on exit the last frame is written to
+`↓ N lines below` while rows hide below. A frame with no changed row and the cursor where it was writes nothing, so an
+idle window stays quiet (no false tmux activity alert when switching away). Pages borrow the same alternate screen; on exit the last frame is written to
 the normal screen unless `tui.exitTranscript` is off. The pointer (`tui/fsview.c`, omp transcript-pointer.ts; mouse
 in drag mode, DEC 1002, unless `tui.mouse` asks for any motion; `tui.fullscreenMouse` off leaves the mouse to the
 terminal): a left drag selects cells (inverse), a double click a word (Intl word segments joined by `/-+\~_.`), a
@@ -560,8 +561,9 @@ Ports of omp's terminal-capabilities.ts image/hyperlink policy, kitty-graphics.t
   (`────────── ⊘ cache miss · 51K tokens` after the turn), `composer.tokenRate` (`coding/tokrate.c`, docked before the band
   title on the working row and idle), `tui.mouse` (`CSI ?1000;1003;1006 h`; hover band and click-to-focus on the subagent HUD).
 
-Not ported: the inline-image budget (`tui.maxInlineImages` demotion and purges), re-anchoring/cropping of image blocks clipped
-at the screen top, OSC 11 background detection, image fallback hyperlinks, vim mode, charts, reactions, Mermaid, SVG and LaTeX.
+Where the alternate screen (a page, a resize borrow) shows only a frame's last screenful, an image whose top rows were cut
+away keeps its rows reserved instead of drawing over the rows above (omp dropCutImages). Not ported: the inline-image
+budget (`tui.maxInlineImages` demotion and purges), re-anchoring/cropping of inline image blocks clipped at the screen top, OSC 11 background detection, image fallback hyperlinks, vim mode, charts, reactions, Mermaid, SVG and LaTeX.
 
 ## Motion
 
