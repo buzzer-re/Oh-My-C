@@ -3123,6 +3123,7 @@ typedef struct {
     int64_t wait_since;      /* first capacity wait (ms), -1 none */
     int attempts;            /* capacity waits taken */
     bool keepalive;          /* the attempt advertised the cache-keepalive beta */
+    char *armed;             /* the request id whose keepalive record this attempt armed (owned) */
     const char *touch_url;   /* POST /v1/messages/cache_touch on the request's base */
     const http_headers_t *req_headers;
 } anth_hook_t;
@@ -3164,9 +3165,13 @@ static void anth_on_headers(void *ud, int status, const http_headers_t *h) {
     /* a live keepalive record replaces the session's last; any other answer ends it */
     if (k->keepalive && status >= 200) {
         const char *rid = status < 300 ? http_headers_get(h, "request-id") : NULL;
-        if (rid && str_eq(http_headers_get(h, ANTHROPIC_CACHE_KEEPALIVE_HEADER), "active"))
+        if (rid && str_eq(http_headers_get(h, ANTHROPIC_CACHE_KEEPALIVE_HEADER), "active")) {
             anthropic_keepalive_arm(k->o->session_id, rid, k->touch_url, k->req_headers);
-        else anthropic_keepalive_stop(k->o->session_id);
+            free(k->armed);
+            k->armed = xstrdup(rid);
+        } else {
+            anthropic_keepalive_stop(k->o->session_id, NULL);
+        }
     }
     if (!k->lane) return;
     anthropic_slow_signal_t sig;
@@ -3401,8 +3406,12 @@ static json_t *anthropic_stream_once(const ai_model_t *m, const ai_context_t *ct
         char *base_now = resolve_base_url(m);
         anth_ro_t kro;
         resolve_opts(m, &lo, &kro);
-        hk.keepalive = oauth && cache_keepalive_wanted(m, &lo, cc_agent_request(ctx, kro.thinking_enabled),
-                                                       extended_cache_ttl(m, &lo, oauth, base_now), base_now);
+        bool agent_turn = cc_agent_request(ctx, kro.thinking_enabled);
+        hk.keepalive = oauth && cache_keepalive_wanted(m, &lo, agent_turn, extended_cache_ttl(m, &lo, oauth, base_now), base_now);
+        /* a main turn arms keepalive when eligible and otherwise stops the session's sender (the setting turned off, a
+         * route or cache that no longer qualifies) */
+        if (!hk.keepalive && oauth && agent_turn && !lo.prewarm && !str_empty(lo.session_id))
+            anthropic_keepalive_stop(lo.session_id, NULL);
         char *touch_url = hk.keepalive ? xasprintf("%s/v1/messages/cache_touch", base_now) : NULL;
         free(base_now);
         hk.touch_url = touch_url;
@@ -3446,6 +3455,11 @@ static json_t *anthropic_stream_once(const ai_model_t *m, const ai_context_t *ct
         hk.sse = &s;
         int rc = ai_sse_post_ex(url, &h, body, &lo, anthropic_sse_event, &s, &status, &err, &ex);
         hk.sse = NULL;
+        if (hk.armed) { /* settled however the attempt ended, so a failed or aborted stream cannot keep its record open */
+            anthropic_keepalive_settle(lo.session_id, hk.armed);
+            free(hk.armed);
+            hk.armed = NULL;
+        }
         json_t *refusal_dump = o->dump_refusals ? ai_request_dump_payload(m, url, &h, body) : NULL;
         free(url);
         free(body);
@@ -3520,8 +3534,6 @@ static json_t *anthropic_stream_once(const ai_model_t *m, const ai_context_t *ct
             json_set(result, "errorMessage", json_str_own(ai_write_request_dump(msg, refusal_dump)));
         }
         json_free(refusal_dump);
-        if (hk.keepalive && json_get_str(result, "requestId"))
-            anthropic_keepalive_settle(lo.session_id, json_get_str(result, "requestId"));
         /* a refused request reports how much of other models' reasoning it replayed as text (turn recovery strips it) */
         if (demoted > 0 && str_eq(json_get_str(json_get_obj(result, "stopDetails"), "type"), "refusal"))
             json_set_int(result, "demotedReasoningBlocks", demoted);

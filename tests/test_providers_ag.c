@@ -4,6 +4,7 @@
  */
 #define _GNU_SOURCE /* memmem, strcasestr (glibc 2.35, the CI baseline) */
 #include "ai/anthropic_threads.h"
+#include "ai/anthropic_keepalive.h"
 #include "ai/ai.h"
 #include "ai/provider_anthropic.h"
 #include "ai/provider_google.h"
@@ -439,6 +440,22 @@ static void test_anthropic_claude56(void) {
     sb_free(&props);
     json_free(msgs);
     json_free(raw);
+}
+
+/* omp 18b50afedc / 3725922e15: a close stops a session's sender only while it is still the record that state armed */
+static void test_anthropic_keepalive_stop(void) {
+    http_headers_t h = {0};
+    anthropic_keepalive_arm("ka-session", "req_1", "http://127.0.0.1:9/v1/messages/cache_touch", &h);
+    CHECK(anthropic_keepalive_held_until("ka-session", "req_1") > 0);
+    anthropic_keepalive_stop("ka-session", "req_0"); /* an older record: the newer sender keeps running */
+    CHECK(anthropic_keepalive_held_until("ka-session", "req_1") > 0);
+    anthropic_keepalive_settle("ka-session", "req_1");
+    CHECK(anthropic_keepalive_held_until("ka-session", "req_1") > 0);
+    anthropic_keepalive_stop("ka-session", "req_1");
+    CHECK(anthropic_keepalive_held_until("ka-session", "req_1") == 0);
+    anthropic_keepalive_arm("ka-session", "req_2", "http://127.0.0.1:9/v1/messages/cache_touch", &h);
+    anthropic_keepalive_stop("ka-session", NULL); /* a session switch or opt-out stops whatever is running */
+    CHECK(anthropic_keepalive_held_until("ka-session", "req_2") == 0);
 }
 
 static void test_anthropic_request_oauth(void) {
@@ -1815,6 +1832,7 @@ int main(void) {
     test_anthropic_paused_kept();
     test_anthropic_refusal_dump();
     test_anthropic_claude56();
+    test_anthropic_keepalive_stop();
     test_anthropic_claude56_stream();
     test_anthropic_compaction_gate();
     test_anthropic_request_apikey();

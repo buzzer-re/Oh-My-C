@@ -408,7 +408,21 @@ Points worth knowing per provider:
   `max_tokens` and `server_timeout` return it truncated, and no continuation request goes out (omp 19.7 removed reply
   resumption). `providers.anthropic.dumpRefusals` (off by default) saves each refused request, with the reply streamed before the refusal (request id, stop details, content), to `<root>/logs/http-400-requests/` like a rejected 400 (credential headers redacted, kept 7 days and 64 MB) and names the file on a `raw-http-request=` line of the error. `providers.anthropic.cacheKeepalive` (on by default since omp 19.7) keeps a session's
   1-hour cache warm (`anthropic_keepalive.c`: `POST /v1/messages/cache_touch` every 30 s while the session made a
-  request within the hour); `thinkingProgressUpdates` sends `thinking.display: "updates"` on models that write them.
+  request within the hour). A session that switches or closes, a main turn that no longer qualifies (or the setting
+  turned off) and a stream left unsettled for an hour without activity stop its touches; every attempt settles its
+  record however it ends. `thinkingProgressUpdates` sends `thinking.display: "updates"` on models that write them;
+  `thinkingTitles` (wins over it) sends `"titles"` with `thinking-display-titles-2026-12-01` on models KDL marks
+  `supportsThinkingDisplayTitles` (Claude 4+ on the Anthropic API and Cloudflare AI Gateway), else summaries; title
+  blocks carry `titles: true` and replay only signed to the same API. Prefix-binding models
+  (`thinking.prefixBinding` with `supportsThinkingBindingControls`, Opus/Sonnet 5.5+, Fable/Mythos) send
+  `thinking.block_binding {prefix_mismatch_behavior: "drop_block"}` with `thinking-binding-controls-2026-08-01` (an
+  adaptive model sends adaptive thinking to carry it); a prefix-binding 400 resends once without the binding and
+  without replayed thinking. Claude 5.6 sends empty `thinking_delta`s until a summary is ready: on
+  `sendsThinkingHeartbeat` models they count as stream progress for up to an hour, and pings count after a real
+  event within three idle budgets (the watchdog takes them through `ai_stream_opts_t.progress`).
+  `schema_enforcement_failed` ends the turn as an error (Flag.ProviderFinishError, no provider retry): the session
+  resends it at most three times, or, after shown text, continues with `schema-enforcement-retry.md` under the
+  malformed-call cap. A disabled-thinking `low-effort` dialect omits `thinking` and pins `output_config.effort: low`.
 - **Server-side compaction** (driven by `coding/compaction.c`): `ai_openai_remote_compact()` posts the
   Responses `/responses/compact` request (`<base>/v1/responses/compact`, or `remoteCompaction.endpoint`)
   with the history encoded as Responses input; a user message whose `providerPayload` is
@@ -691,7 +705,8 @@ request itself or fail it at once. Anthropic uses it for:
   receive it, such as Claude through a relay, and SKUs that always send it); a SKU reports Fast active even with
   `/fast` off until the endpoint latch drops it, and `get_state.fastModeSupported` says whether `/fast` would apply.
 - **Strict tools** (omp `buildAnthropicToolSchemaPlans`): the allowlisted tools (`edit`, `find`, `python`, `yield`,
-  at most 20, 24 optional and 16 union parameters in all) whose schema has no `oneOf`/`allOf`/`$ref`/
+  at most 20, 24 optional and 16 union parameters in all; `uncappedStrictSchemas` models such as Claude 5.6: 256 tools,
+  no parameter limits) whose schema has no `oneOf`/`allOf`/`$ref`/
   `patternProperties`/`propertyNames` and only closed objects go out with `strict: true` and the strict form of
   their schema (`required` in property order; optionals past the budget become nullable-required). A 400 refusing
   them (`matchesStrictToolsRejection`) before any output resends without strict tools and latches the endpoint+model

@@ -1,5 +1,6 @@
 #include "app.h"
 #include "ai/markup_defuse.h"
+#include "ai/anthropic_keepalive.h"
 #include "coding/costgate.h"
 #include "coding/turn_recovery.h"
 #include "coding/dcr.h"
@@ -2360,6 +2361,7 @@ static json_t *scoped_mcp_instructions(app_t *a) {
  * rewritten history no longer anchors drop on the next request */
 static void app_set_agent_session_id(app_t *a, char *id) {
     persist_rekey(a->persist, a->agent->session_id, id);
+    anthropic_keepalive_stop(a->agent->session_id, NULL); /* releaseSession: the old session's cache goes cold */
     free(a->agent->session_id);
     a->agent->session_id = id;
 }
@@ -3142,6 +3144,7 @@ void app_free(app_t *a) {
         cachewarm_free(a->warmer);
         a->warmer = NULL;
     }
+    if (a->agent) anthropic_keepalive_stop(a->agent->session_id, NULL); /* the closed session's touches end */
     agents_unregister(a);
     cmp_cancel_speculation(a); /* join a background speculative compaction */
     autolearn_free(a->autolearn); /* abort a private capture before the session it reads goes away */
