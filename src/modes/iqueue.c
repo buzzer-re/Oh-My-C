@@ -841,37 +841,43 @@ static bool has_output(const json_t *msg) {
     return false;
 }
 
-/* #turnProducedOutput: the running turn emitted assistant content already (streaming, or a reply or tool result since
- * its prompt) */
-static bool turn_produced_output(ui_t *u) {
+/* isUserAuthoredMessage: a prompt the user wrote, a user-invoked /skill: prompt or a /btw request passed to main (omc's
+ * hidden custom turns are synthetic or carry another customType) */
+static bool user_authored(const json_t *m) {
+    if (!str_eq(json_get_str(m, "role"), "user") || json_get_bool(m, "synthetic", false)) return false;
+    const char *ct = json_get_str(m, "customType");
+    return !ct || ((str_eq(ct, "skill-prompt") || str_eq(ct, "btw-inject")) && str_eq(json_get_str(m, "attribution"), "user"));
+}
+
+/* #awaitingFirstOutput: the running turn answers a user prompt and emitted no assistant content yet. Any assistant
+ * message or tool result after the last user prompt, even an empty one (a plan proposal's silent abort), closed that
+ * prompt's turn: a plan approval or a continue shortcut has no prompt to withdraw (omp d1520c7622) */
+static bool awaiting_first_output(ui_t *u) {
     pthread_mutex_lock(&u->mu);
     bool out = u->pending_partial && has_output(u->pending_partial);
     pthread_mutex_unlock(&u->mu);
-    if (out || (u->cur_assistant && u->cur_assistant->msg && has_output(u->cur_assistant->msg))) return true;
+    if (out || (u->cur_assistant && u->cur_assistant->msg && has_output(u->cur_assistant->msg))) return false;
     agent_t *ag = u->app->agent;
+    bool awaiting = false;
     pthread_mutex_lock(&ag->mu);
     for (size_t i = json_len(ag->messages); i > 0; i--) {
         const json_t *m = json_at(ag->messages, i - 1);
         const char *role = json_get_str(m, "role");
-        if (str_eq(role, "assistant")) {
-            out = has_output(m);
+        if (str_eq(role, "assistant") || str_eq(role, "toolResult")) break;
+        if (user_authored(m)) {
+            awaiting = true;
             break;
         }
-        if (str_eq(role, "toolResult")) {
-            out = true;
-            break;
-        }
-        if (str_eq(role, "user")) break;
     }
     pthread_mutex_unlock(&ag->mu);
-    return out;
+    return awaiting;
 }
 
 /* Esc on a running turn: queued input returns to the editor, then the turn aborts. A turn the model has not answered
  * yet (not even a reasoning token) is withdrawn instead of left as an empty reply: its prompt returns to the editor
  * (restoreUnstartedTurn); the queue comes back first so the rewind's queue clear cannot drop it */
 static void stop_turn(ui_t *u) {
-    if (!u->view && !turn_produced_output(u)) {
+    if (!u->view && awaiting_first_output(u)) {
         restore_all(u);
         tc_withdraw_turn(u);
         return;
