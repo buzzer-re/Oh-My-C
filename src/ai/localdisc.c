@@ -836,10 +836,37 @@ int catalog_set_local_discovery(bool on) {
     return 0;
 }
 
-int catalog_rediscover(void) {
+int catalog_rediscover(void (*landed)(void *ud), void *ud) {
     catalog_init();
     catalog_note_online_refresh();
-    return discover(false, NULL) + kiro_discover(false);
+    int n = discover(false, NULL);
+    if (landed) landed(ud); /* the local servers' models show before the Kiro roster answers */
+    return n + kiro_discover(false);
+}
+
+/* ModelRegistry VIEW_REVALIDATE_MS / DISCOVERY_RETRY_INTERVAL_MS (omp 3df74c1c91) */
+#define VIEW_REVALIDATE_MS (5LL * 60 * 1000)
+#define DISCOVERY_RETRY_INTERVAL_MS (60LL * 1000)
+static json_t *g_view_refetched; /* provider -> mono ms of its last view refetch (under g_mu) */
+
+strvec_t catalog_view_due(void) {
+    strvec_t due = {0};
+    if (discovery_off()) return due;
+    int64_t now = now_ms(), mono = mono_ms();
+    pthread_mutex_lock(&g_mu);
+    if (!g_view_refetched) g_view_refetched = json_obj();
+    const char *k;
+    json_t *s;
+    json_obj_foreach(g_state, i, k, s) {
+        const char *st = json_get_str(s, "status");
+        if (str_eq(st, "idle") || str_eq(st, "unauthenticated")) continue;
+        if (!str_eq(st, "unavailable") && now - json_get_int(s, "fetchedAt", 0) < VIEW_REVALIDATE_MS) continue;
+        if (json_get(g_view_refetched, k) && mono - json_get_int(g_view_refetched, k, 0) < DISCOVERY_RETRY_INTERVAL_MS) continue;
+        strvec_push(&due, k);
+    }
+    for (size_t i = 0; i < due.n; i++) json_set_int(g_view_refetched, due.v[i], mono);
+    pthread_mutex_unlock(&g_mu);
+    return due;
 }
 
 int catalog_discover_provider(const char *provider) {
