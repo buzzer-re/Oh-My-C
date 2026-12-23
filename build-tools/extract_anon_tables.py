@@ -96,6 +96,22 @@ def main():
     kinds_src = open(kinds_path, encoding="utf-8").read()
     kinds = strings(block(kinds_src, r"pub const KINDS: &\[&str\] = &\["))
     mimes = strings(block(an, r"const MIME_TYPES: ReadonlySet<string> = new Set\(\["))
+    # `...THINKING_EFFORTS` (pi-catalog effort.ts): the Effort enum's values through its exported arrays
+    effort_src = open(os.path.join(root, "packages/catalog/src/effort.ts"), encoding="utf-8").read()
+    effort_values = dict(re.findall(r'^\t(\w+) = "([^"]*)",', block(effort_src, r"export const enum Effort \{"), re.M))
+
+    def effort_array(name):
+        body = block(effort_src, rf"export const {name}: [^=]+= \[")
+        vals = []
+        for spread, member in re.findall(r"\.\.\.(\w+)|Effort\.(\w+)", body):
+            vals += effort_array(spread) if spread else [effort_values[member]]
+        return vals
+
+    def set_values(body):
+        vals = []
+        for s, spread in re.findall(r'"((?:[^"\\]|\\.)*)"|\.\.\.(\w+)', body):
+            vals += effort_array(spread) if spread else [s]
+        return vals
     out.append("/* key, then its values, NULL-terminated; the table ends with a NULL key */")
     out.append("static const char *const ANON_TOOL_ENUM_VALUES[] = {")
     for m in re.finditer(r'^\t(\w+): (new Set\(\[(.*?)\]\)|MIME_TYPES|new Set\(editErrorKinds\(\)\)),', body, re.M | re.S):
@@ -105,7 +121,7 @@ def main():
         elif "editErrorKinds" in m.group(2):
             vals = kinds
         else:
-            vals = strings(m.group(3))
+            vals = set_values(m.group(3))
         out.append(f'    "{key}", ' + " ".join(f'"{v}",' for v in vals) + " NULL,")
     out.append("    NULL,\n};\n")
 
