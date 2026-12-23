@@ -207,6 +207,10 @@ check "tool suggest one"  "Tool ast_grep not found. Did you mean grep?"  "$B" --
 check "tool suggest none" "Tool zzz_nope not found"  "$B" --model mock/mock-1 --no-session -p 'call:zzz_nope:{}'
 check "tool suggest mcp"  "Tool mcp__srv__read not found. Did you mean read?"  "$B" --model mock/mock-1 --no-session -p 'call:mcp__srv__read:{}'
 check "grep partial"   "Skipped missing paths: nope"     "$B" --model mock/mock-1 -p 'call:grep:{"pattern":"written","path":"a;nope"}'
+# a missing part of a `;` list stays whole: `notes/ wanted.md` is not searched as `notes/` + `wanted.md` (omp 09c6c3fb10)
+mkdir -p gl/notes && echo "GLMARK one" > gl/one.md && echo "GLMARK root" > gl/wanted.md && echo "GLMARK notes" > gl/notes/wanted.md
+check "grep list whole" 'Tool said: [one.md#H]|*1:GLMARK one||Skipped missing paths: notes/ wanted.md'  bash -c "cd gl && '$B' --model mock/mock-1 --no-session -p 'call:grep:{\"pattern\":\"GLMARK\",\"path\":\"one.md;notes/ wanted.md\"}' </dev/null | tr '\n' '|' | sed -E 's/#[0-9A-F]{4}/#H/'"
+rm -rf gl
 # grep v18.22: 10 matches per file across several files, cross-line rows numbered, binary files named only when they
 # match (a named one is searched as text), match lines only by default (omp 53058a755c, 1b7b9a6860, 390d9cd437)
 mkdir -p gq; for i in $(seq 1 12); do echo "gqx $i"; done > gq/many.txt; printf 'gqa\ngqb\nctx\n' > gq/x.txt; printf 'gqx\0bin\n' > gq/d.bin

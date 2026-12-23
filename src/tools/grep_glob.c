@@ -854,18 +854,10 @@ static int grep_execute(agent_tool_t *self, tool_ctx_t *ctx, const json_t *args,
         free(ls);
         if (errmsg) goto fail;
     }
-    /* resolveToolSearchScope */
+    /* resolveToolSearchScope: the entries are already split; a part of a `;` list stays whole, or a missing
+     * `notes/ a.md` would turn into `notes/` + `a.md` once both exist (omp 09c6c3fb10) */
     for (size_t i = 0; i < resolved.n; i++) {
-        char *n = norm_input(resolved.v[i]);
-        bool empty = !*n;
-        free(n);
-        if (empty) {
-            errmsg = xstrdup("Search scope entries must be non-empty paths or globs");
-            goto fail;
-        }
-    }
-    expand_entries(env, &resolved, false, &raw_paths);
-    for (size_t i = 0; i < raw_paths.n; i++) {
+        strvec_push_own(&raw_paths, norm_input(resolved.v[i]));
         if (!*raw_paths.v[i]) {
             errmsg = xstrdup("Search scope entries must be non-empty paths or globs");
             goto fail;
