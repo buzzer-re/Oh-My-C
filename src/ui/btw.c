@@ -229,44 +229,38 @@ static void inject_prose(const char *text, int width, strvec_t *out) {
 
 static bool inject_prose_blank(const char *text) { return blank(text); }
 
-/* BtwInjectAnswer.render: prose, the railed block, prose, a blank row apart. Every wrapped block line sits behind a
- * gutter of the `btw.rail` (pink while pending, green once sent) and the send arrow or blanks as wide, then the label
- * on the row below: both states take the same rows and text column, so sending recolours the block in place. */
-static void inject_answer_lines(const btw_inject_parts_t *parts, bool sent, int width, strvec_t *out) {
+/* BtwInjectAnswer.render (omp 9316056c9b): prose, the drafted steer between two hairline rules (pink while pending,
+ * green once sent), prose, a blank row apart. The block's lines wrap at the full width; the state row under them reads
+ * `Send as steer` (with the send key where the view offers it, `send_key`) or `➤ Sent to main`. */
+static void inject_answer_lines(const btw_inject_parts_t *parts, bool sent, const char *send_key, int width, strvec_t *out) {
     if (!inject_prose_blank(parts->before)) {
         inject_prose(parts->before, width, out);
         strvec_push(out, "");
     }
-    const char *arrow = tui_sym("nav.selected");
     tui_tc_t color = sent ? TUI_TC_SUCCESS : TUI_TC_CUSTOM_MESSAGE_LABEL;
-    sb_t blanks = SB_INIT;
-    tui_sb_spaces(&blanks, tui_visible_width(arrow));
-    char *rail = sfg(color, tui_sym("btw.rail")), *marker = tui_bold(sent ? arrow : sb_cstr(&blanks));
-    char *prefix = xasprintf("%s %s ", rail, marker);
-    int inner = MAX(1, width - tui_visible_width(prefix));
+    sb_t rule = SB_INIT;
+    sb_repeat(&rule, tui_sym("boxRound.horizontal"), MAX(1, width));
+    strvec_push_own(out, sfg(color, sb_cstr(&rule)));
     char *body = btw_format_inject_text(parts->inject);
     strvec_t rows = str_split(body, "\n");
     for (size_t i = 0; i < rows.n; i++) {
         if (blank(rows.v[i])) {
-            strvec_push_own(out, xasprintf("%s", prefix));
+            strvec_push(out, "");
             continue;
         }
-        strvec_t w = {0};
-        tui_wrap_text_with_ansi(rows.v[i], inner, &w);
-        for (size_t k = 0; k < w.n; k++) strvec_push_own(out, xasprintf("%s%s", prefix, w.v[k]));
-        strvec_free(&w);
+        tui_wrap_text_with_ansi(rows.v[i], MAX(1, width), out);
     }
-    char *label = sfg(color, sent ? "Injected into main session" : "Inject into main session");
-    strvec_push_own(out, xasprintf("%s%s", prefix, label));
+    char *text = sent ? xstrdup("\xe2\x9e\xa4 Sent to main") : send_key ? xasprintf("Send as steer  %s", send_key) : xstrdup("Send as steer");
+    strvec_push_own(out, sfg(color, text));
+    free(text);
+    strvec_push_own(out, sfg(color, sb_cstr(&rule)));
+    sb_free(&rule);
     if (!inject_prose_blank(parts->after)) {
         strvec_push(out, "");
         inject_prose(parts->after, width, out);
     }
-    free(label);
     strvec_free(&rows);
     free(body);
-    free(prefix), free(rail), free(marker);
-    sb_free(&blanks);
 }
 
 /* btwQuestionText: a question with pictures shows the composer's `📷 #N` labels instead of the image markers */
@@ -353,7 +347,7 @@ static char *panel_footer(btw_ctl_t *c, panel_t *p) {
     case PS_COMPLETE: {
         strvec_t acts = {0};
         char *ik = can_inject(c) ? inject_key_hint() : NULL;
-        if (ik) strvec_push_own(&acts, xasprintf("%s to inject", ik));
+        if (ik) strvec_push_own(&acts, xasprintf("%s to steer", ik));
         free(ik);
         if (panel_copyable(p)) strvec_push(&acts, p->copied ? "c to copy again" : "c to copy");
         if (can_follow_up(c)) strvec_push(&acts, "f to follow up");
@@ -439,7 +433,7 @@ static void panel_render(btw_ctl_t *c, panel_t *p, const json_t *images, int wid
         free(e), free(s);
     } else if (*p->visible && panel_inject_parts(p, &ip)) {
         /* the block displays apart from the prose only while streaming or once the tag closed */
-        inject_answer_lines(&ip, p->injected, inner, &body);
+        inject_answer_lines(&ip, p->injected, NULL, inner, &body);
         btw_inject_parts_free(&ip);
     } else if (*p->visible) {
         if (!p->md_text || strcmp(p->md_text, p->visible) || p->md_width != inner) {
@@ -764,7 +758,7 @@ static bool can_follow_up(btw_ctl_t *c) {
 
 /* #injectEnabled: `btw.inject` is on and the main session is in view; read once per surface, so one value gates the
  * prompt instruction, the highlighted block and the inject key there */
-static bool inject_enabled(btw_ctl_t *c) { return settings_bool("btw.inject", false) && !c->u->focus_id; }
+static bool inject_enabled(btw_ctl_t *c) { return settings_bool("btw.inject", true) && !c->u->focus_id; }
 
 /* #canSend: the topic's latest answer is ready, and no branch or session move would race the new main-session turn */
 static bool can_send(btw_ctl_t *c, const json_t *record) {
@@ -1448,7 +1442,7 @@ static bool hist_key(tui_component_t *cp, const tui_key_t *k) {
 
 /* one turn: status line, Question, Answer, error / interrupted notes */
 static void h_render_turn(const json_t *turn, const char *question, const char *block, const btw_inject_parts_t *parts,
-                          int width, strvec_t *out) {
+                          const char *send_key, int width, strvec_t *out) {
     const char *st = json_get_str(turn, "status");
     size_t si = status_ix(st);
     char date[64];
@@ -1467,7 +1461,7 @@ static void h_render_turn(const json_t *turn, const char *question, const char *
     strvec_push(out, bl);
     free(lab), free(bl);
     const char *ans = json_get_str(turn, "answer");
-    if (block) inject_answer_lines(parts, str_eq(block, "sent"), width, out);
+    if (block) inject_answer_lines(parts, str_eq(block, "sent"), send_key, width, out);
     else if (!blank(ans)) md_lines(ans, width, out);
     else {
         char *w = sfg(TUI_TC_DIM, str_eq(st, "running") ? "Waiting for response\xe2\x80\xa6" : "No answer text.");
@@ -1525,7 +1519,13 @@ static void h_render_detail(hist_t *h, int width) {
                                 : str_eq(json_get_str(turns[i], "status"), "running") ? "pending"
                                 : parts.closed ? inject_state(h->c, rec, i)
                                                : NULL;
-            h_render_turn(turns[i], q, block, &parts, inner, &h->detail);
+            /* the latest turn's pending block names the send key while the topic can be sent (BtwInjectAnswer sendKey) */
+            char *sk = block && str_eq(block, "pending") && i + 1 == n && !str_eq(json_get_str(turns[i], "status"), "running") &&
+                               can_send(h->c, rec)
+                           ? inject_key_hint()
+                           : NULL;
+            h_render_turn(turns[i], q, block, &parts, sk, inner, &h->detail);
+            free(sk);
             free(q);
             if (split) btw_inject_parts_free(&parts);
         }

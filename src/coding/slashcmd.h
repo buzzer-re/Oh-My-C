@@ -56,6 +56,8 @@ struct slash_cmd {
     const char *inline_hint;
     const char *acp_input_hint;
     bool allow_args;
+    bool no_file_args;          /* allowFileArgs: false: arguments are not paths, no file completion */
+    const char *host_feature;   /* hostFeature: "plan" | "loop" | "goal" (the text handler needs the host's), or NULL */
     bool sub_optional;
     bool inline_;               /* a bare invocation runs mid-draft without consuming it (inline slash commands) */
     const char *inline_args;    /* inlineArgumentCompleter: "toggle" (on/off) or "effort" (live levels), NULL */
@@ -143,6 +145,19 @@ void slash_effort_selectors(app_t *a, strvec_t *out);
 int slash_resolve_effort(app_t *a, const char *args, char **level, char **err);
 const char *slash_configured_thinking(app_t *a); /* configuredThinkingLevel() ?? "model default" */
 char *slash_no_thinking_message(app_t *a); /* "<p>/<id> has no adjustable thinking level." (owned) */
+
+/* helpers/session-pin.ts sessionPinReply / sessionUnpinReply (omc stores one credential per provider; the pin lives on
+ * the app for the session), shared by the TUI and the text handler; owned */
+char *slash_session_pin_reply(app_t *a, const char *arg, bool streaming);
+char *slash_session_unpin_reply(app_t *a, bool streaming);
+
+/* helpers/goal.ts, shared by the TUI and RPC hosts */
+#define GOAL_ALREADY_ACTIVE "Goal mode is already active. Use /goal to manage it, or /goal drop to start over."
+#define GOAL_RESUME_FIRST "Resume the current goal first, or drop it before setting a new objective."
+/* parseGoalBudget: 0 with *budget (0 = `off`), or -1 with *err (static) for anything but a positive integer or `off` */
+int slash_goal_budget(const char *raw, int64_t *budget, const char **err);
+/* formatGoalDetails: objective, status, token use and time spent, one per line (owned) */
+char *slash_goal_details(const struct goal *g);
 
 /* advisor: toggle/on/off; returns the TUI/text status line (static) */
 const char *slash_advisor_set(app_t *a, int mode /* -1 toggle, 0 off, 1 on */);

@@ -309,12 +309,15 @@ check("v1 limit", x and x.get("error") == "RPC response exceeded the transport l
 x = r.call({"id": "n2", "type": "negotiate_protocol", "protocolVersion": 2})
 check("negotiate v2", x and x["data"] == {"protocolVersion": 2}, x)
 r.send({"id": "big2", "type": "set_todos", "phases": big})
+# set_todos reports the list as a todo_updated event first (omp 664faef090): the response is the last chunked frame
 chunks = []
 end = time.time() + 10
 while time.time() < end:
     with r.lock:
-        chunks = [f for f in r.frames if f.get("type") == "rpc_chunk"]
-    if chunks and len(chunks) == chunks[0]["count"]: break
+        all_chunks = [f for f in r.frames if f.get("type") == "rpc_chunk"]
+    ids = list(dict.fromkeys(c["chunkId"] for c in all_chunks))
+    chunks = [c for c in all_chunks if ids and c["chunkId"] == ids[-1]]
+    if len(ids) >= 2 and len(chunks) == chunks[0]["count"]: break
     time.sleep(0.05)
 ok = bool(chunks) and len(chunks) == chunks[0]["count"]
 if ok:

@@ -43,8 +43,10 @@ const cflag_t LAUNCH_FLAGS[] = {
     {.name = "print", .kind = CF_BOOL, .ch = 'p', .desc = "Non-interactive mode: process prompt and exit"},
     {.name = "continue", .kind = CF_BOOL, .ch = 'c', .desc = "Continue previous session"},
     {.name = "resume", .kind = CF_STR, .ch = 'r', .desc = "Resume a session (by ID prefix, path, or picker if omitted)"},
+    {.name = "session", .kind = CF_STR, .ch = 0, .desc = "Resume a session (by ID prefix, path, or picker if omitted)"},
     {.name = "restore", .kind = CF_STR, .ch = 0,
      .desc = "Resume a session as --resume does, then go on with what its last process left unfinished (the interrupted turn)"},
+    {.name = "fork", .kind = CF_STR, .ch = 0, .desc = "Fork a saved session (by ID prefix or path) into a new session"},
     {.name = "session-dir", .kind = CF_STR, .ch = 0, .desc = "Directory for session storage and lookup"},
     {.name = "session-id", .kind = CF_STR, .ch = 0, .desc = "Open the session with this ID (a lowercase UUID), or start one under it"},
     {.name = "no-session", .kind = CF_BOOL, .ch = 0, .desc = "Don't save session (ephemeral)"},
@@ -292,7 +294,7 @@ static const char *const UPDATE_EXAMPLES[] = {"omc update", "omc update --check"
 static const char *const USAGE_ACTIONS[] = {"invalidate", "clients", "accounts", "reset", NULL};
 static const carg_t USAGE_ARGS[] = {
     {"action", "Optional subcommand to execute", false, false, USAGE_ACTIONS},
-    {.name = "target", .desc = "Saved reset to spend with `reset`: <provider>/<credential id> as `omc usage reset` lists it"},
+    {.name = "target", .desc = "Saved reset to spend with `reset`: <provider>/<credential id>[:<credit id>] as `omc usage reset` lists it"},
     {0}};
 static const cflag_t USAGE_FLAGS[] = {
     {.name = "json", .kind = CF_BOOL, .ch = 'j', .desc = "Output usage reports as JSON", .options = NOOPT, .multiple = false, .def = "false"},
@@ -311,8 +313,9 @@ static const char *const USAGE_EXAMPLES[] = {
     "# Usage-limit trend over the last 30 days\n  omc usage --history --days 30",
     "# Per-client token burn (which machine/app spent what) over the last 30 days\n  omc usage clients --days 30",
     "# OAuth identity keys for task.agentAccountPools (no tokens)\n  omc usage accounts",
-    "# Saved Codex and Claude rate-limit resets per account, with each account's credential id\n  omc usage reset",
+    "# Saved Codex and Claude rate-limit resets per account: credential ids, each reset's id, and what each Claude reset clears\n  omc usage reset",
     "# Spend one saved reset on a listed account\n  omc usage reset codex/3",
+    "# Spend exactly the named reset (required when an account holds resets that clear different limits)\n  omc usage reset anthropic/5:launch-2610-fable",
     "# Invalidate cached usage reports for all providers\n  omc usage invalidate",
     "# Invalidate cached usage reports for a specific provider\n  omc usage invalidate --provider anthropic",
     NULL};

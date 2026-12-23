@@ -249,6 +249,28 @@ once the run's `agent_end` is out (from a helper thread), ahead of the aborted p
 commands other than the control frames (`extension_ui_response`, `host_tool_*`) and omp's background commands
 wait for that reply. A builtin slash command sent as `prompt` is answered after it ran (its `command_output`
 first, `{agentInvoked: false}`); `/retry` answers `{agentInvoked: true}` just before the retried turn starts.
+`get_available_commands` lists only the builtins the host runs: `/plan`, `/goal`, `/guided-goal` and `/loop` over RPC,
+not `/goal`, `/guided-goal` or `/loop` over ACP, where they answer `Goal mode is not available in this mode.` / `Loop
+mode is not available in this mode.` (their names stay reserved). `/session [info]` answers `Session:`, `Title:` (only
+once the session is named), `CWD:`, `Fast tier:` and `Slow mode:` rows; `/session pin [account]`, `unpin` and `delete`
+(refused while streaming or for an in-memory session; a fresh session replaces the deleted one) work as in the TUI.
+
+`/goal <objective>` creates a goal and runs the objective as its first turn; `/goal set <objective>` replaces the active
+goal the same way; `/goal show` (`Objective:`, `Status:`, `Tokens:`, `Time spent:` rows), `pause`, `resume`, `drop` and
+`budget <N|off>` (a positive integer: `12k` is refused) answer with `command_output`. `/guided-goal [idea]` exposes the
+`goal` tool and prompts the interview. Both are refused while `goal.enabled` is off, in plan mode or a `--no-tools`
+session. `/loop` runs loop mode as the TUI does (rpc-loop.ts): `/loop [count|duration] [--while|--until '<cmd>']
+[prompt]` turns it on (an inline prompt is sent; without one the next host prompt that reaches the agent becomes the
+loop prompt, given back when it is refused before its turn), the prompt is re-sent at every yield (a `/skill:` prompt as
+its skill), bounded and gated like the TUI's loop, compacting first under `loop.mode: compact` (`reset` is refused).
+On an active loop `/loop <prompt>` replaces the prompt and a bare `/loop` ends it; `/loop off` always ends it.
+`get_state.loop` is `null` or `{state: "waiting" | "running" | "paused", limit?, condition?}` (a duration limit's
+`deadlineMs` in epoch ms), every change is a `{type: "loop_updated", loop}` frame, and why a loop ended is a `notice`
+with `source: "loop"`. `abort`, `abort_and_restore_queue` and `abort_and_prompt` pause it (the next prompt resumes it),
+as do a provider error and a repeat refused before its turn; a session change ends it. An iteration waits for any run
+or compaction; while it is decided the session is not settled. Goal continuation waits while a loop is on. omc runs a
+builtin only on an idle session (a prompt sent while a run streams joins it as text), so omp's busy refusal of these
+commands never applies.
 
 **Events** are agent events in omp's JSON shape. `message_start` / `message_update` / `message_end`
 carry a `messageId` (`msg-N`, shared by one message's frames); `message_update.assistantMessageEvent`
@@ -256,7 +278,8 @@ carries the accumulated `partial`. `set_event_filter {events, messageUpdates: "d
 event types and replaces the snapshots with increments (`*_start` carries the opened block, `*_end` the
 block metadata). Session events: `model_changed`, `thinking_level_changed`, `goal_updated`,
 `queue_update`, `auto_compaction_start/end`, `manual_compaction_start/end`, `auto_retry_start/end`,
-`retry_fallback_applied/succeeded`, `todo_reminder`, `available_commands_update`, `notice`, plus
+`retry_fallback_applied/succeeded`, `todo_reminder`, `todo_updated` (`phases`: the list after a change made outside the
+`todo` tool result, `set_todos`), `available_commands_update`, `notice`, plus
 `command_output`, `prompt_result`, `session_settled`, `btw_delta` / `btw_record` and the host-tool frames.
 
 **Framing.** A line is at most 1 MiB. After `negotiate_protocol {protocolVersion: 2}` larger frames
@@ -329,7 +352,10 @@ written to a private dup of fd 1, and fd 1 itself is pointed at stderr so stray 
 
 **Methods.** `initialize` (records the client capabilities), `authenticate`, `session/new`, `session/load`
 (replays the history: user and assistant messages, thinking, tool calls with their results, displayed extension
-messages; developer reminders and hidden extension entries stay in the loaded context but are not replayed),
+messages; developer reminders and hidden extension entries stay in the loaded context but are not replayed; displayed
+custom messages, advisor notes and background-job deliveries also reach the client live, as `user_message_chunk`s: a
+job delivery as one `Background job <id> finished|failed (exit code N)|was cancelled after <time>: <label>` line per
+job, a note without its `<system-notice>` / `<system-reminder>` wrapper),
 `session/resume` (no replay), `session/fork` (a loaded or forked session whose branch was left in plan mode opens in
 Default on the journaled pre-plan model and thinking level, the exit journaled), `session/close` (a never-prompted
 session's file, holding only startup metadata, is deleted; closing the connection keeps it; prompts queued behind the

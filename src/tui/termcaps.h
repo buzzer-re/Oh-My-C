@@ -107,6 +107,7 @@ void tui_image_render(const char *b64, const char *mime, const char *key, const 
 void tui_image_release(const char *key);
 /* queued one-time Kitty transmits, written before the next frame (owned; NULL when none) */
 char *tui_image_take_pending(void);
+bool tui_image_pending(void); /* whether a transmit is queued */
 /* destructive display reset: the Kitty delete-all sequence (NULL without Kitty images) and every transmitted
  * image queued again */
 char *tui_image_reset_display(void);

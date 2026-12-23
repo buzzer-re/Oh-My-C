@@ -9,6 +9,7 @@
 #include "coding/modelctl.h"
 #include "coding/modelpreset.h"
 #include "coding/prewalk.h"
+#include "config/auth.h"
 #include "config/settings.h"
 #include "config/usage.h"
 #include "mcp/mcp.h"
@@ -19,11 +20,13 @@
 #include "tools/approval.h"
 
 #include <ctype.h>
+#include <errno.h>
 #include <strings.h>
 #include <math.h>
 #include <pthread.h>
 #include <stdarg.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 /* ---------- what omc implements ---------- */
 
@@ -56,6 +59,10 @@ static void h_remove_dir(const slash_parsed_t *, slash_rt_t *, slash_result_t *)
 static void h_usage(const slash_parsed_t *, slash_rt_t *, slash_result_t *);
 static void h_sampling(const slash_parsed_t *, slash_rt_t *, slash_result_t *);
 static void h_plan(const slash_parsed_t *, slash_rt_t *, slash_result_t *);
+static void h_goal(const slash_parsed_t *, slash_rt_t *, slash_result_t *);
+static void h_guided_goal(const slash_parsed_t *, slash_rt_t *, slash_result_t *);
+static void h_loop(const slash_parsed_t *, slash_rt_t *, slash_result_t *);
+static void h_session(const slash_parsed_t *, slash_rt_t *, slash_result_t *);
 
 /* upstream name -> supported subcommands ("*" all, NULL none), TUI handler present, text handler.
  * Subcommands left out are not implemented (their upstream behaviour would be advertised falsely). */
@@ -69,9 +76,9 @@ static const struct {
     {"setup", "*", true, NULL},
     {"plan", NULL, true, h_plan},
     {"plan-review", NULL, true, NULL},
-    {"goal", "*", true, NULL},
-    {"guided-goal", NULL, true, NULL},
-    {"loop", NULL, true, NULL},
+    {"goal", "*", true, h_goal},
+    {"guided-goal", NULL, true, h_guided_goal},
+    {"loop", NULL, true, h_loop},
     {"queue", NULL, true, NULL},
     {"model", NULL, true, h_model},
     {"switch", NULL, true, h_switch},
@@ -91,7 +98,7 @@ static const struct {
     {"open", NULL, true, NULL},
     {"schedule", "*", true, NULL},
     {"todo", "*", true, NULL},
-    {"session", "info delete pin unpin", true, NULL},
+    {"session", "info delete pin unpin", true, h_session},
     {"jobs", "full kill", true, NULL},
     {"agents", NULL, true, NULL},
     {"hub", NULL, true, NULL},
@@ -174,6 +181,8 @@ static void registry_init(void) {
         c->inline_hint = json_get_str(e, "inlineHint");
         c->acp_input_hint = json_get_str(e, "acpInputHint");
         c->allow_args = json_get_bool(e, "allowArgs", false);
+        c->no_file_args = !json_get_bool(e, "allowFileArgs", true);
+        c->host_feature = json_get_str(e, "hostFeature");
         c->sub_optional = json_get_bool(e, "subcommandOptional", false);
         c->inline_ = json_get_bool(e, "inline", false);
         c->inline_args = json_get_str(e, "inlineArguments");
@@ -593,6 +602,204 @@ static void h_plan(const slash_parsed_t *c, slash_rt_t *rt, slash_result_t *res)
         out(rt, enable ? "Plan mode on." : "Plan mode off.");
         free(args);
     }
+}
+
+int slash_goal_budget(const char *raw, int64_t *budget, const char **err) {
+    char *t = lower_trim(raw);
+    int rc = 0;
+    *budget = 0;
+    /* the whole argument must be the number: `12k` or `1e6` is refused, not read as 12 or 1 */
+    bool digits = *t != 0 && strspn(t, "0123456789") == strlen(t);
+    if (!strcmp(t, "off")) *budget = 0;
+    else if (!digits || strlen(t) > 15 || (*budget = strtoll(t, NULL, 10)) <= 0) {
+        *budget = 0;
+        *err = "Goal budget must be a positive integer or `off`.";
+        rc = -1;
+    }
+    free(t);
+    return rc;
+}
+
+char *slash_goal_details(const goal_t *g) {
+    json_t *gj = goal_json(g);
+    char *used = slash_locale_int(goal_used(g)), *budget_line;
+    if (goal_budget(g)) {
+        char *b = slash_locale_int(goal_budget(g)), *left = slash_locale_int(MAX(0, goal_budget(g) - goal_used(g)));
+        budget_line = xasprintf("%s / %s (%s left)", used, b, left);
+        free(b), free(left);
+    } else budget_line = xasprintf("%s (no budget)", used);
+    char *spent = usage_fmt_coarse((double)json_get_int(gj, "timeUsedSeconds", 0) * 1000);
+    char *r = xasprintf("Objective: %s\nStatus: %s%s\nTokens: %s\nTime spent: %s", goal_objective(g), goal_status(g),
+                        goal_enabled(g) ? "" : " (paused)", budget_line, spent);
+    free(used), free(budget_line), free(spent);
+    json_free(gj);
+    return r;
+}
+
+/* builtin-modes.ts goal / guided-goal / loop handle: hosts with a goal or loop controller (RPC) own the state; the
+ * handler reports and forwards the first turn's prompt. Elsewhere (ACP) they are not available. */
+static void host_command(slash_rt_t *rt, slash_result_t *res, char *prompt, char *message, char *err) {
+    if (err) usage(rt, res, err);
+    else {
+        out(rt, message);
+        if (prompt && *prompt) {
+            res->kind = SLASH_PROMPT;
+            res->prompt = prompt;
+            prompt = NULL;
+        }
+    }
+    free(prompt), free(message), free(err);
+}
+
+static void h_goal(const slash_parsed_t *c, slash_rt_t *rt, slash_result_t *res) {
+    app_t *a = rt->app;
+    if (!a->run_goal) return usage(rt, res, "Goal mode is not available in this mode.");
+    char *message = NULL, *err = NULL, *prompt = a->run_goal(a->mode_hooks_ud, c->args ? c->args : "", &message, &err);
+    host_command(rt, res, prompt, message, err);
+}
+
+static void h_guided_goal(const slash_parsed_t *c, slash_rt_t *rt, slash_result_t *res) {
+    app_t *a = rt->app;
+    if (!a->start_guided_goal) return usage(rt, res, "Goal mode is not available in this mode.");
+    char *err = NULL, *prompt = a->start_guided_goal(a->mode_hooks_ud, c->args ? c->args : "", &err);
+    host_command(rt, res, prompt, NULL, err);
+}
+
+static void h_loop(const slash_parsed_t *c, slash_rt_t *rt, slash_result_t *res) {
+    app_t *a = rt->app;
+    if (!a->run_loop) return usage(rt, res, "Loop mode is not available in this mode.");
+    char *message = NULL, *err = NULL, *prompt = a->run_loop(a->mode_hooks_ud, c->args ? c->args : "", &message, &err);
+    host_command(rt, res, prompt, message, err);
+}
+
+/* the provider's display name (getOAuthProviders().name ?? id), owned */
+static char *pin_provider_name(const char *provider) {
+    char *pname = NULL;
+    json_t *d;
+    json_arr_foreach(auth_oauth_providers(), i, d) if (!pname && str_eq(json_get_str(d, "id"), provider)) pname = auth_login_name(d);
+    return pname ? pname : xstrdup(provider);
+}
+
+static char *pin_key(app_t *a) { return xasprintf("%s\n%s", a->model->provider, a->session ? session_id(a->session) : ""); }
+
+char *slash_session_pin_reply(app_t *a, const char *arg, bool streaming) {
+    if (streaming) return xstrdup("Cannot pin an account while the session is streaming.");
+    if (!a->model) return xstrdup("Select a model before pinning a provider account.");
+    const char *provider = a->model->provider;
+    char *pname = pin_provider_name(provider);
+    json_t *list = auth_list();
+    const json_t *stored = auth_list_entry(list, provider);
+    char *m;
+    if (!stored || !str_eq(json_get_str(stored, "type"), "oauth")) {
+        char *src = auth_source_description(provider, stored);
+        m = src ? xasprintf("No stored OAuth accounts for %s. Current auth comes from %s.", pname, src)
+                : xasprintf("No stored OAuth accounts for %s. Use /login to add one.", pname);
+        free(src), free(pname);
+        json_free(list);
+        return m;
+    }
+    const char *email = json_get_str(stored, "email");
+    char *label = email && *email ? xstrdup(email) : xstrdup("OAuth credential #1");
+    char *sel = lower_trim(arg);
+    if (!*sel) {
+        m = xasprintf("OAuth accounts for %s:\n1. %s (active)\n\nPin one with `/session pin <number|email|account id>`.", pname, label);
+    } else {
+        char *ll = lower_trim(label);
+        bool hit = !strcmp(sel, "1") || !strcmp(sel, "active") || !strcmp(sel, ll) || !strcmp(sel, "oauth credential #1");
+        free(ll);
+        char *raw = str_trim(arg);
+        m = hit ? xasprintf("Pinned %s to this session for %s.", label, pname) : xasprintf("No %s account matches \"%s\".", pname, raw);
+        if (hit) {
+            free(a->oauth_pin);
+            a->oauth_pin = pin_key(a);
+        }
+        free(raw);
+    }
+    free(sel), free(label), free(pname);
+    json_free(list);
+    return m;
+}
+
+char *slash_session_unpin_reply(app_t *a, bool streaming) {
+    if (streaming) return xstrdup("Cannot unpin an account while the session is streaming.");
+    if (!a->model) return xstrdup("Select a model before unpinning a provider account.");
+    char *pname = pin_provider_name(a->model->provider), *key = pin_key(a), *m;
+    if (!a->oauth_pin || !str_eq(a->oauth_pin, key)) {
+        m = xasprintf("No %s account is pinned to this session.", pname);
+    } else {
+        free(a->oauth_pin);
+        a->oauth_pin = NULL;
+        /* the pinned account is the active one: omc's single stored credential */
+        json_t *list = auth_list();
+        const json_t *stored = auth_list_entry(list, a->model->provider);
+        bool oauth = stored && str_eq(json_get_str(stored, "type"), "oauth");
+        const char *email = oauth ? json_get_str(stored, "email") : NULL;
+        m = oauth ? xasprintf("Unpinned %s; %s account selection is automatic again.", email && *email ? email : "OAuth credential #1", pname)
+                  : xasprintf("Unpinned the %s account; selection is automatic again.", pname);
+        json_free(list);
+    }
+    free(key), free(pname);
+    return m;
+}
+
+#define SESSION_USAGE "Usage: /session [info|delete|pin [account]|unpin]"
+
+/* builtin-session.ts session.handle: info (no Title row while unnamed, omp 046c1f62a0), pin, unpin, delete */
+static void h_session(const slash_parsed_t *c, slash_rt_t *rt, slash_result_t *res) {
+    app_t *a = rt->app;
+    char *verb = NULL, *rest = NULL;
+    slash_subcommand(c->args ? c->args : "", &verb, &rest);
+    bool streaming = agent_is_running(a->agent);
+    if (!*verb || (!strcmp(verb, "info") && !*rest)) {
+        sb_t b = SB_INIT;
+        sb_appendf(&b, "Session: %s", a->session ? session_id(a->session) : "");
+        char *title = a->session ? session_title_dup(a->session) : NULL;
+        if (title && *title) sb_appendf(&b, "\nTitle: %s", title);
+        free(title);
+        sb_appendf(&b, "\nCWD: %s", a->cwd ? a->cwd : "");
+        /* helpers/session-modes.ts sessionModeRows (no computer-use rows: omc has no computer use) */
+        char *slow = modelctl_slow_mode_label(a);
+        sb_appendf(&b, "\nFast tier: %s\nSlow mode: %s", modelctl_fast_tier_label(a), slow);
+        free(slow);
+        out(rt, sb_cstr(&b));
+        sb_free(&b);
+    } else if (!strcmp(verb, "pin")) {
+        char *m = slash_session_pin_reply(a, rest, streaming);
+        out(rt, m);
+        free(m);
+    } else if (!strcmp(verb, "unpin") && !*rest) {
+        char *m = slash_session_unpin_reply(a, streaming);
+        out(rt, m);
+        free(m);
+    } else if (strcmp(verb, "delete") || *rest) usage(rt, res, SESSION_USAGE);
+    else if (streaming) usage(rt, res, "Cannot delete the session while streaming.");
+    else if (!app_session_file(a)) usage(rt, res, "No session file to delete (in-memory session).");
+    else {
+        /* detach the live agent before deleting its file: the next prompt belongs to a fresh session */
+        char *path = xstrdup(app_session_file(a));
+        app_new_session(a);
+        if (unlink(path) != 0 && errno != ENOENT) {
+            char *m = xasprintf("Started new session %s, but failed to delete %s: %s", session_id(a->session), path, strerror(errno));
+            usage(rt, res, m);
+            free(m);
+        } else {
+            const char *nf = app_session_file(a);
+            char *m = xasprintf("Session deleted: %s. New session: %s (%s).", path, session_id(a->session), nf ? nf : "");
+            out(rt, m);
+            free(m);
+        }
+        free(path);
+    }
+    free(verb), free(rest);
+}
+
+/* buildAvailableSlashCommands hostFeatures: what the calling host runs (its hooks) */
+static bool host_runs(const app_t *a, const char *feature) {
+    if (!feature || !a) return true;
+    if (!strcmp(feature, "plan")) return a->set_plan_mode != NULL;
+    if (!strcmp(feature, "loop")) return a->run_loop != NULL;
+    if (!strcmp(feature, "goal")) return a->run_goal != NULL;
+    return true;
 }
 
 /* builtin-modes.ts fast / ultrafast (speedToggle) / slow / extended-context handle */
@@ -1023,11 +1230,12 @@ char *slash_usage_reset_text(app_t *a, const char *arg) {
             sb_appendf(&b, "\n%s", l);
             free(l);
         }
-        sb_append(&b, "\n\nSpend one with `/usage reset <provider>/<credential id>` or `/usage reset <provider>/active`.");
+        sb_append(&b, "\n\nSpend one with `/usage reset <provider>/<credential id>` or `/usage reset <provider>/active`; name the reset "
+                      "with `:<credit id>` after either.");
         r = sb_detach(&b);
     } else {
         char *err = NULL;
-        const json_t *acc = usage_resolve_reset_target(accounts, t, "/usage reset", &err);
+        json_t *acc = usage_resolve_reset_target(accounts, t, "/usage reset", &err);
         if (!acc) r = err, err = NULL;
         else {
             json_t *o = usage_redeem_reset_credit(json_get_obj(acc, "target"));
@@ -1035,6 +1243,7 @@ char *slash_usage_reset_text(app_t *a, const char *arg) {
             r = usage_one_line(m);
             free(m);
             json_free(o);
+            json_free(acc);
         }
         free(err);
     }
@@ -1084,7 +1293,7 @@ static void h_usage(const slash_parsed_t *c, slash_rt_t *rt, slash_result_t *res
         char *m = slash_usage_reset_text(rt->app, rest);
         out(rt, m);
         free(m);
-    } else usage(rt, res, "Usage: /usage [show|reset [provider/credential-id|provider/active]]");
+    } else usage(rt, res, "Usage: /usage [show|reset [provider/credential-id|provider/active][:credit-id]]");
     free(verb);
     free(rest);
 }
@@ -1436,6 +1645,7 @@ json_t *slash_available_commands(app_t *a) {
     for (size_t i = 0; i < slash_count(); i++) {
         const slash_cmd_t *c = g_reg.v[i];
         if (!c->handle) continue;
+        if (!host_runs(a, c->host_feature)) continue; /* still dispatched as a builtin: its names stay reserved */
         json_t *o = json_obj();
         json_set_str(o, "name", c->name);
         if (c->aliases.n) {

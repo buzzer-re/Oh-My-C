@@ -1046,6 +1046,8 @@ rm -f "$T/agent/config.yml"
 # RPC: host-implemented tools, tree navigation, paging
 check "rpc host tool"  "Tool said: host says hi"  python3 -I "$ROOT/tests/e2e/rpc_client.py" "$B"
 check "rpc navigate"   '"editorText": "second"'   python3 -I "$ROOT/tests/e2e/rpc_client.py" "$B"
+# set_todos commits the list outside the todo tool: a todo_updated event before the response (omp 664faef090)
+check "rpc todo_updated" 'todo_updated [{"name": "P", "tasks": [{"content": "a", "status": "pending"}]}] before response' python3 -I "$ROOT/tests/e2e/rpc_client.py" "$B"
 check "rpc host exclusive"  "host exclusive ok"  python3 -I "$ROOT/tests/e2e/host_exclusive_rpc.py" "$B"
 # one message's tool calls start together; each waits only on the earlier calls it depends on (omp f972b51d69)
 check "batch order"  $'read after bash: ok\nbash beside bash: parallel, one copied\nwrite after bash: c | ok'  python3 -I "$ROOT/tests/e2e/batch_order.py" "$B" "$T/req.jsonl"
@@ -1082,9 +1084,12 @@ check "plan over rpc" $'state False\non [\'Plan mode on.\'] True\non again [\'Pl
 check "plan yolo"      '"wallTimeNoticeEmitted": false} Plan approved. Implementing now with mock-1.' python3 -I "$ROOT/tests/e2e/plan_rpc.py" "$B" --plan-yolo --plan-yolo-into mock/mock-1
 check "plan yolo into" '--plan-yolo-into requires --plan-yolo' "$B" --model mock/mock-1 --plan-yolo-into mock/mock-1 -p hi
 check "plan yolo model" 'Model "nope/none" not found' "$B" --model mock/mock-1 --plan-yolo --plan-yolo-into nope/none -p hi
-check "rpc btw"        "btw ok"                   python3 -I "$ROOT/tests/e2e/rpc_btw.py" "$B"
-printf 'btw:\n  inject: true\n' > "$T/agent/config.yml"
+# /loop and /goal over RPC (omp 3c9222b864, 344e067a8a, d598746b27, 6e6bc804a1)
+check "rpc loop goal"  "loop goal ok"             python3 -I "$ROOT/tests/e2e/rpc_loop_goal.py" "$B"
+# btw.inject is on by default (omp 9316056c9b): an omitted `inject` follows it, `inject: false` in the config turns it off
 check "rpc btw inject setting" "btw ok"           python3 -I "$ROOT/tests/e2e/rpc_btw.py" "$B" setting-on
+printf 'btw:\n  inject: false\n' > "$T/agent/config.yml"
+check "rpc btw"        "btw ok"                   python3 -I "$ROOT/tests/e2e/rpc_btw.py" "$B"
 rm -f "$T/agent/config.yml"
 # WP-22: RPC subagent frames / commands, persisted subagent transcripts
 check "rpc subagents"  $'level {\'level\': \'events\'}\nstarted task True 0 True\nlisted 1 True running task\nsteer True\nprogress True True slow:2:first answer\nevent True True\ncompleted True\nafter 0\ntranscript 0 True False user True True True\ntail True 0\nreset True 0\ncancel {\'cancelled\': True}\naborted True\ncancel again {\'cancelled\': False}\nlevel off {\'level\': \'off\'}' python3 -I "$ROOT/tests/e2e/rpc_subagents.py" "$B"
@@ -1332,7 +1337,7 @@ check "acp retry"      "acp retry ok"  python3 -I "$ROOT/tests/e2e/acp_retry.py"
 timeout 120 python3 -I "$ROOT/tests/e2e/acp_session.py" "$B" "$ROOT/tests/e2e/mock_mcp.py" > "$T/acp_session.out" 2>&1 </dev/null
 for c in init configOptions bootstrap "fs read" "fs write" "fs write saved bytes" "fs write unpersisted" terminal usage_update "turn usage" "terminal signal" "steering idle" \
          set_config_option "plan no form" "empty session" refusal "provider failure" "fork close" "stub close" "load replay" resume elicitation "mcp servers" "mcp details" "mcp acp servers" \
-         "plan role model" "cancel tool update" "plain replay" "hidden replay" "symlink cwd"; do
+         "plan role model" "cancel tool update" "plain replay" "hidden replay" "note replay" "symlink cwd"; do
     check "acp $c" "ok $c" cat "$T/acp_session.out"
 done
 # tool approval (WP-10): tools.approvalMode tiers, tools.approval policies, restricted folders, CLI flags

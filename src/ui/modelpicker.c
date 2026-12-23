@@ -11,7 +11,9 @@
  * and each provider's; in session mode ←/→ move a thinking slider for the highlighted model (shown after
  * the status hint), whose level the pick applies (omp 807c6d37f5 / 94a10c5b22). Opened once the last online discovery is
  * two hours old, it re-runs discovery in the background (catalog_rediscover: local servers and the Kiro roster, cooldowns
- * kept) and re-reads the catalog when that lands (omp c9e8ae3134). */
+ * kept, omp c9e8ae3134); otherwise it refetches the discovered lists over five minutes old or that failed, each at most
+ * once a minute (catalog_view_due). The open picker and Models hub re-read the catalog as each part lands (omp
+ * 3df74c1c91). */
 #include "ui/modelbrowser.h"
 #include "ui/overlays.h"
 #include "ui/ui.h"
@@ -560,38 +562,69 @@ static void picker_reload(picker_t *p) {
     tui_request_render(p->u->tui);
 }
 
-/* refreshIfStale's discovery half (omp c9e8ae3134, 90cf96a574, cc0dfc366d): a picker opened once the last online
- * refresh is two hours old re-runs discovery in the background (retry-fallback cooldowns kept); when it lands, a
- * models.yml saved meanwhile reloads too and the open picker re-reads the catalog. One pass at a time. */
+/* refreshIfStale's discovery half (omp c9e8ae3134, 90cf96a574, cc0dfc366d, 3df74c1c91): a model view opened once the
+ * last online refresh is two hours old re-runs discovery in the background (retry-fallback cooldowns kept); otherwise
+ * the lists catalog_view_due names are refetched. Each landing reloads a models.yml saved meanwhile and the open picker
+ * and hub re-read the catalog (onCatalogLanded). One pass at a time. */
 static pthread_mutex_t g_rd_mu = PTHREAD_MUTEX_INITIALIZER;
 static bool g_rediscovering;  /* UI thread */
 static tui_t *g_rediscover_tui; /* under g_rd_mu; NULL once the loop ended */
 
-static void rediscovered(void *ud) {
+static void catalog_landed(void *ud) {
     UNUSED(ud);
-    g_rediscovering = false;
     catalog_refresh_if_stale();
     if (g_open) picker_reload(g_open);
+    ui_model_hub_catalog_landed();
+}
+
+static void rediscovered(void *ud) {
+    g_rediscovering = false;
+    catalog_landed(ud);
+}
+
+static void post_landing(void *ud) {
+    UNUSED(ud);
+    pthread_mutex_lock(&g_rd_mu);
+    if (g_rediscover_tui) tui_post(g_rediscover_tui, catalog_landed, NULL);
+    pthread_mutex_unlock(&g_rd_mu);
 }
 
 static void *rediscover_main(void *ud) {
-    UNUSED(ud);
-    catalog_rediscover();
+    strvec_t *due = ud;
+    if (!due) catalog_rediscover(post_landing, NULL);
+    else {
+        for (size_t i = 0; i < due->n; i++) {
+            catalog_discover_provider(due->v[i]);
+            if (i + 1 < due->n) post_landing(NULL); /* each provider's models show as they land */
+        }
+        strvec_free(due);
+        free(due);
+    }
     pthread_mutex_lock(&g_rd_mu);
     if (g_rediscover_tui) tui_post(g_rediscover_tui, rediscovered, NULL);
     pthread_mutex_unlock(&g_rd_mu);
     return NULL;
 }
 
-static void maybe_rediscover(ui_t *u) {
-    if (g_rediscovering || !catalog_discovery_stale()) return;
+void ui_model_catalog_revalidate(ui_t *u) {
+    if (g_rediscovering) return;
+    strvec_t *due = NULL;
+    if (!catalog_discovery_stale()) {
+        strvec_t d = catalog_view_due();
+        if (!d.n) return;
+        due = xmalloc(sizeof *due);
+        *due = d;
+    }
     g_rediscovering = true;
     pthread_mutex_lock(&g_rd_mu);
     g_rediscover_tui = u->tui;
     pthread_mutex_unlock(&g_rd_mu);
     pthread_t t;
-    if (pthread_create(&t, NULL, rediscover_main, NULL) == 0) pthread_detach(t);
-    else g_rediscovering = false;
+    if (pthread_create(&t, NULL, rediscover_main, due) == 0) pthread_detach(t);
+    else {
+        g_rediscovering = false;
+        if (due) strvec_free(due), free(due);
+    }
 }
 
 void ui_model_picker_shutdown(void) {
@@ -636,5 +669,5 @@ void ui_overlay_model_picker(ui_t *u) {
     tui_overlay_fill_screen(u->tui, &p->base); /* bottom-center against the full terminal, over a short transcript */
     tui_set_focus(u->tui, &p->base);
     tui_request_render(u->tui);
-    maybe_rediscover(u);
+    ui_model_catalog_revalidate(u);
 }

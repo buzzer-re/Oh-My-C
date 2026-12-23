@@ -3,6 +3,7 @@
  * builtin-session.ts `/session` and `/jobs` subcommands). */
 #include "coding/cachewarm.h"
 #include "coding/modelctl.h"
+#include "coding/slashcmd.h"
 #include "ui/ui.h"
 #include "coding/agents.h"
 #include "ui/tools/tc.h"
@@ -54,40 +55,6 @@ static void kv_int(sb_t *b, const char *key, int64_t v) {
 }
 
 /* ---------- provider auth (resolveProviderAuthMode, KeyCascade.describe) ---------- */
-
-static const json_t *stored_credential(const char *provider, json_t *list) {
-    json_t *e;
-    json_arr_foreach(list, i, e) if (str_eq(json_get_str(e, "provider"), provider)) return e;
-    return NULL;
-}
-
-static bool env_key(const char *provider) {
-    const char *name = ai_env_api_key_name(provider);
-    return name && env_get(name) && *env_get(name);
-}
-
-static const char *config_key(const char *provider) { return json_get_str(catalog_provider_info(provider), "configApiKey"); }
-
-static const char *auth_mode(const char *provider, const json_t *stored) {
-    if (stored && str_eq(json_get_str(stored, "type"), "oauth")) return "oauth";
-    if (stored) return "api key";
-    if (env_key(provider)) return "env api key";
-    if (auth_has_runtime_key(provider) || config_key(provider)) return "runtime/fallback";
-    return "unknown";
-}
-
-/* NULL when no credential is configured */
-static char *auth_source(const char *provider, const json_t *stored) {
-    if (auth_has_runtime_key(provider)) return xstrdup("runtime override (--api-key)");
-    if (config_key(provider)) return xstrdup("config override (models.yml)");
-    if (stored && str_eq(json_get_str(stored, "type"), "oauth")) {
-        const char *email = json_get_str(stored, "email");
-        return xasprintf("local store \xc2\xb7 oauth #1 (%s)", email && *email ? email : "cred 1");
-    }
-    if (stored) return xstrdup("local store \xc2\xb7 api_key #1 (cred 1)");
-    if (env_key(provider)) return xstrdup("env (over local store)");
-    return NULL;
-}
 
 /* formatEndpoint: origin + path without its trailing slash ("/" when empty) */
 static char *format_endpoint(const char *url) {
@@ -262,15 +229,15 @@ static char *session_info_text(ui_t *u) {
         free(d);
     } else {
         json_t *list = auth_list();
-        const json_t *stored = stored_credential(mdl->provider, list);
+        const json_t *stored = auth_list_entry(list, mdl->provider);
         kv(s, "Name:", mdl->provider);
         kv(s, "Model:", mdl->id);
         kv(s, "API:", mdl->api ? mdl->api : "");
-        kv(s, "Auth:", auth_mode(mdl->provider, stored));
+        kv(s, "Auth:", auth_mode_name(mdl->provider, stored));
         char *ep = format_endpoint(mdl->base_url);
         kv(s, "Endpoint:", ep);
         free(ep);
-        char *src = auth_source(mdl->provider, stored);
+        char *src = auth_source_description(mdl->provider, stored);
         if (src) kv(s, "Source:", src);
         free(src);
         json_free(list);
@@ -386,95 +353,16 @@ static void session_delete(ui_t *u) {
 
 /* ---------- /session pin|unpin (sessionPinReply / sessionUnpinReply; omc stores one credential per provider) ---------- */
 
-/* the provider's display name (getOAuthProviders().name ?? id), owned */
-static char *pin_provider_name(const char *provider) {
-    char *pname = NULL;
-    json_t *d;
-    json_arr_foreach(auth_oauth_providers(), i, d) if (!pname && str_eq(json_get_str(d, "id"), provider)) pname = auth_login_name(d);
-    return pname ? pname : xstrdup(provider);
-}
-
-static char *pin_key(app_t *a) {
-    return xasprintf("%s\n%s", a->model->provider, a->session ? session_id(a->session) : "");
-}
-
 static void session_pin(ui_t *u, const char *arg) {
-    app_t *a = u->app;
-    if (u->worker_running) {
-        add_notice(u, "info", "Cannot pin an account while the session is streaming.");
-        return;
-    }
-    if (!a->model) {
-        add_notice(u, "info", "Select a model before pinning a provider account.");
-        return;
-    }
-    const char *provider = a->model->provider;
-    char *pname = pin_provider_name(provider);
-    json_t *list = auth_list();
-    const json_t *stored = stored_credential(provider, list);
-    if (!stored || !str_eq(json_get_str(stored, "type"), "oauth")) {
-        char *src = auth_source(provider, stored);
-        char *m = src ? xasprintf("No stored OAuth accounts for %s. Current auth comes from %s.", pname, src)
-                      : xasprintf("No stored OAuth accounts for %s. Use /login to add one.", pname);
-        add_notice(u, "info", m);
-        free(m), free(src), free(pname);
-        json_free(list);
-        return;
-    }
-    const char *email = json_get_str(stored, "email");
-    char *label = email && *email ? xstrdup(email) : xstrdup("OAuth credential #1");
-    char *sel = str_trim(arg);
-    for (char *p = sel; *p; p++) *p = (char)tolower((unsigned char)*p);
-    char *m;
-    if (!*sel) {
-        m = xasprintf("OAuth accounts for %s:\n1. %s (active)\n\nPin one with `/session pin <number|email|account id>`.", pname, label);
-    } else {
-        char *ll = xstrdup(label);
-        for (char *p = ll; *p; p++) *p = (char)tolower((unsigned char)*p);
-        bool hit = !strcmp(sel, "1") || !strcmp(sel, "active") || !strcmp(sel, ll) || !strcmp(sel, "oauth credential #1");
-        free(ll);
-        char *raw = str_trim(arg);
-        m = hit ? xasprintf("Pinned %s to this session for %s.", label, pname) : xasprintf("No %s account matches \"%s\".", pname, raw);
-        if (hit) {
-            free(u->oauth_pin);
-            u->oauth_pin = pin_key(a);
-        }
-        free(raw);
-    }
+    char *m = slash_session_pin_reply(u->app, arg, u->worker_running);
     add_notice(u, "info", m);
-    free(m), free(sel), free(label), free(pname);
-    json_free(list);
+    free(m);
 }
 
 static void session_unpin(ui_t *u) {
-    app_t *a = u->app;
-    if (u->worker_running) {
-        add_notice(u, "info", "Cannot unpin an account while the session is streaming.");
-        return;
-    }
-    if (!a->model) {
-        add_notice(u, "info", "Select a model before unpinning a provider account.");
-        return;
-    }
-    char *pname = pin_provider_name(a->model->provider);
-    char *key = pin_key(a);
-    char *m;
-    if (!u->oauth_pin || !str_eq(u->oauth_pin, key)) {
-        m = xasprintf("No %s account is pinned to this session.", pname);
-    } else {
-        free(u->oauth_pin);
-        u->oauth_pin = NULL;
-        /* the pinned account is the active one: omc's single stored credential */
-        json_t *list = auth_list();
-        const json_t *stored = stored_credential(a->model->provider, list);
-        const char *email = stored && str_eq(json_get_str(stored, "type"), "oauth") ? json_get_str(stored, "email") : NULL;
-        m = stored && str_eq(json_get_str(stored, "type"), "oauth")
-                ? xasprintf("Unpinned %s; %s account selection is automatic again.", email && *email ? email : "OAuth credential #1", pname)
-                : xasprintf("Unpinned the %s account; selection is automatic again.", pname);
-        json_free(list);
-    }
+    char *m = slash_session_unpin_reply(u->app, u->worker_running);
     add_notice(u, "info", m);
-    free(m), free(key), free(pname);
+    free(m);
 }
 
 static void split_verb(const char *arg, char **verb, char **rest) {

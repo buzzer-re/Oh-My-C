@@ -140,10 +140,14 @@ void catalog_note_online_refresh(void);
  * [{provider, baseUrl, headers?}] */
 json_t *catalog_endpoint_probe_targets(void);
 bool catalog_discovery_stale(void);
-/* refreshIfStale's discovery pass (the quick picker past the TTL): "online-if-uncached" over the implicit local servers
+/* refreshIfStale's discovery pass (a model view past the TTL): "online-if-uncached" over the implicit local servers
  * (fresh cache rows replay, llama.cpp is probed) and the Kiro roster (its own 2 h cache), keeping retry-fallback
- * cooldowns. Notes the refresh; blocks for the probes: call off the UI thread. Returns the models registered. */
-int catalog_rediscover(void);
+ * cooldowns; `landed` (may be NULL) runs once the local servers' models are registered, before Kiro is asked. Notes
+ * the refresh; blocks for the probes: call off the UI thread. Returns the models registered. */
+int catalog_rediscover(void (*landed)(void *ud), void *ud);
+/* #revalidateForView: the discovered providers a model view would show outdated (a list over 5 min old or a failed
+ * fetch), each at most once a minute; marks them refetched. Refetch each with catalog_discover_provider. */
+strvec_t catalog_view_due(void);
 /* Turns local model discovery on (a forced probe now, whatever OMC_NO_LOCAL_DISCOVERY says) or off (the models the
  * probes found are retired). Returns the number of models found. Blocks while the probes run. */
 int catalog_set_local_discovery(bool on);

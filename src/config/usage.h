@@ -155,9 +155,17 @@ json_t *usage_list_reset_credits(const char *active_provider);
 json_t *usage_redeem_reset_credit(const json_t *target);
 /* reset-usage.ts helpers */
 json_t *usage_reset_accounts(const json_t *statuses);          /* toResetUsageAccounts (sorted rows), owned */
-char *usage_reset_account_line(const json_t *account);         /* formatResetUsageAccountLine, owned */
-/* resolveResetUsageTarget: the account (borrowed from accounts) or NULL with *err (owned) */
-const json_t *usage_resolve_reset_target(const json_t *accounts, const char *arg, const char *command, char **err);
+char *usage_reset_account_line(const json_t *account);         /* formatResetUsageAccountLine (+ a line per credit), owned */
+/* resetCreditChoice: the account's spendable credits when they clear different limits (spending without naming one
+ * would pick a reset type for the user), else NULL; owned */
+json_t *usage_reset_credit_choice(const json_t *account);
+/* toResetSelectorAccounts: the `/usage reset` picker rows; an account whose resets clear different limits gets one row
+ * per reset (`creditLine`; only the offered usable one confirmable, its target naming it), others one row with a
+ * `creditLines` line per credit */
+json_t *usage_reset_selector_accounts(const json_t *accounts);
+/* resolveResetUsageTarget: `<provider>/<credential id>|active[:<credit id>]` -> the account to spend (an owned copy,
+ * its target naming the chosen credit), or NULL with *err (owned) */
+json_t *usage_resolve_reset_target(const json_t *accounts, const char *arg, const char *command, char **err);
 char *usage_describe_redeem(const json_t *outcome, const char *label); /* describeRedeemOutcome, owned */
 /* listResetCredits for one provider ("openai-codex" / "anthropic"), owned */
 json_t *usage_list_reset_credits_for(const char *provider, const char *active_provider);

@@ -12,7 +12,7 @@ either an inline array of objects, (omp >= 19.3) the `subcommands({ name: "descr
 over a top-level `const <CONST> = [{ name, ..., description }, ...]` table; a spec
 spreading `...replyHandlers(...)` has both handlers. Per command: name, aliases, icon, description (a `get description()`
 template keeps `{key:<id>}` placeholders for formatKeyHint), acpDescription, inlineHint, acpInputHint,
-allowArgs, subcommandOptional, subcommands [{name, description, usage}], and whether the spec has a
+allowArgs, allowFileArgs (false only), hostFeature, subcommandOptional, subcommands [{name, description, usage}], and whether the spec has a
 text-mode `handle` (ACP/RPC) and a `handleTui`. Dev-time only.
 """
 import json
@@ -321,6 +321,11 @@ def main():
                     entry[key] = v
             if re.search(r'^\t\tallowArgs: true', body, re.M):
                 entry["allowArgs"] = True
+            if re.search(r'^\t\tallowFileArgs: false', body, re.M):
+                entry["allowFileArgs"] = False
+            hf = re.search(r'^\t\thostFeature: "([a-z]+)"', body, re.M)
+            if hf:
+                entry["hostFeature"] = hf.group(1)
             if re.search(r'^\t\tsubcommandOptional: true', body, re.M):
                 entry["subcommandOptional"] = True
             if re.search(r'^\t\tsubcommands: COMPACT_MODES', body, re.M):

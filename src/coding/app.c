@@ -190,6 +190,22 @@ bool app_emit(app_t *a, json_t *ev) {
     return taken;
 }
 
+void app_commit_todos(app_t *a, const json_t *phases) {
+    pthread_mutex_lock(&a->env->mu);
+    json_free(a->env->todo.phases);
+    a->env->todo.phases = json_clone(phases);
+    pthread_mutex_unlock(&a->env->mu);
+    if (a->session) {
+        json_t *data = json_obj();
+        json_set(data, "phases", json_clone(phases));
+        session_append_custom(a->session, "user_todo_edit", data);
+    }
+    json_t *ev = json_obj();
+    json_set_str(ev, "type", "todo_updated");
+    json_set(ev, "phases", json_clone(phases));
+    app_emit(a, ev);
+}
+
 const char *app_cache_retention_setting(const app_t *a) {
     return a && a->cache_retention_setting ? a->cache_retention_setting : settings_str("providers.cacheRetention", "auto");
 }
@@ -308,6 +324,7 @@ static json_t *job_batch_details(const json_t *done) {
         if (json_get_str(j, "status")) json_set_str(e, "status", json_get_str(j, "status"));
         if (json_get_str(j, "agentId")) json_set_str(e, "agentId", json_get_str(j, "agentId"));
         if (json_get_str(j, "label")) json_set_str(e, "label", json_get_str(j, "label"));
+        if (json_get(j, "exitCode")) json_set_int(e, "exitCode", json_get_int(j, "exitCode", 0));
         if (json_get(j, "durationMs")) json_set_int(e, "durationMs", json_get_int(j, "durationMs", 0));
         json_push(jobs, e);
     }
@@ -3175,6 +3192,8 @@ void app_free(app_t *a) {
     json_free(a->rewind_graveyard);
     free(a->expand_error);
     a->expand_error = NULL;
+    free(a->oauth_pin);
+    a->oauth_pin = NULL;
     xdnotice_free(a);
     head_free(a);
     json_free(a->queue_snapshot);
@@ -3717,6 +3736,7 @@ char *app_after_run(app_t *a, const json_t *run_messages, const char *prev_type,
         }
         free(t);
     }
+    if (a->goal_held) return NULL; /* continuationBlocked: an RPC loop owns the next turn */
     char *g = app_goal_after_run(a, run_messages, str_eq(prev_type, "goal-continuation"), mode);
     if (g) *custom_type = "goal-continuation";
     return g;

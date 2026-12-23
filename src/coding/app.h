@@ -185,6 +185,15 @@ struct app {
     /* slash runtime setPlanMode: the host's plan mode switch (RPC, ACP); NULL where the host has none */
     void (*set_plan_mode)(void *ud, bool on);
     void *set_plan_mode_ud;
+    /* hosts that run `/goal`, `/guided-goal` and `/loop` themselves (RPC: rpc-goal.ts, rpc-loop.ts); NULL elsewhere,
+     * where the builtins report they are not available and are not listed. Each returns the prompt a command starts
+     * (owned or NULL), *message a status line, *err a refusal (owned) */
+    char *(*run_goal)(void *ud, const char *args, char **message, char **err);
+    char *(*start_guided_goal)(void *ud, const char *initial, char **err);
+    char *(*run_loop)(void *ud, const char *args, char **message, char **err);
+    void *mode_hooks_ud;
+    volatile bool goal_held; /* another driver (an RPC loop) owns the next turn: goal continuation waits */
+    char *oauth_pin;         /* `/session pin`: "<provider>\n<session id>" of the account pinned for this session */
     /* /force (setForcedToolChoice): the user-force sequence [named choice, "none"] served one per model request
      * (extracmds.c); forced_step 0 idle, 1 the named choice next, 2 "none" next */
     json_t *forced_choice;
@@ -294,6 +303,9 @@ int64_t app_retry_after_ms(const char *err);
 /* hand a structured session event (owned) to app->session_event; true when a listener took it (the caller then
  * skips the plain-text notice the TUI renders for the same transition) */
 bool app_emit(app_t *a, json_t *ev);
+/* commitTodoPhases: replace the list from outside the `todo` tool (`/todo`, RPC `set_todos`): the session's list, a
+ * `user_todo_edit` entry so reloads keep it, and a live `todo_updated` {phases} event (borrowed phases) */
+void app_commit_todos(app_t *a, const json_t *phases);
 /* thinkingLevel as omp reports it: NULL (undefined) without a reasoning model, else the clamped effort name */
 const char *app_wire_thinking(app_t *a);
 /* providers.cacheRetention as this session reads it: a subagent's task.agentCacheRetentionOverrides entry first */

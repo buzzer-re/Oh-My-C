@@ -866,6 +866,8 @@ char *tui_image_take_pending(void) {
     return sb_detach(&g_pending);
 }
 
+bool tui_image_pending(void) { return g_pending.len > 0; }
+
 static void fallback_lines(const char *mime, int w, int h, const char *filename, const char *sgr, strvec_t *out) {
     char *t = tui_image_fallback(mime, w, h, filename);
     strvec_push_own(out, sgr && *sgr ? xasprintf("%s%s\x1b[39m", sgr, t) : xstrdup(t));

@@ -243,6 +243,10 @@ void ui_agents_hub_open(ui_t *u); /* agentshub.c: the /agents hub (agent definit
 void ui_overlay_model_picker(ui_t *u);
 /* the loop ended: a picker-triggered discovery pass still running posts nothing any more */
 void ui_model_picker_shutdown(void);
+/* refreshIfStale's discovery for a model view just opened: the full pass past the TTL, else the lists due for a refetch;
+ * the open picker and hub re-read the catalog as each part lands */
+void ui_model_catalog_revalidate(ui_t *u);
+void ui_model_hub_catalog_landed(void); /* onCatalogLanded: the open Models hub re-reads the catalog */
 /* switchSessionModel: session-only switch (compacting first when the transcript exceeds the model's window);
  * `level` an explicit thinking selector or NULL (the role's explicit level for that model, else kept) */
 void ui_switch_session_model(ui_t *u, const struct ai_model *m, const char *level);

@@ -120,9 +120,20 @@ static void test_resets(void) {
     json_t *st = json_parse_str("[{\"provider\":\"openai-codex\",\"credentialId\":3,\"email\":\"a@b.c\",\"active\":false,"
                                 "\"availableCount\":2,\"credits\":[{\"id\":\"rc_1\",\"status\":\"available\"}]}]");
     json_t *acc = usage_reset_accounts(st);
-    eqs(usage_reset_account_line(json_at(acc, 0)), "- a@b.c [OpenAI Codex \xc2\xb7 openai-codex/3]: 2 saved, 2 usable now", "account line");
+    eqs(usage_reset_account_line(json_at(acc, 0)), "- a@b.c [OpenAI Codex \xc2\xb7 openai-codex/3]: 2 saved, 2 usable now\n    rc_1 \xc2\xb7 usable now",
+        "account line");
     char *err = NULL;
-    CHECK(usage_resolve_reset_target(acc, "codex/3", "/usage reset", &err) == json_at(acc, 0) && !err, "resolve codex/3");
+    json_t *hit = usage_resolve_reset_target(acc, "codex/3", "/usage reset", &err);
+    CHECK(hit && json_get_int(json_get_obj(hit, "target"), "credentialId", 0) == 3 && !err, "resolve codex/3");
+    json_free(hit);
+    hit = usage_resolve_reset_target(acc, "codex/3:rc_1", "/usage reset", &err);
+    CHECK(hit && str_eq(json_get_str(json_get_obj(hit, "target"), "creditId"), "rc_1"), "resolve a named codex credit");
+    json_free(hit);
+    CHECK(!usage_resolve_reset_target(acc, "codex/3:", "/usage reset", &err) && err &&
+              !strcmp(err, "Name the saved reset after the colon, as `/usage reset` lists it, or leave the colon out."),
+          "empty credit: %s", err);
+    free(err);
+    err = NULL;
     CHECK(!usage_resolve_reset_target(acc, "codex/9", "/usage reset", &err) && err &&
               !strcmp(err, "No stored account matches \"codex/9\". List choices with `/usage reset`."),
           "unknown account: %s", err);
@@ -141,6 +152,58 @@ static void test_resets(void) {
     json_free(o);
     json_free(acc);
     json_free(st);
+    /* Claude grants that clear different limits (omp b1bd66a263): a bare target is refused with one line and command per
+     * reset; a named one that is not offered next points at the offered one; per-reset picker rows */
+    char *cs = xasprintf("[{\"provider\":\"anthropic\",\"credentialId\":5,\"email\":\"c@d.e\",\"active\":true,\"availableCount\":2,"
+                         "\"redeemableCount\":1,\"eligible\":true,\"nextCreditId\":\"g5h\",\"credits\":["
+                         "{\"id\":\"g5h\",\"title\":\"Session reset\",\"status\":\"available\",\"usable\":true,\"remainingCount\":1,"
+                         "\"clears\":[\"anthropic:5h\"]},"
+                         "{\"id\":\"fable\",\"title\":\"Fable reset\",\"status\":\"available\",\"usable\":true,\"remainingCount\":1,"
+                         "\"clears\":[\"anthropic:7d:fable\"],\"expiresAt\":\"%s\"}]}]",
+                         exp);
+    st = json_parse_str(cs);
+    acc = usage_reset_accounts(st);
+    char *want = xasprintf("- c@d.e [Anthropic \xc2\xb7 anthropic/5]: 2 saved, 1 usable now, expires %s (active)\n"
+                           "    g5h \xe2\x80\x9cSession reset\xe2\x80\x9d \xc2\xb7 clears Claude 5h \xc2\xb7 usable now, offered next\n"
+                           "    fable \xe2\x80\x9c" "Fable reset\xe2\x80\x9d \xc2\xb7 clears Claude Fable weekly \xc2\xb7 usable now \xc2\xb7 expires %s",
+                           exp, exp);
+    eqs(usage_reset_account_line(json_at(acc, 0)), want, "claude account line");
+    free(want);
+    CHECK(!usage_resolve_reset_target(acc, "anthropic/5", "/usage reset", &err) && err &&
+              str_starts(err, "c@d.e [Anthropic]: this account holds saved resets that clear different limits, so name the one to spend. "
+                              "Nothing was spent.\n  - g5h ") &&
+              strstr(err, "\n    /usage reset anthropic/5:g5h\n") && str_ends(err, "\n    /usage reset anthropic/5:fable"),
+          "choice required: %s", err);
+    free(err);
+    err = NULL;
+    CHECK(!usage_resolve_reset_target(acc, "anthropic/active:fable", "/usage reset", &err) && err &&
+              !strcmp(err, "c@d.e [Anthropic]: Claude offers g5h \xe2\x80\x9cSession reset\xe2\x80\x9d (clears Claude 5h) next, not fable "
+                           "\xe2\x80\x9c" "Fable reset\xe2\x80\x9d (clears Claude Fable weekly). Spend the offered one with `/usage reset "
+                           "anthropic/5:g5h`, or wait until it is used or expires. Nothing was spent."),
+          "not offered next: %s", err);
+    free(err);
+    err = NULL;
+    hit = usage_resolve_reset_target(acc, "anthropic/5:g5h", "/usage reset", &err);
+    CHECK(hit && str_eq(json_get_str(json_get_obj(hit, "target"), "creditId"), "g5h") &&
+              str_eq(json_get_str(json_get_obj(hit, "credit"), "id"), "g5h"),
+          "spend the offered grant");
+    json_free(hit);
+    json_t *rows = usage_reset_selector_accounts(acc);
+    CHECK(json_len(rows) == 2 && json_get_int(json_at(rows, 0), "redeemableCount", -1) == 1 &&
+              str_eq(json_get_str(json_get_obj(json_at(rows, 0), "target"), "creditId"), "g5h") &&
+              json_get_int(json_at(rows, 1), "redeemableCount", -1) == 0 &&
+              !json_get_str(json_get_obj(json_at(rows, 1), "target"), "creditId") &&
+              str_eq(json_get_str(json_at(rows, 1), "unavailableReason"), "not offered next; Claude offers g5h first"),
+          "per-reset rows");
+    json_free(rows);
+    o = json_parse_str("{\"ok\":false,\"code\":\"credit_choice_required\",\"provider\":\"anthropic\"}");
+    eqs(usage_describe_redeem(o, "c@d.e"), "c@d.e (Anthropic): this account holds saved resets that clear different limits, so nothing was spent. "
+                                           "Name the one to spend with `<provider>/<credential id>:<credit id>`.",
+        "choice required outcome");
+    json_free(o);
+    json_free(acc);
+    json_free(st);
+    free(cs);
     free(js);
     free(exp);
 }
@@ -186,6 +249,29 @@ static void test_report_text(void) {
     free(d);
     json_free(reports);
     free(js);
+    /* past a limit (omp 268d05b421): the plain bar stays full while its label counts on; one account's overage takes
+     * nothing from the others' free share; every account past it reads as the used share in red */
+    const char *over = "[{\"provider\":\"zai\",\"fetchedAt\":%lld,\"limits\":[{\"id\":\"q\",\"label\":\"Quota\","
+                       "\"scope\":{\"provider\":\"zai\",\"windowId\":\"5h\"},\"window\":{\"id\":\"5h\",\"label\":\"5 Hours\"},"
+                       "\"amount\":{\"usedFraction\":%s,\"unit\":\"tokens\"}}],\"metadata\":{\"email\":\"a@x\"}},"
+                       "{\"provider\":\"zai\",\"fetchedAt\":%lld,\"limits\":[{\"id\":\"q\",\"label\":\"Quota\","
+                       "\"scope\":{\"provider\":\"zai\",\"windowId\":\"5h\"},\"window\":{\"id\":\"5h\",\"label\":\"5 Hours\"},"
+                       "\"amount\":{\"usedFraction\":1.07,\"unit\":\"tokens\"}}],\"metadata\":{\"email\":\"b@x\"}}]";
+    for (int k = 0; k < 2; k++) {
+        js = xasprintf(over, (long long)now - 17000, k ? "1.07" : "0.5", (long long)now - 17000);
+        reports = json_parse_str(js);
+        t = usage_report_text(reports, now, NULL, NULL, NULL);
+        CHECK(strstr(t, "\xe2\x96\x88\xe2\x96\x88] 107%") != NULL, "over-limit bar:\n%s", t);
+        d = ui_usage_detail(reports, (double)now, 116, NULL, NULL, NULL, NULL);
+        plain = tui_strip_ansi(d);
+        if (k) {
+            char *red = tui_fgs(NULL, TUI_TC_ERROR, "107% used");
+            CHECK(strstr(d, red) != NULL, "all over: red used share:\n%s", plain);
+            free(red);
+        } else CHECK(strstr(plain, "25% free") != NULL, "one over: others keep their share:\n%s", plain);
+        free(plain), free(d), free(t), free(js);
+        json_free(reports);
+    }
     /* the Google AI Ultra allowance: the account on its own row, its bar with `N% used (M% remaining)`, red in the last
      * 5%, then each model's share; a missing report reads as temporarily unavailable (omp 7d68550689) */
     char *uj = xasprintf("[{\"provider\":\"google-ai-ultra\",\"fetchedAt\":%lld,\"limits\":[{\"id\":\"ultra:monthly\","

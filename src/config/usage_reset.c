@@ -99,6 +99,36 @@ static const json_t *soonest_credit(const json_t *credits) {
     return best ? best : undated ? undated : json_at(credits, 0);
 }
 
+/* isSpendableResetCredit: still unspent and unexpired at `now` */
+static bool credit_spendable(const json_t *c, int64_t now) {
+    const char *st = json_get_str(c, "status");
+    if (str_eq(st, "expired") || str_eq(st, "redeemed")) return false;
+    if (json_is_num(json_get(c, "remainingCount")) && json_get_num(c, "remainingCount", 0) == 0) return false;
+    double e;
+    const char *x = json_get_str(c, "expiresAt");
+    return !x || !trace_parse_iso_ms(x, &e) || e > (double)now;
+}
+
+/* groupResetCreditsByClears: how many kinds of spendable credit (by the exact set of limits each clears) the list holds;
+ * more than one makes which one to spend a choice */
+static size_t clear_groups(const json_t *credits, int64_t now) {
+    strvec_t keys = {0};
+    const json_t *c, *w;
+    json_arr_foreach(credits, i, c) {
+        if (!credit_spendable(c, now)) continue;
+        strvec_t ids = {0};
+        json_arr_foreach(json_get_arr(c, "clears"), k, w) if (json_is_str(w) && !strvec_contains(&ids, json_sv(w))) strvec_push(&ids, json_sv(w));
+        strvec_sort(&ids);
+        char *key = strvec_join(&ids, ",");
+        if (!strvec_contains(&keys, key)) strvec_push(&keys, key);
+        free(key);
+        strvec_free(&ids);
+    }
+    size_t n = keys.n;
+    strvec_free(&keys);
+    return n;
+}
+
 static json_t *outcome(json_t *out, bool ok, const char *code) {
     json_set_bool(out, "ok", ok);
     json_set_str(out, "code", code);
@@ -141,6 +171,10 @@ static json_t *redeem_reset_credit(const json_t *target) {
                    json_get_num(list, "redeemableCount", 0) < 1) {
             outcome(out, false, json_get_int(list, "availableCount", 0) > 0 ? "ineligible" : "no_credit");
             if (json_get_str(list, "reason")) json_set_str(out, "reason", json_get_str(list, "reason"));
+        } else if (!credit && clear_groups(json_get_arr(list, "credits"), now_ms()) > 1) {
+            /* grants that clear different limits are different resets: spending whichever the server offers next
+             * must be the caller's explicit choice (omp b1bd66a263) */
+            outcome(out, false, "credit_choice_required");
         } else {
             const char *org = json_get_str(list, "orgId") ? json_get_str(list, "orgId") : json_get_str(cred, "orgId");
             const char *lb = json_get_str(list, "baseUrl");
@@ -234,7 +268,150 @@ static json_t *reset_account(const json_t *st) {
     if (reason) json_set_str(a, "unavailableReason", reason);
     if (has && s.soonest_expiry) json_set_str(a, "expiresAt", s.soonest_expiry);
     usage_reset_summary_free(&s);
+    json_set(a, "credits", json_get_arr(st, "credits") ? json_clone(json_get_arr(st, "credits")) : json_arr());
     return a;
+}
+
+/* describeClears: the limits a credit clears, in words; NULL when the provider does not report them (Codex) */
+static char *describe_clears(const json_t *c) {
+    const json_t *cl = json_get_arr(c, "clears"), *w;
+    if (!json_len(cl)) return NULL;
+    sb_t b = SB_INIT;
+    sb_append(&b, "clears ");
+    json_arr_foreach(cl, i, w) sb_appendf(&b, "%s%s", i ? " + " : "", usage_reset_window_name(json_is_str(w) ? json_sv(w) : ""));
+    return sb_detach(&b);
+}
+
+/* nameCredit: `<id> “title”` */
+static char *name_credit(const json_t *c) {
+    char *id = usage_one_line(json_get_str(c, "id") ? json_get_str(c, "id") : "");
+    if (!json_get_str(c, "title") || !*json_get_str(c, "title")) return id;
+    char *t = usage_one_line(json_get_str(c, "title")), *r = xasprintf("%s \xe2\x80\x9c%s\xe2\x80\x9d", id, t);
+    free(id), free(t);
+    return r;
+}
+
+/* nameCreditWithClears: `<id> “title” (clears …)` */
+static char *name_credit_with_clears(const json_t *c) {
+    char *n = name_credit(c), *cl = describe_clears(c);
+    if (!cl) return n;
+    char *r = xasprintf("%s (%s)", n, cl);
+    free(n), free(cl);
+    return r;
+}
+
+static bool credit_unusable(const json_t *c) {
+    const json_t *u = json_get(c, "usable");
+    const char *st = json_get_str(c, "status");
+    return (json_is_bool(u) && !u->u.b) || (st && strcmp(st, "available"));
+}
+
+/* formatResetCreditLine: one credit's id, title, what it clears, whether it can be spent now, and expiry */
+static char *credit_line(const json_t *a, const json_t *c) {
+    const char *next = json_get_str(json_get_obj(a, "target"), "creditId"), *id = json_get_str(c, "id");
+    const char *st = json_get_str(c, "status");
+    bool claude = str_eq(json_get_str(a, "provider"), "anthropic");
+    sb_t usable = SB_INIT;
+    if (credit_unusable(c)) {
+        char *s = usage_one_line(st ? st : "unavailable");
+        sb_appendf(&usable, "not usable now (%s", s);
+        free(s);
+        if (claude && next && !str_eq(next, id) && !str_eq(st, "redeemed") && !str_eq(st, "expired")) {
+            char *n = usage_one_line(next);
+            sb_appendf(&usable, ", %s is offered first", n);
+            free(n);
+        }
+        sb_putc(&usable, ')');
+    } else sb_append(&usable, "usable now");
+    if (claude && next && str_eq(next, id)) sb_append(&usable, ", offered next");
+    sb_t b = SB_INIT;
+    char *n = name_credit(c), *cl = describe_clears(c);
+    sb_append(&b, n);
+    if (cl) sb_appendf(&b, " \xc2\xb7 %s", cl);
+    sb_appendf(&b, " \xc2\xb7 %s", sb_cstr(&usable));
+    if (json_is_num(json_get(c, "remainingCount")) && json_get_num(c, "remainingCount", 1) != 1) {
+        sb_append(&b, " \xc2\xb7 ");
+        json_js_num_sb(&b, json_get_num(c, "remainingCount", 0));
+        sb_append(&b, " left");
+    }
+    if (json_get_str(c, "expiresAt")) {
+        char *e = usage_one_line(json_get_str(c, "expiresAt"));
+        sb_appendf(&b, " \xc2\xb7 expires %s", e);
+        free(e);
+    }
+    free(n), free(cl);
+    sb_free(&usable);
+    return sb_detach(&b);
+}
+
+/* creditCommand: `<command> <provider>/<credential id>:<credit id>` */
+static char *credit_command(const char *command, const json_t *a, const json_t *c) {
+    return xasprintf("%s %s/%lld:%s", command, json_get_str(a, "provider"), (long long)json_get_int(json_get_obj(a, "target"), "credentialId", 0),
+                     json_get_str(c, "id") ? json_get_str(c, "id") : "");
+}
+
+json_t *usage_reset_credit_choice(const json_t *a) {
+    const json_t *credits = json_get_arr(a, "credits"), *c;
+    int64_t now = now_ms();
+    if (clear_groups(credits, now) <= 1) return NULL;
+    json_t *out = json_arr();
+    json_arr_foreach(credits, i, c) if (credit_spendable(c, now)) json_push(out, json_clone(c));
+    return out;
+}
+
+
+/* selectorCreditUnavailable: why the picker cannot spend `c` now; NULL for the offered, usable grant (owned) */
+static char *selector_credit_unavailable(const json_t *a, const json_t *c) {
+    const char *st = json_get_str(c, "status"), *next = json_get_str(json_get_obj(a, "target"), "creditId");
+    if (str_eq(st, "redeemed") || str_eq(st, "expired")) return xstrdup(st);
+    if (str_eq(json_get_str(a, "provider"), "anthropic") && !str_eq(json_get_str(c, "id"), next)) {
+        if (!next) return xstrdup("Claude offers no saved reset now");
+        char *n = usage_one_line(next), *r = xasprintf("not offered next; Claude offers %s first", n);
+        free(n);
+        return r;
+    }
+    if (json_get_int(a, "redeemableCount", 0) <= 0 || credit_unusable(c)) {
+        const char *ur = json_get_str(a, "unavailableReason");
+        return xstrdup(ur ? ur : st ? st : "not usable now");
+    }
+    return NULL;
+}
+
+json_t *usage_reset_selector_accounts(const json_t *accounts) {
+    json_t *out = json_arr(), *a, *c;
+    json_arr_foreach(accounts, i, a) {
+        json_t *choice = json_get_str(a, "error") ? NULL : usage_reset_credit_choice(a);
+        if (!choice) {
+            json_t *row = json_clone(a);
+            if (!json_get_str(a, "error")) {
+                json_t *lines = json_arr();
+                json_arr_foreach(json_get_arr(a, "credits"), k, c) json_push(lines, json_str_own(credit_line(a, c)));
+                json_set(row, "creditLines", lines);
+            }
+            json_push(out, row);
+            continue;
+        }
+        json_free(choice);
+        /* resets that clear different limits: one row per reset, only the offered usable one confirmable */
+        json_arr_foreach(json_get_arr(a, "credits"), k, c) {
+            json_t *row = json_clone(a);
+            char *un = selector_credit_unavailable(a, c);
+            json_set_num(row, "availableCount", json_is_num(json_get(c, "remainingCount")) ? json_get_num(c, "remainingCount", 1) : 1);
+            json_set_int(row, "redeemableCount", un ? 0 : 1);
+            json_del(row, "unavailableReason");
+            if (un) json_set_str(row, "unavailableReason", un);
+            json_del(row, "expiresAt");
+            if (json_get_str(c, "expiresAt")) json_set_str(row, "expiresAt", json_get_str(c, "expiresAt"));
+            json_set(row, "credit", json_clone(c));
+            json_t *t = json_get_obj(row, "target");
+            json_del(t, "creditId");
+            if (!un) json_set_str(t, "creditId", json_get_str(c, "id"));
+            json_set(row, "creditLine", json_str_own(credit_line(a, c)));
+            free(un);
+            json_push(out, row);
+        }
+    }
+    return out;
 }
 
 static int cmp_accounts(const void *pa, const void *pb) {
@@ -282,13 +459,22 @@ char *usage_reset_account_line(const json_t *a) {
         }
     }
     char *label = usage_one_line(json_get_str(a, "label")), *pl = usage_one_line(json_get_str(a, "providerLabel"));
-    char *r = xasprintf("- %s [%s \xc2\xb7 %s/%lld]: %s%s", label, pl, json_get_str(a, "provider"),
-                        (long long)json_get_int(json_get_obj(a, "target"), "credentialId", 0), sb_cstr(&d),
-                        json_get_bool(a, "active", false) ? " (active)" : "");
+    sb_t r = SB_INIT;
+    sb_appendf(&r, "- %s [%s \xc2\xb7 %s/%lld]: %s%s", label, pl, json_get_str(a, "provider"),
+               (long long)json_get_int(json_get_obj(a, "target"), "credentialId", 0), sb_cstr(&d),
+               json_get_bool(a, "active", false) ? " (active)" : "");
+    /* then one line per credit: its id, title and what it clears */
+    const json_t *c;
+    if (!json_get_str(a, "error"))
+        json_arr_foreach(json_get_arr(a, "credits"), i, c) {
+            char *l = credit_line(a, c);
+            sb_appendf(&r, "\n    %s", l);
+            free(l);
+        }
     free(label);
     free(pl);
     sb_free(&d);
-    return r;
+    return sb_detach(&r);
 }
 
 static const char *normalize_provider(const char *v) {
@@ -301,7 +487,7 @@ static const char *normalize_provider(const char *v) {
     return r;
 }
 
-const json_t *usage_resolve_reset_target(const json_t *accounts, const char *arg, const char *command, char **err) {
+json_t *usage_resolve_reset_target(const json_t *accounts, const char *arg, const char *command, char **err) {
     char *text = str_trim(arg ? arg : "");
     char *slash = strchr(text, '/');
     if (!slash || slash == text) {
@@ -317,6 +503,18 @@ const json_t *usage_resolve_reset_target(const json_t *accounts, const char *arg
         free(o);
         free(text);
         return NULL;
+    }
+    /* `<provider>/<account>[:<credit id>]`: the exact saved reset to spend */
+    char *colon = strchr(slash + 1, ':'), *credit_id = NULL;
+    if (colon) {
+        *colon = 0;
+        credit_id = str_trim(colon + 1);
+        if (!*credit_id) {
+            *err = xasprintf("Name the saved reset after the colon, as `%s` lists it, or leave the colon out.", command);
+            free(credit_id);
+            free(text);
+            return NULL;
+        }
     }
     char *acct_t = str_trim(slash + 1), *acct = str_lower(acct_t);
     free(acct_t);
@@ -335,33 +533,91 @@ const json_t *usage_resolve_reset_target(const json_t *accounts, const char *arg
     }
     free(acct);
     if (!found) {
-        *slash = '/';
         char *t2 = str_trim(arg), *o = usage_one_line(t2);
         *err = xasprintf("No stored account matches \"%s\". List choices with `%s`.", o, command);
         free(o);
         free(t2);
         free(text);
+        free(credit_id);
         return NULL;
     }
     free(text);
     char *label = usage_one_line(json_get_str(found, "label")), *pl = usage_one_line(json_get_str(found, "providerLabel"));
+    char *who = xasprintf("%s [%s]", label, pl);
+    free(label), free(pl);
+    json_t *r = NULL;
+    const json_t *credits = json_get_arr(found, "credits"), *c;
     if (json_get_str(found, "error")) {
         char *e = usage_one_line(json_get_str(found, "error"));
-        *err = xasprintf("%s [%s]: saved resets unavailable (%s), so nothing was spent.", label, pl, e);
+        *err = xasprintf("%s: saved resets unavailable (%s), so nothing was spent.", who, e);
         free(e);
-        found = NULL;
+    } else if (credit_id) {
+        /* a credit id spends exactly that credit */
+        const json_t *chosen = NULL, *offered = NULL;
+        const char *next = json_get_str(json_get_obj(found, "target"), "creditId");
+        json_arr_foreach(credits, i, c) {
+            if (str_eq(json_get_str(c, "id"), credit_id)) chosen = c;
+            if (next && str_eq(json_get_str(c, "id"), next)) offered = c;
+        }
+        if (!chosen) {
+            strvec_t ids = {0};
+            json_arr_foreach(credits, i, c) strvec_push_own(&ids, usage_one_line(json_get_str(c, "id") ? json_get_str(c, "id") : ""));
+            char *known = strvec_join(&ids, ", "), *o = usage_one_line(credit_id);
+            char *has = *known ? xasprintf(" (it has %s)", known) : xstrdup("");
+            *err = xasprintf("%s: no saved reset \"%s\" on this account%s, so nothing was spent. List them with `%s`.", who, o, has, command);
+            free(known), free(o), free(has);
+            strvec_free(&ids);
+        } else if (str_eq(provider, "anthropic") && !str_eq(json_get_str(chosen, "id"), next)) {
+            char *ch = name_credit_with_clears(chosen);
+            if (offered) {
+                char *of = name_credit_with_clears(offered), *cmd = credit_command(command, found, offered);
+                *err = xasprintf("%s: Claude offers %s next, not %s. Spend the offered one with `%s`, or wait until it is used or expires. "
+                                 "Nothing was spent.",
+                                 who, of, ch, cmd);
+                free(of), free(cmd);
+            } else {
+                const char *ur = json_get_str(found, "unavailableReason");
+                char *u = ur ? usage_one_line(ur) : NULL, *paren = u ? xasprintf(" (%s)", u) : xstrdup("");
+                *err = xasprintf("%s: Claude offers no saved reset to spend right now, so %s can't be spent%s. Nothing was spent.", who, ch, paren);
+                free(u), free(paren);
+            }
+            free(ch);
+        } else if (json_get_int(found, "redeemableCount", 0) <= 0 || credit_unusable(chosen)) {
+            const char *reason = json_get_str(found, "unavailableReason") ? json_get_str(found, "unavailableReason") : json_get_str(chosen, "status");
+            char *n = name_credit(chosen), *u = reason ? usage_one_line(reason) : NULL, *paren = u ? xasprintf(" (%s)", u) : xstrdup("");
+            *err = xasprintf("%s: %s is not usable right now%s, so nothing was spent.", who, n, paren);
+            free(n), free(u), free(paren);
+        } else {
+            r = json_clone(found);
+            json_set(r, "credit", json_clone(chosen));
+            json_set_str(json_get_obj(r, "target"), "creditId", json_get_str(chosen, "id"));
+        }
     } else if (json_get_int(found, "redeemableCount", 0) <= 0) {
         const char *ur = json_get_str(found, "unavailableReason");
         char *e = ur ? usage_one_line(ur) : NULL;
         char *reason = e ? xasprintf(" (%s)", e) : xstrdup("");
-        *err = xasprintf("%s [%s]: no saved resets usable right now%s.", label, pl, reason);
+        *err = xasprintf("%s: no saved resets usable right now%s.", who, reason);
         free(reason);
         free(e);
-        found = NULL;
+    } else {
+        json_t *choice = usage_reset_credit_choice(found);
+        if (choice) {
+            /* an account holding credits that clear different limits is refused: a reset type is never picked for the
+             * user */
+            sb_t b = SB_INIT;
+            sb_appendf(&b, "%s: this account holds saved resets that clear different limits, so name the one to spend. Nothing was spent.", who);
+            json_arr_foreach(choice, i, c) {
+                char *l = credit_line(found, c), *cmd = credit_command(command, found, c);
+                sb_appendf(&b, "\n  - %s\n    %s", l, cmd);
+                free(l), free(cmd);
+            }
+            *err = sb_detach(&b);
+            json_free(choice);
+        } else r = json_clone(found);
     }
-    free(label);
-    free(pl);
-    return found;
+    free(who);
+    free(credit_id);
+    return r;
 }
 
 char *usage_describe_redeem(const json_t *o, const char *label) {
@@ -389,8 +645,16 @@ char *usage_describe_redeem(const json_t *o, const char *label) {
         r = xasprintf("%s%s: nothing to reset right now \xe2\x80\x94 your covered limits aren't constrained, so no credit was spent.", label, p);
     else if (!strcmp(code, "no_account")) r = xasprintf("Could not find the stored account %s%s.", label, p);
     else if (!strcmp(code, "account_unavailable")) r = xasprintf("%s%s: could not authenticate this account \xe2\x80\x94 try /login.", label, p);
-    else if (!strcmp(code, "offer_changed"))
-        r = xasprintf("%s%s: the reset offer changed \xe2\x80\x94 nothing was spent; reopen /usage reset.", label, p);
+    else if (!strcmp(code, "offer_changed")) {
+        const char *cid = json_get_str(o, "creditId");
+        char *which = cid ? xasprintf(" (%s is not the one offered next)", cid) : xstrdup("");
+        r = xasprintf("%s%s: the saved reset offer changed%s, so nothing was spent. List it again with `/usage reset` or `omc usage reset`.",
+                      label, p, which);
+        free(which);
+    } else if (!strcmp(code, "credit_choice_required"))
+        r = xasprintf("%s%s: this account holds saved resets that clear different limits, so nothing was spent. Name the one to spend "
+                      "with `<provider>/<credential id>:<credit id>`.",
+                      label, p);
     else if (!strcmp(code, "reset_in_progress")) r = xasprintf("%s%s: a reset is already in progress.", label, p);
     else if (!strcmp(code, "reset_unconfirmed") || !strcmp(code, "network_error") || !strcmp(code, "malformed_response"))
         r = xasprintf("%s%s: couldn't confirm whether the reset applied \xe2\x80\x94 check /usage before trying again%s.", label, p, reason);

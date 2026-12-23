@@ -222,7 +222,7 @@ void tc_withdraw_turn(ui_t *u) {
     for (size_t i = json_len(branch); i > 0 && !prompt; i--)
         if (user_request(json_at(branch, i - 1))) prompt = xstrdup(json_get_str(json_at(branch, i - 1), "id"));
     json_free(branch);
-    /* no user request on the branch (a continue shortcut): the unstarted turn still stops */
+    /* the prompt has not reached the branch yet: the unstarted turn still stops */
     g.withdraw = prompt != NULL;
     g.from = PICK_REWIND;
     g.summarize = false;

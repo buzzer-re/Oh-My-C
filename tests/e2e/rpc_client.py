@@ -24,6 +24,8 @@ def reader():
             print("response", m["command"], m["success"], json.dumps(m.get("data"))[:300], flush=True)
         elif t == "prompt_result":
             pending["prompt:" + str(m.get("id"))] = m
+        elif t == "todo_updated":
+            print("todo_updated", json.dumps(m["phases"]), "before response" if "td" not in pending else "after response", flush=True)
         elif t == "message_end" and m["message"]["role"] == "assistant":
             c = m["message"]["content"]
             print("assistant", " ".join(b.get("text", "") for b in c if b.get("type") == "text"), flush=True)
