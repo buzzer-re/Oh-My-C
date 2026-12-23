@@ -271,14 +271,21 @@ char *find_repo_root(const char *cwd) {
     return NULL;
 }
 
+static char *cmp_path(const char *p);
+
 strvec_t discovery_project_ancestors(const char *cwd) {
     strvec_t out = {0};
-    const char *home = home_dir();
+    /* getProjectWalkDirs: canonical comparisons, so a $HOME reached through a symlink still matches a realpath cwd
+     * (omp bb95baf02d) */
     char *root = find_repo_root(cwd);
+    char *home = cmp_path(home_dir()), *stop = cmp_path(root ? root : home_dir());
     char *cur = xstrdup(cwd);
     for (;;) {
-        if (strcmp(cur, home) != 0) strvec_push(&out, cur);
-        if (!strcmp(cur, root ? root : home)) break;
+        char *here = cmp_path(cur);
+        if (strcmp(here, home) != 0) strvec_push(&out, cur);
+        bool at_stop = !strcmp(here, stop);
+        free(here);
+        if (at_stop) break;
         char *parent = path_dirname(cur);
         bool top = !strcmp(parent, cur);
         free(cur);
@@ -286,6 +293,8 @@ strvec_t discovery_project_ancestors(const char *cwd) {
         if (top) break;
     }
     free(cur);
+    free(home);
+    free(stop);
     free(root);
     return out;
 }
