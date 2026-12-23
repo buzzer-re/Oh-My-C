@@ -5,6 +5,7 @@
 #include "coding/memstore.h"
 #include "core/fs.h"
 
+#include <time.h>
 #include <stdio.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -64,6 +65,25 @@ static void test_neutralize_truncate(void) {
     CHECK(j && json_get_int(j, "a", 0) == 1);
     json_free(j);
     CHECK(!memory_parse_json_object("[1,2]"));
+}
+
+/* a resumed session written since its folder was scanned is re-stated before stage 1 claims it (omp be2dc9624e) */
+static void test_restat(const char *dir) {
+    char *p = path_join(dir, "memory-restat.json"), *f = path_join(dir, "fresh.jsonl");
+    fs_write(f, "{}\n", 3);
+    int64_t now = (int64_t)time(NULL);
+    mem_thread_t th[] = {{"fresh", now - 7200, f, "/p", "cli"}, {"gone", now - 7200, "/nonexistent/omc.jsonl", "/p", "cli"}};
+    CHECK(memstore_upsert_threads(p, th, 2) == 0);
+    CHECK(memstore_restat_threads(p, 300) == 0);
+    mem_claim_params_t cp = {.now_sec = now, .thread_scan_limit = 300, .max_rollouts_per_startup = 64,
+                             .max_rollout_age_days = 30, .min_rollout_idle_hours = 1, .lease_seconds = 120,
+                             .running_concurrency_cap = 8, .worker_id = "w"};
+    mem_claims_t cl;
+    CHECK(memstore_claim_stage1(p, &cp, &cl) == 0);
+    CHECK(cl.n == 1 && !strcmp(cl.v[0].thread_id, "gone")); /* "fresh" was written just now: not idle */
+    mem_claims_free(&cl);
+    free(p);
+    free(f);
 }
 
 static void test_store(const char *dir) {
@@ -353,6 +373,7 @@ int main(void) {
     test_redact();
     test_neutralize_truncate();
     test_store(dir);
+    test_restat(dir);
     test_lessons(dir);
     test_rollout_items(dir);
     test_consolidation(dir);

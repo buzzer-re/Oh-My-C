@@ -1495,6 +1495,8 @@ static void run_phase1(startup_t *s) {
     }
     vec_free(&threads);
     if (!active(s)) return;
+    memstore_restat_threads(s->state, s->cfg.thread_scan_limit);
+    if (!active(s)) return;
     s->p1_model = resolve_memory_model("default", s->session_model);
     if (!s->p1_model) return;
     char *key = app_api_key_for(s->p1_model);

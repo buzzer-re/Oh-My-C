@@ -67,6 +67,10 @@ char *memstore_normalize_cwd(const char *cwd);
 int memstore_check(const char *path, char **err);
 int memstore_clear_cwd(const char *path, const char *cwd);
 int memstore_upsert_threads(const char *path, const mem_thread_t *threads, size_t n);
+/* restatThreads over listRecentThreads (omp be2dc9624e): the `limit` most recently updated thread rows take their
+ * session file's mtime, so a session resumed since its folder was last scanned does not look idle to a startup in
+ * another project; a missing file keeps its row */
+int memstore_restat_threads(const char *path, int64_t limit);
 int memstore_claim_stage1(const char *path, const mem_claim_params_t *p, mem_claims_t *out);
 int memstore_enqueue_global(const char *path, int64_t source_updated_at, const char *cwd, bool force_dirty);
 bool memstore_stage1_succeeded(const char *path, const char *thread_id, const char *token, int64_t source_updated_at,
