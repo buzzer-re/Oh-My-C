@@ -401,6 +401,27 @@ static void test_completions_mistral(void) {
     json_free(msgs);
     json_free(tools);
     json_free(t.raw);
+
+    /* Mistral Medium 3.5 reads thinking from content parts: a loop-guard cut and its continuation fold into one leading
+     * ThinkChunk, one TextChunk per block, then the text parts (omp c1944ade19) */
+    model_init(&t, "{\"id\":\"mistral-medium-3.5\",\"api\":\"openai-completions\",\"provider\":\"mistral\",\"reasoning\":true,"
+                   "\"maxTokens\":8192,\"compat\":{\"mistralReasoningContentParts\":true}}");
+    msgs = J("[{\"role\":\"user\",\"content\":\"hi\"},"
+             "{\"role\":\"assistant\",\"api\":\"openai-completions\",\"provider\":\"mistral\",\"model\":\"mistral-medium-3.5\","
+             " \"stopReason\":\"stop\",\"content\":[{\"type\":\"thinking\",\"thinking\":\"first\"},{\"type\":\"text\",\"text\":\"A\"},"
+             " {\"type\":\"thinking\",\"thinking\":\"second\"},{\"type\":\"text\",\"text\":\"B\"}]},"
+             "{\"role\":\"user\",\"content\":\"next\"}]");
+    ctx = (ai_context_t){.messages = msgs};
+    p = oaic_build_request(&t.m, &ctx, &o);
+    json_t *ac = json_get(json_at(json_get(p, "messages"), 1), "content");
+    CHECK(json_len(ac) == 3);
+    CHECK_STR(json_get_str(json_at(ac, 0), "type"), "thinking");
+    CHECK_STR(json_get_str(json_at(json_get(json_at(ac, 0), "thinking"), 1), "text"), "second");
+    CHECK_STR(json_get_str(json_at(ac, 1), "text"), "A");
+    CHECK_STR(json_get_str(json_at(ac, 2), "text"), "B");
+    json_free(p);
+    json_free(msgs);
+    json_free(t.raw);
 }
 
 static void test_completions_dialects(void) {

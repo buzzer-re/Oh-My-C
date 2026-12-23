@@ -542,7 +542,24 @@ static void convert_assistant(json_t *out, const json_t *msg, const ai_model_t *
     first_sig = sig_field(first_sig, fbuf);
     first_sig_all = sig_field(first_sig_all, fbuf_all);
 
-    if (n_think > 0) {
+    if (n_think > 0 && oai_cbool(m, over, "mistralReasoningContentParts", false)) {
+        /* Mistral reads thinking from content parts and rejects more than one leading ThinkChunk (400): every thinking
+         * block (a loop-guard cut plus its continuation) folds into one leading chunk, one TextChunk per block, then the
+         * text parts in order (omp c1944ade19) */
+        json_t *parts = json_arr(), *tp = json_obj(), *chunks = json_arr();
+        json_set_str(tp, "type", "thinking");
+        json_arr_foreach(content, i, blk) {
+            const char *s = json_get_str(blk, "thinking");
+            if (str_eq(json_get_str(blk, "type"), "thinking") && !blank(s)) json_push(chunks, text_part(s));
+        }
+        json_set(tp, "thinking", chunks);
+        json_push(parts, tp);
+        json_arr_foreach(content, i, blk) {
+            const char *s = json_get_str(blk, "text");
+            if (str_eq(json_get_str(blk, "type"), "text") && !blank(s)) json_push(parts, text_part(s));
+        }
+        json_set(am, "content", parts);
+    } else if (n_think > 0) {
         if (think_as_text) {
             if (have_text) {
                 char *c = xasprintf("%s %s", sb_cstr(&thinking), sb_cstr(&text));
@@ -702,7 +719,7 @@ static void convert_assistant(json_t *out, const json_t *msg, const ai_model_t *
     json_t *c = json_get(am, "content");
     if (json_is_null(c) && (has_rf || n_tools > 0)) json_set_str(am, "content", "");
     c = json_get(am, "content");
-    bool has_content = json_is_str(c) && c->u.str.len > 0;
+    bool has_content = json_len(c) > 0; /* text, or Mistral content parts */
     if (!has_content && n_tools > 0 && content_for_tools) json_set_str(am, "content", ".");
     if (!has_content && n_tools == 0 && !has_rf) json_free(am);
     else json_push(out, am);
