@@ -80,7 +80,7 @@ p.stdin.close()
 p.wait(timeout=15)
 timer.cancel()
 b1, b2 = data.get("b1", {}), data.get("b2", {})
-check("rpc elided", b1.get("elidedLines") == 20564 and b1.get("elidedBytes", 0) > 0 and "columnMax" not in b1, {k: v for k, v in b1.items() if k != "output"})
+check("rpc elided", b1.get("elidedLines") == 29000 and b1.get("elidedBytes", 0) > 0 and "columnMax" not in b1, {k: v for k, v in b1.items() if k != "output"})
 check("rpc column", b2.get("columnMax") == 768 and b2.get("columnTruncatedLines") == 1 and b2.get("columnDroppedBytes", 0) > 0 and
       b2.get("columnTruncatedRange") == {"first": 1, "last": 1} and "elidedBytes" not in b2, {k: v for k, v in b2.items() if k != "output"})
 print("shell scope ok" if not fails else "shell scope failed")

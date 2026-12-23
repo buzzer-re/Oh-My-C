@@ -408,7 +408,7 @@ static void ra_auth(void *ud, const char *url, const char *launch, const char *i
         if (opener) {
             const char *argv[] = {opener, url, NULL};
             child_t ch;
-            if (child_spawn(argv, NULL, NULL, false, &ch) == 0) child_close(&ch);
+            if (child_spawn(argv, NULL, NULL, false, false, &ch) == 0) child_close(&ch);
         }
     }
 }

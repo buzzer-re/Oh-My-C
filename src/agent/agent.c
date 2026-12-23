@@ -489,6 +489,7 @@ json_t *msg_tool_result(const char *id, const char *name, const tool_result_t *r
     else if (r->is_error) json_set(m, "details", json_obj());
     json_set_bool(m, "isError", r->is_error);
     if (r->useless && !r->is_error) json_set_bool(m, "useless", true);
+    if (r->noop && !r->is_error) json_set_bool(m, "noop", true);
     json_set_int(m, "timestamp", now_ms());
     return m;
 }

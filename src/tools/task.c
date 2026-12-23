@@ -560,6 +560,15 @@ json_t *task_repair_params(const json_t *args) {
     return NULL;
 }
 
+/* validateWake: an unknown `wake` policy on a call that bypassed the wire schema (owned text or NULL) */
+static char *wake_problem(const json_t *wake, const char *label) {
+    if (!wake || str_eq(json_sv(wake), "each") || str_eq(json_sv(wake), "all")) return NULL;
+    char *w = json_dump(wake, 0);
+    char *r = xasprintf("%s has an invalid `wake` value %s. Use \"each\" or \"all\".", label, w);
+    free(w);
+    return r;
+}
+
 /* omp validateSpawnParams (batch shape): the tool takes raw args when the schema rejects them (lenientArgValidation)
  * and reports these model-facing problems itself */
 static char *spawn_params_problem(const json_t *args) {
@@ -584,6 +593,7 @@ static char *spawn_params_problem(const json_t *args) {
                 r = xasprintf("%s has an invalid `effort` value %s. Use \"lo\", \"med\", or \"hi\".", label, e);
                 free(e);
             }
+            if (!r) r = wake_problem(json_get(it, "wake"), label);
             free(label);
             if (r) return r;
         }
@@ -617,7 +627,7 @@ static char *spawn_params_problem(const json_t *args) {
         if (blank_str(json_get(args, "context")))
             return xstrdup("Missing `context`. Provide the shared background for this batch — goal, constraints, and any contract "
                            "the tasks share.");
-        return NULL;
+        return wake_problem(json_get(args, "wake"), "The call");
     }
     if (!json_get(args, "task") && !json_get(args, "steps"))
         return xstrdup("Missing `tasks`. Provide a `tasks` array (one subagent per item) with a shared `context`.");
@@ -740,10 +750,18 @@ static int task_execute_repaired(agent_tool_t *self, tool_ctx_t *ctx, const json
         strvec_t agents = {0};
         sb_t fails = SB_INIT;
         size_t nfail = 0;
+        /* items whose `wake` (else the call's) is "all" form one wave per call, keyed fresh per call (a provider may
+         * reuse a tool-call id while an earlier wave is still open) */
+        char *uuid = uuid_v4(), *wave = xasprintf("wave:%s", uuid);
+        free(uuid);
+        const char *call_wake = json_get_str(args, "wake");
+        size_t wave_count = 0;
         for (size_t i = 0; i < n; i++) {
             spawn_spec_t spec = spec_of(json_at(tasks, i), context);
             spec.card = card;
             spec.card_index = (int)i;
+            const char *wake = json_get_str(json_at(tasks, i), "wake");
+            spec.wave = str_eq(wake ? wake : call_wake, "all") ? wave : NULL;
             char *aid = NULL, *jid = NULL, *err = NULL;
             if (agents_spawn(env, &spec, &aid, &jid, &err) != 0) {
                 sb_appendf(&fails, "%s%s: %s", nfail ? "; " : "", spec.name ? spec.name : spec.agent, err ? err : "failed");
@@ -755,6 +773,7 @@ static int task_execute_repaired(agent_tool_t *self, tool_ctx_t *ctx, const json
                 json_set_str(e, "agentId", aid);
                 json_set_str(e, "jobId", jid);
                 json_push(started, e);
+                if (spec.wave) wave_count++;
                 if (!strvec_contains(&agents, spec.agent)) strvec_push(&agents, spec.agent);
             }
             free(aid);
@@ -797,6 +816,7 @@ static int task_execute_repaired(agent_tool_t *self, tool_ctx_t *ctx, const json
                               : xstrdup("");
             json_set_str(c, "scheduleFailureSummary", sfs);
             free(sfs);
+            json_set_int(c, "waveCount", wave_count > 1 ? (int64_t)wave_count : 0);
             char *fb = prompt_render("coding-agent/prompts/tools/task-spawn-feedback.md", c);
             char *tr = str_trim(fb);
             tool_result_text(out, tr);
@@ -808,6 +828,7 @@ static int task_execute_repaired(agent_tool_t *self, tool_ctx_t *ctx, const json
             out->details = task_card_snapshot(card);
         }
         task_card_release(card);
+        free(wave);
         json_free(started);
         strvec_free(&agents);
         sb_free(&fails);
@@ -899,18 +920,23 @@ agent_tool_t *tool_task_new(tool_env_t *env) {
     json_free(ctx);
     json_free(defs);
     /* upstream task/types.ts createTaskSchema (no isolation, no eval tools, no per-call model): an undeclared
-     * `model` still reaches the preflight refusal through lenient validation */
-    char *it = steps_on ? xstrdup("{\"type\":\"object\",\"properties\":{\"steps\":{\"type\":\"array\",\"items\":{\"type\":"
-                                  "\"string\"}},\"solutionSpace\":{\"type\":\"string\"},\"name\":{\"type\":\"string\"},\"agent\":{"
-                                  "\"type\":\"string\"}},\"required\":[\"steps\",\"solutionSpace\"],\"additionalProperties\":false}")
-                        : xstrdup("{\"type\":\"object\",\"properties\":{\"task\":{\"type\":\"string\"},\"solutionSpace\":{\"type\":"
-                                  "\"string\"},\"name\":{\"type\":\"string\"},\"agent\":{\"type\":\"string\"}},\"required\":["
-                                  "\"task\",\"solutionSpace\"],\"additionalProperties\":false}");
+     * `model` still reaches the preflight refusal through lenient validation; `wake` exists only in the batch shape */
+#define WAKE_SCHEMA "\"wake\":{\"enum\":[\"each\",\"all\"],\"type\":\"string\"}"
+    const char *item_wake = batch ? "," WAKE_SCHEMA : "";
+    char *it = steps_on ? xasprintf("{\"type\":\"object\",\"properties\":{\"steps\":{\"type\":\"array\",\"items\":{\"type\":"
+                                    "\"string\"}},\"solutionSpace\":{\"type\":\"string\"},\"name\":{\"type\":\"string\"},\"agent\":{"
+                                    "\"type\":\"string\"}%s},\"required\":[\"steps\",\"solutionSpace\"],\"additionalProperties\":false}",
+                                    item_wake)
+                        : xasprintf("{\"type\":\"object\",\"properties\":{\"task\":{\"type\":\"string\"},\"solutionSpace\":{\"type\":"
+                                    "\"string\"},\"name\":{\"type\":\"string\"},\"agent\":{\"type\":\"string\"}%s},\"required\":["
+                                    "\"task\",\"solutionSpace\"],\"additionalProperties\":false}",
+                                    item_wake);
     char *sch = batch ? xasprintf("{\"type\":\"object\",\"properties\":{\"context\":{\"type\":\"string\"},\"tasks\":{"
-                                  "\"type\":\"array\",\"items\":%s}},\"required\":[\"context\",\"tasks\"],"
+                                  "\"type\":\"array\",\"items\":%s}," WAKE_SCHEMA "},\"required\":[\"context\",\"tasks\"],"
                                   "\"additionalProperties\":false}",
                                   it)
                       : xstrdup(it);
+#undef WAKE_SCHEMA
     agent_tool_t *t = agent_tool_new("task", "Task", desc, schema_lit(sch), task_execute);
     t->strict = TOOL_NOT_STRICT;
     t->lenient_args = true; /* omp lenientArgValidation: execute() reports spawn-shape problems */

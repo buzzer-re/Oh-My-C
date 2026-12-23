@@ -208,6 +208,9 @@ void out_sink_opts_from_settings(out_sink_opts_t *o) {
     o->spill_threshold = tool_spill_threshold();
     if (!o->spill_threshold) o->spill_threshold = 1; /* 0 KB: spill everything */
     o->head_bytes = (size_t)kb_setting("tools.artifactHeadBytes", 20);
+    o->windows = true;
+    o->tail_bytes = kb_setting("tools.artifactTailBytes", 20);
+    o->tail_lines = settings_int("tools.artifactTailLines", 500);
     int64_t cols = settings_int("tools.outputMaxColumns", 768);
     o->max_columns = cols > 0 ? (size_t)cols : 0;
     double mb = settings_num("tools.artifactMaxBytes", 16);

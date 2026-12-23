@@ -398,9 +398,49 @@ static char *raw_text(span_t rows) {
     return sb_detach(&b);
 }
 
+static bool blank_row(const char *p, size_t n) {
+    for (size_t i = 0; i < n; i++)
+        if (!isspace((unsigned char)p[i])) return false;
+    return true;
+}
+
+/* replacement rows `added` less the blank rows ending them beyond those ending the decoded Find `find`: the model's
+ * spacing before the next header or the end, not new text. One row stays (a lone blank row replaces with a blank
+ * line), and all of them stay when they are the replacement's only change from its Find (omp 2fc74087e9) */
+static span_t unspaced(const char *find, span_t added) {
+    strvec_t v = {0};
+    lines_n(added.p, added.n, &v);
+    size_t rows = v.n, tail = 0;
+    while (tail < rows && blank_row(v.v[rows - 1 - tail], strlen(v.v[rows - 1 - tail]))) tail++;
+    strvec_free(&v);
+    size_t find_tail = 0;
+    for (const char *end = find + strlen(find);;) {
+        const char *seg = end;
+        while (seg > find && seg[-1] != '\n') seg--;
+        if (!blank_row(seg, (size_t)(end - seg))) break;
+        find_tail++;
+        if (seg == find) break;
+        end = seg - 1;
+    }
+    size_t spacing = tail > find_tail ? tail - find_tail : 0;
+    if (rows && spacing > rows - 1) spacing = rows - 1;
+    if (!spacing) return added;
+    size_t end = 0;
+    for (size_t r = 0; r < rows - spacing; r++) {
+        const char *nl = memchr(added.p + end, '\n', added.n - end);
+        end = nl ? (size_t)(nl - added.p) + 1 : added.n;
+    }
+    span_t kept = {added.p, end};
+    char *text = raw_text(kept);
+    bool same = str_eq(text, find);
+    free(text);
+    return same ? added : kept;
+}
+
 static sop_t body_op(span_t anchor, span_t added, header_t action) {
     sop_t o = {raw_text(anchor), NULL, SL_REPLACE, false, false};
     if (action.kind == H_REPLACE) {
+        added = unspaced(o.pattern, added);
         o.text = raw_text(added);
         o.all = action.all;
         o.del = added.n == 0;

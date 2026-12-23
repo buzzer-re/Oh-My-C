@@ -233,6 +233,7 @@ static void *cond_main(void *p) {
     o.timeout_ms = j->timeout_ms;
     o.merge_stderr = true;
     o.new_session = true;
+    o.model_work = true;
     o.max_output = 1 << 20;
     o.cancel = &j->cancel;
     proc_result_t r = {0};

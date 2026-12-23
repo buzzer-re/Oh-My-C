@@ -365,6 +365,8 @@ struct job {
     int64_t tail_seen_file; /* the same for the redirected file */
     char *terminal;        /* a settled shell child's unseen last lines and where to read the rest */
     char *command;         /* a shell child's command (bash jobs keep theirs in `bash`) */
+    char *wave;            /* deliveryGroup: the key one `task` call's `wake: "all"` jobs share (NULL none) */
+    int64_t wave_held_until; /* waveHeldUntil: epoch ms a settled member's delivery is held to, 0 when not held */
 };
 
 struct jobs {
@@ -376,6 +378,8 @@ struct jobs {
     void *notify_ud;
     strvec_t services;
     json_t *notices; /* queued `notify` batches (async-notify entries) */
+    bool closing;         /* jobs_free: held wave members stop waiting for their release */
+    int64_t wave_hold_ms; /* a fixed wave hold window (tests); 0: defaultWaveHoldMs */
 };
 
 jobs_t *jobs_new(void) {
@@ -438,6 +442,7 @@ static void job_free(bgjob_t *x) {
     free(x->out_file);
     free(x->terminal);
     free(x->command);
+    free(x->wave);
     free(x);
 }
 
@@ -475,7 +480,9 @@ void jobs_free(jobs_t *j) {
     services_stop_owned(j);
     pthread_mutex_lock(&j->mu);
     j->notify = NULL;
+    j->closing = true;
     for (size_t i = 0; i < j->v.n; i++) j->v.v[i]->cancel = 1;
+    pthread_cond_broadcast(&j->cv);
     pthread_mutex_unlock(&j->mu);
     for (size_t i = 0; i < j->v.n; i++) job_free(j->v.v[i]);
     vec_free(&j->v);
@@ -533,6 +540,88 @@ void job_set_output(bgjob_t *job, const char *text) {
     pthread_mutex_unlock(&o->mu);
 }
 
+/* ---------- wake: "all" waves (job-manager.ts deliveryGroup) ---------- */
+
+static void cond_wait_ms(jobs_t *j, int64_t ms);
+
+/* defaultWaveHoldMs: how long a settled member's delivery waits for its siblings, a quarter of its own run between 5 s
+ * and 60 s */
+static int64_t wave_hold_ms(const jobs_t *j, int64_t run_ms) {
+    if (j->wave_hold_ms > 0) return j->wave_hold_ms;
+    int64_t q = (run_ms + 2) / 4;
+    return q < 5000 ? 5000 : q > 60000 ? 60000 : q;
+}
+
+/* #waveOpen: a member of `wave` still runs (a cancelled one need not finish unwinding). Caller holds mu. */
+static bool wave_open_locked(const jobs_t *j, const char *wave) {
+    for (size_t i = 0; i < j->v.n; i++) {
+        const bgjob_t *m = j->v.v[i];
+        if (!m->done && !m->killed && str_eq(m->wave, wave)) return true;
+    }
+    return false;
+}
+
+/* #releaseWave: every delivery `wave` holds goes out together. Caller holds mu. */
+static void wave_release_locked(jobs_t *j, const char *wave) {
+    for (size_t i = 0; i < j->v.n; i++)
+        if (str_eq(j->v.v[i]->wave, wave)) j->v.v[i]->wave_held_until = 0;
+    pthread_cond_broadcast(&j->cv);
+}
+
+/* release the waves whose hold window ended or whose members all settled (or were cancelled). Caller holds mu. */
+static void wave_sweep_locked(jobs_t *j) {
+    int64_t now = now_ms();
+    for (size_t i = 0; i < j->v.n; i++) {
+        bgjob_t *x = j->v.v[i];
+        if (x->wave_held_until && (now >= x->wave_held_until || !wave_open_locked(j, x->wave))) wave_release_locked(j, x->wave);
+    }
+}
+
+/* #holdWaveMember: hold settled `x`'s delivery with the rest its wave holds, restarting the window for all of them, or
+ * release them at once when no member still runs. Caller holds mu. */
+static void wave_hold_locked(jobs_t *j, bgjob_t *x) {
+    wave_sweep_locked(j);
+    if (!wave_open_locked(j, x->wave)) {
+        wave_release_locked(j, x->wave);
+        return;
+    }
+    int64_t until = now_ms() + wave_hold_ms(j, x->ended - x->started);
+    x->wave_held_until = until;
+    for (size_t i = 0; i < j->v.n; i++) {
+        bgjob_t *m = j->v.v[i];
+        if (m->wave_held_until && str_eq(m->wave, x->wave)) m->wave_held_until = until;
+    }
+}
+
+void jobs_set_wave(jobs_t *j, const char *id, const char *wave) {
+    pthread_mutex_lock(&j->mu);
+    bgjob_t *x = NULL;
+    for (size_t i = 0; i < j->v.n && !x; i++)
+        if (str_eq(j->v.v[i]->id, id)) x = j->v.v[i];
+    if (x && !x->done) {
+        free(x->wave);
+        x->wave = xstrdup(wave);
+    }
+    pthread_mutex_unlock(&j->mu);
+}
+
+void jobs_set_wave_hold_ms(jobs_t *j, int64_t ms) {
+    pthread_mutex_lock(&j->mu);
+    j->wave_hold_ms = ms;
+    pthread_mutex_unlock(&j->mu);
+}
+
+strvec_t jobs_held_ids(jobs_t *j) {
+    strvec_t v = {0};
+    if (!j) return v;
+    pthread_mutex_lock(&j->mu);
+    wave_sweep_locked(j);
+    for (size_t i = 0; i < j->v.n; i++)
+        if (j->v.v[i]->wave_held_until) strvec_push(&v, j->v.v[i]->id);
+    pthread_mutex_unlock(&j->mu);
+    return v;
+}
+
 static void *job_thread(void *p) {
     bgjob_t *x = p;
     bool failed = false;
@@ -554,10 +643,17 @@ static void *job_thread(void *p) {
         x->delivered = true;
         x->delivered_at = x->ended;
     }
+    /* a cancelled member released its wave when it was cancelled */
+    if (x->wave && !x->killed) wave_hold_locked(j, x);
+    pthread_cond_broadcast(&j->cv);
+    /* held: the owner wakes once its wave releases (the window ends or no sibling runs), not now */
+    while (x->wave_held_until && !j->closing) {
+        cond_wait_ms(j, MAX(1, MIN(x->wave_held_until - now_ms(), 1000)));
+        wave_sweep_locked(j);
+    }
     bool visible = !x->attached && !x->quiet;
     void (*fn)(void *) = visible ? j->notify : NULL;
     void *ud = j->notify_ud;
-    pthread_cond_broadcast(&j->cv);
     pthread_mutex_unlock(&j->mu);
     if (fn) fn(ud);
     return NULL;
@@ -1189,9 +1285,13 @@ int64_t *jobs_shell_child_pids(jobs_t *j, size_t *n) {
     return v;
 }
 
+/* settled jobs to deliver; a member its wave holds is not one yet. Caller holds mu. */
+static bool ready_locked(const bgjob_t *x) { return x->done && !x->delivered && !x->attached && !x->wave_held_until; }
+
 static size_t count_ready(jobs_t *j) {
+    wave_sweep_locked(j);
     size_t n = 0;
-    for (size_t i = 0; i < j->v.n; i++) n += j->v.v[i]->done && !j->v.v[i]->delivered && !j->v.v[i]->attached;
+    for (size_t i = 0; i < j->v.n; i++) n += ready_locked(j->v.v[i]);
     return n;
 }
 
@@ -1209,10 +1309,11 @@ json_t *jobs_take_finished(jobs_t *j) {
     json_t *arr = json_arr();
     if (!j) return arr;
     pthread_mutex_lock(&j->mu);
+    wave_sweep_locked(j);
     int64_t now = now_ms();
     for (size_t i = 0; i < j->v.n; i++) {
         bgjob_t *x = j->v.v[i];
-        if (!x->done || x->delivered || x->attached) continue;
+        if (!ready_locked(x)) continue;
         x->delivered = true;
         x->delivered_at = now;
         json_t *o = json_obj();
@@ -1288,6 +1389,8 @@ bool jobs_cancel(jobs_t *j, const char *id) {
             found = true;
         }
     }
+    /* a wave whose last running member is cancelled releases what it holds: its held members' threads sweep */
+    if (found) pthread_cond_broadcast(&j->cv);
     pthread_mutex_unlock(&j->mu);
     return found;
 }

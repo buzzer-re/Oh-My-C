@@ -202,7 +202,7 @@ static int start(shell_t *s, const proc_opts_t *o) {
     }
     const char *argv_bash[] = {sh, "--noprofile", "--norc", NULL};
     const char *argv_sh[] = {sh, NULL};
-    if (child_spawn(s->is_bash ? argv_bash : argv_sh, NULL, o ? o->env_extra : NULL, false, &s->child) != 0) return -1;
+    if (child_spawn(s->is_bash ? argv_bash : argv_sh, NULL, o ? o->env_extra : NULL, false, true, &s->child) != 0) return -1;
     s->started = true;
     __atomic_store_n(&s->pid, (int64_t)s->child.pid, __ATOMIC_RELEASE);
     /* aliases defined by one command work in the next (omp's embedded bash keeps them) */
@@ -802,6 +802,7 @@ int shell_exec_once(const char *cmd, const proc_opts_t *o, proc_result_t *res) {
     once_filter_t f = {.o = o, .pend = SB_INIT};
     proc_opts_t oo = *o;
     oo.on_output = once_out;
+    oo.model_work = true;
     oo.ud = &f;
     int rc = proc_shell(cmd, &oo, res);
     if (f.pend.len && o->on_output) o->on_output(o->ud, 1, f.pend.s, f.pend.len);

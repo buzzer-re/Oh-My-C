@@ -78,6 +78,16 @@ static void exec_argv(const char *const *argv, char **env) {
     execvpe(argv[0], (char *const *)argv, env);
 }
 
+void proc_child_raise_oom(void) {
+#ifdef __linux__
+    int fd = open("/proc/self/oom_score_adj", O_WRONLY | O_CLOEXEC);
+    if (fd >= 0) {
+        if (write(fd, "1000", 4) < 0) {}
+        close(fd);
+    }
+#endif
+}
+
 static void reset_child_signals(void) {
     sigset_t s;
     sigemptyset(&s);
@@ -182,6 +192,7 @@ int proc_run(const char *const *argv, const proc_opts_t *o, proc_result_t *res) 
     }
     if (pid == 0) {
         reset_child_signals();
+        if (o->model_work) proc_child_raise_oom();
         if (o->new_session || o->use_pty) setsid();
         if (o->use_pty) ioctl(out_p[1], TIOCSCTTY, 0);
         int devnull = open("/dev/null", O_RDWR);
@@ -603,7 +614,7 @@ const char *proc_shell_name(void) {
 
 /* ---------- long-lived child ---------- */
 
-int child_spawn(const char *const *argv, const char *cwd, const char *const *env_extra, bool capture_stderr,
+int child_spawn(const char *const *argv, const char *cwd, const char *const *env_extra, bool capture_stderr, bool model_work,
                 child_t *c) {
 #ifdef _WIN32
     int in_p[2] = {-1, -1}, out_p[2] = {-1, -1}, err_p[2] = {-1, -1};
@@ -651,6 +662,7 @@ int child_spawn(const char *const *argv, const char *cwd, const char *const *env
     }
     if (pid == 0) {
         reset_child_signals();
+        if (model_work) proc_child_raise_oom();
         setsid();
         dup2(in_p[0], 0);
         dup2(out_p[1], 1);

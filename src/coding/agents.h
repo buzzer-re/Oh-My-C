@@ -42,6 +42,7 @@ typedef struct {
     bool verbatim;              /* a lone step: `task` goes out as written, without the assignment wrapper */
     task_card_t *card;          /* progress card this spawn reports into (NULL: none) */
     int card_index;
+    const char *wave;           /* the call's `wake: "all"` wave key its background job joins (NULL: none) */
 } spawn_spec_t;
 
 /* async spawn: registers the agent and starts a "task" job in env->jobs; returns 0 and the owned agent/job ids */

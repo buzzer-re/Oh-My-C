@@ -1,3 +1,4 @@
+#define _GNU_SOURCE /* sched_getaffinity / CPU_COUNT (Linux) */
 #include "discovery.h"
 #include "agent/agent.h"
 
@@ -16,6 +17,131 @@
 #include <ctype.h>
 #include <strings.h>
 #include <sys/utsname.h>
+#ifdef __linux__
+#include <sched.h>
+#endif
+
+/* ---------- cgroup limits (omp utils/cgroup.ts) ---------- */
+
+/* parseCount: a non-negative integer file; `max`, `-1` and absence are no limit (-1) */
+static int64_t cg_count(const char *path) {
+    char *t = fs_read(path, NULL);
+    if (!t) return -1;
+    char *v = str_trim(t);
+    free(t);
+    int64_t n = -1;
+    if (*v && v[strspn(v, "0123456789")] == 0 && strlen(v) <= 18) n = strtoll(v, NULL, 10);
+    free(v);
+    return n;
+}
+
+static void cg_tighter_mem(int64_t *cur, int64_t next) {
+    if (next >= 0 && (*cur < 0 || next < *cur)) *cur = next;
+}
+
+static void cg_tighter_cpu(double *cur, double next) {
+    if (next >= 0 && (*cur < 0 || next < *cur)) *cur = next;
+}
+
+/* the cgroup's directory and each ancestor's up to the mount, as `fn(dir)` */
+static void cg_ancestry(const char *mount, const char *cgroup, void (*fn)(const char *dir, void *ud), void *ud) {
+    char *dir = xasprintf("/%s", cgroup);
+    char *norm = path_normalize(dir);
+    free(dir);
+    for (;;) {
+        char *full = strcmp(norm, "/") ? xasprintf("%s%s", mount, norm) : xstrdup(mount);
+        fn(full, ud);
+        free(full);
+        if (!strcmp(norm, "/")) break;
+        char *sl = strrchr(norm, '/');
+        if (sl == norm) sl[1] = 0;
+        else *sl = 0;
+    }
+    free(norm);
+}
+
+typedef struct {
+    int64_t mem;
+    double cpu;
+} cg_limits_t;
+
+static void cg_v2(const char *dir, void *ud) {
+    cg_limits_t *l = ud;
+    char *p = xasprintf("%s/memory.max", dir);
+    cg_tighter_mem(&l->mem, cg_count(p));
+    free(p);
+    p = xasprintf("%s/cpu.max", dir);
+    char *t = fs_read(p, NULL);
+    free(p);
+    if (t) { /* `$MAX $PERIOD`, `max` for no quota */
+        char q[32] = "", per[32] = "";
+        if (sscanf(t, "%31s %31s", q, per) == 2 && q[strspn(q, "0123456789")] == 0 && per[strspn(per, "0123456789")] == 0 &&
+            *q && *per && atoll(per) > 0)
+            cg_tighter_cpu(&l->cpu, (double)atoll(q) / (double)atoll(per));
+        free(t);
+    }
+}
+
+static void cg_v1_mem(const char *dir, void *ud) {
+    cg_limits_t *l = ud;
+    char *p = xasprintf("%s/memory.limit_in_bytes", dir);
+    int64_t n = cg_count(p);
+    free(p);
+    if (n >= 0 && n < (INT64_C(1) << 60)) cg_tighter_mem(&l->mem, n); /* v1 reports "unlimited" as about 2^63 */
+}
+
+static void cg_v1_cpu(const char *dir, void *ud) {
+    cg_limits_t *l = ud;
+    char *p = xasprintf("%s/cpu.cfs_quota_us", dir), *q = xasprintf("%s/cpu.cfs_period_us", dir);
+    int64_t quota = cg_count(p), period = cg_count(q);
+    free(p);
+    free(q);
+    if (quota >= 0 && period > 0) cg_tighter_cpu(&l->cpu, (double)quota / (double)period);
+}
+
+/* v1Mount: a controller's hierarchy, mounted under its controller list (`cpu,cpuacct`) or its own name (owned) */
+static char *cg_v1_mount(const char *mount, const char *controllers, const char *name) {
+    char *joint = xasprintf("%s/%s", mount, controllers);
+    if (fs_exists(joint)) return joint;
+    free(joint);
+    return xasprintf("%s/%s", mount, name);
+}
+
+void discovery_cgroup_limits(const char *root, int64_t *memory_bytes, double *cpu_cores) {
+    cg_limits_t l = {-1, -1};
+    char *mp = path_join(root, "proc/self/cgroup");
+    char *membership = fs_read(mp, NULL);
+    free(mp);
+    char *mount = path_join(root, "sys/fs/cgroup");
+    for (char *line = membership, *next; line && *line; line = next) {
+        next = strchr(line, '\n');
+        if (next) *next++ = 0;
+        char *first = strchr(line, ':'), *second = first ? strchr(first + 1, ':') : NULL;
+        if (!second) continue;
+        *second = 0;
+        const char *controllers = first + 1, *cgroup = second + 1;
+        if (!*controllers) { /* v2's single hierarchy lists no controllers */
+            cg_ancestry(mount, cgroup, cg_v2, &l);
+            continue;
+        }
+        char *names = xasprintf(",%s,", controllers);
+        if (strstr(names, ",memory,")) {
+            char *m = cg_v1_mount(mount, controllers, "memory");
+            cg_ancestry(m, cgroup, cg_v1_mem, &l);
+            free(m);
+        }
+        if (strstr(names, ",cpu,")) {
+            char *m = cg_v1_mount(mount, controllers, "cpu");
+            cg_ancestry(m, cgroup, cg_v1_cpu, &l);
+            free(m);
+        }
+        free(names);
+    }
+    free(membership);
+    free(mount);
+    *memory_bytes = l.mem;
+    *cpu_cores = l.cpu;
+}
 
 /* ---------- frontmatter (flat YAML subset; nested values kept as strings) ---------- */
 
@@ -1230,6 +1356,40 @@ json_t *build_system_prompt(const sysprompt_opts_t *o) {
         json_set_str(e2, "value", !strcmp(un.machine, "aarch64") ? "arm64" : !strcmp(un.machine, "x86_64") ? "x64" : un.machine);
         json_push(env, e2);
     }
+#ifdef __linux__
+    /* describeResourceLimits: inside a container free and nproc show the host's memory and CPUs, so the cgroup's
+     * tighter limits are named */
+    {
+        int64_t mem;
+        double cpu;
+        discovery_cgroup_limits("/", &mem, &cpu);
+        int64_t host_mem = (int64_t)sysconf(_SC_PHYS_PAGES) * (int64_t)sysconf(_SC_PAGESIZE);
+        cpu_set_t cs;
+        int host_cpus = sched_getaffinity(0, sizeof cs, &cs) == 0 ? CPU_COUNT(&cs) : (int)sysconf(_SC_NPROCESSORS_ONLN);
+        if (mem >= 0 && mem < host_mem) {
+            char *a = fmt_bytes(mem), *b = fmt_bytes(host_mem);
+            json_t *e = json_obj();
+            json_set_str(e, "label", "Memory limit");
+            json_set(e, "value", json_str_own(xasprintf("%s (cgroup; free/meminfo show the host's %s)", a, b)));
+            json_push(env, e);
+            free(a);
+            free(b);
+        }
+        if (cpu >= 0 && cpu < host_cpus) {
+            char *c = js_to_fixed(cpu, 2); /* Number(cores.toFixed(2)) */
+            if (strchr(c, '.')) {
+                size_t n = strlen(c);
+                while (c[n - 1] == '0') c[--n] = 0;
+                if (c[n - 1] == '.') c[--n] = 0;
+            }
+            json_t *e = json_obj();
+            json_set_str(e, "label", "CPU limit");
+            json_set(e, "value", json_str_own(xasprintf("%s %s (cgroup quota; nproc shows %d)", c, str_eq(c, "1") ? "core" : "cores", host_cpus)));
+            json_push(env, e);
+            free(c);
+        }
+    }
+#endif
     json_set(data, "environment", env);
     json_t *cf = json_arr();
     for (size_t i = 0; o->disc && !o->subagent && i < o->disc->files.n; i++) {

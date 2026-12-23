@@ -63,6 +63,8 @@ check() { # name expected-substring command...
 }
 echo "== e2e"
 check "bash tool"      "Tool said: hello-e2e"            "$B" --model mock/mock-1 -p "bash:echo hello-e2e"
+# commands run for the model are the OOM killer's first pick, omc itself is not (omp e5a732ed9e)
+[ "$(uname)" = Linux ] && check "oom score" "Tool said: 1000"  "$B" --model mock/mock-1 -p "bash:cat /proc/self/oom_score_adj"
 check "write tool"     "Successfully wrote 14 bytes to a/b.txt" "$B" --model mock/mock-1 -p "write:a/b.txt:written by omc"
 check "file content"   "written by omc"                  cat a/b.txt
 check "read hashline"  "1:written by omc"                "$B" --model mock/mock-1 -p "read:a/b.txt"
@@ -423,12 +425,14 @@ rm -f dflt.txt
 check "todo tool"      "Remaining items (2)"  "$B" --model mock/mock-1 -p "todo:first,second"
 # done/drop/rm take several tasks: an array or a flattened list (omp f87959c6a6)
 check "todo several"   "Overall: 2/3 done, 1 open."  "$B" --model mock/mock-1 --no-session -p 'seq:[["todo",{"op":"init","items":["ta","tb","tc"]}],["todo",{"op":"done","task":"ta; tb"}]]'
+# the whole operation JSON-encoded into `op` is unwrapped (omp 6908d3a94d)
+check "todo encoded op" "Remaining items (2)"  "$B" --model mock/mock-1 --no-session -p 'seq:[["todo",{"op":"{\"op\":\"init\",\"items\":[\"ea\",\"eb\"]}"}]]'
 # tool output parity (omp OutputSink): middle elision + session spill (local://N.log since omp b279532036), column cap,
 # sanitizing, exit notice
 LASTMSG='import json,sys; r=[json.loads(l) for l in open(sys.argv[1])]; m=[x for x in r[-1]["messages"] if x.get("role")=="tool"][-1]; c=m["content"]; print(c if isinstance(c,str) else "".join(b.get("text","") for b in c), end="")'
 "$B" --model mock/mock-1 --session-dir "$T/sink" -p "bash:seq 1 30000" >/dev/null 2>&1 </dev/null
-check "sink elision"   "[Showing lines 1-4317 and 24882-30000 of 30000; 20,564 middle lines (114.9KB) elided. Read local://0.log for full output]"  python3 -I -c "$LASTMSG" "$T/req.jsonl"
-check "sink marker"    "4317"$'\n'"[…20564ln elided…]"$'\n'"24882"  python3 -I -c "$LASTMSG" "$T/req.jsonl"
+check "sink elision"   "[Showing lines 1-500 and 29501-30000 of 30000; 29,000 middle lines (160.2KB) elided. Read local://0.log for full output]"  python3 -I -c "$LASTMSG" "$T/req.jsonl"
+check "sink marker"    "500"$'\n'"[…29000ln elided…]"$'\n'"29501"  python3 -I -c "$LASTMSG" "$T/req.jsonl"
 check "sink spill"     "168894"  bash -c "wc -c < \"\$(ls $T/sink/*/local/0.log)\""
 "$B" --model mock/mock-1 --session-dir "$T/sink" -c -p "read:local://0.log:raw:29999-29999" >/dev/null 2>&1 </dev/null
 check "spill read"     "29999"  python3 -I -c "$LASTMSG" "$T/req.jsonl"
@@ -513,6 +517,12 @@ check "task shape"     'Missing `tasks`. Provide a `tasks` array (one subagent p
 # a task result names the model that served it (omp 2f908adfab)
 : > "$T/req.jsonl"; timeout 60 "$B" --model mock/mock-1 --no-session -p 'calls:[["task",{"context":"c","tasks":[{"task":"say:done"}]}],["wait",{}]]' </dev/null >/dev/null 2>&1
 check "task result model" 'status=\"completed\" model=\"mock/mock-1\" duration='  cat "$T/req.jsonl"
+# wake: "all": a result that lands while a sibling runs is held for it, and `wait` returns the wave together; one held
+# when the wait began went out with the rest of its wave (omp 19dabf1021, 2e48e0cd58)
+WAVE='calls:'$(python3 -I -c 'import json; print(json.dumps([["task",{"context":"ctx","wake":"all","tasks":[{"name":"Fast","task":"say:fast done"},{"name":"Slow","task":"seq:"+json.dumps([["bash",{"command":"sleep 3"}]])}]}],["bash",{"command":"sleep 1"}],["wait",{}]]))')
+: > "$T/req.jsonl"; timeout 120 "$B" --model mock/mock-1 --no-session -p "$WAVE" </dev/null >/dev/null 2>&1
+check "task wave"      $'## Completed (2)\n\n### Fast [task] — completed\nLabel: Fast\nDelivery: delivered by this wait with the rest of its wave.'  python3 -I -c "$LASTMSG" "$T/req.jsonl"
+check "task wave spawn" '2 of them share one wave (`wake: \"all\"`): results that land close together deliver as one batch.'  cat "$T/req.jsonl"
 # task.steps: items take ordered steps; each prompt goes out once the previous one was delivered, earlier reports reach
 # the spawner as progress notes (omp 02e8cb9939)
 mkdir -p "$T/steps" && cp "$T/agent/models.yml" "$T/steps/" && printf 'task:\n  steps: true\n' > "$T/steps/config.yml"
@@ -1833,6 +1843,9 @@ n=$(mark); "$B" --model mock/mock-1 --no-session -p 'say:' >/dev/null 2>&1 </dev
 check "empty stop retry" "Stopped without actionable output; task incomplete."  python3 -I -c "$REQS" "$T/req.jsonl" $n
 n=$(mark); "$B" --model mock/mock-1 --no-session -p 'calls:[["bash",{"command":"echo same"}],["bash",{"command":"echo same"}],["bash",{"command":"echo same"}],["bash",{"command":"echo same"}],["bash",{"command":"echo same"}],["bash",{"command":"echo same"}]]' >/dev/null 2>&1 </dev/null
 check "tool-call loop guard" 'The `bash` call pattern repeated for 5 consecutive turns:'  python3 -I -c "$REQS" "$T/req.jsonl" $n
+# an empty wait poll is flagged `noop`, so repeated ones count toward the guard despite the wait exemption (omp d38d590b40)
+n=$(mark); timeout 60 "$B" --model mock/mock-1 --no-session -p 'calls:[["wait",{}],["wait",{}],["wait",{}],["wait",{}],["wait",{}],["wait",{}]]' >/dev/null 2>&1 </dev/null
+check "loop guard empty waits" 'The `wait` call pattern repeated for 5 consecutive turns:'  python3 -I -c "$REQS" "$T/req.jsonl" $n
 # calls whose numbers drift while the assistant repeats its text still loop; distinct file paths are progress
 # (omp 81728c2d69)
 DRIFT='calls:'$(python3 -I -c 'import json; print(json.dumps([["bash",{"command":"sleep 0; echo try %d" % i},"Checking again."] for i in range(6)]))')

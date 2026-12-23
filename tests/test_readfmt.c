@@ -163,6 +163,19 @@ static void test_sqlite(void) {
         br = rf_sqlite_read(bp, "big", "where=a%3E10&limit=5", &e);
         expect_has("big filtered", br, "[1+ more rows; append :big?limit=5&offset=5&where=a%3E10 to the database path to continue]");
         free(br);
+        /* INTEGER cells past 2^53 print exactly in every selector (omp a0268dd592) */
+        br = rf_sqlite_read(bp, "huge", "limit=5", &e);
+        expect_has("huge query", br, "| 9007199254740993 | 9223372036854775807 |");
+        free(br);
+        br = rf_sqlite_read(bp, "huge:9007199254740993", "", &e);
+        CHECK(!e && br && !strcmp(br, "id: 9007199254740993\nv: 9223372036854775807"), "huge row: %s", br ? br : "");
+        free(br);
+        br = rf_sqlite_read(bp, "", "q=SELECT v, id FROM huge", &e);
+        expect_has("huge raw", br, "| 9223372036854775807 | 9007199254740993 |");
+        free(br);
+        br = rf_sqlite_read(bp, "", "q=SELECT v FROM huge&limit=1&offset=0", &e);
+        expect_has("huge paged raw", br, "| 9223372036854775807 |");
+        free(br);
         free(bp);
     }
     char *r = sqlite("", "", &e);

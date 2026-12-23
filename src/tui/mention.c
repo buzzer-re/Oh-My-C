@@ -1925,6 +1925,22 @@ void mention_chips_free(mention_chips_t *c) {
     vec_free(c);
 }
 
+/* trimTokenPunctuation: the end of p[0..n) without trailing prose punctuation and closers; a closer the token itself
+ * opened stays (`git://diff/stash@{0}`, `ssh://[::1]`) (omp c94a106bd2) */
+static size_t trim_token_punctuation(const char *p, size_t n) {
+    size_t end = n;
+    while (end > 0 && strchr(".,;:!?)]}\"'`", p[end - 1])) {
+        char c = p[end - 1], opener = c == ')' ? '(' : c == ']' ? '[' : c == '}' ? '{' : 0;
+        if (opener) {
+            int depth = 0;
+            for (size_t i = 0; i < end; i++) depth += p[i] == opener ? 1 : p[i] == c ? -1 : 0;
+            if (depth >= 0) break;
+        }
+        end--;
+    }
+    return end;
+}
+
 void mention_url_chips(const char *text, const mention_chip_host_t *host,
                        bool (*taken)(void *ud, const char *label, const char *url), void *tud, mention_chips_t *out) {
     memset(out, 0, sizeof *out);
@@ -1947,8 +1963,7 @@ void mention_url_chips(const char *text, const mention_chip_host_t *host,
             i++;
             continue;
         }
-        size_t core_end = end;
-        while (core_end > i && strchr(".,;:!?", text[core_end - 1])) core_end--;
+        size_t core_end = i + trim_token_punctuation(text + i, end - i);
         char *core = xstrndup(text + i, core_end - i);
         char *label = NULL, *style = NULL, *fallback = NULL;
         if (format_chip(core, host, &label, &style, &fallback)) {

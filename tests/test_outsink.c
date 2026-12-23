@@ -278,6 +278,57 @@ static void test_small_and_notice(void) {
     out_sink_free(s);
 }
 
+/* inline windows past the spill threshold (omp d41848a506) and byte order when a multi-byte char overflows the head
+ * window (omp 7739966d35) */
+static void test_windows(void) {
+    sb_t st = SB_INIT;
+    for (int i = 1; i <= 40; i++) sb_appendf(&st, "l%02d\n", i);
+    out_summary_t sum;
+    out_sink_opts_t o = {.spill_threshold = 64, .head_bytes = 16, .windows = true, .tail_bytes = 16, .tail_lines = 2,
+                         .artifact_max_bytes = -1, .artifact_head_bytes = -1};
+    out_sink_t *s = out_sink_new(&o);
+    out_sink_push(s, st.s, st.len);
+    out_sink_dump(s, NULL, &sum);
+    char *marker = out_middle_marker(36, 144);
+    char *want = xasprintf("l01\nl02\n%s\nl39\nl40\n", marker);
+    CHECK(sum.truncated && sum.elided_lines == 36 && sum.elided_bytes == 144);
+    CHECK_STR(sum.output, want);
+    free(want);
+    free(marker);
+    out_summary_free(&sum);
+    out_sink_free(s);
+    o.head_bytes = 0, o.tail_bytes = 10, o.tail_lines = 100;
+    s = out_sink_new(&o);
+    out_sink_push(s, st.s, st.len);
+    out_sink_dump(s, NULL, &sum);
+    CHECK_STR(sum.output, "8\nl39\nl40\n");
+    out_summary_free(&sum);
+    out_sink_free(s);
+    o.head_bytes = 16, o.tail_bytes = 4, o.tail_lines = 1;
+    s = out_sink_new(&o);
+    out_sink_push(s, st.s, 60);
+    out_sink_dump(s, NULL, &sum);
+    CHECK(!sum.truncated && sum.output_len == 60 && !strncmp(sum.output, st.s, 60));
+    out_summary_free(&sum);
+    out_sink_free(s);
+    sb_free(&st);
+
+    static const struct {
+        size_t head;
+        const char *chunks[4];
+    } rows[] = {{2, {"a\xe4\xb8\xadq=xyz"}}, {2, {"a\xe4\xb8\xadq", "=xyz"}}, {2, {"a", "\xe4\xb8\xad", "q", "=xyz"}},
+                {4, {"a\xe4\xb8\xadq", "=xyz"}}};
+    for (size_t r = 0; r < sizeof rows / sizeof *rows; r++) {
+        out_sink_opts_t h = {.head_bytes = rows[r].head, .artifact_max_bytes = -1, .artifact_head_bytes = -1};
+        s = out_sink_new(&h);
+        for (int c = 0; c < 4 && rows[r].chunks[c]; c++) out_sink_push_str(s, rows[r].chunks[c]);
+        out_sink_dump(s, NULL, &sum);
+        CHECK_STR(sum.output, "a\xe4\xb8\xadq=xyz");
+        out_summary_free(&sum);
+        out_sink_free(s);
+    }
+}
+
 static void test_artifact_cap(const char *dir) {
     char *path = xasprintf("%s/2.bash.log", dir);
     out_sink_opts_t o = {.artifact_path = path, .artifact_id = "2", .spill_threshold = 64, .head_bytes = 0,
@@ -350,6 +401,7 @@ int main(void) {
     test_columns(dir);
     test_small_and_notice();
     test_artifact_cap(dir);
+    test_windows();
     test_truncate();
     test_bash_execution_text();
     fs_rm_rf(dir);
