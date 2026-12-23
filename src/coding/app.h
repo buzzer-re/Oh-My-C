@@ -614,6 +614,8 @@ bool app_pending_async_work(app_t *a);
 char *app_after_run(app_t *a, const json_t *run_messages, const char *prev_type, const char *mode, const char **custom_type);
 json_t *app_stats(app_t *a); /* {tokens, cost, messages, contextPercent, ...} owned */
 char *app_model_label(app_t *a); /* "provider/id" owned */
+/* the primary model an active retry fallback stands in for (TurnRecovery.retryFallbackPrimary), NULL when none */
+const ai_model_t *app_retry_fallback_primary(const app_t *a);
 const char *app_session_file(app_t *a);
 /* run a one-shot completion with no tools (titles, summaries) */
 /* generateTitle: a plain title from the title models (title-system.md) for `text`, asked in turn until one names it or

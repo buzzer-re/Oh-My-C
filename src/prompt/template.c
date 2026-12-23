@@ -2414,19 +2414,41 @@ static void report_bundled(const char *err) {
     }
 }
 
-static char *render_bundled(const char *tpl, const json_t *ctx, const char *name) {
+static char *render_bundled(const char *tpl, const json_t *ctx, const char *name, const slots_t *slots) {
     char *err = NULL;
     tpl_opts_t no = {.name = name};
-    char *r = render_impl(tpl, ctx, &no, NULL, &err);
+    char *r = render_impl(tpl, ctx, &no, slots, &err);
     if (r) return r;
     report_bundled(err);
     free(err);
     tpl_opts_t lo = {.lenient = true};
-    r = render_impl(tpl, ctx, &lo, NULL, NULL);
+    r = render_impl(tpl, ctx, &lo, slots, NULL);
     return r ? r : xstrdup("");
 }
 
-char *tpl_render(const char *tpl, const json_t *ctx) { return render_bundled(tpl, ctx, NULL); }
+char *tpl_render(const char *tpl, const json_t *ctx) { return render_bundled(tpl, ctx, NULL, NULL); }
+
+bool tpl_blocks(const char *tpl, strvec_t *out, char **err) {
+    if (err) *err = NULL;
+    rt_t *rt = xcalloc(1, sizeof *rt);
+    tpl_t *t = xcalloc(1, sizeof *t);
+    volatile bool ok = true;
+    if (setjmp(rt->jb) == 0) {
+        parse(rt, tpl ? tpl : "", t);
+        for (size_t i = 0; i < t->blocks.n; i++)
+            if (!strvec_contains(out, t->blocks.v[i])) strvec_push(out, t->blocks.v[i]);
+    } else {
+        ok = false;
+        char *e = finish_err(rt, NULL);
+        if (err) *err = e;
+        else free(e);
+    }
+    free(t);
+    free(rt->err);
+    rt_free(rt);
+    free(rt);
+    return ok;
+}
 
 bool tpl_check(const char *tpl, char **err) {
     if (err) *err = NULL;
@@ -3072,11 +3094,14 @@ char *prompt_load(const char *rel) {
     return s ? s : prompt_load_embedded(rel);
 }
 
-char *prompt_render(const char *rel, const json_t *ctx) {
+char *prompt_render_doc(const char *rel, const json_t *ctx, tpl_place_fn place, void *ud) {
     char *t = prompt_load_override(rel);
     if (t) {
         char *err = NULL;
-        char *r = tpl_render_opts(t, ctx, NULL, &err);
+        tpl_doc_t *d = tpl_doc_new(t, ctx, NULL);
+        if (place) place(ud, d, t);
+        char *r = tpl_doc_render(d, &err);
+        tpl_doc_free(d);
         free(t);
         if (r) return r;
         LOGW("prompt override %s failed to render (%s); using the bundled prompt", rel, err ? err : "?");
@@ -3084,15 +3109,20 @@ char *prompt_render(const char *rel, const json_t *ctx) {
     }
     t = prompt_load_embedded(rel);
     if (!t) return xstrdup("");
-    char *r = render_bundled(t, ctx, rel);
+    tpl_doc_t *d = tpl_doc_new(t, ctx, NULL);
+    if (place) place(ud, d, t);
+    char *r = render_bundled(t, d->ctx, rel, &d->slots);
+    tpl_doc_free(d);
     free(t);
     return r;
 }
 
+char *prompt_render(const char *rel, const json_t *ctx) { return prompt_render_doc(rel, ctx, NULL, NULL); }
+
 char *prompt_load_or(const char *rel, const char *fallback) {
     char *t = prompt_load(rel);
     if (!t) return xstrdup(fallback ? fallback : "");
-    char *r = render_bundled(t, NULL, rel);
+    char *r = render_bundled(t, NULL, rel, NULL);
     free(t);
     return r;
 }

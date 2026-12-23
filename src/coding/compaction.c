@@ -74,16 +74,6 @@ static bool can_replay_remote_from(const ai_model_t *compactor, const ai_model_t
            (str_eq(compactor->provider, reader->provider) && openai_remote_api(reader->api));
 }
 
-/* the primary model an active retry fallback stands in for (TurnRecovery.retryFallbackPrimary), NULL when none */
-static const ai_model_t *retry_fallback_primary(const app_t *a) {
-    if (!a || !a->fallback.active || !a->fallback.original) return NULL;
-    mr_selector_t sel;
-    if (!mr_parse_selector(a->fallback.original, &sel)) return NULL;
-    const ai_model_t *m = catalog_find(sel.provider, sel.id);
-    mr_selector_free(&sel);
-    return m;
-}
-
 /* SessionMaintenance#compactionSettings' method order: while a retry fallback stands in for a primary that cannot
  * replay the fallback's provider-native compaction, `remote` drops out (soft when it was the only method), so the
  * session returning to that primary does not stand on an older compaction (omp 2952caf73e) */
@@ -91,7 +81,7 @@ strvec_t cmp_method_order(const app_t *a) {
     strvec_t v = configured_method_order();
     const ai_model_t *m = a ? a->model : NULL;
     if (!m || !strvec_contains(&v, "remote")) return v;
-    const ai_model_t *primary = retry_fallback_primary(a);
+    const ai_model_t *primary = app_retry_fallback_primary(a);
     if (!primary || can_replay_remote_from(m, primary)) return v;
     strvec_t out = {0};
     for (size_t i = 0; i < v.n; i++)

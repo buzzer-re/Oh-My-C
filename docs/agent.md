@@ -481,6 +481,18 @@ missing value is nothing); a `--system-prompt-template` that does not compile fa
 prompt template: TemplateError: …`), a discovered `SYSTEM_TEMPLATE.md` or `systemPromptTemplates` file that fails to
 render is logged and the bundled prompt is used.
 
+Per-model instructions (omp 7b603c3732): each Markdown file in `model-instructions/` under the agent dir (user) or the
+project's `.omc/` (or `.omp/`) adds its trimmed body while a model its frontmatter selects is active. `models`
+(required) and `exclude` take a glob or a list of globs, matched like `enabledModels` (case-insensitive, against
+`provider/id` and the bare id); every matching file applies, user files first, then project files, each by name, and a
+project file shadows the user file of the same name. `at` names the `{% slot %}` anchor of `system-prompt.md` the text
+goes to the end of (`engineering`, `skills_rules`, `tools`, `general`, `tool_io`, `specialized_tools`, `exploration`,
+`delegation`, `before_editing`, `verify`, `cleanup`, `delivery`, `critical`), default `append`: the project block after
+the append prompt. A user template may declare the same anchors; text for an anchor the rendered template lacks
+(every anchor under a plain `SYSTEM.md`) goes to `append`. A file with an unknown key, an unknown anchor, missing or
+malformed globs, malformed frontmatter or an empty body is skipped with a log warning naming every problem. The files
+are read on every rebuild; a retry fallback keeps its primary model's instructions, so the hop reuses the prompt.
+
 Every rebuild reads the prompt files from disk (promptFiles): `--system-prompt` and `--append-system-prompt` values
 that name a regular file at launch (kept as absolute paths; a path that cannot be inspected, e.g. permission denied,
 fails the launch with `EACCES: permission denied, stat '<path>'`), the `--system-prompt-template` file, `SYSTEM.md`,

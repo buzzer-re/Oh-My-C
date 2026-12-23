@@ -99,6 +99,28 @@ check "model template"    "LONG TEMPLATE for mock/mock-1"  cat "$T/req.jsonl"
 : > "$T/req.jsonl"
 OMC_CODING_AGENT_DIR="$T/agent-spt" timeout 30 "$B" --model mock/mock-2 --no-session -p "say:x" </dev/null >/dev/null 2>&1
 check "model template miss" "trusted coding assistant"  cat "$T/req.jsonl"
+# model-instructions/*.md: text at a named {% slot %} of the prompt for the models a file's globs select, `append` (the
+# project block's end) by default or when the template lacks the anchor; invalid files are skipped (omp 7b603c3732)
+mkdir -p "$T/agent-mi/model-instructions" && cp "$T/agent/models.yml" "$T/agent-mi/"
+printf -- '---\nmodels: "mock/*"\nat: general\n---\nMI-GENERAL.\n' > "$T/agent-mi/model-instructions/b.md"
+printf -- '---\nmodels: [mock-1]\n---\n\nMI-APPEND.\n\n' > "$T/agent-mi/model-instructions/a.md"
+printf -- '---\nmodels: "*"\nexclude: "mock-1"\nat: critical\n---\nMI-NOT-ONE\n' > "$T/agent-mi/model-instructions/c.md"
+printf -- '---\nmodels: "*"\nat: nowhere\n---\nMI-BAD\n' > "$T/agent-mi/model-instructions/d.md"
+MIQ='import json,sys; r=[json.loads(l) for l in open(sys.argv[1])]; s=r[-1]["messages"][0]["content"]; print(" | ".join(repr(s[max(0,s.find(k)-30):s.find(k)+len(k)+12]) for k in sys.argv[2:] if k in s) + " #")'
+: > "$T/req.jsonl"
+OMC_CODING_AGENT_DIR="$T/agent-mi" timeout 30 "$B" --model mock/mock-1 --no-session -p "say:x" </dev/null >/dev/null 2>&1
+check "model instructions" "'t by re-reading or grepping.\\n\\nMI-GENERAL.\\n\\n# Tool I/' | 'hem, then reply.\\n</critical>\\n\\nMI-APPEND.' #"  python3 -I -c "$MIQ" "$T/req.jsonl" MI-GENERAL MI-APPEND MI-NOT-ONE MI-BAD
+: > "$T/req.jsonl"
+OMC_CODING_AGENT_DIR="$T/agent-mi" timeout 30 "$B" --model mock/mock-2 --no-session -p "say:x" </dev/null >/dev/null 2>&1
+check "model instructions exclude" "' not something to reproduce.\\n\\nMI-NOT-ONE\\n</critical>' #"  python3 -I -c "$MIQ" "$T/req.jsonl" MI-NOT-ONE MI-APPEND
+printf 'TEMPLATE TOP\n{%% slot critical %%}\nTEMPLATE END\n' > "$T/agent-mi/SYSTEM_TEMPLATE.md"
+: > "$T/req.jsonl"
+OMC_CODING_AGENT_DIR="$T/agent-mi" timeout 30 "$B" --model mock/mock-2 --no-session -p "say:x" </dev/null >/dev/null 2>&1
+check "model instructions template slot" "'TEMPLATE TOP\\n\\nMI-NOT-ONE\\n\\nTEMPLATE E' #"  python3 -I -c "$MIQ" "$T/req.jsonl" MI-NOT-ONE
+printf 'PLAIN SYSTEM\n' > "$T/agent-mi/SYSTEM.md"
+: > "$T/req.jsonl"
+OMC_CODING_AGENT_DIR="$T/agent-mi" timeout 30 "$B" --model mock/mock-2 --no-session -p "say:x" </dev/null >/dev/null 2>&1
+check "model instructions plain prompt" "'ly.\\n</critical>\\n\\nMI-GENERAL.\\n\\nMI-NOT-ONE' #"  python3 -I -c "$MIQ" "$T/req.jsonl" MI-NOT-ONE
 # --export (exportFromFile)
 SESS=$(ls -t "$T/agent/sessions"/*/*.jsonl 2>/dev/null | head -1)
 check "cli export"        "Exported to: $T/cli-export.html"  "$B" --export "$SESS" "$T/cli-export.html"

@@ -35,6 +35,10 @@ void mr_pool_all(mr_pool_t *p, const char *kind);
 /* getAvailableModels(roleLookup): available chat models narrowed by `enabledModels` (globs match provider/id or the
  * id; `@role` aliases resolve through mr_role_get, so an overlay set by mr_set_role_overlay applies) */
 void mr_pool_enabled(mr_pool_t *p);
+/* compileModelGlob (utils/model-patterns.ts, `enabledModels` semantics): a case-insensitive glob (Bun.Glob: `*` stops
+ * at `/`) against provider/id or the bare id; a provider wildcard (the provider, a slash, a lone star) also takes every
+ * model of that provider, slashful ids included (omp 468bf163be, 46ddde0ed8) */
+bool mr_model_glob(const char *pattern, const char *provider, const char *model_id);
 /* a prospective role lookup for this thread (previewModelRoles): roles present in `roles` (a string, or null for unset)
  * answer mr_role_get instead of the settings; NULL clears it. Borrowed: keep it alive until cleared. */
 void mr_set_role_overlay(const json_t *roles);

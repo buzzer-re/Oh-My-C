@@ -88,16 +88,13 @@ void mr_pool_all(mr_pool_t *p, const char *kind) {
     }
 }
 
-/* matchingGlobModels: a lowercased glob (Bun.Glob: `*` stops at `/`) against provider/id or the bare id; a provider
- * wildcard (the provider, a slash, a lone star) also takes every model of that provider, slashful ids included
- * (omp 468bf163be, 46ddde0ed8) */
-static bool glob_model(const char *pattern, const ai_model_t *m) {
-    char *pat = str_lower(pattern), *full = xasprintf("%s/%s", m->provider, m->id), *fl = str_lower(full), *id = str_lower(m->id);
+bool mr_model_glob(const char *pattern, const char *provider, const char *model_id) {
+    char *pat = str_lower(pattern), *full = xasprintf("%s/%s", provider, model_id), *fl = str_lower(full), *id = str_lower(model_id);
     size_t pl = strlen(pat), plen = pl > 2 ? pl - 2 : 0;
     bool provider_glob = plen && !strcmp(pat + plen, "/*") && (isalnum((unsigned char)pat[0]));
     for (size_t i = 1; provider_glob && i < plen; i++)
         provider_glob = isalnum((unsigned char)pat[i]) || pat[i] == '.' || pat[i] == '_' || pat[i] == '-';
-    bool hit = (provider_glob && strlen(m->provider) == plen && !strncasecmp(m->provider, pat, plen)) ||
+    bool hit = (provider_glob && strlen(provider) == plen && !strncasecmp(provider, pat, plen)) ||
                glob_match(pat, fl, GLOB_PATHNAME) || glob_match(pat, id, GLOB_PATHNAME);
     free(pat);
     free(full);
@@ -122,7 +119,7 @@ void mr_pool_enabled(mr_pool_t *p) {
             char *base = NULL;
             const char *lv = mr_split_level(pat, 0, true, &base); /* a glob's `:level` names no model */
             for (size_t k = 0; k < all.n; k++)
-                if (glob_model(lv ? base : pat, all.v[k]) && !mr_pool_contains(&allowed, all.v[k])) mr_pool_push(&allowed, all.v[k]);
+                if (mr_model_glob(lv ? base : pat, all.v[k]->provider, all.v[k]->id) && !mr_pool_contains(&allowed, all.v[k])) mr_pool_push(&allowed, all.v[k]);
             free(base);
             continue;
         }

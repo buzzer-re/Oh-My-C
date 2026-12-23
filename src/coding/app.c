@@ -113,6 +113,15 @@ char *app_model_label(app_t *a) {
     return a->model ? xasprintf("%s/%s", a->model->provider, a->model->id) : xstrdup("(no model)");
 }
 
+const ai_model_t *app_retry_fallback_primary(const app_t *a) {
+    if (!a || !a->fallback.active || !a->fallback.original) return NULL;
+    mr_selector_t sel;
+    if (!mr_parse_selector(a->fallback.original, &sel)) return NULL;
+    const ai_model_t *m = catalog_find(sel.provider, sel.id);
+    mr_selector_free(&sel);
+    return m;
+}
+
 const char *app_session_file(app_t *a) { return a->session ? a->session->file : NULL; }
 
 /* tool_env active_model: web_search's `web/hosted` searches through the session model */
@@ -2496,6 +2505,10 @@ void app_render_base(app_t *a, app_render_t *r) {
     char *tc_docs = json_len(mounted) ? toolcmd_prompt_docs(a->agent, &r->routed) : xstrdup("");
     strvec_t roots = {0};
     if (a->session) roots = session_additional_dirs(a->session);
+    /* model-instructions follow the model the session chose: a retry fallback keeps its primary's, so the hop reuses
+     * the rendered prompt and its cache */
+    const ai_model_t *im = app_retry_fallback_primary(a);
+    if (!im) im = a->model;
     sysprompt_opts_t so = {.cwd = a->cwd,
                            .additional_roots = &roots,
                            .model_name = label,
@@ -2508,6 +2521,7 @@ void app_render_base(app_t *a, app_render_t *r) {
                            .template_file = a->opts.subagent ? NULL : a->opts.system_prompt_template_file,
                            .prompt_files = a->prompt_files,
                            .model_key = a->model ? label : NULL,
+                           .instruction_model = im,
                            .subagent = a->opts.subagent,
                            .print_mode = a->opts.print_mode,
                            .no_memory = a->opts.no_memory,

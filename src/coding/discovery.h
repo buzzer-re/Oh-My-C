@@ -95,6 +95,7 @@ typedef struct {
     const char *custom_prompt_file, *append_prompt_file, *template_file;
     json_t *prompt_files;
     const char *model_key;            /* active "provider/id": selects the systemPromptTemplates file */
+    const struct ai_model *instruction_model; /* selects the model-instructions files (the primary during a retry fallback) */
     bool subagent;
     bool print_mode; /* a print run: no interactiveChrome (LaTeX/color line), no personality (omp e96464cc33) */
     bool no_memory; /* `memory: false` subagent: memory.backend off (no memory:// namespace) */
@@ -132,6 +133,12 @@ typedef struct {
 strvec_t internal_url_docs(const sysprompt_url_host_t *h);
 /* InternalUrlRouter.reference(): sub-path grammar entries (help://read/urls), owned strings */
 strvec_t internal_url_reference(void);
+
+/* model-instructions/<name>.md (session/model-instructions.ts, omp 7b603c3732): the files of the project's .omc (or .omp)
+ * and of the agent dir selecting provider/id (a `models` glob matches, no `exclude` glob does) as [{at, text}], user
+ * files first, then project files, each by name; a project file shadows the user file of the same name. A file with
+ * an unknown key, an unknown anchor, missing or malformed globs or an empty body is skipped with a log warning. */
+json_t *discovery_model_instructions(const char *cwd, const char *provider, const char *id);
 
 /* returns owned array of system prompt blocks (strings) */
 json_t *build_system_prompt(const sysprompt_opts_t *o);
