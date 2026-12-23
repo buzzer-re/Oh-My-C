@@ -514,7 +514,8 @@ struct memory_rt {
     volatile sig_atomic_t cancel;
     /* per-session instruction snapshot (memoryToolDeveloperInstructionsBySession) */
     bool cached;
-    char *cache_session; /* session file the snapshot belongs to (NULL = none) */
+    /* the snapshot's key: session file (NULL = none), memory root and session id (omp 1af10634aa, fbbe29d540) */
+    char *cache_session, *cache_root, *cache_sid;
     bool has_snapshot;
     char *snap_summary, *snap_learned;
     bool refresh_prompt;
@@ -530,9 +531,30 @@ static void cache_clear_locked(memory_rt_t *m) {
     m->cached = false;
     m->has_snapshot = false;
     free(m->cache_session);
+    free(m->cache_root);
+    free(m->cache_sid);
     free(m->snap_summary);
     free(m->snap_learned);
-    m->cache_session = m->snap_summary = m->snap_learned = NULL;
+    m->cache_session = m->cache_root = m->cache_sid = m->snap_summary = m->snap_learned = NULL;
+}
+
+static const char *app_session_path(struct app *a);
+
+/* getMemoryCacheKey: the session's file, the memory root and the session id */
+static bool cache_matches_locked(const memory_rt_t *m, struct app *a, const char *root) {
+    return m->cached && str_eq(m->cache_session, app_session_path(a)) && str_eq(m->cache_root, root) &&
+           str_eq(m->cache_sid, a->session ? session_id(a->session) : NULL);
+}
+
+static void cache_set_key_locked(memory_rt_t *m, struct app *a, const char *root) {
+    const char *sf = app_session_path(a), *sid = a->session ? session_id(a->session) : NULL;
+    free(m->cache_session);
+    free(m->cache_root);
+    free(m->cache_sid);
+    m->cache_session = sf ? xstrdup(sf) : NULL;
+    m->cache_root = xstrdup(root);
+    m->cache_sid = sid ? xstrdup(sid) : NULL;
+    m->cached = true;
 }
 
 void memory_rt_free(memory_rt_t *m) {
@@ -598,7 +620,6 @@ char *memory_instructions(struct app *a) {
     mem_cfg_t cfg;
     load_cfg(&cfg);
     memory_rt_t *m = a->memory;
-    const char *sf = app_session_path(a);
     char *root = memory_root(omc_agent_dir(), a->cwd);
     if (!m) {
         char *s = read_summary(root), *l = read_learned(root);
@@ -609,10 +630,9 @@ char *memory_instructions(struct app *a) {
         return r;
     }
     pthread_mutex_lock(&m->mu);
-    if (!m->cached || !str_eq(m->cache_session, sf)) {
+    if (!cache_matches_locked(m, a, root)) {
         cache_clear_locked(m);
-        m->cached = true;
-        m->cache_session = sf ? xstrdup(sf) : NULL;
+        cache_set_key_locked(m, a, root);
         m->has_snapshot = true;
         /* buildMemoryToolDeveloperInstructions: the branch's recorded snapshot first; a fresh read is recorded */
         if (!persisted_snapshot(a, root, &m->snap_summary, &m->snap_learned)) {
@@ -1690,14 +1710,9 @@ static void *startup_thread(void *p) {
         char *rec_sum = NULL, *rec_learned = NULL;
         bool recorded = persisted_snapshot(s->app, s->root, &rec_sum, &rec_learned);
         pthread_mutex_lock(&m->mu);
-        const char *sf = app_session_path(s->app);
-        bool same = m->cached && str_eq(m->cache_session, sf);
+        bool same = cache_matches_locked(m, s->app, s->root);
         char *learned = recorded ? xstrdup(rec_learned) : same && m->snap_learned ? xstrdup(m->snap_learned) : xstrdup("");
-        if (!same) {
-            free(m->cache_session);
-            m->cache_session = sf ? xstrdup(sf) : NULL;
-            m->cached = true;
-        }
+        if (!same) cache_set_key_locked(m, s->app, s->root);
         free(m->snap_learned);
         m->snap_learned = learned;
         free(m->snap_summary);
