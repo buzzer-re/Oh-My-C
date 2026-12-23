@@ -343,18 +343,23 @@ static const char *const DEF_SMOL[] = {
     "claude-haiku-5-5", "claude-haiku-5.5", "haiku-5-5", "haiku-5.5", "gemini-3.8-flash", "gemini-3-8-flash",
     "gemini-3.7-flash", "gemini-3-7-flash", "gemini-3.6-flash", "gemini-3-6-flash", "gemini-3.5-flash",
     "gemini-3-5-flash", "openai-codex/gpt-5.3-codex-spark", "gpt-5.3-codex-spark", "5.3-spark", "spark",
-    "zai/glm-5.3-flash", "glm-5.3-flash", "gemini-3.1-flash-lite", "gemini-3-1-flash-lite", "flash-lite",
-    "cerebras/gpt-oss-120b", "gpt-oss-120b", "oss-120b", "cerebras/zai-glm-4.7", "cerebras/zai-glm-4.6",
-    "claude-haiku-4-5", "claude-haiku-4.5", "haiku-4-5", "haiku-4.5", "haiku", "openai-codex/gpt-5.6-luna",
-    "gpt-5.6-luna", "openai-codex/gpt-5.4-mini", "gpt-5.4-mini", "-mini", "google-ai-ultra/gemini-3.5-flash-lite",
-    NULL};
+    "openai-codex/gpt-6-luna", "gpt-6-luna", "zai/glm-5.3-flash", "glm-5.3-flash", "gemini-3.5-flash-lite",
+    "gemini-3-5-flash-lite", "flash-lite", "cerebras/gpt-oss-120b", "gpt-oss-120b", "oss-120b", "cerebras/zai-glm-4.7",
+    "cerebras/zai-glm-4.6", "claude-haiku-4-5", "claude-haiku-4.5", "haiku-4-5", "haiku-4.5", "haiku",
+    "openai-codex/gpt-5.6-luna", "gpt-5.6-luna", "-mini", "google-ai-ultra/gemini-3.5-flash-lite", NULL};
 static const char *const DEF_SLOW[] = {
-    "openai-codex/gpt-5.6-sol", "gpt-5.6-sol", "anthropic/claude-fable-5-2", "claude-fable-5-2", "claude-fable-5.2",
-    "fable-5.2", "fable-5-2", "anthropic/claude-fable-5-1", "claude-fable-5-1", "claude-fable-5.1", "fable-5.1",
-    "fable-5-1", "anthropic/claude-fable-5", "claude-fable-5", "fable-5", "kimi-code/k3", "kimi-k3",
-    "moonshotai/kimi-k3", "k3", "zai/glm-5.4", "glm-5.4", "zai/glm-5.3", "glm-5.3", "anthropic/claude-opus-5-5",
-    "claude-opus-5-5", "opus-5-5", "anthropic/claude-opus-5", "claude-opus-5", "opus-5", "gpt-5.5", "claude-opus-4-8",
-    "claude-opus-4.8", "opus-4-8", "opus-4.8", NULL};
+    "openai-codex/gpt-6.3-astra", "openai-codex/gpt-6.2-sol", "gpt-6.2-sol", "anthropic/claude-opus-5-6",
+    "claude-opus-5-6", "claude-opus-5.6", "opus-5-6", "opus-5.6", "anthropic/claude-fable-5-2", "claude-fable-5-2",
+    "claude-fable-5.2", "fable-5.2", "fable-5-2", "anthropic/claude-fable-5-1", "claude-fable-5-1", "claude-fable-5.1",
+    "fable-5.1", "fable-5-1", "anthropic/claude-fable-5", "claude-fable-5", "fable-5", "kimi-code/k3.1-pro",
+    "kimi-k3.1-pro", "moonshotai/kimi-k3.1-pro", "kimi-code/k3", "kimi-k3", "moonshotai/kimi-k3", "k3", "zai/glm-5.4",
+    "glm-5.4", "zai/glm-5.3", "glm-5.3", "anthropic/claude-opus-5-5", "claude-opus-5-5", "opus-5-5",
+    "anthropic/claude-opus-5", "claude-opus-5", "opus-5", "gpt-5.6-sol", "gpt-5.5", "claude-opus-4-8", "claude-opus-4.8",
+    "opus-4-8", "opus-4.8", NULL};
+/* the advisor reviews the main model, so it prefers Fable to Opus 5.6, Anthropic's default (tried before `slow`) */
+static const char *const DEF_ADVISOR[] = {"openai-codex/gpt-6.3-astra", "openai-codex/gpt-6.2-sol", "gpt-6.2-sol",
+                                          "anthropic/claude-fable-5-2", "claude-fable-5-2", "claude-fable-5.2",
+                                          "fable-5.2", "fable-5-2", NULL};
 /* Nano Banana 3 is the Gemini image default (omp ac4d15ae2c); subscription logins last, so no API-key provider's turn
  * moves (omc has no Antigravity CLI image transport: that row never resolves) */
 static const char *const DEF_IMAGE[] = {
@@ -373,6 +378,7 @@ static const char *const DEF_JUDGE[] = {
 static const char *const *embedded_defaults(const char *key) {
     if (str_eq(key, "smol")) return DEF_SMOL;
     if (str_eq(key, "slow")) return DEF_SLOW;
+    if (str_eq(key, "advisor")) return DEF_ADVISOR;
     if (str_eq(key, "image")) return DEF_IMAGE;
     if (str_eq(key, "web")) return DEF_WEB;
     if (str_eq(key, "speech")) return DEF_SPEECH;
@@ -381,17 +387,27 @@ static const char *const *embedded_defaults(const char *key) {
     return NULL;
 }
 
-strvec_t mr_role_priority_defaults(const char *role) {
-    strvec_t v = {0};
-    const char *key = priority_alias(role);
+/* one role's catalog default chain (the embedded copy when the catalog carries none), deduplicated into `v` */
+static void push_role_defaults(strvec_t *v, const char *key) {
+    strvec_t own = {0};
     json_t *cat = catalog_role_defaults();
     if (json_is_obj(cat)) {
-        json_t *arr = json_get(cat, key), *x;
-        json_arr_foreach(arr, i, x) if (json_is_str(x)) push_split(&v, json_sv(x));
-        return v;
+        json_t *x;
+        json_arr_foreach(json_get(cat, key), i, x) if (json_is_str(x)) push_split(&own, json_sv(x));
+    } else {
+        for (const char *const *d = embedded_defaults(key); d && *d; d++) strvec_push(&own, *d);
     }
-    const char *const *d = embedded_defaults(key);
-    for (; d && *d; d++) strvec_push(&v, *d);
+    for (size_t i = 0; i < own.n; i++)
+        if (!strvec_contains(v, own.v[i])) strvec_push(v, own.v[i]);
+    strvec_free(&own);
+}
+
+/* rolePriorityDefaults: the role's own chain, then the one it follows (omp 428dbb5bd1) */
+strvec_t mr_role_priority_defaults(const char *role) {
+    strvec_t v = {0};
+    const char *alias = priority_alias(role);
+    push_role_defaults(&v, role);
+    if (!str_eq(alias, role)) push_role_defaults(&v, alias);
     return v;
 }
 
