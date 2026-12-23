@@ -21,9 +21,11 @@
 #include "config/settings.h"
 #include "net/http.h"
 #include "prompt/template.h"
+#include "text/regex.h"
 
 #include <ctype.h>
 #include <math.h>
+#include <pthread.h>
 #include <strings.h>
 #include <time.h>
 
@@ -2608,6 +2610,23 @@ static char *kq_site(const char *value) { /* normalizeSite */
     return r;
 }
 
+/* HOSTNAME_PATTERN: a dotted hostname with an optional port; labels start and end alphanumeric, unicode allowed for IDNs */
+static rx_t *g_hostname;
+static pthread_once_t g_hostname_once = PTHREAD_ONCE_INIT;
+static void hostname_init(void) {
+    g_hostname = rx_compile("^[\\p{L}\\p{N}](?:[\\p{L}\\p{N}-]*[\\p{L}\\p{N}])?(?:\\.[\\p{L}\\p{N}](?:[\\p{L}\\p{N}-]*[\\p{L}\\p{N}])?)+(?::\\d+)?$",
+                            0, NULL);
+}
+
+/* looksLikeSite: a site value whose host part is a dotted hostname (`example.com`, `docs.k8s.io/path`), unlike prose */
+static bool kq_looks_like_site(const char *value) {
+    pthread_once(&g_hostname_once, hostname_init);
+    char *site = kq_site(value);
+    bool ok = !strpbrk(site, " \t\r\n\f\v") && g_hostname && rx_is_match(g_hostname, site, strcspn(site, "/?#"), 0);
+    free(site);
+    return ok;
+}
+
 /* `name:value` directive names: 1 site, 2 inurl, 3 intitle, 4 intext, 5 filetype, 6 before, 7 after, 8 lang; 0 none */
 static int kq_field(const char *name, size_t n) {
     static const struct {
@@ -2668,6 +2687,27 @@ static void kq_constraint(kq_t *q, int field, const char *value, bool negated) {
         }
     }
     free(v);
+}
+
+/* pushTerm: a term, negated by a preceding NOT/-, or a value of the active allin* mode */
+static void kq_term(kq_t *q, const char *text, bool phrase, bool *negate_next, int all_mode) {
+    bool negated = *negate_next;
+    *negate_next = false;
+    if (all_mode) {
+        kq_constraint(q, all_mode, text, negated);
+        return;
+    }
+    if (negated) { /* renderTerm: dropped without negation syntax; kept for engines that take it */
+        char *w = phrase ? xasprintf("-\"%s\"", text) : xasprintf("-%s", text);
+        strvec_push(&q->neg_terms, w);
+        free(w);
+        return;
+    }
+    if (phrase) {
+        char *w = xasprintf("\"%s\"", text);
+        strvec_push(&q->terms, w);
+        free(w);
+    } else strvec_push(&q->terms, text);
 }
 
 static void kq_parse(const char *raw, kq_t *q) {
@@ -2785,6 +2825,16 @@ static void kq_parse(const char *raw, kq_t *q) {
                                         !strcmp(next, "!") ||
                                         (kq_directive(next, &n2, &l2, &v2, &m2) && (kq_field(n2, l2) || kq_all_mode(n2, l2)));
                         if (quoted.v[i + 1] == 1 || !reserved) {
+                            /* in prose such as "Agent host: tgrep" or "Retry after: 5 seconds" the next word is not a
+                             * value for the directive, so both words stay search terms */
+                            char *iso = field == 6 || field == 7 ? kq_date(next) : NULL;
+                            bool fits = field == 1 ? kq_looks_like_site(next) : (field != 6 && field != 7) || iso;
+                            free(iso);
+                            if (!fits) {
+                                free(v);
+                                kq_term(q, t, false, &negate_next, all_mode);
+                                continue;
+                            }
                             free(v);
                             v = str_trim(next);
                             i++;
@@ -2805,7 +2855,7 @@ static void kq_parse(const char *raw, kq_t *q) {
                             *slot = iso;
                             q->has_directives = true;
                         } else {
-                            strvec_push(&q->terms, t); /* `before:someday` is a plain term */
+                            kq_term(q, t, false, &negate_next, all_mode); /* `before:someday` is a plain term */
                         }
                     } else if (field == 8) {
                         q->has_directives = true;
@@ -2819,7 +2869,7 @@ static void kq_parse(const char *raw, kq_t *q) {
         }
         /* plain term, optional +/- prefix */
         const char *text = t;
-        bool as_phrase = phrase, negated = false;
+        bool as_phrase = phrase;
         if (!phrase && t[0] == '-' && t[1]) {
             negate_next = true;
             q->has_directives = true;
@@ -2839,23 +2889,7 @@ static void kq_parse(const char *raw, kq_t *q) {
             as_phrase = true;
             q->has_directives = true;
         }
-        negated = negate_next;
-        negate_next = false;
-        if (all_mode) {
-            kq_constraint(q, all_mode, text, negated);
-            continue;
-        }
-        if (negated) { /* renderTerm: dropped without negation syntax; kept for engines that take it */
-            char *w = as_phrase ? xasprintf("-\"%s\"", text) : xasprintf("-%s", text);
-            strvec_push(&q->neg_terms, w);
-            free(w);
-            continue;
-        }
-        if (as_phrase) {
-            char *w = xasprintf("\"%s\"", text);
-            strvec_push(&q->terms, w);
-            free(w);
-        } else strvec_push(&q->terms, text);
+        kq_term(q, text, as_phrase, &negate_next, all_mode);
     }
     strvec_free(&tok);
     vec_free(&quoted);
