@@ -215,6 +215,7 @@ CODEC_OBJ := $(patsubst src/%.c,$(O)/%.o,$(wildcard src/img/*.c))
 IMG_OBJ  := $(O)/ai/ai_images.o $(CODEC_OBJ)
 T_test_text          := $(CORE_OBJ) $(patsubst src/%.c,$(O)/%.o,$(wildcard src/text/*.c))
 T_test_tui           := $(CORE_OBJ) $(patsubst src/%.c,$(O)/%.o,$(wildcard src/tui/*.c src/tui/term/*.c src/tui/native/*.c)) $(O)/text/walker.o $(O)/text/glob.o $(CODEC_OBJ)
+T_test_tsp           := $(T_test_tui)
 GOOGLE_OBJ := $(O)/ai/provider_google.o $(O)/ai/google_schema.o $(O)/ai/google_auth.o $(O)/ai/toolschema.o
 T_test_providers_ag  := $(CORE_OBJ) $(NET_OBJ) $(O)/ai/ai_common.o $(O)/ai/leaked_thinking.o $(O)/ai/markup_defuse.o $(O)/ai/think_heal.o $(O)/ai/retry.o $(O)/ai/stream_guard.o $(O)/ai/service_tier.o $(O)/ai/provider_transport.o $(O)/ai/provider_anthropic.o $(O)/ai/anthropic_slow.o $(O)/ai/anthropic_threads.o $(O)/ai/anthropic_keepalive.o $(O)/ai/compat_detect.o $(GOOGLE_OBJ) $(IMG_OBJ)
 T_test_providers_google := $(CORE_OBJ) $(NET_OBJ) $(O)/ai/ai_common.o $(O)/ai/leaked_thinking.o $(O)/ai/markup_defuse.o $(O)/ai/think_heal.o $(O)/ai/retry.o $(O)/ai/stream_guard.o $(O)/ai/service_tier.o $(O)/ai/provider_transport.o $(GOOGLE_OBJ) $(IMG_OBJ)
@@ -282,7 +283,7 @@ T_test_sessionlink   := $(LIB_OBJ)
 T_test_stepsummary   := $(LIB_OBJ)
 T_test_termlaunch    := $(LIB_OBJ)
 T_test_fuzz_regress  := $(LIB_OBJ) $(patsubst tests/fuzz/%.c,$(O)/tests/fuzz/%.o,$(FUZZ_SRC))
-UNIT_TESTS := test_text test_node test_tui test_providers_ag test_providers_oai test_providers_bedrock test_readfmt test_editmodes \
+UNIT_TESTS := test_text test_node test_tui test_tsp test_providers_ag test_providers_oai test_providers_bedrock test_readfmt test_editmodes \
               test_chrome test_providers_google test_toolcards test_cursor test_judgment test_auth test_memory test_outsink test_catalog test_model_resolver test_compaction_point \
               test_planreview test_img test_img_jpeg test_img_webp test_btw test_queue test_guards test_keybindings test_slash test_commands test_export test_dump test_signals \
               test_panels test_tree test_approval test_compaction test_tiers test_workspace test_agenthub test_mcp test_loop test_usage test_extracmds test_display test_turn_recovery test_dcr test_persistent test_settings_audit test_settings_threads test_live_settings test_htmlform test_update test_kiro test_toolcmd test_magic test_template test_foreigncfg test_transcript test_sessionlink test_readctx test_stepsummary test_termlaunch test_fuzz_regress

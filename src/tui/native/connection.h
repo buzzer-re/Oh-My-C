@@ -26,7 +26,7 @@ char *tsp_hello_query(void);
 
 /* A connection on an assumed hello (a pane with TERM_PROGRAM=tern starts at once), or on none yet. */
 tsp_conn_t *tsp_conn_new(const tsp_io_t *io, bool assume, int cols, bool dark);
-void tsp_conn_free(tsp_conn_t *c);
+void tsp_conn_free(tsp_conn_t *c); /* not from inside one of its callbacks */
 
 typedef enum { TSP_WAITING, TSP_ASSUMED, TSP_CONFIRMED, TSP_UNSUPPORTED } tsp_state_t;
 tsp_state_t tsp_conn_state(const tsp_conn_t *c);
@@ -56,7 +56,8 @@ bool tsp_conn_visible(const tsp_conn_t *c);
 bool tsp_conn_checkout_shown(const tsp_conn_t *c);
 int tsp_conn_hour12(const tsp_conn_t *c); /* -1: not said */
 void tsp_conn_set_size(tsp_conn_t *c, int cols); /* the driver's, until the terminal reports its own */
-/* called after any of these changed */
+void tsp_conn_set_dark(tsp_conn_t *c, bool dark); /* the driver's, until the hello reply */
+/* called after any of these, the state or an open blob query changed; every function added is called */
 void tsp_conn_on_env(tsp_conn_t *c, void (*fn)(void *ud), void *ud);
 
 /* `verb`: "o", "f", "s", "x", "q" with a JSON body. Chunked to the negotiated limit. */
