@@ -512,6 +512,188 @@ static void test_blobs(void) {
     CHECK(!tsp_blob_get(a));
 }
 
+/* ---------- input decoding ---------- */
+
+typedef struct {
+    tui_keydec_t d;
+    int64_t now;
+    sb_t log; /* one `<...>` or character per event */
+} dec_t;
+
+static void dec_log(dec_t *t) {
+    tui_key_t k;
+    while (tui_keydec_next(&t->d, &k, t->now)) {
+        char id[64];
+        tui_key_id(&k, id, sizeof id);
+        if (k.kind == TUI_KEY_RESPONSE) sb_appendf(&t->log, "<r:%zu>", k.text_len);
+        else if (k.kind == TUI_KEY_PASTE) sb_appendf(&t->log, "<paste:%s>", k.text);
+        else if (k.kind == TUI_KEY_UNKNOWN) sb_append(&t->log, "<?>");
+        else if (k.kind == TUI_KEY_CHAR && tui_key_text(&k)) sb_append(&t->log, tui_key_text(&k));
+        else sb_appendf(&t->log, "<%s>", id);
+        tui_key_free(&k);
+    }
+}
+
+static void dec_read(dec_t *t, const char *s, size_t n) {
+    tui_keydec_feed(&t->d, s, n);
+    dec_log(t);
+}
+
+/* let time pass the way the loop does: waking for the decoder's own deadlines */
+static void dec_wait(dec_t *t, int64_t ms) {
+    int64_t until = t->now + ms;
+    for (;;) {
+        int left = tui_keydec_timeout_ms(&t->d, t->now);
+        if (left < 0 || t->now + left > until) break;
+        t->now += left;
+        dec_log(t);
+        if (!left) break;
+    }
+    t->now = until;
+}
+
+static void dec_expect(dec_t *t, const char *want, int line) {
+    checks++;
+    if (!str_eq(sb_cstr(&t->log), want)) {
+        failures++;
+        fprintf(stderr, "test_tsp.c:%d: expected \"%s\" got \"%s\"\n", line, want, sb_cstr(&t->log));
+    }
+    tui_keydec_free(&t->d);
+    sb_free(&t->log);
+    memset(t, 0, sizeof *t);
+    t->now = 1000;
+}
+
+#define READ(s) dec_read(&t, s, sizeof(s) - 1)
+#define EXPECT(want) dec_expect(&t, want, __LINE__)
+#define ACK "\x1b_tsp;e;{\"ev\":\"ack\",\"sf\":\"s:1\",\"s\":90}\x1b\\"            /* 40 bytes */
+#define CONPTY_ACK "\x1b]877;tsp;e;{\"ev\":\"ack\",\"sf\":\"s:1\",\"s\":100}\x07"  /* 44 bytes */
+
+static void test_input(void) {
+    dec_t t = {.now = 1000};
+    CHECK(sizeof ACK - 1 == 40 && sizeof CONPTY_ACK - 1 == 44);
+    /* split anywhere */
+    static const struct {
+        const char *s;
+        const char *want;
+    } WHOLE[] = {{ACK, "<r:40>"}, {CONPTY_ACK, "<r:44>"}};
+    for (size_t i = 0; i < 2; i++) {
+        size_t n = strlen(WHOLE[i].s);
+        for (size_t k = 0; k < n; k++) dec_read(&t, WHOLE[i].s + k, 1);
+        EXPECT(WHOLE[i].want);
+        for (size_t cut = 1; cut < n; cut++) {
+            dec_read(&t, WHOLE[i].s, cut);
+            dec_wait(&t, cut > 2 ? 90 : 0);
+            dec_read(&t, WHOLE[i].s + cut, n - cut);
+            EXPECT(WHOLE[i].want);
+        }
+    }
+    READ("a" ACK "b" ACK CONPTY_ACK "\x1b[A");
+    EXPECT("a<r:40>b<r:40><r:44><up>");
+    READ("\x1b" ACK "x"); /* Escape right before an ack */
+    EXPECT("<escape><r:40>x");
+    READ("\x1b");
+    READ(ACK);
+    EXPECT("<escape><r:40>");
+
+    /* megabytes over many reads, never searched from the start again; whole in one event */
+    size_t big = 12u << 20;
+    char *chunk = xmalloc(65536);
+    memset(chunk, 'x', 65536);
+    READ("\x1b_tsp;e;");
+    int64_t t0 = mono_ms();
+    for (size_t k = 0; k < big; k += 1024) dec_read(&t, chunk, 1024);
+    CHECK(mono_ms() - t0 < 5000);
+    dec_wait(&t, 4000);
+    READ("\x1b");
+    READ("\\y");
+    EXPECT("<r:12582922>y");
+    /* past the bound: dropped up to its own terminator */
+    READ("\x1b_tsp;e;");
+    for (size_t k = 0; k < TUI_MAX_MESSAGE_BYTES + 65536; k += 65536) dec_read(&t, chunk, 65536);
+    CHECK(t.d.buf.len == 0);
+    READ("zzzz\x1b[Azz");
+    READ("\x1b");
+    READ("\\ab");
+    EXPECT("ab");
+
+    /* stalls (tokenizer.test.ts "stalled reply strings") */
+#define HEAD "\x1b_tsp;e;{\"ev\":\"error\",\"msg\":\"unknow"
+    READ(HEAD);
+    dec_wait(&t, 4000);
+    READ("n\"}\x1b");
+    READ("\\");
+    EXPECT("<r:40>");
+    READ(HEAD); /* a key interrupts it */
+    READ("\x1b[Aa");
+    EXPECT("<up>a");
+    READ(HEAD);
+    READ("\r");
+    EXPECT("<enter>");
+    READ(HEAD); /* keys typed into the stall */
+    dec_wait(&t, 200);
+    READ("h");
+    dec_wait(&t, 200);
+    READ("é");
+    READ("\r");
+    EXPECT("hé<enter>");
+    READ(HEAD);
+    dec_wait(&t, 200);
+    READ("h");
+    dec_wait(&t, 4999);
+    CHECK(t.log.len == 0);
+    dec_wait(&t, 1);
+    CHECK_STR(sb_cstr(&t.log), "h");
+    READ("n\"}\x1b\\"); /* the late tail still completes it, without the key */
+    EXPECT("h<r:40>");
+    READ(HEAD);
+    dec_wait(&t, 200);
+    READ(" ");
+    EXPECT(" ");
+    READ(HEAD);
+    dec_wait(&t, 200);
+    READ(" surface s:1\"}\x1b\\x");
+    EXPECT("<r:51>x");
+    READ(HEAD);
+    dec_wait(&t, 5000);
+    READ("surface s:1\"}\x1b\\x");
+    EXPECT("<r:50>x");
+    READ(HEAD);
+    dec_wait(&t, 15001);
+    READ("hello");
+    EXPECT("hello");
+    READ(HEAD "\x1b_Gi=1;OK\x1b\\z"); /* torn by the next sequence */
+    EXPECT("<r:11>z");
+
+    /* routed out of a paste */
+    READ("\x1b[200~before" ACK CONPTY_ACK "after\x1b[201~z");
+    EXPECT("<r:40><r:44><paste:beforeafter>z");
+    static const char mixed[] = "\x1b[200~be\x1b[1mfore" ACK CONPTY_ACK "af\x1b]877;x\x1b_ter\x1b[201~z";
+    for (size_t k = 0; k + 1 < sizeof mixed; k++) dec_read(&t, mixed + k, 1);
+    EXPECT("<r:40><r:44><paste:be\x1b[1mforeaf\x1b]877;x\x1b_ter>z");
+    READ("\x1b[200~pasted\x1b_tsp;e;{\"torn\x1b[201~z"); /* an end marker inside a message still ends the paste */
+    EXPECT("<paste:pasted>z");
+    READ("\x1b[200~a\x1b_tsp;e;");
+    for (size_t k = 0; k < TUI_MAX_MESSAGE_BYTES + 65536; k += 65536) dec_read(&t, chunk, 65536);
+    CHECK(t.d.buf.len == 0);
+    READ("xx\x1b\\b\x1b[201~z");
+    EXPECT("<paste:ab>z");
+    free(chunk);
+
+    /* other strings keep their rules: 40 ms, then what came */
+    READ("\x1b]11;rgb:0");
+    dec_wait(&t, 41);
+    READ("0");
+    EXPECT("<r:10>0");
+    READ("\x1b_");
+    dec_wait(&t, 41);
+    READ("a");
+    EXPECT("<r:2>a");
+    READ("\x1b]8;;x\x07" "a\x1b\x1b[A\x1b\x1b");
+    dec_wait(&t, 50);
+    EXPECT("<r:7>a<alt+up><alt+escape>");
+}
+
 int main(void) {
     test_chunking();
     test_split();
@@ -521,6 +703,7 @@ int main(void) {
     test_handshake();
     test_events();
     test_blobs();
+    test_input();
     printf("test_tsp: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

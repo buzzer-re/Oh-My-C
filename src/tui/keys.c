@@ -599,6 +599,8 @@ void tui_keydec_init(tui_keydec_t *d) { memset(d, 0, sizeof *d); }
 void tui_keydec_free(tui_keydec_t *d) {
     sb_free(&d->buf);
     sb_free(&d->paste);
+    sb_free(&d->msg.dormant);
+    vec_free(&d->msg.typed);
     memset(d, 0, sizeof *d);
 }
 
@@ -654,11 +656,224 @@ static void decode_paste_controls(sb_t *p) {
     s[w] = 0;
 }
 
-static const char *find_mem(const char *h, size_t hn, const char *nd, size_t nn) {
-    if (nn > hn) return NULL;
-    for (size_t i = 0; i + nn <= hn; i++)
-        if (h[i] == nd[0] && !memcmp(h + i, nd, nn)) return h + i;
-    return NULL;
+/* ---------- Tern Surface Protocol messages (omp driver/input/{tokenizer,tsp}.ts) ---------- */
+
+static const char *const MSG_OPENERS[] = {"\x1b_tsp;", "\x1b]877;tsp;"};
+
+/* the length of the opener s starts with, 0 for none; *partial: s is a proper prefix of one */
+static size_t msg_opener(const char *s, size_t n, bool *partial) {
+    *partial = false;
+    for (size_t i = 0; i < ARRAY_LEN(MSG_OPENERS); i++) {
+        size_t l = strlen(MSG_OPENERS[i]);
+        if (n >= l && !memcmp(s, MSG_OPENERS[i], l)) return l;
+        if (n < l && !memcmp(s, MSG_OPENERS[i], n)) *partial = true;
+    }
+    return 0;
+}
+
+static const char PASTE_END[] = "\x1b[201~";
+#define PASTE_END_LEN 6
+
+enum { MSG_OPEN, MSG_DONE, MSG_ABORTED, MSG_PASTE_ENDS };
+
+/* Search s for the end of the message from *at on. MSG_DONE: *at is its length. MSG_OPEN: go on from *at with more
+ * bytes. A raw ESC never belongs to a message: outside a paste and unless the message is being discarded it starts the
+ * next sequence (MSG_ABORTED, at *at); in a paste only the paste's end marker counts (MSG_PASTE_ENDS). */
+static int msg_end(const char *s, size_t n, size_t *at, bool paste, bool discard) {
+    for (size_t i = *at;;) {
+        const char *esc = i < n ? memchr(s + i, '\x1b', n - i) : NULL;
+        size_t stop = esc ? (size_t)(esc - s) : n;
+        const char *bel = i < stop ? memchr(s + i, '\a', stop - i) : NULL;
+        if (bel) {
+            *at = (size_t)(bel - s) + 1;
+            return MSG_DONE;
+        }
+        *at = stop;
+        if (stop + 1 >= n) return MSG_OPEN;
+        if (s[stop + 1] == '\\') {
+            *at = stop + 2;
+            return MSG_DONE;
+        }
+        if (paste) {
+            size_t have = MIN(n - stop, PASTE_END_LEN);
+            if (!memcmp(s + stop, PASTE_END, have)) return have == PASTE_END_LEN ? MSG_PASTE_ENDS : MSG_OPEN;
+        } else if (!discard) {
+            return MSG_ABORTED;
+        }
+        i = stop + 1;
+    }
+}
+
+static void msg_reset(tui_keydec_t *d) {
+    d->msg.scan = d->msg.seen = 0;
+    d->msg.resumed = d->msg.discard = false;
+    d->msg.typed.n = 0;
+    d->pending_since = 0;
+    d->pending_wait = 0;
+}
+
+/* the open message, `len` bytes, as an event */
+static void msg_emit(tui_keydec_t *d, size_t len, tui_key_t *out) {
+    mk(out, TUI_KEY_RESPONSE, 0, 0);
+    if (d->pos == 0 && len == d->buf.len && len >= 65536) { /* a large one is all there is: hand the buffer over */
+        out->text = sb_detach(&d->buf);
+        out->text_len = len;
+    } else {
+        key_set_text(out, d->buf.s + d->pos, len);
+        d->pos += len;
+    }
+    msg_reset(d);
+}
+
+/* Past the bound: drop what is here and swallow the rest up to the terminator. */
+static void msg_overflow(tui_keydec_t *d) {
+    d->pos += d->msg.scan; /* a trailing ESC (or a partial end marker) stays */
+    d->msg.scan = d->msg.seen = 0;
+    d->msg.typed.n = 0;
+    d->msg.discard = true;
+    d->pending_since = 0;
+    d->pending_wait = 0;
+}
+
+/* Give up on a stalled message: its bytes before the latest read go, keys typed into it are decoded after all. `hold`
+ * keeps the head a while for a late tail. */
+static void msg_abandon(tui_keydec_t *d, bool hold, int64_t now) {
+    size_t n = d->msg.seen, w = n;
+    char *s = d->buf.s + d->pos;
+    sb_t typed = SB_INIT;
+    size_t from = 0;
+    hold = hold && !d->msg.resumed;
+    sb_clear(&d->msg.dormant);
+    for (size_t i = 0; i < d->msg.typed.n; i++) {
+        size_t at = d->msg.typed.v[i], l = MIN((size_t)utf8_seq_len((unsigned char)s[at]), n - at);
+        sb_appendn(&typed, s + at, l);
+        if (hold) sb_appendn(&d->msg.dormant, s + from, at - from);
+        from = at + l;
+    }
+    if (hold) {
+        sb_appendn(&d->msg.dormant, s + from, n - from);
+        d->msg.dormant_until = now + TUI_MSG_DORMANT_MS;
+    }
+    if (typed.len) memcpy(s + (w -= typed.len), typed.s, typed.len);
+    d->pos += w;
+    d->msg.replay = typed.len;
+    sb_free(&typed);
+    msg_reset(d);
+}
+
+static bool control_byte(unsigned char c) { return c < 0x20 || c == 0x7f; }
+
+/* the read ends the message at a terminator, with nothing a key would send before it */
+static bool closes_msg(const char *r, size_t n, bool after_esc) {
+    if (after_esc) return r[0] == '\\';
+    size_t i = 0;
+    while (i < n && !control_byte((unsigned char)r[i])) i++;
+    return i < n && (r[i] == '\a' || (r[i] == '\x1b' && i + 1 < n && r[i + 1] == '\\'));
+}
+
+/* the read may be the late tail of an abandoned message: payload, optionally its terminator */
+static bool continues_msg(const char *r, size_t n) {
+    if (r[n - 1] == '\a' || r[n - 1] == '\x1b') n--;
+    else if (n >= 2 && r[n - 2] == '\x1b' && r[n - 1] == '\\') n -= 2;
+    for (size_t i = 0; i < n; i++)
+        if (r[i] == ' ' || control_byte((unsigned char)r[i])) return false;
+    return true;
+}
+
+/* a read that cannot go on with the open message: a key came instead */
+static bool interrupts_msg(const char *r, size_t n, bool after_esc, bool stalled) {
+    if (r[0] == '\x1b') return n > 1 && r[1] != '\\';
+    if (r[0] == '\a') return false;
+    if (r[0] == ' ') return stalled && !closes_msg(r, n, after_esc);
+    return control_byte((unsigned char)r[0]);
+}
+
+/* Receive a message outside a paste. 1: *out is set, 0: wait for more, 2: something was dropped, look again, -1: none
+ * here, the normal path. */
+static int msg_receive(tui_keydec_t *d, tui_key_t *out, int64_t now) {
+    const char *s = d->buf.s + d->pos;
+    size_t avail = d->buf.len - d->pos;
+    if (d->msg.discard) {
+        d->msg.scan = 0;
+        int r = msg_end(s, avail, &d->msg.scan, false, true);
+        d->pos += d->msg.scan;
+        d->msg.scan = 0;
+        if (r != MSG_DONE) return 0;
+        msg_reset(d);
+        return 2;
+    }
+    if (d->msg.dormant.len && !d->msg.replay) { /* the first read after a message was abandoned */
+        sb_t head = d->msg.dormant;
+        d->msg.dormant = (sb_t)SB_INIT;
+        bool late = now <= d->msg.dormant_until &&
+                    (closes_msg(s, avail, head.s[head.len - 1] == '\x1b') || continues_msg(s, avail));
+        if (!late) sb_free(&head);
+        else {
+            bool partial;
+            size_t opener = msg_opener(head.s, head.len, &partial);
+            msg_reset(d);
+            d->msg.scan = MAX(opener, head.len - 1);
+            d->msg.resumed = true;
+            sb_appendn(&head, s, avail);
+            sb_free(&d->buf);
+            d->buf = head;
+            d->pos = 0;
+            s = d->buf.s;
+            avail = d->buf.len;
+            d->msg.seen = avail;
+            d->pending_since = now > 0 ? now : 1;
+        }
+    }
+    if (!d->msg.scan) {
+        bool partial;
+        size_t opener = msg_opener(s, avail, &partial);
+        if (!opener) {
+            /* a torn opener waits longer than a key; its first two bytes are also Alt+_ and Alt+] */
+            if (partial && avail > 2) {
+                if (!d->pending_since) d->pending_since = now > 0 ? now : 1;
+                d->pending_wait = TUI_MSG_OPENER_MS;
+                return now - d->pending_since < TUI_MSG_OPENER_MS ? 0 : -1;
+            }
+            d->pending_wait = 0;
+            if (s[0] == '\x1b' && avail > 1 && (msg_opener(s + 1, avail - 1, &partial) || (partial && avail > 3))) {
+                mk(out, TUI_KEY_ESCAPE, 0, 0); /* Escape pressed right before a message, not Alt+Escape */
+                d->pos++;
+                d->pending_since = 0;
+                return 1;
+            }
+            return -1;
+        }
+        msg_reset(d);
+        d->msg.scan = opener;
+        d->msg.seen = avail;
+        d->pending_since = now > 0 ? now : 1;
+    } else if (avail > d->msg.seen) {
+        const char *r = s + d->msg.seen;
+        size_t n = avail - d->msg.seen;
+        bool stalled = now - d->pending_since > TUI_MSG_STALL_MS;
+        if (interrupts_msg(r, n, r[-1] == '\x1b', stalled)) {
+            msg_abandon(d, false, now);
+            return 2;
+        }
+        if (stalled && (size_t)utf8_seq_len((unsigned char)r[0]) == n) vec_push(&d->msg.typed, d->msg.seen);
+        d->msg.seen = avail;
+        d->pending_since = now > 0 ? now : 1;
+    } else if (now - d->pending_since >= TUI_MSG_ABANDON_MS) {
+        msg_abandon(d, true, now);
+        return 2;
+    }
+    d->pending_wait = TUI_MSG_ABANDON_MS;
+    switch (msg_end(s, avail, &d->msg.scan, false, false)) {
+    case MSG_DONE: msg_emit(d, d->msg.scan, out); return 1;
+    case MSG_ABORTED: /* torn: the next sequence starts here */
+        d->pos += d->msg.scan;
+        msg_reset(d);
+        return 2;
+    default: break;
+    }
+    if (avail <= TUI_MAX_MESSAGE_BYTES) return 0;
+    msg_overflow(d);
+    return 0;
 }
 
 /* one DEC 2048 report field: \d+(:[\d:]*)? */
@@ -741,31 +956,72 @@ static int inband_reassemble(tui_keydec_t *d, const char *s, size_t avail, tui_k
     return -1; /* released: flush as a stale partial */
 }
 
+/* The body of a bracketed paste up to its end marker. Messages of the terminal keep flowing while one is open and are
+ * routed out of it; an end marker inside a message still ends the paste. False: wait for more. */
+static bool paste_receive(tui_keydec_t *d, tui_key_t *out) {
+    for (;;) {
+        const char *s = d->buf.s + d->pos;
+        size_t avail = d->buf.len - d->pos;
+        if (!avail) return false;
+        size_t end = 0;
+        if (d->msg.scan || d->msg.discard) {
+            int r = msg_end(s, avail, &d->msg.scan, true, d->msg.discard);
+            if (r == MSG_OPEN) {
+                if (d->msg.discard || avail > TUI_MAX_MESSAGE_BYTES) msg_overflow(d);
+                return false;
+            }
+            if (r == MSG_DONE) {
+                if (!d->msg.discard) {
+                    msg_emit(d, d->msg.scan, out);
+                    return true;
+                }
+                d->pos += d->msg.scan;
+                msg_reset(d);
+                continue;
+            }
+            end = d->msg.scan + PASTE_END_LEN;
+            msg_reset(d);
+        } else {
+            const char *esc = memchr(s, '\x1b', avail);
+            size_t text = esc ? (size_t)(esc - s) : avail;
+            paste_add(d, s, text);
+            d->pos += text;
+            if (!esc) return false;
+            s = esc;
+            avail -= text;
+            bool partial;
+            if ((d->msg.scan = msg_opener(s, avail, &partial)) > 0) continue;
+            size_t have = MIN(avail, PASTE_END_LEN);
+            if (!memcmp(s, PASTE_END, have)) {
+                if (have < PASTE_END_LEN) return false;
+                end = PASTE_END_LEN;
+            } else if (partial) {
+                return false;
+            } else {
+                paste_add(d, s, 1);
+                d->pos++;
+                continue;
+            }
+        }
+        d->pos += end;
+        d->in_paste = false;
+        decode_paste_controls(&d->paste);
+        out->kind = TUI_KEY_PASTE;
+        out->text_len = d->paste.len;
+        out->text = sb_detach(&d->paste);
+        return true;
+    }
+}
+
 bool tui_keydec_next(tui_keydec_t *d, tui_key_t *out, int64_t now) {
     memset(out, 0, sizeof *out);
     for (;;) {
         size_t avail = d->buf.len - d->pos;
         const char *s = d->buf.s ? d->buf.s + d->pos : "";
         if (d->in_paste) {
-            static const char END[] = "\x1b[201~";
-            const char *e = find_mem(s, avail, END, 6);
-            if (e) {
-                paste_add(d, s, (size_t)(e - s));
-                d->pos += (size_t)(e - s) + 6;
-                d->in_paste = false;
-                decode_paste_controls(&d->paste);
-                out->kind = TUI_KEY_PASTE;
-                out->text_len = d->paste.len;
-                out->text = sb_detach(&d->paste);
-                compact(d);
-                return true;
-            }
-            if (avail > 5) {
-                paste_add(d, s, avail - 5);
-                d->pos += avail - 5;
-            }
+            bool got = paste_receive(d, out);
             compact(d);
-            return false;
+            return got;
         }
         if (avail == 0) {
             d->pending_since = 0;
@@ -773,8 +1029,9 @@ bool tui_keydec_next(tui_keydec_t *d, tui_key_t *out, int64_t now) {
             compact(d);
             return false;
         }
-        if (avail >= 6 && !memcmp(s, "\x1b[200~", 6)) {
+        if (avail >= 6 && !d->msg.discard && !memcmp(s, "\x1b[200~", 6)) {
             d->in_paste = true;
+            sb_clear(&d->msg.dormant);
             sb_clear(&d->paste);
             d->pos += 6;
             d->pending_since = 0;
@@ -788,6 +1045,12 @@ bool tui_keydec_next(tui_keydec_t *d, tui_key_t *out, int64_t now) {
                 d->pos++;
                 continue;
             }
+        }
+        int mr = msg_receive(d, out, now);
+        if (mr == 2) continue;
+        if (mr >= 0) {
+            compact(d);
+            return mr == 1;
         }
         if (d->inband) {
             int ir = inband_reassemble(d, s, avail, out, now);
@@ -808,6 +1071,7 @@ bool tui_keydec_next(tui_keydec_t *d, tui_key_t *out, int64_t now) {
         d->pending_since = 0;
         d->pending_wait = 0;
         d->pos += used;
+        d->msg.replay -= MIN(used, d->msg.replay);
         /* an explicit terminator arrived: a later lone `t` is a keystroke */
         if (out->kind == TUI_KEY_RESPONSE && out->text && out->text_len > 4 && !memcmp(out->text, "\x1b[48;", 5))
             d->inband_t_at = 0;

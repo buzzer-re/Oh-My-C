@@ -6,7 +6,10 @@
  * F1-F12, xterm modifier parameters), kitty CSI-u keys (incl. text field and
  * event types), xterm modifyOtherKeys (CSI 27;mod;code~), Alt+key via an ESC prefix,
  * bracketed paste (CSI 200~ ... CSI 201~), focus in/out (CSI I / CSI O) and terminal
- * replies (CSI ? ... u / c, OSC, DCS, APC) which are surfaced as TUI_KEY_RESPONSE.
+ * replies (CSI ? ... u / c, OSC, DCS, APC) which are surfaced as TUI_KEY_RESPONSE. Tern Surface Protocol messages
+ * (`ESC _ tsp;...`, `ESC ] 877;tsp;...`) are terminal replies too, but may be megabytes long and arrive over many reads:
+ * they are received up to TUI_MAX_MESSAGE_BYTES, also from inside a paste, and never leak as typed text (omp
+ * driver/input/tokenizer.ts).
  *
  * A lone ESC (or a truncated sequence) is held until `TUI_ESC_TIMEOUT_MS` passes without
  * more input; the caller polls `tui_keydec_timeout_ms()` and calls `tui_keydec_next()` again
@@ -24,6 +27,7 @@
 
 #define TUI_ESC_TIMEOUT_MS 40
 #define TUI_MAX_PASTE_BYTES (64u << 20)
+#define TUI_MAX_MESSAGE_BYTES (16u << 20) /* one TSP message; a longer one is dropped up to its terminator */
 
 typedef enum {
     TUI_KEY_NONE = 0,
@@ -85,11 +89,26 @@ typedef struct {
     bool inband;           /* DEC 2048 in-band resize reports enabled: reassemble their torn fragments */
     int pending_wait;      /* how long the pending sequence may wait (ms); 0 = TUI_ESC_TIMEOUT_MS */
     int64_t inband_t_at;   /* mono ms a report body was applied without its `t`; 0 = none */
+    struct {               /* a TSP message being received, its opener at buf.s + pos */
+        size_t scan;       /* where the search for its end resumes; 0 = none open */
+        size_t seen;       /* its bytes before the latest read */
+        bool resumed;      /* a late tail went on with it once: it is not held again */
+        bool discard;      /* past the size bound: dropped up to its terminator */
+        VEC(size_t) typed; /* single characters that came after a stall, at these offsets: keys, unless the message goes on */
+        sb_t dormant;      /* an abandoned message's head, held for a late tail until dormant_until */
+        int64_t dormant_until;
+        size_t replay;     /* keys typed into the abandoned head, still to be decoded */
+    } msg;
 } tui_keydec_t;
 
 /* omp terminal.ts CSI_INTRODUCER_GRACE_MS / INBAND_TERMINATOR_GRACE_MS */
 #define TUI_CSI_INTRODUCER_GRACE_MS 150
 #define TUI_INBAND_TERMINATOR_GRACE_MS 300
+/* omp tokenizer.ts keyTimeout / sequenceTimeout / stringAbandonMs / stringDormantMs, for TSP messages */
+#define TUI_MSG_STALL_MS 20
+#define TUI_MSG_OPENER_MS 100
+#define TUI_MSG_ABANDON_MS 5000
+#define TUI_MSG_DORMANT_MS 10000
 
 void tui_keydec_init(tui_keydec_t *d);
 void tui_keydec_free(tui_keydec_t *d);
