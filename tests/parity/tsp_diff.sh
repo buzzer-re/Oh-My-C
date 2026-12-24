@@ -4,6 +4,8 @@
 # snapshot of the script, volatile values replaced (tests/parity/tsp_doc.py).
 #   tests/parity/tsp_diff.sh [script]          both apps, live
 #   tests/parity/tsp_diff.sh check [script]    omc against the saved capture of omp (no omp needed)
+#   tests/parity/tsp_diff.sh outline [script]  the same, but only what surrounds the contents: surfaces, regions, the order of
+#                                              the blocks and when they settle (the capture's .outline.txt)
 #   tests/parity/tsp_diff.sh record [script]   omp only: writes the capture, twice over, and fails when the two runs differ
 # `script` names tests/fixtures/tsp/<script>.script.json (default: session); its capture is <script>.omp.txt beside it.
 # Env: TSPD_DIR (scratch, default $TMPDIR/omc-tspdiff; the raw dumps with every message stay there as <app>.json), OMP_BIN
@@ -15,7 +17,7 @@ set -u
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 D=${TSPD_DIR:-${TMPDIR:-/tmp}/omc-tspdiff}
 mode=both
-case "${1:-}" in check | record) mode=$1; shift ;; esac
+case "${1:-}" in check | outline | record) mode=$1; shift ;; esac
 name=${1:-session}
 script=$ROOT/tests/fixtures/tsp/$name.script.json saved=$ROOT/tests/fixtures/tsp/$name.omp.txt
 [ -f "$script" ] || { echo "no script $script" >&2; exit 2; }
@@ -65,13 +67,14 @@ YML
     done
     sed "s/^/$1: /" "$D/$1.log"
     [ -s "$D/$1.json" ] || { echo "$1: no dump"; return 1; }
+    python3 -I "$ROOT/tests/parity/tsp_doc.py" "$D/$1.json" --outline "$script" >"$D/$1.outline.txt" || return 1
     python3 -I "$ROOT/tests/parity/tsp_doc.py" "$D/$1.json" --strip "$R/work" --strip "$R/home" --strip "$R" >"$D/$1.txt" || return 1
     return $rc
 }
 
 compare() { # expected actual
-    if diff -u "$1" "$2" >"$D/diff.txt"; then echo "documents: identical ($(grep -c . "$2") lines)"; return 0; fi
-    echo "documents: differ ($(grep -c '^[-+][^-+]' "$D/diff.txt") lines; $D/diff.txt)"
+    if diff -u "$1" "$2" >"$D/diff.txt"; then echo "${3:-documents}: identical ($(grep -c . "$2") lines)"; return 0; fi
+    echo "${3:-documents}: differ ($(grep -c '^[-+][^-+]' "$D/diff.txt") lines; $D/diff.txt)"
     head -n "${TSPD_LINES:-60}" "$D/diff.txt" | cut -c1-300
     return 1
 }
@@ -81,12 +84,16 @@ case $mode in
 both)
     run omp omp "$OMP" || bad=1
     run omc omc "$OMC" || bad=1
+    [ -s "$D/omp.txt" ] && [ -s "$D/omc.txt" ] && compare "$D/omp.outline.txt" "$D/omc.outline.txt" outlines || bad=1
     [ -s "$D/omp.txt" ] && [ -s "$D/omc.txt" ] && compare "$D/omp.txt" "$D/omc.txt" || bad=1 ;;
 check)
     run omc omc "$OMC" || bad=1
     [ -s "$D/omc.txt" ] && compare "$saved" "$D/omc.txt" || bad=1 ;;
+outline)
+    run omc omc "$OMC" || bad=1
+    [ -s "$D/omc.outline.txt" ] && compare "${saved%.txt}.outline.txt" "$D/omc.outline.txt" outlines || bad=1 ;;
 record)
     run omp omp "$OMP" && run again omp "$OMP" && compare "$D/omp.txt" "$D/again.txt" || exit 1
-    cp "$D/omp.txt" "$saved" && echo "wrote ${saved#"$ROOT"/}" ;;
+    cp "$D/omp.txt" "$saved" && cp "$D/omp.outline.txt" "${saved%.txt}.outline.txt" && echo "wrote ${saved#"$ROOT"/}" ;;
 esac
 exit $bad

@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """The documents of a mock_tern.py dump as text for tsp_diff.sh: one line per node (indented; kind, role, the other props
 as JSON), one section per snapshot, with what changes from run to run replaced by placeholders.
-  tsp_doc.py <dump.json> [--strip DIR]...   DIR: a run's scratch directory, printed as <dir>"""
+  tsp_doc.py <dump.json> [--strip DIR]...   DIR: a run's scratch directory, printed as <dir>
+  tsp_doc.py <dump.json> --outline SCRIPT   the frame around the contents instead: surfaces, regions, and what `main` holds
+                                            in order with its settle marks, blocks told apart by the prompts SCRIPT types"""
 import json, re, sys
 
 DURATIONS = {"age", "took", "stopped"}
@@ -56,8 +58,41 @@ def surface(s, strip, out):
     lines(s["doc"], {k: v for k, v in ids.items() if "/" in k}, strip, 1, out)
 
 
+def words(v):
+    """every letter and digit a node or prop shows"""
+    if isinstance(v, str): return re.sub(r"\W|_", "", re.sub(r"\x1b\[[0-9;:]*m", "", v))
+    if isinstance(v, dict): return "".join(words(x) for x in v.values())
+    if isinstance(v, list): return "".join(words(x) for x in v)
+    return ""
+
+
+def shown(n): return words(n.get("p") or {}) + "".join(shown(c) for c in n.get("c") or []) if not (n.get("p") or {}).get("hidden") else ""
+
+
+def outline(s, prompts, out):
+    settled, kids = set(s["settled"]), {c["id"]: c.get("c") or [] for c in s["doc"].get("c") or []}
+    out.append("surface %s title=%s role=%s%s" % (s["mode"], s["title"], s["role"], "" if s["open"] else " closed"))
+    main, left = kids.get("main", []), list(prompts)
+    while main and main[0]["id"] not in settled and not any(p in shown(main[0]) for p in left): main = main[1:]  # the welcome
+    for n in main:
+        text = shown(n)
+        what = "prompt" if left and left[0] in text else "block" if n.get("c") or text else "empty"
+        if what == "prompt": left.pop(0)
+        out.append("  main: %s %s" % ("settled" if n["id"] in settled else "live", what))
+    out.append("  dock: %s" % ("composer" if any(shown(n) for n in kids.get("dock", [])) else "empty"))
+    for n in kids.get("layer", []): out.append("  layer: %s" % n["k"])
+
+
 def main():
     args, strip = sys.argv[1:], []
+    if "--outline" in args:
+        script = json.load(open(args[args.index("--outline") + 1], encoding="utf-8"))
+        prompts, out = [words(s["keys"])[:24] for s in script if "keys" in s], []
+        d = json.load(open(args[0], encoding="utf-8"))
+        for name, found in d["snapshots"].items():
+            out.append("== " + name)
+            for s in found: outline(s, prompts, out)
+        return print("\n".join(out))
     while "--strip" in args:
         at = args.index("--strip")
         strip.append(args[at + 1])

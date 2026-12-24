@@ -19,7 +19,7 @@ Steps (a JSON list; each an object, or a string naming an argument-less one):
   {"wait": COND, "timeout": 20}  COND: {"text": s} a node of an open surface shows s; {"no_text": s}; {"node": {...}} one
                                  matches (k, id, role or any prop); {"no_node": {...}}; {"idle": secs} no message
                                  from the program and no input to it for so long; {"surface": id or true}; {"no_surface": true}; {"output": s} bytes outside TSP
-                                 hold s; {"exit": true}. Several keys must all hold
+                                 hold s; {"exit": true}; {"any": [COND, ...]}. Several keys must all hold
   {"sleep": secs}, {"keys": s} text and raw bytes, {"key": "enter"|"escape"|"ctrl+c"|...} encoded as Tern does,
   {"paste": s}, {"raw": s} bytes to the program as they are, {"signal": "TERM"}
   {"event": {...}, "node": {...}} a TSP event; `sf` defaults to the live surface, `id` to the first node matching `node`;
@@ -659,7 +659,7 @@ class MockTern:
                   "no_node": lambda v: self.find(v) is None, "idle": lambda v: time.time() - self.last_message >= v,
                   "surface": lambda v: self.live() is not None if v is True else self.named(v) is not None,
                   "no_surface": lambda v: self.live() is None, "output": lambda v: v.encode() in self.grid,
-                  "exit": lambda v: self.exit is not None}
+                  "exit": lambda v: self.exit is not None, "any": lambda v: any(self.holds(c) for c in v)}
         return all(checks[k](v) for k, v in cond.items())
 
     def wait(self, cond, timeout=20):

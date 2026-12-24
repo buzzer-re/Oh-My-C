@@ -359,6 +359,10 @@ void tui_free(tui_t *t) {
     free(t->pending_alt_exit);
     tui_keydec_free(&t->dec);
     fsv_free(t->fs.view);
+    strvec_free(&t->fs.screen);
+    strvec_free(&t->fs.frame);
+    vec_free(&t->fs.prompts);
+    vec_free(&t->fs.shown);
     vec_free(&t->timers);
     vec_free(&t->posted);
     if (t->wake[0] >= 0) close(t->wake[0]);
@@ -681,7 +685,7 @@ static void native_mount(tui_t *t, tui_component_t *c, int width) {
                 tui_node_touch(c->node);
             }
         }
-        if (transcript && !m->held && !m->blank) tui_node_settle(c->node);
+        if (transcript && !m->held) tui_node_settle(c->node);
     }
     bool hidden = c->hidden || m->blank;
     if (tui_node_hidden(c->node) != hidden) tui_node_set(c->node, "hidden", hidden ? json_bool(true) : NULL);

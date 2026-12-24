@@ -158,7 +158,7 @@ def ask():
     r = Run("ask")
     r.ready()
     q = {"questions": [{"id": "q", "question": "Which one?", "options": [{"label": "Left"}, {"label": "Right"}]}]}
-    r.do({"paste": "calls:" + json.dumps([["ask", q]])}, {"key": "enter"}, {"wait": {"text": "Right"}}, {"sleep": 0.5})
+    r.do({"paste": "calls:" + json.dumps([["ask", q]])}, {"key": "enter"}, {"wait": {"text": "Submit"}}, {"sleep": 0.3})
     r.do({"key": "down"}, {"key": "enter"}, {"wait": {"text": "script done", "idle": 0.7}})
     r.quit()
 

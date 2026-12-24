@@ -27,6 +27,7 @@ catalog or auth symbols and run without the rest of the program.
 | `test_text` | regex (Rust syntax, linear engine and backtracking fallback), glob/gitignore, walker, search, YAML, fuzzy |
 | `test_tui` | ANSI width/slicing, components, editor, keys, fuzzy, markdown, renderer; golden markdown/thinking/user-bubble captures from omp (`tests/tui/golden`) |
 | `test_native` | the native (Tern) backend against a fake terminal that applies every op strictly: omp's `test/native/{backend,screens}` cases, random edits with settles, evictions and lost frames (`test_native <seeds>` runs more), a 5,000-block transcript |
+| `test_host` | drawn rows as `rows` and `image` nodes, the terminal's symbol preset, and which renderer a terminal on a pty gets (`tui/host.c`) |
 | `test_chrome` | welcome banner and status band against omp captures (`tests/fixtures/chrome`) |
 | `test_toolcards` | tool card renderers against omp captures (`tests/fixtures/toolcards`) |
 | `test_planreview` | plan review overlay against an omp capture (`tests/fixtures/planreview`), section delete/undo feedback, annotations, option commit |
