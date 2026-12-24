@@ -19,6 +19,9 @@ char *tui_latex_render_in_text(const char *text);
  * the offset past the closer, false when the run is not math (escape scans stop at `from`) */
 bool tui_math_span_at(const char *s, size_t n, size_t at, size_t from, size_t lim, size_t *body, size_t *body_len,
                       size_t *end);
+/* mathCloserEnd: one past the closer that the opener at s[at] meets, whether or not the pair is math; false while none
+ * has arrived */
+bool tui_math_closer_end(const char *s, size_t n, size_t at, size_t *end);
 /* mathBlockAt over a source of lines: an own-line `$$` / `\[` display block opening at line `i`; its closing line */
 bool tui_math_block_at(const char *const *lines, size_t i, size_t to, size_t *close);
 /* omp-math-env: a bare math environment (`\begin{env}` … `\end{env}`, no blank line inside, optionally after one
