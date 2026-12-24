@@ -51,7 +51,7 @@ def program():
     send("x", {"id": "other"})
     got = b""
     while b'"act":"go"' not in got: got += os.read(0, 65536)
-    send("f", {"sf": "s", "s": 5, "ops": [["text", "ed", "replace", "keys:" + re.sub(rb"\x1b_.*?\x1b\\\\", b"", got, flags=re.S).decode()]]})
+    send("f", {"sf": "s", "s": 5, "ops": [["text", "ed", "replace", "keys:" + re.sub(rb"\x1b_.*?\x1b\\", b"", got, flags=re.S).decode()]]})
     while not got.endswith(b"q"): got += os.read(0, 65536)
     send("x", {"id": "s", "keep": False})
 
