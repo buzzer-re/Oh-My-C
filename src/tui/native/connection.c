@@ -186,25 +186,22 @@ static void answer_blobs(tsp_conn_t *c, const json_t *have) {
     for (size_t i = 0; i < asked.n; i++)
         if (!hmap_has(&c->held, asked.v[i])) upload(c, asked.v[i]);
     strvec_free(&asked);
-    env_changed(c);
 }
 
-bool tsp_conn_ensure_blobs(tsp_conn_t *c, const strvec_t *ids) {
+void tsp_conn_ensure_blobs(tsp_conn_t *c, const strvec_t *ids) {
     strvec_t fresh = {0};
-    bool open = false; /* one of them is being asked about */
     for (size_t i = 0; i < ids->n; i++) {
         const char *id = ids->v[i];
-        if (hmap_has(&c->held, id) || !tsp_blob_get(id)) continue;
-        if (strvec_contains(&c->asking, id)) open = true;
-        else if (!strvec_contains(&fresh, id)) strvec_push(&fresh, id);
+        if (hmap_has(&c->held, id) || strvec_contains(&c->asking, id) || strvec_contains(&fresh, id) || !tsp_blob_get(id)) continue;
+        strvec_push(&fresh, id);
     }
-    if (!fresh.n) return !open;
+    if (!fresh.n) return;
     bool ask = !c->asked && tsp_conn_feature(c, "blobs");
     c->asked = true;
     if (!ask) {
         for (size_t i = 0; i < fresh.n; i++) upload(c, fresh.v[i]);
         strvec_free(&fresh);
-        return !open;
+        return;
     }
     sb_t q = SB_INIT;
     sb_append(&q, "{\"q\":\"blobs\",\"ids\":[");
@@ -214,7 +211,6 @@ bool tsp_conn_ensure_blobs(tsp_conn_t *c, const strvec_t *ids) {
     c->blob_due = conn_now(c) + BLOB_REPLY_MS;
     tsp_conn_send(c, "q", q.s, q.len);
     sb_free(&q);
-    return false;
 }
 
 /* the terminal dropped blobs it held: send them again */
