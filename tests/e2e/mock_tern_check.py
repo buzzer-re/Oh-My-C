@@ -57,6 +57,7 @@ def program():
 
 
 def main():
+    sys.dont_write_bytecode = True
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     from mock_tern import MockTern, tern_env
     t = MockTern([sys.executable, "-I", os.path.abspath(__file__), "program"], tern_env())
