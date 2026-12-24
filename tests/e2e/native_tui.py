@@ -274,8 +274,13 @@ def losses():
 
 # ---------- handing the terminal over ----------
 
-def stopped(pid):
-    with open("/proc/%d/stat" % pid) as f: return f.read().rsplit(")", 1)[1].split()[0] == "T"
+def ask_system(*argv): return subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, timeout=10).stdout.decode()
+
+
+def stopped(pid): return ask_system("ps", "-o", "stat=", "-p", str(pid)).strip()[:1] == "T"
+
+
+def omc_pid(r): return int(ask_system("pgrep", "-P", str(r.t.pid)).split()[0])
 
 
 @case
@@ -302,7 +307,7 @@ def editor():
     log = os.path.join(SCRATCH, "editor", "editor.log")
     look = os.path.join(SCRATCH, "editor-look.sh")
     with open(look, "w") as f:  # an editor that says it has the terminal, then waits for the test
-        f.write('#!/bin/sh\nprintf "editor: $(stty -a | grep -o -- "-\\?icanon")\\r\\n"; sleep 1\nexec "%s/fake_editor.sh" "$1"\n' % HERE)
+        f.write('#!/bin/sh\nprintf "editor: $(stty -a | tr " ;" "\\n\\n" | grep icanon)\\r\\n"; sleep 1\nexec "%s/fake_editor.sh" "$1"\n' % HERE)
     os.chmod(look, 0o755)
     r = Run("editor", env={"EDITOR": look, "FAKE_EDITOR_LOG": log})
     r.ready()
@@ -368,8 +373,7 @@ def signals():
     for sig, rc in (("TERM", 143), ("HUP", 129)):
         r = Run("signals")
         r.ready()
-        child = int(open("/proc/%d/task/%d/children" % (r.t.pid, r.t.pid)).read().split()[0])
-        os.kill(child, getattr(signal, "SIG" + sig))
+        os.kill(omc_pid(r), getattr(signal, "SIG" + sig))
         r.end(rc=r"\d+", native=False)
 
 
@@ -378,8 +382,7 @@ def crash():
     r = Run("crash")
     r.ready()
     r.say("/settings", "Appearance")  # both surfaces are open
-    child = int(open("/proc/%d/task/%d/children" % (r.t.pid, r.t.pid)).read().split()[0])
-    os.kill(child, signal.SIGSEGV)
+    os.kill(omc_pid(r), signal.SIGSEGV)
     r.end(rc=r"\d+", native=False)
     r.expect([x["id"] for x in r.sent("x")][-2:] == [r.sent("o")[1]["id"], "s:1"], "closed %s" % r.sent("x"))
 

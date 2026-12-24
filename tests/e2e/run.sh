@@ -48,6 +48,8 @@ for _ in $(seq 50); do (exec 3<>/dev/tcp/127.0.0.1/$PORT) 2>/dev/null && break; 
 # the suite may run under an agent's bash tool: its session identity must not reach the commands checked below (omp's
 # `!` commands inherit PI_TOOL_CALL_ID, as omc's do)
 unset PI_SESSION_ID PI_SESSION_FILE PI_TOOL_CALL_ID OMP_BASH_SESSION
+# nor the terminal it runs in: in a Tern pane omc draws natively, and the ptys below are none. A test of one sets its own
+unset TERM_PROGRAM TERM_PROGRAM_VERSION PI_TUI_NATIVE $(env | sed -n -e 's/^\(TERN_[A-Za-z0-9_]*\)=.*/\1/p' -e 's/^\(KITTY_[A-Za-z0-9_]*\)=.*/\1/p')
 # the checks were written against hashline edits and reads; omp 19.7 made `@@:open` sloppy the default (f45b353eba), so
 # the suite pins hashline and the checks of another mode set theirs (a config `edit.mode` check unsets the pin)
 export PI_EDIT_VARIANT=hashline
@@ -1974,6 +1976,8 @@ if script --version 2>/dev/null | grep -q util-linux; then
 fi
 # the fake Tern (mock_tern.py) rejects what Tern rejects and holds the document Tern would hold
 check "mock tern" "mock tern ok"  timeout 60 python3 -I "$ROOT/tests/e2e/mock_tern_check.py"
+# omc drawn natively in it (native_tui.py: one process per case)
+check "native tern" "native ok"  timeout 280 python3 -I "$ROOT/tests/e2e/native_tui.py" "$B" "$T/agent/models.yml" "$T/native"
 # editor I/O (WP-6) under a pty: Ctrl+G, Ctrl+R, paste chip / menu, raw paste, `#` actions and refs, `@` mentions
 mkdir -p "$T/eio"
 check "editor io" "editor io ok"  python3 -I "$ROOT/tests/e2e/editor_io.py" "$B" "$T/req.jsonl" "$ROOT/tests/e2e/fake_editor.sh" "$T/eio"
