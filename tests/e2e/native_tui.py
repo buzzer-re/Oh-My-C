@@ -161,7 +161,14 @@ def ask():
     q = {"questions": [{"id": "q", "question": "Which one?", "options": [{"label": "Left"}, {"label": "Right"}]}]}
     r.do({"paste": "calls:" + json.dumps([["ask", q]])}, {"key": "enter"}, {"wait": {"text": "Submit"}}, {"sleep": 0.3})
     r.do({"key": "down"}, {"key": "enter"}, {"wait": {"text": "script done", "idle": 0.7}})
-    # a hidden pane does not get the working row's animation, but the session goes on in it
+    r.quit()
+
+
+@case
+def hidden_pane():
+    """it does not get the working row's animation, but the session goes on in it"""
+    r = Run("hidden_pane")
+    r.ready()
     r.do({"paste": "bash:sleep 3; echo unseen"}, {"wait": {"text": "sleep 3"}}, {"key": "enter"}, {"wait": {"text": "Working"}},
          {"event": {"ev": "visible", "visible": False}}, {"sleep": 0.2})
     frames = len(r.sent("f"))
