@@ -158,7 +158,7 @@ static char *expand_tip_keys(const char *tip) {
                 if (str_eq(kind, "keys")) {
                     sb_t kb = SB_INIT;
                     for (size_t i = 0; i < keys.n; i++) {
-                        char *h = ui_key_hint(keys.v[i]);
+                        char *h = tui_key_hint(keys.v[i]);
                         if (i) sb_putc(&kb, '/');
                         sb_append(&kb, h);
                         free(h);
@@ -167,7 +167,7 @@ static char *expand_tip_keys(const char *tip) {
                 } else if (str_eq(kind, "tap")) {
                     rep = ui_double_tap_hint(keys.v[0]);
                 } else {
-                    rep = ui_key_hint(keys.v[0]);
+                    rep = tui_key_hint(keys.v[0]);
                 }
             }
             strvec_free(&keys);

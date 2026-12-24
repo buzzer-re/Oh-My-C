@@ -429,7 +429,7 @@ static char *title_text(const ask_view_t *v) {
 static bool guard_blocks(const ask_view_t *v) { return v->guard && !v->guard_released && !tui_editor_is_empty(v->u->editor); }
 
 static char *key2(const char *a, const char *b) {
-    char *x = ui_key_hint(a), *y = ui_key_hint(b), *r = xasprintf("%s/%s", x, y);
+    char *x = tui_key_hint(a), *y = tui_key_hint(b), *r = xasprintf("%s/%s", x, y);
     free(x);
     free(y);
     return r;
@@ -482,7 +482,7 @@ static char *expand_hint(const ask_view_t *v) {
 static char *footer_text(ask_view_t *v, const char *indicator) {
     char *hide = ui_editor_key("app.ask.hide"), *esc = ui_editor_key("tui.select.cancel");
     char *cancel = xasprintf("%s cancel \xc2\xb7 %s hide", esc, hide);
-    char *enter = ui_key_hint("enter"), *updown = key2("up", "down"), *exp = expand_hint(v), *r;
+    char *enter = tui_key_hint("enter"), *updown = key2("up", "down"), *exp = expand_hint(v), *r;
     if (guard_blocks(v)) {
         char *g = guard_hint();
         r = xasprintf("%s%s \xc2\xb7 %s", g, exp, cancel);
@@ -496,17 +496,17 @@ static char *footer_text(ask_view_t *v, const char *indicator) {
         const char *enter_action = v->nq > 1 ? "next" : "submit";
         char *action;
         if (q && q->multi) {
-            char *sp = ui_key_hint("space");
+            char *sp = tui_key_hint("space");
             action = xasprintf("%s toggle \xc2\xb7 %s %s", sp, enter, enter_action);
             free(sp);
         } else {
-            char *n = ui_key_hint("n");
+            char *n = tui_key_hint("n");
             action = xasprintf("%s select \xc2\xb7 %s note", enter, n);
             free(n);
         }
         char *tabs;
         if (has_submit_tab(v)) {
-            char *t = ui_key_hint("tab"), *l = ui_key_hint("left"), *rt = ui_key_hint("right");
+            char *t = tui_key_hint("tab"), *l = tui_key_hint("left"), *rt = tui_key_hint("right");
             tabs = xasprintf(" \xc2\xb7 %s/%s/%s question", t, l, rt);
             free(t);
             free(l);
@@ -629,7 +629,7 @@ static const char *submit_body(ask_view_t *v, int width, int rows, strvec_t *out
     strvec_t all = {0};
     size_t un = unanswered(v);
     if (un) {
-        char *e = ui_key_hint("enter");
+        char *e = tui_key_hint("enter");
         char *t = xasprintf("%zu unanswered question%s; %s still submits.", un, un == 1 ? "" : "s", e);
         strvec_push_own(&all, S(TUI_TC_WARNING, t));
         free(t);
@@ -667,7 +667,7 @@ static const char *submit_body(ask_view_t *v, int width, int rows, strvec_t *out
 }
 
 static void render_hidden(ask_view_t *v, int width, strvec_t *out) {
-    char *hide = ui_editor_key("app.ask.hide"), *enter = ui_key_hint("enter"), *esc = ui_editor_key("tui.select.cancel");
+    char *hide = ui_editor_key("app.ask.hide"), *enter = tui_key_hint("enter"), *esc = ui_editor_key("tui.select.cancel");
     bool blocked = guard_blocks(v);
     char *show = blocked ? xstrdup(hide) : xasprintf("%s/%s", hide, enter);
     sb_t h = SB_INIT;
@@ -724,7 +724,7 @@ static void render_prompt(ask_view_t *v, int width, strvec_t *out) {
     v->ped->base.focused = v->base.focused;
     tui_component_render(&v->ped->base, inner, &body);
     strvec_push(&body, "");
-    char *e = ui_key_hint("enter"), *q = ui_key_hint("ctrl+q"), *esc = ui_key_hint("escape"), *g = ui_key_hint("ctrl+g");
+    char *e = tui_key_hint("enter"), *q = tui_key_hint("ctrl+q"), *esc = tui_key_hint("escape"), *g = tui_key_hint("ctrl+g");
     char *hint = xasprintf("%s or %s submit  %s cancel  %s external editor", e, q, esc, g);
     strvec_push_own(&body, S(TUI_TC_DIM, hint)); /* formTheme.hint */
     strvec_push(&body, "");

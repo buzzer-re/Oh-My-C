@@ -1389,12 +1389,12 @@ static void render_field(settings_view_t *v, int width, strvec_t *out) {
     if (v->sub == SUB_TEXT) hint = xasprintf("  %s to save \xc2\xb7 %s to cancel \xc2\xb7 Clear field to unset", conf, canc);
     else if (v->sub == SUB_MULTI) {
         if (d->ordered) {
-            char *l = ui_key_hint("left"), *r = ui_key_hint("right");
+            char *l = tui_key_hint("left"), *r = tui_key_hint("right");
             hint = xasprintf("  Click to toggle \xc2\xb7 drag selected items to reorder \xc2\xb7 %s/%s move \xc2\xb7 1-9 place \xc2\xb7 %s to go back", l, r, canc);
             free(l);
             free(r);
         } else {
-            char *sp = ui_key_hint("space");
+            char *sp = tui_key_hint("space");
             hint = xasprintf("  Click/%s/%s to toggle \xc2\xb7 %s to go back", conf, sp, canc);
             free(sp);
         }
@@ -1548,7 +1548,7 @@ static char *footer_hint(settings_view_t *v) {
     /* prefs.ts footerHint: keycaps in the active symbol preset (keyCapsFor, omp eae2c335be); blank keys drop out with
      * their separator, and a phrase whose keys are all blank drops out whole (omp 7c5092fd18, 9d9f4c46c9) */
     char *conf = ui_editor_key("tui.select.confirm"), *canc = ui_editor_key("tui.select.cancel");
-    char *tab = ui_key_hint("tab"), *l = ui_key_hint("left"), *r = ui_key_hint("right");
+    char *tab = tui_key_hint("tab"), *l = tui_key_hint("left"), *r = tui_key_hint("right");
     char *lr = join_keys("/", l, r);
     char *sw = xasprintf("%s to switch tabs", lr), *out;
     free(lr);
@@ -1571,7 +1571,7 @@ static char *footer_hint(settings_view_t *v) {
         bool jump = list_sections(&v->list, s) >= 2;
         free(s);
         char *nav = jump ? xasprintf("%s to jump sections \xc2\xb7 %s", tab, sw) : xasprintf("%s to switch tabs", tab);
-        char *sp = ui_key_hint("space"), *change = join_keys("/", conf, sp);
+        char *sp = tui_key_hint("space"), *change = join_keys("/", conf, sp);
         out = xasprintf("%s to change \xc2\xb7 %s \xc2\xb7 Type to search \xc2\xb7 %s to close", change, nav, canc);
         free(change);
         free(sp);

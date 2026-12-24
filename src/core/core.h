@@ -130,6 +130,7 @@ int str_cmp_natural(const char *a, const char *b);
 char *js_to_fixed(double x, int digits); /* Number#toFixed: ties on the exact binary value round away from zero */
 /* formatNumber(n, maxFractionDigits): "999", "1.5K", "25K", "1M" (999,500 already reads 1M); max_frac < 0 = omitted */
 char *fmt_number(double n, int max_frac);
+char *fmt_duration(double ms); /* formatDuration: "850ms", "12.5s", "4m30s", "2h5m", "3d4h" */
 char *fmt_bytes(int64_t bytes); /* formatBytes: "512B", "1.5KB", "2.3MB", "1.2GB" (1 MiB - 1 reads 1.0MB) */
 
 /* ---------- utf-8 ---------- */

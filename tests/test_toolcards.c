@@ -13,6 +13,7 @@
 #include "tui/ansi.h"
 #include "tui/symbols.h"
 #include "tui/theme.h"
+#include "tui/diff.h"
 #include "ui/tools/tc.h"
 #include "tools/readsel.h"
 
@@ -286,10 +287,10 @@ static json_t *J(const char *s) {
 }
 
 /* jsonRows' rows of `src` without escapes, "\n"-joined; *cut set when the row limit cut them */
-static char *json_plain(const char *src, tc_json_limits_t lim, bool hide_meta, bool *cut) {
+static char *json_plain(const char *src, tui_json_limits_t lim, bool hide_meta, bool *cut) {
     json_t *v = J(src);
     strvec_t rows = {0};
-    tc_json_rows(v, &lim, hide_meta, &rows, cut);
+    tui_json_rows(v, &lim, hide_meta ? tc_meta_keys : NULL, &rows, cut);
     sb_t b = SB_INIT;
     for (size_t i = 0; i < rows.n; i++) {
         char *p = tui_strip_ansi(rows.v[i]);
@@ -334,14 +335,14 @@ int main(void) {
     { /* word diffs keep each side's exact text and tab indent; whitespace is no change; past the budget no marks
        * (omp 6d1f6ddfa6, 7f42c36046, 51a7643cca) */
         strvec_t out = {0};
-        tc_render_diff("-1|\tif (ready)\n+1|\tif (ready && staged)", NULL, &out);
+        tui_diff_rows("-1|\tif (ready)\n+1|\tif (ready && staged)", NULL, NULL, &out);
         char *r0 = out.n > 0 ? tui_strip_ansi(out.v[0]) : xstrdup(""), *r1 = out.n > 1 ? tui_strip_ansi(out.v[1]) : xstrdup("");
         CHECK(out.n == 2 && str_eq(r0, "  -1\xe2\x94\x82 \xe2\x86\x92 if (ready)") && str_eq(r1, "   +\xe2\x94\x82 \xe2\x86\x92 if (ready && staged)"),
               "tab indent kept in word diff: [%s] [%s]", r0, r1);
         CHECK(out.n == 2 && strstr(out.v[1], "\x1b[7m&& staged\x1b[27m"), "changed words marked");
         free(r0), free(r1);
         strvec_free(&out);
-        tc_render_diff("-1|let x = 1;\n+1|let  x = 2;", NULL, &out);
+        tui_diff_rows("-1|let x = 1;\n+1|let  x = 2;", NULL, NULL, &out);
         CHECK(out.n == 2 && strstr(out.v[0], "\x1b[7m1\x1b[27m") && strstr(out.v[1], "\x1b[7m2\x1b[27m") &&
                   !strstr(out.v[1], "\x1b[7m \x1b[27m") && !strstr(out.v[1], "\x1b[7m  "),
               "whitespace shifts are no change");
@@ -352,7 +353,7 @@ int main(void) {
         for (int i = 0; i < 256; i++) sb_append(&a, "\xe5\xb1\xb1"), sb_append(&b, "\xe5\xb7\x9d"); /* 山 / 川 */
         sb_putc(&a, '\n');
         sb_append(&a, sb_cstr(&b));
-        tc_render_diff(sb_cstr(&a), NULL, &out);
+        tui_diff_rows(sb_cstr(&a), NULL, NULL, &out);
         CHECK(out.n == 2 && !strstr(out.v[0], "\x1b[7m") && !strstr(out.v[1], "\x1b[7m"), "divergent rows stay unmarked");
         strvec_free(&out);
         sb_free(&a);
@@ -711,7 +712,7 @@ int main(void) {
      * deeper ones preview; long arrays strip, pack and split into index ranges; multi-line strings continue under
      * their quote */
     {
-        const tc_json_limits_t none = {.open = 0, .rows = INT_MAX, .scalar = INT_MAX}, open1 = {.open = 1, .rows = INT_MAX, .scalar = INT_MAX};
+        const tui_json_limits_t none = {.open = 0, .rows = INT_MAX, .scalar = INT_MAX}, open1 = {.open = 1, .rows = INT_MAX, .scalar = INT_MAX};
         bool cut = false;
         char *s = json_plain("{\"libraries\":[{\"id\":\"/facebook/react\",\"stars\":230000},{\"id\":\"/vercel/next.js\",\"stars\":130000}],"
                              "\"ok\":true}",
@@ -777,7 +778,7 @@ int main(void) {
         CHECK(str_eq(s, "\xe2\x94\x94 \xe2\x80\xa2 code: \"a = 1\n           b = 2\n           c = 3\"\n  \xe2\x80\xa2 ok: true"),
               "json multi-line string: %s", s);
         free(s);
-        s = json_plain("{\"code\":\"1\\n2\\n3\\n4\",\"ok\":true}", (tc_json_limits_t){.open = 0, .rows = 3, .scalar = INT_MAX}, false, &cut);
+        s = json_plain("{\"code\":\"1\\n2\\n3\\n4\",\"ok\":true}", (tui_json_limits_t){.open = 0, .rows = 3, .scalar = INT_MAX}, false, &cut);
         CHECK(str_eq(s, "\xe2\x94\x94 \xe2\x80\xa2 code: \"1\n           2\n           \xe2\x80\xa6(2 more lines)\"") && cut,
               "json rows cut: %s", s);
         free(s);

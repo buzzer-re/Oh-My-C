@@ -275,13 +275,13 @@ static void test_titled(ui_t *u) {
 }
 
 static void test_pieces(void) {
-    char *k = ui_key_hint("shift+tab");
+    char *k = tui_key_hint("shift+tab");
     CHECK(str_eq(k, "\xe2\x87\xa7\xe2\x87\xa5"), "shift+tab hint: %s", k);
     free(k);
     /* a link click happens in the terminal: Cmd in a Mac terminal even when omc runs elsewhere (omc extension) */
     unsetenv("LC_TERMINAL");
     setenv("TERM_PROGRAM", "Monad", 1);
-    char *mac = ui_key_hint_terminal("super"), *sup = ui_key_hint("super");
+    char *mac = ui_key_hint_terminal("super"), *sup = tui_key_hint("super");
     CHECK(ui_terminal_is_mac() && !str_eq(mac, sup), "Mac terminal click: %s (platform super: %s)", mac, sup);
     free(mac);
     setenv("TERM_PROGRAM", "xterm", 1);
@@ -299,21 +299,21 @@ static void test_pieces(void) {
         json_t *ov = json_parse_str("{\"key.esc\":\"ESC!\",\"key.left\":\"\",\"key.shift\":\"\",\"nope\":\"x\"}");
         tui_sym_set_overrides(ov);
         json_free(ov);
-        k = ui_key_hint("escape");
+        k = tui_key_hint("escape");
         CHECK(str_eq(k, "ESC!"), "overridden esc: %s", k);
         free(k);
-        k = ui_key_hint("alt+left");
+        k = tui_key_hint("alt+left");
         CHECK(str_eq(k, ""), "blanked base key: %s", k);
         free(k);
         k = ui_double_tap_hint("left");
         CHECK(str_eq(k, ""), "blanked double tap: %s", k);
         free(k);
-        k = ui_key_hint("shift+tab");
+        k = tui_key_hint("shift+tab");
         CHECK(str_eq(k, "\xe2\x87\xa5"), "blanked modifier: %s", k);
         free(k);
         CHECK(str_eq(tui_sym("nope"), ""), "unknown override key ignored");
         tui_sym_set_overrides(NULL);
-        k = ui_key_hint("escape");
+        k = tui_key_hint("escape");
         CHECK(!str_eq(k, "ESC!"), "overrides cleared: %s", k);
         free(k);
     }

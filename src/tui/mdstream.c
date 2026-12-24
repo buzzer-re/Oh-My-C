@@ -334,7 +334,10 @@ char *tui_md_speculative(const char *s, size_t n, size_t *out_n) {
         while (cmd > body && isalpha((unsigned char)s[cmd - 1])) cmd--;
         if (cmd > body && s[cmd - 1] == '\\') end = cmd - 1;
         while (end > body && (s[end - 1] == '^' || s[end - 1] == '_')) end--;
-        if (all_space(s + body, end - body)) return NULL;
+        if (all_space(s + body, end - body)) {
+            sb_free(&b);
+            return NULL;
+        }
         size_t braces = 0;
         for (size_t i = body; i < end; i++) {
             if (s[i] == '\\') i++;

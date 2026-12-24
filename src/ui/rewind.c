@@ -760,12 +760,12 @@ static void rewind_render(tui_component_t *c, int width, strvec_t *out) {
     char *updown = hint_keys("tui.select.up", "tui.select.down");
     char *lr = xasprintf("%s/%s", tui_sym("key.left"), tui_sym("key.right"));
     {
-        char *kl = ui_key_hint("left"), *kr = ui_key_hint("right");
+        char *kl = tui_key_hint("left"), *kr = tui_key_hint("right");
         free(lr);
         lr = xasprintf("%s/%s", kl, kr);
         free(kl), free(kr);
     }
-    char *kenter = ui_key_hint("enter"), *cancel = ui_editor_key("tui.select.cancel");
+    char *kenter = tui_key_hint("enter"), *cancel = ui_editor_key("tui.select.cancel");
     if (r->filtering) {
         idxv_t m = {0};
         filter_matches(r, &m);
@@ -922,8 +922,8 @@ static void rewind_render(tui_component_t *c, int width, strvec_t *out) {
         }
         char *pos = r->targets.n ? xasprintf("%zu/%zu  ", r->selected + 1, r->targets.n) : xstrdup("");
         char *lateral = xasprintf("%s %s", lr, ncols ? "branches" : "user turns");
-        char *kf = ui_key_hint("f"), *ka = ui_key_hint("a"), *kx = ui_editor_key("app.tools.expand");
-        if (!*kx) free(kx), kx = ui_key_hint("ctrl+o");
+        char *kf = tui_key_hint("f"), *ka = tui_key_hint("a"), *kx = ui_editor_key("app.tools.expand");
+        if (!*kx) free(kx), kx = tui_key_hint("ctrl+o");
         char *earlier = r->truncated ? xasprintf("%s earlier turns  ", ka) : xstrdup("");
         char *keys = xasprintf("%s%s step  %s  %s filter  %s rewind  %s%s expand  %s cancel", pos, updown, lateral, kf, kenter,
                                earlier, kx, cancel);

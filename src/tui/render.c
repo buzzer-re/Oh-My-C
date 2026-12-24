@@ -750,15 +750,22 @@ static void normalize_lines(strvec_t *lines, int width) {
     for (size_t i = 0; i < lines->n; i++) {
         char *s = lines->v[i];
         if (tui_is_image_line(s)) continue; /* image rows are written verbatim (no fitting, no terminator) */
-        for (char *p = s; *p; p++)
-            if (*p == '\n' || *p == '\r') *p = ' ';
-        if (tui_visible_width(s) > width) {
+        size_t n = 0;
+        bool tab = false;
+        for (; s[n]; n++) {
+            if (s[n] == '\n' || s[n] == '\r') s[n] = ' ';
+            tab |= s[n] == '\t';
+        }
+        /* only a tab takes more cells than bytes */
+        if ((tab || n > (size_t)width) && tui_visible_width_n(s, n) > width) {
             char *tr = tui_truncate_to_width(s, width, "");
             free(s);
             s = tr;
+            n = strlen(s);
         }
-        lines->v[i] = xasprintf("%s%s", s, LINE_TERMINATOR);
-        free(s);
+        s = xrealloc(s, n + sizeof LINE_TERMINATOR);
+        memcpy(s + n, LINE_TERMINATOR, sizeof LINE_TERMINATOR);
+        lines->v[i] = s;
     }
 }
 

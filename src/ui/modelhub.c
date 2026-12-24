@@ -779,7 +779,7 @@ static char *segment_track(const char *const *labels, size_t n, int active) {
 }
 
 static char *hints2(const char *a, const char *b) {
-    char *x = ui_key_hint(a), *y = ui_key_hint(b), *r = xasprintf("%s/%s", x, y);
+    char *x = tui_key_hint(a), *y = tui_key_hint(b), *r = xasprintf("%s/%s", x, y);
     free(x);
     free(y);
     return r;
@@ -793,7 +793,7 @@ static void push_trunc(strvec_t *out, char *owned, int width) {
 static void status_row(hub_t *h, int width, strvec_t *out) {
     const entry_t *e = &h->entries.v[h->active];
     if (h->assigning != A_NONE) {
-        char *enter = ui_key_hint("enter"), *cancel = ui_editor_key("tui.select.cancel");
+        char *enter = tui_key_hint("enter"), *cancel = ui_editor_key("tui.select.cancel");
         char *t;
         if (h->assigning == A_FALLBACKKEY) {
             t = xasprintf(" New fallback chain \xe2\x80\x94 %s picks the model it protects, %s cancels", enter, cancel);
@@ -816,7 +816,7 @@ static void status_row(hub_t *h, int width, strvec_t *out) {
     }
     char *text;
     if (e->kind == E_ROLES) {
-        char *f = ui_key_hint("f");
+        char *f = tui_key_hint("f");
         text = xasprintf(" Model roles \xe2\x80\x94 %s adds a retry fallback, cleared roles fall back to auto-selection", f);
         free(f);
     } else if (e->kind == E_PROVIDER)
@@ -1030,7 +1030,7 @@ static void render_roles(hub_t *h, int width, int rows, strvec_t *out) {
         char *ck = ui_editor_key("app.model.cycleForward");
         if (!*ck) {
             free(ck);
-            ck = ui_key_hint("ctrl+p");
+            ck = tui_key_hint("ctrl+p");
         }
         char *last;
         if (order.n) {
@@ -1045,7 +1045,7 @@ static void render_roles(hub_t *h, int width, int rows, strvec_t *out) {
             free(cd);
             free(tr);
         } else {
-            char *ckk = ui_key_hint("c");
+            char *ckk = tui_key_hint("c");
             char *t = xasprintf("  %s cycle is empty \xe2\x80\x94 press %s on a role to add it", ck, ckk);
             last = S(TUI_TC_DIM, t);
             free(t);
@@ -1080,7 +1080,7 @@ static void render_locked(hub_t *h, const entry_t *e, int width, int rows, strve
     }
     if (e->oauth) {
         h->locked_login_line = (int)(out->n - before) + 1;
-        char *en = ui_key_hint("enter"), *l = xasprintf("  %s Log in with OAuth (%s)", tui_sym("nav.cursor"), en);
+        char *en = tui_key_hint("enter"), *l = xasprintf("  %s Log in with OAuth (%s)", tui_sym("nav.cursor"), en);
         push_trunc(out, S(TUI_TC_ACCENT, l), width);
         free(en);
         free(l);
@@ -1226,8 +1226,8 @@ static const ai_model_t *role_thinking_target(const hub_t *h, const char *role, 
 /* ---------- footer ---------- */
 
 static char *footer_hint(hub_t *h) {
-    char *enter = ui_key_hint("enter"), *cancel = ui_editor_key("tui.select.cancel"), *ud = hints2("up", "down");
-    char *left = ui_key_hint("left"), *lr = hints2("left", "right"), *er = hints2("enter", "right");
+    char *enter = tui_key_hint("enter"), *cancel = ui_editor_key("tui.select.cancel"), *ud = hints2("up", "down");
+    char *left = tui_key_hint("left"), *lr = hints2("left", "right"), *er = hints2("enter", "right");
     char *alr = hints2("alt+left", "alt+right");
     char *r;
     const entry_t *e = &h->entries.v[h->active];
@@ -1261,8 +1261,8 @@ static char *footer_hint(hub_t *h) {
         } else if (hub_query(h)) {
             r = xasprintf("%s rows \xc2\xb7 %s pick \xc2\xb7 type to search \xc2\xb7 %s providers \xc2\xb7 %s close", ud, enter, left, cancel);
         } else {
-            char *f = ui_key_hint("f"), *x = ui_key_hint("x"), *k = ui_key_hint("k"), *c = ui_key_hint("c"), *n = ui_key_hint("n"),
-                 *s = ui_key_hint("s"), *t = ui_key_hint("t"), *ef = hints2("enter", "f"), *pp = hints2("p", "shift+p");
+            char *f = tui_key_hint("f"), *x = tui_key_hint("x"), *k = tui_key_hint("k"), *c = tui_key_hint("c"), *n = tui_key_hint("n"),
+                 *s = tui_key_hint("s"), *t = tui_key_hint("t"), *ef = hints2("enter", "f"), *pp = hints2("p", "shift+p");
             const rrow_t *row = cur_row(h);
             char *compaction = role_row_model(h) ? xasprintf(" \xc2\xb7 %s compaction limit", k) : xstrdup("");
             if (row && row->kind == R_FALLBACK) {
@@ -1300,7 +1300,7 @@ static char *footer_hint(hub_t *h) {
     } else if (e->kind == E_PROVIDER && e->locked) {
         r = e->oauth ? xasprintf("%s log in \xc2\xb7 %s providers \xc2\xb7 %s close", enter, ud, cancel) : xasprintf("%s providers \xc2\xb7 %s close", ud, cancel);
     } else {
-        char *f5 = ui_key_hint("f5");
+        char *f5 = tui_key_hint("f5");
         char *refresh = e->kind == E_PROVIDER ? xasprintf(" \xc2\xb7 %s refresh", f5) : xstrdup("");
         free(f5);
         if (!h->focus_list)

@@ -142,7 +142,7 @@ static char *approve_keys_hint(void) {
     static const char *const DEF[] = {"ctrl+enter", "ctrl+q"};
     strvec_t parts = {0};
     size_t n = keys && keys->n ? keys->n : 2;
-    for (size_t i = 0; i < n; i++) strvec_push_own(&parts, ui_key_hint(keys && keys->n ? keys->v[i] : DEF[i]));
+    for (size_t i = 0; i < n; i++) strvec_push_own(&parts, tui_key_hint(keys && keys->n ? keys->v[i] : DEF[i]));
     char *r = strvec_join(&parts, "/");
     strvec_free(&parts);
     return r;
@@ -150,7 +150,7 @@ static char *approve_keys_hint(void) {
 
 static char *expand_key_hint(void) {
     const strvec_t *keys = tui_keybindings_get(tui_keybindings_global(), "app.tools.expand");
-    return ui_key_hint(keys && keys->n ? keys->v[0] : "ctrl+o");
+    return tui_key_hint(keys && keys->n ? keys->v[0] : "ctrl+o");
 }
 
 static char *footer_hint(approval_view_t *v, bool overflows, bool draft) {

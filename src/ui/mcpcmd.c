@@ -29,7 +29,7 @@ static char *S(tui_tc_t slot, const char *s) { return tui_fgs(NULL, slot, s); }
 
 static char *interrupt_key(void) {
     const strvec_t *keys = tui_keybindings_get(tui_keybindings_global(), "app.interrupt");
-    return ui_key_hint(keys && keys->n ? keys->v[0] : "escape");
+    return tui_key_hint(keys && keys->n ? keys->v[0] : "escape");
 }
 
 void mcpui_spawn(void *(*fn)(void *), void *arg) {
@@ -1054,7 +1054,7 @@ void mcpui_add_server(ui_t *u, const char *name, const json_t *cfg, const char *
 
 void mcpui_wizard_cancelled(ui_t *u) {
     char *muted = S(TUI_TC_MUTED, "Server creation cancelled.");
-    char *cc = ui_key_hint("ctrl+c"), *ik = interrupt_key();
+    char *cc = tui_key_hint("ctrl+c"), *ik = interrupt_key();
     char *tip = xasprintf("Tip: Press %s or %s anytime to cancel", cc, ik), *d = S(TUI_TC_DIM, tip);
     char *t = xasprintf("\n%s\n\n%s\n", muted, d);
     show_message(u, t);

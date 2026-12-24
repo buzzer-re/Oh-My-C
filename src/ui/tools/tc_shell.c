@@ -368,9 +368,9 @@ static void bash_stats_parts(const json_t *d, const char *artifact_id, bool is_e
     if (timeout_disabled) timeout_label = xstrdup("disabled");
     else if (json_is_num(json_get(d, "timeoutSeconds"))) {
         int64_t ts = json_get_int(d, "timeoutSeconds", 0);
-        timeout_label = tc_format_duration(ts * 1000);
+        timeout_label = fmt_duration(ts * 1000);
         if (json_is_num(json_get(d, "requestedTimeoutSeconds")) && json_get_int(d, "requestedTimeoutSeconds", 0) != ts) {
-            char *rq = tc_format_duration(json_get_int(d, "requestedTimeoutSeconds", 0) * 1000);
+            char *rq = fmt_duration(json_get_int(d, "requestedTimeoutSeconds", 0) * 1000);
             char *t = xasprintf("%s (requested %s clamped)", timeout_label, rq);
             free(timeout_label);
             free(rq);
@@ -378,7 +378,7 @@ static void bash_stats_parts(const json_t *d, const char *artifact_id, bool is_e
         }
     }
     if (json_is_num(json_get(d, "wallTimeMs"))) {
-        char *el = tc_format_duration((int64_t)json_get_num(d, "wallTimeMs", 0));
+        char *el = fmt_duration((int64_t)json_get_num(d, "wallTimeMs", 0));
         push_dim(out, timeout_label ? xasprintf("%s %s/%s", tc_sym("icon.time"), el, timeout_label)
                                     : xasprintf("%s %s", tc_sym("icon.time"), el));
         free(el);
@@ -552,7 +552,7 @@ void tc_bash(const tc_call_t *c, int width, strvec_t *out) {
     if (!c->has_result) {
         char *footer = NULL;
         if (c->exec_started && c->elapsed_ms >= 1000) {
-            char *dur = tc_format_duration((c->elapsed_ms / 1000) * 1000);
+            char *dur = fmt_duration((c->elapsed_ms / 1000) * 1000);
             char *t = xasprintf("elapsed %s", dur);
             footer = tc_fg(TUI_TC_DIM, t);
             free(t);
@@ -577,7 +577,7 @@ void tc_bash(const tc_call_t *c, int width, strvec_t *out) {
     /* stats footer */
     strvec_t stats = {0};
     if (partial && !json_get(d, "wallTimeMs") && c->elapsed_ms >= 1000) {
-        char *dur = tc_format_duration((c->elapsed_ms / 1000) * 1000);
+        char *dur = fmt_duration((c->elapsed_ms / 1000) * 1000);
         push_dim(&stats, xasprintf("%s %s", tc_sym("icon.time"), dur));
         free(dur);
     }
