@@ -472,16 +472,19 @@ static void test_blobs(void) {
     strvec_push(&ids, b);
     strvec_push(&ids, a);
     strvec_push(&ids, "unknown");
-    CHECK(tsp_conn_ensure_blobs(c, &none) && f.out.n == 0);
-    CHECK(!tsp_conn_ensure_blobs(c, &ids) && !tsp_conn_ensure_blobs(c, &ids) && f.out.n == 1);
+    tsp_conn_ensure_blobs(c, &none);
+    CHECK(f.out.n == 0);
+    tsp_conn_ensure_blobs(c, &ids);
+    tsp_conn_ensure_blobs(c, &ids); /* asked about already */
+    CHECK(f.out.n == 1);
     char *want = xasprintf("\x1b_tsp;q;{\"q\":\"blobs\",\"ids\":[\"%s\",\"%s\"]}\x1b\\", a, b);
     CHECK_STR(f.out.v[0], want);
     free(want);
-    f.env = 0;
     char *have = xasprintf("{\"r\":\"blobs\",\"have\":[\"%s\",\"other\"]}", b);
     feed(c, "r", have);
     free(have);
-    CHECK(f.out.n == 2 && f.env == 1 && tsp_conn_ensure_blobs(c, &ids));
+    tsp_conn_ensure_blobs(c, &ids);
+    CHECK(f.out.n == 2);
     want = xasprintf("\x1b_tsp;b;id=%s;mime=image/png;YWJj\x1b\\", a);
     CHECK_STR(f.out.v[1], want);
     /* the terminal dropped them: each is sent once more */
@@ -497,16 +500,21 @@ static void test_blobs(void) {
     strvec_t one = {0}, two = {0};
     strvec_push(&one, a);
     strvec_push(&two, b);
-    CHECK(!tsp_conn_ensure_blobs(c, &one) && tsp_conn_tick(c) == 3000);
-    CHECK(tsp_conn_ensure_blobs(c, &two) && f.out.n == 2);
+    tsp_conn_ensure_blobs(c, &one);
+    CHECK(tsp_conn_tick(c) == 3000);
+    tsp_conn_ensure_blobs(c, &two);
+    CHECK(f.out.n == 2);
     f.now += 3000;
-    CHECK(tsp_conn_tick(c) == -1 && f.out.n == 3 && str_eq(f.out.v[2], want) && tsp_conn_ensure_blobs(c, &one));
+    CHECK(tsp_conn_tick(c) == -1);
+    tsp_conn_ensure_blobs(c, &one);
+    CHECK(f.out.n == 3 && str_eq(f.out.v[2], want));
     end_fake(&f, c);
 
     /* a terminal without the feature is not asked */
     c = connect_fake(&f, true);
     feed(c, "r", HELLO);
-    CHECK(tsp_conn_ensure_blobs(c, &one) && f.out.n == 1 && str_eq(f.out.v[0], want));
+    tsp_conn_ensure_blobs(c, &one);
+    CHECK(f.out.n == 1 && str_eq(f.out.v[0], want));
     end_fake(&f, c);
     free(want);
     strvec_free(&one);

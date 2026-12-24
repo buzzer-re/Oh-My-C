@@ -57,17 +57,17 @@ bool tsp_conn_checkout_shown(const tsp_conn_t *c);
 int tsp_conn_hour12(const tsp_conn_t *c); /* -1: not said */
 void tsp_conn_set_size(tsp_conn_t *c, int cols); /* the driver's, until the terminal reports its own */
 void tsp_conn_set_dark(tsp_conn_t *c, bool dark); /* the driver's, until the hello reply */
-/* called after any of these, the state or an open blob query changed; every function added is called */
+/* called after any of these or the state changed; every function added is called */
 void tsp_conn_on_env(tsp_conn_t *c, void (*fn)(void *ud), void *ud);
 
 /* `verb`: "o", "f", "s", "x", "q" with a JSON body. Chunked to the negotiated limit. */
 void tsp_conn_send(tsp_conn_t *c, const char *verb, const char *body, size_t n);
 
-/* Blobs are named by the hex SHA-256 of their bytes. Registering copies them once per process; a connection sends a blob
- * before the first frame that names it, asks the terminal once which it already holds, and sends it again when the
- * terminal dropped it. */
+/* Blobs are named by the hex SHA-256 of their bytes. Registering copies them once per process; a connection sends each blob
+ * once and again when the terminal dropped it. */
 void tsp_blob_register(const void *data, size_t n, const char *mime, char id[65]);
-/* True when frames naming `ids` may go out now; false while the terminal is being asked: call again once `on_env` ran. */
-bool tsp_conn_ensure_blobs(tsp_conn_t *c, const strvec_t *ids);
+/* Call before sending the frame that names them; the frame goes out right after. The first call asks the terminal which it
+ * holds and uploads the rest when it answers (or after 3 s); later calls upload at once. */
+void tsp_conn_ensure_blobs(tsp_conn_t *c, const strvec_t *ids);
 
 #endif
