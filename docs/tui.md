@@ -260,6 +260,29 @@ Its frame is drawn by a composer style, one of omp's 8
 shapes: `box`, `band` (default), `claude`, `pi`, `borderless`, `rule`, `field`, `rail`
 (`composer.shape`).
 
+### Native drawing (`native/reconcile.c`, `backend.c`, `screens.c`)
+
+In a Tern terminal the UI tree (`node.h`) is not painted: it is described to the terminal, which lays it out, scrolls and
+animates it. `native/backend.h` is the interface: a program opens it on a connection, changes its nodes, and calls
+`tui_native_flush()` once per round of its loop. No host uses it yet.
+
+- `reconcile.c` turns what changed into the fewest frame ops. It keeps a record per described node (wire id, the props last
+  sent, the node's revisions) and compares revisions on the way down, so an unchanged subtree costs one comparison: a frame
+  for one changed block among 5,000 takes about 20 µs. Wire ids are omp's keypaths. Overlays and pickers declared in main or
+  dock are hoisted into layer. A settled main block keeps only a fingerprint; when it changes after all it is described
+  again under its id. A `canvas` goes out as `rows` painted at the terminal's width.
+  A resize repaints live canvases only: call `tui_node_touch()` on a settled one that should follow.
+- `backend.c` is one surface: frames of at most 512 KiB, the terminal's credits (one while a large change is split), a reset
+  after 5 s without an acknowledgement, and frames that echo input ahead of a slow terminal's acknowledgements (two past the
+  credits; frames older than 250 ms stop counting). When the terminal loses a message the surface is described again in
+  place, at most once a second; when it loses the surface it is opened again, once. The terminal's events go to the node
+  they name and up its ancestors. Keys go up from the focused node, then to its widget, then to the program.
+- `screens.c` holds the inline surface of the session and at most one screen surface over it: for a page (a full-size
+  `overlay` with a `page` prop) or in place of a parked transcript.
+- `icons.c` splits Nerd Font glyphs off as icon spans, `measure.c` estimates rows (a tall sheet fills a pane narrower than
+  100 columns), `stylesheets.c` holds the CSS sheets sent once per surface, and `mdstream.c` closes what is still open at the
+  end of streaming Markdown.
+
 ### Theme, color and symbols
 
 - `theme.c`: named color slots (`TUI_THEME_SLOTS`) with omp's theme keys. omp's JSON theme format is

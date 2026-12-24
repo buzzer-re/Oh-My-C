@@ -234,6 +234,8 @@ usually because Bun, npm packages or Rust crates provide it in omp.
 |---|---|
 | `tui/render.c` | `tui/src/tui.ts` (component tree, differential renderer, overlays) |
 | `tui/term.c`, `keys.c` | `terminal.ts`, `keys.ts`, `stdin-buffer.ts`, `keybindings.ts` |
+| `tui/native/reconcile.c`, `backend.c`, `screens.c`, `icons.c`, `measure.c`, `stylesheets.c` | `tui/src/native/` files of the same names |
+| `tui/mdstream.c` | `tui/src/text/markdown/stream.ts` (what the native backend uses of it) |
 | `tui/editor.c`, `composer.c` | `editor-component.ts`, `components/composer/*`, `autocomplete.ts` |
 | `tui/mention.c`, `ui/mentions.c` | `autocomplete/mentions/*`, `ui/styles/composer/popup.ts` (mention picker), `ui/composer/mention-chips.ts` |
 | `tools/git_url.c`, `tools/session_url.c` | `internal-urls/git-protocol.ts`, `internal-urls/session-protocol.ts` |
