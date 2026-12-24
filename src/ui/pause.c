@@ -76,7 +76,7 @@ static char *collapse_ws(const char *s) {
 
 static char *interrupt_key(void) {
     const strvec_t *keys = tui_keybindings_get(tui_keybindings_global(), "app.interrupt");
-    return ui_key_hint(keys && keys->n ? keys->v[0] : "escape");
+    return tui_key_hint(keys && keys->n ? keys->v[0] : "escape");
 }
 
 /* renderPauseScreen: exactly `height` rows, vertically centered */
@@ -187,7 +187,7 @@ void ui_pause_render(int width, int height, int64_t elapsed_ms, const char *sess
         push_center(&content, TUI_TC_DIM, false, pf, width);
         free(pf);
         strvec_push(&content, "");
-        char *en = ui_key_hint("enter"), *sp = ui_key_hint("space");
+        char *en = tui_key_hint("enter"), *sp = tui_key_hint("space");
         char *hint = xasprintf("%s \xc2\xb7 %s \xc2\xb7 %s \xe2\x80\x94 resume", esc, en, sp);
         push_center(&content, TUI_TC_DIM, false, hint, width);
         free(hint), free(en), free(sp);

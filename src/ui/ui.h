@@ -18,6 +18,7 @@
 #include "tui/ansi.h"
 #include "tui/components.h"
 #include "tui/editor.h"
+#include "tui/keyhint.h"
 #include "tui/markdown.h"
 #include "tui/render.h"
 #include "tui/symbols.h"
@@ -389,7 +390,6 @@ void ui_statusline_vcs_mark(void);
 void ui_statusline_vcs_settle(ui_t *u);
 void ui_statusline_refresh_vcs(ui_t *u);
 void ui_picker_age(int64_t at_ms, char *buf, size_t n); /* pickerAge: now, 5m, 3h, 2d, 1w, 4mo, 2y */
-char *ui_key_hint(const char *key);         /* "shift+tab" -> "⇧⇥" (active symbol preset) */
 bool ui_terminal_is_mac(void);                 /* the terminal runs on a Mac (also over ssh / from a VM) */
 char *ui_key_hint_terminal(const char *key); /* a terminal-side chord (Cmd+click): Mac labels in a Mac terminal */
 char *ui_key_hint_ascii(const char *key);   /* the same in the ascii preset: "Shift+Tab" (setup's keyLabel) */

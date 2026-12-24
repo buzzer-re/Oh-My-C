@@ -129,7 +129,7 @@ static void sinfo_render(tui_component_t *c, int width, strvec_t *out) {
     }
     strvec_free(&lines);
     strvec_push_own(out, ui_box_divider(width));
-    char *up = ui_key_hint("up"), *down = ui_key_hint("down"), *cancel = ui_editor_key("tui.select.cancel");
+    char *up = tui_key_hint("up"), *down = tui_key_hint("down"), *cancel = ui_editor_key("tui.select.cancel");
     char *hint = xasprintf("%s/%s scroll \xc2\xb7 %s close", up, down, cancel);
     char *th = tui_truncate_to_width(hint, inner, NULL), *dh = S(TUI_TC_DIM, th);
     strvec_push_own(out, ui_box_row(dh, width));
@@ -625,7 +625,7 @@ static void jobs_report(ui_t *u, bool full) {
             const json_t *j = r->job;
             const char *id = json_get_str(j, "id") ? json_get_str(j, "id") : "";
             int64_t ended = json_get_int(j, "endedAt", 0), started = json_get_int(j, "startedAt", now);
-            char *dur = tc_format_duration(MAX(0, (ended ? ended : now) - started));
+            char *dur = fmt_duration(MAX(0, (ended ? ended : now) - started));
             char *type = xasprintf("[%s]", json_get_str(j, "type") ? json_get_str(j, "type") : "");
             char *did = S(TUI_TC_DIM, id), *dt = S(TUI_TC_DIM, type), *stt = job_status(json_get_str(j, "status"));
             char *pd = xasprintf("(%s)", dur), *dd = S(TUI_TC_DIM, pd);

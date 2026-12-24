@@ -1004,7 +1004,7 @@ static void publish_output(aref_t *r, const char *text, bool initial, bool ok) {
     pthread_mutex_unlock(&g_mu);
 }
 
-static char *fmt_duration(int64_t ms) {
+static char *run_duration(int64_t ms) {
     if (ms < 1000) return xasprintf("%lldms", (long long)ms);
     int64_t s = ms / 1000;
     if (s < 60) return xasprintf("%.1fs", (double)ms / 1000.0);
@@ -1026,7 +1026,7 @@ static char *render_summary_ex(const char *id, const char *agent, const char *st
     json_set_str(c, "status", status);
     if (model && *model) json_set_str(c, "model", model);
     json_set_bool(c, "fallback", fallback);
-    char *d = fmt_duration(dur_ms);
+    char *d = run_duration(dur_ms);
     json_set_str(c, "duration", d);
     free(d);
     char *out = str_trim(output ? output : "");
@@ -2509,7 +2509,7 @@ char *agents_read_output(const char *id_and_path, char **err) {
         res = path ? json_path_extract(r->output, path, err) : xstrdup(r->output);
     } else if (!r->is_main && r->has_output && r->running) {
         /* agent-url-superseded.md: the file is the previous run's result; unmarked, a reader takes it as current */
-        char *age = fmt_duration(now_ms() - r->published_at);
+        char *age = run_duration(now_ms() - r->published_at);
         json_t *c = json_obj();
         json_set_str(c, "id", r->id);
         json_set_str(c, "age", age);

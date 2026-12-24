@@ -346,7 +346,7 @@ void tc_wait(const tc_call_t *c, int width, strvec_t *out) {
                 sb_appendf(&oc, "%s%s", dot, ec);
                 free(ec);
             }
-            char *du = tc_format_duration(json_get_int(j, "durationMs", 0));
+            char *du = fmt_duration(json_get_int(j, "durationMs", 0));
             char *dd = tc_fg(TUI_TC_DIM, du);
             sb_appendf(&oc, "%s%s", dot, dd);
             char *pre = xasprintf("%s ", icon);
@@ -438,7 +438,7 @@ void tc_wait(const tc_call_t *c, int width, strvec_t *out) {
             char *tb0 = xasprintf("%s%s%s", tc_sym("format.bracketLeft"), json_get_str(j, "type") ? json_get_str(j, "type") : "job",
                                   tc_sym("format.bracketRight"));
             char *tb = tc_fg(status_color(st), tb0);
-            char *du = tc_format_duration(json_get_int(j, "durationMs", 0));
+            char *du = fmt_duration(json_get_int(j, "durationMs", 0));
             char *dd = tc_fg(TUI_TC_DIM, du);
             char *suffix = xasprintf("%s%s", dot, dd);
             char *probe = xasprintf("%s %s %s", sb_cstr(&icon), tb, suffix);

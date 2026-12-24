@@ -1,5 +1,5 @@
 /* tc_files.c - read (grouped), write and edit cards (port of omp chat/read-tool-group.ts,
- * tools/write.ts, tools/edit.ts and chrome/diff.ts). */
+ * tools/write.ts and tools/edit.ts). */
 #include "ui/tools/tc.h"
 
 #include "core/fs.h"
@@ -10,6 +10,7 @@
 #include <ctype.h>
 
 #include "tui/ansi.h"
+#include "tui/diff.h"
 #include "tui/markdown.h"
 
 /* ---------- read group ---------- */
@@ -766,7 +767,7 @@ static void cancelled_rows(const json_t *proc, strvec_t *rows) {
             char *type = fg_bracketed(tslot, json_get_str(job, "type") ? json_get_str(job, "type") : "job");
             char *cid = tc_clean_text(id), *ids = tc_fg(TUI_TC_TOOL_OUTPUT, cid);
             char *cl = tc_clean_text(json_get_str(job, "label") ? json_get_str(job, "label") : ""), *lab = tc_fg(TUI_TC_DIM, cl);
-            char *dur = tc_format_duration(json_get_int(job, "durationMs", 0)), *durs = tc_fg(TUI_TC_DIM, dur);
+            char *dur = fmt_duration(json_get_int(job, "durationMs", 0)), *durs = tc_fg(TUI_TC_DIM, dur);
             strvec_push_own(rows, xasprintf("  %s %s %s %s %s %s %s", br, icon, type, ids, lab, durs, badge));
             free(durs), free(dur), free(lab), free(cl), free(ids), free(cid), free(type), free(icon);
         }
@@ -860,7 +861,7 @@ static void daemon_facts(const json_t *daemon, strvec_t *meta) {
     if (json_get(daemon, "startedAt")) {
         bool exited = json_get(daemon, "exitedAt") != NULL;
         int64_t end = exited ? json_get_int(daemon, "exitedAt", 0) : now_ms();
-        char *dur = tc_format_duration(MAX(0, end - json_get_int(daemon, "startedAt", 0)));
+        char *dur = fmt_duration(MAX(0, end - json_get_int(daemon, "startedAt", 0)));
         strvec_push_own(meta, xasprintf("%s %s", exited ? "ran" : "up", dur));
         free(dur);
     }
@@ -1084,414 +1085,6 @@ void tc_write(const tc_call_t *c, int width, strvec_t *out) {
     free(fp);
 }
 
-/* ---------- diff rendering (chrome/diff.ts) ---------- */
-
-typedef struct {
-    char prefix; /* '+', '-', ' ' */
-    char *num;   /* may be "" */
-    char *content;
-} dline_t;
-
-static bool parse_diff_line(const char *line, dline_t *d) {
-    if (!line[0] || !strchr("+- ", line[0])) return false;
-    const char *p = line + 1;
-    const char *q = p;
-    while (*q == ' ') q++;
-    const char *digits = q;
-    while (isdigit((unsigned char)*q)) q++;
-    if (q > digits && *q == '|') {
-        d->prefix = line[0];
-        d->num = xstrndup(p, (size_t)(q - p));
-        d->content = xstrdup(q + 1);
-        return true;
-    }
-    /* legacy: "+123 content" or "+content" */
-    q = p;
-    while (*q == ' ') q++;
-    digits = q;
-    while (isdigit((unsigned char)*q)) q++;
-    d->prefix = line[0];
-    if (q > digits && *q == ' ') {
-        d->num = xstrndup(p, (size_t)(q - p));
-        d->content = xstrdup(q + 1);
-    } else {
-        d->num = xstrdup("");
-        d->content = xstrdup(p);
-    }
-    return true;
-}
-
-static char *visualize_indent(const char *text) {
-    size_t n = strspn(text, " \t");
-    if (n == 0) return tc_replace_tabs(text);
-    sb_t b = SB_INIT;
-    for (size_t i = 0; i < n; i++) {
-        if (text[i] == '\t') sb_append(&b, "\x1b[2m \xe2\x86\x92 \x1b[22m");
-        else sb_append(&b, "\x1b[2m\xc2\xb7\x1b[22m");
-    }
-    char *rest = tc_replace_tabs(text + n);
-    sb_append(&b, rest);
-    free(rest);
-    return sb_detach(&b);
-}
-
-/* scripts written without spaces between words (Thai, Lao, Myanmar, Khmer, Tai, CJK, kana, Bopomofo, Yi): one token
- * per character (omp 7f55a89f5a is_unspaced_script) */
-static bool unspaced_script(uint32_t cp) {
-    return (cp >= 0x0E00 && cp <= 0x0EFF) || (cp >= 0x1000 && cp <= 0x109F) || (cp >= 0x1780 && cp <= 0x17FF) ||
-           (cp >= 0x1950 && cp <= 0x19FF) || (cp >= 0x1A20 && cp <= 0x1AAF) || (cp >= 0x2E80 && cp <= 0x2FDF) ||
-           (cp >= 0x3000 && cp <= 0x31FF) || (cp >= 0x3400 && cp <= 0x4DBF) || (cp >= 0x4E00 && cp <= 0x9FFF) ||
-           (cp >= 0xA000 && cp <= 0xA4CF) || (cp >= 0xA9E0 && cp <= 0xA9FF) || (cp >= 0xAA60 && cp <= 0xAADF) ||
-           (cp >= 0xF900 && cp <= 0xFAFF) || (cp >= 0xFF66 && cp <= 0xFF9F) || (cp >= 0x16FE0 && cp <= 0x16FFF) ||
-           (cp >= 0x1AFF0 && cp <= 0x1B16F) || (cp >= 0x20000 && cp <= 0x3FFFF);
-}
-
-/* is_word_char for non-ASCII: letters, digits and in-word marks of spaced scripts. Without Unicode property tables the
- * punctuation, symbol and emoji blocks stand for the non-alphanumeric code points; ZWNJ/ZWJ join words */
-static bool nonascii_word_char(uint32_t cp) {
-    if (unspaced_script(cp)) return false;
-    if (cp == 0x200C || cp == 0x200D) return true;
-    if ((cp >= 0x80 && cp <= 0xBF && cp != 0xAA && cp != 0xB2 && cp != 0xB3 && cp != 0xB5 && cp != 0xB9 && cp != 0xBA) ||
-        cp == 0xD7 || cp == 0xF7)
-        return false;
-    if ((cp >= 0x2000 && cp <= 0x2BFF) || (cp >= 0x2E00 && cp <= 0x2E7F) || (cp >= 0xFE10 && cp <= 0xFE1F) ||
-        (cp >= 0xFE30 && cp <= 0xFE6F) || (cp >= 0xFF00 && cp <= 0xFF0F) || (cp >= 0xFF1A && cp <= 0xFF20) ||
-        (cp >= 0xFF3B && cp <= 0xFF40) || (cp >= 0xFF5B && cp <= 0xFF65) || (cp >= 0x1F000 && cp <= 0x1FAFF))
-        return false;
-    return true;
-}
-
-/* word tokens: runs of word chars, runs of whitespace, single punctuation and unspaced-script characters */
-static void tokenize(const char *s, strvec_t *out) {
-    const char *p = s;
-    while (*p) {
-        const char *q = p;
-        unsigned char c = (unsigned char)*p;
-        uint32_t cp;
-        size_t cl = c >= 0x80 ? (size_t)utf8_decode(p, strlen(p), &cp) : 1;
-        if (!cl) cl = 1;
-        if (isspace(c)) {
-            while (*q && isspace((unsigned char)*q)) q++;
-        } else if (isalnum(c) || c == '_' || (c >= 0x80 && nonascii_word_char(cp))) {
-            while (*q) {
-                unsigned char d = (unsigned char)*q;
-                if (d < 0x80) {
-                    if (!(isalnum(d) || d == '_')) break;
-                    q++;
-                    continue;
-                }
-                uint32_t dc;
-                size_t dl = (size_t)utf8_decode(q, strlen(q), &dc);
-                if (!dl || !nonascii_word_char(dc)) break;
-                q += dl;
-            }
-        } else q += cl;
-        strvec_push_own(out, xstrndup(p, (size_t)(q - p)));
-        p = q;
-    }
-}
-
-/* diffWords treats whitespace as equal for matching: two tokens match when equal or both whitespace */
-static bool tok_eq(const char *a, const char *b) {
-    if (!strcmp(a, b)) return true;
-    return isspace((unsigned char)a[0]) && isspace((unsigned char)b[0]);
-}
-
-/* withinWordBudget (omp 6d1f6ddfa6, 7f42c36046): an estimate of the changed tokens outside the identical ends; ASCII
- * word runs count once, other non-space code points one each. Past 128 the replacement is left unmarked. */
-#define WORD_EDIT_BUDGET 128
-static bool within_word_budget(const char *a, const char *b) {
-    size_t la = strlen(a), lb = strlen(b);
-    if (la + lb <= WORD_EDIT_BUDGET) return true;
-    size_t end = MIN(la, lb), start = 0, suffix = 0;
-    while (start < end && a[start] == b[start]) start++;
-    while (suffix < end - start && a[la - 1 - suffix] == b[lb - 1 - suffix]) suffix++;
-    if (la + lb - 2 * (start + suffix) <= WORD_EDIT_BUDGET) return true;
-    int left = WORD_EDIT_BUDGET;
-    const char *sides[2] = {a, b};
-    size_t lens[2] = {la, lb};
-    for (int s = 0; s < 2; s++) {
-        const char *p = sides[s] + start, *e = sides[s] + lens[s] - suffix;
-        while (p < e) {
-            unsigned char c = (unsigned char)*p;
-            if (isalnum(c) || c == '_') {
-                while (p < e && (isalnum((unsigned char)*p) || *p == '_')) p++;
-            } else if (isspace(c)) {
-                p++;
-                continue;
-            } else {
-                uint32_t cp;
-                int k = utf8_decode(p, (size_t)(e - p), &cp);
-                p += k > 0 ? k : 1;
-            }
-            if (--left < 0) return false;
-        }
-    }
-    return true;
-}
-
-/* changedWordRuns via token LCS: inverse on changed tokens (each side's first change keeps its leading whitespace
- * plain). Each side keeps its exact text; whitespace never counts as a change (diffWords). Identical sides and
- * replacements past the word budget stay unmarked. */
-static void intra_line(const char *old_s, const char *new_s, char **rem, char **add) {
-    if (!strcmp(old_s, new_s) || !within_word_budget(old_s, new_s)) {
-        *rem = xstrdup(old_s);
-        *add = xstrdup(new_s);
-        return;
-    }
-    strvec_t a = {0}, b = {0};
-    tokenize(old_s, &a);
-    tokenize(new_s, &b);
-    /* identical ends stay out of the LCS table */
-    size_t pre = 0;
-    while (pre < a.n && pre < b.n && tok_eq(a.v[pre], b.v[pre])) pre++;
-    size_t suf = 0;
-    while (suf < a.n - pre && suf < b.n - pre && tok_eq(a.v[a.n - 1 - suf], b.v[b.n - 1 - suf])) suf++;
-    size_t n = a.n - pre - suf, m = b.n - pre - suf;
-    if (n * m > 250000) {
-        *rem = xstrdup(old_s);
-        *add = xstrdup(new_s);
-        strvec_free(&a);
-        strvec_free(&b);
-        return;
-    }
-    char **av = a.v + pre, **bv = b.v + pre;
-    int *L = xcalloc((n + 1) * (m + 1), sizeof(int));
-#define LL(i, j) L[(i) * (m + 1) + (j)]
-    for (size_t i = n; i-- > 0;)
-        for (size_t j = m; j-- > 0;)
-            LL(i, j) = tok_eq(av[i], bv[j]) ? LL(i + 1, j + 1) + 1 : MAX(LL(i + 1, j), LL(i, j + 1));
-    sb_t rb = SB_INIT, ab = SB_INIT;
-    for (size_t k = 0; k < pre; k++) {
-        sb_append(&rb, a.v[k]);
-        sb_append(&ab, b.v[k]);
-    }
-    bool first_r = true, first_a = true;
-    size_t i = 0, j = 0;
-    /* group consecutive removed/added tokens into parts like jsdiff */
-    sb_t pr = SB_INIT, pa = SB_INIT;
-#define FLUSH_PARTS()                                                         \
-    do {                                                                      \
-        if (pr.len) {                                                         \
-            const char *v = sb_cstr(&pr);                                     \
-            if (first_r) {                                                    \
-                size_t ws = strspn(v, " \t");                                 \
-                sb_appendn(&rb, v, ws);                                       \
-                v += ws;                                                      \
-                first_r = false;                                              \
-            }                                                                 \
-            if (*v) {                                                         \
-                char *iv = tui_inverse(v);                                    \
-                sb_append(&rb, iv);                                           \
-                free(iv);                                                     \
-            }                                                                 \
-            sb_clear(&pr);                                                    \
-        }                                                                     \
-        if (pa.len) {                                                         \
-            const char *v = sb_cstr(&pa);                                     \
-            if (first_a) {                                                    \
-                size_t ws = strspn(v, " \t");                                 \
-                sb_appendn(&ab, v, ws);                                       \
-                v += ws;                                                      \
-                first_a = false;                                              \
-            }                                                                 \
-            if (*v) {                                                         \
-                char *iv = tui_inverse(v);                                    \
-                sb_append(&ab, iv);                                           \
-                free(iv);                                                     \
-            }                                                                 \
-            sb_clear(&pa);                                                    \
-        }                                                                     \
-    } while (0)
-    while (i < n || j < m) {
-        if (i < n && j < m && tok_eq(av[i], bv[j])) {
-            FLUSH_PARTS();
-            sb_append(&rb, av[i]);
-            sb_append(&ab, bv[j]);
-            i++;
-            j++;
-        } else if (j < m && (i == n || LL(i, j + 1) >= LL(i + 1, j))) {
-            sb_append(&pa, bv[j++]);
-        } else {
-            sb_append(&pr, av[i++]);
-        }
-    }
-    FLUSH_PARTS();
-#undef FLUSH_PARTS
-#undef LL
-    for (size_t k = a.n - suf; k < a.n; k++) sb_append(&rb, a.v[k]);
-    for (size_t k = b.n - suf; k < b.n; k++) sb_append(&ab, b.v[k]);
-    free(L);
-    sb_free(&pr);
-    sb_free(&pa);
-    *rem = sb_detach(&rb);
-    *add = sb_detach(&ab);
-    strvec_free(&a);
-    strvec_free(&b);
-}
-
-static char *code_frame(char marker, const char *num, const char *content, int lnw) {
-    char *mt = marker == ' ' ? xstrdup("") : xasprintf("%c", marker);
-    char *nt = str_trim(num);
-    char *g = *mt && *nt ? xasprintf("%s%s", mt, nt) : *nt ? xstrdup(nt) : xstrdup(mt);
-    char *r = xasprintf("%*s\xe2\x94\x82%s", lnw + 1, g, content);
-    free(g);
-    free(nt);
-    free(mt);
-    return r;
-}
-
-void tc_render_diff(const char *diff, const char *path, strvec_t *out) {
-    strvec_t lines = {0};
-    tc_split_lines(diff ? diff : "", &lines);
-    int lnw = 3;
-    VEC(dline_t) pl = {0};
-    VEC(bool) okv = {0};
-    for (size_t i = 0; i < lines.n; i++) {
-        dline_t d = {0};
-        bool ok = parse_diff_line(lines.v[i], &d);
-        if (ok) {
-            char *t = str_trim(d.num);
-            lnw = MAX(lnw, (int)strlen(t));
-            free(t);
-        }
-        vec_push(&pl, d);
-        vec_push(&okv, ok);
-    }
-    /* context highlighting by language */
-    const char *lang = path ? tui_lang_from_path(path) : NULL;
-    char **ctx_hl = xcalloc(lines.n + 1, sizeof(char *));
-    if (lang && strcmp(lang, "text")) {
-        size_t i = 0;
-        while (i < lines.n) {
-            if (!okv.v[i] || pl.v[i].prefix != ' ' || !strcmp(pl.v[i].content, "...") || !strcmp(pl.v[i].content, "\xe2\x80\xa6")) {
-                i++;
-                continue;
-            }
-            size_t j = i;
-            sb_t run = SB_INIT;
-            while (j < lines.n && okv.v[j] && pl.v[j].prefix == ' ' && strcmp(pl.v[j].content, "...") &&
-                   strcmp(pl.v[j].content, "\xe2\x80\xa6")) {
-                if (j > i) sb_putc(&run, '\n');
-                sb_append(&run, pl.v[j].content);
-                j++;
-            }
-            if (tui_highlight_supported(lang)) {
-                strvec_t hl = {0};
-                tc_highlight(sb_cstr(&run), lang, &hl);
-                for (size_t k = i; k < j && k - i < hl.n; k++) ctx_hl[k] = xstrdup(hl.v[k - i]);
-                strvec_free(&hl);
-            }
-            sb_free(&run);
-            i = j;
-        }
-    }
-    char prev[32] = "";
-    size_t i = 0;
-    while (i < lines.n) {
-        if (!okv.v[i]) {
-            prev[0] = 0;
-            char *t = str_trim(lines.v[i]);
-            bool gap = !*t || !strcmp(t, "...") || !strcmp(t, "\xe2\x80\xa6");
-            char *rt = tc_replace_tabs(lines.v[i]);
-            strvec_push_own(out, tc_fg(TUI_TC_TOOL_DIFF_CONTEXT, gap ? "\xe2\x80\xa6" : rt));
-            free(rt);
-            free(t);
-            i++;
-            continue;
-        }
-        dline_t *d = &pl.v[i];
-        if (d->prefix == '-') {
-            size_t rs = i;
-            while (i < lines.n && okv.v[i] && pl.v[i].prefix == '-') i++;
-            size_t re = i, as = i;
-            while (i < lines.n && okv.v[i] && pl.v[i].prefix == '+') i++;
-            size_t ae = i;
-            if (re - rs == 1 && ae - as == 1) {
-                /* runs on each side's own text, tabs included, so the indent shows as written (omp 7f42c36046) */
-                const char *ro = pl.v[rs].content, *ao = pl.v[as].content;
-                char *rl, *al;
-                intra_line(ro, ao, &rl, &al);
-                char *rv = visualize_indent(rl), *av = visualize_indent(al);
-                char *l1 = NULL, *l2 = NULL;
-                /* line-number dedup (single-line replacement repeats N) */
-                {
-                    char *tn = str_trim(pl.v[rs].num);
-                    if (!*tn) {
-                        prev[0] = 0;
-                        l1 = xasprintf("-%s", rv);
-                    } else {
-                        const char *dn = !strcmp(tn, prev) ? "" : tn;
-                        l1 = code_frame('-', dn, rv, lnw);
-                        snprintf(prev, sizeof prev, "%s", tn);
-                    }
-                    free(tn);
-                    tn = str_trim(pl.v[as].num);
-                    if (!*tn) {
-                        prev[0] = 0;
-                        l2 = xasprintf("+%s", av);
-                    } else {
-                        const char *dn = !strcmp(tn, prev) ? "" : tn;
-                        l2 = code_frame('+', dn, av, lnw);
-                        snprintf(prev, sizeof prev, "%s", tn);
-                    }
-                    free(tn);
-                }
-                strvec_push_own(out, tc_fg(TUI_TC_TOOL_DIFF_REMOVED, l1));
-                strvec_push_own(out, tc_fg(TUI_TC_TOOL_DIFF_ADDED, l2));
-                free(l1);
-                free(l2);
-                free(rv);
-                free(av);
-                free(rl);
-                free(al);
-            } else {
-                for (size_t k = rs; k < ae; k++) {
-                    char *v = visualize_indent(pl.v[k].content);
-                    char *tn = str_trim(pl.v[k].num);
-                    char *l;
-                    if (!*tn) {
-                        prev[0] = 0;
-                        l = xasprintf("%c%s", pl.v[k].prefix, v);
-                    } else {
-                        l = code_frame(pl.v[k].prefix, !strcmp(tn, prev) ? "" : tn, v, lnw);
-                        snprintf(prev, sizeof prev, "%s", tn);
-                    }
-                    strvec_push_own(out, tc_fg(pl.v[k].prefix == '-' ? TUI_TC_TOOL_DIFF_REMOVED : TUI_TC_TOOL_DIFF_ADDED, l));
-                    free(l);
-                    free(tn);
-                    free(v);
-                }
-            }
-            continue;
-        }
-        char *v = d->prefix == ' ' && ctx_hl[i] ? tc_replace_tabs(ctx_hl[i]) : visualize_indent(d->content);
-        char *tn = str_trim(d->num);
-        char *l;
-        if (!*tn) {
-            prev[0] = 0;
-            l = xasprintf("%c%s", d->prefix, v);
-        } else {
-            l = code_frame(d->prefix, !strcmp(tn, prev) ? "" : tn, v, lnw);
-            snprintf(prev, sizeof prev, "%s", tn);
-        }
-        strvec_push_own(out, tc_fg(d->prefix == '+' ? TUI_TC_TOOL_DIFF_ADDED : TUI_TC_TOOL_DIFF_CONTEXT, l));
-        free(l);
-        free(tn);
-        free(v);
-        i++;
-    }
-    for (size_t k = 0; k < pl.n; k++) {
-        free(pl.v[k].num);
-        free(pl.v[k].content);
-        free(ctx_hl[k]);
-    }
-    free(ctx_hl);
-    vec_free(&pl);
-    vec_free(&okv);
-    strvec_free(&lines);
-}
-
 /* ---------- edit ---------- */
 
 static void diff_stats(const char *diff, int *added, int *removed, int *hunks) {
@@ -1607,58 +1200,6 @@ static char *edit_header(int width, const char *cwd, const char *title, tc_statu
     return res;
 }
 
-/* wrapEditRendererLine: wrap diff rows keeping the `N│` gutter */
-static void wrap_edit_line(const char *line, int width, strvec_t *out) {
-    if (!*line) {
-        strvec_push(out, "");
-        return;
-    }
-    /* leading SGR */
-    const char *p = line;
-    while (p[0] == 0x1b && p[1] == '[') {
-        const char *m = p + 2;
-        while (*m && (isdigit((unsigned char)*m) || *m == ';')) m++;
-        if (*m != 'm') break;
-        p = m + 1;
-    }
-    char *start = xstrndup(line, (size_t)(p - line));
-    char *body = xstrdup(p);
-    size_t bl = strlen(body);
-    if (bl >= 5 && !strcmp(body + bl - 5, "\x1b[39m")) body[bl - 5] = 0;
-    /* gutter: spaces, optional +/-, spaces, digits, then │ */
-    const char *q = body;
-    while (*q == ' ') q++;
-    if (*q == '+' || *q == '-') q++;
-    while (*q == ' ') q++;
-    while (isdigit((unsigned char)*q)) q++;
-    if (q == body || !str_starts(q, "\xe2\x94\x82")) {
-        tui_wrap_text_with_ansi(line, MAX(1, width), out);
-        free(start);
-        free(body);
-        return;
-    }
-    char *prefix = xstrndup(body, (size_t)(q - body) + 3);
-    int pw = tui_visible_width(prefix);
-    strvec_t wl = {0};
-    tui_wrap_text_with_ansi(q + 3, MAX(1, width - pw), &wl);
-    for (size_t i = 0; i < wl.n; i++) {
-        if (i == 0) strvec_push_own(out, xasprintf("%s%s%s\x1b[27m\x1b[39m", start, prefix, wl.v[i]));
-        else {
-            sb_t b = SB_INIT;
-            sb_append(&b, start);
-            tui_sb_spaces(&b, MAX(0, pw - 1));
-            sb_append(&b, "\xe2\x94\x82");
-            sb_append(&b, wl.v[i]);
-            sb_append(&b, "\x1b[27m\x1b[39m");
-            strvec_push_own(out, sb_detach(&b));
-        }
-    }
-    strvec_free(&wl);
-    free(prefix);
-    free(start);
-    free(body);
-}
-
 /* truncateDiffByHunk (head mode) */
 static char *truncate_diff(const char *diff, int max_hunks, int max_lines, int *hidden_hunks, int *hidden_lines) {
     strvec_t l = {0};
@@ -1772,12 +1313,12 @@ void tc_edit(const tc_call_t *c, int width, strvec_t *out) {
         int hh = 0, hl = 0;
         char *shown = c->expanded ? xstrdup(diff) : truncate_diff(diff, 8, 40, &hh, &hl);
         strvec_t rd = {0};
-        tc_render_diff(shown, raw_path, &rd);
+        tui_diff_rows(shown, raw_path, NULL, &rd);
         strvec_t rows = {0};
         size_t complete = 0;
         for (size_t i = 0; i < rd.n; i++) {
             strvec_t w = {0};
-            wrap_edit_line(rd.v[i], inner, &w);
+            tui_diff_wrap_row(rd.v[i], inner, &w);
             if (c->expanded || rows.n + w.n <= 40) {
                 for (size_t k = 0; k < w.n; k++) strvec_push(&rows, w.v[k]);
                 complete++;

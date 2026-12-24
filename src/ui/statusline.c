@@ -115,25 +115,16 @@ const char *ui_composer_shape(void) { return composer_shape(); }
 
 /* ---------- key hints (upstream key-hint-format.ts) ---------- */
 
-static const char *g_hint_preset; /* ui_key_hint_ascii: format with this preset instead of the active one */
-
-static const char *hint_sym(const char *k) { return g_hint_preset ? tui_sym_in(g_hint_preset, k) : tui_sym(k); }
-
 /* keyLabel in setup: spelled out in words (Enter, Esc, Up) whatever the preset, since setup runs before the user picks
  * glyphs their font can draw (omp 7eae353369, 9815419650) */
 char *ui_key_hint_ascii(const char *key) {
-    g_hint_preset = "ascii";
-    char *r = ui_key_hint(key);
-    g_hint_preset = NULL;
-    return r;
+    return tui_key_hint_in(key, "ascii", omc_platform_darwin());
 }
 
 char *ui_editor_key_ascii(const char *action) {
     const strvec_t *keys = tui_keybindings_get(tui_keybindings_global(), action);
     return keys && keys->n ? ui_key_hint_ascii(keys->v[0]) : xstrdup("");
 }
-
-static int g_hint_mac = -1; /* ui_key_hint_mac: Mac labels whatever the platform */
 
 /* the terminal runs on a Mac, even with omc on another machine (ssh, a Linux VM): Mac-only terminals say so in
  * TERM_PROGRAM, iTerm2 also in LC_TERMINAL (forwarded over ssh) */
@@ -146,84 +137,11 @@ bool ui_terminal_is_mac(void) {
 /* a chord done in the terminal itself (Cmd+click on a link): Mac labels in a Mac terminal; omc extension, omp goes by
  * its own platform */
 char *ui_key_hint_terminal(const char *key) {
-    g_hint_mac = ui_terminal_is_mac();
-    char *r = ui_key_hint(key);
-    g_hint_mac = -1;
-    return r;
-}
-
-char *ui_key_hint(const char *key) {
-    const bool mac = g_hint_mac >= 0 ? g_hint_mac != 0 : omc_platform_darwin();
-    static const char *const MODS[4][3] = {
-        {"ctrl", "key.ctrl", "key.ctrlMac"}, {"alt", "key.alt", "key.altMac"}, {"shift", "key.shift", "key.shift"}, {"super", "key.super", "key.superMac"}};
-    static const char *const KEYS[][2] = {{"esc", "key.esc"},     {"escape", "key.esc"}, {"enter", "key.enter"},
-                                          {"return", "key.enter"}, {"space", "key.space"}, {"tab", "key.tab"},
-                                          {"backspace", "key.backspace"}, {"delete", "key.delete"}, {"up", "key.up"},
-                                          {"down", "key.down"},   {"left", "key.left"},  {"right", "key.right"}};
-    static const char *const WORDS[][2] = {{"home", "Home"}, {"end", "End"}, {"pageup", "PgUp"}, {"pagedown", "PgDn"}, {"insert", "Ins"}};
-    strvec_t parts = {0};
-    size_t kl = strlen(key);
-    bool plus_key = kl > 0 && key[kl - 1] == '+';
-    char *k = xstrndup(key, plus_key ? kl - 1 : kl);
-    for (char *p = k, *q; p; p = q) {
-        q = strchr(p, '+');
-        if (q) *q++ = 0;
-        if (*p || !q) strvec_push(&parts, p);
-    }
-    free(k);
-    if (plus_key) {
-        if (parts.n) parts.n--, free(parts.v[parts.n]);
-        strvec_push(&parts, "+");
-    }
-    if (!parts.n) {
-        strvec_free(&parts);
-        return xstrdup("");
-    }
-    /* the base key first: a key a theme blanks (symbols.overrides "") draws its chord as nothing, so its modifiers
-     * never dangle without it (omp 6e040cec4f) */
-    char *base = parts.v[parts.n - 1];
-    sb_t lab = SB_INIT;
-    char *lower = str_lower(base);
-    bool done = false;
-    for (int m = 0; m < 4 && !done; m++)
-        if (str_eq(lower, MODS[m][0])) sb_append(&lab, hint_sym(MODS[m][mac ? 2 : 1])), done = true;
-    for (size_t i = 0; i < ARRAY_LEN(KEYS) && !done; i++)
-        if (str_eq(lower, KEYS[i][0])) sb_append(&lab, hint_sym(KEYS[i][1])), done = true;
-    for (size_t i = 0; i < ARRAY_LEN(WORDS) && !done; i++)
-        if (str_eq(lower, WORDS[i][0])) sb_append(&lab, WORDS[i][1]), done = true;
-    if (!done) {
-        if (strlen(base) == 1) {
-            sb_putc(&lab, parts.n == 1 ? base[0] : (char)toupper((unsigned char)base[0]));
-        } else {
-            sb_putc(&lab, (char)toupper((unsigned char)base[0]));
-            sb_append(&lab, base + 1);
-        }
-    }
-    free(lower);
-    sb_t b = SB_INIT;
-    if (lab.len) {
-        for (int m = 0; m < 4; m++) {
-            bool has = false;
-            for (size_t i = 0; i + 1 < parts.n; i++)
-                if (str_ieq(parts.v[i], MODS[m][0])) has = true;
-            if (!has) continue;
-            const char *label = hint_sym(MODS[m][mac ? 2 : 1]);
-            if (!*label) continue; /* a blanked modifier keeps no joiner (omp 7bcde47caf) */
-            bool letter = false;
-            for (const char *c = label; *c; c++)
-                if (isalnum((unsigned char)*c)) letter = true;
-            sb_append(&b, label);
-            sb_append(&b, letter ? "+" : hint_sym("key.joiner"));
-        }
-        sb_append(&b, sb_cstr(&lab));
-    }
-    sb_free(&lab);
-    strvec_free(&parts);
-    return sb_detach(&b);
+    return tui_key_hint_in(key, NULL, ui_terminal_is_mac());
 }
 
 char *ui_double_tap_hint(const char *key) {
-    char *l = ui_key_hint(key);
+    char *l = tui_key_hint(key);
     if (!*l) return l; /* a blanked key draws nothing */
     bool letter = false;
     for (const char *c = l; *c; c++)
@@ -297,7 +215,7 @@ static char *composer_hint(void *ud) {
     }
     if (hint_uses("effort") >= 3) return NULL;
     if (json_len(ui_view_app(u)->agent->messages) > 0) return NULL;
-    char *key = ui_key_hint("shift+tab");
+    char *key = tui_key_hint("shift+tab");
     char *k = fgw(TUI_TC_ACCENT, key);
     char *r = xasprintf("%s %s%sto change thinking effort%s\x1b[39m", k, tui_fg_seq(TH(), TUI_TC_DIM), tui_em_on(),
                         tui_em_off());
@@ -2200,7 +2118,7 @@ static void working_row(ui_t *u, const char *message, int width, strvec_t *out) 
  * rawKeyHint: dim key, muted description) */
 static void retry_hint_row(int width, strvec_t *out) {
     const strvec_t *keys = tui_keybindings_get(tui_keybindings_global(), "app.retry");
-    char *key = ui_key_hint(keys && keys->n ? keys->v[0] : "f5");
+    char *key = tui_key_hint(keys && keys->n ? keys->v[0] : "f5");
     char *k = fg(TUI_TC_DIM, key), *d = fg(TUI_TC_MUTED, " to retry");
     sb_t b = SB_INIT;
     tui_sb_spaces(&b, tui_padding_x(1) + 1);

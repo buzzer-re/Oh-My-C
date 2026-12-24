@@ -337,7 +337,7 @@ static void agent_progress(const json_t *p, bool expanded, int width, int spinne
             /* a frozen card keeps its agent's last activity; only the ticking elapsed clock stops (omp b2cb220842) */
             int64_t st = json_get_int(p, "currentToolStartMs", 0);
             if (cur && st && !frozen && now_ms - st > 5000) {
-                char *du = tc_format_duration(now_ms - st);
+                char *du = fmt_duration(now_ms - st);
                 char *w = tc_fg(TUI_TC_WARNING, du);
                 sb_appendf(&l, "%s%s", tc_sym("sep.dot"), w);
                 free(w);
@@ -478,7 +478,7 @@ static void agent_result(const json_t *r, bool expanded, int width, strvec_t *ou
     sb_t line = SB_INIT;
     sb_appendf(&line, "%s %s%s", ic, tt, badges);
     stat_run(&line, r);
-    char *du = tc_format_duration(json_get_int(r, "durationMs", 0));
+    char *du = fmt_duration(json_get_int(r, "durationMs", 0));
     char *dd = tc_fg(TUI_TC_DIM, du);
     sb_appendf(&line, "%s%s", tc_sym("sep.dot"), dd);
     if (json_get_bool(r, "truncated", false)) {
@@ -818,7 +818,7 @@ void tc_task(const tc_call_t *c, int width, strvec_t *out) {
             free(t);
             free(n);
         }
-        char *du = tc_format_duration(json_get_int(d, "totalDurationMs", 0));
+        char *du = fmt_duration(json_get_int(d, "totalDurationMs", 0));
         strvec_push_own(&parts, tc_fg(TUI_TC_DIM, du));
         free(du);
         char *sep = tc_fg(TUI_TC_DIM, tc_sym("sep.dot"));

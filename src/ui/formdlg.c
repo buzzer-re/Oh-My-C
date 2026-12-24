@@ -2381,10 +2381,10 @@ static char *key_hint_text(fd_t *v) {
     if (v->note_ed) return note_hint(v);
     char *hide = ui_editor_key("app.ask.hide"), *esc = ui_editor_key("tui.select.cancel");
     char *composer = *hide ? xasprintf("%s composer \xc2\xb7 %s hide", esc, hide) : xasprintf("%s composer", esc);
-    char *enter = ui_key_hint("enter"), *updown = editor_keys2("tui.select.up", "tui.select.down");
+    char *enter = tui_key_hint("enter"), *updown = editor_keys2("tui.select.up", "tui.select.down");
     const stop_t *s = &v->stops.v[v->focus];
     strvec_t nk = note_keys(s->kind == STOP_SELECT);
-    char *nkh = nk.n ? ui_key_hint(nk.v[0]) : NULL;
+    char *nkh = nk.n ? tui_key_hint(nk.v[0]) : NULL;
     char *note = nkh ? xasprintf(" \xc2\xb7 %s note", nkh) : xstrdup("");
     free(nkh);
     strvec_free(&nk);
@@ -2394,7 +2394,7 @@ static char *key_hint_text(fd_t *v) {
         free(hide), free(esc), free(composer), free(enter), free(updown), free(note);
         return r;
     }
-    char *space = ui_key_hint("space"), *left = ui_key_hint("left"), *right = ui_key_hint("right"), *tab = ui_key_hint("tab");
+    char *space = tui_key_hint("space"), *left = tui_key_hint("left"), *right = tui_key_hint("right"), *tab = tui_key_hint("tab");
     const char *next = v->sole ? "submit" : "next";
     char *action;
     if (s->kind == STOP_SUBMIT) action = xasprintf("%s submit", enter);
@@ -2435,7 +2435,7 @@ static char *hidden_summary(fd_t *v) {
 
 /* #renderHidden: one row, the title, the question clipped to fit, and how to bring it back */
 static void render_hidden(fd_t *v, int width, strvec_t *out) {
-    char *hide = ui_editor_key("app.ask.hide"), *enter = ui_key_hint("enter"), *esc = ui_editor_key("tui.select.cancel");
+    char *hide = ui_editor_key("app.ask.hide"), *enter = tui_key_hint("enter"), *esc = ui_editor_key("tui.select.cancel");
     char *show = *hide ? xasprintf("%s/%s", hide, enter) : xstrdup(enter);
     char *ht = xasprintf(" \xc2\xb7 %s show \xc2\xb7 %s composer", show, esc), *hint = fg(TUI_TC_DIM, ht);
     char *tt = title_text(v), *lt = xasprintf("%s hidden:", tt), *label = fg(TUI_TC_ACCENT, lt);
@@ -2799,7 +2799,7 @@ static char *skip_notice(void *ud) {
     if (!ui_ask_draft_skips(u)) return NULL;
     const strvec_t *keys = tui_keybindings_get(tui_keybindings_global(), "app.thinking.cycle");
     if (tui_focus(u->tui) == &u->editor->base && keys && keys->n) {
-        char *k = ui_key_hint(keys->v[0]), *r = xasprintf(ASK_SKIP_NOTICE " \xc2\xb7 %s answers them", k);
+        char *k = tui_key_hint(keys->v[0]), *r = xasprintf(ASK_SKIP_NOTICE " \xc2\xb7 %s answers them", k);
         free(k);
         return r;
     }

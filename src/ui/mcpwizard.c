@@ -92,7 +92,7 @@ static char *S(tui_tc_t slot, const char *s) { return tui_fgs(NULL, slot, s); }
 
 static char *interrupt_key(void) {
     const strvec_t *keys = tui_keybindings_get(tui_keybindings_global(), "app.interrupt");
-    return ui_key_hint(keys && keys->n ? keys->v[0] : "escape");
+    return tui_key_hint(keys && keys->n ? keys->v[0] : "escape");
 }
 
 /* sanitize: tabs replaced, truncated to 120 columns */
@@ -177,7 +177,7 @@ static void input_step(wiz_t *w, const char *title, const char *lead, const char
 }
 
 static void choice_footer(wiz_t *w, const char *escape) {
-    char *up = ui_editor_key("tui.select.up"), *down = ui_editor_key("tui.select.down"), *en = ui_key_hint("enter"), *ik = interrupt_key();
+    char *up = ui_editor_key("tui.select.up"), *down = ui_editor_key("tui.select.down"), *en = tui_key_hint("enter"), *ik = interrupt_key();
     char *t = xasprintf("[%s/%s to navigate, %s to select, %s to %s]", up, down, en, ik, escape);
     w->hint = S(TUI_TC_MUTED, t);
     free(up), free(down), free(en), free(ik), free(t);
@@ -360,7 +360,7 @@ static void render_step(wiz_t *w) {
         free(pl);
         strvec_push(&w->body, "");
         strvec_push(&w->body, "Save this configuration?");
-        char *en = ui_key_hint("enter"), *ik = interrupt_key(), *f = xasprintf("[%s to save, %s to go back]", en, ik);
+        char *en = tui_key_hint("enter"), *ik = interrupt_key(), *f = xasprintf("[%s to save, %s to go back]", en, ik);
         w->footer = S(TUI_TC_MUTED, f);
         free(en), free(ik), free(f);
         break;

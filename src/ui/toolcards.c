@@ -597,7 +597,7 @@ static void concise_rows(msgview_t *v, int width, strvec_t *out) {
     int64_t start = json_get_int(st, "startMs", 0);
     if (start && !json_get_bool(st, "replayed", false)) {
         if (!v->done) tail = xasprintf("%llds", (long long)MAX(0, (mono_ms() - start) / 1000));
-        else if (json_get_int(st, "endMs", 0)) tail = tc_format_duration(json_get_int(st, "endMs", 0) - start);
+        else if (json_get_int(st, "endMs", 0)) tail = fmt_duration(json_get_int(st, "endMs", 0) - start);
     }
     char *tl = tail ? xasprintf(" %s", tail) : xstrdup("");
     char *td = *tl ? tc_fg(TUI_TC_DIM, tl) : xstrdup("");

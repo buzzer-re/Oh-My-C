@@ -6,12 +6,12 @@
 #include <math.h>
 #include <ctype.h>
 
-/* ---------- key hints (ui_key_hint lives in statusline.c) ---------- */
+/* ---------- key hints ---------- */
 
 char *ui_editor_key(const char *action) {
     const strvec_t *keys = tui_keybindings_get(tui_keybindings_global(), action);
     if (!keys || !keys->n) return xstrdup("");
-    return ui_key_hint(keys->v[0]);
+    return tui_key_hint(keys->v[0]);
 }
 
 /* pi-tui keyCaps (term/painters/picker.ts): a chord as fixed Unicode keycaps (`alt+enter` -> `⌥⏎`), whatever the symbol
@@ -55,7 +55,7 @@ char *ui_editor_keys(const char *action) {
     const strvec_t *keys = tui_keybindings_get(tui_keybindings_global(), action);
     sb_t b = SB_INIT;
     for (size_t i = 0; keys && i < keys->n; i++) {
-        char *h = ui_key_hint(keys->v[i]);
+        char *h = tui_key_hint(keys->v[i]);
         if (*h) { /* formatKeys: a blanked key leaves no stray slash (omp 7bcde47caf) */
             if (b.len) sb_putc(&b, '/');
             sb_append(&b, h);
@@ -431,7 +431,7 @@ void ui_tab_bar_render(const char *label, const ui_tab_t *tabs, size_t n, size_t
         }
         if (show_hint) {
             strvec_push(&chunks, "  ");
-            char *k = ui_key_hint("tab"), *h = xasprintf("(%s to cycle)", k);
+            char *k = tui_key_hint("tab"), *h = xasprintf("(%s to cycle)", k);
             strvec_push_own(&chunks, tui_fgs(NULL, TUI_TC_DIM, h));
             free(h);
             free(k);

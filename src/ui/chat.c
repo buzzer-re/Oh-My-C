@@ -2767,7 +2767,7 @@ void ui_async_result(ui_t *u, const json_t *m) {
         if (b.len) sb_putc(&b, '\n');
         sb_appendf(&b, "%s %s %s", h, t, id);
         if (json_get(j, "durationMs")) {
-            char *du = tc_format_duration(json_get_int(j, "durationMs", 0));
+            char *du = fmt_duration(json_get_int(j, "durationMs", 0));
             char *dp = xasprintf("(%s)", du);
             char *dd = fg(TUI_TC_DIM, dp);
             sb_appendf(&b, " %s", dd);

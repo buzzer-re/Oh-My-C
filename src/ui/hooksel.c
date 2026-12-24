@@ -67,7 +67,7 @@ static void hs_body(hook_sel_t *h, int width, strvec_t *out) {
     if (h->helptext) hint = xstrdup(h->helptext);
     else {
         char *up = ui_editor_key("tui.select.up"), *down = ui_editor_key("tui.select.down");
-        char *en = ui_key_hint("enter"), *esc = ui_editor_key("tui.select.cancel");
+        char *en = tui_key_hint("enter"), *esc = ui_editor_key("tui.select.cancel");
         hint = xasprintf("%s/%s navigate  %s select  %s cancel", up, down, en, esc);
         free(up), free(down), free(en), free(esc);
     }

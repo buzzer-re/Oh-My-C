@@ -161,7 +161,7 @@ static char *display_line(const char *s) {
 /* interruptKey(): the first key bound to app.interrupt, Escape by default */
 static char *interrupt_key(void) {
     const strvec_t *keys = tui_keybindings_get(tui_keybindings_global(), "app.interrupt");
-    return ui_key_hint(keys && keys->n ? keys->v[0] : "escape");
+    return tui_key_hint(keys && keys->n ? keys->v[0] : "escape");
 }
 
 /* keyHint / rawKeyHint: dim keys, muted " description" */
@@ -214,7 +214,7 @@ static const char *session_sid(ui_t *u) { return u->app->session ? session_id(u-
 /* the first key bound to app.btw.inject (hint form), NULL when unbound */
 static char *inject_key_hint(void) {
     const strvec_t *keys = tui_keybindings_get(tui_keybindings_global(), "app.btw.inject");
-    return keys && keys->n ? ui_key_hint(keys->v[0]) : NULL;
+    return keys && keys->n ? tui_key_hint(keys->v[0]) : NULL;
 }
 
 static void inject_prose(const char *text, int width, strvec_t *out) {
@@ -1659,12 +1659,12 @@ static void hist_render(tui_component_t *cp, int width, strvec_t *out) {
     } else {
         strvec_push_own(&acts, editor_key_hint("tui.select.cancel", running ? "cancel" : "close"));
         if (h_count(h) > 1) {
-            char *tk = ui_key_hint("tab"), *sk = ui_key_hint("ctrl+/"), *ks = xasprintf("%s/%s", tk, sk);
+            char *tk = tui_key_hint("tab"), *sk = tui_key_hint("ctrl+/"), *ks = xasprintf("%s/%s", tk, sk);
             strvec_push_own(&acts, key_hint(ks, "switch pane"));
             free(tk), free(sk), free(ks);
         }
         if (rec && h_can_follow_up(h, rec)) {
-            char *ek = ui_key_hint("enter"), *ks = xasprintf("f/%s", ek);
+            char *ek = tui_key_hint("enter"), *ks = xasprintf("f/%s", ek);
             strvec_push_own(&acts, key_hint(ks, "follow up"));
             free(ek), free(ks);
         }

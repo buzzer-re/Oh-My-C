@@ -163,7 +163,7 @@ void cc_copy_command(ui_t *u, const char *arg) {
 void cc_open_command(ui_t *u, const char *arg) {
     char *a = lower_arg(arg);
     if (*a && !str_eq(a, "link") && !str_eq(a, "url")) {
-        char *kr = ui_key_hint("right"), *ko = ui_key_hint("o");
+        char *kr = tui_key_hint("right"), *ko = tui_key_hint("o");
         char *m = xasprintf("Usage: /open [link]  (pick a specific link: /copy, %s blocks, %s)", kr, ko);
         add_notice(u, "info", m);
         free(m), free(kr), free(ko);

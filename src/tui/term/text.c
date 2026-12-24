@@ -97,6 +97,59 @@ void pt_wrap(const char *s, int width, strvec_t *out) {
     if (width > 0) tui_wrap_text_with_ansi(s, width, out);
 }
 
+char *pt_sanitize(const char *s) {
+    char *plain = tui_strip_ansi(s), *valid = utf8_sanitize(plain, strlen(plain));
+    free(plain);
+    sb_t b = SB_INIT;
+    for (const char *p = valid; *p;) {
+        uint32_t cp;
+        int k = utf8_decode(p, strlen(p), &cp);
+        if (cp == '\t' || cp == '\n' || !(cp < 0x20 || (cp >= 0x7f && cp < 0xa0))) sb_appendn(&b, p, (size_t)k);
+        p += k;
+    }
+    free(valid);
+    return sb_detach(&b);
+}
+
+size_t pt_cluster(const char *s, size_t n) {
+    uint32_t cp;
+    if (n == 0) return 0;
+    size_t i = (size_t)utf8_decode(s, n, &cp);
+    bool flag = cp >= 0x1F1E6 && cp <= 0x1F1FF;
+    if (cp < 0x20 || cp == 0x7f) return i;
+    while (i < n) {
+        uint32_t next;
+        int k = utf8_decode(s + i, n - i, &next);
+        bool joined = cp == 0x200D && next >= 0x2190; /* an emoji joined to the one before */
+        bool modifier = next >= 0x1F3FB && next <= 0x1F3FF;
+        bool pair = flag && next >= 0x1F1E6 && next <= 0x1F1FF;
+        if (!joined && !modifier && !pair && (next < 0x20 || next == 0x7f || wcwidth_cp(next) > 0)) break;
+        flag = false;
+        cp = next;
+        i += (size_t)k;
+    }
+    return i;
+}
+
+size_t pt_byte_at(const char *s, int64_t utf16) {
+    const char *p = s;
+    while (utf16 > 0 && *p) {
+        uint32_t cp;
+        int k = utf8_decode(p, strlen(p), &cp);
+        utf16 -= cp > 0xffff ? 2 : 1;
+        if (utf16 < 0) break; /* inside a surrogate pair */
+        p += k;
+    }
+    return (size_t)(p - s);
+}
+
+int64_t pt_utf16_at(const char *s, size_t byte) {
+    int64_t n = 0;
+    for (size_t i = 0; i < byte && s[i]; i++)
+        if (((unsigned char)s[i] & 0xC0) != 0x80) n += (unsigned char)s[i] >= 0xF0 ? 2 : 1;
+    return n;
+}
+
 const json_t *pt_prop(const tui_node_t *n, const char *key) { return json_get(tui_node_props(n), key); }
 const char *pt_str(const tui_node_t *n, const char *key) { return json_sv(pt_prop(n, key)); }
 bool pt_flag(const tui_node_t *n, const char *key) {

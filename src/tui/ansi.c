@@ -303,6 +303,32 @@ char *tui_slice_cols(const char *s, int start, int len) {
     return sb_detach(&b);
 }
 
+/* scripts written without spaces between words (Thai, Lao, Myanmar, Khmer, Tai, CJK, kana, Bopomofo, Yi): one token
+ * per character (omp 7f55a89f5a is_unspaced_script) */
+bool tui_cp_unspaced(uint32_t cp) {
+    return (cp >= 0x0E00 && cp <= 0x0EFF) || (cp >= 0x1000 && cp <= 0x109F) || (cp >= 0x1780 && cp <= 0x17FF) ||
+           (cp >= 0x1950 && cp <= 0x19FF) || (cp >= 0x1A20 && cp <= 0x1AAF) || (cp >= 0x2E80 && cp <= 0x2FDF) ||
+           (cp >= 0x3000 && cp <= 0x31FF) || (cp >= 0x3400 && cp <= 0x4DBF) || (cp >= 0x4E00 && cp <= 0x9FFF) ||
+           (cp >= 0xA000 && cp <= 0xA4CF) || (cp >= 0xA9E0 && cp <= 0xA9FF) || (cp >= 0xAA60 && cp <= 0xAADF) ||
+           (cp >= 0xF900 && cp <= 0xFAFF) || (cp >= 0xFF66 && cp <= 0xFF9F) || (cp >= 0x16FE0 && cp <= 0x16FFF) ||
+           (cp >= 0x1AFF0 && cp <= 0x1B16F) || (cp >= 0x20000 && cp <= 0x3FFFF);
+}
+
+/* is_word_char for non-ASCII: letters, digits and in-word marks of spaced scripts. Without Unicode property tables the
+ * punctuation, symbol and emoji blocks stand for the non-alphanumeric code points; ZWNJ/ZWJ join words */
+bool tui_cp_word(uint32_t cp) {
+    if (tui_cp_unspaced(cp)) return false;
+    if (cp == 0x200C || cp == 0x200D) return true;
+    if ((cp >= 0x80 && cp <= 0xBF && cp != 0xAA && cp != 0xB2 && cp != 0xB3 && cp != 0xB5 && cp != 0xB9 && cp != 0xBA) ||
+        cp == 0xD7 || cp == 0xF7)
+        return false;
+    if ((cp >= 0x2000 && cp <= 0x2BFF) || (cp >= 0x2E00 && cp <= 0x2E7F) || (cp >= 0xFE10 && cp <= 0xFE1F) ||
+        (cp >= 0xFE30 && cp <= 0xFE6F) || (cp >= 0xFF00 && cp <= 0xFF0F) || (cp >= 0xFF1A && cp <= 0xFF20) ||
+        (cp >= 0xFF3B && cp <= 0xFF40) || (cp >= 0xFF5B && cp <= 0xFF65) || (cp >= 0x1F000 && cp <= 0x1FAFF))
+        return false;
+    return true;
+}
+
 /* ---------- wrap ---------- */
 
 typedef struct {

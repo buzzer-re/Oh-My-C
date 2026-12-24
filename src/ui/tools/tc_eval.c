@@ -47,7 +47,7 @@ static void code_cell(const cell_t *cl, int index, int total, int spinner, bool 
     char *title = strvec_join(&parts, " ");
     char *meta = NULL;
     if (cl->duration >= 0) {
-        char *d = tc_format_duration(cl->duration);
+        char *d = fmt_duration(cl->duration);
         char *p = xasprintf("(%s)", d);
         meta = tc_fg(TUI_TC_DIM, p);
         free(p);
