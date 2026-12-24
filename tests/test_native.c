@@ -773,9 +773,11 @@ static bool floats(const tui_node_t *n) {
 
 static const char *id_of(const h_t *h, const tui_node_t *n) { return tsp_backend_id_of(h->b, n); }
 
-static tui_node_t *keyed(const tui_node_t *n, const char *key, bool hoisting) {
-    for (size_t i = 0; i < tui_node_count(n); i++)
-        if (str_eq(tui_node_key(tui_node_at(n, i)), key) && !(hoisting && floats(tui_node_at(n, i)))) return tui_node_at(n, i);
+static tui_node_t *keyed(const h_t *h, const tui_node_t *n, const char *key, bool hoisting) {
+    for (size_t i = 0; i < tui_node_count(n); i++) {
+        tui_node_t *kid = tui_node_at(n, i);
+        if (str_eq(tui_node_key(kid), key) && !(hoisting && floats(kid)) && !is_evicted(h, kid)) return kid;
+    }
     return NULL;
 }
 
@@ -816,11 +818,11 @@ static json_t *want_props(h_t *h, tui_node_t *n, bool hoisting) {
         }
     }
     const char *ref = str_eq(k, "overlay") ? "end" : str_eq(k, "card") || str_eq(k, "section") ? "head" : NULL;
-    tui_node_t *named = ref && !json_get(p, ref) ? keyed(n, ref, hoisting) : NULL;
+    tui_node_t *named = ref && !json_get(p, ref) ? keyed(h, n, ref, hoisting) : NULL;
     if (named) json_set_str(p, ref, id_of(h, named));
     const char *selected = str_eq(k, "list") ? json_get_str(p, "selected") : NULL;
     if (selected) {
-        tui_node_t *item = keyed(n, selected, hoisting);
+        tui_node_t *item = keyed(h, n, selected, hoisting);
         if (!item) item = tui_node_at(n, strspn(selected, "0123456789") == strlen(selected) ? (size_t)atoi(selected) : SIZE_MAX);
         json_set(p, "selected", item ? json_str(id_of(h, item)) : json_null());
         if (!item) json_del(p, "selected");
@@ -2334,7 +2336,7 @@ static void test_random(int seeds, int steps) {
         snprintf(name, sizeof name, "random seed %d", seed);
         g_seed = (uint32_t)seed * 2654435761u;
         bool slow = seed % 3 == 0; /* the terminal acknowledges when it likes */
-        h_t *h = open_h(name, (opt_t){.credits = 1 + seed % 3, .no_ack = slow});
+        h_t *h = open_h(name, (opt_t){.cols = 120, .credits = 1 + seed % 3, .no_ack = slow});
         for (uint32_t i = rnd(5); i > 0; i--) tui_node_add(MAIN(h), random_node(0));
         for (uint32_t i = rnd(3); i > 0; i--) tui_node_add(DOCK(h), random_node(0));
         nodes_t all = {0};

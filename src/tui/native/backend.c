@@ -233,7 +233,7 @@ static bool send_frames(tsp_backend_t *b, bool force) {
             reconciled = true;
             strvec_t blobs = {0};
             tsp_recon_frame(b->recon, &b->pending, &blobs);
-            /* A frame may go before the blobs it names: those the terminal is asked about follow its answer. */
+            /* never waited for: what the terminal is asked about follows its answer */
             if (b->pending.n && blobs.n) tsp_conn_ensure_blobs(b->conn, &blobs);
             strvec_free(&blobs);
             if (!b->pending.n) break;

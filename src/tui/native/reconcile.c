@@ -908,19 +908,24 @@ static bool same_description(uint64_t sent, rec_t *const *kids, size_t n, const 
     return true;
 }
 
-/* Rebuild a record whose props were dropped, under its id. */
-static void republish(tsp_recon_t *r, rec_t *rec, rec_t *parent, const char *before) {
+/* whether the field that has the terminal's focus is in `rec` */
+static bool holds_focus(const tsp_recon_t *r, const rec_t *rec) {
+    const rec_t *f = r->sent_focus ? hmap_get(&r->by_id, r->sent_focus) : NULL;
+    while (f && f != rec) f = f->parent;
+    return f != NULL;
+}
+
+/* Describe a settled main block again under its id: its props were dropped. */
+static void republish(tsp_recon_t *r, rec_t *rec, const char *before) {
+    bool focused = holds_focus(r, rec);
     for (size_t i = 0; i < rec->kids.n; i++)
         if (rec->kids.v[i]->parent == rec) release(r, rec->kids.v[i], NULL);
-    /* the terminal holds the settled description only where it stays */
-    bool held = rec->parent == parent && rec->has_sent;
-    bool same_node = rec->rev != 0;
+    bool held = rec->has_sent, same_node = rec->rev != 0;
     uint64_t held_sent = rec->sent;
     size_t held_n = rec->kids.n, late = r->late.n;
     rec_t **held_kids = rec->kids.v;
     rec->kids.v = NULL;
     rec->kids.n = rec->kids.cap = 0;
-    rec->parent = parent;
     rec->settled = rec->has_sent = false;
     sb_t wire = SB_INIT;
     describe(r, rec, &wire);
@@ -931,7 +936,11 @@ static void republish(tsp_recon_t *r, rec_t *rec, rec_t *parent, const char *bef
         sb_free(&wire);
     } else {
         push_op(r->ops, TSP_OP_DEL, rec->id, NULL);
-        push_placed(r->ops, TSP_OP_ADD, rec->id, parent->id, before, &wire);
+        push_placed(r->ops, TSP_OP_ADD, rec->id, rec->parent->id, before, &wire);
+        if (focused) { /* it went with the delete */
+            free(r->sent_focus);
+            r->sent_focus = NULL;
+        }
     }
     free(held_kids);
 }
@@ -1085,7 +1094,8 @@ static void update_children(tsp_recon_t *r, rec_t *rec, const tsp_view_t *src) {
         while (start < count && from < rec->kids.n) {
             const tui_node_t *node = source_at(src, start);
             const rec_t *kid = rec->kids.v[from];
-            if (kid->node == node && kid->parent == rec && !kid->detached && kid->placed != r->frame) from++;
+            bool floats = rec->hoisting && hoisted_kind(node);
+            if (kid->node == node && kid->parent == rec && !kid->detached && kid->placed != r->frame && !floats) from++;
             else if (!is_evicted(r, node)) break;
             start++;
         }
@@ -1119,7 +1129,9 @@ static void update_children(tsp_recon_t *r, rec_t *rec, const tsp_view_t *src) {
             continue;
         }
         rec_t *kid = rec_of(r, p->node);
-        if (kid && kid->placed == r->frame) kid = NULL;
+        /* What moves out of a settled block lost its props with it: it is described as it is now, by a new record. (omp keeps
+         * the id for that, and then deletes twice what leaves together with its parent.) */
+        if (kid && (kid->placed == r->frame || (!kid->live && kid->parent != rec))) kid = NULL;
         if (!kid && vacant.n) {
             char *key = vacancy(wire_kind(p->node), p->owner, p->seg);
             kid = hmap_del(&vacant, key);
@@ -1172,9 +1184,6 @@ static void update_children(tsp_recon_t *r, rec_t *rec, const tsp_view_t *src) {
             sb_t wire = SB_INIT;
             describe(r, kid, &wire);
             push_placed(r->ops, TSP_OP_ADD, kid->id, rec->id, before, &wire);
-        } else if (kid->parent != rec && !kid->live) {
-            /* a settled ancestor dropped this child's props: what moves out of it is described as it is now */
-            republish(r, kid, rec, before);
         } else if (!stable[i]) {
             kid->parent = rec;
             push_placed(r->ops, TSP_OP_MOVE, kid->id, rec->id, before, NULL);
@@ -1214,7 +1223,7 @@ static bool visit_kids(tsp_recon_t *r, rec_t *rec, bool *renamed) {
 
 static void visit(tsp_recon_t *r, rec_t *rec, const char *next) {
     if (rec->settled) {
-        republish(r, rec, r->regions[TUI_REGION_MAIN], next);
+        republish(r, rec, next);
         return;
     }
     tui_node_t *node = rec->node;
