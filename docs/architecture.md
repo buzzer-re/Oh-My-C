@@ -233,6 +233,9 @@ usually because Bun, npm packages or Rust crates provide it in omp.
 | omc | omp counterpart |
 |---|---|
 | `tui/render.c` | `tui/src/tui.ts` (component tree, differential renderer, overlays) |
+| `tui/node.c` | `tui/src/{node,surface,children,dispatch,events}.ts` |
+| `tui/paint.c`, `tui/term/*.c` | `tui/src/term/paint.ts`, `term/widgets.ts`, `term/painters/*`, `term/widgets/*` (`w_editor.c`, `prefs_model.c` and `w_prefs.c` are `widgets/editor.ts`, `painters/prefs-model.ts` and `widgets/prefs.ts`; other widgets sit beside their painter) |
+| `tui/diff.c`, `tui/keyhint.c` | `tui/src/text/diff.ts`, `tui/src/theme/keys.ts` |
 | `tui/term.c`, `keys.c` | `terminal.ts`, `keys.ts`, `stdin-buffer.ts`, `keybindings.ts` |
 | `tui/editor.c`, `composer.c` | `editor-component.ts`, `components/composer/*`, `autocomplete.ts` |
 | `tui/mention.c`, `ui/mentions.c` | `autocomplete/mentions/*`, `ui/styles/composer/popup.ts` (mention picker), `ui/composer/mention-chips.ts` |
