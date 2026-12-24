@@ -57,7 +57,8 @@ struct rec {
     int64_t reveal_n, scroll_n;
     uint64_t placed; /* frame it was last placed in */
     size_t canvas_at; /* 1 + its place in the reconciler's list of live canvases */
-    bool textual, child_refs;
+    bool textual;
+    bool child_refs;  /* its props name a child by wire id */
     bool hoisting;    /* overlay and picker descendants are hoisted (in main and dock, outside hoisted nodes) */
     bool live;        /* diffed prop by prop; false inside a settled block */
     bool settled;     /* a settled main block */
@@ -330,21 +331,12 @@ static rec_t *rec_ref(rec_t *rec) {
     return rec;
 }
 
-static void hoists_clear(hoists_t *hs);
-
+/* what refers to other records (or to itself, as the owner of what it hoists) went in release() */
 static void rec_unref(rec_t *rec) {
     while (rec && --rec->refs == 0) {
         free(rec->id);
         free(rec->seg);
         vec_free(&rec->kids);
-        for (size_t i = 0; i < rec->structural.n; i++) {
-            child_t *c = &rec->structural.v[i];
-            if (c->kid) continue;
-            free(c->hoist.seg);
-            rec_unref(c->hoist.owner);
-        }
-        vec_free(&rec->structural);
-        hoists_clear(&rec->hoists);
         wprops_clear(&rec->props);
         rec_t *owner = rec->owner;
         free(rec);
@@ -358,6 +350,16 @@ static void hoists_clear(hoists_t *hs) {
         rec_unref(hs->v[i].owner);
     }
     vec_free(hs);
+}
+
+static void structural_clear(rec_t *rec) {
+    for (size_t i = 0; i < rec->structural.n; i++) {
+        child_t *c = &rec->structural.v[i];
+        if (c->kid) continue;
+        free(c->hoist.seg);
+        rec_unref(c->hoist.owner);
+    }
+    vec_free(&rec->structural);
 }
 
 static void hoists_push(hoists_t *hs, const hoist_t *h) {
@@ -441,6 +443,8 @@ static void release(tsp_recon_t *r, rec_t *rec, hmap_t *gone) {
     rec_unbind(r, rec);
     for (size_t i = 0; i < rec->kids.n; i++)
         if (rec->kids.v[i]->parent == rec) release(r, rec->kids.v[i], gone);
+    structural_clear(rec);
+    hoists_clear(&rec->hoists);
     vec_push(&r->dead, rec);
 }
 
@@ -551,6 +555,7 @@ static bool same_children(const tsp_recon_t *r, const rec_t *rec, const tsp_view
         if (kid ? kid->node != node || kid->parent != rec || kid->detached
                 : rec->structural.v[at].hoist.node_id != tui_node_id(node))
             return false;
+        if (!kid != (rec->hoisting && hoisted_kind(node))) return false;
         at++;
     }
     return at == count;
@@ -758,6 +763,10 @@ static bool is_text_kind(const char *kind) {
     return false;
 }
 
+static bool names_children(const char *kind) {
+    return strcmp(kind, "list") == 0 || strcmp(kind, "card") == 0 || strcmp(kind, "section") == 0 || strcmp(kind, "overlay") == 0;
+}
+
 static rec_t *create(tsp_recon_t *r, const placement_t *p, rec_t *parent) {
     char *id = xasprintf("%s/%s", p->owner->id, p->seg);
     if (hmap_has(&r->by_id, id)) {
@@ -784,6 +793,7 @@ static rec_t *create(tsp_recon_t *r, const placement_t *p, rec_t *parent) {
     rec->parent = parent;
     rec->hoisting = parent->hoisting && p->owner == parent;
     rec->textual = is_text_kind(rec->kind);
+    rec->child_refs = names_children(rec->kind);
     rec->placed = r->frame;
     hmap_put(&r->by_id, rec->id, rec);
     rec_bind(r, rec, p->node);
@@ -794,16 +804,6 @@ static void push_child(rec_t *rec, const placement_t *p, rec_t *kid) {
     child_t c = {kid, {0}};
     if (!kid) c.hoist = (hoist_t){p->node, tui_node_id(p->node), rec_ref(p->owner), xstrdup(p->seg)};
     vec_push(&rec->structural, c);
-}
-
-static void structural_clear(rec_t *rec) {
-    for (size_t i = 0; i < rec->structural.n; i++) {
-        child_t *c = &rec->structural.v[i];
-        if (c->kid) continue;
-        free(c->hoist.seg);
-        rec_unref(c->hoist.owner);
-    }
-    vec_free(&rec->structural);
 }
 
 /* Set up the records of a new subtree. `settling`: it belongs to a main block that settles as it is described, so nothing
@@ -1055,6 +1055,23 @@ static void longest_increasing(const ssize_t *v, size_t n, bool *keep) {
     free(prev);
 }
 
+/* A record moved between a region and a hoisted node: the overlays in it are hoisted now, or no longer. (omp's records keep
+ * what they were born with, and its overlays then stay where they should not.) */
+static void rehoist(rec_t *rec, bool hoisting) {
+    rec->hoisting = hoisting;
+    rec->force_below = true;
+    if (rec->structural.n) rec->force = true;
+    for (size_t i = 0; i < rec->kids.n; i++) {
+        rec_t *kid = rec->kids.v[i];
+        if (kid->node && hoisted_kind(kid->node)) rec->force = true;
+        else if (kid->parent == rec) rehoist(kid, hoisting);
+    }
+    if (!hoisting && rec->hoists.n) {
+        hoists_clear(&rec->hoists);
+        rec->hoists_rev++;
+    }
+}
+
 static char *vacancy(const char *kind, const rec_t *owner, const char *seg) { return xasprintf("%s|%s/%s", kind, owner->id, seg); }
 
 /* reconcile a record's wire children with its node's current children */
@@ -1115,6 +1132,11 @@ static void update_children(tsp_recon_t *r, rec_t *rec, const tsp_view_t *src) {
         if (kid) {
             rec_set_owner(kid, p->owner);
             kid->detached = false;
+            bool hoisting = rec->hoisting && p->owner == rec;
+            if (kid->hoisting != hoisting) {
+                rehoist(kid, hoisting);
+                rec->force_below = true;
+            }
             if (strcmp(kid->seg, p->seg) != 0) {
                 free(kid->seg);
                 kid->seg = p->seg;
@@ -1175,12 +1197,14 @@ static bool kid_changed(const rec_t *kid, bool settles) {
     return kid->node && (tui_node_tree_rev(kid->node) != kid->tree_rev || (settles && !kid->settled && tui_node_settled(kid->node)));
 }
 
-/* visits the kids that changed; true when their hoisted descendants did */
-static bool visit_kids(tsp_recon_t *r, rec_t *rec) {
+/* Visits the kids that changed; true when their hoisted descendants did. `*renamed`: one of them itself changed, so its key
+ * may have. */
+static bool visit_kids(tsp_recon_t *r, rec_t *rec, bool *renamed) {
     bool restructured = false, settles = rec == r->regions[TUI_REGION_MAIN];
     for (size_t i = 0; i < rec->kids.n; i++) {
         rec_t *kid = rec->kids.v[i];
         if (!kid_changed(kid, settles)) continue;
+        if (kid->node && tui_node_rev(kid->node) != kid->rev) *renamed = true;
         uint64_t hoists = kid->hoists_rev;
         visit(r, kid, i + 1 < rec->kids.n ? rec->kids.v[i + 1]->id : NULL);
         restructured |= kid->hoists_rev != hoists;
@@ -1212,8 +1236,10 @@ static void visit(tsp_recon_t *r, rec_t *rec, const char *next) {
         update_node(r, rec);
     }
     if (below) {
+        bool renamed = false;
         rec->force_below = false;
-        restructured |= visit_kids(r, rec);
+        restructured |= visit_kids(r, rec, &renamed);
+        if (renamed && rec->child_refs) update_node(r, rec);
     }
     if (rec->hoisting && restructured) gather_hoists(rec);
     if (rec->parent == r->regions[TUI_REGION_MAIN] && tui_node_settled(node)) settle(r, rec);
@@ -1230,7 +1256,7 @@ static void visit_region(tsp_recon_t *r, int region, const tsp_view_t *view) {
     rec->rev = tui_node_rev(view->node);
     rec->tree_rev = tui_node_tree_rev(view->node);
     bool force = rec->force, restructured = false;
-    rec->force = rec->force_below = false;
+    rec->force = false;
     /* a sheet's wrapper may change what the layer shows in its place without a change of the layer's own children */
     if (force || ((self || (layer && below)) && (layer || !same_children(r, rec, view)))) {
         update_children(r, rec, view);
@@ -1238,7 +1264,8 @@ static void visit_region(tsp_recon_t *r, int region, const tsp_view_t *view) {
     }
     rec->force_below = false;
     /* hoisted overlays change with the nodes of main and dock */
-    if (below || layer) restructured |= visit_kids(r, rec);
+    bool renamed = false;
+    if (below || layer) restructured |= visit_kids(r, rec, &renamed);
     if (rec->hoisting && restructured) gather_hoists(rec);
 }
 

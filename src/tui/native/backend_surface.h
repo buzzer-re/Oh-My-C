@@ -26,22 +26,22 @@ typedef struct tsp_backend tsp_backend_t;
 
 typedef struct {
     const char *id;   /* NULL: `s:<n>`, unique in the process */
-    const char *role; /* the title is in the program's options */
+    const char *role; /* NULL: the program's */
     bool screen;      /* a page over the whole pane, else the inline session */
     bool in_place;    /* a screen drawn in place of the live inline one (`inline:true`) */
-    bool held;        /* no frame until tsp_backend_release(); the `o` still goes out */
-    void (*views)(void *ud, tsp_view_t out[TUI_REGIONS]);
-    bool (*active)(void *ud);      /* false: covered; it sends no frame and takes no input. NULL: always active */
-    tui_node_t *(*keys)(void *ud); /* what takes the keys when nothing is focused; may be NULL */
+    void (*views)(void *ud, tsp_view_t out[TUI_REGIONS]); /* what its regions show */
+    bool (*active)(void *ud);      /* false: covered; it sends no frame and takes no input */
+    tui_node_t *(*keys)(void *ud); /* what takes the keys when nothing is focused, or NULL */
     void *ud;
 } tsp_backend_cfg_t;
 
-/* `cfg` strings are copied; `opts` is copied, too */
+/* `opts` and `cfg` are copied, their strings too */
 tsp_backend_t *tsp_backend_new(tsp_conn_t *conn, tui_surface_t *s, const tui_native_opts_t *opts, const tsp_backend_cfg_t *cfg);
 void tsp_backend_free(tsp_backend_t *b); /* without closing the surface */
 
-/* open the surface, or adopt the one it closed with `keep` when the terminal can */
-void tsp_backend_start(tsp_backend_t *b);
+/* Open the surface, or adopt the one it closed with `keep` when the terminal can. `held`: no frame until
+ * tsp_backend_release(), though the `o` goes out. */
+void tsp_backend_start(tsp_backend_t *b, bool held);
 /* close it; `keep` sends pending changes regardless of credits and leaves main in the scrollback */
 void tsp_backend_stop(tsp_backend_t *b, bool keep);
 void tsp_backend_release(tsp_backend_t *b);
