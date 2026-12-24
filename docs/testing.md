@@ -191,6 +191,20 @@ Environment knobs: `CMP_DIR`, `OMP_BIN`, `CMP_SETUP=1` (keep omp's wizard), `CMP
 `CMP_CONFIG` (extra config.yml lines), `CMP_SPLIT=1` (separate work dirs), `CMP_SEED`, `CMP_NAME`,
 `CMP_WAIT`, `CMP_ENV` (extra environment for both apps, e.g. `EDITOR=tests/e2e/fake_editor.sh` for Ctrl+G). Use the omp version that `omp --version` reports, and re-check captures when it changes.
 
+## Tern documents (`tests/e2e/mock_tern.py`, `tests/parity/tsp_diff.sh`)
+
+`mock_tern.py [options] -- <program>` is a fake Tern terminal: it runs a program on a pty, answers the Tern Surface
+Protocol hello, blob queries and the terminal's own queries, acknowledges frames and applies them to a document as
+strictly as Tern does (an op or message Tern would reject is reported as an error, with Tern's words, and fails the run).
+A script waits for nodes or text, types, pastes, resizes, injects events and takes snapshots; `--dump` writes the
+documents and every message as JSON. Its header lists the options, steps and the dump's shape. `mock_tern_check.py`
+(in the e2e suite) checks the mock itself.
+
+`tests/parity/tsp_diff.sh [script]` runs omp and omc under it with the same script and mock model and diffs the documents
+(kinds, roles, props, order; ids, clocks, versions and paths replaced by `tests/parity/tsp_doc.py`). `check` compares omc
+with the saved capture of omp, `tests/fixtures/tsp/<script>.omp.txt`; `record` rewrites that capture, after two runs that
+agree. The capture there is omp 19.8.14's.
+
 ## Golden captures
 
 Goldens are `tmux capture-pane -e` output from omp (theme titanium, truecolor, unicode glyphs, mock
@@ -282,6 +296,7 @@ tests/fuzz/run.sh -t 300 json sse  # one target at a time, RSS-capped (FUZZ_RSS_
 | `rpcframe` | LSP/DAP Content-Length framing in arbitrary chunks |
 | `approval` | tool approval: shell segments, critical commands, per-tool decisions, argument formatting |
 | `pb` | Cursor Connect envelopes and protobuf decoding, `google.protobuf.Value` |
+| `tsp` | terminal input holding Tern Surface Protocol messages: the key decoder, the message codec, the connection, and the encoder's chunks joined back |
 | `tarx` | the `omc update` tar.gz reader: gunzip under a cap, then one member out of ustar / GNU / pax headers |
 
 Seeds live in `tests/fuzz/seeds/<name>/` (regenerate with `python3 -I tests/fuzz/mkseeds.py`); the working corpus and

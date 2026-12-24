@@ -71,6 +71,7 @@ strings. In practice:
 | WebSocket (`net/ws.c`) | 16 MiB message cap, 64 KiB handshake, server frames must be unmasked |
 | Protobuf / Connect (`ai/pb.c`, Devin) | length-checked varints/fields, 16 MB frame cap |
 | Tool output (`tools/outsink.c`) | UTF-8 repair, ANSI/OSC/DCS stripping and control removal before the model or terminal sees it; per-line and total byte caps with artifact spill |
+| Tern Surface Protocol (`tui/keys.c`, `tui/native/apc.c`) | 16 MiB per terminal string, 24 MiB per joined message over at most 8 open sequences, 1M JSON values, depth 512; every event and reply is checked against its shape |
 | ssh reads | 1 MiB, must be valid UTF-8 without NUL |
 
 ## Process and path guards

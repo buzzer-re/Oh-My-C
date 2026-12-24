@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# Native (Tern) parity: runs omp and omc under the fake Tern (tests/e2e/mock_tern.py) with the same script against the same
+# scripted mock model (tests/e2e/mock_openai.py) and diffs the documents they built: kinds, roles, props and order at every
+# snapshot of the script, volatile values replaced (tests/parity/tsp_doc.py).
+#   tests/parity/tsp_diff.sh [script]          both apps, live
+#   tests/parity/tsp_diff.sh check [script]    omc against the saved capture of omp (no omp needed)
+#   tests/parity/tsp_diff.sh record [script]   omp only: writes the capture, twice over, and fails when the two runs differ
+# `script` names tests/fixtures/tsp/<script>.script.json (default: session); its capture is <script>.omp.txt beside it.
+# Env: TSPD_DIR (scratch, default $TMPDIR/omc-tspdiff; the raw dumps with every message stay there as <app>.json), OMP_BIN
+# (default omp), OMC_BIN (default build/omc), TSPD_SIZE (default 120x40), TSPD_CONFIG (extra config.yml lines for both),
+# TSPD_NATIVES=<dir> (omp's natives cache to link into the throwaway HOME), TSPD_ARGS (extra options for mock_tern.py).
+# Each app gets a throwaway HOME, agent dir and work dir. Exit status: 0 the same documents, 1 a difference, a protocol
+# error or a failed step.
+set -u
+ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+D=${TSPD_DIR:-${TMPDIR:-/tmp}/omc-tspdiff}
+mode=both
+case "${1:-}" in check | record) mode=$1; shift ;; esac
+name=${1:-session}
+script=$ROOT/tests/fixtures/tsp/$name.script.json saved=$ROOT/tests/fixtures/tsp/$name.omp.txt
+[ -f "$script" ] || { echo "no script $script" >&2; exit 2; }
+size=${TSPD_SIZE:-120x40}
+rm -rf "$D"; mkdir -p "$D"
+D=$(cd "$D" && pwd -P)
+
+run() { # name app binary: $D/<name>.json (the dump), $D/<name>.txt (its documents)
+    local R=$D/$1 port mp= rc
+    # a repo root of its own (a `.git` entry), so project discovery stops there instead of reaching the real home
+    mkdir -p "$R/home/.omp" "$R/agent" "$R/work/.git" "$R/.git"
+    [ -n "${TSPD_NATIVES:-}" ] && ln -s "$TSPD_NATIVES" "$R/home/.omp/natives"
+    printf 'one\ntwo\nthree\n' > "$R/work/notes.txt"
+    for _ in 1 2 3 4 5 6 7 8; do # the mock exits when another harness took the port first
+        port=$((30000 + RANDOM % 20000))
+        (exec 3<>/dev/tcp/127.0.0.1/$port) 2>/dev/null && continue
+        MOCK_DELAY=0.02 MOCK_LOG="$R/requests.jsonl" python3 -I "$ROOT/tests/e2e/mock_openai.py" $port >"$R/mock.log" 2>&1 &
+        mp=$!
+        for _ in $(seq 50); do (exec 3<>/dev/tcp/127.0.0.1/$port) 2>/dev/null && break; sleep 0.1; done
+        kill -0 $mp 2>/dev/null && break
+    done
+    cat > "$R/agent/models.yml" <<YML
+providers:
+  mock:
+    baseUrl: http://127.0.0.1:$port/v1
+    apiKey: MOCK_KEY
+    api: openai-completions
+    models:
+      - id: mock-1
+        name: Mock One
+        reasoning: true
+        contextWindow: 100000
+        maxTokens: 4096
+YML
+    printf 'modelRoles:\n  default: mock/mock-1\nstartup:\n  checkUpdate: false\nsetupVersion: 3\n' > "$R/agent/config.yml"
+    [ -n "${TSPD_CONFIG:-}" ] && printf '%b\n' "$TSPD_CONFIG" >> "$R/agent/config.yml"
+    local var=PI_CODING_AGENT_DIR; [ "$2" = omc ] && var=OMC_CODING_AGENT_DIR
+    # shellcheck disable=SC2086 # TSPD_ARGS is a word list
+    (cd "$R/work" && env -u LM_STUDIO_BASE_URL HOME="$R/home" "$var=$R/agent" MOCK_KEY=x TZ=UTC LANG=C.UTF-8 PI_NO_TITLE=1 OMC_NO_TITLE=1 \
+        OMC_NO_UPDATE_CHECK=1 PI_NO_DESKTOP_NOTIFY=1 timeout 240 python3 -I "$ROOT/tests/e2e/mock_tern.py" --tern-env --cols "${size%x*}" \
+        --rows "${size#*x}" --timeout 200 ${TSPD_ARGS:-} --script "$script" --dump "$D/$1.json" -- "$3" </dev/null) >"$D/$1.log" 2>&1
+    rc=$?
+    kill $mp 2>/dev/null; wait $mp 2>/dev/null
+    # omp leaves a detached worker daemon behind: ours is the one whose environment names this run's directory
+    for p in /proc/[0-9]*; do
+        tr '\0' '\n' 2>/dev/null <"$p/environ" | grep -qF "$var=$R/agent" && kill "${p#/proc/}" 2>/dev/null
+    done
+    sed "s/^/$1: /" "$D/$1.log"
+    [ -s "$D/$1.json" ] || { echo "$1: no dump"; return 1; }
+    python3 -I "$ROOT/tests/parity/tsp_doc.py" "$D/$1.json" --strip "$R/work" --strip "$R/home" --strip "$R" >"$D/$1.txt" || return 1
+    return $rc
+}
+
+compare() { # expected actual
+    if diff -u "$1" "$2" >"$D/diff.txt"; then echo "documents: identical ($(grep -c . "$2") lines)"; return 0; fi
+    echo "documents: differ ($(grep -c '^[-+][^-+]' "$D/diff.txt") lines; $D/diff.txt)"
+    head -n "${TSPD_LINES:-60}" "$D/diff.txt" | cut -c1-300
+    return 1
+}
+
+OMP=${OMP_BIN:-omp} OMC=${OMC_BIN:-$ROOT/build/omc} bad=0
+case $mode in
+both)
+    run omp omp "$OMP" || bad=1
+    run omc omc "$OMC" || bad=1
+    [ -s "$D/omp.txt" ] && [ -s "$D/omc.txt" ] && compare "$D/omp.txt" "$D/omc.txt" || bad=1 ;;
+check)
+    run omc omc "$OMC" || bad=1
+    [ -s "$D/omc.txt" ] && compare "$saved" "$D/omc.txt" || bad=1 ;;
+record)
+    run omp omp "$OMP" && run again omp "$OMP" && compare "$D/omp.txt" "$D/again.txt" || exit 1
+    cp "$D/omp.txt" "$saved" && echo "wrote ${saved#"$ROOT"/}" ;;
+esac
+exit $bad

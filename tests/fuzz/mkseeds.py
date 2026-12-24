@@ -294,4 +294,23 @@ put("tarx", "release-gz", bytes([0]) + tarball(tarfile.USTAR_FORMAT, REL, True))
 put("tarx", "release-tar", bytes([1]) + tarball(tarfile.USTAR_FORMAT, REL, False))
 put("tarx", "gnu-longname", bytes([1]) + tarball(tarfile.GNU_FORMAT, [("d/" * 60 + "omc", b"x" * 700)], False))
 put("tarx", "pax", bytes([1 | 4]) + tarball(tarfile.PAX_FORMAT, [("omc", b"bin"), ("\u00e9" * 120, b"y")], False))
+# ---- tsp: <mode> <chunk> terminal input holding Tern Surface Protocol messages
+def tsp(verb, body, params=b"", osc=False):
+    return (b"\x1b]877;tsp;" if osc else b"\x1b_tsp;") + verb + b";" + params + body + (b"\x07" if osc else b"\x1b\\")
+HELLO = (b'{"r":"hello","v":1,"term":"tern","ver":"1.0","kinds":["col","text","md"],"features":["blobs","settle"],'
+         b'"apc":65536,"credits":2,"cols":120,"cell":{"w":8,"h":17},"dark":true,"reduceMotion":false,"hour12":false}')
+BLOB = b"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+put("tsp", "session", bytes([1, 0]) + tsp(b"r", HELLO) + b"\x1b[?62;4c" + tsp(b"r", b'{"r":"blobs","have":[]}')
+    + tsp(b"e", b'{"ev":"ack","sf":"s:1","s":1}') + b"hi\r" + tsp(b"e", b'{"ev":"gone","ids":["' + BLOB + b'"]}')
+    + tsp(b"e", b'{"ev":"resize","sf":"s:1","cols":91,"cell":{"w":9,"h":18},"visible":false}', osc=True))
+put("tsp", "events", bytes([1, 7]) + b"".join(tsp(b"e", e) for e in (
+    b'{"ev":"edit","sf":"s:1","id":"dock/c","from":0,"to":2,"text":"h\\u00e9","cursor":2,"len":4}',
+    b'{"ev":"change","sf":"s","id":"a","value":{"mime":"image/png","data":"QUJD","w":1,"h":2}}',
+    b'{"ev":"toggle","sf":"s","id":"a","open":true,"item":"x"}',
+    b'{"ev":"features","features":["tray","links"]}', b'{"ev":"error","sf":"s:1","s":2,"op":1,"msg":"unknown id t7"}')))
+put("tsp", "chunked", bytes([1, 3]) + tsp(b"e", b'{"ev":"undo",', b"c=z;m=1;") + tsp(b"e", b"x", b"c=q;m=1;")
+    + tsp(b"e", b'"sf":"s","id":"a"}', b"c=z;"))
+put("tsp", "stall", bytes([0xf9, 9]) + b'\x1b_tsp;e;{"ev":"error","msg":"unknow' + b"h" * 30 + b"\x1b[Ax \r")
+put("tsp", "paste", bytes([1, 5]) + b"\x1b[200~be\x1b[1mfore" + tsp(b"e", b'{"ev":"theme","dark":false}') + b"after"
+    + b"\x1b_tsp;e;torn\x1b[201~z")
 print("seeds written to", OUT)

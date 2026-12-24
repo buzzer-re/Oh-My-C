@@ -290,6 +290,7 @@ static void test_repair(void) {
     REPAIR("\"\\ud83d\\ud83d\\ude00\"", "\"\\ufffd\\ud83d\\ude00\"");
     REPAIR("\"a\xff\xed\xa0\x80z\"", "\"a\xef\xbf\xbd\xef\xbf\xbd\xef\xbf\xbd\xef\xbf\xbdz\"");
     REPAIR("{\n\"a\":\"x\x1b\\\\y\n\"}", "{\n\"a\":\"x\\u001b\\\\y\\u000a\"}"); /* an ESC would end the message */
+    REPAIR("\"\\\x1b]\"", "\"\\\\u001b]\"");
 #undef REPAIR
 }
 

@@ -108,7 +108,7 @@ char *tsp_json_repair(const char *s, size_t n, size_t *out_n) {
         if ((unsigned char)s[i] < 0x20) clean = false;
         else if (s[i] == '\\') {
             if (surrogate_escape(s + i, n - i)) clean = false;
-            i++; /* the escaped character is no escape itself */
+            if (i + 1 < n && (s[i + 1] == '\\' || s[i + 1] == '"')) i++; /* no escape itself */
         }
     }
     if (clean) return NULL;

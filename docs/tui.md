@@ -180,6 +180,30 @@ updates). Timers (`tui_add_timer`) drive spinners, smooth streaming reveal and l
   an ESC prefix, bracketed paste, focus, and terminal replies. A lone ESC is held for `TUI_ESC_TIMEOUT_MS`. Key ids (`ctrl+c`, `alt+enter`,
   `shift+tab`) are matched against the keybinding table.
 
+### Tern Surface Protocol (`native/`)
+
+A Tern terminal can draw omc's UI itself: the program sends a tree of nodes and hears events back, both as
+`ESC _ tsp;<verb>;<body> ESC \` strings on the pty (on Windows the terminal's side comes as `ESC ] 877;tsp;...`). The wire
+is a port of omp's `packages/tui/src/native`; no host uses it yet, so omc sends none of it.
+
+- `native/apc.c`: messages. A body over the limit goes out in chunks that split no code point and never start like a
+  parameter; bytes strict JSON has no place for (invalid UTF-8, lone surrogates, raw control characters) are repaired
+  first, since the terminal drops a whole message over one. Every inbound event and reply is checked against its shape;
+  a joined message is bounded at 24 MiB and 1M values.
+- `native/connection.c`: one program's connection. In a Tern pane it starts on an assumed hello and is usable at once; the
+  reply replaces what was assumed. It becomes unsupported when DA1 comes before the reply, the reply names another version,
+  or nothing comes for 1 s (100 ms more when the loop had stalled); elsewhere the reply has 300 ms. It keeps the terminal's
+  width, appearance, motion, visibility, features and credits, and delivers blobs (`native/blobs.c`): the first ones are
+  asked about, later ones sent ahead of their frame, dropped ones sent again. Chunks are at most 15,360 bytes, so one
+  always fits a single ConPTY write.
+- `keys.c` receives messages of up to 16 MiB over any number of reads, searching each byte once, also in the middle of a
+  paste. A stalled message is held 5 s, a key pressed meanwhile is still a key, and a late tail within 10 s completes it.
+- `term.c` sends the hello query with the startup probes, right before DA1, only for a host set with `tui_term_set_tsp` and
+  only where it can arrive (`tui_term_tsp_blocker`): not with `PI_TUI_NATIVE=0` or `TERN_TSP=0`, not in tmux unless the
+  hosting terminal set the session option `@tern-tsp` (tmux's `allow-set-title` is then off for the pane until omc stops),
+  not in another multiplexer or devenv's reloading shell. A pane that leaves the hello unanswered only inherited
+  `TERM_PROGRAM=tern` and is identified again without it. On exit, replies in flight are consumed behind a DA1.
+
 ### Keybindings (`keys.c`, `config/keybindings.c`)
 
 - The table holds omp's whole registry in upstream order: the 32 `tui.editor.*` / `tui.input.*` /

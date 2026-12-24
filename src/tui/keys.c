@@ -906,7 +906,7 @@ static bool inband_body(const char *p, size_t n) {
 static bool inband_partial(const char *p, size_t n) {
     if (n == 0 || (n == 1 && p[0] == '4')) return true;
     if (n == 2) return p[0] == '4' && p[1] == '8';
-    if (memcmp(p, "48;", 3)) return false;
+    if (n < 3 || memcmp(p, "48;", 3)) return false;
     int semis = 0;
     for (size_t i = 3; i < n; i++) {
         if (p[i] == ';' && ++semis > 3) return false;
