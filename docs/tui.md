@@ -184,7 +184,7 @@ updates). Timers (`tui_add_timer`) drive spinners, smooth streaming reveal and l
 
 A Tern terminal can draw omc's UI itself: the program sends a tree of nodes and hears events back, both as
 `ESC _ tsp;<verb>;<body> ESC \` strings on the pty (on Windows the terminal's side comes as `ESC ] 877;tsp;...`). The wire
-is a port of omp's `packages/tui/src/native`; no host uses it yet, so omc sends none of it.
+is a port of omp's `packages/tui/src/native`, and `host.c` below decides whether it is used.
 
 - `native/apc.c`: messages. A body over the limit goes out in chunks that split no code point and never start like a
   parameter; bytes strict JSON has no place for (invalid UTF-8, lone surrogates, raw control characters) are repaired
@@ -284,17 +284,44 @@ Its frame is drawn by a composer style, one of omp's 8
 shapes: `box`, `band` (default), `claude`, `pi`, `borderless`, `rule`, `field`, `rail`
 (`composer.shape`).
 
+### Which renderer (`host.c`)
+
+`tui_set_host()` gives a `tui_t` a host (omp `host.ts`): a Tern terminal then draws the UI, any other one gets the cell
+renderer. `tui_start()` sends the hello with its probes and waits for the answer, for 250 ms in a Tern pane and 300 ms
+elsewhere; a terminal that answers DA1 ends the wait at once. A Tern pane opens its surface even without an answer; it must
+come within a second (100 ms more when the loop had stalled), else the surface closes and the cells start at the cursor. Keys
+typed meanwhile are kept for whichever renderer comes. `PI_TUI_NATIVE=0` and `TERN_TSP=0` keep the cells. The application is
+told by `on_change` and asks `tui_native_rendering()`: natively it draws with the `nerd` symbols, plays no welcome intro, does
+not pace streamed text, names the tab after the session and skips the setup scenes about how rows look (omp `frame.tsx`,
+`event-controller.ts`, `title-generator.ts`, `modes/setup.ts`).
+
+While the UI is native no cell is written. Every loop round the mounted components bring their nodes up to date
+(`native_sync` in `render.c`) and `tui_host_tick()` sends what changed. The root's children up to the transcript are canvases in
+`main`, one per transcript block, settled once it is final; the chrome is in `dock`; an overlay is an `overlay` node in `layer`,
+a page (`tui_alt_screen()`) one with a `page` prop, which gets a screen surface. What belongs to cells is off: `tui.screen:
+fullscreen`, scrollback and its replays, the dock hold, mouse positions, `/record`'s paint listener. `native/rows.c` turns drawn
+rows into what a `rows` node may hold: cut to its width, styles closed per row, blank canvases hidden, images split off as
+`image` nodes with a blob (`TUI_IMG_NATIVE`), and the caret drawn as a cell in reverse video, because Tern shows its own caret
+only in a focused `editor` or `input`. Tern's chat column and sheets are narrower than the pane and cut wider rows, so
+`tui_host_cols()` gives each place its width. After a width change live canvases follow at once and settled ones when the size
+has been quiet for 120 ms.
+
+`tui_handoff()` / `tui_take_back()` close the surface around an external editor and Ctrl+Z and open it again. When a signal or
+`exit()` ends the program without that, the terminal is given back with the surfaces' closing messages first
+(`tui_term_set_closing`). A pane Tern wakes from hibernation (`TERN_HIBERNATE_RESUME=1`, taken out of the environment at
+startup) gets its first frame once the resumed transcript is in it, after 10 s at the latest.
+
 ### Native drawing (`native/reconcile.c`, `backend.c`, `screens.c`)
 
 In a Tern terminal the UI tree (`node.h`) is not painted: it is described to the terminal, which lays it out, scrolls and
 animates it. `native/backend.h` is the interface: a program opens it on a connection, changes its nodes, and calls
-`tui_native_flush()` once per round of its loop. No host uses it yet.
+`tui_native_flush()` once per round of its loop (`host.c` does).
 
 - `reconcile.c` turns what changed into the fewest frame ops. It keeps a record per described node (wire id, the props last
   sent, the node's revisions) and compares revisions on the way down, so an unchanged subtree costs one comparison: a frame
   for one changed block among 5,000 takes about 20 µs. Wire ids are omp's keypaths. Overlays and pickers declared in main or
   dock are hoisted into layer. A settled main block keeps only a fingerprint; when it changes after all it is described
-  again under its id. A `canvas` goes out as `rows` painted at the terminal's width.
+  again under its id. A `canvas` goes out as `rows` painted at the terminal's width, or at its `cols` prop's when that is less.
   A resize repaints live canvases only: call `tui_node_touch()` on a settled one that should follow.
 - `backend.c` is one surface: frames of at most 512 KiB, the terminal's credits (one while a large change is split), a reset
   after 5 s without an acknowledgement, and frames that echo input ahead of a slow terminal's acknowledgements (two past the

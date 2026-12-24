@@ -182,6 +182,7 @@ class Run:
 
 
 SUBST = [
+    (rb"\x1b_tsp;q;\{[^\x1b]*\}\x1b\\", b""),  # the hello query, which releases up to v19.8.11 did not send
     (rb"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", b"<uuid>"),
     (rb"\b\d{1,2}:\d\d(:\d\d)?( [AP]M)?\b", b"<clock>"),
     (rb"\b(\d+m )?\d+(\.\d+)?(ms|s)\b", b"<t>"),

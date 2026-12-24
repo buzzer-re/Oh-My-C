@@ -575,7 +575,8 @@ class MockTern:
             try: s.doc.apply(op)
             except Rejected as e: self.error(str(e), sf=sf, s=seq, op=at)
             else: self.look(s, op)
-        if s.seq is not None and s.seq - (s.acked or 0) >= self.credits: self.warn("frame %d of %s sent without a credit" % (seq, sf))
+        if s.seq is None: s.before = seq - 1  # a program numbers on when it opens its surface again
+        if s.seq is not None and s.seq - (s.before if s.acked is None else s.acked) >= self.credits: self.warn("frame %d of %s sent without a credit" % (seq, sf))
         s.seq = seq
 
     def look(self, s, op):

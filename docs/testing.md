@@ -199,7 +199,9 @@ Protocol hello, blob queries and the terminal's own queries, acknowledges frames
 strictly as Tern does (an op or message Tern would reject is reported as an error, with Tern's words, and fails the run).
 A script waits for nodes or text, types, pastes, resizes, injects events and takes snapshots; `--dump` writes the
 documents and every message as JSON. Its header lists the options, steps and the dump's shape. `mock_tern_check.py`
-(in the e2e suite) checks the mock itself.
+(in the e2e suite) checks the mock itself. `native_tui.py <omc> <models.yml> <scratch dir> [case...]`, also in the suite, runs omc
+under it: whole sessions, every kind of start and fallback, lost and evicted parts, Ctrl+Z, the external editor, a
+hibernation wake, the pickers and setup, and exits by signal; each case ends with the shell's terminal as it was.
 
 `tests/parity/tsp_diff.sh [script]` runs omp and omc under it with the same script and mock model and diffs the documents
 (kinds, roles, props, order; ids, clocks, versions and paths replaced by `tests/parity/tsp_doc.py`). `check` compares omc

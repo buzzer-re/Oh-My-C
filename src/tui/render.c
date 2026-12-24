@@ -651,10 +651,11 @@ static void mount_to_col(mount_t *m) {
     m->moving = false;
 }
 
-/* brings a mounted component's node up to date at `width`; `transcript`: a block of `main`, settled once final */
-static void native_mount(tui_t *t, tui_component_t *c, int width, bool transcript) {
+/* brings a mounted component's node up to date at `width`. A transcript block settles once it is final; what stands above
+ * the transcript (the welcome) never does, as in omp. */
+static void native_mount(tui_t *t, tui_component_t *c, int width) {
     mount_t *m = mount_of(c->node);
-    bool settled = tui_node_settled(c->node), stale = m->width != width;
+    bool transcript = m->flow, settled = tui_node_settled(c->node), stale = m->width != width;
     uint64_t v = !c->hidden && c->version ? c->version(c, width) : 0;
     if (c->hidden || (settled && stale && t->reflow_timer)) {
         /* nothing to describe, or not at this width yet */
@@ -696,12 +697,12 @@ static void native_sync(tui_t *t) {
         const tui_node_t *region = tui_surface_region(t->surface, (tui_region_t)r);
         int width = tui_host_cols(t->host, r == TUI_REGION_MAIN ? TUI_PLACE_MAIN : TUI_PLACE_DOCK);
         for (size_t i = 0; i < tui_node_count(region); i++)
-            native_mount(t, mount_of(tui_node_at(region, i))->comp, width, r == TUI_REGION_MAIN);
+            native_mount(t, mount_of(tui_node_at(region, i))->comp, width);
     }
     for (size_t i = 0; i < t->overlays.n; i++) {
         const overlay_t *o = &t->overlays.v[i];
         bool page = json_get(tui_node_props(o->node), "page") != NULL;
-        native_mount(t, o->comp, tui_host_cols(t->host, page ? TUI_PLACE_PAGE : TUI_PLACE_SHEET), false);
+        native_mount(t, o->comp, tui_host_cols(t->host, page ? TUI_PLACE_PAGE : TUI_PLACE_SHEET));
     }
     tui_surface_focus(t->surface, t->focus ? t->focus->node : NULL); /* a node may have been replaced */
 }
@@ -2470,8 +2471,12 @@ void tui_dispatch_key(tui_t *t, const tui_key_t *k) {
         }
         return;
     }
-    if (!t->native) component_key(t, k);
-    else if (k->kind == TUI_KEY_PASTE ? !tui_host_paste(t->host, k->text ? k->text : "", k->text_len) : k->kind == TUI_KEY_MOUSE)
+    if (!t->native) {
+        component_key(t, k);
+        return;
+    }
+    t->input_render_pending = true;
+    if (k->kind == TUI_KEY_PASTE ? !tui_host_paste(t->host, k->text ? k->text : "", k->text_len) : k->kind == TUI_KEY_MOUSE)
         component_key(t, k);
     else if (k->kind != TUI_KEY_PASTE) tui_host_key(t->host, k); /* comes back to component_key() */
 }
@@ -2860,7 +2865,7 @@ bool tui_run_once(tui_t *t, int timeout_ms) {
             ssize_t r = read(t->term->in_fd, buf, sizeof buf);
             if (r > 0) {
                 take_typeahead(t->term, buf, (size_t)r);
-                t->input_render_pending = true;
+                if (!t->native) t->input_render_pending = true; /* natively most input is acknowledgements: see tui_dispatch_key() */
                 tui_keydec_feed(&t->dec, buf, (size_t)r);
             } else if (r == 0 || (errno != EINTR && errno != EAGAIN)) {
                 t->input_eof = true;

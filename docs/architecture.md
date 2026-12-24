@@ -235,6 +235,8 @@ usually because Bun, npm packages or Rust crates provide it in omp.
 | `tui/render.c` | `tui/src/tui.ts` (component tree, differential renderer, overlays) |
 | `tui/term.c`, `keys.c` | `terminal.ts`, `keys.ts`, `stdin-buffer.ts`, `keybindings.ts` |
 | `tui/native/apc.c`, `connection.c`, `blobs.c` | `tui/src/native/{apc,connection,blobs}.ts`, `tui/src/driver/input/tsp.ts`; the hello probe in `tui/term.c` is `driver/process/terminal-input.ts` and `driver/mux/tmux.ts` |
+| `tui/host.c` | `tui/src/host.ts`, `coding-agent/src/utils/hibernation-wake.ts` |
+| `tui/native/rows.c` | none: turns rows drawn for a terminal into `rows` and `image` nodes |
 | `tui/native/reconcile.c`, `backend.c`, `screens.c`, `icons.c`, `measure.c`, `stylesheets.c` | `tui/src/native/` files of the same names |
 | `tui/mdstream.c` | `tui/src/text/markdown/stream.ts` (what the native backend uses of it) |
 | `tui/editor.c`, `composer.c` | `editor-component.ts`, `components/composer/*`, `autocomplete.ts` |

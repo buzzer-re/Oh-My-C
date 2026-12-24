@@ -35,6 +35,8 @@ static tui_term_t *g_term; /* the started terminal, for atexit */
 static bool g_atexit_registered;
 static bool g_signals_installed;
 
+extern bool g_inband; /* termcaps.c: DEC 2048 is on */
+
 static const int HANDLED_SIGNALS[] = {SIGWINCH, SIGTERM, SIGHUP, SIGINT, SIGQUIT, SIGTSTP, SIGCONT};
 static struct sigaction g_old_actions[ARRAY_LEN(HANDLED_SIGNALS)];
 
@@ -57,8 +59,11 @@ static void emergency_restore(void) {
     g_restore_needed = 0;
     if (g_restore_fd >= 0) {
         static const char base[] = "\x1b[?2026l\x1b[?2004l\x1b[?1004l\x1b[0m\x1b[?25h\r\n";
-        write_all_raw(g_restore_fd, g_closing, (size_t)g_closing_n);
-        g_closing_n = 0;
+        if (g_closing_n) {
+            write_all_raw(g_restore_fd, g_closing, (size_t)g_closing_n);
+            g_closing_n = 0;
+            if (g_inband) write_all_raw(g_restore_fd, "\x1b[?2048l", 8);
+        }
         if (g_kitty_pushed) write_all_raw(g_restore_fd, "\x1b[<u", 4);
         if (g_mok) write_all_raw(g_restore_fd, "\x1b[>4;0m", 7);
         if (g_alt_scroll) write_all_raw(g_restore_fd, "\x1b[?1007l", 8);
@@ -409,7 +414,6 @@ void tui_term_stop(tui_term_t *t) {
         t->alt_scroll = t->alt_up = false;
         g_alt_scroll = 0;
     }
-    extern bool g_inband;
     if (g_inband) {
         tui_term_puts(t, "\x1b[?2048l");
         g_inband = false;
