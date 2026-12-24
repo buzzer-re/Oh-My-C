@@ -69,7 +69,7 @@ else
 LIBS    += $(SSL_LIBS) -lz -lpthread -lm
 endif
 
-SRC  := $(sort $(wildcard src/*.c src/*/*.c src/ui/tools/*.c))
+SRC  := $(sort $(wildcard src/*.c src/*/*.c src/ui/tools/*.c src/tui/term/*.c src/tui/native/*.c))
 ifeq ($(UNAME_S),Windows)
 SRC  += $(sort $(wildcard src/plat/win/*.c))
 endif
@@ -214,7 +214,7 @@ NET_OBJ  := $(O)/net/http.o
 CODEC_OBJ := $(patsubst src/%.c,$(O)/%.o,$(wildcard src/img/*.c))
 IMG_OBJ  := $(O)/ai/ai_images.o $(CODEC_OBJ)
 T_test_text          := $(CORE_OBJ) $(patsubst src/%.c,$(O)/%.o,$(wildcard src/text/*.c))
-T_test_tui           := $(CORE_OBJ) $(patsubst src/%.c,$(O)/%.o,$(wildcard src/tui/*.c)) $(O)/text/walker.o $(O)/text/glob.o $(CODEC_OBJ)
+T_test_tui           := $(CORE_OBJ) $(patsubst src/%.c,$(O)/%.o,$(wildcard src/tui/*.c src/tui/term/*.c src/tui/native/*.c)) $(O)/text/walker.o $(O)/text/glob.o $(CODEC_OBJ)
 GOOGLE_OBJ := $(O)/ai/provider_google.o $(O)/ai/google_schema.o $(O)/ai/google_auth.o $(O)/ai/toolschema.o
 T_test_providers_ag  := $(CORE_OBJ) $(NET_OBJ) $(O)/ai/ai_common.o $(O)/ai/leaked_thinking.o $(O)/ai/markup_defuse.o $(O)/ai/think_heal.o $(O)/ai/retry.o $(O)/ai/stream_guard.o $(O)/ai/service_tier.o $(O)/ai/provider_transport.o $(O)/ai/provider_anthropic.o $(O)/ai/anthropic_slow.o $(O)/ai/anthropic_threads.o $(O)/ai/anthropic_keepalive.o $(O)/ai/compat_detect.o $(GOOGLE_OBJ) $(IMG_OBJ)
 T_test_providers_google := $(CORE_OBJ) $(NET_OBJ) $(O)/ai/ai_common.o $(O)/ai/leaked_thinking.o $(O)/ai/markup_defuse.o $(O)/ai/think_heal.o $(O)/ai/retry.o $(O)/ai/stream_guard.o $(O)/ai/service_tier.o $(O)/ai/provider_transport.o $(GOOGLE_OBJ) $(IMG_OBJ)
