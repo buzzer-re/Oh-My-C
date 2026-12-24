@@ -62,7 +62,7 @@ FUZZ_ENTRY {
     tsp_blob_register("abc", 3, "image/png", id);
     strvec_t ids = {0};
     strvec_push(&ids, id);
-    if (mode & 1) (void)tsp_conn_ensure_blobs(f.c, &ids);
+    if (mode & 1) tsp_conn_ensure_blobs(f.c, &ids);
 
     tui_keydec_t d;
     tui_keydec_init(&d);
